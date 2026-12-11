@@ -1,0 +1,684 @@
+//! Buffer di testo dell'editor: righe, cursore/selezione, modifiche con annulla/ripeti.
+//!
+//! Le colonne sono offset in byte dentro la riga (sempre su un confine di carattere UTF-8);
+//! le colonne "visive" contano le celle a schermo (tab fino al multiplo di `TAB`, caratteri
+//! larghi = 2). Ogni modifica è una sostituzione di un intervallo: l'annulla rimette il testo
+//! tolto; le battute consecutive e le cancellazioni consecutive si fondono in un solo passo.
+
+pub const TAB: usize = 4;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Pos {
+    pub line: usize,
+    pub col: usize,
+}
+
+impl Pos {
+    pub fn new(line: usize, col: usize) -> Self {
+        Self { line, col }
+    }
+}
+
+/// Tipo di modifica, per fondere i passi di annulla.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Type,
+    Delete,
+    Other,
+}
+
+#[derive(Clone, Debug)]
+struct Edit {
+    id: u64,
+    kind: Kind,
+    start: Pos,
+    removed: String,
+    inserted: String,
+    /// (cursore, ancora) prima e dopo.
+    before: (Pos, Pos),
+    after: (Pos, Pos),
+}
+
+pub struct Buffer {
+    pub lines: Vec<String>,
+    pub cursor: Pos,
+    /// Altro capo della selezione (= cursore se non c'è selezione).
+    pub anchor: Pos,
+    /// Colonna visiva da mantenere spostandosi su/giù.
+    pub goal: Option<usize>,
+    undo: Vec<Edit>,
+    redo: Vec<Edit>,
+    next_id: u64,
+    saved_id: u64,
+    /// Cresce a ogni modifica (per le cache di chi disegna).
+    pub version: u64,
+    /// Prima riga cambiata dall'ultima volta che qualcuno l'ha azzerata (`usize::MAX` = nessuna).
+    pub dirty_from: usize,
+}
+
+/// Celle occupate da un carattere (CJK, emoji e simili = 2, segni combinanti = 0).
+pub fn char_cols(c: char) -> usize {
+    let u = c as u32;
+    if u < 0x300 {
+        return 1;
+    }
+    if (0x300..0x370).contains(&u) || (0x200B..=0x200F).contains(&u) || (0xFE00..=0xFE0F).contains(&u) {
+        return 0;
+    }
+    let wide = (0x1100..=0x115F).contains(&u)
+        || (0x2E80..=0x303E).contains(&u)
+        || (0x3041..=0x33FF).contains(&u)
+        || (0x3400..=0x4DBF).contains(&u)
+        || (0x4E00..=0x9FFF).contains(&u)
+        || (0xA000..=0xA4CF).contains(&u)
+        || (0xAC00..=0xD7A3).contains(&u)
+        || (0xF900..=0xFAFF).contains(&u)
+        || (0xFE30..=0xFE4F).contains(&u)
+        || (0xFF00..=0xFF60).contains(&u)
+        || (0xFFE0..=0xFFE6).contains(&u)
+        || (0x1F300..=0x1F64F).contains(&u)
+        || (0x1F900..=0x1F9FF).contains(&u)
+        || (0x20000..=0x3FFFD).contains(&u);
+    if wide { 2 } else { 1 }
+}
+
+/// Colonna visiva del byte `col` della riga.
+pub fn vcol(line: &str, col: usize) -> usize {
+    let mut v = 0;
+    for (i, c) in line.char_indices() {
+        if i >= col {
+            break;
+        }
+        v = if c == '\t' { (v / TAB + 1) * TAB } else { v + char_cols(c) };
+    }
+    v
+}
+
+/// Byte della riga più vicino alla colonna visiva `target` (arrotonda al carattere più vicino).
+pub fn col_at(line: &str, target: usize) -> usize {
+    let mut v = 0;
+    for (i, c) in line.char_indices() {
+        let next = if c == '\t' { (v / TAB + 1) * TAB } else { v + char_cols(c) };
+        if next > target {
+            return if target - v > (next - v) / 2 { i + c.len_utf8() } else { i };
+        }
+        v = next;
+    }
+    line.len()
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Class {
+    Space,
+    Word,
+    Other,
+}
+
+fn class(c: char) -> Class {
+    if c.is_whitespace() {
+        Class::Space
+    } else if c.is_alphanumeric() || c == '_' {
+        Class::Word
+    } else {
+        Class::Other
+    }
+}
+
+/// Posizione dopo aver inserito `text` in `start`.
+fn end_of(start: Pos, text: &str) -> Pos {
+    match text.rfind('\n') {
+        Some(p) => Pos::new(start.line + text.matches('\n').count(), text.len() - p - 1),
+        None => Pos::new(start.line, start.col + text.len()),
+    }
+}
+
+impl Buffer {
+    /// Crea il buffer da un testo con fine riga qualsiasi (`\r\n`, `\n`, `\r`).
+    pub fn new(text: &str) -> Self {
+        let lf = text.replace("\r\n", "\n").replace('\r', "\n");
+        Self {
+            lines: lf.split('\n').map(str::to_string).collect(),
+            cursor: Pos::default(),
+            anchor: Pos::default(),
+            goal: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            next_id: 0,
+            saved_id: 0,
+            version: 0,
+            dirty_from: 0,
+        }
+    }
+
+    /// Testo con fine riga `\n`.
+    pub fn text(&self) -> String {
+        self.lines.join("\n")
+    }
+
+    pub fn modified(&self) -> bool {
+        self.undo.last().map_or(0, |e| e.id) != self.saved_id
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.saved_id = self.undo.last().map_or(0, |e| e.id);
+    }
+
+    pub fn has_sel(&self) -> bool {
+        self.cursor != self.anchor
+    }
+
+    /// Selezione ordinata (inizio, fine).
+    pub fn sel(&self) -> (Pos, Pos) {
+        if self.cursor < self.anchor { (self.cursor, self.anchor) } else { (self.anchor, self.cursor) }
+    }
+
+    pub fn text_range(&self, a: Pos, b: Pos) -> String {
+        if a.line == b.line {
+            return self.lines[a.line][a.col..b.col].to_string();
+        }
+        let mut s = self.lines[a.line][a.col..].to_string();
+        for l in &self.lines[a.line + 1..b.line] {
+            s.push('\n');
+            s.push_str(l);
+        }
+        s.push('\n');
+        s.push_str(&self.lines[b.line][..b.col]);
+        s
+    }
+
+    pub fn selected_text(&self) -> String {
+        let (a, b) = self.sel();
+        self.text_range(a, b)
+    }
+
+    /// Riporta una posizione dentro il testo e su un confine di carattere.
+    pub fn clamp(&self, p: Pos) -> Pos {
+        let line = p.line.min(self.lines.len() - 1);
+        let s = &self.lines[line];
+        let mut col = p.col.min(s.len());
+        while !s.is_char_boundary(col) {
+            col -= 1;
+        }
+        Pos::new(line, col)
+    }
+
+    /// Sostituzione senza registrazione: restituisce la fine del testo inserito.
+    fn raw_replace(&mut self, a: Pos, b: Pos, text: &str) -> Pos {
+        let tail = self.lines[b.line][b.col..].to_string();
+        let head = self.lines[a.line][..a.col].to_string();
+        let mut parts: Vec<String> = text.split('\n').map(str::to_string).collect();
+        let end = Pos::new(a.line + parts.len() - 1, if parts.len() == 1 { a.col + parts[0].len() } else { parts.last().unwrap().len() });
+        parts[0].insert_str(0, &head);
+        parts.last_mut().unwrap().push_str(&tail);
+        self.lines.splice(a.line..=b.line, parts);
+        self.version += 1;
+        self.dirty_from = self.dirty_from.min(a.line);
+        end
+    }
+
+    /// Sostituisce `a..b` con `text` registrando il passo di annulla; il cursore va alla fine.
+    pub fn edit(&mut self, a: Pos, b: Pos, text: &str, kind: Kind) {
+        let (a, b) = if a <= b { (a, b) } else { (b, a) };
+        if a == b && text.is_empty() {
+            return;
+        }
+        let before = (self.cursor, self.anchor);
+        let removed = self.text_range(a, b);
+        let end = self.raw_replace(a, b, text);
+        self.cursor = end;
+        self.anchor = end;
+        self.goal = None;
+        self.redo.clear();
+        let after = (end, end);
+        if let Some(last) = self.undo.last_mut() {
+            if last.id != self.saved_id && last.kind == kind {
+                let typed = kind == Kind::Type
+                    && removed.is_empty()
+                    && last.removed.is_empty()
+                    && end_of(last.start, &last.inserted) == a
+                    && !text.contains('\n')
+                    && !(text.starts_with(' ') && !last.inserted.ends_with(' '));
+                if typed {
+                    last.inserted.push_str(text);
+                    last.after = after;
+                    return;
+                }
+                if kind == Kind::Delete && text.is_empty() && last.inserted.is_empty() {
+                    if b == last.start {
+                        last.removed.insert_str(0, &removed);
+                        last.start = a;
+                        last.after = after;
+                        return;
+                    }
+                    if a == last.start {
+                        last.removed.push_str(&removed);
+                        last.after = after;
+                        return;
+                    }
+                }
+            }
+        }
+        self.next_id += 1;
+        self.undo.push(Edit { id: self.next_id, kind, start: a, removed, inserted: text.to_string(), before, after });
+    }
+
+    /// Sostituisce la selezione (o inserisce al cursore).
+    pub fn insert(&mut self, text: &str, kind: Kind) {
+        let (a, b) = self.sel();
+        let kind = if a != b && kind == Kind::Type { Kind::Other } else { kind };
+        self.edit(a, b, text, kind);
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(e) = self.undo.pop() else { return false };
+        let end = end_of(e.start, &e.inserted);
+        self.raw_replace(e.start, end, &e.removed);
+        (self.cursor, self.anchor) = e.before;
+        self.goal = None;
+        self.redo.push(e);
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(e) = self.redo.pop() else { return false };
+        let end = end_of(e.start, &e.removed);
+        self.raw_replace(e.start, end, &e.inserted);
+        (self.cursor, self.anchor) = e.after;
+        self.goal = None;
+        self.undo.push(e);
+        true
+    }
+
+    // ---------- movimenti ----------
+
+    pub fn left(&self, p: Pos) -> Pos {
+        if p.col > 0 {
+            let s = &self.lines[p.line][..p.col];
+            Pos::new(p.line, s.char_indices().next_back().map_or(0, |(i, _)| i))
+        } else if p.line > 0 {
+            Pos::new(p.line - 1, self.lines[p.line - 1].len())
+        } else {
+            p
+        }
+    }
+
+    pub fn right(&self, p: Pos) -> Pos {
+        let s = &self.lines[p.line];
+        if p.col < s.len() {
+            Pos::new(p.line, p.col + s[p.col..].chars().next().map_or(1, char::len_utf8))
+        } else if p.line + 1 < self.lines.len() {
+            Pos::new(p.line + 1, 0)
+        } else {
+            p
+        }
+    }
+
+    fn char_before(&self, p: Pos) -> Option<char> {
+        if p.col == 0 { (p.line > 0).then_some('\n') } else { self.lines[p.line][..p.col].chars().next_back() }
+    }
+
+    fn char_at(&self, p: Pos) -> Option<char> {
+        let s = &self.lines[p.line];
+        if p.col < s.len() { s[p.col..].chars().next() } else { (p.line + 1 < self.lines.len()).then_some('\n') }
+    }
+
+    /// Inizio della parola precedente (salta prima gli spazi).
+    pub fn word_left(&self, mut p: Pos) -> Pos {
+        while self.char_before(p).is_some_and(|c| class(c) == Class::Space) {
+            p = self.left(p);
+        }
+        if let Some(k) = self.char_before(p).map(class) {
+            while self.char_before(p).is_some_and(|c| class(c) == k && c != '\n') {
+                p = self.left(p);
+            }
+        }
+        p
+    }
+
+    /// Fine della parola successiva (salta poi gli spazi sulla stessa riga).
+    pub fn word_right(&self, mut p: Pos) -> Pos {
+        if self.char_at(p) == Some('\n') {
+            return self.right(p);
+        }
+        if let Some(k) = self.char_at(p).map(class) {
+            while self.char_at(p).is_some_and(|c| class(c) == k && c != '\n') {
+                p = self.right(p);
+            }
+        }
+        while self.char_at(p).is_some_and(|c| class(c) == Class::Space && c != '\n') {
+            p = self.right(p);
+        }
+        p
+    }
+
+    /// Inizio riga "intelligente": primo carattere non bianco, o colonna 0 se già lì.
+    pub fn home(&self, p: Pos) -> Pos {
+        let s = &self.lines[p.line];
+        let first = s.len() - s.trim_start().len();
+        Pos::new(p.line, if p.col == first { 0 } else { first })
+    }
+
+    pub fn end(&self, p: Pos) -> Pos {
+        Pos::new(p.line, self.lines[p.line].len())
+    }
+
+    /// Riga `p.line + delta` alla colonna visiva desiderata.
+    pub fn vertical(&mut self, p: Pos, delta: isize) -> Pos {
+        let goal = *self.goal.get_or_insert_with(|| vcol(&self.lines[p.line], p.col));
+        let line = (p.line as isize + delta).clamp(0, self.lines.len() as isize - 1) as usize;
+        if line == p.line {
+            return if delta < 0 { Pos::new(line, 0) } else { self.end(p) };
+        }
+        Pos::new(line, col_at(&self.lines[line], goal))
+    }
+
+    /// Sposta il cursore; senza `select` la selezione si annulla.
+    pub fn move_to(&mut self, p: Pos, select: bool) {
+        self.cursor = self.clamp(p);
+        if !select {
+            self.anchor = self.cursor;
+        }
+    }
+
+    pub fn select_all(&mut self) {
+        self.anchor = Pos::default();
+        self.cursor = Pos::new(self.lines.len() - 1, self.lines.last().map_or(0, String::len));
+    }
+
+    /// Seleziona la parola (o il gruppo di spazi/simboli) sotto `p`.
+    pub fn select_word(&mut self, p: Pos) {
+        let p = self.clamp(p);
+        let s = &self.lines[p.line];
+        let Some(k) = s[p.col..].chars().next().or_else(|| s[..p.col].chars().next_back()).map(class) else { return };
+        let mut a = p.col;
+        while let Some(c) = s[..a].chars().next_back().filter(|&c| class(c) == k) {
+            a -= c.len_utf8();
+        }
+        let mut b = p.col;
+        while let Some(c) = s[b..].chars().next().filter(|&c| class(c) == k) {
+            b += c.len_utf8();
+        }
+        self.anchor = Pos::new(p.line, a);
+        self.cursor = Pos::new(p.line, b);
+    }
+
+    // ---------- comandi di modifica ----------
+
+    pub fn backspace(&mut self, word: bool) {
+        if self.has_sel() {
+            self.insert("", Kind::Delete);
+            return;
+        }
+        let to = if word { self.word_left(self.cursor) } else { self.left(self.cursor) };
+        self.edit(to, self.cursor, "", Kind::Delete);
+    }
+
+    pub fn delete(&mut self, word: bool) {
+        if self.has_sel() {
+            self.insert("", Kind::Delete);
+            return;
+        }
+        let to = if word { self.word_right(self.cursor) } else { self.right(self.cursor) };
+        self.edit(self.cursor, to, "", Kind::Delete);
+    }
+
+    /// A capo mantenendo il rientro della riga.
+    pub fn newline(&mut self) {
+        let (a, _) = self.sel();
+        let s = &self.lines[a.line];
+        let indent: String = s[..a.col.min(s.len())].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+        self.insert(&format!("\n{indent}"), Kind::Other);
+    }
+
+    /// Righe coperte dalla selezione (la riga finale non conta se la selezione vi inizia a colonna 0).
+    fn sel_lines(&self) -> (usize, usize) {
+        let (a, b) = self.sel();
+        let last = if b.line > a.line && b.col == 0 { b.line - 1 } else { b.line };
+        (a.line, last)
+    }
+
+    /// Tab: con selezione su più righe rientra le righe, altrimenti inserisce il rientro.
+    pub fn indent(&mut self, unit: &str) {
+        let (a, b) = self.sel();
+        if a.line == b.line {
+            let unit = if unit == "\t" {
+                "\t".to_string()
+            } else {
+                let v = vcol(&self.lines[a.line], a.col);
+                " ".repeat(TAB - v % TAB)
+            };
+            self.insert(&unit, Kind::Other);
+            return;
+        }
+        let (first, last) = self.sel_lines();
+        self.map_lines(first, last, |l| if l.is_empty() { String::new() } else { format!("{unit}{l}") });
+    }
+
+    /// Shift+Tab: toglie un livello di rientro alle righe selezionate.
+    pub fn outdent(&mut self) {
+        let (first, last) = self.sel_lines();
+        self.map_lines(first, last, |l| {
+            if let Some(rest) = l.strip_prefix('\t') {
+                return rest.to_string();
+            }
+            let n = l.bytes().take(TAB).take_while(|&c| c == b' ').count();
+            l[n..].to_string()
+        });
+    }
+
+    /// Riscrive le righe `first..=last` in un solo passo di annulla, riselezionandole.
+    fn map_lines(&mut self, first: usize, last: usize, f: impl Fn(&str) -> String) {
+        let old: Vec<String> = self.lines[first..=last].to_vec();
+        let new: Vec<String> = old.iter().map(|l| f(l)).collect();
+        if old == new {
+            return;
+        }
+        let end = Pos::new(last, self.lines[last].len());
+        self.edit(Pos::new(first, 0), end, &new.join("\n"), Kind::Other);
+        self.anchor = Pos::new(first, 0);
+        self.cursor = Pos::new(last, self.lines[last].len());
+    }
+
+    /// Prossima occorrenza di `query` (senza distinzione maiuscole ASCII) dopo/prima di `from`,
+    /// ricominciando dall'altro capo. Restituisce (inizio, fine).
+    pub fn find(&self, query: &str, from: Pos, forward: bool) -> Option<(Pos, Pos)> {
+        if query.is_empty() || query.contains('\n') {
+            return None;
+        }
+        let q = query.as_bytes();
+        let n = self.lines.len();
+        let hits = |line: usize| -> Vec<usize> {
+            let b = self.lines[line].as_bytes();
+            if b.len() < q.len() {
+                return Vec::new();
+            }
+            (0..=b.len() - q.len()).filter(|&i| self.lines[line].is_char_boundary(i) && b[i..i + q.len()].eq_ignore_ascii_case(q)).collect()
+        };
+        let found = |line: usize, col: usize| Some((Pos::new(line, col), Pos::new(line, col + q.len())));
+        if forward {
+            for k in 0..=n {
+                let line = (from.line + k) % n;
+                for c in hits(line) {
+                    if k > 0 || c >= from.col {
+                        return found(line, c);
+                    }
+                }
+                if k == n {
+                    break;
+                }
+            }
+        } else {
+            for k in 0..=n {
+                let line = (from.line + n * 2 - k) % n;
+                for c in hits(line).into_iter().rev() {
+                    if k > 0 || c + q.len() <= from.col {
+                        return found(line, c);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Occorrenze di `query` nella riga (per evidenziarle).
+    pub fn line_hits(&self, line: usize, query: &str) -> Vec<usize> {
+        let q = query.as_bytes();
+        let b = self.lines[line].as_bytes();
+        if q.is_empty() || b.len() < q.len() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i + q.len() <= b.len() {
+            if self.lines[line].is_char_boundary(i) && b[i..i + q.len()].eq_ignore_ascii_case(q) {
+                out.push(i);
+                i += q.len();
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(b: &Buffer) -> (usize, usize) {
+        (b.cursor.line, b.cursor.col)
+    }
+
+    #[test]
+    fn insert_delete_and_lines() {
+        let mut b = Buffer::new("uno\r\ndue");
+        assert_eq!(b.lines, ["uno", "due"]);
+        b.move_to(Pos::new(0, 3), false);
+        b.insert("!", Kind::Type);
+        b.newline();
+        b.insert("x", Kind::Type);
+        assert_eq!(b.text(), "uno!\nx\ndue");
+        assert_eq!(at(&b), (1, 1));
+        b.backspace(false);
+        b.backspace(false);
+        assert_eq!(b.text(), "uno!\ndue");
+        b.move_to(Pos::new(0, 0), false);
+        b.move_to(Pos::new(1, 1), true);
+        assert_eq!(b.selected_text(), "uno!\nd");
+        b.insert("Z", Kind::Type);
+        assert_eq!(b.text(), "Zue");
+    }
+
+    #[test]
+    fn undo_redo_and_grouping() {
+        let mut b = Buffer::new("");
+        for c in "ciao mondo".chars() {
+            b.insert(&c.to_string(), Kind::Type);
+        }
+        assert!(b.modified());
+        // "ciao" e " mondo" sono due passi (lo spazio inizia una nuova parola).
+        assert!(b.undo());
+        assert_eq!(b.text(), "ciao");
+        assert!(b.undo());
+        assert_eq!(b.text(), "");
+        assert!(!b.modified());
+        assert!(b.redo());
+        assert!(b.redo());
+        assert_eq!(b.text(), "ciao mondo");
+        assert_eq!(at(&b), (0, 10));
+        // Backspace consecutivi = un passo.
+        b.backspace(false);
+        b.backspace(false);
+        b.backspace(false);
+        assert_eq!(b.text(), "ciao mo");
+        b.undo();
+        assert_eq!(b.text(), "ciao mondo");
+        // Una nuova modifica svuota il ripeti.
+        b.insert("!", Kind::Type);
+        assert!(!b.redo());
+    }
+
+    #[test]
+    fn saved_marker() {
+        let mut b = Buffer::new("a");
+        b.move_to(Pos::new(0, 1), false);
+        b.insert("b", Kind::Type);
+        b.mark_saved();
+        assert!(!b.modified());
+        // Dopo il salvataggio le battute non si fondono col passo salvato.
+        b.insert("c", Kind::Type);
+        assert!(b.modified());
+        b.undo();
+        assert!(!b.modified());
+        assert_eq!(b.text(), "ab");
+        b.undo();
+        assert!(b.modified());
+    }
+
+    #[test]
+    fn utf8_moves_and_words() {
+        let mut b = Buffer::new("città è_bella, ok");
+        b.move_to(Pos::new(0, 0), false);
+        let p = b.word_right(b.cursor);
+        assert_eq!(&b.lines[0][..p.col], "città ");
+        let p = b.word_right(p);
+        assert_eq!(&b.lines[0][..p.col], "città è_bella");
+        assert_eq!(b.left(Pos::new(0, 6)), Pos::new(0, 4));
+        assert_eq!(b.right(Pos::new(0, 4)), Pos::new(0, 6));
+        b.move_to(Pos::new(0, 8), false);
+        b.select_word(b.cursor);
+        assert_eq!(b.selected_text(), "è_bella");
+        b.move_to(Pos::new(0, b.lines[0].len()), false);
+        b.backspace(true);
+        assert_eq!(b.text(), "città è_bella, ");
+    }
+
+    #[test]
+    fn columns_and_vertical() {
+        assert_eq!(vcol("\tab", 1), 4);
+        assert_eq!(vcol("a\tb", 2), 4);
+        assert_eq!(vcol("漢x", 3), 2);
+        assert_eq!(col_at("\tab", 4), 1);
+        assert_eq!(col_at("\tab", 1), 0);
+        assert_eq!(col_at("漢x", 2), 3);
+        let mut b = Buffer::new("abcdef\nab\nabcdef");
+        b.move_to(Pos::new(0, 5), false);
+        let p = b.vertical(b.cursor, 1);
+        assert_eq!(p, Pos::new(1, 2));
+        b.move_to(p, false);
+        assert_eq!(b.vertical(b.cursor, 1), Pos::new(2, 5), "la colonna desiderata resta");
+    }
+
+    #[test]
+    fn indent_outdent_and_newline_indent() {
+        let mut b = Buffer::new("a\n  b\nc");
+        b.move_to(Pos::new(0, 0), false);
+        b.move_to(Pos::new(2, 0), true);
+        b.indent("    ");
+        assert_eq!(b.text(), "    a\n      b\nc");
+        b.outdent();
+        b.outdent();
+        assert_eq!(b.text(), "a\nb\nc");
+        b.undo();
+        assert_eq!(b.text(), "a\n  b\nc");
+        b.move_to(Pos::new(1, 3), false);
+        b.newline();
+        assert_eq!(b.text(), "a\n  b\n  \nc");
+        b.move_to(Pos::new(0, 1), false);
+        b.indent("    ");
+        assert_eq!(b.lines[0], "a   ");
+    }
+
+    #[test]
+    fn find_wraps_and_is_case_insensitive() {
+        let b = Buffer::new("Alfa beta\ngamma ALFA\nalfa");
+        let (s, _) = b.find("alfa", Pos::new(0, 1), true).unwrap();
+        assert_eq!(s, Pos::new(1, 6));
+        let (s, _) = b.find("alfa", Pos::new(2, 1), true).unwrap();
+        assert_eq!(s, Pos::new(0, 0), "riparte dall'inizio");
+        let (s, _) = b.find("alfa", Pos::new(1, 6), false).unwrap();
+        assert_eq!(s, Pos::new(0, 0));
+        assert!(b.find("zzz", Pos::default(), true).is_none());
+        assert_eq!(b.line_hits(1, "a"), vec![1, 4, 6, 9]);
+    }
+}
