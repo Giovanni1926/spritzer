@@ -1,0 +1,10 @@
+//! Adattatore Windows: finestra Win32, Direct2D/DirectWrite, ConPTY, WebView2, suoni.
+
+pub mod browser;
+pub mod clipboard;
+pub mod conpty;
+pub mod os;
+mod prompt;
+pub mod render;
+pub mod sound;
+pub mod window;

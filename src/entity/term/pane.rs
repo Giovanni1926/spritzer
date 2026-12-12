@@ -1,0 +1,1244 @@
+//! Stato VT di un pane: un `Terminal` libghostty-vt alimentato dall'output della ConPTY,
+//! e una cache di righe già pronte per il disegno (span di stile uniforme).
+//!
+//! I tipi libghostty-vt sono `!Send`: tutti i pane vivono sul thread UI.
+
+use libghostty_vt::error::Error as VtError;
+use libghostty_vt::render::{CellIterator, CursorVisualStyle, Dirty, RowIterator};
+use libghostty_vt::screen::{CellWide, GridRef, TrackedGridRef};
+use super::copy::{self, Motion};
+use super::osc::{OscScanner, Report};
+use libghostty_vt::fmt::Format;
+use libghostty_vt::selection::gesture::{Autoscroll, AutoscrollTickEvent, DragEvent, Gesture, Geometry, PressEvent, ReleaseEvent};
+use libghostty_vt::selection::{FormatOptions, Selection};
+use libghostty_vt::terminal::{Point, PointCoordinate, PointSpace};
+use std::time::Duration;
+use libghostty_vt::style::{RgbColor, Underline};
+use libghostty_vt::terminal::{ColorScheme, SizeReportSize};
+use libghostty_vt::{RenderState, Terminal, TerminalOptions};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+pub const FLAG_BOLD: u8 = 1;
+pub const FLAG_ITALIC: u8 = 2;
+pub const FLAG_UNDERLINE: u8 = 4;
+pub const FLAG_STRIKE: u8 = 8;
+pub const FLAG_FAINT: u8 = 16;
+
+/// Sequenza di celle contigue con lo stesso stile.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Span {
+    pub col: u16,
+    /// Larghezza in celle (2 per caratteri larghi).
+    pub cols: u16,
+    pub text: String,
+    pub fg: RgbColor,
+    /// `None` = sfondo predefinito del terminale (non serve disegnarlo).
+    pub bg: Option<RgbColor>,
+    pub flags: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CursorShape {
+    Block,
+    BlockHollow,
+    Bar,
+    Underline,
+}
+
+/// Link trovato in una riga del viewport (URL nel testo o hyperlink OSC 8).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkHit {
+    pub row: u16,
+    /// Prima e ultima cella del link (estremi inclusi).
+    pub start: u16,
+    pub end: u16,
+    pub url: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CursorInfo {
+    pub x: u16,
+    pub y: u16,
+    pub shape: CursorShape,
+    pub color: Option<RgbColor>,
+    pub wide: bool,
+}
+
+pub struct VtPane {
+    term: Terminal<'static, 'static>,
+    render: RenderState<'static>,
+    rows_it: RowIterator<'static>,
+    cells_it: CellIterator<'static>,
+    replies: Rc<RefCell<Vec<u8>>>,
+    title_changed: Rc<Cell<bool>>,
+    /// Griglia e dimensione della cella in pixel, per le risposte a `CSI 14/16/18 t`.
+    size_report: Rc<Cell<SizeReportSize>>,
+    /// Tema scuro, per la risposta a `CSI ? 996 n`.
+    dark: Rc<Cell<bool>>,
+    osc: OscScanner,
+    /// Righe pronte per il disegno, aggiornate solo dove sporche.
+    pub lines: Vec<Vec<Span>>,
+    pub cursor: Option<CursorInfo>,
+    pub fg: RgbColor,
+    pub bg: RgbColor,
+    pub title: String,
+    cols: u16,
+    rows: u16,
+    /// Coda di `\x1b[?9001` spezzata a cavallo di due chunk.
+    pending_tail: Vec<u8>,
+    scratch: String,
+    force_full: bool,
+    /// Selezione col mouse: macchina a stati di libghostty (click, doppio, triplo, trascinamento).
+    gesture: Gesture<'static>,
+    press_ev: PressEvent<'static>,
+    drag_ev: DragEvent<'static>,
+    release_ev: ReleaseEvent<'static>,
+    tick_ev: AutoscrollTickEvent<'static>,
+    /// C'è (probabilmente) una selezione installata nel terminale: evita di azzerarla a
+    /// ogni tasto. Il terminale può toglierla da solo (es. cambio di schermo).
+    selected: bool,
+    /// Per ogni riga del viewport, colonne selezionate (estremi inclusi).
+    pub sel_rows: Vec<Option<(u16, u16)>>,
+    /// Colore di evidenziazione della selezione (dal tema).
+    pub sel_color: RgbColor,
+    /// Copy mode (Ctrl+B [): cursore da tastiera e inizio della selezione.
+    copy: Option<CopyState>,
+    /// Cursore del copy mode nel viewport, se visibile.
+    pub copy_cursor: Option<(u16, u16)>,
+}
+
+/// Stato del copy mode. I riferimenti sono "tracciati": seguono il contenuto quando
+/// lo scrollback scorre o viene potato.
+struct CopyState {
+    cursor: TrackedGridRef,
+    anchor: Option<TrackedGridRef>,
+    /// Schermo (normale/alternativo) all'ingresso: se cambia, si esce.
+    alt: bool,
+}
+
+/// Esito di un `feed`.
+#[derive(Default, Debug)]
+pub struct FeedResult {
+    /// Risposte del terminale (DA, DSR, colori, dimensioni...) da scrivere nell'input del pane.
+    pub replies: Vec<u8>,
+    pub title_changed: bool,
+    /// Cartella corrente (OSC 7 / 9;9) e stato agente (OSC 7501) trovati nell'output.
+    pub reports: Vec<Report>,
+}
+
+impl VtPane {
+    pub fn new(cols: u16, rows: u16, scrollback: usize) -> libghostty_vt::error::Result<Self> {
+        let cols = cols.max(1);
+        let rows = rows.max(1);
+        let mut term = Terminal::new(TerminalOptions { cols, rows, max_scrollback: scrollback })?;
+        let replies: Rc<RefCell<Vec<u8>>> = Rc::default();
+        let title_changed: Rc<Cell<bool>> = Rc::default();
+        let size_report = Rc::new(Cell::new(SizeReportSize { rows, columns: cols, cell_width: 8, cell_height: 16 }));
+        let dark = Rc::new(Cell::new(true));
+        {
+            let r = replies.clone();
+            term.on_pty_write(move |_, data: &[u8]| r.borrow_mut().extend_from_slice(data))?;
+            let t = title_changed.clone();
+            term.on_title_changed(move |_| t.set(true))?;
+            term.on_xtversion(|_| Some(concat!("spritzer ", env!("CARGO_PKG_VERSION"))))?;
+            let s = size_report.clone();
+            term.on_size(move |_| Some(s.get()))?;
+            let d = dark.clone();
+            term.on_color_scheme(move |_| Some(if d.get() { ColorScheme::Dark } else { ColorScheme::Light }))?;
+        }
+        Ok(Self {
+            term,
+            render: RenderState::new()?,
+            rows_it: RowIterator::new()?,
+            cells_it: CellIterator::new()?,
+            replies,
+            title_changed,
+            size_report,
+            dark,
+            osc: OscScanner::default(),
+            lines: vec![Vec::new(); rows as usize],
+            cursor: None,
+            fg: RgbColor { r: 0xdd, g: 0xdd, b: 0xdd },
+            bg: RgbColor { r: 0x1e, g: 0x1e, b: 0x2e },
+            title: String::new(),
+            cols,
+            rows,
+            pending_tail: Vec::new(),
+            scratch: String::new(),
+            force_full: false,
+            gesture: Gesture::new()?,
+            press_ev: PressEvent::new()?,
+            drag_ev: DragEvent::new()?,
+            release_ev: ReleaseEvent::new()?,
+            tick_ev: AutoscrollTickEvent::new()?,
+            selected: false,
+            sel_rows: vec![None; rows as usize],
+            sel_color: RgbColor { r: 0x45, g: 0x47, b: 0x5a },
+            copy: None,
+            copy_cursor: None,
+        })
+    }
+
+    pub fn size(&self) -> (u16, u16) {
+        (self.cols, self.rows)
+    }
+
+    pub fn set_default_colors(&mut self, fg: RgbColor, bg: RgbColor) {
+        let _ = self.term.set_default_fg_color(Some(fg));
+        let _ = self.term.set_default_bg_color(Some(bg));
+    }
+
+    /// Applica tema: colori predefiniti, cursore e i 16 colori ANSI (gli altri 240 restano standard).
+    pub fn apply_theme(&mut self, fg: RgbColor, bg: RgbColor, cursor: RgbColor, ansi: &[RgbColor; 16]) {
+        self.set_default_colors(fg, bg);
+        self.dark.set((fg.r as u32 * 299 + fg.g as u32 * 587 + fg.b as u32 * 114) > (bg.r as u32 * 299 + bg.g as u32 * 587 + bg.b as u32 * 114));
+        let _ = self.term.set_default_cursor_color(Some(cursor));
+        if let Ok(mut palette) = self.term.default_color_palette() {
+            palette.0[..16].copy_from_slice(ansi);
+            let _ = self.term.set_default_color_palette(Some(palette));
+        }
+        // Forza il ridisegno completo con i nuovi colori.
+        self.lines.iter_mut().for_each(Vec::clear);
+        self.force_full = true;
+    }
+
+    /// Alimenta il terminale con byte dello stream (output del programma).
+    pub fn feed(&mut self, data: &[u8]) -> FeedResult {
+        let mut reports = Vec::new();
+        self.osc.feed(data, &mut reports);
+        let mut buf = std::mem::take(&mut self.pending_tail);
+        buf.extend_from_slice(data);
+        let keep = strip_win32_input_mode(&mut buf);
+        let split = buf.len() - keep;
+        self.term.vt_write(&buf[..split]);
+        self.pending_tail = buf[split..].to_vec();
+
+        let res = FeedResult {
+            replies: std::mem::take(&mut *self.replies.borrow_mut()),
+            title_changed: self.title_changed.replace(false),
+            reports,
+        };
+        if res.title_changed {
+            self.title = self.term.title().unwrap_or_default().to_string();
+        }
+        res
+    }
+
+    pub fn resize(&mut self, cols: u16, rows: u16, cell_w: u32, cell_h: u32) -> FeedResult {
+        let cols = cols.max(1);
+        let rows = rows.max(1);
+        self.size_report.set(SizeReportSize { rows, columns: cols, cell_width: cell_w, cell_height: cell_h });
+        if (cols, rows) != (self.cols, self.rows) {
+            let _ = self.term.resize(cols, rows, cell_w, cell_h);
+            self.cols = cols;
+            self.rows = rows;
+            self.lines.resize(rows as usize, Vec::new());
+            self.sel_rows.resize(rows as usize, None);
+        }
+        FeedResult { replies: std::mem::take(&mut *self.replies.borrow_mut()), ..Default::default() }
+    }
+
+    /// Scorre lo scrollback. Lo spostamento del viewport non marca le righe come sporche
+    /// nel render state, quindi forziamo un ridisegno completo.
+    pub fn scroll(&mut self, delta_rows: isize) {
+        self.term.scroll_viewport(libghostty_vt::terminal::ScrollViewport::Delta(delta_rows));
+        self.force_full = true;
+    }
+
+    pub fn scroll_to_bottom(&mut self) {
+        if self.is_scrolled() {
+            self.term.scroll_viewport(libghostty_vt::terminal::ScrollViewport::Bottom);
+            self.force_full = true;
+        }
+    }
+
+    /// True se il viewport non è in fondo (si sta guardando lo scrollback).
+    pub fn is_scrolled(&self) -> bool {
+        self.term.scrollbar().is_ok_and(|s| s.offset + s.len < s.total)
+    }
+
+    pub fn is_alt_screen(&self) -> bool {
+        matches!(self.term.active_screen(), Ok(libghostty_vt::screen::Screen::Alternate))
+    }
+
+    pub fn mode(&self, m: libghostty_vt::terminal::Mode) -> bool {
+        self.term.mode(m).unwrap_or(false)
+    }
+
+    pub fn terminal(&self) -> &Terminal<'static, 'static> {
+        &self.term
+    }
+
+    /// Testo delle ultime `n` righe dell'area attiva (non del viewport: vale anche se si sta
+    /// guardando lo scrollback o se il pane non è visibile), spazi finali tolti. Una chiamata
+    /// FFI per cella: da usare con parsimonia (vedi `term::prompt`).
+    pub fn bottom_text(&self, n: u16) -> Vec<String> {
+        use libghostty_vt::terminal::{Point, PointCoordinate};
+        let n = n.min(self.rows);
+        let mut out = Vec::with_capacity(n as usize);
+        for y in self.rows - n..self.rows {
+            let mut line = String::with_capacity(self.cols as usize);
+            for x in 0..self.cols {
+                let cell = self.term.grid_ref(Point::Active(PointCoordinate { x, y: y as u32 })).and_then(|g| g.cell());
+                let Ok(cell) = cell else { break };
+                if matches!(cell.wide(), Ok(CellWide::SpacerTail | CellWide::SpacerHead)) {
+                    continue;
+                }
+                line.push(cell.codepoint().ok().and_then(char::from_u32).filter(|c| *c != '\0').unwrap_or(' '));
+            }
+            line.truncate(line.trim_end().len());
+            out.push(line);
+        }
+        out
+    }
+
+    /// Aggiorna `lines`/`cursor` dalle righe sporche. Restituisce le righe ridisegnate
+    /// (vuoto se niente è cambiato).
+    pub fn refresh(&mut self) -> Vec<u16> {
+        let mut changed = Vec::new();
+        let Ok(snap) = self.render.update(&self.term) else { return changed };
+        let forced = std::mem::take(&mut self.force_full);
+        let dirty = if forced { Dirty::Full } else { snap.dirty().unwrap_or(Dirty::Full) };
+        // Cursore e cursore del copy mode si leggono a ogni frame, anche a schermo "pulito":
+        // ConPTY sposta il cursore senza riscrivere celle (es. spazio a fine riga, frecce) e
+        // libghostty non segna lo stato come sporco per un semplice movimento.
+        self.cursor = None;
+        if snap.cursor_visible().unwrap_or(false) && let Ok(Some(v)) = snap.cursor_viewport() {
+            let shape = match snap.cursor_visual_style() {
+                Ok(CursorVisualStyle::Bar) => CursorShape::Bar,
+                Ok(CursorVisualStyle::Underline) => CursorShape::Underline,
+                Ok(CursorVisualStyle::BlockHollow) => CursorShape::BlockHollow,
+                _ => CursorShape::Block,
+            };
+            let color = snap.cursor_color().ok().flatten();
+            self.cursor = Some(CursorInfo { x: v.x, y: v.y, shape, color, wide: v.at_wide_tail });
+        }
+
+        // Cursore del copy mode, in coordinate del viewport.
+        self.copy_cursor = self.copy.as_ref().and_then(|c| c.cursor.point(PointSpace::Viewport).ok().flatten()).map(|p| (p.x, p.y as u16));
+
+        if dirty == Dirty::Clean {
+            return changed;
+        }
+        if let Ok(c) = snap.colors() {
+            self.fg = c.foreground;
+            self.bg = c.background;
+        }
+        let (fg_def, bg_def) = (self.fg, self.bg);
+
+        let full = dirty == Dirty::Full;
+        let Ok(mut rows) = self.rows_it.update(&snap) else { return changed };
+        let mut y: u16 = 0;
+        while let Some(row) = rows.next() {
+            // Selezione: per tutte le righe, anche quelle non sporche (può cambiare da sola).
+            if let Some(s) = self.sel_rows.get_mut(y as usize) {
+                *s = row.selection().ok().flatten().map(|r| (r.start_x, r.end_x));
+            }
+            if full || row.dirty().unwrap_or(true) {
+                let mut spans = Vec::new();
+                if let Ok(mut cells) = self.cells_it.update(row) {
+                    let mut x: u16 = 0;
+                    let mut builder = SpanBuilder::default();
+                    while let Some(cell) = cells.next() {
+                        let col = x;
+                        x += 1;
+                        let wide = cell.raw_cell().and_then(|c| c.wide()).unwrap_or(CellWide::Narrow);
+                        if matches!(wide, CellWide::SpacerTail | CellWide::SpacerHead) {
+                            continue;
+                        }
+                        self.scratch.clear();
+                        let _ = cell.graphemes_utf8(&mut self.scratch);
+                        let style = if cell.has_styling().unwrap_or(false) { cell.style().ok() } else { None };
+                        let mut fg = cell.fg_color().ok().flatten().unwrap_or(fg_def);
+                        let mut bg = cell.bg_color().ok().flatten();
+                        let mut flags = 0u8;
+                        let mut invisible = false;
+                        if let Some(s) = style {
+                            if s.inverse {
+                                let old_bg = bg.unwrap_or(bg_def);
+                                bg = Some(fg);
+                                fg = old_bg;
+                            }
+                            if s.bold {
+                                flags |= FLAG_BOLD;
+                            }
+                            if s.italic {
+                                flags |= FLAG_ITALIC;
+                            }
+                            if s.faint {
+                                flags |= FLAG_FAINT;
+                            }
+                            if s.strikethrough {
+                                flags |= FLAG_STRIKE;
+                            }
+                            if s.underline != Underline::None {
+                                flags |= FLAG_UNDERLINE;
+                            }
+                            invisible = s.invisible;
+                        }
+                        if bg == Some(bg_def) {
+                            bg = None;
+                        }
+                        let text: &str = if self.scratch.is_empty() || invisible { " " } else { &self.scratch };
+                        let width = if wide == CellWide::Wide { 2 } else { 1 };
+                        builder.push(&mut spans, col, width, text, fg, bg, flags);
+                    }
+                    builder.finish(&mut spans);
+                }
+                if let Some(line) = self.lines.get_mut(y as usize) {
+                    *line = spans;
+                }
+                let _ = row.set_dirty(false);
+                changed.push(y);
+            }
+            y += 1;
+        }
+        let _ = snap.set_dirty(Dirty::Clean);
+        changed
+    }
+}
+
+/// Link cliccabili: hyperlink OSC 8 esposti da libghostty e URL trovati nel testo.
+impl VtPane {
+    /// Link sotto la cella del viewport `(x, y)`: prima l'hyperlink OSC 8 (se la cella ne
+    /// ha uno), altrimenti un URL riconosciuto nella riga. `None` se non c'è niente.
+    pub fn link_at(&self, cell: (u16, u16)) -> Option<LinkHit> {
+        let (x, y) = cell;
+        if let Some(uri) = self.hyperlink_uri_at(x, y) {
+            let (start, end) = self.hyperlink_range(x, y, &uri);
+            return Some(LinkHit { row: y, start, end, url: uri });
+        }
+        let row = self.viewport_row(y);
+        let text: String = row.iter().map(|(c, _, _)| *c).collect();
+        let chars: Vec<char> = text.chars().collect();
+        let ci = row.iter().position(|&(_, col, w)| x >= col && x < col + w)?;
+        let (cs, ce) = url_span_at(&chars, ci)?;
+        let start = row[cs].1;
+        let end = row[ce - 1].1 + row[ce - 1].2 - 1;
+        let url: String = chars[cs..ce].iter().collect();
+        Some(LinkHit { row: y, start, end, url })
+    }
+
+    /// URI dell'hyperlink OSC 8 della cella `(x, y)`, se presente.
+    fn hyperlink_uri_at(&self, x: u16, y: u16) -> Option<String> {
+        let gref = self.term.grid_ref(Point::Viewport(PointCoordinate { x, y: y as u32 })).ok()?;
+        read_hyperlink(&gref)
+    }
+
+    /// Estende l'hyperlink dalla cella `(x, y)` a tutte le celle contigue con la stessa URI.
+    fn hyperlink_range(&self, x: u16, y: u16, uri: &str) -> (u16, u16) {
+        let mut start = x;
+        let mut end = x;
+        while start > 0 && self.hyperlink_uri_at(start - 1, y).as_deref() == Some(uri) {
+            start -= 1;
+        }
+        while end < self.cols.saturating_sub(1) && self.hyperlink_uri_at(end + 1, y).as_deref() == Some(uri) {
+            end += 1;
+        }
+        (start, end)
+    }
+
+    /// Contenuto della riga del viewport `y` come `(carattere, colonna, larghezza)`.
+    fn viewport_row(&self, y: u16) -> Vec<(char, u16, u16)> {
+        let mut out = Vec::new();
+        let mut col: u16 = 0;
+        for x in 0..self.cols {
+            let Ok(gref) = self.term.grid_ref(Point::Viewport(PointCoordinate { x, y: y as u32 })) else { break };
+            let Ok(cell) = gref.cell() else { break };
+            let width = match cell.wide() {
+                Ok(CellWide::Wide) => 2,
+                Ok(CellWide::SpacerTail | CellWide::SpacerHead) => continue,
+                _ => 1,
+            };
+            let c = cell.codepoint().ok().and_then(char::from_u32).filter(|c| *c != '\0').unwrap_or(' ');
+            out.push((c, col, width));
+            col += width;
+        }
+        out
+    }
+}
+
+/// URI di un hyperlink da un `GridRef` (ritenta con un buffer più grande se serve).
+fn read_hyperlink(gref: &GridRef) -> Option<String> {
+    let mut buf = [0u8; 1024];
+    match gref.hyperlink_uri(&mut buf) {
+        Ok(n) if n > 0 => Some(String::from_utf8_lossy(&buf[..n]).into_owned()),
+        Err(VtError::OutOfSpace { required }) => {
+            let mut big = vec![0u8; required];
+            let n = gref.hyperlink_uri(&mut big).ok()?;
+            (n > 0).then(|| String::from_utf8_lossy(&big[..n]).into_owned())
+        }
+        _ => None,
+    }
+}
+
+/// Caratteri ammessi in uno schema URL (`http`, `https`, ...).
+fn is_url_scheme_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')
+}
+
+/// Fine di un URL che inizia a `i`: avanza finché non incontra spazi o delimitatori, poi
+/// toglie la punteggiatura finale (`.`, `,`, parentesi di chiusura...).
+fn url_end(chars: &[char], i: usize) -> usize {
+    let n = chars.len();
+    let mut end = i;
+    while end < n && !chars[end].is_whitespace() && !matches!(chars[end], '<' | '>' | '"' | '\'' | '`') {
+        end += 1;
+    }
+    while end > i {
+        let c = chars[end - 1];
+        if matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}') {
+            end -= 1;
+        } else {
+            break;
+        }
+    }
+    end
+}
+
+/// Intervallo `(inizio, fine)` in caratteri dell'URL che copre il carattere `i`, se c'è.
+/// Riconosce `scheme://`, `www.` e `mailto:`.
+fn url_span_at(chars: &[char], i: usize) -> Option<(usize, usize)> {
+    let n = chars.len();
+    if i >= n {
+        return None;
+    }
+    let mut p = 0;
+    while p < n {
+        if p + 2 < n && chars[p] == ':' && chars[p + 1] == '/' && chars[p + 2] == '/' {
+            let mut start = p;
+            while start > 0 && is_url_scheme_char(chars[start - 1]) {
+                start -= 1;
+            }
+            if start < p && (start..p).any(|k| chars[k].is_ascii_alphabetic()) {
+                let end = url_end(chars, p + 3);
+                if i >= start && i < end {
+                    return Some((start, end));
+                }
+                p = end.max(p + 1);
+                continue;
+            }
+        }
+        if p + 3 < n && chars[p] == 'w' && chars[p + 1] == 'w' && chars[p + 2] == 'w' && chars[p + 3] == '.' {
+            let end = url_end(chars, p + 4);
+            if i >= p && i < end {
+                return Some((p, end));
+            }
+            p = end.max(p + 1);
+            continue;
+        }
+        if p + 6 < n
+            && chars[p] == 'm'
+            && chars[p + 1] == 'a'
+            && chars[p + 2] == 'i'
+            && chars[p + 3] == 'l'
+            && chars[p + 4] == 't'
+            && chars[p + 5] == 'o'
+            && chars[p + 6] == ':'
+        {
+            let end = url_end(chars, p + 7);
+            if i >= p && i < end {
+                return Some((p, end));
+            }
+            p = end.max(p + 1);
+            continue;
+        }
+        p += 1;
+    }
+    None
+}
+
+/// Selezione e copy mode. Le coordinate `cell` sono nel viewport; `pos` è la posizione
+/// del puntatore in pixel relativa all'angolo in alto a sinistra della griglia.
+impl VtPane {
+    pub fn set_selection_color(&mut self, c: RgbColor) {
+        self.sel_color = c;
+    }
+
+    #[cfg(test)]
+    pub fn has_selection(&self) -> bool {
+        self.selected
+    }
+
+    pub fn clear_selection(&mut self) {
+        if self.selected {
+            let _ = self.term.set_selection(None);
+            self.selected = false;
+            self.force_full = true;
+        }
+    }
+
+    fn viewport_point(&self, (x, y): (u16, u16)) -> PointCoordinate {
+        PointCoordinate { x: x.min(self.cols.saturating_sub(1)), y: y.min(self.rows.saturating_sub(1)) as u32 }
+    }
+
+    /// Tasto sinistro premuto: il conteggio dei click (parola, riga) lo tiene la gesture.
+    pub fn mouse_press(&mut self, cell: (u16, u16), pos: (f64, f64), time: Duration, interval: Duration, distance: f64) {
+        let point = Point::Viewport(self.viewport_point(cell));
+        let Ok(gref) = self.term.grid_ref(point) else { return };
+        let ev = &mut self.press_ev;
+        let _ = ev
+            .set_position(pos.0, pos.1)
+            .and_then(|e| e.set_time(gesture_time(time)))
+            .and_then(|e| e.set_repeat_interval(interval))
+            .and_then(|e| e.set_repeat_distance(distance));
+        let sel = ev.apply(&mut self.gesture, &self.term, gref).ok().flatten();
+        // Click singolo: nessuna selezione (toglie quella precedente).
+        let _ = self.term.set_selection(sel.as_ref());
+        self.selected = sel.is_some();
+        self.force_full = true;
+    }
+
+    /// Trascinamento col tasto premuto. `rectangle` = selezione a blocco (Alt+trascinamento).
+    /// Restituisce la direzione di autoscroll richiesta.
+    pub fn mouse_drag(&mut self, cell: (u16, u16), pos: (f64, f64), geom: Geometry, rectangle: bool) -> Autoscroll {
+        let point = Point::Viewport(self.viewport_point(cell));
+        let Ok(gref) = self.term.grid_ref(point) else { return Autoscroll::None };
+        let _ = self.drag_ev.set_position(pos.0, pos.1);
+        let _ = self.drag_ev.set_rectangle(rectangle);
+        if let Ok(sel) = self.drag_ev.apply(&mut self.gesture, &self.term, gref, geom) && self.gesture.click_count(&self.term).unwrap_or(0) > 0 {
+            let _ = self.term.set_selection(sel.as_ref());
+            self.selected = sel.is_some();
+            self.force_full = true;
+        }
+        self.gesture.autoscroll(&self.term).unwrap_or(Autoscroll::None)
+    }
+
+    /// Passo di autoscroll (timer) durante un trascinamento oltre il bordo: scorre di una
+    /// riga e prolunga la selezione.
+    pub fn mouse_autoscroll(&mut self, cell: (u16, u16), pos: (f64, f64), geom: Geometry, rectangle: bool) -> Autoscroll {
+        let vp = self.viewport_point(cell);
+        let _ = self.tick_ev.set_position(pos.0, pos.1);
+        let _ = self.tick_ev.set_rectangle(rectangle);
+        if let Ok(Some(sel)) = self.tick_ev.apply(&mut self.gesture, &self.term, vp, geom) {
+            let _ = self.term.set_selection(Some(&sel));
+            self.selected = true;
+        }
+        self.force_full = true;
+        self.gesture.autoscroll(&self.term).unwrap_or(Autoscroll::None)
+    }
+
+    /// Estende la selezione esistente fino a `cell`, restando ancorata al punto in cui è
+    /// iniziata l'ultima selezione (Shift+click). False se non c'è un'ancora valida (in tal
+    /// caso chi chiama fa un press normale).
+    pub fn extend_selection(&mut self, cell: (u16, u16)) -> bool {
+        let point = Point::Viewport(self.viewport_point(cell));
+        let Ok(end) = self.term.grid_ref(point) else { return false };
+        let Ok(Some(anchor)) = self.gesture.anchor(&self.term) else { return false };
+        let sel = Selection::new(anchor, end, false);
+        let _ = self.term.set_selection(Some(&sel));
+        self.selected = true;
+        self.force_full = true;
+        true
+    }
+
+    /// Seleziona tutto il contenuto (scrollback compreso).
+    pub fn select_all(&mut self) {
+        if let Ok(Some(sel)) = self.term.select_all() {
+            let _ = self.term.set_selection(Some(&sel));
+            self.selected = true;
+            self.force_full = true;
+        }
+    }
+
+    /// Azzera la gesture di selezione: il prossimo click è un singolo click nuovo
+    /// (usato da Alt+trascinamento per forzare la selezione a blocco).
+    pub fn reset_selection_gesture(&mut self) {
+        self.gesture.reset(&self.term);
+    }
+
+    /// Porta il viewport in modo che la riga `row` (coordinate di schermo, scrollback compreso)
+    /// sia visibile in cima.
+    pub fn scroll_to_row(&mut self, row: usize) {
+        self.term.scroll_viewport(libghostty_vt::terminal::ScrollViewport::Row(row));
+        self.force_full = true;
+    }
+
+    /// Tutte le righe dell'area attiva (scrollback compreso), spazi finali tolti.
+    pub fn screen_rows(&self) -> Vec<String> {
+        let total = self.term.total_rows().unwrap_or(self.rows as usize) as u32;
+        (0..total)
+            .map(|y| {
+                let mut s: String = self.row_chars(y).into_iter().collect();
+                s.truncate(s.trim_end().len());
+                s
+            })
+            .collect()
+    }
+
+    pub fn mouse_release(&mut self, cell: (u16, u16)) {
+        let point = Point::Viewport(self.viewport_point(cell));
+        let gref = self.term.grid_ref(point).ok();
+        let _ = self.release_ev.apply(&mut self.gesture, &self.term, gref);
+    }
+
+    /// Testo selezionato pronto per gli appunti (righe a capo automatico riunite, spazi
+    /// finali tolti, CRLF). `None` se non c'è selezione o è vuota.
+    pub fn selection_text(&self) -> Option<String> {
+        if !self.selected {
+            return None;
+        }
+        let opts = FormatOptions::new().with_emit_format(Format::Plain).with_unwrap(true).with_trim(true);
+        let bytes = self.term.format_selection_alloc(None, opts).ok().flatten()?;
+        let text = copy::clipboard_text(&String::from_utf8_lossy(&bytes));
+        (!text.is_empty()).then_some(text)
+    }
+
+    // ---------- copy mode ----------
+
+    pub fn in_copy_mode(&self) -> bool {
+        self.copy.is_some()
+    }
+
+    /// True se in copy mode è iniziata una selezione (`v`/Spazio).
+    pub fn copy_selecting(&self) -> bool {
+        self.copy.as_ref().is_some_and(|c| c.anchor.is_some())
+    }
+
+    /// Entra in copy mode: cursore sul cursore del terminale, o in fondo al viewport se
+    /// si sta guardando lo scrollback.
+    pub fn enter_copy_mode(&mut self) -> bool {
+        let point = if self.is_scrolled() {
+            Point::Viewport(PointCoordinate { x: 0, y: self.rows.saturating_sub(1) as u32 })
+        } else {
+            let x = self.term.cursor_x().unwrap_or(0);
+            let y = self.term.cursor_y().unwrap_or(0);
+            Point::Active(PointCoordinate { x, y: y as u32 })
+        };
+        let Ok(cursor) = self.term.track_grid_ref(point) else { return false };
+        self.clear_selection();
+        self.copy = Some(CopyState { cursor, anchor: None, alt: self.is_alt_screen() });
+        self.force_full = true;
+        true
+    }
+
+    pub fn exit_copy_mode(&mut self) {
+        if self.copy.take().is_some() {
+            self.copy_cursor = None;
+            self.clear_selection();
+            self.scroll_to_bottom();
+            self.force_full = true;
+        }
+    }
+
+    /// Posizione del cursore del copy mode in coordinate di schermo (scrollback compreso).
+    fn copy_pos(&self) -> Option<(u16, u32)> {
+        let c = self.copy.as_ref()?;
+        if self.is_alt_screen() != c.alt {
+            return None;
+        }
+        c.cursor.point(PointSpace::Screen).ok().flatten().map(|p| (p.x, p.y))
+    }
+
+    /// Contenuto della riga `y` (coordinate di schermo), un carattere per cella.
+    fn row_chars(&self, y: u32) -> Vec<char> {
+        let mut out: Vec<char> = Vec::with_capacity(self.cols as usize);
+        for x in 0..self.cols {
+            let cell = self.term.grid_ref(Point::Screen(PointCoordinate { x, y })).and_then(|g| g.cell());
+            let c = match cell {
+                // Metà destra di un carattere largo: stessa classe del carattere.
+                Ok(cell) if matches!(cell.wide(), Ok(CellWide::SpacerTail)) => out.last().copied().unwrap_or(' '),
+                Ok(cell) => char::from_u32(cell.codepoint().unwrap_or(0)).filter(|c| *c != '\0').unwrap_or(' '),
+                Err(_) => ' ',
+            };
+            out.push(c);
+        }
+        out
+    }
+
+    /// Muove il cursore del copy mode; il viewport lo segue e la selezione si estende.
+    /// Esce dal copy mode se il cursore non è più valido (es. cambio di schermo).
+    pub fn copy_move(&mut self, m: Motion) {
+        let Some(pos) = self.copy_pos() else {
+            self.exit_copy_mode();
+            return;
+        };
+        let total = self.term.total_rows().unwrap_or(self.rows as usize) as u32;
+        let (x, y) = {
+            let row = |y: u32| self.row_chars(y);
+            let grid = copy::Grid { cols: self.cols, rows: total, page: self.rows as u32, row: &row };
+            copy::apply(m, pos, &grid)
+        };
+        if let Some(c) = self.copy.as_mut() {
+            let _ = c.cursor.set(&mut self.term, Point::Screen(PointCoordinate { x, y }));
+        }
+        self.copy_sync();
+    }
+
+    /// `v`/Spazio: inizia la selezione dal cursore, o la annulla se già iniziata.
+    pub fn copy_toggle_selection(&mut self) {
+        let Some((x, y)) = self.copy_pos() else { return };
+        let anchor = match self.copy.as_ref().and_then(|c| c.anchor.as_ref()) {
+            Some(_) => None,
+            None => self.term.track_grid_ref(Point::Screen(PointCoordinate { x, y })).ok(),
+        };
+        if anchor.is_none() {
+            self.clear_selection();
+        }
+        if let Some(c) = self.copy.as_mut() {
+            c.anchor = anchor;
+        }
+        self.copy_sync();
+    }
+
+    /// Porta il cursore nel viewport e aggiorna la selezione fra inizio e cursore.
+    fn copy_sync(&mut self) {
+        let Some((_, y)) = self.copy_pos() else { return };
+        let top = self
+            .term
+            .grid_ref(Point::Viewport(PointCoordinate { x: 0, y: 0 }))
+            .ok()
+            .and_then(|g| self.term.point_from_grid_ref(&g, PointSpace::Screen).ok().flatten())
+            .map_or(0, |p| p.y);
+        let new_top = copy::follow(top, self.rows as u32, y);
+        if new_top != top {
+            self.term.scroll_viewport(libghostty_vt::terminal::ScrollViewport::Delta(new_top as isize - top as isize));
+        }
+        if let Some(c) = self.copy.as_ref() && let Some(a) = c.anchor.as_ref() && let (Ok(Some(ga)), Ok(Some(gc))) = (a.snapshot(&self.term), c.cursor.snapshot(&self.term)) {
+            let sel = Selection::new(ga, gc, false);
+            let _ = self.term.set_selection(Some(&sel));
+            self.selected = true;
+        }
+        self.force_full = true;
+    }
+}
+
+/// Tempo per la gesture di selezione. Su Windows libghostty tratta il valore come un
+/// `std.time.Instant` di Zig, cioè tick di QueryPerformanceCounter, non nanosecondi:
+/// convertiamo il tempo trascorso in tick perché il doppio/triplo click funzioni.
+#[cfg(windows)]
+fn gesture_time(elapsed: Duration) -> Duration {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn QueryPerformanceFrequency(freq: *mut i64) -> i32;
+    }
+    static FREQ: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let freq = *FREQ.get_or_init(|| {
+        let mut f = 0i64;
+        let ok = unsafe { QueryPerformanceFrequency(&mut f) } != 0;
+        if ok && f > 0 { f as u64 } else { 1_000_000_000 }
+    });
+    Duration::from_nanos((elapsed.as_nanos() * freq as u128 / 1_000_000_000) as u64)
+}
+
+/// Altrove l'`Instant` di Zig conta nanosecondi.
+#[cfg(not(windows))]
+fn gesture_time(elapsed: Duration) -> Duration {
+    elapsed
+}
+
+impl Drop for VtPane {
+    fn drop(&mut self) {
+        // Libera i riferimenti tracciati finché il terminale è ancora vivo.
+        self.copy = None;
+        self.gesture.reset(&self.term);
+    }
+}
+
+/// Accorpa celle contigue con lo stesso stile che contengono un solo carattere ciascuna (il
+/// renderer mette ogni carattere sulla sua cella); celle larghe e grafemi composti restano
+/// isolati così il renderer le posiziona esattamente sulla griglia (font fallback, emoji).
+#[derive(Default)]
+struct SpanBuilder {
+    cur: Option<Span>,
+    /// `cur` ha un carattere per cella (nessuna cella larga o grafema composto).
+    cur_simple: bool,
+}
+
+impl SpanBuilder {
+    #[allow(clippy::too_many_arguments)]
+    fn push(
+        &mut self,
+        out: &mut Vec<Span>,
+        col: u16,
+        width: u16,
+        text: &str,
+        fg: RgbColor,
+        bg: Option<RgbColor>,
+        flags: u8,
+    ) {
+        let mut chars = text.chars();
+        let simple = width == 1 && chars.next().is_some() && chars.next().is_none();
+        if let Some(cur) = &mut self.cur {
+            let contiguous = cur.col + cur.cols == col;
+            if simple && self.cur_simple && contiguous && cur.fg == fg && cur.bg == bg && cur.flags == flags {
+                cur.text.push_str(text);
+                cur.cols += 1;
+                return;
+            }
+        }
+        self.finish(out);
+        self.cur = Some(Span { col, cols: width, text: text.to_string(), fg, bg, flags });
+        self.cur_simple = simple;
+    }
+
+    fn finish(&mut self, out: &mut Vec<Span>) {
+        if let Some(mut s) = self.cur.take() {
+            // Spazi su sfondo predefinito senza decorazioni: niente da disegnare.
+            let decorated = s.flags & (FLAG_UNDERLINE | FLAG_STRIKE) != 0;
+            if s.bg.is_none() && !decorated {
+                let trimmed = s.text.trim_end_matches(' ');
+                if trimmed.is_empty() {
+                    return;
+                }
+                if self.cur_simple && trimmed.len() < s.text.len() {
+                    // Un carattere per cella: ogni spazio tolto è una cella in meno.
+                    s.cols -= (s.text.len() - trimmed.len()) as u16;
+                    s.text.truncate(trimmed.len());
+                }
+            }
+            out.push(s);
+        }
+    }
+}
+
+/// ConPTY chiede `CSI ?9001 h/l` (win32-input-mode). Li rimuoviamo e inviamo VT standard,
+/// che ConPTY accetta comunque. Restituisce quanti byte finali vanno trattenuti
+/// perché potrebbero essere l'inizio di una sequenza spezzata.
+fn strip_win32_input_mode(buf: &mut Vec<u8>) -> usize {
+    const SEQ: &[u8] = b"\x1b[?9001";
+    let mut out = Vec::with_capacity(buf.len());
+    let mut i = 0;
+    while i < buf.len() {
+        if buf[i] == 0x1b {
+            let rest = &buf[i..];
+            if rest.len() > SEQ.len() && rest.starts_with(SEQ) && matches!(rest[SEQ.len()], b'h' | b'l') {
+                i += SEQ.len() + 1;
+                continue;
+            }
+            if rest.len() < SEQ.len() + 1 && SEQ.starts_with(&rest[..rest.len().min(SEQ.len())]) {
+                // Possibile sequenza incompleta in coda.
+                let keep = rest.len();
+                out.extend_from_slice(rest);
+                *buf = out;
+                return keep;
+            }
+        }
+        out.push(buf[i]);
+        i += 1;
+    }
+    *buf = out;
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text_of(p: &VtPane, y: usize) -> String {
+        let mut s = String::new();
+        for sp in &p.lines[y] {
+            while s.chars().count() < sp.col as usize {
+                s.push(' ');
+            }
+            s.push_str(&sp.text);
+        }
+        s
+    }
+
+    #[test]
+    fn strips_9001_even_across_chunks() {
+        let mut b = b"a\x1b[?9001hb\x1b[?9001lc".to_vec();
+        assert_eq!(strip_win32_input_mode(&mut b), 0);
+        assert_eq!(b, b"abc");
+        let mut b = b"x\x1b[?90".to_vec();
+        assert_eq!(strip_win32_input_mode(&mut b), 5);
+        let mut b = b"\x1b[1mok".to_vec();
+        assert_eq!(strip_win32_input_mode(&mut b), 0);
+        assert_eq!(b, b"\x1b[1mok");
+    }
+
+    #[test]
+    fn renders_styled_spans() {
+        let mut p = VtPane::new(20, 3, 100).unwrap();
+        p.feed(b"\x1b[?9001hHi \x1b[1;31mred\x1b[0m!\r\n\x1b[?90");
+        p.feed(b"01lnext");
+        let changed = p.refresh();
+        assert!(changed.contains(&0));
+        assert_eq!(text_of(&p, 0), "Hi red!");
+        assert_eq!(text_of(&p, 1), "next");
+        let red = p.lines[0].iter().find(|s| s.text == "red").expect("span red");
+        assert!(red.flags & FLAG_BOLD != 0);
+        assert!(red.fg.r > red.fg.g);
+        let c = p.cursor.unwrap();
+        assert_eq!((c.x, c.y), (4, 1));
+        // Nessun cambiamento -> nessuna riga da ridisegnare.
+        assert!(p.refresh().is_empty());
+    }
+
+    #[test]
+    fn wide_chars_are_isolated() {
+        let mut p = VtPane::new(10, 1, 0).unwrap();
+        p.feed("a中b".as_bytes());
+        p.refresh();
+        let spans = &p.lines[0];
+        let wide = spans.iter().find(|s| s.text == "中").unwrap();
+        assert_eq!((wide.col, wide.cols), (1, 2));
+        assert!(spans.iter().any(|s| s.text == "b" && s.col == 3));
+    }
+
+    #[test]
+    fn narrow_non_ascii_joins_spans() {
+        let mut p = VtPane::new(20, 1, 0).unwrap();
+        p.feed("a─è❯ b   ".as_bytes());
+        p.refresh();
+        let spans = &p.lines[0];
+        assert_eq!(spans.len(), 1, "{spans:?}");
+        assert_eq!((spans[0].col, spans[0].cols, spans[0].text.as_str()), (0, 6, "a─è❯ b"));
+    }
+
+    #[test]
+    fn answers_device_attributes() {
+        let mut p = VtPane::new(10, 2, 0).unwrap();
+        let r = p.feed(b"\x1b[c");
+        assert!(r.replies.starts_with(b"\x1b[?"), "{:?}", r.replies);
+    }
+
+    #[test]
+    fn tracks_title_and_cwd() {
+        let mut p = VtPane::new(10, 2, 0).unwrap();
+        let r = p.feed(b"\x1b]2;hello\x07\x1b]7;file://host/C:/work\x07");
+        assert!(r.title_changed);
+        assert_eq!(p.title, "hello");
+        assert_eq!(r.reports, [Report::Cwd("C:\\work".into())]);
+    }
+
+    #[test]
+    fn answers_color_and_size_queries() {
+        let mut p = VtPane::new(10, 2, 0).unwrap();
+        p.apply_theme(
+            RgbColor { r: 0xcd, g: 0xd6, b: 0xf4 },
+            RgbColor { r: 0x1e, g: 0x1e, b: 0x2e },
+            RgbColor { r: 0xf5, g: 0xe0, b: 0xdc },
+            &[RgbColor { r: 0, g: 0, b: 0 }; 16],
+        );
+        let r = p.feed(b"\x1b]11;?\x07");
+        let s = String::from_utf8_lossy(&r.replies);
+        assert!(s.starts_with("\x1b]11;rgb:1e1e/1e1e/2e2e"), "{s:?}");
+        let r = p.feed(b"\x1b]10;?\x1b\\");
+        assert!(String::from_utf8_lossy(&r.replies).contains("cdcd/d6d6/f4f4"), "{:?}", r.replies);
+        p.resize(30, 5, 9, 18);
+        let r = p.feed(b"\x1b[16t\x1b[18t");
+        let s = String::from_utf8_lossy(&r.replies);
+        assert!(s.contains("\x1b[6;18;9t") && s.contains("\x1b[8;5;30t"), "{s:?}");
+        let r = p.feed(b"\x1b[?996n");
+        assert_eq!(r.replies, b"\x1b[?997;1n");
+    }
+
+    fn press(p: &mut VtPane, cell: (u16, u16), ms: u64) {
+        let pos = (cell.0 as f64 * 8.0 + 2.0, cell.1 as f64 * 16.0 + 2.0);
+        p.mouse_press(cell, pos, Duration::from_millis(ms), Duration::from_millis(500), 4.0);
+        p.mouse_release(cell);
+    }
+
+    #[test]
+    fn mouse_word_and_line_selection() {
+        let mut p = VtPane::new(20, 3, 100).unwrap();
+        p.feed(b"hello world\r\nnext");
+        press(&mut p, (7, 0), 1000);
+        assert!(!p.has_selection());
+        assert_eq!(p.selection_text(), None);
+        press(&mut p, (7, 0), 1100);
+        assert_eq!(p.selection_text().as_deref(), Some("world"));
+        p.refresh();
+        assert_eq!(p.sel_rows[0], Some((6, 10)));
+        assert_eq!(p.sel_rows[1], None);
+        press(&mut p, (7, 0), 1200);
+        assert_eq!(p.selection_text().as_deref(), Some("hello world"));
+        p.clear_selection();
+        assert_eq!(p.selection_text(), None);
+    }
+
+    #[test]
+    fn mouse_drag_selects_cells() {
+        let mut p = VtPane::new(20, 3, 100).unwrap();
+        p.feed(b"hello world");
+        p.mouse_press((1, 0), (1.0 * 8.0 + 1.0, 2.0), Duration::from_millis(1000), Duration::from_millis(500), 4.0);
+        let geom = Geometry { columns: 20, cell_width: 8, padding_left: 0, screen_height: 48 };
+        let auto = p.mouse_drag((7, 0), (7.0 * 8.0 + 6.0, 8.0), geom, false);
+        assert_eq!(auto, Autoscroll::None);
+        p.mouse_release((7, 0));
+        assert_eq!(p.selection_text().as_deref(), Some("ello wo"));
+    }
+
+    #[test]
+    fn block_selection_selects_columns() {
+        let mut p = VtPane::new(20, 3, 100).unwrap();
+        p.feed(b"aaa bbb\r\nccc ddd");
+        p.mouse_press((1, 0), (1.0 * 8.0 + 1.0, 2.0), Duration::from_millis(1000), Duration::from_millis(500), 4.0);
+        let geom = Geometry { columns: 20, cell_width: 8, padding_left: 0, screen_height: 48 };
+        p.mouse_drag((5, 1), (5.0 * 8.0 + 6.0, 16.0), geom, true);
+        p.mouse_release((5, 1));
+        p.refresh();
+        // Rettangolo: entrambe le righe hanno colonne 1..=5 selezionate.
+        assert_eq!(p.sel_rows[0], Some((1, 5)));
+        assert_eq!(p.sel_rows[1], Some((1, 5)));
+    }
+
+    #[test]
+    fn extend_selection_keeps_anchor() {
+        let mut p = VtPane::new(20, 3, 100).unwrap();
+        p.feed(b"hello world");
+        p.mouse_press((1, 0), (1.0 * 8.0 + 1.0, 2.0), Duration::from_millis(1000), Duration::from_millis(500), 4.0);
+        let geom = Geometry { columns: 20, cell_width: 8, padding_left: 0, screen_height: 48 };
+        p.mouse_drag((3, 0), (3.0 * 8.0 + 6.0, 8.0), geom, false);
+        p.mouse_release((3, 0));
+        assert_eq!(p.selection_text().as_deref(), Some("ell"));
+        // Shift+click su (7,0): l'ancora resta (1,0), la fine si sposta.
+        assert!(p.extend_selection((7, 0)));
+        assert_eq!(p.selection_text().as_deref(), Some("ello wo"));
+    }
+
+    #[test]
+    fn select_all_covers_scrollback() {
+        let mut p = VtPane::new(10, 3, 100).unwrap();
+        for i in 0..6 {
+            p.feed(format!("line{i}\r\n").as_bytes());
+        }
+        p.select_all();
+        let text = p.selection_text().unwrap();
+        assert!(text.contains("line0") && text.contains("line5"), "{text:?}");
+    }
+
+    #[test]
+    fn screen_rows_reads_scrollback() {
+        let mut p = VtPane::new(10, 3, 100).unwrap();
+        for i in 0..5 {
+            if i > 0 {
+                p.feed(b"\r\n");
+            }
+            p.feed(format!("row{i}   ").as_bytes());
+        }
+        let rows = p.screen_rows();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[0], "row0");
+        assert_eq!(rows[4], "row4");
+    }
+
+    #[test]
+    fn copy_mode_selects_and_trims() {
+        let mut p = VtPane::new(20, 3, 100).unwrap();
+        p.feed(b"hello world   \r\nsecond line");
+        assert!(p.enter_copy_mode());
+        p.copy_move(Motion::Top);
+        p.copy_toggle_selection();
+        assert!(p.copy_selecting());
+        p.copy_move(Motion::LineEnd);
+        assert_eq!(p.selection_text().as_deref(), Some("hello world"));
+        p.copy_move(Motion::Down);
+        assert_eq!(p.selection_text().as_deref(), Some("hello world\r\nsecond line"));
+        p.refresh();
+        assert_eq!(p.copy_cursor, Some((10, 1)));
+        p.exit_copy_mode();
+        assert!(!p.in_copy_mode());
+        assert_eq!(p.selection_text(), None);
+    }
+
+    #[test]
+    fn copy_joins_soft_wrapped_lines() {
+        let mut p = VtPane::new(10, 3, 100).unwrap();
+        p.feed(b"abcdefghijklmno\r\nxy");
+        assert!(p.enter_copy_mode());
+        p.copy_move(Motion::Top);
+        p.copy_toggle_selection();
+        p.copy_move(Motion::Down);
+        p.copy_move(Motion::Down);
+        p.copy_move(Motion::LineEnd);
+        assert_eq!(p.selection_text().as_deref(), Some("abcdefghijklmno\r\nxy"));
+    }
+
+    #[test]
+    fn copy_mode_follows_scrollback() {
+        let mut p = VtPane::new(10, 3, 100).unwrap();
+        for i in 0..10 {
+            p.feed(format!("line{i}\r\n").as_bytes());
+        }
+        assert!(p.enter_copy_mode());
+        p.copy_move(Motion::Top);
+        p.refresh();
+        assert!(p.is_scrolled());
+        assert_eq!(p.copy_cursor, Some((0, 0)));
+        assert_eq!(text_of(&p, 0), "line0");
+        p.copy_move(Motion::WordNext);
+        p.copy_move(Motion::Bottom);
+        p.refresh();
+        assert!(!p.is_scrolled());
+        p.exit_copy_mode();
+    }
+
+    #[test]
+    fn bottom_text_reads_active_area() {
+        let mut p = VtPane::new(12, 3, 100).unwrap();
+        p.feed("uno\r\ndue  \r\n❯ 1. Sì".as_bytes());
+        assert_eq!(p.bottom_text(2), ["due", "❯ 1. Sì"]);
+        // Anche guardando lo scrollback si leggono le righe in fondo.
+        p.feed(b"\r\nquattro");
+        p.scroll(-1);
+        assert_eq!(p.bottom_text(9), ["due", "❯ 1. Sì", "quattro"]);
+    }
+
+    #[test]
+    fn url_detection_finds_span() {
+        let chars: Vec<char> = "vedi https://example.com/a-b e www.foo.org fine".chars().collect();
+        let i = chars.iter().position(|&c| c == 'h').unwrap();
+        let (s, e) = url_span_at(&chars, i).unwrap();
+        assert_eq!(chars[s..e].iter().collect::<String>(), "https://example.com/a-b");
+    }
+
+    #[test]
+    fn url_span_trims_trailing_punct() {
+        let chars: Vec<char> = "(https://a.b/c).".chars().collect();
+        let i = chars.iter().position(|&c| c == 'h').unwrap();
+        let (s, e) = url_span_at(&chars, i).unwrap();
+        assert_eq!(chars[s..e].iter().collect::<String>(), "https://a.b/c");
+    }
+
+    #[test]
+    fn link_at_finds_plain_url() {
+        let mut p = VtPane::new(40, 2, 0).unwrap();
+        p.feed(b"vai su https://example.com/path ora");
+        p.refresh();
+        let hit = p.link_at((10, 0)).unwrap();
+        assert_eq!(hit.url, "https://example.com/path");
+        assert_eq!((hit.start, hit.end), (7, 30));
+        assert!(p.link_at((2, 0)).is_none());
+    }
+
+    #[test]
+    fn link_at_finds_osc8_hyperlink() {
+        let mut p = VtPane::new(40, 2, 0).unwrap();
+        p.feed(b"a \x1b]8;;https://ex.com\x1b\\link\x1b]8;;\x1b\\ b");
+        p.refresh();
+        let hit = p.link_at((3, 0)).unwrap();
+        assert_eq!(hit.url, "https://ex.com");
+        assert_eq!((hit.start, hit.end), (2, 5));
+        assert!(p.link_at((0, 0)).is_none());
+    }
+
+    /// Un movimento del solo cursore (come lo spazio a fine riga via ConPTY, che non
+    /// riscrive celle) deve comunque aggiornare la posizione del cursore disegnato.
+    #[test]
+    fn cursor_moves_without_dirty_cells() {
+        let mut p = VtPane::new(20, 3, 0).unwrap();
+        p.feed(b"ab");
+        p.refresh();
+        assert_eq!(p.cursor.map(|c| (c.x, c.y)), Some((2, 0)));
+        p.feed(b"[C");
+        p.refresh();
+        assert_eq!(p.cursor.map(|c| (c.x, c.y)), Some((3, 0)));
+    }
+
+    #[test]
+    fn inverse_and_resize() {
+        let mut p = VtPane::new(10, 2, 0).unwrap();
+        p.feed(b"\x1b[7mX\x1b[0m");
+        p.refresh();
+        let x = &p.lines[0][0];
+        assert_eq!(x.text, "X");
+        assert!(x.bg.is_some());
+        p.resize(30, 5, 8, 16);
+        assert_eq!(p.size(), (30, 5));
+        assert_eq!(p.lines.len(), 5);
+    }
+}

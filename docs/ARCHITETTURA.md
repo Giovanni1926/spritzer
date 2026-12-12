@@ -1,0 +1,107 @@
+# Architettura: Entity-Boundary-Control
+
+Il codice è diviso in tre livelli, uno per cartella di `src/`. Lo scopo è poter cambiare
+interfaccia grafica e sistema operativo (macOS, Linux) e architettura (ARM64) toccando solo gli
+adattatori, senza riscrivere dominio e casi d'uso.
+
+```text
+src/
+├── entity/      dominio, indipendente dalla piattaforma
+├── control/     casi d'uso: App, input, PTY, workspace
+└── boundary/    tutto ciò che sta al confine con l'esterno
+    ├── ui/          widget disegnati dall'app (portabili)
+    ├── system/      sistemi esterni: git, consumo agenti, disco, programmi installati
+    ├── cli/         sottocomandi usati da altri programmi: statusline, hook, mcp
+    └── platform/    adattatori del sistema operativo
+        ├── mod.rs       facciata neutra: gfx, window, pty, clipboard, browser, sound, os
+        └── win32/       implementazione Windows (Win32, Direct2D, ConPTY, WebView2)
+```
+
+## I livelli
+
+**Entity** (`src/entity`): dati e regole che non dipendono da come vengono mostrati né da dove
+girano.
+
+| Modulo | Contenuto |
+|---|---|
+| `geom` | `Rect` e `Color` in DIP, `hex`/`rgb` |
+| `layout` | albero degli split stile tmux |
+| `theme`, `config`, `keymap`, `keys` | temi, `config.toml`, scorciatoie e codici dei tasti |
+| `term` | stato VT di un pane (libghostty-vt, portabile), scanner OSC, copy mode, riconoscimento dell'attesa input |
+| `text` | buffer dell'editor, evidenziazione sintattica, parser Markdown |
+| `file_tree` | albero dei file dell'explorer |
+
+**Control** (`src/control`): i casi d'uso.
+
+| Modulo | Contenuto |
+|---|---|
+| `input` | `Event` (tasti, mouse, timer, IME, risvegli), `Reply`, `Handler`, `Waker`, `Mods` |
+| `app` | `App`: riceve gli `Event`, decide usando le entity, chiede ai boundary di mostrare |
+| `pty` | coda `Inbox` fra i thread dei processi e il thread UI |
+| `workspace` | workspace, programmi da avviare, sidebar |
+
+**Boundary** (`src/boundary`): interfaccia utente, sistemi esterni e sistema operativo.
+
+## Regole di dipendenza
+
+1. `entity` non usa `control`, `boundary` né API di sistema.
+2. `control` e `boundary` (tranne `boundary/platform/`) non usano API di sistema (`windows::`,
+   `std::os::windows`, `webview2_com`) né il modulo `win32`: passano dai moduli neutri
+   riesportati da `boundary::platform`.
+3. Solo `boundary/platform/<sistema>/` conosce il sistema operativo.
+
+`scripts/check-layers.ps1` verifica le regole 1 e 2 (codice di uscita 1 se una è violata).
+
+`boundary` e `control` comunicano nei due sensi, come prevede il modello ECB: l'adattatore della
+finestra consegna gli eventi a un `control::input::Handler` (l'`App`), e l'`App` usa i servizi
+di `boundary` (disegno, finestra, PTY, browser, git).
+
+## Il flusso di un evento
+
+1. `boundary::platform::window::run` crea la finestra e gira il ciclo dei messaggi.
+2. Ogni messaggio Win32 diventa un `Event` neutro (`WM_KEYDOWN` → `Event::KeyDown { key, mods }`,
+   `WM_LBUTTONDBLCLK` → `Event::MouseDown { double: true, .. }`, `WM_COPYDATA` di un hook →
+   `Event::Hook`, ...). Le coordinate sono pixel dell'area client, i tasti sono i codici di
+   `entity::keys`.
+3. `App::handle` decide e risponde con `Reply::Handled`, `Reply::Default` (comportamento
+   predefinito del sistema) o `Reply::Cursor`.
+4. I thread di lavoro (PTY, git, consumo, browser) svegliano il thread UI con un `Waker`, che
+   arriva come `Event::Wake(Wake::Pty)` e simili.
+
+## Contratto per un nuovo sistema operativo
+
+Un port (macOS, Linux) aggiunge `boundary/platform/<sistema>/` e lo riesporta in
+`boundary/platform/mod.rs` sotto `#[cfg(...)]`, con la stessa API pubblica di `win32`:
+
+| Modulo | Cosa deve offrire | Su Windows | Candidati portabili |
+|---|---|---|---|
+| `gfx` | `Renderer` (font, metriche cella, frame), `Draw` (rettangoli, testo, glifi del terminale, forme), `Font`, `TextLayout`, `TextRun` | Direct2D + DirectWrite | wgpu + glyphon, Skia, Core Graphics/Core Text, Cairo/Pango |
+| `window` | `run`, `Window` (ridisegno, timer, cattura del mouse, titolo, IME, dialoghi), `mods` | Win32 | winit + rfd, AppKit, GTK |
+| `pty` | `Pty`, `Spawn`, `Job` | ConPTY + Job Object | `openpty`/`forkpty`, portable-pty |
+| `clipboard` | `get_text`, `set_text` | `CF_UNICODETEXT` | arboard |
+| `browser` | pannello del browser di debug | WebView2 | wry (WKWebView, WebKitGTK) |
+| `sound` | suoni di notifica | `PlaySoundW` | rodio, cpal |
+| `os` | processi senza console, fuso orario, distribuzioni WSL, canale hook → finestra | `CREATE_NO_WINDOW`, `GetTimeZoneInformation`, registro, `WM_COPYDATA` | flag vuoti, `localtime_r`, nessuna distribuzione, socket Unix |
+
+Su un sistema senza adattatore la compilazione si ferma con un `compile_error!` che rimanda a
+questo contratto.
+
+Restano legati a Windows, fuori da `platform`, solo dati e convenzioni: le cartelle
+`%APPDATA%`/`%LOCALAPPDATA%` in `config`, `persist`, `usage` e `statusline`, e i nomi delle shell
+(PowerShell, WSL) in `programs`. Un port li sostituisce con le cartelle e le shell del proprio
+sistema.
+
+## Architetture: ARM64
+
+Il codice non contiene assunzioni sull'architettura (nessun assembly, nessun `cfg(target_arch)`);
+il manifest dichiara `processorArchitecture="*"`. libghostty-vt è compilata da Zig, che fa la
+cross-compilazione da solo. Build per Windows ARM64:
+
+```powershell
+rustup target add aarch64-pc-windows-msvc
+.\scripts\build-arm64.ps1 -Check
+.\scripts\build-arm64.ps1
+```
+
+La build completa richiede anche i "MSVC ARM64 build tools" di Visual Studio (linker e librerie);
+`-Check` no.

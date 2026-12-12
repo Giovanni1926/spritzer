@@ -1,4 +1,8 @@
 fn main() {
+    // Le risorse Win32 servono solo all'eseguibile Windows (anche ARM64).
+    if std::env::var("CARGO_CFG_WINDOWS").is_err() {
+        return;
+    }
     // Icona, manifest (DPI PerMonitorV2, Common Controls v6) e version info nell'eseguibile.
     println!("cargo:rerun-if-changed=assets/spritzer.rc");
     println!("cargo:rerun-if-changed=assets/spritzer.manifest");

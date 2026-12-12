@@ -1,0 +1,25 @@
+//! Adattatori della piattaforma. Ogni sistema operativo ha il suo modulo; il resto dell'app
+//! usa solo i moduli neutri riesportati qui sotto, mai `win32` direttamente.
+//!
+//! Contratto per un nuovo backend (macOS, Linux): fornire moduli con la stessa API pubblica.
+//! - [`gfx`]: `Renderer` (font, metriche cella, frame), `Draw` (primitive in DIP con
+//!   colori `entity::geom::Color`), `Font`, `TextLayout`/`TextRun`.
+//! - [`window`]: `run` (ciclo eventi → `control::input::Handler`), `Window` (ridisegno,
+//!   timer, cattura del mouse, titolo, IME, dialoghi), `mods`.
+//! - [`pty`]: processi in una pseudo console (`Pty`, `Spawn`, `Job`).
+//! - [`clipboard`]: testo negli appunti.
+//! - [`browser`]: pannello del browser di debug.
+//! - [`sound`]: suoni di notifica.
+//! - [`os`]: processi senza console, fuso orario, programmi installati, canale degli hook.
+
+#[cfg(windows)]
+mod win32;
+
+#[cfg(windows)]
+pub use win32::{browser, clipboard, conpty as pty, os, render as gfx, sound, window};
+
+#[cfg(not(windows))]
+compile_error!(
+    "spritzer: nessun adattatore di piattaforma per questo sistema. Aggiungere un modulo accanto a \
+     `win32` con la stessa API (vedi il contratto sopra) e riesportarlo qui."
+);

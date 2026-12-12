@@ -1,0 +1,18 @@
+//! **Entity**: il dominio di spritzer, indipendente dalla piattaforma.
+//!
+//! Qui vivono i dati e le regole che non dipendono da come vengono mostrati né da dove
+//! girano: albero degli split, temi, configurazione, keymap, stato VT dei terminali
+//! (libghostty-vt, portabile), buffer di testo ed evidenziazione, albero dei file.
+//!
+//! Regola: nessun modulo di questo livello usa `windows`, `webview2_com` o
+//! `crate::boundary`/`crate::control`. Lo verifica `scripts/check-layers.ps1`.
+
+pub mod config;
+pub mod file_tree;
+pub mod geom;
+pub mod keymap;
+pub mod keys;
+pub mod layout;
+pub mod term;
+pub mod text;
+pub mod theme;

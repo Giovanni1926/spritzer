@@ -1,43 +1,30 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod app;
-mod config;
-mod sound;
-mod theme;
-mod usage;
-mod statusline;
-mod workspace;
-mod ui;
-mod explorer;
-mod git;
-mod persist;
-mod pty;
-#[allow(dead_code)]
-mod layout;
-#[allow(dead_code)]
-mod render;
-#[allow(dead_code)]
-mod term;
+mod boundary;
+mod control;
+mod entity;
+
+use boundary::cli::{hook, mcp, statusline};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--version") => println!("spritzer {}", env!("CARGO_PKG_VERSION")),
-        // Bridge statusLine di Claude Code (src/statusline.rs): JSON su stdin, nessuna finestra.
+        // Bridge statusLine di Claude Code (src/boundary/cli/statusline.rs): JSON su stdin, nessuna finestra.
         Some(statusline::SUBCOMMAND) => statusline::run(),
+        // Bridge hook di Claude Code (src/boundary/cli/hook.rs): stato "attende input" verso la finestra.
+        Some(hook::SUBCOMMAND) => hook::run(args.get(1).map(String::as_str)),
+        // Server MCP su stdio per gli agenti (src/boundary/cli/mcp.rs): comanda il browser di debug.
+        Some(mcp::SUBCOMMAND) => mcp::run(args.get(1).map(String::as_str)),
         _ => {
-            if let Err(e) = app::run() {
-                fatal(&e.message());
+            if let Err(e) = control::app::run() {
+                fatal(&e);
             }
         }
     }
 }
 
 fn fatal(msg: &str) {
-    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
-    let text: Vec<u16> = format!("{msg}\0").encode_utf16().collect();
-    unsafe {
-        MessageBoxW(None, windows::core::PCWSTR(text.as_ptr()), windows::core::w!("spritzer"), MB_OK | MB_ICONERROR);
-    }
+    boundary::platform::os::fatal_message(msg);
     std::process::exit(1);
 }

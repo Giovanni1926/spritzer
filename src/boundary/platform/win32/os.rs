@@ -1,0 +1,131 @@
+//! Servizi del sistema operativo usati fuori dalla finestra: processi senza console, fuso
+//! orario, registro (distribuzioni WSL), messaggio di errore fatale e canale degli hook.
+
+use std::process::Command;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, IsWindow, MB_ICONERROR, MB_OK, MessageBoxW, SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WM_COPYDATA,
+};
+use windows::core::{HSTRING, w};
+
+/// Il processo figlio parte senza aprire una finestra di console.
+pub fn no_console(cmd: &mut Command) -> &mut Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW)
+}
+
+/// Il processo figlio è staccato dalla console di chi lo avvia (sopravvive alla sua chiusura).
+pub fn detached(cmd: &mut Command) -> &mut Command {
+    use std::os::windows::process::CommandExt;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+}
+
+/// Scarto del fuso locale da UTC in secondi (ora legale compresa), al momento della chiamata.
+pub fn local_offset() -> i64 {
+    use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+    let mut tz = TIME_ZONE_INFORMATION::default();
+    let id = unsafe { GetTimeZoneInformation(&mut tz) };
+    if id == u32::MAX {
+        return 0;
+    }
+    let bias = tz.Bias + if id == 2 { tz.DaylightBias } else { tz.StandardBias };
+    -(bias as i64) * 60
+}
+
+/// Distribuzioni WSL registrate per l'utente: (GUID, nome) e GUID della predefinita.
+pub fn wsl_distros() -> (Vec<(String, String)>, Option<String>) {
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
+    };
+    use windows::core::{PCWSTR, PWSTR};
+    let read_sz = |key: HKEY, sub: PCWSTR, value: PCWSTR| -> Option<String> {
+        let mut buf = [0u16; 512];
+        let mut len = (buf.len() * 2) as u32;
+        let r = unsafe { RegGetValueW(key, sub, value, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as _), Some(&mut len)) };
+        if r.is_err() {
+            return None;
+        }
+        let n = (len as usize / 2).min(buf.len());
+        Some(String::from_utf16_lossy(&buf[..n]).trim_end_matches('\0').to_string())
+    };
+    let mut key = HKEY::default();
+    let r = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Lxss"), None, KEY_READ, &mut key) };
+    if r.is_err() {
+        return (Vec::new(), None);
+    }
+    let default = read_sz(key, PCWSTR::null(), w!("DefaultDistribution"));
+    let mut entries = Vec::new();
+    for i in 0.. {
+        let mut name = [0u16; 256];
+        let mut len = name.len() as u32;
+        let r = unsafe { RegEnumKeyExW(key, i, Some(PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None) };
+        if r.is_err() {
+            break;
+        }
+        let guid = String::from_utf16_lossy(&name[..len as usize]);
+        let sub: Vec<u16> = guid.encode_utf16().chain(Some(0)).collect();
+        if let Some(dn) = read_sz(key, PCWSTR(sub.as_ptr()), w!("DistributionName")) {
+            entries.push((guid, dn));
+        }
+    }
+    let _ = unsafe { RegCloseKey(key) };
+    (entries, default)
+}
+
+/// Mostra un errore che impedisce l'avvio (nessuna finestra dell'app esiste ancora).
+pub fn fatal_message(msg: &str) {
+    unsafe {
+        MessageBoxW(None, &HSTRING::from(msg), w!("spritzer"), MB_OK | MB_ICONERROR);
+    }
+}
+
+// ---------- canale degli hook: `spritzer.exe hook` → finestra principale ----------
+
+/// `dwData` dei messaggi `WM_COPYDATA` del bridge ("SPH" + versione 1).
+const COPYDATA_TAG: usize = 0x5350_4801;
+const SEND_TIMEOUT_MS: u32 = 1000;
+
+/// Consegna `data` alla finestra principale `window` (id da `Window::id`, passato ai processi
+/// figli nell'ambiente). False se la finestra non esiste più o non è di spritzer.
+pub fn send_to_window(window: isize, data: &[u8]) -> bool {
+    let hwnd = HWND(window as _);
+    // SAFETY: chiamate su un handle di finestra qualsiasi: se non è valido falliscono.
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            return false;
+        }
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(hwnd, &mut class) as usize;
+        if String::from_utf16_lossy(&class[..n.min(class.len())]) != super::window::CLASS_NAME_STR {
+            return false;
+        }
+        let cds = COPYDATASTRUCT { dwData: COPYDATA_TAG, cbData: data.len() as u32, lpData: data.as_ptr() as *mut _ };
+        let r = SendMessageTimeoutW(
+            hwnd,
+            WM_COPYDATA,
+            WPARAM(0),
+            LPARAM(&cds as *const _ as isize),
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            SEND_TIMEOUT_MS,
+            None,
+        );
+        r.0 != 0
+    }
+}
+
+/// Dati di un `WM_COPYDATA` del bridge (lato app).
+///
+/// # Safety
+/// `lp` deve essere l'`LPARAM` di un `WM_COPYDATA` appena ricevuto (puntatore valido per la
+/// durata della gestione del messaggio).
+pub(super) unsafe fn read_copydata<'a>(lp: LPARAM) -> Option<&'a [u8]> {
+    let cds = unsafe { (lp.0 as *const COPYDATASTRUCT).as_ref() }?;
+    if cds.dwData != COPYDATA_TAG || cds.lpData.is_null() || cds.cbData > 256 {
+        return None;
+    }
+    Some(unsafe { std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize) })
+}

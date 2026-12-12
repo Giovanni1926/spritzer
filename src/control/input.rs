@@ -1,0 +1,137 @@
+//! Eventi in ingresso al controllo, indipendenti dalla piattaforma.
+//!
+//! L'adattatore della finestra (`boundary::platform::window`) traduce i messaggi del sistema
+//! operativo in [`Event`] e li passa a un [`Handler`] (l'`App`); i thread di lavoro (PTY, git,
+//! consumo, browser) svegliano il thread UI con un [`Waker`].
+//!
+//! Coordinate: pixel fisici dell'area client; la conversione in DIP la fa chi le riceve, che
+//! conosce il DPI del renderer. Tasti: codici della tabella [`crate::entity::keymap::key`]
+//! (numerazione dei virtual-key di Windows, che un port mappa dai propri codici).
+
+use crate::entity::term::prompt::Signal;
+use std::sync::Arc;
+
+/// Modificatori premuti al momento dell'evento.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mods {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// Tasto Windows / Command.
+    pub meta: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Middle,
+    Right,
+}
+
+/// Motivo per cui un thread di lavoro sveglia il thread UI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wake {
+    /// Output o uscita di un processo in coda (`control::pty::Inbox`).
+    Pty,
+    /// Dati nuovi della barra o del pannello consumo.
+    Usage,
+    /// Risultati nuovi del thread git.
+    Git,
+    /// Rimozioni di worktree in attesa da elaborare.
+    GitRemovals,
+    /// Il browser di debug ha cambiato note, errori o visibilità.
+    Browser,
+}
+
+/// Maniglia `Send` con cui un thread qualsiasi sveglia il thread UI. Quella vuota
+/// (`Waker::default()`) non fa niente (test, nessuna finestra).
+#[derive(Clone, Default)]
+pub struct Waker(Option<Arc<dyn Fn(Wake) + Send + Sync>>);
+
+impl Waker {
+    pub fn new(f: impl Fn(Wake) + Send + Sync + 'static) -> Self {
+        Self(Some(Arc::new(f)))
+    }
+
+    pub fn wake(&self, w: Wake) {
+        if let Some(f) = &self.0 {
+            f(w);
+        }
+    }
+}
+
+/// Aggiornamento della composizione IME letto dalla piattaforma.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ImeUpdate {
+    /// Testo confermato da scrivere al terminale, se c'è.
+    pub result: Option<String>,
+    /// Testo in composizione.
+    pub text: String,
+    /// Attributi IME allineati ai caratteri (0 = input, 1 = convertito e selezionato, ...).
+    pub attrs: Vec<u8>,
+    /// Posizione del caret IME, in caratteri.
+    pub caret: usize,
+}
+
+/// Evento in ingresso. Coordinate in pixel fisici dell'area client.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    Wake(Wake),
+    Timer(usize),
+    /// Segnale di un hook di Claude Code (`spritzer.exe hook`) per un pane.
+    Hook { pane: u32, sig: Signal },
+    Paint,
+    /// Nuova dimensione dell'area client, in pixel.
+    Resize { w: u32, h: u32 },
+    DpiChanged(f32),
+    /// La finestra ha preso (`true`) o perso il focus della tastiera.
+    Focus(bool),
+    ImeStart,
+    ImeComposition(ImeUpdate),
+    ImeEnd,
+    /// Carattere UTF-16 consegnato dall'IME uno alla volta.
+    ImeChar(u16),
+    KeyDown { key: u16, mods: Mods },
+    /// Unità UTF-16 di un carattere digitato; `sys` = con Alt (menu di sistema).
+    Char { unit: u16, sys: bool },
+    MouseDown { button: MouseButton, x: i32, y: i32, double: bool, mods: Mods },
+    MouseUp { button: MouseButton, x: i32, y: i32, mods: Mods },
+    MouseMove { x: i32, y: i32, mods: Mods },
+    /// Rotella verticale (`delta` in unità di 120 per scatto).
+    Wheel { delta: i32, x: i32, y: i32, mods: Mods },
+    MouseLeave,
+    /// Il mouse catturato è stato perso (Alt+Tab, popup...).
+    CaptureLost,
+    /// Che cursore mostrare nel punto (risposta [`Reply::Cursor`]).
+    QueryCursor { x: i32, y: i32 },
+    /// Richiesta di chiusura della finestra.
+    Close,
+}
+
+/// Forma del puntatore del mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CursorKind {
+    Arrow,
+    Hand,
+    IBeam,
+    SizeWE,
+    SizeNS,
+}
+
+/// Risposta del controllo a un evento.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reply {
+    /// Gestito: la piattaforma non fa altro.
+    Handled,
+    /// Non gestito: comportamento predefinito della piattaforma.
+    Default,
+    /// Cursore da mostrare (risposta a [`Event::QueryCursor`]).
+    Cursor(CursorKind),
+}
+
+/// Chi riceve gli eventi della finestra (l'`App`).
+pub trait Handler {
+    fn handle(&mut self, ev: Event) -> Reply;
+    /// Fine del ciclo di eventi: libera processi e risorse.
+    fn shutdown(&mut self);
+}

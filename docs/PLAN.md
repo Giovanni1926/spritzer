@@ -1,4 +1,4 @@
-> **Nota (2026-12-11):** herdr-core (`hc`) è stato rimosso su richiesta dell'utente. I terminali girano in ConPTY gestite da spritzer (`src/pty/`), il layout è in `%APPDATA%\spritzer\layout.json`, stato agenti e cartella si leggono dallo stream (OSC 7501, OSC 7, OSC 9;9). Le parti del piano che parlano di `hc` sono storiche. Vedi [STATO.md](STATO.md).
+> **Nota (2026-12-11):** herdr-core (`hc`) è stato rimosso su richiesta dell'utente. I terminali girano in ConPTY gestite da spritzer (`src/boundary/platform/win32/conpty.rs`), il layout è in `%APPDATA%\spritzer\layout.json`, stato agenti e cartella si leggono dallo stream (OSC 7501, OSC 7, OSC 9;9). Le parti del piano che parlano di `hc` sono storiche. Vedi [STATO.md](STATO.md).
 
 # Spritzer — piano
 

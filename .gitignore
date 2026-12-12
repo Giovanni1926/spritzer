@@ -3,3 +3,4 @@
 *.pdb
 .zig-cache/
 zig-out/
+.claude/worktrees/

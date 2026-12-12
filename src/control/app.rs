@@ -1,0 +1,2682 @@
+//! Finestra Win32 di spritzer: pane disegnati con Direct2D, terminali in ConPTY locali.
+//!
+//! Thread: il thread UI possiede finestra, pane (libghostty-vt è `!Send`) e layout. Ogni pane
+//! ha un thread lettore (output della ConPTY) e un thread che attende l'uscita del processo:
+//! entrambi accodano in `Inbox` e svegliano la UI con `PostMessageW(WM_PTY)`.
+
+use crate::boundary::platform::gfx::{Renderer, hex, rgb};
+use crate::boundary::platform::pty::{Job, Pty, Spawn};
+use crate::boundary::platform::window::{self, Window};
+use crate::boundary::platform::{browser, clipboard, sound};
+use crate::boundary::system::persist::{self, Saved, SavedPane};
+use crate::boundary::system::usage;
+use crate::boundary::ui::header::{self, CursorKind, MenuCmd, Rename, RenameKey};
+use crate::boundary::ui::launcher::{Launcher, LauncherEvent};
+use crate::boundary::ui::menu::{Menu, MenuEvent, MenuItem, OpenMenu};
+use crate::control::input::{Event, Handler, Mods, MouseButton, Reply, Wake};
+use crate::control::pty::{Event as PtyEvent, Inbox};
+use crate::control::workspace::{self, Program, Tab};
+use crate::entity::config::Config;
+use crate::entity::keymap::{Action, Chord, Keymap};
+use crate::entity::layout::{Axis, Dir, Layout, PaneId, Rect};
+use crate::entity::term::osc::Report;
+use crate::entity::term::pane::VtPane;
+use crate::entity::term::prompt::{self, Infer};
+use crate::entity::theme::{self, Theme};
+use libghostty_vt::key;
+use libghostty_vt::style::RgbColor;
+use libghostty_vt::terminal::Mode;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+mod browser_panel;
+mod git_glue;
+mod ime;
+mod links;
+mod selection;
+mod search;
+
+/// Intervallo minimo fra due frame dovuti all'output dei pane (~120 al secondo).
+const MIN_FRAME: Duration = Duration::from_millis(8);
+/// Con output continuo WM_PAINT (priorità bassa) può restare indietro: oltre questo tempo
+/// senza frame si disegna subito.
+const MAX_FRAME_GAP: Duration = Duration::from_millis(50);
+/// Timer del prossimo frame quando l'output arriva più in fretta di `MIN_FRAME`.
+const FRAME_TIMER: usize = 0x5F01;
+/// Timer delle letture dello schermo per lo stato "attende input" (src/entity/term/prompt.rs).
+const TIMER_PROMPT: usize = 0x5350;
+const STATUS_H: f32 = 22.0;
+const TAB_H: f32 = 28.0;
+/// Caratteri al massimo nell'etichetta di una tab (nome del terminale).
+const TAB_NAME_MAX: usize = 28;
+/// Spazio fra terminali e pannello browser (è anche la presa del divisore).
+const BROWSER_GAP: f32 = 4.0;
+/// Larghezza minima del pannello browser e dei terminali accanto (DIP).
+const BROWSER_MIN_W: f32 = 320.0;
+const SIDEBAR_ROW_H: f32 = 40.0;
+/// Larghezza dei pulsanti `+` e `▾` dopo l'ultima tab.
+const PLUS_W: f32 = 24.0;
+/// Dimensione minima (colonne × righe) di un terminale nuovo nella pagina: se lo split la
+/// darebbe più piccola, il terminale va in una tab.
+const MIN_NEW_COLS: f32 = 40.0;
+const MIN_NEW_ROWS: f32 = 8.0;
+/// Pulsante «» N» alla fine della barra delle tab quando i terminali non ci stanno tutti.
+const MORE_W: f32 = 44.0;
+/// Spazio fra due tab.
+const TAB_GAP: f32 = 4.0;
+const MENU_W: f32 = 20.0;
+const GAP: f32 = 1.0;
+/// Mezza larghezza (DIP) della zona sensibile dei divisori fra pane, oltre al gap visivo.
+const DIVIDER_SLOP: f32 = 3.0;
+/// Lato minimo (DIP) di un pane durante il trascinamento di un divisore.
+const MIN_PANE_DIP: f32 = 60.0;
+/// Griglia con cui parte un processo, prima che `relayout` gli dia quella del pane.
+const INITIAL_SIZE: (u16, u16) = (80, 24);
+const SETTINGS_ROWS: [&str; 13] = [
+    "Tema",
+    "Font",
+    "Dimensione font",
+    "Suono: agente ha finito",
+    "Suono: agente attende il tuo input",
+    "Suona solo se non stai guardando l'agente",
+    "Barra consumo agenti",
+    // Righe 7-9: barra consumo (src/boundary/system/usage.rs, src/boundary/cli/statusline.rs).
+    "Piano Claude",
+    "Piano Codex",
+    "Collega Claude Code (statusLine)",
+    // Riga 10: hook "attende input" (src/boundary/cli/hook.rs).
+    "Collega Claude Code (hook attesa input)",
+    // Riga 11: smistamento dei link cliccabili.
+    "Apertura dei link",
+    // Riga 12: terminali affiancati al massimo (gli altri come tab).
+    "Terminali affiancati nella pagina",
+];
+
+/// Come interpretare l'id scelto nel menu a comparsa aperto.
+enum MenuCtx {
+    /// Menu dell'intestazione di un pane.
+    Header,
+    /// Menu `▾` della barra delle tab, aperto in (x, y) DIP.
+    Plus((f32, f32)),
+    /// Scelta del programma per un nuovo workspace nella cartella indicata.
+    Program {
+        folder: String,
+    },
+    /// Menu «» N» della barra delle tab: tutti i terminali del workspace (id = indice + 1).
+    Tabs(Vec<PaneId>),
+}
+
+/// Barra delle tab calcolata: tab visibili, pulsante del menu con tutti i terminali se non ci
+/// stanno, e dove iniziano i pulsanti `+` e `▾`.
+struct TabBar {
+    tabs: Vec<(PaneId, String, Rect)>,
+    /// Pulsante «» N» e numero di terminali rimasti fuori.
+    more: Option<(Rect, usize)>,
+    end: f32,
+}
+
+struct PaneState {
+    vt: VtPane,
+    pty: Pty,
+    /// Programma con cui il pane è stato avviato (si riavvia uguale alla riapertura).
+    program: Program,
+    /// Stato agente: idle/working/done/blocked/error. Da OSC 7501 o, per Claude Code e Codex
+    /// che non lo inviano, da titolo, schermo e hook (vedi `infer`).
+    state: Option<String>,
+    /// `app` dell'ultimo OSC 7501; `reported` = il programma ha inviato almeno un OSC 7501.
+    reported_app: Option<String>,
+    reported: bool,
+    /// Stato ricavato senza OSC 7501 (titolo, schermo, hook): src/entity/term/prompt.rs.
+    infer: Infer,
+    /// Cartella corrente: quella di avvio, poi aggiornata da OSC 7 / OSC 9;9.
+    cwd: String,
+}
+
+impl PaneState {
+    /// App in esecuzione: dichiarata via OSC 7501, altrimenti dal programma avviato o dal titolo.
+    fn app(&self) -> Option<&str> {
+        self.reported_app.as_deref().or(self.program.app()).or_else(|| match usage::detect(None, &self.vt.title) {
+            Some(usage::Agent::Claude) => Some("claude-code"),
+            Some(usage::Agent::Codex) => Some("codex"),
+            None => None,
+        })
+    }
+
+    fn write(&self, bytes: &[u8]) {
+        let _ = self.pty.write(bytes);
+    }
+
+    /// Stato da ricavare senza OSC 7501: Claude Code o Codex che non l'hanno mai inviato.
+    fn infers(&self) -> bool {
+        !self.reported && matches!(self.app(), Some("claude-code" | "codex"))
+    }
+
+    /// Focus in/out al programma, solo se ha attivato la modalità 1004.
+    fn focus_event(&self, gained: bool) {
+        if self.vt.mode(Mode::FOCUS_EVENT) {
+            self.write(if gained { b"\x1b[I" } else { b"\x1b[O" });
+        }
+    }
+}
+
+struct App {
+    /// Finestra principale (servizi della piattaforma: ridisegno, timer, dialoghi).
+    win: Window,
+    renderer: Renderer,
+    inbox: Arc<Inbox>,
+    /// Job Object dei processi figli: muoiono con spritzer anche in caso di crash.
+    job: Option<Job>,
+    tabs: Vec<Tab>,
+    active: usize,
+    sidebar: workspace::SidebarState,
+    /// Menu a comparsa aperto (src/boundary/ui/menu.rs) e cosa fare con la voce scelta.
+    menu: Option<(OpenMenu, MenuCtx)>,
+    /// Launcher di programmi e template aperto (`Ctrl+B Spazio`, src/boundary/ui/launcher.rs).
+    launcher: Option<Launcher>,
+    /// Workspace sotto il mouse nella sidebar compressa (etichetta con il nome).
+    sidebar_hover: Option<usize>,
+    panes: HashMap<PaneId, PaneState>,
+    next_id: u32,
+    prefix: bool,
+    /// Modificatori dell'ultimo evento di tastiera o mouse.
+    mods: Mods,
+    encoder: key::Encoder<'static>,
+    status_msg: String,
+    config: Config,
+    keymap: Keymap,
+    theme: &'static Theme,
+    /// Pannello impostazioni aperto: riga selezionata.
+    settings: Option<usize>,
+    fonts: Vec<String>,
+    /// Explorer a destra, editor di file e anteprima Markdown (src/boundary/ui/explorer).
+    explorer: crate::boundary::ui::explorer::Explorer,
+    /// Divisore fra pane in trascinamento (con il mouse catturato).
+    divider_drag: Option<crate::entity::layout::Divider>,
+    /// Pannello del browser di debug visibile a destra (finestra figlia, src/boundary/platform/win32/browser).
+    browser_shown: bool,
+    /// Trascinamento del divisore fra terminali e browser in corso.
+    browser_drag: bool,
+    /// Barra consumo agenti: thread di lettura dei transcript (src/boundary/system/usage.rs).
+    usage: usage::Monitor,
+    /// Pannello consumo completo (Ctrl+B u, pulsante ◔): src/usage_panel.rs.
+    usage_panel: crate::boundary::ui::usage_panel::Panel,
+    /// Git: branch, file toccati, worktree (src/boundary/system/git.rs, src/control/app/git_glue.rs).
+    git: git_glue::GitState,
+    /// Nomi personalizzati dei pane (intestazione).
+    names: HashMap<PaneId, String>,
+    /// Rinomina in linea in corso.
+    rename: Option<Rename>,
+    /// Metà alta di una coppia surrogata UTF-16 arrivata con WM_CHAR (emoji, IME, pannello Win+.).
+    high_surrogate: Option<u16>,
+    /// Trascinamento di selezione in corso (src/control/app/selection.rs).
+    selecting: Option<selection::SelDrag>,
+    /// Tasto del mouse premuto su un programma con mouse reporting: (pane, bottone base)
+    /// per inoltrare il release e i movimenti.
+    mouse_forward: Option<(PaneId, u32)>,
+    /// Ricerca nel testo e nello scrollback (src/control/app/search.rs).
+    search: Option<search::Search>,
+    /// Pannello degli errori del browser di debug (src/control/app/browser_panel.rs).
+    browser_errors: browser_panel::Panel,
+    /// Conferma armata della riga "Collega Claude Code (hook attesa input)".
+    hook_link_pending: Option<std::time::Instant>,
+    /// Link sotto il puntatore (sottolineato e cliccabile con Ctrl+click).
+    link_hover: Option<links::LinkHover>,
+    /// Composizione IME in linea (src/control/app/ime.rs).
+    ime: Option<ime::Composition>,
+}
+
+pub fn run() -> Result<(), String> {
+    window::run("spritzer", |win| {
+        let config = Config::load();
+        let (keymap, key_errs) = Keymap::from_config(&config.keys);
+        // CLI degli agenti e distribuzioni WSL installate: rilevate su un thread a parte (src/boundary/system/programs.rs).
+        crate::boundary::system::programs::start_detection(&config);
+        let theme = theme::by_name(&config.theme);
+        let dpi = win.dpi();
+        let renderer = Renderer::new(dpi, &config.font_family, config.font_size)
+            .or_else(|_| Renderer::new(dpi, "Consolas", config.font_size))
+            .map_err(|e| e.message())?;
+        let waker = win.waker();
+        let mut app = App {
+            win,
+            renderer,
+            inbox: Arc::new(Inbox::new(waker.clone())),
+            job: Job::new().ok(),
+            tabs: vec![Tab::new("1".into(), Layout::new(PaneId(0)), String::new())],
+            active: 0,
+            sidebar: workspace::SidebarState::default(),
+            menu: None,
+            launcher: None,
+            sidebar_hover: None,
+            panes: HashMap::new(),
+            next_id: 1,
+            prefix: false,
+            mods: Mods::default(),
+            encoder: key::Encoder::new().map_err(|e| format!("{e:?}"))?,
+            status_msg: if key_errs.is_empty() { String::new() } else { format!("config.toml [keys]: {}", key_errs.join(" · ")) },
+            explorer: crate::boundary::ui::explorer::Explorer::new(config.explorer, config.editor_width),
+            divider_drag: None,
+            browser_shown: false,
+            browser_drag: false,
+            config,
+            keymap,
+            theme,
+            settings: None,
+            fonts: Vec::new(),
+            usage: usage::Monitor::new(waker.clone()),
+            usage_panel: crate::boundary::ui::usage_panel::Panel::new(waker.clone()),
+            git: git_glue::GitState::new(waker.clone()),
+            names: HashMap::new(),
+            rename: None,
+            high_surrogate: None,
+            selecting: None,
+            mouse_forward: None,
+            search: None,
+            browser_errors: browser_panel::Panel::new(),
+            hook_link_pending: None,
+            link_hover: None,
+            ime: None,
+        };
+        app.apply_window_theme();
+        app.start();
+        // Il browser sveglia la UI quando note o errori cambiano.
+        browser::set_notify(Box::new(move || waker.wake(Wake::Browser)));
+        // Ponte locale per `spritzer.exe mcp` (agenti che comandano il browser).
+        crate::boundary::cli::mcp::serve();
+        // Il browser di debug si apre come pannello a destra dentro questa finestra.
+        browser::set_host(win.id());
+        app.relayout();
+        Ok(app)
+    })
+}
+
+impl Handler for App {
+    fn shutdown(&mut self) {
+        // Prima si sbloccano i lettori, poi si chiudono i pane (processi e pseudo console),
+        // infine il job (con l'App): termina anche eventuali processi nipoti rimasti.
+        self.inbox.close();
+        self.panes.clear();
+    }
+
+    fn handle(&mut self, ev: Event) -> Reply {
+        match &ev {
+            Event::KeyDown { mods, .. }
+            | Event::MouseDown { mods, .. }
+            | Event::MouseUp { mods, .. }
+            | Event::MouseMove { mods, .. }
+            | Event::Wheel { mods, .. } => self.mods = *mods,
+            _ => {}
+        }
+        if matches!(ev, Event::MouseDown { double: false, .. }) {
+            self.win.take_focus();
+        }
+        match ev {
+            Event::Wake(Wake::Pty) => self.drain_inbox(),
+            Event::Wake(Wake::Browser) => {
+                // Il browser si è aperto/chiuso: i terminali si stringono o si allargano.
+                if browser::is_open() != self.browser_shown {
+                    self.browser_shown = browser::is_open();
+                    self.relayout();
+                }
+                // "Invia all'agente" premuto nella pagina: incolla nel pane attivo.
+                if let Some(text) = browser::take_forward() {
+                    self.paste_text(&text);
+                    let name = self.pane_name(self.tabs[self.active].layout.focus);
+                    self.status_msg = format!("note del browser incollate in «{name}»: premi Invio per mandarle");
+                }
+                self.invalidate();
+            }
+            Event::Wake(Wake::Usage) => self.invalidate(),
+            Event::Wake(Wake::Git) => self.on_git(false),
+            Event::Wake(Wake::GitRemovals) => self.on_git(true),
+            Event::Timer(FRAME_TIMER) => {
+                self.win.kill_timer(FRAME_TIMER);
+                self.invalidate();
+            }
+            Event::Timer(TIMER_PROMPT) => self.on_prompt_timer(),
+            Event::Timer(selection::SEL_TIMER) => self.selection_tick(),
+            Event::Timer(_) => return Reply::Default,
+            Event::Hook { pane, sig } => self.on_hook(pane, sig),
+            Event::Paint => self.paint(),
+            Event::Resize { w, h } => {
+                self.renderer.resize(w, h);
+                self.relayout();
+            }
+            Event::DpiChanged(dpi) => {
+                let _ = self.renderer.set_dpi(dpi);
+                self.relayout();
+            }
+            // Con l'editor attivo la tastiera resta all'editor (es. tornando con Alt+Tab).
+            Event::Focus(true) if !self.prefix && self.explorer.focus_editor() => {}
+            Event::Focus(gained) => {
+                if !gained {
+                    self.menu = None;
+                    self.launcher = None;
+                }
+                if let Some(p) = self.focused() {
+                    p.focus_event(gained);
+                }
+                self.invalidate();
+            }
+            // IME: composizione disegnata in linea sul cursore del pane (src/control/app/ime.rs);
+            // i candidati restano nella finestra dell'IME, posizionata su `update_ime_pos`. Solo
+            // quando l'input va al terminale; altrimenti comportamento predefinito (l'editor ha
+            // il proprio caret di sistema).
+            Event::ImeStart | Event::ImeComposition(_) | Event::ImeEnd | Event::ImeChar(_) if !self.ime_target() => return Reply::Default,
+            Event::ImeStart => self.ime_start(),
+            Event::ImeComposition(u) => self.ime_update(u),
+            Event::ImeEnd => self.ime_end(),
+            Event::ImeChar(unit) => self.ime_char(unit),
+            Event::KeyDown { key, .. } => {
+                self.on_key_down(key);
+            }
+            Event::Char { unit, sys } => self.on_char(unit, sys),
+            Event::MouseMove { x, y, .. } => {
+                let (x, y) = self.dip(x, y);
+                if self.selecting.is_some() {
+                    // Selezione col mouse nei pane (src/control/app/selection.rs).
+                    self.selection_move(x, y);
+                } else if self.mouse_forward.is_some() {
+                    // Mouse inoltrato ai programmi con mouse reporting.
+                    self.forward_move(x, y);
+                } else {
+                    self.on_mouse_move(x, y);
+                }
+            }
+            Event::MouseUp { button, x, y, .. } => {
+                let (x, y) = self.dip(x, y);
+                self.on_mouse_up(button, x, y);
+            }
+            Event::CaptureLost => {
+                if self.selecting.is_some() {
+                    self.selection_cancel();
+                } else if self.browser_drag {
+                    self.browser_drag = false;
+                    let _ = self.config.save();
+                    self.relayout();
+                } else if self.divider_drag.is_some() {
+                    // Capture perso (Alt+Tab, popup...): chiude il drag tenendo il ratio corrente.
+                    self.divider_drag = None;
+                    self.relayout();
+                    self.save();
+                }
+            }
+            Event::Wheel { delta, x, y, .. } => {
+                let (x, y) = self.dip(x, y);
+                self.on_wheel(delta, x, y);
+            }
+            Event::MouseLeave => {
+                if self.sidebar_hover.take().is_some() {
+                    self.invalidate();
+                }
+                if self.explorer.mouse_leave() {
+                    self.invalidate();
+                }
+                if self.link_hover.take().is_some() {
+                    self.invalidate();
+                }
+            }
+            Event::MouseDown { button, x, y, double, .. } => {
+                let (x, y) = self.dip(x, y);
+                self.on_mouse_down(button, x, y, double);
+            }
+            Event::QueryCursor { x, y } => {
+                let (x, y) = self.dip(x, y);
+                return Reply::Cursor(self.cursor_at(x, y));
+            }
+            Event::Close => {
+                if self.explorer.confirm_discard() {
+                    // Chiudere la finestra termina shell e agenti; il layout resta in layout.json.
+                    self.save();
+                    self.win.quit();
+                }
+            }
+        }
+        Reply::Handled
+    }
+}
+
+impl App {
+    fn on_mouse_down(&mut self, button: MouseButton, x: f32, y: f32, double: bool) {
+        match button {
+            MouseButton::Middle => {
+                self.forward_button(x, y, 1, true);
+            }
+            MouseButton::Right => {
+                if self.launcher.is_some() {
+                    self.launcher = None;
+                    self.invalidate();
+                } else if self.menu.is_some() {
+                    self.menu = None;
+                    self.invalidate();
+                } else if self.browser_errors.is_open() {
+                    self.browser_errors.close();
+                    self.invalidate();
+                } else if self.settings.is_none() && !self.usage_panel.is_open() && self.right_button(x, y) {
+                } else if self.settings.is_none() && !self.usage_panel.is_open() {
+                    self.on_right_click(x, y);
+                }
+            }
+            MouseButton::Left if self.menu.is_some() => self.menu_click(x, y),
+            MouseButton::Left if self.launcher.is_some() => {
+                let bounds = self.client_dip();
+                if let Some(ev) = self.launcher.as_mut().map(|l| l.click(x, y, bounds)) {
+                    self.launcher_event(ev);
+                }
+            }
+            MouseButton::Left if self.usage_panel.is_open() => {
+                let (w, h) = self.client_dip();
+                self.usage_panel.click(w, h, x, y);
+                self.invalidate();
+            }
+            MouseButton::Left if self.browser_errors.is_open() => {
+                let (w, h) = self.client_dip();
+                self.browser_errors.click(w, h, x, y);
+                self.invalidate();
+            }
+            MouseButton::Left if double => {
+                if self.settings.is_none() && self.explorer.double_click(x, y) {
+                    self.invalidate();
+                } else if self.settings.is_none() && self.header_at(x, y).is_some() {
+                    self.on_click(x, y);
+                    self.begin_rename();
+                } else if self.settings.is_some() {
+                    self.settings_click(x, y);
+                } else if self.forward_button(x, y, 0, true) {
+                    // Inoltrato al programma con mouse reporting.
+                } else {
+                    self.on_click(x, y);
+                    // Doppio click sul testo: selezione di parola (la gesture conta i click).
+                    self.selection_press(x, y);
+                }
+            }
+            MouseButton::Left => {
+                if self.settings.is_none() && self.menu.is_none() && self.browser_divider().is_some_and(|d| d.contains(x, y)) {
+                    self.browser_drag = true;
+                    self.win.capture_mouse();
+                    return;
+                }
+                if self.start_divider_drag(x, y) {
+                    return;
+                }
+                if self.settings.is_some() {
+                    self.settings_click(x, y);
+                } else if self.mods.ctrl && !self.mods.shift && self.open_link(x, y) {
+                    // Ctrl+click su un link: apertura, nessuna selezione.
+                } else if self.forward_button(x, y, 0, true) {
+                    // Inoltrato al programma con mouse reporting.
+                } else {
+                    self.on_click(x, y);
+                    self.selection_press(x, y);
+                }
+            }
+        }
+    }
+
+    fn on_mouse_up(&mut self, button: MouseButton, x: f32, y: f32) {
+        if button == MouseButton::Left && self.selecting.is_some() {
+            self.selection_release(x, y);
+        } else if self.mouse_forward.is_some() {
+            self.forward_release(x, y);
+        } else if button != MouseButton::Left {
+        } else if self.browser_drag {
+            self.browser_drag = false;
+            self.win.release_mouse();
+            let _ = self.config.save();
+            self.relayout();
+        } else if self.divider_drag.is_some() {
+            self.divider_drag = None;
+            self.win.release_mouse();
+            self.relayout();
+            self.save();
+        } else {
+            // Fine trascinamento nell'editor/explorer (selezione, scrollbar, bordo del pannello).
+            match self.explorer.mouse_up() {
+                Some(true) => {
+                    self.config.editor_width = self.explorer.editor_frac;
+                    let _ = self.config.save();
+                    self.relayout();
+                }
+                Some(false) => self.invalidate(),
+                None => {}
+            }
+        }
+    }
+
+    /// Scarta i caratteri che la piattaforma ha generato per il tasto appena gestito (es. 0x02
+    /// di Ctrl+B), così non arrivano anche alla shell.
+    fn eat_char(&self) {
+        self.win.discard_pending_chars();
+    }
+
+    /// Sposta la finestra di composizione/candidati dell'IME sul cursore del pane in primo
+    /// piano (pixel fisici). Con editor, rinomina o impostazioni non fa nulla: l'editor ha il
+    /// proprio caret di sistema.
+    fn update_ime_pos(&self) {
+        if self.rename.is_some() || self.settings.is_some() || self.explorer.focus_editor() {
+            return;
+        }
+        let Some(p) = self.focused() else { return };
+        let Some(c) = p.vt.cursor else { return };
+        let focus = self.tabs[self.active].layout.focus;
+        let Some(rect) = self.shown().rects(self.pane_area(), GAP).into_iter().find(|(i, _)| *i == focus).map(|(_, r)| r) else {
+            return;
+        };
+        let b = header::body_rect(rect);
+        let (cw, ch) = (self.renderer.cell_w, self.renderer.cell_h);
+        let s = self.renderer.dpi / 96.0;
+        let x = ((b.x + 2.0 + c.x as f32 * cw) * s) as i32;
+        let y = ((b.y + 1.0 + c.y as f32 * ch) * s) as i32;
+        // La composizione si disegna in linea (src/control/app/ime.rs); resta solo da posizionare
+        // la finestra dei candidati subito sotto la cella del cursore.
+        self.win.set_ime_candidate_pos(x, y + (ch * s) as i32);
+    }
+
+    fn invalidate(&self) {
+        self.win.invalidate();
+    }
+
+    /// Pixel fisici dell'area client → DIP.
+    fn dip(&self, x: i32, y: i32) -> (f32, f32) {
+        let s = 96.0 / self.renderer.dpi;
+        (x as f32 * s, y as f32 * s)
+    }
+
+    /// Dimensione dell'area client in DIP.
+    fn client_dip(&self) -> (f32, f32) {
+        self.renderer.client_dip(self.win)
+    }
+
+    fn sidebar_w(&self) -> f32 {
+        self.sidebar.width()
+    }
+
+    fn pane_area(&self) -> Rect {
+        let (w, h) = self.client_dip();
+        let sw = self.sidebar_w();
+        let mut r = Rect::new(sw, TAB_H, (w - sw).max(0.0), (h - STATUS_H - TAB_H).max(0.0));
+        // Browser di debug a destra, con il suo divisore.
+        if let Some(b) = self.browser_rect() {
+            r.w = (b.x - BROWSER_GAP - r.x).max(0.0);
+        }
+        // Barra consumo agenti (src/boundary/system/usage.rs): striscia sopra la barra di stato.
+        if self.usage_target().is_some() {
+            r.h = (r.h - usage::BAR_H).max(0.0);
+        }
+        // Explorer a destra (src/boundary/ui/explorer). Con il browser aperto sta a destra del
+        // browser (già escluso da `browser_slot`) e il suo editor va a comparsa sopra il browser.
+        if !self.browser_shown {
+            r.w = (r.w - self.explorer.width(r.w)).max(0.0);
+        }
+        r
+    }
+
+    /// Layout mostrato nella tab attiva: con il browser aperto si vede solo il terminale con il
+    /// focus, affiancato al browser; gli altri restano come tab nella barra in alto.
+    fn shown(&self) -> std::borrow::Cow<'_, Layout> {
+        let l = &self.tabs[self.active].layout;
+        if self.browser_shown && !l.zoomed {
+            let mut solo = l.clone();
+            solo.zoomed = true;
+            std::borrow::Cow::Owned(solo)
+        } else {
+            std::borrow::Cow::Borrowed(l)
+        }
+    }
+
+    /// Spazio del pannello browser (DIP), se è aperto: a destra, dalla barra delle tab alla
+    /// barra di stato.
+    fn browser_rect(&self) -> Option<Rect> {
+        self.browser_shown.then(|| self.browser_slot())
+    }
+
+    /// Geometria del pannello browser (DIP), indipendente dal fatto che sia aperto.
+    fn browser_slot(&self) -> Rect {
+        let (w, h) = self.client_dip();
+        // L'albero dell'explorer, se visibile, resta sul bordo destro, a destra del browser.
+        let right = (w - self.explorer.column_w()).max(0.0);
+        let avail = (right - self.sidebar_w()).max(0.0);
+        let min_w = BROWSER_MIN_W.min(avail * 0.5);
+        let bw = (avail * self.config.browser_width).clamp(min_w, (avail - BROWSER_MIN_W).max(min_w));
+        Rect::new(right - bw, TAB_H, bw, (h - TAB_H - STATUS_H).max(0.0))
+    }
+
+    /// Fascia del divisore fra terminali e browser (DIP).
+    fn browser_divider(&self) -> Option<Rect> {
+        self.browser_rect().map(|b| Rect::new(b.x - BROWSER_GAP - 2.0, b.y, BROWSER_GAP + 4.0, b.h))
+    }
+
+    /// Posizione del pannello browser in pixel fisici, comunicata a src/boundary/platform/win32/browser a ogni layout.
+    fn place_browser(&self) {
+        let s = self.renderer.dpi / 96.0;
+        let r = self.browser_slot();
+        browser::set_bounds((r.x * s).round() as i32, (r.y * s).round() as i32, (r.w * s).round() as i32, (r.h * s).round() as i32);
+        self.sync_browser_cutouts();
+    }
+
+    /// Aree dove l'app disegna sopra il browser (il browser è una finestra figlia e coprirebbe il
+    /// disegno e i click): editor a comparsa dell'explorer, menu aperti, launcher; i pannelli
+    /// modali (impostazioni, consumo, errori) velano tutta la finestra e nascondono il browser.
+    fn sync_browser_cutouts(&self) {
+        let Some(b) = self.browser_rect() else {
+            browser::set_cutouts(Vec::new());
+            return;
+        };
+        let mut cuts: Vec<Rect> = Vec::new();
+        if self.settings.is_some() || self.usage_panel.is_open() || self.browser_errors.is_open() {
+            cuts.push(b);
+        } else {
+            let cover = self.explorer.cover_w();
+            if cover > 0.0 {
+                cuts.push(Rect::new(b.x + b.w - cover, b.y, cover, b.h));
+            }
+            // Solo il riquadro esatto: un margine scoprirebbe lo sfondo `base` della finestra sotto il
+            // browser, una cornice scura attorno al menu.
+            if let Some((m, _)) = &self.menu {
+                cuts.extend(m.rects());
+            }
+            if let Some(l) = &self.launcher {
+                cuts.push(l.rect(self.client_dip()));
+            }
+        }
+        let s = self.renderer.dpi / 96.0;
+        let px = |v: f32| (v * s).round() as i32;
+        browser::set_cutouts(
+            cuts.into_iter()
+                .filter(|r| r.x < b.x + b.w && r.x + r.w > b.x && r.y < b.y + b.h && r.y + r.h > b.y)
+                .map(|r| (px(r.x), px(r.y), px(r.w), px(r.h)))
+                .collect(),
+        );
+    }
+
+    /// Pane con il focus da osservare nella barra consumo: None se la barra è spenta
+    /// o se nel pane non gira Claude Code / Codex.
+    fn usage_target(&self) -> Option<usage::Target> {
+        if !self.config.usage_bar {
+            return None;
+        }
+        let p = self.focused()?;
+        let agent = usage::detect(p.app(), &p.vt.title)?;
+        Some(usage::Target { agent, cwd: p.cwd.clone() })
+    }
+
+    /// Rettangolo della barra consumo (sotto l'area dei pane), se visibile.
+    fn usage_strip(&self) -> Option<Rect> {
+        self.usage_target()?;
+        let a = self.pane_area();
+        Some(Rect::new(a.x, a.y + a.h, a.w, usage::BAR_H))
+    }
+
+    /// Agenti nella sidebar (pane con `app` o `state`): per tab, in ordine di layout.
+    fn sidebar_entries(&self) -> Vec<(usize, PaneId)> {
+        let is_agent = |p: &PaneId| self.panes.get(p).is_some_and(|s| s.app().is_some() || s.state.is_some());
+        self.tabs
+            .iter()
+            .enumerate()
+            .flat_map(|(t, tab)| tab.all_panes().into_iter().filter(is_agent).map(move |p| (t, p)))
+            .collect()
+    }
+
+    /// Tab della barra superiore: i terminali del workspace attivo, in ordine di layout. Il
+    /// workspace si sceglie solo dalla sidebar a sinistra.
+    fn tab_panes(&self) -> Vec<PaneId> {
+        self.tabs[self.active].all_panes()
+    }
+
+    /// Etichetta della tab di un terminale (nome dell'intestazione, accorciato).
+    fn tab_label(&self, id: PaneId) -> String {
+        let name = self.pane_name(id);
+        if name.chars().count() > TAB_NAME_MAX {
+            format!("{}…", name.chars().take(TAB_NAME_MAX - 1).collect::<String>())
+        } else {
+            name
+        }
+    }
+
+    /// Barra delle tab: le tab non vanno oltre il bordo destro (con il browser aperto il bordo
+    /// del terminale, altrimenti i pulsanti ◔ ☰ ⚙); quelle che non ci stanno si scelgono dal menu «».
+    fn tab_bar(&self) -> TabBar {
+        let x0 = self.sidebar_w() + 6.0;
+        let right = if self.browser_shown {
+            let a = self.pane_area();
+            a.x + a.w
+        } else {
+            self.client_dip().0 - 90.0
+        };
+        let avail = (right - x0 - PLUS_W - MENU_W).max(0.0);
+        let panes = self.tab_panes();
+        let focus = self.tabs[self.active].layout.focus;
+        let labels: Vec<String> = panes.iter().map(|id| self.tab_label(*id)).collect();
+        let widths: Vec<f32> = labels.iter().map(|l| (34.0 + l.chars().count() as f32 * 7.0).min(avail.max(40.0))).collect();
+        let active = panes.iter().position(|p| *p == focus).unwrap_or(0);
+        let (shown, overflow) = workspace::fit_tabs(&widths, active, avail, TAB_GAP, MORE_W);
+        let mut x = x0;
+        let mut tabs = Vec::new();
+        for i in shown.iter().copied() {
+            let w = widths[i].min((avail - (x - x0) - if overflow { MORE_W } else { 0.0 }).max(40.0));
+            tabs.push((panes[i], labels[i].clone(), Rect::new(x, 4.0, w, TAB_H - 4.0)));
+            x += w + TAB_GAP;
+        }
+        let more = overflow.then(|| {
+            let r = Rect::new(x, 4.0, MORE_W - TAB_GAP, TAB_H - 4.0);
+            x += MORE_W;
+            (r, panes.len() - shown.len())
+        });
+        TabBar { tabs, more, end: x - TAB_GAP }
+    }
+
+    /// Menu con tutti i terminali del workspace attivo (pulsante «» della barra delle tab).
+    fn tabs_menu(&mut self, x: f32, y: f32) {
+        let focus = self.tabs[self.active].layout.focus;
+        let panes = self.tab_panes();
+        let items = panes
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                let it = MenuItem::new(i as u32 + 1, &self.tab_label(*id));
+                if *id == focus { it.shortcut("attivo") } else { it }
+            })
+            .collect();
+        self.open_menu(Menu { items }, MenuCtx::Tabs(panes), x, y);
+    }
+
+    fn on_click(&mut self, x: f32, y: f32) {
+        if self.rename.is_some() && self.header_at(x, y) != self.rename.as_ref().map(|r| r.id) {
+            self.commit_rename();
+        }
+        // Barra consumo: click sulla barra apre/fissa il riquadro di dettaglio.
+        if self.usage.click(self.usage_strip(), x, y) {
+            return;
+        }
+        if y < TAB_H && x > self.client_dip().0 - 34.0 {
+            self.open_settings();
+            return;
+        }
+        if y < TAB_H && x > self.client_dip().0 - 60.0 {
+            self.toggle_explorer();
+            return;
+        }
+        if y < TAB_H && x > self.client_dip().0 - 86.0 {
+            self.usage_panel.open();
+            self.invalidate();
+            return;
+        }
+        if self.explorer.click(x, y) {
+            self.relayout();
+            return;
+        }
+        if y < TAB_H {
+            let bar = self.tab_bar();
+            if let Some((id, _, _)) = bar.tabs.iter().find(|(_, _, r)| r.contains(x, y)) {
+                // Tab di un terminale: prende il focus (con il browser aperto va accanto al browser).
+                self.set_focus(*id);
+                self.save();
+            } else if let Some((r, _)) = bar.more.filter(|(r, _)| r.contains(x, y)) {
+                self.tabs_menu(r.x, TAB_H);
+            } else {
+                let end = bar.end;
+                if x > end && x < end + PLUS_W {
+                    self.new_shell(Program::Shell);
+                } else if x >= end + PLUS_W && x < end + PLUS_W + MENU_W {
+                    self.plus_menu(end + PLUS_W, TAB_H);
+                }
+            }
+            return;
+        }
+        if x < self.sidebar_w() {
+            let agents = self.sidebar_entries();
+            match workspace::sidebar_hit(self.sidebar, x, y - TAB_H, self.tabs.len(), agents.len()) {
+                Some(workspace::SidebarHit::Workspace(i)) => {
+                    self.switch_tab(i);
+                    self.save();
+                }
+                Some(workspace::SidebarHit::Agent(i)) => self.reveal(agents[i].1),
+                Some(workspace::SidebarHit::Toggle) => {
+                    self.sidebar.toggle_collapse();
+                    self.sidebar_hover = None;
+                    self.relayout();
+                    self.save();
+                }
+                Some(workspace::SidebarHit::SectionWs) => {
+                    self.sidebar.ws_folded = !self.sidebar.ws_folded;
+                    self.save();
+                }
+                Some(workspace::SidebarHit::SectionAgents) => {
+                    self.sidebar.agents_folded = !self.sidebar.agents_folded;
+                    self.save();
+                }
+                None => {}
+            }
+            self.invalidate();
+            return;
+        }
+        if let Some(id) = self.shown().pane_at(self.pane_area(), GAP, x, y) {
+            self.set_focus(id);
+        }
+    }
+
+    /// Mostra/nasconde l'explorer (Ctrl+B e, pulsante ☰ nella barra delle tab).
+    fn toggle_explorer(&mut self) {
+        self.explorer.toggle();
+        self.config.explorer = self.explorer.visible;
+        let _ = self.config.save();
+        self.relayout();
+    }
+
+    // ---------- intestazione dei pane ----------
+
+    /// Nome mostrato nell'intestazione del pane.
+    fn pane_name(&self, id: PaneId) -> String {
+        let Some(p) = self.panes.get(&id) else { return "shell".into() };
+        header::display_name(self.names.get(&id).map(String::as_str), p.app(), &p.vt.title, &p.cwd)
+    }
+
+    /// Pane la cui intestazione contiene il punto (DIP).
+    fn header_at(&self, x: f32, y: f32) -> Option<PaneId> {
+        self.shown().rects(self.pane_area(), GAP).into_iter().find(|(_, r)| header::header_rect(*r).contains(x, y)).map(|(id, _)| id)
+    }
+
+    /// Avvia la rinomina in linea del pane con focus.
+    fn begin_rename(&mut self) {
+        let id = self.tabs[self.active].layout.focus;
+        if self.panes.contains_key(&id) {
+            self.rename = Some(Rename::new(id, &self.pane_name(id)));
+            self.invalidate();
+        }
+    }
+
+    fn commit_rename(&mut self) {
+        if let Some(r) = self.rename.take() {
+            match r.result() {
+                Some(n) => self.names.insert(r.id, n),
+                None => self.names.remove(&r.id),
+            };
+            self.save();
+            self.invalidate();
+        }
+    }
+
+    /// Tasto destro: menu contestuale sull'intestazione.
+    fn on_right_click(&mut self, x: f32, y: f32) {
+        let Some(id) = self.header_at(x, y) else { return };
+        if self.rename.is_some() {
+            self.commit_rename();
+        }
+        self.set_focus(id);
+        self.open_menu(header::menu(), MenuCtx::Header, x, y);
+    }
+
+    // ---------- menu a comparsa ----------
+
+    /// Apre un menu con l'angolo in (x, y) DIP; la scelta arriva da `menu_event`.
+    fn open_menu(&mut self, menu: Menu, ctx: MenuCtx, x: f32, y: f32) {
+        let r = &self.renderer;
+        let open = OpenMenu::open(menu, x, y, r.client_dip(self.win), &|s| r.ui_text_width(s));
+        self.menu = Some((open, ctx));
+        self.invalidate();
+    }
+
+    /// Esito di un evento sul menu aperto.
+    fn menu_event(&mut self, ev: MenuEvent) {
+        match ev {
+            MenuEvent::None => {}
+            MenuEvent::Close => self.menu = None,
+            MenuEvent::Chosen(id) => {
+                if let Some((_, ctx)) = self.menu.take() {
+                    self.run_menu(ctx, id);
+                }
+            }
+        }
+        self.invalidate();
+    }
+
+    fn run_menu(&mut self, ctx: MenuCtx, id: u32) {
+        match ctx {
+            MenuCtx::Header => match header::cmd_from_id(id) {
+                Some(MenuCmd::SplitVertical) => self.split(Axis::Vertical),
+                Some(MenuCmd::SplitHorizontal) => self.split(Axis::Horizontal),
+                Some(MenuCmd::Zoom) => {
+                    self.tabs[self.active].layout.toggle_zoom();
+                    self.relayout();
+                }
+                Some(MenuCmd::Swap) => {
+                    self.tabs[self.active].layout.swap_focused(true);
+                    self.relayout();
+                    self.save();
+                }
+                Some(MenuCmd::Rename) => self.begin_rename(),
+                Some(MenuCmd::ForwardNotes) => self.forward_notes(),
+                Some(MenuCmd::BrowserErrors) => {
+                    self.browser_errors.toggle();
+                }
+                Some(MenuCmd::Close) => self.close_focused(),
+                None => {}
+            },
+            MenuCtx::Plus(at) => match workspace::plus_choice(id) {
+                Some(workspace::MenuChoice::Shell(p)) => self.new_shell(p),
+                Some(workspace::MenuChoice::NewWorktree) => self.new_worktree(at),
+                Some(workspace::MenuChoice::OpenWorktree(i)) => self.open_worktree(i, at),
+                Some(workspace::MenuChoice::Workspace) => {
+                    let start = self.tabs[self.active].cwd.clone();
+                    if let Some(folder) = self.win.pick_folder("Nuovo workspace: scegli la cartella", &start) {
+                        self.open_menu(workspace::program_menu(&folder), MenuCtx::Program { folder }, at.0, at.1);
+                    }
+                }
+                None => {}
+            },
+            MenuCtx::Program { folder } => {
+                if let Some(p) = workspace::program_choice(id) {
+                    self.new_workspace(folder, p);
+                    self.tag_new_workspace();
+                }
+            }
+            MenuCtx::Tabs(panes) => {
+                if let Some(pane) = (id as usize).checked_sub(1).and_then(|i| panes.get(i)).copied()
+                    && self.tabs[self.active].contains(pane)
+                {
+                    self.set_focus(pane);
+                    self.save();
+                }
+            }
+        }
+        self.invalidate();
+    }
+
+    /// Click sinistro con il menu aperto: lo gestisce il menu (fuori = chiude).
+    fn menu_click(&mut self, x: f32, y: f32) {
+        let Some((m, _)) = self.menu.as_mut() else { return };
+        let ev = m.click(x, y);
+        self.menu_event(ev);
+    }
+
+    /// Divisore sotto il punto (DIP), se visibile e nessun overlay lo copre.
+    fn divider_at(&self, x: f32, y: f32) -> Option<crate::entity::layout::Divider> {
+        if self.menu.is_some() || self.settings.is_some() || y < TAB_H || x < self.sidebar_w() {
+            return None;
+        }
+        self.shown().divider_at(self.pane_area(), GAP, DIVIDER_SLOP, x, y)
+    }
+
+    /// Inizio trascinamento di un divisore: cattura il mouse. Restituisce true se preso.
+    fn start_divider_drag(&mut self, x: f32, y: f32) -> bool {
+        if self.explorer.cursor_at(x, y) == Some(CursorKind::SizeWE) {
+            return false;
+        }
+        let Some(d) = self.divider_at(x, y) else { return false };
+        if self.rename.is_some() {
+            self.commit_rename();
+        }
+        self.divider_drag = Some(d);
+        self.win.capture_mouse();
+        true
+    }
+
+    /// Aggiorna il ratio dello split trascinato; `relayout` ridimensiona i PTY solo se la
+    /// griglia del pane cambia davvero.
+    fn drag_divider(&mut self, x: f32, y: f32) {
+        let Some(d) = self.divider_drag.clone() else { return };
+        let r = Layout::drag_ratio(&d, GAP, MIN_PANE_DIP, x, y);
+        self.tabs[self.active].layout.set_ratio(&d.path, r);
+        self.relayout();
+    }
+
+    fn on_mouse_move(&mut self, x: f32, y: f32) {
+        self.win.track_mouse_leave();
+        if let Some((m, _)) = self.menu.as_mut() {
+            if m.mouse_move(x, y) {
+                self.invalidate();
+            }
+            if self.link_hover.take().is_some() {
+                self.invalidate();
+            }
+            return;
+        }
+        if self.divider_drag.is_some() {
+            self.drag_divider(x, y);
+            return;
+        }
+        if self.browser_drag {
+            let right = self.client_dip().0 - self.explorer.column_w();
+            let avail = (right - self.sidebar_w()).max(1.0);
+            self.config.browser_width = ((right - x - BROWSER_GAP / 2.0) / avail).clamp(0.15, 0.85);
+            self.relayout();
+            return;
+        }
+        if self.launcher.is_some() {
+            let bounds = self.client_dip();
+            if self.launcher.as_mut().is_some_and(|l| l.mouse_move(x, y, bounds)) {
+                self.invalidate();
+            }
+            if self.link_hover.take().is_some() {
+                self.invalidate();
+            }
+            return;
+        }
+        // Editor/explorer (src/boundary/ui/explorer): selezione e trascinamenti, effetti hover.
+        if self.settings.is_none() {
+            match self.explorer.mouse_move(x, y) {
+                Some(true) => self.relayout(),
+                Some(false) => self.invalidate(),
+                None => {}
+            }
+        }
+        // Link sotto il puntatore (sottolineato e cursore a manina).
+        self.update_link_hover(x, y);
+        let hover = if self.sidebar.collapsed && self.settings.is_none() && y >= TAB_H {
+            match workspace::sidebar_hit(self.sidebar, x, y - TAB_H, self.tabs.len(), self.sidebar_entries().len()) {
+                Some(workspace::SidebarHit::Workspace(i)) => Some(i),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if hover != self.sidebar_hover {
+            self.sidebar_hover = hover;
+            self.invalidate();
+        }
+    }
+
+    /// Aggancio per gli altri moduli (explorer a destra, barra consumo in basso): restituire
+    /// `Some(cursore)` per le proprie aree; `None` lascia decidere al hit-test generale.
+    fn external_cursor_at(&self, x: f32, y: f32) -> Option<CursorKind> {
+        // Menu a comparsa aperto: freccia ovunque.
+        if self.menu.is_some() || self.usage_panel.is_open() || self.launcher.is_some() || self.browser_errors.is_open() {
+            return Some(CursorKind::Arrow);
+        }
+        // Pulsante ◔ del pannello consumo (a sinistra di ☰).
+        let cw = self.client_dip().0;
+        if self.settings.is_none() && y < TAB_H && x > cw - 86.0 && x <= cw - 60.0 {
+            return Some(CursorKind::Hand);
+        }
+        if self.settings.is_none() && self.usage.hover(self.usage_strip(), x, y) {
+            return Some(CursorKind::Arrow);
+        }
+        if self.settings.is_none() && x < self.sidebar_w() && y >= TAB_H {
+            let hit = workspace::sidebar_hit(self.sidebar, x, y - TAB_H, self.tabs.len(), self.sidebar_entries().len());
+            return Some(if hit.is_some() { CursorKind::Hand } else { CursorKind::Arrow });
+        }
+        if self.settings.is_none()
+            && let Some(c) = self.explorer.cursor_at(x, y)
+        {
+            return Some(c);
+        }
+        if self.browser_drag || (self.settings.is_none() && self.browser_divider().is_some_and(|d| d.contains(x, y))) {
+            return Some(CursorKind::SizeWE);
+        }
+        None
+    }
+
+    fn cursor_at(&self, x: f32, y: f32) -> CursorKind {
+        if let Some(k) = self.external_cursor_at(x, y) {
+            return k;
+        }
+        if let Some(d) = self.divider_drag.clone().or_else(|| self.divider_at(x, y)) {
+            return if d.axis == Axis::Vertical { CursorKind::SizeWE } else { CursorKind::SizeNS };
+        }
+        // Manina sul link sotto il puntatore.
+        if let Some(h) = self.link_hover.as_ref()
+            && self.link_cell(x, y).is_some_and(|(id, _)| id == h.pane)
+        {
+            return CursorKind::Hand;
+        }
+        let (w, h) = self.client_dip();
+        let bar = self.tab_bar();
+        let tab_rects: Vec<Rect> = bar.tabs.iter().map(|(_, _, r)| *r).chain(bar.more.map(|(r, _)| r)).collect();
+        let plus = Some(Rect::new(bar.end, 0.0, PLUS_W + MENU_W, TAB_H));
+        let panes = self.shown().rects(self.pane_area(), GAP);
+        let ctx = header::HitCtx {
+            settings_open: self.settings.is_some(),
+            tab_h: TAB_H,
+            status_top: h - STATUS_H,
+            sidebar_w: self.sidebar_w(),
+            sidebar_rows: (TAB_H + 30.0, SIDEBAR_ROW_H, self.sidebar_entries().len()),
+            tab_rects: &tab_rects,
+            plus,
+            gear: Rect::new(w - 34.0, 0.0, 34.0, TAB_H),
+            panes: &panes,
+        };
+        header::cursor_kind(&ctx, x, y)
+    }
+
+    fn focused(&self) -> Option<&PaneState> {
+        self.panes.get(&self.tabs[self.active].layout.focus)
+    }
+
+    fn focused_mut(&mut self) -> Option<&mut PaneState> {
+        self.panes.get_mut(&self.tabs[self.active].layout.focus)
+    }
+
+    // ---------- avvio e persistenza ----------
+
+    fn start(&mut self) {
+        if !self.restore() {
+            let id = self.alloc_id();
+            self.tabs[self.active].layout = Layout::new(id);
+            let cwd = workspace::home();
+            self.tabs[self.active].name = workspace::default_name(&cwd, &[]);
+            self.tabs[self.active].cwd = cwd.clone();
+            if let Err(e) = self.spawn_pane(id, &cwd, Program::Shell) {
+                self.status_msg = format!("impossibile avviare il terminale: {e}");
+            }
+            self.save();
+        }
+        self.relayout();
+    }
+
+    fn alloc_id(&mut self) -> PaneId {
+        let id = PaneId(self.next_id);
+        self.next_id += 1;
+        id
+    }
+
+    /// Ricrea workspace e layout da `layout.json`, con un processo nuovo in ogni pane.
+    fn restore(&mut self) -> bool {
+        let Some(saved) = persist::path().and_then(|p| persist::load_from(&p)) else { return false };
+        let home = workspace::home();
+        let usable = |c: &str| !c.is_empty() && std::path::Path::new(c).is_dir();
+        // Prima tutti gli id, così i pane nuovi non collidono con quelli salvati.
+        for tab in &saved.tabs {
+            for id in tab.all_panes() {
+                self.next_id = self.next_id.max(id.0 + 1);
+            }
+        }
+        let mut restored = Vec::new();
+        for mut tab in saved.tabs {
+            for id in tab.all_panes() {
+                let pane = saved.panes.get(&id.0.to_string()).cloned().unwrap_or_default();
+                let cwd = [pane.cwd.as_str(), tab.cwd.as_str()].into_iter().find(|c| usable(c)).unwrap_or(&home).to_string();
+                if let Err(e) = self.spawn_pane(id, &cwd, pane.program) {
+                    self.status_msg = format!("riapertura: {e}");
+                    if tab.unpark(id) {
+                        continue;
+                    }
+                    if !tab.layout.close(id) {
+                        // Era l'unico pane della tab: la tab viene scartata.
+                        tab.layout.root = crate::entity::layout::Node::Leaf(PaneId(u32::MAX));
+                    }
+                }
+            }
+            if tab.layout.panes().iter().all(|p| self.panes.contains_key(p)) {
+                if !tab.layout.contains(tab.layout.focus) {
+                    tab.layout.focus = tab.layout.panes()[0];
+                }
+                let first = self.panes.get(&tab.layout.panes()[0]).map(|p| p.cwd.clone());
+                workspace::fill_cwd(&mut tab, first.as_deref(), &home);
+                restored.push(tab);
+            }
+        }
+        if restored.is_empty() {
+            return false;
+        }
+        self.active = saved.active.min(restored.len() - 1);
+        self.sidebar = workspace::SidebarState { hidden: !saved.sidebar, ..saved.sidebar_ui };
+        self.tabs = restored;
+        self.names = saved
+            .names
+            .into_iter()
+            .filter_map(|(k, n)| k.parse::<u32>().ok().map(|i| (PaneId(i), n)))
+            .filter(|(id, _)| self.panes.contains_key(id))
+            .collect();
+        self.save();
+        true
+    }
+
+    fn save(&mut self) {
+        let Some(path) = persist::path() else { return };
+        let saved = Saved {
+            v: persist::VERSION,
+            tabs: self.tabs.clone(),
+            active: self.active,
+            sidebar: !self.sidebar.hidden,
+            sidebar_ui: self.sidebar,
+            panes: self
+                .panes
+                .iter()
+                .map(|(id, p)| (id.0.to_string(), SavedPane { cwd: p.cwd.clone(), program: p.program.clone() }))
+                .collect(),
+            names: self.names.iter().map(|(id, n)| (id.0.to_string(), n.clone())).collect(),
+        };
+        if let Err(e) = persist::save_to(&path, &saved) {
+            self.status_msg = format!("salvataggio layout: {e}");
+        }
+    }
+
+    // ---------- pane ----------
+
+    /// Avvia `program` in una ConPTY nella cartella `cwd` (o nella home se non esiste più).
+    fn spawn_pane(&mut self, id: PaneId, cwd: &str, program: Program) -> std::result::Result<(), String> {
+        let cwd = if std::path::Path::new(cwd).is_dir() { cwd.to_string() } else { workspace::home() };
+        let command_line = program.command_line(&self.config, &cwd);
+        let (cols, rows) = INITIAL_SIZE;
+        // Per il bridge degli hook di Claude Code (src/boundary/cli/hook.rs): finestra e pane di destinazione.
+        let env = [(crate::boundary::cli::hook::ENV_HWND, self.win.id().to_string()), (crate::boundary::cli::hook::ENV_PANE, id.0.to_string())];
+        let spec = Spawn { command_line: &command_line, cwd: &cwd, cols, rows, env: &env };
+        let pty = Pty::spawn(&spec, self.job.as_ref(), self.inbox.clone(), id.0).map_err(|e| format!("{command_line}: {e}"))?;
+        let mut vt = VtPane::new(cols, rows, self.config.scrollback).map_err(|e| format!("{e:?}"))?;
+        apply_theme_to(&mut vt, self.theme);
+        let state = PaneState { vt, pty, program, state: None, reported_app: None, reported: false, infer: Infer::default(), cwd };
+        self.panes.insert(id, state);
+        Ok(())
+    }
+
+    fn split(&mut self, axis: Axis) {
+        let cwd = self.focused().map(|p| p.cwd.clone()).unwrap_or_default();
+        let id = self.alloc_id();
+        let target = self.tabs[self.active].layout.focus;
+        match self.spawn_pane(id, &cwd, Program::Shell) {
+            Ok(()) => {
+                self.place_new_pane(target, axis, id);
+                self.relayout();
+                self.save();
+            }
+            Err(e) => self.status_msg = format!("split: {e}"),
+        }
+    }
+
+    fn close_focused(&mut self) {
+        let id = self.tabs[self.active].layout.focus;
+        if self.panes.contains_key(&id) {
+            self.remove_pane(id);
+        }
+    }
+
+    /// Mette un terminale nuovo nella pagina del workspace attivo: affiancato a `target` se c'è
+    /// posto, cioè se nella pagina ci sono meno di `max_panes` terminali e lo split lascia a
+    /// entrambi almeno `MIN_NEW_COLS` × `MIN_NEW_ROWS`. Altrimenti entra al posto di quello con il
+    /// focus, che passa in una tab della barra in alto.
+    fn place_new_pane(&mut self, target: PaneId, axis: Axis, id: PaneId) {
+        let max = self.config.max_panes.max(1);
+        let count = self.tabs[self.active].layout.panes().len();
+        let room = self.split_fits(target, axis);
+        let tab = &mut self.tabs[self.active];
+        if count < max && room {
+            tab.layout.split(target, axis, id);
+            return;
+        }
+        let out = tab.layout.focus;
+        if tab.layout.replace_pane(out, id) {
+            tab.parked.push(out);
+            let name = self.pane_name(out);
+            self.status_msg = if count >= max {
+                format!("limite di {max} terminali nella pagina: «{name}» è passato in una tab")
+            } else {
+                format!("spazio insufficiente per un altro terminale ({MIN_NEW_COLS}×{MIN_NEW_ROWS}): «{name}» è passato in una tab")
+            };
+        } else {
+            tab.layout.split(target, axis, id);
+        }
+    }
+
+    /// Lo split di `target` lungo `axis` lascia a entrambe le metà almeno la dimensione minima?
+    fn split_fits(&self, target: PaneId, axis: Axis) -> bool {
+        let layout = &self.tabs[self.active].layout;
+        let Some((_, r)) = layout.rects(self.pane_area(), GAP).into_iter().find(|(p, _)| *p == target) else { return true };
+        let min_w = MIN_NEW_COLS * self.renderer.cell_w + 4.0;
+        let min_h = header::HEADER_H + MIN_NEW_ROWS * self.renderer.cell_h + 2.0;
+        match axis {
+            Axis::Vertical => (r.w - GAP) / 2.0 >= min_w && r.h >= min_h,
+            Axis::Horizontal => r.w >= min_w && (r.h - GAP) / 2.0 >= min_h,
+        }
+    }
+
+    fn remove_pane(&mut self, id: PaneId) {
+        self.names.remove(&id);
+        if self.rename.as_ref().is_some_and(|r| r.id == id) {
+            self.rename = None;
+        }
+        // Il drop di PaneState termina il processo e chiude la pseudo console.
+        self.panes.remove(&id);
+        let Some(t) = self.tabs.iter().position(|t| t.contains(id)) else { return };
+        let tab = &mut self.tabs[t];
+        // Terminale in tab: sparisce solo dalla barra. Nella pagina: il fratello prende il suo
+        // posto; se era l'ultimo della pagina entra il primo di quelli in tab.
+        let last = if tab.unpark(id) || tab.layout.close(id) {
+            false
+        } else if !tab.parked.is_empty() {
+            let next = tab.parked.remove(0);
+            tab.layout = Layout::new(next);
+            if let Some(p) = self.panes.get_mut(&next) {
+                p.vt.refresh();
+            }
+            false
+        } else {
+            true
+        };
+        if last {
+            // Ultimo pane della tab: si chiude la tab (spritzer non resta mai vuoto).
+            if self.tabs.len() > 1 {
+                let closed = self.tabs.remove(t);
+                self.workspace_closed(&closed);
+                if self.active >= self.tabs.len() || self.active > t {
+                    self.active = self.active.saturating_sub(1).min(self.tabs.len() - 1);
+                }
+            } else {
+                let cwd = Some(self.tabs[0].cwd.clone()).filter(|c| !c.is_empty()).unwrap_or_else(workspace::home);
+                let new = self.alloc_id();
+                if self.spawn_pane(new, &cwd, Program::Shell).is_ok() {
+                    self.tabs[0].layout = Layout::new(new);
+                }
+            }
+        }
+        self.relayout();
+        self.update_title();
+        self.save();
+    }
+
+    // ---------- tab ----------
+
+    /// Nuovo workspace nella cartella del pane attivo (Ctrl+B c).
+    fn new_tab(&mut self) {
+        let cwd = self.focused().map(|p| p.cwd.clone()).filter(|c| !c.is_empty()).unwrap_or_else(workspace::home);
+        self.new_workspace(cwd, Program::Shell);
+    }
+
+    fn new_workspace(&mut self, cwd: String, program: Program) {
+        let id = self.alloc_id();
+        match self.spawn_pane(id, &cwd, program) {
+            Ok(()) => {
+                let names: Vec<&str> = self.tabs.iter().map(|t| t.name.as_str()).collect();
+                let name = workspace::default_name(&cwd, &names);
+                self.tabs.push(Tab::new(name, Layout::new(id), cwd));
+                self.switch_tab(self.tabs.len() - 1);
+                self.save();
+            }
+            Err(e) => self.status_msg = format!("nuovo workspace: {e}"),
+        }
+    }
+
+    /// `+`: nuova shell nella cartella del workspace attivo, split del pane attivo secondo la sua forma.
+    fn new_shell(&mut self, program: Program) {
+        self.new_shell_at(program, None);
+    }
+
+    /// Come `new_shell`, con una cartella di avvio diversa da quella del workspace (template).
+    fn new_shell_at(&mut self, program: Program, cwd: Option<String>) {
+        let layout = &self.tabs[self.active].layout;
+        let target = layout.focus;
+        let axis = layout
+            .rects(self.pane_area(), GAP)
+            .into_iter()
+            .find(|(p, _)| *p == target)
+            .map_or(Axis::Vertical, |(_, r)| workspace::split_axis(r.w, r.h));
+        let ws_cwd = Some(self.tabs[self.active].cwd.clone())
+            .filter(|c| !c.is_empty())
+            .or_else(|| self.focused().map(|p| p.cwd.clone()))
+            .unwrap_or_else(workspace::home);
+        let cwd = match cwd {
+            Some(c) => crate::boundary::system::programs::template_cwd(&c, &ws_cwd, &workspace::home()),
+            None => ws_cwd,
+        };
+        let id = self.alloc_id();
+        match self.spawn_pane(id, &cwd, program) {
+            Ok(()) => {
+                self.place_new_pane(target, axis, id);
+                self.set_focus(id);
+                self.relayout();
+                self.save();
+            }
+            Err(e) => self.status_msg = format!("nuova shell: {e}"),
+        }
+    }
+
+    /// Launcher (`Ctrl+B Spazio`): programmi avviabili e template di config.toml.
+    fn open_launcher(&mut self) {
+        let mut entries = crate::boundary::system::programs::programs();
+        entries.extend(crate::boundary::system::programs::templates_from(&self.config.templates));
+        self.menu = None;
+        self.launcher = Some(Launcher::new(entries));
+        self.invalidate();
+    }
+
+    /// Esito di un evento sul launcher: la voce scelta si apre come `+` (nuova shell nel workspace attivo).
+    fn launcher_event(&mut self, ev: LauncherEvent) {
+        match ev {
+            LauncherEvent::None => {}
+            LauncherEvent::Close => self.launcher = None,
+            LauncherEvent::Launch(l) => {
+                self.launcher = None;
+                self.new_shell_at(l.program, l.cwd);
+            }
+        }
+        self.invalidate();
+    }
+
+    /// Menu `▾` aperto sotto il punto (x, y) in DIP.
+    fn plus_menu(&mut self, x: f32, y: f32) {
+        let mut menu = workspace::plus_menu();
+        menu.items.extend(self.worktree_menu_items());
+        self.open_menu(menu, MenuCtx::Plus((x, y)), x, y);
+    }
+
+    fn switch_tab(&mut self, idx: usize) {
+        if idx >= self.tabs.len() {
+            return;
+        }
+        if let Some(p) = self.focused() {
+            p.focus_event(false);
+        }
+        self.active = idx;
+        if let Some(p) = self.focused() {
+            p.focus_event(true);
+        }
+        for id in self.tabs[idx].layout.panes() {
+            if let Some(p) = self.panes.get_mut(&id) {
+                p.vt.refresh();
+            }
+        }
+        self.relayout();
+        self.update_title();
+    }
+
+    fn close_tab(&mut self) {
+        for id in self.tabs[self.active].all_panes() {
+            self.remove_pane(id);
+        }
+    }
+
+    /// Porta in primo piano il pane indicato, cambiando tab se serve.
+    fn reveal(&mut self, id: PaneId) {
+        if let Some(t) = self.tabs.iter().position(|t| t.contains(id)) {
+            if t != self.active {
+                self.switch_tab(t);
+            }
+            self.set_focus(id);
+        }
+    }
+
+    fn set_focus(&mut self, id: PaneId) {
+        if self.tabs[self.active].layout.focus == id {
+            return;
+        }
+        // Terminale in tab (oltre il limite della pagina): entra al posto di quello con il focus.
+        if self.tabs[self.active].parked.contains(&id) {
+            if let Some(p) = self.focused() {
+                p.focus_event(false);
+            }
+            self.tabs[self.active].bring_in(id);
+            if let Some(p) = self.panes.get_mut(&id) {
+                p.vt.refresh();
+            }
+            if let Some(p) = self.focused() {
+                p.focus_event(true);
+            }
+            self.relayout();
+            self.update_title();
+            self.save();
+            return;
+        }
+        if let Some(p) = self.focused() {
+            p.focus_event(false);
+        }
+        self.tabs[self.active].layout.focus = id;
+        if let Some(p) = self.focused() {
+            p.focus_event(true);
+        }
+        // Con il browser aperto (o lo zoom) si vede solo il pane con il focus: cambia quello mostrato.
+        if self.browser_shown || self.tabs[self.active].layout.zoomed {
+            if let Some(p) = self.panes.get_mut(&id) {
+                p.vt.refresh();
+            }
+            self.relayout();
+            self.update_title();
+        } else {
+            self.invalidate();
+        }
+    }
+
+    /// Ricalcola la griglia di ogni pane visibile e la comunica alla sua pseudo console.
+    fn relayout(&mut self) {
+        let (cw, ch) = (self.renderer.cell_w, self.renderer.cell_h);
+        let px = self.renderer.dpi / 96.0;
+        let rects = self.shown().rects(self.pane_area(), GAP);
+        for (id, rect) in rects {
+            let Some(p) = self.panes.get_mut(&id) else { continue };
+            let cols = ((rect.w - 4.0) / cw).floor().max(2.0) as u16;
+            let rows = ((header::body_rect(rect).h - 2.0) / ch).floor().max(1.0) as u16;
+            if p.vt.size() != (cols, rows) {
+                let res = p.vt.resize(cols, rows, (cw * px).round() as u32, (ch * px).round() as u32);
+                p.pty.resize(cols, rows);
+                p.write(&res.replies);
+                p.vt.refresh();
+            }
+        }
+        let browser_rect = self.browser_rect();
+        self.explorer.layout(self.win, self.renderer.dpi, self.pane_area(), browser_rect);
+        self.place_browser();
+        self.invalidate();
+    }
+
+    // ---------- output dei pane ----------
+
+    fn drain_inbox(&mut self) {
+        let focus = self.tabs[self.active].layout.focus;
+        let mut title_dirty = false;
+        let mut save = false;
+        let mut prompt_due = false;
+        for (key, ev) in self.inbox.drain() {
+            let id = PaneId(key);
+            match ev {
+                PtyEvent::Output(data) => {
+                    let Some(p) = self.panes.get_mut(&id) else { continue };
+                    let res = p.vt.feed(&data);
+                    // Risposte alle interrogazioni del programma (DA, colori, dimensioni...).
+                    p.write(&res.replies);
+                    let mut new_state = None;
+                    let now = std::time::Instant::now();
+                    for r in res.reports {
+                        match r {
+                            Report::Cwd(cwd) if cwd != p.cwd => {
+                                p.cwd = cwd;
+                                save = true;
+                            }
+                            Report::Cwd(_) => {}
+                            Report::Status { state, app } => {
+                                p.reported = true;
+                                p.reported_app = app;
+                                new_state = Some(state);
+                            }
+                        }
+                    }
+                    if res.title_changed {
+                        title_dirty |= id == focus;
+                    }
+                    if p.infers() {
+                        // Schermo da rileggere (richiesta di permesso, domanda...) a breve.
+                        p.infer.watch.touch(now);
+                        if res.title_changed
+                            && p.app() == Some("claude-code")
+                            && let Some(st) = p.infer.on_title(&p.vt.title, p.state.as_deref(), now)
+                        {
+                            new_state = Some(st.map(str::to_string));
+                        }
+                        prompt_due = true;
+                    }
+                    if let Some(st) = new_state {
+                        self.set_state(id, st);
+                    }
+                }
+                // Il programma è uscito (es. `exit` nella shell): chiudi il pane.
+                PtyEvent::Exited(_) if self.panes.contains_key(&id) => self.remove_pane(id),
+                PtyEvent::Exited(_) => {}
+            }
+        }
+        // Solo i pane visibili preparano le righe da disegnare; gli altri al cambio tab.
+        for id in self.tabs[self.active].layout.panes() {
+            if let Some(p) = self.panes.get_mut(&id) {
+                p.vt.refresh();
+            }
+        }
+        if title_dirty {
+            self.update_title();
+        }
+        if save {
+            self.save();
+        }
+        if prompt_due {
+            self.arm_prompt_timer();
+        }
+        self.update_ime_pos();
+        // Eco di un tasto dopo una pausa: subito. Output continuo: al più un frame ogni
+        // MIN_FRAME, il resto si accorpa nel frame successivo.
+        let age = self.renderer.since_last_frame();
+        if age >= MAX_FRAME_GAP && !self.win.is_minimized() {
+            // Disegna adesso (paint convalida la finestra): niente attesa dietro altri messaggi.
+            self.paint();
+        } else if age >= MIN_FRAME {
+            self.invalidate();
+        } else {
+            let ms = (MIN_FRAME - age).as_millis().max(1) as u32;
+            self.win.set_timer(FRAME_TIMER, ms);
+        }
+    }
+
+    // ---------- stato "attende input" senza OSC 7501 (src/entity/term/prompt.rs, src/boundary/cli/hook.rs) ----------
+
+    /// (Ri)programma il timer per la prossima lettura dello schermo, o lo ferma se non serve.
+    fn arm_prompt_timer(&self) {
+        let now = std::time::Instant::now();
+        let next = self.panes.values().filter_map(|p| p.infer.watch.due).min();
+        match next {
+            Some(due) => {
+                let ms = due.saturating_duration_since(now).as_millis().clamp(10, 5000) as u32;
+                self.win.set_timer(TIMER_PROMPT, ms);
+            }
+            None => self.win.kill_timer(TIMER_PROMPT),
+        }
+    }
+
+    /// Legge le ultime righe dei pane con una lettura in scadenza e aggiorna il loro stato.
+    fn on_prompt_timer(&mut self) {
+        let now = std::time::Instant::now();
+        let mut changes = Vec::new();
+        for (id, p) in self.panes.iter_mut() {
+            if !p.infer.watch.is_due(now) {
+                continue;
+            }
+            if !p.infers() {
+                p.infer.watch.due = None;
+                continue;
+            }
+            let seen = prompt::awaiting_input(&p.vt.bottom_text(prompt::SCAN_ROWS));
+            if let Some(st) = p.infer.on_scan(seen, p.state.as_deref(), now) {
+                changes.push((*id, st.map(str::to_string)));
+            }
+        }
+        let any = !changes.is_empty();
+        for (id, st) in changes {
+            self.set_state(id, st);
+        }
+        self.arm_prompt_timer();
+        if any {
+            self.invalidate();
+        }
+    }
+
+    /// Segnale da `spritzer.exe hook` (WM_COPYDATA) per il pane `pane`.
+    fn on_hook(&mut self, pane: u32, sig: prompt::Signal) {
+        let id = PaneId(pane);
+        let Some(p) = self.panes.get_mut(&id) else { return };
+        if p.reported {
+            return; // il programma invia già OSC 7501
+        }
+        if let Some(st) = p.infer.on_hook(sig, p.state.as_deref()) {
+            self.set_state(id, st.map(str::to_string));
+            self.invalidate();
+        }
+    }
+
+    /// Nuovo stato agente di un pane: suoni e flash della taskbar quando cambia.
+    fn set_state(&mut self, id: PaneId, new_state: Option<String>) {
+        let focus = self.tabs[self.active].layout.focus;
+        let Some(pane) = self.panes.get_mut(&id) else { return };
+        if pane.state == new_state {
+            return;
+        }
+        pane.state = new_state;
+        let watching = id == focus && self.win.is_foreground();
+        let audible = !(self.config.sound_only_unfocused && watching);
+        match pane.state.as_deref() {
+            Some("blocked") => {
+                self.win.flash_if_background();
+                if audible {
+                    sound::play(&self.config.sound_blocked);
+                }
+            }
+            Some("done") if audible => sound::play(&self.config.sound_done),
+            _ => {}
+        }
+    }
+
+    fn update_title(&self) {
+        let title = self.focused().map(|p| p.vt.title.clone()).filter(|t| !t.is_empty());
+        let text = match title {
+            Some(t) => format!("{t} — spritzer"),
+            None => "spritzer".to_string(),
+        };
+        self.win.set_title(&text);
+    }
+
+    // ---------- input ----------
+
+    fn send_input(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        if let Some(p) = self.focused_mut() {
+            p.vt.scroll_to_bottom();
+            // Scrivere toglie la selezione (come negli altri terminali).
+            p.vt.clear_selection();
+            p.write(bytes);
+            if p.state.as_deref() == Some("blocked") {
+                p.infer.on_user_input();
+            }
+        }
+    }
+
+    fn on_key_down(&mut self, vk: u16) -> bool {
+        let Mods { ctrl, alt, shift, meta } = self.mods;
+        let chord = Chord { ctrl, alt, shift, win: meta, vk };
+
+        // Menu a comparsa aperto: la tastiera è sua (i caratteri non arrivano al terminale).
+        if let Some((m, _)) = self.menu.as_mut() {
+            let ev = m.key(vk);
+            self.menu_event(ev);
+            self.eat_char();
+            return true;
+        }
+        // Launcher aperto: navigazione qui, il filtro arriva come carattere in on_char.
+        if let Some(l) = self.launcher.as_mut() {
+            use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP};
+            if matches!(vk, VK_ESCAPE | VK_RETURN | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_PRIOR | VK_NEXT) {
+                let ev = l.key(vk);
+                self.launcher_event(ev);
+                self.eat_char();
+            }
+            return true;
+        }
+        // Ricerca aperta (src/control/app/search.rs): navigazione qui, il testo arriva in on_char.
+        if self.search.is_some() {
+            match vk {
+                0x1B => self.close_search(),
+                0x0D => {
+                    if let Some(s) = self.search.as_mut() {
+                        s.next();
+                    }
+                    self.scroll_to_match();
+                }
+                0x26 => {
+                    if let Some(s) = self.search.as_mut() {
+                        s.prev();
+                    }
+                    self.scroll_to_match();
+                }
+                0x28 => {
+                    if let Some(s) = self.search.as_mut() {
+                        s.next();
+                    }
+                    self.scroll_to_match();
+                }
+                0x08 => {
+                    if let Some(s) = self.search.as_mut() {
+                        s.pop_char();
+                    }
+                    self.scroll_to_match();
+                }
+                _ => return true,
+            }
+            self.eat_char();
+            self.invalidate();
+            return true;
+        }
+        if self.rename.is_some() {
+            // La tastiera va all'intestazione; i caratteri arrivano in on_char.
+            match vk {
+                0x0D => self.commit_rename(),
+                0x1B => self.rename = None,
+                // Frecce, Home, Fine: tolgono la selezione (il cursore resta in fondo).
+                0x23 | 0x24 | 0x25 | 0x27 => {
+                    if let Some(r) = self.rename.as_mut() {
+                        r.deselect();
+                    }
+                    self.invalidate();
+                    return true;
+                }
+                _ => return true,
+            }
+            self.eat_char();
+            self.invalidate();
+            return true;
+        }
+        if self.settings.is_some() {
+            return self.settings_key(vk);
+        }
+        // Pannello consumo aperto: cattura la tastiera (Esc chiude, frecce scorrono).
+        if self.usage_panel.is_open() {
+            self.usage_panel.key(vk);
+            self.eat_char();
+            self.invalidate();
+            return true;
+        }
+        // Pannello errori browser: Esc chiude, Invio inoltra, frecce scorrono.
+        if self.browser_errors.is_open() {
+            match vk {
+                0x1B => self.browser_errors.close(),
+                0x0D => self.forward_errors(),
+                _ => self.browser_errors.key(vk),
+            }
+            self.eat_char();
+            self.invalidate();
+            return true;
+        }
+        // Editor attivo (src/boundary/ui/explorer): i tasti vanno al file, tranne il prefix e le scorciatoie dell'app.
+        if !self.prefix
+            && !self.keymap.is_prefix(chord)
+            && let Some(eat) = self.explorer.key(vk)
+        {
+            if eat {
+                self.eat_char();
+            }
+            self.relayout();
+            return true;
+        }
+        // Impostazioni (Ctrl+, di default): scorciatoia diretta valida anche col prefix attivo.
+        if self.keymap.direct(chord) == Some(Action::Settings) {
+            self.run_action(Action::Settings);
+            self.eat_char();
+            return true;
+        }
+
+        // Prefix (default Ctrl+B).
+        if self.keymap.is_prefix(chord) && !self.prefix {
+            self.prefix = true;
+            self.eat_char();
+            self.status_msg = self.keymap.hint();
+            self.invalidate();
+            return true;
+        }
+        if self.prefix {
+            // Accordi dopo il prefix (frecce, Alt+frecce, Ctrl+B...); i caratteri arrivano
+            // come WM_CHAR (dipendono dal layout di tastiera).
+            if let Some(a) = self.keymap.prefix_chord(chord) {
+                self.prefix = false;
+                self.status_msg.clear();
+                self.run_action(a);
+                self.eat_char();
+                self.explorer.focus_editor();
+                self.invalidate();
+                return true;
+            }
+            return false;
+        }
+
+        // Copy mode (src/control/app/selection.rs): i suoi tasti hanno la precedenza sulle scorciatoie.
+        let sel = self.selection_key(vk);
+        if sel == Some(true) {
+            return true;
+        }
+        // Scorciatoie dirette (copia/incolla, font, scrollback...).
+        if let Some(a) = self.keymap.direct(chord) {
+            self.run_action(a);
+            self.eat_char();
+            return true;
+        }
+        if let Some(handled) = sel {
+            return handled;
+        }
+
+        // Tasti speciali codificati da libghostty-vt (rispetta app-cursor, kitty, ecc.).
+        let Some(k) = special_key(vk, shift) else { return false };
+        let mut mods = key::Mods::empty();
+        if ctrl {
+            mods |= key::Mods::CTRL;
+        }
+        if shift {
+            mods |= key::Mods::SHIFT;
+        }
+        if alt {
+            mods |= key::Mods::ALT;
+        }
+        let Some(p) = self.panes.get(&self.tabs[self.active].layout.focus) else { return false };
+        let Ok(mut ev) = key::Event::new() else { return false };
+        ev.set_action(key::Action::Press).set_key(k).set_mods(mods);
+        self.encoder.set_options_from_terminal(p.vt.terminal());
+        let mut out = Vec::new();
+        if self.encoder.encode_to_vec(&ev, &mut out).is_ok() && !out.is_empty() {
+            self.send_input(&out);
+            // Il WM_CHAR generato (es. Tab, Esc, Enter) non va inviato due volte.
+            self.eat_char();
+            return true;
+        }
+        false
+    }
+
+    /// Esegue un comando della keymap (dopo il prefix o da scorciatoia diretta).
+    fn run_action(&mut self, a: Action) {
+        let focus = |d: Dir, app: &mut App| {
+            let before = app.tabs[app.active].layout.focus;
+            if app.tabs[app.active].layout.focus_dir(d) {
+                let after = app.tabs[app.active].layout.focus;
+                app.tabs[app.active].layout.focus = before;
+                app.set_focus(after);
+            }
+        };
+        let resize = |d: Dir, app: &mut App| {
+            app.tabs[app.active].layout.resize_focused(d, 0.05);
+            app.relayout();
+            app.save();
+        };
+        match a {
+            Action::SplitVertical => self.split(Axis::Vertical),
+            Action::SplitHorizontal => self.split(Axis::Horizontal),
+            Action::FocusLeft => focus(Dir::Left, self),
+            Action::FocusRight => focus(Dir::Right, self),
+            Action::FocusUp => focus(Dir::Up, self),
+            Action::FocusDown => focus(Dir::Down, self),
+            Action::ResizeLeft => resize(Dir::Left, self),
+            Action::ResizeRight => resize(Dir::Right, self),
+            Action::ResizeUp => resize(Dir::Up, self),
+            Action::ResizeDown => resize(Dir::Down, self),
+            Action::Zoom => {
+                self.tabs[self.active].layout.toggle_zoom();
+                self.relayout();
+            }
+            Action::ClosePane => self.close_focused(),
+            Action::SwapPane => {
+                self.tabs[self.active].layout.swap_focused(true);
+                self.relayout();
+                self.save();
+            }
+            Action::NewTab => self.new_tab(),
+            Action::NextTab => {
+                self.switch_tab((self.active + 1) % self.tabs.len());
+                self.save();
+            }
+            Action::PrevTab => {
+                self.switch_tab((self.active + self.tabs.len() - 1) % self.tabs.len());
+                self.save();
+            }
+            Action::GotoTab(i) => {
+                self.switch_tab(i as usize);
+                self.save();
+            }
+            Action::CloseTab => self.close_tab(),
+            Action::Explorer => self.toggle_explorer(),
+            Action::Settings => self.open_settings(),
+            Action::Usage => self.usage_panel.toggle(),
+            Action::Launcher => self.open_launcher(),
+            Action::CopyMode => self.enter_copy_mode(),
+            // Comprime/espande la sidebar, oppure la nasconde/mostra.
+            Action::SidebarCollapse | Action::SidebarHide => {
+                if a == Action::SidebarCollapse {
+                    self.sidebar.toggle_collapse();
+                } else {
+                    self.sidebar.toggle_hidden();
+                }
+                self.sidebar_hover = None;
+                self.status_msg = format!("sidebar {}  ·  {}", self.sidebar.label(), self.keymap.sidebar_hint());
+                self.relayout();
+                self.save();
+            }
+            Action::SendPrefix => {
+                if let Some(b) = self.keymap.prefix_byte() {
+                    self.send_input(&[b]);
+                }
+            }
+            Action::CopySelection => {
+                self.copy_selection();
+            }
+            Action::CopyOrInterrupt => {
+                if !self.copy_selection() {
+                    self.send_input(&[0x03]);
+                }
+            }
+            Action::SelectAll => self.select_all(),
+            Action::Search => self.open_search(),
+            Action::Paste => self.paste(),
+            Action::FontBigger | Action::FontSmaller | Action::FontReset => {
+                let size = match a {
+                    Action::FontBigger => self.renderer.font_size() + 1.0,
+                    Action::FontSmaller => self.renderer.font_size() - 1.0,
+                    _ => 11.0,
+                };
+                let _ = self.renderer.set_font_size(size);
+                self.config.font_size = self.renderer.font_size();
+                let _ = self.config.save();
+                self.relayout();
+            }
+            Action::ScrollPageUp | Action::ScrollPageDown => {
+                if let Some(p) = self.focused_mut() {
+                    let rows = p.vt.size().1 as isize;
+                    p.vt.scroll(if a == Action::ScrollPageUp { -rows } else { rows });
+                    p.vt.refresh();
+                }
+                self.invalidate();
+            }
+            Action::BrowserForwardNotes => self.forward_notes(),
+            Action::BrowserErrors => {
+                self.browser_errors.toggle();
+                self.invalidate();
+            }
+            Action::BrowserOpenClipboard => self.browser_open_clipboard(),
+            Action::BrowserAnnotate => browser::toggle_annotation(),
+        }
+    }
+
+    fn on_char(&mut self, unit: u16, sys: bool) {
+        // Editor attivo (src/boundary/ui/explorer): i caratteri vanno al file (anche le coppie surrogate).
+        if self.rename.is_none() && self.settings.is_none() && self.menu.is_none() && self.launcher.is_none() && !self.prefix && !sys && self.explorer.char_unit(unit) {
+            self.invalidate();
+            return;
+        }
+        // Il terminale riceve UTF-8: ricompone le coppie surrogate (emoji, caratteri CJK rari).
+        let unit32 = match unit {
+            0xD800..=0xDBFF => {
+                self.high_surrogate = Some(unit);
+                return;
+            }
+            0xDC00..=0xDFFF => match self.high_surrogate.take() {
+                Some(hi) => 0x10000 + (((hi as u32) - 0xD800) << 10) + (unit as u32 - 0xDC00),
+                None => return,
+            },
+            _ => {
+                self.high_surrogate = None;
+                unit as u32
+            }
+        };
+        let Some(c) = char::from_u32(unit32) else { return };
+        if let Some(l) = self.launcher.as_mut() {
+            if !sys && l.char(c) {
+                self.invalidate();
+            }
+            return;
+        }
+        // Ricerca aperta: il testo va al filtro (non al terminale).
+        if self.search.is_some() {
+            if !sys && !c.is_control() {
+                if let Some(s) = self.search.as_mut() {
+                    s.push_char(c);
+                }
+                self.scroll_to_match();
+            }
+            self.invalidate();
+            return;
+        }
+        if let Some(r) = self.rename.as_mut() {
+            if let RenameKey::None = r.on_char(c) {
+                self.invalidate();
+            }
+            return;
+        }
+        if self.prefix {
+            self.prefix = false;
+            self.status_msg.clear();
+            if let Some(a) = self.keymap.prefix_char(c) {
+                self.run_action(a);
+            }
+            self.explorer.focus_editor();
+            self.invalidate();
+            return;
+        }
+        if self.copy_mode_char(c) {
+            return;
+        }
+        let mut bytes = Vec::with_capacity(4);
+        if sys {
+            bytes.push(0x1b); // Alt+tasto
+        }
+        match c {
+            '\u{8}' => bytes.push(0x7f), // Backspace
+            _ => {
+                let mut buf = [0u8; 4];
+                bytes.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+            }
+        }
+        self.send_input(&bytes);
+    }
+
+    /// Rotella: scrollback, eventi mouse all'app, o frecce in alternate screen.
+    fn on_wheel(&mut self, delta: i32, x: f32, y: f32) {
+        if self.menu.is_some() {
+            return;
+        }
+        if let Some(l) = self.launcher.as_mut() {
+            l.wheel(delta);
+            self.invalidate();
+            return;
+        }
+        if self.settings.is_some() {
+            return;
+        }
+        if self.usage_panel.is_open() {
+            self.usage_panel.wheel(delta);
+            self.invalidate();
+            return;
+        }
+        if self.browser_errors.is_open() {
+            self.browser_errors.wheel(delta);
+            self.invalidate();
+            return;
+        }
+        if self.explorer.wheel(x, y, delta) {
+            self.invalidate();
+            return;
+        }
+        let area = self.pane_area();
+        let layout = self.shown().into_owned();
+        let Some(id) = layout.pane_at(area, GAP, x, y).or(Some(layout.focus)) else { return };
+        let rect = layout.rects(area, GAP).into_iter().find(|(p, _)| *p == id).map(|(_, r)| r);
+        let (cw, ch) = (self.renderer.cell_w, self.renderer.cell_h);
+        let Some(p) = self.panes.get_mut(&id) else { return };
+        let lines = (delta.abs() / 40).max(1) as usize; // 120 = 3 righe
+        let up = delta > 0;
+
+        if p.vt.terminal().is_mouse_tracking().unwrap_or(false) {
+            // Evento rotella all'applicazione (bottoni 64/65).
+            let (col, row) = rect.map_or((1, 1), |r| {
+                (((x - r.x - 2.0) / cw).floor().max(0.0) as u32 + 1, ((y - header::body_rect(r).y - 1.0) / ch).floor().max(0.0) as u32 + 1)
+            });
+            let button = if up { 64 } else { 65 };
+            let mut bytes = Vec::new();
+            for _ in 0..lines {
+                if p.vt.mode(Mode::SGR_MOUSE) {
+                    bytes.extend_from_slice(format!("\x1b[<{button};{col};{row}M").as_bytes());
+                } else {
+                    bytes.extend_from_slice(&[0x1b, b'[', b'M', 32 + button as u8, (32 + col.min(223)) as u8, (32 + row.min(223)) as u8]);
+                }
+            }
+            p.write(&bytes);
+        } else if p.vt.is_alt_screen() {
+            // less, man, ecc.: la rotella diventa frecce (come "alternate scroll" di xterm).
+            let seq: &[u8] = match (up, p.vt.mode(Mode::DECCKM)) {
+                (true, true) => b"\x1bOA",
+                (true, false) => b"\x1b[A",
+                (false, true) => b"\x1bOB",
+                (false, false) => b"\x1b[B",
+            };
+            p.write(&seq.repeat(lines));
+        } else {
+            p.vt.scroll(if up { -(lines as isize) } else { lines as isize });
+            p.vt.refresh();
+            self.invalidate();
+        }
+    }
+
+    fn paste(&mut self) {
+        let Some(text) = clipboard::get_text() else { return };
+        self.paste_text(&text);
+    }
+
+    /// Incolla `text` nel pane con focus, con bracketed paste se il programma lo richiede.
+    fn paste_text(&mut self, text: &str) {
+        let text = text.replace("\r\n", "\r").replace('\n', "\r");
+        let bracketed = self.focused().is_some_and(|p| p.vt.terminal().mode(Mode::BRACKETED_PASTE).unwrap_or(false));
+        let mut bytes = Vec::with_capacity(text.len() + 12);
+        if bracketed {
+            bytes.extend_from_slice(b"\x1b[200~");
+        }
+        bytes.extend_from_slice(text.replace('\x1b', "").as_bytes());
+        if bracketed {
+            bytes.extend_from_slice(b"\x1b[201~");
+        }
+        self.send_input(&bytes);
+    }
+
+    /// Inoltra le note del browser di debug all'agente della shell attiva.
+    fn forward_notes(&mut self) {
+        let notes = browser::notes_markdown();
+        if notes.is_empty() {
+            self.status_msg = "nessuna nota".to_string();
+            self.invalidate();
+            return;
+        }
+        self.paste_text(&notes);
+    }
+
+    /// Inoltra gli errori di console e rete del browser all'agente della shell attiva.
+    fn forward_errors(&mut self) {
+        let errors = browser::console_errors();
+        if errors.is_empty() {
+            self.status_msg = "nessun errore".to_string();
+            self.invalidate();
+            return;
+        }
+        let text = errors.join("\r\n");
+        self.paste_text(&text);
+    }
+
+    /// Apre il browser interno sull'URL negli appunti.
+    fn browser_open_clipboard(&mut self) {
+        let Some(url) = clipboard::get_text() else { return };
+        let url = url.trim();
+        if url.is_empty() {
+            return;
+        }
+        let cwd = self.focused().map(|p| p.cwd.clone()).unwrap_or_default();
+        browser::open(url, &cwd);
+    }
+
+    // ---------- ricerca (src/control/app/search.rs) ----------
+
+    /// `Ctrl+Shift+F`: apre la barra di ricerca sul pane con focus.
+    fn open_search(&mut self) {
+        let rows = self.focused().map(|p| p.vt.screen_rows()).unwrap_or_default();
+        self.search = Some(search::Search::new(rows));
+        self.invalidate();
+    }
+
+    fn close_search(&mut self) {
+        self.search = None;
+        self.invalidate();
+    }
+
+    /// Porta il viewport sull'occorrenza corrente della ricerca.
+    fn scroll_to_match(&mut self) {
+        let Some((row, _)) = self.search.as_ref().and_then(|s| s.current()) else { return };
+        if let Some(p) = self.focused_mut() {
+            p.vt.scroll_to_row(row as usize);
+            p.vt.refresh();
+        }
+    }
+
+    // ---------- impostazioni ----------
+
+    fn apply_window_theme(&self) {
+        // Barra del titolo scura per i temi scuri (luminanza dello sfondo).
+        let (r, g, b) = ((self.theme.bg >> 16) & 0xff, (self.theme.bg >> 8) & 0xff, self.theme.bg & 0xff);
+        self.win.set_dark_title_bar((r * 299 + g * 587 + b * 114) / 1000 < 128);
+        browser::set_theme(self.theme);
+    }
+
+    fn open_settings(&mut self) {
+        if self.fonts.is_empty() {
+            self.fonts = self.renderer.monospace_fonts();
+        }
+        self.settings = Some(0);
+        self.invalidate();
+    }
+
+    fn settings_value(&self, row: usize) -> String {
+        match row {
+            0 => self.theme.name.to_string(),
+            1 => self.renderer.font_family().to_string(),
+            2 => format!("{:.0} pt", self.renderer.font_size()),
+            3 => sound::label(&self.config.sound_done),
+            4 => sound::label(&self.config.sound_blocked),
+            6 => if self.config.usage_bar { "Sì" } else { "No" }.to_string(),
+            7 => usage::plan_label(usage::Agent::Claude, &self.config.claude_plan).to_string(),
+            8 => usage::plan_label(usage::Agent::Codex, &self.config.codex_plan).to_string(),
+            9 => crate::boundary::cli::statusline::row_value(self.usage.link_pending),
+            10 => crate::boundary::cli::hook::row_value(self.hook_link_pending),
+            11 => match self.config.link_routing.as_str() {
+                "internal" => "browser interno".to_string(),
+                "external" => "browser di sistema".to_string(),
+                _ => "auto (localhost interno)".to_string(),
+            },
+            12 => format!("{} (gli altri in tab)", self.config.max_panes.max(1)),
+            _ => if self.config.sound_only_unfocused { "Sì" } else { "No (sempre)" }.to_string(),
+        }
+    }
+
+    fn settings_change(&mut self, row: usize, delta: i32) {
+        let cycle = |i: usize, n: usize| ((i as i32 + delta).rem_euclid(n as i32)) as usize;
+        match row {
+            0 => {
+                let i = cycle(theme::index_of(self.theme.name), theme::THEMES.len());
+                self.theme = &theme::THEMES[i];
+                self.config.theme = self.theme.name.to_string();
+                for p in self.panes.values_mut() {
+                    apply_theme_to(&mut p.vt, self.theme);
+                    p.vt.refresh();
+                }
+                // Le interrogazioni dei colori (OSC 10/11) ora rispondono col nuovo tema.
+                self.apply_window_theme();
+            }
+            1 if !self.fonts.is_empty() => {
+                let cur = self.fonts.iter().position(|f| f.eq_ignore_ascii_case(self.renderer.font_family())).unwrap_or(0);
+                let family = self.fonts[cycle(cur, self.fonts.len())].clone();
+                let _ = self.renderer.set_font_family(&family);
+                self.config.font_family = family;
+                self.relayout();
+            }
+            2 => {
+                let _ = self.renderer.set_font_size(self.renderer.font_size() + delta as f32);
+                self.config.font_size = self.renderer.font_size();
+                self.relayout();
+            }
+            3 | 4 => {
+                let current = if row == 3 { &self.config.sound_done } else { &self.config.sound_blocked };
+                let next = match sound::index_of(current) {
+                    Some(i) => cycle(i, sound::CHOICES.len()),
+                    None => 0,
+                };
+                let value = sound::CHOICES[next].0.to_string();
+                sound::play(&value); // anteprima
+                if row == 3 {
+                    self.config.sound_done = value;
+                } else {
+                    self.config.sound_blocked = value;
+                }
+            }
+            5 => self.config.sound_only_unfocused = !self.config.sound_only_unfocused,
+            6 => {
+                self.config.usage_bar = !self.config.usage_bar;
+                self.relayout();
+            }
+            7 => self.config.claude_plan = usage::next_plan(usage::Agent::Claude, &self.config.claude_plan, delta),
+            8 => self.config.codex_plan = usage::next_plan(usage::Agent::Codex, &self.config.codex_plan, delta),
+            9 => self.status_msg = crate::boundary::cli::statusline::toggle(&mut self.config, &mut self.usage.link_pending),
+            10 => self.status_msg = crate::boundary::cli::hook::toggle(&mut self.hook_link_pending),
+            11 => {
+                let next = match self.config.link_routing.as_str() {
+                    "auto" => "internal",
+                    "internal" => "external",
+                    _ => "auto",
+                };
+                self.config.link_routing = next.to_string();
+            }
+            12 => self.config.max_panes = (self.config.max_panes.max(1) as i32 + delta).clamp(1, 12) as usize,
+            _ => {}
+        }
+        if let Err(e) = self.config.save() {
+            self.status_msg = format!("salvataggio impostazioni: {e}");
+        }
+        self.invalidate();
+    }
+
+    /// Tasti con il pannello aperto. Restituisce sempre true (il pannello cattura la tastiera).
+    fn settings_key(&mut self, vk: u16) -> bool {
+        let Some(row) = self.settings else { return false };
+        match vk {
+            0x1B | 0x0D => self.settings = None, // Esc, Invio
+            0x26 => self.settings = Some((row + SETTINGS_ROWS.len() - 1) % SETTINGS_ROWS.len()),
+            0x28 | 0x09 => self.settings = Some((row + 1) % SETTINGS_ROWS.len()),
+            0x25 => self.settings_change(row, -1),
+            0x27 | 0x20 => self.settings_change(row, 1),
+            _ => {}
+        }
+        self.eat_char();
+        self.invalidate();
+        true
+    }
+
+    fn settings_rect(&self) -> Rect {
+        let (w, h) = self.client_dip();
+        let pw = 560.0_f32.min(w - 40.0);
+        let ph = 70.0 + SETTINGS_ROWS.len() as f32 * 44.0 + 54.0;
+        Rect::new((w - pw) / 2.0, ((h - ph) / 2.0).max(10.0), pw, ph)
+    }
+
+    fn settings_click(&mut self, x: f32, y: f32) {
+        let r = self.settings_rect();
+        if !r.contains(x, y) {
+            self.settings = None;
+            self.invalidate();
+            return;
+        }
+        let row = ((y - r.y - 60.0) / 44.0).floor();
+        if row < 0.0 || row as usize >= SETTINGS_ROWS.len() {
+            return;
+        }
+        let row = row as usize;
+        self.settings = Some(row);
+        let value_x = r.x + r.w * 0.52;
+        if x >= value_x {
+            let delta = if x < value_x + 24.0 { -1 } else { 1 };
+            self.settings_change(row, delta);
+        }
+        self.invalidate();
+    }
+
+    // ---------- disegno ----------
+
+    fn paint(&mut self) {
+        // Menu, launcher o pannelli aperti sopra il browser: il browser lascia libere quelle aree.
+        self.sync_browser_cutouts();
+        // Git: cartella del pane attivo e dei workspace al thread di aggiornamento (src/control/app/git_glue.rs).
+        let git_cwd = self.focused().map(|p| p.cwd.clone()).unwrap_or_default();
+        self.sync_git(&git_cwd);
+        // Barra consumo: aggiorna il pane osservato; se compare/sparisce, ricalcola le griglie.
+        if self.usage.sync(self.usage_target()) {
+            self.relayout();
+        }
+        let usage_bar = self.usage_strip().zip(self.usage_target()).map(|(r, tg)| self.usage.view(r, tg.agent, &self.config));
+        let area = self.pane_area();
+        let rects = self.shown().rects(area, GAP);
+        let focus = self.tabs[self.active].layout.focus;
+        let multi = rects.len() > 1;
+        let (client_w, client_h) = self.client_dip();
+        let status = self.status_line();
+        let tab_bar = self.tab_bar();
+        let sidebar_w = self.sidebar_w();
+        let sidebar = self.sidebar;
+        let sidebar_hover = self.sidebar_hover;
+        let menu = self.menu.as_ref().map(|(m, _)| m);
+        let launcher = self.launcher.as_ref();
+        let search = self.search.as_ref();
+        let link_hover = self.link_hover.as_ref();
+        let ime = self.ime.as_ref();
+        let (ws_rows, agent_rows) = if sidebar_w > 0.0 { self.sidebar_rows() } else { Default::default() };
+        let panes = &self.panes;
+        let t = self.theme;
+        let names: Vec<(PaneId, String)> = rects.iter().map(|(id, _)| (*id, self.pane_name(*id))).collect();
+        // Il browser di debug mostra dove andrà il testo di "Invia all'agente".
+        browser::set_agent_target(&self.pane_name(self.tabs[self.active].layout.focus));
+        let renaming = self.rename.as_ref().map(|r| (r.id, r.text.clone(), r.selected));
+        let usage_panel = self.usage_panel.view(&self.config, client_w, client_h);
+        let settings = self.settings.map(|row| (row, self.settings_rect(), (0..SETTINGS_ROWS.len()).map(|i| self.settings_value(i)).collect::<Vec<_>>()));
+        let browser_errors_view = self.browser_errors.view(&browser::console_errors(), client_w, client_h);
+        let explorer_cwd = self.focused().map(|p| p.cwd.clone()).unwrap_or_default();
+        self.explorer.sync(&explorer_cwd);
+        let explorer = &mut self.explorer;
+        let _ = self.renderer.frame(self.win, hex(t.base), |d| {
+            // Barra delle tab.
+            d.fill(0.0, 0.0, client_w, TAB_H, hex(t.mantle));
+            // Una tab per terminale del workspace attivo; selezionata quella con il focus.
+            for (id, label, r) in &tab_bar.tabs {
+                let sel = *id == focus;
+                d.fill(r.x, r.y, r.w, r.h, if sel { hex(t.surface) } else { hex(t.bg) });
+                if sel {
+                    d.fill(r.x, r.y + r.h - 2.0, r.w, 2.0, hex(t.accent));
+                }
+                // Pallino col colore dello stato dell'agente nel terminale.
+                if let Some(c) = state_color(t, panes.get(id).and_then(|p| p.state.as_deref())) {
+                    d.fill(r.x + 7.0, r.y + r.h / 2.0 - 3.0, 6.0, 6.0, c);
+                }
+                let fg = if sel { hex(t.fg) } else { hex(t.muted) };
+                d.push_clip(r.x, r.y, r.w, r.h);
+                d.ui_text(label, r.x + 18.0, r.y + 4.0, r.w - 18.0, r.h, fg);
+                d.pop_clip();
+            }
+            // Terminali che non ci stanno: pulsante del menu con tutti i terminali.
+            if let Some((r, hidden)) = &tab_bar.more {
+                d.fill(r.x, r.y, r.w, r.h, hex(t.bg));
+                d.ui_text(&format!("» {hidden}"), r.x + 8.0, r.y + 4.0, r.w - 8.0, r.h, hex(t.fg));
+            }
+            let end = tab_bar.end;
+            d.ui_text("+", end + 10.0, 5.0, PLUS_W, TAB_H, hex(t.muted));
+            d.ui_text("▾", end + PLUS_W + 4.0, 5.0, MENU_W, TAB_H, hex(t.muted));
+
+            // Sidebar: workspace in alto, agenti in basso.
+            if sidebar_w > 0.0 {
+                workspace::draw_sidebar(d, t, sidebar, TAB_H, client_h - STATUS_H, &ws_rows, &agent_rows);
+            }
+
+            for (id, r) in &rects {
+                let Some(p) = panes.get(id) else { continue };
+                let name = names.iter().find(|(i, _)| i == id).map_or("shell", |(_, n)| n.as_str());
+                let editing = renaming.as_ref().filter(|(i, _, _)| i == id).map(|(_, t, s)| (t.as_str(), *s));
+                header::draw(d, t, *r, name, *id == focus, editing);
+                let b = header::body_rect(*r);
+                d.pane(&p.vt, b.x + 2.0, b.y + 1.0, b.w - 4.0, b.h - 2.0, *id == focus);
+                // Link sotto il puntatore: sottolineato.
+                if let Some(h) = link_hover.filter(|h| h.pane == *id) {
+                    d.link_underline(b.x + 2.0, b.y + 1.0, h.start, h.end, h.row, hex(t.accent));
+                }
+                // Composizione IME in linea sul cursore del pane con focus.
+                if *id == focus
+                    && let (Some(comp), Some(cur)) = (ime, p.vt.cursor.filter(|_| !p.vt.in_copy_mode()))
+                {
+                    d.push_clip(b.x + 2.0, b.y + 1.0, (b.w - 4.0).max(0.0), (b.h - 2.0).max(0.0));
+                    d.ime_composition(b.x + 2.0, b.y + 1.0, (cur.x, cur.y), &comp.text, &comp.attrs, comp.caret, hex(t.fg), rgb(p.vt.bg));
+                    d.pop_clip();
+                }
+                if p.vt.in_copy_mode() {
+                    selection::draw_copy_badge(d, t, *r, p.vt.copy_selecting());
+                }
+                let accent = state_color(t, p.state.as_deref());
+                if let Some(c) = accent {
+                    d.outline(r.x, r.y, r.w, r.h, c, 2.0);
+                } else if multi && *id == focus {
+                    d.outline(r.x, r.y, r.w, r.h, hex(t.accent), 1.0);
+                }
+            }
+            // Explorer a destra ed editor (sopra l'area dei pane).
+            explorer.draw(d, t);
+            // Barra di stato.
+            let y = client_h - STATUS_H;
+            d.fill(0.0, y, 10000.0, STATUS_H, hex(t.mantle));
+            d.ui_text(&status, 8.0, y + 3.0, 10000.0, STATUS_H, hex(t.fg));
+            // Barra consumo agenti.
+            if let Some(v) = &usage_bar {
+                usage::draw(d, t, v);
+            }
+
+            // Etichetta del workspace sotto il mouse nella sidebar compressa.
+            if let Some(i) = sidebar_hover {
+                workspace::draw_sidebar_tip(d, t, sidebar, TAB_H, &ws_rows, i);
+            }
+
+            // Pulsante impostazioni.
+            d.ui_text("⚙", client_w - 26.0, 4.0, 24.0, TAB_H, hex(t.muted));
+            // Pulsante explorer.
+            d.ui_text("☰", client_w - 52.0, 4.0, 24.0, TAB_H, hex(if explorer.visible { t.accent } else { t.muted }));
+            // Pulsante pannello consumo (src/usage_panel.rs).
+            d.ui_text("◔", client_w - 78.0, 4.0, 24.0, TAB_H, hex(if usage_panel.is_some() { t.accent } else { t.muted }));
+            if let Some(v) = &usage_panel {
+                crate::boundary::ui::usage_panel::draw(d, t, v, client_w, client_h);
+            }
+            if let Some(v) = &browser_errors_view {
+                browser_panel::draw(d, t, v, client_w, client_h);
+            }
+
+            // Pannello impostazioni.
+            if let Some((sel, r, values)) = &settings {
+                let mut veil = hex(t.base);
+                veil.a = 0.6;
+                d.fill(0.0, 0.0, client_w, client_h, veil);
+                d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
+                d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+                d.ui_text("Impostazioni", r.x + 20.0, r.y + 18.0, r.w, 24.0, hex(t.fg));
+                d.fill(r.x + 20.0, r.y + 46.0, r.w - 40.0, 1.0, hex(t.surface));
+                for (i, label) in SETTINGS_ROWS.iter().enumerate() {
+                    let ry = r.y + 60.0 + i as f32 * 44.0;
+                    if i == *sel {
+                        d.fill(r.x + 8.0, ry, r.w - 16.0, 40.0, hex(t.surface));
+                        d.fill(r.x + 8.0, ry, 3.0, 40.0, hex(t.accent));
+                    }
+                    d.ui_text(label, r.x + 22.0, ry + 11.0, r.w * 0.5 - 22.0, 20.0, hex(t.fg));
+                    let vx = r.x + r.w * 0.52;
+                    let arrows = hex(if i == *sel { t.accent } else { t.muted });
+                    d.ui_text("◀", vx, ry + 11.0, 20.0, 20.0, arrows);
+                    d.ui_text(&values[i], vx + 26.0, ry + 11.0, r.w * 0.48 - 70.0, 20.0, hex(t.fg));
+                    d.ui_text("▶", r.x + r.w - 34.0, ry + 11.0, 20.0, 20.0, arrows);
+                }
+                let fy = r.y + r.h - 40.0;
+                d.ui_text(
+                    "↑↓ scegli · ←→ cambia (con anteprima del suono) · Esc chiudi",
+                    r.x + 20.0, fy, r.w - 40.0, 18.0, hex(t.muted),
+                );
+                d.ui_text(
+                    "Suono da file .wav: imposta il percorso in %APPDATA%\\spritzer\\config.toml",
+                    r.x + 20.0, fy + 18.0, r.w - 40.0, 18.0, hex(t.muted),
+                );
+            }
+
+            // Launcher (Ctrl+B Spazio).
+            if let Some(l) = launcher {
+                l.draw(d, t, (client_w, client_h));
+            }
+
+            // Barra di ricerca (Ctrl+Shift+F).
+            if let Some(s) = search {
+                s.draw(d, t, (client_w, client_h));
+            }
+
+            // Menu a comparsa: sopra a tutto.
+            if let Some(m) = menu {
+                m.draw(d, t);
+            }
+        });
+        self.win.validate();
+    }
+
+    /// Righe della sidebar: workspace e agenti.
+    fn sidebar_rows(&self) -> (Vec<workspace::WsRow>, Vec<workspace::AgentRow>) {
+        let t = self.theme;
+        let home = workspace::home();
+        let focus = self.tabs[self.active].layout.focus;
+        let ws = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| {
+                let ids = tab.all_panes();
+                let urgent = workspace::urgent(ids.iter().filter_map(|id| self.panes.get(id).and_then(|p| p.state.as_deref())));
+                workspace::WsRow {
+                    name: tab.name.clone(),
+                    folder: workspace::short_path(&tab.cwd, &home),
+                    shells: ids.len(),
+                    dot: state_color(t, urgent),
+                    active: i == self.active,
+                    branch: self.ws_branch(tab),
+                }
+            })
+            .collect();
+        let agents = self
+            .sidebar_entries()
+            .into_iter()
+            .filter_map(|(ti, id)| {
+                let p = self.panes.get(&id)?;
+                let title = match (p.app(), p.vt.title.is_empty()) {
+                    (Some(app), _) => app.to_string(),
+                    (None, false) => p.vt.title.clone(),
+                    (None, true) => "shell".to_string(),
+                };
+                let state = p.state.as_deref().map(|s| format!(" · {s}")).unwrap_or_default();
+                Some(workspace::AgentRow {
+                    title: format!("{title}{state}"),
+                    sub: format!("pid {} · {} · {}", p.pty.pid, self.tabs[ti].name, workspace::basename(&p.cwd)),
+                    dot: state_color(t, p.state.as_deref()),
+                    selected: ti == self.active && id == focus,
+                })
+            })
+            .collect();
+        (ws, agents)
+    }
+
+    fn status_line(&self) -> String {
+        if !self.status_msg.is_empty() {
+            return self.status_msg.clone();
+        }
+        let Some(p) = self.focused() else { return String::new() };
+        let mut s = format!("● pid {}", p.pty.pid);
+        if let Some(app) = p.app() {
+            s.push_str(&format!("  ·  {app}"));
+        }
+        if let Some(st) = &p.state {
+            s.push_str(&format!(" [{st}]"));
+        }
+        if !p.cwd.is_empty() {
+            s.push_str(&format!("  ·  {}", p.cwd));
+        }
+        let working = self.panes.values().filter(|p| p.state.as_deref() == Some("working")).count();
+        let blocked = self.panes.values().filter(|p| p.state.as_deref() == Some("blocked")).count();
+        if working + blocked > 0 {
+            s.push_str(&format!("    agenti: {working} al lavoro, {blocked} in attesa"));
+        }
+        s.push_str("    Ctrl+B per i comandi");
+        s
+    }
+}
+
+fn state_color(t: &Theme, state: Option<&str>) -> Option<crate::entity::geom::Color> {
+    match state {
+        Some("blocked") => Some(hex(t.err)),
+        Some("working") => Some(hex(t.warn)),
+        Some("done") => Some(hex(t.ok)),
+        Some("error") => Some(hex(t.err)),
+        _ => None,
+    }
+}
+
+fn apply_theme_to(vt: &mut VtPane, t: &Theme) {
+    let ansi: [RgbColor; 16] = std::array::from_fn(|i| to_rgb(t.ansi[i]));
+    vt.apply_theme(to_rgb(t.fg), to_rgb(t.bg), to_rgb(t.cursor), &ansi);
+    vt.set_selection_color(to_rgb(t.selection()));
+}
+
+fn to_rgb(v: u32) -> RgbColor {
+    RgbColor { r: (v >> 16) as u8, g: (v >> 8) as u8, b: v as u8 }
+}
+
+fn special_key(vk: u16, shift: bool) -> Option<key::Key> {
+    use crate::entity::keys::*;
+    use key::Key as K;
+    const F: [K; 12] = [K::F1, K::F2, K::F3, K::F4, K::F5, K::F6, K::F7, K::F8, K::F9, K::F10, K::F11, K::F12];
+    Some(match vk {
+        VK_LEFT => K::ArrowLeft,
+        VK_UP => K::ArrowUp,
+        VK_RIGHT => K::ArrowRight,
+        VK_DOWN => K::ArrowDown,
+        VK_HOME => K::Home,
+        VK_END => K::End,
+        VK_PRIOR => K::PageUp,
+        VK_NEXT => K::PageDown,
+        VK_INSERT => K::Insert,
+        VK_DELETE => K::Delete,
+        VK_TAB if shift => K::Tab,
+        VK_F1..=VK_F12 => F[(vk - VK_F1) as usize],
+        _ => return None,
+    })
+}
