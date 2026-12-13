@@ -51,6 +51,13 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Intestazione, tab e titolo della finestra «Linux sandbox» invece del percorso di `cmd.exe`; boot senza log del kernel (`--append quiet`) (da verificare)
   - [ ] Scelta della distribuzione (Alpine, Debian, busybox) e mount in scrittura, da impostazioni
   - [ ] Avviso nel pane al primo avvio mentre si scaricano pacchetto e immagine (~4 MB Alpine)
+  - [ ] Sandbox autonoma, senza Node né Deno sulla macchina: unkernel nel WebView2 di spritzer, file inclusi nell'app (vedi studio)
+    - [ ] Pane con un'uscita diversa dalla ConPTY (scrittura, resize, uscita) per collegare un kernel in WebView2
+    - [ ] WebView2 nascosto che ospita i kernel (modalità worker, uno per pane), file serviti da `WebResourceRequested` con supporto Range
+    - [ ] Ponte output/input/resize/uscita fra pagina e pane (`postMessage` / `PostWebMessageAsString`)
+    - [ ] File di unkernel (kernel, SDK web, Alpine) inclusi nell'exe compressi e licenze GPL/MIT allegate
+    - [ ] Cartella del pane su `/work` in sola lettura tramite un file system JS servito dall'app
+    - [ ] Rete: server Wisp locale nell'app (WebSocket → TCP)
 
 ## Tab, workspace e persistenza
 - [X] Tab: nuova, successiva/precedente, `1-9`, chiusura, click sulla barra, pulsante `+` (da verificare)

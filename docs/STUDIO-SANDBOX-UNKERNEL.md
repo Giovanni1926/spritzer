@@ -92,3 +92,71 @@ che chiude il pane.
 - Programmi aarch64 emulati: il codice pesante va molto più lento che in nativo.
 - Da fare: scelta della distribuzione e mount in scrittura nelle impostazioni; messaggio nel pane
   durante il primo download; provare Node 24.20+.
+
+## Sandbox autonoma: unkernel nel WebView2 di spritzer
+
+Richiesta: la sandbox deve funzionare senza installare né portarsi dietro Node o Deno (un
+`deno.exe` sono 93 MB). spritzer usa già WebView2, cioè Chromium, che ha JSPI: basta l'SDK web di
+unkernel.
+
+### Prova (2026-12-13)
+
+Pagina locale servita con supporto Range, aperta nel browser di debug di spritzer (WebView2
+158, `Edg/158`):
+
+- `checkJspi()` → `{ ok: true }`; `crossOriginIsolated` vero con COOP/COEP.
+- `createKernel({ distro: "/alpine.erofs", memoryMiB: 512 })` pronto in 147 ms, Alpine al prompt.
+- `vm.write("uname -m; echo $((6*7))\n")` → `aarch64`, `42`; `vm.resize(132, 40)` → `stty size`
+  dice `40 132`.
+- Modalità worker (`worker: true`, il kernel in un Web Worker): funziona, `echo worker-ok`.
+
+### Cosa serve dell'SDK
+
+Solo `dist/web.mjs`, `dist/_chunks/core.mjs` (più due chunk minuscoli caricati se servono),
+`dist/unkernel.wasm` (kernel + initramfs) e l'immagine `alpine.erofs`.
+
+| File | Byte | gzip -9 |
+|---|---|---|
+| `unkernel.wasm` | 13 346 400 | 4 994 257 |
+| `core.mjs` | 1 108 248 | 301 852 |
+| `web.mjs` | 518 984 | 168 655 |
+| `alpine.erofs` | 4 046 848 | 3 971 234 |
+| **Totale** | ~19 MB | **~9,5 MB** |
+
+### Architettura proposta
+
+```
+pane (VtPane) ──write/resize──▶ App ──PostWebMessageAsString──▶ WebView2 nascosto
+      ▲                                                        pagina host: un kernel
+      └──── Inbox: Event::Output / Exited ◀── WebMessageReceived ◀── per pane (worker)
+```
+
+1. **Uscita del pane astratta**: oggi `PaneState` ha una `Pty` (ConPTY). Diventa un'uscita con due
+   varianti, ConPTY e sandbox, con le stesse operazioni: scrivi, ridimensiona, chiudi, pid/etichetta.
+   L'output arriva comunque nell'`Inbox` come `Event::Output` con la chiave del pane, quindi
+   VT, selezione, stato e disegno non cambiano.
+2. **Host WebView2 nascosto** (in `boundary/platform/win32`), creato alla prima sandbox: una
+   pagina interna che carica l'SDK e tiene un kernel per pane in modalità worker (sandbox in
+   parallelo, un crash del kernel ferma solo il suo pane).
+3. **File serviti dall'app** con `WebResourceRequested` su un'origine interna
+   (`https://unkernel.spritzer/`): risposte dai byte inclusi nell'exe, intestazioni COOP/COEP,
+   `Range` per l'immagine. Niente server, niente porte aperte.
+4. **Ponte**: output come stringa (byte → latin1/base64) con `chrome.webview.postMessage`;
+   input e resize con `PostWebMessageAsString`. `vm.exited` → `Event::Exited`.
+5. **`/work`**: l'SDK accetta un file system JS (`mounts`): uno in sola lettura che legge la
+   cartella del pane tramite richieste all'origine interna, servite dall'app.
+6. **Rete**: nel browser serve un proxy Wisp (WebSocket → TCP). L'app può fare da server Wisp
+   locale su `127.0.0.1`; fino ad allora la sandbox è senza rete (più isolata).
+
+### Distribuzione dei file
+
+- **Inclusi nell'exe** (consigliato, «autonoma»): +9,5 MB compressi, exe da ~23 a ~33 MB;
+  decompressi in memoria al primo avvio di una sandbox (es. `miniz_oxide`, Rust puro).
+- In alternativa scaricati al primo uso (solo file di dati, nessun eseguibile): exe invariato ma
+  serve internet la prima volta.
+
+Licenze: kernel, busybox e Alpine sono GPL; includendoli nell'exe spritzer li distribuisce, quindi
+vanno allegati i testi di licenza (GPL-2.0, MIT dell'SDK, `THIRD-PARTY.md` del pacchetto) e
+l'indicazione di dove trovare i sorgenti della versione inclusa. È aggregazione (programmi
+separati che girano nella VM), non collegamento: il codice di spritzer non diventa GPL.
+
