@@ -101,7 +101,7 @@ impl App {
         let folder = path.to_string_lossy().into_owned();
         let tag = WorktreeTag { repo: main.to_string_lossy().into_owned(), branch, created: true };
         self.git.pending = Some((folder.clone(), tag));
-        self.open_menu(workspace::program_menu(&folder), MenuCtx::Program { folder }, at.0, at.1);
+        self.open_menu(workspace::program_menu(&folder, &self.ssh_launchables()), MenuCtx::Program { folder }, at.0, at.1);
     }
 
     /// "Apri worktree esistente" → indice nella lista del menu, poi scelta del programma.
@@ -114,7 +114,7 @@ impl App {
             let tag = WorktreeTag { repo: main, branch: w.branch.clone().unwrap_or_default(), created: false };
             self.git.pending = Some((folder.clone(), tag));
         }
-        self.open_menu(workspace::program_menu(&folder), MenuCtx::Program { folder }, at.0, at.1);
+        self.open_menu(workspace::program_menu(&folder, &self.ssh_launchables()), MenuCtx::Program { folder }, at.0, at.1);
     }
 
     /// Dopo `new_workspace`: segna il workspace appena creato come worktree, se lo è.

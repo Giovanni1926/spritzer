@@ -5,6 +5,8 @@ use crate::entity::config::Config;
 use crate::entity::layout::{Axis, Layout, PaneId, Rect};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::theme::Theme;
+use crate::boundary::system::programs::Launchable;
+use crate::boundary::ui::icons::Icon;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::geom::Color;
 
@@ -79,6 +81,9 @@ pub enum Program {
     Sandbox,
     /// Template del launcher (src/entity/config.rs): comando eseguito con cmd /c.
     Template { name: String, command: String },
+    /// Connessione SSH di nome indicato (salvata in `config.toml` o alias di `~/.ssh/config`):
+    /// `ssh` con gli argomenti della connessione (src/entity/ssh.rs).
+    Ssh(String),
 }
 
 impl Program {
@@ -94,6 +99,7 @@ impl Program {
             // Nessun processo: la sandbox gira nel WebView2 (src/boundary/platform/win32/sandbox).
             Program::Sandbox => return "Linux sandbox (unkernel)".into(),
             Program::Template { command, .. } => command.trim().to_string(),
+            Program::Ssh(name) => return crate::boundary::system::ssh::command_line(&config.ssh, name),
         };
         if !cmd.is_empty() {
             return crate::control::pty::cmd_line(&cmd);
@@ -104,15 +110,6 @@ impl Program {
         }
     }
 
-    /// Nome fisso dell'intestazione (al posto del titolo della console, che per i programmi
-    /// avviati con `cmd /c` è il percorso di `cmd.exe`); un nome scelto dall'utente vince.
-    pub fn label(&self) -> Option<&'static str> {
-        match self {
-            Program::Sandbox => Some("Linux sandbox"),
-            _ => None,
-        }
-    }
-
     /// Nome dell'app per il riconoscimento degli agenti quando il programma non invia OSC 7501.
     pub fn app(&self) -> Option<&'static str> {
         match self {
@@ -120,6 +117,17 @@ impl Program {
             Program::Claude => Some("claude-code"),
             Program::Codex => Some("codex"),
             Program::Template { command, .. } => crate::boundary::system::programs::app_from_command(command),
+            Program::Ssh(_) => None,
+        }
+    }
+
+    /// Nome fisso dell'intestazione e della tab (al posto del titolo della console); un nome
+    /// scelto dall'utente vince. Per SSH il nome della connessione.
+    pub fn label(&self) -> Option<&str> {
+        match self {
+            Program::Sandbox => Some("Linux sandbox"),
+            Program::Ssh(name) => Some(name),
+            _ => None,
         }
     }
 }
@@ -226,14 +234,44 @@ const ID_PROGRAM: u32 = 10;
 const ID_NEW_WORKTREE: u32 = 2;
 const ID_PICK_WS: u32 = 3;
 const ID_WORKTREE: u32 = 100;
+/// Connessioni SSH: `ID_SSH` + indice nell'elenco di `ssh::launchables` (i worktree stanno sotto).
+const ID_SSH: u32 = 10_000;
 /// Voci di programma al massimo (gli id da `ID_PROGRAM` non devono arrivare a `ID_WORKTREE`).
 const MAX_PROGRAMS: usize = (ID_WORKTREE - ID_PROGRAM) as usize;
 
 /// Voci dei programmi avviabili (src/boundary/system/programs.rs) con icona; quelle non installate sono
 /// disattivate con la nota «non installato». Più distribuzioni WSL vanno in un sottomenu.
 /// L'id è `ID_PROGRAM` + indice nell'elenco di `programs::programs()`.
-fn program_items() -> Vec<MenuItem> {
-    items_for(&crate::boundary::system::programs::programs())
+fn program_items(ssh: &[Launchable]) -> Vec<MenuItem> {
+    let mut items = items_for(&crate::boundary::system::programs::programs());
+    items.extend(ssh_items(ssh));
+    items
+}
+
+/// Sottomenu «SSH» con le connessioni (`ssh` = `ssh::launchables`, gruppo in `note`): un
+/// sottomenu per gruppo, poi le connessioni senza gruppo. Vuoto se non ce ne sono.
+fn ssh_items(ssh: &[Launchable]) -> Vec<MenuItem> {
+    if ssh.is_empty() {
+        return Vec::new();
+    }
+    let item = |i: usize| MenuItem::new(ID_SSH + i as u32, &ssh[i].label).shortcut(&ssh[i].detail).icon(ssh[i].icon.clone());
+    let mut groups: Vec<(&str, Vec<MenuItem>)> = Vec::new();
+    let mut loose = Vec::new();
+    for (i, l) in ssh.iter().enumerate() {
+        if l.note.is_empty() {
+            loose.push(item(i));
+        } else if let Some((_, v)) = groups.iter_mut().find(|(g, _)| *g == l.note) {
+            v.push(item(i));
+        } else {
+            groups.push((&l.note, vec![item(i)]));
+        }
+    }
+    let mut sub: Vec<MenuItem> = groups.into_iter().map(|(g, v)| MenuItem::sub(g, v).icon(Icon::Ssh)).collect();
+    if !sub.is_empty() && !loose.is_empty() {
+        sub.push(MenuItem::separator());
+    }
+    sub.extend(loose);
+    vec![MenuItem::separator(), MenuItem::sub("SSH", sub).icon(Icon::Ssh)]
 }
 
 fn items_for(list: &[crate::boundary::system::programs::Launchable]) -> Vec<MenuItem> {
@@ -265,11 +303,12 @@ fn program_from_id(id: u32) -> Option<Program> {
     crate::boundary::system::programs::programs().into_iter().nth(i).filter(|l| l.enabled).map(|l| l.program)
 }
 
-/// Menu `▾`: nuova shell (sottomenu con il programma) e nuovo workspace da cartella.
-pub fn plus_menu() -> Menu {
+/// Menu `▾`: nuova shell (sottomenu con il programma, connessioni `ssh` comprese) e nuovo
+/// workspace da cartella.
+pub fn plus_menu(ssh: &[Launchable]) -> Menu {
     Menu {
         items: vec![
-            MenuItem::sub("Nuova shell qui", program_items()),
+            MenuItem::sub("Nuova shell qui", program_items(ssh)),
             MenuItem::new(ID_WORKSPACE, "Nuovo workspace da cartella…"),
             MenuItem::separator(),
             MenuItem::new(ID_PICK_WS, "Scegli workspace…"),
@@ -298,8 +337,11 @@ pub fn worktree_items(worktrees: &[crate::boundary::system::git::Worktree]) -> V
     ]
 }
 
-/// Traduce l'id scelto in `plus_menu` (con le eventuali `worktree_items`).
-pub fn plus_choice(id: u32) -> Option<MenuChoice> {
+/// Traduce l'id scelto in `plus_menu` (con le eventuali `worktree_items`); `ssh` come in `plus_menu`.
+pub fn plus_choice(id: u32, ssh: &[Launchable]) -> Option<MenuChoice> {
+    if id >= ID_SSH {
+        return ssh_choice(id, ssh).map(MenuChoice::Shell);
+    }
     if id == ID_WORKSPACE {
         return Some(MenuChoice::Workspace);
     }
@@ -316,16 +358,23 @@ pub fn plus_choice(id: u32) -> Option<MenuChoice> {
 }
 
 /// Seconda scelta dopo la cartella: quale programma avviare nel nuovo workspace.
-pub fn program_menu(folder: &str) -> Menu {
+pub fn program_menu(folder: &str, ssh: &[Launchable]) -> Menu {
     let title = crate::entity::i18n::fill("Avvia in {}", &[basename(folder)]);
     let mut items = vec![MenuItem::new(0, &title).disabled(), MenuItem::separator()];
-    items.extend(program_items());
+    items.extend(program_items(ssh));
     Menu { items }
 }
 
 /// Traduce l'id scelto in `program_menu`.
-pub fn program_choice(id: u32) -> Option<Program> {
+pub fn program_choice(id: u32, ssh: &[Launchable]) -> Option<Program> {
+    if id >= ID_SSH {
+        return ssh_choice(id, ssh);
+    }
     program_from_id(id)
+}
+
+fn ssh_choice(id: u32, ssh: &[Launchable]) -> Option<Program> {
+    ssh.get(id.checked_sub(ID_SSH)? as usize).map(|l| l.program.clone())
 }
 
 // ---------- sidebar ----------
@@ -739,6 +788,39 @@ mod tests {
     }
 
     #[test]
+    fn ssh_program_line_label_and_serde() {
+        let mut c = Config::default();
+        c.ssh.connections.push(crate::entity::ssh::SshConnection { name: "web".into(), host: "web.lan".into(), user: "me".into(), ..Default::default() });
+        let p = Program::Ssh("web".into());
+        assert_eq!(p.command_line(&c, "C:\\src"), "ssh.exe me@web.lan");
+        assert_eq!(Program::Ssh("alias".into()).command_line(&c, ""), "ssh.exe alias");
+        assert_eq!((p.label(), p.app(), Program::Shell.label()), (Some("web"), None, None));
+        let s = serde_json::to_string(&p).unwrap();
+        assert_eq!(s, r#"{"ssh":"web"}"#);
+        assert_eq!(serde_json::from_str::<Program>(&s).unwrap(), p);
+    }
+
+    #[test]
+    fn ssh_entries_grouped_in_menu() {
+        use crate::boundary::system::ssh::launchables;
+        use crate::entity::ssh::{ImportedHost, SshConfig, SshConnection};
+        let c = |n: &str, g: &str| SshConnection { name: n.into(), group: g.into(), ..Default::default() };
+        assert!(ssh_items(&[]).is_empty());
+        let cfg = SshConfig { connections: vec![c("a", ""), c("b", "Lavoro"), c("d", "Lavoro")], ..Default::default() };
+        let ssh = launchables(&cfg, &[ImportedHost { alias: "pi".into(), ..Default::default() }]);
+        let items = ssh_items(&ssh);
+        assert_eq!(items.len(), 2);
+        let sub = &items[1].submenu;
+        let labels: Vec<&str> = sub.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["Lavoro", crate::entity::ssh::IMPORTED_GROUP, "", "a"]);
+        assert_eq!(sub[0].submenu.iter().map(|i| i.id).collect::<Vec<_>>(), [ID_SSH, ID_SSH + 1]);
+        assert_eq!(plus_choice(ID_SSH + 3, &ssh), Some(MenuChoice::Shell(Program::Ssh("pi".into()))));
+        assert_eq!(program_choice(ID_SSH + 1, &ssh), Some(Program::Ssh("d".into())));
+        assert_eq!(program_choice(ID_SSH + 9, &ssh), None);
+        assert_eq!(plus_choice(ID_WORKTREE + 1, &ssh), Some(MenuChoice::OpenWorktree(1)));
+    }
+
+    #[test]
     fn short_path_abbreviates() {
         assert_eq!(short_path("C:\\Users\\me", "C:\\Users\\me"), "~");
         assert_eq!(short_path("c:\\users\\me\\src", "C:\\Users\\me"), "~\\src");
@@ -827,15 +909,15 @@ mod tests {
 
     #[test]
     fn menu_ids_map_to_choices() {
-        assert_eq!(plus_choice(1), Some(MenuChoice::Workspace));
-        assert_eq!(plus_choice(11), Some(MenuChoice::Shell(Program::Claude)));
-        assert_eq!(plus_choice(13), Some(MenuChoice::Shell(Program::Sandbox)));
-        assert_eq!(plus_choice(14), None);
-        assert_eq!(plus_choice(0), None);
-        assert_eq!(program_choice(12), Some(Program::Codex));
-        assert_eq!(program_choice(0), None); // titolo disabilitato
-        assert_eq!(program_menu("C:\\x\\proj").items[0].label, "Avvia in proj");
-        assert_eq!(plus_menu().items.len(), 4);
+        assert_eq!(plus_choice(1, &[]), Some(MenuChoice::Workspace));
+        assert_eq!(plus_choice(11, &[]), Some(MenuChoice::Shell(Program::Claude)));
+        assert_eq!(plus_choice(13, &[]), Some(MenuChoice::Shell(Program::Sandbox)));
+        assert_eq!(plus_choice(14, &[]), None);
+        assert_eq!(plus_choice(0, &[]), None);
+        assert_eq!(program_choice(12, &[]), Some(Program::Codex));
+        assert_eq!(program_choice(0, &[]), None); // titolo disabilitato
+        assert_eq!(program_menu("C:\\x\\proj", &[]).items[0].label, "Avvia in proj");
+        assert_eq!(plus_menu(&[]).items.len(), 4);
     }
 
     #[test]
@@ -850,7 +932,7 @@ mod tests {
         assert_eq!(items[2].submenu.len(), 2);
         assert!(items[2].submenu[0].enabled);
         assert!(!items[2].submenu[1].enabled, "cartella mancante: voce disattivata");
-        assert_eq!(plus_choice(items[1].id), Some(MenuChoice::NewWorktree));
-        assert_eq!(plus_choice(items[2].submenu[1].id), Some(MenuChoice::OpenWorktree(1)));
+        assert_eq!(plus_choice(items[1].id, &[]), Some(MenuChoice::NewWorktree));
+        assert_eq!(plus_choice(items[2].submenu[1].id, &[]), Some(MenuChoice::OpenWorktree(1)));
     }
 }

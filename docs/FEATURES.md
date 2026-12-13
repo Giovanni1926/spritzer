@@ -112,6 +112,20 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [ ] Estensione MCP Skills (`io.modelcontextprotocol/skills`) sul server `spritzer.exe mcp`: le stesse skill servite dall'exe senza file su disco, per ogni agente che la supporta (Claude Code ≥ 2.1.331, beta)
   - [ ] Equivalente per Codex (da verificare quali opzioni di avvio offre, incluse le skill via MCP)
 
+## SSH
+- [X] Connessioni SSH salvate e raggruppabili, aperte come shell in una ConPTY locale che esegue `ssh` (OpenSSH di Windows) (da verificare)
+  - [X] Modello in `config.toml` (`[ssh]`, `[[ssh.connections]]`): nome, host, utente, porta, file di chiave, gruppo, comando remoto, cartella remota iniziale, `ProxyJump`, opzioni `-o`; mai password o passphrase (da verificare)
+  - [X] Impostazioni globali: eseguibile `ssh` (vuoto = `ssh.exe` nel PATH), importazione degli host da `~/.ssh/config`, keep-alive (da verificare)
+  - [X] Riga di comando `ssh` costruita dalla connessione (porta, chiave, ProxyJump, `-o`, keep-alive, `-t` con comando o cartella remota) (da verificare)
+  - [X] Host di `~/.ssh/config` letti come connessioni (alias senza caratteri jolly) (da verificare)
+  - [X] Connessioni raggruppate per gruppo nel menu `+`/`▾` («Nuova shell qui» → SSH) e nel launcher (`Ctrl+B Spazio`) (da verificare)
+  - [X] Intestazione e tab con il nome della connessione (da verificare)
+- [X] Scheda «SSH» nel pannello impostazioni (schede nell'intestazione, PgSu/PgGiù per cambiarle) (da verificare)
+  - [X] Impostazioni globali SSH modificabili dal pannello (da verificare)
+  - [X] Elenco delle connessioni per gruppo: aggiungi, modifica i campi, sposta in un gruppo, elimina, apri (da verificare)
+  - [X] Host di `~/.ssh/config` copiabili come connessioni salvate (da verificare)
+  - [X] Etichette italiane con traduzione inglese (da verificare)
+
 ## Usage
 - [X] Pannello usage Claude Code: limiti 5h/settimanali e costi (bridge statusLine + transcript) (da verificare)
 - [X] Pannello usage Codex (rollout JSONL) (da verificare)

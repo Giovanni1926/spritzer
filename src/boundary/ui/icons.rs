@@ -24,6 +24,8 @@ pub enum Icon {
     Sandbox,
     /// Template dell'utente: iniziale su colore d'accento del tema.
     Template(String),
+    /// Connessione SSH: globo bianco (macchina remota) su ardesia.
+    Ssh,
 }
 
 /// Colore di una distribuzione WSL (colori di marca approssimati; le altre da una tavolozza
@@ -125,6 +127,13 @@ impl Icon {
             Icon::Template(name) => {
                 d.fill_round(x, y, s, s, r, hex(t.accent).with_alpha(alpha));
                 letter(d, &initial(name), cx, cy, hex(t.mantle).with_alpha(alpha));
+            }
+            Icon::Ssh => {
+                d.fill_round(x, y, s, s, r, c(0x3E5C76));
+                let w = Some(s * 0.07);
+                d.ellipse(cx, cy, s * 0.32, s * 0.32, white, w);
+                d.ellipse(cx, cy, s * 0.14, s * 0.32, white, w);
+                d.polyline(&[(cx - s * 0.32, cy), (cx + s * 0.32, cy)], white, w);
             }
         }
     }
