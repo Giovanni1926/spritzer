@@ -7,7 +7,7 @@
 //! - La pagina host (host.js) e i file di unkernel (assets.rs, dentro l'eseguibile) arrivano
 //!   dall'origine interna `https://unkernel.spritzer/` tramite `WebResourceRequested`: nessun
 //!   server, nessuna porta. Le risposte hanno COOP/COEP (pagina isolata, SharedArrayBuffer per il
-//!   worker) e `Range` per l'immagine di Alpine. `/fs/<id>/…` serve la cartella del pane (fs.rs).
+//!   worker) e `Range` per l'immagine di Alpine. `/fs/<id>/…` serve la cartella montata (fs.rs).
 //! - Ogni pane ha un kernel in un Web Worker. App → pagina con `PostWebMessageAsJson`
 //!   (start/in/resize/kill), pagina → app con `chrome.webview.postMessage` (ready/out/exit/err):
 //!   l'output finisce nell'[`Inbox`] con la chiave del pane, come per la ConPTY.
@@ -45,8 +45,6 @@ use crate::control::pty::{Event, Inbox};
 
 /// Origine interna della pagina host.
 const ORIGIN: &str = "https://unkernel.spritzer";
-/// Memoria del guest per sandbox (riservata, occupata solo quando il guest la usa).
-const MEMORY_MIB: u32 = 1024;
 /// La pagina è nascosta: senza questi, Chromium rallenta timer e rendering delle pagine non
 /// visibili, e il terminale della sandbox risponderebbe a scatti.
 const BROWSER_ARGS: &str = "--disable-background-timer-throttling --disable-renderer-backgrounding \
@@ -54,12 +52,20 @@ const BROWSER_ARGS: &str = "--disable-background-timer-throttling --disable-rend
 
 /// Cosa avviare.
 pub struct Spec<'a> {
-    /// Cartella montata in sola lettura su `/work` (vuota = nessun mount).
-    pub cwd: &'a str,
+    /// Cartella montata su `/work` (vuota = nessun mount).
+    pub mount: &'a str,
+    /// `/work` modificabile dalla sandbox.
+    pub writable: bool,
+    /// Memoria del guest in MB (riservata, occupata solo quando il guest la usa).
+    pub memory_mib: u32,
+    /// CPU del guest.
+    pub cpus: u32,
     pub cols: u16,
     pub rows: u16,
     /// Server Wisp per la rete del guest (`ws://…`); `None` = sandbox senza rete.
     pub wisp: Option<String>,
+    /// Riga da mostrare nel pane prima del boot (es. perché `/work` non è montata).
+    pub notice: Option<String>,
 }
 
 /// Una sandbox in esecuzione. Il drop ferma il kernel.
@@ -72,6 +78,7 @@ struct Entry {
     inbox: Arc<Inbox>,
     stop: Arc<AtomicBool>,
     root: PathBuf,
+    writable: bool,
     /// Partenza fallita (errore mostrato nel pane): il primo tasto chiude il pane.
     dead: bool,
 }
@@ -89,11 +96,14 @@ impl Sandbox {
             return Err(io::Error::other("WebView2 non disponibile"));
         }
         let stop = Arc::new(AtomicBool::new(false));
-        let root = PathBuf::from(spec.cwd);
-        PANES.lock().unwrap().insert(key, Entry { inbox, stop: stop.clone(), root, dead: false });
+        let root = PathBuf::from(spec.mount);
+        if let Some(n) = &spec.notice {
+            inbox.push(key, Event::Output(format!("\x1b[2m{n}\x1b[0m\r\n").into_bytes()), &stop);
+        }
+        PANES.lock().unwrap().insert(key, Entry { inbox, stop: stop.clone(), root, writable: spec.writable, dead: false });
         send(serde_json::json!({
-            "t": "start", "id": key, "cols": spec.cols, "rows": spec.rows, "mem": MEMORY_MIB,
-            "mount": !spec.cwd.is_empty(), "wisp": spec.wisp,
+            "t": "start", "id": key, "cols": spec.cols, "rows": spec.rows, "mem": spec.memory_mib,
+            "cpus": spec.cpus, "mount": !spec.mount.is_empty(), "writable": spec.writable, "wisp": spec.wisp,
         }));
         Ok(Self { id: key, stop })
     }
@@ -356,7 +366,10 @@ fn serve(env: &ICoreWebView2Environment, args: &ICoreWebView2WebResourceRequeste
             Ok(()) => take_pwstr(range),
             Err(_) => String::new(),
         };
-        let (status, headers, body) = respond(&uri, &range);
+        let mut method = PWSTR::null();
+        let post = request.Method(&mut method).is_ok() && take_pwstr(method).eq_ignore_ascii_case("POST");
+        let content = if post { request.Content().ok().map(|s| read_stream(&s)).unwrap_or_default() } else { Vec::new() };
+        let (status, headers, body) = respond(&uri, &range, &content);
         let Some(stream) = SHCreateMemStream(Some(&body)) else { return Ok(()) };
         let reason = CoTaskMemPWSTR::from(reason(status));
         let headers = CoTaskMemPWSTR::from(headers.as_str());
@@ -365,27 +378,47 @@ fn serve(env: &ICoreWebView2Environment, args: &ICoreWebView2WebResourceRequeste
     }
 }
 
+/// Tutti i byte di un `IStream` (il corpo di una richiesta POST).
+fn read_stream(stream: &wv::Win32::System::Com::IStream) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let mut n = 0u32;
+        // SAFETY: buffer valido di buf.len() byte; n riceve quanti ne sono stati scritti.
+        let hr = unsafe { stream.Read(buf.as_mut_ptr().cast(), buf.len() as u32, Some(&mut n)) };
+        if hr.is_err() || n == 0 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n as usize]);
+    }
+    out
+}
+
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         206 => "Partial Content",
+        400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
+        405 => "Method Not Allowed",
+        409 => "Conflict",
         416 => "Range Not Satisfiable",
         _ => "Error",
     }
 }
 
-/// Stato, intestazioni e corpo per `uri` (con l'eventuale intestazione `Range`).
-fn respond(uri: &str, range: &str) -> (u16, String, Vec<u8>) {
+/// Stato, intestazioni e corpo per `uri` (con l'eventuale intestazione `Range` e il corpo
+/// della richiesta).
+fn respond(uri: &str, range: &str, content: &[u8]) -> (u16, String, Vec<u8>) {
     let rest = uri.strip_prefix(ORIGIN).unwrap_or("/");
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
     let (status, mime, body): (u16, &str, std::borrow::Cow<[u8]>) = if let Some(fs_path) = path.strip_prefix("/fs/") {
         let (id, op) = fs_path.split_once('/').unwrap_or((fs_path, ""));
-        let root = id.parse::<u32>().ok().and_then(|id| PANES.lock().unwrap().get(&id).map(|e| e.root.clone()));
-        match root.filter(|r| !r.as_os_str().is_empty()) {
-            Some(root) => {
-                let (s, m, b) = fs::handle(&root, op, query);
+        let root = id.parse::<u32>().ok().and_then(|id| PANES.lock().unwrap().get(&id).map(|e| (e.root.clone(), e.writable)));
+        match root.filter(|(r, _)| !r.as_os_str().is_empty()) {
+            Some((root, writable)) => {
+                let (s, m, b) = fs::handle(&root, writable, op, query, content);
                 (s, m, b.into())
             }
             None => (403, "text/plain", Vec::new().into()),
@@ -490,12 +523,12 @@ mod tests {
 
     #[test]
     fn serves_assets_with_isolation_headers_and_ranges() {
-        let (st, h, body) = respond("https://unkernel.spritzer/dist/unkernel.wasm", "bytes=0-3");
+        let (st, h, body) = respond("https://unkernel.spritzer/dist/unkernel.wasm", "bytes=0-3", &[]);
         assert_eq!((st, body.as_slice()), (206, &b"\0asm"[..]));
         assert!(h.contains("Cross-Origin-Embedder-Policy: require-corp") && h.contains("Content-Range: bytes 0-3/"));
-        let (st, h, _) = respond("https://unkernel.spritzer/index.html", "");
+        let (st, h, _) = respond("https://unkernel.spritzer/index.html", "", &[]);
         assert!(st == 200 && h.starts_with("Content-Type: text/html"));
-        assert_eq!(respond("https://unkernel.spritzer/fs/999/stat?p=/", "").0, 403);
-        assert_eq!(respond("https://unkernel.spritzer/manca", "").0, 404);
+        assert_eq!(respond("https://unkernel.spritzer/fs/999/stat?p=/", "", &[]).0, 403);
+        assert_eq!(respond("https://unkernel.spritzer/manca", "", &[]).0, 404);
     }
 }

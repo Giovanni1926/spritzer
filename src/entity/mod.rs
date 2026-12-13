@@ -14,6 +14,7 @@ pub mod i18n;
 pub mod keymap;
 pub mod keys;
 pub mod layout;
+pub mod sandbox;
 pub mod term;
 pub mod text;
 pub mod theme;

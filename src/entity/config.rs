@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use crate::entity::sandbox::SandboxConfig;
+
 /// Frazione predefinita della larghezza (pane + pannello) data all'editor.
 pub const DEFAULT_EDITOR_FRAC: f32 = 0.45;
 
@@ -57,6 +59,9 @@ pub struct Config {
     /// eseguire a valle del bridge e da ripristinare allo scollegamento. Vuoto = nessuna.
     #[serde(default)]
     pub claude_statusline_prev: String,
+    /// Linux sandbox (`[sandbox]`, vedi src/entity/sandbox.rs). Tabella: dopo i valori semplici.
+    #[serde(default)]
+    pub sandbox: SandboxConfig,
     /// Tasti personalizzati (`[keys]`, vedi src/entity/keymap.rs). Assente dal file finché non c'è nulla.
     /// Tabella: sta dopo i valori semplici e prima di `templates`.
     #[serde(default, skip_serializing_if = "KeysConfig::is_empty")]
@@ -125,6 +130,7 @@ impl Default for Config {
             claude_plan: String::new(),
             codex_plan: String::new(),
             claude_statusline_prev: String::new(),
+            sandbox: SandboxConfig::default(),
             keys: KeysConfig::default(),
             templates: Vec::new(),
         }
@@ -175,6 +181,12 @@ mod tests {
         let c = Config { theme: "Dracula".into(), font_size: 13.0, ..Default::default() };
         let s = toml::to_string_pretty(&c).unwrap();
         assert_eq!(toml::from_str::<Config>(&s).unwrap(), c);
+        let mut with_sandbox = c.clone();
+        with_sandbox.sandbox.cpus = 4;
+        with_sandbox.templates.push(Template { name: "A".into(), command: "a".into(), cwd: String::new() });
+        let s = toml::to_string_pretty(&with_sandbox).unwrap();
+        assert!(s.contains("[sandbox]"));
+        assert_eq!(toml::from_str::<Config>(&s).unwrap(), with_sandbox);
         let partial: Config = toml::from_str("font_size = 14.0").unwrap();
         assert_eq!(partial.font_size, 14.0);
         assert_eq!(partial.theme, Config::default().theme);

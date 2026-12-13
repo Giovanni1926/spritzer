@@ -99,6 +99,11 @@ const SETTINGS_ROWS: [&str; 14] = [
     // Riga 13: lingua dell'interfaccia (src/entity/i18n.rs).
     "Lingua",
 ];
+/// Schede del pannello impostazioni.
+const SETTINGS_PAGES: [&str; 2] = ["Generali", "Linux sandbox"];
+/// Righe della scheda «Linux sandbox» (`[sandbox]`, src/entity/sandbox.rs).
+const SANDBOX_ROWS: [&str; 5] = ["Memoria", "CPU", "Rete", "Cartella su /work", "/work modificabile"];
+const SETTINGS_TAB_W: f32 = 130.0;
 
 /// Come interpretare l'id scelto nel menu a comparsa aperto.
 enum MenuCtx {
@@ -233,6 +238,8 @@ struct App {
     theme: &'static Theme,
     /// Pannello impostazioni aperto: riga selezionata.
     settings: Option<usize>,
+    /// Scheda del pannello impostazioni (indice in `SETTINGS_PAGES`).
+    settings_page: usize,
     fonts: Vec<String>,
     /// Explorer a destra, editor di file e anteprima Markdown (src/boundary/ui/explorer).
     explorer: crate::boundary::ui::explorer::Explorer,
@@ -311,6 +318,7 @@ pub fn run() -> Result<(), String> {
             keymap,
             theme,
             settings: None,
+            settings_page: 0,
             fonts: Vec::new(),
             usage: usage::Monitor::new(waker.clone()),
             usage_panel: crate::boundary::ui::usage_panel::Panel::new(waker.clone()),
@@ -1485,7 +1493,18 @@ impl App {
         let env = [(crate::boundary::cli::hook::ENV_HWND, self.win.id().to_string()), (crate::boundary::cli::hook::ENV_PANE, id.0.to_string())];
         let spec = Spawn { command_line: &command_line, cwd: &cwd, cols, rows, env: &env };
         let pty = if program == Program::Sandbox {
-            let spec = sandbox::Spec { cwd: &cwd, cols, rows, wisp: crate::boundary::system::wisp::url() };
+            let sb = &self.config.sandbox;
+            let (mount, notice) = sandbox_mount(sb, &cwd);
+            let spec = sandbox::Spec {
+                mount: &mount,
+                writable: sb.writable,
+                memory_mib: sb.memory(),
+                cpus: sb.cpu_count(host_threads()),
+                cols,
+                rows,
+                wisp: if sb.network { crate::boundary::system::wisp::url() } else { None },
+                notice,
+            };
             PaneIo::Sandbox(Sandbox::spawn(&spec, self.inbox.clone(), id.0).map_err(|e| format!("Linux sandbox: {e}"))?)
         } else {
             PaneIo::Pty(Pty::spawn(&spec, self.job.as_ref(), self.inbox.clone(), id.0).map_err(|e| format!("{command_line}: {e}"))?)
@@ -2557,7 +2576,15 @@ impl App {
         self.invalidate();
     }
 
+    /// Righe della scheda aperta.
+    fn settings_rows(&self) -> &'static [&'static str] {
+        if self.settings_page == 1 { &SANDBOX_ROWS } else { &SETTINGS_ROWS }
+    }
+
     fn settings_value(&self, row: usize) -> String {
+        if self.settings_page == 1 {
+            return self.sandbox_value(row);
+        }
         match row {
             0 => self.theme.name.to_string(),
             1 => self.renderer.font_family().to_string(),
@@ -2580,9 +2607,40 @@ impl App {
         }
     }
 
+    fn sandbox_value(&self, row: usize) -> String {
+        use crate::entity::i18n::tr;
+        use crate::entity::sandbox::MountMode;
+        let sb = &self.config.sandbox;
+        match row {
+            0 => format!("{} MB", sb.memory()),
+            1 => sb.cpu_count(host_threads()).to_string(),
+            2 => tr(if sb.network { "Sì (internet tramite spritzer)" } else { "No (isolata)" }).to_string(),
+            3 => match sb.mount {
+                MountMode::Project => tr("cartella del pane, se è un progetto").to_string(),
+                MountMode::Pane => tr("cartella del pane, sempre").to_string(),
+                MountMode::Folder if sb.mount_dir.trim().is_empty() => tr("cartella fissa (manca mount_dir)").to_string(),
+                MountMode::Folder => sb.mount_dir.trim().to_string(),
+                MountMode::None => tr("nessuna").to_string(),
+            },
+            _ => tr(if sb.writable { "Sì (la sandbox può scrivere)" } else { "No (sola lettura)" }).to_string(),
+        }
+    }
+
     fn settings_change(&mut self, row: usize, delta: i32) {
         let cycle = |i: usize, n: usize| ((i as i32 + delta).rem_euclid(n as i32)) as usize;
+        let page = self.settings_page;
         match row {
+            _ if page == 1 => {
+                let sb = &mut self.config.sandbox;
+                match row {
+                    0 => sb.step_memory(delta),
+                    1 => sb.step_cpus(delta, host_threads()),
+                    2 => sb.network = !sb.network,
+                    3 => sb.step_mount(delta),
+                    _ => sb.writable = !sb.writable,
+                }
+                self.status_msg = crate::entity::i18n::tr("vale per le nuove sandbox").to_string();
+            }
             0 => {
                 let i = cycle(theme::index_of(self.theme.name), theme::THEMES.len());
                 self.theme = &theme::THEMES[i];
@@ -2662,8 +2720,14 @@ impl App {
         let Some(row) = self.settings else { return false };
         match vk {
             0x1B | 0x0D => self.settings = None, // Esc, Invio
-            0x26 => self.settings = Some((row + SETTINGS_ROWS.len() - 1) % SETTINGS_ROWS.len()),
-            0x28 | 0x09 => self.settings = Some((row + 1) % SETTINGS_ROWS.len()),
+            0x26 => self.settings = Some((row + self.settings_rows().len() - 1) % self.settings_rows().len()),
+            0x28 | 0x09 => self.settings = Some((row + 1) % self.settings_rows().len()),
+            // PgSu / PgGiù: scheda precedente / successiva.
+            0x21 | 0x22 => {
+                let n = SETTINGS_PAGES.len();
+                self.settings_page = (self.settings_page + if vk == 0x22 { 1 } else { n - 1 }) % n;
+                self.settings = Some(0);
+            }
             0x25 => self.settings_change(row, -1),
             0x27 | 0x20 => self.settings_change(row, 1),
             _ => {}
@@ -2676,8 +2740,14 @@ impl App {
     fn settings_rect(&self) -> Rect {
         let (w, h) = self.client_dip();
         let pw = 560.0_f32.min(w - 40.0);
-        let ph = 70.0 + SETTINGS_ROWS.len() as f32 * 44.0 + 54.0;
+        let ph = 70.0 + SETTINGS_ROWS.len().max(SANDBOX_ROWS.len()) as f32 * 44.0 + 54.0;
         Rect::new((w - pw) / 2.0, ((h - ph) / 2.0).max(10.0), pw, ph)
+    }
+
+    /// Le schede, allineate a destra nell'intestazione del pannello.
+    fn settings_tab_rects(r: Rect) -> [Rect; 2] {
+        let x0 = r.x + r.w - 16.0 - SETTINGS_TAB_W * SETTINGS_PAGES.len() as f32;
+        std::array::from_fn(|i| Rect::new(x0 + i as f32 * SETTINGS_TAB_W, r.y + 12.0, SETTINGS_TAB_W - 6.0, 28.0))
     }
 
     fn settings_click(&mut self, x: f32, y: f32) {
@@ -2687,8 +2757,17 @@ impl App {
             self.invalidate();
             return;
         }
+        // Schede nell'intestazione.
+        for (i, t) in Self::settings_tab_rects(r).iter().enumerate() {
+            if t.contains(x, y) {
+                self.settings_page = i;
+                self.settings = Some(0);
+                self.invalidate();
+                return;
+            }
+        }
         let row = ((y - r.y - 60.0) / 44.0).floor();
-        if row < 0.0 || row as usize >= SETTINGS_ROWS.len() {
+        if row < 0.0 || row as usize >= self.settings_rows().len() {
             return;
         }
         let row = row as usize;
@@ -2752,7 +2831,9 @@ impl App {
         browser::set_agent_target(&self.pane_name(self.tabs[self.active].layout.focus));
         let renaming = self.rename.as_ref().map(|r| (r.id, r.text.clone(), r.selected));
         let usage_panel = self.usage_panel.view(&self.config, client_w, client_h);
-        let settings = self.settings.map(|row| (row, self.settings_rect(), (0..SETTINGS_ROWS.len()).map(|i| self.settings_value(i)).collect::<Vec<_>>()));
+        let settings = self.settings.map(|row| (row, self.settings_rect(), (0..self.settings_rows().len()).map(|i| self.settings_value(i)).collect::<Vec<_>>()));
+        let settings_page = self.settings_page;
+        let settings_rows = self.settings_rows();
         let browser_errors_view = self.browser_errors.view(&browser::console_errors(), client_w, client_h);
         let explorer_cwd = self.focused().map(|p| p.cwd.clone()).unwrap_or_default();
         self.explorer.sync(&explorer_cwd);
@@ -2893,8 +2974,16 @@ impl App {
                 d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
                 d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
                 d.ui_text("Impostazioni", r.x + 20.0, r.y + 18.0, r.w, 24.0, hex(t.fg));
+                for (i, (tab, name)) in Self::settings_tab_rects(*r).iter().zip(SETTINGS_PAGES).enumerate() {
+                    let on = i == settings_page;
+                    if on {
+                        d.fill(tab.x, tab.y, tab.w, tab.h, hex(t.surface));
+                        d.fill(tab.x, tab.y + tab.h - 2.0, tab.w, 2.0, hex(t.accent));
+                    }
+                    d.ui_text(name, tab.x + 10.0, tab.y + 5.0, tab.w - 12.0, 20.0, hex(if on { t.fg } else { t.muted }));
+                }
                 d.fill(r.x + 20.0, r.y + 46.0, r.w - 40.0, 1.0, hex(t.surface));
-                for (i, label) in SETTINGS_ROWS.iter().enumerate() {
+                for (i, label) in settings_rows.iter().enumerate() {
                     let ry = r.y + 60.0 + i as f32 * 44.0;
                     if i == *sel {
                         d.fill(r.x + 8.0, ry, r.w - 16.0, 40.0, hex(t.surface));
@@ -2908,14 +2997,19 @@ impl App {
                     d.ui_text("▶", r.x + r.w - 34.0, ry + 11.0, 20.0, 20.0, arrows);
                 }
                 let fy = r.y + r.h - 40.0;
-                d.ui_text(
-                    "↑↓ scegli · ←→ cambia (con anteprima del suono) · Esc chiudi",
-                    r.x + 20.0, fy, r.w - 40.0, 18.0, hex(t.muted),
-                );
-                d.ui_text(
-                    "Suono da file .wav: imposta il percorso in %APPDATA%\\spritzer\\config.toml",
-                    r.x + 20.0, fy + 18.0, r.w - 40.0, 18.0, hex(t.muted),
-                );
+                let (help, note) = if settings_page == 1 {
+                    (
+                        "↑↓ scegli · ←→ cambia · PgSu/PgGiù scheda · Esc chiudi",
+                        "Valgono per le nuove sandbox · cartella fissa: mount_dir in [sandbox] di config.toml",
+                    )
+                } else {
+                    (
+                        "↑↓ scegli · ←→ cambia (con anteprima del suono) · PgSu/PgGiù scheda · Esc chiudi",
+                        "Suono da file .wav: imposta il percorso in %APPDATA%\\spritzer\\config.toml",
+                    )
+                };
+                d.ui_text(help, r.x + 20.0, fy, r.w - 40.0, 18.0, hex(t.muted));
+                d.ui_text(note, r.x + 20.0, fy + 18.0, r.w - 40.0, 18.0, hex(t.muted));
             }
 
             // Launcher (Ctrl+B Spazio).
@@ -3029,4 +3123,30 @@ fn special_key(vk: u16, shift: bool) -> Option<key::Key> {
         VK_F1..=VK_F12 => F[(vk - VK_F1) as usize],
         _ => return None,
     })
+}
+
+/// Thread della macchina (tetto per le CPU della sandbox).
+fn host_threads() -> u32 {
+    std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
+}
+
+/// Cartella da montare su `/work` per una sandbox aperta in `cwd` (vuota = nessuna) e l'avviso
+/// da mostrare nel pane quando non viene montata.
+fn sandbox_mount(sb: &crate::entity::sandbox::SandboxConfig, cwd: &str) -> (String, Option<String>) {
+    use crate::entity::sandbox::{HostDirs, Mount};
+    let env = |k: &str| std::env::var(k).unwrap_or_default();
+    let system: Vec<String> = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"].iter().map(|k| env(k)).filter(|v| !v.is_empty()).collect();
+    let home = env("USERPROFILE");
+    match sb.mount_for(cwd, &HostDirs { home: &home, system: &system }) {
+        Mount::Dir(d) => {
+            let mode = crate::entity::i18n::tr(if sb.writable { "modificabile" } else { "sola lettura" });
+            (d.clone(), Some(format!("/work = {d} ({mode})")))
+        }
+        Mount::Off => (String::new(), None),
+        Mount::Refused(why) => {
+            let hint = crate::entity::i18n::tr("/work non montata");
+            let fix = crate::entity::i18n::tr("Impostazioni → Linux sandbox");
+            (String::new(), Some(format!("{hint}: {why} ({fix})")))
+        }
+    }
 }

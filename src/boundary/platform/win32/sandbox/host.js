@@ -5,7 +5,7 @@
 //   app → pagina (PostWebMessageAsJson): start, in, resize, kill
 //   pagina → app (chrome.webview.postMessage, stringa JSON): ready, out, exit, err
 // I byte del terminale viaggiano in base64. La cartella del pane è montata su /work con un file
-// system in sola lettura le cui richieste (/fs/<id>/...) le serve l'app.
+// system le cui richieste (/fs/<id>/...) le serve l'app (sola lettura o modificabile).
 import * as unk from "./dist/web.mjs";
 
 const vms = new Map();
@@ -27,35 +27,42 @@ function fromB64(s) {
   return u;
 }
 
-// File system in sola lettura sulla cartella del pane: ogni operazione è una richiesta all'app.
+// File system sulla cartella montata su /work: ogni operazione è una richiesta all'app (fs.rs),
+// che risponde con un codice errno nel corpo quando fallisce.
+const ERRNO = /^E[A-Z]+$/;
 class HostFs {
   constructor(id) {
     this.base = `/fs/${id}/`;
   }
-  async #get(op, path, extra = "") {
-    const r = await fetch(`${this.base}${op}?p=${encodeURIComponent(path)}${extra}`);
-    if (r.status === 404) throw new unk.FsError("ENOENT");
-    if (r.status === 403) throw new unk.FsError("EACCES");
-    if (!r.ok) throw new unk.FsError("EIO");
+  async req(op, path, extra = "", body) {
+    const url = `${this.base}${op}?p=${encodeURIComponent(path)}${extra}`;
+    const r = await fetch(url, body === undefined ? undefined : { method: "POST", body });
+    if (!r.ok) {
+      const code = (await r.text()).trim();
+      throw new unk.FsError(ERRNO.test(code) ? code : r.status === 404 ? "ENOENT" : r.status === 403 ? "EACCES" : "EIO");
+    }
     return r;
   }
   async getattr(path) {
-    return (await this.#get("stat", path)).json();
+    return (await this.req("stat", path)).json();
   }
   async readdir(path) {
-    return (await this.#get("list", path)).json();
+    return (await this.req("list", path)).json();
+  }
+  file(path) {
+    return {
+      read: async (offset, length) => {
+        const r = await this.req("read", path, `&o=${offset}&n=${length}`);
+        return new Uint8Array(await r.arrayBuffer());
+      },
+      getattr: () => this.getattr(path),
+    };
   }
   async open(path, flags) {
     if (flags.write || flags.truncate || flags.append) throw new unk.FsError("EROFS");
     const attr = await this.getattr(path);
     if (attr.type !== "file") throw new unk.FsError("EISDIR");
-    return {
-      read: async (offset, length) => {
-        const r = await this.#get("read", path, `&o=${offset}&n=${length}`);
-        return new Uint8Array(await r.arrayBuffer());
-      },
-      getattr: () => this.getattr(path),
-    };
+    return this.file(path);
   }
   async readlink(path) {
     throw new unk.FsError("EINVAL");
@@ -65,17 +72,58 @@ class HostFs {
   }
 }
 
+// La stessa cartella, modificabile (impostazione «/work modificabile»).
+class HostFsRw extends HostFs {
+  file(path) {
+    const f = super.file(path);
+    f.write = async (offset, data) => (await (await this.req("write", path, `&o=${offset}`, data)).json()).n;
+    f.setattr = (attr) => this.setattr(path, attr);
+    return f;
+  }
+  async open(path, flags) {
+    const attr = await this.getattr(path);
+    if (attr.type !== "file") throw new unk.FsError("EISDIR");
+    if (flags.truncate) await this.req("setattr", path, "&size=0", new Uint8Array());
+    return this.file(path);
+  }
+  async create(path, mode) {
+    await this.req("create", path, `&m=${mode}`, new Uint8Array());
+    return this.file(path);
+  }
+  async mkdir(path, mode) {
+    await this.req("mkdir", path, `&m=${mode}`, new Uint8Array());
+  }
+  async remove(path, dir) {
+    await this.req("remove", path, dir ? "&d=1" : "", new Uint8Array());
+  }
+  async rename(from, to) {
+    await this.req("rename", from, `&to=${encodeURIComponent(to)}`, new Uint8Array());
+  }
+  async setattr(path, attr) {
+    let q = "";
+    if (typeof attr.size === "number") q += `&size=${attr.size}`;
+    if (typeof attr.mtimeMs === "number") q += `&mtime=${attr.mtimeMs}`;
+    if (q) await this.req("setattr", path, q, new Uint8Array());
+  }
+}
+
 async function start(m) {
   const opts = {
     worker: true,
     distro: { kind: "http", url: new URL("/alpine.erofs", location.href).href },
     memoryMiB: m.mem,
+    // Se la memoria chiesta non si riesce a riservare, una più piccola.
+    memoryFallbackMiB: [2048, 1024, 512].filter((x) => x < m.mem),
     // Senza il log di boot del kernel (come `--append quiet` della CLI).
     cmdline: "quiet",
     consoleSize: { cols: m.cols, rows: m.rows },
   };
   if (m.wisp) opts.net = { kind: "net", backend: { kind: "wisp", servers: m.wisp } };
-  if (m.mount) opts.mounts = { "/work": { fs: new HostFs(m.id), readOnly: true } };
+  if (m.cpus > 1) opts.cpus = m.cpus;
+  if (m.mount) {
+    const fs = m.writable ? new HostFsRw(m.id) : new HostFs(m.id);
+    opts.mounts = { "/work": { fs, readOnly: !m.writable } };
+  }
   let vm;
   try {
     vm = await unk.createKernel(opts);
