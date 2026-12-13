@@ -57,12 +57,12 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
     - [X] Cartella del pane su `/work` in sola lettura tramite un file system JS servito dall'app (da verificare)
     - [X] Rete: server Wisp locale nell'app (WebSocket → TCP/UDP, solo 127.0.0.1, percorso con gettone casuale) (da verificare)
     - [X] Errore di avvio mostrato in rosso nel pane, che si chiude al primo tasto (da verificare)
-  - [ ] Sezione «Linux sandbox» nelle impostazioni (scheda del pannello, `[sandbox]` in `config.toml`), valida per le sandbox nuove
-    - [ ] Schede «Generali» / «Linux sandbox» nel pannello impostazioni (click o PgSu/PgGiù)
-    - [ ] Memoria del guest (512 MB – 4 GB) e numero di CPU (1 – 16, al più i thread della macchina)
-    - [ ] Rete sì/no (no = sandbox senza scheda di rete)
-    - [ ] Cartella su `/work`: solo cartelle di progetto (predefinito: mai la home, i suoi antenati, la radice di un disco, `AppData`, `.ssh`, cartelle di sistema), cartella del pane, cartella fissa (`mount_dir`), nessuna; avviso nel pane quando non viene montata
-    - [ ] `/work` modificabile: creare, scrivere, rinominare, cancellare file e cartelle dalla sandbox (sempre dentro la cartella)
+  - [X] Sezione «Linux sandbox» nelle impostazioni (scheda del pannello, `[sandbox]` in `config.toml`), valida per le sandbox nuove (da verificare)
+    - [X] Schede «Generali» / «Linux sandbox» / «SSH» nel pannello impostazioni (click o PgSu/PgGiù) (da verificare)
+    - [X] Memoria del guest (512 MB – 4 GB) e numero di CPU (1 – 16, al più i thread della macchina) (da verificare)
+    - [X] Rete sì/no (no = sandbox senza scheda di rete) (da verificare)
+    - [X] Cartella su `/work`: solo cartelle di progetto (predefinito: mai la home, i suoi antenati, la radice di un disco, `AppData`, `.ssh`, cartelle di sistema), cartella del pane, cartella fissa (`mount_dir`), nessuna; avviso nel pane quando non viene montata (da verificare)
+    - [X] `/work` modificabile: creare, scrivere, rinominare, cancellare file e cartelle dalla sandbox (sempre dentro la cartella) (da verificare)
     - [ ] ~~Utente della console (`user` o `root`)~~ (scartata: la console di unkernel gira sempre come `user`, che ha già `sudo` senza password)
   - [ ] Disco dati persistente e snapshot (ambienti pronti che ripartono subito)
   - [ ] Inoltro di porte dalla sandbox a Windows (server di prova visibili nel browser di debug)
