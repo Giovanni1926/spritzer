@@ -27,6 +27,14 @@ pub struct Tree {
 }
 
 impl Tree {
+    /// Svuota l'albero (nessun workspace aperto).
+    pub fn clear(&mut self) {
+        self.root = PathBuf::new();
+        self.entries.clear();
+        self.scroll = 0;
+        self.error = None;
+    }
+
     /// Imposta la cartella radice (non fa nulla se è già quella).
     pub fn set_root(&mut self, root: &Path) {
         if self.root == root && (!self.entries.is_empty() || self.error.is_some()) {
@@ -100,6 +108,92 @@ impl Tree {
         let max = self.entries.len().saturating_sub(visible.max(1));
         self.scroll = (self.scroll as isize + rows).clamp(0, max as isize) as usize;
     }
+
+    // ---------- operazioni su file e cartelle ----------
+
+    /// Crea un file vuoto `dir/name`. Errore se il nome non è valido o se esiste già.
+    pub fn create_file(&mut self, dir: &Path, name: &str) -> Result<PathBuf, String> {
+        let name = valid_name(name)?;
+        let path = dir.join(name);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| crate::entity::i18n::fill("Impossibile creare il file:\n{}", &[&e.to_string()]))?;
+        self.refresh();
+        self.expand_path(dir);
+        Ok(path)
+    }
+
+    /// Crea la cartella `dir/name` e la espande. Errore se il nome non è valido o se esiste già.
+    pub fn create_dir(&mut self, dir: &Path, name: &str) -> Result<PathBuf, String> {
+        let name = valid_name(name)?;
+        let path = dir.join(name);
+        std::fs::create_dir(&path).map_err(|e| crate::entity::i18n::fill("Impossibile creare la cartella:\n{}", &[&e.to_string()]))?;
+        self.refresh();
+        self.expand_path(dir);
+        self.expand_path(&path);
+        Ok(path)
+    }
+
+    /// Rinomina `path` dentro la stessa cartella. Errore se il nome non è valido o se la
+    /// destinazione esiste (a parte il cambio di sole maiuscole/minuscole).
+    pub fn rename(&mut self, path: &Path, name: &str) -> Result<PathBuf, String> {
+        let name = valid_name(name)?;
+        let parent = path.parent().ok_or("cartella sconosciuta")?;
+        let target = parent.join(name);
+        let same = target.to_string_lossy().to_lowercase() == path.to_string_lossy().to_lowercase();
+        if target.as_path() != path && !same && target.exists() {
+            return Err(crate::entity::i18n::fill("Esiste già «{}».", &[name]));
+        }
+        std::fs::rename(path, &target).map_err(|e| crate::entity::i18n::fill("Impossibile rinominare:\n{}", &[&e.to_string()]))?;
+        self.refresh();
+        Ok(target)
+    }
+
+    /// Elimina `path`; le cartelle con tutto il loro contenuto.
+    pub fn delete(&mut self, path: &Path) -> Result<(), String> {
+        let meta = std::fs::symlink_metadata(path).map_err(|e| crate::entity::i18n::fill("Impossibile eliminare:\n{}", &[&e.to_string()]))?;
+        let r = if meta.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+        r.map_err(|e| crate::entity::i18n::fill("Impossibile eliminare:\n{}", &[&e.to_string()]))?;
+        self.refresh();
+        Ok(())
+    }
+
+    /// Espande la cartella `path` se è già nell'albero ed è chiusa.
+    pub fn expand_path(&mut self, path: &Path) {
+        if let Some(i) = self.entries.iter().position(|e| e.path == path && e.dir && !e.expanded) {
+            self.expand(i);
+        }
+    }
+}
+
+/// Nome di file/cartella valido (solo nome, niente percorso): restituisce il nome senza spazi
+/// ai lati.
+pub fn valid_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Il nome è vuoto.".into());
+    }
+    if name == "." || name == ".." {
+        return Err("Nome non valido.".into());
+    }
+    if let Some(c) = name.chars().find(|&c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || (c as u32) < 0x20) {
+        return Err(crate::entity::i18n::fill("Il nome non può contenere «{}».", &[&c.to_string()]));
+    }
+    if name.ends_with([' ', '.']) {
+        return Err("Il nome non può finire con uno spazio o un punto.".into());
+    }
+    let stem = name.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit()
+            && stem.as_bytes()[3] != b'0');
+    if reserved {
+        return Err(crate::entity::i18n::fill("«{}» è un nome riservato di Windows.", &[name]));
+    }
+    Ok(name)
 }
 
 /// Figli di una cartella: prima le cartelle, poi i file, in ordine alfabetico (senza maiuscole).
@@ -172,5 +266,51 @@ mod tests {
         t.set_root(Path::new("Z:\\non\\esiste\\davvero"));
         assert!(t.entries.is_empty());
         assert!(t.error.is_some());
+    }
+
+    #[test]
+    fn create_rename_delete() {
+        let base = temp_tree();
+        let mut t = Tree::default();
+        t.set_root(&base);
+        let f = t.create_file(&base, " nuovo.txt ").unwrap();
+        assert_eq!(f, base.join("nuovo.txt"));
+        assert!(t.entries.iter().any(|e| e.name == "nuovo.txt"));
+        // Nomi non validi o già esistenti: rifiutati.
+        assert!(t.create_file(&base, "a/b.txt").is_err());
+        assert!(t.create_file(&base, "nuovo.txt").is_err());
+        assert!(t.create_file(&base, "CON").is_err());
+        assert!(t.create_file(&base, "x.").is_err());
+        let d = t.create_dir(&base, "nuova").unwrap();
+        assert!(d.is_dir());
+        assert!(t.entries.iter().any(|e| e.name == "nuova" && e.expanded), "la cartella nuova si espande");
+        // Dentro una cartella espansa.
+        let inner = t.create_file(&d, "dentro.txt").unwrap();
+        assert!(t.entries.iter().any(|e| e.name == "dentro.txt"));
+        let r = t.rename(&inner, "rinominato.txt").unwrap();
+        assert_eq!(r, d.join("rinominato.txt"));
+        assert!(r.exists() && !inner.exists());
+        assert!(t.entries.iter().any(|e| e.name == "rinominato.txt"));
+        // La destinazione esistente non viene sovrascritta.
+        t.create_file(&d, "altro.txt").unwrap();
+        assert!(t.rename(&r, "altro.txt").is_err());
+        assert!(r.exists());
+        t.delete(&d).unwrap();
+        assert!(!d.exists() && !r.exists());
+        t.delete(&f).unwrap();
+        assert!(!f.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn valid_names() {
+        assert_eq!(valid_name(" ok.txt "), Ok("ok.txt"));
+        assert_eq!(valid_name("fine "), Ok("fine"), "gli spazi ai lati si tolgono");
+        for bad in ["", ".", "..", "a/b", "a\\b", "a:b", "a*b", "a?", "a\"b", "a<b", "a>b", "a|b", "fine.", "COM1", "lpt9.txt", "NUL"] {
+            assert!(valid_name(bad).is_err(), "«{bad}» doveva essere rifiutato");
+        }
+        for ok in ["a.txt", "COM0", "LPT10", "lpt9x", ".gitignore", "con-figlio"] {
+            assert!(valid_name(ok).is_ok(), "«{ok}» doveva essere accettato");
+        }
     }
 }

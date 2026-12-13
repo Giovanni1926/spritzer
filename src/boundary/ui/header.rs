@@ -165,9 +165,6 @@ pub struct HitCtx<'a> {
     pub settings_open: bool,
     pub tab_h: f32,
     pub status_top: f32,
-    pub sidebar_w: f32,
-    /// Y della prima riga della sidebar, altezza riga e numero di righe.
-    pub sidebar_rows: (f32, f32, usize),
     pub tab_rects: &'a [Rect],
     pub plus: Option<Rect>,
     pub gear: Rect,
@@ -181,11 +178,6 @@ pub fn cursor_kind(c: &HitCtx, x: f32, y: f32) -> CursorKind {
     if y < c.tab_h {
         let hand = c.gear.contains(x, y) || c.plus.is_some_and(|r| r.contains(x, y)) || c.tab_rects.iter().any(|r| r.contains(x, y));
         return if hand { CursorKind::Hand } else { CursorKind::Arrow };
-    }
-    if x < c.sidebar_w {
-        let (y0, rh, n) = c.sidebar_rows;
-        let row = ((y - y0) / rh).floor();
-        return if row >= 0.0 && (row as usize) < n { CursorKind::Hand } else { CursorKind::Arrow };
     }
     for (_, r) in c.panes {
         if body_rect(*r).contains(x, y) {
@@ -259,15 +251,13 @@ mod tests {
         let tabs = [Rect::new(236.0, 4.0, 50.0, 24.0)];
         let panes = [(PaneId(0), Rect::new(230.0, 28.0, 400.0, 300.0))];
         let c = HitCtx {
-            settings_open: false, tab_h: 28.0, status_top: 400.0, sidebar_w: 230.0,
-            sidebar_rows: (58.0, 40.0, 2), tab_rects: &tabs, plus: Some(Rect::new(290.0, 0.0, 28.0, 28.0)),
+            settings_open: false, tab_h: 28.0, status_top: 400.0,
+            tab_rects: &tabs, plus: Some(Rect::new(290.0, 0.0, 28.0, 28.0)),
             gear: Rect::new(900.0, 0.0, 34.0, 28.0), panes: &panes,
         };
         assert_eq!(cursor_kind(&c, 240.0, 10.0), CursorKind::Hand);
         assert_eq!(cursor_kind(&c, 300.0, 10.0), CursorKind::Hand);
         assert_eq!(cursor_kind(&c, 500.0, 10.0), CursorKind::Arrow);
-        assert_eq!(cursor_kind(&c, 10.0, 60.0), CursorKind::Hand);
-        assert_eq!(cursor_kind(&c, 10.0, 200.0), CursorKind::Arrow);
         assert_eq!(cursor_kind(&c, 400.0, 35.0), CursorKind::Arrow); // intestazione
         assert_eq!(cursor_kind(&c, 400.0, 100.0), CursorKind::IBeam);
         assert_eq!(cursor_kind(&c, 400.0, 405.0), CursorKind::Arrow);

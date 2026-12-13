@@ -31,6 +31,11 @@ fn same_dir(a: &str, b: &str) -> bool {
     git::path_key(Path::new(a)) == git::path_key(Path::new(b))
 }
 
+/// Colori del tema per i dialoghi modali.
+fn prompt_colors(t: &'static crate::entity::theme::Theme) -> PromptColors {
+    PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err }
+}
+
 impl App {
     /// Risultati nuovi dal thread git, oppure (`removals`) rimozioni di worktree in attesa.
     pub(super) fn on_git(&mut self, removals: bool) {
@@ -55,7 +60,8 @@ impl App {
         self.git.monitor.sync(focus_cwd, self.explorer.visible, dirs);
     }
 
-    /// Branch del workspace per la sidebar: `main`, `feat/x · worktree`; vuoto se non è un repository.
+    /// Branch del workspace per la scelta workspace: `main`, `feat/x · worktree`; vuoto se la
+    /// cartella non è un repository.
     pub(super) fn ws_branch(&self, tab: &Tab) -> String {
         match self.git.monitor.branch(&tab.cwd) {
             Some(b) if b.linked => format!("{} · worktree", b.label),
@@ -80,13 +86,15 @@ impl App {
             return;
         };
         let main = repo.main_root();
-        let t = self.theme;
-        let colors = PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent };
-        let label = format!("Branch del nuovo worktree di {}", main.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
+        let colors = prompt_colors(self.theme);
+        let label = crate::entity::i18n::fill(
+            "Branch del nuovo worktree di {}",
+            &[&main.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()],
+        );
         let Some(branch) = self.win.prompt("Nuovo worktree", &label, "", colors) else { return };
         let path = git::default_worktree_path(&main, &branch);
         if let Err(e) = git::worktree_add(&main, &path, &branch) {
-            self.win.message(&format!("Impossibile creare il worktree:\n\n{e}"), MessageKind::Warning);
+            self.win.message(&crate::entity::i18n::fill("Impossibile creare il worktree:\n\n{}", &[&e]), MessageKind::Warning, colors);
             return;
         }
         self.git.monitor.kick();
@@ -134,28 +142,24 @@ impl App {
         if !path.is_dir() {
             return;
         }
+        let colors = prompt_colors(self.theme);
         match git::is_clean(&path) {
             Ok(true) => {}
             Ok(false) => {
-                self.win.message(&format!(
-                        "Il worktree «{}» (branch {}) ha modifiche non committate o file non tracciati: non viene rimosso.\n\n{}",
-                        workspace::basename(dir),
-                        tag.branch,
-                        dir
-                    ),
-                    MessageKind::Info,
+                let text = crate::entity::i18n::fill(
+                    "Il worktree «{}» (branch {}) ha modifiche non committate o file non tracciati: non viene rimosso.\n\n{}",
+                    &[workspace::basename(dir), &tag.branch, dir],
                 );
+                self.win.message(&text, MessageKind::Info, colors);
                 return;
             }
             Err(_) => return,
         }
-        let q = format!(
+        let q = crate::entity::i18n::fill(
             "Il workspace era il worktree «{}» (branch {}), senza modifiche.\n\nRimuovere la cartella del worktree?\n{}\n\nIl branch resta nel repository.",
-            workspace::basename(dir),
-            tag.branch,
-            dir
+            &[workspace::basename(dir), &tag.branch, dir],
         );
-        if self.win.message(&q, MessageKind::YesNo) != Answer::Yes {
+        if self.win.message(&q, MessageKind::YesNo, colors) != Answer::Yes {
             return;
         }
         let repo = if tag.repo.is_empty() { path.clone() } else { PathBuf::from(&tag.repo) };
@@ -171,9 +175,10 @@ impl App {
             }
         }
         match result {
-            Ok(()) => self.status_msg = format!("worktree rimosso: {dir}"),
+            Ok(()) => self.status_msg = crate::entity::i18n::fill("worktree rimosso: {}", &[dir]),
             Err(e) => {
-                self.win.message(&format!("Impossibile rimuovere il worktree:\n\n{e}"), MessageKind::Warning);
+                let text = crate::entity::i18n::fill("Impossibile rimuovere il worktree:\n\n{}", &[&e]);
+                self.win.message(&text, MessageKind::Warning, colors);
             }
         }
         self.git.monitor.kick();

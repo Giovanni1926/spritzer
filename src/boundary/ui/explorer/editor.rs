@@ -8,7 +8,7 @@ use super::preview::Preview;
 use crate::entity::text::syntax::{self, Lang, State};
 use crate::entity::layout::Rect;
 use crate::boundary::platform::clipboard;
-use crate::boundary::platform::gfx::{Draw, Font, hex};
+use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::theme::Theme;
 use std::path::{Path, PathBuf};
 
@@ -119,11 +119,14 @@ pub struct Editor {
 
 /// Legge il file e lo valida: (testo, aveva CRLF, aveva BOM).
 pub fn load_text(path: &Path) -> Result<(String, bool, bool), String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("Impossibile leggere il file:\n{e}"))?;
+    let meta = std::fs::metadata(path).map_err(|e| crate::entity::i18n::fill("Impossibile leggere il file:\n{}", &[&e.to_string()]))?;
     if meta.len() > MAX_SIZE {
-        return Err(format!("Il file è troppo grande ({:.1} MB): il limite è 5 MB.", meta.len() as f64 / 1048576.0));
+        return Err(crate::entity::i18n::fill(
+            "Il file è troppo grande ({} MB): il limite è 5 MB.",
+            &[&format!("{:.1}", meta.len() as f64 / 1048576.0)],
+        ));
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("Impossibile leggere il file:\n{e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| crate::entity::i18n::fill("Impossibile leggere il file:\n{}", &[&e.to_string()]))?;
     if bytes[..bytes.len().min(8000)].contains(&0) {
         return Err("Il file sembra binario: non può essere aperto nell'editor.".into());
     }
@@ -212,7 +215,7 @@ impl Editor {
             bytes.extend_from_slice(b"\xEF\xBB\xBF");
         }
         bytes.extend_from_slice(text.as_bytes());
-        write_atomic(&self.path, &bytes).map_err(|e| format!("Salvataggio non riuscito:\n{e}"))?;
+        write_atomic(&self.path, &bytes).map_err(|e| crate::entity::i18n::fill("Salvataggio non riuscito:\n{}", &[&e.to_string()]))?;
         self.buf.mark_saved();
         Ok(())
     }
@@ -684,8 +687,9 @@ impl Editor {
         self.max_cols.1
     }
 
-    /// Disegna l'editor nel rettangolo `r` (intestazione compresa).
-    pub fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, focused: bool, hover: Option<(f32, f32)>) {
+    /// Disegna l'editor nel rettangolo `r` (intestazione compresa). `zoom` cambia solo la
+    /// dimensione del font del testo (`Ctrl+=` col pannello attivo), non il resto del rendering.
+    pub fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, focused: bool, hover: Option<(f32, f32)>, zoom: f32) {
         let (header, find, body, status) = self.areas(r);
         if self.mode == Mode::Split && r.w < SPLIT_MIN_W {
             self.mode = Mode::Edit;
@@ -705,12 +709,12 @@ impl Editor {
                 let text = self.buf.text();
                 match &mut self.preview {
                     Some(p) => p.update(&text),
-                    None => self.preview = Some(Preview::new(&text)),
+                    None => self.preview = Some(Preview::new(&text, self.path.parent().map(std::path::Path::to_path_buf).unwrap_or_default())),
                 }
                 self.preview_version = self.buf.version;
             }
             if let Some(p) = &mut self.preview {
-                p.draw(d, preview, t);
+                p.draw(d, preview, t, zoom);
             }
             if self.mode == Mode::Split {
                 d.fill(preview.x - 1.0, preview.y, 1.0, preview.h, hex(t.surface));
@@ -718,7 +722,7 @@ impl Editor {
         }
         self.geo.preview = preview;
         if self.mode != Mode::Preview {
-            self.draw_text(d, text, t, focused, hover);
+            self.draw_text(d, text, t, focused, hover, zoom);
         } else {
             self.geo.text = text;
         }
@@ -802,8 +806,10 @@ impl Editor {
             String::new()
         } else if count == 0 {
             "nessun risultato".into()
+        } else if count == 1 {
+            crate::entity::i18n::tr("1 risultato").into()
         } else {
-            format!("{count} risultati")
+            crate::entity::i18n::fill("{} risultati", &[&count.to_string()])
         };
         let lc = if count == 0 && !find.query.is_empty() { t.err } else { t.muted };
         d.ui_text(&label, field.x + field.w + 10.0, f.y + 8.0, 100.0, 18.0, hex(lc));
@@ -821,14 +827,17 @@ impl Editor {
         d.fill(s.x, s.y, s.w, s.h, hex(t.mantle));
         d.fill(s.x, s.y, s.w, 1.0, hex(t.surface));
         let c = self.buf.cursor;
-        let mut left = format!("Rg {}, Col {}", c.line + 1, vcol(&self.buf.lines[c.line], c.col) + 1);
+        let mut left = crate::entity::i18n::fill("Rg {}, Col {}", &[&(c.line + 1).to_string(), &(vcol(&self.buf.lines[c.line], c.col) + 1).to_string()]);
         if self.buf.has_sel() {
             let (a, b) = self.buf.sel();
             if b.line - a.line > 2000 {
-                left.push_str(&format!("  ·  {} righe selezionate", b.line - a.line + 1));
+                let n = (b.line - a.line + 1).to_string();
+                left.push_str("  ·  ");
+                left.push_str(&crate::entity::i18n::fill("{} righe selezionate", &[&n]));
             } else {
                 let n = self.buf.selected_text().chars().count();
-                left.push_str(&format!("  ·  {n} selezionati"));
+                left.push_str("  ·  ");
+                left.push_str(&crate::entity::i18n::fill("{} selezionati", &[&n.to_string()]));
             }
         }
         if self.mode != Mode::Preview {
@@ -839,15 +848,20 @@ impl Editor {
             self.lang.label(),
             if self.bom { "UTF-8 BOM" } else { "UTF-8" },
             if self.crlf { "CRLF" } else { "LF" },
-            if self.unit == "\t" { "Tab" } else { "Spazi: 4" }
+            if self.unit == "\t" { "Tab" } else { crate::entity::i18n::tr("Spazi: 4") }
         );
         let w = d.r.ui_text_width(&right);
         d.ui_text(&right, s.x + s.w - w - 12.0, s.y + 3.0, w + 4.0, s.h, hex(t.muted));
     }
 
-    fn draw_text(&mut self, d: &mut Draw, area: Rect, t: &Theme, focused: bool, hover: Option<(f32, f32)>) {
-        let (cw, ch) = (d.r.cell_w, d.r.cell_h);
+    fn draw_text(&mut self, d: &mut Draw, area: Rect, t: &Theme, focused: bool, hover: Option<(f32, f32)>, zoom: f32) {
+        // Metriche del font del testo alla dimensione scalata dallo zoom (solo il testo).
+        // `cw` è l'avanzamento naturale esatto del font: arrotondarlo ai pixel farebbe
+        // scivolare le lettere dentro i token lunghi, facendole sovrapporre al token dopo.
+        let pt = d.r.font_size() * zoom;
+        let (adv, ch) = d.r.mono_metrics_pt(pt);
         let px = d.r.dpi / 96.0;
+        let cw = adv.max(1.0);
         let lh = ((ch * 1.3) * px).round() / px;
         let n = self.buf.lines.len();
         let digits = n.to_string().len().max(3);
@@ -910,9 +924,8 @@ impl Editor {
                 let mut chunk_col = col;
                 let flush = |d: &mut Draw, chunk: &mut String, at: usize| {
                     if !chunk.trim().is_empty() {
-                        let f = Font::Mono { bold, italic };
                         let w = (chunk.chars().count() + 2) as f32 * cw * 2.0;
-                        d.text(chunk, tx0 + at as f32 * cw, y + ty, w, ch, color, f);
+                        d.text_pt(chunk, tx0 + at as f32 * cw, y + ty, w, ch, color, pt, bold, italic);
                     }
                     chunk.clear();
                 };
@@ -945,8 +958,7 @@ impl Editor {
             let num = (i + 1).to_string();
             let nx = area.x + gutter - 16.0 - num.len() as f32 * cw;
             let nc = if i == cur.line { hex(t.fg) } else { hex(t.muted).with_alpha(0.75) };
-            let f = Font::Mono { bold: false, italic: false };
-            d.text(&num, nx, y + ty, num.len() as f32 * cw + cw, ch, nc, f);
+            d.text_pt(&num, nx, y + ty, num.len() as f32 * cw + cw, ch, nc, pt, false, false);
         }
         // Cursore.
         if cur.line >= first && cur.line < last {

@@ -28,6 +28,25 @@ impl Rect {
     }
 }
 
+/// Immagine decodificata, pronta da disegnare: pixel BGRA premoltiplicati riga dopo riga
+/// (`w * 4` byte per riga). `scale` = pixel per DIP (2 = disegnata a metà dei suoi pixel, nitida
+/// sugli schermi ad alta densità).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Raster {
+    pub w: u32,
+    pub h: u32,
+    pub pixels: Vec<u8>,
+    pub scale: f32,
+}
+
+impl Raster {
+    /// Dimensioni naturali in DIP.
+    pub fn size_dip(&self) -> (f32, f32) {
+        let s = if self.scale > 0.0 { self.scale } else { 1.0 };
+        (self.w as f32 / s, self.h as f32 / s)
+    }
+}
+
 /// Colore RGBA con componenti in 0..=1.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Color {

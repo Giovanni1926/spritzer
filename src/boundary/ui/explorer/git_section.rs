@@ -95,21 +95,27 @@ impl GitView {
         ((r.h - HEAD_H - 4.0) / ROW_H).floor().max(0.0) as usize
     }
 
-    /// File sotto il punto (percorso assoluto; `None` per i file eliminati o fuori lista).
-    pub fn hit(&self, r: Rect, x: f32, y: f32) -> Option<PathBuf> {
+    /// Riga della lista sotto il punto (indice in `changes`).
+    pub fn row_at(&self, r: Rect, x: f32, y: f32) -> Option<usize> {
         if !r.contains(x, y) || y < r.y + HEAD_H {
             return None;
         }
         let i = self.scroll + ((y - r.y - HEAD_H) / ROW_H).floor() as usize;
-        if i >= self.scroll + Self::rows_fit(r) {
+        if i >= self.scroll + Self::rows_fit(r) || i >= self.repo.status.changes.len() {
             return None;
         }
+        Some(i)
+    }
+
+    /// File sotto il punto (percorso assoluto; `None` per le cartelle). Anche i file eliminati
+    /// sono selezionabili: la vista diff ne mostra le righe tolte.
+    pub fn hit(&self, r: Rect, x: f32, y: f32) -> Option<PathBuf> {
+        let i = self.row_at(r, x, y)?;
         let c = self.repo.status.changes.get(i)?;
-        if c.kind == Kind::Deleted || c.path.ends_with('/') {
+        if c.path.ends_with('/') {
             return None;
         }
-        let p = self.repo.root.join(c.path.replace('/', "\\"));
-        p.is_file().then_some(p)
+        Some(self.repo.root.join(c.path.replace('/', "\\")))
     }
 
     /// Rotella sulla lista dei file.
@@ -164,8 +170,10 @@ pub fn draw_mark(d: &mut Draw, t: &Theme, mark: Mark, x1: f32, y: f32, row_h: f3
     }
 }
 
-/// Sezione "MODIFICHE": branch (↑ahead ↓behind, "worktree") e file toccati.
-pub fn draw_git_section(d: &mut Draw, t: &Theme, r: Rect, view: &GitView) {
+/// Sezione "MODIFICHE": branch (↑ahead ↓behind, "worktree") e file toccati. La riga del file
+/// aperto (editor, anteprima, immagine o diff) ha lo stesso alone di selezione dell'albero;
+/// quella sotto il mouse è evidenziata come nell'albero.
+pub fn draw_git_section(d: &mut Draw, t: &Theme, r: Rect, view: &GitView, selected: Option<&Path>, hover: Option<(f32, f32)>) {
     if r.h <= 0.0 {
         return;
     }
@@ -174,7 +182,7 @@ pub fn draw_git_section(d: &mut Draw, t: &Theme, r: Rect, view: &GitView) {
     d.fill(r.x + 1.0, r.y, r.w - 1.0, 1.0, hex(t.surface));
     let st = &view.repo.status;
     let n = st.changes.len();
-    let mut head = format!("MODIFICHE · ⎇ {}", st.branch_label());
+    let mut head = format!("{} · ⎇ {}", crate::entity::i18n::tr("MODIFICHE"), st.branch_label());
     if st.ahead > 0 {
         head.push_str(&format!(" ↑{}", st.ahead));
     }
@@ -193,8 +201,18 @@ pub fn draw_git_section(d: &mut Draw, t: &Theme, r: Rect, view: &GitView) {
         d.ui_text("nessuna modifica", r.x + 12.0, top, r.w - 24.0, ROW_H, hex(t.muted));
     }
     let fit = GitView::rows_fit(r);
+    let sel_key = selected.map(crate::boundary::system::git::path_key);
     for (row, c) in st.changes.iter().skip(view.scroll).take(fit).enumerate() {
         let y = top + row as f32 * ROW_H;
+        let abs = view.repo.root.join(c.path.replace('/', "\\"));
+        let is_sel = sel_key.as_ref().is_some_and(|s| *s == crate::boundary::system::git::path_key(&abs));
+        let is_hov = hover.is_some_and(|(hx, hy)| hx >= r.x && hx < r.x + r.w && hy >= y && hy < y + ROW_H);
+        if is_sel {
+            d.fill(r.x + 1.0, y, r.w - 1.0, ROW_H, hex(t.surface));
+            d.fill(r.x + 1.0, y, 3.0, ROW_H, hex(t.accent));
+        } else if is_hov {
+            d.fill(r.x + 1.0, y, r.w - 1.0, ROW_H, hex(t.surface).with_alpha(0.5));
+        }
         let col = kind_color(t, c.kind);
         d.ui_text(c.kind.letter(), r.x + 12.0, y + 1.0, 14.0, ROW_H, col);
         let path = c.path.trim_end_matches('/');

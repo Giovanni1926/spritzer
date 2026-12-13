@@ -34,6 +34,7 @@ fn wake_code(w: Wake) -> usize {
         Wake::Git => 2,
         Wake::GitRemovals => 3,
         Wake::Browser => 4,
+        Wake::Assets => 5,
     }
 }
 
@@ -44,6 +45,7 @@ fn wake_from(code: usize) -> Option<Wake> {
         2 => Wake::Git,
         3 => Wake::GitRemovals,
         4 => Wake::Browser,
+        5 => Wake::Assets,
         _ => return None,
     })
 }
@@ -238,26 +240,22 @@ impl Window {
         }
     }
 
-    /// Messaggio modale con il titolo dell'app.
-    pub fn message(self, text: &str, kind: MessageKind) -> Answer {
-        let style = match kind {
-            MessageKind::Info => MB_OK | MB_ICONINFORMATION,
-            MessageKind::Warning => MB_OK | MB_ICONWARNING,
-            MessageKind::Error => MB_OK | MB_ICONERROR,
-            MessageKind::YesNo => MB_YESNO | MB_ICONQUESTION,
-            MessageKind::YesNoCancel => MB_YESNOCANCEL | MB_ICONWARNING,
-        };
-        match unsafe { MessageBoxW(Some(self.0), &HSTRING::from(text), w!("spritzer"), style) } {
-            IDYES => Answer::Yes,
-            IDNO => Answer::No,
-            IDCANCEL => Answer::Cancel,
-            _ => Answer::Ok,
-        }
+    /// Messaggio modale nei colori del tema, con il titolo dell'app (niente MessageBox di
+    /// Windows): i pulsanti dipendono da `kind` (OK, Sì/No, Sì/No/Annulla).
+    pub fn message(self, text: &str, kind: MessageKind, colors: PromptColors) -> Answer {
+        super::confirm::message(self.0, "spritzer", crate::entity::i18n::tr_str(text), kind, colors)
     }
 
     /// Campo di testo modale nei colori del tema. `None` se annullato.
     pub fn prompt(self, title: &str, label: &str, initial: &str, colors: PromptColors) -> Option<String> {
-        super::prompt::prompt(self.0, title, label, initial, colors)
+        super::prompt::prompt(self.0, crate::entity::i18n::tr_str(title), crate::entity::i18n::tr_str(label), initial, colors)
+    }
+
+    /// Conferma modale nei colori del tema, con i pulsanti disegnati dall'app
+    /// (Annulla e `confirm_label`). `true` se l'utente conferma.
+    pub fn confirm(self, title: &str, text: &str, confirm_label: &str, colors: PromptColors) -> bool {
+        let i18n = crate::entity::i18n::tr_str;
+        super::confirm::confirm(self.0, i18n(title), i18n(text), i18n(confirm_label), colors)
     }
 
     /// Selettore di cartelle del sistema. `None` se annullato.

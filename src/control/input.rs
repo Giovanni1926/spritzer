@@ -41,6 +41,8 @@ pub enum Wake {
     GitRemovals,
     /// Il browser di debug ha cambiato note, errori o visibilità.
     Browser,
+    /// Un'immagine o un diagramma dell'anteprima Markdown è pronto (src/boundary/system/md_assets.rs).
+    Assets,
 }
 
 /// Maniglia `Send` con cui un thread qualsiasi sveglia il thread UI. Quella vuota

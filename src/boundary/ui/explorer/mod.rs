@@ -1,25 +1,23 @@
-//! Pannello laterale destro: explorer (albero della cartella del pane attivo) e, alla sua
-//! sinistra, l'editor di file o l'anteprima Markdown; i terminali restano visibili a sinistra.
+//! Colonne laterali: a **sinistra** i workspace (in alto, `control::workspace`) e sotto l'albero
+//! dei file; a **destra** gli agenti (in alto) e la sezione git (in fondo); in mezzo i terminali.
+//! L'editor di file o l'anteprima Markdown si apre subito a destra dell'albero (a sinistra dei
+//! terminali), trascinabile.
 //!
 //! ```text
-//! | sidebar | pane… | editor / anteprima (trascinabile) | explorer (TREE_W) |
-//! |         |       |                                   | albero            |
-//! |         |       |                                   | sezione git       |
+//! | WORKSPACE | editor / anteprima | pane… | AGENTI |
+//! | albero    | (trascinabile)     |       | git    |
 //! ```
-//! Senza file aperto il pannello è solo l'explorer. Con il browser di debug aperto l'albero resta
-//! sul bordo destro, a destra del browser, e l'editor si apre a comparsa sopra il browser (che
-//! viene ritagliato, vedi `browser::set_cover`) invece di stringere i terminali:
-//!
-//! ```text
-//! | sidebar | pane | browser … [editor a comparsa] | explorer |
-//! ```
+//! Con il browser di debug aperto il browser sta a destra dei terminali, prima della colonna
+//! agenti; l'editor resta nella sua colonna a sinistra (non si sovrappone al browser).
 //! L'editor è disegnato da spritzer
 //! (`editor.rs`, nessun controllo figlio): quando ha il "focus" i tasti arrivano qui da `app.rs`.
-//! La sezione git (`git_section.rs`, agente G) si aggancia in fondo alla colonna explorer:
+//! La sezione git (`git_section.rs`, agente G) si aggancia in fondo alla colonna destra:
 //! rettangolo in [`Explorer::git_rect`], dati con [`Explorer::set_git`].
 
+mod diff;
 mod editor;
 pub mod git_section;
+mod image;
 mod preview;
 
 use crate::entity::file_tree as tree;
@@ -28,19 +26,37 @@ use crate::entity::layout::Rect;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::theme::Theme;
 use crate::boundary::ui::header::CursorKind;
+use crate::boundary::ui::menu::{Menu, MenuItem};
+use diff::DiffView;
 use editor::{Btn, Editor, KeyOut};
 use git_section::GitView;
-use std::path::Path;
-use crate::boundary::platform::window::{Answer, MessageKind, Window, mods};
+use image::ImageViewer;
+use std::path::{Path, PathBuf};
+use crate::boundary::platform::window::{Answer, MessageKind, PromptColors, Window, mods};
 
-/// Larghezza della colonna explorer (DIP).
-pub const TREE_W: f32 = 240.0;
 use crate::entity::config::DEFAULT_EDITOR_FRAC;
 const PANEL_HEADER_H: f32 = 30.0;
 const ROW_H: f32 = 22.0;
 const MIN_EDITOR_W: f32 = 320.0;
 /// Spazio minimo lasciato ai terminali quando l'editor è aperto.
 const MIN_PANES_W: f32 = 240.0;
+
+/// Geometria delle colonne laterali, calcolata da `App` a ogni layout.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Columns {
+    /// Larghezza della colonna di sinistra (workspace in alto, albero sotto): l'editor si apre
+    /// subito a destra.
+    pub left: f32,
+    /// Larghezza dell'albero dentro la colonna sinistra (0 se la sidebar è compressa o nascosta).
+    pub tree_w: f32,
+    /// Larghezza della colonna di destra (agenti in alto, git in fondo); 0 se la sidebar è nascosta.
+    pub right: f32,
+    /// Cima e fondo delle colonne (DIP): `TAB_H` e il fondo dell'area dei terminali.
+    pub top: f32,
+    pub bottom: f32,
+    /// Inizio verticale dell'albero (sotto la sezione workspace).
+    pub tree_top: f32,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
@@ -53,14 +69,63 @@ enum Drag {
     Thumb { v: bool, off: f32 },
 }
 
+/// Elemento dell'albero sotto il tasto destro, per il menu contestuale.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ContextTarget {
+    /// Riga dell'albero (file o cartella).
+    Row { path: PathBuf, dir: bool },
+    /// Spazio vuoto dell'albero: le operazioni valgono per la radice.
+    Root,
+}
+
+/// Rinomina in linea nell'albero (nome da modificare, niente popup).
+struct Renaming {
+    path: PathBuf,
+    name: String,
+    /// Il nome attuale è selezionato: il primo carattere scritto lo sostituisce.
+    sel_all: bool,
+}
+
+/// Creazione in linea nell'albero (riga da compilare, niente popup).
+struct Create {
+    /// Cartella in cui creare.
+    dir: PathBuf,
+    name: String,
+    folder: bool,
+    /// Rientro della riga (come le voci della stessa cartella).
+    depth: usize,
+    /// Riga dell'albero dopo la quale disegnare la riga di creazione (`None` = in cima).
+    after: Option<usize>,
+}
+
+/// Menu contestuale dell'albero (id: 1 nuovo file, 2 nuova cartella, 3 rinomina, 4 elimina).
+pub fn context_menu(target: &ContextTarget) -> Menu {
+    let mut items = vec![MenuItem::new(1, "Nuovo file…"), MenuItem::new(2, "Nuova cartella…")];
+    if matches!(target, ContextTarget::Row { .. }) {
+        items.push(MenuItem::separator());
+        items.push(MenuItem::new(3, "Rinomina…"));
+        items.push(MenuItem::new(4, "Elimina"));
+    }
+    Menu { items }
+}
+
 pub struct Explorer {
     pub visible: bool,
     tree: tree::Tree,
     editor: Option<Editor>,
-    /// Frazione dello spazio orizzontale (pane + pannello) occupata dall'editor; in config.
+    /// Visualizzatore di un'immagine aperta dall'albero (al posto dell'editor).
+    image: Option<ImageViewer>,
+    /// Diff di un file toccato (click sulla sezione MODIFICHE git), in sola lettura.
+    diff: Option<DiffView>,
+    /// Zoom del render dei file (`Ctrl+=`/`Ctrl+-`/`Ctrl+0` col pannello attivo): scala
+    /// editor e anteprima; il visualizzatore lo applica alla dimensione dell'immagine.
+    zoom: f32,
+    /// Tema corrente (per i dialoghi modali dell'explorer nei colori dell'app).
+    theme: &'static Theme,
+    /// Frazione dello spazio orizzontale (editor + pane) occupata dall'editor; in config.
     pub editor_frac: f32,
-    /// Area dei pane all'ultimo layout (il pannello è alla sua destra fino al bordo finestra).
-    area: Rect,
+    /// Colonne laterali all'ultimo layout (vedi [`Columns`]).
+    cols: Columns,
     client_w: f32,
     /// Finestra principale (cattura del mouse, dialoghi, caret), nota dal primo layout.
     win: Option<Window>,
@@ -72,26 +137,34 @@ pub struct Explorer {
     hover: Option<(f32, f32)>,
     hover_key: u32,
     git: Option<GitView>,
+    /// Riga di creazione in linea nell'albero (file o cartella), al posto del popup.
+    creating: Option<Create>,
+    /// Rinomina in linea della voce dell'albero, al posto del popup.
+    renaming: Option<Renaming>,
     /// Caret di sistema creato (posiziona la finestra dell'IME e segue gli strumenti di accessibilità).
     caret: bool,
-    /// Pannello del browser di debug (DIP) all'ultimo layout, se aperto: l'editor gli si
-    /// sovrappone a comparsa.
-    browser: Option<Rect>,
 }
 
-/// Messaggio modale sulla finestra principale (`Cancel` se non c'è ancora una finestra).
-fn message(win: Option<Window>, text: &str, kind: MessageKind) -> Answer {
-    win.map_or(Answer::Cancel, |w| w.message(text, kind))
+/// Messaggio modale sulla finestra principale, nei colori del tema (`Cancel` se non c'è ancora
+/// una finestra).
+fn message(win: Option<Window>, t: &'static Theme, text: &str, kind: MessageKind) -> Answer {
+    let Some(win) = win else { return Answer::Cancel };
+    let colors = PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err };
+    win.message(text, kind, colors)
 }
 
 impl Explorer {
-    pub fn new(visible: bool, editor_frac: f32) -> Self {
+    pub fn new(visible: bool, editor_frac: f32, theme: &'static Theme) -> Self {
         Self {
             visible,
             tree: tree::Tree::default(),
             editor: None,
+            image: None,
+            diff: None,
+            zoom: 1.0,
+            theme,
             editor_frac: if editor_frac > 0.05 && editor_frac < 0.95 { editor_frac } else { DEFAULT_EDITOR_FRAC },
-            area: Rect::new(0.0, 0.0, 0.0, 0.0),
+            cols: Columns::default(),
             client_w: 0.0,
             win: None,
             dpi: 96.0,
@@ -100,40 +173,24 @@ impl Explorer {
             hover: None,
             hover_key: 0,
             git: None,
+            creating: None,
+            renaming: None,
             caret: false,
-            browser: None,
         }
     }
 
-    /// Larghezza del pannello dato lo spazio orizzontale `avail` per pane + pannello (senza browser:
-    /// con il browser aperto conta solo [`Explorer::column_w`], l'editor va a comparsa).
-    pub fn width(&self, avail: f32) -> f32 {
-        if !self.visible {
-            return 0.0;
-        }
-        TREE_W + self.editor_w(avail)
-    }
-
-    /// Larghezza della sola colonna dell'albero (0 se nascosto): con il browser aperto è lo spazio
-    /// che l'explorer prende sul bordo destro.
-    pub fn column_w(&self) -> f32 {
-        if self.visible { TREE_W } else { 0.0 }
-    }
-
-    /// Larghezza (DIP) dell'editor a comparsa sopra il browser; 0 se non c'è.
-    pub fn cover_w(&self) -> f32 {
-        if self.browser.is_none() {
-            return 0.0;
-        }
-        self.editor_rect().map_or(0.0, |r| r.w)
+    /// Larghezza (DIP) del pannello dell'editor dato lo spazio libero `avail` (fra colonne);
+    /// 0 se nessun file è aperto.
+    pub fn editor_panel_w(&self, avail: f32) -> f32 {
+        self.editor_w(avail)
     }
 
     fn editor_w(&self, avail: f32) -> f32 {
-        if self.editor.is_none() {
+        if !self.visible || (self.editor.is_none() && self.image.is_none() && self.diff.is_none()) || avail <= 0.0 {
             return 0.0;
         }
-        let max = (avail - TREE_W - MIN_PANES_W).max(MIN_EDITOR_W);
-        (avail * self.editor_frac).clamp(MIN_EDITOR_W, max)
+        let max = (avail - MIN_PANES_W).max(MIN_EDITOR_W);
+        (avail * self.editor_frac).clamp(MIN_EDITOR_W.min(avail), max)
     }
 
     pub fn toggle(&mut self) {
@@ -146,7 +203,16 @@ impl Explorer {
     }
 
     pub fn editor_open(&self) -> bool {
-        self.visible && self.editor.is_some()
+        self.visible && (self.editor.is_some() || self.image.is_some() || self.diff.is_some())
+    }
+
+    /// Zoom del render dei file (1 = 100%).
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    pub fn set_zoom(&mut self, z: f32) {
+        self.zoom = z.clamp(0.5, 3.0);
     }
 
     /// L'editor ha la tastiera?
@@ -154,8 +220,31 @@ impl Explorer {
         self.focus && self.editor_open()
     }
 
+    /// Percorso del documento mostrato nel pannello (editor, anteprima, immagine o diff).
+    fn document_path(&self) -> Option<PathBuf> {
+        self.editor
+            .as_ref()
+            .map(|e| e.path.clone())
+            .or_else(|| self.image.as_ref().map(|v| v.path.clone()))
+            .or_else(|| self.diff.as_ref().map(|v| v.path.clone()))
+    }
+
+    /// Click fuori dal pannello (terminali, colonne, barre): la tastiera torna ai terminali.
+    /// Va chiamato a ogni pressione del tasto sinistro, prima di smistarla: i click sui programmi
+    /// con mouse reporting (Claude Code, Codex) non passano da [`Explorer::click`]. True se l'editor
+    /// aveva la tastiera.
+    pub fn release_if_outside(&mut self, x: f32, y: f32) -> bool {
+        if !self.focus || !self.visible || self.own(x, y) || self.grip().is_some_and(|g| g.contains(x, y)) {
+            return false;
+        }
+        self.blur();
+        true
+    }
+
     fn blur(&mut self) {
         self.focus = false;
+        self.creating = None;
+        self.renaming = None;
         if let Some(f) = self.editor.as_mut().and_then(|e| e.find.as_mut()) {
             f.active = false;
         }
@@ -163,73 +252,88 @@ impl Explorer {
 
     // ---------- geometria ----------
 
-    fn panel(&self) -> Rect {
-        if let Some(b) = self.browser {
-            // Albero sul bordo destro; l'editor, se aperto, a comparsa sopra il browser.
-            let ed = if self.editor.is_some() {
-                self.editor_w((self.client_w - self.area.x).max(0.0)).min(b.w).max(0.0)
-            } else {
-                0.0
-            };
-            let x = (self.client_w - TREE_W - ed).max(0.0);
-            return Rect::new(x, b.y, (self.client_w - x).max(0.0), b.h);
-        }
-        let x = self.area.x + self.area.w;
-        Rect::new(x, self.area.y, (self.client_w - x).max(0.0), self.area.h)
+    /// Il punto è in una delle aree dell'explorer (albero, editor, git)?
+    fn own(&self, x: f32, y: f32) -> bool {
+        self.editor_rect().is_some_and(|r| r.contains(x, y)) || self.tree_col().contains(x, y) || self.git_rect().contains(x, y)
     }
 
-    fn editor_rect(&self) -> Option<Rect> {
-        self.editor.as_ref()?;
-        let p = self.panel();
-        let w = p.w - TREE_W;
-        (self.visible && w > 0.0).then(|| Rect::new(p.x, p.y, w, p.h))
-    }
-
+    /// Colonna dell'albero: in basso nella colonna di sinistra, sotto la sezione workspace.
     fn tree_col(&self) -> Rect {
-        let p = self.panel();
-        let w = TREE_W.min(p.w);
-        Rect::new(p.x + p.w - w, p.y, w, p.h)
+        let c = self.cols;
+        if c.tree_w <= 0.0 {
+            return Rect::new(0.0, c.top, 0.0, 0.0);
+        }
+        Rect::new(0.0, c.tree_top, c.tree_w, (c.bottom - c.tree_top).max(0.0))
     }
 
-    /// Rettangolo della sezione git in fondo alla colonna explorer (altezza 0 senza repository).
+    /// L'editor apre a destra della colonna di sinistra (l'albero resta a vista accanto).
+    fn editor_rect(&self) -> Option<Rect> {
+        if self.editor.is_none() && self.image.is_none() && self.diff.is_none() {
+            return None;
+        }
+        let c = self.cols;
+        let avail = (self.client_w - c.left - c.right).max(0.0);
+        let w = self.editor_w(avail);
+        (self.visible && w > 0.0).then(|| Rect::new(c.left, c.top, w, (c.bottom - c.top).max(0.0)))
+    }
+
+    /// Rettangolo della sezione git in fondo alla colonna di destra (altezza 0 senza repository).
     pub fn git_rect(&self) -> Rect {
-        let c = self.tree_col();
-        let h = self.git.as_ref().map_or(0.0, |g| g.height(c.h - PANEL_HEADER_H));
-        Rect::new(c.x, c.y + c.h - h, c.w, h)
+        let c = self.cols;
+        if c.right <= 0.0 {
+            return Rect::new(self.client_w, c.top, 0.0, 0.0);
+        }
+        let h = self.git.as_ref().map_or(0.0, |g| g.height((c.bottom - c.top).max(0.0) - PANEL_HEADER_H));
+        Rect::new((self.client_w - c.right).max(0.0), c.bottom - h, c.right.min(self.client_w), h)
     }
 
-    /// Area delle righe dell'albero.
+    /// Area delle righe dell'albero (sotto l'intestazione FILE, senza la sezione git: è nell'altra colonna).
     fn list_rect(&self) -> Rect {
         let c = self.tree_col();
         let top = c.y + PANEL_HEADER_H;
-        Rect::new(c.x, top, c.w, (self.git_rect().y - top).max(0.0))
+        Rect::new(c.x, top, c.w, (c.y + c.h - top).max(0.0))
     }
 
-    /// Bordo trascinabile a sinistra del pannello (solo con l'editor aperto).
+    /// Bordo trascinabile a destra dell'editor (solo con l'editor aperto).
     fn grip(&self) -> Option<Rect> {
         let e = self.editor_rect()?;
-        Some(Rect::new(e.x - 3.0, e.y, 7.0, e.h))
+        Some(Rect::new(e.x + e.w - 3.0, e.y, 7.0, e.h))
     }
 
     fn visible_rows(&self) -> usize {
         (self.list_rect().h / ROW_H).floor().max(1.0) as usize
     }
 
-    /// Da chiamare a ogni relayout: `area` è l'area dei pane già ridotta della larghezza del pannello,
-    /// `browser` il pannello del browser di debug se è aperto.
-    pub fn layout(&mut self, win: Window, dpi: f32, area: Rect, browser: Option<Rect>) {
-        self.browser = browser;
+    /// Da chiamare a ogni relayout, con la geometria delle colonne laterali (vedi [`Columns`]).
+    pub fn layout(&mut self, win: Window, dpi: f32, cols: Columns) {
+        self.cols = cols;
         self.win = Some(win);
         self.dpi = dpi;
-        self.area = area;
         self.client_w = win.client_size().0 as f32 * 96.0 / dpi;
     }
 
-    /// Allinea l'albero alla cartella del pane attivo (non rilegge se non è cambiata).
+    /// Allinea l'albero alla cartella del pane attivo (non rilegge se non è cambiata). Con
+    /// nessun workspace aperto l'albero si svuota.
     pub fn sync(&mut self, cwd: &str) {
-        if self.visible && !cwd.is_empty() {
+        if cwd.is_empty() {
+            if !self.tree.root.as_os_str().is_empty() {
+                self.tree.clear();
+            }
+        } else if self.visible {
             self.tree.set_root(Path::new(cwd));
         }
+    }
+
+    /// Chiude tutto ciò che appartiene al workspace: editor/anteprima, immagine, diff e righe
+    /// in linea (l'albero e la sezione git si aggiornano col prossimo workspace).
+    pub fn close_documents(&mut self) {
+        self.creating = None;
+        self.renaming = None;
+        self.editor = None;
+        self.image = None;
+        self.diff = None;
+        self.blur();
+        self.drag = Drag::None;
     }
 
     /// Stato git della cartella mostrata (dal monitor di `crate::boundary::system::git`); `None` = nessuna sezione.
@@ -238,6 +342,174 @@ impl Explorer {
         // (i file nuovi compaiono senza premere ⟳).
         if git_section::update(&mut self.git, repo, &self.tree.root) && self.visible {
             self.tree.refresh();
+        }
+    }
+
+    // ---------- operazioni su file ----------
+
+    /// Elemento dell'albero sotto il punto, per il menu contestuale; `None` fuori dall'albero.
+    pub fn context_target(&self, x: f32, y: f32) -> Option<ContextTarget> {
+        if !self.visible || !self.list_rect().contains(x, y) {
+            return None;
+        }
+        Some(match self.row_at(x, y) {
+            Some(i) => {
+                let e = &self.tree.entries[i];
+                ContextTarget::Row { path: e.path.clone(), dir: e.dir }
+            }
+            None => ContextTarget::Root,
+        })
+    }
+
+    /// Esegue la voce `id` scelta nel menu contestuale (vedi [`context_menu`]).
+    pub fn menu_action(&mut self, target: &ContextTarget, id: u32, _t: &Theme) {
+        let path = match target {
+            ContextTarget::Root => None,
+            ContextTarget::Row { path, .. } => Some(path.clone()),
+        };
+        match id {
+            1 => self.begin_create(target, false),
+            2 => self.begin_create(target, true),
+            3 => {
+                if let Some(p) = path {
+                    self.begin_rename_entry(&p);
+                }
+            }
+            4 => {
+                if let Some(p) = path {
+                    self.delete_entry(&p);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Inizia la creazione in linea (riga da compilare nell'albero) di un file o di una cartella
+    /// nella cartella del target. Invio conferma, Esc annulla.
+    fn begin_create(&mut self, target: &ContextTarget, folder: bool) {
+        let (dir, depth, after) = match target {
+            ContextTarget::Root => (self.tree.root.clone(), 0, None),
+            ContextTarget::Row { path, dir } => {
+                let i = self.tree.entries.iter().position(|e| &e.path == path);
+                if *dir {
+                    let d = i.and_then(|i| self.tree.entries.get(i)).map_or(1, |e| e.depth + 1);
+                    (path.clone(), d, i)
+                } else {
+                    let parent = path.parent().map_or_else(|| self.tree.root.clone(), Path::to_path_buf);
+                    let d = i.and_then(|i| self.tree.entries.get(i)).map_or(0, |e| e.depth);
+                    (parent, d, i)
+                }
+            }
+        };
+        self.creating = Some(Create { dir, name: String::new(), folder, depth, after });
+        self.focus = true;
+        // Porta la riga di creazione nella parte visibile dell'albero.
+        let rows = self.visible_rows();
+        let pos = after.map_or(0, |a| a + 1);
+        if pos < self.tree.scroll {
+            self.tree.scroll = pos;
+        } else if pos >= self.tree.scroll + rows {
+            self.tree.scroll = pos + 1 - rows;
+        }
+    }
+
+    /// Crea file o cartella con il nome scritto nella riga in linea.
+    fn commit_create(&mut self) {
+        let Some(c) = self.creating.take() else { return };
+        let name = c.name.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        let res = if c.folder { self.tree.create_dir(&c.dir, &name) } else { self.tree.create_file(&c.dir, &name) };
+        match res {
+            Ok(path) => {
+                if !c.folder {
+                    self.open(&path);
+                }
+            }
+            Err(err) => {
+                message(self.win, self.theme, &err, MessageKind::Warning);
+            }
+        }
+    }
+
+    /// Inizia la rinomina in linea: la riga dell'albero diventa un campo con il nome attuale
+    /// selezionato. Invio conferma, Esc o click fuori annullano.
+    fn begin_rename_entry(&mut self, path: &Path) {
+        let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else { return };
+        self.creating = None;
+        self.renaming = Some(Renaming { path: path.to_path_buf(), name, sel_all: true });
+        self.focus = true;
+        if let Some(i) = self.tree.entries.iter().position(|e| e.path == path) {
+            let rows = self.visible_rows();
+            if i < self.tree.scroll {
+                self.tree.scroll = i;
+            } else if i >= self.tree.scroll + rows {
+                self.tree.scroll = i + 1 - rows;
+            }
+        }
+    }
+
+    /// Applica la rinomina scritta nella riga in linea.
+    fn commit_rename_entry(&mut self) {
+        let Some(r) = self.renaming.take() else { return };
+        let name = r.name.trim().to_string();
+        let old = r.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if name.is_empty() || name == old {
+            return;
+        }
+        // L'editor su quel file salva (o scarta) prima del cambio di nome.
+        if self.editor.as_ref().is_some_and(|e| e.path == r.path) && !self.confirm_discard() {
+            return;
+        }
+        match self.tree.rename(&r.path, &name) {
+            Ok(target) => {
+                if let Some(e) = self.editor.as_mut().filter(|e| e.path == r.path) {
+                    e.path = target.clone();
+                }
+                if let Some(v) = self.image.as_mut().filter(|v| v.path == r.path) {
+                    v.path = target.clone();
+                }
+                if let Some(v) = self.diff.as_mut().filter(|v| v.path == r.path) {
+                    v.path = target;
+                }
+            }
+            Err(err) => {
+                message(self.win, self.theme, &err, MessageKind::Warning);
+            }
+        }
+    }
+
+    fn delete_entry(&mut self, path: &Path) {
+        let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else { return };
+        let q = if path.is_dir() {
+            crate::entity::i18n::fill("Eliminare definitivamente la cartella «{}»\ne tutto quello che contiene?", &[&name])
+        } else {
+            crate::entity::i18n::fill("Eliminare definitivamente «{}»?", &[&name])
+        };
+        if message(self.win, self.theme, &q, MessageKind::YesNo) != Answer::Yes {
+            return;
+        }
+        // L'editor su un file che sta per sparire salva (o scarta) prima.
+        let open_inside = self.editor.as_ref().is_some_and(|e| e.path == path || e.path.starts_with(path))
+            || self.image.as_ref().is_some_and(|v| v.path == path || v.path.starts_with(path))
+            || self.diff.as_ref().is_some_and(|v| v.path == path || v.path.starts_with(path));
+        if open_inside && !self.confirm_discard() {
+            return;
+        }
+        match self.tree.delete(path) {
+            Ok(()) => {
+                if open_inside {
+                    self.editor = None;
+                    self.image = None;
+                    self.diff = None;
+                    self.blur();
+                    self.drag = Drag::None;
+                }
+            }
+            Err(err) => {
+                message(self.win, self.theme, &err, MessageKind::Warning);
+            }
         }
     }
 
@@ -258,7 +530,7 @@ impl Explorer {
 
     /// Identificativo dell'elemento sotto il punto (cambia → ridisegno per l'effetto hover).
     fn hover_key_at(&self, x: f32, y: f32) -> u32 {
-        if !self.visible || !self.panel().contains(x, y) {
+        if !self.visible || !self.own(x, y) {
             return 0;
         }
         if let Some(i) = self.row_at(x, y) {
@@ -266,6 +538,11 @@ impl Explorer {
         }
         if self.refresh_button().contains(x, y) {
             return 2;
+        }
+        if let Some(g) = &self.git
+            && let Some(i) = g.row_at(self.git_rect(), x, y)
+        {
+            return 20_000 + i as u32;
         }
         if let (Some(e), Some(r)) = (&self.editor, self.editor_rect()) {
             if let Some(b) = e.button_at(r, x, y) {
@@ -287,6 +564,12 @@ impl Explorer {
                 return 4;
             }
         }
+        if let (Some(v), Some(r)) = (&self.image, self.editor_rect()) && v.button_at(r, x, y).is_some() {
+            return 100 + 11;
+        }
+        if let (Some(v), Some(r)) = (&self.diff, self.editor_rect()) && v.button_at(r, x, y).is_some() {
+            return 100 + 11;
+        }
         1
     }
 
@@ -298,7 +581,7 @@ impl Explorer {
         if matches!(self.drag, Drag::Resize { .. }) || self.grip().is_some_and(|g| g.contains(x, y)) {
             return Some(CursorKind::SizeWE);
         }
-        if !self.panel().contains(x, y) {
+        if !self.own(x, y) {
             return None;
         }
         if let (Some(e), Some(r)) = (&self.editor, self.editor_rect()) && r.contains(x, y) {
@@ -309,6 +592,12 @@ impl Explorer {
                 return Some(CursorKind::IBeam);
             }
             return Some(CursorKind::Arrow);
+        }
+        if let (Some(v), Some(r)) = (&self.image, self.editor_rect()) && r.contains(x, y) {
+            return Some(if v.button_at(r, x, y).is_some() { CursorKind::Hand } else { CursorKind::Arrow });
+        }
+        if let (Some(v), Some(r)) = (&self.diff, self.editor_rect()) && r.contains(x, y) {
+            return Some(if v.button_at(r, x, y).is_some() { CursorKind::Hand } else { CursorKind::Arrow });
         }
         let git_hit = self.git.as_ref().is_some_and(|g| g.hit(self.git_rect(), x, y).is_some());
         if self.row_at(x, y).is_some() || self.refresh_button().contains(x, y) || git_hit {
@@ -331,13 +620,16 @@ impl Explorer {
         if !self.visible {
             return false;
         }
+        // Un click fuori dalle righe in linea le annulla (Invio conferma).
+        self.creating = None;
+        self.renaming = None;
         if let (Some(g), Some(er)) = (self.grip(), self.editor_rect()) && g.contains(x, y) {
             self.drag = Drag::Resize { x0: x, w0: er.w };
             self.capture();
             return true;
         }
-        if !self.panel().contains(x, y) {
-            // Click sui terminali: la tastiera torna a loro.
+        if !self.own(x, y) {
+            // Click sui terminali o sulle colonne laterali: la tastiera torna ai terminali.
             self.blur();
             return false;
         }
@@ -358,12 +650,29 @@ impl Explorer {
         }
         let gr = self.git_rect();
         if let Some(path) = self.git.as_ref().and_then(|g| g.hit(gr, x, y)) {
-            self.open(&path);
+            // Dalla sezione MODIFICHE si apre il diff, non l'editor.
+            self.open_diff(&path);
         }
         true
     }
 
     fn click_editor(&mut self, er: Rect, x: f32, y: f32) -> bool {
+        if let Some(v) = &self.diff {
+            if v.button_at(er, x, y) == Some(Btn::Close) {
+                self.close();
+            } else {
+                self.focus = true;
+            }
+            return true;
+        }
+        if let Some(v) = &self.image {
+            if v.button_at(er, x, y) == Some(Btn::Close) {
+                self.close();
+            } else {
+                self.focus = true;
+            }
+            return true;
+        }
         let Some(e) = self.editor.as_mut() else { return true };
         if let Some(b) = e.button_at(er, x, y) {
             match b {
@@ -419,7 +728,7 @@ impl Explorer {
 
     /// Doppio click: seleziona la parola nell'editor. Restituisce true se il punto è del pannello.
     pub fn double_click(&mut self, x: f32, y: f32) -> bool {
-        if !self.visible || !self.panel().contains(x, y) {
+        if !self.visible || !self.own(x, y) {
             return false;
         }
         if let Some(e) = self.editor.as_mut().filter(|e| e.over_text(x, y)) {
@@ -449,11 +758,13 @@ impl Explorer {
                 Some(false)
             }
             Drag::Resize { x0, w0 } => {
-                let avail = self.client_w - self.area.x;
+                // Bordo destro dell'editor: trascinandolo verso destra l'editor si allarga.
+                let c = self.cols;
+                let avail = (self.client_w - c.left - c.right).max(0.0);
                 if avail <= 0.0 {
                     return None;
                 }
-                let w = (w0 + x0 - x).max(MIN_EDITOR_W);
+                let w = (w0 + x - x0).max(MIN_EDITOR_W);
                 let frac = (w / avail).clamp(0.15, 0.85);
                 if (frac - self.editor_frac).abs() < 0.0005 {
                     return None;
@@ -492,10 +803,18 @@ impl Explorer {
 
     /// Rotella (coordinate client in DIP). Restituisce true se l'ha gestita.
     pub fn wheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
-        if !self.visible || !self.panel().contains(x, y) {
+        if !self.visible || !self.own(x, y) {
             return false;
         }
         if self.editor_rect().is_some_and(|r| r.contains(x, y)) {
+            if let Some(v) = &mut self.image {
+                v.wheel(delta, mods().shift);
+                return true;
+            }
+            if let Some(v) = &mut self.diff {
+                v.wheel(delta, mods().shift);
+                return true;
+            }
             if let Some(e) = &mut self.editor {
                 e.wheel(x, y, delta, mods().shift);
             }
@@ -519,11 +838,57 @@ impl Explorer {
     /// `Some(true)` = gestito (scartare il `WM_CHAR`); `Some(false)` = il carattere arriverà
     /// con `WM_CHAR` e va passato a [`Explorer::char_unit`].
     pub fn key(&mut self, vk: u16) -> Option<bool> {
+        // Rinomina in linea: Invio conferma, Esc annulla, Backspace cancella (il nome iniziale
+        // è selezionato: il primo carattere lo sostituisce, frecce/Home/Fine tolgono la selezione).
+        if self.renaming.is_some() {
+            match vk {
+                0x0D => self.commit_rename_entry(),
+                0x1B => self.renaming = None,
+                0x08 => {
+                    if let Some(r) = &mut self.renaming {
+                        if r.sel_all {
+                            r.name.clear();
+                            r.sel_all = false;
+                        } else {
+                            r.name.pop();
+                        }
+                    }
+                }
+                0x23..=0x28 => {
+                    if let Some(r) = &mut self.renaming {
+                        r.sel_all = false;
+                    }
+                }
+                _ => {}
+            }
+            return Some(true);
+        }
+        // Riga di creazione nell'albero: Invio conferma, Esc annulla, Backspace cancella.
+        if self.creating.is_some() {
+            match vk {
+                0x0D => self.commit_create(),
+                0x1B => self.creating = None,
+                0x08 => {
+                    if let Some(c) = &mut self.creating {
+                        c.name.pop();
+                    }
+                }
+                _ => {}
+            }
+            return Some(true);
+        }
         if !self.focus_editor() {
             return None;
         }
-        let e = self.editor.as_mut()?;
-        match e.key(vk, mods().ctrl, mods().shift, mods().alt) {
+        let out = if let Some(v) = &mut self.image {
+            v.key(vk, mods().ctrl, mods().shift, mods().alt)
+        } else if let Some(v) = &mut self.diff {
+            v.key(vk, mods().ctrl, mods().shift, mods().alt)
+        } else {
+            let e = self.editor.as_mut()?;
+            e.key(vk, mods().ctrl, mods().shift, mods().alt)
+        };
+        match out {
             KeyOut::Pass => None,
             KeyOut::Done => Some(true),
             KeyOut::Char => Some(false),
@@ -544,8 +909,34 @@ impl Explorer {
 
     /// Unità UTF-16 di `WM_CHAR`. Restituisce true se l'ha presa l'editor.
     pub fn char_unit(&mut self, unit: u16) -> bool {
+        // Rinomina in linea: scrivere sostituisce il nome selezionato.
+        if let Some(r) = &mut self.renaming {
+            if let Some(ch) = char::from_u32(unit as u32)
+                && !ch.is_control()
+            {
+                if r.sel_all {
+                    r.name.clear();
+                    r.sel_all = false;
+                }
+                r.name.push(ch);
+            }
+            return true;
+        }
+        // Riga di creazione: il carattere va nel nome.
+        if let Some(c) = &mut self.creating {
+            if let Some(ch) = char::from_u32(unit as u32)
+                && !ch.is_control()
+            {
+                c.name.push(ch);
+            }
+            return true;
+        }
         if !self.focus_editor() {
             return false;
+        }
+        // Nel visualizzatore di immagini e nel diff i caratteri non hanno destinazione.
+        if self.image.is_some() || self.diff.is_some() {
+            return true;
         }
         if let Some(e) = &mut self.editor {
             e.char_unit(unit);
@@ -562,18 +953,35 @@ impl Explorer {
             return true;
         }
         let name = e.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let r = message(self.win, &format!("«{name}» è stato modificato.\n\nSalvare le modifiche?"), MessageKind::YesNoCancel);
+        let text = crate::entity::i18n::fill("«{}» è stato modificato.\n\nSalvare le modifiche?", &[&name]);
+        let r = message(self.win, self.theme, &text, MessageKind::YesNoCancel);
         if r == Answer::Cancel {
             return false;
         }
         if r == Answer::Yes && let Err(err) = e.save() {
-            message(self.win, &err, MessageKind::Error);
+            message(self.win, self.theme, &err, MessageKind::Error);
             return false;
         }
         true
     }
 
     fn open(&mut self, path: &Path) {
+        // Immagini: visualizzatore al posto dell'editor.
+        if image::is_image(path) {
+            if self.image.as_ref().is_some_and(|v| v.path == path) {
+                self.focus = true;
+                return;
+            }
+            if !self.confirm_discard() {
+                return;
+            }
+            self.editor = None;
+            self.diff = None;
+            self.image = Some(ImageViewer::open(path));
+            self.focus = true;
+            self.drag = Drag::None;
+            return;
+        }
         if self.editor.as_ref().is_some_and(|e| e.path == path) {
             self.focus = true;
             return;
@@ -583,13 +991,29 @@ impl Explorer {
         }
         match Editor::open(path) {
             Ok(e) => {
+                self.image = None;
+                self.diff = None;
                 self.editor = Some(e);
                 self.focus = true;
+                self.drag = Drag::None;
             }
             Err(err) => {
-                message(self.win, &err, MessageKind::Warning);
+                message(self.win, self.theme, &err, MessageKind::Warning);
             }
         }
+    }
+
+    /// Vista diff di un file toccato (click sulla sezione MODIFICHE): sola lettura, al posto
+    /// dell'editor. Un click sull'albero apre invece il file normale.
+    fn open_diff(&mut self, path: &Path) {
+        if !self.confirm_discard() {
+            return;
+        }
+        self.editor = None;
+        self.image = None;
+        self.diff = Some(DiffView::open(path));
+        self.focus = true;
+        self.drag = Drag::None;
     }
 
     fn close(&mut self) {
@@ -597,6 +1021,8 @@ impl Explorer {
             return;
         }
         self.editor = None;
+        self.image = None;
+        self.diff = None;
         self.blur();
         self.drag = Drag::None;
     }
@@ -604,48 +1030,61 @@ impl Explorer {
     fn save(&mut self) {
         let Some(e) = &mut self.editor else { return };
         if let Err(err) = e.save() {
-            message(self.win, &err, MessageKind::Error);
+            message(self.win, self.theme, &err, MessageKind::Error);
         }
     }
 
     // ---------- disegno ----------
 
-    /// Disegna il pannello: editor/anteprima e colonna explorer con la sezione git.
+    /// Disegna le aree dell'explorer: editor/anteprima (lo zoom cambia solo il font del
+    /// contenuto), albero dei file in basso nella colonna sinistra e sezione git in fondo alla
+    /// colonna destra.
     pub fn draw(&mut self, d: &mut Draw, t: &'static Theme) {
         if !self.visible {
             self.update_caret();
             return;
         }
+        self.theme = t;
         let hover = self.hover;
         let focused = self.focus;
         if let Some(er) = self.editor_rect() {
             if let Some(e) = &mut self.editor {
-                e.draw(d, er, t, focused, hover);
+                e.draw(d, er, t, focused, hover, self.zoom);
             }
-            // Bordo sinistro (si evidenzia durante il trascinamento).
+            if let Some(v) = &mut self.image {
+                v.draw(d, er, t, self.zoom, focused, hover);
+            }
+            if let Some(v) = &mut self.diff {
+                v.draw(d, er, t, self.zoom, focused, hover);
+            }
+            // Bordo destro, con il grip per il trascinamento (si evidenzia durante il resize).
             let resizing = matches!(self.drag, Drag::Resize { .. }) || self.grip().is_some_and(|g| hover.is_some_and(|(x, y)| g.contains(x, y)));
-            d.fill(er.x, er.y, 1.0, er.h, hex(t.surface));
+            d.fill(er.x + er.w - 1.0, er.y, 1.0, er.h, hex(t.surface));
             if resizing {
-                d.fill(er.x - 1.0, er.y, 3.0, er.h, hex(t.accent));
+                d.fill(er.x + er.w - 1.0, er.y, 3.0, er.h, hex(t.accent));
             }
         }
         self.draw_tree(d, t);
         if let Some(g) = &self.git {
-            git_section::draw_git_section(d, t, self.git_rect(), g);
+            let sel = self.document_path();
+            git_section::draw_git_section(d, t, self.git_rect(), g, sel.as_deref(), self.hover);
         }
         self.update_caret();
     }
 
     fn draw_tree(&mut self, d: &mut Draw, t: &Theme) {
         let c = self.tree_col();
+        if c.w <= 0.0 || c.h <= 0.0 {
+            return;
+        }
         let rows = self.visible_rows();
         self.tree.scroll_by(0, rows);
         let hover = self.hover.filter(|&(x, y)| c.contains(x, y) && self.drag == Drag::None);
         d.push_clip(c.x, c.y, c.w, c.h);
         d.fill(c.x, c.y, c.w, c.h, hex(t.mantle));
-        d.fill(c.x, c.y, 1.0, c.h, hex(t.surface));
+        d.fill(c.x + c.w - 1.0, c.y, 1.0, c.h, hex(t.surface));
         let root = self.tree.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.tree.root.display().to_string());
-        d.ui_text(&format!("FILE · {}", root.to_uppercase()), c.x + 12.0, c.y + 8.0, c.w - 46.0, 20.0, hex(t.muted));
+        d.ui_text(&format!("{} · {}", crate::entity::i18n::tr("FILE"), root.to_uppercase()), c.x + 12.0, c.y + 8.0, c.w - 46.0, 20.0, hex(t.muted));
         let rb = self.refresh_button();
         if hover.is_some_and(|(x, y)| rb.contains(x, y)) {
             d.fill(rb.x, rb.y, rb.w, rb.h, hex(t.surface));
@@ -658,10 +1097,39 @@ impl Explorer {
         } else if self.tree.entries.is_empty() {
             d.ui_text("(cartella vuota)", c.x + 12.0, l.y + 4.0, c.w - 24.0, 20.0, hex(t.muted));
         }
-        let open = self.editor.as_ref().map(|e| e.path.clone());
+        let open = self.document_path();
         let hovered_row = hover.and_then(|(x, y)| self.row_at(x, y));
+        // Riga di creazione in linea: le righe sotto il punto di inserimento slittano di una riga.
+        let cre = self.creating.as_ref();
+        let ins = cre.map(|c| c.after.map_or(0, |a| a + 1));
+        let ren = self.renaming.as_ref();
         for (row, e) in self.tree.entries.iter().enumerate().skip(self.tree.scroll).take(rows + 1) {
-            let y = l.y + (row - self.tree.scroll) as f32 * ROW_H;
+            let mut y = l.y + (row - self.tree.scroll) as f32 * ROW_H;
+            if let Some(i) = ins && row >= i {
+                y += ROW_H;
+            }
+            // Riga in rinomina: campo con il nome (selezionato all'apertura).
+            if let Some(r) = ren && r.path == e.path {
+                d.fill(c.x + 1.0, y, c.w - 1.0, ROW_H, hex(t.bg));
+                let x = c.x + 10.0 + e.depth as f32 * 14.0;
+                if e.dir {
+                    d.ui_text(if e.expanded { "▾" } else { "▸" }, x, y + 3.0, 14.0, ROW_H, hex(t.muted));
+                }
+                let fx = x + 14.0;
+                let fw = (c.x + c.w - 8.0 - fx).max(20.0);
+                d.fill(fx, y + 1.0, fw, ROW_H - 2.0, hex(t.surface));
+                d.outline(fx, y + 1.0, fw, ROW_H - 2.0, hex(t.accent), 1.0);
+                d.push_clip(fx + 2.0, y, fw - 4.0, ROW_H);
+                let tw = d.r.ui_text_width(&r.name);
+                if r.sel_all {
+                    d.fill(fx + 4.0, y + 3.0, (tw + 3.0).min(fw - 8.0), ROW_H - 6.0, hex(t.accent).with_alpha(0.35));
+                } else {
+                    d.fill((fx + 4.0 + tw).min(fx + fw - 2.0), y + 4.0, 1.5, ROW_H - 8.0, hex(t.accent));
+                }
+                d.ui_text(&r.name, fx + 4.0, y + 3.0, fw - 8.0, ROW_H, hex(t.fg));
+                d.pop_clip();
+                continue;
+            }
             if open.as_ref() == Some(&e.path) {
                 d.fill(c.x + 1.0, y, c.w - 1.0, ROW_H, hex(t.surface));
                 d.fill(c.x + 1.0, y, 3.0, ROW_H, hex(t.accent));
@@ -682,6 +1150,26 @@ impl Explorer {
                 right -= 16.0;
             }
             d.ui_text(&e.name, x + 14.0, y + 3.0, (right - x - 14.0).max(0.0), ROW_H, name_color);
+        }
+        // Riga di creazione (campo da compilare al posto del popup).
+        if let (Some(cr), Some(i)) = (cre, ins) {
+            let y = l.y + (i as f32 - self.tree.scroll as f32) * ROW_H;
+            if y + ROW_H > l.y && y < l.y + l.h {
+                d.fill(c.x + 1.0, y, c.w - 1.0, ROW_H, hex(t.bg));
+                let x = c.x + 10.0 + cr.depth as f32 * 14.0;
+                if cr.folder {
+                    d.ui_text("▸", x, y + 3.0, 14.0, ROW_H, hex(t.muted));
+                }
+                let fx = x + 14.0;
+                let fw = (c.x + c.w - 8.0 - fx).max(20.0);
+                d.fill(fx, y + 1.0, fw, ROW_H - 2.0, hex(t.surface));
+                d.outline(fx, y + 1.0, fw, ROW_H - 2.0, hex(t.accent), 1.0);
+                d.push_clip(fx + 2.0, y, fw - 4.0, ROW_H);
+                d.ui_text(&cr.name, fx + 4.0, y + 3.0, fw - 8.0, ROW_H, hex(t.fg));
+                let tw = d.r.ui_text_width(&cr.name);
+                d.fill((fx + 4.0 + tw).min(fx + fw - 2.0), y + 4.0, 1.5, ROW_H - 8.0, hex(t.accent));
+                d.pop_clip();
+            }
         }
         // Barra di scorrimento sottile.
         let n = self.tree.entries.len();
@@ -705,5 +1193,32 @@ impl Explorer {
             return;
         }
         self.caret = win.set_caret(want.map(|(x, y, h)| ((x * s) as i32, (y * s) as i32, (h * s) as i32)), self.caret);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_create_makes_file_and_folder() {
+        let dir = std::env::temp_dir().join(format!("spritzer-expl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.begin_create(&ContextTarget::Root, false);
+        if let Some(c) = &mut ex.creating {
+            c.name = "a.txt".into();
+        }
+        ex.commit_create();
+        assert!(dir.join("a.txt").is_file());
+        ex.editor = None;
+        ex.begin_create(&ContextTarget::Root, true);
+        if let Some(c) = &mut ex.creating {
+            c.name = "sub".into();
+        }
+        ex.commit_create();
+        assert!(dir.join("sub").is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

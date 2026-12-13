@@ -4,7 +4,9 @@ use crate::entity::term::pane::{CursorShape, FLAG_BOLD, FLAG_FAINT, FLAG_ITALIC,
 use libghostty_vt::unicode::codepoint_width;
 use super::window::Window;
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_COLOR_F};
+use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT};
+use windows::Win32::Graphics::Direct2D::{D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, ID2D1Bitmap};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_ALIASED, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_IMMEDIATELY,
@@ -20,12 +22,13 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use windows::core::Interface;
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 use windows::core::{HSTRING, Result};
 
-pub use crate::entity::geom::{Color, hex, rgb};
+pub use crate::entity::geom::{Color, Raster, hex, rgb};
 
 fn d2d(c: Color) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: c.r, g: c.g, b: c.b, a: c.a }
@@ -36,7 +39,9 @@ fn d2d(c: Color) -> D2D1_COLOR_F {
 pub enum Font {
     /// Font dell'interfaccia (Segoe UI 9 pt).
     Ui,
-    /// Font monospazio del terminale, nello stile indicato.
+    /// Font monospazio del terminale, nello stile indicato (usato dai test di disegno: la UI
+    /// passa da `Draw::text_pt` o `Renderer::text_layout`).
+    #[cfg_attr(not(test), allow(dead_code))]
     Mono { bold: bool, italic: bool },
 }
 
@@ -59,9 +64,19 @@ pub struct Renderer {
     baseline: f32,
     pub dpi: f32,
     font_family: String,
+    /// Famiglia effettivamente usata (quella richiesta se installata, altrimenti Consolas):
+    /// anche i formati a dimensione arbitraria devono usare questa, o DirectWrite ripiega su
+    /// un font proporzionale e i caratteri si sovrappongono.
+    resolved_family: String,
     font_size_pt: f32,
     /// Inizio dell'ultimo frame (l'app ne regola il ritmo dei ridisegni dovuti all'output).
     last_frame: Option<Instant>,
+    /// Bitmap Direct2D delle immagini già disegnate (chiave: indirizzo del `Raster` condiviso).
+    /// Legate al render target: si svuota quando il target viene ricreato.
+    bitmaps: RefCell<HashMap<usize, (Weak<Raster>, ID2D1Bitmap)>>,
+    /// Formati del font monospazio a dimensione arbitraria (anteprima Markdown, chiave:
+    /// pt in quarti di punto + stile), indipendenti dalla dimensione del terminale.
+    pt_formats: RefCell<HashMap<(u32, u8), IDWriteTextFormat>>,
 }
 
 /// Faccia del font monospazio di uno stile, con la cache carattere → glifo. I glifi del
@@ -164,8 +179,11 @@ impl Renderer {
             baseline: 12.0,
             dpi,
             font_family: font_family.to_string(),
+            resolved_family: family.clone(),
             font_size_pt,
             last_frame: None,
+            bitmaps: RefCell::default(),
+            pt_formats: RefCell::default(),
         };
         r.measure()?;
         Ok(r)
@@ -203,6 +221,8 @@ impl Renderer {
         self.formats = formats;
         self.ui_format = ui;
         self.glyphs = make_glyphs(&self.dwrite, &family, self.font_size_pt);
+        self.resolved_family = family;
+        self.pt_formats.borrow_mut().clear();
         self.measure()
     }
 
@@ -213,6 +233,43 @@ impl Renderer {
     /// Formato monospazio del terminale (editor di file e blocchi di codice).
     fn mono_format(&self, bold: bool, italic: bool) -> IDWriteTextFormat {
         self.formats[bold as usize | ((italic as usize) << 1)].clone()
+    }
+
+    /// Formato del font monospazio a `pt` punti, in cache: il testo dell'anteprima non dipende
+    /// dalla dimensione del terminale.
+    pub fn mono_format_pt(&self, pt: f32, bold: bool, italic: bool) -> IDWriteTextFormat {
+        let key = ((pt * 4.0).round().max(1.0) as u32, bold as u8 | ((italic as u8) << 1));
+        let mut cache = self.pt_formats.borrow_mut();
+        if let Some(f) = cache.get(&key) {
+            return f.clone();
+        }
+        let fam = HSTRING::from(self.resolved_family.as_str());
+        let locale = HSTRING::from("en-us");
+        let weight = if bold { DWRITE_FONT_WEIGHT_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
+        let style = if italic { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL };
+        let f = unsafe {
+            self.dwrite
+                .CreateTextFormat(&fam, None, weight, style, DWRITE_FONT_STRETCH_NORMAL, pt.max(1.0) * 96.0 / 72.0, &locale)
+                .unwrap_or_else(|_| self.formats[bold as usize | ((italic as usize) << 1)].clone())
+        };
+        cache.insert(key, f.clone());
+        f
+    }
+
+    /// Avanzamento e altezza di riga del font monospazio a `pt` punti (DIP).
+    pub fn mono_metrics_pt(&self, pt: f32) -> (f32, f32) {
+        let format = self.mono_format_pt(pt, false, false);
+        let wide: Vec<u16> = "M".encode_utf16().collect();
+        unsafe {
+            let Ok(layout) = self.dwrite.CreateTextLayout(&wide, &format, 1000.0, 1000.0) else {
+                return (pt * 96.0 / 72.0 * 0.6, pt * 96.0 / 72.0 * 1.2);
+            };
+            let mut m = DWRITE_TEXT_METRICS::default();
+            if layout.GetMetrics(&mut m).is_err() {
+                return (pt * 96.0 / 72.0 * 0.6, pt * 96.0 / 72.0 * 1.2);
+            }
+            (m.widthIncludingTrailingWhitespace, m.height)
+        }
     }
 
     pub fn font_family(&self) -> &str {
@@ -278,6 +335,7 @@ impl Renderer {
             presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
         };
         let target = unsafe { self.factory.CreateHwndRenderTarget(&props, &hprops)? };
+        self.bitmaps.borrow_mut().clear();
         let brush = unsafe { target.CreateSolidColorBrush(&d2d(hex(0xffffff)), None)? };
         self.target = Some(target);
         self.brush = Some(brush);
@@ -320,8 +378,45 @@ impl Renderer {
             // Device perso (driver/GPU reset): ricreato al prossimo frame.
             self.target = None;
             self.brush = None;
+            self.bitmaps.borrow_mut().clear();
         }
         Ok(())
+    }
+}
+
+/// Pixel al massimo in un'immagine decodificata (oltre: errore, per non esaurire la memoria).
+const MAX_IMAGE_PIXELS: u64 = 40_000_000;
+
+/// Decodifica un'immagine (PNG, JPEG, GIF: primo fotogramma, BMP, TIFF, ICO, e WebP se il
+/// codec è installato) con WIC in pixel BGRA premoltiplicati. Funziona da qualsiasi thread.
+pub fn decode_image(bytes: &[u8]) -> std::result::Result<Raster, String> {
+    use windows::Win32::Graphics::Imaging::{
+        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICBitmapDitherTypeNone,
+        WICBitmapPaletteTypeMedianCut, WICDecodeMetadataCacheOnDemand,
+    };
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+    let err = |e: windows::core::Error| format!("immagine non leggibile ({})", e.message());
+    // SAFETY: chiamate COM su oggetti locali a questa funzione; il buffer `bytes` resta valido
+    // finché lo stream che lo legge non viene rilasciato (prima del ritorno).
+    unsafe {
+        // Va bene anche se il thread è già inizializzato (in qualsiasi modalità).
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).map_err(err)?;
+        let stream = wic.CreateStream().map_err(err)?;
+        stream.InitializeFromMemory(bytes).map_err(err)?;
+        let decoder = wic.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).map_err(err)?;
+        let frame = decoder.GetFrame(0).map_err(err)?;
+        let conv = wic.CreateFormatConverter().map_err(err)?;
+        conv.Initialize(&frame, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeMedianCut)
+            .map_err(err)?;
+        let (mut w, mut h) = (0u32, 0u32);
+        conv.GetSize(&mut w, &mut h).map_err(err)?;
+        if w == 0 || h == 0 || w as u64 * h as u64 > MAX_IMAGE_PIXELS {
+            return Err(format!("immagine troppo grande o vuota ({w}×{h})"));
+        }
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        conv.CopyPixels(std::ptr::null(), w * 4, &mut pixels).map_err(err)?;
+        Ok(Raster { w, h, pixels, scale: 1.0 })
     }
 }
 
@@ -360,6 +455,33 @@ impl<'a> Draw<'a> {
 }
 
 impl Draw<'_> {
+    /// Disegna un'immagine nel rettangolo dato (DIP), scalata con interpolazione lineare. La
+    /// bitmap Direct2D si crea alla prima volta e resta in cache finché il `Raster` vive.
+    pub fn image(&mut self, img: &Arc<Raster>, x: f32, y: f32, w: f32, h: f32, opacity: f32) {
+        if img.w == 0 || img.h == 0 || img.pixels.len() < (img.w * img.h * 4) as usize {
+            return;
+        }
+        let key = Arc::as_ptr(img) as usize;
+        let mut cache = self.r.bitmaps.borrow_mut();
+        cache.retain(|_, (weak, _)| weak.strong_count() > 0);
+        if let std::collections::hash_map::Entry::Vacant(slot) = cache.entry(key) {
+            let props = D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX: 96.0,
+                dpiY: 96.0,
+            };
+            let size = D2D_SIZE_U { width: img.w, height: img.h };
+            // SAFETY: `pixels` contiene almeno `h` righe da `w * 4` byte (controllato sopra).
+            let Ok(bmp) = (unsafe { self.target.CreateBitmap(size, Some(img.pixels.as_ptr().cast()), img.w * 4, &props) }) else {
+                return;
+            };
+            slot.insert((Arc::downgrade(img), bmp));
+        }
+        let Some((_, bmp)) = cache.get(&key) else { return };
+        let dest = D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h };
+        unsafe { self.target.DrawBitmap(bmp, Some(&dest), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
+    }
+
     pub fn fill(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color) {
         unsafe {
             self.brush.SetColor(&d2d(c));
@@ -384,6 +506,13 @@ impl Draw<'_> {
         self.draw_text(s, x, y, w, h, c, &format);
     }
 
+    /// Testo nel font monospazio a `pt` punti, indipendente dalla dimensione del terminale.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_pt(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, c: Color, pt: f32, bold: bool, italic: bool) {
+        let format = self.r.mono_format_pt(pt, bold, italic);
+        self.draw_text(s, x, y, w, h, c, &format);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn draw_text(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, c: Color, format: &IDWriteTextFormat) {
         let wide: Vec<u16> = s.encode_utf16().collect();
@@ -401,7 +530,7 @@ impl Draw<'_> {
     }
 
     pub fn ui_text(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, c: Color) {
-        self.text(s, x, y, w, h, c, Font::Ui);
+        self.text(crate::entity::i18n::tr_str(s), x, y, w, h, c, Font::Ui);
     }
 
     pub fn push_clip(&mut self, x: f32, y: f32, w: f32, h: f32) {
@@ -678,6 +807,7 @@ impl Renderer {
 
     /// Larghezza in DIP di `text` nel font dell'interfaccia.
     pub fn ui_text_width(&self, text: &str) -> f32 {
+        let text = crate::entity::i18n::tr_str(text);
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
             let Ok(layout) = self.dwrite.CreateTextLayout(&wide, &self.ui_format, 10_000.0, 100.0) else { return 0.0 };

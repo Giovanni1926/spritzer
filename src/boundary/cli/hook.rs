@@ -177,9 +177,9 @@ fn strip_bridge(v: &mut Value) -> bool {
 pub fn link(path: &Path, command: &str) -> Result<(), String> {
     let mut v = read_settings(path)?;
     if !v["hooks"].is_null() && !v["hooks"].is_object() {
-        return Err("settings.json: \"hooks\" non è un oggetto".into());
+        return Err(crate::entity::i18n::tr("settings.json: \"hooks\" non è un oggetto").into());
     }
-    backup(path).map_err(|e| format!("backup di settings.json: {e}"))?;
+    backup(path).map_err(|e| crate::entity::i18n::fill("backup di settings.json: {}", &[&e.to_string()]))?;
     strip_bridge(&mut v);
     if v.get("hooks").is_none() {
         v["hooks"] = json!({});
@@ -207,7 +207,7 @@ pub fn unlink(path: &Path) -> Result<(), String> {
     if !strip_bridge(&mut probe) {
         return Ok(());
     }
-    backup(path).map_err(|e| format!("backup di settings.json: {e}"))?;
+    backup(path).map_err(|e| crate::entity::i18n::fill("backup di settings.json: {}", &[&e.to_string()]))?;
     strip_bridge(&mut v);
     write_settings(path, &v).map_err(|e| e.to_string())
 }
@@ -235,7 +235,7 @@ pub fn toggle(pending: &mut Option<Instant>) -> String {
     let Some(path) = claude_settings_path() else { return "USERPROFILE non impostato".into() };
     if !pending.is_some_and(|t| t.elapsed() < CONFIRM) {
         *pending = Some(Instant::now());
-        return format!("Premi di nuovo ←/→ per confermare la modifica di {}", path.display());
+        return crate::entity::i18n::fill("Premi di nuovo ←/→ per confermare la modifica di {}", &[&path.display().to_string()]);
     }
     *pending = None;
     match link_state(&path) {

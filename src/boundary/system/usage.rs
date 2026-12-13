@@ -953,14 +953,14 @@ pub fn fmt_tokens(n: u64) -> String {
     } else {
         n.to_string()
     };
-    s.replace('.', ",")
+    s.replace('.', if crate::entity::i18n::lang() == crate::entity::i18n::Lang::It { "," } else { "." })
 }
 
 fn fmt_window(minutes: Option<u64>, fallback: &str) -> String {
     match minutes {
         Some(300) => "5h".into(),
-        Some(10080) => "sett.".into(),
-        Some(m) if m % 1440 == 0 => format!("{}g", m / 1440),
+        Some(10080) => crate::entity::i18n::tr("sett.").into(),
+        Some(m) if m % 1440 == 0 => format!("{}{}", m / 1440, crate::entity::i18n::tr("g")),
         Some(m) if m % 60 == 0 => format!("{}h", m / 60),
         Some(m) => format!("{m}m"),
         None => fallback.into(),
@@ -970,7 +970,7 @@ fn fmt_window(minutes: Option<u64>, fallback: &str) -> String {
 pub(crate) fn fmt_reset(at: i64, now: i64) -> String {
     let d = (at - now).max(0);
     if d >= 86_400 {
-        format!("{}g{}h", d / 86_400, d % 86_400 / 3600)
+        format!("{}{}{}h", d / 86_400, crate::entity::i18n::tr("g"), d % 86_400 / 3600)
     } else if d >= 3600 {
         format!("{}h{:02}", d / 3600, d % 3600 / 60)
     } else {
@@ -979,7 +979,7 @@ pub(crate) fn fmt_reset(at: i64, now: i64) -> String {
 }
 
 pub(crate) fn fmt_usd(c: f64) -> String {
-    format!("${c:.2}").replace('.', ",")
+    format!("${c:.2}").replace('.', if crate::entity::i18n::lang() == crate::entity::i18n::Lang::It { "," } else { "." })
 }
 
 fn agent_name(agent: Agent) -> &'static str {
@@ -1023,7 +1023,7 @@ fn plans(agent: Agent) -> &'static [(&'static str, &'static str)] {
 }
 
 pub fn plan_label(agent: Agent, id: &str) -> &'static str {
-    plans(agent).iter().find(|(i, _)| *i == id).map_or("Personalizzato", |p| p.1)
+    crate::entity::i18n::tr(plans(agent).iter().find(|(i, _)| *i == id).map_or("Personalizzato", |p| p.1))
 }
 
 /// Piano successivo/precedente nella lista (per le impostazioni).
@@ -1035,7 +1035,7 @@ pub fn next_plan(agent: Agent, id: &str, delta: i32) -> String {
 
 /// Come sono fatti i limiti del piano, in breve (fonti nella documentazione del modulo).
 pub fn plan_note(agent: Agent, id: &str) -> &'static str {
-    match (agent, id) {
+    crate::entity::i18n::tr(match (agent, id) {
         (Agent::Claude, "pro") => "Pro: limite di sessione 5 h + limite settimanale (tutti i modelli)",
         (Agent::Claude, "max5" | "max20") => "Max: 5 h + settimanale, più un settimanale separato per Fable",
         (Agent::Claude, "ultra") => "Ultra: settimanale 10× Pro; nessun limite 5 h se verificato",
@@ -1047,7 +1047,7 @@ pub fn plan_note(agent: Agent, id: &str) -> &'static str {
         (Agent::Codex, "enterprise") => "Enterprise/Edu: a crediti (prezzi flessibili) o come Plus",
         (Agent::Codex, "api") => "API key: prezzi API OpenAI, fuori dai limiti di ChatGPT",
         _ => "Piano non impostato: sceglilo nelle impostazioni (⚙)",
-    }
+    })
 }
 
 // ---------- ripartizione del contesto ----------
@@ -1146,25 +1146,34 @@ fn is_subscription(plan: &str) -> bool {
 }
 
 pub fn summary(agent: Agent, s: &Snapshot, plan: &str) -> String {
+    let i18n = crate::entity::i18n::tr;
     let model = s.model.strip_prefix("claude-").unwrap_or(&s.model);
     let mut out = agent_name(agent).to_string();
     if !model.is_empty() {
         out.push_str(&format!(" · {model}"));
     }
-    out.push_str(&format!(
+    out.push_str(&crate::entity::i18n::fill(
         " · sessione {} tok (in {} · out {} · cache {})",
-        fmt_tokens(s.total()),
-        fmt_tokens(s.input),
-        fmt_tokens(s.output),
-        fmt_tokens(s.cache_read + s.cache_write)
+        &[
+            &fmt_tokens(s.total()),
+            &fmt_tokens(s.input),
+            &fmt_tokens(s.output),
+            &fmt_tokens(s.cache_read + s.cache_write),
+        ],
     ));
     if let Some(c) = s.cost_usd {
-        let what = if plan == "api" { "spesa ~" } else if is_subscription(plan) { "valore API ~" } else { "~" };
+        let what = if plan == "api" {
+            i18n("spesa ~")
+        } else if is_subscription(plan) {
+            i18n("valore API ~")
+        } else {
+            "~"
+        };
         out.push_str(&format!(" · {what}{}", fmt_usd(c)));
     }
     let no_limits = s.primary.is_none() && s.secondary.is_none() && s.spend.is_none();
     if agent == Agent::Claude && plan != "api" && no_limits && s.statusline_at.is_none() {
-        out.push_str(" · limiti: collega la statusLine (⚙)");
+        out.push_str(i18n(" · limiti: collega la statusLine (⚙)"));
     }
     out
 }
@@ -1174,7 +1183,7 @@ pub fn meters(agent: Agent, s: &Snapshot, now: i64) -> Vec<Meter> {
     if s.context_window > 0 {
         let w = s.context_window as f32;
         v.push(Meter {
-            label: "contesto".into(),
+            label: crate::entity::i18n::tr("contesto").into(),
             frac: (s.context_tokens as f32 / w).clamp(0.0, 1.0),
             text: format!("{}/{}", fmt_tokens(s.context_tokens), fmt_tokens(s.context_window)),
             segs: breakdown(agent, s).iter().map(|g| (g.kind, g.tokens as f32 / w)).collect(),
@@ -1228,7 +1237,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View) {
     d.fill(r.x, r.y, r.w, 1.0, hex(t.surface));
     match &v.snap {
         None => {
-            d.ui_text(&format!("{} · nessuna sessione trovata per questa cartella", agent_name(v.agent)), r.x + 8.0, r.y + 3.0, r.w - 16.0, r.h, hex(t.muted));
+            d.ui_text(&crate::entity::i18n::fill("{} · nessuna sessione trovata per questa cartella", &[agent_name(v.agent)]), r.x + 8.0, r.y + 3.0, r.w - 16.0, r.h, hex(t.muted));
         }
         Some(s) => {
             let ms = meters(v.agent, s, v.now);
@@ -1295,17 +1304,18 @@ const POPUP_W: f32 = 430.0;
 
 fn ago(secs: i64) -> String {
     if secs < 90 {
-        format!("{secs} s fa")
+        crate::entity::i18n::fill("{} s fa", &[&secs.to_string()])
     } else if secs < 5400 {
-        format!("{} min fa", secs / 60)
+        crate::entity::i18n::fill("{} min fa", &[&(secs / 60).to_string()])
     } else {
-        format!("{} h fa", secs / 3600)
+        crate::entity::i18n::fill("{} h fa", &[&(secs / 3600).to_string()])
     }
 }
 
 /// Contenuto del riquadro: budget, reset, costo e ripartizione del contesto.
 pub fn popup_lines(agent: Agent, snap: Option<&Snapshot>, plan: &str, now: i64) -> Vec<Line> {
-    let mut v = vec![Line::Title(format!("{} · piano {}", agent_name(agent), plan_label(agent, plan)))];
+    let plan_text = plan_label(agent, plan);
+    let mut v = vec![Line::Title(crate::entity::i18n::fill("{} · piano {}", &[agent_name(agent), plan_text]))];
     let Some(s) = snap else {
         v.push(Line::Note("Nessuna sessione trovata per questa cartella".into()));
         v.push(Line::Note(plan_note(agent, plan).into()));
@@ -1321,10 +1331,14 @@ pub fn popup_lines(agent: Agent, snap: Option<&Snapshot>, plan: &str, now: i64) 
         any = true;
         let label = match l.window_minutes {
             Some(300) | Some(10_080) | None => name.to_string(),
-            Some(m) => format!("Limite {}", fmt_window(Some(m), "")),
+            Some(m) => crate::entity::i18n::fill("Limite {}", &[&fmt_window(Some(m), "")]),
         };
-        let reset = l.resets_at.map(|at| format!(" · reset tra {}", fmt_reset(at, now))).unwrap_or_default();
-        v.push(Line::Bar { label, frac: (l.used_percent / 100.0).clamp(0.0, 1.0) as f32, text: format!("{:.0}% usato{reset}", l.used_percent) });
+        let reset = l
+            .resets_at
+            .map(|at| crate::entity::i18n::fill(" · reset tra {}", &[&fmt_reset(at, now)]))
+            .unwrap_or_default();
+        let text = format!("{}{reset}", crate::entity::i18n::fill("{}% usato", &[&format!("{:.0}", l.used_percent)]));
+        v.push(Line::Bar { label, frac: (l.used_percent / 100.0).clamp(0.0, 1.0) as f32, text });
     }
     if let Some(sp) = &s.spend {
         any = true;
@@ -1333,12 +1347,15 @@ pub fn popup_lines(agent: Agent, snap: Option<&Snapshot>, plan: &str, now: i64) 
             _ => String::new(),
         };
         let period = match sp.period.as_deref() {
-            Some("daily") => " al giorno",
-            Some("weekly") => " a settimana",
-            Some("monthly") => " al mese",
+            Some("daily") => crate::entity::i18n::tr(" al giorno"),
+            Some("weekly") => crate::entity::i18n::tr(" a settimana"),
+            Some("monthly") => crate::entity::i18n::tr(" al mese"),
             _ => "",
         };
-        let reset = sp.resets_at.map(|at| format!(" · reset tra {}", fmt_reset(at, now))).unwrap_or_default();
+        let reset = sp
+            .resets_at
+            .map(|at| crate::entity::i18n::fill(" · reset tra {}", &[&fmt_reset(at, now)]))
+            .unwrap_or_default();
         v.push(Line::Bar { label: "Limite di spesa".into(), frac: (sp.used_percent / 100.0).clamp(0.0, 1.0) as f32, text: format!("{:.0}%{usd}{period}{reset}", sp.used_percent) });
     }
     if !any {
@@ -1366,15 +1383,20 @@ pub fn popup_lines(agent: Agent, snap: Option<&Snapshot>, plan: &str, now: i64) 
     }
     v.push(Line::Kv(
         "Token della sessione".into(),
-        format!("{} (in {} · out {} · cache {})", fmt_tokens(s.total()), fmt_tokens(s.input), fmt_tokens(s.output), fmt_tokens(s.cache_read + s.cache_write)),
+        crate::entity::i18n::fill(
+            "{} (in {} · out {} · cache {})",
+            &[&fmt_tokens(s.total()), &fmt_tokens(s.input), &fmt_tokens(s.output), &fmt_tokens(s.cache_read + s.cache_write)],
+        ),
     ));
     if s.context_window > 0 {
         let w = s.context_window as f64;
-        v.push(Line::Header(format!(
+        let pct = format!("{:.1}", s.context_tokens as f64 * 100.0 / w).replace(
+            '.',
+            if crate::entity::i18n::lang() == crate::entity::i18n::Lang::It { "," } else { "." },
+        );
+        v.push(Line::Header(crate::entity::i18n::fill(
             "Contesto {} / {} ({}%)",
-            fmt_tokens(s.context_tokens),
-            fmt_tokens(s.context_window),
-            format!("{:.1}", s.context_tokens as f64 * 100.0 / w).replace('.', ",")
+            &[&fmt_tokens(s.context_tokens), &fmt_tokens(s.context_window), &pct],
         )));
         let segs = breakdown(agent, s);
         v.push(Line::CtxBar(segs.iter().map(|g| (g.kind, (g.tokens as f64 / w) as f32)).collect()));
@@ -1392,7 +1414,7 @@ pub fn popup_lines(agent: Agent, snap: Option<&Snapshot>, plan: &str, now: i64) 
     }
     v.push(Line::Note(plan_note(agent, plan).into()));
     let src = match (agent, s.statusline_at) {
-        (Agent::Claude, Some(at)) => format!("Dati: transcript + statusLine ({})", ago((now - at).max(0))),
+        (Agent::Claude, Some(at)) => crate::entity::i18n::fill("Dati: transcript + statusLine ({})", &[&ago((now - at).max(0))]),
         (Agent::Claude, None) => "Dati: transcript locale".to_string(),
         (Agent::Codex, _) => "Dati: rollout locale di Codex".to_string(),
     };

@@ -10,13 +10,14 @@
 //! - [`clipboard`]: testo negli appunti.
 //! - [`browser`]: pannello del browser di debug.
 //! - [`sound`]: suoni di notifica.
+//! - [`http`]: GET HTTP(S) bloccante (`get(url, max_bytes, timeout_ms)`), da thread in background.
 //! - [`os`]: processi senza console, fuso orario, programmi installati, canale degli hook.
 
 #[cfg(windows)]
 mod win32;
 
 #[cfg(windows)]
-pub use win32::{browser, clipboard, conpty as pty, os, render as gfx, sound, window};
+pub use win32::{browser, clipboard, conpty as pty, http, os, render as gfx, sound, window};
 
 #[cfg(not(windows))]
 compile_error!(

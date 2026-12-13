@@ -6,16 +6,31 @@ description = "Native multiplexer for terminals and coding agents (Windows: ConP
 license = "Apache-2.0"
 build = "build.rs"
 
+[features]
+default = ["mermaid"]
+# Diagrammi Mermaid nell'anteprima Markdown (merman): ~19 MB in più sull'eseguibile release.
+mermaid = ["dep:merman"]
+
 [dependencies]
 libghostty-vt = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = { version = "0.9", default-features = false, features = ["parse", "serde", "display"] }
+# Diagrammi Mermaid nell'anteprima Markdown, senza browser né JavaScript: merman (usato anche da
+# Zed) li disegna in PNG con resvg, usando i font di sistema.
+# Solo i diagrammi più comuni e i layout dagre/cytoscape: la configurazione predefinita (34 tipi,
+# anche ELK) porta l'eseguibile da 3,6 a 28,6 MB.
+merman = { version = "=0.12.3", optional = true, default-features = false, features = [
+    "png", "system-fonts", "complete-svg", "core-diagrams",
+    "diagram-git-graph", "diagram-timeline", "diagram-journey",
+] }
+# Immagini SVG dell'anteprima (badge dei README): la stessa copia di resvg usata da merman.
+resvg = { package = "merman-resvg", version = "=0.50.1", default-features = false, features = ["text", "system-fonts"] }
 
 # Adattatore Windows (src/boundary/platform/win32): solo su Windows, così entity, control e
 # widget restano compilabili per altri sistemi quando ci sarà il loro adattatore.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Dwm", "Win32_System_LibraryLoader", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Ime", "Win32_UI_HiDpi", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_Media_Audio", "Win32_Security", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading", "Foundation_Numerics", "Win32_System_Time", "Win32_System_Registry"] }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Networking_WinHttp", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Dwm", "Win32_System_LibraryLoader", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Ime", "Win32_UI_HiDpi", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_Media_Audio", "Win32_Security", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading", "Foundation_Numerics", "Win32_System_Time", "Win32_System_Registry"] }
 # WebView2 (motore Edge): bindings COM standard. Porta una seconda copia del crate `windows`
 # (0.62) nel grafo delle dipendenze, richiesta da webview2-com; `webview2_windows` la rende
 # nominabile dentro src/boundary/platform/win32/browser/ senza confliggere con `windows` 0.101 usato dal resto dell'app.
@@ -24,6 +39,11 @@ webview2_windows = { package = "windows", version = "0.62", features = ["Win32_F
 
 [build-dependencies]
 embed-resource = "3"
+
+# In debug le dipendenze si compilano ottimizzate (una volta sola): senza, un diagramma Mermaid
+# richiede ~30 s (font di sistema e disegno non ottimizzati); il codice di spritzer resta in debug.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 opt-level = 3

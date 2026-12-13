@@ -36,12 +36,16 @@ fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
-        .map_err(|e| format!("git non disponibile: {e}"))?;
+        .map_err(|e| crate::entity::i18n::fill("git non disponibile: {}", &[&e.to_string()]))?;
     if out.status.success() {
         Ok(out.stdout)
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(if err.is_empty() { format!("git {} non riuscito", args.first().unwrap_or(&"")) } else { err })
+        Err(if err.is_empty() {
+            crate::entity::i18n::fill("git {} non riuscito", &[args.first().copied().unwrap_or("")])
+        } else {
+            err
+        })
     }
 }
 
@@ -251,6 +255,38 @@ pub fn is_clean(dir: &Path) -> Result<bool, String> {
     git(dir, &["status", "--porcelain=v2", "-z"]).map(|o| parse_status(&o).changes.is_empty())
 }
 
+/// Diff unificato di un file rispetto a HEAD (modifiche in stage e fuori), per la vista diff.
+/// Per i file non tracciati restituisce l'intero contenuto come righe aggiunte.
+pub fn file_diff(path: &Path) -> Result<String, String> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let Some(repo) = repo(dir) else {
+        return Err(crate::entity::i18n::fill("«{}» non è in un repository git", &[&path.display().to_string()]));
+    };
+    let rel = path
+        .strip_prefix(&repo.root)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"));
+    // Anche HEAD può mancare (repository appena creato): in quel caso la vista mostra il file.
+    if let Ok(out) = git(&repo.root, &["diff", "--no-color", "HEAD", "--", &rel])
+        && !out.is_empty()
+    {
+        return Ok(String::from_utf8_lossy(&out).into_owned());
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        // Eliminato senza HEAD di riferimento: niente da mostrare.
+        return Ok(String::new());
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let n = text.lines().count();
+    let mut s = format!("@@ -0,0 +1,{n} @@\n");
+    for l in text.lines() {
+        s.push('+');
+        s.push_str(l);
+        s.push('\n');
+    }
+    Ok(s)
+}
+
 // ---------- worktree ----------
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -317,7 +353,7 @@ pub fn check_branch_name(dir: &Path, name: &str) -> Result<(), String> {
     if name.trim().is_empty() || name.starts_with('-') {
         return Err("nome del branch non valido".into());
     }
-    git(dir, &["check-ref-format", "--branch", name]).map(|_| ()).map_err(|_| format!("«{name}» non è un nome di branch valido"))
+    git(dir, &["check-ref-format", "--branch", name]).map(|_| ()).map_err(|_| crate::entity::i18n::fill("«{}» non è un nome di branch valido", &[name]))
 }
 
 /// Cartella proposta per un nuovo worktree: `<padre>\<repo>.worktrees\<branch>` accanto al
@@ -333,7 +369,7 @@ pub fn default_worktree_path(main_root: &Path, branch: &str) -> PathBuf {
 pub fn worktree_add(repo_dir: &Path, path: &Path, branch: &str) -> Result<(), String> {
     check_branch_name(repo_dir, branch)?;
     if path.exists() {
-        return Err(format!("la cartella {} esiste già", path.display()));
+        return Err(crate::entity::i18n::fill("la cartella {} esiste già", &[&path.display().to_string()]));
     }
     let p = path.to_string_lossy();
     let exists = git(repo_dir, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok();
@@ -440,6 +476,7 @@ impl Monitor {
         cv.notify_all();
     }
 
+    /// Branch della cartella per la scelta workspace (`main`, `feat/x · worktree`).
     pub fn branch(&self, dir: &str) -> Option<BranchInfo> {
         self.shared.0.lock().unwrap().branches.get(dir).cloned()
     }

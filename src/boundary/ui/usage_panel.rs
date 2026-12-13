@@ -864,22 +864,23 @@ pub fn fmt_clock(at: i64, now: i64, tz: i64) -> String {
     let (h, m) = (local.rem_euclid(DAY) / 3600, local.rem_euclid(3600) / 60);
     let day = local.div_euclid(DAY);
     if day == local_day(now, tz) || at - now < 12 * 3600 {
-        format!("alle {h:02}:{m:02}")
+        crate::entity::i18n::fill("alle {}", &[&format!("{h:02}:{m:02}")])
     } else {
         const WD: [&str; 7] = ["dom", "lun", "mar", "mer", "gio", "ven", "sab"];
         let (_, mo, d) = civil_from_days(day);
-        format!("{} {d:02}/{mo:02} {h:02}:{m:02}", WD[(day + 4).rem_euclid(7) as usize])
+        let wd = crate::entity::i18n::tr(WD[(day + 4).rem_euclid(7) as usize]);
+        format!("{wd} {d:02}/{mo:02} {h:02}:{m:02}")
     }
 }
 
 fn ago(secs: i64) -> String {
     let secs = secs.max(0);
     if secs < 90 {
-        format!("{secs} s fa")
+        crate::entity::i18n::fill("{} s fa", &[&secs.to_string()])
     } else if secs < 5400 {
-        format!("{} min fa", secs / 60)
+        crate::entity::i18n::fill("{} min fa", &[&(secs / 60).to_string()])
     } else {
-        format!("{} h fa", secs / 3600)
+        crate::entity::i18n::fill("{} h fa", &[&(secs / 3600).to_string()])
     }
 }
 
@@ -901,12 +902,18 @@ fn cost_text(b: &Bucket) -> String {
 }
 
 fn period_text(b: &Bucket) -> String {
-    format!("{} · {} token", cost_text(b), fmt_tokens(b.total()))
+    crate::entity::i18n::fill("{} · {} token", &[&cost_text(b), &fmt_tokens(b.total())])
 }
 
 fn limit_bar(rows: &mut Vec<Row>, label: &str, l: &Limit, now: i64, tz: i64) {
-    let reset = l.resets_at.map(|at| format!(" · reset tra {} ({})", fmt_reset(at, now), fmt_clock(at, now, tz))).unwrap_or_default();
-    rows.push(Row::Bar { label: label.into(), frac: (l.used_percent / 100.0).clamp(0.0, 1.0) as f32, text: format!("{:.0}% usato{reset}", l.used_percent) });
+    let reset = l
+        .resets_at
+        .map(|at| {
+            crate::entity::i18n::fill(" · reset tra {} ({})", &[&fmt_reset(at, now), &fmt_clock(at, now, tz)])
+        })
+        .unwrap_or_default();
+    let text = format!("{}{reset}", crate::entity::i18n::fill("{}% usato", &[&format!("{:.0}", l.used_percent)]));
+    rows.push(Row::Bar { label: label.into(), frac: (l.used_percent / 100.0).clamp(0.0, 1.0) as f32, text });
 }
 
 fn live(l: &Option<Limit>, now: i64) -> Option<Limit> {
@@ -961,7 +968,8 @@ pub fn rows(report: Option<&Report>, claude_plan: &str, codex_plan: &str, now: i
     };
     let tz = r.tz;
 
-    v.push(Row::Header(format!("Claude Code · piano {}", usage::plan_label(usage::Agent::Claude, claude_plan))));
+    let plan = usage::plan_label(usage::Agent::Claude, claude_plan);
+    v.push(Row::Header(crate::entity::i18n::fill("Claude Code · piano {}", &[plan])));
     match &r.claude {
         None => v.push(Row::Note("Nessuna cartella ~/.claude/projects".into())),
         Some(c) => {
@@ -980,19 +988,25 @@ pub fn rows(report: Option<&Report>, claude_plan: &str, codex_plan: &str, now: i
                     };
                     v.push(Row::Bar { label: "Limite di spesa".into(), frac: (sp.used_percent / 100.0).clamp(0.0, 1.0) as f32, text: format!("{:.0}%{usd}", sp.used_percent) });
                 }
-                v.push(Row::Note(format!("Limiti reali dalla statusLine di Claude Code ({})", ago(now - b.at))));
+                v.push(Row::Note(crate::entity::i18n::fill("Limiti reali dalla statusLine di Claude Code ({})", &[&ago(now - b.at)])));
             } else if claude_plan == "api" {
                 v.push(Row::Note("Nessun limite di piano: API a consumo".into()));
             } else {
                 match (&c.block, claude_block_budget(claude_plan)) {
                     (Some(b), Some(budget)) => {
                         let frac = (b.cost / budget).clamp(0.0, 1.0) as f32;
-                        let text = format!("~{:.0}% ({} di ~{}) · reset tra {} ({})", b.cost * 100.0 / budget, fmt_usd(b.cost), fmt_usd(budget), fmt_reset(b.end, now), fmt_clock(b.end, now, tz));
+                        let text = crate::entity::i18n::fill(
+                            "~{}% ({} di ~{}) · reset tra {} ({})",
+                            &[&format!("{:.0}", b.cost * 100.0 / budget), &fmt_usd(b.cost), &fmt_usd(budget), &fmt_reset(b.end, now), &fmt_clock(b.end, now, tz)],
+                        );
                         v.push(Row::Bar { label: "Blocco 5 ore (stima)".into(), frac, text });
                         v.push(Row::Note("Soglia indicativa (valori della comunità, non ufficiali)".into()));
                     }
                     (Some(b), None) => {
-                        let text = format!("{} · {} token · reset tra {} ({})", fmt_usd(b.cost), fmt_tokens(b.tokens), fmt_reset(b.end, now), fmt_clock(b.end, now, tz));
+                        let text = crate::entity::i18n::fill(
+                            "{} · {} token · reset tra {} ({})",
+                            &[&fmt_usd(b.cost), &fmt_tokens(b.tokens), &fmt_reset(b.end, now), &fmt_clock(b.end, now, tz)],
+                        );
                         v.push(Row::Kv("Blocco 5 ore (stima)".into(), text));
                     }
                     (None, _) => v.push(Row::Kv("Blocco 5 ore (stima)".into(), "nessun messaggio nelle ultime 5 ore".into())),
@@ -1005,7 +1019,8 @@ pub fn rows(report: Option<&Report>, claude_plan: &str, codex_plan: &str, now: i
         }
     }
 
-    v.push(Row::Header(format!("Codex · piano {}", usage::plan_label(usage::Agent::Codex, codex_plan))));
+    let plan = usage::plan_label(usage::Agent::Codex, codex_plan);
+    v.push(Row::Header(crate::entity::i18n::fill("Codex · piano {}", &[plan])));
     match &r.codex {
         None => v.push(Row::Note("Nessuna cartella ~/.codex/sessions".into())),
         Some(c) => {
@@ -1015,14 +1030,14 @@ pub fn rows(report: Option<&Report>, claude_plan: &str, codex_plan: &str, now: i
                     let Some(l) = live(l, now) else { continue };
                     let label = match l.window_minutes {
                         Some(300) | Some(10_080) | None => fallback.to_string(),
-                        Some(m) if m % 1440 == 0 => format!("Limite {} giorni", m / 1440),
-                        Some(m) => format!("Limite {} ore", (m as f64 / 60.0).round()),
+                        Some(m) if m % 1440 == 0 => crate::entity::i18n::fill("Limite {} giorni", &[&(m / 1440).to_string()]),
+                        Some(m) => crate::entity::i18n::fill("Limite {} ore", &[&format!("{:.0}", (m as f64 / 60.0).round())]),
                     };
                     limit_bar(&mut v, &label, &l, now, tz);
                     any = true;
                 }
                 if any {
-                    v.push(Row::Note(format!("Limiti dall'ultimo rollout ({})", ago(now - at))));
+                    v.push(Row::Note(crate::entity::i18n::fill("Limiti dall'ultimo rollout ({})", &[&ago(now - at)])));
                 }
             }
             if !any {

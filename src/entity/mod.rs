@@ -10,6 +10,7 @@
 pub mod config;
 pub mod file_tree;
 pub mod geom;
+pub mod i18n;
 pub mod keymap;
 pub mod keys;
 pub mod layout;

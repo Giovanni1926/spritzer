@@ -32,6 +32,96 @@
     info: '#89b4fa', magenta: '#f5c2e7', dark: true
   };
   var FONT = "13px/1.45 'Segoe UI',system-ui,sans-serif";
+
+  // ---- lingua dell'interfaccia (arriva con setTheme, campo `lang`) ----
+  var LANG = 'it';
+  var TR = {
+    'Compatto': 'Compact', 'Standard': 'Standard', 'Dettagliato': 'Detailed', 'Completo': 'Full',
+    'Elemento': 'Element', 'Testo': 'Text', 'Più elementi': 'Multiple elements', 'Area': 'Area',
+    'Annotazioni': 'Annotations', 'Fine selezione': 'Finish selection',
+    'Riprendi animazioni': 'Resume animations', 'Ferma animazioni': 'Pause animations',
+    'Note': 'Notes', 'Invia all\'agente ➜': 'Send to agent ➜', 'Copia negli appunti': 'Copy to clipboard',
+    'Cosa va cambiato?': 'What should change?', 'Nuova nota': 'New note', 'Modifica nota': 'Edit note',
+    'Salva': 'Save', 'Annulla': 'Cancel', 'Elimina': 'Delete',
+    'modifica': 'change', 'domanda': 'question', 'bloccante': 'blocking', 'importante': 'important', 'suggerimento': 'suggestion',
+    'Modifica il testo, il tipo o la gravità della nota': 'Edit the note text, type or severity',
+    'Elimina la nota': 'Delete the note', '(nota vuota)': '(empty note)', 'con screenshot': 'with screenshot',
+    'Risolte': 'Resolved', 'Rimuovi': 'Remove', 'Togli le note risolte da questo elenco': 'Remove resolved notes from this list',
+    'Soluzione:': 'Solution:', '(nessuna spiegazione)': '(no explanation)',
+    'Nessuna nota aperta: sono tutte risolte.': 'No open notes: they are all resolved.',
+    'Nessuna nota su questa pagina.<br>Attiva «Annota» (matita nella barra del browser), scegli cosa selezionare e clicca sulla pagina.': 'No notes on this page.<br>Turn on «Annotate» (pencil in the browser bar), choose what to select and click on the page.',
+    'Il testo comparirà qui appena aggiungi una nota.': 'The text will appear here as soon as you add a note.',
+    'Destinazione:': 'Destination:', 'pane attivo': 'active pane',
+    '(il terminale selezionato in spritzer)': '(the terminal selected in spritzer)',
+    'Trascina per spostare': 'Drag to move', 'Note su questa pagina': 'Notes on this page',
+    'Chiudi il pannello (le note restano)': 'Close the panel (the notes are kept)',
+    'Testo per l\'agente': 'Text for the agent', 'Dettaglio': 'Detail',
+    '«Invia» incolla il testo in quel terminale': '«Send» pastes the text into that terminal',
+    'senza premere Invio': 'without pressing Enter',
+    'lo rivedi e lo mandi tu. «Copia» lo mette negli appunti per incollarlo dove vuoi.': 'you review it and send it yourself. «Copy» puts it on the clipboard so you can paste it anywhere.',
+    'Copia il testo qui sopra negli appunti di Windows': 'Copy the text above to the Windows clipboard',
+    'Incolla il testo qui sopra nel pane attivo di spritzer': 'Paste the text above into the active spritzer pane',
+    'Trascina per spostare la barra': 'Drag to move the bar',
+    'Chiudi la selezione multipla e scrivi la nota': 'Finish the multiple selection and write the note',
+    'Ferma animazioni e video per annotare un fotogramma preciso': 'Pause animations and videos to annotate an exact frame',
+    'Mostra le note e il testo che verrà inviato all\'agente': 'Show the notes and the text that will be sent to the agent',
+    'Incolla le note nel pane attivo di spritzer (senza premere Invio)': 'Paste the notes into the active spritzer pane (without pressing Enter)',
+    'Esci dalla modalità annotazione (Esc)': 'Exit annotation mode (Esc)',
+    'Clicca un elemento della pagina (pulsante, testo, immagine…) per scrivere una nota su di lui.': 'Click an element on the page (button, text, image…) to write a note about it.',
+    'Seleziona col mouse una frase: finisce nella nota insieme all\'elemento che la contiene.': 'Select a sentence with the mouse: it goes into the note together with the element that contains it.',
+    'Clicca più elementi uno dopo l\'altro, poi «Fine selezione» (o Invio) per una nota unica.': 'Click several elements one after another, then «Finish selection» (or Enter) for a single note.',
+    'Trascina per disegnare un rettangolo sulla zona da commentare.': 'Drag to draw a rectangle on the area to comment.',
+    'Nota, URL e selettore CSS dell\'elemento.': 'Note, URL and CSS selector of the element.',
+    'In più: tag, classi, testo vicino, posizione e stili calcolati.': 'Plus: tag, classes, nearby text, position and computed styles.',
+    'In più: tipo e gravità, componente React e file sorgente.': 'Plus: type and severity, React component and source file.',
+    'In più: percorso dello screenshot di ogni nota.': 'Plus: screenshot path for each note.',
+    'Esc per uscire': 'Esc to exit', 'il testo va': 'the text goes',
+    'al pane attivo di spritzer': 'to the active spritzer pane',
+    'al pane «{}» di spritzer': 'to the «{}» pane of spritzer',
+    'Nessuna nota aperta da inviare: annota prima qualcosa sulla pagina.': 'No open notes to send: annotate something on the page first.',
+    'Nessuna nota aperta da copiare.': 'No open notes to copy.',
+    'Testo copiato negli appunti.': 'Text copied to the clipboard.',
+    'Testo incollato nel pane attivo di spritzer: controlla e premi Invio là.': 'Text pasted into the active spritzer pane: check it and press Enter there.',
+    'Testo incollato nel pane «{}» di spritzer: controlla e premi Invio là.': 'Text pasted into the «{}» pane of spritzer: check it and press Enter there.',
+    'elemento selezionato': 'element selected', 'elementi selezionati': 'elements selected',
+    'continua a cliccare, poi «Fine selezione» o Invio.': 'keep clicking, then «Finish selection» or Enter.',
+    '✓ Nota risolta: ': '✓ Note resolved: ', '✓ Nota {} risolta': '✓ Note {} resolved',
+    'Pagina: ': 'Page: ', '(senza titolo)': '(untitled)', '(fuori vista)': '(out of view)',
+    'Note aperte su questa pagina: {}': 'Open notes on this page: {}', '(strumento browser_notes)': '(browser_notes tool)',
+    '--- testo visibile ---': '--- visible text ---',
+    'titolo': 'heading', 'pulsante': 'button', 'link': 'link', 'casella di controllo': 'checkbox',
+    'pulsante di opzione': 'radio button', 'scheda': 'tab', 'voce di menu': 'menu item', 'opzione': 'option',
+    'campo di testo': 'text field', 'campo di ricerca': 'search field', 'menu a tendina': 'dropdown',
+    'elenco di scelta': 'listbox', 'interruttore': 'switch', 'cursore': 'slider', 'campo numerico': 'number field',
+    'finestra di dialogo': 'dialog', 'finestra di avviso': 'alert dialog', 'avviso': 'alert', 'immagine': 'image',
+    'elemento di elenco': 'list item', 'elenco': 'list', 'navigazione': 'navigation',
+    'intestazione della pagina': 'page header', 'piè di pagina': 'page footer', 'contenuto principale': 'main content',
+    'barra laterale': 'sidebar', 'modulo': 'form', 'sezione': 'section', 'articolo': 'article', 'tabella': 'table',
+    'riga': 'row', 'cella': 'cell', 'intestazione di colonna': 'column header', 'menu': 'menu',
+    'barra dei menu': 'menu bar', 'gruppo di schede': 'tab list', 'pannello': 'panel',
+    'barra di avanzamento': 'progress bar', 'suggerimento': 'tooltip', 'stato': 'status',
+    'campo email': 'email field', 'campo password': 'password field', 'campo telefono': 'phone field',
+    'campo URL': 'URL field', 'campo data': 'date field', 'campo ora': 'time field', 'scelta file': 'file picker',
+    'selettore colore': 'color picker', 'paragrafo': 'paragraph', 'testo': 'text', 'contenitore': 'container',
+    'intestazione': 'header', 'etichetta': 'label', 'icona': 'icon', 'riquadro incorporato': 'embedded frame',
+    'area di disegno': 'canvas', 'blocco di codice': 'code block', 'codice': 'code', 'citazione': 'quote',
+    'testo in grassetto': 'bold text', 'testo in corsivo': 'italic text', 'riepilogo espandibile': 'expandable summary',
+    'sezione espandibile': 'expandable section', 'gruppo di campi': 'field group', 'titolo del gruppo': 'group title',
+    'figura': 'figure', 'didascalia': 'caption', 'linea di separazione': 'separator', 'pagina': 'page',
+    'corpo della pagina': 'page body',
+    '(selezionato)': '(selected)', '(non selezionato)': '(not selected)', '(compilato)': '(filled)',
+    '(vuoto)': '(empty)', '(aperto)': '(open)', '(chiuso)': '(closed)', '(disattivato)': '(disabled)',
+    'sotto il titolo «': 'under the heading «', 'dentro un iframe': 'inside an iframe',
+    'nel componente <': 'in component <', 'testo «{}» in {}': 'text «{}» in {}',
+    '{} elementi: {}': '{} elements: {}', 'area di {}×{} px': 'area of {}×{} px', ' che contiene: ': ' containing: ',
+    '(valore «': '(value «', '(scelto «': '(selected «'
+  };
+  function _(s) { return (LANG === 'en' && TR[s]) || s; }
+  function _f(s, vals) {
+    var out = _(s);
+    for (var i = 0; i < vals.length; i++) out = out.replace('{}', vals[i]);
+    return out;
+  }
   function alpha(hex, a) {
     var n = parseInt(String(hex).slice(1), 16);
     return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
@@ -223,33 +313,33 @@
     if (!el || el.nodeType !== 1) return '';
     var tag = el.tagName.toLowerCase();
     var role = roleOf(el);
-    var kind = ROLE_NAMES[role] || TAG_NAMES[tag] || ('<' + tag + '>');
+    var kind = _(ROLE_NAMES[role] || TAG_NAMES[tag] || ('<' + tag + '>'));
     if (role === 'heading') {
       var lvl = /^h[1-6]$/.test(tag) ? tag : ('h' + (el.getAttribute('aria-level') || '?'));
-      kind = 'titolo ' + lvl;
+      kind = _('titolo') + ' ' + lvl;
     }
     if (tag === 'input') {
       var it = (el.getAttribute('type') || 'text').toLowerCase();
-      if (INPUT_NAMES[it]) kind = INPUT_NAMES[it];
+      if (INPUT_NAMES[it]) kind = _(INPUT_NAMES[it]);
     }
     var name = nameOf(el);
     var out = kind + (name ? ' «' + name + '»' : '');
-    if (!name && (kind === 'contenitore' || kind === 'testo' || kind.charAt(0) === '<')) {
+    if (!name && (kind === _('contenitore') || kind === _('testo') || kind.charAt(0) === '<')) {
       var cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
       if (el.id) out += ' #' + el.id; else if (cls) out += ' .' + cls;
     }
     if (role === 'link') out += ' → ' + shortHref(el);
     if (tag === 'input' || tag === 'textarea') {
       var t2 = (el.getAttribute('type') || '').toLowerCase();
-      if (t2 === 'checkbox' || t2 === 'radio') out += el.checked ? ' (selezionato)' : ' (non selezionato)';
-      else if (t2 === 'password') out += el.value ? ' (compilato)' : ' (vuoto)';
-      else if (t2 !== 'submit' && t2 !== 'button' && t2 !== 'reset') out += el.value ? ' (valore «' + clip(el.value, 40) + '»)' : ' (vuoto)';
+      if (t2 === 'checkbox' || t2 === 'radio') out += el.checked ? ' ' + _('(selezionato)') : ' ' + _('(non selezionato)');
+      else if (t2 === 'password') out += el.value ? ' ' + _('(compilato)') : ' ' + _('(vuoto)');
+      else if (t2 !== 'submit' && t2 !== 'button' && t2 !== 'reset') out += el.value ? ' ' + _('(valore «') + clip(el.value, 40) + '»)' : ' ' + _('(vuoto)');
     }
-    if (tag === 'select' && el.selectedOptions && el.selectedOptions[0]) out += ' (scelto «' + clip(el.selectedOptions[0].textContent, 40) + '»)';
-    if (el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-selected') === 'true') out += ' (selezionato)';
-    if (el.getAttribute('aria-expanded') === 'true') out += ' (aperto)';
-    if (el.getAttribute('aria-expanded') === 'false') out += ' (chiuso)';
-    if (el.disabled || el.getAttribute('aria-disabled') === 'true') out += ' (disattivato)';
+    if (tag === 'select' && el.selectedOptions && el.selectedOptions[0]) out += ' ' + _('(scelto «') + clip(el.selectedOptions[0].textContent, 40) + '»)';
+    if (el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-selected') === 'true') out += ' ' + _('(selezionato)');
+    if (el.getAttribute('aria-expanded') === 'true') out += ' ' + _('(aperto)');
+    if (el.getAttribute('aria-expanded') === 'false') out += ' ' + _('(chiuso)');
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') out += ' ' + _('(disattivato)');
     return out;
   }
 
@@ -281,7 +371,7 @@
       if (land) {
         var n = cur.getAttribute('aria-label') || (cur.getAttribute('aria-labelledby') ? textOfIds(cur.getAttribute('aria-labelledby'), cur.ownerDocument) : '');
         if (!n && role !== 'main') { var h = cur.querySelector('h1,h2,h3,h4,h5,h6,legend,caption'); if (h) n = h.textContent; }
-        var kind = ROLE_NAMES[role] || TAG_NAMES[tag] || tag;
+        var kind = _(ROLE_NAMES[role] || TAG_NAMES[tag] || tag);
         parts.unshift(kind + (n && n.trim() ? ' «' + clip(n, 40) + '»' : ''));
       }
       cur = cur.parentElement;
@@ -289,11 +379,11 @@
     var hb = headingBefore(el);
     if (hb && hb !== el && !el.contains(hb)) {
       var ht = clip(hb.textContent, 50);
-      if (ht && parts.join(' ').indexOf('«' + ht + '»') < 0) parts.push('sotto il titolo «' + ht + '»');
+      if (ht && parts.join(' ').indexOf('«' + ht + '»') < 0) parts.push(_('sotto il titolo «') + ht + '»');
     }
-    if (el.ownerDocument && el.ownerDocument !== document) parts.unshift('dentro un iframe');
+    if (el.ownerDocument && el.ownerDocument !== document) parts.unshift(_('dentro un iframe'));
     var root = el.getRootNode && el.getRootNode();
-    if (root && root !== document && root.host) parts.unshift('nel componente <' + root.host.tagName.toLowerCase() + '>');
+    if (root && root !== document && root.host) parts.unshift(_('nel componente <') + root.host.tagName.toLowerCase() + '>');
     return parts.join(' › ');
   }
 
@@ -467,7 +557,7 @@
       tag: d.tag,
       classes: d.cls,
       text: textOverride !== undefined ? textOverride : d.text,
-      label: textOverride !== undefined ? 'testo «' + clip(textOverride, 80) + '» in ' + labelOf(el) : labelOf(el),
+      label: textOverride !== undefined ? _f('testo «{}» in {}', [clip(textOverride, 80), labelOf(el)]) : labelOf(el),
       context: contextOf(el),
       pos: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) },
       styles: computedStyles(el),
@@ -501,7 +591,7 @@
       tag: 'multi',
       classes: '',
       text: texts.join(' · '),
-      label: els.length + ' elementi: ' + lbls.join('; '),
+      label: _f('{} elementi: {}', [els.length, lbls.join('; ')]),
       context: ctx0,
       pos: { x: Math.round(x0), y: Math.round(y0), w: Math.round(x1 - x0), h: Math.round(y1 - y0) },
       styles: '',
@@ -518,7 +608,7 @@
       tag: 'area',
       classes: '',
       text: '',
-      label: 'area di ' + Math.round(r.w) + '×' + Math.round(r.h) + ' px' + (function () { var e = elementsInRect(r); return e.length ? ' che contiene: ' + e.join('; ') : ''; })(),
+      label: _f('area di {}×{} px', [Math.round(r.w), Math.round(r.h)]) + (function () { var e = elementsInRect(r); return e.length ? _(' che contiene: ') + e.join('; ') : ''; })(),
       context: '',
       pos: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) },
       styles: '',
@@ -630,30 +720,30 @@
 
     if (editor) editor.parentNode.removeChild(editor);
     var html = '' +
-      '<div style="margin-bottom:2px;color:' + T.fg + ';font-weight:600">' + (editingId ? 'Modifica nota' : 'Nuova nota') + '</div>' +
+      '<div style="margin-bottom:2px;color:' + T.fg + ';font-weight:600">' + _(editingId ? 'Modifica nota' : 'Nuova nota') + '</div>' +
       (function () {
         var d = target && target.collect ? target.collect() : null;
         if (!d || !d.label) return '<div style="margin-bottom:8px"></div>';
         return '<div style="color:' + T.accent + ';margin-bottom:1px;word-break:break-word">' + esc(d.label) + '</div>' +
           (d.context ? '<div style="color:' + T.muted + ';margin-bottom:8px;word-break:break-word">' + esc(d.context) + '</div>' : '<div style="margin-bottom:8px"></div>');
       })() +
-      '<textarea id="spr-note" placeholder="Cosa va cambiato?" style="width:100%;height:64px;box-sizing:border-box;resize:vertical;' + inputCss() + '">' + esc(note) + '</textarea>' +
+      '<textarea id="spr-note" placeholder="' + _('Cosa va cambiato?') + '" style="width:100%;height:64px;box-sizing:border-box;resize:vertical;' + inputCss() + '">' + esc(note) + '</textarea>' +
       '<div style="margin-top:6px;display:flex;gap:6px;">' +
         '<select id="spr-type" style="flex:1;' + inputCss() + '">' +
-          '<option value="fix"' + (noteType === 'fix' ? ' selected' : '') + '>fix</option>' +
-          '<option value="modifica"' + (noteType === 'modifica' ? ' selected' : '') + '>modifica</option>' +
-          '<option value="domanda"' + (noteType === 'domanda' ? ' selected' : '') + '>domanda</option>' +
+          '<option value="fix"' + (noteType === 'fix' ? ' selected' : '') + '>' + _('fix') + '</option>' +
+          '<option value="modifica"' + (noteType === 'modifica' ? ' selected' : '') + '>' + _('modifica') + '</option>' +
+          '<option value="domanda"' + (noteType === 'domanda' ? ' selected' : '') + '>' + _('domanda') + '</option>' +
         '</select>' +
         '<select id="spr-severity" style="flex:1;' + inputCss() + '">' +
-          '<option value="bloccante"' + (severity === 'bloccante' ? ' selected' : '') + '>bloccante</option>' +
-          '<option value="importante"' + (severity === 'importante' ? ' selected' : '') + '>importante</option>' +
-          '<option value="suggerimento"' + (severity === 'suggerimento' ? ' selected' : '') + '>suggerimento</option>' +
+          '<option value="bloccante"' + (severity === 'bloccante' ? ' selected' : '') + '>' + _('bloccante') + '</option>' +
+          '<option value="importante"' + (severity === 'importante' ? ' selected' : '') + '>' + _('importante') + '</option>' +
+          '<option value="suggerimento"' + (severity === 'suggerimento' ? ' selected' : '') + '>' + _('suggerimento') + '</option>' +
         '</select>' +
       '</div>' +
       '<div style="margin-top:8px;display:flex;gap:6px;">' +
-        '<button id="spr-save" style="' + btnCss('primary') + '">Salva</button>' +
-        '<button id="spr-cancel" style="' + btnCss('normal') + '">Annulla</button>' +
-        (editingId ? '<button id="spr-del" style="margin-left:auto;' + btnCss('danger') + '">Elimina</button>' : '') +
+        '<button id="spr-save" style="' + btnCss('primary') + '">' + _('Salva') + '</button>' +
+        '<button id="spr-cancel" style="' + btnCss('normal') + '">' + _('Annulla') + '</button>' +
+        (editingId ? '<button id="spr-del" style="margin-left:auto;' + btnCss('danger') + '">' + _('Elimina') + '</button>' : '') +
       '</div>';
     editor = ui(html, 'position:fixed;padding:10px;width:300px;' + cardCss());
 
@@ -838,7 +928,7 @@
     'In più: percorso dello screenshot di ogni nota.'
   ];
   function targetLabel() {
-    return exportTarget ? 'al pane «' + exportTarget + '» di spritzer' : 'al pane attivo di spritzer';
+    return exportTarget ? _f('al pane «{}» di spritzer', [exportTarget]) : _('al pane attivo di spritzer');
   }
   function toast(msg, ms, color) {
     var t = document.getElementById('spr-toast');
@@ -854,14 +944,14 @@
     toastTimer = setTimeout(function () { t.style.display = 'none'; }, ms || 2600);
   }
   function sendToAgent() {
-    if (!openNotes().length) { toast('Nessuna nota aperta da inviare: annota prima qualcosa sulla pagina.'); return; }
+    if (!openNotes().length) { toast(_('Nessuna nota aperta da inviare: annota prima qualcosa sulla pagina.')); return; }
     post({ kind: 'forward' });
-    toast('Testo incollato nel' + (exportTarget ? ' pane «' + exportTarget + '»' : ' pane attivo') + ' di spritzer: controlla e premi Invio là.');
+    toast(exportTarget ? _f('Testo incollato nel pane «{}» di spritzer: controlla e premi Invio là.', [exportTarget]) : _('Testo incollato nel pane attivo di spritzer: controlla e premi Invio là.'));
   }
   function copyText() {
-    if (!openNotes().length) { toast('Nessuna nota aperta da copiare.'); return; }
+    if (!openNotes().length) { toast(_('Nessuna nota aperta da copiare.')); return; }
     post({ kind: 'copy' });
-    toast('Testo copiato negli appunti.');
+    toast(_('Testo copiato negli appunti.'));
   }
 
   // ---- pannello note ----
@@ -873,7 +963,7 @@
     var body = panel.querySelector('#spr-panel-body');
     body.innerHTML = '';
     if (!open.length) {
-      body.innerHTML = '<div style="color:' + T.muted + ';padding:12px;">' + (done.length ? 'Nessuna nota aperta: sono tutte risolte.' : 'Nessuna nota su questa pagina.<br>Attiva «Annota» (matita nella barra del browser), scegli cosa selezionare e clicca sulla pagina.') + '</div>';
+      body.innerHTML = '<div style="color:' + T.muted + ';padding:12px;">' + (done.length ? _('Nessuna nota aperta: sono tutte risolte.') : _('Nessuna nota su questa pagina.<br>Attiva «Annota» (matita nella barra del browser), scegli cosa selezionare e clicca sulla pagina.')) + '</div>';
     }
     for (var i = 0; i < open.length; i++) {
       (function (n, idx) {
@@ -881,14 +971,14 @@
         row.style.cssText = 'padding:9px 12px;border-bottom:1px solid ' + T.surface + ';';
         row.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">' +
           '<span style="display:flex;align-items:flex-start;gap:8px;min-width:0;"><span style="flex:none;display:inline-block;width:18px;height:18px;border-radius:50%;background:' + markerColor(n) + ';color:' + onColor() + ';font-size:11px;line-height:18px;text-align:center;font-weight:600">' + (idx + 1) + '</span>' +
-          '<span style="min-width:0;word-break:break-word"><span style="color:' + T.fg + '">' + esc(n.label || MODE_LABELS[n.mode] || '') + '</span>' +
+          '<span style="min-width:0;word-break:break-word"><span style="color:' + T.fg + '">' + esc(n.label || _(MODE_LABELS[n.mode]) || '') + '</span>' +
           (n.context ? '<br><span style="color:' + T.muted + '">' + esc(n.context) + '</span>' : '') + '</span></span>' +
           '<span style="flex:none;display:flex;gap:4px;">' +
-            '<button data-a="edit" title="Modifica il testo, il tipo o la gravità della nota" style="' + btnCss('normal') + 'padding:1px 8px;">Modifica</button>' +
-            '<button data-a="del" title="Elimina la nota" style="' + btnCss('normal') + 'padding:1px 8px;color:' + T.err + ';">✕</button>' +
+            '<button data-a="edit" title="' + _('Modifica il testo, il tipo o la gravità della nota') + '" style="' + btnCss('normal') + 'padding:1px 8px;">' + _('Modifica') + '</button>' +
+            '<button data-a="del" title="' + _('Elimina la nota') + '" style="' + btnCss('normal') + 'padding:1px 8px;color:' + T.err + ';">✕</button>' +
           '</span></div>' +
-          '<div style="color:' + T.fg + ';margin:6px 0 0 26px;padding-left:8px;border-left:2px solid ' + markerColor(n) + '">' + esc(n.note || '(nota vuota)') + '</div>' +
-          '<div style="color:' + T.muted + ';margin:3px 0 0 26px;">' + esc(n.note_type || '') + (n.severity ? ' · ' + esc(n.severity) : '') + (n.shot ? ' · con screenshot' : '') + '</div>';
+          '<div style="color:' + T.fg + ';margin:6px 0 0 26px;padding-left:8px;border-left:2px solid ' + markerColor(n) + '">' + esc(n.note || _('(nota vuota)')) + '</div>' +
+          '<div style="color:' + T.muted + ';margin:3px 0 0 26px;">' + esc(n.note_type || '') + (n.severity ? ' · ' + esc(n.severity) : '') + (n.shot ? ' · ' + _('con screenshot') : '') + '</div>';
         row.querySelector('[data-a="edit"]').onclick = function () { openEditorForNote(n); };
         row.querySelector('[data-a="del"]').onclick = function () { deleteNote(n.id); };
         body.appendChild(row);
@@ -897,7 +987,7 @@
     if (done.length) {
       var head = document.createElement('div');
       head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:8px 12px 4px;color:' + T.ok + ';font-weight:600;';
-      head.innerHTML = '<span>✓ Risolte (' + done.length + ')</span><button data-a="clear" title="Togli le note risolte da questo elenco" style="' + btnCss('normal') + 'padding:0 8px;font-size:12px;">Rimuovi</button>';
+      head.innerHTML = '<span>✓ ' + _('Risolte') + ' (' + done.length + ')</span><button data-a="clear" title="' + _('Togli le note risolte da questo elenco') + '" style="' + btnCss('normal') + 'padding:0 8px;font-size:12px;">' + _('Rimuovi') + '</button>';
       head.querySelector('[data-a="clear"]').onclick = function () { done.forEach(function (n) { deleteNote(n.id); }); };
       body.appendChild(head);
       for (var k = 0; k < done.length; k++) {
@@ -905,7 +995,7 @@
         var rr = document.createElement('div');
         rr.style.cssText = 'padding:4px 12px 9px;border-bottom:1px solid ' + T.surface + ';';
         rr.innerHTML = '<div style="color:' + T.muted + ';text-decoration:line-through;word-break:break-word">' + esc(n.note || n.label || '') + '</div>' +
-          '<div style="color:' + T.fg + ';margin-top:2px;word-break:break-word"><span style="color:' + T.ok + '">Soluzione:</span> ' + esc(n.solution || '(nessuna spiegazione)') + '</div>';
+          '<div style="color:' + T.fg + ';margin-top:2px;word-break:break-word"><span style="color:' + T.ok + '">' + _('Soluzione:') + '</span> ' + esc(n.solution || _('(nessuna spiegazione)')) + '</div>';
         body.appendChild(rr);
       }
     }
@@ -915,11 +1005,11 @@
   function renderExport() {
     if (!panel) return;
     var pre = panel.querySelector('#spr-md');
-    if (pre) pre.textContent = exportMd || 'Il testo comparirà qui appena aggiungi una nota.';
+    if (pre) pre.textContent = exportMd || _('Il testo comparirà qui appena aggiungi una nota.');
     var dest = panel.querySelector('#spr-dest');
-    if (dest) dest.innerHTML = 'Destinazione: <b style="word-break:break-word;color:' + T.fg + '">' + esc(exportTarget || 'pane attivo') + '</b> <span style="color:' + T.muted + '">(il terminale selezionato in spritzer)</span>';
+    if (dest) dest.innerHTML = _('Destinazione:') + ' <b style="word-break:break-word;color:' + T.fg + '">' + esc(exportTarget || _('pane attivo')) + '</b> <span style="color:' + T.muted + '">' + _('(il terminale selezionato in spritzer)') + '</span>';
     var help = panel.querySelector('#spr-detail-help');
-    if (help) help.textContent = DETAIL_HELP[detail];
+    if (help) help.textContent = _(DETAIL_HELP[detail]);
     var btns = panel.querySelectorAll('[data-detail]');
     for (var i = 0; i < btns.length; i++) {
       var on = Number(btns[i].getAttribute('data-detail')) === detail;
@@ -938,24 +1028,24 @@
     }
     var det = '';
     for (var d = 0; d < DETAIL_LABELS.length; d++) {
-      det += '<button data-detail="' + d + '" title="' + esc(DETAIL_HELP[d]) + '">' + DETAIL_LABELS[d] + '</button>';
+      det += '<button data-detail="' + d + '" title="' + esc(_(DETAIL_HELP[d])) + '">' + _(DETAIL_LABELS[d]) + '</button>';
     }
     panel = ui('' +
-      '<div id="spr-panel-head" title="Trascina per spostare" style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid ' + T.surface + ';background:' + T.base + ';">' +
-        '<span style="color:' + T.fg + ';font-weight:600">⋮⋮&nbsp; Note su questa pagina <span id="spr-count" style="display:inline-block;min-width:18px;padding:0 5px;margin-left:4px;border-radius:9px;background:' + T.surface + ';color:' + T.fg + ';text-align:center;font-weight:600"></span></span>' +
-        '<button id="spr-panel-close" title="Chiudi il pannello (le note restano)" style="' + btnCss('normal') + 'padding:0 8px;border-color:transparent;background:transparent;color:' + T.muted + ';">✕</button>' +
+      '<div id="spr-panel-head" title="' + _('Trascina per spostare') + '" style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid ' + T.surface + ';background:' + T.base + ';">' +
+        '<span style="color:' + T.fg + ';font-weight:600">⋮⋮&nbsp; ' + _('Note su questa pagina') + ' <span id="spr-count" style="display:inline-block;min-width:18px;padding:0 5px;margin-left:4px;border-radius:9px;background:' + T.surface + ';color:' + T.fg + ';text-align:center;font-weight:600"></span></span>' +
+        '<button id="spr-panel-close" title="' + _('Chiudi il pannello (le note restano)') + '" style="' + btnCss('normal') + 'padding:0 8px;border-color:transparent;background:transparent;color:' + T.muted + ';">✕</button>' +
       '</div>' +
       '<div id="spr-panel-body" style="max-height:30vh;overflow:auto;color-scheme:' + (T.dark ? 'dark' : 'light') + ';"></div>' +
       '<div style="padding:10px 12px;border-top:1px solid ' + T.surface + ';background:' + T.base + ';">' +
-        '<div style="color:' + T.fg + ';font-weight:600;margin-bottom:6px;">Testo per l\'agente</div>' +
-        '<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;"><span style="color:' + T.muted + ';margin-right:4px;">Dettaglio</span>' + det + '</div>' +
+        '<div style="color:' + T.fg + ';font-weight:600;margin-bottom:6px;">' + _('Testo per l\'agente') + '</div>' +
+        '<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;"><span style="color:' + T.muted + ';margin-right:4px;">' + _('Dettaglio') + '</span>' + det + '</div>' +
         '<div id="spr-detail-help" style="color:' + T.muted + ';margin:4px 0 8px;"></div>' +
         '<pre id="spr-md" style="margin:0;max-height:24vh;overflow:auto;white-space:pre-wrap;word-break:break-word;background:' + T.bg + ';color:' + T.fg + ';border:1px solid ' + T.surface + ";border-radius:3px;padding:8px;font:11.5px/1.45 'Cascadia Mono',Consolas,monospace;color-scheme:" + (T.dark ? 'dark' : 'light') + ';"></pre>' +
         '<div id="spr-dest" style="margin-top:8px;color:' + T.muted + ';"></div>' +
-        '<div style="color:' + T.muted + ';margin-top:2px;">«Invia» incolla il testo in quel terminale <b>senza premere Invio</b>: lo rivedi e lo mandi tu. «Copia» lo mette negli appunti per incollarlo dove vuoi.</div>' +
+        '<div style="color:' + T.muted + ';margin-top:2px;">' + _('«Invia» incolla il testo in quel terminale') + ' <b>' + _('senza premere Invio') + '</b>: ' + _('lo rivedi e lo mandi tu. «Copia» lo mette negli appunti per incollarlo dove vuoi.') + '</div>' +
         '<div style="display:flex;gap:6px;margin-top:10px;">' +
-          '<button id="spr-copy" title="Copia il testo qui sopra negli appunti di Windows" style="' + btnCss('normal') + '">Copia negli appunti</button>' +
-          '<button id="spr-send" title="Incolla il testo qui sopra nel pane attivo di spritzer" style="margin-left:auto;' + btnCss('primary') + '">Invia all\'agente ➜</button>' +
+          '<button id="spr-copy" title="' + _('Copia il testo qui sopra negli appunti di Windows') + '" style="' + btnCss('normal') + '">' + _('Copia negli appunti') + '</button>' +
+          '<button id="spr-send" title="' + _('Incolla il testo qui sopra nel pane attivo di spritzer') + '" style="margin-left:auto;' + btnCss('primary') + '">' + _('Invia all\'agente ➜') + '</button>' +
         '</div>' +
       '</div>',
       'top:64px;right:12px;width:380px;overflow:hidden;' + cardCss());
@@ -983,18 +1073,18 @@
     if (bar) return;
     var sep = '<span style="width:1px;align-self:stretch;background:' + T.surface + ';margin:0 4px;"></span>';
     var html = '<div id="spr-bar-row" style="display:flex;align-items:center;gap:4px;">' +
-      '<span id="spr-grip" title="Trascina per spostare la barra" style="color:' + T.muted + ';font-size:15px;line-height:1;padding:2px 6px 2px 2px;letter-spacing:-2px;">⋮⋮</span>' +
-      '<span style="color:' + T.accent + ';font-weight:600;margin-right:6px;">Annotazioni</span>';
+      '<span id="spr-grip" title="' + _('Trascina per spostare la barra') + '" style="color:' + T.muted + ';font-size:15px;line-height:1;padding:2px 6px 2px 2px;letter-spacing:-2px;">⋮⋮</span>' +
+      '<span style="color:' + T.accent + ';font-weight:600;margin-right:6px;">' + _('Annotazioni') + '</span>';
     for (var m in MODE_LABELS) {
-      html += '<button data-mode="' + m + '" title="' + esc(MODE_HELP[m]) + '">' + MODE_LABELS[m] + '</button>';
+      html += '<button data-mode="' + m + '" title="' + esc(_(MODE_HELP[m])) + '">' + _(MODE_LABELS[m]) + '</button>';
     }
-    html += '<button id="spr-fine" title="Chiudi la selezione multipla e scrivi la nota" style="display:none">Fine selezione</button>';
+    html += '<button id="spr-fine" title="' + _('Chiudi la selezione multipla e scrivi la nota') + '" style="display:none">' + _('Fine selezione') + '</button>';
     html += sep;
-    html += '<button id="spr-pause" title="Ferma animazioni e video per annotare un fotogramma preciso"></button>';
-    html += '<button id="spr-panel" title="Mostra le note e il testo che verrà inviato all\'agente"></button>';
-    html += '<button id="spr-send-bar" title="Incolla le note nel pane attivo di spritzer (senza premere Invio)">Invia all\'agente ➜</button>';
+    html += '<button id="spr-pause" title="' + _('Ferma animazioni e video per annotare un fotogramma preciso') + '"></button>';
+    html += '<button id="spr-panel" title="' + _('Mostra le note e il testo che verrà inviato all\'agente') + '"></button>';
+    html += '<button id="spr-send-bar" title="' + _('Incolla le note nel pane attivo di spritzer (senza premere Invio)') + '">' + _('Invia all\'agente ➜') + '</button>';
     html += sep;
-    html += '<button id="spr-exit" title="Esci dalla modalità annotazione (Esc)">✕</button>';
+    html += '<button id="spr-exit" title="' + _('Esci dalla modalità annotazione (Esc)') + '">✕</button>';
     html += '</div>' +
       '<div id="spr-hint" style="color:' + T.muted + ';margin:6px 2px 1px 22px;max-width:640px;"></div>';
     bar = ui(html, 'top:10px;left:50%;transform:translateX(-50%);padding:7px 8px;' + cardCss());
@@ -1021,12 +1111,12 @@
     }
     var pause = bar.querySelector('#spr-pause');
     pause.style.cssText = btnCss(paused ? 'on' : 'normal');
-    pause.textContent = paused ? '▶ Riprendi animazioni' : '⏸ Ferma animazioni';
+    pause.textContent = paused ? '▶ ' + _('Riprendi animazioni') : '⏸ ' + _('Ferma animazioni');
     var np = bar.querySelector('#spr-panel');
     var panelOpen = panel && panel.style.display !== 'none';
     np.style.cssText = btnCss(panelOpen ? 'on' : 'normal');
     var nOpen = openNotes().length;
-    np.textContent = 'Note (' + nOpen + ')';
+    np.textContent = _('Note') + ' (' + nOpen + ')';
     var send = bar.querySelector('#spr-send-bar');
     send.style.cssText = btnCss(nOpen ? 'primary' : 'normal') + (nOpen ? '' : 'opacity:.55;');
     bar.querySelector('#spr-exit').style.cssText = btnCss('normal') + 'padding:3px 9px;';
@@ -1035,8 +1125,8 @@
     fine.style.cssText = btnCss('ok') + (multiOn ? '' : 'display:none;');
     var hint = bar.querySelector('#spr-hint');
     var h = MODE_HELP[mode];
-    if (multiOn) h = multiEls.length + (multiEls.length === 1 ? ' elemento selezionato' : ' elementi selezionati') + ': continua a cliccare, poi «Fine selezione» o Invio.';
-    hint.textContent = h + '  ·  Esc per uscire  ·  il testo va ' + targetLabel() + '.';
+    if (multiOn) h = multiEls.length + ' ' + (multiEls.length === 1 ? _('elemento selezionato') : _('elementi selezionati')) + ': ' + _('continua a cliccare, poi «Fine selezione» o Invio.');
+    hint.textContent = h + '  ·  ' + _('Esc per uscire') + '  ·  ' + _('il testo va') + ' ' + targetLabel() + '.';
   }
 
   function setMode(m) {
@@ -1233,10 +1323,10 @@
       var idx = -1, n = null, open = openNotes();
       for (var i = 0; i < notes.length; i++) if (notes[i].id === id) n = notes[i];
       for (var j = 0; j < open.length; j++) if (open[j].id === id) idx = j;
-      if (!n) { toast('✓ Nota risolta: ' + (solution || ''), 9000, T.ok); return; }
+      if (!n) { toast(_('✓ Nota risolta: ') + (solution || ''), 9000, T.ok); return; }
       n.resolved = true; n.solution = solution || '';
       renderMarkers(); renderPanel(); refreshBar();
-      toast('✓ Nota ' + (idx + 1) + ' risolta' + (n.label ? ' (' + n.label + ')' : '') + ': ' + (solution || ''), 9000, T.ok);
+      toast(_f('✓ Nota {} risolta', [idx + 1]) + (n.label ? ' (' + n.label + ')' : '') + ': ' + (solution || ''), 9000, T.ok);
     },
     // ---- automazione (server MCP di spritzer) ----
     // Istantanea leggibile: titoli ed elementi interattivi visibili, con riferimenti [eN] da usare
@@ -1244,7 +1334,7 @@
     snapshot: function (withText) {
       var old = document.querySelectorAll('[data-spritzer-ref]');
       for (var o = 0; o < old.length; o++) old[o].removeAttribute('data-spritzer-ref');
-      var lines = ['Pagina: ' + (document.title || '(senza titolo)') + ' — ' + location.href, ''];
+      var lines = [_('Pagina: ') + (document.title || _('(senza titolo)')) + ' — ' + location.href, ''];
       var all = document.querySelectorAll(INTERESTING);
       var n = 0;
       for (var i = 0; i < all.length && n < 400; i++) {
@@ -1256,15 +1346,15 @@
         var ref = 'e' + n;
         el.setAttribute('data-spritzer-ref', ref);
         var r = el.getBoundingClientRect();
-        var off = r.bottom < 0 || r.top > window.innerHeight ? ' (fuori vista)' : '';
+        var off = r.bottom < 0 || r.top > window.innerHeight ? ' ' + _('(fuori vista)') : '';
         lines.push('[' + ref + '] ' + labelOf(el) + off);
       }
       var open = openNotes();
       if (open.length) {
-        lines.push('', 'Note aperte su questa pagina: ' + open.length + ' (strumento browser_notes)');
+        lines.push('', _f('Note aperte su questa pagina: {}', [open.length]) + ' ' + _('(strumento browser_notes)'));
       }
       if (withText) {
-        lines.push('', '--- testo visibile ---', clip(document.body ? document.body.innerText : '', 6000));
+        lines.push('', _('--- testo visibile ---'), clip(document.body ? document.body.innerText : '', 6000));
       }
       return lines.join('\n');
     },
@@ -1325,6 +1415,7 @@
     // Colori del tema dell'app: ricostruisce barra e pannello se già creati.
     setTheme: function (t) {
       if (!t) return;
+      if (t.lang) LANG = t.lang;
       for (var k in t) if (Object.prototype.hasOwnProperty.call(t, k)) T[k] = t[k];
       if (bar) {
         var barShown = bar.style.display !== 'none';

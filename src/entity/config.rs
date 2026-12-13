@@ -11,6 +11,9 @@ pub const DEFAULT_EDITOR_FRAC: f32 = 0.45;
 #[serde(default)]
 pub struct Config {
     pub theme: String,
+    /// Lingua dell'interfaccia: `it` (predefinita) o `en` (vedi src/entity/i18n.rs).
+    #[serde(default = "default_language")]
+    pub language: String,
     pub font_family: String,
     pub font_size: f32,
     /// Suono quando un agente finisce (`done`): id da `sound::CHOICES` o percorso di un .wav.
@@ -103,6 +106,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             theme: "Catppuccin Mocha".into(),
+            language: default_language(),
             font_family: "Cascadia Mono".into(),
             font_size: 11.0,
             sound_done: "spritzer:drop".into(),
@@ -129,6 +133,10 @@ impl Default for Config {
 
 fn yes() -> bool {
     true
+}
+
+fn default_language() -> String {
+    "it".into()
 }
 
 pub fn path() -> Option<PathBuf> {

@@ -2,7 +2,7 @@
 //! della barra delle tab e sidebar (espansa/compressa).
 
 use crate::entity::config::Config;
-use crate::entity::layout::{Axis, Layout, PaneId};
+use crate::entity::layout::{Axis, Layout, PaneId, Rect};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::theme::Theme;
 use crate::boundary::ui::menu::{Menu, MenuItem};
@@ -158,15 +158,6 @@ pub fn short_path(path: &str, home: &str) -> String {
 }
 
 /// Stato più urgente tra quelli dei pane (blocked > working > done > altri).
-pub fn urgent<'a>(states: impl Iterator<Item = &'a str>) -> Option<&'a str> {
-    states.max_by_key(|s| match *s {
-        "blocked" => 3,
-        "working" => 2,
-        "done" => 1,
-        _ => 0,
-    })
-}
-
 /// Tab della barra superiore che stanno in `avail` DIP (larghezze `widths`, `gap` fra una e
 /// l'altra): restituisce gli indici da mostrare, in ordine, e se qualcuna resta fuori. In quel
 /// caso si riserva `more_w` per il pulsante del menu con tutti i terminali, e la tab `active`
@@ -208,6 +199,8 @@ pub enum MenuChoice {
     Shell(Program),
     /// Nuovo workspace: si sceglie prima la cartella, poi il programma.
     Workspace,
+    /// Apre il popup di scelta del workspace attivo.
+    PickWorkspace,
     /// Nuovo workspace in un worktree git nuovo (si chiede il nome del branch).
     NewWorktree,
     /// Nuovo workspace in un worktree esistente: indice nella lista passata a [`worktree_items`].
@@ -217,6 +210,7 @@ pub enum MenuChoice {
 const ID_WORKSPACE: u32 = 1;
 const ID_PROGRAM: u32 = 10;
 const ID_NEW_WORKTREE: u32 = 2;
+const ID_PICK_WS: u32 = 3;
 const ID_WORKTREE: u32 = 100;
 /// Voci di programma al massimo (gli id da `ID_PROGRAM` non devono arrivare a `ID_WORKTREE`).
 const MAX_PROGRAMS: usize = (ID_WORKTREE - ID_PROGRAM) as usize;
@@ -260,7 +254,12 @@ fn program_from_id(id: u32) -> Option<Program> {
 /// Menu `▾`: nuova shell (sottomenu con il programma) e nuovo workspace da cartella.
 pub fn plus_menu() -> Menu {
     Menu {
-        items: vec![MenuItem::sub("Nuova shell qui", program_items()), MenuItem::new(ID_WORKSPACE, "Nuovo workspace da cartella…")],
+        items: vec![
+            MenuItem::sub("Nuova shell qui", program_items()),
+            MenuItem::new(ID_WORKSPACE, "Nuovo workspace da cartella…"),
+            MenuItem::separator(),
+            MenuItem::new(ID_PICK_WS, "Scegli workspace…"),
+        ],
     }
 }
 
@@ -290,6 +289,9 @@ pub fn plus_choice(id: u32) -> Option<MenuChoice> {
     if id == ID_WORKSPACE {
         return Some(MenuChoice::Workspace);
     }
+    if id == ID_PICK_WS {
+        return Some(MenuChoice::PickWorkspace);
+    }
     if id == ID_NEW_WORKTREE {
         return Some(MenuChoice::NewWorktree);
     }
@@ -301,7 +303,8 @@ pub fn plus_choice(id: u32) -> Option<MenuChoice> {
 
 /// Seconda scelta dopo la cartella: quale programma avviare nel nuovo workspace.
 pub fn program_menu(folder: &str) -> Menu {
-    let mut items = vec![MenuItem::new(0, &format!("Avvia in {}", basename(folder))).disabled(), MenuItem::separator()];
+    let title = crate::entity::i18n::fill("Avvia in {}", &[basename(folder)]);
+    let mut items = vec![MenuItem::new(0, &title).disabled(), MenuItem::separator()];
     items.extend(program_items());
     Menu { items }
 }
@@ -317,9 +320,9 @@ pub const SIDEBAR_W: f32 = 230.0;
 pub const SIDEBAR_COLLAPSED_W: f32 = 44.0;
 const HEADER_H: f32 = 30.0;
 /// Riga workspace espansa: nome, cartella, shell (la terza riga ospita anche il branch git).
-pub const WS_ROW_H: f32 = 54.0;
 pub const AGENT_ROW_H: f32 = 40.0;
-const COL_WS_H: f32 = 36.0;
+/// Altezza di una riga workspace nella scelta (come la vecchia sidebar).
+pub const WS_ROW_H: f32 = 54.0;
 const COL_AGENT_H: f32 = 28.0;
 const SECTION_GAP: f32 = 14.0;
 /// Larghezza della zona del pulsante «/» a destra dell'intestazione WORKSPACE.
@@ -373,8 +376,7 @@ impl SidebarState {
         }
     }
 }
-
-/// Riga di un workspace nella sidebar.
+/// Riga di un workspace nella scelta (popup), come nella vecchia sidebar.
 pub struct WsRow {
     pub name: String,
     pub folder: String,
@@ -385,7 +387,7 @@ pub struct WsRow {
     pub branch: String,
 }
 
-/// Riga di un agente nella sidebar.
+/// Riga di un agente nella colonna di destra.
 pub struct AgentRow {
     pub title: String,
     pub sub: String,
@@ -395,17 +397,14 @@ pub struct AgentRow {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SidebarHit {
-    /// Pulsante «/» che comprime/espande.
+    /// Pulsante «/» che comprime/espande la colonna.
     Toggle,
-    /// Titolo della sezione WORKSPACE (ripiega/apre).
-    SectionWs,
     /// Titolo della sezione AGENTI.
     SectionAgents,
-    Workspace(usize),
     Agent(usize),
 }
 
-/// Zona cliccabile della sidebar: ordinata `y` relativa alla cima e altezza.
+/// Zona cliccabile: `y` relativa alla cima della colonna e altezza.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SidebarItem {
     pub hit: SidebarHit,
@@ -413,8 +412,8 @@ pub struct SidebarItem {
     pub h: f32,
 }
 
-/// Geometria unica per disegno e hit-test.
-pub fn sidebar_items(st: SidebarState, n_ws: usize, n_agents: usize) -> Vec<SidebarItem> {
+/// Geometria della sezione AGENTI (in cima alla colonna di destra; `y` relativa a `TAB_H`).
+pub fn agent_items(st: SidebarState, n_agents: usize) -> Vec<SidebarItem> {
     let mut v = Vec::new();
     let mut y = 0.0;
     let mut push = |hit, y: &mut f32, h: f32| {
@@ -422,23 +421,11 @@ pub fn sidebar_items(st: SidebarState, n_ws: usize, n_agents: usize) -> Vec<Side
         *y += h;
     };
     if st.collapsed {
-        push(SidebarHit::Toggle, &mut y, HEADER_H);
-        for i in 0..n_ws {
-            push(SidebarHit::Workspace(i), &mut y, COL_WS_H);
-        }
-        y += SECTION_GAP;
         for i in 0..n_agents {
             push(SidebarHit::Agent(i), &mut y, COL_AGENT_H);
         }
         return v;
     }
-    push(SidebarHit::SectionWs, &mut y, HEADER_H);
-    if !st.ws_folded {
-        for i in 0..n_ws {
-            push(SidebarHit::Workspace(i), &mut y, WS_ROW_H);
-        }
-    }
-    y += SECTION_GAP;
     push(SidebarHit::SectionAgents, &mut y, HEADER_H);
     if !st.agents_folded {
         for i in 0..n_agents {
@@ -448,13 +435,13 @@ pub fn sidebar_items(st: SidebarState, n_ws: usize, n_agents: usize) -> Vec<Side
     v
 }
 
-/// Cosa c'è in (x, y); `y` è relativa alla cima della sidebar.
-pub fn sidebar_hit(st: SidebarState, x: f32, y: f32, n_ws: usize, n_agents: usize) -> Option<SidebarHit> {
+/// Cosa c'è nella colonna di destra (agenti) in (`x` dalla sinistra della colonna, `y` relativa a `TAB_H`).
+pub fn agents_hit(st: SidebarState, x: f32, y: f32, n_agents: usize) -> Option<SidebarHit> {
     if st.hidden || x < 0.0 || x >= st.width() {
         return None;
     }
-    let it = sidebar_items(st, n_ws, n_agents).into_iter().find(|i| y >= i.y && y < i.y + i.h)?;
-    if it.hit == SidebarHit::SectionWs && x >= st.width() - TOGGLE_W {
+    let it = agent_items(st, n_agents).into_iter().find(|i| y >= i.y && y < i.y + i.h)?;
+    if it.hit == SidebarHit::SectionAgents && x >= st.width() - TOGGLE_W {
         return Some(SidebarHit::Toggle);
     }
     Some(it.hit)
@@ -464,96 +451,188 @@ fn initial(name: &str) -> String {
     name.chars().find(|c| !c.is_whitespace()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into())
 }
 
-/// Disegna la sidebar (espansa o compressa): workspace in alto, agenti in basso.
-pub fn draw_sidebar(d: &mut Draw, t: &Theme, st: SidebarState, top: f32, bottom: f32, ws: &[WsRow], agents: &[AgentRow]) {
-    let w = st.width();
-    d.fill(0.0, top, w, bottom - top, hex(t.mantle));
-    d.fill(w - 1.0, top, 1.0, bottom - top, hex(t.surface));
-    d.push_clip(0.0, top, w - 1.0, bottom - top);
-    let items = sidebar_items(st, ws.len(), agents.len());
-    let text_w = w - 34.0;
+/// Stato più urgente fra quelli dei pane di un workspace (`blocked` > `working` > `done`).
+pub fn urgent<'a>(states: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    states.max_by_key(|s| match *s {
+        "blocked" => 3,
+        "working" => 2,
+        "done" => 1,
+        _ => 0,
+    })
+}
+
+/// Esito di un tasto o di un click sulla scelta workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickerEvent {
+    None,
+    Close,
+    Choose(usize),
+}
+
+/// Popup di scelta del workspace (`Ctrl+B w` o pulsante nella barra delle tab): le righe sono
+/// quelle della vecchia sidebar (pallino di stato, nome, cartella, shell e branch), con una
+/// riga attiva evidenziata e la selezione da tastiera.
+pub struct WsPicker {
+    rows: Vec<WsRow>,
+    sel: usize,
+    hover: Option<usize>,
+    rect: Rect,
+}
+
+/// Intestazione del popup (titolo WORKSPACE).
+const PICK_HEADER_H: f32 = 30.0;
+/// Margine interno attorno alle righe.
+const PICK_PAD: f32 = 6.0;
+
+impl WsPicker {
+    pub fn new(rows: Vec<WsRow>, active: usize) -> Self {
+        let h = PICK_HEADER_H + rows.len() as f32 * WS_ROW_H + PICK_PAD * 2.0;
+        let sel = active.min(rows.len().saturating_sub(1));
+        Self { rows, sel, hover: None, rect: Rect::new(0.0, 0.0, SIDEBAR_W, h) }
+    }
+
+    /// Posiziona il popup in (x, y) DIP, tenendolo dentro l'area client `bounds`.
+    pub fn open_at(&mut self, x: f32, y: f32, bounds: (f32, f32)) {
+        let r = self.rect;
+        let x = if x + r.w > bounds.0 { (bounds.0 - r.w).max(0.0) } else { x };
+        let y = if y + r.h > bounds.1 { (bounds.1 - r.h).max(0.0) } else { y };
+        self.rect = Rect::new(x.max(0.0), y.max(0.0), r.w, r.h);
+    }
+
+    /// Rettangolo del popup (per i ritagli del browser).
+    pub fn rect(&self) -> Rect {
+        self.rect
+    }
+
+    fn row_rect(&self, i: usize) -> Rect {
+        Rect::new(self.rect.x + PICK_PAD, self.rect.y + PICK_HEADER_H + i as f32 * WS_ROW_H, self.rect.w - 2.0 * PICK_PAD, WS_ROW_H)
+    }
+
+    fn row_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.rect.contains(x, y) {
+            return None;
+        }
+        let i = ((y - self.rect.y - PICK_HEADER_H) / WS_ROW_H).floor();
+        (i >= 0.0 && (i as usize) < self.rows.len()).then_some(i as usize)
+    }
+
+    /// Il punto è su una riga (per il cursore a manina).
+    pub fn over_row(&self, x: f32, y: f32) -> bool {
+        self.row_at(x, y).is_some()
+    }
+
+    /// Movimento del mouse; true se va ridisegnato (hover cambiato).
+    pub fn mouse_move(&mut self, x: f32, y: f32) -> bool {
+        let h = self.row_at(x, y);
+        if h != self.hover {
+            self.hover = h;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn click(&mut self, x: f32, y: f32) -> PickerEvent {
+        match self.row_at(x, y) {
+            Some(i) => PickerEvent::Choose(i),
+            None if self.rect.contains(x, y) => PickerEvent::None,
+            None => PickerEvent::Close,
+        }
+    }
+
+    pub fn key(&mut self, vk: u16) -> PickerEvent {
+        match vk {
+            0x1B => PickerEvent::Close,
+            0x0D => PickerEvent::Choose(self.sel),
+            0x26 => {
+                self.sel = self.sel.saturating_sub(1);
+                PickerEvent::None
+            }
+            0x28 | 0x09 => {
+                self.sel = (self.sel + 1).min(self.rows.len().saturating_sub(1));
+                PickerEvent::None
+            }
+            _ => PickerEvent::None,
+        }
+    }
+
+    /// Disegna il popup (righe come la vecchia sidebar).
+    pub fn draw(&self, d: &mut Draw, t: &Theme) {
+        let r = self.rect;
+        crate::boundary::ui::drop_shadow(d, r, 3.0);
+        d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
+        d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+        d.ui_text(crate::entity::i18n::tr("WORKSPACE"), r.x + 12.0, r.y + 8.0, r.w - 24.0, 20.0, hex(t.muted));
+        d.fill(r.x + 8.0, r.y + PICK_HEADER_H - 1.0, r.w - 16.0, 1.0, hex(t.surface));
+        let text_w = r.w - 2.0 * PICK_PAD - 20.0;
+        for (i, w) in self.rows.iter().enumerate() {
+            let rr = self.row_rect(i);
+            let hot = self.hover == Some(i) || i == self.sel;
+            if w.active {
+                d.fill(rr.x, rr.y, rr.w, rr.h, hex(t.surface));
+                d.fill(rr.x, rr.y, 3.0, rr.h, hex(t.accent));
+            } else if hot {
+                d.fill(rr.x, rr.y, rr.w, rr.h, hex(t.surface).with_alpha(0.5));
+            }
+            d.fill(rr.x + 12.0, rr.y + 10.0, 8.0, 8.0, w.dot.unwrap_or(hex(t.muted)));
+            let mut shells = if w.shells == 1 { "1 shell".to_string() } else { crate::entity::i18n::fill("{} shell", &[&w.shells.to_string()]) };
+            if !w.branch.is_empty() {
+                shells = format!("{shells} · ⎇ {}", w.branch);
+            }
+            d.ui_text(&w.name, rr.x + 28.0, rr.y + 4.0, text_w, 18.0, hex(t.fg));
+            d.ui_text(&w.folder, rr.x + 28.0, rr.y + 21.0, text_w, 16.0, hex(t.muted));
+            d.ui_text(&shells, rr.x + 28.0, rr.y + 37.0, text_w, 16.0, hex(t.muted));
+        }
+    }
+}
+
+/// Disegna la colonna di destra: sezione AGENTI in alto (la sezione git la disegna l'explorer
+/// in fondo alla stessa colonna). Il pulsante «/» comprime/espande la colonna.
+pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &[AgentRow]) {
+    if r.w <= 0.0 || r.h <= 0.0 {
+        return;
+    }
+    d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
+    d.fill(r.x, r.y, 1.0, r.h, hex(t.surface));
+    d.push_clip(r.x + 1.0, r.y, r.w - 1.0, r.h);
+    let items = agent_items(st, agents.len());
+    let text_w = r.w - 34.0;
     for it in &items {
-        let y = top + it.y;
+        let y = r.y + it.y;
         match it.hit {
-            SidebarHit::Toggle => {
-                let g = if st.collapsed { "»" } else { "«" };
-                let tw = d.r.ui_text_width(g);
-                d.ui_text(g, (w - tw) / 2.0, y + 6.0, 24.0, 20.0, hex(t.muted));
-            }
-            SidebarHit::SectionWs => {
-                let arrow = if st.ws_folded { "▸" } else { "▾" };
-                d.ui_text(&format!("{arrow} WORKSPACE"), 12.0, y + 8.0, w, 20.0, hex(t.muted));
-                d.ui_text("«", w - 24.0, y + 6.0, 20.0, 20.0, hex(t.muted));
-            }
             SidebarHit::SectionAgents => {
-                d.fill(12.0, y - SECTION_GAP / 2.0, w - 24.0, 1.0, hex(t.surface));
                 let arrow = if st.agents_folded { "▸" } else { "▾" };
-                d.ui_text(&format!("{arrow} AGENTI"), 12.0, y + 8.0, w, 20.0, hex(t.muted));
+                let text_w = (r.w - 60.0).max(40.0);
+                d.ui_text(&format!("{arrow} {}", crate::entity::i18n::tr("AGENTI")), r.x + 12.0, y + 8.0, text_w, 20.0, hex(t.muted));
+                d.ui_text("«", r.x + r.w - 24.0, y + 6.0, 20.0, 20.0, hex(t.muted));
                 if agents.is_empty() && !st.agents_folded {
-                    d.ui_text("Nessun agente attivo", 28.0, y + HEADER_H + 4.0, text_w, 18.0, hex(t.muted));
-                }
-            }
-            SidebarHit::Workspace(i) => {
-                let Some(r) = ws.get(i) else { continue };
-                if r.active {
-                    d.fill(0.0, y, w - 1.0, it.h, hex(t.surface));
-                    d.fill(0.0, y, 3.0, it.h, hex(t.accent));
-                }
-                if st.collapsed {
-                    let letter = initial(&r.name);
-                    let lw = d.r.ui_text_width(&letter);
-                    d.fill(5.0, y + 7.0, 22.0, 22.0, hex(if r.active { t.bg } else { t.surface }));
-                    d.ui_text(&letter, 5.0 + (22.0 - lw) / 2.0, y + 9.0, 22.0, 18.0, hex(t.fg));
-                    if let Some(c) = r.dot {
-                        d.fill(22.0, y + 3.0, 8.0, 8.0, c);
-                    }
-                    d.ui_text(&r.shells.to_string(), 31.0, y + 10.0, 12.0, 16.0, hex(t.muted));
-                } else {
-                    d.fill(12.0, y + 10.0, 8.0, 8.0, r.dot.unwrap_or(hex(t.muted)));
-                    let mut shells = if r.shells == 1 { "1 shell".to_string() } else { format!("{} shell", r.shells) };
-                    if !r.branch.is_empty() {
-                        shells = format!("{shells} · ⎇ {}", r.branch);
-                    }
-                    d.ui_text(&r.name, 28.0, y + 4.0, text_w, 18.0, hex(t.fg));
-                    d.ui_text(&r.folder, 28.0, y + 21.0, text_w, 16.0, hex(t.muted));
-                    d.ui_text(&shells, 28.0, y + 37.0, text_w, 16.0, hex(t.muted));
+                    d.ui_text("Nessun agente attivo", r.x + 28.0, y + HEADER_H + 4.0, text_w, 18.0, hex(t.muted));
                 }
             }
             SidebarHit::Agent(i) => {
-                let Some(r) = agents.get(i) else { continue };
+                let Some(a) = agents.get(i) else { continue };
                 if st.collapsed {
                     if i == 0 {
-                        d.fill(8.0, y - SECTION_GAP / 2.0, w - 16.0, 1.0, hex(t.surface));
+                        d.fill(r.x + 8.0, y - SECTION_GAP / 2.0, r.w - 16.0, 1.0, hex(t.surface));
                     }
-                    if r.selected {
-                        d.fill(0.0, y, w - 1.0, it.h, hex(t.surface));
+                    if a.selected {
+                        d.fill(r.x + 1.0, y, r.w - 1.0, it.h, hex(t.surface));
                     }
-                    d.fill(8.0, y + 10.0, 8.0, 8.0, r.dot.unwrap_or(hex(t.muted)));
-                    d.ui_text(&initial(&r.title), 22.0, y + 5.0, 16.0, 18.0, hex(t.fg));
+                    d.fill(r.x + 8.0, y + 10.0, 8.0, 8.0, a.dot.unwrap_or(hex(t.muted)));
+                    d.ui_text(&initial(&a.title), r.x + 22.0, y + 5.0, 16.0, 18.0, hex(t.fg));
                 } else {
-                    if r.selected {
-                        d.fill(0.0, y, w - 1.0, it.h, hex(t.surface));
+                    if a.selected {
+                        d.fill(r.x + 1.0, y, r.w - 1.0, it.h, hex(t.surface));
                     }
-                    d.fill(12.0, y + 10.0, 8.0, 8.0, r.dot.unwrap_or(hex(t.muted)));
-                    d.ui_text(&r.title, 28.0, y + 4.0, text_w, 18.0, hex(t.fg));
-                    d.ui_text(&r.sub, 28.0, y + 21.0, text_w, 16.0, hex(t.muted));
+                    d.fill(r.x + 12.0, y + 10.0, 8.0, 8.0, a.dot.unwrap_or(hex(t.muted)));
+                    d.ui_text(&a.title, r.x + 28.0, y + 4.0, text_w, 18.0, hex(t.fg));
+                    d.ui_text(&a.sub, r.x + 28.0, y + 21.0, text_w, 16.0, hex(t.muted));
                 }
             }
+            _ => {}
         }
     }
     d.pop_clip();
-}
-
-/// Etichetta con nome e cartella accanto all'icona sotto il mouse (sidebar compressa).
-pub fn draw_sidebar_tip(d: &mut Draw, t: &Theme, st: SidebarState, top: f32, ws: &[WsRow], hover: usize) {
-    let (Some(r), true) = (ws.get(hover), st.collapsed && !st.hidden) else { return };
-    let Some(it) = sidebar_items(st, ws.len(), 0).into_iter().find(|i| i.hit == SidebarHit::Workspace(hover)) else { return };
-    let w = d.r.ui_text_width(&r.name).max(d.r.ui_text_width(&r.folder)) + 20.0;
-    let (x, y) = (st.width() + 2.0, top + it.y);
-    d.fill(x, y, w, 40.0, hex(t.mantle));
-    d.outline(x, y, w, 40.0, hex(t.surface), 1.0);
-    d.ui_text(&r.name, x + 10.0, y + 3.0, w - 12.0, 18.0, hex(t.fg));
-    d.ui_text(&r.folder, x + 10.0, y + 20.0, w - 12.0, 16.0, hex(t.muted));
 }
 
 #[cfg(test)]
@@ -651,11 +730,6 @@ mod tests {
     }
 
     #[test]
-    fn urgent_state() {
-        assert_eq!(urgent(["done", "blocked", "working"].into_iter()), Some("blocked"));
-        assert_eq!(urgent(std::iter::empty()), None);
-    }
-
     #[test]
     fn sidebar_state_cycle() {
         let mut s = SidebarState::default();
@@ -712,40 +786,27 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_hits_expanded() {
+    fn agent_hits_and_toggle() {
         let st = SidebarState::default();
-        // 2 workspace, 1 agente.
-        assert_eq!(sidebar_hit(st, 10.0, 5.0, 2, 1), Some(SidebarHit::SectionWs));
-        assert_eq!(sidebar_hit(st, SIDEBAR_W - 10.0, 5.0, 2, 1), Some(SidebarHit::Toggle));
-        assert_eq!(sidebar_hit(st, 10.0, HEADER_H + 1.0, 2, 1), Some(SidebarHit::Workspace(0)));
-        assert_eq!(sidebar_hit(st, 10.0, HEADER_H + WS_ROW_H + 1.0, 2, 1), Some(SidebarHit::Workspace(1)));
-        let ag = HEADER_H + 2.0 * WS_ROW_H + SECTION_GAP;
-        assert_eq!(sidebar_hit(st, 10.0, ag + 1.0, 2, 1), Some(SidebarHit::SectionAgents));
-        assert_eq!(sidebar_hit(st, 10.0, ag + HEADER_H + 1.0, 2, 1), Some(SidebarHit::Agent(0)));
-        assert_eq!(sidebar_hit(st, 10.0, ag + HEADER_H + AGENT_ROW_H + 1.0, 2, 1), None);
-        assert_eq!(sidebar_hit(st, 10.0, HEADER_H + 2.0 * WS_ROW_H + 1.0, 2, 1), None); // spazio fra le sezioni
-        assert_eq!(sidebar_hit(st, SIDEBAR_W + 1.0, 5.0, 2, 1), None);
+        assert_eq!(agents_hit(st, 10.0, 5.0, 1), Some(SidebarHit::SectionAgents));
+        assert_eq!(agents_hit(st, SIDEBAR_W - 10.0, 5.0, 1), Some(SidebarHit::Toggle));
+        assert_eq!(agents_hit(st, 10.0, HEADER_H + 1.0, 1), Some(SidebarHit::Agent(0)));
+        assert_eq!(agents_hit(st, 10.0, HEADER_H + AGENT_ROW_H + 1.0, 1), None);
+        assert_eq!(agents_hit(st, SIDEBAR_W + 1.0, 5.0, 1), None);
     }
 
     #[test]
-    fn sidebar_hits_folded_collapsed_hidden() {
-        // Sezione WORKSPACE ripiegata: gli agenti salgono.
-        let st = SidebarState { ws_folded: true, ..Default::default() };
-        assert_eq!(sidebar_hit(st, 10.0, HEADER_H + 1.0, 2, 1), None);
-        assert_eq!(sidebar_hit(st, 10.0, HEADER_H + SECTION_GAP + 1.0, 2, 1), Some(SidebarHit::SectionAgents));
+    fn agent_hits_folded_collapsed_hidden() {
         // AGENTI ripiegata: nessuna riga agente.
         let st = SidebarState { agents_folded: true, ..Default::default() };
-        let ag = HEADER_H + 2.0 * WS_ROW_H + SECTION_GAP;
-        assert_eq!(sidebar_hit(st, 10.0, ag + HEADER_H + 1.0, 2, 1), None);
-        // Compressa: pulsante in cima, righe da 36, agenti dopo il gap.
+        assert_eq!(agents_hit(st, 10.0, HEADER_H + 1.0, 1), None);
+        // Compressa: solo le iniziali, senza intestazione.
         let st = SidebarState { collapsed: true, ..Default::default() };
-        assert_eq!(sidebar_hit(st, 10.0, 5.0, 2, 1), Some(SidebarHit::Toggle));
-        assert_eq!(sidebar_hit(st, 10.0, HEADER_H + COL_WS_H + 1.0, 2, 1), Some(SidebarHit::Workspace(1)));
-        assert_eq!(sidebar_hit(st, 10.0, HEADER_H + 2.0 * COL_WS_H + SECTION_GAP + 1.0, 2, 1), Some(SidebarHit::Agent(0)));
-        assert_eq!(sidebar_hit(st, 60.0, 5.0, 2, 1), None);
+        assert_eq!(agents_hit(st, 10.0, 5.0, 1), Some(SidebarHit::Agent(0)));
+        assert_eq!(agents_hit(st, 10.0, COL_AGENT_H + 1.0, 1), None);
         // Nascosta: niente.
         let st = SidebarState { hidden: true, ..Default::default() };
-        assert_eq!(sidebar_hit(st, 10.0, 5.0, 2, 1), None);
+        assert_eq!(agents_hit(st, 10.0, 5.0, 1), None);
     }
 
     #[test]
@@ -757,7 +818,7 @@ mod tests {
         assert_eq!(program_choice(12), Some(Program::Codex));
         assert_eq!(program_choice(0), None); // titolo disabilitato
         assert_eq!(program_menu("C:\\x\\proj").items[0].label, "Avvia in proj");
-        assert_eq!(plus_menu().items.len(), 2);
+        assert_eq!(plus_menu().items.len(), 4);
     }
 
     #[test]

@@ -20,6 +20,8 @@ pub struct Colors {
     pub muted: u32,
     pub field: u32,
     pub accent: u32,
+    pub warn: u32,
+    pub err: u32,
 }
 
 struct Ui {
@@ -120,7 +122,7 @@ pub fn prompt(owner: HWND, title: &str, label: &str, initial: &str, colors: Colo
         UI.with(|u| {
             *u.borrow_mut() = Some(Ui {
                 label: label.to_string(),
-                hint: "Invio conferma · Esc annulla".into(),
+                hint: crate::entity::i18n::tr("Invio conferma · Esc annulla").into(),
                 colors,
                 bg: CreateSolidBrush(cref(colors.bg)),
                 field: CreateSolidBrush(cref(colors.field)),

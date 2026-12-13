@@ -198,6 +198,7 @@ fn theme_json(t: &Theme) -> Value {
         "ok": css(t.ok), "warn": css(t.warn), "err": css(t.err),
         "info": css(t.ansi[4]), "magenta": css(t.ansi[5]),
         "dark": is_dark(t.bg),
+        "lang": crate::entity::i18n::lang().id(),
     })
 }
 
@@ -1034,14 +1035,15 @@ pub fn normalize_url(input: &str) -> String {
 }
 
 fn status_text(s: COREWEBVIEW2_WEB_ERROR_STATUS) -> Option<&'static str> {
+    let tr = crate::entity::i18n::tr;
     Some(match s {
-        COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT => "connessione rifiutata",
-        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED => "connessione interrotta",
-        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET => "connessione reimpostata",
-        COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED => "rete non disponibile",
-        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => "nome host non risolto",
-        COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE => "server irraggiungibile",
-        COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => "tempo scaduto",
+        COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT => tr("connessione rifiutata"),
+        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED => tr("connessione interrotta"),
+        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET => tr("connessione reimpostata"),
+        COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED => tr("rete non disponibile"),
+        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => tr("nome host non risolto"),
+        COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE => tr("server irraggiungibile"),
+        COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => tr("tempo scaduto"),
         _ => return None,
     })
 }
@@ -1055,8 +1057,16 @@ fn html_escape(s: &str) -> String {
 fn error_page(url: &str, status: &str) -> String {
     let t = theme();
     let host = url.split("://").nth(1).unwrap_or(url).split(['/', '?', '#']).next().unwrap_or(url);
+    let host = html_escape(host);
+    let status = html_escape(status);
+    let i18n = crate::entity::i18n::fill;
+    let title = i18n("{} non risponde", &[&host]);
+    let heading = i18n("Nessuna risposta da <code>{}</code>", &[&host]);
+    let body = i18n("Il server non è raggiungibile ({}). Se lo stai ancora avviando, la pagina si carica da sola appena risponde.", &[&status]);
+    let retry = i18n("Nuovo tentativo tra <span id=\"s\">{}</span> s…", &["2"]);
+    let retry_now = crate::entity::i18n::tr("Riprova ora");
     format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="{scheme}"><title>{host} non risponde</title><style>
+        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="{scheme}"><title>{title}</title><style>
 html,body{{margin:0;height:100%;background:{bg};color:{fg};font:13px/1.5 'Segoe UI',system-ui,sans-serif}}
 .w{{display:flex;height:100%;align-items:center;justify-content:center}}
 .c{{max-width:560px;padding:24px}}
@@ -1068,18 +1078,16 @@ code{{font-family:'Cascadia Mono',Consolas,monospace;color:{accent}}}
 button{{margin-top:16px;background:{surface};color:{fg};border:1px solid {base};padding:5px 14px;font:inherit;cursor:pointer}}
 button:hover{{border-color:{accent}}}
 </style></head><body><div class="w"><div class="c">
-<h1>Nessuna risposta da <code>{host}</code></h1>
-<p>Il server non è raggiungibile ({status}). Se lo stai ancora avviando, la pagina si carica da sola appena risponde.</p>
-<p><span class="d"></span>Nuovo tentativo tra <span id="s">2</span> s…</p>
-<button id="r">Riprova ora</button>
+<h1>{heading}</h1>
+<p>{body}</p>
+<p><span class="d"></span>{retry}</p>
+<button id="r">{retry_now}</button>
 </div></div><script>
 function go(){{try{{chrome.webview.postMessage({{kind:'retry'}})}}catch(e){{}}}}
 var n=2,t=setInterval(function(){{n--;if(n<=0){{clearInterval(t);go()}}else document.getElementById('s').textContent=n}},1000);
 document.getElementById('r').onclick=go;
 </script></body></html>"#,
         scheme = if is_dark(t.bg) { "dark" } else { "light" },
-        host = html_escape(host),
-        status = html_escape(status),
         bg = css(t.bg),
         fg = css(t.fg),
         muted = css(t.muted),
@@ -1546,7 +1554,7 @@ impl Browser {
         select_font(dc, self.font);
         let inner = RECT { left: ar.left + self.px(10), top: ar.top, right: ar.right - self.px(8), bottom: ar.bottom };
         if self.addr.is_empty() && !self.addr_focused {
-            draw_text(dc, &inner, "Indirizzo  (Ctrl+L)", t.muted, false);
+            draw_text(dc, &inner, crate::entity::i18n::tr("Indirizzo  (Ctrl+L)"), t.muted, false);
         } else if self.addr_focused {
             // Mostra la coda del testo (dove si scrive), con il cursore.
             let avail = (inner.right - inner.left - self.px(4)).max(0);
@@ -1594,7 +1602,7 @@ impl Browser {
         select_font(dc, self.font);
         if errors.is_empty() {
             let r = RECT { left: x, top: list.top + self.px(4), right: list.right - self.px(PAD), bottom: list.top + self.px(4) + row_h };
-            draw_text(dc, &r, "Nessun errore di console o di rete.", t.muted, false);
+            draw_text(dc, &r, crate::entity::i18n::tr("Nessun errore di console o di rete."), t.muted, false);
         } else {
             let mut y = list.top + self.px(4) - self.panel_scroll;
             for e in &errors {
@@ -1622,7 +1630,7 @@ impl Browser {
         fill(dc, &RECT { bottom: hd.top + 1, ..hd }, t.base);
         fill(dc, &RECT { top: hd.bottom - 1, ..hd }, t.base);
         select_font(dc, self.font_bold);
-        let title = "Errori console e rete";
+        let title = crate::entity::i18n::tr("Errori console e rete");
         let tx = hd.left + self.px(PAD + 6);
         draw_text(dc, &RECT { left: tx, ..hd }, title, t.fg, false);
         let tw = text_width(dc, title);
@@ -1641,7 +1649,7 @@ impl Browser {
         } else {
             t.muted
         };
-        draw_text(dc, &cr, "Svuota", clear_color, true);
+        draw_text(dc, &cr, crate::entity::i18n::tr("Svuota"), clear_color, true);
 
         let xr = self.close_rect(pr);
         let close_hover = self.hover == Some(Hit::ClosePanel);

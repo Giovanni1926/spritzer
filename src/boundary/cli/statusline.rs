@@ -245,10 +245,10 @@ pub fn default_line(v: &Value) -> String {
         parts.push(format!("5h {:.0}%", l.used_percent));
     }
     if let Some(l) = &sl.seven_day {
-        parts.push(format!("sett. {:.0}%", l.used_percent));
+        parts.push(format!("{} {:.0}%", crate::entity::i18n::tr("sett."), l.used_percent));
     }
     if let Some(s) = &sl.spend {
-        parts.push(format!("spesa {:.0}%", s.used_percent));
+        parts.push(format!("{} {:.0}%", crate::entity::i18n::tr("spesa"), s.used_percent));
     }
     format!("{}\n", parts.join(" · "))
 }
@@ -303,12 +303,12 @@ pub(crate) fn read_settings(path: &Path) -> Result<Value, String> {
             }
             match serde_json::from_slice::<Value>(b) {
                 Ok(v) if v.is_object() => Ok(v),
-                Ok(_) => Err("settings.json non è un oggetto JSON".into()),
-                Err(e) => Err(format!("settings.json non valido: {e}")),
+                Ok(_) => Err(crate::entity::i18n::tr("settings.json non è un oggetto JSON").into()),
+                Err(e) => Err(crate::entity::i18n::fill("settings.json non valido: {}", &[&e.to_string()])),
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
-        Err(e) => Err(format!("lettura settings.json: {e}")),
+        Err(e) => Err(crate::entity::i18n::fill("lettura settings.json: {}", &[&e.to_string()])),
     }
 }
 
@@ -349,7 +349,7 @@ pub fn link(path: &Path, command: &str) -> Result<String, String> {
         write_settings(path, &v).map_err(|e| e.to_string())?;
         return Ok(String::new());
     }
-    backup(path).map_err(|e| format!("backup di settings.json: {e}"))?;
+    backup(path).map_err(|e| crate::entity::i18n::fill("backup di settings.json: {}", &[&e.to_string()]))?;
     // Il bridge è leggero: conserva `padding`/`refreshInterval` della statusLine precedente.
     let mut sl = json!({ "type": "command", "command": command });
     if let Some(o) = &old {
@@ -370,7 +370,7 @@ pub fn unlink(path: &Path, prev: &str) -> Result<(), String> {
     if !v["statusLine"]["command"].as_str().is_some_and(is_bridge_command) {
         return Ok(()); // già cambiata a mano: non si tocca
     }
-    backup(path).map_err(|e| format!("backup di settings.json: {e}"))?;
+    backup(path).map_err(|e| crate::entity::i18n::fill("backup di settings.json: {}", &[&e.to_string()]))?;
     let obj = v.as_object_mut().ok_or("settings.json non è un oggetto")?;
     match serde_json::from_str::<Value>(prev) {
         Ok(p) if p.is_object() => {
@@ -407,7 +407,7 @@ pub fn toggle(config: &mut Config, pending: &mut Option<Instant>) -> String {
     let Some(path) = claude_settings_path() else { return "USERPROFILE non impostato".into() };
     if !pending.is_some_and(|t| t.elapsed() < CONFIRM) {
         *pending = Some(Instant::now());
-        return format!("Premi di nuovo ←/→ per confermare la modifica di {}", path.display());
+        return crate::entity::i18n::fill("Premi di nuovo ←/→ per confermare la modifica di {}", &[&path.display().to_string()]);
     }
     *pending = None;
     match link_state(&path) {

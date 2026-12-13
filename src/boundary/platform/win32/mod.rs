@@ -3,6 +3,8 @@
 pub mod browser;
 pub mod clipboard;
 pub mod conpty;
+mod confirm;
+pub mod http;
 pub mod os;
 mod prompt;
 pub mod render;

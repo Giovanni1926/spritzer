@@ -43,7 +43,7 @@ pub struct MenuItem {
 
 impl MenuItem {
     pub fn new(id: u32, label: &str) -> Self {
-        Self { label: label.into(), id, enabled: true, ..Default::default() }
+        Self { label: crate::entity::i18n::tr_str(label).to_string(), id, enabled: true, ..Default::default() }
     }
     pub fn shortcut(mut self, s: &str) -> Self {
         self.shortcut = s.into();
@@ -58,7 +58,7 @@ impl MenuItem {
         self
     }
     pub fn sub(label: &str, items: Vec<MenuItem>) -> Self {
-        Self { label: label.into(), enabled: true, submenu: items, ..Default::default() }
+        Self { label: crate::entity::i18n::tr_str(label).to_string(), enabled: true, submenu: items, ..Default::default() }
     }
     pub fn separator() -> Self {
         Self { separator: true, ..Default::default() }

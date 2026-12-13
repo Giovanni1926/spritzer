@@ -38,7 +38,7 @@ girano.
 | `input` | `Event` (tasti, mouse, timer, IME, risvegli), `Reply`, `Handler`, `Waker`, `Mods` |
 | `app` | `App`: riceve gli `Event`, decide usando le entity, chiede ai boundary di mostrare |
 | `pty` | coda `Inbox` fra i thread dei processi e il thread UI |
-| `workspace` | workspace, programmi da avviare, sidebar |
+| `workspace` | workspace, programmi da avviare, colonne laterali (WORKSPACE e albero a sinistra; AGENTI a destra) |
 
 **Boundary** (`src/boundary`): interfaccia utente, sistemi esterni e sistema operativo.
 

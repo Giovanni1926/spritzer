@@ -37,6 +37,8 @@ pub enum Action {
     CopyMode,
     SidebarCollapse,
     SidebarHide,
+    /// Menu per scegliere il workspace attivo.
+    Workspaces,
     /// Invia al terminale il prefix stesso (es. `Ctrl+B Ctrl+B` -> ^B).
     SendPrefix,
     CopySelection,
@@ -87,6 +89,7 @@ const NAMES: &[(&str, Action)] = &[
     ("copy-mode", Action::CopyMode),
     ("sidebar-collapse", Action::SidebarCollapse),
     ("sidebar-hide", Action::SidebarHide),
+    ("workspaces", Action::Workspaces),
     ("send-prefix", Action::SendPrefix),
     ("copy", Action::CopySelection),
     ("copy-or-interrupt", Action::CopyOrInterrupt),
@@ -191,7 +194,7 @@ const PUNCT: &[(char, u16)] = &[
 pub fn parse_key(s: &str) -> Result<Binding, String> {
     let s = s.trim();
     if s.is_empty() {
-        return Err("tasto vuoto".into());
+        return Err(crate::entity::i18n::tr("tasto vuoto").into());
     }
     let (mods, key) = if s == "+" {
         ("", "+")
@@ -204,7 +207,7 @@ pub fn parse_key(s: &str) -> Result<Binding, String> {
     };
     let key = key.trim();
     if key.is_empty() {
-        return Err(format!("tasto mancante in \"{s}\""));
+        return Err(crate::entity::i18n::fill("tasto mancante in \"{}\"", &[s]));
     }
     let mut c = Chord::new(false, false, false, 0);
     let mut any_mod = false;
@@ -215,7 +218,7 @@ pub fn parse_key(s: &str) -> Result<Binding, String> {
                 "alt" => c.alt = true,
                 "shift" => c.shift = true,
                 "win" | "super" | "meta" | "cmd" => c.win = true,
-                other => return Err(format!("modificatore sconosciuto \"{other}\" in \"{s}\"")),
+                other => return Err(crate::entity::i18n::fill("modificatore sconosciuto \"{}\" in \"{}\"", &[other, s])),
             }
             any_mod = true;
         }
@@ -235,7 +238,7 @@ pub fn parse_key(s: &str) -> Result<Binding, String> {
     }
     let mut chars = key.chars();
     let (Some(ch), None) = (chars.next(), chars.next()) else {
-        return Err(format!("tasto sconosciuto \"{key}\""));
+        return Err(crate::entity::i18n::fill("tasto sconosciuto \"{}\"", &[key]));
     };
     if !any_mod {
         return Ok(Binding::Char(ch));
@@ -245,7 +248,7 @@ pub fn parse_key(s: &str) -> Result<Binding, String> {
     } else if let Some((_, vk)) = PUNCT.iter().find(|(p, _)| *p == ch) {
         *vk
     } else {
-        return Err(format!("tasto \"{ch}\" non usabile con modificatori"));
+        return Err(crate::entity::i18n::fill("tasto \"{}\" non usabile con modificatori", &[&ch.to_string()]));
     };
     Ok(Binding::Chord(c))
 }
@@ -253,7 +256,7 @@ pub fn parse_key(s: &str) -> Result<Binding, String> {
 /// Testo leggibile di un tasto (per i suggerimenti).
 pub fn label(b: &Binding) -> String {
     match b {
-        Binding::Char(' ') => "Spazio".into(),
+        Binding::Char(' ') => crate::entity::i18n::tr("Spazio").into(),
         Binding::Char(c) => c.to_string(),
         Binding::Chord(c) => {
             let mut s = String::new();
@@ -325,6 +328,7 @@ impl Keymap {
             ch(' ', Launcher),
             ch('s', SidebarCollapse),
             ch('S', SidebarHide),
+            ch('w', Workspaces),
             ch('N', BrowserForwardNotes),
             ch('E', BrowserErrors),
             ch('b', BrowserOpenClipboard),
@@ -366,22 +370,22 @@ impl Keymap {
         if let Some(p) = cfg.prefix.as_deref() {
             match parse_key(p) {
                 Ok(Binding::Chord(c)) => prefix = c,
-                Ok(_) => errs.push(format!("keys.prefix \"{p}\": serve un accordo (es. Ctrl+A)")),
-                Err(e) => errs.push(format!("keys.prefix: {e}")),
+                Ok(_) => errs.push(crate::entity::i18n::fill("keys.prefix \"{}\": serve un accordo (es. Ctrl+A)", &[p])),
+                Err(e) => errs.push(crate::entity::i18n::fill("keys.prefix: {}", &[&e])),
             }
         }
         let mut km = Self::with_prefix(prefix);
         for (k, v) in &cfg.prefix_bindings {
             match Self::entry(k, v) {
                 Ok((b, a)) => set(&mut km.prefix_table, b, a),
-                Err(e) => errs.push(format!("keys.prefix_bindings: {e}")),
+                Err(e) => errs.push(crate::entity::i18n::fill("keys.prefix_bindings: {}", &[&e])),
             }
         }
         for (k, v) in &cfg.bindings {
             match Self::entry(k, v) {
                 Ok((Binding::Chord(c), a)) => set(&mut km.direct, Binding::Chord(c), a),
-                Ok(_) => errs.push(format!("keys.bindings \"{k}\": serve un modificatore (es. Ctrl+{k})")),
-                Err(e) => errs.push(format!("keys.bindings: {e}")),
+                Ok(_) => errs.push(crate::entity::i18n::fill("keys.bindings \"{}\": serve un modificatore (es. Ctrl+{})", &[k, k])),
+                Err(e) => errs.push(crate::entity::i18n::fill("keys.bindings: {}", &[&e])),
             }
         }
         (km, errs)
@@ -430,6 +434,7 @@ impl Keymap {
     /// Testo di aiuto mostrato dopo il prefix, derivato dalla mappa.
     pub fn hint(&self) -> String {
         use Action::*;
+        let tr = crate::entity::i18n::tr;
         let mut parts: Vec<String> = Vec::new();
         let l = |a| self.first_label(a);
         let split: Vec<String> = [SplitVertical, SplitHorizontal].into_iter().filter_map(l).collect();
@@ -440,7 +445,7 @@ impl Keymap {
         let arrows = [VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN];
         let plain_arrows = focus.iter().zip(arrows).all(|(a, vk)| self.prefix_table.iter().any(|(b, x)| x == a && *b == Binding::Chord(Chord::new(false, false, false, vk))));
         if plain_arrows {
-            parts.push("frecce focus".into());
+            parts.push(tr("frecce focus").into());
         } else {
             let f: Vec<String> = focus.into_iter().filter_map(l).collect();
             if !f.is_empty() {
@@ -448,28 +453,30 @@ impl Keymap {
             }
         }
         for (a, t) in [
+            (Workspaces, tr("workspace")),
             (Zoom, "zoom"),
-            (ClosePane, "chiudi"),
+            (ClosePane, tr("chiudi")),
             (SwapPane, "swap"),
             (CopyMode, "copy mode"),
-            (Launcher, "avvia"),
-            (Usage, "consumo"),
-            (SidebarCollapse, "sidebar compr./espandi"),
-            (SidebarHide, "nascondi"),
+            (Launcher, tr("avvia")),
+            (Usage, tr("consumo")),
+            (SidebarCollapse, tr("sidebar compr./espandi")),
+            (SidebarHide, tr("nascondi")),
         ] {
             if let Some(k) = l(a) {
                 parts.push(format!("{k} {t}"));
             }
         }
-        format!("prefix: {}", parts.join(" · "))
+        format!("{} {}", tr("prefix:"), parts.join(" · "))
     }
 
     /// Suggerimento dopo `sidebar-collapse`/`sidebar-hide`.
     pub fn sidebar_hint(&self) -> String {
+        let tr = crate::entity::i18n::tr;
         let p = label(&Binding::Chord(self.prefix));
         let a = self.first_label(Action::SidebarCollapse).unwrap_or_else(|| "?".into());
         let b = self.first_label(Action::SidebarHide).unwrap_or_else(|| "?".into());
-        format!("{p} {a} comprimi/espandi, {p} {b} nascondi/mostra")
+        format!("{p} {a} {}, {p} {b} {}", tr("comprimi/espandi"), tr("nascondi/mostra"))
     }
 }
 
@@ -563,7 +570,7 @@ mod tests {
         assert_eq!(d("Ctrl+V"), Some(Action::Paste));
         assert_eq!(d("Ctrl+Shift+A"), Some(Action::SelectAll));
         assert_eq!(d("Ctrl+Shift+F"), Some(Action::Search));
-        assert_eq!(k.hint(), "prefix: % \" split · frecce focus · z zoom · x chiudi · o swap · [ copy mode · Spazio avvia · u consumo · s sidebar compr./espandi · S nascondi");
+        assert_eq!(k.hint(), "prefix: % \" split · frecce focus · w workspace · z zoom · x chiudi · o swap · [ copy mode · Spazio avvia · u consumo · s sidebar compr./espandi · S nascondi");
         let (k2, errs) = Keymap::from_config(&KeysConfig::default());
         assert!(errs.is_empty());
         assert_eq!(k2, k);
