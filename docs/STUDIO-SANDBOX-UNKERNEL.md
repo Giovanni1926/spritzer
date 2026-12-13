@@ -44,6 +44,30 @@ ConPTY come Claude Code, Codex o WSL.
   - senza runtime la voce è disattivata con la nota «serve Node 24.20+ o Deno».
 - Icona `Icon::Sandbox` (cubo bianco su blu Alpine) in `src/boundary/ui/icons.rs`.
 - Si esce con `poweroff` nella sandbox o `Ctrl+]`; il pane si chiude come per gli altri programmi.
+- Nome fisso «Linux sandbox» nell'intestazione e nel titolo (`Program::label`): il titolo della
+  console sarebbe il percorso di `cmd.exe`. Il kernel parte con `--append quiet` (con `--append`
+  la distribuzione va indicata, quindi `--distro alpine`).
+
+## Prova nell'app (2026-12-13, Deno 2.9.7)
+
+Dal menu `▾` → «Linux sandbox»: Alpine al prompt in circa un secondo dentro il pane. Provati
+`uname`, `ls /work` (cartella del pane), `touch /work/…` rifiutato (sola lettura), `/tmp`
+scrivibile, `apk` che scarica pacchetti (rete TCP attiva; il `ping` ICMP no), `stty size`
+che segue il resize del pane (52×80 → 52×161 con lo zoom), `top` a schermo intero, `poweroff`
+che chiude il pane.
+
+## Perché parte così in fretta
+
+- Niente firmware, BIOS né bootloader: l'host chiama direttamente l'ingresso del kernel, che arriva
+  a `/init` in circa 70-100 ms.
+- Nessun hardware da sondare: i driver sono virtuali (`kwblk`, `kwnet`, `kwtty`…) e rispondono
+  subito, senza attese di timeout come su una macchina vera.
+- Il kernel è già WebAssembly: V8 lo compila al volo con il compilatore di base (Liftoff) e
+  ottimizza dopo, in background.
+- Immagine minuscola: Alpine è un erofs di 3,9 MB montato in sola lettura, con le modifiche in
+  memoria; non si copia né si decomprime un disco.
+- Init leggero: busybox e una shell, nessun servizio di sistema.
+- Dal secondo avvio pacchetto e immagine sono in cache: non si scarica nulla.
 
 La versione del pacchetto è fissata in `UNKERNEL_PACKAGE`: unkernel pubblica versioni frequenti
 e una nuova va provata prima di adottarla.

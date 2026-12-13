@@ -1028,7 +1028,8 @@ impl App {
     /// Nome mostrato nell'intestazione del pane.
     fn pane_name(&self, id: PaneId) -> String {
         let Some(p) = self.panes.get(&id) else { return "shell".into() };
-        header::display_name(self.names.get(&id).map(String::as_str), p.app(), &p.vt.title, &p.cwd)
+        let custom = self.names.get(&id).map(String::as_str).or(p.program.label());
+        header::display_name(custom, p.app(), &p.vt.title, &p.cwd)
     }
 
     /// Pane la cui intestazione contiene il punto (DIP).
@@ -1944,7 +1945,7 @@ impl App {
     }
 
     fn update_title(&self) {
-        let title = self.focused().map(|p| p.vt.title.clone()).filter(|t| !t.is_empty());
+        let title = self.focused().map(|p| p.program.label().map_or_else(|| p.vt.title.clone(), str::to_string)).filter(|t| !t.is_empty());
         let text = match title {
             Some(t) => format!("{t} — spritzer"),
             None => "spritzer".to_string(),

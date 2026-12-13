@@ -259,12 +259,15 @@ fn node_version(s: &str) -> Option<(u32, u32)> {
 }
 
 /// Riga di comando (senza `cmd /c`) della sandbox Linux: Alpine in unkernel, con la cartella
-/// Windows `cwd` montata in sola lettura su `/work`. Senza runtime rilevato si prova `npx`.
+/// Windows `cwd` montata in sola lettura su `/work` e il log di boot del kernel spento
+/// (`--append quiet`; con `--append` la distribuzione va indicata). Senza runtime rilevato si
+/// prova `npx`.
 pub fn sandbox_command(runtime: Option<&SandboxRuntime>, cwd: &str) -> String {
     let mut s = match runtime {
         Some(SandboxRuntime::Deno(found)) => resolve_command(&format!("deno run -A npm:{UNKERNEL_PACKAGE}"), Some(found)),
         _ => format!("npx -y {UNKERNEL_PACKAGE}"),
     };
+    s.push_str(" --distro alpine --append quiet");
     if !cwd.is_empty() {
         s.push_str(" --mount ");
         // Barra finale tolta, tranne nella radice di un disco (`C:\`).
@@ -488,12 +491,14 @@ mod tests {
         assert!(node_version("v22.20.0").unwrap() < NODE_MIN && (25, 0) >= NODE_MIN);
         assert_eq!(node_version("boh"), None);
         let pkg = UNKERNEL_PACKAGE;
-        assert_eq!(sandbox_command(Some(&SandboxRuntime::Node), ""), format!("npx -y {pkg}"));
-        assert_eq!(sandbox_command(None, "C:\\src\\"), format!("npx -y {pkg} --mount C:\\src:/work:ro"));
+        let q = "--distro alpine --append quiet";
+        assert_eq!(sandbox_command(Some(&SandboxRuntime::Node), ""), format!("npx -y {pkg} {q}"));
+        assert_eq!(sandbox_command(None, "C:\\src\\"), format!("npx -y {pkg} {q} --mount C:\\src:/work:ro"));
+        assert_eq!(sandbox_command(None, "D:\\"), format!("npx -y {pkg} {q} --mount D:\\:/work:ro"));
         let deno = SandboxRuntime::Deno(Found::At(PathBuf::from("C:\\Users\\Mario Rossi\\.deno\\bin\\deno.exe")));
         assert_eq!(
             sandbox_command(Some(&deno), "C:\\Users\\Mario Rossi"),
-            format!("\"C:\\Users\\Mario Rossi\\.deno\\bin\\deno.exe\" run -A npm:{pkg} --mount \"C:\\Users\\Mario Rossi:/work:ro\"")
+            format!("\"C:\\Users\\Mario Rossi\\.deno\\bin\\deno.exe\" run -A npm:{pkg} {q} --mount \"C:\\Users\\Mario Rossi:/work:ro\"")
         );
     }
 

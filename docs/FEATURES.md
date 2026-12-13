@@ -48,6 +48,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Voce «Linux sandbox» con icona nel menu `+`/`▾` e nel launcher; avvia `unkernel` in una ConPTY come gli altri programmi (da verificare)
   - [X] Rilevamento del runtime all'avvio: Node 24.20+ (`npx`) o Deno; senza runtime la voce è disattivata con «serve Node 24.20+ o Deno» (da verificare)
   - [X] Cartella del pane montata in sola lettura su `/work` nella sandbox (da verificare)
+  - [X] Intestazione, tab e titolo della finestra «Linux sandbox» invece del percorso di `cmd.exe`; boot senza log del kernel (`--append quiet`) (da verificare)
   - [ ] Scelta della distribuzione (Alpine, Debian, busybox) e mount in scrittura, da impostazioni
   - [ ] Avviso nel pane al primo avvio mentre si scaricano pacchetto e immagine (~4 MB Alpine)
 

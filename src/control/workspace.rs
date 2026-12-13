@@ -106,6 +106,15 @@ impl Program {
         }
     }
 
+    /// Nome fisso dell'intestazione (al posto del titolo della console, che per i programmi
+    /// avviati con `cmd /c` è il percorso di `cmd.exe`); un nome scelto dall'utente vince.
+    pub fn label(&self) -> Option<&'static str> {
+        match self {
+            Program::Sandbox => Some("Linux sandbox"),
+            _ => None,
+        }
+    }
+
     /// Nome dell'app per il riconoscimento degli agenti quando il programma non invia OSC 7501.
     pub fn app(&self) -> Option<&'static str> {
         match self {
@@ -693,6 +702,8 @@ mod tests {
         assert_eq!(tpl.app(), None);
         assert_eq!(Program::Template { name: "R".into(), command: "claude /review".into() }.app(), Some("claude-code"));
         assert_eq!(serde_json::to_value(Program::Claude).unwrap(), "claude");
+        assert_eq!(serde_json::to_value(Program::Sandbox).unwrap(), "sandbox");
+        assert_eq!((Program::Sandbox.label(), Program::Shell.label()), (Some("Linux sandbox"), None));
     }
 
     #[test]
