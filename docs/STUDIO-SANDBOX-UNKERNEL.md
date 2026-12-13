@@ -39,14 +39,17 @@ ConPTY come Claude Code, Codex o WSL.
   - il thread di rilevamento all'avvio cerca il runtime: `node --version` ≥ 24.20, altrimenti
     `deno` nel PATH o nelle cartelle note (WinGet, `~\.deno\bin`, …);
   - `sandbox_command` costruisce la riga di comando:
-    - Node: `npx -y unkernel@<versione> --mount <cartella>:/work:ro`
-    - Deno: `deno run -A npm:unkernel@<versione> --mount <cartella>:/work:ro`
+    - Node: `npx -y unkernel@<versione> --distro alpine --append quiet --mount <cartella>:/work:ro`
+    - Deno: `deno run -A npm:unkernel@<versione> --distro alpine --append quiet --mount <cartella>:/work:ro`
   - senza runtime la voce è disattivata con la nota «serve Node 24.20+ o Deno».
 - Icona `Icon::Sandbox` (cubo bianco su blu Alpine) in `src/boundary/ui/icons.rs`.
 - Si esce con `poweroff` nella sandbox o `Ctrl+]`; il pane si chiude come per gli altri programmi.
 - Nome fisso «Linux sandbox» nell'intestazione e nel titolo (`Program::label`): il titolo della
   console sarebbe il percorso di `cmd.exe`. Il kernel parte con `--append quiet` (con `--append`
   la distribuzione va indicata, quindi `--distro alpine`).
+
+La versione del pacchetto è fissata in `UNKERNEL_PACKAGE`: unkernel pubblica versioni frequenti
+e una nuova va provata prima di adottarla.
 
 ## Prova nell'app (2026-12-13, Deno 2.9.7)
 
@@ -68,9 +71,6 @@ che chiude il pane.
   memoria; non si copia né si decomprime un disco.
 - Init leggero: busybox e una shell, nessun servizio di sistema.
 - Dal secondo avvio pacchetto e immagine sono in cache: non si scarica nulla.
-
-La versione del pacchetto è fissata in `UNKERNEL_PACKAGE`: unkernel pubblica versioni frequenti
-e una nuova va provata prima di adottarla.
 
 ## Alternative valutate
 
