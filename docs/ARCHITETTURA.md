@@ -13,7 +13,7 @@ src/
     ├── system/      sistemi esterni: git, consumo agenti, disco, programmi installati
     ├── cli/         sottocomandi usati da altri programmi: statusline, hook, mcp
     └── platform/    adattatori del sistema operativo
-        ├── mod.rs       facciata neutra: gfx, window, pty, clipboard, browser, sound, os
+        ├── mod.rs       facciata neutra: gfx, window, pty, clipboard, browser, sandbox, sound, os
         └── win32/       implementazione Windows (Win32, Direct2D, ConPTY, WebView2)
 ```
 
@@ -80,6 +80,7 @@ Un port (macOS, Linux) aggiunge `boundary/platform/<sistema>/` e lo riesporta in
 | `pty` | `Pty`, `Spawn`, `Job` | ConPTY + Job Object | `openpty`/`forkpty`, portable-pty |
 | `clipboard` | `get_text`, `set_text` | `CF_UNICODETEXT` | arboard |
 | `browser` | pannello del browser di debug | WebView2 | wry (WKWebView, WebKitGTK) |
+| `sandbox` | `Sandbox`, `Spec` (Linux sandbox: unkernel, output nell'`Inbox` come la PTY) | WebView2 nascosto + file inclusi | stessa pagina host in wry (JSPI: Chromium; WebKit non ancora) |
 | `sound` | suoni di notifica | `PlaySoundW` | rodio, cpal |
 | `os` | processi senza console, fuso orario, distribuzioni WSL, canale hook → finestra | `CREATE_NO_WINDOW`, `GetTimeZoneInformation`, registro, `WM_COPYDATA` | flag vuoti, `localtime_r`, nessuna distribuzione, socket Unix |
 

@@ -74,8 +74,8 @@ pub enum Program {
     Codex,
     /// Shell WSL nella distribuzione indicata.
     Wsl(String),
-    /// Sandbox Linux: Alpine nel kernel Linux in WebAssembly di unkernel, con la cartella del
-    /// pane montata in sola lettura su `/work`.
+    /// Sandbox Linux: Alpine nel kernel Linux in WebAssembly di unkernel, eseguito nel WebView2
+    /// dell'app, con la cartella del pane montata in sola lettura su `/work`.
     Sandbox,
     /// Template del launcher (src/entity/config.rs): comando eseguito con cmd /c.
     Template { name: String, command: String },
@@ -91,10 +91,8 @@ impl Program {
             Program::Claude => crate::boundary::system::programs::agent_command(config.claude_command.trim(), true),
             Program::Codex => crate::boundary::system::programs::agent_command(config.codex_command.trim(), false),
             Program::Wsl(distro) => return crate::boundary::system::programs::wsl_command(distro, cwd),
-            Program::Sandbox => {
-                let det = crate::boundary::system::programs::detected().and_then(|d| d.sandbox.as_ref());
-                crate::boundary::system::programs::sandbox_command(det, cwd)
-            }
+            // Nessun processo: la sandbox gira nel WebView2 (src/boundary/platform/win32/sandbox).
+            Program::Sandbox => return "Linux sandbox (unkernel)".into(),
             Program::Template { command, .. } => command.trim().to_string(),
         };
         if !cmd.is_empty() {
@@ -726,12 +724,12 @@ mod tests {
     fn wsl_entries_grouped_in_menu() {
         use crate::boundary::system::programs::{Detected, Distro, Found, programs_from};
         let d = |n: &str| Distro { name: n.into(), default: false };
-        let one = Detected { claude: Found::Missing, codex: Found::InPath, wsl: vec![d("Ubuntu")], sandbox: None };
+        let one = Detected { claude: Found::Missing, codex: Found::InPath, wsl: vec![d("Ubuntu")] };
         let items = items_for(&programs_from(Some(&one)));
         assert_eq!(items.len(), 5);
         assert!(!items[1].enabled);
         assert_eq!(items[1].shortcut, crate::boundary::system::programs::NOT_INSTALLED);
-        assert_eq!((items[3].label.as_str(), items[3].enabled), ("Linux sandbox", false));
+        assert_eq!((items[3].label.as_str(), items[3].enabled), ("Linux sandbox", true));
         assert_eq!((items[4].label.as_str(), items[4].id), ("WSL · Ubuntu", ID_PROGRAM + 4));
         let two = Detected { wsl: vec![d("Debian"), d("Ubuntu")], ..one };
         let items = items_for(&programs_from(Some(&two)));
@@ -748,7 +746,6 @@ mod tests {
         assert_eq!(short_path("D:\\a\\b\\c\\d", ""), "…\\c\\d");
     }
 
-    #[test]
     #[test]
     fn sidebar_state_cycle() {
         let mut s = SidebarState::default();

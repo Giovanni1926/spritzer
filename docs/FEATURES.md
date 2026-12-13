@@ -45,19 +45,23 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Scelta della distribuzione tra quelle installate (Ubuntu, Debian, ecc.) (da verificare)
 - [X] Icona accanto a ogni voce nella scelta di agente o shell (PowerShell, Claude Code, Codex, WSL e le singole distribuzioni) (da verificare)
 - [ ] Finestra «Linux sandbox» (unkernel: kernel Linux in WebAssembly, Alpine aarch64) tra i programmi del `+`, studio in [STUDIO-SANDBOX-UNKERNEL.md](STUDIO-SANDBOX-UNKERNEL.md)
-  - [X] Voce «Linux sandbox» con icona nel menu `+`/`▾` e nel launcher; avvia `unkernel` in una ConPTY come gli altri programmi (da verificare)
-  - [X] Rilevamento del runtime all'avvio: Node 24.20+ (`npx`) o Deno; senza runtime la voce è disattivata con «serve Node 24.20+ o Deno» (da verificare)
-  - [X] Cartella del pane montata in sola lettura su `/work` nella sandbox (da verificare)
-  - [X] Intestazione, tab e titolo della finestra «Linux sandbox» invece del percorso di `cmd.exe`; boot senza log del kernel (`--append quiet`) (da verificare)
-  - [ ] Scelta della distribuzione (Alpine, Debian, busybox) e mount in scrittura, da impostazioni
-  - [ ] Avviso nel pane al primo avvio mentre si scaricano pacchetto e immagine (~4 MB Alpine)
-  - [ ] Sandbox autonoma, senza Node né Deno sulla macchina: unkernel nel WebView2 di spritzer, file inclusi nell'app (vedi studio)
-    - [ ] Pane con un'uscita diversa dalla ConPTY (scrittura, resize, uscita) per collegare un kernel in WebView2
-    - [ ] WebView2 nascosto che ospita i kernel (modalità worker, uno per pane), file serviti da `WebResourceRequested` con supporto Range
-    - [ ] Ponte output/input/resize/uscita fra pagina e pane (`postMessage` / `PostWebMessageAsString`)
-    - [ ] File di unkernel (kernel, SDK web, Alpine) inclusi nell'exe compressi e licenze GPL/MIT allegate
-    - [ ] Cartella del pane su `/work` in sola lettura tramite un file system JS servito dall'app
-    - [ ] Rete: server Wisp locale nell'app (WebSocket → TCP)
+  - [X] Voce «Linux sandbox» con icona nel menu `+`/`▾` e nel launcher, sempre disponibile (da verificare)
+  - [ ] ~~Avvio della CLI `unkernel` in una ConPTY con Node 24.20+ (`npx`) o Deno rilevati all'avvio~~ (scartata: la sandbox deve funzionare senza runtime esterni, sostituita da unkernel nel WebView2)
+  - [X] Intestazione, tab e titolo della finestra «Linux sandbox» invece del percorso di `cmd.exe`; boot senza log del kernel (`cmdline: quiet`) (da verificare)
+  - [ ] ~~Avviso nel pane al primo avvio mentre si scaricano pacchetto e immagine~~ (scartata: i file sono inclusi nell'exe, non si scarica nulla)
+  - [X] Sandbox autonoma, senza Node né Deno sulla macchina: unkernel nel WebView2 di spritzer, file inclusi nell'app (da verificare)
+    - [X] Pane con un'uscita diversa dalla ConPTY (scrittura, resize, uscita) per collegare un kernel in WebView2 (da verificare)
+    - [X] WebView2 nascosto che ospita i kernel (modalità worker, uno per pane), file serviti da `WebResourceRequested` con supporto Range (da verificare)
+    - [X] Ponte output/input/resize/uscita fra pagina e pane (`postMessage` / `PostWebMessageAsJson`); resize e tasti arrivati durante il boot applicati appena il kernel è pronto (da verificare)
+    - [X] File di unkernel (kernel, SDK web, Alpine) inclusi nell'exe compressi (+9,5 MB) e licenze GPL/MIT allegate in `assets/unkernel/` (da verificare)
+    - [X] Cartella del pane su `/work` in sola lettura tramite un file system JS servito dall'app (da verificare)
+    - [X] Rete: server Wisp locale nell'app (WebSocket → TCP/UDP, solo 127.0.0.1, percorso con gettone casuale) (da verificare)
+    - [X] Errore di avvio mostrato in rosso nel pane, che si chiude al primo tasto (da verificare)
+  - [ ] Montare `/work` solo per cartelle di progetto (non la home né la radice di un disco), per non esporre `.ssh`, `AppData` e token
+  - [ ] Impostazioni `[sandbox]` in `config.toml`: memoria, CPU, rete sì/no, mount (nessuno / cartella del pane / cartella fissa), sola lettura o scrittura, utente
+  - [ ] Disco dati persistente e snapshot (ambienti pronti che ripartono subito)
+  - [ ] Inoltro di porte dalla sandbox a Windows (server di prova visibili nel browser di debug)
+  - [ ] Strumento MCP per far eseguire agli agenti comandi nella sandbox (`vm.exec`)
 
 ## Tab, workspace e persistenza
 - [X] Tab: nuova, successiva/precedente, `1-9`, chiusura, click sulla barra, pulsante `+` (da verificare)

@@ -160,3 +160,43 @@ vanno allegati i testi di licenza (GPL-2.0, MIT dell'SDK, `THIRD-PARTY.md` del p
 l'indicazione di dove trovare i sorgenti della versione inclusa. È aggregazione (programmi
 separati che girano nella VM), non collegamento: il codice di spritzer non diventa GPL.
 
+## Implementazione (2026-12-13)
+
+Scelta: file inclusi nell'exe. Il percorso con la CLI in ConPTY e Node/Deno è stato tolto.
+
+| Pezzo | File |
+|---|---|
+| File di unkernel compressi + licenze | `assets/unkernel/` |
+| Decompressione e tabella dei file serviti | `src/boundary/platform/win32/sandbox/assets.rs` |
+| Thread, WebView2 nascosto, `WebResourceRequested`, ponte dei messaggi | `src/boundary/platform/win32/sandbox/mod.rs` |
+| Pagina host: un kernel per pane, `HostFs` per `/work` | `src/boundary/platform/win32/sandbox/host.js` |
+| `/work` in sola lettura lato app | `src/boundary/platform/win32/sandbox/fs.rs` |
+| Rete: server Wisp v1 | `src/boundary/system/wisp.rs` |
+| Pane con ConPTY o sandbox | `src/control/app.rs` (`PaneIo`) |
+
+Exe release: da ~24 MB a 33,7 MB.
+
+Provato nell'app: due sandbox insieme, `uname`, `ls /work`, `touch /work/x` rifiutato,
+`wget http://example.com` (DNS su UDP e HTTP su TCP via Wisp), `stty size` uguale alla
+dimensione del pane anche se il resize arriva durante il boot.
+
+### Come viene disegnata
+
+Il WebView2 della sandbox non si vede mai: non disegna niente. Il terminale è quello di
+spritzer, come per PowerShell o Claude Code.
+
+1. Il guest (busybox, la shell, `top`…) scrive sul suo terminale Linux (`hvc0`/kwtty). Sono
+   byte con sequenze ANSI, gli stessi che manderebbe a un terminale vero.
+2. Il kernel gira in un Web Worker del WebView2 nascosto; `vm.onOutput` consegna quei byte
+   alla pagina host, che li manda all'app in base64 (`chrome.webview.postMessage`).
+3. Il thread `spritzer-sandbox` li riceve (`WebMessageReceived`) e li accoda nell'`Inbox` con la
+   chiave del pane: lo stesso punto in cui arriva l'output di una ConPTY.
+4. Il thread UI svuota l'`Inbox` e passa i byte a `VtPane` (libghostty-vt), che interpreta le
+   sequenze e aggiorna la griglia di celle.
+5. Il renderer Direct2D/DirectWrite di spritzer disegna la griglia: glifi, colori del tema,
+   cursore, selezione, scrollback.
+
+Al contrario, i tasti premuti nel pane diventano byte (encoder di libghostty), vanno alla pagina
+con `PostWebMessageAsJson` e al kernel con `vm.write`; il resize del pane arriva con
+`vm.resize`, che manda SIGWINCH alla shell.
+

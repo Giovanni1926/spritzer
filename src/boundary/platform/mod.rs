@@ -17,7 +17,7 @@
 mod win32;
 
 #[cfg(windows)]
-pub use win32::{browser, clipboard, conpty as pty, http, os, render as gfx, sound, window};
+pub use win32::{browser, clipboard, conpty as pty, http, os, render as gfx, sandbox, sound, window};
 
 #[cfg(not(windows))]
 compile_error!(

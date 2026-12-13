@@ -25,6 +25,10 @@ merman = { version = "=0.12.3", optional = true, default-features = false, featu
     "diagram-git-graph", "diagram-timeline", "diagram-journey",
 ] }
 # Immagini SVG dell'anteprima (badge dei README): la stessa copia di resvg usata da merman.
+# Linux sandbox (src/boundary/platform/win32/sandbox): file di unkernel compressi nell'eseguibile
+# e byte del terminale in base64 fra l'app e la pagina WebView2. Già nel grafo delle dipendenze.
+flate2 = "1"
+base64 = "0.23"
 resvg = { package = "merman-resvg", version = "=0.50.1", default-features = false, features = ["text", "system-fonts"] }
 
 # Adattatore Windows (src/boundary/platform/win32): solo su Windows, così entity, control e

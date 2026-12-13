@@ -8,5 +8,6 @@ pub mod http;
 pub mod os;
 mod prompt;
 pub mod render;
+pub mod sandbox;
 pub mod sound;
 pub mod window;

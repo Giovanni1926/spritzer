@@ -6,6 +6,7 @@
 
 use crate::boundary::platform::gfx::{Renderer, hex, rgb};
 use crate::boundary::platform::pty::{Job, Pty, Spawn};
+use crate::boundary::platform::sandbox::{self, Sandbox};
 use crate::boundary::platform::window::{self, PromptColors, Window};
 use crate::boundary::platform::{browser, clipboard, sound};
 use crate::boundary::system::persist::{self, Saved, SavedPane};
@@ -124,9 +125,40 @@ struct TabBar {
     end: f32,
 }
 
+/// Da dove arriva il terminale di un pane: un processo in una ConPTY o una sandbox Linux
+/// (unkernel in WebView2). L'output di entrambi arriva nell'`Inbox` con la chiave del pane.
+enum PaneIo {
+    Pty(Pty),
+    Sandbox(Sandbox),
+}
+
+impl PaneIo {
+    fn write(&self, bytes: &[u8]) -> std::io::Result<()> {
+        match self {
+            PaneIo::Pty(p) => p.write(bytes),
+            PaneIo::Sandbox(s) => s.write(bytes),
+        }
+    }
+
+    fn resize(&self, cols: u16, rows: u16) {
+        match self {
+            PaneIo::Pty(p) => p.resize(cols, rows),
+            PaneIo::Sandbox(s) => s.resize(cols, rows),
+        }
+    }
+
+    /// «pid N» per un processo, «sandbox» per una sandbox.
+    fn label(&self) -> String {
+        match self {
+            PaneIo::Pty(p) => format!("pid {}", p.pid),
+            PaneIo::Sandbox(_) => "sandbox".into(),
+        }
+    }
+}
+
 struct PaneState {
     vt: VtPane,
-    pty: Pty,
+    pty: PaneIo,
     /// Programma con cui il pane è stato avviato (si riavvia uguale alla riapertura).
     program: Program,
     /// Stato agente: idle/working/done/blocked/error. Da OSC 7501 o, per Claude Code e Codex
@@ -1452,7 +1484,12 @@ impl App {
         // Per il bridge degli hook di Claude Code (src/boundary/cli/hook.rs): finestra e pane di destinazione.
         let env = [(crate::boundary::cli::hook::ENV_HWND, self.win.id().to_string()), (crate::boundary::cli::hook::ENV_PANE, id.0.to_string())];
         let spec = Spawn { command_line: &command_line, cwd: &cwd, cols, rows, env: &env };
-        let pty = Pty::spawn(&spec, self.job.as_ref(), self.inbox.clone(), id.0).map_err(|e| format!("{command_line}: {e}"))?;
+        let pty = if program == Program::Sandbox {
+            let spec = sandbox::Spec { cwd: &cwd, cols, rows, wisp: crate::boundary::system::wisp::url() };
+            PaneIo::Sandbox(Sandbox::spawn(&spec, self.inbox.clone(), id.0).map_err(|e| format!("Linux sandbox: {e}"))?)
+        } else {
+            PaneIo::Pty(Pty::spawn(&spec, self.job.as_ref(), self.inbox.clone(), id.0).map_err(|e| format!("{command_line}: {e}"))?)
+        };
         let mut vt = VtPane::new(cols, rows, self.config.scrollback).map_err(|e| format!("{e:?}"))?;
         apply_theme_to(&mut vt, self.theme);
         let state = PaneState { vt, pty, program, state: None, reported_app: None, reported: false, infer: Infer::default(), cwd };
@@ -2918,7 +2955,7 @@ impl App {
                 let state = p.state.as_deref().map(|s| format!(" · {s}")).unwrap_or_default();
                 Some(workspace::AgentRow {
                     title: format!("{title}{state}"),
-                    sub: format!("pid {} · {} · {}", p.pty.pid, self.tabs[ti].name, workspace::basename(&p.cwd)),
+                    sub: format!("{} · {} · {}", p.pty.label(), self.tabs[ti].name, workspace::basename(&p.cwd)),
                     dot: state_color(t, p.state.as_deref()),
                     selected: ti == self.active && id == focus,
                 })
@@ -2931,7 +2968,7 @@ impl App {
             return self.status_msg.clone();
         }
         let Some(p) = self.focused() else { return String::new() };
-        let mut s = format!("● pid {}", p.pty.pid);
+        let mut s = format!("● {}", p.pty.label());
         if let Some(app) = p.app() {
             s.push_str(&format!("  ·  {app}"));
         }

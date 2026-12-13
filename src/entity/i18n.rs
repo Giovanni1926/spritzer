@@ -108,7 +108,7 @@ static EN: &[(&str, &str)] = &[
     // Programmi avviabili.
     ("non installato", "not installed"),
     ("predefinita", "default"),
-    ("serve Node 24.20+ o Deno", "needs Node 24.20+ or Deno"),
+    ("premi un tasto per chiudere", "press a key to close"),
     // Launcher.
     ("Avvia programma o template…", "Launch a program or template…"),
     ("Nessun risultato", "No results"),

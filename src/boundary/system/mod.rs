@@ -6,3 +6,4 @@ pub mod md_assets;
 pub mod persist;
 pub mod programs;
 pub mod usage;
+pub mod wisp;
