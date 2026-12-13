@@ -37,6 +37,7 @@ mod ime;
 mod links;
 mod selection;
 mod search;
+mod ssh_settings;
 
 /// Intervallo minimo fra due frame dovuti all'output dei pane (~120 al secondo).
 const MIN_FRAME: Duration = Duration::from_millis(8);
@@ -98,6 +99,10 @@ const SETTINGS_ROWS: [&str; 14] = [
     // Riga 13: lingua dell'interfaccia (src/entity/i18n.rs).
     "Lingua",
 ];
+/// Schede del pannello impostazioni (nell'intestazione; PgSu/PgGiù per cambiarle).
+const SETTINGS_PAGES: [&str; 2] = ["Generali", "SSH"];
+/// Scheda «SSH»: src/control/app/ssh_settings.rs.
+const SETTINGS_PAGE_SSH: usize = 1;
 
 /// Come interpretare l'id scelto nel menu a comparsa aperto.
 enum MenuCtx {
@@ -201,6 +206,10 @@ struct App {
     theme: &'static Theme,
     /// Pannello impostazioni aperto: riga selezionata.
     settings: Option<usize>,
+    /// Scheda del pannello impostazioni (indice in `SETTINGS_PAGES`).
+    settings_page: usize,
+    /// Scheda «SSH» delle impostazioni (src/control/app/ssh_settings.rs).
+    ssh_ui: ssh_settings::SshUi,
     fonts: Vec<String>,
     /// Explorer a destra, editor di file e anteprima Markdown (src/boundary/ui/explorer).
     explorer: crate::boundary::ui::explorer::Explorer,
@@ -279,6 +288,8 @@ pub fn run() -> Result<(), String> {
             keymap,
             theme,
             settings: None,
+            settings_page: 0,
+            ssh_ui: ssh_settings::SshUi::default(),
             fonts: Vec::new(),
             usage: usage::Monitor::new(waker.clone()),
             usage_panel: crate::boundary::ui::usage_panel::Panel::new(waker.clone()),
@@ -1028,7 +1039,8 @@ impl App {
     /// Nome mostrato nell'intestazione del pane.
     fn pane_name(&self, id: PaneId) -> String {
         let Some(p) = self.panes.get(&id) else { return "shell".into() };
-        header::display_name(self.names.get(&id).map(String::as_str), p.app(), &p.vt.title, &p.cwd)
+        let custom = self.names.get(&id).map(String::as_str).or(p.program.label());
+        header::display_name(custom, p.app(), &p.vt.title, &p.cwd)
     }
 
     /// Pane la cui intestazione contiene il punto (DIP).
@@ -1121,7 +1133,7 @@ impl App {
                 Some(MenuCmd::Close) => self.close_focused(),
                 None => {}
             },
-            MenuCtx::Plus(at) => match workspace::plus_choice(id) {
+            MenuCtx::Plus(at) => match workspace::plus_choice(id, &self.ssh_launchables()) {
                 Some(workspace::MenuChoice::Shell(p)) => self.new_shell(p),
                 Some(workspace::MenuChoice::PickWorkspace) => self.toggle_ws_picker(),
                 Some(workspace::MenuChoice::NewWorktree) => self.new_worktree(at),
@@ -1129,13 +1141,13 @@ impl App {
                 Some(workspace::MenuChoice::Workspace) => {
                     let start = self.tabs[self.active].cwd.clone();
                     if let Some(folder) = self.win.pick_folder(crate::entity::i18n::tr("Nuovo workspace: scegli la cartella"), &start) {
-                        self.open_menu(workspace::program_menu(&folder), MenuCtx::Program { folder }, at.0, at.1);
+                        self.open_menu(workspace::program_menu(&folder, &self.ssh_launchables()), MenuCtx::Program { folder }, at.0, at.1);
                     }
                 }
                 None => {}
             },
             MenuCtx::Program { folder } => {
-                if let Some(p) = workspace::program_choice(id) {
+                if let Some(p) = workspace::program_choice(id, &self.ssh_launchables()) {
                     self.new_workspace(folder, p);
                     self.tag_new_workspace();
                 }
@@ -1646,6 +1658,7 @@ impl App {
     fn open_launcher(&mut self) {
         let mut entries = crate::boundary::system::programs::programs();
         entries.extend(crate::boundary::system::programs::templates_from(&self.config.templates));
+        entries.extend(self.ssh_launchables());
         self.menu = None;
         self.launcher = Some(Launcher::new(entries));
         self.invalidate();
@@ -1666,7 +1679,7 @@ impl App {
 
     /// Menu `▾` aperto sotto il punto (x, y) in DIP.
     fn plus_menu(&mut self, x: f32, y: f32) {
-        let mut menu = workspace::plus_menu();
+        let mut menu = workspace::plus_menu(&self.ssh_launchables());
         menu.items.extend(self.worktree_menu_items());
         self.open_menu(menu, MenuCtx::Plus((x, y)), x, y);
     }
@@ -2369,6 +2382,10 @@ impl App {
             return;
         }
         if self.settings.is_some() {
+            if self.settings_page == SETTINGS_PAGE_SSH {
+                self.ssh_wheel(delta);
+                self.invalidate();
+            }
             return;
         }
         if self.usage_panel.is_open() {
@@ -2516,7 +2533,33 @@ impl App {
             self.fonts = self.renderer.monospace_fonts();
         }
         self.settings = Some(0);
+        if self.settings_page == SETTINGS_PAGE_SSH {
+            self.ssh_page_opened();
+        }
         self.invalidate();
+    }
+
+    /// PgSu/PgGiù o click su una scheda: cambia scheda del pannello impostazioni.
+    fn settings_switch_page(&mut self, page: usize) {
+        self.settings_page = page % SETTINGS_PAGES.len();
+        if self.settings_page == SETTINGS_PAGE_SSH {
+            self.ssh_page_opened();
+        }
+        self.invalidate();
+    }
+
+    /// Schede nell'intestazione del pannello `r`, dopo il titolo.
+    fn settings_tab_rects(&self, r: Rect) -> Vec<Rect> {
+        let mut x = r.x + 150.0;
+        SETTINGS_PAGES
+            .iter()
+            .map(|p| {
+                let w = self.renderer.ui_text_width(crate::entity::i18n::tr_str(p)) + 24.0;
+                let tab = Rect::new(x, r.y + 12.0, w, 30.0);
+                x += w + 4.0;
+                tab
+            })
+            .collect()
     }
 
     fn settings_value(&self, row: usize) -> String {
@@ -2622,7 +2665,11 @@ impl App {
     /// Tasti con il pannello aperto. Restituisce sempre true (il pannello cattura la tastiera).
     fn settings_key(&mut self, vk: u16) -> bool {
         let Some(row) = self.settings else { return false };
+        let pages = SETTINGS_PAGES.len();
         match vk {
+            0x21 => self.settings_switch_page(self.settings_page + pages - 1), // PgSu
+            0x22 => self.settings_switch_page(self.settings_page + 1),         // PgGiù
+            _ if self.settings_page == SETTINGS_PAGE_SSH => self.ssh_key(vk),
             0x1B | 0x0D => self.settings = None, // Esc, Invio
             0x26 => self.settings = Some((row + SETTINGS_ROWS.len() - 1) % SETTINGS_ROWS.len()),
             0x28 | 0x09 => self.settings = Some((row + 1) % SETTINGS_ROWS.len()),
@@ -2646,6 +2693,15 @@ impl App {
         let r = self.settings_rect();
         if !r.contains(x, y) {
             self.settings = None;
+            self.invalidate();
+            return;
+        }
+        if let Some(page) = self.settings_tab_rects(r).iter().position(|t| t.contains(x, y)) {
+            self.settings_switch_page(page);
+            return;
+        }
+        if self.settings_page == SETTINGS_PAGE_SSH {
+            self.ssh_click(x, y, r);
             self.invalidate();
             return;
         }
@@ -2715,6 +2771,8 @@ impl App {
         let renaming = self.rename.as_ref().map(|r| (r.id, r.text.clone(), r.selected));
         let usage_panel = self.usage_panel.view(&self.config, client_w, client_h);
         let settings = self.settings.map(|row| (row, self.settings_rect(), (0..SETTINGS_ROWS.len()).map(|i| self.settings_value(i)).collect::<Vec<_>>()));
+        let settings_tabs = settings.as_ref().map(|(_, r, _)| (self.settings_page, self.settings_tab_rects(*r)));
+        let ssh_view = (self.settings.is_some() && self.settings_page == SETTINGS_PAGE_SSH).then(|| self.ssh_view());
         let browser_errors_view = self.browser_errors.view(&browser::console_errors(), client_w, client_h);
         let explorer_cwd = self.focused().map(|p| p.cwd.clone()).unwrap_or_default();
         self.explorer.sync(&explorer_cwd);
@@ -2848,7 +2906,7 @@ impl App {
             }
 
             // Pannello impostazioni.
-            if let Some((sel, r, values)) = &settings {
+            if let Some((_, r, _)) = &settings {
                 let mut veil = hex(t.base);
                 veil.a = 0.6;
                 d.fill(0.0, 0.0, client_w, client_h, veil);
@@ -2856,6 +2914,19 @@ impl App {
                 d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
                 d.ui_text("Impostazioni", r.x + 20.0, r.y + 18.0, r.w, 24.0, hex(t.fg));
                 d.fill(r.x + 20.0, r.y + 46.0, r.w - 40.0, 1.0, hex(t.surface));
+                if let Some((page, tabs)) = &settings_tabs {
+                    for (i, tab) in tabs.iter().enumerate() {
+                        let on = i == *page;
+                        if on {
+                            d.fill(tab.x, tab.y + tab.h + 2.0, tab.w, 2.0, hex(t.accent));
+                        }
+                        d.ui_text(SETTINGS_PAGES[i], tab.x + 12.0, tab.y + 6.0, tab.w, 20.0, hex(if on { t.fg } else { t.muted }));
+                    }
+                }
+            }
+            if let (Some(v), Some((_, r, _))) = (&ssh_view, &settings) {
+                ssh_settings::draw(d, t, *r, v);
+            } else if let Some((sel, r, values)) = &settings {
                 for (i, label) in SETTINGS_ROWS.iter().enumerate() {
                     let ry = r.y + 60.0 + i as f32 * 44.0;
                     if i == *sel {

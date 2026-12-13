@@ -30,6 +30,7 @@ girano.
 | `term` | stato VT di un pane (libghostty-vt, portabile), scanner OSC, copy mode, riconoscimento dell'attesa input |
 | `text` | buffer dell'editor, evidenziazione sintattica, parser Markdown |
 | `file_tree` | albero dei file dell'explorer |
+| `ssh` | connessioni SSH salvate e gruppi, argomenti di `ssh`, lettura di `~/.ssh/config` |
 
 **Control** (`src/control`): i casi d'uso.
 
@@ -39,6 +40,7 @@ girano.
 | `app` | `App`: riceve gli `Event`, decide usando le entity, chiede ai boundary di mostrare |
 | `pty` | coda `Inbox` fra i thread dei processi e il thread UI |
 | `workspace` | workspace, programmi da avviare, colonne laterali (WORKSPACE e albero a sinistra; AGENTI a destra) |
+| `app/ssh_settings` | scheda «SSH» del pannello impostazioni (connessioni per gruppo) |
 
 **Boundary** (`src/boundary`): interfaccia utente, sistemi esterni e sistema operativo.
 

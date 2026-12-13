@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use crate::entity::ssh::SshConfig;
+
 /// Frazione predefinita della larghezza (pane + pannello) data all'editor.
 pub const DEFAULT_EDITOR_FRAC: f32 = 0.45;
 
@@ -61,6 +63,10 @@ pub struct Config {
     /// Tabella: sta dopo i valori semplici e prima di `templates`.
     #[serde(default, skip_serializing_if = "KeysConfig::is_empty")]
     pub keys: KeysConfig,
+    /// Connessioni SSH (`[ssh]` e `[[ssh.connections]]`, vedi src/entity/ssh.rs). Assente dal
+    /// file finché resta com'è di default. Tabella: dopo `keys`, prima di `templates`.
+    #[serde(default, skip_serializing_if = "SshConfig::is_default")]
+    pub ssh: SshConfig,
     /// Template agenti per il launcher (`Ctrl+B Spazio`): sezioni `[[templates]]` con `name`,
     /// `command` (eseguito con cmd /c) e `cwd` facoltativa. Ultimo campo: in TOML le tabelle
     /// vanno dopo i valori semplici.
@@ -126,6 +132,7 @@ impl Default for Config {
             codex_plan: String::new(),
             claude_statusline_prev: String::new(),
             keys: KeysConfig::default(),
+            ssh: SshConfig::default(),
             templates: Vec::new(),
         }
     }
@@ -169,6 +176,26 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::ssh::SshConnection;
+
+    #[test]
+    fn ssh_section_roundtrip_with_templates_after() {
+        assert!(!toml::to_string_pretty(&Config::default()).unwrap().contains("ssh"));
+        let mut c = Config::default();
+        c.ssh.keepalive = 30;
+        c.ssh.connections.push(SshConnection { name: "web".into(), host: "web.example.com".into(), group: "Lavoro".into(), port: 2222, ..Default::default() });
+        c.ssh.connections.push(SshConnection { name: "db".into(), user: "mario".into(), ..Default::default() });
+        c.templates.push(Template { name: "A".into(), command: "a".into(), cwd: String::new() });
+        let s = toml::to_string_pretty(&c).unwrap();
+        assert!(s.contains("[ssh]") && s.contains("[[ssh.connections]]"));
+        assert!(s.find("[[ssh.connections]]") < s.find("[[templates]]"));
+        assert_eq!(toml::from_str::<Config>(&s).unwrap(), c);
+        // Scritto a mano: campi mancanti ai valori predefiniti.
+        let parsed: Config = toml::from_str("[[ssh.connections]]\nname = \"x\"\nhost = \"h\"\n").unwrap();
+        assert!(parsed.ssh.import_ssh_config);
+        assert_eq!(parsed.ssh.connections[0].port, 0);
+        assert_eq!(parsed.ssh.connections[0].destination(), "h");
+    }
 
     #[test]
     fn roundtrip_and_defaults_for_missing_keys() {

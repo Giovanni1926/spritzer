@@ -258,6 +258,8 @@ pub enum Group {
     Base,
     Wsl,
     Template,
+    /// Connessione SSH (src/boundary/system/ssh.rs): il gruppo della connessione è in `note`.
+    Ssh,
 }
 
 pub const NOT_INSTALLED: &str = "non installato";
@@ -325,6 +327,7 @@ pub fn templates_from(templates: &[Template]) -> Vec<Launchable> {
 pub fn full_label(l: &Launchable) -> String {
     match l.group {
         Group::Wsl => format!("WSL · {}", l.label),
+        Group::Ssh => format!("SSH · {}", l.label),
         _ => l.label.clone(),
     }
 }

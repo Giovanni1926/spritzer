@@ -5,4 +5,5 @@ pub mod git;
 pub mod md_assets;
 pub mod persist;
 pub mod programs;
+pub mod ssh;
 pub mod usage;
