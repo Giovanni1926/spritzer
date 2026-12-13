@@ -44,6 +44,12 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [X] Shell WSL tra i programmi avviabili (se WSL è presente) (da verificare)
   - [X] Scelta della distribuzione tra quelle installate (Ubuntu, Debian, ecc.) (da verificare)
 - [X] Icona accanto a ogni voce nella scelta di agente o shell (PowerShell, Claude Code, Codex, WSL e le singole distribuzioni) (da verificare)
+- [ ] Finestra «Linux sandbox» (unkernel: kernel Linux in WebAssembly, Alpine aarch64) tra i programmi del `+`, studio in [STUDIO-SANDBOX-UNKERNEL.md](STUDIO-SANDBOX-UNKERNEL.md)
+  - [X] Voce «Linux sandbox» con icona nel menu `+`/`▾` e nel launcher; avvia `unkernel` in una ConPTY come gli altri programmi (da verificare)
+  - [X] Rilevamento del runtime all'avvio: Node 24.20+ (`npx`) o Deno; senza runtime la voce è disattivata con «serve Node 24.20+ o Deno» (da verificare)
+  - [X] Cartella del pane montata in sola lettura su `/work` nella sandbox (da verificare)
+  - [ ] Scelta della distribuzione (Alpine, Debian, busybox) e mount in scrittura, da impostazioni
+  - [ ] Avviso nel pane al primo avvio mentre si scaricano pacchetto e immagine (~4 MB Alpine)
 
 ## Tab, workspace e persistenza
 - [X] Tab: nuova, successiva/precedente, `1-9`, chiusura, click sulla barra, pulsante `+` (da verificare)

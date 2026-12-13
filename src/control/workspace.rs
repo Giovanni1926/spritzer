@@ -74,6 +74,9 @@ pub enum Program {
     Codex,
     /// Shell WSL nella distribuzione indicata.
     Wsl(String),
+    /// Sandbox Linux: Alpine nel kernel Linux in WebAssembly di unkernel, con la cartella del
+    /// pane montata in sola lettura su `/work`.
+    Sandbox,
     /// Template del launcher (src/entity/config.rs): comando eseguito con cmd /c.
     Template { name: String, command: String },
 }
@@ -88,6 +91,10 @@ impl Program {
             Program::Claude => crate::boundary::system::programs::agent_command(config.claude_command.trim(), true),
             Program::Codex => crate::boundary::system::programs::agent_command(config.codex_command.trim(), false),
             Program::Wsl(distro) => return crate::boundary::system::programs::wsl_command(distro, cwd),
+            Program::Sandbox => {
+                let det = crate::boundary::system::programs::detected().and_then(|d| d.sandbox.as_ref());
+                crate::boundary::system::programs::sandbox_command(det, cwd)
+            }
             Program::Template { command, .. } => command.trim().to_string(),
         };
         if !cmd.is_empty() {
@@ -102,7 +109,7 @@ impl Program {
     /// Nome dell'app per il riconoscimento degli agenti quando il programma non invia OSC 7501.
     pub fn app(&self) -> Option<&'static str> {
         match self {
-            Program::Shell | Program::Wsl(_) => None,
+            Program::Shell | Program::Wsl(_) | Program::Sandbox => None,
             Program::Claude => Some("claude-code"),
             Program::Codex => Some("codex"),
             Program::Template { command, .. } => crate::boundary::system::programs::app_from_command(command),
@@ -708,17 +715,18 @@ mod tests {
     fn wsl_entries_grouped_in_menu() {
         use crate::boundary::system::programs::{Detected, Distro, Found, programs_from};
         let d = |n: &str| Distro { name: n.into(), default: false };
-        let one = Detected { claude: Found::Missing, codex: Found::InPath, wsl: vec![d("Ubuntu")] };
+        let one = Detected { claude: Found::Missing, codex: Found::InPath, wsl: vec![d("Ubuntu")], sandbox: None };
         let items = items_for(&programs_from(Some(&one)));
-        assert_eq!(items.len(), 4);
+        assert_eq!(items.len(), 5);
         assert!(!items[1].enabled);
         assert_eq!(items[1].shortcut, crate::boundary::system::programs::NOT_INSTALLED);
-        assert_eq!((items[3].label.as_str(), items[3].id), ("WSL · Ubuntu", ID_PROGRAM + 3));
+        assert_eq!((items[3].label.as_str(), items[3].enabled), ("Linux sandbox", false));
+        assert_eq!((items[4].label.as_str(), items[4].id), ("WSL · Ubuntu", ID_PROGRAM + 4));
         let two = Detected { wsl: vec![d("Debian"), d("Ubuntu")], ..one };
         let items = items_for(&programs_from(Some(&two)));
-        assert_eq!(items.len(), 4);
-        assert_eq!(items[3].label, "WSL");
-        assert_eq!(items[3].submenu.iter().map(|i| i.id).collect::<Vec<_>>(), [ID_PROGRAM + 3, ID_PROGRAM + 4]);
+        assert_eq!(items.len(), 5);
+        assert_eq!(items[4].label, "WSL");
+        assert_eq!(items[4].submenu.iter().map(|i| i.id).collect::<Vec<_>>(), [ID_PROGRAM + 4, ID_PROGRAM + 5]);
     }
 
     #[test]
@@ -813,7 +821,8 @@ mod tests {
     fn menu_ids_map_to_choices() {
         assert_eq!(plus_choice(1), Some(MenuChoice::Workspace));
         assert_eq!(plus_choice(11), Some(MenuChoice::Shell(Program::Claude)));
-        assert_eq!(plus_choice(13), None);
+        assert_eq!(plus_choice(13), Some(MenuChoice::Shell(Program::Sandbox)));
+        assert_eq!(plus_choice(14), None);
         assert_eq!(plus_choice(0), None);
         assert_eq!(program_choice(12), Some(Program::Codex));
         assert_eq!(program_choice(0), None); // titolo disabilitato

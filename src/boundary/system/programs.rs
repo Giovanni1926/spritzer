@@ -1,5 +1,5 @@
 //! Programmi avviabili nelle shell: rilevamento all'avvio delle CLI degli agenti (Claude Code,
-//! Codex) e delle distribuzioni WSL, elenco delle voci per i menu `+`/`▾` e per il launcher
+//! Codex), delle distribuzioni WSL e del runtime per la sandbox Linux (unkernel), elenco delle voci per i menu `+`/`▾` e per il launcher
 //! (`Ctrl+B Spazio`), template dell'utente (`[[templates]]` in `config.toml`).
 //!
 //! Il rilevamento gira su un thread a parte una volta sola all'avvio e il risultato resta in
@@ -44,6 +44,19 @@ pub struct Detected {
     pub codex: Found,
     /// Vuota se WSL non è installato o non ha distribuzioni.
     pub wsl: Vec<Distro>,
+    /// Runtime per la sandbox Linux; `None` se non c'è né Node 24.20+ né Deno.
+    pub sandbox: Option<SandboxRuntime>,
+}
+
+/// Runtime JavaScript che avvia la sandbox Linux di unkernel: un kernel Linux compilato in
+/// WebAssembly che esegue programmi aarch64 (Alpine). Serve un motore con JSPI
+/// (`WebAssembly.Suspending`): Node 24.20 o successivo, oppure Deno 2.x.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SandboxRuntime {
+    /// `npx` del Node nel PATH.
+    Node,
+    /// `deno` (nel PATH o in una cartella d'installazione nota).
+    Deno(Found),
 }
 
 static DETECTED: OnceLock<Detected> = OnceLock::new();
@@ -60,7 +73,12 @@ pub fn start_detection(config: &Config) {
     STARTED.call_once(move || {
         let _ = std::thread::Builder::new().name("rilevamento-programmi".into()).spawn(move || {
             let dirs = install_dirs();
-            let det = Detected { claude: locate(&claude, &dirs), codex: locate(&codex, &dirs), wsl: wsl_distros() };
+            let det = Detected {
+                claude: locate(&claude, &dirs),
+                codex: locate(&codex, &dirs),
+                wsl: wsl_distros(),
+                sandbox: sandbox_runtime(&dirs),
+            };
             let _ = DETECTED.set(det);
         });
     });
@@ -205,6 +223,59 @@ pub fn wsl_command(distro: &str, cwd: &str) -> String {
     s
 }
 
+// ---------- sandbox Linux (unkernel) ----------
+
+/// Pacchetto npm di unkernel, fissato a una versione provata su Windows (Deno 2.9.7): le
+/// versioni nuove si adottano a mano dopo averle provate.
+pub const UNKERNEL_PACKAGE: &str = "unkernel@0.3.0-261211-8c60aa6";
+
+/// Versione minima di Node con JSPI attivo (`engines` del pacchetto unkernel).
+const NODE_MIN: (u32, u32) = (24, 20);
+
+/// Runtime disponibile per la sandbox: Node se è abbastanza recente, altrimenti Deno.
+fn sandbox_runtime(dirs: &[PathBuf]) -> Option<SandboxRuntime> {
+    let node = crate::boundary::platform::os::no_console(&mut std::process::Command::new("node"))
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| node_version(&String::from_utf8_lossy(&o.stdout)));
+    if node.is_some_and(|v| v >= NODE_MIN) {
+        return Some(SandboxRuntime::Node);
+    }
+    let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let mut extra = dirs.to_vec();
+    if let Some(h) = std::env::var_os("USERPROFILE") {
+        extra.push(PathBuf::from(h).join(".deno\\bin"));
+    }
+    let deno = search("deno", &path, &extra, &path_exts(), &|p| p.is_file());
+    deno.ok().then_some(SandboxRuntime::Deno(deno))
+}
+
+/// `(major, minor)` dall'output di `node --version` (`v24.20.1`).
+fn node_version(s: &str) -> Option<(u32, u32)> {
+    let mut it = s.trim().strip_prefix('v')?.split('.');
+    Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+}
+
+/// Riga di comando (senza `cmd /c`) della sandbox Linux: Alpine in unkernel, con la cartella
+/// Windows `cwd` montata in sola lettura su `/work`. Senza runtime rilevato si prova `npx`.
+pub fn sandbox_command(runtime: Option<&SandboxRuntime>, cwd: &str) -> String {
+    let mut s = match runtime {
+        Some(SandboxRuntime::Deno(found)) => resolve_command(&format!("deno run -A npm:{UNKERNEL_PACKAGE}"), Some(found)),
+        _ => format!("npx -y {UNKERNEL_PACKAGE}"),
+    };
+    if !cwd.is_empty() {
+        s.push_str(" --mount ");
+        // Barra finale tolta, tranne nella radice di un disco (`C:\`).
+        let dir = Some(cwd.trim_end_matches(['\\', '/'])).filter(|d| !d.ends_with(':')).unwrap_or(cwd);
+        s.push_str(&quote_arg(&format!("{dir}:/work:ro")));
+    }
+    s
+}
+
+pub const SANDBOX_MISSING: &str = "serve Node 24.20+ o Deno";
+
 // ---------- WSL ----------
 
 /// Distribuzioni WSL dal registro (`HKCU\...\Lxss`, una sottochiave per distribuzione con il
@@ -283,6 +354,17 @@ pub fn programs_from(det: Option<&Detected>) -> Vec<Launchable> {
         base(Program::Claude, "Claude Code", Icon::Claude, det.map(|d| &d.claude)),
         base(Program::Codex, "Codex", Icon::Codex, det.map(|d| &d.codex)),
     ];
+    let sandbox_ok = det.is_none_or(|d| d.sandbox.is_some());
+    v.push(Launchable {
+        program: Program::Sandbox,
+        label: "Linux sandbox".into(),
+        detail: String::new(),
+        icon: Icon::Sandbox,
+        enabled: sandbox_ok,
+        note: if sandbox_ok { String::new() } else { SANDBOX_MISSING.into() },
+        cwd: None,
+        group: Group::Base,
+    });
     for d in det.map(|d| d.wsl.as_slice()).unwrap_or_default() {
         v.push(Launchable {
             program: Program::Wsl(d.name.clone()),
@@ -400,6 +482,22 @@ mod tests {
     }
 
     #[test]
+    fn sandbox_command_lines() {
+        assert_eq!(node_version("v24.20.1\n"), Some((24, 20)));
+        assert_eq!(node_version("v22.20.0"), Some((22, 20)));
+        assert!(node_version("v22.20.0").unwrap() < NODE_MIN && (25, 0) >= NODE_MIN);
+        assert_eq!(node_version("boh"), None);
+        let pkg = UNKERNEL_PACKAGE;
+        assert_eq!(sandbox_command(Some(&SandboxRuntime::Node), ""), format!("npx -y {pkg}"));
+        assert_eq!(sandbox_command(None, "C:\\src\\"), format!("npx -y {pkg} --mount C:\\src:/work:ro"));
+        let deno = SandboxRuntime::Deno(Found::At(PathBuf::from("C:\\Users\\Mario Rossi\\.deno\\bin\\deno.exe")));
+        assert_eq!(
+            sandbox_command(Some(&deno), "C:\\Users\\Mario Rossi"),
+            format!("\"C:\\Users\\Mario Rossi\\.deno\\bin\\deno.exe\" run -A npm:{pkg} --mount \"C:\\Users\\Mario Rossi:/work:ro\"")
+        );
+    }
+
+    #[test]
     fn distros_sorted_default_first_without_docker() {
         let e = |g: &str, n: &str| (g.to_string(), n.to_string());
         let v = distros_from(
@@ -416,22 +514,26 @@ mod tests {
     fn program_list_follows_detection() {
         // Rilevamento non ancora pronto: tutto disponibile, nessuna WSL.
         let v = programs_from(None);
-        assert_eq!(v.len(), 3);
+        assert_eq!(v.len(), 4);
         assert!(v.iter().all(|l| l.enabled && l.note.is_empty()));
         let det = Detected {
             claude: Found::InPath,
             codex: Found::Missing,
             wsl: vec![Distro { name: "Ubuntu".into(), default: true }, Distro { name: "Debian".into(), default: false }],
+            sandbox: None,
         };
         let v = programs_from(Some(&det));
-        assert_eq!(v.len(), 5);
+        assert_eq!(v.len(), 6);
         assert!(v[1].enabled);
         assert!(!v[2].enabled);
         assert_eq!(v[2].note, NOT_INSTALLED);
-        assert_eq!(v[3].program, Program::Wsl("Ubuntu".into()));
-        assert_eq!((v[3].note.as_str(), full_label(&v[4]).as_str()), ("predefinita", "WSL · Debian"));
+        assert_eq!((&v[3].program, v[3].enabled, v[3].note.as_str()), (&Program::Sandbox, false, SANDBOX_MISSING));
+        assert_eq!(v[4].program, Program::Wsl("Ubuntu".into()));
+        assert_eq!((v[4].note.as_str(), full_label(&v[5]).as_str()), ("predefinita", "WSL · Debian"));
         // Prefisso stabile: le voci base restano negli stessi indici.
-        assert_eq!(programs_from(None)[..3].iter().map(|l| &l.program).collect::<Vec<_>>(), v[..3].iter().map(|l| &l.program).collect::<Vec<_>>());
+        assert_eq!(programs_from(None)[..4].iter().map(|l| &l.program).collect::<Vec<_>>(), v[..4].iter().map(|l| &l.program).collect::<Vec<_>>());
+        let with_deno = Detected { sandbox: Some(SandboxRuntime::Deno(Found::InPath)), ..det };
+        assert!(programs_from(Some(&with_deno))[3].enabled);
     }
 
     #[test]

@@ -20,6 +20,8 @@ pub enum Icon {
     /// Distribuzione WSL: cerchio col colore della distribuzione e l'iniziale; nome vuoto =
     /// pinguino stilizzato (voce generica «WSL»).
     Distro(String),
+    /// Sandbox Linux (unkernel): cubo bianco su blu Alpine.
+    Sandbox,
     /// Template dell'utente: iniziale su colore d'accento del tema.
     Template(String),
 }
@@ -105,6 +107,20 @@ impl Icon {
             Icon::Distro(name) => {
                 d.ellipse(cx, cy, s / 2.0, s / 2.0, c(distro_color(name)), None);
                 letter(d, &initial(name), cx, cy, white);
+            }
+            Icon::Sandbox => {
+                d.fill_round(x, y, s, s, r, c(0x0D597F));
+                // Cubo in assonometria: esagono esterno e tre spigoli verso il centro.
+                let k = s * 0.3;
+                let pt = |a: f32| {
+                    let a = a.to_radians();
+                    (cx + a.cos() * k, cy + a.sin() * k)
+                };
+                let hexagon: Vec<(f32, f32)> = (0..=6).map(|i| pt(30.0 + 60.0 * i as f32)).collect();
+                d.polyline(&hexagon, white, Some(s * 0.08));
+                for a in [90.0, 210.0, 330.0] {
+                    d.polyline(&[(cx, cy), pt(a)], white, Some(s * 0.08));
+                }
             }
             Icon::Template(name) => {
                 d.fill_round(x, y, s, s, r, hex(t.accent).with_alpha(alpha));
