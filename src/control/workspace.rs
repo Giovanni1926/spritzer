@@ -62,6 +62,62 @@ impl Tab {
         self.parked.retain(|p| *p != id);
         self.parked.len() != n
     }
+
+    /// Workspace vero (con nome o cartella), anche senza terminali. Il segnaposto della
+    /// schermata vuota non lo è: nome e cartella vuoti, layout con un id senza terminale.
+    pub fn is_real(&self) -> bool {
+        !self.name.is_empty() || !self.cwd.is_empty()
+    }
+
+    /// Il workspace va tenuto (elenchi, salvataggio): è vero o ha almeno un terminale vivo.
+    pub fn keep(&self, live: impl Fn(PaneId) -> bool) -> bool {
+        self.is_real() || self.all_panes().into_iter().any(live)
+    }
+
+    /// Ha almeno un terminale vivo (nella pagina o in tab)?
+    pub fn has_live(&self, live: impl Fn(PaneId) -> bool) -> bool {
+        self.all_panes().into_iter().any(live)
+    }
+
+    /// Toglie il terminale `id` (già terminato). In tab sparisce solo dalla barra; nella pagina
+    /// il fratello prende il suo posto; se era l'ultimo della pagina entra il primo di quelli in
+    /// tab (restituito, va ridisegnato); se era l'ultimo del workspace il layout diventa una
+    /// foglia `placeholder` senza terminale e il workspace resta, vuoto.
+    pub fn drop_pane(&mut self, id: PaneId, placeholder: PaneId) -> Option<PaneId> {
+        if self.unpark(id) || self.layout.close(id) {
+            return None;
+        }
+        if !self.layout.contains(id) {
+            return None;
+        }
+        if self.parked.is_empty() {
+            self.layout = Layout::new(placeholder);
+            None
+        } else {
+            let next = self.parked.remove(0);
+            self.layout = Layout::new(next);
+            Some(next)
+        }
+    }
+
+    /// Dopo la riapertura: toglie i terminali che non sono ripartiti (`live` falso). Se nella
+    /// pagina non ne resta nessuno entra il primo in tab, altrimenti il layout diventa la foglia
+    /// `placeholder`. True se il workspace va tenuto (vero o con terminali vivi).
+    pub fn settle_restored(&mut self, live: impl Fn(PaneId) -> bool, placeholder: PaneId) -> bool {
+        self.parked.retain(|p| live(*p));
+        for p in self.layout.panes() {
+            if !live(p) {
+                self.layout.close(p);
+            }
+        }
+        if !self.layout.panes().into_iter().any(&live) {
+            self.layout = if self.parked.is_empty() { Layout::new(placeholder) } else { Layout::new(self.parked.remove(0)) };
+        }
+        if !self.layout.contains(self.layout.focus) {
+            self.layout.focus = self.layout.panes()[0];
+        }
+        self.keep(live)
+    }
 }
 
 /// Programma da avviare in una nuova shell (salvato per pane in `layout.json`).
@@ -233,6 +289,8 @@ const ID_WORKSPACE: u32 = 1;
 const ID_PROGRAM: u32 = 10;
 const ID_NEW_WORKTREE: u32 = 2;
 const ID_PICK_WS: u32 = 3;
+/// Nel menu del programma del nuovo workspace: nessun terminale (workspace vuoto).
+const ID_NO_TERMINAL: u32 = 4;
 const ID_WORKTREE: u32 = 100;
 /// Connessioni SSH: `ID_SSH` + indice nell'elenco di `ssh::launchables` (i worktree stanno sotto).
 const ID_SSH: u32 = 10_000;
@@ -362,15 +420,20 @@ pub fn program_menu(folder: &str, ssh: &[Launchable]) -> Menu {
     let title = crate::entity::i18n::fill("Avvia in {}", &[basename(folder)]);
     let mut items = vec![MenuItem::new(0, &title).disabled(), MenuItem::separator()];
     items.extend(program_items(ssh));
+    items.push(MenuItem::separator());
+    items.push(MenuItem::new(ID_NO_TERMINAL, "Nessun terminale (solo workspace)"));
     Menu { items }
 }
 
-/// Traduce l'id scelto in `program_menu`.
-pub fn program_choice(id: u32, ssh: &[Launchable]) -> Option<Program> {
-    if id >= ID_SSH {
-        return ssh_choice(id, ssh);
+/// Traduce l'id scelto in `program_menu`: `Some(None)` = workspace senza terminali.
+pub fn program_choice(id: u32, ssh: &[Launchable]) -> Option<Option<Program>> {
+    if id == ID_NO_TERMINAL {
+        return Some(None);
     }
-    program_from_id(id)
+    if id >= ID_SSH {
+        return ssh_choice(id, ssh).map(Some);
+    }
+    program_from_id(id).map(Some)
 }
 
 fn ssh_choice(id: u32, ssh: &[Launchable]) -> Option<Program> {
@@ -554,6 +617,8 @@ pub enum PickerEvent {
     None,
     Close,
     Choose(usize),
+    /// «×» sulla riga (o `Canc` sulla riga selezionata): chiude il workspace della riga.
+    CloseWs(usize),
 }
 
 /// Popup di scelta del workspace (`Ctrl+B w` o pulsante nella barra delle tab): le righe sono
@@ -563,6 +628,8 @@ pub struct WsPicker {
     rows: Vec<WsRow>,
     sel: usize,
     hover: Option<usize>,
+    /// Il puntatore è sulla «×» della riga `hover`.
+    hover_close: bool,
     rect: Rect,
 }
 
@@ -570,12 +637,14 @@ pub struct WsPicker {
 const PICK_HEADER_H: f32 = 30.0;
 /// Margine interno attorno alle righe.
 const PICK_PAD: f32 = 6.0;
+/// Lato della zona cliccabile della «×» di chiusura, in alto a destra nella riga.
+const CLOSE_W: f32 = 24.0;
 
 impl WsPicker {
     pub fn new(rows: Vec<WsRow>, active: usize) -> Self {
         let h = PICK_HEADER_H + rows.len() as f32 * WS_ROW_H + PICK_PAD * 2.0;
         let sel = active.min(rows.len().saturating_sub(1));
-        Self { rows, sel, hover: None, rect: Rect::new(0.0, 0.0, SIDEBAR_W, h) }
+        Self { rows, sel, hover: None, hover_close: false, rect: Rect::new(0.0, 0.0, SIDEBAR_W, h) }
     }
 
     /// Posiziona il popup in (x, y) DIP, tenendolo dentro l'area client `bounds`.
@@ -603,6 +672,16 @@ impl WsPicker {
         (i >= 0.0 && (i as usize) < self.rows.len()).then_some(i as usize)
     }
 
+    /// Zona della «×» che chiude il workspace della riga `i`.
+    fn close_rect(&self, i: usize) -> Rect {
+        let rr = self.row_rect(i);
+        Rect::new(rr.x + rr.w - CLOSE_W - 2.0, rr.y + 2.0, CLOSE_W, CLOSE_W)
+    }
+
+    fn close_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.row_at(x, y).filter(|i| self.close_rect(*i).contains(x, y))
+    }
+
     /// Il punto è su una riga (per il cursore a manina).
     pub fn over_row(&self, x: f32, y: f32) -> bool {
         self.row_at(x, y).is_some()
@@ -611,8 +690,10 @@ impl WsPicker {
     /// Movimento del mouse; true se va ridisegnato (hover cambiato).
     pub fn mouse_move(&mut self, x: f32, y: f32) -> bool {
         let h = self.row_at(x, y);
-        if h != self.hover {
+        let hc = self.close_at(x, y).is_some();
+        if h != self.hover || hc != self.hover_close {
             self.hover = h;
+            self.hover_close = hc;
             true
         } else {
             false
@@ -620,6 +701,9 @@ impl WsPicker {
     }
 
     pub fn click(&mut self, x: f32, y: f32) -> PickerEvent {
+        if let Some(i) = self.close_at(x, y) {
+            return PickerEvent::CloseWs(i);
+        }
         match self.row_at(x, y) {
             Some(i) => PickerEvent::Choose(i),
             None if self.rect.contains(x, y) => PickerEvent::None,
@@ -631,6 +715,7 @@ impl WsPicker {
         match vk {
             0x1B => PickerEvent::Close,
             0x0D => PickerEvent::Choose(self.sel),
+            0x2E if !self.rows.is_empty() => PickerEvent::CloseWs(self.sel),
             0x26 => {
                 self.sel = self.sel.saturating_sub(1);
                 PickerEvent::None
@@ -666,9 +751,17 @@ impl WsPicker {
             if !w.branch.is_empty() {
                 shells = format!("{shells} · ⎇ {}", w.branch);
             }
-            d.ui_text(&w.name, rr.x + 28.0, rr.y + 4.0, text_w, 18.0, hex(t.fg));
+            d.ui_text(&w.name, rr.x + 28.0, rr.y + 4.0, text_w - CLOSE_W, 18.0, hex(t.fg));
             d.ui_text(&w.folder, rr.x + 28.0, rr.y + 21.0, text_w, 16.0, hex(t.muted));
             d.ui_text(&shells, rr.x + 28.0, rr.y + 37.0, text_w, 16.0, hex(t.muted));
+            // «×»: chiude il workspace (rossa sotto il puntatore).
+            let cr = self.close_rect(i);
+            let over = self.hover == Some(i) && self.hover_close;
+            if over {
+                d.fill(cr.x, cr.y, cr.w, cr.h, hex(t.surface));
+            }
+            let fg = if over { hex(t.err) } else { hex(t.muted) };
+            d.ui_text("×", cr.x + 7.0, cr.y + 2.0, cr.w, cr.h, fg);
         }
     }
 }
@@ -841,7 +934,7 @@ mod tests {
         assert_eq!(labels, ["Lavoro", crate::entity::ssh::IMPORTED_GROUP, "", "a"]);
         assert_eq!(sub[0].submenu.iter().map(|i| i.id).collect::<Vec<_>>(), [ID_SSH, ID_SSH + 1]);
         assert_eq!(plus_choice(ID_SSH + 3, &ssh), Some(MenuChoice::Shell(Program::Ssh("pi".into()))));
-        assert_eq!(program_choice(ID_SSH + 1, &ssh), Some(Program::Ssh("d".into())));
+        assert_eq!(program_choice(ID_SSH + 1, &ssh), Some(Some(Program::Ssh("d".into()))));
         assert_eq!(program_choice(ID_SSH + 9, &ssh), None);
         assert_eq!(plus_choice(ID_WORKTREE + 1, &ssh), Some(MenuChoice::OpenWorktree(1)));
     }
@@ -962,8 +1055,10 @@ mod tests {
         assert_eq!(plus_choice(13, &[]), Some(MenuChoice::Shell(Program::Sandbox)));
         assert_eq!(plus_choice(14, &[]), None);
         assert_eq!(plus_choice(0, &[]), None);
-        assert_eq!(program_choice(12, &[]), Some(Program::Codex));
+        assert_eq!(program_choice(12, &[]), Some(Some(Program::Codex)));
         assert_eq!(program_choice(0, &[]), None); // titolo disabilitato
+        let pm = program_menu("C:\\x\\proj", &[]);
+        assert_eq!(program_choice(pm.items.last().unwrap().id, &[]), Some(None), "ultima voce: nessun terminale");
         assert_eq!(program_menu("C:\\x\\proj", &[]).items[0].label, "Avvia in proj");
         assert_eq!(plus_menu(&[]).items.len(), 4);
     }
@@ -982,5 +1077,76 @@ mod tests {
         assert!(!items[2].submenu[1].enabled, "cartella mancante: voce disattivata");
         assert_eq!(plus_choice(items[1].id, &[]), Some(MenuChoice::NewWorktree));
         assert_eq!(plus_choice(items[2].submenu[1].id, &[]), Some(MenuChoice::OpenWorktree(1)));
+    }
+
+    #[test]
+    fn real_workspace_survives_without_terminals() {
+        use crate::entity::layout::PaneId as P;
+        let placeholder = Tab::new(String::new(), Layout::new(P(9)), String::new());
+        assert!(!placeholder.is_real());
+        assert!(!placeholder.keep(|_| false), "segnaposto senza terminali: scartato");
+        assert!(placeholder.keep(|p| p == P(9)), "con un terminale vivo resta");
+        let empty = Tab::new("w".into(), Layout::new(P(9)), "C:\\w".into());
+        assert!(empty.is_real() && empty.keep(|_| false) && !empty.has_live(|_| false));
+    }
+
+    #[test]
+    fn drop_pane_keeps_workspace_with_placeholder_leaf() {
+        use crate::entity::layout::PaneId as P;
+        let mut layout = Layout::new(P(1));
+        layout.split(P(1), Axis::Vertical, P(2));
+        let mut t = Tab::new("w".into(), layout, "C:\\w".into());
+        t.parked = vec![P(3)];
+        assert_eq!(t.drop_pane(P(3), P(50)), None, "in tab: sparisce dalla barra");
+        assert_eq!(t.drop_pane(P(1), P(50)), None, "il fratello prende il posto");
+        assert_eq!(t.layout.panes(), vec![P(2)]);
+        t.parked = vec![P(4)];
+        assert_eq!(t.drop_pane(P(2), P(50)), Some(P(4)), "entra il primo in tab");
+        assert_eq!(t.layout.panes(), vec![P(4)]);
+        assert_eq!(t.drop_pane(P(4), P(50)), None);
+        assert_eq!(t.layout.panes(), vec![P(50)], "ultimo: foglia segnaposto");
+        assert_eq!(t.layout.focus, P(50));
+        assert!(t.parked.is_empty() && t.keep(|_| false));
+        assert_eq!(t.drop_pane(P(77), P(51)), None, "id sconosciuto: nulla cambia");
+        assert_eq!(t.layout.panes(), vec![P(50)]);
+    }
+
+    #[test]
+    fn restored_workspace_without_live_panes() {
+        use crate::entity::layout::PaneId as P;
+        // Salvato vuoto: la foglia senza terminale non riparte, il workspace resta.
+        let mut t = Tab::new("w".into(), Layout::new(P(5)), "C:\\w".into());
+        assert!(t.settle_restored(|_| false, P(60)));
+        assert_eq!(t.layout.panes(), vec![P(60)]);
+        // Un terminale non ripartito nella pagina: lo sostituisce il primo in tab vivo.
+        let mut layout = Layout::new(P(1));
+        layout.split(P(1), Axis::Vertical, P(2));
+        let mut t = Tab::new("w".into(), layout, "C:\\w".into());
+        t.parked = vec![P(3), P(4)];
+        let live = |p: P| p == P(2) || p == P(4);
+        assert!(t.settle_restored(live, P(60)));
+        assert_eq!(t.layout.panes(), vec![P(2)]);
+        assert_eq!(t.layout.focus, P(2));
+        assert_eq!(t.parked, vec![P(4)]);
+        let mut t = Tab::new("w".into(), Layout::new(P(1)), "C:\\w".into());
+        t.parked = vec![P(3)];
+        assert!(t.settle_restored(|p| p == P(3), P(60)));
+        assert_eq!((t.layout.panes(), t.parked.is_empty()), (vec![P(3)], true));
+        // Segnaposto salvato (vecchie versioni): scartato.
+        let mut t = Tab::new(String::new(), Layout::new(P(7)), String::new());
+        assert!(!t.settle_restored(|_| false, P(60)));
+    }
+
+    #[test]
+    fn picker_close_button_and_delete_key() {
+        let row = |n: &str| WsRow { name: n.into(), folder: String::new(), shells: 0, dot: None, active: false, branch: String::new() };
+        let mut p = WsPicker::new(vec![row("a"), row("b")], 0);
+        p.open_at(0.0, 0.0, (1000.0, 1000.0));
+        let r1 = p.row_rect(1);
+        let c1 = p.close_rect(1);
+        assert_eq!(p.click(c1.x + c1.w / 2.0, c1.y + c1.h / 2.0), PickerEvent::CloseWs(1));
+        assert_eq!(p.click(r1.x + 30.0, r1.y + r1.h / 2.0), PickerEvent::Choose(1));
+        assert!(p.mouse_move(c1.x + 1.0, c1.y + 1.0) && p.hover_close);
+        assert_eq!(p.key(0x2E), PickerEvent::CloseWs(0));
     }
 }

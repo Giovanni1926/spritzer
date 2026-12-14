@@ -86,6 +86,10 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Salvataggio e ripristino dei workspace nel documento `spritzer` di `hc` (da verificare)
 - [X] Menu accanto al `+` per aprire una shell in una cartella scelta con la finestra di selezione cartelle di Windows (da verificare)
   - [X] Scelta del programma da avviare: PowerShell, Claude Code, Codex (da verificare)
+- [X] Workspace indipendenti dai terminali (da verificare)
+  - [X] Pulsante «+» nell'intestazione WORKSPACE della colonna sinistra: nuovo workspace (cartella, poi programma) (da verificare)
+  - [X] Un workspace può esistere senza terminali: voce «Nessun terminale (solo workspace)» nella scelta del programma; chiudendo l'ultimo terminale (o se il processo esce) il workspace resta, vuoto, con l'invito a aprirne uno; salvato e riaperto così (da verificare)
+  - [X] «×» su ogni riga workspace (scelta workspace e selettore in cima alla colonna) per chiudere il workspace; se un agente al suo interno sta lavorando chiede conferma con il popup nel tema dell'app (da verificare)
 
 ## Agenti
 - [X] Sidebar "Terminali e agenti" (da verificare)

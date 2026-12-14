@@ -334,6 +334,14 @@ static EN: &[(&str, &str)] = &[
     ("{} agenti stanno ancora lavorando:\n\n{}", "{} agents are still working:\n\n{}"),
     ("{}\n\nChiudere spritzer comunque? Le shell e gli agenti verranno chiusi.", "{}\n\nClose spritzer anyway? Shells and agents will be closed."),
     ("Chiudere spritzer?", "Close spritzer?"),
+    ("Chiudere il workspace?", "Close the workspace?"),
+    (
+        "{}\n\nChiudere il workspace «{}» comunque? I suoi terminali verranno chiusi.",
+        "{}\n\nClose the workspace “{}” anyway? Its terminals will be closed.",
+    ),
+    ("Nessun terminale (solo workspace)", "No terminal (workspace only)"),
+    ("Nessun terminale in questo workspace", "No terminals in this workspace"),
+    ("«+» o Ctrl+B Spazio per aprirne uno", "“+” or Ctrl+B Space to open one"),
     // Git, worktree ed errori.
     ("git non disponibile: {}", "git is not available: {}"),
     ("git {} non riuscito", "git {} failed"),

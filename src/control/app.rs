@@ -55,6 +55,8 @@ const TAB_H: f32 = 28.0;
 const WS_LABEL_H: f32 = 30.0;
 /// Altezza del selettore del workspace (sotto l'etichetta).
 const WS_SEL_H: f32 = 36.0;
+/// Larghezza dei pulsanti «+» (riga WORKSPACE) e «×» (selettore del workspace).
+const WS_BTN_W: f32 = 24.0;
 /// Caratteri al massimo nell'etichetta di una tab (nome del terminale).
 const TAB_NAME_MAX: usize = 28;
 /// Spazio fra terminali e pannello browser (è anche la presa del divisore).
@@ -229,6 +231,9 @@ struct App {
     ws_picker: Option<workspace::WsPicker>,
     /// Mouse sopra il selettore del workspace (effetto hover).
     ws_sel_hover: bool,
+    /// Puntatore sul «+» della riga WORKSPACE / sulla «×» del selettore (evidenziati).
+    ws_add_hover: bool,
+    ws_close_hover: bool,
     /// Mappa riga del popup → indice della tab (i segnaposto non compaiono).
     ws_picker_map: Vec<usize>,
     panes: HashMap<PaneId, PaneState>,
@@ -311,6 +316,8 @@ pub fn run() -> Result<(), String> {
             launcher: None,
             ws_picker: None,
             ws_sel_hover: false,
+            ws_add_hover: false,
+            ws_close_hover: false,
             ws_picker_map: Vec::new(),
             panes: HashMap::new(),
             next_id: 1,
@@ -924,6 +931,18 @@ impl App {
         self.sidebar.collapsed || x >= r.x + r.w - 30.0
     }
 
+    /// Pulsante «+» nella riga WORKSPACE, a sinistra del «/»: nuovo workspace.
+    fn ws_add_at(&self, x: f32, y: f32) -> bool {
+        let r = self.ws_label_rect();
+        r.w > 0.0 && !self.sidebar.collapsed && r.contains(x, y) && x >= r.x + r.w - 30.0 - WS_BTN_W && x < r.x + r.w - 30.0
+    }
+
+    /// «×» a destra del selettore: chiude il workspace attivo (non c'è con la schermata vuota).
+    fn ws_close_at(&self, x: f32, y: f32) -> bool {
+        let r = self.ws_selector_rect();
+        r.w > 0.0 && r.contains(x, y) && x >= r.x + r.w - WS_BTN_W - 4.0 && self.tabs[self.active].keep(|id| self.panes.contains_key(&id))
+    }
+
     /// Righe della scelta workspace, come nella vecchia sidebar: (righe, mappa riga → tab).
     fn ws_rows(&self) -> (Vec<workspace::WsRow>, Vec<usize>) {
         let t = self.theme;
@@ -933,7 +952,7 @@ impl App {
             .tabs
             .iter()
             .enumerate()
-            .filter(|(_, tab)| tab.all_panes().iter().any(|id| self.panes.contains_key(id)))
+            .filter(|(_, tab)| tab.keep(|id| self.panes.contains_key(&id)))
             .map(|(i, tab)| {
                 map.push(i);
                 let ids: Vec<PaneId> = tab.all_panes().into_iter().filter(|id| self.panes.contains_key(id)).collect();
@@ -965,6 +984,13 @@ impl App {
                     self.switch_tab(t);
                     self.save();
                 }
+            }
+            workspace::PickerEvent::CloseWs(i) => {
+                self.ws_picker = None;
+                if let Some(t) = self.ws_picker_map.get(i).copied() {
+                    self.close_workspace(t);
+                }
+                self.invalidate();
             }
         }
     }
@@ -1015,11 +1041,22 @@ impl App {
             }
             return;
         }
+        // Pulsante «+» nella riga WORKSPACE: nuovo workspace.
+        if self.ws_add_at(x, y) {
+            let r = self.ws_label_rect();
+            self.ask_new_workspace((r.x + r.w - 30.0 - WS_BTN_W, r.y + r.h));
+            return;
+        }
         // Pulsante «/» nella riga WORKSPACE (o striscia compressa).
         if self.ws_toggle_at(x, y) {
             self.sidebar.toggle_collapse();
             self.relayout();
             self.save();
+            return;
+        }
+        // «×» del selettore: chiude il workspace attivo.
+        if self.ws_close_at(x, y) {
+            self.close_workspace(self.active);
             return;
         }
         // Selettore del workspace in cima alla colonna sinistra.
@@ -1064,11 +1101,20 @@ impl App {
     /// Alla chiusura: se qualche agente sta ancora lavorando chiede conferma con un popup nel
     /// tema dell'app. true = si può chiudere.
     fn confirm_close(&self) -> bool {
-        let mut names: Vec<String> = self
-            .panes
+        let ids: Vec<PaneId> = self.panes.keys().copied().collect();
+        self.confirm_busy(&ids, "Chiudere spritzer?", "Chiudi", |what| {
+            crate::entity::i18n::fill("{}\n\nChiudere spritzer comunque? Le shell e gli agenti verranno chiusi.", &[what])
+        })
+    }
+
+    /// Se fra i terminali `ids` qualche agente sta ancora lavorando chiede conferma con il popup
+    /// nel tema dell'app: `text` compone la domanda dall'elenco degli agenti al lavoro.
+    /// true = si può procedere (nessun agente al lavoro o confermato).
+    fn confirm_busy(&self, ids: &[PaneId], title: &str, ok: &str, text: impl Fn(&str) -> String) -> bool {
+        let mut names: Vec<String> = ids
             .iter()
-            .filter(|(_, p)| p.state.as_deref() == Some("working"))
-            .map(|(id, _)| self.pane_name(*id))
+            .filter(|id| self.panes.get(id).is_some_and(|p| p.state.as_deref() == Some("working")))
+            .map(|id| self.pane_name(*id))
             .collect();
         if names.is_empty() {
             return true;
@@ -1082,8 +1128,7 @@ impl App {
         };
         let t = self.theme;
         let colors = PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err };
-        let text = crate::entity::i18n::fill("{}\n\nChiudere spritzer comunque? Le shell e gli agenti verranno chiusi.", &[&what]);
-        self.win.confirm("Chiudere spritzer?", &text, "Chiudi", colors)
+        self.win.confirm(title, &text(&what), ok, colors)
     }
 
     // ---------- intestazione dei pane ----------
@@ -1190,12 +1235,7 @@ impl App {
                 Some(workspace::MenuChoice::PickWorkspace) => self.toggle_ws_picker(),
                 Some(workspace::MenuChoice::NewWorktree) => self.new_worktree(at),
                 Some(workspace::MenuChoice::OpenWorktree(i)) => self.open_worktree(i, at),
-                Some(workspace::MenuChoice::Workspace) => {
-                    let start = self.tabs[self.active].cwd.clone();
-                    if let Some(folder) = self.win.pick_folder(crate::entity::i18n::tr("Nuovo workspace: scegli la cartella"), &start) {
-                        self.open_menu(workspace::program_menu(&folder, &self.ssh_launchables()), MenuCtx::Program { folder }, at.0, at.1);
-                    }
-                }
+                Some(workspace::MenuChoice::Workspace) => self.ask_new_workspace(at),
                 None => {}
             },
             MenuCtx::Program { folder } => {
@@ -1298,8 +1338,11 @@ impl App {
             return;
         }
         let sel_hover = self.ws_selector_rect().contains(x, y);
-        if sel_hover != self.ws_sel_hover {
+        let (add_hover, close_hover) = (self.ws_add_at(x, y), self.ws_close_at(x, y));
+        if (sel_hover, add_hover, close_hover) != (self.ws_sel_hover, self.ws_add_hover, self.ws_close_hover) {
             self.ws_sel_hover = sel_hover;
+            self.ws_add_hover = add_hover;
+            self.ws_close_hover = close_hover;
             self.invalidate();
         }
         // Editor/explorer (src/boundary/ui/explorer): selezione e trascinamenti, effetti hover.
@@ -1324,7 +1367,7 @@ impl App {
         if let Some(p) = &self.ws_picker {
             return Some(if p.over_row(x, y) { CursorKind::Hand } else { CursorKind::Arrow });
         }
-        if self.settings.is_none() && (self.ws_selector_rect().contains(x, y) || self.ws_toggle_at(x, y)) {
+        if self.settings.is_none() && (self.ws_selector_rect().contains(x, y) || self.ws_toggle_at(x, y) || self.ws_add_at(x, y)) {
             return Some(CursorKind::Hand);
         }
         // Pulsante ◔ del pannello consumo (a sinistra di ☰).
@@ -1409,9 +1452,16 @@ impl App {
         self.relayout();
     }
 
-    /// Nessun terminale vivo: la finestra resta aperta senza workspace (schermata vuota).
+    /// Nessun workspace (né terminali): la finestra resta aperta vuota (schermata vuota). Un
+    /// workspace senza terminali non è la schermata vuota.
     fn empty_state(&self) -> bool {
-        !self.tabs.iter().any(|t| t.all_panes().iter().any(|id| self.panes.contains_key(id)))
+        !self.tabs.iter().any(|t| t.keep(|id| self.panes.contains_key(&id)))
+    }
+
+    /// Il workspace attivo esiste ma non ha terminali vivi.
+    fn active_without_terminals(&self) -> bool {
+        let tab = &self.tabs[self.active];
+        tab.is_real() && !tab.has_live(|id| self.panes.contains_key(&id))
     }
 
     /// Tab segnaposto per la schermata vuota: nessun processo, layout con un id senza pane.
@@ -1442,23 +1492,16 @@ impl App {
         let mut restored = Vec::new();
         for mut tab in saved.tabs {
             for id in tab.all_panes() {
-                let pane = saved.panes.get(&id.0.to_string()).cloned().unwrap_or_default();
+                // Foglia senza terminale salvato: workspace vuoto (o segnaposto), nessun processo.
+                let Some(pane) = saved.panes.get(&id.0.to_string()).cloned() else { continue };
                 let cwd = [pane.cwd.as_str(), tab.cwd.as_str()].into_iter().find(|c| usable(c)).unwrap_or(&home).to_string();
                 if let Err(e) = self.spawn_pane(id, &cwd, pane.program) {
                     self.status_msg = crate::entity::i18n::fill("riapertura: {}", &[&e]);
-                    if tab.unpark(id) {
-                        continue;
-                    }
-                    if !tab.layout.close(id) {
-                        // Era l'unico pane della tab: la tab viene scartata.
-                        tab.layout.root = crate::entity::layout::Node::Leaf(PaneId(u32::MAX));
-                    }
                 }
             }
-            if tab.layout.panes().iter().all(|p| self.panes.contains_key(p)) {
-                if !tab.layout.contains(tab.layout.focus) {
-                    tab.layout.focus = tab.layout.panes()[0];
-                }
+            // Via i terminali non ripartiti; il workspace resta se è vero, anche senza terminali.
+            let placeholder = self.alloc_id();
+            if tab.settle_restored(|id| self.panes.contains_key(&id), placeholder) {
                 let first = self.panes.get(&tab.layout.panes()[0]).map(|p| p.cwd.clone());
                 workspace::fill_cwd(&mut tab, first.as_deref(), &home);
                 restored.push(tab);
@@ -1486,7 +1529,7 @@ impl App {
             .tabs
             .iter()
             .enumerate()
-            .filter(|(_, t)| t.all_panes().iter().any(|id| self.panes.contains_key(id)))
+            .filter(|(_, t)| t.keep(|id| self.panes.contains_key(&id)))
             .map(|(i, _)| i)
             .collect();
         let tabs: Vec<Tab> = keep.iter().map(|i| self.tabs[*i].clone()).collect();
@@ -1544,7 +1587,7 @@ impl App {
     }
 
     fn split(&mut self, axis: Axis) {
-        let cwd = self.focused().map(|p| p.cwd.clone()).unwrap_or_default();
+        let cwd = self.focused().map(|p| p.cwd.clone()).unwrap_or_else(|| self.tabs[self.active].cwd.clone());
         let id = self.alloc_id();
         let target = self.tabs[self.active].layout.focus;
         match self.spawn_pane(id, &cwd, Program::Shell) {
@@ -1562,11 +1605,7 @@ impl App {
         if !self.panes.contains_key(&id) {
             return;
         }
-        // Se è l'ultimo terminale del workspace, il workspace si chiude e con lui i file aperti.
-        let last = self.tabs[self.active].layout.panes().len() == 1 && self.tabs[self.active].parked.is_empty();
-        if last && !self.explorer.confirm_discard() {
-            return;
-        }
+        // Anche chiudendo l'ultimo terminale il workspace resta (vuoto), con i suoi file aperti.
         self.remove_pane(id);
     }
 
@@ -1627,40 +1666,88 @@ impl App {
         // Il drop di PaneState termina il processo e chiude la pseudo console.
         self.panes.remove(&id);
         let Some(t) = self.tabs.iter().position(|t| t.contains(id)) else { return };
-        let tab = &mut self.tabs[t];
         // Terminale in tab: sparisce solo dalla barra. Nella pagina: il fratello prende il suo
-        // posto; se era l'ultimo della pagina entra il primo di quelli in tab.
-        let last = if tab.unpark(id) || tab.layout.close(id) {
-            false
-        } else if !tab.parked.is_empty() {
-            let next = tab.parked.remove(0);
-            tab.layout = Layout::new(next);
-            if let Some(p) = self.panes.get_mut(&next) {
-                p.vt.refresh();
-            }
-            false
-        } else {
-            true
-        };
-        if last {
-            // Ultimo pane della tab: si chiude la tab; se non resta nessun workspace la finestra
-            // resta aperta, vuota (segnaposto senza pane). I file e le modifiche del workspace
-            // chiuso spariscono con lui.
-            let was_active = t == self.active;
-            let closed = self.tabs.remove(t);
-            if was_active {
-                self.explorer.close_documents();
-            }
-            self.workspace_closed(&closed);
-            if self.tabs.is_empty() {
-                self.new_placeholder();
-            } else if self.active >= self.tabs.len() || self.active > t {
-                self.active = self.active.saturating_sub(1).min(self.tabs.len() - 1);
-            }
+        // posto; se era l'ultimo della pagina entra il primo di quelli in tab; se era l'ultimo
+        // del workspace il workspace resta, vuoto (foglia senza terminale).
+        let placeholder = self.alloc_id();
+        if let Some(next) = self.tabs[t].drop_pane(id, placeholder)
+            && let Some(p) = self.panes.get_mut(&next)
+        {
+            p.vt.refresh();
+        }
+        if !self.tabs[t].keep(|id| self.panes.contains_key(&id)) {
+            // Segnaposto rimasto senza terminali (non dovrebbe capitare): via la tab.
+            self.drop_workspace(t);
         }
         self.relayout();
         self.update_title();
         self.save();
+    }
+
+    /// Toglie la tab `t` (i suoi terminali devono essere già chiusi): chiude i file se era
+    /// l'attiva, propone la rimozione del worktree, sistema l'indice attivo; se non resta nessun
+    /// workspace la finestra resta aperta, vuota (segnaposto senza pane).
+    fn drop_workspace(&mut self, t: usize) {
+        let was_active = t == self.active;
+        let closed = self.tabs.remove(t);
+        if was_active {
+            self.explorer.close_documents();
+        }
+        self.workspace_closed(&closed);
+        if !self.tabs.iter().any(|tab| tab.keep(|id| self.panes.contains_key(&id))) {
+            self.new_placeholder();
+        } else if self.active >= self.tabs.len() || self.active > t {
+            self.active = self.active.saturating_sub(1).min(self.tabs.len() - 1);
+        }
+        if was_active {
+            if let Some(p) = self.focused() {
+                p.focus_event(true);
+            }
+            for id in self.tabs[self.active].layout.panes() {
+                if let Some(p) = self.panes.get_mut(&id) {
+                    p.vt.refresh();
+                }
+            }
+        }
+    }
+
+    /// Chiude il workspace `t` con tutti i suoi terminali (× nella scelta workspace o nel
+    /// selettore, Ctrl+B &). Se un agente al suo interno sta lavorando chiede conferma; se è il
+    /// workspace attivo prima salva o scarta i file modificati.
+    fn close_workspace(&mut self, t: usize) {
+        let Some(tab) = self.tabs.get(t) else { return };
+        if !tab.keep(|id| self.panes.contains_key(&id)) {
+            return;
+        }
+        let ids = tab.all_panes();
+        let name = tab.name.clone();
+        let ok = self.confirm_busy(&ids, "Chiudere il workspace?", "Chiudi", |what| {
+            crate::entity::i18n::fill("{}\n\nChiudere il workspace «{}» comunque? I suoi terminali verranno chiusi.", &[what, &name])
+        });
+        if !ok || (t == self.active && !self.explorer.confirm_discard()) {
+            return;
+        }
+        for id in ids {
+            self.names.remove(&id);
+            if self.rename.as_ref().is_some_and(|r| r.id == id) {
+                self.rename = None;
+            }
+            // Il drop di PaneState termina il processo e chiude la pseudo console.
+            self.panes.remove(&id);
+        }
+        self.drop_workspace(t);
+        self.relayout();
+        self.update_title();
+        self.save();
+    }
+
+    /// Nuovo workspace: finestra di scelta della cartella, poi il menu del programma (con la voce
+    /// «Nessun terminale») aperto in `at`.
+    fn ask_new_workspace(&mut self, at: (f32, f32)) {
+        let start = Some(self.tabs[self.active].cwd.clone()).filter(|c| !c.is_empty()).unwrap_or_else(workspace::home);
+        if let Some(folder) = self.win.pick_folder(crate::entity::i18n::tr("Nuovo workspace: scegli la cartella"), &start) {
+            self.open_menu(workspace::program_menu(&folder, &self.ssh_launchables()), MenuCtx::Program { folder }, at.0, at.1);
+        }
     }
 
     // ---------- tab ----------
@@ -1668,14 +1755,19 @@ impl App {
     /// Nuovo workspace nella cartella del pane attivo (Ctrl+B c).
     fn new_tab(&mut self) {
         let cwd = self.focused().map(|p| p.cwd.clone()).filter(|c| !c.is_empty()).unwrap_or_else(workspace::home);
-        self.new_workspace(cwd, Program::Shell);
+        self.new_workspace(cwd, Some(Program::Shell));
     }
 
-    fn new_workspace(&mut self, cwd: String, program: Program) {
-        self.tabs.retain(|t| t.all_panes().iter().any(|id| self.panes.contains_key(id)));
+    /// Nuovo workspace in `cwd` con un terminale che avvia `program`, o senza terminali (`None`).
+    fn new_workspace(&mut self, cwd: String, program: Option<Program>) {
         let id = self.alloc_id();
-        match self.spawn_pane(id, &cwd, program) {
+        let started = match program {
+            Some(p) => self.spawn_pane(id, &cwd, p),
+            None => Ok(()),
+        };
+        match started {
             Ok(()) => {
+                self.tabs.retain(|t| t.keep(|id| self.panes.contains_key(&id)));
                 let names: Vec<&str> = self.tabs.iter().map(|t| t.name.as_str()).collect();
                 let name = workspace::default_name(&cwd, &names);
                 self.tabs.push(Tab::new(name, Layout::new(id), cwd));
@@ -1777,13 +1869,7 @@ impl App {
     }
 
     fn close_tab(&mut self) {
-        // Il workspace porta con sé i file aperti: prima salva o scarta le modifiche.
-        if !self.explorer.confirm_discard() {
-            return;
-        }
-        for id in self.tabs[self.active].all_panes() {
-            self.remove_pane(id);
-        }
+        self.close_workspace(self.active);
     }
 
     /// Porta in primo piano il pane indicato, cambiando tab se serve.
@@ -2866,7 +2952,10 @@ impl App {
         let ws_sel = self.ws_selector_rect();
         let ws_label = self.ws_label_rect();
         let ws_sel_hover = self.ws_sel_hover;
+        let (ws_add_hover, ws_close_hover) = (self.ws_add_hover, self.ws_close_hover);
         let empty = self.empty_state();
+        let ws_closable = !empty && self.tabs[self.active].keep(|id| self.panes.contains_key(&id));
+        let no_terminals = !empty && self.active_without_terminals();
         let (ws_name, ws_folder, ws_dot) = if ws_sel.w > 0.0 && empty {
             (crate::entity::i18n::tr("nessun workspace").to_string(), String::new(), None)
         } else if ws_sel.w > 0.0 {
@@ -2909,7 +2998,13 @@ impl App {
                     let gw = d.r.ui_text_width(g);
                     d.ui_text(g, (ws_label.w - gw) / 2.0, ws_label.y + 6.0, ws_label.w, 20.0, hex(t.muted));
                 } else {
-                    d.ui_text(crate::entity::i18n::tr("WORKSPACE"), ws_label.x + 12.0, ws_label.y + 6.0, ws_label.w - 44.0, 20.0, hex(t.muted));
+                    d.ui_text(crate::entity::i18n::tr("WORKSPACE"), ws_label.x + 12.0, ws_label.y + 6.0, ws_label.w - 44.0 - WS_BTN_W, 20.0, hex(t.muted));
+                    // «+»: nuovo workspace (cartella, poi programma).
+                    let ax = ws_label.x + ws_label.w - 30.0 - WS_BTN_W;
+                    if ws_add_hover {
+                        d.fill(ax, ws_label.y + 3.0, WS_BTN_W, ws_label.h - 7.0, hex(t.surface));
+                    }
+                    d.ui_text("+", ax + 7.0, ws_label.y + 4.0, WS_BTN_W, 20.0, hex(if ws_add_hover { t.fg } else { t.muted }));
                     d.ui_text("«", ws_label.x + ws_label.w - 24.0, ws_label.y + 4.0, ws_label.w, 20.0, hex(t.muted));
                 }
             }
@@ -2923,13 +3018,23 @@ impl App {
                 d.ui_text("▾", ws_sel.x + 10.0, ws_sel.y + 8.0, 16.0, 20.0, hex(t.muted));
                 d.fill(ws_sel.x + 28.0, ws_sel.y + 14.0, 8.0, 8.0, ws_dot.unwrap_or(hex(t.muted)));
                 let name_w = d.r.ui_text_width(&ws_name);
-                d.push_clip(ws_sel.x, ws_sel.y, ws_sel.w - 1.0, ws_sel.h - 1.0);
-                d.ui_text(&ws_name, ws_sel.x + 42.0, ws_sel.y + 8.0, (ws_sel.w - 52.0).max(40.0), 20.0, hex(if empty { t.muted } else { t.fg }));
+                // Con la «×» il testo si ferma prima del pulsante.
+                let text_end = ws_sel.x + ws_sel.w - if ws_closable { WS_BTN_W + 6.0 } else { 0.0 };
+                d.push_clip(ws_sel.x, ws_sel.y, text_end - ws_sel.x - 1.0, ws_sel.h - 1.0);
+                d.ui_text(&ws_name, ws_sel.x + 42.0, ws_sel.y + 8.0, (text_end - ws_sel.x - 52.0).max(40.0), 20.0, hex(if empty { t.muted } else { t.fg }));
                 let fx = ws_sel.x + 42.0 + name_w + 10.0;
-                if fx + 16.0 < ws_sel.x + ws_sel.w - 10.0 {
-                    d.ui_text(&ws_folder, fx, ws_sel.y + 9.0, ws_sel.x + ws_sel.w - 10.0 - fx, 18.0, hex(t.muted));
+                if fx + 16.0 < text_end - 10.0 {
+                    d.ui_text(&ws_folder, fx, ws_sel.y + 9.0, text_end - 10.0 - fx, 18.0, hex(t.muted));
                 }
                 d.pop_clip();
+                // «×»: chiude il workspace attivo (rossa sotto il puntatore).
+                if ws_closable {
+                    let cx = ws_sel.x + ws_sel.w - WS_BTN_W - 4.0;
+                    if ws_close_hover {
+                        d.fill(cx, ws_sel.y + 6.0, WS_BTN_W, ws_sel.h - 13.0, hex(t.surface));
+                    }
+                    d.ui_text("×", cx + 7.0, ws_sel.y + 8.0, WS_BTN_W, 20.0, hex(if ws_close_hover { t.err } else { t.muted }));
+                }
             }
             // Barra delle tab.
             d.fill(0.0, 0.0, client_w, TAB_H, hex(t.mantle));
@@ -2998,6 +3103,14 @@ impl App {
             if empty {
                 let msg = crate::entity::i18n::tr("Nessun workspace aperto");
                 let hint = crate::entity::i18n::tr("«+» o Ctrl+B Spazio per iniziare");
+                let mw = d.r.ui_text_width(msg);
+                d.ui_text(msg, area.cx() - mw / 2.0, area.cy() - 22.0, mw + 4.0, 22.0, hex(t.muted));
+                let hw = d.r.ui_text_width(hint);
+                d.ui_text(hint, area.cx() - hw / 2.0, area.cy() + 2.0, hw + 4.0, 22.0, hex(t.muted));
+            } else if no_terminals {
+                // Workspace senza terminali: invito ad aprirne uno.
+                let msg = crate::entity::i18n::tr("Nessun terminale in questo workspace");
+                let hint = crate::entity::i18n::tr("«+» o Ctrl+B Spazio per aprirne uno");
                 let mw = d.r.ui_text_width(msg);
                 d.ui_text(msg, area.cx() - mw / 2.0, area.cy() - 22.0, mw + 4.0, 22.0, hex(t.muted));
                 let hw = d.r.ui_text_width(hint);
