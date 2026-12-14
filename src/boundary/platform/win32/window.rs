@@ -36,6 +36,7 @@ fn wake_code(w: Wake) -> usize {
         Wake::Browser => 4,
         Wake::Assets => 5,
         Wake::Sessions => 6,
+        Wake::Api => 7,
     }
 }
 
@@ -48,6 +49,7 @@ fn wake_from(code: usize) -> Option<Wake> {
         4 => Wake::Browser,
         5 => Wake::Assets,
         6 => Wake::Sessions,
+        7 => Wake::Api,
         _ => return None,
     })
 }

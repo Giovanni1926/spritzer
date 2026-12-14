@@ -50,9 +50,12 @@ pub struct Config {
     /// nel browser di sistema), `internal` (tutto nel browser interno), `external` (tutto nel
     /// browser di sistema).
     pub link_routing: String,
-    /// Piano Claude (id da `usage::CLAUDE_PLANS`, vuoto = non impostato).
+    /// Piano Claude (id da `usage::CLAUDE_PLANS`, vuoto = Automatico: si usa quello rilevato).
     #[serde(default)]
     pub claude_plan: String,
+    /// Piano Claude rilevato da `claude_plan::detect` (non salvato).
+    #[serde(skip)]
+    pub claude_plan_detected: Option<String>,
     /// Piano Codex (id da `usage::CODEX_PLANS`, vuoto = non impostato).
     #[serde(default)]
     pub codex_plan: String,
@@ -133,6 +136,7 @@ impl Default for Config {
             max_panes: 8,
             link_routing: "auto".into(),
             claude_plan: String::new(),
+            claude_plan_detected: None,
             codex_plan: String::new(),
             claude_statusline_prev: String::new(),
             sandbox: SandboxConfig::default(),
@@ -157,6 +161,15 @@ pub fn path() -> Option<PathBuf> {
 }
 
 impl Config {
+    /// Piano Claude in uso: la scelta manuale se non vuota, altrimenti quello rilevato, altrimenti "".
+    pub fn claude_plan_effective(&self) -> &str {
+        if !self.claude_plan.is_empty() {
+            &self.claude_plan
+        } else {
+            self.claude_plan_detected.as_deref().unwrap_or("")
+        }
+    }
+
     pub fn load() -> Self {
         let Some(p) = path() else { return Self::default() };
         match std::fs::read_to_string(&p) {

@@ -16,6 +16,7 @@
 //! La sezione SESSIONI (`sessions_section.rs`) sta in fondo alla colonna dell'albero: dati con
 //! [`Explorer::set_sessions`], azioni lette da `App` con [`Explorer::take_session_event`].
 
+mod api_form;
 mod diff;
 mod editor;
 pub mod git_section;
@@ -31,7 +32,8 @@ use crate::entity::theme::Theme;
 use crate::boundary::ui::header::CursorKind;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use diff::DiffView;
-use editor::{Btn, Editor, KeyOut};
+use api_form::{Out as FormOut, Ui};
+use editor::{Btn, Editor, KeyOut, Mode};
 use git_section::GitView;
 use sessions_section::{Hit as SessionHit, SessionsView};
 use crate::boundary::system::sessions::SessionInfo;
@@ -72,6 +74,8 @@ enum Drag {
     Resize { x0: f32, w0: f32 },
     /// Pollice di una scrollbar dell'editor: verticale?, scarto dal bordo del pollice.
     Thumb { v: bool, off: f32 },
+    /// Trascinamento dentro il Modulo dell'API explorer (lo gestisce `api_form`).
+    Form,
 }
 
 /// Azione della sezione SESSIONI da eseguire in `App` (aprire terminali è compito suo).
@@ -110,11 +114,18 @@ struct Create {
     depth: usize,
     /// Riga dell'albero dopo la quale disegnare la riga di creazione (`None` = in cima).
     after: Option<usize>,
+    /// Contenuto del file nuovo (richiesta API: estensione `.http` aggiunta se manca).
+    template: Option<&'static str>,
 }
 
-/// Menu contestuale dell'albero (id: 1 nuovo file, 2 nuova cartella, 3 rinomina, 4 elimina).
+/// Menu contestuale dell'albero (id: 1 nuovo file, 2 nuova cartella, 3 rinomina, 4 elimina,
+/// 5/6 nuova richiesta API REST/SOAP).
 pub fn context_menu(target: &ContextTarget) -> Menu {
-    let mut items = vec![MenuItem::new(1, "Nuovo file…"), MenuItem::new(2, "Nuova cartella…")];
+    let mut items = vec![
+        MenuItem::new(1, "Nuovo file…"),
+        MenuItem::new(2, "Nuova cartella…"),
+        MenuItem::sub("Nuova richiesta API…", vec![MenuItem::new(5, "REST"), MenuItem::new(6, "SOAP")]),
+    ];
     if matches!(target, ContextTarget::Row { .. }) {
         items.push(MenuItem::separator());
         items.push(MenuItem::new(3, "Rinomina…"));
@@ -161,6 +172,8 @@ pub struct Explorer {
     renaming: Option<Renaming>,
     /// Caret di sistema creato (posiziona la finestra dell'IME e segue gli strumenti di accessibilità).
     caret: bool,
+    /// Menu chiesto dal Modulo dell'API explorer, da aprire da `App` ([`Explorer::take_menu`]).
+    menu: Option<(Menu, f32, f32)>,
 }
 
 /// Messaggio modale sulla finestra principale, nei colori del tema (`Cancel` se non c'è ancora
@@ -196,6 +209,7 @@ impl Explorer {
             creating: None,
             renaming: None,
             caret: false,
+            menu: None,
         }
     }
 
@@ -220,6 +234,12 @@ impl Explorer {
         } else {
             self.blur();
         }
+    }
+
+    /// Apre `path` nell'editor (o nel visualizzatore): per file chiesti da fuori dall'albero,
+    /// come il transcript di un subagent. Il pannello va reso visibile da chi chiama.
+    pub fn open_file(&mut self, path: &Path) {
+        self.open(path);
     }
 
     pub fn editor_open(&self) -> bool {
@@ -265,8 +285,54 @@ impl Explorer {
         self.focus = false;
         self.creating = None;
         self.renaming = None;
-        if let Some(f) = self.editor.as_mut().and_then(|e| e.find.as_mut()) {
-            f.active = false;
+        if let Some(e) = self.editor.as_mut() {
+            e.commit_form();
+            if let Some(f) = e.find.as_mut() {
+                f.active = false;
+            }
+        }
+    }
+
+    // ---------- API explorer ----------
+
+    fn ui(&self) -> Ui {
+        Ui { win: self.win, theme: self.theme }
+    }
+
+    /// Esito di un evento del Modulo.
+    fn form_out(&mut self, out: FormOut) {
+        match out {
+            FormOut::None => {}
+            FormOut::Menu(m, x, y) => self.menu = Some((m, x, y)),
+            FormOut::Capture => {
+                self.drag = Drag::Form;
+                self.capture();
+            }
+            FormOut::Refresh => self.tree.refresh(),
+            FormOut::Open(p) => {
+                self.tree.refresh();
+                self.open(&p);
+            }
+        }
+    }
+
+    /// Menu chiesto dal Modulo (metodo, richiesta, ambiente), con l'angolo in (x, y) DIP.
+    pub fn take_menu(&mut self) -> Option<(Menu, f32, f32)> {
+        self.menu.take()
+    }
+
+    /// Voce scelta nel menu aperto dal Modulo.
+    pub fn form_menu(&mut self, id: u32) {
+        let Some(e) = self.editor.as_mut() else { return };
+        let Some((form, buf)) = e.form_parts() else { return };
+        let out = form.menu_chosen(id, buf);
+        self.form_out(out);
+    }
+
+    /// Una risposta dell'API explorer è arrivata (`Wake::Api`).
+    pub fn on_api_reply(&mut self) {
+        if let Some(f) = self.editor.as_mut().and_then(|e| e.form.as_deref_mut()) {
+            f.on_reply();
         }
     }
 
@@ -427,6 +493,12 @@ impl Explorer {
         match id {
             1 => self.begin_create(target, false),
             2 => self.begin_create(target, true),
+            5 | 6 => {
+                self.begin_create(target, false);
+                if let Some(c) = &mut self.creating {
+                    c.template = Some(api_form::template(id == 6));
+                }
+            }
             3 => {
                 if let Some(p) = path {
                     self.begin_rename_entry(&p);
@@ -458,7 +530,7 @@ impl Explorer {
                 }
             }
         };
-        self.creating = Some(Create { dir, name: String::new(), folder, depth, after });
+        self.creating = Some(Create { dir, name: String::new(), folder, depth, after, template: None });
         self.focus = true;
         // Porta la riga di creazione nella parte visibile dell'albero.
         let rows = self.visible_rows();
@@ -473,13 +545,24 @@ impl Explorer {
     /// Crea file o cartella con il nome scritto nella riga in linea.
     fn commit_create(&mut self) {
         let Some(c) = self.creating.take() else { return };
-        let name = c.name.trim().to_string();
+        let mut name = c.name.trim().to_string();
         if name.is_empty() {
             return;
+        }
+        if c.template.is_some() {
+            let lower = name.to_lowercase();
+            if !lower.ends_with(".http") && !lower.ends_with(".rest") {
+                name.push_str(".http");
+            }
         }
         let res = if c.folder { self.tree.create_dir(&c.dir, &name) } else { self.tree.create_file(&c.dir, &name) };
         match res {
             Ok(path) => {
+                if let Some(text) = c.template
+                    && let Err(e) = std::fs::write(&path, text)
+                {
+                    message(self.win, self.theme, &e.to_string(), MessageKind::Warning);
+                }
                 if !c.folder {
                     self.open(&path);
                 }
@@ -580,6 +663,20 @@ impl Explorer {
         (i < self.tree.entries.len()).then_some(i)
     }
 
+    /// Rettangolo della riga in linea (creazione o rinomina), calcolato come in `draw`.
+    fn inline_row_rect(&self) -> Option<Rect> {
+        let c = self.tree_col();
+        let l = self.list_rect();
+        let idx = if let Some(cr) = &self.creating {
+            cr.after.map_or(0, |a| a + 1)
+        } else {
+            let r = self.renaming.as_ref()?;
+            self.tree.entries.iter().position(|e| e.path == r.path)?
+        };
+        let y = l.y + (idx as f32 - self.tree.scroll as f32) * ROW_H;
+        (y + ROW_H > l.y && y < l.y + l.h).then(|| Rect::new(c.x, y, c.w, ROW_H))
+    }
+
     fn refresh_button(&self) -> Rect {
         let c = self.tree_col();
         Rect::new(c.x + c.w - 30.0, c.y + 4.0, 24.0, 22.0)
@@ -624,6 +721,12 @@ impl Explorer {
             if near(e.geo.hthumb) {
                 return 4;
             }
+            if e.mode == Mode::Form
+                && r.contains(x, y)
+                && let Some(f) = e.form.as_deref()
+            {
+                return 1_000_000 + f.hover_key(x, y);
+            }
         }
         if let (Some(v), Some(r)) = (&self.image, self.editor_rect()) && v.button_at(r, x, y).is_some() {
             return 100 + 11;
@@ -651,6 +754,11 @@ impl Explorer {
             }
             if e.over_text(x, y) || e.over_find_field(x, y) {
                 return Some(CursorKind::IBeam);
+            }
+            if e.mode == Mode::Form
+                && let Some(f) = e.form.as_deref()
+            {
+                return Some(f.cursor_at(x, y));
             }
             return Some(CursorKind::Arrow);
         }
@@ -682,7 +790,13 @@ impl Explorer {
         if !self.visible {
             return false;
         }
-        // Un click fuori dalle righe in linea le annulla (Invio conferma).
+        // Un click sulla riga in linea la mantiene; fuori dalla riga la annulla (Invio conferma).
+        if self.inline_row_rect().is_some_and(|r| r.contains(x, y)) {
+            if let Some(r) = &mut self.renaming {
+                r.sel_all = false;
+            }
+            return true;
+        }
         self.creating = None;
         self.renaming = None;
         if let (Some(g), Some(er)) = (self.grip(), self.editor_rect()) && g.contains(x, y) {
@@ -747,6 +861,7 @@ impl Explorer {
             }
             return true;
         }
+        let ui = self.ui();
         let Some(e) = self.editor.as_mut() else { return true };
         if let Some(b) = e.button_at(er, x, y) {
             match b {
@@ -760,6 +875,11 @@ impl Explorer {
             return true;
         }
         self.focus = true;
+        if let Some((form, buf)) = e.form_parts() {
+            let out = form.mouse_down(x, y, mods().shift, buf, ui);
+            self.form_out(out);
+            return true;
+        }
         if e.over_find_field(x, y) {
             if let Some(f) = &mut e.find {
                 f.active = true;
@@ -805,7 +925,10 @@ impl Explorer {
         if !self.visible || !self.own(x, y) {
             return false;
         }
-        if let Some(e) = self.editor.as_mut().filter(|e| e.over_text(x, y)) {
+        if let Some((form, _)) = self.editor.as_mut().and_then(|e| e.form_parts()) {
+            form.double_click(x, y);
+            self.focus = true;
+        } else if let Some(e) = self.editor.as_mut().filter(|e| e.over_text(x, y)) {
             let p = e.pos_at(x, y);
             e.buf.select_word(p);
             self.focus = true;
@@ -829,6 +952,11 @@ impl Explorer {
             Drag::Thumb { v, off } => {
                 let e = self.editor.as_mut()?;
                 e.drag_thumb(v, if v { y - off } else { x - off });
+                Some(false)
+            }
+            Drag::Form => {
+                let (form, _) = self.editor.as_mut()?.form_parts()?;
+                form.mouse_drag(x, y);
                 Some(false)
             }
             Drag::Resize { x0, w0 } => {
@@ -868,6 +996,9 @@ impl Explorer {
         let d = std::mem::replace(&mut self.drag, Drag::None);
         if d == Drag::None {
             return None;
+        }
+        if let Some(f) = self.editor.as_mut().and_then(|e| e.form.as_deref_mut()) {
+            f.mouse_up();
         }
         if let Some(w) = self.win {
             w.release_mouse();
@@ -938,7 +1069,8 @@ impl Explorer {
                         r.sel_all = false;
                     }
                 }
-                _ => {}
+                // Gli altri tasti producono un WM_CHAR: non va scartato.
+                _ => return Some(false),
             }
             return Some(true);
         }
@@ -952,20 +1084,25 @@ impl Explorer {
                         c.name.pop();
                     }
                 }
-                _ => {}
+                0x23..=0x28 | 0x2E => {}
+                _ => return Some(false),
             }
             return Some(true);
         }
         if !self.focus_editor() {
             return None;
         }
+        let m = mods();
         let out = if let Some(v) = &mut self.image {
-            v.key(vk, mods().ctrl, mods().shift, mods().alt)
+            v.key(vk, m.ctrl, m.shift, m.alt)
         } else if let Some(v) = &mut self.diff {
-            v.key(vk, mods().ctrl, mods().shift, mods().alt)
+            v.key(vk, m.ctrl, m.shift, m.alt)
         } else {
             let e = self.editor.as_mut()?;
-            e.key(vk, mods().ctrl, mods().shift, mods().alt)
+            match e.form_parts() {
+                Some((form, buf)) => form.key(vk, m.ctrl, m.shift, m.alt, buf),
+                None => e.key(vk, m.ctrl, m.shift, m.alt),
+            }
         };
         match out {
             KeyOut::Pass => None,
@@ -981,6 +1118,17 @@ impl Explorer {
             }
             KeyOut::Blur => {
                 self.blur();
+                Some(true)
+            }
+            KeyOut::Send => {
+                // Ctrl+Invio nel Sorgente: Modulo sulla richiesta sotto il cursore, poi invio.
+                let e = self.editor.as_mut()?;
+                let i = crate::entity::http_file::request_at_line(&e.buf.text(), e.buf.cursor.line);
+                e.button(Btn::Mode(Mode::Form));
+                let (path, root) = (e.path.clone(), e.root.clone());
+                let form = e.form.get_or_insert_with(|| Box::new(api_form::ApiForm::new(&path, root.as_deref())));
+                form.select(&e.buf, i);
+                form.send(&mut e.buf);
                 Some(true)
             }
         }
@@ -1018,7 +1166,10 @@ impl Explorer {
             return true;
         }
         if let Some(e) = &mut self.editor {
-            e.char_unit(unit);
+            match e.form_parts() {
+                Some((form, _)) => form.char_unit(unit),
+                None => e.char_unit(unit),
+            }
         }
         true
     }
@@ -1028,6 +1179,7 @@ impl Explorer {
     /// Chiede se salvare le modifiche. false = l'utente ha annullato.
     pub fn confirm_discard(&mut self) -> bool {
         let Some(e) = &mut self.editor else { return true };
+        e.commit_form();
         if !e.modified() {
             return true;
         }
@@ -1069,7 +1221,8 @@ impl Explorer {
             return;
         }
         match Editor::open(path) {
-            Ok(e) => {
+            Ok(mut e) => {
+                e.root = Some(self.tree.root.clone()).filter(|r| !r.as_os_str().is_empty());
                 self.image = None;
                 self.diff = None;
                 self.editor = Some(e);
@@ -1280,6 +1433,31 @@ impl Explorer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_row_keeps_typing_and_clicks() {
+        let dir = std::env::temp_dir().join(format!("spritzer-expl-in-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.visible = true;
+        ex.cols.tree_w = 300.0;
+        ex.cols.top = 0.0;
+        ex.cols.tree_top = 100.0;
+        ex.cols.bottom = 600.0;
+        ex.begin_create(&ContextTarget::Root, false);
+        // Le lettere non vanno scartate: il WM_CHAR arriva a char_unit.
+        assert_eq!(ex.key(0x41), Some(false));
+        assert!(ex.char_unit('a' as u16));
+        assert_eq!(ex.creating.as_ref().unwrap().name, "a");
+        // Un click dentro la riga non la chiude.
+        let r = ex.inline_row_rect().expect("riga in linea");
+        assert!(ex.click(r.x + 20.0, r.y + 5.0));
+        assert!(ex.creating.is_some());
+        assert_eq!(ex.key(0x0D), Some(true));
+        assert!(ex.creating.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn inline_create_makes_file_and_folder() {

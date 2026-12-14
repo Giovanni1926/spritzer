@@ -10,12 +10,15 @@
 pub mod config;
 pub mod file_tree;
 pub mod geom;
+pub mod http_file;
 pub mod i18n;
 pub mod keymap;
 pub mod keys;
 pub mod layout;
 pub mod sandbox;
+pub mod soap;
 pub mod ssh;
+pub mod subagent;
 pub mod term;
 pub mod text;
 pub mod theme;

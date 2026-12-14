@@ -45,6 +45,8 @@ pub enum Wake {
     Assets,
     /// Sessioni degli agenti nuove per la sezione SESSIONI (src/boundary/system/sessions.rs).
     Sessions,
+    /// Una risposta dell'API explorer è arrivata (src/boundary/system/api_client.rs).
+    Api,
 }
 
 /// Maniglia `Send` con cui un thread qualsiasi sveglia il thread UI. Quella vuota

@@ -86,6 +86,16 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Salvataggio e ripristino dei workspace nel documento `spritzer` di `hc` (da verificare)
 - [X] Menu accanto al `+` per aprire una shell in una cartella scelta con la finestra di selezione cartelle di Windows (da verificare)
   - [X] Scelta del programma da avviare: PowerShell, Claude Code, Codex (da verificare)
+- [X] Workspace indipendenti dai terminali (da verificare)
+  - [X] Pulsante «+» nell'intestazione WORKSPACE della colonna sinistra: nuovo workspace (cartella, poi programma) (da verificare)
+  - [X] Un workspace può esistere senza terminali: voce «Nessun terminale (solo workspace)» nella scelta del programma; chiudendo l'ultimo terminale (o se il processo esce) il workspace resta, vuoto, con l'invito a aprirne uno; salvato e riaperto così (da verificare)
+  - [X] «×» su ogni riga workspace (scelta workspace e selettore in cima alla colonna) per chiudere il workspace; se un agente al suo interno sta lavorando chiede conferma con il popup nel tema dell'app (da verificare)
+- [X] Terminali: chiudi, in background, mostra (da verificare)
+  - [X] «×» nell'intestazione di ogni terminale e su ogni tab della barra in alto: chiude il terminale; se l'agente sta lavorando chiede conferma con il popup nel tema dell'app (da verificare)
+  - [X] «–» nell'intestazione e voce «Invia in background» (menu dell'intestazione e della tab): il terminale lascia la pagina e resta come tab nella barra in alto (da verificare)
+  - [X] Click su una tab in background (o voce «Mostra»): torna nella pagina come terminale intero (affiancato se c'è posto, altrimenti al posto di quello con il focus) (da verificare)
+  - [X] Tasto destro su una tab della barra: menu Mostra / Invia in background / Chiudi (da verificare)
+  - [X] Riquadro dei terminali in background: voce «Mostra i terminali in background» (menu dell'intestazione) porta in pagina un riquadro con piccole tab nell'intestazione per passare da uno all'altro; salvato in `layout.json` (da verificare)
 
 ## Agenti
 - [X] Sidebar "Terminali e agenti" (da verificare)
@@ -99,6 +109,10 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [X] Conferma alla chiusura se un agente sta ancora lavorando (da verificare)
   - [X] Popup modale nel tema dell'app (non il MessageBox di Windows) con Annulla e Chiudi (da verificare)
   - [X] Elenco degli agenti al lavoro; Enter/Esc/click sui pulsanti, tasto predefinito Annulla (da verificare)
+- [X] Subagent: elenco sotto l'agente con descrizione e attività corrente (da verificare)
+  - [X] Lettura dei subagent dai transcript (backend) (da verificare)
+  - [X] Righe dei subagent sotto ogni agente nel pannello AGENTI: stato (● al lavoro / ✓ / ✗), descrizione e attività corrente, piegabili ▸/▾ per agente (aperte mentre uno lavora), contatore nella striscia ridotta (da verificare)
+  - [X] Pannello di dettaglio al click su un subagent: tipo, stato, durata, strumenti, inizio del prompt, ultima attività, «Apri transcript» (Esc/click fuori chiude, Invio apre il transcript) (da verificare)
 - [ ] ~~Macchine remote via SSH~~ (scartata: dipendeva da `hc`, rimosso)
 
 ### Skill per tipo di documento
@@ -135,6 +149,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Opzione nelle impostazioni per mostrarla o nasconderla (da verificare)
 - [X] Budget utilizzato rispetto al piano dell'utente (da verificare)
   - [X] Piano Claude scelto nelle impostazioni (Pro, Max 5x, Max 20x, API) e piano Codex (Plus, Pro, API) (da verificare)
+  - [X] Piano Claude rilevato automaticamente (Automatico nelle impostazioni) (da verificare)
   - [X] Percentuale di budget usata e tempo al reset (limiti 5h e settimanali), adattata al piano (da verificare)
   - [X] Bridge statusLine di Claude Code per leggere i limiti reali (attivazione esplicita dalle impostazioni) (da verificare)
 - [X] Ripartizione del contesto (stile `/context`): system prompt, tool, MCP, memoria, messaggi, spazio libero (da verificare)
@@ -189,6 +204,22 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Click su una sessione: nuovo terminale che la riprende (`claude --resume <id>` / `codex resume <id>`)
   - [X] Fork dal menu contestuale (`claude --resume <id> --fork-session` / `codex fork <id>`) (da verificare)
   - [X] Sessione già aperta in un terminale: il click porta il fuoco su quel terminale
+## API explorer (REST e SOAP)
+- [X] Riga di creazione/rinomina in linea: si può scrivere il nome e cliccarci sopra senza che si chiuda (da verificare)
+- [X] Chiamate REST e SOAP come Postman: ogni chiamata è un file `.http` del progetto (formato dei client REST di VS Code / JetBrains), aperto dall'explorer (da verificare)
+  - [X] Formato `.http`: lettura tollerante (più richieste `###`, `# @name`, `@var = valore`, URL su più righe, commenti e script conservati) e scrittura canonica, giro lettura → scrittura senza perdite (da verificare)
+  - [X] Richieste HTTP generiche su WinHTTP (metodo, header, corpo, tempo, header di risposta, nessun rifiuto dei non-2xx) (da verificare)
+  - [X] Invio in background (thread + risveglio della UI), «Annulla» scarta la risposta (da verificare)
+  - [X] Vista «Modulo» (predefinita per `.http`/`.rest`) e vista «Sorgente» (editor di testo); il buffer resta l'unica fonte di verità (Salva, annulla, conferma alla chiusura) (da verificare)
+  - [X] Parte Request: metodo (menu), URL modificabile in linea con `{{var}}` evidenziate, «Invia» / `Ctrl+Invio`, schede Params / Header / Auth / Body / SOAP / Variabili (da verificare)
+  - [X] Tabelle chiave/valore modificabili in linea (Tab alla cella successiva, ✕ elimina, «+ Aggiungi»); Params sincronizzata con la query dell'URL (da verificare)
+  - [X] Body: tipo (nessuno / JSON / XML / testo / form) che imposta `Content-Type`, area di testo multiriga, «Formatta» (da verificare)
+  - [X] Parte Response: stato colorato, tempo, dimensione; schede Body (JSON/XML formattati) / Header / Grezzo; «Copia»; divisore trascinabile (da verificare)
+  - [X] Variabili `{{nome}}`: `@nome = valore`, ambienti da `http-client.env.json` e `http-client.private.env.json`, `{{$uuid}}`, `{{$timestamp}}`, `{{$randomInt}}` (da verificare)
+  - [X] Autenticazione: Nessuna / Basic / Bearer, letta e scritta nell'header `Authorization` (da verificare)
+  - [X] SOAP: versione 1.1/1.2 dagli header, «Importa WSDL…» (URL o file) → operazioni, generazione di busta, `SOAPAction`/`Content-Type` e URL del servizio (da verificare)
+  - [X] «Salva risposta…»: `<nome>.response.<ext>` accanto alla richiesta (da verificare)
+  - [X] «Nuova richiesta API…» nel menu contestuale dell'explorer (modello REST o SOAP) ed evidenziazione della sintassi `.http` (da verificare)
 
 ## Link e browser di debug
 - [X] Link cliccabili nel terminale (da verificare)
@@ -282,6 +313,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [X] Scelta del font monospazio e dimensione con `Ctrl+=`/`Ctrl+-`/`Ctrl+0` (da verificare)
 - [X] Icona: bicchiere di spritz con `>_`
 - [X] Colonna dei workspace comprimibile ed espandibile (da verificare)
+- [X] Il pulsante del pannello Agenti riduce solo quel pannello, freccia nel verso giusto (da verificare)
 - [X] Menu a comparsa che rispettano il tema dell'app (da verificare)
 - [X] Keymap configurabile da TOML (da verificare)
 

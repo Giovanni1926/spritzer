@@ -88,28 +88,160 @@ impl Rename {
     }
 }
 
-/// Disegna l'intestazione. `editing` = testo in modifica e se è tutto selezionato.
-pub fn draw(d: &mut Draw, t: &Theme, pane: Rect, name: &str, focused: bool, editing: Option<(&str, bool)>) {
+// ---------- pulsanti «–» (in background) e «×» (chiudi) ----------
+
+/// Larghezza di ciascun pulsante a destra nell'intestazione.
+pub const BTN_W: f32 = 18.0;
+/// Sotto questa larghezza l'intestazione non ha pulsanti (solo il nome).
+const BTN_MIN_HEADER_W: f32 = 90.0;
+
+/// Pulsante dell'intestazione.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderBtn {
+    /// «–»: invia il terminale in background (resta come tab nella barra in alto).
+    Background,
+    /// «×»: chiude il terminale.
+    Close,
+}
+
+fn has_buttons(pane: Rect) -> bool {
+    header_rect(pane).w >= BTN_MIN_HEADER_W
+}
+
+/// Zona della «×» (all'estremità destra dell'intestazione).
+pub fn close_rect(pane: Rect) -> Rect {
     let h = header_rect(pane);
+    Rect::new(h.x + h.w - BTN_W - 2.0, h.y, BTN_W, h.h)
+}
+
+/// Zona del «–» (a sinistra della «×»).
+pub fn bg_rect(pane: Rect) -> Rect {
+    let c = close_rect(pane);
+    Rect::new(c.x - BTN_W, c.y, BTN_W, c.h)
+}
+
+/// Pulsante dell'intestazione sotto il punto.
+pub fn button_at(pane: Rect, x: f32, y: f32) -> Option<HeaderBtn> {
+    if !has_buttons(pane) {
+        None
+    } else if close_rect(pane).contains(x, y) {
+        Some(HeaderBtn::Close)
+    } else if bg_rect(pane).contains(x, y) {
+        Some(HeaderBtn::Background)
+    } else {
+        None
+    }
+}
+
+/// Bordo destro dello spazio per nome (o tab del riquadro) prima dei pulsanti.
+pub fn text_end(pane: Rect) -> f32 {
+    let h = header_rect(pane);
+    if has_buttons(pane) { bg_rect(pane).x - 4.0 } else { h.x + h.w - 4.0 }
+}
+
+// ---------- riquadro dei terminali in background ----------
+
+/// Larghezza minima di una piccola tab del riquadro.
+const DECK_TAB_MIN_W: f32 = 28.0;
+
+/// Piccole tab del riquadro dei terminali in background, nell'intestazione: una per etichetta
+/// (larghezza stimata a 7 DIP per carattere), ristrette in parti uguali se non ci stanno.
+pub fn deck_tab_rects(pane: Rect, labels: &[String]) -> Vec<Rect> {
+    let h = header_rect(pane);
+    let x0 = h.x + 4.0;
+    let avail = (text_end(pane) - x0).max(0.0);
+    let n = labels.len().max(1) as f32;
+    let share = ((avail - 2.0 * (n - 1.0)) / n).max(DECK_TAB_MIN_W);
+    let mut x = x0;
+    labels
+        .iter()
+        .map(|l| {
+            let w = (16.0 + l.chars().count() as f32 * 7.0).min(share);
+            let r = Rect::new(x, h.y + 2.0, w, h.h - 3.0);
+            x += w + 2.0;
+            r
+        })
+        .collect()
+}
+
+/// Indice della piccola tab del riquadro sotto il punto (solo quelle che stanno nell'intestazione).
+pub fn deck_tab_at(pane: Rect, labels: &[String], x: f32, y: f32) -> Option<usize> {
+    let end = text_end(pane);
+    deck_tab_rects(pane, labels).iter().position(|r| r.contains(x, y) && x < end)
+}
+
+/// Cosa mostra l'intestazione oltre al fondo.
+pub struct HeaderView<'a> {
+    pub name: &'a str,
+    pub focused: bool,
+    /// Testo in modifica e se è tutto selezionato.
+    pub editing: Option<(&'a str, bool)>,
+    /// Pulsante sotto il puntatore (evidenziato).
+    pub hover: Option<HeaderBtn>,
+    /// Riquadro dei terminali in background: (etichette delle piccole tab, indice dell'attiva).
+    pub deck: Option<(&'a [String], usize)>,
+}
+
+/// Disegna l'intestazione: nome (o piccole tab del riquadro), «–» e «×».
+pub fn draw(d: &mut Draw, t: &Theme, pane: Rect, v: &HeaderView) {
+    let h = header_rect(pane);
+    let focused = v.focused;
     d.fill(h.x, h.y, h.w, h.h, hex(if focused { t.surface } else { t.mantle }));
     if focused {
         d.fill(h.x, h.y + h.h - 1.0, h.w, 1.0, hex(t.accent));
     }
+    if has_buttons(pane) {
+        for (btn, r, glyph) in [(HeaderBtn::Background, bg_rect(pane), "–"), (HeaderBtn::Close, close_rect(pane), "×")] {
+            let over = v.hover == Some(btn);
+            if over {
+                d.fill(r.x, r.y + 2.0, r.w, r.h - 4.0, hex(if focused { t.mantle } else { t.surface }));
+            }
+            let fg = match (over, btn) {
+                (true, HeaderBtn::Close) => hex(t.err),
+                (true, _) => hex(t.fg),
+                _ => hex(t.muted),
+            };
+            let gw = d.r.ui_text_width(glyph);
+            d.ui_text(glyph, r.x + (r.w - gw) / 2.0, r.y + 1.0, r.w, r.h - 1.0, fg);
+        }
+    }
+    let end = text_end(pane);
     let fg = hex(if focused { t.fg } else { t.muted });
+    if let (None, Some((labels, active))) = (v.editing, v.deck) {
+        d.push_clip(h.x, h.y, (end - h.x).max(0.0), h.h);
+        for (i, (r, l)) in deck_tab_rects(pane, labels).iter().zip(labels.iter()).enumerate() {
+            let sel = i == active;
+            d.fill(r.x, r.y, r.w, r.h, hex(if sel { t.base } else { t.bg }));
+            if sel {
+                d.fill(r.x, r.y + r.h - 2.0, r.w, 2.0, hex(t.accent));
+            }
+            d.push_clip(r.x, r.y, r.w, r.h);
+            d.ui_text(l, r.x + 8.0, r.y, r.w - 8.0, r.h, if sel { fg } else { hex(t.muted) });
+            d.pop_clip();
+        }
+        d.pop_clip();
+        return;
+    }
+    let (name, editing) = (v.name, v.editing);
+    let tw = (end - h.x).max(0.0);
     match editing {
         Some((text, selected)) => {
-            d.fill(h.x + 4.0, h.y + 2.0, h.w - 8.0, h.h - 4.0, hex(t.base));
-            d.outline(h.x + 4.0, h.y + 2.0, h.w - 8.0, h.h - 4.0, hex(t.accent), 1.0);
+            d.fill(h.x + 4.0, h.y + 2.0, tw - 4.0, h.h - 4.0, hex(t.base));
+            d.outline(h.x + 4.0, h.y + 2.0, tw - 4.0, h.h - 4.0, hex(t.accent), 1.0);
             if selected {
                 // Selezione come in un campo di testo: sfondo accento, testo in contrasto.
-                let w = d.r.ui_text_width(text).min(h.w - 14.0);
+                let w = d.r.ui_text_width(text).min(tw - 10.0);
                 d.fill(h.x + 7.0, h.y + 4.0, w + 2.0, h.h - 8.0, hex(t.accent));
-                d.ui_text(text, h.x + 8.0, h.y + 2.0, h.w - 16.0, h.h - 2.0, hex(t.base));
+                d.ui_text(text, h.x + 8.0, h.y + 2.0, tw - 12.0, h.h - 2.0, hex(t.base));
             } else {
-                d.ui_text(&format!("{text}|"), h.x + 8.0, h.y + 2.0, h.w - 16.0, h.h - 2.0, hex(t.fg));
+                d.ui_text(&format!("{text}|"), h.x + 8.0, h.y + 2.0, tw - 12.0, h.h - 2.0, hex(t.fg));
             }
         }
-        None => d.ui_text(name, h.x + 8.0, h.y + 2.0, h.w - 12.0, h.h - 2.0, fg),
+        None => {
+            d.push_clip(h.x, h.y, tw, h.h);
+            d.ui_text(name, h.x + 8.0, h.y + 2.0, tw - 8.0, h.h - 2.0, fg);
+            d.pop_clip();
+        }
     }
 }
 
@@ -124,10 +256,14 @@ pub enum MenuCmd {
     Rename,
     ForwardNotes,
     BrowserErrors,
+    /// Il terminale lascia la pagina e resta come tab nella barra in alto.
+    Background,
+    /// Porta nella pagina il riquadro dei terminali in background.
+    ShowDeck,
     Close,
 }
 
-const MENU: [(MenuCmd, &str, &str); 8] = [
+const MENU: [(MenuCmd, &str, &str); 10] = [
     (MenuCmd::SplitVertical, "Split verticale", "Ctrl+B %"),
     (MenuCmd::SplitHorizontal, "Split orizzontale", "Ctrl+B \""),
     (MenuCmd::Zoom, "Zoom", "Ctrl+B z"),
@@ -135,17 +271,21 @@ const MENU: [(MenuCmd, &str, &str); 8] = [
     (MenuCmd::Rename, "Rinomina", "Doppio click"),
     (MenuCmd::ForwardNotes, "Inoltra note all'agente", "Ctrl+B N"),
     (MenuCmd::BrowserErrors, "Errori browser", "Ctrl+B E"),
+    (MenuCmd::Background, "Invia in background", ""),
+    (MenuCmd::ShowDeck, "Mostra i terminali in background", ""),
     (MenuCmd::Close, "Chiudi", "Ctrl+B x"),
 ];
 
 /// Menu contestuale dell'intestazione (disegnato da `ui::menu`); l'id di ogni voce è l'indice + 1.
-pub fn menu() -> Menu {
+/// `deck_ok` = ci sono terminali in background e il loro riquadro non è già nella pagina.
+pub fn menu(deck_ok: bool) -> Menu {
     let mut items = Vec::new();
-    for (i, (_, label, shortcut)) in MENU.iter().enumerate() {
-        if i == 7 {
+    for (i, (cmd, label, shortcut)) in MENU.iter().enumerate() {
+        if matches!(cmd, MenuCmd::Background | MenuCmd::Close) {
             items.push(MenuItem::separator());
         }
-        items.push(MenuItem::new(i as u32 + 1, label).shortcut(shortcut));
+        let it = MenuItem::new(i as u32 + 1, label).shortcut(shortcut);
+        items.push(if *cmd == MenuCmd::ShowDeck && !deck_ok { it.disabled() } else { it });
     }
     Menu { items }
 }
@@ -153,6 +293,40 @@ pub fn menu() -> Menu {
 /// Comando corrispondente all'id di una voce di `menu()`.
 pub fn cmd_from_id(id: u32) -> Option<MenuCmd> {
     (1..=MENU.len() as u32).contains(&id).then(|| MENU[id as usize - 1].0)
+}
+
+/// Voce del menu di una tab della barra in alto (tasto destro).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabCmd {
+    Show,
+    Background,
+    Close,
+}
+
+const TAB_MENU: [(TabCmd, &str); 3] = [(TabCmd::Show, "Mostra"), (TabCmd::Background, "Invia in background"), (TabCmd::Close, "Chiudi")];
+
+/// Menu di una tab: `in_background` = il terminale è in background (solo tab). «Mostra» vale
+/// per i terminali in background e per quello nel riquadro; «Invia in background» per quelli
+/// nella pagina.
+pub fn tab_menu(in_background: bool, in_deck: bool) -> Menu {
+    let items = TAB_MENU
+        .iter()
+        .enumerate()
+        .map(|(i, (cmd, label))| {
+            let it = MenuItem::new(i as u32 + 1, label);
+            let off = match cmd {
+                TabCmd::Show => !in_background && !in_deck,
+                TabCmd::Background => in_background,
+                TabCmd::Close => false,
+            };
+            if off { it.disabled() } else { it }
+        })
+        .collect();
+    Menu { items }
+}
+
+pub fn tab_cmd_from_id(id: u32) -> Option<TabCmd> {
+    (1..=TAB_MENU.len() as u32).contains(&id).then(|| TAB_MENU[id as usize - 1].0)
 }
 
 // ---------- cursore ----------
@@ -202,13 +376,65 @@ mod tests {
 
     #[test]
     fn menu_ids_map_to_commands() {
-        let m = menu();
-        assert_eq!(m.items.len(), 9); // 8 voci + separatore
+        let m = menu(true);
+        assert_eq!(m.items.len(), 12); // 10 voci + 2 separatori
         assert_eq!(cmd_from_id(1), Some(MenuCmd::SplitVertical));
         assert_eq!(cmd_from_id(6), Some(MenuCmd::ForwardNotes));
-        assert_eq!(cmd_from_id(8), Some(MenuCmd::Close));
+        assert_eq!(cmd_from_id(8), Some(MenuCmd::Background));
+        assert_eq!(cmd_from_id(9), Some(MenuCmd::ShowDeck));
+        assert_eq!(cmd_from_id(10), Some(MenuCmd::Close));
         assert_eq!(cmd_from_id(0), None);
-        assert_eq!(cmd_from_id(9), None);
+        assert_eq!(cmd_from_id(11), None);
+        // Ogni voce rimanda al suo comando; «Mostra i terminali in background» spenta se non serve.
+        for it in m.items.iter().filter(|i| !i.separator) {
+            assert!(cmd_from_id(it.id).is_some() && it.enabled);
+        }
+        let off = menu(false);
+        let deck = off.items.iter().find(|i| cmd_from_id(i.id) == Some(MenuCmd::ShowDeck) && !i.separator).unwrap();
+        assert!(!deck.enabled);
+    }
+
+    #[test]
+    fn tab_menu_entries() {
+        let ids = |m: &Menu| m.items.iter().filter(|i| i.enabled).map(|i| tab_cmd_from_id(i.id).unwrap()).collect::<Vec<_>>();
+        assert_eq!(ids(&tab_menu(true, false)), [TabCmd::Show, TabCmd::Close]);
+        assert_eq!(ids(&tab_menu(false, false)), [TabCmd::Background, TabCmd::Close]);
+        assert_eq!(ids(&tab_menu(false, true)), [TabCmd::Show, TabCmd::Background, TabCmd::Close]);
+        assert_eq!(tab_cmd_from_id(0), None);
+        assert_eq!(tab_cmd_from_id(4), None);
+    }
+
+    #[test]
+    fn header_buttons_at_right_end() {
+        let pane = Rect::new(100.0, 50.0, 400.0, 300.0);
+        let c = close_rect(pane);
+        let b = bg_rect(pane);
+        assert!(c.x + c.w <= 500.0 && c.x > b.x && (b.x + b.w - c.x).abs() < 0.01);
+        assert_eq!(button_at(pane, c.x + 2.0, 55.0), Some(HeaderBtn::Close));
+        assert_eq!(button_at(pane, b.x + 2.0, 55.0), Some(HeaderBtn::Background));
+        assert_eq!(button_at(pane, 150.0, 55.0), None, "sul nome");
+        assert_eq!(button_at(pane, c.x + 2.0, 80.0), None, "sotto l'intestazione");
+        assert!(text_end(pane) < b.x);
+        // Pane strettissimo: niente pulsanti.
+        let narrow = Rect::new(0.0, 0.0, 60.0, 100.0);
+        assert_eq!(button_at(narrow, close_rect(narrow).x + 2.0, 5.0), None);
+    }
+
+    #[test]
+    fn deck_tabs_fit_in_header() {
+        let pane = Rect::new(0.0, 0.0, 300.0, 200.0);
+        let labels: Vec<String> = ["claude", "shell", "codex"].iter().map(|s| s.to_string()).collect();
+        let rs = deck_tab_rects(pane, &labels);
+        assert_eq!(rs.len(), 3);
+        assert!(rs.windows(2).all(|w| w[0].x + w[0].w < w[1].x));
+        assert!(rs[2].x + rs[2].w <= text_end(pane));
+        assert_eq!(deck_tab_at(pane, &labels, rs[1].x + 3.0, 8.0), Some(1));
+        assert_eq!(deck_tab_at(pane, &labels, rs[1].x + 3.0, 40.0), None);
+        // Molte etichette lunghe: ristrette, mai oltre i pulsanti nel hit-test.
+        let many: Vec<String> = (0..10).map(|i| format!("terminale numero {i}")).collect();
+        let rs = deck_tab_rects(pane, &many);
+        assert!(rs[0].w < 16.0 + 18.0 * 7.0);
+        assert_eq!(deck_tab_at(pane, &many, close_rect(pane).x + 2.0, 8.0), None);
     }
 
     #[test]

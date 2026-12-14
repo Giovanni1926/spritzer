@@ -5,6 +5,7 @@ pub mod header;
 pub mod icons;
 pub mod launcher;
 pub mod menu;
+pub mod subagent_panel;
 pub mod usage_panel;
 
 use crate::boundary::platform::gfx::{Draw, hex};
