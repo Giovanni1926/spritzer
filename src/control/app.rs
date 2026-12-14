@@ -39,6 +39,7 @@ mod links;
 mod selection;
 mod search;
 mod ssh_settings;
+mod subagent_glue;
 
 /// Intervallo minimo fra due frame dovuti all'output dei pane (~120 al secondo).
 const MIN_FRAME: Duration = Duration::from_millis(8);
@@ -298,6 +299,8 @@ struct App {
     link_hover: Option<links::LinkHover>,
     /// Composizione IME in linea (src/control/app/ime.rs).
     ime: Option<ime::Composition>,
+    /// Subagent di Claude Code sotto gli agenti e pannello di dettaglio (src/control/app/subagent_glue.rs).
+    subs: subagent_glue::SubState,
 }
 
 pub fn run() -> Result<(), String> {
@@ -361,6 +364,7 @@ pub fn run() -> Result<(), String> {
             hook_link_pending: None,
             link_hover: None,
             ime: None,
+            subs: subagent_glue::SubState::default(),
         };
         app.apply_window_theme();
         app.start();
@@ -368,6 +372,8 @@ pub fn run() -> Result<(), String> {
         // Immagini e diagrammi dell'anteprima Markdown: il thread che li prepara sveglia la UI.
         crate::boundary::system::md_assets::init(waker.clone());
         crate::boundary::system::api_client::init(waker.clone());
+        // Subagent di Claude Code: thread che legge i transcript dei pane osservati.
+        crate::boundary::system::subagents::init(waker.clone());
         browser::set_notify(Box::new(move || waker.wake(Wake::Browser)));
         // Ponte locale per `spritzer.exe mcp` (agenti che comandano il browser).
         crate::boundary::cli::mcp::serve();
@@ -414,7 +420,10 @@ impl Handler for App {
                 }
                 self.invalidate();
             }
-            Event::Wake(Wake::Usage) => self.invalidate(),
+            Event::Wake(Wake::Usage) => {
+                self.refresh_subagents();
+                self.invalidate();
+            }
             // Immagine o diagramma dell'anteprima Markdown pronto: si ridisegna (e reimpagina).
             Event::Wake(Wake::Assets) => self.invalidate(),
             Event::Wake(Wake::Api) => {
@@ -534,7 +543,7 @@ impl App {
     fn on_mouse_down(&mut self, button: MouseButton, x: f32, y: f32, double: bool) {
         // Click fuori da editor/anteprima: la tastiera torna ai terminali, qualunque cosa faccia
         // poi il click (anche se va al programma con mouse reporting, come Claude Code).
-        let overlay = self.menu.is_some() || self.launcher.is_some() || self.settings.is_some() || self.usage_panel.is_open() || self.browser_errors.is_open();
+        let overlay = self.menu.is_some() || self.launcher.is_some() || self.settings.is_some() || self.usage_panel.is_open() || self.browser_errors.is_open() || self.subs.panel.is_open();
         if button == MouseButton::Left && !overlay && self.explorer.release_if_outside(x, y) {
             if let Some(p) = self.focused() {
                 p.focus_event(true);
@@ -554,6 +563,9 @@ impl App {
                     self.invalidate();
                 } else if self.browser_errors.is_open() {
                     self.browser_errors.close();
+                    self.invalidate();
+                } else if self.subs.panel.is_open() {
+                    self.subs.panel.close();
                     self.invalidate();
                 } else if self.settings.is_none() && !self.usage_panel.is_open() && self.right_button(x, y) {
                 } else if self.settings.is_none() && !self.usage_panel.is_open() {
@@ -579,6 +591,10 @@ impl App {
             MouseButton::Left if self.browser_errors.is_open() => {
                 let (w, h) = self.client_dip();
                 self.browser_errors.click(w, h, x, y);
+                self.invalidate();
+            }
+            MouseButton::Left if self.subs.panel.is_open() => {
+                self.sub_panel_click(x, y);
                 self.invalidate();
             }
             MouseButton::Left if double => {
@@ -788,7 +804,7 @@ impl App {
             return;
         };
         let mut cuts: Vec<Rect> = Vec::new();
-        if self.settings.is_some() || self.usage_panel.is_open() || self.browser_errors.is_open() {
+        if self.settings.is_some() || self.usage_panel.is_open() || self.browser_errors.is_open() || self.subs.panel.is_open() {
             cuts.push(b);
         } else {
             // Solo il riquadro esatto: un margine scoprirebbe lo sfondo `base` della finestra sotto il
@@ -1141,8 +1157,11 @@ impl App {
         if self.agents_w() > 0.0 && y >= TAB_H && x >= cw - self.agents_w() {
             let agents = self.sidebar_entries();
             let xl = x - (cw - self.agents_w());
-            match workspace::agents_hit(self.sidebar, xl, y - TAB_H, agents.len()) {
+            let shapes = self.agent_shapes(&agents);
+            match workspace::agents_hit(self.sidebar, xl, y - TAB_H, &shapes) {
                 Some(workspace::SidebarHit::Agent(i)) => self.reveal(agents[i].1),
+                Some(workspace::SidebarHit::Fold(i)) => self.toggle_subs(agents[i].1),
+                Some(workspace::SidebarHit::Sub(i, j)) => self.open_sub_panel(agents[i].1, j),
                 Some(workspace::SidebarHit::SectionAgents) => {
                     self.sidebar.agents_folded = !self.sidebar.agents_folded;
                     self.save();
@@ -1476,7 +1495,7 @@ impl App {
     /// `Some(cursore)` per le proprie aree; `None` lascia decidere al hit-test generale.
     fn external_cursor_at(&self, x: f32, y: f32) -> Option<CursorKind> {
         // Menu a comparsa aperto: freccia ovunque.
-        if self.menu.is_some() || self.usage_panel.is_open() || self.launcher.is_some() || self.browser_errors.is_open() {
+        if self.menu.is_some() || self.usage_panel.is_open() || self.launcher.is_some() || self.browser_errors.is_open() || self.subs.panel.is_open() {
             return Some(CursorKind::Arrow);
         }
         if let Some(p) = &self.ws_picker {
@@ -1507,7 +1526,8 @@ impl App {
                 {
                     return Some(c);
                 }
-                let hit = workspace::agents_hit(self.sidebar, x - (cw - self.agents_w()), y - TAB_H, self.sidebar_entries().len());
+                let shapes = self.agent_shapes(&self.sidebar_entries());
+                let hit = workspace::agents_hit(self.sidebar, x - (cw - self.agents_w()), y - TAB_H, &shapes);
                 return Some(if hit.is_some() { CursorKind::Hand } else { CursorKind::Arrow });
             }
         }
@@ -2482,6 +2502,13 @@ impl App {
             self.invalidate();
             return true;
         }
+        // Dettaglio di un subagent: Esc chiude, Invio apre il transcript.
+        if self.subs.panel.is_open() {
+            self.sub_panel_key(vk);
+            self.eat_char();
+            self.invalidate();
+            return true;
+        }
         // Pannello errori browser: Esc chiude, Invio inoltra, frecce scorrono.
         if self.browser_errors.is_open() {
             match vk {
@@ -2805,6 +2832,9 @@ impl App {
         if self.browser_errors.is_open() {
             self.browser_errors.wheel(delta);
             self.invalidate();
+            return;
+        }
+        if self.subs.panel.is_open() {
             return;
         }
         if self.explorer.wheel(x, y, delta) {
@@ -3188,6 +3218,8 @@ impl App {
         if self.usage.sync(self.usage_target()) {
             self.relayout();
         }
+        // Subagent: pane con Claude Code da osservare (src/control/app/subagent_glue.rs).
+        self.sync_subagents();
         let usage_bar = self.usage_strip().zip(self.usage_target()).map(|(r, tg)| self.usage.view(r, tg.agent, &self.config));
         let area = self.pane_area();
         let rects = self.shown().rects(area, GAP);
@@ -3245,6 +3277,7 @@ impl App {
         let settings_tabs = settings.as_ref().map(|(_, r, _)| (self.settings_page, self.settings_tab_rects(*r)));
         let ssh_view = (self.settings.is_some() && self.settings_page == SETTINGS_PAGE_SSH).then(|| self.ssh_view());
         let browser_errors_view = self.browser_errors.view(&browser::console_errors(), client_w, client_h);
+        let sub_panel_view = self.sub_panel_view(client_w, client_h);
         let explorer_cwd = self.focused().map(|p| p.cwd.clone()).unwrap_or_default();
         self.explorer.sync(&explorer_cwd);
         let explorer = &mut self.explorer;
@@ -3423,6 +3456,9 @@ impl App {
             if let Some(v) = &browser_errors_view {
                 browser_panel::draw(d, t, v, client_w, client_h);
             }
+            if let Some(v) = &sub_panel_view {
+                crate::boundary::ui::subagent_panel::draw(d, t, v, client_w, client_h);
+            }
 
             // Pannello impostazioni.
             if let Some((_, r, _)) = &settings {
@@ -3510,11 +3546,14 @@ impl App {
                     (None, true) => "shell".to_string(),
                 };
                 let state = p.state.as_deref().map(|s| format!(" · {s}")).unwrap_or_default();
+                let (subs, open) = self.sub_rows(id);
                 Some(workspace::AgentRow {
                     title: format!("{title}{state}"),
                     sub: format!("{} · {} · {}", p.pty.label(), self.tabs[ti].name, workspace::basename(&p.cwd)),
                     dot: state_color(t, p.state.as_deref()),
                     selected: ti == self.active && id == focus,
+                    subs,
+                    open,
                 })
             })
             .collect()

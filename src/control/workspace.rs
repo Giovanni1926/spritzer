@@ -9,6 +9,7 @@ use crate::boundary::system::programs::Launchable;
 use crate::boundary::ui::icons::Icon;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::geom::Color;
+use crate::entity::subagent::{SubStatus, Subagent};
 
 /// Un workspace: una tab con il suo layout di pane e la sua cartella.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -502,6 +503,10 @@ pub const AGENT_ROW_H: f32 = 40.0;
 /// Altezza di una riga workspace nella scelta (come la vecchia sidebar).
 pub const WS_ROW_H: f32 = 54.0;
 const COL_AGENT_H: f32 = 28.0;
+/// Riga di un subagent sotto il suo agente.
+pub const SUB_ROW_H: f32 = 22.0;
+/// Zona del pulsante ▸/▾ a destra della riga di un agente con subagent.
+const FOLD_W: f32 = 26.0;
 const SECTION_GAP: f32 = 14.0;
 /// Larghezza della zona del pulsante «/» a destra dell'intestazione WORKSPACE.
 const TOGGLE_W: f32 = 30.0;
@@ -594,6 +599,66 @@ pub struct AgentRow {
     pub sub: String,
     pub dot: Option<Color>,
     pub selected: bool,
+    /// Subagent di Claude Code lanciati dall'agente (vedi `entity::subagent`).
+    pub subs: Vec<SubRow>,
+    /// Righe dei subagent aperte (▾) o piegate (▸).
+    pub open: bool,
+}
+
+impl AgentRow {
+    pub fn shape(&self) -> AgentShape {
+        AgentShape { subs: self.subs.len(), open: self.open }
+    }
+}
+
+/// Riga di un subagent: stato, descrizione e cosa sta facendo.
+pub struct SubRow {
+    pub status: SubStatus,
+    pub title: String,
+    pub activity: String,
+}
+
+impl SubRow {
+    pub fn from_subagent(s: &Subagent) -> Self {
+        let title = if s.description.is_empty() { s.kind.clone() } else { s.description.clone() };
+        let activity = if s.last_tool.is_empty() { s.kind.clone() } else { s.last_tool.clone() };
+        SubRow { status: s.status, title, activity }
+    }
+}
+
+/// Quante righe di subagent ha un agente e se sono aperte: basta per la geometria.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AgentShape {
+    pub subs: usize,
+    pub open: bool,
+}
+
+/// Righe dei subagent aperte: la scelta dell'utente (▸/▾) se c'è, altrimenti aperte finché
+/// almeno uno lavora.
+pub fn subs_open(choice: Option<bool>, statuses: impl IntoIterator<Item = SubStatus>) -> bool {
+    choice.unwrap_or_else(|| statuses.into_iter().any(|s| s == SubStatus::Running))
+}
+
+/// Testo accorciato con «…» finché `measure` non sta in `w`.
+pub fn fit_text(text: &str, w: f32, measure: impl Fn(&str) -> f32) -> String {
+    if w <= 0.0 {
+        return String::new();
+    }
+    if measure(text) <= w {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    // Ricerca binaria sul numero di caratteri tenuti.
+    let (mut lo, mut hi) = (0usize, chars.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let cand: String = chars[..mid].iter().collect::<String>() + "…";
+        if measure(&cand) <= w { lo = mid } else { hi = mid - 1 }
+    }
+    if lo == 0 {
+        return if measure("…") <= w { "…".into() } else { String::new() };
+    }
+    chars[..lo].iter().collect::<String>().trim_end().to_string() + "…"
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -603,6 +668,10 @@ pub enum SidebarHit {
     /// Titolo della sezione AGENTI.
     SectionAgents,
     Agent(usize),
+    /// Pulsante ▸/▾ dei subagent dell'agente.
+    Fold(usize),
+    /// Subagent `.1` dell'agente `.0`.
+    Sub(usize, usize),
 }
 
 /// Zona cliccabile: `y` relativa alla cima della colonna e altezza.
@@ -614,7 +683,7 @@ pub struct SidebarItem {
 }
 
 /// Geometria della sezione AGENTI (in cima alla colonna di destra; `y` relativa a `TAB_H`).
-pub fn agent_items(st: SidebarState, n_agents: usize) -> Vec<SidebarItem> {
+pub fn agent_items(st: SidebarState, agents: &[AgentShape]) -> Vec<SidebarItem> {
     let mut v = Vec::new();
     let mut y = 0.0;
     let mut push = |hit, y: &mut f32, h: f32| {
@@ -623,28 +692,41 @@ pub fn agent_items(st: SidebarState, n_agents: usize) -> Vec<SidebarItem> {
     };
     if st.agents_collapsed {
         push(SidebarHit::Toggle, &mut y, HEADER_H);
-        for i in 0..n_agents {
+        for i in 0..agents.len() {
             push(SidebarHit::Agent(i), &mut y, COL_AGENT_H);
         }
         return v;
     }
     push(SidebarHit::SectionAgents, &mut y, HEADER_H);
     if !st.agents_folded {
-        for i in 0..n_agents {
+        for (i, a) in agents.iter().enumerate() {
             push(SidebarHit::Agent(i), &mut y, AGENT_ROW_H);
+            if a.open {
+                for j in 0..a.subs {
+                    push(SidebarHit::Sub(i, j), &mut y, SUB_ROW_H);
+                }
+            }
         }
     }
     v
 }
 
 /// Cosa c'è nella colonna di destra (agenti) in (`x` dalla sinistra della colonna, `y` relativa a `TAB_H`).
-pub fn agents_hit(st: SidebarState, x: f32, y: f32, n_agents: usize) -> Option<SidebarHit> {
+pub fn agents_hit(st: SidebarState, x: f32, y: f32, agents: &[AgentShape]) -> Option<SidebarHit> {
     if st.hidden || x < 0.0 || x >= st.agents_width() {
         return None;
     }
-    let it = agent_items(st, n_agents).into_iter().find(|i| y >= i.y && y < i.y + i.h)?;
+    let it = agent_items(st, agents).into_iter().find(|i| y >= i.y && y < i.y + i.h)?;
     if it.hit == SidebarHit::SectionAgents && x >= st.agents_width() - TOGGLE_W {
         return Some(SidebarHit::Toggle);
+    }
+    if let SidebarHit::Agent(i) = it.hit
+        && !st.agents_collapsed
+        && agents.get(i).is_some_and(|a| a.subs > 0)
+        && x >= st.agents_width() - FOLD_W
+        && y < it.y + 22.0
+    {
+        return Some(SidebarHit::Fold(i));
     }
     Some(it.hit)
 }
@@ -827,7 +909,8 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
     d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
     d.fill(r.x, r.y, 1.0, r.h, hex(t.surface));
     d.push_clip(r.x + 1.0, r.y, r.w - 1.0, r.h);
-    let items = agent_items(st, agents.len());
+    let shapes: Vec<AgentShape> = agents.iter().map(AgentRow::shape).collect();
+    let items = agent_items(st, &shapes);
     let text_w = r.w - 34.0;
     for it in &items {
         let y = r.y + it.y;
@@ -855,15 +938,52 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
                     }
                     d.fill(r.x + 8.0, y + 10.0, 8.0, 8.0, a.dot.unwrap_or(hex(t.muted)));
                     d.ui_text(&initial(&a.title), r.x + 22.0, y + 5.0, 16.0, 18.0, hex(t.fg));
+                    // Subagent: solo un piccolo contatore (in colore «al lavoro» se uno gira).
+                    if !a.subs.is_empty() {
+                        let running = a.subs.iter().any(|s| s.status == SubStatus::Running);
+                        let n = if a.subs.len() > 9 { "+".to_string() } else { a.subs.len().to_string() };
+                        d.fill_round(r.x + 30.0, y + 1.0, 12.0, 12.0, 6.0, hex(if running { t.warn } else { t.surface }));
+                        d.ui_text(&n, r.x + 32.5, y - 1.0, 10.0, 14.0, hex(if running { t.base } else { t.fg }));
+                    }
                 } else {
                     if a.selected {
                         d.fill(r.x + 1.0, y, r.w - 1.0, it.h, hex(t.surface));
                     }
                     d.fill(r.x + 12.0, y + 10.0, 8.0, 8.0, a.dot.unwrap_or(hex(t.muted)));
-                    d.ui_text(&a.title, r.x + 28.0, y + 4.0, text_w, 18.0, hex(t.fg));
+                    let title_w = if a.subs.is_empty() { text_w } else { text_w - FOLD_W + 6.0 };
+                    d.ui_text(&a.title, r.x + 28.0, y + 4.0, title_w, 18.0, hex(t.fg));
                     d.ui_text(&a.sub, r.x + 28.0, y + 21.0, text_w, 16.0, hex(t.muted));
+                    if !a.subs.is_empty() {
+                        let arrow = if a.open { "▾" } else { "▸" };
+                        d.ui_text(&format!("{arrow}{}", a.subs.len()), r.x + r.w - FOLD_W, y + 4.0, FOLD_W, 18.0, hex(t.muted));
+                    }
                 }
             }
+            SidebarHit::Sub(i, j) => {
+                let Some(s) = agents.get(i).and_then(|a| a.subs.get(j)) else { continue };
+                if agents[i].selected {
+                    d.fill(r.x + 1.0, y, r.w - 1.0, it.h, hex(t.surface));
+                }
+                let (glyph, color) = match s.status {
+                    SubStatus::Running => ("●", t.warn),
+                    SubStatus::Done => ("✓", t.ok),
+                    SubStatus::Failed => ("✗", t.err),
+                };
+                d.ui_text("└", r.x + 16.0, y + 2.0, 12.0, 18.0, hex(t.muted));
+                d.ui_text(glyph, r.x + 28.0, y + 2.0, 12.0, 18.0, hex(color));
+                let (x0, w) = (r.x + 42.0, (r.w - 50.0).max(0.0));
+                let rr = d.r;
+                let measure = |s: &str| rr.ui_text_width(s);
+                let title_max = if s.activity.is_empty() { w } else { (w * 0.6).max(w - measure(&s.activity) - 6.0) };
+                let title = fit_text(&s.title, title_max, measure);
+                let used = if title.is_empty() { 0.0 } else { measure(&title) + 6.0 };
+                let activity = fit_text(&s.activity, w - used, measure);
+                d.ui_text(&title, x0, y + 2.0, title_max, 18.0, hex(t.fg));
+                if !activity.is_empty() {
+                    d.ui_text(&activity, x0 + used, y + 2.0, (w - used).max(0.0), 18.0, hex(t.muted));
+                }
+            }
+            SidebarHit::Fold(_) => {}
         }
     }
     d.pop_clip();
@@ -1117,11 +1237,85 @@ mod tests {
     #[test]
     fn agent_hits_and_toggle() {
         let st = SidebarState::default();
-        assert_eq!(agents_hit(st, 10.0, 5.0, 1), Some(SidebarHit::SectionAgents));
-        assert_eq!(agents_hit(st, SIDEBAR_W - 10.0, 5.0, 1), Some(SidebarHit::Toggle));
-        assert_eq!(agents_hit(st, 10.0, HEADER_H + 1.0, 1), Some(SidebarHit::Agent(0)));
-        assert_eq!(agents_hit(st, 10.0, HEADER_H + AGENT_ROW_H + 1.0, 1), None);
-        assert_eq!(agents_hit(st, SIDEBAR_W + 1.0, 5.0, 1), None);
+        let one = [AgentShape::default()];
+        assert_eq!(agents_hit(st, 10.0, 5.0, &one), Some(SidebarHit::SectionAgents));
+        assert_eq!(agents_hit(st, SIDEBAR_W - 10.0, 5.0, &one), Some(SidebarHit::Toggle));
+        assert_eq!(agents_hit(st, 10.0, HEADER_H + 1.0, &one), Some(SidebarHit::Agent(0)));
+        // Senza subagent il bordo destro della riga è ancora l'agente.
+        assert_eq!(agents_hit(st, SIDEBAR_W - 5.0, HEADER_H + 1.0, &one), Some(SidebarHit::Agent(0)));
+        assert_eq!(agents_hit(st, 10.0, HEADER_H + AGENT_ROW_H + 1.0, &one), None);
+        assert_eq!(agents_hit(st, SIDEBAR_W + 1.0, 5.0, &one), None);
+    }
+
+    #[test]
+    fn subagent_rows_layout_and_hits() {
+        let st = SidebarState::default();
+        let shapes = [AgentShape { subs: 2, open: true }, AgentShape { subs: 3, open: false }, AgentShape::default()];
+        let items = agent_items(st, &shapes);
+        let hits: Vec<SidebarHit> = items.iter().map(|i| i.hit).collect();
+        use SidebarHit::*;
+        assert_eq!(hits, vec![SectionAgents, Agent(0), Sub(0, 0), Sub(0, 1), Agent(1), Agent(2)]);
+        let y_sub1 = HEADER_H + AGENT_ROW_H + SUB_ROW_H + 1.0;
+        assert_eq!(agents_hit(st, 50.0, y_sub1, &shapes), Some(Sub(0, 1)));
+        // Le righe dei subagent spostano gli agenti successivi.
+        let y_a1 = HEADER_H + AGENT_ROW_H + 2.0 * SUB_ROW_H + 1.0;
+        assert_eq!(agents_hit(st, 50.0, y_a1, &shapes), Some(Agent(1)));
+        // ▸/▾ a destra della prima riga dell'agente; la seconda riga resta l'agente.
+        assert_eq!(agents_hit(st, SIDEBAR_W - 5.0, y_a1, &shapes), Some(Fold(1)));
+        assert_eq!(agents_hit(st, SIDEBAR_W - 5.0, y_a1 + 25.0, &shapes), Some(Agent(1)));
+        assert_eq!(agents_hit(st, SIDEBAR_W - 5.0, y_a1 + AGENT_ROW_H, &shapes), Some(Agent(2)));
+        // Sezione ripiegata o colonna ridotta: niente righe dei subagent né ▸/▾.
+        let folded = SidebarState { agents_folded: true, ..Default::default() };
+        assert_eq!(agent_items(folded, &shapes).len(), 1);
+        let strip = SidebarState { agents_collapsed: true, ..Default::default() };
+        assert_eq!(agent_items(strip, &shapes).len(), 4);
+        assert_eq!(agents_hit(strip, SIDEBAR_COLLAPSED_W - 2.0, HEADER_H + 1.0, &shapes), Some(Agent(0)));
+    }
+
+    #[test]
+    fn subagent_fold_state() {
+        let running = [SubStatus::Done, SubStatus::Running];
+        let finished = [SubStatus::Done, SubStatus::Failed];
+        assert!(subs_open(None, running));
+        assert!(!subs_open(None, finished));
+        assert!(!subs_open(Some(false), running));
+        assert!(subs_open(Some(true), finished));
+        assert!(!subs_open(None, []));
+    }
+
+    #[test]
+    fn subrow_from_subagent_prefers_description_and_last_tool() {
+        let mut s = Subagent {
+            tool_use_id: "t".into(),
+            agent_id: None,
+            kind: "Explore".into(),
+            description: "Cerca".into(),
+            prompt_head: String::new(),
+            status: SubStatus::Running,
+            last_tool: String::new(),
+            tools: 0,
+            started: None,
+            ended: None,
+            file_id: None,
+            transcript: None,
+        };
+        let r = SubRow::from_subagent(&s);
+        assert_eq!((r.title.as_str(), r.activity.as_str()), ("Cerca", "Explore"));
+        s.last_tool = "Read a.rs".into();
+        s.description.clear();
+        let r = SubRow::from_subagent(&s);
+        assert_eq!((r.title.as_str(), r.activity.as_str()), ("Explore", "Read a.rs"));
+    }
+
+    #[test]
+    fn fit_text_adds_ellipsis() {
+        let m = |s: &str| s.chars().count() as f32 * 10.0;
+        assert_eq!(fit_text("abcdef", 60.0, m), "abcdef");
+        assert_eq!(fit_text("abcdef", 50.0, m), "abcd…");
+        assert_eq!(fit_text("ab cdef", 40.0, m), "ab…");
+        assert_eq!(fit_text("abcdef", 10.0, m), "…");
+        assert_eq!(fit_text("abcdef", 5.0, m), "");
+        assert_eq!(fit_text("abcdef", 0.0, m), "");
     }
 
     #[test]
@@ -1145,19 +1339,20 @@ mod tests {
     fn agent_hits_folded_collapsed_hidden() {
         // AGENTI ripiegata: nessuna riga agente.
         let st = SidebarState { agents_folded: true, ..Default::default() };
-        assert_eq!(agents_hit(st, 10.0, HEADER_H + 1.0, 1), None);
+        let one = [AgentShape::default()];
+        assert_eq!(agents_hit(st, 10.0, HEADER_H + 1.0, &one), None);
         // Agenti ridotti: striscia con il pulsante in cima, poi le iniziali.
         let st = SidebarState { agents_collapsed: true, ..Default::default() };
-        assert_eq!(agents_hit(st, 10.0, 5.0, 1), Some(SidebarHit::Toggle));
-        assert_eq!(agents_hit(st, 10.0, HEADER_H + 1.0, 1), Some(SidebarHit::Agent(0)));
-        assert_eq!(agents_hit(st, 10.0, HEADER_H + COL_AGENT_H + 1.0, 1), None);
-        assert_eq!(agents_hit(st, SIDEBAR_COLLAPSED_W + 1.0, 5.0, 1), None);
+        assert_eq!(agents_hit(st, 10.0, 5.0, &one), Some(SidebarHit::Toggle));
+        assert_eq!(agents_hit(st, 10.0, HEADER_H + 1.0, &one), Some(SidebarHit::Agent(0)));
+        assert_eq!(agents_hit(st, 10.0, HEADER_H + COL_AGENT_H + 1.0, &one), None);
+        assert_eq!(agents_hit(st, SIDEBAR_COLLAPSED_W + 1.0, 5.0, &one), None);
         // La colonna di sinistra compressa non tocca gli agenti.
         let st = SidebarState { collapsed: true, ..Default::default() };
-        assert_eq!(agents_hit(st, 10.0, 5.0, 1), Some(SidebarHit::SectionAgents));
+        assert_eq!(agents_hit(st, 10.0, 5.0, &one), Some(SidebarHit::SectionAgents));
         // Nascosta: niente.
         let st = SidebarState { hidden: true, ..Default::default() };
-        assert_eq!(agents_hit(st, 10.0, 5.0, 1), None);
+        assert_eq!(agents_hit(st, 10.0, 5.0, &one), None);
     }
 
     #[test]

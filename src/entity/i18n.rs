@@ -587,6 +587,19 @@ static EN: &[(&str, &str)] = &[
     ("risposta non valida", "invalid response"),
     ("lettura non riuscita", "read failed"),
     ("timeout non impostabile", "cannot set the timeout"),
+    // Subagent di Claude Code (colonna AGENTI e pannello di dettaglio).
+    ("Tipo", "Type"),
+    ("Stato", "Status"),
+    ("Durata", "Duration"),
+    ("Strumenti usati", "Tools used"),
+    ("Ultima attività", "Last activity"),
+    ("Inizio del prompt", "Prompt (start)"),
+    ("Apri transcript", "Open transcript"),
+    ("al lavoro", "working"),
+    ("completato", "done"),
+    ("fallito", "failed"),
+    ("Esc chiudi · Invio apre il transcript", "Esc close · Enter opens the transcript"),
+    ("transcript non ancora disponibile", "transcript not available yet"),
 ];
 
 #[cfg(test)]

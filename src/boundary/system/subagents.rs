@@ -36,7 +36,6 @@ fn lock() -> MutexGuard<'static, State> {
 }
 
 /// Avvia il thread (una volta sola) con il waker della finestra.
-#[allow(dead_code)] // usato dalla UI dei subagent (prossimo passo)
 pub fn init(waker: Waker) {
     static STARTED: OnceLock<()> = OnceLock::new();
     if STARTED.set(()).is_ok() {
@@ -45,7 +44,6 @@ pub fn init(waker: Waker) {
 }
 
 /// Osserva il pane `pane_id`: `pid` = radice dei suoi processi, `cwd` = cartella corrente.
-#[allow(dead_code)] // usato dalla UI dei subagent (prossimo passo)
 pub fn watch(pane_id: u64, pid: u32, cwd: PathBuf) {
     let mut s = lock();
     if s.targets.get(&pane_id) != Some(&(pid, cwd.clone())) {
@@ -54,7 +52,6 @@ pub fn watch(pane_id: u64, pid: u32, cwd: PathBuf) {
     }
 }
 
-#[allow(dead_code)] // usato dalla UI dei subagent (prossimo passo)
 pub fn unwatch(pane_id: u64) {
     let mut s = lock();
     s.targets.remove(&pane_id);
@@ -63,7 +60,6 @@ pub fn unwatch(pane_id: u64) {
 }
 
 /// Ultimo elenco letto per il pane (vuoto se non osservato).
-#[allow(dead_code)] // usato dalla UI dei subagent (prossimo passo)
 pub fn snapshot(pane_id: u64) -> Vec<Subagent> {
     lock().snaps.get(&pane_id).cloned().unwrap_or_default()
 }
@@ -117,6 +113,16 @@ impl Reader {
         self.tracker.prune(unix_now().max(0) as u64 * 1000);
         changed
     }
+
+    /// Elenco con il percorso del transcript di ogni subagent, se il file esiste.
+    fn list(&self) -> Vec<Subagent> {
+        let dir = self.transcript.as_ref().map(|p| p.with_extension("").join("subagents"));
+        let mut v = self.tracker.list().to_vec();
+        for s in &mut v {
+            s.transcript = dir.as_ref().zip(s.file_stem()).map(|(d, f)| d.join(format!("{f}.jsonl"))).filter(|p| p.is_file());
+        }
+        v
+    }
 }
 
 fn worker(waker: Waker) {
@@ -137,7 +143,7 @@ fn worker(waker: Waker) {
             let r = readers.entry(*id).or_default();
             busy |= r.poll(*pid, cwd);
             busy |= r.tracker.list().iter().any(|s| s.status == crate::entity::subagent::SubStatus::Running);
-            updates.push((*id, r.tracker.list().to_vec()));
+            updates.push((*id, r.list()));
         }
         let mut woke = false;
         {

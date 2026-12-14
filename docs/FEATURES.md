@@ -109,8 +109,10 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [X] Conferma alla chiusura se un agente sta ancora lavorando (da verificare)
   - [X] Popup modale nel tema dell'app (non il MessageBox di Windows) con Annulla e Chiudi (da verificare)
   - [X] Elenco degli agenti al lavoro; Enter/Esc/click sui pulsanti, tasto predefinito Annulla (da verificare)
-- [ ] Subagent: elenco sotto l'agente con descrizione e attività corrente
+- [X] Subagent: elenco sotto l'agente con descrizione e attività corrente (da verificare)
   - [X] Lettura dei subagent dai transcript (backend) (da verificare)
+  - [X] Righe dei subagent sotto ogni agente nel pannello AGENTI: stato (● al lavoro / ✓ / ✗), descrizione e attività corrente, piegabili ▸/▾ per agente (aperte mentre uno lavora), contatore nella striscia ridotta (da verificare)
+  - [X] Pannello di dettaglio al click su un subagent: tipo, stato, durata, strumenti, inizio del prompt, ultima attività, «Apri transcript» (Esc/click fuori chiude, Invio apre il transcript) (da verificare)
 - [ ] ~~Macchine remote via SSH~~ (scartata: dipendeva da `hc`, rimosso)
 
 ### Skill per tipo di documento

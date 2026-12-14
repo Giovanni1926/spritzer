@@ -216,6 +216,12 @@ impl Explorer {
         }
     }
 
+    /// Apre `path` nell'editor (o nel visualizzatore): per file chiesti da fuori dall'albero,
+    /// come il transcript di un subagent. Il pannello va reso visibile da chi chiama.
+    pub fn open_file(&mut self, path: &Path) {
+        self.open(path);
+    }
+
     pub fn editor_open(&self) -> bool {
         self.visible && (self.editor.is_some() || self.image.is_some() || self.diff.is_some())
     }

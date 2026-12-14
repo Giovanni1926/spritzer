@@ -6,6 +6,7 @@
 
 use serde_json::Value;
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 /// Massimo di subagent tenuti per tracker.
 const MAX: usize = 20;
@@ -38,6 +39,23 @@ pub struct Subagent {
     /// Millisecondi Unix dal `timestamp` della riga.
     pub started: Option<u64>,
     pub ended: Option<u64>,
+    /// Nome del file del transcript senza estensione (`agent-<id>`), quando è stato legato.
+    pub file_id: Option<String>,
+    /// Percorso del transcript del subagent: lo riempie chi legge i file (boundary).
+    pub transcript: Option<PathBuf>,
+}
+
+impl Subagent {
+    /// Nome del file del transcript (`agent-<id>`): dal legame o dall'`agentId` del risultato.
+    pub fn file_stem(&self) -> Option<String> {
+        self.file_id.clone().or_else(|| self.agent_id.as_ref().map(|a| format!("agent-{a}")))
+    }
+
+    /// Durata in millisecondi: fino alla fine o, se gira ancora, fino a `now_ms`.
+    pub fn duration_ms(&self, now_ms: u64) -> Option<u64> {
+        let s = self.started?;
+        Some(self.ended.unwrap_or(now_ms).saturating_sub(s))
+    }
 }
 
 #[derive(Default)]
@@ -58,7 +76,6 @@ pub struct Tracker {
 
 impl Tracker {
     /// Elenco ordinato per inizio (ordine di comparsa nel transcript).
-    #[allow(dead_code)] // usato dalla UI dei subagent (prossimo passo)
     pub fn list(&self) -> &[Subagent] {
         &self.subs
     }
@@ -91,12 +108,15 @@ impl Tracker {
                         tools: 0,
                         started: ts,
                         ended: None,
+                        file_id: None,
+                        transcript: None,
                     };
                     // File del subagent già letto prima della riga principale.
                     if let Some(f) = self.orphans.iter().find(|(_, o)| matches_prompt(&o.first_text, &sub.prompt_head)).map(|(f, _)| f.clone()) {
                         let o = self.orphans.remove(&f).unwrap();
                         sub.last_tool = o.last_tool;
                         sub.tools = o.tools;
+                        sub.file_id = Some(f.clone());
                         self.links.insert(f, sub.tool_use_id.clone());
                     }
                     self.subs.push(sub);
@@ -161,6 +181,7 @@ impl Tracker {
         if let Some(i) = found {
             let o = self.orphans.remove(file_id).unwrap_or_default();
             self.links.insert(file_id.to_string(), self.subs[i].tool_use_id.clone());
+            self.subs[i].file_id = Some(file_id.to_string());
             self.subs[i].tools += o.tools;
             if !o.last_tool.is_empty() {
                 self.subs[i].last_tool = o.last_tool;
@@ -174,6 +195,7 @@ impl Tracker {
             && let Some(i) = self.subs.iter().position(|s| s.agent_id.as_deref() == Some(id))
         {
             // L'agentId è noto: sposta i dati accumulati prima del legame.
+            self.subs[i].file_id = Some(file_id.to_string());
             if self.links.insert(file_id.to_string(), self.subs[i].tool_use_id.clone()).is_none()
                 && let Some(o) = self.orphans.remove(file_id)
             {
@@ -316,6 +338,21 @@ mod tests {
         t.feed_sub("agent-k", r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"a.rs"}}]}}"#);
         t.feed_main(TASK);
         assert_eq!((t.list()[0].last_tool.as_str(), t.list()[0].tools), ("Read a.rs", 1));
+        assert_eq!(t.list()[0].file_stem().as_deref(), Some("agent-k"));
+    }
+
+    #[test]
+    fn file_stem_and_duration() {
+        let mut t = Tracker::default();
+        t.feed_main(TASK);
+        let s = t.list()[0].clone();
+        assert_eq!(s.file_stem(), None);
+        let start = s.started.unwrap();
+        assert_eq!(s.duration_ms(start + 5000), Some(5000));
+        t.feed_main(r#"{"type":"user","timestamp":"2026-12-11T10:00:10.500Z","toolUseResult":{"agentId":"a1"},"message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"x"}]}}"#);
+        let s = &t.list()[0];
+        assert_eq!(s.file_stem().as_deref(), Some("agent-a1"));
+        assert_eq!(s.duration_ms(start + 99_000), Some(10_000));
     }
 
     #[test]
