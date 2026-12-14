@@ -686,7 +686,7 @@ impl App {
 
     /// Larghezza della colonna di destra (agenti in alto, sezione git in fondo): come la sidebar.
     fn agents_w(&self) -> f32 {
-        self.sidebar.width()
+        self.sidebar.agents_width()
     }
 
     fn pane_area(&self) -> Rect {
@@ -1039,7 +1039,7 @@ impl App {
                     self.save();
                 }
                 Some(workspace::SidebarHit::Toggle) => {
-                    self.sidebar.toggle_collapse();
+                    self.sidebar.toggle_agents_collapse();
                     self.relayout();
                     self.save();
                 }

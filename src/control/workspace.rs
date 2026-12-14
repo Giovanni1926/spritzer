@@ -400,11 +400,34 @@ pub struct SidebarState {
     pub collapsed: bool,
     pub ws_folded: bool,
     pub agents_folded: bool,
+    /// Colonna di destra (agenti) ridotta a una striscia; indipendente da `collapsed`.
+    pub agents_collapsed: bool,
     #[serde(skip)]
     pub hidden: bool,
 }
 
 impl SidebarState {
+    /// Larghezza della colonna di destra (agenti): nascosta, striscia o normale.
+    pub fn agents_width(self) -> f32 {
+        if self.hidden {
+            0.0
+        } else if self.agents_collapsed {
+            SIDEBAR_COLLAPSED_W
+        } else {
+            SIDEBAR_W
+        }
+    }
+
+    /// Pulsante del pannello Agenti: riduce/espande solo quel pannello; se era nascosto lo mostra.
+    pub fn toggle_agents_collapse(&mut self) {
+        if self.hidden {
+            self.hidden = false;
+        } else {
+            self.agents_collapsed = !self.agents_collapsed;
+        }
+    }
+
+    #[cfg(test)]
     pub fn width(self) -> f32 {
         if self.hidden {
             0.0
@@ -483,7 +506,8 @@ pub fn agent_items(st: SidebarState, n_agents: usize) -> Vec<SidebarItem> {
         v.push(SidebarItem { hit, y: *y, h });
         *y += h;
     };
-    if st.collapsed {
+    if st.agents_collapsed {
+        push(SidebarHit::Toggle, &mut y, HEADER_H);
         for i in 0..n_agents {
             push(SidebarHit::Agent(i), &mut y, COL_AGENT_H);
         }
@@ -500,11 +524,11 @@ pub fn agent_items(st: SidebarState, n_agents: usize) -> Vec<SidebarItem> {
 
 /// Cosa c'è nella colonna di destra (agenti) in (`x` dalla sinistra della colonna, `y` relativa a `TAB_H`).
 pub fn agents_hit(st: SidebarState, x: f32, y: f32, n_agents: usize) -> Option<SidebarHit> {
-    if st.hidden || x < 0.0 || x >= st.width() {
+    if st.hidden || x < 0.0 || x >= st.agents_width() {
         return None;
     }
     let it = agent_items(st, n_agents).into_iter().find(|i| y >= i.y && y < i.y + i.h)?;
-    if it.hit == SidebarHit::SectionAgents && x >= st.width() - TOGGLE_W {
+    if it.hit == SidebarHit::SectionAgents && x >= st.agents_width() - TOGGLE_W {
         return Some(SidebarHit::Toggle);
     }
     Some(it.hit)
@@ -667,14 +691,17 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
                 let arrow = if st.agents_folded { "▸" } else { "▾" };
                 let text_w = (r.w - 60.0).max(40.0);
                 d.ui_text(&format!("{arrow} {}", crate::entity::i18n::tr("AGENTI")), r.x + 12.0, y + 8.0, text_w, 20.0, hex(t.muted));
-                d.ui_text("«", r.x + r.w - 24.0, y + 6.0, 20.0, 20.0, hex(t.muted));
+                d.ui_text("»", r.x + r.w - 24.0, y + 6.0, 20.0, 20.0, hex(t.muted));
                 if agents.is_empty() && !st.agents_folded {
                     d.ui_text("Nessun agente attivo", r.x + 28.0, y + HEADER_H + 4.0, text_w, 18.0, hex(t.muted));
                 }
             }
+            SidebarHit::Toggle => {
+                d.ui_text("«", r.x + (r.w - 20.0) / 2.0, y + 6.0, 20.0, 20.0, hex(t.muted));
+            }
             SidebarHit::Agent(i) => {
                 let Some(a) = agents.get(i) else { continue };
-                if st.collapsed {
+                if st.agents_collapsed {
                     if i == 0 {
                         d.fill(r.x + 8.0, y - SECTION_GAP / 2.0, r.w - 16.0, 1.0, hex(t.surface));
                     }
@@ -692,7 +719,6 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
                     d.ui_text(&a.sub, r.x + 28.0, y + 21.0, text_w, 16.0, hex(t.muted));
                 }
             }
-            _ => {}
         }
     }
     d.pop_clip();
@@ -894,14 +920,36 @@ mod tests {
     }
 
     #[test]
+    fn agents_toggle_leaves_left_column_alone() {
+        let mut s = SidebarState::default();
+        let left = s.width();
+        assert_eq!(s.agents_width(), SIDEBAR_W);
+        s.toggle_agents_collapse();
+        assert!(s.agents_collapsed && !s.collapsed);
+        assert_eq!((s.width(), s.agents_width()), (left, SIDEBAR_COLLAPSED_W));
+        s.toggle_collapse();
+        assert_eq!(s.agents_width(), SIDEBAR_COLLAPSED_W);
+        s.toggle_agents_collapse();
+        assert_eq!(s.agents_width(), SIDEBAR_W);
+        s.hidden = true;
+        s.toggle_agents_collapse();
+        assert!(!s.hidden);
+    }
+
+    #[test]
     fn agent_hits_folded_collapsed_hidden() {
         // AGENTI ripiegata: nessuna riga agente.
         let st = SidebarState { agents_folded: true, ..Default::default() };
         assert_eq!(agents_hit(st, 10.0, HEADER_H + 1.0, 1), None);
-        // Compressa: solo le iniziali, senza intestazione.
+        // Agenti ridotti: striscia con il pulsante in cima, poi le iniziali.
+        let st = SidebarState { agents_collapsed: true, ..Default::default() };
+        assert_eq!(agents_hit(st, 10.0, 5.0, 1), Some(SidebarHit::Toggle));
+        assert_eq!(agents_hit(st, 10.0, HEADER_H + 1.0, 1), Some(SidebarHit::Agent(0)));
+        assert_eq!(agents_hit(st, 10.0, HEADER_H + COL_AGENT_H + 1.0, 1), None);
+        assert_eq!(agents_hit(st, SIDEBAR_COLLAPSED_W + 1.0, 5.0, 1), None);
+        // La colonna di sinistra compressa non tocca gli agenti.
         let st = SidebarState { collapsed: true, ..Default::default() };
-        assert_eq!(agents_hit(st, 10.0, 5.0, 1), Some(SidebarHit::Agent(0)));
-        assert_eq!(agents_hit(st, 10.0, COL_AGENT_H + 1.0, 1), None);
+        assert_eq!(agents_hit(st, 10.0, 5.0, 1), Some(SidebarHit::SectionAgents));
         // Nascosta: niente.
         let st = SidebarState { hidden: true, ..Default::default() };
         assert_eq!(agents_hit(st, 10.0, 5.0, 1), None);

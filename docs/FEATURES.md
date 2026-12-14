@@ -292,6 +292,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [X] Scelta del font monospazio e dimensione con `Ctrl+=`/`Ctrl+-`/`Ctrl+0` (da verificare)
 - [X] Icona: bicchiere di spritz con `>_`
 - [X] Colonna dei workspace comprimibile ed espandibile (da verificare)
+- [X] Il pulsante del pannello Agenti riduce solo quel pannello, freccia nel verso giusto (da verificare)
 - [X] Menu a comparsa che rispettano il tema dell'app (da verificare)
 - [X] Keymap configurabile da TOML (da verificare)
 
