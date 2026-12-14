@@ -90,6 +90,12 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Pulsante «+» nell'intestazione WORKSPACE della colonna sinistra: nuovo workspace (cartella, poi programma) (da verificare)
   - [X] Un workspace può esistere senza terminali: voce «Nessun terminale (solo workspace)» nella scelta del programma; chiudendo l'ultimo terminale (o se il processo esce) il workspace resta, vuoto, con l'invito a aprirne uno; salvato e riaperto così (da verificare)
   - [X] «×» su ogni riga workspace (scelta workspace e selettore in cima alla colonna) per chiudere il workspace; se un agente al suo interno sta lavorando chiede conferma con il popup nel tema dell'app (da verificare)
+- [X] Terminali: chiudi, in background, mostra (da verificare)
+  - [X] «×» nell'intestazione di ogni terminale e su ogni tab della barra in alto: chiude il terminale; se l'agente sta lavorando chiede conferma con il popup nel tema dell'app (da verificare)
+  - [X] «–» nell'intestazione e voce «Invia in background» (menu dell'intestazione e della tab): il terminale lascia la pagina e resta come tab nella barra in alto (da verificare)
+  - [X] Click su una tab in background (o voce «Mostra»): torna nella pagina come terminale intero (affiancato se c'è posto, altrimenti al posto di quello con il focus) (da verificare)
+  - [X] Tasto destro su una tab della barra: menu Mostra / Invia in background / Chiudi (da verificare)
+  - [X] Riquadro dei terminali in background: voce «Mostra i terminali in background» (menu dell'intestazione) porta in pagina un riquadro con piccole tab nell'intestazione per passare da uno all'altro; salvato in `layout.json` (da verificare)
 
 ## Agenti
 - [X] Sidebar "Terminali e agenti" (da verificare)

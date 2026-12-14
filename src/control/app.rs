@@ -12,7 +12,7 @@ use crate::boundary::platform::{browser, clipboard, sound};
 use crate::boundary::system::persist::{self, Saved, SavedPane};
 use crate::boundary::system::usage;
 use crate::boundary::ui::explorer;
-use crate::boundary::ui::header::{self, CursorKind, MenuCmd, Rename, RenameKey};
+use crate::boundary::ui::header::{self, CursorKind, HeaderBtn, MenuCmd, Rename, RenameKey, TabCmd};
 use crate::boundary::ui::launcher::{Launcher, LauncherEvent};
 use crate::boundary::ui::menu::{Menu, MenuEvent, MenuItem, OpenMenu};
 use crate::control::input::{Event, Handler, Mods, MouseButton, Reply, Wake};
@@ -73,6 +73,10 @@ const MIN_NEW_ROWS: f32 = 8.0;
 const MORE_W: f32 = 44.0;
 /// Spazio fra due tab.
 const TAB_GAP: f32 = 4.0;
+/// Zona della «×» in fondo a ogni tab della barra in alto.
+const TAB_CLOSE_W: f32 = 14.0;
+/// Caratteri al massimo nell'etichetta di una piccola tab del riquadro in background.
+const DECK_NAME_MAX: usize = 16;
 const MENU_W: f32 = 20.0;
 const GAP: f32 = 1.0;
 /// Mezza larghezza (DIP) della zona sensibile dei divisori fra pane, oltre al gap visivo.
@@ -122,6 +126,8 @@ enum MenuCtx {
     },
     /// Menu «» N» della barra delle tab: tutti i terminali del workspace (id = indice + 1).
     Tabs(Vec<PaneId>),
+    /// Tasto destro su una tab della barra in alto: Mostra / Invia in background / Chiudi.
+    TabItem(PaneId),
     /// Menu contestuale dell'explorer (tasto destro su una riga o sul vuoto).
     Explorer(explorer::ContextTarget),
     /// Menu del Modulo dell'API explorer (metodo, richiesta, ambiente).
@@ -234,6 +240,10 @@ struct App {
     /// Puntatore sul «+» della riga WORKSPACE / sulla «×» del selettore (evidenziati).
     ws_add_hover: bool,
     ws_close_hover: bool,
+    /// Pulsante «–»/«×» dell'intestazione di un terminale sotto il puntatore.
+    header_hover: Option<(PaneId, HeaderBtn)>,
+    /// «×» della tab di un terminale (barra in alto) sotto il puntatore.
+    tab_close_hover: Option<PaneId>,
     /// Mappa riga del popup → indice della tab (i segnaposto non compaiono).
     ws_picker_map: Vec<usize>,
     panes: HashMap<PaneId, PaneState>,
@@ -318,6 +328,8 @@ pub fn run() -> Result<(), String> {
             ws_sel_hover: false,
             ws_add_hover: false,
             ws_close_hover: false,
+            header_hover: None,
+            tab_close_hover: None,
             ws_picker_map: Vec::new(),
             panes: HashMap::new(),
             next_id: 1,
@@ -491,6 +503,9 @@ impl Handler for App {
                 if self.explorer.mouse_leave() {
                     self.invalidate();
                 }
+                if self.header_hover.take().is_some() | self.tab_close_hover.take().is_some() {
+                    self.invalidate();
+                }
                 if self.link_hover.take().is_some() {
                     self.invalidate();
                 }
@@ -569,6 +584,11 @@ impl App {
             MouseButton::Left if double => {
                 if self.settings.is_none() && self.explorer.double_click(x, y) {
                     self.invalidate();
+                } else if self.settings.is_none()
+                    && (self.header_button_at(x, y).is_some() || self.deck_tab_at(x, y).is_some() || self.tab_item_at(x, y).is_some_and(|(_, c)| c))
+                {
+                    // Secondo click rapido su «–»/«×» o su una piccola tab: ignorato, così non
+                    // chiude anche il terminale che ha preso il posto del primo.
                 } else if self.settings.is_none() && self.header_at(x, y).is_some() {
                     self.on_click(x, y);
                     self.begin_rename();
@@ -857,7 +877,7 @@ impl App {
         let panes = self.tab_panes();
         let focus = self.tabs[self.active].layout.focus;
         let labels: Vec<String> = panes.iter().map(|id| self.tab_label(*id)).collect();
-        let widths: Vec<f32> = labels.iter().map(|l| (34.0 + l.chars().count() as f32 * 7.0).min(avail.max(40.0))).collect();
+        let widths: Vec<f32> = labels.iter().map(|l| (34.0 + TAB_CLOSE_W + l.chars().count() as f32 * 7.0).min(avail.max(40.0))).collect();
         let active = panes.iter().position(|p| *p == focus).unwrap_or(0);
         let (shown, overflow) = workspace::fit_tabs(&widths, active, avail, TAB_GAP, MORE_W);
         let mut x = x0;
@@ -873,6 +893,50 @@ impl App {
             (r, panes.len() - shown.len())
         });
         TabBar { tabs, more, end: x - TAB_GAP }
+    }
+
+    /// Tab della barra in alto sotto il punto: (terminale, sulla sua «×»).
+    fn tab_item_at(&self, x: f32, y: f32) -> Option<(PaneId, bool)> {
+        if y >= TAB_H || self.settings.is_some() {
+            return None;
+        }
+        let bar = self.tab_bar();
+        let (id, _, r) = bar.tabs.iter().find(|(_, _, r)| r.contains(x, y))?;
+        Some((*id, tab_close_rect(*r).contains(x, y)))
+    }
+
+    /// Pulsante «–»/«×» nell'intestazione di un terminale sotto il punto.
+    fn header_button_at(&self, x: f32, y: f32) -> Option<(PaneId, HeaderBtn)> {
+        self.shown()
+            .rects(self.pane_area(), GAP)
+            .into_iter()
+            .filter(|(id, _)| self.panes.contains_key(id))
+            .find_map(|(id, r)| header::button_at(r, x, y).map(|b| (id, b)))
+    }
+
+    /// Etichette delle piccole tab del riquadro dei terminali in background (accorciate) e i
+    /// terminali corrispondenti.
+    fn deck_labels(&self) -> (Vec<PaneId>, Vec<String>) {
+        let ids: Vec<PaneId> = self.tabs[self.active].deck_tabs().into_iter().filter(|id| self.panes.contains_key(id)).collect();
+        let labels = ids
+            .iter()
+            .map(|id| {
+                let n = self.pane_name(*id);
+                if n.chars().count() > DECK_NAME_MAX { format!("{}…", n.chars().take(DECK_NAME_MAX - 1).collect::<String>()) } else { n }
+            })
+            .collect();
+        (ids, labels)
+    }
+
+    /// Piccola tab del riquadro dei terminali in background sotto il punto.
+    fn deck_tab_at(&self, x: f32, y: f32) -> Option<PaneId> {
+        let deck = self.tabs[self.active].deck?;
+        let (_, r) = self.shown().rects(self.pane_area(), GAP).into_iter().find(|(id, _)| *id == deck)?;
+        if !header::header_rect(r).contains(x, y) {
+            return None;
+        }
+        let (ids, labels) = self.deck_labels();
+        header::deck_tab_at(r, &labels, x, y).and_then(|i| ids.get(i).copied())
     }
 
     /// Menu con tutti i terminali del workspace attivo (pulsante «» della barra delle tab).
@@ -1025,10 +1089,18 @@ impl App {
         }
         if y < TAB_H {
             let bar = self.tab_bar();
-            if let Some((id, _, _)) = bar.tabs.iter().find(|(_, _, r)| r.contains(x, y)) {
-                // Tab di un terminale: prende il focus (con il browser aperto va accanto al browser).
-                self.set_focus(*id);
-                self.save();
+            if let Some((id, on_close)) = self.tab_item_at(x, y) {
+                if on_close {
+                    // «×» della tab: chiude il terminale (conferma se l'agente lavora).
+                    self.close_pane(id);
+                } else if self.tabs[self.active].parked.contains(&id) {
+                    // Terminale in background: torna nella pagina come terminale intero.
+                    self.show_pane(id);
+                } else {
+                    // Tab di un terminale: prende il focus (con il browser aperto va accanto al browser).
+                    self.set_focus(id);
+                    self.save();
+                }
             } else if let Some((r, _)) = bar.more.filter(|(r, _)| r.contains(x, y)) {
                 self.tabs_menu(r.x, TAB_H);
             } else {
@@ -1083,6 +1155,20 @@ impl App {
                 _ => {}
             }
             self.invalidate();
+            return;
+        }
+        // Pulsanti dell'intestazione: «–» in background, «×» chiude.
+        if let Some((id, btn)) = self.header_button_at(x, y) {
+            self.header_hover = None;
+            match btn {
+                HeaderBtn::Close => self.close_pane(id),
+                HeaderBtn::Background => self.background_pane(id),
+            }
+            return;
+        }
+        // Piccola tab del riquadro dei terminali in background: passa a quel terminale.
+        if let Some(id) = self.deck_tab_at(x, y) {
+            self.deck_switch(id);
             return;
         }
         if let Some(id) = self.shown().pane_at(self.pane_area(), GAP, x, y) {
@@ -1176,12 +1262,21 @@ impl App {
             self.open_menu(explorer::context_menu(&target), MenuCtx::Explorer(target), x, y);
             return;
         }
+        // Tab della barra in alto: Mostra / Invia in background / Chiudi.
+        if let Some((id, _)) = self.tab_item_at(x, y) {
+            let tab = &self.tabs[self.active];
+            let menu = header::tab_menu(tab.parked.contains(&id), tab.deck == Some(id));
+            self.open_menu(menu, MenuCtx::TabItem(id), x, TAB_H);
+            return;
+        }
         let Some(id) = self.header_at(x, y) else { return };
         if self.rename.is_some() {
             self.commit_rename();
         }
         self.set_focus(id);
-        self.open_menu(header::menu(), MenuCtx::Header, x, y);
+        let tab = &self.tabs[self.active];
+        let deck_ok = tab.deck.is_none() && tab.parked.iter().any(|p| self.panes.contains_key(p));
+        self.open_menu(header::menu(deck_ok), MenuCtx::Header, x, y);
     }
 
     // ---------- menu a comparsa ----------
@@ -1227,9 +1322,21 @@ impl App {
                 Some(MenuCmd::BrowserErrors) => {
                     self.browser_errors.toggle();
                 }
+                Some(MenuCmd::Background) => self.background_pane(self.tabs[self.active].layout.focus),
+                Some(MenuCmd::ShowDeck) => self.open_deck(),
                 Some(MenuCmd::Close) => self.close_focused(),
                 None => {}
             },
+            MenuCtx::TabItem(pane) => {
+                if self.tabs[self.active].contains(pane) {
+                    match header::tab_cmd_from_id(id) {
+                        Some(TabCmd::Show) => self.show_pane(pane),
+                        Some(TabCmd::Background) => self.background_pane(pane),
+                        Some(TabCmd::Close) => self.close_pane(pane),
+                        None => {}
+                    }
+                }
+            }
             MenuCtx::Plus(at) => match workspace::plus_choice(id, &self.ssh_launchables()) {
                 Some(workspace::MenuChoice::Shell(p)) => self.new_shell(p),
                 Some(workspace::MenuChoice::PickWorkspace) => self.toggle_ws_picker(),
@@ -1345,6 +1452,14 @@ impl App {
             self.ws_close_hover = close_hover;
             self.invalidate();
         }
+        // «–»/«×» nelle intestazioni e «×» nelle tab: evidenziati sotto il puntatore.
+        let hh = if self.settings.is_none() { self.header_button_at(x, y) } else { None };
+        let th = self.tab_item_at(x, y).filter(|(_, c)| *c).map(|(id, _)| id);
+        if (hh, th) != (self.header_hover, self.tab_close_hover) {
+            self.header_hover = hh;
+            self.tab_close_hover = th;
+            self.invalidate();
+        }
         // Editor/explorer (src/boundary/ui/explorer): selezione e trascinamenti, effetti hover.
         if self.settings.is_none() {
             match self.explorer.mouse_move(x, y) {
@@ -1368,6 +1483,10 @@ impl App {
             return Some(if p.over_row(x, y) { CursorKind::Hand } else { CursorKind::Arrow });
         }
         if self.settings.is_none() && (self.ws_selector_rect().contains(x, y) || self.ws_toggle_at(x, y) || self.ws_add_at(x, y)) {
+            return Some(CursorKind::Hand);
+        }
+        // «–»/«×» nelle intestazioni e piccole tab del riquadro dei terminali in background.
+        if self.settings.is_none() && (self.header_button_at(x, y).is_some() || self.deck_tab_at(x, y).is_some()) {
             return Some(CursorKind::Hand);
         }
         // Pulsante ◔ del pannello consumo (a sinistra di ☰).
@@ -1605,8 +1724,147 @@ impl App {
         if !self.panes.contains_key(&id) {
             return;
         }
-        // Anche chiudendo l'ultimo terminale il workspace resta (vuoto), con i suoi file aperti.
-        self.remove_pane(id);
+        self.close_pane(id);
+    }
+
+    /// Chiude il terminale `id` («×» nell'intestazione o nella tab, menu, Ctrl+B x): se l'agente
+    /// sta lavorando chiede conferma. Anche chiudendo l'ultimo terminale il workspace resta
+    /// (vuoto), con i suoi file aperti.
+    fn close_pane(&mut self, id: PaneId) {
+        if !self.panes.contains_key(&id) {
+            return;
+        }
+        let ok = self.confirm_busy(&[id], "Chiudere il terminale?", "Chiudi", |what| {
+            crate::entity::i18n::fill("{}\n\nChiudere il terminale comunque?", &[what])
+        });
+        if ok {
+            self.remove_pane(id);
+        }
+    }
+
+    /// Invia in background il terminale `id` della pagina («–» nell'intestazione, menu): resta
+    /// come tab nella barra in alto. Se era l'ultimo della pagina resta la foglia vuota.
+    fn background_pane(&mut self, id: PaneId) {
+        let Some(t) = self.tabs.iter().position(|t| t.layout.contains(id)) else { return };
+        if !self.panes.contains_key(&id) {
+            return;
+        }
+        if self.rename.as_ref().is_some_and(|r| r.id == id) {
+            self.commit_rename();
+        }
+        let was_focus = self.tabs[t].layout.focus == id;
+        let placeholder = self.alloc_id();
+        if !self.tabs[t].send_to_background(id, placeholder) {
+            return;
+        }
+        if let Some(p) = self.panes.get(&id) {
+            p.focus_event(false);
+        }
+        if was_focus && t == self.active {
+            if let Some(p) = self.focused() {
+                p.focus_event(true);
+            }
+            // Con il browser aperto (o lo zoom) si vede solo il pane con il focus: va ridisegnato.
+            let f = self.tabs[t].layout.focus;
+            if let Some(p) = self.panes.get_mut(&f) {
+                p.vt.refresh();
+            }
+        }
+        self.status_msg = crate::entity::i18n::fill("«{}» è in background", &[&self.pane_name(id)]);
+        self.relayout();
+        self.update_title();
+        self.save();
+    }
+
+    /// Riporta nella pagina, come terminale intero, il terminale in background `id` (click sulla
+    /// sua tab, «Mostra»): affiancato a quello con il focus se c'è posto, altrimenti al suo posto
+    /// (quello esce in background). Il terminale nel riquadro dei terminali in background diventa
+    /// un terminale come gli altri.
+    fn show_pane(&mut self, id: PaneId) {
+        let tab = &mut self.tabs[self.active];
+        if tab.deck == Some(id) {
+            tab.deck = None;
+            self.set_focus(id);
+            self.save();
+            self.invalidate();
+            return;
+        }
+        if !tab.unpark(id) {
+            return;
+        }
+        if let Some(p) = self.focused() {
+            p.focus_event(false);
+        }
+        let target = self.tabs[self.active].layout.focus;
+        let axis = self.split_axis(target);
+        self.place_new_pane(target, axis, id);
+        self.tabs[self.active].layout.focus = id;
+        if let Some(p) = self.panes.get_mut(&id) {
+            p.vt.refresh();
+        }
+        if let Some(p) = self.focused() {
+            p.focus_event(true);
+        }
+        self.relayout();
+        self.update_title();
+        self.save();
+    }
+
+    /// Verso dello split per affiancare un terminale a `target`: accanto se il riquadro è più
+    /// largo che alto, sotto altrimenti.
+    fn split_axis(&self, target: PaneId) -> Axis {
+        let rect = self.tabs[self.active].layout.rects(self.pane_area(), GAP).into_iter().find(|(p, _)| *p == target).map(|(_, r)| r);
+        match rect {
+            Some(r) if r.h > r.w => Axis::Horizontal,
+            _ => Axis::Vertical,
+        }
+    }
+
+    /// «Mostra i terminali in background»: porta nella pagina il riquadro con il primo terminale
+    /// in background (piccole tab nell'intestazione per gli altri). Se c'è già, gli dà il focus.
+    fn open_deck(&mut self) {
+        let tab = &self.tabs[self.active];
+        if let Some(d) = tab.deck {
+            self.set_focus(d);
+            return;
+        }
+        let Some(first) = tab.parked.iter().copied().find(|p| self.panes.contains_key(p)) else { return };
+        self.show_pane(first);
+        let tab = &mut self.tabs[self.active];
+        if tab.layout.contains(first) {
+            tab.deck = Some(first);
+        }
+        self.save();
+        self.invalidate();
+    }
+
+    /// Piccola tab del riquadro: il riquadro passa al terminale in background `id`.
+    fn deck_switch(&mut self, id: PaneId) {
+        let tab = &mut self.tabs[self.active];
+        if tab.deck == Some(id) {
+            self.set_focus(id);
+            return;
+        }
+        if !tab.parked.contains(&id) || tab.deck.is_none() {
+            return;
+        }
+        if let Some(p) = self.focused() {
+            p.focus_event(false);
+        }
+        let tab = &mut self.tabs[self.active];
+        if !tab.deck_switch(id) {
+            return;
+        }
+        tab.layout.focus = id;
+        if let Some(p) = self.panes.get_mut(&id) {
+            p.vt.refresh();
+        }
+        if let Some(p) = self.focused() {
+            p.focus_event(true);
+        }
+        self.relayout();
+        self.update_title();
+        self.save();
     }
 
     /// Mette un terminale nuovo nella pagina del workspace attivo: affiancato a `target` se c'è
@@ -1615,10 +1873,13 @@ impl App {
     /// focus, che passa in una tab della barra in alto.
     fn place_new_pane(&mut self, target: PaneId, axis: Axis, id: PaneId) {
         if !self.panes.contains_key(&target) {
-            // Schermata vuota: il primo terminale prende il posto del segnaposto.
+            // Schermata vuota o pagina senza terminali: il terminale prende il posto della foglia
+            // segnaposto; quelli in background restano tali.
+            let panes = &self.panes;
             let tab = &mut self.tabs[self.active];
             tab.layout = Layout::new(id);
-            tab.parked.clear();
+            tab.parked.retain(|p| *p != id && panes.contains_key(p));
+            tab.deck = None;
             return;
         }
         let max = self.config.max_panes.max(1);
@@ -1632,6 +1893,8 @@ impl App {
         let out = tab.layout.focus;
         if tab.layout.replace_pane(out, id) {
             tab.parked.push(out);
+            // Se usciva il terminale del riquadro, il riquadro non c'è più.
+            tab.fix_deck();
             let name = self.pane_name(out);
             self.status_msg = if count >= max {
                 crate::entity::i18n::fill("limite di {} terminali nella pagina: «{}» è passato in una tab", &[&max.to_string(), &name])
@@ -1886,21 +2149,9 @@ impl App {
         if self.tabs[self.active].layout.focus == id {
             return;
         }
-        // Terminale in tab (oltre il limite della pagina): entra al posto di quello con il focus.
+        // Terminale in background: torna nella pagina (affiancato se c'è posto).
         if self.tabs[self.active].parked.contains(&id) {
-            if let Some(p) = self.focused() {
-                p.focus_event(false);
-            }
-            self.tabs[self.active].bring_in(id);
-            if let Some(p) = self.panes.get_mut(&id) {
-                p.vt.refresh();
-            }
-            if let Some(p) = self.focused() {
-                p.focus_event(true);
-            }
-            self.relayout();
-            self.update_title();
-            self.save();
+            self.show_pane(id);
             return;
         }
         if let Some(p) = self.focused() {
@@ -2978,6 +3229,15 @@ impl App {
         // Il browser di debug mostra dove andrà il testo di "Invia all'agente".
         browser::set_agent_target(&self.pane_name(self.tabs[self.active].layout.focus));
         let renaming = self.rename.as_ref().map(|r| (r.id, r.text.clone(), r.selected));
+        // Riquadro dei terminali in background e terminali solo in background.
+        let deck = self.tabs[self.active].deck;
+        let (deck_ids, deck_labels) = self.deck_labels();
+        let header_hover = self.header_hover;
+        let tab_close_hover = self.tab_close_hover;
+        let parked_now: Vec<PaneId> = self.tabs[self.active].parked.clone();
+        let all_background = !empty
+            && !self.tabs[self.active].layout.panes().iter().any(|p| self.panes.contains_key(p))
+            && parked_now.iter().any(|p| self.panes.contains_key(p));
         let usage_panel = self.usage_panel.view(&self.config, client_w, client_h);
         let settings = self.settings.map(|row| (row, self.settings_rect(), (0..self.settings_rows().len()).map(|i| self.settings_value(i)).collect::<Vec<_>>()));
         let settings_page = self.settings_page;
@@ -3042,7 +3302,12 @@ impl App {
             // Una tab per terminale del workspace attivo; selezionata quella con il focus.
             for (id, label, r) in &tab_bar.tabs {
                 let sel = *id == focus;
-                d.fill(r.x, r.y, r.w, r.h, if sel { hex(t.surface) } else { hex(t.bg) });
+                // In background: fondo più scuro con un filo, per distinguerla da quelle in pagina.
+                let bg = parked_now.contains(id);
+                d.fill(r.x, r.y, r.w, r.h, if sel { hex(t.surface) } else if bg { hex(t.mantle) } else { hex(t.bg) });
+                if bg {
+                    d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+                }
                 if sel {
                     d.fill(r.x, r.y + r.h - 2.0, r.w, 2.0, hex(t.accent));
                 }
@@ -3051,9 +3316,17 @@ impl App {
                     d.fill(r.x + 7.0, r.y + r.h / 2.0 - 3.0, 6.0, 6.0, c);
                 }
                 let fg = if sel { hex(t.fg) } else { hex(t.muted) };
-                d.push_clip(r.x, r.y, r.w, r.h);
+                let cr = tab_close_rect(*r);
+                d.push_clip(r.x, r.y, (cr.x - r.x).max(0.0), r.h);
                 d.ui_text(label, r.x + 18.0, r.y + 4.0, r.w - 18.0, r.h, fg);
                 d.pop_clip();
+                // «×»: chiude il terminale (rossa sotto il puntatore).
+                let over = tab_close_hover == Some(*id);
+                if over {
+                    d.fill(cr.x, cr.y + 4.0, cr.w, cr.h - 8.0, hex(t.base));
+                }
+                let gw = d.r.ui_text_width("×");
+                d.ui_text("×", cr.x + (cr.w - gw) / 2.0, r.y + 4.0, cr.w, r.h, hex(if over { t.err } else { t.muted }));
             }
             // Terminali che non ci stanno: pulsante del menu con tutti i terminali.
             if let Some((r, hidden)) = &tab_bar.more {
@@ -3074,7 +3347,15 @@ impl App {
                 let Some(p) = panes.get(id) else { continue };
                 let name = names.iter().find(|(i, _)| i == id).map_or("shell", |(_, n)| n.as_str());
                 let editing = renaming.as_ref().filter(|(i, _, _)| i == id).map(|(_, t, s)| (t.as_str(), *s));
-                header::draw(d, t, *r, name, *id == focus, editing);
+                let deck_view = (Some(*id) == deck).then(|| (deck_labels.as_slice(), deck_ids.iter().position(|p| p == id).unwrap_or(0)));
+                let view = header::HeaderView {
+                    name,
+                    focused: *id == focus,
+                    editing,
+                    hover: header_hover.filter(|(p, _)| p == id).map(|(_, b)| b),
+                    deck: deck_view,
+                };
+                header::draw(d, t, *r, &view);
                 let b = header::body_rect(*r);
                 d.pane(&p.vt, b.x + 2.0, b.y + 1.0, b.w - 4.0, b.h - 2.0, *id == focus);
                 // Link sotto il puntatore: sottolineato.
@@ -3107,10 +3388,13 @@ impl App {
                 d.ui_text(msg, area.cx() - mw / 2.0, area.cy() - 22.0, mw + 4.0, 22.0, hex(t.muted));
                 let hw = d.r.ui_text_width(hint);
                 d.ui_text(hint, area.cx() - hw / 2.0, area.cy() + 2.0, hw + 4.0, 22.0, hex(t.muted));
-            } else if no_terminals {
-                // Workspace senza terminali: invito ad aprirne uno.
-                let msg = crate::entity::i18n::tr("Nessun terminale in questo workspace");
-                let hint = crate::entity::i18n::tr("«+» o Ctrl+B Spazio per aprirne uno");
+            } else if no_terminals || all_background {
+                // Workspace senza terminali (invito ad aprirne uno) o con tutti in background.
+                let (msg, hint) = if all_background {
+                    (crate::entity::i18n::tr("Tutti i terminali sono in background"), crate::entity::i18n::tr("Clic su una tab in alto per mostrarne uno"))
+                } else {
+                    (crate::entity::i18n::tr("Nessun terminale in questo workspace"), crate::entity::i18n::tr("«+» o Ctrl+B Spazio per aprirne uno"))
+                };
                 let mw = d.r.ui_text_width(msg);
                 d.ui_text(msg, area.cx() - mw / 2.0, area.cy() - 22.0, mw + 4.0, 22.0, hex(t.muted));
                 let hw = d.r.ui_text_width(hint);
@@ -3261,6 +3545,11 @@ impl App {
         s.push_str(crate::entity::i18n::tr("Ctrl+B per i comandi"));
         s
     }
+}
+
+/// Zona della «×» in fondo alla tab `r` della barra in alto.
+fn tab_close_rect(r: Rect) -> Rect {
+    Rect::new(r.x + r.w - TAB_CLOSE_W - 3.0, r.y, TAB_CLOSE_W, r.h)
 }
 
 fn state_color(t: &Theme, state: Option<&str>) -> Option<crate::entity::geom::Color> {

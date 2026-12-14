@@ -21,15 +21,68 @@ pub struct Tab {
     /// Workspace aperto in un worktree git (vedi `src/boundary/system/git.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<crate::boundary::system::git::WorktreeTag>,
-    /// Terminali del workspace fuori dalla pagina (oltre il limite `max_panes`): restano come tab
-    /// nella barra in alto e un click li porta nella pagina al posto del terminale con il focus.
+    /// Terminali del workspace in background, fuori dalla pagina (inviati dall'utente o oltre il
+    /// limite `max_panes`): restano come tab nella barra in alto; un click li riporta nella pagina.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parked: Vec<PaneId>,
+    /// Riquadro dei terminali in background: la foglia del layout che mostra uno di loro (questo
+    /// id), con piccole tab nell'intestazione per passare agli altri in `parked`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck: Option<PaneId>,
 }
 
 impl Tab {
     pub fn new(name: String, layout: Layout, cwd: String) -> Self {
-        Self { name, layout, cwd, worktree: None, parked: Vec::new() }
+        Self { name, layout, cwd, worktree: None, parked: Vec::new(), deck: None }
+    }
+
+    /// Invia in background il terminale `id` della pagina: lascia il layout (il fratello prende
+    /// il suo posto; se era l'ultimo il layout diventa la foglia `placeholder` senza terminale) e
+    /// passa fra quelli in tab. Se era nel riquadro, il riquadro sparisce e lui torna primo fra
+    /// quelli in background. False se `id` non è nella pagina.
+    pub fn send_to_background(&mut self, id: PaneId, placeholder: PaneId) -> bool {
+        if !self.layout.contains(id) {
+            return false;
+        }
+        if !self.layout.close(id) {
+            self.layout = Layout::new(placeholder);
+        }
+        if self.deck == Some(id) {
+            self.deck = None;
+            self.parked.insert(0, id);
+        } else {
+            self.parked.push(id);
+        }
+        true
+    }
+
+    /// Il riquadro punta a una foglia che non c'è più (sostituita, chiusa): non è più un riquadro.
+    pub fn fix_deck(&mut self) {
+        if self.deck.is_some_and(|d| !self.layout.contains(d)) {
+            self.deck = None;
+        }
+    }
+
+    /// Piccole tab del riquadro: il terminale mostrato e quelli in background, in ordine di
+    /// creazione (stabile mentre si passa dall'uno all'altro). Vuoto se il riquadro non c'è.
+    pub fn deck_tabs(&self) -> Vec<PaneId> {
+        let Some(d) = self.deck else { return Vec::new() };
+        let mut v: Vec<PaneId> = std::iter::once(d).chain(self.parked.iter().copied()).collect();
+        v.sort_by_key(|p| p.0);
+        v
+    }
+
+    /// Nel riquadro passa al terminale in background `other`: prende la foglia del riquadro e
+    /// quello mostrato torna in background nella stessa posizione. True se fatto.
+    pub fn deck_switch(&mut self, other: PaneId) -> bool {
+        let Some(d) = self.deck else { return false };
+        let Some(i) = self.parked.iter().position(|p| *p == other) else { return false };
+        if !self.layout.replace_pane(d, other) {
+            return false;
+        }
+        self.parked[i] = d;
+        self.deck = Some(other);
+        true
     }
 
     /// Tutti i terminali del workspace: quelli nella pagina (ordine di layout), poi quelli in tab.
@@ -41,19 +94,6 @@ impl Tab {
 
     pub fn contains(&self, id: PaneId) -> bool {
         self.layout.contains(id) || self.parked.contains(&id)
-    }
-
-    /// Porta nella pagina il terminale in tab `id`, al posto di quello con il focus (che passa in
-    /// tab nella stessa posizione). True se `id` era in tab.
-    pub fn bring_in(&mut self, id: PaneId) -> bool {
-        let Some(i) = self.parked.iter().position(|p| *p == id) else { return false };
-        let out = self.layout.focus;
-        if !self.layout.replace_pane(out, id) {
-            return false;
-        }
-        self.parked[i] = out;
-        self.layout.focus = id;
-        true
     }
 
     /// Toglie un terminale in tab. True se c'era.
@@ -83,7 +123,18 @@ impl Tab {
     /// il fratello prende il suo posto; se era l'ultimo della pagina entra il primo di quelli in
     /// tab (restituito, va ridisegnato); se era l'ultimo del workspace il layout diventa una
     /// foglia `placeholder` senza terminale e il workspace resta, vuoto.
+    /// Se `id` era nel riquadro dei terminali in background, il riquadro passa al primo di quelli
+    /// rimasti (restituito, va ridisegnato) o sparisce.
     pub fn drop_pane(&mut self, id: PaneId, placeholder: PaneId) -> Option<PaneId> {
+        if self.deck == Some(id) {
+            if !self.parked.is_empty() {
+                let next = self.parked.remove(0);
+                self.layout.replace_pane(id, next);
+                self.deck = Some(next);
+                return Some(next);
+            }
+            self.deck = None;
+        }
         if self.unpark(id) || self.layout.close(id) {
             return None;
         }
@@ -116,6 +167,7 @@ impl Tab {
         if !self.layout.contains(self.layout.focus) {
             self.layout.focus = self.layout.panes()[0];
         }
+        self.fix_deck();
         self.keep(live)
     }
 }
@@ -974,20 +1026,80 @@ mod tests {
     }
 
     #[test]
-    fn parked_pane_swaps_with_focus() {
+    fn parked_panes_listed_after_page() {
         use crate::entity::layout::PaneId as P;
         let mut layout = Layout::new(P(1));
         layout.split(P(1), Axis::Vertical, P(2));
         let mut t = Tab::new("w".into(), layout, String::new());
         t.parked = vec![P(3), P(4)];
         assert_eq!(t.all_panes(), vec![P(1), P(2), P(3), P(4)]);
-        // Focus su 2: 4 entra nella pagina al suo posto, 2 va in tab dove stava 4.
-        assert!(t.bring_in(P(4)));
-        assert_eq!(t.layout.panes(), vec![P(1), P(4)]);
-        assert_eq!(t.layout.focus, P(4));
-        assert_eq!(t.parked, vec![P(3), P(2)]);
-        assert!(!t.bring_in(P(1)), "già nella pagina");
         assert!(t.unpark(P(3)) && !t.unpark(P(3)));
+    }
+
+    #[test]
+    fn send_to_background_and_placeholder() {
+        use crate::entity::layout::PaneId as P;
+        let mut layout = Layout::new(P(1));
+        layout.split(P(1), Axis::Vertical, P(2));
+        let mut t = Tab::new("w".into(), layout, "C:\\w".into());
+        assert!(t.send_to_background(P(2), P(90)));
+        assert_eq!((t.layout.panes(), t.parked.clone(), t.layout.focus), (vec![P(1)], vec![P(2)], P(1)));
+        assert!(!t.send_to_background(P(2), P(90)), "già in background");
+        // L'ultimo della pagina: resta la foglia segnaposto, il workspace ha ancora terminali.
+        assert!(t.send_to_background(P(1), P(90)));
+        assert_eq!(t.layout.panes(), vec![P(90)]);
+        assert_eq!(t.parked, vec![P(2), P(1)]);
+        assert!(t.has_live(|p| p == P(1)));
+        assert!(t.unpark(P(1)));
+    }
+
+    #[test]
+    fn deck_switch_background_and_close() {
+        use crate::entity::layout::PaneId as P;
+        let mut layout = Layout::new(P(1));
+        layout.split(P(1), Axis::Vertical, P(5));
+        let mut t = Tab::new("w".into(), layout, "C:\\w".into());
+        t.parked = vec![P(3), P(4)];
+        t.deck = Some(P(5));
+        assert_eq!(t.deck_tabs(), vec![P(3), P(4), P(5)], "ordine di creazione");
+        // Passa a 3: prende la foglia del riquadro, 5 torna in background al posto di 3.
+        assert!(t.deck_switch(P(3)));
+        assert_eq!(t.layout.panes(), vec![P(1), P(3)]);
+        assert_eq!((t.deck, t.parked.clone()), (Some(P(3)), vec![P(5), P(4)]));
+        assert_eq!(t.deck_tabs(), vec![P(3), P(4), P(5)], "ordine stabile");
+        assert!(!t.deck_switch(P(1)), "non in background");
+        // Chiuso quello del riquadro: entra il primo in background.
+        assert_eq!(t.drop_pane(P(3), P(90)), Some(P(5)));
+        assert_eq!((t.layout.panes(), t.deck, t.parked.clone()), (vec![P(1), P(5)], Some(P(5)), vec![P(4)]));
+        // Inviato in background quello del riquadro: il riquadro sparisce, lui torna primo.
+        assert!(t.send_to_background(P(5), P(90)));
+        assert_eq!((t.layout.panes(), t.deck, t.parked.clone()), (vec![P(1)], None, vec![P(5), P(4)]));
+        assert!(t.deck_tabs().is_empty() && !t.deck_switch(P(4)));
+        // Chiuso l'ultimo del riquadro senza altri in background: il riquadro sparisce.
+        t.parked.clear();
+        t.layout.split(P(1), Axis::Vertical, P(6));
+        t.deck = Some(P(6));
+        assert_eq!(t.drop_pane(P(6), P(90)), None);
+        assert_eq!((t.layout.panes(), t.deck), (vec![P(1)], None));
+        // Foglia del riquadro sostituita (terminale nuovo al suo posto): non è più un riquadro.
+        t.deck = Some(P(1));
+        t.layout.replace_pane(P(1), P(7));
+        t.fix_deck();
+        assert_eq!(t.deck, None);
+    }
+
+    #[test]
+    fn deck_survives_serde_and_is_optional() {
+        use crate::entity::layout::PaneId as P;
+        let mut t = Tab::new("w".into(), Layout::new(P(1)), "C:\\w".into());
+        let json = serde_json::to_string(&t).unwrap();
+        assert!(!json.contains("deck"), "assente se non c'è");
+        let back: Tab = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.deck, None);
+        t.parked = vec![P(2)];
+        t.deck = Some(P(1));
+        let back: Tab = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+        assert_eq!((back.deck, back.parked), (Some(P(1)), vec![P(2)]));
     }
 
     #[test]

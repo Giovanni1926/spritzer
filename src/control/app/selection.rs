@@ -426,7 +426,8 @@ pub(super) fn draw_copy_badge(d: &mut Draw, t: &Theme, pane: Rect, selecting: bo
     let h = header::header_rect(pane);
     let label = if selecting { "COPY · SEL" } else { "COPY" };
     let w = d.r.ui_text_width(label) + 12.0;
-    let x = h.x + h.w - w - 4.0;
+    // A sinistra dei pulsanti «–» e «×».
+    let x = header::text_end(pane) - w;
     if x <= h.x {
         return;
     }

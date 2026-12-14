@@ -342,6 +342,15 @@ static EN: &[(&str, &str)] = &[
     ("Nessun terminale (solo workspace)", "No terminal (workspace only)"),
     ("Nessun terminale in questo workspace", "No terminals in this workspace"),
     ("«+» o Ctrl+B Spazio per aprirne uno", "“+” or Ctrl+B Space to open one"),
+    // Terminali: chiudi, in background, mostra (src/boundary/ui/header.rs).
+    ("Chiudere il terminale?", "Close the terminal?"),
+    ("{}\n\nChiudere il terminale comunque?", "{}\n\nClose the terminal anyway?"),
+    ("Mostra", "Show"),
+    ("Invia in background", "Send to background"),
+    ("Mostra i terminali in background", "Show background terminals"),
+    ("Tutti i terminali sono in background", "All terminals are in the background"),
+    ("Clic su una tab in alto per mostrarne uno", "Click a tab at the top to show one"),
+    ("«{}» è in background", "“{}” is in the background"),
     // Git, worktree ed errori.
     ("git non disponibile: {}", "git is not available: {}"),
     ("git {} non riuscito", "git {} failed"),
