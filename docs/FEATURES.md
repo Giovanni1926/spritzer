@@ -138,6 +138,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Percentuale di budget usata e tempo al reset (limiti 5h e settimanali), adattata al piano (da verificare)
   - [X] Bridge statusLine di Claude Code per leggere i limiti reali (attivazione esplicita dalle impostazioni) (da verificare)
 - [X] Ripartizione del contesto (stile `/context`): system prompt, tool, MCP, memoria, messaggi, spazio libero (da verificare)
+- [X] Barra del contesto dell'agente selezionato anche con più sessioni di Claude Code nella stessa cartella: hook e statusLine legano la sessione (`transcript_path`) al pane, invece di prendere il transcript più recente della cartella (da verificare)
 
 ## File explorer
 - [X] Pannello con l'albero della cartella in cui lavora la shell attiva (da verificare)
@@ -298,3 +299,16 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Documentazione dell'architettura e del contratto per nuovi sistemi (`docs/ARCHITETTURA.md`)
 - [ ] Adattatore macOS/Linux (`boundary/platform/<sistema>`: finestra, disegno, PTY, appunti, browser, suoni) e cartelle di configurazione per sistema al posto di `%APPDATA%`
 - [X] Revisione qualità del codice Rust con uno swarm di agenti Sonnet (codice morto, duplicati, clippy): 5 agenti, uno per area; avvisi clippy da 58 a 0 (da verificare)
+
+## Rilascio
+- [ ] Prima versione pubblica 0.1.0, installabile con `irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1 | iex`
+  - [X] File legali: `LICENSE` (Apache-2.0), `NOTICE` (copyright, offerta scritta GPL-2.0, marchi); nessuna EULA né accettazione: basta Apache-2.0 (da verificare)
+  - [X] `THIRD-PARTY-NOTICES.md`: crate Rust con `cargo-about` (`about.toml`, `about.hbs`) più componenti non Cargo (`docs/legal/THIRD-PARTY-EXTRA.md`); 236 crate, le stesse di `cargo tree` (da verificare)
+  - [X] `VERSIONINFO` nell'eseguibile (versione, copyright, nome originale) (da verificare)
+  - [X] Runtime C MSVC statico (`+crt-static` in `.cargo/config.toml`): niente `vcruntime140.dll` (da verificare)
+  - [X] Sorgenti GPL di unkernel, Linux e BusyBox allegati alla release (`scripts/fetch-gpl-sources.ps1`) (da verificare: download non provato in locale, la rete aziendale chiude la connessione a GitHub)
+  - [X] `install.ps1`: controlli (build Windows, ARM64, WebView2), avviso di licenza, download con SHA-256, `%LOCALAPPDATA%\Programs\spritzer`, PATH, menu Start, voce in «App installate» (da verificare)
+  - [X] `uninstall.ps1` (con `-Purge` per i dati) (da verificare)
+  - [X] Pipeline di rilascio: `.github/workflows/release.yml` (tag `v*`, release in bozza) e `scripts/package.ps1` in locale (da verificare)
+  - [X] README: installazione, requisiti, disinstallazione, licenze, privacy (niente telemetria) (da verificare)
+  - [ ] Firma del codice dell'eseguibile e dell'installer (futura, non nella 0.1.0)

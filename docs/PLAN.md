@@ -130,6 +130,7 @@ Tutto locale e a eventi (file watcher, nessun polling continuo); le fonti non do
 6. Usage panel: statusLine bridge Claude Code + parser rollout Codex + transcript storico; soglie e toast.
 6b. File explorer destro (cwd del pane via OSC 7/hc) + editor RichEdit + preview Markdown.
 7. Selezione/clipboard, copy mode, scrollback, IME, polish. (Opzionali: endpoint OAuth Claude, app-server Codex.)
+8. **0.1.0 pubblica**: licenza Apache-2.0 (LICENSE, NOTICE, THIRD-PARTY-NOTICES.md), VERSIONINFO, runtime C statico, `install.ps1`/`uninstall.ps1` per utente (`irm …/releases/latest/download/install.ps1 | iex`), sorgenti GPL di unkernel allegati, workflow `release.yml` con release in bozza. Prima di pubblicare: controllo dei segreti nella storia git, repo pubblico, tag `v0.1.0`.
 
 ## Feature candidate post-MVP
 Broadcast input a più pane · ricerca nello scrollback · catene "quando l'agente X è done, lancia Y" (`hc wait`) · temi · icona nel system tray con stato aggregato degli agenti · session picker multi-`HC_SESSION` · avvio all'accesso a Windows.

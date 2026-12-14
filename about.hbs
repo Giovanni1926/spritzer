@@ -1,0 +1,30 @@
+## Crate Rust
+
+Generato da [cargo-about](https://github.com/EmbarkStudios/cargo-about) da `Cargo.lock` per il
+target `x86_64-pc-windows-msvc`. Per ogni licenza: le crate che la usano e il testo integrale.
+
+### Riepilogo
+
+{{#each overview}}
+- {{{name}}}: {{count}} crate
+{{/each}}
+
+{{#each licenses}}
+### {{{name}}} ({{id}})
+
+{{#if (eq id "MPL-2.0")}}
+Codice sotto Mozilla Public License 2.0: il sorgente di ogni crate elencata, nella versione
+usata, è su crates.io (`https://crates.io/crates/<nome>/<versione>`) e al repository indicato.
+
+{{/if}}
+Usata da:
+
+{{#each used_by}}
+- `{{crate.name}}` {{crate.version}}{{#if crate.repository}} — <{{{crate.repository}}}>{{/if}}
+{{/each}}
+
+```text
+{{{text}}}
+```
+
+{{/each}}

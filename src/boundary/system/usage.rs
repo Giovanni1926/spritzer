@@ -105,6 +105,10 @@ pub fn detect(app: Option<&str>, title: &str) -> Option<Agent> {
 pub struct Target {
     pub agent: Agent,
     pub cwd: String,
+    /// File che lega il pane alla sua sessione di Claude Code
+    /// ([`crate::boundary::cli::statusline::pane_session_file`]): con più sessioni nella stessa
+    /// cartella, il transcript più recente potrebbe essere di un altro pane.
+    pub pane_session: Option<PathBuf>,
 }
 
 /// Limite di utilizzo (finestra 5h o settimanale).
@@ -569,8 +573,9 @@ struct ClaudeTracker {
 }
 
 impl ClaudeTracker {
-    fn poll(&mut self, cwd: &str) -> Option<Snapshot> {
-        let path = claude_transcript(cwd)?;
+    fn poll(&mut self, cwd: &str, pane_session: Option<&Path>) -> Option<Snapshot> {
+        // Prima la sessione legata al pane da hook/statusLine, poi la più recente della cartella.
+        let path = pane_session.and_then(crate::boundary::cli::statusline::pane_transcript).or_else(|| claude_transcript(cwd))?;
         if self.tail.as_ref().is_none_or(|t| t.path != path) {
             self.tail = Some(Tail::new(path.clone()));
             self.session = ClaudeSession::default();
@@ -928,7 +933,7 @@ fn worker(shared: Shared, waker: Waker) {
             s.target.clone().unwrap()
         };
         let snap = match target.agent {
-            Agent::Claude => claude.poll(&target.cwd),
+            Agent::Claude => claude.poll(&target.cwd, target.pane_session.as_deref()),
             Agent::Codex => codex.poll(&target.cwd),
         };
         let mut s = lock.lock().unwrap();

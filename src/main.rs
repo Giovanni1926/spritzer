@@ -9,7 +9,12 @@ use boundary::cli::{hook, mcp, statusline};
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("--version") => println!("spritzer {}", env!("CARGO_PKG_VERSION")),
+        // Senza `println!`: l'eseguibile release è un'app GUI e chi lo lancia (PowerShell) può
+        // aver già chiuso la pipe di stdout; un errore di scrittura non deve diventare un panic.
+        Some("--version") => {
+            use std::io::Write;
+            let _ = writeln!(std::io::stdout(), "spritzer {}", env!("CARGO_PKG_VERSION"));
+        }
         // Bridge statusLine di Claude Code (src/boundary/cli/statusline.rs): JSON su stdin, nessuna finestra.
         Some(statusline::SUBCOMMAND) => statusline::run(),
         // Bridge hook di Claude Code (src/boundary/cli/hook.rs): stato "attende input" verso la finestra.

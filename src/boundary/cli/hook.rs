@@ -114,6 +114,8 @@ pub fn run(arg: Option<&str>) {
     let _ = std::io::stdin().take(MAX_STDIN).read_to_end(&mut raw);
     let body = raw.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&raw);
     let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    // Ogni evento porta `transcript_path`: lega la sessione al pane per la barra del contesto.
+    crate::boundary::cli::statusline::record_pane_session(&v);
     let event = v["hook_event_name"].as_str().or(arg).unwrap_or_default();
     let Some(sig) = signal(event, &v) else { return };
     let env = |k| std::env::var(k).ok().and_then(|s| s.trim().parse::<u64>().ok());

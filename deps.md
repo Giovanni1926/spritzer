@@ -26,25 +26,50 @@ Scaricate nella cache di Zig (`%LOCALAPPDATA%\zig\p`). Dove la rete blocca il fe
 | `serde` (+ `derive`) | 1.0.230 | serializzazione |
 | `serde_json` (+ `preserve_order`) | 1.0.157 | JSON |
 | `toml` (`parse`, `serde`, `display`) | 0.9.12 | configurazione |
-| `windows` | 0.101.0 | Win32, Direct2D, DirectWrite, DWM, ConPTY, Job Object, COM, Shell, audio |
+| `merman` (feature `mermaid`, predefinita) | =0.12.3 | diagrammi Mermaid nell'anteprima Markdown, disegnati in PNG |
+| `merman-resvg` (come `resvg`) | =0.50.1 | immagini SVG dell'anteprima (badge dei README) |
+| `flate2` | 1.1.11 | file di unkernel compressi nell'eseguibile (Linux sandbox) |
+| `base64` | 0.23.1 | byte del terminale fra l'app e la pagina WebView2 della sandbox |
+| `windows` | 0.101.0 | Win32, Direct2D, DirectWrite, DWM, ConPTY, Job Object, COM, Shell, audio, WinHTTP, registro |
+| `webview2-com` | 0.39.1 | WebView2 (browser di debug e Linux sandbox) |
+| `windows` (come `webview2_windows`) | 0.62.2 | seconda copia del crate `windows`, richiesta da `webview2-com` |
 
 Build-dependency:
 
 | Crate | Versione | Uso |
 |---|---|---|
-| `embed-resource` | 3.0.12 | incorpora `assets/spritzer.rc` (icona, manifest, version info) |
+| `embed-resource` | 3.0.12 | incorpora `assets/spritzer.rc` (icona, manifest, VERSIONINFO) |
 
-## Crate transitive (Cargo.lock)
+## Crate transitive
 
-bitflags 2.13.2 · cc 1.14.0 · cfg-if 1.0.5 · equivalent 1.0.3 · find-msvc-tools 0.1.18 · foldhash 0.2.0 · hashbrown 0.17.2 · indexmap 2.14.2 · int-enum 1.3.0 · itoa 1.0.19 · libc 0.2.191 · libghostty-vt-sys 0.2.2 · memchr 2.8.4 · proc-macro2 1.0.107 · proc-macro2-diagnostics 0.11.0 · quote 1.0.47 · rustc_version 0.4.1 · semver 1.0.28 · serde_core 1.0.230 · serde_derive 1.0.230 · serde_spanned 1.1.3 · shlex 2.0.1 · syn 2.0.119 · syn 3.0.10 · toml 1.2.3 · toml_datetime 0.7.5 / 1.1.3 · toml_parser 1.1.7 · toml_writer 1.2.0 · unicode-ident 1.0.27 · vswhom 0.1.0 · vswhom-sys 0.1.3 · windows-collections · windows-core · windows-future · windows-implement · windows-interface · windows-numerics · windows-reference · windows-result · windows-strings · windows-threading · windows-time (tutte 0.101.0) · windows-link 0.2.1 / 0.101.0 · windows-sys 0.61.2 · winnow 0.7.15 / 1.0.5 · winreg 0.56.0 · zmij 1.0.23
+`Cargo.lock` contiene 247 pacchetti. L'elenco completo, con versione, licenza e testo integrale,
+è in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), generato da `scripts/package.ps1` con
+[cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --locked --features cli`).
+Le licenze ammesse sono in [about.toml](about.toml): una crate con una licenza diversa fa fallire
+la generazione.
+
+## Componenti inclusi che non arrivano da Cargo
+
+- **libghostty-vt** (Ghostty, commit `a887df4`) con uucode e i dati Unicode, simdutf e Google
+  Highway, compilati da Zig.
+- **unkernel** `0.3.0-261211-8c60aa6` in `assets/unkernel/` (kernel Linux 7.3.8, BusyBox, SDK
+  JavaScript, immagine Alpine), vedi [assets/unkernel/README.md](assets/unkernel/README.md).
+  I sorgenti GPL si scaricano con `scripts/fetch-gpl-sources.ps1`.
+
+Licenze e avvisi: [docs/legal/THIRD-PARTY-EXTRA.md](docs/legal/THIRD-PARTY-EXTRA.md).
 
 ## Runtime
 
-Nessuna dipendenza da installare: binario unico. Richiede Windows 10 1809+ (ConPTY) con Direct2D/DirectWrite.
+Binario unico, con il runtime C di MSVC collegato in modo statico (`.cargo/config.toml`): non
+serve il Visual C++ Redistributable. Richiede Windows 10 1809+ (ConPTY) con Direct2D/DirectWrite.
+
+- **Microsoft Edge WebView2 Runtime**: serve al browser di debug e alla Linux sandbox (non è
+  incluso; c'è già su Windows 11). Senza, terminali e agenti funzionano lo stesso.
 
 ## Build e avvio
 
 ```powershell
+.\scripts\package.ps1  # asset di una release in dist\ (test, build, avvisi, zip, SHA256SUMS.txt)
 .\run.ps1          # build release + avvio
 .\run.ps1 -Debug   # build debug + avvio
 . .\dev.ps1        # solo ambiente (PATH, Zig, CARGO_TARGET_DIR=C:\dev\target\spritzer)

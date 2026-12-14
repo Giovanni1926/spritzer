@@ -122,6 +122,42 @@ pub fn session_file(dir: &Path, session_id: &str) -> PathBuf {
     dir.join(format!("{}.json", file_stem(session_id)))
 }
 
+/// `cc\panes\<finestra>-<pane>.txt`: `transcript_path` della sessione di Claude Code che gira
+/// in quel pane. Serve alla barra del contesto quando più sessioni condividono la cartella di
+/// lavoro: il transcript più recente della cartella potrebbe essere di un altro pane.
+pub fn pane_session_file(window: &str, pane: &str) -> Option<PathBuf> {
+    Some(cc_dir()?.join("panes").join(format!("{}-{}.txt", file_stem(window), file_stem(pane))))
+}
+
+/// Lega la sessione di Claude Code al pane in cui gira. Lo chiamano la statusLine e gli hook,
+/// che ereditano dal pane `SPRITZER_HWND`/`SPRITZER_PANE` e ricevono `transcript_path` su stdin.
+/// Fuori da spritzer (variabili assenti) non fa nulla.
+pub fn record_pane_session(v: &Value) {
+    use crate::boundary::cli::hook::{ENV_HWND, ENV_PANE};
+    let transcript = v["transcript_path"].as_str().unwrap_or_default().trim();
+    let (Ok(window), Ok(pane)) = (std::env::var(ENV_HWND), std::env::var(ENV_PANE)) else { return };
+    let Some(file) = pane_session_file(window.trim(), pane.trim()).filter(|_| !transcript.is_empty()) else { return };
+    if std::fs::read_to_string(&file).is_ok_and(|s| s == transcript) {
+        return;
+    }
+    let _ = write_atomic(&file, transcript.as_bytes());
+    // Legami di finestre chiuse da tempo: si tolgono quando se ne scrive uno nuovo.
+    if let Some(dir) = file.parent().and_then(|d| std::fs::read_dir(d).ok()) {
+        let week = Duration::from_secs(7 * 86_400);
+        for e in dir.flatten() {
+            if e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|a| a > week)) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
+/// Transcript legato al pane da [`record_pane_session`], se esiste ancora.
+pub fn pane_transcript(file: &Path) -> Option<PathBuf> {
+    let p = PathBuf::from(std::fs::read_to_string(file).ok()?.trim());
+    p.is_file().then_some(p)
+}
+
 /// Scrive `text` in `path` passando da un file temporaneo nella stessa cartella.
 pub fn write_atomic(path: &Path, text: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
@@ -144,6 +180,7 @@ pub fn run() {
     let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     if let (Some(dir), true) = (cc_dir(), v.is_object()) {
         let _ = write_atomic(&session_file(&dir, v["session_id"].as_str().unwrap_or_default()), body);
+        record_pane_session(&v);
     }
     let prev = previous_command(&Config::load().claude_statusline_prev);
     let out = match prev {
@@ -435,6 +472,22 @@ pub fn toggle(config: &mut Config, pending: &mut Option<Instant>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pane_session_binding() {
+        let f = pane_session_file("1234", "7").unwrap();
+        assert!(f.ends_with("cc/panes/1234-7.txt") || f.ends_with(r"cc\panes\1234-7.txt"));
+        assert!(pane_session_file("../x", "7").unwrap().file_name().unwrap().to_str().unwrap() == "x-7.txt");
+        let d = tmp_dir("bind");
+        let transcript = d.join("abc.jsonl");
+        std::fs::write(&transcript, "{}\n").unwrap();
+        let bind = d.join("bind.txt");
+        std::fs::write(&bind, format!("{}\r\n", transcript.display())).unwrap();
+        assert_eq!(pane_transcript(&bind), Some(transcript.clone()));
+        std::fs::remove_file(&transcript).unwrap();
+        assert_eq!(pane_transcript(&bind), None, "transcript sparito: si torna al più recente della cartella");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     fn tmp_dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("spritzer-sl-{name}-{}", std::process::id()));

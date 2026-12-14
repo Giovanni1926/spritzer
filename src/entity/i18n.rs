@@ -438,8 +438,8 @@ static EN: &[(&str, &str)] = &[
     ("keys.prefix_bindings: {}", "keys.prefix_bindings: {}"),
     ("keys.bindings \"{}\": serve un modificatore (es. Ctrl+{})", "keys.bindings \"{}\": a modifier is required (e.g. Ctrl+{})"),
     ("keys.bindings: {}", "keys.bindings: {}"),
-    // Connessioni SSH (src/control/app/ssh_settings.rs, src/control/workspace.rs).
-    ("Generali", "General"),
+    // Connessioni SSH (src/control/app/ssh_settings.rs, src/control/workspace.rs). «Generali» è
+    // già fra le voci della scheda «Linux sandbox».
     ("Nessuna connessione salvata", "No saved connections"),
     ("Senza gruppo", "No group"),
     ("Eseguibile ssh", "ssh executable"),
