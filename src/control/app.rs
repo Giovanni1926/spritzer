@@ -788,7 +788,11 @@ impl App {
         let p = self.panes.get(&id)?;
         let agent = usage::detect(p.app(), &p.vt.title)?;
         let pane_session = crate::boundary::cli::statusline::pane_session_file(&self.win.id().to_string(), &id.0.to_string());
-        Some(usage::Target { agent, cwd: p.cwd.clone(), pane_session })
+        let pid = match &p.pty {
+            PaneIo::Pty(pty) => Some(pty.pid),
+            PaneIo::Sandbox(_) => None,
+        };
+        Some(usage::Target { agent, cwd: p.cwd.clone(), pane_session, pid })
     }
 
     /// Rettangolo della barra consumo (sotto l'area dei pane), se visibile.

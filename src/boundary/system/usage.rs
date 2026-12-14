@@ -109,6 +109,9 @@ pub struct Target {
     /// ([`crate::boundary::cli::statusline::pane_session_file`]): con più sessioni nella stessa
     /// cartella, il transcript più recente potrebbe essere di un altro pane.
     pub pane_session: Option<PathBuf>,
+    /// Processo radice del pane (la shell o l'agente avviato nella ConPTY): la sessione di
+    /// Claude Code si trova fra i suoi discendenti ([`session_transcript`]).
+    pub pid: Option<u32>,
 }
 
 /// Limite di utilizzo (finestra 5h o settimanale).
@@ -377,6 +380,49 @@ fn claude_transcript(cwd: &str) -> Option<PathBuf> {
     newest(std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jsonl")))
 }
 
+/// Sessione di Claude Code trovata fra i processi di un pane.
+#[derive(Debug, PartialEq, Eq)]
+enum PaneSession {
+    /// Transcript della sessione.
+    Transcript(PathBuf),
+    /// Sessione appena aperta: il transcript non esiste ancora (niente dati da mostrare, e non
+    /// quelli di un'altra sessione della stessa cartella).
+    Pending,
+}
+
+/// Sessione di Claude Code che gira nel processo `root` o in un suo discendente. Claude Code
+/// scrive `<CLAUDE_CONFIG_DIR>\sessions\<pid>.json` con `sessionId` e `cwd` della sessione
+/// corrente (aggiornati anche dopo `/clear` e `/resume`). Il formato non è documentato: se il
+/// file manca o cambia si passa al legame di hook/statusLine e poi al transcript più recente.
+fn session_transcript(root: u32) -> Option<PaneSession> {
+    let home = claude_home()?;
+    let projects = home.join("projects");
+    let sessions = home.join("sessions");
+    crate::boundary::platform::os::process_tree(root).into_iter().find_map(|pid| {
+        let bytes = std::fs::read(sessions.join(format!("{pid}.json"))).ok()?;
+        let v: Value = serde_json::from_slice(&bytes).ok()?;
+        if v["pid"].as_u64().is_some_and(|p| p != u64::from(pid)) {
+            return None;
+        }
+        let id = v["sessionId"].as_str()?;
+        Some(transcript_by_id(&projects, id, v["cwd"].as_str().unwrap_or_default()).map_or(PaneSession::Pending, PaneSession::Transcript))
+    })
+}
+
+/// `<projects>\<cwd codificato>\<id>.jsonl`, altrimenti lo stesso file in un'altra cartella di
+/// progetto (cwd cambiato o nome troncato). None se l'id non è valido o il file non c'è.
+fn transcript_by_id(projects: &Path, id: &str, cwd: &str) -> Option<PathBuf> {
+    if id.is_empty() || id.len() > 100 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return None;
+    }
+    let file = format!("{id}.jsonl");
+    let direct = projects.join(encode_project_dir(cwd)).join(&file);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    std::fs::read_dir(projects).ok()?.flatten().map(|e| e.path().join(&file)).find(|p| p.is_file())
+}
+
 pub(crate) fn mtime(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
@@ -573,9 +619,18 @@ struct ClaudeTracker {
 }
 
 impl ClaudeTracker {
-    fn poll(&mut self, cwd: &str, pane_session: Option<&Path>) -> Option<Snapshot> {
-        // Prima la sessione legata al pane da hook/statusLine, poi la più recente della cartella.
-        let path = pane_session.and_then(crate::boundary::cli::statusline::pane_transcript).or_else(|| claude_transcript(cwd))?;
+    fn poll(&mut self, cwd: &str, pid: Option<u32>, pane_session: Option<&Path>) -> Option<Snapshot> {
+        // Prima la sessione che gira fra i processi del pane, poi quella legata al pane da
+        // hook/statusLine, infine la più recente della cartella.
+        let path = match pid.and_then(session_transcript) {
+            Some(PaneSession::Transcript(p)) => p,
+            Some(PaneSession::Pending) => {
+                self.tail = None;
+                self.session = ClaudeSession::default();
+                return None;
+            }
+            None => pane_session.and_then(crate::boundary::cli::statusline::pane_transcript).or_else(|| claude_transcript(cwd))?,
+        };
         if self.tail.as_ref().is_none_or(|t| t.path != path) {
             self.tail = Some(Tail::new(path.clone()));
             self.session = ClaudeSession::default();
@@ -933,7 +988,7 @@ fn worker(shared: Shared, waker: Waker) {
             s.target.clone().unwrap()
         };
         let snap = match target.agent {
-            Agent::Claude => claude.poll(&target.cwd, target.pane_session.as_deref()),
+            Agent::Claude => claude.poll(&target.cwd, target.pid, target.pane_session.as_deref()),
             Agent::Codex => codex.poll(&target.cwd),
         };
         let mut s = lock.lock().unwrap();
@@ -1505,6 +1560,26 @@ mod tests {
     fn encodes_project_dir() {
         assert_eq!(encode_project_dir(r"C:\Users\mario.rossi\My Docs - X\app_1"), "C--Users-mario-rossi-My-Docs---X-app-1");
         assert_eq!(encode_project_dir(r"D:\work\"), "D--work");
+    }
+
+    #[test]
+    fn finds_transcript_by_session_id() {
+        let root = std::env::temp_dir().join(format!("spritzer-usage-byid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cwd = r"C:\work\app";
+        let own = root.join(encode_project_dir(cwd));
+        let other = root.join("C--elsewhere");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(own.join("aaa-1.jsonl"), "").unwrap();
+        std::fs::write(own.join("bbb-2.jsonl"), "").unwrap(); // più recente, ma di un'altra sessione
+        std::fs::write(other.join("ccc-3.jsonl"), "").unwrap();
+        assert_eq!(transcript_by_id(&root, "aaa-1", cwd), Some(own.join("aaa-1.jsonl")));
+        assert_eq!(transcript_by_id(&root, "ccc-3", cwd), Some(other.join("ccc-3.jsonl")), "cwd cambiato: si cerca nelle altre cartelle");
+        assert_eq!(transcript_by_id(&root, "zzz", cwd), None, "transcript non ancora creato");
+        assert_eq!(transcript_by_id(&root, r"..\aaa-1", cwd), None);
+        assert_eq!(transcript_by_id(&root, "", cwd), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

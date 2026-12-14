@@ -139,6 +139,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Bridge statusLine di Claude Code per leggere i limiti reali (attivazione esplicita dalle impostazioni) (da verificare)
 - [X] Ripartizione del contesto (stile `/context`): system prompt, tool, MCP, memoria, messaggi, spazio libero (da verificare)
 - [X] Barra del contesto dell'agente selezionato anche con più sessioni di Claude Code nella stessa cartella: hook e statusLine legano la sessione (`transcript_path`) al pane, invece di prendere il transcript più recente della cartella (da verificare)
+- [X] Sessione di Claude Code del pane trovata senza hook né statusLine: processo discendente del pane con `~/.claude/sessions/<pid>.json` (`sessionId`) → transcript; il legame di hook/statusLine resta come seconda scelta (da verificare)
 
 ## File explorer
 - [X] Pannello con l'albero della cartella in cui lavora la shell attiva (da verificare)
