@@ -99,6 +99,8 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [X] Conferma alla chiusura se un agente sta ancora lavorando (da verificare)
   - [X] Popup modale nel tema dell'app (non il MessageBox di Windows) con Annulla e Chiudi (da verificare)
   - [X] Elenco degli agenti al lavoro; Enter/Esc/click sui pulsanti, tasto predefinito Annulla (da verificare)
+- [ ] Subagent: elenco sotto l'agente con descrizione e attività corrente
+  - [X] Lettura dei subagent dai transcript (backend) (da verificare)
 - [ ] ~~Macchine remote via SSH~~ (scartata: dipendeva da `hc`, rimosso)
 
 ### Skill per tipo di documento
@@ -135,6 +137,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Opzione nelle impostazioni per mostrarla o nasconderla (da verificare)
 - [X] Budget utilizzato rispetto al piano dell'utente (da verificare)
   - [X] Piano Claude scelto nelle impostazioni (Pro, Max 5x, Max 20x, API) e piano Codex (Plus, Pro, API) (da verificare)
+  - [X] Piano Claude rilevato automaticamente (Automatico nelle impostazioni) (da verificare)
   - [X] Percentuale di budget usata e tempo al reset (limiti 5h e settimanali), adattata al piano (da verificare)
   - [X] Bridge statusLine di Claude Code per leggere i limiti reali (attivazione esplicita dalle impostazioni) (da verificare)
 - [X] Ripartizione del contesto (stile `/context`): system prompt, tool, MCP, memoria, messaggi, spazio libero (da verificare)
@@ -181,6 +184,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Rimozione del worktree alla chiusura del workspace, con conferma (da verificare)
 
 ## API explorer (REST e SOAP)
+- [X] Riga di creazione/rinomina in linea: si può scrivere il nome e cliccarci sopra senza che si chiuda (da verificare)
 - [X] Chiamate REST e SOAP come Postman: ogni chiamata è un file `.http` del progetto (formato dei client REST di VS Code / JetBrains), aperto dall'explorer (da verificare)
   - [X] Formato `.http`: lettura tollerante (più richieste `###`, `# @name`, `@var = valore`, URL su più righe, commenti e script conservati) e scrittura canonica, giro lettura → scrittura senza perdite (da verificare)
   - [X] Richieste HTTP generiche su WinHTTP (metodo, header, corpo, tempo, header di risposta, nessun rifiuto dei non-2xx) (da verificare)

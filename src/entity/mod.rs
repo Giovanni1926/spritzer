@@ -18,6 +18,7 @@ pub mod layout;
 pub mod sandbox;
 pub mod soap;
 pub mod ssh;
+pub mod subagent;
 pub mod term;
 pub mod text;
 pub mod theme;

@@ -237,6 +237,8 @@ static EN: &[(&str, &str)] = &[
     ("Errore critico", "Critical error"),
     // Piani e pannello consumo.
     ("Non impostato", "Not set"),
+    ("Automatico", "Automatic"),
+    ("Automatico (non rilevato)", "Automatic (not detected)"),
     ("API (pay-as-you-go)", "API (pay-as-you-go)"),
     ("Personalizzato", "Custom"),
     ("Consumo agenti", "Agent usage"),

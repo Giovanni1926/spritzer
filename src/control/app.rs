@@ -287,7 +287,8 @@ struct App {
 
 pub fn run() -> Result<(), String> {
     window::run("spritzer", |win| {
-        let config = Config::load();
+        let mut config = Config::load();
+        config.claude_plan_detected = crate::boundary::system::claude_plan::detect().map(str::to_string);
         crate::entity::i18n::set_lang(crate::entity::i18n::Lang::from_id(&config.language));
         let (keymap, key_errs) = Keymap::from_config(&config.keys);
         // CLI degli agenti e distribuzioni WSL installate: rilevate su un thread a parte (src/boundary/system/programs.rs).
@@ -2604,6 +2605,7 @@ impl App {
             self.fonts = self.renderer.monospace_fonts();
         }
         self.settings = Some(0);
+        self.config.claude_plan_detected = crate::boundary::system::claude_plan::detect().map(str::to_string);
         if self.settings_page == SETTINGS_PAGE_SSH {
             self.ssh_page_opened();
         }
@@ -2649,6 +2651,14 @@ impl App {
             3 => sound::label(&self.config.sound_done),
             4 => sound::label(&self.config.sound_blocked),
             6 => if self.config.usage_bar { "Sì" } else { "No" }.to_string(),
+            7 if self.config.claude_plan.is_empty() => match self.config.claude_plan_detected.as_deref() {
+                Some(id) => format!(
+                    "{} · {}",
+                    crate::entity::i18n::tr("Automatico"),
+                    usage::plan_label(usage::Agent::Claude, id)
+                ),
+                None => crate::entity::i18n::tr("Automatico (non rilevato)").to_string(),
+            },
             7 => usage::plan_label(usage::Agent::Claude, &self.config.claude_plan).to_string(),
             8 => usage::plan_label(usage::Agent::Codex, &self.config.codex_plan).to_string(),
             9 => crate::boundary::cli::statusline::row_value(self.usage.link_pending),

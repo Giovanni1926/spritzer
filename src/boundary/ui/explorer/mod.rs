@@ -600,6 +600,20 @@ impl Explorer {
         (i < self.tree.entries.len()).then_some(i)
     }
 
+    /// Rettangolo della riga in linea (creazione o rinomina), calcolato come in `draw`.
+    fn inline_row_rect(&self) -> Option<Rect> {
+        let c = self.tree_col();
+        let l = self.list_rect();
+        let idx = if let Some(cr) = &self.creating {
+            cr.after.map_or(0, |a| a + 1)
+        } else {
+            let r = self.renaming.as_ref()?;
+            self.tree.entries.iter().position(|e| e.path == r.path)?
+        };
+        let y = l.y + (idx as f32 - self.tree.scroll as f32) * ROW_H;
+        (y + ROW_H > l.y && y < l.y + l.h).then(|| Rect::new(c.x, y, c.w, ROW_H))
+    }
+
     fn refresh_button(&self) -> Rect {
         let c = self.tree_col();
         Rect::new(c.x + c.w - 30.0, c.y + 4.0, 24.0, 22.0)
@@ -708,7 +722,13 @@ impl Explorer {
         if !self.visible {
             return false;
         }
-        // Un click fuori dalle righe in linea le annulla (Invio conferma).
+        // Un click sulla riga in linea la mantiene; fuori dalla riga la annulla (Invio conferma).
+        if self.inline_row_rect().is_some_and(|r| r.contains(x, y)) {
+            if let Some(r) = &mut self.renaming {
+                r.sel_all = false;
+            }
+            return true;
+        }
         self.creating = None;
         self.renaming = None;
         if let (Some(g), Some(er)) = (self.grip(), self.editor_rect()) && g.contains(x, y) {
@@ -964,7 +984,8 @@ impl Explorer {
                         r.sel_all = false;
                     }
                 }
-                _ => {}
+                // Gli altri tasti producono un WM_CHAR: non va scartato.
+                _ => return Some(false),
             }
             return Some(true);
         }
@@ -978,7 +999,8 @@ impl Explorer {
                         c.name.pop();
                     }
                 }
-                _ => {}
+                0x23..=0x28 | 0x2E => {}
+                _ => return Some(false),
             }
             return Some(true);
         }
@@ -1324,6 +1346,31 @@ impl Explorer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_row_keeps_typing_and_clicks() {
+        let dir = std::env::temp_dir().join(format!("spritzer-expl-in-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.visible = true;
+        ex.cols.tree_w = 300.0;
+        ex.cols.top = 0.0;
+        ex.cols.tree_top = 100.0;
+        ex.cols.bottom = 600.0;
+        ex.begin_create(&ContextTarget::Root, false);
+        // Le lettere non vanno scartate: il WM_CHAR arriva a char_unit.
+        assert_eq!(ex.key(0x41), Some(false));
+        assert!(ex.char_unit('a' as u16));
+        assert_eq!(ex.creating.as_ref().unwrap().name, "a");
+        // Un click dentro la riga non la chiude.
+        let r = ex.inline_row_rect().expect("riga in linea");
+        assert!(ex.click(r.x + 20.0, r.y + 5.0));
+        assert!(ex.creating.is_some());
+        assert_eq!(ex.key(0x0D), Some(true));
+        assert!(ex.creating.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn inline_create_makes_file_and_folder() {

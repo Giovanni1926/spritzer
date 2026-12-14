@@ -364,7 +364,7 @@ pub(crate) fn claude_projects_dir() -> Option<PathBuf> {
     Some(claude_home()?.join("projects"))
 }
 
-fn claude_transcript(cwd: &str) -> Option<PathBuf> {
+pub(crate) fn claude_transcript(cwd: &str) -> Option<PathBuf> {
     let root = claude_projects_dir()?;
     let name = encode_project_dir(cwd);
     let mut dir = root.join(&name);
@@ -382,7 +382,7 @@ fn claude_transcript(cwd: &str) -> Option<PathBuf> {
 
 /// Sessione di Claude Code trovata fra i processi di un pane.
 #[derive(Debug, PartialEq, Eq)]
-enum PaneSession {
+pub(crate) enum PaneSession {
     /// Transcript della sessione.
     Transcript(PathBuf),
     /// Sessione appena aperta: il transcript non esiste ancora (niente dati da mostrare, e non
@@ -394,7 +394,7 @@ enum PaneSession {
 /// scrive `<CLAUDE_CONFIG_DIR>\sessions\<pid>.json` con `sessionId` e `cwd` della sessione
 /// corrente (aggiornati anche dopo `/clear` e `/resume`). Il formato non è documentato: se il
 /// file manca o cambia si passa al legame di hook/statusLine e poi al transcript più recente.
-fn session_transcript(root: u32) -> Option<PaneSession> {
+pub(crate) fn session_transcript(root: u32) -> Option<PaneSession> {
     let home = claude_home()?;
     let projects = home.join("projects");
     let sessions = home.join("sessions");
@@ -884,7 +884,7 @@ impl Monitor {
     /// Dati per [`draw`]: chiamare nel disegno con il rettangolo della barra.
     pub fn view(&self, strip: Rect, agent: Agent, config: &Config) -> View {
         let plan = match agent {
-            Agent::Claude => config.claude_plan.clone(),
+            Agent::Claude => config.claude_plan_effective().to_string(),
             Agent::Codex => config.codex_plan.clone(),
         };
         let snap = self.snapshot();

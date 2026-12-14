@@ -823,7 +823,7 @@ impl Panel {
             return None;
         }
         let report = self.shared.0.lock().unwrap().report.clone();
-        let rows = rows(report.as_deref(), &config.claude_plan, &config.codex_plan, usage::unix_now());
+        let rows = rows(report.as_deref(), config.claude_plan_effective(),&config.codex_plan, usage::unix_now());
         let content: f32 = rows.iter().map(Row::height).sum();
         self.content_h.set(content);
         let rect = panel_rect(client_w, client_h, content);
