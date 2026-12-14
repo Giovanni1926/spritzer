@@ -25,6 +25,7 @@ mod preview;
 pub mod sessions_section;
 
 use crate::entity::file_tree as tree;
+use crate::entity::workdoc::{DocKind, OpenDoc};
 
 use crate::entity::layout::Rect;
 use crate::boundary::platform::gfx::{Draw, hex};
@@ -41,9 +42,20 @@ use image::ImageViewer;
 use std::path::{Path, PathBuf};
 use crate::boundary::platform::window::{Answer, MessageKind, PromptColors, Window, mods};
 
+use crate::boundary::ui::es;
 use crate::entity::config::DEFAULT_EDITOR_FRAC;
 const PANEL_HEADER_H: f32 = 30.0;
 const ROW_H: f32 = 22.0;
+
+/// Altezza di una riga dell'albero alla scala corrente del testo degli explorer.
+fn row_h() -> f32 {
+    crate::boundary::ui::es(ROW_H)
+}
+
+/// Altezza dell'intestazione del pannello alla scala corrente.
+fn panel_header_h() -> f32 {
+    crate::boundary::ui::es(PANEL_HEADER_H)
+}
 const MIN_EDITOR_W: f32 = 320.0;
 /// Spazio minimo lasciato ai terminali quando l'editor è aperto.
 const MIN_PANES_W: f32 = 240.0;
@@ -369,7 +381,7 @@ impl Explorer {
         if c.right <= 0.0 {
             return Rect::new(self.client_w, c.top, 0.0, 0.0);
         }
-        let h = self.git.as_ref().map_or(0.0, |g| g.height((c.bottom - c.top).max(0.0) - PANEL_HEADER_H));
+        let h = self.git.as_ref().map_or(0.0, |g| g.height((c.bottom - c.top).max(0.0) - panel_header_h()));
         Rect::new((self.client_w - c.right).max(0.0), c.bottom - h, c.right.min(self.client_w), h)
     }
 
@@ -377,17 +389,17 @@ impl Explorer {
     /// sezione git è nell'altra colonna).
     fn list_rect(&self) -> Rect {
         let c = self.tree_col();
-        let top = c.y + PANEL_HEADER_H;
+        let top = c.y + panel_header_h();
         Rect::new(c.x, top, c.w, (self.sessions_rect().y - top).max(0.0))
     }
 
     /// Sezione SESSIONI in fondo alla colonna dell'albero (altezza 0 senza albero).
     fn sessions_rect(&self) -> Rect {
         let c = self.tree_col();
-        if c.w <= 0.0 || c.h <= PANEL_HEADER_H {
+        if c.w <= 0.0 || c.h <= panel_header_h() {
             return Rect::new(c.x, c.y + c.h, c.w, 0.0);
         }
-        let h = self.sessions.height(c.h - PANEL_HEADER_H);
+        let h = self.sessions.height(c.h - panel_header_h());
         Rect::new(c.x, c.y + c.h - h, c.w, h)
     }
 
@@ -417,6 +429,22 @@ impl Explorer {
         }
     }
 
+    /// Gruppi dell'utente della cartella per la sezione SESSIONI. True se sono cambiati.
+    pub fn set_session_groups(&mut self, groups: &crate::entity::session_groups::FolderGroups) -> bool {
+        self.sessions.set_groups(groups)
+    }
+
+    /// Nome del gruppo dell'utente la cui intestazione è sotto il punto (per il menu contestuale).
+    pub fn session_group_at(&self, x: f32, y: f32) -> Option<String> {
+        if !self.visible {
+            return None;
+        }
+        match self.sessions.hit(self.sessions_rect(), x, y)? {
+            SessionHit::UserGroup(name) => Some(name),
+            _ => None,
+        }
+    }
+
     /// Bordo trascinabile a destra dell'editor (solo con l'editor aperto).
     fn grip(&self) -> Option<Rect> {
         let e = self.editor_rect()?;
@@ -424,7 +452,7 @@ impl Explorer {
     }
 
     fn visible_rows(&self) -> usize {
-        (self.list_rect().h / ROW_H).floor().max(1.0) as usize
+        (self.list_rect().h / row_h()).floor().max(1.0) as usize
     }
 
     /// Da chiamare a ogni relayout, con la geometria delle colonne laterali (vedi [`Columns`]).
@@ -457,6 +485,53 @@ impl Explorer {
         self.diff = None;
         self.blur();
         self.drag = Drag::None;
+    }
+
+    /// Il documento mostrato (file e vista), se c'è: editor, anteprima, modulo, immagine o diff.
+    pub fn current_doc(&self) -> Option<OpenDoc> {
+        if let Some(e) = self.editor.as_ref().filter(|e| !e.path.as_os_str().is_empty()) {
+            let kind = match e.mode {
+                Mode::Edit => DocKind::Edit,
+                Mode::Split => DocKind::Split,
+                Mode::Preview => DocKind::Preview,
+                Mode::Form => DocKind::Form,
+            };
+            return Some(OpenDoc { path: e.path.clone(), kind });
+        }
+        if let Some(v) = &self.image {
+            return Some(OpenDoc { path: v.path.clone(), kind: DocKind::Image });
+        }
+        self.diff.as_ref().map(|d| OpenDoc { path: d.path.clone(), kind: DocKind::Diff })
+    }
+
+    /// Riapre un documento ricordato (se il file esiste ancora) con la sua vista, senza prendere
+    /// la tastiera. `root` è la cartella del workspace. Non chiede conferma: va chiamato con
+    /// nessun documento aperto.
+    pub fn restore_doc(&mut self, doc: &OpenDoc, root: &Path) {
+        if !doc.path.is_file() {
+            return;
+        }
+        match doc.kind {
+            DocKind::Image => self.open(&doc.path),
+            DocKind::Diff => self.open_diff(&doc.path),
+            kind => {
+                self.open(&doc.path);
+                if let Some(e) = self.editor.as_mut() {
+                    e.root = Some(root.to_path_buf()).filter(|r| !r.as_os_str().is_empty());
+                    let wanted = match kind {
+                        DocKind::Split if e.is_markdown() => Some(Mode::Split),
+                        DocKind::Preview if e.is_markdown() => Some(Mode::Preview),
+                        DocKind::Form if e.is_http() => Some(Mode::Form),
+                        DocKind::Edit => Some(Mode::Edit),
+                        _ => None,
+                    };
+                    if let Some(m) = wanted {
+                        e.mode = m;
+                    }
+                }
+            }
+        }
+        self.blur();
     }
 
     /// Stato git della cartella mostrata (dal monitor di `crate::boundary::system::git`); `None` = nessuna sezione.
@@ -659,7 +734,7 @@ impl Explorer {
         if !self.visible || !l.contains(x, y) {
             return None;
         }
-        let i = self.tree.scroll + ((y - l.y) / ROW_H).floor() as usize;
+        let i = self.tree.scroll + ((y - l.y) / row_h()).floor() as usize;
         (i < self.tree.entries.len()).then_some(i)
     }
 
@@ -673,13 +748,14 @@ impl Explorer {
             let r = self.renaming.as_ref()?;
             self.tree.entries.iter().position(|e| e.path == r.path)?
         };
-        let y = l.y + (idx as f32 - self.tree.scroll as f32) * ROW_H;
-        (y + ROW_H > l.y && y < l.y + l.h).then(|| Rect::new(c.x, y, c.w, ROW_H))
+        let y = l.y + (idx as f32 - self.tree.scroll as f32) * row_h();
+        (y + row_h() > l.y && y < l.y + l.h).then(|| Rect::new(c.x, y, c.w, row_h()))
     }
 
     fn refresh_button(&self) -> Rect {
         let c = self.tree_col();
-        Rect::new(c.x + c.w - 30.0, c.y + 4.0, 24.0, 22.0)
+        // Centrato nell'intestazione, che cresce con «Testo degli explorer» (a scala 1: y + 4).
+        Rect::new(c.x + c.w - 30.0, c.y + 4.0 + (panel_header_h() - PANEL_HEADER_H) / 2.0, 24.0, 22.0)
     }
 
     /// Identificativo dell'elemento sotto il punto (cambia → ridisegno per l'effetto hover).
@@ -774,6 +850,48 @@ impl Explorer {
             return Some(CursorKind::Hand);
         }
         Some(CursorKind::Arrow)
+    }
+
+    /// Pulsante sotto il punto e testo (tradotto) del suo tooltip: aggiorna dell'albero e
+    /// pulsanti dell'intestazione di editor, anteprima, immagine e diff. Stessi rettangoli dei click.
+    pub fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, std::borrow::Cow<'static, str>)> {
+        if !self.visible || self.drag != Drag::None {
+            return None;
+        }
+        let tr = crate::entity::i18n::tr;
+        if let Some(r) = self.editor_rect().filter(|r| r.contains(x, y)) {
+            if let Some(e) = &self.editor {
+                let Some((b, rect)) = e.button_rect_at(r, x, y) else {
+                    // Modulo dell'API explorer: i suoi pulsanti.
+                    return e.form.as_deref().filter(|_| e.mode == Mode::Form).and_then(|f| f.tooltip_at(x, y)).map(|(r, t)| (r, t.into()));
+                };
+                let text = match b {
+                    Btn::Close => "Chiudi il file (Ctrl+W)",
+                    Btn::Save => "Salva (Ctrl+S)",
+                    Btn::Mode(Mode::Edit) if e.is_http() => "Testo del file .http",
+                    Btn::Mode(Mode::Edit) => "Solo il testo",
+                    Btn::Mode(Mode::Split) => "Testo e anteprima affiancati",
+                    Btn::Mode(Mode::Preview) => "Solo l'anteprima",
+                    Btn::Mode(Mode::Form) => "Modulo per comporre e inviare le richieste",
+                    Btn::FindPrev => "Occorrenza precedente (Shift+F3)",
+                    Btn::FindNext => "Occorrenza successiva (F3)",
+                    Btn::FindClose => "Chiudi la ricerca (Esc)",
+                };
+                return Some((rect, tr(text).into()));
+            }
+            if let Some((_, rect)) = self.image.as_ref().and_then(|v| v.button_rect_at(r, x, y)) {
+                return Some((rect, tr("Chiudi l'immagine").into()));
+            }
+            if let Some((_, rect)) = self.diff.as_ref().and_then(|v| v.button_rect_at(r, x, y)) {
+                return Some((rect, tr("Chiudi il diff").into()));
+            }
+            return None;
+        }
+        if let Some(tip) = self.sessions.tooltip_at(self.sessions_rect(), x, y) {
+            return Some(tip);
+        }
+        let rb = self.refresh_button();
+        (self.tree_col().w > 0.0 && rb.contains(x, y)).then(|| (rb, tr("Aggiorna l'albero dei file").into()))
     }
 
     // ---------- mouse ----------
@@ -1318,18 +1436,18 @@ impl Explorer {
         d.fill(c.x, c.y, c.w, c.h, hex(t.mantle));
         d.fill(c.x + c.w - 1.0, c.y, 1.0, c.h, hex(t.surface));
         let root = self.tree.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.tree.root.display().to_string());
-        d.ui_text(&format!("{} · {}", crate::entity::i18n::tr("FILE"), root.to_uppercase()), c.x + 12.0, c.y + 8.0, c.w - 46.0, 20.0, hex(t.muted));
+        d.etext(&format!("{} · {}", crate::entity::i18n::tr("FILE"), root.to_uppercase()), c.x + 12.0, c.y + es(8.0), c.w - 46.0, es(20.0), hex(t.muted));
         let rb = self.refresh_button();
         if hover.is_some_and(|(x, y)| rb.contains(x, y)) {
             d.fill(rb.x, rb.y, rb.w, rb.h, hex(t.surface));
         }
-        d.ui_text("⟳", rb.x + 6.0, rb.y + 2.0, rb.w, rb.h, hex(t.muted));
+        d.icon("⟳", rb.x + 6.0, rb.y + 2.0, rb.w, rb.h, hex(t.muted));
         let l = self.list_rect();
         d.push_clip(l.x, l.y, l.w, l.h);
         if let Some(err) = &self.tree.error {
-            d.ui_text(err, c.x + 12.0, l.y + 4.0, c.w - 24.0, 20.0, hex(t.muted));
+            d.etext(err, c.x + 12.0, l.y + es(4.0), c.w - 24.0, es(20.0), hex(t.muted));
         } else if self.tree.entries.is_empty() {
-            d.ui_text("(cartella vuota)", c.x + 12.0, l.y + 4.0, c.w - 24.0, 20.0, hex(t.muted));
+            d.etext("(cartella vuota)", c.x + 12.0, l.y + es(4.0), c.w - 24.0, es(20.0), hex(t.muted));
         }
         let open = self.document_path();
         let hovered_row = hover.and_then(|(x, y)| self.row_at(x, y));
@@ -1338,70 +1456,70 @@ impl Explorer {
         let ins = cre.map(|c| c.after.map_or(0, |a| a + 1));
         let ren = self.renaming.as_ref();
         for (row, e) in self.tree.entries.iter().enumerate().skip(self.tree.scroll).take(rows + 1) {
-            let mut y = l.y + (row - self.tree.scroll) as f32 * ROW_H;
+            let mut y = l.y + (row - self.tree.scroll) as f32 * row_h();
             if let Some(i) = ins && row >= i {
-                y += ROW_H;
+                y += row_h();
             }
             // Riga in rinomina: campo con il nome (selezionato all'apertura).
             if let Some(r) = ren && r.path == e.path {
-                d.fill(c.x + 1.0, y, c.w - 1.0, ROW_H, hex(t.bg));
-                let x = c.x + 10.0 + e.depth as f32 * 14.0;
+                d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.bg));
+                let x = c.x + 10.0 + e.depth as f32 * es(14.0);
                 if e.dir {
-                    d.ui_text(if e.expanded { "▾" } else { "▸" }, x, y + 3.0, 14.0, ROW_H, hex(t.muted));
+                    d.icon(if e.expanded { "▾" } else { "▸" }, x, y + es(3.0), es(14.0), row_h(), hex(t.muted));
                 }
-                let fx = x + 14.0;
+                let fx = x + es(14.0);
                 let fw = (c.x + c.w - 8.0 - fx).max(20.0);
-                d.fill(fx, y + 1.0, fw, ROW_H - 2.0, hex(t.surface));
-                d.outline(fx, y + 1.0, fw, ROW_H - 2.0, hex(t.accent), 1.0);
-                d.push_clip(fx + 2.0, y, fw - 4.0, ROW_H);
-                let tw = d.r.ui_text_width(&r.name);
+                d.fill(fx, y + 1.0, fw, row_h() - 2.0, hex(t.surface));
+                d.outline(fx, y + 1.0, fw, row_h() - 2.0, hex(t.accent), 1.0);
+                d.push_clip(fx + 2.0, y, fw - 4.0, row_h());
+                let tw = d.r.etext_width(&r.name);
                 if r.sel_all {
-                    d.fill(fx + 4.0, y + 3.0, (tw + 3.0).min(fw - 8.0), ROW_H - 6.0, hex(t.accent).with_alpha(0.35));
+                    d.fill(fx + 4.0, y + es(3.0), (tw + 3.0).min(fw - 8.0), row_h() - es(6.0), hex(t.accent).with_alpha(0.35));
                 } else {
-                    d.fill((fx + 4.0 + tw).min(fx + fw - 2.0), y + 4.0, 1.5, ROW_H - 8.0, hex(t.accent));
+                    d.fill((fx + 4.0 + tw).min(fx + fw - 2.0), y + es(4.0), 1.5, row_h() - es(8.0), hex(t.accent));
                 }
-                d.ui_text(&r.name, fx + 4.0, y + 3.0, fw - 8.0, ROW_H, hex(t.fg));
+                d.etext(&r.name, fx + 4.0, y + es(3.0), fw - 8.0, row_h(), hex(t.fg));
                 d.pop_clip();
                 continue;
             }
             if open.as_ref() == Some(&e.path) {
-                d.fill(c.x + 1.0, y, c.w - 1.0, ROW_H, hex(t.surface));
-                d.fill(c.x + 1.0, y, 3.0, ROW_H, hex(t.accent));
+                d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.surface));
+                d.fill(c.x + 1.0, y, 3.0, row_h(), hex(t.accent));
             } else if hovered_row == Some(row) {
-                d.fill(c.x + 1.0, y, c.w - 1.0, ROW_H, hex(t.surface).with_alpha(0.5));
+                d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.surface).with_alpha(0.5));
             }
-            let x = c.x + 10.0 + e.depth as f32 * 14.0;
+            let x = c.x + 10.0 + e.depth as f32 * es(14.0);
             if e.dir {
-                d.ui_text(if e.expanded { "▾" } else { "▸" }, x, y + 3.0, 14.0, ROW_H, hex(t.muted));
+                d.icon(if e.expanded { "▾" } else { "▸" }, x, y + es(3.0), es(14.0), row_h(), hex(t.muted));
             }
             let mut name_color = if e.dir { hex(t.fg) } else { hex(t.fg).with_alpha(0.85) };
             // Marcatori git (lettera o pallino a destra) e colore del nome.
             let mut right = c.x + c.w - 8.0;
             if let Some(m) = self.git.as_ref().and_then(|g| g.mark(&e.path, e.dir)) {
-                if let Some(col) = git_section::draw_mark(d, t, m, c.x + c.w - 4.0, y, ROW_H) {
+                if let Some(col) = git_section::draw_mark(d, t, m, c.x + c.w - 4.0, y, row_h()) {
                     name_color = col;
                 }
-                right -= 16.0;
+                right -= es(16.0);
             }
-            d.ui_text(&e.name, x + 14.0, y + 3.0, (right - x - 14.0).max(0.0), ROW_H, name_color);
+            d.etext(&e.name, x + es(14.0), y + es(3.0), (right - x - es(14.0)).max(0.0), row_h(), name_color);
         }
         // Riga di creazione (campo da compilare al posto del popup).
         if let (Some(cr), Some(i)) = (cre, ins) {
-            let y = l.y + (i as f32 - self.tree.scroll as f32) * ROW_H;
-            if y + ROW_H > l.y && y < l.y + l.h {
-                d.fill(c.x + 1.0, y, c.w - 1.0, ROW_H, hex(t.bg));
-                let x = c.x + 10.0 + cr.depth as f32 * 14.0;
+            let y = l.y + (i as f32 - self.tree.scroll as f32) * row_h();
+            if y + row_h() > l.y && y < l.y + l.h {
+                d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.bg));
+                let x = c.x + 10.0 + cr.depth as f32 * es(14.0);
                 if cr.folder {
-                    d.ui_text("▸", x, y + 3.0, 14.0, ROW_H, hex(t.muted));
+                    d.icon("▸", x, y + es(3.0), es(14.0), row_h(), hex(t.muted));
                 }
-                let fx = x + 14.0;
+                let fx = x + es(14.0);
                 let fw = (c.x + c.w - 8.0 - fx).max(20.0);
-                d.fill(fx, y + 1.0, fw, ROW_H - 2.0, hex(t.surface));
-                d.outline(fx, y + 1.0, fw, ROW_H - 2.0, hex(t.accent), 1.0);
-                d.push_clip(fx + 2.0, y, fw - 4.0, ROW_H);
-                d.ui_text(&cr.name, fx + 4.0, y + 3.0, fw - 8.0, ROW_H, hex(t.fg));
-                let tw = d.r.ui_text_width(&cr.name);
-                d.fill((fx + 4.0 + tw).min(fx + fw - 2.0), y + 4.0, 1.5, ROW_H - 8.0, hex(t.accent));
+                d.fill(fx, y + 1.0, fw, row_h() - 2.0, hex(t.surface));
+                d.outline(fx, y + 1.0, fw, row_h() - 2.0, hex(t.accent), 1.0);
+                d.push_clip(fx + 2.0, y, fw - 4.0, row_h());
+                d.etext(&cr.name, fx + 4.0, y + es(3.0), fw - 8.0, row_h(), hex(t.fg));
+                let tw = d.r.etext_width(&cr.name);
+                d.fill((fx + 4.0 + tw).min(fx + fw - 2.0), y + es(4.0), 1.5, row_h() - es(8.0), hex(t.accent));
                 d.pop_clip();
             }
         }

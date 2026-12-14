@@ -1,4 +1,5 @@
-//! Icone dei programmi avviabili (menu `+`/`▾`, scelta del programma, launcher).
+//! Icone dei programmi avviabili (menu `+`/`▾`, scelta del programma, launcher) e del pulsante
+//! esplora file nella barra delle tab ([`file_explorer`]).
 //!
 //! Scelta: glifi vettoriali disegnati con Direct2D invece di immagini o icone estratte dagli
 //! eseguibili: nitidi a ogni DPI, nessun file da distribuire, disponibili anche per i programmi
@@ -137,6 +138,28 @@ impl Icon {
             }
         }
     }
+}
+
+/// Icona dell'esplora file (pulsante nella barra delle tab): due documenti con l'angolo piegato,
+/// uno davanti all'altro, come l'Explorer di VS Code. Disegnata a tratto nel quadrato (x, y, s)
+/// con il colore `c`; `bg` è lo sfondo sotto l'icona, che stacca il documento davanti da quello
+/// dietro.
+pub fn file_explorer(d: &mut Draw, x: f32, y: f32, s: f32, c: Color, bg: Color) {
+    let w = (s * 0.1).max(1.2);
+    let p = |fx: f32, fy: f32| (x + fx * s, y + fy * s);
+    // Contorno di un documento con l'angolo in alto a destra piegato (`f` = lato della piega).
+    let page = |x0: f32, y0: f32, x1: f32, y1: f32, f: f32| [p(x0, y0), p(x1 - f, y0), p(x1, y0 + f), p(x1, y1), p(x0, y1), p(x0, y0)];
+    let fold = |y0: f32, x1: f32, f: f32| [p(x1 - f, y0), p(x1 - f, y0 + f), p(x1, y0 + f)];
+    // Documento dietro, in alto a destra.
+    d.polyline(&page(0.36, 0.02, 0.96, 0.7, 0.22), c, Some(w));
+    d.polyline(&fold(0.02, 0.96, 0.22), c, Some(w));
+    // Documento davanti, in basso a sinistra: un alone nel colore dello sfondo copre il tratto
+    // di quello dietro, poi il contorno.
+    let front = page(0.04, 0.3, 0.64, 0.98, 0.22);
+    d.polyline(&front, bg, Some(w * 3.0));
+    d.polyline(&front, bg, None);
+    d.polyline(&front, c, Some(w));
+    d.polyline(&fold(0.3, 0.64, 0.22), c, Some(w));
 }
 
 /// Lettera centrata in (cx, cy) nel font dell'interfaccia.

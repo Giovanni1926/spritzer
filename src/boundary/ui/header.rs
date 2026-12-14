@@ -298,16 +298,22 @@ pub fn cmd_from_id(id: u32) -> Option<MenuCmd> {
 /// Voce del menu di una tab della barra in alto (tasto destro).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabCmd {
+    Replace,
     Show,
     Background,
     Close,
 }
 
-const TAB_MENU: [(TabCmd, &str); 3] = [(TabCmd::Show, "Mostra"), (TabCmd::Background, "Invia in background"), (TabCmd::Close, "Chiudi")];
+const TAB_MENU: [(TabCmd, &str); 4] = [
+    (TabCmd::Replace, "Sostituisci al terminale attivo"),
+    (TabCmd::Show, "Mostra affiancato"),
+    (TabCmd::Background, "Invia in background"),
+    (TabCmd::Close, "Chiudi"),
+];
 
-/// Menu di una tab: `in_background` = il terminale è in background (solo tab). «Mostra» vale
-/// per i terminali in background e per quello nel riquadro; «Invia in background» per quelli
-/// nella pagina.
+/// Menu di una tab: `in_background` = il terminale è in background (solo tab). «Sostituisci al
+/// terminale attivo» vale solo per quelli in background; «Mostra affiancato» per quelli in
+/// background e per quello nel riquadro; «Invia in background» per quelli nella pagina.
 pub fn tab_menu(in_background: bool, in_deck: bool) -> Menu {
     let items = TAB_MENU
         .iter()
@@ -315,6 +321,7 @@ pub fn tab_menu(in_background: bool, in_deck: bool) -> Menu {
         .map(|(i, (cmd, label))| {
             let it = MenuItem::new(i as u32 + 1, label);
             let off = match cmd {
+                TabCmd::Replace => !in_background,
                 TabCmd::Show => !in_background && !in_deck,
                 TabCmd::Background => in_background,
                 TabCmd::Close => false,
@@ -397,11 +404,11 @@ mod tests {
     #[test]
     fn tab_menu_entries() {
         let ids = |m: &Menu| m.items.iter().filter(|i| i.enabled).map(|i| tab_cmd_from_id(i.id).unwrap()).collect::<Vec<_>>();
-        assert_eq!(ids(&tab_menu(true, false)), [TabCmd::Show, TabCmd::Close]);
+        assert_eq!(ids(&tab_menu(true, false)), [TabCmd::Replace, TabCmd::Show, TabCmd::Close]);
         assert_eq!(ids(&tab_menu(false, false)), [TabCmd::Background, TabCmd::Close]);
         assert_eq!(ids(&tab_menu(false, true)), [TabCmd::Show, TabCmd::Background, TabCmd::Close]);
         assert_eq!(tab_cmd_from_id(0), None);
-        assert_eq!(tab_cmd_from_id(4), None);
+        assert_eq!(tab_cmd_from_id(5), None);
     }
 
     #[test]

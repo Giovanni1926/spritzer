@@ -48,8 +48,14 @@ impl ImageViewer {
 
     /// Pulsante sotto il punto (solo ✕ nell'intestazione).
     pub fn button_at(&self, r: Rect, x: f32, y: f32) -> Option<Btn> {
+        self.button_rect_at(r, x, y).map(|(b, _)| b)
+    }
+
+    /// Come [`ImageViewer::button_at`], con il rettangolo del pulsante (per il tooltip).
+    pub fn button_rect_at(&self, r: Rect, x: f32, y: f32) -> Option<(Btn, Rect)> {
         let (header, _, _) = self.areas(r);
-        self.close_btn(header).contains(x, y).then_some(Btn::Close)
+        let b = self.close_btn(header);
+        b.contains(x, y).then_some((Btn::Close, b))
     }
 
     fn areas(&self, r: Rect) -> (Rect, Rect, Rect) {
@@ -118,7 +124,7 @@ impl ImageViewer {
         if hovered {
             d.fill(close.x + 1.0, close.y + 1.0, close.w - 2.0, close.h - 2.0, hex(t.surface));
         }
-        d.ui_text("✕", close.x + 6.0, close.y + 3.0, close.w, close.h, hex(if hovered { t.fg } else { t.muted }));
+        d.icon("✕", close.x + 6.0, close.y + 3.0, close.w, close.h, hex(if hovered { t.fg } else { t.muted }));
 
         // Corpo: immagine (o segnaposto/errore), adattata all'area e scalata dallo zoom.
         d.push_clip(body.x, body.y, body.w, body.h);

@@ -470,6 +470,15 @@ impl Keymap {
         format!("{} {}", tr("prefix:"), parts.join(" · "))
     }
 
+    /// Scorciatoia leggibile di un'azione (per i tooltip): quella diretta se c'è (`Ctrl+,`),
+    /// altrimenti prefix + tasto (`Ctrl+B e`); `None` se l'azione non ha tasti.
+    pub fn shortcut(&self, a: Action) -> Option<String> {
+        if let Some((b, _)) = self.direct.iter().find(|(_, x)| *x == a) {
+            return Some(label(b));
+        }
+        self.first_label(a).map(|k| format!("{} {k}", label(&Binding::Chord(self.prefix))))
+    }
+
     /// Suggerimento dopo `sidebar-collapse`/`sidebar-hide`.
     pub fn sidebar_hint(&self) -> String {
         let tr = crate::entity::i18n::tr;
@@ -604,6 +613,17 @@ mod tests {
         assert_eq!(k.direct(chord("Ctrl+Shift+V")), None);
         assert_eq!(k.direct(chord("Ctrl+Shift+C")), Some(Action::CopySelection));
         assert!(k.hint().starts_with("prefix: v | split") || k.hint().starts_with("prefix: | v split") || k.hint().contains("split"));
+    }
+
+    #[test]
+    fn shortcut_labels_for_tooltips() {
+        let k = Keymap::default();
+        assert_eq!(k.shortcut(Action::Settings).as_deref(), Some("Ctrl+,"));
+        assert_eq!(k.shortcut(Action::Explorer).as_deref(), Some("Ctrl+B e"));
+        assert_eq!(k.shortcut(Action::Launcher).as_deref(), Some("Ctrl+B Spazio"));
+        let (k, _) = Keymap::from_config(&cfg(Some("Ctrl+A"), &[("u", "none")], &[]));
+        assert_eq!(k.shortcut(Action::Workspaces).as_deref(), Some("Ctrl+A w"));
+        assert_eq!(k.shortcut(Action::Usage), None);
     }
 
     #[test]

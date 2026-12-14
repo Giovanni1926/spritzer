@@ -46,6 +46,47 @@ pub struct SessionInfo {
     pub modified: i64,
     /// Processo dell'agente che la sta usando (solo Claude Code, da `sessions\<pid>.json`).
     pub active_pid: Option<u32>,
+    /// File della sessione (transcript di Claude Code, rollout di Codex).
+    pub path: PathBuf,
+}
+
+/// Nome dell'agente nei comandi di ripresa e nelle chiavi dei gruppi.
+pub fn agent_key(a: Agent) -> &'static str {
+    match a {
+        Agent::Claude => "claude",
+        Agent::Codex => "codex",
+    }
+}
+
+impl SessionInfo {
+    /// Chiave della sessione nei gruppi (`src/entity/session_groups.rs`).
+    pub fn key(&self) -> String {
+        crate::entity::session_groups::session_key(agent_key(self.agent), &self.id)
+    }
+}
+
+/// Elimina dal disco la sessione: il transcript di Claude Code con la cartella omonima dei
+/// subagent (se c'è), o il rollout di Codex. Si rifiuta se il file non ha la forma attesa per
+/// quella sessione (protezione contro un percorso sbagliato).
+pub fn delete(s: &SessionInfo) -> std::io::Result<()> {
+    let p = &s.path;
+    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let ok = valid_id(&s.id)
+        && match s.agent {
+            Agent::Claude => name == format!("{}.jsonl", s.id),
+            Agent::Codex => name.starts_with("rollout-") && name.ends_with(".jsonl"),
+        };
+    if !ok {
+        return Err(std::io::Error::other(crate::entity::i18n::tr("file della sessione non riconosciuto")));
+    }
+    std::fs::remove_file(p)?;
+    if s.agent == Agent::Claude {
+        let dir = p.with_extension("");
+        if dir.is_dir() {
+            std::fs::remove_dir_all(dir)?;
+        }
+    }
+    Ok(())
 }
 
 /// Id accettabile come argomento della riga di comando (uuid e simili).
@@ -303,6 +344,7 @@ fn scan_claude(home: &Path, cwd: &str, cache: &mut Cache, alive: &dyn Fn(u32) ->
             title,
             cwd: meta.cwd.unwrap_or_else(|| cwd.to_string()),
             modified: secs(st.1),
+            path: p,
         });
     }
     out
@@ -339,7 +381,7 @@ fn scan_codex(sessions: &Path, cwd: &str, cache: &mut Cache) -> Vec<SessionInfo>
         };
         let Some(m) = meta.filter(|m| usage::same_dir(&m.cwd, cwd) && valid_id(&m.id)) else { continue };
         let title = if m.title.is_empty() { m.id.chars().take(8).collect() } else { m.title };
-        out.push(SessionInfo { agent: Agent::Codex, id: m.id, title, cwd: m.cwd, modified: secs(st.1), active_pid: None });
+        out.push(SessionInfo { agent: Agent::Codex, id: m.id, title, cwd: m.cwd, modified: secs(st.1), active_pid: None, path: p });
     }
     out.sort_by_key(|s| std::cmp::Reverse(s.modified));
     out.truncate(MAX_PER_AGENT);
@@ -567,6 +609,43 @@ mod tests {
         // Un'altra cartella non ha sessioni.
         assert!(scan_claude(&home, "C:\\work\\other", &mut cache, &|_| false).is_empty());
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn delete_removes_transcript_and_subagents() {
+        let home = tmp("delete");
+        let cwd = "C:\\work\\del";
+        let proj = home.join("projects").join(usage::encode_project_dir(cwd));
+        std::fs::create_dir_all(proj.join("aaa-1").join("subagents")).unwrap();
+        std::fs::write(proj.join("aaa-1").join("subagents").join("agent-x.jsonl"), "{}\n").unwrap();
+        let user = r#"{"type":"user","message":{"content":"fai x"}}"#;
+        std::fs::write(proj.join("aaa-1.jsonl"), format!("{user}\n")).unwrap();
+        std::fs::write(proj.join("bbb-2.jsonl"), format!("{user}\n")).unwrap();
+        let v = scan_claude(&home, cwd, &mut Cache::default(), &|_| false);
+        let s = v.iter().find(|s| s.id == "aaa-1").unwrap();
+        assert_eq!(s.path, proj.join("aaa-1.jsonl"));
+        delete(s).unwrap();
+        assert!(!proj.join("aaa-1.jsonl").exists() && !proj.join("aaa-1").exists());
+        assert!(proj.join("bbb-2.jsonl").exists(), "le altre sessioni restano");
+        // Percorso che non corrisponde all'id: rifiutato, il file resta.
+        let wrong = SessionInfo { id: "zzz-9".into(), path: proj.join("bbb-2.jsonl"), ..s.clone() };
+        assert!(delete(&wrong).is_err());
+        assert!(proj.join("bbb-2.jsonl").exists());
+        // Rollout di Codex: solo il file.
+        let roll = home.join("rollout-2026-x.jsonl");
+        std::fs::write(&roll, "{}\n").unwrap();
+        let c = SessionInfo { agent: Agent::Codex, id: "id-c".into(), path: roll.clone(), ..s.clone() };
+        delete(&c).unwrap();
+        assert!(!roll.exists());
+        let bad = SessionInfo { agent: Agent::Codex, path: proj.join("bbb-2.jsonl"), ..c };
+        assert!(delete(&bad).is_err());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn session_key_has_agent_and_id() {
+        let s = SessionInfo { agent: Agent::Codex, id: "x-1".into(), title: String::new(), cwd: String::new(), modified: 0, active_pid: None, path: PathBuf::new() };
+        assert_eq!(s.key(), "codex:x-1");
     }
 
     #[test]

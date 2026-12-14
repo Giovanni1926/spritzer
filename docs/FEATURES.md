@@ -90,12 +90,15 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Pulsante «+» nell'intestazione WORKSPACE della colonna sinistra: nuovo workspace (cartella, poi programma) (da verificare)
   - [X] Un workspace può esistere senza terminali: voce «Nessun terminale (solo workspace)» nella scelta del programma; chiudendo l'ultimo terminale (o se il processo esce) il workspace resta, vuoto, con l'invito a aprirne uno; salvato e riaperto così (da verificare)
   - [X] «×» su ogni riga workspace (scelta workspace e selettore in cima alla colonna) per chiudere il workspace; se un agente al suo interno sta lavorando chiede conferma con il popup nel tema dell'app (da verificare)
+  - [X] Fix: un nuovo workspace (dal «+» o «Nuovo workspace da cartella…») si crea subito dopo la scelta della cartella, senza dover scegliere un programma né aprire un terminale; i worktree mantengono la scelta del programma
 - [X] Terminali: chiudi, in background, mostra (da verificare)
   - [X] «×» nell'intestazione di ogni terminale e su ogni tab della barra in alto: chiude il terminale; se l'agente sta lavorando chiede conferma con il popup nel tema dell'app (da verificare)
   - [X] «–» nell'intestazione e voce «Invia in background» (menu dell'intestazione e della tab): il terminale lascia la pagina e resta come tab nella barra in alto (da verificare)
   - [X] Click su una tab in background (o voce «Mostra»): torna nella pagina come terminale intero (affiancato se c'è posto, altrimenti al posto di quello con il focus) (da verificare)
   - [X] Tasto destro su una tab della barra: menu Mostra / Invia in background / Chiudi (da verificare)
   - [X] Riquadro dei terminali in background: voce «Mostra i terminali in background» (menu dell'intestazione) porta in pagina un riquadro con piccole tab nell'intestazione per passare da uno all'altro; salvato in `layout.json` (da verificare)
+  - [X] Fix: il click su una tab in background scambia quel terminale con quello attivo nella pagina (l'attivo va in background), invece di aggiungerlo affiancato; menu della tab: «Sostituisci al terminale attivo» e «Mostra affiancato» (comportamento di prima); coerente con il riquadro in background
+- [X] Colonna dei workspace compressa: lettera (iniziale) del workspace attivo come riferimento di dove siamo, con pallino di stato; click apre la scelta dei workspace
 
 ## Agenti
 - [X] Sidebar "Terminali e agenti" (da verificare)
@@ -160,6 +163,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [X] Pannello con l'albero della cartella in cui lavora la shell attiva (da verificare)
   - [X] Albero di cartelle e file espandibile, aggiornato quando cambia la shell attiva o la sua cartella (da verificare)
   - [X] Apertura di un file con un click (da verificare)
+  - [X] L'albero dei file compare già alla selezione di un workspace (senza doverlo aprire a mano), anche per un workspace senza terminali
 - [X] Operazioni sui file dall'explorer: creare, rinominare, eliminare (da verificare)
   - [X] Menu contestuale (tasto destro) su una riga dell'albero; sul vuoto le voci valgono per la radice (da verificare)
   - [X] Nuovo file e nuova cartella con una riga compilabile direttamente nell'albero (niente popup), al posto giusto sotto la cartella di destinazione: Invio crea, Esc o click fuori annulla, Backspace cancella; nome validato (da verificare)
@@ -186,6 +190,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [X] Fix: il render dei file a volte non viene renderizzato correttamente (il codice dell'anteprima non dipende più dalla dimensione del font del terminale; reimpaginazione quando cambiano le metriche del font) (da verificare)
 - [X] Zoom con `Ctrl+=`/`Ctrl+-`/`Ctrl+0` applicato solo al render del file quando il pannello dei file ha la tastiera: cambia solo la dimensione del font del contenuto (editor, anteprima, immagine), non il resto della UI e non il font dei terminali (da verificare)
 - [X] Avvisi dell'explorer e dei worktree in stile app (finestra modale col tema, niente MessageBox di Windows) (da verificare)
+- [X] Fix: cambiando workspace l'editor (o anteprima, immagine, diff) di un file fuori dalla cartella del nuovo workspace si chiude (con salva/scarta/annulla se modificato); il file aperto si ricorda per workspace (solo in memoria) e si riapre tornandoci
 - [X] Integrazione git nell'explorer (da verificare)
   - [X] Branch corrente della cartella mostrato nel pannello (da verificare)
   - [X] File modificati, aggiunti, eliminati o non tracciati evidenziati nell'albero (da verificare)
@@ -204,6 +209,11 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Click su una sessione: nuovo terminale che la riprende (`claude --resume <id>` / `codex resume <id>`)
   - [X] Fork dal menu contestuale (`claude --resume <id> --fork-session` / `codex fork <id>`) (da verificare)
   - [X] Sessione già aperta in un terminale: il click porta il fuoco su quel terminale
+- [X] Gestione della lista sessioni
+  - [X] Eliminazione di una sessione dal menu contestuale, con conferma nel tema dell'app (cancella il transcript; rifiutata se la sessione è attiva o aperta in un terminale)
+  - [X] Raggruppamento delle sessioni in gruppi con nome (crea, sposta in un gruppo, togli dal gruppo, rinomina, elimina), gruppi comprimibili, salvati in `%APPDATA%\spritzer\sessions.json`
+  - [X] Rinomina di una sessione dal menu contestuale (nome di spritzer salvato in `sessions.json`, senza toccare i transcript), con «Ripristina il titolo originale»
+  - [X] Hover sul titolo di una sessione: tooltip con il titolo per intero (e il titolo originale se la sessione è rinominata), agente e ultima attività; i tooltip lunghi vanno a capo a 420 DIP
 ## API explorer (REST e SOAP)
 - [X] Riga di creazione/rinomina in linea: si può scrivere il nome e cliccarci sopra senza che si chiuda (da verificare)
 - [X] Chiamate REST e SOAP come Postman: ogni chiamata è un file `.http` del progetto (formato dei client REST di VS Code / JetBrains), aperto dall'explorer (da verificare)
@@ -316,6 +326,14 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [X] Il pulsante del pannello Agenti riduce solo quel pannello, freccia nel verso giusto (da verificare)
 - [X] Menu a comparsa che rispettano il tema dell'app (da verificare)
 - [X] Keymap configurabile da TOML (da verificare)
+- [X] Tre grandezze nelle impostazioni: icone dell'interfaccia, testo dell'editor, testo dei terminali (salvate in `config.toml`)
+  - [X] «Testo dei terminali» (era «Dimensione font», `font_size`)
+  - [X] «Testo dell'editor»: lo stesso zoom di `Ctrl+=`/`Ctrl+-` del pannello file, 50–300%, ora salvato (`editor_zoom`)
+  - [X] «Icone dell'interfaccia»: 80–150% (`icon_scale`), glifi dei pulsanti e icone dei programmi nei menu ingranditi attorno al centro, zone cliccabili invariate
+- [X] Quarta grandezza nelle impostazioni: «Testo degli explorer», percentuale del testo di albero dei file, sezione git (modifiche/commit), colonna AGENTI e sezione SESSIONI, con righe che crescono di conseguenza (80–150%, `explorer_text_scale`)
+- [X] Tooltip sulle icone dell'interfaccia (pulsanti di barre, intestazioni e colonne, editor, API explorer, barra del browser di debug) dopo 500 ms di mouse fermo, con la scorciatoia letta dalla keymap
+- [X] Icona dell'esplora file più esplicita: due documenti sovrapposti con l'angolo piegato, al posto di «☰»
+- [X] Tema scuro «Darcula» in stile IntelliJ: grigi scuri in contrasto con il nero, non nero puro
 
 ## Tecnico
 - [X] Modalità senza `hc`: terminali avviati direttamente con ConPTY, output interpretato da libghostty
@@ -327,6 +345,10 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [ ] Stato "blocked" di Codex (richieste di approvazione) provato dal vivo: oggi solo lettura dello schermo, mai visto su un Codex reale (serve prova manuale con un Codex reale)
 - [ ] ~~Chiamate `hc` asincrone~~ (scartata: `hc` rimosso)
 - [X] Misura RAM build release con 1 e 8 pane (obiettivo < 35 MB): working set 52,5 MB (1 pane) / 56,4 MB (8 pane), privata 64,9 / 79,4 MB — obiettivo non raggiunto
+- [X] Studio delle dipendenze dei crate (docs/STUDIO-DIPENDENZE.md): quali servono davvero, quali si possono togliere o alleggerire, e pulizia di quelle superflue
+  - [X] Pulizia sicura: tolte 4 feature ridondanti dei crate `windows`; grafo invariato (270 crate, 124 senza Mermaid), le dirette erano già al minimo
+- [ ] Dipendenze: Mermaid non predefinito o due artefatti di release (-146 crate, ~-19 MB), da decidere: toglie i diagrammi alla distribuzione standard (vedi docs/STUDIO-DIPENDENZE.md)
+- [ ] Dipendenze: una sola copia del crate `windows` (-19 crate): serve `webview2-com` su 0.101 o la migrazione dell'app a 0.62 (vedi docs/STUDIO-DIPENDENZE.md)
 
 ## Architettura (Entity-Boundary-Control)
 - [ ] Rifattorizzazione Entity-Boundary-Control per future migrazioni (UI su macOS/Linux, build ARM)

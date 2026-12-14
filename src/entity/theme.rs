@@ -70,6 +70,14 @@ pub const THEMES: &[Theme] = &[
                0x002b36, 0xcb4b16, 0x586e75, 0x657b83, 0x839496, 0x6c71c4, 0x93a1a1, 0xfdf6e3],
     },
     Theme {
+        name: "Darcula",
+        bg: 0x2b2b2b, fg: 0xa9b7c6, cursor: 0xbbbbbb,
+        base: 0x1e1f22, mantle: 0x3c3f41, surface: 0x4b4f52, muted: 0x808080,
+        accent: 0xcc7832, ok: 0x6a8759, warn: 0xbbb529, err: 0xbc3f3c,
+        ansi: [0x000000, 0xcc666e, 0x6a8759, 0xbbb529, 0x589df6, 0x9876aa, 0x299999, 0xa9b7c6,
+               0x555555, 0xff6b68, 0xa5c261, 0xffc66d, 0x6d9cbe, 0xcc7832, 0x4eb5b5, 0xffffff],
+    },
+    Theme {
         name: "Catppuccin Latte",
         bg: 0xeff1f5, fg: 0x4c4f69, cursor: 0xdc8a78,
         base: 0xdce0e8, mantle: 0xe6e9ef, surface: 0xccd0da, muted: 0x8c8fa1,
@@ -115,6 +123,13 @@ pub fn index_of(name: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn darcula_exists() {
+        let t = by_name("Darcula");
+        assert_eq!(t.name, "Darcula");
+        assert_eq!(t.bg, 0x2b2b2b);
+    }
 
     #[test]
     fn mix_and_selection_color() {

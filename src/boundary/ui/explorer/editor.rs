@@ -366,12 +366,17 @@ impl Editor {
 
     /// Pulsante sotto il punto (intestazione o barra di ricerca).
     pub fn button_at(&self, r: Rect, x: f32, y: f32) -> Option<Btn> {
+        self.button_rect_at(r, x, y).map(|(b, _)| b)
+    }
+
+    /// Come [`Editor::button_at`], con il rettangolo del pulsante (per il tooltip).
+    pub fn button_rect_at(&self, r: Rect, x: f32, y: f32) -> Option<(Btn, Rect)> {
         let (header, find, _, _) = self.areas(r);
         let mut all = self.buttons(header);
         if let Some(f) = find {
             all.extend(self.find_buttons(f));
         }
-        all.into_iter().find(|(_, b, _)| b.contains(x, y)).map(|(b, _, _)| b)
+        all.into_iter().find(|(_, b, _)| b.contains(x, y)).map(|(b, r, _)| (b, r))
     }
 
     /// Il punto è sul testo modificabile (per il cursore a I)?
@@ -899,7 +904,12 @@ impl Editor {
             if let Some(bg) = bg {
                 d.fill(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0, bg);
             }
-            d.ui_text(label, r.x + (r.w - lw) / 2.0, r.y + (r.h - 17.0) / 2.0, r.w, r.h, fg);
+            let (lx, ly) = (r.x + (r.w - lw) / 2.0, r.y + (r.h - 17.0) / 2.0);
+            if *b == Btn::Close {
+                d.icon(label, lx, ly, r.w, r.h, fg);
+            } else {
+                d.ui_text(label, lx, ly, r.w, r.h, fg);
+            }
         }
     }
 
@@ -941,7 +951,7 @@ impl Editor {
                 d.fill(r.x, r.y, r.w, r.h, hex(t.surface));
             }
             let lw = d.r.ui_text_width(label);
-            d.ui_text(label, r.x + (r.w - lw) / 2.0, r.y + 2.0, r.w, r.h, hex(if hov { t.fg } else { t.muted }));
+            d.icon(label, r.x + (r.w - lw) / 2.0, r.y + 2.0, r.w, r.h, hex(if hov { t.fg } else { t.muted }));
         }
     }
 

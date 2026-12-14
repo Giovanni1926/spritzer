@@ -15,6 +15,10 @@ Regole:
 5. Non cancellare mai voci: se una feature viene abbandonata, scrivere `[ ] ~~testo~~ (scartata: motivo)`.
 6. Tenere allineato anche [docs/STATO.md](docs/STATO.md) (scelte tecnologiche, decisioni, misure).
 
+## Implementazione con subagenti
+
+Le feature abbastanza semplici (ben delimitate, non trasversali) si implementano con subagenti Sonnet (`model: "sonnet"`), senza aspettare che l'utente lo chieda; più feature indipendenti vanno in agenti paralleli. Il modello più pesante solo per lavoro oneroso o che tocca molte parti dell'app. Se gli agenti lavorano in worktree separati, vanno creati dal branch corrente con le modifiche già presenti (non da `main`), e i file vanno riportati a fine riga LF.
+
 ## Documentazione
 
 - [docs/PLAN.md](docs/PLAN.md) — piano e milestone

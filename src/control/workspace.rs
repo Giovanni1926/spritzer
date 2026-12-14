@@ -6,6 +6,7 @@ use crate::entity::layout::{Axis, Layout, PaneId, Rect};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::theme::Theme;
 use crate::boundary::system::programs::Launchable;
+use crate::boundary::ui::es;
 use crate::boundary::ui::icons::Icon;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::geom::Color;
@@ -30,11 +31,30 @@ pub struct Tab {
     /// id), con piccole tab nell'intestazione per passare agli altri in `parked`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deck: Option<PaneId>,
+    /// Documento che l'explorer mostrava in questo workspace quando si è passati a un altro:
+    /// lo si riapre al ritorno. Solo in memoria, non finisce in `layout.json`.
+    #[serde(skip)]
+    pub doc: Option<crate::entity::workdoc::OpenDoc>,
 }
 
 impl Tab {
     pub fn new(name: String, layout: Layout, cwd: String) -> Self {
-        Self { name, layout, cwd, worktree: None, parked: Vec::new(), deck: None }
+        Self { name, layout, cwd, worktree: None, parked: Vec::new(), deck: None, doc: None }
+    }
+
+    /// Ricorda il documento mostrato (o lo dimentica se non ce n'è).
+    pub fn remember_doc(&mut self, doc: Option<crate::entity::workdoc::OpenDoc>) {
+        self.doc = doc;
+    }
+
+    /// Il documento ricordato, da riaprire: lo toglie dalla memoria.
+    pub fn take_doc(&mut self) -> Option<crate::entity::workdoc::OpenDoc> {
+        self.doc.take()
+    }
+
+    /// Il documento sta nella cartella di questo workspace? Senza cartella mai.
+    pub fn holds_doc(&self, doc: &crate::entity::workdoc::OpenDoc) -> bool {
+        crate::entity::workdoc::path_within(std::path::Path::new(&self.cwd), &doc.path)
     }
 
     /// Invia in background il terminale `id` della pagina: lascia il layout (il fratello prende
@@ -84,6 +104,25 @@ impl Tab {
         self.parked[i] = d;
         self.deck = Some(other);
         true
+    }
+
+    /// Scambia il terminale in background `other` con quello che ha il focus nella pagina: `other`
+    /// prende la sua foglia (stessa posizione e dimensione) e il focus; il terminale uscito va in
+    /// background nella posizione che `other` lasciava libera. Se la foglia col focus era quella
+    /// del riquadro, il riquadro segue `other`. Restituisce il terminale uscito; `None` (nulla
+    /// cambia) se `other` non è in background o il focus non è su una foglia della pagina.
+    pub fn swap_focused(&mut self, other: PaneId) -> Option<PaneId> {
+        let i = self.parked.iter().position(|p| *p == other)?;
+        let out = self.layout.focus;
+        if out == other || !self.layout.replace_pane(out, other) {
+            return None;
+        }
+        self.parked[i] = out;
+        if self.deck == Some(out) {
+            self.deck = Some(other);
+        }
+        self.layout.focus = other;
+        Some(out)
     }
 
     /// Tutti i terminali del workspace: quelli nella pagina (ordine di layout), poi quelli in tab.
@@ -732,13 +771,13 @@ pub fn agent_items(st: SidebarState, agents: &[AgentShape]) -> Vec<SidebarItem> 
         }
         return v;
     }
-    push(SidebarHit::SectionAgents, &mut y, HEADER_H);
+    push(SidebarHit::SectionAgents, &mut y, es(HEADER_H));
     if !st.agents_folded {
         for (i, a) in agents.iter().enumerate() {
-            push(SidebarHit::Agent(i), &mut y, AGENT_ROW_H);
+            push(SidebarHit::Agent(i), &mut y, es(AGENT_ROW_H));
             if a.open {
                 for j in 0..a.subs {
-                    push(SidebarHit::Sub(i, j), &mut y, SUB_ROW_H);
+                    push(SidebarHit::Sub(i, j), &mut y, es(SUB_ROW_H));
                 }
             }
         }
@@ -748,22 +787,29 @@ pub fn agent_items(st: SidebarState, agents: &[AgentShape]) -> Vec<SidebarItem> 
 
 /// Cosa c'è nella colonna di destra (agenti) in (`x` dalla sinistra della colonna, `y` relativa a `TAB_H`).
 pub fn agents_hit(st: SidebarState, x: f32, y: f32, agents: &[AgentShape]) -> Option<SidebarHit> {
+    agents_hit_zone(st, x, y, agents).map(|(hit, _)| hit)
+}
+
+/// Come [`agents_hit`], con la zona dell'elemento (stesse coordinate relative alla colonna): serve
+/// ai tooltip dei pulsanti.
+pub fn agents_hit_zone(st: SidebarState, x: f32, y: f32, agents: &[AgentShape]) -> Option<(SidebarHit, Rect)> {
     if st.hidden || x < 0.0 || x >= st.agents_width() {
         return None;
     }
+    let w = st.agents_width();
     let it = agent_items(st, agents).into_iter().find(|i| y >= i.y && y < i.y + i.h)?;
-    if it.hit == SidebarHit::SectionAgents && x >= st.agents_width() - TOGGLE_W {
-        return Some(SidebarHit::Toggle);
+    if it.hit == SidebarHit::SectionAgents && x >= w - TOGGLE_W {
+        return Some((SidebarHit::Toggle, Rect::new(w - TOGGLE_W, it.y, TOGGLE_W, it.h)));
     }
     if let SidebarHit::Agent(i) = it.hit
         && !st.agents_collapsed
         && agents.get(i).is_some_and(|a| a.subs > 0)
-        && x >= st.agents_width() - FOLD_W
-        && y < it.y + 22.0
+        && x >= w - es(FOLD_W)
+        && y < it.y + es(22.0)
     {
-        return Some(SidebarHit::Fold(i));
+        return Some((SidebarHit::Fold(i), Rect::new(w - es(FOLD_W), it.y, es(FOLD_W), es(22.0))));
     }
-    Some(it.hit)
+    Some((it.hit, Rect::new(0.0, it.y, w, it.h)))
 }
 
 fn initial(name: &str) -> String {
@@ -930,7 +976,7 @@ impl WsPicker {
                 d.fill(cr.x, cr.y, cr.w, cr.h, hex(t.surface));
             }
             let fg = if over { hex(t.err) } else { hex(t.muted) };
-            d.ui_text("×", cr.x + 7.0, cr.y + 2.0, cr.w, cr.h, fg);
+            d.icon("×", cr.x + 7.0, cr.y + 2.0, cr.w, cr.h, fg);
         }
     }
 }
@@ -953,14 +999,14 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
             SidebarHit::SectionAgents => {
                 let arrow = if st.agents_folded { "▸" } else { "▾" };
                 let text_w = (r.w - 60.0).max(40.0);
-                d.ui_text(&format!("{arrow} {}", crate::entity::i18n::tr("AGENTI")), r.x + 12.0, y + 8.0, text_w, 20.0, hex(t.muted));
-                d.ui_text("»", r.x + r.w - 24.0, y + 6.0, 20.0, 20.0, hex(t.muted));
+                d.etext(&format!("{arrow} {}", crate::entity::i18n::tr("AGENTI")), r.x + 12.0, y + es(8.0), text_w, es(20.0), hex(t.muted));
+                d.icon("»", r.x + r.w - 24.0, y + 6.0, 20.0, 20.0, hex(t.muted));
                 if agents.is_empty() && !st.agents_folded {
-                    d.ui_text("Nessun agente attivo", r.x + 28.0, y + HEADER_H + 4.0, text_w, 18.0, hex(t.muted));
+                    d.etext("Nessun agente attivo", r.x + es(28.0), y + es(HEADER_H + 4.0), text_w, es(18.0), hex(t.muted));
                 }
             }
             SidebarHit::Toggle => {
-                d.ui_text("«", r.x + (r.w - 20.0) / 2.0, y + 6.0, 20.0, 20.0, hex(t.muted));
+                d.icon("«", r.x + (r.w - 20.0) / 2.0, y + 6.0, 20.0, 20.0, hex(t.muted));
             }
             SidebarHit::Agent(i) => {
                 let Some(a) = agents.get(i) else { continue };
@@ -984,13 +1030,13 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
                     if a.selected {
                         d.fill(r.x + 1.0, y, r.w - 1.0, it.h, hex(t.surface));
                     }
-                    d.fill(r.x + 12.0, y + 10.0, 8.0, 8.0, a.dot.unwrap_or(hex(t.muted)));
-                    let title_w = if a.subs.is_empty() { text_w } else { text_w - FOLD_W + 6.0 };
-                    d.ui_text(&a.title, r.x + 28.0, y + 4.0, title_w, 18.0, hex(t.fg));
-                    d.ui_text(&a.sub, r.x + 28.0, y + 21.0, text_w, 16.0, hex(t.muted));
+                    d.fill(r.x + es(12.0), y + es(10.0), es(8.0), es(8.0), a.dot.unwrap_or(hex(t.muted)));
+                    let title_w = if a.subs.is_empty() { text_w } else { text_w - es(FOLD_W) + 6.0 };
+                    d.etext(&a.title, r.x + es(28.0), y + es(4.0), title_w, es(18.0), hex(t.fg));
+                    d.etext(&a.sub, r.x + es(28.0), y + es(21.0), text_w, es(16.0), hex(t.muted));
                     if !a.subs.is_empty() {
                         let arrow = if a.open { "▾" } else { "▸" };
-                        d.ui_text(&format!("{arrow}{}", a.subs.len()), r.x + r.w - FOLD_W, y + 4.0, FOLD_W, 18.0, hex(t.muted));
+                        d.etext(&format!("{arrow}{}", a.subs.len()), r.x + r.w - es(FOLD_W), y + es(4.0), es(FOLD_W), es(18.0), hex(t.muted));
                     }
                 }
             }
@@ -1004,18 +1050,18 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
                     SubStatus::Done => ("✓", t.ok),
                     SubStatus::Failed => ("✗", t.err),
                 };
-                d.ui_text("└", r.x + 16.0, y + 2.0, 12.0, 18.0, hex(t.muted));
-                d.ui_text(glyph, r.x + 28.0, y + 2.0, 12.0, 18.0, hex(color));
-                let (x0, w) = (r.x + 42.0, (r.w - 50.0).max(0.0));
+                d.etext("└", r.x + es(16.0), y + es(2.0), es(12.0), es(18.0), hex(t.muted));
+                d.etext(glyph, r.x + es(28.0), y + es(2.0), es(12.0), es(18.0), hex(color));
+                let (x0, w) = (r.x + es(42.0), (r.w - es(42.0) - 8.0).max(0.0));
                 let rr = d.r;
-                let measure = |s: &str| rr.ui_text_width(s);
+                let measure = |s: &str| rr.etext_width(s);
                 let title_max = if s.activity.is_empty() { w } else { (w * 0.6).max(w - measure(&s.activity) - 6.0) };
                 let title = fit_text(&s.title, title_max, measure);
                 let used = if title.is_empty() { 0.0 } else { measure(&title) + 6.0 };
                 let activity = fit_text(&s.activity, w - used, measure);
-                d.ui_text(&title, x0, y + 2.0, title_max, 18.0, hex(t.fg));
+                d.etext(&title, x0, y + es(2.0), title_max, es(18.0), hex(t.fg));
                 if !activity.is_empty() {
-                    d.ui_text(&activity, x0 + used, y + 2.0, (w - used).max(0.0), 18.0, hex(t.muted));
+                    d.etext(&activity, x0 + used, y + es(2.0), (w - used).max(0.0), es(18.0), hex(t.muted));
                 }
             }
             SidebarHit::Fold(_) => {}
@@ -1264,6 +1310,44 @@ mod tests {
     }
 
     #[test]
+    fn swap_focused_takes_leaf_and_parks_outgoing_in_place() {
+        use crate::entity::layout::PaneId as P;
+        let mut layout = Layout::new(P(1));
+        layout.split(P(1), Axis::Vertical, P(2));
+        layout.focus = P(2);
+        let mut t = Tab::new("w".into(), layout, "C:\\w".into());
+        t.parked = vec![P(3), P(4), P(5)];
+        assert_eq!(t.swap_focused(P(4)), Some(P(2)));
+        assert_eq!(t.layout.panes(), vec![P(1), P(4)], "stessa foglia");
+        assert_eq!((t.layout.focus, t.parked.clone(), t.deck), (P(4), vec![P(3), P(2), P(5)], None));
+        // Non in background, oppure già col focus: nulla cambia.
+        assert_eq!(t.swap_focused(P(1)), None);
+        assert_eq!(t.swap_focused(P(4)), None);
+        assert_eq!((t.layout.panes(), t.parked.clone()), (vec![P(1), P(4)], vec![P(3), P(2), P(5)]));
+        // Scambio ripetuto: torna com'era.
+        assert_eq!(t.swap_focused(P(2)), Some(P(4)));
+        assert_eq!((t.layout.panes(), t.parked.clone()), (vec![P(1), P(2)], vec![P(3), P(4), P(5)]));
+    }
+
+    #[test]
+    fn swap_focused_in_deck_moves_the_deck() {
+        use crate::entity::layout::PaneId as P;
+        let mut layout = Layout::new(P(1));
+        layout.split(P(1), Axis::Vertical, P(5));
+        layout.focus = P(5);
+        let mut t = Tab::new("w".into(), layout, "C:\\w".into());
+        t.parked = vec![P(3), P(4)];
+        t.deck = Some(P(5));
+        assert_eq!(t.swap_focused(P(3)), Some(P(5)));
+        assert_eq!((t.deck, t.parked.clone(), t.layout.focus), (Some(P(3)), vec![P(5), P(4)], P(3)));
+        assert_eq!(t.deck_tabs(), vec![P(3), P(4), P(5)]);
+        // Focus fuori dal riquadro: il riquadro resta dov'è.
+        t.layout.focus = P(1);
+        assert_eq!(t.swap_focused(P(4)), Some(P(1)));
+        assert_eq!((t.deck, t.layout.panes(), t.parked.clone()), (Some(P(3)), vec![P(4), P(3)], vec![P(5), P(1)]));
+    }
+
+    #[test]
     fn deck_survives_serde_and_is_optional() {
         use crate::entity::layout::PaneId as P;
         let mut t = Tab::new("w".into(), Layout::new(P(1)), "C:\\w".into());
@@ -1336,6 +1420,22 @@ mod tests {
         assert!(!subs_open(Some(false), running));
         assert!(subs_open(Some(true), finished));
         assert!(!subs_open(None, []));
+    }
+
+    #[test]
+    fn tab_remembers_open_document() {
+        use crate::entity::workdoc::{DocKind, OpenDoc};
+        let mut t = Tab::new("a".into(), Layout::new(PaneId(1)), r"C:\Work\App".into());
+        let inside = OpenDoc { path: r"c:\work\app\src\a.rs".into(), kind: DocKind::Split };
+        let outside = OpenDoc { path: r"C:\Other\b.rs".into(), kind: DocKind::Edit };
+        assert!(t.holds_doc(&inside));
+        assert!(!t.holds_doc(&outside));
+        t.remember_doc(Some(inside.clone()));
+        assert_eq!(t.take_doc(), Some(inside));
+        assert_eq!(t.take_doc(), None);
+        // Senza cartella nessun documento è «dentro».
+        let empty = Tab::new(String::new(), Layout::new(PaneId(2)), String::new());
+        assert!(!empty.holds_doc(&outside));
     }
 
     #[test]

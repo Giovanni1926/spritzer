@@ -104,7 +104,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
     d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
     d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
     d.ui_text("Errori browser", r.x + 20.0, r.y + 12.0, r.w - 80.0, 24.0, hex(t.fg));
-    d.ui_text("✕", r.x + r.w - 32.0, r.y + 12.0, 20.0, 24.0, hex(t.muted));
+    d.icon("✕", r.x + r.w - 32.0, r.y + 12.0, 20.0, 24.0, hex(t.muted));
     d.fill(r.x + 20.0, r.y + HEAD_H - 4.0, r.w - 40.0, 1.0, hex(t.surface));
 
     let (top, bottom) = (r.y + HEAD_H, r.y + r.h - FOOT_H);

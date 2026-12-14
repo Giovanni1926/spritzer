@@ -341,11 +341,13 @@ impl OpenMenu {
                 let (fg, muted) = super::item_colors(t, it.enabled);
                 if let Some(icon) = &it.icon {
                     let alpha = if it.enabled { 1.0 } else { 0.45 };
-                    icon.draw(d, t, ir.x + PAD_X - 2.0, ir.y + (ir.h - ICON_SIZE) / 2.0, ICON_SIZE, alpha);
+                    // Grandezza delle icone delle impostazioni, attorno al centro del posto riservato.
+                    let s = ICON_SIZE * d.r.icon_scale();
+                    icon.draw(d, t, ir.x + PAD_X - 2.0 + (ICON_SIZE - s) / 2.0, ir.y + (ir.h - s) / 2.0, s, alpha);
                 }
                 d.ui_text(&it.label, ir.x + PAD_X + iw, ir.y + 4.0, ir.w - PAD_X * 2.0 - iw, ir.h, fg);
                 if !it.submenu.is_empty() {
-                    d.ui_text("▸", ir.x + ir.w - PAD_X - 6.0, ir.y + 4.0, 14.0, ir.h, muted);
+                    d.icon("▸", ir.x + ir.w - PAD_X - 6.0, ir.y + 4.0, 14.0, ir.h, muted);
                 } else if !it.shortcut.is_empty() {
                     let sx = ir.x + ir.w - PAD_X - it.tw.1;
                     d.ui_text(&it.shortcut, sx, ir.y + 4.0, it.tw.1 + 4.0, ir.h, muted);

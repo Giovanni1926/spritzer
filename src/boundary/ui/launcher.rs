@@ -212,7 +212,8 @@ impl Launcher {
                 d.fill(r.x + 6.0, y, 3.0, ROW_H, hex(t.accent));
             }
             let alpha = if e.enabled { 1.0 } else { 0.45 };
-            e.icon.draw(d, t, r.x + 18.0, y + (ROW_H - 16.0) / 2.0, 16.0, alpha);
+            let s = 16.0 * d.r.icon_scale();
+            e.icon.draw(d, t, r.x + 18.0 + (16.0 - s) / 2.0, y + (ROW_H - s) / 2.0, s, alpha);
             let (fg, muted) = super::item_colors(t, e.enabled);
             let label = crate::boundary::system::programs::full_label(e);
             let lx = r.x + 44.0;

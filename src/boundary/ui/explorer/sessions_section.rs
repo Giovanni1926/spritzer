@@ -1,6 +1,8 @@
 //! Sezione "SESSIONI" in fondo alla colonna dell'albero: sessioni degli agenti della cartella
-//! del workspace, raggruppate per agente (Claude Code, Codex). Click su una sessione = la riprende
-//! (o porta al terminale in cui gira già); tasto destro = menu (riprendi, fork, …), gestito da `App`.
+//! del workspace. Prima i gruppi creati dall'utente (`src/entity/session_groups.rs`), poi le
+//! sessioni senza gruppo, divise per agente (Claude Code, Codex). Click su una sessione = la
+//! riprende (o porta al terminale in cui gira già); tasto destro = menu (riprendi, fork, gruppi,
+//! elimina, …) gestito da `App`.
 //! I dati arrivano da [`crate::boundary::system::sessions::Lister`]; studio in
 //! `docs/STUDIO-SESSIONI.md`.
 
@@ -8,22 +10,36 @@ use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::system::sessions::SessionInfo;
 use crate::boundary::system::usage::{self, Agent};
 use crate::boundary::ui::icons::Icon;
+use crate::boundary::ui::es;
 use crate::entity::layout::Rect;
+use crate::entity::session_groups::FolderGroups;
 use crate::entity::theme::Theme;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 const HEAD_H: f32 = 26.0;
 const ROW_H: f32 = 22.0;
+
+fn head_h() -> f32 {
+    crate::boundary::ui::es(HEAD_H)
+}
+
+fn row_h() -> f32 {
+    crate::boundary::ui::es(ROW_H)
+}
 /// Quota massima della colonna occupata dalla sezione aperta.
 const MAX_FRAC: f32 = 0.4;
 /// Ordine dei gruppi.
 const AGENTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
 
-/// Riga della lista: intestazione di un gruppo (agente, numero di sessioni) o sessione (indice).
+/// Riga della lista: intestazione di un gruppo dell'utente (indice, numero di sessioni), di un
+/// agente (agente, numero di sessioni senza gruppo) o sessione (indice; `true` = in un gruppo
+/// dell'utente, con l'icona dell'agente davanti al titolo).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Row {
+    UserGroup(usize, usize),
     Group(Agent, usize),
-    Session(usize),
+    Session(usize, bool),
 }
 
 /// Cosa c'è sotto il mouse.
@@ -33,8 +49,10 @@ pub enum Hit {
     Header,
     /// Pulsante ⟳ dell'intestazione.
     Refresh,
-    /// Intestazione di un gruppo: lo apre o lo chiude.
+    /// Intestazione di un gruppo per agente: lo apre o lo chiude.
     Group(Agent),
+    /// Intestazione di un gruppo dell'utente (nome): lo apre o lo chiude; tasto destro = menu.
+    UserGroup(String),
     Session(SessionInfo),
 }
 
@@ -42,8 +60,12 @@ pub struct SessionsView {
     list: Arc<Vec<SessionInfo>>,
     /// Sezione aperta (chiusa = solo l'intestazione).
     pub open: bool,
-    /// Gruppi chiusi.
+    /// Gruppi per agente chiusi.
     closed: Vec<Agent>,
+    /// Gruppi dell'utente della cartella corrente.
+    groups: FolderGroups,
+    /// Gruppi dell'utente chiusi (per nome).
+    closed_groups: Vec<String>,
     /// Prima riga visibile.
     scroll: usize,
     /// Dati arrivati almeno una volta per la cartella corrente.
@@ -52,7 +74,7 @@ pub struct SessionsView {
 
 impl Default for SessionsView {
     fn default() -> Self {
-        Self { list: Arc::default(), open: true, closed: Vec::new(), scroll: 0, loaded: false }
+        Self { list: Arc::default(), open: true, closed: Vec::new(), groups: FolderGroups::default(), closed_groups: Vec::new(), scroll: 0, loaded: false }
     }
 }
 
@@ -61,6 +83,28 @@ pub fn agent_label(a: Agent) -> &'static str {
         Agent::Claude => "Claude Code",
         Agent::Codex => "Codex",
     }
+}
+
+/// Tempo trascorso, breve («5 min», «3 g fa», …).
+fn age_text(now: i64, modified: i64) -> String {
+    if now - modified > 2 * 86_400 {
+        crate::entity::i18n::fill("{} g fa", &[&((now - modified) / 86_400).to_string()])
+    } else {
+        usage::ago((now - modified).max(0))
+    }
+}
+
+/// Testo del tooltip di una sessione: titolo intero (nome personalizzato se c'è), titolo
+/// originale se rinominata, poi agente e ultima attività. Le righe sono separate da `\n`.
+fn session_tip(s: &SessionInfo, custom: Option<&str>, now: i64) -> String {
+    let mut text = custom.unwrap_or(&s.title).to_string();
+    if custom.is_some_and(|c| c != s.title) {
+        text.push('\n');
+        text.push_str(&crate::entity::i18n::fill("Titolo originale: {}", &[&s.title]));
+    }
+    text.push('\n');
+    text.push_str(&format!("{} · {}", agent_label(s.agent), age_text(now, s.modified)));
+    text
 }
 
 fn agent_icon(a: Agent) -> Icon {
@@ -84,19 +128,39 @@ impl SessionsView {
         true
     }
 
+    /// Gruppi dell'utente della cartella. True se sono cambiati.
+    pub fn set_groups(&mut self, groups: &FolderGroups) -> bool {
+        if *groups == self.groups {
+            return false;
+        }
+        self.groups = groups.clone();
+        self.scroll = self.scroll.min(self.rows().len().saturating_sub(1));
+        true
+    }
+
     fn rows(&self) -> Vec<Row> {
         let mut v = Vec::new();
         if !self.open {
             return v;
         }
+        // Gruppo dell'utente di ogni sessione dell'elenco.
+        let group: Vec<Option<usize>> = self.list.iter().map(|s| self.groups.group_of(&s.key())).collect();
+        for (gi, g) in self.groups.groups.iter().enumerate() {
+            let mut idx: Vec<usize> = (0..self.list.len()).filter(|i| group[*i] == Some(gi)).collect();
+            idx.sort_by_key(|i| std::cmp::Reverse(self.list[*i].modified));
+            v.push(Row::UserGroup(gi, idx.len()));
+            if !self.closed_groups.contains(&g.name) {
+                v.extend(idx.into_iter().map(|i| Row::Session(i, true)));
+            }
+        }
         for a in AGENTS {
-            let idx: Vec<usize> = self.list.iter().enumerate().filter(|(_, s)| s.agent == a).map(|(i, _)| i).collect();
+            let idx: Vec<usize> = self.list.iter().enumerate().filter(|(i, s)| s.agent == a && group[*i].is_none()).map(|(i, _)| i).collect();
             if idx.is_empty() {
                 continue;
             }
             v.push(Row::Group(a, idx.len()));
             if !self.closed.contains(&a) {
-                v.extend(idx.into_iter().map(Row::Session));
+                v.extend(idx.into_iter().map(|i| Row::Session(i, false)));
             }
         }
         v
@@ -105,26 +169,27 @@ impl SessionsView {
     /// Altezza della sezione in una colonna alta `col_h`.
     pub fn height(&self, col_h: f32) -> f32 {
         if !self.open {
-            return HEAD_H;
+            return head_h();
         }
         let rows = self.rows().len().max(1);
-        (HEAD_H + rows as f32 * ROW_H + 6.0).min(col_h * MAX_FRAC).max(HEAD_H)
+        (head_h() + rows as f32 * row_h() + 6.0).min(col_h * MAX_FRAC).max(head_h())
     }
 
     fn rows_fit(r: Rect) -> usize {
-        ((r.h - HEAD_H - 2.0) / ROW_H).floor().max(0.0) as usize
+        ((r.h - head_h() - 2.0) / row_h()).floor().max(0.0) as usize
     }
 
     fn refresh_button(r: Rect) -> Rect {
-        Rect::new(r.x + r.w - 30.0, r.y + 2.0, 24.0, 22.0)
+        // Centrato nell'intestazione, che cresce con «Testo degli explorer» (a scala 1: y + 2).
+        Rect::new(r.x + r.w - 30.0, r.y + 2.0 + (head_h() - HEAD_H) / 2.0, 24.0, 22.0)
     }
 
     /// Indice (in `rows`) della riga sotto il punto.
     fn row_at(&self, r: Rect, x: f32, y: f32) -> Option<usize> {
-        if !r.contains(x, y) || y < r.y + HEAD_H {
+        if !r.contains(x, y) || y < r.y + head_h() {
             return None;
         }
-        let i = self.scroll + ((y - r.y - HEAD_H) / ROW_H).floor() as usize;
+        let i = self.scroll + ((y - r.y - head_h()) / row_h()).floor() as usize;
         (i < self.scroll + Self::rows_fit(r) && i < self.rows().len()).then_some(i)
     }
 
@@ -132,13 +197,38 @@ impl SessionsView {
         if !r.contains(x, y) {
             return None;
         }
-        if y < r.y + HEAD_H {
+        if y < r.y + head_h() {
             return Some(if Self::refresh_button(r).contains(x, y) { Hit::Refresh } else { Hit::Header });
         }
         Some(match self.rows()[self.row_at(r, x, y)?] {
+            Row::UserGroup(gi, _) => Hit::UserGroup(self.groups.groups[gi].name.clone()),
             Row::Group(a, _) => Hit::Group(a),
-            Row::Session(i) => Hit::Session(self.list[i].clone()),
+            Row::Session(i, _) => Hit::Session(self.list[i].clone()),
         })
+    }
+
+    /// Tooltip sotto il punto: pulsante dell'intestazione o riga di una sessione (titolo intero,
+    /// titolo originale se rinominata, agente e ultima attività). Rettangolo e indice della riga
+    /// sono quelli di `row_at`, quindi seguono la scala «Testo degli explorer».
+    pub fn tooltip_at(&self, r: Rect, x: f32, y: f32) -> Option<(Rect, Cow<'static, str>)> {
+        if !r.contains(x, y) {
+            return None;
+        }
+        let tr = crate::entity::i18n::tr;
+        if y < r.y + head_h() {
+            let rb = Self::refresh_button(r);
+            if rb.contains(x, y) {
+                return Some((rb, tr("Aggiorna l'elenco delle sessioni").into()));
+            }
+            let text = if self.open { "Nascondi le sessioni" } else { "Mostra le sessioni degli agenti in questa cartella" };
+            return Some((Rect::new(r.x, r.y, r.w, head_h()), tr(text).into()));
+        }
+        let i = self.row_at(r, x, y)?;
+        let Row::Session(si, _) = self.rows()[i] else { return None };
+        let s = &self.list[si];
+        let row = Rect::new(r.x, r.y + head_h() + (i - self.scroll) as f32 * row_h(), r.w - 1.0, row_h());
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        Some((row, session_tip(s, self.groups.custom_name(&s.key()), now).into()))
     }
 
     /// Chiave per l'effetto hover (0 = niente).
@@ -146,7 +236,7 @@ impl SessionsView {
         if !r.contains(x, y) {
             return 0;
         }
-        if y < r.y + HEAD_H {
+        if y < r.y + head_h() {
             return if Self::refresh_button(r).contains(x, y) { 2 } else { 1 };
         }
         self.row_at(r, x, y).map_or(3, |i| 10 + i as u32)
@@ -161,6 +251,13 @@ impl SessionsView {
                     self.closed.remove(i);
                 } else {
                     self.closed.push(*a);
+                }
+            }
+            Hit::UserGroup(name) => {
+                if let Some(i) = self.closed_groups.iter().position(|c| c == name) {
+                    self.closed_groups.remove(i);
+                } else {
+                    self.closed_groups.push(name.clone());
                 }
             }
             _ => return false,
@@ -183,61 +280,72 @@ impl SessionsView {
         d.fill(r.x, r.y, r.w - 1.0, 1.0, hex(t.surface));
         d.fill(r.x + r.w - 1.0, r.y, 1.0, r.h, hex(t.surface));
         let hov = |y: f32, h: f32| hover.is_some_and(|(hx, hy)| hx >= r.x && hx < r.x + r.w && hy >= y && hy < y + h);
-        if hov(r.y, HEAD_H) && !hover.is_some_and(|(x, y)| Self::refresh_button(r).contains(x, y)) {
-            d.fill(r.x, r.y + 1.0, r.w - 1.0, HEAD_H - 1.0, hex(t.surface).with_alpha(0.5));
+        if hov(r.y, head_h()) && !hover.is_some_and(|(x, y)| Self::refresh_button(r).contains(x, y)) {
+            d.fill(r.x, r.y + 1.0, r.w - 1.0, head_h() - 1.0, hex(t.surface).with_alpha(0.5));
         }
         let arrow = if self.open { "▾" } else { "▸" };
         let n = self.list.len();
         let head = if n > 0 { format!("{arrow} {} · {n}", crate::entity::i18n::tr("SESSIONI")) } else { format!("{arrow} {}", crate::entity::i18n::tr("SESSIONI")) };
-        d.ui_text(&head, r.x + 12.0, r.y + 5.0, r.w - 46.0, 20.0, hex(t.muted));
+        d.etext(&head, r.x + 12.0, r.y + es(5.0), r.w - 46.0, es(20.0), hex(t.muted));
         let rb = Self::refresh_button(r);
         if hover.is_some_and(|(x, y)| rb.contains(x, y)) {
             d.fill(rb.x, rb.y, rb.w, rb.h, hex(t.surface));
         }
-        d.ui_text("⟳", rb.x + 6.0, rb.y + 2.0, rb.w, rb.h, hex(t.muted));
+        d.icon("⟳", rb.x + 6.0, rb.y + 2.0, rb.w, rb.h, hex(t.muted));
         if !self.open {
             d.pop_clip();
             return;
         }
-        let top = r.y + HEAD_H;
+        let top = r.y + head_h();
         let rows = self.rows();
         if rows.is_empty() {
             let msg = if self.loaded { "nessuna sessione in questa cartella" } else { "lettura delle sessioni…" };
-            d.ui_text(crate::entity::i18n::tr(msg), r.x + 12.0, top, r.w - 24.0, ROW_H, hex(t.muted));
+            d.etext(crate::entity::i18n::tr(msg), r.x + 12.0, top, r.w - 24.0, row_h(), hex(t.muted));
         }
         let fit = Self::rows_fit(r);
         for (k, row) in rows.iter().skip(self.scroll).take(fit).enumerate() {
-            let y = top + k as f32 * ROW_H;
-            if hov(y, ROW_H) {
-                d.fill(r.x, y, r.w - 1.0, ROW_H, hex(t.surface).with_alpha(0.5));
+            let y = top + k as f32 * row_h();
+            if hov(y, row_h()) {
+                d.fill(r.x, y, r.w - 1.0, row_h(), hex(t.surface).with_alpha(0.5));
             }
             match *row {
+                Row::UserGroup(gi, count) => {
+                    let name = &self.groups.groups[gi].name;
+                    let arrow = if self.closed_groups.contains(name) { "▸" } else { "▾" };
+                    d.etext(arrow, r.x + 8.0, y + es(2.0), es(12.0), row_h(), hex(t.muted));
+                    d.fill_round(r.x + es(25.0), y + es(6.0), es(10.0), es(10.0), 2.0, hex(t.accent));
+                    d.etext(&format!("{name}  {count}"), r.x + es(44.0), y + es(2.0), r.w - es(44.0) - 8.0, row_h(), hex(t.fg));
+                }
                 Row::Group(a, count) => {
                     let arrow = if self.closed.contains(&a) { "▸" } else { "▾" };
-                    d.ui_text(arrow, r.x + 8.0, y + 2.0, 12.0, ROW_H, hex(t.muted));
-                    agent_icon(a).draw(d, t, r.x + 22.0, y + 3.0, 16.0, 1.0);
-                    d.ui_text(&format!("{}  {count}", agent_label(a)), r.x + 44.0, y + 2.0, r.w - 52.0, ROW_H, hex(t.fg));
+                    d.etext(arrow, r.x + 8.0, y + es(2.0), es(12.0), row_h(), hex(t.muted));
+                    agent_icon(a).draw(d, t, r.x + es(22.0), y + es(3.0), es(16.0), 1.0);
+                    d.etext(&format!("{}  {count}", agent_label(a)), r.x + es(44.0), y + es(2.0), r.w - es(44.0) - 8.0, row_h(), hex(t.fg));
                 }
-                Row::Session(i) => {
+                Row::Session(i, grouped) => {
                     let s = &self.list[i];
-                    let x0 = r.x + 30.0;
+                    let mut x0 = r.x + es(30.0);
                     if s.active_pid.is_some() {
-                        d.fill_round(r.x + 18.0, y + ROW_H / 2.0 - 3.0, 6.0, 6.0, 3.0, hex(t.ok));
+                        d.fill_round(r.x + es(18.0), y + row_h() / 2.0 - es(3.0), es(6.0), es(6.0), es(3.0), hex(t.ok));
                     }
-                    let age = usage::ago((now - s.modified).max(0));
-                    let age = if now - s.modified > 2 * 86_400 { crate::entity::i18n::fill("{} g fa", &[&((now - s.modified) / 86_400).to_string()]) } else { age };
-                    let aw = d.r.ui_text_width(&age);
+                    if grouped {
+                        agent_icon(s.agent).draw(d, t, x0, y + es(4.0), es(14.0), 1.0);
+                        x0 += es(20.0);
+                    }
+                    let age = age_text(now, s.modified);
+                    let aw = d.r.etext_width(&age);
                     let right = r.x + r.w - 8.0;
                     let room = (right - x0 - aw - 8.0).max(0.0);
-                    d.ui_text(&s.title, x0, y + 2.0, room, ROW_H, hex(t.fg));
+                    let title = self.groups.custom_name(&s.key()).unwrap_or(&s.title);
+                    d.etext(title, x0, y + es(2.0), room, row_h(), hex(t.fg));
                     if right - aw > x0 + 40.0 {
-                        d.ui_text(&age, right - aw, y + 2.0, aw + 2.0, ROW_H, hex(t.muted));
+                        d.etext(&age, right - aw, y + es(2.0), aw + 2.0, row_h(), hex(t.muted));
                     }
                 }
             }
         }
         if rows.len() > fit && fit > 0 {
-            let track = fit as f32 * ROW_H;
+            let track = fit as f32 * row_h();
             let h = (track * fit as f32 / rows.len() as f32).max(10.0);
             let y = top + (track - h) * self.scroll as f32 / (rows.len() - fit) as f32;
             d.fill(r.x + r.w - 5.0, y, 3.0, h, hex(t.surface));
@@ -251,7 +359,7 @@ mod tests {
     use super::*;
 
     fn s(agent: Agent, id: &str) -> SessionInfo {
-        SessionInfo { agent, id: id.into(), title: id.into(), cwd: "C:\\p".into(), modified: 0, active_pid: None }
+        SessionInfo { agent, id: id.into(), title: id.into(), cwd: "C:\\p".into(), modified: 0, active_pid: None, path: Default::default() }
     }
 
     fn view() -> SessionsView {
@@ -263,14 +371,14 @@ mod tests {
     #[test]
     fn rows_are_grouped_by_agent() {
         let v = view();
-        assert_eq!(v.rows(), [Row::Group(Agent::Claude, 2), Row::Session(0), Row::Session(2), Row::Group(Agent::Codex, 1), Row::Session(1)]);
+        assert_eq!(v.rows(), [Row::Group(Agent::Claude, 2), Row::Session(0, false), Row::Session(2, false), Row::Group(Agent::Codex, 1), Row::Session(1, false)]);
     }
 
     #[test]
     fn groups_and_section_collapse() {
         let mut v = view();
         assert!(v.toggle(&Hit::Group(Agent::Claude)));
-        assert_eq!(v.rows(), [Row::Group(Agent::Claude, 2), Row::Group(Agent::Codex, 1), Row::Session(1)]);
+        assert_eq!(v.rows(), [Row::Group(Agent::Claude, 2), Row::Group(Agent::Codex, 1), Row::Session(1, false)]);
         assert!(v.toggle(&Hit::Header));
         assert!(v.rows().is_empty());
         assert_eq!(v.height(1000.0), HEAD_H);
@@ -286,6 +394,66 @@ mod tests {
         assert_eq!(v.hit(r, 50.0, 100.0 + HEAD_H + ROW_H + 1.0), Some(Hit::Session(s(Agent::Claude, "a"))));
         assert_eq!(v.hit(r, 50.0, 100.0 + HEAD_H + 4.0 * ROW_H + 1.0), Some(Hit::Session(s(Agent::Codex, "x"))));
         assert_eq!(v.hit(r, 50.0, 100.0 + HEAD_H + 6.0 * ROW_H), None);
+    }
+
+    fn grouped() -> SessionsView {
+        let mut v = view();
+        let mut g = FolderGroups::default();
+        g.create("Lavoro").unwrap();
+        g.create("Vuoto").unwrap();
+        g.assign("codex:x", "Lavoro");
+        g.assign("claude:b", "Lavoro");
+        assert!(v.set_groups(&g));
+        assert!(!v.set_groups(&g));
+        v
+    }
+
+    #[test]
+    fn user_groups_come_first() {
+        let v = grouped();
+        assert_eq!(
+            v.rows(),
+            [
+                Row::UserGroup(0, 2),
+                Row::Session(1, true),
+                Row::Session(2, true),
+                Row::UserGroup(1, 0),
+                Row::Group(Agent::Claude, 1),
+                Row::Session(0, false),
+            ]
+        );
+        let r = Rect::new(0.0, 0.0, 200.0, 400.0);
+        assert_eq!(v.hit(r, 50.0, HEAD_H + 1.0), Some(Hit::UserGroup("Lavoro".into())));
+        assert_eq!(v.hit(r, 50.0, HEAD_H + 3.0 * ROW_H + 1.0), Some(Hit::UserGroup("Vuoto".into())));
+    }
+
+    #[test]
+    fn user_groups_collapse() {
+        let mut v = grouped();
+        assert!(v.toggle(&Hit::UserGroup("Lavoro".into())));
+        assert_eq!(v.rows()[..3], [Row::UserGroup(0, 2), Row::UserGroup(1, 0), Row::Group(Agent::Claude, 1)]);
+        assert!(v.toggle(&Hit::UserGroup("Lavoro".into())));
+        assert_eq!(v.rows().len(), 6);
+    }
+
+    #[test]
+    fn session_tooltip_rows_and_text() {
+        let mut v = view();
+        let r = Rect::new(0.0, 100.0, 200.0, 400.0);
+        // Intestazione di gruppo: nessun tooltip; riga sessione: tutta la riga.
+        assert!(v.tooltip_at(r, 50.0, 100.0 + HEAD_H + 1.0).is_none());
+        let (row, text) = v.tooltip_at(r, 50.0, 100.0 + HEAD_H + ROW_H + 1.0).unwrap();
+        assert_eq!((row.x, row.y, row.h), (0.0, 100.0 + HEAD_H + ROW_H, ROW_H));
+        assert!(text.starts_with("a\nClaude Code"));
+        // Rinominata: seconda riga con il titolo originale.
+        let mut g = FolderGroups::default();
+        g.rename_session("claude:a", "Nuovo", "a");
+        v.set_groups(&g);
+        let s0 = &v.list[0];
+        let t = session_tip(s0, v.groups.custom_name(&s0.key()), 0);
+        assert_eq!(t.lines().next(), Some("Nuovo"));
+        assert!(t.lines().nth(1).unwrap().contains('a'));
+        assert_eq!(t.lines().count(), 3);
     }
 
     #[test]

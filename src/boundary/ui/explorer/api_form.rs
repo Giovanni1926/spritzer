@@ -1094,6 +1094,25 @@ impl ApiForm {
         }
     }
 
+    /// Pulsante sotto il punto e testo (tradotto) del suo tooltip, con gli stessi rettangoli dei
+    /// click: le icone e i pulsanti con una scorciatoia o un effetto non ovvio.
+    pub fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, &'static str)> {
+        let (h, r) = self.hits.iter().rev().find(|(_, r)| r.contains(x, y))?;
+        let text = match h {
+            Hit::Send if matches!(self.net, Net::Sending(_)) => "Annulla la richiesta in corso",
+            Hit::Send => "Invia la richiesta (Ctrl+Invio)",
+            Hit::Method => "Metodo HTTP",
+            Hit::ReqPicker => "Scegli la richiesta del file",
+            Hit::EnvPicker => "Scegli l'ambiente delle variabili",
+            Hit::DelRow(_) => "Elimina la riga",
+            Hit::Format => "Formatta il corpo",
+            Hit::Copy => "Copia la risposta negli appunti",
+            Hit::SaveResp => "Salva la risposta in un file",
+            _ => return None,
+        };
+        Some((*r, crate::entity::i18n::tr(text)))
+    }
+
     /// Identificativo dell'elemento sotto il punto (cambia → ridisegno per l'hover).
     pub fn hover_key(&self, x: f32, y: f32) -> u32 {
         let i = self.hits.iter().rposition(|(_, r)| r.contains(x, y)).map_or(0, |i| i as u32 + 1);

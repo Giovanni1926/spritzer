@@ -176,7 +176,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
     let measure = |x: &str| rr.ui_text_width(x);
     let title = crate::control::workspace::fit_text(&title, r.w - 80.0, measure);
     d.ui_text(&title, r.x + 20.0, r.y + 12.0, r.w - 80.0, 24.0, hex(t.fg));
-    d.ui_text("✕", r.x + r.w - 32.0, r.y + 12.0, 20.0, 24.0, hex(t.muted));
+    d.icon("✕", r.x + r.w - 32.0, r.y + 12.0, 20.0, 24.0, hex(t.muted));
     d.fill(r.x + 20.0, r.y + HEAD_H - 4.0, r.w - 40.0, 1.0, hex(t.surface));
 
     let (glyph, label, color) = status_look(t, s.status);

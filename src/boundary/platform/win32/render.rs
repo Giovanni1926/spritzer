@@ -58,6 +58,14 @@ pub struct Renderer {
     /// Glifi dei quattro stili per il terminale.
     glyphs: [Glyphs; 4],
     ui_format: IDWriteTextFormat,
+    /// Font dell'interfaccia scalato di `icon_scale`: glifi delle icone (`Draw::icon`).
+    icon_format: IDWriteTextFormat,
+    /// Scala delle icone dell'interfaccia (1.0 = grandezza normale).
+    icon_scale: f32,
+    /// Font dell'interfaccia scalato di `explorer_scale`: testo di albero, git, agenti e sessioni.
+    explorer_format: IDWriteTextFormat,
+    /// Scala del testo degli explorer (1.0 = grandezza normale).
+    explorer_scale: f32,
     pub cell_w: f32,
     pub cell_h: f32,
     /// Distanza della linea di base dal bordo alto della cella, in DIP.
@@ -173,7 +181,11 @@ impl Renderer {
             brush: None,
             formats,
             glyphs,
+            icon_format: ui_format.clone(),
+            explorer_format: ui_format.clone(),
+            explorer_scale: 1.0,
             ui_format,
+            icon_scale: 1.0,
             cell_w: 8.0,
             cell_h: 16.0,
             baseline: 12.0,
@@ -228,6 +240,39 @@ impl Renderer {
 
     pub fn font_size(&self) -> f32 {
         self.font_size_pt
+    }
+
+    /// Scala delle icone dell'interfaccia: glifi disegnati con `Draw::icon` e icone vettoriali
+    /// dei programmi (src/boundary/ui/icons.rs, la scala la applica chi le disegna).
+    pub fn set_icon_scale(&mut self, k: f32) {
+        let k = if k.is_finite() { k.clamp(0.5, 2.0) } else { 1.0 };
+        if let Ok(f) = ui_format_scaled(&self.dwrite, k) {
+            self.icon_format = f;
+            self.icon_scale = k;
+        }
+    }
+
+    pub fn icon_scale(&self) -> f32 {
+        self.icon_scale
+    }
+
+    /// Scala del testo degli explorer (impostazione «Testo degli explorer»): formato usato da
+    /// `Draw::etext` e `Renderer::etext_width`.
+    pub fn set_explorer_scale(&mut self, k: f32) {
+        let k = if k.is_finite() { k.clamp(0.5, 2.0) } else { 1.0 };
+        if let Ok(f) = ui_format_scaled(&self.dwrite, k) {
+            self.explorer_format = f;
+            self.explorer_scale = k;
+        }
+    }
+
+    pub fn explorer_scale(&self) -> f32 {
+        self.explorer_scale
+    }
+
+    /// Larghezza in DIP di `text` nel font degli explorer.
+    pub fn etext_width(&self, text: &str) -> f32 {
+        self.width_with(text, &self.explorer_format)
     }
 
     /// Formato monospazio del terminale (editor di file e blocchi di codice).
@@ -435,8 +480,18 @@ fn make_formats(dw: &IDWriteFactory, family: &str, pt: f32) -> Result<([IDWriteT
         mk(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_ITALIC, &fam, size_dip)?,
         mk(DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_ITALIC, &fam, size_dip)?,
     ];
-    let ui = mk(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, &HSTRING::from("Segoe UI"), 9.0 * 96.0 / 72.0)?;
+    let ui = ui_format_scaled(dw, 1.0)?;
     Ok((formats, ui))
+}
+
+/// Font dell'interfaccia (Segoe UI 9 pt) moltiplicato per `k`.
+fn ui_format_scaled(dw: &IDWriteFactory, k: f32) -> Result<IDWriteTextFormat> {
+    let size = 9.0 * 96.0 / 72.0 * k;
+    let f = unsafe {
+        dw.CreateTextFormat(&HSTRING::from("Segoe UI"), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &HSTRING::from("en-us"))?
+    };
+    unsafe { f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)? };
+    Ok(f)
 }
 
 pub struct Draw<'a> {
@@ -531,6 +586,40 @@ impl Draw<'_> {
 
     pub fn ui_text(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, c: Color) {
         self.text(crate::entity::i18n::tr_str(s), x, y, w, h, c, Font::Ui);
+    }
+
+    /// Come `ui_text` ma nel font degli explorer (scala «Testo degli explorer»).
+    pub fn etext(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, c: Color) {
+        let format = self.r.explorer_format.clone();
+        self.draw_text(crate::entity::i18n::tr_str(s), x, y, w, h, c, &format);
+    }
+
+    /// Scala delle icone dell'interfaccia (impostazione «Icone dell'interfaccia»), per le
+    /// icone vettoriali disegnate fuori da [`Draw::icon`].
+    pub fn icon_scale(&self) -> f32 {
+        self.r.icon_scale
+    }
+
+    /// Glifo d'icona dell'interfaccia (⚙ ☰ ✕ ▸ …): come `ui_text`, ma con la scala delle
+    /// icone, attorno al centro che il glifo avrebbe a grandezza normale. Le zone cliccabili
+    /// restano quelle di sempre; a scala 1 il disegno è identico a `ui_text`.
+    pub fn icon(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, c: Color) {
+        let k = self.r.icon_scale;
+        if (k - 1.0).abs() < 0.001 {
+            return self.ui_text(s, x, y, w, h, c);
+        }
+        let wide: Vec<u16> = s.encode_utf16().collect();
+        let mut m = DWRITE_TEXT_METRICS::default();
+        // SAFETY: layout temporaneo su un buffer locale.
+        let measured = unsafe { self.r.dwrite.CreateTextLayout(&wide, &self.r.ui_format, 10_000.0, 100.0).and_then(|l| l.GetMetrics(&mut m)) };
+        if measured.is_err() {
+            return self.ui_text(s, x, y, w, h, c);
+        }
+        let (gw, gh) = (m.widthIncludingTrailingWhitespace, m.height);
+        let (cx, cy) = (x + gw / 2.0, y + gh / 2.0);
+        let format = self.r.icon_format.clone();
+        // Margine per i glifi che sbordano dalla loro scatola (simboli di ripiego).
+        self.draw_text(s, cx - gw * k / 2.0, cy - gh * k / 2.0, gw * k + 4.0, gh * k + 4.0, c, &format);
     }
 
     pub fn push_clip(&mut self, x: f32, y: f32, w: f32, h: f32) {
@@ -807,10 +896,14 @@ impl Renderer {
 
     /// Larghezza in DIP di `text` nel font dell'interfaccia.
     pub fn ui_text_width(&self, text: &str) -> f32 {
+        self.width_with(text, &self.ui_format)
+    }
+
+    fn width_with(&self, text: &str, format: &IDWriteTextFormat) -> f32 {
         let text = crate::entity::i18n::tr_str(text);
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
-            let Ok(layout) = self.dwrite.CreateTextLayout(&wide, &self.ui_format, 10_000.0, 100.0) else { return 0.0 };
+            let Ok(layout) = self.dwrite.CreateTextLayout(&wide, format, 10_000.0, 100.0) else { return 0.0 };
             let mut m = DWRITE_TEXT_METRICS::default();
             if layout.GetMetrics(&mut m).is_err() {
                 return 0.0;
@@ -1018,6 +1111,26 @@ mod tests {
             assert!(right < end + 1 && right + cw_px > end, "dpi {dpi} pt {pt}: inchiostro fino a {right}, cursore a {end}");
             assert!(left < cw_px, "dpi {dpi} pt {pt}: primo inchiostro a {left}");
         }
+    }
+
+    /// Con la scala delle icone il glifo cresce attorno allo stesso centro.
+    #[test]
+    fn icon_scale_grows_around_the_center() {
+        let ink = |k: f32| {
+            let mut r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+            r.set_icon_scale(k);
+            let c = Canvas::new(&r, 120, 120);
+            c.draw(&r, |d| d.icon("M", 50.0, 50.0, 24.0, 24.0, hex(0xffffff)));
+            let on = |x: usize, y: usize| c.bright(x, y) > 0x80;
+            let xs: Vec<usize> = (0..c.w).filter(|&x| (0..c.h).any(|y| on(x, y))).collect();
+            let ys: Vec<usize> = (0..c.h).filter(|&y| (0..c.w).any(|x| on(x, y))).collect();
+            let (x0, x1, y0, y1) = (xs[0] as f32, *xs.last().unwrap() as f32, ys[0] as f32, *ys.last().unwrap() as f32);
+            (x1 - x0, (x0 + x1) / 2.0, (y0 + y1) / 2.0)
+        };
+        let (w1, cx1, cy1) = ink(1.0);
+        let (w2, cx2, cy2) = ink(2.0);
+        assert!(w2 > w1 * 1.7 && w2 < w1 * 2.3, "larghezze {w1} → {w2}");
+        assert!((cx1 - cx2).abs() <= 2.0 && (cy1 - cy2).abs() <= 2.0, "centro ({cx1}, {cy1}) → ({cx2}, {cy2})");
     }
 
     /// Tempo di disegno di una schermata piena e colorata: glifi a passo fisso contro un

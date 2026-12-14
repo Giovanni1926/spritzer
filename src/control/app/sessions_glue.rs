@@ -1,26 +1,39 @@
 //! Innesti della sezione SESSIONI in `App` (lettura in `src/boundary/system/sessions.rs`, UI in
 //! `src/boundary/ui/explorer/sessions_section.rs`): thread di scansione, click e menu contestuale
-//! di una sessione, apertura del terminale che la riprende o ne fa un fork.
+//! di una sessione, apertura del terminale che la riprende o ne fa un fork, eliminazione del
+//! transcript, gruppi dell'utente (modello in `src/entity/session_groups.rs`, salvati da
+//! `src/boundary/system/session_groups.rs`).
 
 use super::{App, MenuCtx, PaneIo};
 use crate::boundary::platform::clipboard;
-use crate::boundary::system::sessions::SessionInfo;
-use crate::boundary::system::usage::Agent;
+use crate::boundary::platform::window::{MessageKind, PromptColors};
+use crate::boundary::system::sessions::{self, SessionInfo, agent_key};
 use crate::boundary::ui::explorer::SessionEvent;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::control::workspace::Program;
 use crate::entity::layout::PaneId;
+use crate::entity::i18n::{fill, tr};
+use crate::entity::session_groups::{FolderGroups, NameError};
+use crate::entity::theme::Theme;
 
 const ID_RESUME: u32 = 1;
 const ID_FORK: u32 = 2;
 const ID_REVEAL: u32 = 3;
 const ID_COPY: u32 = 4;
+const ID_DELETE: u32 = 5;
+const ID_NEW_GROUP: u32 = 6;
+const ID_UNGROUP: u32 = 7;
+const ID_RENAME: u32 = 8;
+const ID_RESET_NAME: u32 = 9;
+/// «Sposta nel gruppo»: id = base + indice del gruppo nella cartella.
+const ID_MOVE_BASE: u32 = 100;
 
-fn agent_key(a: Agent) -> &'static str {
-    match a {
-        Agent::Claude => "claude",
-        Agent::Codex => "codex",
-    }
+/// Menu dell'intestazione di un gruppo dell'utente.
+const ID_GROUP_RENAME: u32 = 1;
+const ID_GROUP_DELETE: u32 = 2;
+
+fn colors(t: &Theme) -> PromptColors {
+    PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err }
 }
 
 impl App {
@@ -38,6 +51,7 @@ impl App {
         let cwd = self.sessions_cwd();
         self.sessions.sync(&cwd, self.explorer.sessions_wanted());
         self.explorer.set_sessions(self.sessions.sessions(&cwd));
+        self.explorer.set_session_groups(&self.session_groups.folder(&cwd));
     }
 
     /// Risultati nuovi dal thread delle sessioni.
@@ -60,12 +74,43 @@ impl App {
         }
     }
 
-    /// Tasto destro su una sessione: menu. False se il punto non è su una sessione.
+    /// Tasto destro su una sessione o sull'intestazione di un gruppo dell'utente: menu. False se
+    /// il punto non è su nessuna delle due.
     pub(super) fn session_menu(&mut self, x: f32, y: f32) -> bool {
+        if let Some(name) = self.explorer.session_group_at(x, y) {
+            let menu = Menu { items: vec![MenuItem::new(ID_GROUP_RENAME, "Rinomina gruppo…"), MenuItem::new(ID_GROUP_DELETE, "Elimina gruppo")] };
+            self.open_menu(menu, MenuCtx::SessionGroup(name), x, y);
+            return true;
+        }
         let Some(s) = self.explorer.session_at(x, y) else { return false };
         let mut reveal = MenuItem::new(ID_REVEAL, "Vai al terminale");
         if self.session_pane(&s).is_none() {
             reveal = reveal.disabled();
+        }
+        let groups = self.session_groups.folder(&self.sessions_cwd());
+        let current = groups.group_of(&s.key());
+        let mut reset_name = MenuItem::new(ID_RESET_NAME, "Ripristina il titolo originale");
+        if groups.custom_name(&s.key()).is_none() {
+            reset_name = reset_name.disabled();
+        }
+        let mut moves: Vec<MenuItem> = groups
+            .groups
+            .iter()
+            .enumerate()
+            .map(|(i, g)| {
+                // Il nome è dell'utente: niente traduzione.
+                let mut it = MenuItem::new(ID_MOVE_BASE + i as u32, "");
+                it.label = g.name.clone();
+                if current == Some(i) { it.disabled() } else { it }
+            })
+            .collect();
+        if !moves.is_empty() {
+            moves.push(MenuItem::separator());
+        }
+        moves.push(MenuItem::new(ID_NEW_GROUP, "Nuovo gruppo…"));
+        let mut ungroup = MenuItem::new(ID_UNGROUP, "Togli dal gruppo");
+        if current.is_none() {
+            ungroup = ungroup.disabled();
         }
         let menu = Menu {
             items: vec![
@@ -73,7 +118,15 @@ impl App {
                 MenuItem::new(ID_FORK, "Fork della sessione"),
                 reveal,
                 MenuItem::separator(),
+                MenuItem::new(ID_RENAME, "Rinomina…"),
+                reset_name,
+                MenuItem::separator(),
+                MenuItem::sub("Sposta nel gruppo", moves),
+                ungroup,
+                MenuItem::separator(),
                 MenuItem::new(ID_COPY, "Copia l'id della sessione"),
+                MenuItem::separator(),
+                MenuItem::new(ID_DELETE, "Elimina sessione"),
             ],
         };
         self.open_menu(menu, MenuCtx::Session(s), x, y);
@@ -96,7 +149,133 @@ impl App {
             ID_COPY => {
                 clipboard::set_text(&s.id);
             }
+            ID_DELETE => self.delete_session(s),
+            ID_RENAME => self.rename_session(s),
+            ID_RESET_NAME => {
+                let key = s.key();
+                self.edit_session_groups(|f| f.clear_session_name(&key));
+            }
+            ID_NEW_GROUP => self.new_session_group(s),
+            ID_UNGROUP => {
+                let key = s.key();
+                self.edit_session_groups(|f| f.unassign(&key));
+            }
+            _ => {
+                let i = id.saturating_sub(ID_MOVE_BASE) as usize;
+                let name = self.session_groups.folder(&self.sessions_cwd()).groups.get(i).map(|g| g.name.clone());
+                if let Some(name) = name.filter(|_| id >= ID_MOVE_BASE) {
+                    let key = s.key();
+                    self.edit_session_groups(|f| f.assign(&key, &name));
+                }
+            }
+        }
+    }
+
+    /// Voce `id` scelta nel menu dell'intestazione del gruppo `name`.
+    pub(super) fn session_group_menu_action(&mut self, name: &str, id: u32) {
+        match id {
+            ID_GROUP_RENAME => {
+                let Some(new) = self.ask_group_name("Rinomina gruppo", name) else { return };
+                if let Err(e) = self.edit_session_groups(|f| f.rename(name, &new)) {
+                    self.group_name_error(e, &new);
+                }
+            }
+            ID_GROUP_DELETE => {
+                let text = fill("Eliminare il gruppo «{}»? Le sessioni tornano senza gruppo, nessun file viene cancellato.", &[name]);
+                if self.win.confirm("Elimina gruppo", &text, "Elimina", colors(self.theme)) {
+                    self.edit_session_groups(|f| f.remove(name));
+                }
+            }
             _ => {}
+        }
+    }
+
+    /// Nome della sessione mostrato all'utente: quello personalizzato o il titolo originale.
+    fn session_display_name(&self, s: &SessionInfo) -> String {
+        let groups = self.session_groups.folder(&self.sessions_cwd());
+        groups.custom_name(&s.key()).map_or_else(|| s.title.clone(), str::to_string)
+    }
+
+    /// Rinomina la sessione (solo in spritzer, il transcript non si tocca). Il campo parte con il
+    /// nome attuale; vuoto o uguale al titolo originale ripristina il titolo.
+    fn rename_session(&mut self, s: &SessionInfo) {
+        let current = self.session_display_name(s);
+        let v = self.win.prompt("Rinomina sessione", "Nome della sessione", &current, colors(self.theme));
+        self.eat_char();
+        let Some(new) = v else { return };
+        let key = s.key();
+        self.edit_session_groups(|f| f.rename_session(&key, &new, &s.title));
+    }
+
+    /// Chiede il nome di un nuovo gruppo e ci mette la sessione.
+    fn new_session_group(&mut self, s: &SessionInfo) {
+        let Some(name) = self.ask_group_name("Nuovo gruppo", "") else { return };
+        let key = s.key();
+        let r = self.edit_session_groups(|f| {
+            let i = f.create(&name)?;
+            let n = f.groups[i].name.clone();
+            f.assign(&key, &n);
+            Ok(())
+        });
+        if let Err(e) = r {
+            self.group_name_error(e, &name);
+        }
+    }
+
+    /// Nome di un gruppo chiesto con il campo modale nel tema dell'app. `None` se annullato.
+    fn ask_group_name(&mut self, title: &str, initial: &str) -> Option<String> {
+        let v = self.win.prompt(title, "Nome del gruppo", initial, colors(self.theme));
+        // Il campo modale può lasciare caratteri in coda (Invio): non devono arrivare al terminale.
+        self.eat_char();
+        v
+    }
+
+    fn group_name_error(&self, e: NameError, name: &str) {
+        // Un nome vuoto vale come annullare.
+        if e == NameError::Exists {
+            let text = fill("Esiste già un gruppo «{}».", &[name.trim()]);
+            self.win.message(&text, MessageKind::Warning, colors(self.theme));
+        }
+    }
+
+    /// Modifica i gruppi della cartella del workspace e li salva.
+    fn edit_session_groups<R>(&mut self, f: impl FnOnce(&mut FolderGroups) -> R) -> R {
+        let cwd = self.sessions_cwd();
+        let r = self.session_groups.edit(&cwd, f);
+        self.save_session_groups();
+        r
+    }
+
+    fn save_session_groups(&mut self) {
+        if let Err(e) = crate::boundary::system::session_groups::save(&self.session_groups) {
+            self.status_msg = fill("salvataggio dei gruppi delle sessioni: {}", &[&e.to_string()]);
+        }
+        self.invalidate();
+    }
+
+    /// Elimina il transcript della sessione, dopo conferma. Non si elimina una sessione aperta in
+    /// un terminale o ancora attiva.
+    fn delete_session(&mut self, s: &SessionInfo) {
+        if s.active_pid.is_some() || self.session_pane(s).is_some() {
+            let text = tr("La sessione è aperta in un terminale o è ancora attiva: chiudila prima di eliminarla.");
+            self.win.message(text, MessageKind::Warning, colors(self.theme));
+            return;
+        }
+        let text = fill("Eliminare definitivamente la sessione «{}»?\n\nIl transcript viene cancellato dal disco e la sessione non si potrà più riprendere.", &[&self.session_display_name(s)]);
+        if !self.win.confirm("Elimina sessione", &text, "Elimina", colors(self.theme)) {
+            return;
+        }
+        match sessions::delete(s) {
+            Ok(()) => {
+                if self.session_groups.forget(&s.key()) {
+                    self.save_session_groups();
+                }
+                self.sessions.kick();
+            }
+            Err(e) => {
+                let text = fill("Eliminazione non riuscita:\n{}", &[&e.to_string()]);
+                self.win.message(&text, MessageKind::Error, colors(self.theme));
+            }
         }
     }
 

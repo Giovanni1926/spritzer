@@ -41,6 +41,7 @@ mod search;
 mod sessions_glue;
 mod ssh_settings;
 mod subagent_glue;
+mod tooltip;
 
 /// Intervallo minimo fra due frame dovuti all'output dei pane (~120 al secondo).
 const MIN_FRAME: Duration = Duration::from_millis(8);
@@ -87,27 +88,41 @@ const DIVIDER_SLOP: f32 = 3.0;
 const MIN_PANE_DIP: f32 = 60.0;
 /// Griglia con cui parte un processo, prima che `relayout` gli dia quella del pane.
 const INITIAL_SIZE: (u16, u16) = (80, 24);
-const SETTINGS_ROWS: [&str; 14] = [
+const SETTINGS_ROWS: [&str; 17] = [
     "Tema",
     "Font",
-    "Dimensione font",
+    // Righe 2-5: grandezze di testo dei terminali, testo dell'editor, icone e testo degli explorer.
+    "Testo dei terminali",
+    "Testo dell'editor",
+    "Icone dell'interfaccia",
+    // Riga 5: testo di albero dei file, git, colonna agenti e sessioni.
+    "Testo degli explorer",
     "Suono: agente ha finito",
     "Suono: agente attende il tuo input",
     "Suona solo se non stai guardando l'agente",
     "Barra consumo agenti",
-    // Righe 7-9: barra consumo (src/boundary/system/usage.rs, src/boundary/cli/statusline.rs).
+    // Righe 10-12: barra consumo (src/boundary/system/usage.rs, src/boundary/cli/statusline.rs).
     "Piano Claude",
     "Piano Codex",
     "Collega Claude Code (statusLine)",
-    // Riga 10: hook "attende input" (src/boundary/cli/hook.rs).
+    // Riga 13: hook "attende input" (src/boundary/cli/hook.rs).
     "Collega Claude Code (hook attesa input)",
-    // Riga 11: smistamento dei link cliccabili.
+    // Riga 14: smistamento dei link cliccabili.
     "Apertura dei link",
-    // Riga 12: terminali affiancati al massimo (gli altri come tab).
+    // Riga 15: terminali affiancati al massimo (gli altri come tab).
     "Terminali affiancati nella pagina",
-    // Riga 13: lingua dell'interfaccia (src/entity/i18n.rs).
+    // Riga 16: lingua dell'interfaccia (src/entity/i18n.rs).
     "Lingua",
 ];
+/// Grandezza delle icone dell'interfaccia scelta nelle impostazioni: limiti e passo. Oltre il
+/// 150% le icone dei menu non stanno più nella loro riga.
+const ICON_SCALE_MIN: f32 = 0.8;
+const ICON_SCALE_MAX: f32 = 1.5;
+const ICON_SCALE_STEP: f32 = 0.1;
+/// Grandezza del testo degli explorer (impostazioni): limiti e passo.
+const EXPLORER_SCALE_MIN: f32 = 0.8;
+const EXPLORER_SCALE_MAX: f32 = 1.5;
+const EXPLORER_SCALE_STEP: f32 = 0.1;
 /// Schede del pannello impostazioni (nell'intestazione; PgSu/PgGiù per cambiarle).
 const SETTINGS_PAGES: [&str; 3] = ["Generali", "Linux sandbox", "SSH"];
 /// Scheda «Linux sandbox» (`[sandbox]`, src/entity/sandbox.rs).
@@ -134,6 +149,8 @@ enum MenuCtx {
     Explorer(explorer::ContextTarget),
     /// Menu di una sessione della sezione SESSIONI.
     Session(crate::boundary::system::sessions::SessionInfo),
+    /// Menu dell'intestazione di un gruppo dell'utente nella sezione SESSIONI (nome).
+    SessionGroup(String),
     /// Menu del Modulo dell'API explorer (metodo, richiesta, ambiente).
     ApiForm,
 }
@@ -284,6 +301,9 @@ struct App {
     /// Sessioni degli agenti della cartella del workspace per la sezione SESSIONI
     /// (src/boundary/system/sessions.rs, src/control/app/sessions_glue.rs).
     sessions: crate::boundary::system::sessions::Lister,
+    /// Gruppi delle sessioni creati dall'utente, per cartella (`%APPDATA%\spritzer\sessions.json`,
+    /// src/entity/session_groups.rs).
+    session_groups: crate::entity::session_groups::SessionGroups,
     /// Nomi personalizzati dei pane (intestazione).
     names: HashMap<PaneId, String>,
     /// Rinomina in linea in corso.
@@ -307,6 +327,8 @@ struct App {
     ime: Option<ime::Composition>,
     /// Subagent di Claude Code sotto gli agenti e pannello di dettaglio (src/control/app/subagent_glue.rs).
     subs: subagent_glue::SubState,
+    /// Tooltip dei pulsanti (src/control/app/tooltip.rs).
+    tip: tooltip::Tip,
 }
 
 pub fn run() -> Result<(), String> {
@@ -361,6 +383,7 @@ pub fn run() -> Result<(), String> {
             usage_panel: crate::boundary::ui::usage_panel::Panel::new(waker.clone()),
             git: git_glue::GitState::new(waker.clone()),
             sessions: crate::boundary::system::sessions::Lister::new(waker.clone()),
+            session_groups: crate::boundary::system::session_groups::load(),
             names: HashMap::new(),
             rename: None,
             high_surrogate: None,
@@ -372,7 +395,12 @@ pub fn run() -> Result<(), String> {
             link_hover: None,
             ime: None,
             subs: subagent_glue::SubState::default(),
+            tip: tooltip::Tip::default(),
         };
+        // Grandezze salvate di testo dell'editor e icone (1.0 = aspetto predefinito).
+        app.explorer.set_zoom(app.config.editor_zoom);
+        app.renderer.set_icon_scale(app.config.icon_scale.clamp(ICON_SCALE_MIN, ICON_SCALE_MAX));
+        app.apply_explorer_scale(app.config.explorer_text_scale);
         app.apply_window_theme();
         app.start();
         // Il browser sveglia la UI quando note o errori cambiano.
@@ -414,6 +442,8 @@ impl Handler for App {
         match ev {
             Event::Wake(Wake::Pty) => self.drain_inbox(),
             Event::Wake(Wake::Browser) => {
+                // Pulsante della barra del browser sotto il mouse: tooltip.
+                self.tooltip_browser();
                 // Il browser si è aperto/chiuso: i terminali si stringono o si allargano.
                 if browser::is_open() != self.browser_shown {
                     self.browser_shown = browser::is_open();
@@ -446,14 +476,17 @@ impl Handler for App {
             }
             Event::Timer(TIMER_PROMPT) => self.on_prompt_timer(),
             Event::Timer(selection::SEL_TIMER) => self.selection_tick(),
+            Event::Timer(tooltip::TIP_TIMER) => self.tooltip_timer(),
             Event::Timer(_) => return Reply::Default,
             Event::Hook { pane, sig } => self.on_hook(pane, sig),
             Event::Paint => self.paint(),
             Event::Resize { w, h } => {
+                self.tooltip_hide(false);
                 self.renderer.resize(w, h);
                 self.relayout();
             }
             Event::DpiChanged(dpi) => {
+                self.tooltip_hide(false);
                 let _ = self.renderer.set_dpi(dpi);
                 self.relayout();
             }
@@ -463,6 +496,7 @@ impl Handler for App {
                 if !gained {
                     self.menu = None;
                     self.launcher = None;
+                    self.tooltip_hide(false);
                 }
                 if let Some(p) = self.focused() {
                     p.focus_event(gained);
@@ -479,6 +513,7 @@ impl Handler for App {
             Event::ImeEnd => self.ime_end(),
             Event::ImeChar(unit) => self.ime_char(unit),
             Event::KeyDown { key, .. } => {
+                self.tooltip_hide(true);
                 self.on_key_down(key);
             }
             Event::Char { unit, sys } => self.on_char(unit, sys),
@@ -493,6 +528,8 @@ impl Handler for App {
                 } else {
                     self.on_mouse_move(x, y);
                 }
+                // Tooltip del pulsante sotto il mouse (src/control/app/tooltip.rs).
+                self.tooltip_move(x, y);
             }
             Event::MouseUp { button, x, y, .. } => {
                 let (x, y) = self.dip(x, y);
@@ -513,10 +550,12 @@ impl Handler for App {
                 }
             }
             Event::Wheel { delta, x, y, .. } => {
+                self.tooltip_hide(true);
                 let (x, y) = self.dip(x, y);
                 self.on_wheel(delta, x, y);
             }
             Event::MouseLeave => {
+                self.tooltip_leave();
                 if self.explorer.mouse_leave() {
                     self.invalidate();
                 }
@@ -528,6 +567,7 @@ impl Handler for App {
                 }
             }
             Event::MouseDown { button, x, y, double, .. } => {
+                self.tooltip_hide(true);
                 let (x, y) = self.dip(x, y);
                 self.on_mouse_down(button, x, y, double);
             }
@@ -609,10 +649,11 @@ impl App {
                 if self.settings.is_none() && self.explorer.double_click(x, y) {
                     self.invalidate();
                 } else if self.settings.is_none()
-                    && (self.header_button_at(x, y).is_some() || self.deck_tab_at(x, y).is_some() || self.tab_item_at(x, y).is_some_and(|(_, c)| c))
+                    && (self.header_button_at(x, y).is_some() || self.deck_tab_at(x, y).is_some() || self.tab_item_at(x, y).is_some_and(|(id, c)| c || self.tabs[self.active].parked.contains(&id)))
                 {
-                    // Secondo click rapido su «–»/«×» o su una piccola tab: ignorato, così non
-                    // chiude anche il terminale che ha preso il posto del primo.
+                    // Secondo click rapido su «–»/«×», su una piccola tab o su una tab in
+                    // background: ignorato, così non chiude (né rimanda indietro) il terminale
+                    // che ha preso il posto del primo.
                 } else if self.settings.is_none() && self.header_at(x, y).is_some() {
                     self.on_click(x, y);
                     self.begin_rename();
@@ -826,6 +867,9 @@ impl App {
             if let Some(p) = &self.ws_picker {
                 cuts.push(p.rect());
             }
+            if let Some((r, _)) = &self.tip.shown {
+                cuts.push(*r);
+            }
         }
         let s = self.renderer.dpi / 96.0;
         let px = |v: f32| (v * s).round() as i32;
@@ -1010,6 +1054,17 @@ impl App {
         if w > 0.0 { Rect::new(0.0, TAB_H, w, WS_LABEL_H) } else { Rect::new(0.0, 0.0, 0.0, 0.0) }
     }
 
+    /// Riquadro con la lettera del workspace attivo nella striscia compressa (vuoto se la
+    /// colonna non è compressa).
+    fn ws_letter_rect(&self) -> Rect {
+        let w = self.sidebar_w();
+        if w > 0.0 && self.sidebar.collapsed && !self.empty_state() {
+            Rect::new((w - 28.0) / 2.0, TAB_H + WS_LABEL_H + 8.0, 28.0, 28.0)
+        } else {
+            Rect::new(0.0, 0.0, 0.0, 0.0)
+        }
+    }
+
     /// Zona del pulsante «/» nella riga WORKSPACE (a destra) o dell'intera striscia compressa.
     fn ws_toggle_at(&self, x: f32, y: f32) -> bool {
         let r = self.ws_label_rect();
@@ -1070,6 +1125,7 @@ impl App {
                 self.ws_picker = None;
                 if let Some(t) = self.ws_picker_map.get(i).copied() {
                     self.switch_tab(t);
+                    self.reveal_workspace_tree();
                     self.save();
                 }
             }
@@ -1119,8 +1175,8 @@ impl App {
                     // «×» della tab: chiude il terminale (conferma se l'agente lavora).
                     self.close_pane(id);
                 } else if self.tabs[self.active].parked.contains(&id) {
-                    // Terminale in background: torna nella pagina come terminale intero.
-                    self.show_pane(id);
+                    // Terminale in background: prende il posto di quello con il focus.
+                    self.swap_pane(id);
                 } else {
                     // Tab di un terminale: prende il focus (con il browser aperto va accanto al browser).
                     self.set_focus(id);
@@ -1140,8 +1196,7 @@ impl App {
         }
         // Pulsante «+» nella riga WORKSPACE: nuovo workspace.
         if self.ws_add_at(x, y) {
-            let r = self.ws_label_rect();
-            self.ask_new_workspace((r.x + r.w - 30.0 - WS_BTN_W, r.y + r.h));
+            self.ask_new_workspace();
             return;
         }
         // Pulsante «/» nella riga WORKSPACE (o striscia compressa).
@@ -1154,6 +1209,12 @@ impl App {
         // «×» del selettore: chiude il workspace attivo.
         if self.ws_close_at(x, y) {
             self.close_workspace(self.active);
+            return;
+        }
+        // Lettera del workspace nella striscia compressa: apre la scelta dei workspace.
+        let letter = self.ws_letter_rect();
+        if letter.w > 0.0 && letter.contains(x, y) {
+            self.toggle_ws_picker();
             return;
         }
         // Selettore del workspace in cima alla colonna sinistra.
@@ -1202,6 +1263,17 @@ impl App {
         if let Some(id) = self.shown().pane_at(self.pane_area(), GAP, x, y) {
             self.set_focus(id);
         }
+    }
+
+    /// Alla scelta di un workspace l'albero dei suoi file deve vedersi subito: explorer acceso e
+    /// colonna di sinistra visibile e non compressa (la radice segue il workspace nel `paint`).
+    fn reveal_workspace_tree(&mut self) {
+        if !self.explorer.visible {
+            self.toggle_explorer();
+        }
+        self.sidebar.hidden = false;
+        self.sidebar.collapsed = false;
+        self.relayout();
     }
 
     /// Mostra/nasconde l'explorer (Ctrl+B e, pulsante ☰ nella barra delle tab).
@@ -1361,6 +1433,7 @@ impl App {
             MenuCtx::TabItem(pane) => {
                 if self.tabs[self.active].contains(pane) {
                     match header::tab_cmd_from_id(id) {
+                        Some(TabCmd::Replace) => self.swap_pane(pane),
                         Some(TabCmd::Show) => self.show_pane(pane),
                         Some(TabCmd::Background) => self.background_pane(pane),
                         Some(TabCmd::Close) => self.close_pane(pane),
@@ -1373,7 +1446,7 @@ impl App {
                 Some(workspace::MenuChoice::PickWorkspace) => self.toggle_ws_picker(),
                 Some(workspace::MenuChoice::NewWorktree) => self.new_worktree(at),
                 Some(workspace::MenuChoice::OpenWorktree(i)) => self.open_worktree(i, at),
-                Some(workspace::MenuChoice::Workspace) => self.ask_new_workspace(at),
+                Some(workspace::MenuChoice::Workspace) => self.ask_new_workspace(),
                 None => {}
             },
             MenuCtx::Program { folder } => {
@@ -1392,6 +1465,7 @@ impl App {
             }
             MenuCtx::Explorer(target) => self.explorer.menu_action(&target, id, self.theme),
             MenuCtx::Session(s) => self.session_menu_action(&s, id),
+            MenuCtx::SessionGroup(name) => self.session_group_menu_action(&name, id),
             MenuCtx::ApiForm => {
                 self.explorer.form_menu(id);
                 self.relayout();
@@ -1843,6 +1917,42 @@ impl App {
         self.save();
     }
 
+    /// Click sulla tab di un terminale in background, «Sostituisci al terminale attivo»: prende la
+    /// foglia di quello con il focus (che passa in background al suo posto fra le tab) e il
+    /// focus. Se la pagina non ha terminali visibili entra come con «Mostra».
+    fn swap_pane(&mut self, id: PaneId) {
+        let tab = &self.tabs[self.active];
+        if !tab.parked.contains(&id) {
+            return;
+        }
+        if !self.panes.contains_key(&tab.layout.focus) {
+            self.show_pane(id);
+            return;
+        }
+        if let Some(p) = self.focused() {
+            p.focus_event(false);
+        }
+        let Some(out) = self.tabs[self.active].swap_focused(id) else {
+            if let Some(p) = self.focused() {
+                p.focus_event(true);
+            }
+            return;
+        };
+        if let Some(p) = self.panes.get_mut(&id) {
+            p.vt.refresh();
+        }
+        if let Some(p) = self.panes.get_mut(&out) {
+            p.vt.refresh();
+        }
+        if let Some(p) = self.focused() {
+            p.focus_event(true);
+        }
+        self.status_msg = crate::entity::i18n::fill("«{}» è in background", &[&self.pane_name(out)]);
+        self.relayout();
+        self.update_title();
+        self.save();
+    }
+
     /// Verso dello split per affiancare un terminale a `target`: accanto se il riquadro è più
     /// largo che alto, sotto altrimenti.
     fn split_axis(&self, target: PaneId) -> Axis {
@@ -1996,6 +2106,7 @@ impl App {
             self.active = self.active.saturating_sub(1).min(self.tabs.len() - 1);
         }
         if was_active {
+            self.restore_workspace_doc();
             if let Some(p) = self.focused() {
                 p.focus_event(true);
             }
@@ -2037,12 +2148,14 @@ impl App {
         self.save();
     }
 
-    /// Nuovo workspace: finestra di scelta della cartella, poi il menu del programma (con la voce
-    /// «Nessun terminale») aperto in `at`.
-    fn ask_new_workspace(&mut self, at: (f32, f32)) {
+    /// Nuovo workspace: finestra di scelta della cartella, poi il workspace nasce subito, vuoto
+    /// (il terminale si apre con il `+` della barra delle tab).
+    fn ask_new_workspace(&mut self) {
         let start = Some(self.tabs[self.active].cwd.clone()).filter(|c| !c.is_empty()).unwrap_or_else(workspace::home);
         if let Some(folder) = self.win.pick_folder(crate::entity::i18n::tr("Nuovo workspace: scegli la cartella"), &start) {
-            self.open_menu(workspace::program_menu(&folder, &self.ssh_launchables()), MenuCtx::Program { folder }, at.0, at.1);
+            self.new_workspace(folder, None);
+            self.tag_new_workspace();
+            self.invalidate();
         }
     }
 
@@ -2068,6 +2181,7 @@ impl App {
                 let name = workspace::default_name(&cwd, &names);
                 self.tabs.push(Tab::new(name, Layout::new(id), cwd));
                 self.switch_tab(self.tabs.len() - 1);
+                self.reveal_workspace_tree();
                 self.save();
             }
             Err(e) => self.status_msg = crate::entity::i18n::fill("nuovo workspace: {}", &[&e]),
@@ -2144,9 +2258,26 @@ impl App {
         self.open_menu(menu, MenuCtx::Plus((x, y)), x, y);
     }
 
-    fn switch_tab(&mut self, idx: usize) {
+    /// Rende attivo il workspace `idx` (unico punto in cui cambia il workspace attivo da azione
+    /// dell'utente). Il documento aperto nell'explorer che non sta nella cartella del nuovo
+    /// workspace si chiude (prima si chiede se salvarlo: annullando il cambio non avviene) e
+    /// viene ricordato dal workspace che si lascia; quello ricordato dal nuovo si riapre.
+    /// False se il cambio è annullato.
+    fn switch_tab(&mut self, idx: usize) -> bool {
         if idx >= self.tabs.len() {
-            return;
+            return false;
+        }
+        if idx != self.active {
+            let doc = self.explorer.current_doc();
+            if doc.as_ref().is_some_and(|d| !self.tabs[idx].holds_doc(d)) {
+                if !self.explorer.confirm_discard() {
+                    return false;
+                }
+                self.explorer.close_documents();
+            }
+            if let Some(old) = self.tabs.get_mut(self.active) {
+                old.remember_doc(doc);
+            }
         }
         if let Some(p) = self.focused() {
             p.focus_event(false);
@@ -2160,8 +2291,20 @@ impl App {
                 p.vt.refresh();
             }
         }
+        self.restore_workspace_doc();
         self.relayout();
         self.update_title();
+        true
+    }
+
+    /// Riapre nell'explorer il documento ricordato dal workspace attivo, se non ne mostra già
+    /// uno e il file esiste ancora.
+    fn restore_workspace_doc(&mut self) {
+        let root = self.tabs[self.active].cwd.clone();
+        let Some(doc) = self.tabs[self.active].take_doc() else { return };
+        if self.explorer.current_doc().is_none() {
+            self.explorer.restore_doc(&doc, std::path::Path::new(&root));
+        }
     }
 
     fn close_tab(&mut self) {
@@ -2713,6 +2856,9 @@ impl App {
                     };
                     self.explorer.set_zoom(z);
                     self.status_msg = format!("zoom del file: {:.0}%", self.explorer.zoom() * 100.0);
+                    // È la stessa grandezza della riga «Testo dell'editor» delle impostazioni.
+                    self.config.editor_zoom = self.explorer.zoom();
+                    let _ = self.config.save();
                     self.invalidate();
                     return;
                 }
@@ -3028,10 +3174,13 @@ impl App {
             0 => self.theme.name.to_string(),
             1 => self.renderer.font_family().to_string(),
             2 => format!("{:.0} pt", self.renderer.font_size()),
-            3 => sound::label(&self.config.sound_done),
-            4 => sound::label(&self.config.sound_blocked),
-            6 => if self.config.usage_bar { "Sì" } else { "No" }.to_string(),
-            7 if self.config.claude_plan.is_empty() => match self.config.claude_plan_detected.as_deref() {
+            3 => format!("{:.0}%", self.explorer.zoom() * 100.0),
+            4 => format!("{:.0}%", self.renderer.icon_scale() * 100.0),
+            5 => format!("{:.0}%", self.renderer.explorer_scale() * 100.0),
+            6 => sound::label(&self.config.sound_done),
+            7 => sound::label(&self.config.sound_blocked),
+            9 => if self.config.usage_bar { "Sì" } else { "No" }.to_string(),
+            10 if self.config.claude_plan.is_empty() => match self.config.claude_plan_detected.as_deref() {
                 Some(id) => format!(
                     "{} · {}",
                     crate::entity::i18n::tr("Automatico"),
@@ -3039,17 +3188,17 @@ impl App {
                 ),
                 None => crate::entity::i18n::tr("Automatico (non rilevato)").to_string(),
             },
-            7 => usage::plan_label(usage::Agent::Claude, &self.config.claude_plan).to_string(),
-            8 => usage::plan_label(usage::Agent::Codex, &self.config.codex_plan).to_string(),
-            9 => crate::boundary::cli::statusline::row_value(self.usage.link_pending),
-            10 => crate::boundary::cli::hook::row_value(self.hook_link_pending),
-            11 => match self.config.link_routing.as_str() {
+            10 => usage::plan_label(usage::Agent::Claude, &self.config.claude_plan).to_string(),
+            11 => usage::plan_label(usage::Agent::Codex, &self.config.codex_plan).to_string(),
+            12 => crate::boundary::cli::statusline::row_value(self.usage.link_pending),
+            13 => crate::boundary::cli::hook::row_value(self.hook_link_pending),
+            14 => match self.config.link_routing.as_str() {
                 "internal" => "browser interno".to_string(),
                 "external" => "browser di sistema".to_string(),
                 _ => "auto (localhost interno)".to_string(),
             },
-            12 => crate::entity::i18n::fill("{} (gli altri in tab)", &[&self.config.max_panes.max(1).to_string()]),
-            13 => crate::entity::i18n::lang().label().to_string(),
+            15 => crate::entity::i18n::fill("{} (gli altri in tab)", &[&self.config.max_panes.max(1).to_string()]),
+            16 => crate::entity::i18n::lang().label().to_string(),
             _ => if self.config.sound_only_unfocused { "Sì" } else { "No (sempre)" }.to_string(),
         }
     }
@@ -3071,6 +3220,14 @@ impl App {
             },
             _ => tr(if sb.writable { "Sì (la sandbox può scrivere)" } else { "No (sola lettura)" }).to_string(),
         }
+    }
+
+    /// Applica la scala del testo degli explorer: formato del renderer e scala condivisa da
+    /// disegno e hit test (altezze delle righe). Il chiamante fa il relayout.
+    fn apply_explorer_scale(&mut self, k: f32) {
+        let k = k.clamp(EXPLORER_SCALE_MIN, EXPLORER_SCALE_MAX);
+        self.renderer.set_explorer_scale(k);
+        crate::boundary::ui::set_explorer_scale(self.renderer.explorer_scale());
     }
 
     fn settings_change(&mut self, row: usize, delta: i32) {
@@ -3111,30 +3268,47 @@ impl App {
                 self.config.font_size = self.renderer.font_size();
                 self.relayout();
             }
-            3 | 4 => {
-                let current = if row == 3 { &self.config.sound_done } else { &self.config.sound_blocked };
+            3 => {
+                // A passi del 10%, partendo dal valore arrotondato (Ctrl+= / Ctrl+- vanno per 1,1×).
+                let z = ((self.explorer.zoom() * 10.0).round() + delta as f32) / 10.0;
+                self.explorer.set_zoom(z);
+                self.config.editor_zoom = self.explorer.zoom();
+            }
+            4 => {
+                let k = ((self.renderer.icon_scale() / ICON_SCALE_STEP).round() + delta as f32) * ICON_SCALE_STEP;
+                self.renderer.set_icon_scale(k.clamp(ICON_SCALE_MIN, ICON_SCALE_MAX));
+                self.config.icon_scale = self.renderer.icon_scale();
+            }
+            5 => {
+                let k = ((self.renderer.explorer_scale() / EXPLORER_SCALE_STEP).round() + delta as f32) * EXPLORER_SCALE_STEP;
+                self.apply_explorer_scale(k);
+                self.config.explorer_text_scale = self.renderer.explorer_scale();
+                self.relayout();
+            }
+            6 | 7 => {
+                let current = if row == 6 { &self.config.sound_done } else { &self.config.sound_blocked };
                 let next = match sound::index_of(current) {
                     Some(i) => cycle(i, sound::CHOICES.len()),
                     None => 0,
                 };
                 let value = sound::CHOICES[next].0.to_string();
                 sound::play(&value); // anteprima
-                if row == 3 {
+                if row == 6 {
                     self.config.sound_done = value;
                 } else {
                     self.config.sound_blocked = value;
                 }
             }
-            5 => self.config.sound_only_unfocused = !self.config.sound_only_unfocused,
-            6 => {
+            8 => self.config.sound_only_unfocused = !self.config.sound_only_unfocused,
+            9 => {
                 self.config.usage_bar = !self.config.usage_bar;
                 self.relayout();
             }
-            7 => self.config.claude_plan = usage::next_plan(usage::Agent::Claude, &self.config.claude_plan, delta),
-            8 => self.config.codex_plan = usage::next_plan(usage::Agent::Codex, &self.config.codex_plan, delta),
-            9 => self.status_msg = crate::boundary::cli::statusline::toggle(&mut self.config, &mut self.usage.link_pending),
-            10 => self.status_msg = crate::boundary::cli::hook::toggle(&mut self.hook_link_pending),
-            11 => {
+            10 => self.config.claude_plan = usage::next_plan(usage::Agent::Claude, &self.config.claude_plan, delta),
+            11 => self.config.codex_plan = usage::next_plan(usage::Agent::Codex, &self.config.codex_plan, delta),
+            12 => self.status_msg = crate::boundary::cli::statusline::toggle(&mut self.config, &mut self.usage.link_pending),
+            13 => self.status_msg = crate::boundary::cli::hook::toggle(&mut self.hook_link_pending),
+            14 => {
                 let next = match self.config.link_routing.as_str() {
                     "auto" => "internal",
                     "internal" => "external",
@@ -3142,8 +3316,8 @@ impl App {
                 };
                 self.config.link_routing = next.to_string();
             }
-            12 => self.config.max_panes = (self.config.max_panes.max(1) as i32 + delta).clamp(1, 12) as usize,
-            13 => {
+            15 => self.config.max_panes = (self.config.max_panes.max(1) as i32 + delta).clamp(1, 12) as usize,
+            16 => {
                 let next = if crate::entity::i18n::lang() == crate::entity::i18n::Lang::It {
                     crate::entity::i18n::Lang::En
                 } else {
@@ -3182,10 +3356,18 @@ impl App {
         true
     }
 
+    /// Passo verticale delle righe del pannello impostazioni: 44 DIP, ridotto se con tutte le
+    /// righe il pannello non starebbe nella finestra.
+    fn settings_pitch(&self) -> f32 {
+        let (_, h) = self.client_dip();
+        let n = SETTINGS_ROWS.len().max(SANDBOX_ROWS.len()) as f32;
+        ((h - 20.0 - 124.0) / n).clamp(30.0, 44.0)
+    }
+
     fn settings_rect(&self) -> Rect {
         let (w, h) = self.client_dip();
         let pw = 560.0_f32.min(w - 40.0);
-        let ph = 70.0 + SETTINGS_ROWS.len().max(SANDBOX_ROWS.len()) as f32 * 44.0 + 54.0;
+        let ph = 70.0 + SETTINGS_ROWS.len().max(SANDBOX_ROWS.len()) as f32 * self.settings_pitch() + 54.0;
         Rect::new((w - pw) / 2.0, ((h - ph) / 2.0).max(10.0), pw, ph)
     }
 
@@ -3205,7 +3387,7 @@ impl App {
             self.invalidate();
             return;
         }
-        let row = ((y - r.y - 60.0) / 44.0).floor();
+        let row = ((y - r.y - 60.0) / self.settings_pitch()).floor();
         if row < 0.0 || row as usize >= self.settings_rows().len() {
             return;
         }
@@ -3253,9 +3435,10 @@ impl App {
         let empty = self.empty_state();
         let ws_closable = !empty && self.tabs[self.active].keep(|id| self.panes.contains_key(&id));
         let no_terminals = !empty && self.active_without_terminals();
+        let ws_letter = self.ws_letter_rect();
         let (ws_name, ws_folder, ws_dot) = if ws_sel.w > 0.0 && empty {
             (crate::entity::i18n::tr("nessun workspace").to_string(), String::new(), None)
-        } else if ws_sel.w > 0.0 {
+        } else if ws_sel.w > 0.0 || ws_letter.w > 0.0 {
             let tab = &self.tabs[self.active];
             let ids = tab.all_panes();
             let urgent = workspace::urgent(ids.iter().filter_map(|id| self.panes.get(id).and_then(|p| p.state.as_deref())));
@@ -3287,13 +3470,20 @@ impl App {
         let usage_panel = self.usage_panel.view(&self.config, client_w, client_h);
         let settings = self.settings.map(|row| (row, self.settings_rect(), (0..self.settings_rows().len()).map(|i| self.settings_value(i)).collect::<Vec<_>>()));
         let settings_page = self.settings_page;
+        let settings_pitch = self.settings_pitch();
         let settings_rows = self.settings_rows();
         let settings_tabs = settings.as_ref().map(|(_, r, _)| (self.settings_page, self.settings_tab_rects(*r)));
         let ssh_view = (self.settings.is_some() && self.settings_page == SETTINGS_PAGE_SSH).then(|| self.ssh_view());
         let browser_errors_view = self.browser_errors.view(&browser::console_errors(), client_w, client_h);
         let sub_panel_view = self.sub_panel_view(client_w, client_h);
-        let explorer_cwd = self.focused().map(|p| p.cwd.clone()).unwrap_or_default();
+        // Radice dell'albero: cartella del pane attivo, o del workspace se non ha terminali.
+        let explorer_cwd = self
+            .focused()
+            .map(|p| p.cwd.clone())
+            .filter(|c| !c.is_empty())
+            .unwrap_or_else(|| if empty { String::new() } else { self.tabs[self.active].cwd.clone() });
         self.explorer.sync(&explorer_cwd);
+        let tip = self.tip.shown.clone();
         let explorer = &mut self.explorer;
         let _ = self.renderer.frame(self.win, hex(t.base), |d| {
             // Riga «WORKSPACE» con il pulsante «/»; in compressa resta la striscia col ».
@@ -3303,7 +3493,7 @@ impl App {
                 if sidebar.collapsed {
                     let g = "»";
                     let gw = d.r.ui_text_width(g);
-                    d.ui_text(g, (ws_label.w - gw) / 2.0, ws_label.y + 6.0, ws_label.w, 20.0, hex(t.muted));
+                    d.icon(g, (ws_label.w - gw) / 2.0, ws_label.y + 6.0, ws_label.w, 20.0, hex(t.muted));
                 } else {
                     d.ui_text(crate::entity::i18n::tr("WORKSPACE"), ws_label.x + 12.0, ws_label.y + 6.0, ws_label.w - 44.0 - WS_BTN_W, 20.0, hex(t.muted));
                     // «+»: nuovo workspace (cartella, poi programma).
@@ -3311,8 +3501,18 @@ impl App {
                     if ws_add_hover {
                         d.fill(ax, ws_label.y + 3.0, WS_BTN_W, ws_label.h - 7.0, hex(t.surface));
                     }
-                    d.ui_text("+", ax + 7.0, ws_label.y + 4.0, WS_BTN_W, 20.0, hex(if ws_add_hover { t.fg } else { t.muted }));
-                    d.ui_text("«", ws_label.x + ws_label.w - 24.0, ws_label.y + 4.0, ws_label.w, 20.0, hex(t.muted));
+                    d.icon("+", ax + 7.0, ws_label.y + 4.0, WS_BTN_W, 20.0, hex(if ws_add_hover { t.fg } else { t.muted }));
+                    d.icon("«", ws_label.x + ws_label.w - 24.0, ws_label.y + 4.0, ws_label.w, 20.0, hex(t.muted));
+                }
+            }
+            // Colonna compressa: iniziale del workspace attivo in un riquadro con l'accento e pallino di stato.
+            if ws_letter.w > 0.0 {
+                d.fill(ws_letter.x, ws_letter.y, ws_letter.w, ws_letter.h, hex(t.accent));
+                let letter: String = ws_name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
+                let lw = d.r.ui_text_width(&letter);
+                d.ui_text(&letter, ws_letter.x + (ws_letter.w - lw) / 2.0, ws_letter.y + 4.0, ws_letter.w, 20.0, hex(t.base));
+                if let Some(c) = ws_dot {
+                    d.fill(ws_letter.x + ws_letter.w - 7.0, ws_letter.y - 3.0, 9.0, 9.0, c);
                 }
             }
             // Selettore del workspace sotto l'etichetta (apre il popup con la lista).
@@ -3322,7 +3522,7 @@ impl App {
                 if ws_sel_hover {
                     d.fill(ws_sel.x, ws_sel.y, ws_sel.w, ws_sel.h - 1.0, hex(t.surface).with_alpha(0.4));
                 }
-                d.ui_text("▾", ws_sel.x + 10.0, ws_sel.y + 8.0, 16.0, 20.0, hex(t.muted));
+                d.icon("▾", ws_sel.x + 10.0, ws_sel.y + 8.0, 16.0, 20.0, hex(t.muted));
                 d.fill(ws_sel.x + 28.0, ws_sel.y + 14.0, 8.0, 8.0, ws_dot.unwrap_or(hex(t.muted)));
                 let name_w = d.r.ui_text_width(&ws_name);
                 // Con la «×» il testo si ferma prima del pulsante.
@@ -3340,7 +3540,7 @@ impl App {
                     if ws_close_hover {
                         d.fill(cx, ws_sel.y + 6.0, WS_BTN_W, ws_sel.h - 13.0, hex(t.surface));
                     }
-                    d.ui_text("×", cx + 7.0, ws_sel.y + 8.0, WS_BTN_W, 20.0, hex(if ws_close_hover { t.err } else { t.muted }));
+                    d.icon("×", cx + 7.0, ws_sel.y + 8.0, WS_BTN_W, 20.0, hex(if ws_close_hover { t.err } else { t.muted }));
                 }
             }
             // Barra delle tab.
@@ -3373,7 +3573,7 @@ impl App {
                     d.fill(cr.x, cr.y + 4.0, cr.w, cr.h - 8.0, hex(t.base));
                 }
                 let gw = d.r.ui_text_width("×");
-                d.ui_text("×", cr.x + (cr.w - gw) / 2.0, r.y + 4.0, cr.w, r.h, hex(if over { t.err } else { t.muted }));
+                d.icon("×", cr.x + (cr.w - gw) / 2.0, r.y + 4.0, cr.w, r.h, hex(if over { t.err } else { t.muted }));
             }
             // Terminali che non ci stanno: pulsante del menu con tutti i terminali.
             if let Some((r, hidden)) = &tab_bar.more {
@@ -3381,8 +3581,8 @@ impl App {
                 d.ui_text(&format!("» {hidden}"), r.x + 8.0, r.y + 4.0, r.w - 8.0, r.h, hex(t.fg));
             }
             let end = tab_bar.end;
-            d.ui_text("+", end + 10.0, 5.0, PLUS_W, TAB_H, hex(t.muted));
-            d.ui_text("▾", end + PLUS_W + 4.0, 5.0, MENU_W, TAB_H, hex(t.muted));
+            d.icon("+", end + 10.0, 5.0, PLUS_W, TAB_H, hex(t.muted));
+            d.icon("▾", end + PLUS_W + 4.0, 5.0, MENU_W, TAB_H, hex(t.muted));
 
             // Colonna destra: agenti in alto (la sezione git la disegna l'explorer in fondo).
             if agents_w > 0.0 {
@@ -3459,11 +3659,13 @@ impl App {
             }
 
             // Pulsante impostazioni.
-            d.ui_text("⚙", client_w - 26.0, 4.0, 24.0, TAB_H, hex(t.muted));
-            // Pulsante explorer.
-            d.ui_text("☰", client_w - 52.0, 4.0, 24.0, TAB_H, hex(if explorer.visible { t.accent } else { t.muted }));
+            d.icon("⚙", client_w - 26.0, 4.0, 24.0, TAB_H, hex(t.muted));
+            // Pulsante esplora file: due documenti sovrapposti (src/boundary/ui/icons.rs),
+            // ingrandito con la scala delle icone attorno al centro di sempre.
+            let fe = 14.0 * d.icon_scale();
+            crate::boundary::ui::icons::file_explorer(d, client_w - 47.0 - fe / 2.0, 13.0 - fe / 2.0, fe, hex(if explorer.visible { t.accent } else { t.muted }), hex(t.mantle));
             // Pulsante pannello consumo (src/usage_panel.rs).
-            d.ui_text("◔", client_w - 78.0, 4.0, 24.0, TAB_H, hex(if usage_panel.is_some() { t.accent } else { t.muted }));
+            d.icon("◔", client_w - 78.0, 4.0, 24.0, TAB_H, hex(if usage_panel.is_some() { t.accent } else { t.muted }));
             if let Some(v) = &usage_panel {
                 crate::boundary::ui::usage_panel::draw(d, t, v, client_w, client_h);
             }
@@ -3497,17 +3699,18 @@ impl App {
                 ssh_settings::draw(d, t, *r, v);
             } else if let Some((sel, r, values)) = &settings {
                 for (i, label) in settings_rows.iter().enumerate() {
-                    let ry = r.y + 60.0 + i as f32 * 44.0;
+                    let ry = r.y + 60.0 + i as f32 * settings_pitch;
+                    let ty = ry + (settings_pitch - 22.0) / 2.0;
                     if i == *sel {
-                        d.fill(r.x + 8.0, ry, r.w - 16.0, 40.0, hex(t.surface));
-                        d.fill(r.x + 8.0, ry, 3.0, 40.0, hex(t.accent));
+                        d.fill(r.x + 8.0, ry, r.w - 16.0, settings_pitch - 4.0, hex(t.surface));
+                        d.fill(r.x + 8.0, ry, 3.0, settings_pitch - 4.0, hex(t.accent));
                     }
-                    d.ui_text(label, r.x + 22.0, ry + 11.0, r.w * 0.5 - 22.0, 20.0, hex(t.fg));
+                    d.ui_text(label, r.x + 22.0, ty, r.w * 0.5 - 22.0, 20.0, hex(t.fg));
                     let vx = r.x + r.w * 0.52;
                     let arrows = hex(if i == *sel { t.accent } else { t.muted });
-                    d.ui_text("◀", vx, ry + 11.0, 20.0, 20.0, arrows);
-                    d.ui_text(&values[i], vx + 26.0, ry + 11.0, r.w * 0.48 - 70.0, 20.0, hex(t.fg));
-                    d.ui_text("▶", r.x + r.w - 34.0, ry + 11.0, 20.0, 20.0, arrows);
+                    d.ui_text("◀", vx, ty, 20.0, 20.0, arrows);
+                    d.ui_text(&values[i], vx + 26.0, ty, r.w * 0.48 - 70.0, 20.0, hex(t.fg));
+                    d.ui_text("▶", r.x + r.w - 34.0, ty, 20.0, 20.0, arrows);
                 }
                 let fy = r.y + r.h - 40.0;
                 let (help, note) = if settings_page == SETTINGS_PAGE_SANDBOX {
@@ -3541,6 +3744,10 @@ impl App {
             // Menu a comparsa: sopra a tutto.
             if let Some(m) = menu {
                 m.draw(d, t);
+            }
+            // Tooltip del pulsante sotto il mouse (src/control/app/tooltip.rs), anche sopra i menu.
+            if let Some((r, text)) = &tip {
+                crate::boundary::ui::tooltip::draw(d, t, *r, text);
             }
         });
         self.win.validate();

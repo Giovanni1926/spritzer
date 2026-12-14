@@ -66,6 +66,8 @@ di ripresa in `Program::command_line` e l'icona.
 | Costo | Thread `sessions` di sfondo; di ogni file si leggono solo testa e coda (64 KB), con cache per (percorso, dimensione, mtime). Nuova scansione al cambio di cartella, con ⟳, e ogni 5 s solo con la sezione aperta. |
 | Dove | Sezione **SESSIONI** in fondo alla colonna dell'albero (≤ 40 % dell'altezza), gruppi per agente comprimibili, sezione intera comprimibile. |
 | Click | Sessione già in un pane → fuoco a quel pane; altrimenti nuovo pane che la riprende, nella cartella della sessione. |
-| Tasto destro | Riprendi · Fork · Vai al terminale · Copia id. |
+| Tasto destro | Riprendi · Fork · Vai al terminale · Sposta nel gruppo ▸ · Togli dal gruppo · Copia id · Elimina sessione. |
+| Eliminazione | Con conferma nel popup del tema. Claude Code: il `.jsonl` e la cartella omonima dei subagent; Codex: il file rollout. Rifiutata (avviso) se la sessione è attiva o aperta in un pane. Il nome del file deve corrispondere all'id (Claude) o essere un `rollout-*.jsonl` (Codex). |
+| Gruppi | Creati dall'utente, per cartella del workspace, in `%APPDATA%\spritzer\sessions.json` (`{"v":1,"folders":{"<cartella in minuscolo>":{"groups":[{"name":…,"sessions":["claude:<id>",…]}]}}}`). Modello in `src/entity/session_groups.rs`, disco in `src/boundary/system/session_groups.rs`. Sotto-intestazioni comprimibili prima delle sessioni senza gruppo; tasto destro sull'intestazione: Rinomina · Elimina gruppo (le sessioni tornano senza gruppo). Lo stato aperto/chiuso dei gruppi non si salva. |
 | Pane ripreso al riavvio | `Program::Resume` si salva in `layout.json`: al riavvio riprende la stessa sessione. Un **fork** si salva come agente semplice (rilanciarlo creerebbe un nuovo fork a ogni avvio). |
 | Formati non documentati | Se un record cambia nome si perde solo il titolo (si ricade sul primo messaggio o sull'id); se `sessions\<pid>.json` sparisce si perde solo il pallino «attiva». |

@@ -18,7 +18,15 @@ pub struct Config {
     #[serde(default = "default_language")]
     pub language: String,
     pub font_family: String,
+    /// Testo dei terminali, in punti.
     pub font_size: f32,
+    /// Testo di editor, anteprima e visualizzatori dell'explorer: fattore sul testo dei
+    /// terminali (1.0 = uguale; è lo zoom del file di Ctrl+= / Ctrl+-).
+    pub editor_zoom: f32,
+    /// Grandezza delle icone dell'interfaccia (1.0 = normale).
+    pub icon_scale: f32,
+    /// Grandezza del testo di albero dei file, git, colonna agenti e sessioni (1.0 = normale).
+    pub explorer_text_scale: f32,
     /// Suono quando un agente finisce (`done`): id da `sound::CHOICES` o percorso di un .wav.
     pub sound_done: String,
     /// Suono quando un agente attende il tuo input (`blocked`).
@@ -122,6 +130,9 @@ impl Default for Config {
             language: default_language(),
             font_family: "Cascadia Mono".into(),
             font_size: 11.0,
+            editor_zoom: 1.0,
+            icon_scale: 1.0,
+            explorer_text_scale: 1.0,
             sound_done: "spritzer:drop".into(),
             sound_blocked: "spritzer:bell".into(),
             sound_only_unfocused: false,
@@ -229,6 +240,10 @@ mod tests {
         let partial: Config = toml::from_str("font_size = 14.0").unwrap();
         assert_eq!(partial.font_size, 14.0);
         assert_eq!(partial.theme, Config::default().theme);
+        // File di prima delle grandezze di editor e icone: aspetto invariato.
+        assert_eq!((partial.editor_zoom, partial.icon_scale, partial.explorer_text_scale), (1.0, 1.0, 1.0));
+        let sized = Config { editor_zoom: 1.3, icon_scale: 1.2, explorer_text_scale: 1.4, ..Default::default() };
+        assert_eq!(toml::from_str::<Config>(&toml::to_string_pretty(&sized).unwrap()).unwrap(), sized);
     }
 
     #[test]

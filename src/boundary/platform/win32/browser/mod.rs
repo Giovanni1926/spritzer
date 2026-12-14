@@ -120,6 +120,13 @@ static BOUNDS: Mutex<(i32, i32, i32, i32)> = Mutex::new((0, 0, 800, 600));
 /// disegnati sopra il pannello (menu, launcher, editor a comparsa, pannelli): lì il browser viene
 /// ritagliato, così l'app li mostra e riceve i click.
 static CUTOUTS: Mutex<Vec<(i32, i32, i32, i32)>> = Mutex::new(Vec::new());
+/// Pulsante della barra sotto il mouse (rettangolo nella finestra ospite in pixel fisici e testo
+/// italiano): il tooltip lo disegna l'app, come i suoi, ritagliando il browser.
+static TOOL_TIP: Mutex<Option<ToolTip>> = Mutex::new(None);
+
+/// Pulsante della barra per il tooltip: (x, y, w, h) in pixel fisici della finestra ospite e
+/// testo italiano da tradurre.
+pub type ToolTip = ((i32, i32, i32, i32), &'static str);
 
 enum Command {
     Navigate(String),
@@ -559,6 +566,12 @@ pub fn all_notes_markdown(include_resolved: bool) -> String {
 /// Errori di console e di rete catturati finora.
 pub fn console_errors() -> Vec<String> {
     CONSOLE_ERRORS.lock().unwrap().clone()
+}
+
+/// Pulsante della barra del browser sotto il mouse, per il tooltip. Quando cambia il browser
+/// sveglia l'app (`set_notify`).
+pub fn hovered_tool() -> Option<ToolTip> {
+    *TOOL_TIP.lock().unwrap()
 }
 
 fn notify() {
@@ -1217,6 +1230,42 @@ impl Browser {
         None
     }
 
+    /// Pubblica il pulsante sotto il mouse per il tooltip dell'app (solo da pannello: la finestra
+    /// separata non ha l'app sopra). `None` = nessun tooltip (mouse fuori, click).
+    fn set_tool_tip(&self, hover: Option<Hit>) {
+        let tip = match hover {
+            Some(Hit::Tool(t)) if self.docked() => {
+                let r = self.tool_rect(t, self.client_size().0);
+                let (bx, by, _, _) = *BOUNDS.lock().unwrap();
+                let text = match t {
+                    Tool::Back => "Indietro",
+                    Tool::Fwd => "Avanti",
+                    Tool::Reload if self.loading => "Interrompi il caricamento",
+                    Tool::Reload => "Ricarica la pagina",
+                    Tool::Annotate => "Annota la pagina",
+                    Tool::Dev => "Strumenti di sviluppo (F12)",
+                    Tool::Errors => "Errori di console e rete",
+                    Tool::Close => "Chiudi il browser",
+                };
+                Some(((bx + r.left, by + r.top, r.right - r.left, r.bottom - r.top), text))
+            }
+            Some(Hit::ClosePanel) if self.docked() => {
+                let (w, h) = self.client_size();
+                let r = self.panel_rect(w, h).map(|p| self.close_rect(&p)).unwrap_or_default();
+                let (bx, by, _, _) = *BOUNDS.lock().unwrap();
+                Some(((bx + r.left, by + r.top, r.right - r.left, r.bottom - r.top), "Chiudi il pannello degli errori"))
+            }
+            _ => None,
+        };
+        let changed = {
+            let mut cur = TOOL_TIP.lock().unwrap();
+            std::mem::replace(&mut *cur, tip) != tip
+        };
+        if changed {
+            notify();
+        }
+    }
+
     // ---------- azioni ----------
 
     fn command(&mut self, cmd: Command) {
@@ -1294,6 +1343,7 @@ impl Browser {
     }
 
     fn hide(&self) {
+        self.set_tool_tip(None);
         self.set_visible(false);
         unsafe { let _ = ShowWindow(self.hwnd, SW_HIDE); }
         OPEN.store(false, Ordering::SeqCst);
@@ -1710,6 +1760,8 @@ impl Browser {
             }
             WM_LBUTTONDOWN => {
                 let p = pt_from_lp(lp);
+                // Al click il tooltip sparisce (torna solo passando su un altro pulsante).
+                self.set_tool_tip(None);
                 match self.hit(&p) {
                     Some(Hit::Tool(t)) => {
                         self.blur_addr(true);
@@ -1745,6 +1797,7 @@ impl Browser {
                 let new_hover = self.hit(&p);
                 if new_hover != self.hover {
                     self.hover = new_hover;
+                    self.set_tool_tip(new_hover);
                     self.invalidate();
                 }
                 let mut tme = TRACKMOUSEEVENT {
@@ -1757,6 +1810,7 @@ impl Browser {
                 Some(LRESULT(0))
             }
             WM_MOUSELEAVE => {
+                self.set_tool_tip(None);
                 if self.hover.take().is_some() {
                     self.invalidate();
                 }

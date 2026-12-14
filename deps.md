@@ -30,6 +30,7 @@ Scaricate nella cache di Zig (`%LOCALAPPDATA%\zig\p`). Dove la rete blocca il fe
 | `merman-resvg` (come `resvg`) | =0.50.1 | immagini SVG dell'anteprima (badge dei README) |
 | `flate2` | 1.1.11 | file di unkernel compressi nell'eseguibile (Linux sandbox) |
 | `base64` | 0.23.1 | byte del terminale fra l'app e la pagina WebView2 della sandbox |
+| `roxmltree` | 0.21.3 | parser dei WSDL dell'API explorer (`src/entity/soap.rs`); già nel grafo via resvg/usvg |
 | `windows` | 0.101.0 | Win32, Direct2D, DirectWrite, DWM, ConPTY, Job Object, COM, Shell, audio, WinHTTP, registro |
 | `webview2-com` | 0.39.1 | WebView2 (browser di debug e Linux sandbox) |
 | `windows` (come `webview2_windows`) | 0.62.2 | seconda copia del crate `windows`, richiesta da `webview2-com` |
@@ -42,7 +43,7 @@ Build-dependency:
 
 ## Crate transitive
 
-`Cargo.lock` contiene 247 pacchetti. L'elenco completo, con versione, licenza e testo integrale,
+`Cargo.lock` contiene 247 pacchetti (270 righe uniche `cargo tree -e normal` per Windows con `mermaid`, 124 con `--no-default-features`; studio in [docs/STUDIO-DIPENDENZE.md](docs/STUDIO-DIPENDENZE.md)). L'elenco completo, con versione, licenza e testo integrale,
 è in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), generato da `scripts/package.ps1` con
 [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --locked --features cli`).
 Le licenze ammesse sono in [about.toml](about.toml): una crate con una licenza diversa fa fallire

@@ -5,6 +5,7 @@
 use crate::boundary::system::git::{Kind, RepoStatus};
 use crate::entity::layout::Rect;
 use crate::boundary::platform::gfx::{Draw, hex};
+use crate::boundary::ui::es;
 use crate::entity::theme::Theme;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -13,6 +14,14 @@ use crate::entity::geom::Color;
 
 const HEAD_H: f32 = 26.0;
 const ROW_H: f32 = 20.0;
+
+fn head_h() -> f32 {
+    crate::boundary::ui::es(HEAD_H)
+}
+
+fn row_h() -> f32 {
+    crate::boundary::ui::es(ROW_H)
+}
 /// Righe di file mostrate al massimo (le altre si scorrono con la rotella).
 const MAX_ROWS: usize = 8;
 
@@ -88,19 +97,19 @@ impl GitView {
     /// Altezza della sezione dentro un pannello alto `panel_h`.
     pub fn height(&self, panel_h: f32) -> f32 {
         let rows = self.repo.status.changes.len().clamp(1, MAX_ROWS);
-        (HEAD_H + rows as f32 * ROW_H + 8.0).min(panel_h * 0.45).max(HEAD_H)
+        (head_h() + rows as f32 * row_h() + 8.0).min(panel_h * 0.45).max(head_h())
     }
 
     fn rows_fit(r: Rect) -> usize {
-        ((r.h - HEAD_H - 4.0) / ROW_H).floor().max(0.0) as usize
+        ((r.h - head_h() - 4.0) / row_h()).floor().max(0.0) as usize
     }
 
     /// Riga della lista sotto il punto (indice in `changes`).
     pub fn row_at(&self, r: Rect, x: f32, y: f32) -> Option<usize> {
-        if !r.contains(x, y) || y < r.y + HEAD_H {
+        if !r.contains(x, y) || y < r.y + head_h() {
             return None;
         }
-        let i = self.scroll + ((y - r.y - HEAD_H) / ROW_H).floor() as usize;
+        let i = self.scroll + ((y - r.y - head_h()) / row_h()).floor() as usize;
         if i >= self.scroll + Self::rows_fit(r) || i >= self.repo.status.changes.len() {
             return None;
         }
@@ -160,11 +169,11 @@ pub fn draw_mark(d: &mut Draw, t: &Theme, mark: Mark, x1: f32, y: f32, row_h: f3
     match mark {
         Mark::File(k) => {
             let c = kind_color(t, k);
-            d.ui_text(k.letter(), x1 - 16.0, y + 3.0, 14.0, row_h, c);
+            d.etext(k.letter(), x1 - es(16.0), y + es(3.0), es(14.0), row_h, c);
             Some(c)
         }
         Mark::Dir => {
-            d.fill(x1 - 12.0, y + row_h / 2.0 - 2.5, 5.0, 5.0, hex(t.warn).with_alpha(0.8));
+            d.fill(x1 - es(12.0), y + row_h / 2.0 - es(2.5), es(5.0), es(5.0), hex(t.warn).with_alpha(0.8));
             None
         }
     }
@@ -192,45 +201,45 @@ pub fn draw_git_section(d: &mut Draw, t: &Theme, r: Rect, view: &GitView, select
     if view.repo.linked {
         head.push_str(" · worktree");
     }
-    d.ui_text(&head, r.x + 12.0, r.y + 6.0, r.w - 50.0, 20.0, hex(t.muted));
+    d.etext(&head, r.x + 12.0, r.y + es(6.0), r.w - 50.0, es(20.0), hex(t.muted));
     if n > 0 {
-        d.ui_text(&n.to_string(), r.x + r.w - 34.0, r.y + 6.0, 28.0, 20.0, hex(t.muted));
+        d.etext(&n.to_string(), r.x + r.w - 34.0, r.y + es(6.0), 28.0, es(20.0), hex(t.muted));
     }
-    let top = r.y + HEAD_H;
+    let top = r.y + head_h();
     if n == 0 {
-        d.ui_text("nessuna modifica", r.x + 12.0, top, r.w - 24.0, ROW_H, hex(t.muted));
+        d.etext("nessuna modifica", r.x + 12.0, top, r.w - 24.0, row_h(), hex(t.muted));
     }
     let fit = GitView::rows_fit(r);
     let sel_key = selected.map(crate::boundary::system::git::path_key);
     for (row, c) in st.changes.iter().skip(view.scroll).take(fit).enumerate() {
-        let y = top + row as f32 * ROW_H;
+        let y = top + row as f32 * row_h();
         let abs = view.repo.root.join(c.path.replace('/', "\\"));
         let is_sel = sel_key.as_ref().is_some_and(|s| *s == crate::boundary::system::git::path_key(&abs));
-        let is_hov = hover.is_some_and(|(hx, hy)| hx >= r.x && hx < r.x + r.w && hy >= y && hy < y + ROW_H);
+        let is_hov = hover.is_some_and(|(hx, hy)| hx >= r.x && hx < r.x + r.w && hy >= y && hy < y + row_h());
         if is_sel {
-            d.fill(r.x + 1.0, y, r.w - 1.0, ROW_H, hex(t.surface));
-            d.fill(r.x + 1.0, y, 3.0, ROW_H, hex(t.accent));
+            d.fill(r.x + 1.0, y, r.w - 1.0, row_h(), hex(t.surface));
+            d.fill(r.x + 1.0, y, 3.0, row_h(), hex(t.accent));
         } else if is_hov {
-            d.fill(r.x + 1.0, y, r.w - 1.0, ROW_H, hex(t.surface).with_alpha(0.5));
+            d.fill(r.x + 1.0, y, r.w - 1.0, row_h(), hex(t.surface).with_alpha(0.5));
         }
         let col = kind_color(t, c.kind);
-        d.ui_text(c.kind.letter(), r.x + 12.0, y + 1.0, 14.0, ROW_H, col);
+        d.etext(c.kind.letter(), r.x + 12.0, y + es(1.0), es(14.0), row_h(), col);
         let path = c.path.trim_end_matches('/');
         let (dir, name) = match path.rfind('/') {
             Some(i) => (&path[..i], &path[i + 1..]),
             None => ("", path),
         };
         let name = if c.path.ends_with('/') { format!("{name}/") } else { name.to_string() };
-        let name_w = d.r.ui_text_width(&name);
+        let name_w = d.r.etext_width(&name);
         let fg = if c.kind == Kind::Deleted { hex(t.muted) } else { hex(t.fg) };
-        d.ui_text(&name, r.x + 28.0, y + 1.0, r.w - 36.0, ROW_H, fg);
-        if !dir.is_empty() && 28.0 + name_w + 8.0 < r.w - 8.0 {
-            d.ui_text(dir, r.x + 28.0 + name_w + 8.0, y + 1.0, r.w - 44.0 - name_w, ROW_H, hex(t.muted));
+        d.etext(&name, r.x + es(28.0), y + es(1.0), r.w - 36.0, row_h(), fg);
+        if !dir.is_empty() && es(28.0) + name_w + 8.0 < r.w - 8.0 {
+            d.etext(dir, r.x + es(28.0) + name_w + 8.0, y + es(1.0), r.w - es(28.0) - 16.0 - name_w, row_h(), hex(t.muted));
         }
     }
     if n > fit && fit > 0 {
         // Barra di scorrimento sottile.
-        let track = fit as f32 * ROW_H;
+        let track = fit as f32 * row_h();
         let h = (track * fit as f32 / n as f32).max(10.0);
         let y = top + (track - h) * view.scroll as f32 / (n - fit) as f32;
         d.fill(r.x + r.w - 4.0, y, 3.0, h, hex(t.surface));
