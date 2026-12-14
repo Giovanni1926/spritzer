@@ -13,7 +13,10 @@ permissions:
 
 jobs:
   windows-x64:
-    runs-on: windows-latest
+    # Non windows-latest: ha Visual Studio 2026 (MSVC 14.52), la cui libreria C++ richiede
+    # Clang 22, mentre Zig 0.15.2 compila simdutf (libghostty) con un Clang più vecchio
+    # (errore STL1000). windows-2022 ha Visual Studio 2022, come l'ambiente di sviluppo.
+    runs-on: windows-2022
     env:
       CARGO_TERM_COLOR: always
     steps:
