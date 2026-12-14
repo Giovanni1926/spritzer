@@ -182,13 +182,13 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 
 ## Sessioni agenti
 - [X] Sessioni degli agenti del workspace elencate sotto l'albero dei file (studio in docs/STUDIO-SESSIONI.md) (da verificare)
-  - [X] Studio di fattibilità: dove stanno le sessioni di Claude Code e Codex, titoli, comandi di ripresa e fork (da verificare)
-  - [X] Lettura delle sessioni Claude Code della cartella del workspace (transcript, titolo, sessioni attive) (da verificare)
+  - [X] Studio di fattibilità: dove stanno le sessioni di Claude Code e Codex, titoli, comandi di ripresa e fork
+  - [X] Lettura delle sessioni Claude Code della cartella del workspace (transcript, titolo, sessioni attive)
   - [X] Lettura delle sessioni Codex della cartella del workspace (rollout) (da verificare)
   - [X] Sezione SESSIONI sotto l'albero, raggruppata per agente (Claude Code, Codex), comprimibile (da verificare)
-  - [X] Click su una sessione: nuovo terminale che la riprende (`claude --resume <id>` / `codex resume <id>`) (da verificare)
+  - [X] Click su una sessione: nuovo terminale che la riprende (`claude --resume <id>` / `codex resume <id>`)
   - [X] Fork dal menu contestuale (`claude --resume <id> --fork-session` / `codex fork <id>`) (da verificare)
-  - [X] Sessione già aperta in un terminale: il click porta il fuoco su quel terminale (da verificare)
+  - [X] Sessione già aperta in un terminale: il click porta il fuoco su quel terminale
 
 ## Link e browser di debug
 - [X] Link cliccabili nel terminale (da verificare)
