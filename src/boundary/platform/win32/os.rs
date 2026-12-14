@@ -76,6 +76,42 @@ pub fn wsl_distros() -> (Vec<(String, String)>, Option<String>) {
     (entries, default)
 }
 
+/// `root` e i suoi processi discendenti ancora vivi, dal più vicino (in ampiezza). Vuoto se
+/// l'elenco dei processi non è leggibile.
+pub fn process_tree(root: u32) -> Vec<u32> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    let mut pairs = Vec::new(); // (pid, genitore)
+    // SAFETY: snapshot di sola lettura, chiuso prima di uscire.
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return Vec::new() };
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut ok = Process32FirstW(snap, &mut e).is_ok();
+        while ok {
+            pairs.push((e.th32ProcessID, e.th32ParentProcessID));
+            ok = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    if !pairs.iter().any(|(p, _)| *p == root) {
+        return Vec::new();
+    }
+    let mut out = vec![root];
+    let mut i = 0;
+    while i < out.len() && out.len() < 512 {
+        let parent = out[i];
+        for (p, pp) in &pairs {
+            if *pp == parent && *p != parent && !out.contains(p) {
+                out.push(*p);
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 /// Mostra un errore che impedisce l'avvio (nessuna finestra dell'app esiste ancora).
 pub fn fatal_message(msg: &str) {
     unsafe {
@@ -128,4 +164,23 @@ pub(super) unsafe fn read_copydata<'a>(lp: LPARAM) -> Option<&'a [u8]> {
         return None;
     }
     Some(unsafe { std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn process_tree_contains_children() {
+        let me = std::process::id();
+        let mut child = Command::new("cmd.exe");
+        no_console(child.args(["/c", "ping", "-n", "3", "127.0.0.1"]));
+        let mut child = child.stdout(std::process::Stdio::null()).spawn().unwrap();
+        let tree = process_tree(me);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(tree.first(), Some(&me));
+        assert!(tree.contains(&child.id()), "il figlio è nell'albero");
+        assert!(process_tree(u32::MAX - 2).is_empty(), "processo inesistente");
+    }
 }

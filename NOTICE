@@ -1,0 +1,70 @@
+Spritzer
+Copyright 2026 Giovanni Balzano
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+Source code: https://github.com/Giovanni1926/spritzer
+
+
+Third-party components
+----------------------
+
+spritzer.exe contains, statically linked or embedded, software written by
+others and distributed under its own license. The full list, with every
+license text, is in THIRD-PARTY-NOTICES.md. In short:
+
+- Rust crates from crates.io (Apache-2.0, MIT, BSD, ISC, Zlib, Unicode-3.0,
+  MPL-2.0 and similar permissive licenses), including the Rust standard
+  library.
+- libghostty-vt from Ghostty (MIT), built with Zig, with uucode and the
+  Unicode Character Database, simdutf and Google Highway.
+- unkernel (https://github.com/pithings/unkernel), embedded as compressed
+  data and run by the "Linux sandbox" inside WebView2:
+    * the unkernel JavaScript SDK (MIT, licenses/unkernel/LICENSE-MIT);
+    * a Linux 7.3.8 kernel and a BusyBox 1.37.0 initramfs compiled to
+      WebAssembly (GPL-2.0, licenses/unkernel/LICENSE);
+    * an Alpine Linux root filesystem image (each package under its own
+      license, mostly GPL-2.0, MIT and BSD).
+  These GPL programs are separate works aggregated with Spritzer; they do
+  not change the license of Spritzer's own code.
+
+Spritzer uses, but does not redistribute, Microsoft components that are part
+of Windows or installed separately: Microsoft Edge WebView2 Runtime,
+Direct2D, DirectWrite and ConPTY.
+
+
+Written offer for GPL source code
+---------------------------------
+
+The GPL-2.0 components above are distributed in object form. Their complete
+corresponding source code is published next to every release of Spritzer on
+GitHub (https://github.com/Giovanni1926/spritzer/releases):
+
+- unkernel-8c60aa6-src.tar.gz   unkernel at commit 8c60aa6
+                                (npm package unkernel 0.3.0-261211-8c60aa6),
+                                with its Linux patches and build scripts
+- linux-7.3.8.tar.xz            Linux kernel, from kernel.org
+- busybox-1.37.0.tar.bz2        BusyBox, from busybox.net
+
+The sources of the Alpine Linux packages contained in alpine.erofs (from
+the unkernel GitHub release v0.3.0-261211-8c60aa6) are in the Alpine aports
+repository, https://gitlab.alpinelinux.org/alpine/aports, at the package
+versions listed in the image's /lib/apk/db/installed.
+
+In addition, for at least three years after the last distribution of this
+version of Spritzer, Giovanni Balzano will give any third party, for a
+charge no more than the cost of physically performing the distribution, a
+complete machine-readable copy of the corresponding source code of these
+GPL-2.0 components, including the Alpine packages. To ask for it, open an
+issue at https://github.com/Giovanni1926/spritzer/issues.
+
+
+Trademarks
+----------
+
+"Claude" and "Claude Code" are trademarks of Anthropic, PBC. "Codex" and
+"ChatGPT" are trademarks of OpenAI. "Ghostty" belongs to its respective
+owners. "Windows", "Microsoft Edge" and "WebView2" are trademarks of
+Microsoft Corporation. "Linux" is a registered trademark of Linus Torvalds.
+Spritzer is an independent project and is not affiliated with, endorsed by
+or sponsored by any of them; the names are used only to describe
+compatibility.

@@ -1,0 +1,7 @@
+# Runtime C di MSVC collegato in modo statico: l'eseguibile non richiede vcruntime140.dll
+# (Visual C++ Redistributable) sul PC dell'utente. Verifica: dumpbin /dependents spritzer.exe
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
