@@ -30,6 +30,8 @@ merman = { version = "=0.12.3", optional = true, default-features = false, featu
 flate2 = "1"
 base64 = "0.23"
 resvg = { package = "merman-resvg", version = "=0.50.1", default-features = false, features = ["text", "system-fonts"] }
+# WSDL dell'API explorer (src/entity/soap.rs): già nel grafo tramite resvg/usvg.
+roxmltree = "0.21"
 
 # Adattatore Windows (src/boundary/platform/win32): solo su Windows, così entity, control e
 # widget restano compilabili per altri sistemi quando ci sarà il loro adattatore.
