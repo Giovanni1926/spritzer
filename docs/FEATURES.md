@@ -178,6 +178,22 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Workspace che mostrano branch e worktree nella sidebar (da verificare)
   - [X] Rimozione del worktree alla chiusura del workspace, con conferma (da verificare)
 
+## API explorer (REST e SOAP)
+- [ ] Chiamate REST e SOAP come Postman: ogni chiamata è un file `.http` del progetto (formato dei client REST di VS Code / JetBrains), aperto dall'explorer
+  - [ ] Formato `.http`: lettura tollerante (più richieste `###`, `# @name`, `@var = valore`, URL su più righe, commenti e script conservati) e scrittura canonica, giro lettura → scrittura senza perdite
+  - [ ] Richieste HTTP generiche su WinHTTP (metodo, header, corpo, tempo, header di risposta, nessun rifiuto dei non-2xx)
+  - [ ] Invio in background (thread + risveglio della UI), «Annulla» scarta la risposta
+  - [ ] Vista «Modulo» (predefinita per `.http`/`.rest`) e vista «Sorgente» (editor di testo); il buffer resta l'unica fonte di verità (Salva, annulla, conferma alla chiusura)
+  - [ ] Parte Request: metodo (menu), URL modificabile in linea con `{{var}}` evidenziate, «Invia» / `Ctrl+Invio`, schede Params / Header / Auth / Body / SOAP / Variabili
+  - [ ] Tabelle chiave/valore modificabili in linea (Tab alla cella successiva, ✕ elimina, «+ Aggiungi»); Params sincronizzata con la query dell'URL
+  - [ ] Body: tipo (nessuno / JSON / XML / testo / form) che imposta `Content-Type`, area di testo multiriga, «Formatta»
+  - [ ] Parte Response: stato colorato, tempo, dimensione; schede Body (JSON/XML formattati) / Header / Grezzo; «Copia»; divisore trascinabile
+  - [ ] Variabili `{{nome}}`: `@nome = valore`, ambienti da `http-client.env.json` e `http-client.private.env.json`, `{{$uuid}}`, `{{$timestamp}}`, `{{$randomInt}}`
+  - [ ] Autenticazione: Nessuna / Basic / Bearer, letta e scritta nell'header `Authorization`
+  - [ ] SOAP: versione 1.1/1.2 dagli header, «Importa WSDL…» (URL o file) → operazioni, generazione di busta, `SOAPAction`/`Content-Type` e URL del servizio
+  - [ ] «Salva risposta…»: `<nome>.response.<ext>` accanto alla richiesta
+  - [ ] «Nuova richiesta API…» nel menu contestuale dell'explorer (modello REST o SOAP) ed evidenziazione della sintassi `.http`
+
 ## Link e browser di debug
 - [X] Link cliccabili nel terminale (da verificare)
   - [X] Riconoscimento degli URL nelle righe visibili e dei link OSC 8 (da verificare)
