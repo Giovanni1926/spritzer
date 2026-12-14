@@ -43,6 +43,8 @@ pub enum Wake {
     Browser,
     /// Un'immagine o un diagramma dell'anteprima Markdown è pronto (src/boundary/system/md_assets.rs).
     Assets,
+    /// Sessioni degli agenti nuove per la sezione SESSIONI (src/boundary/system/sessions.rs).
+    Sessions,
 }
 
 /// Maniglia `Send` con cui un thread qualsiasi sveglia il thread UI. Quella vuota

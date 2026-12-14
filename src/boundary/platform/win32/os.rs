@@ -76,14 +76,13 @@ pub fn wsl_distros() -> (Vec<(String, String)>, Option<String>) {
     (entries, default)
 }
 
-/// `root` e i suoi processi discendenti ancora vivi, dal più vicino (in ampiezza). Vuoto se
-/// l'elenco dei processi non è leggibile.
-pub fn process_tree(root: u32) -> Vec<u32> {
+/// Coppie (pid, genitore) dei processi in esecuzione; vuoto se l'elenco non è leggibile.
+fn process_pairs() -> Vec<(u32, u32)> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
     };
-    let mut pairs = Vec::new(); // (pid, genitore)
+    let mut pairs = Vec::new();
     // SAFETY: snapshot di sola lettura, chiuso prima di uscire.
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return Vec::new() };
@@ -95,6 +94,18 @@ pub fn process_tree(root: u32) -> Vec<u32> {
         }
         let _ = CloseHandle(snap);
     }
+    pairs
+}
+
+/// Pid dei processi in esecuzione (vuoto se l'elenco non è leggibile).
+pub fn running_pids() -> std::collections::HashSet<u32> {
+    process_pairs().into_iter().map(|(p, _)| p).collect()
+}
+
+/// `root` e i suoi processi discendenti ancora vivi, dal più vicino (in ampiezza). Vuoto se
+/// l'elenco dei processi non è leggibile.
+pub fn process_tree(root: u32) -> Vec<u32> {
+    let pairs = process_pairs(); // (pid, genitore)
     if !pairs.iter().any(|(p, _)| *p == root) {
         return Vec::new();
     }

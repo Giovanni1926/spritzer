@@ -84,13 +84,13 @@ Un port (macOS, Linux) aggiunge `boundary/platform/<sistema>/` e lo riesporta in
 | `browser` | pannello del browser di debug | WebView2 | wry (WKWebView, WebKitGTK) |
 | `sandbox` | `Sandbox`, `Spec` (Linux sandbox: unkernel, output nell'`Inbox` come la PTY) | WebView2 nascosto + file inclusi | stessa pagina host in wry (JSPI: Chromium; WebKit non ancora) |
 | `sound` | suoni di notifica | `PlaySoundW` | rodio, cpal |
-| `os` | processi senza console, fuso orario, distribuzioni WSL, canale hook → finestra | `CREATE_NO_WINDOW`, `GetTimeZoneInformation`, registro, `WM_COPYDATA` | flag vuoti, `localtime_r`, nessuna distribuzione, socket Unix |
+| `os` | processi senza console, fuso orario, distribuzioni WSL, canale hook → finestra, processi in esecuzione e discendenti (`running_pids`, `process_tree`) | `CREATE_NO_WINDOW`, `GetTimeZoneInformation`, registro, `WM_COPYDATA`, ToolHelp | flag vuoti, `localtime_r`, nessuna distribuzione, socket Unix, `/proc` |
 
 Su un sistema senza adattatore la compilazione si ferma con un `compile_error!` che rimanda a
 questo contratto.
 
 Restano legati a Windows, fuori da `platform`, solo dati e convenzioni: le cartelle
-`%APPDATA%`/`%LOCALAPPDATA%` in `config`, `persist`, `usage` e `statusline`, e i nomi delle shell
+`%APPDATA%`/`%LOCALAPPDATA%` in `config`, `persist`, `usage`, `sessions` e `statusline`, e i nomi delle shell
 (PowerShell, WSL) in `programs`. Un port li sostituisce con le cartelle e le shell del proprio
 sistema.
 

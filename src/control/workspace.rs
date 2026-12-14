@@ -84,9 +84,23 @@ pub enum Program {
     /// Connessione SSH di nome indicato (salvata in `config.toml` o alias di `~/.ssh/config`):
     /// `ssh` con gli argomenti della connessione (src/entity/ssh.rs).
     Ssh(String),
+    /// Sessione esistente di un agente ripresa dalla sezione SESSIONI dell'explorer
+    /// (src/boundary/system/sessions.rs): `agent` è `"claude"` o `"codex"`; con `fork` si apre una
+    /// sessione nuova che parte da quella.
+    Resume { agent: String, id: String, fork: bool },
 }
 
 impl Program {
+    /// Come va salvato in `layout.json`: un fork si salva come agente semplice (rilanciarlo al
+    /// riavvio creerebbe un nuovo fork ogni volta); una ripresa si salva com'è.
+    pub fn persisted(&self) -> Program {
+        match self {
+            Program::Resume { agent, fork: true, .. } if agent == "codex" => Program::Codex,
+            Program::Resume { fork: true, .. } => Program::Claude,
+            p => p.clone(),
+        }
+    }
+
     /// Riga di comando da avviare nella ConPTY nella cartella `cwd`. Claude, Codex e i template
     /// passano da `cmd.exe /d /s /c`, così funzionano anche gli shim `.cmd` di npm; con un
     /// comando vuoto si apre la shell.
@@ -100,6 +114,7 @@ impl Program {
             Program::Sandbox => return "Linux sandbox (unkernel)".into(),
             Program::Template { command, .. } => command.trim().to_string(),
             Program::Ssh(name) => return crate::boundary::system::ssh::command_line(&config.ssh, name),
+            Program::Resume { agent, id, fork } => resume_command(config, agent, id, *fork),
         };
         if !cmd.is_empty() {
             return crate::control::pty::cmd_line(&cmd);
@@ -118,6 +133,8 @@ impl Program {
             Program::Codex => Some("codex"),
             Program::Template { command, .. } => crate::boundary::system::programs::app_from_command(command),
             Program::Ssh(_) => None,
+            Program::Resume { agent, .. } if agent == "codex" => Some("codex"),
+            Program::Resume { .. } => Some("claude-code"),
         }
     }
 
@@ -129,6 +146,24 @@ impl Program {
             Program::Ssh(name) => Some(name),
             _ => None,
         }
+    }
+}
+
+/// Riga di comando che riprende (o, con `fork`, duplica) la sessione `id` dell'agente:
+/// `claude --resume <id> [--fork-session]`, `codex resume|fork <id>`. Vuota (= shell) se l'id non
+/// è valido.
+fn resume_command(config: &Config, agent: &str, id: &str, fork: bool) -> String {
+    use crate::boundary::system::programs::{agent_command, quote_arg};
+    if !crate::boundary::system::sessions::valid_id(id) {
+        return String::new();
+    }
+    let id = quote_arg(id);
+    if agent == "codex" {
+        let base = agent_command(config.codex_command.trim(), false);
+        format!("{base} {} {id}", if fork { "fork" } else { "resume" })
+    } else {
+        let base = agent_command(config.claude_command.trim(), true);
+        format!("{base} --resume {id}{}", if fork { " --fork-session" } else { "" })
     }
 }
 
@@ -751,6 +786,26 @@ mod tests {
         assert_eq!(serde_json::to_value(Program::Claude).unwrap(), "claude");
         assert_eq!(serde_json::to_value(Program::Sandbox).unwrap(), "sandbox");
         assert_eq!((Program::Sandbox.label(), Program::Shell.label()), (Some("Linux sandbox"), None));
+    }
+
+    #[test]
+    fn resume_lines_and_persistence() {
+        let c = Config::default();
+        let r = |agent: &str, fork| Program::Resume { agent: agent.into(), id: "ab-12".into(), fork };
+        assert!(r("claude", false).command_line(&c, "").ends_with("/c \"claude --resume ab-12\""));
+        assert!(r("claude", true).command_line(&c, "").ends_with("/c \"claude --resume ab-12 --fork-session\""));
+        assert!(r("codex", false).command_line(&c, "").ends_with("/c \"codex resume ab-12\""));
+        assert!(r("codex", true).command_line(&c, "").ends_with("/c \"codex fork ab-12\""));
+        assert_eq!((r("claude", false).app(), r("codex", true).app()), (Some("claude-code"), Some("codex")));
+        // Id non valido: niente argomenti sulla riga di comando, si apre la shell.
+        let bad = Program::Resume { agent: "claude".into(), id: "x\" & calc".into(), fork: false };
+        assert_eq!(bad.command_line(&c, ""), Program::Shell.command_line(&c, ""));
+        // Una ripresa si salva com'è, un fork come agente semplice.
+        assert_eq!(r("claude", false).persisted(), r("claude", false));
+        assert_eq!((r("claude", true).persisted(), r("codex", true).persisted()), (Program::Claude, Program::Codex));
+        let s = serde_json::to_string(&r("codex", false)).unwrap();
+        assert_eq!(s, r#"{"resume":{"agent":"codex","id":"ab-12","fork":false}}"#);
+        assert_eq!(serde_json::from_str::<Program>(&s).unwrap(), r("codex", false));
     }
 
     #[test]

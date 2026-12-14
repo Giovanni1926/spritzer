@@ -538,13 +538,13 @@ pub(crate) fn codex_sessions_dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex").join("sessions"))
 }
 
-fn same_dir(a: &str, b: &str) -> bool {
+pub(crate) fn same_dir(a: &str, b: &str) -> bool {
     let norm = |s: &str| s.trim_start_matches(r"\\?\").replace('/', "\\").trim_end_matches('\\').to_lowercase();
     norm(a) == norm(b)
 }
 
 /// Sottocartelle ordinate per nome decrescente (anni, mesi, giorni).
-fn subdirs_desc(p: &Path) -> Vec<PathBuf> {
+pub(crate) fn subdirs_desc(p: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(p).map(|r| r.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
     v.sort_by(|a, b| b.cmp(a));
     v
@@ -1362,7 +1362,7 @@ impl Line {
 
 const POPUP_W: f32 = 430.0;
 
-fn ago(secs: i64) -> String {
+pub(crate) fn ago(secs: i64) -> String {
     if secs < 90 {
         crate::entity::i18n::fill("{} s fa", &[&secs.to_string()])
     } else if secs < 5400 {
