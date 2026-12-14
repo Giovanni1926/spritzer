@@ -35,6 +35,7 @@ fn wake_code(w: Wake) -> usize {
         Wake::GitRemovals => 3,
         Wake::Browser => 4,
         Wake::Assets => 5,
+        Wake::Api => 6,
     }
 }
 
@@ -46,6 +47,7 @@ fn wake_from(code: usize) -> Option<Wake> {
         3 => Wake::GitRemovals,
         4 => Wake::Browser,
         5 => Wake::Assets,
+        6 => Wake::Api,
         _ => return None,
     })
 }

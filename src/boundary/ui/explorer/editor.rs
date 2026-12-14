@@ -2,8 +2,13 @@
 //! controllo figlio): numeri di riga, riga corrente, evidenziazione sintattica dai colori del
 //! tema, selezione, appunti, annulla/ripeti, ricerca, scrollbar sottili e anteprima Markdown.
 //! Il testo è in `Buffer` (src/entity/text/buffer.rs), i colori in `syntax.rs`.
+//! I file `.http`/`.rest` hanno anche la vista «Modulo» dell'API explorer (`api_form.rs`): il
+//! `Buffer` resta l'unica fonte di verità, il Modulo lo rilegge e lo riscrive.
+//! Lo stesso `Editor`, creato con [`Editor::scratch`], fa da area di testo del corpo e (in sola
+//! lettura) della risposta dentro il Modulo.
 
 use crate::entity::text::buffer::{Buffer, Kind as EditKind, Pos, TAB, char_cols, col_at, vcol};
+use super::api_form::ApiForm;
 use super::preview::Preview;
 use crate::entity::text::syntax::{self, Lang, State};
 use crate::entity::layout::Rect;
@@ -30,6 +35,8 @@ pub enum Mode {
     Edit,
     Split,
     Preview,
+    /// Modulo dell'API explorer (file `.http`).
+    Form,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +62,16 @@ pub enum KeyOut {
     Close,
     /// Esc senza nulla da annullare: la tastiera torna ai terminali.
     Blur,
+    /// `Ctrl+Invio` nel Sorgente di un file `.http`: inviare la richiesta sotto il cursore.
+    Send,
+}
+
+/// Trascinamento del mouse iniziato sul testo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TextDrag {
+    Select,
+    /// Pollice di una scrollbar: verticale?, scarto dal bordo del pollice.
+    Thumb { v: bool, off: f32 },
 }
 
 pub struct Find {
@@ -115,6 +132,12 @@ pub struct Editor {
     unit: String,
     /// Metà alta di una coppia surrogata arrivata con `WM_CHAR`.
     high: Option<u16>,
+    /// Solo lettura (risposta dell'API explorer): si seleziona, si copia e si cerca.
+    readonly: bool,
+    /// Vista Modulo dei file `.http` (creata al primo disegno).
+    pub form: Option<Box<ApiForm>>,
+    /// Cartella radice dell'albero (fin dove cercare `http-client.env.json`).
+    pub root: Option<PathBuf>,
 }
 
 /// Legge il file e lo valida: (testo, aveva CRLF, aveva BOM).
@@ -187,7 +210,11 @@ impl Editor {
             lang,
             unit: indent_unit(&text),
             buf: Buffer::new(&text),
-            mode: if lang == Lang::Markdown { Mode::Preview } else { Mode::Edit },
+            mode: match lang {
+                Lang::Markdown => Mode::Preview,
+                Lang::Http => Mode::Form,
+                _ => Mode::Edit,
+            },
             preview: None,
             preview_version: u64::MAX,
             states: Vec::new(),
@@ -197,7 +224,66 @@ impl Editor {
             find: None,
             geo: Geo::default(),
             high: None,
+            readonly: false,
+            form: None,
+            root: None,
         })
+    }
+
+    /// Area di testo senza file (corpo e risposta del Modulo dell'API explorer).
+    pub fn scratch(text: &str, lang: Lang, readonly: bool) -> Editor {
+        Editor {
+            path: PathBuf::new(),
+            crlf: false,
+            bom: false,
+            lang,
+            unit: "  ".into(),
+            buf: Buffer::new(text),
+            mode: Mode::Edit,
+            preview: None,
+            preview_version: u64::MAX,
+            states: Vec::new(),
+            max_cols: (u64::MAX, 0),
+            scroll_y: 0.0,
+            scroll_x: 0.0,
+            find: None,
+            geo: Geo::default(),
+            high: None,
+            readonly,
+            form: None,
+            root: None,
+        }
+    }
+
+    /// Sostituisce tutto il testo (nuovo buffer, niente annulla) e torna in cima.
+    pub fn replace_text(&mut self, text: &str, lang: Lang) {
+        self.buf = Buffer::new(text);
+        self.lang = lang;
+        self.states.clear();
+        self.max_cols = (u64::MAX, 0);
+        self.scroll_x = 0.0;
+        self.scroll_y = 0.0;
+    }
+
+    pub fn is_http(&self) -> bool {
+        self.lang == Lang::Http
+    }
+
+    /// Modulo e buffer insieme (il Modulo legge e riscrive il buffer).
+    pub fn form_parts(&mut self) -> Option<(&mut ApiForm, &mut Buffer)> {
+        if self.mode != Mode::Form {
+            return None;
+        }
+        let form = self.form.as_deref_mut()?;
+        Some((form, &mut self.buf))
+    }
+
+    /// Porta nel buffer le modifiche del Modulo ancora in un campo (prima di salvare, chiudere,
+    /// cambiare vista).
+    pub fn commit_form(&mut self) {
+        if let Some(f) = self.form.as_deref_mut() {
+            f.commit(&mut self.buf);
+        }
     }
 
     pub fn modified(&self) -> bool {
@@ -209,6 +295,7 @@ impl Editor {
     }
 
     pub fn save(&mut self) -> Result<(), String> {
+        self.commit_form();
         let text = normalize_eol(&self.buf.text(), self.crlf);
         let mut bytes = Vec::with_capacity(text.len() + 3);
         if self.bom {
@@ -220,9 +307,9 @@ impl Editor {
         Ok(())
     }
 
-    /// C'è un'area di testo modificabile (non solo anteprima)?
+    /// C'è un'area di testo modificabile (non solo anteprima o Modulo)?
     pub fn editing(&self) -> bool {
-        self.mode != Mode::Preview
+        matches!(self.mode, Mode::Edit | Mode::Split)
     }
 
     // ---------- geometria ----------
@@ -258,6 +345,10 @@ impl Editor {
                 add(Btn::Mode(Mode::Split), 76.0, "Affiancata", 0.0);
             }
             add(Btn::Mode(Mode::Edit), 66.0, "Modifica", 0.0);
+        }
+        if self.is_http() {
+            add(Btn::Mode(Mode::Edit), 74.0, "Sorgente", 0.0);
+            add(Btn::Mode(Mode::Form), 68.0, "Modulo", 0.0);
         }
         out
     }
@@ -329,6 +420,12 @@ impl Editor {
 
     /// Rotella sull'area del testo (o dell'anteprima se il punto è lì).
     pub fn wheel(&mut self, x: f32, y: f32, delta: i32, horizontal: bool) {
+        if self.mode == Mode::Form {
+            if let Some(f) = &mut self.form {
+                f.wheel(x, y, delta, horizontal);
+            }
+            return;
+        }
         if self.mode != Mode::Edit && self.geo.preview.contains(x, y) {
             if let Some(p) = &mut self.preview {
                 p.scroll_by(-(delta as f32) / 120.0 * 60.0);
@@ -407,7 +504,12 @@ impl Editor {
 
     pub fn button(&mut self, b: Btn) {
         match b {
-            Btn::Mode(m) => self.mode = m,
+            Btn::Mode(m) => {
+                if self.mode == Mode::Form && m != Mode::Form {
+                    self.commit_form();
+                }
+                self.mode = m;
+            }
             Btn::FindPrev => self.find_step(false),
             Btn::FindNext => self.find_step(true),
             Btn::FindClose => self.find = None,
@@ -467,6 +569,15 @@ impl Editor {
                 _ => {}
             }
             return KeyOut::Done;
+        }
+        if self.readonly {
+            let edits = matches!(vk, 0x08 | 0x2E | 0x0D | 0x09) || (ctrl && matches!(vk, 0x56 | 0x58 | 0x5A | 0x59)) || (shift && vk == 0x2D);
+            if edits {
+                return KeyOut::Done;
+            }
+        }
+        if ctrl && vk == 0x0D && self.is_http() && self.editing() {
+            return KeyOut::Send;
         }
         if self.mode == Mode::Preview {
             let page = self.preview.as_ref().map_or(400.0, |p| p.view_h * 0.9);
@@ -653,7 +764,7 @@ impl Editor {
             self.find_incremental();
             return;
         }
-        if !self.editing() {
+        if !self.editing() || self.readonly {
             return;
         }
         self.buf.insert(c.encode_utf8(&mut [0; 4]), EditKind::Type);
@@ -696,15 +807,26 @@ impl Editor {
         }
         d.push_clip(r.x, r.y, r.w, r.h);
         d.fill(r.x, r.y, r.w, r.h, hex(t.bg));
+        if self.mode == Mode::Form {
+            let form = self.form.get_or_insert_with(|| Box::new(ApiForm::new(&self.path, self.root.as_deref())));
+            form.draw(d, body, t, focused, hover, zoom, &mut self.buf);
+            self.geo.text = zero();
+            self.geo.preview = zero();
+            self.geo.find = zero();
+            self.draw_header(d, header, t, focused, hover);
+            self.draw_status(d, status, t);
+            d.pop_clip();
+            return;
+        }
         let (text, preview) = match self.mode {
-            Mode::Edit => (body, zero()),
+            Mode::Edit | Mode::Form => (body, zero()),
             Mode::Preview => (zero(), body),
             Mode::Split => {
                 let half = (body.w / 2.0).floor();
                 (Rect::new(body.x, body.y, half, body.h), Rect::new(body.x + half + 1.0, body.y, body.w - half - 1.0, body.h))
             }
         };
-        if self.mode != Mode::Edit {
+        if matches!(self.mode, Mode::Preview | Mode::Split) {
             if self.preview_version != self.buf.version {
                 let text = self.buf.text();
                 match &mut self.preview {
@@ -721,7 +843,7 @@ impl Editor {
             }
         }
         self.geo.preview = preview;
-        if self.mode != Mode::Preview {
+        if self.editing() {
             self.draw_text(d, text, t, focused, hover, zoom);
         } else {
             self.geo.text = text;
@@ -826,6 +948,14 @@ impl Editor {
     fn draw_status(&self, d: &mut Draw, s: Rect, t: &Theme) {
         d.fill(s.x, s.y, s.w, s.h, hex(t.mantle));
         d.fill(s.x, s.y, s.w, 1.0, hex(t.surface));
+        if self.mode == Mode::Form {
+            let left = self.form.as_ref().map(|f| f.status_text()).unwrap_or_default();
+            d.ui_text(&left, s.x + 12.0, s.y + 3.0, s.w * 0.7, s.h, hex(t.muted));
+            let right = "Ctrl+Invio";
+            let w = d.r.ui_text_width(right);
+            d.ui_text(right, s.x + s.w - w - 12.0, s.y + 3.0, w + 4.0, s.h, hex(t.muted));
+            return;
+        }
         let c = self.buf.cursor;
         let mut left = crate::entity::i18n::fill("Rg {}, Col {}", &[&(c.line + 1).to_string(), &(vcol(&self.buf.lines[c.line], c.col) + 1).to_string()]);
         if self.buf.has_sel() {
@@ -840,7 +970,7 @@ impl Editor {
                 left.push_str(&crate::entity::i18n::fill("{} selezionati", &[&n.to_string()]));
             }
         }
-        if self.mode != Mode::Preview {
+        if self.editing() {
             d.ui_text(&left, s.x + 12.0, s.y + 3.0, s.w / 2.0, s.h, hex(t.muted));
         }
         let right = format!(
@@ -995,8 +1125,95 @@ impl Editor {
         d.pop_clip();
     }
 
+    /// Disegna solo l'area di testo (con la barra di ricerca se aperta) in `r`: corpo e
+    /// risposta dentro il Modulo dell'API explorer.
+    pub fn draw_area(&mut self, d: &mut Draw, r: Rect, t: &Theme, focused: bool, hover: Option<(f32, f32)>, zoom: f32) {
+        let (find, text) = if self.find.is_some() {
+            (Some(Rect::new(r.x, r.y, r.w, FIND_H)), Rect::new(r.x, r.y + FIND_H, r.w, (r.h - FIND_H).max(0.0)))
+        } else {
+            (None, r)
+        };
+        d.push_clip(r.x, r.y, r.w, r.h);
+        self.draw_text(d, text, t, focused, hover, zoom);
+        if let Some(f) = find {
+            self.draw_find(d, f, t, hover);
+        }
+        self.geo.find = find.unwrap_or(zero());
+        d.pop_clip();
+    }
+
+    /// Pulsante della barra di ricerca sotto il punto (aree di testo del Modulo).
+    pub fn find_button_at(&self, x: f32, y: f32) -> Option<Btn> {
+        if self.find.is_none() || !self.geo.find.contains(x, y) {
+            return None;
+        }
+        self.find_buttons(self.geo.find).into_iter().find(|(_, b, _)| b.contains(x, y)).map(|(b, _, _)| b)
+    }
+
+    /// Pressione del tasto sinistro sull'area di testo: cursore, selezione con Shift, scrollbar.
+    /// `None` se il punto non è sul testo.
+    pub fn text_mouse_down(&mut self, x: f32, y: f32, shift: bool) -> Option<TextDrag> {
+        if let Some(b) = self.find_button_at(x, y) {
+            self.button(b);
+            return None;
+        }
+        if let Some(f) = &mut self.find {
+            f.active = self.geo.find.contains(x, y);
+            if f.active {
+                return None;
+            }
+        }
+        let g = self.geo;
+        if !g.text.contains(x, y) {
+            return None;
+        }
+        if x >= g.text.x + g.text.w - 12.0 && g.max_y > 0.0 {
+            let t = g.vthumb.unwrap_or(zero());
+            let off = if y >= t.y && y <= t.y + t.h { y - t.y } else { t.h / 2.0 };
+            self.drag_thumb(true, y - off);
+            return Some(TextDrag::Thumb { v: true, off });
+        }
+        if y >= g.text.y + g.text.h - 12.0 && g.max_x > 0.0 && x > g.text.x + g.gutter {
+            let t = g.hthumb.unwrap_or(zero());
+            let off = if x >= t.x && x <= t.x + t.w { x - t.x } else { t.w / 2.0 };
+            self.drag_thumb(false, x - off);
+            return Some(TextDrag::Thumb { v: false, off });
+        }
+        let p = self.pos_at(x, y);
+        self.buf.goal = None;
+        self.buf.move_to(p, shift);
+        Some(TextDrag::Select)
+    }
+
+    /// Mouse trascinato dopo [`Editor::text_mouse_down`].
+    pub fn text_mouse_drag(&mut self, drag: TextDrag, x: f32, y: f32) {
+        match drag {
+            TextDrag::Select => {
+                let p = self.pos_at(x, y);
+                self.buf.move_to(p, true);
+                self.ensure_visible();
+            }
+            TextDrag::Thumb { v, off } => self.drag_thumb(v, if v { y - off } else { x - off }),
+        }
+    }
+
+    /// Caret dell'area di testo (anche fuori da `editing`, per le aree del Modulo).
+    pub fn text_caret(&self) -> Option<(f32, f32, f32)> {
+        let g = &self.geo;
+        if g.line_h <= 0.0 || self.readonly {
+            return None;
+        }
+        let c = self.buf.cursor;
+        let x = g.text.x + g.gutter - self.scroll_x + vcol(&self.buf.lines[c.line], c.col) as f32 * g.cw;
+        let y = g.text.y + c.line as f32 * g.line_h - self.scroll_y;
+        g.text.contains(x, y).then_some((x, y, g.line_h))
+    }
+
     /// Posizione (DIP, client) del cursore di testo, per la finestra dell'IME.
     pub fn caret_point(&self) -> Option<(f32, f32, f32)> {
+        if self.mode == Mode::Form {
+            return self.form.as_ref().and_then(|f| f.caret_point());
+        }
         if !self.editing() || self.geo.line_h <= 0.0 {
             return None;
         }

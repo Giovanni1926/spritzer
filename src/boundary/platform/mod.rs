@@ -10,7 +10,9 @@
 //! - [`clipboard`]: testo negli appunti.
 //! - [`browser`]: pannello del browser di debug.
 //! - [`sound`]: suoni di notifica.
-//! - [`http`]: GET HTTP(S) bloccante (`get(url, max_bytes, timeout_ms)`), da thread in background.
+//! - [`http`]: richieste HTTP(S) bloccanti, da thread in background: `send(&Call) -> Reply`
+//!   generica (metodo, header, corpo, header di risposta, qualunque stato) e `get(url, max_bytes,
+//!   timeout_ms)` per scaricare risorse.
 //! - [`os`]: processi senza console, fuso orario, programmi installati, canale degli hook.
 
 #[cfg(windows)]

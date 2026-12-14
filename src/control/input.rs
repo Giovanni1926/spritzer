@@ -43,6 +43,8 @@ pub enum Wake {
     Browser,
     /// Un'immagine o un diagramma dell'anteprima Markdown è pronto (src/boundary/system/md_assets.rs).
     Assets,
+    /// Una risposta dell'API explorer è arrivata (src/boundary/system/api_client.rs).
+    Api,
 }
 
 /// Maniglia `Send` con cui un thread qualsiasi sveglia il thread UI. Quella vuota

@@ -260,6 +260,33 @@ impl Buffer {
         self.undo.push(Edit { id: self.next_id, kind, start: a, removed, inserted: text.to_string(), before, after });
     }
 
+    /// Sostituisce tutto il testo con `text` in un solo passo di annulla, toccando solo il tratto
+    /// che cambia (prefisso e suffisso comuni restano). Niente se il testo è uguale.
+    pub fn set_text(&mut self, text: &str) {
+        let new = text.replace("\r\n", "\n").replace('\r', "\n");
+        let old = self.text();
+        if old == new {
+            return;
+        }
+        let (ob, nb) = (old.as_bytes(), new.as_bytes());
+        let mut pre = ob.iter().zip(nb).take_while(|(a, b)| a == b).count();
+        while !old.is_char_boundary(pre) || !new.is_char_boundary(pre) {
+            pre -= 1;
+        }
+        let max_suf = (ob.len() - pre).min(nb.len() - pre);
+        let mut suf = ob.iter().rev().zip(nb.iter().rev()).take(max_suf).take_while(|(a, b)| a == b).count();
+        while !old.is_char_boundary(ob.len() - suf) || !new.is_char_boundary(nb.len() - suf) {
+            suf -= 1;
+        }
+        let pos = |s: &str, at: usize| {
+            let head = &s[..at];
+            let line = head.matches('\n').count();
+            Pos::new(line, at - head.rfind('\n').map_or(0, |i| i + 1))
+        };
+        let (a, b) = (pos(&old, pre), pos(&old, ob.len() - suf));
+        self.edit(a, b, &new[pre..nb.len() - suf], Kind::Other);
+    }
+
     /// Sostituisce la selezione (o inserisce al cursore).
     pub fn insert(&mut self, text: &str, kind: Kind) {
         let (a, b) = self.sel();
@@ -678,5 +705,22 @@ mod tests {
         assert_eq!(s, Pos::new(0, 0));
         assert!(b.find("zzz", Pos::default(), true).is_none());
         assert_eq!(b.line_hits(1, "a"), vec![1, 4, 6, 9]);
+    }
+
+    #[test]
+    fn set_text_is_one_minimal_undo_step() {
+        let mut b = Buffer::new("uno\ndue è\ntre");
+        b.set_text("uno\ndue é\ntre\nquattro");
+        assert_eq!(b.text(), "uno\ndue é\ntre\nquattro");
+        assert!(b.modified());
+        b.set_text("uno\ndue é\ntre\nquattro");
+        b.undo();
+        assert_eq!(b.text(), "uno\ndue è\ntre");
+        assert!(!b.modified());
+        b.set_text("");
+        assert_eq!(b.text(), "");
+        b.set_text("aaa");
+        b.set_text("aa");
+        assert_eq!(b.text(), "aa");
     }
 }

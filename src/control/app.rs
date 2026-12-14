@@ -122,6 +122,8 @@ enum MenuCtx {
     Tabs(Vec<PaneId>),
     /// Menu contestuale dell'explorer (tasto destro su una riga o sul vuoto).
     Explorer(explorer::ContextTarget),
+    /// Menu del Modulo dell'API explorer (metodo, richiesta, ambiente).
+    ApiForm,
 }
 
 /// Barra delle tab calcolata: tab visibili, pulsante del menu con tutti i terminali se non ci
@@ -345,6 +347,7 @@ pub fn run() -> Result<(), String> {
         // Il browser sveglia la UI quando note o errori cambiano.
         // Immagini e diagrammi dell'anteprima Markdown: il thread che li prepara sveglia la UI.
         crate::boundary::system::md_assets::init(waker.clone());
+        crate::boundary::system::api_client::init(waker.clone());
         browser::set_notify(Box::new(move || waker.wake(Wake::Browser)));
         // Ponte locale per `spritzer.exe mcp` (agenti che comandano il browser).
         crate::boundary::cli::mcp::serve();
@@ -394,6 +397,10 @@ impl Handler for App {
             Event::Wake(Wake::Usage) => self.invalidate(),
             // Immagine o diagramma dell'anteprima Markdown pronto: si ridisegna (e reimpagina).
             Event::Wake(Wake::Assets) => self.invalidate(),
+            Event::Wake(Wake::Api) => {
+                self.explorer.on_api_reply();
+                self.invalidate();
+            }
             Event::Wake(Wake::Git) => self.on_git(false),
             Event::Wake(Wake::GitRemovals) => self.on_git(true),
             Event::Timer(FRAME_TIMER) => {
@@ -977,6 +984,9 @@ impl App {
             return;
         }
         if self.explorer.click(x, y) {
+            if let Some((menu, mx, my)) = self.explorer.take_menu() {
+                self.open_menu(menu, MenuCtx::ApiForm, mx, my);
+            }
             self.relayout();
             return;
         }
@@ -1196,6 +1206,10 @@ impl App {
                 }
             }
             MenuCtx::Explorer(target) => self.explorer.menu_action(&target, id, self.theme),
+            MenuCtx::ApiForm => {
+                self.explorer.form_menu(id);
+                self.relayout();
+            }
         }
         self.invalidate();
     }

@@ -31,6 +31,8 @@ girano.
 | `text` | buffer dell'editor, evidenziazione sintattica, parser Markdown |
 | `file_tree` | albero dei file dell'explorer |
 | `ssh` | connessioni SSH salvate e gruppi, argomenti di `ssh`, lettura di `~/.ssh/config` |
+| `http_file` | file `.http`/`.rest` dell'API explorer: lettura e scrittura canonica, query, autenticazione, variabili e ambienti, formattazione JSON/XML |
+| `soap` | SOAP 1.1/1.2 dagli header, busta di un'operazione, lettura del WSDL (roxmltree) |
 
 **Control** (`src/control`): i casi d'uso.
 
@@ -43,6 +45,9 @@ girano.
 | `app/ssh_settings` | scheda «SSH» del pannello impostazioni (connessioni per gruppo) |
 
 **Boundary** (`src/boundary`): interfaccia utente, sistemi esterni e sistema operativo.
+Per l'API explorer: `system/api_client` invia le richieste su un thread (risveglio
+`Wake::Api`), `platform::http::send` è la richiesta HTTP generica su WinHTTP, `ui/explorer/api_form`
+è la vista «Modulo» dei file `.http` dentro l'editor.
 
 ## Regole di dipendenza
 
@@ -84,6 +89,7 @@ Un port (macOS, Linux) aggiunge `boundary/platform/<sistema>/` e lo riesporta in
 | `browser` | pannello del browser di debug | WebView2 | wry (WKWebView, WebKitGTK) |
 | `sandbox` | `Sandbox`, `Spec` (Linux sandbox: unkernel, output nell'`Inbox` come la PTY) | WebView2 nascosto + file inclusi | stessa pagina host in wry (JSPI: Chromium; WebKit non ancora) |
 | `sound` | suoni di notifica | `PlaySoundW` | rodio, cpal |
+| `http` | `send(&Call) -> Reply` (metodo, header, corpo, header di risposta, qualunque stato) e `get` | WinHTTP | ureq, reqwest, NSURLSession, libcurl |
 | `os` | processi senza console, fuso orario, distribuzioni WSL, canale hook → finestra | `CREATE_NO_WINDOW`, `GetTimeZoneInformation`, registro, `WM_COPYDATA` | flag vuoti, `localtime_r`, nessuna distribuzione, socket Unix |
 
 Su un sistema senza adattatore la compilazione si ferma con un `compile_error!` che rimanda a

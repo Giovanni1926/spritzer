@@ -461,9 +461,11 @@ pub fn auth(headers: &[(String, String)]) -> Auth {
         if let Some((u, p)) = rest.split_once(':') {
             return Auth::Basic { user: u.to_string(), pass: p.to_string() };
         }
-        if let Some((u, p)) = b64_decode(rest).and_then(|s| s.split_once(':').map(|(u, p)| (u.to_string(), p.to_string()))) {
+        if let Some((u, p)) = b64_pair(rest) {
             return Auth::Basic { user: u, pass: p };
         }
+        // Solo l'utente (password ancora da scrivere) o niente.
+        return Auth::Basic { user: rest.to_string(), pass: String::new() };
     }
     Auth::Other(v.to_string())
 }
@@ -472,7 +474,7 @@ pub fn auth(headers: &[(String, String)]) -> Auth {
 pub fn set_auth(headers: &mut Vec<(String, String)>, a: &Auth) {
     let v = match a {
         Auth::None => None,
-        Auth::Basic { user, pass } => Some(format!("Basic {user} {pass}")),
+        Auth::Basic { user, pass } => Some(format!("Basic {user} {pass}").trim_end().to_string()),
         Auth::Bearer { token } => Some(format!("Bearer {token}")),
         Auth::Other(v) => Some(v.clone()),
     };
@@ -483,15 +485,22 @@ pub fn set_auth(headers: &mut Vec<(String, String)>, a: &Auth) {
 /// `Basic u:p` diventano `Basic base64(u:p)`.
 pub fn wire_authorization(v: &str) -> String {
     match auth(&[("Authorization".into(), v.into())]) {
-        Auth::Basic { user, pass } if !looks_b64_basic(v) => format!("Basic {}", b64_encode(format!("{user}:{pass}").as_bytes())),
+        Auth::Basic { user, pass } if !already_b64(v) => format!("Basic {}", b64_encode(format!("{user}:{pass}").as_bytes())),
         _ => v.to_string(),
     }
 }
 
-/// `Basic xxxx` con un solo token già codificato?
-fn looks_b64_basic(v: &str) -> bool {
-    let rest = v.trim()[5..].trim();
-    !rest.contains(char::is_whitespace) && !rest.contains(':')
+/// `Basic xxxx` con un solo token che è già `base64(utente:password)`?
+fn already_b64(v: &str) -> bool {
+    let rest = v.trim().get(5..).unwrap_or("").trim();
+    !rest.contains(char::is_whitespace) && !rest.contains(':') && b64_pair(rest).is_some()
+}
+
+/// Token base64 di `utente:password`.
+fn b64_pair(s: &str) -> Option<(String, String)> {
+    let d = b64_decode(s)?;
+    let (u, p) = d.split_once(':')?;
+    Some((u.to_string(), p.to_string()))
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -793,12 +802,12 @@ impl BodyKind {
 pub fn pretty(content_type: &str, body: &str) -> String {
     let ct = content_type.to_ascii_lowercase();
     let t = body.trim_start();
-    if ct.contains("json") || (ct.is_empty() && (t.starts_with('{') || t.starts_with('['))) {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
-            return serde_json::to_string_pretty(&v).unwrap_or_else(|_| body.to_string());
-        }
+    if (ct.contains("json") || (ct.is_empty() && (t.starts_with('{') || t.starts_with('['))))
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(body)
+    {
+        return serde_json::to_string_pretty(&v).unwrap_or_else(|_| body.to_string());
     }
-    if ct.contains("xml") || ct.contains("html") && t.starts_with("<?xml") || (ct.is_empty() && t.starts_with('<')) {
+    if ct.contains("xml") || (ct.contains("html") && t.starts_with("<?xml")) || (ct.is_empty() && t.starts_with('<')) {
         return indent_xml(body);
     }
     body.to_string()
@@ -1002,6 +1011,11 @@ mod tests {
         assert_eq!(wire_authorization("Basic ada s3cret"), "Basic YWRhOnMzY3JldA==");
         assert_eq!(wire_authorization("Basic YWRhOnMzY3JldA=="), "Basic YWRhOnMzY3JldA==");
         assert_eq!(wire_authorization("Bearer x"), "Bearer x");
+        assert_eq!(auth(&h("Basic")), Auth::Basic { user: "".into(), pass: "".into() });
+        assert_eq!(auth(&h("Basic ada")), Auth::Basic { user: "ada".into(), pass: "".into() });
+        assert_eq!(wire_authorization("Basic ada"), format!("Basic {}", b64_encode(b"ada:")));
+        set_auth(&mut hs, &Auth::Basic { user: String::new(), pass: String::new() });
+        assert_eq!(auth(&hs), Auth::Basic { user: "".into(), pass: "".into() });
         set_auth(&mut hs, &Auth::None);
         assert!(hs.is_empty());
     }

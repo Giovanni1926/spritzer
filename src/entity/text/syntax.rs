@@ -53,6 +53,8 @@ pub enum Lang {
     Css,
     Shell,
     Batch,
+    /// Richieste HTTP (`.http`, `.rest`) dell'API explorer.
+    Http,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +83,8 @@ pub enum State {
     Tag,
     /// Dentro un blocco di codice recintato Markdown.
     Fence,
+    /// File `.http`: 1 = header della richiesta, 2 = corpo (prima della riga della richiesta: `Normal`).
+    Http(u8),
 }
 
 impl Lang {
@@ -115,6 +119,7 @@ impl Lang {
             "css" | "scss" | "less" | "sass" => Lang::Css,
             "sh" | "bash" | "zsh" | "fish" | "shell" | "console" | "dockerfile" | "mk" => Lang::Shell,
             "bat" | "cmd" | "batch" => Lang::Batch,
+            "http" | "rest" => Lang::Http,
             _ => Lang::Plain,
         }
     }
@@ -138,6 +143,7 @@ impl Lang {
             Lang::Css => "CSS",
             Lang::Shell => "Shell",
             Lang::Batch => "Batch",
+            Lang::Http => "HTTP",
         }
     }
 }
@@ -180,6 +186,7 @@ pub fn highlight(lang: Lang, line: &str, st: State) -> (Vec<Span>, State) {
         Lang::Html => html(line, st, &mut out),
         Lang::Css => css(line, st, &mut out),
         Lang::Batch => batch(line, &mut out),
+        Lang::Http => http(line, st, &mut out),
         _ => code(spec(lang), lang, line, 0, st, &mut out),
     };
     (out, st)
@@ -950,6 +957,107 @@ fn yaml(line: &str, out: &mut Vec<Span>) -> State {
     State::Normal
 }
 
+/// `line[from..to]` come `tok`, con le `{{variabili}}` come attributi (tratti ordinati).
+fn with_vars(line: &str, from: usize, to: usize, tok: Tok, out: &mut Vec<Span>) {
+    let mut p = from;
+    while let Some(s) = line[p..to].find("{{").map(|i| p + i) {
+        let Some(e) = line[s + 2..to].find("}}").map(|i| s + 4 + i) else { break };
+        if s > p {
+            out.push((p, s, tok));
+        }
+        out.push((s, e, Tok::Attr));
+        p = e;
+    }
+    if p < to {
+        out.push((p, to, tok));
+    }
+}
+
+/// File `.http`: `###`, commenti, variabili, riga della richiesta, header e corpo.
+fn http(line: &str, st: State, out: &mut Vec<Span>) -> State {
+    let t = line.trim_start();
+    let ind = line.len() - t.len();
+    if t.starts_with("###") {
+        out.push((ind, line.len(), Tok::Heading));
+        return State::Normal;
+    }
+    let comment = t.starts_with('#') || t.starts_with("//");
+    match st {
+        State::Http(1) => {
+            if t.is_empty() {
+                return State::Http(2);
+            }
+            if comment {
+                out.push((ind, line.len(), Tok::Comment));
+            } else if t.starts_with('?') || t.starts_with('&') {
+                with_vars(line, ind, line.len(), Tok::Str, out);
+            } else if let Some(c) = line.find(':') {
+                out.push((ind, c, Tok::Key));
+                out.push((c, c + 1, Tok::Punct));
+                with_vars(line, c + 1, line.len(), Tok::Text, out);
+            }
+            State::Http(1)
+        }
+        State::Http(_) => {
+            if t.starts_with('>') {
+                out.push((ind, line.len(), Tok::Func));
+                return State::Http(2);
+            }
+            let mut spans = Vec::new();
+            if t.starts_with('<') {
+                html(line, State::Normal, &mut spans);
+            } else {
+                json(line, State::Normal, &mut spans);
+            }
+            let mut vars = Vec::new();
+            with_vars(line, 0, line.len(), Tok::Text, &mut vars);
+            vars.retain(|v| v.2 == Tok::Attr);
+            spans.retain(|s| !vars.iter().any(|v| s.0 < v.1 && v.0 < s.1));
+            spans.extend(vars);
+            spans.sort_by_key(|s| s.0);
+            out.extend(spans);
+            State::Http(2)
+        }
+        _ => {
+            if t.is_empty() {
+                return State::Normal;
+            }
+            if comment {
+                match line.find("@name") {
+                    Some(i) => {
+                        out.push((ind, i, Tok::Comment));
+                        out.push((i, i + 5, Tok::Attr));
+                        out.push((i + 5, line.len(), Tok::Comment));
+                    }
+                    None => out.push((ind, line.len(), Tok::Comment)),
+                }
+                return State::Normal;
+            }
+            if t.starts_with('@') {
+                let end = line.find('=').unwrap_or(line.len());
+                out.push((ind, end, Tok::Key));
+                with_vars(line, end, line.len(), Tok::Text, out);
+                return State::Normal;
+            }
+            // Riga della richiesta: metodo, URL, versione.
+            let mut p = ind;
+            let first = t.split_whitespace().next().unwrap_or("");
+            if first.bytes().all(|b| b.is_ascii_uppercase()) && t.len() > first.len() {
+                out.push((p, p + first.len(), Tok::Keyword));
+                p += first.len();
+            }
+            match line.rfind(" HTTP/") {
+                Some(v) if v >= p => {
+                    with_vars(line, p, v, Tok::Str, out);
+                    out.push((v + 1, line.len(), Tok::Comment));
+                }
+                _ => with_vars(line, p, line.len(), Tok::Str, out),
+            }
+            State::Http(1)
+        }
+    }
+}
+
 fn batch(line: &str, out: &mut Vec<Span>) -> State {
     let t = line.trim_start();
     let ind = line.len() - t.len();
@@ -1375,6 +1483,27 @@ mod tests {
         assert_eq!(of(Lang::Css, l, Tok::Key), ["color", "margin"]);
         assert_eq!(of(Lang::Css, l, Tok::Num), ["#fff", "4px"]);
         assert_eq!(of(Lang::Css, ".btn:hover, #main {", Tok::Type), [".btn", "#main"]);
+    }
+
+    #[test]
+    fn http_tokens() {
+        let mut st = State::Normal;
+        let mut hl = |l: &str| {
+            let (spans, next) = highlight(Lang::Http, l, st);
+            st = next;
+            spans.iter().map(|s| (l[s.0..s.1].to_string(), s.2)).collect::<Vec<_>>()
+        };
+        assert_eq!(hl("### Crea"), [("### Crea".to_string(), Tok::Heading)]);
+        let r = hl("POST {{base}}/u HTTP/1.1");
+        assert_eq!(r[0], ("POST".to_string(), Tok::Keyword));
+        assert!(r.contains(&("{{base}}".to_string(), Tok::Attr)));
+        assert_eq!(r.last().unwrap(), &("HTTP/1.1".to_string(), Tok::Comment));
+        assert_eq!(hl("Accept: {{t}}")[0], ("Accept".to_string(), Tok::Key));
+        assert!(hl("").is_empty());
+        let b = hl("{\"a\": \"{{x}}\"}");
+        assert!(b.contains(&("{{x}}".to_string(), Tok::Attr)));
+        assert!(b.iter().all(|s| !s.0.is_empty()));
+        assert_eq!(Lang::from_path(std::path::Path::new("a.http")), Lang::Http);
     }
 
     #[test]
