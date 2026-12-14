@@ -38,6 +38,7 @@ mod ime;
 mod links;
 mod selection;
 mod search;
+mod sessions_glue;
 mod ssh_settings;
 
 /// Intervallo minimo fra due frame dovuti all'output dei pane (~120 al secondo).
@@ -122,6 +123,8 @@ enum MenuCtx {
     Tabs(Vec<PaneId>),
     /// Menu contestuale dell'explorer (tasto destro su una riga o sul vuoto).
     Explorer(explorer::ContextTarget),
+    /// Menu di una sessione della sezione SESSIONI.
+    Session(crate::boundary::system::sessions::SessionInfo),
 }
 
 /// Barra delle tab calcolata: tab visibili, pulsante del menu con tutti i terminali se non ci
@@ -260,6 +263,9 @@ struct App {
     usage_panel: crate::boundary::ui::usage_panel::Panel,
     /// Git: branch, file toccati, worktree (src/boundary/system/git.rs, src/control/app/git_glue.rs).
     git: git_glue::GitState,
+    /// Sessioni degli agenti della cartella del workspace per la sezione SESSIONI
+    /// (src/boundary/system/sessions.rs, src/control/app/sessions_glue.rs).
+    sessions: crate::boundary::system::sessions::Lister,
     /// Nomi personalizzati dei pane (intestazione).
     names: HashMap<PaneId, String>,
     /// Rinomina in linea in corso.
@@ -329,6 +335,7 @@ pub fn run() -> Result<(), String> {
             usage: usage::Monitor::new(waker.clone()),
             usage_panel: crate::boundary::ui::usage_panel::Panel::new(waker.clone()),
             git: git_glue::GitState::new(waker.clone()),
+            sessions: crate::boundary::system::sessions::Lister::new(waker.clone()),
             names: HashMap::new(),
             rename: None,
             high_surrogate: None,
@@ -396,6 +403,7 @@ impl Handler for App {
             Event::Wake(Wake::Assets) => self.invalidate(),
             Event::Wake(Wake::Git) => self.on_git(false),
             Event::Wake(Wake::GitRemovals) => self.on_git(true),
+            Event::Wake(Wake::Sessions) => self.on_sessions(),
             Event::Timer(FRAME_TIMER) => {
                 self.win.kill_timer(FRAME_TIMER);
                 self.invalidate();
@@ -983,6 +991,7 @@ impl App {
             return;
         }
         if self.explorer.click(x, y) {
+            self.session_click();
             self.relayout();
             return;
         }
@@ -1116,6 +1125,9 @@ impl App {
 
     /// Tasto destro: menu contestuale sull'explorer o sull'intestazione di un pane.
     fn on_right_click(&mut self, x: f32, y: f32) {
+        if self.session_menu(x, y) {
+            return;
+        }
         if let Some(target) = self.explorer.context_target(x, y) {
             self.open_menu(explorer::context_menu(&target), MenuCtx::Explorer(target), x, y);
             return;
@@ -1202,6 +1214,7 @@ impl App {
                 }
             }
             MenuCtx::Explorer(target) => self.explorer.menu_action(&target, id, self.theme),
+            MenuCtx::Session(s) => self.session_menu_action(&s, id),
         }
         self.invalidate();
     }
@@ -1485,7 +1498,7 @@ impl App {
             panes: self
                 .panes
                 .iter()
-                .map(|(id, p)| (id.0.to_string(), SavedPane { cwd: p.cwd.clone(), program: p.program.clone() }))
+                .map(|(id, p)| (id.0.to_string(), SavedPane { cwd: p.cwd.clone(), program: p.program.persisted() }))
                 .collect(),
             names: self.names.iter().map(|(id, n)| (id.0.to_string(), n.clone())).collect(),
         };
@@ -2823,6 +2836,7 @@ impl App {
         // Git: cartella del pane attivo e dei workspace al thread di aggiornamento (src/control/app/git_glue.rs).
         let git_cwd = self.focused().map(|p| p.cwd.clone()).unwrap_or_default();
         self.sync_git(&git_cwd);
+        self.sync_sessions();
         // Barra consumo: aggiorna il pane osservato; se compare/sparisce, ricalcola le griglie.
         if self.usage.sync(self.usage_target()) {
             self.relayout();

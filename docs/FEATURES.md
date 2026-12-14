@@ -180,6 +180,16 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Workspace che mostrano branch e worktree nella sidebar (da verificare)
   - [X] Rimozione del worktree alla chiusura del workspace, con conferma (da verificare)
 
+## Sessioni agenti
+- [X] Sessioni degli agenti del workspace elencate sotto l'albero dei file (studio in docs/STUDIO-SESSIONI.md) (da verificare)
+  - [X] Studio di fattibilità: dove stanno le sessioni di Claude Code e Codex, titoli, comandi di ripresa e fork (da verificare)
+  - [X] Lettura delle sessioni Claude Code della cartella del workspace (transcript, titolo, sessioni attive) (da verificare)
+  - [X] Lettura delle sessioni Codex della cartella del workspace (rollout) (da verificare)
+  - [X] Sezione SESSIONI sotto l'albero, raggruppata per agente (Claude Code, Codex), comprimibile (da verificare)
+  - [X] Click su una sessione: nuovo terminale che la riprende (`claude --resume <id>` / `codex resume <id>`) (da verificare)
+  - [X] Fork dal menu contestuale (`claude --resume <id> --fork-session` / `codex fork <id>`) (da verificare)
+  - [X] Sessione già aperta in un terminale: il click porta il fuoco su quel terminale (da verificare)
+
 ## Link e browser di debug
 - [X] Link cliccabili nel terminale (da verificare)
   - [X] Riconoscimento degli URL nelle righe visibili e dei link OSC 8 (da verificare)

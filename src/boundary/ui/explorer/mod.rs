@@ -13,12 +13,15 @@
 //! (`editor.rs`, nessun controllo figlio): quando ha il "focus" i tasti arrivano qui da `app.rs`.
 //! La sezione git (`git_section.rs`, agente G) si aggancia in fondo alla colonna destra:
 //! rettangolo in [`Explorer::git_rect`], dati con [`Explorer::set_git`].
+//! La sezione SESSIONI (`sessions_section.rs`) sta in fondo alla colonna dell'albero: dati con
+//! [`Explorer::set_sessions`], azioni lette da `App` con [`Explorer::take_session_event`].
 
 mod diff;
 mod editor;
 pub mod git_section;
 mod image;
 mod preview;
+pub mod sessions_section;
 
 use crate::entity::file_tree as tree;
 
@@ -30,6 +33,8 @@ use crate::boundary::ui::menu::{Menu, MenuItem};
 use diff::DiffView;
 use editor::{Btn, Editor, KeyOut};
 use git_section::GitView;
+use sessions_section::{Hit as SessionHit, SessionsView};
+use crate::boundary::system::sessions::SessionInfo;
 use image::ImageViewer;
 use std::path::{Path, PathBuf};
 use crate::boundary::platform::window::{Answer, MessageKind, PromptColors, Window, mods};
@@ -67,6 +72,15 @@ enum Drag {
     Resize { x0: f32, w0: f32 },
     /// Pollice di una scrollbar dell'editor: verticale?, scarto dal bordo del pollice.
     Thumb { v: bool, off: f32 },
+}
+
+/// Azione della sezione SESSIONI da eseguire in `App` (aprire terminali è compito suo).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionEvent {
+    /// Click su una sessione: riprenderla, o andare al terminale in cui gira già.
+    Open(SessionInfo),
+    /// Pulsante ⟳: nuova scansione.
+    Refresh,
 }
 
 /// Elemento dell'albero sotto il tasto destro, per il menu contestuale.
@@ -137,6 +151,10 @@ pub struct Explorer {
     hover: Option<(f32, f32)>,
     hover_key: u32,
     git: Option<GitView>,
+    /// Sezione SESSIONI in fondo alla colonna dell'albero.
+    sessions: SessionsView,
+    /// Azione della sezione SESSIONI in attesa che `App` la legga.
+    session_event: Option<SessionEvent>,
     /// Riga di creazione in linea nell'albero (file o cartella), al posto del popup.
     creating: Option<Create>,
     /// Rinomina in linea della voce dell'albero, al posto del popup.
@@ -173,6 +191,8 @@ impl Explorer {
             hover: None,
             hover_key: 0,
             git: None,
+            sessions: SessionsView::default(),
+            session_event: None,
             creating: None,
             renaming: None,
             caret: false,
@@ -287,11 +307,48 @@ impl Explorer {
         Rect::new((self.client_w - c.right).max(0.0), c.bottom - h, c.right.min(self.client_w), h)
     }
 
-    /// Area delle righe dell'albero (sotto l'intestazione FILE, senza la sezione git: è nell'altra colonna).
+    /// Area delle righe dell'albero (sotto l'intestazione FILE e sopra la sezione SESSIONI; la
+    /// sezione git è nell'altra colonna).
     fn list_rect(&self) -> Rect {
         let c = self.tree_col();
         let top = c.y + PANEL_HEADER_H;
-        Rect::new(c.x, top, c.w, (c.y + c.h - top).max(0.0))
+        Rect::new(c.x, top, c.w, (self.sessions_rect().y - top).max(0.0))
+    }
+
+    /// Sezione SESSIONI in fondo alla colonna dell'albero (altezza 0 senza albero).
+    fn sessions_rect(&self) -> Rect {
+        let c = self.tree_col();
+        if c.w <= 0.0 || c.h <= PANEL_HEADER_H {
+            return Rect::new(c.x, c.y + c.h, c.w, 0.0);
+        }
+        let h = self.sessions.height(c.h - PANEL_HEADER_H);
+        Rect::new(c.x, c.y + c.h - h, c.w, h)
+    }
+
+    /// Le sessioni vanno lette? (explorer visibile, albero a vista e sezione aperta)
+    pub fn sessions_wanted(&self) -> bool {
+        self.visible && self.sessions.open && self.tree_col().w > 0.0
+    }
+
+    /// Nuovo elenco delle sessioni (`None` = non ancora pronto per la cartella).
+    pub fn set_sessions(&mut self, list: Option<std::sync::Arc<Vec<SessionInfo>>>) -> bool {
+        self.sessions.set(list)
+    }
+
+    /// Azione della sezione SESSIONI prodotta dall'ultimo click.
+    pub fn take_session_event(&mut self) -> Option<SessionEvent> {
+        self.session_event.take()
+    }
+
+    /// Sessione sotto il punto (per il menu contestuale).
+    pub fn session_at(&self, x: f32, y: f32) -> Option<SessionInfo> {
+        if !self.visible {
+            return None;
+        }
+        match self.sessions.hit(self.sessions_rect(), x, y)? {
+            SessionHit::Session(s) => Some(s),
+            _ => None,
+        }
     }
 
     /// Bordo trascinabile a destra dell'editor (solo con l'editor aperto).
@@ -539,6 +596,10 @@ impl Explorer {
         if self.refresh_button().contains(x, y) {
             return 2;
         }
+        let k = self.sessions.hover_key(self.sessions_rect(), x, y);
+        if k != 0 {
+            return 30_000 + k;
+        }
         if let Some(g) = &self.git
             && let Some(i) = g.row_at(self.git_rect(), x, y)
         {
@@ -600,7 +661,8 @@ impl Explorer {
             return Some(if v.button_at(r, x, y).is_some() { CursorKind::Hand } else { CursorKind::Arrow });
         }
         let git_hit = self.git.as_ref().is_some_and(|g| g.hit(self.git_rect(), x, y).is_some());
-        if self.row_at(x, y).is_some() || self.refresh_button().contains(x, y) || git_hit {
+        let session_hit = self.sessions.hit(self.sessions_rect(), x, y).is_some();
+        if self.row_at(x, y).is_some() || self.refresh_button().contains(x, y) || git_hit || session_hit {
             return Some(CursorKind::Hand);
         }
         Some(CursorKind::Arrow)
@@ -638,6 +700,18 @@ impl Explorer {
         }
         if self.refresh_button().contains(x, y) {
             self.tree.refresh();
+            return true;
+        }
+        let sr = self.sessions_rect();
+        if sr.contains(x, y) {
+            match self.sessions.hit(sr, x, y) {
+                Some(SessionHit::Session(s)) => self.session_event = Some(SessionEvent::Open(s)),
+                Some(SessionHit::Refresh) => self.session_event = Some(SessionEvent::Refresh),
+                Some(h) => {
+                    self.sessions.toggle(&h);
+                }
+                None => {}
+            }
             return true;
         }
         if let Some(i) = self.row_at(x, y) {
@@ -825,6 +899,11 @@ impl Explorer {
             if let Some(g) = &mut self.git {
                 g.wheel(gr, delta);
             }
+            return true;
+        }
+        let sr = self.sessions_rect();
+        if sr.contains(x, y) {
+            self.sessions.wheel(sr, delta);
             return true;
         }
         let rows = self.visible_rows();
@@ -1065,6 +1144,8 @@ impl Explorer {
             }
         }
         self.draw_tree(d, t);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        self.sessions.draw(d, t, self.sessions_rect(), self.hover, now);
         if let Some(g) = &self.git {
             let sel = self.document_path();
             git_section::draw_git_section(d, t, self.git_rect(), g, sel.as_deref(), self.hover);
