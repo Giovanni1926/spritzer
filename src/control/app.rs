@@ -1377,6 +1377,11 @@ impl App {
             self.open_menu(explorer::context_menu(&target), MenuCtx::Explorer(target), x, y);
             return;
         }
+        // Risultati SQL: copia, esportazioni, viste (le voci tornano a `form_menu`).
+        if let Some((menu, mx, my)) = self.explorer.sql_context_menu(x, y) {
+            self.open_menu(menu, MenuCtx::ApiForm, mx, my);
+            return;
+        }
         // Tab della barra in alto: Mostra / Invia in background / Chiudi.
         if let Some((id, _)) = self.tab_item_at(x, y) {
             let tab = &self.tabs[self.active];
@@ -2695,6 +2700,10 @@ impl App {
         {
             if eat {
                 self.eat_char();
+            }
+            // Menu aperto dalla tastiera (Shift+F10 sui risultati SQL).
+            if let Some((menu, mx, my)) = self.explorer.take_menu() {
+                self.open_menu(menu, MenuCtx::ApiForm, mx, my);
             }
             self.relayout();
             return true;

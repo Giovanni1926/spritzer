@@ -119,6 +119,9 @@ Legenda: ✅ verificata dall'utente · 🧪 compilata e coperta da test, da veri
 | Password nella Gestione credenziali | 🧪 | `boundary/platform/win32/secrets.rs` |
 | Barra SQL e pannello «Risultati»/«Messaggi» sotto l'editor (griglia virtualizzata, selezione, Ctrl+C TSV) | 🧪 | `boundary/ui/explorer/sql_panel.rs`, `explorer/mod.rs`, `explorer/editor.rs` |
 | Scheda «SQL» delle impostazioni | 🧪 | `control/app/sql_settings.rs` |
+| Annullamento con `SQLCancel` da un altro thread (connessione abbandonata se il driver non risponde in 5 s), più result set per istruzione, messaggi informativi, «carica altre righe» (cursore lasciato aperto) | 🧪 | `boundary/system/sql.rs` |
+| Errori con posizione evidenziata nell'editor, Messaggi selezionabili e copiabili, conferma sulle connessioni colorate | 🧪 | `boundary/ui/explorer/sql_panel.rs`, `explorer/mod.rs`, `entity/sql_view.rs` |
+| Griglia completa: visualizzatore di valore, vista record, ordinamento e filtro sulle righe caricate, statistiche della selezione, esportazioni (CSV, Markdown, JSON, `INSERT`, testo; salva su file), modalità testo | 🧪 | `entity/sql_view.rs`, `boundary/ui/explorer/sql_panel.rs`, `sql_viewer.rs` |
 
 ## 3. Da fare
 

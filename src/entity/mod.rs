@@ -19,6 +19,7 @@ pub mod sandbox;
 pub mod session_groups;
 pub mod soap;
 pub mod sql;
+pub mod sql_view;
 pub mod ssh;
 pub mod subagent;
 pub mod term;

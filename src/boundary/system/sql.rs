@@ -8,6 +8,11 @@
 //! connessione e riceve i comandi da una coda; i risultati arrivano a blocchi in una coda per
 //! lavoro, e la UI viene svegliata con `Wake::Sql` e li prende con [`take`]. Nessun thread
 //! finché non si apre una connessione.
+//!
+//! Annullamento: `SQLCancel` sull'istruzione in corso da un altro thread (l'handle sta in un
+//! registro protetto); se il driver non torna entro [`CANCEL_GRACE`] la connessione si abbandona e
+//! la prossima esecuzione ne apre una nuova. Un result set oltre il limite di righe dell'ultima
+//! istruzione resta aperto per «carica altre righe» ([`more`]).
 
 use crate::boundary::system::programs::{Group, Launchable, quote_arg};
 use crate::boundary::ui::icons::Icon;
@@ -15,7 +20,9 @@ use crate::control::input::{Wake, Waker};
 use crate::control::workspace::Program;
 use crate::entity::sql::{ColClass, Column, SqlConfig, scrub_secrets};
 use odbc_api::buffers::{ColumnarBuffer, TextColumn, WCharColumn};
-use odbc_api::{ConnectionOptions, Cursor, DataType};
+use odbc_api::handles::{AnyHandle, Diagnostics, Record, SqlResult, SqlText, Statement, slice_to_utf8};
+use odbc_api::sys::{HStmt, Handle, HandleType, SQLFreeHandle};
+use odbc_api::{BlockCursor, ConnectionOptions, Cursor, CursorImpl, DataType, ResultSetMetadata};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -97,21 +104,31 @@ impl Limits {
 pub enum Ev {
     /// Connessione aperta (al primo lavoro): nome del DBMS secondo il driver.
     Connected(String),
-    /// L'istruzione `stmt` restituisce righe con queste colonne.
+    /// L'istruzione `stmt` restituisce un (nuovo) result set con queste colonne: una scheda.
     Columns { stmt: usize, columns: Vec<Column> },
-    /// Un blocco di righe dell'istruzione `stmt`.
+    /// Un blocco di righe dell'ultimo result set dell'istruzione `stmt`.
     Rows { stmt: usize, rows: Vec<Row> },
-    /// Istruzione finita: righe lette (se aveva un risultato), righe toccate (se il driver lo
+    /// Fine della lettura dell'ultimo result set di `stmt`: righe lette in questo giro, oltre il
+    /// limite, `more` = il cursore resta aperto e [`more`] può leggere altre righe.
+    SetEnd { stmt: usize, rows: usize, truncated: bool, more: bool },
+    /// Messaggio informativo del server (`PRINT`, `RAISE NOTICE`, avvisi del driver).
+    Info { stmt: usize, text: String },
+    /// Istruzione finita: righe lette (se aveva risultati), righe toccate (se il driver lo
     /// sa), oltre il limite di righe, durata.
     Done { stmt: usize, rows: Option<usize>, affected: Option<u64>, truncated: bool, elapsed_ms: u128 },
     /// Errore dell'istruzione `stmt` (le successive non si eseguono), già ripulito delle password.
     Error { stmt: usize, message: String },
+    /// Il driver non ha rispettato `SQLCancel` entro [`CANCEL_GRACE`]: la connessione è stata
+    /// abbandonata (si chiude quando il driver torna) e alla prossima esecuzione se ne apre una nuova.
+    Abandoned,
     /// Fine del lavoro (`cancelled` = interrotto con [`cancel`]).
     Finished { cancelled: bool },
 }
 
 enum Cmd {
     Run { job: u64, stmts: Vec<String>, limits: Limits, cancel: Arc<AtomicBool> },
+    /// Altre righe del risultato lasciato aperto dal lavoro `job`.
+    More { job: u64, limits: Limits, cancel: Arc<AtomicBool> },
     Close,
 }
 
@@ -121,12 +138,25 @@ struct Worker {
     tx: Sender<Cmd>,
 }
 
+/// Attesa dopo `SQLCancel` prima di abbandonare la connessione.
+pub const CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
 static NEXT: AtomicU64 = AtomicU64::new(1);
 static WORKERS: LazyLock<Mutex<HashMap<String, Worker>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static EVENTS: LazyLock<Mutex<HashMap<u64, Vec<Ev>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static CANCELS: LazyLock<Mutex<HashMap<u64, Arc<AtomicBool>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Lavori di cui nessuno leggerà più i risultati (file chiuso): i loro eventi si scartano.
 static FORGOTTEN: LazyLock<Mutex<HashSet<u64>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+/// Lavori accodati o in corso: connessione e generazione del thread che li esegue.
+static ACTIVE: LazyLock<Mutex<HashMap<u64, (String, u64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Istruzione in esecuzione per lavoro, per `SQLCancel` da un altro thread: un posto per
+/// istruzione con l'handle (puntatore come intero). Il thread di lavoro svuota il posto sotto il
+/// suo lucchetto prima di liberare l'handle, quindi chi annulla non usa mai un handle liberato; un
+/// `SQLCancel` che si blocca nel driver blocca solo quel posto, non le altre connessioni.
+static RUNNING: LazyLock<Mutex<HashMap<u64, Slot>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Posto dell'handle di un'istruzione (`None` = già liberato).
+type Slot = Arc<Mutex<Option<usize>>>;
 static WAKER: OnceLock<Waker> = OnceLock::new();
 
 /// Da chiamare una volta all'avvio: chi svegliare quando arrivano risultati.
@@ -160,6 +190,12 @@ fn emit(job: u64, ev: Ev) {
     }
 }
 
+/// Fine di un lavoro: `Finished` e tolto dai lavori attivi.
+fn finish(job: u64, cancelled: bool) {
+    emit(job, Ev::Finished { cancelled });
+    lock(&ACTIVE).remove(&job);
+}
+
 /// La connessione `name` ha già un thread aperto (non serve la password).
 pub fn is_open(name: &str) -> bool {
     lock(&WORKERS).contains_key(name)
@@ -184,13 +220,31 @@ pub fn run(name: &str, connect: Option<String>, stmts: Vec<String>, limits: Limi
             .map_err(|e| e.to_string())?;
         workers.insert(name.to_string(), Worker { generation, tx });
     }
-    lock(&CANCELS).insert(job, cancel.clone());
-    let w = &workers[name];
-    if w.tx.send(Cmd::Run { job, stmts, limits, cancel }).is_err() {
+    send(&mut workers, name, job, Cmd::Run { job, stmts, limits, cancel: cancel.clone() }, cancel)?;
+    Ok(job)
+}
+
+/// Accoda `cmd` (del lavoro `job`) al thread della connessione `name`, già nel registro.
+fn send(workers: &mut HashMap<String, Worker>, name: &str, job: u64, cmd: Cmd, cancel: Arc<AtomicBool>) -> Result<(), String> {
+    let Some(w) = workers.get(name) else { return Err("connessione non aperta".into()) };
+    lock(&CANCELS).insert(job, cancel);
+    lock(&ACTIVE).insert(job, (name.to_string(), w.generation));
+    if w.tx.send(cmd).is_err() {
         workers.remove(name);
+        lock(&CANCELS).remove(&job);
+        lock(&ACTIVE).remove(&job);
         return Err("la connessione si è chiusa".into());
     }
-    Ok(job)
+    Ok(())
+}
+
+/// Legge altre righe (fino al limite) del risultato che il lavoro `job` ha lasciato aperto
+/// (`Ev::SetEnd { more: true }`). Gli eventi arrivano di nuovo per `job`, fino a `Finished`.
+pub fn more(name: &str, job: u64, limits: Limits) -> Result<(), String> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut workers = lock(&WORKERS);
+    lock(&FORGOTTEN).remove(&job);
+    send(&mut workers, name, job, Cmd::More { job, limits, cancel: cancel.clone() }, cancel)
 }
 
 /// Eventi arrivati per il lavoro `job` (svuota la coda).
@@ -202,12 +256,53 @@ pub fn take(job: u64) -> Vec<Ev> {
     evs
 }
 
-/// Ferma il lavoro `job` fra un blocco di righe e l'altro (e salta le istruzioni rimanenti).
-/// L'istruzione in corso sul server non si interrompe (`SQLCancel`: fase 2).
+/// Annulla il lavoro `job`: niente più blocchi di righe né istruzioni, e `SQLCancel` sull'istruzione
+/// in corso (da questo thread: ODBC lo permette). Se il driver non lo rispetta entro
+/// [`CANCEL_GRACE`], la connessione si abbandona: il lavoro finisce subito con `Ev::Abandoned` e
+/// la prossima esecuzione apre una connessione nuova.
 pub fn cancel(job: u64) {
-    if let Some(c) = lock(&CANCELS).get(&job) {
-        c.store(true, Ordering::Relaxed);
+    let Some(flag) = lock(&CANCELS).get(&job).cloned() else { return };
+    let first = !flag.swap(true, Ordering::Relaxed);
+    // `SQLCancel` in un thread a parte: alcuni driver (es. il driver di testo di Access) la
+    // fanno aspettare finché l'istruzione non finisce, e la UI non deve bloccarsi.
+    if let Some(slot) = lock(&RUNNING).get(&job).cloned() {
+        let _ = std::thread::Builder::new().name("sql-cancel".into()).stack_size(64 << 10).spawn(move || {
+            let h = slot.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(h) = *h {
+                // Sicuro: l'handle è vivo finché sta nel posto, e il lucchetto del posto è tenuto.
+                unsafe {
+                    let _ = odbc_api::sys::SQLCancel(HStmt(h as *mut std::ffi::c_void));
+                }
+            }
+        });
     }
+    if first {
+        let _ = std::thread::Builder::new().name("sql-watchdog".into()).stack_size(64 << 10).spawn(move || watchdog(job));
+    }
+}
+
+/// Aspetta che il lavoro annullato finisca; oltre [`CANCEL_GRACE`] abbandona la connessione.
+fn watchdog(job: u64) {
+    let t0 = Instant::now();
+    while t0.elapsed() < CANCEL_GRACE {
+        if !lock(&ACTIVE).contains_key(&job) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let Some((name, generation)) = lock(&ACTIVE).remove(&job) else { return };
+    {
+        // Il thread resta bloccato nel driver: lo si toglie dal registro (il canale si chiude e,
+        // quando il driver torna, il thread finisce e chiude la connessione).
+        let mut w = lock(&WORKERS);
+        if w.get(&name).is_some_and(|w| w.generation == generation) {
+            w.remove(&name);
+        }
+    }
+    emit(job, Ev::Abandoned);
+    emit(job, Ev::Finished { cancelled: true });
+    // Gli eventi che il thread manderà ancora per questo lavoro si scartano.
+    lock(&FORGOTTEN).insert(job);
 }
 
 /// Nessuno leggerà più i risultati di `job` (file chiuso): si ferma e i suoi eventi si scartano.
@@ -221,6 +316,97 @@ pub fn forget(job: u64) {
 pub fn close(name: &str) {
     if let Some(w) = lock(&WORKERS).remove(name) {
         let _ = w.tx.send(Cmd::Close);
+    }
+}
+
+/// Istruzione ODBC di un lavoro. L'handle è registrato in `RUNNING` (per `SQLCancel` da un altro
+/// thread) e si libera sotto lo stesso lucchetto: chi annulla non usa mai un handle già liberato.
+/// Va liberata prima della connessione (il thread della connessione la possiede).
+struct Stmt {
+    h: HStmt,
+    job: u64,
+    slot: Slot,
+}
+
+impl Stmt {
+    fn alloc(conn: &odbc_api::Connection<'_>, job: u64, timeout: u32) -> Result<Stmt, odbc_api::Error> {
+        let mut pre = conn.preallocate()?;
+        if timeout > 0 {
+            // Non tutti i driver lo rispettano (SQLite, MariaDB): l'errore non è fatale.
+            let _ = pre.set_query_timeout_sec(timeout as usize);
+        }
+        let h = pre.into_handle().into_sys();
+        let slot: Slot = Arc::new(Mutex::new(Some(h.0 as usize)));
+        lock(&RUNNING).insert(job, slot.clone());
+        Ok(Stmt { h, job, slot })
+    }
+}
+
+/// Toglie `slot` dal registro per `job` (se è ancora lui).
+fn unregister(job: u64, slot: &Slot) {
+    let mut r = lock(&RUNNING);
+    if r.get(&job).is_some_and(|s| Arc::ptr_eq(s, slot)) {
+        r.remove(&job);
+    }
+}
+
+impl Drop for Stmt {
+    fn drop(&mut self) {
+        unregister(self.job, &self.slot);
+        let mut slot = lock(&self.slot);
+        *slot = None;
+        // Sicuro: l'handle è nostro e nessuno lo usa più (posto svuotato sotto il suo lucchetto).
+        unsafe {
+            let _ = SQLFreeHandle(HandleType::Stmt, self.h.as_handle());
+        }
+    }
+}
+
+// Sicuro: `h` è un handle di istruzione valido finché `Stmt` vive.
+unsafe impl AnyHandle for Stmt {
+    fn as_handle(&self) -> Handle {
+        self.h.as_handle()
+    }
+
+    fn handle_type(&self) -> HandleType {
+        HandleType::Stmt
+    }
+}
+
+impl Statement for Stmt {
+    fn as_sys(&self) -> HStmt {
+        self.h
+    }
+
+    /// L'handle è nostro: si libera intero alla fine, niente `SQLCloseCursor` a metà.
+    fn end_cursor_scope(&mut self) -> SqlResult<()> {
+        SqlResult::Success(())
+    }
+}
+
+/// Cursore a blocchi di un result set (righe in testo UTF-16).
+type Block = BlockCursor<CursorImpl<Stmt>, ColumnarBuffer<WCharColumn>>;
+
+/// Result set lasciato aperto oltre il limite di righe, per «carica altre righe».
+struct Parked {
+    job: u64,
+    stmt: usize,
+    block: Block,
+    /// Righe già lette dal driver ma non ancora consegnate (oltre il limite).
+    pending: Vec<Row>,
+    lens: Vec<usize>,
+    /// Posto dell'handle dell'istruzione, per registrarlo di nuovo in `RUNNING`.
+    slot: Slot,
+}
+
+impl Parked {
+    /// Annullabile durante la lettura di altre righe (il lavoro ha lo stesso numero).
+    fn running(&self, on: bool) {
+        if on {
+            lock(&RUNNING).insert(self.job, self.slot.clone());
+        } else {
+            unregister(self.job, &self.slot);
+        }
     }
 }
 
@@ -239,63 +425,169 @@ fn worker(name: String, generation: u64, conn_str: String, rx: Receiver<Cmd>) {
             }
             drop(w);
             while let Ok(cmd) = rx.try_recv() {
-                if let Cmd::Run { job, .. } = cmd {
+                if let Cmd::Run { job, .. } | Cmd::More { job, .. } = cmd {
                     emit(job, Ev::Error { stmt: 0, message: msg.clone() });
-                    emit(job, Ev::Finished { cancelled: false });
+                    finish(job, false);
                 }
             }
             return;
         }
     };
     let mut announced = false;
+    // Dichiarato dopo `conn`: l'istruzione rimasta aperta si libera prima della connessione.
+    let mut parked: Option<Parked> = None;
     while let Ok(cmd) = rx.recv() {
-        let Cmd::Run { job, stmts, limits, cancel } = cmd else { break };
-        if !announced {
-            announced = true;
-            emit(job, Ev::Connected(conn.database_management_system_name().unwrap_or_default()));
-        }
-        let mut cancelled = false;
-        for (i, sql) in stmts.iter().enumerate() {
-            if cancel.load(Ordering::Relaxed) {
-                cancelled = true;
-                break;
+        match cmd {
+            Cmd::Close => break,
+            Cmd::More { job, limits, cancel } => {
+                let p = parked.take();
+                match p {
+                    Some(mut p) if p.job == job => {
+                        p.running(true);
+                        match pump(&mut p.block, &mut p.pending, job, p.stmt, &p.lens, limits.row_limit, &cancel) {
+                            Ok((n, truncated)) => {
+                                let keep = truncated && !cancel.load(Ordering::Relaxed);
+                                emit(job, Ev::SetEnd { stmt: p.stmt, rows: n, truncated, more: keep });
+                                if keep {
+                                    p.running(false);
+                                    parked = Some(p);
+                                }
+                            }
+                            Err(e) => {
+                                if !cancel.load(Ordering::Relaxed) {
+                                    emit(job, Ev::Error { stmt: p.stmt, message: scrub_secrets(&e.to_string()) });
+                                }
+                            }
+                        }
+                    }
+                    other => {
+                        drop(other);
+                        emit(job, Ev::Error { stmt: 0, message: "il risultato non è più aperto: riesegui la query".into() });
+                    }
+                }
+                finish(job, cancel.load(Ordering::Relaxed));
             }
-            if let Err(e) = run_statement(&conn, job, i, sql, limits, &cancel) {
-                emit(job, Ev::Error { stmt: i, message: scrub_secrets(&e.to_string()) });
-                break;
+            Cmd::Run { job, stmts, limits, cancel } => {
+                // Un risultato lasciato aperto blocca la connessione (SQL Server senza MARS).
+                parked = None;
+                if !announced {
+                    announced = true;
+                    emit(job, Ev::Connected(conn.database_management_system_name().unwrap_or_default()));
+                }
+                let mut cancelled = false;
+                let last = stmts.len().saturating_sub(1);
+                for (i, sql) in stmts.iter().enumerate() {
+                    if cancel.load(Ordering::Relaxed) {
+                        cancelled = true;
+                        break;
+                    }
+                    match run_statement(&conn, job, i, sql, limits, &cancel, i == last) {
+                        Ok(p) => parked = p,
+                        Err(e) => {
+                            // Annullata: l'errore del driver («operazione annullata») non serve.
+                            if !cancel.load(Ordering::Relaxed) {
+                                emit(job, Ev::Error { stmt: i, message: scrub_secrets(&e.to_string()) });
+                            }
+                            break;
+                        }
+                    }
+                }
+                finish(job, cancelled || cancel.load(Ordering::Relaxed));
             }
         }
-        emit(job, Ev::Finished { cancelled: cancelled || cancel.load(Ordering::Relaxed) });
     }
+    drop(parked);
     let mut w = lock(&WORKERS);
     if w.get(&name).is_some_and(|w| w.generation == generation) {
         w.remove(&name);
     }
 }
 
-fn run_statement(conn: &odbc_api::Connection<'_>, job: u64, i: usize, sql: &str, limits: Limits, cancel: &AtomicBool) -> Result<(), odbc_api::Error> {
-    let t0 = Instant::now();
-    let mut stmt = conn.preallocate()?;
-    if limits.timeout > 0 {
-        // Non tutti i driver lo rispettano (SQLite, MariaDB): l'errore non è fatale.
-        let _ = stmt.set_query_timeout_sec(limits.timeout as usize);
+/// Messaggi informativi (`SQL_SUCCESS_WITH_INFO`) dell'ultima chiamata su `h`.
+fn infos(h: &impl Diagnostics, job: u64, i: usize) {
+    let mut rec = Record::with_capacity(512);
+    let mut n = 1;
+    while n < 64 && rec.fill_from(h, n) {
+        let text = slice_to_utf8(&rec.message).unwrap_or_default();
+        let text = text.trim();
+        if !text.is_empty() {
+            emit(job, Ev::Info { stmt: i, text: scrub_secrets(text) });
+        }
+        n += 1;
     }
-    let read = match stmt.execute(sql, ())? {
-        Some(cursor) => Some(read_cursor(cursor, job, i, limits, cancel)?),
-        None => None,
-    };
-    let (rows, truncated) = match read {
-        Some((n, t)) => (Some(n), t),
-        None => (None, false),
-    };
-    let affected = if rows.is_none() { stmt.row_count().ok().flatten().map(|n| n as u64) } else { None };
-    emit(job, Ev::Done { stmt: i, rows, affected, truncated, elapsed_ms: t0.elapsed().as_millis() });
-    Ok(())
 }
 
-/// Legge il risultato a blocchi come testo UTF-16 (il driver converte numeri e date), fino al
-/// limite di righe. Restituisce (righe lette, ce n'erano altre).
-fn read_cursor(mut cursor: impl Cursor, job: u64, i: usize, limits: Limits, cancel: &AtomicBool) -> Result<(usize, bool), odbc_api::Error> {
+/// Esito di una chiamata ODBC senza valore: `Ok(true)` riuscita, `Ok(false)` `SQL_NO_DATA`;
+/// gli avvisi diventano `Ev::Info`.
+fn check(r: SqlResult<()>, h: &impl Diagnostics, job: u64, i: usize) -> Result<bool, odbc_api::Error> {
+    match r {
+        SqlResult::NoData => Ok(false),
+        SqlResult::SuccessWithInfo(()) => {
+            infos(h, job, i);
+            Ok(true)
+        }
+        SqlResult::Success(()) => Ok(true),
+        other => other.into_result(h).map(|_| true),
+    }
+}
+
+/// Esegue un'istruzione e ne legge tutti i result set (uno per scheda, `SQLMoreResults`) e le
+/// righe toccate. Con `can_park` (ultima istruzione del lavoro) un result set oltre il limite
+/// resta aperto e viene restituito per «carica altre righe»: gli eventuali result set successivi
+/// non si leggono.
+fn run_statement(conn: &odbc_api::Connection<'_>, job: u64, i: usize, sql: &str, limits: Limits, cancel: &AtomicBool, can_park: bool) -> Result<Option<Parked>, odbc_api::Error> {
+    let t0 = Instant::now();
+    let mut stmt = Stmt::alloc(conn, job, limits.timeout)?;
+    let slot = stmt.slot.clone();
+    let text = SqlText::new(sql);
+    // Sicuro: nessun parametro legato, l'handle è nostro.
+    let r = unsafe { stmt.exec_direct(&text) };
+    check(r, &stmt, job, i)?;
+    let mut rows_total: Option<usize> = None;
+    let mut affected: Option<u64> = None;
+    let mut truncated_any = false;
+    loop {
+        let cols = stmt.num_result_cols().into_result(&stmt)?;
+        if cols > 0 {
+            // Sicuro: con colonne l'istruzione è in stato di cursore.
+            let cursor = unsafe { CursorImpl::new(stmt) };
+            let (mut block, lens) = open_set(cursor, job, i, limits)?;
+            let mut pending = Vec::new();
+            let (n, truncated) = if lens.is_empty() { (0, false) } else { pump(&mut block, &mut pending, job, i, &lens, limits.row_limit, cancel)? };
+            *rows_total.get_or_insert(0) += n;
+            truncated_any |= truncated;
+            let park = truncated && can_park && !cancel.load(Ordering::Relaxed);
+            emit(job, Ev::SetEnd { stmt: i, rows: n, truncated, more: park });
+            if park {
+                emit(job, Ev::Done { stmt: i, rows: rows_total, affected, truncated: true, elapsed_ms: t0.elapsed().as_millis() });
+                let p = Parked { job, stmt: i, block, pending, lens, slot };
+                p.running(false);
+                return Ok(Some(p));
+            }
+            let (cursor, _buffer) = block.unbind()?;
+            // Senza chiudere il cursore: `SQLMoreResults` passa al result set successivo.
+            stmt = cursor.into_stmt();
+        } else if let Ok(n) = stmt.row_count().into_result(&stmt)
+            && n >= 0
+        {
+            *affected.get_or_insert(0) += n as u64;
+        }
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        // Sicuro: nessun buffer legato (sciolto sopra).
+        let r = unsafe { stmt.more_results() };
+        if !check(r, &stmt, job, i)? {
+            break;
+        }
+    }
+    emit(job, Ev::Done { stmt: i, rows: rows_total, affected, truncated: truncated_any, elapsed_ms: t0.elapsed().as_millis() });
+    Ok(None)
+}
+
+/// Colonne del result set (evento `Columns`) e cursore a blocchi con un buffer di testo UTF-16
+/// (il driver converte numeri e date). Senza colonne il buffer è vuoto e `lens` anche.
+fn open_set(mut cursor: CursorImpl<Stmt>, job: u64, i: usize, limits: Limits) -> Result<(Block, Vec<usize>), odbc_api::Error> {
     let n = cursor.num_result_cols()?.max(0) as u16;
     let mut columns = Vec::with_capacity(n as usize);
     let mut lens = Vec::with_capacity(n as usize);
@@ -308,20 +600,17 @@ fn read_cursor(mut cursor: impl Cursor, job: u64, i: usize, limits: Limits, canc
         columns.push(Column { name, type_name, class });
     }
     emit(job, Ev::Columns { stmt: i, columns });
-    if n == 0 {
-        return Ok((0, false));
-    }
     let per_row: usize = lens.iter().map(|l| (l + 1) * 2 + 8).sum();
     let batch = (BATCH_BYTES / per_row.max(1)).clamp(1, BATCH_ROWS).min(limits.row_limit.max(1));
     let buffer = ColumnarBuffer::<WCharColumn>::new(lens.iter().enumerate().map(|(k, &l)| ((k + 1) as u16, TextColumn::new(batch, l))).collect());
-    let mut block = cursor.bind_buffer(buffer)?;
-    let mut total = 0usize;
-    let mut truncated = false;
-    while let Some(b) = block.fetch()? {
-        let take = b.num_rows().min(limits.row_limit - total);
-        let mut rows: Vec<Row> = Vec::with_capacity(take);
-        for r in 0..take {
-            let row: Vec<Option<Box<str>>> = (0..n as usize)
+    Ok((cursor.bind_buffer(buffer)?, lens))
+}
+
+/// Righe di un blocco letto dal driver (testo troncato a `lens` segnato con «…»).
+fn block_rows(b: &ColumnarBuffer<WCharColumn>, lens: &[usize]) -> Vec<Row> {
+    (0..b.num_rows())
+        .map(|r| {
+            let row: Vec<Option<Box<str>>> = (0..lens.len())
                 .map(|c| {
                     b.column(c).get(r).map(|u| {
                         let mut s = String::from_utf16_lossy(u);
@@ -332,26 +621,50 @@ fn read_cursor(mut cursor: impl Cursor, job: u64, i: usize, limits: Limits, canc
                     })
                 })
                 .collect();
-            rows.push(row.into_boxed_slice());
+            row.into_boxed_slice()
+        })
+        .collect()
+}
+
+/// Consegna fino a `max` righe del result set: prima quelle già lette (`pending`), poi dal driver
+/// a blocchi. Restituisce (righe consegnate, ce ne sono altre); le righe lette oltre `max`
+/// restano in `pending`. Con `cancel` si ferma fra un blocco e l'altro.
+fn pump(block: &mut Block, pending: &mut Vec<Row>, job: u64, i: usize, lens: &[usize], max: usize, cancel: &AtomicBool) -> Result<(usize, bool), odbc_api::Error> {
+    let mut total = 0usize;
+    let deliver = |rows: &mut Vec<Row>, total: &mut usize| -> bool {
+        let take = rows.len().min(max - *total);
+        let rest = rows.split_off(take);
+        let chunk = std::mem::replace(rows, rest);
+        *total += chunk.len();
+        if !chunk.is_empty() {
+            emit(job, Ev::Rows { stmt: i, rows: chunk });
         }
-        total += take;
-        if !rows.is_empty() {
-            emit(job, Ev::Rows { stmt: i, rows });
-        }
-        if take < b.num_rows() {
-            truncated = true;
-            break;
-        }
-        if total >= limits.row_limit {
-            // Al limite: c'è almeno un'altra riga?
-            truncated = block.fetch()?.is_some_and(|b| b.num_rows() > 0);
-            break;
-        }
+        // true = restano righe oltre il limite
+        !rows.is_empty()
+    };
+    if !pending.is_empty() && deliver(pending, &mut total) {
+        return Ok((total, true));
+    }
+    while total < max {
         if cancel.load(Ordering::Relaxed) {
-            break;
+            return Ok((total, false));
+        }
+        let Some(b) = block.fetch()? else { return Ok((total, false)) };
+        let mut rows = block_rows(b, lens);
+        if deliver(&mut rows, &mut total) {
+            *pending = rows;
+            return Ok((total, true));
         }
     }
-    Ok((total, truncated))
+    // Al limite: c'è almeno un'altra riga? (resta da parte per il giro dopo)
+    if let Some(b) = block.fetch()? {
+        let rows = block_rows(b, lens);
+        if !rows.is_empty() {
+            *pending = rows;
+            return Ok((total, true));
+        }
+    }
+    Ok((total, false))
 }
 
 /// Caratteri del buffer di una colonna: la larghezza di visualizzazione dichiarata dal driver
@@ -530,6 +843,15 @@ mod tests {
         assert!(d.iter().any(|n| n == "SQL Server"), "{d:?}");
     }
 
+    /// Il driver di testo di Access (motore Jet) serializza le connessioni: i test che lo usano
+    /// girano uno alla volta, altrimenti uno lento fa scadere l'attesa degli altri.
+    static TEXT_DRIVER: Mutex<()> = Mutex::new(());
+
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        TEXT_DRIVER.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Eventi del lavoro fino a `Finished`; mai più di 60 s (poi il test fallisce).
     fn wait(job: u64) -> Vec<Ev> {
         let t0 = Instant::now();
         let mut all = Vec::new();
@@ -565,6 +887,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn query_csv_with_text_driver_if_installed() {
+        let _serial = serial();
         let Some(driver) = drivers().unwrap_or_default().into_iter().find(|d| d.starts_with("Microsoft Access Text Driver")) else {
             eprintln!("driver di testo non installato: test saltato");
             return;
@@ -586,5 +909,98 @@ mod tests {
         assert_eq!(rows[0][1].as_deref(), Some("uno"));
         assert_eq!(rows[1][1], None);
         assert!(evs.iter().any(|e| matches!(e, Ev::Done { rows: Some(2), truncated: true, .. })), "{evs:?}");
+    }
+
+    /// Driver di testo di Access e una cartella temporanea con `files`; `None` se il driver non c'è.
+    #[cfg(windows)]
+    fn text_driver(tag: &str, files: &[(&str, String)]) -> Option<(String, std::path::PathBuf)> {
+        let Some(driver) = drivers().unwrap_or_default().into_iter().find(|d| d.starts_with("Microsoft Access Text Driver")) else {
+            eprintln!("driver di testo non installato: test saltato");
+            return None;
+        };
+        let dir = std::env::temp_dir().join(format!("spritzer-sql-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, text) in files {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        Some((format!("Driver={{{driver}}};DBQ={};Extensions=csv", dir.display()), dir))
+    }
+
+    fn rows_of(evs: &[Ev]) -> Vec<Row> {
+        evs.iter().filter_map(|e| if let Ev::Rows { rows, .. } = e { Some(rows.clone()) } else { None }).flatten().collect()
+    }
+
+    /// «Carica altre righe»: oltre il limite il cursore resta aperto e [`more`] legge il resto,
+    /// senza perdere le righe già lette dal driver nel blocco oltre il limite.
+    #[cfg(windows)]
+    #[test]
+    fn more_rows_after_the_limit_if_text_driver_installed() {
+        let _serial = serial();
+        let csv = (1..=5).fold("id,nome\n".to_string(), |s, i| format!("{s}{i},n{i}\n"));
+        let Some((cs, dir)) = text_driver("more", &[("dati.csv", csv)]) else { return };
+        let limits = Limits { row_limit: 2, timeout: 0, max_cell: 100 };
+        let job = run("test-more", Some(cs), vec!["SELECT id FROM dati.csv ORDER BY id".into()], limits).unwrap();
+        let evs = wait(job);
+        assert_eq!(rows_of(&evs).len(), 2);
+        assert!(evs.iter().any(|e| matches!(e, Ev::SetEnd { rows: 2, truncated: true, more: true, .. })), "{evs:?}");
+        more("test-more", job, limits).unwrap();
+        let evs = wait(job);
+        let ids: Vec<String> = rows_of(&evs).iter().map(|r| r[0].as_deref().unwrap_or("").to_string()).collect();
+        assert_eq!(ids, ["3", "4"]);
+        assert!(evs.iter().any(|e| matches!(e, Ev::SetEnd { rows: 2, more: true, .. })), "{evs:?}");
+        more("test-more", job, limits).unwrap();
+        let evs = wait(job);
+        assert_eq!(rows_of(&evs).len(), 1);
+        assert!(evs.iter().any(|e| matches!(e, Ev::SetEnd { rows: 1, truncated: false, more: false, .. })), "{evs:?}");
+        // Cursore chiuso: un altro «carica» dà un errore, non un blocco.
+        more("test-more", job, limits).unwrap();
+        assert!(wait(job).iter().any(|e| matches!(e, Ev::Error { .. })));
+        close("test-more");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Più istruzioni: la seconda sbaglia, la prima ha il suo risultato e la terza non si esegue.
+    #[cfg(windows)]
+    #[test]
+    fn statement_errors_stop_the_job_if_text_driver_installed() {
+        let _serial = serial();
+        let Some((cs, dir)) = text_driver("err", &[("dati.csv", "id,nome\n1,uno\n".into())]) else { return };
+        let limits = Limits { row_limit: 10, timeout: 0, max_cell: 100 };
+        let stmts = vec!["SELECT id FROM dati.csv".into(), "SELEC nome FROM dati.csv".into(), "SELECT nome FROM dati.csv".into()];
+        let job = run("test-err", Some(cs), stmts, limits).unwrap();
+        let evs = wait(job);
+        close("test-err");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(evs.iter().any(|e| matches!(e, Ev::Done { stmt: 0, rows: Some(1), .. })), "{evs:?}");
+        assert!(evs.iter().any(|e| matches!(e, Ev::Error { stmt: 1, .. })), "{evs:?}");
+        assert!(!evs.iter().any(|e| matches!(e, Ev::Columns { stmt: 2, .. })), "{evs:?}");
+        assert!(matches!(evs.last(), Some(Ev::Finished { cancelled: false })));
+    }
+
+    /// Annullamento di una query lunga (prodotto cartesiano su un CSV): il lavoro finisce come
+    /// annullato entro l'attesa di `SQLCancel`, che il driver la rispetti o no (connessione
+    /// abbandonata).
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "pesante: prodotto cartesiano sul driver di testo (CPU e file temporanei); da lanciare a mano con --ignored"]
+    fn cancel_stops_a_long_query_if_text_driver_installed() {
+        let csv = (0..3000).fold("n\n".to_string(), |s, i| format!("{s}{i}\n"));
+        let Some((cs, dir)) = text_driver("cancel", &[("big.csv", csv)]) else { return };
+        let limits = Limits { row_limit: 10, timeout: 0, max_cell: 100 };
+        let job = run("test-cancel", Some(cs), vec!["SELECT COUNT(*) FROM big.csv a, big.csv b, big.csv c".into()], limits).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let t0 = Instant::now();
+        cancel(job);
+        let evs = wait(job);
+        let took = t0.elapsed();
+        assert!(matches!(evs.last(), Some(Ev::Finished { cancelled: true })), "{evs:?}");
+        assert!(took < CANCEL_GRACE + std::time::Duration::from_secs(3), "{took:?}");
+        let abandoned = evs.iter().any(|e| matches!(e, Ev::Abandoned));
+        eprintln!("annullamento in {took:?}: {}", if abandoned { "driver fermo, connessione abbandonata" } else { "SQLCancel rispettato" });
+        if abandoned {
+            assert!(!is_open("test-cancel"));
+        }
+        close("test-cancel");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
