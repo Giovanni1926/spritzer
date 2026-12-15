@@ -40,8 +40,10 @@ mod links;
 mod selection;
 mod search;
 mod sessions_glue;
+mod sql_settings;
 mod ssh_settings;
 mod subagent_glue;
+mod tools_glue;
 mod tooltip;
 mod update_glue;
 
@@ -131,12 +133,14 @@ const EXPLORER_SCALE_MIN: f32 = 0.8;
 const EXPLORER_SCALE_MAX: f32 = 1.5;
 const EXPLORER_SCALE_STEP: f32 = 0.1;
 /// Schede del pannello impostazioni (nell'intestazione; PgSu/PgGiù per cambiarle).
-const SETTINGS_PAGES: [&str; 3] = ["Generali", "Linux sandbox", "SSH"];
+const SETTINGS_PAGES: [&str; 4] = ["Generali", "Linux sandbox", "SSH", "SQL"];
 /// Scheda «Linux sandbox» (`[sandbox]`, src/entity/sandbox.rs).
 const SETTINGS_PAGE_SANDBOX: usize = 1;
 const SANDBOX_ROWS: [&str; 5] = ["Memoria", "CPU", "Rete", "Cartella su /work", "/work modificabile"];
 /// Scheda «SSH»: src/control/app/ssh_settings.rs.
 const SETTINGS_PAGE_SSH: usize = 2;
+/// Scheda «SQL»: src/control/app/sql_settings.rs.
+const SETTINGS_PAGE_SQL: usize = 3;
 
 /// Come interpretare l'id scelto nel menu a comparsa aperto.
 enum MenuCtx {
@@ -154,6 +158,8 @@ enum MenuCtx {
     TabItem(PaneId),
     /// Menu contestuale dell'explorer (tasto destro su una riga o sul vuoto).
     Explorer(explorer::ContextTarget),
+    /// Menu «Strumenti» (chiave inglese) della barra delle tab.
+    Tools,
     /// Menu di una sessione della sezione SESSIONI.
     Session(crate::boundary::system::sessions::SessionInfo),
     /// Menu dell'intestazione di un gruppo dell'utente nella sezione SESSIONI (nome).
@@ -290,6 +296,7 @@ struct App {
     settings_page: usize,
     /// Scheda «SSH» delle impostazioni (src/control/app/ssh_settings.rs).
     ssh_ui: ssh_settings::SshUi,
+    sql_ui: sql_settings::SqlUi,
     fonts: Vec<String>,
     /// Explorer a destra, editor di file e anteprima Markdown (src/boundary/ui/explorer).
     explorer: crate::boundary::ui::explorer::Explorer,
@@ -392,6 +399,7 @@ pub fn run() -> Result<(), String> {
             settings: None,
             settings_page: 0,
             ssh_ui: ssh_settings::SshUi::default(),
+            sql_ui: sql_settings::SqlUi::default(),
             fonts: Vec::new(),
             usage: usage::Monitor::new(waker.clone()),
             usage_panel: crate::boundary::ui::usage_panel::Panel::new(waker.clone()),
@@ -416,6 +424,7 @@ pub fn run() -> Result<(), String> {
         };
         // Grandezze salvate di testo dell'editor e icone (1.0 = aspetto predefinito).
         app.explorer.set_zoom(app.config.editor_zoom);
+        app.explorer.set_sql_config(&app.config.sql);
         app.renderer.set_icon_scale(app.config.icon_scale.clamp(ICON_SCALE_MIN, ICON_SCALE_MAX));
         app.apply_explorer_scale(app.config.explorer_text_scale);
         app.apply_window_theme();
@@ -424,6 +433,7 @@ pub fn run() -> Result<(), String> {
         // Immagini e diagrammi dell'anteprima Markdown: il thread che li prepara sveglia la UI.
         crate::boundary::system::md_assets::init(waker.clone());
         crate::boundary::system::api_client::init(waker.clone());
+        crate::boundary::system::sql::init(waker.clone());
         // Subagent di Claude Code: thread che legge i transcript dei pane osservati.
         crate::boundary::system::subagents::init(waker.clone());
         browser::set_notify(Box::new(move || waker.wake(Wake::Browser)));
@@ -482,6 +492,11 @@ impl Handler for App {
             Event::Wake(Wake::Assets) => self.invalidate(),
             Event::Wake(Wake::Api) => {
                 self.explorer.on_api_reply();
+                self.invalidate();
+            }
+            Event::Wake(Wake::Sql) => {
+                self.explorer.on_sql_results();
+                self.sql_tests_arrived();
                 self.invalidate();
             }
             Event::Wake(Wake::Git) => self.on_git(false),
@@ -974,7 +989,7 @@ impl App {
             let a = self.pane_area();
             a.x + a.w
         } else {
-            self.client_dip().0 - 90.0
+            self.client_dip().0 - 116.0
         };
         let avail = (right - x0 - PLUS_W - MENU_W).max(0.0);
         let panes = self.tab_panes();
@@ -1187,10 +1202,14 @@ impl App {
             return;
         }
         if y < TAB_H && x > self.client_dip().0 - 60.0 {
-            self.toggle_explorer();
+            self.open_tools_menu();
             return;
         }
         if y < TAB_H && x > self.client_dip().0 - 86.0 {
+            self.toggle_explorer();
+            return;
+        }
+        if y < TAB_H && x > self.client_dip().0 - 112.0 {
             self.usage_panel.open();
             self.invalidate();
             return;
@@ -1396,6 +1415,13 @@ impl App {
         if self.session_menu(x, y) {
             return;
         }
+        // Explorer del database dei file `.sql`: le voci tornano a `form_menu`.
+        if self.explorer.schema_context(x, y) {
+            if let Some((menu, mx, my)) = self.explorer.take_menu() {
+                self.open_menu(menu, MenuCtx::ApiForm, mx, my);
+            }
+            return;
+        }
         if let Some(target) = self.explorer.context_target(x, y) {
             self.open_menu(explorer::context_menu(&target), MenuCtx::Explorer(target), x, y);
             return;
@@ -1476,7 +1502,7 @@ impl App {
                     }
                 }
             }
-            MenuCtx::Plus(at) => match workspace::plus_choice(id, &self.ssh_launchables()) {
+            MenuCtx::Plus(at) => match workspace::plus_choice(id, &self.remote_launchables()) {
                 Some(workspace::MenuChoice::Shell(p)) => self.new_shell(p),
                 Some(workspace::MenuChoice::PickWorkspace) => self.toggle_ws_picker(),
                 Some(workspace::MenuChoice::NewWorktree) => self.new_worktree(at),
@@ -1485,7 +1511,7 @@ impl App {
                 None => {}
             },
             MenuCtx::Program { folder } => {
-                if let Some(p) = workspace::program_choice(id, &self.ssh_launchables()) {
+                if let Some(p) = workspace::program_choice(id, &self.remote_launchables()) {
                     self.new_workspace(folder, p);
                     self.tag_new_workspace();
                 }
@@ -1498,6 +1524,7 @@ impl App {
                     self.save();
                 }
             }
+            MenuCtx::Tools => self.tools_menu_action(id),
             MenuCtx::Explorer(target) => self.explorer.menu_action(&target, id, self.theme),
             MenuCtx::Session(s) => self.session_menu_action(&s, id),
             MenuCtx::SessionGroup(name) => self.session_group_menu_action(&name, id),
@@ -1632,7 +1659,7 @@ impl App {
         }
         // Pulsante ◔ del pannello consumo (a sinistra di ☰).
         let cw = self.client_dip().0;
-        if self.settings.is_none() && y < TAB_H && x > cw - 86.0 && x <= cw - 60.0 {
+        if self.settings.is_none() && y < TAB_H && x > cw - 112.0 && x <= cw - 34.0 {
             return Some(CursorKind::Hand);
         }
         if self.settings.is_none() && self.usage.hover(self.usage_strip(), x, y) {
@@ -2270,7 +2297,7 @@ impl App {
     fn open_launcher(&mut self) {
         let mut entries = crate::boundary::system::programs::programs();
         entries.extend(crate::boundary::system::programs::templates_from(&self.config.templates));
-        entries.extend(self.ssh_launchables());
+        entries.extend(self.remote_launchables());
         self.menu = None;
         self.launcher = Some(Launcher::new(entries));
         self.invalidate();
@@ -2291,7 +2318,7 @@ impl App {
 
     /// Menu `▾` aperto sotto il punto (x, y) in DIP.
     fn plus_menu(&mut self, x: f32, y: f32) {
-        let mut menu = workspace::plus_menu(&self.ssh_launchables());
+        let mut menu = workspace::plus_menu(&self.remote_launchables());
         menu.items.extend(self.worktree_menu_items());
         self.open_menu(menu, MenuCtx::Plus((x, y)), x, y);
     }
@@ -3018,6 +3045,9 @@ impl App {
             if self.settings_page == SETTINGS_PAGE_SSH {
                 self.ssh_wheel(delta);
                 self.invalidate();
+            } else if self.settings_page == SETTINGS_PAGE_SQL {
+                self.sql_wheel(delta);
+                self.invalidate();
             }
             return;
         }
@@ -3172,6 +3202,8 @@ impl App {
         self.config.claude_plan_detected = crate::boundary::system::claude_plan::detect().map(str::to_string);
         if self.settings_page == SETTINGS_PAGE_SSH {
             self.ssh_page_opened();
+        } else if self.settings_page == SETTINGS_PAGE_SQL {
+            self.sql_page_opened();
         }
         self.invalidate();
     }
@@ -3186,6 +3218,8 @@ impl App {
         self.settings_page = page % SETTINGS_PAGES.len();
         if self.settings_page == SETTINGS_PAGE_SSH {
             self.ssh_page_opened();
+        } else if self.settings_page == SETTINGS_PAGE_SQL {
+            self.sql_page_opened();
         }
         self.invalidate();
     }
@@ -3387,6 +3421,7 @@ impl App {
             0x21 => self.settings_switch_page(self.settings_page + pages - 1), // PgSu
             0x22 => self.settings_switch_page(self.settings_page + 1),         // PgGiù
             _ if self.settings_page == SETTINGS_PAGE_SSH => self.ssh_key(vk),
+            _ if self.settings_page == SETTINGS_PAGE_SQL => self.sql_key(vk),
             0x1B | 0x0D => self.settings = None, // Esc, Invio
             0x26 => self.settings = Some((row + self.settings_rows().len() - 1) % self.settings_rows().len()),
             0x28 | 0x09 => self.settings = Some((row + 1) % self.settings_rows().len()),
@@ -3427,6 +3462,11 @@ impl App {
         }
         if self.settings_page == SETTINGS_PAGE_SSH {
             self.ssh_click(x, y, r);
+            self.invalidate();
+            return;
+        }
+        if self.settings_page == SETTINGS_PAGE_SQL {
+            self.sql_click(x, y, r);
             self.invalidate();
             return;
         }
@@ -3516,7 +3556,12 @@ impl App {
         let settings_pitch = self.settings_pitch();
         let settings_rows = self.settings_rows();
         let settings_tabs = settings.as_ref().map(|(_, r, _)| (self.settings_page, self.settings_tab_rects(*r)));
-        let ssh_view = (self.settings.is_some() && self.settings_page == SETTINGS_PAGE_SSH).then(|| self.ssh_view());
+        let ssh_view = match self.settings_page {
+            _ if self.settings.is_none() => None,
+            SETTINGS_PAGE_SSH => Some(self.ssh_view()),
+            SETTINGS_PAGE_SQL => Some(self.sql_view()),
+            _ => None,
+        };
         let browser_errors_view = self.browser_errors.view(&browser::console_errors(), client_w, client_h);
         let sub_panel_view = self.sub_panel_view(client_w, client_h);
         // Radice dell'albero: cartella del pane attivo, o del workspace se non ha terminali.
@@ -3711,9 +3756,11 @@ impl App {
             // Pulsante esplora file: due documenti sovrapposti (src/boundary/ui/icons.rs),
             // ingrandito con la scala delle icone attorno al centro di sempre.
             let fe = 14.0 * d.icon_scale();
-            crate::boundary::ui::icons::file_explorer(d, client_w - 47.0 - fe / 2.0, 13.0 - fe / 2.0, fe, hex(if explorer.visible { t.accent } else { t.muted }), hex(t.mantle));
+            crate::boundary::ui::icons::file_explorer(d, client_w - 73.0 - fe / 2.0, 13.0 - fe / 2.0, fe, hex(if explorer.visible { t.accent } else { t.muted }), hex(t.mantle));
+            // Pulsante strumenti: chiave inglese (menu con richieste API e fogli SQL).
+            crate::boundary::ui::icons::wrench(d, client_w - 47.0 - fe / 2.0, 13.0 - fe / 2.0, fe, hex(t.muted));
             // Pulsante pannello consumo (src/usage_panel.rs).
-            d.icon("◔", client_w - 78.0, 4.0, 24.0, TAB_H, hex(if usage_panel.is_some() { t.accent } else { t.muted }));
+            d.icon("◔", client_w - 104.0, 4.0, 24.0, TAB_H, hex(if usage_panel.is_some() { t.accent } else { t.muted }));
             if let Some(v) = &usage_panel {
                 crate::boundary::ui::usage_panel::draw(d, t, v, client_w, client_h);
             }

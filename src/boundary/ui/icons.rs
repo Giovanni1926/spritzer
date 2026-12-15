@@ -27,6 +27,8 @@ pub enum Icon {
     Template(String),
     /// Connessione SSH: globo bianco (macchina remota) su ardesia.
     Ssh,
+    /// Connessione SQL: cilindro bianco (database) su ambra scura.
+    Database,
 }
 
 /// Colore di una distribuzione WSL (colori di marca approssimati; le altre da una tavolozza
@@ -136,6 +138,25 @@ impl Icon {
                 d.ellipse(cx, cy, s * 0.14, s * 0.32, white, w);
                 d.polyline(&[(cx - s * 0.32, cy), (cx + s * 0.32, cy)], white, w);
             }
+            Icon::Database => {
+                d.fill_round(x, y, s, s, r, c(0x8A5A12));
+                let w = Some(s * 0.07);
+                let (rx, ry) = (s * 0.27, s * 0.09);
+                let (top, bottom) = (y + s * 0.27, y + s * 0.73);
+                d.ellipse(cx, top, rx, ry, white, w);
+                d.polyline(&[(cx - rx, top), (cx - rx, bottom)], white, w);
+                d.polyline(&[(cx + rx, top), (cx + rx, bottom)], white, w);
+                // Metà inferiore dei due anelli: archi approssimati con spezzate.
+                for yy in [y + s * 0.5, bottom] {
+                    let arc: Vec<(f32, f32)> = (0..=12)
+                        .map(|k| {
+                            let a = std::f32::consts::PI * k as f32 / 12.0;
+                            (cx - rx * a.cos(), yy + ry * a.sin())
+                        })
+                        .collect();
+                    d.polyline(&arc, white, w);
+                }
+            }
         }
     }
 }
@@ -160,6 +181,27 @@ pub fn file_explorer(d: &mut Draw, x: f32, y: f32, s: f32, c: Color, bg: Color) 
     d.polyline(&front, bg, None);
     d.polyline(&front, c, Some(w));
     d.polyline(&fold(0.3, 0.64, 0.22), c, Some(w));
+}
+
+/// Icona degli strumenti (pulsante nella barra delle tab): una chiave inglese in diagonale, con
+/// il manico in basso a sinistra e la bocca aperta in alto a destra. Disegnata a tratto nel
+/// quadrato (x, y, s) con il colore `c`.
+pub fn wrench(d: &mut Draw, x: f32, y: f32, s: f32, c: Color) {
+    let w = (s * 0.12).max(1.3);
+    let p = |fx: f32, fy: f32| (x + fx * s, y + fy * s);
+    // Manico.
+    d.polyline(&[p(0.14, 0.86), p(0.56, 0.44)], c, Some(w * 1.7));
+    // Testa: anello aperto verso l'angolo in alto a destra (bocca della chiave).
+    let (cx, cy, r) = (0.68, 0.32, 0.26);
+    let open = -std::f32::consts::FRAC_PI_4;
+    let half = 0.55;
+    let arc: Vec<(f32, f32)> = (0..=16)
+        .map(|k| {
+            let a = open + half + (std::f32::consts::TAU - 2.0 * half) * k as f32 / 16.0;
+            p(cx + r * a.cos(), cy + r * a.sin())
+        })
+        .collect();
+    d.polyline(&arc, c, Some(w));
 }
 
 /// Lettera centrata in (cx, cy) nel font dell'interfaccia.

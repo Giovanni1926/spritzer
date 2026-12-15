@@ -10,10 +10,10 @@ src/
 ├── control/     casi d'uso: App, input, PTY, workspace
 └── boundary/    tutto ciò che sta al confine con l'esterno
     ├── ui/          widget disegnati dall'app (portabili)
-    ├── system/      sistemi esterni: git, consumo agenti, disco, programmi installati
+    ├── system/      sistemi esterni: git, consumo agenti, disco, programmi installati, ODBC
     ├── cli/         sottocomandi usati da altri programmi: statusline, hook, mcp
     └── platform/    adattatori del sistema operativo
-        ├── mod.rs       facciata neutra: gfx, window, pty, clipboard, browser, sandbox, sound, os
+        ├── mod.rs       facciata neutra: gfx, window, pty, clipboard, browser, sandbox, sound, os, secrets
         └── win32/       implementazione Windows (Win32, Direct2D, ConPTY, WebView2)
 ```
 
@@ -33,6 +33,7 @@ girano.
 | `ssh` | connessioni SSH salvate e gruppi, argomenti di `ssh` e `scp`, lettura di `~/.ssh/config` |
 | `update` | confronto delle versioni e lettura di `SHA256SUMS.txt` per l'avviso di aggiornamento |
 | `upload` | testo dei file trascinati sui terminali locali e coda degli invii SSH |
+| `sql` | connessioni SQL salvate (mai password), profili dei driver, stringa di connessione ODBC, divisione delle istruzioni, istruzioni che modificano, modello dei risultati, TSV |
 | `http_file` | file `.http`/`.rest` dell'API explorer: lettura e scrittura canonica, query, autenticazione, variabili e ambienti, formattazione JSON/XML |
 | `soap` | SOAP 1.1/1.2 dagli header, busta di un'operazione, lettura del WSDL (roxmltree) |
 
@@ -45,11 +46,16 @@ girano.
 | `pty` | coda `Inbox` fra i thread dei processi e il thread UI |
 | `workspace` | workspace, programmi da avviare, colonne laterali (WORKSPACE e albero a sinistra; AGENTI a destra) |
 | `app/ssh_settings` | scheda «SSH» del pannello impostazioni (connessioni per gruppo) |
+| `app/sql_settings` | scheda «SQL» del pannello impostazioni (connessioni per gruppo, driver ODBC, prova, password) |
 
 **Boundary** (`src/boundary`): interfaccia utente, sistemi esterni e sistema operativo.
 Per l'API explorer: `system/api_client` invia le richieste su un thread (risveglio
 `Wake::Api`), `platform::http::send` è la richiesta HTTP generica su WinHTTP, `ui/explorer/api_form`
 è la vista «Modulo» dei file `.http` dentro l'editor.
+Per l'SQL: `system/sql` esegue le query via ODBC (`odbc-api`, portabile: driver manager di
+Windows, unixODBC/iODBC altrove), un thread per connessione aperta, risveglio `Wake::Sql`;
+`ui/explorer/sql_panel` è la barra SQL e il pannello «Risultati» sotto l'editor dei `.sql`;
+`platform::secrets` tiene le password.
 
 ## Regole di dipendenza
 
@@ -93,6 +99,7 @@ Un port (macOS, Linux) aggiunge `boundary/platform/<sistema>/` e lo riesporta in
 | `sound` | suoni di notifica | `PlaySoundW` | rodio, cpal |
 | `http` | `send(&Call) -> Reply` (metodo, header, corpo, header di risposta, qualunque stato) e `get` | WinHTTP | ureq, reqwest, NSURLSession, libcurl |
 | `watch` | `watch(dir, callback) -> Option<Watch>`: percorsi creati, eliminati, rinominati nella cartella e nelle sottocartelle, fermato distruggendo `Watch` | `ReadDirectoryChangesW` sovrapposto | notify, inotify, FSEvents |
+| `secrets` | `get`, `set`, `delete` di un segreto per chiave (password delle connessioni SQL) | Gestione credenziali (`CredReadW`/`CredWriteW`/`CredDeleteW`, `CRED_TYPE_GENERIC`) | Keychain (security-framework), Secret Service (libsecret), keyring |
 | `os` | processi senza console, fuso orario, distribuzioni WSL, canale hook → finestra, processi in esecuzione e discendenti (`running_pids`, `process_tree`) | `CREATE_NO_WINDOW`, `GetTimeZoneInformation`, registro, `WM_COPYDATA`, ToolHelp | flag vuoti, `localtime_r`, nessuna distribuzione, socket Unix, `/proc` |
 
 Su un sistema senza adattatore la compilazione si ferma con un `compile_error!` che rimanda a

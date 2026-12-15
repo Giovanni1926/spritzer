@@ -232,6 +232,9 @@ pub enum Program {
     /// Connessione SSH di nome indicato (salvata in `config.toml` o alias di `~/.ssh/config`):
     /// `ssh` con gli argomenti della connessione (src/entity/ssh.rs).
     Ssh(String),
+    /// CLI del motore di una connessione SQL salvata (`sqlcmd`, `psql`, `mysql`…: «Apri nel
+    /// terminale», src/entity/sql.rs), di nome indicato.
+    Sql(String),
     /// Sessione esistente di un agente ripresa dalla sezione SESSIONI dell'explorer
     /// (src/boundary/system/sessions.rs): `agent` è `"claude"` o `"codex"`; con `fork` si apre una
     /// sessione nuova che parte da quella.
@@ -262,6 +265,7 @@ impl Program {
             Program::Sandbox => return "Linux sandbox (unkernel)".into(),
             Program::Template { command, .. } => command.trim().to_string(),
             Program::Ssh(name) => return crate::boundary::system::ssh::command_line(&config.ssh, name),
+            Program::Sql(name) => crate::boundary::system::sql::cli_command(&config.sql, name),
             Program::Resume { agent, id, fork } => resume_command(config, agent, id, *fork),
         };
         if !cmd.is_empty() {
@@ -280,7 +284,7 @@ impl Program {
             Program::Claude => Some("claude-code"),
             Program::Codex => Some("codex"),
             Program::Template { command, .. } => crate::boundary::system::programs::app_from_command(command),
-            Program::Ssh(_) => None,
+            Program::Ssh(_) | Program::Sql(_) => None,
             Program::Resume { agent, .. } if agent == "codex" => Some("codex"),
             Program::Resume { .. } => Some("claude-code"),
         }
@@ -291,7 +295,7 @@ impl Program {
     pub fn label(&self) -> Option<&str> {
         match self {
             Program::Sandbox => Some("Linux sandbox"),
-            Program::Ssh(name) => Some(name),
+            Program::Ssh(name) | Program::Sql(name) => Some(name),
             _ => None,
         }
     }
@@ -419,7 +423,8 @@ const ID_PICK_WS: u32 = 3;
 /// Nel menu del programma del nuovo workspace: nessun terminale (workspace vuoto).
 const ID_NO_TERMINAL: u32 = 4;
 const ID_WORKTREE: u32 = 100;
-/// Connessioni SSH: `ID_SSH` + indice nell'elenco di `ssh::launchables` (i worktree stanno sotto).
+/// Connessioni SSH e SQL: `ID_SSH` + indice nell'elenco di `remote` (`ssh::launchables` più
+/// `sql::launchables`; i worktree stanno sotto).
 const ID_SSH: u32 = 10_000;
 /// Voci di programma al massimo (gli id da `ID_PROGRAM` non devono arrivare a `ID_WORKTREE`).
 const MAX_PROGRAMS: usize = (ID_WORKTREE - ID_PROGRAM) as usize;
@@ -433,16 +438,28 @@ fn program_items(ssh: &[Launchable]) -> Vec<MenuItem> {
     items
 }
 
-/// Sottomenu «SSH» con le connessioni (`ssh` = `ssh::launchables`, gruppo in `note`): un
-/// sottomenu per gruppo, poi le connessioni senza gruppo. Vuoto se non ce ne sono.
+/// Sottomenu «SSH» e «SQL» con le connessioni (`ssh` = `ssh::launchables` seguite da
+/// `sql::launchables`, gruppo in `note`): un sottomenu per gruppo, poi le connessioni senza
+/// gruppo. Vuoto se non ce ne sono.
 fn ssh_items(ssh: &[Launchable]) -> Vec<MenuItem> {
-    if ssh.is_empty() {
-        return Vec::new();
+    use crate::boundary::system::programs::Group;
+    let mut out = Vec::new();
+    for (kind, title, icon) in [(Group::Ssh, "SSH", Icon::Ssh), (Group::Sql, "SQL", Icon::Database)] {
+        let sub = group_items(ssh, kind, icon.clone());
+        if !sub.is_empty() {
+            out.push(MenuItem::separator());
+            out.push(MenuItem::sub(title, sub).icon(icon));
+        }
     }
-    let item = |i: usize| MenuItem::new(ID_SSH + i as u32, &ssh[i].label).shortcut(&ssh[i].detail).icon(ssh[i].icon.clone());
+    out
+}
+
+/// Voci delle connessioni di tipo `kind` in `all`, un sottomenu per gruppo.
+fn group_items(all: &[Launchable], kind: crate::boundary::system::programs::Group, icon: Icon) -> Vec<MenuItem> {
+    let item = |i: usize| MenuItem::new(ID_SSH + i as u32, &all[i].label).shortcut(&all[i].detail).icon(all[i].icon.clone());
     let mut groups: Vec<(&str, Vec<MenuItem>)> = Vec::new();
     let mut loose = Vec::new();
-    for (i, l) in ssh.iter().enumerate() {
+    for (i, l) in all.iter().enumerate().filter(|(_, l)| l.group == kind) {
         if l.note.is_empty() {
             loose.push(item(i));
         } else if let Some((_, v)) = groups.iter_mut().find(|(g, _)| *g == l.note) {
@@ -451,12 +468,12 @@ fn ssh_items(ssh: &[Launchable]) -> Vec<MenuItem> {
             groups.push((&l.note, vec![item(i)]));
         }
     }
-    let mut sub: Vec<MenuItem> = groups.into_iter().map(|(g, v)| MenuItem::sub(g, v).icon(Icon::Ssh)).collect();
+    let mut sub: Vec<MenuItem> = groups.into_iter().map(|(g, v)| MenuItem::sub(g, v).icon(icon.clone())).collect();
     if !sub.is_empty() && !loose.is_empty() {
         sub.push(MenuItem::separator());
     }
     sub.extend(loose);
-    vec![MenuItem::separator(), MenuItem::sub("SSH", sub).icon(Icon::Ssh)]
+    sub
 }
 
 fn items_for(list: &[crate::boundary::system::programs::Launchable]) -> Vec<MenuItem> {
@@ -1210,6 +1227,34 @@ mod tests {
         assert_eq!(program_choice(ID_SSH + 1, &ssh), Some(Some(Program::Ssh("d".into()))));
         assert_eq!(program_choice(ID_SSH + 9, &ssh), None);
         assert_eq!(plus_choice(ID_WORKTREE + 1, &ssh), Some(MenuChoice::OpenWorktree(1)));
+    }
+
+    #[test]
+    fn sql_entries_after_ssh_in_menu() {
+        use crate::entity::sql::{SqlConfig, SqlConnection};
+        let c = Config {
+            sql: SqlConfig {
+                connections: vec![
+                    SqlConnection { name: "pg".into(), driver: "PostgreSQL Unicode(x64)".into(), server: "h".into(), user: "me".into(), group: "Dev".into(), ..Default::default() },
+                    // Databricks non ha una CLI: niente voce.
+                    SqlConnection { name: "dbx".into(), driver: "Simba Spark ODBC Driver".into(), ..Default::default() },
+                ],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut all = crate::boundary::system::ssh::launchables(&c.ssh, &[crate::entity::ssh::ImportedHost { alias: "pi".into(), ..Default::default() }]);
+        all.extend(crate::boundary::system::sql::launchables(&c.sql));
+        let items = ssh_items(&all);
+        let titles: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(titles, ["", "SSH", "", "SQL"]);
+        assert_eq!(items[3].submenu[0].label, "Dev");
+        assert_eq!(plus_choice(ID_SSH + 1, &all), Some(MenuChoice::Shell(Program::Sql("pg".into()))));
+        let p = Program::Sql("pg".into());
+        let line = p.command_line(&c, "");
+        assert!(line.ends_with("/c \"psql -h h -U me\""), "{line}");
+        assert_eq!(p.label(), Some("pg"));
+        assert_eq!(serde_json::to_string(&p).unwrap(), r#"{"sql":"pg"}"#);
     }
 
     #[test]

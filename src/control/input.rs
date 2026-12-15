@@ -53,6 +53,8 @@ pub enum Wake {
     Update,
     /// Cambio di stato nella coda degli invii SSH (src/boundary/system/upload.rs).
     Upload,
+    /// Risultati nuovi di una query SQL (src/boundary/system/sql.rs).
+    Sql,
 }
 
 /// Maniglia `Send` con cui un thread qualsiasi sveglia il thread UI. Quella vuota

@@ -9,6 +9,7 @@ pub mod os;
 mod prompt;
 pub mod render;
 pub mod sandbox;
+pub mod secrets;
 pub mod sound;
 pub mod watch;
 pub mod window;

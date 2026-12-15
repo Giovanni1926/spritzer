@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::entity::sandbox::SandboxConfig;
+use crate::entity::sql::SqlConfig;
 use crate::entity::ssh::SshConfig;
 
 /// Frazione predefinita della larghezza (pane + pannello) data all'editor.
@@ -85,6 +86,10 @@ pub struct Config {
     /// file finché resta com'è di default. Tabella: dopo `keys`, prima di `templates`.
     #[serde(default, skip_serializing_if = "SshConfig::is_default")]
     pub ssh: SshConfig,
+    /// Connessioni SQL e limiti delle query (`[sql]` e `[[sql.connections]]`, vedi
+    /// src/entity/sql.rs). Assente dal file finché resta com'è di default.
+    #[serde(default, skip_serializing_if = "SqlConfig::is_default")]
+    pub sql: SqlConfig,
     /// Template agenti per il launcher (`Ctrl+B Spazio`): sezioni `[[templates]]` con `name`,
     /// `command` (eseguito con cmd /c) e `cwd` facoltativa. Ultimo campo: in TOML le tabelle
     /// vanno dopo i valori semplici.
@@ -157,6 +162,7 @@ impl Default for Config {
             sandbox: SandboxConfig::default(),
             keys: KeysConfig::default(),
             ssh: SshConfig::default(),
+            sql: SqlConfig::default(),
             templates: Vec::new(),
         }
     }
@@ -228,6 +234,24 @@ mod tests {
         assert!(parsed.ssh.import_ssh_config);
         assert_eq!(parsed.ssh.connections[0].port, 0);
         assert_eq!(parsed.ssh.connections[0].destination(), "h");
+    }
+
+    #[test]
+    fn sql_section_roundtrip() {
+        use crate::entity::sql::{Auth, SqlConnection};
+        assert!(!toml::to_string_pretty(&Config::default()).unwrap().contains("[sql"));
+        let mut c = Config::default();
+        c.sql.connections.push(SqlConnection {
+            name: "vendite".into(),
+            driver: "ODBC Driver 18 for SQL Server".into(),
+            server: "db.lan".into(),
+            auth: Auth::Integrated,
+            ..Default::default()
+        });
+        c.templates.push(Template { name: "A".into(), command: "a".into(), cwd: String::new() });
+        let s = toml::to_string_pretty(&c).unwrap();
+        assert!(s.contains("[[sql.connections]]") && s.find("[[sql.connections]]") < s.find("[[templates]]"));
+        assert_eq!(toml::from_str::<Config>(&s).unwrap(), c);
     }
 
     #[test]

@@ -13,6 +13,8 @@
 //! - [`http`]: richieste HTTP(S) bloccanti, da thread in background: `send(&Call) -> Reply`
 //!   generica (metodo, header, corpo, header di risposta, qualunque stato) e `get(url, max_bytes,
 //!   timeout_ms)` per scaricare risorse.
+//! - [`secrets`]: segreti dell'utente (password delle connessioni SQL) `get`/`set`/`delete`
+//!   in un archivio cifrato del sistema (Gestione credenziali, Keychain, Secret Service).
 //! - [`os`]: processi senza console, albero dei processi (`process_tree`), fuso orario,
 //!   programmi installati, canale degli hook.
 //! - [`watch`]: osservatore di una cartella e delle sottocartelle (`watch(dir, callback) ->
@@ -22,7 +24,7 @@
 mod win32;
 
 #[cfg(windows)]
-pub use win32::{browser, clipboard, conpty as pty, http, os, render as gfx, sandbox, sound, watch, window};
+pub use win32::{browser, clipboard, conpty as pty, http, os, render as gfx, sandbox, secrets, sound, watch, window};
 
 #[cfg(not(windows))]
 compile_error!(

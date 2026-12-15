@@ -225,6 +225,8 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Rinomina di una sessione dal menu contestuale (nome di spritzer salvato in `sessions.json`, senza toccare i transcript), con «Ripristina il titolo originale»
   - [X] Hover sul titolo di una sessione: tooltip con il titolo per intero (e il titolo originale se la sessione è rinominata), agente e ultima attività; i tooltip lunghi vanno a capo a 420 DIP
 ## API explorer (REST e SOAP)
+- [X] Errori delle chiamate REST e SOAP copiabili: errore di rete/WinHTTP e risposta d'errore selezionabili e copiabili, pulsante «Copia errore» (da verificare)
+- [X] Icona con la chiave inglese in alto a destra (tooltip «Strumenti»): menu per scegliere cosa aprire, nuova richiesta REST, nuova richiesta SOAP, nuovo foglio SQL (con la scelta della connessione), connessioni SQL (da verificare)
 - [X] Riga di creazione/rinomina in linea: si può scrivere il nome e cliccarci sopra senza che si chiuda (da verificare)
 - [X] Chiamate REST e SOAP come Postman: ogni chiamata è un file `.http` del progetto (formato dei client REST di VS Code / JetBrains), aperto dall'explorer (da verificare)
   - [X] Formato `.http`: lettura tollerante (più richieste `###`, `# @name`, `@var = valore`, URL su più righe, commenti e script conservati) e scrittura canonica, giro lettura → scrittura senza perdite (da verificare)
@@ -381,6 +383,44 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Indicatore «⬆ x.y.z» nella barra di stato quando c'è una versione nuova, con tooltip (da verificare)
   - [X] Click sull'indicatore: conferma, poi una finestra PowerShell attende la chiusura di spritzer, esegue `install.ps1` della versione nuova (download e verifica SHA-256) e riapre spritzer (da verificare)
   - [X] Riga «Controlla aggiornamenti» nelle impostazioni (`update_check` in `config.toml`) (da verificare)
+
+## SQL (studio in docs/STUDIO-SQL.md)
+- [X] Fase 0: scrittura delle query e connessioni salvate (da verificare)
+  - [X] Evidenziazione della sintassi SQL nell'editor (`.sql`): parole chiave, stringhe, identificatori quotati, commenti, numeri (da verificare)
+  - [X] Modello `[sql]` e `[[sql.connections]]` in `config.toml` (nome, gruppo, driver o DSN, server, porta, database, utente, autenticazione, opzioni, sola lettura, colore, CLI); mai password (da verificare)
+  - [X] Profili dei driver (SQL Server, PostgreSQL, MySQL/MariaDB, Oracle, Snowflake, Databricks, SQLite, generico) e stringa di connessione ODBC con escaping, senza password (da verificare)
+  - [X] Divisione delle istruzioni (`;` fuori da stringhe e commenti, dollar-quoting, righe `GO`) e istruzione sotto il cursore; riconoscimento delle istruzioni che modificano (da verificare)
+  - [X] «Apri nel terminale»: la CLI del motore (`sqlcmd`, `psql`, `mysql`, `sqlite3`…) in un nuovo terminale, dal menu `▾` e dal launcher come le connessioni SSH (`Program::Sql`, sottomenu «SQL» dopo «SSH») (da verificare)
+- [X] Fase 1: esecuzione via ODBC e griglia dei risultati (da verificare)
+  - [X] Modulo ODBC (`odbc-api`) in `boundary/system/sql.rs`: un thread per connessione aperta, comandi in coda, risultati a blocchi, limite di righe, timeout, risveglio `Wake::Sql` (`odbc-api` 30.1; «Annulla» ferma fra un blocco e l'altro, `SQLCancel` resta nella fase 2) (da verificare)
+  - [X] Password nella Gestione credenziali di Windows (`platform::secrets`), o chiesta e tenuta solo in memoria; autenticazione integrata senza segreti (da verificare)
+  - [X] Barra SQL nell'editor dei file `.sql`: selettore della connessione (ricordato per file), Esegui (`Ctrl+Invio` istruzione o selezione, `Ctrl+Shift+Invio` tutto il file), Annulla (connessione ricordata in `%APPDATA%\spritzer\sql-files.json`) (da verificare)
+  - [X] Pannello «Risultati» sotto l'editor: griglia virtualizzata disegnata in Direct2D (intestazioni fisse con tipo, numero di riga, numeri a destra, `NULL` in corsivo, testo troncato con «…»), scorrimento, selezione di cella e riga, copia TSV, barra di stato con righe e tempo (`NULL` attenuato invece che in corsivo; anche selezione di colonne) (da verificare)
+  - [X] Scheda «Messaggi»: righe toccate, errori del driver (senza `PWD=`) (da verificare)
+  - [X] Scheda «SQL» nelle impostazioni: connessioni per gruppo (aggiungi, modifica, elimina), driver ODBC installati, «Prova connessione», «Salva password» (anche «Dimentica la password», «Apri nel terminale», limiti globali) (da verificare)
+- [X] Campo «SID» per le connessioni Oracle: con SID compilato la stringa usa il descrittore `DBQ=(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=…)(PORT=…))(CONNECT_DATA=(SID=…)))` al posto del formato breve `//host:porta/servizio`; anche `sqlplus` in «Apri nel terminale» (da verificare)
+- [ ] Fase 2: esecuzione robusta e messaggi
+  - [ ] Annullamento vero di una query in corso con `SQLCancel` da un altro thread (se il driver non lo rispetta: chiusura e riapertura della connessione)
+  - [ ] Più result set per istruzione: una scheda per result set, più «Messaggi»
+  - [ ] Errori con la posizione evidenziata nell'editor quando il driver la fornisce (riga/colonna), click sull'errore porta lì
+  - [ ] Conferma per le istruzioni che modificano anche sulle connessioni colorate «produzione» (colore impostato), non solo in sola lettura
+  - [ ] Errori SQL copiabili: selezione e `Ctrl+C` nella scheda «Messaggi», pulsante «Copia» sull'errore
+- [ ] Fase 2b: griglia completa
+  - [ ] Visualizzatore di valore (doppio click o Invio su una cella): JSON/XML indentati ed evidenziati, testo con a capo, binari in esadecimale, copia del valore intero
+  - [ ] Vista record (`Ctrl+Shift+R`): la riga corrente in verticale «colonna → valore»
+  - [ ] Ordinamento (click sull'intestazione) e filtro rapido sulle righe caricate, come permutazione di indici, detto chiaramente che riguarda solo le righe caricate
+  - [ ] Statistiche della selezione nella barra di stato: conteggio e, per i numeri, somma, media, minimo, massimo
+  - [ ] Esportazioni: copia come CSV, Markdown, JSON, `INSERT`; salvataggio su file
+  - [ ] Modalità testo: lo stesso risultato come tabella di testo a passo fisso, copiabile
+  - [ ] «Carica altre righe» oltre il limite
+- [X] Fase 3: SQLite e schema (da verificare)
+  - [X] SQLite incorporato (`rusqlite` con `bundled`, feature di Cargo `sqlite`): connessioni a file `.db`/`.sqlite` senza driver ODBC (motore `sqlite` senza driver né DSN, file nel campo server; «Annulla» interrompe la query) (da verificare)
+  - [X] Explorer del database a destra dell'editor SQL: schemi, tabelle, viste, colonne (con tipo) dal catalogo (`SQLTables`/`SQLColumns`, `sqlite_master`), espandibile, aggiorna; doppio click inserisce il nome nell'editor; menu «SELECT TOP 100» (inserisci o esegui, `TOP`/`LIMIT`/`FETCH FIRST` secondo il dialetto); pulsante nella barra SQL, bordo trascinabile (da verificare)
+  - [X] Completamento di tabelle e colonne nell'editor SQL dal catalogo della connessione scelta (dopo un prefisso o `alias.`; Tab/Invio accetta, Esc chiude) (da verificare)
+- [ ] Editor delle connessioni SSH e SQL più semplici da usare (al posto dell'elenco di righe chiave/valore nel pannello impostazioni)
+  - [ ] Modulo a campi con etichette, segnaposto ed esempi, campi raggruppati (Generale, Server, Autenticazione, Avanzate), validazione in linea, campi che compaiono solo quando servono (es. SID solo per Oracle)
+  - [ ] Scelte (driver, motore, autenticazione, gruppo) con menu a tendina invece del ciclo con Invio
+  - [ ] Pulsanti chiari (Prova connessione con esito visibile, Salva password, Apri, Elimina) e anteprima della riga di comando o della stringa di connessione
 
 ## Rilascio
 - [ ] Prima versione pubblica 0.1.0, installabile con `irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1 | iex`
