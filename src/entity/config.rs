@@ -37,6 +37,9 @@ pub struct Config {
     /// Barra del consumo (Claude Code / Codex) sopra la barra di stato.
     #[serde(default = "yes")]
     pub usage_bar: bool,
+    /// Controllo periodico di una nuova versione di spritzer (src/boundary/system/update.rs).
+    #[serde(default = "yes")]
+    pub update_check: bool,
     /// Riga di comando della shell. Vuota = `pwsh.exe` se è nel PATH, altrimenti `powershell.exe`.
     pub shell_command: String,
     /// Comando per le shell "Claude Code" (riga eseguita con cmd /c: vanno bene gli shim npm).
@@ -138,6 +141,7 @@ impl Default for Config {
             sound_only_unfocused: false,
             scrollback: 5000,
             usage_bar: true,
+            update_check: true,
             shell_command: String::new(),
             claude_command: "claude".into(),
             codex_command: "codex".into(),

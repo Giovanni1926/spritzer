@@ -15,12 +15,14 @@
 //!   timeout_ms)` per scaricare risorse.
 //! - [`os`]: processi senza console, albero dei processi (`process_tree`), fuso orario,
 //!   programmi installati, canale degli hook.
+//! - [`watch`]: osservatore di una cartella e delle sottocartelle (`watch(dir, callback) ->
+//!   Option<Watch>`, fermato quando `Watch` viene distrutto): percorsi creati, eliminati, rinominati.
 
 #[cfg(windows)]
 mod win32;
 
 #[cfg(windows)]
-pub use win32::{browser, clipboard, conpty as pty, http, os, render as gfx, sandbox, sound, window};
+pub use win32::{browser, clipboard, conpty as pty, http, os, render as gfx, sandbox, sound, watch, window};
 
 #[cfg(not(windows))]
 compile_error!(

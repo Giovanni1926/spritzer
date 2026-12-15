@@ -20,6 +20,20 @@ pub fn command_line(cfg: &SshConfig, name: &str) -> String {
     connection_line(cfg, &cfg.resolve(name))
 }
 
+/// Eseguibile di `scp` accanto a quello di `ssh` configurato (`C:\x\ssh.exe` → `C:\x\scp.exe`;
+/// `ssh.exe` nel PATH → `scp.exe`).
+pub fn scp_executable(cfg: &SshConfig) -> String {
+    let ssh = cfg.executable();
+    let p = std::path::Path::new(ssh);
+    match p.file_stem().and_then(|s| s.to_str()) {
+        Some(stem) if stem.eq_ignore_ascii_case("ssh") => {
+            let ext = p.extension().and_then(|e| e.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
+            p.with_file_name(format!("scp{ext}")).to_string_lossy().into_owned()
+        }
+        _ => "scp.exe".into(),
+    }
+}
+
 /// `%USERPROFILE%\.ssh\config`.
 pub fn config_path() -> Option<PathBuf> {
     let home = std::env::var_os("USERPROFILE")?;

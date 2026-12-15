@@ -10,4 +10,5 @@ mod prompt;
 pub mod render;
 pub mod sandbox;
 pub mod sound;
+pub mod watch;
 pub mod window;

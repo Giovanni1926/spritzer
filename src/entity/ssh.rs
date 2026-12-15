@@ -253,6 +253,60 @@ impl SshConnection {
     }
 }
 
+impl SshConnection {
+    /// Argomenti di `scp` (senza l'eseguibile) per copiare `local` nella cartella remota
+    /// `remote_dir` (vuota = home): porta (`-P`), chiave, salto, opzioni `-o` della connessione,
+    /// `BatchMode=yes` (nessuna domanda di password senza console: serve una chiave), `-r`
+    /// per le cartelle.
+    pub fn scp_args(&self, global: &SshConfig, local: &str, remote_dir: &str, dir: bool) -> Vec<String> {
+        let mut a: Vec<String> = vec!["-q".into(), "-o".into(), "BatchMode=yes".into()];
+        if self.port != 0 {
+            a.extend(["-P".into(), self.port.to_string()]);
+        }
+        if !self.identity_file.trim().is_empty() {
+            a.extend(["-i".into(), self.identity_file.trim().to_string()]);
+        }
+        if !self.proxy_jump.trim().is_empty() {
+            a.extend(["-J".into(), self.proxy_jump.trim().to_string()]);
+        }
+        if global.keepalive > 0 {
+            a.extend(["-o".into(), format!("ServerAliveInterval={}", global.keepalive)]);
+        }
+        for o in &self.options {
+            let o = o.trim();
+            let o = o.strip_prefix("-o").map(str::trim_start).unwrap_or(o);
+            if !o.is_empty() {
+                a.extend(["-o".into(), o.to_string()]);
+            }
+        }
+        if dir {
+            a.push("-r".into());
+        }
+        a.push(local.to_string());
+        // Host IPv6 tra parentesi quadre, altrimenti i «:» si confondono con il percorso.
+        let dest = self.destination();
+        let dest = match dest.rsplit_once('@') {
+            Some((u, h)) if h.contains(':') => format!("{u}@[{h}]"),
+            None if dest.contains(':') => format!("[{dest}]"),
+            _ => dest,
+        };
+        let dir = remote_dir.trim();
+        let target = if dir.is_empty() || dir == "~" { String::new() } else { format!("{}/", dir.trim_end_matches('/')) };
+        a.push(format!("{dest}:{target}"));
+        a
+    }
+
+    /// Cartella remota in cui mandare i file trascinati: quella riportata dal terminale (OSC 7,
+    /// se è un percorso POSIX), altrimenti la cartella iniziale della connessione, altrimenti
+    /// la home (vuota).
+    pub fn upload_dir(&self, reported_cwd: &str) -> String {
+        if reported_cwd.starts_with('/') {
+            return reported_cwd.to_string();
+        }
+        self.remote_dir.trim().to_string()
+    }
+}
+
 /// Opzioni `-o` scritte su una riga, separate da `;` (campo delle impostazioni).
 pub fn split_options(s: &str) -> Vec<String> {
     s.split([';', '\n']).map(str::trim).filter(|o| !o.is_empty()).map(str::to_string).collect()
@@ -528,5 +582,37 @@ Host \"con spazio\" web
         assert!(text.contains("[[connections]]"));
         assert!(!text.contains("identity_file"));
         assert_eq!(toml::from_str::<SshConfig>(&text).unwrap(), s);
+    }
+
+    #[test]
+    fn scp_arguments() {
+        let g = SshConfig { keepalive: 30, ..Default::default() };
+        let c = SshConnection {
+            name: "web".into(),
+            host: "web.lan".into(),
+            user: "me".into(),
+            port: 2222,
+            identity_file: "C:\\k\\id".into(),
+            proxy_jump: "bastion".into(),
+            options: vec!["StrictHostKeyChecking=no".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            c.scp_args(&g, "C:\\a b.txt", "/srv/app/", false),
+            [
+                "-q", "-o", "BatchMode=yes", "-P", "2222", "-i", "C:\\k\\id", "-J", "bastion", "-o", "ServerAliveInterval=30", "-o",
+                "StrictHostKeyChecking=no", "C:\\a b.txt", "me@web.lan:/srv/app/"
+            ]
+        );
+        let plain = SshConnection { name: "pi".into(), ..Default::default() };
+        let a = plain.scp_args(&SshConfig::default(), "C:\\d", "", true);
+        assert_eq!(a, ["-q", "-o", "BatchMode=yes", "-r", "C:\\d", "pi:"]);
+        let v6 = SshConnection { name: "x".into(), host: "::1".into(), user: "u".into(), ..Default::default() };
+        assert_eq!(v6.scp_args(&SshConfig::default(), "f", "~", false).last().unwrap(), "u@[::1]:");
+        // Cartella di destinazione: OSC 7 POSIX, poi la cartella iniziale, poi la home.
+        let d = SshConnection { remote_dir: "~/www".into(), ..Default::default() };
+        assert_eq!(d.upload_dir("/var/log"), "/var/log");
+        assert_eq!(d.upload_dir("C:\\progetto"), "~/www");
+        assert_eq!(plain.upload_dir(""), "");
     }
 }

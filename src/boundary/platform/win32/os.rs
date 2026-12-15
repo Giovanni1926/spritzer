@@ -24,6 +24,13 @@ pub fn detached(cmd: &mut Command) -> &mut Command {
     cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
 }
 
+/// Il processo figlio apre una sua finestra di console (visibile all'utente).
+pub fn new_console(cmd: &mut Command) -> &mut Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    cmd.creation_flags(CREATE_NEW_CONSOLE)
+}
+
 /// Scarto del fuso locale da UTC in secondi (ora legale compresa), al momento della chiamata.
 pub fn local_offset() -> i64 {
     use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};

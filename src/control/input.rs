@@ -47,6 +47,12 @@ pub enum Wake {
     Sessions,
     /// Una risposta dell'API explorer è arrivata (src/boundary/system/api_client.rs).
     Api,
+    /// File o cartelle creati, eliminati o rinominati nell'albero (src/boundary/system/fswatch.rs).
+    Fs,
+    /// Esito del controllo degli aggiornamenti (src/boundary/system/update.rs).
+    Update,
+    /// Cambio di stato nella coda degli invii SSH (src/boundary/system/upload.rs).
+    Upload,
 }
 
 /// Maniglia `Send` con cui un thread qualsiasi sveglia il thread UI. Quella vuota
@@ -86,6 +92,8 @@ pub enum Event {
     Timer(usize),
     /// Segnale di un hook di Claude Code (`spritzer.exe hook`) per un pane.
     Hook { pane: u32, sig: Signal },
+    /// File o cartelle trascinati sulla finestra e rilasciati nel punto (x, y) in pixel client.
+    DropFiles { x: i32, y: i32, paths: Vec<std::path::PathBuf> },
     Paint,
     /// Nuova dimensione dell'area client, in pixel.
     Resize { w: u32, h: u32 },

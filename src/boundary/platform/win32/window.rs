@@ -37,6 +37,9 @@ fn wake_code(w: Wake) -> usize {
         Wake::Assets => 5,
         Wake::Sessions => 6,
         Wake::Api => 7,
+        Wake::Fs => 8,
+        Wake::Update => 9,
+        Wake::Upload => 10,
     }
 }
 
@@ -50,6 +53,9 @@ fn wake_from(code: usize) -> Option<Wake> {
         5 => Wake::Assets,
         6 => Wake::Sessions,
         7 => Wake::Api,
+        8 => Wake::Fs,
+        9 => Wake::Update,
+        10 => Wake::Upload,
         _ => return None,
     })
 }
@@ -331,6 +337,8 @@ pub fn run<H: Handler>(title: &str, init: impl FnOnce(Window) -> Result<H, Strin
         )
         .map_err(err)?;
         super::clipboard::set_owner(hwnd);
+        // File trascinati da Esplora file: WM_DROPFILES.
+        windows::Win32::UI::Shell::DragAcceptFiles(hwnd, true);
         let handler = Box::into_raw(Box::new(init(Window(hwnd))?));
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, handler as isize);
         let _ = ShowWindow(hwnd, SW_SHOW);
@@ -449,8 +457,30 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
         WM_MOUSELEAVE => Event::MouseLeave,
         WM_CAPTURECHANGED => Event::CaptureLost,
         WM_CLOSE => Event::Close,
+        WM_DROPFILES => read_drop(wp)?,
         _ => return None,
     })
+}
+
+/// File trascinati sulla finestra (`WM_DROPFILES`): percorsi e punto di rilascio (client).
+fn read_drop(wp: WPARAM) -> Option<Event> {
+    use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, DragQueryPoint, HDROP};
+    let hdrop = HDROP(wp.0 as _);
+    // SAFETY: `wp` è l'HDROP di questo WM_DROPFILES, liberato con DragFinish qui sotto.
+    unsafe {
+        let mut pt = POINT::default();
+        let _ = DragQueryPoint(hdrop, &mut pt);
+        let n = DragQueryFileW(hdrop, u32::MAX, None);
+        let mut paths = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let len = DragQueryFileW(hdrop, i, None) as usize;
+            let mut buf = vec![0u16; len + 1];
+            let got = DragQueryFileW(hdrop, i, Some(&mut buf)) as usize;
+            paths.push(std::path::PathBuf::from(String::from_utf16_lossy(&buf[..got.min(len)])));
+        }
+        DragFinish(hdrop);
+        (!paths.is_empty()).then_some(Event::DropFiles { x: pt.x, y: pt.y, paths })
+    }
 }
 
 // ---------- IME ----------

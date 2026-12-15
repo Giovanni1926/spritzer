@@ -33,6 +33,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod browser_panel;
+mod drop_glue;
 mod git_glue;
 mod ime;
 mod links;
@@ -42,6 +43,7 @@ mod sessions_glue;
 mod ssh_settings;
 mod subagent_glue;
 mod tooltip;
+mod update_glue;
 
 /// Intervallo minimo fra due frame dovuti all'output dei pane (~120 al secondo).
 const MIN_FRAME: Duration = Duration::from_millis(8);
@@ -52,6 +54,9 @@ const MAX_FRAME_GAP: Duration = Duration::from_millis(50);
 const FRAME_TIMER: usize = 0x5F01;
 /// Timer delle letture dello schermo per lo stato "attende input" (src/entity/term/prompt.rs).
 const TIMER_PROMPT: usize = 0x5350;
+/// Timer che raggruppa le notifiche del file system prima di rileggere l'albero.
+const FS_TIMER: usize = 0x5F53;
+const FS_DELAY_MS: u32 = 250;
 const STATUS_H: f32 = 22.0;
 const TAB_H: f32 = 28.0;
 /// Altezza della riga «WORKSPACE» (etichetta e pulsante «/») in cima alla colonna sinistra.
@@ -88,7 +93,7 @@ const DIVIDER_SLOP: f32 = 3.0;
 const MIN_PANE_DIP: f32 = 60.0;
 /// Griglia con cui parte un processo, prima che `relayout` gli dia quella del pane.
 const INITIAL_SIZE: (u16, u16) = (80, 24);
-const SETTINGS_ROWS: [&str; 17] = [
+const SETTINGS_ROWS: [&str; 18] = [
     "Tema",
     "Font",
     // Righe 2-5: grandezze di testo dei terminali, testo dell'editor, icone e testo degli explorer.
@@ -113,6 +118,8 @@ const SETTINGS_ROWS: [&str; 17] = [
     "Terminali affiancati nella pagina",
     // Riga 16: lingua dell'interfaccia (src/entity/i18n.rs).
     "Lingua",
+    // Riga 17: avviso di nuova versione (src/boundary/system/update.rs).
+    "Controlla aggiornamenti",
 ];
 /// Grandezza delle icone dell'interfaccia scelta nelle impostazioni: limiti e passo. Oltre il
 /// 150% le icone dei menu non stanno più nella loro riga.
@@ -301,6 +308,12 @@ struct App {
     /// Sessioni degli agenti della cartella del workspace per la sezione SESSIONI
     /// (src/boundary/system/sessions.rs, src/control/app/sessions_glue.rs).
     sessions: crate::boundary::system::sessions::Lister,
+    /// Aggiornamento automatico dell'albero dei file (src/boundary/system/fswatch.rs).
+    fswatch: crate::boundary::system::fswatch::Monitor,
+    /// Avviso di nuova versione (src/boundary/system/update.rs).
+    updater: crate::boundary::system::update::Checker,
+    /// Coda degli invii dei file trascinati sui terminali SSH (src/control/app/drop_glue.rs).
+    uploads: crate::boundary::system::upload::Uploader,
     /// Gruppi delle sessioni creati dall'utente, per cartella (`%APPDATA%\spritzer\sessions.json`,
     /// src/entity/session_groups.rs).
     session_groups: crate::entity::session_groups::SessionGroups,
@@ -345,6 +358,7 @@ pub fn run() -> Result<(), String> {
             .or_else(|_| Renderer::new(dpi, "Consolas", config.font_size))
             .map_err(|e| e.message())?;
         let waker = win.waker();
+        let config_update_check = config.update_check;
         let mut app = App {
             win,
             renderer,
@@ -383,6 +397,9 @@ pub fn run() -> Result<(), String> {
             usage_panel: crate::boundary::ui::usage_panel::Panel::new(waker.clone()),
             git: git_glue::GitState::new(waker.clone()),
             sessions: crate::boundary::system::sessions::Lister::new(waker.clone()),
+            fswatch: crate::boundary::system::fswatch::Monitor::new(waker.clone()),
+            updater: crate::boundary::system::update::Checker::new(waker.clone(), config_update_check),
+            uploads: crate::boundary::system::upload::Uploader::new(waker.clone()),
             session_groups: crate::boundary::system::session_groups::load(),
             names: HashMap::new(),
             rename: None,
@@ -470,6 +487,22 @@ impl Handler for App {
             Event::Wake(Wake::Git) => self.on_git(false),
             Event::Wake(Wake::GitRemovals) => self.on_git(true),
             Event::Wake(Wake::Sessions) => self.on_sessions(),
+            // File cambiati sul disco: si raggruppano le notifiche per FS_DELAY_MS.
+            Event::Wake(Wake::Update) | Event::Wake(Wake::Upload) => self.invalidate(),
+            Event::DropFiles { x, y, paths } => {
+                let (x, y) = self.dip(x, y);
+                self.on_drop(x, y, paths);
+            }
+            Event::Wake(Wake::Fs) => self.win.set_timer(FS_TIMER, FS_DELAY_MS),
+            Event::Timer(FS_TIMER) => {
+                self.win.kill_timer(FS_TIMER);
+                if self.explorer.inline_busy() {
+                    // Riga di creazione/rinomina aperta: si riprova più tardi.
+                    self.win.set_timer(FS_TIMER, FS_DELAY_MS * 2);
+                } else if self.explorer.on_fs_change(&self.fswatch.take()) {
+                    self.invalidate();
+                }
+            }
             Event::Timer(FRAME_TIMER) => {
                 self.win.kill_timer(FRAME_TIMER);
                 self.invalidate();
@@ -667,6 +700,8 @@ impl App {
                     self.selection_press(x, y);
                 }
             }
+            MouseButton::Left if self.settings.is_none() && self.update_badge().is_some_and(|(r, _)| r.contains(x, y)) => self.update_click(),
+            MouseButton::Left if self.settings.is_none() && self.upload_click(x, y) => {}
             MouseButton::Left => {
                 if self.settings.is_none() && self.menu.is_none() && self.browser_divider().is_some_and(|d| d.contains(x, y)) {
                     self.browser_drag = true;
@@ -1640,6 +1675,9 @@ impl App {
         if let Some(h) = self.link_hover.as_ref()
             && self.link_cell(x, y).is_some_and(|(id, _)| id == h.pane)
         {
+            return CursorKind::Hand;
+        }
+        if self.settings.is_none() && (self.update_badge().is_some_and(|(r, _)| r.contains(x, y)) || self.upload_rect().is_some_and(|(r, s)| s.finished && r.contains(x, y))) {
             return CursorKind::Hand;
         }
         let (w, h) = self.client_dip();
@@ -3199,6 +3237,7 @@ impl App {
             },
             15 => crate::entity::i18n::fill("{} (gli altri in tab)", &[&self.config.max_panes.max(1).to_string()]),
             16 => crate::entity::i18n::lang().label().to_string(),
+            17 => if self.config.update_check { "Sì" } else { "No" }.to_string(),
             _ => if self.config.sound_only_unfocused { "Sì" } else { "No (sempre)" }.to_string(),
         }
     }
@@ -3327,6 +3366,10 @@ impl App {
                 self.config.language = next.id().to_string();
                 // Anche la barra del browser e l'overlay seguono la lingua.
                 self.apply_window_theme();
+            }
+            17 => {
+                self.config.update_check = !self.config.update_check;
+                self.updater.set_enabled(self.config.update_check);
             }
             _ => {}
         }
@@ -3483,7 +3526,10 @@ impl App {
             .filter(|c| !c.is_empty())
             .unwrap_or_else(|| if empty { String::new() } else { self.tabs[self.active].cwd.clone() });
         self.explorer.sync(&explorer_cwd);
+        self.fswatch.set_root(self.explorer.watched_root());
         let tip = self.tip.shown.clone();
+        let update_badge = self.update_badge();
+        let upload_view = self.upload_rect();
         let explorer = &mut self.explorer;
         let _ = self.renderer.frame(self.win, hex(t.base), |d| {
             // Riga «WORKSPACE» con il pulsante «/»; in compressa resta la striscia col ».
@@ -3653,6 +3699,8 @@ impl App {
             let y = client_h - STATUS_H;
             d.fill(0.0, y, 10000.0, STATUS_H, hex(t.mantle));
             d.ui_text(&status, 8.0, y + 3.0, 10000.0, STATUS_H, hex(t.fg));
+            update_glue::draw(d, t, &update_badge);
+            drop_glue::draw(d, t, &upload_view);
             // Barra consumo agenti.
             if let Some(v) = &usage_bar {
                 usage::draw(d, t, v);

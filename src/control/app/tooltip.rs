@@ -55,6 +55,12 @@ impl App {
             None => tr(text).to_string(),
         };
         let (cw, _) = self.client_dip();
+        if let Some((r, _)) = self.update_badge().filter(|(r, _)| r.contains(x, y)) {
+            return Some((r, self.update_tip()));
+        }
+        if let Some((r, _)) = self.upload_rect().filter(|(r, _)| r.contains(x, y)) {
+            return Some((r, self.upload_tip()));
+        }
         if y < TAB_H {
             // Pulsanti a destra della barra delle tab: stesse zone di `on_click`.
             if x > cw - 34.0 {

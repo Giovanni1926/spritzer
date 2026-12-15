@@ -3,6 +3,7 @@
 
 pub mod api_client;
 pub mod claude_plan;
+pub mod fswatch;
 pub mod git;
 pub mod md_assets;
 pub mod persist;
@@ -11,5 +12,7 @@ pub mod session_groups;
 pub mod sessions;
 pub mod ssh;
 pub mod subagents;
+pub mod update;
+pub mod upload;
 pub mod usage;
 pub mod wisp;

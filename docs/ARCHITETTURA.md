@@ -30,7 +30,9 @@ girano.
 | `term` | stato VT di un pane (libghostty-vt, portabile), scanner OSC, copy mode, riconoscimento dell'attesa input |
 | `text` | buffer dell'editor, evidenziazione sintattica, parser Markdown |
 | `file_tree` | albero dei file dell'explorer |
-| `ssh` | connessioni SSH salvate e gruppi, argomenti di `ssh`, lettura di `~/.ssh/config` |
+| `ssh` | connessioni SSH salvate e gruppi, argomenti di `ssh` e `scp`, lettura di `~/.ssh/config` |
+| `update` | confronto delle versioni e lettura di `SHA256SUMS.txt` per l'avviso di aggiornamento |
+| `upload` | testo dei file trascinati sui terminali locali e coda degli invii SSH |
 | `http_file` | file `.http`/`.rest` dell'API explorer: lettura e scrittura canonica, query, autenticazione, variabili e ambienti, formattazione JSON/XML |
 | `soap` | SOAP 1.1/1.2 dagli header, busta di un'operazione, lettura del WSDL (roxmltree) |
 
@@ -90,6 +92,7 @@ Un port (macOS, Linux) aggiunge `boundary/platform/<sistema>/` e lo riesporta in
 | `sandbox` | `Sandbox`, `Spec` (Linux sandbox: unkernel, output nell'`Inbox` come la PTY) | WebView2 nascosto + file inclusi | stessa pagina host in wry (JSPI: Chromium; WebKit non ancora) |
 | `sound` | suoni di notifica | `PlaySoundW` | rodio, cpal |
 | `http` | `send(&Call) -> Reply` (metodo, header, corpo, header di risposta, qualunque stato) e `get` | WinHTTP | ureq, reqwest, NSURLSession, libcurl |
+| `watch` | `watch(dir, callback) -> Option<Watch>`: percorsi creati, eliminati, rinominati nella cartella e nelle sottocartelle, fermato distruggendo `Watch` | `ReadDirectoryChangesW` sovrapposto | notify, inotify, FSEvents |
 | `os` | processi senza console, fuso orario, distribuzioni WSL, canale hook → finestra, processi in esecuzione e discendenti (`running_pids`, `process_tree`) | `CREATE_NO_WINDOW`, `GetTimeZoneInformation`, registro, `WM_COPYDATA`, ToolHelp | flag vuoti, `localtime_r`, nessuna distribuzione, socket Unix, `/proc` |
 
 Su un sistema senza adattatore la compilazione si ferma con un `compile_error!` che rimanda a

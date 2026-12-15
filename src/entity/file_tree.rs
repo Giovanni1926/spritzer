@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 /// Cartelle mai mostrate.
-const HIDDEN: [&str; 3] = [".git", "target", "node_modules"];
+pub const HIDDEN: [&str; 3] = [".git", "target", "node_modules"];
 /// Limite di voci lette per cartella (cartelle enormi non bloccano la UI).
 const MAX_ENTRIES: usize = 5000;
 
@@ -160,6 +160,18 @@ impl Tree {
         Ok(())
     }
 
+    /// Vero se fra i percorsi toccati (creati, eliminati, rinominati) ce n'è uno in una cartella
+    /// visibile: la radice o una cartella espansa. Le modifiche nelle cartelle chiuse non
+    /// cambiano le righe mostrate.
+    pub fn affected(&self, paths: &[PathBuf]) -> bool {
+        if self.root.as_os_str().is_empty() {
+            return false;
+        }
+        paths.iter().any(|p| {
+            p.parent().is_some_and(|parent| parent == self.root || self.entries.iter().any(|e| e.expanded && e.path == parent))
+        })
+    }
+
     /// Espande la cartella `path` se è già nell'albero ed è chiusa.
     pub fn expand_path(&mut self, path: &Path) {
         if let Some(i) = self.entries.iter().position(|e| e.path == path && e.dir && !e.expanded) {
@@ -252,6 +264,12 @@ mod tests {
         t.refresh();
         assert!(t.entries.iter().any(|e| e.name == "new.txt"));
         assert!(t.entries.iter().any(|e| e.name == "deep.txt"), "le cartelle espanse restano espanse");
+
+        // Solo le cartelle visibili (radice ed espanse) contano.
+        assert!(t.affected(&[base.join("altro.txt")]));
+        assert!(t.affected(&[base.join("b_dir").join("inner").join("nuovo.txt")]));
+        assert!(!t.affected(&[base.join("A_dir").join("x.txt")]), "A_dir è chiusa");
+        assert!(!t.affected(&[base.join("..").join("fuori.txt")]));
 
         t.activate(1); // comprime b_dir con tutto il sottoalbero
         let names: Vec<&str> = t.entries.iter().map(|e| e.name.as_str()).collect();

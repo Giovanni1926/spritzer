@@ -475,6 +475,26 @@ impl Explorer {
         }
     }
 
+    /// Cartella da osservare per l'aggiornamento automatico dell'albero (`None` se nascosto).
+    pub fn watched_root(&self) -> Option<&Path> {
+        (self.visible && !self.tree.root.as_os_str().is_empty()).then_some(self.tree.root.as_path())
+    }
+
+    /// Una riga di creazione o rinomina è aperta: l'albero non va riletto adesso.
+    pub fn inline_busy(&self) -> bool {
+        self.creating.is_some() || self.renaming.is_some()
+    }
+
+    /// File o cartelle cambiati sul disco (`crate::boundary::system::fswatch`): rilegge
+    /// l'albero se toccano una cartella visibile. Vero se va ridisegnato.
+    pub fn on_fs_change(&mut self, changes: &crate::boundary::system::fswatch::Changes) -> bool {
+        if !self.visible || !(changes.overflow || self.tree.affected(&changes.paths)) {
+            return false;
+        }
+        self.tree.refresh();
+        true
+    }
+
     /// Chiude tutto ciò che appartiene al workspace: editor/anteprima, immagine, diff e righe
     /// in linea (l'albero e la sezione git si aggiornano col prossimo workspace).
     pub fn close_documents(&mut self) {

@@ -68,6 +68,11 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [ ] Inoltro di porte dalla sandbox a Windows (server di prova visibili nel browser di debug)
   - [ ] Strumento MCP per far eseguire agli agenti comandi nella sandbox (`vm.exec`)
 
+- [X] Trascinamento di file e cartelle (da Esplora file di Windows) su un terminale (da verificare)
+  - [X] Terminale locale: il percorso (tra virgolette se ha spazi, più file separati da spazio) viene scritto nel terminale sotto il mouse, come incollato (da verificare)
+  - [X] Terminale SSH: i file vengono inviati alla macchina remota con `scp` (stessi parametri della connessione: porta, chiave, ProxyJump, opzioni) nella cartella corrente del terminale remoto (OSC 7) o nella home (da verificare)
+  - [X] Coda dei caricamenti: invii uno alla volta in background, barra di avanzamento con «N di M file» e nome del file in corso, esito (ok o errore) per file; trascinamenti successivi si accodano (da verificare)
+
 ## Tab, workspace e persistenza
 - [X] Tab: nuova, successiva/precedente, `1-9`, chiusura, click sulla barra, pulsante `+` (da verificare)
 - [X] Barra in alto con una tab per terminale del workspace attivo (nome dell'intestazione, pallino di stato); i workspace si scelgono dalla sidebar (da verificare)
@@ -199,6 +204,11 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Nuovo workspace in un nuovo worktree (nuovo branch) dal menu `▾` (da verificare)
   - [X] Workspace che mostrano branch e worktree nella sidebar (da verificare)
   - [X] Rimozione del worktree alla chiusura del workspace, con conferma (da verificare)
+
+- [X] Albero dei file aggiornato da solo: file e cartelle creati, rinominati o eliminati fuori da spritzer (agenti, terminali, altri programmi) compaiono subito, senza ⟳ (da verificare)
+  - [X] Osservatore della cartella radice (ReadDirectoryChangesW ricorsivo, thread con stop) nel modulo neutro `platform::watch` (da verificare)
+  - [X] Monitor in `boundary/system/fswatch.rs`: segue la radice dell'albero, raggruppa le notifiche (~250 ms), ignora `.git`, `target`, `node_modules`, sveglia la UI (`Wake::Fs`) (da verificare)
+  - [X] L'albero si rilegge solo se è cambiata una cartella visibile (radice o cartella espansa), mai durante una creazione o rinomina in linea (da verificare)
 
 ## Sessioni agenti
 - [X] Sessioni degli agenti del workspace elencate sotto l'albero dei file (studio in docs/STUDIO-SESSIONI.md) (da verificare)
@@ -364,6 +374,13 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Documentazione dell'architettura e del contratto per nuovi sistemi (`docs/ARCHITETTURA.md`)
 - [ ] Adattatore macOS/Linux (`boundary/platform/<sistema>`: finestra, disegno, PTY, appunti, browser, suoni) e cartelle di configurazione per sistema al posto di `%APPDATA%`
 - [X] Revisione qualità del codice Rust con uno swarm di agenti Sonnet (codice morto, duplicati, clippy): 5 agenti, uno per area; avvisi clippy da 58 a 0 (da verificare)
+
+## Aggiornamenti
+- [X] Avviso di nuova versione di spritzer e aggiornamento dall'app (da verificare)
+  - [X] Controllo in background all'avvio e ogni 24 ore: `SHA256SUMS.txt` dell'ultima release su GitHub (lo stesso file dell'installer, niente API), versione confrontata con quella dell'eseguibile (da verificare)
+  - [X] Indicatore «⬆ x.y.z» nella barra di stato quando c'è una versione nuova, con tooltip (da verificare)
+  - [X] Click sull'indicatore: conferma, poi una finestra PowerShell attende la chiusura di spritzer, esegue `install.ps1` della versione nuova (download e verifica SHA-256) e riapre spritzer (da verificare)
+  - [X] Riga «Controlla aggiornamenti» nelle impostazioni (`update_check` in `config.toml`) (da verificare)
 
 ## Rilascio
 - [ ] Prima versione pubblica 0.1.0, installabile con `irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1 | iex`
