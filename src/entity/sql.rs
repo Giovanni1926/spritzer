@@ -166,14 +166,6 @@ impl SqlConfig {
     pub fn group_names(&self) -> Vec<String> {
         self.groups().into_iter().map(|(g, _)| g).filter(|g| !g.is_empty()).collect()
     }
-
-    /// Gruppo successivo (o precedente) a `current` fra quelli esistenti più «senza gruppo».
-    pub fn next_group(&self, current: &str, delta: i32) -> String {
-        let mut all = vec![String::new()];
-        all.extend(self.group_names());
-        let i = all.iter().position(|g| g.eq_ignore_ascii_case(current.trim())).unwrap_or(0);
-        all[(i as i32 + delta).rem_euclid(all.len() as i32) as usize].clone()
-    }
 }
 
 // ---------- profili dei driver ----------
@@ -1287,7 +1279,6 @@ mod tests {
         assert_eq!(g.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["dev", "Prod", ""]);
         assert_eq!(g[1].1, [1, 3]);
         assert_eq!(s.unique_name("a", None), "a 2");
-        assert_eq!(s.next_group("", 1), "dev");
         assert_eq!(s.find(" b ").map(|c| c.group.as_str()), Some("Prod"));
         let text = toml::to_string_pretty(&s).unwrap();
         assert!(text.contains("[[connections]]") && !text.contains("port") && !text.contains("read_only"));

@@ -40,6 +40,22 @@ pub fn config_path() -> Option<PathBuf> {
     Some(PathBuf::from(home).join(".ssh").join("config"))
 }
 
+/// Chiavi private proposte per «File chiave»: i file di `~/.ssh` con accanto il `.pub` o che
+/// iniziano con `id_`, scritti come `~/.ssh/nome`. Si leggono solo i nomi, mai il contenuto.
+pub fn key_files() -> Vec<String> {
+    let Some(dir) = config_path().and_then(|p| p.parent().map(PathBuf::from)) else { return Vec::new() };
+    let Ok(rd) = std::fs::read_dir(&dir) else { return Vec::new() };
+    let names: Vec<String> = rd.flatten().filter(|e| e.path().is_file()).filter_map(|e| e.file_name().to_str().map(str::to_string)).collect();
+    let mut v: Vec<String> = names
+        .iter()
+        .filter(|n| !n.ends_with(".pub") && (n.starts_with("id_") || names.contains(&format!("{n}.pub"))))
+        .filter(|n| !matches!(n.as_str(), "config" | "known_hosts" | "authorized_keys"))
+        .map(|n| format!("~/.ssh/{n}"))
+        .collect();
+    v.sort();
+    v
+}
+
 /// Host di `~/.ssh/config` se l'importazione è attiva (file assente o illeggibile = nessuno).
 pub fn imported_hosts(cfg: &SshConfig) -> Vec<ImportedHost> {
     if !cfg.import_ssh_config {

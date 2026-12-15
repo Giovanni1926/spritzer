@@ -280,6 +280,12 @@ impl Window {
         pick_folder(self.0, title, start)
     }
 
+    /// Selettore di un file esistente del sistema, aperto nella cartella `start` (o in quella
+    /// del file `start`). `None` se annullato.
+    pub fn pick_file(self, title: &str, start: &str) -> Option<String> {
+        pick_file(self.0, crate::entity::i18n::tr_str(title), start)
+    }
+
     /// Termina il ciclo dei messaggi.
     pub fn quit(self) {
         unsafe { PostQuitMessage(0) };
@@ -597,6 +603,34 @@ fn pick_folder(hwnd: HWND, title: &str, start: &str) -> Option<String> {
         let _ = dialog.SetTitle(&HSTRING::from(title));
         if !start.is_empty()
             && let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(start), None)
+        {
+            let _ = dialog.SetFolder(&item);
+        }
+        dialog.Show(Some(hwnd)).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let p = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        path
+    }
+}
+
+/// Finestra di apertura file di Windows (`IFileOpenDialog`), per scegliere un file esistente.
+fn pick_file(hwnd: HWND, title: &str, start: &str) -> Option<String> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::{
+        FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+    };
+    ensure_com();
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dialog.GetOptions().ok()?;
+        dialog.SetOptions(opts | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM).ok()?;
+        let _ = dialog.SetTitle(&HSTRING::from(title));
+        let p = std::path::Path::new(start);
+        let folder = if p.is_dir() { Some(p) } else { p.parent().filter(|d| d.is_dir()) };
+        if let Some(dir) = folder.and_then(|d| d.to_str())
+            && let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir), None)
         {
             let _ = dialog.SetFolder(&item);
         }
