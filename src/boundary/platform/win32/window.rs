@@ -286,6 +286,12 @@ impl Window {
         pick_file(self.0, crate::entity::i18n::tr_str(title), start)
     }
 
+    /// Finestra «Salva con nome» del sistema, nella cartella `start` con il nome proposto `name`
+    /// (l'estensione di `name` è quella predefinita). `None` se annullata.
+    pub fn save_file(self, title: &str, start: &str, name: &str) -> Option<String> {
+        save_file(self.0, crate::entity::i18n::tr_str(title), start, name)
+    }
+
     /// Termina il ciclo dei messaggi.
     pub fn quit(self) {
         unsafe { PostQuitMessage(0) };
@@ -631,6 +637,34 @@ fn pick_file(hwnd: HWND, title: &str, start: &str) -> Option<String> {
         let folder = if p.is_dir() { Some(p) } else { p.parent().filter(|d| d.is_dir()) };
         if let Some(dir) = folder.and_then(|d| d.to_str())
             && let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir), None)
+        {
+            let _ = dialog.SetFolder(&item);
+        }
+        dialog.Show(Some(hwnd)).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let p = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        path
+    }
+}
+
+/// Finestra «Salva con nome» di Windows (`IFileSaveDialog`; chiede da sola se sovrascrivere).
+fn save_file(hwnd: HWND, title: &str, start: &str, name: &str) -> Option<String> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FileSaveDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH};
+    ensure_com();
+    unsafe {
+        let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dialog.GetOptions().ok()?;
+        dialog.SetOptions(opts | FOS_FORCEFILESYSTEM).ok()?;
+        let _ = dialog.SetTitle(&HSTRING::from(title));
+        let _ = dialog.SetFileName(&HSTRING::from(name));
+        if let Some((_, ext)) = name.rsplit_once('.') {
+            let _ = dialog.SetDefaultExtension(&HSTRING::from(ext));
+        }
+        if !start.is_empty()
+            && let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(start), None)
         {
             let _ = dialog.SetFolder(&item);
         }

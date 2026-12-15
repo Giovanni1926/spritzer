@@ -3,24 +3,33 @@
 //! ```text
 //! ┌ query.sql ─────────────────────────────── Salva ✕ ┐  intestazione dell'editor
 //! │ ● prod ▾   ▶ Esegui   ▶ Tutto   ■ Annulla   stato │  barra SQL
-//! │ SELECT …                                          │  testo
-//! ├─ Risultati 1 │ Risultati 2 │ Messaggi ────────────┤  divisore trascinabile e schede
-//! │   # │ id   │ nome      │ importo │                │  griglia virtualizzata
-//! │ 1000 righe · 0,42 s · 3 celle                     │  stato dei risultati
+//! │ SELECT …                                          │  testo (errore sottolineato)
+//! ├─ Risultati 1 │ Risultati 2 │ Messaggi  [filtro] ⋯ ┤  divisore trascinabile, schede, strumenti
+//! │   # │ id ▲ │ nome      │ importo │ ┊ Valore       │  griglia virtualizzata (+ visualizzatore)
+//! │ 1000 righe · 0,42 s · 3 celle · Σ …   carica altre│  stato dei risultati
 //! └───────────────────────────────────────────────────┘
 //! ```
 //!
 //! La griglia disegna solo le righe e le colonne visibili (altezza di riga fissa: posizione e
-//! hit-test in O(1)); il modello dei risultati e la copia TSV sono in src/entity/sql.rs,
-//! l'esecuzione in src/boundary/system/sql.rs.
+//! hit-test in O(1)). Ordinamento e filtro sono una permutazione delle righe caricate
+//! (`entity::sql_view::View`); vista record, modalità testo e visualizzatore di valore sono in
+//! `sql_viewer.rs`. Il modello dei risultati è in src/entity/sql.rs, la vista (ordinamento,
+//! statistiche, esportazioni, posizione degli errori) in src/entity/sql_view.rs, l'esecuzione in
+//! src/boundary/system/sql.rs.
 
+#[path = "sql_viewer.rs"]
+mod viewer;
+
+use super::editor::Geo as EditorGeo;
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, Font, hex};
 use crate::boundary::system::sql::{self as runner, Ev};
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::Rect;
-use crate::entity::sql::{ColClass, ResultSet, SqlConfig, cell_display, elapsed_label, to_tsv};
+use crate::entity::sql::{ColClass, ResultSet, SqlConfig, cell_display, elapsed_label};
+use crate::entity::sql_view::{self as sv, Format, View};
+use crate::entity::text::buffer::{Buffer, Pos, vcol};
 use crate::entity::theme::Theme;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -33,6 +42,8 @@ const TABS_H: f32 = 26.0;
 const HEAD_H: f32 = 36.0;
 const ROW_H: f32 = 22.0;
 const STATUS_H: f32 = 22.0;
+/// Righe della scheda Messaggi.
+const MSG_H: f32 = 19.0;
 /// Barra di scorrimento (zona sensibile).
 const BAR: f32 = 10.0;
 /// Altezza minima di testo e risultati.
@@ -42,6 +53,23 @@ const SAMPLE: usize = 200;
 /// Id del menu delle connessioni: `CONN_ID` + indice in `[[sql.connections]]`.
 const CONN_ID: u32 = 1;
 const CLOSE_ID: u32 = 9000;
+/// Id del menu dei risultati (pulsante ⋯ e tasto destro).
+const M_COPY: u32 = 20_001;
+const M_COPY_HEAD: u32 = 20_002;
+const M_COPY_VALUE: u32 = 20_003;
+/// `M_COPY_AS` + indice in [`FORMATS`].
+const M_COPY_AS: u32 = 20_010;
+/// `M_SAVE_AS` + indice in [`FORMATS`].
+const M_SAVE_AS: u32 = 20_030;
+const M_VIEWER: u32 = 20_050;
+const M_RECORD: u32 = 20_051;
+const M_TEXT: u32 = 20_052;
+const M_CLEAR_VIEW: u32 = 20_053;
+const M_MORE: u32 = 20_054;
+const M_COPY_MSGS: u32 = 20_060;
+
+/// Formati delle voci «Copia come» e «Salva come».
+const FORMATS: [Format; 6] = [Format::Csv, Format::Tsv, Format::Markdown, Format::Json, Format::Insert, Format::Text];
 
 /// Pulsanti della barra.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,38 +86,122 @@ pub enum Out {
     None,
     /// Eseguire: istruzione sotto il cursore o selezione (`all` = tutto il file).
     Run { all: bool },
-    /// Menu delle connessioni da aprire con l'angolo in (x, y).
+    /// Menu da aprire con l'angolo in (x, y).
     Menu(Menu, f32, f32),
     /// Inizia un trascinamento (divisore o selezione): catturare il mouse.
     Capture,
+    /// Selezionare nell'editor il testo da `.0` a `.1` (posizione di un errore) e dargli il focus.
+    Goto(Pos, Pos),
+    /// Salvare `text` in un file scelto dall'utente (nome proposto `name`).
+    Save { name: String, text: String },
+}
+
+/// Dove inizia un'istruzione nel buffer dell'editor (per portare lì gli errori).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Origin {
+    pub line: usize,
+    /// Byte nella riga.
+    pub col: usize,
+    /// Caratteri nella riga (per la colonna mostrata).
+    pub chars: usize,
+}
+
+/// Posizione nel buffer del byte `off` di `text`, sapendo che `text` inizia in `base`.
+pub fn origin_in(text: &str, off: usize, base: Origin) -> Origin {
+    let mut off = off.min(text.len());
+    while !text.is_char_boundary(off) {
+        off -= 1;
+    }
+    let before = &text[..off];
+    let nl = before.matches('\n').count();
+    let start = before.rfind('\n').map_or(0, |k| k + 1);
+    let seg = &before[start..];
+    if nl == 0 {
+        Origin { line: base.line, col: base.col + seg.len(), chars: base.chars + seg.chars().count() }
+    } else {
+        Origin { line: base.line + nl, col: seg.len(), chars: seg.chars().count() }
+    }
+}
+
+/// Come si mostra un risultato.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum TabMode {
+    #[default]
+    Grid,
+    /// La riga corrente in verticale «colonna → valore».
+    Record,
+    /// Tabella di testo a passo fisso.
+    Text,
 }
 
 /// Un risultato tabellare con la sua vista.
+#[derive(Default)]
 struct Tab {
     /// Indice dell'istruzione che l'ha prodotto.
     stmt: usize,
     rs: ResultSet,
     elapsed_ms: u128,
     done: bool,
+    /// Il cursore è rimasto aperto oltre il limite: «carica altre righe» possibile.
+    more: bool,
+    /// Ordinamento e filtro sulle righe caricate; `view_gen` cambia a ogni ricostruzione.
+    view: View,
+    view_gen: u64,
+    mode: TabMode,
     /// Larghezze delle colonne (DIP) e righe già misurate.
     widths: Vec<f32>,
     measured: usize,
     scroll_x: f32,
     scroll_y: f32,
+    /// Selezione in righe *mostrate* (dopo ordinamento e filtro).
     sel: Option<Sel>,
+    /// Modalità testo: righe della tabella e per quale (righe, generazione della vista).
+    text: Option<((usize, u64), Vec<String>)>,
+    text_x: f32,
+    text_y: f32,
+    /// Vista record: scorrimento dei campi.
+    rec_y: f32,
+    /// Statistiche della selezione già calcolate: chiave e testo.
+    stats: Option<((Sel, usize, u64), String)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+impl Tab {
+    fn new(stmt: usize, rs: ResultSet) -> Tab {
+        Tab { stmt, rs, ..Default::default() }
+    }
+
+    /// Righe mostrate.
+    fn n(&self) -> usize {
+        self.view.len(&self.rs)
+    }
+
+    /// Riga del risultato mostrata in posizione `r`.
+    fn data_row(&self, r: usize) -> Option<&[Option<Box<str>>]> {
+        (r < self.n()).then(|| &*self.rs.rows[self.view.row(r)])
+    }
+
+    /// Vista cambiata (ordinamento, filtro): la selezione non vale più.
+    fn view_changed(&mut self) {
+        self.view_gen += 1;
+        self.sel = None;
+        self.scroll_y = 0.0;
+        self.text = None;
+        self.stats = None;
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum SelKind {
+    #[default]
     Cells,
     /// Righe intere (click sul numero di riga).
     Rows,
-    /// Colonne intere (click sull'intestazione).
+    /// Colonne intere (Ctrl+click o trascinamento sulle intestazioni).
     Cols,
 }
 
-/// Selezione rettangolare: cella di partenza e cella corrente (riga, colonna).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Selezione rettangolare: cella di partenza e cella corrente (riga mostrata, colonna).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Sel {
     kind: SelKind,
     anchor: (usize, usize),
@@ -109,9 +221,38 @@ impl Sel {
     }
 }
 
+/// Un messaggio della scheda Messaggi.
 struct Msg {
     text: String,
     error: bool,
+    /// Posizione dell'errore nell'editor (inizio, fine) ed etichetta «riga N, colonna M».
+    at: Option<(Pos, Pos, String)>,
+}
+
+impl Msg {
+    fn info(text: String) -> Msg {
+        Msg { text, error: false, at: None }
+    }
+
+    fn error(text: String) -> Msg {
+        Msg { text, error: true, at: None }
+    }
+}
+
+/// Pulsanti di un messaggio d'errore.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MsgBtn {
+    Copy,
+    Goto,
+}
+
+/// Strumenti a destra delle schede.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tool {
+    Filter,
+    FilterClear,
+    Mode,
+    Menu,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -121,6 +262,11 @@ enum Drag {
     Divider { y0: f32, h0: f32 },
     /// Selezione col mouse nella griglia.
     Select,
+    /// Click sull'intestazione della colonna: al rilascio ordina; trascinato su un'altra
+    /// colonna diventa una selezione di colonne.
+    Header { col: usize },
+    /// Selezione di righe nella scheda Messaggi.
+    Msgs,
 }
 
 /// Geometria dell'ultimo disegno (per mouse e tastiera).
@@ -129,9 +275,28 @@ struct Geo {
     bar: Rect,
     results: Rect,
     tabs: Rect,
+    /// Corpo sotto le schede (griglia, record, testo o messaggi; senza il visualizzatore).
     grid: Rect,
+    /// Visualizzatore di valore (larghezza 0 se chiuso).
+    viewer: Rect,
+    status: Rect,
     /// Larghezza della colonna dei numeri di riga.
     num_w: f32,
+}
+
+impl Default for Geo {
+    fn default() -> Self {
+        let z = Rect::new(0.0, 0.0, 0.0, 0.0);
+        Self { bar: z, results: z, tabs: z, grid: z, viewer: z, status: z, num_w: 0.0 }
+    }
+}
+
+/// Errore da evidenziare nell'editor: posizione e versione del buffer quando è stato segnato
+/// (`None` = non ancora visto; se il testo cambia il segno sparisce).
+struct Mark {
+    from: Pos,
+    to: Pos,
+    version: Option<u64>,
 }
 
 pub struct SqlPanel {
@@ -141,31 +306,43 @@ pub struct SqlPanel {
     /// Lavoro in corso e quando è partito.
     job: Option<u64>,
     started: Option<Instant>,
-    /// Testo delle istruzioni del lavoro (per i messaggi).
+    /// Ultimo lavoro e connessione su cui è girato (per «carica altre righe»).
+    last_job: Option<(u64, String)>,
+    /// Testo delle istruzioni del lavoro (per i messaggi) e dove iniziano nell'editor.
     stmts: Vec<String>,
+    origins: Vec<Origin>,
     tabs: Vec<Tab>,
     msgs: Vec<Msg>,
     msg_scroll: f32,
+    /// Righe selezionate nei Messaggi (ancora, corrente), contando le righe di tutti i messaggi.
+    msg_sel: Option<(usize, usize)>,
+    msg_btns: Vec<(Rect, usize, MsgBtn)>,
     /// Scheda mostrata: indice in `tabs`, `tabs.len()` = Messaggi.
     tab: usize,
     /// Altezza del pannello risultati (DIP); 0 = ancora mai mostrato.
     height: f32,
     /// La tastiera va alla griglia (frecce, Ctrl+C) invece che al testo.
     pub grid_focus: bool,
+    /// La tastiera va al campo del filtro.
+    filter_focus: bool,
+    tools: Vec<(Rect, Tool)>,
+    /// Visualizzatore di valore aperto.
+    viewer_open: bool,
+    viewer: viewer::Viewer,
+    /// Collegamento «carica altre righe» nella barra di stato.
+    more_rect: Option<Rect>,
+    mark: Option<Mark>,
     drag: Drag,
     geo: Geo,
-}
-
-impl Default for Geo {
-    fn default() -> Self {
-        let z = Rect::new(0.0, 0.0, 0.0, 0.0);
-        Self { bar: z, results: z, tabs: z, grid: z, num_w: 0.0 }
-    }
 }
 
 /// Dimensione di un carattere medio e di una cifra nel font dell'interfaccia.
 fn char_w(d: &Draw) -> f32 {
     (d.r.ui_text_width("0000000000") / 10.0).max(4.0)
+}
+
+fn comma() -> bool {
+    crate::entity::i18n::lang() == crate::entity::i18n::Lang::It
 }
 
 impl SqlPanel {
@@ -175,13 +352,23 @@ impl SqlPanel {
             conn: runner::remembered(path),
             job: None,
             started: None,
+            last_job: None,
             stmts: Vec::new(),
+            origins: Vec::new(),
             tabs: Vec::new(),
             msgs: Vec::new(),
             msg_scroll: 0.0,
+            msg_sel: None,
+            msg_btns: Vec::new(),
             tab: 0,
             height: 0.0,
             grid_focus: false,
+            filter_focus: false,
+            tools: Vec::new(),
+            viewer_open: false,
+            viewer: viewer::Viewer::default(),
+            more_rect: None,
+            mark: None,
             drag: Drag::None,
             geo: Geo::default(),
         }
@@ -205,34 +392,71 @@ impl SqlPanel {
         self.job.is_some()
     }
 
+    /// I caratteri scritti vanno al pannello (campo del filtro).
+    pub fn wants_chars(&self) -> bool {
+        self.grid_focus && self.filter_focus
+    }
+
     // ---------- esecuzione ----------
 
-    /// Un lavoro è partito con queste istruzioni: si svuotano i risultati precedenti.
-    pub fn start(&mut self, job: u64, stmts: Vec<String>, conn: &str) {
+    /// Un lavoro è partito con queste istruzioni (e dove iniziano nell'editor): si svuotano i
+    /// risultati precedenti.
+    pub fn start(&mut self, job: u64, stmts: Vec<String>, origins: Vec<Origin>, conn: &str) {
         self.job = Some(job);
+        self.last_job = Some((job, conn.to_string()));
         self.started = Some(Instant::now());
         self.tabs.clear();
         self.msgs.clear();
         self.msg_scroll = 0.0;
+        self.msg_sel = None;
+        self.mark = None;
         self.tab = 0;
+        self.viewer_open = false;
+        self.viewer = viewer::Viewer::default();
+        self.filter_focus = false;
         let n = stmts.len();
         self.stmts = stmts;
+        self.origins = origins;
         let text = if n == 1 { fill("Esecuzione su «{}»…", &[conn]) } else { fill("Esecuzione di {} istruzioni su «{}»…", &[&n.to_string(), conn]) };
-        self.msgs.push(Msg { text, error: false });
+        self.msgs.push(Msg::info(text));
     }
 
     /// Errore prima dell'esecuzione (connessione, password): solo un messaggio.
     pub fn fail(&mut self, text: &str) {
         self.tabs.clear();
         self.msgs.clear();
-        self.msgs.push(Msg { text: text.to_string(), error: true });
+        self.msg_sel = None;
+        self.mark = None;
+        self.msgs.push(Msg::error(text.to_string()));
         self.tab = 0;
     }
 
-    /// Ferma il lavoro in corso (fra un blocco di righe e l'altro).
+    /// Annulla il lavoro in corso (`SQLCancel`; se il driver non risponde, la connessione si
+    /// abbandona).
     pub fn cancel(&mut self) {
         if let Some(job) = self.job {
             runner::cancel(job);
+        }
+    }
+
+    /// «Carica altre righe» del risultato lasciato aperto dall'ultimo lavoro.
+    fn load_more(&mut self, cfg: &SqlConfig) {
+        if self.running() {
+            return;
+        }
+        let Some((job, conn)) = self.last_job.clone() else { return };
+        let Some(t) = self.tabs.iter_mut().rev().find(|t| t.more) else { return };
+        t.more = false;
+        t.done = false;
+        match runner::more(&conn, job, runner::Limits::from_config(cfg)) {
+            Ok(()) => {
+                self.job = Some(job);
+                self.started = Some(Instant::now());
+            }
+            Err(e) => {
+                t.done = true;
+                self.msgs.push(Msg::error(e));
+            }
         }
     }
 
@@ -242,6 +466,25 @@ impl SqlPanel {
         fill("Istruzione {}: {}", &[&(i + 1).to_string(), &short])
     }
 
+    /// Messaggio d'errore dell'istruzione `stmt`, con la posizione nell'editor se il driver la dà.
+    fn error_msg(&mut self, stmt: usize, message: String) -> Msg {
+        let head = if self.stmts.is_empty() { String::new() } else { format!("{}\n", self.stmt_label(stmt)) };
+        let mut m = Msg::error(format!("{head}{message}"));
+        if let (Some(text), Some(&base)) = (self.stmts.get(stmt), self.origins.get(stmt))
+            && let Some(r) = sv::error_location(&message, text)
+        {
+            let a = origin_in(text, r.start, base);
+            let b = origin_in(text, r.end, base);
+            let (from, to) = (Pos::new(a.line, a.col), Pos::new(b.line, b.col));
+            let label = fill("riga {}, colonna {}", &[&(a.line + 1).to_string(), &(a.chars + 1).to_string()]);
+            m.at = Some((from, to, label));
+            if self.mark.is_none() {
+                self.mark = Some(Mark { from, to, version: None });
+            }
+        }
+        m
+    }
+
     /// Prende i risultati arrivati (`Wake::Sql`). True se è cambiato qualcosa.
     pub fn poll(&mut self) -> bool {
         let Some(job) = self.job else { return false };
@@ -249,31 +492,34 @@ impl SqlPanel {
         if evs.is_empty() {
             return false;
         }
-        let comma = crate::entity::i18n::lang() == crate::entity::i18n::Lang::It;
         for ev in evs {
             match ev {
                 Ev::Connected(dbms) => {
                     let text = if dbms.is_empty() { tr("Connesso").to_string() } else { fill("Connesso a {}", &[&dbms]) };
-                    self.msgs.push(Msg { text, error: false });
+                    self.msgs.push(Msg::info(text));
                 }
-                Ev::Columns { stmt, columns } => self.tabs.push(Tab {
-                    stmt,
-                    rs: ResultSet { columns, rows: Vec::new(), truncated: false },
-                    elapsed_ms: 0,
-                    done: false,
-                    widths: Vec::new(),
-                    measured: 0,
-                    scroll_x: 0.0,
-                    scroll_y: 0.0,
-                    sel: None,
-                }),
+                Ev::Columns { stmt, columns } => self.tabs.push(Tab::new(stmt, ResultSet { columns, rows: Vec::new(), truncated: false })),
                 Ev::Rows { stmt, rows } => {
                     if let Some(t) = self.tabs.iter_mut().rev().find(|t| t.stmt == stmt) {
                         t.rs.rows.extend(rows);
+                        if t.view.active() {
+                            t.view.sync(&t.rs);
+                            t.view_gen += 1;
+                        }
+                        t.text = None;
+                        t.stats = None;
                     }
                 }
+                Ev::SetEnd { stmt, truncated, more, .. } => {
+                    if let Some(t) = self.tabs.iter_mut().rev().find(|t| t.stmt == stmt) {
+                        t.rs.truncated = truncated;
+                        t.more = more;
+                        t.done = true;
+                    }
+                }
+                Ev::Info { text, .. } => self.msgs.push(Msg::info(text)),
                 Ev::Done { stmt, rows, affected, truncated, elapsed_ms } => {
-                    let time = elapsed_label(elapsed_ms, comma);
+                    let time = elapsed_label(elapsed_ms, comma());
                     let what = match (rows, affected) {
                         (Some(n), _) if truncated => fill("{} righe lette (limite raggiunto, altre non lette)", &[&n.to_string()]),
                         (Some(1), _) => tr("1 riga").to_string(),
@@ -282,22 +528,28 @@ impl SqlPanel {
                         (None, Some(n)) => fill("{} righe toccate", &[&n.to_string()]),
                         (None, None) => tr("eseguita").to_string(),
                     };
-                    if let Some(t) = self.tabs.iter_mut().rev().find(|t| t.stmt == stmt) {
-                        t.rs.truncated = truncated;
+                    for t in self.tabs.iter_mut().filter(|t| t.stmt == stmt) {
                         t.elapsed_ms = elapsed_ms;
                         t.done = true;
                     }
                     let text = format!("{} — {what} · {time}", self.stmt_label(stmt));
-                    self.msgs.push(Msg { text, error: false });
+                    self.msgs.push(Msg::info(text));
                 }
                 Ev::Error { stmt, message } => {
-                    let head = if self.stmts.is_empty() { String::new() } else { format!("{}\n", self.stmt_label(stmt)) };
-                    self.msgs.push(Msg { text: format!("{head}{message}"), error: true });
+                    let m = self.error_msg(stmt, message);
+                    self.msgs.push(m);
+                }
+                Ev::Abandoned => {
+                    let secs = runner::CANCEL_GRACE.as_secs().to_string();
+                    self.msgs.push(Msg::error(fill("Il driver non ha interrotto la query entro {} s: la connessione è stata abbandonata e alla prossima esecuzione se ne apre una nuova.", &[&secs])));
                 }
                 Ev::Finished { cancelled } => {
                     self.job = None;
+                    for t in &mut self.tabs {
+                        t.done = true;
+                    }
                     if cancelled {
-                        self.msgs.push(Msg { text: tr("Interrotta: le istruzioni rimanenti non sono state eseguite.").into(), error: true });
+                        self.msgs.push(Msg::error(tr("Interrotta: le istruzioni rimanenti non sono state eseguite.").into()));
                     }
                     let failed = self.msgs.iter().any(|m| m.error);
                     // Senza risultati, o con un errore, si mostrano i messaggi.
@@ -313,7 +565,7 @@ impl SqlPanel {
         true
     }
 
-    // ---------- menu delle connessioni ----------
+    // ---------- menu ----------
 
     /// Menu delle connessioni salvate, per gruppo.
     pub fn connection_menu(&self, cfg: &SqlConfig) -> Menu {
@@ -346,19 +598,108 @@ impl SqlPanel {
         Menu { items }
     }
 
-    /// Voce scelta nel menu delle connessioni.
-    pub fn menu_chosen(&mut self, id: u32, cfg: &SqlConfig) {
+    /// Menu del risultato corrente (pulsante ⋯ o tasto destro): copia, esportazioni, viste.
+    fn results_menu(&self) -> Menu {
+        let Some(t) = self.current() else {
+            return Menu { items: vec![MenuItem::new(M_COPY_MSGS, "Copia i messaggi").shortcut("Ctrl+C")] };
+        };
+        let sel = if t.sel.is_some() { "la selezione" } else { "tutto" };
+        let copy_as: Vec<MenuItem> = FORMATS.iter().enumerate().map(|(k, f)| MenuItem::new(M_COPY_AS + k as u32, f.label())).collect();
+        let save_as: Vec<MenuItem> = FORMATS.iter().enumerate().map(|(k, f)| MenuItem::new(M_SAVE_AS + k as u32, &format!("{}…", tr(f.label())))).collect();
+        let mut items = vec![
+            MenuItem::new(M_COPY, &fill("Copia {} (TSV)", &[tr(sel)])).shortcut("Ctrl+C"),
+            MenuItem::new(M_COPY_HEAD, "Copia con le intestazioni").shortcut("Ctrl+Shift+C"),
+            MenuItem::sub(&fill("Copia {} come", &[tr(sel)]), copy_as),
+            MenuItem::new(M_COPY_VALUE, "Copia il valore intero della cella"),
+            MenuItem::separator(),
+            MenuItem::sub("Salva le righe caricate come", save_as),
+            MenuItem::separator(),
+            MenuItem::new(M_VIEWER, if self.viewer_open { "Chiudi il visualizzatore di valore" } else { "Visualizza il valore" }).shortcut(tr("Invio")),
+            MenuItem::new(M_RECORD, if t.mode == TabMode::Record { "Torna alla griglia" } else { "Vista record" }).shortcut("Ctrl+Shift+R"),
+            MenuItem::new(M_TEXT, if t.mode == TabMode::Text { "Torna alla griglia" } else { "Modalità testo" }),
+        ];
+        if t.view.active() {
+            items.push(MenuItem::new(M_CLEAR_VIEW, "Togli ordinamento e filtro"));
+        }
+        if t.more && !self.running() {
+            items.push(MenuItem::separator());
+            items.push(MenuItem::new(M_MORE, "Carica altre righe"));
+        }
+        Menu { items }
+    }
+
+    /// Voce scelta in un menu del pannello (connessioni o risultati).
+    pub fn menu_chosen(&mut self, id: u32, cfg: &SqlConfig) -> Out {
+        if id >= M_COPY {
+            return self.results_action(id, cfg);
+        }
         if id == CLOSE_ID {
             if let Some(name) = &self.conn {
                 runner::close(name);
-                self.msgs.push(Msg { text: fill("Connessione «{}» chiusa.", &[name]), error: false });
+                self.msgs.push(Msg::info(fill("Connessione «{}» chiusa.", &[name])));
             }
-            return;
+            return Out::None;
         }
-        let Some(c) = id.checked_sub(CONN_ID).and_then(|i| cfg.connections.get(i as usize)) else { return };
+        let Some(c) = id.checked_sub(CONN_ID).and_then(|i| cfg.connections.get(i as usize)) else { return Out::None };
         let name = c.name.trim().to_string();
         runner::remember(&self.path, &name);
         self.conn = Some(name);
+        Out::None
+    }
+
+    fn results_action(&mut self, id: u32, cfg: &SqlConfig) -> Out {
+        match id {
+            M_COPY => self.copy(false),
+            M_COPY_HEAD => self.copy(true),
+            M_COPY_MSGS => self.copy(false),
+            M_COPY_VALUE => {
+                if let Some(v) = self.cur_value() {
+                    clipboard::set_text(v.as_deref().unwrap_or(""));
+                }
+            }
+            M_VIEWER => self.toggle_viewer(),
+            M_RECORD => self.toggle_mode(TabMode::Record),
+            M_TEXT => self.toggle_mode(TabMode::Text),
+            M_CLEAR_VIEW => {
+                if let Some(t) = self.tabs.get_mut(self.tab) {
+                    t.view = View::default();
+                    t.view.rebuild(&t.rs);
+                    t.view_changed();
+                }
+            }
+            M_MORE => self.load_more(cfg),
+            _ if (M_COPY_AS..M_COPY_AS + FORMATS.len() as u32).contains(&id) => {
+                let f = FORMATS[(id - M_COPY_AS) as usize];
+                if let Some(text) = self.export_text(f, true) {
+                    clipboard::set_text(&text);
+                }
+            }
+            _ if (M_SAVE_AS..M_SAVE_AS + FORMATS.len() as u32).contains(&id) => {
+                let f = FORMATS[(id - M_SAVE_AS) as usize];
+                if let Some(text) = self.export_text(f, false) {
+                    let stem = self.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "risultati".into());
+                    let n = if self.tabs.len() > 1 { format!("-{}", self.tab + 1) } else { String::new() };
+                    // CSV e TSV con il BOM: Excel li apre in UTF-8.
+                    let text = if matches!(f, Format::Csv | Format::Tsv) { format!("\u{FEFF}{text}") } else { text };
+                    return Out::Save { name: format!("{stem}{n}.{}", f.ext()), text };
+                }
+            }
+            _ => {}
+        }
+        Out::None
+    }
+
+    /// Testo del risultato corrente nel formato `f`: la selezione (se `selection` e c'è) o tutte
+    /// le righe caricate, nell'ordine mostrato.
+    fn export_text(&self, f: Format, selection: bool) -> Option<String> {
+        let t = self.current()?;
+        let (n, m) = (t.n(), t.rs.columns.len());
+        let (rows, cols) = match t.sel.filter(|_| selection) {
+            Some(s) => s.ranges(n, m),
+            None => (0..n, 0..m),
+        };
+        let table = self.stmts.get(t.stmt).and_then(|s| sv::guess_table(s)).unwrap_or_else(|| "tabella".into());
+        Some(sv::export(f, &t.rs, &t.view.rows(rows), cols, true, &table))
     }
 
     // ---------- geometria ----------
@@ -428,12 +769,20 @@ impl SqlPanel {
         self.tabs.get(self.tab)
     }
 
+    /// Valore originale della cella corrente (`Some(None)` = `NULL`).
+    fn cur_value(&self) -> Option<Option<String>> {
+        let t = self.current()?;
+        let s = t.sel?;
+        let row = t.data_row(s.cur.0)?;
+        Some(row.get(s.cur.1)?.as_deref().map(str::to_string))
+    }
+
     /// Cella (riga, colonna) sotto il punto; `None` per la riga = intestazione, per la colonna =
     /// numero di riga. Fuori dalla griglia: `None`.
     fn cell_at(&self, x: f32, y: f32) -> Option<(Option<usize>, Option<usize>)> {
         let g = self.geo.grid;
         let t = self.current()?;
-        if !g.contains(x, y) {
+        if !g.contains(x, y) || t.mode != TabMode::Grid {
             return None;
         }
         let row = if y < g.y + HEAD_H { None } else { Some(((y - g.y - HEAD_H + t.scroll_y) / ROW_H).floor().max(0.0) as usize) };
@@ -452,14 +801,38 @@ impl SqlPanel {
             Some(found.unwrap_or(t.widths.len().saturating_sub(1)))
         };
         // Sotto l'ultima riga vale l'ultima.
-        let n = t.rs.rows.len();
+        let n = t.n();
         Some((row.map(|r| r.min(n.saturating_sub(1))), col))
+    }
+
+    /// Riga dei Messaggi sotto il punto (contando le righe di tutti i messaggi).
+    fn msg_line_at(&self, y: f32) -> Option<usize> {
+        let g = self.geo.grid;
+        let k = ((y - g.y - 6.0 + self.msg_scroll) / MSG_H).floor();
+        let total: usize = self.msg_lines().len();
+        (k >= 0.0 && total > 0).then(|| (k as usize).min(total - 1))
+    }
+
+    /// Righe di tutti i messaggi: (messaggio, testo della riga, prima riga del messaggio).
+    fn msg_lines(&self) -> Vec<(usize, &str, bool)> {
+        let mut out = Vec::new();
+        for (k, m) in self.msgs.iter().enumerate() {
+            let mut first = true;
+            for line in m.text.lines() {
+                out.push((k, line, first));
+                first = false;
+            }
+            if first {
+                out.push((k, "", true));
+            }
+        }
+        out
     }
 
     // ---------- mouse ----------
 
     /// Click sinistro sulla barra o sui risultati.
-    pub fn mouse_down(&mut self, x: f32, y: f32, shift: bool, cfg: &SqlConfig) -> Out {
+    pub fn mouse_down(&mut self, x: f32, y: f32, shift: bool, ctrl: bool, cfg: &SqlConfig) -> Out {
         if let Some((b, r)) = self.bar_button_at(x, y) {
             self.grid_focus = false;
             return match b {
@@ -479,24 +852,51 @@ impl SqlPanel {
         if !self.geo.results.contains(x, y) {
             return Out::None;
         }
+        self.grid_focus = true;
+        self.filter_focus = false;
+        if let Some((tool, r)) = self.tools.iter().find(|(r, _)| r.contains(x, y)).map(|(r, t)| (*t, *r)) {
+            return self.tool(tool, r);
+        }
         if let Some((i, _, _)) = self.tab_rects(None).into_iter().find(|(_, r, _)| r.contains(x, y)) {
             self.tab = i;
             return Out::None;
         }
-        self.grid_focus = true;
+        if let Some(r) = self.more_rect
+            && r.contains(x, y)
+        {
+            self.load_more(cfg);
+            return Out::None;
+        }
+        if self.geo.viewer.w > 0.0 && self.geo.viewer.contains(x, y) {
+            return self.viewer_click(x, y);
+        }
+        if self.tab >= self.tabs.len() {
+            return self.msgs_mouse_down(x, y, shift);
+        }
+        let mode = self.tabs[self.tab].mode;
+        if mode == TabMode::Record {
+            self.record_click(x, y);
+            return Out::None;
+        }
         let Some((row, col)) = self.cell_at(x, y) else { return Out::None };
         let tab = self.tab;
-        let Some(t) = self.tabs.get_mut(tab) else { return Out::None };
-        if t.rs.rows.is_empty() && row.is_some() {
+        let t = &mut self.tabs[tab];
+        let n = t.n();
+        if n == 0 && row.is_some() {
             return Out::None;
         }
         let (kind, cell) = match (row, col) {
+            (None, Some(c)) if !ctrl && !shift => {
+                // Click sull'intestazione: ordina al rilascio (o seleziona colonne trascinando).
+                self.drag = Drag::Header { col: c };
+                return Out::Capture;
+            }
             (None, Some(c)) => (SelKind::Cols, (0, c)),
             (Some(r), None) => (SelKind::Rows, (r, 0)),
             (Some(r), Some(c)) => (SelKind::Cells, (r, c)),
             (None, None) => {
                 // Angolo in alto a sinistra: tutto.
-                t.sel = Some(Sel { kind: SelKind::Rows, anchor: (0, 0), cur: (t.rs.rows.len().saturating_sub(1), 0) });
+                t.sel = Some(Sel { kind: SelKind::Rows, anchor: (0, 0), cur: (n.saturating_sub(1), 0) });
                 return Out::None;
             }
         };
@@ -508,11 +908,104 @@ impl SqlPanel {
         Out::Capture
     }
 
+    /// Click su uno strumento a destra delle schede.
+    fn tool(&mut self, tool: Tool, r: Rect) -> Out {
+        match tool {
+            Tool::Filter => self.filter_focus = true,
+            Tool::FilterClear => self.set_filter(""),
+            Tool::Mode => {
+                let target = if self.current().is_some_and(|t| t.mode == TabMode::Grid) { TabMode::Text } else { TabMode::Grid };
+                self.set_mode(target);
+            }
+            Tool::Menu => return Out::Menu(self.results_menu(), (r.x + r.w - 240.0).max(self.geo.results.x), r.y + r.h + 2.0),
+        }
+        Out::None
+    }
+
+    /// Click nella scheda Messaggi: pulsanti dell'errore o selezione di righe.
+    fn msgs_mouse_down(&mut self, x: f32, y: f32, shift: bool) -> Out {
+        if let Some(&(_, k, b)) = self.msg_btns.iter().find(|(r, _, _)| r.contains(x, y)) {
+            match b {
+                MsgBtn::Copy => {
+                    clipboard::set_text(&self.msgs[k].text.replace('\n', "\r\n"));
+                }
+                MsgBtn::Goto => {
+                    if let Some((a, z, _)) = &self.msgs[k].at {
+                        self.grid_focus = false;
+                        return Out::Goto(*a, *z);
+                    }
+                }
+            }
+            return Out::None;
+        }
+        let Some(line) = self.msg_line_at(y) else { return Out::None };
+        self.msg_sel = match self.msg_sel {
+            Some((a, _)) if shift => Some((a, line)),
+            _ => Some((line, line)),
+        };
+        self.drag = Drag::Msgs;
+        Out::Capture
+    }
+
+    /// Doppio click: apre il visualizzatore sulla cella, o porta all'errore nell'editor.
+    pub fn double_click(&mut self, x: f32, y: f32) -> Out {
+        if !self.geo.results.contains(x, y) || self.over_divider(x, y) {
+            return Out::None;
+        }
+        if self.tab >= self.tabs.len() {
+            if let Some(line) = self.msg_line_at(y)
+                && let Some(&(k, _, _)) = self.msg_lines().get(line)
+                && let Some((a, z, _)) = &self.msgs[k].at
+            {
+                self.grid_focus = false;
+                return Out::Goto(*a, *z);
+            }
+            return Out::None;
+        }
+        if let Some((Some(_), Some(_))) = self.cell_at(x, y) {
+            self.viewer_open = true;
+        } else if self.tabs[self.tab].mode == TabMode::Record && self.geo.grid.contains(x, y) {
+            self.viewer_open = true;
+        }
+        Out::None
+    }
+
+    /// Tasto destro sui risultati: seleziona la cella sotto il punto (se fuori dalla selezione) e
+    /// restituisce il menu dei risultati.
+    pub fn context_menu(&mut self, x: f32, y: f32) -> Option<Menu> {
+        if !self.geo.results.contains(x, y) || self.geo.tabs.contains(x, y) {
+            return None;
+        }
+        self.grid_focus = true;
+        if let Some((Some(r), Some(c))) = self.cell_at(x, y)
+            && let Some(t) = self.tabs.get_mut(self.tab)
+        {
+            let n = t.n();
+            let inside = t.sel.is_some_and(|s| {
+                let (rr, cc) = s.ranges(n, t.rs.columns.len());
+                rr.contains(&r) && cc.contains(&c)
+            });
+            if !inside {
+                t.sel = Some(Sel { kind: SelKind::Cells, anchor: (r, c), cur: (r, c) });
+            }
+        }
+        Some(self.results_menu())
+    }
+
     /// Mouse trascinato dopo [`SqlPanel::mouse_down`]; `avail` = altezza di testo + risultati.
     pub fn mouse_drag(&mut self, x: f32, y: f32, avail: f32) {
         match self.drag {
             Drag::Divider { y0, h0 } => {
                 self.height = (h0 - (y - y0)).clamp(MIN_H, (avail - MIN_H).max(MIN_H));
+            }
+            Drag::Header { col } => {
+                if let Some((_, Some(c))) = self.cell_at(x, y.clamp(self.geo.grid.y + 1.0, self.geo.grid.y + HEAD_H - 1.0))
+                    && c != col
+                    && let Some(t) = self.tabs.get_mut(self.tab)
+                {
+                    t.sel = Some(Sel { kind: SelKind::Cols, anchor: (0, col), cur: (0, c) });
+                    self.drag = Drag::Select;
+                }
             }
             Drag::Select => {
                 let g = self.geo.grid;
@@ -531,11 +1024,25 @@ impl SqlPanel {
                     self.ensure_visible();
                 }
             }
+            Drag::Msgs => {
+                let g = self.geo.grid;
+                if let Some(line) = self.msg_line_at(y.clamp(g.y + 1.0, g.y + g.h - 1.0))
+                    && let Some(s) = &mut self.msg_sel
+                {
+                    s.1 = line;
+                }
+            }
             Drag::None => {}
         }
     }
 
     pub fn mouse_up(&mut self) {
+        if let Drag::Header { col } = self.drag
+            && let Some(t) = self.tabs.get_mut(self.tab)
+        {
+            t.view.toggle_sort(col, &t.rs);
+            t.view_changed();
+        }
         self.drag = Drag::None;
     }
 
@@ -558,8 +1065,15 @@ impl SqlPanel {
             return false;
         }
         let dy = -(delta as f32) / 120.0 * ROW_H * 3.0;
+        if self.geo.viewer.w > 0.0 && self.geo.viewer.contains(x, y) {
+            self.viewer.scroll(dy);
+            return true;
+        }
         let tab = self.tab;
         match self.tabs.get_mut(tab) {
+            Some(t) if t.mode == TabMode::Text && horizontal => t.text_x = (t.text_x + dy * 2.0).max(0.0),
+            Some(t) if t.mode == TabMode::Text => t.text_y = (t.text_y + dy).max(0.0),
+            Some(t) if t.mode == TabMode::Record => t.rec_y = (t.rec_y + dy).max(0.0),
             Some(t) if horizontal => t.scroll_x += dy * 2.0,
             Some(t) => t.scroll_y += dy,
             None => self.msg_scroll = (self.msg_scroll + dy).max(0.0),
@@ -579,49 +1093,199 @@ impl SqlPanel {
         if self.over_divider(x, y) {
             return 9;
         }
+        if let Some(k) = self.tools.iter().position(|(r, _)| r.contains(x, y)) {
+            return 200 + k as u32;
+        }
+        if let Some(k) = self.msg_btns.iter().position(|(r, _, _)| r.contains(x, y)) {
+            return 300 + k as u32;
+        }
+        if self.more_rect.is_some_and(|r| r.contains(x, y)) {
+            return 7;
+        }
+        let k = self.viewer.hover_key(x, y);
+        if k != 0 {
+            return 400 + k;
+        }
         0
+    }
+
+    /// Il punto è su qualcosa di cliccabile (cursore a mano).
+    pub fn clickable(&self, x: f32, y: f32) -> bool {
+        self.bar_button_at(x, y).is_some()
+            || self.tools.iter().any(|(r, t)| *t != Tool::Filter && r.contains(x, y))
+            || self.msg_btns.iter().any(|(r, _, _)| r.contains(x, y))
+            || self.more_rect.is_some_and(|r| r.contains(x, y))
+            || self.viewer.hover_key(x, y) != 0
     }
 
     /// Testo del tooltip del pulsante sotto il punto.
     pub fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, &'static str)> {
+        if let Some((r, t)) = self.tools.iter().find(|(r, _)| r.contains(x, y)) {
+            let text = match t {
+                Tool::Filter => "Filtra le righe già caricate (non la tabella): testo cercato in tutte le colonne (Ctrl+F)",
+                Tool::FilterClear => "Togli il filtro",
+                Tool::Mode => "Griglia o tabella di testo a passo fisso (copiabile)",
+                Tool::Menu => "Copia, esporta, vista record, visualizzatore di valore",
+            };
+            return Some((*r, text));
+        }
         let (b, r) = self.bar_button_at(x, y)?;
         let text = match b {
             BarBtn::Connection => "Connessione del file (ricordata per file)",
             BarBtn::Run => "Esegui l'istruzione sotto il cursore o la selezione (Ctrl+Invio)",
             BarBtn::RunAll => "Esegui tutto il file (Ctrl+Shift+Invio)",
-            BarBtn::Cancel => "Ferma la lettura dei risultati e le istruzioni rimanenti",
+            BarBtn::Cancel => "Annulla la query in corso (SQLCancel) e le istruzioni rimanenti",
         };
         Some((r, text))
     }
 
-    // ---------- tastiera della griglia ----------
+    // ---------- tastiera ----------
 
     fn page_rows(&self) -> usize {
         (((self.geo.grid.h - HEAD_H) / ROW_H).floor() as usize).saturating_sub(1).max(1)
     }
 
-    /// Tasto con la griglia attiva. True se gestito.
-    pub fn key(&mut self, vk: u16, ctrl: bool, shift: bool) -> bool {
+    /// Carattere scritto con il filtro attivo.
+    pub fn char_unit(&mut self, unit: u16) {
+        if !self.filter_focus {
+            return;
+        }
+        if let Some(ch) = char::from_u32(unit as u32)
+            && !ch.is_control()
+            && let Some(t) = self.current()
+        {
+            let mut f = t.view.filter.clone();
+            f.push(ch);
+            self.set_filter(&f);
+        }
+    }
+
+    fn set_filter(&mut self, text: &str) {
+        if let Some(t) = self.tabs.get_mut(self.tab) {
+            t.view.set_filter(text, &t.rs);
+            t.view_changed();
+        }
+    }
+
+    fn set_mode(&mut self, mode: TabMode) {
+        if let Some(t) = self.tabs.get_mut(self.tab) {
+            t.mode = mode;
+            if mode == TabMode::Text {
+                self.viewer_open = false;
+            }
+            if mode == TabMode::Record && t.sel.is_none() && t.n() > 0 {
+                t.sel = Some(Sel::default());
+            }
+        }
+    }
+
+    fn toggle_mode(&mut self, mode: TabMode) {
+        let cur = self.current().map(|t| t.mode);
+        self.set_mode(if cur == Some(mode) { TabMode::Grid } else { mode });
+    }
+
+    fn toggle_viewer(&mut self) {
+        if self.current().is_some_and(|t| t.mode != TabMode::Text) {
+            self.viewer_open = !self.viewer_open;
+        }
+    }
+
+    /// Tasto con la griglia (o i messaggi) attiva. `None` = non gestito.
+    pub fn key(&mut self, vk: u16, ctrl: bool, shift: bool) -> Option<Out> {
+        if self.filter_focus {
+            match vk {
+                0x1B => {
+                    let empty = self.current().is_none_or(|t| t.view.filter.is_empty());
+                    if empty {
+                        self.filter_focus = false;
+                    } else {
+                        self.set_filter("");
+                    }
+                }
+                0x0D | 0x28 => self.filter_focus = false,
+                0x08 => {
+                    if let Some(t) = self.current() {
+                        let mut f = t.view.filter.clone();
+                        if ctrl {
+                            f.clear();
+                        } else {
+                            f.pop();
+                        }
+                        self.set_filter(&f);
+                    }
+                }
+                _ => return None,
+            }
+            return Some(Out::None);
+        }
         if vk == 0x1B {
-            self.grid_focus = false;
-            return true;
+            if self.viewer_open {
+                self.viewer_open = false;
+            } else if self.current().is_some_and(|t| t.mode != TabMode::Grid) {
+                self.set_mode(TabMode::Grid);
+            } else {
+                self.grid_focus = false;
+            }
+            return Some(Out::None);
         }
         if ctrl && vk == 0x43 {
             self.copy(shift);
-            return true;
+            return Some(Out::None);
+        }
+        // Shift+F10 o tasto Menu: menu dei risultati.
+        if vk == 0x5D || (shift && vk == 0x79) {
+            let g = self.geo.grid;
+            return Some(Out::Menu(self.results_menu(), g.x + 40.0, g.y + HEAD_H));
+        }
+        if self.tab >= self.tabs.len() {
+            return self.msgs_key(vk, ctrl, shift);
+        }
+        if ctrl && vk == 0x46 {
+            self.filter_focus = true;
+            return Some(Out::None);
+        }
+        if ctrl && shift && vk == 0x52 {
+            self.toggle_mode(TabMode::Record);
+            return Some(Out::None);
+        }
+        if vk == 0x0D && !ctrl {
+            self.toggle_viewer();
+            return Some(Out::None);
+        }
+        let mode = self.tabs[self.tab].mode;
+        match mode {
+            TabMode::Record => return self.record_key(vk).then_some(Out::None),
+            TabMode::Text => {
+                let t = &mut self.tabs[self.tab];
+                let page = (self.geo.grid.h - 20.0).max(ROW_H);
+                match vk {
+                    0x26 => t.text_y -= ROW_H,
+                    0x28 => t.text_y += ROW_H,
+                    0x21 => t.text_y -= page,
+                    0x22 => t.text_y += page,
+                    0x25 => t.text_x -= 40.0,
+                    0x27 => t.text_x += 40.0,
+                    0x24 => (t.text_x, t.text_y) = (0.0, 0.0),
+                    _ => return None,
+                }
+                t.text_x = t.text_x.max(0.0);
+                t.text_y = t.text_y.max(0.0);
+                return Some(Out::None);
+            }
+            TabMode::Grid => {}
         }
         let page = self.page_rows();
         let tab = self.tab;
-        let Some(t) = self.tabs.get_mut(tab) else { return false };
-        let (n, m) = (t.rs.rows.len(), t.rs.columns.len());
+        let t = &mut self.tabs[tab];
+        let (n, m) = (t.n(), t.rs.columns.len());
         if n == 0 || m == 0 {
-            return true;
+            return Some(Out::None);
         }
         if ctrl && vk == 0x41 {
             t.sel = Some(Sel { kind: SelKind::Rows, anchor: (0, 0), cur: (n - 1, 0) });
-            return true;
+            return Some(Out::None);
         }
-        let s = t.sel.unwrap_or(Sel { kind: SelKind::Cells, anchor: (0, 0), cur: (0, 0) });
+        let s = t.sel.unwrap_or_default();
         let (r, c) = s.cur;
         let to = match vk {
             0x25 => (r, c.saturating_sub(1)),
@@ -634,22 +1298,71 @@ impl SqlPanel {
             0x23 if ctrl => (n - 1, m - 1),
             0x24 => (r, 0),
             0x23 => (r, m - 1),
-            _ => return false,
+            _ => return None,
         };
         t.sel = Some(if shift && s.kind == SelKind::Cells { Sel { cur: to, ..s } } else { Sel { kind: SelKind::Cells, anchor: to, cur: to } });
         self.ensure_visible();
-        true
+        Some(Out::None)
     }
 
-    /// Copia la selezione (o, senza selezione, il risultato intero) in TSV; nei Messaggi il
-    /// loro testo. L'intestazione con `header` o se sono selezionate colonne intere.
+    /// Tasti nella scheda Messaggi: frecce per la selezione di righe, Ctrl+A, Invio sull'errore.
+    fn msgs_key(&mut self, vk: u16, ctrl: bool, shift: bool) -> Option<Out> {
+        let total = self.msg_lines().len();
+        if total == 0 {
+            return None;
+        }
+        if ctrl && vk == 0x41 {
+            self.msg_sel = Some((0, total - 1));
+            return Some(Out::None);
+        }
+        let (a, cur) = self.msg_sel.unwrap_or((0, 0));
+        let to = match vk {
+            0x26 => cur.saturating_sub(1),
+            0x28 => (cur + 1).min(total - 1),
+            0x24 => 0,
+            0x23 => total - 1,
+            0x0D => {
+                let k = self.msg_lines()[cur].0;
+                if let Some((p, z, _)) = &self.msgs[k].at {
+                    self.grid_focus = false;
+                    return Some(Out::Goto(*p, *z));
+                }
+                return Some(Out::None);
+            }
+            _ => return None,
+        };
+        self.msg_sel = Some(if shift { (a, to) } else { (to, to) });
+        // Riga visibile.
+        let top = to as f32 * MSG_H;
+        let view_h = (self.geo.grid.h - 12.0).max(MSG_H);
+        if top < self.msg_scroll {
+            self.msg_scroll = top;
+        } else if top + MSG_H > self.msg_scroll + view_h {
+            self.msg_scroll = top + MSG_H - view_h;
+        }
+        Some(Out::None)
+    }
+
+    /// Copia la selezione (o, senza selezione, il risultato intero) in TSV — in modalità testo la
+    /// tabella di testo; nei Messaggi le righe selezionate (o tutte). L'intestazione con `header`
+    /// o se sono selezionate colonne intere.
     pub fn copy(&self, header: bool) {
         let Some(t) = self.current() else {
-            let text: Vec<&str> = self.msgs.iter().map(|m| m.text.as_str()).collect();
+            let lines = self.msg_lines();
+            let text: Vec<&str> = match self.msg_sel {
+                Some((a, b)) => lines[a.min(b)..=a.max(b).min(lines.len().saturating_sub(1))].iter().map(|l| l.1).collect(),
+                None => lines.iter().map(|l| l.1).collect(),
+            };
             clipboard::set_text(&text.join("\r\n"));
             return;
         };
-        let (n, m) = (t.rs.rows.len(), t.rs.columns.len());
+        if t.mode == TabMode::Text {
+            if let Some(text) = self.export_text(Format::Text, false) {
+                clipboard::set_text(&text);
+            }
+            return;
+        }
+        let (n, m) = (t.n(), t.rs.columns.len());
         let (rows, cols, head) = match t.sel {
             Some(s) => {
                 let (rr, cc) = s.ranges(n, m);
@@ -657,14 +1370,14 @@ impl SqlPanel {
             }
             None => (0..n, 0..m, true),
         };
-        clipboard::set_text(&to_tsv(&t.rs, rows, cols, head));
+        clipboard::set_text(&sv::export(Format::Tsv, &t.rs, &t.view.rows(rows), cols, head, ""));
     }
 
     fn clamp_scroll(&mut self) {
         let g = self.geo.grid;
         let num_w = self.geo.num_w;
         if let Some(t) = self.tabs.get_mut(self.tab) {
-            let content_h = t.rs.rows.len() as f32 * ROW_H;
+            let content_h = t.n() as f32 * ROW_H;
             let view_h = (g.h - HEAD_H - BAR).max(ROW_H);
             t.scroll_y = t.scroll_y.clamp(0.0, (content_h - view_h).max(0.0));
             let content_w: f32 = t.widths.iter().sum();
@@ -740,12 +1453,14 @@ impl SqlPanel {
             }
             right = r.x + r.w;
         }
-        // Stato a destra: in esecuzione, sola lettura.
+        // Stato a destra: in esecuzione, sola lettura, colore (conferma per le modifiche).
         let mut status = String::new();
         if self.running() {
             status = tr("in esecuzione…").into();
         } else if conn.is_some_and(|c| c.read_only) {
             status = tr("sola lettura").into();
+        } else if conn.is_some_and(|c| parse_color(&c.color).is_some()) && cfg.confirm_writes {
+            status = tr("modifiche con conferma").into();
         }
         if !status.is_empty() {
             let w = d.r.ui_text_width(&status);
@@ -754,12 +1469,50 @@ impl SqlPanel {
         }
     }
 
+    /// Sottolinea nell'editor il testo indicato dall'ultimo errore (finché il testo non cambia).
+    pub fn draw_mark(&mut self, d: &mut Draw, buf: &Buffer, geo: &EditorGeo, scroll: (f32, f32), t: &Theme) {
+        let Some(m) = &mut self.mark else { return };
+        match m.version {
+            None => m.version = Some(buf.version),
+            Some(v) if v != buf.version => {
+                self.mark = None;
+                return;
+            }
+            _ => {}
+        }
+        let (area, lh, cw) = (geo.text, geo.line_h, geo.cw);
+        if area.w <= 0.0 || lh <= 0.0 {
+            return;
+        }
+        let x_text = area.x + geo.gutter;
+        d.push_clip(x_text, area.y, (area.w - geo.gutter).max(0.0), area.h);
+        for line in m.from.line..=m.to.line.min(buf.lines.len().saturating_sub(1)) {
+            let Some(l) = buf.lines.get(line) else { break };
+            let y = area.y + line as f32 * lh - scroll.1;
+            if y + lh < area.y || y > area.y + area.h {
+                continue;
+            }
+            let c0 = if line == m.from.line { vcol(l, m.from.col.min(l.len())) } else { 0 };
+            let c1 = if line == m.to.line { vcol(l, m.to.col.min(l.len())) } else { vcol(l, l.len()) };
+            let x0 = x_text - scroll.0 + c0 as f32 * cw;
+            let w = (c1.saturating_sub(c0)).max(1) as f32 * cw;
+            d.fill(x0, y, w, lh, hex(t.err).with_alpha(0.16));
+            d.fill(x0, y + lh - 2.0, w, 2.0, hex(t.err));
+        }
+        d.pop_clip();
+    }
+
     /// Disegna il pannello risultati in `r` (vuoto se 0 di altezza).
     pub fn draw_results(&mut self, d: &mut Draw, r: Rect, t: &Theme, hover: Option<(f32, f32)>, focused: bool) {
         self.geo.results = r;
+        self.tools.clear();
+        self.msg_btns.clear();
+        self.more_rect = None;
         if r.h <= 0.0 {
             self.geo.tabs = Rect::new(r.x, r.y, 0.0, 0.0);
             self.geo.grid = self.geo.tabs;
+            self.geo.viewer = self.geo.tabs;
+            self.geo.status = self.geo.tabs;
             return;
         }
         d.push_clip(r.x, r.y, r.w, r.h);
@@ -770,6 +1523,7 @@ impl SqlPanel {
         self.geo.tabs = Rect::new(r.x, r.y + 1.0, r.w, TABS_H);
         let tabs = self.geo.tabs;
         d.fill(tabs.x, tabs.y, tabs.w, tabs.h, hex(t.mantle));
+        let mut tabs_end = tabs.x;
         for (i, rr, label) in self.tab_rects(Some(d)) {
             let active = i == self.tab;
             if active {
@@ -781,57 +1535,185 @@ impl SqlPanel {
             let err = i == self.tabs.len() && self.msgs.iter().any(|m| m.error);
             let color = if err { t.err } else if active { t.fg } else { t.muted };
             d.text(&label, rr.x + 10.0, rr.y + (rr.h - 17.0) / 2.0, rr.w - 12.0, rr.h, hex(color), Font::Ui);
+            tabs_end = rr.x + rr.w;
         }
+        self.draw_tools(d, tabs, tabs_end, t, hover, focused);
         let body = Rect::new(r.x, tabs.y + tabs.h, r.w, (r.h - TABS_H - 1.0 - STATUS_H).max(0.0));
         let status = Rect::new(r.x, r.y + r.h - STATUS_H, r.w, STATUS_H);
-        self.geo.grid = body;
+        self.geo.status = status;
+        // Visualizzatore di valore a destra.
+        let show_viewer = self.viewer_open && self.current().is_some_and(|t| t.mode != TabMode::Text);
+        let vw = if show_viewer { (body.w * 0.4).clamp(220.0, 640.0).min(body.w - 160.0).max(0.0) } else { 0.0 };
+        self.geo.grid = Rect::new(body.x, body.y, body.w - vw, body.h);
+        self.geo.viewer = Rect::new(body.x + body.w - vw, body.y, vw, body.h);
+        let g = self.geo.grid;
         if self.tab < self.tabs.len() {
-            self.draw_grid(d, body, t, focused);
+            match self.tabs[self.tab].mode {
+                TabMode::Grid => self.draw_grid(d, g, t, focused),
+                TabMode::Record => self.draw_record(d, g, t, focused),
+                TabMode::Text => self.draw_text_mode(d, g, t),
+            }
         } else {
             self.geo.num_w = 0.0;
-            self.draw_messages(d, body, t);
+            self.draw_messages(d, g, t, hover, focused);
         }
-        self.draw_status(d, status, t);
+        if vw > 0.0 {
+            // Il visualizzatore è un campo a parte: si prende la cella senza copiarla.
+            let mut viewer = std::mem::take(&mut self.viewer);
+            let (key, col, value) = self.viewer_cell();
+            viewer.draw(d, self.geo.viewer, t, hover, key, col, value);
+            self.viewer = viewer;
+        }
+        self.draw_status(d, status, t, hover);
         d.pop_clip();
     }
 
-    fn draw_messages(&mut self, d: &mut Draw, r: Rect, t: &Theme) {
-        let lh = 19.0;
+    /// Strumenti a destra delle schede: filtro, griglia/testo, menu ⋯.
+    fn draw_tools(&mut self, d: &mut Draw, tabs: Rect, tabs_end: f32, t: &Theme, hover: Option<(f32, f32)>, focused: bool) {
+        let hovered = |r: &Rect| hover.is_some_and(|(x, y)| r.contains(x, y));
+        let y = tabs.y + 3.0;
+        let h = tabs.h - 6.0;
+        let mut x = tabs.x + tabs.w - 8.0;
+        let menu = Rect::new(x - 28.0, y, 28.0, h);
+        x = menu.x - 6.0;
+        if hovered(&menu) {
+            d.fill(menu.x, menu.y, menu.w, menu.h, hex(t.surface));
+        }
+        d.ui_text("⋯", menu.x + 8.0, menu.y + (h - 17.0) / 2.0, 20.0, h, hex(t.fg));
+        self.tools.push((menu, Tool::Menu));
+        let Some((tab_mode, filter)) = self.current().map(|tb| (tb.mode, tb.view.filter.clone())) else { return };
+        let mode_label = if tab_mode == TabMode::Text { "Griglia" } else { "Testo" };
+        let mw = d.r.ui_text_width(mode_label) + 18.0;
+        let mode = Rect::new(x - mw, y, mw, h);
+        x = mode.x - 8.0;
+        if hovered(&mode) {
+            d.fill(mode.x, mode.y, mode.w, mode.h, hex(t.surface));
+        }
+        d.outline(mode.x, mode.y, mode.w, mode.h, hex(t.surface), 1.0);
+        d.ui_text(mode_label, mode.x + 9.0, mode.y + (h - 17.0) / 2.0, mw, h, hex(t.fg));
+        self.tools.push((mode, Tool::Mode));
+        // Campo del filtro (solo se c'è posto dopo le schede).
+        let fw = 200.0f32.min(x - tabs_end - 12.0);
+        if fw < 80.0 {
+            return;
+        }
+        let field = Rect::new(x - fw, y, fw, h);
+        let active = focused && self.grid_focus && self.filter_focus;
+        d.fill(field.x, field.y, field.w, field.h, hex(t.bg));
+        d.outline(field.x, field.y, field.w, field.h, hex(if active { t.accent } else { t.surface }), 1.0);
+        let tx = field.x + 7.0;
+        if filter.is_empty() {
+            d.ui_text("Filtra le righe caricate…", tx, field.y + (h - 17.0) / 2.0, fw - 12.0, h, hex(t.muted).with_alpha(0.8));
+        } else {
+            d.text(&filter, tx, field.y + (h - 17.0) / 2.0, fw - 30.0, h, hex(t.fg), Font::Ui);
+            let clear = Rect::new(field.x + fw - 22.0, y, 22.0, h);
+            d.ui_text("✕", clear.x + 6.0, clear.y + (h - 17.0) / 2.0, 16.0, h, hex(if hovered(&clear) { t.fg } else { t.muted }));
+            self.tools.push((clear, Tool::FilterClear));
+        }
+        if active {
+            let cx = (tx + d.r.ui_text_width(&filter)).min(field.x + fw - 24.0);
+            d.fill(cx, field.y + 4.0, 1.5, h - 8.0, hex(t.cursor));
+        }
+        self.tools.push((field, Tool::Filter));
+    }
+
+    fn draw_messages(&mut self, d: &mut Draw, r: Rect, t: &Theme, hover: Option<(f32, f32)>, focused: bool) {
+        let lines = self.msg_lines().len();
+        self.msg_scroll = self.msg_scroll.clamp(0.0, (lines as f32 * MSG_H + 12.0 - r.h).max(0.0));
         let mut y = r.y + 6.0 - self.msg_scroll;
-        let lines: usize = self.msgs.iter().map(|m| m.text.lines().count().max(1)).sum();
-        self.msg_scroll = self.msg_scroll.clamp(0.0, (lines as f32 * lh + 12.0 - r.h).max(0.0));
+        let sel = self.msg_sel.map(|(a, b)| (a.min(b), a.max(b)));
+        let sel_color = hex(t.accent).with_alpha(if focused && self.grid_focus { 0.28 } else { 0.16 });
+        let hovered = |r: &Rect| hover.is_some_and(|(x, y)| r.contains(x, y));
+        let mut btns = Vec::new();
         d.push_clip(r.x, r.y, r.w, r.h);
-        for m in &self.msgs {
-            for line in m.text.lines() {
-                if y + lh >= r.y && y <= r.y + r.h {
-                    d.text(line, r.x + 12.0, y, r.w - 24.0, lh, hex(if m.error { t.err } else { t.fg }), Font::Ui);
+        let mut k = 0usize;
+        for (mi, m) in self.msgs.iter().enumerate() {
+            let text_lines: Vec<&str> = if m.text.is_empty() { vec![""] } else { m.text.lines().collect() };
+            for (li, line) in text_lines.iter().enumerate() {
+                let visible = y + MSG_H >= r.y && y <= r.y + r.h;
+                if visible {
+                    if sel.is_some_and(|(a, b)| k >= a && k <= b) {
+                        d.fill(r.x, y - 1.0, r.w, MSG_H, sel_color);
+                    }
+                    let mut right = r.x + r.w - 10.0;
+                    // Pulsanti sulla prima riga di un errore: Copia, e la posizione nell'editor.
+                    if m.error && li == 0 {
+                        let cw = d.r.ui_text_width("Copia") + 14.0;
+                        let copy = Rect::new(right - cw, y, cw, MSG_H - 2.0);
+                        right = copy.x - 6.0;
+                        btns.push((copy, mi, MsgBtn::Copy));
+                        if let Some((_, _, label)) = &m.at {
+                            let lw = d.r.ui_text_width(label) + 24.0;
+                            let go = Rect::new(right - lw, y, lw, MSG_H - 2.0);
+                            right = go.x - 6.0;
+                            btns.push((go, mi, MsgBtn::Goto));
+                        }
+                        for &(br, _, b) in btns.iter().rev().take(if m.at.is_some() { 2 } else { 1 }) {
+                            if hovered(&br) {
+                                d.fill(br.x, br.y, br.w, br.h, hex(t.surface));
+                            }
+                            d.outline(br.x, br.y, br.w, br.h, hex(t.surface), 1.0);
+                            match b {
+                                MsgBtn::Copy => d.ui_text("Copia", br.x + 7.0, br.y + 1.0, br.w, br.h, hex(t.fg)),
+                                MsgBtn::Goto => {
+                                    let label = m.at.as_ref().map_or(String::new(), |a| format!("→ {}", a.2));
+                                    d.text(&label, br.x + 7.0, br.y + 1.0, br.w, br.h, hex(t.accent), Font::Ui);
+                                }
+                            }
+                        }
+                    }
+                    d.text(line, r.x + 12.0, y, (right - r.x - 16.0).max(10.0), MSG_H, hex(if m.error { t.err } else { t.fg }), Font::Ui);
                 }
-                y += lh;
+                y += MSG_H;
+                k += 1;
             }
         }
         d.pop_clip();
+        self.msg_btns = btns;
     }
 
-    fn draw_status(&self, d: &mut Draw, s: Rect, t: &Theme) {
+    fn draw_status(&mut self, d: &mut Draw, s: Rect, t: &Theme, hover: Option<(f32, f32)>) {
         d.fill(s.x, s.y, s.w, s.h, hex(t.mantle));
         d.fill(s.x, s.y, s.w, 1.0, hex(t.surface));
-        let comma = crate::entity::i18n::lang() == crate::entity::i18n::Lang::It;
-        let text = match self.current() {
+        let running = self.running();
+        let mut more_label = None;
+        let text = match self.tabs.get_mut(self.tab) {
             Some(tab) => {
-                let n = tab.rs.rows.len();
-                let mut parts = vec![if n == 1 { tr("1 riga").to_string() } else { fill("{} righe", &[&n.to_string()]) }];
-                if tab.rs.truncated {
+                let n = tab.n();
+                let loaded = tab.rs.rows.len();
+                let mut parts = vec![if tab.view.filter.trim().is_empty() {
+                    if loaded == 1 { tr("1 riga").to_string() } else { fill("{} righe", &[&loaded.to_string()]) }
+                } else {
+                    fill("{} di {} righe caricate (filtro)", &[&n.to_string(), &loaded.to_string()])
+                }];
+                if let Some((c, asc)) = tab.view.sort {
+                    let name = tab.rs.columns.get(c).map_or("", |c| c.name.as_str());
+                    parts.push(fill("ordinate per {} {} (solo le righe caricate)", &[name, if asc { "▲" } else { "▼" }]));
+                }
+                if tab.rs.truncated && tab.more && !running {
+                    more_label = Some(tr("Carica altre righe"));
+                } else if tab.rs.truncated {
                     parts.push(tr("limite raggiunto: altre righe non lette").into());
                 }
                 if tab.done {
-                    parts.push(elapsed_label(tab.elapsed_ms, comma));
+                    parts.push(elapsed_label(tab.elapsed_ms, comma()));
                 } else {
                     parts.push(tr("lettura…").into());
                 }
                 if let Some(sel) = tab.sel {
-                    let (rr, cc) = sel.ranges(n, tab.rs.columns.len());
-                    let k = rr.len() * cc.len();
-                    parts.push(if k == 1 { tr("1 cella").to_string() } else { fill("{} celle", &[&k.to_string()]) });
+                    let key = (sel, loaded, tab.view_gen);
+                    if tab.stats.as_ref().is_none_or(|(k, _)| *k != key) {
+                        let (rr, cc) = sel.ranges(n, tab.rs.columns.len());
+                        let st = sv::stats(&tab.rs, &tab.view.rows(rr), cc);
+                        let mut text = if st.cells == 1 { tr("1 cella").to_string() } else { fill("{} celle", &[&st.cells.to_string()]) };
+                        if let Some(l) = sv::stats_label(&st, comma()) {
+                            text = format!("{text}  ·  {l}");
+                        }
+                        tab.stats = Some((key, text));
+                    }
+                    if let Some((_, text)) = &tab.stats {
+                        parts.push(text.clone());
+                    }
                 }
                 parts.join("  ·  ")
             }
@@ -840,12 +1722,25 @@ impl SqlPanel {
                 if errors > 0 { fill("{} errori", &[&errors.to_string()]) } else { String::new() }
             }
         };
-        d.text(&text, s.x + 12.0, s.y + 3.0, s.w * 0.75, s.h, hex(t.muted), Font::Ui);
-        let hint = if self.current().is_some() { "Ctrl+C copia (TSV)" } else { "" };
+        let hint = if self.current().is_some() { "Ctrl+C copia (TSV)" } else if !self.msgs.is_empty() { "Ctrl+C copia i messaggi" } else { "" };
+        let mut right = s.x + s.w - 12.0;
         if !hint.is_empty() {
             let w = d.r.ui_text_width(hint);
-            d.ui_text(hint, s.x + s.w - w - 12.0, s.y + 3.0, w + 4.0, s.h, hex(t.muted));
+            right -= w;
+            d.ui_text(hint, right, s.y + 3.0, w + 4.0, s.h, hex(t.muted));
+            right -= 16.0;
         }
+        if let Some(label) = more_label {
+            let w = d.r.ui_text_width(label) + 16.0;
+            let r = Rect::new(right - w, s.y + 2.0, w, s.h - 4.0);
+            right = r.x - 10.0;
+            if hover.is_some_and(|(x, y)| r.contains(x, y)) {
+                d.fill(r.x, r.y, r.w, r.h, hex(t.surface));
+            }
+            d.ui_text(label, r.x + 8.0, s.y + 3.0, w, s.h, hex(t.accent));
+            self.more_rect = Some(r);
+        }
+        d.text(&text, s.x + 12.0, s.y + 3.0, (right - s.x - 16.0).max(10.0), s.h, hex(t.muted), Font::Ui);
     }
 
     /// Griglia virtualizzata del risultato corrente in `g`.
@@ -854,8 +1749,8 @@ impl SqlPanel {
         let tab = self.tab;
         let Some(tb) = self.tabs.get_mut(tab) else { return };
         measure(tb, cw);
-        let n = tb.rs.rows.len();
-        let num_w = (n.max(1).to_string().len().max(2) as f32 * cw + 18.0).round();
+        let n = tb.n();
+        let num_w = (tb.rs.rows.len().max(1).to_string().len().max(2) as f32 * cw + 18.0).round();
         self.geo.num_w = num_w;
         self.clamp_scroll();
         let tb = &self.tabs[tab];
@@ -882,7 +1777,7 @@ impl SqlPanel {
             if r % 2 == 1 {
                 d.fill(data_x, y, g.w, ROW_H, hex(t.surface).with_alpha(0.25));
             }
-            let row = &tb.rs.rows[r];
+            let row = &tb.rs.rows[tb.view.row(r)];
             for &k in &visible {
                 let (cx, w) = (xs[k], tb.widths[k]);
                 if sel_rows.contains(&r) && sel_cols.contains(&k) {
@@ -917,7 +1812,7 @@ impl SqlPanel {
         }
         d.pop_clip();
 
-        // Intestazione fissa: nome e tipo.
+        // Intestazione fissa: nome, tipo e verso dell'ordinamento.
         d.fill(g.x, g.y, g.w, HEAD_H, hex(t.mantle));
         d.push_clip(data_x, g.y, (g.w - num_w).max(0.0), HEAD_H);
         for &k in &visible {
@@ -926,15 +1821,20 @@ impl SqlPanel {
             if sel_cols.contains(&k) && tb.sel.is_some_and(|s| s.kind == SelKind::Cols) {
                 d.fill(cx, g.y, w, HEAD_H, sel_color);
             }
-            let max_chars = ((w - 12.0) / cw).floor().max(1.0) as usize;
-            d.text(&cell_display(&c.name, max_chars), cx + 6.0, g.y + 2.0, w - 10.0, 18.0, hex(t.fg), Font::Ui);
+            let sorted = tb.view.sort.filter(|(sc, _)| *sc == k).map(|(_, asc)| if asc { "▲" } else { "▼" });
+            let arrow_w = if sorted.is_some() { 14.0 } else { 0.0 };
+            let max_chars = ((w - 12.0 - arrow_w) / cw).floor().max(1.0) as usize;
+            d.text(&cell_display(&c.name, max_chars), cx + 6.0, g.y + 2.0, w - 10.0 - arrow_w, 18.0, hex(t.fg), Font::Ui);
             d.text(&cell_display(&c.type_name, max_chars), cx + 6.0, g.y + 18.0, w - 10.0, 16.0, hex(t.muted), Font::Ui);
+            if let Some(a) = sorted {
+                d.text(a, cx + w - 16.0, g.y + 3.0, 14.0, 16.0, hex(t.accent), Font::Ui);
+            }
             d.fill(cx + w - 1.0, g.y + 4.0, 1.0, HEAD_H - 8.0, hex(t.surface));
         }
         d.pop_clip();
         d.fill(g.x, g.y + HEAD_H - 1.0, g.w, 1.0, hex(t.surface));
 
-        // Numeri di riga, fissi a sinistra.
+        // Numeri di riga (della riga nel risultato), fissi a sinistra.
         d.fill(g.x, rows_y, num_w, view_h, hex(t.mantle));
         d.push_clip(g.x, rows_y, num_w, view_h);
         for r in first..last {
@@ -942,7 +1842,7 @@ impl SqlPanel {
             if sel_rows.contains(&r) && tb.sel.is_some() {
                 d.fill(g.x, y, num_w, ROW_H, sel_color);
             }
-            let s = (r + 1).to_string();
+            let s = (tb.view.row(r) + 1).to_string();
             let tw = s.len() as f32 * cw;
             d.text(&s, g.x + num_w - 8.0 - tw, y + 2.0, tw + 6.0, ROW_H, hex(t.muted), Font::Ui);
         }
@@ -951,7 +1851,8 @@ impl SqlPanel {
         if tb.rs.columns.is_empty() {
             d.ui_text("Nessuna colonna", data_x + 12.0, rows_y + 8.0, 300.0, 18.0, hex(t.muted));
         } else if n == 0 && tb.done {
-            d.ui_text("Nessuna riga", data_x + 12.0, rows_y + 8.0, 300.0, 18.0, hex(t.muted));
+            let msg = if tb.view.active() && !tb.rs.rows.is_empty() { "Nessuna riga caricata corrisponde al filtro" } else { "Nessuna riga" };
+            d.ui_text(msg, data_x + 12.0, rows_y + 8.0, 400.0, 18.0, hex(t.muted));
         }
 
         // Barre di scorrimento sottili (solo indicatori).
@@ -993,7 +1894,7 @@ fn measure(tb: &mut Tab, cw: f32) {
 }
 
 /// `#rrggbb` (o `rrggbb`) → colore.
-fn parse_color(s: &str) -> Option<u32> {
+pub fn parse_color(s: &str) -> Option<u32> {
     let h = s.trim().trim_start_matches('#');
     (h.len() == 6).then(|| u32::from_str_radix(h, 16).ok()).flatten()
 }
@@ -1013,21 +1914,14 @@ mod tests {
     use crate::entity::sql::Column;
 
     fn tab(n: usize) -> Tab {
-        Tab {
-            stmt: 0,
-            rs: ResultSet {
+        Tab::new(
+            0,
+            ResultSet {
                 columns: vec![Column { name: "id".into(), type_name: "int".into(), class: ColClass::Int }, Column { name: "descrizione".into(), type_name: "nvarchar(200)".into(), class: ColClass::Text }],
                 rows: (0..n).map(|i| vec![Some(i.to_string().into()), if i % 2 == 0 { None } else { Some("x".repeat(i).into()) }].into_boxed_slice()).collect(),
                 truncated: false,
             },
-            elapsed_ms: 0,
-            done: true,
-            widths: Vec::new(),
-            measured: 0,
-            scroll_x: 0.0,
-            scroll_y: 0.0,
-            sel: None,
-        }
+        )
     }
 
     #[test]
@@ -1063,5 +1957,49 @@ mod tests {
         assert_eq!(p.results_height(500.0), 225.0);
         assert_eq!(p.tab, 0);
         assert!(p.current().is_none());
+    }
+
+    #[test]
+    fn origins_follow_lines_and_columns() {
+        let base = Origin { line: 4, col: 6, chars: 5 };
+        let text = "SELECT é,\n  FORM x";
+        assert_eq!(origin_in(text, 7, base), Origin { line: 4, col: 13, chars: 12 });
+        let at = text.find("FORM").unwrap();
+        assert_eq!(origin_in(text, at, base), Origin { line: 5, col: 2, chars: 2 });
+    }
+
+    #[test]
+    fn errors_get_a_position_in_the_editor() {
+        let mut p = SqlPanel::new(Path::new("C:\\nessuno\\q.sql"));
+        p.start(0, vec!["SELECT 1".into(), "SELECT a\nFORM t".into()], vec![Origin::default(), Origin { line: 3, col: 0, chars: 0 }], "x");
+        let m = p.error_msg(1, "Incorrect syntax near 'FORM'.".into());
+        let (a, b, label) = m.at.unwrap();
+        assert_eq!((a, b), (Pos::new(4, 0), Pos::new(4, 4)));
+        assert_eq!(label, "riga 5, colonna 1");
+        assert!(p.mark.is_some());
+        assert!(p.error_msg(0, "Login failed".into()).at.is_none());
+    }
+
+    #[test]
+    fn sort_and_filter_drive_the_grid_rows() {
+        let mut p = SqlPanel::new(Path::new("C:\\nessuno\\q.sql"));
+        p.tabs.push(tab(12));
+        p.tab = 0;
+        // Ordinamento dal click sull'intestazione (rilascio senza trascinare).
+        p.drag = Drag::Header { col: 0 };
+        p.mouse_up();
+        p.drag = Drag::Header { col: 0 };
+        p.mouse_up();
+        let t = &p.tabs[0];
+        assert_eq!(t.view.sort, Some((0, false)));
+        assert_eq!(t.view.row(0), 11);
+        // Filtro: solo le righe caricate che contengono «xxxxxxxxx».
+        p.set_filter("xxxxxxxxx");
+        assert_eq!(p.tabs[0].n(), 2);
+        p.tabs[0].sel = Some(Sel::default());
+        assert_eq!(p.cur_value(), Some(Some("11".into())));
+        assert_eq!(p.export_text(Format::Csv, true).unwrap(), "id\r\n11");
+        p.set_filter("");
+        assert_eq!(p.tabs[0].n(), 12);
     }
 }

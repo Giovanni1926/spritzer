@@ -1102,6 +1102,7 @@ pub fn cell_display(v: &str, max: usize) -> String {
 
 /// Valore per un file TSV (incolla in Excel): tra virgolette se contiene tabulazioni, a capo o
 /// virgolette (raddoppiate). `NULL` = cella vuota.
+#[cfg(test)]
 fn tsv_value(v: Option<&str>) -> String {
     match v {
         None => String::new(),
@@ -1112,6 +1113,7 @@ fn tsv_value(v: Option<&str>) -> String {
 
 /// Righe `rows` e colonne `cols` (intervalli inclusivi-esclusivi) del risultato in TSV, con
 /// l'intestazione se `header`. Righe separate da `\r\n` come vuole Excel.
+#[cfg(test)]
 pub fn to_tsv(rs: &ResultSet, rows: Range<usize>, cols: Range<usize>, header: bool) -> String {
     let cols = cols.start.min(rs.columns.len())..cols.end.min(rs.columns.len());
     let rows = rows.start.min(rs.rows.len())..rows.end.min(rs.rows.len());

@@ -399,20 +399,20 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Scheda «Messaggi»: righe toccate, errori del driver (senza `PWD=`) (da verificare)
   - [X] Scheda «SQL» nelle impostazioni: connessioni per gruppo (aggiungi, modifica, elimina), driver ODBC installati, «Prova connessione», «Salva password» (anche «Dimentica la password», «Apri nel terminale», limiti globali) (da verificare)
 - [X] Campo «SID» per le connessioni Oracle: con SID compilato la stringa usa il descrittore `DBQ=(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=…)(PORT=…))(CONNECT_DATA=(SID=…)))` al posto del formato breve `//host:porta/servizio`; anche `sqlplus` in «Apri nel terminale» (da verificare)
-- [ ] Fase 2: esecuzione robusta e messaggi
-  - [ ] Annullamento vero di una query in corso con `SQLCancel` da un altro thread (se il driver non lo rispetta: chiusura e riapertura della connessione)
-  - [ ] Più result set per istruzione: una scheda per result set, più «Messaggi»
-  - [ ] Errori con la posizione evidenziata nell'editor quando il driver la fornisce (riga/colonna), click sull'errore porta lì
-  - [ ] Conferma per le istruzioni che modificano anche sulle connessioni colorate «produzione» (colore impostato), non solo in sola lettura
-  - [ ] Errori SQL copiabili: selezione e `Ctrl+C` nella scheda «Messaggi», pulsante «Copia» sull'errore
-- [ ] Fase 2b: griglia completa
-  - [ ] Visualizzatore di valore (doppio click o Invio su una cella): JSON/XML indentati ed evidenziati, testo con a capo, binari in esadecimale, copia del valore intero
-  - [ ] Vista record (`Ctrl+Shift+R`): la riga corrente in verticale «colonna → valore»
-  - [ ] Ordinamento (click sull'intestazione) e filtro rapido sulle righe caricate, come permutazione di indici, detto chiaramente che riguarda solo le righe caricate
-  - [ ] Statistiche della selezione nella barra di stato: conteggio e, per i numeri, somma, media, minimo, massimo
-  - [ ] Esportazioni: copia come CSV, Markdown, JSON, `INSERT`; salvataggio su file
-  - [ ] Modalità testo: lo stesso risultato come tabella di testo a passo fisso, copiabile
-  - [ ] «Carica altre righe» oltre il limite
+- [X] Fase 2: esecuzione robusta e messaggi (da verificare)
+  - [X] Annullamento vero di una query in corso con `SQLCancel` da un altro thread (se il driver non lo rispetta: chiusura e riapertura della connessione) (da verificare)
+  - [X] Più result set per istruzione: una scheda per result set, più «Messaggi» (da verificare)
+  - [X] Errori con la posizione evidenziata nell'editor quando il driver la fornisce (riga/colonna), click sull'errore porta lì (da verificare)
+  - [X] Conferma per le istruzioni che modificano anche sulle connessioni colorate «produzione» (colore impostato), non solo in sola lettura (da verificare)
+  - [X] Errori SQL copiabili: selezione e `Ctrl+C` nella scheda «Messaggi», pulsante «Copia» sull'errore (da verificare)
+- [X] Fase 2b: griglia completa (da verificare)
+  - [X] Visualizzatore di valore (doppio click o Invio su una cella): JSON/XML indentati ed evidenziati, testo con a capo, binari in esadecimale, copia del valore intero (da verificare)
+  - [X] Vista record (`Ctrl+Shift+R`): la riga corrente in verticale «colonna → valore» (da verificare)
+  - [X] Ordinamento (click sull'intestazione) e filtro rapido sulle righe caricate, come permutazione di indici, detto chiaramente che riguarda solo le righe caricate (da verificare)
+  - [X] Statistiche della selezione nella barra di stato: conteggio e, per i numeri, somma, media, minimo, massimo (da verificare)
+  - [X] Esportazioni: copia come CSV, Markdown, JSON, `INSERT`; salvataggio su file (da verificare)
+  - [X] Modalità testo: lo stesso risultato come tabella di testo a passo fisso, copiabile (da verificare)
+  - [X] «Carica altre righe» oltre il limite (da verificare)
 - [X] Fase 3: SQLite e schema (da verificare)
   - [X] SQLite incorporato (`rusqlite` con `bundled`, feature di Cargo `sqlite`): connessioni a file `.db`/`.sqlite` senza driver ODBC (motore `sqlite` senza driver né DSN, file nel campo server; «Annulla» interrompe la query) (da verificare)
   - [X] Explorer del database a destra dell'editor SQL: schemi, tabelle, viste, colonne (con tipo) dal catalogo (`SQLTables`/`SQLColumns`, `sqlite_master`), espandibile, aggiorna; doppio click inserisce il nome nell'editor; menu «SELECT TOP 100» (inserisci o esegui, `TOP`/`LIMIT`/`FETCH FIRST` secondo il dialetto); pulsante nella barra SQL, bordo trascinabile (da verificare)

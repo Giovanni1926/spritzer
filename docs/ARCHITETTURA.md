@@ -34,6 +34,7 @@ girano.
 | `update` | confronto delle versioni e lettura di `SHA256SUMS.txt` per l'avviso di aggiornamento |
 | `upload` | testo dei file trascinati sui terminali locali e coda degli invii SSH |
 | `sql` | connessioni SQL salvate (mai password), profili dei driver, stringa di connessione ODBC, divisione delle istruzioni, istruzioni che modificano, modello dei risultati, TSV |
+| `sql_view` | vista dei risultati SQL: ordinamento e filtro come permutazione delle righe caricate, statistiche della selezione, esportazioni (TSV, CSV, Markdown, JSON, `INSERT`), tabella di testo, formattazione del visualizzatore di valore, posizione degli errori del driver nell'istruzione |
 | `http_file` | file `.http`/`.rest` dell'API explorer: lettura e scrittura canonica, query, autenticazione, variabili e ambienti, formattazione JSON/XML |
 | `soap` | SOAP 1.1/1.2 dagli header, busta di un'operazione, lettura del WSDL (roxmltree) |
 
@@ -55,7 +56,9 @@ Per l'API explorer: `system/api_client` invia le richieste su un thread (risvegl
 è la vista «Modulo» dei file `.http` dentro l'editor.
 Per l'SQL: `system/sql` esegue le query via ODBC (`odbc-api`, portabile: driver manager di
 Windows, unixODBC/iODBC altrove), un thread per connessione aperta, risveglio `Wake::Sql`;
-`ui/explorer/sql_panel` è la barra SQL e il pannello «Risultati» sotto l'editor dei `.sql`;
+`ui/explorer/sql_panel` è la barra SQL e il pannello «Risultati» sotto l'editor dei `.sql` (con
+`sql_viewer`: visualizzatore di valore, vista record, modalità testo); `SQLCancel` da un altro thread
+usa `odbc_api::sys` (odbc-sys) sull'handle registrato dal thread della connessione;
 `platform::secrets` tiene le password.
 Gli editor delle connessioni usano due widget generici di `ui`: `ui/form` (modulo a campi con
 modifica in linea, validazione, scelte e pulsanti) e `ui/conn_list` (elenco per gruppo con ricerca).

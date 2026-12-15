@@ -7,7 +7,7 @@
 //! SQLite che guarda il flag del lavoro). Il catalogo viene da `sqlite_master` e
 //! `pragma table_info`.
 
-use super::{Cmd, Ev, WORKERS, catalog, emit, lock};
+use super::{Cmd, Ev, WORKERS, catalog, emit, finish, lock};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
@@ -21,9 +21,9 @@ fn fail(name: &str, generation: u64, msg: &str, rx: &Receiver<Cmd>) {
     drop(w);
     while let Ok(cmd) = rx.try_recv() {
         match cmd {
-            Cmd::Run { job, .. } => {
+            Cmd::Run { job, .. } | Cmd::More { job, .. } => {
                 emit(job, Ev::Error { stmt: 0, message: msg.to_string() });
-                emit(job, Ev::Finished { cancelled: false });
+                finish(job, false);
             }
             Cmd::Catalog => catalog::finish(name, Err(msg.to_string())),
             Cmd::Close => {}
@@ -50,7 +50,7 @@ pub(super) use imp::{try_open, worker};
 #[cfg(feature = "sqlite")]
 mod imp {
     use super::super::catalog::{MAX_COLUMNS, MAX_TABLES};
-    use super::super::{Cmd, Ev, Limits, Row, WORKERS, catalog, emit, lock};
+    use super::super::{Cmd, Ev, Limits, Row, WORKERS, catalog, emit, finish, lock};
     use super::{Path, PathBuf, Receiver, fail};
     use crate::entity::i18n::fill;
     use crate::entity::sql::{ColClass, Column, TokKind, lex, modifies_data};
@@ -113,7 +113,12 @@ mod imp {
                         }
                     }
                     let _ = conn.progress_handler(0, None::<fn() -> bool>);
-                    emit(job, Ev::Finished { cancelled: cancel.load(Ordering::Relaxed) });
+                    finish(job, cancel.load(Ordering::Relaxed));
+                }
+                // SQLite legge fino al limite in una volta: non lascia risultati aperti.
+                Cmd::More { job, cancel, .. } => {
+                    emit(job, Ev::Error { stmt: 0, message: "il risultato non è più aperto: riesegui la query".into() });
+                    finish(job, cancel.load(Ordering::Relaxed));
                 }
                 Cmd::Catalog => catalog::finish(&name, load_catalog(&conn).map_err(|e| e.to_string())),
                 Cmd::Close => break,
@@ -264,6 +269,7 @@ mod imp {
         if !batch.is_empty() {
             emit(job, Ev::Rows { stmt: i, rows: batch });
         }
+        emit(job, Ev::SetEnd { stmt: i, rows: total, truncated, more: false });
         emit(job, Ev::Done { stmt: i, rows: Some(total), affected: None, truncated, elapsed_ms: t0.elapsed().as_millis() });
         Ok(())
     }

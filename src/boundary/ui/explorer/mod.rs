@@ -369,7 +369,8 @@ impl Explorer {
         }
         let Some(e) = self.editor.as_mut() else { return };
         if let Some(p) = e.sql.as_deref_mut() {
-            p.menu_chosen(id, &self.sql_cfg);
+            let out = p.menu_chosen(id, &self.sql_cfg);
+            self.sql_out(out);
             return;
         }
         let Some((form, buf)) = e.form_parts() else { return };
@@ -403,18 +404,22 @@ impl Explorer {
             return;
         };
         let go = conn.profile().batch_go;
-        let stmts: Vec<String> = if e.buf.has_sel() && !all {
+        // Istruzioni e dove iniziano nell'editor (per portare lì gli errori).
+        let (stmts, origins): (Vec<String>, Vec<sql_panel::Origin>) = if e.buf.has_sel() && !all {
             let sel = e.buf.selected_text();
-            split(&sel, go).iter().map(|s| s.sql(&sel).into_owned()).collect()
+            let (a, _) = e.buf.sel();
+            let base = sql_panel::Origin { line: a.line, col: a.col, chars: e.buf.lines[a.line][..a.col].chars().count() };
+            split(&sel, go).iter().map(|s| (s.sql(&sel).into_owned(), sql_panel::origin_in(&sel, s.range.start, base))).unzip()
         } else {
             let text = e.buf.text();
             let list = split(&text, go);
+            let base = sql_panel::Origin::default();
             if all {
-                list.iter().map(|s| s.sql(&text).into_owned()).collect()
+                list.iter().map(|s| (s.sql(&text).into_owned(), sql_panel::origin_in(&text, s.range.start, base))).unzip()
             } else {
                 let c = e.buf.cursor;
                 let pos: usize = e.buf.lines[..c.line].iter().map(|l| l.len() + 1).sum::<usize>() + c.col;
-                statement_at(&list, pos).map(|s| vec![s.sql(&text).into_owned()]).unwrap_or_default()
+                statement_at(&list, pos).map(|s| (vec![s.sql(&text).into_owned()], vec![sql_panel::origin_in(&text, s.range.start, base)])).unwrap_or_default()
             }
         };
         if stmts.is_empty() {
@@ -422,8 +427,15 @@ impl Explorer {
             return;
         }
         let name = conn.name.trim().to_string();
-        if conn.read_only && cfg.confirm_writes && stmts.iter().any(|s| modifies_data(s)) {
-            let text = crate::entity::i18n::fill("La connessione «{}» è in sola lettura.\n\nEseguire comunque istruzioni che modificano dati o schema?", &[&name]);
+        // Conferma per le istruzioni che modificano: connessioni in sola lettura o con un colore
+        // (la «produzione»).
+        let colored = sql_panel::parse_color(&conn.color).is_some();
+        if (conn.read_only || colored) && cfg.confirm_writes && stmts.iter().any(|s| modifies_data(s)) {
+            let text = if conn.read_only {
+                crate::entity::i18n::fill("La connessione «{}» è in sola lettura.\n\nEseguire comunque istruzioni che modificano dati o schema?", &[&name])
+            } else {
+                crate::entity::i18n::fill("La connessione «{}» è segnata con un colore (es. produzione).\n\nEseguire istruzioni che modificano dati o schema?", &[&name])
+            };
             if message(win, theme, &text, MessageKind::YesNo) != Answer::Yes {
                 return;
             }
@@ -451,9 +463,53 @@ impl Explorer {
             Some(cs)
         };
         match runner::run(&name, connect, stmts.clone(), runner::Limits::from_config(cfg)) {
-            Ok(job) => p.start(job, stmts, &name),
+            Ok(job) => p.start(job, stmts, origins, &name),
             Err(err) => p.fail(&err),
         }
+    }
+
+    /// Esegue l'esito di un evento del pannello SQL (src/boundary/ui/explorer/sql_panel.rs).
+    fn sql_out(&mut self, out: sql_panel::Out) {
+        match out {
+            sql_panel::Out::None => {}
+            sql_panel::Out::Run { all } => self.sql_run(all),
+            sql_panel::Out::Menu(m, mx, my) => self.menu = Some((m, mx, my)),
+            sql_panel::Out::Capture => {
+                self.drag = Drag::Sql;
+                self.capture();
+            }
+            sql_panel::Out::Goto(a, b) => {
+                // Errore con posizione: il testo indicato selezionato nell'editor, con il focus.
+                if let Some(e) = self.editor.as_mut() {
+                    e.buf.goal = None;
+                    e.buf.move_to(a, false);
+                    e.buf.move_to(b, true);
+                    e.ensure_visible();
+                    self.focus = true;
+                }
+            }
+            sql_panel::Out::Save { name, text } => {
+                let Some(w) = self.win else { return };
+                let dir = self.editor.as_ref().and_then(|e| e.path.parent()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+                if let Some(path) = w.save_file("Salva i risultati", &dir, &name)
+                    && let Err(err) = std::fs::write(&path, text)
+                {
+                    let text = crate::entity::i18n::fill("Salvataggio di «{}» non riuscito: {}", &[&path, &err.to_string()]);
+                    message(self.win, self.theme, &text, MessageKind::Error);
+                }
+            }
+        }
+    }
+
+    /// Tasto destro sui risultati SQL: il menu dei risultati (copia, esportazioni, viste).
+    pub fn sql_context_menu(&mut self, x: f32, y: f32) -> Option<(Menu, f32, f32)> {
+        if !self.visible {
+            return None;
+        }
+        let p = self.editor.as_mut()?.sql.as_deref_mut()?;
+        let m = p.context_menu(x, y)?;
+        self.focus = true;
+        Some((m, x, y))
     }
 
     /// Una risposta dell'API explorer è arrivata (`Wake::Api`).
@@ -988,7 +1044,7 @@ impl Explorer {
             if let Some(p) = e.sql.as_deref()
                 && p.contains(x, y)
             {
-                return Some(if p.bar_button_at(x, y).is_some() { CursorKind::Hand } else { CursorKind::Arrow });
+                return Some(if p.clickable(x, y) { CursorKind::Hand } else { CursorKind::Arrow });
             }
             if e.button_at(r, x, y).is_some() {
                 return Some(CursorKind::Hand);
@@ -1158,15 +1214,9 @@ impl Explorer {
         if let Some(p) = e.sql.as_deref_mut() {
             if p.contains(x, y) || p.over_divider(x, y) {
                 self.focus = true;
-                match p.mouse_down(x, y, mods().shift, &self.sql_cfg) {
-                    sql_panel::Out::None => {}
-                    sql_panel::Out::Run { all } => self.sql_run(all),
-                    sql_panel::Out::Menu(m, mx, my) => self.menu = Some((m, mx, my)),
-                    sql_panel::Out::Capture => {
-                        self.drag = Drag::Sql;
-                        self.capture();
-                    }
-                }
+                let m = mods();
+                let out = p.mouse_down(x, y, m.shift, m.ctrl, &self.sql_cfg);
+                self.sql_out(out);
                 return true;
             }
             // Click sul testo: la tastiera torna all'editor.
@@ -1237,7 +1287,13 @@ impl Explorer {
         if self.schema_double_click(x, y) {
             return true;
         }
-        if let Some((form, _)) = self.editor.as_mut().and_then(|e| e.form_parts()) {
+        if let Some(p) = self.editor.as_mut().and_then(|e| e.sql.as_deref_mut())
+            && p.contains(x, y)
+        {
+            // Pannello SQL: visualizzatore di valore sulla cella, o l'errore nell'editor.
+            let out = p.double_click(x, y);
+            self.sql_out(out);
+        } else if let Some((form, _)) = self.editor.as_mut().and_then(|e| e.form_parts()) {
             form.double_click(x, y);
             self.focus = true;
         } else if let Some(e) = self.editor.as_mut().filter(|e| e.over_text(x, y)) {
@@ -1443,8 +1499,13 @@ impl Explorer {
                 && p.grid_focus
                 && !(m.ctrl && vk == 0x0D)
             {
-                if p.key(vk, m.ctrl, m.shift) {
+                if let Some(out) = p.key(vk, m.ctrl, m.shift) {
+                    self.sql_out(out);
                     return Some(true);
+                }
+                // Filtro rapido attivo: il carattere arriva con `WM_CHAR`.
+                if p.wants_chars() && !m.ctrl && !m.alt {
+                    return Some(false);
                 }
                 if !m.ctrl || m.alt {
                     return Some(true);
@@ -1524,7 +1585,10 @@ impl Explorer {
             return true;
         }
         if let Some(e) = &mut self.editor {
-            if e.sql.as_deref().is_some_and(|p| p.grid_focus) {
+            if let Some(p) = e.sql.as_deref_mut()
+                && p.grid_focus
+            {
+                p.char_unit(unit);
                 return true;
             }
             match e.form_parts() {
@@ -1647,6 +1711,7 @@ impl Explorer {
                 if let Some((bar, results, _)) = e.sql_rects(er)
                     && let Some(p) = e.sql.as_deref_mut()
                 {
+                    p.draw_mark(d, &e.buf, &e.geo, (e.scroll_x, e.scroll_y), t);
                     // A destra della barra il pulsante dell'explorer del database.
                     p.draw_bar(d, sql_schema::SchemaView::bar_rest(bar), t, hover, &self.sql_cfg);
                     p.draw_results(d, results, t, hover, focused);
