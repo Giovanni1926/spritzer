@@ -42,6 +42,7 @@ mod sessions_glue;
 mod sql_settings;
 mod ssh_settings;
 mod subagent_glue;
+mod tools_glue;
 mod tooltip;
 
 /// Intervallo minimo fra due frame dovuti all'output dei pane (~120 al secondo).
@@ -150,6 +151,8 @@ enum MenuCtx {
     TabItem(PaneId),
     /// Menu contestuale dell'explorer (tasto destro su una riga o sul vuoto).
     Explorer(explorer::ContextTarget),
+    /// Menu «Strumenti» (chiave inglese) della barra delle tab.
+    Tools,
     /// Menu di una sessione della sezione SESSIONI.
     Session(crate::boundary::system::sessions::SessionInfo),
     /// Menu dell'intestazione di un gruppo dell'utente nella sezione SESSIONI (nome).
@@ -951,7 +954,7 @@ impl App {
             let a = self.pane_area();
             a.x + a.w
         } else {
-            self.client_dip().0 - 90.0
+            self.client_dip().0 - 116.0
         };
         let avail = (right - x0 - PLUS_W - MENU_W).max(0.0);
         let panes = self.tab_panes();
@@ -1164,10 +1167,14 @@ impl App {
             return;
         }
         if y < TAB_H && x > self.client_dip().0 - 60.0 {
-            self.toggle_explorer();
+            self.open_tools_menu();
             return;
         }
         if y < TAB_H && x > self.client_dip().0 - 86.0 {
+            self.toggle_explorer();
+            return;
+        }
+        if y < TAB_H && x > self.client_dip().0 - 112.0 {
             self.usage_panel.open();
             self.invalidate();
             return;
@@ -1475,6 +1482,7 @@ impl App {
                     self.save();
                 }
             }
+            MenuCtx::Tools => self.tools_menu_action(id),
             MenuCtx::Explorer(target) => self.explorer.menu_action(&target, id, self.theme),
             MenuCtx::Session(s) => self.session_menu_action(&s, id),
             MenuCtx::SessionGroup(name) => self.session_group_menu_action(&name, id),
@@ -1609,7 +1617,7 @@ impl App {
         }
         // Pulsante ◔ del pannello consumo (a sinistra di ☰).
         let cw = self.client_dip().0;
-        if self.settings.is_none() && y < TAB_H && x > cw - 86.0 && x <= cw - 60.0 {
+        if self.settings.is_none() && y < TAB_H && x > cw - 112.0 && x <= cw - 34.0 {
             return Some(CursorKind::Hand);
         }
         if self.settings.is_none() && self.usage.hover(self.usage_strip(), x, y) {
@@ -3693,9 +3701,11 @@ impl App {
             // Pulsante esplora file: due documenti sovrapposti (src/boundary/ui/icons.rs),
             // ingrandito con la scala delle icone attorno al centro di sempre.
             let fe = 14.0 * d.icon_scale();
-            crate::boundary::ui::icons::file_explorer(d, client_w - 47.0 - fe / 2.0, 13.0 - fe / 2.0, fe, hex(if explorer.visible { t.accent } else { t.muted }), hex(t.mantle));
+            crate::boundary::ui::icons::file_explorer(d, client_w - 73.0 - fe / 2.0, 13.0 - fe / 2.0, fe, hex(if explorer.visible { t.accent } else { t.muted }), hex(t.mantle));
+            // Pulsante strumenti: chiave inglese (menu con richieste API e fogli SQL).
+            crate::boundary::ui::icons::wrench(d, client_w - 47.0 - fe / 2.0, 13.0 - fe / 2.0, fe, hex(t.muted));
             // Pulsante pannello consumo (src/usage_panel.rs).
-            d.icon("◔", client_w - 78.0, 4.0, 24.0, TAB_H, hex(if usage_panel.is_some() { t.accent } else { t.muted }));
+            d.icon("◔", client_w - 104.0, 4.0, 24.0, TAB_H, hex(if usage_panel.is_some() { t.accent } else { t.muted }));
             if let Some(v) = &usage_panel {
                 crate::boundary::ui::usage_panel::draw(d, t, v, client_w, client_h);
             }

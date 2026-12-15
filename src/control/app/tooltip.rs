@@ -61,10 +61,13 @@ impl App {
                 return Some((Rect::new(cw - 34.0, 0.0, 34.0, TAB_H), with_key("Impostazioni", Action::Settings)));
             }
             if x > cw - 60.0 {
-                return Some((Rect::new(cw - 60.0, 0.0, 26.0, TAB_H), with_key("Esplora file", Action::Explorer)));
+                return Some((Rect::new(cw - 60.0, 0.0, 26.0, TAB_H), tr("Strumenti").to_string()));
             }
             if x > cw - 86.0 {
-                return Some((Rect::new(cw - 86.0, 0.0, 26.0, TAB_H), with_key("Consumo degli agenti", Action::Usage)));
+                return Some((Rect::new(cw - 86.0, 0.0, 26.0, TAB_H), with_key("Esplora file", Action::Explorer)));
+            }
+            if x > cw - 112.0 {
+                return Some((Rect::new(cw - 112.0, 0.0, 26.0, TAB_H), with_key("Consumo degli agenti", Action::Usage)));
             }
             let bar = self.tab_bar();
             // «×» di una tab.

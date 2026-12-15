@@ -799,7 +799,11 @@ impl ApiForm {
     }
 
     fn copy_response(&self) {
-        let text = self.resp.buf.text();
+        // Errore di rete (o di preparazione): si copia sempre per intero.
+        let text = match &self.net {
+            Net::Failed(e) => e.clone(),
+            _ => self.resp.buf.text(),
+        };
         if !text.is_empty() {
             editor::clipboard_set(&text);
         }
@@ -1106,6 +1110,7 @@ impl ApiForm {
             Hit::EnvPicker => "Scegli l'ambiente delle variabili",
             Hit::DelRow(_) => "Elimina la riga",
             Hit::Format => "Formatta il corpo",
+            Hit::Copy if matches!(self.net, Net::Failed(_)) => "Copia l'errore negli appunti (Ctrl+C)",
             Hit::Copy => "Copia la risposta negli appunti",
             Hit::SaveResp => "Salva la risposta in un file",
             _ => return None,
@@ -1168,6 +1173,11 @@ impl ApiForm {
                 }
                 o => o,
             },
+            // Ctrl+C senza selezione davanti a un errore: copia l'errore intero.
+            Focus::Resp if ctrl && vk == 0x43 && matches!(self.net, Net::Failed(_)) && self.resp.buf.selected_text().is_empty() => {
+                self.copy_response();
+                KeyOut::Done
+            }
             Focus::Resp => match self.resp.key(vk, ctrl, shift, alt) {
                 KeyOut::Blur => {
                     self.focus = Focus::None;
@@ -1186,6 +1196,7 @@ impl ApiForm {
                     0x59 if ctrl => {
                         buf.redo();
                     }
+                    0x43 if ctrl && matches!(self.net, Net::Failed(_)) => self.copy_response(),
                     0x1B => return KeyOut::Blur,
                     _ => {}
                 }
@@ -1777,6 +1788,10 @@ impl ApiForm {
             Net::Failed(_) => {
                 d.ui_text("Errore", r.x + PAD, ty, r.w - 2.0 * PAD, 18.0, hex(t.err));
                 show_tabs = false;
+                // «Copia errore»: il testo è anche selezionabile e Ctrl+C lo copia.
+                let label = "Copia errore";
+                let w = Self::bw(d, label);
+                self.button(d, t, Hit::Copy, Rect::new(right - w, r.y + 5.0, w, SUM_H - 10.0), label, 0, hover);
             }
             Net::Done(resp) => {
                 let (status, reason, ms, size, n) = (resp.status, resp.reason.clone(), resp.elapsed_ms, resp.body.len(), resp.headers.len());
@@ -1793,7 +1808,8 @@ impl ApiForm {
                     d.ui_text(&part, x, ty, 100.0, 18.0, hex(t.muted));
                     x += d.r.ui_text_width(&part) + 14.0;
                 }
-                for (h, label) in [(Hit::SaveResp, "Salva risposta…"), (Hit::Copy, "Copia")] {
+                let copy_label = if status >= 400 { "Copia errore" } else { "Copia" };
+                for (h, label) in [(Hit::SaveResp, "Salva risposta…"), (Hit::Copy, copy_label)] {
                     let w = Self::bw(d, label);
                     if right - w < x {
                         break;

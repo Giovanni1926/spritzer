@@ -266,6 +266,11 @@ impl Explorer {
         self.open(path);
     }
 
+    /// Cartella radice dell'albero (vuota senza workspace).
+    pub fn root(&self) -> &Path {
+        &self.tree.root
+    }
+
     pub fn editor_open(&self) -> bool {
         self.visible && (self.editor.is_some() || self.image.is_some() || self.diff.is_some())
     }

@@ -215,8 +215,8 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Rinomina di una sessione dal menu contestuale (nome di spritzer salvato in `sessions.json`, senza toccare i transcript), con «Ripristina il titolo originale»
   - [X] Hover sul titolo di una sessione: tooltip con il titolo per intero (e il titolo originale se la sessione è rinominata), agente e ultima attività; i tooltip lunghi vanno a capo a 420 DIP
 ## API explorer (REST e SOAP)
-- [ ] Errori delle chiamate REST e SOAP copiabili: errore di rete/WinHTTP e risposta d'errore selezionabili e copiabili, pulsante «Copia errore»
-- [ ] Icona con la chiave inglese in alto a destra (tooltip «Strumenti»): menu per scegliere cosa aprire, nuova richiesta REST, nuova richiesta SOAP, nuovo foglio SQL (con la scelta della connessione), connessioni SQL
+- [X] Errori delle chiamate REST e SOAP copiabili: errore di rete/WinHTTP e risposta d'errore selezionabili e copiabili, pulsante «Copia errore» (da verificare)
+- [X] Icona con la chiave inglese in alto a destra (tooltip «Strumenti»): menu per scegliere cosa aprire, nuova richiesta REST, nuova richiesta SOAP, nuovo foglio SQL (con la scelta della connessione), connessioni SQL (da verificare)
 - [X] Riga di creazione/rinomina in linea: si può scrivere il nome e cliccarci sopra senza che si chiuda (da verificare)
 - [X] Chiamate REST e SOAP come Postman: ogni chiamata è un file `.http` del progetto (formato dei client REST di VS Code / JetBrains), aperto dall'explorer (da verificare)
   - [X] Formato `.http`: lettura tollerante (più richieste `###`, `# @name`, `@var = valore`, URL su più righe, commenti e script conservati) e scrittura canonica, giro lettura → scrittura senza perdite (da verificare)
