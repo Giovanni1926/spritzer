@@ -98,6 +98,10 @@ pub struct SqlConnection {
     /// Database (servizio per Oracle, schema per Databricks).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub database: String,
+    /// Solo Oracle: SID dell'istanza. Se c'è, la connessione usa un descrittore con `SID=` al
+    /// posto del nome del servizio (`database`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sid: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub user: String,
     pub auth: Auth,
@@ -451,7 +455,11 @@ impl SqlConnection {
         }
         let server = self.server.trim();
         let db = self.database.trim();
-        if !server.is_empty() {
+        // Oracle con SID: descrittore completo, passato senza graffe come lo vogliono i driver
+        // Oracle (non contiene `;`, `{` né `}`); va al posto del server, inserito alla fine.
+        let descriptor = self.oracle_descriptor();
+        let server_at = usize::from(!self.driver.trim().is_empty() || !self.dsn.trim().is_empty());
+        if !server.is_empty() && descriptor.is_none() {
             let value = match p.engine {
                 Engine::SqlServer if self.port != 0 => format!("{server},{}", self.port),
                 Engine::Oracle => {
@@ -500,7 +508,26 @@ impl SqlConnection {
                 attr(k.trim(), v.trim());
             }
         }
+        if let Some(d) = descriptor {
+            parts.insert(server_at, format!("DBQ={d}"));
+        }
         parts.join(";")
+    }
+
+    /// Oracle con SID e server: `(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=…)(PORT=…))
+    /// (CONNECT_DATA=(SID=…)))`. `None` per gli altri motori o senza SID o server.
+    pub fn oracle_descriptor(&self) -> Option<String> {
+        let (server, sid) = (self.server.trim(), self.sid.trim());
+        if self.engine() != Engine::Oracle || server.is_empty() || sid.is_empty() {
+            return None;
+        }
+        // Caratteri che romperebbero il descrittore o la stringa di connessione.
+        let bad = |s: &str| s.contains(['(', ')', '=', ';', '{', '}']) || s.contains(char::is_whitespace);
+        if bad(server) || bad(sid) {
+            return None;
+        }
+        let port = if self.port != 0 { self.port } else { self.profile().default_port };
+        Some(format!("(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST={server})(PORT={port}))(CONNECT_DATA=(SID={sid})))"))
     }
 
     /// Serve una password (autenticazione `password` con un utente).
@@ -566,7 +593,7 @@ impl SqlConnection {
             }
             Engine::Oracle => {
                 let port = if self.port != 0 { self.port } else { p.default_port };
-                let target = format!("//{server}:{port}/{db}");
+                let target = self.oracle_descriptor().unwrap_or_else(|| format!("//{server}:{port}/{db}"));
                 a.push(if user.is_empty() { format!("/@{target}") } else { format!("{user}@{target}") });
             }
             Engine::Snowflake => {
@@ -1372,5 +1399,31 @@ mod tests {
         assert_eq!(elapsed_label(85, true), "85 ms");
         assert_eq!(elapsed_label(1240, true), "1,24 s");
         assert_eq!(elapsed_label(125_000, false), "2 min 05 s");
+    }
+
+    #[test]
+    fn oracle_sid_uses_a_descriptor() {
+        let mut c = conn("Oracle in instantclient_19_25");
+        c.server = "10.0.16.79".into();
+        c.user = "hr".into();
+        c.sid = "AMCHR".into();
+        let d = "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=10.0.16.79)(PORT=1521))(CONNECT_DATA=(SID=AMCHR)))";
+        assert_eq!(c.connection_string(), format!("Driver={{Oracle in instantclient_19_25}};DBQ={d};UID=hr"));
+        assert_eq!(c.cli_args().unwrap(), ["sqlplus".to_string(), format!("hr@{d}")]);
+        // Porta esplicita; il servizio (database) è ignorato quando c'è il SID.
+        c.port = 1522;
+        c.database = "servizio".into();
+        assert!(c.connection_string().contains("(PORT=1522))(CONNECT_DATA=(SID=AMCHR))"));
+        // Senza SID: formato breve con il servizio, come prima.
+        c.sid.clear();
+        assert_eq!(c.connection_string(), "Driver={Oracle in instantclient_19_25};DBQ=//10.0.16.79:1522/servizio;UID=hr");
+        // SID con caratteri non validi: niente descrittore.
+        c.sid = "A)B".into();
+        assert_eq!(c.oracle_descriptor(), None);
+        // Il SID non vale per gli altri motori.
+        let mut pg = conn("PostgreSQL Unicode(x64)");
+        pg.server = "pg".into();
+        pg.sid = "x".into();
+        assert_eq!(pg.oracle_descriptor(), None);
     }
 }

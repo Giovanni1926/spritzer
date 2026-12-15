@@ -39,6 +39,7 @@ enum Field {
     Server,
     Port,
     Database,
+    Sid,
     User,
     Auth,
     Options,
@@ -48,7 +49,7 @@ enum Field {
     Group,
 }
 
-const FIELDS: [Field; 14] = [
+const FIELDS: [Field; 15] = [
     Field::Name,
     Field::Driver,
     Field::Dsn,
@@ -56,6 +57,7 @@ const FIELDS: [Field; 14] = [
     Field::Server,
     Field::Port,
     Field::Database,
+    Field::Sid,
     Field::User,
     Field::Auth,
     Field::Options,
@@ -140,7 +142,9 @@ impl App {
     fn sql_rows(&self) -> Vec<Row> {
         if let Some(i) = self.sql_ui.editing {
             let mut v = vec![Row::Back];
-            v.extend(FIELDS.iter().map(|&f| Row::Field(f)));
+            // Il SID esiste solo per Oracle.
+            let oracle = self.config.sql.connections.get(i).is_some_and(|c| c.engine() == Engine::Oracle);
+            v.extend(FIELDS.iter().filter(|&&f| f != Field::Sid || oracle).map(|&f| Row::Field(f)));
             v.extend([Row::Line, Row::Test]);
             if self.config.sql.connections.get(i).is_some_and(|c| c.auth == Auth::Password) {
                 v.push(Row::Password);
@@ -223,7 +227,9 @@ impl App {
                             (tr("(predefinita del driver)").to_string(), true)
                         },
                     ),
+                    Field::Database if c.engine() == Engine::Oracle => ("Servizio".into(), v(&c.database, if c.sid.trim().is_empty() { "(nessuno)" } else { "(non usato: c'è il SID)" })),
                     Field::Database => ("Database".into(), v(&c.database, "(predefinito dell'utente)")),
+                    Field::Sid => ("SID".into(), v(&c.sid, "(nessuno: si usa il servizio)")),
                     Field::User => ("Utente".into(), v(&c.user, "(nessuno)")),
                     Field::Auth => ("Autenticazione".into(), (tr(c.auth.label()).to_string(), false)),
                     Field::Options => ("Opzioni (chiave=valore separate da ;)".into(), v(&join_options(&c.options), "(nessuna)")),
@@ -539,6 +545,7 @@ impl App {
                 if c.port == 0 { String::new() } else { c.port.to_string() },
             ),
             Field::Database => ("Database (servizio per Oracle, schema per Databricks)".to_string(), c.database.clone()),
+            Field::Sid => ("SID dell'istanza Oracle (vuoto = si usa il nome del servizio)".to_string(), c.sid.clone()),
             Field::User => ("Utente".to_string(), c.user.clone()),
             Field::Options => ("Attributi chiave=valore separati da ; (es. Encrypt=yes)".to_string(), join_options(&c.options)),
             Field::Color => ("Colore dell'etichetta, #rrggbb (es. #c0392b per la produzione)".to_string(), c.color.clone()),
@@ -574,6 +581,13 @@ impl App {
                 }
             },
             Field::Database => c.database = v,
+            Field::Sid => {
+                if v.contains(['(', ')', '=', ';', '{', '}']) || v.contains(char::is_whitespace) {
+                    self.status_msg = fill("SID non valido: {}", &[&v]);
+                    return;
+                }
+                c.sid = v;
+            }
             Field::User => c.user = v,
             Field::Options => c.options = split_options(&v),
             Field::Color => {
