@@ -215,6 +215,8 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Rinomina di una sessione dal menu contestuale (nome di spritzer salvato in `sessions.json`, senza toccare i transcript), con «Ripristina il titolo originale»
   - [X] Hover sul titolo di una sessione: tooltip con il titolo per intero (e il titolo originale se la sessione è rinominata), agente e ultima attività; i tooltip lunghi vanno a capo a 420 DIP
 ## API explorer (REST e SOAP)
+- [ ] Errori delle chiamate REST e SOAP copiabili: errore di rete/WinHTTP e risposta d'errore selezionabili e copiabili, pulsante «Copia errore»
+- [ ] Icona con la chiave inglese in alto a destra (tooltip «Strumenti»): menu per scegliere cosa aprire, nuova richiesta REST, nuova richiesta SOAP, nuovo foglio SQL (con la scelta della connessione), connessioni SQL
 - [X] Riga di creazione/rinomina in linea: si può scrivere il nome e cliccarci sopra senza che si chiuda (da verificare)
 - [X] Chiamate REST e SOAP come Postman: ogni chiamata è un file `.http` del progetto (formato dei client REST di VS Code / JetBrains), aperto dall'explorer (da verificare)
   - [X] Formato `.http`: lettura tollerante (più richieste `###`, `# @name`, `@var = valore`, URL su più righe, commenti e script conservati) e scrittura canonica, giro lettura → scrittura senza perdite (da verificare)
@@ -380,9 +382,28 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Scheda «Messaggi»: righe toccate, errori del driver (senza `PWD=`) (da verificare)
   - [X] Scheda «SQL» nelle impostazioni: connessioni per gruppo (aggiungi, modifica, elimina), driver ODBC installati, «Prova connessione», «Salva password» (anche «Dimentica la password», «Apri nel terminale», limiti globali) (da verificare)
 - [X] Campo «SID» per le connessioni Oracle: con SID compilato la stringa usa il descrittore `DBQ=(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=…)(PORT=…))(CONNECT_DATA=(SID=…)))` al posto del formato breve `//host:porta/servizio`; anche `sqlplus` in «Apri nel terminale» (da verificare)
-- [ ] Fase 2: annullamento con `SQLCancel`, più result set, errori evidenziati nell'editor, conferma per istruzioni che modificano su connessioni in sola lettura o «produzione», connessioni nel launcher (già fatte nella fase 1: la conferma per le connessioni in sola lettura e le connessioni nel launcher)
-- [ ] Fase 2b: visualizzatore di valore (JSON/XML/binari), vista record, ordinamento e filtro sulle righe caricate, statistiche della selezione, esportazioni CSV/Markdown/JSON/`INSERT`, modalità testo
-- [ ] Fase 3: SQLite incorporato (feature `sqlite`), albero dello schema dal catalogo, completamento di tabelle e colonne
+- [ ] Fase 2: esecuzione robusta e messaggi
+  - [ ] Annullamento vero di una query in corso con `SQLCancel` da un altro thread (se il driver non lo rispetta: chiusura e riapertura della connessione)
+  - [ ] Più result set per istruzione: una scheda per result set, più «Messaggi»
+  - [ ] Errori con la posizione evidenziata nell'editor quando il driver la fornisce (riga/colonna), click sull'errore porta lì
+  - [ ] Conferma per le istruzioni che modificano anche sulle connessioni colorate «produzione» (colore impostato), non solo in sola lettura
+  - [ ] Errori SQL copiabili: selezione e `Ctrl+C` nella scheda «Messaggi», pulsante «Copia» sull'errore
+- [ ] Fase 2b: griglia completa
+  - [ ] Visualizzatore di valore (doppio click o Invio su una cella): JSON/XML indentati ed evidenziati, testo con a capo, binari in esadecimale, copia del valore intero
+  - [ ] Vista record (`Ctrl+Shift+R`): la riga corrente in verticale «colonna → valore»
+  - [ ] Ordinamento (click sull'intestazione) e filtro rapido sulle righe caricate, come permutazione di indici, detto chiaramente che riguarda solo le righe caricate
+  - [ ] Statistiche della selezione nella barra di stato: conteggio e, per i numeri, somma, media, minimo, massimo
+  - [ ] Esportazioni: copia come CSV, Markdown, JSON, `INSERT`; salvataggio su file
+  - [ ] Modalità testo: lo stesso risultato come tabella di testo a passo fisso, copiabile
+  - [ ] «Carica altre righe» oltre il limite
+- [ ] Fase 3: SQLite e schema
+  - [ ] SQLite incorporato (`rusqlite` con `bundled`, feature di Cargo `sqlite`): connessioni a file `.db`/`.sqlite` senza driver ODBC
+  - [ ] Explorer del database a destra dell'editor SQL: schemi, tabelle, viste, colonne (con tipo) dal catalogo (`SQLTables`/`SQLColumns`, `sqlite_master`), espandibile, aggiorna; doppio click inserisce il nome nell'editor; menu «SELECT TOP 100»
+  - [ ] Completamento di tabelle e colonne nell'editor SQL dal catalogo della connessione scelta
+- [ ] Editor delle connessioni SSH e SQL più semplici da usare (al posto dell'elenco di righe chiave/valore nel pannello impostazioni)
+  - [ ] Modulo a campi con etichette, segnaposto ed esempi, campi raggruppati (Generale, Server, Autenticazione, Avanzate), validazione in linea, campi che compaiono solo quando servono (es. SID solo per Oracle)
+  - [ ] Scelte (driver, motore, autenticazione, gruppo) con menu a tendina invece del ciclo con Invio
+  - [ ] Pulsanti chiari (Prova connessione con esito visibile, Salva password, Apri, Elimina) e anteprima della riga di comando o della stringa di connessione
 
 ## Rilascio
 - [ ] Prima versione pubblica 0.1.0, installabile con `irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1 | iex`
