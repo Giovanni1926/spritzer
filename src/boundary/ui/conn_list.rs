@@ -365,9 +365,10 @@ mod tests {
         let m = |s: &str| s.chars().count() as f32 * 7.0;
         let lay = layout(&r, Rect::new(0.0, 0.0, 240.0, 200.0), 0.0, &m);
         let mut st = ListState::default();
-        let row = lay.rows[3];
-        assert_eq!(st.click(&r, &lay, row.x + 5.0, row.y + 5.0, false, &m), ListAct::Select(2));
-        assert_eq!(st.click(&r, &lay, row.x + 5.0, row.y + 5.0, true, &m), ListAct::Open(2));
+        // La riga 2 (voce 1) è dentro l'area visibile; la 3 cade appena sotto.
+        let row = lay.rows[2];
+        assert_eq!(st.click(&r, &lay, row.x + 5.0, row.y + 5.0, false, &m), ListAct::Select(1));
+        assert_eq!(st.click(&r, &lay, row.x + 5.0, row.y + 5.0, true, &m), ListAct::Open(1));
         let header = lay.rows[1];
         assert_eq!(st.click(&r, &lay, header.x + 5.0, header.y + 5.0, false, &m), ListAct::None);
         let (_, add) = lay.buttons[0];
