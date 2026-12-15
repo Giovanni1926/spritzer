@@ -1232,13 +1232,15 @@ mod tests {
     #[test]
     fn sql_entries_after_ssh_in_menu() {
         use crate::entity::sql::{SqlConfig, SqlConnection};
-        let mut c = Config::default();
-        c.sql = SqlConfig {
-            connections: vec![
-                SqlConnection { name: "pg".into(), driver: "PostgreSQL Unicode(x64)".into(), server: "h".into(), user: "me".into(), group: "Dev".into(), ..Default::default() },
-                // Databricks non ha una CLI: niente voce.
-                SqlConnection { name: "dbx".into(), driver: "Simba Spark ODBC Driver".into(), ..Default::default() },
-            ],
+        let c = Config {
+            sql: SqlConfig {
+                connections: vec![
+                    SqlConnection { name: "pg".into(), driver: "PostgreSQL Unicode(x64)".into(), server: "h".into(), user: "me".into(), group: "Dev".into(), ..Default::default() },
+                    // Databricks non ha una CLI: niente voce.
+                    SqlConnection { name: "dbx".into(), driver: "Simba Spark ODBC Driver".into(), ..Default::default() },
+                ],
+                ..Default::default()
+            },
             ..Default::default()
         };
         let mut all = crate::boundary::system::ssh::launchables(&c.ssh, &[crate::entity::ssh::ImportedHost { alias: "pi".into(), ..Default::default() }]);

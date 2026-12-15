@@ -403,9 +403,37 @@ pub fn drivers() -> Result<Vec<String>, String> {
     Ok(v)
 }
 
-/// Prova la stringa di connessione `conn_str` (bloccante, fino al timeout di login): nome del
-/// DBMS o errore ripulito delle password. Da chiamare fuori dal thread UI.
-pub fn test_connection(conn_str: &str) -> Result<String, String> {
+/// Esiti delle prove di connessione: nome della connessione e nome del DBMS o errore.
+/// Nome della connessione provata ed esito.
+pub type TestResult = (String, Result<String, String>);
+
+static TESTS: LazyLock<Mutex<Vec<TestResult>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+/// Prova la connessione `name` con la stringa `conn_str` in un thread (il login può durare fino
+/// al timeout): l'esito arriva con `Wake::Sql` e si prende con [`take_tests`]. La stringa (che
+/// può contenere la password) vive solo nel thread.
+pub fn test_connection(name: &str, conn_str: String) {
+    let name = name.to_string();
+    let spawned = std::thread::Builder::new().name("sql-test".into()).stack_size(STACK).spawn(move || {
+        let res = try_connect(&conn_str);
+        drop(conn_str);
+        lock(&TESTS).push((name, res));
+        if let Some(w) = WAKER.get() {
+            w.wake(Wake::Sql);
+        }
+    });
+    if let Err(e) = spawned {
+        lock(&TESTS).push((String::new(), Err(e.to_string())));
+    }
+}
+
+/// Esiti arrivati delle prove di connessione.
+pub fn take_tests() -> Vec<TestResult> {
+    std::mem::take(&mut *lock(&TESTS))
+}
+
+/// Connessione di prova (bloccante): nome del DBMS o errore ripulito delle password.
+fn try_connect(conn_str: &str) -> Result<String, String> {
     let opts = ConnectionOptions { login_timeout_sec: Some(LOGIN_TIMEOUT), ..Default::default() };
     let env = odbc_api::environment().map_err(|e| scrub_secrets(&e.to_string()))?;
     let conn = env.connect_with_connection_string(conn_str, opts).map_err(|e| scrub_secrets(&e.to_string()))?;

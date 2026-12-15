@@ -30,7 +30,7 @@ pub fn get(key: &str) -> Option<String> {
             std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize)
         };
         // Il segreto è scritto in UTF-16LE (come fanno `cmdkey` e le altre app di Windows).
-        let units: Vec<u16> = bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+        let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
         let s = String::from_utf16_lossy(&units);
         CredFree(cred as *const _);
         Some(s)

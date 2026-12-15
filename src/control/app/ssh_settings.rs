@@ -18,9 +18,9 @@ use crate::entity::ssh::{IMPORTED_GROUP, ImportedHost, SshConnection, join_optio
 use crate::entity::theme::Theme;
 
 /// Altezza di una riga (come le righe della scheda «Generali»).
-const ROW_H: f32 = 44.0;
+pub(super) const ROW_H: f32 = 44.0;
 /// Cima della prima riga e spazio del piè di pagina, rispetto al pannello.
-const TOP: f32 = 60.0;
+pub(super) const TOP: f32 = 60.0;
 const FOOTER: f32 = 54.0;
 
 /// Stato della scheda.
@@ -109,28 +109,31 @@ impl Row {
 
 /// Riga pronta da disegnare.
 pub(super) struct RowView {
-    label: String,
-    value: String,
-    kind: Kind,
+    pub(super) label: String,
+    pub(super) value: String,
+    pub(super) kind: Kind,
     /// Valore segnaposto (campo vuoto): disegnato attenuato.
-    placeholder: bool,
+    pub(super) placeholder: bool,
 }
 
 /// Contenuto della scheda per il disegno.
+/// Disegnata anche dalla scheda «SQL» (src/control/app/sql_settings.rs).
 pub(super) struct View {
-    rows: Vec<RowView>,
-    sel: usize,
-    top: usize,
-    hint: &'static str,
+    pub(super) rows: Vec<RowView>,
+    pub(super) sel: usize,
+    pub(super) top: usize,
+    pub(super) hint: &'static str,
+    /// Seconda riga del piè di pagina.
+    pub(super) note: &'static str,
 }
 
 /// Colori del tema per i dialoghi modali.
-fn colors(t: &Theme) -> PromptColors {
+pub(super) fn colors(t: &Theme) -> PromptColors {
     PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err }
 }
 
 /// Righe visibili nel pannello alto `h`.
-fn visible_rows(h: f32) -> usize {
+pub(super) fn visible_rows(h: f32) -> usize {
     (((h - TOP - FOOTER) / ROW_H).floor() as usize).max(1)
 }
 
@@ -255,6 +258,7 @@ impl App {
             sel: self.ssh_ui.sel,
             top: self.ssh_ui.top,
             hint,
+            note: "Password e passphrase non vengono salvate: le chiede ssh nel terminale (o usa ssh-agent)",
         }
     }
 
@@ -604,12 +608,5 @@ pub(super) fn draw(d: &mut Draw, t: &Theme, r: Rect, v: &View) {
     }
     let fy = r.y + r.h - 40.0;
     d.ui_text(v.hint, r.x + 20.0, fy, r.w - 40.0, 18.0, hex(t.muted));
-    d.ui_text(
-        "Password e passphrase non vengono salvate: le chiede ssh nel terminale (o usa ssh-agent)",
-        r.x + 20.0,
-        fy + 18.0,
-        r.w - 40.0,
-        18.0,
-        hex(t.muted),
-    );
+    d.ui_text(v.note, r.x + 20.0, fy + 18.0, r.w - 40.0, 18.0, hex(t.muted));
 }

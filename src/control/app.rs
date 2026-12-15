@@ -39,6 +39,7 @@ mod links;
 mod selection;
 mod search;
 mod sessions_glue;
+mod sql_settings;
 mod ssh_settings;
 mod subagent_glue;
 mod tooltip;
@@ -124,12 +125,14 @@ const EXPLORER_SCALE_MIN: f32 = 0.8;
 const EXPLORER_SCALE_MAX: f32 = 1.5;
 const EXPLORER_SCALE_STEP: f32 = 0.1;
 /// Schede del pannello impostazioni (nell'intestazione; PgSu/PgGiù per cambiarle).
-const SETTINGS_PAGES: [&str; 3] = ["Generali", "Linux sandbox", "SSH"];
+const SETTINGS_PAGES: [&str; 4] = ["Generali", "Linux sandbox", "SSH", "SQL"];
 /// Scheda «Linux sandbox» (`[sandbox]`, src/entity/sandbox.rs).
 const SETTINGS_PAGE_SANDBOX: usize = 1;
 const SANDBOX_ROWS: [&str; 5] = ["Memoria", "CPU", "Rete", "Cartella su /work", "/work modificabile"];
 /// Scheda «SSH»: src/control/app/ssh_settings.rs.
 const SETTINGS_PAGE_SSH: usize = 2;
+/// Scheda «SQL»: src/control/app/sql_settings.rs.
+const SETTINGS_PAGE_SQL: usize = 3;
 
 /// Come interpretare l'id scelto nel menu a comparsa aperto.
 enum MenuCtx {
@@ -283,6 +286,7 @@ struct App {
     settings_page: usize,
     /// Scheda «SSH» delle impostazioni (src/control/app/ssh_settings.rs).
     ssh_ui: ssh_settings::SshUi,
+    sql_ui: sql_settings::SqlUi,
     fonts: Vec<String>,
     /// Explorer a destra, editor di file e anteprima Markdown (src/boundary/ui/explorer).
     explorer: crate::boundary::ui::explorer::Explorer,
@@ -378,6 +382,7 @@ pub fn run() -> Result<(), String> {
             settings: None,
             settings_page: 0,
             ssh_ui: ssh_settings::SshUi::default(),
+            sql_ui: sql_settings::SqlUi::default(),
             fonts: Vec::new(),
             usage: usage::Monitor::new(waker.clone()),
             usage_panel: crate::boundary::ui::usage_panel::Panel::new(waker.clone()),
@@ -471,6 +476,7 @@ impl Handler for App {
             }
             Event::Wake(Wake::Sql) => {
                 self.explorer.on_sql_results();
+                self.sql_tests_arrived();
                 self.invalidate();
             }
             Event::Wake(Wake::Git) => self.on_git(false),
@@ -2986,6 +2992,9 @@ impl App {
             if self.settings_page == SETTINGS_PAGE_SSH {
                 self.ssh_wheel(delta);
                 self.invalidate();
+            } else if self.settings_page == SETTINGS_PAGE_SQL {
+                self.sql_wheel(delta);
+                self.invalidate();
             }
             return;
         }
@@ -3140,6 +3149,8 @@ impl App {
         self.config.claude_plan_detected = crate::boundary::system::claude_plan::detect().map(str::to_string);
         if self.settings_page == SETTINGS_PAGE_SSH {
             self.ssh_page_opened();
+        } else if self.settings_page == SETTINGS_PAGE_SQL {
+            self.sql_page_opened();
         }
         self.invalidate();
     }
@@ -3154,6 +3165,8 @@ impl App {
         self.settings_page = page % SETTINGS_PAGES.len();
         if self.settings_page == SETTINGS_PAGE_SSH {
             self.ssh_page_opened();
+        } else if self.settings_page == SETTINGS_PAGE_SQL {
+            self.sql_page_opened();
         }
         self.invalidate();
     }
@@ -3350,6 +3363,7 @@ impl App {
             0x21 => self.settings_switch_page(self.settings_page + pages - 1), // PgSu
             0x22 => self.settings_switch_page(self.settings_page + 1),         // PgGiù
             _ if self.settings_page == SETTINGS_PAGE_SSH => self.ssh_key(vk),
+            _ if self.settings_page == SETTINGS_PAGE_SQL => self.sql_key(vk),
             0x1B | 0x0D => self.settings = None, // Esc, Invio
             0x26 => self.settings = Some((row + self.settings_rows().len() - 1) % self.settings_rows().len()),
             0x28 | 0x09 => self.settings = Some((row + 1) % self.settings_rows().len()),
@@ -3390,6 +3404,11 @@ impl App {
         }
         if self.settings_page == SETTINGS_PAGE_SSH {
             self.ssh_click(x, y, r);
+            self.invalidate();
+            return;
+        }
+        if self.settings_page == SETTINGS_PAGE_SQL {
+            self.sql_click(x, y, r);
             self.invalidate();
             return;
         }
@@ -3479,7 +3498,12 @@ impl App {
         let settings_pitch = self.settings_pitch();
         let settings_rows = self.settings_rows();
         let settings_tabs = settings.as_ref().map(|(_, r, _)| (self.settings_page, self.settings_tab_rects(*r)));
-        let ssh_view = (self.settings.is_some() && self.settings_page == SETTINGS_PAGE_SSH).then(|| self.ssh_view());
+        let ssh_view = match self.settings_page {
+            _ if self.settings.is_none() => None,
+            SETTINGS_PAGE_SSH => Some(self.ssh_view()),
+            SETTINGS_PAGE_SQL => Some(self.sql_view()),
+            _ => None,
+        };
         let browser_errors_view = self.browser_errors.view(&browser::console_errors(), client_w, client_h);
         let sub_panel_view = self.sub_panel_view(client_w, client_h);
         // Radice dell'albero: cartella del pane attivo, o del workspace se non ha terminali.
