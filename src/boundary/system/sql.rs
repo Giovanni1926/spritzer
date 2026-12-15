@@ -23,6 +23,13 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Instant;
 
+/// Catalogo (schemi, tabelle, colonne) delle connessioni, letto dal thread della connessione.
+#[path = "sql_catalog.rs"]
+pub mod catalog;
+/// SQLite incorporato (feature `sqlite`): stesso modello di thread e risultati di ODBC.
+#[path = "sql_sqlite.rs"]
+mod sqlite;
+
 /// Comando da eseguire con `cmd /c` per aprire la CLI della connessione `name`: la riga
 /// scritta in `cli`, altrimenti quella costruita dal profilo del motore. Vuoto se non c'è (si
 /// apre la shell). Con cmd funzionano anche gli shim `.cmd` e un eseguibile mancante dà il
@@ -112,6 +119,8 @@ pub enum Ev {
 
 enum Cmd {
     Run { job: u64, stmts: Vec<String>, limits: Limits, cancel: Arc<AtomicBool> },
+    /// Legge il catalogo per l'explorer del database (esito in [`catalog`]).
+    Catalog,
     Close,
 }
 
@@ -172,18 +181,7 @@ pub fn run(name: &str, connect: Option<String>, stmts: Vec<String>, limits: Limi
     let job = NEXT.fetch_add(1, Ordering::Relaxed);
     let cancel = Arc::new(AtomicBool::new(false));
     let mut workers = lock(&WORKERS);
-    if !workers.contains_key(name) {
-        let Some(cs) = connect else { return Err("connessione non aperta".into()) };
-        let (tx, rx) = channel();
-        let generation = NEXT.fetch_add(1, Ordering::Relaxed);
-        let owned = name.to_string();
-        std::thread::Builder::new()
-            .name(format!("sql-{name}"))
-            .stack_size(STACK)
-            .spawn(move || worker(owned, generation, cs, rx))
-            .map_err(|e| e.to_string())?;
-        workers.insert(name.to_string(), Worker { generation, tx });
-    }
+    ensure_worker(&mut workers, name, connect)?;
     lock(&CANCELS).insert(job, cancel.clone());
     let w = &workers[name];
     if w.tx.send(Cmd::Run { job, stmts, limits, cancel }).is_err() {
@@ -191,6 +189,25 @@ pub fn run(name: &str, connect: Option<String>, stmts: Vec<String>, limits: Limi
         return Err("la connessione si è chiusa".into());
     }
     Ok(job)
+}
+
+/// Avvia il thread della connessione `name` se non c'è: con la stringa `connect` (password
+/// compresa); una stringa `sqlite:percorso` apre SQLite incorporato invece di ODBC.
+fn ensure_worker(workers: &mut HashMap<String, Worker>, name: &str, connect: Option<String>) -> Result<(), String> {
+    if workers.contains_key(name) {
+        return Ok(());
+    }
+    let Some(cs) = connect else { return Err("connessione non aperta".into()) };
+    let (tx, rx) = channel();
+    let generation = NEXT.fetch_add(1, Ordering::Relaxed);
+    let owned = name.to_string();
+    let body: Box<dyn FnOnce() + Send> = match crate::entity::sql_catalog::sqlite_path(&cs).map(PathBuf::from) {
+        Some(path) => Box::new(move || sqlite::worker(owned, generation, path, rx)),
+        None => Box::new(move || worker(owned, generation, cs, rx)),
+    };
+    std::thread::Builder::new().name(format!("sql-{name}")).stack_size(STACK).spawn(body).map_err(|e| e.to_string())?;
+    workers.insert(name.to_string(), Worker { generation, tx });
+    Ok(())
 }
 
 /// Eventi arrivati per il lavoro `job` (svuota la coda).
@@ -239,9 +256,13 @@ fn worker(name: String, generation: u64, conn_str: String, rx: Receiver<Cmd>) {
             }
             drop(w);
             while let Ok(cmd) = rx.try_recv() {
-                if let Cmd::Run { job, .. } = cmd {
-                    emit(job, Ev::Error { stmt: 0, message: msg.clone() });
-                    emit(job, Ev::Finished { cancelled: false });
+                match cmd {
+                    Cmd::Run { job, .. } => {
+                        emit(job, Ev::Error { stmt: 0, message: msg.clone() });
+                        emit(job, Ev::Finished { cancelled: false });
+                    }
+                    Cmd::Catalog => catalog::finish(&name, Err(msg.clone())),
+                    Cmd::Close => {}
                 }
             }
             return;
@@ -249,7 +270,14 @@ fn worker(name: String, generation: u64, conn_str: String, rx: Receiver<Cmd>) {
     };
     let mut announced = false;
     while let Ok(cmd) = rx.recv() {
-        let Cmd::Run { job, stmts, limits, cancel } = cmd else { break };
+        let (job, stmts, limits, cancel) = match cmd {
+            Cmd::Run { job, stmts, limits, cancel } => (job, stmts, limits, cancel),
+            Cmd::Catalog => {
+                catalog::finish(&name, catalog::load_odbc(&conn));
+                continue;
+            }
+            Cmd::Close => break,
+        };
         if !announced {
             announced = true;
             emit(job, Ev::Connected(conn.database_management_system_name().unwrap_or_default()));
@@ -434,6 +462,9 @@ pub fn take_tests() -> Vec<TestResult> {
 
 /// Connessione di prova (bloccante): nome del DBMS o errore ripulito delle password.
 fn try_connect(conn_str: &str) -> Result<String, String> {
+    if let Some(path) = crate::entity::sql_catalog::sqlite_path(conn_str) {
+        return sqlite::try_open(std::path::Path::new(path));
+    }
     let opts = ConnectionOptions { login_timeout_sec: Some(LOGIN_TIMEOUT), ..Default::default() };
     let env = odbc_api::environment().map_err(|e| scrub_secrets(&e.to_string()))?;
     let conn = env.connect_with_connection_string(conn_str, opts).map_err(|e| scrub_secrets(&e.to_string()))?;

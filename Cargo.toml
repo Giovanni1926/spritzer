@@ -7,9 +7,12 @@ license = "Apache-2.0"
 build = "build.rs"
 
 [features]
-default = ["mermaid"]
+default = ["mermaid", "sqlite"]
 # Diagrammi Mermaid nell'anteprima Markdown (merman): ~19 MB in più sull'eseguibile release.
 mermaid = ["dep:merman"]
+# SQLite incorporato (rusqlite con la libreria C compilata da `cc`): connessioni `sqlite` a un
+# file senza driver ODBC (src/boundary/system/sql_sqlite.rs).
+sqlite = ["dep:rusqlite"]
 
 [dependencies]
 libghostty-vt = "0.2"
@@ -36,6 +39,9 @@ roxmltree = "0.21"
 # Windows, unixODBC/iODBC altrove), API sincrona e in UTF-16 su Windows. Senza le feature di
 # default: `prompt` porterebbe winit per il dialogo di connessione del driver.
 odbc-api = { version = "30", default-features = false, features = ["odbc_version_3_80"] }
+# SQLite incorporato (feature `sqlite`): `bundled` compila SQLite (pubblico dominio) con `cc`,
+# niente DLL né driver da installare.
+rusqlite = { version = "0.44", optional = true, default-features = false, features = ["bundled", "hooks", "column_decltype"] }
 
 # Adattatore Windows (src/boundary/platform/win32): solo su Windows, così entity, control e
 # widget restano compilabili per altri sistemi quando ci sarà il loro adattatore.
