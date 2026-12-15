@@ -1,0 +1,380 @@
+//! Elenco delle connessioni per gruppo, con la casella di ricerca in alto e i pulsanti «Nuova»,
+//! «Duplica» ed «Elimina» in basso: la colonna sinistra degli editor delle connessioni SSH e
+//! SQL (src/control/app/conn_editor.rs). Le righe le costruisce il chiamante (già filtrate con
+//! [`matches`]); qui stanno selezione, scorrimento, tasti, click e disegno.
+
+use super::form::{self, EditKey, LineEdit, Style};
+use crate::boundary::platform::gfx::{Draw, Font, hex};
+use crate::entity::i18n::tr;
+use crate::entity::layout::Rect;
+use crate::entity::theme::Theme;
+
+/// Riga dell'elenco.
+#[derive(Clone, Debug)]
+pub enum Row {
+    /// Titolo di un gruppo.
+    Header(String),
+    /// Voce selezionabile: `key` la identifica per il chiamante.
+    Item { key: usize, label: String, sub: String, swatch: Option<u32>, icon: &'static str },
+}
+
+impl Row {
+    fn key(&self) -> Option<usize> {
+        match self {
+            Row::Item { key, .. } => Some(*key),
+            Row::Header(_) => None,
+        }
+    }
+}
+
+/// `filter` (parole separate da spazi, senza maiuscole) compare tutto in uno dei testi.
+pub fn matches(filter: &str, hay: &[&str]) -> bool {
+    let all = hay.join(" ").to_lowercase();
+    filter.split_whitespace().all(|w| all.contains(&w.to_lowercase()))
+}
+
+/// Parte cliccabile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Search,
+    /// Cancella la ricerca (×).
+    Clear,
+    Row(usize),
+    Add,
+    Duplicate,
+    Delete,
+}
+
+/// Cosa deve fare il chiamante.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListAct {
+    None,
+    /// Il tasto scrive un carattere nella ricerca.
+    Char,
+    /// Selezione cambiata.
+    Select(usize),
+    /// Invio o doppio click: passare al modulo della voce.
+    Open(usize),
+    Add,
+    Duplicate,
+    Delete(usize),
+    /// Esc con la ricerca vuota: chiudere il pannello.
+    Close,
+}
+
+const SEARCH_H: f32 = 30.0;
+const HEADER_H: f32 = 28.0;
+const ITEM_H: f32 = 42.0;
+const BAR_H: f32 = 42.0;
+
+/// Geometria della colonna.
+#[derive(Clone, Debug, Default)]
+pub struct ListLayout {
+    pub search: Rect,
+    /// Area delle righe (scorre).
+    pub view: Rect,
+    /// Riquadro di ogni riga (stesso indice delle righe), già spostato dello scorrimento.
+    pub rows: Vec<Rect>,
+    pub buttons: Vec<(Part, Rect)>,
+    pub content_h: f32,
+}
+
+impl ListLayout {
+    pub fn hit(&self, rows: &[Row], x: f32, y: f32) -> Option<Part> {
+        if let Some((p, _)) = self.buttons.iter().find(|(_, r)| r.contains(x, y)) {
+            return Some(*p);
+        }
+        if self.search.contains(x, y) {
+            let clear = Rect::new(self.search.x + self.search.w - 26.0, self.search.y, 26.0, self.search.h);
+            return Some(if clear.contains(x, y) { Part::Clear } else { Part::Search });
+        }
+        if !self.view.contains(x, y) {
+            return None;
+        }
+        self.rows.iter().zip(rows).find(|(r, _)| r.contains(x, y)).and_then(|(_, row)| row.key()).map(Part::Row)
+    }
+
+    fn max_scroll(&self) -> f32 {
+        (self.content_h - self.view.h).max(0.0)
+    }
+}
+
+pub fn layout(rows: &[Row], r: Rect, scroll: f32, measure: &dyn Fn(&str) -> f32) -> ListLayout {
+    let search = Rect::new(r.x + 8.0, r.y + 8.0, r.w - 16.0, SEARCH_H);
+    let view = Rect::new(r.x, search.y + SEARCH_H + 8.0, r.w, (r.h - SEARCH_H - 16.0 - BAR_H).max(40.0));
+    let mut y = view.y - scroll;
+    let top = y;
+    let mut out = ListLayout { search, view, ..Default::default() };
+    for row in rows {
+        let h = if matches!(row, Row::Header(_)) { HEADER_H } else { ITEM_H };
+        out.rows.push(Rect::new(r.x + 4.0, y, r.w - 8.0, h));
+        y += h;
+    }
+    out.content_h = y - top + 4.0;
+    // Pulsanti in basso, divisi in parti uguali (almeno la larghezza dell'etichetta).
+    let labels = [(Part::Add, tr("+ Nuova")), (Part::Duplicate, tr("Duplica")), (Part::Delete, tr("Elimina"))];
+    let by = r.y + r.h - BAR_H + 6.0;
+    let avail = r.w - 16.0 - 12.0;
+    let natural: f32 = labels.iter().map(|(_, l)| form::button_w(l, measure)).sum();
+    let mut bx = r.x + 8.0;
+    for (p, l) in labels {
+        let w = form::button_w(l, measure) * (avail / natural).max(0.5);
+        out.buttons.push((p, Rect::new(bx, by, w, 30.0)));
+        bx += w + 6.0;
+    }
+    out
+}
+
+/// Stato della colonna.
+#[derive(Clone, Debug, Default)]
+pub struct ListState {
+    /// Voce selezionata (chiave del chiamante).
+    pub sel: usize,
+    pub search: LineEdit,
+    pub scroll: f32,
+    pub hover: Option<Part>,
+}
+
+impl ListState {
+    /// Indici delle voci selezionabili.
+    fn items(rows: &[Row]) -> Vec<usize> {
+        rows.iter().filter_map(Row::key).collect()
+    }
+
+    /// Selezione di `delta` voci più in là (frecce, PgSu/PgGiù), senza girare.
+    fn step(&mut self, rows: &[Row], delta: i32) -> ListAct {
+        let keys = Self::items(rows);
+        if keys.is_empty() {
+            return ListAct::None;
+        }
+        let i = keys.iter().position(|&k| k == self.sel).map_or(0, |i| (i as i32 + delta).clamp(0, keys.len() as i32 - 1) as usize);
+        if keys[i] == self.sel {
+            return ListAct::None;
+        }
+        self.sel = keys[i];
+        ListAct::Select(self.sel)
+    }
+
+    /// Tasto con il fuoco nell'elenco: frecce e Invio sulle voci, il resto va alla ricerca.
+    pub fn key(&mut self, rows: &[Row], vk: u16, ctrl: bool, shift: bool, alt: bool) -> ListAct {
+        let shortcut = ctrl && !alt;
+        match vk {
+            0x26 => self.step(rows, -1),
+            0x28 => self.step(rows, 1),
+            0x21 => self.step(rows, -8),
+            0x22 => self.step(rows, 8),
+            0x0D | 0x09 if !Self::items(rows).is_empty() => {
+                if !Self::items(rows).contains(&self.sel) {
+                    self.step(rows, 0);
+                }
+                ListAct::Open(self.sel)
+            }
+            0x1B if !self.search.text.is_empty() => {
+                self.search = LineEdit::default();
+                ListAct::None
+            }
+            0x1B => ListAct::Close,
+            0x4E if shortcut => ListAct::Add,
+            0x44 if shortcut => ListAct::Duplicate,
+            0x2E if self.search.text.is_empty() => ListAct::Delete(self.sel),
+            _ => match self.search.key(vk, shortcut, shift) {
+                EditKey::Char => ListAct::Char,
+                _ => ListAct::None,
+            },
+        }
+    }
+
+    /// Carattere scritto nella ricerca. `true` se il filtro è cambiato.
+    pub fn char(&mut self, c: char) -> bool {
+        self.search.char(c)
+    }
+
+    /// Click nella colonna.
+    pub fn click(&mut self, rows: &[Row], lay: &ListLayout, x: f32, y: f32, double: bool, measure: &dyn Fn(&str) -> f32) -> ListAct {
+        match lay.hit(rows, x, y) {
+            Some(Part::Search) => {
+                let p = form::caret_at(&self.search.text, x - lay.search.x - 28.0, measure);
+                self.search.move_to(p, false);
+                ListAct::None
+            }
+            Some(Part::Clear) => {
+                self.search = LineEdit::default();
+                ListAct::None
+            }
+            Some(Part::Row(k)) => {
+                self.sel = k;
+                if double { ListAct::Open(k) } else { ListAct::Select(k) }
+            }
+            Some(Part::Add) => ListAct::Add,
+            Some(Part::Duplicate) => ListAct::Duplicate,
+            Some(Part::Delete) => ListAct::Delete(self.sel),
+            None => ListAct::None,
+        }
+    }
+
+    pub fn wheel(&mut self, lay: &ListLayout, delta: i32) {
+        let step = if delta > 0 { -ITEM_H * 2.0 } else { ITEM_H * 2.0 };
+        self.scroll = (self.scroll + step).clamp(0.0, lay.max_scroll());
+    }
+
+    /// Scorre fino alla voce selezionata (con il titolo del gruppo sopra, se c'è).
+    pub fn reveal(&mut self, rows: &[Row], lay: &ListLayout) {
+        let Some(i) = rows.iter().position(|r| r.key() == Some(self.sel)) else { return };
+        let r = lay.rows[i];
+        let above = if i > 0 && matches!(rows[i - 1], Row::Header(_)) { HEADER_H } else { 0.0 };
+        if r.y - above < lay.view.y {
+            self.scroll -= lay.view.y - (r.y - above);
+        } else if r.y + r.h > lay.view.y + lay.view.h {
+            self.scroll += r.y + r.h - (lay.view.y + lay.view.h);
+        }
+        self.scroll = self.scroll.clamp(0.0, lay.max_scroll());
+    }
+
+    pub fn hover(&mut self, rows: &[Row], lay: &ListLayout, x: f32, y: f32) -> bool {
+        let h = lay.hit(rows, x, y);
+        let changed = h != self.hover;
+        self.hover = h;
+        changed
+    }
+}
+
+/// Disegna la colonna. `focused`: la tastiera è nell'elenco (caret nella ricerca).
+/// `can_edit`: la voce selezionata si può duplicare ed eliminare.
+pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLayout, focused: bool, can_edit: bool) {
+    // Ricerca.
+    let s = lay.search;
+    d.fill_round(s.x, s.y, s.w, s.h, 4.0, hex(t.bg));
+    let hov = matches!(st.hover, Some(Part::Search | Part::Clear));
+    d.outline(s.x, s.y, s.w, s.h, hex(if focused { t.accent } else if hov { t.muted } else { t.surface }), if focused { 1.5 } else { 1.0 });
+    d.ui_text("⌕", s.x + 8.0, s.y + 5.0, 18.0, 20.0, hex(t.muted));
+    let tx = s.x + 28.0;
+    let tw = s.w - 28.0 - 28.0;
+    d.push_clip(tx - 1.0, s.y, tw + 2.0, s.h);
+    if st.search.text.is_empty() {
+        d.ui_text("Cerca connessioni…", tx, s.y + 5.0, tw, 20.0, hex(t.muted).with_alpha(0.75));
+    } else {
+        d.text(&st.search.text, tx, s.y + 5.0, 2000.0, 20.0, hex(t.fg), Font::Ui);
+    }
+    if focused {
+        let (a, b) = st.search.sel();
+        if a < b {
+            let (xa, xb) = (d.r.ui_text_width(&st.search.text[..a]), d.r.ui_text_width(&st.search.text[..b]));
+            d.fill(tx + xa, s.y + 5.0, xb - xa, s.h - 10.0, hex(t.accent).with_alpha(0.3));
+        }
+        let cx = tx + d.r.ui_text_width(&st.search.text[..st.search.caret]);
+        d.fill(cx - 0.5, s.y + 6.0, 1.5, s.h - 12.0, hex(t.cursor));
+    }
+    d.pop_clip();
+    if !st.search.text.is_empty() {
+        let c = if st.hover == Some(Part::Clear) { t.fg } else { t.muted };
+        d.ui_text("×", s.x + s.w - 20.0, s.y + 5.0, 16.0, 20.0, hex(c));
+    }
+    // Righe.
+    let v = lay.view;
+    d.push_clip(v.x, v.y, v.w, v.h);
+    if !rows.iter().any(|r| r.key().is_some()) {
+        d.ui_text("Nessuna connessione trovata", v.x + 14.0, v.y + 10.0, v.w - 28.0, 20.0, hex(t.muted));
+    }
+    for (row, r) in rows.iter().zip(&lay.rows) {
+        if r.y > v.y + v.h || r.y + r.h < v.y {
+            continue;
+        }
+        match row {
+            Row::Header(g) => {
+                d.text(g, r.x + 10.0, r.y + 8.0, r.w - 20.0, 18.0, hex(t.accent), Font::Ui);
+            }
+            Row::Item { key, label, sub, swatch, icon } => {
+                let sel = *key == st.sel;
+                let hov = st.hover == Some(Part::Row(*key));
+                if sel {
+                    d.fill_round(r.x, r.y + 1.0, r.w, r.h - 2.0, 4.0, hex(t.surface));
+                    d.fill(r.x, r.y + 6.0, 3.0, r.h - 12.0, hex(if focused { t.accent } else { t.muted }));
+                } else if hov {
+                    d.fill_round(r.x, r.y + 1.0, r.w, r.h - 2.0, 4.0, hex(t.surface).with_alpha(0.45));
+                }
+                let mut x = r.x + 12.0;
+                if let Some(c) = swatch {
+                    d.fill_round(x, r.y + 8.0, 10.0, 10.0, 3.0, hex(*c));
+                    x += 16.0;
+                } else if !icon.is_empty() {
+                    d.ui_text(icon, x, r.y + 3.0, 16.0, 20.0, hex(t.muted));
+                    x += 18.0;
+                }
+                d.text(label, x, r.y + 3.0, r.x + r.w - x - 6.0, 20.0, hex(t.fg), Font::Ui);
+                d.text(sub, r.x + 12.0, r.y + 21.0, r.w - 18.0, 18.0, hex(t.muted), Font::Ui);
+            }
+        }
+    }
+    d.pop_clip();
+    if lay.content_h > v.h {
+        let th = (v.h * v.h / lay.content_h).max(20.0);
+        let ty = v.y + (v.h - th) * (st.scroll / lay.max_scroll()).clamp(0.0, 1.0);
+        d.fill_round(v.x + v.w - 5.0, ty, 3.0, th, 1.5, hex(t.surface));
+    }
+    // Pulsanti.
+    for (p, r) in &lay.buttons {
+        let (label, style, enabled) = match p {
+            Part::Add => ("+ Nuova", Style::Primary, true),
+            Part::Duplicate => ("Duplica", Style::Normal, can_edit),
+            _ => ("Elimina", Style::Danger, can_edit),
+        };
+        form::draw_button(d, t, *r, label, style, enabled, st.hover == Some(*p) && enabled, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows() -> Vec<Row> {
+        let item = |key: usize, label: &str| Row::Item { key, label: label.into(), sub: String::new(), swatch: None, icon: "" };
+        vec![item(0, "Generali"), Row::Header("Clienti".into()), item(1, "a"), item(2, "b"), Row::Header("Altro".into()), item(5, "c")]
+    }
+
+    #[test]
+    fn filter_words() {
+        assert!(matches("", &["x"]));
+        assert!(matches("PROD db", &["db-prod", "Clienti"]));
+        assert!(!matches("prod test", &["db-prod"]));
+    }
+
+    #[test]
+    fn keys_move_over_items_only() {
+        let r = rows();
+        let mut st = ListState::default();
+        assert_eq!(st.key(&r, 0x28, false, false, false), ListAct::Select(1));
+        assert_eq!(st.key(&r, 0x28, false, false, false), ListAct::Select(2));
+        assert_eq!(st.key(&r, 0x28, false, false, false), ListAct::Select(5));
+        assert_eq!(st.key(&r, 0x28, false, false, false), ListAct::None);
+        assert_eq!(st.key(&r, 0x21, false, false, false), ListAct::Select(0));
+        assert_eq!(st.key(&r, 0x0D, false, false, false), ListAct::Open(0));
+        assert_eq!(st.key(&r, 0x4E, true, false, false), ListAct::Add);
+        assert_eq!(st.key(&r, 0x2E, false, false, false), ListAct::Delete(0));
+        // Le lettere vanno alla ricerca; Esc la svuota, poi chiude.
+        assert_eq!(st.key(&r, 0x41, false, false, false), ListAct::Char);
+        st.char('a');
+        assert_eq!(st.key(&r, 0x2E, false, false, false), ListAct::None, "Canc modifica la ricerca");
+        assert_eq!(st.key(&r, 0x1B, false, false, false), ListAct::None);
+        assert!(st.search.text.is_empty());
+        assert_eq!(st.key(&r, 0x1B, false, false, false), ListAct::Close);
+    }
+
+    #[test]
+    fn clicks_and_scroll() {
+        let r = rows();
+        let m = |s: &str| s.chars().count() as f32 * 7.0;
+        let lay = layout(&r, Rect::new(0.0, 0.0, 240.0, 200.0), 0.0, &m);
+        let mut st = ListState::default();
+        let row = lay.rows[3];
+        assert_eq!(st.click(&r, &lay, row.x + 5.0, row.y + 5.0, false, &m), ListAct::Select(2));
+        assert_eq!(st.click(&r, &lay, row.x + 5.0, row.y + 5.0, true, &m), ListAct::Open(2));
+        let header = lay.rows[1];
+        assert_eq!(st.click(&r, &lay, header.x + 5.0, header.y + 5.0, false, &m), ListAct::None);
+        let (_, add) = lay.buttons[0];
+        assert_eq!(st.click(&r, &lay, add.x + 2.0, add.y + 2.0, false, &m), ListAct::Add);
+        st.sel = 5;
+        st.reveal(&r, &lay);
+        let i = r.iter().position(|x| x.key() == Some(5)).unwrap();
+        assert!(lay.rows[i].y + lay.rows[i].h - st.scroll <= lay.view.y + lay.view.h + 0.01);
+    }
+}

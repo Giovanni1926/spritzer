@@ -33,6 +33,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod browser_panel;
+mod conn_editor;
 mod git_glue;
 mod ime;
 mod links;
@@ -156,6 +157,8 @@ enum MenuCtx {
     SessionGroup(String),
     /// Menu del Modulo dell'API explorer (metodo, richiesta, ambiente).
     ApiForm,
+    /// Scelte di un campo dell'editor delle connessioni SSH/SQL (src/control/app/conn_editor.rs).
+    ConnForm,
 }
 
 /// Barra delle tab calcolata: tab visibili, pulsante del menu con tutti i terminali se non ci
@@ -670,7 +673,7 @@ impl App {
                     self.on_click(x, y);
                     self.begin_rename();
                 } else if self.settings.is_some() {
-                    self.settings_click(x, y);
+                    self.settings_click(x, y, true);
                 } else if self.forward_button(x, y, 0, true) {
                     // Inoltrato al programma con mouse reporting.
                 } else {
@@ -689,7 +692,7 @@ impl App {
                     return;
                 }
                 if self.settings.is_some() {
-                    self.settings_click(x, y);
+                    self.settings_click(x, y, false);
                 } else if self.mods.ctrl && !self.mods.shift && self.open_link(x, y) {
                     // Ctrl+click su un link: apertura, nessuna selezione.
                 } else if self.forward_button(x, y, 0, true) {
@@ -703,6 +706,12 @@ impl App {
     }
 
     fn on_mouse_up(&mut self, button: MouseButton, x: f32, y: f32) {
+        if button == MouseButton::Left
+            && let Some(p) = self.conn_page()
+        {
+            self.conn_mouse_up(p);
+            return;
+        }
         if button == MouseButton::Left && self.selecting.is_some() {
             self.selection_release(x, y);
         } else if self.mouse_forward.is_some() {
@@ -1482,6 +1491,7 @@ impl App {
                 self.explorer.form_menu(id);
                 self.relayout();
             }
+            MenuCtx::ConnForm => self.conn_menu_chosen(id),
         }
         self.invalidate();
     }
@@ -1537,6 +1547,11 @@ impl App {
         }
         if self.divider_drag.is_some() {
             self.drag_divider(x, y);
+            return;
+        }
+        // Editor delle connessioni: hover e trascinamento nei campi.
+        if let Some(p) = self.conn_page() {
+            self.conn_mouse_move(p, x, y);
             return;
         }
         if self.browser_drag {
@@ -1599,6 +1614,9 @@ impl App {
         }
         if let Some(p) = &self.ws_picker {
             return Some(if p.over_row(x, y) { CursorKind::Hand } else { CursorKind::Arrow });
+        }
+        if let Some(p) = self.conn_page() {
+            return Some(self.conn_cursor(p, x, y));
         }
         if self.settings.is_none() && (self.ws_selector_rect().contains(x, y) || self.ws_toggle_at(x, y) || self.ws_add_at(x, y)) {
             return Some(CursorKind::Hand);
@@ -2907,6 +2925,13 @@ impl App {
         if self.ws_picker.is_some() {
             return;
         }
+        // Editor delle connessioni SSH/SQL: i caratteri vanno al campo o alla ricerca.
+        if let Some(p) = self.conn_page() {
+            if !sys && let Some(c) = char::from_u32(unit as u32) {
+                self.conn_char(p, c);
+            }
+            return;
+        }
         // Editor attivo (src/boundary/ui/explorer): i caratteri vanno al file (anche le coppie surrogate).
         if self.rename.is_none() && self.settings.is_none() && self.menu.is_none() && self.launcher.is_none() && !self.prefix && !sys && self.explorer.char_unit(unit) {
             self.invalidate();
@@ -2989,12 +3014,8 @@ impl App {
             return;
         }
         if self.settings.is_some() {
-            if self.settings_page == SETTINGS_PAGE_SSH {
-                self.ssh_wheel(delta);
-                self.invalidate();
-            } else if self.settings_page == SETTINGS_PAGE_SQL {
-                self.sql_wheel(delta);
-                self.invalidate();
+            if let Some(p) = self.conn_page() {
+                self.conn_wheel(p, x, y, delta);
             }
             return;
         }
@@ -3162,6 +3183,7 @@ impl App {
 
     /// PgSu/PgGiù o click su una scheda: cambia scheda del pannello impostazioni.
     fn settings_switch_page(&mut self, page: usize) {
+        self.conn_leave();
         self.settings_page = page % SETTINGS_PAGES.len();
         if self.settings_page == SETTINGS_PAGE_SSH {
             self.ssh_page_opened();
@@ -3359,11 +3381,20 @@ impl App {
     fn settings_key(&mut self, vk: u16) -> bool {
         let Some(row) = self.settings else { return false };
         let pages = SETTINGS_PAGES.len();
+        // Schede SSH e SQL: la tastiera va all'editor delle connessioni (PgSu/PgGiù cambiano
+        // scheda solo dall'elenco); i caratteri restano per il campo o la ricerca.
+        if let Some(p) = self.conn_page()
+            && !(matches!(vk, 0x21 | 0x22) && !self.conn_in_form(p))
+        {
+            if !self.conn_key(p, vk) {
+                self.eat_char();
+            }
+            self.invalidate();
+            return true;
+        }
         match vk {
             0x21 => self.settings_switch_page(self.settings_page + pages - 1), // PgSu
             0x22 => self.settings_switch_page(self.settings_page + 1),         // PgGiù
-            _ if self.settings_page == SETTINGS_PAGE_SSH => self.ssh_key(vk),
-            _ if self.settings_page == SETTINGS_PAGE_SQL => self.sql_key(vk),
             0x1B | 0x0D => self.settings = None, // Esc, Invio
             0x26 => self.settings = Some((row + self.settings_rows().len() - 1) % self.settings_rows().len()),
             0x28 | 0x09 => self.settings = Some((row + 1) % self.settings_rows().len()),
@@ -3386,14 +3417,21 @@ impl App {
 
     fn settings_rect(&self) -> Rect {
         let (w, h) = self.client_dip();
+        // Schede SSH e SQL: pannello più grande per elenco e modulo affiancati.
+        if matches!(self.settings_page, SETTINGS_PAGE_SSH | SETTINGS_PAGE_SQL) {
+            let pw = 1040.0_f32.min(w - 40.0).max(320.0);
+            let ph = 760.0_f32.min(h - 20.0).max(300.0);
+            return Rect::new((w - pw) / 2.0, ((h - ph) / 2.0).max(10.0), pw, ph);
+        }
         let pw = 560.0_f32.min(w - 40.0);
         let ph = 70.0 + SETTINGS_ROWS.len().max(SANDBOX_ROWS.len()) as f32 * self.settings_pitch() + 54.0;
         Rect::new((w - pw) / 2.0, ((h - ph) / 2.0).max(10.0), pw, ph)
     }
 
-    fn settings_click(&mut self, x: f32, y: f32) {
+    fn settings_click(&mut self, x: f32, y: f32, double: bool) {
         let r = self.settings_rect();
         if !r.contains(x, y) {
+            self.conn_leave();
             self.settings = None;
             self.invalidate();
             return;
@@ -3402,14 +3440,8 @@ impl App {
             self.settings_switch_page(page);
             return;
         }
-        if self.settings_page == SETTINGS_PAGE_SSH {
-            self.ssh_click(x, y, r);
-            self.invalidate();
-            return;
-        }
-        if self.settings_page == SETTINGS_PAGE_SQL {
-            self.sql_click(x, y, r);
-            self.invalidate();
+        if let Some(p) = self.conn_page() {
+            self.conn_click(p, x, y, double);
             return;
         }
         let row = ((y - r.y - 60.0) / self.settings_pitch()).floor();
@@ -3429,6 +3461,20 @@ impl App {
     // ---------- disegno ----------
 
     fn paint(&mut self) {
+        // Editor delle connessioni SSH/SQL (src/control/app/conn_editor.rs): prima dei prestiti del frame.
+        let ssh_view = match self.conn_page() {
+            Some(p @ conn_editor::Page::Ssh) => Some(self.conn_view(
+                p,
+                "↑↓ scegli · Invio modifica · scrivi per cercare · Ctrl+N nuova · Ctrl+D duplica · Canc elimina · PgSu/PgGiù scheda · Esc chiude",
+                "Password e passphrase non vengono salvate: le chiede ssh nel terminale (o usa ssh-agent)",
+            )),
+            Some(p @ conn_editor::Page::Sql) => Some(self.conn_view(
+                p,
+                "↑↓ scegli · Invio modifica · scrivi per cercare · Ctrl+N nuova · Ctrl+D duplica · Canc elimina · PgSu/PgGiù scheda · Esc chiude",
+                "Le password non vanno in config.toml: stanno nella Gestione credenziali di Windows",
+            )),
+            None => None,
+        };
         // Menu, launcher o pannelli aperti sopra il browser: il browser lascia libere quelle aree.
         self.sync_browser_cutouts();
         // Git: cartella del pane attivo e dei workspace al thread di aggiornamento (src/control/app/git_glue.rs).
@@ -3498,12 +3544,6 @@ impl App {
         let settings_pitch = self.settings_pitch();
         let settings_rows = self.settings_rows();
         let settings_tabs = settings.as_ref().map(|(_, r, _)| (self.settings_page, self.settings_tab_rects(*r)));
-        let ssh_view = match self.settings_page {
-            _ if self.settings.is_none() => None,
-            SETTINGS_PAGE_SSH => Some(self.ssh_view()),
-            SETTINGS_PAGE_SQL => Some(self.sql_view()),
-            _ => None,
-        };
         let browser_errors_view = self.browser_errors.view(&browser::console_errors(), client_w, client_h);
         let sub_panel_view = self.sub_panel_view(client_w, client_h);
         // Radice dell'albero: cartella del pane attivo, o del workspace se non ha terminali.
@@ -3725,8 +3765,8 @@ impl App {
                     }
                 }
             }
-            if let (Some(v), Some((_, r, _))) = (&ssh_view, &settings) {
-                ssh_settings::draw(d, t, *r, v);
+            if let (Some(v), Some(_)) = (&ssh_view, &settings) {
+                conn_editor::draw(d, t, v);
             } else if let Some((sel, r, values)) = &settings {
                 for (i, label) in settings_rows.iter().enumerate() {
                     let ry = r.y + 60.0 + i as f32 * settings_pitch;

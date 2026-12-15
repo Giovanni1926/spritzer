@@ -400,10 +400,13 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [ ] SQLite incorporato (`rusqlite` con `bundled`, feature di Cargo `sqlite`): connessioni a file `.db`/`.sqlite` senza driver ODBC
   - [ ] Explorer del database a destra dell'editor SQL: schemi, tabelle, viste, colonne (con tipo) dal catalogo (`SQLTables`/`SQLColumns`, `sqlite_master`), espandibile, aggiorna; doppio click inserisce il nome nell'editor; menu «SELECT TOP 100»
   - [ ] Completamento di tabelle e colonne nell'editor SQL dal catalogo della connessione scelta
-- [ ] Editor delle connessioni SSH e SQL più semplici da usare (al posto dell'elenco di righe chiave/valore nel pannello impostazioni)
-  - [ ] Modulo a campi con etichette, segnaposto ed esempi, campi raggruppati (Generale, Server, Autenticazione, Avanzate), validazione in linea, campi che compaiono solo quando servono (es. SID solo per Oracle)
-  - [ ] Scelte (driver, motore, autenticazione, gruppo) con menu a tendina invece del ciclo con Invio
-  - [ ] Pulsanti chiari (Prova connessione con esito visibile, Salva password, Apri, Elimina) e anteprima della riga di comando o della stringa di connessione
+- [X] Editor delle connessioni SSH e SQL più semplici da usare (al posto dell'elenco di righe chiave/valore nel pannello impostazioni) (da verificare)
+  - [X] Due colonne nelle schede SSH e SQL: a sinistra l'elenco per gruppo con ricerca, «+ Nuova», «Duplica», «Elimina» e la voce «Impostazioni generali»; a destra il modulo della voce scelta; pannello più grande per queste due schede (da verificare)
+  - [X] Modulo a campi con etichette, segnaposto ed esempi, campi raggruppati (Generale, Server, Autenticazione, Avanzate), validazione in linea, campi che compaiono solo quando servono (es. SID solo per Oracle) (da verificare)
+  - [X] Modifica nel campo stesso (caret, selezione, Ctrl+A/C/X/V/Z, Tab/Maiusc+Tab, Invio conferma, Esc annulla) al posto dei dialoghi modali; un unico widget di modulo per i due editor (`src/boundary/ui/form.rs`) (da verificare)
+  - [X] Scelte (driver, motore, autenticazione, gruppo, collegamento driver/DSN, file chiave SSH) con menu a tendina invece del ciclo con Invio; «Sfoglia…» per file chiave, eseguibile ssh e file SQLite (da verificare)
+  - [X] Pulsanti chiari (Prova connessione con esito visibile, Salva password, Apri, Elimina) e anteprima della riga di comando o della stringa di connessione (da verificare)
+  - [X] Mouse e tastiera, hover e fuoco visibili, colori del tema, testi tradotti (da verificare)
 
 ## Rilascio
 - [ ] Prima versione pubblica 0.1.0, installabile con `irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1 | iex`

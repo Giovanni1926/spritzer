@@ -43,7 +43,8 @@ girano.
 | `app` | `App`: riceve gli `Event`, decide usando le entity, chiede ai boundary di mostrare |
 | `pty` | coda `Inbox` fra i thread dei processi e il thread UI |
 | `workspace` | workspace, programmi da avviare, colonne laterali (WORKSPACE e albero a sinistra; AGENTI a destra) |
-| `app/ssh_settings` | scheda «SSH» del pannello impostazioni (connessioni per gruppo) |
+| `app/conn_editor` | editor delle connessioni delle schede «SSH» e «SQL»: elenco a sinistra, modulo a destra, tasti, mouse, menu delle scelte |
+| `app/ssh_settings` | scheda «SSH» del pannello impostazioni (connessioni per gruppo, host di `~/.ssh/config`) |
 | `app/sql_settings` | scheda «SQL» del pannello impostazioni (connessioni per gruppo, driver ODBC, prova, password) |
 
 **Boundary** (`src/boundary`): interfaccia utente, sistemi esterni e sistema operativo.
@@ -54,6 +55,8 @@ Per l'SQL: `system/sql` esegue le query via ODBC (`odbc-api`, portabile: driver 
 Windows, unixODBC/iODBC altrove), un thread per connessione aperta, risveglio `Wake::Sql`;
 `ui/explorer/sql_panel` è la barra SQL e il pannello «Risultati» sotto l'editor dei `.sql`;
 `platform::secrets` tiene le password.
+Gli editor delle connessioni usano due widget generici di `ui`: `ui/form` (modulo a campi con
+modifica in linea, validazione, scelte e pulsanti) e `ui/conn_list` (elenco per gruppo con ricerca).
 
 ## Regole di dipendenza
 

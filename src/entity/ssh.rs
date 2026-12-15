@@ -128,28 +128,6 @@ impl SshConfig {
     pub fn group_names(&self) -> Vec<String> {
         self.groups().into_iter().map(|(g, _)| g).filter(|g| !g.is_empty()).collect()
     }
-
-    /// Gruppo successivo (o precedente, `delta` < 0) a `current` fra quelli esistenti più
-    /// «senza gruppo» (stringa vuota): per spostare una connessione da un gruppo all'altro.
-    pub fn next_group(&self, current: &str, delta: i32) -> String {
-        let mut all = vec![String::new()];
-        all.extend(self.group_names());
-        let i = all.iter().position(|g| g.eq_ignore_ascii_case(current.trim())).unwrap_or(0);
-        all[(i as i32 + delta).rem_euclid(all.len() as i32) as usize].clone()
-    }
-
-    /// Keep-alive successivo fra [`KEEPALIVE_STEPS`] (un valore scritto a mano riparte dal più vicino).
-    pub fn next_keepalive(&self, delta: i32) -> u32 {
-        let n = KEEPALIVE_STEPS.len() as i32;
-        let i = KEEPALIVE_STEPS.iter().position(|&s| s >= self.keepalive).unwrap_or(KEEPALIVE_STEPS.len()) as i32;
-        let exact = KEEPALIVE_STEPS.get(i as usize) == Some(&self.keepalive);
-        let j = match (exact, delta > 0) {
-            (true, _) => i + delta.signum(),
-            (false, true) => i,
-            (false, false) => i - 1,
-        };
-        KEEPALIVE_STEPS[j.rem_euclid(n) as usize]
-    }
 }
 
 impl SshConnection {
@@ -465,9 +443,6 @@ mod tests {
         assert_eq!(names, ["casa", "Lavoro", ""]);
         assert_eq!(g[1].1, [1, 3]);
         assert_eq!(g[2].1, [0, 4]);
-        assert_eq!(s.next_group("", 1), "casa");
-        assert_eq!(s.next_group("LAVORO", 1), "");
-        assert_eq!(s.next_group("", -1), "Lavoro");
     }
 
     #[test]
@@ -478,9 +453,6 @@ mod tests {
         assert_eq!(s.resolve("srv").host, "1.2.3.4");
         assert_eq!(s.resolve("alias").destination(), "alias");
         assert_eq!(s.executable(), DEFAULT_EXECUTABLE);
-        let k = |v: u32, d: i32| SshConfig { keepalive: v, ..Default::default() }.next_keepalive(d);
-        assert_eq!((k(0, 1), k(0, -1), k(120, 1), k(30, -1)), (10, 120, 0, 15));
-        assert_eq!((k(20, 1), k(20, -1)), (30, 15));
         assert_eq!(split_options(" A=1; B=2 ;; "), ["A=1", "B=2"]);
         assert_eq!(join_options(&split_options("A=1;B=2")), "A=1; B=2");
     }
