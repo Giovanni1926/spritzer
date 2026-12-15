@@ -55,6 +55,8 @@ pub enum Lang {
     Batch,
     /// Richieste HTTP (`.http`, `.rest`) dell'API explorer.
     Http,
+    /// Query SQL (`.sql`): dialetto comune a SQL Server, PostgreSQL, MySQL, Oracle, SQLite.
+    Sql,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +71,11 @@ pub enum Delim {
     Raw(u8),
     /// Here-string PowerShell `@"…"@` / `@'…'@`.
     Here(u8),
+    /// Stringa SQL `'…'` (o identificatore `"…"`) che continua alla riga dopo (byte della
+    /// virgoletta; la virgoletta raddoppiata è un carattere della stringa).
+    SqlQuote(u8),
+    /// Dollar-quoting di PostgreSQL `$tag$…$tag$` (lunghezza del tag, 0 = `$$`).
+    Dollar(u8),
 }
 
 /// Stato a inizio riga.
@@ -120,6 +127,7 @@ impl Lang {
             "sh" | "bash" | "zsh" | "fish" | "shell" | "console" | "dockerfile" | "mk" => Lang::Shell,
             "bat" | "cmd" | "batch" => Lang::Batch,
             "http" | "rest" => Lang::Http,
+            "sql" | "ddl" | "dml" | "pgsql" | "plsql" | "tsql" | "mysql" | "sqlite" | "psql" => Lang::Sql,
             _ => Lang::Plain,
         }
     }
@@ -144,6 +152,7 @@ impl Lang {
             Lang::Shell => "Shell",
             Lang::Batch => "Batch",
             Lang::Http => "HTTP",
+            Lang::Sql => "SQL",
         }
     }
 }
@@ -187,6 +196,7 @@ pub fn highlight(lang: Lang, line: &str, st: State) -> (Vec<Span>, State) {
         Lang::Css => css(line, st, &mut out),
         Lang::Batch => batch(line, &mut out),
         Lang::Http => http(line, st, &mut out),
+        Lang::Sql => sql(line, st, &mut out),
         _ => code(spec(lang), lang, line, 0, st, &mut out),
     };
     (out, st)
@@ -541,6 +551,8 @@ fn delim_end(b: &[u8], i: usize, d: Delim) -> Option<usize> {
             None
         }
         Delim::Here(q) => (i == 0 && b.starts_with(&[q, b'@'])).then_some(2),
+        Delim::SqlQuote(q) => sql_quote_end(b, i, q),
+        Delim::Dollar(len) => dollar_end(b, i, len as usize),
     }
 }
 
@@ -808,6 +820,218 @@ fn code(s: &Spec, lang: Lang, line: &str, from: usize, st: State, out: &mut Vec<
             } else if s.cap_types && w.as_bytes()[0].is_ascii_uppercase() {
                 Tok::Type
             } else if lang == Lang::PowerShell && w.contains('-') {
+                Tok::Func
+            } else {
+                Tok::Text
+            };
+            if tok != Tok::Text {
+                out.push((i, end, tok));
+            }
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+    State::Normal
+}
+
+// ---------- SQL ----------
+
+/// Parole chiave SQL (minuscole; il confronto non distingue maiuscole): standard più le più
+/// comuni di T-SQL, PL/pgSQL, MySQL e Oracle.
+const SQL_KW: &[&str] = &[
+    "add", "all", "alter", "and", "any", "as", "asc", "begin", "between", "by", "cascade", "case", "check", "column",
+    "commit", "constraint", "create", "cross", "database", "declare", "default", "delete", "desc", "distinct", "drop", "else",
+    "end", "except", "exec", "execute", "exists", "fetch", "first", "for", "foreign", "from", "full", "function", "go", "grant",
+    "group", "having", "if", "ilike", "in", "index", "inner", "insert", "intersect", "into", "is", "join", "key", "language",
+    "lateral", "left", "like", "limit", "merge", "natural", "next", "not", "nulls", "of", "offset", "on", "only", "or",
+    "order", "outer", "over", "partition", "primary", "procedure", "references", "replace", "returning", "returns", "revoke",
+    "right", "rollback", "row", "rows", "schema", "select", "set", "table", "then", "to", "top", "transaction", "trigger",
+    "truncate", "union", "unique", "update", "use", "using", "values", "view", "when", "where", "while", "window", "with",
+    "return", "print", "raise", "loop", "elsif", "elseif", "do", "temporary", "temp", "identity", "auto_increment",
+    "autoincrement", "pragma", "explain", "analyze", "vacuum", "show", "describe", "nocount", "output", "inserted", "deleted",
+    "matched", "recursive", "materialized", "sequence", "comment", "conflict", "nothing", "collate", "escape",
+];
+
+const SQL_TYPES: &[&str] = &[
+    "bigint", "binary", "bit", "blob", "bool", "boolean", "char", "character", "clob", "date", "datetime", "datetime2",
+    "datetimeoffset", "dec", "decimal", "double", "float", "image", "int", "integer", "interval", "json", "jsonb", "money",
+    "nchar", "ntext", "number", "numeric", "nvarchar", "nvarchar2", "precision", "real", "serial", "bigserial", "smallint",
+    "smalldatetime", "text", "time", "timestamp", "timestamptz", "tinyint", "uniqueidentifier", "uuid", "varbinary", "varchar",
+    "varchar2", "xml", "bytea", "mediumint", "longtext", "mediumtext", "tinytext", "enum", "rowid", "zone", "varying",
+];
+
+const SQL_CONSTS: &[&str] = &["null", "true", "false", "unknown", "current_date", "current_time", "current_timestamp", "current_user"];
+
+/// Fine (esclusa) di una stringa SQL chiusa da `q` a partire da `i`: la virgoletta raddoppiata
+/// (`''`, `""`) è un carattere; nessun escape con `\`. None se non si chiude sulla riga.
+fn sql_quote_end(b: &[u8], mut i: usize, q: u8) -> Option<usize> {
+    while i < b.len() {
+        if b[i] == q {
+            if b.get(i + 1) == Some(&q) {
+                i += 2;
+                continue;
+            }
+            return Some(i + 1);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Tag di dollar-quoting che inizia in `i` (`$$` o `$nome$`): lunghezza del nome.
+fn dollar_tag(b: &[u8], i: usize) -> Option<usize> {
+    if b.get(i) != Some(&b'$') {
+        return None;
+    }
+    let mut j = i + 1;
+    while j < b.len() && (b[j].is_ascii_alphabetic() || b[j] == b'_' || (j > i + 1 && b[j].is_ascii_digit())) {
+        j += 1;
+    }
+    (b.get(j) == Some(&b'$')).then_some(j - i - 1)
+}
+
+/// Fine (esclusa) di un blocco dollar-quoted con tag lungo `len`, cercata da `i`.
+fn dollar_end(b: &[u8], mut i: usize, len: usize) -> Option<usize> {
+    while i < b.len() {
+        if b[i] == b'$' && dollar_tag(b, i) == Some(len) {
+            return Some(i + len + 2);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// SQL: commenti `--` e `/* */`, stringhe `'…'` (anche `N'…'`, `E'…'`), identificatori quotati
+/// `"…"`, `[…]`, `` `…` ``, dollar-quoting, variabili `@x`/`:x`/`$1`, numeri, parole chiave,
+/// tipi e costanti senza distinzione di maiuscole, funzioni (nome seguito da `(`).
+fn sql(line: &str, st: State, out: &mut Vec<Span>) -> State {
+    let b = line.as_bytes();
+    let n = b.len();
+    let mut i = 0;
+    match st {
+        State::Comment(_) => {
+            let (end, d) = block_end(b, 0, "/*", "*/", false, 1);
+            out.push((0, end, Tok::Comment));
+            if d > 0 {
+                return st;
+            }
+            i = end;
+        }
+        State::Str(d) => match delim_end(b, 0, d) {
+            Some(end) => {
+                let tok = if d == Delim::SqlQuote(b'"') { Tok::Key } else { Tok::Str };
+                out.push((0, end, tok));
+                i = end;
+            }
+            None => {
+                let tok = if d == Delim::SqlQuote(b'"') { Tok::Key } else { Tok::Str };
+                out.push((0, n, tok));
+                return st;
+            }
+        },
+        _ => {}
+    }
+    while i < n {
+        let c = b[i];
+        let rest = &b[i..];
+        let prev = if i > 0 { b[i - 1] } else { b' ' };
+        if rest.starts_with(b"--") {
+            out.push((i, n, Tok::Comment));
+            return State::Normal;
+        }
+        if rest.starts_with(b"/*") {
+            let (end, d) = block_end(b, i + 2, "/*", "*/", false, 1);
+            out.push((i, end, Tok::Comment));
+            if d > 0 {
+                return State::Comment(1);
+            }
+            i = end;
+            continue;
+        }
+        // Prefissi di stringa: N'…' (Unicode T-SQL), E'…' (escape PostgreSQL), X'…'/B'…'.
+        if matches!(c.to_ascii_uppercase(), b'N' | b'E' | b'X' | b'B') && b.get(i + 1) == Some(&b'\'') && !is_ident(prev) {
+            out.push((i, i + 1, Tok::Str));
+            i += 1;
+            continue;
+        }
+        if c == b'\'' || c == b'"' {
+            let tok = if c == b'"' { Tok::Key } else { Tok::Str };
+            match sql_quote_end(b, i + 1, c) {
+                Some(end) => {
+                    out.push((i, end, tok));
+                    i = end;
+                }
+                None => {
+                    out.push((i, n, tok));
+                    return State::Str(Delim::SqlQuote(c));
+                }
+            }
+            continue;
+        }
+        if c == b'[' || c == b'`' {
+            let close = if c == b'[' { b']' } else { b'`' };
+            let end = b[i + 1..].iter().position(|&x| x == close).map_or(n, |p| i + p + 2);
+            out.push((i, end, Tok::Key));
+            i = end;
+            continue;
+        }
+        if c == b'$' {
+            if let Some(len) = dollar_tag(b, i) {
+                let body = i + len + 2;
+                match dollar_end(b, body, len) {
+                    Some(end) => {
+                        out.push((i, end, Tok::Str));
+                        i = end;
+                    }
+                    None => {
+                        out.push((i, n, Tok::Str));
+                        return State::Str(Delim::Dollar(len.min(255) as u8));
+                    }
+                }
+                continue;
+            }
+            // Parametri posizionali `$1`.
+            if b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+                let end = ident_end(b, i + 1, false);
+                out.push((i, end, Tok::Attr));
+                i = end;
+                continue;
+            }
+        }
+        // Variabili `@x`, `@@ROWCOUNT` (T-SQL, MySQL) e parametri `:nome` (non `::tipo`).
+        if (c == b'@' && b.get(i + 1).is_some_and(|&x| is_ident(x) || x == b'@'))
+            || (c == b':' && prev != b':' && b.get(i + 1).is_some_and(|&x| x.is_ascii_alphabetic() || x == b'_'))
+        {
+            let start = if b.get(i + 1) == Some(&b'@') { i + 2 } else { i + 1 };
+            let end = ident_end(b, start, false);
+            out.push((i, end, Tok::Attr));
+            i = end;
+            continue;
+        }
+        if c.is_ascii_digit() && !is_ident(prev) {
+            let mut j = i;
+            while j < n && (is_ident(b[j]) || (b[j] == b'.' && b.get(j + 1).is_some_and(u8::is_ascii_digit))) {
+                j += 1;
+            }
+            out.push((i, j, Tok::Num));
+            i = j;
+            continue;
+        }
+        if is_ident(c) {
+            let end = ident_end(b, i, false);
+            let w = &line[i..end];
+            let next = line[end..].trim_start().as_bytes().first().copied();
+            // Un nome dopo `.` è una colonna o una tabella, mai una parola chiave.
+            let tok = if prev == b'.' {
+                Tok::Text
+            } else if kw_match(SQL_KW, w, true) {
+                Tok::Keyword
+            } else if kw_match(SQL_CONSTS, w, true) {
+                Tok::Const
+            } else if kw_match(SQL_TYPES, w, true) {
+                Tok::Type
+            } else if next == Some(b'(') {
                 Tok::Func
             } else {
                 Tok::Text
@@ -1397,6 +1621,40 @@ mod tests {
         assert_eq!(of(Lang::Rust, l, Tok::Num), ["42"]);
         assert_eq!(of(Lang::Rust, l, Tok::Comment), ["// fine"]);
         assert_eq!(of(Lang::Rust, "fn f<'a>(x: &'a str)", Tok::Attr), ["'a", "'a"]);
+    }
+
+    #[test]
+    fn sql_tokens() {
+        let l = "SELECT u.id, COUNT(*) AS n, N'Città' FROM [dbo].[utenti] u WHERE u.\"stato\" = 'it''s' AND x > 1.5 -- nota";
+        assert_eq!(of(Lang::Sql, l, Tok::Keyword), ["SELECT", "AS", "FROM", "WHERE", "AND"]);
+        assert_eq!(of(Lang::Sql, l, Tok::Func), ["COUNT"]);
+        assert_eq!(of(Lang::Sql, l, Tok::Str), ["N", "'Città'", "'it''s'"]);
+        assert_eq!(of(Lang::Sql, l, Tok::Key), ["[dbo]", "[utenti]", "\"stato\""]);
+        assert_eq!(of(Lang::Sql, l, Tok::Num), ["1.5"]);
+        assert_eq!(of(Lang::Sql, l, Tok::Comment), ["-- nota"]);
+        assert_eq!(of(Lang::Sql, "select id from t where a is null and b::int = :p and c = @v and d = $1", Tok::Attr), [":p", "@v", "$1"]);
+        assert_eq!(of(Lang::Sql, "create table t (id int, nome varchar(80), x.select)", Tok::Type), ["int", "varchar"]);
+        assert_eq!(of(Lang::Sql, "SELECT NULL, true", Tok::Const), ["NULL", "true"]);
+        assert_eq!(Lang::from_path(std::path::Path::new("q.SQL")), Lang::Sql);
+    }
+
+    #[test]
+    fn sql_multiline_states() {
+        let (_, st) = highlight(Lang::Sql, "select 1; /* inizio", State::Normal);
+        assert_eq!(st, State::Comment(1));
+        let (spans, st) = highlight(Lang::Sql, "fine */ select", st);
+        assert_eq!((spans[0], spans[1], st), ((0, 7, Tok::Comment), (8, 14, Tok::Keyword), State::Normal));
+        let (_, st) = highlight(Lang::Sql, "insert into t values ('riga uno", State::Normal);
+        assert_eq!(st, State::Str(Delim::SqlQuote(b'\'')));
+        let (spans, st) = highlight(Lang::Sql, "riga '' due') ;", st);
+        assert_eq!((spans[0], st), ((0, 12, Tok::Str), State::Normal));
+        let (_, st) = highlight(Lang::Sql, "create function f() returns int as $body$", State::Normal);
+        assert_eq!(st, State::Str(Delim::Dollar(4)));
+        let (_, st) = highlight(Lang::Sql, "  select $$ dentro $$;", st);
+        assert_eq!(st, State::Str(Delim::Dollar(4)));
+        let (spans, st) = highlight(Lang::Sql, "$body$ language sql;", st);
+        assert_eq!((spans[0], spans[1], st), ((0, 6, Tok::Str), (7, 15, Tok::Keyword), State::Normal));
+        assert_eq!(of(Lang::Sql, "select $$a$$, $t$b$t$", Tok::Str), ["$$a$$", "$t$b$t$"]);
     }
 
     #[test]
