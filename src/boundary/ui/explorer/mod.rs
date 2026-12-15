@@ -24,6 +24,9 @@ mod image;
 mod preview;
 pub mod sessions_section;
 mod sql_panel;
+mod sql_complete;
+mod sql_hooks;
+mod sql_schema;
 
 use crate::entity::file_tree as tree;
 use crate::entity::workdoc::{DocKind, OpenDoc};
@@ -91,6 +94,8 @@ enum Drag {
     Form,
     /// Divisore o selezione nel pannello risultati SQL (lo gestisce `sql_panel`).
     Sql,
+    /// Bordo sinistro dell'explorer del database (lo gestisce `sql_schema`).
+    Schema,
 }
 
 /// Azione della sezione SESSIONI da eseguire in `App` (aprire terminali è compito suo).
@@ -192,6 +197,10 @@ pub struct Explorer {
     menu: Option<(Menu, f32, f32)>,
     /// Sezione `[sql]` di `config.toml` (connessioni dei file `.sql`), aggiornata da `App`.
     sql_cfg: crate::entity::sql::SqlConfig,
+    /// Explorer del database a destra dei file `.sql` e completamento dei nomi (`sql_schema.rs`,
+    /// `sql_complete.rs`, agganci in `sql_hooks.rs`).
+    schema: sql_schema::SchemaView,
+    complete: Option<sql_complete::Popup>,
 }
 
 /// Messaggio modale sulla finestra principale, nei colori del tema (`Cancel` se non c'è ancora
@@ -229,6 +238,8 @@ impl Explorer {
             caret: false,
             menu: None,
             sql_cfg: Default::default(),
+            schema: Default::default(),
+            complete: None,
         }
     }
 
@@ -309,6 +320,7 @@ impl Explorer {
         self.focus = false;
         self.creating = None;
         self.renaming = None;
+        self.complete = None;
         if let Some(e) = self.editor.as_mut() {
             e.commit_form();
             if let Some(f) = e.find.as_mut() {
@@ -347,6 +359,9 @@ impl Explorer {
 
     /// Voce scelta nel menu aperto dal Modulo (o dalla barra SQL).
     pub fn form_menu(&mut self, id: u32) {
+        if self.schema_menu(id) {
+            return;
+        }
         let Some(e) = self.editor.as_mut() else { return };
         if let Some(p) = e.sql.as_deref_mut() {
             p.menu_chosen(id, &self.sql_cfg);
@@ -447,7 +462,7 @@ impl Explorer {
 
     /// Il punto è in una delle aree dell'explorer (albero, editor, git)?
     fn own(&self, x: f32, y: f32) -> bool {
-        self.editor_rect().is_some_and(|r| r.contains(x, y)) || self.tree_col().contains(x, y) || self.git_rect().contains(x, y)
+        self.panel_rect().is_some_and(|r| r.contains(x, y)) || self.tree_col().contains(x, y) || self.git_rect().contains(x, y)
     }
 
     /// Colonna dell'albero: in basso nella colonna di sinistra, sotto la sezione workspace.
@@ -459,8 +474,17 @@ impl Explorer {
         Rect::new(0.0, c.tree_top, c.tree_w, (c.bottom - c.tree_top).max(0.0))
     }
 
-    /// L'editor apre a destra della colonna di sinistra (l'albero resta a vista accanto).
+    /// Area dell'editor: il pannello senza l'explorer del database dei file `.sql` (a destra).
     fn editor_rect(&self) -> Option<Rect> {
+        let p = self.panel_rect()?;
+        Some(match self.schema_rect() {
+            Some(s) => Rect::new(p.x, p.y, (s.x - p.x).max(0.0), p.h),
+            None => p,
+        })
+    }
+
+    /// Il pannello apre a destra della colonna di sinistra (l'albero resta a vista accanto).
+    fn panel_rect(&self) -> Option<Rect> {
         if self.editor.is_none() && self.image.is_none() && self.diff.is_none() {
             return None;
         }
@@ -542,7 +566,7 @@ impl Explorer {
 
     /// Bordo trascinabile a destra dell'editor (solo con l'editor aperto).
     fn grip(&self) -> Option<Rect> {
-        let e = self.editor_rect()?;
+        let e = self.panel_rect()?;
         Some(Rect::new(e.x + e.w - 3.0, e.y, 7.0, e.h))
     }
 
@@ -873,6 +897,9 @@ impl Explorer {
         {
             return 20_000 + i as u32;
         }
+        if let Some(k) = self.schema_hover_key(x, y) {
+            return k;
+        }
         if let (Some(e), Some(r)) = (&self.editor, self.editor_rect()) {
             if let Some(p) = e.sql.as_deref()
                 && (p.contains(x, y) || p.over_divider(x, y))
@@ -921,8 +948,11 @@ impl Explorer {
         if matches!(self.drag, Drag::Resize { .. }) || self.grip().is_some_and(|g| g.contains(x, y)) {
             return Some(CursorKind::SizeWE);
         }
-        if !self.own(x, y) {
+        if !self.own(x, y) && self.drag != Drag::Schema {
             return None;
+        }
+        if let Some(c) = self.schema_cursor(x, y) {
+            return Some(c);
         }
         if let Some(p) = self.editor.as_ref().and_then(|e| e.sql.as_deref())
             && ((self.drag == Drag::Sql && p.dragging_divider()) || p.over_divider(x, y))
@@ -969,6 +999,9 @@ impl Explorer {
             return None;
         }
         let tr = crate::entity::i18n::tr;
+        if let Some(tip) = self.schema_tooltip(x, y) {
+            return Some(tip);
+        }
         if let Some(r) = self.editor_rect().filter(|r| r.contains(x, y)) {
             if let Some(e) = &self.editor {
                 if let Some((rect, text)) = e.sql.as_deref().and_then(|p| p.tooltip_at(x, y)) {
@@ -1030,7 +1063,7 @@ impl Explorer {
         }
         self.creating = None;
         self.renaming = None;
-        if let (Some(g), Some(er)) = (self.grip(), self.editor_rect()) && g.contains(x, y) {
+        if let (Some(g), Some(er)) = (self.grip(), self.panel_rect()) && g.contains(x, y) {
             self.drag = Drag::Resize { x0: x, w0: er.w };
             self.capture();
             return true;
@@ -1039,6 +1072,9 @@ impl Explorer {
             // Click sui terminali o sulle colonne laterali: la tastiera torna ai terminali.
             self.blur();
             return false;
+        }
+        if self.sql_hooks_click(x, y) {
+            return true;
         }
         if let Some(er) = self.editor_rect().filter(|r| r.contains(x, y)) {
             return self.click_editor(er, x, y);
@@ -1173,6 +1209,9 @@ impl Explorer {
         if !self.visible || !self.own(x, y) {
             return false;
         }
+        if self.schema_double_click(x, y) {
+            return true;
+        }
         if let Some((form, _)) = self.editor.as_mut().and_then(|e| e.form_parts()) {
             form.double_click(x, y);
             self.focus = true;
@@ -1212,6 +1251,10 @@ impl Explorer {
                 let e = self.editor.as_mut()?;
                 let (_, _, avail) = e.sql_rects(er)?;
                 e.sql.as_deref_mut()?.mouse_drag(x, y, avail);
+                Some(false)
+            }
+            Drag::Schema => {
+                self.schema.drag_to(x);
                 Some(false)
             }
             Drag::Resize { x0, w0 } => {
@@ -1258,6 +1301,7 @@ impl Explorer {
         if let Some(p) = self.editor.as_mut().and_then(|e| e.sql.as_deref_mut()) {
             p.mouse_up();
         }
+        self.schema.end_drag();
         if let Some(w) = self.win {
             w.release_mouse();
         }
@@ -1268,6 +1312,9 @@ impl Explorer {
     pub fn wheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
         if !self.visible || !self.own(x, y) {
             return false;
+        }
+        if self.schema_wheel(x, y, delta) {
+            return true;
         }
         if self.editor_rect().is_some_and(|r| r.contains(x, y)) {
             if let Some(v) = &mut self.image {
@@ -1355,6 +1402,10 @@ impl Explorer {
             return None;
         }
         let m = mods();
+        // Lista del completamento SQL aperta: frecce, Tab/Invio, Esc.
+        if let Some(r) = self.completion_key(vk, m.ctrl || m.alt) {
+            return r;
+        }
         let out = if let Some(v) = &mut self.image {
             v.key(vk, m.ctrl, m.shift, m.alt)
         } else if let Some(v) = &mut self.diff {
@@ -1381,7 +1432,10 @@ impl Explorer {
         };
         match out {
             KeyOut::Pass => None,
-            KeyOut::Done => Some(true),
+            KeyOut::Done => {
+                self.completion_after_key(vk);
+                Some(true)
+            }
             KeyOut::Char => Some(false),
             KeyOut::Save => {
                 self.save();
@@ -1453,6 +1507,7 @@ impl Explorer {
                 None => e.char_unit(unit),
             }
         }
+        self.completion_after_char(unit);
         true
     }
 
@@ -1561,16 +1616,19 @@ impl Explorer {
         self.theme = t;
         let hover = self.hover;
         let focused = self.focus;
-        if let Some(er) = self.editor_rect() {
+        if let (Some(er), Some(panel)) = (self.editor_rect(), self.panel_rect()) {
             if let Some(e) = &mut self.editor {
                 e.draw(d, er, t, focused, hover, self.zoom);
                 if let Some((bar, results, _)) = e.sql_rects(er)
                     && let Some(p) = e.sql.as_deref_mut()
                 {
-                    p.draw_bar(d, bar, t, hover, &self.sql_cfg);
+                    // A destra della barra il pulsante dell'explorer del database.
+                    p.draw_bar(d, sql_schema::SchemaView::bar_rest(bar), t, hover, &self.sql_cfg);
                     p.draw_results(d, results, t, hover, focused);
                 }
             }
+            self.draw_schema(d, t);
+            let er = panel;
             if let Some(v) = &mut self.image {
                 v.draw(d, er, t, self.zoom, focused, hover);
             }
@@ -1591,6 +1649,7 @@ impl Explorer {
             let sel = self.document_path();
             git_section::draw_git_section(d, t, self.git_rect(), g, sel.as_deref(), self.hover);
         }
+        self.draw_completion(d, t);
         self.update_caret();
     }
 

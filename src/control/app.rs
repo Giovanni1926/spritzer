@@ -1373,6 +1373,13 @@ impl App {
         if self.session_menu(x, y) {
             return;
         }
+        // Explorer del database dei file `.sql`: le voci tornano a `form_menu`.
+        if self.explorer.schema_context(x, y) {
+            if let Some((menu, mx, my)) = self.explorer.take_menu() {
+                self.open_menu(menu, MenuCtx::ApiForm, mx, my);
+            }
+            return;
+        }
         if let Some(target) = self.explorer.context_target(x, y) {
             self.open_menu(explorer::context_menu(&target), MenuCtx::Explorer(target), x, y);
             return;

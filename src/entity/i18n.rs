@@ -798,6 +798,23 @@ static EN: &[(&str, &str)] = &[
     ("salvataggio della password: {}", "saving the password: {}"),
     ("Eliminare la connessione «{}»? Anche la password salvata viene eliminata.", "Delete connection “{}”? The saved password is deleted too."),
     ("Elimina connessione SQL", "Delete SQL connection"),
+    // Explorer del database, completamento e SQLite incorporato (src/boundary/ui/explorer/sql_schema.rs).
+    ("Il file del database SQLite non esiste: {}", "The SQLite database file does not exist: {}"),
+    ("Esegui SELECT delle prime 100 righe", "Run SELECT of the first 100 rows"),
+    ("Inserisci SELECT delle prime 100 righe", "Insert SELECT of the first 100 rows"),
+    ("Inserisci il nome nell'editor", "Insert the name in the editor"),
+    ("Copia il nome", "Copy the name"),
+    ("Aggiorna il catalogo", "Refresh the catalog"),
+    ("Rileggi il catalogo della connessione", "Reload the connection catalog"),
+    ("Nascondi l'explorer del database", "Hide the database explorer"),
+    ("Mostra o nascondi l'explorer del database", "Show or hide the database explorer"),
+    ("DATABASE", "DATABASE"),
+    ("Scegli una connessione nella barra SQL.", "Choose a connection in the SQL bar."),
+    ("Premi ⟳ per leggere tabelle e colonne (si apre la connessione).", "Press ⟳ to read tables and columns (opens the connection)."),
+    ("Lettura del catalogo…", "Reading the catalog…"),
+    ("Nessuna tabella.", "No tables."),
+    ("(senza schema)", "(no schema)"),
+    ("Catalogo troppo grande: non tutto è stato letto.", "Catalog too large: not everything was read."),
 ];
 
 #[cfg(test)]
