@@ -70,6 +70,9 @@ pub struct Schema {
     /// Vuoto se il motore non ha schemi (MySQL, file di testo).
     pub name: String,
     pub tables: Vec<Table>,
+    /// Colonne non ancora lette (Oracle: all'inizio solo quelle dello schema corrente); si
+    /// leggono quando serve con [`Catalog::with_columns`].
+    pub lazy: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -96,16 +99,18 @@ impl Catalog {
     /// distinguere maiuscole, lo schema predefinito per primo), colonne nell'ordine dato. Le
     /// colonne di tabelle non elencate si scartano.
     pub fn build(tables: Vec<TableRow>, columns: Vec<ColumnRow>, default_schema: &str, truncated: bool) -> Catalog {
+        use std::collections::{HashMap, HashSet};
+        // Indici per nome: con decine di migliaia di tabelle e centinaia di migliaia di colonne
+        // una ricerca lineare per ogni riga costerebbe secondi.
         let mut schemas: Vec<Schema> = Vec::new();
+        let mut by_schema: HashMap<String, usize> = HashMap::new();
+        let mut seen: HashSet<(usize, String)> = HashSet::new();
         for (s, name, kind) in tables {
-            let i = match schemas.iter().position(|x| x.name == s) {
-                Some(i) => i,
-                None => {
-                    schemas.push(Schema { name: s, tables: Vec::new() });
-                    schemas.len() - 1
-                }
-            };
-            if !schemas[i].tables.iter().any(|t| t.name == name) {
+            let i = *by_schema.entry(s.clone()).or_insert_with(|| {
+                schemas.push(Schema { name: s, tables: Vec::new(), lazy: false });
+                schemas.len() - 1
+            });
+            if seen.insert((i, name.clone())) {
                 schemas[i].tables.push(Table { name, kind, columns: Vec::new() });
             }
         }
@@ -114,12 +119,87 @@ impl Catalog {
         for s in &mut schemas {
             s.tables.sort_by(|a, b| ci_cmp(&a.name, &b.name));
         }
-        for (s, t, c, ty) in columns {
-            if let Some(tb) = schemas.iter_mut().find(|x| x.name == s).and_then(|x| x.tables.iter_mut().find(|x| x.name == t)) {
-                tb.columns.push(CatColumn { name: c, type_name: ty });
+        let mut cat = Catalog { schemas, default_schema: def, truncated };
+        cat.add_columns(columns);
+        cat
+    }
+
+    /// Aggiunge le colonne alle tabelle già elencate (le altre si scartano).
+    fn add_columns(&mut self, columns: Vec<ColumnRow>) {
+        use std::collections::HashMap;
+        let mut index: HashMap<(&str, &str), (usize, usize)> = HashMap::new();
+        for (si, s) in self.schemas.iter().enumerate() {
+            for (ti, t) in s.tables.iter().enumerate() {
+                index.insert((s.name.as_str(), t.name.as_str()), (si, ti));
             }
         }
-        Catalog { schemas, default_schema: def, truncated }
+        let mut found: Vec<((usize, usize), CatColumn)> = Vec::with_capacity(columns.len());
+        for (s, t, c, ty) in columns {
+            if let Some(&at) = index.get(&(s.as_str(), t.as_str())) {
+                found.push((at, CatColumn { name: c, type_name: ty }));
+            }
+        }
+        drop(index);
+        for ((si, ti), c) in found {
+            self.schemas[si].tables[ti].columns.push(c);
+        }
+    }
+
+    /// Copia del catalogo con le colonne dello schema `schema` lette a parte (righe
+    /// (tabella, colonna, tipo) in ordine di definizione): lo schema non è più `lazy`.
+    pub fn with_columns(&self, schema: &str, columns: Vec<(String, String, String)>) -> Catalog {
+        let mut cat = self.clone();
+        let Some(s) = cat.schemas.iter_mut().find(|s| s.name == schema) else { return cat };
+        s.lazy = false;
+        for t in &mut s.tables {
+            t.columns.clear();
+        }
+        cat.add_columns(columns.into_iter().map(|(t, c, ty)| (schema.to_string(), t, c, ty)).collect());
+        cat
+    }
+
+    /// Segna come `lazy` (colonne da leggere quando servono) gli schemi diversi da `loaded`.
+    pub fn lazy_except(mut self, loaded: &str) -> Catalog {
+        for s in &mut self.schemas {
+            s.lazy = s.name != loaded;
+        }
+        self
+    }
+
+    /// Tabelle e viste in tutto il catalogo.
+    pub fn table_count(&self) -> usize {
+        self.schemas.iter().map(|s| s.tables.len()).sum()
+    }
+
+    /// Colonne lette in tutto il catalogo.
+    pub fn column_count(&self) -> usize {
+        self.schemas.iter().flat_map(|s| &s.tables).map(|t| t.columns.len()).sum()
+    }
+
+    /// Schemi `lazy` di cui servono le colonne per il completamento in `ctx` con le tabelle
+    /// `refs` dell'istruzione: quelli delle tabelle citate (o di quella prima del punto).
+    pub fn columns_wanted(&self, ctx: &Ctx, refs: &[TableRef]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut want = |schema: Option<&str>, table: &str| {
+            if let Some((s, _)) = self.find_table(schema, table)
+                && s.lazy
+                && !out.contains(&s.name)
+            {
+                out.push(s.name.clone());
+            }
+        };
+        match ctx.qualifier.as_deref() {
+            Some(q) => match refs.iter().find(|r| r.alias.eq_ignore_ascii_case(q)) {
+                Some(r) => want(r.schema.as_deref(), &r.table),
+                None => want(None, q),
+            },
+            None => {
+                for r in refs {
+                    want(r.schema.as_deref(), &r.table);
+                }
+            }
+        }
+        out
     }
 
     /// Tabella per nome (senza distinguere maiuscole), nello schema `schema` se dato; senza
@@ -265,7 +345,8 @@ pub fn nodes(cat: &Catalog, expanded: &dyn Fn(&str) -> bool) -> Vec<Node> {
         for (ti, t) in s.tables.iter().enumerate() {
             let key = node_key(&s.name, Some(&t.name));
             let open = expanded(&key);
-            out.push(Node { depth, kind: NodeKind::Table(t.kind), schema: si, table: ti, column: 0, key, expanded: open, has_children: !t.columns.is_empty() });
+            // Schema `lazy`: le colonne si leggono all'espansione, la freccia c'è comunque.
+            out.push(Node { depth, kind: NodeKind::Table(t.kind), schema: si, table: ti, column: 0, key, expanded: open, has_children: s.lazy || !t.columns.is_empty() });
             if open {
                 for ci in 0..t.columns.len() {
                     out.push(Node { depth: depth + 1, kind: NodeKind::Column, schema: si, table: ti, column: ci, key: String::new(), expanded: false, has_children: false });
@@ -578,6 +659,42 @@ mod tests {
         let single = Catalog::build(vec![("main".into(), "t".into(), TableKind::Table)], vec![], "main", false);
         let v = nodes(&single, &|_| false);
         assert_eq!((v.len(), v[0].depth, v[0].kind), (1, 0, NodeKind::Table(TableKind::Table)));
+    }
+
+    #[test]
+    fn lazy_schemas_get_their_columns_later() {
+        let c = cat().lazy_except("dbo");
+        assert!(!c.schemas[0].lazy && c.schemas[1].lazy);
+        assert_eq!((c.table_count(), c.column_count()), (4, 5));
+        // Tabella di uno schema lazy: espandibile anche senza colonne.
+        let open = [node_key("sales", None)];
+        let v = nodes(&c, &|k| open.iter().any(|o| o == k));
+        assert!(v.iter().filter(|n| matches!(n.kind, NodeKind::Table(_)) && n.schema == 1).all(|n| n.has_children));
+        // Completamento su una tabella dello schema lazy: servono le sue colonne.
+        let refs = table_refs("select from sales.clienti x, clienti");
+        let ctx = Ctx { prefix: String::new(), start: 0, qualifier: None };
+        assert_eq!(c.columns_wanted(&ctx, &refs), ["sales"]);
+        let q = Ctx { prefix: String::new(), start: 0, qualifier: Some("x".into()) };
+        assert_eq!(c.columns_wanted(&q, &refs), ["sales"]);
+        let q = Ctx { prefix: String::new(), start: 0, qualifier: Some("clienti".into()) };
+        assert!(c.columns_wanted(&q, &refs).is_empty());
+        // Le colonne arrivano: lo schema non è più lazy, le vecchie si sostituiscono.
+        let rows = vec![("clienti".to_string(), "id".to_string(), "NUMBER".to_string()), ("assente".into(), "x".into(), "y".into())];
+        let c2 = c.with_columns("sales", rows);
+        assert!(!c2.schemas[1].lazy);
+        assert_eq!(c2.find_table(Some("sales"), "clienti").unwrap().1.columns.len(), 1);
+        assert!(c2.find_table(Some("sales"), "Ordini").unwrap().1.columns.is_empty());
+        assert!(c2.columns_wanted(&ctx, &refs).is_empty());
+    }
+
+    #[test]
+    fn build_is_fast_on_big_catalogs() {
+        let tables: Vec<TableRow> = (0..20_000).map(|i| (format!("S{}", i % 50), format!("T{i}"), TableKind::Table)).collect();
+        let columns: Vec<ColumnRow> = (0..200_000).map(|i| (format!("S{}", (i / 10) % 50), format!("T{}", i / 10), format!("C{i}"), "int".into())).collect();
+        let t0 = std::time::Instant::now();
+        let c = Catalog::build(tables, columns, "S0", false);
+        assert_eq!((c.table_count(), c.column_count()), (20_000, 200_000));
+        assert!(t0.elapsed().as_secs() < 5, "{:?}", t0.elapsed());
     }
 
     #[test]

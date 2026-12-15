@@ -18,7 +18,7 @@ use crate::boundary::system::programs::{Group, Launchable, quote_arg};
 use crate::boundary::ui::icons::Icon;
 use crate::control::input::{Wake, Waker};
 use crate::control::workspace::Program;
-use crate::entity::sql::{ColClass, Column, SqlConfig, scrub_secrets};
+use crate::entity::sql::{ColClass, Column, DriverSource, SqlConfig, elapsed_label, scrub_secrets, winget_args};
 use odbc_api::buffers::{ColumnarBuffer, TextColumn, WCharColumn};
 use odbc_api::handles::{AnyHandle, Diagnostics, Record, SqlResult, SqlText, Statement, slice_to_utf8};
 use odbc_api::sys::{HStmt, Handle, HandleType, SQLFreeHandle};
@@ -36,6 +36,14 @@ pub mod catalog;
 /// SQLite incorporato (feature `sqlite`): stesso modello di thread e risultati di ODBC.
 #[path = "sql_sqlite.rs"]
 mod sqlite;
+/// Oracle con l'helper .NET e il driver gestito di Oracle (niente ODBC né Instant Client).
+#[path = "sql_oracle.rs"]
+mod oracle;
+/// Traccia delle connessioni (scheda «Traccia» e file di log).
+#[path = "sql_trace.rs"]
+pub mod trace;
+
+pub use oracle::prewarm as prewarm_oracle;
 
 /// Comando da eseguire con `cmd /c` per aprire la CLI della connessione `name`: la riga
 /// scritta in `cli`, altrimenti quella costruita dal profilo del motore. Vuoto se non c'è (si
@@ -138,6 +146,9 @@ enum Cmd {
     More { job: u64, limits: Limits, cancel: Arc<AtomicBool> },
     /// Legge il catalogo per l'explorer del database (esito in [`catalog`]).
     Catalog,
+    /// Colonne di uno schema rimasto `lazy` nel catalogo (solo Oracle: gli altri leggono tutto
+    /// subito e lo ignorano).
+    Columns { schema: String },
     Close,
 }
 
@@ -181,8 +192,50 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Virgola decimale nei testi (interfaccia in italiano).
+fn comma() -> bool {
+    crate::entity::i18n::lang() == crate::entity::i18n::Lang::It
+}
+
+/// Quando è partito ogni lavoro (per la durata nella traccia).
+static STARTED: LazyLock<Mutex<HashMap<u64, Instant>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Connessione del lavoro `job` (vuoto se non è più attivo).
+fn job_conn(job: u64) -> String {
+    lock(&ACTIVE).get(&job).map(|(n, _)| n.clone()).unwrap_or_default()
+}
+
+/// Voce della traccia per gli eventi che contano di un lavoro: fine di un'istruzione, errori,
+/// abbandono, fine del lavoro.
+fn trace_ev(job: u64, ev: &Ev) {
+    use crate::entity::i18n::fill;
+    use crate::entity::sql_trace::count;
+    match ev {
+        Ev::Done { stmt, rows, affected, elapsed_ms, .. } => {
+            let what = match (rows, affected) {
+                (Some(n), _) => fill("{} righe", &[&count(*n)]),
+                (None, Some(n)) => fill("{} righe toccate", &[&count(*n as usize)]),
+                (None, None) => crate::entity::i18n::tr("eseguita").to_string(),
+            };
+            let text = fill("query {}, istruzione {}: {}", &[&job.to_string(), &(stmt + 1).to_string(), &what]);
+            trace::timed(&job_conn(job), &text, std::time::Duration::from_millis(*elapsed_ms as u64));
+        }
+        Ev::Error { stmt, message } => {
+            let text = fill("query {}, istruzione {}: {}", &[&job.to_string(), &(stmt + 1).to_string(), message]);
+            trace::error(&job_conn(job), &text, None);
+        }
+        Ev::Finished { cancelled } => {
+            let t = lock(&STARTED).remove(&job).map(|t| t.elapsed()).unwrap_or_default();
+            let text = if *cancelled { fill("query {} annullata", &[&job.to_string()]) } else { fill("query {} finita", &[&job.to_string()]) };
+            trace::timed(&job_conn(job), &text, t);
+        }
+        _ => {}
+    }
+}
+
 /// Accoda un evento del lavoro `job`; sveglia la UI se la coda era vuota.
 fn emit(job: u64, ev: Ev) {
+    trace_ev(job, &ev);
     {
         let mut f = lock(&FORGOTTEN);
         if f.contains(&job) {
@@ -222,8 +275,24 @@ pub fn run(name: &str, connect: Option<String>, stmts: Vec<String>, limits: Limi
     let cancel = Arc::new(AtomicBool::new(false));
     let mut workers = lock(&WORKERS);
     ensure_worker(&mut workers, name, connect)?;
+    let n = stmts.len();
     send(&mut workers, name, job, Cmd::Run { job, stmts, limits, cancel: cancel.clone() }, cancel)?;
+    drop(workers);
+    lock(&STARTED).insert(job, Instant::now());
+    let text = if n == 1 { crate::entity::i18n::fill("query {} iniziata", &[&job.to_string()]) } else { crate::entity::i18n::fill("query {} iniziata ({} istruzioni)", &[&job.to_string(), &n.to_string()]) };
+    trace::note(name, &text);
     Ok(job)
+}
+
+/// Apre in anticipo la connessione `name` con la stringa `connect` (password compresa) se non è
+/// già aperta: il login avviene prima della prima query (Oracle, password già salvata).
+pub fn preconnect(name: &str, connect: String) -> Result<(), String> {
+    let mut workers = lock(&WORKERS);
+    if workers.contains_key(name) {
+        return Ok(());
+    }
+    trace::note(name, crate::entity::i18n::tr("apertura in anticipo (password salvata)"));
+    ensure_worker(&mut workers, name, Some(connect))
 }
 
 /// Avvia il thread della connessione `name` se non c'è: con la stringa `connect` (password
@@ -236,8 +305,10 @@ fn ensure_worker(workers: &mut HashMap<String, Worker>, name: &str, connect: Opt
     let (tx, rx) = channel();
     let generation = NEXT.fetch_add(1, Ordering::Relaxed);
     let owned = name.to_string();
+    trace::note(name, &crate::entity::i18n::fill("avvio del thread della connessione: {}", &[&crate::entity::sql_trace::endpoint(&cs)]));
     let body: Box<dyn FnOnce() + Send> = match crate::entity::sql_catalog::sqlite_path(&cs).map(PathBuf::from) {
         Some(path) => Box::new(move || sqlite::worker(owned, generation, path, rx)),
+        None if oracle::is_oracle_net(&cs) => Box::new(move || oracle::worker(owned, generation, cs, rx)),
         None => Box::new(move || worker(owned, generation, cs, rx)),
     };
     std::thread::Builder::new().name(format!("sql-{name}")).stack_size(STACK).spawn(body).map_err(|e| e.to_string())?;
@@ -265,7 +336,11 @@ pub fn more(name: &str, job: u64, limits: Limits) -> Result<(), String> {
     let cancel = Arc::new(AtomicBool::new(false));
     let mut workers = lock(&WORKERS);
     lock(&FORGOTTEN).remove(&job);
-    send(&mut workers, name, job, Cmd::More { job, limits, cancel: cancel.clone() }, cancel)
+    send(&mut workers, name, job, Cmd::More { job, limits, cancel: cancel.clone() }, cancel)?;
+    drop(workers);
+    lock(&STARTED).insert(job, Instant::now());
+    trace::note(name, &crate::entity::i18n::fill("query {}: altre righe", &[&job.to_string()]));
+    Ok(())
 }
 
 /// Eventi arrivati per il lavoro `job` (svuota la coda).
@@ -284,6 +359,9 @@ pub fn take(job: u64) -> Vec<Ev> {
 pub fn cancel(job: u64) {
     let Some(flag) = lock(&CANCELS).get(&job).cloned() else { return };
     let first = !flag.swap(true, Ordering::Relaxed);
+    if first {
+        trace::note(&job_conn(job), &crate::entity::i18n::fill("annulla la query {}", &[&job.to_string()]));
+    }
     // `SQLCancel` in un thread a parte: alcuni driver (es. il driver di testo di Access) la
     // fanno aspettare finché l'istruzione non finisce, e la UI non deve bloccarsi.
     if let Some(slot) = lock(&RUNNING).get(&job).cloned() {
@@ -320,6 +398,7 @@ fn watchdog(job: u64) {
             w.remove(&name);
         }
     }
+    trace::error(&name, &crate::entity::i18n::fill("query {}: il driver non ha interrotto la query, connessione abbandonata", &[&job.to_string()]), Some(t0.elapsed()));
     emit(job, Ev::Abandoned);
     emit(job, Ev::Finished { cancelled: true });
     // Gli eventi che il thread manderà ancora per questo lavoro si scartano.
@@ -335,8 +414,43 @@ pub fn forget(job: u64) {
 
 /// Chiude la connessione `name` (il thread finisce dopo il lavoro in corso).
 pub fn close(name: &str) {
-    if let Some(w) = lock(&WORKERS).remove(name) {
+    let w = lock(&WORKERS).remove(name);
+    if let Some(w) = w {
+        trace::note(name, crate::entity::i18n::tr("chiusura della connessione richiesta"));
         let _ = w.tx.send(Cmd::Close);
+    }
+}
+
+/// Fine del thread di una connessione: si toglie dal registro (se è ancora lui) e lo scrive nella
+/// traccia con quanto è rimasta aperta.
+fn worker_end(name: &str, generation: u64, opened: Instant) {
+    let mut w = lock(&WORKERS);
+    if w.get(name).is_some_and(|w| w.generation == generation) {
+        w.remove(name);
+    }
+    drop(w);
+    trace::timed(name, crate::entity::i18n::tr("connessione chiusa (aperta per)"), opened.elapsed());
+}
+
+/// Connessione non riuscita: i lavori in coda finiscono con l'errore e il thread si toglie dal
+/// registro (la prossima esecuzione riparte con la password di nuovo). Per tutti i tipi di
+/// thread (ODBC, SQLite, Oracle).
+fn fail_queued(name: &str, generation: u64, msg: &str, rx: &Receiver<Cmd>) {
+    let mut w = lock(&WORKERS);
+    if w.get(name).is_some_and(|w| w.generation == generation) {
+        w.remove(name);
+    }
+    drop(w);
+    while let Ok(cmd) = rx.try_recv() {
+        match cmd {
+            Cmd::Run { job, .. } | Cmd::More { job, .. } => {
+                emit(job, Ev::Error { stmt: 0, message: msg.to_string() });
+                finish(job, false);
+            }
+            Cmd::Catalog => catalog::finish(name, Err(msg.to_string())),
+            Cmd::Columns { schema } => catalog::finish_columns(name, &schema, Err(msg.to_string())),
+            Cmd::Close => {}
+        }
     }
 }
 
@@ -432,9 +546,14 @@ impl Parked {
 }
 
 fn worker(name: String, generation: u64, conn_str: String, rx: Receiver<Cmd>) {
+    use crate::entity::i18n::fill;
     let opts = ConnectionOptions { login_timeout_sec: Some(LOGIN_TIMEOUT), ..Default::default() };
+    let target = crate::entity::sql_trace::endpoint(&conn_str);
+    let wait = Instant::now();
     let life = lock(&LIFECYCLE);
+    let t0 = Instant::now();
     let conn = odbc_api::environment().and_then(|env| env.connect_with_connection_string(&conn_str, opts));
+    let took = t0.elapsed();
     drop(life);
     drop(conn_str);
     let conn = match conn {
@@ -442,24 +561,18 @@ fn worker(name: String, generation: u64, conn_str: String, rx: Receiver<Cmd>) {
         Err(e) => {
             // Connessione fallita: tutti i lavori in coda finiscono con l'errore.
             let msg = scrub_secrets(&e.to_string());
-            let mut w = lock(&WORKERS);
-            if w.get(&name).is_some_and(|w| w.generation == generation) {
-                w.remove(&name);
-            }
-            drop(w);
-            while let Ok(cmd) = rx.try_recv() {
-                match cmd {
-                    Cmd::Run { job, .. } | Cmd::More { job, .. } => {
-                        emit(job, Ev::Error { stmt: 0, message: msg.clone() });
-                        finish(job, false);
-                    }
-                    Cmd::Catalog => catalog::finish(&name, Err(msg.clone())),
-                    Cmd::Close => {}
-                }
-            }
-            return;
+            trace::error(&name, &fill("login {}: {}", &[&target, &msg]), Some(took));
+            return fail_queued(&name, generation, &msg, &rx);
         }
     };
+    let queued = t0.duration_since(wait);
+    if queued.as_millis() >= 100 {
+        trace::timed(&name, crate::entity::i18n::tr("attesa di altre aperture o chiusure ODBC"), queued);
+    }
+    trace::timed(&name, &fill("login {}", &[&target]), took);
+    let opened = Instant::now();
+    // Fasi della connessione, nei Messaggi del primo lavoro.
+    let notes = vec![fill("Connessione a {} in {}", &[&target, &elapsed_label(took.as_millis(), comma())])];
     let mut announced = false;
     // Dichiarato dopo `conn`: l'istruzione rimasta aperta si libera prima della connessione.
     let mut parked: Option<Parked> = None;
@@ -467,6 +580,7 @@ fn worker(name: String, generation: u64, conn_str: String, rx: Receiver<Cmd>) {
         match cmd {
             Cmd::Close => break,
             Cmd::Catalog => catalog::finish(&name, catalog::load_odbc(&conn)),
+            Cmd::Columns { .. } => {}
             Cmd::More { job, limits, cancel } => {
                 let p = parked.take();
                 match p {
@@ -501,6 +615,9 @@ fn worker(name: String, generation: u64, conn_str: String, rx: Receiver<Cmd>) {
                 if !announced {
                     announced = true;
                     emit(job, Ev::Connected(conn.database_management_system_name().unwrap_or_default()));
+                    for text in &notes {
+                        emit(job, Ev::Info { stmt: 0, text: text.clone() });
+                    }
                 }
                 let mut cancelled = false;
                 let last = stmts.len().saturating_sub(1);
@@ -528,10 +645,7 @@ fn worker(name: String, generation: u64, conn_str: String, rx: Receiver<Cmd>) {
     drop(parked);
     drop(conn);
     drop(life);
-    let mut w = lock(&WORKERS);
-    if w.get(&name).is_some_and(|w| w.generation == generation) {
-        w.remove(&name);
-    }
+    worker_end(&name, generation, opened);
 }
 
 /// Messaggi informativi (`SQL_SUCCESS_WITH_INFO`) dell'ultima chiamata su `h`.
@@ -747,6 +861,17 @@ pub fn drivers() -> Result<Vec<String>, String> {
     Ok(v)
 }
 
+/// Installa con `winget` il driver ODBC di un motore, in una console a parte che resta aperta
+/// per leggere l'esito (`cmd /k`, niente script). Oracle non ne ha bisogno (helper .NET,
+/// [`oracle`]). Torna subito; i driver si rileggono quando l'utente torna nella
+/// finestra.
+pub fn install_driver(src: DriverSource) -> Result<(), String> {
+    let DriverSource::Winget(id) = src;
+    let mut cmd = std::process::Command::new("cmd.exe");
+    cmd.arg("/k").arg("winget").args(winget_args(id));
+    crate::boundary::platform::os::new_console(&mut cmd).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Esiti delle prove di connessione: nome della connessione e nome del DBMS o errore.
 /// Nome della connessione provata ed esito.
 pub type TestResult = (String, Result<String, String>);
@@ -759,8 +884,16 @@ static TESTS: LazyLock<Mutex<Vec<TestResult>>> = LazyLock::new(|| Mutex::new(Vec
 pub fn test_connection(name: &str, conn_str: String) {
     let name = name.to_string();
     let spawned = std::thread::Builder::new().name("sql-test".into()).stack_size(STACK).spawn(move || {
+        use crate::entity::i18n::fill;
+        let target = crate::entity::sql_trace::endpoint(&conn_str);
+        trace::note(&name, &fill("prova della connessione: {}", &[&target]));
+        let t0 = Instant::now();
         let res = try_connect(&conn_str);
         drop(conn_str);
+        match &res {
+            Ok(v) => trace::timed(&name, &fill("prova riuscita: {}", &[v]), t0.elapsed()),
+            Err(e) => trace::error(&name, &fill("prova non riuscita: {}", &[e]), Some(t0.elapsed())),
+        }
         lock(&TESTS).push((name, res));
         if let Some(w) = WAKER.get() {
             w.wake(Wake::Sql);
@@ -778,6 +911,9 @@ pub fn take_tests() -> Vec<TestResult> {
 
 /// Connessione di prova (bloccante): nome del DBMS o errore ripulito delle password.
 fn try_connect(conn_str: &str) -> Result<String, String> {
+    if oracle::is_oracle_net(conn_str) {
+        return oracle::try_open(conn_str);
+    }
     if let Some(path) = crate::entity::sql_catalog::sqlite_path(conn_str) {
         return sqlite::try_open(std::path::Path::new(path));
     }

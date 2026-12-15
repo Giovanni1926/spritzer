@@ -20,10 +20,28 @@ fn owner() -> Option<HWND> {
     }
 }
 
+/// Apre gli appunti riprovando per un attimo: altre applicazioni (gestori di appunti, cronologia
+/// di Windows, OneDrive, agenti aziendali) li tengono aperti per pochi millisecondi dopo ogni
+/// modifica e un solo tentativo fallirebbe in silenzio.
+fn open(owner: Option<HWND>) -> bool {
+    for attempt in 0..10 {
+        // SAFETY: nessun puntatore passato; `owner` è la finestra principale o nulla.
+        if unsafe { OpenClipboard(owner) }.is_ok() {
+            return true;
+        }
+        if attempt < 9 {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+    }
+    false
+}
+
 /// Testo negli appunti, se ce n'è.
 pub fn get_text() -> Option<String> {
     unsafe {
-        OpenClipboard(None).ok()?;
+        if !open(None) {
+            return None;
+        }
         let text = (|| {
             let h: HANDLE = GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?;
             let g = HGLOBAL(h.0);
@@ -48,7 +66,7 @@ pub fn get_text() -> Option<String> {
 pub fn set_text(text: &str) -> bool {
     let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
     unsafe {
-        if OpenClipboard(owner()).is_err() {
+        if !open(owner()) {
             return false;
         }
         let ok = (|| {

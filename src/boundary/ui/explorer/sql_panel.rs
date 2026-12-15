@@ -68,6 +68,11 @@ const M_CLEAR_VIEW: u32 = 20_053;
 const M_MORE: u32 = 20_054;
 const M_COPY_MSGS: u32 = 20_060;
 
+const M_COPY_TRACE: u32 = 20_061;
+const M_OPEN_LOG: u32 = 20_062;
+/// Indice della scheda «Traccia» in [`SqlPanel::tab_rects`].
+const TRACE_TAB: usize = usize::MAX;
+
 /// Formati delle voci «Copia come» e «Salva come».
 const FORMATS: [Format; 6] = [Format::Csv, Format::Tsv, Format::Markdown, Format::Json, Format::Insert, Format::Text];
 
@@ -319,6 +324,18 @@ pub struct SqlPanel {
     msg_btns: Vec<(Rect, usize, MsgBtn)>,
     /// Scheda mostrata: indice in `tabs`, `tabs.len()` = Messaggi.
     tab: usize,
+    /// Scheda «Traccia» mostrata (al posto di `tab`).
+    trace_tab: bool,
+    /// Righe della traccia (testo, errore) e generazione da cui vengono.
+    trace: Vec<(String, bool)>,
+    trace_gen: u64,
+    trace_scroll: f32,
+    /// Righe selezionate nella traccia (ancora, corrente).
+    trace_sel: Option<(usize, usize)>,
+    /// La traccia segue le voci nuove (scorsa in fondo).
+    trace_follow: bool,
+    /// Collegamento «Apri il file di log» nella barra di stato della traccia.
+    log_rect: Option<Rect>,
     /// Altezza del pannello risultati (DIP); 0 = ancora mai mostrato.
     height: f32,
     /// La tastiera va alla griglia (frecce, Ctrl+C) invece che al testo.
@@ -345,6 +362,13 @@ fn comma() -> bool {
     crate::entity::i18n::lang() == crate::entity::i18n::Lang::It
 }
 
+/// Apre il file di log della traccia SQL con il programma predefinito (di solito il Blocco note).
+fn open_log() {
+    if let Some(p) = runner::trace::log_path().filter(|p| p.is_file()) {
+        crate::boundary::platform::browser::open_external(&p.to_string_lossy());
+    }
+}
+
 impl SqlPanel {
     pub fn new(path: &Path) -> SqlPanel {
         SqlPanel {
@@ -361,6 +385,13 @@ impl SqlPanel {
             msg_sel: None,
             msg_btns: Vec::new(),
             tab: 0,
+            trace_tab: false,
+            trace: Vec::new(),
+            trace_gen: u64::MAX,
+            trace_scroll: 0.0,
+            trace_sel: None,
+            trace_follow: true,
+            log_rect: None,
             height: 0.0,
             grid_focus: false,
             filter_focus: false,
@@ -600,6 +631,10 @@ impl SqlPanel {
 
     /// Menu del risultato corrente (pulsante ⋯ o tasto destro): copia, esportazioni, viste.
     fn results_menu(&self) -> Menu {
+        if self.trace_tab {
+            let sel = if self.trace_sel.is_some() { "Copia le righe selezionate" } else { "Copia la traccia" };
+            return Menu { items: vec![MenuItem::new(M_COPY_TRACE, sel).shortcut("Ctrl+C"), MenuItem::new(M_OPEN_LOG, "Apri il file di log")] };
+        }
         let Some(t) = self.current() else {
             return Menu { items: vec![MenuItem::new(M_COPY_MSGS, "Copia i messaggi").shortcut("Ctrl+C")] };
         };
@@ -651,7 +686,8 @@ impl SqlPanel {
         match id {
             M_COPY => self.copy(false),
             M_COPY_HEAD => self.copy(true),
-            M_COPY_MSGS => self.copy(false),
+            M_COPY_MSGS | M_COPY_TRACE => self.copy(false),
+            M_OPEN_LOG => open_log(),
             M_COPY_VALUE => {
                 if let Some(v) = self.cur_value() {
                     clipboard::set_text(v.as_deref().unwrap_or(""));
@@ -745,13 +781,17 @@ impl SqlPanel {
         r.h > 0.0 && x >= r.x && x < r.x + r.w && (y - r.y).abs() <= 4.0
     }
 
+    /// Schede: risultati, Messaggi (`tabs.len()`) e Traccia ([`TRACE_TAB`]).
     fn tab_rects(&self, d: Option<&Draw>) -> Vec<(usize, Rect, String)> {
         let r = self.geo.tabs;
         let mut x = r.x + 6.0;
         let mut out = Vec::new();
         let many = self.tabs.len() > 1;
-        for i in 0..=self.tabs.len() {
-            let label = if i == self.tabs.len() {
+        for k in 0..=self.tabs.len() + 1 {
+            let i = if k == self.tabs.len() + 1 { TRACE_TAB } else { k };
+            let label = if i == TRACE_TAB {
+                tr("Traccia").to_string()
+            } else if i == self.tabs.len() {
                 tr("Messaggi").to_string()
             } else if many {
                 fill("Risultati {}", &[&(i + 1).to_string()])
@@ -766,7 +806,37 @@ impl SqlPanel {
     }
 
     fn current(&self) -> Option<&Tab> {
+        if self.trace_tab {
+            return None;
+        }
         self.tabs.get(self.tab)
+    }
+
+    /// Scheda di righe di testo mostrata (Messaggi o Traccia): niente griglia.
+    fn on_list(&self) -> bool {
+        self.trace_tab || self.tab >= self.tabs.len()
+    }
+
+    /// Scorrimento e selezione della lista mostrata (Messaggi o Traccia).
+    fn list_state(&mut self) -> (&mut f32, &mut Option<(usize, usize)>) {
+        if self.trace_tab { (&mut self.trace_scroll, &mut self.trace_sel) } else { (&mut self.msg_scroll, &mut self.msg_sel) }
+    }
+
+    /// Righe della traccia aggiornate se ci sono voci nuove; con `follow` si resta in fondo.
+    fn refresh_trace(&mut self) {
+        if runner::trace::generation() == self.trace_gen {
+            return;
+        }
+        let (generation, lines) = runner::trace::lines(comma());
+        self.trace_gen = generation;
+        // Voci tolte in cima dall'anello: la selezione non vale più.
+        if lines.len() < self.trace.len() || lines.first() != self.trace.first() {
+            self.trace_sel = None;
+        }
+        self.trace = lines;
+        if self.trace_follow {
+            self.trace_scroll = f32::MAX;
+        }
     }
 
     /// Valore originale della cella corrente (`Some(None)` = `NULL`).
@@ -805,16 +875,22 @@ impl SqlPanel {
         Some((row.map(|r| r.min(n.saturating_sub(1))), col))
     }
 
-    /// Riga dei Messaggi sotto il punto (contando le righe di tutti i messaggi).
+    /// Riga della lista mostrata (Messaggi, contando le righe di tutti i messaggi, o Traccia)
+    /// sotto il punto.
     fn msg_line_at(&self, y: f32) -> Option<usize> {
         let g = self.geo.grid;
-        let k = ((y - g.y - 6.0 + self.msg_scroll) / MSG_H).floor();
+        let scroll = if self.trace_tab { self.trace_scroll } else { self.msg_scroll };
+        let k = ((y - g.y - 6.0 + scroll) / MSG_H).floor();
         let total: usize = self.msg_lines().len();
         (k >= 0.0 && total > 0).then(|| (k as usize).min(total - 1))
     }
 
-    /// Righe di tutti i messaggi: (messaggio, testo della riga, prima riga del messaggio).
+    /// Righe della lista mostrata: (messaggio, testo della riga, prima riga del messaggio). Nella
+    /// Traccia ogni voce è una riga.
     fn msg_lines(&self) -> Vec<(usize, &str, bool)> {
+        if self.trace_tab {
+            return self.trace.iter().enumerate().map(|(k, (l, _))| (k, l.as_str(), true)).collect();
+        }
         let mut out = Vec::new();
         for (k, m) in self.msgs.iter().enumerate() {
             let mut first = true;
@@ -858,7 +934,10 @@ impl SqlPanel {
             return self.tool(tool, r);
         }
         if let Some((i, _, _)) = self.tab_rects(None).into_iter().find(|(_, r, _)| r.contains(x, y)) {
-            self.tab = i;
+            self.trace_tab = i == TRACE_TAB;
+            if !self.trace_tab {
+                self.tab = i;
+            }
             return Out::None;
         }
         if let Some(r) = self.more_rect
@@ -867,10 +946,14 @@ impl SqlPanel {
             self.load_more(cfg);
             return Out::None;
         }
+        if self.log_rect.is_some_and(|r| r.contains(x, y)) {
+            open_log();
+            return Out::None;
+        }
         if self.geo.viewer.w > 0.0 && self.geo.viewer.contains(x, y) {
             return self.viewer_click(x, y);
         }
-        if self.tab >= self.tabs.len() {
+        if self.on_list() {
             return self.msgs_mouse_down(x, y, shift);
         }
         let mode = self.tabs[self.tab].mode;
@@ -939,7 +1022,8 @@ impl SqlPanel {
             return Out::None;
         }
         let Some(line) = self.msg_line_at(y) else { return Out::None };
-        self.msg_sel = match self.msg_sel {
+        let (_, sel) = self.list_state();
+        *sel = match *sel {
             Some((a, _)) if shift => Some((a, line)),
             _ => Some((line, line)),
         };
@@ -950,6 +1034,9 @@ impl SqlPanel {
     /// Doppio click: apre il visualizzatore sulla cella, o porta all'errore nell'editor.
     pub fn double_click(&mut self, x: f32, y: f32) -> Out {
         if !self.geo.results.contains(x, y) || self.over_divider(x, y) {
+            return Out::None;
+        }
+        if self.trace_tab {
             return Out::None;
         }
         if self.tab >= self.tabs.len() {
@@ -1027,7 +1114,7 @@ impl SqlPanel {
             Drag::Msgs => {
                 let g = self.geo.grid;
                 if let Some(line) = self.msg_line_at(y.clamp(g.y + 1.0, g.y + g.h - 1.0))
-                    && let Some(s) = &mut self.msg_sel
+                    && let (_, Some(s)) = self.list_state()
                 {
                     s.1 = line;
                 }
@@ -1069,6 +1156,13 @@ impl SqlPanel {
             self.viewer.scroll(dy);
             return true;
         }
+        if self.trace_tab {
+            self.trace_scroll = (self.trace_scroll + dy).max(0.0);
+            // Verso l'alto si smette di seguire le voci nuove; tornati in fondo si riprende.
+            let view_h = (self.geo.grid.h - 12.0).max(MSG_H);
+            self.trace_follow = self.trace_scroll + view_h >= self.trace.len() as f32 * MSG_H;
+            return true;
+        }
         let tab = self.tab;
         match self.tabs.get_mut(tab) {
             Some(t) if t.mode == TabMode::Text && horizontal => t.text_x = (t.text_x + dy * 2.0).max(0.0),
@@ -1088,7 +1182,7 @@ impl SqlPanel {
             return 1 + b as u32;
         }
         if let Some((i, _, _)) = self.tab_rects(None).into_iter().find(|(_, r, _)| r.contains(x, y)) {
-            return 10 + i as u32;
+            return if i == TRACE_TAB { 199 } else { 10 + (i as u32).min(180) };
         }
         if self.over_divider(x, y) {
             return 9;
@@ -1101,6 +1195,9 @@ impl SqlPanel {
         }
         if self.more_rect.is_some_and(|r| r.contains(x, y)) {
             return 7;
+        }
+        if self.log_rect.is_some_and(|r| r.contains(x, y)) {
+            return 8;
         }
         let k = self.viewer.hover_key(x, y);
         if k != 0 {
@@ -1115,6 +1212,7 @@ impl SqlPanel {
             || self.tools.iter().any(|(r, t)| *t != Tool::Filter && r.contains(x, y))
             || self.msg_btns.iter().any(|(r, _, _)| r.contains(x, y))
             || self.more_rect.is_some_and(|r| r.contains(x, y))
+            || self.log_rect.is_some_and(|r| r.contains(x, y))
             || self.viewer.hover_key(x, y) != 0
     }
 
@@ -1128,6 +1226,9 @@ impl SqlPanel {
                 Tool::Menu => "Copia, esporta, vista record, visualizzatore di valore",
             };
             return Some((*r, text));
+        }
+        if let Some(r) = self.log_rect.filter(|r| r.contains(x, y)) {
+            return Some((r, "Apri %LOCALAPPDATA%\\spritzer\\sql-trace.log (stesse voci, con la data; senza password)"));
         }
         let (b, r) = self.bar_button_at(x, y)?;
         let text = match b {
@@ -1237,7 +1338,7 @@ impl SqlPanel {
             let g = self.geo.grid;
             return Some(Out::Menu(self.results_menu(), g.x + 40.0, g.y + HEAD_H));
         }
-        if self.tab >= self.tabs.len() {
+        if self.on_list() {
             return self.msgs_key(vk, ctrl, shift);
         }
         if ctrl && vk == 0x46 {
@@ -1312,15 +1413,16 @@ impl SqlPanel {
             return None;
         }
         if ctrl && vk == 0x41 {
-            self.msg_sel = Some((0, total - 1));
+            *self.list_state().1 = Some((0, total - 1));
             return Some(Out::None);
         }
-        let (a, cur) = self.msg_sel.unwrap_or((0, 0));
+        let (a, cur) = self.list_state().1.unwrap_or((0, 0));
         let to = match vk {
             0x26 => cur.saturating_sub(1),
             0x28 => (cur + 1).min(total - 1),
             0x24 => 0,
             0x23 => total - 1,
+            0x0D if self.trace_tab => return Some(Out::None),
             0x0D => {
                 let k = self.msg_lines()[cur].0;
                 if let Some((p, z, _)) = &self.msgs[k].at {
@@ -1331,14 +1433,18 @@ impl SqlPanel {
             }
             _ => return None,
         };
-        self.msg_sel = Some(if shift { (a, to) } else { (to, to) });
+        let view_h = (self.geo.grid.h - 12.0).max(MSG_H);
+        let (scroll, sel) = self.list_state();
+        *sel = Some(if shift { (a, to) } else { (to, to) });
         // Riga visibile.
         let top = to as f32 * MSG_H;
-        let view_h = (self.geo.grid.h - 12.0).max(MSG_H);
-        if top < self.msg_scroll {
-            self.msg_scroll = top;
-        } else if top + MSG_H > self.msg_scroll + view_h {
-            self.msg_scroll = top + MSG_H - view_h;
+        if top < *scroll {
+            *scroll = top;
+        } else if top + MSG_H > *scroll + view_h {
+            *scroll = top + MSG_H - view_h;
+        }
+        if self.trace_tab {
+            self.trace_follow = to + 1 == total;
         }
         Some(Out::None)
     }
@@ -1349,7 +1455,8 @@ impl SqlPanel {
     pub fn copy(&self, header: bool) {
         let Some(t) = self.current() else {
             let lines = self.msg_lines();
-            let text: Vec<&str> = match self.msg_sel {
+            let sel = if self.trace_tab { self.trace_sel } else { self.msg_sel };
+            let text: Vec<&str> = match sel {
                 Some((a, b)) => lines[a.min(b)..=a.max(b).min(lines.len().saturating_sub(1))].iter().map(|l| l.1).collect(),
                 None => lines.iter().map(|l| l.1).collect(),
             };
@@ -1508,6 +1615,10 @@ impl SqlPanel {
         self.tools.clear();
         self.msg_btns.clear();
         self.more_rect = None;
+        self.log_rect = None;
+        if self.trace_tab {
+            self.refresh_trace();
+        }
         if r.h <= 0.0 {
             self.geo.tabs = Rect::new(r.x, r.y, 0.0, 0.0);
             self.geo.grid = self.geo.tabs;
@@ -1525,7 +1636,7 @@ impl SqlPanel {
         d.fill(tabs.x, tabs.y, tabs.w, tabs.h, hex(t.mantle));
         let mut tabs_end = tabs.x;
         for (i, rr, label) in self.tab_rects(Some(d)) {
-            let active = i == self.tab;
+            let active = if self.trace_tab { i == TRACE_TAB } else { i == self.tab };
             if active {
                 d.fill(rr.x, rr.y, rr.w, rr.h, hex(t.bg));
                 d.fill(rr.x, rr.y + rr.h - 2.0, rr.w, 2.0, hex(if focused && self.grid_focus { t.accent } else { t.surface }));
@@ -1547,7 +1658,10 @@ impl SqlPanel {
         self.geo.grid = Rect::new(body.x, body.y, body.w - vw, body.h);
         self.geo.viewer = Rect::new(body.x + body.w - vw, body.y, vw, body.h);
         let g = self.geo.grid;
-        if self.tab < self.tabs.len() {
+        if self.trace_tab {
+            self.geo.num_w = 0.0;
+            self.draw_trace(d, g, t, focused);
+        } else if self.tab < self.tabs.len() {
             match self.tabs[self.tab].mode {
                 TabMode::Grid => self.draw_grid(d, g, t, focused),
                 TabMode::Record => self.draw_record(d, g, t, focused),
@@ -1672,9 +1786,57 @@ impl SqlPanel {
         self.msg_btns = btns;
     }
 
+    /// Scheda «Traccia»: una voce per riga, la più recente in fondo (seguita finché non si scorre
+    /// verso l'alto), errori in rosso, righe selezionabili e copiabili come i Messaggi.
+    fn draw_trace(&mut self, d: &mut Draw, r: Rect, t: &Theme, focused: bool) {
+        let n = self.trace.len();
+        let max = (n as f32 * MSG_H + 12.0 - r.h).max(0.0);
+        self.trace_scroll = self.trace_scroll.clamp(0.0, max);
+        let sel = self.trace_sel.map(|(a, b)| (a.min(b), a.max(b)));
+        let sel_color = hex(t.accent).with_alpha(if focused && self.grid_focus { 0.28 } else { 0.16 });
+        d.push_clip(r.x, r.y, r.w, r.h);
+        if n == 0 {
+            d.ui_text(tr("Nessuna attività SQL finora."), r.x + 12.0, r.y + 6.0, r.w - 20.0, MSG_H, hex(t.muted));
+        }
+        let first = (self.trace_scroll / MSG_H).floor() as usize;
+        let rows = (r.h / MSG_H).ceil() as usize + 1;
+        for (k, (line, err)) in self.trace.iter().enumerate().skip(first).take(rows) {
+            let y = r.y + 6.0 + k as f32 * MSG_H - self.trace_scroll;
+            if sel.is_some_and(|(a, b)| k >= a && k <= b) {
+                d.fill(r.x, y - 1.0, r.w, MSG_H, sel_color);
+            }
+            d.text(line, r.x + 12.0, y, (r.w - 24.0).max(10.0), MSG_H, hex(if *err { t.err } else { t.fg }), Font::Ui);
+        }
+        d.pop_clip();
+    }
+
     fn draw_status(&mut self, d: &mut Draw, s: Rect, t: &Theme, hover: Option<(f32, f32)>) {
         d.fill(s.x, s.y, s.w, s.h, hex(t.mantle));
         d.fill(s.x, s.y, s.w, 1.0, hex(t.surface));
+        if self.trace_tab {
+            // Traccia: numero di voci, collegamento al file di log, suggerimento di copia.
+            let hint = tr("Ctrl+C copia la traccia");
+            let mut right = s.x + s.w - 12.0;
+            let w = d.r.ui_text_width(hint);
+            right -= w;
+            d.ui_text(hint, right, s.y + 3.0, w + 4.0, s.h, hex(t.muted));
+            right -= 16.0;
+            if runner::trace::log_path().is_some_and(|p| p.is_file()) {
+                let label = tr("Apri il file di log");
+                let lw = d.r.ui_text_width(label) + 16.0;
+                let lr = Rect::new(right - lw, s.y + 2.0, lw, s.h - 4.0);
+                right = lr.x - 10.0;
+                if hover.is_some_and(|(x, y)| lr.contains(x, y)) {
+                    d.fill(lr.x, lr.y, lr.w, lr.h, hex(t.surface));
+                }
+                d.ui_text(label, lr.x + 8.0, s.y + 3.0, lw, s.h, hex(t.accent));
+                self.log_rect = Some(lr);
+            }
+            let n = self.trace.len();
+            let text = if n == 1 { tr("1 voce (tutte le connessioni)").to_string() } else { fill("{} voci (tutte le connessioni)", &[&n.to_string()]) };
+            d.text(&text, s.x + 12.0, s.y + 3.0, (right - s.x - 16.0).max(10.0), s.h, hex(t.muted), Font::Ui);
+            return;
+        }
         let running = self.running();
         let mut more_label = None;
         let text = match self.tabs.get_mut(self.tab) {

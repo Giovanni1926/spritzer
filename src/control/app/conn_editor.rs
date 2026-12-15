@@ -279,8 +279,10 @@ impl App {
 
     /// Esegue un'operazione del modulo con `apply` in due tempi (vedi il commento del modulo).
     fn conn_form_op(&mut self, p: Page, op: impl FnOnce(&mut FormState, &[Item], &Layout, &mut form::Apply, &dyn Fn(&str) -> f32) -> Act) -> Act {
-        let mut st = std::mem::take(&mut self.cui_mut(p).form);
+        // Impaginazione prima di prendere lo stato: usa lo scorrimento del modulo (preso, sarebbe 0
+        // e il click cadrebbe su un altro campo).
         let (_, _, items, lay) = self.conn_layouts(p);
+        let mut st = std::mem::take(&mut self.cui_mut(p).form);
         let mut pending: Vec<(Id, String)> = Vec::new();
         let act = {
             let me = &*self;

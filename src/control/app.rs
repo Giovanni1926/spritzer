@@ -542,8 +542,11 @@ impl Handler for App {
                 self.relayout();
             }
             // Con l'editor attivo la tastiera resta all'editor (es. tornando con Alt+Tab).
-            Event::Focus(true) if !self.prefix && self.explorer.focus_editor() => {}
+            Event::Focus(true) if !self.prefix && self.explorer.focus_editor() => self.sql_focus_back(),
             Event::Focus(gained) => {
+                if gained {
+                    self.sql_focus_back();
+                }
                 if !gained {
                     self.menu = None;
                     self.launcher = None;
@@ -2496,6 +2499,12 @@ impl App {
                                 p.reported = true;
                                 p.reported_app = app;
                                 new_state = Some(state);
+                            }
+                            // Il programma (es. Claude Code con la sua selezione) copia: OSC 52.
+                            Report::Clipboard(text) => {
+                                if !clipboard::set_text(&text) {
+                                    self.status_msg = crate::entity::i18n::tr("appunti occupati da un'altra applicazione: copia non riuscita").to_string();
+                                }
                             }
                         }
                     }

@@ -29,6 +29,8 @@ pub(super) struct SqlUi {
     dsn_mode: bool,
     /// Ultima prova di connessione: nome della connessione, tono ed esito da mostrare.
     test: Option<(String, Tone, String)>,
+    /// È partita l'installazione di un driver: tornando nella finestra si rileggono i driver.
+    installing: bool,
 }
 
 // Campi del modulo di una connessione.
@@ -55,6 +57,14 @@ const B_SAVE_PWD: Id = 102;
 const B_FORGET_PWD: Id = 103;
 const B_DELETE: Id = 104;
 const B_DUP: Id = 105;
+/// «Installa il driver» del motore della connessione.
+const B_INSTALL: Id = 106;
+/// «Usa» il driver installato adatto al motore (al posto di quello sbagliato o mancante).
+const B_USE_DRIVER: Id = 107;
+/// «Installa il driver» del motore `INSTALLABLE[j]` nelle impostazioni generali: `B_INSTALL_ENGINE + j`.
+const B_INSTALL_ENGINE: Id = 400;
+/// Motori con un driver ODBC da installare (SQLite è incorporato, Oracle usa l'helper .NET).
+const INSTALLABLE: [Engine; 5] = [Engine::SqlServer, Engine::Postgres, Engine::MySql, Engine::Snowflake, Engine::Databricks];
 const C_TEST: Id = 110;
 const C_STRING: Id = 111;
 const C_CLI: Id = 112;
@@ -93,12 +103,52 @@ fn auth_code(a: Auth) -> &'static str {
 }
 
 impl App {
-    /// La scheda «SQL» diventa visibile: rilegge i driver installati.
-    pub(super) fn sql_page_opened(&mut self) {
+    fn sql_read_drivers(&mut self) {
         match runner::drivers() {
             Ok(d) => (self.sql_ui.drivers, self.sql_ui.drivers_err) = (d, None),
             Err(e) => (self.sql_ui.drivers, self.sql_ui.drivers_err) = (Vec::new(), Some(e)),
         }
+    }
+
+    /// Installa il driver ODBC di `engine` con winget, in una console a parte.
+    fn sql_install_driver(&mut self, engine: Engine) {
+        let Some(src) = engine.driver_source() else { return };
+        let label = engine.profile().label;
+        match runner::install_driver(src) {
+            Ok(()) => {
+                self.sql_ui.installing = true;
+                self.status_msg = fill("Installazione del driver di {} in una finestra a parte: al termine torna qui.", &[label]);
+            }
+            Err(e) => self.status_msg = fill("Installazione del driver non avviata: {}", &[&e]),
+        }
+    }
+
+    /// La finestra torna attiva: dopo un'installazione si rileggono i driver e, se la connessione
+    /// selezionata non ne ha uno adatto, prende quello appena installato.
+    pub(super) fn sql_focus_back(&mut self) {
+        if !self.sql_ui.installing {
+            return;
+        }
+        let before = self.sql_ui.drivers.len();
+        self.sql_read_drivers();
+        if self.sql_ui.drivers.len() == before {
+            return;
+        }
+        self.sql_ui.installing = false;
+        if let Some((_, c)) = self.sql_conn() {
+            let engine = c.engine();
+            let ok = Engine::from_driver(&c.driver) == engine && self.sql_ui.drivers.iter().any(|d| d.eq_ignore_ascii_case(c.driver.trim()));
+            if !ok && let Some(d) = engine.best_driver(&self.sql_ui.drivers).cloned() {
+                self.sql_apply(F_DRIVER, &d);
+                self.status_msg = fill("Driver «{}» installato e scelto per la connessione.", &[&d]);
+            }
+        }
+        self.invalidate();
+    }
+
+    /// La scheda «SQL» diventa visibile: rilegge i driver installati.
+    pub(super) fn sql_page_opened(&mut self) {
+        self.sql_read_drivers();
         let n = self.config.sql.connections.len();
         let keep = match self.sql_ui.ui.sel() {
             Sel::Conn(i) => i < n,
@@ -194,6 +244,18 @@ impl App {
                 v.push(Item::Buttons(self.sql_ui.drivers.iter().enumerate().map(|(j, d)| Button::new(B_DRIVER + j as Id, d, Style::Normal)).collect()));
             }
         }
+        if self.sql_ui.drivers_err.is_none() {
+            let missing: Vec<Button> = INSTALLABLE
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.best_driver(&self.sql_ui.drivers).is_none())
+                .map(|(j, e)| Button::new(B_INSTALL_ENGINE + j as Id, e.profile().label, Style::Normal))
+                .collect();
+            if !missing.is_empty() {
+                v.push(Item::Note { text: tr("Installa il driver ODBC di un motore (winget):").to_string(), tone: Tone::Muted, copy: None });
+                v.push(Item::Buttons(missing));
+            }
+        }
         v.push(Item::Note { text: tr("Le password non vanno in config.toml: stanno nella Gestione credenziali di Windows").to_string(), tone: Tone::Muted, copy: None });
         v
     }
@@ -235,6 +297,15 @@ impl App {
         ));
         if dsn {
             v.push(Item::Field(Field::text(F_DSN, "DSN", c.dsn.trim()).placeholder(tr("nome dell'origine dati")).help(tr("configurata in «Origini dati ODBC (64 bit)» di Windows"))));
+        } else if engine == Engine::Oracle && c.uses_oracle_net() {
+            // Oracle senza driver ODBC di Oracle: helper .NET col driver gestito, niente da installare.
+            let other = !c.driver.trim().is_empty();
+            v.push(Item::Field(
+                Field::new(F_DRIVER, "Driver ODBC", Kind::Combo, c.driver.trim())
+                    .placeholder(tr("nessuno: driver .NET di Oracle incluso"))
+                    .help(tr("vuoto = driver .NET di Oracle incluso, niente da installare (al primo uso si scarica da nuget.org, 2,5 MB)"))
+                    .warn(other.then(|| fill("«{}» non è un driver Oracle: si usa il driver .NET di Oracle incluso", &[c.driver.trim()]))),
+            ));
         } else {
             let missing = !c.driver.trim().is_empty() && !self.sql_ui.drivers.is_empty() && !self.sql_ui.drivers.iter().any(|d| d.eq_ignore_ascii_case(c.driver.trim()));
             v.push(Item::Field(
@@ -244,11 +315,24 @@ impl App {
                     .warn(if missing { Some(tr("driver non installato su questo PC").to_string()) } else if c.driver.trim().is_empty() { Some(tr("serve un driver (o scegli il collegamento con un DSN)").to_string()) } else { None }),
             ));
         }
+        if !dsn && engine.driver_source().is_some() {
+            let right = Engine::from_driver(&c.driver) == engine && self.sql_ui.drivers.iter().any(|d| d.eq_ignore_ascii_case(c.driver.trim()));
+            if !right && self.sql_ui.drivers_err.is_none() {
+                match engine.best_driver(&self.sql_ui.drivers) {
+                    Some(d) => v.push(Item::Buttons(vec![Button::new(B_USE_DRIVER, &fill("Usa «{}»", &[d]), Style::Primary)])),
+                    None => {
+                        v.push(Item::Note { text: fill("Il driver ODBC di {} non è installato su questo PC.", &[p.label]), tone: Tone::Muted, copy: None });
+                        v.push(Item::Buttons(vec![Button::new(B_INSTALL, &fill("Installa il driver di {}", &[p.label]), Style::Primary)]));
+                    }
+                }
+            }
+        }
         let auto = Engine::from_driver(&c.driver).profile().label;
         v.push(Item::Field(
             Field::new(F_ENGINE, "Motore", Kind::Choice, if c.engine.trim().is_empty() { "" } else { p.id })
                 .display(if c.engine.trim().is_empty() { fill("{} (dal driver)", &[auto]) } else { p.label.to_string() })
-                .help(tr("decide dialetto, porta predefinita e riga di comando del terminale")),
+                .help(tr("decide dialetto, porta predefinita e riga di comando del terminale"))
+                .warn(driver_mismatch(dsn, &c.driver, engine)),
         ));
         let opt_dsn = |ph: &'static str| if dsn { tr("dal DSN").to_string() } else { tr(ph).to_string() };
         if engine == Engine::Sqlite {
@@ -444,6 +528,20 @@ impl App {
                 self.status_msg = fill("Password di «{}» dimenticata.", &[&name]);
             }
             B_DUP => self.sql_duplicate(),
+            B_INSTALL => {
+                if let Some(e) = self.sql_conn().map(|(_, c)| c.engine()) {
+                    self.sql_install_driver(e);
+                }
+            }
+            B_USE_DRIVER => {
+                let d = self.sql_conn().and_then(|(_, c)| c.engine().best_driver(&self.sql_ui.drivers).cloned());
+                if let Some(d) = d {
+                    self.sql_apply(F_DRIVER, &d);
+                }
+            }
+            _ if (B_INSTALL_ENGINE..B_INSTALL_ENGINE + INSTALLABLE.len() as Id).contains(&id) => {
+                self.sql_install_driver(INSTALLABLE[(id - B_INSTALL_ENGINE) as usize]);
+            }
             B_DELETE => {
                 if let Some((i, _)) = self.sql_conn() {
                     self.sql_delete(i);
@@ -598,6 +696,20 @@ impl App {
         self.explorer.set_sql_config(&self.config.sql);
         self.invalidate();
     }
+}
+
+/// Avviso se il driver scelto è di un altro motore (es. «SQL Server» con motore Oracle): la
+/// stringa di connessione sarebbe quella del motore e il driver la rifiuterebbe.
+fn driver_mismatch(dsn: bool, driver: &str, engine: Engine) -> Option<String> {
+    let of_driver = Engine::from_driver(driver);
+    // Oracle con un driver di un altro motore usa l'helper .NET (avviso sul campo del driver).
+    if dsn || driver.trim().is_empty() || of_driver == Engine::Generic || of_driver == engine || engine == Engine::Oracle {
+        return None;
+    }
+    Some(fill(
+        "il driver «{}» è per {}, non per {}: installa e scegli un driver ODBC di {}",
+        &[driver.trim(), of_driver.profile().label, engine.profile().label, engine.profile().label],
+    ))
 }
 
 #[cfg(test)]

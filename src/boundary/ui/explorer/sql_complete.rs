@@ -44,8 +44,9 @@ pub struct Popup {
 }
 
 impl Popup {
-    /// Lista per la posizione del cursore di `e`, se ci sono voci. `go` = separatore `GO`.
-    pub fn compute(e: &Editor, cat: &Catalog, quote: (char, char), go: bool) -> Option<Popup> {
+    /// Lista per la posizione del cursore di `e`, se ci sono voci. `go` = separatore `GO`. In
+    /// `wanted` gli schemi `lazy` di cui servirebbero le colonne (tabelle citate).
+    pub fn compute(e: &Editor, cat: &Catalog, quote: (char, char), go: bool, wanted: &mut Vec<String>) -> Option<Popup> {
         if !e.editing() || e.buf.has_sel() {
             return None;
         }
@@ -59,6 +60,7 @@ impl Popup {
         let pos: usize = e.buf.lines[from..c.line].iter().map(|l| l.len() + 1).sum::<usize>() + c.col;
         let stmts = split(&text, go);
         let refs = statement_at(&stmts, pos).map(|s| table_refs(&text[s.range.start..s.span_end.min(text.len())])).unwrap_or_default();
+        *wanted = cat.columns_wanted(&ctx, &refs);
         let items = candidates(cat, &ctx, &refs, quote);
         if items.is_empty() {
             return None;
@@ -186,13 +188,13 @@ mod tests {
         let mut e = Editor::scratch("select * from cl", Lang::Sql, false);
         e.buf.cursor = Pos::new(0, 16);
         e.buf.anchor = e.buf.cursor;
-        let mut p = Popup::compute(&e, &cat, ('"', '"'), false).expect("voci");
+        let mut p = Popup::compute(&e, &cat, ('"', '"'), false, &mut Vec::new()).expect("voci");
         assert_eq!((p.items.len(), p.start), (1, 14));
         // Dopo `alias.` le colonne della tabella citata con l'alias.
         let mut e2 = Editor::scratch("select c. from clienti c", Lang::Sql, false);
         e2.buf.cursor = Pos::new(0, 9);
         e2.buf.anchor = e2.buf.cursor;
-        let p2 = Popup::compute(&e2, &cat, ('"', '"'), false).expect("colonne");
+        let p2 = Popup::compute(&e2, &cat, ('"', '"'), false, &mut Vec::new()).expect("colonne");
         assert_eq!(p2.items.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["nome"]);
         assert_eq!(p.key(0x28), Key::Moved);
         assert_eq!(p.key(0x28), Key::Moved);

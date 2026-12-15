@@ -11,16 +11,23 @@
 //! - `OSC 7501 ; state=working:app=claude-code ST`: Program Status Protocol, record radice.
 //!   Coppie `chiave=valore` separate da `:`; un report senza `state` azzera lo stato; le
 //!   interrogazioni (`7501;?...`) e i record con id (`7501;id;...`) sono ignorati.
+//! - `OSC 52 ; c ; <base64> ST`: il programma copia negli appunti (Claude Code, vim, tmux con
+//!   la selezione fatta da loro). Solo scrittura: la lettura (`52;c;?`) è ignorata, un programma
+//!   nel terminale non deve poter leggere gli appunti.
 
 /// Informazione estratta da una sequenza OSC.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Report {
     Cwd(String),
     Status { state: Option<String>, app: Option<String> },
+    /// Testo da mettere negli appunti (OSC 52).
+    Clipboard(String),
 }
 
-/// Oltre questa lunghezza una OSC viene scartata (es. OSC 52 con molti dati).
+/// Oltre questa lunghezza una OSC viene scartata.
 const MAX_OSC: usize = 4096;
+/// Limite per OSC 52 (testo copiato in base64).
+const MAX_OSC52: usize = 8 << 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum State {
@@ -52,7 +59,8 @@ impl OscScanner {
                     0x1b => State::OscEsc,
                     0x18 | 0x1a => State::Ground, // CAN/SUB annullano la sequenza
                     _ => {
-                        if self.buf.len() < MAX_OSC {
+                        let max = if self.buf.starts_with(b"52;") { MAX_OSC52 } else { MAX_OSC };
+                        if self.buf.len() < max {
                             self.buf.push(b);
                         } else {
                             self.overflow = true;
@@ -94,8 +102,21 @@ fn parse(payload: &[u8]) -> Option<Report> {
             (!path.is_empty()).then(|| Report::Cwd(path.to_string()))
         }
         "7501" => parse_status(rest),
+        "52" => parse_clipboard(rest),
         _ => None,
     }
+}
+
+/// `c;<base64>` (o `p;`, `s;`, vuoto: tutti gli appunti di Windows): testo da copiare.
+fn parse_clipboard(rest: &str) -> Option<Report> {
+    use base64::Engine;
+    let (_targets, data) = rest.split_once(';')?;
+    if data == "?" {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).ok()?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    (!text.is_empty()).then_some(Report::Clipboard(text))
 }
 
 fn parse_status(rest: &str) -> Option<Report> {
@@ -206,6 +227,20 @@ mod tests {
         long.extend(std::iter::repeat_n(b'a', MAX_OSC));
         long.extend(b"\x07\x1b]9;9;C:\\ok\x07");
         assert_eq!(scan(&[&long]), [Report::Cwd("C:\\ok".into())]);
+    }
+
+    #[test]
+    fn osc52_copies_but_never_reads() {
+        // "ciao è" in base64.
+        assert_eq!(scan(&[b"\x1b]52;c;Y2lhbyDDqA==\x07"]), [Report::Clipboard("ciao è".into())]);
+        assert_eq!(scan(&[b"\x1b]52;;aGk=\x1b\\"]), [Report::Clipboard("hi".into())]);
+        assert_eq!(scan(&[b"\x1b]52;c;?\x07"]), []);
+        assert_eq!(scan(&[b"\x1b]52;c;!!\x07"]), []);
+        // Testo lungo (oltre il limite delle altre OSC).
+        let long = "x".repeat(10_000);
+        use base64::Engine;
+        let seq = format!("\x1b]52;c;{}\x07", base64::engine::general_purpose::STANDARD.encode(&long));
+        assert_eq!(scan(&[seq.as_bytes()]), [Report::Clipboard(long)]);
     }
 
     #[test]

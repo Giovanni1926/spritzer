@@ -194,10 +194,16 @@ impl App {
         }
     }
 
-    /// Copia la selezione del pane con focus negli appunti. False se non c'è selezione.
+    /// Copia la selezione del pane con focus negli appunti. False se non c'è selezione; se gli
+    /// appunti sono occupati da un'altra applicazione lo dice nella barra di stato e risponde
+    /// comunque true (la selezione c'era: `Ctrl+C` non deve diventare un'interruzione).
     pub(super) fn copy_selection(&mut self) -> bool {
         let Some(text) = self.focused().and_then(|p| p.vt.selection_text()) else { return false };
-        clipboard::set_text(&text)
+        if !clipboard::set_text(&text) {
+            self.status_msg = crate::entity::i18n::tr("appunti occupati da un'altra applicazione: copia non riuscita").to_string();
+            self.invalidate();
+        }
+        true
     }
 
     /// `Ctrl+Shift+A`: seleziona tutto lo schermo del pane con focus (scrollback compreso).
@@ -218,10 +224,14 @@ impl App {
         }
         let Some(id) = self.text_pane_at(x, y) else { return false };
         if let Some(text) = self.panes.get(&id).and_then(|p| p.vt.selection_text()) {
-            clipboard::set_text(&text);
-            if let Some(p) = self.panes.get_mut(&id) {
-                p.vt.clear_selection();
-                p.vt.refresh();
+            if clipboard::set_text(&text) {
+                if let Some(p) = self.panes.get_mut(&id) {
+                    p.vt.clear_selection();
+                    p.vt.refresh();
+                }
+            } else {
+                // La selezione resta, così si può riprovare.
+                self.status_msg = crate::entity::i18n::tr("appunti occupati da un'altra applicazione: copia non riuscita").to_string();
             }
             self.invalidate();
             return true;

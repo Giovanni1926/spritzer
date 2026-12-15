@@ -6,13 +6,16 @@
 //! `sqlite_master` e `pragma table_info` (src/boundary/system/sql_sqlite.rs). Il modello è in
 //! src/entity/sql_catalog.rs.
 
-use super::{Cmd, WAKER, WORKERS, ensure_worker, lock};
+use super::{Cmd, WAKER, WORKERS, ensure_worker, lock, trace};
 use crate::control::input::Wake;
+use crate::entity::i18n::{fill, tr};
 use crate::entity::sql::scrub_secrets;
 use crate::entity::sql_catalog::{Catalog, ColumnRow, TableKind, TableRow};
+use crate::entity::sql_trace::count;
 use odbc_api::parameter::VarCharArray;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Instant;
 
 /// Tabelle e colonne lette al massimo (database con migliaia di tabelle di sistema).
 pub const MAX_TABLES: usize = 20_000;
@@ -27,6 +30,10 @@ pub enum State {
 }
 
 static STATES: LazyLock<Mutex<HashMap<String, State>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Quando è stato chiesto il catalogo di ogni connessione (per la durata nella traccia).
+static ASKED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Colonne di schemi `lazy` chieste e non ancora arrivate: (connessione, schema) → quando.
+static COLUMNS: LazyLock<Mutex<HashMap<(String, String), Instant>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Stato del catalogo della connessione `name` (`None` = mai chiesto).
 pub fn state(name: &str) -> Option<State> {
@@ -53,18 +60,86 @@ pub fn request(name: &str, connect: Option<String>) -> Result<(), String> {
         lock(&STATES).remove(name);
         return Err("la connessione si è chiusa".into());
     }
+    drop(workers);
+    lock(&ASKED).insert(name.to_string(), Instant::now());
+    lock(&COLUMNS).retain(|(n, _), _| n != name);
+    trace::note(name, tr("catalogo richiesto"));
     Ok(())
 }
 
 /// Esito della lettura (dal thread della connessione): in cache, e la UI si sveglia.
 pub(super) fn finish(name: &str, res: Result<Catalog, String>) {
+    let took = lock(&ASKED).remove(name).map(|t| t.elapsed());
     let st = match res {
-        Ok(c) => State::Ready(Arc::new(c)),
-        Err(e) => State::Failed(e),
+        Ok(c) => {
+            let mut text = fill("catalogo: {} tabelle e viste, {} colonne", &[&count(c.table_count()), &count(c.column_count())]);
+            let lazy = c.schemas.iter().filter(|s| s.lazy).count();
+            if lazy > 0 {
+                text.push_str(&fill(" (colonne di altri {} schemi all'espansione)", &[&count(lazy)]));
+            }
+            if c.truncated {
+                text.push_str(tr(" (troncato)"));
+            }
+            trace::timed(name, &text, took.unwrap_or_default());
+            State::Ready(Arc::new(c))
+        }
+        Err(e) => {
+            trace::error(name, &fill("catalogo: {}", &[&e]), took);
+            State::Failed(e)
+        }
     };
     lock(&STATES).insert(name.to_string(), st);
     if let Some(w) = WAKER.get() {
         w.wake(Wake::Sql);
+    }
+}
+
+/// Chiede le colonne dello schema `schema`, rimasto `lazy` nel catalogo pronto della connessione
+/// `name` (aperta): arrivano con `Wake::Sql` nel catalogo. Una richiesta alla volta per schema.
+pub fn request_columns(name: &str, schema: &str) {
+    let lazy = ready(name).is_some_and(|c| c.schemas.iter().any(|s| s.name == schema && s.lazy));
+    if !lazy {
+        return;
+    }
+    let key = (name.to_string(), schema.to_string());
+    if lock(&COLUMNS).contains_key(&key) {
+        return;
+    }
+    let workers = lock(&WORKERS);
+    let Some(w) = workers.get(name) else { return };
+    if w.tx.send(Cmd::Columns { schema: schema.to_string() }).is_ok() {
+        drop(workers);
+        lock(&COLUMNS).insert(key, Instant::now());
+        trace::note(name, &fill("colonne dello schema {} richieste", &[schema]));
+    }
+}
+
+/// Colonne di uno schema `lazy` arrivate (righe tabella, colonna, tipo): si uniscono al catalogo.
+pub(super) fn finish_columns(name: &str, schema: &str, res: Result<Vec<(String, String, String)>, String>) {
+    let took = lock(&COLUMNS).remove(&(name.to_string(), schema.to_string())).map(|t| t.elapsed());
+    match res {
+        Ok(rows) => {
+            trace::timed(name, &fill("colonne dello schema {}: {}", &[schema, &count(rows.len())]), took.unwrap_or_default());
+            let mut states = lock(&STATES);
+            if let Some(State::Ready(c)) = states.get(name).cloned() {
+                let merged = c.with_columns(schema, rows);
+                states.insert(name.to_string(), State::Ready(Arc::new(merged)));
+            }
+        }
+        // Il catalogo resta com'è (lo schema resta `lazy`: si potrà riprovare).
+        Err(e) => trace::error(name, &fill("colonne dello schema {}: {}", &[schema, &e]), took),
+    }
+    if let Some(w) = WAKER.get() {
+        w.wake(Wake::Sql);
+    }
+}
+
+/// Il processo che leggeva il catalogo di `name` è finito con richieste in sospeso: il catalogo in
+/// lettura finisce con l'errore `msg` e le richieste di colonne si dimenticano (si potranno rifare).
+pub(super) fn helper_gone(name: &str, msg: &str) {
+    lock(&COLUMNS).retain(|(n, _), _| n != name);
+    if matches!(state(name), Some(State::Loading)) {
+        finish(name, Err(msg.to_string()));
     }
 }
 

@@ -64,6 +64,8 @@ pub enum Action {
     Refresh,
     /// Inizia il trascinamento del bordo: catturare il mouse.
     Capture,
+    /// Leggere le colonne di questo schema (rimasto `lazy` nel catalogo).
+    Columns(String),
 }
 
 pub struct SchemaView {
@@ -88,6 +90,10 @@ pub struct SchemaView {
     drag: Option<(f32, f32)>,
     /// Connessioni per cui il caricamento automatico è già partito.
     auto: HashSet<String>,
+    /// Connessioni già preparate (helper di Oracle avviato o connessione aperta in anticipo).
+    prepared: HashSet<String>,
+    /// Connessione delle righe calcolate (cambiandola si torna in cima).
+    built_conn: String,
     /// Errore dell'ultima richiesta (prima che arrivi al thread).
     pub note: Option<String>,
     /// Riga sotto il menu contestuale.
@@ -112,6 +118,8 @@ impl Default for SchemaView {
             rect: Rect::new(0.0, 0.0, 0.0, 0.0),
             drag: None,
             auto: HashSet::new(),
+            prepared: HashSet::new(),
+            built_conn: String::new(),
             note: None,
             menu_row: None,
             quote: ('"', '"'),
@@ -236,16 +244,24 @@ impl SchemaView {
         }
     }
 
-    fn toggle_row(&mut self, i: usize) {
-        let Some(n) = self.rows.get(i) else { return };
+    /// Espande o chiude la riga `i`. Espandendo una tabella di uno schema `lazy` restituisce lo
+    /// schema di cui leggere le colonne.
+    fn toggle_row(&mut self, i: usize) -> Option<String> {
+        let n = self.rows.get(i)?;
         if !n.has_children || n.key.is_empty() {
-            return;
+            return None;
         }
         let key = n.key.clone();
-        if !self.expanded.remove(&key) {
+        let opened = !self.expanded.remove(&key);
+        let lazy = match (opened, n.kind, self.cat.as_ref().and_then(|c| c.schemas.get(n.schema))) {
+            (true, NodeKind::Table(_), Some(s)) if s.lazy => Some(s.name.clone()),
+            _ => None,
+        };
+        if opened {
             self.expanded.insert(key);
         }
         self.version += 1;
+        lazy
     }
 
     // ---------- mouse ----------
@@ -265,7 +281,9 @@ impl SchemaView {
         }
         if let Some(i) = self.row_at(x, y) {
             self.sel = Some(i);
-            self.toggle_row(i);
+            if let Some(schema) = self.toggle_row(i) {
+                return Action::Columns(schema);
+            }
         }
         Action::None
     }
@@ -393,6 +411,30 @@ impl SchemaView {
         self.request(conn, None);
     }
 
+    /// Prepara una volta la connessione `name` scelta nella barra SQL, se è Oracle (helper .NET,
+    /// lento ad avviarsi): con la password già salvata (o senza password) la apre subito in
+    /// background; se la password andrà chiesta, avvia almeno l'helper, così alla prima query
+    /// manca solo il login.
+    pub fn prepare(&mut self, name: &str, cfg: &SqlConfig) {
+        if self.prepared.contains(name) {
+            return;
+        }
+        self.prepared.insert(name.to_string());
+        let Some(conn) = cfg.find(name) else { return };
+        if !conn.uses_oracle_net() || conn.server.trim().is_empty() {
+            return;
+        }
+        match connect_string(conn, None) {
+            Ok(Some(cs)) => {
+                if let Err(e) = runner::preconnect(name, cs) {
+                    self.note = Some(e);
+                }
+            }
+            Ok(None) => {}
+            Err(_) => runner::prewarm_oracle(),
+        }
+    }
+
     /// Chiede il catalogo di `conn` (con `ask` può chiedere la password).
     pub fn request(&mut self, conn: &SqlConnection, ask: Option<(Window, &Theme)>) {
         self.note = None;
@@ -421,9 +463,13 @@ impl SchemaView {
         };
         let id = cat.as_ref().map_or(0, |c| Arc::as_ptr(c) as usize);
         if (id, self.version) != self.built {
-            if id != self.built.0 {
+            // Altra connessione: si torna in cima. Lo stesso catalogo arricchito (colonne di uno
+            // schema lette all'espansione) lascia posizione e selezione.
+            let conn_name = conn.map(|c| c.name.trim().to_string()).unwrap_or_default();
+            if conn_name != self.built_conn || cat.is_none() {
                 self.sel = None;
                 self.scroll = 0;
+                self.built_conn = conn_name;
             }
             self.rows = cat.as_ref().map(|c| nodes(c, &|k| self.expanded.contains(k))).unwrap_or_default();
             self.built = (id, self.version);

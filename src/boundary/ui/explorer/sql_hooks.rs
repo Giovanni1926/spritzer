@@ -111,6 +111,11 @@ impl Explorer {
                 self.drag = Drag::Schema;
                 self.capture();
             }
+            Action::Columns(schema) => {
+                if let Some(name) = self.sql_conn_name() {
+                    catalog::request_columns(&name, &schema);
+                }
+            }
             Action::Refresh => {
                 let Some(conn) = self.sql_conn_name().and_then(|n| self.sql_cfg.find(&n).cloned()) else { return };
                 let ask = self.win.map(|w| (w, self.theme));
@@ -199,6 +204,9 @@ impl Explorer {
     pub(super) fn draw_schema(&mut self, d: &mut crate::boundary::platform::gfx::Draw, t: &crate::entity::theme::Theme) {
         let bar = self.editor_rect().and_then(|er| self.editor.as_ref()?.sql_rects(er)).map(|(bar, _, _)| bar);
         let Some(bar) = bar else { return };
+        if let Some(name) = self.sql_conn_name() {
+            self.schema.prepare(&name, &self.sql_cfg);
+        }
         if let Some(r) = self.schema_rect() {
             self.schema_autoload();
             let name = self.sql_conn_name();
@@ -268,7 +276,13 @@ impl Explorer {
         let Some(cat) = catalog::ready(&name) else { return };
         let Some(conn) = self.sql_cfg.find(&name) else { return };
         let p = conn.profile();
-        self.complete = Popup::compute(e, &cat, p.quote, p.batch_go);
+        let mut wanted = Vec::new();
+        self.complete = Popup::compute(e, &cat, p.quote, p.batch_go, &mut wanted);
+        // Tabelle di schemi di cui non si sono ancora lette le colonne: si chiedono (la lista si
+        // aggiorna al tasto successivo).
+        for schema in wanted {
+            catalog::request_columns(&name, &schema);
+        }
     }
 
     pub(super) fn draw_completion(&mut self, d: &mut crate::boundary::platform::gfx::Draw, t: &crate::entity::theme::Theme) {

@@ -7,28 +7,15 @@
 //! SQLite che guarda il flag del lavoro). Il catalogo viene da `sqlite_master` e
 //! `pragma table_info`.
 
-use super::{Cmd, Ev, WORKERS, catalog, emit, finish, lock};
+use super::Cmd;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
 /// Connessione fallita o SQLite non disponibile: i lavori in coda finiscono con l'errore e il
 /// thread si toglie dal registro (come il thread ODBC).
 fn fail(name: &str, generation: u64, msg: &str, rx: &Receiver<Cmd>) {
-    let mut w = lock(&WORKERS);
-    if w.get(name).is_some_and(|w| w.generation == generation) {
-        w.remove(name);
-    }
-    drop(w);
-    while let Ok(cmd) = rx.try_recv() {
-        match cmd {
-            Cmd::Run { job, .. } | Cmd::More { job, .. } => {
-                emit(job, Ev::Error { stmt: 0, message: msg.to_string() });
-                finish(job, false);
-            }
-            Cmd::Catalog => catalog::finish(name, Err(msg.to_string())),
-            Cmd::Close => {}
-        }
-    }
+    super::trace::error(name, &crate::entity::i18n::fill("apertura di SQLite: {}", &[msg]), None);
+    super::fail_queued(name, generation, msg, rx);
 }
 
 #[cfg(not(feature = "sqlite"))]
@@ -50,7 +37,7 @@ pub(super) use imp::{try_open, worker};
 #[cfg(feature = "sqlite")]
 mod imp {
     use super::super::catalog::{MAX_COLUMNS, MAX_TABLES};
-    use super::super::{Cmd, Ev, Limits, Row, WORKERS, catalog, emit, finish, lock};
+    use super::super::{Cmd, Ev, Limits, Row, catalog, emit, finish};
     use super::{Path, PathBuf, Receiver, fail};
     use crate::entity::i18n::fill;
     use crate::entity::sql::{ColClass, Column, TokKind, lex, modifies_data};
@@ -89,10 +76,15 @@ mod imp {
     }
 
     pub fn worker(name: String, generation: u64, path: PathBuf, rx: Receiver<Cmd>) {
+        let t0 = Instant::now();
         let mut conn = match open(&path) {
             Ok(c) => c,
             Err(e) => return fail(&name, generation, &e, &rx),
         };
+        let took = t0.elapsed();
+        super::super::trace::timed(&name, &fill("apertura di {}", &[&path.display().to_string()]), took);
+        let note = fill("Connessione a {} in {}", &[&path.display().to_string(), &crate::entity::sql::elapsed_label(took.as_millis(), super::super::comma())]);
+        let opened = Instant::now();
         let mut announced = false;
         while let Ok(cmd) = rx.recv() {
             match cmd {
@@ -100,6 +92,7 @@ mod imp {
                     if !announced {
                         announced = true;
                         emit(job, Ev::Connected(label()));
+                        emit(job, Ev::Info { stmt: 0, text: note.clone() });
                     }
                     let flag = cancel.clone();
                     let _ = conn.progress_handler(PROGRESS_OPS, Some(move || flag.load(Ordering::Relaxed)));
@@ -121,13 +114,12 @@ mod imp {
                     finish(job, cancel.load(Ordering::Relaxed));
                 }
                 Cmd::Catalog => catalog::finish(&name, load_catalog(&conn).map_err(|e| e.to_string())),
+                Cmd::Columns { .. } => {}
                 Cmd::Close => break,
             }
         }
-        let mut w = lock(&WORKERS);
-        if w.get(&name).is_some_and(|w| w.generation == generation) {
-            w.remove(&name);
-        }
+        drop(conn);
+        super::super::worker_end(&name, generation, opened);
     }
 
     /// Classe di rappresentazione dal tipo dichiarato (regole di affinità di SQLite, più date e

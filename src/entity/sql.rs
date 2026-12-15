@@ -402,6 +402,48 @@ impl Engine {
     }
 }
 
+/// Da dove prendere il driver ODBC a 64 bit di un motore.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DriverSource {
+    /// Pacchetto di `winget` (installer del produttore).
+    Winget(&'static str),
+}
+
+/// Prefisso della «stringa di connessione» di Oracle senza driver ODBC: la apre l'helper .NET con
+/// il driver gestito di Oracle (src/boundary/system/sql_oracle.rs). Seguono `DS=` (descrittore o
+/// `host:porta/servizio`) e `UID=`; la password arriva come `PWD=` all'ultimo momento.
+pub const ORACLE_NET_SCHEME: &str = "oracle-net:";
+
+/// Argomenti di `winget` per installare il pacchetto `id` (solo dal catalogo ufficiale).
+pub fn winget_args(id: &str) -> Vec<String> {
+    ["install", "--id", id, "--exact", "--source", "winget", "--accept-package-agreements", "--accept-source-agreements"].iter().map(|s| s.to_string()).collect()
+}
+
+impl Engine {
+    /// Come installare il driver ODBC del motore; `None` se non serve (SQLite incorporato,
+    /// Oracle con l'helper .NET) o non c'è un driver solo (motore generico).
+    pub fn driver_source(self) -> Option<DriverSource> {
+        Some(match self {
+            Engine::SqlServer => DriverSource::Winget("Microsoft.msodbcsql.18"),
+            Engine::Postgres => DriverSource::Winget("PostgreSQL.psqlODBC"),
+            Engine::MySql => DriverSource::Winget("Oracle.MySQLConnectorODBC"),
+            Engine::Snowflake => DriverSource::Winget("Snowflake.OdbcDriver"),
+            Engine::Databricks => DriverSource::Winget("Databricks.SparkODBCDriver"),
+            Engine::Oracle | Engine::Sqlite | Engine::Generic => return None,
+        })
+    }
+
+    /// Il driver installato migliore per il motore: Unicode prima di ANSI, poi la versione più
+    /// alta (`ODBC Driver 18 for SQL Server` prima del vecchio `SQL Server` di Windows).
+    pub fn best_driver(self, installed: &[String]) -> Option<&String> {
+        let version = |d: &str| -> u32 { d.split(|c: char| !c.is_ascii_digit()).find_map(|t| t.parse::<u32>().ok()).unwrap_or(0) };
+        installed.iter().filter(|d| Engine::from_driver(d) == self).max_by_key(|d| {
+            let l = d.to_ascii_lowercase();
+            (!l.contains("ansi"), l != "sql server", version(&l))
+        })
+    }
+}
+
 impl SqlConnection {
     /// Motore: quello scritto in `engine`, altrimenti dedotto dal driver.
     pub fn engine(&self) -> Engine {
@@ -439,6 +481,9 @@ impl SqlConnection {
         // SQLite senza driver ODBC: lo apre SQLite incorporato (src/entity/sql_catalog.rs).
         if let Some(file) = self.sqlite_file() {
             return format!("{}{file}", crate::entity::sql_catalog::SQLITE_SCHEME);
+        }
+        if self.uses_oracle_net() {
+            return self.oracle_net_string();
         }
         let p = self.profile();
         let mut parts: Vec<String> = Vec::new();
@@ -524,6 +569,32 @@ impl SqlConnection {
         }
         let port = if self.port != 0 { self.port } else { self.profile().default_port };
         Some(format!("(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST={server})(PORT={port}))(CONNECT_DATA=(SID={sid})))"))
+    }
+
+    /// Oracle senza un driver ODBC di Oracle (né DSN): la apre l'helper .NET con il driver
+    /// gestito di Oracle, senza nulla da installare. Un driver di un altro motore (es. «SQL
+    /// Server» scelto per sbaglio) non conta.
+    pub fn uses_oracle_net(&self) -> bool {
+        self.engine() == Engine::Oracle && self.dsn.trim().is_empty() && Engine::from_driver(&self.driver) != Engine::Oracle
+    }
+
+    /// Stringa [`ORACLE_NET_SCHEME`]: `DS=` descrittore (con SID) o `host:porta/servizio`,
+    /// `UID=` con l'autenticazione a password. Vuota senza server.
+    fn oracle_net_string(&self) -> String {
+        let server = self.server.trim();
+        if server.is_empty() {
+            return String::new();
+        }
+        let ds = self.oracle_descriptor().unwrap_or_else(|| {
+            let port = if self.port != 0 { self.port } else { self.profile().default_port };
+            let db = self.database.trim();
+            if db.is_empty() { format!("{server}:{port}") } else { format!("{server}:{port}/{db}") }
+        });
+        let mut s = format!("{ORACLE_NET_SCHEME}DS={}", odbc_value(&ds));
+        if self.auth == Auth::Password && !self.user.trim().is_empty() {
+            s.push_str(&format!(";UID={}", odbc_value(self.user.trim())));
+        }
+        s
     }
 
     /// Serve una password (autenticazione `password` con un utente).
@@ -632,6 +703,60 @@ pub fn odbc_value(v: &str) -> String {
     }
     let special = v.contains([';', '{', '}', '=']) || v.starts_with(' ') || v.ends_with(' ');
     if special { format!("{{{}}}", v.replace('}', "}}")) } else { v.to_string() }
+}
+
+/// Attributi `chiave=valore` di una stringa di connessione ODBC (valori tra graffe con `}}`
+/// per `}`), chiavi come scritte.
+pub fn parse_attrs(s: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = s;
+    while !rest.is_empty() {
+        let Some(eq) = rest.find('=') else { break };
+        let key = rest[..eq].trim().trim_start_matches(';').trim().to_string();
+        let after = &rest[eq + 1..];
+        let (value, next) = if let Some(inner) = after.strip_prefix('{') {
+            let mut v = String::new();
+            let mut chars = inner.char_indices().peekable();
+            let mut end = inner.len();
+            while let Some((i, c)) = chars.next() {
+                if c == '}' {
+                    if chars.peek().is_some_and(|&(_, n)| n == '}') {
+                        v.push('}');
+                        chars.next();
+                        continue;
+                    }
+                    end = i + 1;
+                    break;
+                }
+                v.push(c);
+            }
+            let tail = &inner[end.min(inner.len())..];
+            (v, tail.find(';').map_or("", |k| &tail[k + 1..]))
+        } else {
+            match after.find(';') {
+                Some(k) => (after[..k].to_string(), &after[k + 1..]),
+                None => (after.to_string(), ""),
+            }
+        };
+        if !key.is_empty() {
+            out.push((key, value));
+        }
+        rest = next;
+    }
+    out
+}
+
+/// Classe di una colonna letta dall'helper .NET di Oracle, dal tipo .NET del campo.
+pub fn oracle_net_class(net_type: &str) -> ColClass {
+    match net_type {
+        "Int16" | "Int32" | "Int64" | "Byte" | "SByte" | "UInt16" | "UInt32" | "UInt64" => ColClass::Int,
+        "Decimal" => ColClass::Decimal,
+        "Double" | "Single" => ColClass::Float,
+        "DateTime" | "DateTimeOffset" => ColClass::DateTime,
+        "Boolean" => ColClass::Bool,
+        "Byte[]" => ColClass::Binary,
+        _ => ColClass::Text,
+    }
 }
 
 /// Attributo della password da aggiungere alla stringa di connessione (sempre tra graffe, così
@@ -1146,6 +1271,50 @@ mod tests {
 
     fn conn(driver: &str) -> SqlConnection {
         SqlConnection { name: "x".into(), driver: driver.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn oracle_without_odbc_driver_uses_the_net_helper() {
+        let mut c = SqlConnection { engine: "oracle".into(), server: "10.0.16.79".into(), sid: "AMCHR".into(), user: "AREAS".into(), ..Default::default() };
+        c.auth = Auth::Password;
+        assert!(c.uses_oracle_net());
+        let cs = c.connection_string();
+        assert_eq!(cs, "oracle-net:DS={(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=10.0.16.79)(PORT=1521))(CONNECT_DATA=(SID=AMCHR)))};UID=AREAS");
+        let full = format!("{cs};{}", password_attr("a;b}c"));
+        let attrs = parse_attrs(full.strip_prefix(ORACLE_NET_SCHEME).unwrap());
+        assert_eq!(attrs[0].1, "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=10.0.16.79)(PORT=1521))(CONNECT_DATA=(SID=AMCHR)))");
+        assert_eq!(attrs[1], ("UID".to_string(), "AREAS".to_string()));
+        assert_eq!(attrs[2], ("PWD".to_string(), "a;b}c".to_string()));
+        // Un driver di un altro motore non conta; uno di Oracle sì.
+        c.driver = "SQL Server".into();
+        assert!(c.uses_oracle_net());
+        c.driver = "Oracle in instantclient_23_6".into();
+        assert!(!c.uses_oracle_net());
+        assert!(c.connection_string().starts_with("Driver={Oracle"));
+        // Senza SID: host:porta/servizio.
+        let c = SqlConnection { engine: "oracle".into(), server: "db".into(), port: 1522, database: "ORCLPDB".into(), ..Default::default() };
+        assert_eq!(c.connection_string(), "oracle-net:DS=db:1522/ORCLPDB");
+        assert_eq!(parse_attrs("A=1;B={x;y};C="), [("A".into(), "1".into()), ("B".into(), "x;y".into()), ("C".into(), String::new())]);
+        assert_eq!(oracle_net_class("Decimal"), ColClass::Decimal);
+        assert_eq!(oracle_net_class("Byte[]"), ColClass::Binary);
+    }
+
+    #[test]
+    fn driver_sources_and_best_installed_driver() {
+        assert_eq!(Engine::SqlServer.driver_source(), Some(DriverSource::Winget("Microsoft.msodbcsql.18")));
+        assert_eq!(Engine::Oracle.driver_source(), None);
+        assert_eq!(Engine::Sqlite.driver_source(), None);
+        let d: Vec<String> = ["SQL Server", "ODBC Driver 17 for SQL Server", "ODBC Driver 18 for SQL Server", "PostgreSQL ANSI(x64)", "PostgreSQL Unicode(x64)", "Oracle in instantclient_23_6"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(Engine::SqlServer.best_driver(&d).map(String::as_str), Some("ODBC Driver 18 for SQL Server"));
+        assert_eq!(Engine::Postgres.best_driver(&d).map(String::as_str), Some("PostgreSQL Unicode(x64)"));
+        assert_eq!(Engine::Oracle.best_driver(&d).map(String::as_str), Some("Oracle in instantclient_23_6"));
+        assert_eq!(Engine::MySql.best_driver(&d), None);
+        let a = winget_args("PostgreSQL.psqlODBC");
+        assert_eq!(a[..4], ["install", "--id", "PostgreSQL.psqlODBC", "--exact"]);
+        assert!(a.windows(2).any(|w| w == ["--source", "winget"]));
     }
 
     #[test]
