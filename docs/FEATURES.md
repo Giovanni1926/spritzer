@@ -365,6 +365,24 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [ ] Adattatore macOS/Linux (`boundary/platform/<sistema>`: finestra, disegno, PTY, appunti, browser, suoni) e cartelle di configurazione per sistema al posto di `%APPDATA%`
 - [X] Revisione qualità del codice Rust con uno swarm di agenti Sonnet (codice morto, duplicati, clippy): 5 agenti, uno per area; avvisi clippy da 58 a 0 (da verificare)
 
+## SQL (studio in docs/STUDIO-SQL.md)
+- [X] Fase 0: scrittura delle query e connessioni salvate (da verificare)
+  - [X] Evidenziazione della sintassi SQL nell'editor (`.sql`): parole chiave, stringhe, identificatori quotati, commenti, numeri (da verificare)
+  - [X] Modello `[sql]` e `[[sql.connections]]` in `config.toml` (nome, gruppo, driver o DSN, server, porta, database, utente, autenticazione, opzioni, sola lettura, colore, CLI); mai password (da verificare)
+  - [X] Profili dei driver (SQL Server, PostgreSQL, MySQL/MariaDB, Oracle, Snowflake, Databricks, SQLite, generico) e stringa di connessione ODBC con escaping, senza password (da verificare)
+  - [X] Divisione delle istruzioni (`;` fuori da stringhe e commenti, dollar-quoting, righe `GO`) e istruzione sotto il cursore; riconoscimento delle istruzioni che modificano (da verificare)
+  - [X] «Apri nel terminale»: la CLI del motore (`sqlcmd`, `psql`, `mysql`, `sqlite3`…) in un nuovo terminale, dal menu `▾` e dal launcher come le connessioni SSH (`Program::Sql`, sottomenu «SQL» dopo «SSH») (da verificare)
+- [X] Fase 1: esecuzione via ODBC e griglia dei risultati (da verificare)
+  - [X] Modulo ODBC (`odbc-api`) in `boundary/system/sql.rs`: un thread per connessione aperta, comandi in coda, risultati a blocchi, limite di righe, timeout, risveglio `Wake::Sql` (`odbc-api` 30.1; «Annulla» ferma fra un blocco e l'altro, `SQLCancel` resta nella fase 2) (da verificare)
+  - [X] Password nella Gestione credenziali di Windows (`platform::secrets`), o chiesta e tenuta solo in memoria; autenticazione integrata senza segreti (da verificare)
+  - [X] Barra SQL nell'editor dei file `.sql`: selettore della connessione (ricordato per file), Esegui (`Ctrl+Invio` istruzione o selezione, `Ctrl+Shift+Invio` tutto il file), Annulla (connessione ricordata in `%APPDATA%\spritzer\sql-files.json`) (da verificare)
+  - [X] Pannello «Risultati» sotto l'editor: griglia virtualizzata disegnata in Direct2D (intestazioni fisse con tipo, numero di riga, numeri a destra, `NULL` in corsivo, testo troncato con «…»), scorrimento, selezione di cella e riga, copia TSV, barra di stato con righe e tempo (`NULL` attenuato invece che in corsivo; anche selezione di colonne) (da verificare)
+  - [X] Scheda «Messaggi»: righe toccate, errori del driver (senza `PWD=`) (da verificare)
+  - [X] Scheda «SQL» nelle impostazioni: connessioni per gruppo (aggiungi, modifica, elimina), driver ODBC installati, «Prova connessione», «Salva password» (anche «Dimentica la password», «Apri nel terminale», limiti globali) (da verificare)
+- [ ] Fase 2: annullamento con `SQLCancel`, più result set, errori evidenziati nell'editor, conferma per istruzioni che modificano su connessioni in sola lettura o «produzione», connessioni nel launcher (già fatte nella fase 1: la conferma per le connessioni in sola lettura e le connessioni nel launcher)
+- [ ] Fase 2b: visualizzatore di valore (JSON/XML/binari), vista record, ordinamento e filtro sulle righe caricate, statistiche della selezione, esportazioni CSV/Markdown/JSON/`INSERT`, modalità testo
+- [ ] Fase 3: SQLite incorporato (feature `sqlite`), albero dello schema dal catalogo, completamento di tabelle e colonne
+
 ## Rilascio
 - [ ] Prima versione pubblica 0.1.0, installabile con `irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1 | iex`
   - [X] File legali: `LICENSE` (Apache-2.0), `NOTICE` (copyright, offerta scritta GPL-2.0, marchi); nessuna EULA né accettazione: basta Apache-2.0 (da verificare)
