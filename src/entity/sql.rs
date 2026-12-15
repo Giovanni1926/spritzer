@@ -444,6 +444,10 @@ impl SqlConnection {
     /// Stringa di connessione ODBC **senza password**: `Driver={…}` o `DSN=…`, server, porta,
     /// database, utente, autenticazione integrata, opzioni. Ogni valore passa da [`odbc_value`].
     pub fn connection_string(&self) -> String {
+        // SQLite senza driver ODBC: lo apre SQLite incorporato (src/entity/sql_catalog.rs).
+        if let Some(file) = self.sqlite_file() {
+            return format!("{}{file}", crate::entity::sql_catalog::SQLITE_SCHEME);
+        }
         let p = self.profile();
         let mut parts: Vec<String> = Vec::new();
         let mut attr = |k: &str, v: &str| parts.push(format!("{k}={}", odbc_value(v)));
@@ -532,7 +536,7 @@ impl SqlConnection {
 
     /// Serve una password (autenticazione `password` con un utente).
     pub fn needs_password(&self) -> bool {
-        self.auth == Auth::Password && !self.user.trim().is_empty()
+        self.auth == Auth::Password && !self.user.trim().is_empty() && self.sqlite_file().is_none()
     }
 
     /// Argomenti della CLI del motore per «Apri nel terminale» (eseguibile per primo), senza

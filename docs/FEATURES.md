@@ -396,10 +396,10 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [ ] Esportazioni: copia come CSV, Markdown, JSON, `INSERT`; salvataggio su file
   - [ ] Modalità testo: lo stesso risultato come tabella di testo a passo fisso, copiabile
   - [ ] «Carica altre righe» oltre il limite
-- [ ] Fase 3: SQLite e schema
-  - [ ] SQLite incorporato (`rusqlite` con `bundled`, feature di Cargo `sqlite`): connessioni a file `.db`/`.sqlite` senza driver ODBC
-  - [ ] Explorer del database a destra dell'editor SQL: schemi, tabelle, viste, colonne (con tipo) dal catalogo (`SQLTables`/`SQLColumns`, `sqlite_master`), espandibile, aggiorna; doppio click inserisce il nome nell'editor; menu «SELECT TOP 100»
-  - [ ] Completamento di tabelle e colonne nell'editor SQL dal catalogo della connessione scelta
+- [X] Fase 3: SQLite e schema (da verificare)
+  - [X] SQLite incorporato (`rusqlite` con `bundled`, feature di Cargo `sqlite`): connessioni a file `.db`/`.sqlite` senza driver ODBC (motore `sqlite` senza driver né DSN, file nel campo server; «Annulla» interrompe la query) (da verificare)
+  - [X] Explorer del database a destra dell'editor SQL: schemi, tabelle, viste, colonne (con tipo) dal catalogo (`SQLTables`/`SQLColumns`, `sqlite_master`), espandibile, aggiorna; doppio click inserisce il nome nell'editor; menu «SELECT TOP 100» (inserisci o esegui, `TOP`/`LIMIT`/`FETCH FIRST` secondo il dialetto); pulsante nella barra SQL, bordo trascinabile (da verificare)
+  - [X] Completamento di tabelle e colonne nell'editor SQL dal catalogo della connessione scelta (dopo un prefisso o `alias.`; Tab/Invio accetta, Esc chiude) (da verificare)
 - [ ] Editor delle connessioni SSH e SQL più semplici da usare (al posto dell'elenco di righe chiave/valore nel pannello impostazioni)
   - [ ] Modulo a campi con etichette, segnaposto ed esempi, campi raggruppati (Generale, Server, Autenticazione, Avanzate), validazione in linea, campi che compaiono solo quando servono (es. SID solo per Oracle)
   - [ ] Scelte (driver, motore, autenticazione, gruppo) con menu a tendina invece del ciclo con Invio
