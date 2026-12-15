@@ -399,6 +399,7 @@ pub fn run() -> Result<(), String> {
         };
         // Grandezze salvate di testo dell'editor e icone (1.0 = aspetto predefinito).
         app.explorer.set_zoom(app.config.editor_zoom);
+        app.explorer.set_sql_config(&app.config.sql);
         app.renderer.set_icon_scale(app.config.icon_scale.clamp(ICON_SCALE_MIN, ICON_SCALE_MAX));
         app.apply_explorer_scale(app.config.explorer_text_scale);
         app.apply_window_theme();
@@ -407,6 +408,7 @@ pub fn run() -> Result<(), String> {
         // Immagini e diagrammi dell'anteprima Markdown: il thread che li prepara sveglia la UI.
         crate::boundary::system::md_assets::init(waker.clone());
         crate::boundary::system::api_client::init(waker.clone());
+        crate::boundary::system::sql::init(waker.clone());
         // Subagent di Claude Code: thread che legge i transcript dei pane osservati.
         crate::boundary::system::subagents::init(waker.clone());
         browser::set_notify(Box::new(move || waker.wake(Wake::Browser)));
@@ -465,6 +467,10 @@ impl Handler for App {
             Event::Wake(Wake::Assets) => self.invalidate(),
             Event::Wake(Wake::Api) => {
                 self.explorer.on_api_reply();
+                self.invalidate();
+            }
+            Event::Wake(Wake::Sql) => {
+                self.explorer.on_sql_results();
                 self.invalidate();
             }
             Event::Wake(Wake::Git) => self.on_git(false),
@@ -1441,7 +1447,7 @@ impl App {
                     }
                 }
             }
-            MenuCtx::Plus(at) => match workspace::plus_choice(id, &self.ssh_launchables()) {
+            MenuCtx::Plus(at) => match workspace::plus_choice(id, &self.remote_launchables()) {
                 Some(workspace::MenuChoice::Shell(p)) => self.new_shell(p),
                 Some(workspace::MenuChoice::PickWorkspace) => self.toggle_ws_picker(),
                 Some(workspace::MenuChoice::NewWorktree) => self.new_worktree(at),
@@ -1450,7 +1456,7 @@ impl App {
                 None => {}
             },
             MenuCtx::Program { folder } => {
-                if let Some(p) = workspace::program_choice(id, &self.ssh_launchables()) {
+                if let Some(p) = workspace::program_choice(id, &self.remote_launchables()) {
                     self.new_workspace(folder, p);
                     self.tag_new_workspace();
                 }
@@ -2232,7 +2238,7 @@ impl App {
     fn open_launcher(&mut self) {
         let mut entries = crate::boundary::system::programs::programs();
         entries.extend(crate::boundary::system::programs::templates_from(&self.config.templates));
-        entries.extend(self.ssh_launchables());
+        entries.extend(self.remote_launchables());
         self.menu = None;
         self.launcher = Some(Launcher::new(entries));
         self.invalidate();
@@ -2253,7 +2259,7 @@ impl App {
 
     /// Menu `▾` aperto sotto il punto (x, y) in DIP.
     fn plus_menu(&mut self, x: f32, y: f32) {
-        let mut menu = workspace::plus_menu(&self.ssh_launchables());
+        let mut menu = workspace::plus_menu(&self.remote_launchables());
         menu.items.extend(self.worktree_menu_items());
         self.open_menu(menu, MenuCtx::Plus((x, y)), x, y);
     }

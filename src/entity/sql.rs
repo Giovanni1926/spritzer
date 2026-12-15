@@ -1,0 +1,1376 @@
+//! SQL: connessioni salvate in `config.toml` (`[sql]` e `[[sql.connections]]`), profili dei
+//! driver ODBC, stringa di connessione, divisione delle istruzioni e modello dei risultati.
+//!
+//! Tutto puro e testabile: l'esecuzione via ODBC è in src/boundary/system/sql.rs. Le password non
+//! stanno mai qui: la stringa di connessione si costruisce senza, e il boundary aggiunge
+//! [`password_attr`] all'ultimo momento (password dalla Gestione credenziali o chiesta).
+
+use serde::{Deserialize, Serialize};
+use std::ops::Range;
+
+/// Righe lette al massimo per un risultato (oltre: `truncated`).
+pub const DEFAULT_ROW_LIMIT: u32 = 1000;
+/// Secondi prima che il driver interrompa una query (0 = nessun limite).
+pub const DEFAULT_TIMEOUT: u32 = 30;
+/// Caratteri tenuti al massimo per una cella (il resto si scarta, con «…»).
+pub const DEFAULT_MAX_CELL: u32 = 4096;
+
+/// Sezione `[sql]` di `config.toml`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SqlConfig {
+    /// Righe lette al massimo per risultato.
+    pub row_limit: u32,
+    /// Timeout delle query in secondi (`SQL_ATTR_QUERY_TIMEOUT`); 0 = nessuno.
+    pub timeout: u32,
+    /// Caratteri tenuti al massimo per cella.
+    pub max_cell: u32,
+    /// Chiedi conferma prima delle istruzioni che modificano su connessioni in sola lettura o
+    /// colorate (fase 2).
+    pub confirm_writes: bool,
+    /// Connessioni salvate. Ultimo campo: in TOML le tabelle vanno dopo i valori semplici.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub connections: Vec<SqlConnection>,
+}
+
+impl Default for SqlConfig {
+    fn default() -> Self {
+        Self {
+            row_limit: DEFAULT_ROW_LIMIT,
+            timeout: DEFAULT_TIMEOUT,
+            max_cell: DEFAULT_MAX_CELL,
+            confirm_writes: true,
+            connections: Vec::new(),
+        }
+    }
+}
+
+/// Come si autentica una connessione.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Auth {
+    /// Utente e password: la password sta nella Gestione credenziali o si chiede.
+    #[default]
+    Password,
+    /// Autenticazione integrata del driver (Windows, Active Directory, SSO nel browser).
+    Integrated,
+    /// Nessuna credenziale (SQLite, DSN che le contiene già).
+    None,
+}
+
+impl Auth {
+    pub const ALL: [Auth; 3] = [Auth::Password, Auth::Integrated, Auth::None];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Auth::Password => "Password",
+            Auth::Integrated => "Integrata",
+            Auth::None => "Nessuna",
+        }
+    }
+}
+
+/// Una connessione salvata (`[[sql.connections]]`). Mai la password.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SqlConnection {
+    /// Nome mostrato in menu, launcher e barra SQL. Unico fra le connessioni.
+    pub name: String,
+    /// Gruppo nei menu e nelle impostazioni; vuoto = senza gruppo.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    /// Nome del driver ODBC installato (es. `ODBC Driver 18 for SQL Server`). Vuoto se si usa `dsn`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub driver: String,
+    /// Origine dati ODBC configurata in Windows (al posto di `driver` e `server`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub dsn: String,
+    /// Motore (`sqlserver`, `postgres`, `mysql`, `oracle`, `snowflake`, `databricks`, `sqlite`);
+    /// vuoto = dedotto dal nome del driver.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub engine: String,
+    /// Host (o account Snowflake, o file per SQLite).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub server: String,
+    /// Porta; 0 = predefinita del driver.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub port: u16,
+    /// Database (servizio per Oracle, schema per Databricks).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub database: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub user: String,
+    pub auth: Auth,
+    /// Attributi liberi `chiave=valore` aggiunti alla stringa di connessione
+    /// (`Encrypt=yes`, `TrustServerCertificate=no`, `sslmode=require`…).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    /// Connessione da non modificare: conferma prima delle istruzioni che modificano.
+    #[serde(skip_serializing_if = "is_false")]
+    pub read_only: bool,
+    /// Colore dell'etichetta (`#rrggbb`), es. rosso per la produzione.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    /// Riga di comando per «Apri nel terminale» al posto di quella costruita dal profilo.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub cli: String,
+}
+
+fn is_zero(v: &u16) -> bool {
+    *v == 0
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+impl SqlConfig {
+    /// Sezione com'è di default: non si scrive in `config.toml`.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn find(&self, name: &str) -> Option<&SqlConnection> {
+        self.connections.iter().find(|c| c.name.trim() == name.trim())
+    }
+
+    /// Nome libero a partire da `base`: `base`, poi `base 2`, `base 3`, …
+    pub fn unique_name(&self, base: &str, except: Option<usize>) -> String {
+        let taken = |n: &str| self.connections.iter().enumerate().any(|(i, c)| Some(i) != except && c.name.trim().eq_ignore_ascii_case(n));
+        if !taken(base) {
+            return base.to_string();
+        }
+        (2..).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap_or_default()
+    }
+
+    /// Gruppi in ordine alfabetico (senza distinguere maiuscole) con gli indici delle loro
+    /// connessioni; le connessioni senza gruppo per ultime (nome vuoto). Come `SshConfig::groups`.
+    pub fn groups(&self) -> Vec<(String, Vec<usize>)> {
+        let mut out: Vec<(String, Vec<usize>)> = Vec::new();
+        for (i, c) in self.connections.iter().enumerate() {
+            let g = c.group.trim();
+            match out.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(g)) {
+                Some((_, v)) => v.push(i),
+                None => out.push((g.to_string(), vec![i])),
+            }
+        }
+        out.sort_by(|(a, _), (b, _)| a.is_empty().cmp(&b.is_empty()).then_with(|| a.to_lowercase().cmp(&b.to_lowercase())));
+        out
+    }
+
+    /// Nomi dei gruppi esistenti (alfabetici, senza quello vuoto).
+    pub fn group_names(&self) -> Vec<String> {
+        self.groups().into_iter().map(|(g, _)| g).filter(|g| !g.is_empty()).collect()
+    }
+
+    /// Gruppo successivo (o precedente) a `current` fra quelli esistenti più «senza gruppo».
+    pub fn next_group(&self, current: &str, delta: i32) -> String {
+        let mut all = vec![String::new()];
+        all.extend(self.group_names());
+        let i = all.iter().position(|g| g.eq_ignore_ascii_case(current.trim())).unwrap_or(0);
+        all[(i as i32 + delta).rem_euclid(all.len() as i32) as usize].clone()
+    }
+}
+
+// ---------- profili dei driver ----------
+
+/// Famiglia di motori con lo stesso modo di scrivere la stringa di connessione.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Engine {
+    SqlServer,
+    Postgres,
+    MySql,
+    Oracle,
+    Snowflake,
+    Databricks,
+    Sqlite,
+    #[default]
+    Generic,
+}
+
+/// Come limitare le righe nel dialetto (per «riesegui con limite», fase 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimitStyle {
+    /// `SELECT TOP n …`
+    Top,
+    /// `… LIMIT n`
+    Limit,
+    /// `… FETCH FIRST n ROWS ONLY`
+    FetchFirst,
+}
+
+/// Profilo statico di un motore: chiavi della stringa di connessione, porta e opzioni proposte,
+/// dialetto e CLI per «Apri nel terminale».
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Profile {
+    pub engine: Engine,
+    /// Id in `config.toml` (`engine = "postgres"`).
+    pub id: &'static str,
+    pub label: &'static str,
+    /// Chiave dell'host (`Server`, `Host`, `DBQ`, `Database` per i file SQLite).
+    pub server_key: &'static str,
+    /// Chiave della porta; `None` = la porta va nel server (`host,porta` per SQL Server,
+    /// `//host:porta/servizio` per Oracle).
+    pub port_key: Option<&'static str>,
+    pub default_port: u16,
+    /// Chiave del database; `None` = va nel server (Oracle) o non esiste (SQLite).
+    pub database_key: Option<&'static str>,
+    /// Attributo dell'autenticazione integrata, se il driver la offre.
+    pub integrated: Option<&'static str>,
+    /// Opzioni proposte per una nuova connessione.
+    pub suggested: &'static [&'static str],
+    /// Separatore di batch su riga propria (`GO`).
+    pub batch_go: bool,
+    /// Quoting degli identificatori: apertura e chiusura.
+    pub quote: (char, char),
+    pub limit: LimitStyle,
+    /// Eseguibile della CLI del motore.
+    pub cli: &'static str,
+    /// Dove scaricare il driver ODBC a 64 bit.
+    pub download: &'static str,
+}
+
+pub const PROFILES: [Profile; 8] = [
+    Profile {
+        engine: Engine::SqlServer,
+        id: "sqlserver",
+        label: "SQL Server",
+        server_key: "Server",
+        port_key: None,
+        default_port: 1433,
+        database_key: Some("Database"),
+        integrated: Some("Trusted_Connection=yes"),
+        suggested: &["Encrypt=yes", "TrustServerCertificate=no"],
+        batch_go: true,
+        quote: ('[', ']'),
+        limit: LimitStyle::Top,
+        cli: "sqlcmd",
+        download: "https://learn.microsoft.com/sql/connect/odbc/download-odbc-driver-for-sql-server",
+    },
+    Profile {
+        engine: Engine::Postgres,
+        id: "postgres",
+        label: "PostgreSQL",
+        server_key: "Server",
+        port_key: Some("Port"),
+        default_port: 5432,
+        database_key: Some("Database"),
+        integrated: None,
+        suggested: &["sslmode=prefer"],
+        batch_go: false,
+        quote: ('"', '"'),
+        limit: LimitStyle::Limit,
+        cli: "psql",
+        download: "https://www.postgresql.org/ftp/odbc/releases/",
+    },
+    Profile {
+        engine: Engine::MySql,
+        id: "mysql",
+        label: "MySQL / MariaDB",
+        server_key: "Server",
+        port_key: Some("Port"),
+        default_port: 3306,
+        database_key: Some("Database"),
+        integrated: None,
+        suggested: &["SSLMODE=PREFERRED"],
+        batch_go: false,
+        quote: ('`', '`'),
+        limit: LimitStyle::Limit,
+        cli: "mysql",
+        download: "https://dev.mysql.com/downloads/connector/odbc/",
+    },
+    Profile {
+        engine: Engine::Oracle,
+        id: "oracle",
+        label: "Oracle",
+        server_key: "DBQ",
+        port_key: None,
+        default_port: 1521,
+        database_key: None,
+        integrated: None,
+        suggested: &[],
+        batch_go: false,
+        quote: ('"', '"'),
+        limit: LimitStyle::FetchFirst,
+        cli: "sqlplus",
+        download: "https://www.oracle.com/database/technologies/instant-client/downloads.html",
+    },
+    Profile {
+        engine: Engine::Snowflake,
+        id: "snowflake",
+        label: "Snowflake",
+        server_key: "Server",
+        port_key: None,
+        default_port: 443,
+        database_key: Some("Database"),
+        integrated: Some("authenticator=externalbrowser"),
+        suggested: &["Warehouse=", "Role="],
+        batch_go: false,
+        quote: ('"', '"'),
+        limit: LimitStyle::Limit,
+        cli: "snowsql",
+        download: "https://developers.snowflake.com/odbc/",
+    },
+    Profile {
+        engine: Engine::Databricks,
+        id: "databricks",
+        label: "Databricks",
+        server_key: "Host",
+        port_key: Some("Port"),
+        default_port: 443,
+        database_key: Some("Schema"),
+        integrated: Some("AuthMech=11;Auth_Flow=2"),
+        suggested: &["HTTPPath=", "SSL=1", "ThriftTransport=2", "AuthMech=3"],
+        batch_go: false,
+        quote: ('`', '`'),
+        limit: LimitStyle::Limit,
+        cli: "",
+        download: "https://www.databricks.com/spark/odbc-drivers-download",
+    },
+    Profile {
+        engine: Engine::Sqlite,
+        id: "sqlite",
+        label: "SQLite",
+        server_key: "Database",
+        port_key: None,
+        default_port: 0,
+        database_key: None,
+        integrated: None,
+        suggested: &[],
+        batch_go: false,
+        quote: ('"', '"'),
+        limit: LimitStyle::Limit,
+        cli: "sqlite3",
+        download: "http://www.ch-werner.de/sqliteodbc/",
+    },
+    Profile {
+        engine: Engine::Generic,
+        id: "generic",
+        label: "Generico",
+        server_key: "Server",
+        port_key: Some("Port"),
+        default_port: 0,
+        database_key: Some("Database"),
+        integrated: None,
+        suggested: &[],
+        batch_go: false,
+        quote: ('"', '"'),
+        limit: LimitStyle::Limit,
+        cli: "",
+        download: "",
+    },
+];
+
+impl Engine {
+    pub fn profile(self) -> &'static Profile {
+        PROFILES.iter().find(|p| p.engine == self).unwrap_or(&PROFILES[PROFILES.len() - 1])
+    }
+
+    /// Da un id di `config.toml` (`sqlserver`, `postgres`/`postgresql`, `mysql`/`mariadb`, …).
+    pub fn from_id(id: &str) -> Option<Engine> {
+        let id = id.trim().to_ascii_lowercase();
+        let e = match id.as_str() {
+            "sqlserver" | "mssql" | "azuresql" => Engine::SqlServer,
+            "postgres" | "postgresql" | "pg" => Engine::Postgres,
+            "mysql" | "mariadb" => Engine::MySql,
+            "oracle" => Engine::Oracle,
+            "snowflake" => Engine::Snowflake,
+            "databricks" | "spark" => Engine::Databricks,
+            "sqlite" | "sqlite3" => Engine::Sqlite,
+            "generic" | "odbc" => Engine::Generic,
+            _ => return None,
+        };
+        Some(e)
+    }
+
+    /// Dal nome di un driver ODBC installato (come lo elenca `SQLDrivers`).
+    pub fn from_driver(driver: &str) -> Engine {
+        let d = driver.to_ascii_lowercase();
+        if d.contains("sql server") || d.contains("sql native client") || d.starts_with("sqlncli") {
+            Engine::SqlServer
+        } else if d.contains("postgres") {
+            Engine::Postgres
+        } else if d.contains("mysql") || d.contains("mariadb") {
+            Engine::MySql
+        } else if d.contains("oracle") || d.starts_with("ora") {
+            Engine::Oracle
+        } else if d.contains("snowflake") {
+            Engine::Snowflake
+        } else if d.contains("databricks") || d.contains("spark") {
+            Engine::Databricks
+        } else if d.contains("sqlite") {
+            Engine::Sqlite
+        } else {
+            Engine::Generic
+        }
+    }
+}
+
+impl SqlConnection {
+    /// Motore: quello scritto in `engine`, altrimenti dedotto dal driver.
+    pub fn engine(&self) -> Engine {
+        Engine::from_id(&self.engine).unwrap_or_else(|| Engine::from_driver(&self.driver))
+    }
+
+    pub fn profile(&self) -> &'static Profile {
+        self.engine().profile()
+    }
+
+    /// Riassunto per menu e impostazioni: `utente@server:porta/database` o `DSN nome`.
+    pub fn summary(&self) -> String {
+        if self.server.trim().is_empty() && !self.dsn.trim().is_empty() {
+            return format!("DSN {}", self.dsn.trim());
+        }
+        let mut s = String::new();
+        if !self.user.trim().is_empty() && self.auth == Auth::Password {
+            s.push_str(self.user.trim());
+            s.push('@');
+        }
+        s.push_str(self.server.trim());
+        if self.port != 0 {
+            s.push_str(&format!(":{}", self.port));
+        }
+        if !self.database.trim().is_empty() {
+            s.push('/');
+            s.push_str(self.database.trim());
+        }
+        s
+    }
+
+    /// Stringa di connessione ODBC **senza password**: `Driver={…}` o `DSN=…`, server, porta,
+    /// database, utente, autenticazione integrata, opzioni. Ogni valore passa da [`odbc_value`].
+    pub fn connection_string(&self) -> String {
+        let p = self.profile();
+        let mut parts: Vec<String> = Vec::new();
+        let mut attr = |k: &str, v: &str| parts.push(format!("{k}={}", odbc_value(v)));
+        if !self.driver.trim().is_empty() {
+            // Il driver sempre tra graffe (i nomi hanno spazi e parentesi).
+            parts_driver(&mut attr, self.driver.trim());
+        } else if !self.dsn.trim().is_empty() {
+            attr("DSN", self.dsn.trim());
+        }
+        let server = self.server.trim();
+        let db = self.database.trim();
+        if !server.is_empty() {
+            let value = match p.engine {
+                Engine::SqlServer if self.port != 0 => format!("{server},{}", self.port),
+                Engine::Oracle => {
+                    let port = if self.port != 0 { self.port } else { p.default_port };
+                    if db.is_empty() { format!("//{server}:{port}") } else { format!("//{server}:{port}/{db}") }
+                }
+                Engine::Snowflake if !server.contains('.') => format!("{server}.snowflakecomputing.com"),
+                _ => server.to_string(),
+            };
+            attr(p.server_key, &value);
+        }
+        if let Some(k) = p.port_key
+            && self.port != 0
+        {
+            attr(k, &self.port.to_string());
+        }
+        if let Some(k) = p.database_key
+            && !db.is_empty()
+        {
+            attr(k, db);
+        }
+        match self.auth {
+            Auth::Password if !self.user.trim().is_empty() => attr("UID", self.user.trim()),
+            Auth::Integrated => {
+                if let Some(i) = p.integrated {
+                    for kv in i.split(';') {
+                        if let Some((k, v)) = kv.split_once('=') {
+                            attr(k, v);
+                        }
+                    }
+                }
+                if p.engine == Engine::Snowflake && !self.user.trim().is_empty() {
+                    attr("UID", self.user.trim());
+                }
+            }
+            _ => {}
+        }
+        for o in &self.options {
+            let o = o.trim();
+            // `Chiave=` senza valore (opzione proposta da completare) non si passa.
+            if let Some((k, v)) = o.split_once('=')
+                && !k.trim().is_empty()
+                && !v.trim().is_empty()
+                && !is_secret_key(k)
+            {
+                attr(k.trim(), v.trim());
+            }
+        }
+        parts.join(";")
+    }
+
+    /// Serve una password (autenticazione `password` con un utente).
+    pub fn needs_password(&self) -> bool {
+        self.auth == Auth::Password && !self.user.trim().is_empty()
+    }
+
+    /// Argomenti della CLI del motore per «Apri nel terminale» (eseguibile per primo), senza
+    /// password: la CLI la chiede nel terminale. `None` se il motore non ha una CLI nota.
+    pub fn cli_args(&self) -> Option<Vec<String>> {
+        let p = self.profile();
+        let server = self.server.trim();
+        let db = self.database.trim();
+        let user = self.user.trim();
+        let mut a: Vec<String> = vec![p.cli.to_string()];
+        let mut push = |k: &str, v: String| {
+            a.push(k.to_string());
+            a.push(v);
+        };
+        match p.engine {
+            Engine::SqlServer => {
+                if !server.is_empty() {
+                    push("-S", if self.port != 0 { format!("{server},{}", self.port) } else { server.into() });
+                }
+                if !db.is_empty() {
+                    push("-d", db.into());
+                }
+                match self.auth {
+                    Auth::Password if !user.is_empty() => push("-U", user.into()),
+                    Auth::Integrated => a.push("-E".into()),
+                    _ => {}
+                }
+            }
+            Engine::Postgres => {
+                if !server.is_empty() {
+                    push("-h", server.into());
+                }
+                if self.port != 0 {
+                    push("-p", self.port.to_string());
+                }
+                if !user.is_empty() {
+                    push("-U", user.into());
+                }
+                if !db.is_empty() {
+                    push("-d", db.into());
+                }
+            }
+            Engine::MySql => {
+                if !server.is_empty() {
+                    push("-h", server.into());
+                }
+                if self.port != 0 {
+                    push("-P", self.port.to_string());
+                }
+                if !user.is_empty() {
+                    push("-u", user.into());
+                    // `-p` senza valore: mysql chiede la password.
+                    a.push("-p".into());
+                }
+                if !db.is_empty() {
+                    a.push(db.into());
+                }
+            }
+            Engine::Oracle => {
+                let port = if self.port != 0 { self.port } else { p.default_port };
+                let target = format!("//{server}:{port}/{db}");
+                a.push(if user.is_empty() { format!("/@{target}") } else { format!("{user}@{target}") });
+            }
+            Engine::Snowflake => {
+                if !server.is_empty() {
+                    push("-a", server.trim_end_matches(".snowflakecomputing.com").into());
+                }
+                if !user.is_empty() {
+                    push("-u", user.into());
+                }
+                if !db.is_empty() {
+                    push("-d", db.into());
+                }
+                if self.auth == Auth::Integrated {
+                    push("--authenticator", "externalbrowser".into());
+                }
+            }
+            Engine::Sqlite => {
+                let file = if server.is_empty() { db } else { server };
+                if !file.is_empty() {
+                    a.push(file.into());
+                }
+            }
+            Engine::Databricks | Engine::Generic => return None,
+        }
+        Some(a)
+    }
+}
+
+fn parts_driver(attr: &mut impl FnMut(&str, &str), driver: &str) {
+    // `odbc_value` mette le graffe solo se servono; per il driver le vogliamo sempre.
+    let braced = format!("{{{}}}", driver.replace('}', "}}"));
+    attr("Driver", &braced);
+}
+
+/// Valore di un attributo della stringa di connessione ODBC: com'è se non contiene caratteri
+/// speciali, altrimenti tra graffe con `}` raddoppiata. Un valore già tra graffe (driver) resta.
+pub fn odbc_value(v: &str) -> String {
+    if v.starts_with('{') && v.ends_with('}') && v.len() >= 2 && !v[1..v.len() - 1].replace("}}", "").contains('}') {
+        return v.to_string();
+    }
+    let special = v.contains([';', '{', '}', '=']) || v.starts_with(' ') || v.ends_with(' ');
+    if special { format!("{{{}}}", v.replace('}', "}}")) } else { v.to_string() }
+}
+
+/// Attributo della password da aggiungere alla stringa di connessione (sempre tra graffe, così
+/// qualunque carattere va bene). Solo il boundary lo usa, all'ultimo momento.
+pub fn password_attr(pwd: &str) -> String {
+    format!("PWD={{{}}}", pwd.replace('}', "}}"))
+}
+
+fn is_secret_key(k: &str) -> bool {
+    let k = k.trim();
+    ["pwd", "password", "token", "secret"].iter().any(|s| k.eq_ignore_ascii_case(s))
+}
+
+/// Toglie dai messaggi (errori del driver, stato) ogni `PWD=…`/`Password=…`: il valore diventa
+/// `***`, sia tra graffe sia fino al `;` successivo.
+pub fn scrub_secrets(msg: &str) -> String {
+    let mut out = String::with_capacity(msg.len());
+    let b = msg.as_bytes();
+    let mut i = 0;
+    while i < msg.len() {
+        let key = ["pwd=", "password=", "token="].iter().find(|k| {
+            msg.get(i..i + k.len()).is_some_and(|w| w.eq_ignore_ascii_case(k))
+                && (i == 0 || !b[i - 1].is_ascii_alphanumeric())
+        });
+        let Some(k) = key else {
+            let ch = msg[i..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        };
+        out.push_str(&msg[i..i + k.len()]);
+        out.push_str("***");
+        let mut j = i + k.len();
+        if b.get(j) == Some(&b'{') {
+            j += 1;
+            while j < b.len() {
+                if b[j] == b'}' {
+                    if b.get(j + 1) == Some(&b'}') {
+                        j += 2;
+                        continue;
+                    }
+                    j += 1;
+                    break;
+                }
+                j += 1;
+            }
+        } else {
+            while j < b.len() && !matches!(b[j], b';' | b'\'' | b'"' | b'\n' | b' ') {
+                j += 1;
+            }
+        }
+        i = j;
+    }
+    out
+}
+
+/// Opzioni scritte su una riga, separate da `;` (campo delle impostazioni).
+pub fn split_options(s: &str) -> Vec<String> {
+    s.split([';', '\n']).map(str::trim).filter(|o| !o.is_empty()).map(str::to_string).collect()
+}
+
+pub fn join_options(v: &[String]) -> String {
+    v.join("; ")
+}
+
+// ---------- istruzioni ----------
+
+/// Elemento lessicale del testo SQL (quanto basta per dividere e classificare le istruzioni).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokKind {
+    /// Parola: parola chiave, nome, variabile `@x`, tabella temporanea `#t`.
+    Word,
+    /// Stringa `'…'` o dollar-quoted.
+    Str,
+    /// Identificatore quotato `"…"`, `[…]`, `` `…` ``.
+    Quoted,
+    Comment,
+    Number,
+    /// `;`
+    Semi,
+    /// Riga `GO` (separatore di batch di SQL Server).
+    Go,
+    Punct,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Token {
+    pub kind: TokKind,
+    pub range: Range<usize>,
+}
+
+/// Divide `text` in token. Con `go` una riga che contiene solo `GO` (eventualmente con un numero
+/// di ripetizioni) è un separatore di batch.
+pub fn lex(text: &str, go: bool) -> Vec<Token> {
+    let b = text.as_bytes();
+    let n = b.len();
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut line_start = true;
+    let word_byte = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c == b'#' || c == b'@' || c >= 0x80;
+    while i < n {
+        let c = b[i];
+        if c == b'\n' {
+            line_start = true;
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        let at_line_start = line_start;
+        line_start = false;
+        let start = i;
+        let push = |out: &mut Vec<Token>, kind, end: usize| out.push(Token { kind, range: start..end });
+        if b[i..].starts_with(b"--") {
+            let end = text[i..].find('\n').map_or(n, |p| i + p);
+            push(&mut out, TokKind::Comment, end);
+            i = end;
+            continue;
+        }
+        if b[i..].starts_with(b"/*") {
+            // Annidati come in PostgreSQL (negli altri motori un `/*` dentro un commento è raro).
+            let mut depth = 1;
+            let mut j = i + 2;
+            while j < n && depth > 0 {
+                if b[j..].starts_with(b"/*") {
+                    depth += 1;
+                    j += 2;
+                } else if b[j..].starts_with(b"*/") {
+                    depth -= 1;
+                    j += 2;
+                } else {
+                    j += 1;
+                }
+            }
+            push(&mut out, TokKind::Comment, j.min(n));
+            i = j.min(n);
+            continue;
+        }
+        if c == b'\'' {
+            // `E'…'` di PostgreSQL ammette `\'`.
+            let backslash = i > 0 && matches!(b[i - 1], b'E' | b'e') && (i < 2 || !word_byte(b[i - 2]));
+            let mut j = i + 1;
+            while j < n {
+                if backslash && b[j] == b'\\' {
+                    j += 2;
+                    continue;
+                }
+                if b[j] == b'\'' {
+                    if b.get(j + 1) == Some(&b'\'') {
+                        j += 2;
+                        continue;
+                    }
+                    j += 1;
+                    break;
+                }
+                j += 1;
+            }
+            let j = j.min(n);
+            // Il prefisso N/E/X/B attaccato era già una parola: la si fonde nella stringa.
+            if let Some(last) = out.last_mut()
+                && last.kind == TokKind::Word
+                && last.range.end == start
+                && last.range.len() == 1
+            {
+                last.kind = TokKind::Str;
+                last.range.end = j;
+            } else {
+                push(&mut out, TokKind::Str, j);
+            }
+            i = j;
+            continue;
+        }
+        if c == b'"' || c == b'`' || c == b'[' {
+            let close = match c {
+                b'[' => b']',
+                q => q,
+            };
+            let mut j = i + 1;
+            while j < n {
+                if b[j] == close {
+                    if b.get(j + 1) == Some(&close) {
+                        j += 2;
+                        continue;
+                    }
+                    j += 1;
+                    break;
+                }
+                j += 1;
+            }
+            push(&mut out, TokKind::Quoted, j.min(n));
+            i = j.min(n);
+            continue;
+        }
+        if c == b'$'
+            && let Some(len) = dollar_tag(b, i)
+        {
+            let tag = &b[i..i + len + 2];
+            let body = i + len + 2;
+            let end = b[body..].windows(tag.len()).position(|w| w == tag).map_or(n, |p| body + p + tag.len());
+            push(&mut out, TokKind::Str, end);
+            i = end;
+            continue;
+        }
+        if c.is_ascii_digit() {
+            let mut j = i;
+            while j < n && (b[j].is_ascii_alphanumeric() || b[j] == b'.' || b[j] == b'_') {
+                j += 1;
+            }
+            push(&mut out, TokKind::Number, j);
+            i = j;
+            continue;
+        }
+        if word_byte(c) {
+            let mut j = i;
+            while j < n && word_byte(b[j]) {
+                j += 1;
+            }
+            let w = &text[i..j];
+            if go && at_line_start && w.eq_ignore_ascii_case("go") {
+                // Resto della riga: niente, un numero o un commento.
+                let eol = text[j..].find('\n').map_or(n, |p| j + p);
+                let rest = text[j..eol].trim();
+                let rest = rest.split("--").next().unwrap_or("").trim();
+                if rest.is_empty() || rest.bytes().all(|x| x.is_ascii_digit()) {
+                    push(&mut out, TokKind::Go, eol);
+                    i = eol;
+                    continue;
+                }
+            }
+            push(&mut out, TokKind::Word, j);
+            i = j;
+            continue;
+        }
+        let kind = if c == b';' { TokKind::Semi } else { TokKind::Punct };
+        let len = text[i..].chars().next().map_or(1, char::len_utf8);
+        push(&mut out, kind, i + len);
+        i += len;
+    }
+    out
+}
+
+/// Tag di dollar-quoting che inizia in `i` (`$$` o `$nome$`): lunghezza del nome. Non vale dopo
+/// un carattere di parola (`a$b$`).
+fn dollar_tag(b: &[u8], i: usize) -> Option<usize> {
+    if b.get(i) != Some(&b'$') || (i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) {
+        return None;
+    }
+    let mut j = i + 1;
+    while j < b.len() && (b[j].is_ascii_alphabetic() || b[j] == b'_' || (j > i + 1 && b[j].is_ascii_digit())) {
+        j += 1;
+    }
+    (b.get(j) == Some(&b'$')).then_some(j - i - 1)
+}
+
+/// Un'istruzione del testo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Statement {
+    /// Byte del testo dell'istruzione: dal primo token che non è un commento all'ultimo prima
+    /// del separatore (escluso).
+    pub range: Range<usize>,
+    /// Fino a dove arriva compreso il separatore (`;` o riga `GO`): per l'istruzione sotto il cursore.
+    pub span_end: usize,
+    /// Contiene un blocco `BEGIN … END`: al driver va passata con il `;` finale (PL/SQL lo vuole).
+    pub block: bool,
+}
+
+impl Statement {
+    /// Testo da inviare al driver.
+    pub fn sql<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        let s = &text[self.range.clone()];
+        if self.block && !s.trim_end().ends_with(';') { format!("{s};").into() } else { s.into() }
+    }
+}
+
+fn word_is(text: &str, t: &Token, w: &str) -> bool {
+    t.kind == TokKind::Word && text[t.range.clone()].eq_ignore_ascii_case(w)
+}
+
+/// Divide `text` nelle sue istruzioni: separatori `;` fuori da stringhe, identificatori quotati,
+/// commenti e blocchi `BEGIN … END`/`CASE … END`; con `go` anche le righe `GO`. Le istruzioni
+/// fatte solo di commenti si saltano.
+pub fn split(text: &str, go: bool) -> Vec<Statement> {
+    let toks = lex(text, go);
+    let mut out = Vec::new();
+    let mut first: Option<usize> = None;
+    let mut last_end = 0;
+    let mut depth: u32 = 0;
+    let mut block = false;
+    let close = |out: &mut Vec<Statement>, first: &mut Option<usize>, last_end: usize, span_end: usize, block: bool| {
+        if let Some(s) = first.take() {
+            out.push(Statement { range: s..last_end, span_end, block });
+        }
+    };
+    for (k, t) in toks.iter().enumerate() {
+        let next_word = toks[k + 1..].iter().find(|x| x.kind != TokKind::Comment);
+        match t.kind {
+            TokKind::Comment => continue,
+            TokKind::Go => {
+                close(&mut out, &mut first, last_end, t.range.end, block);
+                depth = 0;
+                block = false;
+                continue;
+            }
+            TokKind::Semi if depth == 0 => {
+                close(&mut out, &mut first, last_end, t.range.end, block);
+                block = false;
+                continue;
+            }
+            TokKind::Word => {
+                if word_is(text, t, "begin") {
+                    // `BEGIN;`, `BEGIN TRANSACTION`, `BEGIN WORK`… aprono una transazione, non un blocco.
+                    let tx = match next_word {
+                        None => true,
+                        Some(nx) => {
+                            nx.kind == TokKind::Semi
+                                || nx.kind == TokKind::Go
+                                || ["tran", "transaction", "work", "deferred", "immediate", "exclusive", "distributed", "isolation"]
+                                    .iter()
+                                    .any(|w| word_is(text, nx, w))
+                        }
+                    };
+                    if !tx {
+                        depth += 1;
+                        block = true;
+                    }
+                } else if word_is(text, t, "case") {
+                    // `END CASE` di PL/pgSQL: il CASE dopo END non apre nulla.
+                    let after_end = k > 0 && toks[..k].iter().rev().find(|x| x.kind != TokKind::Comment).is_some_and(|p| word_is(text, p, "end"));
+                    if !after_end {
+                        depth += 1;
+                    }
+                } else if word_is(text, t, "end") && depth > 0 {
+                    // `END IF`, `END LOOP`, `END WHILE` chiudono costrutti che non si contano.
+                    let other = next_word.is_some_and(|nx| ["if", "loop", "while", "repeat", "for"].iter().any(|w| word_is(text, nx, w)));
+                    if !other {
+                        depth -= 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+        if first.is_none() {
+            first = Some(t.range.start);
+        }
+        last_end = t.range.end;
+    }
+    close(&mut out, &mut first, last_end, text.len(), block);
+    out
+}
+
+/// Istruzione sotto il cursore (byte `pos`): quella che lo contiene (separatore compreso);
+/// se il cursore è fra due istruzioni, quella che finisce prima di lui; all'inizio la prima.
+pub fn statement_at(stmts: &[Statement], pos: usize) -> Option<&Statement> {
+    stmts
+        .iter()
+        .find(|s| s.range.start <= pos && pos <= s.span_end)
+        .or_else(|| stmts.iter().rev().find(|s| s.span_end <= pos))
+        .or_else(|| stmts.first())
+}
+
+/// Parole che rendono un'istruzione «che modifica» (dati o schema).
+const WRITE_WORDS: &[&str] = &[
+    "insert", "update", "delete", "merge", "upsert", "drop", "alter", "truncate", "create", "grant", "revoke", "rename",
+    "exec", "execute", "call", "do", "begin", "declare",
+];
+
+/// L'istruzione modifica dati o schema? Guarda il verbo (dopo eventuali `WITH … AS (…)` e
+/// parentesi): `INSERT/UPDATE/DELETE/MERGE/DROP/ALTER/TRUNCATE/CREATE/GRANT/…`, le chiamate di
+/// procedure e i blocchi (prudenza: non si sa cosa fanno), `REPLACE INTO` di MySQL e
+/// `SELECT … INTO tabella` di SQL Server.
+pub fn modifies_data(sql: &str) -> bool {
+    let toks: Vec<Token> = lex(sql, false).into_iter().filter(|t| t.kind != TokKind::Comment).collect();
+    let words: Vec<String> = toks.iter().filter(|t| t.kind == TokKind::Word).map(|t| sql[t.range.clone()].to_ascii_lowercase()).collect();
+    let Some(verb) = words.first() else { return false };
+    if WRITE_WORDS.contains(&verb.as_str()) {
+        return true;
+    }
+    if verb == "replace" && words.get(1).is_some_and(|w| w == "into") {
+        return true;
+    }
+    // Profondità delle parentesi: interessa solo ciò che sta al livello principale.
+    let mut depth = 0i32;
+    let mut top: Vec<&str> = Vec::new();
+    for t in &toks {
+        let s = &sql[t.range.clone()];
+        match (t.kind, s) {
+            (TokKind::Punct, "(") => depth += 1,
+            (TokKind::Punct, ")") => depth -= 1,
+            (TokKind::Word, w) if depth == 0 => top.push(w),
+            _ => {}
+        }
+    }
+    let lower: Vec<String> = top.iter().map(|w| w.to_ascii_lowercase()).collect();
+    match verb.as_str() {
+        // `WITH x AS (…) DELETE …`: il verbo è la prima parola di primo livello dopo le CTE.
+        "with" => lower.iter().any(|w| ["insert", "update", "delete", "merge"].contains(&w.as_str())),
+        "select" => {
+            // `SELECT … INTO nuova FROM …` (T-SQL) crea una tabella; `FOR UPDATE` blocca righe.
+            let into = lower.iter().position(|w| w == "into");
+            let from = lower.iter().position(|w| w == "from");
+            matches!((into, from), (Some(i), Some(f)) if i < f) || matches!((into, from), (Some(_), None))
+        }
+        _ => false,
+    }
+}
+
+// ---------- risultati ----------
+
+/// Come si mostra una colonna (dedotto dal tipo SQL nel boundary).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColClass {
+    Int,
+    Decimal,
+    Float,
+    DateTime,
+    Bool,
+    #[default]
+    Text,
+    Binary,
+}
+
+impl ColClass {
+    /// Numeri allineati a destra.
+    pub fn right(self) -> bool {
+        matches!(self, ColClass::Int | ColClass::Decimal | ColClass::Float)
+    }
+}
+
+/// Colonna di un risultato.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Column {
+    pub name: String,
+    /// Tipo SQL abbreviato (`int`, `nvarchar(80)`, `decimal(12,2)`).
+    pub type_name: String,
+    pub class: ColClass,
+}
+
+/// Un risultato tabellare: valori come li dà il driver, in testo (`None` = `NULL`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ResultSet {
+    pub columns: Vec<Column>,
+    pub rows: Vec<Box<[Option<Box<str>>]>>,
+    /// Oltre il limite di righe: ce ne sono altre non lette.
+    pub truncated: bool,
+}
+
+/// Testo di una cella per la griglia: ritorni a capo come `↵`, tabulazioni come `→`, al più
+/// `max` caratteri (poi `…`).
+pub fn cell_display(v: &str, max: usize) -> String {
+    let mut out = String::with_capacity(v.len().min(max * 4));
+    for (k, c) in v.chars().enumerate() {
+        if k >= max {
+            out.push('…');
+            return out;
+        }
+        match c {
+            '\r' => {}
+            '\n' => out.push('↵'),
+            '\t' => out.push('→'),
+            c if c.is_control() => out.push('·'),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Valore per un file TSV (incolla in Excel): tra virgolette se contiene tabulazioni, a capo o
+/// virgolette (raddoppiate). `NULL` = cella vuota.
+fn tsv_value(v: Option<&str>) -> String {
+    match v {
+        None => String::new(),
+        Some(s) if s.contains(['\t', '\n', '\r', '"']) => format!("\"{}\"", s.replace('"', "\"\"")),
+        Some(s) => s.to_string(),
+    }
+}
+
+/// Righe `rows` e colonne `cols` (intervalli inclusivi-esclusivi) del risultato in TSV, con
+/// l'intestazione se `header`. Righe separate da `\r\n` come vuole Excel.
+pub fn to_tsv(rs: &ResultSet, rows: Range<usize>, cols: Range<usize>, header: bool) -> String {
+    let cols = cols.start.min(rs.columns.len())..cols.end.min(rs.columns.len());
+    let rows = rows.start.min(rs.rows.len())..rows.end.min(rs.rows.len());
+    let mut lines: Vec<String> = Vec::new();
+    if header {
+        lines.push(rs.columns[cols.clone()].iter().map(|c| tsv_value(Some(&c.name))).collect::<Vec<_>>().join("\t"));
+    }
+    for r in rows {
+        let row = &rs.rows[r];
+        lines.push(cols.clone().map(|c| tsv_value(row.get(c).and_then(|v| v.as_deref()))).collect::<Vec<_>>().join("\t"));
+    }
+    lines.join("\r\n")
+}
+
+/// Durata leggibile: `85 ms`, `1,24 s`, `2 min 05 s`.
+pub fn elapsed_label(ms: u128, decimal_comma: bool) -> String {
+    let s = if ms < 1000 {
+        format!("{ms} ms")
+    } else if ms < 60_000 {
+        format!("{:.2} s", ms as f64 / 1000.0)
+    } else {
+        format!("{} min {:02} s", ms / 60_000, (ms / 1000) % 60)
+    };
+    if decimal_comma { s.replace('.', ",") } else { s }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conn(driver: &str) -> SqlConnection {
+        SqlConnection { name: "x".into(), driver: driver.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn engine_from_driver_names() {
+        let e = Engine::from_driver;
+        assert_eq!(e("ODBC Driver 18 for SQL Server"), Engine::SqlServer);
+        assert_eq!(e("SQL Server"), Engine::SqlServer);
+        assert_eq!(e("PostgreSQL Unicode(x64)"), Engine::Postgres);
+        assert_eq!(e("MySQL ODBC 8.0 Unicode Driver"), Engine::MySql);
+        assert_eq!(e("MariaDB ODBC 3.1 Driver"), Engine::MySql);
+        assert_eq!(e("Oracle in OraClient19Home1"), Engine::Oracle);
+        assert_eq!(e("SnowflakeDSIIDriver"), Engine::Snowflake);
+        assert_eq!(e("Simba Spark ODBC Driver"), Engine::Databricks);
+        assert_eq!(e("SQLite3 ODBC Driver"), Engine::Sqlite);
+        assert_eq!(e("Microsoft Access Driver (*.mdb, *.accdb)"), Engine::Generic);
+        assert_eq!(Engine::from_id("PostgreSQL"), Some(Engine::Postgres));
+        assert_eq!(Engine::from_id("boh"), None);
+        assert!(PROFILES.iter().all(|p| p.engine.profile().id == p.id));
+        // `engine` esplicito vince sul driver (DSN).
+        let c = SqlConnection { dsn: "pg".into(), engine: "postgres".into(), ..Default::default() };
+        assert_eq!(c.engine(), Engine::Postgres);
+    }
+
+    #[test]
+    fn odbc_escaping() {
+        assert_eq!(odbc_value("db1"), "db1");
+        assert_eq!(odbc_value("a;b"), "{a;b}");
+        assert_eq!(odbc_value("x}y"), "{x}}y}");
+        assert_eq!(odbc_value("k=v"), "{k=v}");
+        assert_eq!(odbc_value(" spazio"), "{ spazio}");
+        assert_eq!(odbc_value("{ODBC Driver 18 for SQL Server}"), "{ODBC Driver 18 for SQL Server}");
+        // Graffe non bilanciate dentro: si riscappa tutto.
+        assert_eq!(odbc_value("{a}b}"), "{{a}}b}}}");
+        assert_eq!(password_attr("p;w}d"), "PWD={p;w}}d}");
+    }
+
+    #[test]
+    fn connection_strings_never_contain_password() {
+        let mut c = conn("ODBC Driver 18 for SQL Server");
+        c.server = "db.lan".into();
+        c.port = 14330;
+        c.database = "Vendite".into();
+        c.user = "mario".into();
+        c.options = vec!["Encrypt=yes".into(), "TrustServerCertificate=no".into(), "PWD=segreta".into(), "Vuota=".into()];
+        assert_eq!(
+            c.connection_string(),
+            "Driver={ODBC Driver 18 for SQL Server};Server=db.lan,14330;Database=Vendite;UID=mario;Encrypt=yes;TrustServerCertificate=no"
+        );
+        assert!(c.needs_password());
+        c.auth = Auth::Integrated;
+        assert_eq!(c.connection_string(), "Driver={ODBC Driver 18 for SQL Server};Server=db.lan,14330;Database=Vendite;Trusted_Connection=yes;Encrypt=yes;TrustServerCertificate=no");
+        assert!(!c.needs_password());
+
+        let mut p = conn("PostgreSQL Unicode(x64)");
+        p.server = "pg".into();
+        p.port = 5433;
+        p.database = "app;test".into();
+        p.user = "u".into();
+        p.options = vec!["sslmode=require".into()];
+        assert_eq!(p.connection_string(), "Driver={PostgreSQL Unicode(x64)};Server=pg;Port=5433;Database={app;test};UID=u;sslmode=require");
+
+        let mut o = conn("Oracle in OraClient19Home1");
+        o.server = "ora".into();
+        o.database = "ORCLPDB1".into();
+        o.user = "scott".into();
+        assert_eq!(o.connection_string(), "Driver={Oracle in OraClient19Home1};DBQ=//ora:1521/ORCLPDB1;UID=scott");
+
+        let mut s = conn("SQLite3 ODBC Driver");
+        s.server = "C:\\dati\\app.db".into();
+        s.auth = Auth::None;
+        assert_eq!(s.connection_string(), "Driver={SQLite3 ODBC Driver};Database=C:\\dati\\app.db");
+
+        let mut f = conn("SnowflakeDSIIDriver");
+        f.server = "acme-xy123".into();
+        f.user = "me".into();
+        f.auth = Auth::Integrated;
+        assert_eq!(f.connection_string(), "Driver={SnowflakeDSIIDriver};Server=acme-xy123.snowflakecomputing.com;authenticator=externalbrowser;UID=me");
+
+        let d = SqlConnection { dsn: "Magazzino".into(), user: "u".into(), ..Default::default() };
+        assert_eq!(d.connection_string(), "DSN=Magazzino;UID=u");
+        assert_eq!(d.summary(), "DSN Magazzino");
+        let d2 = SqlConnection { dsn: "Magazzino".into(), ..Default::default() };
+        assert_eq!(d2.summary(), "DSN Magazzino");
+        assert_eq!(c.summary(), "db.lan:14330/Vendite");
+    }
+
+    #[test]
+    fn scrub_passwords_from_messages() {
+        assert_eq!(scrub_secrets("Driver={x};PWD={a;b}}c};UID=u"), "Driver={x};PWD=***;UID=u");
+        assert_eq!(scrub_secrets("errore: password=abc; ok"), "errore: password=***; ok");
+        assert_eq!(scrub_secrets("Pwd=x"), "Pwd=***");
+        assert_eq!(scrub_secrets("nopwd=x"), "nopwd=x");
+        assert_eq!(scrub_secrets("città è PWD=è"), "città è PWD=***");
+    }
+
+    #[test]
+    fn cli_arguments() {
+        let mut c = conn("ODBC Driver 18 for SQL Server");
+        c.server = "db".into();
+        c.port = 1500;
+        c.database = "x".into();
+        c.user = "sa".into();
+        assert_eq!(c.cli_args().unwrap(), ["sqlcmd", "-S", "db,1500", "-d", "x", "-U", "sa"]);
+        c.auth = Auth::Integrated;
+        assert_eq!(c.cli_args().unwrap(), ["sqlcmd", "-S", "db,1500", "-d", "x", "-E"]);
+        let mut p = conn("PostgreSQL Unicode(x64)");
+        p.server = "pg".into();
+        p.user = "me".into();
+        p.database = "app".into();
+        assert_eq!(p.cli_args().unwrap(), ["psql", "-h", "pg", "-U", "me", "-d", "app"]);
+        let mut m = conn("MySQL ODBC 8.0 Unicode Driver");
+        m.server = "my".into();
+        m.port = 3307;
+        m.user = "root".into();
+        m.database = "shop".into();
+        assert_eq!(m.cli_args().unwrap(), ["mysql", "-h", "my", "-P", "3307", "-u", "root", "-p", "shop"]);
+        let mut o = conn("Oracle in X");
+        o.server = "ora".into();
+        o.database = "PDB".into();
+        o.user = "scott".into();
+        assert_eq!(o.cli_args().unwrap(), ["sqlplus", "scott@//ora:1521/PDB"]);
+        let mut s = conn("SQLite3 ODBC Driver");
+        s.server = "C:\\a b\\x.db".into();
+        assert_eq!(s.cli_args().unwrap(), ["sqlite3", "C:\\a b\\x.db"]);
+        assert_eq!(conn("Simba Spark ODBC Driver").cli_args(), None);
+    }
+
+    #[test]
+    fn groups_names_and_toml() {
+        let c = |n: &str, g: &str| SqlConnection { name: n.into(), group: g.into(), driver: "SQL Server".into(), ..Default::default() };
+        let s = SqlConfig { connections: vec![c("a", ""), c("b", "Prod"), c("c", "dev"), c("d", "prod")], ..Default::default() };
+        let g = s.groups();
+        assert_eq!(g.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["dev", "Prod", ""]);
+        assert_eq!(g[1].1, [1, 3]);
+        assert_eq!(s.unique_name("a", None), "a 2");
+        assert_eq!(s.next_group("", 1), "dev");
+        assert_eq!(s.find(" b ").map(|c| c.group.as_str()), Some("Prod"));
+        let text = toml::to_string_pretty(&s).unwrap();
+        assert!(text.contains("[[connections]]") && !text.contains("port") && !text.contains("read_only"));
+        assert!(!text.to_lowercase().contains("pwd"));
+        assert_eq!(toml::from_str::<SqlConfig>(&text).unwrap(), s);
+        let parsed: SqlConfig = toml::from_str("[[connections]]\nname = \"x\"\nauth = \"integrated\"\n").unwrap();
+        assert_eq!((parsed.row_limit, parsed.connections[0].auth), (DEFAULT_ROW_LIMIT, Auth::Integrated));
+        assert!(SqlConfig::default().is_default());
+        assert_eq!(split_options(" A=1; B=2 ;; "), ["A=1", "B=2"]);
+        assert_eq!(join_options(&split_options("A=1;B=2")), "A=1; B=2");
+    }
+
+    fn texts(text: &str, go: bool) -> Vec<String> {
+        split(text, go).iter().map(|s| s.sql(text).into_owned()).collect()
+    }
+
+    #[test]
+    fn split_semicolons_strings_comments() {
+        let t = "select 1; select 'a;b' as \"x;y\", [c;d] -- commento; no\nfrom t; /* ; */ ;\n  -- solo commento\n";
+        assert_eq!(texts(t, false), ["select 1", "select 'a;b' as \"x;y\", [c;d] -- commento; no\nfrom t"]);
+        assert_eq!(texts("select 'it''s;' ; select E'a\\';b'", false), ["select 'it''s;'", "select E'a\\';b'"]);
+        assert_eq!(texts("senza punto e virgola", false), ["senza punto e virgola"]);
+        assert!(split("  -- niente\n /* x */ ", false).is_empty());
+        assert_eq!(texts("/* nota */ select 1", false), ["select 1"]);
+    }
+
+    #[test]
+    fn split_dollar_quoting_and_blocks() {
+        let t = "create function f() returns int as $$ begin return 1; end; $$ language plpgsql; select f();";
+        assert_eq!(texts(t, false).len(), 2);
+        let t = "create function g() returns int as $body$ select 1; $body$ language sql;\nselect 2";
+        assert_eq!(texts(t, false)[1], "select 2");
+        let t = "BEGIN\n  UPDATE t SET a = 1;\n  IF x THEN y; END IF;\nEND;\nSELECT 1;";
+        let v = texts(t, false);
+        assert_eq!(v.len(), 2, "{v:?}");
+        assert!(v[0].ends_with("END;"));
+        assert_eq!(v[1], "SELECT 1");
+        assert_eq!(texts("BEGIN; INSERT INTO t VALUES (1); COMMIT;", false), ["BEGIN", "INSERT INTO t VALUES (1)", "COMMIT"]);
+        assert_eq!(texts("BEGIN TRANSACTION; select case when a then 1 else 2 end; commit", false).len(), 3);
+        assert_eq!(texts("BEGIN TRY select 1; END TRY BEGIN CATCH select 2; END CATCH; select 3", false).len(), 2);
+    }
+
+    #[test]
+    fn split_go_batches() {
+        let t = "CREATE PROCEDURE p AS\nSELECT 1\nGO\nEXEC p\ngo 2\nselect 'GO'\n  GO  -- fine\nselect go_col from t";
+        assert_eq!(texts(t, true), ["CREATE PROCEDURE p AS\nSELECT 1", "EXEC p", "select 'GO'", "select go_col from t"]);
+        // Senza dialetto T-SQL `GO` è una parola qualsiasi.
+        assert_eq!(texts("select 1\nGO\nselect 2", false).len(), 1);
+    }
+
+    #[test]
+    fn statement_under_cursor() {
+        let t = "select 1;\n\nselect 2; select 3";
+        let s = split(t, false);
+        let at = |pos: usize| statement_at(&s, pos).map(|s| &t[s.range.clone()]);
+        assert_eq!(at(0), Some("select 1"));
+        assert_eq!(at(9), Some("select 1"));
+        assert_eq!(at(10), Some("select 1"));
+        assert_eq!(at(14), Some("select 2"));
+        assert_eq!(at(t.len()), Some("select 3"));
+        assert_eq!(statement_at(&[], 0), None);
+    }
+
+    #[test]
+    fn detects_modifying_statements() {
+        for s in [
+            "INSERT INTO t VALUES (1)",
+            "  update t set a = 1",
+            "-- c\nDELETE FROM t",
+            "drop table x",
+            "ALTER TABLE t ADD c int",
+            "truncate table t",
+            "MERGE INTO t USING s ON 1=1",
+            "create index i on t(a)",
+            "with x as (select 1) delete from t where id in (select * from x)",
+            "select * into copia from t",
+            "exec sp_who",
+            "REPLACE INTO t VALUES (1)",
+            "begin update t set a=1; end;",
+        ] {
+            assert!(modifies_data(s), "{s}");
+        }
+        for s in [
+            "select * from t",
+            "SELECT replace(a, 'x', 'y') FROM t",
+            "with x as (select 1) select * from x",
+            "select 'delete' as x",
+            "select \"update\" from t",
+            "-- delete\nselect 1",
+            "explain select 1",
+            "",
+        ] {
+            assert!(!modifies_data(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn cells_tsv_and_elapsed() {
+        assert_eq!(cell_display("a\r\nb\tc", 10), "a↵b→c");
+        assert_eq!(cell_display("abcdef", 3), "abc…");
+        assert_eq!(cell_display("àèì", 3), "àèì");
+        let rs = ResultSet {
+            columns: vec![Column { name: "id".into(), ..Default::default() }, Column { name: "nota".into(), ..Default::default() }],
+            rows: vec![
+                vec![Some("1".into()), None].into_boxed_slice(),
+                vec![Some("2".into()), Some("a\tb \"c\"".into())].into_boxed_slice(),
+            ],
+            truncated: false,
+        };
+        assert_eq!(to_tsv(&rs, 0..2, 0..2, true), "id\tnota\r\n1\t\r\n2\t\"a\tb \"\"c\"\"\"");
+        assert_eq!(to_tsv(&rs, 1..9, 1..9, false), "\"a\tb \"\"c\"\"\"");
+        assert!(ColClass::Decimal.right() && !ColClass::Text.right());
+        assert_eq!(elapsed_label(85, true), "85 ms");
+        assert_eq!(elapsed_label(1240, true), "1,24 s");
+        assert_eq!(elapsed_label(125_000, false), "2 min 05 s");
+    }
+}

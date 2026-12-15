@@ -47,6 +47,8 @@ pub enum Wake {
     Sessions,
     /// Una risposta dell'API explorer è arrivata (src/boundary/system/api_client.rs).
     Api,
+    /// Risultati nuovi di una query SQL (src/boundary/system/sql.rs).
+    Sql,
 }
 
 /// Maniglia `Send` con cui un thread qualsiasi sveglia il thread UI. Quella vuota

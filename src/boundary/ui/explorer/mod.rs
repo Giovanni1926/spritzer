@@ -23,6 +23,7 @@ pub mod git_section;
 mod image;
 mod preview;
 pub mod sessions_section;
+mod sql_panel;
 
 use crate::entity::file_tree as tree;
 use crate::entity::workdoc::{DocKind, OpenDoc};
@@ -88,6 +89,8 @@ enum Drag {
     Thumb { v: bool, off: f32 },
     /// Trascinamento dentro il Modulo dell'API explorer (lo gestisce `api_form`).
     Form,
+    /// Divisore o selezione nel pannello risultati SQL (lo gestisce `sql_panel`).
+    Sql,
 }
 
 /// Azione della sezione SESSIONI da eseguire in `App` (aprire terminali è compito suo).
@@ -184,8 +187,11 @@ pub struct Explorer {
     renaming: Option<Renaming>,
     /// Caret di sistema creato (posiziona la finestra dell'IME e segue gli strumenti di accessibilità).
     caret: bool,
-    /// Menu chiesto dal Modulo dell'API explorer, da aprire da `App` ([`Explorer::take_menu`]).
+    /// Menu chiesto dal Modulo dell'API explorer o dalla barra SQL, da aprire da `App`
+    /// ([`Explorer::take_menu`]).
     menu: Option<(Menu, f32, f32)>,
+    /// Sezione `[sql]` di `config.toml` (connessioni dei file `.sql`), aggiornata da `App`.
+    sql_cfg: crate::entity::sql::SqlConfig,
 }
 
 /// Messaggio modale sulla finestra principale, nei colori del tema (`Cancel` se non c'è ancora
@@ -222,7 +228,13 @@ impl Explorer {
             renaming: None,
             caret: false,
             menu: None,
+            sql_cfg: Default::default(),
         }
+    }
+
+    /// Connessioni SQL e limiti correnti (all'avvio e dopo ogni modifica delle impostazioni).
+    pub fn set_sql_config(&mut self, cfg: &crate::entity::sql::SqlConfig) {
+        self.sql_cfg = cfg.clone();
     }
 
     /// Larghezza (DIP) del pannello dell'editor dato lo spazio libero `avail` (fra colonne);
@@ -333,12 +345,95 @@ impl Explorer {
         self.menu.take()
     }
 
-    /// Voce scelta nel menu aperto dal Modulo.
+    /// Voce scelta nel menu aperto dal Modulo (o dalla barra SQL).
     pub fn form_menu(&mut self, id: u32) {
         let Some(e) = self.editor.as_mut() else { return };
+        if let Some(p) = e.sql.as_deref_mut() {
+            p.menu_chosen(id, &self.sql_cfg);
+            return;
+        }
         let Some((form, buf)) = e.form_parts() else { return };
         let out = form.menu_chosen(id, buf);
         self.form_out(out);
+    }
+
+    /// Risultati SQL arrivati (`Wake::Sql`).
+    pub fn on_sql_results(&mut self) {
+        if let Some(p) = self.editor.as_mut().and_then(|e| e.sql.as_deref_mut()) {
+            p.poll();
+        }
+    }
+
+    /// Esegue l'istruzione sotto il cursore, la selezione o (`all`) tutto il file `.sql` sulla
+    /// connessione scelta. Senza connessione apre il menu per sceglierla; la password viene dalla
+    /// Gestione credenziali o si chiede (e resta solo nel thread della connessione).
+    fn sql_run(&mut self, all: bool) {
+        use crate::boundary::system::sql as runner;
+        use crate::entity::sql::{modifies_data, password_attr, split, statement_at};
+        let (win, theme) = (self.win, self.theme);
+        let cfg = &self.sql_cfg;
+        let Some(e) = self.editor.as_mut() else { return };
+        let Some(p) = e.sql.as_deref_mut() else { return };
+        if p.running() {
+            return;
+        }
+        let Some(conn) = p.conn.as_deref().and_then(|n| cfg.find(n)).cloned() else {
+            let (x, y) = p.menu_anchor();
+            self.menu = Some((p.connection_menu(cfg), x, y));
+            return;
+        };
+        let go = conn.profile().batch_go;
+        let stmts: Vec<String> = if e.buf.has_sel() && !all {
+            let sel = e.buf.selected_text();
+            split(&sel, go).iter().map(|s| s.sql(&sel).into_owned()).collect()
+        } else {
+            let text = e.buf.text();
+            let list = split(&text, go);
+            if all {
+                list.iter().map(|s| s.sql(&text).into_owned()).collect()
+            } else {
+                let c = e.buf.cursor;
+                let pos: usize = e.buf.lines[..c.line].iter().map(|l| l.len() + 1).sum::<usize>() + c.col;
+                statement_at(&list, pos).map(|s| vec![s.sql(&text).into_owned()]).unwrap_or_default()
+            }
+        };
+        if stmts.is_empty() {
+            p.fail(crate::entity::i18n::tr("Nessuna istruzione da eseguire."));
+            return;
+        }
+        let name = conn.name.trim().to_string();
+        if conn.read_only && cfg.confirm_writes && stmts.iter().any(|s| modifies_data(s)) {
+            let text = crate::entity::i18n::fill("La connessione «{}» è in sola lettura.\n\nEseguire comunque istruzioni che modificano dati o schema?", &[&name]);
+            if message(win, theme, &text, MessageKind::YesNo) != Answer::Yes {
+                return;
+            }
+        }
+        let connect = if runner::is_open(&name) {
+            None
+        } else {
+            let mut cs = conn.connection_string();
+            if cs.is_empty() {
+                p.fail(crate::entity::i18n::tr("La connessione non ha né un driver né un DSN: completala nelle impostazioni (scheda SQL)."));
+                return;
+            }
+            if conn.needs_password() {
+                let saved = crate::boundary::platform::secrets::get(&runner::secret_key(&name));
+                let pwd = saved.or_else(|| {
+                    let w = win?;
+                    let colors = PromptColors { bg: theme.mantle, fg: theme.fg, muted: theme.muted, field: theme.surface, accent: theme.accent, warn: theme.warn, err: theme.err };
+                    let label = crate::entity::i18n::fill("Password di «{}» per la connessione «{}»", &[conn.user.trim(), &name]);
+                    w.prompt_secret("SQL", &label, colors)
+                });
+                let Some(pwd) = pwd else { return };
+                cs.push(';');
+                cs.push_str(&password_attr(&pwd));
+            }
+            Some(cs)
+        };
+        match runner::run(&name, connect, stmts.clone(), runner::Limits::from_config(cfg)) {
+            Ok(job) => p.start(job, stmts, &name),
+            Err(err) => p.fail(&err),
+        }
     }
 
     /// Una risposta dell'API explorer è arrivata (`Wake::Api`).
@@ -779,6 +874,11 @@ impl Explorer {
             return 20_000 + i as u32;
         }
         if let (Some(e), Some(r)) = (&self.editor, self.editor_rect()) {
+            if let Some(p) = e.sql.as_deref()
+                && (p.contains(x, y) || p.over_divider(x, y))
+            {
+                return 2_000_000 + p.hover_key(x, y);
+            }
             if let Some(b) = e.button_at(r, x, y) {
                 return 100
                     + match b {
@@ -824,7 +924,17 @@ impl Explorer {
         if !self.own(x, y) {
             return None;
         }
+        if let Some(p) = self.editor.as_ref().and_then(|e| e.sql.as_deref())
+            && ((self.drag == Drag::Sql && p.dragging_divider()) || p.over_divider(x, y))
+        {
+            return Some(CursorKind::SizeNS);
+        }
         if let (Some(e), Some(r)) = (&self.editor, self.editor_rect()) && r.contains(x, y) {
+            if let Some(p) = e.sql.as_deref()
+                && p.contains(x, y)
+            {
+                return Some(if p.bar_button_at(x, y).is_some() { CursorKind::Hand } else { CursorKind::Arrow });
+            }
             if e.button_at(r, x, y).is_some() {
                 return Some(CursorKind::Hand);
             }
@@ -861,6 +971,9 @@ impl Explorer {
         let tr = crate::entity::i18n::tr;
         if let Some(r) = self.editor_rect().filter(|r| r.contains(x, y)) {
             if let Some(e) = &self.editor {
+                if let Some((rect, text)) = e.sql.as_deref().and_then(|p| p.tooltip_at(x, y)) {
+                    return Some((rect, tr(text).into()));
+                }
                 let Some((b, rect)) = e.button_rect_at(r, x, y) else {
                     // Modulo dell'API explorer: i suoi pulsanti.
                     return e.form.as_deref().filter(|_| e.mode == Mode::Form).and_then(|f| f.tooltip_at(x, y)).map(|(r, t)| (r, t.into()));
@@ -981,6 +1094,23 @@ impl Explorer {
         }
         let ui = self.ui();
         let Some(e) = self.editor.as_mut() else { return true };
+        if let Some(p) = e.sql.as_deref_mut() {
+            if p.contains(x, y) || p.over_divider(x, y) {
+                self.focus = true;
+                match p.mouse_down(x, y, mods().shift, &self.sql_cfg) {
+                    sql_panel::Out::None => {}
+                    sql_panel::Out::Run { all } => self.sql_run(all),
+                    sql_panel::Out::Menu(m, mx, my) => self.menu = Some((m, mx, my)),
+                    sql_panel::Out::Capture => {
+                        self.drag = Drag::Sql;
+                        self.capture();
+                    }
+                }
+                return true;
+            }
+            // Click sul testo: la tastiera torna all'editor.
+            p.grid_focus = false;
+        }
         if let Some(b) = e.button_at(er, x, y) {
             match b {
                 Btn::Save => self.save(),
@@ -1077,6 +1207,13 @@ impl Explorer {
                 form.mouse_drag(x, y);
                 Some(false)
             }
+            Drag::Sql => {
+                let er = self.editor_rect()?;
+                let e = self.editor.as_mut()?;
+                let (_, _, avail) = e.sql_rects(er)?;
+                e.sql.as_deref_mut()?.mouse_drag(x, y, avail);
+                Some(false)
+            }
             Drag::Resize { x0, w0 } => {
                 // Bordo destro dell'editor: trascinandolo verso destra l'editor si allarga.
                 let c = self.cols;
@@ -1118,6 +1255,9 @@ impl Explorer {
         if let Some(f) = self.editor.as_mut().and_then(|e| e.form.as_deref_mut()) {
             f.mouse_up();
         }
+        if let Some(p) = self.editor.as_mut().and_then(|e| e.sql.as_deref_mut()) {
+            p.mouse_up();
+        }
         if let Some(w) = self.win {
             w.release_mouse();
         }
@@ -1139,7 +1279,11 @@ impl Explorer {
                 return true;
             }
             if let Some(e) = &mut self.editor {
-                e.wheel(x, y, delta, mods().shift);
+                let shift = mods().shift;
+                if e.sql.as_deref_mut().is_some_and(|p| p.wheel(x, y, delta, shift)) {
+                    return true;
+                }
+                e.wheel(x, y, delta, shift);
             }
             return true;
         }
@@ -1217,6 +1361,19 @@ impl Explorer {
             v.key(vk, m.ctrl, m.shift, m.alt)
         } else {
             let e = self.editor.as_mut()?;
+            // Griglia dei risultati SQL attiva: frecce, Ctrl+C, Esc; Ctrl+Invio esegue ancora, le
+            // altre scorciatoie con Ctrl (salva, chiudi, prefix) vanno all'editor, il resto si ignora.
+            if let Some(p) = e.sql.as_deref_mut()
+                && p.grid_focus
+                && !(m.ctrl && vk == 0x0D)
+            {
+                if p.key(vk, m.ctrl, m.shift) {
+                    return Some(true);
+                }
+                if !m.ctrl || m.alt {
+                    return Some(true);
+                }
+            }
             match e.form_parts() {
                 Some((form, buf)) => form.key(vk, m.ctrl, m.shift, m.alt, buf),
                 None => e.key(vk, m.ctrl, m.shift, m.alt),
@@ -1236,6 +1393,10 @@ impl Explorer {
             }
             KeyOut::Blur => {
                 self.blur();
+                Some(true)
+            }
+            KeyOut::RunSql { all } => {
+                self.sql_run(all);
                 Some(true)
             }
             KeyOut::Send => {
@@ -1284,6 +1445,9 @@ impl Explorer {
             return true;
         }
         if let Some(e) = &mut self.editor {
+            if e.sql.as_deref().is_some_and(|p| p.grid_focus) {
+                return true;
+            }
             match e.form_parts() {
                 Some((form, _)) => form.char_unit(unit),
                 None => e.char_unit(unit),
@@ -1400,6 +1564,12 @@ impl Explorer {
         if let Some(er) = self.editor_rect() {
             if let Some(e) = &mut self.editor {
                 e.draw(d, er, t, focused, hover, self.zoom);
+                if let Some((bar, results, _)) = e.sql_rects(er)
+                    && let Some(p) = e.sql.as_deref_mut()
+                {
+                    p.draw_bar(d, bar, t, hover, &self.sql_cfg);
+                    p.draw_results(d, results, t, hover, focused);
+                }
             }
             if let Some(v) = &mut self.image {
                 v.draw(d, er, t, self.zoom, focused, hover);

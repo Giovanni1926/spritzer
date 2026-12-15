@@ -37,6 +37,7 @@ fn wake_code(w: Wake) -> usize {
         Wake::Assets => 5,
         Wake::Sessions => 6,
         Wake::Api => 7,
+        Wake::Sql => 8,
     }
 }
 
@@ -50,6 +51,7 @@ fn wake_from(code: usize) -> Option<Wake> {
         5 => Wake::Assets,
         6 => Wake::Sessions,
         7 => Wake::Api,
+        8 => Wake::Sql,
         _ => return None,
     })
 }
@@ -252,7 +254,12 @@ impl Window {
 
     /// Campo di testo modale nei colori del tema. `None` se annullato.
     pub fn prompt(self, title: &str, label: &str, initial: &str, colors: PromptColors) -> Option<String> {
-        super::prompt::prompt(self.0, crate::entity::i18n::tr_str(title), crate::entity::i18n::tr_str(label), initial, colors)
+        super::prompt::prompt(self.0, crate::entity::i18n::tr_str(title), crate::entity::i18n::tr_str(label), initial, colors, false)
+    }
+
+    /// Come [`Window::prompt`], con il campo mascherato (password). Il testo resta solo in memoria.
+    pub fn prompt_secret(self, title: &str, label: &str, colors: PromptColors) -> Option<String> {
+        super::prompt::prompt(self.0, crate::entity::i18n::tr_str(title), crate::entity::i18n::tr_str(label), "", colors, true)
     }
 
     /// Conferma modale nei colori del tema, con i pulsanti disegnati dall'app

@@ -264,6 +264,8 @@ pub enum Group {
     Template,
     /// Connessione SSH (src/boundary/system/ssh.rs): il gruppo della connessione è in `note`.
     Ssh,
+    /// CLI di una connessione SQL (src/boundary/system/sql.rs): il gruppo è in `note`.
+    Sql,
 }
 
 pub const NOT_INSTALLED: &str = "non installato";
@@ -343,6 +345,7 @@ pub fn full_label(l: &Launchable) -> String {
     match l.group {
         Group::Wsl => format!("WSL · {}", l.label),
         Group::Ssh => format!("SSH · {}", l.label),
+        Group::Sql => format!("SQL · {}", l.label),
         _ => l.label.clone(),
     }
 }

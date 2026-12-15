@@ -6,9 +6,12 @@
 //! `Buffer` resta l'unica fonte di verità, il Modulo lo rilegge e lo riscrive.
 //! Lo stesso `Editor`, creato con [`Editor::scratch`], fa da area di testo del corpo e (in sola
 //! lettura) della risposta dentro il Modulo.
+//! I file `.sql` hanno la barra SQL e il pannello «Risultati» sotto il testo (`sql_panel.rs`):
+//! l'editor riserva loro lo spazio ([`Editor::sql_rects`]), l'explorer li disegna e li comanda.
 
 use crate::entity::text::buffer::{Buffer, Kind as EditKind, Pos, TAB, char_cols, col_at, vcol};
 use super::api_form::ApiForm;
+use super::sql_panel::{self, SqlPanel};
 use super::preview::Preview;
 use crate::entity::text::syntax::{self, Lang, State};
 use crate::entity::layout::Rect;
@@ -64,6 +67,8 @@ pub enum KeyOut {
     Blur,
     /// `Ctrl+Invio` nel Sorgente di un file `.http`: inviare la richiesta sotto il cursore.
     Send,
+    /// `Ctrl+Invio` (istruzione o selezione) / `Ctrl+Shift+Invio` (`all`) in un file `.sql`.
+    RunSql { all: bool },
 }
 
 /// Trascinamento del mouse iniziato sul testo.
@@ -138,6 +143,8 @@ pub struct Editor {
     pub form: Option<Box<ApiForm>>,
     /// Cartella radice dell'albero (fin dove cercare `http-client.env.json`).
     pub root: Option<PathBuf>,
+    /// Barra SQL e risultati dei file `.sql`.
+    pub sql: Option<Box<SqlPanel>>,
 }
 
 /// Legge il file e lo valida: (testo, aveva CRLF, aveva BOM).
@@ -227,6 +234,7 @@ impl Editor {
             readonly: false,
             form: None,
             root: None,
+            sql: (lang == Lang::Sql).then(|| Box::new(SqlPanel::new(path))),
         })
     }
 
@@ -252,6 +260,7 @@ impl Editor {
             readonly,
             form: None,
             root: None,
+            sql: None,
         }
     }
 
@@ -318,14 +327,28 @@ impl Editor {
     pub fn areas(&self, r: Rect) -> (Rect, Option<Rect>, Rect, Rect) {
         let header = Rect::new(r.x, r.y, r.w, HEADER_H);
         let mut y = r.y + HEADER_H;
+        if self.sql.is_some() {
+            y += sql_panel::BAR_H;
+        }
         let find = self.find.as_ref().filter(|_| self.editing()).map(|_| {
             let f = Rect::new(r.x, y, r.w, FIND_H);
             y += FIND_H;
             f
         });
         let status = Rect::new(r.x, r.y + r.h - STATUS_H, r.w, STATUS_H);
-        let body = Rect::new(r.x, y, r.w, (status.y - y).max(0.0));
+        let results = self.sql.as_ref().map_or(0.0, |p| p.results_height((status.y - y).max(0.0)));
+        let body = Rect::new(r.x, y, r.w, (status.y - results - y).max(0.0));
         (header, find, body, status)
+    }
+
+    /// Barra SQL e pannello risultati dentro `r` (file `.sql`), più l'altezza disponibile per
+    /// testo e risultati insieme (per il divisore).
+    pub fn sql_rects(&self, r: Rect) -> Option<(Rect, Rect, f32)> {
+        self.sql.as_ref()?;
+        let (_, _, body, status) = self.areas(r);
+        let bar = Rect::new(r.x, r.y + HEADER_H, r.w, sql_panel::BAR_H);
+        let top = body.y + body.h;
+        Some((bar, Rect::new(r.x, top, r.w, (status.y - top).max(0.0)), (status.y - body.y).max(0.0)))
     }
 
     /// Pulsanti dell'intestazione, da destra a sinistra.
@@ -583,6 +606,9 @@ impl Editor {
         }
         if ctrl && vk == 0x0D && self.is_http() && self.editing() {
             return KeyOut::Send;
+        }
+        if ctrl && vk == 0x0D && self.sql.is_some() {
+            return KeyOut::RunSql { all: shift };
         }
         if self.mode == Mode::Preview {
             let page = self.preview.as_ref().map_or(400.0, |p| p.view_h * 0.9);

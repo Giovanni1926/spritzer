@@ -27,6 +27,8 @@ pub enum Icon {
     Template(String),
     /// Connessione SSH: globo bianco (macchina remota) su ardesia.
     Ssh,
+    /// Connessione SQL: cilindro bianco (database) su ambra scura.
+    Database,
 }
 
 /// Colore di una distribuzione WSL (colori di marca approssimati; le altre da una tavolozza
@@ -135,6 +137,25 @@ impl Icon {
                 d.ellipse(cx, cy, s * 0.32, s * 0.32, white, w);
                 d.ellipse(cx, cy, s * 0.14, s * 0.32, white, w);
                 d.polyline(&[(cx - s * 0.32, cy), (cx + s * 0.32, cy)], white, w);
+            }
+            Icon::Database => {
+                d.fill_round(x, y, s, s, r, c(0x8A5A12));
+                let w = Some(s * 0.07);
+                let (rx, ry) = (s * 0.27, s * 0.09);
+                let (top, bottom) = (y + s * 0.27, y + s * 0.73);
+                d.ellipse(cx, top, rx, ry, white, w);
+                d.polyline(&[(cx - rx, top), (cx - rx, bottom)], white, w);
+                d.polyline(&[(cx + rx, top), (cx + rx, bottom)], white, w);
+                // Metà inferiore dei due anelli: archi approssimati con spezzate.
+                for yy in [y + s * 0.5, bottom] {
+                    let arc: Vec<(f32, f32)> = (0..=12)
+                        .map(|k| {
+                            let a = std::f32::consts::PI * k as f32 / 12.0;
+                            (cx - rx * a.cos(), yy + ry * a.sin())
+                        })
+                        .collect();
+                    d.polyline(&arc, white, w);
+                }
             }
         }
     }

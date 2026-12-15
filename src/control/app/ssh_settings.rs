@@ -135,9 +135,12 @@ fn visible_rows(h: f32) -> usize {
 }
 
 impl App {
-    /// Connessioni SSH avviabili (salvate e di `~/.ssh/config`) per menu e launcher.
-    pub(super) fn ssh_launchables(&self) -> Vec<Launchable> {
-        ssh::launchables(&self.config.ssh, &ssh::imported_hosts(&self.config.ssh))
+    /// Connessioni avviabili per menu e launcher: SSH (salvate e di `~/.ssh/config`), poi le
+    /// connessioni SQL con una CLI («Apri nel terminale», src/boundary/system/sql.rs).
+    pub(super) fn remote_launchables(&self) -> Vec<Launchable> {
+        let mut v = ssh::launchables(&self.config.ssh, &ssh::imported_hosts(&self.config.ssh));
+        v.extend(crate::boundary::system::sql::launchables(&self.config.sql));
+        v
     }
 
     /// La scheda «SSH» diventa visibile: rilegge `~/.ssh/config`.

@@ -50,8 +50,9 @@ fn is_dark(c: u32) -> bool {
     (r * 299 + g * 587 + b * 114) / 1000 < 128
 }
 
-/// Chiede un testo. `None` se annullato (o se il testo confermato è vuoto).
-pub fn prompt(owner: HWND, title: &str, label: &str, initial: &str, colors: Colors) -> Option<String> {
+/// Chiede un testo. `None` se annullato (o se il testo confermato è vuoto). Con `secret` il
+/// campo mostra pallini al posto dei caratteri (password).
+pub fn prompt(owner: HWND, title: &str, label: &str, initial: &str, colors: Colors, secret: bool) -> Option<String> {
     unsafe {
         let instance = GetModuleHandleW(None).ok()?;
         let wc = WNDCLASSEXW {
@@ -105,7 +106,7 @@ pub fn prompt(owner: HWND, title: &str, label: &str, initial: &str, colors: Colo
             WINDOW_EX_STYLE::default(),
             w!("EDIT"),
             &HSTRING::from(initial),
-            WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32 | if secret { ES_PASSWORD as u32 } else { 0 }),
             px(24.0),
             px(48.0),
             cw - px(48.0),
