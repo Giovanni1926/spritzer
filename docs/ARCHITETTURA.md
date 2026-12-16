@@ -59,6 +59,10 @@ Windows, unixODBC/iODBC altrove), un thread per connessione aperta, risveglio `W
 `ui/explorer/sql_panel` è la barra SQL e il pannello «Risultati» sotto l'editor dei `.sql` (con
 `sql_viewer`: visualizzatore di valore, vista record, modalità testo); `SQLCancel` da un altro thread
 usa `odbc_api::sys` (odbc-sys) sull'handle registrato dal thread della connessione;
+Oracle non passa da ODBC: `system/sql_oracle_native` usa il driver in Rust `oracledb` (feature
+`oracle`, ogni chiamata dentro `catch_unwind`), testi, celle e query
+del catalogo stanno in `entity/sql_oracle`. `system/sql_catalog` legge il catalogo un ramo alla volta
+(schemi, tabelle di uno schema, colonne di una tabella), mai tutto insieme;
 `platform::secrets` tiene le password.
 Gli editor delle connessioni usano due widget generici di `ui`: `ui/form` (modulo a campi con
 modifica in linea, validazione, scelte e pulsanti) e `ui/conn_list` (elenco per gruppo con ricerca).

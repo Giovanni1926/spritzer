@@ -7,12 +7,15 @@ license = "Apache-2.0"
 build = "build.rs"
 
 [features]
-default = ["mermaid", "sqlite"]
+default = ["mermaid", "sqlite", "oracle"]
 # Diagrammi Mermaid nell'anteprima Markdown (merman): ~19 MB in più sull'eseguibile release.
 mermaid = ["dep:merman"]
 # SQLite incorporato (rusqlite con la libreria C compilata da `cc`): connessioni `sqlite` a un
 # file senza driver ODBC (src/boundary/system/sql_sqlite.rs).
 sqlite = ["dep:rusqlite"]
+# Driver Oracle dentro l'eseguibile (`oracledb`, di Oracle, tutto in Rust): connessioni Oracle senza
+# helper .NET, Instant Client né download (src/boundary/system/sql_oracle_native.rs).
+oracle = ["dep:oracledb"]
 
 [dependencies]
 libghostty-vt = "0.2"
@@ -43,11 +46,14 @@ odbc-api = { version = "30", default-features = false, features = ["odbc_version
 # SQLite incorporato (feature `sqlite`): `bundled` compila SQLite (pubblico dominio) con `cc`,
 # niente DLL né driver da installare.
 rusqlite = { version = "0.44", optional = true, default-features = false, features = ["bundled", "hooks", "column_decltype"] }
+# Driver Oracle ufficiale in Rust (feature `oracle`), server dalla 12c in su. È una beta: versione
+# fissata, e ogni chiamata passa da `catch_unwind` (per questo `panic = "unwind"` qui sotto).
+oracledb = { version = "=26.0.0-beta.6", optional = true, default-features = false }
 
 # Adattatore Windows (src/boundary/platform/win32): solo su Windows, così entity, control e
 # widget restano compilabili per altri sistemi quando ci sarà il loro adattatore.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Networking_WinHttp", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Dwm", "Win32_System_LibraryLoader", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Ime", "Win32_UI_HiDpi", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_System_Com", "Win32_Media_Audio", "Win32_Security", "Win32_Security_Credentials", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Foundation_Numerics", "Win32_System_Time", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_IO"] }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Networking_WinHttp", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Dwm", "Win32_System_LibraryLoader", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Ime", "Win32_UI_HiDpi", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_Media_Audio", "Win32_Security", "Win32_Security_Credentials", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Foundation_Numerics", "Win32_System_Time", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_IO"] }
 # WebView2 (motore Edge): bindings COM standard. Porta una seconda copia del crate `windows`
 # (0.62) nel grafo delle dipendenze, richiesta da webview2-com; `webview2_windows` la rende
 # nominabile dentro src/boundary/platform/win32/browser/ senza confliggere con `windows` 0.101 usato dal resto dell'app.
@@ -66,5 +72,7 @@ opt-level = 2
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-panic = "abort"
+# Non "abort": un panic in un driver SQL (Oracle è in beta) o in uno strumento MCP si ferma nel suo
+# thread con `catch_unwind` invece di chiudere tutti i terminali.
+panic = "unwind"
 strip = true

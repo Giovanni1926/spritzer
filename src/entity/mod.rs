@@ -8,7 +8,9 @@
 //! `crate::boundary`/`crate::control`. Lo verifica `scripts/check-layers.ps1`.
 
 pub mod config;
+pub mod file_ops;
 pub mod file_tree;
+pub mod drop_paths;
 pub mod geom;
 pub mod http_file;
 pub mod i18n;
@@ -20,9 +22,11 @@ pub mod session_groups;
 pub mod soap;
 pub mod sql;
 pub mod sql_catalog;
+pub mod sql_oracle;
 pub mod sql_trace;
 pub mod sql_view;
 pub mod ssh;
+pub mod ssh_upload;
 pub mod subagent;
 pub mod term;
 pub mod text;
@@ -30,4 +34,3 @@ pub mod theme;
 pub mod update;
 pub mod upload;
 pub mod workdoc;
-pub mod zip;

@@ -73,6 +73,8 @@ const POLL: Duration = Duration::from_secs(2);
 pub enum Agent {
     Claude,
     Codex,
+    OpenCode,
+    Copilot,
 }
 
 /// Riconosce l'agente dal campo `app` (OSC 7501 o programma avviato) o, in mancanza, dal titolo VT.
@@ -83,6 +85,10 @@ pub fn detect(app: Option<&str>, title: &str) -> Option<Agent> {
             Some(Agent::Claude)
         } else if s.contains("codex") {
             Some(Agent::Codex)
+        } else if s.contains("opencode") {
+            Some(Agent::OpenCode)
+        } else if s.contains("copilot") {
+            Some(Agent::Copilot)
         } else {
             None
         }
@@ -95,6 +101,10 @@ pub fn detect(app: Option<&str>, title: &str) -> Option<Agent> {
         Some(Agent::Claude)
     } else if t.contains("codex") {
         Some(Agent::Codex)
+    } else if t.contains("opencode") {
+        Some(Agent::OpenCode)
+    } else if t.contains("copilot") {
+        Some(Agent::Copilot)
     } else {
         None
     }
@@ -538,6 +548,27 @@ pub(crate) fn codex_sessions_dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex").join("sessions"))
 }
 
+/// Database locale di opencode (`XDG_DATA_HOME\opencode\opencode.db`, altrimenti
+/// `%USERPROFILE%\.local\share\opencode\opencode.db`).
+pub(crate) fn opencode_db_path() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("XDG_DATA_HOME") {
+        return Some(PathBuf::from(d).join("opencode").join("opencode.db"));
+    }
+    Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".local").join("share").join("opencode").join("opencode.db"))
+}
+
+/// Cartella di stato delle sessioni di GitHub Copilot CLI (`COPILOT_HOME` o `%USERPROFILE%\.copilot`).
+pub(crate) fn copilot_home() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("COPILOT_HOME") {
+        return Some(PathBuf::from(d));
+    }
+    Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".copilot"))
+}
+
+pub(crate) fn copilot_sessions_dir() -> Option<PathBuf> {
+    Some(copilot_home()?.join("session-state"))
+}
+
 pub(crate) fn same_dir(a: &str, b: &str) -> bool {
     let norm = |s: &str| s.trim_start_matches(r"\\?\").replace('/', "\\").trim_end_matches('\\').to_lowercase();
     norm(a) == norm(b)
@@ -788,6 +819,79 @@ struct CodexTracker {
     cwd_cache: HashMap<PathBuf, Option<String>>,
 }
 
+/// Ultima sessione opencode della cartella dal database locale (token e costo cumulativi).
+#[derive(Default)]
+struct OpencodeTracker {
+    key: Option<(String, Option<SystemTime>, Option<SystemTime>)>,
+    value: Option<Snapshot>,
+}
+
+impl OpencodeTracker {
+    fn poll(&mut self, cwd: &str) -> Option<Snapshot> {
+        let db = opencode_db_path()?;
+        let wal = db.with_file_name("opencode.db-wal");
+        let key = (cwd.to_string(), mtime(&db), mtime(&wal));
+        if self.key.as_ref() != Some(&key) {
+            self.key = Some(key);
+            self.value = opencode_snapshot(cwd, &db);
+        }
+        self.value.clone()
+    }
+}
+
+#[cfg(feature = "sqlite")]
+fn opencode_snapshot(cwd: &str, db: &Path) -> Option<Snapshot> {
+    use rusqlite::{Connection, OpenFlags};
+    let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
+    let _ = conn.busy_timeout(Duration::from_millis(500));
+    let mut st = conn
+        .prepare("SELECT id, directory, title, time_updated, cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, model FROM session WHERE parent_id IS NULL AND time_archived IS NULL ORDER BY time_updated DESC LIMIT 1000")
+        .ok()?;
+    let rows = st
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, f64>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, i64>(8)?,
+                r.get::<_, i64>(9)?,
+                r.get::<_, Option<String>>(10)?,
+            ))
+        })
+        .ok()?;
+    let best = rows.flatten().find(|row| same_dir(&row.1, cwd));
+    let (_, _, _, _, cost, input, output, reasoning, cache_read, cache_write, model) = best?;
+    let model = model
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .and_then(|v| {
+            let id = v["id"].as_str().unwrap_or_default();
+            let provider = v["providerID"].as_str().unwrap_or_default();
+            (!id.is_empty()).then(|| if provider.is_empty() { id.to_string() } else { format!("{provider}/{id}") })
+        })
+        .unwrap_or_default();
+    let n = |v: i64| v.max(0) as u64;
+    Some(Snapshot {
+        model,
+        input: n(input),
+        output: n(output).saturating_add(n(reasoning)),
+        cache_read: n(cache_read),
+        cache_write: n(cache_write),
+        cost_usd: Some(cost),
+        ..Default::default()
+    })
+}
+
+#[cfg(not(feature = "sqlite"))]
+fn opencode_snapshot(_cwd: &str, _db: &Path) -> Option<Snapshot> {
+    None
+}
+
 impl CodexTracker {
     fn find(&mut self, cwd: &str) -> Option<PathBuf> {
         let root = codex_sessions_dir()?;
@@ -886,6 +990,7 @@ impl Monitor {
         let plan = match agent {
             Agent::Claude => config.claude_plan_effective().to_string(),
             Agent::Codex => config.codex_plan.clone(),
+            Agent::OpenCode | Agent::Copilot => String::new(),
         };
         let snap = self.snapshot();
         let now = unix_now();
@@ -976,6 +1081,7 @@ fn worker(shared: Shared, waker: Waker) {
     let (lock, cv) = &*shared;
     let mut claude = ClaudeTracker::default();
     let mut codex = CodexTracker::default();
+    let mut opencode = OpencodeTracker::default();
     loop {
         let target = {
             let mut s = lock.lock().unwrap();
@@ -990,6 +1096,8 @@ fn worker(shared: Shared, waker: Waker) {
         let snap = match target.agent {
             Agent::Claude => claude.poll(&target.cwd, target.pid, target.pane_session.as_deref()),
             Agent::Codex => codex.poll(&target.cwd),
+            Agent::OpenCode => opencode.poll(&target.cwd),
+            Agent::Copilot => None,
         };
         let mut s = lock.lock().unwrap();
         if s.target.as_ref() == Some(&target) && s.snapshot != snap {
@@ -1046,6 +1154,8 @@ fn agent_name(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "Claude Code",
         Agent::Codex => "Codex",
+        Agent::OpenCode => "opencode",
+        Agent::Copilot => "GitHub Copilot",
     }
 }
 
@@ -1075,10 +1185,13 @@ pub const CODEX_PLANS: &[(&str, &str)] = &[
     ("api", "API key"),
 ];
 
+const NO_PLANS: &[(&str, &str)] = &[("", "Non impostato")];
+
 fn plans(agent: Agent) -> &'static [(&'static str, &'static str)] {
     match agent {
         Agent::Claude => CLAUDE_PLANS,
         Agent::Codex => CODEX_PLANS,
+        Agent::OpenCode | Agent::Copilot => NO_PLANS,
     }
 }
 
@@ -1106,6 +1219,8 @@ pub fn plan_note(agent: Agent, id: &str) -> &'static str {
         (Agent::Codex, "pro") => "Pro: al momento nessun limite 5 h; può valere il settimanale",
         (Agent::Codex, "enterprise") => "Enterprise/Edu: a crediti (prezzi flessibili) o come Plus",
         (Agent::Codex, "api") => "API key: prezzi API OpenAI, fuori dai limiti di ChatGPT",
+        (Agent::OpenCode, _) => "Nessun limite di piano: token e costo dal database locale di opencode",
+        (Agent::Copilot, _) => "Nessun limite di piano locale: GitHub Copilot non espone i limiti nei file locali",
         _ => "Piano non impostato: sceglilo nelle impostazioni (⚙)",
     })
 }
@@ -1161,7 +1276,7 @@ pub fn breakdown(agent: Agent, s: &Snapshot) -> Vec<Segment> {
             v.push(seg(SegKind::Buffer, "Buffer autocompact", acw.saturating_sub(used.max(threshold)), true));
             v.push(seg(SegKind::Reserved, "Oltre la soglia di autocompact", window.saturating_sub(acw.max(used)), s.autocompact_window.is_none()));
         }
-        Agent::Codex => {
+        Agent::Codex | Agent::OpenCode | Agent::Copilot => {
             if base > 0 {
                 v.push(seg(SegKind::System, "Istruzioni + tool + 1° messaggio", base, true));
                 v.push(seg(SegKind::Messages, "Messaggi", used - base, true));
@@ -1425,6 +1540,8 @@ pub fn popup_lines(agent: Agent, snap: Option<&Snapshot>, plan: &str, now: i64) 
             Agent::Claude => "Claude Code non ha inviato rate_limits (piano API/Team o prima risposta)",
             Agent::Codex if plan == "api" => "Nessun limite di piano: chiave API a consumo",
             Agent::Codex => "Il rollout non contiene ancora rate_limits",
+            Agent::OpenCode => "Nessun limite di piano: token e costo dal database locale di opencode",
+            Agent::Copilot => "Nessun limite di piano locale per GitHub Copilot",
         };
         v.push(Line::Note(note.into()));
     }
@@ -1477,6 +1594,8 @@ pub fn popup_lines(agent: Agent, snap: Option<&Snapshot>, plan: &str, now: i64) 
         (Agent::Claude, Some(at)) => crate::entity::i18n::fill("Dati: transcript + statusLine ({})", &[&ago((now - at).max(0))]),
         (Agent::Claude, None) => "Dati: transcript locale".to_string(),
         (Agent::Codex, _) => "Dati: rollout locale di Codex".to_string(),
+        (Agent::OpenCode, _) => "Dati: database locale di opencode".to_string(),
+        (Agent::Copilot, _) => "Dati: nessun dato di utilizzo locale per GitHub Copilot".to_string(),
     };
     v.push(Line::Note(src));
     v
@@ -1552,7 +1671,11 @@ mod tests {
     fn detects_agents() {
         assert_eq!(detect(Some("claude"), ""), Some(Agent::Claude));
         assert_eq!(detect(Some("Codex"), ""), Some(Agent::Codex));
-        assert_eq!(detect(None, "✳ Claude Code"), Some(Agent::Claude));
+        assert_eq!(detect(Some("opencode"), ""), Some(Agent::OpenCode));
+        assert_eq!(detect(Some("copilot"), ""), Some(Agent::Copilot));
+        assert_eq!(detect(None, "? Claude Code"), Some(Agent::Claude));
+        assert_eq!(detect(None, "opencode"), Some(Agent::OpenCode));
+        assert_eq!(detect(None, "GitHub Copilot"), Some(Agent::Copilot));
         assert_eq!(detect(None, "pwsh"), None);
     }
 

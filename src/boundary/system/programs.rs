@@ -1,5 +1,5 @@
 //! Programmi avviabili nelle shell: rilevamento all'avvio delle CLI degli agenti (Claude Code,
-//! Codex) e delle distribuzioni WSL, elenco delle voci per i menu `+`/`▾` e per il launcher
+//! Codex, opencode, GitHub Copilot CLI) e delle distribuzioni WSL, elenco delle voci per i menu `+`/`▾` e per il launcher
 //! (`Ctrl+B Spazio`), template dell'utente (`[[templates]]` in `config.toml`).
 //!
 //! Il rilevamento gira su un thread a parte una volta sola all'avvio e il risultato resta in
@@ -42,6 +42,8 @@ pub struct Distro {
 pub struct Detected {
     pub claude: Found,
     pub codex: Found,
+    pub opencode: Found,
+    pub copilot: Found,
     /// Vuota se WSL non è installato o non ha distribuzioni.
     pub wsl: Vec<Distro>,
 }
@@ -56,13 +58,20 @@ pub fn detected() -> Option<&'static Detected> {
 /// Avvia il rilevamento su un thread a parte (una volta sola; le chiamate successive non fanno nulla).
 pub fn start_detection(config: &Config) {
     static STARTED: std::sync::Once = std::sync::Once::new();
-    let (claude, codex) = (config.claude_command.clone(), config.codex_command.clone());
+    let (claude, codex, opencode, copilot) = (
+        config.claude_command.clone(),
+        config.codex_command.clone(),
+        config.opencode_command.clone(),
+        config.copilot_command.clone(),
+    );
     STARTED.call_once(move || {
         let _ = std::thread::Builder::new().name("rilevamento-programmi".into()).spawn(move || {
             let dirs = install_dirs();
             let det = Detected {
                 claude: locate(&claude, &dirs),
                 codex: locate(&codex, &dirs),
+                opencode: locate(&opencode, &dirs),
+                copilot: locate(&copilot, &dirs),
                 wsl: wsl_distros(),
             };
             let _ = DETECTED.set(det);
@@ -151,9 +160,16 @@ pub fn resolve_command(cmd: &str, found: Option<&Found>) -> String {
     format!("{p}{rest}")
 }
 
-/// Riga di comando dell'agente indicato, tenendo conto del rilevamento.
-pub fn agent_command(cmd: &str, claude: bool) -> String {
-    let found = detected().map(|d| if claude { &d.claude } else { &d.codex });
+/// Riga di comando dell'agente indicato (`claude`, `codex`, `opencode`, `copilot`), tenendo
+/// conto del rilevamento.
+pub fn agent_command(cmd: &str, agent: &str) -> String {
+    let found = detected().and_then(|d| match agent {
+        "claude" => Some(&d.claude),
+        "codex" => Some(&d.codex),
+        "opencode" => Some(&d.opencode),
+        "copilot" => Some(&d.copilot),
+        _ => None,
+    });
     resolve_command(cmd, found)
 }
 
@@ -164,6 +180,8 @@ pub fn app_from_command(cmd: &str) -> Option<&'static str> {
     match name.as_str() {
         "claude" => Some("claude-code"),
         "codex" => Some("codex"),
+        "opencode" => Some("opencode"),
+        "copilot" => Some("copilot"),
         _ => None,
     }
 }
@@ -264,8 +282,6 @@ pub enum Group {
     Template,
     /// Connessione SSH (src/boundary/system/ssh.rs): il gruppo della connessione è in `note`.
     Ssh,
-    /// CLI di una connessione SQL (src/boundary/system/sql.rs): il gruppo è in `note`.
-    Sql,
 }
 
 pub const NOT_INSTALLED: &str = "non installato";
@@ -290,6 +306,8 @@ pub fn programs_from(det: Option<&Detected>) -> Vec<Launchable> {
         base(Program::Shell, "PowerShell", Icon::PowerShell, None),
         base(Program::Claude, "Claude Code", Icon::Claude, det.map(|d| &d.claude)),
         base(Program::Codex, "Codex", Icon::Codex, det.map(|d| &d.codex)),
+        base(Program::OpenCode, "opencode", Icon::OpenCode, det.map(|d| &d.opencode)),
+        base(Program::Copilot, "GitHub Copilot", Icon::Copilot, det.map(|d| &d.copilot)),
     ];
     // Sandbox Linux: unkernel incluso nell'app, gira nel WebView2 (sempre disponibile).
     v.push(Launchable {
@@ -345,7 +363,6 @@ pub fn full_label(l: &Launchable) -> String {
     match l.group {
         Group::Wsl => format!("WSL · {}", l.label),
         Group::Ssh => format!("SSH · {}", l.label),
-        Group::Sql => format!("SQL · {}", l.label),
         _ => l.label.clone(),
     }
 }
@@ -378,6 +395,8 @@ mod tests {
         assert_eq!(first_token(""), "");
         assert_eq!(app_from_command("claude --resume"), Some("claude-code"));
         assert_eq!(app_from_command("\"C:\\a b\\Codex.CMD\""), Some("codex"));
+        assert_eq!(app_from_command("opencode --session x"), Some("opencode"));
+        assert_eq!(app_from_command("\"C:\\npm\\copilot.cmd\" --resume x"), Some("copilot"));
         assert_eq!(app_from_command("npm run dev"), None);
     }
 
@@ -437,23 +456,28 @@ mod tests {
     fn program_list_follows_detection() {
         // Rilevamento non ancora pronto: tutto disponibile, nessuna WSL.
         let v = programs_from(None);
-        assert_eq!(v.len(), 4);
+        assert_eq!(v.len(), 6);
         assert!(v.iter().all(|l| l.enabled && l.note.is_empty()));
         let det = Detected {
             claude: Found::InPath,
             codex: Found::Missing,
+            opencode: Found::InPath,
+            copilot: Found::Missing,
             wsl: vec![Distro { name: "Ubuntu".into(), default: true }, Distro { name: "Debian".into(), default: false }],
         };
         let v = programs_from(Some(&det));
-        assert_eq!(v.len(), 6);
+        assert_eq!(v.len(), 8);
         assert!(v[1].enabled);
         assert!(!v[2].enabled);
         assert_eq!(v[2].note, NOT_INSTALLED);
-        assert_eq!((&v[3].program, v[3].enabled), (&Program::Sandbox, true));
-        assert_eq!(v[4].program, Program::Wsl("Ubuntu".into()));
-        assert_eq!((v[4].note.as_str(), full_label(&v[5]).as_str()), ("predefinita", "WSL · Debian"));
+        assert!(v[3].enabled);
+        assert_eq!((&v[3].program, &v[4].program), (&Program::OpenCode, &Program::Copilot));
+        assert!(!v[4].enabled);
+        assert_eq!((&v[5].program, v[5].enabled), (&Program::Sandbox, true));
+        assert_eq!(v[6].program, Program::Wsl("Ubuntu".into()));
+        assert_eq!((v[6].note.as_str(), full_label(&v[7]).as_str()), ("predefinita", "WSL · Debian"));
         // Prefisso stabile: le voci base restano negli stessi indici.
-        assert_eq!(programs_from(None)[..4].iter().map(|l| &l.program).collect::<Vec<_>>(), v[..4].iter().map(|l| &l.program).collect::<Vec<_>>());
+        assert_eq!(programs_from(None)[..6].iter().map(|l| &l.program).collect::<Vec<_>>(), v[..6].iter().map(|l| &l.program).collect::<Vec<_>>());
     }
 
     #[test]

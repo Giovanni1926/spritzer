@@ -1,9 +1,12 @@
-//! Appunti di Windows (testo Unicode, `CF_UNICODETEXT`).
+//! Appunti di Windows: testo Unicode (`CF_UNICODETEXT`) e file (`CF_HDROP` più il formato
+//! «Preferred DropEffect», lo stesso che usa Esplora risorse per copia e taglia).
 
 use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
-use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData};
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use std::path::PathBuf;
+use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
+use windows::core::w;
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 
 /// Finestra principale, proprietaria degli appunti quando l'app li scrive (0 = nessuna).
@@ -89,5 +92,155 @@ pub fn set_text(text: &str) -> bool {
         .is_some();
         let _ = CloseClipboard();
         ok
+    }
+}
+
+/// `CF_HDROP` (elenco di file).
+const CF_HDROP: u32 = 15;
+
+fn drop_effect_format() -> u32 {
+    unsafe { RegisterClipboardFormatW(w!("Preferred DropEffect")) }
+}
+
+/// Copia `bytes` in memoria globale e la consegna agli appunti nel formato `fmt`.
+unsafe fn put(fmt: u32, bytes: &[u8]) -> Option<()> {
+    unsafe {
+        let mem = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).ok()?;
+        let ptr = GlobalLock(mem) as *mut u8;
+        if ptr.is_null() {
+            let _ = GlobalFree(Some(mem));
+            return None;
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+        let _ = GlobalUnlock(mem);
+        if SetClipboardData(fmt, Some(HANDLE(mem.0))).is_err() {
+            let _ = GlobalFree(Some(mem));
+            return None;
+        }
+        Some(())
+    }
+}
+
+/// Struttura `DROPFILES` (wide) seguita dai percorsi separati da NUL e dal NUL finale.
+fn hdrop_bytes(paths: &[PathBuf]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend_from_slice(&20u32.to_le_bytes()); // pFiles
+    b.extend_from_slice(&[0u8; 8]); // pt
+    b.extend_from_slice(&0u32.to_le_bytes()); // fNC
+    b.extend_from_slice(&1u32.to_le_bytes()); // fWide
+    for p in paths {
+        for u in p.to_string_lossy().encode_utf16().chain(Some(0)) {
+            b.extend_from_slice(&u.to_le_bytes());
+        }
+    }
+    b.extend_from_slice(&0u16.to_le_bytes());
+    b
+}
+
+/// Percorsi di una `DROPFILES` in `bytes` (wide o ANSI).
+fn parse_hdrop(bytes: &[u8]) -> Vec<PathBuf> {
+    if bytes.len() < 20 {
+        return Vec::new();
+    }
+    let off = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let wide = u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]) != 0;
+    let data = bytes.get(off..).unwrap_or_default();
+    let mut out = Vec::new();
+    if wide {
+        let units: Vec<u16> = data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        for part in units.split(|&u| u == 0) {
+            if part.is_empty() {
+                break;
+            }
+            out.push(PathBuf::from(String::from_utf16_lossy(part)));
+        }
+    } else {
+        for part in data.split(|&u| u == 0) {
+            if part.is_empty() {
+                break;
+            }
+            out.push(PathBuf::from(String::from_utf8_lossy(part).into_owned()));
+        }
+    }
+    out
+}
+
+/// Mette `paths` negli appunti come file copiati (`cut` = false) o tagliati (`cut` = true).
+pub fn set_files(paths: &[PathBuf], cut: bool) -> bool {
+    if paths.is_empty() {
+        return false;
+    }
+    unsafe {
+        if OpenClipboard(owner()).is_err() {
+            return false;
+        }
+        let ok = (|| {
+            EmptyClipboard().ok()?;
+            put(CF_HDROP, &hdrop_bytes(paths))?;
+            let effect: u32 = if cut { 2 } else { 1 };
+            put(drop_effect_format(), &effect.to_le_bytes())
+        })()
+        .is_some();
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
+/// Ci sono file negli appunti?
+pub fn has_files() -> bool {
+    unsafe { IsClipboardFormatAvailable(CF_HDROP).is_ok() }
+}
+
+/// File negli appunti e se sono stati tagliati (`true`) o copiati.
+pub fn get_files() -> Option<(Vec<PathBuf>, bool)> {
+    if !has_files() {
+        return None;
+    }
+    unsafe {
+        OpenClipboard(None).ok()?;
+        let res = (|| {
+            let h = GetClipboardData(CF_HDROP).ok()?;
+            let g = HGLOBAL(h.0);
+            let size = GlobalSize(g);
+            let ptr = GlobalLock(g) as *const u8;
+            if ptr.is_null() {
+                return None;
+            }
+            let paths = parse_hdrop(std::slice::from_raw_parts(ptr, size));
+            let _ = GlobalUnlock(g);
+            let mut cut = false;
+            if let Ok(h) = GetClipboardData(drop_effect_format()) {
+                let g = HGLOBAL(h.0);
+                let p = GlobalLock(g) as *const u32;
+                if !p.is_null() {
+                    cut = GlobalSize(g) >= 4 && p.read_unaligned() & 2 != 0;
+                    let _ = GlobalUnlock(g);
+                }
+            }
+            Some((paths, cut))
+        })();
+        let _ = CloseClipboard();
+        res.filter(|(p, _)| !p.is_empty())
+    }
+}
+
+/// Svuota gli appunti (dopo aver incollato file tagliati).
+pub fn clear() {
+    unsafe {
+        if OpenClipboard(owner()).is_ok() {
+            let _ = EmptyClipboard();
+            let _ = CloseClipboard();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hdrop_roundtrip() {
+        let v = vec![PathBuf::from("C:\\a\\b.txt"), PathBuf::from("C:\\d\\è")];
+        assert_eq!(parse_hdrop(&hdrop_bytes(&v)), v);
     }
 }

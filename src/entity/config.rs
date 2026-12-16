@@ -47,6 +47,10 @@ pub struct Config {
     pub claude_command: String,
     /// Comando per le shell "Codex".
     pub codex_command: String,
+    /// Comando per le shell "opencode".
+    pub opencode_command: String,
+    /// Comando per le shell "GitHub Copilot".
+    pub copilot_command: String,
     /// Pannello explorer (file della cartella del pane attivo) visibile a destra.
     pub explorer: bool,
     /// Larghezza dell'editor di file accanto all'explorer, come frazione dello spazio di pane + pannello.
@@ -150,6 +154,8 @@ impl Default for Config {
             shell_command: String::new(),
             claude_command: "claude".into(),
             codex_command: "codex".into(),
+            opencode_command: "opencode".into(),
+            copilot_command: "copilot".into(),
             explorer: false,
             editor_width: DEFAULT_EDITOR_FRAC,
             browser_width: 0.5,

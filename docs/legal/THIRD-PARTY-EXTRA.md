@@ -213,11 +213,6 @@ codice di quel progetto: è citato per trasparenza.
 
 ### Componenti di sistema non ridistribuiti
 
-- **Oracle Data Provider for .NET, Managed Driver** (`Oracle.ManagedDataAccess.dll`, © Oracle):
-  non incluso nel pacchetto. Lo scarica spritzer da nuget.org al primo uso di una connessione
-  Oracle senza driver ODBC; è sotto le Oracle Free Distribution, Hosting, and Use Terms and
-  Conditions (file `LICENSE.txt` del pacchetto NuGet `Oracle.ManagedDataAccess`).
-
 Spritzer usa Microsoft Edge WebView2 Runtime (browser di debug e Linux sandbox), Direct2D,
 DirectWrite e ConPTY. Fanno parte di Windows o si installano a parte con le condizioni di
 Microsoft; Spritzer non li include.

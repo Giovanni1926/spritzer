@@ -1,5 +1,5 @@
 //! Traccia delle connessioni SQL (scheda «Traccia» del pannello SQL e file di log): le voci
-//! arrivano dai thread delle connessioni (ODBC, SQLite, helper di Oracle), dalle prove di
+//! arrivano dai thread delle connessioni (ODBC, SQLite, Oracle), dalle prove di
 //! connessione, dal catalogo e dal download del driver di Oracle. Le ultime
 //! [`CAPACITY`](crate::entity::sql_trace::CAPACITY) restano in memoria; ognuna si aggiunge anche a
 //! `%LOCALAPPDATA%\spritzer\sql-trace.log` (oltre 1 MB il file diventa `sql-trace.old.log` e se ne

@@ -62,6 +62,8 @@ pub enum Action {
     BrowserOpenClipboard,
     /// Attiva/disattiva la modalità annotazione nel browser interno.
     BrowserAnnotate,
+    /// Formatta il documento o la selezione nell'editor aperto.
+    FormatDocument,
 }
 
 const NAMES: &[(&str, Action)] = &[
@@ -105,6 +107,7 @@ const NAMES: &[(&str, Action)] = &[
     ("browser-errors", Action::BrowserErrors),
     ("browser-open-clipboard", Action::BrowserOpenClipboard),
     ("browser-annotate", Action::BrowserAnnotate),
+    ("format-document", Action::FormatDocument),
 ];
 
 impl Action {
@@ -353,6 +356,7 @@ impl Keymap {
             (Binding::Chord(Chord::new(true, false, false, b'V' as u16)), Paste),
             (Binding::Chord(Chord::new(true, false, true, b'A' as u16)), SelectAll),
             (Binding::Chord(Chord::new(true, false, true, b'F' as u16)), Search),
+            (Binding::Chord(Chord::new(true, false, true, b'L' as u16)), FormatDocument),
             cd(true, false, 0xBB, FontBigger),
             cd(true, false, 0xBD, FontSmaller),
             cd(true, false, b'0' as u16, FontReset),
@@ -579,6 +583,7 @@ mod tests {
         assert_eq!(d("Ctrl+V"), Some(Action::Paste));
         assert_eq!(d("Ctrl+Shift+A"), Some(Action::SelectAll));
         assert_eq!(d("Ctrl+Shift+F"), Some(Action::Search));
+        assert_eq!(d("Ctrl+Shift+L"), Some(Action::FormatDocument));
         assert_eq!(k.hint(), "prefix: % \" split · frecce focus · w workspace · z zoom · x chiudi · o swap · [ copy mode · Spazio avvia · u consumo · s sidebar compr./espandi · S nascondi");
         let (k2, errs) = Keymap::from_config(&KeysConfig::default());
         assert!(errs.is_empty());
@@ -621,6 +626,7 @@ mod tests {
         assert_eq!(k.shortcut(Action::Settings).as_deref(), Some("Ctrl+,"));
         assert_eq!(k.shortcut(Action::Explorer).as_deref(), Some("Ctrl+B e"));
         assert_eq!(k.shortcut(Action::Launcher).as_deref(), Some("Ctrl+B Spazio"));
+        assert_eq!(k.shortcut(Action::FormatDocument).as_deref(), Some("Ctrl+Shift+L"));
         let (k, _) = Keymap::from_config(&cfg(Some("Ctrl+A"), &[("u", "none")], &[]));
         assert_eq!(k.shortcut(Action::Workspaces).as_deref(), Some("Ctrl+A w"));
         assert_eq!(k.shortcut(Action::Usage), None);

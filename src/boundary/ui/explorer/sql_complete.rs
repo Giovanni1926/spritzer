@@ -1,5 +1,6 @@
-//! Completamento di tabelle e colonne nell'editor dei file `.sql`, dal catalogo già letto
-//! della connessione scelta (src/boundary/system/sql_catalog.rs): lista sotto il cursore dopo
+//! Completamento di tabelle e colonne nell'editor dei file `.sql`, dai rami già letti del catalogo
+//! della connessione scelta (src/boundary/system/sql_catalog.rs; quelli che mancano si chiedono e
+//! la lista si aggiorna quando arrivano): lista sotto il cursore dopo
 //! un prefisso di identificatore o dopo `alias.`; frecce per scegliere, Tab o Invio per
 //! accettare, Esc per chiudere. La logica (contesto, alias, voci) è in src/entity/sql_catalog.rs.
 
@@ -7,8 +8,8 @@ use super::editor::Editor;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::es;
 use crate::entity::layout::Rect;
-use crate::entity::sql::{split, statement_at};
-use crate::entity::sql_catalog::{CandKind, Candidate, Catalog, TableKind, candidates, context, table_refs};
+use crate::entity::sql::{Script, split, statement_at};
+use crate::entity::sql_catalog::{CandKind, Candidate, Catalog, TableKind, Wanted, candidates, context, table_refs};
 use crate::entity::text::buffer::{Kind as EditKind, Pos, vcol};
 use crate::entity::theme::Theme;
 
@@ -45,8 +46,8 @@ pub struct Popup {
 
 impl Popup {
     /// Lista per la posizione del cursore di `e`, se ci sono voci. `go` = separatore `GO`. In
-    /// `wanted` gli schemi `lazy` di cui servirebbero le colonne (tabelle citate).
-    pub fn compute(e: &Editor, cat: &Catalog, quote: (char, char), go: bool, wanted: &mut Vec<String>) -> Option<Popup> {
+    /// `wanted` i rami del catalogo che servirebbero e non sono ancora letti.
+    pub fn compute(e: &Editor, cat: &Catalog, quote: (char, char), script: Script, wanted: &mut Wanted) -> Option<Popup> {
         if !e.editing() || e.buf.has_sel() {
             return None;
         }
@@ -58,14 +59,23 @@ impl Popup {
         let to = (c.line + AROUND + 1).min(e.buf.lines.len());
         let text = e.buf.lines[from..to].join("\n");
         let pos: usize = e.buf.lines[from..c.line].iter().map(|l| l.len() + 1).sum::<usize>() + c.col;
-        let stmts = split(&text, go);
+        let stmts = split(&text, script);
         let refs = statement_at(&stmts, pos).map(|s| table_refs(&text[s.range.start..s.span_end.min(text.len())])).unwrap_or_default();
-        *wanted = cat.columns_wanted(&ctx, &refs);
+        *wanted = cat.wanted(&ctx, &refs);
         let items = candidates(cat, &ctx, &refs, quote);
         if items.is_empty() {
             return None;
         }
         Some(Popup { items, sel: 0, top: 0, line: c.line, start: ctx.start, rect: Rect::new(0.0, 0.0, 0.0, 0.0) })
+    }
+
+    /// Lista ricalcolata perché sono arrivati altri dati: resta scelta la voce che lo era in `old`.
+    pub fn keep_selection(&mut self, old: &Popup) {
+        let Some(o) = old.items.get(old.sel) else { return };
+        if let Some(i) = self.items.iter().position(|c| c.kind == o.kind && c.text == o.text) {
+            self.sel = i;
+            self.top = i.saturating_sub(old.sel - old.top).min(i);
+        }
     }
 
     /// Tasto con la lista aperta (senza Ctrl e Alt).
@@ -175,26 +185,32 @@ impl Popup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::sql_catalog::{Branch, Schemas, Tables};
     use crate::entity::text::syntax::Lang;
 
     #[test]
     fn keys_move_and_accept_replaces_prefix() {
-        let cat = Catalog::build(
-            vec![("main".into(), "clienti".into(), TableKind::Table), ("main".into(), "conti".into(), TableKind::Table)],
-            vec![("main".into(), "clienti".into(), "nome".into(), "text".into())],
-            "main",
-            false,
-        );
+        let mut cat = Catalog::new(Schemas { names: vec!["main".into()], default: "main".into() });
         let mut e = Editor::scratch("select * from cl", Lang::Sql, false);
         e.buf.cursor = Pos::new(0, 16);
         e.buf.anchor = e.buf.cursor;
-        let mut p = Popup::compute(&e, &cat, ('"', '"'), false, &mut Vec::new()).expect("voci");
+        // Tabelle non ancora lette: niente lista, ma si sa cosa chiedere.
+        let mut wanted = Wanted::default();
+        assert!(Popup::compute(&e, &cat, ('"', '"'), Script::Plain, &mut wanted).is_none());
+        assert_eq!(wanted.unread, [Branch::Tables { schema: "main".into() }]);
+        cat.set_tables("main", Tables { rows: vec![("clienti".into(), TableKind::Table), ("conti".into(), TableKind::Table)], truncated: false });
+        let mut p = Popup::compute(&e, &cat, ('"', '"'), Script::Plain, &mut wanted).expect("voci");
+        // La tabella citata prima del cursore non c'è («cl»): niente colonne da chiedere.
+        assert_eq!(wanted, Wanted::default());
         assert_eq!((p.items.len(), p.start), (1, 14));
         // Dopo `alias.` le colonne della tabella citata con l'alias.
         let mut e2 = Editor::scratch("select c. from clienti c", Lang::Sql, false);
         e2.buf.cursor = Pos::new(0, 9);
         e2.buf.anchor = e2.buf.cursor;
-        let p2 = Popup::compute(&e2, &cat, ('"', '"'), false, &mut Vec::new()).expect("colonne");
+        assert!(Popup::compute(&e2, &cat, ('"', '"'), Script::Plain, &mut wanted).is_none());
+        assert_eq!(wanted.unread, [Branch::Columns { schema: "main".into(), table: "clienti".into() }]);
+        cat.set_columns("main", "clienti", vec![("nome".into(), "text".into())]);
+        let p2 = Popup::compute(&e2, &cat, ('"', '"'), Script::Plain, &mut wanted).expect("colonne");
         assert_eq!(p2.items.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["nome"]);
         assert_eq!(p.key(0x28), Key::Moved);
         assert_eq!(p.key(0x28), Key::Moved);
@@ -204,5 +220,16 @@ mod tests {
         p.accept(&mut e);
         assert_eq!(e.buf.text(), "select * from clienti");
         assert_eq!(e.buf.cursor, Pos::new(0, 21));
+        // Arrivano altre voci: la scelta non cambia sotto le dita.
+        let mut e3 = Editor::scratch("select c from clienti", Lang::Sql, false);
+        e3.buf.cursor = Pos::new(0, 8);
+        e3.buf.anchor = e3.buf.cursor;
+        let mut old = Popup::compute(&e3, &cat, ('"', '"'), Script::Plain, &mut wanted).expect("tabelle");
+        assert_eq!(old.key(0x28), Key::Moved);
+        assert_eq!(old.items[old.sel].label, "conti");
+        cat.set_columns("main", "clienti", vec![("codice".into(), "text".into())]);
+        let mut new = Popup::compute(&e3, &cat, ('"', '"'), Script::Plain, &mut wanted).expect("colonne e tabelle");
+        new.keep_selection(&old);
+        assert_eq!((new.items.len(), new.items[new.sel].label.as_str()), (3, "conti"));
     }
 }

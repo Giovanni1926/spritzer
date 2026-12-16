@@ -30,7 +30,7 @@ fn row_h() -> f32 {
 /// Quota massima della colonna occupata dalla sezione aperta.
 const MAX_FRAC: f32 = 0.4;
 /// Ordine dei gruppi.
-const AGENTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
+const AGENTS: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Copilot];
 
 /// Riga della lista: intestazione di un gruppo dell'utente (indice, numero di sessioni), di un
 /// agente (agente, numero di sessioni senza gruppo) o sessione (indice; `true` = in un gruppo
@@ -82,6 +82,8 @@ pub fn agent_label(a: Agent) -> &'static str {
     match a {
         Agent::Claude => "Claude Code",
         Agent::Codex => "Codex",
+        Agent::OpenCode => "opencode",
+        Agent::Copilot => "GitHub Copilot",
     }
 }
 
@@ -111,6 +113,8 @@ fn agent_icon(a: Agent) -> Icon {
     match a {
         Agent::Claude => Icon::Claude,
         Agent::Codex => Icon::Codex,
+        Agent::OpenCode => Icon::OpenCode,
+        Agent::Copilot => Icon::Copilot,
     }
 }
 

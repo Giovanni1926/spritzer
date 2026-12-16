@@ -3,13 +3,15 @@
 //! dell'[`Explorer`], così `mod.rs` chiama solo un metodo per evento.
 
 use super::sql_complete::{Key, Popup};
-use super::sql_schema::{Action, MENU_BASE, SchemaView};
+use super::sql_schema::{Action, MENU_BASE, SchemaView, load_quiet};
 use super::{Drag, Explorer};
 use crate::boundary::system::sql::catalog;
 use crate::boundary::ui::header::CursorKind;
 use crate::entity::layout::Rect;
+use crate::entity::sql_catalog::Wanted;
 use crate::entity::text::buffer::{Kind as EditKind, Pos};
 use std::borrow::Cow;
+use std::sync::Arc;
 
 /// Tasti che spostano il cursore senza scrivere: chiudono la lista del completamento.
 fn moves_caret(vk: u16) -> bool {
@@ -48,16 +50,15 @@ impl Explorer {
     /// Click sinistro: lista del completamento, pulsante della barra, colonna del database.
     /// True se l'ha gestito.
     pub(super) fn sql_hooks_click(&mut self, x: f32, y: f32) -> bool {
-        if let Some(p) = self.complete.as_mut() {
-            if p.click(x, y) {
-                if let (Some(p), Some(e)) = (self.complete.take(), self.editor.as_mut()) {
-                    p.accept(e);
-                }
-                self.focus = true;
-                return true;
+        if self.complete.as_mut().is_some_and(|p| p.click(x, y)) {
+            if let (Some(p), Some(e)) = (self.complete.take(), self.editor.as_mut()) {
+                p.accept(e);
             }
-            self.complete = None;
+            self.complete_wait = None;
+            self.focus = true;
+            return true;
         }
+        self.close_completion();
         if self.schema_toggle().is_some_and(|r| r.contains(x, y)) {
             self.schema.toggle();
             self.schema_autoload();
@@ -111,10 +112,10 @@ impl Explorer {
                 self.drag = Drag::Schema;
                 self.capture();
             }
-            Action::Columns(schema) => {
-                if let Some(name) = self.sql_conn_name() {
-                    catalog::request_columns(&name, &schema);
-                }
+            Action::Open(branch) => {
+                let Some(conn) = self.sql_conn_name().and_then(|n| self.sql_cfg.find(&n).cloned()) else { return };
+                let ask = self.win.map(|w| (w, self.theme));
+                SchemaView::load(&conn, branch, ask);
             }
             Action::Refresh => {
                 let Some(conn) = self.sql_conn_name().and_then(|n| self.sql_cfg.find(&n).cloned()) else { return };
@@ -188,11 +189,11 @@ impl Explorer {
         if !self.in_schema(x, y) {
             return None;
         }
-        self.schema.tooltip_at(x, y).map(|(r, t)| (r, tr(t).into()))
+        self.schema.tooltip_at(x, y)
     }
 
     pub(super) fn schema_wheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
-        self.complete = None;
+        self.close_completion();
         if !self.in_schema(x, y) {
             return false;
         }
@@ -218,31 +219,43 @@ impl Explorer {
 
     // ---------- completamento ----------
 
+    /// Chiude la lista e non aspetta più i dati che l'avrebbero aperta o aggiornata.
+    pub(super) fn close_completion(&mut self) {
+        self.complete = None;
+        self.complete_wait = None;
+    }
+
     /// Tasto con la lista del completamento aperta: `Some(esito)` se l'ha gestito (frecce,
     /// Tab/Invio, Esc), `None` se va all'editor (prima chiude la lista se il tasto sposta il
     /// cursore o ha Ctrl/Alt).
     pub(super) fn completion_key(&mut self, vk: u16, ctrl_or_alt: bool) -> Option<Option<bool>> {
-        let p = self.complete.as_mut()?;
+        let Some(p) = self.complete.as_mut() else {
+            if vk == 0x1B || moves_caret(vk) {
+                self.complete_wait = None;
+            }
+            return None;
+        };
         if ctrl_or_alt {
-            self.complete = None;
+            self.close_completion();
             return None;
         }
         match p.key(vk) {
             Key::Moved => Some(Some(true)),
             Key::Accept => {
                 let p = self.complete.take()?;
+                self.complete_wait = None;
                 if let Some(e) = self.editor.as_mut() {
                     p.accept(e);
                 }
                 Some(Some(true))
             }
             Key::Close => {
-                self.complete = None;
+                self.close_completion();
                 Some(Some(true))
             }
             Key::Other => {
                 if moves_caret(vk) {
-                    self.complete = None;
+                    self.close_completion();
                 }
                 None
             }
@@ -261,13 +274,31 @@ impl Explorer {
     pub(super) fn completion_after_char(&mut self, unit: u16) {
         match char::from_u32(unit as u32) {
             Some(c) if c.is_alphanumeric() || c == '_' || c == '$' || c == '.' => self.refresh_completion(),
-            Some(_) => self.complete = None,
+            Some(_) => self.close_completion(),
             None => {}
         }
     }
 
+    /// Dati arrivati (`Wake::Sql`): se la lista li aspettava e il cursore è ancora lì, si ricalcola.
+    pub(super) fn completion_arrived(&mut self) {
+        let Some((pos, cat)) = &self.complete_wait else { return };
+        if self.editor.as_ref().is_none_or(|e| e.buf.cursor != *pos) {
+            self.complete_wait = None;
+            return;
+        }
+        let now = self.sql_conn_name().and_then(|n| catalog::ready(&n));
+        if now.is_none_or(|c| Arc::ptr_eq(&c, cat)) {
+            return;
+        }
+        let old = self.complete.take();
+        self.refresh_completion();
+        if let (Some(p), Some(old)) = (self.complete.as_mut(), &old) {
+            p.keep_selection(old);
+        }
+    }
+
     fn refresh_completion(&mut self) {
-        self.complete = None;
+        self.close_completion();
         let Some(e) = self.editor.as_ref() else { return };
         let Some(name) = e.sql.as_deref().and_then(|p| p.conn.clone()) else { return };
         if e.sql.as_deref().is_some_and(|p| p.grid_focus) {
@@ -276,12 +307,13 @@ impl Explorer {
         let Some(cat) = catalog::ready(&name) else { return };
         let Some(conn) = self.sql_cfg.find(&name) else { return };
         let p = conn.profile();
-        let mut wanted = Vec::new();
-        self.complete = Popup::compute(e, &cat, p.quote, p.batch_go, &mut wanted);
-        // Tabelle di schemi di cui non si sono ancora lette le colonne: si chiedono (la lista si
-        // aggiorna al tasto successivo).
-        for schema in wanted {
-            catalog::request_columns(&name, &schema);
+        let mut wanted = Wanted::default();
+        self.complete = Popup::compute(e, &cat, p.quote, conn.engine().script(), &mut wanted);
+        // Tabelle o colonne che servono e non sono ancora lette: si chiedono solo quelle (se non c'è
+        // da chiedere la password), e la lista si aggiorna quando arrivano.
+        let asked = !wanted.unread.is_empty() && load_quiet(conn, wanted.unread);
+        if asked || wanted.loading {
+            self.complete_wait = Some((e.buf.cursor, cat));
         }
     }
 

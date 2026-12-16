@@ -55,6 +55,8 @@ pub enum Wake {
     Upload,
     /// Risultati nuovi di una query SQL (src/boundary/system/sql.rs).
     Sql,
+    /// Una copia o uno spostamento di file dell'explorer è finito (src/boundary/system/file_ops.rs).
+    Files,
 }
 
 /// Maniglia `Send` con cui un thread qualsiasi sveglia il thread UI. Quella vuota

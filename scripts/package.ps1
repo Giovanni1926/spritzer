@@ -80,10 +80,7 @@ Remove-Item $crates
 $name = "spritzer-$version-x86_64-pc-windows-msvc"
 $stage = Join-Path $dist $name
 New-Item -ItemType Directory -Path $stage, (Join-Path $stage 'licenses\unkernel') | Out-Null
-# Helper .NET per Oracle (compilato da build.rs accanto a spritzer.exe).
-$oracleHelper = Join-Path (Split-Path $exe) 'spritzer-oracle.exe'
-if (-not (Test-Path $oracleHelper)) { throw "$oracleHelper non trovato (build.rs non ha compilato l'helper Oracle)." }
-Copy-Item $exe, $oracleHelper, LICENSE, NOTICE, THIRD-PARTY-NOTICES.md, uninstall.ps1 -Destination $stage
+Copy-Item $exe, LICENSE, NOTICE, THIRD-PARTY-NOTICES.md, uninstall.ps1 -Destination $stage
 Copy-Item assets\unkernel\LICENSE, assets\unkernel\LICENSE-MIT, assets\unkernel\THIRD-PARTY.md -Destination (Join-Path $stage 'licenses\unkernel')
 $zip = Join-Path $dist "$name.zip"
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip

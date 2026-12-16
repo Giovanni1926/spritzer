@@ -1,4 +1,5 @@
-//! Pannello consumo completo (Claude Code + Codex), indipendente dal pane con il focus.
+//! Pannello consumo completo (Claude Code, Codex, opencode, GitHub Copilot), indipendente dal
+//! pane con il focus.
 //!
 //! Si apre con `Ctrl+B u` o con il pulsante `◔` nella barra delle tab; Esc o un click fuori lo
 //! chiudono, rotella e frecce lo scorrono. Mostra:
@@ -13,6 +14,14 @@
 //!   `token_count` più recente (`rate_limits.primary/secondary`), token per giorno dalle
 //!   differenze di `total_token_usage` (gli eventi ripetuti valgono zero), costo stimato con
 //!   [`codex_price`].
+//! - **opencode**: `opencode.db` locale (SQLite): messaggi `assistant` con `tokens` e `cost`
+//!   per giorno/modello (costo effettivo registrato da opencode, niente stima), sessioni attive
+//!   dalla tabella `session` (aggiornate negli ultimi 15 minuti).
+//! - **GitHub Copilot CLI**: `%COPILOT_HOME%\session-state\<id>\events.jsonl`. I token arrivano
+//!   dagli eventi persistiti `session.usage_record` (per chiamata) o, se assenti, da
+//!   `session.shutdown` → `data.modelMetrics` (cumulativi per sessione: si contano le
+//!   differenze); il costo è stimato a prezzi API con [`copilot_price`] perché Copilot
+//!   addebita AI credit / richieste premium, non dollari per token.
 //!
 //! Lettura in un thread di background solo mentre il pannello è aperto, ogni [`POLL`]:
 //! incrementale per file (offset di [`usage::Tail`]), i file non modificati dall'inizio del
@@ -109,6 +118,34 @@ pub fn codex_price(model: &str) -> Option<(f64, f64, f64)> {
     })
 }
 
+/// Prezzi API (USD per milione di token) dei modelli usati da GitHub Copilot:
+/// (input, output, cache read, cache write). Riusa i listini Claude e OpenAI del pannello;
+/// `None` per i modelli senza prezzo noto. I nomi con il punto (`claude-sonnet-4.5`) si
+/// normalizzano in trattini per i listini esistenti.
+pub fn copilot_price(model: &str) -> Option<(f64, f64, f64, f64)> {
+    let m = model.to_ascii_lowercase();
+    if m.contains("claude") {
+        let p = usage::claude_price(&m.replace('.', "-"))?;
+        return Some((p.input, p.output, p.cache_read, p.input * 1.25));
+    }
+    if m.contains("gpt-4.1-nano") {
+        return Some((0.10, 0.40, 0.025, 0.10));
+    }
+    if m.contains("gpt-4.1-mini") {
+        return Some((0.40, 1.60, 0.10, 0.40));
+    }
+    if m.contains("gpt-4.1") {
+        return Some((2.00, 8.00, 0.50, 2.00));
+    }
+    if m.contains("gpt-4o-mini") {
+        return Some((0.15, 0.60, 0.075, 0.15));
+    }
+    if m.contains("gpt-4o") {
+        return Some((2.50, 10.00, 1.25, 2.50));
+    }
+    codex_price(&m).map(|(input, cached, output)| (input, output, cached, input))
+}
+
 // ---------- aggregati ----------
 
 /// Token e costo sommati (un giorno × modello, o un periodo).
@@ -152,6 +189,24 @@ impl Bucket {
         let mut b = Bucket { input, output, cache_read: cached, ..Default::default() };
         match codex_price(model) {
             Some((pi, pc, po)) => b.cost = (input as f64 * pi + cached as f64 * pc + output as f64 * po) / 1e6,
+            None => b.unpriced = b.total(),
+        }
+        b
+    }
+
+    /// `input_total` include già cache read e write (come in `inputTokens` di Copilot):
+    /// si separa la parte non in cache per applicare i tre prezzi.
+    fn from_copilot(model: &str, input_total: u64, cache_read: u64, cache_write: u64, output: u64) -> Self {
+        let input = input_total.saturating_sub(cache_read).saturating_sub(cache_write);
+        let mut b = Bucket { input, output, cache_read, cache_write, ..Default::default() };
+        match copilot_price(model) {
+            Some((pi, po, pr, pw)) => {
+                b.cost = (input as f64 * pi
+                    + output as f64 * po
+                    + cache_read as f64 * pr
+                    + cache_write as f64 * pw)
+                    / 1e6;
+            }
             None => b.unpriced = b.total(),
         }
         b
@@ -451,6 +506,14 @@ pub struct CodexReport {
     pub sessions: Vec<Session>,
 }
 
+/// Consumo per periodo e sessioni attive di un agente senza limiti di piano locali
+/// (opencode, GitHub Copilot).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ActivityReport {
+    pub periods: Periods,
+    pub sessions: Vec<Session>,
+}
+
 /// Aggregatore dei rollout di Codex.
 #[derive(Default)]
 pub struct CodexAgg {
@@ -540,12 +603,382 @@ impl CodexAgg {
     }
 }
 
+// ---------- opencode ----------
+
+/// Ultimo report opencode; si ricalcola solo se cambiano database/WAL o il giorno iniziale.
+#[derive(Default)]
+struct OpencodeCache {
+    key: Option<(i64, i64, Option<SystemTime>, Option<SystemTime>)>,
+    value: Option<ActivityReport>,
+}
+
+impl OpencodeCache {
+    fn scan(&mut self, db: &Path, tz: i64, start_day: i64, now: i64) -> Option<ActivityReport> {
+        let wal = db.with_file_name("opencode.db-wal");
+        let key = (tz, start_day, usage::mtime(db), usage::mtime(&wal));
+        if self.key.as_ref() != Some(&key) {
+            self.key = Some(key);
+            self.value = opencode_activity(db, tz, start_day, now);
+        }
+        let mut r = self.value.clone()?;
+        r.sessions.retain(|s| now - s.last <= ACTIVE_SECS);
+        Some(r)
+    }
+}
+
+fn opencode_model_id(id: &str, provider: &str) -> String {
+    if id.is_empty() {
+        "unknown".to_string()
+    } else if provider.is_empty() {
+        id.to_string()
+    } else {
+        format!("{provider}/{id}")
+    }
+}
+
+/// Nome modello di un messaggio opencode: campi piatti (`modelID`, `providerID`) o oggetto
+/// `model: {id, providerID}`.
+fn opencode_model(v: &Value) -> String {
+    if let Some(id) = v["modelID"].as_str() {
+        return opencode_model_id(id, v["providerID"].as_str().unwrap_or_default());
+    }
+    let m = &v["model"];
+    if let Some(id) = m["id"].as_str() {
+        return opencode_model_id(id, m["providerID"].as_str().or_else(|| m["providerId"].as_str()).unwrap_or_default());
+    }
+    "unknown".to_string()
+}
+
+/// Nome modello dal JSON salvato in `session.model`.
+fn opencode_session_model(s: Option<&str>) -> String {
+    let Some(v) = s.and_then(|s| serde_json::from_str::<Value>(s).ok()) else { return String::new() };
+    let id = v["id"].as_str().unwrap_or_default();
+    if id.is_empty() {
+        return String::new();
+    }
+    opencode_model_id(id, v["providerID"].as_str().or_else(|| v["providerId"].as_str()).unwrap_or_default())
+}
+
+#[cfg(feature = "sqlite")]
+fn opencode_activity(db: &Path, tz: i64, start_day: i64, now: i64) -> Option<ActivityReport> {
+    use rusqlite::{Connection, OpenFlags};
+    let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
+    let _ = conn.busy_timeout(Duration::from_millis(500));
+    let since_ms = (start_day * DAY - tz) * 1000;
+    // I messaggi possono essere aggiornati sul posto (stesso id): si tiene l'ultimo letto;
+    // session_message (formato v2) vince su message a parità di id, come fa opencode.
+    let mut by_id: HashMap<String, (i64, String, Bucket)> = HashMap::new();
+
+    let mut load = |sql: &str, from_data: bool| {
+        let Ok(mut st) = conn.prepare(sql) else { return };
+        let Ok(rows) = st.query_map([since_ms], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))) else {
+            return;
+        };
+        for (id, ms, data) in rows.flatten() {
+            let Ok(v) = serde_json::from_str::<Value>(&data) else { continue };
+            if !from_data && v["role"].as_str() != Some("assistant") {
+                continue;
+            }
+            let tokens = &v["tokens"];
+            if !tokens.is_object() {
+                continue;
+            }
+            let n = |o: &Value, k: &str| o[k].as_u64().unwrap_or(0);
+            let input = n(tokens, "input");
+            let output = n(tokens, "output").saturating_add(n(tokens, "reasoning"));
+            let cache_read = n(&tokens["cache"], "read");
+            let cache_write = n(&tokens["cache"], "write");
+            let cost = v["cost"].as_f64().unwrap_or(0.0).max(0.0);
+            if input + output + cache_read + cache_write == 0 && cost == 0.0 {
+                continue;
+            }
+            let ts = v["time"]["created"].as_i64().unwrap_or(ms);
+            let b = Bucket { input, output, cache_read, cache_write, cost, ..Default::default() };
+            by_id.insert(id, (ts / 1000, opencode_model(&v), b));
+        }
+    };
+    load("SELECT id, time_created, data FROM message WHERE time_created >= ?1", false);
+    load("SELECT id, time_created, data FROM session_message WHERE time_created >= ?1 AND type IN ('assistant','compaction')", true);
+
+    let mut buckets: Buckets = HashMap::new();
+    for (ts, model, b) in by_id.values() {
+        let day = local_day(*ts, tz);
+        if day < start_day {
+            continue;
+        }
+        buckets.entry((day, model.clone())).or_default().add(b);
+    }
+
+    let since_active = (now - ACTIVE_SECS) * 1000;
+    let mut sessions = Vec::new();
+    if let Ok(mut st) = conn.prepare(
+        "SELECT id, directory, time_updated, cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, model FROM session WHERE parent_id IS NULL AND time_archived IS NULL AND time_updated >= ?1 ORDER BY time_updated DESC LIMIT 50",
+    ) && let Ok(rows) = st.query_map([since_active], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, f64>(3)?,
+            r.get::<_, i64>(4)?,
+            r.get::<_, i64>(5)?,
+            r.get::<_, i64>(6)?,
+            r.get::<_, i64>(7)?,
+            r.get::<_, i64>(8)?,
+            r.get::<_, Option<String>>(9)?,
+        ))
+    }) {
+        for (id, dir, updated, cost, input, output, reasoning, cache_read, cache_write, model) in rows.flatten() {
+            let tokens = (input.max(0) + output.max(0) + reasoning.max(0) + cache_read.max(0) + cache_write.max(0)) as u64;
+            sessions.push(Session {
+                name: short_name(&dir, &id),
+                model: opencode_session_model(model.as_deref()),
+                tokens,
+                cost,
+                last: updated / 1000,
+            });
+        }
+    }
+    Some(ActivityReport { periods: summarize(&buckets, local_day(now, tz)), sessions })
+}
+
+#[cfg(not(feature = "sqlite"))]
+fn opencode_activity(_db: &Path, _tz: i64, _start_day: i64, _now: i64) -> Option<ActivityReport> {
+    None
+}
+
+// ---------- GitHub Copilot CLI ----------
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct RawUsage {
+    /// Input totale, cache read/write compresi.
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cache_write: u64,
+}
+
+impl RawUsage {
+    fn from_json(u: &Value) -> Self {
+        let n = |a: &str, b: &str| u[a].as_u64().or_else(|| u[b].as_u64()).unwrap_or(0);
+        Self {
+            input: n("inputTokens", "input_tokens"),
+            output: n("outputTokens", "output_tokens"),
+            cache_read: n("cacheReadTokens", "cache_read_tokens"),
+            cache_write: n("cacheWriteTokens", "cache_write_tokens"),
+        }
+    }
+
+    fn delta(&self, prev: &Self) -> Self {
+        Self {
+            input: self.input.saturating_sub(prev.input),
+            output: self.output.saturating_sub(prev.output),
+            cache_read: self.cache_read.saturating_sub(prev.cache_read),
+            cache_write: self.cache_write.saturating_sub(prev.cache_write),
+        }
+    }
+
+    fn high(&self, prev: &Self) -> Self {
+        Self {
+            input: self.input.max(prev.input),
+            output: self.output.max(prev.output),
+            cache_read: self.cache_read.max(prev.cache_read),
+            cache_write: self.cache_write.max(prev.cache_write),
+        }
+    }
+
+    fn used(&self) -> u64 {
+        self.input + self.output
+    }
+}
+
+#[derive(Default)]
+struct CopilotFile {
+    session: String,
+    /// Il file ha eventi `session.usage_record` (per chiamata): si ignorano i `session.shutdown`.
+    native: bool,
+    baselines: HashMap<String, RawUsage>,
+    model: String,
+}
+
+/// Aggregatore degli eventi di stato di GitHub Copilot CLI (`events.jsonl`).
+#[derive(Default)]
+struct CopilotAgg {
+    tz: i64,
+    start_day: i64,
+    buckets: Buckets,
+    files: HashMap<PathBuf, CopilotFile>,
+    sessions: HashMap<String, SessionAcc>,
+    /// Id degli eventi `session.usage_record` già contati (uniq per file/sessione).
+    seen: HashSet<u64>,
+}
+
+fn json_cwd(v: &Value) -> Option<&str> {
+    match v {
+        Value::Object(m) => {
+            for (k, val) in m {
+                if (k.eq_ignore_ascii_case("cwd") || k.eq_ignore_ascii_case("gitroot"))
+                    && let Some(s) = val.as_str().map(str::trim).filter(|s| !s.is_empty())
+                {
+                    return Some(s);
+                }
+            }
+            m.values().find_map(json_cwd)
+        }
+        Value::Array(a) => a.iter().find_map(json_cwd),
+        _ => None,
+    }
+}
+
+impl CopilotAgg {
+    fn feed(&mut self, file: &Path, line: &str) {
+        if !line.contains("session.shutdown")
+            && !line.contains("session.usage_record")
+            && !line.contains("session.start")
+            && !line.contains("session.resume")
+            && !line.contains("session.context_changed")
+            && !line.contains("session.model_change")
+        {
+            return;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+        let ty = v["type"].as_str().unwrap_or_default();
+        let data = &v["data"];
+        let ts = v["timestamp"].as_str().and_then(usage::parse_rfc3339);
+        let fallback_sid = file.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or_default().to_string();
+        let sid = self
+            .files
+            .entry(file.to_path_buf())
+            .or_insert_with(|| CopilotFile { session: fallback_sid, ..Default::default() })
+            .session
+            .clone();
+
+        match ty {
+            "session.start" | "session.resume" | "session.context_changed" => {
+                if let Some(cwd) = json_cwd(data) {
+                    self.sessions.entry(sid.clone()).or_default().cwd = cwd.to_string();
+                }
+                if let Some(t) = ts {
+                    let s = self.sessions.entry(sid).or_default();
+                    s.last = s.last.max(t);
+                }
+            }
+            "session.model_change" => {
+                if let Some(m) = data["newModel"].as_str().or_else(|| data["model"].as_str()) {
+                    if let Some(f) = self.files.get_mut(file) {
+                        f.model = m.to_string();
+                    }
+                    let s = self.sessions.entry(sid).or_default();
+                    s.model = m.to_string();
+                    if let Some(t) = ts {
+                        s.last = s.last.max(t);
+                    }
+                }
+            }
+            "session.usage_record" => {
+                if let Some(f) = self.files.get_mut(file) {
+                    f.native = true;
+                }
+                let Some(t) = ts else { return };
+                let usage = &data["usage"];
+                if !usage.is_object() {
+                    return;
+                }
+                if let Some(id) = v["id"].as_str().filter(|s| !s.is_empty())
+                    && !self.seen.insert(hash_key(&[id]))
+                {
+                    return;
+                }
+                let fallback_model = self.files.get(file).map(|f| f.model.clone()).unwrap_or_default();
+                let model = usage["model"]
+                    .as_str()
+                    .or_else(|| data["model"].as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| if fallback_model.is_empty() { "unknown".into() } else { fallback_model });
+                if let Some(f) = self.files.get_mut(file) {
+                    f.model = model.clone();
+                }
+                let s = self.sessions.entry(sid).or_default();
+                s.last = s.last.max(t);
+                s.model = model.clone();
+                let day = local_day(t, self.tz);
+                if day < self.start_day {
+                    return;
+                }
+                let u = RawUsage::from_json(usage);
+                if u.used() == 0 {
+                    return;
+                }
+                let b = Bucket::from_copilot(&model, u.input, u.cache_read, u.cache_write, u.output);
+                s.tokens += b.total();
+                s.cost += b.cost;
+                self.buckets.entry((day, model)).or_default().add(&b);
+            }
+            "session.shutdown" => {
+                if self.files.get(file).is_some_and(|f| f.native) {
+                    return;
+                }
+                let Some(t) = ts else { return };
+                let Some(mm) = data["modelMetrics"].as_object() else { return };
+                let day = local_day(t, self.tz);
+                let mut deltas: Vec<(String, RawUsage)> = Vec::new();
+                for (model, metrics) in mm {
+                    let usage = &metrics["usage"];
+                    if !usage.is_object() {
+                        continue;
+                    }
+                    let cur = RawUsage::from_json(usage);
+                    let prev = self.files.get(file).and_then(|f| f.baselines.get(model)).copied().unwrap_or_default();
+                    let delta = cur.delta(&prev);
+                    deltas.push((model.clone(), cur.high(&prev)));
+                    if day < self.start_day || delta.used() == 0 {
+                        continue;
+                    }
+                    let b = Bucket::from_copilot(model, delta.input, delta.cache_read, delta.cache_write, delta.output);
+                    if b.total() > 0 {
+                        if let Some(f) = self.files.get_mut(file) {
+                            f.model = model.clone();
+                        }
+                        let s = self.sessions.entry(sid.clone()).or_default();
+                        s.last = s.last.max(t);
+                        s.model = model.clone();
+                        s.tokens += b.total();
+                        s.cost += b.cost;
+                        self.buckets.entry((day, model.clone())).or_default().add(&b);
+                    }
+                }
+                if let Some(f) = self.files.get_mut(file) {
+                    for (model, total) in deltas {
+                        f.baselines.insert(model, total);
+                    }
+                }
+                let s = self.sessions.entry(sid).or_default();
+                s.last = s.last.max(t);
+            }
+            _ => {}
+        }
+    }
+
+    fn prune(&mut self, now: i64) {
+        self.sessions.retain(|_, s| s.last == 0 || s.last >= now - 2 * DAY);
+    }
+
+    fn report(&self, now: i64) -> ActivityReport {
+        ActivityReport {
+            periods: summarize(&self.buckets, local_day(now, self.tz)),
+            sessions: active_sessions(self.sessions.iter().map(|(id, s)| (id, s, 0.0, 0)), now),
+        }
+    }
+}
+
 // ---------- lettura dei file ----------
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
     pub claude: Option<ClaudeReport>,
     pub codex: Option<CodexReport>,
+    pub opencode: Option<ActivityReport>,
+    pub copilot: Option<ActivityReport>,
     /// Fuso locale usato (s), per gli orari di reset.
     pub tz: i64,
 }
@@ -597,6 +1030,15 @@ fn codex_files(root: &Path, from_day: i64) -> Vec<PathBuf> {
     v
 }
 
+/// File di stato delle sessioni GitHub Copilot CLI (`session-state\<id>\events.jsonl`).
+fn copilot_files(root: &Path) -> Vec<PathBuf> {
+    read_dir(root)
+        .filter(|p| p.is_dir())
+        .map(|d| d.join("events.jsonl"))
+        .filter(|p| p.is_file())
+        .collect()
+}
+
 /// Stato del thread di lettura: sopravvive alla chiusura del pannello (riapertura economica).
 #[derive(Default)]
 struct Scanner {
@@ -605,6 +1047,9 @@ struct Scanner {
     claude_tails: HashMap<PathBuf, Tail>,
     codex: CodexAgg,
     codex_tails: HashMap<PathBuf, Tail>,
+    opencode: OpencodeCache,
+    copilot: CopilotAgg,
+    copilot_tails: HashMap<PathBuf, Tail>,
     /// JSON statusLine già letti: percorso → (mtime, dati).
     cc_cache: HashMap<PathBuf, (SystemTime, StatusLine)>,
 }
@@ -659,6 +1104,19 @@ impl Scanner {
                 self.day = None;
             }
             report.codex = Some(self.codex.report(now));
+        }
+        if let Some(root) = usage::copilot_sessions_dir().filter(|r| r.is_dir()) {
+            let agg = &mut self.copilot;
+            (agg.tz, agg.start_day) = (tz, start);
+            agg.prune(now);
+            if !feed_files(copilot_files(&root), since, &mut self.copilot_tails, |p, l| agg.feed(p, l)) {
+                (self.copilot, self.copilot_tails) = Default::default();
+                self.day = None;
+            }
+            report.copilot = Some(self.copilot.report(now));
+        }
+        if let Some(db) = usage::opencode_db_path().filter(|p| p.is_file()) {
+            report.opencode = self.opencode.scan(&db, tz, start, now);
         }
         report
     }
@@ -920,14 +1378,17 @@ fn live(l: &Option<Limit>, now: i64) -> Option<Limit> {
     l.clone().filter(|l| l.resets_at.is_none_or(|t| t > now))
 }
 
-fn periods_rows(rows: &mut Vec<Row>, p: &Periods, plan: &str, codex: bool) {
-    let what = if plan == "api" {
+fn plan_cost_label(plan: &str) -> &'static str {
+    if plan == "api" {
         "Spesa stimata (prezzi API)"
     } else if !plan.is_empty() {
         "Valore a prezzi API (non addebitato con l'abbonamento)"
     } else {
         "Costo stimato (prezzi API)"
-    };
+    }
+}
+
+fn periods_rows(rows: &mut Vec<Row>, p: &Periods, what: &str, cache_rw: bool) {
     rows.push(Row::Note(what.into()));
     rows.push(Row::Kv("Oggi".into(), period_text(&p.today)));
     rows.push(Row::Kv("Ultimi 7 giorni".into(), period_text(&p.week)));
@@ -936,10 +1397,10 @@ fn periods_rows(rows: &mut Vec<Row>, p: &Periods, plan: &str, codex: bool) {
         return;
     }
     rows.push(Row::Gap);
-    let cache = if codex { "Cache" } else { "Cache r/w" };
+    let cache = if cache_rw { "Cache r/w" } else { "Cache" };
     rows.push(Row::Cols(vec!["Modello (mese)".into(), "Input".into(), "Output".into(), cache.into(), "Costo".into()], true));
     for (m, b) in &p.models {
-        let c = if codex { fmt_tokens(b.cache_read) } else { format!("{}/{}", fmt_tokens(b.cache_read), fmt_tokens(b.cache_write)) };
+        let c = if cache_rw { format!("{}/{}", fmt_tokens(b.cache_read), fmt_tokens(b.cache_write)) } else { fmt_tokens(b.cache_read) };
         rows.push(Row::Cols(vec![short_model(m), fmt_tokens(b.input), fmt_tokens(b.output), c, cost_text(b)], false));
     }
     if p.models.iter().any(|(_, b)| b.unpriced > 0) {
@@ -1014,7 +1475,7 @@ pub fn rows(report: Option<&Report>, claude_plan: &str, codex_plan: &str, now: i
                 v.push(Row::Note("Limiti reali 5 h / settimana: collega la statusLine nelle impostazioni (⚙)".into()));
             }
             v.push(Row::Gap);
-            periods_rows(&mut v, &c.periods, claude_plan, false);
+            periods_rows(&mut v, &c.periods, plan_cost_label(claude_plan), true);
             sessions_rows(&mut v, &c.sessions, now);
         }
     }
@@ -1045,7 +1506,25 @@ pub fn rows(report: Option<&Report>, claude_plan: &str, codex_plan: &str, now: i
                 v.push(Row::Note(note.into()));
             }
             v.push(Row::Gap);
-            periods_rows(&mut v, &c.periods, codex_plan, true);
+            periods_rows(&mut v, &c.periods, plan_cost_label(codex_plan), false);
+            sessions_rows(&mut v, &c.sessions, now);
+        }
+    }
+
+    v.push(Row::Header("opencode".into()));
+    match &r.opencode {
+        None => v.push(Row::Note("Nessun database locale di opencode".into())),
+        Some(o) => {
+            periods_rows(&mut v, &o.periods, "Costo registrato da opencode (database locale)", true);
+            sessions_rows(&mut v, &o.sessions, now);
+        }
+    }
+
+    v.push(Row::Header("GitHub Copilot".into()));
+    match &r.copilot {
+        None => v.push(Row::Note("Nessuna cartella ~/.copilot/session-state".into())),
+        Some(c) => {
+            periods_rows(&mut v, &c.periods, "Costo stimato (prezzi API; Copilot addebita AI credit)", true);
             sessions_rows(&mut v, &c.sessions, now);
         }
     }
@@ -1190,6 +1669,11 @@ mod tests {
         let b = Bucket::from_codex("gpt-5-codex", 1_000_000, 2_000_000, 100_000);
         assert!((b.cost - (1.75 + 0.35 + 1.4)).abs() < 1e-9);
         assert_eq!(Bucket::from_codex("ignoto", 10, 0, 5).unpriced, 15);
+        assert_eq!(copilot_price("gpt-5-codex"), Some((1.75, 14.0, 0.175, 1.75)));
+        assert_eq!(copilot_price("gpt-4.1"), Some((2.0, 8.0, 0.5, 2.0)));
+        let sonnet = copilot_price("claude-sonnet-4.5").unwrap();
+        assert!((sonnet.0 - 3.0).abs() < 1e-9 && (sonnet.1 - 15.0).abs() < 1e-9 && (sonnet.3 - 3.75).abs() < 1e-9);
+        assert_eq!(copilot_price("modello-sconosciuto"), None);
     }
 
     #[test]
@@ -1297,7 +1781,7 @@ mod tests {
         let periods = Periods { today: Bucket { input: 10, cost: 1.5, ..Default::default() }, ..Default::default() };
         let block = Block { start: now - 3600, end: now + 4 * 3600, tokens: 1000, cost: 17.5 };
         let claude = ClaudeReport { block: Some(block), periods: periods.clone(), ..Default::default() };
-        let r = Report { claude: Some(claude.clone()), codex: None, tz: 0 };
+        let r = Report { claude: Some(claude.clone()), codex: None, tz: 0, ..Default::default() };
         let rows_est = rows(Some(&r), "max5", "", now);
         assert!(rows_est.contains(&Row::Bar { label: "Blocco 5 ore (stima)".into(), frac: 0.5, text: "~50% ($17,50 di ~$35,00) · reset tra 4h00 (alle 16:00)".into() }));
         assert!(rows_est.contains(&Row::Kv("Oggi".into(), "$1,50 · 10 token".into())));
@@ -1309,7 +1793,7 @@ mod tests {
             seven_day: Some(Limit { used_percent: 90.0, window_minutes: Some(10_080), resets_at: Some(now - 1) }),
             spend: None,
         };
-        let r = Report { claude: Some(ClaudeReport { bridge: Some(bridge), ..claude }), codex: None, tz: 0 };
+        let r = Report { claude: Some(ClaudeReport { bridge: Some(bridge), ..claude }), codex: None, tz: 0, ..Default::default() };
         let rows_b = rows(Some(&r), "max5", "", now);
         assert!(rows_b.contains(&Row::Bar { label: "Limite 5 ore".into(), frac: 0.42, text: "42% usato · reset tra 1h00 (alle 13:00)".into() }));
         assert!(!rows_b.iter().any(|r| matches!(r, Row::Bar { label, .. } if label == "Limite settimanale")));
@@ -1328,5 +1812,117 @@ mod tests {
         assert_eq!(session_of(Path::new(r"C:\p\proj\abc.jsonl")), "abc");
         let r = panel_rect(1000.0, 500.0, 2000.0);
         assert!(r.h <= 460.0 && r.w == PANEL_W);
+    }
+
+    #[test]
+    fn copilot_costs_and_sessions() {
+        let now = ts("2026-12-11T12:00:00Z");
+        let mut a = CopilotAgg { tz: 0, start_day: range_start(local_day(now, 0)), ..Default::default() };
+        let f1 = Path::new(r"C:\c\.copilot\session-state\s1\events.jsonl");
+        let lines = [
+            r#"{"type":"session.start","timestamp":"2026-12-11T10:00:00Z","data":{"sessionId":"s1","context":{"cwd":"C:\\proj\\copilot"}}}"#.to_string(),
+            r#"{"type":"session.shutdown","timestamp":"2026-12-11T11:50:00Z","data":{"modelMetrics":{"claude-sonnet-4.5":{"requests":{"count":2,"cost":1},"usage":{"inputTokens":1000,"outputTokens":100,"cacheReadTokens":200,"cacheWriteTokens":50}}}}}"#.to_string(),
+            // Lo stesso shutdown dopo la ripresa è cumulativo: conta la differenza.
+            r#"{"type":"session.shutdown","timestamp":"2026-12-11T11:55:00Z","data":{"modelMetrics":{"claude-sonnet-4.5":{"requests":{"count":3,"cost":1.5},"usage":{"inputTokens":1500,"outputTokens":150,"cacheReadTokens":300,"cacheWriteTokens":50}}}}}"#.to_string(),
+        ];
+        for l in &lines {
+            a.feed(f1, l);
+        }
+        let r = a.report(now);
+        let t = &r.periods.today;
+        assert_eq!((t.input, t.output, t.cache_read, t.cache_write), (1150, 150, 300, 50));
+        let cost = ((750.0 * 3.0 + 100.0 * 15.0 + 200.0 * 0.3 + 50.0 * 3.75) + (400.0 * 3.0 + 50.0 * 15.0 + 100.0 * 0.3)) / 1e6;
+        assert!((t.cost - cost).abs() < 1e-12, "{} != {cost}", t.cost);
+        assert_eq!(r.sessions.len(), 1);
+        assert_eq!((r.sessions[0].name.as_str(), r.sessions[0].model.as_str()), ("copilot", "claude-sonnet-4.5"));
+        assert_eq!(r.sessions[0].tokens, 1650);
+
+        // Formato nuovo: usage_record per chiamata; i shutdown dello stesso file non si sommano.
+        let f2 = Path::new(r"C:\c\.copilot\session-state\s2\events.jsonl");
+        for l in [
+            r#"{"type":"session.start","timestamp":"2026-12-11T11:40:00Z","data":{"context":{"cwd":"C:\\proj\\altro"}}}"#.to_string(),
+            r#"{"id":"u1","type":"session.usage_record","timestamp":"2026-12-11T11:50:00Z","data":{"usage":{"model":"gpt-4.1","inputTokens":1000,"outputTokens":100,"cacheReadTokens":0,"cacheWriteTokens":0}}}"#.to_string(),
+            // Evento riletto/ripetuto: stesso id, non conta due volte.
+            r#"{"id":"u1","type":"session.usage_record","timestamp":"2026-12-11T11:50:00Z","data":{"usage":{"model":"gpt-4.1","inputTokens":1000,"outputTokens":100,"cacheReadTokens":0,"cacheWriteTokens":0}}}"#.to_string(),
+            r#"{"type":"session.shutdown","timestamp":"2026-12-11T11:55:00Z","data":{"modelMetrics":{"gpt-4.1":{"usage":{"inputTokens":99999,"outputTokens":99999}}}}}"#.to_string(),
+        ] {
+            a.feed(f2, &l);
+        }
+        let r = a.report(now);
+        assert_eq!(r.periods.today.input, 1150 + 1000);
+        assert_eq!(r.periods.today.output, 150 + 100);
+        assert!((r.periods.today.cost - (cost + (1000.0 * 2.0 + 100.0 * 8.0) / 1e6)).abs() < 1e-12);
+        assert_eq!(r.sessions.len(), 2);
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn opencode_reads_messages_and_active_sessions() {
+        let root = std::env::temp_dir().join(format!("spritzer-usageopencode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let db = root.join("opencode.db");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE message(id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT);
+             CREATE TABLE session(id TEXT PRIMARY KEY, parent_id TEXT, time_archived INTEGER, directory TEXT, time_updated INTEGER, cost REAL, tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER, model TEXT);",
+        )
+        .unwrap();
+        let now = ts("2026-12-11T12:00:00Z");
+        let msg = |id: &str, ms: i64, model: &str, cost: f64, input: u64, output: u64, reasoning: u64, cr: u64, cw: u64| {
+            let data = format!(
+                r#"{{"role":"assistant","cost":{cost},"tokens":{{"input":{input},"output":{output},"reasoning":{reasoning},"cache":{{"read":{cr},"write":{cw}}}}},"modelID":"{model}","providerID":"deepseek"}}"#
+            );
+            conn.execute("INSERT INTO message VALUES (?1, 's1', ?2, ?3)", rusqlite::params![id, ms, data]).unwrap();
+        };
+        msg("m1", (now - DAY) * 1000, "deepseek-v4-pro", 2.0, 100, 10, 5, 20, 0);
+        msg("m2", now * 1000, "deepseek-flash", 1.5, 200, 20, 3, 40, 10);
+        conn.execute(
+            "INSERT INTO message VALUES ('m3', 's1', ?1, ?2)",
+            rusqlite::params![now * 1000, r#"{"role":"user","cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}}"#],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session VALUES ('s1', NULL, NULL, 'C:/proj/app', ?1, 3.5, 300, 30, 8, 60, 10, ?2)",
+            rusqlite::params![now * 1000, r#"{"id":"deepseek-flash","providerID":"deepseek"}"#],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session VALUES ('s0', NULL, NULL, 'C:/proj/app', ?1, 99.0, 1, 1, 0, 0, 0, NULL)",
+            rusqlite::params![(now - DAY) * 1000],
+        )
+        .unwrap();
+        drop(conn);
+
+        let r = opencode_activity(&db, 0, range_start(local_day(now, 0)), now).unwrap();
+        assert_eq!((r.periods.today.input, r.periods.today.output, r.periods.today.cache_read, r.periods.today.cache_write), (200, 23, 40, 10));
+        assert!((r.periods.today.cost - 1.5).abs() < 1e-9);
+        assert!((r.periods.week.cost - 3.5).abs() < 1e-9);
+        assert!((r.periods.month.cost - 3.5).abs() < 1e-9);
+        assert_eq!(r.periods.models.len(), 2);
+        assert_eq!(r.periods.models[0].0, "deepseek/deepseek-v4-pro");
+        assert_eq!(r.sessions.len(), 1);
+        assert_eq!((r.sessions[0].name.as_str(), r.sessions[0].model.as_str()), ("app", "deepseek/deepseek-flash"));
+        assert_eq!(r.sessions[0].tokens, 408);
+        assert!((r.sessions[0].cost - 3.5).abs() < 1e-9);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn panel_rows_include_opencode_and_copilot() {
+        let now = ts("2026-12-11T12:00:00Z");
+        let periods = Periods { today: Bucket { output: 10, cost: 1.25, ..Default::default() }, ..Default::default() };
+        let r = Report {
+            opencode: Some(ActivityReport { periods: periods.clone(), sessions: Vec::new() }),
+            copilot: Some(ActivityReport { periods, sessions: Vec::new() }),
+            tz: 0,
+            ..Default::default()
+        };
+        let rows = rows(Some(&r), "", "", now);
+        assert!(rows.contains(&Row::Header("opencode".into())));
+        assert!(rows.contains(&Row::Header("GitHub Copilot".into())));
+        assert!(rows.contains(&Row::Note("Costo registrato da opencode (database locale)".into())));
+        assert!(rows.contains(&Row::Note("Costo stimato (prezzi API; Copilot addebita AI credit)".into())));
+        assert_eq!(rows.iter().filter(|r| matches!(r, Row::Kv(k, v) if k == "Oggi" && v == "$1,25 · 10 token")).count(), 2);
     }
 }

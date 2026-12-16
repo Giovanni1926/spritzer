@@ -591,7 +591,7 @@ pub(super) fn draw(d: &mut Draw, t: &Theme, v: &ConnView) {
 
 /// Titolo del modulo delle impostazioni generali.
 pub(super) fn general_row(sub: &str) -> Row {
-    Row::Item { key: Sel::General.key(), label: tr("Impostazioni generali").to_string(), sub: sub.to_string(), swatch: None, icon: "⚙" }
+    Row::Item { key: Sel::General.key(), label: tr("Impostazioni generali").to_string(), sub: sub.to_string(), swatch: None, icon: "⚙", badge: None }
 }
 
 /// Titolo di gruppo dell'elenco (vuoto = senza gruppo).

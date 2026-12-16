@@ -10,24 +10,28 @@
 //! └────────────────────────────────┴─────────────────────────┘
 //! ```
 //!
-//! Il catalogo si legge in background nel thread della connessione
-//! (src/boundary/system/sql_catalog.rs) e sveglia la UI; qui solo stato dell'albero, disegno con
-//! `Draw` nei colori del tema (come l'albero dei file) e mouse. Click su una riga: espande o
-//! chiude; doppio click: inserisce il nome nell'editor al cursore; tasto destro: SELECT delle
-//! prime 100 righe nel dialetto (inserita o eseguita), nome, aggiorna. Bordo sinistro trascinabile.
+//! Si legge solo ciò che si apre: all'inizio i nomi degli schemi, poi le tabelle dello schema
+//! aperto e le colonne della tabella aperta, in background nel thread della connessione
+//! (src/boundary/system/sql_catalog.rs), che sveglia la UI. Nel ramo aperto «lettura…», l'errore
+//! (click o riapertura per riprovare) o che è vuoto. Qui solo stato dell'albero, disegno con `Draw`
+//! nei colori del tema (come l'albero dei file) e mouse. Click su una riga: espande o chiude; doppio
+//! click: inserisce il nome nell'editor al cursore; tasto destro: SELECT delle prime 100 righe nel
+//! dialetto (inserita o eseguita), nome, aggiorna il ramo o tutto. Bordo sinistro trascinabile.
 
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::platform::window::{PromptColors, Window};
 use crate::boundary::system::sql::{self as runner, catalog};
 use crate::boundary::ui::es;
+use crate::boundary::ui::icons::Icon;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::Rect;
 use crate::entity::sql::{Auth, Engine, LimitStyle, SqlConfig, SqlConnection, password_attr};
-use crate::entity::sql_catalog::{Catalog, Node, NodeKind, TableKind, nodes, quote_ident, select_first};
+use crate::entity::sql_catalog::{Branch, Catalog, Node, NodeKind, Note, TableKind, nodes, open_unread, quote_ident, select_first};
 use crate::entity::theme::Theme;
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Larghezza iniziale e minima della colonna; spazio minimo lasciato all'editor.
@@ -47,6 +51,8 @@ const M_RUN_SELECT: u32 = MENU_BASE + 2;
 const M_INSERT_NAME: u32 = MENU_BASE + 3;
 const M_COPY_NAME: u32 = MENU_BASE + 4;
 const M_REFRESH: u32 = MENU_BASE + 5;
+const M_REFRESH_BRANCH: u32 = MENU_BASE + 6;
+const M_COPY_ERROR: u32 = MENU_BASE + 7;
 
 fn row_h() -> f32 {
     es(22.0)
@@ -60,12 +66,12 @@ pub enum Action {
     Insert(String),
     /// Aggiungere l'istruzione in fondo al file ed eseguirla.
     Run(String),
-    /// Rileggere il catalogo (può chiedere la password).
+    /// Rileggere gli schemi (può chiedere la password).
     Refresh,
     /// Inizia il trascinamento del bordo: catturare il mouse.
     Capture,
-    /// Leggere le colonne di questo schema (rimasto `lazy` nel catalogo).
-    Columns(String),
+    /// Leggere (o rileggere) questo ramo: aperto e non ancora letto, o «Aggiorna» dal suo menu.
+    Open(Branch),
 }
 
 pub struct SchemaView {
@@ -73,7 +79,8 @@ pub struct SchemaView {
     pub visible: bool,
     /// Larghezza voluta (DIP); quella reale la limita lo spazio dell'editor.
     pub width: f32,
-    expanded: HashSet<String>,
+    /// Righe espanse di ogni connessione: cambiandola non si aprono (né si leggono) rami omonimi.
+    expanded: HashMap<String, HashSet<String>>,
     /// Cambia a ogni espansione: le righe si ricalcolano solo allora.
     version: u64,
     /// Prima riga mostrata.
@@ -90,7 +97,7 @@ pub struct SchemaView {
     drag: Option<(f32, f32)>,
     /// Connessioni per cui il caricamento automatico è già partito.
     auto: HashSet<String>,
-    /// Connessioni già preparate (helper di Oracle avviato o connessione aperta in anticipo).
+    /// Connessioni già preparate (Oracle: connessione aperta in anticipo).
     prepared: HashSet<String>,
     /// Connessione delle righe calcolate (cambiandola si torna in cima).
     built_conn: String,
@@ -108,7 +115,7 @@ impl Default for SchemaView {
         Self {
             visible: true,
             width: DEFAULT_W,
-            expanded: HashSet::new(),
+            expanded: HashMap::new(),
             version: 0,
             scroll: 0,
             sel: None,
@@ -153,6 +160,16 @@ pub fn connect_string(conn: &SqlConnection, ask: Option<(Window, &Theme)>) -> Re
         cs.push_str(&password_attr(&pwd));
     }
     Ok(Some(cs))
+}
+
+/// Chiede i rami `branches` di `conn` se si può fare senza chiedere nulla all'utente ([`quiet`]):
+/// false se no.
+pub fn load_quiet(conn: &SqlConnection, branches: Vec<Branch>) -> bool {
+    let ok = quiet(conn);
+    if ok {
+        branches.into_iter().for_each(|b| SchemaView::load(conn, b, None));
+    }
+    ok
 }
 
 /// Si può leggere il catalogo senza chiedere nulla all'utente (né password né login nel
@@ -232,36 +249,40 @@ impl SchemaView {
         (i < self.rows.len()).then_some(i)
     }
 
-    /// Nome da inserire per una riga: tabella qualificata o colonna; `None` per gli schemi.
+    /// Nome di una riga come va scritto nella query: schema, tabella qualificata o colonna; `None`
+    /// per gli avvisi.
     fn name_of(&self, n: &Node) -> Option<String> {
         let cat = self.cat.as_ref()?;
         let s = cat.schemas.get(n.schema)?;
-        let t = s.tables.get(n.table)?;
+        let table = || s.tables.ready()?.get(n.table);
         match n.kind {
             NodeKind::Schema => Some(quote_ident(&s.name, self.quote)),
-            NodeKind::Table(_) => Some(cat.qualified(&s.name, &t.name, self.quote)),
-            NodeKind::Column => t.columns.get(n.column).map(|c| quote_ident(&c.name, self.quote)),
+            NodeKind::Table(_) => Some(cat.qualified(&s.name, &table()?.name, self.quote)),
+            NodeKind::Column => table()?.columns.ready()?.get(n.column).map(|c| quote_ident(&c.name, self.quote)),
+            NodeKind::Note { .. } => None,
         }
     }
 
-    /// Espande o chiude la riga `i`. Espandendo una tabella di uno schema `lazy` restituisce lo
-    /// schema di cui leggere le colonne.
-    fn toggle_row(&mut self, i: usize) -> Option<String> {
+    /// Espande o chiude la riga `i`. Espandendo un ramo non ancora letto (o fallito) lo restituisce:
+    /// va chiesto.
+    fn toggle_row(&mut self, i: usize) -> Option<Branch> {
         let n = self.rows.get(i)?;
         if !n.has_children || n.key.is_empty() {
             return None;
         }
-        let key = n.key.clone();
-        let opened = !self.expanded.remove(&key);
-        let lazy = match (opened, n.kind, self.cat.as_ref().and_then(|c| c.schemas.get(n.schema))) {
-            (true, NodeKind::Table(_), Some(s)) if s.lazy => Some(s.name.clone()),
-            _ => None,
-        };
-        if opened {
-            self.expanded.insert(key);
-        }
+        let open = self.expanded.entry(self.built_conn.clone()).or_default();
         self.version += 1;
-        lazy
+        if open.remove(&n.key) {
+            return None;
+        }
+        open.insert(n.key.clone());
+        let cat = self.cat.as_ref()?;
+        let s = cat.schemas.get(n.schema)?;
+        let read = match n.kind {
+            NodeKind::Schema => s.tables.ready().is_some(),
+            _ => s.tables.ready()?.get(n.table)?.columns.ready().is_some(),
+        };
+        if read { None } else { cat.branch(n) }
     }
 
     // ---------- mouse ----------
@@ -281,8 +302,11 @@ impl SchemaView {
         }
         if let Some(i) = self.row_at(x, y) {
             self.sel = Some(i);
-            if let Some(schema) = self.toggle_row(i) {
-                return Action::Columns(schema);
+            // Click sull'errore di un ramo: si riprova.
+            let n = &self.rows[i];
+            let retry = if matches!(n.kind, NodeKind::Note { note: Note::Failed(_), .. }) { self.cat.as_ref().and_then(|c| c.branch(n)) } else { None };
+            if let Some(b) = retry.or_else(|| self.toggle_row(i)) {
+                return Action::Open(b);
             }
         }
         Action::None
@@ -293,7 +317,7 @@ impl SchemaView {
     pub fn double_click(&mut self, x: f32, y: f32) -> Action {
         let Some(i) = self.row_at(x, y) else { return Action::None };
         let Some(n) = self.rows.get(i).cloned() else { return Action::None };
-        if n.kind == NodeKind::Schema {
+        if matches!(n.kind, NodeKind::Schema | NodeKind::Note { .. }) {
             return Action::None;
         }
         self.toggle_row(i);
@@ -320,11 +344,24 @@ impl SchemaView {
                 items.push(MenuItem::new(M_INSERT_SELECT, "Inserisci SELECT delle prime 100 righe").shortcut(short));
                 items.push(MenuItem::separator());
             }
-            if n.kind != NodeKind::Schema {
-                items.push(MenuItem::new(M_INSERT_NAME, "Inserisci il nome nell'editor"));
+            match n.kind {
+                NodeKind::Note { note: Note::Failed(_), .. } => items.push(MenuItem::new(M_COPY_ERROR, "Copia l'errore")),
+                NodeKind::Note { .. } => {}
+                _ => {
+                    if n.kind != NodeKind::Schema {
+                        items.push(MenuItem::new(M_INSERT_NAME, "Inserisci il nome nell'editor"));
+                    }
+                    items.push(MenuItem::new(M_COPY_NAME, "Copia il nome"));
+                }
             }
-            items.push(MenuItem::new(M_COPY_NAME, "Copia il nome"));
-            items.push(MenuItem::separator());
+            if !items.is_empty() {
+                items.push(MenuItem::separator());
+            }
+            // Solo il ramo della riga: le tabelle di uno schema o le colonne di una tabella.
+            let branch = self.cat.as_ref().and_then(|c| c.branch(n));
+            if let Some(Branch::Tables { schema: name } | Branch::Columns { table: name, .. }) = branch.filter(|b| !matches!(b, Branch::Tables { schema } if schema.is_empty())) {
+                items.push(MenuItem::new(M_REFRESH_BRANCH, &fill("Aggiorna «{}»", &[&name])));
+            }
         }
         items.push(MenuItem::new(M_REFRESH, "Aggiorna il catalogo"));
         Some(Menu { items })
@@ -336,6 +373,13 @@ impl SchemaView {
             return Action::Refresh;
         }
         let Some(n) = self.menu_row.take() else { return Action::None };
+        if id == M_REFRESH_BRANCH {
+            return self.cat.as_ref().and_then(|c| c.branch(&n)).map_or(Action::None, Action::Open);
+        }
+        if let (M_COPY_ERROR, NodeKind::Note { note: Note::Failed(e), .. }) = (id, &n.kind) {
+            clipboard::set_text(e);
+            return Action::None;
+        }
         let Some(name) = self.name_of(&n) else { return Action::None };
         match id {
             M_INSERT_SELECT => Action::Insert(select_first(self.limit, &name, FIRST_ROWS)),
@@ -385,13 +429,20 @@ impl SchemaView {
         self.refresh_btn().contains(x, y) || self.close_btn().contains(x, y) || self.row_at(x, y).is_some()
     }
 
-    pub fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, &'static str)> {
+    pub fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, Cow<'static, str>)> {
         let r = self.refresh_btn();
         if r.contains(x, y) {
-            return Some((r, "Rileggi il catalogo della connessione"));
+            return Some((r, tr("Rileggi gli schemi e i rami aperti").into()));
         }
         let c = self.close_btn();
-        c.contains(x, y).then_some((c, "Nascondi l'explorer del database"))
+        if c.contains(x, y) {
+            return Some((c, tr("Nascondi l'explorer del database").into()));
+        }
+        // L'errore di un ramo di solito non ci sta in una riga: intero nel suggerimento.
+        let i = self.row_at(x, y)?;
+        let NodeKind::Note { note: Note::Failed(e), .. } = &self.rows[i].kind else { return None };
+        let l = self.list();
+        Some((Rect::new(l.x, l.y + (i - self.scroll) as f32 * row_h(), l.w, row_h()), e.clone().into()))
     }
 
     // ---------- caricamento ----------
@@ -411,31 +462,36 @@ impl SchemaView {
         self.request(conn, None);
     }
 
-    /// Prepara una volta la connessione `name` scelta nella barra SQL, se è Oracle (helper .NET,
-    /// lento ad avviarsi): con la password già salvata (o senza password) la apre subito in
-    /// background; se la password andrà chiesta, avvia almeno l'helper, così alla prima query
-    /// manca solo il login.
+    /// Prepara una volta la connessione `name` scelta nella barra SQL, se è Oracle (login
+    /// lento): con la password già salvata (o senza password) la apre subito in background.
     pub fn prepare(&mut self, name: &str, cfg: &SqlConfig) {
         if self.prepared.contains(name) {
             return;
         }
         self.prepared.insert(name.to_string());
         let Some(conn) = cfg.find(name) else { return };
-        if !conn.uses_oracle_net() || conn.server.trim().is_empty() {
+        if !conn.oracle_native() || conn.server.trim().is_empty() {
             return;
         }
-        match connect_string(conn, None) {
-            Ok(Some(cs)) => {
-                if let Err(e) = runner::preconnect(name, cs) {
-                    self.note = Some(e);
-                }
-            }
-            Ok(None) => {}
-            Err(_) => runner::prewarm_oracle(),
+        if let Ok(Some(cs)) = connect_string(conn, None)
+            && let Err(e) = runner::preconnect(name, cs)
+        {
+            self.note = Some(e);
         }
     }
 
-    /// Chiede il catalogo di `conn` (con `ask` può chiedere la password).
+    /// Chiede il ramo `branch` di `conn`, aprendo la connessione se serve (con `ask` può chiedere la
+    /// password). Se non si può, il motivo va sul ramo.
+    pub fn load(conn: &SqlConnection, branch: Branch, ask: Option<(Window, &Theme)>) {
+        let name = conn.name.trim();
+        match connect_string(conn, ask) {
+            Ok(cs) => catalog::request_branch(name, cs, branch),
+            Err(e) if e.is_empty() => catalog::fail_branch(name, branch, tr("connessione non aperta")),
+            Err(e) => catalog::fail_branch(name, branch, &e),
+        }
+    }
+
+    /// Chiede gli schemi di `conn` (con `ask` può chiedere la password).
     pub fn request(&mut self, conn: &SqlConnection, ask: Option<(Window, &Theme)>) {
         self.note = None;
         let name = conn.name.trim();
@@ -451,28 +507,48 @@ impl SchemaView {
     /// Disegna la colonna in `r` per la connessione `conn` della barra SQL.
     pub fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, conn: Option<&SqlConnection>, hover: Option<(f32, f32)>) {
         self.rect = r;
-        let state = conn.and_then(|c| catalog::state(c.name.trim()));
+        let conn_name = conn.map(|c| c.name.trim().to_string()).unwrap_or_default();
+        let ready = |st: Option<catalog::State>| match st {
+            Some(catalog::State::Ready(c)) => Some(c),
+            _ => None,
+        };
+        let mut state = conn.and_then(|_| catalog::state(&conn_name));
         if let Some(c) = conn {
             self.quote = c.profile().quote;
             self.limit = c.profile().limit;
         }
+        let none = HashSet::new();
+        let open = self.expanded.get(&conn_name).unwrap_or(&none);
+        let mut cat = ready(state.clone());
+        let same = |cat: &Option<Arc<Catalog>>| conn_name == self.built_conn && (cat.as_ref().map_or(0, |c| Arc::as_ptr(c) as usize), self.version) == self.built;
+        if let (Some(conn), Some(c), false) = (conn, &cat, same(&cat)) {
+            // Rami aperti e mai letti (schema unico, rami rimasti espansi dopo «Aggiorna»): si
+            // leggono senza un click, ma senza aprire finestre per la password.
+            let unread = open_unread(c, &|k| open.contains(k));
+            if !unread.is_empty() {
+                if !load_quiet(conn, unread.clone()) {
+                    unread.into_iter().for_each(|b| catalog::fail_branch(&conn_name, b, tr("connessione non aperta")));
+                }
+                state = catalog::state(&conn_name);
+                cat = ready(state.clone());
+            }
+        }
         // Righe dal catalogo, ricalcolate solo se cambia il catalogo o un'espansione.
-        let cat = match &state {
-            Some(catalog::State::Ready(c)) => Some(c.clone()),
-            _ => None,
-        };
-        let id = cat.as_ref().map_or(0, |c| Arc::as_ptr(c) as usize);
-        if (id, self.version) != self.built {
-            // Altra connessione: si torna in cima. Lo stesso catalogo arricchito (colonne di uno
-            // schema lette all'espansione) lascia posizione e selezione.
-            let conn_name = conn.map(|c| c.name.trim().to_string()).unwrap_or_default();
-            if conn_name != self.built_conn || cat.is_none() {
+        if !same(&cat) {
+            // Altra connessione: si torna in cima. Lo stesso catalogo con un ramo in più (o in meno)
+            // lascia la posizione e la riga selezionata.
+            let keep = conn_name == self.built_conn && cat.is_some();
+            let sel = self.sel.and_then(|i| self.rows.get(i)).map(|n| n.key.clone()).filter(|k| !k.is_empty());
+            let rows = cat.as_ref().map(|c| nodes(c, &|k| open.contains(k))).unwrap_or_default();
+            if !keep {
                 self.sel = None;
                 self.scroll = 0;
-                self.built_conn = conn_name;
+            } else if let Some(i) = sel.and_then(|k| rows.iter().position(|n| n.key == k)) {
+                self.sel = Some(i);
             }
-            self.rows = cat.as_ref().map(|c| nodes(c, &|k| self.expanded.contains(k))).unwrap_or_default();
-            self.built = (id, self.version);
+            self.rows = rows;
+            self.built = (cat.as_ref().map_or(0, |c| Arc::as_ptr(c) as usize), self.version);
+            self.built_conn = conn_name;
         }
         self.cat = cat;
         let hover = hover.filter(|&(x, y)| r.contains(x, y) && self.drag.is_none());
@@ -489,12 +565,21 @@ impl SchemaView {
             None => tr("DATABASE").to_string(),
         };
         let rb = self.refresh_btn();
-        d.etext(&title, h.x + 12.0, h.y + (h.h - es(18.0)) / 2.0, (rb.x - h.x - 16.0).max(0.0), es(20.0), hex(t.muted));
+        // Icona del motore prima del titolo (solo con una connessione scelta).
+        let mut tx = h.x + 12.0;
+        if let Some(c) = conn {
+            let side = es(16.0);
+            Icon::Sql(c.engine()).draw(d, t, tx, h.y + (h.h - side) / 2.0, side, 1.0);
+            tx += side + es(6.0);
+        }
+        d.etext(&title, tx, h.y + (h.h - es(18.0)) / 2.0, (rb.x - tx - 4.0).max(0.0), es(20.0), hex(t.muted));
         for (b, glyph) in [(rb, "⟳"), (self.close_btn(), "✕")] {
             if hover.is_some_and(|(x, y)| b.contains(x, y)) {
                 d.fill(b.x, b.y, b.w, b.h, hex(t.surface));
             }
-            d.icon(glyph, b.x + 6.0, b.y + 2.0, b.w, b.h, hex(t.muted));
+            // ⟳ acceso mentre gli schemi si rileggono (l'albero di prima resta a vista).
+            let busy = b == rb && catalog::refreshing(&self.built_conn);
+            d.icon(glyph, b.x + 6.0, b.y + 2.0, b.w, b.h, hex(if busy { t.accent } else { t.muted }));
         }
 
         let l = self.list();
@@ -502,8 +587,8 @@ impl SchemaView {
         let msg: Option<(String, bool)> = match (&state, conn) {
             (_, None) => Some((tr("Scegli una connessione nella barra SQL.").into(), false)),
             _ if self.note.is_some() => self.note.clone().map(|n| (n, true)),
-            (None, Some(_)) => Some((tr("Premi ⟳ per leggere tabelle e colonne (si apre la connessione).").into(), false)),
-            (Some(catalog::State::Loading), _) => Some((tr("Lettura del catalogo…").into(), false)),
+            (None, Some(_)) => Some((tr("Premi ⟳ per esplorare il database (si apre la connessione).").into(), false)),
+            (Some(catalog::State::Loading), _) => Some((tr("Lettura degli schemi…").into(), false)),
             (Some(catalog::State::Failed(e)), _) => Some((e.clone(), true)),
             (Some(catalog::State::Ready(c)), _) if c.schemas.is_empty() => Some((tr("Nessuna tabella.").into(), false)),
             _ => None,
@@ -542,18 +627,22 @@ impl SchemaView {
             let s = &cat.schemas[n.schema];
             let tx = x + es(14.0);
             let right = l.x + l.w - 8.0;
-            match n.kind {
+            let table = || s.tables.ready().and_then(|v| v.get(n.table));
+            match &n.kind {
                 NodeKind::Schema => {
                     let label = if s.name.is_empty() { tr("(senza schema)").to_string() } else { s.name.clone() };
                     d.etext(&label, tx, y + es(3.0), (right - tx).max(0.0), row_h(), hex(t.fg));
-                    let count = s.tables.len().to_string();
-                    let cw = d.r.etext_width(&count);
-                    d.etext(&count, right - cw, y + es(3.0), cw + 4.0, row_h(), hex(t.muted));
+                    // Quante tabelle ha, una volta lette.
+                    if let Some(v) = s.tables.ready() {
+                        let count = format!("{}{}", v.len(), if s.truncated { "+" } else { "" });
+                        let cw = d.r.etext_width(&count);
+                        d.etext(&count, right - cw, y + es(3.0), cw + 4.0, row_h(), hex(t.muted));
+                    }
                 }
                 NodeKind::Table(kind) => {
-                    let tb = &s.tables[n.table];
+                    let Some(tb) = table() else { continue };
                     // Badge del tipo: T tabella, V vista.
-                    let (letter, color) = if kind == TableKind::View { ("V", t.ok) } else { ("T", t.accent) };
+                    let (letter, color) = if *kind == TableKind::View { ("V", t.ok) } else { ("T", t.accent) };
                     let bw = es(14.0);
                     d.fill_round(tx, y + (row_h() - bw) / 2.0, bw, bw, 3.0, hex(color).with_alpha(0.25));
                     let lw = d.r.etext_width(letter);
@@ -562,11 +651,20 @@ impl SchemaView {
                     d.etext(&tb.name, nx, y + es(3.0), (right - nx).max(0.0), row_h(), hex(t.fg));
                 }
                 NodeKind::Column => {
-                    let c = &s.tables[n.table].columns[n.column];
+                    let Some(c) = table().and_then(|tb| tb.columns.ready()?.get(n.column)) else { continue };
                     let tw = d.r.etext_width(&c.type_name).min(l.w * 0.45);
                     let name_w = (right - tw - 8.0 - tx).max(0.0);
                     d.etext(&c.name, tx, y + es(3.0), name_w, row_h(), hex(t.fg).with_alpha(0.85));
                     d.etext(&c.type_name, right - tw, y + es(3.0), tw + 2.0, row_h(), hex(t.muted));
+                }
+                NodeKind::Note { note, in_table } => {
+                    let (text, color): (Cow<'_, str>, _) = match note {
+                        Note::Loading => (tr("lettura…").into(), t.muted),
+                        Note::Empty => (tr(if *in_table { "Nessuna colonna." } else { "Nessuna tabella." }).into(), t.muted),
+                        Note::Truncated => (tr("Elenco troppo lungo: non tutte le tabelle sono state lette.").into(), t.warn),
+                        Note::Failed(e) => (e.split_whitespace().collect::<Vec<_>>().join(" ").into(), t.err),
+                    };
+                    d.etext(&text, tx, y + es(3.0), (right - tx).max(0.0), row_h(), hex(color));
                 }
             }
         }
@@ -576,11 +674,6 @@ impl SchemaView {
             let h = (l.h * rows as f32 / n as f32).max(16.0);
             let y = l.y + (l.h - h) * self.scroll as f32 / (n - rows) as f32;
             d.fill(l.x + l.w - 5.0, y, 3.0, h, hex(t.muted).with_alpha(0.35));
-        }
-        if cat.truncated {
-            let note = tr("Catalogo troppo grande: non tutto è stato letto.");
-            d.fill(l.x + 1.0, l.y + l.h - row_h(), l.w - 1.0, row_h(), hex(t.mantle));
-            d.etext(note, l.x + 12.0, l.y + l.h - row_h() + es(3.0), l.w - 20.0, row_h(), hex(t.warn));
         }
         d.pop_clip();
         d.pop_clip();
@@ -626,25 +719,30 @@ fn wrap(d: &Draw, text: &str, w: f32) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::sql_catalog::node_key;
+    use crate::entity::sql_catalog::{Schemas, Tables, node_key};
 
     fn view_with(cat: Catalog) -> SchemaView {
-        let mut v = SchemaView { rect: Rect::new(700.0, 0.0, 300.0, 600.0), ..Default::default() };
-        let cat = Arc::new(cat);
-        v.rows = nodes(&cat, &|_| false);
-        v.cat = Some(cat);
+        let mut v = SchemaView { rect: Rect::new(700.0, 0.0, 300.0, 600.0), built_conn: "prod".into(), ..Default::default() };
+        v.cat = Some(Arc::new(cat));
         v.quote = ('[', ']');
         v.limit = LimitStyle::Top;
+        rebuild(&mut v);
         v
     }
 
+    /// Righe ricalcolate come nel disegno.
+    fn rebuild(v: &mut SchemaView) {
+        let open = v.expanded.get("prod").cloned().unwrap_or_default();
+        v.rows = nodes(v.cat.as_ref().unwrap(), &|k| open.contains(k));
+    }
+
+    fn edit(v: &mut SchemaView, f: impl FnOnce(&mut Catalog)) {
+        f(Arc::make_mut(v.cat.as_mut().unwrap()));
+        rebuild(v);
+    }
+
     fn cat() -> Catalog {
-        Catalog::build(
-            vec![("dbo".into(), "clienti".into(), TableKind::Table), ("sales".into(), "Order".into(), TableKind::Table)],
-            vec![("sales".into(), "Order".into(), "id".into(), "int".into())],
-            "",
-            false,
-        )
+        Catalog::new(Schemas { names: vec!["dbo".into(), "sales".into()], default: String::new() })
     }
 
     #[test]
@@ -666,14 +764,38 @@ mod tests {
     #[test]
     fn rows_expand_insert_and_menu() {
         let mut v = view_with(cat());
-        // Due schemi: righe degli schemi, poi si espande «sales».
+        // Due schemi: solo le loro righe. Aprendo «sales» si chiedono le sue sole tabelle.
         assert_eq!(v.rows.len(), 2);
         let l = v.list();
-        let y1 = l.y + row_h() * 1.5;
-        assert_eq!(v.mouse_down(750.0, y1), Action::None);
-        assert!(v.expanded.contains(&node_key("sales", None)));
-        v.rows = nodes(v.cat.as_ref().unwrap(), &|k| v.expanded.contains(k));
+        let at = |row: usize| l.y + row_h() * (row as f32 + 0.5);
+        let sales = Branch::Tables { schema: "sales".into() };
+        let order = Branch::Columns { schema: "sales".into(), table: "Order".into() };
+        assert_eq!(v.mouse_down(750.0, at(1)), Action::Open(sales.clone()));
+        assert!(v.expanded["prod"].contains(&node_key("sales", None)));
+        edit(&mut v, |c| c.set_failed(&sales, "negato"));
+        // Errore nel ramo: intero nel suggerimento; un click (o riaprirlo) riprova.
         assert_eq!(v.rows.len(), 3);
+        assert_eq!(v.tooltip_at(750.0, at(2)).map(|(_, t)| t.into_owned()), Some("negato".into()));
+        assert_eq!(v.mouse_down(750.0, at(2)), Action::Open(sales.clone()));
+        assert_eq!(v.mouse_down(750.0, at(1)), Action::None);
+        assert_eq!(v.mouse_down(750.0, at(1)), Action::Open(sales.clone()));
+        edit(&mut v, |c| c.set_tables("sales", Tables { rows: vec![("Order".into(), TableKind::Table)], truncated: false }));
+        assert_eq!(v.rows.len(), 3);
+        // Già letto: chiuderlo e riaprirlo non rilegge.
+        assert_eq!(v.mouse_down(750.0, at(1)), Action::None);
+        assert_eq!(v.mouse_down(750.0, at(1)), Action::None);
+        // La tabella: solo le sue colonne, una volta.
+        assert_eq!(v.mouse_down(750.0, at(2)), Action::Open(order.clone()));
+        edit(&mut v, |c| c.set_columns("sales", "Order", vec![("id".into(), "int".into())]));
+        assert_eq!(v.rows.len(), 4);
+        assert_eq!(v.mouse_down(750.0, at(2)), Action::None);
+        rebuild(&mut v);
+        // «Aggiorna» dal menu: il solo ramo della riga.
+        let m = v.context_menu(750.0, at(1)).unwrap();
+        assert!(m.items.iter().any(|i| i.id == M_REFRESH_BRANCH) && m.items.iter().any(|i| i.id == M_REFRESH));
+        assert_eq!(v.menu_chosen(M_REFRESH_BRANCH), Action::Open(sales));
+        v.context_menu(750.0, at(2));
+        assert_eq!(v.menu_chosen(M_REFRESH_BRANCH), Action::Open(order));
         // Doppio click sulla tabella: nome qualificato con le virgolette del dialetto.
         let y2 = l.y + row_h() * 2.5;
         assert_eq!(v.double_click(750.0, y2), Action::Insert("sales.[Order]".into()));

@@ -7,7 +7,7 @@
 use crate::boundary::platform::gfx::{Renderer, hex, rgb};
 use crate::boundary::platform::pty::{Job, Pty, Spawn};
 use crate::boundary::platform::sandbox::{self, Sandbox};
-use crate::boundary::platform::window::{self, PromptColors, Window};
+use crate::boundary::platform::window::{self, MessageKind, PromptColors, Window};
 use crate::boundary::platform::{browser, clipboard, sound};
 use crate::boundary::system::persist::{self, Saved, SavedPane};
 use crate::boundary::system::usage;
@@ -30,7 +30,7 @@ use libghostty_vt::style::RgbColor;
 use libghostty_vt::terminal::Mode;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod browser_panel;
 mod drop_glue;
@@ -43,10 +43,25 @@ mod search;
 mod sessions_glue;
 mod sql_settings;
 mod ssh_settings;
+mod ssh_upload;
 mod subagent_glue;
 mod tools_glue;
 mod tooltip;
 mod update_glue;
+
+/// Un programma che esce con un errore entro questo tempo non è riuscito ad avviarsi.
+const START_FAIL: Duration = Duration::from_secs(5);
+
+/// Messaggio per un programma uscito subito con il codice `code`, con le ultime righe che ha
+/// scritto; `None` se è uscito senza errori.
+fn start_failure(code: u32, rows: &[String]) -> Option<String> {
+    if code == 0 {
+        return None;
+    }
+    let text: Vec<&str> = rows.iter().map(|r| r.trim()).filter(|r| !r.is_empty()).collect();
+    let tail = text[text.len().saturating_sub(12)..].join("\n");
+    Some(crate::entity::i18n::fill("Il programma si è chiuso subito (codice {}).\n\n{}", &[&code.to_string(), &tail]).trim_end().to_string())
+}
 
 /// Intervallo minimo fra due frame dovuti all'output dei pane (~120 al secondo).
 const MIN_FRAME: Duration = Duration::from_millis(8);
@@ -226,6 +241,8 @@ struct PaneState {
     infer: Infer,
     /// Cartella corrente: quella di avvio, poi aggiornata da OSC 7 / OSC 9;9.
     cwd: String,
+    /// Avvio del programma: un'uscita con errore entro [`START_FAIL`] è un avvio non riuscito.
+    started: Instant,
 }
 
 impl PaneState {
@@ -234,6 +251,8 @@ impl PaneState {
         self.reported_app.as_deref().or(self.program.app()).or_else(|| match usage::detect(None, &self.vt.title) {
             Some(usage::Agent::Claude) => Some("claude-code"),
             Some(usage::Agent::Codex) => Some("codex"),
+            Some(usage::Agent::OpenCode) => Some("opencode"),
+            Some(usage::Agent::Copilot) => Some("copilot"),
             None => None,
         })
     }
@@ -350,6 +369,8 @@ struct App {
     ime: Option<ime::Composition>,
     /// Subagent di Claude Code sotto gli agenti e pannello di dettaglio (src/control/app/subagent_glue.rs).
     subs: subagent_glue::SubState,
+    /// Caricamento di file su un pane SSH (src/control/app/ssh_upload.rs).
+    ssh_upload: ssh_upload::UploadState,
     /// Tooltip dei pulsanti (src/control/app/tooltip.rs).
     tip: tooltip::Tip,
 }
@@ -424,6 +445,7 @@ pub fn run() -> Result<(), String> {
             ime: None,
             subs: subagent_glue::SubState::default(),
             tip: tooltip::Tip::default(),
+            ssh_upload: ssh_upload::UploadState::default(),
         };
         // Grandezze salvate di testo dell'editor e icone (1.0 = aspetto predefinito).
         app.explorer.set_zoom(app.config.editor_zoom);
@@ -502,6 +524,10 @@ impl Handler for App {
                 self.sql_tests_arrived();
                 self.invalidate();
             }
+            Event::Wake(Wake::Files) => {
+                self.explorer.on_files_done();
+                self.relayout();
+            }
             Event::Wake(Wake::Git) => self.on_git(false),
             Event::Wake(Wake::GitRemovals) => self.on_git(true),
             Event::Wake(Wake::Sessions) => self.on_sessions(),
@@ -526,6 +552,7 @@ impl Handler for App {
                 self.invalidate();
             }
             Event::Timer(TIMER_PROMPT) => self.on_prompt_timer(),
+            Event::Timer(ssh_upload::TICK_TIMER) => self.upload_tick(),
             Event::Timer(selection::SEL_TIMER) => self.selection_tick(),
             Event::Timer(tooltip::TIP_TIMER) => self.tooltip_timer(),
             Event::Timer(_) => return Reply::Default,
@@ -601,6 +628,8 @@ impl Handler for App {
                     self.divider_drag = None;
                     self.relayout();
                     self.save();
+                } else if self.explorer.take_dragged().is_some() {
+                    self.invalidate();
                 }
             }
             Event::Wheel { delta, x, y, .. } => {
@@ -722,7 +751,7 @@ impl App {
                 }
             }
             MouseButton::Left if self.settings.is_none() && self.update_badge().is_some_and(|(r, _)| r.contains(x, y)) => self.update_click(),
-            MouseButton::Left if self.settings.is_none() && self.upload_click(x, y) => {}
+            MouseButton::Left if self.settings.is_none() && (self.upload_click(x, y) || self.upload_strip_click(x, y)) => {}
             MouseButton::Left => {
                 if self.settings.is_none() && self.menu.is_none() && self.browser_divider().is_some_and(|d| d.contains(x, y)) {
                     self.browser_drag = true;
@@ -768,7 +797,7 @@ impl App {
             self.win.release_mouse();
             self.relayout();
             self.save();
-        } else {
+        } else if !self.tree_drop(x, y) {
             // Fine trascinamento nell'editor/explorer (selezione, scrollbar, bordo del pannello).
             match self.explorer.mouse_up() {
                 Some(true) => {
@@ -857,10 +886,20 @@ impl App {
             r.h = (r.h - usage::BAR_H).max(0.0);
         }
         // Editor di file a sinistra, subito a destra dell'albero: stringe i terminali.
-        let ed = self.explorer.editor_panel_w((w - sw - aw).max(0.0));
+        let ed = self.explorer.editor_panel_w((w - sw - aw).max(0.0), self.free_w());
         r.x += ed;
         r.w = (r.w - ed).max(0.0);
         r
+    }
+
+    /// Larghezza libera fra le colonne (fino al browser di debug) quando nella pagina non c'è
+    /// nessun terminale: la prende tutta un foglio SQL aperto.
+    fn free_w(&self) -> Option<f32> {
+        if self.tabs[self.active].layout.panes().iter().any(|p| self.panes.contains_key(p)) {
+            return None;
+        }
+        let right = self.browser_rect().map_or(self.client_dip().0 - self.agents_w(), |b| b.x - BROWSER_GAP);
+        Some((right - self.sidebar_w()).max(0.0))
     }
 
     /// Layout mostrato nella tab attiva: con il browser aperto si vede solo il terminale con il
@@ -1659,6 +1698,10 @@ impl App {
                 None => {}
             }
         }
+        if self.explorer.dragging().is_some() {
+            self.tree_drag_out(x, y);
+            return;
+        }
         // Link sotto il puntatore (sottolineato e cursore a manina).
         self.update_link_hover(x, y);
     }
@@ -1730,7 +1773,7 @@ impl App {
         {
             return CursorKind::Hand;
         }
-        if self.settings.is_none() && (self.update_badge().is_some_and(|(r, _)| r.contains(x, y)) || self.upload_rect().is_some_and(|(r, s)| s.finished && r.contains(x, y))) {
+        if self.settings.is_none() && (self.update_badge().is_some_and(|(r, _)| r.contains(x, y)) || self.upload_rect().is_some_and(|(r, s)| (s.finished || x >= r.x + r.w - drop_glue::CLEAR_W) && r.contains(x, y))) {
             return CursorKind::Hand;
         }
         let (w, h) = self.client_dip();
@@ -1898,7 +1941,7 @@ impl App {
         };
         let mut vt = VtPane::new(cols, rows, self.config.scrollback).map_err(|e| format!("{e:?}"))?;
         apply_theme_to(&mut vt, self.theme);
-        let state = PaneState { vt, pty, program, state: None, reported_app: None, reported: false, infer: Infer::default(), cwd };
+        let state = PaneState { vt, pty, program, state: None, reported_app: None, reported: false, infer: Infer::default(), cwd, started: Instant::now() };
         self.panes.insert(id, state);
         Ok(())
     }
@@ -2465,6 +2508,7 @@ impl App {
             top: TAB_H,
             bottom: area.y + area.h,
             tree_top: TAB_H + WS_LABEL_H + WS_SEL_H,
+            free_w: self.free_w(),
         };
         self.explorer.layout(self.win, self.renderer.dpi, cols);
         self.place_browser();
@@ -2478,10 +2522,13 @@ impl App {
         let mut title_dirty = false;
         let mut save = false;
         let mut prompt_due = false;
+        let mut start_error = None;
         for (key, ev) in self.inbox.drain() {
             let id = PaneId(key);
             match ev {
                 PtyEvent::Output(data) => {
+                    // Caricamento SSH in corso su questo pane: l'output non va al VT.
+                    let Some(data) = self.upload_filter(id, data) else { continue };
                     let Some(p) = self.panes.get_mut(&id) else { continue };
                     let res = p.vt.feed(&data);
                     // Risposte alle interrogazioni del programma (DA, colori, dimensioni...).
@@ -2494,7 +2541,7 @@ impl App {
                                 p.cwd = cwd;
                                 save = true;
                             }
-                            Report::Cwd(_) => {}
+                            Report::Cwd(_) | Report::Upload(_) => {}
                             Report::Status { state, app } => {
                                 p.reported = true;
                                 p.reported_app = app;
@@ -2527,8 +2574,15 @@ impl App {
                     }
                 }
                 // Il programma è uscito (es. `exit` nella shell): chiudi il pane.
-                PtyEvent::Exited(_) if self.panes.contains_key(&id) => self.remove_pane(id),
-                PtyEvent::Exited(_) => {}
+                PtyEvent::Exited(code) => {
+                    let Some(p) = self.panes.get(&id) else { continue };
+                    // Uscito subito con un errore (es. `claude` non installato bene): il pane si
+                    // chiude, quindi ciò che ha scritto si mostra in un messaggio.
+                    if p.program != Program::Shell && p.started.elapsed() < START_FAIL {
+                        start_error = start_failure(code, &p.vt.screen_rows()).or(start_error);
+                    }
+                    self.remove_pane(id);
+                }
             }
         }
         // Solo i pane visibili preparano le righe da disegnare; gli altri al cambio tab.
@@ -2546,6 +2600,7 @@ impl App {
         if prompt_due {
             self.arm_prompt_timer();
         }
+        self.upload_tick();
         self.update_ime_pos();
         // Eco di un tasto dopo una pausa: subito. Output continuo: al più un frame ogni
         // MIN_FRAME, il resto si accorpa nel frame successivo.
@@ -2558,6 +2613,12 @@ impl App {
         } else {
             let ms = (MIN_FRAME - age).as_millis().max(1) as u32;
             self.win.set_timer(FRAME_TIMER, ms);
+        }
+        // Per ultimo: il messaggio è modale.
+        if let Some(text) = start_error {
+            let t = self.theme;
+            let colors = PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err };
+            self.win.message(&text, MessageKind::Error, colors);
         }
     }
 
@@ -2665,6 +2726,16 @@ impl App {
     }
 
     fn on_key_down(&mut self, vk: u16) -> bool {
+        if self.upload_key(vk) {
+            return true;
+        }
+        // Esc annulla il trascinamento di una voce dell'albero.
+        if vk == 0x1B && self.explorer.dragging().is_some() {
+            self.explorer.take_dragged();
+            self.eat_char();
+            self.invalidate();
+            return true;
+        }
         let Mods { ctrl, alt, shift, meta } = self.mods;
         let chord = Chord { ctrl, alt, shift, win: meta, vk };
 
@@ -2769,6 +2840,17 @@ impl App {
                 0x0D => self.forward_errors(),
                 _ => self.browser_errors.key(vk),
             }
+            self.eat_char();
+            self.invalidate();
+            return true;
+        }
+        // Formattazione del documento nell'editor (`format-document`, Ctrl+Shift+L di default):
+        // prima dell'editor, che altrimenti scarterebbe la scorciatoia tra i Ctrl sconosciuti.
+        if !self.prefix
+            && self.keymap.direct(chord) == Some(Action::FormatDocument)
+            && self.explorer.focus_editor()
+        {
+            self.run_action(Action::FormatDocument);
             self.eat_char();
             self.invalidate();
             return true;
@@ -2988,10 +3070,17 @@ impl App {
             }
             Action::BrowserOpenClipboard => self.browser_open_clipboard(),
             Action::BrowserAnnotate => browser::toggle_annotation(),
+            Action::FormatDocument => {
+                self.explorer.format_doc();
+                self.invalidate();
+            }
         }
     }
 
     fn on_char(&mut self, unit: u16, sys: bool) {
+        if self.upload_blocks_input() {
+            return;
+        }
         // Popup di scelta workspace aperto: i caratteri non vanno da nessuna parte.
         if self.ws_picker.is_some() {
             return;
@@ -3609,6 +3698,7 @@ impl App {
         let deck = self.tabs[self.active].deck;
         let (deck_ids, deck_labels) = self.deck_labels();
         let header_hover = self.header_hover;
+        let upload_view = self.upload_view();
         let tab_close_hover = self.tab_close_hover;
         let parked_now: Vec<PaneId> = self.tabs[self.active].parked.clone();
         let all_background = !empty
@@ -3632,7 +3722,8 @@ impl App {
         self.fswatch.set_root(self.explorer.watched_root());
         let tip = self.tip.shown.clone();
         let update_badge = self.update_badge();
-        let upload_view = self.upload_rect();
+        let queue_view = self.upload_rect();
+        let drop_pane = self.tree_drop_pane();
         let explorer = &mut self.explorer;
         let _ = self.renderer.frame(self.win, hex(t.base), |d| {
             // Riga «WORKSPACE» con il pulsante «/»; in compressa resta la striscia col ».
@@ -3754,6 +3845,9 @@ impl App {
                 header::draw(d, t, *r, &view);
                 let b = header::body_rect(*r);
                 d.pane(&p.vt, b.x + 2.0, b.y + 1.0, b.w - 4.0, b.h - 2.0, *id == focus);
+                if let Some((_, text, frac)) = upload_view.as_ref().filter(|(pid, _, _)| pid == id) {
+                    ssh_upload::draw_strip(d, t, b, text, *frac);
+                }
                 // Link sotto il puntatore: sottolineato.
                 if let Some(h) = link_hover.filter(|h| h.pane == *id) {
                     d.link_underline(b.x + 2.0, b.y + 1.0, h.start, h.end, h.row, hex(t.accent));
@@ -3775,9 +3869,15 @@ impl App {
                 } else if multi && *id == focus {
                     d.outline(r.x, r.y, r.w, r.h, hex(t.accent), 1.0);
                 }
+                // Terminale che riceverebbe la voce trascinata dall'albero.
+                if drop_pane == Some(*id) {
+                    d.outline(r.x, r.y, r.w, r.h, hex(t.accent), 3.0);
+                }
             }
             // Schermata vuota: nessun workspace aperto.
-            if empty {
+            if area.w <= 0.0 {
+                // Il foglio SQL prende tutto lo spazio: niente invito sotto.
+            } else if empty {
                 let msg = crate::entity::i18n::tr("Nessun workspace aperto");
                 let hint = crate::entity::i18n::tr("«+» o Ctrl+B Spazio per iniziare");
                 let mw = d.r.ui_text_width(msg);
@@ -3803,7 +3903,8 @@ impl App {
             d.fill(0.0, y, 10000.0, STATUS_H, hex(t.mantle));
             d.ui_text(&status, 8.0, y + 3.0, 10000.0, STATUS_H, hex(t.fg));
             update_glue::draw(d, t, &update_badge);
-            drop_glue::draw(d, t, &upload_view);
+            drop_glue::draw(d, t, &queue_view);
+            drop_glue::draw_dragged(d, t, explorer.dragging());
             // Barra consumo agenti.
             if let Some(v) = &usage_bar {
                 usage::draw(d, t, v);

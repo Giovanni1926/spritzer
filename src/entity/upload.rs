@@ -1,21 +1,5 @@
-//! File trascinati su un terminale: testo da incollare nei terminali locali e coda degli invii
-//! verso le macchine SSH (eseguiti da src/boundary/system/upload.rs).
-
-use std::path::PathBuf;
-
-/// Percorsi da scrivere nel terminale: separati da spazio, tra virgolette doppie quelli con
-/// spazi o caratteri speciali delle shell (vale per PowerShell, cmd e bash).
-pub fn paste_text(paths: &[PathBuf]) -> String {
-    paths
-        .iter()
-        .map(|p| {
-            let s = p.to_string_lossy();
-            let special = s.is_empty() || s.chars().any(|c| c.is_whitespace() || "&()[]{}^=;!'+,`~$#@%|<>\"".contains(c));
-            if special { format!("\"{s}\"") } else { s.into_owned() }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
+//! Coda degli invii `scp` verso le macchine SSH (eseguiti da src/boundary/system/upload.rs). Il
+//! testo incollato nei terminali locali è in src/entity/drop_paths.rs.
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -40,10 +24,12 @@ pub struct Item {
     pub status: Status,
 }
 
-/// Coda degli invii: si svuota quando l'utente chiude il riepilogo finale.
+/// Coda degli invii: si svuota quando l'utente chiude il riepilogo finale o con [`Queue::clear`].
 #[derive(Default, Debug)]
 pub struct Queue {
     pub items: Vec<Item>,
+    /// Cambia a ogni svuotamento: l'invio iniziato con un altro numero non riguarda più la coda.
+    pub epoch: u64,
 }
 
 /// Stato riassunto per la barra.
@@ -85,10 +71,25 @@ impl Queue {
         Some(Summary { total, done, failed, current, frac, finished: done == total })
     }
 
+    /// Svuota la coda in qualunque momento (l'invio in corso lo ferma chi lo esegue).
+    pub fn clear(&mut self) {
+        self.items.clear();
+        self.epoch += 1;
+    }
+
+    /// Esito dell'invio `i` iniziato nell'epoca `epoch`; ignorato se intanto la coda è stata svuotata.
+    pub fn finish(&mut self, epoch: u64, i: usize, status: Status) {
+        if epoch == self.epoch
+            && let Some(it) = self.items.get_mut(i)
+        {
+            it.status = status;
+        }
+    }
+
     /// Toglie la coda se è finita (click sul riepilogo). Vero se è stata tolta.
     pub fn dismiss(&mut self) -> bool {
         if self.summary().is_some_and(|s| s.finished) {
-            self.items.clear();
+            self.clear();
             return true;
         }
         false
@@ -101,12 +102,6 @@ mod tests {
 
     fn item(name: &str, bytes: u64) -> Item {
         Item { name: name.into(), dest: "web:".into(), bytes, exe: "scp".into(), args: Vec::new(), status: Status::Waiting }
-    }
-
-    #[test]
-    fn paste_quotes_only_when_needed() {
-        let p = [PathBuf::from("C:\\src\\main.rs"), PathBuf::from("C:\\Documenti utente\\a.txt"), PathBuf::from("C:\\x&y")];
-        assert_eq!(paste_text(&p), "C:\\src\\main.rs \"C:\\Documenti utente\\a.txt\" \"C:\\x&y\"");
     }
 
     #[test]
@@ -128,5 +123,21 @@ mod tests {
         assert!(q.start_next().is_none());
         assert!(q.dismiss());
         assert!(q.items.is_empty());
+    }
+
+    #[test]
+    fn clearing_while_running() {
+        let mut q = Queue { items: vec![item("a", 1), item("b", 1)], ..Default::default() };
+        let (epoch, (i, _)) = (q.epoch, q.start_next().unwrap());
+        q.clear();
+        assert_eq!(q.summary(), None);
+        assert!(q.start_next().is_none());
+        // L'esito in ritardo dell'invio fermato non tocca i file accodati dopo.
+        q.items.push(item("c", 1));
+        q.finish(epoch, i, Status::Failed("fermato".into()));
+        assert_eq!(q.items[0].status, Status::Waiting);
+        let (i, _) = q.start_next().unwrap();
+        q.finish(q.epoch, i, Status::Done);
+        assert!(q.summary().unwrap().finished);
     }
 }

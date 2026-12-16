@@ -1,47 +1,120 @@
-//! File trascinati da Esplora file su un terminale: nei terminali locali si scrivono i percorsi
-//! (come incollati), nei terminali SSH i file si inviano alla macchina con `scp`
-//! (src/boundary/system/upload.rs). La coda degli invii si vede nella barra di stato, a sinistra
-//! dell'avviso di aggiornamento: «⇡ 2/5 nome» con la barra di avanzamento, poi il riepilogo
-//! (click per toglierlo).
+//! File trascinati da Esplora file sulla finestra (e voci dell'albero portate su un terminale o
+//! fuori dalla finestra): sull'albero dell'explorer si copiano nella
+//! cartella sotto il mouse; nei terminali locali si scrivono i percorsi (come incollati, tradotti
+//! per WSL e sandbox); nei terminali SSH i file si caricano dentro la sessione aperta
+//! (`ssh_upload.rs`). Se fra gli elementi c'è una cartella, che quel protocollo non gestisce, tutto
+//! passa da `scp` (src/boundary/system/upload.rs). La coda degli invii si vede nella barra di
+//! stato, a sinistra dell'avviso di aggiornamento: «⇡ 2/5 nome» con la barra di avanzamento, poi
+//! il riepilogo (click per toglierlo). La «✕» in fondo svuota la coda in qualunque momento.
 
-use super::{App, GAP, STATUS_H};
+use super::{App, GAP, STATUS_H, sandbox_mount};
 use crate::boundary::platform::gfx::{Draw, hex};
+use crate::boundary::platform::window::PromptColors;
 use crate::boundary::system::ssh::scp_executable;
 use crate::control::workspace::Program;
+use crate::entity::drop_paths;
 use crate::entity::layout::{PaneId, Rect};
 use crate::entity::theme::Theme;
-use crate::entity::upload::{Item, Status, Summary, paste_text};
+use crate::entity::upload::{Item, Status, Summary};
 use std::path::PathBuf;
 
 /// Larghezza della sezione dei caricamenti nella barra di stato.
 const UPLOAD_W: f32 = 300.0;
+/// Larghezza della «✕» che svuota la coda, in fondo alla sezione.
+pub(super) const CLEAR_W: f32 = 22.0;
 /// Righe al massimo nel tooltip della coda.
 const TIP_LINES: usize = 12;
 
 impl App {
     /// File rilasciati nel punto (x, y) DIP.
     pub(super) fn on_drop(&mut self, x: f32, y: f32, paths: Vec<PathBuf>) {
+        if paths.is_empty() || self.settings.is_some() {
+            return;
+        }
+        if self.explorer.drop_files(&paths, x, y) {
+            self.invalidate();
+            return;
+        }
         let target = self
-            .shown()
-            .rects(self.pane_area(), GAP)
-            .into_iter()
-            .find(|(id, r)| self.panes.contains_key(id) && r.contains(x, y))
-            .map(|(id, _)| id)
+            .drop_pane(x, y)
             .or_else(|| self.panes.contains_key(&self.tabs[self.active].layout.focus).then_some(self.tabs[self.active].layout.focus));
         let Some(id) = target else {
             self.status_msg = crate::entity::i18n::tr("rilascia i file su un terminale").to_string();
             self.invalidate();
             return;
         };
-        self.set_focus(id);
-        let ssh = match &self.panes[&id].program {
-            Program::Ssh(name) => Some(name.clone()),
-            _ => None,
-        };
-        match ssh {
-            Some(name) => self.upload(id, &name, &paths),
-            None => self.paste_text(&paste_text(&paths)),
+        self.drop_on_pane(id, paths);
+    }
+
+    /// Terminale visibile sotto il punto.
+    fn drop_pane(&self, x: f32, y: f32) -> Option<PaneId> {
+        let rects = self.shown().rects(self.pane_area(), GAP);
+        rects.into_iter().find(|(id, r)| self.panes.contains_key(id) && r.contains(x, y)).map(|(id, _)| id)
+    }
+
+    /// Terminale su cui finirebbe la voce dell'albero che si sta trascinando.
+    pub(super) fn tree_drop_pane(&self) -> Option<PaneId> {
+        let (_, x, y) = self.explorer.dragging()?;
+        self.drop_pane(x, y)
+    }
+
+    /// Voce dell'albero rilasciata: su un terminale vale come un file trascinato da Windows. Falso
+    /// se il rilascio riguarda l'explorer.
+    pub(super) fn tree_drop(&mut self, x: f32, y: f32) -> bool {
+        if self.explorer.dragging().is_none() {
+            return false;
         }
+        let Some(id) = self.drop_pane(x, y) else { return false };
+        let Some(path) = self.explorer.take_dragged() else { return false };
+        self.explorer.release_if_outside(x, y);
+        self.drop_on_pane(id, vec![path]);
+        true
+    }
+
+    /// Voce dell'albero portata fuori dalla finestra: il trascinamento passa a Windows, così si
+    /// può rilasciare in Esplora file o in un'altra app.
+    pub(super) fn tree_drag_out(&mut self, x: f32, y: f32) {
+        let (w, h) = self.client_dip();
+        if self.explorer.dragging().is_none() || Rect::new(0.0, 0.0, w, h).contains(x, y) {
+            return;
+        }
+        let Some(path) = self.explorer.take_dragged() else { return };
+        self.explorer.set_dragged_out(path.clone());
+        self.invalidate();
+        if let Err(e) = self.win.drag_files(&[path]) {
+            self.status_msg = crate::entity::i18n::fill("trascinamento non riuscito: {}", &[&e.message()]);
+            self.invalidate();
+        }
+    }
+
+    fn drop_on_pane(&mut self, id: PaneId, paths: Vec<PathBuf>) {
+        self.set_focus(id);
+        let (program, cwd) = (self.panes[&id].program.clone(), self.panes[&id].cwd.clone());
+        let strs: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        let text = match &program {
+            Program::Ssh(name) => {
+                if paths.iter().any(|p| p.is_dir()) {
+                    self.upload(id, name, &paths);
+                } else {
+                    self.drop_on_ssh(id, paths);
+                }
+                self.invalidate();
+                return;
+            }
+            Program::Wsl(_) => drop_paths::join(strs.iter().map(|p| drop_paths::wsl_arg(p))),
+            Program::Sandbox => {
+                let (mount, _) = sandbox_mount(&self.config.sandbox, &cwd);
+                let mapped: Option<Vec<String>> = strs.iter().map(|p| drop_paths::sandbox_arg(p, &mount)).collect();
+                let Some(mapped) = mapped else {
+                    self.status_msg = crate::entity::i18n::tr("file fuori da /work: la sandbox vede solo la cartella montata").to_string();
+                    self.invalidate();
+                    return;
+                };
+                drop_paths::join(mapped)
+            }
+            _ => drop_paths::join(strs.iter().map(|p| drop_paths::windows_arg(p))),
+        };
+        self.paste_text(&text);
         self.invalidate();
     }
 
@@ -79,12 +152,23 @@ impl App {
         Some((Rect::new((right - UPLOAD_W).max(0.0), h - STATUS_H, UPLOAD_W.min(right), STATUS_H), s))
     }
 
-    /// Click sulla sezione: a coda finita toglie il riepilogo. Vero se il click era suo.
+    /// Click sulla sezione: la «✕» svuota la coda (con conferma se ci sono invii da finire); a coda
+    /// finita basta un click ovunque. Vero se il click era suo.
     pub(super) fn upload_click(&mut self, x: f32, y: f32) -> bool {
-        if !self.upload_rect().is_some_and(|(r, _)| r.contains(x, y)) {
-            return false;
-        }
-        if self.uploads.dismiss() {
+        let Some((r, s)) = self.upload_rect().filter(|(r, _)| r.contains(x, y)) else { return false };
+        if !s.finished && clear_rect(r).contains(x, y) {
+            let t = self.theme;
+            let colors = PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err };
+            let text = crate::entity::i18n::fill(
+                "File non ancora inviati: {}. Quello in corso viene interrotto e può restare incompleto sulla macchina remota.",
+                &[&(s.total - s.done).to_string()],
+            );
+            if self.win.confirm("Svuotare la coda dei caricamenti?", &text, "Svuota", colors) {
+                self.uploads.clear();
+                self.status_msg = crate::entity::i18n::tr("coda dei caricamenti svuotata").to_string();
+                self.invalidate();
+            }
+        } else if self.uploads.dismiss() {
             self.invalidate();
         }
         true
@@ -106,9 +190,27 @@ impl App {
             .collect();
         if self.uploads.summary().is_some_and(|s| s.finished) {
             lines.push(tr("Clic per chiudere").to_string());
+        } else {
+            lines.push(tr("✕ svuota la coda").to_string());
         }
         lines.join("\n")
     }
+}
+
+/// Nome della voce trascinata dall'albero, accanto al mouse.
+pub(super) fn draw_dragged(d: &mut Draw, t: &Theme, dragged: Option<(&std::path::Path, f32, f32)>) {
+    let Some((p, x, y)) = dragged else { return };
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let w = d.r.ui_text_width(&name) + 16.0;
+    let (x, y) = (x + 14.0, y + 12.0);
+    d.fill(x, y, w, 24.0, hex(t.surface));
+    d.outline(x, y, w, 24.0, hex(t.accent), 1.0);
+    d.ui_text(&name, x + 8.0, y + 4.0, w, 20.0, hex(t.fg));
+}
+
+/// Zona della «✕» nella sezione `r`.
+fn clear_rect(r: Rect) -> Rect {
+    Rect::new(r.x + r.w - CLEAR_W, r.y, CLEAR_W, r.h)
 }
 
 /// Disegna la sezione dei caricamenti nella barra di stato.
@@ -125,11 +227,13 @@ pub(super) fn draw(d: &mut Draw, t: &Theme, view: &Option<(Rect, Summary)>) {
         let n = (s.done + 1).min(s.total);
         (format!("⇡ {n}/{} {}", s.total, s.current.as_deref().unwrap_or("")), t.fg)
     };
-    // Barra di avanzamento a destra, testo a sinistra.
+    // Testo a sinistra, poi barra di avanzamento e «✕».
     let bw = 70.0;
-    let (bx, by) = (r.x + r.w - bw - 4.0, r.y + r.h / 2.0 - 3.0);
+    let x = clear_rect(*r);
+    d.ui_text("✕", x.x + 6.0, r.y + 3.0, CLEAR_W, r.h, hex(t.muted));
+    let (bx, by) = (x.x - bw - 4.0, r.y + r.h / 2.0 - 3.0);
     d.fill(bx, by, bw, 6.0, hex(t.surface));
     let fill = if s.finished && s.failed > 0 { t.err } else { t.accent };
     d.fill(bx, by, bw * s.frac.clamp(0.0, 1.0), 6.0, hex(fill));
-    d.ui_text(&text, r.x + 6.0, r.y + 3.0, (r.w - bw - 16.0).max(0.0), r.h, hex(color));
+    d.ui_text(&text, r.x + 6.0, r.y + 3.0, (bx - r.x - 12.0).max(0.0), r.h, hex(color));
 }

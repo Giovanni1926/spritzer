@@ -1,11 +1,15 @@
 //! Catalogo di una connessione SQL (schemi → tabelle e viste → colonne) per l'explorer del
 //! database a destra dell'editor e per il completamento dei nomi; SQLite incorporato.
 //!
-//! Tutto puro e testabile: il catalogo si legge nel boundary (`SQLTables`/`SQLColumns` via ODBC,
+//! Si legge a pezzi, solo ciò che si apre: prima i nomi degli schemi, poi le tabelle di uno schema
+//! aperto, poi le colonne di una tabella aperta; ogni ramo ha il suo stato ([`Load`]).
+//!
+//! Tutto puro e testabile: i rami si leggono nel boundary (`SQLTables`/`SQLColumns` via ODBC,
 //! `sqlite_master` e `pragma table_info` per SQLite, src/boundary/system/sql_catalog.rs) e qui si
-//! ordina, si appiattisce nelle righe dell'albero e si interroga per il completamento.
+//! ordinano, si appiattiscono nelle righe dell'albero e si interrogano per il completamento.
 
 use crate::entity::sql::{Engine, LimitStyle, SqlConnection, TokKind, lex};
+use std::sync::Arc;
 
 /// Prefisso della «stringa di connessione» di una connessione SQLite senza driver ODBC: il resto
 /// è il percorso del file, aperto da SQLite incorporato (feature di Cargo `sqlite`).
@@ -57,169 +61,247 @@ pub struct CatColumn {
     pub type_name: String,
 }
 
+/// Contenuto di un ramo dell'albero: si legge solo quando il ramo si apre (o quando serve al
+/// completamento).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Load<T> {
+    /// Mai letto (o da rileggere dopo «Aggiorna»).
+    #[default]
+    Unread,
+    Loading,
+    Ready(T),
+    /// Lettura non riuscita, con il messaggio: si riprova riaprendo il ramo.
+    Failed(String),
+}
+
+impl<T> Load<T> {
+    pub fn ready(&self) -> Option<&T> {
+        match self {
+            Load::Ready(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    pub fn is_unread(&self) -> bool {
+        matches!(self, Load::Unread)
+    }
+}
+
+/// Un ramo dell'albero da leggere a parte.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Branch {
+    /// Tabelle e viste di uno schema.
+    Tables { schema: String },
+    /// Colonne di una tabella o vista.
+    Columns { schema: String, table: String },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Table {
     pub name: String,
     pub kind: TableKind,
     /// Colonne in ordine di definizione.
-    pub columns: Vec<CatColumn>,
+    pub columns: Load<Vec<CatColumn>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Schema {
     /// Vuoto se il motore non ha schemi (MySQL, file di testo).
     pub name: String,
-    pub tables: Vec<Table>,
-    /// Colonne non ancora lette (Oracle: all'inizio solo quelle dello schema corrente); si
-    /// leggono quando serve con [`Catalog::with_columns`].
-    pub lazy: bool,
+    /// Tabelle e viste in ordine alfabetico.
+    pub tables: Load<Vec<Table>>,
+    /// Oltre il limite di lettura: non tutte le tabelle sono nell'elenco.
+    pub truncated: bool,
+}
+
+/// Elenco degli schemi letto dal database.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Schemas {
+    /// Un solo nome vuoto se il motore non ha schemi.
+    pub names: Vec<String>,
+    /// Schema che non serve scrivere nei nomi; vuoto = sconosciuto.
+    pub default: String,
+}
+
+/// Tabelle e viste di uno schema lette dal database.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tables {
+    pub rows: Vec<(String, TableKind)>,
+    /// Ce n'erano altre oltre il limite di lettura.
+    pub truncated: bool,
+}
+
+/// Cosa manca al completamento ([`Catalog::wanted`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wanted {
+    /// Rami mai letti da chiedere.
+    pub unread: Vec<Branch>,
+    /// Qualcosa che serve è già in lettura.
+    pub loading: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Catalog {
-    /// Schemi in ordine alfabetico, quello predefinito per primo.
-    pub schemas: Vec<Schema>,
+    /// Schemi in ordine alfabetico, quello predefinito per primo. Dietro `Arc`: il catalogo si
+    /// copia a ogni ramo letto, gli schemi che non cambiano no.
+    pub schemas: Vec<Arc<Schema>>,
     /// Schema che non serve scrivere nei nomi (`main` per SQLite); vuoto = sconosciuto.
     pub default_schema: String,
-    /// Oltre i limiti di lettura: tabelle o colonne non tutte caricate.
-    pub truncated: bool,
 }
-
-/// Una tabella o vista letta dal catalogo: (schema, nome, tipo).
-pub type TableRow = (String, String, TableKind);
-/// Una colonna letta dal catalogo: (schema, tabella, colonna, tipo), in ordine di definizione.
-pub type ColumnRow = (String, String, String, String);
 
 fn ci_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b))
 }
 
+/// Aggiunge a `out` il ramo `b` se il suo contenuto `l` non è ancora arrivato.
+fn want<T>(l: &Load<T>, b: impl FnOnce() -> Branch, out: &mut Wanted) {
+    match l {
+        Load::Unread => {
+            let b = b();
+            if !out.unread.contains(&b) {
+                out.unread.push(b);
+            }
+        }
+        Load::Loading => out.loading = true,
+        Load::Ready(_) | Load::Failed(_) => {}
+    }
+}
+
 impl Catalog {
-    /// Costruisce il catalogo dalle righe lette: schemi e tabelle in ordine alfabetico (senza
-    /// distinguere maiuscole, lo schema predefinito per primo), colonne nell'ordine dato. Le
-    /// colonne di tabelle non elencate si scartano.
-    pub fn build(tables: Vec<TableRow>, columns: Vec<ColumnRow>, default_schema: &str, truncated: bool) -> Catalog {
-        use std::collections::{HashMap, HashSet};
-        // Indici per nome: con decine di migliaia di tabelle e centinaia di migliaia di colonne
-        // una ricerca lineare per ogni riga costerebbe secondi.
-        let mut schemas: Vec<Schema> = Vec::new();
-        let mut by_schema: HashMap<String, usize> = HashMap::new();
-        let mut seen: HashSet<(usize, String)> = HashSet::new();
-        for (s, name, kind) in tables {
-            let i = *by_schema.entry(s.clone()).or_insert_with(|| {
-                schemas.push(Schema { name: s, tables: Vec::new(), lazy: false });
-                schemas.len() - 1
-            });
-            if seen.insert((i, name.clone())) {
-                schemas[i].tables.push(Table { name, kind, columns: Vec::new() });
+    /// Catalogo con i soli nomi degli schemi, tutti da leggere: in ordine alfabetico (senza
+    /// distinguere maiuscole), quello predefinito per primo.
+    pub fn new(s: Schemas) -> Catalog {
+        let def = s.default;
+        let mut names = s.names;
+        names.sort_by(|a, b| (*a != def).cmp(&(*b != def)).then_with(|| ci_cmp(a, b)));
+        names.dedup();
+        Catalog { schemas: names.into_iter().map(|name| Arc::new(Schema { name, ..Default::default() })).collect(), default_schema: def }
+    }
+
+    fn schema_mut(&mut self, name: &str) -> Option<&mut Schema> {
+        self.schemas.iter_mut().find(|s| s.name == name).map(Arc::make_mut)
+    }
+
+    fn table_mut(&mut self, schema: &str, table: &str) -> Option<&mut Table> {
+        match &mut self.schema_mut(schema)?.tables {
+            Load::Ready(ts) => ts.iter_mut().find(|t| t.name == table),
+            _ => None,
+        }
+    }
+
+    /// Tabelle e viste dello schema `schema` arrivate: sostituiscono le precedenti, in ordine
+    /// alfabetico e con le colonne da leggere. Niente se lo schema non c'è (più).
+    pub fn set_tables(&mut self, schema: &str, t: Tables) {
+        let Some(s) = self.schema_mut(schema) else { return };
+        let mut seen = std::collections::HashSet::new();
+        let mut tables: Vec<Table> = t.rows.into_iter().filter(|(name, _)| seen.insert(name.clone())).map(|(name, kind)| Table { name, kind, columns: Load::Unread }).collect();
+        tables.sort_by(|a, b| ci_cmp(&a.name, &b.name));
+        s.tables = Load::Ready(tables);
+        s.truncated = t.truncated;
+    }
+
+    /// Colonne (nome, tipo) della tabella arrivate, in ordine di definizione. Niente se la tabella
+    /// non c'è (più).
+    pub fn set_columns(&mut self, schema: &str, table: &str, cols: Vec<(String, String)>) {
+        if let Some(t) = self.table_mut(schema, table) {
+            t.columns = Load::Ready(cols.into_iter().map(|(name, type_name)| CatColumn { name, type_name }).collect());
+        }
+    }
+
+    /// Il ramo è in lettura.
+    pub fn set_loading(&mut self, b: &Branch) {
+        match b {
+            Branch::Tables { schema } => {
+                if let Some(s) = self.schema_mut(schema) {
+                    s.tables = Load::Loading;
+                    s.truncated = false;
+                }
+            }
+            Branch::Columns { schema, table } => {
+                if let Some(t) = self.table_mut(schema, table) {
+                    t.columns = Load::Loading;
+                }
             }
         }
-        let def = default_schema.to_string();
-        schemas.sort_by(|a, b| (a.name != def).cmp(&(b.name != def)).then_with(|| ci_cmp(&a.name, &b.name)));
-        for s in &mut schemas {
-            s.tables.sort_by(|a, b| ci_cmp(&a.name, &b.name));
-        }
-        let mut cat = Catalog { schemas, default_schema: def, truncated };
-        cat.add_columns(columns);
-        cat
     }
 
-    /// Aggiunge le colonne alle tabelle già elencate (le altre si scartano).
-    fn add_columns(&mut self, columns: Vec<ColumnRow>) {
-        use std::collections::HashMap;
-        let mut index: HashMap<(&str, &str), (usize, usize)> = HashMap::new();
-        for (si, s) in self.schemas.iter().enumerate() {
-            for (ti, t) in s.tables.iter().enumerate() {
-                index.insert((s.name.as_str(), t.name.as_str()), (si, ti));
+    /// La lettura del ramo non è riuscita: il resto dell'albero non cambia.
+    pub fn set_failed(&mut self, b: &Branch, msg: &str) {
+        match b {
+            Branch::Tables { schema } => {
+                if let Some(s) = self.schema_mut(schema) {
+                    s.tables = Load::Failed(msg.to_string());
+                    s.truncated = false;
+                }
+            }
+            Branch::Columns { schema, table } => {
+                if let Some(t) = self.table_mut(schema, table) {
+                    t.columns = Load::Failed(msg.to_string());
+                }
             }
         }
-        let mut found: Vec<((usize, usize), CatColumn)> = Vec::with_capacity(columns.len());
-        for (s, t, c, ty) in columns {
-            if let Some(&at) = index.get(&(s.as_str(), t.as_str())) {
-                found.push((at, CatColumn { name: c, type_name: ty }));
-            }
-        }
-        drop(index);
-        for ((si, ti), c) in found {
-            self.schemas[si].tables[ti].columns.push(c);
-        }
     }
 
-    /// Copia del catalogo con le colonne dello schema `schema` lette a parte (righe
-    /// (tabella, colonna, tipo) in ordine di definizione): lo schema non è più `lazy`.
-    pub fn with_columns(&self, schema: &str, columns: Vec<(String, String, String)>) -> Catalog {
-        let mut cat = self.clone();
-        let Some(s) = cat.schemas.iter_mut().find(|s| s.name == schema) else { return cat };
-        s.lazy = false;
-        for t in &mut s.tables {
-            t.columns.clear();
-        }
-        cat.add_columns(columns.into_iter().map(|(t, c, ty)| (schema.to_string(), t, c, ty)).collect());
-        cat
+    /// Schema predefinito: quello dichiarato dal database o l'unico che c'è.
+    fn home_schema(&self) -> Option<&Schema> {
+        let by_name = self.schemas.iter().find(|s| s.name == self.default_schema);
+        by_name.or_else(|| self.schemas.first().filter(|_| self.schemas.len() == 1)).map(Arc::as_ref)
     }
 
-    /// Segna come `lazy` (colonne da leggere quando servono) gli schemi diversi da `loaded`.
-    pub fn lazy_except(mut self, loaded: &str) -> Catalog {
-        for s in &mut self.schemas {
-            s.lazy = s.name != loaded;
-        }
-        self
+    /// Schema per nome, senza distinguere maiuscole.
+    fn schema_ci(&self, name: &str) -> Option<&Schema> {
+        self.schemas.iter().find(|s| !s.name.is_empty() && s.name.eq_ignore_ascii_case(name)).map(Arc::as_ref)
     }
 
-    /// Tabelle e viste in tutto il catalogo.
-    pub fn table_count(&self) -> usize {
-        self.schemas.iter().map(|s| s.tables.len()).sum()
-    }
-
-    /// Colonne lette in tutto il catalogo.
-    pub fn column_count(&self) -> usize {
-        self.schemas.iter().flat_map(|s| &s.tables).map(|t| t.columns.len()).sum()
-    }
-
-    /// Schemi `lazy` di cui servono le colonne per il completamento in `ctx` con le tabelle
-    /// `refs` dell'istruzione: quelli delle tabelle citate (o di quella prima del punto).
-    pub fn columns_wanted(&self, ctx: &Ctx, refs: &[TableRef]) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        let mut want = |schema: Option<&str>, table: &str| {
-            if let Some((s, _)) = self.find_table(schema, table)
-                && s.lazy
-                && !out.contains(&s.name)
-            {
-                out.push(s.name.clone());
-            }
-        };
+    /// Cosa manca al completamento in `ctx` con le tabelle `refs` dell'istruzione: dopo `alias.` o
+    /// `tabella.` le colonne di quella tabella, dopo `schema.` le sue tabelle; altrimenti le colonne
+    /// delle tabelle citate e le tabelle dello schema predefinito. Le colonne si chiedono solo dopo
+    /// l'elenco delle tabelle del loro schema. Rami in lettura o falliti non si chiedono di nuovo;
+    /// mai tutti gli schemi in cerca di un nome.
+    pub fn wanted(&self, ctx: &Ctx, refs: &[TableRef]) -> Wanted {
+        let mut out = Wanted::default();
         match ctx.qualifier.as_deref() {
             Some(q) => match refs.iter().find(|r| r.alias.eq_ignore_ascii_case(q)) {
-                Some(r) => want(r.schema.as_deref(), &r.table),
-                None => want(None, q),
+                Some(r) => self.want_columns(r.schema.as_deref(), &r.table, &mut out),
+                None if self.find_table(None, q).is_none() && self.schema_ci(q).is_some() => self.want_tables(self.schema_ci(q), &mut out),
+                None => self.want_columns(None, q, &mut out),
             },
             None => {
                 for r in refs {
-                    want(r.schema.as_deref(), &r.table);
+                    self.want_columns(r.schema.as_deref(), &r.table, &mut out);
                 }
+                self.want_tables(self.home_schema(), &mut out);
             }
         }
         out
     }
 
-    /// Tabella per nome (senza distinguere maiuscole), nello schema `schema` se dato; senza
-    /// schema si preferisce quello predefinito, poi il primo che la contiene.
+    fn want_tables(&self, s: Option<&Schema>, out: &mut Wanted) {
+        if let Some(s) = s {
+            want(&s.tables, || Branch::Tables { schema: s.name.clone() }, out);
+        }
+    }
+
+    /// Colonne di una tabella citata se il suo schema è già letto, altrimenti le tabelle dello schema.
+    fn want_columns(&self, schema: Option<&str>, table: &str, out: &mut Wanted) {
+        match self.find_table(schema, table) {
+            Some((s, t)) => want(&t.columns, || Branch::Columns { schema: s.name.clone(), table: t.name.clone() }, out),
+            None => self.want_tables(schema.map_or_else(|| self.home_schema(), |s| self.schema_ci(s)), out),
+        }
+    }
+
+    /// Tabella già letta per nome (senza distinguere maiuscole), nello schema `schema` se dato;
+    /// senza schema si preferisce quello predefinito, poi il primo che la contiene.
     pub fn find_table(&self, schema: Option<&str>, name: &str) -> Option<(&Schema, &Table)> {
         fn in_schema<'a>(s: &'a Schema, name: &str) -> Option<&'a Table> {
-            s.tables.iter().find(|t| t.name.eq_ignore_ascii_case(name))
+            s.tables.ready()?.iter().find(|t| t.name.eq_ignore_ascii_case(name))
         }
         if let Some(sn) = schema {
             let s = self.schemas.iter().find(|s| s.name.eq_ignore_ascii_case(sn))?;
-            return in_schema(s, name).map(|t| (s, t));
+            return in_schema(s, name).map(|t| (s.as_ref(), t));
         }
-        let mut order: Vec<&Schema> = self.schemas.iter().collect();
-        order.sort_by_key(|s| s.name != self.default_schema);
-        order.into_iter().find_map(|s| in_schema(s, name).map(|t| (s, t)))
-    }
-
-    /// Quante tabelle hanno questo nome (in schemi diversi).
-    fn same_name(&self, name: &str) -> usize {
-        self.schemas.iter().filter(|s| s.tables.iter().any(|t| t.name.eq_ignore_ascii_case(name))).count()
+        // Lo schema predefinito, se c'è, è il primo.
+        self.schemas.iter().find_map(|s| in_schema(s, name).map(|t| (s.as_ref(), t)))
     }
 
     /// Nome da scrivere nella query per la tabella `table` dello schema `schema`: con lo schema
@@ -231,6 +313,17 @@ impl Catalog {
         } else {
             format!("{}.{t}", quote_ident(schema, quote))
         }
+    }
+
+    /// Ramo a cui appartiene la riga `n` dell'albero: quello che apre (schema, tabella) o quello in
+    /// cui si trova (colonna, avviso).
+    pub fn branch(&self, n: &Node) -> Option<Branch> {
+        let s = self.schemas.get(n.schema)?;
+        if matches!(n.kind, NodeKind::Schema | NodeKind::Note { in_table: false, .. }) {
+            return Some(Branch::Tables { schema: s.name.clone() });
+        }
+        let t = s.tables.ready()?.get(n.table)?;
+        Some(Branch::Columns { schema: s.name.clone(), table: t.name.clone() })
     }
 }
 
@@ -296,11 +389,24 @@ pub fn select_first(style: LimitStyle, table: &str, n: u32) -> String {
 
 // ---------- righe dell'albero ----------
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Avviso mostrato come riga dentro un ramo aperto.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Note {
+    Loading,
+    /// Ramo letto e vuoto.
+    Empty,
+    /// Elenco delle tabelle tagliato al limite di lettura.
+    Truncated,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeKind {
     Schema,
     Table(TableKind),
     Column,
+    /// `in_table`: l'avviso riguarda le colonne di una tabella, non le tabelle di uno schema.
+    Note { note: Note, in_table: bool },
 }
 
 /// Una riga dell'albero dell'explorer del database.
@@ -315,6 +421,7 @@ pub struct Node {
     /// Chiave stabile per ricordare le righe espanse ([`node_key`]).
     pub key: String,
     pub expanded: bool,
+    /// Si può aprire: schemi e tabelle, anche mai letti (o letti e vuoti).
     pub has_children: bool,
 }
 
@@ -326,31 +433,85 @@ pub fn node_key(schema: &str, table: Option<&str>) -> String {
     }
 }
 
+/// Avviso di un ramo aperto che non ha (ancora) righe da mostrare.
+fn note_of<T>(l: &Load<Vec<T>>) -> Option<Note> {
+    match l {
+        Load::Unread | Load::Loading => Some(Note::Loading),
+        Load::Failed(e) => Some(Note::Failed(e.clone())),
+        Load::Ready(v) => v.is_empty().then_some(Note::Empty),
+    }
+}
+
+/// Uno schema solo non ha una riga: le sue tabelle stanno in cima, sempre aperte.
+fn is_flat(cat: &Catalog) -> bool {
+    cat.schemas.len() <= 1
+}
+
 /// Righe visibili dell'albero: schemi (saltati se ce n'è uno solo), tabelle e viste, colonne
-/// delle tabelle espanse. `expanded` dice se una chiave è espansa.
+/// delle tabelle espanse; nei rami aperti senza righe un avviso (in lettura, vuoto, errore).
+/// `expanded` dice se una chiave è espansa.
 pub fn nodes(cat: &Catalog, expanded: &dyn Fn(&str) -> bool) -> Vec<Node> {
     let mut out = Vec::new();
-    let flat = cat.schemas.len() <= 1;
+    let flat = is_flat(cat);
+    let note = |depth: usize, schema: usize, table: usize, note: Note, in_table: bool| Node {
+        depth,
+        kind: NodeKind::Note { note, in_table },
+        schema,
+        table,
+        column: 0,
+        key: String::new(),
+        expanded: false,
+        has_children: false,
+    };
     for (si, s) in cat.schemas.iter().enumerate() {
         let mut depth = 0;
         if !flat {
             let key = node_key(&s.name, None);
             let open = expanded(&key);
-            out.push(Node { depth: 0, kind: NodeKind::Schema, schema: si, table: 0, column: 0, key, expanded: open, has_children: !s.tables.is_empty() });
+            out.push(Node { depth: 0, kind: NodeKind::Schema, schema: si, table: 0, column: 0, key, expanded: open, has_children: true });
             if !open {
                 continue;
             }
             depth = 1;
         }
-        for (ti, t) in s.tables.iter().enumerate() {
+        if let Some(n) = note_of(&s.tables) {
+            out.push(note(depth, si, 0, n, false));
+        }
+        for (ti, t) in s.tables.ready().into_iter().flatten().enumerate() {
             let key = node_key(&s.name, Some(&t.name));
             let open = expanded(&key);
-            // Schema `lazy`: le colonne si leggono all'espansione, la freccia c'è comunque.
-            out.push(Node { depth, kind: NodeKind::Table(t.kind), schema: si, table: ti, column: 0, key, expanded: open, has_children: s.lazy || !t.columns.is_empty() });
-            if open {
-                for ci in 0..t.columns.len() {
-                    out.push(Node { depth: depth + 1, kind: NodeKind::Column, schema: si, table: ti, column: ci, key: String::new(), expanded: false, has_children: false });
-                }
+            out.push(Node { depth, kind: NodeKind::Table(t.kind), schema: si, table: ti, column: 0, key, expanded: open, has_children: true });
+            if !open {
+                continue;
+            }
+            if let Some(n) = note_of(&t.columns) {
+                out.push(note(depth + 1, si, ti, n, true));
+            }
+            for ci in 0..t.columns.ready().map_or(0, Vec::len) {
+                out.push(Node { depth: depth + 1, kind: NodeKind::Column, schema: si, table: ti, column: ci, key: String::new(), expanded: false, has_children: false });
+            }
+        }
+        if s.truncated {
+            out.push(note(depth, si, 0, Note::Truncated, false));
+        }
+    }
+    out
+}
+
+/// Rami aperti nell'albero e mai letti (schema unico appena scoperto, rami rimasti espansi dopo
+/// «Aggiorna»): gli unici da leggere senza un click.
+pub fn open_unread(cat: &Catalog, expanded: &dyn Fn(&str) -> bool) -> Vec<Branch> {
+    let mut out = Vec::new();
+    for s in &cat.schemas {
+        if !is_flat(cat) && !expanded(&node_key(&s.name, None)) {
+            continue;
+        }
+        if s.tables.is_unread() {
+            out.push(Branch::Tables { schema: s.name.clone() });
+        }
+        for t in s.tables.ready().into_iter().flatten() {
+            if t.columns.is_unread() && expanded(&node_key(&s.name, Some(&t.name))) {
+                out.push(Branch::Columns { schema: s.name.clone(), table: t.name.clone() });
             }
         }
     }
@@ -517,15 +678,16 @@ fn starts_ci(s: &str, prefix: &str) -> bool {
 
 /// Voci del completamento per il contesto `ctx` con le tabelle `refs` dell'istruzione:
 /// - dopo `alias.` o `tabella.`: le colonne di quella tabella; dopo `schema.`: le sue tabelle;
-/// - altrimenti: le colonne delle tabelle citate, poi le tabelle e gli schemi che iniziano con il
-///   prefisso.
+/// - altrimenti: le colonne delle tabelle citate, poi le tabelle (con lo schema davanti se non è
+///   quello predefinito) e gli schemi che iniziano con il prefisso.
 ///
+/// Solo da ciò che è già stato letto: cosa manca lo dice [`Catalog::wanted`].
 /// Senza distinguere maiuscole; la voce identica al prefisso da sola non si propone.
 pub fn candidates(cat: &Catalog, ctx: &Ctx, refs: &[TableRef], quote: (char, char)) -> Vec<Candidate> {
     let p = ctx.prefix.as_str();
     let mut out: Vec<Candidate> = Vec::new();
     let col = |out: &mut Vec<Candidate>, t: &Table, with_table: bool| {
-        let mut cols: Vec<&CatColumn> = t.columns.iter().filter(|c| starts_ci(&c.name, p)).collect();
+        let mut cols: Vec<&CatColumn> = t.columns.ready().into_iter().flatten().filter(|c| starts_ci(&c.name, p)).collect();
         cols.sort_by(|a, b| ci_cmp(&a.name, &b.name));
         for c in cols {
             if out.iter().any(|x| x.kind == CandKind::Column && x.label == c.name) {
@@ -539,8 +701,8 @@ pub fn candidates(cat: &Catalog, ctx: &Ctx, refs: &[TableRef], quote: (char, cha
         let by_alias = refs.iter().find(|r| r.alias.eq_ignore_ascii_case(q)).and_then(|r| cat.find_table(r.schema.as_deref(), &r.table));
         if let Some((_, t)) = by_alias.or_else(|| cat.find_table(None, q)) {
             col(&mut out, t, false);
-        } else if let Some(s) = cat.schemas.iter().find(|s| !s.name.is_empty() && s.name.eq_ignore_ascii_case(q)) {
-            for t in s.tables.iter().filter(|t| starts_ci(&t.name, p)) {
+        } else if let Some(s) = cat.schema_ci(q) {
+            for t in s.tables.ready().into_iter().flatten().filter(|t| starts_ci(&t.name, p)) {
                 out.push(Candidate { text: quote_ident(&t.name, quote), label: t.name.clone(), detail: s.name.clone(), kind: CandKind::Table(t.kind) });
             }
         }
@@ -550,11 +712,11 @@ pub fn candidates(cat: &Catalog, ctx: &Ctx, refs: &[TableRef], quote: (char, cha
                 col(&mut out, t, refs.len() > 1);
             }
         }
-        let mut tables: Vec<(&Schema, &Table)> = cat.schemas.iter().flat_map(|s| s.tables.iter().map(move |t| (s, t))).filter(|(_, t)| starts_ci(&t.name, p)).collect();
+        let mut tables: Vec<(&Schema, &Table)> =
+            cat.schemas.iter().flat_map(|s| s.tables.ready().into_iter().flatten().map(move |t| (s.as_ref(), t))).filter(|(_, t)| starts_ci(&t.name, p)).collect();
         tables.sort_by(|a, b| ci_cmp(&a.1.name, &b.1.name));
         for (s, t) in tables {
-            let text = if cat.same_name(&t.name) > 1 { cat.qualified(&s.name, &t.name, quote) } else { quote_ident(&t.name, quote) };
-            out.push(Candidate { text, label: t.name.clone(), detail: s.name.clone(), kind: CandKind::Table(t.kind) });
+            out.push(Candidate { text: cat.qualified(&s.name, &t.name, quote), label: t.name.clone(), detail: s.name.clone(), kind: CandKind::Table(t.kind) });
         }
         for s in cat.schemas.iter().filter(|s| !s.name.is_empty() && cat.schemas.len() > 1 && starts_ci(&s.name, p)) {
             out.push(Candidate { text: quote_ident(&s.name, quote), label: s.name.clone(), detail: String::new(), kind: CandKind::Schema });
@@ -572,22 +734,38 @@ mod tests {
     use super::*;
     use crate::entity::sql::{Auth, SqlConnection};
 
+    fn schemas(names: &[&str], default: &str) -> Catalog {
+        Catalog::new(Schemas { names: names.iter().map(|s| s.to_string()).collect(), default: default.into() })
+    }
+
+    fn tables(rows: &[(&str, TableKind)]) -> Tables {
+        Tables { rows: rows.iter().map(|(n, k)| (n.to_string(), *k)).collect(), truncated: false }
+    }
+
+    fn cols(c: &[(&str, &str)]) -> Vec<(String, String)> {
+        c.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect()
+    }
+
+    fn tb(schema: &str) -> Branch {
+        Branch::Tables { schema: schema.into() }
+    }
+
+    fn co(schema: &str, table: &str) -> Branch {
+        Branch::Columns { schema: schema.into(), table: table.into() }
+    }
+
+    /// Due schemi con le tabelle lette e le colonne di due tabelle.
     fn cat() -> Catalog {
-        let t = |s: &str, n: &str, k| (s.to_string(), n.to_string(), k);
-        let c = |s: &str, t: &str, n: &str, ty: &str| (s.to_string(), t.to_string(), n.to_string(), ty.to_string());
-        Catalog::build(
-            vec![t("sales", "Ordini", TableKind::Table), t("dbo", "clienti", TableKind::Table), t("dbo", "v_ordini", TableKind::View), t("sales", "clienti", TableKind::Table)],
-            vec![
-                c("dbo", "clienti", "id", "int"),
-                c("dbo", "clienti", "nome", "nvarchar(80)"),
-                c("sales", "Ordini", "id", "int"),
-                c("sales", "Ordini", "cliente_id", "int"),
-                c("sales", "Ordini", "order", "int"),
-                c("x", "fantasma", "a", "int"),
-            ],
-            "dbo",
-            false,
-        )
+        let mut c = schemas(&["sales", "dbo"], "dbo");
+        c.set_tables("sales", tables(&[("Ordini", TableKind::Table), ("clienti", TableKind::Table)]));
+        c.set_tables("dbo", tables(&[("v_ordini", TableKind::View), ("clienti", TableKind::Table)]));
+        c.set_columns("dbo", "clienti", cols(&[("id", "int"), ("nome", "nvarchar(80)")]));
+        c.set_columns("sales", "Ordini", cols(&[("id", "int"), ("cliente_id", "int"), ("order", "int")]));
+        c
+    }
+
+    fn keys(open: &[String]) -> impl Fn(&str) -> bool + '_ {
+        move |k| open.iter().any(|o| o == k)
     }
 
     #[test]
@@ -607,14 +785,40 @@ mod tests {
     }
 
     #[test]
-    fn build_sorts_and_drops_orphans() {
+    fn branches_fill_in_order_and_ignore_orphans() {
+        let mut c = schemas(&["sales", "Alfa", "dbo", "sales"], "dbo");
+        // Schema predefinito per primo, senza doppioni, niente letto.
+        assert_eq!(c.schemas.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["dbo", "Alfa", "sales"]);
+        assert!(c.schemas.iter().all(|s| s.tables.is_unread()));
+        // Uno schema si legge senza toccare gli altri; tabelle in ordine e senza doppioni.
+        c.set_tables("sales", tables(&[("Ordini", TableKind::Table), ("clienti", TableKind::Table), ("Ordini", TableKind::Table)]));
+        assert_eq!(c.schemas[2].tables.ready().unwrap().iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["clienti", "Ordini"]);
+        assert!(c.schemas[0].tables.is_unread());
+        assert!(c.find_table(Some("SALES"), "ordini").unwrap().1.columns.is_unread());
+        // Un errore resta sul suo ramo.
+        c.set_failed(&co("sales", "Ordini"), "no");
+        c.set_failed(&tb("dbo"), "negato");
+        assert_eq!(c.find_table(None, "ordini").unwrap().1.columns, Load::Failed("no".into()));
+        assert_eq!(c.schemas[0].tables, Load::Failed("negato".into()));
+        assert!(c.find_table(None, "clienti").unwrap().1.columns.is_unread());
+        // Risposte per rami che non ci sono più: nessun effetto.
+        let before = c.clone();
+        c.set_tables("sparito", tables(&[("t", TableKind::Table)]));
+        c.set_columns("sales", "fantasma", cols(&[("a", "int")]));
+        c.set_columns("dbo", "clienti", cols(&[("a", "int")]));
+        c.set_loading(&co("dbo", "clienti"));
+        assert_eq!(c, before);
+        // Rileggere uno schema azzera le sue colonne.
+        c.set_columns("sales", "clienti", cols(&[("id", "int")]));
+        c.set_loading(&tb("sales"));
+        assert_eq!(c.schemas[2].tables, Load::Loading);
+        c.set_tables("sales", tables(&[("clienti", TableKind::Table)]));
+        assert!(c.find_table(None, "clienti").unwrap().1.columns.is_unread());
+
         let c = cat();
-        assert_eq!(c.schemas.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["dbo", "sales"]);
-        assert_eq!(c.schemas[0].tables.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["clienti", "v_ordini"]);
-        assert_eq!(c.schemas[1].tables.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["clienti", "Ordini"]);
         assert_eq!(c.find_table(None, "CLIENTI").map(|(s, _)| s.name.as_str()), Some("dbo"));
         assert_eq!(c.find_table(Some("sales"), "clienti").map(|(s, _)| s.name.as_str()), Some("sales"));
-        assert_eq!(c.find_table(None, "ordini").unwrap().1.columns.len(), 3);
+        assert_eq!(c.find_table(None, "ordini").unwrap().1.columns.ready().map(Vec::len), Some(3));
         assert!(c.find_table(None, "fantasma").is_none());
     }
 
@@ -648,52 +852,114 @@ mod tests {
         assert_eq!(none.len(), 2);
         assert!(none.iter().all(|n| n.kind == NodeKind::Schema && !n.expanded));
         let open = [node_key("dbo", None), node_key("dbo", Some("clienti"))];
-        let v = nodes(&c, &|k| open.iter().any(|o| o == k));
-        let kinds: Vec<(usize, NodeKind)> = v.iter().map(|n| (n.depth, n.kind)).collect();
+        let v = nodes(&c, &keys(&open));
+        let kinds: Vec<(usize, NodeKind)> = v.iter().map(|n| (n.depth, n.kind.clone())).collect();
         assert_eq!(
             kinds,
             [(0, NodeKind::Schema), (1, NodeKind::Table(TableKind::Table)), (2, NodeKind::Column), (2, NodeKind::Column), (1, NodeKind::Table(TableKind::View)), (0, NodeKind::Schema)]
         );
-        assert!(!v[4].has_children);
-        // Uno schema solo: tabelle in cima, senza la riga dello schema.
-        let single = Catalog::build(vec![("main".into(), "t".into(), TableKind::Table)], vec![], "main", false);
-        let v = nodes(&single, &|_| false);
-        assert_eq!((v.len(), v[0].depth, v[0].kind), (1, 0, NodeKind::Table(TableKind::Table)));
+        // Colonne mai lette: la freccia c'è comunque.
+        assert!(v[4].has_children);
+        assert_eq!(c.branch(&v[0]), Some(tb("dbo")));
+        assert_eq!(c.branch(&v[4]), Some(co("dbo", "v_ordini")));
+        assert_eq!(c.branch(&v[2]), Some(co("dbo", "clienti")));
     }
 
     #[test]
-    fn lazy_schemas_get_their_columns_later() {
-        let c = cat().lazy_except("dbo");
-        assert!(!c.schemas[0].lazy && c.schemas[1].lazy);
-        assert_eq!((c.table_count(), c.column_count()), (4, 5));
-        // Tabella di uno schema lazy: espandibile anche senza colonne.
-        let open = [node_key("sales", None)];
-        let v = nodes(&c, &|k| open.iter().any(|o| o == k));
-        assert!(v.iter().filter(|n| matches!(n.kind, NodeKind::Table(_)) && n.schema == 1).all(|n| n.has_children));
-        // Completamento su una tabella dello schema lazy: servono le sue colonne.
-        let refs = table_refs("select from sales.clienti x, clienti");
-        let ctx = Ctx { prefix: String::new(), start: 0, qualifier: None };
-        assert_eq!(c.columns_wanted(&ctx, &refs), ["sales"]);
-        let q = Ctx { prefix: String::new(), start: 0, qualifier: Some("x".into()) };
-        assert_eq!(c.columns_wanted(&q, &refs), ["sales"]);
-        let q = Ctx { prefix: String::new(), start: 0, qualifier: Some("clienti".into()) };
-        assert!(c.columns_wanted(&q, &refs).is_empty());
-        // Le colonne arrivano: lo schema non è più lazy, le vecchie si sostituiscono.
-        let rows = vec![("clienti".to_string(), "id".to_string(), "NUMBER".to_string()), ("assente".into(), "x".into(), "y".into())];
-        let c2 = c.with_columns("sales", rows);
-        assert!(!c2.schemas[1].lazy);
-        assert_eq!(c2.find_table(Some("sales"), "clienti").unwrap().1.columns.len(), 1);
-        assert!(c2.find_table(Some("sales"), "Ordini").unwrap().1.columns.is_empty());
-        assert!(c2.columns_wanted(&ctx, &refs).is_empty());
+    fn open_branches_show_their_state() {
+        let note = |n: &Node| match &n.kind {
+            NodeKind::Note { note, in_table } => Some((n.depth, note.clone(), *in_table)),
+            _ => None,
+        };
+        let mut c = schemas(&["a", "b"], "");
+        // Più schemi: chiusi, con la freccia, e niente da leggere finché non si aprono.
+        let v = nodes(&c, &|_| false);
+        assert!(v.len() == 2 && v.iter().all(|n| n.has_children));
+        assert!(open_unread(&c, &|_| false).is_empty());
+        let open = [node_key("a", None), node_key("a", Some("t")), node_key("b", Some("x"))];
+        assert_eq!(open_unread(&c, &keys(&open)), [tb("a")]);
+        c.set_loading(&tb("a"));
+        assert!(open_unread(&c, &keys(&open)).is_empty());
+        let v = nodes(&c, &keys(&open));
+        assert_eq!((v.len(), note(&v[1])), (3, Some((1, Note::Loading, false))));
+        assert_eq!(c.branch(&v[1]), Some(tb("a")));
+        c.set_failed(&tb("a"), "negato");
+        // Un errore si vede e non si richiede da sé.
+        assert!(open_unread(&c, &keys(&open)).is_empty());
+        assert_eq!(note(&nodes(&c, &keys(&open))[1]), Some((1, Note::Failed("negato".into()), false)));
+        c.set_tables("a", Tables::default());
+        assert_eq!(note(&nodes(&c, &keys(&open))[1]), Some((1, Note::Empty, false)));
+        // Tabella rimasta espansa: si leggono solo le sue colonne.
+        c.set_tables("a", Tables { truncated: true, ..tables(&[("t", TableKind::Table), ("u", TableKind::Table)]) });
+        assert_eq!(open_unread(&c, &keys(&open)), [co("a", "t")]);
+        c.set_columns("a", "t", Vec::new());
+        let v = nodes(&c, &keys(&open));
+        assert_eq!(note(&v[2]), Some((2, Note::Empty, true)));
+        assert_eq!(c.branch(&v[2]), Some(co("a", "t")));
+        assert_eq!(note(&v[4]), Some((1, Note::Truncated, false)));
     }
 
     #[test]
-    fn build_is_fast_on_big_catalogs() {
-        let tables: Vec<TableRow> = (0..20_000).map(|i| (format!("S{}", i % 50), format!("T{i}"), TableKind::Table)).collect();
-        let columns: Vec<ColumnRow> = (0..200_000).map(|i| (format!("S{}", (i / 10) % 50), format!("T{}", i / 10), format!("C{i}"), "int".into())).collect();
+    fn single_schema_is_flat_and_always_open() {
+        for name in ["main", ""] {
+            let mut c = schemas(&[name], name);
+            assert_eq!(open_unread(&c, &|_| false), [tb(name)]);
+            let v = nodes(&c, &|_| false);
+            assert_eq!((v.len(), v[0].depth, v[0].kind.clone()), (1, 0, NodeKind::Note { note: Note::Loading, in_table: false }));
+            c.set_tables(name, tables(&[("t", TableKind::Table)]));
+            // Le tabelle in cima, senza la riga dello schema; mai le colonne in anticipo.
+            let v = nodes(&c, &|_| false);
+            assert_eq!((v.len(), v[0].depth, v[0].kind.clone()), (1, 0, NodeKind::Table(TableKind::Table)));
+            assert!(open_unread(&c, &|_| false).is_empty());
+        }
+        assert!(nodes(&Catalog::default(), &|_| true).is_empty());
+    }
+
+    #[test]
+    fn completion_asks_only_what_it_needs() {
+        let ctx = |qual: Option<&str>| Ctx { prefix: String::new(), start: 0, qualifier: qual.map(str::to_string) };
+        let mut c = schemas(&["dbo", "sales", "hr"], "dbo");
+        // Senza contesto: le tabelle dello schema predefinito, mai quelle di tutti.
+        assert_eq!(c.wanted(&ctx(None), &[]).unread, [tb("dbo")]);
+        assert_eq!(c.wanted(&ctx(Some("SALES")), &[]).unread, [tb("sales")]);
+        // Tabella citata con lo schema: prima l'elenco delle tabelle, poi le sue sole colonne.
+        let refs = table_refs("select from sales.clienti x, ordini");
+        assert_eq!(c.wanted(&ctx(Some("x")), &refs).unread, [tb("sales")]);
+        assert_eq!(c.wanted(&ctx(None), &refs).unread, [tb("sales"), tb("dbo")]);
+        // In lettura: non si richiede, ma si aspetta.
+        c.set_loading(&tb("sales"));
+        assert_eq!(c.wanted(&ctx(Some("x")), &refs), Wanted { unread: Vec::new(), loading: true });
+        c.set_tables("sales", tables(&[("CLIENTI", TableKind::Table), ("altra", TableKind::Table)]));
+        assert_eq!(c.wanted(&ctx(Some("x")), &refs).unread, [co("sales", "CLIENTI")]);
+        // Un errore non si richiede a ogni tasto.
+        c.set_failed(&co("sales", "CLIENTI"), "no");
+        assert_eq!(c.wanted(&ctx(Some("x")), &refs), Wanted::default());
+        c.set_failed(&tb("dbo"), "no");
+        assert!(c.wanted(&ctx(None), &refs).unread.is_empty());
+        c.set_tables("dbo", tables(&[("ordini", TableKind::Table)]));
+        assert_eq!(c.wanted(&ctx(None), &refs).unread, [co("dbo", "ordini")]);
+        assert_eq!(c.wanted(&ctx(Some("ordini")), &[]).unread, [co("dbo", "ordini")]);
+        // Nomi sconosciuti: niente altri schemi letti per cercarli.
+        assert!(c.wanted(&ctx(Some("boh")), &refs).unread.is_empty());
+        assert!(c.wanted(&ctx(Some("z")), &table_refs("select from manca z")).unread.is_empty());
+        // Schema predefinito sconosciuto: si usa l'unico che c'è, altrimenti niente.
+        assert!(schemas(&["a", "b"], "").wanted(&ctx(None), &table_refs("select from t")).unread.is_empty());
+        assert_eq!(schemas(&["a"], "").wanted(&ctx(None), &[]).unread, [tb("a")]);
+        assert_eq!(schemas(&[""], "").wanted(&ctx(None), &[]).unread, [tb("")]);
+    }
+
+    #[test]
+    fn big_schemas_are_fast() {
+        let rows: Vec<(String, TableKind)> = (0..20_000).map(|i| (format!("T{i}"), TableKind::Table)).collect();
         let t0 = std::time::Instant::now();
-        let c = Catalog::build(tables, columns, "S0", false);
-        assert_eq!((c.table_count(), c.column_count()), (20_000, 200_000));
+        let mut c = schemas(&["S0", "S1"], "S0");
+        c.set_tables("S0", Tables { rows, truncated: false });
+        let shared = c.clone();
+        c.set_tables("S1", tables(&[("t", TableKind::Table)]));
+        // Gli schemi che non cambiano non si copiano.
+        assert!(Arc::ptr_eq(&c.schemas[0], &shared.schemas[0]));
+        // Due schemi e, per ogni tabella aperta, la sua riga e quella dell'avviso.
+        assert_eq!(nodes(&c, &|_| true).len(), 2 + 2 * 20_001);
         assert!(t0.elapsed().as_secs() < 5, "{:?}", t0.elapsed());
     }
 
@@ -748,6 +1014,8 @@ mod tests {
         assert_eq!(v.iter().map(|x| (x.label.as_str(), x.kind)).collect::<Vec<_>>(), [("sales", CandKind::Schema)]);
         // La sola voce uguale al prefisso non si propone.
         assert!(candidates(&c, &ctx("v_ordini", None), &[], q).is_empty());
+        // Tabelle di altri schemi già letti: con lo schema davanti.
+        assert_eq!(candidates(&c, &ctx("ord", None), &[], q)[0].text, "sales.Ordini");
         // Tabella non citata ma scritta per nome prima del punto.
         assert_eq!(candidates(&c, &ctx("n", Some("clienti")), &[], q).len(), 1);
     }

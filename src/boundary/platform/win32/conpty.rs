@@ -163,6 +163,12 @@ impl Pty {
         (&self.input).write_all(bytes)
     }
 
+    /// Copia dell'estremo di scrittura, per un thread che invia molti dati (caricamento di file)
+    /// senza bloccare la UI.
+    pub fn input_writer(&self) -> io::Result<File> {
+        self.input.try_clone()
+    }
+
     pub fn resize(&self, cols: u16, rows: u16) {
         // SAFETY: `hpc` resta valida finché esiste `self`.
         let _ = unsafe { ResizePseudoConsole(self.hpc, coord(cols, rows)) };

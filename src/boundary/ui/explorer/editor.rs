@@ -145,6 +145,8 @@ pub struct Editor {
     pub root: Option<PathBuf>,
     /// Barra SQL e risultati dei file `.sql`.
     pub sql: Option<Box<SqlPanel>>,
+    /// Messaggio breve nella barra di stato (esito di `Ctrl+Shift+L`): testo ed errore sì/no; sparisce al prossimo tasto.
+    pub note: Option<(String, bool)>,
 }
 
 /// Legge il file e lo valida: (testo, aveva CRLF, aveva BOM).
@@ -235,6 +237,7 @@ impl Editor {
             form: None,
             root: None,
             sql: (lang == Lang::Sql).then(|| Box::new(SqlPanel::new(path))),
+            note: None,
         })
     }
 
@@ -261,6 +264,7 @@ impl Editor {
             form: None,
             root: None,
             sql: None,
+            note: None,
         }
     }
 
@@ -518,6 +522,47 @@ impl Editor {
         }
     }
 
+    /// `Ctrl+Shift+L`: formatta il documento, o la selezione (`entity::text::format`), con un solo
+    /// passo di annulla. Non salva. Senza effetto in sola lettura e fuori dalla modifica.
+    pub fn format_doc(&mut self) {
+        use crate::entity::i18n::tr;
+        use crate::entity::text::format as fmt;
+        if self.readonly || !self.editing() {
+            return;
+        }
+        let b = &mut self.buf;
+        let sel = b.has_sel();
+        let last = b.lines.len() - 1;
+        let (mut a, z) = if sel { b.sel() } else { (Pos::default(), Pos::new(last, b.lines[last].len())) };
+        // Un frammento che parte nel rientro comincia dall'inizio della riga e ne conserva il rientro.
+        let line = &b.lines[a.line];
+        let lead: String = line.chars().take_while(|c| c.is_whitespace()).collect();
+        let prefix_ws = line[..a.col].trim().is_empty();
+        if sel && prefix_ws {
+            a.col = 0;
+        }
+        let old = b.text_range(a, z);
+        let opts = fmt::Options { tabs: self.unit == "\t" };
+        match fmt::format(&old, self.lang, &opts) {
+            Ok(new) => {
+                let new = if sel { fmt::indent_lines(&new, &lead, prefix_ws) } else { new };
+                let msg = if !b.replace_mapped(a, z, &new, sel) {
+                    "Già formattato"
+                } else if sel {
+                    "Selezione formattata"
+                } else {
+                    "Documento formattato"
+                };
+                self.note = Some((tr(msg).to_string(), false));
+                self.ensure_visible();
+            }
+            Err(e) => {
+                let e = if sel { e.shifted(a.line) } else { e };
+                self.note = Some((e.message(), true));
+            }
+        }
+    }
+
     pub fn open_find(&mut self) {
         if self.mode == Mode::Preview {
             self.mode = Mode::Edit;
@@ -547,6 +592,7 @@ impl Editor {
 
     /// Tasto premuto (codice virtuale) con l'editor attivo.
     pub fn key(&mut self, vk: u16, ctrl: bool, shift: bool, alt: bool) -> KeyOut {
+        self.note = None;
         // AltGr (= Ctrl+Alt) produce caratteri: [ ] { } @ # sulla tastiera italiana.
         if ctrl && alt {
             return KeyOut::Char;
@@ -1006,7 +1052,9 @@ impl Editor {
                 left.push_str(&crate::entity::i18n::fill("{} selezionati", &[&n.to_string()]));
             }
         }
-        if self.editing() {
+        if let Some((msg, err)) = &self.note {
+            d.ui_text(msg, s.x + 12.0, s.y + 3.0, s.w * 0.6, s.h, hex(if *err { t.ansi[1] } else { t.accent }));
+        } else if self.editing() {
             d.ui_text(&left, s.x + 12.0, s.y + 3.0, s.w / 2.0, s.h, hex(t.muted));
         }
         let right = format!(
@@ -1264,6 +1312,68 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn format_is_one_undo_step_and_keeps_cursor() {
+        let mut e = Editor::scratch("{\"a\":[1,2],\"b\":3}", Lang::Json, false);
+        e.buf.mark_saved();
+        // Cursore davanti alla `b`.
+        e.buf.cursor = Pos::new(0, 11);
+        e.buf.anchor = e.buf.cursor;
+        e.format_doc();
+        assert_eq!(e.buf.text(), "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": 3\n}");
+        assert!(e.buf.modified());
+        assert_eq!(e.note.as_ref().map(|n| n.1), Some(false));
+        let c = e.buf.cursor;
+        assert_eq!(e.buf.lines[c.line][c.col..].chars().next(), Some('"'), "il cursore resta davanti alle virgolette di b");
+        assert!(e.buf.lines[c.line][c.col..].starts_with("\"b\""));
+        // Un solo Ctrl+Z riporta tutto com'era, e il documento non risulta più modificato.
+        e.key(0x5A, true, false, false);
+        assert_eq!(e.buf.text(), "{\"a\":[1,2],\"b\":3}");
+        assert!(!e.buf.modified());
+        // Già formattato: nessun passo di annullamento, nessuna modifica.
+        e.format_doc();
+        e.buf.mark_saved();
+        e.format_doc();
+        assert!(!e.buf.modified());
+        assert_eq!(e.note.as_ref().map(|n| n.0.as_str()), Some("Già formattato"));
+        e.key(0x5A, true, false, false);
+        assert_eq!(e.buf.text(), "{\"a\":[1,2],\"b\":3}", "l'unico passo è il primo formato");
+    }
+
+    #[test]
+    fn format_selection_only_and_errors_keep_text() {
+        let mut e = Editor::scratch("x\n  select a,b from t\ny", Lang::Sql, false);
+        e.buf.anchor = Pos::new(1, 2);
+        e.buf.cursor = Pos::new(1, 19);
+        e.format_doc();
+        assert_eq!(e.buf.text(), "x\n  SELECT\n      a,\n      b\n  FROM t\ny");
+        assert!(e.buf.has_sel());
+        assert_eq!(e.buf.selected_text(), "  SELECT\n      a,\n      b\n  FROM t");
+        // Errore: il testo non cambia e il messaggio ha la riga del documento.
+        let mut j = Editor::scratch("{\n  \"a\": 1,\n  \"b\" 2\n}", Lang::Json, false);
+        j.buf.select_all();
+        let before = j.buf.text();
+        j.format_doc();
+        assert_eq!(j.buf.text(), before);
+        assert!(!j.buf.modified());
+        let (msg, err) = j.note.clone().unwrap();
+        assert!(err && msg.contains("riga 3"), "{msg}");
+        // Selezione che parte dalla seconda riga: la riga dell'errore è quella del documento.
+        let mut k = Editor::scratch("a\n{\"a\" 1}", Lang::Json, false);
+        k.buf.anchor = Pos::new(1, 0);
+        k.buf.cursor = Pos::new(1, 7);
+        k.format_doc();
+        assert!(k.note.clone().unwrap().0.contains("riga 2"));
+        // Formato non supportato e sola lettura: niente.
+        let mut r = Editor::scratch("fn main(){}", Lang::Rust, false);
+        r.format_doc();
+        assert!(r.note.clone().unwrap().1);
+        let mut ro = Editor::scratch("{\"a\":1}", Lang::Json, true);
+        ro.format_doc();
+        assert_eq!(ro.buf.text(), "{\"a\":1}");
+        assert!(ro.note.is_none());
+    }
 
     #[test]
     fn eol_roundtrip() {

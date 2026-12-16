@@ -186,6 +186,52 @@ fn install() {
             Err(e) => println!("Codex: impossibile scrivere {}: {e}", codex.display()),
         }
     }
+
+    // opencode: ~/.config/opencode/opencode.json (mcp.<nome>.command, args in un array).
+    let oc_dir = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config")).join("opencode");
+    update_json(&oc_dir.join("opencode.json"), "opencode", &exe, |obj| {
+        let mcp = obj.entry("mcp".to_string()).or_insert_with(|| json!({}));
+        if let Some(m) = mcp.as_object_mut() {
+            m.insert("spritzer".into(), json!({ "type": "local", "command": [exe, "mcp"], "enabled": true }));
+        }
+    });
+    // GitHub Copilot CLI: ~/.copilot/mcp-config.json (COPILOT_HOME o ~/.copilot).
+    let cp_dir = crate::boundary::system::usage::copilot_home().unwrap_or_else(|| home.join(".copilot"));
+    update_json(&cp_dir.join("mcp-config.json"), "GitHub Copilot", &exe, |obj| {
+        let servers = obj.entry("mcpServers".to_string()).or_insert_with(|| json!({}));
+        if let Some(m) = servers.as_object_mut() {
+            m.insert("spritzer".into(), json!({ "command": exe, "args": ["mcp"] }));
+        }
+    });
+}
+
+/// Aggiunge o aggiorna il server MCP «spritzer» in un file JSON di configurazione.
+fn update_json(path: &std::path::Path, tool: &str, exe: &str, apply: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>)) {
+    let current = std::fs::read_to_string(path).ok();
+    let mut root: serde_json::Value = match current.as_deref() {
+        Some(t) if !t.trim().is_empty() => match serde_json::from_str(t) {
+            Ok(v) => v,
+            Err(e) => {
+                println!("{tool}: {} non è JSON valido ({e}): aggiungi a mano il server MCP «spritzer» con comando \"{}\" e argomento \"mcp\"", path.display(), exe);
+                return;
+            }
+        },
+        _ => json!({}),
+    };
+    let Some(obj) = root.as_object_mut() else {
+        println!("{tool}: {} non è un oggetto JSON: aggiungi a mano il server MCP «spritzer»", path.display());
+        return;
+    };
+    apply(obj);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut text = serde_json::to_string_pretty(&root).unwrap_or_default();
+    text.push('\n');
+    match std::fs::write(path, text) {
+        Ok(()) => println!("{tool}: server MCP «spritzer» registrato in {}", path.display()),
+        Err(e) => println!("{tool}: impossibile scrivere {}: {e}", path.display()),
+    }
 }
 
 // ---------- lato app: ponte locale ----------

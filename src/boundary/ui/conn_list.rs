@@ -4,6 +4,7 @@
 //! [`matches`]); qui stanno selezione, scorrimento, tasti, click e disegno.
 
 use super::form::{self, EditKey, LineEdit, Style};
+use super::icons::Icon;
 use crate::boundary::platform::gfx::{Draw, Font, hex};
 use crate::entity::i18n::tr;
 use crate::entity::layout::Rect;
@@ -15,7 +16,8 @@ pub enum Row {
     /// Titolo di un gruppo.
     Header(String),
     /// Voce selezionabile: `key` la identifica per il chiamante.
-    Item { key: usize, label: String, sub: String, swatch: Option<u32>, icon: &'static str },
+    /// `badge`: icona disegnata (motore del database) dopo il `swatch`.
+    Item { key: usize, label: String, sub: String, swatch: Option<u32>, icon: &'static str, badge: Option<Icon> },
 }
 
 impl Row {
@@ -283,7 +285,7 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
             Row::Header(g) => {
                 d.text(g, r.x + 10.0, r.y + 8.0, r.w - 20.0, 18.0, hex(t.accent), Font::Ui);
             }
-            Row::Item { key, label, sub, swatch, icon } => {
+            Row::Item { key, label, sub, swatch, icon, badge } => {
                 let sel = *key == st.sel;
                 let hov = st.hover == Some(Part::Row(*key));
                 if sel {
@@ -299,6 +301,10 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
                 } else if !icon.is_empty() {
                     d.ui_text(icon, x, r.y + 3.0, 16.0, 20.0, hex(t.muted));
                     x += 18.0;
+                }
+                if let Some(b) = badge {
+                    b.draw(d, t, x, r.y + 4.0, 14.0, 1.0);
+                    x += 20.0;
                 }
                 d.text(label, x, r.y + 3.0, r.x + r.w - x - 6.0, 20.0, hex(t.fg), Font::Ui);
                 d.text(sub, r.x + 12.0, r.y + 21.0, r.w - 18.0, 18.0, hex(t.muted), Font::Ui);
@@ -327,7 +333,7 @@ mod tests {
     use super::*;
 
     fn rows() -> Vec<Row> {
-        let item = |key: usize, label: &str| Row::Item { key, label: label.into(), sub: String::new(), swatch: None, icon: "" };
+        let item = |key: usize, label: &str| Row::Item { key, label: label.into(), sub: String::new(), swatch: None, icon: "", badge: None };
         vec![item(0, "Generali"), Row::Header("Clienti".into()), item(1, "a"), item(2, "b"), Row::Header("Altro".into()), item(5, "c")]
     }
 

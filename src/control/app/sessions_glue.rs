@@ -112,10 +112,14 @@ impl App {
         if current.is_none() {
             ungroup = ungroup.disabled();
         }
+        let mut fork = MenuItem::new(ID_FORK, "Fork della sessione");
+        if s.agent == crate::boundary::system::usage::Agent::Copilot {
+            fork = fork.disabled();
+        }
         let menu = Menu {
             items: vec![
                 MenuItem::new(ID_RESUME, "Riprendi la sessione"),
-                MenuItem::new(ID_FORK, "Fork della sessione"),
+                fork,
                 reveal,
                 MenuItem::separator(),
                 MenuItem::new(ID_RENAME, "Rinomina…"),

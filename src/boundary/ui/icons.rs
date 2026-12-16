@@ -9,6 +9,7 @@
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::theme::Theme;
 use crate::entity::geom::Color;
+use crate::entity::sql::Engine;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -18,6 +19,10 @@ pub enum Icon {
     Claude,
     /// Esagono bianco su verde.
     Codex,
+    /// Anello bianco su nero (opencode).
+    OpenCode,
+    /// Lettera bianca su viola (GitHub Copilot).
+    Copilot,
     /// Distribuzione WSL: cerchio col colore della distribuzione e l'iniziale; nome vuoto =
     /// pinguino stilizzato (voce generica «WSL»).
     Distro(String),
@@ -27,8 +32,32 @@ pub enum Icon {
     Template(String),
     /// Connessione SSH: globo bianco (macchina remota) su ardesia.
     Ssh,
-    /// Connessione SQL: cilindro bianco (database) su ambra scura.
-    Database,
+    /// Motore di database (connessioni SQL): forma e colore propri di ogni motore.
+    Sql(Engine),
+}
+
+/// Colore di fondo dell'icona di un motore SQL (richiami ai colori di marca, tutti diversi).
+pub fn engine_color(e: Engine) -> u32 {
+    match e {
+        Engine::SqlServer => 0x6D1F3A,
+        Engine::Postgres => 0x336791,
+        Engine::MySql => 0x00758F,
+        Engine::Oracle => 0xC74634,
+        Engine::Snowflake => 0x1FC0D8,
+        Engine::Databricks => 0xF2711C,
+        Engine::Sqlite => 0x5B9BE0,
+        Engine::Generic => 0x4A5568,
+    }
+}
+
+/// Punti di un arco di ellisse (centro e raggi in frazioni di `s`, angoli in gradi).
+fn arc(cx: f32, cy: f32, rx: f32, ry: f32, a0: f32, a1: f32) -> Vec<(f32, f32)> {
+    (0..=12)
+        .map(|k| {
+            let a = (a0 + (a1 - a0) * k as f32 / 12.0).to_radians();
+            (cx + rx * a.cos(), cy + ry * a.sin())
+        })
+        .collect()
 }
 
 /// Colore di una distribuzione WSL (colori di marca approssimati; le altre da una tavolozza
@@ -100,6 +129,15 @@ impl Icon {
                 d.polyline(&hexagon, white, Some(s * 0.09));
                 d.ellipse(cx, cy, s * 0.08, s * 0.08, white, None);
             }
+            Icon::OpenCode => {
+                d.fill_round(x, y, s, s, r, c(0x111111));
+                d.ellipse(cx, cy, s * 0.27, s * 0.27, white, Some(s * 0.08));
+                d.ellipse(cx, cy, s * 0.08, s * 0.08, white, None);
+            }
+            Icon::Copilot => {
+                d.fill_round(x, y, s, s, r, c(0x8957E5));
+                letter(d, "C", cx, cy, white);
+            }
             Icon::Distro(name) if name.is_empty() => {
                 // Pinguino: corpo scuro, pancia chiara, becco arancione.
                 d.ellipse(cx, cy + s * 0.04, s * 0.32, s * 0.44, c(0x2B2B2B), None);
@@ -138,23 +176,83 @@ impl Icon {
                 d.ellipse(cx, cy, s * 0.14, s * 0.32, white, w);
                 d.polyline(&[(cx - s * 0.32, cy), (cx + s * 0.32, cy)], white, w);
             }
-            Icon::Database => {
-                d.fill_round(x, y, s, s, r, c(0x8A5A12));
-                let w = Some(s * 0.07);
-                let (rx, ry) = (s * 0.27, s * 0.09);
-                let (top, bottom) = (y + s * 0.27, y + s * 0.73);
-                d.ellipse(cx, top, rx, ry, white, w);
-                d.polyline(&[(cx - rx, top), (cx - rx, bottom)], white, w);
-                d.polyline(&[(cx + rx, top), (cx + rx, bottom)], white, w);
-                // Metà inferiore dei due anelli: archi approssimati con spezzate.
-                for yy in [y + s * 0.5, bottom] {
-                    let arc: Vec<(f32, f32)> = (0..=12)
-                        .map(|k| {
-                            let a = std::f32::consts::PI * k as f32 / 12.0;
-                            (cx - rx * a.cos(), yy + ry * a.sin())
-                        })
-                        .collect();
-                    d.polyline(&arc, white, w);
+            Icon::Sql(e) => {
+                let bg = c(engine_color(*e));
+                d.fill_round(x, y, s, s, r, bg);
+                // Punto in frazioni di `s` e liste di punti già scalate.
+                let p = |fx: f32, fy: f32| (x + fx * s, y + fy * s);
+                let pts = |v: Vec<(f32, f32)>| -> Vec<(f32, f32)> { v.into_iter().map(|(fx, fy)| p(fx, fy)).collect() };
+                match e {
+                    Engine::Oracle => {
+                        // Anello ovale orizzontale.
+                        d.ellipse(cx, cy, s * 0.35, s * 0.2, white, Some(s * 0.12));
+                    }
+                    Engine::SqlServer => {
+                        // Tabella: contorno, riga d'intestazione piena e una croce di divisori.
+                        let w = (s * 0.07).max(1.0);
+                        d.outline(x + s * 0.2, y + s * 0.22, s * 0.6, s * 0.56, white, w);
+                        d.fill(x + s * 0.2, y + s * 0.22, s * 0.6, s * 0.15, white);
+                        d.polyline(&[p(0.25, 0.58), p(0.75, 0.58)], white, Some(w));
+                        d.polyline(&[p(0.5, 0.37), p(0.5, 0.74)], white, Some(w));
+                    }
+                    Engine::Postgres => {
+                        // Elefante di fronte: due orecchie, testa staccata da un bordo di fondo, occhi e
+                        // proboscide con la punta piegata.
+                        for side in [-1.0, 1.0] {
+                            d.ellipse(cx + side * s * 0.23, cy - s * 0.1, s * 0.17, s * 0.22, white, None);
+                        }
+                        d.ellipse(cx, cy - s * 0.06, s * 0.22, s * 0.28, bg, None);
+                        d.ellipse(cx, cy - s * 0.08, s * 0.16, s * 0.22, white, None);
+                        d.polyline(&[p(0.5, 0.55), p(0.5, 0.78), p(0.63, 0.82)], white, Some(s * 0.13));
+                        for side in [-1.0, 1.0] {
+                            d.ellipse(cx + side * s * 0.075, cy - s * 0.1, s * 0.035, s * 0.035, bg, None);
+                        }
+                    }
+                    Engine::MySql => {
+                        // Delfino: dorso arcuato, pinna, coda e un'onda sotto.
+                        d.polyline(&[p(0.14, 0.62), p(0.28, 0.4), p(0.5, 0.3), p(0.72, 0.34), p(0.86, 0.46)], white, Some(s * 0.11));
+                        d.polyline(&[p(0.4, 0.34), p(0.36, 0.14), p(0.58, 0.31)], white, None);
+                        d.polyline(&[p(0.14, 0.62), p(0.1, 0.5)], white, Some(s * 0.08));
+                        d.polyline(&[p(0.2, 0.82), p(0.35, 0.72), p(0.5, 0.82), p(0.65, 0.72), p(0.8, 0.82)], white, Some(s * 0.07));
+                    }
+                    Engine::Snowflake => {
+                        // Fiocco a sei raggi, con un punto al centro.
+                        for k in 0..3 {
+                            let a = (k as f32 * 60.0 + 90.0).to_radians();
+                            let (dx, dy) = (a.cos() * s * 0.34, a.sin() * s * 0.34);
+                            d.polyline(&[(cx - dx, cy - dy), (cx + dx, cy + dy)], white, Some(s * 0.085));
+                        }
+                        d.ellipse(cx, cy, s * 0.09, s * 0.09, white, None);
+                    }
+                    Engine::Databricks => {
+                        // Strati sovrapposti: rombo in cima e due chevron sotto.
+                        d.polyline(&[p(0.5, 0.16), p(0.82, 0.34), p(0.5, 0.52), p(0.18, 0.34), p(0.5, 0.16)], white, None);
+                        d.polyline(&[p(0.18, 0.52), p(0.5, 0.7), p(0.82, 0.52)], white, Some(s * 0.085));
+                        d.polyline(&[p(0.18, 0.7), p(0.5, 0.88), p(0.82, 0.7)], white, Some(s * 0.085));
+                    }
+                    Engine::Sqlite => {
+                        // Piuma: foglia diagonale piena con la nervatura in colore di fondo.
+                        let n = 16;
+                        let (a, b) = ((0.2, 0.8), (0.8, 0.2));
+                        let side = |sign: f32| (0..=n).map(move |k| {
+                            let t = k as f32 / n as f32;
+                            let off = sign * 0.2 * (std::f32::consts::PI * t).sin();
+                            (a.0 + (b.0 - a.0) * t + off * 0.707, a.1 + (b.1 - a.1) * t + off * 0.707)
+                        });
+                        let mut leaf: Vec<(f32, f32)> = side(1.0).collect();
+                        leaf.extend(side(-1.0).collect::<Vec<_>>().into_iter().rev());
+                        d.polyline(&pts(leaf), white, None);
+                        d.polyline(&[p(0.14, 0.86), p(0.62, 0.38)], bg, Some(s * 0.05));
+                    }
+                    Engine::Generic => {
+                        // Cilindro del database: cappello ovale, fianchi e due archi.
+                        let w = Some((s * 0.07).max(1.0));
+                        d.ellipse(cx, y + s * 0.28, s * 0.27, s * 0.09, white, w);
+                        d.polyline(&[p(0.23, 0.28), p(0.23, 0.72)], white, w);
+                        d.polyline(&[p(0.77, 0.28), p(0.77, 0.72)], white, w);
+                        d.polyline(&pts(arc(0.5, 0.72, 0.27, 0.09, 0.0, 180.0)), white, w);
+                        d.polyline(&pts(arc(0.5, 0.5, 0.27, 0.09, 0.0, 180.0)), white, w);
+                    }
                 }
             }
         }
@@ -224,5 +322,13 @@ mod tests {
         assert_eq!(initial("ubuntu"), "U");
         assert_eq!(initial("  -dev"), "D");
         assert_eq!(initial(""), "?");
+    }
+
+    #[test]
+    fn engine_colors_are_all_different() {
+        use Engine::*;
+        let all = [SqlServer, Postgres, MySql, Oracle, Snowflake, Databricks, Sqlite, Generic];
+        let set: std::collections::HashSet<u32> = all.iter().map(|e| engine_color(*e)).collect();
+        assert_eq!(set.len(), all.len());
     }
 }

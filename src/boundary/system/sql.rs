@@ -1,5 +1,5 @@
 //! SQL: esecuzione delle query via ODBC, driver installati, connessione ricordata per file e
-//! «Apri nel terminale» (CLI del motore in una ConPTY, voci per i menu `▾` e il launcher).
+//! «Apri nel terminale» (CLI del motore in una ConPTY).
 //! Il modello (connessioni, profili, stringa di connessione, divisione delle istruzioni,
 //! risultati) è in src/entity/sql.rs.
 //!
@@ -14,11 +14,9 @@
 //! la prossima esecuzione ne apre una nuova. Un result set oltre il limite di righe dell'ultima
 //! istruzione resta aperto per «carica altre righe» ([`more`]).
 
-use crate::boundary::system::programs::{Group, Launchable, quote_arg};
-use crate::boundary::ui::icons::Icon;
+use crate::boundary::system::programs::quote_arg;
 use crate::control::input::{Wake, Waker};
-use crate::control::workspace::Program;
-use crate::entity::sql::{ColClass, Column, DriverSource, SqlConfig, elapsed_label, scrub_secrets, winget_args};
+use crate::entity::sql::{ColClass, Column, DriverSource, SqlConfig, elapsed_label, parse_winget_versions, scrub_secrets, valid_version, winget_args, winget_versions_args};
 use odbc_api::buffers::{ColumnarBuffer, TextColumn, WCharColumn};
 use odbc_api::handles::{AnyHandle, Diagnostics, Record, SqlResult, SqlText, Statement, slice_to_utf8};
 use odbc_api::sys::{HStmt, Handle, HandleType, SQLFreeHandle};
@@ -36,14 +34,13 @@ pub mod catalog;
 /// SQLite incorporato (feature `sqlite`): stesso modello di thread e risultati di ODBC.
 #[path = "sql_sqlite.rs"]
 mod sqlite;
-/// Oracle con l'helper .NET e il driver gestito di Oracle (niente ODBC né Instant Client).
-#[path = "sql_oracle.rs"]
-mod oracle;
 /// Traccia delle connessioni (scheda «Traccia» e file di log).
 #[path = "sql_trace.rs"]
 pub mod trace;
 
-pub use oracle::prewarm as prewarm_oracle;
+/// Oracle con il driver in Rust compilato dentro l'eseguibile (feature `oracle`).
+#[path = "sql_oracle_native.rs"]
+mod oracle_native;
 
 /// Comando da eseguire con `cmd /c` per aprire la CLI della connessione `name`: la riga
 /// scritta in `cli`, altrimenti quella costruita dal profilo del motore. Vuoto se non c'è (si
@@ -55,32 +52,6 @@ pub fn cli_command(cfg: &SqlConfig, name: &str) -> String {
         return c.cli.trim().to_string();
     }
     c.cli_args().map(|a| a.iter().map(|x| quote_arg(x)).collect::<Vec<_>>().join(" ")).unwrap_or_default()
-}
-
-/// Voci avviabili: le connessioni con una CLI (scritta o del profilo), per gruppo come
-/// [`SqlConfig::groups`]. Gruppo in `note`, riassunto in `detail`.
-pub fn launchables(cfg: &SqlConfig) -> Vec<Launchable> {
-    let mut v = Vec::new();
-    for (group, idx) in cfg.groups() {
-        for i in idx {
-            let c = &cfg.connections[i];
-            let name = c.name.trim();
-            if name.is_empty() || (c.cli.trim().is_empty() && c.cli_args().is_none()) {
-                continue;
-            }
-            v.push(Launchable {
-                program: Program::Sql(name.to_string()),
-                label: name.to_string(),
-                detail: c.summary(),
-                icon: Icon::Database,
-                enabled: true,
-                note: group.clone(),
-                cwd: None,
-                group: Group::Sql,
-            });
-        }
-    }
-    v
 }
 
 // ---------- esecuzione via ODBC ----------
@@ -106,11 +77,27 @@ pub struct Limits {
     pub timeout: u32,
     /// Caratteri per cella.
     pub max_cell: usize,
+    /// Istruzioni per blocco (0 = tutte insieme).
+    pub batch: usize,
+    /// Pausa fra i blocchi in millisecondi.
+    pub pause_ms: u32,
+    /// Modalità di conferma: `true` = autocommit, `false` = transazione con Commit.
+    pub autocommit: bool,
+    /// In modalità Commit, conferma o annulla la transazione a ogni blocco.
+    pub batch_commit: bool,
 }
 
 impl Limits {
     pub fn from_config(c: &SqlConfig) -> Limits {
-        Limits { row_limit: c.row_limit.max(1) as usize, timeout: c.timeout, max_cell: c.max_cell.clamp(16, 1 << 20) as usize }
+        Limits {
+            row_limit: c.row_limit.max(1) as usize,
+            timeout: c.timeout,
+            max_cell: c.max_cell.clamp(16, 1 << 20) as usize,
+            batch: c.batch_size as usize,
+            pause_ms: c.batch_pause_ms,
+            autocommit: c.autocommit,
+            batch_commit: c.batch_commit,
+        }
     }
 }
 
@@ -128,14 +115,18 @@ pub enum Ev {
     SetEnd { stmt: usize, rows: usize, truncated: bool, more: bool },
     /// Messaggio informativo del server (`PRINT`, `RAISE NOTICE`, avvisi del driver).
     Info { stmt: usize, text: String },
+    /// Inizio del blocco `index` di `total` (script diviso in blocchi).
+    Batch { index: usize, total: usize },
+    /// Esito di Commit o Rollback (`error` = messaggio, altrimenti riuscito).
+    Tx { commit: bool, error: Option<String> },
     /// Istruzione finita: righe lette (se aveva risultati), righe toccate (se il driver lo
     /// sa), oltre il limite di righe, durata.
     Done { stmt: usize, rows: Option<usize>, affected: Option<u64>, truncated: bool, elapsed_ms: u128 },
     /// Errore dell'istruzione `stmt` (le successive non si eseguono), già ripulito delle password.
     Error { stmt: usize, message: String },
-    /// Il driver non ha rispettato `SQLCancel` entro [`CANCEL_GRACE`]: la connessione è stata
-    /// abbandonata (si chiude quando il driver torna) e alla prossima esecuzione se ne apre una nuova.
-    Abandoned,
+    /// Il driver non ha interrotto la query entro `secs` secondi ([`CANCEL_GRACE`]): la connessione è
+    /// stata abbandonata (si chiude quando il driver torna) e alla prossima esecuzione se ne apre una nuova.
+    Abandoned { secs: u64 },
     /// Fine del lavoro (`cancelled` = interrotto con [`cancel`]).
     Finished { cancelled: bool },
 }
@@ -144,11 +135,16 @@ enum Cmd {
     Run { job: u64, stmts: Vec<String>, limits: Limits, cancel: Arc<AtomicBool> },
     /// Altre righe del risultato lasciato aperto dal lavoro `job`.
     More { job: u64, limits: Limits, cancel: Arc<AtomicBool> },
-    /// Legge il catalogo per l'explorer del database (esito in [`catalog`]).
+    /// Conferma la transazione aperta della connessione.
+    Commit { job: u64 },
+    /// Annulla la transazione aperta della connessione.
+    Rollback { job: u64 },
+    /// Nomi degli schemi per l'explorer (esito in [`catalog::finish`]).
     Catalog,
-    /// Colonne di uno schema rimasto `lazy` nel catalogo (solo Oracle: gli altri leggono tutto
-    /// subito e lo ignorano).
-    Columns { schema: String },
+    /// Tabelle e viste di uno schema ([`catalog::finish_tables`]).
+    Tables { schema: String },
+    /// Colonne di una tabella o vista ([`catalog::finish_columns`]).
+    Columns { schema: String, table: String },
     Close,
 }
 
@@ -156,10 +152,15 @@ struct Worker {
     /// Generazione: un thread finito toglie dal registro solo sé stesso.
     generation: u64,
     tx: Sender<Cmd>,
+    /// Attesa dopo «Annulla» prima di abbandonare la connessione.
+    grace: std::time::Duration,
 }
 
 /// Attesa dopo `SQLCancel` prima di abbandonare la connessione.
-pub const CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+const CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+/// La stessa attesa con il driver Oracle in Rust, che non sa annullare: basta il tempo di finire il
+/// blocco di righe in arrivo, aspettare di più non serve.
+const ORACLE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 static WORKERS: LazyLock<Mutex<HashMap<String, Worker>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -306,13 +307,15 @@ fn ensure_worker(workers: &mut HashMap<String, Worker>, name: &str, connect: Opt
     let generation = NEXT.fetch_add(1, Ordering::Relaxed);
     let owned = name.to_string();
     trace::note(name, &crate::entity::i18n::fill("avvio del thread della connessione: {}", &[&crate::entity::sql_trace::endpoint(&cs)]));
+    let native = oracle_native::is_oracle(&cs);
+    let grace = if native { ORACLE_GRACE } else { CANCEL_GRACE };
     let body: Box<dyn FnOnce() + Send> = match crate::entity::sql_catalog::sqlite_path(&cs).map(PathBuf::from) {
         Some(path) => Box::new(move || sqlite::worker(owned, generation, path, rx)),
-        None if oracle::is_oracle_net(&cs) => Box::new(move || oracle::worker(owned, generation, cs, rx)),
+        None if native => Box::new(move || oracle_native::worker(owned, generation, cs, rx)),
         None => Box::new(move || worker(owned, generation, cs, rx)),
     };
     std::thread::Builder::new().name(format!("sql-{name}")).stack_size(STACK).spawn(body).map_err(|e| e.to_string())?;
-    workers.insert(name.to_string(), Worker { generation, tx });
+    workers.insert(name.to_string(), Worker { generation, tx, grace });
     Ok(())
 }
 
@@ -341,6 +344,38 @@ pub fn more(name: &str, job: u64, limits: Limits) -> Result<(), String> {
     lock(&STARTED).insert(job, Instant::now());
     trace::note(name, &crate::entity::i18n::fill("query {}: altre righe", &[&job.to_string()]));
     Ok(())
+}
+
+/// Conferma la transazione aperta della connessione `name` (modalità Commit).
+pub fn commit(name: &str) -> Result<u64, String> {
+    let job = NEXT.fetch_add(1, Ordering::Relaxed);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut workers = lock(&WORKERS);
+    send(&mut workers, name, job, Cmd::Commit { job }, cancel)?;
+    drop(workers);
+    trace::note(name, crate::entity::i18n::tr("commit richiesto"));
+    Ok(job)
+}
+
+/// Annulla la transazione aperta della connessione `name` (modalità Commit).
+pub fn rollback(name: &str) -> Result<u64, String> {
+    let job = NEXT.fetch_add(1, Ordering::Relaxed);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut workers = lock(&WORKERS);
+    send(&mut workers, name, job, Cmd::Rollback { job }, cancel)?;
+    drop(workers);
+    trace::note(name, crate::entity::i18n::tr("rollback richiesto"));
+    Ok(job)
+}
+
+/// Pausa fra due blocchi, interrompibile con Annulla.
+fn pause_between_blocks(cancel: &AtomicBool, ms: u32) {
+    let mut left = ms;
+    while left > 0 && !cancel.load(Ordering::Relaxed) {
+        let step = left.min(50);
+        std::thread::sleep(std::time::Duration::from_millis(u64::from(step)));
+        left -= step;
+    }
 }
 
 /// Eventi arrivati per il lavoro `job` (svuota la coda).
@@ -383,7 +418,9 @@ pub fn cancel(job: u64) {
 /// Aspetta che il lavoro annullato finisca; oltre [`CANCEL_GRACE`] abbandona la connessione.
 fn watchdog(job: u64) {
     let t0 = Instant::now();
-    while t0.elapsed() < CANCEL_GRACE {
+    let name = job_conn(job);
+    let grace = lock(&WORKERS).get(&name).map_or(CANCEL_GRACE, |w| w.grace);
+    while t0.elapsed() < grace {
         if !lock(&ACTIVE).contains_key(&job) {
             return;
         }
@@ -399,7 +436,7 @@ fn watchdog(job: u64) {
         }
     }
     trace::error(&name, &crate::entity::i18n::fill("query {}: il driver non ha interrotto la query, connessione abbandonata", &[&job.to_string()]), Some(t0.elapsed()));
-    emit(job, Ev::Abandoned);
+    emit(job, Ev::Abandoned { secs: grace.as_secs() });
     emit(job, Ev::Finished { cancelled: true });
     // Gli eventi che il thread manderà ancora per questo lavoro si scartano.
     lock(&FORGOTTEN).insert(job);
@@ -429,6 +466,8 @@ fn worker_end(name: &str, generation: u64, opened: Instant) {
         w.remove(name);
     }
     drop(w);
+    // Rami del catalogo chiesti e mai letti (thread finito con la coda non vuota).
+    catalog::gone(name, generation, crate::entity::i18n::tr("la connessione si è chiusa"));
     trace::timed(name, crate::entity::i18n::tr("connessione chiusa (aperta per)"), opened.elapsed());
 }
 
@@ -447,8 +486,17 @@ fn fail_queued(name: &str, generation: u64, msg: &str, rx: &Receiver<Cmd>) {
                 emit(job, Ev::Error { stmt: 0, message: msg.to_string() });
                 finish(job, false);
             }
+            Cmd::Commit { job } => {
+                emit(job, Ev::Tx { commit: true, error: Some(msg.to_string()) });
+                finish(job, false);
+            }
+            Cmd::Rollback { job } => {
+                emit(job, Ev::Tx { commit: false, error: Some(msg.to_string()) });
+                finish(job, false);
+            }
             Cmd::Catalog => catalog::finish(name, Err(msg.to_string())),
-            Cmd::Columns { schema } => catalog::finish_columns(name, &schema, Err(msg.to_string())),
+            Cmd::Tables { schema } => catalog::finish_tables(name, &schema, Err(msg.to_string())),
+            Cmd::Columns { schema, table } => catalog::finish_columns(name, &schema, &table, Err(msg.to_string())),
             Cmd::Close => {}
         }
     }
@@ -545,8 +593,15 @@ impl Parked {
     }
 }
 
+/// Lettura del catalogo: se non riesce e c'è un risultato lasciato aperto, lo chiude e riprova
+/// (SQL Server senza MARS non accetta altro sulla connessione finché il cursore è aperto).
+fn unparked<T>(parked: &mut Option<Parked>, read: impl Fn() -> Result<T, String>) -> Result<T, String> {
+    read().or_else(|e| if parked.take().is_some() { read() } else { Err(e) })
+}
+
 fn worker(name: String, generation: u64, conn_str: String, rx: Receiver<Cmd>) {
     use crate::entity::i18n::fill;
+    catalog::bind(generation);
     let opts = ConnectionOptions { login_timeout_sec: Some(LOGIN_TIMEOUT), ..Default::default() };
     let target = crate::entity::sql_trace::endpoint(&conn_str);
     let wait = Instant::now();
@@ -579,8 +634,9 @@ fn worker(name: String, generation: u64, conn_str: String, rx: Receiver<Cmd>) {
     while let Ok(cmd) = rx.recv() {
         match cmd {
             Cmd::Close => break,
-            Cmd::Catalog => catalog::finish(&name, catalog::load_odbc(&conn)),
-            Cmd::Columns { .. } => {}
+            Cmd::Catalog => catalog::finish_read(&name, unparked(&mut parked, || catalog::load_schemas(&conn))),
+            Cmd::Tables { schema } => catalog::finish_tables(&name, &schema, unparked(&mut parked, || catalog::load_tables(&conn, &schema))),
+            Cmd::Columns { schema, table } => catalog::finish_columns(&name, &schema, &table, unparked(&mut parked, || catalog::load_columns(&conn, &schema, &table))),
             Cmd::More { job, limits, cancel } => {
                 let p = parked.take();
                 match p {
@@ -619,30 +675,94 @@ fn worker(name: String, generation: u64, conn_str: String, rx: Receiver<Cmd>) {
                         emit(job, Ev::Info { stmt: 0, text: text.clone() });
                     }
                 }
+                if conn.is_autocommit().ok() != Some(limits.autocommit)
+                    && let Err(e) = conn.set_autocommit(limits.autocommit)
+                {
+                    emit(job, Ev::Error { stmt: 0, message: scrub_secrets(&e.to_string()) });
+                    finish(job, false);
+                    continue;
+                }
                 let mut cancelled = false;
+                let step = if limits.batch == 0 { stmts.len().max(1) } else { limits.batch.max(1) };
+                let total_blocks = stmts.len().div_ceil(step).max(1);
                 let last = stmts.len().saturating_sub(1);
-                for (i, sql) in stmts.iter().enumerate() {
+                'blocks: for (bi, chunk) in stmts.chunks(step).enumerate() {
                     if cancel.load(Ordering::Relaxed) {
                         cancelled = true;
                         break;
                     }
-                    match run_statement(&conn, job, i, sql, limits, &cancel, i == last) {
-                        Ok(p) => parked = p,
-                        Err(e) => {
-                            // Annullata: l'errore del driver («operazione annullata») non serve.
-                            if !cancel.load(Ordering::Relaxed) {
-                                emit(job, Ev::Error { stmt: i, message: scrub_secrets(&e.to_string()) });
+                    if total_blocks > 1 {
+                        emit(job, Ev::Batch { index: bi + 1, total: total_blocks });
+                    }
+                    let base = bi * step;
+                    for (off, sql) in chunk.iter().enumerate() {
+                        let i = base + off;
+                        if cancel.load(Ordering::Relaxed) {
+                            cancelled = true;
+                            break 'blocks;
+                        }
+                        match run_statement(&conn, job, i, sql, limits, &cancel, i == last) {
+                            Ok(p) => parked = p,
+                            Err(e) => {
+                                // Annullata: l'errore del driver («operazione annullata») non serve.
+                                if !cancel.load(Ordering::Relaxed) {
+                                    emit(job, Ev::Error { stmt: i, message: scrub_secrets(&e.to_string()) });
+                                }
+                                if !limits.autocommit && limits.batch_commit {
+                                    let _ = conn.rollback();
+                                }
+                                break 'blocks;
                             }
+                        }
+                    }
+                    if !limits.autocommit && limits.batch_commit
+                        && let Err(e) = conn.commit()
+                    {
+                        let stmt = base + chunk.len().saturating_sub(1);
+                        emit(job, Ev::Error { stmt, message: scrub_secrets(&e.to_string()) });
+                        let _ = conn.rollback();
+                        break;
+                    }
+                    if bi + 1 < total_blocks && limits.pause_ms > 0 {
+                        pause_between_blocks(&cancel, limits.pause_ms);
+                        if cancel.load(Ordering::Relaxed) {
+                            cancelled = true;
                             break;
                         }
                     }
                 }
+                if (cancelled || cancel.load(Ordering::Relaxed)) && !limits.autocommit && limits.batch_commit {
+                    let _ = conn.rollback();
+                }
                 finish(job, cancelled || cancel.load(Ordering::Relaxed));
+            }
+            Cmd::Commit { job } => {
+                parked = None;
+                let result = if conn.is_autocommit().unwrap_or(true) {
+                    Err("autocommit attivo: niente da confermare".to_string())
+                } else {
+                    conn.commit().map_err(|e| scrub_secrets(&e.to_string()))
+                };
+                emit(job, Ev::Tx { commit: true, error: result.err() });
+                finish(job, false);
+            }
+            Cmd::Rollback { job } => {
+                parked = None;
+                let result = if conn.is_autocommit().unwrap_or(true) {
+                    Err("autocommit attivo: niente da annullare".to_string())
+                } else {
+                    conn.rollback().map_err(|e| scrub_secrets(&e.to_string()))
+                };
+                emit(job, Ev::Tx { commit: false, error: result.err() });
+                finish(job, false);
             }
         }
     }
     let life = lock(&LIFECYCLE);
     drop(parked);
+    if conn.is_autocommit().ok() == Some(false) {
+        let _ = conn.rollback();
+    }
     drop(conn);
     drop(life);
     worker_end(&name, generation, opened);
@@ -862,14 +982,106 @@ pub fn drivers() -> Result<Vec<String>, String> {
 }
 
 /// Installa con `winget` il driver ODBC di un motore, in una console a parte che resta aperta
-/// per leggere l'esito (`cmd /k`, niente script). Oracle non ne ha bisogno (helper .NET,
-/// [`oracle`]). Torna subito; i driver si rileggono quando l'utente torna nella
-/// finestra.
-pub fn install_driver(src: DriverSource) -> Result<(), String> {
+/// per leggere l'esito (`cmd /k`, niente script). Oracle non ne ha bisogno
+/// ([`oracle_native`]). Torna subito; i driver si rileggono quando l'utente torna nella finestra. Con `version` installa quella (`--version`, mai `--force`: se winget rifiuta, il
+/// messaggio resta nella console); senza, la più recente.
+pub fn install_driver(src: DriverSource, version: Option<&str>) -> Result<(), String> {
     let DriverSource::Winget(id) = src;
+    if let Some(v) = version
+        && !valid_version(v)
+    {
+        return Err(crate::entity::i18n::fill("versione non valida: {}", &[v]));
+    }
     let mut cmd = std::process::Command::new("cmd.exe");
-    cmd.arg("/k").arg("winget").args(winget_args(id));
+    cmd.arg("/k").arg("winget").args(winget_args(id, version));
     crate::boundary::platform::os::new_console(&mut cmd).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Tempo massimo per leggere le versioni di un pacchetto con `winget`.
+const VERSIONS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Stato della lettura delle versioni di un pacchetto `winget`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Versions {
+    Loading,
+    /// Dalla più recente.
+    Ready(Vec<String>),
+    Failed(String),
+}
+
+/// Versioni lette finora (per pacchetto), per tutta la sessione dell'app.
+static VERSIONS: LazyLock<Mutex<HashMap<String, Versions>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Stato delle versioni del pacchetto `id`; `None` se non sono mai state chieste.
+pub fn driver_versions(id: &str) -> Option<Versions> {
+    lock(&VERSIONS).get(id).cloned()
+}
+
+/// Avvia (se serve) la lettura delle versioni del pacchetto `id` in un thread: l'esito arriva con
+/// `Wake::Sql` e si legge con [`driver_versions`]. Una lettura già fatta o in corso non si
+/// ripete; una fallita si ritenta.
+pub fn request_driver_versions(id: &str) {
+    {
+        let mut m = lock(&VERSIONS);
+        if matches!(m.get(id), Some(Versions::Loading | Versions::Ready(_))) {
+            return;
+        }
+        m.insert(id.to_string(), Versions::Loading);
+    }
+    let key = id.to_string();
+    let spawned = std::thread::Builder::new().name("winget-versions".into()).stack_size(STACK).spawn({
+        let key = key.clone();
+        move || {
+            let res = match read_versions(&key) {
+                Ok(v) => Versions::Ready(v),
+                Err(e) => Versions::Failed(e),
+            };
+            lock(&VERSIONS).insert(key, res);
+            if let Some(w) = WAKER.get() {
+                w.wake(Wake::Sql);
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        lock(&VERSIONS).insert(key, Versions::Failed(e.to_string()));
+    }
+}
+
+/// Esegue `winget show --versions` senza console, con timeout; allo scadere uccide solo il
+/// processo avviato qui.
+fn read_versions(id: &str) -> Result<Vec<String>, String> {
+    use crate::entity::i18n::{fill, tr};
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut cmd = std::process::Command::new("winget");
+    cmd.args(winget_versions_args(id)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    crate::boundary::platform::os::no_console(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound { tr("winget non è installato su questo PC").to_string() } else { fill("winget non si avvia: {}", &[&e.to_string()]) }
+    })?;
+    let mut out = child.stdout.take().ok_or_else(|| tr("winget: uscita non leggibile").to_string())?;
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = out.read_to_end(&mut b);
+        let _ = tx.send(b);
+    });
+    match rx.recv_timeout(VERSIONS_TIMEOUT) {
+        Ok(b) => {
+            let status = child.wait().ok();
+            let v = parse_winget_versions(&String::from_utf8_lossy(&b));
+            if v.is_empty() {
+                let code = status.and_then(|s| s.code()).map_or(String::new(), |c| c.to_string());
+                return Err(fill("winget non ha trovato versioni di {} (codice {})", &[id, &code]));
+            }
+            Ok(v)
+        }
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(fill("winget non ha risposto entro {} secondi", &[&VERSIONS_TIMEOUT.as_secs().to_string()]))
+        }
+    }
 }
 
 /// Esiti delle prove di connessione: nome della connessione e nome del DBMS o errore.
@@ -911,8 +1123,8 @@ pub fn take_tests() -> Vec<TestResult> {
 
 /// Connessione di prova (bloccante): nome del DBMS o errore ripulito delle password.
 fn try_connect(conn_str: &str) -> Result<String, String> {
-    if oracle::is_oracle_net(conn_str) {
-        return oracle::try_open(conn_str);
+    if oracle_native::is_oracle(conn_str) {
+        return oracle_native::try_open(conn_str);
     }
     if let Some(path) = crate::entity::sql_catalog::sqlite_path(conn_str) {
         return sqlite::try_open(std::path::Path::new(path));
@@ -966,7 +1178,7 @@ mod tests {
     use crate::entity::sql::{Auth, SqlConnection};
 
     #[test]
-    fn cli_lines_and_launchables() {
+    fn cli_lines() {
         let cfg = SqlConfig {
             connections: vec![
                 SqlConnection {
@@ -987,10 +1199,6 @@ mod tests {
         assert_eq!(cli_command(&cfg, "locale"), "duckdb C:\\dati\\a.duckdb");
         assert_eq!(cli_command(&cfg, "spark"), "");
         assert_eq!(cli_command(&cfg, "assente"), "");
-        let v = launchables(&cfg);
-        let got: Vec<(&str, &str)> = v.iter().map(|l| (l.label.as_str(), l.note.as_str())).collect();
-        assert_eq!(got, [("vendite", "Prod"), ("locale", "")]);
-        assert!(v.iter().all(|l| l.group == Group::Sql && l.icon == Icon::Database));
     }
 
     #[test]
@@ -1044,7 +1252,7 @@ mod tests {
     #[test]
     fn failed_connection_reports_scrubbed_error() {
         let cs = format!("Driver={{SQL Server}};Server=127.0.0.1,1;UID=u;{}", crate::entity::sql::password_attr("Segreta;1"));
-        let limits = Limits { row_limit: 10, timeout: 5, max_cell: 100 };
+        let limits = Limits { row_limit: 10, timeout: 5, max_cell: 100, batch: 0, pause_ms: 0, autocommit: true, batch_commit: false };
         let job = run("test-rifiutata", Some(cs), vec!["select 1".into()], limits).unwrap();
         let evs = wait(job);
         let Some(Ev::Error { message, .. }) = evs.iter().find(|e| matches!(e, Ev::Error { .. })) else { panic!("{evs:?}") };
@@ -1067,7 +1275,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("dati.csv"), "id,nome\n1,uno\n2,\n3,tre\n").unwrap();
         let cs = format!("Driver={{{driver}}};DBQ={};Extensions=csv", dir.display());
-        let limits = Limits { row_limit: 2, timeout: 0, max_cell: 100 };
+        let limits = Limits { row_limit: 2, timeout: 0, max_cell: 100, batch: 0, pause_ms: 0, autocommit: true, batch_commit: false };
         let job = run("test-csv", Some(cs), vec!["SELECT id, nome FROM dati.csv ORDER BY id".into()], limits).unwrap();
         let evs = wait(job);
         close("test-csv");
@@ -1109,7 +1317,7 @@ mod tests {
         let _serial = serial();
         let csv = (1..=5).fold("id,nome\n".to_string(), |s, i| format!("{s}{i},n{i}\n"));
         let Some((cs, dir)) = text_driver("more", &[("dati.csv", csv)]) else { return };
-        let limits = Limits { row_limit: 2, timeout: 0, max_cell: 100 };
+        let limits = Limits { row_limit: 2, timeout: 0, max_cell: 100, batch: 0, pause_ms: 0, autocommit: true, batch_commit: false };
         let job = run("test-more", Some(cs), vec!["SELECT id FROM dati.csv ORDER BY id".into()], limits).unwrap();
         let evs = wait(job);
         assert_eq!(rows_of(&evs).len(), 2);
@@ -1136,7 +1344,7 @@ mod tests {
     fn statement_errors_stop_the_job_if_text_driver_installed() {
         let _serial = serial();
         let Some((cs, dir)) = text_driver("err", &[("dati.csv", "id,nome\n1,uno\n".into())]) else { return };
-        let limits = Limits { row_limit: 10, timeout: 0, max_cell: 100 };
+        let limits = Limits { row_limit: 10, timeout: 0, max_cell: 100, batch: 0, pause_ms: 0, autocommit: true, batch_commit: false };
         let stmts = vec!["SELECT id FROM dati.csv".into(), "SELEC nome FROM dati.csv".into(), "SELECT nome FROM dati.csv".into()];
         let job = run("test-err", Some(cs), stmts, limits).unwrap();
         let evs = wait(job);
@@ -1157,7 +1365,7 @@ mod tests {
     fn cancel_stops_a_long_query_if_text_driver_installed() {
         let csv = (0..3000).fold("n\n".to_string(), |s, i| format!("{s}{i}\n"));
         let Some((cs, dir)) = text_driver("cancel", &[("big.csv", csv)]) else { return };
-        let limits = Limits { row_limit: 10, timeout: 0, max_cell: 100 };
+        let limits = Limits { row_limit: 10, timeout: 0, max_cell: 100, batch: 0, pause_ms: 0, autocommit: true, batch_commit: false };
         let job = run("test-cancel", Some(cs), vec!["SELECT COUNT(*) FROM big.csv a, big.csv b, big.csv c".into()], limits).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(1500));
         let t0 = Instant::now();
@@ -1166,7 +1374,7 @@ mod tests {
         let took = t0.elapsed();
         assert!(matches!(evs.last(), Some(Ev::Finished { cancelled: true })), "{evs:?}");
         assert!(took < CANCEL_GRACE + std::time::Duration::from_secs(3), "{took:?}");
-        let abandoned = evs.iter().any(|e| matches!(e, Ev::Abandoned));
+        let abandoned = evs.iter().any(|e| matches!(e, Ev::Abandoned { .. }));
         eprintln!("annullamento in {took:?}: {}", if abandoned { "driver fermo, connessione abbandonata" } else { "SQLCancel rispettato" });
         if abandoned {
             assert!(!is_open("test-cancel"));

@@ -287,6 +287,67 @@ impl Buffer {
         self.edit(a, b, &new[pre..nb.len() - suf], Kind::Other);
     }
 
+    /// Sostituisce `a..b` con `new` (testo formattato) in un solo passo di annulla, toccando solo il
+    /// tratto che cambia. Con `select` il risultato resta selezionato; senza, cursore e ancora si
+    /// rimettono nello stesso punto logico (stesso numero di caratteri non bianchi prima). Niente
+    /// se il testo è uguale (nessun passo di annulla, il documento non risulta modificato):
+    /// restituisce se è cambiato qualcosa.
+    pub fn replace_mapped(&mut self, a: Pos, b: Pos, new: &str, select: bool) -> bool {
+        let old = self.text_range(a, b);
+        if old == new {
+            return false;
+        }
+        let maps: Vec<usize> = [self.cursor, self.anchor]
+            .iter()
+            .map(|&p| {
+                let p = if p < a { a } else if p > b { b } else { p };
+                let off = self.text_range(a, p).len();
+                let k = old[..off].chars().filter(|c| !c.is_whitespace()).count();
+                let touches = old[off..].chars().next().is_some_and(|c| !c.is_whitespace());
+                // Dopo il k-esimo carattere non bianco, o davanti al successivo se il cursore lo toccava.
+                let mut seen = 0;
+                let mut at = if touches || k > 0 { new.len() } else { 0 };
+                for (i, c) in new.char_indices() {
+                    if c.is_whitespace() {
+                        continue;
+                    }
+                    if touches && seen == k {
+                        at = i;
+                        break;
+                    }
+                    seen += 1;
+                    if !touches && seen == k {
+                        at = i + c.len_utf8();
+                        break;
+                    }
+                }
+                at
+            })
+            .collect();
+        let (ob, nb) = (old.as_bytes(), new.as_bytes());
+        let mut pre = ob.iter().zip(nb).take_while(|(x, y)| x == y).count();
+        while !old.is_char_boundary(pre) || !new.is_char_boundary(pre) {
+            pre -= 1;
+        }
+        let max_suf = (ob.len() - pre).min(nb.len() - pre);
+        let mut suf = ob.iter().rev().zip(nb.iter().rev()).take(max_suf).take_while(|(x, y)| x == y).count();
+        while !old.is_char_boundary(ob.len() - suf) || !new.is_char_boundary(nb.len() - suf) {
+            suf -= 1;
+        }
+        let (pa, pb) = (end_of(a, &old[..pre]), end_of(a, &old[..ob.len() - suf]));
+        let at_start = |s: &str, off: usize| if off == 0 { a } else { end_of(a, &s[..off]) };
+        self.edit(pa, pb, &new[pre..nb.len() - suf], Kind::Other);
+        if select {
+            self.anchor = a;
+            self.cursor = end_of(a, new);
+        } else {
+            self.cursor = self.clamp(at_start(new, maps[0]));
+            self.anchor = self.clamp(at_start(new, maps[1]));
+        }
+        self.goal = None;
+        true
+    }
+
     /// Sostituisce la selezione (o inserisce al cursore).
     pub fn insert(&mut self, text: &str, kind: Kind) {
         let (a, b) = self.sel();

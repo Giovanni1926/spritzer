@@ -4,8 +4,8 @@
 //! Stesso modello del thread ODBC di src/boundary/system/sql.rs: un thread per connessione
 //! aperta, comandi dalla stessa coda, stessi eventi ([`Ev`]) a blocchi di righe, quindi griglia e
 //! messaggi non cambiano. «Annulla» interrompe davvero l'istruzione in corso (progress handler di
-//! SQLite che guarda il flag del lavoro). Il catalogo viene da `sqlite_master` e
-//! `pragma table_info`.
+//! SQLite che guarda il flag del lavoro). Il catalogo viene da `pragma database_list`,
+//! `sqlite_master` del database aperto e `pragma table_info` della tabella aperta.
 
 use super::Cmd;
 use std::path::{Path, PathBuf};
@@ -41,7 +41,7 @@ mod imp {
     use super::{Path, PathBuf, Receiver, fail};
     use crate::entity::i18n::fill;
     use crate::entity::sql::{ColClass, Column, TokKind, lex, modifies_data};
-    use crate::entity::sql_catalog::{Catalog, TableKind};
+    use crate::entity::sql_catalog::{Schemas, TableKind, Tables};
     use rusqlite::types::ValueRef;
     use rusqlite::{Connection, OpenFlags};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -76,6 +76,7 @@ mod imp {
     }
 
     pub fn worker(name: String, generation: u64, path: PathBuf, rx: Receiver<Cmd>) {
+        catalog::bind(generation);
         let t0 = Instant::now();
         let mut conn = match open(&path) {
             Ok(c) => c,
@@ -86,6 +87,7 @@ mod imp {
         let note = fill("Connessione a {} in {}", &[&path.display().to_string(), &crate::entity::sql::elapsed_label(took.as_millis(), super::super::comma())]);
         let opened = Instant::now();
         let mut announced = false;
+        let mut in_tx = false;
         while let Ok(cmd) = rx.recv() {
             match cmd {
                 Cmd::Run { job, stmts, limits, cancel } => {
@@ -94,29 +96,115 @@ mod imp {
                         emit(job, Ev::Connected(label()));
                         emit(job, Ev::Info { stmt: 0, text: note.clone() });
                     }
+                    if limits.autocommit {
+                        if in_tx || !conn.is_autocommit() {
+                            if let Err(e) = conn.execute_batch("COMMIT") {
+                                emit(job, Ev::Error { stmt: 0, message: e.to_string() });
+                                finish(job, false);
+                                continue;
+                            }
+                            in_tx = false;
+                        }
+                    } else if !limits.batch_commit && !in_tx {
+                        if let Err(e) = conn.execute_batch("BEGIN") {
+                            emit(job, Ev::Error { stmt: 0, message: e.to_string() });
+                            finish(job, false);
+                            continue;
+                        }
+                        in_tx = true;
+                    }
                     let flag = cancel.clone();
                     let _ = conn.progress_handler(PROGRESS_OPS, Some(move || flag.load(Ordering::Relaxed)));
-                    for (i, sql) in stmts.iter().enumerate() {
+                    let step = if limits.batch == 0 { stmts.len().max(1) } else { limits.batch.max(1) };
+                    let total_blocks = stmts.len().div_ceil(step).max(1);
+                    'blocks: for (bi, chunk) in stmts.chunks(step).enumerate() {
                         if cancel.load(Ordering::Relaxed) {
                             break;
                         }
-                        if let Err(e) = run_statement(&conn, job, i, sql, limits, &cancel) {
-                            emit(job, Ev::Error { stmt: i, message: e });
-                            break;
+                        if total_blocks > 1 {
+                            emit(job, Ev::Batch { index: bi + 1, total: total_blocks });
                         }
+                        if !limits.autocommit && limits.batch_commit && !in_tx {
+                            if let Err(e) = conn.execute_batch("BEGIN") {
+                                emit(job, Ev::Error { stmt: bi * step, message: e.to_string() });
+                                break;
+                            }
+                            in_tx = true;
+                        }
+                        let base = bi * step;
+                        for (off, sql) in chunk.iter().enumerate() {
+                            let i = base + off;
+                            if cancel.load(Ordering::Relaxed) {
+                                break 'blocks;
+                            }
+                            if let Err(e) = run_statement(&conn, job, i, sql, limits, &cancel) {
+                                emit(job, Ev::Error { stmt: i, message: e });
+                                if !limits.autocommit && limits.batch_commit {
+                                    let _ = conn.execute_batch("ROLLBACK");
+                                    in_tx = false;
+                                }
+                                break 'blocks;
+                            }
+                        }
+                        if !limits.autocommit && limits.batch_commit {
+                            if let Err(e) = conn.execute_batch("COMMIT") {
+                                let stmt = base + chunk.len().saturating_sub(1);
+                                emit(job, Ev::Error { stmt, message: e.to_string() });
+                                let _ = conn.execute_batch("ROLLBACK");
+                                in_tx = false;
+                                break;
+                            }
+                            in_tx = false;
+                        }
+                        if bi + 1 < total_blocks && limits.pause_ms > 0 {
+                            super::super::pause_between_blocks(&cancel, limits.pause_ms);
+                        }
+                    }
+                    if cancel.load(Ordering::Relaxed) && !limits.autocommit && limits.batch_commit && in_tx {
+                        let _ = conn.execute_batch("ROLLBACK");
+                        in_tx = false;
+                    }
+                    if in_tx && conn.is_autocommit() {
+                        in_tx = false;
                     }
                     let _ = conn.progress_handler(0, None::<fn() -> bool>);
                     finish(job, cancel.load(Ordering::Relaxed));
+                }
+                Cmd::Commit { job } => {
+                    let result = if in_tx || !conn.is_autocommit() {
+                        conn.execute_batch("COMMIT").map_err(|e| e.to_string())
+                    } else {
+                        Err("autocommit attivo: niente da confermare".to_string())
+                    };
+                    if result.is_ok() {
+                        in_tx = false;
+                    }
+                    emit(job, Ev::Tx { commit: true, error: result.err() });
+                    finish(job, false);
+                }
+                Cmd::Rollback { job } => {
+                    let result = if in_tx || !conn.is_autocommit() {
+                        conn.execute_batch("ROLLBACK").map_err(|e| e.to_string())
+                    } else {
+                        Err("autocommit attivo: niente da annullare".to_string())
+                    };
+                    in_tx = false;
+                    emit(job, Ev::Tx { commit: false, error: result.err() });
+                    finish(job, false);
                 }
                 // SQLite legge fino al limite in una volta: non lascia risultati aperti.
                 Cmd::More { job, cancel, .. } => {
                     emit(job, Ev::Error { stmt: 0, message: "il risultato non è più aperto: riesegui la query".into() });
                     finish(job, cancel.load(Ordering::Relaxed));
                 }
-                Cmd::Catalog => catalog::finish(&name, load_catalog(&conn).map_err(|e| e.to_string())),
-                Cmd::Columns { .. } => {}
+                Cmd::Catalog => catalog::finish(&name, load_schemas(&conn).map_err(|e| e.to_string())),
+                Cmd::Tables { schema } => catalog::finish_tables(&name, &schema, load_tables(&conn, &schema).map_err(|e| e.to_string())),
+                Cmd::Columns { schema, table } => catalog::finish_columns(&name, &schema, &table, load_columns(&conn, &schema, &table).map_err(|e| e.to_string())),
                 Cmd::Close => break,
             }
+        }
+        if in_tx || !conn.is_autocommit() {
+            let _ = conn.execute_batch("ROLLBACK");
         }
         drop(conn);
         super::super::worker_end(&name, generation, opened);
@@ -271,39 +359,27 @@ mod imp {
         format!("\"{}\"", s.replace('"', "\"\""))
     }
 
-    /// Catalogo: per ogni database collegato (`main`, `temp`, `ATTACH`) tabelle e viste di
-    /// `sqlite_master` (senza quelle interne `sqlite_…`) e le loro colonne.
-    pub fn load_catalog(conn: &Connection) -> rusqlite::Result<Catalog> {
-        let dbs: Vec<String> = conn.prepare("PRAGMA database_list")?.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?;
-        let mut tables = Vec::new();
-        let mut columns = Vec::new();
-        let mut truncated = false;
-        'dbs: for db in dbs {
-            let sql = format!("SELECT name, type FROM {}.sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name", q(&db));
-            let list: Vec<(String, String)> = conn.prepare(&sql)?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-            for (t, ty) in list {
-                if tables.len() >= MAX_TABLES {
-                    truncated = true;
-                    break 'dbs;
-                }
-                let kind = TableKind::from_type(&ty).unwrap_or(TableKind::Table);
-                let info = format!("PRAGMA {}.table_info({})", q(&db), q(&t));
-                // Una vista rotta (tabella sparita) dà errore: resta senza colonne.
-                if let Ok(mut st) = conn.prepare(&info)
-                    && let Ok(cols) = st.query_map([], |r| Ok((r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))
-                {
-                    for (c, ty) in cols.flatten() {
-                        if columns.len() >= MAX_COLUMNS {
-                            truncated = true;
-                            break;
-                        }
-                        columns.push((db.clone(), t.clone(), c, ty.unwrap_or_default().to_lowercase()));
-                    }
-                }
-                tables.push((db.clone(), t, kind));
-            }
-        }
-        Ok(Catalog::build(tables, columns, "main", truncated))
+    /// Gli «schemi» di SQLite: i database collegati (`main`, `temp` se usato, `ATTACH`).
+    fn load_schemas(conn: &Connection) -> rusqlite::Result<Schemas> {
+        let names = conn.prepare("PRAGMA database_list")?.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?;
+        Ok(Schemas { names, default: "main".into() })
+    }
+
+    /// Tabelle e viste del database `db` (senza quelle interne `sqlite_…`).
+    fn load_tables(conn: &Connection, db: &str) -> rusqlite::Result<Tables> {
+        let sql = format!("SELECT name, type FROM {}.sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!' LIMIT {}", q(db), MAX_TABLES + 1);
+        let mut rows: Vec<(String, TableKind)> =
+            conn.prepare(&sql)?.query_map([], |r| Ok((r.get(0)?, TableKind::from_type(&r.get::<_, String>(1)?).unwrap_or(TableKind::Table))))?.collect::<Result<_, _>>()?;
+        let truncated = rows.len() > MAX_TABLES;
+        rows.truncate(MAX_TABLES);
+        Ok(Tables { rows, truncated })
+    }
+
+    /// Colonne di una tabella o vista. Una vista rotta (tabella sparita) dà errore.
+    fn load_columns(conn: &Connection, db: &str, table: &str) -> rusqlite::Result<Vec<(String, String)>> {
+        let mut st = conn.prepare(&format!("PRAGMA {}.table_info({})", q(db), q(table)))?;
+        let cols = st.query_map([], |r| Ok((r.get(1)?, r.get::<_, Option<String>>(2)?.unwrap_or_default().to_lowercase())))?;
+        cols.take(MAX_COLUMNS).collect()
     }
 }
 
@@ -359,7 +435,7 @@ mod tests {
         let _ = std::fs::remove_file(&file);
         rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE vuota(x)").unwrap();
         let cs = format!("{}{}", crate::entity::sql_catalog::SQLITE_SCHEME, file.display());
-        let limits = Limits { row_limit: 2, timeout: 0, max_cell: 100 };
+        let limits = Limits { row_limit: 2, timeout: 0, max_cell: 100, batch: 0, pause_ms: 0, autocommit: true, batch_commit: false };
         let stmts = vec![
             "CREATE TABLE clienti(id INTEGER PRIMARY KEY, nome TEXT, saldo REAL)".to_string(),
             "INSERT INTO clienti(nome, saldo) VALUES ('uno', 1.5), (NULL, 2), ('tre', 3)".to_string(),
@@ -386,24 +462,43 @@ mod tests {
         assert!(!evs.iter().any(|e| matches!(e, Ev::Columns { stmt: 5, .. })));
         assert!(matches!(evs.last(), Some(Ev::Finished { cancelled: false })));
 
-        // Catalogo sulla connessione già aperta.
-        use super::super::catalog::{State, request, state};
-        request("test-sqlite", None).unwrap();
-        let t0 = Instant::now();
-        let st = loop {
-            match state("test-sqlite") {
-                Some(State::Loading) | None if t0.elapsed() < Duration::from_secs(30) => std::thread::sleep(Duration::from_millis(20)),
-                other => break other,
-            }
-        };
-        let Some(State::Ready(cat)) = st else { panic!("{st:?}") };
-        assert_eq!(cat.schemas.len(), 1);
-        assert_eq!(cat.schemas[0].name, "main");
-        let names: Vec<&str> = cat.schemas[0].tables.iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(names, ["clienti", "v_clienti", "vuota"]);
-        let (_, t) = cat.find_table(None, "clienti").unwrap();
-        assert_eq!(t.columns.iter().map(|c| (c.name.as_str(), c.type_name.as_str())).collect::<Vec<_>>(), [("id", "integer"), ("nome", "text"), ("saldo", "real")]);
-        assert_eq!(cat.find_table(None, "v_clienti").unwrap().1.kind, crate::entity::sql_catalog::TableKind::View);
+        // Catalogo sulla connessione già aperta: un ramo alla volta.
+        use super::super::catalog::{request, request_branch, wait_for};
+        use crate::entity::sql_catalog::{Branch, Load, TableKind};
+        let n = "test-sqlite";
+        let columns = |schema: &str, table: &str| Branch::Columns { schema: schema.into(), table: table.into() };
+        request(n, None).unwrap();
+        let cat = wait_for(n, |_| true);
+        assert_eq!(cat.schemas.iter().map(|s| (s.name.as_str(), s.tables.is_unread())).collect::<Vec<_>>(), [("main", true)]);
+        request_branch(n, None, Branch::Tables { schema: "main".into() });
+        let cat = wait_for(n, |c| c.schemas[0].tables.ready().is_some());
+        let names: Vec<(&str, TableKind, bool)> = cat.schemas[0].tables.ready().unwrap().iter().map(|t| (t.name.as_str(), t.kind, t.columns.is_unread())).collect();
+        assert_eq!(names, [("clienti", TableKind::Table, true), ("v_clienti", TableKind::View, true), ("vuota", TableKind::Table, true)]);
+        request_branch(n, None, columns("main", "clienti"));
+        let cat = wait_for(n, |c| c.find_table(None, "clienti").unwrap().1.columns.ready().is_some());
+        let cols = cat.find_table(None, "clienti").unwrap().1.columns.ready().unwrap();
+        assert_eq!(cols.iter().map(|c| (c.name.as_str(), c.type_name.as_str())).collect::<Vec<_>>(), [("id", "integer"), ("nome", "text"), ("saldo", "real")]);
+        assert!(cat.find_table(None, "v_clienti").unwrap().1.columns.is_unread());
+        // Vista rotta: l'errore resta sul suo ramo.
+        std::fs::write(dir.join("b.db"), "").unwrap();
+        wait(run(n, None, vec!["CREATE TABLE \"con spazio\"(a)".into(), "CREATE VIEW rotta AS SELECT * FROM sparita".into(), format!("ATTACH '{}' AS \"altro db\"", dir.join("b.db").display())], limits).unwrap());
+        wait(run(n, None, vec!["CREATE TABLE \"altro db\".\"con spazio\"(b INTEGER)".into()], limits).unwrap());
+        request_branch(n, None, Branch::Tables { schema: "main".into() });
+        wait_for(n, |c| c.find_table(None, "rotta").is_some());
+        request_branch(n, None, columns("main", "rotta"));
+        let cat = wait_for(n, |c| matches!(c.find_table(None, "rotta").unwrap().1.columns, Load::Failed(_)));
+        assert!(cat.find_table(None, "clienti").is_some());
+        // Più database collegati: nessuno si legge da sé, e una tabella con lo stesso nome ha le
+        // colonne del suo.
+        request(n, None).unwrap();
+        let cat = wait_for(n, |c| c.schemas.len() == 2);
+        assert!(cat.schemas[0].name == "main" && cat.schemas.iter().all(|s| s.tables.is_unread()), "{cat:?}");
+        request_branch(n, None, Branch::Tables { schema: "altro db".into() });
+        wait_for(n, |c| c.schemas[1].tables.ready().is_some());
+        request_branch(n, None, columns("altro db", "con spazio"));
+        let cat = wait_for(n, |c| c.find_table(None, "con spazio").unwrap().1.columns.ready().is_some());
+        assert_eq!(cat.find_table(Some("altro db"), "con spazio").unwrap().1.columns.ready().unwrap()[0].name, "b");
+        assert!(cat.schemas[0].tables.is_unread());
         close("test-sqlite");
 
         // Prova della connessione e file inesistente.
@@ -425,7 +520,7 @@ mod tests {
         let file = dir.join("c.db");
         rusqlite::Connection::open(&file).unwrap().execute_batch("SELECT 1").unwrap();
         let cs = format!("{}{}", crate::entity::sql_catalog::SQLITE_SCHEME, file.display());
-        let limits = Limits { row_limit: 10, timeout: 0, max_cell: 100 };
+        let limits = Limits { row_limit: 10, timeout: 0, max_cell: 100, batch: 0, pause_ms: 0, autocommit: true, batch_commit: false };
         let slow = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n".to_string();
         let job = run("test-sqlite-cancel", Some(cs), vec![slow, "select 2".into()], limits).unwrap();
         std::thread::sleep(Duration::from_millis(300));
@@ -435,5 +530,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(matches!(evs.last(), Some(Ev::Finished { cancelled: true })), "{evs:?}");
         assert!(evs.iter().any(|e| matches!(e, Ev::Error { stmt: 0, message } if message == "interrotta")), "{evs:?}");
+    }
+
+    /// Modalità Commit (pulsante Commit/Rollback) e script a blocchi.
+    #[test]
+    fn sqlite_transactions_and_batches() {
+        let dir = std::env::temp_dir().join(format!("spritzer-sqlite-tx-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tx.db");
+        let _ = std::fs::remove_file(&file);
+        rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE t(x INTEGER)").unwrap();
+        let cs = format!("{}{}", crate::entity::sql_catalog::SQLITE_SCHEME, file.display());
+        let name = "test-sqlite-tx";
+        let manual = Limits { row_limit: 10, timeout: 0, max_cell: 100, batch: 2, pause_ms: 0, autocommit: false, batch_commit: false };
+        let job = run(name, Some(cs), vec!["INSERT INTO t VALUES (1)".into(), "INSERT INTO t VALUES (2)".into(), "INSERT INTO t VALUES (3)".into()], manual).unwrap();
+        let evs = wait(job);
+        let batches: Vec<(usize, usize)> = evs.iter().filter_map(|e| if let Ev::Batch { index, total } = e { Some((*index, *total)) } else { None }).collect();
+        assert_eq!(batches, [(1, 2), (2, 2)]);
+        let count = || rusqlite::Connection::open(&file).unwrap().query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count(), 0, "in modalità Commit le modifiche non sono ancora visibili");
+        let evs = wait(super::super::commit(name).unwrap());
+        assert!(evs.iter().any(|e| matches!(e, Ev::Tx { commit: true, error: None })), "{evs:?}");
+        assert_eq!(count(), 3);
+        wait(run(name, None, vec!["INSERT INTO t VALUES (4)".into()], manual).unwrap());
+        assert_eq!(count(), 3);
+        let evs = wait(super::super::rollback(name).unwrap());
+        assert!(evs.iter().any(|e| matches!(e, Ev::Tx { commit: false, error: None })), "{evs:?}");
+        assert_eq!(count(), 3);
+        // Con «Conferma ogni blocco» un errore annulla il blocco, le istruzioni seguenti non partono.
+        let auto_block = Limits { batch: 2, autocommit: false, batch_commit: true, ..manual };
+        let job = run(name, None, vec!["INSERT INTO t VALUES (5)".into(), "INSERT INTO tabella_inesistente VALUES (1)".into(), "INSERT INTO t VALUES (6)".into()], auto_block).unwrap();
+        let evs = wait(job);
+        assert!(evs.iter().any(|e| matches!(e, Ev::Error { stmt: 1, .. })), "{evs:?}");
+        assert_eq!(count(), 3);
+        close(name);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

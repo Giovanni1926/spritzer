@@ -54,12 +54,10 @@ pub(super) fn colors(t: &Theme) -> PromptColors {
 const NEW_NAME: &str = "Nuova connessione";
 
 impl App {
-    /// Connessioni avviabili per menu e launcher: SSH (salvate e di `~/.ssh/config`), poi le
-    /// connessioni SQL con una CLI («Apri nel terminale», src/boundary/system/sql.rs).
+    /// Connessioni avviabili per menu e launcher: SSH, salvate e di `~/.ssh/config`. Le
+    /// connessioni SQL non ci sono: si usano dai fogli `.sql`.
     pub(super) fn remote_launchables(&self) -> Vec<Launchable> {
-        let mut v = ssh::launchables(&self.config.ssh, &ssh::imported_hosts(&self.config.ssh));
-        v.extend(crate::boundary::system::sql::launchables(&self.config.sql));
-        v
+        ssh::launchables(&self.config.ssh, &ssh::imported_hosts(&self.config.ssh))
     }
 
     /// La scheda «SSH» diventa visibile: rilegge `~/.ssh/config`.
@@ -104,7 +102,7 @@ impl App {
                 .into_iter()
                 .map(|i| (i, &s.connections[i]))
                 .filter(|(_, c)| conn_list::matches(&q, &[&c.name, &c.summary(), &c.group, &c.host]))
-                .map(|(i, c)| Row::Item { key: Sel::Conn(i).key(), label: c.name.clone(), sub: c.summary(), swatch: None, icon: "" })
+                .map(|(i, c)| Row::Item { key: Sel::Conn(i).key(), label: c.name.clone(), sub: c.summary(), swatch: None, icon: "", badge: None })
                 .collect();
             if !items.is_empty() {
                 v.push(conn_editor::group_header(&g));
@@ -116,7 +114,7 @@ impl App {
             .into_iter()
             .map(|j| (j, &self.ssh_ui.imported[j]))
             .filter(|(_, h)| conn_list::matches(&q, &[&h.alias, &h.summary()]))
-            .map(|(j, h)| Row::Item { key: Sel::Other(j).key(), label: h.alias.clone(), sub: h.summary(), swatch: None, icon: "" })
+            .map(|(j, h)| Row::Item { key: Sel::Other(j).key(), label: h.alias.clone(), sub: h.summary(), swatch: None, icon: "", badge: None })
             .collect();
         if !imported.is_empty() {
             v.push(Row::Header(IMPORTED_GROUP.to_string()));

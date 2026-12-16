@@ -14,6 +14,9 @@
 //! - `OSC 52 ; c ; <base64> ST`: il programma copia negli appunti (Claude Code, vim, tmux con
 //!   la selezione fatta da loro). Solo scrittura: la lettura (`52;c;?`) è ignorata, un programma
 //!   nel terminale non deve poter leggere gli appunti.
+//! - `OSC 7502 ; nonce ; ... ST`: risposte del caricamento file su SSH (src/entity/ssh_upload.rs),
+//!   stampate dalla shell remota; il payload dopo `7502;` si passa intero. libghostty-vt le
+//!   ignora, quindi non compaiono sullo schermo.
 
 /// Informazione estratta da una sequenza OSC.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +25,8 @@ pub enum Report {
     Status { state: Option<String>, app: Option<String> },
     /// Testo da mettere negli appunti (OSC 52).
     Clipboard(String),
+    /// Risposta del caricamento SSH: tutto ciò che segue `7502;`.
+    Upload(String),
 }
 
 /// Oltre questa lunghezza una OSC viene scartata.
@@ -43,12 +48,17 @@ pub struct OscScanner {
     state: State,
     buf: Vec<u8>,
     overflow: bool,
+    /// Una OSC è terminata sul byte appena letto.
+    just_finished: bool,
+    /// Offset (in `data`) subito dopo l'ultima OSC terminata nell'ultima `feed`.
+    pub last_end: Option<usize>,
 }
 
 impl OscScanner {
     /// Esamina `data` e aggiunge a `out` i report delle OSC terminate in questo blocco.
     pub fn feed(&mut self, data: &[u8], out: &mut Vec<Report>) {
-        for &b in data {
+        self.last_end = None;
+        for (i, &b) in data.iter().enumerate() {
             self.state = match self.state {
                 State::Ground | State::Esc if b == 0x1b => State::Esc,
                 State::Ground => State::Ground,
@@ -74,6 +84,10 @@ impl OscScanner {
                 State::OscEsc if b == 0x1b => State::Esc,
                 State::OscEsc => State::Ground,
             };
+            if self.just_finished {
+                self.just_finished = false;
+                self.last_end = Some(i + 1);
+            }
         }
     }
 
@@ -84,6 +98,7 @@ impl OscScanner {
     }
 
     fn finish(&mut self, out: &mut Vec<Report>) -> State {
+        self.just_finished = true;
         if !self.overflow && let Some(r) = parse(&self.buf) {
             out.push(r);
         }
@@ -103,6 +118,7 @@ fn parse(payload: &[u8]) -> Option<Report> {
         }
         "7501" => parse_status(rest),
         "52" => parse_clipboard(rest),
+        "7502" => Some(Report::Upload(rest.to_string())),
         _ => None,
     }
 }
@@ -241,6 +257,26 @@ mod tests {
         use base64::Engine;
         let seq = format!("\x1b]52;c;{}\x07", base64::engine::general_purpose::STANDARD.encode(&long));
         assert_eq!(scan(&[seq.as_bytes()]), [Report::Clipboard(long)]);
+    }
+
+    #[test]
+    fn upload_replies_and_end_offset() {
+        let mut s = OscScanner::default();
+        let mut out = Vec::new();
+        s.feed(b"junk\x1b]7502;n1;probe;/home/a;b;c\x07tail", &mut out);
+        assert_eq!(out, [Report::Upload("n1;probe;/home/a;b;c".into())]);
+        let data = b"junk\x1b]7502;n1;ready\x1b\\tail";
+        out.clear();
+        s.feed(data, &mut out);
+        assert_eq!(out, [Report::Upload("n1;ready".into())]);
+        assert_eq!(&data[s.last_end.unwrap()..], b"tail");
+        // Spezzata fra due letture: l'offset è relativo all'ultimo blocco.
+        out.clear();
+        s.feed(b"\x1b]7502;n1;do", &mut out);
+        assert_eq!(s.last_end, None);
+        s.feed(b"ne;0;ab\x07xy", &mut out);
+        assert_eq!(out, [Report::Upload("n1;done;0;ab".into())]);
+        assert_eq!(s.last_end, Some(8));
     }
 
     #[test]

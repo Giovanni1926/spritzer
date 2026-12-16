@@ -41,6 +41,7 @@ fn wake_code(w: Wake) -> usize {
         Wake::Update => 9,
         Wake::Upload => 10,
         Wake::Sql => 11,
+        Wake::Files => 12,
     }
 }
 
@@ -58,6 +59,7 @@ fn wake_from(code: usize) -> Option<Wake> {
         9 => Wake::Update,
         10 => Wake::Upload,
         11 => Wake::Sql,
+        12 => Wake::Files,
         _ => return None,
     })
 }
@@ -138,6 +140,23 @@ impl Window {
 
     pub fn release_mouse(self) {
         let _ = unsafe { ReleaseCapture() };
+    }
+
+    /// Trascinamento di file dall'app verso un'altra finestra (`DoDragDrop`, solo copia). Va
+    /// chiamato col tasto sinistro premuto e ritorna al rilascio. I file rilasciati su questa
+    /// stessa finestra arrivano come [`Event::DropFiles`].
+    pub fn drag_files(self, paths: &[std::path::PathBuf]) -> windows::core::Result<()> {
+        use windows::Win32::System::Ole::{DROPEFFECT_COPY, IDropSource, OleInitialize, OleUninitialize};
+        use windows::Win32::UI::Shell::SHDoDragDrop;
+        // SAFETY: `OleInitialize` riuscita è bilanciata da `OleUninitialize`, dopo che `data` è
+        // stato rilasciato; siamo sul thread della finestra.
+        unsafe {
+            let _ = ReleaseCapture();
+            OleInitialize(None)?;
+            let res = file_data(paths).and_then(|data| SHDoDragDrop(Some(self.0), &data, None::<&IDropSource>, DROPEFFECT_COPY));
+            OleUninitialize();
+            res.map(|_| ())
+        }
     }
 
     /// Avvisa con `Event::MouseLeave` quando il mouse esce dalla finestra.
@@ -495,10 +514,35 @@ fn read_drop(wp: WPARAM) -> Option<Event> {
             let len = DragQueryFileW(hdrop, i, None) as usize;
             let mut buf = vec![0u16; len + 1];
             let got = DragQueryFileW(hdrop, i, Some(&mut buf)) as usize;
-            paths.push(std::path::PathBuf::from(String::from_utf16_lossy(&buf[..got.min(len)])));
+            paths.push(std::path::PathBuf::from(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&buf[..got.min(len)])));
         }
         DragFinish(hdrop);
         (!paths.is_empty()).then_some(Event::DropFiles { x: pt.x, y: pt.y, paths })
+    }
+}
+
+/// Oggetto dati della shell per `paths` (contiene `CF_HDROP`), come quello di Esplora file.
+fn file_data(paths: &[std::path::PathBuf]) -> windows::core::Result<windows::Win32::System::Com::IDataObject> {
+    use windows::Win32::UI::Shell::{Common::ITEMIDLIST, ILFree, SHCreateDataObject, SHParseDisplayName};
+    let mut ids: Vec<*const ITEMIDLIST> = Vec::with_capacity(paths.len());
+    let mut res = Ok(());
+    for p in paths {
+        // La shell vuole «\» e niente prefisso `\\?\`.
+        let s = p.to_string_lossy().replace('/', "\\");
+        let s = HSTRING::from(s.strip_prefix(r"\\?\").unwrap_or(&s));
+        let mut id: *mut ITEMIDLIST = std::ptr::null_mut();
+        // SAFETY: `s` vive per tutta la chiamata; `id` è liberato con `ILFree` qui sotto.
+        res = unsafe { SHParseDisplayName(&s, None, &mut id, 0, None) };
+        if res.is_err() {
+            break;
+        }
+        ids.push(id);
+    }
+    // SAFETY: gli identificativi sono assoluti (cartella base = desktop) e validi fino a `ILFree`.
+    unsafe {
+        let out = res.and_then(|()| SHCreateDataObject(None, Some(&ids), None));
+        ids.iter().for_each(|id| ILFree(Some(*id)));
+        out
     }
 }
 

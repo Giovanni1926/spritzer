@@ -222,6 +222,8 @@ pub enum Program {
     Shell,
     Claude,
     Codex,
+    OpenCode,
+    Copilot,
     /// Shell WSL nella distribuzione indicata.
     Wsl(String),
     /// Sandbox Linux: Alpine nel kernel Linux in WebAssembly di unkernel, eseguito nel WebView2
@@ -236,7 +238,7 @@ pub enum Program {
     /// terminale», src/entity/sql.rs), di nome indicato.
     Sql(String),
     /// Sessione esistente di un agente ripresa dalla sezione SESSIONI dell'explorer
-    /// (src/boundary/system/sessions.rs): `agent` è `"claude"` o `"codex"`; con `fork` si apre una
+    /// (src/boundary/system/sessions.rs): `agent` è `"claude"`, `"codex"`, `"opencode"` o `"copilot"`; con `fork` si apre una
     /// sessione nuova che parte da quella.
     Resume { agent: String, id: String, fork: bool },
 }
@@ -247,6 +249,8 @@ impl Program {
     pub fn persisted(&self) -> Program {
         match self {
             Program::Resume { agent, fork: true, .. } if agent == "codex" => Program::Codex,
+            Program::Resume { agent, fork: true, .. } if agent == "opencode" => Program::OpenCode,
+            Program::Resume { agent, fork: true, .. } if agent == "copilot" => Program::Copilot,
             Program::Resume { fork: true, .. } => Program::Claude,
             p => p.clone(),
         }
@@ -258,8 +262,10 @@ impl Program {
     pub fn command_line(&self, config: &Config, cwd: &str) -> String {
         let cmd = match self {
             Program::Shell => String::new(),
-            Program::Claude => crate::boundary::system::programs::agent_command(config.claude_command.trim(), true),
-            Program::Codex => crate::boundary::system::programs::agent_command(config.codex_command.trim(), false),
+            Program::Claude => crate::boundary::system::programs::agent_command(config.claude_command.trim(), "claude"),
+            Program::Codex => crate::boundary::system::programs::agent_command(config.codex_command.trim(), "codex"),
+            Program::OpenCode => crate::boundary::system::programs::agent_command(config.opencode_command.trim(), "opencode"),
+            Program::Copilot => crate::boundary::system::programs::agent_command(config.copilot_command.trim(), "copilot"),
             Program::Wsl(distro) => return crate::boundary::system::programs::wsl_command(distro, cwd),
             // Nessun processo: la sandbox gira nel WebView2 (src/boundary/platform/win32/sandbox).
             Program::Sandbox => return "Linux sandbox (unkernel)".into(),
@@ -283,9 +289,13 @@ impl Program {
             Program::Shell | Program::Wsl(_) | Program::Sandbox => None,
             Program::Claude => Some("claude-code"),
             Program::Codex => Some("codex"),
+            Program::OpenCode => Some("opencode"),
+            Program::Copilot => Some("copilot"),
             Program::Template { command, .. } => crate::boundary::system::programs::app_from_command(command),
             Program::Ssh(_) | Program::Sql(_) => None,
             Program::Resume { agent, .. } if agent == "codex" => Some("codex"),
+            Program::Resume { agent, .. } if agent == "opencode" => Some("opencode"),
+            Program::Resume { agent, .. } if agent == "copilot" => Some("copilot"),
             Program::Resume { .. } => Some("claude-code"),
         }
     }
@@ -310,12 +320,23 @@ fn resume_command(config: &Config, agent: &str, id: &str, fork: bool) -> String 
         return String::new();
     }
     let id = quote_arg(id);
-    if agent == "codex" {
-        let base = agent_command(config.codex_command.trim(), false);
-        format!("{base} {} {id}", if fork { "fork" } else { "resume" })
-    } else {
-        let base = agent_command(config.claude_command.trim(), true);
-        format!("{base} --resume {id}{}", if fork { " --fork-session" } else { "" })
+    match agent {
+        "codex" => {
+            let base = agent_command(config.codex_command.trim(), "codex");
+            format!("{base} {} {id}", if fork { "fork" } else { "resume" })
+        }
+        "opencode" => {
+            let base = agent_command(config.opencode_command.trim(), "opencode");
+            format!("{base} --session {id}{}", if fork { " --fork" } else { "" })
+        }
+        "copilot" => {
+            let base = agent_command(config.copilot_command.trim(), "copilot");
+            format!("{base} --resume={id}")
+        }
+        _ => {
+            let base = agent_command(config.claude_command.trim(), "claude");
+            format!("{base} --resume {id}{}", if fork { " --fork-session" } else { "" })
+        }
     }
 }
 
@@ -423,8 +444,7 @@ const ID_PICK_WS: u32 = 3;
 /// Nel menu del programma del nuovo workspace: nessun terminale (workspace vuoto).
 const ID_NO_TERMINAL: u32 = 4;
 const ID_WORKTREE: u32 = 100;
-/// Connessioni SSH e SQL: `ID_SSH` + indice nell'elenco di `remote` (`ssh::launchables` più
-/// `sql::launchables`; i worktree stanno sotto).
+/// Connessioni SSH: `ID_SSH` + indice nell'elenco di `ssh::launchables` (i worktree stanno sotto).
 const ID_SSH: u32 = 10_000;
 /// Voci di programma al massimo (gli id da `ID_PROGRAM` non devono arrivare a `ID_WORKTREE`).
 const MAX_PROGRAMS: usize = (ID_WORKTREE - ID_PROGRAM) as usize;
@@ -438,20 +458,12 @@ fn program_items(ssh: &[Launchable]) -> Vec<MenuItem> {
     items
 }
 
-/// Sottomenu «SSH» e «SQL» con le connessioni (`ssh` = `ssh::launchables` seguite da
-/// `sql::launchables`, gruppo in `note`): un sottomenu per gruppo, poi le connessioni senza
+/// Sottomenu «SSH» con le connessioni (`ssh` = `ssh::launchables`, gruppo in `note`): un sottomenu per gruppo, poi le connessioni senza
 /// gruppo. Vuoto se non ce ne sono.
 fn ssh_items(ssh: &[Launchable]) -> Vec<MenuItem> {
     use crate::boundary::system::programs::Group;
-    let mut out = Vec::new();
-    for (kind, title, icon) in [(Group::Ssh, "SSH", Icon::Ssh), (Group::Sql, "SQL", Icon::Database)] {
-        let sub = group_items(ssh, kind, icon.clone());
-        if !sub.is_empty() {
-            out.push(MenuItem::separator());
-            out.push(MenuItem::sub(title, sub).icon(icon));
-        }
-    }
-    out
+    let sub = group_items(ssh, Group::Ssh, Icon::Ssh);
+    if sub.is_empty() { Vec::new() } else { vec![MenuItem::separator(), MenuItem::sub("SSH", sub).icon(Icon::Ssh)] }
 }
 
 /// Voci delle connessioni di tipo `kind` in `all`, un sottomenu per gruppo.
@@ -1126,6 +1138,8 @@ mod tests {
         assert!(shell.contains("powershell.exe") || shell.contains("pwsh.exe"));
         assert!(Program::Claude.command_line(&c, "").ends_with("/d /s /c \"claude\""));
         assert!(Program::Codex.command_line(&c, "").ends_with("/c \"codex\""));
+        assert!(Program::OpenCode.command_line(&c, "").ends_with("/c \"opencode\""));
+        assert!(Program::Copilot.command_line(&c, "").ends_with("/c \"copilot\""));
         c.claude_command = "claude --continue".into();
         assert!(Program::Claude.command_line(&c, "").ends_with("/c \"claude --continue\""));
         c.shell_command = "cmd.exe /k".into();
@@ -1138,6 +1152,8 @@ mod tests {
         assert_eq!(tpl.app(), None);
         assert_eq!(Program::Template { name: "R".into(), command: "claude /review".into() }.app(), Some("claude-code"));
         assert_eq!(serde_json::to_value(Program::Claude).unwrap(), "claude");
+        assert_eq!(serde_json::to_value(Program::OpenCode).unwrap(), "opencode");
+        assert_eq!(serde_json::to_value(Program::Copilot).unwrap(), "copilot");
         assert_eq!(serde_json::to_value(Program::Sandbox).unwrap(), "sandbox");
         assert_eq!((Program::Sandbox.label(), Program::Shell.label()), (Some("Linux sandbox"), None));
     }
@@ -1150,13 +1166,18 @@ mod tests {
         assert!(r("claude", true).command_line(&c, "").ends_with("/c \"claude --resume ab-12 --fork-session\""));
         assert!(r("codex", false).command_line(&c, "").ends_with("/c \"codex resume ab-12\""));
         assert!(r("codex", true).command_line(&c, "").ends_with("/c \"codex fork ab-12\""));
+        assert!(r("opencode", false).command_line(&c, "").ends_with("/c \"opencode --session ab-12\""));
+        assert!(r("opencode", true).command_line(&c, "").ends_with("/c \"opencode --session ab-12 --fork\""));
+        assert!(r("copilot", false).command_line(&c, "").ends_with("/c \"copilot --resume=ab-12\""));
         assert_eq!((r("claude", false).app(), r("codex", true).app()), (Some("claude-code"), Some("codex")));
+        assert_eq!((r("opencode", false).app(), r("copilot", false).app()), (Some("opencode"), Some("copilot")));
         // Id non valido: niente argomenti sulla riga di comando, si apre la shell.
         let bad = Program::Resume { agent: "claude".into(), id: "x\" & calc".into(), fork: false };
         assert_eq!(bad.command_line(&c, ""), Program::Shell.command_line(&c, ""));
         // Una ripresa si salva com'è, un fork come agente semplice.
         assert_eq!(r("claude", false).persisted(), r("claude", false));
         assert_eq!((r("claude", true).persisted(), r("codex", true).persisted()), (Program::Claude, Program::Codex));
+        assert_eq!((r("opencode", true).persisted(), r("copilot", true).persisted()), (Program::OpenCode, Program::Copilot));
         let s = serde_json::to_string(&r("codex", false)).unwrap();
         assert_eq!(s, r#"{"resume":{"agent":"codex","id":"ab-12","fork":false}}"#);
         assert_eq!(serde_json::from_str::<Program>(&s).unwrap(), r("codex", false));
@@ -1165,7 +1186,13 @@ mod tests {
     #[test]
     fn program_serde_is_compatible() {
         // Formato dei layout salvati prima di WSL e template.
-        for (json, p) in [("\"shell\"", Program::Shell), ("\"claude\"", Program::Claude), ("\"codex\"", Program::Codex)] {
+        for (json, p) in [
+            ("\"shell\"", Program::Shell),
+            ("\"claude\"", Program::Claude),
+            ("\"codex\"", Program::Codex),
+            ("\"opencode\"", Program::OpenCode),
+            ("\"copilot\"", Program::Copilot),
+        ] {
             assert_eq!(serde_json::from_str::<Program>(json).unwrap(), p);
             assert_eq!(serde_json::to_string(&p).unwrap(), json);
         }
@@ -1182,18 +1209,24 @@ mod tests {
     fn wsl_entries_grouped_in_menu() {
         use crate::boundary::system::programs::{Detected, Distro, Found, programs_from};
         let d = |n: &str| Distro { name: n.into(), default: false };
-        let one = Detected { claude: Found::Missing, codex: Found::InPath, wsl: vec![d("Ubuntu")] };
+        let one = Detected {
+            claude: Found::Missing,
+            codex: Found::InPath,
+            opencode: Found::Missing,
+            copilot: Found::Missing,
+            wsl: vec![d("Ubuntu")],
+        };
         let items = items_for(&programs_from(Some(&one)));
-        assert_eq!(items.len(), 5);
+        assert_eq!(items.len(), 7);
         assert!(!items[1].enabled);
         assert_eq!(items[1].shortcut, crate::boundary::system::programs::NOT_INSTALLED);
-        assert_eq!((items[3].label.as_str(), items[3].enabled), ("Linux sandbox", true));
-        assert_eq!((items[4].label.as_str(), items[4].id), ("WSL · Ubuntu", ID_PROGRAM + 4));
+        assert_eq!((items[5].label.as_str(), items[5].enabled), ("Linux sandbox", true));
+        assert_eq!((items[6].label.as_str(), items[6].id), ("WSL · Ubuntu", ID_PROGRAM + 6));
         let two = Detected { wsl: vec![d("Debian"), d("Ubuntu")], ..one };
         let items = items_for(&programs_from(Some(&two)));
-        assert_eq!(items.len(), 5);
-        assert_eq!(items[4].label, "WSL");
-        assert_eq!(items[4].submenu.iter().map(|i| i.id).collect::<Vec<_>>(), [ID_PROGRAM + 4, ID_PROGRAM + 5]);
+        assert_eq!(items.len(), 7);
+        assert_eq!(items[6].label, "WSL");
+        assert_eq!(items[6].submenu.iter().map(|i| i.id).collect::<Vec<_>>(), [ID_PROGRAM + 6, ID_PROGRAM + 7]);
     }
 
     #[test]
@@ -1230,26 +1263,17 @@ mod tests {
     }
 
     #[test]
-    fn sql_entries_after_ssh_in_menu() {
+    fn sql_cli_runs_in_a_terminal() {
         use crate::entity::sql::{SqlConfig, SqlConnection};
         let c = Config {
             sql: SqlConfig {
                 connections: vec![
                     SqlConnection { name: "pg".into(), driver: "PostgreSQL Unicode(x64)".into(), server: "h".into(), user: "me".into(), group: "Dev".into(), ..Default::default() },
-                    // Databricks non ha una CLI: niente voce.
-                    SqlConnection { name: "dbx".into(), driver: "Simba Spark ODBC Driver".into(), ..Default::default() },
                 ],
                 ..Default::default()
             },
             ..Default::default()
         };
-        let mut all = crate::boundary::system::ssh::launchables(&c.ssh, &[crate::entity::ssh::ImportedHost { alias: "pi".into(), ..Default::default() }]);
-        all.extend(crate::boundary::system::sql::launchables(&c.sql));
-        let items = ssh_items(&all);
-        let titles: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
-        assert_eq!(titles, ["", "SSH", "", "SQL"]);
-        assert_eq!(items[3].submenu[0].label, "Dev");
-        assert_eq!(plus_choice(ID_SSH + 1, &all), Some(MenuChoice::Shell(Program::Sql("pg".into()))));
         let p = Program::Sql("pg".into());
         let line = p.command_line(&c, "");
         assert!(line.ends_with("/c \"psql -h h -U me\""), "{line}");
@@ -1559,8 +1583,10 @@ mod tests {
     fn menu_ids_map_to_choices() {
         assert_eq!(plus_choice(1, &[]), Some(MenuChoice::Workspace));
         assert_eq!(plus_choice(11, &[]), Some(MenuChoice::Shell(Program::Claude)));
-        assert_eq!(plus_choice(13, &[]), Some(MenuChoice::Shell(Program::Sandbox)));
-        assert_eq!(plus_choice(14, &[]), None);
+        assert_eq!(plus_choice(13, &[]), Some(MenuChoice::Shell(Program::OpenCode)));
+        assert_eq!(plus_choice(14, &[]), Some(MenuChoice::Shell(Program::Copilot)));
+        assert_eq!(plus_choice(15, &[]), Some(MenuChoice::Shell(Program::Sandbox)));
+        assert_eq!(plus_choice(16, &[]), None);
         assert_eq!(plus_choice(0, &[]), None);
         assert_eq!(program_choice(12, &[]), Some(Some(Program::Codex)));
         assert_eq!(program_choice(0, &[]), None); // titolo disabilitato

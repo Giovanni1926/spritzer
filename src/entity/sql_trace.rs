@@ -1,12 +1,13 @@
 //! Traccia delle connessioni SQL: cosa fa lo strato SQL (avvio dei thread, download del driver,
-//! avvio dell'helper di Oracle, login, query, catalogo, annullamenti, chiusure, errori), con
+//! login, query, catalogo, annullamenti, chiusure, errori), con
 //! l'ora locale e la durata. La scrive il boundary (src/boundary/system/sql_trace.rs) in un
 //! anello in memoria e in un file di log; la mostra la scheda «Traccia» del pannello SQL.
 //!
 //! Qui solo la parte pura: voci, anello, formattazione di ore, durate, dimensioni e numeri, e il
 //! riassunto **senza segreti** di una stringa di connessione (host, porta, SID, servizio, utente).
 
-use crate::entity::sql::{ORACLE_NET_SCHEME, elapsed_label, parse_attrs};
+use crate::entity::sql::{elapsed_label, parse_attrs};
+use crate::entity::sql_oracle::ORACLE_NATIVE_SCHEME;
 use std::collections::VecDeque;
 
 /// Voci tenute in memoria al massimo.
@@ -119,26 +120,14 @@ pub fn count(n: usize) -> String {
     out
 }
 
-/// Dimensione leggibile: `850 B`, `12 KB`, `2,5 MB`.
-pub fn size(bytes: u64, decimal_comma: bool) -> String {
-    let s = if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1 << 20 {
-        format!("{} KB", bytes.div_ceil(1024))
-    } else {
-        format!("{:.1} MB", bytes as f64 / (1 << 20) as f64)
-    };
-    if decimal_comma { s.replace('.', ",") } else { s }
-}
-
-/// Riassunto di una stringa di connessione per la traccia, **senza segreti**: per Oracle (helper
-/// .NET) host, porta, SID o servizio e utente; per SQLite il file; per ODBC driver o DSN,
+/// Riassunto di una stringa di connessione per la traccia, **senza segreti**: per Oracle (senza
+/// ODBC) host, porta, SID o servizio e utente; per SQLite il file; per ODBC driver o DSN,
 /// server, porta, database e utente. Password, token e opzioni non compaiono mai.
 pub fn endpoint(cs: &str) -> String {
     if let Some(path) = crate::entity::sql_catalog::sqlite_path(cs) {
         return format!("SQLite {path}");
     }
-    let oracle = cs.strip_prefix(ORACLE_NET_SCHEME);
+    let oracle = cs.strip_prefix(ORACLE_NATIVE_SCHEME);
     let attrs = parse_attrs(oracle.unwrap_or(cs));
     let get = |k: &str| attrs.iter().find(|(a, _)| a.eq_ignore_ascii_case(k)).map(|(_, v)| v.trim()).filter(|v| !v.is_empty());
     let mut parts: Vec<String> = Vec::new();
@@ -241,18 +230,14 @@ mod tests {
         assert_eq!(count(350), "350");
         assert_eq!(count(4200), "4 200");
         assert_eq!(count(1_250_000), "1 250 000");
-        assert_eq!(size(850, true), "850 B");
-        assert_eq!(size(12 * 1024 - 5, true), "12 KB");
-        assert_eq!(size(2_621_440, true), "2,5 MB");
-        assert_eq!(size(2_621_440, false), "2.5 MB");
     }
 
     #[test]
     fn endpoints_never_show_secrets() {
-        let o = "oracle-net:DS=(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=10.0.16.79)(PORT=1521))(CONNECT_DATA=(SID=AMCHR)));UID=AREAS;PWD={Segreta;1}";
+        let o = "oracle:DS=(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=10.0.16.79)(PORT=1521))(CONNECT_DATA=(SID=AMCHR)));UID=AREAS;PWD={Segreta;1}";
         assert_eq!(endpoint(o), "10.0.16.79:1521 SID AMCHR utente AREAS");
-        assert_eq!(endpoint("oracle-net:DS=db.lan:1521/ORCLPDB;UID=u"), "db.lan:1521 servizio ORCLPDB utente u");
-        assert_eq!(endpoint("oracle-net:DS=db.lan:1521"), "db.lan:1521");
+        assert_eq!(endpoint("oracle:DS=db.lan:1521/ORCLPDB;UID=u"), "db.lan:1521 servizio ORCLPDB utente u");
+        assert_eq!(endpoint("oracle:DS=db.lan:1521"), "db.lan:1521");
         let odbc = "Driver={ODBC Driver 18 for SQL Server};Server=db.lan,1433;Database=Vendite;UID=sa;PWD=x;Encrypt=yes";
         assert_eq!(endpoint(odbc), "ODBC Driver 18 for SQL Server db.lan,1433 db Vendite utente sa");
         assert_eq!(endpoint("DSN=prod;Pwd=abc"), "DSN prod");

@@ -7,6 +7,10 @@
 //!   messaggio utente. Attive: `<claude home>\sessions\<pid>.json` con il pid vivo.
 //! - **Codex**: `<codex home>\sessions\YYYY\MM\DD\rollout-*.jsonl`, `session_meta` (id, cwd) in
 //!   prima riga; titolo dal primo messaggio utente.
+//! - **opencode**: `<opencode home>\opencode.db` (SQLite): tabella `session` (id, directory,
+//!   title, time_updated, token e costo).
+//! - **GitHub Copilot CLI**: `<copilot home>\session-state\<id>\events.jsonl`: si cercano cwd,
+//!   titolo e primo prompt utente negli eventi (formato permissivo, campi ricercati per nome).
 //!
 //! Di ogni file si leggono solo testa e coda ([`EDGE`]), con cache per (dimensione, mtime). La
 //! scansione gira nel thread `sessions` ([`Lister`]), che sveglia la UI con `Wake::Sessions`.
@@ -55,6 +59,8 @@ pub fn agent_key(a: Agent) -> &'static str {
     match a {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
+        Agent::OpenCode => "opencode",
+        Agent::Copilot => "copilot",
     }
 }
 
@@ -69,24 +75,79 @@ impl SessionInfo {
 /// subagent (se c'è), o il rollout di Codex. Si rifiuta se il file non ha la forma attesa per
 /// quella sessione (protezione contro un percorso sbagliato).
 pub fn delete(s: &SessionInfo) -> std::io::Result<()> {
-    let p = &s.path;
-    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    let ok = valid_id(&s.id)
-        && match s.agent {
-            Agent::Claude => name == format!("{}.jsonl", s.id),
-            Agent::Codex => name.starts_with("rollout-") && name.ends_with(".jsonl"),
-        };
+    if !valid_id(&s.id) {
+        return Err(std::io::Error::other(crate::entity::i18n::tr("file della sessione non riconosciuto")));
+    }
+    match s.agent {
+        Agent::Claude => {
+            let p = &s.path;
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            if name != format!("{}.jsonl", s.id) {
+                return Err(std::io::Error::other(crate::entity::i18n::tr("file della sessione non riconosciuto")));
+            }
+            std::fs::remove_file(p)?;
+            let dir = p.with_extension("");
+            if dir.is_dir() {
+                std::fs::remove_dir_all(dir)?;
+            }
+            Ok(())
+        }
+        Agent::Codex => {
+            let p = &s.path;
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            if !(name.starts_with("rollout-") && name.ends_with(".jsonl")) {
+                return Err(std::io::Error::other(crate::entity::i18n::tr("file della sessione non riconosciuto")));
+            }
+            std::fs::remove_file(p)
+        }
+        Agent::OpenCode => delete_opencode(&s.id),
+        Agent::Copilot => delete_copilot(s),
+    }
+}
+
+fn delete_copilot(s: &SessionInfo) -> std::io::Result<()> {
+    let dir = &s.path;
+    let ok = dir.is_dir()
+        && dir.file_name().and_then(|n| n.to_str()) == Some(s.id.as_str())
+        && dir.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()) == Some("session-state");
     if !ok {
         return Err(std::io::Error::other(crate::entity::i18n::tr("file della sessione non riconosciuto")));
     }
-    std::fs::remove_file(p)?;
-    if s.agent == Agent::Claude {
-        let dir = p.with_extension("");
-        if dir.is_dir() {
-            std::fs::remove_dir_all(dir)?;
-        }
+    std::fs::remove_dir_all(dir)
+}
+
+#[cfg(feature = "sqlite")]
+fn delete_opencode(id: &str) -> std::io::Result<()> {
+    use rusqlite::{Connection, OpenFlags};
+    let db = usage::opencode_db_path().ok_or_else(|| std::io::Error::other(crate::entity::i18n::tr("database di opencode non trovato")))?;
+    let conn = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| std::io::Error::other(e.to_string()))?;
+    let _ = conn.busy_timeout(Duration::from_millis(500));
+    let mut ids = vec![id.to_string()];
+    let mut i = 0;
+    while i < ids.len() {
+        let mut st = conn.prepare("SELECT id FROM session WHERE parent_id = ?1").map_err(|e| std::io::Error::other(e.to_string()))?;
+        let kids: Vec<String> = st
+            .query_map([&ids[i]], |r| r.get::<_, String>(0))
+            .map_err(|e| std::io::Error::other(e.to_string()))?
+            .flatten()
+            .collect();
+        ids.extend(kids);
+        i += 1;
     }
+    conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| std::io::Error::other(e.to_string()))?;
+    for sid in &ids {
+        for table in ["part", "message", "session_message", "session_input", "todo", "session_share", "session_context_epoch"] {
+            let _ = conn.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [sid]);
+        }
+        conn.execute("DELETE FROM session WHERE id = ?1", [sid]).map_err(|e| std::io::Error::other(e.to_string()))?;
+    }
+    conn.execute_batch("COMMIT").map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(())
+}
+
+#[cfg(not(feature = "sqlite"))]
+fn delete_opencode(_id: &str) -> std::io::Result<()> {
+    Err(std::io::Error::other(crate::entity::i18n::tr("SQLite incorporato non compreso in questa build")))
 }
 
 /// Id accettabile come argomento della riga di comando (uuid e simili).
@@ -273,6 +334,7 @@ fn secs(t: SystemTime) -> i64 {
 struct Cache {
     claude: HashMap<PathBuf, (Stamp, ClaudeMeta)>,
     codex: HashMap<PathBuf, (Stamp, Option<CodexMeta>)>,
+    copilot: HashMap<PathBuf, (Stamp, CopilotMeta)>,
 }
 
 /// Cartella di progetto di Claude Code per `cwd` (anche con il nome troncato).
@@ -388,11 +450,190 @@ fn scan_codex(sessions: &Path, cwd: &str, cache: &mut Cache) -> Vec<SessionInfo>
     out
 }
 
-/// Sessioni di Claude Code e Codex della cartella `cwd`, ognuna in ordine dalla più recente.
+#[cfg(feature = "sqlite")]
+fn scan_opencode(cwd: &str) -> Vec<SessionInfo> {
+    usage::opencode_db_path().filter(|p| p.is_file()).map(|db| scan_opencode_db(&db, cwd)).unwrap_or_default()
+}
+
+#[cfg(feature = "sqlite")]
+fn scan_opencode_db(db: &Path, cwd: &str) -> Vec<SessionInfo> {
+    use rusqlite::{Connection, OpenFlags};
+    let Ok(conn) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX) else { return Vec::new() };
+    let _ = conn.busy_timeout(Duration::from_millis(500));
+    let mut out = Vec::new();
+    let q = "SELECT id, title, directory, time_updated FROM session WHERE parent_id IS NULL AND time_archived IS NULL ORDER BY time_updated DESC LIMIT 5000";
+    let Ok(mut st) = conn.prepare(q) else { return Vec::new() };
+    let Ok(rows) = st.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))
+    }) else { return Vec::new() };
+    for (id, title, directory, updated) in rows.flatten() {
+        if out.len() >= MAX_PER_AGENT {
+            break;
+        }
+        if !valid_id(&id) || !usage::same_dir(&directory, cwd) {
+            continue;
+        }
+        let title = if title.trim().is_empty() { id.chars().take(8).collect() } else { clean_title(&title) };
+        out.push(SessionInfo {
+            agent: Agent::OpenCode,
+            id,
+            title,
+            cwd: directory,
+            modified: updated / 1000,
+            active_pid: None,
+            path: db.to_path_buf(),
+        });
+    }
+    out.sort_by_key(|s| std::cmp::Reverse(s.modified));
+    out.dedup_by(|a, b| a.id == b.id);
+    out.truncate(MAX_PER_AGENT);
+    out
+}
+
+#[cfg(not(feature = "sqlite"))]
+fn scan_opencode(_cwd: &str) -> Vec<SessionInfo> {
+    Vec::new()
+}
+
+#[cfg(not(feature = "sqlite"))]
+fn scan_opencode_db(_db: &Path, _cwd: &str) -> Vec<SessionInfo> {
+    Vec::new()
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct CopilotMeta {
+    title: String,
+    cwd: Option<String>,
+    has_user: bool,
+}
+
+fn each_string<F: FnMut(&str, &str)>(v: &Value, f: &mut F) {
+    match v {
+        Value::Object(m) => {
+            for (k, val) in m {
+                if let Some(s) = val.as_str() {
+                    f(k, s);
+                } else {
+                    each_string(val, f);
+                }
+            }
+        }
+        Value::Array(a) => {
+            for x in a {
+                each_string(x, f);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Dati di una sessione GitHub Copilot CLI da testa e coda di `events.jsonl`: i nomi dei campi
+/// sono cercati ovunque nel JSON (formato tollerante fra versioni della CLI).
+fn copilot_meta(head: &str, tail: &str) -> CopilotMeta {
+    let mut cwd = None;
+    let mut best: Option<(u8, String)> = None;
+    let mut first = None;
+    let mut has_user = false;
+    for v in json_lines(head).chain(json_lines(tail)) {
+        let ty = v["type"].as_str().or_else(|| v["event"].as_str()).unwrap_or_default().to_ascii_lowercase();
+        let session_like = ty.is_empty() || ty.contains("session") || ty.contains("conversation") || ty.contains("workspace");
+        let mut user_line = ty.contains("user") || ty.contains("prompt");
+        each_string(&v, &mut |key, val| {
+            let key = key.to_ascii_lowercase();
+            let val = val.trim();
+            if val.is_empty() || val.len() > 4096 {
+                return;
+            }
+            match key.as_str() {
+                "cwd" | "workingdirectory" | "working_directory" | "workdir" | "directory" | "sessiondirectory" | "session_directory" | "repositorypath" => {
+                    cwd.get_or_insert_with(|| val.to_string());
+                }
+                "sessionname" | "session_name" | "displayname" | "display_name" => {
+                    if best.as_ref().is_none_or(|(r, _)| *r <= 3) {
+                        best = Some((3, val.to_string()));
+                    }
+                }
+                "name" | "title" if session_like => {
+                    if best.as_ref().is_none_or(|(r, _)| *r <= 3) {
+                        best = Some((3, val.to_string()));
+                    }
+                }
+                "summary" => {
+                    if best.as_ref().is_none_or(|(r, _)| *r <= 2) {
+                        best = Some((2, val.to_string()));
+                    }
+                }
+                "prompt" | "usermessage" | "user_message" | "text" | "content" => {
+                    if (user_line || ty.contains("message")) && !val.starts_with('<') {
+                        first.get_or_insert_with(|| val.to_string());
+                        user_line = true;
+                        has_user = true;
+                    }
+                }
+                _ => {}
+            }
+        });
+        if user_line {
+            has_user = true;
+        }
+    }
+    let title = best.map(|(_, t)| t).or(first).map(|t| clean_title(&t)).unwrap_or_default();
+    CopilotMeta { title, cwd, has_user }
+}
+
+fn scan_copilot(root: &Path, cwd: &str, cache: &mut Cache) -> Vec<SessionInfo> {
+    let Ok(rd) = std::fs::read_dir(root) else { return Vec::new() };
+    let mut dirs: Vec<(PathBuf, Stamp)> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .filter_map(|p| {
+            let ev = p.join("events.jsonl");
+            Some((p, stamp(&ev)?))
+        })
+        .collect();
+    dirs.sort_by_key(|d| std::cmp::Reverse(d.1.1));
+    let mut out = Vec::new();
+    for (dir, st) in dirs {
+        if out.len() >= MAX_PER_AGENT {
+            break;
+        }
+        let Some(id) = dir.file_name().and_then(|n| n.to_str()).filter(|id| valid_id(id)).map(str::to_string) else { continue };
+        let ev = dir.join("events.jsonl");
+        let meta = match cache.copilot.get(&ev) {
+            Some((s, m)) if *s == st => m.clone(),
+            _ => {
+                let Some((head, tail)) = edges(&ev) else { continue };
+                let m = copilot_meta(&head, &tail);
+                cache.copilot.insert(ev.clone(), (st, m.clone()));
+                m
+            }
+        };
+        if !meta.has_user {
+            continue;
+        }
+        let Some(cwd_meta) = meta.cwd else { continue };
+        if !usage::same_dir(&cwd_meta, cwd) {
+            continue;
+        }
+        let title = if meta.title.is_empty() { id.chars().take(8).collect() } else { meta.title };
+        out.push(SessionInfo { agent: Agent::Copilot, id, title, cwd: cwd_meta, modified: secs(st.1), active_pid: None, path: dir });
+    }
+    out.sort_by_key(|s| std::cmp::Reverse(s.modified));
+    out.truncate(MAX_PER_AGENT);
+    out
+}
+
+/// Sessioni di Claude Code, Codex, opencode e GitHub Copilot della cartella `cwd`, ognuna in
+/// ordine dalla più recente.
 fn list_with(cwd: &str, cache: &mut Cache, alive: &dyn Fn(u32) -> bool) -> Vec<SessionInfo> {
     let mut v = usage::claude_home().map(|h| scan_claude(&h, cwd, cache, alive)).unwrap_or_default();
     if let Some(s) = usage::codex_sessions_dir() {
         v.extend(scan_codex(&s, cwd, cache));
+    }
+    v.extend(scan_opencode(cwd));
+    if let Some(s) = usage::copilot_sessions_dir().filter(|p| p.is_dir()) {
+        v.extend(scan_copilot(&s, cwd, cache));
     }
     v
 }
@@ -646,6 +887,58 @@ mod tests {
     fn session_key_has_agent_and_id() {
         let s = SessionInfo { agent: Agent::Codex, id: "x-1".into(), title: String::new(), cwd: String::new(), modified: 0, active_pid: None, path: PathBuf::new() };
         assert_eq!(s.key(), "codex:x-1");
+    }
+
+    #[test]
+    fn copilot_meta_and_scan() {
+        let events = [
+            r#"{"type":"session.start","data":{"sessionId":"11111111-2222-3333-4444-555555555555","cwd":"C:\\work\\proj","title":"Sistema login"}}"#,
+            r#"{"type":"user.message","data":{"content":"sistema il login"}}"#,
+        ]
+        .join("\n");
+        let m = copilot_meta(&events, "");
+        assert_eq!((m.title.as_str(), m.cwd.as_deref(), m.has_user), ("Sistema login", Some("C:\\work\\proj"), true));
+        let id = "11111111-2222-3333-4444-555555555555";
+        let base = tmp("copilot");
+        let root = base.join("session-state");
+        let dir = root.join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("events.jsonl"), &events).unwrap();
+        let other = root.join("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("events.jsonl"), r#"{"type":"session.start","data":{"cwd":"C:\\altrove"}}"#).unwrap();
+        let v = scan_copilot(&root, "C:\\work\\proj", &mut Cache::default());
+        assert_eq!(v.len(), 1);
+        assert_eq!((v[0].agent, v[0].id.as_str(), v[0].title.as_str()), (Agent::Copilot, id, "Sistema login"));
+        delete(&v[0]).unwrap();
+        assert!(!dir.exists() && other.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn scan_opencode_filters_by_cwd_and_skips_children() {
+        let root = tmp("opencode");
+        let db = root.join("opencode.db");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE project(id TEXT PRIMARY KEY, worktree TEXT);
+             CREATE TABLE session(id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, title TEXT, directory TEXT, time_updated INTEGER, time_archived INTEGER);",
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO project VALUES ('p1', 'C:/work/proj');
+             INSERT INTO session VALUES ('ses_a', 'p1', NULL, 'Sessione A', 'C:/work/proj', 2000, NULL);
+             INSERT INTO session VALUES ('ses_child', 'p1', 'ses_a', 'Child', 'C:/work/proj', 3000, NULL);
+             INSERT INTO session VALUES ('ses_arch', 'p1', NULL, 'Archiviata', 'C:/work/proj', 4000, 10);
+             INSERT INTO session VALUES ('ses_other', 'p1', NULL, 'Altrove', 'C:/other', 5000, NULL);",
+        )
+        .unwrap();
+        drop(conn);
+        let v = scan_opencode_db(&db, "C:\\work\\proj");
+        assert_eq!(v.len(), 1);
+        assert_eq!((v[0].agent, v[0].id.as_str(), v[0].title.as_str(), v[0].modified), (Agent::OpenCode, "ses_a", "Sessione A", 2));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

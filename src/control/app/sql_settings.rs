@@ -9,12 +9,13 @@ use super::App;
 use super::conn_editor::{self, ConnUi, Page, Sel};
 use super::ssh_settings::colors;
 use crate::boundary::platform::secrets;
-use crate::boundary::system::sql as runner;
+use crate::boundary::system::sql::{self as runner, Versions};
 use crate::boundary::ui::conn_list::{self, Row};
+use crate::boundary::ui::icons::Icon;
 use crate::boundary::ui::form::{BROWSE, Button, Field, Id, Item, Kind, Style, Tone, check_color, check_number, check_port, check_required, parse_color};
 use crate::control::workspace::Program;
 use crate::entity::i18n::{fill, tr};
-use crate::entity::sql::{Auth, Engine, PROFILES, SqlConnection, join_options, password_attr, split_options};
+use crate::entity::sql::{Auth, DriverSource, Engine, PROFILES, SqlConnection, join_options, password_attr, split_options, valid_version};
 
 /// Stato della scheda.
 #[derive(Default)]
@@ -31,6 +32,11 @@ pub(super) struct SqlUi {
     test: Option<(String, Tone, String)>,
     /// È partita l'installazione di un driver: tornando nella finestra si rileggono i driver.
     installing: bool,
+    /// Versione scelta nel campo «Versione da installare»: vuota = la più recente, altrimenti
+    /// `pacchetto|versione`.
+    version: String,
+    /// La scelta della versione è aperta anche se un driver adatto è già installato.
+    ver_open: bool,
 }
 
 // Campi del modulo di una connessione.
@@ -50,6 +56,8 @@ const F_AUTH: Id = 13;
 const F_USER: Id = 14;
 const F_OPTIONS: Id = 15;
 const F_CLI: Id = 16;
+/// Versione del driver da installare (non è un dato della connessione: sta in `SqlUi`).
+const F_VERSION: Id = 17;
 // Pulsanti.
 const B_TEST: Id = 100;
 const B_OPEN: Id = 101;
@@ -61,9 +69,13 @@ const B_DUP: Id = 105;
 const B_INSTALL: Id = 106;
 /// «Usa» il driver installato adatto al motore (al posto di quello sbagliato o mancante).
 const B_USE_DRIVER: Id = 107;
+/// «Installa un'altra versione…»: apre la scelta della versione anche se un driver c'è già.
+const B_VER_OPEN: Id = 108;
+/// «Installa» la versione scelta nel campo `F_VERSION`.
+const B_VER_INSTALL: Id = 109;
 /// «Installa il driver» del motore `INSTALLABLE[j]` nelle impostazioni generali: `B_INSTALL_ENGINE + j`.
 const B_INSTALL_ENGINE: Id = 400;
-/// Motori con un driver ODBC da installare (SQLite è incorporato, Oracle usa l'helper .NET).
+/// Motori con un driver ODBC da installare (SQLite e Oracle sono incorporati).
 const INSTALLABLE: [Engine; 5] = [Engine::SqlServer, Engine::Postgres, Engine::MySql, Engine::Snowflake, Engine::Databricks];
 const C_TEST: Id = 110;
 const C_STRING: Id = 111;
@@ -73,8 +85,15 @@ const G_ROWS: Id = 200;
 const G_TIMEOUT: Id = 201;
 const G_CELL: Id = 202;
 const G_CONFIRM: Id = 203;
+const G_AUTOCOMMIT: Id = 204;
+const G_BATCH: Id = 205;
+const G_BATCH_PAUSE: Id = 206;
+const G_BATCH_COMMIT: Id = 207;
 /// «Nuova connessione con» il driver installato `j`: `B_DRIVER + j`.
 const B_DRIVER: Id = 300;
+
+/// Il driver Oracle compilato nell'eseguibile (campo «Driver» vuoto).
+const ORACLE_NATIVE_LABEL: &str = "Oracle integrato (beta)";
 
 /// Nome delle connessioni nuove.
 const NEW_NAME: &str = "Nuova connessione";
@@ -110,11 +129,15 @@ impl App {
         }
     }
 
-    /// Installa il driver ODBC di `engine` con winget, in una console a parte.
-    fn sql_install_driver(&mut self, engine: Engine) {
-        let Some(src) = engine.driver_source() else { return };
+    /// Installa il driver ODBC di `engine` con winget, in una console a parte. `pick`: vuoto = la
+    /// più recente, altrimenti `pacchetto|versione` (campo `F_VERSION`).
+    fn sql_install_driver(&mut self, engine: Engine, pick: &str) {
+        let Some((src, version)) = resolve_pick(engine, pick) else {
+            self.status_msg = tr("Versione del driver non valida.").into();
+            return;
+        };
         let label = engine.profile().label;
-        match runner::install_driver(src) {
+        match runner::install_driver(src, version.as_deref()) {
             Ok(()) => {
                 self.sql_ui.installing = true;
                 self.status_msg = fill("Installazione del driver di {} in una finestra a parte: al termine torna qui.", &[label]);
@@ -129,9 +152,12 @@ impl App {
         if !self.sql_ui.installing {
             return;
         }
-        let before = self.sql_ui.drivers.len();
+        // Se un'installazione sostituisce una versione della stessa serie l'elenco non cambia:
+        // `installing` resta acceso (rileggere i driver a ogni ritorno costa poco) fino a un
+        // cambio dell'elenco o a quando si riapre la scheda.
+        let before = self.sql_ui.drivers.clone();
         self.sql_read_drivers();
-        if self.sql_ui.drivers.len() == before {
+        if self.sql_ui.drivers == before {
             return;
         }
         self.sql_ui.installing = false;
@@ -149,6 +175,7 @@ impl App {
     /// La scheda «SQL» diventa visibile: rilegge i driver installati.
     pub(super) fn sql_page_opened(&mut self) {
         self.sql_read_drivers();
+        self.sql_ui.installing = false;
         let n = self.config.sql.connections.len();
         let keep = match self.sql_ui.ui.sel() {
             Sel::Conn(i) => i < n,
@@ -176,6 +203,33 @@ impl App {
         };
         self.sql_ui.has_password = has;
         self.sql_ui.dsn_mode = dsn;
+        (self.sql_ui.version, self.sql_ui.ver_open) = (String::new(), false);
+        self.sql_want_versions();
+    }
+
+    /// Il driver della connessione è installato ed è del suo motore.
+    fn sql_driver_right(&self, c: &SqlConnection) -> bool {
+        Engine::from_driver(&c.driver) == c.engine() && self.sql_ui.drivers.iter().any(|d| d.eq_ignore_ascii_case(c.driver.trim()))
+    }
+
+    /// La scelta della versione è visibile (driver mancante o aperta dall'utente).
+    fn sql_versions_shown(&self, c: &SqlConnection) -> bool {
+        let engine = c.engine();
+        !self.sql_ui.dsn_mode
+            && self.sql_ui.drivers_err.is_none()
+            && !engine.driver_packages().is_empty()
+            && (self.sql_ui.ver_open || (!self.sql_driver_right(c) && engine.best_driver(&self.sql_ui.drivers).is_none()))
+    }
+
+    /// Se la scelta della versione è visibile, avvia la lettura delle versioni (una volta sola
+    /// per pacchetto; mai all'avvio dell'app, solo quando servono).
+    fn sql_want_versions(&self) {
+        let Some((_, c)) = self.sql_conn() else { return };
+        if self.sql_versions_shown(c) {
+            for p in c.engine().driver_packages() {
+                runner::request_driver_versions(p.id);
+            }
+        }
     }
 
     /// Righe dell'elenco, filtrate dalla ricerca.
@@ -199,7 +253,7 @@ impl App {
                     if c.read_only {
                         sub = fill("{} · sola lettura", &[&sub]);
                     }
-                    Row::Item { key: Sel::Conn(i).key(), label: c.name.clone(), sub, swatch: parse_color(&c.color), icon: "" }
+                    Row::Item { key: Sel::Conn(i).key(), label: c.name.clone(), sub, swatch: parse_color(&c.color), icon: "", badge: Some(Icon::Sql(c.engine())) }
                 })
                 .collect();
             if !items.is_empty() {
@@ -232,6 +286,19 @@ impl App {
             ),
             Item::Field(Field::text(G_CELL, "Caratteri al massimo per cella", &s.max_cell.to_string()).help(tr("almeno 16; il resto della cella si taglia")).check(check_positive)),
             Item::Field(Field::toggle(G_CONFIRM, "Conferma le modifiche", s.confirm_writes).help(tr("sulle connessioni in sola lettura chiede conferma prima di INSERT, UPDATE, DELETE…"))),
+            Item::Section("Transazioni e blocchi".into()),
+            Item::Field(Field::toggle(G_AUTOCOMMIT, "Autocommit", s.autocommit).help(tr("ogni istruzione viene confermata subito; spento = le modifiche restano in transazione finché non si preme Commit nella barra SQL"))),
+            Item::Field(
+                Field::text(G_BATCH, "Istruzioni per blocco", &s.batch_size.to_string())
+                    .help(tr("negli script: 0 = tutte insieme; un blocco per volta con avanzamento e pausa"))
+                    .check(|v| if v.trim().is_empty() { None } else { check_number(v) }),
+            ),
+            Item::Field(
+                Field::text(G_BATCH_PAUSE, "Pausa fra i blocchi (ms)", &s.batch_pause_ms.to_string())
+                    .help(tr("millisecondi di attesa fra un blocco e l'altro; 0 = nessuna"))
+                    .check(|v| if v.trim().is_empty() { None } else { check_number(v) }),
+            ),
+            Item::Field(Field::toggle(G_BATCH_COMMIT, "Conferma ogni blocco", s.batch_commit).help(tr("in modalità Commit: conferma la transazione a fine blocco e la annulla se un'istruzione fallisce"))),
             Item::Section("Driver ODBC installati (64 bit)".into()),
         ];
         match &self.sql_ui.drivers_err {
@@ -297,14 +364,15 @@ impl App {
         ));
         if dsn {
             v.push(Item::Field(Field::text(F_DSN, "DSN", c.dsn.trim()).placeholder(tr("nome dell'origine dati")).help(tr("configurata in «Origini dati ODBC (64 bit)» di Windows"))));
-        } else if engine == Engine::Oracle && c.uses_oracle_net() {
-            // Oracle senza driver ODBC di Oracle: helper .NET col driver gestito, niente da installare.
+        } else if c.oracle_native() {
+            // Oracle senza driver ODBC di Oracle: driver integrato.
             let other = !c.driver.trim().is_empty();
+            let help = "dentro spritzer, niente da installare: server dalla 12c in su, senza cifratura nativa; «Annulla» può dover riaprire la connessione";
             v.push(Item::Field(
-                Field::new(F_DRIVER, "Driver ODBC", Kind::Combo, c.driver.trim())
-                    .placeholder(tr("nessuno: driver .NET di Oracle incluso"))
-                    .help(tr("vuoto = driver .NET di Oracle incluso, niente da installare (al primo uso si scarica da nuget.org, 2,5 MB)"))
-                    .warn(other.then(|| fill("«{}» non è un driver Oracle: si usa il driver .NET di Oracle incluso", &[c.driver.trim()]))),
+                Field::new(F_DRIVER, "Driver", Kind::Combo, c.driver.trim())
+                    .placeholder(tr(ORACLE_NATIVE_LABEL))
+                    .help(tr(help))
+                    .warn(other.then(|| fill("«{}» non è un driver Oracle: si usa quello integrato", &[c.driver.trim()]))),
             ));
         } else {
             let missing = !c.driver.trim().is_empty() && !self.sql_ui.drivers.is_empty() && !self.sql_ui.drivers.iter().any(|d| d.eq_ignore_ascii_case(c.driver.trim()));
@@ -316,15 +384,19 @@ impl App {
             ));
         }
         if !dsn && engine.driver_source().is_some() {
-            let right = Engine::from_driver(&c.driver) == engine && self.sql_ui.drivers.iter().any(|d| d.eq_ignore_ascii_case(c.driver.trim()));
+            let right = self.sql_driver_right(c);
+            let shown = self.sql_versions_shown(c);
+            let best = engine.best_driver(&self.sql_ui.drivers);
             if !right && self.sql_ui.drivers_err.is_none() {
-                match engine.best_driver(&self.sql_ui.drivers) {
+                match best {
                     Some(d) => v.push(Item::Buttons(vec![Button::new(B_USE_DRIVER, &fill("Usa «{}»", &[d]), Style::Primary)])),
-                    None => {
-                        v.push(Item::Note { text: fill("Il driver ODBC di {} non è installato su questo PC.", &[p.label]), tone: Tone::Muted, copy: None });
-                        v.push(Item::Buttons(vec![Button::new(B_INSTALL, &fill("Installa il driver di {}", &[p.label]), Style::Primary)]));
-                    }
+                    None => v.push(Item::Note { text: fill("Il driver ODBC di {} non è installato su questo PC.", &[p.label]), tone: Tone::Muted, copy: None }),
                 }
+            }
+            if shown {
+                v.extend(version_items(engine, &self.sql_ui.version, best.is_none()));
+            } else if self.sql_ui.drivers_err.is_none() && !engine.driver_packages().is_empty() {
+                v.push(Item::Buttons(vec![Button::new(B_VER_OPEN, "Installa un'altra versione…", Style::Normal)]));
             }
         }
         let auto = Engine::from_driver(&c.driver).profile().label;
@@ -428,10 +500,19 @@ impl App {
         let v = v.trim().to_string();
         let num = v.parse::<u32>().unwrap_or(0);
         match id {
+            F_VERSION => {
+                self.sql_ui.version = v;
+                self.invalidate();
+                return;
+            }
             G_ROWS => self.config.sql.row_limit = num.max(1),
             G_TIMEOUT => self.config.sql.timeout = num,
             G_CELL => self.config.sql.max_cell = num.max(16),
             G_CONFIRM => self.config.sql.confirm_writes = v == "1",
+            G_AUTOCOMMIT => self.config.sql.autocommit = v == "1",
+            G_BATCH => self.config.sql.batch_size = num,
+            G_BATCH_PAUSE => self.config.sql.batch_pause_ms = num,
+            G_BATCH_COMMIT => self.config.sql.batch_commit = v == "1",
             _ => {
                 let Some((i, _)) = self.sql_conn() else { return };
                 match id {
@@ -463,6 +544,11 @@ impl App {
                             F_COLOR => c.color = v,
                             F_READONLY => c.read_only = v == "1",
                             F_DRIVER => {
+                                // Il driver integrato di Oracle è un campo vuoto: il motore, se era
+                                // dedotto dal driver, va scritto.
+                                if v.is_empty() && c.engine.trim().is_empty() && c.engine() == Engine::Oracle {
+                                    c.engine = c.profile().id.to_string();
+                                }
                                 // Driver nuovo: le opzioni proposte dal profilo se non ce n'erano.
                                 c.driver = v;
                                 if c.options.is_empty() {
@@ -491,6 +577,11 @@ impl App {
             }
         }
         self.sql_save();
+        // Motore cambiato: una versione scelta per il driver di prima non vale più.
+        if self.sql_conn().is_some_and(|(_, c)| resolve_pick(c.engine(), &self.sql_ui.version).is_none()) {
+            self.sql_ui.version.clear();
+        }
+        self.sql_want_versions();
     }
 
     /// Voci dei campi con ▾.
@@ -498,7 +589,15 @@ impl App {
         match id {
             F_GROUP => conn_editor::group_choices(self.config.sql.group_names()),
             F_MODE => vec![(tr("Driver ODBC").to_string(), "driver".to_string()), (tr("DSN di Windows").to_string(), "dsn".to_string())],
-            F_DRIVER => self.sql_ui.drivers.iter().map(|d| (d.clone(), d.clone())).collect(),
+            F_DRIVER => {
+                let mut v: Vec<(String, String)> = Vec::new();
+                if self.sql_conn().is_some_and(|(_, c)| c.engine() == Engine::Oracle) {
+                    v.push((tr(ORACLE_NATIVE_LABEL).to_string(), String::new()));
+                }
+                v.extend(self.sql_ui.drivers.iter().map(|d| (d.clone(), d.clone())));
+                v
+            }
+            F_VERSION => self.sql_conn().map(|(_, c)| version_choices(c.engine())).unwrap_or_default(),
             F_ENGINE => {
                 let auto = self.sql_conn().map(|(_, c)| Engine::from_driver(&c.driver).profile().label).unwrap_or("");
                 let mut v = vec![(fill("{} (dal driver)", &[auto]), String::new())];
@@ -528,10 +627,15 @@ impl App {
                 self.status_msg = fill("Password di «{}» dimenticata.", &[&name]);
             }
             B_DUP => self.sql_duplicate(),
-            B_INSTALL => {
+            B_INSTALL | B_VER_INSTALL => {
                 if let Some(e) = self.sql_conn().map(|(_, c)| c.engine()) {
-                    self.sql_install_driver(e);
+                    let pick = self.sql_ui.version.clone();
+                    self.sql_install_driver(e, &pick);
                 }
+            }
+            B_VER_OPEN => {
+                self.sql_ui.ver_open = true;
+                self.sql_want_versions();
             }
             B_USE_DRIVER => {
                 let d = self.sql_conn().and_then(|(_, c)| c.engine().best_driver(&self.sql_ui.drivers).cloned());
@@ -540,7 +644,7 @@ impl App {
                 }
             }
             _ if (B_INSTALL_ENGINE..B_INSTALL_ENGINE + INSTALLABLE.len() as Id).contains(&id) => {
-                self.sql_install_driver(INSTALLABLE[(id - B_INSTALL_ENGINE) as usize]);
+                self.sql_install_driver(INSTALLABLE[(id - B_INSTALL_ENGINE) as usize], "");
             }
             B_DELETE => {
                 if let Some((i, _)) = self.sql_conn() {
@@ -698,11 +802,59 @@ impl App {
     }
 }
 
+/// Pacchetto e versione da installare per la scelta `pick` del campo «Versione»: vuota = il primo
+/// pacchetto del motore alla versione più recente; altrimenti `pacchetto|versione`, con un
+/// pacchetto del motore e una versione valida.
+fn resolve_pick(engine: Engine, pick: &str) -> Option<(DriverSource, Option<String>)> {
+    if pick.is_empty() {
+        return Some((engine.driver_source()?, None));
+    }
+    let (id, ver) = pick.split_once('|')?;
+    let p = engine.driver_packages().iter().find(|p| p.id == id)?;
+    valid_version(ver).then(|| (DriverSource::Winget(p.id), Some(ver.to_string())))
+}
+
+/// Voci del menu «Versione da installare»: «più recente» e le versioni lette, per pacchetto
+/// (con la serie davanti se il motore ne ha più di una: «18 · 18.6.2.1»).
+fn version_choices(engine: Engine) -> Vec<(String, String)> {
+    let mut v = vec![(tr("più recente").to_string(), String::new())];
+    for p in engine.driver_packages() {
+        if let Some(Versions::Ready(list)) = runner::driver_versions(p.id) {
+            for ver in list {
+                let label = if p.series.is_empty() { ver.clone() } else { format!("{} · {ver}", p.series) };
+                v.push((label, format!("{}|{ver}", p.id)));
+            }
+        }
+    }
+    v
+}
+
+/// Campo «Versione da installare», stato della lettura e pulsante «Installa».
+fn version_items(engine: Engine, pick: &str, first: bool) -> Vec<Item> {
+    let choices = version_choices(engine);
+    let (code, label) = choices.iter().find(|(_, c)| c == pick).map(|(l, c)| (c.clone(), l.clone())).unwrap_or_else(|| (String::new(), tr("più recente").to_string()));
+    let mut v = Vec::new();
+    let states: Vec<Option<Versions>> = engine.driver_packages().iter().map(|p| runner::driver_versions(p.id)).collect();
+    if states.iter().any(|s| matches!(s, Some(Versions::Loading))) {
+        v.push(Item::Note { text: tr("Lettura delle versioni…").to_string(), tone: Tone::Busy, copy: None });
+    } else if let Some(Versions::Failed(e)) = states.iter().flatten().find(|s| matches!(s, Versions::Failed(_))) {
+        v.push(Item::Note { text: fill("Versioni non lette: {}. Si può installare la più recente.", &[e]), tone: Tone::Err, copy: None });
+    }
+    v.push(Item::Field(Field::new(F_VERSION, "Versione da installare", Kind::Choice, &code).display(label).help(tr("scegli con ▾ fra le versioni di winget"))));
+    v.push(Item::Buttons(vec![Button::new(B_VER_INSTALL, &fill("Installa il driver di {}", &[engine.profile().label]), if first { Style::Primary } else { Style::Normal })]));
+    v.push(Item::Note {
+        text: tr("Nella stessa serie la versione nuova di solito sostituisce quella installata. L'installer può chiedere i permessi di amministratore e si apre in una finestra a parte.").to_string(),
+        tone: Tone::Muted,
+        copy: None,
+    });
+    v
+}
+
 /// Avviso se il driver scelto è di un altro motore (es. «SQL Server» con motore Oracle): la
 /// stringa di connessione sarebbe quella del motore e il driver la rifiuterebbe.
 fn driver_mismatch(dsn: bool, driver: &str, engine: Engine) -> Option<String> {
     let of_driver = Engine::from_driver(driver);
-    // Oracle con un driver di un altro motore usa l'helper .NET (avviso sul campo del driver).
+    // Oracle con un driver di un altro motore usa quello integrato (avviso sul campo del driver).
     if dsn || driver.trim().is_empty() || of_driver == Engine::Generic || of_driver == engine || engine == Engine::Oracle {
         return None;
     }

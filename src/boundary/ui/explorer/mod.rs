@@ -19,6 +19,7 @@
 mod api_form;
 mod diff;
 mod editor;
+mod file_ops;
 pub mod git_section;
 mod image;
 mod preview;
@@ -51,6 +52,11 @@ use crate::entity::config::DEFAULT_EDITOR_FRAC;
 const PANEL_HEADER_H: f32 = 30.0;
 const ROW_H: f32 = 22.0;
 
+/// Stesso percorso, secondo le regole di Windows.
+fn rules_same(a: &Path, b: &Path) -> bool {
+    crate::entity::file_ops::same_path(a, b)
+}
+
 /// Altezza di una riga dell'albero alla scala corrente del testo degli explorer.
 fn row_h() -> f32 {
     crate::boundary::ui::es(ROW_H)
@@ -79,6 +85,9 @@ pub struct Columns {
     pub bottom: f32,
     /// Inizio verticale dell'albero (sotto la sezione workspace).
     pub tree_top: f32,
+    /// Nella pagina non c'è nessun terminale: larghezza che un foglio `.sql` può prendere tutta
+    /// (fino al browser di debug, se è aperto).
+    pub free_w: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -96,6 +105,8 @@ enum Drag {
     Sql,
     /// Bordo sinistro dell'explorer del database (lo gestisce `sql_schema`).
     Schema,
+    /// Pressione su una riga dell'albero: può diventare un trascinamento (`row_drag`).
+    Row,
 }
 
 /// Azione della sezione SESSIONI da eseguire in `App` (aprire terminali è compito suo).
@@ -139,13 +150,20 @@ struct Create {
 }
 
 /// Menu contestuale dell'albero (id: 1 nuovo file, 2 nuova cartella, 3 rinomina, 4 elimina,
-/// 5/6 nuova richiesta API REST/SOAP).
+/// 5/6 nuova richiesta API REST/SOAP, 7 copia, 8 taglia, 9 incolla).
 pub fn context_menu(target: &ContextTarget) -> Menu {
     let mut items = vec![
         MenuItem::new(1, "Nuovo file…"),
         MenuItem::new(2, "Nuova cartella…"),
         MenuItem::sub("Nuova richiesta API…", vec![MenuItem::new(5, "REST"), MenuItem::new(6, "SOAP")]),
     ];
+    items.push(MenuItem::separator());
+    if matches!(target, ContextTarget::Row { .. }) {
+        items.push(MenuItem::new(7, "Copia").shortcut("Ctrl+C"));
+        items.push(MenuItem::new(8, "Taglia").shortcut("Ctrl+X"));
+    }
+    let paste = MenuItem::new(9, "Incolla").shortcut("Ctrl+V");
+    items.push(if crate::boundary::platform::clipboard::has_files() { paste } else { paste.disabled() });
     if matches!(target, ContextTarget::Row { .. }) {
         items.push(MenuItem::separator());
         items.push(MenuItem::new(3, "Rinomina…"));
@@ -190,6 +208,16 @@ pub struct Explorer {
     creating: Option<Create>,
     /// Rinomina in linea della voce dell'albero, al posto del popup.
     renaming: Option<Renaming>,
+    /// L'ultimo click è stato sull'albero: Ctrl+C/X/V agiscono sulla voce selezionata.
+    tree_focus: bool,
+    /// Voce selezionata dell'albero (ultima cliccata).
+    sel: Option<PathBuf>,
+    /// Trascinamento di una riga dell'albero in corso.
+    row_drag: Option<file_ops::RowDrag>,
+    /// Voce dell'albero trascinata fuori dalla finestra (`file_ops::drop_files`).
+    dragged_out: Option<PathBuf>,
+    /// L'incolla in corso viene da «Taglia»: a fine spostamento gli appunti si svuotano.
+    clear_clip: bool,
     /// Caret di sistema creato (posiziona la finestra dell'IME e segue gli strumenti di accessibilità).
     caret: bool,
     /// Menu chiesto dal Modulo dell'API explorer o dalla barra SQL, da aprire da `App`
@@ -201,6 +229,9 @@ pub struct Explorer {
     /// `sql_complete.rs`, agganci in `sql_hooks.rs`).
     schema: sql_schema::SchemaView,
     complete: Option<sql_complete::Popup>,
+    /// Il completamento aspetta rami del catalogo in lettura: posizione del cursore e catalogo da
+    /// cui è stato calcolato (si rifà quando cambia, se il cursore è ancora lì).
+    complete_wait: Option<(crate::entity::text::buffer::Pos, std::sync::Arc<crate::entity::sql_catalog::Catalog>)>,
 }
 
 /// Messaggio modale sulla finestra principale, nei colori del tema (`Cancel` se non c'è ancora
@@ -235,11 +266,17 @@ impl Explorer {
             session_event: None,
             creating: None,
             renaming: None,
+            tree_focus: false,
+            sel: None,
+            row_drag: None,
+            dragged_out: None,
+            clear_clip: false,
             caret: false,
             menu: None,
             sql_cfg: Default::default(),
             schema: Default::default(),
             complete: None,
+            complete_wait: None,
         }
     }
 
@@ -249,14 +286,22 @@ impl Explorer {
     }
 
     /// Larghezza (DIP) del pannello dell'editor dato lo spazio libero `avail` (fra colonne);
-    /// 0 se nessun file è aperto.
-    pub fn editor_panel_w(&self, avail: f32) -> f32 {
-        self.editor_w(avail)
+    /// 0 se nessun file è aperto. `free_w` come in [`Columns`].
+    pub fn editor_panel_w(&self, avail: f32, free_w: Option<f32>) -> f32 {
+        self.editor_w(avail, free_w)
     }
 
-    fn editor_w(&self, avail: f32) -> f32 {
+    /// Un foglio `.sql` senza terminali accanto prende tutto lo spazio.
+    fn fills(&self, free_w: Option<f32>) -> Option<f32> {
+        free_w.filter(|_| self.editor.as_ref().is_some_and(|e| e.sql.is_some()))
+    }
+
+    fn editor_w(&self, avail: f32, free_w: Option<f32>) -> f32 {
         if !self.visible || (self.editor.is_none() && self.image.is_none() && self.diff.is_none()) || avail <= 0.0 {
             return 0.0;
+        }
+        if let Some(w) = self.fills(free_w) {
+            return w.clamp(0.0, avail);
         }
         let max = (avail - MIN_PANES_W).max(MIN_EDITOR_W);
         (avail * self.editor_frac).clamp(MIN_EDITOR_W.min(avail), max)
@@ -314,6 +359,9 @@ impl Explorer {
     /// con mouse reporting (Claude Code, Codex) non passano da [`Explorer::click`]. True se l'editor
     /// aveva la tastiera.
     pub fn release_if_outside(&mut self, x: f32, y: f32) -> bool {
+        if self.visible && !self.own(x, y) && !self.grip().is_some_and(|g| g.contains(x, y)) {
+            self.tree_focus = false;
+        }
         if !self.focus || !self.visible || self.own(x, y) || self.grip().is_some_and(|g| g.contains(x, y)) {
             return false;
         }
@@ -325,7 +373,7 @@ impl Explorer {
         self.focus = false;
         self.creating = None;
         self.renaming = None;
-        self.complete = None;
+        self.close_completion();
         if let Some(e) = self.editor.as_mut() {
             e.commit_form();
             if let Some(f) = e.find.as_mut() {
@@ -383,6 +431,7 @@ impl Explorer {
         if let Some(p) = self.editor.as_mut().and_then(|e| e.sql.as_deref_mut()) {
             p.poll();
         }
+        self.completion_arrived();
     }
 
     /// Esegue l'istruzione sotto il cursore, la selezione o (`all`) tutto il file `.sql` sulla
@@ -403,16 +452,16 @@ impl Explorer {
             self.menu = Some((p.connection_menu(cfg), x, y));
             return;
         };
-        let go = conn.profile().batch_go;
+        let script = conn.engine().script();
         // Istruzioni e dove iniziano nell'editor (per portare lì gli errori).
         let (stmts, origins): (Vec<String>, Vec<sql_panel::Origin>) = if e.buf.has_sel() && !all {
             let sel = e.buf.selected_text();
             let (a, _) = e.buf.sel();
             let base = sql_panel::Origin { line: a.line, col: a.col, chars: e.buf.lines[a.line][..a.col].chars().count() };
-            split(&sel, go).iter().map(|s| (s.sql(&sel).into_owned(), sql_panel::origin_in(&sel, s.range.start, base))).unzip()
+            split(&sel, script).iter().map(|s| (s.sql(&sel).into_owned(), sql_panel::origin_in(&sel, s.range.start, base))).unzip()
         } else {
             let text = e.buf.text();
-            let list = split(&text, go);
+            let list = split(&text, script);
             let base = sql_panel::Origin::default();
             if all {
                 list.iter().map(|s| (s.sql(&text).into_owned(), sql_panel::origin_in(&text, s.range.start, base))).unzip()
@@ -468,6 +517,24 @@ impl Explorer {
         }
     }
 
+    /// Commit o Rollback della transazione aperta sulla connessione del foglio SQL.
+    fn sql_tx(&mut self, commit: bool) {
+        use crate::boundary::system::sql as runner;
+        let Some(p) = self.editor.as_mut().and_then(|e| e.sql.as_deref_mut()) else { return };
+        if p.running() {
+            return;
+        }
+        let Some(name) = p.conn.clone() else { return };
+        if !runner::is_open(&name) {
+            return;
+        }
+        let r = if commit { runner::commit(&name) } else { runner::rollback(&name) };
+        match r {
+            Ok(job) => p.tx_start(job, commit),
+            Err(err) => p.tx_fail(&err),
+        }
+    }
+
     /// Esegue l'esito di un evento del pannello SQL (src/boundary/ui/explorer/sql_panel.rs).
     fn sql_out(&mut self, out: sql_panel::Out) {
         match out {
@@ -488,6 +555,8 @@ impl Explorer {
                     self.focus = true;
                 }
             }
+            sql_panel::Out::Commit => self.sql_tx(true),
+            sql_panel::Out::Rollback => self.sql_tx(false),
             sql_panel::Out::Save { name, text } => {
                 let Some(w) = self.win else { return };
                 let dir = self.editor.as_ref().and_then(|e| e.path.parent()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
@@ -551,7 +620,7 @@ impl Explorer {
         }
         let c = self.cols;
         let avail = (self.client_w - c.left - c.right).max(0.0);
-        let w = self.editor_w(avail);
+        let w = self.editor_w(avail, c.free_w);
         (self.visible && w > 0.0).then(|| Rect::new(c.left, c.top, w, (c.bottom - c.top).max(0.0)))
     }
 
@@ -625,8 +694,11 @@ impl Explorer {
         }
     }
 
-    /// Bordo trascinabile a destra dell'editor (solo con l'editor aperto).
+    /// Bordo trascinabile a destra dell'editor (solo con l'editor aperto e qualcosa accanto).
     fn grip(&self) -> Option<Rect> {
+        if self.fills(self.cols.free_w).is_some() {
+            return None;
+        }
         let e = self.panel_rect()?;
         Some(Rect::new(e.x + e.w - 3.0, e.y, 7.0, e.h))
     }
@@ -784,6 +856,7 @@ impl Explorer {
                     self.delete_entry(&p);
                 }
             }
+            7..=9 => self.clipboard_menu_action(target, id),
             _ => {}
         }
     }
@@ -1144,6 +1217,7 @@ impl Explorer {
         }
         self.creating = None;
         self.renaming = None;
+        self.tree_focus = false;
         if let (Some(g), Some(er)) = (self.grip(), self.panel_rect()) && g.contains(x, y) {
             self.drag = Drag::Resize { x0: x, w0: er.w };
             self.capture();
@@ -1177,12 +1251,19 @@ impl Explorer {
             return true;
         }
         if let Some(i) = self.row_at(x, y) {
-            if let Some(path) = self.tree.activate(i) {
-                self.open(&path);
-            }
+            self.tree_focus = true;
+            self.sel = Some(self.tree.entries[i].path.clone());
+            let was_dir = self.tree.entries[i].dir;
+            let open = self.tree.activate(i);
             let rows = self.visible_rows();
             self.tree.scroll_by(0, rows);
+            // Da qui un movimento oltre la soglia trascina la voce; un file si apre al rilascio.
+            self.begin_row_drag(i, was_dir, open, x, y);
             return true;
+        }
+        if self.list_rect().contains(x, y) {
+            self.tree_focus = true;
+            self.sel = None;
         }
         let gr = self.git_rect();
         if let Some(path) = self.git.as_ref().and_then(|g| g.hit(gr, x, y)) {
@@ -1353,6 +1434,7 @@ impl Explorer {
                 self.editor_frac = frac;
                 Some(true)
             }
+            Drag::Row => self.row_drag_move(x, y),
             Drag::None => {
                 let k = self.hover_key_at(x, y);
                 if k == self.hover_key {
@@ -1370,12 +1452,14 @@ impl Explorer {
         std::mem::replace(&mut self.hover_key, 0) != 0
     }
 
-    /// Fine trascinamento. `Some(true)` = larghezza cambiata (salvare la config e relayout).
+    /// Fine trascinamento. `Some(true)` = larghezza cambiata o file aperto (salvare la config e
+    /// relayout).
     pub fn mouse_up(&mut self) -> Option<bool> {
         let d = std::mem::replace(&mut self.drag, Drag::None);
         if d == Drag::None {
             return None;
         }
+        let opened = d == Drag::Row && self.finish_row_drag();
         if let Some(f) = self.editor.as_mut().and_then(|e| e.form.as_deref_mut()) {
             f.mouse_up();
         }
@@ -1386,7 +1470,7 @@ impl Explorer {
         if let Some(w) = self.win {
             w.release_mouse();
         }
-        Some(matches!(d, Drag::Resize { .. }))
+        Some(opened || matches!(d, Drag::Resize { .. }))
     }
 
     /// Rotella (coordinate client in DIP). Restituisce true se l'ha gestita.
@@ -1434,6 +1518,13 @@ impl Explorer {
 
     // ---------- tastiera ----------
 
+    /// Formatta il documento o la selezione nell'editor aperto (`format-document`).
+    pub fn format_doc(&mut self) {
+        if let Some(e) = self.editor.as_mut() {
+            e.format_doc();
+        }
+    }
+
     /// Tasto (`WM_KEYDOWN`) con l'editor attivo. `None` = non è dell'editor;
     /// `Some(true)` = gestito (scartare il `WM_CHAR`); `Some(false)` = il carattere arriverà
     /// con `WM_CHAR` e va passato a [`Explorer::char_unit`].
@@ -1478,6 +1569,9 @@ impl Explorer {
                 _ => return Some(false),
             }
             return Some(true);
+        }
+        if let Some(r) = self.tree_shortcut(vk) {
+            return Some(r);
         }
         if !self.focus_editor() {
             return None;
@@ -1770,6 +1864,11 @@ impl Explorer {
         }
         let open = self.document_path();
         let hovered_row = hover.and_then(|(x, y)| self.row_at(x, y));
+        // Trascinamento di una voce: cartella di destinazione evidenziata (la radice: contorno dell'elenco).
+        let drop_target = self.row_drag.as_ref().filter(|r| r.active).and_then(|r| r.target.as_deref());
+        if drop_target.is_some_and(|dt| rules_same(dt, &self.tree.root)) {
+            d.outline(l.x + 1.0, l.y, l.w - 2.0, l.h, hex(t.accent), 1.0);
+        }
         // Riga di creazione in linea: le righe sotto il punto di inserimento slittano di una riga.
         let cre = self.creating.as_ref();
         let ins = cre.map(|c| c.after.map_or(0, |a| a + 1));
@@ -1801,9 +1900,15 @@ impl Explorer {
                 d.pop_clip();
                 continue;
             }
-            if open.as_ref() == Some(&e.path) {
+            let drop_hi = drop_target.is_some_and(|dt| dt == e.path.as_path());
+            if drop_hi {
+                d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.accent).with_alpha(0.25));
+                d.outline(c.x + 1.0, y, c.w - 2.0, row_h(), hex(t.accent), 1.0);
+            } else if open.as_ref() == Some(&e.path) {
                 d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.surface));
                 d.fill(c.x + 1.0, y, 3.0, row_h(), hex(t.accent));
+            } else if self.tree_focus && self.sel.as_ref() == Some(&e.path) {
+                d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.surface).with_alpha(0.7));
             } else if hovered_row == Some(row) {
                 d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.surface).with_alpha(0.5));
             }

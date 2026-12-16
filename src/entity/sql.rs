@@ -5,6 +5,7 @@
 //! stanno mai qui: la stringa di connessione si costruisce senza, e il boundary aggiunge
 //! [`password_attr`] all'ultimo momento (password dalla Gestione credenziali o chiesta).
 
+use crate::entity::sql_oracle::ORACLE_NATIVE_SCHEME;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -14,6 +15,10 @@ pub const DEFAULT_ROW_LIMIT: u32 = 1000;
 pub const DEFAULT_TIMEOUT: u32 = 30;
 /// Caratteri tenuti al massimo per una cella (il resto si scarta, con «…»).
 pub const DEFAULT_MAX_CELL: u32 = 4096;
+/// Istruzioni per blocco quando si esegue uno script (0 = tutte insieme).
+pub const DEFAULT_BATCH_SIZE: u32 = 100;
+/// Pausa predefinita fra un blocco e l'altro (ms).
+pub const DEFAULT_BATCH_PAUSE_MS: u32 = 0;
 
 /// Sezione `[sql]` di `config.toml`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -28,6 +33,15 @@ pub struct SqlConfig {
     /// Chiedi conferma prima delle istruzioni che modificano su connessioni in sola lettura o
     /// colorate (fase 2).
     pub confirm_writes: bool,
+    /// `true` = ogni istruzione viene confermata subito (autocommit); `false` = le modifiche
+    /// restano nella transazione finché non si usa il pulsante Commit nella barra SQL.
+    pub autocommit: bool,
+    /// Istruzioni per blocco quando si esegue uno script (0 = tutte in un blocco solo).
+    pub batch_size: u32,
+    /// Pausa fra un blocco e l'altro in millisecondi.
+    pub batch_pause_ms: u32,
+    /// In modalità Commit, conferma (o annulla in caso di errore) la transazione a ogni blocco.
+    pub batch_commit: bool,
     /// Connessioni salvate. Ultimo campo: in TOML le tabelle vanno dopo i valori semplici.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<SqlConnection>,
@@ -40,6 +54,10 @@ impl Default for SqlConfig {
             timeout: DEFAULT_TIMEOUT,
             max_cell: DEFAULT_MAX_CELL,
             confirm_writes: true,
+            autocommit: true,
+            batch_size: DEFAULT_BATCH_SIZE,
+            batch_pause_ms: DEFAULT_BATCH_PAUSE_MS,
+            batch_commit: false,
             connections: Vec::new(),
         }
     }
@@ -409,28 +427,71 @@ pub enum DriverSource {
     Winget(&'static str),
 }
 
-/// Prefisso della «stringa di connessione» di Oracle senza driver ODBC: la apre l'helper .NET con
-/// il driver gestito di Oracle (src/boundary/system/sql_oracle.rs). Seguono `DS=` (descrittore o
-/// `host:porta/servizio`) e `UID=`; la password arriva come `PWD=` all'ultimo momento.
-pub const ORACLE_NET_SCHEME: &str = "oracle-net:";
+/// Un pacchetto `winget` con il driver ODBC di un motore. Più pacchetti = serie di driver che
+/// possono convivere (SQL Server 17 e 18).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DriverPackage {
+    pub id: &'static str,
+    /// Serie mostrata davanti alla versione («18»); vuota se il motore ha un pacchetto solo.
+    pub series: &'static str,
+}
 
-/// Argomenti di `winget` per installare il pacchetto `id` (solo dal catalogo ufficiale).
-pub fn winget_args(id: &str) -> Vec<String> {
-    ["install", "--id", id, "--exact", "--source", "winget", "--accept-package-agreements", "--accept-source-agreements"].iter().map(|s| s.to_string()).collect()
+/// Argomenti di `winget` per installare il pacchetto `id` (solo dal catalogo ufficiale), alla
+/// `version` indicata o alla più recente. La versione finisce su una riga di `cmd /k`: si accetta
+/// solo se passa [`valid_version`], altrimenti si ignora.
+pub fn winget_args(id: &str, version: Option<&str>) -> Vec<String> {
+    let mut a: Vec<String> = ["install", "--id", id, "--exact"].iter().map(|s| s.to_string()).collect();
+    if let Some(v) = version.filter(|v| valid_version(v)) {
+        a.push("--version".into());
+        a.push(v.into());
+    }
+    a.extend(["--source", "winget", "--accept-package-agreements", "--accept-source-agreements"].iter().map(|s| s.to_string()));
+    a
+}
+
+/// Argomenti di `winget` per elencare le versioni disponibili del pacchetto `id`.
+pub fn winget_versions_args(id: &str) -> Vec<String> {
+    ["show", "--id", id, "--exact", "--versions", "--source", "winget", "--accept-source-agreements", "--disable-interactivity"].iter().map(|s| s.to_string()).collect()
+}
+
+/// Un numero di versione sicuro da mettere su una riga di comando: inizia per cifra e ha solo
+/// `[0-9A-Za-z.+_-]` (niente spazi né caratteri speciali di `cmd`).
+pub fn valid_version(v: &str) -> bool {
+    v.len() <= 64 && v.starts_with(|c: char| c.is_ascii_digit()) && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '_' | '-'))
+}
+
+/// Versioni nell'uscita di `winget show --versions`, dalla più recente come le dà winget. Non
+/// dipende dalla lingua: sono le righe che sono un numero di versione (di solito dopo la riga di
+/// soli trattini); barre di avanzamento, intestazioni e `\r` si scartano.
+pub fn parse_winget_versions(out: &str) -> Vec<String> {
+    let lines: Vec<&str> = out.split(['\r', '\n']).map(str::trim).collect();
+    let start = lines.iter().position(|l| l.len() >= 3 && l.bytes().all(|b| b == b'-')).map_or(0, |i| i + 1);
+    let mut v: Vec<String> = Vec::new();
+    for l in &lines[start..] {
+        if valid_version(l) && !v.iter().any(|x| x == l) {
+            v.push(l.to_string());
+        }
+    }
+    v
 }
 
 impl Engine {
     /// Come installare il driver ODBC del motore; `None` se non serve (SQLite incorporato,
-    /// Oracle con l'helper .NET) o non c'è un driver solo (motore generico).
+    /// Oracle con il driver integrato) o non c'è un driver solo (motore generico).
     pub fn driver_source(self) -> Option<DriverSource> {
-        Some(match self {
-            Engine::SqlServer => DriverSource::Winget("Microsoft.msodbcsql.18"),
-            Engine::Postgres => DriverSource::Winget("PostgreSQL.psqlODBC"),
-            Engine::MySql => DriverSource::Winget("Oracle.MySQLConnectorODBC"),
-            Engine::Snowflake => DriverSource::Winget("Snowflake.OdbcDriver"),
-            Engine::Databricks => DriverSource::Winget("Databricks.SparkODBCDriver"),
-            Engine::Oracle | Engine::Sqlite | Engine::Generic => return None,
-        })
+        self.driver_packages().first().map(|p| DriverSource::Winget(p.id))
+    }
+
+    /// Pacchetti `winget` del driver del motore, il più recente per primo (vuoto se non serve).
+    pub fn driver_packages(self) -> &'static [DriverPackage] {
+        match self {
+            Engine::SqlServer => &[DriverPackage { id: "Microsoft.msodbcsql.18", series: "18" }, DriverPackage { id: "Microsoft.msodbcsql.17", series: "17" }],
+            Engine::Postgres => &[DriverPackage { id: "PostgreSQL.psqlODBC", series: "" }],
+            Engine::MySql => &[DriverPackage { id: "Oracle.MySQLConnectorODBC", series: "" }],
+            Engine::Snowflake => &[DriverPackage { id: "Snowflake.OdbcDriver", series: "" }],
+            Engine::Databricks => &[DriverPackage { id: "Databricks.SparkODBCDriver", series: "" }],
+            Engine::Oracle | Engine::Sqlite | Engine::Generic => &[],
+        }
     }
 
     /// Il driver installato migliore per il motore: Unicode prima di ANSI, poi la versione più
@@ -482,8 +543,8 @@ impl SqlConnection {
         if let Some(file) = self.sqlite_file() {
             return format!("{}{file}", crate::entity::sql_catalog::SQLITE_SCHEME);
         }
-        if self.uses_oracle_net() {
-            return self.oracle_net_string();
+        if self.oracle_native() {
+            return self.oracle_string();
         }
         let p = self.profile();
         let mut parts: Vec<String> = Vec::new();
@@ -571,16 +632,9 @@ impl SqlConnection {
         Some(format!("(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST={server})(PORT={port}))(CONNECT_DATA=(SID={sid})))"))
     }
 
-    /// Oracle senza un driver ODBC di Oracle (né DSN): la apre l'helper .NET con il driver
-    /// gestito di Oracle, senza nulla da installare. Un driver di un altro motore (es. «SQL
-    /// Server» scelto per sbaglio) non conta.
-    pub fn uses_oracle_net(&self) -> bool {
-        self.engine() == Engine::Oracle && self.dsn.trim().is_empty() && Engine::from_driver(&self.driver) != Engine::Oracle
-    }
-
-    /// Stringa [`ORACLE_NET_SCHEME`]: `DS=` descrittore (con SID) o `host:porta/servizio`,
-    /// `UID=` con l'autenticazione a password. Vuota senza server.
-    fn oracle_net_string(&self) -> String {
+    /// Oracle senza ODBC: prefisso [`ORACLE_NATIVE_SCHEME`], `DS=` descrittore
+    /// (con SID) o `host:porta/servizio`, `UID=` con l'autenticazione a password. Vuota senza server.
+    fn oracle_string(&self) -> String {
         let server = self.server.trim();
         if server.is_empty() {
             return String::new();
@@ -590,7 +644,7 @@ impl SqlConnection {
             let db = self.database.trim();
             if db.is_empty() { format!("{server}:{port}") } else { format!("{server}:{port}/{db}") }
         });
-        let mut s = format!("{ORACLE_NET_SCHEME}DS={}", odbc_value(&ds));
+        let mut s = format!("{ORACLE_NATIVE_SCHEME}DS={}", odbc_value(&ds));
         if self.auth == Auth::Password && !self.user.trim().is_empty() {
             s.push_str(&format!(";UID={}", odbc_value(self.user.trim())));
         }
@@ -744,19 +798,6 @@ pub fn parse_attrs(s: &str) -> Vec<(String, String)> {
         rest = next;
     }
     out
-}
-
-/// Classe di una colonna letta dall'helper .NET di Oracle, dal tipo .NET del campo.
-pub fn oracle_net_class(net_type: &str) -> ColClass {
-    match net_type {
-        "Int16" | "Int32" | "Int64" | "Byte" | "SByte" | "UInt16" | "UInt32" | "UInt64" => ColClass::Int,
-        "Decimal" => ColClass::Decimal,
-        "Double" | "Single" => ColClass::Float,
-        "DateTime" | "DateTimeOffset" => ColClass::DateTime,
-        "Boolean" => ColClass::Bool,
-        "Byte[]" => ColClass::Binary,
-        _ => ColClass::Text,
-    }
 }
 
 /// Attributo della password da aggiungere alla stringa di connessione (sempre tra graffe, così
@@ -916,12 +957,17 @@ pub fn lex(text: &str, go: bool) -> Vec<Token> {
                 }
                 j += 1;
             }
-            let j = j.min(n);
-            // Il prefisso N/E/X/B attaccato era già una parola: la si fonde nella stringa.
+            let mut j = j.min(n);
+            // Prefisso attaccato (N, E, X, B, Q, NQ): era già una parola, la si fonde nella stringa.
+            let prefix = out.last().filter(|t| t.kind == TokKind::Word && t.range.end == start).map(|t| &text[t.range.clone()]);
+            let quoting = prefix.is_some_and(|p| p.eq_ignore_ascii_case("q") || p.eq_ignore_ascii_case("nq"));
+            if quoting && let Some(end) = q_quote_end(text, i) {
+                j = end;
+            }
             if let Some(last) = out.last_mut()
                 && last.kind == TokKind::Word
                 && last.range.end == start
-                && last.range.len() == 1
+                && (last.range.len() == 1 || quoting)
             {
                 last.kind = TokKind::Str;
                 last.range.end = j;
@@ -1000,6 +1046,23 @@ pub fn lex(text: &str, go: bool) -> Vec<Token> {
     out
 }
 
+/// Fine (esclusa) della stringa `q'[…]'` di Oracle il cui apice è in `i`: il testo fra il
+/// delimitatore e il suo corrispondente seguito da un apice, qualunque cosa contenga. `None` se non
+/// è chiusa o il delimitatore non vale: si legge come una stringa normale.
+fn q_quote_end(text: &str, i: usize) -> Option<usize> {
+    let open = text[i + 1..].chars().next().filter(|c| !c.is_whitespace() && *c != '\'')?;
+    let close = match open {
+        '[' => ']',
+        '{' => '}',
+        '(' => ')',
+        '<' => '>',
+        c => c,
+    };
+    let body = i + 1 + open.len_utf8();
+    let end = format!("{close}'");
+    text[body..].find(&end).map(|p| body + p + end.len())
+}
+
 /// Tag di dollar-quoting che inizia in `i` (`$$` o `$nome$`): lunghezza del nome. Non vale dopo
 /// un carattere di parola (`a$b$`).
 fn dollar_tag(b: &[u8], i: usize) -> Option<usize> {
@@ -1021,7 +1084,7 @@ pub struct Statement {
     pub range: Range<usize>,
     /// Fino a dove arriva compreso il separatore (`;` o riga `GO`): per l'istruzione sotto il cursore.
     pub span_end: usize,
-    /// Contiene un blocco `BEGIN … END`: al driver va passata con il `;` finale (PL/SQL lo vuole).
+    /// Contiene un blocco `BEGIN … END` o è un'unità PL/SQL: al driver va passata con il `;` finale (PL/SQL lo vuole).
     pub block: bool,
 }
 
@@ -1037,16 +1100,176 @@ fn word_is(text: &str, t: &Token, w: &str) -> bool {
     t.kind == TokKind::Word && text[t.range.clone()].eq_ignore_ascii_case(w)
 }
 
+/// Regole in più del `;` per dividere le istruzioni.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Script {
+    Plain,
+    /// SQL Server: righe `GO`.
+    TSql,
+    /// Oracle: righe `/` di SQL*Plus e unità PL/SQL intere.
+    Oracle,
+}
+
+impl Engine {
+    pub fn script(self) -> Script {
+        match self {
+            Engine::Oracle => Script::Oracle,
+            e if e.profile().batch_go => Script::TSql,
+            _ => Script::Plain,
+        }
+    }
+}
+
+/// Parte aperta di un'unità PL/SQL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Frame {
+    /// Dichiarazioni in attesa del loro `BEGIN`.
+    Decl,
+    /// Corpo di un package o di un tipo: si chiude con `END`, anche senza `BEGIN`.
+    Pkg,
+    /// Trigger composto: più blocchi `BEGIN … END` e un `END` finale.
+    Compound,
+    Body,
+    Case,
+}
+
+/// Intestazione che aspetta ancora il suo corpo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Header {
+    /// Procedura o funzione: il corpo inizia dopo `IS`/`AS`.
+    Sub,
+    /// Package o `TYPE BODY`: idem.
+    Pkg,
+    /// Trigger: il corpo è un `DECLARE`, un `BEGIN` o un `COMPOUND TRIGGER`.
+    Trigger,
+}
+
+/// Dove finisce un'unità PL/SQL (`DECLARE …` o `CREATE PROCEDURE/FUNCTION/PACKAGE/TRIGGER/TYPE
+/// BODY`): i `;` delle dichiarazioni e dei sottoprogrammi non la dividono, solo quello dopo
+/// l'ultimo `END` (o il primo, se non ha un corpo: `AS LANGUAGE JAVA …`).
+struct Unit {
+    stack: Vec<Frame>,
+    header: Option<Header>,
+    parens: u32,
+    after_end: bool,
+}
+
+impl Unit {
+    /// L'istruzione che inizia con le parole `words` (senza commenti) è un'unità PL/SQL?
+    fn start<'a>(words: impl Iterator<Item = &'a str>) -> Option<Unit> {
+        let mut w = words.map(str::to_ascii_lowercase);
+        let (stack, header) = match w.next()?.as_str() {
+            "declare" => (vec![Frame::Decl], None),
+            "create" => {
+                let what = w.find(|x| !matches!(x.as_str(), "or" | "replace" | "editionable" | "noneditionable"))?;
+                let header = match what.as_str() {
+                    "procedure" | "function" => Header::Sub,
+                    "package" => Header::Pkg,
+                    "type" if w.next()? == "body" => Header::Pkg,
+                    "trigger" => Header::Trigger,
+                    _ => return None,
+                };
+                // La parola chiave stessa si rilegge in `word`, che fuori da un corpo la ignora.
+                (Vec::new(), Some(header))
+            }
+            _ => return None,
+        };
+        Some(Unit { stack, header, parens: 0, after_end: false })
+    }
+
+    /// Parola `w` seguita da `next` (la parola dopo, vuota se segue altro).
+    fn word(&mut self, w: &str, next: &str) {
+        let is = |a: &str, list: &[&str]| list.iter().any(|b| a.eq_ignore_ascii_case(b));
+        let after_end = std::mem::take(&mut self.after_end);
+        if is(w, &["case"]) {
+            // Dopo `END` è la chiusura di un `CASE` (`END CASE`).
+            if !after_end && !self.stack.is_empty() {
+                self.stack.push(Frame::Case);
+            }
+        } else if is(w, &["end"]) {
+            // `END IF` e `END LOOP` chiudono costrutti che non si contano.
+            if !is(next, &["if", "loop"]) {
+                self.stack.pop();
+            }
+            self.after_end = true;
+        } else if self.parens > 0 || after_end {
+            // Parametri, espressioni, o il nome dopo `END`.
+        } else if is(w, &["is", "as"]) {
+            // `RETURN SELF AS RESULT` dei costruttori non è l'inizio del corpo.
+            if is(next, &["result"]) {
+                return;
+            }
+            match self.header {
+                Some(Header::Sub) => {
+                    self.header = None;
+                    if !is(next, &["language", "external"]) {
+                        self.stack.push(Frame::Decl);
+                    }
+                }
+                Some(Header::Pkg) => {
+                    self.header = None;
+                    self.stack.push(Frame::Pkg);
+                }
+                _ => {}
+            }
+        } else if is(w, &["begin"]) {
+            self.header = None;
+            match self.stack.last_mut() {
+                // Il corpo delle dichiarazioni, o l'inizializzazione del package: stesso `END`.
+                Some(f @ (Frame::Decl | Frame::Pkg)) => *f = Frame::Body,
+                _ => self.stack.push(Frame::Body),
+            }
+        } else if is(w, &["declare"]) && self.header == Some(Header::Trigger) {
+            self.header = None;
+            self.stack.push(Frame::Decl);
+        } else if is(w, &["compound"]) && self.header == Some(Header::Trigger) {
+            self.header = None;
+            self.stack.push(Frame::Compound);
+        } else if is(w, &["procedure", "function"]) && matches!(self.stack.last(), Some(Frame::Decl | Frame::Pkg | Frame::Compound)) {
+            self.header = Some(Header::Sub);
+        }
+    }
+
+    /// Segno di punteggiatura. Vero se è il `;` che chiude l'unità.
+    fn punct(&mut self, p: &str) -> bool {
+        self.after_end = false;
+        match p {
+            "(" => self.parens += 1,
+            ")" => self.parens = self.parens.saturating_sub(1),
+            ";" => {
+                // Un `;` fra parentesi non esiste: parentesi lasciata aperta per errore.
+                self.parens = 0;
+                if self.stack.is_empty() {
+                    return true;
+                }
+                // Dichiarazione anticipata (`PROCEDURE p;`) o firma in un package.
+                self.header = None;
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
+/// Il token `t` è una `/` da sola sulla sua riga (SQL*Plus: «esegui»).
+fn slash_line(text: &str, t: &Token) -> bool {
+    t.kind == TokKind::Punct
+        && &text[t.range.clone()] == "/"
+        && text[..t.range.start].rsplit('\n').next().is_some_and(|s| s.trim().is_empty())
+        && text[t.range.end..].split('\n').next().is_some_and(|s| s.trim().is_empty())
+}
+
 /// Divide `text` nelle sue istruzioni: separatori `;` fuori da stringhe, identificatori quotati,
-/// commenti e blocchi `BEGIN … END`/`CASE … END`; con `go` anche le righe `GO`. Le istruzioni
-/// fatte solo di commenti si saltano.
-pub fn split(text: &str, go: bool) -> Vec<Statement> {
-    let toks = lex(text, go);
+/// commenti e blocchi `BEGIN … END`/`CASE … END`, più le regole di `script`. Le istruzioni fatte
+/// solo di commenti si saltano.
+pub fn split(text: &str, script: Script) -> Vec<Statement> {
+    let toks = lex(text, script == Script::TSql);
     let mut out = Vec::new();
     let mut first: Option<usize> = None;
     let mut last_end = 0;
     let mut depth: u32 = 0;
     let mut block = false;
+    let mut unit: Option<Unit> = None;
     let close = |out: &mut Vec<Statement>, first: &mut Option<usize>, last_end: usize, span_end: usize, block: bool| {
         if let Some(s) = first.take() {
             out.push(Statement { range: s..last_end, span_end, block });
@@ -1054,6 +1277,36 @@ pub fn split(text: &str, go: bool) -> Vec<Statement> {
     };
     for (k, t) in toks.iter().enumerate() {
         let next_word = toks[k + 1..].iter().find(|x| x.kind != TokKind::Comment);
+        if script == Script::Oracle && t.kind != TokKind::Comment {
+            if slash_line(text, t) {
+                close(&mut out, &mut first, last_end, t.range.end, block);
+                (depth, block, unit) = (0, false, None);
+                continue;
+            }
+            if first.is_none() {
+                unit = Unit::start(toks[k..].iter().filter(|x| x.kind != TokKind::Comment).take_while(|x| x.kind == TokKind::Word).map(|x| &text[x.range.clone()]));
+                block = unit.is_some();
+            }
+        }
+        if let Some(u) = unit.as_mut()
+            && t.kind != TokKind::Comment
+        {
+            let done = match t.kind {
+                TokKind::Word => {
+                    u.word(&text[t.range.clone()], next_word.filter(|x| x.kind == TokKind::Word).map_or("", |x| &text[x.range.clone()]));
+                    false
+                }
+                _ => u.punct(&text[t.range.clone()]),
+            };
+            if done {
+                close(&mut out, &mut first, last_end, t.range.end, block);
+                (block, unit) = (false, None);
+            } else {
+                first.get_or_insert(t.range.start);
+                last_end = t.range.end;
+            }
+            continue;
+        }
         match t.kind {
             TokKind::Comment => continue,
             TokKind::Go => {
@@ -1274,29 +1527,25 @@ mod tests {
     }
 
     #[test]
-    fn oracle_without_odbc_driver_uses_the_net_helper() {
+    fn oracle_connection_strings_without_odbc() {
         let mut c = SqlConnection { engine: "oracle".into(), server: "10.0.16.79".into(), sid: "AMCHR".into(), user: "AREAS".into(), ..Default::default() };
         c.auth = Auth::Password;
-        assert!(c.uses_oracle_net());
         let cs = c.connection_string();
-        assert_eq!(cs, "oracle-net:DS={(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=10.0.16.79)(PORT=1521))(CONNECT_DATA=(SID=AMCHR)))};UID=AREAS");
+        assert_eq!(cs, "oracle:DS={(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=10.0.16.79)(PORT=1521))(CONNECT_DATA=(SID=AMCHR)))};UID=AREAS");
         let full = format!("{cs};{}", password_attr("a;b}c"));
-        let attrs = parse_attrs(full.strip_prefix(ORACLE_NET_SCHEME).unwrap());
+        let attrs = parse_attrs(full.strip_prefix(ORACLE_NATIVE_SCHEME).unwrap());
         assert_eq!(attrs[0].1, "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=10.0.16.79)(PORT=1521))(CONNECT_DATA=(SID=AMCHR)))");
         assert_eq!(attrs[1], ("UID".to_string(), "AREAS".to_string()));
         assert_eq!(attrs[2], ("PWD".to_string(), "a;b}c".to_string()));
         // Un driver di un altro motore non conta; uno di Oracle sì.
         c.driver = "SQL Server".into();
-        assert!(c.uses_oracle_net());
+        assert!(c.connection_string().starts_with("oracle:"));
         c.driver = "Oracle in instantclient_23_6".into();
-        assert!(!c.uses_oracle_net());
         assert!(c.connection_string().starts_with("Driver={Oracle"));
         // Senza SID: host:porta/servizio.
         let c = SqlConnection { engine: "oracle".into(), server: "db".into(), port: 1522, database: "ORCLPDB".into(), ..Default::default() };
-        assert_eq!(c.connection_string(), "oracle-net:DS=db:1522/ORCLPDB");
+        assert_eq!(c.connection_string(), "oracle:DS=db:1522/ORCLPDB");
         assert_eq!(parse_attrs("A=1;B={x;y};C="), [("A".into(), "1".into()), ("B".into(), "x;y".into()), ("C".into(), String::new())]);
-        assert_eq!(oracle_net_class("Decimal"), ColClass::Decimal);
-        assert_eq!(oracle_net_class("Byte[]"), ColClass::Binary);
     }
 
     #[test]
@@ -1312,9 +1561,50 @@ mod tests {
         assert_eq!(Engine::Postgres.best_driver(&d).map(String::as_str), Some("PostgreSQL Unicode(x64)"));
         assert_eq!(Engine::Oracle.best_driver(&d).map(String::as_str), Some("Oracle in instantclient_23_6"));
         assert_eq!(Engine::MySql.best_driver(&d), None);
-        let a = winget_args("PostgreSQL.psqlODBC");
+        let a = winget_args("PostgreSQL.psqlODBC", None);
         assert_eq!(a[..4], ["install", "--id", "PostgreSQL.psqlODBC", "--exact"]);
         assert!(a.windows(2).any(|w| w == ["--source", "winget"]));
+        assert!(!a.iter().any(|x| x == "--version" || x == "--force"));
+        let a = winget_args("Microsoft.msodbcsql.18", Some("18.6.2.1"));
+        assert!(a.windows(2).any(|w| w == ["--version", "18.6.2.1"]));
+        // Una versione non valida non arriva mai alla riga di comando.
+        let a = winget_args("X.Y", Some("1.0 & calc"));
+        assert!(!a.iter().any(|x| x.contains("calc") || x == "--version"));
+    }
+
+    #[test]
+    fn driver_packages_per_engine() {
+        let ids: Vec<&str> = Engine::SqlServer.driver_packages().iter().map(|p| p.id).collect();
+        assert_eq!(ids, ["Microsoft.msodbcsql.18", "Microsoft.msodbcsql.17"]);
+        assert_eq!(Engine::Postgres.driver_packages().len(), 1);
+        assert!(Engine::Oracle.driver_packages().is_empty());
+        for e in [Engine::SqlServer, Engine::Postgres, Engine::MySql, Engine::Snowflake, Engine::Databricks, Engine::Oracle, Engine::Sqlite, Engine::Generic] {
+            assert_eq!(e.driver_source(), e.driver_packages().first().map(|p| DriverSource::Winget(p.id)));
+        }
+    }
+
+    #[test]
+    fn winget_versions_arguments_and_parser() {
+        let a = winget_versions_args("Microsoft.msodbcsql.18");
+        assert_eq!(a[..5], ["show", "--id", "Microsoft.msodbcsql.18", "--exact", "--versions"]);
+        assert!(a.iter().any(|x| x == "--disable-interactivity"));
+        // Uscita reale di winget (italiano), con \r\n e una barra di avanzamento davanti.
+        let out = "   -\r   \\\r   |\r\r\nTrovato Microsoft ODBC Driver 18 for SQL Server [Microsoft.msodbcsql.18]\r\nVersione\r\n--------\r\n18.7.1.1\r\n18.6.2.1\r\n18.6.1.1\r\n18.5.2.1\r\n18.5.1.1\r\n18.4.1.1\r\n";
+        assert_eq!(parse_winget_versions(out), ["18.7.1.1", "18.6.2.1", "18.6.1.1", "18.5.2.1", "18.5.1.1", "18.4.1.1"]);
+        // Inglese, senza trattini, con doppioni e righe che non sono versioni.
+        assert_eq!(parse_winget_versions("Found X [X.Y]\nVersion\n1.2.3\n1.2.3\n1.2.2-beta\n3 packages found\n"), ["1.2.3", "1.2.2-beta"]);
+        assert!(parse_winget_versions("No package found matching input criteria.\n").is_empty());
+        assert!(parse_winget_versions("").is_empty());
+    }
+
+    #[test]
+    fn version_validation() {
+        for ok in ["18.6.2.1", "1", "3.5.0-rc1", "2.0+build_7"] {
+            assert!(valid_version(ok), "{ok}");
+        }
+        for bad in ["", "v1.0", ".1", "1.0 2", "1.0&calc", "1|2", "1;2", "1\"", "1%PATH%", "1^2", "1(2)", "1<2", &"1".repeat(65)] {
+            assert!(!valid_version(bad), "{bad}");
+        }
     }
 
     #[test]
@@ -1463,7 +1753,7 @@ mod tests {
     }
 
     fn texts(text: &str, go: bool) -> Vec<String> {
-        split(text, go).iter().map(|s| s.sql(text).into_owned()).collect()
+        split(text, if go { Script::TSql } else { Script::Plain }).iter().map(|s| s.sql(text).into_owned()).collect()
     }
 
     #[test]
@@ -1472,7 +1762,7 @@ mod tests {
         assert_eq!(texts(t, false), ["select 1", "select 'a;b' as \"x;y\", [c;d] -- commento; no\nfrom t"]);
         assert_eq!(texts("select 'it''s;' ; select E'a\\';b'", false), ["select 'it''s;'", "select E'a\\';b'"]);
         assert_eq!(texts("senza punto e virgola", false), ["senza punto e virgola"]);
-        assert!(split("  -- niente\n /* x */ ", false).is_empty());
+        assert!(split("  -- niente\n /* x */ ", Script::Plain).is_empty());
         assert_eq!(texts("/* nota */ select 1", false), ["select 1"]);
     }
 
@@ -1492,6 +1782,63 @@ mod tests {
         assert_eq!(texts("BEGIN TRY select 1; END TRY BEGIN CATCH select 2; END CATCH; select 3", false).len(), 2);
     }
 
+    fn oracle(text: &str) -> Vec<String> {
+        split(text, Script::Oracle).iter().map(|s| s.sql(text).into_owned()).collect()
+    }
+
+    #[test]
+    fn split_plsql_units() {
+        // Ogni unità resta intera, e quello che segue è un'istruzione a parte.
+        for unit in [
+            "DECLARE x NUMBER; BEGIN x := 1; END;",
+            "DECLARE\n  CURSOR c IS SELECT 1 a FROM dual;\n  TYPE t IS TABLE OF NUMBER;\n  v NUMBER := CAST('1' AS NUMBER);\nBEGIN\n  FOR r IN c LOOP\n    IF r.a = 1 THEN NULL; END IF;\n  END LOOP;\nEND;",
+            "DECLARE PROCEDURE q IS y NUMBER; BEGIN y := 2; END; BEGIN q; END;",
+            "DECLARE PROCEDURE q; PROCEDURE q IS BEGIN NULL; END q; BEGIN q; END;",
+            "DECLARE v NUMBER := CASE WHEN 1 = 1 THEN 2 END; BEGIN CASE v WHEN 1 THEN NULL; ELSE NULL; END CASE; END;",
+            "BEGIN DECLARE z NUMBER; BEGIN z := 1; END; NULL; END;",
+            "CREATE PROCEDURE p AS v NUMBER; BEGIN v := 1; END;",
+            "create or replace editionable function f(a in number default 1) return number is v number; begin return case when a > 1 then v else 0 end; end f;",
+            "CREATE OR REPLACE PACKAGE p AS\n  c CONSTANT NUMBER := 1;\n  PROCEDURE a(x NUMBER);\n  FUNCTION b RETURN NUMBER;\nEND p;",
+            "CREATE OR REPLACE PACKAGE BODY p AS\n  v NUMBER;\n  PROCEDURE a(x NUMBER) IS BEGIN NULL; END a;\n  FUNCTION b RETURN NUMBER IS w NUMBER; BEGIN RETURN w; END;\nBEGIN\n  v := 1;\nEND p;",
+            "CREATE PACKAGE BODY p IS PROCEDURE a IS BEGIN NULL; END; END;",
+            "CREATE TYPE BODY t AS CONSTRUCTOR FUNCTION t(a NUMBER) RETURN SELF AS RESULT IS BEGIN RETURN; END; MEMBER FUNCTION m RETURN NUMBER IS BEGIN RETURN 1; END; END;",
+            "CREATE TRIGGER tr BEFORE INSERT ON t REFERENCING NEW AS n FOR EACH ROW WHEN (n.a > 0) DECLARE x NUMBER; BEGIN x := 1; END;",
+            "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW BEGIN NULL; END;",
+            "CREATE TRIGGER tr FOR INSERT ON t COMPOUND TRIGGER g NUMBER; BEFORE STATEMENT IS BEGIN g := 0; END BEFORE STATEMENT; AFTER EACH ROW IS h NUMBER; BEGIN NULL; END AFTER EACH ROW; END tr;",
+            "CREATE FUNCTION j RETURN NUMBER AS LANGUAGE JAVA NAME 'A.b() return int';",
+        ] {
+            let after = "SELECT 2 FROM dual";
+            assert_eq!(oracle(&format!("SELECT 1 FROM dual;\n{unit}\n{after};")), ["SELECT 1 FROM dual", unit, after]);
+            assert_eq!(oracle(&format!("-- prima\n{unit}\n/\n{after}\n/\n")), [unit, after]);
+            // Troncata in qualunque punto: mai un panic.
+            for (i, _) in unit.char_indices() {
+                oracle(&unit[..i]);
+            }
+        }
+        // Non sono unità PL/SQL.
+        assert_eq!(oracle("CREATE TYPE t AS OBJECT (a NUMBER); CREATE TABLE d (a NUMBER);").len(), 2);
+        // Le altre regole restano per gli altri motori: in T-SQL `DECLARE` è un'istruzione.
+        assert_eq!(texts("DECLARE @x int; SELECT @x;", true).len(), 2);
+    }
+
+    #[test]
+    fn split_slash_lines_only_for_oracle() {
+        assert_eq!(oracle("create table t(a int)\n  /  \nselect 4\n/ 2 from dual;\r\n/\r\nselect 1 from dual"), ["create table t(a int)", "select 4\n/ 2 from dual", "select 1 from dual"]);
+        assert_eq!(oracle("/\n/\n"), Vec::<String>::new());
+        assert_eq!(texts("select 4\n/\n2", false).len(), 1);
+    }
+
+    #[test]
+    fn oracle_q_strings() {
+        assert_eq!(oracle("select q'[it's; ok]' from dual; select nq'{a}'b}', Q'!x';!' from dual"), ["select q'[it's; ok]' from dual", "select nq'{a}'b}', Q'!x';!' from dual"]);
+        let t = "q'[it's]' x";
+        assert_eq!(lex(t, false).iter().map(|k| (k.kind, &t[k.range.clone()])).collect::<Vec<_>>(), [(TokKind::Str, "q'[it's]'"), (TokKind::Word, "x")]);
+        // Non chiusa, o un altro nome che finisce per q: una stringa normale.
+        assert_eq!(oracle("select q'[a'; select 1").len(), 2);
+        assert_eq!(oracle("select seq'[a'; select 1").len(), 2);
+        assert_eq!(oracle("select q'è;è' from dual").len(), 1);
+    }
+
     #[test]
     fn split_go_batches() {
         let t = "CREATE PROCEDURE p AS\nSELECT 1\nGO\nEXEC p\ngo 2\nselect 'GO'\n  GO  -- fine\nselect go_col from t";
@@ -1503,7 +1850,7 @@ mod tests {
     #[test]
     fn statement_under_cursor() {
         let t = "select 1;\n\nselect 2; select 3";
-        let s = split(t, false);
+        let s = split(t, Script::Plain);
         let at = |pos: usize| statement_at(&s, pos).map(|s| &t[s.range.clone()]);
         assert_eq!(at(0), Some("select 1"));
         assert_eq!(at(9), Some("select 1"));

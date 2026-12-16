@@ -24,6 +24,7 @@ use super::editor::Geo as EditorGeo;
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, Font, hex};
 use crate::boundary::system::sql::{self as runner, Ev};
+use crate::boundary::ui::icons::Icon;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::Rect;
@@ -36,6 +37,8 @@ use std::time::Instant;
 
 /// Altezza della barra SQL sotto l'intestazione dell'editor.
 pub const BAR_H: f32 = 30.0;
+/// Lato dell'icona del motore nel pulsante della connessione.
+const CONN_ICON: f32 = 16.0;
 /// Schede del pannello risultati.
 const TABS_H: f32 = 26.0;
 /// Intestazione della griglia: nome e tipo.
@@ -83,6 +86,8 @@ pub enum BarBtn {
     Run,
     RunAll,
     Cancel,
+    Commit,
+    Rollback,
 }
 
 /// Esito di un evento del pannello per l'explorer.
@@ -99,6 +104,10 @@ pub enum Out {
     Goto(Pos, Pos),
     /// Salvare `text` in un file scelto dall'utente (nome proposto `name`).
     Save { name: String, text: String },
+    /// Confermare la transazione aperta (modalità Commit).
+    Commit,
+    /// Annullare la transazione aperta (modalità Commit).
+    Rollback,
 }
 
 /// Dove inizia un'istruzione nel buffer dell'editor (per portare lì gli errori).
@@ -338,6 +347,10 @@ pub struct SqlPanel {
     log_rect: Option<Rect>,
     /// Altezza del pannello risultati (DIP); 0 = ancora mai mostrato.
     height: f32,
+    /// Modalità di conferma corrente (dall'ultimo disegno): false = pulsanti Commit/Rollback.
+    autocommit: bool,
+    /// Blocco in corso (`indice`, `totale`) quando lo script è diviso in blocchi.
+    batch: Option<(usize, usize)>,
     /// La tastiera va alla griglia (frecce, Ctrl+C) invece che al testo.
     pub grid_focus: bool,
     /// La tastiera va al campo del filtro.
@@ -393,6 +406,8 @@ impl SqlPanel {
             trace_follow: true,
             log_rect: None,
             height: 0.0,
+            autocommit: true,
+            batch: None,
             grid_focus: false,
             filter_focus: false,
             tools: Vec::new(),
@@ -436,6 +451,7 @@ impl SqlPanel {
         self.job = Some(job);
         self.last_job = Some((job, conn.to_string()));
         self.started = Some(Instant::now());
+        self.batch = None;
         self.tabs.clear();
         self.msgs.clear();
         self.msg_scroll = 0.0;
@@ -458,8 +474,24 @@ impl SqlPanel {
         self.msgs.clear();
         self.msg_sel = None;
         self.mark = None;
+        self.batch = None;
         self.msgs.push(Msg::error(text.to_string()));
         self.tab = 0;
+    }
+
+    /// Inizia un'azione di transazione (Commit o Rollback) senza toccare i risultati.
+    pub fn tx_start(&mut self, job: u64, commit: bool) {
+        self.job = Some(job);
+        self.started = Some(Instant::now());
+        self.batch = None;
+        let text = if commit { tr("Invio di COMMIT…") } else { tr("Invio di ROLLBACK…") };
+        self.msgs.push(Msg::info(text.to_string()));
+    }
+
+    /// Errore nell'avvio di Commit o Rollback.
+    pub fn tx_fail(&mut self, text: &str) {
+        self.msgs.push(Msg::error(text.to_string()));
+        self.tab = self.tabs.len();
     }
 
     /// Annulla il lavoro in corso (`SQLCancel`; se il driver non risponde, la connessione si
@@ -549,6 +581,11 @@ impl SqlPanel {
                     }
                 }
                 Ev::Info { text, .. } => self.msgs.push(Msg::info(text)),
+                Ev::Batch { index, total } => self.batch = Some((index, total)),
+                Ev::Tx { commit, error } => match error {
+                    Some(e) => self.msgs.push(Msg::error(fill("{} non riuscito: {}", &[if commit { "Commit" } else { "Rollback" }, &e]))),
+                    None => self.msgs.push(Msg::info(if commit { tr("Transazione confermata.").to_string() } else { tr("Transazione annullata.").to_string() })),
+                },
                 Ev::Done { stmt, rows, affected, truncated, elapsed_ms } => {
                     let time = elapsed_label(elapsed_ms, comma());
                     let what = match (rows, affected) {
@@ -570,12 +607,13 @@ impl SqlPanel {
                     let m = self.error_msg(stmt, message);
                     self.msgs.push(m);
                 }
-                Ev::Abandoned => {
-                    let secs = runner::CANCEL_GRACE.as_secs().to_string();
+                Ev::Abandoned { secs } => {
+                    let secs = secs.to_string();
                     self.msgs.push(Msg::error(fill("Il driver non ha interrotto la query entro {} s: la connessione è stata abbandonata e alla prossima esecuzione se ne apre una nuova.", &[&secs])));
                 }
                 Ev::Finished { cancelled } => {
                     self.job = None;
+                    self.batch = None;
                     for t in &mut self.tabs {
                         t.done = true;
                     }
@@ -613,7 +651,8 @@ impl SqlPanel {
                     if self.conn.as_deref() == Some(c.name.trim()) {
                         label = format!("● {label}");
                     }
-                    MenuItem::new(CONN_ID + i as u32, &label).shortcut(&c.summary())
+                    // Il «● » segna la connessione scelta nella barra; l'icona è il motore.
+                    MenuItem::new(CONN_ID + i as u32, &label).shortcut(&c.summary()).icon(Icon::Sql(c.engine()))
                 })
                 .collect();
             if group.is_empty() {
@@ -744,7 +783,9 @@ impl SqlPanel {
         let y = bar.y + 4.0;
         let h = bar.h - 8.0;
         let conn_label = format!("● {label}  ▾");
-        let w = d.map_or(conn_label.chars().count() as f32 * 7.5, |d| d.r.ui_text_width(&conn_label)) + 20.0;
+        // Con una connessione scelta, tra il pallino e il nome c'è l'icona del motore.
+        let icon_w = if self.conn.is_some() { CONN_ICON + 4.0 } else { 0.0 };
+        let w = d.map_or(conn_label.chars().count() as f32 * 7.5, |d| d.r.ui_text_width(&conn_label)) + 20.0 + icon_w;
         let mut x = bar.x + 8.0;
         let mut out = Vec::new();
         let mut add = |b: BarBtn, w: f32, s: String| {
@@ -755,6 +796,10 @@ impl SqlPanel {
         add(BarBtn::Run, 76.0, "▶ Esegui".into());
         add(BarBtn::RunAll, 70.0, "▶ Tutto".into());
         add(BarBtn::Cancel, 82.0, "■ Annulla".into());
+        if !self.autocommit {
+            add(BarBtn::Commit, 82.0, "✓ Commit".into());
+            add(BarBtn::Rollback, 92.0, "↶ Rollback".into());
+        }
         out
     }
 
@@ -919,6 +964,8 @@ impl SqlPanel {
                     self.cancel();
                     Out::None
                 }
+                BarBtn::Commit => Out::Commit,
+                BarBtn::Rollback => Out::Rollback,
             };
         }
         if self.over_divider(x, y) {
@@ -1236,6 +1283,8 @@ impl SqlPanel {
             BarBtn::Run => "Esegui l'istruzione sotto il cursore o la selezione (Ctrl+Invio)",
             BarBtn::RunAll => "Esegui tutto il file (Ctrl+Shift+Invio)",
             BarBtn::Cancel => "Annulla la query in corso (SQLCancel) e le istruzioni rimanenti",
+            BarBtn::Commit => "Conferma la transazione aperta (modalità Commit)",
+            BarBtn::Rollback => "Annulla la transazione aperta (modalità Commit)",
         };
         Some((r, text))
     }
@@ -1525,6 +1574,7 @@ impl SqlPanel {
     /// Disegna la barra SQL nel rettangolo `bar`.
     pub fn draw_bar(&mut self, d: &mut Draw, bar: Rect, t: &Theme, hover: Option<(f32, f32)>, cfg: &SqlConfig) {
         self.geo.bar = bar;
+        self.autocommit = cfg.autocommit;
         d.fill(bar.x, bar.y, bar.w, bar.h, hex(t.mantle));
         d.fill(bar.x, bar.y + bar.h - 1.0, bar.w, 1.0, hex(t.surface));
         let label = self.conn_label();
@@ -1536,6 +1586,7 @@ impl SqlPanel {
             let enabled = match b {
                 BarBtn::Cancel => self.running(),
                 BarBtn::Run | BarBtn::RunAll => !self.running(),
+                BarBtn::Commit | BarBtn::Rollback => !self.running() && self.conn.as_deref().is_some_and(runner::is_open),
                 BarBtn::Connection => true,
             };
             if hovered(&r) && enabled {
@@ -1544,16 +1595,26 @@ impl SqlPanel {
             d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
             let fg = if !enabled {
                 hex(t.muted).with_alpha(0.5)
-            } else if matches!(b, BarBtn::Run | BarBtn::RunAll) {
+            } else if matches!(b, BarBtn::Run | BarBtn::RunAll | BarBtn::Commit) {
                 hex(t.ok)
+            } else if matches!(b, BarBtn::Rollback) {
+                hex(t.warn)
             } else {
                 hex(t.fg)
             };
             if b == BarBtn::Connection {
                 // Pallino nel colore della connessione, poi il nome (dato dell'utente: non tradotto).
                 d.ui_text("●", r.x + 10.0, r.y + (r.h - 17.0) / 2.0, 14.0, r.h, hex(dot));
+                let mut tx = r.x + 24.0;
+                // Icona del motore (stessa larghezza riservata in `bar_buttons`).
+                if self.conn.is_some() {
+                    if let Some(c) = conn {
+                        Icon::Sql(c.engine()).draw(d, t, tx, r.y + (r.h - CONN_ICON) / 2.0, CONN_ICON, 1.0);
+                    }
+                    tx += CONN_ICON + 4.0;
+                }
                 let rest = text.trim_start_matches('●').trim_start();
-                d.text(rest, r.x + 24.0, r.y + (r.h - 17.0) / 2.0, r.w - 28.0, r.h, fg, Font::Ui);
+                d.text(rest, tx, r.y + (r.h - 17.0) / 2.0, (r.x + r.w - tx - 4.0).max(0.0), r.h, fg, Font::Ui);
             } else {
                 let lw = d.r.ui_text_width(&text);
                 d.ui_text(&text, r.x + (r.w - lw) / 2.0, r.y + (r.h - 17.0) / 2.0, r.w, r.h, fg);
@@ -1563,9 +1624,14 @@ impl SqlPanel {
         // Stato a destra: in esecuzione, sola lettura, colore (conferma per le modifiche).
         let mut status = String::new();
         if self.running() {
-            status = tr("in esecuzione…").into();
+            status = match self.batch {
+                Some((i, n)) => fill("in esecuzione (blocco {} di {})…", &[&i.to_string(), &n.to_string()]),
+                None => tr("in esecuzione…").into(),
+            };
         } else if conn.is_some_and(|c| c.read_only) {
             status = tr("sola lettura").into();
+        } else if !cfg.autocommit {
+            status = tr("commit manuale").into();
         } else if conn.is_some_and(|c| parse_color(&c.color).is_some()) && cfg.confirm_writes {
             status = tr("modifiche con conferma").into();
         }

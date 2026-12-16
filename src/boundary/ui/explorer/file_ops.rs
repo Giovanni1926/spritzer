@@ -1,0 +1,432 @@
+//! Copia, taglia, incolla e trascinamento di file nell'albero dell'explorer, più i file
+//! rilasciati da Windows. Le regole sui nomi e sulle destinazioni sono in `entity::file_ops`;
+//! la copia vera gira su un thread (`boundary::system::file_ops`) e a fine lavoro `App` chiama
+//! [`Explorer::on_files_done`].
+
+use super::*;
+use crate::boundary::platform::clipboard;
+use crate::boundary::system::file_ops as job;
+use crate::entity::file_ops::{self as rules, Item, Verdict};
+
+/// Pixel di movimento oltre i quali una pressione su una riga diventa un trascinamento.
+const DRAG_THRESHOLD: f32 = 5.0;
+
+/// Trascinamento di una riga dell'albero.
+pub(super) struct RowDrag {
+    pub path: PathBuf,
+    /// Riga premuta e se era una cartella chiusa/aperta dal click (da ripristinare se si trascina).
+    pub row: usize,
+    pub toggled: bool,
+    pub x0: f32,
+    pub y0: f32,
+    pub active: bool,
+    /// File da aprire al rilascio, se non è diventato un trascinamento.
+    pub open: Option<PathBuf>,
+    /// Cartella di destinazione sotto il mouse (se il rilascio vi sposterebbe qualcosa).
+    pub target: Option<PathBuf>,
+}
+
+impl Explorer {
+    /// File trascinati da Windows e rilasciati sull'explorer nel punto (x, y), nelle stesse
+    /// coordinate di [`Explorer::click`]. Restituisce true se il punto è sull'albero dei file
+    /// (il drop è stato preso in carico), false altrimenti.
+    pub fn drop_files(&mut self, paths: &[PathBuf], x: f32, y: f32) -> bool {
+        // Voce uscita da quest'albero e tornata: nella sua stessa cartella non si duplica.
+        let own = self.dragged_out.take().filter(|p| paths == std::slice::from_ref(p));
+        if !self.visible || !self.list_rect().contains(x, y) {
+            return false;
+        }
+        let dest = self.dir_at(x, y);
+        if own.is_some_and(|p| p.parent().is_some_and(|d| rules::same_path(d, &dest))) {
+            return true;
+        }
+        self.transfer(paths, &dest, false);
+        true
+    }
+
+    /// Cartella che riceve un rilascio nel punto: la cartella della riga (o la cartella che
+    /// contiene il file), la radice nel vuoto.
+    fn dir_at(&self, x: f32, y: f32) -> PathBuf {
+        match self.row_at(x, y) {
+            Some(i) => self.dir_of_entry(i),
+            None => self.tree.root.clone(),
+        }
+    }
+
+    fn dir_of_entry(&self, i: usize) -> PathBuf {
+        let e = &self.tree.entries[i];
+        if e.dir {
+            e.path.clone()
+        } else {
+            e.path.parent().map_or_else(|| self.tree.root.clone(), Path::to_path_buf)
+        }
+    }
+
+    /// Cartella di destinazione di un incolla per il target del menu o per la riga selezionata.
+    fn paste_dir(&self, target: Option<(&Path, bool)>) -> PathBuf {
+        match target {
+            Some((p, true)) => p.to_path_buf(),
+            Some((p, false)) => p.parent().map_or_else(|| self.tree.root.clone(), Path::to_path_buf),
+            None => self.tree.root.clone(),
+        }
+    }
+
+    // ---------- appunti ----------
+
+    /// Mette negli appunti `path` (copiato o tagliato).
+    pub(super) fn copy_to_clipboard(&mut self, path: &Path, cut: bool) {
+        if !clipboard::set_files(&[path.to_path_buf()], cut) {
+            message(self.win, self.theme, "Appunti non disponibili.", MessageKind::Warning);
+        }
+    }
+
+    /// Incolla i file degli appunti in `dir`.
+    pub(super) fn paste_into(&mut self, dir: &Path) {
+        let Some((paths, cut)) = clipboard::get_files() else { return };
+        self.clear_clip = cut;
+        self.transfer(&paths, dir, cut);
+    }
+
+    /// Ctrl+C / Ctrl+X / Ctrl+V con la tastiera sull'albero. `None` = non è per l'albero.
+    pub(super) fn tree_shortcut(&mut self, vk: u16) -> Option<bool> {
+        if !self.tree_focus || !self.visible || self.creating.is_some() || self.renaming.is_some() || !mods().ctrl || mods().alt {
+            return None;
+        }
+        match vk {
+            0x43 | 0x58 => {
+                let p = self.sel.clone()?;
+                self.copy_to_clipboard(&p, vk == 0x58);
+                Some(true)
+            }
+            0x56 => {
+                if !clipboard::has_files() {
+                    return None;
+                }
+                let sel = self.sel.clone().map(|p| {
+                    let d = self.tree.entries.iter().find(|e| e.path == p).map_or_else(|| p.is_dir(), |e| e.dir);
+                    (p, d)
+                });
+                let dir = self.paste_dir(sel.as_ref().map(|(p, d)| (p.as_path(), *d)));
+                self.paste_into(&dir);
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+
+    /// Voci «Copia», «Taglia», «Incolla» del menu contestuale.
+    pub(super) fn clipboard_menu_action(&mut self, target: &ContextTarget, id: u32) {
+        match (id, target) {
+            (7 | 8, ContextTarget::Row { path, .. }) => {
+                self.sel = Some(path.clone());
+                self.copy_to_clipboard(path, id == 8);
+            }
+            (9, t) => {
+                let dir = match t {
+                    ContextTarget::Root => self.paste_dir(None),
+                    ContextTarget::Row { path, dir } => self.paste_dir(Some((path, *dir))),
+                };
+                self.paste_into(&dir);
+            }
+            _ => {}
+        }
+    }
+
+    // ---------- trascinamento interno ----------
+
+    /// Pressione su una riga: da qui un movimento oltre la soglia avvia il trascinamento.
+    pub(super) fn begin_row_drag(&mut self, row: usize, toggled: bool, open: Option<PathBuf>, x: f32, y: f32) {
+        let e = &self.tree.entries[row];
+        self.row_drag = Some(RowDrag { path: e.path.clone(), row, toggled, x0: x, y0: y, active: false, open, target: None });
+        self.drag = Drag::Row;
+        self.capture();
+    }
+
+    /// Movimento col tasto premuto su una riga. `Some(false)` = ridisegnare.
+    pub(super) fn row_drag_move(&mut self, x: f32, y: f32) -> Option<bool> {
+        let (x0, y0, active) = self.row_drag.as_ref().map(|d| (d.x0, d.y0, d.active))?;
+        if !active {
+            if (x - x0).abs().max((y - y0).abs()) < DRAG_THRESHOLD {
+                return None;
+            }
+            // Il click che ha aperto/chiuso la cartella non vale: era l'inizio del trascinamento.
+            let (row, toggled) = self.row_drag.as_ref().map(|d| (d.row, d.toggled))?;
+            if toggled {
+                self.tree.activate(row);
+            }
+            if let Some(d) = &mut self.row_drag {
+                d.active = true;
+            }
+        }
+        let l = self.list_rect();
+        let target = l.contains(x, y).then(|| self.dir_at(x, y));
+        let mv = !mods().ctrl;
+        let src = self.row_drag.as_ref()?.path.clone();
+        let target = target.filter(|t| rules::verdict(&src, t, mv) == Verdict::Ok);
+        if let Some(d) = &mut self.row_drag {
+            d.target = target;
+        }
+        // Scorrimento automatico ai bordi dell'albero (non mentre si va verso un terminale).
+        let rows = self.visible_rows();
+        if x < l.x || x > l.x + l.w {
+        } else if y < l.y + row_h() * 0.5 {
+            self.tree.scroll_by(-1, rows);
+        } else if y > l.y + l.h - row_h() * 0.5 {
+            self.tree.scroll_by(1, rows);
+        }
+        Some(false)
+    }
+
+    /// Voce dell'albero che si sta trascinando, con la posizione del mouse.
+    pub fn dragging(&self) -> Option<(&Path, f32, f32)> {
+        let (x, y) = self.hover?;
+        self.row_drag.as_ref().filter(|d| d.active).map(|d| (d.path.as_path(), x, y))
+    }
+
+    /// Interrompe il trascinamento di una voce (Esc, rilascio su un terminale, uscita dalla
+    /// finestra) e ne restituisce il percorso.
+    pub fn take_dragged(&mut self) -> Option<PathBuf> {
+        let d = self.row_drag.take()?;
+        // Prima lo stato, poi il rilascio: `ReleaseCapture` fa arrivare subito `CaptureLost`.
+        self.drag = Drag::None;
+        if let Some(w) = self.win {
+            w.release_mouse();
+        }
+        d.active.then_some(d.path)
+    }
+
+    /// La voce `path` continua il trascinamento fuori dalla finestra ([`Explorer::drop_files`]).
+    pub fn set_dragged_out(&mut self, path: PathBuf) {
+        self.dragged_out = Some(path);
+    }
+
+    /// Rilascio: sposta (con Ctrl: copia) la voce nella cartella evidenziata; se il mouse non si è
+    /// mosso apre il file. Vero se ha aperto un file.
+    pub(super) fn finish_row_drag(&mut self) -> bool {
+        let Some(d) = self.row_drag.take() else { return false };
+        if !d.active {
+            if let Some(p) = &d.open {
+                self.open(p);
+            }
+            return d.open.is_some();
+        }
+        if let Some(t) = d.target {
+            let mv = !mods().ctrl;
+            self.transfer(&[d.path], &t, mv);
+        }
+        false
+    }
+
+    // ---------- esecuzione ----------
+
+    /// Pianifica e avvia la copia (`mv` = false) o lo spostamento di `srcs` in `dest`: nomi in
+    /// conflitto risolti con «- copia» o con la conferma dell'utente.
+    pub(super) fn transfer(&mut self, srcs: &[PathBuf], dest: &Path, mv: bool) {
+        let mut items = Vec::new();
+        let mut forbidden = false;
+        for src in srcs {
+            let Some(name) = src.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
+            if !src.exists() {
+                continue;
+            }
+            match rules::verdict(src, dest, mv) {
+                Verdict::Noop => continue,
+                Verdict::Forbidden => {
+                    forbidden = true;
+                    continue;
+                }
+                Verdict::Ok => {}
+            }
+            let is_dir = src.is_dir();
+            let same_dir = src.parent().is_some_and(|p| rules::same_path(p, dest));
+            let mut target = dest.join(&name);
+            let mut overwrite = false;
+            if same_dir || (target.exists() && rules::same_path(&target, src)) {
+                let n = rules::unique_copy_name(&name, is_dir, |c| dest.join(c).exists());
+                target = dest.join(n);
+            } else if target.exists() {
+                // Sostituire una cartella che contiene la sorgente la distruggerebbe.
+                if rules::is_inside(src, &target) {
+                    forbidden = true;
+                    continue;
+                }
+                let q = crate::entity::i18n::fill(
+                    "In questa cartella esiste già «{}».\n\nSì = sovrascrivi\nNo = mantieni entrambi\nAnnulla = salta",
+                    &[&name],
+                );
+                match message(self.win, self.theme, &q, MessageKind::YesNoCancel) {
+                    Answer::Yes => overwrite = true,
+                    Answer::No => {
+                        let n = rules::unique_copy_name(&name, is_dir, |c| dest.join(c).exists());
+                        target = dest.join(n);
+                    }
+                    _ => continue,
+                }
+            }
+            // Un file aperto che sta per cambiare percorso salva (o scarta) prima.
+            if mv && self.open_inside(src) && !self.confirm_discard() {
+                continue;
+            }
+            items.push(Item { src: src.clone(), target, mv, overwrite });
+        }
+        if forbidden && items.is_empty() {
+            message(self.win, self.theme, "Non si può spostare o copiare una cartella dentro sé stessa.", MessageKind::Warning);
+        }
+        if items.is_empty() {
+            self.clear_clip = false;
+            return;
+        }
+        match self.win {
+            Some(w) => job::spawn(items, w.waker()),
+            None => {
+                // Senza finestra (test) non c'è chi svegliare: esecuzione immediata.
+                let done = job::run(&items);
+                self.apply_done(done);
+            }
+        }
+    }
+
+    /// Un documento aperto sta dentro `path` (o lo è)?
+    fn open_inside(&self, path: &Path) -> bool {
+        self.editor.as_ref().is_some_and(|e| rules::is_inside(&e.path, path))
+            || self.image.as_ref().is_some_and(|v| rules::is_inside(&v.path, path))
+            || self.diff.as_ref().is_some_and(|v| rules::is_inside(&v.path, path))
+    }
+
+    /// Lavori finiti sul thread: aggiorna albero, documenti aperti ed eventuali errori.
+    pub fn on_files_done(&mut self) {
+        for d in job::take_done() {
+            self.apply_done(d);
+        }
+    }
+
+    fn apply_done(&mut self, d: job::Done) {
+        for (from, to) in &d.moved {
+            if let Some(e) = self.editor.as_mut()
+                && let Some(p) = rules::rebase(&e.path, from, to)
+            {
+                e.path = p;
+            }
+            if let Some(v) = self.image.as_mut()
+                && let Some(p) = rules::rebase(&v.path, from, to)
+            {
+                v.path = p;
+            }
+            if let Some(v) = self.diff.as_mut()
+                && let Some(p) = rules::rebase(&v.path, from, to)
+            {
+                v.path = p;
+            }
+            if self.sel.as_ref().is_some_and(|s| s == from) {
+                self.sel = Some(to.clone());
+            }
+        }
+        self.tree.refresh();
+        for dir in &d.dests {
+            self.tree.expand_path(dir);
+        }
+        if d.any_move && self.clear_clip {
+            clipboard::clear();
+        }
+        self.clear_clip = false;
+        if !d.errors.is_empty() {
+            let text = crate::entity::i18n::fill("Operazione non riuscita:\n{}", &[&d.errors.join("\n")]);
+            message(self.win, self.theme, &text, MessageKind::Warning);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup(tag: &str) -> (PathBuf, Explorer) {
+        let dir = std::env::temp_dir().join(format!("spritzer-fo-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("d")).unwrap();
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.visible = true;
+        ex.cols.tree_w = 300.0;
+        ex.cols.top = 0.0;
+        ex.cols.tree_top = 100.0;
+        ex.cols.bottom = 600.0;
+        (dir, ex)
+    }
+
+    #[test]
+    fn drop_copies_into_row_folder_and_root() {
+        let (dir, mut ex) = setup("drop");
+        let ext = std::env::temp_dir().join(format!("spritzer-fo-ext-{}.txt", std::process::id()));
+        std::fs::write(&ext, "x").unwrap();
+        // Prima riga: la cartella «d» (le cartelle vengono prima dei file).
+        let l = ex.list_rect();
+        assert!(ex.drop_files(&[ext.clone()], l.x + 20.0, l.y + 5.0));
+        assert!(dir.join("d").join(ext.file_name().unwrap()).is_file());
+        // Fuori dall'albero: non preso in carico.
+        assert!(!ex.drop_files(&[ext.clone()], 5000.0, 5.0));
+        // Nel vuoto: radice.
+        assert!(ex.drop_files(&[ext.clone()], l.x + 20.0, l.y + l.h - 5.0));
+        assert!(dir.join(ext.file_name().unwrap()).is_file());
+        let _ = std::fs::remove_file(&ext);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn same_folder_copy_gets_copia_name_and_forbidden_is_skipped() {
+        let (dir, mut ex) = setup("copia");
+        ex.transfer(&[dir.join("a.txt")], &dir, false);
+        ex.transfer(&[dir.join("a.txt")], &dir, false);
+        assert!(dir.join("a - copia.txt").is_file());
+        assert!(dir.join("a - copia (2).txt").is_file());
+        // Spostare nella cartella in cui già si trova: nessuna operazione.
+        ex.transfer(&[dir.join("a.txt")], &dir, true);
+        assert!(dir.join("a.txt").is_file());
+        // Cartella dentro sé stessa: vietato (senza finestra il messaggio è un no-op).
+        std::fs::create_dir_all(dir.join("d/sub")).unwrap();
+        ex.transfer(&[dir.join("d")], &dir.join("d/sub"), true);
+        assert!(dir.join("d/sub").is_dir() && !dir.join("d/sub/d").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn move_follows_open_paths_and_drag_threshold() {
+        let (dir, mut ex) = setup("move");
+        ex.transfer(&[dir.join("a.txt")], &dir.join("d"), true);
+        assert!(!dir.join("a.txt").exists() && dir.join("d/a.txt").is_file());
+        // Trascinamento: sotto la soglia non parte.
+        let l = ex.list_rect();
+        ex.begin_row_drag(0, false, None, l.x + 10.0, l.y + 5.0);
+        assert_eq!(ex.row_drag_move(l.x + 11.0, l.y + 6.0), None);
+        assert!(!ex.row_drag.as_ref().unwrap().active);
+        ex.row_drag = None;
+        ex.drag = Drag::None;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_opens_on_release_unless_dragged() {
+        let (dir, mut ex) = setup("apri");
+        let l = ex.list_rect();
+        // Seconda riga: «a.txt» (la prima è la cartella «d»).
+        let (x, y) = (l.x + 20.0, l.y + row_h() * 1.5);
+        assert!(ex.click(x, y));
+        ex.mouse_move(x + 40.0, y);
+        assert_eq!(ex.dragging().map(|(p, ..)| p.to_path_buf()), Some(dir.join("a.txt")));
+        // Preso da un terminale: l'editor non si apre e l'albero non sposta nulla.
+        assert_eq!(ex.take_dragged(), Some(dir.join("a.txt")));
+        assert_eq!(ex.mouse_up(), None);
+        assert!(ex.document_path().is_none() && dir.join("a.txt").is_file());
+        // Uscito dalla finestra e tornato nella sua cartella: nessun doppione.
+        ex.set_dragged_out(dir.join("a.txt"));
+        assert!(ex.drop_files(&[dir.join("a.txt")], l.x + 20.0, l.y + l.h - 5.0));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        // Click senza muovere il mouse: si apre al rilascio.
+        assert!(ex.click(x, y));
+        assert!(ex.document_path().is_none());
+        assert_eq!(ex.mouse_up(), Some(true));
+        assert!(ex.document_path().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

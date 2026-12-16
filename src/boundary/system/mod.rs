@@ -3,6 +3,7 @@
 
 pub mod api_client;
 pub mod claude_plan;
+pub mod file_ops;
 pub mod fswatch;
 pub mod git;
 pub mod md_assets;
