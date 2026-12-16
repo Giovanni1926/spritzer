@@ -35,8 +35,10 @@ use std::time::{Duration, Instant};
 mod browser_panel;
 mod drop_glue;
 mod conn_editor;
+mod conn_transfer;
 mod git_glue;
 mod ime;
+mod launch_glue;
 mod links;
 mod selection;
 mod search;
@@ -375,7 +377,7 @@ struct App {
     tip: tooltip::Tip,
 }
 
-pub fn run() -> Result<(), String> {
+pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), String> {
     window::run("spritzer", |win| {
         let mut config = Config::load();
         config.claude_plan_detected = crate::boundary::system::claude_plan::detect().map(str::to_string);
@@ -454,6 +456,10 @@ pub fn run() -> Result<(), String> {
         app.apply_explorer_scale(app.config.explorer_text_scale);
         app.apply_window_theme();
         app.start();
+        // Comando da riga di comando: dopo il ripristino della sessione salvata.
+        if let Some(l) = &launch {
+            app.apply_launch(l);
+        }
         // Il browser sveglia la UI quando note o errori cambiano.
         // Immagini e diagrammi dell'anteprima Markdown: il thread che li prepara sveglia la UI.
         crate::boundary::system::md_assets::init(waker.clone());
@@ -559,6 +565,7 @@ impl Handler for App {
             Event::Timer(tooltip::TIP_TIMER) => self.tooltip_timer(),
             Event::Timer(_) => return Reply::Default,
             Event::Hook { pane, sig } => self.on_hook(pane, sig),
+            Event::Launch(json) => self.on_launch(&json),
             Event::Paint => self.paint(),
             Event::Resize { w, h } => {
                 self.tooltip_hide(false);
@@ -2959,8 +2966,21 @@ impl App {
             return handled;
         }
 
+        // `Shift+Invio`: a capo senza inviare (opzione `shift_enter`). Con il protocollo kitty attivo
+        // lo codifica l'encoder (`CSI 13;2u`), altrimenti si mandano i byte scelti (`ESC CR`).
+        let shift_enter = vk == crate::entity::keys::VK_RETURN && shift && !ctrl && !alt;
+        if shift_enter {
+            use crate::entity::config::ShiftEnterSeq;
+            let Some(p) = self.panes.get(&self.tabs[self.active].layout.focus) else { return false };
+            let kitty = p.vt.terminal().kitty_keyboard_flags().is_ok_and(|f| !f.is_empty());
+            if let ShiftEnterSeq::Bytes(b) = self.config.shift_enter.sequence(kitty) {
+                self.send_input(b);
+                self.eat_char();
+                return true;
+            }
+        }
         // Tasti speciali codificati da libghostty-vt (rispetta app-cursor, kitty, ecc.).
-        let Some(k) = special_key(vk, shift) else { return false };
+        let Some(k) = (if shift_enter { Some(key::Key::Enter) } else { special_key(vk, shift) }) else { return false };
         let mut mods = key::Mods::empty();
         if ctrl {
             mods |= key::Mods::CTRL;

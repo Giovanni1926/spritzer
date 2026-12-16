@@ -111,6 +111,9 @@ pub enum Event {
     Timer(usize),
     /// Segnale di un hook di Claude Code (`spritzer.exe hook`) per un pane.
     Hook { pane: u32, sig: Signal },
+    /// Comando di avvio da riga di comando (JSON di `entity::cli_launch::Launch`) inviato da un
+    /// altro processo `spritzer`.
+    Launch(String),
     /// File o cartelle trascinati sulla finestra e rilasciati nel punto (x, y) in pixel client.
     DropFiles { x: i32, y: i32, paths: Vec<std::path::PathBuf> },
     Paint,

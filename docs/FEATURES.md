@@ -81,6 +81,10 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Terminale SSH: i file si caricano dentro la sessione aperta (sezione SSH); se fra gli elementi trascinati c'è una cartella, tutto viene inviato alla macchina remota con `scp` (stessi parametri della connessione: porta, chiave, ProxyJump, opzioni) nella cartella corrente del terminale remoto (OSC 7) o nella home (da verificare)
   - [X] Coda dei caricamenti: invii uno alla volta in background, barra di avanzamento con «N di M file» e nome del file in corso, esito (ok o errore) per file; trascinamenti successivi si accodano (da verificare)
   - [X] Coda svuotabile: «✕» nella barra di stato (ferma l'invio in corso, dopo conferma, e toglie quelli in attesa) e «✕» sulla striscia del caricamento dentro la sessione SSH (da verificare)
+- [X] `Shift+Invio` nel terminale va a capo senza inviare (intervento 1 di 3, richiesto il 2026-12-16) (da verificare)
+  - [X] Se il programma ha attivato il protocollo tastiera kitty, `Shift+Invio` si codifica con l'encoder (`CSI 13;2u`): Claude Code, Codex e opencode lo riconoscono
+  - [X] Altrimenti si invia `ESC` + `CR` (la convenzione dei terminali per «a capo» negli agenti) invece del solo `CR`
+  - [X] Sequenza configurabile in `config.toml` (`shift_enter`: `auto` / `esc-cr` / `lf` / `cr`), per le shell che vogliono altro (es. PowerShell) (da verificare)
 
 ## Tab, workspace e persistenza
 - [X] Tab: nuova, successiva/precedente, `1-9`, chiusura, click sulla barra, pulsante `+` (da verificare)
@@ -114,6 +118,13 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Fix: il click su una tab in background scambia quel terminale con quello attivo nella pagina (l'attivo va in background), invece di aggiungerlo affiancato; menu della tab: «Sostituisci al terminale attivo» e «Mostra affiancato» (comportamento di prima); coerente con il riquadro in background
 - [X] Colonna dei workspace compressa: lettera (iniziale) del workspace attivo come riferimento di dove siamo, con pallino di stato; click apre la scelta dei workspace
 - [X] Fix: percorso del workspace troppo lungo tagliato con «…» all'inizio (resta visibile la cartella finale) nel selettore in cima alla colonna e nel popup dei workspace; anche nome e riga shell/branch accorciati con «…» (da verificare)
+- [X] Avvio da riga di comando come `wt.exe`: `spritzer -w <cartella> -t <programma> …` (intervento 2 di 3, richiesto il 2026-12-16) (da verificare)
+  - [X] Parser degli argomenti nell'entity (testabile): `-w`/`--workspace <cartella>` apre il workspace di quella cartella (lo riusa se c'è, altrimenti lo crea) e lo rende attivo; ogni `-w` inizia un nuovo gruppo
+  - [X] `-t`/`--terminal <programma>`, ripetibile: `pwsh`, `cmd`, `claude`, `codex`, `opencode`, `copilot`, `wsl[:distro]`, `ssh:<connessione>`, oppure una riga di comando qualsiasi tra virgolette; senza `-w` vale la cartella corrente
+  - [X] Opzioni del terminale appena indicato: `-d`/`--dir <cartella>` (cartella di partenza), `--title <nome>` (nome dell'intestazione), `--bg` (aperto in background, come tab)
+  - [X] `-h`/`--help` con l'elenco dei flag; errori di sintassi in un messaggio chiaro, senza aprire la finestra
+  - [X] Spritzer già aperto: il comando va alla finestra esistente (`WM_COPYDATA`, come il bridge degli hook), che esegue e viene in primo piano; niente seconda istanza
+  - [X] Spritzer chiuso: si avvia, ripristina la sessione salvata e poi applica il comando (da verificare)
 
 ## Agenti
 - [X] Sidebar "Terminali e agenti" (da verificare)
@@ -537,6 +548,16 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Scelte (driver, motore, autenticazione, gruppo, collegamento driver/DSN, file chiave SSH) con menu a tendina invece del ciclo con Invio; «Sfoglia…» per file chiave, eseguibile ssh e file SQLite (da verificare)
   - [X] Pulsanti chiari (Prova connessione con esito visibile, Salva password, Apri, Elimina) e anteprima della riga di comando o della stringa di connessione (da verificare)
   - [X] Mouse e tastiera, hover e fuoco visibili, colori del tema, testi tradotti (da verificare)
+
+## Importa ed esporta connessioni (SQL e SSH)
+- [ ] Esportazione e importazione delle connessioni SQL e SSH, con le password cifrate da una password scelta all'esportazione (intervento 3 di 3, richiesto il 2026-12-16)
+  - [X] Formato del file `.spritzer-connections` (JSON con versione): connessioni SQL e SSH in chiaro, password SQL cifrate una per una; mai i file delle chiavi private SSH (solo il percorso)
+  - [X] Cifratura nell'entity, in Rust puro e testata: chiave dalla password con PBKDF2-HMAC-SHA256 a 600 000 iterazioni invece di Argon2id (già nel grafo delle dipendenze, nessuna crate nuova; sale casuale, parametri scritti nel file), AES-256-GCM con nonce casuale per password; password sbagliata o file manomesso = errore chiaro
+  - [X] «Esporta…» nelle schede SQL e SSH delle impostazioni: scelta di cosa esportare (tutte dalle impostazioni generali, una connessione dal suo modulo), password incluse sì/no; con le password chiede due volte la password di cifratura; finestra di salvataggio
+  - [X] «Importa…»: scelta del file; stesso nome di una esistente: salta / sostituisci / rinomina, una scelta per tutte (niente anteprima elenco: il messaggio finale dice quante importate e saltate); la password di cifratura si chiede solo se il file contiene password
+  - [X] All'importazione le password decifrate vanno nella Gestione credenziali di Windows (come «Salva password»), mai in `config.toml`
+  - [X] Testi tradotti in inglese, scelte registrate in `docs/STATO.md`
+  - [ ] Esportazione di un singolo gruppo di connessioni
 
 ## Editor a tutto lo spazio
 - [X] Quando nel workspace non ci sono terminali attivi (nessun terminale nella pagina), l'editor di testo (anche anteprima, immagine, diff e richieste `.http`, e le console) si prende tutto lo spazio disponibile, come già fa il foglio SQL; tornando un terminale, l'editor riprende la sua larghezza di prima (da verificare)

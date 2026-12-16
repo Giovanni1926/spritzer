@@ -206,6 +206,19 @@ impl Window {
         unsafe { GetForegroundWindow() == self.0 }
     }
 
+    /// Porta la finestra in primo piano (la ripristina se ridotta a icona). Il processo che ha
+    /// inviato il comando ha chiamato `AllowSetForegroundWindow`; se Windows rifiuta, la taskbar lampeggia.
+    pub fn bring_to_front(self) {
+        unsafe {
+            if IsIconic(self.0).as_bool() {
+                let _ = ShowWindow(self.0, SW_RESTORE);
+            }
+            if !SetForegroundWindow(self.0).as_bool() {
+                self.flash_if_background();
+            }
+        }
+    }
+
     pub fn is_minimized(self) -> bool {
         unsafe { IsIconic(self.0) }.as_bool()
     }
@@ -469,8 +482,12 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
         WM_TIMER => Event::Timer(wp.0),
         // SAFETY: `lp` è l'LPARAM di questo WM_COPYDATA, valido durante la gestione.
         WM_COPYDATA => {
-            let (pane, sig) = crate::boundary::cli::hook::decode(unsafe { super::os::read_copydata(lp) }?)?;
-            Event::Hook { pane, sig }
+            if let Some(data) = unsafe { super::os::read_launch(lp) } {
+                Event::Launch(String::from_utf8_lossy(data).into_owned())
+            } else {
+                let (pane, sig) = crate::boundary::cli::hook::decode(unsafe { super::os::read_copydata(lp) }?)?;
+                Event::Hook { pane, sig }
+            }
         }
         WM_SIZE => Event::Resize { w: (lp.0 & 0xffff) as u32, h: ((lp.0 >> 16) & 0xffff) as u32 },
         WM_SETFOCUS => Event::Focus(true),

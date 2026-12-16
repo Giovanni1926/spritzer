@@ -5,7 +5,7 @@ use std::process::Command;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, IsWindow, MB_ICONERROR, MB_OK, MessageBoxW, SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WM_COPYDATA,
+    AllowSetForegroundWindow, FindWindowW, GetClassNameW, GetWindowThreadProcessId, IsWindow, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MessageBoxW, SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WM_COPYDATA,
 };
 use windows::core::{HSTRING, w};
 
@@ -137,6 +137,13 @@ pub fn fatal_message(msg: &str) {
     }
 }
 
+/// Mostra un'informazione (es. l'aiuto della riga di comando) senza aprire la finestra dell'app.
+pub fn info_message(msg: &str) {
+    unsafe {
+        MessageBoxW(None, &HSTRING::from(msg), w!("spritzer"), MB_OK | MB_ICONINFORMATION);
+    }
+}
+
 // ---------- canale degli hook: `spritzer.exe hook` → finestra principale ----------
 
 /// `dwData` dei messaggi `WM_COPYDATA` del bridge ("SPH" + versione 1).
@@ -146,6 +153,10 @@ const SEND_TIMEOUT_MS: u32 = 1000;
 /// Consegna `data` alla finestra principale `window` (id da `Window::id`, passato ai processi
 /// figli nell'ambiente). False se la finestra non esiste più o non è di spritzer.
 pub fn send_to_window(window: isize, data: &[u8]) -> bool {
+    send_tagged(window, COPYDATA_TAG, data, SEND_TIMEOUT_MS)
+}
+
+fn send_tagged(window: isize, tag: usize, data: &[u8], timeout_ms: u32) -> bool {
     let hwnd = HWND(window as _);
     // SAFETY: chiamate su un handle di finestra qualsiasi: se non è valido falliscono.
     unsafe {
@@ -157,18 +168,60 @@ pub fn send_to_window(window: isize, data: &[u8]) -> bool {
         if String::from_utf16_lossy(&class[..n.min(class.len())]) != super::window::CLASS_NAME_STR {
             return false;
         }
-        let cds = COPYDATASTRUCT { dwData: COPYDATA_TAG, cbData: data.len() as u32, lpData: data.as_ptr() as *mut _ };
+        let cds = COPYDATASTRUCT { dwData: tag, cbData: data.len() as u32, lpData: data.as_ptr() as *mut _ };
         let r = SendMessageTimeoutW(
             hwnd,
             WM_COPYDATA,
             WPARAM(0),
             LPARAM(&cds as *const _ as isize),
             SMTO_ABORTIFHUNG | SMTO_BLOCK,
-            SEND_TIMEOUT_MS,
+            timeout_ms,
             None,
         );
         r.0 != 0
     }
+}
+
+/// Finestra principale di un'altra istanza di spritzer già aperta, cercata per classe (come
+/// fa il bridge degli hook), se c'è.
+pub fn find_app_window() -> Option<isize> {
+    // SAFETY: ricerca per classe tra le finestre di primo livello.
+    let hwnd = unsafe { FindWindowW(super::window::CLASS_NAME, None) }.ok()?;
+    Some(hwnd.0 as isize)
+}
+
+/// `dwData` del messaggio di avvio da riga di comando ("SPL" + versione 1): JSON di `Launch`.
+const LAUNCH_TAG: usize = 0x5350_4C01;
+const LAUNCH_TIMEOUT_MS: u32 = 5000;
+const LAUNCH_MAX: u32 = 64 * 1024;
+
+/// Invia a `window` il comando di avvio (JSON di `entity::cli_launch::Launch`) e consente alla
+/// finestra di portarsi in primo piano. False se non è stato consegnato.
+pub fn send_launch(window: isize, json: &[u8]) -> bool {
+    if json.len() as u32 > LAUNCH_MAX {
+        return false;
+    }
+    // SAFETY: il pid della finestra è letto da un handle qualsiasi; se non è valido resta 0.
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(HWND(window as _), Some(&mut pid as *mut u32));
+        if pid != 0 {
+            let _ = AllowSetForegroundWindow(pid);
+        }
+    }
+    send_tagged(window, LAUNCH_TAG, json, LAUNCH_TIMEOUT_MS)
+}
+
+/// Comando di avvio di un `WM_COPYDATA` (lato app), se il messaggio è di quel tipo.
+///
+/// # Safety
+/// Come [`read_copydata`].
+pub(super) unsafe fn read_launch<'a>(lp: LPARAM) -> Option<&'a [u8]> {
+    let cds = unsafe { (lp.0 as *const COPYDATASTRUCT).as_ref() }?;
+    if cds.dwData != LAUNCH_TAG || cds.lpData.is_null() || cds.cbData > LAUNCH_MAX {
+        return None;
+    }
+    Some(unsafe { std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize) })
 }
 
 /// Dati di un `WM_COPYDATA` del bridge (lato app).

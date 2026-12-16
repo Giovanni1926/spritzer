@@ -36,6 +36,11 @@ merman = { version = "=0.12.3", optional = true, default-features = false, featu
 flate2 = "1"
 sha2 = "0.11"
 base64 = "0.23"
+# Password cifrate nei file di esportazione delle connessioni (src/entity/conn_transfer.rs):
+# PBKDF2-HMAC-SHA256 e AES-256-GCM in Rust puro, già nel grafo tramite il driver Oracle.
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
+getrandom = "0.4"
 resvg = { package = "merman-resvg", version = "=0.50.1", default-features = false, features = ["text", "system-fonts"] }
 # WSDL dell'API explorer (src/entity/soap.rs): già nel grafo tramite resvg/usvg.
 roxmltree = "0.21"
