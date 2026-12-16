@@ -129,7 +129,7 @@ impl App {
         match self.ssh_ui.ui.sel() {
             Sel::General => {
                 let keep = if s.keepalive == 0 { String::new() } else { s.keepalive.to_string() };
-                vec![
+                let mut v = vec![
                     Item::Title { text: tr("Impostazioni SSH").to_string(), sub: tr("Valgono per tutte le connessioni SSH").to_string(), swatch: None },
                     Item::Section("Generale".into()),
                     Item::Field(
@@ -148,7 +148,9 @@ impl App {
                             .check(check_keepalive),
                     ),
                     Item::Note { text: tr("Password e passphrase non vengono salvate: le chiede ssh nel terminale (o usa ssh-agent)").to_string(), tone: Tone::Muted, copy: None },
-                ]
+                ];
+                v.extend(self.transfer_items(Page::Ssh));
+                v
             }
             Sel::Other(j) => {
                 let Some(h) = self.ssh_ui.imported.get(j) else { return Vec::new() };
@@ -172,6 +174,7 @@ impl App {
                     Item::Buttons(vec![
                         Button::new(B_OPEN, "Apri nel terminale", Style::Primary).enabled(!name.is_empty()),
                         Button::new(B_DUP, "Duplica", Style::Normal),
+                        Button::new(super::conn_transfer::B_EXPORT_ONE, "Esporta…", Style::Normal),
                         Button::new(B_DELETE, "Elimina", Style::Danger),
                     ]),
                     Item::Section("Generale".into()),

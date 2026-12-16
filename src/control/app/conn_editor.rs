@@ -187,6 +187,9 @@ impl App {
     }
 
     fn conn_button(&mut self, p: Page, id: Id) {
+        if self.transfer_button(p, id) {
+            return;
+        }
         match p {
             Page::Ssh => self.ssh_button(id),
             Page::Sql => self.sql_button(id),

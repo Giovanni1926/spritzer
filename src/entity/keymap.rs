@@ -64,6 +64,12 @@ pub enum Action {
     BrowserAnnotate,
     /// Formatta il documento o la selezione nell'editor aperto.
     FormatDocument,
+    /// Chiude la tab del documento a vista nel pannello dell'editor (solo con il pannello attivo).
+    CloseFileTab,
+    /// Tab successiva dei documenti del pannello dell'editor (solo con il pannello attivo).
+    NextFileTab,
+    /// Tab precedente dei documenti del pannello dell'editor (solo con il pannello attivo).
+    PrevFileTab,
 }
 
 const NAMES: &[(&str, Action)] = &[
@@ -108,6 +114,9 @@ const NAMES: &[(&str, Action)] = &[
     ("browser-open-clipboard", Action::BrowserOpenClipboard),
     ("browser-annotate", Action::BrowserAnnotate),
     ("format-document", Action::FormatDocument),
+    ("close-file-tab", Action::CloseFileTab),
+    ("next-file-tab", Action::NextFileTab),
+    ("prev-file-tab", Action::PrevFileTab),
 ];
 
 impl Action {
@@ -357,6 +366,9 @@ impl Keymap {
             (Binding::Chord(Chord::new(true, false, true, b'A' as u16)), SelectAll),
             (Binding::Chord(Chord::new(true, false, true, b'F' as u16)), Search),
             (Binding::Chord(Chord::new(true, false, true, b'L' as u16)), FormatDocument),
+            (Binding::Chord(Chord::new(true, false, false, b'W' as u16)), CloseFileTab),
+            (Binding::Chord(Chord::new(true, false, false, 0x09)), NextFileTab),
+            (Binding::Chord(Chord::new(true, false, true, 0x09)), PrevFileTab),
             cd(true, false, 0xBB, FontBigger),
             cd(true, false, 0xBD, FontSmaller),
             cd(true, false, b'0' as u16, FontReset),
@@ -584,6 +596,11 @@ mod tests {
         assert_eq!(d("Ctrl+Shift+A"), Some(Action::SelectAll));
         assert_eq!(d("Ctrl+Shift+F"), Some(Action::Search));
         assert_eq!(d("Ctrl+Shift+L"), Some(Action::FormatDocument));
+        assert_eq!(d("Ctrl+W"), Some(Action::CloseFileTab));
+        assert_eq!(d("Ctrl+Tab"), Some(Action::NextFileTab));
+        assert_eq!(d("Ctrl+Shift+Tab"), Some(Action::PrevFileTab));
+        assert_eq!(Action::from_name("next-file-tab"), Some(Action::NextFileTab));
+        assert_eq!(Action::CloseFileTab.name(), "close-file-tab");
         assert_eq!(k.hint(), "prefix: % \" split · frecce focus · w workspace · z zoom · x chiudi · o swap · [ copy mode · Spazio avvia · u consumo · s sidebar compr./espandi · S nascondi");
         let (k2, errs) = Keymap::from_config(&KeysConfig::default());
         assert!(errs.is_empty());

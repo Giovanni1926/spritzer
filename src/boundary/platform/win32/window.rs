@@ -206,6 +206,19 @@ impl Window {
         unsafe { GetForegroundWindow() == self.0 }
     }
 
+    /// Porta la finestra in primo piano (la ripristina se ridotta a icona). Il processo che ha
+    /// inviato il comando ha chiamato `AllowSetForegroundWindow`; se Windows rifiuta, la taskbar lampeggia.
+    pub fn bring_to_front(self) {
+        unsafe {
+            if IsIconic(self.0).as_bool() {
+                let _ = ShowWindow(self.0, SW_RESTORE);
+            }
+            if !SetForegroundWindow(self.0).as_bool() {
+                self.flash_if_background();
+            }
+        }
+    }
+
     pub fn is_minimized(self) -> bool {
         unsafe { IsIconic(self.0) }.as_bool()
     }
@@ -275,6 +288,13 @@ impl Window {
     /// Windows): i pulsanti dipendono da `kind` (OK, Sì/No, Sì/No/Annulla).
     pub fn message(self, text: &str, kind: MessageKind, colors: PromptColors) -> Answer {
         super::confirm::message(self.0, "spritzer", crate::entity::i18n::tr_str(text), kind, colors)
+    }
+
+    /// Domanda modale nei colori del tema con i pulsanti `labels` (da 1 a 3, tradotti; il primo
+    /// è il predefinito). Indice del pulsante scelto, `None` se annullata (Esc o chiusura).
+    pub fn choose(self, text: &str, labels: &[&str], colors: PromptColors) -> Option<usize> {
+        let labels = labels.iter().map(|l| crate::entity::i18n::tr_str(l).to_string()).collect();
+        super::confirm::choose(self.0, "spritzer", crate::entity::i18n::tr_str(text), labels, colors)
     }
 
     /// Campo di testo modale nei colori del tema. `None` se annullato.
@@ -462,8 +482,12 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
         WM_TIMER => Event::Timer(wp.0),
         // SAFETY: `lp` è l'LPARAM di questo WM_COPYDATA, valido durante la gestione.
         WM_COPYDATA => {
-            let (pane, sig) = crate::boundary::cli::hook::decode(unsafe { super::os::read_copydata(lp) }?)?;
-            Event::Hook { pane, sig }
+            if let Some(data) = unsafe { super::os::read_launch(lp) } {
+                Event::Launch(String::from_utf8_lossy(data).into_owned())
+            } else {
+                let (pane, sig) = crate::boundary::cli::hook::decode(unsafe { super::os::read_copydata(lp) }?)?;
+                Event::Hook { pane, sig }
+            }
         }
         WM_SIZE => Event::Resize { w: (lp.0 & 0xffff) as u32, h: ((lp.0 >> 16) & 0xffff) as u32 },
         WM_SETFOCUS => Event::Focus(true),
@@ -473,6 +497,7 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
         WM_IME_ENDCOMPOSITION => Event::ImeEnd,
         WM_IME_CHAR => Event::ImeChar(wp.0 as u16),
         WM_KEYDOWN | WM_SYSKEYDOWN => Event::KeyDown { key: wp.0 as u16, mods: mods() },
+        WM_KEYUP | WM_SYSKEYUP => Event::KeyUp { key: wp.0 as u16, mods: mods() },
         WM_CHAR | WM_SYSCHAR => Event::Char { unit: wp.0 as u16, sys: msg == WM_SYSCHAR },
         WM_LBUTTONDOWN => down(MouseButton::Left, false),
         WM_LBUTTONDBLCLK => down(MouseButton::Left, true),
@@ -491,6 +516,13 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
             let mut pt = POINT { x, y };
             let _ = unsafe { ScreenToClient(hwnd, &mut pt) };
             Event::Wheel { delta: ((wp.0 >> 16) & 0xffff) as i16 as i32, x: pt.x, y: pt.y, mods: mods() }
+        }
+        WM_MOUSEHWHEEL => {
+            let (x, y) = point(lp);
+            let mut pt = POINT { x, y };
+            let _ = unsafe { ScreenToClient(hwnd, &mut pt) };
+            let raw = ((wp.0 >> 16) & 0xffff) as i16 as i32;
+            Event::HWheel { delta: crate::control::input::hwheel_delta(raw), x: pt.x, y: pt.y, mods: mods() }
         }
         WM_MOUSELEAVE => Event::MouseLeave,
         WM_CAPTURECHANGED => Event::CaptureLost,

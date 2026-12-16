@@ -21,8 +21,14 @@ fn main() {
         Some(hook::SUBCOMMAND) => hook::run(args.get(1).map(String::as_str)),
         // Server MCP su stdio per gli agenti (src/boundary/cli/mcp.rs): comanda il browser di debug.
         Some(mcp::SUBCOMMAND) => mcp::run(args.get(1).map(String::as_str)),
-        _ => {
-            if let Err(e) = control::app::run() {
+        // Senza argomenti: l'app come sempre. Con argomenti: avvio come `wt.exe` (-w, -t, ...).
+        None => {
+            if let Err(e) = control::app::run(None) {
+                fatal(&e);
+            }
+        }
+        Some(_) => {
+            if let Err(e) = boundary::cli::launch::run(&args, |l| control::app::run(Some(l))) {
                 fatal(&e);
             }
         }

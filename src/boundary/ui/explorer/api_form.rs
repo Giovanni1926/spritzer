@@ -308,6 +308,8 @@ pub struct ApiForm {
     pt: f32,
     /// Rettangolo del campo attivo all'ultimo disegno (per caret e mouse).
     field_rect: Rect,
+    /// Console momentanea (nessun file): «Salva risposta» propone un «Salva con nome».
+    console: Option<crate::entity::console::Console>,
 }
 
 impl Drop for ApiForm {
@@ -416,10 +418,23 @@ impl ApiForm {
             ch: 16.0,
             pt: 10.0,
             field_rect: editor::zero(),
+            console: None,
         };
         f.load_envs();
         f.env = f.envs.names().into_iter().next();
         f
+    }
+
+    /// Modulo di una console momentanea (`None` = di un file).
+    pub fn for_console(mut self, c: Option<crate::entity::console::Console>) -> Self {
+        self.console = c;
+        self
+    }
+
+    /// La console è stata salvata come file `path`: da qui è il Modulo di quel file.
+    pub fn set_file(&mut self, path: &Path) {
+        self.path = path.to_path_buf();
+        self.console = None;
     }
 
     fn load_envs(&mut self) {
@@ -811,12 +826,29 @@ impl ApiForm {
 
     fn save_response(&mut self, ui: Ui) -> Out {
         let Net::Done(r) = &self.net else { return Out::None };
-        let stem = self.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "risposta".into());
+        let stem = match self.console {
+            Some(c) => c.suggested_name().rsplit_once('.').map_or_else(|| "risposta".into(), |(s, _)| s.to_string()),
+            None => self.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "risposta".into()),
+        };
         let proposed = format!("{stem}.response.{}", response_ext(&r.content_type, r.text.is_none()));
         let bytes = match &r.text {
             Some(t) => hf::pretty(&r.content_type, t).into_bytes(),
             None => r.body.clone(),
         };
+        // Console: non c'è un file accanto a cui scrivere, «Salva con nome» nella cartella del
+        // workspace.
+        if self.console.is_some() {
+            let Some(w) = ui.win else { return Out::None };
+            let dir = self.path.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+            let Some(path) = w.save_file("Salva risposta", &dir, &proposed) else { return Out::None };
+            return match editor::write_atomic(Path::new(&path), &bytes) {
+                Ok(()) => Out::Refresh,
+                Err(e) => {
+                    ui.message(&fill("Salvataggio non riuscito:\n{}", &[&e.to_string()]), MessageKind::Error);
+                    Out::None
+                }
+            };
+        }
         let Some(name) = ui.prompt("Salva risposta", "Nome del file (accanto alla richiesta)", &proposed) else { return Out::None };
         let name = name.trim();
         if name.is_empty() || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {

@@ -263,9 +263,13 @@ impl Explorer {
                     _ => continue,
                 }
             }
-            // Un file aperto che sta per cambiare percorso salva (o scarta) prima.
-            if mv && self.open_inside(src) && !self.confirm_discard() {
-                continue;
+            // I file aperti (in qualunque tab) che stanno per cambiare percorso salvano (o
+            // scartano) prima.
+            if mv {
+                let keys = self.keys_inside(src);
+                if !keys.is_empty() && !self.confirm_keys(&keys) {
+                    continue;
+                }
             }
             items.push(Item { src: src.clone(), target, mv, overwrite });
         }
@@ -286,13 +290,6 @@ impl Explorer {
         }
     }
 
-    /// Un documento aperto sta dentro `path` (o lo è)?
-    fn open_inside(&self, path: &Path) -> bool {
-        self.editor.as_ref().is_some_and(|e| rules::is_inside(&e.path, path))
-            || self.image.as_ref().is_some_and(|v| rules::is_inside(&v.path, path))
-            || self.diff.as_ref().is_some_and(|v| rules::is_inside(&v.path, path))
-    }
-
     /// Lavori finiti sul thread: aggiorna albero, documenti aperti ed eventuali errori.
     pub fn on_files_done(&mut self) {
         for d in job::take_done() {
@@ -302,21 +299,7 @@ impl Explorer {
 
     fn apply_done(&mut self, d: job::Done) {
         for (from, to) in &d.moved {
-            if let Some(e) = self.editor.as_mut()
-                && let Some(p) = rules::rebase(&e.path, from, to)
-            {
-                e.path = p;
-            }
-            if let Some(v) = self.image.as_mut()
-                && let Some(p) = rules::rebase(&v.path, from, to)
-            {
-                v.path = p;
-            }
-            if let Some(v) = self.diff.as_mut()
-                && let Some(p) = rules::rebase(&v.path, from, to)
-            {
-                v.path = p;
-            }
+            self.rebase_docs(from, to);
             if self.sel.as_ref().is_some_and(|s| s == from) {
                 self.sel = Some(to.clone());
             }

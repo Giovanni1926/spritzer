@@ -844,6 +844,52 @@ pub struct TextRun {
     pub underline: bool,
     /// Usa il font monospazio del terminale.
     pub mono: bool,
+    /// Barrato.
+    pub strike: bool,
+}
+
+impl TextLayout {
+    /// (larghezza minima = parola più lunga, larghezza naturale = riga più lunga) in DIP.
+    pub fn widths(&self) -> (f32, f32) {
+        unsafe {
+            let min = self.0.DetermineMinWidth().unwrap_or(0.0);
+            let mut m = DWRITE_TEXT_METRICS::default();
+            let nat = if self.0.GetMetrics(&mut m).is_ok() { m.widthIncludingTrailingWhitespace } else { min };
+            (min, nat.max(min))
+        }
+    }
+
+    /// Cambia la larghezza massima (a capo) e l'allineamento orizzontale (0 sinistra, 1 centro,
+    /// 2 destra). Restituisce la nuova altezza.
+    pub fn reflow(&self, width: f32, align: u8) -> f32 {
+        use windows::Win32::Graphics::DirectWrite::{DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING};
+        unsafe {
+            let _ = self.0.SetMaxWidth(width.max(1.0));
+            let a = match align {
+                1 => DWRITE_TEXT_ALIGNMENT_CENTER,
+                2 => DWRITE_TEXT_ALIGNMENT_TRAILING,
+                _ => DWRITE_TEXT_ALIGNMENT_LEADING,
+            };
+            let _ = self.0.SetTextAlignment(a);
+            let mut m = DWRITE_TEXT_METRICS::default();
+            if self.0.GetMetrics(&mut m).is_ok() { m.height } else { 0.0 }
+        }
+    }
+
+    /// Posizione (unità UTF-16) più vicina al punto, relativo all'origine del layout: dopo il
+    /// carattere se il punto ne cade nella metà destra.
+    pub fn hit(&self, x: f32, y: f32) -> u32 {
+        use windows::Win32::Graphics::DirectWrite::DWRITE_HIT_TEST_METRICS;
+        let mut trailing = windows::core::BOOL::default();
+        let mut inside = windows::core::BOOL::default();
+        let mut m = DWRITE_HIT_TEST_METRICS::default();
+        unsafe {
+            if self.0.HitTestPoint(x, y, &mut trailing, &mut inside, &mut m).is_err() {
+                return 0;
+            }
+        }
+        m.textPosition + if trailing.as_bool() { m.length } else { 0 }
+    }
 }
 
 impl Renderer {
@@ -882,6 +928,9 @@ impl Renderer {
                 }
                 if r.underline {
                     let _ = layout.SetUnderline(true, range);
+                }
+                if r.strike {
+                    let _ = layout.SetStrikethrough(true, range);
                 }
                 if r.mono {
                     let _ = layout.SetFontFamilyName(&mono, range);

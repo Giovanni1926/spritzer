@@ -46,7 +46,10 @@ mod imp {
     use super::{ORACLE_NATIVE_SCHEME, Receiver};
     use crate::entity::i18n::{fill, tr};
     use crate::entity::sql::{ColClass, Column, elapsed_label, parse_attrs, scrub_secrets};
-    use crate::entity::sql_oracle::{SESSION_SQL, Stamp, clip, column_type, columns_sql, float_cell, hex_cell, locks_rows, schemas_sql, statement_text, tables_sql};
+    use crate::entity::sql_oracle::{SESSION_SQL, Stamp, clip, column_type, columns_sql, float_cell, hex_cell, locks_rows, schemas_sql, statement_text};
+    use crate::entity::sql::Engine;
+    use crate::entity::sql_catalog::{Answer, Branch, ObjKind, PAGE, Page, Schemas};
+    use crate::entity::sql_objects::{PageQuery, definition_queries, page_sql};
     use crate::entity::sql_trace::{count, endpoint};
     use oracledb::{Config, Connection, Cursor, DbType, Error, ErrorKind, JsonValue, OracleIntervalDS, OracleIntervalYM, OracleNumber, OracleTimestamp};
     use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -573,8 +576,7 @@ mod imp {
                     finish(job, cancel.load(Ordering::Relaxed));
                 }
                 Cmd::Catalog => ask(&mut asks, &name, generation, &cfg, Ask::Schemas),
-                Cmd::Tables { schema } => ask(&mut asks, &name, generation, &cfg, Ask::Tables(schema)),
-                Cmd::Columns { schema, table } => ask(&mut asks, &name, generation, &cfg, Ask::Columns(schema, table)),
+                Cmd::Branch(b) => ask(&mut asks, &name, generation, &cfg, Ask::Branch(b)),
             }
         }
         if let Some(e) = dead {
@@ -612,19 +614,17 @@ mod imp {
 
     // ---------- catalogo (seconda sessione) ----------
 
-    /// Richiesta dell'explorer: un ramo alla volta.
+    /// Richiesta dell'explorer: gli schemi o un ramo alla volta.
     enum Ask {
         Schemas,
-        Tables(String),
-        Columns(String, String),
+        Branch(Branch),
     }
 
     impl Ask {
         fn fail(self, name: &str, e: String) {
             match self {
                 Ask::Schemas => catalog::finish(name, Err(e)),
-                Ask::Tables(s) => catalog::finish_tables(name, &s, Err(e)),
-                Ask::Columns(s, t) => catalog::finish_columns(name, &s, &t, Err(e)),
+                Ask::Branch(b) => catalog::finish_branch(name, &b, Err(e)),
             }
         }
     }
@@ -696,30 +696,38 @@ mod imp {
     }
 
     fn answer(name: &str, conn: &Connection, schema: &str, own: &str, a: &Ask) -> Result<(), Fail> {
-        use crate::entity::sql_catalog::{Schemas, TableKind, Tables};
         match a {
             Ask::Schemas => {
-                let (rows, _) = texts(conn, &schemas_sql(), catalog::MAX_TABLES)?;
+                let (rows, _) = texts(conn, &schemas_sql(), catalog::MAX_SCHEMAS)?;
                 let mut names: Vec<String> = rows.into_iter().filter_map(|r| r.into_iter().next().flatten()).collect();
                 // Lo schema corrente c'è sempre, anche se è di sistema (es. collegati come SYSTEM).
                 if !schema.is_empty() && !names.iter().any(|n| n == schema) {
                     names.push(schema.to_string());
                 }
-                catalog::finish(name, Ok(Schemas { names, default: schema.to_string() }));
+                catalog::finish(name, Ok(Schemas { names, default: schema.to_string(), engine: Engine::Oracle }));
             }
-            Ask::Tables(s) => {
-                let (rows, truncated) = texts(conn, &tables_sql(s, own), catalog::MAX_TABLES)?;
-                let rows = rows
-                    .into_iter()
-                    .filter_map(|r| {
-                        let mut r = r.into_iter().flatten();
-                        Some((r.next()?, TableKind::from_type(&r.next()?)?))
-                    })
-                    .collect();
-                catalog::finish_tables(name, s, Ok(Tables { rows, truncated }));
+            Ask::Branch(b) => {
+                let answer = branch(conn, own, b)?;
+                catalog::finish_branch(name, b, Ok(answer));
             }
-            Ask::Columns(s, t) => {
-                let (rows, _) = texts(conn, &columns_sql(s, t, own), catalog::MAX_COLUMNS)?;
+        }
+        Ok(())
+    }
+
+    /// Una pagina di voci di tipo `kind` (query di src/entity/sql_objects.rs).
+    fn page(conn: &Connection, own: &str, schema: &str, kind: ObjKind, filter: &str, prefix: bool, offset: usize) -> Result<Page, Fail> {
+        let q = PageQuery { schema, kind, filter, prefix, offset, limit: PAGE + 1, own };
+        let Some(sql) = page_sql(Engine::Oracle, &q) else { return Ok(Page::default()) };
+        let (rows, _) = texts(conn, &sql, PAGE + 1)?;
+        Ok(catalog::page_from(rows, kind))
+    }
+
+    fn branch(conn: &Connection, own: &str, b: &Branch) -> Result<Answer, Fail> {
+        Ok(match b {
+            Branch::Objects { schema, kind, filter, offset } => Answer::Page(page(conn, own, schema, *kind, filter, false, *offset)?),
+            Branch::Lookup { schema, prefix } => Answer::Page(catalog::lookup(Engine::Oracle, |k| page(conn, own, schema, k, prefix, true, 0))?),
+            Branch::Columns { schema, table } => {
+                let (rows, _) = texts(conn, &columns_sql(schema, table, own), catalog::MAX_COLUMNS)?;
                 let cols = rows
                     .into_iter()
                     .filter_map(|r| {
@@ -727,10 +735,48 @@ mod imp {
                         Some((f(0)?.to_string(), column_type(f(1).unwrap_or(""), f(2), f(3), f(4), f(5))))
                     })
                     .collect();
-                catalog::finish_columns(name, s, t, Ok(cols));
+                Answer::Columns(cols)
             }
-        }
-        Ok(())
+            Branch::Definition { schema, kind, name } => {
+                let qs = definition_queries(Engine::Oracle, schema, *kind, name, own);
+                // Un errore di un tentativo (es. privilegi per `GET_DDL`) lascia provare il seguente;
+                // una connessione caduta no.
+                let mut dead = None;
+                let text = catalog::definition(
+                    qs,
+                    |sql, max| match texts(conn, sql, max) {
+                        Ok((rows, _)) => Ok(rows),
+                        Err(Fail::Dead(e)) => {
+                            dead = Some(e.clone());
+                            Err(e)
+                        }
+                        Err(Fail::Stmt(e)) => Err(e),
+                    },
+                    catalog::no_definition,
+                );
+                match (text, dead) {
+                    (_, Some(e)) => return Err(Fail::Dead(e)),
+                    (Ok(t), None) => Answer::Text(t),
+                    (Err(e), None) => return Err(Fail::Stmt(e)),
+                }
+            }
+            Branch::TableInfo { schema, table } => {
+                // Un errore di una sezione resta nella sezione; una connessione caduta no.
+                let mut dead = None;
+                let info = catalog::table_info_with(Engine::Oracle, schema, table, own, |sql, max| match texts(conn, sql, max) {
+                    Ok((rows, _)) => Ok(rows),
+                    Err(Fail::Dead(e)) => {
+                        dead = Some(e.clone());
+                        Err(e)
+                    }
+                    Err(Fail::Stmt(e)) => Err(e),
+                });
+                if let Some(e) = dead {
+                    return Err(Fail::Dead(e));
+                }
+                Answer::Info(Box::new(info))
+            }
+        })
     }
 
     /// Righe in testo di una query del catalogo, al più `max`; `true` se ce n'erano altre.

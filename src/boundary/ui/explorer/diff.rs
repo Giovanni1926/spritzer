@@ -36,6 +36,15 @@ pub struct DiffView {
 }
 
 impl DiffView {
+    /// Scorrimento attuale (si limita al contenuto al prossimo disegno).
+    pub fn scroll(&self) -> f32 {
+        self.scroll
+    }
+
+    pub fn set_scroll(&mut self, y: f32) {
+        self.scroll = y.max(0.0);
+    }
+
     pub fn open(path: &Path) -> Self {
         let (lines, error) = match git::file_diff(path) {
             Ok(text) => (parse(&text), None),

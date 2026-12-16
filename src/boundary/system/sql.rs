@@ -141,10 +141,9 @@ enum Cmd {
     Rollback { job: u64 },
     /// Nomi degli schemi per l'explorer (esito in [`catalog::finish`]).
     Catalog,
-    /// Tabelle e viste di uno schema ([`catalog::finish_tables`]).
-    Tables { schema: String },
-    /// Colonne di una tabella o vista ([`catalog::finish_columns`]).
-    Columns { schema: String, table: String },
+    /// Un ramo del catalogo: pagina di una cartella, colonne, nomi per il completamento,
+    /// definizione ([`catalog::finish_branch`]).
+    Branch(crate::entity::sql_catalog::Branch),
     Close,
 }
 
@@ -451,6 +450,7 @@ pub fn forget(job: u64) {
 
 /// Chiude la connessione `name` (il thread finisce dopo il lavoro in corso).
 pub fn close(name: &str) {
+    catalog::forget_infos(name);
     let w = lock(&WORKERS).remove(name);
     if let Some(w) = w {
         trace::note(name, crate::entity::i18n::tr("chiusura della connessione richiesta"));
@@ -495,8 +495,7 @@ fn fail_queued(name: &str, generation: u64, msg: &str, rx: &Receiver<Cmd>) {
                 finish(job, false);
             }
             Cmd::Catalog => catalog::finish(name, Err(msg.to_string())),
-            Cmd::Tables { schema } => catalog::finish_tables(name, &schema, Err(msg.to_string())),
-            Cmd::Columns { schema, table } => catalog::finish_columns(name, &schema, &table, Err(msg.to_string())),
+            Cmd::Branch(b) => catalog::finish_branch(name, &b, Err(msg.to_string())),
             Cmd::Close => {}
         }
     }
@@ -634,9 +633,8 @@ fn worker(name: String, generation: u64, conn_str: String, rx: Receiver<Cmd>) {
     while let Ok(cmd) = rx.recv() {
         match cmd {
             Cmd::Close => break,
-            Cmd::Catalog => catalog::finish_read(&name, unparked(&mut parked, || catalog::load_schemas(&conn))),
-            Cmd::Tables { schema } => catalog::finish_tables(&name, &schema, unparked(&mut parked, || catalog::load_tables(&conn, &schema))),
-            Cmd::Columns { schema, table } => catalog::finish_columns(&name, &schema, &table, unparked(&mut parked, || catalog::load_columns(&conn, &schema, &table))),
+            Cmd::Catalog => catalog::finish(&name, unparked(&mut parked, || catalog::load_schemas(&conn))),
+            Cmd::Branch(b) => catalog::finish_branch(&name, &b, unparked(&mut parked, || catalog::load_branch(&conn, &b))),
             Cmd::More { job, limits, cancel } => {
                 let p = parked.take();
                 match p {

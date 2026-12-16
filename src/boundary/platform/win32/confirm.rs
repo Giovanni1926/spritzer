@@ -5,6 +5,7 @@
 //!
 //! - [`confirm`]: due pulsanti (Annulla e `confirm_label`), predefinito Annulla.
 //! - [`message`]: messaggio con icona e da uno a tre pulsanti secondo [`MessageKind`].
+//! - [`choose`]: domanda con da uno a tre pulsanti dalle etichette scelte dal chiamante.
 
 use std::cell::{Cell, RefCell};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -94,6 +95,12 @@ pub fn message(owner: HWND, title: &str, text: &str, kind: MessageKind, colors: 
         1 => Answer::No,
         _ => Answer::Cancel,
     }
+}
+
+/// Domanda con i pulsanti `labels` scelti dal chiamante (da 1 a 3, il primo predefinito):
+/// indice del pulsante scelto, `None` se annullata (Esc o chiusura).
+pub fn choose(owner: HWND, title: &str, text: &str, labels: Vec<String>, colors: Colors) -> Option<usize> {
+    run(owner, title, text, Some(('?' as u16, colors.accent)), labels, 0, colors)
 }
 
 /// Finestra modale con `labels` pulsanti (da 1 a 3); ritorna l'indice scelto, `None` se annullata.

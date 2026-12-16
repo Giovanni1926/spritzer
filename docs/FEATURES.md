@@ -81,6 +81,10 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Terminale SSH: i file si caricano dentro la sessione aperta (sezione SSH); se fra gli elementi trascinati c'è una cartella, tutto viene inviato alla macchina remota con `scp` (stessi parametri della connessione: porta, chiave, ProxyJump, opzioni) nella cartella corrente del terminale remoto (OSC 7) o nella home (da verificare)
   - [X] Coda dei caricamenti: invii uno alla volta in background, barra di avanzamento con «N di M file» e nome del file in corso, esito (ok o errore) per file; trascinamenti successivi si accodano (da verificare)
   - [X] Coda svuotabile: «✕» nella barra di stato (ferma l'invio in corso, dopo conferma, e toglie quelli in attesa) e «✕» sulla striscia del caricamento dentro la sessione SSH (da verificare)
+- [X] `Shift+Invio` nel terminale va a capo senza inviare (intervento 1 di 3, richiesto il 2026-12-16) (da verificare)
+  - [X] Se il programma ha attivato il protocollo tastiera kitty, `Shift+Invio` si codifica con l'encoder (`CSI 13;2u`): Claude Code, Codex e opencode lo riconoscono
+  - [X] Altrimenti si invia `ESC` + `CR` (la convenzione dei terminali per «a capo» negli agenti) invece del solo `CR`
+  - [X] Sequenza configurabile in `config.toml` (`shift_enter`: `auto` / `esc-cr` / `lf` / `cr`), per le shell che vogliono altro (es. PowerShell) (da verificare)
 
 ## Tab, workspace e persistenza
 - [X] Tab: nuova, successiva/precedente, `1-9`, chiusura, click sulla barra, pulsante `+` (da verificare)
@@ -113,6 +117,14 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Riquadro dei terminali in background: voce «Mostra i terminali in background» (menu dell'intestazione) porta in pagina un riquadro con piccole tab nell'intestazione per passare da uno all'altro; salvato in `layout.json` (da verificare)
   - [X] Fix: il click su una tab in background scambia quel terminale con quello attivo nella pagina (l'attivo va in background), invece di aggiungerlo affiancato; menu della tab: «Sostituisci al terminale attivo» e «Mostra affiancato» (comportamento di prima); coerente con il riquadro in background
 - [X] Colonna dei workspace compressa: lettera (iniziale) del workspace attivo come riferimento di dove siamo, con pallino di stato; click apre la scelta dei workspace
+- [X] Fix: percorso del workspace troppo lungo tagliato con «…» all'inizio (resta visibile la cartella finale) nel selettore in cima alla colonna e nel popup dei workspace; anche nome e riga shell/branch accorciati con «…» (da verificare)
+- [X] Avvio da riga di comando come `wt.exe`: `spritzer -w <cartella> -t <programma> …` (intervento 2 di 3, richiesto il 2026-12-16) (da verificare)
+  - [X] Parser degli argomenti nell'entity (testabile): `-w`/`--workspace <cartella>` apre il workspace di quella cartella (lo riusa se c'è, altrimenti lo crea) e lo rende attivo; ogni `-w` inizia un nuovo gruppo
+  - [X] `-t`/`--terminal <programma>`, ripetibile: `pwsh`, `cmd`, `claude`, `codex`, `opencode`, `copilot`, `wsl[:distro]`, `ssh:<connessione>`, oppure una riga di comando qualsiasi tra virgolette; senza `-w` vale la cartella corrente
+  - [X] Opzioni del terminale appena indicato: `-d`/`--dir <cartella>` (cartella di partenza), `--title <nome>` (nome dell'intestazione), `--bg` (aperto in background, come tab)
+  - [X] `-h`/`--help` con l'elenco dei flag; errori di sintassi in un messaggio chiaro, senza aprire la finestra
+  - [X] Spritzer già aperto: il comando va alla finestra esistente (`WM_COPYDATA`, come il bridge degli hook), che esegue e viene in primo piano; niente seconda istanza
+  - [X] Spritzer chiuso: si avvia, ripristina la sessione salvata e poi applica il comando (da verificare)
 
 ## Agenti
 - [X] Sidebar "Terminali e agenti" (da verificare)
@@ -217,6 +229,26 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Diagrammi Mermaid (blocchi ```` ```mermaid ````) disegnati automaticamente (da verificare)
   - [X] Blocchi HTML dei README (`<p align="center">`, `<a><img></a>`): immagini centrate, tag non mostrati come testo (da verificare)
   - [ ] Click su un'immagine con link (badge) che apre la destinazione
+- [X] Anteprima Markdown: scorrimento sincronizzato, ricerca e copia (da verificare)
+  - [X] In modalità affiancata (sorgente e anteprima) lo scorrimento è sincronizzato nei due sensi: scorrendo il testo l'anteprima segue la stessa parte del documento, e viceversa (da verificare)
+  - [X] Ricerca nell'anteprima (`Ctrl+F`): occorrenze evidenziate, successiva/precedente, conteggio (da verificare)
+  - [X] Selezione e copia del testo dall'anteprima (trascinamento, doppio click, `Ctrl+C`, anche valori di tabelle e blocchi di codice) (da verificare)
+- [X] Opzioni della ricerca nei file (barra `Ctrl+F` dell'editor e dell'anteprima Markdown): parola intera, maiuscole/minuscole, espressione regolare (da verificare)
+  - [X] Tre pulsantini nella barra di ricerca, con icona e tooltip («Parola intera», «Maiuscole/minuscole», «Espressione regolare»), attivi evidenziati; anche da tastiera (`Alt+W`, `Alt+C`, `Alt+R`) (da verificare)
+  - [X] Ricerca e sostituzione rispettano le opzioni; regex non valida segnalata nella barra senza bloccare; scelte ricordate fra un file e l'altro (da verificare)
+- [X] Fix: nell'anteprima Markdown non si riesce a scorrere a destra e a sinistra (da verificare)
+  - [X] Rotella orizzontale del touchpad e inclinazione della rotella (`WM_MOUSEHWHEEL`, oggi non gestito in tutta l'app): scorrono tabelle e codice larghi nell'anteprima, e anche editor, griglia dei risultati, immagini e diff (da verificare)
+  - [X] Barra di scorrimento orizzontale di tabelle e blocchi di codice trascinabile con il mouse (oggi solo disegnata) (da verificare)
+- [X] Anteprima Markdown più ricca e resa meglio (da verificare)
+  - [X] Fix: tabelle renderizzate male: colonne allineate e dimensionate sul contenuto, bordi e intestazione distinta, allineamento `:---:`/`---:`, testo che va a capo nelle celle, scorrimento orizzontale se troppo larghe (da verificare)
+  - [X] Fix: testo nei riquadri (blocchi di codice, citazioni `>`, avvisi) reso male: margini interni, a capo corretto, sfondo e bordo, font a passo fisso per il codice con evidenziazione della sintassi (da verificare)
+  - [X] Più elementi supportati: liste di attività `- [ ]`/`- [x]`, liste annidate e numerate, avvisi GitHub (`> [!NOTE]`, `[!WARNING]`…), note a piè di pagina, barrato, linee orizzontali, `<details>`/`<summary>`, codice in linea, link e ancore interne (da verificare)
+- [X] Fix: cambiando workspace e tornando, il file riaperto resta alla stessa altezza di scorrimento (e posizione del cursore) di prima, invece di tornare in cima; vale per editor e anteprima (da verificare)
+- [X] Più file aperti in tab nel pannello dell'editor, mostrati uno alla volta: barra di tab con nome, modificato (●) e chiusura, click per passare da un file all'altro (da verificare)
+  - [X] Segno visivo che distingue le tab dei file da quelle dei terminali (icona o colore diverso per i file e per i terminali) (da verificare)
+  - [X] Tutti i tipi di documento in tab (testo, anteprima Markdown, immagini, diff, `.http`, console REST/SOAP/SQL), ognuno con il suo stato (testo, annulla, posizione, connessione e risultati SQL); aprire un file già aperto passa alla sua tab; click centrale chiude, menu «» N» per le tab che non ci stanno (da verificare)
+  - [X] `Ctrl+W` chiude la tab, `Ctrl+Tab`/`Ctrl+Shift+Tab` passano alla successiva/precedente (azioni `close-file-tab`, `next-file-tab`, `prev-file-tab`, rimappabili; solo con il pannello dell'editor attivo) (da verificare)
+  - [X] Cambio di workspace: il workspace ricorda tutte le sue tab e quella a vista; quelle fuori dalla cartella del nuovo si chiudono (salva/scarta/annulla se modificate), le console si mettono via come prima (da verificare)
 - [X] Workspace scelti da un popup con le righe della vecchia sidebar (pallino, nome, cartella, shell e branch): Ctrl+B w, selettore in cima alla colonna sinistra sotto l'etichetta «WORKSPACE» (pallino, nome, cartella, ▾) o «Scegli workspace…» nel menu ▾; frecce/Invio/Esc; pulsante « per comprimere la colonna (» per riaprirla) (da verificare)
 - [X] Diff dei file toccati: un click sulla sezione delle modifiche git mostra il diff (righe aggiunte verdi, tolte rosse) in una vista in sola lettura; dall'albero il file si apre normale (da verificare)
 - [X] Sezione MODIFICHE come l'albero: cursore a manina sulle righe, file aperto evidenziato con l'alone di selezione (surface + barra d'accento) e hover sulla riga sotto il mouse (da verificare)
@@ -475,6 +507,24 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Lettura a passi per ODBC, SQLite, helper .NET e driver Oracle integrato (da verificare)
   - [X] Completamento che chiede solo lo schema e le tabelle citati nella query (da verificare)
 - [X] Foglio SQL a tutto lo spazio quando nel workspace non c'è nessun terminale nella pagina (da verificare)
+- [X] `Ctrl+click` sul nome di una tabella nell'editor SQL: popup con la tabella, le sue colonne (tipo, null, default, chiave), i vincoli collegati (chiave primaria, chiavi esterne con la tabella a cui puntano, unici, check), gli indici e i trigger
+  - [X] Con `Ctrl` premuto il nome sotto il mouse si sottolinea come un link; risolve alias e `schema.tabella` della query (da verificare)
+  - [X] Anche le tabelle non ancora nel catalogo letto (cartelle a pagine) se il nome è dopo FROM/JOIN/INTO/UPDATE/TABLE: il click le chiede lo stesso e, se non esistono, il popup dice «tabella non trovata» (da verificare)
+  - [X] Lettura per Oracle, SQL Server, PostgreSQL, MySQL, SQLite e ODBC generico (`SQLPrimaryKeys`/`SQLForeignKeys`/`SQLStatistics`), sulla stessa coda del catalogo, senza bloccare le query (da verificare)
+  - [X] Popup nel tema dell'app: sezioni Colonne / Vincoli / Indici / Trigger, scorrimento, testo copiabile, `Esc` chiude; click su una chiave esterna apre la tabella collegata (da verificare)
+- [X] Completamento SQL più intelligente: parole chiave e nomi suggeriti mentre si scrive, accettati con Tab (da verificare)
+  - [X] Parole chiave e funzioni del dialetto (SELECT, FROM, WHERE, JOIN, GROUP BY…, NVL/COALESCE/TO_DATE…) fra le voci, anche quelle di più parole; maiuscole o minuscole come le sta scrivendo l'utente; anche senza connessione; le funzioni con le parentesi e il cursore dentro (da verificare)
+  - [X] Voci secondo il punto della query: dopo FROM/JOIN/INTO/UPDATE prima le tabelle, dopo SELECT/WHERE/ON prima colonne e funzioni, a inizio istruzione i comandi (da verificare)
+  - [X] Suggerimento in linea in grigio dopo il cursore (la voce scelta, solo a fine riga), Tab lo accetta, Esc lo scarta; Tab torna a indentare quando non c'è suggerimento; Invio accetta solo dopo aver scelto con le frecce (altrimenti va a capo) (da verificare)
+  - [X] Ordine: prima chi inizia con il prefisso, poi corrispondenze approssimate sulle parti del nome (`ordcli` → `ORDINI_CLIENTI`), poi i nomi già usati nel file (da verificare)
+- [X] Explorer del database con tutte le risorse, non solo tabelle e viste, e paginazione al posto del taglio a 20.000 tabelle (da verificare)
+  - [X] Cartelle per tipo sotto ogni schema (Tabelle, Viste, Viste materializzate, Procedure, Funzioni, Package, Sequenze, Trigger, Indici, Sinonimi, Tipi…), solo quelle che il motore ha, ognuna letta quando si apre (da verificare)
+  - [X] Paginazione: ogni cartella si legge a pagine (500 voci), riga «Carica altre…» in fondo; niente più elenchi tagliati (da verificare)
+  - [X] Filtro per nome sulla cartella aperta, applicato dal database (non solo sulle righe caricate) (da verificare)
+  - [X] Lettura per Oracle integrato (`ALL_OBJECTS`), ODBC (SQL Server, PostgreSQL, MySQL e generico con `SQLTables`/`SQLProcedures`) e SQLite (`sqlite_master`) (da verificare)
+  - [X] Icona per tipo di risorsa; azioni sulle voci: «SELECT TOP 100» per tabelle e viste, «Inserisci definizione» (sorgente DDL) per viste, procedure, funzioni, package, trigger (da verificare)
+  - [X] Completamento SQL che continua a funzionare con le tabelle a pagine (da verificare)
+  - [ ] ~~Invio sulla riga «Carica altre…»~~ (scartata: l'explorer del database non ha la selezione da tastiera, la riga si usa con il click)
 - [X] Divisione delle istruzioni Oracle: blocchi `DECLARE … END` e `CREATE PROCEDURE/FUNCTION/PACKAGE/TRIGGER/TYPE BODY` interi, riga `/` di SQL*Plus come separatore, stringhe `q'[…]'` (da verificare)
 - [X] Impostazioni generali SQL: scegliere se eseguire in autocommit o con un pulsante Commit (da verificare)
   - [X] Autocommit (predefinito) o modalità Commit (`autocommit` in `[sql]`): la transazione resta aperta tra un'esecuzione e l'altra sulla stessa connessione (da verificare)
@@ -498,6 +548,26 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Scelte (driver, motore, autenticazione, gruppo, collegamento driver/DSN, file chiave SSH) con menu a tendina invece del ciclo con Invio; «Sfoglia…» per file chiave, eseguibile ssh e file SQLite (da verificare)
   - [X] Pulsanti chiari (Prova connessione con esito visibile, Salva password, Apri, Elimina) e anteprima della riga di comando o della stringa di connessione (da verificare)
   - [X] Mouse e tastiera, hover e fuoco visibili, colori del tema, testi tradotti (da verificare)
+
+## Importa ed esporta connessioni (SQL e SSH)
+- [ ] Esportazione e importazione delle connessioni SQL e SSH, con le password cifrate da una password scelta all'esportazione (intervento 3 di 3, richiesto il 2026-12-16)
+  - [X] Formato del file `.spritzer-connections` (JSON con versione): connessioni SQL e SSH in chiaro, password SQL cifrate una per una; mai i file delle chiavi private SSH (solo il percorso)
+  - [X] Cifratura nell'entity, in Rust puro e testata: chiave dalla password con PBKDF2-HMAC-SHA256 a 600 000 iterazioni invece di Argon2id (già nel grafo delle dipendenze, nessuna crate nuova; sale casuale, parametri scritti nel file), AES-256-GCM con nonce casuale per password; password sbagliata o file manomesso = errore chiaro
+  - [X] «Esporta…» nelle schede SQL e SSH delle impostazioni: scelta di cosa esportare (tutte dalle impostazioni generali, una connessione dal suo modulo), password incluse sì/no; con le password chiede due volte la password di cifratura; finestra di salvataggio
+  - [X] «Importa…»: scelta del file; stesso nome di una esistente: salta / sostituisci / rinomina, una scelta per tutte (niente anteprima elenco: il messaggio finale dice quante importate e saltate); la password di cifratura si chiede solo se il file contiene password
+  - [X] All'importazione le password decifrate vanno nella Gestione credenziali di Windows (come «Salva password»), mai in `config.toml`
+  - [X] Testi tradotti in inglese, scelte registrate in `docs/STATO.md`
+  - [ ] Esportazione di un singolo gruppo di connessioni
+
+## Editor a tutto lo spazio
+- [X] Quando nel workspace non ci sono terminali attivi (nessun terminale nella pagina), l'editor di testo (anche anteprima, immagine, diff e richieste `.http`, e le console) si prende tutto lo spazio disponibile, come già fa il foglio SQL; tornando un terminale, l'editor riprende la sua larghezza di prima (da verificare)
+
+## Console momentanee (REST, SOAP, SQL)
+- [X] Dal menu Strumenti (chiave inglese) si apre una console per chiamate REST, SOAP o SQL che non crea nessun file: buffer solo in memoria (da verificare)
+  - [X] Console REST e SOAP: stessa vista «Modulo» delle richieste `.http` (invio, risposta, variabili), senza file (da verificare)
+  - [X] Console SQL: editor SQL con barra (connessione, Esegui, risultati, explorer del database), senza file (da verificare)
+  - [X] «Salva» (`Ctrl+S`) su una console chiede se crearne un file (scelta di nome e cartella, proposta nella cartella del workspace) o lasciarla momentanea; dopo il salvataggio diventa un file normale (da verificare)
+  - [X] Chiudendo una console modificata: Salva come file / Scarta / Annulla; le console restano aperte finché l'app è aperta, non si salvano fra un avvio e l'altro (da verificare)
 
 ## Rilascio
 - [ ] Prima versione pubblica 0.1.0, installabile con `irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1 | iex`

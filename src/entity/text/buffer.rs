@@ -5,6 +5,8 @@
 //! larghi = 2). Ogni modifica è una sostituzione di un intervallo: l'annulla rimette il testo
 //! tolto; le battute consecutive e le cancellazioni consecutive si fondono in un solo passo.
 
+use super::search::{MAX_MATCHES, Searcher};
+
 pub const TAB: usize = 4;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -565,65 +567,33 @@ impl Buffer {
         self.cursor = Pos::new(last, self.lines[last].len());
     }
 
-    /// Prossima occorrenza di `query` (senza distinzione maiuscole ASCII) dopo/prima di `from`,
-    /// ricominciando dall'altro capo. Restituisce (inizio, fine).
-    pub fn find(&self, query: &str, from: Pos, forward: bool) -> Option<(Pos, Pos)> {
-        if query.is_empty() || query.contains('\n') {
-            return None;
-        }
-        let q = query.as_bytes();
+    /// Prossima occorrenza della ricerca dopo/prima di `from`, ricominciando dall'altro capo.
+    /// Restituisce (inizio, fine). La ricerca è riga per riga.
+    pub fn find(&self, s: &Searcher, from: Pos, forward: bool) -> Option<(Pos, Pos)> {
         let n = self.lines.len();
-        let hits = |line: usize| -> Vec<usize> {
-            let b = self.lines[line].as_bytes();
-            if b.len() < q.len() {
-                return Vec::new();
-            }
-            (0..=b.len() - q.len()).filter(|&i| self.lines[line].is_char_boundary(i) && b[i..i + q.len()].eq_ignore_ascii_case(q)).collect()
-        };
-        let found = |line: usize, col: usize| Some((Pos::new(line, col), Pos::new(line, col + q.len())));
+        let hits = |line: usize| self.line_hits(line, s);
+        let found = |line: usize, (a, b): (usize, usize)| Some((Pos::new(line, a), Pos::new(line, b)));
         if forward {
             for k in 0..=n {
                 let line = (from.line + k) % n;
-                for c in hits(line) {
-                    if k > 0 || c >= from.col {
-                        return found(line, c);
-                    }
-                }
-                if k == n {
-                    break;
+                if let Some(&h) = hits(line).iter().find(|h| k > 0 || h.0 >= from.col) {
+                    return found(line, h);
                 }
             }
         } else {
             for k in 0..=n {
                 let line = (from.line + n * 2 - k) % n;
-                for c in hits(line).into_iter().rev() {
-                    if k > 0 || c + q.len() <= from.col {
-                        return found(line, c);
-                    }
+                if let Some(&h) = hits(line).iter().rev().find(|h| k > 0 || h.1 <= from.col) {
+                    return found(line, h);
                 }
             }
         }
         None
     }
 
-    /// Occorrenze di `query` nella riga (per evidenziarle).
-    pub fn line_hits(&self, line: usize, query: &str) -> Vec<usize> {
-        let q = query.as_bytes();
-        let b = self.lines[line].as_bytes();
-        if q.is_empty() || b.len() < q.len() {
-            return Vec::new();
-        }
-        let mut out = Vec::new();
-        let mut i = 0;
-        while i + q.len() <= b.len() {
-            if self.lines[line].is_char_boundary(i) && b[i..i + q.len()].eq_ignore_ascii_case(q) {
-                out.push(i);
-                i += q.len();
-            } else {
-                i += 1;
-            }
-        }
-        out
+    /// Occorrenze della ricerca nella riga: intervalli in byte (per evidenziarle e contarle).
+    pub fn line_hits(&self, line: usize, s: &Searcher) -> Vec<(usize, usize)> {
+        s.find_in(&self.lines[line], MAX_MATCHES)
     }
 }
 
@@ -758,14 +728,16 @@ mod tests {
     #[test]
     fn find_wraps_and_is_case_insensitive() {
         let b = Buffer::new("Alfa beta\ngamma ALFA\nalfa");
-        let (s, _) = b.find("alfa", Pos::new(0, 1), true).unwrap();
+        let q = |t: &str| Searcher::new(t, Default::default()).unwrap().unwrap();
+        let (s, _) = b.find(&q("alfa"), Pos::new(0, 1), true).unwrap();
         assert_eq!(s, Pos::new(1, 6));
-        let (s, _) = b.find("alfa", Pos::new(2, 1), true).unwrap();
+        let (s, _) = b.find(&q("alfa"), Pos::new(2, 1), true).unwrap();
         assert_eq!(s, Pos::new(0, 0), "riparte dall'inizio");
-        let (s, _) = b.find("alfa", Pos::new(1, 6), false).unwrap();
+        let (s, _) = b.find(&q("alfa"), Pos::new(1, 6), false).unwrap();
         assert_eq!(s, Pos::new(0, 0));
-        assert!(b.find("zzz", Pos::default(), true).is_none());
-        assert_eq!(b.line_hits(1, "a"), vec![1, 4, 6, 9]);
+        assert!(b.find(&q("zzz"), Pos::default(), true).is_none());
+        let b = Buffer::new("xaxxaxxa\nfoo");
+        assert_eq!(b.line_hits(0, &q("a")), vec![(1, 2), (4, 5), (7, 8)]);
     }
 
     #[test]

@@ -10,6 +10,8 @@ use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::theme::Theme;
 use crate::entity::geom::Color;
 use crate::entity::sql::Engine;
+use crate::boundary::ui::es;
+use crate::entity::sql_catalog::ObjKind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -300,6 +302,128 @@ pub fn wrench(d: &mut Draw, x: f32, y: f32, s: f32, c: Color) {
         })
         .collect();
     d.polyline(&arc, c, Some(w));
+}
+
+/// Tipo di documento di una tab del pannello dell'editor, per il suo segno ([`doc_glyph`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocGlyph {
+    Text,
+    Markdown,
+    Http,
+    Sql,
+    Image,
+    Diff,
+    /// Console momentanea (REST, SOAP o SQL): nessun file.
+    Console,
+}
+
+/// Colore del segno di un tipo di documento, dal tema.
+pub fn doc_glyph_color(g: DocGlyph, t: &Theme) -> u32 {
+    match g {
+        DocGlyph::Text => t.muted,
+        DocGlyph::Markdown | DocGlyph::Http => t.accent,
+        DocGlyph::Sql => t.warn,
+        DocGlyph::Image => t.ok,
+        DocGlyph::Diff => t.err,
+        DocGlyph::Console => t.accent,
+    }
+}
+
+/// Segno delle tab dei documenti nel quadrato (x, y, s): un foglio con l'angolo piegato (righe di
+/// testo, «#» del Markdown, graffe delle richieste, cilindro dell'SQL, «±» del diff), una cornice
+/// con un monte per le immagini, una finestra con la barra piena per le console. Le tab dei
+/// terminali hanno invece [`terminal_glyph`].
+pub fn doc_glyph(d: &mut Draw, g: DocGlyph, x: f32, y: f32, s: f32, c: Color) {
+    let w = (s * 0.09).max(1.1);
+    let p = |fx: f32, fy: f32| (x + fx * s, y + fy * s);
+    match g {
+        DocGlyph::Image => {
+            d.outline(x + s * 0.06, y + s * 0.14, s * 0.88, s * 0.72, c, w);
+            d.polyline(&[p(0.14, 0.78), p(0.4, 0.46), p(0.58, 0.64), p(0.7, 0.52), p(0.86, 0.78)], c, Some(w));
+            d.ellipse(x + s * 0.7, y + s * 0.32, s * 0.07, s * 0.07, c, None);
+        }
+        DocGlyph::Console => {
+            d.outline(x + s * 0.06, y + s * 0.12, s * 0.88, s * 0.76, c, w);
+            d.fill(x + s * 0.06, y + s * 0.12, s * 0.88, s * 0.2, c);
+            d.polyline(&[p(0.22, 0.5), p(0.36, 0.62), p(0.22, 0.74)], c, Some(w));
+        }
+        _ => {
+            let f = 0.26;
+            d.polyline(&[p(0.16, 0.04), p(0.84 - f, 0.04), p(0.84, 0.04 + f), p(0.84, 0.96), p(0.16, 0.96), p(0.16, 0.04)], c, Some(w));
+            d.polyline(&[p(0.84 - f, 0.04), p(0.84 - f, 0.04 + f), p(0.84, 0.04 + f)], c, Some(w));
+            match g {
+                DocGlyph::Markdown => {
+                    d.polyline(&[p(0.4, 0.42), p(0.34, 0.84)], c, Some(w));
+                    d.polyline(&[p(0.6, 0.42), p(0.54, 0.84)], c, Some(w));
+                    d.polyline(&[p(0.28, 0.54), p(0.7, 0.54)], c, Some(w));
+                    d.polyline(&[p(0.26, 0.72), p(0.68, 0.72)], c, Some(w));
+                }
+                DocGlyph::Http => {
+                    d.polyline(&[p(0.42, 0.42), p(0.32, 0.46), p(0.34, 0.62), p(0.26, 0.66), p(0.34, 0.7), p(0.32, 0.86), p(0.42, 0.9)], c, Some(w));
+                    d.polyline(&[p(0.58, 0.42), p(0.68, 0.46), p(0.66, 0.62), p(0.74, 0.66), p(0.66, 0.7), p(0.68, 0.86), p(0.58, 0.9)], c, Some(w));
+                }
+                DocGlyph::Sql => {
+                    d.ellipse(x + s * 0.5, y + s * 0.5, s * 0.2, s * 0.07, c, Some(w));
+                    d.polyline(&[p(0.3, 0.5), p(0.3, 0.8)], c, Some(w));
+                    d.polyline(&[p(0.7, 0.5), p(0.7, 0.8)], c, Some(w));
+                    d.polyline(&pts_arc(x, y, s, 0.5, 0.8, 0.2, 0.07), c, Some(w));
+                }
+                DocGlyph::Diff => {
+                    d.polyline(&[p(0.3, 0.5), p(0.7, 0.5)], c, Some(w));
+                    d.polyline(&[p(0.5, 0.32), p(0.5, 0.68)], c, Some(w));
+                    d.polyline(&[p(0.3, 0.82), p(0.7, 0.82)], c, Some(w));
+                }
+                _ => {
+                    for fy in [0.44, 0.6, 0.76] {
+                        d.polyline(&[p(0.3, fy), p(0.7, fy)], c, Some(w));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Arco inferiore di un'ellisse (centro e raggi in frazioni di `s`) in coordinate assolute.
+fn pts_arc(x: f32, y: f32, s: f32, cx: f32, cy: f32, rx: f32, ry: f32) -> Vec<(f32, f32)> {
+    arc(cx, cy, rx, ry, 0.0, 180.0).into_iter().map(|(fx, fy)| (x + fx * s, y + fy * s)).collect()
+}
+
+/// Segno delle tab dei terminali nella barra in alto: una piccola finestra di console con il
+/// prompt `>_`, nel quadrato (x, y, s). Distingue le tab dei terminali da quelle dei documenti
+/// ([`doc_glyph`]).
+pub fn terminal_glyph(d: &mut Draw, x: f32, y: f32, s: f32, c: Color) {
+    let w = (s * 0.09).max(1.1);
+    let p = |fx: f32, fy: f32| (x + fx * s, y + fy * s);
+    d.outline(x + s * 0.04, y + s * 0.14, s * 0.92, s * 0.72, c, w);
+    d.polyline(&[p(0.22, 0.34), p(0.42, 0.5), p(0.22, 0.66)], c, Some(w));
+    d.polyline(&[p(0.5, 0.68), p(0.76, 0.68)], c, Some(w));
+}
+
+/// Colore del tipo di risorsa dell'explorer del database (badge e completamento): tabelle e viste
+/// come prima delle cartelle, il codice (procedure, funzioni, package, trigger) caldo, il resto
+/// tenue.
+pub fn object_color(kind: ObjKind, t: &Theme) -> u32 {
+    match kind {
+        ObjKind::Table => t.accent,
+        ObjKind::View | ObjKind::MatView => t.ok,
+        ObjKind::Procedure | ObjKind::Function | ObjKind::Package => t.warn,
+        ObjKind::Trigger => t.err,
+        ObjKind::Sequence | ObjKind::Index | ObjKind::Synonym | ObjKind::Type => t.muted,
+    }
+}
+
+/// Badge del tipo di risorsa: sigla ([`ObjKind::badge`]) su un riquadro arrotondato tenue del suo
+/// colore, centrato in verticale nella riga (`row_y`, alta `row_h`) a partire da `x`; largo quanto
+/// serve alla sigla. Restituisce la larghezza.
+pub fn object_badge(d: &mut Draw, t: &Theme, kind: ObjKind, x: f32, row_y: f32, row_h: f32, alpha: f32) -> f32 {
+    let s = kind.badge();
+    let c = hex(object_color(kind, t));
+    let side = es(14.0);
+    let tw = d.r.etext_width(s);
+    let w = side.max(tw + 4.0);
+    d.fill_round(x, row_y + (row_h - side) / 2.0, w, side, 3.0, c.with_alpha(0.25 * alpha));
+    d.etext(s, x + (w - tw) / 2.0, row_y + (row_h - es(16.0)) / 2.0, w, row_h, c.with_alpha(alpha));
+    w
 }
 
 /// Lettera centrata in (cx, cy) nel font dell'interfaccia.

@@ -3,4 +3,6 @@
 pub mod buffer;
 pub mod format;
 pub mod markdown;
+pub mod md_view;
+pub mod search;
 pub mod syntax;

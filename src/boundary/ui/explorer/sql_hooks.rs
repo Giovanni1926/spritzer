@@ -8,7 +8,8 @@ use super::{Drag, Explorer};
 use crate::boundary::system::sql::catalog;
 use crate::boundary::ui::header::CursorKind;
 use crate::entity::layout::Rect;
-use crate::entity::sql_catalog::Wanted;
+use crate::entity::sql::{Engine, Script};
+use crate::entity::sql_catalog::{Catalog, Wanted};
 use crate::entity::text::buffer::{Kind as EditKind, Pos};
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -27,7 +28,7 @@ impl Explorer {
     /// Colonna dell'explorer del database (solo con un file `.sql` aperto e la colonna mostrata).
     pub(super) fn schema_rect(&self) -> Option<Rect> {
         self.editor.as_ref()?.sql.as_ref()?;
-        self.schema.strip(self.panel_rect()?)
+        self.schema.strip(self.doc_rect()?)
     }
 
     /// Pulsante «mostra/nascondi» nella barra SQL.
@@ -59,6 +60,9 @@ impl Explorer {
             return true;
         }
         self.close_completion();
+        if !self.in_schema(x, y) {
+            self.schema.cancel_filter();
+        }
         if self.schema_toggle().is_some_and(|r| r.contains(x, y)) {
             self.schema.toggle();
             self.schema_autoload();
@@ -117,6 +121,16 @@ impl Explorer {
                 let ask = self.win.map(|w| (w, self.theme));
                 SchemaView::load(&conn, branch, ask);
             }
+            Action::Definition(branch) => {
+                let Some(conn) = self.sql_conn_name().and_then(|n| self.sql_cfg.find(&n).cloned()) else { return };
+                let Some(path) = self.editor.as_ref().map(|e| e.path.clone()) else { return };
+                let ask = self.win.map(|w| (w, self.theme));
+                self.def_wait = Some((conn.name.trim().to_string(), path));
+                SchemaView::load(&conn, branch, ask);
+                // Non chiesta (password non data, connessione chiusa): il motivo arriva subito.
+                self.definition_arrived();
+            }
+            Action::Focus => self.focus = true,
             Action::Refresh => {
                 let Some(conn) = self.sql_conn_name().and_then(|n| self.sql_cfg.find(&n).cloned()) else { return };
                 let ask = self.win.map(|w| (w, self.theme));
@@ -151,6 +165,40 @@ impl Explorer {
                 }
                 self.focus = true;
                 self.sql_run(false);
+            }
+        }
+    }
+
+    /// Tasto mentre si scrive il filtro di una cartella dell'explorer del database: `Some` come per
+    /// [`Explorer::key`] se l'ha gestito, `None` se non si sta scrivendo un filtro.
+    pub(super) fn schema_filter_key(&mut self, vk: u16) -> Option<bool> {
+        if !self.schema.filtering() {
+            return None;
+        }
+        // `None` dal filtro: il carattere arriverà con `WM_CHAR`.
+        let Some(a) = self.schema.filter_key(vk) else { return Some(false) };
+        self.schema_action(a);
+        Some(true)
+    }
+
+    /// Definizioni arrivate (`Wake::Sql`): quella chiesta va nell'editor al cursore, se è ancora
+    /// aperto lo stesso file; un errore si mostra.
+    pub(super) fn definition_arrived(&mut self) {
+        let Some(name) = self.sql_conn_name() else { return };
+        for (_, res) in catalog::take_definitions(&name) {
+            let Some((conn, path)) = self.def_wait.take() else { continue };
+            if conn != name || self.editor.as_ref().is_none_or(|e| e.path != path) {
+                continue;
+            }
+            match res {
+                Ok(text) => {
+                    let mut text = text.trim_end().to_string();
+                    text.push('\n');
+                    self.schema_action(Action::Insert(text));
+                }
+                Err(e) => {
+                    super::message(self.win, self.theme, &crate::entity::i18n::fill("Definizione non disponibile: {}", &[&e]), crate::boundary::platform::window::MessageKind::Warning);
+                }
             }
         }
     }
@@ -227,7 +275,7 @@ impl Explorer {
 
     /// Tasto con la lista del completamento aperta: `Some(esito)` se l'ha gestito (frecce,
     /// Tab/Invio, Esc), `None` se va all'editor (prima chiude la lista se il tasto sposta il
-    /// cursore o ha Ctrl/Alt).
+    /// cursore o ha Ctrl/Alt, o se è Invio senza una scelta fatta con le frecce).
     pub(super) fn completion_key(&mut self, vk: u16, ctrl_or_alt: bool) -> Option<Option<bool>> {
         let Some(p) = self.complete.as_mut() else {
             if vk == 0x1B || moves_caret(vk) {
@@ -252,6 +300,10 @@ impl Explorer {
             Key::Close => {
                 self.close_completion();
                 Some(Some(true))
+            }
+            Key::Dismiss => {
+                self.close_completion();
+                None
             }
             Key::Other => {
                 if moves_caret(vk) {
@@ -297,20 +349,28 @@ impl Explorer {
         }
     }
 
+    /// Senza connessione, o con il catalogo non ancora letto, solo parole chiave e funzioni (del
+    /// dialetto della connessione scelta, se c'è).
     fn refresh_completion(&mut self) {
         self.close_completion();
         let Some(e) = self.editor.as_ref() else { return };
-        let Some(name) = e.sql.as_deref().and_then(|p| p.conn.clone()) else { return };
-        if e.sql.as_deref().is_some_and(|p| p.grid_focus) {
+        let Some(panel) = e.sql.as_deref() else { return };
+        if panel.grid_focus {
             return;
         }
-        let Some(cat) = catalog::ready(&name) else { return };
-        let Some(conn) = self.sql_cfg.find(&name) else { return };
-        let p = conn.profile();
+        let conn = panel.conn.as_deref().and_then(|n| self.sql_cfg.find(n));
+        let ready = panel.conn.as_deref().and_then(catalog::ready);
+        let cat = match &ready {
+            Some(c) => c.clone(),
+            None => Arc::new(Catalog { engine: conn.map_or(Engine::Generic, |c| c.engine()), ..Default::default() }),
+        };
+        let quote = conn.map_or(('"', '"'), |c| c.profile().quote);
+        let script = conn.map_or(Script::Plain, |c| c.engine().script());
         let mut wanted = Wanted::default();
-        self.complete = Popup::compute(e, &cat, p.quote, conn.engine().script(), &mut wanted);
+        self.complete = Popup::compute(e, &cat, quote, script, &mut wanted);
         // Tabelle o colonne che servono e non sono ancora lette: si chiedono solo quelle (se non c'è
         // da chiedere la password), e la lista si aggiorna quando arrivano.
+        let (Some(conn), Some(cat)) = (conn, ready) else { return };
         let asked = !wanted.unread.is_empty() && load_quiet(conn, wanted.unread);
         if asked || wanted.loading {
             self.complete_wait = Some((e.buf.cursor, cat));

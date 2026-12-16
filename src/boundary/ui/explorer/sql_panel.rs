@@ -315,6 +315,9 @@ struct Mark {
 
 pub struct SqlPanel {
     path: PathBuf,
+    /// La connessione scelta si ricorda per il file (`sql-files.json`); false per le console
+    /// momentanee, che la tengono solo in memoria.
+    persist: bool,
     /// Connessione scelta (nome in `[[sql.connections]]`).
     pub conn: Option<String>,
     /// Lavoro in corso e quando è partito.
@@ -386,6 +389,7 @@ impl SqlPanel {
     pub fn new(path: &Path) -> SqlPanel {
         SqlPanel {
             path: path.to_path_buf(),
+            persist: true,
             conn: runner::remembered(path),
             job: None,
             started: None,
@@ -417,6 +421,24 @@ impl SqlPanel {
             mark: None,
             drag: Drag::None,
             geo: Geo::default(),
+        }
+    }
+
+    /// Pannello di una console momentanea: nessuna connessione ricordata, la scelta resta in
+    /// memoria.
+    pub fn console(path: &Path) -> SqlPanel {
+        let mut p = SqlPanel::new(path);
+        p.persist = false;
+        p.conn = None;
+        p
+    }
+
+    /// La console è stata salvata come file `path`: la connessione scelta si ricorda per il file.
+    pub fn saved_as(&mut self, path: &Path) {
+        self.path = path.to_path_buf();
+        self.persist = true;
+        if let Some(name) = &self.conn {
+            runner::remember(path, name);
         }
     }
 
@@ -716,7 +738,9 @@ impl SqlPanel {
         }
         let Some(c) = id.checked_sub(CONN_ID).and_then(|i| cfg.connections.get(i as usize)) else { return Out::None };
         let name = c.name.trim().to_string();
-        runner::remember(&self.path, &name);
+        if self.persist {
+            runner::remember(&self.path, &name);
+        }
         self.conn = Some(name);
         Out::None
     }
@@ -752,7 +776,8 @@ impl SqlPanel {
             _ if (M_SAVE_AS..M_SAVE_AS + FORMATS.len() as u32).contains(&id) => {
                 let f = FORMATS[(id - M_SAVE_AS) as usize];
                 if let Some(text) = self.export_text(f, false) {
-                    let stem = self.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "risultati".into());
+                    // Le console hanno un percorso virtuale con «?» (vietato nei nomi di file): si toglie.
+                    let stem = self.path.file_stem().map(|s| s.to_string_lossy().replace('?', "")).unwrap_or_else(|| "risultati".into());
                     let n = if self.tabs.len() > 1 { format!("-{}", self.tab + 1) } else { String::new() };
                     // CSV e TSV con il BOM: Excel li apre in UTF-8.
                     let text = if matches!(f, Format::Csv | Format::Tsv) { format!("\u{FEFF}{text}") } else { text };

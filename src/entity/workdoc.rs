@@ -18,13 +18,42 @@ pub enum DocKind {
     Image,
     /// Diff di un file toccato.
     Diff,
+    /// Console momentanea (REST, SOAP o SQL, `crate::entity::console`): `path` è il suo percorso
+    /// virtuale, che non esiste sul disco; si riprende fra le console tenute in memoria.
+    Console,
 }
 
-/// Il file mostrato e la vista.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Posizione di lettura del documento: scorrimenti in DIP e caret/selezione (editor) come
+/// (riga, colonna). Si ricorda con il file e si rimette alla riapertura; i valori fuori misura
+/// si limitano al contenuto reale al primo disegno (scorrimenti) o con [`clamp_pos`] (caret).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ViewState {
+    /// Scorrimento verticale dell'editor, dell'immagine o del diff.
+    pub scroll_y: f32,
+    /// Scorrimento orizzontale dell'editor o dell'immagine.
+    pub scroll_x: f32,
+    /// Scorrimento dell'anteprima Markdown.
+    pub preview_y: f32,
+    /// Caret dell'editor (riga, colonna in byte).
+    pub cursor: (usize, usize),
+    /// Altro capo della selezione (= `cursor` senza selezione).
+    pub anchor: (usize, usize),
+}
+
+/// Il file mostrato, la vista e dove si stava leggendo.
+#[derive(Clone, Debug, PartialEq)]
 pub struct OpenDoc {
     pub path: PathBuf,
     pub kind: DocKind,
+    pub view: ViewState,
+}
+
+/// Porta (riga, colonna in byte) dentro un testo di cui si conoscono le lunghezze delle righe (in
+/// byte): riga all'ultima esistente, colonna alla fine di quella riga.
+pub fn clamp_pos(pos: (usize, usize), line_lens: &[usize]) -> (usize, usize) {
+    let Some(last) = line_lens.len().checked_sub(1) else { return (0, 0) };
+    let line = pos.0.min(last);
+    (line, pos.1.min(line_lens[line]))
 }
 
 /// Forma normalizzata per il confronto: niente prefisso `\\?\`, separatori `\`, senza `\` finale,
@@ -59,6 +88,14 @@ mod tests {
         assert!(within(r"C:\Work\App\", r"C:\Work\App\a.txt"));
         assert!(within(r"\\?\C:\Work\App", r"C:\work\app\a.txt"));
         assert!(within(r"C:\Work\App", r"C:\Work\App"));
+    }
+
+    #[test]
+    fn caret_ricordato_si_limita_al_testo() {
+        assert_eq!(clamp_pos((2, 3), &[5, 5, 5]), (2, 3));
+        assert_eq!(clamp_pos((9, 9), &[5, 2, 4]), (2, 4));
+        assert_eq!(clamp_pos((1, 9), &[5, 2, 4]), (1, 2));
+        assert_eq!(clamp_pos((3, 1), &[]), (0, 0));
     }
 
     #[test]

@@ -35,6 +35,9 @@ pub struct Config {
     /// Suona solo se l'agente non è il pane che stai guardando (o la finestra non è in primo piano).
     pub sound_only_unfocused: bool,
     pub scrollback: usize,
+    /// Cosa invia `Shift+Invio` nel terminale ([`ShiftEnter`]). Assente dal file se `auto`.
+    #[serde(default, skip_serializing_if = "ShiftEnter::is_default")]
+    pub shift_enter: ShiftEnter,
     /// Barra del consumo (Claude Code / Codex) sopra la barra di stato.
     #[serde(default = "yes")]
     pub usage_bar: bool,
@@ -101,6 +104,48 @@ pub struct Config {
     pub templates: Vec<Template>,
 }
 
+/// Scelta di cosa invia `Shift+Invio` nel terminale (opzione `shift_enter`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ShiftEnter {
+    /// Con il protocollo tastiera kitty attivo nel pane: Invio con SHIFT (`CSI 13;2u`);
+    /// altrimenti `ESC CR`.
+    #[default]
+    Auto,
+    /// Sempre `ESC CR`.
+    EscCr,
+    /// Sempre `LF`.
+    Lf,
+    /// Sempre `CR`, come Invio.
+    Cr,
+}
+
+/// Sequenza da inviare per `Shift+Invio`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShiftEnterSeq {
+    /// Va codificato dall'encoder dei tasti (Invio con SHIFT, protocollo kitty).
+    Encode,
+    /// Byte da inviare così come sono.
+    Bytes(&'static [u8]),
+}
+
+impl ShiftEnter {
+    pub fn is_default(&self) -> bool {
+        *self == ShiftEnter::Auto
+    }
+
+    /// Sequenza per `Shift+Invio`; `kitty` dice se il programma nel pane ha attivato il
+    /// protocollo tastiera kitty.
+    pub fn sequence(self, kitty: bool) -> ShiftEnterSeq {
+        match self {
+            ShiftEnter::Auto if kitty => ShiftEnterSeq::Encode,
+            ShiftEnter::Auto | ShiftEnter::EscCr => ShiftEnterSeq::Bytes(b"\x1b\r"),
+            ShiftEnter::Lf => ShiftEnterSeq::Bytes(b"\n"),
+            ShiftEnter::Cr => ShiftEnterSeq::Bytes(b"\r"),
+        }
+    }
+}
+
 /// Sezione `[keys]`: override dei tasti di default (src/entity/keymap.rs). Le chiavi sono stringhe
 /// di tasti (`"%"`, `"Alt+Up"`), i valori nomi di azione (`"split-vertical"`) o `"none"`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -149,6 +194,7 @@ impl Default for Config {
             sound_blocked: "spritzer:bell".into(),
             sound_only_unfocused: false,
             scrollback: 5000,
+            shift_enter: ShiftEnter::Auto,
             usage_bar: true,
             update_check: true,
             shell_command: String::new(),
@@ -294,5 +340,19 @@ mod tests {
         assert_eq!(toml::from_str::<Config>(&s).unwrap(), c);
         let parsed: Config = toml::from_str("font_size = 12.0\n[[templates]]\nname = \"A\"\ncommand = \"codex\"\n").unwrap();
         assert_eq!(parsed.templates, vec![Template { name: "A".into(), command: "codex".into(), cwd: String::new() }]);
+    }
+
+    #[test]
+    fn shift_enter_sequenze_e_config() {
+        assert_eq!(ShiftEnter::Auto.sequence(true), ShiftEnterSeq::Encode);
+        assert_eq!(ShiftEnter::Auto.sequence(false), ShiftEnterSeq::Bytes(b"\x1b\r"));
+        assert_eq!(ShiftEnter::EscCr.sequence(true), ShiftEnterSeq::Bytes(b"\x1b\r"));
+        assert_eq!(ShiftEnter::Lf.sequence(true), ShiftEnterSeq::Bytes(b"\n"));
+        assert_eq!(ShiftEnter::Cr.sequence(false), ShiftEnterSeq::Bytes(b"\r"));
+        let c: Config = toml::from_str("shift_enter = \"esc-cr\"\n").unwrap();
+        assert_eq!(c.shift_enter, ShiftEnter::EscCr);
+        assert!(!toml::to_string(&Config::default()).unwrap().contains("shift_enter"));
+        let s = toml::to_string(&c).unwrap();
+        assert_eq!(toml::from_str::<Config>(&s).unwrap(), c);
     }
 }

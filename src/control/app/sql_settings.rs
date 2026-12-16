@@ -324,6 +324,7 @@ impl App {
             }
         }
         v.push(Item::Note { text: tr("Le password non vanno in config.toml: stanno nella Gestione credenziali di Windows").to_string(), tone: Tone::Muted, copy: None });
+        v.extend(self.transfer_items(Page::Sql));
         v
     }
 
@@ -342,6 +343,7 @@ impl App {
                 Button::new(B_TEST, "Prova connessione", Style::Primary).enabled(!cs.is_empty()),
                 Button::new(B_OPEN, "Apri nel terminale", Style::Normal).enabled(!name.is_empty()),
                 Button::new(B_DUP, "Duplica", Style::Normal),
+                Button::new(super::conn_transfer::B_EXPORT_ONE, "Esporta…", Style::Normal),
                 Button::new(B_DELETE, "Elimina", Style::Danger),
             ]),
         ];

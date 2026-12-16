@@ -1,34 +1,42 @@
 //! Explorer del database a destra dell'editor dei file `.sql`: albero espandibile schemi →
-//! tabelle e viste → colonne (con il tipo) dal catalogo della connessione scelta nella barra SQL.
+//! cartelle per tipo di risorsa (tabelle, viste, procedure, …) → voci → colonne (con il tipo) dal
+//! catalogo della connessione scelta nella barra SQL.
 //!
 //! ```text
 //! ┌ query.sql ──────────── Salva ✕ ┬ DATABASE · prod ── ⟳ ✕ ┐
 //! │ ● prod ▾  ▶ Esegui …       [▥] │ ▾ dbo                   │  [▥] = mostra/nasconde
-//! │ SELECT …                       │   ▸ T clienti           │
-//! │                                │   ▾ T ordini            │
-//! │                                │       id        int     │
+//! │ SELECT …                       │   ▾ T Tabelle      500+ │
+//! │                                │       Filtro: ord    ✕  │
+//! │                                │     ▾ T ordini          │
+//! │                                │         id        int   │
+//! │                                │       Carica altre…     │
+//! │                                │   ▸ P Procedure         │
 //! └────────────────────────────────┴─────────────────────────┘
 //! ```
 //!
-//! Si legge solo ciò che si apre: all'inizio i nomi degli schemi, poi le tabelle dello schema
-//! aperto e le colonne della tabella aperta, in background nel thread della connessione
-//! (src/boundary/system/sql_catalog.rs), che sveglia la UI. Nel ramo aperto «lettura…», l'errore
-//! (click o riapertura per riprovare) o che è vuoto. Qui solo stato dell'albero, disegno con `Draw`
-//! nei colori del tema (come l'albero dei file) e mouse. Click su una riga: espande o chiude; doppio
-//! click: inserisce il nome nell'editor al cursore; tasto destro: SELECT delle prime 100 righe nel
-//! dialetto (inserita o eseguita), nome, aggiorna il ramo o tutto. Bordo sinistro trascinabile.
+//! Si legge solo ciò che si apre: all'inizio i nomi degli schemi, poi una cartella aperta, a pagine
+//! (riga «Carica altre…» in fondo), e le colonne della tabella aperta, in background nel thread
+//! della connessione (src/boundary/system/sql_catalog.rs), che sveglia la UI. Le tabelle si aprono
+//! da sé, le altre cartelle con un click. Nel ramo aperto «lettura…», l'errore (click o riapertura
+//! per riprovare) o che è vuoto. Una cartella si filtra per nome (riga in cima, scritta in linea
+//! come la rinomina nell'albero dei file; Invio applica, Esc annulla): il filtro lo applica il
+//! database. Qui solo stato dell'albero, disegno con `Draw` nei colori del tema e mouse. Click su
+//! una riga: espande o chiude; doppio click: inserisce il nome nell'editor al cursore; tasto
+//! destro: SELECT delle prime 100 righe nel dialetto (inserita o eseguita), definizione della voce,
+//! nome, filtro, aggiorna il ramo o tutto. Bordo sinistro trascinabile.
 
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::platform::window::{PromptColors, Window};
 use crate::boundary::system::sql::{self as runner, catalog};
 use crate::boundary::ui::es;
-use crate::boundary::ui::icons::Icon;
+use crate::boundary::ui::icons::{Icon, object_badge};
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::Rect;
 use crate::entity::sql::{Auth, Engine, LimitStyle, SqlConfig, SqlConnection, password_attr};
-use crate::entity::sql_catalog::{Branch, Catalog, Node, NodeKind, Note, TableKind, nodes, open_unread, quote_ident, select_first};
+use crate::entity::sql_catalog::{Branch, Catalog, More, Node, NodeKind, Note, ObjKind, nodes, open_unread, quote_ident, select_first};
+use crate::entity::sql_objects::can_define;
 use crate::entity::theme::Theme;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -53,6 +61,9 @@ const M_COPY_NAME: u32 = MENU_BASE + 4;
 const M_REFRESH: u32 = MENU_BASE + 5;
 const M_REFRESH_BRANCH: u32 = MENU_BASE + 6;
 const M_COPY_ERROR: u32 = MENU_BASE + 7;
+const M_INSERT_DEF: u32 = MENU_BASE + 8;
+const M_FILTER: u32 = MENU_BASE + 9;
+const M_CLEAR_FILTER: u32 = MENU_BASE + 10;
 
 fn row_h() -> f32 {
     es(22.0)
@@ -70,8 +81,21 @@ pub enum Action {
     Refresh,
     /// Inizia il trascinamento del bordo: catturare il mouse.
     Capture,
-    /// Leggere (o rileggere) questo ramo: aperto e non ancora letto, o «Aggiorna» dal suo menu.
+    /// Leggere (o rileggere) questo ramo: aperto e non ancora letto, pagina successiva, filtro
+    /// cambiato, o «Aggiorna» dal suo menu.
     Open(Branch),
+    /// Chiedere la definizione di una voce ([`Branch::Definition`]) e inserirla nell'editor quando arriva.
+    Definition(Branch),
+    /// Si scrive il filtro di una cartella: la tastiera va all'explorer.
+    Focus,
+}
+
+/// Filtro di una cartella in scrittura.
+#[derive(Clone, Debug, PartialEq)]
+struct FilterEdit {
+    schema: String,
+    kind: ObjKind,
+    text: String,
 }
 
 pub struct SchemaView {
@@ -80,6 +104,7 @@ pub struct SchemaView {
     /// Larghezza voluta (DIP); quella reale la limita lo spazio dell'editor.
     pub width: f32,
     /// Righe espanse di ogni connessione: cambiandola non si aprono (né si leggono) rami omonimi.
+    /// Per le cartelle che si aprono da sé la chiave vuol dire «chiusa».
     expanded: HashMap<String, HashSet<String>>,
     /// Cambia a ogni espansione: le righe si ricalcolano solo allora.
     version: u64,
@@ -108,6 +133,8 @@ pub struct SchemaView {
     /// Dialetto della connessione (virgolette e limite) all'ultimo disegno.
     quote: (char, char),
     limit: LimitStyle,
+    /// Filtro in scrittura (riga in linea in cima alla sua cartella).
+    filter_edit: Option<FilterEdit>,
 }
 
 impl Default for SchemaView {
@@ -131,6 +158,7 @@ impl Default for SchemaView {
             menu_row: None,
             quote: ('"', '"'),
             limit: LimitStyle::Limit,
+            filter_edit: None,
         }
     }
 }
@@ -205,6 +233,7 @@ impl SchemaView {
     pub fn toggle(&mut self) {
         self.visible = !self.visible;
         self.drag = None;
+        self.cancel_filter();
     }
 
     fn header(&self) -> Rect {
@@ -249,46 +278,133 @@ impl SchemaView {
         (i < self.rows.len()).then_some(i)
     }
 
-    /// Nome di una riga come va scritto nella query: schema, tabella qualificata o colonna; `None`
-    /// per gli avvisi.
+    /// Rettangolo della riga `i` (anche fuori vista).
+    fn row_rect(&self, i: usize) -> Rect {
+        let l = self.list();
+        Rect::new(l.x, l.y + (i as f32 - self.scroll as f32) * row_h(), l.w, row_h())
+    }
+
+    /// «✕» a destra della riga del filtro: lo toglie.
+    fn clear_filter_btn(&self, i: usize) -> Rect {
+        let r = self.row_rect(i);
+        Rect::new(r.x + r.w - 26.0, r.y, 22.0, r.h)
+    }
+
+    /// Nome di una riga come va scritto nella query: schema, voce qualificata o colonna; `None`
+    /// per cartelle, avvisi, filtro e «Carica altre…».
     fn name_of(&self, n: &Node) -> Option<String> {
         let cat = self.cat.as_ref()?;
-        let s = cat.schemas.get(n.schema)?;
-        let table = || s.tables.ready()?.get(n.table);
         match n.kind {
-            NodeKind::Schema => Some(quote_ident(&s.name, self.quote)),
-            NodeKind::Table(_) => Some(cat.qualified(&s.name, &table()?.name, self.quote)),
-            NodeKind::Column => table()?.columns.ready()?.get(n.column).map(|c| quote_ident(&c.name, self.quote)),
-            NodeKind::Note { .. } => None,
+            NodeKind::Schema => Some(quote_ident(&cat.schemas.get(n.schema)?.name, self.quote)),
+            NodeKind::Object(_) => cat.obj_of(n).map(|(s, o)| cat.qualified(&s.name, &o.name, self.quote)),
+            NodeKind::Column => {
+                let (s, o) = cat.obj_of(n)?;
+                s.columns_of(&o.name).ready()?.get(n.column).map(|c| quote_ident(&c.name, self.quote))
+            }
+            _ => None,
         }
     }
 
     /// Espande o chiude la riga `i`. Espandendo un ramo non ancora letto (o fallito) lo restituisce:
-    /// va chiesto.
+    /// va chiesto (per uno schema, le sue tabelle).
     fn toggle_row(&mut self, i: usize) -> Option<Branch> {
-        let n = self.rows.get(i)?;
+        let n = self.rows.get(i)?.clone();
         if !n.has_children || n.key.is_empty() {
             return None;
         }
         let open = self.expanded.entry(self.built_conn.clone()).or_default();
         self.version += 1;
-        if open.remove(&n.key) {
+        if !open.remove(&n.key) {
+            open.insert(n.key.clone());
+        }
+        if n.expanded {
             return None;
         }
-        open.insert(n.key.clone());
         let cat = self.cat.as_ref()?;
-        let s = cat.schemas.get(n.schema)?;
-        let read = match n.kind {
-            NodeKind::Schema => s.tables.ready().is_some(),
-            _ => s.tables.ready()?.get(n.table)?.columns.ready().is_some(),
-        };
-        if read { None } else { cat.branch(n) }
+        match n.kind {
+            NodeKind::Schema => {
+                // Le tabelle si aprono da sé con lo schema.
+                let s = cat.schemas.get(n.schema)?;
+                let f = s.folders.iter().find(|f| f.kind.open_by_default() && f.items.ready().is_none())?;
+                let closed = self.expanded.get(&self.built_conn).is_some_and(|o| o.contains(&crate::entity::sql_catalog::folder_key(&s.name, f.kind)));
+                (!closed).then(|| Branch::first(&s.name, f.kind, &f.filter))
+            }
+            NodeKind::Folder(_) => cat.folder_of(&n)?.1.items.ready().is_none().then(|| cat.branch(&n)).flatten(),
+            _ => {
+                let (s, o) = cat.obj_of(&n)?;
+                s.columns_of(&o.name).ready().is_none().then(|| cat.branch(&n)).flatten()
+            }
+        }
+    }
+
+    // ---------- filtro ----------
+
+    /// Si sta scrivendo il filtro di una cartella (la tastiera va qui).
+    pub fn filtering(&self) -> bool {
+        self.filter_edit.is_some()
+    }
+
+    /// Inizia a scrivere il filtro della cartella della riga `n` (aprendola se è chiusa).
+    fn start_filter(&mut self, n: &Node) -> Action {
+        let Some(cat) = self.cat.clone() else { return Action::None };
+        let Some((s, f)) = cat.folder_of(n) else { return Action::None };
+        if let Some(i) = self.rows.iter().position(|r| r.kind == NodeKind::Folder(f.kind) && r.schema == n.schema && !r.expanded) {
+            self.toggle_row(i);
+        }
+        self.filter_edit = Some(FilterEdit { schema: s.name.clone(), kind: f.kind, text: f.filter.clone() });
+        self.version += 1;
+        Action::Focus
+    }
+
+    pub fn cancel_filter(&mut self) {
+        if self.filter_edit.take().is_some() {
+            self.version += 1;
+        }
+    }
+
+    /// Tasto mentre si scrive il filtro: Invio applica (la cartella si rilegge dalla prima pagina),
+    /// Esc annulla, Backspace cancella. `None` = il carattere arriverà con [`SchemaView::filter_char`].
+    pub fn filter_key(&mut self, vk: u16) -> Option<Action> {
+        let f = self.filter_edit.as_mut()?;
+        match vk {
+            0x0D => {
+                let f = self.filter_edit.take()?;
+                self.version += 1;
+                Some(Action::Open(Branch::first(&f.schema, f.kind, f.text.trim())))
+            }
+            0x1B => {
+                self.cancel_filter();
+                Some(Action::None)
+            }
+            0x08 => {
+                f.text.pop();
+                self.version += 1;
+                Some(Action::None)
+            }
+            // Frecce, Home, Fine, Canc: niente da fare in un campo così semplice.
+            0x23..=0x28 | 0x2E => Some(Action::None),
+            _ => None,
+        }
+    }
+
+    /// Carattere scritto nel filtro.
+    pub fn filter_char(&mut self, c: char) {
+        if let Some(f) = self.filter_edit.as_mut()
+            && !c.is_control()
+        {
+            f.text.push(c);
+            self.version += 1;
+        }
     }
 
     // ---------- mouse ----------
 
     /// Click sinistro dentro la colonna.
     pub fn mouse_down(&mut self, x: f32, y: f32) -> Action {
+        let row = self.row_at(x, y);
+        if self.filter_edit.is_some() && row.and_then(|i| self.rows.get(i)).is_none_or(|n| n.kind != NodeKind::Filter) {
+            self.cancel_filter();
+        }
         if self.over_edge(x, y) {
             self.drag = Some((x, self.rect.w));
             return Action::Capture;
@@ -300,16 +416,25 @@ impl SchemaView {
         if self.refresh_btn().contains(x, y) {
             return Action::Refresh;
         }
-        if let Some(i) = self.row_at(x, y) {
-            self.sel = Some(i);
+        let Some(i) = row else { return Action::None };
+        self.sel = Some(i);
+        let n = self.rows[i].clone();
+        let Some(cat) = self.cat.clone() else { return Action::None };
+        match &n.kind {
             // Click sull'errore di un ramo: si riprova.
-            let n = &self.rows[i];
-            let retry = if matches!(n.kind, NodeKind::Note { note: Note::Failed(_), .. }) { self.cat.as_ref().and_then(|c| c.branch(n)) } else { None };
-            if let Some(b) = retry.or_else(|| self.toggle_row(i)) {
-                return Action::Open(b);
+            NodeKind::Note { note: Note::Failed(_), .. } => cat.branch(&n).map_or(Action::None, Action::Open),
+            // Pagina successiva (o di nuovo, se non era riuscita).
+            NodeKind::More => {
+                let busy = cat.folder_of(&n).is_some_and(|(_, f)| f.more == More::Loading);
+                if busy { Action::None } else { cat.branch(&n).map_or(Action::None, Action::Open) }
             }
+            NodeKind::Filter if self.filter_edit.is_none() && self.clear_filter_btn(i).contains(x, y) => {
+                cat.folder_of(&n).map_or(Action::None, |(s, f)| Action::Open(Branch::first(&s.name, f.kind, "")))
+            }
+            NodeKind::Filter if self.filter_edit.is_none() => self.start_filter(&n),
+            NodeKind::Filter => Action::Focus,
+            _ => self.toggle_row(i).map_or(Action::None, Action::Open),
         }
-        Action::None
     }
 
     /// Doppio click: il nome della riga va nell'editor (il primo click aveva espanso o chiuso la
@@ -317,14 +442,14 @@ impl SchemaView {
     pub fn double_click(&mut self, x: f32, y: f32) -> Action {
         let Some(i) = self.row_at(x, y) else { return Action::None };
         let Some(n) = self.rows.get(i).cloned() else { return Action::None };
-        if matches!(n.kind, NodeKind::Schema | NodeKind::Note { .. }) {
+        if !matches!(n.kind, NodeKind::Object(_) | NodeKind::Column) {
             return Action::None;
         }
         self.toggle_row(i);
         self.name_of(&n).map_or(Action::None, Action::Insert)
     }
 
-    /// Menu contestuale della riga sotto il punto (tabelle, viste e colonne); `None` fuori.
+    /// Menu contestuale della riga sotto il punto; `None` fuori.
     pub fn context_menu(&mut self, x: f32, y: f32) -> Option<Menu> {
         if !self.list().contains(x, y) {
             return None;
@@ -333,34 +458,53 @@ impl SchemaView {
         self.sel = self.row_at(x, y);
         self.menu_row = row.clone();
         let mut items = Vec::new();
-        if let Some(n) = &row {
-            if matches!(n.kind, NodeKind::Table(_)) {
-                let short = match self.limit {
-                    LimitStyle::Top => "TOP 100",
-                    LimitStyle::Limit => "LIMIT 100",
-                    LimitStyle::FetchFirst => "FETCH FIRST 100",
-                };
-                items.push(MenuItem::new(M_RUN_SELECT, "Esegui SELECT delle prime 100 righe").shortcut(short));
-                items.push(MenuItem::new(M_INSERT_SELECT, "Inserisci SELECT delle prime 100 righe").shortcut(short));
+        let sep = |items: &mut Vec<MenuItem>| {
+            if items.last().is_some_and(|i: &MenuItem| !i.separator) {
                 items.push(MenuItem::separator());
             }
-            match n.kind {
+        };
+        if let (Some(n), Some(cat)) = (&row, self.cat.clone()) {
+            if let NodeKind::Object(kind) = n.kind {
+                if kind.has_columns() {
+                    let short = match self.limit {
+                        LimitStyle::Top => "TOP 100",
+                        LimitStyle::Limit => "LIMIT 100",
+                        LimitStyle::FetchFirst => "FETCH FIRST 100",
+                    };
+                    items.push(MenuItem::new(M_RUN_SELECT, "Esegui SELECT delle prime 100 righe").shortcut(short));
+                    items.push(MenuItem::new(M_INSERT_SELECT, "Inserisci SELECT delle prime 100 righe").shortcut(short));
+                }
+                if can_define(cat.engine, kind) {
+                    items.push(MenuItem::new(M_INSERT_DEF, "Inserisci la definizione nell'editor"));
+                }
+                sep(&mut items);
+            }
+            match &n.kind {
                 NodeKind::Note { note: Note::Failed(_), .. } => items.push(MenuItem::new(M_COPY_ERROR, "Copia l'errore")),
-                NodeKind::Note { .. } => {}
-                _ => {
+                NodeKind::More if matches!(cat.folder_of(n), Some((_, f)) if matches!(f.more, More::Failed(_))) => items.push(MenuItem::new(M_COPY_ERROR, "Copia l'errore")),
+                NodeKind::Schema | NodeKind::Object(_) | NodeKind::Column => {
                     if n.kind != NodeKind::Schema {
                         items.push(MenuItem::new(M_INSERT_NAME, "Inserisci il nome nell'editor"));
                     }
                     items.push(MenuItem::new(M_COPY_NAME, "Copia il nome"));
                 }
+                _ => {}
             }
-            if !items.is_empty() {
-                items.push(MenuItem::separator());
+            sep(&mut items);
+            // Filtro della cartella della riga (cartella, voce, filtro, avviso, «Carica altre…»).
+            let in_folder = !matches!(n.kind, NodeKind::Schema | NodeKind::Column | NodeKind::Note { in_table: true, .. });
+            if let Some((_, f)) = cat.folder_of(n).filter(|_| in_folder) {
+                items.push(MenuItem::new(M_FILTER, "Filtra per nome…"));
+                if !f.filter.is_empty() {
+                    items.push(MenuItem::new(M_CLEAR_FILTER, "Togli il filtro"));
+                }
+                sep(&mut items);
             }
-            // Solo il ramo della riga: le tabelle di uno schema o le colonne di una tabella.
-            let branch = self.cat.as_ref().and_then(|c| c.branch(n));
-            if let Some(Branch::Tables { schema: name } | Branch::Columns { table: name, .. }) = branch.filter(|b| !matches!(b, Branch::Tables { schema } if schema.is_empty())) {
-                items.push(MenuItem::new(M_REFRESH_BRANCH, &fill("Aggiorna «{}»", &[&name])));
+            // Solo il ramo della riga: una cartella o le colonne di una tabella.
+            match cat.branch(n) {
+                Some(Branch::Objects { kind, .. }) => items.push(MenuItem::new(M_REFRESH_BRANCH, &fill("Aggiorna «{}»", &[tr(kind.label())]))),
+                Some(Branch::Columns { table, .. }) => items.push(MenuItem::new(M_REFRESH_BRANCH, &fill("Aggiorna «{}»", &[&table]))),
+                _ => {}
             }
         }
         items.push(MenuItem::new(M_REFRESH, "Aggiorna il catalogo"));
@@ -373,12 +517,30 @@ impl SchemaView {
             return Action::Refresh;
         }
         let Some(n) = self.menu_row.take() else { return Action::None };
-        if id == M_REFRESH_BRANCH {
-            return self.cat.as_ref().and_then(|c| c.branch(&n)).map_or(Action::None, Action::Open);
-        }
-        if let (M_COPY_ERROR, NodeKind::Note { note: Note::Failed(e), .. }) = (id, &n.kind) {
-            clipboard::set_text(e);
-            return Action::None;
+        let Some(cat) = self.cat.clone() else { return Action::None };
+        match id {
+            // «Aggiorna» su «Carica altre…» rilegge la cartella da capo.
+            M_REFRESH_BRANCH => match cat.branch(&n) {
+                Some(Branch::Objects { schema, kind, filter, .. }) => return Action::Open(Branch::first(&schema, kind, &filter)),
+                b => return b.map_or(Action::None, Action::Open),
+            },
+            M_COPY_ERROR => {
+                let e = match &n.kind {
+                    NodeKind::Note { note: Note::Failed(e), .. } => Some(e.clone()),
+                    NodeKind::More => cat.folder_of(&n).and_then(|(_, f)| if let More::Failed(e) = &f.more { Some(e.clone()) } else { None }),
+                    _ => None,
+                };
+                if let Some(e) = e {
+                    clipboard::set_text(&e);
+                }
+                return Action::None;
+            }
+            M_FILTER => return self.start_filter(&n),
+            M_CLEAR_FILTER => return cat.folder_of(&n).map_or(Action::None, |(s, f)| Action::Open(Branch::first(&s.name, f.kind, ""))),
+            M_INSERT_DEF => {
+                return cat.obj_of(&n).map_or(Action::None, |(s, o)| Action::Definition(Branch::Definition { schema: s.name.clone(), kind: o.kind, name: o.name.clone() }));
+            }
+            _ => {}
         }
         let Some(name) = self.name_of(&n) else { return Action::None };
         match id {
@@ -438,11 +600,21 @@ impl SchemaView {
         if c.contains(x, y) {
             return Some((c, tr("Nascondi l'explorer del database").into()));
         }
-        // L'errore di un ramo di solito non ci sta in una riga: intero nel suggerimento.
         let i = self.row_at(x, y)?;
-        let NodeKind::Note { note: Note::Failed(e), .. } = &self.rows[i].kind else { return None };
-        let l = self.list();
-        Some((Rect::new(l.x, l.y + (i - self.scroll) as f32 * row_h(), l.w, row_h()), e.clone().into()))
+        let n = &self.rows[i];
+        let text: Cow<'static, str> = match &n.kind {
+            // L'errore di un ramo di solito non ci sta in una riga: intero nel suggerimento.
+            NodeKind::Note { note: Note::Failed(e), .. } => e.clone().into(),
+            NodeKind::More => match self.cat.as_ref().and_then(|c| c.folder_of(n)).map(|(_, f)| &f.more) {
+                Some(More::Failed(e)) => e.clone().into(),
+                _ => return None,
+            },
+            NodeKind::Filter if self.filter_edit.is_some() => tr("Invio applica il filtro (lo applica il database), Esc annulla").into(),
+            NodeKind::Filter if self.clear_filter_btn(i).contains(x, y) => tr("Togli il filtro").into(),
+            NodeKind::Filter => tr("Clic per cambiare il filtro").into(),
+            _ => return None,
+        };
+        Some((self.row_rect(i), text))
     }
 
     // ---------- caricamento ----------
@@ -508,6 +680,9 @@ impl SchemaView {
     pub fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, conn: Option<&SqlConnection>, hover: Option<(f32, f32)>) {
         self.rect = r;
         let conn_name = conn.map(|c| c.name.trim().to_string()).unwrap_or_default();
+        if conn_name != self.built_conn {
+            self.cancel_filter();
+        }
         let ready = |st: Option<catalog::State>| match st {
             Some(catalog::State::Ready(c)) => Some(c),
             _ => None,
@@ -522,8 +697,8 @@ impl SchemaView {
         let mut cat = ready(state.clone());
         let same = |cat: &Option<Arc<Catalog>>| conn_name == self.built_conn && (cat.as_ref().map_or(0, |c| Arc::as_ptr(c) as usize), self.version) == self.built;
         if let (Some(conn), Some(c), false) = (conn, &cat, same(&cat)) {
-            // Rami aperti e mai letti (schema unico, rami rimasti espansi dopo «Aggiorna»): si
-            // leggono senza un click, ma senza aprire finestre per la password.
+            // Rami aperti e mai letti (tabelle che si aprono da sé, rami rimasti espansi dopo
+            // «Aggiorna»): si leggono senza un click, ma senza aprire finestre per la password.
             let unread = open_unread(c, &|k| open.contains(k));
             if !unread.is_empty() {
                 if !load_quiet(conn, unread.clone()) {
@@ -533,13 +708,15 @@ impl SchemaView {
                 cat = ready(state.clone());
             }
         }
-        // Righe dal catalogo, ricalcolate solo se cambia il catalogo o un'espansione.
+        // Righe dal catalogo, ricalcolate solo se cambia il catalogo, un'espansione o il filtro in
+        // scrittura.
         if !same(&cat) {
             // Altra connessione: si torna in cima. Lo stesso catalogo con un ramo in più (o in meno)
             // lascia la posizione e la riga selezionata.
             let keep = conn_name == self.built_conn && cat.is_some();
             let sel = self.sel.and_then(|i| self.rows.get(i)).map(|n| n.key.clone()).filter(|k| !k.is_empty());
-            let rows = cat.as_ref().map(|c| nodes(c, &|k| open.contains(k))).unwrap_or_default();
+            let editing = self.filter_edit.as_ref().map(|f| (f.schema.as_str(), f.kind));
+            let rows = cat.as_ref().map(|c| nodes(c, &|k| open.contains(k), editing)).unwrap_or_default();
             if !keep {
                 self.sel = None;
                 self.scroll = 0;
@@ -590,7 +767,7 @@ impl SchemaView {
             (None, Some(_)) => Some((tr("Premi ⟳ per esplorare il database (si apre la connessione).").into(), false)),
             (Some(catalog::State::Loading), _) => Some((tr("Lettura degli schemi…").into(), false)),
             (Some(catalog::State::Failed(e)), _) => Some((e.clone(), true)),
-            (Some(catalog::State::Ready(c)), _) if c.schemas.is_empty() => Some((tr("Nessuna tabella.").into(), false)),
+            (Some(catalog::State::Ready(c)), _) if c.schemas.is_empty() => Some((tr("Nessuno schema.").into(), false)),
             _ => None,
         };
         if let Some((text, err)) = msg {
@@ -627,44 +804,88 @@ impl SchemaView {
             let s = &cat.schemas[n.schema];
             let tx = x + es(14.0);
             let right = l.x + l.w - 8.0;
-            let table = || s.tables.ready().and_then(|v| v.get(n.table));
+            let ty = y + es(3.0);
+            let folder = s.folders.get(n.folder);
             match &n.kind {
                 NodeKind::Schema => {
                     let label = if s.name.is_empty() { tr("(senza schema)").to_string() } else { s.name.clone() };
-                    d.etext(&label, tx, y + es(3.0), (right - tx).max(0.0), row_h(), hex(t.fg));
-                    // Quante tabelle ha, una volta lette.
-                    if let Some(v) = s.tables.ready() {
-                        let count = format!("{}{}", v.len(), if s.truncated { "+" } else { "" });
-                        let cw = d.r.etext_width(&count);
-                        d.etext(&count, right - cw, y + es(3.0), cw + 4.0, row_h(), hex(t.muted));
+                    d.etext(&label, tx, ty, (right - tx).max(0.0), row_h(), hex(t.fg));
+                }
+                NodeKind::Folder(kind) => {
+                    let Some(f) = folder else { continue };
+                    let bw = object_badge(d, t, *kind, tx, y, row_h(), 0.7);
+                    // Quante voci sono lette (`+` se ce ne sono altre), una volta lette.
+                    let count = f.items.ready().map(|v| format!("{}{}", v.len(), if f.more == More::No { "" } else { "+" })).unwrap_or_default();
+                    let cw = if count.is_empty() { 0.0 } else { d.r.etext_width(&count) };
+                    let nx = tx + bw + 6.0;
+                    d.etext(tr(kind.label()), nx, ty, (right - cw - 8.0 - nx).max(0.0), row_h(), hex(t.fg));
+                    if !count.is_empty() {
+                        d.etext(&count, right - cw, ty, cw + 4.0, row_h(), hex(t.muted));
                     }
                 }
-                NodeKind::Table(kind) => {
-                    let Some(tb) = table() else { continue };
-                    // Badge del tipo: T tabella, V vista.
-                    let (letter, color) = if *kind == TableKind::View { ("V", t.ok) } else { ("T", t.accent) };
-                    let bw = es(14.0);
-                    d.fill_round(tx, y + (row_h() - bw) / 2.0, bw, bw, 3.0, hex(color).with_alpha(0.25));
-                    let lw = d.r.etext_width(letter);
-                    d.etext(letter, tx + (bw - lw) / 2.0, y + es(3.0), bw, row_h(), hex(color));
-                    let nx = tx + bw + 6.0;
-                    d.etext(&tb.name, nx, y + es(3.0), (right - nx).max(0.0), row_h(), hex(t.fg));
+                NodeKind::Object(kind) => {
+                    let Some(o) = folder.and_then(|f| f.items.ready()?.get(n.item)) else { continue };
+                    // Voci senza colonne non hanno la freccia: il badge prende il suo posto.
+                    let bx = if n.has_children { tx } else { x + es(4.0) };
+                    let bw = object_badge(d, t, *kind, bx, y, row_h(), 1.0);
+                    let nx = bx + bw + 6.0;
+                    let pw = if o.parent.is_empty() { 0.0 } else { d.r.etext_width(&o.parent).min(l.w * 0.4) };
+                    d.etext(&o.name, nx, ty, (right - pw - 8.0 - nx).max(0.0), row_h(), hex(t.fg));
+                    if pw > 0.0 {
+                        d.etext(&o.parent, right - pw, ty, pw + 2.0, row_h(), hex(t.muted));
+                    }
                 }
                 NodeKind::Column => {
-                    let Some(c) = table().and_then(|tb| tb.columns.ready()?.get(n.column)) else { continue };
+                    let Some(c) = folder.and_then(|f| f.items.ready()?.get(n.item)).and_then(|o| s.columns_of(&o.name).ready()?.get(n.column)) else { continue };
                     let tw = d.r.etext_width(&c.type_name).min(l.w * 0.45);
                     let name_w = (right - tw - 8.0 - tx).max(0.0);
-                    d.etext(&c.name, tx, y + es(3.0), name_w, row_h(), hex(t.fg).with_alpha(0.85));
-                    d.etext(&c.type_name, right - tw, y + es(3.0), tw + 2.0, row_h(), hex(t.muted));
+                    d.etext(&c.name, tx, ty, name_w, row_h(), hex(t.fg).with_alpha(0.85));
+                    d.etext(&c.type_name, right - tw, ty, tw + 2.0, row_h(), hex(t.muted));
+                }
+                NodeKind::Filter => {
+                    let editing = self.filter_edit.as_ref().filter(|e| folder.is_some_and(|f| f.kind == e.kind) && e.schema == s.name);
+                    let label = tr("Filtro:");
+                    let lw = d.r.etext_width(label);
+                    d.etext(label, tx, ty, lw + 4.0, row_h(), hex(t.muted));
+                    let fx = tx + lw + 6.0;
+                    let fw = (right - 22.0 - fx).max(20.0);
+                    if let Some(e) = editing {
+                        // Campo in linea, come la rinomina nell'albero dei file.
+                        d.fill(fx, y + 1.0, fw, row_h() - 2.0, hex(t.surface));
+                        d.outline(fx, y + 1.0, fw, row_h() - 2.0, hex(t.accent), 1.0);
+                        d.push_clip(fx + 2.0, y, fw - 4.0, row_h());
+                        let tw = d.r.etext_width(&e.text);
+                        d.etext(&e.text, fx + 4.0, ty, fw - 8.0, row_h(), hex(t.fg));
+                        d.fill((fx + 4.0 + tw).min(fx + fw - 2.0), y + es(4.0), 1.5, row_h() - es(8.0), hex(t.accent));
+                        d.pop_clip();
+                    } else if let Some(f) = folder {
+                        d.etext(&f.filter, fx, ty, fw, row_h(), hex(t.accent));
+                        let b = self.clear_filter_btn(i);
+                        let hot = hover.is_some_and(|(hx, hy)| b.contains(hx, hy));
+                        d.icon("✕", b.x + 5.0, ty, b.w, row_h(), hex(if hot { t.fg } else { t.muted }));
+                    }
+                }
+                NodeKind::More => {
+                    let Some(f) = folder else { continue };
+                    let n_read = f.items.ready().map_or(0, Vec::len);
+                    let (text, color): (Cow<'_, str>, _) = match &f.more {
+                        More::Loading => (tr("lettura…").into(), t.muted),
+                        More::Failed(e) => (e.split_whitespace().collect::<Vec<_>>().join(" ").into(), t.err),
+                        _ => (fill("Carica altre… ({} lette)", &[&n_read.to_string()]).into(), t.accent),
+                    };
+                    d.etext(&text, tx, ty, (right - tx).max(0.0), row_h(), hex(color));
                 }
                 NodeKind::Note { note, in_table } => {
                     let (text, color): (Cow<'_, str>, _) = match note {
                         Note::Loading => (tr("lettura…").into(), t.muted),
-                        Note::Empty => (tr(if *in_table { "Nessuna colonna." } else { "Nessuna tabella." }).into(), t.muted),
-                        Note::Truncated => (tr("Elenco troppo lungo: non tutte le tabelle sono state lette.").into(), t.warn),
+                        Note::Empty if *in_table => (tr("Nessuna colonna.").into(), t.muted),
+                        Note::Empty => match folder.filter(|f| !f.filter.is_empty()) {
+                            Some(f) => (fill("Nessun elemento con «{}».", &[&f.filter]).into(), t.muted),
+                            None => (tr("Nessun elemento.").into(), t.muted),
+                        },
                         Note::Failed(e) => (e.split_whitespace().collect::<Vec<_>>().join(" ").into(), t.err),
                     };
-                    d.etext(&text, tx, y + es(3.0), (right - tx).max(0.0), row_h(), hex(color));
+                    d.etext(&text, tx, ty, (right - tx).max(0.0), row_h(), hex(color));
                 }
             }
         }
@@ -719,7 +940,7 @@ fn wrap(d: &Draw, text: &str, w: f32) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::sql_catalog::{Schemas, Tables, node_key};
+    use crate::entity::sql_catalog::{Answer, Obj, Page, Schemas, folder_key, schema_key};
 
     fn view_with(cat: Catalog) -> SchemaView {
         let mut v = SchemaView { rect: Rect::new(700.0, 0.0, 300.0, 600.0), built_conn: "prod".into(), ..Default::default() };
@@ -733,7 +954,8 @@ mod tests {
     /// Righe ricalcolate come nel disegno.
     fn rebuild(v: &mut SchemaView) {
         let open = v.expanded.get("prod").cloned().unwrap_or_default();
-        v.rows = nodes(v.cat.as_ref().unwrap(), &|k| open.contains(k));
+        let editing = v.filter_edit.as_ref().map(|f| (f.schema.clone(), f.kind));
+        v.rows = nodes(v.cat.as_ref().unwrap(), &|k| open.contains(k), editing.as_ref().map(|(s, k)| (s.as_str(), *k)));
     }
 
     fn edit(v: &mut SchemaView, f: impl FnOnce(&mut Catalog)) {
@@ -741,8 +963,13 @@ mod tests {
         rebuild(v);
     }
 
-    fn cat() -> Catalog {
-        Catalog::new(Schemas { names: vec!["dbo".into(), "sales".into()], default: String::new() })
+    fn put(c: &mut Catalog, b: &Branch, rows: &[(&str, ObjKind)], more: bool) {
+        c.set_loading(b);
+        c.apply(b, Answer::Page(Page { rows: rows.iter().map(|(n, k)| Obj::new(*n, *k)).collect(), more }));
+    }
+
+    fn cat(engine: Engine) -> Catalog {
+        Catalog::new(Schemas { names: vec!["dbo".into(), "sales".into()], default: String::new(), engine })
     }
 
     #[test]
@@ -763,46 +990,70 @@ mod tests {
 
     #[test]
     fn rows_expand_insert_and_menu() {
-        let mut v = view_with(cat());
+        let mut v = view_with(cat(Engine::SqlServer));
         // Due schemi: solo le loro righe. Aprendo «sales» si chiedono le sue sole tabelle.
         assert_eq!(v.rows.len(), 2);
         let l = v.list();
         let at = |row: usize| l.y + row_h() * (row as f32 + 0.5);
-        let sales = Branch::Tables { schema: "sales".into() };
+        let sales = Branch::first("sales", ObjKind::Table, "");
         let order = Branch::Columns { schema: "sales".into(), table: "Order".into() };
         assert_eq!(v.mouse_down(750.0, at(1)), Action::Open(sales.clone()));
-        assert!(v.expanded["prod"].contains(&node_key("sales", None)));
-        edit(&mut v, |c| c.set_failed(&sales, "negato"));
-        // Errore nel ramo: intero nel suggerimento; un click (o riaprirlo) riprova.
-        assert_eq!(v.rows.len(), 3);
-        assert_eq!(v.tooltip_at(750.0, at(2)).map(|(_, t)| t.into_owned()), Some("negato".into()));
-        assert_eq!(v.mouse_down(750.0, at(2)), Action::Open(sales.clone()));
-        assert_eq!(v.mouse_down(750.0, at(1)), Action::None);
-        assert_eq!(v.mouse_down(750.0, at(1)), Action::Open(sales.clone()));
-        edit(&mut v, |c| c.set_tables("sales", Tables { rows: vec![("Order".into(), TableKind::Table)], truncated: false }));
-        assert_eq!(v.rows.len(), 3);
-        // Già letto: chiuderlo e riaprirlo non rilegge.
-        assert_eq!(v.mouse_down(750.0, at(1)), Action::None);
-        assert_eq!(v.mouse_down(750.0, at(1)), Action::None);
-        // La tabella: solo le sue colonne, una volta.
-        assert_eq!(v.mouse_down(750.0, at(2)), Action::Open(order.clone()));
-        edit(&mut v, |c| c.set_columns("sales", "Order", vec![("id".into(), "int".into())]));
-        assert_eq!(v.rows.len(), 4);
+        assert!(v.expanded["prod"].contains(&schema_key("sales")));
+        rebuild(&mut v);
+        // Riga 2: la cartella delle tabelle, aperta da sé.
+        assert_eq!(v.rows[2].kind, NodeKind::Folder(ObjKind::Table));
+        edit(&mut v, |c| {
+            c.set_loading(&sales);
+            c.set_failed(&sales, "negato")
+        });
+        // Errore nel ramo: intero nel suggerimento; un click (o riaprire la cartella) riprova.
+        assert_eq!(v.rows[3].kind, NodeKind::Note { note: Note::Failed("negato".into()), in_table: false });
+        assert_eq!(v.tooltip_at(750.0, at(3)).map(|(_, t)| t.into_owned()), Some("negato".into()));
+        assert_eq!(v.mouse_down(750.0, at(3)), Action::Open(sales.clone()));
         assert_eq!(v.mouse_down(750.0, at(2)), Action::None);
         rebuild(&mut v);
-        // «Aggiorna» dal menu: il solo ramo della riga.
-        let m = v.context_menu(750.0, at(1)).unwrap();
+        assert_eq!(v.mouse_down(750.0, at(2)), Action::Open(sales.clone()));
+        rebuild(&mut v);
+        edit(&mut v, |c| put(c, &sales, &[("Order", ObjKind::Table)], true));
+        // Già letta: chiuderla e riaprirla non rilegge.
+        assert_eq!(v.mouse_down(750.0, at(2)), Action::None);
+        rebuild(&mut v);
+        assert_eq!(v.mouse_down(750.0, at(2)), Action::None);
+        rebuild(&mut v);
+        // La tabella: solo le sue colonne, una volta.
+        assert_eq!(v.rows[3].kind, NodeKind::Object(ObjKind::Table));
+        assert_eq!(v.mouse_down(750.0, at(3)), Action::Open(order.clone()));
+        edit(&mut v, |c| c.set_columns("sales", "Order", vec![("id".into(), "int".into())]));
+        assert_eq!(v.rows[4].kind, NodeKind::Column);
+        assert_eq!(v.mouse_down(750.0, at(3)), Action::None);
+        rebuild(&mut v);
+        // «Carica altre…» in fondo: la pagina dopo.
+        assert_eq!(v.rows[4].kind, NodeKind::More);
+        let next = Branch::Objects { schema: "sales".into(), kind: ObjKind::Table, filter: String::new(), offset: 1 };
+        assert_eq!(v.mouse_down(750.0, at(4)), Action::Open(next.clone()));
+        edit(&mut v, |c| c.set_loading(&next));
+        assert_eq!(v.mouse_down(750.0, at(4)), Action::None);
+        // «Aggiorna» dal menu: il solo ramo della riga (la cartella da capo anche da «Carica altre…»).
+        let m = v.context_menu(750.0, at(2)).unwrap();
         assert!(m.items.iter().any(|i| i.id == M_REFRESH_BRANCH) && m.items.iter().any(|i| i.id == M_REFRESH));
-        assert_eq!(v.menu_chosen(M_REFRESH_BRANCH), Action::Open(sales));
-        v.context_menu(750.0, at(2));
+        assert_eq!(v.menu_chosen(M_REFRESH_BRANCH), Action::Open(sales.clone()));
+        v.context_menu(750.0, at(4));
+        assert_eq!(v.menu_chosen(M_REFRESH_BRANCH), Action::Open(sales.clone()));
+        rebuild(&mut v);
+        v.expanded.get_mut("prod").unwrap().insert(crate::entity::sql_catalog::object_key("sales", ObjKind::Table, "Order"));
+        rebuild(&mut v);
+        v.context_menu(750.0, at(4));
         assert_eq!(v.menu_chosen(M_REFRESH_BRANCH), Action::Open(order));
         // Doppio click sulla tabella: nome qualificato con le virgolette del dialetto.
-        let y2 = l.y + row_h() * 2.5;
-        assert_eq!(v.double_click(750.0, y2), Action::Insert("sales.[Order]".into()));
-        let m = v.context_menu(750.0, y2).unwrap();
+        let y3 = at(3);
+        assert_eq!(v.double_click(750.0, y3), Action::Insert("sales.[Order]".into()));
+        rebuild(&mut v);
+        let m = v.context_menu(750.0, y3).unwrap();
         assert_eq!(m.items[0].id, M_RUN_SELECT);
+        // SQL Server non dà la definizione di una tabella: la voce non c'è.
+        assert!(!m.items.iter().any(|i| i.id == M_INSERT_DEF));
         assert_eq!(v.menu_chosen(M_RUN_SELECT), Action::Run("SELECT TOP 100 * FROM sales.[Order]".into()));
-        v.context_menu(750.0, y2);
+        v.context_menu(750.0, y3);
         assert_eq!(v.menu_chosen(M_INSERT_NAME), Action::Insert("sales.[Order]".into()));
         assert_eq!(v.menu_chosen(M_REFRESH), Action::Refresh);
         // Bordo sinistro: trascinamento della larghezza.
@@ -811,5 +1062,60 @@ mod tests {
         assert_eq!(v.width, 350.0);
         v.end_drag();
         assert!(v.drag.is_none());
+    }
+
+    #[test]
+    fn folders_filter_and_definitions() {
+        let mut c = Catalog::new(Schemas { names: vec!["APP".into()], default: "APP".into(), engine: Engine::Oracle });
+        put(&mut c, &Branch::first("APP", ObjKind::Table, ""), &[("T", ObjKind::Table)], false);
+        let mut v = view_with(c);
+        let l = v.list();
+        let at = |row: usize| l.y + row_h() * (row as f32 + 0.5);
+        // Schema unico: cartelle in cima; le procedure si aprono con un click.
+        let kinds: Vec<NodeKind> = v.rows.iter().map(|n| n.kind.clone()).collect();
+        assert_eq!(kinds[..4], [NodeKind::Folder(ObjKind::Table), NodeKind::Object(ObjKind::Table), NodeKind::Folder(ObjKind::View), NodeKind::Folder(ObjKind::MatView)]);
+        let procs = v.rows.iter().position(|n| n.kind == NodeKind::Folder(ObjKind::Procedure)).unwrap();
+        let branch = Branch::first("APP", ObjKind::Procedure, "");
+        assert_eq!(v.mouse_down(750.0, at(procs)), Action::Open(branch.clone()));
+        assert!(v.expanded["prod"].contains(&folder_key("APP", ObjKind::Procedure)));
+        edit(&mut v, |c| put(c, &branch, &[("CALCOLA", ObjKind::Procedure)], false));
+        // Una procedura: niente freccia né SELECT, ma la definizione.
+        let p = procs + 1;
+        assert_eq!(v.rows[p].kind, NodeKind::Object(ObjKind::Procedure));
+        assert_eq!(v.mouse_down(750.0, at(p)), Action::None);
+        let m = v.context_menu(750.0, at(p)).unwrap();
+        assert!(!m.items.iter().any(|i| i.id == M_RUN_SELECT));
+        assert!(m.items.iter().any(|i| i.id == M_INSERT_DEF));
+        assert_eq!(v.menu_chosen(M_INSERT_DEF), Action::Definition(Branch::Definition { schema: "APP".into(), kind: ObjKind::Procedure, name: "CALCOLA".into() }));
+        // Filtro: dal menu si scrive in linea, Invio lo applica (prima pagina con il filtro).
+        v.context_menu(750.0, at(p));
+        assert_eq!(v.menu_chosen(M_FILTER), Action::Focus);
+        assert!(v.filtering());
+        rebuild(&mut v);
+        assert_eq!(v.rows[procs + 1].kind, NodeKind::Filter);
+        for ch in "calx".chars() {
+            v.filter_char(ch);
+        }
+        assert_eq!(v.filter_key(0x08), Some(Action::None));
+        assert_eq!(v.filter_key(0x41), None);
+        assert_eq!(v.filter_key(0x0D), Some(Action::Open(Branch::first("APP", ObjKind::Procedure, "cal"))));
+        assert!(!v.filtering());
+        edit(&mut v, |c| put(c, &Branch::first("APP", ObjKind::Procedure, "cal"), &[], false));
+        // Filtro attivo: la sua riga resta, con «✕» per toglierlo; Esc annulla la scrittura.
+        let f = procs + 1;
+        assert_eq!(v.rows[f].kind, NodeKind::Filter);
+        let x = v.clear_filter_btn(f).x + 5.0;
+        assert_eq!(v.mouse_down(x, at(f)), Action::Open(branch.clone()));
+        assert_eq!(v.mouse_down(750.0, at(f)), Action::Focus);
+        assert_eq!(v.filter_key(0x1B), Some(Action::None));
+        assert!(!v.filtering());
+        let m = v.context_menu(750.0, at(f)).unwrap();
+        assert!(m.items.iter().any(|i| i.id == M_CLEAR_FILTER));
+        assert_eq!(v.menu_chosen(M_CLEAR_FILTER), Action::Open(branch));
+        // Un click altrove annulla la scrittura del filtro.
+        v.context_menu(750.0, at(f));
+        v.menu_chosen(M_FILTER);
+        v.mouse_down(750.0, at(0));
+        assert!(!v.filtering());
     }
 }

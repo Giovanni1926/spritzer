@@ -1,15 +1,24 @@
-//! Completamento di tabelle e colonne nell'editor dei file `.sql`, dai rami già letti del catalogo
+//! Completamento nell'editor dei file `.sql`: tabelle e colonne dai rami già letti del catalogo
 //! della connessione scelta (src/boundary/system/sql_catalog.rs; quelli che mancano si chiedono e
-//! la lista si aggiorna quando arrivano): lista sotto il cursore dopo
-//! un prefisso di identificatore o dopo `alias.`; frecce per scegliere, Tab o Invio per
-//! accettare, Esc per chiudere. La logica (contesto, alias, voci) è in src/entity/sql_catalog.rs.
+//! la lista si aggiorna quando arrivano), parole chiave e funzioni del dialetto (anche senza
+//! connessione). Lista sotto il cursore dopo un prefisso di identificatore o dopo `alias.`, con le
+//! voci secondo il punto della query; la voce scelta, se inizia con lo scritto e il cursore è a fine
+//! riga, si vede anche in grigio dopo il cursore (suggerimento in linea). Frecce per scegliere, Tab
+//! per accettare, Invio solo dopo aver scelto con le frecce (altrimenti va a capo), Esc per chiudere.
+//! La logica (contesto, alias, punto della query, voci e ordine) è in src/entity/sql_catalog.rs e
+//! src/entity/sql_assist.rs.
+//!
+//! Costi: a ogni tasto si guardano una finestra di righe attorno al cursore, il catalogo in memoria
+//! e le liste statiche; il testo in grigio si calcola qui, non a ogni disegno.
 
 use super::editor::Editor;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::es;
 use crate::entity::layout::Rect;
 use crate::entity::sql::{Script, split, statement_at};
-use crate::entity::sql_catalog::{CandKind, Candidate, Catalog, TableKind, Wanted, candidates, context, table_refs};
+use crate::boundary::ui::icons::object_color;
+use crate::entity::sql_assist::{Clause, clause_at, ghost, used_words};
+use crate::entity::sql_catalog::{CandKind, Candidate, Catalog, Hints, TableRef, Wanted, context, suggest, table_refs};
 use crate::entity::text::buffer::{Kind as EditKind, Pos, vcol};
 use crate::entity::theme::Theme;
 
@@ -22,6 +31,39 @@ fn row_h() -> f32 {
     es(20.0)
 }
 
+/// Finestra di righe attorno alla posizione `c` di `e` (così i file grandi restano veloci): il
+/// testo e il byte di `c` nel testo.
+fn window(e: &Editor, c: Pos) -> Option<(String, usize)> {
+    let lines = &e.buf.lines;
+    if c.line >= lines.len() || c.col > lines[c.line].len() {
+        return None;
+    }
+    let from = c.line.saturating_sub(AROUND);
+    let to = (c.line + AROUND + 1).min(lines.len());
+    let text = lines[from..to].join("\n");
+    let pos: usize = lines[from..c.line].iter().map(|l| l.len() + 1).sum::<usize>() + c.col;
+    Some((text, pos))
+}
+
+/// Istruzione del testo che contiene il byte `pos`: (inizio, fine).
+fn stmt_range(text: &str, pos: usize, script: Script) -> Option<(usize, usize)> {
+    let stmts = split(text, script);
+    statement_at(&stmts, pos).map(|s| (s.range.start, s.span_end.min(text.len())))
+}
+
+/// Tabelle citate (con gli alias) nell'istruzione che contiene la posizione `c` di `e`.
+pub fn refs_at(e: &Editor, c: Pos, script: Script) -> Vec<TableRef> {
+    let Some((text, pos)) = window(e, c) else { return Vec::new() };
+    stmt_range(&text, pos, script).map(|(a, b)| table_refs(&text[a..b])).unwrap_or_default()
+}
+
+/// Punto della query subito prima della posizione `c` di `e`, nella sua istruzione.
+pub fn clause_before(e: &Editor, c: Pos, script: Script) -> Clause {
+    let Some((text, pos)) = window(e, c) else { return Clause::Any };
+    let a = stmt_range(&text, pos, script).map_or(0, |r| r.0).min(pos);
+    clause_at(&text[a..pos])
+}
+
 /// Esito di un tasto con la lista aperta.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -29,6 +71,8 @@ pub enum Key {
     Moved,
     Accept,
     Close,
+    /// Chiude la lista e il tasto va all'editor (Invio senza aver scelto con le frecce).
+    Dismiss,
     /// Non è della lista: va all'editor.
     Other,
 }
@@ -42,6 +86,14 @@ pub struct Popup {
     start: usize,
     /// Rettangolo dell'ultimo disegno (per il mouse).
     rect: Rect,
+    /// Parola che si sta scrivendo.
+    prefix: String,
+    /// Dopo il cursore la riga è vuota: il suggerimento in linea non copre altro testo.
+    at_end: bool,
+    /// Resto della voce scelta da mostrare in grigio dopo il cursore.
+    ghost: Option<String>,
+    /// La scelta è stata spostata con le frecce: Invio accetta.
+    moved: bool,
 }
 
 impl Popup {
@@ -54,19 +106,30 @@ impl Popup {
         let c = e.buf.cursor;
         let line = e.buf.lines.get(c.line)?;
         let ctx = context(line.get(..c.col)?)?;
-        // Istruzione attorno al cursore (solo una finestra di righe: file grandi restano veloci).
-        let from = c.line.saturating_sub(AROUND);
-        let to = (c.line + AROUND + 1).min(e.buf.lines.len());
-        let text = e.buf.lines[from..to].join("\n");
-        let pos: usize = e.buf.lines[from..c.line].iter().map(|l| l.len() + 1).sum::<usize>() + c.col;
-        let stmts = split(&text, script);
-        let refs = statement_at(&stmts, pos).map(|s| table_refs(&text[s.range.start..s.span_end.min(text.len())])).unwrap_or_default();
-        *wanted = cat.wanted(&ctx, &refs);
-        let items = candidates(cat, &ctx, &refs, quote);
+        let (text, pos) = window(e, c)?;
+        let pstart = pos - (c.col - ctx.start);
+        let range = stmt_range(&text, pos, script);
+        let refs = range.map(|(a, b)| table_refs(&text[a..b])).unwrap_or_default();
+        let clause = match ctx.qualifier {
+            Some(_) => Clause::Any,
+            None => clause_at(&text[range.map_or(0, |r| r.0).min(pstart)..pstart]),
+        };
+        // A inizio istruzione si propongono solo i comandi: nessun nome da chiedere.
+        *wanted = if clause == Clause::Start { Wanted::default() } else { cat.wanted(&ctx, &refs) };
+        let used = used_words(&text, pstart..pos);
+        let items = suggest(cat, &ctx, &refs, quote, &Hints { clause, keywords: true, used: Some(&used) });
         if items.is_empty() {
             return None;
         }
-        Some(Popup { items, sel: 0, top: 0, line: c.line, start: ctx.start, rect: Rect::new(0.0, 0.0, 0.0, 0.0) })
+        let at_end = line[c.col..].trim().is_empty();
+        let mut p = Popup { items, sel: 0, top: 0, line: c.line, start: ctx.start, rect: Rect::new(0.0, 0.0, 0.0, 0.0), prefix: ctx.prefix, at_end, ghost: None, moved: false };
+        p.update_ghost();
+        Some(p)
+    }
+
+    /// Testo in grigio dopo il cursore per la voce scelta (calcolato quando cambia la scelta).
+    fn update_ghost(&mut self) {
+        self.ghost = if self.at_end { self.items.get(self.sel).and_then(|c| ghost(&self.prefix, &c.text)) } else { None };
     }
 
     /// Lista ricalcolata perché sono arrivati altri dati: resta scelta la voce che lo era in `old`.
@@ -75,6 +138,8 @@ impl Popup {
         if let Some(i) = self.items.iter().position(|c| c.kind == o.kind && c.text == o.text) {
             self.sel = i;
             self.top = i.saturating_sub(old.sel - old.top).min(i);
+            self.moved = old.moved;
+            self.update_ghost();
         }
     }
 
@@ -86,11 +151,15 @@ impl Popup {
             0x28 => (self.sel + 1) % n,
             0x21 => self.sel.saturating_sub(SHOWN),
             0x22 => (self.sel + SHOWN).min(n - 1),
-            0x09 | 0x0D => return Key::Accept,
+            0x09 => return Key::Accept,
+            0x0D if self.moved => return Key::Accept,
+            0x0D => return Key::Dismiss,
             0x1B => return Key::Close,
             _ => return Key::Other,
         };
         self.sel = to;
+        self.moved = true;
+        self.update_ghost();
         if self.sel < self.top {
             self.top = self.sel;
         } else if self.sel >= self.top + SHOWN {
@@ -107,6 +176,11 @@ impl Popup {
             return;
         }
         e.buf.edit(Pos::new(self.line, self.start), c, &item.text, EditKind::Other);
+        // Funzione: il cursore fra le parentesi.
+        let c = e.buf.cursor;
+        if item.kind == CandKind::Function && item.text.ends_with("()") && c.col > 0 {
+            e.buf.move_to(Pos::new(c.line, c.col - 1), false);
+        }
         e.buf.goal = None;
         e.ensure_visible();
     }
@@ -119,15 +193,40 @@ impl Popup {
         let i = self.top + ((y - self.rect.y - 2.0) / row_h()).floor().max(0.0) as usize;
         if i < self.items.len() {
             self.sel = i;
+            self.update_ghost();
             return true;
         }
         false
+    }
+
+    /// Suggerimento in linea: il resto della voce scelta, in grigio dopo il cursore, con il font e
+    /// la misura del testo dell'editor.
+    fn draw_ghost(&self, d: &mut Draw, t: &Theme, e: &Editor) {
+        let Some(text) = &self.ghost else { return };
+        let g = &e.geo;
+        let c = e.buf.cursor;
+        let Some(line) = e.buf.lines.get(c.line) else { return };
+        if c.line != self.line || c.col != self.start + self.prefix.len() || c.col > line.len() || g.line_h <= 0.0 || g.pt <= 0.0 {
+            return;
+        }
+        let left = g.text.x + g.gutter;
+        let right = g.text.x + g.text.w;
+        let x = left - e.scroll_x + vcol(line, c.col) as f32 * g.cw;
+        let y = g.text.y + c.line as f32 * g.line_h - e.scroll_y;
+        if x < left || x >= right || y + g.line_h <= g.text.y || y >= g.text.y + g.text.h {
+            return;
+        }
+        d.push_clip(left, g.text.y, (right - left).max(0.0), g.text.h);
+        let w = (text.chars().count() + 2) as f32 * g.cw * 2.0;
+        d.text_pt(text, x, y + (g.line_h - g.ch) / 2.0, w, g.ch, hex(t.muted), g.pt, false, true);
+        d.pop_clip();
     }
 
     /// Disegna la lista sotto l'inizio della parola nell'editor `e` (sopra se sotto non c'è
     /// posto), dentro `bounds`; niente se la parola non è a vista.
     pub fn draw(&mut self, d: &mut Draw, t: &Theme, bounds: Rect, e: &Editor) {
         self.rect = Rect::new(0.0, 0.0, 0.0, 0.0);
+        self.draw_ghost(d, t, e);
         let g = &e.geo;
         let Some(line) = e.buf.lines.get(self.line) else { return };
         if g.line_h <= 0.0 || self.start > line.len() || !line.is_char_boundary(self.start) {
@@ -159,9 +258,10 @@ impl Popup {
             }
             let (letter, color) = match c.kind {
                 CandKind::Column => ("c", t.muted),
-                CandKind::Table(TableKind::Table) => ("T", t.accent),
-                CandKind::Table(TableKind::View) => ("V", t.ok),
+                CandKind::Table(k) => (k.badge(), object_color(k, t)),
                 CandKind::Schema => ("S", t.warn),
+                CandKind::Keyword => ("K", t.ansi[5]),
+                CandKind::Function => ("fx", t.ansi[6]),
             };
             let lw = d.r.etext_width(letter);
             d.etext(letter, x + 6.0 + (es(12.0) - lw) / 2.0, ry + es(2.0), es(14.0), row_h(), hex(color));
@@ -185,24 +285,33 @@ impl Popup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::sql_catalog::{Branch, Schemas, Tables};
+    use crate::entity::sql::Engine;
+    use crate::entity::sql_catalog::{Answer, Branch, Obj, ObjKind, Page, Schemas};
     use crate::entity::text::syntax::Lang;
 
     #[test]
     fn keys_move_and_accept_replaces_prefix() {
-        let mut cat = Catalog::new(Schemas { names: vec!["main".into()], default: "main".into() });
+        let mut cat = Catalog::new(Schemas { names: vec!["main".into()], default: "main".into(), engine: Engine::Sqlite });
         let mut e = Editor::scratch("select * from cl", Lang::Sql, false);
         e.buf.cursor = Pos::new(0, 16);
         e.buf.anchor = e.buf.cursor;
-        // Tabelle non ancora lette: niente lista, ma si sa cosa chiedere.
+        // Nomi non ancora letti: niente lista, ma si sa cosa chiedere (quelli che iniziano con «cl»).
         let mut wanted = Wanted::default();
         assert!(Popup::compute(&e, &cat, ('"', '"'), Script::Plain, &mut wanted).is_none());
-        assert_eq!(wanted.unread, [Branch::Tables { schema: "main".into() }]);
-        cat.set_tables("main", Tables { rows: vec![("clienti".into(), TableKind::Table), ("conti".into(), TableKind::Table)], truncated: false });
+        let look = Branch::Lookup { schema: "main".into(), prefix: "cl".into() };
+        assert_eq!(wanted.unread, std::slice::from_ref(&look));
+        cat.set_loading(&look);
+        cat.apply(&look, Answer::Page(Page { rows: vec![Obj::new("clienti", ObjKind::Table)], more: false }));
         let mut p = Popup::compute(&e, &cat, ('"', '"'), Script::Plain, &mut wanted).expect("voci");
         // La tabella citata prima del cursore non c'è («cl»): niente colonne da chiedere.
         assert_eq!(wanted, Wanted::default());
         assert_eq!((p.items.len(), p.start), (1, 14));
+        // Tutte le tabelle e le viste lette: la lista viene da lì.
+        for (k, rows) in [(ObjKind::Table, vec![Obj::new("clienti", ObjKind::Table), Obj::new("conti", ObjKind::Table)]), (ObjKind::View, Vec::new())] {
+            let b = Branch::first("main", k, "");
+            cat.set_loading(&b);
+            cat.apply(&b, Answer::Page(Page { rows, more: false }));
+        }
         // Dopo `alias.` le colonne della tabella citata con l'alias.
         let mut e2 = Editor::scratch("select c. from clienti c", Lang::Sql, false);
         e2.buf.cursor = Pos::new(0, 9);
@@ -225,11 +334,61 @@ mod tests {
         e3.buf.cursor = Pos::new(0, 8);
         e3.buf.anchor = e3.buf.cursor;
         let mut old = Popup::compute(&e3, &cat, ('"', '"'), Script::Plain, &mut wanted).expect("tabelle");
-        assert_eq!(old.key(0x28), Key::Moved);
+        let i = old.items.iter().position(|c| c.label == "conti").expect("conti");
+        for _ in 0..i {
+            assert_eq!(old.key(0x28), Key::Moved);
+        }
         assert_eq!(old.items[old.sel].label, "conti");
         cat.set_columns("main", "clienti", vec![("codice".into(), "text".into())]);
         let mut new = Popup::compute(&e3, &cat, ('"', '"'), Script::Plain, &mut wanted).expect("colonne e tabelle");
         new.keep_selection(&old);
-        assert_eq!((new.items.len(), new.items[new.sel].label.as_str()), (3, "conti"));
+        // Dopo SELECT la colonna viene prima di tutto.
+        assert_eq!((new.items.len(), new.items[0].label.as_str()), (old.items.len() + 1, "codice"));
+        assert_eq!(new.items[new.sel].label, "conti");
+        assert!(new.moved);
+    }
+
+    fn at_end(text: &str) -> Editor {
+        let mut e = Editor::scratch(text, Lang::Sql, false);
+        e.buf.cursor = Pos::new(0, text.len());
+        e.buf.anchor = e.buf.cursor;
+        e
+    }
+
+    #[test]
+    fn keywords_ghost_and_functions_without_connection() {
+        let cat = Catalog::default();
+        let mut wanted = Wanted::default();
+        let compute = |e: &Editor, w: &mut Wanted| Popup::compute(e, &cat, ('"', '"'), Script::Plain, w);
+        // A inizio istruzione i comandi, nel caso dello scritto, e niente da chiedere al database.
+        let mut e = at_end("sel");
+        let mut p = compute(&e, &mut wanted).expect("parole chiave");
+        assert_eq!((p.items[0].text.as_str(), p.ghost.as_deref()), ("select", Some("ect")));
+        assert_eq!(wanted, Wanted::default());
+        // Invio senza aver scelto con le frecce va all'editor; Tab accetta.
+        assert_eq!(p.key(0x0D), Key::Dismiss);
+        assert_eq!(p.key(0x09), Key::Accept);
+        p.accept(&mut e);
+        assert_eq!(e.buf.text(), "select");
+        // Con altro testo dopo il cursore la lista c'è, il testo in grigio no.
+        let mut e2 = Editor::scratch("sel x", Lang::Sql, false);
+        e2.buf.cursor = Pos::new(0, 3);
+        e2.buf.anchor = e2.buf.cursor;
+        let p2 = compute(&e2, &mut wanted).expect("parole chiave");
+        assert!(!p2.items.is_empty() && p2.ghost.is_none());
+        // Il testo in grigio segue la scelta; Invio dopo le frecce accetta.
+        let mut p3 = compute(&at_end("select a from t le"), &mut wanted).expect("join");
+        assert_eq!((p3.items[0].text.as_str(), p3.ghost.as_deref()), ("left join", Some("ft join")));
+        assert_eq!(p3.key(0x28), Key::Moved);
+        assert_eq!(p3.ghost.as_deref(), Some(&p3.items[1].text[2..]));
+        assert_eq!(p3.key(0x0D), Key::Accept);
+        // Funzione: parentesi e cursore fra le due.
+        let mut e4 = at_end("select coal");
+        let p4 = compute(&e4, &mut wanted).expect("funzione");
+        assert_eq!(p4.items[0].text, "coalesce()");
+        p4.accept(&mut e4);
+        assert_eq!((e4.buf.text().as_str(), e4.buf.cursor), ("select coalesce()", Pos::new(0, 16)));
+        // Nei commenti niente.
+        assert!(compute(&at_end("-- sel"), &mut wanted).is_none());
     }
 }

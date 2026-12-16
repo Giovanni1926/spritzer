@@ -21,6 +21,21 @@ pub struct Mods {
     pub meta: bool,
 }
 
+/// Delta di `WM_MOUSEHWHEEL` (positivo = destra) nella convenzione di Maiusc+rotella
+/// (positivo = sinistra), usata da tutti i consumatori.
+pub fn hwheel_delta(raw: i32) -> i32 {
+    -raw
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn hwheel_sign_matches_shift_wheel() {
+        assert_eq!(super::hwheel_delta(120), -120, "destra = come Maiusc+rotella giù");
+        assert_eq!(super::hwheel_delta(-120), 120);
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseButton {
     Left,
@@ -96,6 +111,9 @@ pub enum Event {
     Timer(usize),
     /// Segnale di un hook di Claude Code (`spritzer.exe hook`) per un pane.
     Hook { pane: u32, sig: Signal },
+    /// Comando di avvio da riga di comando (JSON di `entity::cli_launch::Launch`) inviato da un
+    /// altro processo `spritzer`.
+    Launch(String),
     /// File o cartelle trascinati sulla finestra e rilasciati nel punto (x, y) in pixel client.
     DropFiles { x: i32, y: i32, paths: Vec<std::path::PathBuf> },
     Paint,
@@ -110,6 +128,8 @@ pub enum Event {
     /// Carattere UTF-16 consegnato dall'IME uno alla volta.
     ImeChar(u16),
     KeyDown { key: u16, mods: Mods },
+    /// Tasto rilasciato (serve per `Ctrl`: il link sotto il mouse nell'editor SQL si spegne).
+    KeyUp { key: u16, mods: Mods },
     /// Unità UTF-16 di un carattere digitato; `sys` = con Alt (menu di sistema).
     Char { unit: u16, sys: bool },
     MouseDown { button: MouseButton, x: i32, y: i32, double: bool, mods: Mods },
@@ -117,6 +137,9 @@ pub enum Event {
     MouseMove { x: i32, y: i32, mods: Mods },
     /// Rotella verticale (`delta` in unità di 120 per scatto).
     Wheel { delta: i32, x: i32, y: i32, mods: Mods },
+    /// Rotella orizzontale (touchpad, inclinazione della rotella). `delta` ha lo stesso segno
+    /// di Maiusc+rotella: positivo = verso sinistra (vedi [`hwheel_delta`]).
+    HWheel { delta: i32, x: i32, y: i32, mods: Mods },
     MouseLeave,
     /// Il mouse catturato è stato perso (Alt+Tab, popup...).
     CaptureLost,
