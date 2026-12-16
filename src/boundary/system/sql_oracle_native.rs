@@ -760,6 +760,22 @@ mod imp {
                     (Err(e), None) => return Err(Fail::Stmt(e)),
                 }
             }
+            Branch::TableInfo { schema, table } => {
+                // Un errore di una sezione resta nella sezione; una connessione caduta no.
+                let mut dead = None;
+                let info = catalog::table_info_with(Engine::Oracle, schema, table, own, |sql, max| match texts(conn, sql, max) {
+                    Ok((rows, _)) => Ok(rows),
+                    Err(Fail::Dead(e)) => {
+                        dead = Some(e.clone());
+                        Err(e)
+                    }
+                    Err(Fail::Stmt(e)) => Err(e),
+                });
+                if let Some(e) = dead {
+                    return Err(Fail::Dead(e));
+                }
+                Answer::Info(Box::new(info))
+            }
         })
     }
 

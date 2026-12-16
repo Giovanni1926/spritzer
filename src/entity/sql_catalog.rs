@@ -14,7 +14,8 @@
 //! e si interrogano per il completamento.
 
 use crate::entity::sql::{Engine, LimitStyle, SqlConnection, TokKind, lex};
-use std::collections::HashMap;
+use crate::entity::sql_assist::{Clause, Matcher, WordKind, case_like, words};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Prefisso della «stringa di connessione» di una connessione SQLite senza driver ODBC: il resto
@@ -277,6 +278,9 @@ pub enum Branch {
     Lookup { schema: String, prefix: String },
     /// Testo della definizione di una voce, da inserire nell'editor (non tocca l'albero).
     Definition { schema: String, kind: ObjKind, name: String },
+    /// Struttura di una tabella o vista per il popup di `Ctrl+click` (non tocca l'albero):
+    /// colonne, vincoli, indici e trigger ([`crate::entity::sql_table_info`]).
+    TableInfo { schema: String, table: String },
 }
 
 impl Branch {
@@ -295,6 +299,8 @@ pub enum Answer {
     Columns(Vec<(String, String)>),
     /// Per `Definition`.
     Text(String),
+    /// Per `TableInfo`.
+    Info(Box<crate::entity::sql_table_info::TableInfo>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -380,8 +386,9 @@ pub struct Catalog {
     pub engine: Engine,
 }
 
+/// Ordine per nome senza distinguere maiuscole (a parità, quello esatto); senza allocazioni.
 fn ci_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b))
+    a.chars().flat_map(char::to_lowercase).cmp(b.chars().flat_map(char::to_lowercase)).then_with(|| a.cmp(b))
 }
 
 /// Aggiunge a `out` il ramo `b` se il suo contenuto `l` non è ancora arrivato.
@@ -460,7 +467,7 @@ impl Catalog {
                     }
                 }
             }
-            Branch::Definition { .. } => {}
+            Branch::Definition { .. } | Branch::TableInfo { .. } => {}
         }
     }
 
@@ -490,7 +497,7 @@ impl Catalog {
                     l.found = Load::Failed(msg.to_string());
                 }
             }
-            Branch::Definition { .. } => {}
+            Branch::Definition { .. } | Branch::TableInfo { .. } => {}
         }
     }
 
@@ -1015,11 +1022,107 @@ pub fn table_refs(sql: &str) -> Vec<TableRef> {
 }
 
 
+// ---------- nome sotto il mouse (Ctrl+click) ----------
+
+/// Nome (anche composto, `schema.tabella`, `alias.colonna`) sotto una posizione della riga: le
+/// parti senza virgolette, quella indicata e i byte della riga da sottolineare.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NameAt {
+    pub parts: Vec<String>,
+    /// Parti scritte tra virgolette (il database le prende com'è, maiuscole comprese).
+    pub quoted: Vec<bool>,
+    /// Parte sotto la posizione.
+    pub index: usize,
+    /// Byte della parte sotto la posizione.
+    pub start: usize,
+    pub end: usize,
+}
+
+impl NameAt {
+    /// Per risolverla serve sapere gli alias dell'istruzione (nome semplice o prima parte).
+    pub fn needs_refs(&self) -> bool {
+        self.index == 0
+    }
+}
+
+/// Nome sotto il byte `col` della riga `line` (parola o identificatore tra virgolette), con le parti
+/// unite da `.` prima e dopo. `None` fuori da un nome (stringhe, commenti, numeri, spazi).
+pub fn name_at(line: &str, col: usize) -> Option<NameAt> {
+    let toks = lex(line, false);
+    let is_name = |i: usize| toks.get(i).is_some_and(|t| matches!(t.kind, TokKind::Word | TokKind::Quoted));
+    let is_dot = |i: usize| toks.get(i).is_some_and(|t| t.kind == TokKind::Punct && &line[t.range.clone()] == ".");
+    let at = toks.iter().position(|t| t.range.start <= col && col < t.range.end)?;
+    if !is_name(at) {
+        return None;
+    }
+    let mut first = at;
+    while first >= 2 && is_dot(first - 1) && is_name(first - 2) {
+        first -= 2;
+    }
+    let mut last = at;
+    while is_dot(last + 1) && is_name(last + 2) {
+        last += 2;
+    }
+    let parts = (first..=last).step_by(2).map(|i| unquote(&line[toks[i].range.clone()])).collect();
+    let quoted = (first..=last).step_by(2).map(|i| toks[i].kind == TokKind::Quoted).collect();
+    Some(NameAt { parts, quoted, index: (at - first) / 2, start: toks[at].range.start, end: toks[at].range.end })
+}
+
+/// Tabella o vista nota indicata dal nome `n` (schema, nome, tipo): un nome semplice può essere un
+/// alias dell'istruzione (`refs`) o il nome della tabella; con lo schema davanti (`schema.tabella`)
+/// la tabella di quello schema. Le colonne (`alias.colonna`) e gli schemi non sono tabelle. Solo dal
+/// catalogo già letto: nessuna lettura.
+pub fn resolve_name(cat: &Catalog, n: &NameAt, refs: &[TableRef]) -> Option<(String, String, ObjKind)> {
+    let prefix = n.parts.get(..=n.index)?;
+    let hit = match prefix {
+        [w] => refs
+            .iter()
+            .filter(|r| r.alias.eq_ignore_ascii_case(w))
+            .find_map(|r| cat.find_table(r.schema.as_deref(), &r.table))
+            .or_else(|| cat.find_table(None, w)),
+        [.., s, t] => cat.find_table(Some(s), t),
+        [] => None,
+    }?;
+    Some((hit.0.name.clone(), hit.1.name.clone(), hit.1.kind))
+}
+
+/// Tabella non (ancora) nel catalogo letto ma scritta dove va una tabella (`clause` è il punto
+/// della query prima del nome, [`crate::entity::sql_assist::clause_at`]: dopo FROM/JOIN/INTO/
+/// UPDATE/TABLE o una virgola del FROM): (schema, nome) da chiedere al database. Lo schema è
+/// quello scritto (`schema.tabella`, con il nome esatto se lo schema è noto) o quello predefinito;
+/// i nomi senza virgolette nel caso del motore (maiuscolo per Oracle e Snowflake, minuscolo per
+/// PostgreSQL). `None` per le parole chiave, gli schemi e i nomi in altri punti.
+pub fn guess_table(cat: &Catalog, n: &NameAt, clause: Clause) -> Option<(String, String)> {
+    if clause != Clause::Table || n.index + 1 != n.parts.len() || n.parts.len() > 2 {
+        return None;
+    }
+    let quoted = |i: usize| n.quoted.get(i).copied().unwrap_or(false);
+    let word = &n.parts[n.index];
+    if word.is_empty() || (!quoted(n.index) && (is_keyword(word) || words(cat.engine).any(|(w, _)| w.eq_ignore_ascii_case(word)))) {
+        return None;
+    }
+    let norm = |s: &str, q: bool| match cat.engine {
+        _ if q => s.to_string(),
+        Engine::Oracle | Engine::Snowflake => s.to_uppercase(),
+        Engine::Postgres => s.to_lowercase(),
+        _ => s.to_string(),
+    };
+    let schema = match n.parts.len() {
+        2 => cat.schema_ci(&n.parts[0]).map_or_else(|| norm(&n.parts[0], quoted(0)), |s| s.name.clone()),
+        _ => cat.default_schema.clone(),
+    };
+    Some((schema, norm(word, quoted(n.index))))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CandKind {
     Column,
     Table(ObjKind),
     Schema,
+    /// Parola chiave o comando del dialetto ([`crate::entity::sql_assist::words`]).
+    Keyword,
+    /// Funzione del dialetto: `text` finisce con `()` e il cursore va fra le parentesi.
+    Function,
 }
 
 /// Una voce del completamento.
@@ -1041,60 +1144,163 @@ fn starts_ci(s: &str, prefix: &str) -> bool {
     s.len() >= prefix.len() && s.get(..prefix.len()).is_some_and(|h| h.eq_ignore_ascii_case(prefix))
 }
 
-/// Tabelle e viste note dello schema che iniziano con `p`, senza doppioni, in ordine di nome.
-fn tables_starting<'a>(s: &'a Schema, p: &str) -> Vec<&'a Obj> {
-    let mut seen = std::collections::HashSet::new();
-    let mut v: Vec<&Obj> = s.tables().filter(|t| starts_ci(&t.name, p) && seen.insert(t.name.as_str())).collect();
-    v.sort_by(|a, b| ci_cmp(&a.name, &b.name));
+/// Come scegliere e ordinare le voci del completamento ([`suggest`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Hints<'a> {
+    /// Punto della query prima del cursore: decide quali voci vengono prima.
+    pub clause: Clause,
+    /// Anche parole chiave e funzioni del dialetto del catalogo.
+    pub keywords: bool,
+    /// Nomi già scritti nel file (in minuscolo): a parità vengono prima.
+    pub used: Option<&'a HashSet<String>>,
+}
+
+/// Una voce con ciò che decide il suo posto.
+struct Ranked {
+    c: Candidate,
+    /// 0 inizia con lo scritto, 1 per parti del nome ([`Matcher::rank`]).
+    tier: u8,
+    /// Gruppo secondo il punto della query ([`group`]).
+    group: u8,
+    used: bool,
+}
+
+/// Posto del tipo di voce nel punto `clause` della query (prima i numeri più bassi); `None` = la
+/// voce lì non serve.
+fn group(kind: CandKind, statement: bool, clause: Clause) -> Option<u8> {
+    use CandKind::*;
+    let g = match (clause, kind) {
+        (Clause::Any, Column) => 0,
+        (Clause::Any, Table(_)) => 1,
+        (Clause::Any, Schema) => 2,
+        (Clause::Any, Function) => 3,
+        (Clause::Any, Keyword) => 4,
+        (Clause::Start, Keyword) => u8::from(!statement),
+        (Clause::Start, _) => return None,
+        (Clause::Table, Table(_)) => 0,
+        (Clause::Table, Schema) => 1,
+        (Clause::Table, Keyword) => 2,
+        (Clause::Table, Column | Function) => return None,
+        (Clause::Expr, Column) => 0,
+        (Clause::Expr, Function) => 1,
+        (Clause::Expr, Keyword) => 2,
+        (Clause::Expr, Table(_)) => 3,
+        (Clause::Expr, Schema) => 4,
+        (Clause::Keyword, Keyword) => 0,
+        (Clause::Keyword, Column) => 1,
+        (Clause::Keyword, Function) => 2,
+        (Clause::Keyword, Table(_)) => 3,
+        (Clause::Keyword, Schema) => 4,
+    };
+    Some(g)
+}
+
+/// Tabelle e viste note che corrispondono allo scritto, senza doppioni per schema: le migliori
+/// [`MAX_CANDIDATES`] (prima di creare le voci: gli schemi grandi ne hanno migliaia), con
+/// (corrispondenza, non usata nel file).
+fn matching_tables<'a>(schemas: &mut dyn Iterator<Item = &'a Schema>, m: &Matcher, is_used: &dyn Fn(&str) -> bool) -> Vec<(u8, bool, &'a Schema, &'a Obj)> {
+    let mut v: Vec<(u8, bool, &Schema, &Obj)> = Vec::new();
+    for s in schemas {
+        let mut seen = HashSet::new();
+        for t in s.tables() {
+            if let Some(tier) = m.rank(&t.name)
+                && seen.insert(t.name.as_str())
+            {
+                v.push((tier, !is_used(&t.name), s, t));
+            }
+        }
+    }
+    v.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then_with(|| ci_cmp(&a.3.name, &b.3.name)));
+    v.truncate(MAX_CANDIDATES);
     v
+}
+
+/// Voci del completamento per il contesto `ctx` con le tabelle `refs` dell'istruzione, nell'ordine
+/// di sempre e senza parole chiave ([`suggest`] con [`Hints`] predefiniti).
+#[cfg(test)]
+pub fn candidates(cat: &Catalog, ctx: &Ctx, refs: &[TableRef], quote: (char, char)) -> Vec<Candidate> {
+    suggest(cat, ctx, refs, quote, &Hints::default())
 }
 
 /// Voci del completamento per il contesto `ctx` con le tabelle `refs` dell'istruzione:
 /// - dopo `alias.` o `tabella.`: le colonne di quella tabella; dopo `schema.`: le sue tabelle;
-/// - altrimenti: le colonne delle tabelle citate, poi le tabelle (con lo schema davanti se non è
-///   quello predefinito) e gli schemi che iniziano con il prefisso.
+/// - altrimenti: colonne delle tabelle citate, tabelle (con lo schema davanti se non è quello
+///   predefinito), schemi e, con `h.keywords`, parole chiave e funzioni del dialetto; quali e in
+///   che ordine lo decide il punto della query (`h.clause`, [`group`]).
 ///
-/// Solo da ciò che è già stato letto (cartelle e ricerche): cosa manca lo dice [`Catalog::wanted`].
-/// Senza distinguere maiuscole; la voce identica al prefisso da sola non si propone.
-pub fn candidates(cat: &Catalog, ctx: &Ctx, refs: &[TableRef], quote: (char, char)) -> Vec<Candidate> {
+/// Ordine: prima chi inizia con lo scritto, poi chi corrisponde per parti del nome (`ordcli` →
+/// `ORDINI_CLIENTI`, da due caratteri); a parità il gruppo, i nomi già usati nel file (`h.used`),
+/// il nome; ordine stabile. Le parole chiave nel caso dello scritto ([`case_like`]).
+///
+/// Solo da ciò che è già stato letto (cartelle e ricerche) e dalle liste statiche: cosa manca lo
+/// dice [`Catalog::wanted`]. La voce identica al prefisso da sola non si propone, una parola
+/// chiave già scritta per intero mai.
+pub fn suggest(cat: &Catalog, ctx: &Ctx, refs: &[TableRef], quote: (char, char), h: &Hints) -> Vec<Candidate> {
     let p = ctx.prefix.as_str();
-    let mut out: Vec<Candidate> = Vec::new();
-    let col = |out: &mut Vec<Candidate>, s: &Schema, t: &Obj, with_table: bool| {
-        let mut cols: Vec<&CatColumn> = s.columns_of(&t.name).ready().into_iter().flatten().filter(|c| starts_ci(&c.name, p)).collect();
-        cols.sort_by(|a, b| ci_cmp(&a.name, &b.name));
-        for c in cols {
-            if out.iter().any(|x| x.kind == CandKind::Column && x.label == c.name) {
+    let m = Matcher::new(p);
+    let clause = if ctx.qualifier.is_some() { Clause::Any } else { h.clause };
+    let is_used = |name: &str| h.used.is_some_and(|u| u.contains(&name.to_lowercase()));
+    let mut out: Vec<Ranked> = Vec::new();
+    let mut push = |out: &mut Vec<Ranked>, c: Candidate, tier: u8, statement: bool| {
+        if let Some(group) = group(c.kind, statement, clause) {
+            let used = is_used(&c.label);
+            out.push(Ranked { c, tier, group, used });
+        }
+    };
+    let col = |out: &mut Vec<Ranked>, push: &mut dyn FnMut(&mut Vec<Ranked>, Candidate, u8, bool), s: &Schema, t: &Obj, with_table: bool| {
+        for c in s.columns_of(&t.name).ready().into_iter().flatten() {
+            let Some(tier) = m.rank(&c.name) else { continue };
+            if out.iter().any(|x| x.c.kind == CandKind::Column && x.c.label == c.name) {
                 continue;
             }
             let detail = if with_table { format!("{} · {}", t.name, c.type_name) } else { c.type_name.clone() };
-            out.push(Candidate { text: quote_ident(&c.name, quote), label: c.name.clone(), detail, kind: CandKind::Column });
+            push(out, Candidate { text: quote_ident(&c.name, quote), label: c.name.clone(), detail, kind: CandKind::Column }, tier, false);
         }
     };
-    if let Some(q) = ctx.qualifier.as_deref() {
+        if let Some(q) = ctx.qualifier.as_deref() {
         let by_alias = refs.iter().find(|r| r.alias.eq_ignore_ascii_case(q)).and_then(|r| cat.find_table(r.schema.as_deref(), &r.table));
         if let Some((s, t)) = by_alias.or_else(|| cat.find_table(None, q)) {
-            col(&mut out, s, t, false);
+            col(&mut out, &mut push, s, t, false);
         } else if let Some(s) = cat.schema_ci(q) {
-            for t in tables_starting(s, p) {
-                out.push(Candidate { text: quote_ident(&t.name, quote), label: t.name.clone(), detail: s.name.clone(), kind: CandKind::Table(t.kind) });
+            for (tier, _, s, t) in matching_tables(&mut std::iter::once(s), &m, &is_used) {
+                push(&mut out, Candidate { text: quote_ident(&t.name, quote), label: t.name.clone(), detail: s.name.clone(), kind: CandKind::Table(t.kind) }, tier, false);
             }
         }
     } else {
-        for r in refs {
-            if let Some((s, t)) = cat.find_table(r.schema.as_deref(), &r.table) {
-                col(&mut out, s, t, refs.len() > 1);
+        if clause != Clause::Start {
+            if clause != Clause::Table {
+                for r in refs {
+                    if let Some((s, t)) = cat.find_table(r.schema.as_deref(), &r.table) {
+                        col(&mut out, &mut push, s, t, refs.len() > 1);
+                    }
+                }
+            }
+            for (tier, _, s, t) in matching_tables(&mut cat.schemas.iter().map(Arc::as_ref), &m, &is_used) {
+                push(&mut out, Candidate { text: cat.qualified(&s.name, &t.name, quote), label: t.name.clone(), detail: s.name.clone(), kind: CandKind::Table(t.kind) }, tier, false);
+            }
+            for s in cat.schemas.iter().filter(|s| !s.name.is_empty() && cat.schemas.len() > 1) {
+                if let Some(tier) = m.rank(&s.name) {
+                    push(&mut out, Candidate { text: quote_ident(&s.name, quote), label: s.name.clone(), detail: String::new(), kind: CandKind::Schema }, tier, false);
+                }
             }
         }
-        let mut tables: Vec<(&Schema, &Obj)> = cat.schemas.iter().flat_map(|s| tables_starting(s, p).into_iter().map(move |t| (s.as_ref(), t))).collect();
-        tables.sort_by(|a, b| ci_cmp(&a.1.name, &b.1.name));
-        for (s, t) in tables {
-            out.push(Candidate { text: cat.qualified(&s.name, &t.name, quote), label: t.name.clone(), detail: s.name.clone(), kind: CandKind::Table(t.kind) });
-        }
-        for s in cat.schemas.iter().filter(|s| !s.name.is_empty() && cat.schemas.len() > 1 && starts_ci(&s.name, p)) {
-            out.push(Candidate { text: quote_ident(&s.name, quote), label: s.name.clone(), detail: String::new(), kind: CandKind::Schema });
+        if h.keywords && !p.is_empty() {
+            for (w, k) in words(cat.engine) {
+                if w.eq_ignore_ascii_case(p) {
+                    continue;
+                }
+                let Some(tier) = m.rank(w) else { continue };
+                let (kind, text) = match k {
+                    WordKind::Function => (CandKind::Function, format!("{}()", case_like(p, w))),
+                    _ => (CandKind::Keyword, case_like(p, w)),
+                };
+                push(&mut out, Candidate { text, label: w.to_string(), detail: String::new(), kind }, tier, k == WordKind::Statement);
+            }
         }
     }
+    out.sort_by(|a, b| (a.tier, a.group, !a.used).cmp(&(b.tier, b.group, !b.used)).then_with(|| ci_cmp(&a.c.label, &b.c.label)));
     out.truncate(MAX_CANDIDATES);
+    let mut out: Vec<Candidate> = out.into_iter().map(|r| r.c).collect();
     if out.len() == 1 && out[0].label == p {
         out.clear();
     }
@@ -1563,5 +1769,158 @@ mod tests {
         let v = candidates(&c, &ctx("z", None), &[], q);
         assert_eq!(v.iter().map(|x| (x.text.as_str(), x.kind)).collect::<Vec<_>>(), [("zeta", CandKind::Table(View))]);
         assert_eq!(candidates(&c, &ctx("cl", None), &[], q).len(), 2);
+    }
+
+    #[test]
+    fn names_under_the_mouse_resolve_to_known_tables() {
+        let c = cat();
+        let line = r#"select o.id, x from sales."Ordini" o join clienti c on c.id = o.cliente_id -- clienti"#;
+        let at = |needle: &str, k: usize| name_at(line, line.match_indices(needle).nth(k).unwrap().0);
+        let refs = table_refs(line);
+        let resolve = |n: Option<NameAt>| n.and_then(|n| resolve_name(&c, &n, &refs));
+        // Tabella con lo schema davanti, tra virgolette: si sottolinea solo il nome.
+        let n = at("Ordini", 0).unwrap();
+        assert_eq!((n.parts.clone(), n.index, &line[n.start..n.end]), (vec!["sales".to_string(), "Ordini".into()], 1, "\"Ordini\""));
+        assert!(!n.needs_refs());
+        assert_eq!(resolve(Some(n)), Some(("sales".into(), "Ordini".into(), Table)));
+        // Nome semplice (schema predefinito) e alias davanti a una colonna.
+        assert_eq!(resolve(at("clienti", 0)), Some(("dbo".into(), "clienti".into(), Table)));
+        assert_eq!(resolve(at("o.id", 0)), Some(("sales".into(), "Ordini".into(), Table)));
+        assert_eq!(resolve(at("c.id", 0)), Some(("dbo".into(), "clienti".into(), Table)));
+        // Colonne, schemi, parole qualsiasi e commenti no.
+        assert_eq!(resolve(at("id", 0)), None);
+        assert_eq!(resolve(at("sales", 0)), None);
+        assert_eq!(resolve(at("join", 0)), None);
+        assert_eq!(at("clienti", 1), None);
+        assert_eq!(name_at("select 1", 7), None);
+        assert_eq!(name_at("a  b", 1), None);
+    }
+
+    fn sctx(p: &str) -> Ctx {
+        Ctx { prefix: p.into(), start: 0, qualifier: None }
+    }
+
+    fn texts(v: &[Candidate]) -> Vec<&str> {
+        v.iter().map(|c| c.text.as_str()).collect()
+    }
+
+    #[test]
+    fn keywords_and_functions_follow_the_clause() {
+        let q = ('"', '"');
+        // Senza connessione (catalogo vuoto): solo parole chiave, nel caso dello scritto.
+        let empty = Catalog { engine: Engine::Oracle, ..Default::default() };
+        let h = |clause| Hints { clause, keywords: true, used: None };
+        let v = suggest(&empty, &sctx("sel"), &[], q, &h(Clause::Start));
+        assert_eq!(texts(&v), ["select"]);
+        let v = suggest(&empty, &sctx("GRO"), &[], q, &h(Clause::Keyword));
+        assert_eq!(texts(&v)[0], "GROUP BY");
+        // Funzioni con le parentesi; a inizio istruzione e dopo FROM no.
+        let v = suggest(&empty, &sctx("nv"), &[], q, &h(Clause::Expr));
+        assert_eq!(texts(&v), ["nvl()", "nvl2()"]);
+        assert_eq!(v[0].kind, CandKind::Function);
+        assert!(suggest(&empty, &sctx("nv"), &[], q, &h(Clause::Table)).is_empty());
+        assert!(suggest(&empty, &sctx("nv"), &[], q, &h(Clause::Start)).is_empty());
+        // Il dialetto conta.
+        let pg = Catalog { engine: Engine::Postgres, ..Default::default() };
+        assert!(suggest(&pg, &sctx("nv"), &[], q, &h(Clause::Expr)).is_empty());
+        assert_eq!(texts(&suggest(&pg, &sctx("ili"), &[], q, &h(Clause::Keyword))), ["ilike"]);
+        // A inizio istruzione prima i comandi.
+        let v = suggest(&empty, &sctx("de"), &[], q, &h(Clause::Start));
+        assert_eq!(v[0].text, "declare");
+        assert!(v.iter().position(|c| c.text == "delete from") < v.iter().position(|c| c.text == "default"));
+        // Una parola già scritta per intero non si propone; quelle più lunghe sì.
+        let v = suggest(&empty, &sctx("order"), &[], q, &h(Clause::Keyword));
+        assert_eq!(texts(&v), ["order by"]);
+        // Senza `keywords` (predefinito) niente parole chiave.
+        assert!(candidates(&empty, &sctx("sel"), &[], q).is_empty());
+
+        // Con il catalogo: dopo FROM prima le tabelle (niente colonne), dopo SELECT prima le colonne
+        // e le funzioni, dopo un nome prima le parole chiave.
+        let mut c = cat();
+        c.engine = Engine::SqlServer;
+        let refs = table_refs("select from dbo.clienti");
+        let v = suggest(&c, &sctx("c"), &refs, q, &h(Clause::Table));
+        assert_eq!(v[0].kind, CandKind::Table(Table));
+        assert!(v.iter().all(|x| !matches!(x.kind, CandKind::Column | CandKind::Function)));
+        assert!(v.iter().any(|x| x.kind == CandKind::Keyword && x.text == "cross join"));
+        let v = suggest(&c, &sctx("n"), &refs, q, &h(Clause::Expr));
+        assert_eq!((v[0].text.as_str(), v[0].kind), ("nome", CandKind::Column));
+        assert_eq!(v[1].text, "newid()");
+        let kinds: Vec<CandKind> = v.iter().map(|x| x.kind).collect();
+        assert!(kinds.iter().position(|k| *k == CandKind::Keyword) > kinds.iter().position(|k| *k == CandKind::Function));
+        let v = suggest(&c, &sctx("n"), &refs, q, &h(Clause::Keyword));
+        assert_eq!(v[0].kind, CandKind::Keyword);
+        // Dopo `alias.` sempre e solo le colonne.
+        let v = suggest(&c, &Ctx { prefix: "n".into(), start: 0, qualifier: Some("clienti".into()) }, &refs, q, &h(Clause::Keyword));
+        assert_eq!(texts(&v), ["nome"]);
+    }
+
+    #[test]
+    fn ranking_prefix_then_parts_then_used_names() {
+        let q = ('"', '"');
+        let mut c = schemas(&["main"], "main");
+        fill(&mut c, "main", &[("ORDINI_CLIENTI", Table), ("ORDCLI_STORICO", Table), ("CLIENTI", Table), ("ORDINI", Table), ("ORARI", Table)]);
+        let h = Hints { clause: Clause::Table, keywords: true, used: None };
+        // Prima chi inizia con lo scritto, poi per parti del nome.
+        let v = suggest(&c, &sctx("ordcli"), &[], q, &h);
+        assert_eq!(texts(&v), ["ORDCLI_STORICO", "ORDINI_CLIENTI"]);
+        // Parità: prima i nomi già usati nel file, poi in ordine di nome; stabile.
+        let v = suggest(&c, &sctx("or"), &[], q, &h);
+        assert_eq!(&texts(&v)[..4], ["ORARI", "ORDCLI_STORICO", "ORDINI", "ORDINI_CLIENTI"]);
+        let used: HashSet<String> = ["ordini".to_string()].into();
+        let hu = Hints { used: Some(&used), ..h };
+        let v = suggest(&c, &sctx("or"), &[], q, &hu);
+        assert_eq!(&texts(&v)[..4], ["ORDINI", "ORARI", "ORDCLI_STORICO", "ORDINI_CLIENTI"]);
+        assert_eq!(texts(&suggest(&c, &sctx("or"), &[], q, &hu)), texts(&v));
+        // La parola chiave (`ORDER BY`) dopo le tabelle, dopo FROM.
+        assert_eq!(v.iter().position(|x| x.kind == CandKind::Keyword), Some(4));
+        // Un carattere solo: niente corrispondenze per parti.
+        let v = suggest(&c, &sctx("c"), &[], q, &h);
+        assert!(!texts(&v).contains(&"ORDINI_CLIENTI"));
+    }
+
+    #[test]
+    fn suggestions_are_fast_on_big_catalogs() {
+        let q = ('"', '"');
+        let mut c = schemas(&["main"], "main");
+        let rows: Vec<Obj> = (0..20_000).map(|i| Obj::new(format!("TAB_{i}_ORDINI_CLIENTI"), Table)).collect();
+        c.set_loading(&first("main", Table));
+        c.apply(&first("main", Table), Answer::Page(Page { rows, more: false }));
+        let h = Hints { clause: Clause::Expr, keywords: true, used: None };
+        let t0 = std::time::Instant::now();
+        let v = suggest(&c, &sctx("tocl"), &[], q, &h);
+        assert_eq!(v.len(), MAX_CANDIDATES);
+        // In debug è molto più lento che in release: il limite è largo.
+        assert!(t0.elapsed().as_millis() < 500, "{:?}", t0.elapsed());
+    }
+
+    #[test]
+    fn tables_not_yet_read_are_guessed_in_table_position() {
+        use crate::entity::sql_assist::clause_at;
+        let mut c = cat();
+        let line = r#"select x.a from sales.righe x, ordini_storici join "Misto" m on 1=1 where k in (select 1 from dual)"#;
+        let guess = |c: &Catalog, needle: &str| {
+            let at = line.find(needle).unwrap();
+            let n = name_at(line, at).unwrap();
+            // Testo prima della prima parte del nome.
+            let first = line[..n.start].trim_end_matches(|ch: char| ch != ' ' && ch != ',');
+            guess_table(c, &n, clause_at(first))
+        };
+        assert_eq!(guess(&c, "righe"), Some(("sales".into(), "righe".into())));
+        assert_eq!(guess(&c, "Misto"), Some(("dbo".into(), "Misto".into())));
+        assert_eq!(guess(&c, "ordini_storici"), Some(("dbo".into(), "ordini_storici".into())));
+        // Alias, colonne, schemi e parole chiave no.
+        assert_eq!(guess(&c, "x, "), None);
+        assert_eq!(guess(&c, "sales"), None);
+        assert_eq!(guess(&c, "k in"), None);
+        c.engine = Engine::Oracle;
+        assert_eq!(guess(&c, "dual"), None);
+        // Oracle: maiuscolo senza virgolette, com'è tra virgolette; lo schema noto con il suo nome.
+        assert_eq!(guess(&c, "righe"), Some(("sales".into(), "RIGHE".into())));
+        assert_eq!(guess(&c, "Misto"), Some(("dbo".into(), "Misto".into())));
+        c.engine = Engine::Postgres;
+        assert_eq!(guess(&c, "Misto"), Some(("dbo".into(), "Misto".into())));
+        assert_eq!(guess_table(&c, &name_at("from Righe", 6).unwrap(), Clause::Table), Some(("dbo".into(), "righe".into())));
+        assert_eq!(guess_table(&c, &name_at("from Righe", 6).unwrap(), Clause::Keyword), None);
     }
 }

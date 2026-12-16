@@ -224,7 +224,7 @@ target `x86_64-pc-windows-msvc`. Per ogni licenza: le crate che la usano e il te
 
 ### Riepilogo
 
-- Apache License 2.0: 176 crate
+- Apache License 2.0: 177 crate
 - MIT License: 40 crate
 - Unicode License v3: 20 crate
 - Mozilla Public License 2.0: 3 crate
@@ -1814,6 +1814,7 @@ Usata da:
 - `parking_lot_core` 0.9.12 — <https://github.com/Amanieu/parking_lot>
 - `percent-encoding` 2.3.2 — <https://github.com/servo/rust-url/>
 - `png` 0.18.1 — <https://github.com/image-rs/image-png>
+- `regex-lite` 0.1.9 — <https://github.com/rust-lang/regex/tree/master/regex-lite>
 - `roxmltree` 0.21.3 — <https://github.com/RazrFalcon/roxmltree>
 - `rustc_version` 0.4.1 — <https://github.com/djc/rustc-version-rs>
 - `scopeguard` 1.2.0 — <https://github.com/bluss/scopeguard>

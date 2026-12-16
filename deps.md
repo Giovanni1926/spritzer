@@ -31,6 +31,7 @@ Scaricate nella cache di Zig (`%LOCALAPPDATA%\zig\p`). Dove la rete blocca il fe
 | `flate2` | 1.1.11 | file di unkernel compressi nell'eseguibile (Linux sandbox) |
 | `base64` | 0.23.1 | byte del terminale fra l'app e la pagina WebView2 della sandbox |
 | `roxmltree` | 0.21.3 | parser dei WSDL dell'API explorer (`src/entity/soap.rs`); già nel grafo via resvg/usvg |
+| `regex-lite` | 0.1.9 | ricerca con espressioni regolari nei file (`src/entity/text/search.rs`); MIT o Apache-2.0, senza tabelle Unicode |
 | `oracledb` (feature `oracle`, predefinita) | =26.0.0-beta.6 | driver Oracle ufficiale in Rust (server 12c+); porta con sé `rustls` e `aws-lc-sys` (C, compilato in build) |
 | `windows` | 0.101.0 | Win32, Direct2D, DirectWrite, DWM, ConPTY, Job Object, COM, Shell, audio, WinHTTP, registro |
 | `webview2-com` | 0.39.1 | WebView2 (browser di debug e Linux sandbox) |

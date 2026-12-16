@@ -8,7 +8,8 @@ use super::{Drag, Explorer};
 use crate::boundary::system::sql::catalog;
 use crate::boundary::ui::header::CursorKind;
 use crate::entity::layout::Rect;
-use crate::entity::sql_catalog::Wanted;
+use crate::entity::sql::{Engine, Script};
+use crate::entity::sql_catalog::{Catalog, Wanted};
 use crate::entity::text::buffer::{Kind as EditKind, Pos};
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -274,7 +275,7 @@ impl Explorer {
 
     /// Tasto con la lista del completamento aperta: `Some(esito)` se l'ha gestito (frecce,
     /// Tab/Invio, Esc), `None` se va all'editor (prima chiude la lista se il tasto sposta il
-    /// cursore o ha Ctrl/Alt).
+    /// cursore o ha Ctrl/Alt, o se è Invio senza una scelta fatta con le frecce).
     pub(super) fn completion_key(&mut self, vk: u16, ctrl_or_alt: bool) -> Option<Option<bool>> {
         let Some(p) = self.complete.as_mut() else {
             if vk == 0x1B || moves_caret(vk) {
@@ -299,6 +300,10 @@ impl Explorer {
             Key::Close => {
                 self.close_completion();
                 Some(Some(true))
+            }
+            Key::Dismiss => {
+                self.close_completion();
+                None
             }
             Key::Other => {
                 if moves_caret(vk) {
@@ -344,20 +349,28 @@ impl Explorer {
         }
     }
 
+    /// Senza connessione, o con il catalogo non ancora letto, solo parole chiave e funzioni (del
+    /// dialetto della connessione scelta, se c'è).
     fn refresh_completion(&mut self) {
         self.close_completion();
         let Some(e) = self.editor.as_ref() else { return };
-        let Some(name) = e.sql.as_deref().and_then(|p| p.conn.clone()) else { return };
-        if e.sql.as_deref().is_some_and(|p| p.grid_focus) {
+        let Some(panel) = e.sql.as_deref() else { return };
+        if panel.grid_focus {
             return;
         }
-        let Some(cat) = catalog::ready(&name) else { return };
-        let Some(conn) = self.sql_cfg.find(&name) else { return };
-        let p = conn.profile();
+        let conn = panel.conn.as_deref().and_then(|n| self.sql_cfg.find(n));
+        let ready = panel.conn.as_deref().and_then(catalog::ready);
+        let cat = match &ready {
+            Some(c) => c.clone(),
+            None => Arc::new(Catalog { engine: conn.map_or(Engine::Generic, |c| c.engine()), ..Default::default() }),
+        };
+        let quote = conn.map_or(('"', '"'), |c| c.profile().quote);
+        let script = conn.map_or(Script::Plain, |c| c.engine().script());
         let mut wanted = Wanted::default();
-        self.complete = Popup::compute(e, &cat, p.quote, conn.engine().script(), &mut wanted);
+        self.complete = Popup::compute(e, &cat, quote, script, &mut wanted);
         // Tabelle o colonne che servono e non sono ancora lette: si chiedono solo quelle (se non c'è
         // da chiedere la password), e la lista si aggiorna quando arrivano.
+        let (Some(conn), Some(cat)) = (conn, ready) else { return };
         let asked = !wanted.unread.is_empty() && load_quiet(conn, wanted.unread);
         if asked || wanted.loading {
             self.complete_wait = Some((e.buf.cursor, cat));

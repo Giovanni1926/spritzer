@@ -480,6 +480,7 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
         WM_IME_ENDCOMPOSITION => Event::ImeEnd,
         WM_IME_CHAR => Event::ImeChar(wp.0 as u16),
         WM_KEYDOWN | WM_SYSKEYDOWN => Event::KeyDown { key: wp.0 as u16, mods: mods() },
+        WM_KEYUP | WM_SYSKEYUP => Event::KeyUp { key: wp.0 as u16, mods: mods() },
         WM_CHAR | WM_SYSCHAR => Event::Char { unit: wp.0 as u16, sys: msg == WM_SYSCHAR },
         WM_LBUTTONDOWN => down(MouseButton::Left, false),
         WM_LBUTTONDBLCLK => down(MouseButton::Left, true),
@@ -498,6 +499,13 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
             let mut pt = POINT { x, y };
             let _ = unsafe { ScreenToClient(hwnd, &mut pt) };
             Event::Wheel { delta: ((wp.0 >> 16) & 0xffff) as i16 as i32, x: pt.x, y: pt.y, mods: mods() }
+        }
+        WM_MOUSEHWHEEL => {
+            let (x, y) = point(lp);
+            let mut pt = POINT { x, y };
+            let _ = unsafe { ScreenToClient(hwnd, &mut pt) };
+            let raw = ((wp.0 >> 16) & 0xffff) as i16 as i32;
+            Event::HWheel { delta: crate::control::input::hwheel_delta(raw), x: pt.x, y: pt.y, mods: mods() }
         }
         WM_MOUSELEAVE => Event::MouseLeave,
         WM_CAPTURECHANGED => Event::CaptureLost,

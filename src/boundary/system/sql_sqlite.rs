@@ -391,6 +391,7 @@ mod imp {
             Branch::Definition { schema, kind, name } => {
                 catalog::definition(definition_queries(Engine::Sqlite, schema, *kind, name, ""), |sql, max| texts(conn, sql, max).map_err(e), catalog::no_definition).map(Answer::Text)
             }
+            Branch::TableInfo { schema, table } => Ok(Answer::Info(Box::new(catalog::table_info_with(Engine::Sqlite, schema, table, "", |sql, max| texts(conn, sql, max).map_err(e))))),
         }
     }
 
@@ -563,6 +564,68 @@ mod tests {
         let evs = wait(job);
         assert!(evs.iter().any(|e| matches!(e, Ev::Error { message, .. } if message.contains("manca.db"))), "{evs:?}");
         assert!(!dir.join("manca.db").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Struttura di una tabella (popup di Ctrl+click): colonne, vincoli (anche i check dal
+    /// `CREATE TABLE`), indici e trigger, una sola lettura e poi dalla cache fino a «Aggiorna».
+    #[test]
+    fn sqlite_table_info() {
+        use super::super::catalog::{request, request_branch, table_info};
+        use crate::entity::sql_catalog::Branch;
+        use crate::entity::sql_table_info::ConsKind;
+        let dir = std::env::temp_dir().join(format!("spritzer-sqlite-ti-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("ti.db");
+        let _ = std::fs::remove_file(&file);
+        rusqlite::Connection::open(&file)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE clienti(id INTEGER PRIMARY KEY, codice TEXT NOT NULL UNIQUE);
+                 CREATE TABLE ordini(id INTEGER PRIMARY KEY, cliente INTEGER REFERENCES clienti(id), importo REAL DEFAULT 0,
+                   CONSTRAINT ck_importo CHECK (importo >= 0));
+                 CREATE INDEX ix_cliente ON ordini(cliente, importo);
+                 CREATE TRIGGER tr_ordini AFTER INSERT ON ordini BEGIN SELECT 1; END;",
+            )
+            .unwrap();
+        let cs = format!("{}{}", crate::entity::sql_catalog::SQLITE_SCHEME, file.display());
+        let limits = Limits { row_limit: 10, timeout: 0, max_cell: 100, batch: 0, pause_ms: 0, autocommit: true, batch_commit: false };
+        let n = "test-sqlite-ti";
+        wait(run(n, Some(cs), vec!["select 1".into()], limits).unwrap());
+        request(n, None).unwrap();
+        let wait_info = |table: &str| {
+            let t0 = Instant::now();
+            loop {
+                if let Some(r) = table_info(n, "main", table) {
+                    break r;
+                }
+                assert!(t0.elapsed() < Duration::from_secs(30), "struttura di {table} non arrivata");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        request_branch(n, None, Branch::TableInfo { schema: "main".into(), table: "ordini".into() });
+        let info = wait_info("ordini").unwrap();
+        let cols = info.columns.as_ref().unwrap();
+        assert_eq!(cols.iter().map(|c| (c.name.as_str(), c.pk, c.nullable)).collect::<Vec<_>>(), [("id", true, Some(true)), ("cliente", false, Some(true)), ("importo", false, Some(true))]);
+        assert_eq!(cols[2].default.as_deref(), Some("0"));
+        let cons = info.constraints.as_ref().unwrap();
+        assert_eq!(cons.iter().map(|c| c.kind).collect::<Vec<_>>(), [ConsKind::Primary, ConsKind::Foreign, ConsKind::Check]);
+        assert_eq!((cons[1].columns.clone(), cons[1].ref_table.as_str(), cons[1].ref_columns.clone()), (vec!["cliente".to_string()], "clienti", vec!["id".to_string()]));
+        assert_eq!((cons[2].name.as_str(), cons[2].condition.as_str()), ("ck_importo", "importo >= 0"));
+        let idx = info.indexes.as_ref().unwrap();
+        assert_eq!(idx.iter().map(|i| (i.name.as_str(), i.unique, i.columns.join(","))).collect::<Vec<_>>(), [("ix_cliente", false, "cliente,importo".to_string())]);
+        let trg = info.triggers.clone().unwrap().unwrap();
+        assert_eq!((trg[0].name.as_str(), trg[0].timing.as_str(), trg[0].event.as_str()), ("tr_ordini", "AFTER", "INSERT"));
+        // Vincolo UNIQUE (indice automatico) dell'altra tabella.
+        request_branch(n, None, Branch::TableInfo { schema: "main".into(), table: "clienti".into() });
+        let info = wait_info("clienti").unwrap();
+        let cons = info.constraints.as_ref().unwrap();
+        assert!(cons.iter().any(|c| c.kind == ConsKind::Unique && c.columns == ["codice"]), "{cons:?}");
+        assert_eq!(info.columns.as_ref().unwrap()[1].nullable, Some(false));
+        // «Aggiorna» dimentica le strutture lette.
+        request(n, None).unwrap();
+        assert!(table_info(n, "main", "ordini").is_none());
+        close(n);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

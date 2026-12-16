@@ -4,7 +4,9 @@
 //! completamento, la definizione di una voce). Lo legge il thread della connessione (comandi
 //! `Cmd::Catalog` e `Cmd::Branch`, dopo i lavori già in coda) e risponde con [`finish`] e
 //! [`finish_branch`]; l'esito resta in una cache per nome di connessione e la UI viene svegliata con
-//! `Wake::Sql`. Le definizioni non vanno nell'albero: si prendono con [`take_definitions`].
+//! `Wake::Sql`. Le definizioni non vanno nell'albero: si prendono con [`take_definitions`]. Nemmeno
+//! la struttura di una tabella (popup di `Ctrl+click`): resta in una cache per connessione e
+//! tabella ([`table_info`]) fino a «Aggiorna» o alla chiusura della connessione.
 //!
 //! Ogni richiesta inviata sta fra quelle in sospeso finché non arriva la risposta: la stessa non si
 //! manda due volte, una risposta che nessuno aspetta si scarta, e se il thread della connessione
@@ -21,6 +23,7 @@ use crate::entity::i18n::{fill, tr};
 use crate::entity::sql::{Engine, scrub_secrets};
 use crate::entity::sql_catalog::{Answer, Branch, Catalog, Obj, ObjKind, PAGE, Page, Schemas, object_kinds};
 use crate::entity::sql_objects::{DefQuery, PageQuery, definition_queries, join_source, name_matches, page_sql};
+use crate::entity::sql_table_info::{self as ti, Part, TableInfo};
 use crate::entity::sql_trace::count;
 use odbc_api::buffers::RowVec;
 use odbc_api::handles::Statement;
@@ -69,6 +72,9 @@ struct Store {
     asked: HashMap<(String, What), Asked>,
     /// Definizioni arrivate e non ancora prese dalla UI, per connessione.
     defs: HashMap<String, Vec<Definition>>,
+    /// Strutture delle tabelle lette (o il motivo per cui non ci sono), per (connessione, schema,
+    /// tabella).
+    infos: HashMap<(String, String, String), Result<Arc<TableInfo>, String>>,
 }
 
 static STORE: LazyLock<Mutex<Store>> = LazyLock::new(|| Mutex::new(Store::default()));
@@ -88,6 +94,10 @@ impl Store {
 
     fn set_loading(&mut self, name: &str, what: &What) {
         match what {
+            // Un errore di prima non vale più: si riprova.
+            Some(Branch::TableInfo { schema, table }) => {
+                self.infos.remove(&(name.to_string(), schema.clone(), table.clone()));
+            }
             Some(b) => self.edit(name, |c| c.set_loading(b)),
             // «Aggiorna»: l'albero di prima resta a vista finché non arrivano gli schemi.
             None if matches!(self.states.get(name), Some(State::Ready(_))) => {}
@@ -100,6 +110,9 @@ impl Store {
     fn set_failed(&mut self, name: &str, what: &What, msg: &str) {
         match what {
             Some(b @ Branch::Definition { .. }) => self.defs.entry(name.to_string()).or_default().push((b.clone(), Err(msg.to_string()))),
+            Some(Branch::TableInfo { schema, table }) => {
+                self.infos.insert((name.to_string(), schema.clone(), table.clone()), Err(msg.to_string()));
+            }
             Some(b) => self.edit(name, |c| c.set_failed(b, msg)),
             None => {
                 self.states.insert(name.to_string(), State::Failed(msg.to_string()));
@@ -169,6 +182,19 @@ pub fn take_definitions(name: &str) -> Vec<Definition> {
     lock(&STORE).defs.remove(name).unwrap_or_default()
 }
 
+/// Struttura della tabella `schema.table` della connessione `name` se è già arrivata (o l'errore
+/// della lettura); `None` se non è mai stata chiesta o è ancora in lettura.
+pub fn table_info(name: &str, schema: &str, table: &str) -> Option<Result<Arc<TableInfo>, String>> {
+    expire(name);
+    lock(&STORE).infos.get(&(name.to_string(), schema.to_string(), table.to_string())).cloned()
+}
+
+/// Dimentica le strutture delle tabelle lette per la connessione `name` («Aggiorna», connessione
+/// chiusa).
+pub(super) fn forget_infos(name: &str) {
+    lock(&STORE).infos.retain(|(n, _, _), _| n != name);
+}
+
 /// Richieste a un thread che non è più nel registro (connessione chiusa o abbandonata con il driver
 /// bloccato) e che non ha risposto entro un'attesa ragionevole: il ramo mostra un errore invece di
 /// restare in lettura. Se il thread poi risponde, la risposta vale.
@@ -194,6 +220,7 @@ fn expire(name: &str) {
 /// `connect` (stringa di connessione completa, come per [`super::run`]): la connessione resta poi
 /// aperta per le query.
 pub fn request(name: &str, connect: Option<String>) -> Result<(), String> {
+    forget_infos(name);
     ask(name, connect, None)
 }
 
@@ -290,6 +317,7 @@ fn describe(b: &Branch) -> String {
         Branch::Columns { schema, table } => fill("colonne di {}", &[&if schema.is_empty() { table.clone() } else { format!("{schema}.{table}") }]),
         Branch::Lookup { schema, prefix } => in_schema(fill("nomi che iniziano con «{}»", &[prefix]), schema),
         Branch::Definition { schema, name, .. } => fill("definizione di {}", &[&if schema.is_empty() { name.clone() } else { format!("{schema}.{name}") }]),
+        Branch::TableInfo { schema, table } => fill("struttura di {}", &[&if schema.is_empty() { table.clone() } else { format!("{schema}.{table}") }]),
     }
 }
 
@@ -304,9 +332,13 @@ pub(super) fn finish_branch(name: &str, b: &Branch, res: Result<Answer, String>)
                 Answer::Page(p) => format!("{}{}", count(p.rows.len()), if p.more { "+" } else { "" }),
                 Answer::Columns(c) => count(c.len()),
                 Answer::Text(t) => fill("{} righe", &[&count(t.lines().count())]),
+                Answer::Info(i) => fill("{} colonne", &[&count(i.columns.as_ref().map_or(0, Vec::len))]),
             };
             match (b, a) {
                 (Branch::Definition { .. }, Answer::Text(t)) => st.defs.entry(name.to_string()).or_default().push((b.clone(), Ok(t))),
+                (Branch::TableInfo { schema, table }, Answer::Info(i)) => {
+                    st.infos.insert((name.to_string(), schema.clone(), table.clone()), Ok(Arc::new(*i)));
+                }
                 (_, a) => st.edit(name, |c| c.apply(b, a)),
             }
             drop(st);
@@ -324,6 +356,7 @@ pub(super) fn finish_branch(name: &str, b: &Branch, res: Result<Answer, String>)
 /// Il thread (o il processo) che leggeva il catalogo di `name` è finito: le richieste rimaste senza
 /// risposta alla sua generazione diventano errori con il messaggio `msg` (si potranno rifare).
 pub(super) fn gone(name: &str, generation: u64, msg: &str) {
+    forget_infos(name);
     let mut st = lock(&STORE);
     let left: Vec<What> = st.asked.iter().filter(|((n, _), a)| n == name && a.generation == generation).map(|((_, w), _)| w.clone()).collect();
     for what in &left {
@@ -383,6 +416,17 @@ pub(super) fn definition<E>(queries: Vec<DefQuery>, mut run: impl FnMut(&str, us
 /// Motivo quando la definizione non c'è.
 pub(super) fn no_definition() -> String {
     tr("definizione non disponibile").into()
+}
+
+/// Righe al più per una query della struttura di una tabella.
+const MAX_INFO_ROWS: usize = 100_000;
+
+/// Struttura della tabella `schema.table` con le query del motore `e`
+/// ([`crate::entity::sql_table_info::info_queries`]) eseguite con `run` (query, righe al massimo):
+/// una query che non riesce lascia l'errore nella sua sezione.
+pub(super) fn table_info_with(e: Engine, schema: &str, table: &str, own: &str, mut run: impl FnMut(&str, usize) -> Result<Rows, String>) -> TableInfo {
+    let results = ti::info_queries(e, schema, table, own).into_iter().map(|q| (q.part, run(&q.sql, if q.part == Part::Columns { MAX_COLUMNS } else { MAX_INFO_ROWS }))).collect();
+    ti::assemble(e, schema, table, results)
 }
 
 // ---------- lettura via ODBC ----------
@@ -585,6 +629,7 @@ pub(super) fn load_branch(conn: &Conn<'_>, b: &Branch) -> Result<Answer, String>
         Branch::Lookup { schema, prefix } => lookup(engine, |k| read_page(conn, engine, schema, k, prefix, true, 0)).map(Answer::Page),
         Branch::Columns { schema, table } => load_columns(conn, schema, table).map(Answer::Columns),
         Branch::Definition { schema, kind, name } => definition(definition_queries(engine, schema, *kind, name, ""), |sql, max| query_rows(conn, sql, max), no_definition).map(Answer::Text),
+        Branch::TableInfo { schema, table } => Ok(Answer::Info(Box::new(odbc_table_info(conn, engine, schema, table)))),
     }
 }
 
@@ -756,6 +801,139 @@ pub(super) fn load_columns(conn: &Conn<'_>, schema: &str, table: &str) -> Result
         }
     }
     failed.filter(|_| !worked).map_or(Ok(Vec::new()), Err)
+}
+
+/// Struttura di una tabella via ODBC: con le query del motore se ne ha, altrimenti con le funzioni
+/// di catalogo del driver (`SQLColumns`, `SQLPrimaryKeys`, `SQLForeignKeys`, `SQLStatistics`;
+/// niente trigger né check: ODBC non li elenca).
+fn odbc_table_info(conn: &Conn<'_>, engine: Engine, schema: &str, table: &str) -> TableInfo {
+    if !ti::info_queries(engine, schema, table, "").is_empty() {
+        return table_info_with(engine, schema, table, "", |sql, max| query_rows(conn, sql, max));
+    }
+    let current = conn.current_catalog().unwrap_or_default();
+    let pks = odbc_primary_keys(conn, &current, schema, table);
+    let mut columns = odbc_columns(conn, &current, schema, table);
+    if let (Ok(cols), Ok(pk)) = (&mut columns, &pks) {
+        for c in cols.iter_mut() {
+            if pk.iter().any(|p| p.get(2) == c.first()) {
+                c[4] = Some("Y".into());
+            }
+        }
+    }
+    let results = vec![
+        (Part::Columns, columns),
+        (Part::Constraints, pks),
+        (Part::Constraints, odbc_foreign_keys(conn, &current, schema, table)),
+        (Part::Indexes, odbc_statistics(conn, &current, schema, table)),
+    ];
+    ti::assemble(Engine::Generic, schema, table, results)
+}
+
+/// Colonne con `SQLColumns` nel formato di src/entity/sql_table_info.rs (nome, tipo, nullable,
+/// default, chiave), come [`load_columns`].
+fn odbc_columns(conn: &Conn<'_>, current: &str, schema: &str, table: &str) -> Result<Rows, String> {
+    let mut failed = None;
+    let mut worked = false;
+    for (cat, sch, tab) in attempts(current, schema, Some(table)) {
+        let it = match conn.columns(&cat, &sch, &tab, "%") {
+            Ok(it) => it,
+            Err(e) => {
+                failed = Some(err(e));
+                continue;
+            }
+        };
+        worked = true;
+        let mut rows: Rows = Vec::new();
+        for row in it {
+            let row = row.map_err(err)?;
+            if text(&row.table) != table || !belongs(&text(&row.catalog), &text(&row.schema), current, &cat, schema) || rows.len() >= MAX_COLUMNS {
+                continue;
+            }
+            let nullable = match row.nullable {
+                0 => Some("N".to_string()),
+                1 => Some("Y".to_string()),
+                _ => None,
+            };
+            let default = Some(text(&row.column_default)).filter(|d| !d.is_empty());
+            let ty = type_label(&text(&row.type_name), row.column_size.into_opt(), row.decimal_digits.into_opt());
+            rows.push(vec![Some(text(&row.column_name)), Some(ty), nullable, default, Some("N".into())]);
+        }
+        if !rows.is_empty() {
+            return Ok(rows);
+        }
+    }
+    failed.filter(|_| !worked).map_or(Ok(Vec::new()), Err)
+}
+
+/// Argomento non «pattern» di una funzione di catalogo: `None` se vuoto.
+fn opt(s: &str) -> Option<&str> {
+    (!s.is_empty()).then_some(s)
+}
+
+/// Chiave primaria con `SQLPrimaryKeys`: righe (nome, `P`, colonna) in ordine di posizione.
+fn odbc_primary_keys(conn: &Conn<'_>, current: &str, schema: &str, table: &str) -> Result<Rows, String> {
+    let mut keys: Vec<(i16, Rows)> = Vec::new();
+    for row in conn.primary_keys(opt(current), opt(schema), table).map_err(err)? {
+        let row = row.map_err(err)?;
+        let name = Some(text(&row.pk_name)).filter(|n| !n.is_empty()).unwrap_or_else(|| "PRIMARY KEY".into());
+        keys.push((row.key_seq, vec![vec![Some(name), Some("P".into()), Some(text(&row.column)), None, None, None, None]]));
+    }
+    keys.sort_by_key(|k| k.0);
+    Ok(keys.into_iter().flat_map(|k| k.1).collect())
+}
+
+/// Chiavi esterne della tabella con `SQLForeignKeys`: righe (nome, `R`, colonna, schema, tabella e
+/// colonna a cui punta) per nome e posizione.
+fn odbc_foreign_keys(conn: &Conn<'_>, current: &str, schema: &str, table: &str) -> Result<Rows, String> {
+    let mut keys: Vec<(String, i16, Vec<Option<String>>)> = Vec::new();
+    for row in conn.foreign_keys("", "", "", current, schema, table).map_err(err)? {
+        let row = row.map_err(err)?;
+        if text(&row.fk_table) != table {
+            continue;
+        }
+        let name = Some(text(&row.fk_name)).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("fk → {}", text(&row.pk_table)));
+        let r = vec![Some(name.clone()), Some("R".into()), Some(text(&row.fk_column)), Some(text(&row.pk_schema)), Some(text(&row.pk_table)), Some(text(&row.pk_column)), None];
+        keys.push((name, row.key_seq, r));
+    }
+    keys.sort_by(|a, b| (a.0.as_str(), a.1).cmp(&(b.0.as_str(), b.1)));
+    Ok(keys.into_iter().map(|k| k.2).collect())
+}
+
+// `SQLStatistics` non c'è in odbc-api: la si chiama dal gestore dei driver.
+#[cfg_attr(windows, link(name = "odbc32"))]
+#[cfg_attr(not(windows), link(name = "odbc"))]
+unsafe extern "system" {
+    fn SQLStatisticsW(stmt: HStmt, catalog: *const u16, catalog_len: i16, schema: *const u16, schema_len: i16, table: *const u16, table_len: i16, unique: u16, reserved: u16) -> SqlReturn;
+}
+
+/// Indici con `SQLStatistics` (`SQL_INDEX_ALL`, `SQL_QUICK`): righe (nome, unico, colonna) per
+/// nome e posizione, senza le statistiche della tabella.
+fn odbc_statistics(conn: &Conn<'_>, current: &str, schema: &str, table: &str) -> Result<Rows, String> {
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (cat, sch, tab) = (wide(current), wide(schema), wide(table));
+    let ptr = |v: &Vec<u16>, s: &str| if s.is_empty() { std::ptr::null() } else { v.as_ptr() };
+    let stmt = conn.preallocate().map_err(err)?.into_handle();
+    // Sicuro: handle di istruzione valido e nostro, stringhe terminate da zero vive per tutta la chiamata.
+    let r = unsafe { SQLStatisticsW(stmt.as_sys(), ptr(&cat, current), SQL_NTS, ptr(&sch, schema), SQL_NTS, tab.as_ptr(), SQL_NTS, 1, 0) };
+    if !matches!(r, SqlReturn::SUCCESS | SqlReturn::SUCCESS_WITH_INFO) {
+        return Err(tr("il driver non sa elencare gli indici").into());
+    }
+    // Sicuro: `SQLStatistics` riuscita lascia l'istruzione in stato di cursore.
+    let mut cursor = unsafe { CursorImpl::new(stmt) };
+    let mut buf = Vec::new();
+    let mut cell = |row: &mut CursorRow<'_>, c: u16| -> Result<String, String> { Ok(if row.get_wide_text(c, &mut buf).map_err(err)? { String::from_utf16_lossy(&buf) } else { String::new() }) };
+    let mut keys: Vec<(String, i64, Vec<Option<String>>)> = Vec::new();
+    while let Some(mut row) = cursor.next_row().map_err(err)? {
+        // Colonne in ordine crescente (`SQLGetData`).
+        let (non_unique, name, kind, pos, col) = (cell(&mut row, 4)?, cell(&mut row, 6)?, cell(&mut row, 7)?, cell(&mut row, 8)?, cell(&mut row, 9)?);
+        if name.is_empty() || kind.trim() == "0" || keys.len() >= MAX_INFO_ROWS {
+            continue;
+        }
+        let unique = if non_unique.trim() == "0" { "Y" } else { "N" };
+        keys.push((name.clone(), pos.trim().parse().unwrap_or(0), vec![Some(name), Some(unique.into()), Some(col)]));
+    }
+    keys.sort_by(|a, b| (a.0.as_str(), a.1).cmp(&(b.0.as_str(), b.1)));
+    Ok(keys.into_iter().map(|k| k.2).collect())
 }
 
 /// Aspetta (al più 60 s) che `done` sia vera per lo stato del catalogo di `name`, e lo restituisce.

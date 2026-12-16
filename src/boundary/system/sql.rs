@@ -450,6 +450,7 @@ pub fn forget(job: u64) {
 
 /// Chiude la connessione `name` (il thread finisce dopo il lavoro in corso).
 pub fn close(name: &str) {
+    catalog::forget_infos(name);
     let w = lock(&WORKERS).remove(name);
     if let Some(w) = w {
         trace::note(name, crate::entity::i18n::tr("chiusura della connessione richiesta"));

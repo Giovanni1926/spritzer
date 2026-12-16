@@ -5,6 +5,8 @@
 //! L'anteprima è fatta di «pezzi» di testo in ordine di lettura (paragrafi, celle, righe di
 //! codice); le posizioni sono (pezzo, scostamento in unità UTF-16), come in DirectWrite.
 
+use super::search::{MAX_MATCHES, Searcher};
+
 /// Posizione nel testo dell'anteprima: (indice del pezzo, scostamento UTF-16).
 pub type Pos = (usize, u32);
 
@@ -84,45 +86,15 @@ fn interp(pts: &[(f32, f32)], v: f32, key: impl Fn(&(f32, f32)) -> f32, val: imp
     val(pts.last().unwrap())
 }
 
-/// Carattere ridotto per la ricerca senza distinzione fra maiuscole e minuscole (un solo carattere).
-fn fold(c: char) -> char {
-    let mut l = c.to_lowercase();
-    match (l.next(), l.next()) {
-        (Some(x), None) => x,
-        _ => c,
-    }
-}
-
-/// Occorrenze di `query` nei pezzi (maiuscole = minuscole): (pezzo, inizio, lunghezza) in UTF-16.
-pub fn find_all(pieces: &[&str], query: &str) -> Vec<(usize, u32, u32)> {
-    let q: Vec<char> = query.chars().map(fold).collect();
+/// Occorrenze nei pezzi: (pezzo, inizio, lunghezza) in UTF-16, al massimo `MAX_MATCHES`.
+pub fn find_all(pieces: &[&str], searcher: &Searcher) -> Vec<(usize, u32, u32)> {
     let mut out = Vec::new();
-    if q.is_empty() {
-        return out;
-    }
     for (p, text) in pieces.iter().enumerate() {
-        let chars: Vec<char> = text.chars().collect();
-        if chars.len() < q.len() {
-            continue;
+        let room = MAX_MATCHES - out.len();
+        if room == 0 {
+            break;
         }
-        // Scostamento UTF-16 di ogni carattere.
-        let mut offs = Vec::with_capacity(chars.len() + 1);
-        let mut o = 0u32;
-        for c in &chars {
-            offs.push(o);
-            o += c.len_utf16() as u32;
-        }
-        offs.push(o);
-        let folded: Vec<char> = chars.iter().map(|&c| fold(c)).collect();
-        let mut k = 0;
-        while k + q.len() <= folded.len() {
-            if folded[k..k + q.len()] == q[..] {
-                out.push((p, offs[k], offs[k + q.len()] - offs[k]));
-                k += q.len();
-            } else {
-                k += 1;
-            }
-        }
+        out.extend(searcher.find_in_utf16(text, room).into_iter().map(|(s, n)| (p, s, n)));
     }
     out
 }
@@ -242,10 +214,11 @@ mod tests {
     #[test]
     fn search_is_case_insensitive_and_utf16() {
         let pieces = ["Città e CITTÀ", "nulla", "😀città"];
-        let m = find_all(&pieces, "città");
+        let s = |q: &str| Searcher::new(q, Default::default()).unwrap().unwrap();
+        let m = find_all(&pieces, &s("città"));
         assert_eq!(m, vec![(0, 0, 5), (0, 8, 5), (2, 2, 5)]);
-        assert!(find_all(&pieces, "").is_empty());
-        assert_eq!(find_all(&["aaaa"], "aa"), vec![(0, 0, 2), (0, 2, 2)], "occorrenze che non si sovrappongono");
+        assert!(Searcher::new("", Default::default()).unwrap().is_none());
+        assert_eq!(find_all(&["aaaa"], &s("aa")), vec![(0, 0, 2), (0, 2, 2)], "occorrenze che non si sovrappongono");
     }
 
     #[test]

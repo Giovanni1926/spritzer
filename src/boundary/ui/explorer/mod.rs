@@ -28,6 +28,7 @@ mod sql_panel;
 mod sql_complete;
 mod sql_hooks;
 mod sql_schema;
+mod sql_table_popup;
 
 use crate::entity::doc_tabs::{DocSet, TabKey, Tabs};
 use crate::entity::file_tree as tree;
@@ -276,6 +277,8 @@ enum Drag {
     Row,
     /// Selezione o pollice nell'anteprima Markdown (lo gestisce `preview`).
     Preview,
+    /// Selezione nel popup della struttura di una tabella (`sql_table_popup`).
+    TablePopup,
 }
 
 /// Azione della sezione SESSIONI da eseguire in `App` (aprire terminali è compito suo).
@@ -404,6 +407,10 @@ pub struct Explorer {
     /// Definizione chiesta dal menu dell'explorer del database: connessione e file in cui
     /// inserirla quando arriva.
     def_wait: Option<(String, PathBuf)>,
+    /// Popup della struttura di una tabella (`Ctrl+click` nell'editor SQL, `sql_table_popup.rs`)
+    /// e parola sotto il mouse con `Ctrl` premuto.
+    table_popup: Option<sql_table_popup::TablePopup>,
+    ctrl_link: Option<sql_table_popup::CtrlLink>,
     /// Console momentanee messe via (non in una tab: cambio di workspace): restano in memoria
     /// finché l'app è aperta, si riprendono dal menu «Strumenti» o tornando al workspace in cui
     /// erano aperte.
@@ -460,6 +467,8 @@ impl Explorer {
             complete: None,
             complete_wait: None,
             def_wait: None,
+            table_popup: None,
+            ctrl_link: None,
             consoles: Vec::new(),
             console_numbers: Default::default(),
             tabs: Tabs::default(),
@@ -632,6 +641,7 @@ impl Explorer {
         }
         self.completion_arrived();
         self.definition_arrived();
+        self.table_popup_arrived();
     }
 
     /// Esegue l'istruzione sotto il cursore, la selezione o (`all`) tutto il file `.sql` sulla
@@ -1739,6 +1749,9 @@ impl Explorer {
         if !self.visible || !self.own(x, y) {
             return 0;
         }
+        if let Some(k) = self.table_popup_hover_key(x, y) {
+            return k;
+        }
         if let Some(i) = self.row_at(x, y) {
             return 10_000 + i as u32;
         }
@@ -1781,6 +1794,9 @@ impl Explorer {
                         Btn::FindPrev => 12,
                         Btn::FindNext => 13,
                         Btn::FindClose => 14,
+                        Btn::FindCase => 15,
+                        Btn::FindWord => 16,
+                        Btn::FindRegex => 17,
                     };
             }
             let near = |t: Option<Rect>| t.is_some_and(|t| Rect::new(t.x - 4.0, t.y - 4.0, t.w + 8.0, t.h + 8.0).contains(x, y));
@@ -1817,6 +1833,9 @@ impl Explorer {
         if !self.own(x, y) && self.drag != Drag::Schema {
             return None;
         }
+        if let Some(c) = self.table_popup_cursor(x, y) {
+            return Some(c);
+        }
         if let Some(h) = self.strip_hit(x, y) {
             return Some(if h == StripHit::Empty { CursorKind::Arrow } else { CursorKind::Hand });
         }
@@ -1835,6 +1854,9 @@ impl Explorer {
                 return Some(if p.clickable(x, y) { CursorKind::Hand } else { CursorKind::Arrow });
             }
             if e.button_at(r, x, y).is_some() {
+                return Some(CursorKind::Hand);
+            }
+            if self.ctrl_link_cursor(x, y) {
                 return Some(CursorKind::Hand);
             }
             if e.over_text(x, y) || e.over_find_field(x, y) {
@@ -1918,6 +1940,9 @@ impl Explorer {
                     Btn::FindPrev => "Occorrenza precedente (Shift+F3)",
                     Btn::FindNext => "Occorrenza successiva (F3)",
                     Btn::FindClose => "Chiudi la ricerca (Esc)",
+                    Btn::FindCase => "Maiuscole/minuscole (Alt+C)",
+                    Btn::FindWord => "Parola intera (Alt+W)",
+                    Btn::FindRegex => "Espressione regolare (Alt+R)",
                 };
                 return Some((rect, tr(text).into()));
             }
@@ -1950,6 +1975,10 @@ impl Explorer {
         if !self.visible {
             return false;
         }
+        // Popup della struttura di una tabella: dentro è suo, fuori si chiude.
+        if self.table_popup_click(x, y) {
+            return true;
+        }
         // Un click sulla riga in linea la mantiene; fuori dalla riga la annulla (Invio conferma).
         if self.inline_row_rect().is_some_and(|r| r.contains(x, y)) {
             if let Some(r) = &mut self.renaming {
@@ -1979,6 +2008,10 @@ impl Explorer {
             return true;
         }
         if let Some(er) = self.editor_rect().filter(|r| r.contains(x, y)) {
+            // Ctrl+click sul nome di una tabella nell'editor SQL: popup con la sua struttura.
+            if self.ctrl_click(x, y) {
+                return true;
+            }
             return self.click_editor(er, x, y);
         }
         if self.refresh_button().contains(x, y) {
@@ -2119,6 +2152,9 @@ impl Explorer {
         if !self.visible || !self.own(x, y) {
             return false;
         }
+        if self.table_popup_over(x, y) {
+            return true;
+        }
         // Secondo click rapido sulla barra delle tab: ignorato (non chiude la tab che ha preso il
         // posto di quella chiusa col primo).
         if self.strip_hit(x, y).is_some() {
@@ -2201,9 +2237,15 @@ impl Explorer {
                 self.editor.as_mut()?.preview_mouse_drag(x, y);
                 Some(false)
             }
+            Drag::TablePopup => {
+                self.table_popup_drag(x, y);
+                Some(false)
+            }
             Drag::None => {
+                // Con Ctrl premuto la parola sotto il mouse può diventare un link.
+                let link = self.ctrl_link_update();
                 let k = self.hover_key_at(x, y);
-                if k == self.hover_key {
+                if k == self.hover_key && !link {
                     return None;
                 }
                 self.hover_key = k;
@@ -2215,7 +2257,8 @@ impl Explorer {
     /// Il mouse è uscito dalla finestra: toglie gli effetti hover. true = ridisegnare.
     pub fn mouse_leave(&mut self) -> bool {
         self.hover = None;
-        std::mem::replace(&mut self.hover_key, 0) != 0
+        let link = self.ctrl_link.take().is_some_and(|l| l.target.is_some());
+        (std::mem::replace(&mut self.hover_key, 0) != 0) | link
     }
 
     /// Fine trascinamento. `Some(true)` = larghezza cambiata o file aperto (salvare la config e
@@ -2244,10 +2287,28 @@ impl Explorer {
         Some(opened || matches!(d, Drag::Resize { .. }))
     }
 
+    /// Rotella orizzontale (touchpad, inclinazione): `delta` come Maiusc+rotella.
+    pub fn hwheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
+        if !self.visible || !self.own(x, y) || self.strip_hit(x, y).is_some() {
+            return false;
+        }
+        if self.table_popup_wheel(x, y, delta, true) {
+            return true;
+        }
+        if self.editor_rect().is_some_and(|r| r.contains(x, y)) {
+            self.wheel_in_editor(x, y, delta, true);
+            return true;
+        }
+        false
+    }
+
     /// Rotella (coordinate client in DIP). Restituisce true se l'ha gestita.
     pub fn wheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
         if !self.visible || !self.own(x, y) {
             return false;
+        }
+        if self.table_popup_wheel(x, y, delta, mods().shift) {
+            return true;
         }
         if self.strip_hit(x, y).is_some() {
             return true;
@@ -2256,23 +2317,34 @@ impl Explorer {
             return true;
         }
         if self.editor_rect().is_some_and(|r| r.contains(x, y)) {
+            self.wheel_in_editor(x, y, delta, mods().shift);
+            return true;
+        }
+        self.wheel_side(x, y, delta)
+    }
+
+    /// Rotella sull'area dell'editor (immagine, diff, SQL, testo, anteprima).
+    fn wheel_in_editor(&mut self, x: f32, y: f32, delta: i32, shift: bool) {
+        {
             if let Some(v) = &mut self.image {
-                v.wheel(delta, mods().shift);
-                return true;
+                v.wheel(delta, shift);
+                return;
             }
             if let Some(v) = &mut self.diff {
-                v.wheel(delta, mods().shift);
-                return true;
+                v.wheel(delta, shift);
+                return;
             }
             if let Some(e) = &mut self.editor {
-                let shift = mods().shift;
                 if e.sql.as_deref_mut().is_some_and(|p| p.wheel(x, y, delta, shift)) {
-                    return true;
+                    return;
                 }
                 e.wheel(x, y, delta, shift);
             }
-            return true;
         }
+    }
+
+    /// Rotella su git, sessioni o albero.
+    fn wheel_side(&mut self, x: f32, y: f32, delta: i32) -> bool {
         let gr = self.git_rect();
         if gr.contains(x, y) {
             if let Some(g) = &mut self.git {
@@ -2353,6 +2425,10 @@ impl Explorer {
         }
         if !self.focus_editor() {
             return None;
+        }
+        // Popup della struttura di una tabella: Esc, Ctrl+C, scorrimento, Indietro.
+        if let Some(r) = self.table_popup_key(vk) {
+            return Some(r);
         }
         let m = mods();
         // Lista del completamento SQL aperta: frecce, Tab/Invio, Esc.
@@ -2700,6 +2776,7 @@ impl Explorer {
                     p.draw_results(d, results, t, hover, focused);
                 }
             }
+            self.draw_ctrl_link(d, t);
             self.draw_schema(d, t);
             self.draw_strip(d, t);
             let er = self.doc_rect().unwrap_or(panel);
@@ -2725,6 +2802,7 @@ impl Explorer {
             git_section::draw_git_section(d, t, self.git_rect(), g, sel.as_deref(), self.hover);
         }
         self.draw_completion(d, t);
+        self.draw_table_popup(d, t);
         self.update_caret();
     }
 

@@ -482,10 +482,12 @@ impl Handler for App {
     fn handle(&mut self, ev: Event) -> Reply {
         match &ev {
             Event::KeyDown { mods, .. }
+            | Event::KeyUp { mods, .. }
             | Event::MouseDown { mods, .. }
             | Event::MouseUp { mods, .. }
             | Event::MouseMove { mods, .. }
-            | Event::Wheel { mods, .. } => self.mods = *mods,
+            | Event::Wheel { mods, .. }
+            | Event::HWheel { mods, .. } => self.mods = *mods,
             _ => {}
         }
         if matches!(ev, Event::MouseDown { double: false, .. }) {
@@ -595,7 +597,18 @@ impl Handler for App {
             Event::ImeChar(unit) => self.ime_char(unit),
             Event::KeyDown { key, .. } => {
                 self.tooltip_hide(true);
+                // Ctrl premuto: il nome di tabella sotto il mouse nell'editor SQL diventa un link.
+                if key == crate::entity::keys::VK_CONTROL && self.explorer.ctrl_changed() {
+                    self.invalidate();
+                }
                 self.on_key_down(key);
+            }
+            // Solo Ctrl interessa; il resto va al sistema (Alt per il menu, F10).
+            Event::KeyUp { key, .. } => {
+                if key == crate::entity::keys::VK_CONTROL && self.explorer.ctrl_changed() {
+                    self.invalidate();
+                }
+                return Reply::Default;
             }
             Event::Char { unit, sys } => self.on_char(unit, sys),
             Event::MouseMove { x, y, .. } => {
@@ -636,6 +649,21 @@ impl Handler for App {
                 self.tooltip_hide(true);
                 let (x, y) = self.dip(x, y);
                 self.on_wheel(delta, x, y);
+            }
+            Event::HWheel { delta, x, y, .. } => {
+                // Solo l'explorer scorre di lato; menu, pannelli e terminali la ignorano.
+                if self.menu.is_none()
+                    && self.launcher.is_none()
+                    && self.settings.is_none()
+                    && !self.usage_panel.is_open()
+                    && !self.browser_errors.is_open()
+                    && !self.subs.panel.is_open()
+                {
+                    let (x, y) = self.dip(x, y);
+                    if self.explorer.hwheel(x, y, delta) {
+                        self.invalidate();
+                    }
+                }
             }
             Event::MouseLeave => {
                 self.tooltip_leave();

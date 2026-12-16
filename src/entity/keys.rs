@@ -6,6 +6,7 @@
 
 pub const VK_TAB: u16 = 0x09;
 pub const VK_RETURN: u16 = 0x0D;
+pub const VK_CONTROL: u16 = 0x11;
 pub const VK_ESCAPE: u16 = 0x1B;
 pub const VK_SPACE: u16 = 0x20;
 pub const VK_PRIOR: u16 = 0x21;

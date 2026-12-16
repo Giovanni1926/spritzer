@@ -13,6 +13,7 @@ use crate::entity::text::buffer::{Buffer, Kind as EditKind, Pos, TAB, char_cols,
 use super::api_form::ApiForm;
 use super::sql_panel::{self, SqlPanel};
 use super::preview::Preview;
+use crate::entity::text::search::{MAX_MATCHES, Opts, Searcher};
 use crate::entity::text::syntax::{self, Lang, State};
 use crate::entity::layout::Rect;
 use crate::boundary::platform::clipboard;
@@ -51,6 +52,10 @@ pub enum Btn {
     FindPrev,
     FindNext,
     FindClose,
+    /// Opzioni della ricerca: maiuscole/minuscole, parola intera, espressione regolare.
+    FindCase,
+    FindWord,
+    FindRegex,
 }
 
 /// Esito di un tasto premuto con l'editor attivo.
@@ -86,8 +91,50 @@ pub struct Find {
     pub active: bool,
     /// Cerca nell'anteprima Markdown invece che nel testo.
     pub preview: bool,
-    /// (versione del testo, query, occorrenze) per il contatore.
-    count: Option<(u64, String, usize)>,
+    /// (versione del testo, generazione della ricerca, occorrenze) per il contatore.
+    count: Option<(u64, u64, usize)>,
+    /// Ricerca compilata (None con query vuota o regex non valida) e il suo errore.
+    pub searcher: Option<Searcher>,
+    pub error: Option<String>,
+    /// Cambia a ogni ricompilazione (query o opzioni diverse).
+    pub generation: u64,
+    built: Option<(String, Opts)>,
+}
+
+/// Opzioni della ricerca, ricordate fra un file e l'altro per tutta la sessione (bit: 1 = maiuscole,
+/// 2 = parola intera, 4 = regex).
+static FIND_OPTS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static FIND_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn find_opts() -> Opts {
+    let b = FIND_OPTS.load(std::sync::atomic::Ordering::Relaxed);
+    Opts { case_sensitive: b & 1 != 0, whole_word: b & 2 != 0, regex: b & 4 != 0 }
+}
+
+fn toggle_find_opt(bit: u8) {
+    FIND_OPTS.fetch_xor(bit, std::sync::atomic::Ordering::Relaxed);
+}
+
+impl Find {
+    /// Ricompila la ricerca se la query o le opzioni sono cambiate (una sola volta per cambio).
+    fn sync(&mut self) {
+        let o = find_opts();
+        if self.built.as_ref().is_some_and(|(q, b)| *q == self.query && *b == o) {
+            return;
+        }
+        match Searcher::new(&self.query, o) {
+            Ok(s) => {
+                self.searcher = s;
+                self.error = None;
+            }
+            Err(e) => {
+                self.searcher = None;
+                self.error = Some(e);
+            }
+        }
+        self.generation = FIND_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.built = Some((self.query.clone(), o));
+    }
 }
 
 /// Geometria dell'ultimo disegno (per mouse e scorrimento).
@@ -98,6 +145,10 @@ pub struct Geo {
     pub gutter: f32,
     pub line_h: f32,
     pub cw: f32,
+    /// Corpo del font del testo (zoom compreso) e altezza dei caratteri: per scrivere sopra il
+    /// testo allo stesso modo (suggerimento in linea del completamento SQL).
+    pub pt: f32,
+    pub ch: f32,
     pub preview: Rect,
     pub find: Rect,
     pub max_x: f32,
@@ -115,7 +166,7 @@ pub fn zero() -> Rect {
 impl Default for Geo {
     fn default() -> Self {
         let z = zero();
-        Self { text: z, gutter: 0.0, line_h: 0.0, cw: 0.0, preview: z, find: z, max_x: 0.0, max_y: 0.0, vthumb: None, hthumb: None }
+        Self { text: z, gutter: 0.0, line_h: 0.0, cw: 0.0, pt: 0.0, ch: 0.0, preview: z, find: z, max_x: 0.0, max_y: 0.0, vthumb: None, hthumb: None }
     }
 }
 
@@ -505,6 +556,9 @@ impl Editor {
             (Btn::FindClose, Rect::new(r - 24.0, y, 24.0, h), "✕"),
             (Btn::FindNext, Rect::new(r - 52.0, y, 24.0, h), "↓"),
             (Btn::FindPrev, Rect::new(r - 78.0, y, 24.0, h), "↑"),
+            (Btn::FindRegex, Rect::new(r - 106.0, y, 24.0, h), ".*"),
+            (Btn::FindWord, Rect::new(r - 132.0, y, 24.0, h), "ab"),
+            (Btn::FindCase, Rect::new(r - 158.0, y, 24.0, h), "Aa"),
         ]
     }
 
@@ -531,7 +585,7 @@ impl Editor {
 
     /// Il punto è nel campo di ricerca?
     pub fn over_find_field(&self, x: f32, y: f32) -> bool {
-        self.find.is_some() && self.geo.find.contains(x, y) && x < self.geo.find.x + self.geo.find.w - 90.0
+        self.find.is_some() && self.geo.find.contains(x, y) && x < self.geo.find.x + self.geo.find.w - 170.0
     }
 
     /// Posizione nel testo sotto il punto (anche fuori dall'area: si limita ai bordi).
@@ -617,18 +671,19 @@ impl Editor {
     }
 
     fn find_step(&mut self, forward: bool) {
-        let Some(f) = &self.find else { return };
+        let Some(f) = &mut self.find else { return };
+        f.sync();
         if f.preview {
-            let q = f.query.clone();
             if let Some(p) = &mut self.preview {
-                p.set_query(&q);
+                p.set_query(&f.query, f.searcher.as_ref(), f.generation);
                 p.find_step(forward);
             }
             return;
         }
+        let Some(s) = &f.searcher else { return };
         let (a, b) = self.buf.sel();
         let from = if forward { b } else { a };
-        if let Some((s, e)) = self.buf.find(&f.query, from, forward) {
+        if let Some((s, e)) = self.buf.find(s, from, forward) {
             self.buf.anchor = s;
             self.buf.cursor = e;
             self.buf.goal = None;
@@ -638,16 +693,17 @@ impl Editor {
 
     /// Ricerca incrementale mentre si scrive la query.
     fn find_incremental(&mut self) {
-        let Some(f) = &self.find else { return };
+        let Some(f) = &mut self.find else { return };
+        f.sync();
         if f.preview {
-            let q = f.query.clone();
             if let Some(p) = &mut self.preview {
-                p.set_query(&q);
+                p.set_query(&f.query, f.searcher.as_ref(), f.generation);
             }
             return;
         }
+        let Some(s) = &f.searcher else { return };
         let (a, _) = self.buf.sel();
-        if let Some((s, e)) = self.buf.find(&f.query, a, true) {
+        if let Some((s, e)) = self.buf.find(s, a, true) {
             self.buf.anchor = s;
             self.buf.cursor = e;
             self.ensure_visible();
@@ -703,7 +759,7 @@ impl Editor {
             self.mode = Mode::Edit;
         }
         let sel = if preview { self.preview.as_ref().map(Preview::selected_text).unwrap_or_default() } else { self.buf.selected_text() };
-        let f = self.find.get_or_insert(Find { query: String::new(), active: true, preview, count: None });
+        let f = self.find.get_or_insert(Find { query: String::new(), active: true, preview, count: None, searcher: None, error: None, generation: 0, built: None });
         f.active = true;
         if f.preview != preview {
             f.preview = preview;
@@ -712,8 +768,31 @@ impl Editor {
         if !sel.is_empty() && !sel.contains('\n') {
             f.query = sel;
         }
+        self.find_incremental_if(preview);
+    }
+
+    fn find_incremental_if(&mut self, preview: bool) {
         if preview {
             self.find_incremental();
+        } else if let Some(f) = &mut self.find {
+            f.sync();
+        }
+    }
+
+    /// Attiva/disattiva un'opzione della ricerca e la rilancia.
+    fn toggle_find(&mut self, bit: u8) {
+        toggle_find_opt(bit);
+        self.find_incremental();
+    }
+
+    /// L'opzione è attiva (per il pulsante nella barra e per il tooltip).
+    pub fn find_opt_on(b: Btn) -> bool {
+        let o = find_opts();
+        match b {
+            Btn::FindCase => o.case_sensitive,
+            Btn::FindWord => o.whole_word,
+            Btn::FindRegex => o.regex,
+            _ => false,
         }
     }
 
@@ -728,6 +807,9 @@ impl Editor {
             Btn::FindPrev => self.find_step(false),
             Btn::FindNext => self.find_step(true),
             Btn::FindClose => self.find = None,
+            Btn::FindCase => self.toggle_find(1),
+            Btn::FindWord => self.toggle_find(2),
+            Btn::FindRegex => self.toggle_find(4),
             Btn::Save | Btn::Close => {}
         }
     }
@@ -735,6 +817,19 @@ impl Editor {
     /// Tasto premuto (codice virtuale) con l'editor attivo.
     pub fn key(&mut self, vk: u16, ctrl: bool, shift: bool, alt: bool) -> KeyOut {
         self.note = None;
+        // Opzioni della ricerca con la barra in scrittura: Alt+C maiuscole, Alt+W parola, Alt+R regex.
+        if alt && !ctrl && self.find.as_ref().is_some_and(|f| f.active) {
+            let bit = match vk {
+                0x43 => 1,
+                0x57 => 2,
+                0x52 => 4,
+                _ => 0,
+            };
+            if bit != 0 {
+                self.toggle_find(bit);
+                return KeyOut::Done;
+            }
+        }
         // AltGr (= Ctrl+Alt) produce caratteri: [ ] { } @ # sulla tastiera italiana.
         if ctrl && alt {
             return KeyOut::Char;
@@ -778,7 +873,10 @@ impl Editor {
                         self.find_incremental();
                     }
                 }
-                0x41 if ctrl => f.query.clear(),
+                0x41 if ctrl => {
+                    f.query.clear();
+                    self.find_incremental();
+                }
                 0x09 => f.active = false,
                 _ if ctrl => {}
                 0x20 | 0x30..=0x5A | 0x60..=0x6F | 0xBA..=0xE2 => return KeyOut::Char,
@@ -1253,14 +1351,15 @@ impl Editor {
         // Nell'anteprima: occorrenza corrente e totale.
         let in_preview = find.preview.then(|| self.preview.as_ref().map_or((0, 0), Preview::find_count));
         if in_preview.is_none() {
-            let fresh = find.count.as_ref().is_some_and(|(v, q, _)| *v == version && *q == find.query);
+            find.sync();
+            let fresh = find.count.as_ref().is_some_and(|(v, g, _)| *v == version && *g == find.generation);
             if !fresh {
-                let n: usize = (0..self.buf.lines.len()).map(|i| self.buf.line_hits(i, &find.query).len()).sum();
-                find.count = Some((version, find.query.clone(), n));
+                let n: usize = find.searcher.as_ref().map_or(0, |s| (0..self.buf.lines.len()).map(|i| self.buf.line_hits(i, s).len()).sum());
+                find.count = Some((version, find.generation, n.min(MAX_MATCHES)));
             }
         }
         let count = in_preview.map_or_else(|| find.count.as_ref().map_or(0, |c| c.2), |(_, n)| n);
-        let field = Rect::new(f.x + 10.0, f.y + 5.0, (f.w - 190.0).max(60.0), f.h - 10.0);
+        let field = Rect::new(f.x + 10.0, f.y + 5.0, (f.w - 310.0).max(60.0), f.h - 10.0);
         d.fill(field.x, field.y, field.w, field.h, hex(t.bg));
         d.outline(field.x, field.y, field.w, field.h, hex(if find.active { t.accent } else { t.surface }), 1.0);
         let placeholder = if find.preview { "Cerca nell'anteprima" } else { "Cerca nel file" };
@@ -1271,7 +1370,9 @@ impl Editor {
             let w = if find.query.is_empty() { 0.0 } else { d.r.ui_text_width(&find.query) };
             d.fill((field.x + 8.0 + w).min(field.x + field.w - 4.0), field.y + 4.0, 1.5, field.h - 8.0, hex(t.fg));
         }
-        let label = if find.query.is_empty() {
+        let label = if find.error.is_some() {
+            crate::entity::i18n::tr("regex non valida").to_string()
+        } else if find.query.is_empty() {
             String::new()
         } else if count == 0 {
             "nessun risultato".into()
@@ -1282,15 +1383,31 @@ impl Editor {
         } else {
             crate::entity::i18n::fill("{} risultati", &[&count.to_string()])
         };
-        let lc = if count == 0 && !find.query.is_empty() { t.err } else { t.muted };
-        d.ui_text(&label, field.x + field.w + 10.0, f.y + 8.0, 100.0, 18.0, hex(lc));
-        for (_, r, label) in self.find_buttons(f) {
+        let lc = if find.error.is_some() || (count == 0 && !find.query.is_empty()) { t.err } else { t.muted };
+        d.ui_text(&label, field.x + field.w + 10.0, f.y + 8.0, 110.0, 18.0, hex(lc));
+        for (b, r, label) in self.find_buttons(f) {
             let hov = hover.is_some_and(|(x, y)| r.contains(x, y));
-            if hov {
+            let on = Self::find_opt_on(b);
+            if on {
+                d.fill(r.x, r.y, r.w, r.h, hex(t.accent).with_alpha(0.25));
+                d.outline(r.x, r.y, r.w, r.h, hex(t.accent), 1.0);
+            } else if hov {
                 d.fill(r.x, r.y, r.w, r.h, hex(t.surface));
             }
             let lw = d.r.ui_text_width(label);
-            d.icon(label, r.x + (r.w - lw) / 2.0, r.y + 2.0, r.w, r.h, hex(if hov { t.fg } else { t.muted }));
+            let color = hex(if on || hov { t.fg } else { t.muted });
+            if matches!(b, Btn::FindCase | Btn::FindWord | Btn::FindRegex) {
+                d.ui_text(label, r.x + (r.w - lw) / 2.0, r.y + 2.0, r.w, r.h, color);
+                if b == Btn::FindWord {
+                    // Sottolineatura a parentesi: la parola è delimitata.
+                    let (x0, x1, y) = (r.x + (r.w - lw) / 2.0, r.x + (r.w + lw) / 2.0, r.y + r.h - 5.0);
+                    d.fill(x0, y, x1 - x0, 1.0, color);
+                    d.fill(x0, y - 2.0, 1.0, 3.0, color);
+                    d.fill(x1 - 1.0, y - 2.0, 1.0, 3.0, color);
+                }
+            } else {
+                d.icon(label, r.x + (r.w - lw) / 2.0, r.y + 2.0, r.w, r.h, color);
+            }
         }
     }
 
@@ -1358,6 +1475,8 @@ impl Editor {
         self.geo.gutter = gutter;
         self.geo.line_h = lh;
         self.geo.cw = cw;
+        self.geo.pt = pt;
+        self.geo.ch = ch;
         self.geo.max_x = max_x;
         self.geo.max_y = max_y;
 
@@ -1374,7 +1493,7 @@ impl Editor {
         let ty = (lh - ch) / 2.0;
         let vis0 = (self.scroll_x / cw) as usize;
         let vis1 = vis0 + (text_w / cw) as usize + 2;
-        let query = self.find.as_ref().filter(|f| !f.preview).map(|f| f.query.clone()).filter(|q| !q.is_empty());
+        let query = self.find.as_ref().filter(|f| !f.preview).and_then(|f| f.searcher.as_ref());
 
         for i in first..last {
             let y = area.y + i as f32 * lh - self.scroll_y;
@@ -1383,10 +1502,10 @@ impl Editor {
                 d.fill(area.x, y, area.w, lh, hex(t.surface).with_alpha(if focused { 0.55 } else { 0.3 }));
             }
             d.push_clip(x_text, area.y, (area.w - gutter).max(0.0), area.h);
-            if let Some(q) = &query {
-                for h in self.buf.line_hits(i, q) {
-                    let c0 = vcol(line, h);
-                    let c1 = vcol(line, h + q.len());
+            if let Some(q) = query {
+                for (h0, h1) in self.buf.line_hits(i, q) {
+                    let c0 = vcol(line, h0);
+                    let c1 = vcol(line, h1);
                     d.fill(tx0 + c0 as f32 * cw, y + 1.0, (c1 - c0) as f32 * cw, lh - 2.0, hex(t.warn).with_alpha(0.28));
                 }
             }

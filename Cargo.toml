@@ -39,6 +39,9 @@ base64 = "0.23"
 resvg = { package = "merman-resvg", version = "=0.50.1", default-features = false, features = ["text", "system-fonts"] }
 # WSDL dell'API explorer (src/entity/soap.rs): già nel grafo tramite resvg/usvg.
 roxmltree = "0.21"
+# Ricerca nei file con espressioni regolari (src/entity/text/search.rs): regex-lite è piccola (niente
+# tabelle Unicode), coerente con l'obiettivo di poca memoria e poco spazio su disco.
+regex-lite = "0.1"
 # Query SQL via ODBC (src/boundary/system/sql.rs): driver manager di sistema (odbc32.dll su
 # Windows, unixODBC/iODBC altrove), API sincrona e in UTF-16 su Windows. Senza le feature di
 # default: `prompt` porterebbe winit per il dialogo di connessione del driver.

@@ -24,6 +24,7 @@ use crate::entity::layout::Rect;
 use crate::entity::text::buffer::{TAB, char_cols};
 use crate::entity::text::markdown::{self, AlertKind, Align, Block, Img, Inline, Node, Table};
 use crate::entity::text::md_view::{self, LineMap, Pos};
+use crate::entity::text::search::Searcher;
 use crate::entity::text::syntax::{self, Lang, State, Tok};
 use crate::entity::theme::Theme;
 use std::collections::HashMap;
@@ -157,6 +158,23 @@ struct Region {
 impl Region {
     fn max_scroll(&self) -> f32 {
         (self.content_w - self.w).max(0.0)
+    }
+
+    /// Larghezza del pollice della barra orizzontale.
+    fn thumb_w(&self) -> f32 {
+        (self.w * self.w / self.content_w.max(1.0)).max(24.0).min(self.w)
+    }
+
+    /// Ascissa del pollice rispetto al bordo sinistro del riquadro.
+    fn thumb_x(&self) -> f32 {
+        let m = self.max_scroll();
+        if m <= 0.0 { 0.0 } else { (self.w - self.thumb_w()) * self.scroll / m }
+    }
+
+    /// Scorrimento corrispondente a un pollice con il bordo sinistro in `x` (relativo al riquadro).
+    fn scroll_for_thumb(&self, x: f32) -> f32 {
+        let track = (self.w - self.thumb_w()).max(1.0);
+        (x / track * self.max_scroll()).clamp(0.0, self.max_scroll())
     }
 }
 
@@ -719,6 +737,9 @@ fn body_h(size: f32) -> f32 {
 /// Ricerca nell'anteprima.
 struct Find {
     query: String,
+    /// Generazione della ricerca compilata (query + opzioni): cambia se cambia una delle due.
+    generation: u64,
+    searcher: Option<Searcher>,
     hits: Vec<(usize, u32, u32)>,
     cur: usize,
     /// Generazione dell'impaginazione su cui sono calcolate le occorrenze.
@@ -732,6 +753,8 @@ enum Press {
     Select { x: f32, y: f32, moved: bool, link: Option<String>, toggle: Option<usize> },
     /// Pollice della barra verticale: scarto dal bordo del pollice.
     Thumb { off: f32 },
+    /// Pollice della barra orizzontale di un riquadro: indice del riquadro e scarto dal bordo sinistro.
+    HThumb { region: usize, off: f32 },
 }
 
 pub struct Preview {
@@ -954,6 +977,16 @@ impl Preview {
         (link, p.toggle)
     }
 
+    /// Riquadro la cui barra orizzontale (sotto il riquadro) sta sotto il punto.
+    fn hbar_at(&self, sx: f32, sy: f32) -> Option<usize> {
+        if !self.area.contains(sx, sy) || self.over_vbar(sx) {
+            return None;
+        }
+        let (ox, oy) = self.origin();
+        let (dx, dy) = (sx - ox, sy - oy);
+        self.regions.iter().position(|g| g.max_scroll() > 0.0 && dx >= g.x && dx <= g.x + g.w && dy >= g.y + g.h && dy <= g.y + g.h + HBAR)
+    }
+
     fn over_vbar(&self, x: f32) -> bool {
         self.max_scroll() > 0.0 && x >= self.area.x + self.area.w - VBAR
     }
@@ -993,6 +1026,21 @@ impl Preview {
             self.press = Some(Press::Thumb { off });
             return;
         }
+        if let Some(i) = self.hbar_at(x, y) {
+            let (ox, _) = self.origin();
+            let g = &mut self.regions[i];
+            let rel = x - ox - g.x;
+            let (tx, tw) = (g.thumb_x(), g.thumb_w());
+            if rel >= tx && rel <= tx + tw {
+                self.press = Some(Press::HThumb { region: i, off: rel - tx });
+            } else {
+                // Click sulla guida: una pagina verso il click, poi il pollice si può trascinare.
+                let page = g.w * 0.9;
+                g.scroll = (g.scroll + if rel < tx { -page } else { page }).clamp(0.0, g.max_scroll());
+                self.press = None;
+            }
+            return;
+        }
         let (link, toggle) = self.target_at(x, y);
         if let Some(p) = self.hit(x, y) {
             self.sel = match (shift, self.sel) {
@@ -1007,6 +1055,12 @@ impl Preview {
     pub fn mouse_drag(&mut self, x: f32, y: f32) {
         match self.press.clone() {
             Some(Press::Thumb { off }) => self.drag_thumb(y, off),
+            Some(Press::HThumb { region, off }) => {
+                let (ox, _) = self.origin();
+                if let Some(g) = self.regions.get_mut(region) {
+                    g.scroll = g.scroll_for_thumb(x - ox - g.x - off);
+                }
+            }
             Some(Press::Select { x: x0, y: y0, moved, link, toggle }) => {
                 let moved = moved || (x - x0).abs() + (y - y0).abs() > 4.0;
                 self.press = Some(Press::Select { x: x0, y: y0, moved, link, toggle });
@@ -1101,6 +1155,8 @@ impl Preview {
                 g.scroll = (g.scroll + step).clamp(0.0, g.max_scroll());
                 return;
             }
+            // Fuori da tabelle e codice il testo va a capo: niente da scorrere di lato.
+            return;
         }
         self.scroll_by(step);
     }
@@ -1108,15 +1164,15 @@ impl Preview {
     // ---------- ricerca ----------
 
     /// Nuova query (ricerca incrementale): va alla prima occorrenza dalla cima della vista.
-    pub fn set_query(&mut self, q: &str) {
-        if self.find.as_ref().is_some_and(|f| f.query == q) {
+    pub fn set_query(&mut self, q: &str, searcher: Option<&Searcher>, generation: u64) {
+        if self.find.as_ref().is_some_and(|f| f.query == q && f.generation == generation) {
             return;
         }
         let texts: Vec<&str> = self.pieces.iter().map(|p| p.text.as_str()).collect();
-        let hits = md_view::find_all(&texts, q);
+        let hits = searcher.map_or_else(Vec::new, |s| md_view::find_all(&texts, s));
         let top = self.scroll - PAD;
         let cur = hits.iter().position(|h| self.pieces[h.0].y >= top).unwrap_or(0);
-        self.find = Some(Find { query: q.to_string(), hits, cur, stamp: self.stamp });
+        self.find = Some(Find { query: q.to_string(), generation, searcher: searcher.cloned(), hits, cur, stamp: self.stamp });
         self.reveal_current();
     }
 
@@ -1148,9 +1204,9 @@ impl Preview {
             return;
         }
         let texts: Vec<&str> = self.pieces.iter().map(|p| p.text.as_str()).collect();
-        let hits = md_view::find_all(&texts, &f.query);
+        let hits = f.searcher.as_ref().map_or_else(Vec::new, |s| md_view::find_all(&texts, s));
         let cur = f.cur.min(hits.len().saturating_sub(1));
-        self.find = Some(Find { query: f.query.clone(), hits, cur, stamp });
+        self.find = Some(Find { query: f.query.clone(), generation: f.generation, searcher: f.searcher.clone(), hits, cur, stamp });
     }
 
     /// Porta in vista l'occorrenza corrente (anche dentro un riquadro che scorre).
@@ -1336,9 +1392,8 @@ impl Preview {
             if g.max_scroll() <= 0.0 || !visible(g.y, g.h + HBAR) {
                 continue;
             }
-            let tw = (g.w * g.w / g.content_w).max(24.0);
-            let tx = ox + g.x + (g.w - tw) * g.scroll / g.max_scroll();
-            d.fill_round(tx, oy + g.y + g.h + 3.0, tw, 4.0, 2.0, hex(t.muted).with_alpha(0.45));
+            let hot = matches!(self.press, Some(Press::HThumb { region, .. }) if self.regions.get(region).is_some_and(|r| std::ptr::eq(r, g)));
+            d.fill_round(ox + g.x + g.thumb_x(), oy + g.y + g.h + 3.0, g.thumb_w(), 4.0, 2.0, hex(t.muted).with_alpha(if hot { 0.7 } else { 0.45 }));
         }
         // Barra di scorrimento verticale sottile.
         let total = self.height + 2.0 * PAD;
@@ -1355,6 +1410,19 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn region_thumb_maps_to_scroll() {
+        let g = Region { x: 0.0, y: 0.0, w: 200.0, h: 50.0, content_w: 400.0, scroll: 0.0 };
+        assert_eq!(g.max_scroll(), 200.0);
+        assert_eq!(g.thumb_w(), 100.0);
+        assert_eq!(g.thumb_x(), 0.0);
+        assert_eq!(g.scroll_for_thumb(50.0), 100.0, "metà corsa");
+        assert_eq!(g.scroll_for_thumb(500.0), 200.0, "fine corsa");
+        assert_eq!(g.scroll_for_thumb(-5.0), 0.0);
+        let g = Region { scroll: 200.0, ..g };
+        assert_eq!(g.thumb_x(), 100.0);
+    }
 
     #[test]
     fn picture_sizes_keep_ratio_and_fit() {
