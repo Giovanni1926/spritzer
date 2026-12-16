@@ -277,6 +277,13 @@ impl Window {
         super::confirm::message(self.0, "spritzer", crate::entity::i18n::tr_str(text), kind, colors)
     }
 
+    /// Domanda modale nei colori del tema con i pulsanti `labels` (da 1 a 3, tradotti; il primo
+    /// è il predefinito). Indice del pulsante scelto, `None` se annullata (Esc o chiusura).
+    pub fn choose(self, text: &str, labels: &[&str], colors: PromptColors) -> Option<usize> {
+        let labels = labels.iter().map(|l| crate::entity::i18n::tr_str(l).to_string()).collect();
+        super::confirm::choose(self.0, "spritzer", crate::entity::i18n::tr_str(text), labels, colors)
+    }
+
     /// Campo di testo modale nei colori del tema. `None` se annullato.
     pub fn prompt(self, title: &str, label: &str, initial: &str, colors: PromptColors) -> Option<String> {
         super::prompt::prompt(self.0, crate::entity::i18n::tr_str(title), crate::entity::i18n::tr_str(label), initial, colors, false)

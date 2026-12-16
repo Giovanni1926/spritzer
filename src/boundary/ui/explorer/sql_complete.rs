@@ -9,7 +9,8 @@ use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::es;
 use crate::entity::layout::Rect;
 use crate::entity::sql::{Script, split, statement_at};
-use crate::entity::sql_catalog::{CandKind, Candidate, Catalog, TableKind, Wanted, candidates, context, table_refs};
+use crate::boundary::ui::icons::object_color;
+use crate::entity::sql_catalog::{CandKind, Candidate, Catalog, Wanted, candidates, context, table_refs};
 use crate::entity::text::buffer::{Kind as EditKind, Pos, vcol};
 use crate::entity::theme::Theme;
 
@@ -159,8 +160,7 @@ impl Popup {
             }
             let (letter, color) = match c.kind {
                 CandKind::Column => ("c", t.muted),
-                CandKind::Table(TableKind::Table) => ("T", t.accent),
-                CandKind::Table(TableKind::View) => ("V", t.ok),
+                CandKind::Table(k) => (k.badge(), object_color(k, t)),
                 CandKind::Schema => ("S", t.warn),
             };
             let lw = d.r.etext_width(letter);
@@ -185,24 +185,33 @@ impl Popup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::sql_catalog::{Branch, Schemas, Tables};
+    use crate::entity::sql::Engine;
+    use crate::entity::sql_catalog::{Answer, Branch, Obj, ObjKind, Page, Schemas};
     use crate::entity::text::syntax::Lang;
 
     #[test]
     fn keys_move_and_accept_replaces_prefix() {
-        let mut cat = Catalog::new(Schemas { names: vec!["main".into()], default: "main".into() });
+        let mut cat = Catalog::new(Schemas { names: vec!["main".into()], default: "main".into(), engine: Engine::Sqlite });
         let mut e = Editor::scratch("select * from cl", Lang::Sql, false);
         e.buf.cursor = Pos::new(0, 16);
         e.buf.anchor = e.buf.cursor;
-        // Tabelle non ancora lette: niente lista, ma si sa cosa chiedere.
+        // Nomi non ancora letti: niente lista, ma si sa cosa chiedere (quelli che iniziano con «cl»).
         let mut wanted = Wanted::default();
         assert!(Popup::compute(&e, &cat, ('"', '"'), Script::Plain, &mut wanted).is_none());
-        assert_eq!(wanted.unread, [Branch::Tables { schema: "main".into() }]);
-        cat.set_tables("main", Tables { rows: vec![("clienti".into(), TableKind::Table), ("conti".into(), TableKind::Table)], truncated: false });
+        let look = Branch::Lookup { schema: "main".into(), prefix: "cl".into() };
+        assert_eq!(wanted.unread, std::slice::from_ref(&look));
+        cat.set_loading(&look);
+        cat.apply(&look, Answer::Page(Page { rows: vec![Obj::new("clienti", ObjKind::Table)], more: false }));
         let mut p = Popup::compute(&e, &cat, ('"', '"'), Script::Plain, &mut wanted).expect("voci");
         // La tabella citata prima del cursore non c'è («cl»): niente colonne da chiedere.
         assert_eq!(wanted, Wanted::default());
         assert_eq!((p.items.len(), p.start), (1, 14));
+        // Tutte le tabelle e le viste lette: la lista viene da lì.
+        for (k, rows) in [(ObjKind::Table, vec![Obj::new("clienti", ObjKind::Table), Obj::new("conti", ObjKind::Table)]), (ObjKind::View, Vec::new())] {
+            let b = Branch::first("main", k, "");
+            cat.set_loading(&b);
+            cat.apply(&b, Answer::Page(Page { rows, more: false }));
+        }
         // Dopo `alias.` le colonne della tabella citata con l'alias.
         let mut e2 = Editor::scratch("select c. from clienti c", Lang::Sql, false);
         e2.buf.cursor = Pos::new(0, 9);

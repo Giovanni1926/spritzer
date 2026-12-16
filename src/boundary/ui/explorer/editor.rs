@@ -18,6 +18,7 @@ use crate::entity::layout::Rect;
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::theme::Theme;
+use crate::entity::workdoc::{ViewState, clamp_pos};
 use std::path::{Path, PathBuf};
 
 /// File più grandi non vengono aperti.
@@ -83,6 +84,8 @@ pub struct Find {
     pub query: String,
     /// La tastiera scrive nel campo di ricerca.
     pub active: bool,
+    /// Cerca nell'anteprima Markdown invece che nel testo.
+    pub preview: bool,
     /// (versione del testo, query, occorrenze) per il contatore.
     count: Option<(u64, String, usize)>,
 }
@@ -125,6 +128,11 @@ pub struct Editor {
     pub mode: Mode,
     preview: Option<Preview>,
     preview_version: u64,
+    /// In modalità affiancata la tastiera va all'anteprima (ultimo click lì).
+    pub preview_focus: bool,
+    /// Scorrimenti (testo, anteprima) e generazione dell'impaginazione all'ultima
+    /// sincronizzazione della modalità affiancata: una differenza = l'ha scorso l'utente.
+    synced: Option<(f32, f32, u64)>,
     /// `states[i]` = stato dell'evidenziatore a inizio riga `i` (righe già calcolate).
     states: Vec<State>,
     /// (versione, colonne della riga più lunga).
@@ -147,6 +155,11 @@ pub struct Editor {
     pub sql: Option<Box<SqlPanel>>,
     /// Messaggio breve nella barra di stato (esito di `Ctrl+Shift+L`): testo ed errore sì/no; sparisce al prossimo tasto.
     pub note: Option<(String, bool)>,
+    /// Scorrimento dell'anteprima da applicare appena esiste (si crea al primo disegno).
+    pending_preview_y: Option<f32>,
+    /// Console momentanea (menu «Strumenti»): `path` è virtuale e non esiste sul disco finché
+    /// non si salva con nome ([`Editor::save_as`]).
+    pub console: Option<crate::entity::console::Console>,
 }
 
 /// Legge il file e lo valida: (testo, aveva CRLF, aveva BOM).
@@ -226,6 +239,8 @@ impl Editor {
             },
             preview: None,
             preview_version: u64::MAX,
+            preview_focus: false,
+            synced: None,
             states: Vec::new(),
             max_cols: (u64::MAX, 0),
             scroll_y: 0.0,
@@ -238,7 +253,95 @@ impl Editor {
             root: None,
             sql: (lang == Lang::Sql).then(|| Box::new(SqlPanel::new(path))),
             note: None,
+            pending_preview_y: None,
+            console: None,
         })
+    }
+
+    /// Console momentanea in memoria, con il testo iniziale `text`, nella cartella `dir` (quella
+    /// del workspace: ambienti e file relativi si cercano lì). Il testo iniziale non conta come
+    /// modifica.
+    pub fn console(c: crate::entity::console::Console, dir: &Path, text: &str) -> Editor {
+        let path = c.virtual_path(dir);
+        let lang = Lang::from_path(&path);
+        let mut e = Editor::scratch(text, lang, false);
+        e.unit = indent_unit(text);
+        e.mode = if lang == Lang::Http { Mode::Form } else { Mode::Edit };
+        e.sql = (lang == Lang::Sql).then(|| Box::new(SqlPanel::console(&path)));
+        e.path = path;
+        e.console = Some(c);
+        e
+    }
+
+    /// Salva una console come file `path` (fine riga LF, niente BOM): da lì è un documento
+    /// normale (percorso vero, connessione SQL ricordata per il file). In caso di errore resta
+    /// console.
+    pub fn save_as(&mut self, path: &Path) -> Result<(), String> {
+        let old = std::mem::replace(&mut self.path, path.to_path_buf());
+        if let Err(e) = self.save() {
+            self.path = old;
+            return Err(e);
+        }
+        self.console = None;
+        if let Some(f) = self.form.as_deref_mut() {
+            f.set_file(path);
+        }
+        if let Some(p) = self.sql.as_deref_mut() {
+            p.saved_as(path);
+        }
+        Ok(())
+    }
+
+    /// File sul disco mostrato (`None` per le console momentanee).
+    pub fn file(&self) -> Option<&Path> {
+        self.console.is_none().then_some(self.path.as_path())
+    }
+
+    /// Dove si sta leggendo: scorrimenti, caret e selezione (per riaprire il file allo stesso punto).
+    pub fn view_state(&self) -> ViewState {
+        let preview_y = self.preview.as_ref().map(|p| p.scroll).or(self.pending_preview_y).unwrap_or(0.0);
+        ViewState {
+            scroll_y: self.scroll_y,
+            scroll_x: self.scroll_x,
+            preview_y,
+            cursor: (self.buf.cursor.line, self.buf.cursor.col),
+            anchor: (self.buf.anchor.line, self.buf.anchor.col),
+        }
+    }
+
+    /// Rimette la posizione ricordata. Gli scorrimenti si limitano al contenuto al primo disegno
+    /// (l'anteprima si impagina dopo: l'offset aspetta che esista). Il caret si porta dentro il
+    /// testo, su un confine di carattere.
+    pub fn set_view_state(&mut self, v: &ViewState) {
+        let lens: Vec<usize> = self.buf.lines.iter().map(String::len).collect();
+        let fix = |p: (usize, usize), lines: &[String]| {
+            let (l, mut c) = clamp_pos(p, &lens);
+            while !lines[l].is_char_boundary(c) {
+                c -= 1;
+            }
+            Pos::new(l, c)
+        };
+        self.buf.cursor = fix(v.cursor, &self.buf.lines);
+        self.buf.anchor = fix(v.anchor, &self.buf.lines);
+        self.buf.goal = None;
+        self.scroll_y = v.scroll_y.max(0.0);
+        self.scroll_x = v.scroll_x.max(0.0);
+        match &mut self.preview {
+            Some(p) => p.scroll = v.preview_y.max(0.0),
+            None => self.pending_preview_y = Some(v.preview_y.max(0.0)),
+        }
+    }
+
+    /// La tab del documento lascia la vista: si liberano le cache che si ricostruiscono al
+    /// prossimo disegno (impaginazione dell'anteprima, stati dell'evidenziatore, riga più lunga).
+    /// Testo, annulla, caret e scorrimenti restano.
+    pub fn park(&mut self) {
+        if let Some(p) = self.preview.take() {
+            self.pending_preview_y = Some(p.scroll);
+        }
+        self.preview_version = u64::MAX;
+        self.states = Vec::new();
+        self.max_cols = (u64::MAX, 0);
     }
 
     /// Area di testo senza file (corpo e risposta del Modulo dell'API explorer).
@@ -253,6 +356,8 @@ impl Editor {
             mode: Mode::Edit,
             preview: None,
             preview_version: u64::MAX,
+            preview_focus: false,
+            synced: None,
             states: Vec::new(),
             max_cols: (u64::MAX, 0),
             scroll_y: 0.0,
@@ -265,6 +370,8 @@ impl Editor {
             root: None,
             sql: None,
             note: None,
+            pending_preview_y: None,
+            console: None,
         }
     }
 
@@ -325,6 +432,16 @@ impl Editor {
         matches!(self.mode, Mode::Edit | Mode::Split)
     }
 
+    /// La barra di ricerca si vede: sul testo quando lo si modifica, sull'anteprima quando c'è.
+    fn find_shown(&self, f: &Find) -> bool {
+        if f.preview { matches!(self.mode, Mode::Preview | Mode::Split) } else { self.editing() }
+    }
+
+    /// La tastiera va all'anteprima Markdown (solo anteprima, o affiancata dopo un click lì).
+    pub fn preview_active(&self) -> bool {
+        self.is_markdown() && (self.mode == Mode::Preview || (self.mode == Mode::Split && self.preview_focus))
+    }
+
     // ---------- geometria ----------
 
     /// Rettangoli di intestazione, ricerca, corpo e barra di stato dentro `r`.
@@ -334,7 +451,7 @@ impl Editor {
         if self.sql.is_some() {
             y += sql_panel::BAR_H;
         }
-        let find = self.find.as_ref().filter(|_| self.editing()).map(|_| {
+        let find = self.find.as_ref().filter(|f| self.find_shown(f)).map(|_| {
             let f = Rect::new(r.x, y, r.w, FIND_H);
             y += FIND_H;
             f
@@ -460,7 +577,7 @@ impl Editor {
         }
         if self.mode != Mode::Edit && self.geo.preview.contains(x, y) {
             if let Some(p) = &mut self.preview {
-                p.scroll_by(-(delta as f32) / 120.0 * 60.0);
+                p.wheel(x, y, delta, horizontal);
             }
             return;
         }
@@ -501,6 +618,14 @@ impl Editor {
 
     fn find_step(&mut self, forward: bool) {
         let Some(f) = &self.find else { return };
+        if f.preview {
+            let q = f.query.clone();
+            if let Some(p) = &mut self.preview {
+                p.set_query(&q);
+                p.find_step(forward);
+            }
+            return;
+        }
         let (a, b) = self.buf.sel();
         let from = if forward { b } else { a };
         if let Some((s, e)) = self.buf.find(&f.query, from, forward) {
@@ -514,6 +639,13 @@ impl Editor {
     /// Ricerca incrementale mentre si scrive la query.
     fn find_incremental(&mut self) {
         let Some(f) = &self.find else { return };
+        if f.preview {
+            let q = f.query.clone();
+            if let Some(p) = &mut self.preview {
+                p.set_query(&q);
+            }
+            return;
+        }
         let (a, _) = self.buf.sel();
         if let Some((s, e)) = self.buf.find(&f.query, a, true) {
             self.buf.anchor = s;
@@ -564,14 +696,24 @@ impl Editor {
     }
 
     pub fn open_find(&mut self) {
-        if self.mode == Mode::Preview {
+        // Anteprima con la tastiera (o file non Markdown in sola anteprima, che non esiste):
+        // si cerca nel testo impaginato.
+        let preview = self.preview_active();
+        if self.mode == Mode::Preview && !preview {
             self.mode = Mode::Edit;
         }
-        let sel = self.buf.selected_text();
-        let f = self.find.get_or_insert(Find { query: String::new(), active: true, count: None });
+        let sel = if preview { self.preview.as_ref().map(Preview::selected_text).unwrap_or_default() } else { self.buf.selected_text() };
+        let f = self.find.get_or_insert(Find { query: String::new(), active: true, preview, count: None });
         f.active = true;
+        if f.preview != preview {
+            f.preview = preview;
+            f.count = None;
+        }
         if !sel.is_empty() && !sel.contains('\n') {
             f.query = sel;
+        }
+        if preview {
+            self.find_incremental();
         }
     }
 
@@ -656,23 +798,43 @@ impl Editor {
         if ctrl && vk == 0x0D && self.sql.is_some() {
             return KeyOut::RunSql { all: shift };
         }
-        if self.mode == Mode::Preview {
-            let page = self.preview.as_ref().map_or(400.0, |p| p.view_h * 0.9);
+        if self.preview_active() || self.mode == Mode::Preview {
+            let Some(p) = &mut self.preview else {
+                return if vk == 0x1B { KeyOut::Blur } else { KeyOut::Done };
+            };
+            let page = p.view_h * 0.9;
             let dy = match vk {
+                // Ctrl+C / Ctrl+Ins: copia la selezione dell'anteprima.
+                0x43 | 0x2D if ctrl => {
+                    if p.has_sel() {
+                        clipboard_set(&p.selected_text());
+                    }
+                    return KeyOut::Done;
+                }
+                0x41 if ctrl => {
+                    p.select_all();
+                    return KeyOut::Done;
+                }
                 0x21 => -page,
                 0x22 => page,
                 0x26 => -40.0,
                 0x28 => 40.0,
-                0x24 if ctrl => -1e9,
-                0x23 if ctrl => 1e9,
                 0x24 => -1e9,
                 0x23 => 1e9,
-                0x1B => return KeyOut::Blur,
+                0x1B => {
+                    if self.find.is_some() {
+                        self.find = None;
+                        return KeyOut::Done;
+                    }
+                    if p.has_sel() {
+                        p.clear_sel();
+                        return KeyOut::Done;
+                    }
+                    return KeyOut::Blur;
+                }
                 _ => return KeyOut::Done,
             };
-            if let Some(p) = &mut self.preview {
-                p.scroll_by(dy);
-            }
+            p.scroll_by(dy);
             return KeyOut::Done;
         }
         let b = &mut self.buf;
@@ -885,7 +1047,7 @@ impl Editor {
         d.push_clip(r.x, r.y, r.w, r.h);
         d.fill(r.x, r.y, r.w, r.h, hex(t.bg));
         if self.mode == Mode::Form {
-            let form = self.form.get_or_insert_with(|| Box::new(ApiForm::new(&self.path, self.root.as_deref())));
+            let form = self.form.get_or_insert_with(|| Box::new(ApiForm::new(&self.path, self.root.as_deref()).for_console(self.console)));
             form.draw(d, body, t, focused, hover, zoom, &mut self.buf);
             self.geo.text = zero();
             self.geo.preview = zero();
@@ -908,12 +1070,22 @@ impl Editor {
                 let text = self.buf.text();
                 match &mut self.preview {
                     Some(p) => p.update(&text),
-                    None => self.preview = Some(Preview::new(&text, self.path.parent().map(std::path::Path::to_path_buf).unwrap_or_default())),
+                    None => {
+                        let mut p = Preview::new(&text, self.path.parent().map(std::path::Path::to_path_buf).unwrap_or_default());
+                        p.scroll = self.pending_preview_y.take().unwrap_or(0.0);
+                        self.preview = Some(p);
+                    }
                 }
                 self.preview_version = self.buf.version;
             }
+            self.sync_scroll();
+            let searching = self.find.as_ref().is_some_and(|f| f.preview);
+            let pfocus = focused && (self.mode == Mode::Preview || self.preview_focus);
             if let Some(p) = &mut self.preview {
-                p.draw(d, preview, t, zoom);
+                if !searching {
+                    p.clear_find();
+                }
+                p.draw(d, preview, t, zoom, pfocus);
             }
             if self.mode == Mode::Split {
                 d.fill(preview.x - 1.0, preview.y, 1.0, preview.h, hex(t.surface));
@@ -932,6 +1104,86 @@ impl Editor {
         self.draw_header(d, header, t, focused, hover);
         self.draw_status(d, status, t);
         d.pop_clip();
+        // Scorrimenti dopo il disegno (già limitati): il prossimo cambiamento è dell'utente.
+        self.synced = match &self.preview {
+            Some(p) if self.mode == Mode::Split && p.laid() && self.geo.line_h > 0.0 => Some((self.scroll_y, p.scroll, p.generation())),
+            _ => None,
+        };
+    }
+
+    /// Modalità affiancata: chi è stato scorso dall'ultimo disegno trascina l'altro alla stessa
+    /// parte del documento (righe del sorgente ↔ blocchi impaginati). Il confronto con gli
+    /// scorrimenti registrati dopo il disegno evita che i due si inseguano.
+    fn sync_scroll(&mut self) {
+        if self.mode != Mode::Split {
+            self.synced = None;
+            return;
+        }
+        let lh = self.geo.line_h;
+        let max_y = self.geo.max_y;
+        let Some(p) = self.preview.as_mut() else { return };
+        if lh <= 0.0 || !p.laid() {
+            return;
+        }
+        let stamp = p.generation();
+        match self.synced {
+            Some((ts, ps, g)) => {
+                let text_moved = (self.scroll_y - ts).abs() > 0.5;
+                let preview_moved = (p.scroll - ps).abs() > 0.5;
+                if text_moved || (g != stamp && !preview_moved) {
+                    p.scroll = p.y_for_line(self.scroll_y / lh);
+                } else if preview_moved {
+                    self.scroll_y = (p.line_for_y(p.scroll) * lh).clamp(0.0, max_y);
+                }
+            }
+            None => p.scroll = p.y_for_line(self.scroll_y / lh),
+        }
+    }
+
+    // ---------- anteprima: mouse ----------
+
+    /// Il punto è sull'anteprima?
+    pub fn over_preview(&self, x: f32, y: f32) -> bool {
+        self.mode != Mode::Edit && self.mode != Mode::Form && self.preview.is_some() && self.geo.preview.contains(x, y)
+    }
+
+    /// Puntatore sull'anteprima: `Some(true)` = mano, `Some(false)` = testo.
+    pub fn preview_pointer(&self, x: f32, y: f32) -> Option<bool> {
+        if !self.over_preview(x, y) {
+            return None;
+        }
+        self.preview.as_ref()?.pointer(x, y)
+    }
+
+    /// Pressione sull'anteprima: la tastiera passa all'anteprima, comincia la selezione.
+    pub fn preview_mouse_down(&mut self, x: f32, y: f32, shift: bool) {
+        self.preview_focus = true;
+        if let Some(f) = &mut self.find {
+            f.active = false;
+        }
+        if let Some(p) = &mut self.preview {
+            p.mouse_down(x, y, shift);
+        }
+    }
+
+    pub fn preview_mouse_drag(&mut self, x: f32, y: f32) {
+        if let Some(p) = &mut self.preview {
+            p.mouse_drag(x, y);
+        }
+    }
+
+    /// Fine della pressione: un click su un link esterno lo apre nel browser predefinito.
+    pub fn preview_mouse_up(&mut self) {
+        if let Some(url) = self.preview.as_mut().and_then(Preview::mouse_up) {
+            crate::boundary::platform::browser::open_external(&url);
+        }
+    }
+
+    pub fn preview_double_click(&mut self, x: f32, y: f32) {
+        self.preview_focus = true;
+        if let Some(p) = &mut self.preview {
+            p.double_click(x, y);
+        }
     }
 
     fn draw_header(&self, d: &mut Draw, h: Rect, t: &Theme, focused: bool, hover: Option<(f32, f32)>) {
@@ -942,7 +1194,10 @@ impl Editor {
         }
         let buttons = self.buttons(h);
         let text_right = buttons.last().map_or(h.x + h.w, |(_, r, _)| r.x) - 10.0;
-        let name = self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = match self.console {
+            Some(c) => c.title(),
+            None => self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        };
         let modified = self.modified();
         let x = h.x + 14.0;
         let tw = d.r.ui_text_width(&name);
@@ -953,9 +1208,14 @@ impl Editor {
             d.fill(dx, h.y + h.h / 2.0 - 3.0, 6.0, 6.0, hex(t.warn));
             dx += 14.0;
         }
-        let dir = self.path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+        // Console: al posto della cartella il segno che non è un file.
+        let dir = match self.console {
+            Some(_) => crate::entity::i18n::tr("momentanea · nessun file").to_string(),
+            None => self.path.parent().map(|p| p.display().to_string()).unwrap_or_default(),
+        };
         if dx < text_right {
-            d.ui_text(&dir, dx, h.y + 9.0, text_right - dx, 18.0, hex(t.muted));
+            let color = if self.console.is_some() { t.accent } else { t.muted };
+            d.ui_text(&dir, dx, h.y + 9.0, text_right - dx, 18.0, hex(color));
         }
         let hovered = |r: &Rect| hover.is_some_and(|(x, y)| r.contains(x, y));
         // Selettore Modifica | Affiancata | Anteprima.
@@ -990,16 +1250,21 @@ impl Editor {
         d.fill(f.x, f.y + f.h - 1.0, f.w, 1.0, hex(t.surface));
         let version = self.buf.version;
         let Some(find) = &mut self.find else { return };
-        let fresh = find.count.as_ref().is_some_and(|(v, q, _)| *v == version && *q == find.query);
-        if !fresh {
-            let n: usize = (0..self.buf.lines.len()).map(|i| self.buf.line_hits(i, &find.query).len()).sum();
-            find.count = Some((version, find.query.clone(), n));
+        // Nell'anteprima: occorrenza corrente e totale.
+        let in_preview = find.preview.then(|| self.preview.as_ref().map_or((0, 0), Preview::find_count));
+        if in_preview.is_none() {
+            let fresh = find.count.as_ref().is_some_and(|(v, q, _)| *v == version && *q == find.query);
+            if !fresh {
+                let n: usize = (0..self.buf.lines.len()).map(|i| self.buf.line_hits(i, &find.query).len()).sum();
+                find.count = Some((version, find.query.clone(), n));
+            }
         }
-        let count = find.count.as_ref().map_or(0, |c| c.2);
+        let count = in_preview.map_or_else(|| find.count.as_ref().map_or(0, |c| c.2), |(_, n)| n);
         let field = Rect::new(f.x + 10.0, f.y + 5.0, (f.w - 190.0).max(60.0), f.h - 10.0);
         d.fill(field.x, field.y, field.w, field.h, hex(t.bg));
         d.outline(field.x, field.y, field.w, field.h, hex(if find.active { t.accent } else { t.surface }), 1.0);
-        let shown = if find.query.is_empty() { "Cerca nel file" } else { find.query.as_str() };
+        let placeholder = if find.preview { "Cerca nell'anteprima" } else { "Cerca nel file" };
+        let shown = if find.query.is_empty() { placeholder } else { find.query.as_str() };
         let color = if find.query.is_empty() { t.muted } else { t.fg };
         d.ui_text(shown, field.x + 8.0, field.y + 3.0, field.w - 12.0, field.h, hex(color));
         if find.active {
@@ -1010,6 +1275,8 @@ impl Editor {
             String::new()
         } else if count == 0 {
             "nessun risultato".into()
+        } else if let Some((cur, n)) = in_preview {
+            crate::entity::i18n::fill("{} di {}", &[&(cur + 1).to_string(), &n.to_string()])
         } else if count == 1 {
             crate::entity::i18n::tr("1 risultato").into()
         } else {
@@ -1107,7 +1374,7 @@ impl Editor {
         let ty = (lh - ch) / 2.0;
         let vis0 = (self.scroll_x / cw) as usize;
         let vis1 = vis0 + (text_w / cw) as usize + 2;
-        let query = self.find.as_ref().map(|f| f.query.clone()).filter(|q| !q.is_empty());
+        let query = self.find.as_ref().filter(|f| !f.preview).map(|f| f.query.clone()).filter(|q| !q.is_empty());
 
         for i in first..last {
             let y = area.y + i as f32 * lh - self.scroll_y;

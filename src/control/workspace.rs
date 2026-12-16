@@ -31,30 +31,26 @@ pub struct Tab {
     /// id), con piccole tab nell'intestazione per passare agli altri in `parked`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deck: Option<PaneId>,
-    /// Documento che l'explorer mostrava in questo workspace quando si è passati a un altro:
-    /// lo si riapre al ritorno. Solo in memoria, non finisce in `layout.json`.
+    /// Tab dei documenti che l'explorer aveva aperte in questo workspace quando si è passati a
+    /// un altro (con la loro vista e quella a vista): si riaprono al ritorno. Solo in memoria, non
+    /// finisce in `layout.json`.
     #[serde(skip)]
-    pub doc: Option<crate::entity::workdoc::OpenDoc>,
+    pub docs: crate::entity::doc_tabs::DocSet,
 }
 
 impl Tab {
     pub fn new(name: String, layout: Layout, cwd: String) -> Self {
-        Self { name, layout, cwd, worktree: None, parked: Vec::new(), deck: None, doc: None }
+        Self { name, layout, cwd, worktree: None, parked: Vec::new(), deck: None, docs: Default::default() }
     }
 
-    /// Ricorda il documento mostrato (o lo dimentica se non ce n'è).
-    pub fn remember_doc(&mut self, doc: Option<crate::entity::workdoc::OpenDoc>) {
-        self.doc = doc;
+    /// Ricorda le tab dei documenti aperte (insieme vuoto = nessuna).
+    pub fn remember_docs(&mut self, docs: crate::entity::doc_tabs::DocSet) {
+        self.docs = docs;
     }
 
-    /// Il documento ricordato, da riaprire: lo toglie dalla memoria.
-    pub fn take_doc(&mut self) -> Option<crate::entity::workdoc::OpenDoc> {
-        self.doc.take()
-    }
-
-    /// Il documento sta nella cartella di questo workspace? Senza cartella mai.
-    pub fn holds_doc(&self, doc: &crate::entity::workdoc::OpenDoc) -> bool {
-        crate::entity::workdoc::path_within(std::path::Path::new(&self.cwd), &doc.path)
+    /// Le tab ricordate, da riaprire: le toglie dalla memoria.
+    pub fn take_docs(&mut self) -> crate::entity::doc_tabs::DocSet {
+        std::mem::take(&mut self.docs)
     }
 
     /// Invia in background il terminale `id` della pagina: lascia il layout (il fratello prende
@@ -387,38 +383,9 @@ pub fn short_path(path: &str, home: &str) -> String {
     s
 }
 
-/// Stato più urgente tra quelli dei pane (blocked > working > done > altri).
-/// Tab della barra superiore che stanno in `avail` DIP (larghezze `widths`, `gap` fra una e
-/// l'altra): restituisce gli indici da mostrare, in ordine, e se qualcuna resta fuori. In quel
-/// caso si riserva `more_w` per il pulsante del menu con tutti i terminali, e la tab `active`
-/// resta sempre visibile (al posto delle ultime, se serve).
-pub fn fit_tabs(widths: &[f32], active: usize, avail: f32, gap: f32, more_w: f32) -> (Vec<usize>, bool) {
-    let total: f32 = widths.iter().map(|w| w + gap).sum();
-    if total <= avail {
-        return ((0..widths.len()).collect(), false);
-    }
-    let room = avail - more_w;
-    let mut shown = Vec::new();
-    let mut used = 0.0;
-    for (i, w) in widths.iter().enumerate() {
-        if used + w + gap > room {
-            break;
-        }
-        used += w + gap;
-        shown.push(i);
-    }
-    if active < widths.len() && !shown.contains(&active) {
-        while let Some(&last) = shown.last() {
-            if used + widths[active] + gap <= room {
-                break;
-            }
-            used -= widths[last] + gap;
-            shown.pop();
-        }
-        shown.push(active);
-    }
-    (shown, true)
-}
+/// Tab della barra superiore che stanno nello spazio disponibile (logica comune con le tab dei
+/// documenti del pannello dell'editor).
+pub use crate::entity::doc_tabs::fit_tabs;
 
 // ---------- menu `▾` ----------
 
@@ -764,6 +731,35 @@ pub fn fit_text(text: &str, w: f32, measure: impl Fn(&str) -> f32) -> String {
     chars[..lo].iter().collect::<String>().trim_end().to_string() + "…"
 }
 
+/// Percorso accorciato con «…» all'inizio finché `measure` non sta in `w`: la parte finale
+/// (la cartella del workspace) resta sempre visibile. Si taglia a un separatore se possibile.
+pub fn fit_path(path: &str, w: f32, measure: impl Fn(&str) -> f32) -> String {
+    if w <= 0.0 {
+        return String::new();
+    }
+    if measure(path) <= w {
+        return path.to_string();
+    }
+    let chars: Vec<char> = path.chars().collect();
+    // Ricerca binaria sul numero di caratteri finali tenuti.
+    let (mut lo, mut hi) = (0usize, chars.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let cand = "…".to_string() + &chars[chars.len() - mid..].iter().collect::<String>();
+        if measure(&cand) <= w { lo = mid } else { hi = mid - 1 }
+    }
+    if lo == 0 {
+        return if measure("…") <= w { "…".into() } else { String::new() };
+    }
+    let tail: String = chars[chars.len() - lo..].iter().collect();
+    // Se dentro la coda c'è un separatore, si parte da lì (niente nome di cartella a metà).
+    let tail = match tail.find(['\\', '/']) {
+        Some(i) if i > 0 && i + 1 < tail.len() => tail[i..].to_string(),
+        _ => tail,
+    };
+    "…".to_string() + &tail
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SidebarHit {
     /// Pulsante «/» che comprime/espande la colonna.
@@ -995,8 +991,11 @@ impl WsPicker {
             if !w.branch.is_empty() {
                 shells = format!("{shells} · ⎇ {}", w.branch);
             }
-            d.ui_text(&w.name, rr.x + 28.0, rr.y + 4.0, text_w - CLOSE_W, 18.0, hex(t.fg));
-            d.ui_text(&w.folder, rr.x + 28.0, rr.y + 21.0, text_w, 16.0, hex(t.muted));
+            let name = fit_text(&w.name, text_w - CLOSE_W, |s: &str| d.r.ui_text_width(s));
+            let folder = fit_path(&w.folder, text_w, |s: &str| d.r.ui_text_width(s));
+            let shells = fit_text(&shells, text_w, |s: &str| d.r.ui_text_width(s));
+            d.ui_text(&name, rr.x + 28.0, rr.y + 4.0, text_w - CLOSE_W, 18.0, hex(t.fg));
+            d.ui_text(&folder, rr.x + 28.0, rr.y + 21.0, text_w, 16.0, hex(t.muted));
             d.ui_text(&shells, rr.x + 28.0, rr.y + 37.0, text_w, 16.0, hex(t.muted));
             // «×»: chiude il workspace (rossa sotto il puntatore).
             let cr = self.close_rect(i);
@@ -1495,16 +1494,12 @@ mod tests {
     fn tab_remembers_open_document() {
         use crate::entity::workdoc::{DocKind, OpenDoc};
         let mut t = Tab::new("a".into(), Layout::new(PaneId(1)), r"C:\Work\App".into());
-        let inside = OpenDoc { path: r"c:\work\app\src\a.rs".into(), kind: DocKind::Split };
-        let outside = OpenDoc { path: r"C:\Other\b.rs".into(), kind: DocKind::Edit };
-        assert!(t.holds_doc(&inside));
-        assert!(!t.holds_doc(&outside));
-        t.remember_doc(Some(inside.clone()));
-        assert_eq!(t.take_doc(), Some(inside));
-        assert_eq!(t.take_doc(), None);
-        // Senza cartella nessun documento è «dentro».
-        let empty = Tab::new(String::new(), Layout::new(PaneId(2)), String::new());
-        assert!(!empty.holds_doc(&outside));
+        let inside = OpenDoc { path: r"c:\work\app\src\a.rs".into(), kind: DocKind::Split, view: Default::default() };
+        let outside = OpenDoc { path: r"C:\Other\b.rs".into(), kind: DocKind::Edit, view: Default::default() };
+        let set = crate::entity::doc_tabs::DocSet { docs: vec![inside.clone(), outside.clone()], active: Some(0) };
+        t.remember_docs(set.clone());
+        assert_eq!(t.take_docs(), set);
+        assert!(t.take_docs().is_empty());
     }
 
     #[test]
@@ -1529,6 +1524,15 @@ mod tests {
         s.description.clear();
         let r = SubRow::from_subagent(&s);
         assert_eq!((r.title.as_str(), r.activity.as_str()), ("Explore", "Read a.rs"));
+    }
+
+    #[test]
+    fn fit_path_keeps_the_tail() {
+        let m = |s: &str| s.chars().count() as f32 * 10.0;
+        assert_eq!(fit_path("~\\a\\b", 100.0, m), "~\\a\\b");
+        assert_eq!(fit_path("~\\progetti\\spritzer", 100.0, m), "…\\spritzer");
+        assert_eq!(fit_path("~\\progetti\\spritzer", 60.0, m), "…itzer");
+        assert_eq!(fit_path("abc", 0.0, m), "");
     }
 
     #[test]

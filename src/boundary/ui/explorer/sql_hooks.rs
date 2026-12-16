@@ -27,7 +27,7 @@ impl Explorer {
     /// Colonna dell'explorer del database (solo con un file `.sql` aperto e la colonna mostrata).
     pub(super) fn schema_rect(&self) -> Option<Rect> {
         self.editor.as_ref()?.sql.as_ref()?;
-        self.schema.strip(self.panel_rect()?)
+        self.schema.strip(self.doc_rect()?)
     }
 
     /// Pulsante «mostra/nascondi» nella barra SQL.
@@ -59,6 +59,9 @@ impl Explorer {
             return true;
         }
         self.close_completion();
+        if !self.in_schema(x, y) {
+            self.schema.cancel_filter();
+        }
         if self.schema_toggle().is_some_and(|r| r.contains(x, y)) {
             self.schema.toggle();
             self.schema_autoload();
@@ -117,6 +120,16 @@ impl Explorer {
                 let ask = self.win.map(|w| (w, self.theme));
                 SchemaView::load(&conn, branch, ask);
             }
+            Action::Definition(branch) => {
+                let Some(conn) = self.sql_conn_name().and_then(|n| self.sql_cfg.find(&n).cloned()) else { return };
+                let Some(path) = self.editor.as_ref().map(|e| e.path.clone()) else { return };
+                let ask = self.win.map(|w| (w, self.theme));
+                self.def_wait = Some((conn.name.trim().to_string(), path));
+                SchemaView::load(&conn, branch, ask);
+                // Non chiesta (password non data, connessione chiusa): il motivo arriva subito.
+                self.definition_arrived();
+            }
+            Action::Focus => self.focus = true,
             Action::Refresh => {
                 let Some(conn) = self.sql_conn_name().and_then(|n| self.sql_cfg.find(&n).cloned()) else { return };
                 let ask = self.win.map(|w| (w, self.theme));
@@ -151,6 +164,40 @@ impl Explorer {
                 }
                 self.focus = true;
                 self.sql_run(false);
+            }
+        }
+    }
+
+    /// Tasto mentre si scrive il filtro di una cartella dell'explorer del database: `Some` come per
+    /// [`Explorer::key`] se l'ha gestito, `None` se non si sta scrivendo un filtro.
+    pub(super) fn schema_filter_key(&mut self, vk: u16) -> Option<bool> {
+        if !self.schema.filtering() {
+            return None;
+        }
+        // `None` dal filtro: il carattere arriverà con `WM_CHAR`.
+        let Some(a) = self.schema.filter_key(vk) else { return Some(false) };
+        self.schema_action(a);
+        Some(true)
+    }
+
+    /// Definizioni arrivate (`Wake::Sql`): quella chiesta va nell'editor al cursore, se è ancora
+    /// aperto lo stesso file; un errore si mostra.
+    pub(super) fn definition_arrived(&mut self) {
+        let Some(name) = self.sql_conn_name() else { return };
+        for (_, res) in catalog::take_definitions(&name) {
+            let Some((conn, path)) = self.def_wait.take() else { continue };
+            if conn != name || self.editor.as_ref().is_none_or(|e| e.path != path) {
+                continue;
+            }
+            match res {
+                Ok(text) => {
+                    let mut text = text.trim_end().to_string();
+                    text.push('\n');
+                    self.schema_action(Action::Insert(text));
+                }
+                Err(e) => {
+                    super::message(self.win, self.theme, &crate::entity::i18n::fill("Definizione non disponibile: {}", &[&e]), crate::boundary::platform::window::MessageKind::Warning);
+                }
             }
         }
     }

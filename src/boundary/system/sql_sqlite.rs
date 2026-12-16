@@ -36,12 +36,14 @@ pub(super) use imp::{try_open, worker};
 
 #[cfg(feature = "sqlite")]
 mod imp {
-    use super::super::catalog::{MAX_COLUMNS, MAX_TABLES};
+    use super::super::catalog::{MAX_COLUMNS, Rows};
     use super::super::{Cmd, Ev, Limits, Row, catalog, emit, finish};
     use super::{Path, PathBuf, Receiver, fail};
     use crate::entity::i18n::fill;
     use crate::entity::sql::{ColClass, Column, TokKind, lex, modifies_data};
-    use crate::entity::sql_catalog::{Schemas, TableKind, Tables};
+    use crate::entity::sql::Engine;
+    use crate::entity::sql_catalog::{Answer, Branch, ObjKind, PAGE, Page, Schemas};
+    use crate::entity::sql_objects::{PageQuery, definition_queries, page_sql};
     use rusqlite::types::ValueRef;
     use rusqlite::{Connection, OpenFlags};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -198,8 +200,7 @@ mod imp {
                     finish(job, cancel.load(Ordering::Relaxed));
                 }
                 Cmd::Catalog => catalog::finish(&name, load_schemas(&conn).map_err(|e| e.to_string())),
-                Cmd::Tables { schema } => catalog::finish_tables(&name, &schema, load_tables(&conn, &schema).map_err(|e| e.to_string())),
-                Cmd::Columns { schema, table } => catalog::finish_columns(&name, &schema, &table, load_columns(&conn, &schema, &table).map_err(|e| e.to_string())),
+                Cmd::Branch(b) => catalog::finish_branch(&name, &b, load_branch(&conn, &b)),
                 Cmd::Close => break,
             }
         }
@@ -362,17 +363,35 @@ mod imp {
     /// Gli «schemi» di SQLite: i database collegati (`main`, `temp` se usato, `ATTACH`).
     fn load_schemas(conn: &Connection) -> rusqlite::Result<Schemas> {
         let names = conn.prepare("PRAGMA database_list")?.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?;
-        Ok(Schemas { names, default: "main".into() })
+        Ok(Schemas { names, default: "main".into(), engine: Engine::Sqlite })
     }
 
-    /// Tabelle e viste del database `db` (senza quelle interne `sqlite_…`).
-    fn load_tables(conn: &Connection, db: &str) -> rusqlite::Result<Tables> {
-        let sql = format!("SELECT name, type FROM {}.sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!' LIMIT {}", q(db), MAX_TABLES + 1);
-        let mut rows: Vec<(String, TableKind)> =
-            conn.prepare(&sql)?.query_map([], |r| Ok((r.get(0)?, TableKind::from_type(&r.get::<_, String>(1)?).unwrap_or(TableKind::Table))))?.collect::<Result<_, _>>()?;
-        let truncated = rows.len() > MAX_TABLES;
-        rows.truncate(MAX_TABLES);
-        Ok(Tables { rows, truncated })
+    /// Righe in testo di una query del catalogo, al più `max`.
+    fn texts(conn: &Connection, sql: &str, max: usize) -> rusqlite::Result<Rows> {
+        let mut st = conn.prepare(sql)?;
+        let n = st.column_count();
+        let rows = st.query_map([], |r| (0..n).map(|k| r.get::<_, Option<String>>(k)).collect::<rusqlite::Result<Vec<_>>>())?;
+        rows.take(max).collect()
+    }
+
+    /// Una pagina di voci di tipo `kind` del database `db` (`sqlite_master`, senza quelle interne).
+    fn page(conn: &Connection, db: &str, kind: ObjKind, filter: &str, prefix: bool, offset: usize) -> rusqlite::Result<Page> {
+        let q = PageQuery { schema: db, kind, filter, prefix, offset, limit: PAGE + 1, own: "" };
+        let Some(sql) = page_sql(Engine::Sqlite, &q) else { return Ok(Page::default()) };
+        Ok(catalog::page_from(texts(conn, &sql, PAGE + 1)?, kind))
+    }
+
+    /// Legge un ramo del catalogo (non gli schemi).
+    fn load_branch(conn: &Connection, b: &Branch) -> Result<Answer, String> {
+        let e = |e: rusqlite::Error| e.to_string();
+        match b {
+            Branch::Objects { schema, kind, filter, offset } => page(conn, schema, *kind, filter, false, *offset).map(Answer::Page).map_err(e),
+            Branch::Lookup { schema, prefix } => catalog::lookup(Engine::Sqlite, |k| page(conn, schema, k, prefix, true, 0)).map(Answer::Page).map_err(e),
+            Branch::Columns { schema, table } => load_columns(conn, schema, table).map(Answer::Columns).map_err(e),
+            Branch::Definition { schema, kind, name } => {
+                catalog::definition(definition_queries(Engine::Sqlite, schema, *kind, name, ""), |sql, max| texts(conn, sql, max).map_err(e), catalog::no_definition).map(Answer::Text)
+            }
+        }
     }
 
     /// Colonne di una tabella o vista. Una vista rotta (tabella sparita) dà errore.
@@ -463,42 +482,77 @@ mod tests {
         assert!(matches!(evs.last(), Some(Ev::Finished { cancelled: false })));
 
         // Catalogo sulla connessione già aperta: un ramo alla volta.
-        use super::super::catalog::{request, request_branch, wait_for};
-        use crate::entity::sql_catalog::{Branch, Load, TableKind};
+        use super::super::catalog::{request, request_branch, take_definitions, wait_for};
+        use crate::entity::sql_catalog::{Branch, Catalog, Load, ObjKind, object_kinds};
         let n = "test-sqlite";
         let columns = |schema: &str, table: &str| Branch::Columns { schema: schema.into(), table: table.into() };
+        let folder = |c: &Catalog, s: usize, k: ObjKind| c.schemas[s].folder(k).unwrap().clone();
+        let read = |c: &Catalog, s: usize, k: ObjKind| folder(c, s, k).items.ready().is_some();
+        let names = |c: &Catalog, s: usize, k: ObjKind| folder(c, s, k).items.ready().unwrap().iter().map(|o| (o.name.clone(), o.parent.clone())).collect::<Vec<_>>();
+        let own = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
         request(n, None).unwrap();
         let cat = wait_for(n, |_| true);
-        assert_eq!(cat.schemas.iter().map(|s| (s.name.as_str(), s.tables.is_unread())).collect::<Vec<_>>(), [("main", true)]);
-        request_branch(n, None, Branch::Tables { schema: "main".into() });
-        let cat = wait_for(n, |c| c.schemas[0].tables.ready().is_some());
-        let names: Vec<(&str, TableKind, bool)> = cat.schemas[0].tables.ready().unwrap().iter().map(|t| (t.name.as_str(), t.kind, t.columns.is_unread())).collect();
-        assert_eq!(names, [("clienti", TableKind::Table, true), ("v_clienti", TableKind::View, true), ("vuota", TableKind::Table, true)]);
+        assert_eq!(cat.schemas.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["main"]);
+        assert_eq!(cat.schemas[0].folders.iter().map(|f| f.kind).collect::<Vec<_>>(), object_kinds(crate::entity::sql::Engine::Sqlite));
+        request_branch(n, None, Branch::first("main", ObjKind::Table, ""));
+        let cat = wait_for(n, |c| read(c, 0, ObjKind::Table));
+        assert_eq!(names(&cat, 0, ObjKind::Table), own(&[("clienti", ""), ("vuota", "")]));
+        assert!(cat.schemas[0].columns.is_empty());
+        request_branch(n, None, Branch::first("main", ObjKind::View, ""));
+        let cat = wait_for(n, |c| read(c, 0, ObjKind::View));
+        assert_eq!(names(&cat, 0, ObjKind::View), own(&[("v_clienti", "")]));
         request_branch(n, None, columns("main", "clienti"));
-        let cat = wait_for(n, |c| c.find_table(None, "clienti").unwrap().1.columns.ready().is_some());
-        let cols = cat.find_table(None, "clienti").unwrap().1.columns.ready().unwrap();
+        let cat = wait_for(n, |c| c.schemas[0].columns_of("clienti").ready().is_some());
+        let cols = cat.schemas[0].columns_of("clienti").ready().unwrap();
         assert_eq!(cols.iter().map(|c| (c.name.as_str(), c.type_name.as_str())).collect::<Vec<_>>(), [("id", "integer"), ("nome", "text"), ("saldo", "real")]);
-        assert!(cat.find_table(None, "v_clienti").unwrap().1.columns.is_unread());
+        assert!(cat.schemas[0].columns_of("v_clienti").is_unread());
+        // Indici e trigger con la loro tabella; filtro per nome applicato da SQLite (senza
+        // distinguere maiuscole); nomi per il completamento; definizione.
+        wait(run(n, None, vec!["CREATE INDEX ix_nome ON clienti(nome)".into(), "CREATE TRIGGER tr_saldo AFTER UPDATE ON clienti BEGIN SELECT 1; END".into()], limits).unwrap());
+        request_branch(n, None, Branch::first("main", ObjKind::Index, ""));
+        request_branch(n, None, Branch::first("main", ObjKind::Trigger, ""));
+        let cat = wait_for(n, |c| read(c, 0, ObjKind::Index) && read(c, 0, ObjKind::Trigger));
+        assert_eq!(names(&cat, 0, ObjKind::Index), own(&[("ix_nome", "clienti")]));
+        assert_eq!(names(&cat, 0, ObjKind::Trigger), own(&[("tr_saldo", "clienti")]));
+        request_branch(n, None, Branch::first("main", ObjKind::Table, "UOT"));
+        let cat = wait_for(n, |c| read(c, 0, ObjKind::Table));
+        assert_eq!(names(&cat, 0, ObjKind::Table), own(&[("vuota", "")]));
+        let look = Branch::Lookup { schema: "main".into(), prefix: "V".into() };
+        request_branch(n, None, look.clone());
+        let cat = wait_for(n, |c| c.schemas[0].lookups.iter().any(|l| l.found.ready().is_some()));
+        let found = cat.schemas[0].lookups[0].found.ready().unwrap();
+        assert_eq!(found.rows.iter().map(|o| (o.name.as_str(), o.kind)).collect::<Vec<_>>(), [("v_clienti", ObjKind::View), ("vuota", ObjKind::Table)]);
+        let def = Branch::Definition { schema: "main".into(), kind: ObjKind::View, name: "v_clienti".into() };
+        request_branch(n, None, def.clone());
+        let t0 = Instant::now();
+        let defs = loop {
+            let d = take_definitions(n);
+            if !d.is_empty() || t0.elapsed() > Duration::from_secs(30) {
+                break d;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(defs, [(def, Ok("CREATE VIEW v_clienti AS SELECT id, nome FROM clienti".to_string()))]);
         // Vista rotta: l'errore resta sul suo ramo.
         std::fs::write(dir.join("b.db"), "").unwrap();
         wait(run(n, None, vec!["CREATE TABLE \"con spazio\"(a)".into(), "CREATE VIEW rotta AS SELECT * FROM sparita".into(), format!("ATTACH '{}' AS \"altro db\"", dir.join("b.db").display())], limits).unwrap());
         wait(run(n, None, vec!["CREATE TABLE \"altro db\".\"con spazio\"(b INTEGER)".into()], limits).unwrap());
-        request_branch(n, None, Branch::Tables { schema: "main".into() });
+        request_branch(n, None, Branch::first("main", ObjKind::View, ""));
         wait_for(n, |c| c.find_table(None, "rotta").is_some());
         request_branch(n, None, columns("main", "rotta"));
-        let cat = wait_for(n, |c| matches!(c.find_table(None, "rotta").unwrap().1.columns, Load::Failed(_)));
-        assert!(cat.find_table(None, "clienti").is_some());
+        let cat = wait_for(n, |c| matches!(c.schemas[0].columns_of("rotta"), Load::Failed(_)));
+        assert!(cat.find_table(None, "v_clienti").is_some());
         // Più database collegati: nessuno si legge da sé, e una tabella con lo stesso nome ha le
         // colonne del suo.
         request(n, None).unwrap();
         let cat = wait_for(n, |c| c.schemas.len() == 2);
-        assert!(cat.schemas[0].name == "main" && cat.schemas.iter().all(|s| s.tables.is_unread()), "{cat:?}");
-        request_branch(n, None, Branch::Tables { schema: "altro db".into() });
-        wait_for(n, |c| c.schemas[1].tables.ready().is_some());
+        assert!(cat.schemas[0].name == "main" && cat.schemas.iter().all(|s| s.folders.iter().all(|f| f.items.is_unread())), "{cat:?}");
+        request_branch(n, None, Branch::first("altro db", ObjKind::Table, ""));
+        wait_for(n, |c| read(c, 1, ObjKind::Table));
         request_branch(n, None, columns("altro db", "con spazio"));
-        let cat = wait_for(n, |c| c.find_table(None, "con spazio").unwrap().1.columns.ready().is_some());
-        assert_eq!(cat.find_table(Some("altro db"), "con spazio").unwrap().1.columns.ready().unwrap()[0].name, "b");
-        assert!(cat.schemas[0].tables.is_unread());
+        let cat = wait_for(n, |c| c.schemas[1].columns_of("con spazio").ready().is_some());
+        assert_eq!(cat.schemas[1].columns_of("con spazio").ready().unwrap()[0].name, "b");
+        assert!(folder(&cat, 0, ObjKind::Table).items.is_unread());
         close("test-sqlite");
 
         // Prova della connessione e file inesistente.

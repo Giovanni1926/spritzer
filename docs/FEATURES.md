@@ -113,6 +113,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Riquadro dei terminali in background: voce «Mostra i terminali in background» (menu dell'intestazione) porta in pagina un riquadro con piccole tab nell'intestazione per passare da uno all'altro; salvato in `layout.json` (da verificare)
   - [X] Fix: il click su una tab in background scambia quel terminale con quello attivo nella pagina (l'attivo va in background), invece di aggiungerlo affiancato; menu della tab: «Sostituisci al terminale attivo» e «Mostra affiancato» (comportamento di prima); coerente con il riquadro in background
 - [X] Colonna dei workspace compressa: lettera (iniziale) del workspace attivo come riferimento di dove siamo, con pallino di stato; click apre la scelta dei workspace
+- [X] Fix: percorso del workspace troppo lungo tagliato con «…» all'inizio (resta visibile la cartella finale) nel selettore in cima alla colonna e nel popup dei workspace; anche nome e riga shell/branch accorciati con «…» (da verificare)
 
 ## Agenti
 - [X] Sidebar "Terminali e agenti" (da verificare)
@@ -217,6 +218,20 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Diagrammi Mermaid (blocchi ```` ```mermaid ````) disegnati automaticamente (da verificare)
   - [X] Blocchi HTML dei README (`<p align="center">`, `<a><img></a>`): immagini centrate, tag non mostrati come testo (da verificare)
   - [ ] Click su un'immagine con link (badge) che apre la destinazione
+- [X] Anteprima Markdown: scorrimento sincronizzato, ricerca e copia (da verificare)
+  - [X] In modalità affiancata (sorgente e anteprima) lo scorrimento è sincronizzato nei due sensi: scorrendo il testo l'anteprima segue la stessa parte del documento, e viceversa (da verificare)
+  - [X] Ricerca nell'anteprima (`Ctrl+F`): occorrenze evidenziate, successiva/precedente, conteggio (da verificare)
+  - [X] Selezione e copia del testo dall'anteprima (trascinamento, doppio click, `Ctrl+C`, anche valori di tabelle e blocchi di codice) (da verificare)
+- [X] Anteprima Markdown più ricca e resa meglio (da verificare)
+  - [X] Fix: tabelle renderizzate male: colonne allineate e dimensionate sul contenuto, bordi e intestazione distinta, allineamento `:---:`/`---:`, testo che va a capo nelle celle, scorrimento orizzontale se troppo larghe (da verificare)
+  - [X] Fix: testo nei riquadri (blocchi di codice, citazioni `>`, avvisi) reso male: margini interni, a capo corretto, sfondo e bordo, font a passo fisso per il codice con evidenziazione della sintassi (da verificare)
+  - [X] Più elementi supportati: liste di attività `- [ ]`/`- [x]`, liste annidate e numerate, avvisi GitHub (`> [!NOTE]`, `[!WARNING]`…), note a piè di pagina, barrato, linee orizzontali, `<details>`/`<summary>`, codice in linea, link e ancore interne (da verificare)
+- [X] Fix: cambiando workspace e tornando, il file riaperto resta alla stessa altezza di scorrimento (e posizione del cursore) di prima, invece di tornare in cima; vale per editor e anteprima (da verificare)
+- [X] Più file aperti in tab nel pannello dell'editor, mostrati uno alla volta: barra di tab con nome, modificato (●) e chiusura, click per passare da un file all'altro (da verificare)
+  - [X] Segno visivo che distingue le tab dei file da quelle dei terminali (icona o colore diverso per i file e per i terminali) (da verificare)
+  - [X] Tutti i tipi di documento in tab (testo, anteprima Markdown, immagini, diff, `.http`, console REST/SOAP/SQL), ognuno con il suo stato (testo, annulla, posizione, connessione e risultati SQL); aprire un file già aperto passa alla sua tab; click centrale chiude, menu «» N» per le tab che non ci stanno (da verificare)
+  - [X] `Ctrl+W` chiude la tab, `Ctrl+Tab`/`Ctrl+Shift+Tab` passano alla successiva/precedente (azioni `close-file-tab`, `next-file-tab`, `prev-file-tab`, rimappabili; solo con il pannello dell'editor attivo) (da verificare)
+  - [X] Cambio di workspace: il workspace ricorda tutte le sue tab e quella a vista; quelle fuori dalla cartella del nuovo si chiudono (salva/scarta/annulla se modificate), le console si mettono via come prima (da verificare)
 - [X] Workspace scelti da un popup con le righe della vecchia sidebar (pallino, nome, cartella, shell e branch): Ctrl+B w, selettore in cima alla colonna sinistra sotto l'etichetta «WORKSPACE» (pallino, nome, cartella, ▾) o «Scegli workspace…» nel menu ▾; frecce/Invio/Esc; pulsante « per comprimere la colonna (» per riaprirla) (da verificare)
 - [X] Diff dei file toccati: un click sulla sezione delle modifiche git mostra il diff (righe aggiunte verdi, tolte rosse) in una vista in sola lettura; dall'albero il file si apre normale (da verificare)
 - [X] Sezione MODIFICHE come l'albero: cursore a manina sulle righe, file aperto evidenziato con l'alone di selezione (surface + barra d'accento) e hover sulla riga sotto il mouse (da verificare)
@@ -475,6 +490,14 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Lettura a passi per ODBC, SQLite, helper .NET e driver Oracle integrato (da verificare)
   - [X] Completamento che chiede solo lo schema e le tabelle citati nella query (da verificare)
 - [X] Foglio SQL a tutto lo spazio quando nel workspace non c'è nessun terminale nella pagina (da verificare)
+- [X] Explorer del database con tutte le risorse, non solo tabelle e viste, e paginazione al posto del taglio a 20.000 tabelle (da verificare)
+  - [X] Cartelle per tipo sotto ogni schema (Tabelle, Viste, Viste materializzate, Procedure, Funzioni, Package, Sequenze, Trigger, Indici, Sinonimi, Tipi…), solo quelle che il motore ha, ognuna letta quando si apre (da verificare)
+  - [X] Paginazione: ogni cartella si legge a pagine (500 voci), riga «Carica altre…» in fondo; niente più elenchi tagliati (da verificare)
+  - [X] Filtro per nome sulla cartella aperta, applicato dal database (non solo sulle righe caricate) (da verificare)
+  - [X] Lettura per Oracle integrato (`ALL_OBJECTS`), ODBC (SQL Server, PostgreSQL, MySQL e generico con `SQLTables`/`SQLProcedures`) e SQLite (`sqlite_master`) (da verificare)
+  - [X] Icona per tipo di risorsa; azioni sulle voci: «SELECT TOP 100» per tabelle e viste, «Inserisci definizione» (sorgente DDL) per viste, procedure, funzioni, package, trigger (da verificare)
+  - [X] Completamento SQL che continua a funzionare con le tabelle a pagine (da verificare)
+  - [ ] ~~Invio sulla riga «Carica altre…»~~ (scartata: l'explorer del database non ha la selezione da tastiera, la riga si usa con il click)
 - [X] Divisione delle istruzioni Oracle: blocchi `DECLARE … END` e `CREATE PROCEDURE/FUNCTION/PACKAGE/TRIGGER/TYPE BODY` interi, riga `/` di SQL*Plus come separatore, stringhe `q'[…]'` (da verificare)
 - [X] Impostazioni generali SQL: scegliere se eseguire in autocommit o con un pulsante Commit (da verificare)
   - [X] Autocommit (predefinito) o modalità Commit (`autocommit` in `[sql]`): la transazione resta aperta tra un'esecuzione e l'altra sulla stessa connessione (da verificare)
@@ -498,6 +521,16 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Scelte (driver, motore, autenticazione, gruppo, collegamento driver/DSN, file chiave SSH) con menu a tendina invece del ciclo con Invio; «Sfoglia…» per file chiave, eseguibile ssh e file SQLite (da verificare)
   - [X] Pulsanti chiari (Prova connessione con esito visibile, Salva password, Apri, Elimina) e anteprima della riga di comando o della stringa di connessione (da verificare)
   - [X] Mouse e tastiera, hover e fuoco visibili, colori del tema, testi tradotti (da verificare)
+
+## Editor a tutto lo spazio
+- [X] Quando nel workspace non ci sono terminali attivi (nessun terminale nella pagina), l'editor di testo (anche anteprima, immagine, diff e richieste `.http`, e le console) si prende tutto lo spazio disponibile, come già fa il foglio SQL; tornando un terminale, l'editor riprende la sua larghezza di prima (da verificare)
+
+## Console momentanee (REST, SOAP, SQL)
+- [X] Dal menu Strumenti (chiave inglese) si apre una console per chiamate REST, SOAP o SQL che non crea nessun file: buffer solo in memoria (da verificare)
+  - [X] Console REST e SOAP: stessa vista «Modulo» delle richieste `.http` (invio, risposta, variabili), senza file (da verificare)
+  - [X] Console SQL: editor SQL con barra (connessione, Esegui, risultati, explorer del database), senza file (da verificare)
+  - [X] «Salva» (`Ctrl+S`) su una console chiede se crearne un file (scelta di nome e cartella, proposta nella cartella del workspace) o lasciarla momentanea; dopo il salvataggio diventa un file normale (da verificare)
+  - [X] Chiudendo una console modificata: Salva come file / Scarta / Annulla; le console restano aperte finché l'app è aperta, non si salvano fra un avvio e l'altro (da verificare)
 
 ## Rilascio
 - [ ] Prima versione pubblica 0.1.0, installabile con `irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1 | iex`

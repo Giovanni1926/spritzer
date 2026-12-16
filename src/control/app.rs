@@ -659,7 +659,7 @@ impl Handler for App {
                 return Reply::Cursor(self.cursor_at(x, y));
             }
             Event::Close => {
-                if self.confirm_close() && self.explorer.confirm_discard() {
+                if self.confirm_close() && self.explorer.confirm_quit() {
                     // Chiudere la finestra termina shell e agenti; il layout resta in layout.json.
                     self.save();
                     self.win.quit();
@@ -683,7 +683,12 @@ impl App {
         }
         match button {
             MouseButton::Middle => {
-                self.forward_button(x, y, 1, true);
+                // Click centrale su una tab dei documenti: la chiude.
+                if !overlay && self.explorer.middle_click(x, y) {
+                    self.relayout();
+                } else {
+                    self.forward_button(x, y, 1, true);
+                }
             }
             MouseButton::Right => {
                 if self.launcher.is_some() {
@@ -1046,7 +1051,8 @@ impl App {
         let panes = self.tab_panes();
         let focus = self.tabs[self.active].layout.focus;
         let labels: Vec<String> = panes.iter().map(|id| self.tab_label(*id)).collect();
-        let widths: Vec<f32> = labels.iter().map(|l| (34.0 + TAB_CLOSE_W + l.chars().count() as f32 * 7.0).min(avail.max(40.0))).collect();
+        // Pallino di stato, segno del terminale (`icons::terminal_glyph`), nome e «×».
+        let widths: Vec<f32> = labels.iter().map(|l| (48.0 + TAB_CLOSE_W + l.chars().count() as f32 * 7.0).min(avail.max(40.0))).collect();
         let active = panes.iter().position(|p| *p == focus).unwrap_or(0);
         let (shown, overflow) = workspace::fit_tabs(&widths, active, avail, TAB_GAP, MORE_W);
         let mut x = x0;
@@ -2265,7 +2271,7 @@ impl App {
         let ok = self.confirm_busy(&ids, "Chiudere il workspace?", "Chiudi", |what| {
             crate::entity::i18n::fill("{}\n\nChiudere il workspace «{}» comunque? I suoi terminali verranno chiusi.", &[what, &name])
         });
-        if !ok || (t == self.active && !self.explorer.confirm_discard()) {
+        if !ok || (t == self.active && !self.explorer.confirm_all()) {
             return;
         }
         for id in ids {
@@ -2393,24 +2399,22 @@ impl App {
     }
 
     /// Rende attivo il workspace `idx` (unico punto in cui cambia il workspace attivo da azione
-    /// dell'utente). Il documento aperto nell'explorer che non sta nella cartella del nuovo
-    /// workspace si chiude (prima si chiede se salvarlo: annullando il cambio non avviene) e
-    /// viene ricordato dal workspace che si lascia; quello ricordato dal nuovo si riapre.
-    /// False se il cambio è annullato.
+    /// dell'utente). Le tab dei documenti aperte nell'explorer che non stanno nella cartella del
+    /// nuovo workspace si chiudono (prima si chiede se salvare quelle modificate: annullando il
+    /// cambio non avviene); il workspace che si lascia ricorda tutte le sue tab (con la vista e
+    /// quella a vista) e quelle ricordate dal nuovo si riaprono. False se il cambio è annullato.
     fn switch_tab(&mut self, idx: usize) -> bool {
         if idx >= self.tabs.len() {
             return false;
         }
         if idx != self.active {
-            let doc = self.explorer.current_doc();
-            if doc.as_ref().is_some_and(|d| !self.tabs[idx].holds_doc(d)) {
-                if !self.explorer.confirm_discard() {
-                    return false;
-                }
-                self.explorer.close_documents();
+            let docs = self.explorer.doc_set();
+            let root = self.tabs[idx].cwd.clone();
+            if !self.explorer.put_away_outside(std::path::Path::new(&root)) {
+                return false;
             }
             if let Some(old) = self.tabs.get_mut(self.active) {
-                old.remember_doc(doc);
+                old.remember_docs(docs);
             }
         }
         if let Some(p) = self.focused() {
@@ -2431,13 +2435,13 @@ impl App {
         true
     }
 
-    /// Riapre nell'explorer il documento ricordato dal workspace attivo, se non ne mostra già
-    /// uno e il file esiste ancora.
+    /// Riapre nell'explorer le tab ricordate dal workspace attivo (quelle non già aperte e i cui
+    /// file esistono ancora) e rimette a vista quella che lo era.
     fn restore_workspace_doc(&mut self) {
         let root = self.tabs[self.active].cwd.clone();
-        let Some(doc) = self.tabs[self.active].take_doc() else { return };
-        if self.explorer.current_doc().is_none() {
-            self.explorer.restore_doc(&doc, std::path::Path::new(&root));
+        let docs = self.tabs[self.active].take_docs();
+        if !docs.is_empty() {
+            self.explorer.restore_docs(&docs, std::path::Path::new(&root));
         }
     }
 
@@ -2855,6 +2859,17 @@ impl App {
             self.invalidate();
             return true;
         }
+        // Tab dei documenti del pannello dell'editor (`close-file-tab`, `next-file-tab`,
+        // `prev-file-tab`: Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab di default): solo con il pannello
+        // attivo; altrimenti gli stessi tasti vanno al terminale.
+        if !self.prefix
+            && self.explorer.focus_editor()
+            && let Some(a @ (Action::CloseFileTab | Action::NextFileTab | Action::PrevFileTab)) = self.keymap.direct(chord)
+        {
+            self.run_action(a);
+            self.eat_char();
+            return true;
+        }
         // Editor attivo (src/boundary/ui/explorer): i tasti vanno al file, tranne il prefix e le scorciatoie dell'app.
         if !self.prefix
             && !self.keymap.is_prefix(chord)
@@ -2905,8 +2920,9 @@ impl App {
         if sel == Some(true) {
             return true;
         }
-        // Scorciatoie dirette (copia/incolla, font, scrollback...).
-        if let Some(a) = self.keymap.direct(chord) {
+        // Scorciatoie dirette (copia/incolla, font, scrollback...). Quelle delle tab dei documenti
+        // valgono solo con il pannello dell'editor attivo (sopra): qui il tasto va al terminale.
+        if let Some(a) = self.keymap.direct(chord).filter(|a| !matches!(a, Action::CloseFileTab | Action::NextFileTab | Action::PrevFileTab)) {
             self.run_action(a);
             self.eat_char();
             return true;
@@ -3073,6 +3089,14 @@ impl App {
             Action::FormatDocument => {
                 self.explorer.format_doc();
                 self.invalidate();
+            }
+            Action::CloseFileTab => {
+                self.explorer.close_active_tab();
+                self.relayout();
+            }
+            Action::NextFileTab | Action::PrevFileTab => {
+                self.explorer.cycle_tab(a == Action::NextFileTab);
+                self.relayout();
             }
         }
     }
@@ -3764,14 +3788,18 @@ impl App {
                 }
                 d.icon("▾", ws_sel.x + 10.0, ws_sel.y + 8.0, 16.0, 20.0, hex(t.muted));
                 d.fill(ws_sel.x + 28.0, ws_sel.y + 14.0, 8.0, 8.0, ws_dot.unwrap_or(hex(t.muted)));
-                let name_w = d.r.ui_text_width(&ws_name);
                 // Con la «×» il testo si ferma prima del pulsante.
                 let text_end = ws_sel.x + ws_sel.w - if ws_closable { WS_BTN_W + 6.0 } else { 0.0 };
+                let name_max = (text_end - ws_sel.x - 52.0).max(40.0);
+                let name = workspace::fit_text(&ws_name, name_max, |s: &str| d.r.ui_text_width(s));
+                let name_w = d.r.ui_text_width(&name);
                 d.push_clip(ws_sel.x, ws_sel.y, text_end - ws_sel.x - 1.0, ws_sel.h - 1.0);
-                d.ui_text(&ws_name, ws_sel.x + 42.0, ws_sel.y + 8.0, (text_end - ws_sel.x - 52.0).max(40.0), 20.0, hex(if empty { t.muted } else { t.fg }));
+                d.ui_text(&name, ws_sel.x + 42.0, ws_sel.y + 8.0, name_max, 20.0, hex(if empty { t.muted } else { t.fg }));
                 let fx = ws_sel.x + 42.0 + name_w + 10.0;
-                if fx + 16.0 < text_end - 10.0 {
-                    d.ui_text(&ws_folder, fx, ws_sel.y + 9.0, text_end - 10.0 - fx, 18.0, hex(t.muted));
+                // Il percorso si accorcia con «…» all'inizio; se non ci sta nemmeno così, sparisce.
+                let folder = workspace::fit_path(&ws_folder, text_end - 10.0 - fx, |s: &str| d.r.ui_text_width(s));
+                if fx + 24.0 < text_end - 10.0 && folder.chars().count() > 1 {
+                    d.ui_text(&folder, fx, ws_sel.y + 9.0, text_end - 10.0 - fx, 18.0, hex(t.muted));
                 }
                 d.pop_clip();
                 // «×»: chiude il workspace attivo (rossa sotto il puntatore).
@@ -3805,7 +3833,10 @@ impl App {
                 let fg = if sel { hex(t.fg) } else { hex(t.muted) };
                 let cr = tab_close_rect(*r);
                 d.push_clip(r.x, r.y, (cr.x - r.x).max(0.0), r.h);
-                d.ui_text(label, r.x + 18.0, r.y + 4.0, r.w - 18.0, r.h, fg);
+                // Segno del terminale: distingue queste tab da quelle dei documenti nel pannello
+                // dell'editor (che hanno il segno del tipo di file).
+                crate::boundary::ui::icons::terminal_glyph(d, r.x + 17.0, r.y + (r.h - 12.0) / 2.0, 12.0, fg.with_alpha(0.8));
+                d.ui_text(label, r.x + 33.0, r.y + 4.0, r.w - 33.0, r.h, fg);
                 d.pop_clip();
                 // «×»: chiude il terminale (rossa sotto il puntatore).
                 let over = tab_close_hover == Some(*id);

@@ -130,17 +130,6 @@ pub fn schemas_sql() -> String {
     format!("SELECT username FROM all_users WHERE oracle_maintained = 'N' AND username NOT IN ({}) AND username NOT LIKE 'APEX\\_%' ESCAPE '\\' ORDER BY username", owners.join(","))
 }
 
-/// Tabelle e viste di uno schema: nome, `TABLE` o `VIEW`. Dalle viste `USER_` (veloci, senza
-/// controlli dei privilegi) se è `own`, lo schema dell'utente della sessione quando è anche il corrente.
-pub fn tables_sql(schema: &str, own: &str) -> String {
-    if schema == own {
-        "SELECT table_name, 'TABLE' FROM user_tables WHERE nested = 'NO' AND secondary = 'N' UNION ALL SELECT view_name, 'VIEW' FROM user_views".into()
-    } else {
-        let o = literal(schema);
-        format!("SELECT table_name, 'TABLE' FROM all_tables WHERE owner = {o} AND nested = 'NO' AND secondary = 'N' UNION ALL SELECT view_name, 'VIEW' FROM all_views WHERE owner = {o}")
-    }
-}
-
 /// Colonne di una tabella o vista: nome, tipo, lunghezza, precisione, scala, caratteri.
 pub fn columns_sql(schema: &str, table: &str, own: &str) -> String {
     const FIELDS: &str = "column_name, data_type, data_length, data_precision, data_scale, char_length";
@@ -224,8 +213,6 @@ mod tests {
 
     #[test]
     fn catalog_queries_and_types() {
-        assert!(tables_sql("AREAS", "AREAS").contains("user_tables"));
-        assert!(tables_sql("ALTRO", "AREAS").contains("all_views WHERE owner = 'ALTRO'"));
         assert!(columns_sql("AREAS", "T", "AREAS").contains("user_tab_columns WHERE table_name = 'T'"));
         assert!(columns_sql("O'X", "A'B", "AREAS").contains("owner = 'O''X' AND table_name = 'A''B'"));
         assert!(schemas_sql().contains("ESCAPE '\\' ORDER"));
