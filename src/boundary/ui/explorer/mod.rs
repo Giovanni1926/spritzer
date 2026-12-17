@@ -18,6 +18,7 @@
 
 mod api_form;
 mod diff;
+mod dock;
 mod editor;
 mod file_ops;
 pub mod git_section;
@@ -47,6 +48,7 @@ use git_section::GitView;
 use sessions_section::{Hit as SessionHit, SessionsView};
 use crate::boundary::system::sessions::SessionInfo;
 use image::ImageViewer;
+pub use dock::FloatOp;
 use std::path::{Path, PathBuf};
 use crate::boundary::platform::window::{Answer, MessageKind, PromptColors, Window, mods};
 
@@ -82,6 +84,8 @@ const TAB_MENU_ID: u32 = 0x7AB0_0000;
 /// Id delle voci del menu della tab (tasto destro): «Apri a lato» e «Chiudi», più l'indice.
 const TAB_SIDE_ID: u32 = 0x7AB1_0000;
 const TAB_CLOSE_ID: u32 = 0x7AB2_0000;
+/// «Stacca in una finestra» nel menu della tab, più l'indice.
+const TAB_DETACH_ID: u32 = 0x7AB3_0000;
 
 /// Documento di una tab non a vista: lo stato resta intero (testo, annulla, vista, Modulo,
 /// pannello SQL e risultati); dell'editor si liberano solo le cache ([`Editor::park`]).
@@ -237,6 +241,8 @@ enum StripHit {
     Tab(usize),
     Close(usize),
     More(Rect),
+    /// Pulsante «Stacca in una finestra» / «Riattacca» (src/boundary/ui/explorer/dock.rs).
+    Dock(Rect),
     Empty,
 }
 
@@ -463,6 +469,16 @@ pub struct Explorer {
     drawing_other: bool,
     /// Numeri progressivi delle console (per tipo).
     console_numbers: crate::entity::console::Numbering,
+    /// Documenti staccati in finestre a sé (`dock.rs`).
+    floats: Vec<dock::Floating>,
+    /// I campi del gruppo attivo sono quelli di una finestra staccata (dentro `with_floating`).
+    in_float: bool,
+    /// Chieste: «Stacca in una finestra» (lo esegue `App`), «Riattacca» (finita la gestione
+    /// dell'evento della finestra staccata).
+    detach_req: bool,
+    reattach_req: bool,
+    /// Operazioni sulle finestre staccate da far eseguire all'`App`.
+    float_ops: Vec<FloatOp>,
 }
 
 /// Messaggio modale sulla finestra principale, nei colori del tema (`Cancel` se non c'è ancora
@@ -520,6 +536,11 @@ impl Explorer {
             active_right: false,
             split_frac: 0.5,
             drawing_other: false,
+            floats: Vec::new(),
+            in_float: false,
+            detach_req: false,
+            reattach_req: false,
+            float_ops: Vec::new(),
         }
     }
 
@@ -667,6 +688,11 @@ impl Explorer {
             self.close_tab_at(i);
             return;
         }
+        if let Some(i) = id.checked_sub(TAB_DETACH_ID).map(|i| i as usize).filter(|i| *i < self.tabs.len()) {
+            self.activate_tab(i);
+            self.detach_req = true;
+            return;
+        }
         // Menu «» N» della barra delle tab.
         if let Some(i) = id.checked_sub(TAB_MENU_ID).map(|i| i as usize).filter(|i| *i < self.tabs.len()) {
             self.activate_tab(i);
@@ -702,6 +728,11 @@ impl Explorer {
         self.definition_arrived();
         self.table_popup_arrived();
         self.sql_sessions_arrived();
+        // Completamento e struttura delle tabelle chiesti da una finestra staccata.
+        self.each_floating(|s| {
+            s.completion_arrived();
+            s.table_popup_arrived();
+        });
     }
 
     /// Esegue l'istruzione sotto il cursore, la selezione o (`all`) tutto il file `.sql` sulla
@@ -861,7 +892,8 @@ impl Explorer {
             }
         }
         let other = self.other.as_deref_mut().into_iter().flat_map(|g| g.editor.iter_mut().chain(g.parked.iter_mut().filter_map(ed)));
-        self.parked.iter_mut().filter_map(ed).chain(other).chain(self.consoles.iter_mut())
+        let floats = self.floats.iter_mut().flat_map(|f| f.group.editor.iter_mut().chain(f.group.parked.iter_mut().filter_map(ed)));
+        self.parked.iter_mut().filter_map(ed).chain(other).chain(self.consoles.iter_mut()).chain(floats)
     }
 
     /// Una risposta dell'API explorer è arrivata (`Wake::Api`).
@@ -1071,6 +1103,7 @@ impl Explorer {
     /// linea; le console vanno fra quelle messe via (l'albero e la sezione git si aggiornano col
     /// prossimo workspace).
     pub fn close_documents(&mut self) {
+        self.reattach_all();
         self.creating = None;
         self.renaming = None;
         self.blur();
@@ -1096,6 +1129,8 @@ impl Explorer {
     /// Tutte le tab aperte (documenti con la loro vista, nell'ordine della barra) e quella a
     /// vista: le ricorda il workspace che si lascia.
     pub fn doc_set(&mut self) -> DocSet {
+        // I documenti staccati tornano nel pannello: il workspace li ricorda come tab.
+        self.reattach_all();
         let mine = self.group_doc_set();
         let Some(theirs) = self.with_other(Self::group_doc_set) else { return mine };
         // Pannello diviso: prima le tab della colonna sinistra, a vista quella del gruppo attivo.
@@ -1128,6 +1163,7 @@ impl Explorer {
     /// ancora; le console fra quelle messe via) e rimette a vista quella che lo era, senza
     /// prendere la tastiera. `root` è la cartella del workspace.
     pub fn restore_docs(&mut self, set: &DocSet, root: &Path) {
+        self.reattach_all();
         self.rekey_all();
         let (todo, active) = crate::entity::doc_tabs::restore_plan(&self.all_keys(), set);
         for d in todo {
@@ -1143,6 +1179,7 @@ impl Explorer {
     /// console si mettono via), dopo aver chiesto se salvare quelle modificate. false =
     /// annullato (nessuna tab toccata).
     pub fn put_away_outside(&mut self, root: &Path) -> bool {
+        self.reattach_all();
         self.rekey_all();
         let keys = crate::entity::doc_tabs::outside(&self.all_keys(), root);
         if keys.is_empty() {
@@ -1164,6 +1201,8 @@ impl Explorer {
     /// Chiede se salvare ogni tab modificata (prima di chiudere il workspace o l'app). false =
     /// annullato.
     pub fn confirm_all(&mut self) -> bool {
+        // Prima di chiudere workspace o app i documenti staccati tornano nel pannello principale.
+        self.reattach_all();
         self.rekey_all();
         let keys = self.all_keys();
         self.confirm_keys(&keys)
@@ -1415,6 +1454,10 @@ impl Explorer {
         if self.tabs.position(k).is_none() && self.other.as_ref().is_some_and(|g| g.tabs.position(k).is_some()) {
             self.focus_other();
         }
+        // Aperto in una finestra staccata: si porta davanti quella.
+        if self.tabs.position(k).is_none() && self.raise_floating_with(k) {
+            return true;
+        }
         let Some(i) = self.tabs.position(k) else { return false };
         self.activate_tab(i);
         true
@@ -1463,7 +1506,7 @@ impl Explorer {
 
     /// Chiede se salvare i documenti modificati delle tab `keys` (le console no). false = annullato.
     fn confirm_keys(&mut self, keys: &[TabKey]) -> bool {
-        self.confirm_keys_here(keys) && self.with_other(|s| s.confirm_keys_here(keys)).unwrap_or(true)
+        self.confirm_keys_here(keys) && self.with_other(|s| s.confirm_keys_here(keys)).unwrap_or(true) && self.all_floating(|s| s.confirm_keys_here(keys))
     }
 
     /// [`Explorer::confirm_keys`] nel solo gruppo attivo.
@@ -1489,6 +1532,7 @@ impl Explorer {
         self.remove_keys_here(keys);
         self.with_other(|s| s.remove_keys_here(keys));
         self.normalize_split();
+        self.each_floating(|s| s.remove_keys_here(keys));
     }
 
     /// [`Explorer::remove_keys`] nel solo gruppo attivo.
@@ -1526,6 +1570,9 @@ impl Explorer {
     fn keys_inside(&mut self, path: &Path) -> Vec<TabKey> {
         let mut keys = self.keys_inside_here(path);
         keys.extend(self.with_other(|s| s.keys_inside_here(path)).unwrap_or_default());
+        let mut more = Vec::new();
+        self.each_floating(|s| more.extend(s.keys_inside_here(path)));
+        keys.extend(more);
         keys
     }
 
@@ -1547,6 +1594,7 @@ impl Explorer {
     fn rebase_docs(&mut self, from: &Path, to: &Path) {
         self.rebase_docs_here(from, to);
         self.with_other(|s| s.rebase_docs_here(from, to));
+        self.each_floating(|s| s.rebase_docs_here(from, to));
     }
 
     /// [`Explorer::rebase_docs`] nel solo gruppo attivo.
@@ -1621,8 +1669,10 @@ impl Explorer {
     fn strip_layout(&self, infos: &[TabInfo]) -> Option<(Rect, StripLayout)> {
         let s = self.strip_rect()?;
         let widths: Vec<f32> = infos.iter().map(|i| tab_w(&i.title)).collect();
-        // Il bordo destro del pannello ha il grip del ridimensionamento.
-        let avail = (s.w - 10.0).max(0.0);
+        // Il bordo destro del pannello ha il grip del ridimensionamento, poi il pulsante
+        // «Stacca» / «Riattacca».
+        let dock = self.dock_button().map_or(0.0, |r| r.w + 4.0);
+        let avail = (s.w - 10.0 - dock).max(0.0);
         let active = self.tabs.active().unwrap_or(0);
         let (shown, overflow) = crate::entity::doc_tabs::fit_tabs(&widths, active, avail, STRIP_GAP, STRIP_MORE_W);
         let x0 = s.x + 4.0;
@@ -1656,6 +1706,9 @@ impl Explorer {
         if let Some((r, _)) = l.more.filter(|(r, _)| r.contains(x, y)) {
             return Some(StripHit::More(r));
         }
+        if let Some(r) = self.dock_button().filter(|r| r.contains(x, y)) {
+            return Some(StripHit::Dock(r));
+        }
         Some(StripHit::Empty)
     }
 
@@ -1678,6 +1731,7 @@ impl Explorer {
                     .collect();
                 self.menu = Some((Menu { items }, r.x, r.y + r.h));
             }
+            StripHit::Dock(_) => self.dock_click(),
             StripHit::Empty => self.focus = true,
         }
     }
@@ -1712,7 +1766,8 @@ impl Explorer {
         let label = if self.other.is_some() { "Sposta nell'altro gruppo" } else { "Apri a lato" };
         let side = MenuItem::new(TAB_SIDE_ID + i as u32, label).shortcut("Ctrl+\\");
         let side = if self.other.is_none() && self.tabs.len() < 2 { side.disabled() } else { side };
-        let items = vec![side, MenuItem::separator(), MenuItem::new(TAB_CLOSE_ID + i as u32, "Chiudi").shortcut("Ctrl+W")];
+        let detach = MenuItem::new(TAB_DETACH_ID + i as u32, "Stacca in una finestra");
+        let items = vec![side, detach, MenuItem::separator(), MenuItem::new(TAB_CLOSE_ID + i as u32, "Chiudi").shortcut("Ctrl+W")];
         Some((Menu { items }, x, y))
     }
 
@@ -1762,6 +1817,7 @@ impl Explorer {
             d.fill(r.x, r.y, r.w, r.h, hex(if hov { t.surface } else { t.bg }));
             d.ui_text(&format!("» {hidden}"), r.x + 8.0, r.y + (r.h - 18.0) / 2.0, r.w - 8.0, r.h, hex(t.fg));
         }
+        self.draw_dock_button(d, t);
         d.pop_clip();
     }
 
@@ -2097,6 +2153,7 @@ impl Explorer {
                     StripHit::Tab(i) => 2 * i as u32 + 2,
                     StripHit::Close(i) => 2 * i as u32 + 3,
                     StripHit::More(_) => 1,
+                    StripHit::Dock(_) => 1_000,
                     StripHit::Empty => 0,
                 };
         }
@@ -2246,6 +2303,8 @@ impl Explorer {
                 }
                 StripHit::Close(i) => Some((tab_close_rect(rect_of(i)?), tr("Chiudi (Ctrl+W, click centrale sulla tab)").into())),
                 StripHit::More(r) => Some((r, tr("Altri documenti aperti").into())),
+                StripHit::Dock(r) if self.in_float => Some((r, tr("Riattacca alla finestra principale").into())),
+                StripHit::Dock(r) => Some((r, tr("Stacca in una finestra").into())),
                 StripHit::Empty => None,
             };
         }
@@ -2997,7 +3056,7 @@ impl Explorer {
     /// file normale.
     fn open_diff(&mut self, path: &Path) {
         if self.reveal_tab(&TabKey::diff(path)) {
-            if let Some(d) = self.diff.as_mut() {
+            if let Some(d) = self.diff.as_mut().filter(|d| rules_same(&d.path, path)) {
                 let y = d.scroll();
                 *d = DiffView::open(path);
                 d.set_scroll(y);
@@ -3087,6 +3146,7 @@ impl Explorer {
                 }
             }
         }
+        out.extend(self.floating_consoles());
         out.sort_by_key(|(c, _, _)| (c.kind as u8, c.n));
         out
     }
@@ -3095,6 +3155,9 @@ impl Explorer {
     /// stata messa via. Il pannello va reso visibile da chi chiama.
     pub fn show_console(&mut self, c: crate::entity::console::Console) {
         let is_c = |e: &Editor| e.console == Some(c);
+        if self.raise_floating_console(c) {
+            return;
+        }
         if self.other.as_ref().is_some_and(|g| g.editor.as_ref().is_some_and(is_c) || g.parked.iter().any(|p| matches!(&p.doc, Doc::Editor(e) if is_c(e)))) {
             self.focus_other();
         }
@@ -3211,13 +3274,24 @@ impl Explorer {
                     d.fill(r.x + r.w / 2.0 - 1.5, r.y, 3.0, r.h, hex(t.accent));
                 }
             }
-            // Bordo destro, con il grip per il trascinamento (si evidenzia durante il resize).
+            // Bordo destro, con il grip per il trascinamento (si evidenzia durante il resize); la
+            // finestra staccata non lo ha.
             let er = panel;
+            if self.in_float {
+                self.draw_completion(d, t);
+                self.draw_table_popup(d, t);
+                self.update_caret();
+                return;
+            }
             let resizing = matches!(self.drag, Drag::Resize { .. }) || self.grip().is_some_and(|g| hover.is_some_and(|(x, y)| g.contains(x, y)));
             d.fill(er.x + er.w - 1.0, er.y, 1.0, er.h, hex(t.surface));
             if resizing {
                 d.fill(er.x + er.w - 1.0, er.y, 3.0, er.h, hex(t.accent));
             }
+        }
+        if self.in_float {
+            self.update_caret();
+            return;
         }
         self.draw_tree(d, t);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
@@ -3250,7 +3324,10 @@ impl Explorer {
         }
         if active {
             self.draw_ctrl_link(d, t);
-            self.draw_schema(d, t);
+            // La finestra staccata non ha l'explorer del database accanto.
+            if !self.in_float {
+                self.draw_schema(d, t);
+            }
         }
         self.draw_strip(d, t);
         let er = self.doc_rect().unwrap_or(panel);

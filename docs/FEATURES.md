@@ -279,9 +279,9 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [X] Pulsanti nell'intestazione dell'albero dei file: espandi tutte le cartelle, comprimi tutte le cartelle (da verificare)
 - [X] Pulsante «mostra il file aperto nell'albero» (espande le cartelle fino al file dell'editor attivo e lo seleziona) (da verificare)
 - [X] Due file aperti affiancati nell'editor (vista divisa): due gruppi sinistra/destra, ognuno con la sua barra di tab; «Apri a lato» (menu della tab, `Ctrl+\`, azione `open-to-side` rimappabile) sposta il documento nell'altro gruppo, divisore trascinabile, un gruppo vuoto richiude la divisione (da verificare)
-- [ ] Sistema di docking degli editor
-  - [ ] Staccare un editor di file in una finestra separata
-  - [ ] Riattaccarlo alla finestra principale
+- [X] Sistema di docking degli editor (da verificare)
+  - [X] Staccare un editor di file in una finestra separata (da verificare)
+  - [X] Riattaccarlo alla finestra principale (da verificare)
 
 ## Sessioni agenti
 - [X] Sessioni degli agenti del workspace elencate sotto l'albero dei file (studio in docs/STUDIO-SESSIONI.md) (da verificare)

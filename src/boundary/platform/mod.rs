@@ -5,7 +5,8 @@
 //! - [`gfx`]: `Renderer` (font, metriche cella, frame), `Draw` (primitive in DIP con
 //!   colori `entity::geom::Color`), `Font`, `TextLayout`/`TextRun`.
 //! - [`window`]: `run` (ciclo eventi → `control::input::Handler`), `Window` (ridisegno,
-//!   timer, cattura del mouse, titolo, IME, dialoghi), `mods`.
+//!   timer, cattura del mouse, titolo, IME, dialoghi; finestre secondarie con
+//!   `Window::create_secondary`/`destroy`), `event_window` (finestra dell'evento in gestione), `mods`.
 //! - [`pty`]: processi in una pseudo console (`Pty`, `Spawn`, `Job`).
 //! - [`clipboard`]: testo negli appunti.
 //! - [`browser`]: pannello del browser di debug.

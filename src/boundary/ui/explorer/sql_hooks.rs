@@ -43,7 +43,7 @@ impl Explorer {
     /// (`SchemaView`) oppure l'analisi delle sessioni (`SqlSessionsView`).
     pub(super) fn schema_rect(&self) -> Option<Rect> {
         // Il gruppo non attivo del pannello diviso non ha l'explorer del database accanto.
-        if self.drawing_other {
+        if self.drawing_other || self.in_float {
             return None;
         }
         self.editor.as_ref()?.sql.as_ref()?;
@@ -57,6 +57,9 @@ impl Explorer {
 
     /// Pulsante «Mostra o nascondi le risorse del database» nella barra SQL.
     fn schema_toggle(&self) -> Option<Rect> {
+        if self.in_float {
+            return None;
+        }
         let er = self.editor_rect()?;
         let (bar, _, _) = self.editor.as_ref()?.sql_rects(er)?;
         Some(SchemaView::toggle_rect(bar))
@@ -64,6 +67,9 @@ impl Explorer {
 
     /// Pulsante «Mostra o nascondi l'analisi delle sessioni» subito a destra di quello delle risorse.
     fn sessions_toggle(&self) -> Option<Rect> {
+        if self.in_float {
+            return None;
+        }
         let er = self.editor_rect()?;
         let (bar, _, _) = self.editor.as_ref()?.sql_rects(er)?;
         Some(SchemaView::sessions_toggle_rect(bar))

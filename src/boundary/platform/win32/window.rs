@@ -23,9 +23,29 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 /// Unico messaggio con cui i thread di lavoro svegliano la finestra; `wParam` = [`Wake`].
 const WM_WAKE: u32 = WM_APP + 1;
+/// Distruzione differita di una finestra secondaria ([`Window::destroy`]): fuori dal gestore,
+/// così l'attivazione della finestra principale non rientra nel gestore mentre lavora.
+const WM_DESTROY_SELF: u32 = WM_APP + 2;
 /// Nome della classe: `spritzer.exe hook` cerca la finestra per classe (src/boundary/cli/hook.rs).
 pub const CLASS_NAME: PCWSTR = w!("SpritzerWindow");
 pub(super) const CLASS_NAME_STR: &str = "SpritzerWindow";
+/// Classe delle finestre secondarie (documenti staccati): diversa da quella principale, così
+/// `spritzer.exe hook` e i comandi da riga di comando trovano sempre la principale.
+const DOC_CLASS_NAME: PCWSTR = w!("SpritzerDocWindow");
+
+thread_local! {
+    /// Gestore creato in `run` (puntatore in `GWLP_USERDATA` di ogni finestra dell'app).
+    static HANDLER: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    /// Finestra del messaggio in gestione ([`event_window`]).
+    static CURRENT: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+/// Finestra da cui viene l'evento che il gestore sta trattando (la principale o una secondaria
+/// creata con [`Window::create_secondary`]). `None` fuori dalla gestione di un messaggio.
+pub fn event_window() -> Option<Window> {
+    let h = CURRENT.with(|c| c.get());
+    (h != 0).then(|| Window(HWND(h as _)))
+}
 
 fn wake_code(w: Wake) -> usize {
     match w {
@@ -335,6 +355,62 @@ impl Window {
     pub fn quit(self) {
         unsafe { PostQuitMessage(0) };
     }
+
+    /// Finestra di primo livello in più (documento staccato), con area client `w`×`h` pixel e
+    /// l'angolo in (`x`, `y`) dello schermo. Non ha proprietario: va dietro o accanto alla
+    /// principale e su un altro monitor, con la sua icona nella barra delle applicazioni. I suoi
+    /// eventi arrivano allo stesso gestore ([`event_window`] dice da quale finestra vengono);
+    /// la chiusura (X, Alt+F4) arriva come `Event::Close` e non chiude l'app. Va chiamata dal
+    /// gestore, sul thread della finestra principale.
+    pub fn create_secondary(title: &str, x: i32, y: i32, w: i32, h: i32) -> Result<Window, String> {
+        let err = |e: windows::core::Error| e.message();
+        let handler = HANDLER.with(|c| c.get());
+        if handler == 0 {
+            return Err("nessun gestore".into());
+        }
+        unsafe {
+            let instance = GetModuleHandleW(None).map_err(err)?;
+            let style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+            let mut rc = RECT { left: 0, top: 0, right: w.max(200), bottom: h.max(150) };
+            let _ = AdjustWindowRectEx(&mut rc, style, false, WINDOW_EX_STYLE::default());
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                DOC_CLASS_NAME,
+                &HSTRING::from(title),
+                style,
+                x,
+                y,
+                rc.right - rc.left,
+                rc.bottom - rc.top,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .map_err(err)?;
+            // Prima si mostra, poi si collega il gestore: i messaggi sincroni di `ShowWindow`
+            // (attivazione, focus, dimensione) non rientrano nel gestore che sta creando la finestra.
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, handler);
+            Ok(Window(hwnd))
+        }
+    }
+
+    /// Chiude una finestra secondaria: da qui non manda più eventi; viene distrutta appena il
+    /// gestore ha finito (messaggio differito).
+    pub fn destroy(self) {
+        unsafe {
+            SetWindowLongPtrW(self.0, GWLP_USERDATA, 0);
+            let _ = PostMessageW(Some(self.0), WM_DESTROY_SELF, WPARAM(0), LPARAM(0));
+        }
+    }
+
+    /// Angolo in alto a sinistra della finestra (bordi compresi), in pixel dello schermo.
+    pub fn screen_pos(self) -> (i32, i32) {
+        let mut rc = RECT::default();
+        let _ = unsafe { GetWindowRect(self.0, &mut rc) };
+        (rc.left, rc.top)
+    }
 }
 
 /// Mostra il cursore indicato (risposta a `Event::QueryCursor`).
@@ -378,6 +454,8 @@ pub fn run<H: Handler>(title: &str, init: impl FnOnce(Window) -> Result<H, Strin
             ..Default::default()
         };
         RegisterClassExW(&wc);
+        // Finestre secondarie: stessa procedura, nome di classe diverso.
+        RegisterClassExW(&WNDCLASSEXW { lpszClassName: DOC_CLASS_NAME, ..wc });
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             CLASS_NAME,
@@ -399,6 +477,7 @@ pub fn run<H: Handler>(title: &str, init: impl FnOnce(Window) -> Result<H, Strin
         windows::Win32::UI::Shell::DragAcceptFiles(hwnd, true);
         let handler = Box::into_raw(Box::new(init(Window(hwnd))?));
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, handler as isize);
+        HANDLER.with(|c| c.set(handler as isize));
         let _ = ShowWindow(hwnd, SW_SHOW);
 
         let mut msg = MSG::default();
@@ -407,6 +486,7 @@ pub fn run<H: Handler>(title: &str, init: impl FnOnce(Window) -> Result<H, Strin
             DispatchMessageW(&msg);
         }
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        HANDLER.with(|c| c.set(0));
         let mut handler = Box::from_raw(handler);
         handler.shutdown();
     }
@@ -414,6 +494,18 @@ pub fn run<H: Handler>(title: &str, init: impl FnOnce(Window) -> Result<H, Strin
 }
 
 extern "system" fn wndproc<H: Handler>(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_DESTROY_SELF {
+        let _ = unsafe { DestroyWindow(hwnd) };
+        return LRESULT(0);
+    }
+    // La finestra del messaggio resta nota al gestore per tutta la gestione (anche annidata).
+    let prev = CURRENT.with(|c| c.replace(hwnd.0 as isize));
+    let r = dispatch::<H>(hwnd, msg, wp, lp);
+    CURRENT.with(|c| c.set(prev));
+    r
+}
+
+fn dispatch<H: Handler>(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut H;
     if ptr.is_null() {
         return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };

@@ -36,6 +36,7 @@ mod browser_panel;
 mod drop_glue;
 mod conn_editor;
 mod conn_transfer;
+mod dock_glue;
 mod general_settings;
 mod git_glue;
 mod ime;
@@ -352,6 +353,8 @@ struct App {
     ssh_upload: ssh_upload::UploadState,
     /// Tooltip dei pulsanti (src/control/app/tooltip.rs).
     tip: tooltip::Tip,
+    /// Finestre con un documento staccato (src/control/app/dock_glue.rs).
+    dock: dock_glue::Dock,
     /// Periodo corrente del timer di auto-refresh delle sessioni SQL (`None` = fermo).
     sql_mon_ms: Option<u32>,
 }
@@ -427,6 +430,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             ime: None,
             subs: subagent_glue::SubState::default(),
             tip: tooltip::Tip::default(),
+            dock: Default::default(),
             ssh_upload: ssh_upload::UploadState::default(),
             sql_mon_ms: None,
         };
@@ -468,6 +472,32 @@ impl Handler for App {
     }
 
     fn handle(&mut self, ev: Event) -> Reply {
+        // Eventi delle finestre con un documento staccato (src/control/app/dock_glue.rs).
+        if let Some(r) = self.dock_route(&ev) {
+            return r;
+        }
+        // Eventi che possono cambiare i documenti staccati: si ridisegnano anche quelli.
+        let touch_docs = matches!(
+            ev,
+            Event::Wake(Wake::Sql | Wake::Api | Wake::Assets | Wake::Files)
+                | Event::Timer(FS_TIMER)
+                | Event::KeyDown { .. }
+                | Event::Char { .. }
+                | Event::MouseDown { .. }
+                | Event::MouseUp { .. }
+                | Event::Launch(_)
+        );
+        let reply = self.handle_main(ev);
+        self.dock_sync();
+        if touch_docs {
+            self.dock_invalidate();
+        }
+        reply
+    }
+}
+
+impl App {
+    fn handle_main(&mut self, ev: Event) -> Reply {
         match &ev {
             Event::KeyDown { mods, .. }
             | Event::KeyUp { mods, .. }
@@ -565,9 +595,13 @@ impl Handler for App {
                 self.relayout();
             }
             // Con l'editor attivo la tastiera resta all'editor (es. tornando con Alt+Tab).
-            Event::Focus(true) if !self.prefix && self.explorer.focus_editor() => self.sql_focus_back(),
+            Event::Focus(true) if !self.prefix && self.explorer.focus_editor() => {
+                self.explorer.caret_lost();
+                self.sql_focus_back();
+            }
             Event::Focus(gained) => {
                 if gained {
+                    self.explorer.caret_lost();
                     self.sql_focus_back();
                 }
                 if !gained {
@@ -3526,6 +3560,8 @@ impl App {
     // ---------- disegno ----------
 
     fn paint(&mut self) {
+        // Tema o font cambiati: anche le finestre dei documenti staccati (src/control/app/dock_glue.rs).
+        self.dock_look_changed();
         // Anteprima del tema mentre si scorre il menu dei temi (src/control/app/general_settings.rs).
         self.general_theme_preview();
         // Scheda del pannello impostazioni (src/control/app/conn_editor.rs): prima dei prestiti del frame.
