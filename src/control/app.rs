@@ -36,6 +36,7 @@ mod browser_panel;
 mod drop_glue;
 mod conn_editor;
 mod conn_transfer;
+mod general_settings;
 mod git_glue;
 mod ime;
 mod launch_glue;
@@ -115,34 +116,6 @@ const DIVIDER_SLOP: f32 = 3.0;
 const MIN_PANE_DIP: f32 = 60.0;
 /// Griglia con cui parte un processo, prima che `relayout` gli dia quella del pane.
 const INITIAL_SIZE: (u16, u16) = (80, 24);
-const SETTINGS_ROWS: [&str; 18] = [
-    "Tema",
-    "Font",
-    // Righe 2-5: grandezze di testo dei terminali, testo dell'editor, icone e testo degli explorer.
-    "Testo dei terminali",
-    "Testo dell'editor",
-    "Icone dell'interfaccia",
-    // Riga 5: testo di albero dei file, git, colonna agenti e sessioni.
-    "Testo degli explorer",
-    "Suono: agente ha finito",
-    "Suono: agente attende il tuo input",
-    "Suona solo se non stai guardando l'agente",
-    "Barra consumo agenti",
-    // Righe 10-12: barra consumo (src/boundary/system/usage.rs, src/boundary/cli/statusline.rs).
-    "Piano Claude",
-    "Piano Codex",
-    "Collega Claude Code (statusLine)",
-    // Riga 13: hook "attende input" (src/boundary/cli/hook.rs).
-    "Collega Claude Code (hook attesa input)",
-    // Riga 14: smistamento dei link cliccabili.
-    "Apertura dei link",
-    // Riga 15: terminali affiancati al massimo (gli altri come tab).
-    "Terminali affiancati nella pagina",
-    // Riga 16: lingua dell'interfaccia (src/entity/i18n.rs).
-    "Lingua",
-    // Riga 17: avviso di nuova versione (src/boundary/system/update.rs).
-    "Controlla aggiornamenti",
-];
 /// Grandezza delle icone dell'interfaccia scelta nelle impostazioni: limiti e passo. Oltre il
 /// 150% le icone dei menu non stanno più nella loro riga.
 const ICON_SCALE_MIN: f32 = 0.8;
@@ -154,9 +127,10 @@ const EXPLORER_SCALE_MAX: f32 = 1.5;
 const EXPLORER_SCALE_STEP: f32 = 0.1;
 /// Schede del pannello impostazioni (nell'intestazione; PgSu/PgGiù per cambiarle).
 const SETTINGS_PAGES: [&str; 4] = ["Generali", "Linux sandbox", "SSH", "SQL"];
+/// Scheda «Generali»: src/control/app/general_settings.rs.
+const SETTINGS_PAGE_GENERAL: usize = 0;
 /// Scheda «Linux sandbox» (`[sandbox]`, src/entity/sandbox.rs).
 const SETTINGS_PAGE_SANDBOX: usize = 1;
-const SANDBOX_ROWS: [&str; 5] = ["Memoria", "CPU", "Rete", "Cartella su /work", "/work modificabile"];
 /// Scheda «SSH»: src/control/app/ssh_settings.rs.
 const SETTINGS_PAGE_SSH: usize = 2;
 /// Scheda «SQL»: src/control/app/sql_settings.rs.
@@ -321,6 +295,7 @@ struct App {
     /// Scheda del pannello impostazioni (indice in `SETTINGS_PAGES`).
     settings_page: usize,
     /// Scheda «SSH» delle impostazioni (src/control/app/ssh_settings.rs).
+    general_ui: general_settings::GeneralUi,
     ssh_ui: ssh_settings::SshUi,
     sql_ui: sql_settings::SqlUi,
     fonts: Vec<String>,
@@ -428,6 +403,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             theme,
             settings: None,
             settings_page: 0,
+            general_ui: general_settings::GeneralUi::default(),
             ssh_ui: ssh_settings::SshUi::default(),
             sql_ui: sql_settings::SqlUi::default(),
             fonts: Vec::new(),
@@ -1989,7 +1965,11 @@ impl App {
         let command_line = program.command_line(&self.config, &cwd);
         let (cols, rows) = INITIAL_SIZE;
         // Per il bridge degli hook di Claude Code (src/boundary/cli/hook.rs): finestra e pane di destinazione.
-        let env = [(crate::boundary::cli::hook::ENV_HWND, self.win.id().to_string()), (crate::boundary::cli::hook::ENV_PANE, id.0.to_string())];
+        let mut env = vec![(crate::boundary::cli::hook::ENV_HWND, self.win.id().to_string()), (crate::boundary::cli::hook::ENV_PANE, id.0.to_string())];
+        // Il /etc/profile di Git Bash con --login fa `cd ~` se manca CHERE_INVOKING: così resta nella cartella del pane.
+        if program == Program::GitBash {
+            env.push(("CHERE_INVOKING", "1".to_string()));
+        }
         let spec = Spawn { command_line: &command_line, cwd: &cwd, cols, rows, env: &env };
         let pty = if program == Program::Sandbox {
             let sb = &self.config.sandbox;
@@ -3265,7 +3245,11 @@ impl App {
 
     /// Rotella: scrollback, eventi mouse all'app, o frecce in alternate screen.
     fn on_wheel(&mut self, delta: i32, x: f32, y: f32) {
-        if self.menu.is_some() {
+        if let Some((m, _)) = self.menu.as_mut() {
+            // Le liste lunghe (es. i temi) scorrono.
+            if m.wheel(x, y, delta) {
+                self.invalidate();
+            }
             return;
         }
         if let Some(l) = self.launcher.as_mut() {
@@ -3417,8 +3401,7 @@ impl App {
 
     fn apply_window_theme(&self) {
         // Barra del titolo scura per i temi scuri (luminanza dello sfondo).
-        let (r, g, b) = ((self.theme.bg >> 16) & 0xff, (self.theme.bg >> 8) & 0xff, self.theme.bg & 0xff);
-        self.win.set_dark_title_bar((r * 299 + g * 587 + b * 114) / 1000 < 128);
+        self.win.set_dark_title_bar(self.theme.is_dark());
         browser::set_theme(self.theme);
     }
 
@@ -3428,28 +3411,25 @@ impl App {
         }
         self.settings = Some(0);
         self.config.claude_plan_detected = crate::boundary::system::claude_plan::detect().map(str::to_string);
-        if self.settings_page == SETTINGS_PAGE_SSH {
-            self.ssh_page_opened();
-        } else if self.settings_page == SETTINGS_PAGE_SQL {
-            self.sql_page_opened();
-        }
+        self.settings_page_opened();
         self.invalidate();
     }
 
-    /// Righe della scheda aperta (Generali o Linux sandbox; la scheda SSH ha il suo disegno).
-    fn settings_rows(&self) -> &'static [&'static str] {
-        if self.settings_page == SETTINGS_PAGE_SANDBOX { &SANDBOX_ROWS } else { &SETTINGS_ROWS }
+    /// La scheda `settings_page` diventa visibile.
+    fn settings_page_opened(&mut self) {
+        match self.conn_page() {
+            Some(conn_editor::Page::Ssh) => self.ssh_page_opened(),
+            Some(conn_editor::Page::Sql) => self.sql_page_opened(),
+            Some(p) => self.general_page_opened(p),
+            None => {}
+        }
     }
 
     /// PgSu/PgGiù o click su una scheda: cambia scheda del pannello impostazioni.
     fn settings_switch_page(&mut self, page: usize) {
         self.conn_leave();
         self.settings_page = page % SETTINGS_PAGES.len();
-        if self.settings_page == SETTINGS_PAGE_SSH {
-            self.ssh_page_opened();
-        } else if self.settings_page == SETTINGS_PAGE_SQL {
-            self.sql_page_opened();
-        }
+        self.settings_page_opened();
         self.invalidate();
     }
 
@@ -3467,63 +3447,6 @@ impl App {
             .collect()
     }
 
-    fn settings_value(&self, row: usize) -> String {
-        if self.settings_page == SETTINGS_PAGE_SANDBOX {
-            return self.sandbox_value(row);
-        }
-        match row {
-            0 => self.theme.name.to_string(),
-            1 => self.renderer.font_family().to_string(),
-            2 => format!("{:.0} pt", self.renderer.font_size()),
-            3 => format!("{:.0}%", self.explorer.zoom() * 100.0),
-            4 => format!("{:.0}%", self.renderer.icon_scale() * 100.0),
-            5 => format!("{:.0}%", self.renderer.explorer_scale() * 100.0),
-            6 => sound::label(&self.config.sound_done),
-            7 => sound::label(&self.config.sound_blocked),
-            9 => if self.config.usage_bar { "Sì" } else { "No" }.to_string(),
-            10 if self.config.claude_plan.is_empty() => match self.config.claude_plan_detected.as_deref() {
-                Some(id) => format!(
-                    "{} · {}",
-                    crate::entity::i18n::tr("Automatico"),
-                    usage::plan_label(usage::Agent::Claude, id)
-                ),
-                None => crate::entity::i18n::tr("Automatico (non rilevato)").to_string(),
-            },
-            10 => usage::plan_label(usage::Agent::Claude, &self.config.claude_plan).to_string(),
-            11 => usage::plan_label(usage::Agent::Codex, &self.config.codex_plan).to_string(),
-            12 => crate::boundary::cli::statusline::row_value(self.usage.link_pending),
-            13 => crate::boundary::cli::hook::row_value(self.hook_link_pending),
-            14 => match self.config.link_routing.as_str() {
-                "internal" => "browser interno".to_string(),
-                "external" => "browser di sistema".to_string(),
-                _ => "auto (localhost interno)".to_string(),
-            },
-            15 => crate::entity::i18n::fill("{} (gli altri in tab)", &[&self.config.max_panes.max(1).to_string()]),
-            16 => crate::entity::i18n::lang().label().to_string(),
-            17 => if self.config.update_check { "Sì" } else { "No" }.to_string(),
-            _ => if self.config.sound_only_unfocused { "Sì" } else { "No (sempre)" }.to_string(),
-        }
-    }
-
-    fn sandbox_value(&self, row: usize) -> String {
-        use crate::entity::i18n::tr;
-        use crate::entity::sandbox::MountMode;
-        let sb = &self.config.sandbox;
-        match row {
-            0 => format!("{} MB", sb.memory()),
-            1 => sb.cpu_count(host_threads()).to_string(),
-            2 => tr(if sb.network { "Sì (internet tramite spritzer)" } else { "No (isolata)" }).to_string(),
-            3 => match sb.mount {
-                MountMode::Project => tr("cartella del pane, se è un progetto").to_string(),
-                MountMode::Pane => tr("cartella del pane, sempre").to_string(),
-                MountMode::Folder if sb.mount_dir.trim().is_empty() => tr("cartella fissa (manca mount_dir)").to_string(),
-                MountMode::Folder => sb.mount_dir.trim().to_string(),
-                MountMode::None => tr("nessuna").to_string(),
-            },
-            _ => tr(if sb.writable { "Sì (la sandbox può scrivere)" } else { "No (sola lettura)" }).to_string(),
-        }
-    }
-
     /// Applica la scala del testo degli explorer: formato del renderer e scala condivisa da
     /// disegno e hit test (altezze delle righe). Il chiamante fa il relayout.
     fn apply_explorer_scale(&mut self, k: f32) {
@@ -3532,164 +3455,33 @@ impl App {
         crate::boundary::ui::set_explorer_scale(self.renderer.explorer_scale());
     }
 
-    fn settings_change(&mut self, row: usize, delta: i32) {
-        let cycle = |i: usize, n: usize| ((i as i32 + delta).rem_euclid(n as i32)) as usize;
-        let page = self.settings_page;
-        match row {
-            _ if page == SETTINGS_PAGE_SANDBOX => {
-                let sb = &mut self.config.sandbox;
-                match row {
-                    0 => sb.step_memory(delta),
-                    1 => sb.step_cpus(delta, host_threads()),
-                    2 => sb.network = !sb.network,
-                    3 => sb.step_mount(delta),
-                    _ => sb.writable = !sb.writable,
-                }
-                self.status_msg = crate::entity::i18n::tr("vale per le nuove sandbox").to_string();
-            }
-            0 => {
-                let i = cycle(theme::index_of(self.theme.name), theme::THEMES.len());
-                self.theme = &theme::THEMES[i];
-                self.config.theme = self.theme.name.to_string();
-                for p in self.panes.values_mut() {
-                    apply_theme_to(&mut p.vt, self.theme);
-                    p.vt.refresh();
-                }
-                // Le interrogazioni dei colori (OSC 10/11) ora rispondono col nuovo tema.
-                self.apply_window_theme();
-            }
-            1 if !self.fonts.is_empty() => {
-                let cur = self.fonts.iter().position(|f| f.eq_ignore_ascii_case(self.renderer.font_family())).unwrap_or(0);
-                let family = self.fonts[cycle(cur, self.fonts.len())].clone();
-                let _ = self.renderer.set_font_family(&family);
-                self.config.font_family = family;
-                self.relayout();
-            }
-            2 => {
-                let _ = self.renderer.set_font_size(self.renderer.font_size() + delta as f32);
-                self.config.font_size = self.renderer.font_size();
-                self.relayout();
-            }
-            3 => {
-                // A passi del 10%, partendo dal valore arrotondato (Ctrl+= / Ctrl+- vanno per 1,1×).
-                let z = ((self.explorer.zoom() * 10.0).round() + delta as f32) / 10.0;
-                self.explorer.set_zoom(z);
-                self.config.editor_zoom = self.explorer.zoom();
-            }
-            4 => {
-                let k = ((self.renderer.icon_scale() / ICON_SCALE_STEP).round() + delta as f32) * ICON_SCALE_STEP;
-                self.renderer.set_icon_scale(k.clamp(ICON_SCALE_MIN, ICON_SCALE_MAX));
-                self.config.icon_scale = self.renderer.icon_scale();
-            }
-            5 => {
-                let k = ((self.renderer.explorer_scale() / EXPLORER_SCALE_STEP).round() + delta as f32) * EXPLORER_SCALE_STEP;
-                self.apply_explorer_scale(k);
-                self.config.explorer_text_scale = self.renderer.explorer_scale();
-                self.relayout();
-            }
-            6 | 7 => {
-                let current = if row == 6 { &self.config.sound_done } else { &self.config.sound_blocked };
-                let next = match sound::index_of(current) {
-                    Some(i) => cycle(i, sound::CHOICES.len()),
-                    None => 0,
-                };
-                let value = sound::CHOICES[next].0.to_string();
-                sound::play(&value); // anteprima
-                if row == 6 {
-                    self.config.sound_done = value;
-                } else {
-                    self.config.sound_blocked = value;
-                }
-            }
-            8 => self.config.sound_only_unfocused = !self.config.sound_only_unfocused,
-            9 => {
-                self.config.usage_bar = !self.config.usage_bar;
-                self.relayout();
-            }
-            10 => self.config.claude_plan = usage::next_plan(usage::Agent::Claude, &self.config.claude_plan, delta),
-            11 => self.config.codex_plan = usage::next_plan(usage::Agent::Codex, &self.config.codex_plan, delta),
-            12 => self.status_msg = crate::boundary::cli::statusline::toggle(&mut self.config, &mut self.usage.link_pending),
-            13 => self.status_msg = crate::boundary::cli::hook::toggle(&mut self.hook_link_pending),
-            14 => {
-                let next = match self.config.link_routing.as_str() {
-                    "auto" => "internal",
-                    "internal" => "external",
-                    _ => "auto",
-                };
-                self.config.link_routing = next.to_string();
-            }
-            15 => self.config.max_panes = (self.config.max_panes.max(1) as i32 + delta).clamp(1, 12) as usize,
-            16 => {
-                let next = if crate::entity::i18n::lang() == crate::entity::i18n::Lang::It {
-                    crate::entity::i18n::Lang::En
-                } else {
-                    crate::entity::i18n::Lang::It
-                };
-                crate::entity::i18n::set_lang(next);
-                self.config.language = next.id().to_string();
-                // Anche la barra del browser e l'overlay seguono la lingua.
-                self.apply_window_theme();
-            }
-            17 => {
-                self.config.update_check = !self.config.update_check;
-                self.updater.set_enabled(self.config.update_check);
-            }
-            _ => {}
-        }
-        if let Err(e) = self.config.save() {
-            self.status_msg = crate::entity::i18n::fill("salvataggio impostazioni: {}", &[&e.to_string()]);
-        }
-        self.invalidate();
-    }
-
     /// Tasti con il pannello aperto. Restituisce sempre true (il pannello cattura la tastiera).
+    /// Ogni scheda ha elenco e modulo (src/control/app/conn_editor.rs); PgSu/PgGiù cambiano
+    /// scheda solo dall'elenco; i caratteri restano per il campo o la ricerca.
     fn settings_key(&mut self, vk: u16) -> bool {
-        let Some(row) = self.settings else { return false };
+        let Some(p) = self.conn_page() else { return false };
         let pages = SETTINGS_PAGES.len();
-        // Schede SSH e SQL: la tastiera va all'editor delle connessioni (PgSu/PgGiù cambiano
-        // scheda solo dall'elenco); i caratteri restano per il campo o la ricerca.
-        if let Some(p) = self.conn_page()
-            && !(matches!(vk, 0x21 | 0x22) && !self.conn_in_form(p))
-        {
-            if !self.conn_key(p, vk) {
-                self.eat_char();
-            }
-            self.invalidate();
-            return true;
-        }
         match vk {
-            0x21 => self.settings_switch_page(self.settings_page + pages - 1), // PgSu
-            0x22 => self.settings_switch_page(self.settings_page + 1),         // PgGiù
-            0x1B | 0x0D => self.settings = None, // Esc, Invio
-            0x26 => self.settings = Some((row + self.settings_rows().len() - 1) % self.settings_rows().len()),
-            0x28 | 0x09 => self.settings = Some((row + 1) % self.settings_rows().len()),
-            0x25 => self.settings_change(row, -1),
-            0x27 | 0x20 => self.settings_change(row, 1),
-            _ => {}
+            0x21 if !self.conn_in_form(p) => self.settings_switch_page(self.settings_page + pages - 1), // PgSu
+            0x22 if !self.conn_in_form(p) => self.settings_switch_page(self.settings_page + 1),         // PgGiù
+            _ => {
+                if !self.conn_key(p, vk) {
+                    self.eat_char();
+                }
+                self.invalidate();
+                return true;
+            }
         }
         self.eat_char();
         self.invalidate();
         true
     }
 
-    /// Passo verticale delle righe del pannello impostazioni: 44 DIP, ridotto se con tutte le
-    /// righe il pannello non starebbe nella finestra.
-    fn settings_pitch(&self) -> f32 {
-        let (_, h) = self.client_dip();
-        let n = SETTINGS_ROWS.len().max(SANDBOX_ROWS.len()) as f32;
-        ((h - 20.0 - 124.0) / n).clamp(30.0, 44.0)
-    }
-
+    /// Pannello impostazioni: stessa grandezza per tutte le schede (elenco e modulo affiancati).
     fn settings_rect(&self) -> Rect {
         let (w, h) = self.client_dip();
-        // Schede SSH e SQL: pannello più grande per elenco e modulo affiancati.
-        if matches!(self.settings_page, SETTINGS_PAGE_SSH | SETTINGS_PAGE_SQL) {
-            let pw = 1040.0_f32.min(w - 40.0).max(320.0);
-            let ph = 760.0_f32.min(h - 20.0).max(300.0);
-            return Rect::new((w - pw) / 2.0, ((h - ph) / 2.0).max(10.0), pw, ph);
-        }
-        let pw = 560.0_f32.min(w - 40.0);
-        let ph = 70.0 + SETTINGS_ROWS.len().max(SANDBOX_ROWS.len()) as f32 * self.settings_pitch() + 54.0;
+        let pw = 1040.0_f32.min(w - 40.0).max(320.0);
+        let ph = 760.0_f32.min(h - 20.0).max(300.0);
         Rect::new((w - pw) / 2.0, ((h - ph) / 2.0).max(10.0), pw, ph)
     }
 
@@ -3718,39 +3510,16 @@ impl App {
         }
         if let Some(p) = self.conn_page() {
             self.conn_click(p, x, y, double);
-            return;
         }
-        let row = ((y - r.y - 60.0) / self.settings_pitch()).floor();
-        if row < 0.0 || row as usize >= self.settings_rows().len() {
-            return;
-        }
-        let row = row as usize;
-        self.settings = Some(row);
-        let value_x = r.x + r.w * 0.52;
-        if x >= value_x {
-            let delta = if x < value_x + 24.0 { -1 } else { 1 };
-            self.settings_change(row, delta);
-        }
-        self.invalidate();
     }
 
     // ---------- disegno ----------
 
     fn paint(&mut self) {
-        // Editor delle connessioni SSH/SQL (src/control/app/conn_editor.rs): prima dei prestiti del frame.
-        let ssh_view = match self.conn_page() {
-            Some(p @ conn_editor::Page::Ssh) => Some(self.conn_view(
-                p,
-                "↑↓ scegli · Invio modifica · scrivi per cercare · Ctrl+N nuova · Ctrl+D duplica · Canc elimina · PgSu/PgGiù scheda · Esc chiude",
-                "Password e passphrase non vengono salvate: le chiede ssh nel terminale (o usa ssh-agent)",
-            )),
-            Some(p @ conn_editor::Page::Sql) => Some(self.conn_view(
-                p,
-                "↑↓ scegli · Invio modifica · scrivi per cercare · Ctrl+N nuova · Ctrl+D duplica · Canc elimina · PgSu/PgGiù scheda · Esc chiude",
-                "Le password non vanno in config.toml: stanno nella Gestione credenziali di Windows",
-            )),
-            None => None,
-        };
+        // Anteprima del tema mentre si scorre il menu dei temi (src/control/app/general_settings.rs).
+        self.general_theme_preview();
+        // Scheda del pannello impostazioni (src/control/app/conn_editor.rs): prima dei prestiti del frame.
+        let settings_view = self.conn_page().map(|p| self.conn_view(p));
         // Menu, launcher o pannelli aperti sopra il browser: il browser lascia libere quelle aree.
         self.sync_browser_cutouts();
         // Git: cartella del pane attivo e dei workspace al thread di aggiornamento (src/control/app/git_glue.rs).
@@ -3816,11 +3585,8 @@ impl App {
             && !self.tabs[self.active].layout.panes().iter().any(|p| self.panes.contains_key(p))
             && parked_now.iter().any(|p| self.panes.contains_key(p));
         let usage_panel = self.usage_panel.view(&self.config, client_w, client_h);
-        let settings = self.settings.map(|row| (row, self.settings_rect(), (0..self.settings_rows().len()).map(|i| self.settings_value(i)).collect::<Vec<_>>()));
-        let settings_page = self.settings_page;
-        let settings_pitch = self.settings_pitch();
-        let settings_rows = self.settings_rows();
-        let settings_tabs = settings.as_ref().map(|(_, r, _)| (self.settings_page, self.settings_tab_rects(*r)));
+        let settings = self.settings.map(|_| self.settings_rect());
+        let settings_tabs = settings.map(|r| (self.settings_page, self.settings_tab_rects(r)));
         let browser_errors_view = self.browser_errors.view(&browser::console_errors(), client_w, client_h);
         let sub_panel_view = self.sub_panel_view(client_w, client_h);
         // Radice dell'albero: cartella del pane attivo, o del workspace se non ha terminali.
@@ -4049,7 +3815,7 @@ impl App {
             }
 
             // Pannello impostazioni.
-            if let Some((_, r, _)) = &settings {
+            if let Some(r) = &settings {
                 let mut veil = hex(t.base);
                 veil.a = 0.6;
                 d.fill(0.0, 0.0, client_w, client_h, veil);
@@ -4068,37 +3834,8 @@ impl App {
                     }
                 }
             }
-            if let (Some(v), Some(_)) = (&ssh_view, &settings) {
+            if let (Some(v), Some(_)) = (&settings_view, &settings) {
                 conn_editor::draw(d, t, v);
-            } else if let Some((sel, r, values)) = &settings {
-                for (i, label) in settings_rows.iter().enumerate() {
-                    let ry = r.y + 60.0 + i as f32 * settings_pitch;
-                    let ty = ry + (settings_pitch - 22.0) / 2.0;
-                    if i == *sel {
-                        d.fill(r.x + 8.0, ry, r.w - 16.0, settings_pitch - 4.0, hex(t.surface));
-                        d.fill(r.x + 8.0, ry, 3.0, settings_pitch - 4.0, hex(t.accent));
-                    }
-                    d.ui_text(label, r.x + 22.0, ty, r.w * 0.5 - 22.0, 20.0, hex(t.fg));
-                    let vx = r.x + r.w * 0.52;
-                    let arrows = hex(if i == *sel { t.accent } else { t.muted });
-                    d.ui_text("◀", vx, ty, 20.0, 20.0, arrows);
-                    d.ui_text(&values[i], vx + 26.0, ty, r.w * 0.48 - 70.0, 20.0, hex(t.fg));
-                    d.ui_text("▶", r.x + r.w - 34.0, ty, 20.0, 20.0, arrows);
-                }
-                let fy = r.y + r.h - 40.0;
-                let (help, note) = if settings_page == SETTINGS_PAGE_SANDBOX {
-                    (
-                        "↑↓ scegli · ←→ cambia · PgSu/PgGiù scheda · Esc chiudi",
-                        "Valgono per le nuove sandbox · cartella fissa: mount_dir in [sandbox] di config.toml",
-                    )
-                } else {
-                    (
-                        "↑↓ scegli · ←→ cambia (con anteprima del suono) · PgSu/PgGiù scheda · Esc chiudi",
-                        "Suono da file .wav: imposta il percorso in %APPDATA%\\spritzer\\config.toml",
-                    )
-                };
-                d.ui_text(help, r.x + 20.0, fy, r.w - 40.0, 18.0, hex(t.muted));
-                d.ui_text(note, r.x + 20.0, fy + 18.0, r.w - 40.0, 18.0, hex(t.muted));
             }
 
             // Launcher (Ctrl+B Spazio).

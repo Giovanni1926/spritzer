@@ -44,6 +44,8 @@ pub struct Detected {
     pub codex: Found,
     pub opencode: Found,
     pub copilot: Found,
+    /// `bash.exe` di Git for Windows, se installato.
+    pub git_bash: Option<PathBuf>,
     /// Vuota se WSL non è installato o non ha distribuzioni.
     pub wsl: Vec<Distro>,
 }
@@ -72,6 +74,7 @@ pub fn start_detection(config: &Config) {
                 codex: locate(&codex, &dirs),
                 opencode: locate(&opencode, &dirs),
                 copilot: locate(&copilot, &dirs),
+                git_bash: git_bash(),
                 wsl: wsl_distros(),
             };
             let _ = DETECTED.set(det);
@@ -80,6 +83,28 @@ pub fn start_detection(config: &Config) {
 }
 
 // ---------- ricerca degli eseguibili ----------
+
+/// Bash di Git for Windows, come lo cerca Claude Code: `CLAUDE_CODE_GIT_BASH_PATH`, poi
+/// accanto a `git.exe` nel PATH, poi la cartella d'installazione standard.
+pub fn git_bash() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").map(PathBuf::from).filter(|p| p.is_file()) {
+        return Some(p);
+    }
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        if dir.join("git.exe").is_file() {
+            // ...\Git\cmd\git.exe o ...\Git\bin\git.exe → ...\Git\bin\bash.exe
+            if let Some(root) = dir.parent() {
+                let b = root.join("bin").join("bash.exe");
+                if b.is_file() {
+                    return Some(b);
+                }
+            }
+        }
+    }
+    let pf = std::env::var_os("ProgramFiles").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
+    Some(pf.join("Git").join("bin").join("bash.exe")).filter(|p| p.is_file())
+}
 
 /// Primo elemento di una riga di comando (tra virgolette se ne ha).
 pub fn first_token(cmd: &str) -> &str {
@@ -302,8 +327,10 @@ pub fn programs_from(det: Option<&Detected>) -> Vec<Launchable> {
             group: Group::Base,
         }
     };
+    let git_bash = det.map(|d| if d.git_bash.is_some() { Found::InPath } else { Found::Missing });
     let mut v = vec![
         base(Program::Shell, "PowerShell", Icon::PowerShell, None),
+        base(Program::GitBash, "Git Bash", Icon::GitBash, git_bash.as_ref()),
         base(Program::Claude, "Claude Code", Icon::Claude, det.map(|d| &d.claude)),
         base(Program::Codex, "Codex", Icon::Codex, det.map(|d| &d.codex)),
         base(Program::OpenCode, "opencode", Icon::OpenCode, det.map(|d| &d.opencode)),
@@ -456,28 +483,32 @@ mod tests {
     fn program_list_follows_detection() {
         // Rilevamento non ancora pronto: tutto disponibile, nessuna WSL.
         let v = programs_from(None);
-        assert_eq!(v.len(), 6);
+        assert_eq!(v.len(), 7);
         assert!(v.iter().all(|l| l.enabled && l.note.is_empty()));
         let det = Detected {
             claude: Found::InPath,
             codex: Found::Missing,
             opencode: Found::InPath,
             copilot: Found::Missing,
+            git_bash: None,
             wsl: vec![Distro { name: "Ubuntu".into(), default: true }, Distro { name: "Debian".into(), default: false }],
         };
         let v = programs_from(Some(&det));
-        assert_eq!(v.len(), 8);
-        assert!(v[1].enabled);
-        assert!(!v[2].enabled);
-        assert_eq!(v[2].note, NOT_INSTALLED);
-        assert!(v[3].enabled);
-        assert_eq!((&v[3].program, &v[4].program), (&Program::OpenCode, &Program::Copilot));
-        assert!(!v[4].enabled);
-        assert_eq!((&v[5].program, v[5].enabled), (&Program::Sandbox, true));
-        assert_eq!(v[6].program, Program::Wsl("Ubuntu".into()));
-        assert_eq!((v[6].note.as_str(), full_label(&v[7]).as_str()), ("predefinita", "WSL · Debian"));
+        assert_eq!(v.len(), 9);
+        assert_eq!((&v[1].program, v[1].enabled, v[1].note.as_str()), (&Program::GitBash, false, NOT_INSTALLED));
+        assert!(v[2].enabled);
+        assert!(!v[3].enabled);
+        assert_eq!(v[3].note, NOT_INSTALLED);
+        assert!(v[4].enabled);
+        assert_eq!((&v[4].program, &v[5].program), (&Program::OpenCode, &Program::Copilot));
+        assert!(!v[5].enabled);
+        assert_eq!((&v[6].program, v[6].enabled), (&Program::Sandbox, true));
+        assert_eq!(v[7].program, Program::Wsl("Ubuntu".into()));
+        assert_eq!((v[7].note.as_str(), full_label(&v[8]).as_str()), ("predefinita", "WSL · Debian"));
+        let det = Detected { git_bash: Some(PathBuf::from("C:\\Git\\bin\\bash.exe")), ..det };
+        assert!(programs_from(Some(&det))[1].enabled);
         // Prefisso stabile: le voci base restano negli stessi indici.
-        assert_eq!(programs_from(None)[..6].iter().map(|l| &l.program).collect::<Vec<_>>(), v[..6].iter().map(|l| &l.program).collect::<Vec<_>>());
+        assert_eq!(programs_from(None)[..7].iter().map(|l| &l.program).collect::<Vec<_>>(), v[..7].iter().map(|l| &l.program).collect::<Vec<_>>());
     }
 
     #[test]

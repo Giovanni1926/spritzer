@@ -17,6 +17,8 @@ use crate::entity::sql_catalog::ObjKind;
 pub enum Icon {
     /// `>_` bianco su blu.
     PowerShell,
+    /// Rombo arancione stile logo Git (rami e nodi bianchi).
+    GitBash,
     /// Raggiera bianca su terracotta.
     Claude,
     /// Esagono bianco su verde.
@@ -109,6 +111,17 @@ impl Icon {
                 let p = |fx: f32, fy: f32| (x + fx * s, y + fy * s);
                 d.polyline(&[p(0.24, 0.28), p(0.48, 0.5), p(0.24, 0.72)], white, Some(s * 0.1));
                 d.polyline(&[p(0.54, 0.72), p(0.78, 0.72)], white, Some(s * 0.1));
+            }
+            Icon::GitBash => {
+                // Rombo arancione (logo Git) con un ramo che si dirama e tre nodi.
+                let p = |fx: f32, fy: f32| (x + fx * s, y + fy * s);
+                d.polyline(&[p(0.5, 0.04), p(0.96, 0.5), p(0.5, 0.96), p(0.04, 0.5)], c(0xF05033), None);
+                let (a, b, e) = (p(0.4, 0.34), p(0.4, 0.7), p(0.64, 0.5));
+                d.polyline(&[a, b], white, Some(s * 0.07));
+                d.polyline(&[(a.0, a.1 + s * 0.08), e], white, Some(s * 0.07));
+                for (px, py) in [a, b, e] {
+                    d.ellipse(px, py, s * 0.07, s * 0.07, white, None);
+                }
             }
             Icon::Claude => {
                 d.fill_round(x, y, s, s, r, c(0xD97757));
