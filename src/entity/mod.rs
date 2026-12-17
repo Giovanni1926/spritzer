@@ -18,6 +18,7 @@ pub mod drop_paths;
 pub mod geom;
 pub mod http_file;
 pub mod i18n;
+pub mod index;
 pub mod keymap;
 pub mod keys;
 pub mod layout;

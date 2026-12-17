@@ -35,6 +35,9 @@ use std::time::{Duration, Instant};
 mod browser_panel;
 mod drop_glue;
 mod conn_editor;
+mod file_finder_glue;
+mod finder_hooks;
+mod index_glue;
 mod conn_transfer;
 mod git_glue;
 mod ime;
@@ -47,6 +50,8 @@ mod sql_settings;
 mod ssh_settings;
 mod ssh_upload;
 mod subagent_glue;
+mod symbol_glue;
+mod text_finder_glue;
 mod tools_glue;
 mod tooltip;
 mod update_glue;
@@ -343,6 +348,15 @@ struct App {
     sessions: crate::boundary::system::sessions::Lister,
     /// Aggiornamento automatico dell'albero dei file (src/boundary/system/fswatch.rs).
     fswatch: crate::boundary::system::fswatch::Monitor,
+    /// Indici di ricerca, uno per workspace (src/control/app/index_glue.rs).
+    #[allow(dead_code)] // letto da index_glue dall'ondata 3
+    idx: index_glue::IndexUi,
+    /// Cerca file, doppio Shift (src/control/app/file_finder_glue.rs).
+    ff: file_finder_glue::FileFinderUi,
+    /// Cerca nei file (src/control/app/text_finder_glue.rs).
+    tf: text_finder_glue::TextFinderUi,
+    /// Ctrl+Click sui simboli nell'editor (src/control/app/symbol_glue.rs).
+    sym: symbol_glue::SymbolUi,
     /// Avviso di nuova versione (src/boundary/system/update.rs).
     updater: crate::boundary::system::update::Checker,
     /// Coda degli invii dei file trascinati sui terminali SSH (src/control/app/drop_glue.rs).
@@ -436,6 +450,10 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             git: git_glue::GitState::new(waker.clone()),
             sessions: crate::boundary::system::sessions::Lister::new(waker.clone()),
             fswatch: crate::boundary::system::fswatch::Monitor::new(waker.clone()),
+            idx: index_glue::IndexUi::new(waker.clone()),
+            ff: Default::default(),
+            tf: Default::default(),
+            sym: Default::default(),
             updater: crate::boundary::system::update::Checker::new(waker.clone(), config_update_check),
             uploads: crate::boundary::system::upload::Uploader::new(waker.clone()),
             session_groups: crate::boundary::system::session_groups::load(),
@@ -542,6 +560,7 @@ impl Handler for App {
                 self.explorer.on_files_done();
                 self.relayout();
             }
+            Event::Wake(w @ (Wake::Index | Wake::Search)) => self.finders_wake(w),
             Event::Wake(Wake::Git) => self.on_git(false),
             Event::Wake(Wake::GitRemovals) => self.on_git(true),
             Event::Wake(Wake::Sessions) => self.on_sessions(),
@@ -554,6 +573,7 @@ impl Handler for App {
             Event::Wake(Wake::Fs) => self.win.set_timer(FS_TIMER, FS_DELAY_MS),
             Event::Timer(FS_TIMER) => {
                 self.win.kill_timer(FS_TIMER);
+                self.index_fs_tick();
                 if self.explorer.inline_busy() {
                     // Riga di creazione/rinomina aperta: si riprova più tardi.
                     self.win.set_timer(FS_TIMER, FS_DELAY_MS * 2);
@@ -597,6 +617,7 @@ impl Handler for App {
                 if !gained {
                     self.menu = None;
                     self.launcher = None;
+                    self.finders_close_all();
                     self.tooltip_hide(false);
                 }
                 if let Some(p) = self.focused() {
@@ -619,11 +640,19 @@ impl Handler for App {
                 if key == crate::entity::keys::VK_CONTROL && self.explorer.ctrl_changed() {
                     self.invalidate();
                 }
+                // Ctrl premuto: anche i simboli sotto il mouse diventano link (src/control/app/symbol_glue.rs).
+                if key == crate::entity::keys::VK_CONTROL && self.finders_ctrl_down() {
+                    self.invalidate();
+                }
                 self.on_key_down(key);
             }
             // Solo Ctrl interessa; il resto va al sistema (Alt per il menu, F10).
             Event::KeyUp { key, .. } => {
                 if key == crate::entity::keys::VK_CONTROL && self.explorer.ctrl_changed() {
+                    self.invalidate();
+                }
+                // Doppio Shift (Cerca file) e Ctrl rilasciato sui simboli (src/control/app/finder_hooks.rs).
+                if self.finders_key_up(key) {
                     self.invalidate();
                 }
                 return Reply::Default;
@@ -732,7 +761,11 @@ impl App {
     fn on_mouse_down(&mut self, button: MouseButton, x: f32, y: f32, double: bool) {
         // Click fuori da editor/anteprima: la tastiera torna ai terminali, qualunque cosa faccia
         // poi il click (anche se va al programma con mouse reporting, come Claude Code).
-        let overlay = self.menu.is_some() || self.launcher.is_some() || self.settings.is_some() || self.usage_panel.is_open() || self.browser_errors.is_open() || self.subs.panel.is_open();
+        // Popup di ricerca nel workspace e Ctrl+Click sui simboli (src/control/app/finder_hooks.rs).
+        if self.menu.is_none() && self.finders_mouse_down(button, x, y, double) {
+            return;
+        }
+        let overlay = self.menu.is_some() || self.launcher.is_some() || self.settings.is_some() || self.usage_panel.is_open() || self.browser_errors.is_open() || self.subs.panel.is_open() || self.finders_open();
         if button == MouseButton::Left && !overlay && self.explorer.release_if_outside(x, y) {
             if let Some(p) = self.focused() {
                 p.focus_event(true);
@@ -1033,6 +1066,7 @@ impl App {
             if let Some(l) = &self.launcher {
                 cuts.push(l.rect(self.client_dip()));
             }
+            self.finders_cutouts(&mut cuts);
             if let Some(p) = &self.ws_picker {
                 cuts.push(p.rect());
             }
@@ -1727,6 +1761,12 @@ impl App {
             self.relayout();
             return;
         }
+        if self.finders_mouse_move(x, y) {
+            if self.link_hover.take().is_some() {
+                self.invalidate();
+            }
+            return;
+        }
         if self.launcher.is_some() {
             let bounds = self.client_dip();
             if self.launcher.as_mut().is_some_and(|l| l.mouse_move(x, y, bounds)) {
@@ -1781,6 +1821,9 @@ impl App {
         // Menu a comparsa aperto: freccia ovunque.
         if self.menu.is_some() || self.usage_panel.is_open() || self.launcher.is_some() || self.browser_errors.is_open() || self.subs.panel.is_open() {
             return Some(CursorKind::Arrow);
+        }
+        if let Some(c) = self.finders_cursor(x, y) {
+            return Some(c);
         }
         if let Some(p) = &self.ws_picker {
             return Some(if p.over_row(x, y) { CursorKind::Hand } else { CursorKind::Arrow });
@@ -2830,6 +2873,11 @@ impl App {
             }
             return true;
         }
+        // Ricerca nel workspace (src/control/app/finder_hooks.rs): popup aperti, doppio Shift,
+        // find-file e find-in-files (anche con l'editor attivo).
+        if self.finders_key_down(vk) {
+            return true;
+        }
         // Ricerca aperta (src/control/app/search.rs): navigazione qui, il testo arriva in on_char.
         if self.search.is_some() {
             match vk {
@@ -3174,6 +3222,8 @@ impl App {
                 self.explorer.cycle_tab(a == Action::NextFileTab);
                 self.relayout();
             }
+            Action::FindFile => self.open_file_finder(),
+            Action::FindInFiles => self.open_text_finder(),
         }
     }
 
@@ -3193,7 +3243,7 @@ impl App {
             return;
         }
         // Editor attivo (src/boundary/ui/explorer): i caratteri vanno al file (anche le coppie surrogate).
-        if self.rename.is_none() && self.settings.is_none() && self.menu.is_none() && self.launcher.is_none() && !self.prefix && !sys && self.explorer.char_unit(unit) {
+        if self.rename.is_none() && self.settings.is_none() && self.menu.is_none() && self.launcher.is_none() && !self.finders_open() && !self.prefix && !sys && self.explorer.char_unit(unit) {
             self.invalidate();
             return;
         }
@@ -3213,6 +3263,9 @@ impl App {
             }
         };
         let Some(c) = char::from_u32(unit32) else { return };
+        if !sys && self.finders_char(c) {
+            return;
+        }
         if let Some(l) = self.launcher.as_mut() {
             if !sys && l.char(c) {
                 self.invalidate();
@@ -3266,6 +3319,9 @@ impl App {
     /// Rotella: scrollback, eventi mouse all'app, o frecce in alternate screen.
     fn on_wheel(&mut self, delta: i32, x: f32, y: f32) {
         if self.menu.is_some() {
+            return;
+        }
+        if self.finders_wheel(delta) {
             return;
         }
         if let Some(l) = self.launcher.as_mut() {
@@ -3737,6 +3793,9 @@ impl App {
     // ---------- disegno ----------
 
     fn paint(&mut self) {
+        // Workspace aperti e attivo → indici di ricerca (src/control/app/index_glue.rs); costa
+        // pochissimo se non è cambiato nulla.
+        self.index_sync();
         // Editor delle connessioni SSH/SQL (src/control/app/conn_editor.rs): prima dei prestiti del frame.
         let ssh_view = match self.conn_page() {
             Some(p @ conn_editor::Page::Ssh) => Some(self.conn_view(
@@ -3794,6 +3853,7 @@ impl App {
             (String::new(), String::new(), None)
         };
         let launcher = self.launcher.as_ref();
+        let (ff, tf, sym) = (&self.ff, &self.tf, &self.sym);
         let search = self.search.as_ref();
         let link_hover = self.link_hover.as_ref();
         let ime = self.ime.as_ref();
@@ -3833,6 +3893,7 @@ impl App {
         self.fswatch.set_root(self.explorer.watched_root());
         let tip = self.tip.shown.clone();
         let update_badge = self.update_badge();
+        let index_badge = self.index_badge();
         let queue_view = self.upload_rect();
         let drop_pane = self.tree_drop_pane();
         let explorer = &mut self.explorer;
@@ -4021,6 +4082,7 @@ impl App {
             d.fill(0.0, y, 10000.0, STATUS_H, hex(t.mantle));
             d.ui_text(&status, 8.0, y + 3.0, 10000.0, STATUS_H, hex(t.fg));
             update_glue::draw(d, t, &update_badge);
+            index_glue::draw(d, t, &index_badge);
             drop_glue::draw(d, t, &queue_view);
             drop_glue::draw_dragged(d, t, explorer.dragging());
             // Barra consumo agenti.
@@ -4105,6 +4167,9 @@ impl App {
             if let Some(l) = launcher {
                 l.draw(d, t, (client_w, client_h));
             }
+
+            // Cerca file, Cerca nei file, popup dei simboli (src/control/app/finder_hooks.rs).
+            finder_hooks::draw(d, t, (client_w, client_h), ff, tf, sym);
 
             // Barra di ricerca (Ctrl+Shift+F).
             if let Some(s) = search {

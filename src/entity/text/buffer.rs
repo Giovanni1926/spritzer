@@ -157,6 +157,14 @@ impl Buffer {
         self.lines.join("\n")
     }
 
+    /// Istantanea del testo per Cerca nei file e `Ctrl+Click` (docs/PIANO-RICERCA-E-INDICE.md
+    /// §4-bis): `(version, testo)`. Ondata 1 (agente 1f): memorizzata per `version`, così
+    /// chiederla di nuovo senza modifiche non ricopia il testo.
+    #[allow(dead_code)] // usato da Cerca nei file dall'ondata 3
+    pub fn snapshot(&mut self) -> (u64, std::sync::Arc<str>) {
+        (self.version, std::sync::Arc::from(self.text()))
+    }
+
     pub fn modified(&self) -> bool {
         self.undo.last().map_or(0, |e| e.id) != self.saved_id
     }

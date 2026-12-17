@@ -282,6 +282,18 @@ pub(super) unsafe fn read_copydata<'a>(lp: LPARAM) -> Option<&'a [u8]> {
     Some(unsafe { std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize) })
 }
 
+/// Priorità bassa (`true`) o normale (`false`) del thread corrente, anche per l'I/O su disco e la
+/// memoria (`THREAD_MODE_BACKGROUND_BEGIN`/`END`): per i thread dell'indice di ricerca, così
+/// terminali ed editor restano reattivi durante l'indicizzazione. `false` se il sistema rifiuta
+/// (per esempio già in quella modalità).
+#[allow(dead_code)] // usato dall'indice di ricerca dall'ondata 2
+pub fn set_background_priority(on: bool) -> bool {
+    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN, THREAD_MODE_BACKGROUND_END};
+    let mode = if on { THREAD_MODE_BACKGROUND_BEGIN } else { THREAD_MODE_BACKGROUND_END };
+    // SAFETY: pseudo-handle del thread corrente, sempre valido.
+    unsafe { SetThreadPriority(GetCurrentThread(), mode).is_ok() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

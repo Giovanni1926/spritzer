@@ -42,6 +42,8 @@ fn wake_code(w: Wake) -> usize {
         Wake::Upload => 10,
         Wake::Sql => 11,
         Wake::Files => 12,
+        Wake::Index => 13,
+        Wake::Search => 14,
     }
 }
 
@@ -60,6 +62,8 @@ fn wake_from(code: usize) -> Option<Wake> {
         10 => Wake::Upload,
         11 => Wake::Sql,
         12 => Wake::Files,
+        13 => Wake::Index,
+        14 => Wake::Search,
         _ => return None,
     })
 }

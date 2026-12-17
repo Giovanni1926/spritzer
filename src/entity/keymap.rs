@@ -70,6 +70,10 @@ pub enum Action {
     NextFileTab,
     /// Tab precedente dei documenti del pannello dell'editor (solo con il pannello attivo).
     PrevFileTab,
+    /// Cerca file per nome nel workspace (anche con il doppio `Shift`).
+    FindFile,
+    /// Cerca nei file del workspace («Find in Path»).
+    FindInFiles,
 }
 
 const NAMES: &[(&str, Action)] = &[
@@ -117,6 +121,8 @@ const NAMES: &[(&str, Action)] = &[
     ("close-file-tab", Action::CloseFileTab),
     ("next-file-tab", Action::NextFileTab),
     ("prev-file-tab", Action::PrevFileTab),
+    ("find-file", Action::FindFile),
+    ("find-in-files", Action::FindInFiles),
 ];
 
 impl Action {
@@ -366,6 +372,7 @@ impl Keymap {
             (Binding::Chord(Chord::new(true, false, true, b'A' as u16)), SelectAll),
             (Binding::Chord(Chord::new(true, false, true, b'F' as u16)), Search),
             (Binding::Chord(Chord::new(true, false, true, b'L' as u16)), FormatDocument),
+            (Binding::Chord(Chord::new(true, true, false, b'F' as u16)), FindInFiles),
             (Binding::Chord(Chord::new(true, false, false, b'W' as u16)), CloseFileTab),
             (Binding::Chord(Chord::new(true, false, false, 0x09)), NextFileTab),
             (Binding::Chord(Chord::new(true, false, true, 0x09)), PrevFileTab),
