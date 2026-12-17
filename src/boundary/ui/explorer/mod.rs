@@ -1767,6 +1767,7 @@ impl Explorer {
         let side = MenuItem::new(TAB_SIDE_ID + i as u32, label).shortcut("Ctrl+\\");
         let side = if self.other.is_none() && self.tabs.len() < 2 { side.disabled() } else { side };
         let detach = MenuItem::new(TAB_DETACH_ID + i as u32, "Stacca in una finestra");
+        let detach = if self.tab_detachable(i) { detach } else { detach.disabled() };
         let items = vec![side, detach, MenuItem::separator(), MenuItem::new(TAB_CLOSE_ID + i as u32, "Chiudi").shortcut("Ctrl+W")];
         Some((Menu { items }, x, y))
     }

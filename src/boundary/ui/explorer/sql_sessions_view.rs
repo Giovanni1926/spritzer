@@ -482,7 +482,8 @@ impl SqlSessionsView {
             return None;
         }
         let right = self.details_btn().x;
-        Some(Rect::new(right - 78.0, self.tools_rect().y + 3.0, 74.0, TOOLS_H - 6.0))
+        let w = group_pill_w();
+        Some(Rect::new(right - w - 4.0, self.tools_rect().y + 3.0, w, TOOLS_H - 6.0))
     }
 
     fn active_only_btn(&self) -> Option<Rect> {
@@ -2090,6 +2091,18 @@ fn session_columns(ch: Rect) -> Vec<(&'static str, f32, f32)> {
     }
 }
 
+/// Larghezza del pulsante «Raggruppa» ricavata dal più lungo dei suoi valori («Programma ▾»,
+/// «Utente OS ▾», «Program ▾»…), non da una misura fissa: nessun valore resta tagliato.
+fn group_pill_w() -> f32 {
+    let chars = GroupBy::ALL.iter().map(|g| g.label().chars().count()).max().unwrap_or(8);
+    pill_w_for(chars + 2)
+}
+
+/// Larghezza di un pulsante con `chars` caratteri (compreso « ▾»): 8 DIP a carattere più margini.
+fn pill_w_for(chars: usize) -> f32 {
+    (chars as f32 * 8.0 + 16.0).max(74.0)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_pill(d: &mut Draw, b: Rect, t: &Theme, label: &str, active: bool, enabled: bool, danger: bool, hover: Option<(f32, f32)>) {
     let hot = enabled && hover.is_some_and(|(x, y)| b.contains(x, y));
@@ -2378,6 +2391,13 @@ pub fn prompt_colors(t: &Theme) -> PromptColors {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_pill_fits_widest_value() {
+        // «Programma ▾» a 8 DIP per carattere ci sta con i margini.
+        assert!(group_pill_w() >= "Programma ▾".chars().count() as f32 * 8.0);
+        assert!(group_pill_w() >= pill_w_for("Utente OS ▾".chars().count()));
+    }
 
     fn sample_session(sid: i64, user: &str, prog: &str, status: SessionStatus) -> SessionRow {
         SessionRow {

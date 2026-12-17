@@ -282,6 +282,12 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [X] Sistema di docking degli editor (da verificare)
   - [X] Staccare un editor di file in una finestra separata (da verificare)
   - [X] Riattaccarlo alla finestra principale (da verificare)
+- [X] Rifiniture dopo la prova (2026-12-17) (da verificare)
+  - [X] Spaziatura dei pulsanti dell'explorer delle risorse del database (da verificare)
+  - [X] La parola «Programma» non va tagliata nella casella a tendina (da verificare)
+  - [X] I pulsanti «mostra risorse» e «sessioni» non si sovrappongono agli altri pulsanti (da verificare)
+  - [X] Icona più chiara per «Stacca in una finestra» (da verificare)
+  - [X] I fogli `.sql` non si staccano in una finestra separata (da verificare)
 
 ## Sessioni agenti
 - [X] Sessioni degli agenti del workspace elencate sotto l'albero dei file (studio in docs/STUDIO-SESSIONI.md) (da verificare)

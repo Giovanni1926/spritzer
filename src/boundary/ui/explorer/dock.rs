@@ -235,11 +235,31 @@ impl Explorer {
         }
     }
 
+    /// Il documento a vista può stare in una finestra staccata. No per i fogli `.sql` (barra
+    /// SQL, connessione e risultati usano menu) e per i `.http` (il Modulo apre menu): la
+    /// finestra staccata non ne ha.
+    pub(super) fn can_detach(&self) -> bool {
+        self.editor.as_ref().is_none_or(|e| e.sql.is_none() && !e.is_http())
+    }
+
+    /// Come [`Explorer::can_detach`] per la tab `i` (anche non a vista).
+    pub(super) fn tab_detachable(&self, i: usize) -> bool {
+        if self.tabs.active() == Some(i) {
+            return self.can_detach();
+        }
+        let ok = |e: &super::editor::Editor| e.sql.is_none() && !e.is_http();
+        let Some(k) = self.tabs.items().get(i) else { return false };
+        match self.parked.iter().find(|p| &p.key == k).map(|p| &p.doc) {
+            Some(Doc::Editor(e)) => ok(e),
+            _ => true,
+        }
+    }
+
     /// Toglie dal pannello principale il documento a vista (non si chiude né si salva) e lo
     /// restituisce come gruppo di una tab, per una finestra nuova. Il pannello mostra la tab
     /// vicina; un gruppo del pannello diviso rimasto vuoto si toglie.
     pub fn detach_active(&mut self) -> Option<Detached> {
-        if self.in_float {
+        if self.in_float || !self.can_detach() {
             return None;
         }
         self.rekey();
@@ -460,6 +480,9 @@ impl Explorer {
     pub(super) fn dock_button(&self) -> Option<Rect> {
         let s = self.strip_rect()?;
         self.active_slot_key()?;
+        if !self.in_float && !self.can_detach() {
+            return None;
+        }
         let w = if self.in_float { REATTACH_W } else { DETACH_W };
         // Nel pannello principale il bordo destro ha il grip del ridimensionamento.
         let right = if self.in_float { s.x + s.w - 4.0 } else { s.x + s.w - 10.0 };
@@ -475,8 +498,8 @@ impl Explorer {
         }
     }
 
-    /// Disegna il pulsante di [`Explorer::dock_button`]: due riquadri sovrapposti (finestra che
-    /// esce) e, nella finestra staccata, la scritta «Riattacca».
+    /// Disegna il pulsante di [`Explorer::dock_button`]: riquadro con la freccia che esce (↗,
+    /// «pop out»; ↙ in finestra staccata) e, nella finestra staccata, la scritta «Riattacca».
     pub(super) fn draw_dock_button(&self, d: &mut crate::boundary::platform::gfx::Draw, t: &crate::entity::theme::Theme) {
         use crate::boundary::platform::gfx::hex;
         let Some(r) = self.dock_button() else { return };
@@ -485,10 +508,12 @@ impl Explorer {
             d.fill(r.x, r.y, r.w, r.h, hex(t.surface));
         }
         let col = hex(if hov { t.fg } else { t.muted });
-        let (gx, gy) = (r.x + 7.0, r.y + (r.h - 11.0) / 2.0);
-        d.outline(gx + 3.0, gy, 8.0, 8.0, col, 1.0);
-        d.fill(gx, gy + 3.0, 8.0, 8.0, hex(if hov { t.surface } else { t.mantle }));
-        d.outline(gx, gy + 3.0, 8.0, 8.0, col, 1.0);
+        let (gx, gy) = (r.x + 7.0, r.y + (r.h - 12.0) / 2.0);
+        if self.in_float {
+            crate::boundary::ui::icons::pop_in(d, gx, gy, 12.0, col);
+        } else {
+            crate::boundary::ui::icons::pop_out(d, gx, gy, 12.0, col);
+        }
         if self.in_float {
             let label = crate::entity::i18n::tr("Riattacca");
             d.ui_text(label, gx + 18.0, r.y + (r.h - 18.0) / 2.0, r.w - 26.0, r.h, col);
@@ -500,6 +525,26 @@ impl Explorer {
 mod tests {
     use super::*;
     use crate::entity::text::buffer::Kind;
+
+    #[test]
+    fn i_fogli_sql_non_si_staccano() {
+        let dir = std::env::temp_dir().join(format!("spritzer-expl-dock-sql-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let q = dir.join("q.sql");
+        std::fs::write(&q, "select 1;\n").unwrap();
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.client_w = 1600.0;
+        ex.cols = Columns { left: 200.0, tree_w: 200.0, right: 0.0, top: 28.0, bottom: 700.0, tree_top: 100.0, free_w: None };
+        ex.open(&q);
+        assert!(ex.editor.as_ref().is_some_and(|e| e.sql.is_some()));
+        assert!(!ex.can_detach());
+        assert!(ex.dock_button().is_none());
+        assert!(ex.detach_active().is_none());
+        assert_eq!(ex.tabs.len(), 1);
+        assert_eq!(ex.document_path(), Some(q));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn stacca_e_riattacca_tiene_le_modifiche() {

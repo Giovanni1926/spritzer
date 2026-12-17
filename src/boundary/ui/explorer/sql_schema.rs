@@ -50,6 +50,8 @@ pub const MIN_EDITOR_W: f32 = 320.0;
 const HEADER_H: f32 = 34.0;
 /// Pulsante «mostra/nascondi» nella barra SQL.
 const TOGGLE_W: f32 = 30.0;
+/// Spazio tra i due pulsanti laterali della barra SQL (e tra questi e gli altri pulsanti).
+const BAR_GAP: f32 = 6.0;
 /// Righe per la SELECT del menu.
 pub const FIRST_ROWS: u32 = 100;
 /// Id delle voci del menu contestuale (sopra quelli della barra SQL).
@@ -260,7 +262,7 @@ impl SchemaView {
     /// Pulsante «mostra/nascondi risorse del database» in fondo a destra della barra SQL `bar`
     /// (accanto a [`Self::sessions_toggle_rect`]).
     pub fn toggle_rect(bar: Rect) -> Rect {
-        Rect::new(bar.x + bar.w - 2.0 * TOGGLE_W - 10.0, bar.y + 4.0, TOGGLE_W, bar.h - 8.0)
+        Rect::new(bar.x + bar.w - 2.0 * TOGGLE_W - BAR_GAP - 6.0, bar.y + 4.0, TOGGLE_W, bar.h - 8.0)
     }
 
     /// Pulsante «mostra/nascondi analisi delle sessioni» all'estremità destra della barra SQL `bar`.
@@ -270,7 +272,7 @@ impl SchemaView {
 
     /// Barra SQL senza lo spazio dei due pulsanti laterali (la disegna e la gestisce `sql_panel`).
     pub fn bar_rest(bar: Rect) -> Rect {
-        Rect::new(bar.x, bar.y, (bar.w - 2.0 * TOGGLE_W - 14.0).max(0.0), bar.h)
+        Rect::new(bar.x, bar.y, (bar.w - 2.0 * TOGGLE_W - BAR_GAP - 10.0).max(0.0), bar.h)
     }
 
     pub fn toggle(&mut self) {
@@ -296,12 +298,12 @@ impl SchemaView {
 
     fn refresh_btn(&self) -> Rect {
         let h = self.header();
-        Rect::new(h.x + h.w - 58.0, h.y + 6.0, 24.0, h.h - 12.0)
+        Rect::new(h.x + h.w - 54.0, h.y + (h.h - 22.0) / 2.0, 24.0, 22.0)
     }
 
     fn close_btn(&self) -> Rect {
         let h = self.header();
-        Rect::new(h.x + h.w - 30.0, h.y + 6.0, 24.0, h.h - 12.0)
+        Rect::new(h.x + h.w - 30.0, h.y + (h.h - 22.0) / 2.0, 24.0, 22.0)
     }
 
     pub fn contains(&self, x: f32, y: f32) -> bool {

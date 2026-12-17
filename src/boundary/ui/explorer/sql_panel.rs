@@ -825,6 +825,10 @@ impl SqlPanel {
             add(BarBtn::Commit, 82.0, "✓ Commit".into());
             add(BarBtn::Rollback, 92.0, "↶ Rollback".into());
         }
+        // Mai oltre la barra (a destra stanno i pulsanti risorse/sessioni): quelli che non ci
+        // stanno si tolgono, gli ultimi per primi.
+        let limit = bar.x + bar.w - 4.0;
+        out.retain(|(_, r, _)| fits(r, limit));
         out
     }
 
@@ -1663,7 +1667,10 @@ impl SqlPanel {
         if !status.is_empty() {
             let w = d.r.ui_text_width(&status);
             let x = (bar.x + bar.w - w - 12.0).max(right + 10.0);
-            d.ui_text(&status, x, bar.y + 6.0, bar.x + bar.w - x, 18.0, hex(if self.running() { t.warn } else { t.muted }));
+            // Se non ci sta tutto accanto ai pulsanti non si disegna (non deve sovrapporsi).
+            if x + w <= bar.x + bar.w - 4.0 {
+                d.ui_text(&status, x, bar.y + 6.0, bar.x + bar.w - x, 18.0, hex(if self.running() { t.warn } else { t.muted }));
+            }
         }
     }
 
@@ -2129,6 +2136,11 @@ impl SqlPanel {
 
 /// Larghezze delle colonne da intestazione, tipo e un campione delle prime righe (caratteri ×
 /// larghezza media), fra un minimo e un massimo. Si rimisura finché arrivano righe del campione.
+/// Il rettangolo finisce entro `limit` (ascissa).
+fn fits(r: &Rect, limit: f32) -> bool {
+    r.x + r.w <= limit
+}
+
 fn measure(tb: &mut Tab, cw: f32) {
     let m = tb.rs.columns.len();
     let sample = tb.rs.rows.len().min(SAMPLE);
@@ -2175,6 +2187,25 @@ mod tests {
                 truncated: false,
             },
         )
+    }
+
+    #[test]
+    fn bar_buttons_never_overflow_the_bar() {
+        let p = SqlPanel::new(Path::new("C:\\nessuno\\q.sql"));
+        for w in [120.0_f32, 200.0, 300.0, 420.0, 700.0] {
+            let bar = Rect::new(10.0, 0.0, w, 30.0);
+            let v = p.bar_buttons(bar, None, "conn");
+            for (_, r, _) in &v {
+                assert!(r.x + r.w <= bar.x + bar.w, "w={w}: {r:?} esce dalla barra");
+            }
+            let mut last = f32::MIN;
+            for (_, r, _) in &v {
+                assert!(r.x >= last);
+                last = r.x + r.w;
+            }
+        }
+        // Barra larga: ci sono tutti.
+        assert_eq!(p.bar_buttons(Rect::new(0.0, 0.0, 700.0, 30.0), None, "conn").len(), 4);
     }
 
     #[test]

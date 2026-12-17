@@ -437,6 +437,30 @@ pub fn database_sessions(d: &mut Draw, x: f32, y: f32, s: f32, c: Color) {
     );
 }
 
+/// Segno «Stacca in una finestra» (pop out): riquadro aperto in alto a destra con la freccia che
+/// ne esce (↗), nel quadrato `(x, y, s)`.
+pub fn pop_out(d: &mut Draw, x: f32, y: f32, s: f32, c: Color) {
+    pop_glyph(d, x, y, s, c, true);
+}
+
+/// Segno «Riattacca» (pop in): come [`pop_out`] ma la freccia entra nel riquadro (↙).
+pub fn pop_in(d: &mut Draw, x: f32, y: f32, s: f32, c: Color) {
+    pop_glyph(d, x, y, s, c, false);
+}
+
+fn pop_glyph(d: &mut Draw, x: f32, y: f32, s: f32, c: Color, out: bool) {
+    let w = (s * 0.09).max(1.1);
+    let p = |fx: f32, fy: f32| (x + fx * s, y + fy * s);
+    d.polyline(&[p(0.52, 0.14), p(0.14, 0.14), p(0.14, 0.86), p(0.86, 0.86), p(0.86, 0.48)], c, Some(w));
+    if out {
+        d.polyline(&[p(0.44, 0.56), p(0.90, 0.10)], c, Some(w));
+        d.polyline(&[p(0.64, 0.10), p(0.90, 0.10), p(0.90, 0.36)], c, Some(w));
+    } else {
+        d.polyline(&[p(0.90, 0.10), p(0.44, 0.56)], c, Some(w));
+        d.polyline(&[p(0.44, 0.30), p(0.44, 0.56), p(0.70, 0.56)], c, Some(w));
+    }
+}
+
 /// Colore del tipo di risorsa dell'explorer del database (badge e completamento): tabelle e viste
 /// come prima delle cartelle, il codice (procedure, funzioni, package, trigger) caldo, il resto
 /// tenue.
