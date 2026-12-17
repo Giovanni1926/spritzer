@@ -12,10 +12,22 @@ use crate::entity::cli_launch::{self, Launch};
 /// comando da applicare dopo il ripristino della sessione.
 pub fn run(args: &[String], start: impl FnOnce(Launch) -> Result<(), String>) -> Result<(), String> {
     if cli_launch::wants_help(args) {
-        os::info_message(cli_launch::HELP);
+        if !os::print_console(cli_launch::HELP, false) {
+            os::info_message(cli_launch::HELP);
+        }
         return Ok(());
     }
-    let launch = cli_launch::parse(args).map_err(|e| format!("{e}\n\n{}", cli_launch::HELP))?;
+    let launch = match cli_launch::parse(args) {
+        Ok(l) => l,
+        Err(e) => {
+            let text = format!("{e}\n\n{}", cli_launch::HELP);
+            // Da terminale l'errore va su stderr con codice 1; senza console resta il MessageBox.
+            if os::print_console(&text, true) {
+                std::process::exit(1);
+            }
+            return Err(text);
+        }
+    };
     let cwd = std::env::current_dir().map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string()).unwrap_or_default();
     let launch = launch.with_default_folder(&cwd);
     match os::find_app_window() {

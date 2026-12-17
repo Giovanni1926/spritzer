@@ -399,6 +399,31 @@ pub fn terminal_glyph(d: &mut Draw, x: f32, y: f32, s: f32, c: Color) {
     d.polyline(&[p(0.5, 0.68), p(0.76, 0.68)], c, Some(w));
 }
 
+/// Segno del pulsante «Risorse del database» nella barra SQL: cilindro a più dischi nel quadrato
+/// `(x, y, s)`.
+pub fn database_resources(d: &mut Draw, x: f32, y: f32, s: f32, c: Color) {
+    let w = (s * 0.095).max(1.15);
+    let p = |fx: f32, fy: f32| (x + fx * s, y + fy * s);
+    d.ellipse(x + s * 0.5, y + s * 0.22, s * 0.36, s * 0.13, c, Some(w));
+    d.polyline(&[p(0.14, 0.22), p(0.14, 0.78)], c, Some(w));
+    d.polyline(&[p(0.86, 0.22), p(0.86, 0.78)], c, Some(w));
+    d.polyline(&pts_arc(x, y, s, 0.5, 0.50, 0.36, 0.13), c, Some(w));
+    d.polyline(&pts_arc(x, y, s, 0.5, 0.78, 0.36, 0.13), c, Some(w));
+}
+
+/// Segno del pulsante «Analisi delle sessioni» nella barra SQL: quadro di monitoraggio con
+/// tracciato d'impulso dell'attività delle sessioni nel quadrato `(x, y, s)`.
+pub fn database_sessions(d: &mut Draw, x: f32, y: f32, s: f32, c: Color) {
+    let w = (s * 0.095).max(1.15);
+    let p = |fx: f32, fy: f32| (x + fx * s, y + fy * s);
+    d.outline(x + s * 0.06, y + s * 0.13, s * 0.88, s * 0.74, c, w);
+    d.polyline(
+        &[p(0.15, 0.54), p(0.30, 0.54), p(0.41, 0.27), p(0.53, 0.74), p(0.64, 0.41), p(0.72, 0.54), p(0.85, 0.54)],
+        c,
+        Some(w),
+    );
+}
+
 /// Colore del tipo di risorsa dell'explorer del database (badge e completamento): tabelle e viste
 /// come prima delle cartelle, il codice (procedure, funzioni, package, trigger) caldo, il resto
 /// tenue.

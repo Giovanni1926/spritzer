@@ -15,6 +15,11 @@
 //! - **Codex**: rollout `%USERPROFILE%\.codex\sessions\YYYY\MM\DD\rollout-*.jsonl`
 //!   (o `CODEX_HOME\sessions`), il più recente il cui `session_meta.cwd` coincide con il cwd
 //!   del pane. Eventi `token_count`: token totali/ultima chiamata e `rate_limits`.
+//! - **GitHub Copilot CLI**: `COPILOT_HOME\session-state\<id>\events.jsonl` (default
+//!   `%USERPROFILE%\.copilot`), il più recente il cui `session.start` (`data.context.cwd`)
+//!   coincide con il cwd del pane. Eventi `session.usage_record` (deduplicati per `usageId`):
+//!   `inputTokens` (comprende la cache), `maxPromptTokens` = finestra di contesto. Nessun
+//!   limite né costo in USD (Copilot fattura richieste premium).
 //!
 //! Lettura in un thread di background, incrementale dall'ultimo offset, al più ogni
 //! [`POLL`] e solo se c'è un pane agente con il focus e la barra è attiva; quando i dati
@@ -940,6 +945,136 @@ impl CodexTracker {
     }
 }
 
+// ---------- GitHub Copilot CLI: events.jsonl ----------
+
+/// Finestra di contesto assunta se `maxPromptTokens` manca.
+const COPILOT_DEFAULT_WINDOW: u64 = 128_000;
+
+/// Stato accumulato di una sessione Copilot (un `events.jsonl`).
+#[derive(Default)]
+pub struct CopilotSession {
+    pub cwd: Option<String>,
+    snap: Snapshot,
+    seen: std::collections::HashSet<String>,
+}
+
+impl CopilotSession {
+    pub fn feed_line(&mut self, line: &str) {
+        // Righe enormi (payload di tool) che non servono: scartate senza parse.
+        if !line.contains("session.usage_record") && !line.contains("session.start") && !line.contains("session.model_change") {
+            return;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+        let data = &v["data"];
+        match v["type"].as_str().unwrap_or_default() {
+            "session.start" => {
+                if let Some(c) = data["context"]["cwd"].as_str() {
+                    self.cwd = Some(c.to_string());
+                }
+            }
+            "session.model_change" => {
+                if let Some(m) = data["newModel"].as_str().filter(|m| !m.is_empty()) {
+                    self.snap.model = m.to_string();
+                }
+            }
+            "session.usage_record" => {
+                let u = &data["usage"];
+                if !u.is_object() {
+                    return;
+                }
+                let id = u["accounting"]["usageId"].as_str().or_else(|| v["id"].as_str()).filter(|s| !s.is_empty());
+                if let Some(id) = id
+                    && !self.seen.insert(id.to_string())
+                {
+                    return;
+                }
+                let n = |k: &str| u[k].as_u64().unwrap_or(0);
+                let (prompt, out, read, write) = (n("inputTokens"), n("outputTokens"), n("cacheReadTokens"), n("cacheWriteTokens"));
+                let s = &mut self.snap;
+                // `inputTokens` comprende la cache: l'input "netto" è il resto.
+                s.input += prompt.saturating_sub(read + write);
+                s.output += out;
+                s.cache_read += read;
+                s.cache_write += write;
+                s.context_tokens = prompt + out;
+                s.context_window = u["maxPromptTokens"].as_u64().filter(|w| *w > 0).unwrap_or(COPILOT_DEFAULT_WINDOW);
+                if s.base_tokens == 0 {
+                    s.base_tokens = prompt;
+                }
+                if let Some(m) = u["modelDisplayName"].as_str().or_else(|| u["model"].as_str()).filter(|m| !m.is_empty()) {
+                    s.model = m.to_string();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.snap.clone()
+    }
+}
+
+/// Prima riga (`session.start`) di un `events.jsonl`: il cwd della sessione.
+fn copilot_cwd(p: &Path) -> Option<String> {
+    let mut f = File::open(p).ok()?;
+    let mut buf = vec![0u8; 64 * 1024];
+    let n = f.read(&mut buf).ok()?;
+    let mut s = CopilotSession::default();
+    for line in buf[..n].split(|b| *b == b'\n').take(5) {
+        if let Ok(l) = std::str::from_utf8(line) {
+            s.feed_line(l);
+        }
+    }
+    s.cwd
+}
+
+#[derive(Default)]
+struct CopilotTracker {
+    tail: Option<Tail>,
+    session: CopilotSession,
+    cwd_cache: HashMap<PathBuf, Option<String>>,
+}
+
+impl CopilotTracker {
+    fn find_in(&mut self, root: &Path, cwd: &str) -> Option<PathBuf> {
+        let mut files: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(root)
+            .ok()?
+            .flatten()
+            .map(|e| e.path().join("events.jsonl"))
+            .filter_map(|p| Some((mtime(&p)?, p)))
+            .collect();
+        files.sort_by_key(|f| std::cmp::Reverse(f.0));
+        for (_, p) in files.into_iter().take(60) {
+            let c = self.cwd_cache.entry(p.clone()).or_insert_with(|| copilot_cwd(&p));
+            if c.as_deref().is_some_and(|c| same_dir(c, cwd)) {
+                return Some(p);
+            }
+        }
+        None
+    }
+
+    fn poll(&mut self, cwd: &str) -> Option<Snapshot> {
+        let root = copilot_sessions_dir()?;
+        self.poll_in(&root, cwd)
+    }
+
+    fn poll_in(&mut self, root: &Path, cwd: &str) -> Option<Snapshot> {
+        let path = self.find_in(root, cwd)?;
+        if self.tail.as_ref().is_none_or(|t| t.path != path) {
+            self.tail = Some(Tail::new(path));
+            self.session = CopilotSession::default();
+        }
+        let tail = self.tail.as_mut()?;
+        let session = &mut self.session;
+        if tail.read_new(|l| session.feed_line(l)).is_none() {
+            self.tail = None;
+            self.session = CopilotSession::default();
+            return None;
+        }
+        Some(self.session.snapshot())
+    }
+}
+
 // ---------- monitor (thread di background) ----------
 
 #[derive(Default)]
@@ -999,7 +1134,7 @@ impl Monitor {
             popup_rect(strip, &lines)
         });
         self.popup_rect.set(popup);
-        View { strip, agent, snap, plan, popup, now }
+        View { strip, agent, snap, plan, popup, pinned: self.pinned, now }
     }
 
     /// Movimento del mouse (dal hit-test del cursore): apre/chiude il riquadro al passaggio.
@@ -1030,7 +1165,12 @@ impl Monitor {
             self.invalidate();
             return true;
         }
-        if self.popup_rect.get().is_some_and(|r| r.contains(x, y)) {
+        if let Some(r) = self.popup_rect.get().filter(|r| r.contains(x, y)) {
+            if self.pinned && close_rect(r).contains(x, y) {
+                self.pinned = false;
+                self.hover.set(false);
+                self.invalidate();
+            }
             return true;
         }
         if self.pinned {
@@ -1082,6 +1222,7 @@ fn worker(shared: Shared, waker: Waker) {
     let mut claude = ClaudeTracker::default();
     let mut codex = CodexTracker::default();
     let mut opencode = OpencodeTracker::default();
+    let mut copilot = CopilotTracker::default();
     loop {
         let target = {
             let mut s = lock.lock().unwrap();
@@ -1097,7 +1238,7 @@ fn worker(shared: Shared, waker: Waker) {
             Agent::Claude => claude.poll(&target.cwd, target.pid, target.pane_session.as_deref()),
             Agent::Codex => codex.poll(&target.cwd),
             Agent::OpenCode => opencode.poll(&target.cwd),
-            Agent::Copilot => None,
+            Agent::Copilot => copilot.poll(&target.cwd),
         };
         let mut s = lock.lock().unwrap();
         if s.target.as_ref() == Some(&target) && s.snapshot != snap {
@@ -1220,7 +1361,7 @@ pub fn plan_note(agent: Agent, id: &str) -> &'static str {
         (Agent::Codex, "enterprise") => "Enterprise/Edu: a crediti (prezzi flessibili) o come Plus",
         (Agent::Codex, "api") => "API key: prezzi API OpenAI, fuori dai limiti di ChatGPT",
         (Agent::OpenCode, _) => "Nessun limite di piano: token e costo dal database locale di opencode",
-        (Agent::Copilot, _) => "Nessun limite di piano locale: GitHub Copilot non espone i limiti nei file locali",
+        (Agent::Copilot, _) => "Nessun limite di piano: Copilot fattura richieste premium, non token (dati da events.jsonl)",
         _ => "Piano non impostato: sceglilo nelle impostazioni (⚙)",
     })
 }
@@ -1402,6 +1543,8 @@ pub struct View {
     pub plan: String,
     /// Riquadro di dettaglio aperto (al passaggio del mouse o fissato con un click).
     pub popup: Option<Rect>,
+    /// Riquadro fissato con un click: mostra il pulsante ✕.
+    pub pinned: bool,
     pub now: i64,
 }
 
@@ -1437,7 +1580,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View) {
         }
     }
     if let Some(p) = v.popup {
-        draw_popup(d, t, p, &popup_lines(v.agent, v.snap.as_ref(), &v.plan, v.now));
+        draw_popup(d, t, p, &popup_lines(v.agent, v.snap.as_ref(), &v.plan, v.now), v.pinned);
     }
 }
 
@@ -1541,7 +1684,7 @@ pub fn popup_lines(agent: Agent, snap: Option<&Snapshot>, plan: &str, now: i64) 
             Agent::Codex if plan == "api" => "Nessun limite di piano: chiave API a consumo",
             Agent::Codex => "Il rollout non contiene ancora rate_limits",
             Agent::OpenCode => "Nessun limite di piano: token e costo dal database locale di opencode",
-            Agent::Copilot => "Nessun limite di piano locale per GitHub Copilot",
+            Agent::Copilot => "Nessun limite di piano: Copilot conta richieste premium, non token",
         };
         v.push(Line::Note(note.into()));
     }
@@ -1595,7 +1738,7 @@ pub fn popup_lines(agent: Agent, snap: Option<&Snapshot>, plan: &str, now: i64) 
         (Agent::Claude, None) => "Dati: transcript locale".to_string(),
         (Agent::Codex, _) => "Dati: rollout locale di Codex".to_string(),
         (Agent::OpenCode, _) => "Dati: database locale di opencode".to_string(),
-        (Agent::Copilot, _) => "Dati: nessun dato di utilizzo locale per GitHub Copilot".to_string(),
+        (Agent::Copilot, _) => "Dati: events.jsonl locale di GitHub Copilot".to_string(),
     };
     v.push(Line::Note(src));
     v
@@ -1608,7 +1751,12 @@ pub fn popup_rect(strip: Rect, lines: &[Line]) -> Rect {
     Rect::new(strip.x + strip.w - w - 4.0, (strip.y - h).max(0.0), w, h)
 }
 
-fn draw_popup(d: &mut Draw, t: &Theme, r: Rect, lines: &[Line]) {
+/// Area cliccabile del pulsante ✕ nell'angolo in alto a destra del riquadro fissato.
+fn close_rect(r: Rect) -> Rect {
+    Rect::new(r.x + r.w - 32.0, r.y + 6.0, 28.0, 28.0)
+}
+
+fn draw_popup(d: &mut Draw, t: &Theme, r: Rect, lines: &[Line], pinned: bool) {
     d.fill(r.x + 3.0, r.y + 3.0, r.w, r.h, {
         let mut c = hex(0x000000);
         c.a = 0.25;
@@ -1622,7 +1770,7 @@ fn draw_popup(d: &mut Draw, t: &Theme, r: Rect, lines: &[Line]) {
     for l in lines {
         let lh = l.height();
         match l {
-            Line::Title(s) => d.ui_text(s, x, y + 3.0, w, lh, hex(t.fg)),
+            Line::Title(s) => d.ui_text(s, x, y + 3.0, if pinned { w - 28.0 } else { w }, lh, hex(t.fg)),
             Line::Header(s) => {
                 d.fill(x, y + 3.0, w, 1.0, hex(t.surface));
                 d.ui_text(s, x, y + 6.0, w, lh, hex(t.accent));
@@ -1659,6 +1807,10 @@ fn draw_popup(d: &mut Draw, t: &Theme, r: Rect, lines: &[Line]) {
             Line::Note(s) => d.ui_text(s, x, y, w, lh, hex(t.muted)),
         }
         y += lh;
+    }
+    if pinned {
+        let c = close_rect(r);
+        d.icon("✕", c.x + 4.0, c.y + 2.0, 20.0, 24.0, hex(t.muted));
     }
     d.pop_clip();
 }
@@ -1727,6 +1879,36 @@ mod tests {
         assert_eq!(snap.context_window, 1_000_000);
         // 30*4 + 150*20 + 1000*0.20 + 1000*4*2 = 120 + 3000 + 200 + 8000 = 11320 / 1e6
         assert!((snap.cost_usd.unwrap() - 0.01132).abs() < 1e-9);
+    }
+
+    #[test]
+    fn copilot_events_cwd_dedupe_context() {
+        let root = std::env::temp_dir().join(format!("spritzer-usage-copilot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mine = root.join("sess-a");
+        let other = root.join("sess-b");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let rec = |id: &str, inp: u64, out: u64, cr: u64, cw: u64| {
+            format!(r#"{{"type":"session.usage_record","data":{{"usage":{{"model":"claude-sonnet-4.5","modelDisplayName":"Claude Sonnet 4.5","inputTokens":{inp},"outputTokens":{out},"cacheReadTokens":{cr},"cacheWriteTokens":{cw},"maxPromptTokens":200000,"accounting":{{"usageId":"{id}"}}}}}}}}"#)
+        };
+        let events = [
+            r#"{"type":"session.start","data":{"context":{"cwd":"C:\\Work\\App"}}}"#.to_string(),
+            r#"{"type":"tool.execution_complete","data":{"x":"riga ignorata"}}"#.to_string(),
+            rec("u1", 1000, 50, 400, 500),
+            rec("u1", 1000, 50, 400, 500), // duplicato
+            rec("u2", 2000, 100, 1500, 0),
+        ];
+        std::fs::write(mine.join("events.jsonl"), events.join("\n") + "\n").unwrap();
+        std::fs::write(other.join("events.jsonl"), r#"{"type":"session.start","data":{"context":{"cwd":"C:\\Altro"}}}"#.to_string() + "\n").unwrap();
+        let mut tr = CopilotTracker::default();
+        let s = tr.poll_in(&root, "c:/work/app/").unwrap();
+        assert_eq!(s.model, "Claude Sonnet 4.5");
+        assert_eq!((s.input, s.output, s.cache_read, s.cache_write), (100 + 500, 150, 1900, 500));
+        assert_eq!((s.context_tokens, s.context_window), (2100, 200_000));
+        assert_eq!(s.cost_usd, None);
+        assert!(tr.poll_in(&root, r"C:\Mai").is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

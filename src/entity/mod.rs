@@ -28,6 +28,7 @@ pub mod sql;
 pub mod sql_assist;
 pub mod sql_catalog;
 pub mod sql_objects;
+pub mod sql_sessions;
 pub mod sql_table_info;
 pub mod sql_oracle;
 pub mod sql_trace;

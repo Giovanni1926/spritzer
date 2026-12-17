@@ -125,6 +125,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] `-h`/`--help` con l'elenco dei flag; errori di sintassi in un messaggio chiaro, senza aprire la finestra
   - [X] Spritzer già aperto: il comando va alla finestra esistente (`WM_COPYDATA`, come il bridge degli hook), che esegue e viene in primo piano; niente seconda istanza
   - [X] Spritzer chiuso: si avvia, ripristina la sessione salvata e poi applica il comando (da verificare)
+  - [X] Fix `--help`: testo con rientri e colonne corretti (le continuazioni `\` di Rust mangiavano gli spazi iniziali); da terminale stampato su stdout come `--version` (anche gli errori di sintassi), message box solo se lanciato senza console (da verificare)
 
 ## Agenti
 - [X] Sidebar "Terminali e agenti" (da verificare)
@@ -187,6 +188,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [X] Barra in basso con il consumo dell'agente nella shell selezionata (Claude Code o Codex) (da verificare)
   - [X] Cambia contenuto quando cambia la shell selezionata; nascosta o vuota se la shell non esegue un agente (da verificare)
   - [X] Opzione nelle impostazioni per mostrarla o nasconderla (da verificare)
+  - [X] Barra del consumo anche per GitHub Copilot CLI: contesto usato / finestra (`inputTokens` e `maxPromptTokens` dell'ultimo `session.usage_record`), modello e token della sessione dagli eventi locali (da verificare)
 - [X] Budget utilizzato rispetto al piano dell'utente (da verificare)
   - [X] Piano Claude scelto nelle impostazioni (Pro, Max 5x, Max 20x, API) e piano Codex (Plus, Pro, API) (da verificare)
   - [X] Piano Claude rilevato automaticamente (Automatico nelle impostazioni) (da verificare)
@@ -281,7 +283,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Lettura delle sessioni opencode (database SQLite locale `opencode.db`: cartella, titolo, token e costo; escluse archiviate e figlie) (da verificare)
   - [X] Lettura delle sessioni GitHub Copilot CLI (`session-state/<id>/events.jsonl`, ricerca tollerante di cartella/titolo/primo prompt) (da verificare)
   - [X] Ripresa e fork: opencode `--session <id>` / `--session <id> --fork`; GitHub Copilot CLI `--resume=<id>` (la CLI non offre il fork da riga di comando, voce disattivata); eliminazione dal database SQLite di opencode o della cartella di stato di Copilot (da verificare)
-  - [X] Raggruppamento, rinomina e chiavi dei gruppi anche per `opencode:` e `copilot:`; barra consumo opencode da token e costo della sessione (Copilot: eventi locali di utilizzo letti dal pannello consumo, non dalla barra del pane) (da verificare)
+  - [X] Raggruppamento, rinomina e chiavi dei gruppi anche per `opencode:` e `copilot:`; barra consumo opencode da token e costo della sessione (Copilot: eventi locali di utilizzo letti dal pannello consumo e, dal 2026-12-17, anche dalla barra del pane) (da verificare)
   - [X] Sezione SESSIONI sotto l'albero, raggruppata per agente (Claude Code, Codex, opencode, GitHub Copilot), comprimibile (da verificare)
   - [X] Click su una sessione: nuovo terminale che la riprende (`claude --resume <id>` / `codex resume <id>`)
   - [X] Fork dal menu contestuale (`claude --resume <id> --fork-session` / `codex fork <id>`) (da verificare)
@@ -388,6 +390,8 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Inoltro degli errori all'agente della shell attiva (Invio nel pannello) (da verificare)
 
 ## Aspetto e impostazioni
+- [X] Nome «Spritzer» con la maiuscola nei titoli visibili: finestra principale, messaggi e conferme, finestra del browser di debug (comando, `TERM_PROGRAM`, server MCP e identificativi restano minuscoli) (da verificare)
+- [X] Pulsante ✕ per chiudere in tutti i pop-up interni: impostazioni, launcher, barra di ricerca, riquadro di dettaglio del consumo (pannello consumo, subagent, errori del browser e tabella SQL lo hanno già) (da verificare)
 - [X] Interfaccia in italiano e inglese, lingua scelta nelle impostazioni (da verificare)
   - [X] Infrastruttura di traduzione (`entity::i18n`), lingua in `config.toml` (`language`) e cambio a caldo (da verificare)
   - [X] Riga «Lingua» nelle impostazioni (Italiano / English) (da verificare)
@@ -548,6 +552,15 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Scelte (driver, motore, autenticazione, gruppo, collegamento driver/DSN, file chiave SSH) con menu a tendina invece del ciclo con Invio; «Sfoglia…» per file chiave, eseguibile ssh e file SQLite (da verificare)
   - [X] Pulsanti chiari (Prova connessione con esito visibile, Salva password, Apri, Elimina) e anteprima della riga di comando o della stringa di connessione (da verificare)
   - [X] Mouse e tastiera, hover e fuoco visibili, colori del tema, testi tradotti (da verificare)
+- [X] Analisi delle sessioni SQL (Session Browser in stile Toad) nella colonna a destra dell'editor SQL (da verificare)
+  - [X] Doppio pulsante in fondo a destra della barra SQL con icone vettoriali coerenti: cilindro database per «Mostra o nascondi le risorse del database» e sessioni/tracciato attività per «Mostra o nascondi l'analisi delle sessioni», in sostituzione esclusiva nella colonna destra (niente popup overlay) (da verificare)
+  - [X] Larghezza trascinabile indipendente dall'esplora risorse e layout interno adattivo/commutabile (affiancato sinistra/destra o impilato alto/basso con divisore trascinabile) (da verificare)
+  - [X] Sessione di monitoraggio dedicata in background (Oracle nativo e ODBC), aperta solo a pannello Sessioni visibile e chiusa alla sua uscita, senza bloccare le query dell'editor SQL (da verificare)
+  - [X] Motori supportati: Oracle (`V$` e viste RAC `GV$`), SQL Server (`sys.dm_*`), PostgreSQL (`pg_stat_activity`, `pg_locks`, `pg_stat_io`, `pg_stat_progress_*`), MySQL/MariaDB (`processlist`, `innodb_trx`, `performance_schema`); pulsante disattivato con spiegazione per i motori senza sessioni server (es. SQLite) (da verificare)
+  - [X] Quadro principale con 4 schede d'istanza: `Sessioni` (albero raggruppabile per Programma, Utente, Macchina, Utente OS, Stato o piatto, con evidenziazione delle sessioni attive e bloccate), `Lock`, `RBS / Undo`, `Attese` (da verificare)
+  - [X] Quadro dettagli della sessione selezionata con tutte le 11 schede di Toad: `Sessione`, `Processo`, `I/O`, `Attese`, `Istruzione corrente` (sotto-schede `Istruzione` evidenziata + inserimento nell'editor SQL accanto, `Piano di esecuzione` ad albero espandibile dalla cache, `Informazioni`), `Cursori aperti`, `Accessi`, `Lock`, `RBS / Undo`, `Operazioni lunghe` (con barra `%`), `Statistiche` (con filtro rapido) (da verificare)
+  - [X] Barra controlli del pannello Sessioni: aggiorna manuale, auto-refresh configurabile (`5s`/`15s`/`30s`/`60s`/`120s`), filtro rapido testuale, `Solo attive`, `Raggruppa per`, espandi/comprimi tutto, toggle `Dettagli` e toggle `RAC (GV$)` per Oracle (da verificare)
+  - [X] Azioni `Disconnetti / Interrompi` e `Termina sessione (Kill)` con dialogo di conferma nel tema dell'app che mostra il comando SQL esatto prima di eseguirlo, e traduzioni in inglese (da verificare)
 
 ## Importa ed esporta connessioni (SQL e SSH)
 - [ ] Esportazione e importazione delle connessioni SQL e SSH, con le password cifrate da una password scelta all'esportazione (intervento 3 di 3, richiesto il 2026-12-16)

@@ -74,6 +74,8 @@ const MAX_FRAME_GAP: Duration = Duration::from_millis(50);
 const FRAME_TIMER: usize = 0x5F01;
 /// Timer delle letture dello schermo per lo stato "attende input" (src/entity/term/prompt.rs).
 const TIMER_PROMPT: usize = 0x5350;
+/// Timer di auto-refresh per l'analisi delle sessioni SQL (`sql_sessions_view.rs`).
+const SESSION_MON_TIMER: usize = 0x534D;
 /// Timer che raggruppa le notifiche del file system prima di rileggere l'albero.
 const FS_TIMER: usize = 0x5F53;
 const FS_DELAY_MS: u32 = 250;
@@ -375,10 +377,12 @@ struct App {
     ssh_upload: ssh_upload::UploadState,
     /// Tooltip dei pulsanti (src/control/app/tooltip.rs).
     tip: tooltip::Tip,
+    /// Periodo corrente del timer di auto-refresh delle sessioni SQL (`None` = fermo).
+    sql_mon_ms: Option<u32>,
 }
 
 pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), String> {
-    window::run("spritzer", |win| {
+    window::run("Spritzer", |win| {
         let mut config = Config::load();
         config.claude_plan_detected = crate::boundary::system::claude_plan::detect().map(str::to_string);
         crate::entity::i18n::set_lang(crate::entity::i18n::Lang::from_id(&config.language));
@@ -448,6 +452,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             subs: subagent_glue::SubState::default(),
             tip: tooltip::Tip::default(),
             ssh_upload: ssh_upload::UploadState::default(),
+            sql_mon_ms: None,
         };
         // Grandezze salvate di testo dell'editor e icone (1.0 = aspetto predefinito).
         app.explorer.set_zoom(app.config.editor_zoom);
@@ -479,10 +484,11 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
 
 impl Handler for App {
     fn shutdown(&mut self) {
-        // Prima si sbloccano i lettori, poi si chiudono i pane (processi e pseudo console),
-        // infine il job (con l'App): termina anche eventuali processi nipoti rimasti.
+        // Prima si sbloccano i lettori, poi si chiudono i pane (processi e pseudo console) e le
+        // sessioni di monitoraggio SQL, infine il job (con l'App).
         self.inbox.close();
         self.panes.clear();
+        crate::boundary::system::sql::sessions::close_all();
     }
 
     fn handle(&mut self, ev: Event) -> Reply {
@@ -560,6 +566,11 @@ impl Handler for App {
                 self.invalidate();
             }
             Event::Timer(TIMER_PROMPT) => self.on_prompt_timer(),
+            Event::Timer(SESSION_MON_TIMER) => {
+                if self.explorer.on_sql_sessions_tick() {
+                    self.invalidate();
+                }
+            }
             Event::Timer(ssh_upload::TICK_TIMER) => self.upload_tick(),
             Event::Timer(selection::SEL_TIMER) => self.selection_tick(),
             Event::Timer(tooltip::TIP_TIMER) => self.tooltip_timer(),
@@ -697,15 +708,27 @@ impl Handler for App {
                 if self.confirm_close() && self.explorer.confirm_quit() {
                     // Chiudere la finestra termina shell e agenti; il layout resta in layout.json.
                     self.save();
+                    crate::boundary::system::sql::sessions::close_all();
                     self.win.quit();
                 }
             }
         }
+        self.sync_sql_sessions_timer();
         Reply::Handled
     }
 }
 
 impl App {
+    fn sync_sql_sessions_timer(&mut self) {
+        let want = self.explorer.sql_sessions_poll_ms();
+        if want != self.sql_mon_ms {
+            self.sql_mon_ms = want;
+            match want {
+                Some(ms) => self.win.set_timer(SESSION_MON_TIMER, ms),
+                None => self.win.kill_timer(SESSION_MON_TIMER),
+            }
+        }
+    }
     fn on_mouse_down(&mut self, button: MouseButton, x: f32, y: f32, double: bool) {
         // Click fuori da editor/anteprima: la tastiera torna ai terminali, qualunque cosa faccia
         // poi il click (anche se va al programma con mouse reporting, come Claude Code).
@@ -753,6 +776,11 @@ impl App {
                 if let Some(ev) = self.launcher.as_mut().map(|l| l.click(x, y, bounds)) {
                     self.launcher_event(ev);
                 }
+            }
+            MouseButton::Left
+                if self.search.is_some() && search::Search::close_rect(self.client_dip()).contains(x, y) =>
+            {
+                self.close_search();
             }
             MouseButton::Left if self.usage_panel.is_open() => {
                 let (w, h) = self.client_dip();
@@ -2741,8 +2769,8 @@ impl App {
     fn update_title(&self) {
         let title = self.focused().map(|p| p.program.label().map_or_else(|| p.vt.title.clone(), str::to_string)).filter(|t| !t.is_empty());
         let text = match title {
-            Some(t) => format!("{t} — spritzer"),
-            None => "spritzer".to_string(),
+            Some(t) => format!("{t} — Spritzer"),
+            None => "Spritzer".to_string(),
         };
         self.win.set_title(&text);
     }
@@ -3665,9 +3693,20 @@ impl App {
         Rect::new((w - pw) / 2.0, ((h - ph) / 2.0).max(10.0), pw, ph)
     }
 
+    /// Pulsante ✕ in alto a destra del pannello impostazioni.
+    fn settings_close_rect(r: Rect) -> Rect {
+        Rect::new(r.x + r.w - 40.0, r.y + 12.0, 30.0, 30.0)
+    }
+
     fn settings_click(&mut self, x: f32, y: f32, double: bool) {
         let r = self.settings_rect();
         if !r.contains(x, y) {
+            self.conn_leave();
+            self.settings = None;
+            self.invalidate();
+            return;
+        }
+        if Self::settings_close_rect(r).contains(x, y) {
             self.conn_leave();
             self.settings = None;
             self.invalidate();
@@ -4017,6 +4056,7 @@ impl App {
                 d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
                 d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
                 d.ui_text("Impostazioni", r.x + 20.0, r.y + 18.0, r.w, 24.0, hex(t.fg));
+                d.icon("✕", r.x + r.w - 32.0, r.y + 16.0, 20.0, 24.0, hex(t.muted));
                 d.fill(r.x + 20.0, r.y + 46.0, r.w - 40.0, 1.0, hex(t.surface));
                 if let Some((page, tabs)) = &settings_tabs {
                     for (i, tab) in tabs.iter().enumerate() {

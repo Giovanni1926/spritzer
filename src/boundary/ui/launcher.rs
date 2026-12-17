@@ -14,6 +14,8 @@ const ROW_H: f32 = 30.0;
 const SEARCH_H: f32 = 48.0;
 const FOOTER_H: f32 = 30.0;
 const MAX_ROWS: usize = 10;
+/// Larghezza del pulsante ✕ a destra del campo di ricerca.
+const CLOSE_W: f32 = 30.0;
 
 /// Esito di un evento sul launcher.
 #[derive(Clone, Debug, PartialEq)]
@@ -158,9 +160,18 @@ impl Launcher {
         }
     }
 
-    /// Click: su una riga avvia, fuori dal riquadro chiude.
+    /// Pulsante ✕ a destra del campo di ricerca.
+    fn close_rect(&self, bounds: (f32, f32)) -> Rect {
+        let r = self.rect(bounds);
+        Rect::new(r.x + r.w - 10.0 - CLOSE_W, r.y + 10.0, CLOSE_W, SEARCH_H - 18.0)
+    }
+
+    /// Click: su una riga avvia, sul ✕ o fuori dal riquadro chiude.
     pub fn click(&mut self, x: f32, y: f32, bounds: (f32, f32)) -> LauncherEvent {
         if !self.rect(bounds).contains(x, y) {
+            return LauncherEvent::Close;
+        }
+        if self.close_rect(bounds).contains(x, y) {
             return LauncherEvent::Close;
         }
         let vis = self.visible();
@@ -185,7 +196,7 @@ impl Launcher {
         d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
 
         // Campo di ricerca.
-        let (fx, fy, fw, fh) = (r.x + 10.0, r.y + 10.0, r.w - 20.0, SEARCH_H - 18.0);
+        let (fx, fy, fw, fh) = (r.x + 10.0, r.y + 10.0, r.w - 20.0 - CLOSE_W, SEARCH_H - 18.0);
         d.fill(fx, fy, fw, fh, hex(t.surface));
         d.fill(fx, fy + fh - 2.0, fw, 2.0, hex(t.accent));
         let tx = fx + 10.0;
@@ -197,6 +208,9 @@ impl Launcher {
             let cw = d.r.ui_text_width(&self.query).min(fw - 22.0);
             d.fill(tx + cw + 1.0, fy + 7.0, 1.0, 16.0, hex(t.fg));
         }
+
+        let cr = self.close_rect(bounds);
+        d.icon("✕", cr.x + 5.0, cr.y + 3.0, 20.0, 24.0, hex(t.muted));
 
         // Righe.
         let vis = self.visible();
@@ -334,7 +348,8 @@ mod tests {
         assert!(l.mouse_move(r.x + 50.0, row(3.0), b));
         assert_eq!(l.selected().map(|e| e.label.as_str()), Some("Ubuntu"));
         assert!(!l.mouse_move(r.x + 50.0, row(1.0), b));
-        assert_eq!(l.click(r.x + 50.0, r.y + 5.0, b), LauncherEvent::None, "campo di ricerca");
+        assert_eq!(l.click(r.x + 50.0, r.y + 15.0, b), LauncherEvent::None, "campo di ricerca");
+        assert_eq!(l.click(r.x + r.w - 25.0, r.y + 20.0, b), LauncherEvent::Close, "pulsante ✕");
     }
 
     #[test]

@@ -1,15 +1,18 @@
-//! Agganci dell'explorer per l'explorer del database (`sql_schema.rs`) e il completamento dei
-//! nomi (`sql_complete.rs`) nei file `.sql`: qui tutto ciò che tocca editor, menu e mouse
-//! dell'[`Explorer`], così `mod.rs` chiama solo un metodo per evento.
+//! Agganci dell'explorer per le risorse del database (`sql_schema.rs`), l'analisi delle sessioni
+//! (`sql_sessions_view.rs`) e il completamento dei nomi (`sql_complete.rs`) nei file `.sql`: qui
+//! tutto ciò che tocca editor, menu e mouse dell'[`Explorer`], così `mod.rs` chiama solo un
+//! metodo per evento.
 
 use super::sql_complete::{Key, Popup};
-use super::sql_schema::{Action, MENU_BASE, SchemaView, load_quiet};
+use super::sql_schema::{Action, MENU_BASE, SchemaView, load_quiet, monitor_quiet};
+use super::sql_sessions_view::{self, Action as SessAction, MENU_BASE as SESS_MENU_BASE};
 use super::{Drag, Explorer};
 use crate::boundary::system::sql::catalog;
 use crate::boundary::ui::header::CursorKind;
 use crate::entity::layout::Rect;
-use crate::entity::sql::{Engine, Script};
+use crate::entity::sql::{Engine, Script, SqlConnection};
 use crate::entity::sql_catalog::{Catalog, Wanted};
+use crate::entity::sql_sessions::{KillKind, kill_confirm_prompt, supports_sessions};
 use crate::entity::text::buffer::{Kind as EditKind, Pos};
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -25,21 +28,49 @@ impl Explorer {
         self.editor.as_ref()?.sql.as_deref()?.conn.clone()
     }
 
-    /// Colonna dell'explorer del database (solo con un file `.sql` aperto e la colonna mostrata).
-    pub(super) fn schema_rect(&self) -> Option<Rect> {
-        self.editor.as_ref()?.sql.as_ref()?;
-        self.schema.strip(self.doc_rect()?)
+    fn active_sql_conn(&self) -> Option<SqlConnection> {
+        let name = self.sql_conn_name()?;
+        self.sql_cfg.find(&name).cloned()
     }
 
-    /// Pulsante «mostra/nascondi» nella barra SQL.
+    /// Il pulsante «Analisi delle sessioni» è abilitato quando nessuna connessione è ancora scelta
+    /// (così aprendo il pannello guida la scelta) oppure quando il motore espone sessioni server.
+    fn sessions_btn_enabled(&self) -> bool {
+        self.active_sql_conn().is_none_or(|c| supports_sessions(c.engine()))
+    }
+
+    /// Colonna destra del foglio `.sql`: ospita in alternativa esclusiva le risorse del database
+    /// (`SchemaView`) oppure l'analisi delle sessioni (`SqlSessionsView`).
+    pub(super) fn schema_rect(&self) -> Option<Rect> {
+        self.editor.as_ref()?.sql.as_ref()?;
+        let doc = self.doc_rect()?;
+        if self.sql_sessions.visible {
+            self.sql_sessions.strip(doc)
+        } else {
+            self.schema.strip(doc)
+        }
+    }
+
+    /// Pulsante «Mostra o nascondi le risorse del database» nella barra SQL.
     fn schema_toggle(&self) -> Option<Rect> {
         let er = self.editor_rect()?;
         let (bar, _, _) = self.editor.as_ref()?.sql_rects(er)?;
         Some(SchemaView::toggle_rect(bar))
     }
 
+    /// Pulsante «Mostra o nascondi l'analisi delle sessioni» subito a destra di quello delle risorse.
+    fn sessions_toggle(&self) -> Option<Rect> {
+        let er = self.editor_rect()?;
+        let (bar, _, _) = self.editor.as_ref()?.sql_rects(er)?;
+        Some(SchemaView::sessions_toggle_rect(bar))
+    }
+
     fn in_schema(&self, x: f32, y: f32) -> bool {
-        self.schema_rect().is_some() && self.schema.contains(x, y)
+        !self.sql_sessions.visible && self.schema_rect().is_some() && self.schema.contains(x, y)
+    }
+
+    fn in_sessions(&self, x: f32, y: f32) -> bool {
+        self.sql_sessions.visible && self.schema_rect().is_some() && self.sql_sessions.contains(x, y)
     }
 
     fn schema_autoload(&mut self) {
@@ -48,7 +79,40 @@ impl Explorer {
         }
     }
 
-    /// Click sinistro: lista del completamento, pulsante della barra, colonna del database.
+    /// Periodo di auto-refresh delle sessioni SQL (attivo solo con editor `.sql` visibile e
+    /// pannello Sessioni aperto).
+    pub fn sql_sessions_poll_ms(&self) -> Option<u32> {
+        if !self.visible || self.editor.as_ref().and_then(|e| e.sql.as_ref()).is_none() {
+            return None;
+        }
+        self.sql_sessions.poll_ms()
+    }
+
+    /// Scatto del timer di auto-refresh: aggiorna silenziosamente il quadro principale delle
+    /// sessioni senza aprire finestre modali di password.
+    pub fn on_sql_sessions_tick(&mut self) -> bool {
+        if self.sql_sessions_poll_ms().is_none() {
+            return false;
+        }
+        let Some(conn) = self.active_sql_conn() else { return false };
+        if !supports_sessions(conn.engine()) || !monitor_quiet(&conn) {
+            return false;
+        }
+        self.sql_sessions.request_main(&conn, &self.sql_cfg, None);
+        true
+    }
+
+    /// Risultati del worker delle sessioni arrivati (`Wake::Sql`).
+    pub(super) fn sql_sessions_arrived(&mut self) {
+        if !self.sql_sessions.visible {
+            return;
+        }
+        let conn = self.active_sql_conn();
+        let cfg = self.sql_cfg.clone();
+        self.sql_sessions.sync_connection(conn.as_ref(), &cfg);
+    }
+
+    /// Click sinistro: lista del completamento, pulsanti della barra SQL, colonna destra attiva.
     /// True se l'ha gestito.
     pub(super) fn sql_hooks_click(&mut self, x: f32, y: f32) -> bool {
         if self.complete.as_mut().is_some_and(|p| p.click(x, y)) {
@@ -63,9 +127,42 @@ impl Explorer {
         if !self.in_schema(x, y) {
             self.schema.cancel_filter();
         }
+        if !self.in_sessions(x, y) {
+            self.sql_sessions.cancel_editing();
+        }
+        // Pulsante 1: Risorse del database (esclusivo rispetto ad Analisi delle sessioni).
         if self.schema_toggle().is_some_and(|r| r.contains(x, y)) {
             self.schema.toggle();
-            self.schema_autoload();
+            if self.schema.visible {
+                self.sql_sessions.hide();
+                self.schema_autoload();
+            }
+            return true;
+        }
+        // Pulsante 2: Analisi delle sessioni (esclusivo rispetto a Risorse del database).
+        if self.sessions_toggle().is_some_and(|r| r.contains(x, y)) {
+            if !self.sessions_btn_enabled() {
+                return true;
+            }
+            if self.sql_sessions.visible {
+                self.sql_sessions.hide();
+            } else {
+                self.schema.hide();
+                self.sql_sessions.visible = true;
+                if let Some(conn) = self.active_sql_conn() {
+                    let ask = self.win.map(|w| (w, self.theme));
+                    let cfg = self.sql_cfg.clone();
+                    self.sql_sessions.request_main(&conn, &cfg, ask);
+                }
+            }
+            return true;
+        }
+        if self.in_sessions(x, y) {
+            let a = self.sql_sessions.mouse_down(x, y);
+            if self.sql_sessions.filtering() {
+                self.focus = true;
+            }
+            self.sessions_action(a);
             return true;
         }
         if !self.in_schema(x, y) {
@@ -76,8 +173,13 @@ impl Explorer {
         true
     }
 
-    /// Doppio click nella colonna del database: il nome va nell'editor.
+    /// Doppio click nella colonna destra attiva.
     pub(super) fn schema_double_click(&mut self, x: f32, y: f32) -> bool {
+        if self.in_sessions(x, y) {
+            let a = self.sql_sessions.double_click(x, y);
+            self.sessions_action(a);
+            return true;
+        }
         if !self.in_schema(x, y) {
             return false;
         }
@@ -86,11 +188,19 @@ impl Explorer {
         true
     }
 
-    /// Tasto destro sulla colonna del database: prepara il menu (lo apre `App` con
-    /// [`Explorer::take_menu`], le voci tornano a [`Explorer::form_menu`]). True se il punto è
-    /// della colonna.
+    /// Tasto destro sulla colonna destra attiva: prepara il menu (lo apre `App` con
+    /// [`Explorer::take_menu`], le voci tornano a [`Explorer::form_menu`]).
     pub fn schema_context(&mut self, x: f32, y: f32) -> bool {
-        if !self.visible || !self.in_schema(x, y) {
+        if !self.visible {
+            return false;
+        }
+        if self.in_sessions(x, y) {
+            if let Some(m) = self.sql_sessions.context_menu(x, y) {
+                self.menu = Some((m, x, y));
+            }
+            return true;
+        }
+        if !self.in_schema(x, y) {
             return false;
         }
         if let Some(m) = self.schema.context_menu(x, y) {
@@ -99,14 +209,60 @@ impl Explorer {
         true
     }
 
-    /// Voce del menu della colonna del database (false se l'id non è suo).
+    /// Voce del menu della colonna destra (false se l'id non appartiene né a Risorse né a Sessioni).
     pub(super) fn schema_menu(&mut self, id: u32) -> bool {
+        if (SESS_MENU_BASE..SESS_MENU_BASE + 100).contains(&id) {
+            let a = self.sql_sessions.menu_chosen(id);
+            self.sessions_action(a);
+            return true;
+        }
         if !(MENU_BASE..MENU_BASE + 100).contains(&id) {
             return false;
         }
         let a = self.schema.menu_chosen(id);
         self.schema_action(a);
         true
+    }
+
+    fn sessions_action(&mut self, a: SessAction) {
+        let tr = crate::entity::i18n::tr;
+        match a {
+            SessAction::None => {}
+            SessAction::Capture => {
+                self.drag = Drag::SqlSessions;
+                self.capture();
+            }
+            SessAction::Close => self.sql_sessions.hide(),
+            SessAction::Refresh => {
+                let Some(conn) = self.active_sql_conn() else { return };
+                let ask = self.win.map(|w| (w, self.theme));
+                let cfg = self.sql_cfg.clone();
+                self.sql_sessions.request_main(&conn, &cfg, ask);
+            }
+            SessAction::FetchDetail => {
+                let Some(conn) = self.active_sql_conn() else { return };
+                let ask = self.win.map(|w| (w, self.theme));
+                self.sql_sessions.request_detail(&conn, ask);
+            }
+            SessAction::InsertSql(sql) => self.schema_action(Action::Insert(sql)),
+            SessAction::Menu(m, mx, my) => self.menu = Some((m, mx, my)),
+            SessAction::ConfirmKill { row, kind } => {
+                let Some(conn) = self.active_sql_conn() else { return };
+                let rac = self.sql_sessions.is_rac();
+                let Ok((_, text)) = kill_confirm_prompt(conn.engine(), kind, &row, rac) else { return };
+                let (title, ok_label) = match kind {
+                    KillKind::DisconnectOrCancel => (tr("Disconnetti / Interrompi sessione"), tr("Disconnetti")),
+                    KillKind::KillImmediate => (tr("Termina sessione SQL"), tr("Termina")),
+                };
+                let confirmed = self.win.is_some_and(|w| {
+                    w.confirm(title, &text, ok_label, sql_sessions_view::prompt_colors(self.theme))
+                });
+                if confirmed {
+                    let ask = self.win.map(|w| (w, self.theme));
+                    self.sql_sessions.execute_kill(&conn, &row, kind, ask);
+                }
+            }
+        }
     }
 
     fn schema_action(&mut self, a: Action) {
@@ -169,9 +325,14 @@ impl Explorer {
         }
     }
 
-    /// Tasto mentre si scrive il filtro di una cartella dell'explorer del database: `Some` come per
-    /// [`Explorer::key`] se l'ha gestito, `None` se non si sta scrivendo un filtro.
+    /// Tasto mentre si scrive il filtro di una cartella dell'explorer del database o del pannello
+    /// sessioni: `Some` come per [`Explorer::key`] se l'ha gestito, `None` se non si sta scrivendo.
     pub(super) fn schema_filter_key(&mut self, vk: u16) -> Option<bool> {
+        if self.sql_sessions.filtering() {
+            let Some(a) = self.sql_sessions.filter_key(vk) else { return Some(false) };
+            self.sessions_action(a);
+            return Some(true);
+        }
         if !self.schema.filtering() {
             return None;
         }
@@ -207,15 +368,30 @@ impl Explorer {
         if self.schema_toggle().is_some_and(|r| r.contains(x, y)) {
             return Some(3_000_000);
         }
-        self.in_schema(x, y).then(|| 3_000_001 + self.schema.hover_key(x, y))
+        if self.sessions_toggle().is_some_and(|r| r.contains(x, y)) {
+            return Some(3_000_001);
+        }
+        if self.in_sessions(x, y) {
+            return Some(3_500_000 + self.sql_sessions.hover_key(x, y));
+        }
+        self.in_schema(x, y).then(|| 3_000_002 + self.schema.hover_key(x, y))
     }
 
     pub(super) fn schema_cursor(&self, x: f32, y: f32) -> Option<CursorKind> {
         if self.drag == Drag::Schema {
             return Some(CursorKind::SizeWE);
         }
+        if self.drag == Drag::SqlSessions {
+            return Some(self.sql_sessions.cursor_at(x, y));
+        }
         if self.schema_toggle().is_some_and(|r| r.contains(x, y)) {
             return Some(CursorKind::Hand);
+        }
+        if self.sessions_toggle().is_some_and(|r| r.contains(x, y)) {
+            return Some(if self.sessions_btn_enabled() { CursorKind::Hand } else { CursorKind::Arrow });
+        }
+        if self.in_sessions(x, y) {
+            return Some(self.sql_sessions.cursor_at(x, y));
         }
         if !self.in_schema(x, y) {
             return None;
@@ -232,7 +408,18 @@ impl Explorer {
     pub(super) fn schema_tooltip(&self, x: f32, y: f32) -> Option<(Rect, Cow<'static, str>)> {
         let tr = crate::entity::i18n::tr;
         if let Some(r) = self.schema_toggle().filter(|r| r.contains(x, y)) {
-            return Some((r, tr("Mostra o nascondi l'explorer del database").into()));
+            return Some((r, tr("Mostra o nascondi le risorse del database").into()));
+        }
+        if let Some(r) = self.sessions_toggle().filter(|r| r.contains(x, y)) {
+            let tip = if self.sessions_btn_enabled() {
+                tr("Mostra o nascondi l'analisi delle sessioni")
+            } else {
+                tr("Analisi delle sessioni non disponibile per questo motore (es. SQLite)")
+            };
+            return Some((r, tip.into()));
+        }
+        if self.in_sessions(x, y) {
+            return self.sql_sessions.tooltip_at(x, y);
         }
         if !self.in_schema(x, y) {
             return None;
@@ -242,6 +429,10 @@ impl Explorer {
 
     pub(super) fn schema_wheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
         self.close_completion();
+        if self.in_sessions(x, y) {
+            self.sql_sessions.wheel(x, y, delta);
+            return true;
+        }
         if !self.in_schema(x, y) {
             return false;
         }
@@ -249,20 +440,29 @@ impl Explorer {
         true
     }
 
-    /// Disegna la colonna del database e il pulsante nella barra SQL.
+    /// Disegna la colonna destra attiva (Risorse oppure Sessioni) e i due pulsanti nella barra SQL.
     pub(super) fn draw_schema(&mut self, d: &mut crate::boundary::platform::gfx::Draw, t: &crate::entity::theme::Theme) {
         let bar = self.editor_rect().and_then(|er| self.editor.as_ref()?.sql_rects(er)).map(|(bar, _, _)| bar);
         let Some(bar) = bar else { return };
-        if let Some(name) = self.sql_conn_name() {
-            self.schema.prepare(&name, &self.sql_cfg);
-        }
-        if let Some(r) = self.schema_rect() {
-            self.schema_autoload();
-            let name = self.sql_conn_name();
-            let conn = name.as_deref().and_then(|n| self.sql_cfg.find(n));
-            self.schema.draw(d, r, t, conn, self.hover);
+        if self.sql_sessions.visible {
+            if let Some(r) = self.schema_rect() {
+                let conn = self.active_sql_conn();
+                let cfg = self.sql_cfg.clone();
+                self.sql_sessions.draw(d, r, t, conn.as_ref(), &cfg, self.hover);
+            }
+        } else {
+            if let Some(name) = self.sql_conn_name() {
+                self.schema.prepare(&name, &self.sql_cfg);
+            }
+            if let Some(r) = self.schema_rect() {
+                self.schema_autoload();
+                let name = self.sql_conn_name();
+                let conn = name.as_deref().and_then(|n| self.sql_cfg.find(n));
+                self.schema.draw(d, r, t, conn, self.hover);
+            }
         }
         self.schema.draw_toggle(d, bar, t, self.hover);
+        SchemaView::draw_sessions_toggle(d, bar, t, self.sql_sessions.visible, self.sessions_btn_enabled(), self.hover);
     }
 
     // ---------- completamento ----------

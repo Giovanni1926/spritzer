@@ -287,14 +287,14 @@ impl Window {
     /// Messaggio modale nei colori del tema, con il titolo dell'app (niente MessageBox di
     /// Windows): i pulsanti dipendono da `kind` (OK, Sì/No, Sì/No/Annulla).
     pub fn message(self, text: &str, kind: MessageKind, colors: PromptColors) -> Answer {
-        super::confirm::message(self.0, "spritzer", crate::entity::i18n::tr_str(text), kind, colors)
+        super::confirm::message(self.0, "Spritzer", crate::entity::i18n::tr_str(text), kind, colors)
     }
 
     /// Domanda modale nei colori del tema con i pulsanti `labels` (da 1 a 3, tradotti; il primo
     /// è il predefinito). Indice del pulsante scelto, `None` se annullata (Esc o chiusura).
     pub fn choose(self, text: &str, labels: &[&str], colors: PromptColors) -> Option<usize> {
         let labels = labels.iter().map(|l| crate::entity::i18n::tr_str(l).to_string()).collect();
-        super::confirm::choose(self.0, "spritzer", crate::entity::i18n::tr_str(text), labels, colors)
+        super::confirm::choose(self.0, "Spritzer", crate::entity::i18n::tr_str(text), labels, colors)
     }
 
     /// Campo di testo modale nei colori del tema. `None` se annullato.

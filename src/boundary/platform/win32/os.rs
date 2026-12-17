@@ -133,14 +133,59 @@ pub fn process_tree(root: u32) -> Vec<u32> {
 /// Mostra un errore che impedisce l'avvio (nessuna finestra dell'app esiste ancora).
 pub fn fatal_message(msg: &str) {
     unsafe {
-        MessageBoxW(None, &HSTRING::from(msg), w!("spritzer"), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, &HSTRING::from(msg), w!("Spritzer"), MB_OK | MB_ICONERROR);
     }
 }
 
 /// Mostra un'informazione (es. l'aiuto della riga di comando) senza aprire la finestra dell'app.
 pub fn info_message(msg: &str) {
     unsafe {
-        MessageBoxW(None, &HSTRING::from(msg), w!("spritzer"), MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(None, &HSTRING::from(msg), w!("Spritzer"), MB_OK | MB_ICONINFORMATION);
+    }
+}
+
+/// Scrive `text` sulla console/redirezione del processo (stdout, o stderr se `error`). Con
+/// output rediretto (pipe/file) scrive UTF-8; altrimenti si aggancia alla console del processo
+/// padre (l'exe è senza console). False se non c'è nessuna console (avvio da collegamento o
+/// Esplora risorse): il chiamante ripiega su un MessageBox.
+pub fn print_console(text: &str, error: bool) -> bool {
+    use windows::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+    use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, WriteFile};
+    use windows::Win32::System::Console::{
+        ATTACH_PARENT_PROCESS, AttachConsole, CONSOLE_MODE, GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, WriteConsoleW,
+    };
+    let write_console = |h: HANDLE, s: &str| -> bool {
+        let wide: Vec<u16> = s.encode_utf16().collect();
+        let mut done = 0u32;
+        // SAFETY: `h` è un handle di console valido, il buffer vive per tutta la chiamata.
+        unsafe { WriteConsoleW(h, &wide, Some(&mut done), None).is_ok() }
+    };
+    let text = text.replace("\r\n", "\n").replace('\n', "\r\n");
+    let valid = |h: &HANDLE| !h.is_invalid() && h.0 as isize != 0;
+    // SAFETY: chiamate Win32 su handle ottenuti qui.
+    unsafe {
+        let std = GetStdHandle(if error { STD_ERROR_HANDLE } else { STD_OUTPUT_HANDLE }).ok().filter(valid);
+        if let Some(h) = std {
+            let mut mode = CONSOLE_MODE::default();
+            if GetConsoleMode(h, &mut mode).is_ok() {
+                return write_console(h, &format!("{text}\r\n"));
+            }
+            let mut done = 0u32;
+            return WriteFile(h, Some(format!("{text}\r\n").as_bytes()), Some(&mut done), None).is_ok();
+        }
+        if AttachConsole(ATTACH_PARENT_PROCESS).is_err() {
+            return false;
+        }
+        let Ok(h) = CreateFileW(w!("CONOUT$"), (FILE_GENERIC_READ | FILE_GENERIC_WRITE).0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, Default::default(), None) else {
+            return false;
+        };
+        if h == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        // La shell ha già stampato il prompt (non aspetta le app grafiche): riga vuota davanti.
+        let ok = write_console(h, &format!("\r\n{text}\r\n"));
+        let _ = windows::Win32::Foundation::CloseHandle(h);
+        ok
     }
 }
 

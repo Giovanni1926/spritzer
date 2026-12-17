@@ -28,6 +28,7 @@ mod sql_panel;
 mod sql_complete;
 mod sql_hooks;
 mod sql_schema;
+mod sql_sessions_view;
 mod sql_table_popup;
 
 use crate::entity::doc_tabs::{DocSet, TabKey, Tabs};
@@ -273,6 +274,8 @@ enum Drag {
     Sql,
     /// Bordo sinistro dell'explorer del database (lo gestisce `sql_schema`).
     Schema,
+    /// Bordo sinistro o divisore dell'analisi delle sessioni SQL (`sql_sessions_view`).
+    SqlSessions,
     /// Pressione su una riga dell'albero: può diventare un trascinamento (`row_drag`).
     Row,
     /// Selezione o pollice nell'anteprima Markdown (lo gestisce `preview`).
@@ -397,9 +400,10 @@ pub struct Explorer {
     menu: Option<(Menu, f32, f32)>,
     /// Sezione `[sql]` di `config.toml` (connessioni dei file `.sql`), aggiornata da `App`.
     sql_cfg: crate::entity::sql::SqlConfig,
-    /// Explorer del database a destra dei file `.sql` e completamento dei nomi (`sql_schema.rs`,
-    /// `sql_complete.rs`, agganci in `sql_hooks.rs`).
+    /// Explorer del database a destra dei file `.sql`, analisi delle sessioni e completamento dei
+    /// nomi (`sql_schema.rs`, `sql_sessions_view.rs`, `sql_complete.rs`, agganci in `sql_hooks.rs`).
     schema: sql_schema::SchemaView,
+    sql_sessions: sql_sessions_view::SqlSessionsView,
     complete: Option<sql_complete::Popup>,
     /// Il completamento aspetta rami del catalogo in lettura: posizione del cursore e catalogo da
     /// cui è stato calcolato (si rifà quando cambia, se il cursore è ancora lì).
@@ -464,6 +468,7 @@ impl Explorer {
             menu: None,
             sql_cfg: Default::default(),
             schema: Default::default(),
+            sql_sessions: Default::default(),
             complete: None,
             complete_wait: None,
             def_wait: None,
@@ -642,6 +647,7 @@ impl Explorer {
         self.completion_arrived();
         self.definition_arrived();
         self.table_popup_arrived();
+        self.sql_sessions_arrived();
     }
 
     /// Esegue l'istruzione sotto il cursore, la selezione o (`all`) tutto il file `.sql` sulla
@@ -1830,7 +1836,7 @@ impl Explorer {
         if matches!(self.drag, Drag::Resize { .. }) || self.grip().is_some_and(|g| g.contains(x, y)) {
             return Some(CursorKind::SizeWE);
         }
-        if !self.own(x, y) && self.drag != Drag::Schema {
+        if !self.own(x, y) && !matches!(self.drag, Drag::Schema | Drag::SqlSessions) {
             return None;
         }
         if let Some(c) = self.table_popup_cursor(x, y) {
@@ -2217,6 +2223,10 @@ impl Explorer {
                 self.schema.drag_to(x);
                 Some(false)
             }
+            Drag::SqlSessions => {
+                self.sql_sessions.drag_to(x, y);
+                Some(false)
+            }
             Drag::Resize { x0, w0 } => {
                 // Bordo destro dell'editor: trascinandolo verso destra l'editor si allarga.
                 let c = self.cols;
@@ -2281,6 +2291,7 @@ impl Explorer {
             p.mouse_up();
         }
         self.schema.end_drag();
+        self.sql_sessions.end_drag();
         if let Some(w) = self.win {
             w.release_mouse();
         }
@@ -2514,6 +2525,12 @@ impl Explorer {
                     r.sel_all = false;
                 }
                 r.name.push(ch);
+            }
+            return true;
+        }
+        if self.sql_sessions.filtering() {
+            if let Some(ch) = char::from_u32(unit as u32) {
+                self.sql_sessions.filter_char(ch);
             }
             return true;
         }
