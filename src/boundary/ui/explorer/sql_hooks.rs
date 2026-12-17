@@ -42,6 +42,10 @@ impl Explorer {
     /// Colonna destra del foglio `.sql`: ospita in alternativa esclusiva le risorse del database
     /// (`SchemaView`) oppure l'analisi delle sessioni (`SqlSessionsView`).
     pub(super) fn schema_rect(&self) -> Option<Rect> {
+        // Il gruppo non attivo del pannello diviso non ha l'explorer del database accanto.
+        if self.drawing_other {
+            return None;
+        }
         self.editor.as_ref()?.sql.as_ref()?;
         let doc = self.doc_rect()?;
         if self.sql_sessions.visible {

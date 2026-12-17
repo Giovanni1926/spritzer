@@ -237,6 +237,8 @@ static EN: &[(&str, &str)] = &[
     // Tab dei documenti del pannello dell'editor.
     ("Chiudi (Ctrl+W, click centrale sulla tab)", "Close (Ctrl+W, middle-click on the tab)"),
     ("Altri documenti aperti", "Other open documents"),
+    ("Apri a lato", "Open to the side"),
+    ("Sposta nell'altro gruppo", "Move to the other group"),
     ("{} · momentanea, nessun file", "{} · temporary, no file"),
     ("Diff di {}", "Diff of {}"),
     ("Salva (Ctrl+S)", "Save (Ctrl+S)"),
@@ -249,6 +251,9 @@ static EN: &[(&str, &str)] = &[
     ("Chiudi l'immagine", "Close the image"),
     ("Chiudi il diff", "Close the diff"),
     ("Aggiorna l'albero dei file", "Refresh the file tree"),
+    ("Espandi tutte le cartelle", "Expand all folders"),
+    ("Comprimi tutte le cartelle", "Collapse all folders"),
+    ("Mostra il file aperto nell'albero", "Reveal the open file in the tree"),
     ("Indietro", "Back"),
     ("Avanti", "Forward"),
     ("Interrompi il caricamento", "Stop loading"),

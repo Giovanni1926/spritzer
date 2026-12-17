@@ -1522,6 +1522,12 @@ impl App {
             self.open_menu(explorer::context_menu(&target), MenuCtx::Explorer(target), x, y);
             return;
         }
+        // Tab dei documenti dell'editor: Apri a lato, Chiudi (le voci tornano a `form_menu`).
+        if let Some((menu, mx, my)) = self.explorer.tab_context_menu(x, y) {
+            self.open_menu(menu, MenuCtx::ApiForm, mx, my);
+            self.invalidate();
+            return;
+        }
         // Risultati SQL: copia, esportazioni, viste (le voci tornano a `form_menu`).
         if let Some((menu, mx, my)) = self.explorer.sql_context_menu(x, y) {
             self.open_menu(menu, MenuCtx::ApiForm, mx, my);
@@ -2903,11 +2909,11 @@ impl App {
             return true;
         }
         // Tab dei documenti del pannello dell'editor (`close-file-tab`, `next-file-tab`,
-        // `prev-file-tab`: Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab di default): solo con il pannello
-        // attivo; altrimenti gli stessi tasti vanno al terminale.
+        // `prev-file-tab`, `open-to-side`: Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+\ di default):
+        // solo con il pannello attivo; altrimenti gli stessi tasti vanno al terminale.
         if !self.prefix
             && self.explorer.focus_editor()
-            && let Some(a @ (Action::CloseFileTab | Action::NextFileTab | Action::PrevFileTab)) = self.keymap.direct(chord)
+            && let Some(a @ (Action::CloseFileTab | Action::NextFileTab | Action::PrevFileTab | Action::OpenToSide)) = self.keymap.direct(chord)
         {
             self.run_action(a);
             self.eat_char();
@@ -2965,7 +2971,7 @@ impl App {
         }
         // Scorciatoie dirette (copia/incolla, font, scrollback...). Quelle delle tab dei documenti
         // valgono solo con il pannello dell'editor attivo (sopra): qui il tasto va al terminale.
-        if let Some(a) = self.keymap.direct(chord).filter(|a| !matches!(a, Action::CloseFileTab | Action::NextFileTab | Action::PrevFileTab)) {
+        if let Some(a) = self.keymap.direct(chord).filter(|a| !matches!(a, Action::CloseFileTab | Action::NextFileTab | Action::PrevFileTab | Action::OpenToSide)) {
             self.run_action(a);
             self.eat_char();
             return true;
@@ -3152,6 +3158,10 @@ impl App {
             }
             Action::NextFileTab | Action::PrevFileTab => {
                 self.explorer.cycle_tab(a == Action::NextFileTab);
+                self.relayout();
+            }
+            Action::OpenToSide => {
+                self.explorer.open_to_side();
                 self.relayout();
             }
         }

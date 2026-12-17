@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub const HIDDEN: [&str; 3] = [".git", "target", "node_modules"];
 /// Limite di voci lette per cartella (cartelle enormi non bloccano la UI).
 const MAX_ENTRIES: usize = 5000;
+/// Limite di righe totali raggiunto il quale «Espandi tutto» smette di aprire cartelle.
+const MAX_EXPAND_ALL: usize = 20_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
@@ -178,6 +180,42 @@ impl Tree {
             self.expand(i);
         }
     }
+
+    /// Espande ricorsivamente tutte le cartelle sotto la radice (le `HIDDEN` non compaiono mai
+    /// nell'albero, quindi restano escluse). Si ferma quando l'albero raggiunge `MAX_EXPAND_ALL`
+    /// righe, per non bloccare la UI su alberi enormi.
+    pub fn expand_all(&mut self) {
+        let mut i = 0;
+        while i < self.entries.len() && self.entries.len() < MAX_EXPAND_ALL {
+            if self.entries[i].dir && !self.entries[i].expanded {
+                self.expand(i);
+            }
+            i += 1;
+        }
+    }
+
+    /// Comprime tutte le cartelle: restano le righe della radice; scorrimento in cima.
+    pub fn collapse_all(&mut self) {
+        self.entries.retain(|e| e.depth == 0);
+        for e in &mut self.entries {
+            e.expanded = false;
+        }
+        self.scroll = 0;
+    }
+
+    /// Rende visibile `path`: espande le cartelle antenate e restituisce l'indice della riga.
+    /// `None` se `path` è fuori dalla radice o non è raggiungibile (es. dentro una cartella nascosta).
+    pub fn reveal(&mut self, path: &Path) -> Option<usize> {
+        let rel = path.strip_prefix(&self.root).ok()?;
+        let mut cur = self.root.clone();
+        let mut comps: Vec<_> = rel.components().collect();
+        comps.pop();
+        for c in comps {
+            cur.push(c);
+            self.expand_path(&cur);
+        }
+        self.entries.iter().position(|e| e.path == path)
+    }
 }
 
 /// Nome di file/cartella valido (solo nome, niente percorso): restituisce il nome senza spazi
@@ -275,6 +313,29 @@ mod tests {
         let names: Vec<&str> = t.entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["A_dir", "b_dir", "a.md", "B.rs", "new.txt", "z.txt"]);
         assert_eq!(t.activate(2), Some(base.join("a.md")));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn expand_all_collapse_all_reveal() {
+        let base = temp_tree();
+        std::fs::write(base.join("node_modules").join("m.js"), "x").unwrap();
+        let mut t = Tree::default();
+        t.set_root(&base);
+        t.expand_all();
+        let names: Vec<&str> = t.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["A_dir", "b_dir", "inner", "deep.txt", "x.txt", "a.md", "B.rs", "z.txt"]);
+        assert!(!names.contains(&"node_modules") && !names.contains(&"m.js"));
+        t.scroll = 3;
+        t.collapse_all();
+        let names: Vec<&str> = t.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["A_dir", "b_dir", "a.md", "B.rs", "z.txt"]);
+        assert!(t.entries.iter().all(|e| !e.expanded));
+        assert_eq!(t.scroll, 0);
+        let deep = base.join("b_dir").join("inner").join("deep.txt");
+        assert_eq!(t.reveal(&deep), Some(3));
+        assert_eq!(t.entries[3].path, deep);
+        assert_eq!(t.reveal(Path::new("Z:\\fuori\\x.txt")), None);
         let _ = std::fs::remove_dir_all(&base);
     }
 
