@@ -15,6 +15,7 @@ use super::sql_panel::{self, SqlPanel};
 use super::preview::Preview;
 use crate::entity::text::search::{MAX_MATCHES, Opts, Searcher};
 use crate::entity::text::syntax::{self, Lang, State};
+use crate::entity::index::symbols;
 use crate::entity::layout::Rect;
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, hex};
@@ -606,6 +607,36 @@ impl Editor {
     pub fn over_text(&self, x: f32, y: f32) -> bool {
         let g = &self.geo;
         self.editing() && g.text.contains(x, y) && x < g.text.x + g.text.w - BAR && y < g.text.y + g.text.h - BAR
+    }
+
+    /// Riga e byte del carattere sotto il punto (per difetto, non arrotondato come [`Self::pos_at`]):
+    /// `None` fuori dal testo, sui numeri di riga o oltre la fine della riga.
+    pub fn char_at(&self, x: f32, y: f32) -> Option<(usize, usize)> {
+        let g = &self.geo;
+        if !self.over_text(x, y) || x < g.text.x + g.gutter || g.line_h <= 0.0 || g.cw <= 0.0 {
+            return None;
+        }
+        let line = ((y - g.text.y + self.scroll_y) / g.line_h).floor();
+        let text = self.buf.lines.get(line as usize).filter(|_| line >= 0.0)?;
+        let v = ((x - g.text.x - g.gutter + self.scroll_x) / g.cw).floor().max(0.0) as usize;
+        // `col_at` arrotonda al bordo più vicino: si toglie mezza colonna per avere quella sotto.
+        let mut col = col_at(text, v);
+        if col > 0 && vcol(text, col) > v {
+            col = text[..col].char_indices().next_back().map_or(0, |(i, _)| i);
+        }
+        (col < text.len()).then_some((line as usize, col))
+    }
+
+    /// Identificatore di codice (`Ctrl+Click` sui simboli) che contiene il byte `col` della riga
+    /// `line`: `(inizio, fine)` in byte. Si analizza solo quella riga, partendo dallo stato
+    /// dell'evidenziatore a inizio riga (già calcolato per il disegno).
+    pub fn symbol_at(&mut self, line: usize, col: usize) -> Option<(usize, usize)> {
+        if !symbols::has_symbols(self.lang) || line >= self.buf.lines.len() {
+            return None;
+        }
+        self.ensure_states(line + 1);
+        let state = *self.states.get(line)?;
+        symbols::ident_at(self.lang, &self.buf.lines[line], state, col)
     }
 
     /// Il punto è nel campo di ricerca?

@@ -61,6 +61,9 @@ impl App {
         if let Some((r, _)) = self.upload_rect().filter(|(r, _)| r.contains(x, y)) {
             return Some((r, self.upload_tip()));
         }
+        if let Some((r, _)) = self.index_badge().filter(|(r, _)| r.contains(x, y)) {
+            return Some((r, self.index_tip()));
+        }
         if y < TAB_H {
             // Pulsanti a destra della barra delle tab: stesse zone di `on_click`.
             if x > cw - 34.0 {

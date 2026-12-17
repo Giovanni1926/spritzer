@@ -51,3 +51,16 @@ impl Explorer {
         out
     }
 }
+
+impl Explorer {
+    /// Testo selezionato nell'editor che ha la tastiera, se sta su una riga sola e non è vuoto:
+    /// query iniziale di Cerca nei file.
+    pub fn selected_line(&self) -> Option<String> {
+        let e = self.editor.as_ref().filter(|_| self.focus_editor())?;
+        let (a, b) = e.buf.sel();
+        if a.line != b.line || a == b {
+            return None;
+        }
+        Some(e.buf.selected_text()).filter(|s| !s.trim().is_empty())
+    }
+}
