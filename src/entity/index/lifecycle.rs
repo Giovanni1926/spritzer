@@ -31,6 +31,9 @@ pub enum Input {
     JobDone(Root),
     /// Tempo che passa (secondi monotoni).
     Tick(u64),
+    /// L'overlay di questa cartella è da fondere con la base (richiesta dell'overlay o alla
+    /// chiusura): si accoda un `Compact`. Ignorato se l'indice non è pronto o ha già un lavoro.
+    WantsCompact(Root),
 }
 
 /// Decisioni per il motore.
@@ -48,15 +51,162 @@ pub enum Action {
     Release(Root),
 }
 
+/// Fase di un indice nella politica.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    /// `Load` in corso.
+    Loading,
+    /// Lavoro pesante in coda.
+    Queued,
+    /// Lavoro pesante in esecuzione.
+    Working,
+    /// In RAM e senza lavori.
+    Ready,
+    /// Scaricato dalla RAM (resta il `.spx`).
+    Unloaded,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Job {
+    Build,
+    Compact,
+}
+
+#[derive(Clone, Debug)]
+struct Entry {
+    root: Root,
+    refs: u32,
+    phase: Phase,
+    /// Ultimo istante in cui era attivo o usato.
+    last_used: u64,
+}
+
 /// Stato della politica.
 #[derive(Clone, Debug, Default)]
-pub struct Policy {}
+pub struct Policy {
+    entries: Vec<Entry>,
+    queue: Vec<(Root, Job)>,
+    running: Option<Root>,
+    active: Option<Root>,
+    now: u64,
+}
 
 impl Policy {
     /// Applica un evento e restituisce le azioni da eseguire, in ordine.
     pub fn feed(&mut self, input: Input) -> Vec<Action> {
-        let _ = input;
-        Vec::new()
+        let mut out = Vec::new();
+        match input {
+            Input::Open(root) => match self.find(&root) {
+                Some(i) => self.entries[i].refs += 1,
+                None => {
+                    self.entries.push(Entry { root: root.clone(), refs: 1, phase: Phase::Loading, last_used: self.now });
+                    out.push(Action::Load(root));
+                }
+            },
+            Input::Close(root) => {
+                if let Some(i) = self.find(&root) {
+                    if self.entries[i].refs > 1 {
+                        self.entries[i].refs -= 1;
+                    } else {
+                        let e = self.entries.remove(i);
+                        self.queue.retain(|(r, _)| !same_root(r, &e.root));
+                        if self.running.as_deref().is_some_and(|r| same_root(r, &e.root)) {
+                            self.running = None;
+                        }
+                        out.push(Action::Release(e.root));
+                    }
+                }
+            }
+            Input::Active(new) => {
+                if let Some(old) = self.active.take()
+                    && let Some(i) = self.find(&old)
+                {
+                    self.entries[i].last_used = self.now;
+                }
+                if let Some(r) = &new
+                    && let Some(i) = self.find(r)
+                {
+                    let e = &mut self.entries[i];
+                    e.last_used = self.now;
+                    if e.phase == Phase::Unloaded {
+                        e.phase = Phase::Loading;
+                        out.push(Action::Load(e.root.clone()));
+                    }
+                }
+                self.active = new;
+            }
+            Input::Loaded { root, ok } => {
+                if let Some(i) = self.find(&root)
+                    && self.entries[i].phase == Phase::Loading
+                {
+                    if ok {
+                        self.entries[i].phase = Phase::Ready;
+                    } else {
+                        self.entries[i].phase = Phase::Queued;
+                        self.queue.push((self.entries[i].root.clone(), Job::Build));
+                    }
+                }
+            }
+            Input::JobDone(root) => {
+                if self.running.as_deref().is_some_and(|r| same_root(r, &root)) {
+                    self.running = None;
+                }
+                if let Some(i) = self.find(&root)
+                    && self.entries[i].phase == Phase::Working
+                {
+                    self.entries[i].phase = Phase::Ready;
+                    self.entries[i].last_used = self.now;
+                }
+            }
+            Input::Tick(t) => {
+                self.now = self.now.max(t);
+                let now = self.now;
+                let active = self.active.clone();
+                for e in &mut self.entries {
+                    if active.as_deref().is_some_and(|a| same_root(a, &e.root)) {
+                        e.last_used = now;
+                    } else if e.phase == Phase::Ready && now.saturating_sub(e.last_used) >= UNLOAD_AFTER_SECS {
+                        e.phase = Phase::Unloaded;
+                        out.push(Action::Unload(e.root.clone()));
+                    }
+                }
+            }
+            Input::WantsCompact(root) => {
+                if let Some(i) = self.find(&root)
+                    && self.entries[i].phase == Phase::Ready
+                {
+                    self.entries[i].phase = Phase::Queued;
+                    self.queue.push((self.entries[i].root.clone(), Job::Compact));
+                }
+            }
+        }
+        self.pump(&mut out);
+        out
+    }
+
+    fn find(&self, root: &str) -> Option<usize> {
+        self.entries.iter().position(|e| same_root(&e.root, root))
+    }
+
+    /// Avvia il prossimo lavoro se nessuno è in corso: precede quello del workspace attivo.
+    fn pump(&mut self, out: &mut Vec<Action>) {
+        if self.running.is_some() || self.queue.is_empty() {
+            return;
+        }
+        let pos = self
+            .active
+            .as_deref()
+            .and_then(|a| self.queue.iter().position(|(r, _)| same_root(r, a)))
+            .unwrap_or(0);
+        let (root, job) = self.queue.remove(pos);
+        if let Some(i) = self.find(&root) {
+            self.entries[i].phase = Phase::Working;
+        }
+        self.running = Some(root.clone());
+        out.push(match job {
+            Job::Build => Action::Build(root),
+            Job::Compact => Action::Compact(root),
+        });
     }
 }
 
@@ -65,4 +215,128 @@ impl Policy {
 pub fn same_root(a: &str, b: &str) -> bool {
     let norm = |s: &str| s.trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase();
     norm(a) == norm(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(s: &str) -> Root {
+        s.to_string()
+    }
+    fn open_ready(p: &mut Policy, root: &str, ok: bool) -> Vec<Action> {
+        let mut v = p.feed(Input::Open(r(root)));
+        v.extend(p.feed(Input::Loaded { root: r(root), ok }));
+        v
+    }
+
+    #[test]
+    fn apertura_carica_poi_costruisce() {
+        let mut p = Policy::default();
+        assert_eq!(p.feed(Input::Open(r("C:\\a"))), vec![Action::Load(r("C:\\a"))]);
+        assert_eq!(p.feed(Input::Loaded { root: r("C:\\a"), ok: false }), vec![Action::Build(r("C:\\a"))]);
+        assert!(p.feed(Input::JobDone(r("C:\\a"))).is_empty());
+    }
+
+    #[test]
+    fn indice_valido_non_costruisce() {
+        let mut p = Policy::default();
+        assert_eq!(open_ready(&mut p, "C:\\a", true), vec![Action::Load(r("C:\\a"))]);
+    }
+
+    #[test]
+    fn stessa_cartella_due_volte() {
+        let mut p = Policy::default();
+        p.feed(Input::Open(r("C:\\a")));
+        assert!(p.feed(Input::Open(r("c:/A/"))).is_empty());
+        assert!(p.feed(Input::Close(r("C:\\a"))).is_empty());
+        assert_eq!(p.feed(Input::Close(r("C:\\a"))), vec![Action::Release(r("C:\\a"))]);
+    }
+
+    #[test]
+    fn un_solo_lavoro_con_precedenza_all_attivo() {
+        let mut p = Policy::default();
+        p.feed(Input::Active(Some(r("A"))));
+        p.feed(Input::Open(r("A")));
+        p.feed(Input::Open(r("B")));
+        p.feed(Input::Open(r("C")));
+        // B finisce il caricamento per primo: parte subito.
+        assert_eq!(p.feed(Input::Loaded { root: r("B"), ok: false }), vec![Action::Build(r("B"))]);
+        assert!(p.feed(Input::Loaded { root: r("C"), ok: false }).is_empty());
+        // A (attivo) è in coda dietro C ma passa avanti.
+        assert!(p.feed(Input::Loaded { root: r("A"), ok: false }).is_empty());
+        assert_eq!(p.feed(Input::JobDone(r("B"))), vec![Action::Build(r("A"))]);
+        assert_eq!(p.feed(Input::JobDone(r("A"))), vec![Action::Build(r("C"))]);
+    }
+
+    #[test]
+    fn cambio_attivo_non_interrompe() {
+        let mut p = Policy::default();
+        p.feed(Input::Open(r("A")));
+        p.feed(Input::Open(r("B")));
+        assert_eq!(p.feed(Input::Loaded { root: r("A"), ok: false }), vec![Action::Build(r("A"))]);
+        p.feed(Input::Loaded { root: r("B"), ok: false });
+        assert!(p.feed(Input::Active(Some(r("B")))).is_empty());
+        assert_eq!(p.feed(Input::JobDone(r("A"))), vec![Action::Build(r("B"))]);
+    }
+
+    #[test]
+    fn chiusura_durante_la_costruzione() {
+        let mut p = Policy::default();
+        p.feed(Input::Open(r("A")));
+        p.feed(Input::Open(r("B")));
+        p.feed(Input::Loaded { root: r("A"), ok: false });
+        p.feed(Input::Loaded { root: r("B"), ok: false });
+        // Chiude A mentre costruisce: rilascio e parte B.
+        assert_eq!(p.feed(Input::Close(r("A"))), vec![Action::Release(r("A")), Action::Build(r("B"))]);
+        // Un JobDone tardivo di A è ignorato.
+        assert!(p.feed(Input::JobDone(r("A"))).is_empty());
+    }
+
+    #[test]
+    fn chiusura_in_coda_la_toglie() {
+        let mut p = Policy::default();
+        p.feed(Input::Open(r("A")));
+        p.feed(Input::Open(r("B")));
+        p.feed(Input::Loaded { root: r("A"), ok: false });
+        p.feed(Input::Loaded { root: r("B"), ok: false });
+        p.feed(Input::Close(r("B")));
+        assert!(p.feed(Input::JobDone(r("A"))).is_empty());
+    }
+
+    #[test]
+    fn scarico_e_ricarico() {
+        let mut p = Policy::default();
+        open_ready(&mut p, "A", true);
+        open_ready(&mut p, "B", true);
+        p.feed(Input::Active(Some(r("A"))));
+        assert!(p.feed(Input::Tick(UNLOAD_AFTER_SECS - 1)).is_empty());
+        // B non attivo e non usato: scaricato una volta sola; A resta (attivo).
+        assert_eq!(p.feed(Input::Tick(UNLOAD_AFTER_SECS)), vec![Action::Unload(r("B"))]);
+        assert!(p.feed(Input::Tick(UNLOAD_AFTER_SECS + 5)).is_empty());
+        assert_eq!(p.feed(Input::Active(Some(r("B")))), vec![Action::Load(r("B"))]);
+        assert!(p.feed(Input::Loaded { root: r("B"), ok: true }).is_empty());
+        // A, ora inattivo, si scarica dopo la soglia dal cambio.
+        assert!(p.feed(Input::Tick(UNLOAD_AFTER_SECS + 10)).is_empty());
+        assert_eq!(p.feed(Input::Tick(2 * UNLOAD_AFTER_SECS + 10)), vec![Action::Unload(r("A"))]);
+    }
+
+    #[test]
+    fn non_scarica_durante_i_lavori() {
+        let mut p = Policy::default();
+        open_ready(&mut p, "A", false);
+        assert!(p.feed(Input::Tick(UNLOAD_AFTER_SECS * 3)).is_empty());
+    }
+
+    #[test]
+    fn compattazione_richiesta() {
+        let mut p = Policy::default();
+        open_ready(&mut p, "A", true);
+        assert_eq!(p.feed(Input::WantsCompact(r("A"))), vec![Action::Compact(r("A"))]);
+        assert!(p.feed(Input::WantsCompact(r("A"))).is_empty());
+        assert!(p.feed(Input::JobDone(r("A"))).is_empty());
+        assert_eq!(p.feed(Input::WantsCompact(r("A"))), vec![Action::Compact(r("A"))]);
+        // Cartella sconosciuta: ignorata.
+        assert!(p.feed(Input::WantsCompact(r("Z"))).is_empty());
+    }
 }
