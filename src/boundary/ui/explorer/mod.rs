@@ -317,6 +317,9 @@ enum Drag {
     TablePopup,
     /// Divisore fra i due gruppi del pannello diviso.
     Split,
+    /// Pressione su una tab dei documenti della finestra principale: portata lontano dalla barra
+    /// si stacca in una finestra (`dock.rs`, [`crate::entity::doc_tabs::tears_off`]).
+    Tab,
 }
 
 /// Azione della sezione SESSIONI da eseguire in `App` (aprire terminali è compito suo).
@@ -477,6 +480,10 @@ pub struct Explorer {
     /// dell'evento della finestra staccata).
     detach_req: bool,
     reattach_req: bool,
+    /// Tab trascinata fuori dalla barra: l'`App` la stacca in una finestra che segue il mouse.
+    tear_req: bool,
+    /// Finestra staccata trascinata sul pannello: zona di rilascio sotto il mouse (si disegna).
+    dock_target: Option<crate::entity::doc_tabs::DropZone>,
     /// Operazioni sulle finestre staccate da far eseguire all'`App`.
     float_ops: Vec<FloatOp>,
 }
@@ -540,6 +547,8 @@ impl Explorer {
             in_float: false,
             detach_req: false,
             reattach_req: false,
+            tear_req: false,
+            dock_target: None,
             float_ops: Vec::new(),
         }
     }
@@ -1715,7 +1724,14 @@ impl Explorer {
     /// Click sulla barra delle tab: passa alla tab, la chiude o apre il menu con tutte.
     fn click_strip(&mut self, hit: StripHit) {
         match hit {
-            StripHit::Tab(i) => self.activate_tab(i),
+            StripHit::Tab(i) => {
+                self.activate_tab(i);
+                // Nella finestra principale la tab si può trascinare fuori (docking col mouse).
+                if !self.in_float {
+                    self.drag = Drag::Tab;
+                    self.capture();
+                }
+            }
             StripHit::Close(i) => self.close_tab_at(i),
             StripHit::More(r) => {
                 let act = self.tabs.active();
@@ -2664,6 +2680,10 @@ impl Explorer {
                 Some(false)
             }
             Drag::Row => self.row_drag_move(x, y),
+            Drag::Tab => {
+                self.tab_drag_move(x, y);
+                None
+            }
             Drag::Preview => {
                 self.editor.as_mut()?.preview_mouse_drag(x, y);
                 Some(false)
@@ -3294,6 +3314,7 @@ impl Explorer {
             self.update_caret();
             return;
         }
+        self.draw_drop_zones(d, t);
         self.draw_tree(d, t);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
         self.sessions.draw(d, t, self.sessions_rect(), self.hover, now);

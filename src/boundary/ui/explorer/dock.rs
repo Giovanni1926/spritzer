@@ -9,14 +9,25 @@
 //! L'`App` crea e distrugge le finestre: chiede il documento con [`Explorer::detach_active`]
 //! (dopo [`Explorer::take_detach_request`]) e legge con [`Explorer::take_float_ops`] le
 //! finestre da chiudere, portare davanti o rinominare.
+//!
+//! Docking col mouse (oltre ai pulsanti): una tab della finestra principale premuta e portata
+//! lontano dalla barra ([`crate::entity::doc_tabs::tears_off`]) chiede di staccarsi
+//! ([`Explorer::take_tear_request`]): l'`App` crea la finestra sotto il mouse e la fa seguire al
+//! mouse con lo spostamento del sistema. Mentre una finestra staccata si sposta, l'`App` chiede
+//! la zona di rilascio sotto il mouse ([`Explorer::dock_zone_at`]) e la fa disegnare
+//! ([`Explorer::set_dock_target`]); al rilascio su una zona il documento torna nel pannello
+//! ([`Explorer::drop_floating`]); Esc durante lo strappo lo rimette dov'era
+//! ([`Explorer::return_floating`]).
 
 use super::sql_complete;
 use super::sql_table_popup;
 use super::{Columns, Doc, Drag, Explorer, Group, editor_info, file_name};
 use crate::boundary::platform::window::Window;
 use crate::boundary::ui::menu::Menu;
-use crate::entity::doc_tabs::TabKey;
+use crate::boundary::platform::gfx::{Draw, hex};
+use crate::entity::doc_tabs::{DropZone, TabKey, drop_preview, drop_zones, tears_off, zone_at};
 use crate::entity::layout::Rect;
+use crate::entity::theme::Theme;
 
 /// Larghezza del pulsante «Riattacca» a destra della barra delle tab di una finestra staccata
 /// e di quello «Stacca» (solo il segno) nella finestra principale.
@@ -29,6 +40,16 @@ pub struct Detached {
     group: Group,
     /// Dimensione del pannello da cui viene (DIP): quella proposta per la finestra.
     pub size: (f32, f32),
+    origin: Origin,
+}
+
+/// Da dove veniva un documento staccato: posizione della tab e colonna del pannello diviso
+/// (`Some(true)` = destra; `None` = pannello non diviso). Serve a rimetterlo a posto se il
+/// trascinamento che l'ha staccato viene annullato.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Origin {
+    index: usize,
+    side: Option<bool>,
 }
 
 impl Detached {
@@ -75,6 +96,8 @@ pub(super) struct Floating {
     tree_focus: bool,
     active_right: bool,
     in_float: bool,
+    /// Da dove veniva il documento (non si scambia con l'explorer).
+    origin: Option<Origin>,
 }
 
 impl Floating {
@@ -104,6 +127,7 @@ impl Floating {
             tree_focus: false,
             active_right: false,
             in_float: true,
+            origin: None,
         }
     }
 }
@@ -264,6 +288,7 @@ impl Explorer {
         }
         self.rekey();
         let size = self.panel_rect().map_or((800.0, 600.0), |r| (r.w, r.h));
+        let origin = Origin { index: self.tabs.active().unwrap_or(0), side: self.other.is_some().then_some(self.active_right) };
         let mut d = self.take_active()?;
         if let Doc::Editor(e) = &mut d {
             e.commit_form();
@@ -290,12 +315,18 @@ impl Explorer {
             Doc::Image(v) => group.image = Some(v),
             Doc::Diff(v) => group.diff = Some(v),
         }
-        Some(Detached { group, size })
+        Some(Detached { group, size, origin })
     }
 
     /// Nuova finestra staccata `win` con il documento `d`.
     pub fn add_floating(&mut self, win: Window, d: Detached) {
-        self.floats.push(Floating::new(Some(win), d.group));
+        self.push_floating(Some(win), d);
+    }
+
+    fn push_floating(&mut self, win: Option<Window>, d: Detached) {
+        let mut f = Floating::new(win, d.group);
+        f.origin = Some(d.origin);
+        self.floats.push(f);
     }
 
     /// Rimette nel pannello principale un documento tolto con [`Explorer::detach_active`] (la
@@ -307,7 +338,40 @@ impl Explorer {
     /// Riporta i documenti della finestra staccata `i` nel pannello principale (in fondo alle
     /// tab, a vista quello che lo era, modifiche comprese) e chiede di chiuderla.
     pub fn reattach_floating(&mut self, i: usize) {
-        let Some(win) = self.in_floating(i, |s| {
+        if let Some(g) = self.take_floating(i) {
+            self.attach_group(g);
+        }
+    }
+
+    /// Finestra staccata `i` rilasciata sulla zona `zone` del pannello principale: il documento
+    /// torna nella colonna sinistra o destra (il pannello si divide se non lo era) o fra le tab
+    /// del gruppo attivo, e la finestra si chiude.
+    pub fn drop_floating(&mut self, i: usize, zone: DropZone) {
+        if let Some(g) = self.take_floating(i) {
+            self.attach_group_at(g, zone);
+        }
+    }
+
+    /// Trascinamento che ha staccato il documento della finestra `i` annullato (Esc): torna dove
+    /// era, nella sua colonna e alla sua posizione fra le tab.
+    pub fn return_floating(&mut self, i: usize) {
+        let origin = self.floats.get(i).and_then(|f| f.origin);
+        let Some(g) = self.take_floating(i) else { return };
+        let key = g.tabs.active_key().cloned();
+        let zone = match origin.and_then(|o| o.side) {
+            Some(true) => DropZone::Right,
+            Some(false) => DropZone::Left,
+            None => DropZone::Center,
+        };
+        self.attach_group_at(g, zone);
+        if let (Some(o), Some(k)) = (origin, key) {
+            self.tabs.move_to(&k, o.index);
+        }
+    }
+
+    /// Toglie la finestra staccata `i` (chiede di chiuderla) e ne restituisce i documenti.
+    fn take_floating(&mut self, i: usize) -> Option<Group> {
+        let win = self.in_floating(i, |s| {
             if let Some(e) = s.editor.as_mut() {
                 e.commit_form();
             }
@@ -320,14 +384,55 @@ impl Explorer {
                 }
             }
             s.win
-        }) else {
-            return;
-        };
+        })?;
         let f = self.floats.remove(i);
-        self.attach_group(f.group);
         if let Some(w) = win {
             self.float_ops.push(FloatOp::Destroy(w));
         }
+        Some(f.group)
+    }
+
+    /// Come [`Explorer::attach_group`], nella zona `zone`: a sinistra o a destra il gruppo `g`
+    /// va in quella colonna del pannello diviso (se il pannello non è diviso si divide, con i
+    /// documenti che c'erano dall'altra parte); al centro fra le tab del gruppo attivo.
+    fn attach_group_at(&mut self, g: Group, zone: DropZone) {
+        let right = match zone {
+            DropZone::Center => return self.attach_group(g),
+            DropZone::Left => false,
+            DropZone::Right => true,
+        };
+        if self.other.is_some() {
+            if self.active_right != right {
+                self.focus_other();
+            }
+            self.attach_group(g);
+            return;
+        }
+        self.rekey();
+        if self.tabs.is_empty() && self.active_slot_key().is_none() {
+            // Pannello vuoto: niente da mettere dall'altra parte.
+            self.attach_group(g);
+            return;
+        }
+        if let Some(e) = self.editor.as_mut() {
+            e.commit_form();
+        }
+        self.close_completion();
+        self.table_popup = None;
+        self.ctrl_link = None;
+        self.creating = None;
+        self.renaming = None;
+        // Il gruppo che c'era va dalla parte opposta; quello che arriva diventa l'attivo.
+        self.active_right = !right;
+        self.other = Some(Box::new(g));
+        self.swap_groups();
+        self.rekey();
+        if !self.visible {
+            self.visible = true;
+            self.tree.refresh();
+        }
+        self.focus = true;
+        self.drag = Drag::None;
     }
 
     /// Riporta tutte le finestre staccate nel pannello principale (prima di salvare le tab del
@@ -475,6 +580,102 @@ impl Explorer {
         true
     }
 
+    /// Tab trascinata fuori dalla barra: va staccata in una finestra che segue il mouse
+    /// ([`Explorer::detach_active`] sulla tab, già attiva).
+    pub fn take_tear_request(&mut self) -> bool {
+        std::mem::take(&mut self.tear_req)
+    }
+
+    /// Esc durante la pressione su una tab: il trascinamento finisce, la tab resta dov'è. true se
+    /// c'era.
+    pub fn cancel_tab_drag(&mut self) -> bool {
+        if self.drag != Drag::Tab {
+            return false;
+        }
+        self.drag = Drag::None;
+        if let Some(w) = self.win {
+            w.release_mouse();
+        }
+        true
+    }
+
+    /// Movimento con una tab premuta: lontano dalla barra (o fuori dalla finestra) un documento
+    /// che può stare in una finestra chiede di staccarsi; gli altri (fogli `.sql`, `.http`)
+    /// restano dove sono. La cattura del mouse resta alla finestra principale finché la finestra
+    /// nuova non comincia a seguire il mouse (`Window::begin_move_drag`).
+    pub(super) fn tab_drag_move(&mut self, x: f32, y: f32) {
+        let Some(strip) = self.strip_rect() else { return };
+        let client_h = self.win.map_or(f32::MAX, |w| w.client_size().1 as f32 * 96.0 / self.dpi);
+        if !tears_off(strip, Rect::new(0.0, 0.0, self.client_w, client_h), x, y) || !self.can_detach() {
+            return;
+        }
+        self.drag = Drag::None;
+        self.tear_req = true;
+    }
+
+    /// Pannello su cui si può rilasciare una finestra staccata: quello aperto, o senza documenti
+    /// l'area dove si aprirebbe (a destra della colonna dell'albero). `None` con l'explorer
+    /// nascosto.
+    fn drop_panel(&self) -> Option<Rect> {
+        if let Some(r) = self.full_panel_rect() {
+            return Some(r);
+        }
+        if !self.visible {
+            return None;
+        }
+        let c = self.cols;
+        let avail = (self.client_w - c.left - c.right).max(0.0);
+        let w = match c.free_w {
+            Some(w) => w.clamp(0.0, avail),
+            None => (avail * self.editor_frac).clamp(super::MIN_EDITOR_W.min(avail), (avail - super::MIN_PANES_W).max(super::MIN_EDITOR_W)),
+        };
+        let h = (c.bottom - c.top).max(0.0);
+        (w > 0.0 && h > 0.0).then(|| Rect::new(c.left, c.top, w, h))
+    }
+
+    /// Zona di rilascio sotto il punto (DIP dell'area client della finestra principale).
+    pub fn dock_zone_at(&self, x: f32, y: f32) -> Option<DropZone> {
+        if self.in_float {
+            return None;
+        }
+        zone_at(self.drop_panel()?, x, y)
+    }
+
+    /// Zona di rilascio evidenziata adesso.
+    pub fn dock_zone_target(&self) -> Option<DropZone> {
+        self.dock_target
+    }
+
+    /// Zona di rilascio da evidenziare (`None` = nessuna). true se è cambiata (ridisegnare).
+    pub fn set_dock_target(&mut self, z: Option<DropZone>) -> bool {
+        std::mem::replace(&mut self.dock_target, z) != z
+    }
+
+    /// Zone di rilascio sopra il pannello mentre una finestra staccata ci passa sopra: i bordi
+    /// delle tre zone e, evidenziata, l'area che il documento prenderà, con il suo nome.
+    pub(super) fn draw_drop_zones(&self, d: &mut Draw, t: &Theme) {
+        let (Some(z), Some(panel)) = (self.dock_target, self.drop_panel()) else { return };
+        let accent = hex(t.accent);
+        d.fill(panel.x, panel.y, panel.w, panel.h, hex(t.base).with_alpha(0.35));
+        for (zone, r) in drop_zones(panel) {
+            let a = if zone == z { 0.9 } else { 0.35 };
+            d.outline(r.x + 6.0, r.y + 6.0, (r.w - 12.0).max(0.0), (r.h - 12.0).max(0.0), accent.with_alpha(a), 1.0);
+        }
+        let p = drop_preview(panel, z);
+        d.fill(p.x, p.y, p.w, p.h, accent.with_alpha(0.22));
+        d.outline(p.x + 1.0, p.y + 1.0, (p.w - 2.0).max(0.0), (p.h - 2.0).max(0.0), accent, 2.0);
+        let label = crate::entity::i18n::tr(match z {
+            DropZone::Left => "Sinistra",
+            DropZone::Right => "Destra",
+            DropZone::Center => "Come tab",
+        });
+        let w = d.r.ui_text_width(label) + 24.0;
+        let (x, y) = (p.x + (p.w - w) / 2.0, p.y + p.h / 2.0 - 14.0);
+        d.fill(x, y, w, 28.0, hex(t.mantle));
+        d.outline(x, y, w, 28.0, accent, 1.0);
+        d.ui_text(label, x + 12.0, y + 5.0, w, 22.0, hex(t.fg));
+    }
+
     /// Pulsante della barra delle tab: «Riattacca» nella finestra staccata, «Stacca in una
     /// finestra» (solo il segno) nel pannello principale. `None` senza barra o senza documento.
     pub(super) fn dock_button(&self) -> Option<Rect> {
@@ -541,6 +742,12 @@ mod tests {
         assert!(!ex.can_detach());
         assert!(ex.dock_button().is_none());
         assert!(ex.detach_active().is_none());
+        // Trascinata lontano dalla barra la tab non si stacca.
+        let r = tab_rect(&ex, 0);
+        ex.click(r.x + 10.0, r.y + 10.0);
+        ex.mouse_move(r.x + 10.0, r.y + 300.0);
+        assert!(!ex.take_tear_request());
+        ex.mouse_up();
         assert_eq!(ex.tabs.len(), 1);
         assert_eq!(ex.document_path(), Some(q));
         let _ = std::fs::remove_dir_all(&dir);
@@ -607,6 +814,136 @@ mod tests {
         ex.floats.push(Floating::new(None, d.group));
         ex.with_floating(0, |s| s.close_active_tab());
         assert!(ex.floats.is_empty());
+        assert_eq!(ex.tabs.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Riquadro della tab `i` nella barra del gruppo attivo.
+    fn tab_rect(ex: &Explorer, i: usize) -> Rect {
+        let infos = ex.tab_infos();
+        let (_, l) = ex.strip_layout(&infos).unwrap();
+        l.tabs.iter().find(|(j, _)| *j == i).unwrap().1
+    }
+
+    fn dock_explorer(tag: &str, files: &[&str]) -> (Explorer, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("spritzer-expl-dock-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in files {
+            std::fs::write(dir.join(f), "riga 1\nriga 2\n").unwrap();
+        }
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.client_w = 1600.0;
+        ex.cols = Columns { left: 200.0, tree_w: 200.0, right: 0.0, top: 28.0, bottom: 700.0, tree_top: 100.0, free_w: None };
+        for f in files {
+            ex.open(&dir.join(f));
+        }
+        (ex, dir)
+    }
+
+    /// Preme la tab `i` e la porta giù, lontano dalla barra: il documento va in una finestra
+    /// (senza finestra vera: quello che fa l'`App` dopo `take_tear_request`).
+    fn tear(ex: &mut Explorer, i: usize) {
+        let r = tab_rect(ex, i);
+        ex.click(r.x + 10.0, r.y + 10.0);
+        assert_eq!(ex.drag, Drag::Tab);
+        ex.mouse_move(r.x + 200.0, r.y + 12.0);
+        assert!(!ex.take_tear_request(), "lungo la barra non si stacca");
+        ex.mouse_move(r.x + 10.0, r.y + r.h + crate::entity::doc_tabs::TEAR_OFF_DIST + 20.0);
+        assert!(ex.take_tear_request());
+        assert_eq!(ex.drag, Drag::None);
+        let d = ex.detach_active().unwrap();
+        ex.push_floating(None, d);
+    }
+
+    fn other_paths(ex: &Explorer) -> Vec<std::path::PathBuf> {
+        ex.other.as_ref().map(|g| g.tabs.items().iter().map(|k| k.path.clone()).collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn strappa_la_tab_e_riattacca_nelle_zone() {
+        let (mut ex, dir) = dock_explorer("zone", &["a.txt", "b.txt", "c.txt"]);
+        let (a, b, c) = (dir.join("a.txt"), dir.join("b.txt"), dir.join("c.txt"));
+        ex.activate_tab(1);
+        ex.editor.as_mut().unwrap().buf.insert("x", Kind::Other);
+        tear(&mut ex, 1);
+        assert_eq!(ex.tabs.len(), 2);
+        assert_eq!(ex.floats.len(), 1);
+        // Zone del pannello principale.
+        let p = ex.drop_panel().unwrap();
+        assert_eq!(ex.dock_zone_at(p.x + 5.0, p.y + 50.0), Some(DropZone::Left));
+        assert_eq!(ex.dock_zone_at(p.x + p.w / 2.0, p.y + 50.0), Some(DropZone::Center));
+        assert_eq!(ex.dock_zone_at(p.x + p.w - 5.0, p.y + 50.0), Some(DropZone::Right));
+        assert_eq!(ex.dock_zone_at(p.x - 5.0, p.y + 50.0), None);
+        assert!(ex.set_dock_target(Some(DropZone::Right)));
+        assert!(!ex.set_dock_target(Some(DropZone::Right)));
+        // A destra: il pannello si divide, b a destra (attivo, con le modifiche), a e c a sinistra.
+        ex.drop_floating(0, DropZone::Right);
+        assert!(ex.floats.is_empty());
+        assert!(ex.other.is_some() && ex.active_right);
+        assert_eq!(ex.document_path(), Some(b.clone()));
+        assert!(ex.editor.as_ref().unwrap().modified());
+        assert_eq!(other_paths(&ex), [a.clone(), c.clone()]);
+        // Di nuovo fuori (era l'unica tab della colonna destra: si torna a una colonna) e a sinistra.
+        tear(&mut ex, 0);
+        assert!(ex.other.is_none());
+        ex.drop_floating(0, DropZone::Left);
+        assert!(ex.other.is_some() && !ex.active_right);
+        assert_eq!(ex.document_path(), Some(b.clone()));
+        assert_eq!(other_paths(&ex), [a.clone(), c.clone()]);
+        // Fuori e al centro: una colonna, b in fondo fra le tab, a vista e modificato.
+        tear(&mut ex, 0);
+        ex.drop_floating(0, DropZone::Center);
+        assert!(ex.other.is_none());
+        assert_eq!(ex.tabs.items().iter().map(|k| k.path.clone()).collect::<Vec<_>>(), [a.clone(), c.clone(), b.clone()]);
+        assert_eq!(ex.document_path(), Some(b.clone()));
+        let e = ex.editor.as_ref().unwrap();
+        assert!(e.modified() && e.buf.text().contains('x'));
+        // Col pannello già diviso la zona laterale aggiunge alla colonna di quel lato.
+        ex.open_to_side();
+        assert!(ex.active_right);
+        ex.focus_other();
+        assert!(!ex.active_right);
+        ex.activate_tab(0);
+        assert_eq!(ex.document_path(), Some(a.clone()));
+        tear(&mut ex, 0);
+        ex.drop_floating(0, DropZone::Right);
+        assert!(ex.active_right);
+        assert_eq!(ex.tabs.items().iter().map(|k| k.path.clone()).collect::<Vec<_>>(), [b.clone(), a.clone()]);
+        assert_eq!(ex.document_path(), Some(a.clone()));
+        assert_eq!(other_paths(&ex), [c.clone()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn esc_rimette_la_tab_strappata_dov_era() {
+        let (mut ex, dir) = dock_explorer("esc", &["a.txt", "b.txt", "c.txt"]);
+        let (a, c) = (dir.join("a.txt"), dir.join("c.txt"));
+        // Esc prima dello strappo: la tab resta dov'è.
+        let r = tab_rect(&ex, 0);
+        ex.click(r.x + 10.0, r.y + 10.0);
+        assert!(ex.cancel_tab_drag());
+        assert!(!ex.cancel_tab_drag());
+        ex.mouse_move(r.x + 10.0, r.y + 300.0);
+        assert!(!ex.take_tear_request());
+        // Esc dopo lo strappo (spostamento della finestra annullato): torna al primo posto.
+        tear(&mut ex, 0);
+        assert_eq!(ex.tabs.len(), 2);
+        ex.return_floating(0);
+        assert!(ex.floats.is_empty() && ex.other.is_none());
+        assert_eq!(ex.tabs.items()[0].path, a);
+        assert_eq!(ex.tabs.active(), Some(0));
+        assert_eq!(ex.document_path(), Some(a.clone()));
+        // Pannello diviso con c da solo a destra: staccato si torna a una colonna, annullato
+        // la colonna destra torna.
+        ex.activate_tab(2);
+        ex.open_to_side();
+        assert!(ex.active_right);
+        tear(&mut ex, 0);
+        assert!(ex.other.is_none());
+        ex.return_floating(0);
+        assert!(ex.other.is_some() && ex.active_right);
+        assert_eq!(ex.document_path(), Some(c.clone()));
         assert_eq!(ex.tabs.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }

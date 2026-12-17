@@ -147,6 +147,14 @@ pub enum Event {
     QueryCursor { x: i32, y: i32 },
     /// Richiesta di chiusura della finestra.
     Close,
+    /// Inizio dello spostamento (o del ridimensionamento) della finestra con il ciclo modale del
+    /// sistema: barra del titolo trascinata o [`Window::begin_move_drag`](crate::boundary::platform::window::Window::begin_move_drag).
+    MoveStart,
+    /// La finestra si sta spostando nel ciclo modale: posizione del mouse in pixel dello schermo.
+    Moving { x: i32, y: i32 },
+    /// Fine dello spostamento o del ridimensionamento; `canceled` = annullato con Esc (la
+    /// finestra torna dov'era).
+    MoveEnd { canceled: bool },
 }
 
 /// Forma del puntatore del mouse.

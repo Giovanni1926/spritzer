@@ -158,6 +158,18 @@ impl Tabs {
         }
         true
     }
+
+    /// Sposta la tab `k` alla posizione `to` (in fondo se oltre), senza cambiare quale è attiva.
+    /// False se `k` non c'è.
+    pub fn move_to(&mut self, k: &TabKey, to: usize) -> bool {
+        let Some(from) = self.position(k) else { return false };
+        let active = self.active_key().cloned();
+        let key = self.items.remove(from);
+        let to = to.min(self.items.len());
+        self.items.insert(to, key);
+        self.active = active.and_then(|a| self.position(&a));
+        true
+    }
 }
 
 /// Sposta la tab attiva di `from` nell'altro gruppo `to` («Apri a lato»): in `from` diventa
@@ -191,6 +203,57 @@ pub fn split_columns(full: Rect, frac: f32) -> (Rect, Rect, Rect) {
 pub fn split_frac_at(full: Rect, x: f32) -> f32 {
     let avail = (full.w - SPLIT_DIVIDER_W).max(1.0);
     ((x - full.x - SPLIT_DIVIDER_W / 2.0) / avail).clamp(0.05, 0.95)
+}
+
+/// Zona del pannello dell'editor su cui si rilascia una finestra staccata trascinata (docking
+/// col mouse): colonna sinistra o destra del pannello diviso, o tab nel gruppo attivo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropZone {
+    Left,
+    Center,
+    Right,
+}
+
+/// Parte della larghezza del pannello presa da ciascuna delle zone laterali.
+pub const DROP_SIDE_FRAC: f32 = 0.3;
+
+/// Le tre zone di rilascio del pannello `panel`, da sinistra: alte come il pannello, le laterali
+/// larghe [`DROP_SIDE_FRAC`] del pannello, la centrale il resto.
+pub fn drop_zones(panel: Rect) -> [(DropZone, Rect); 3] {
+    let side = panel.w * DROP_SIDE_FRAC;
+    [
+        (DropZone::Left, Rect::new(panel.x, panel.y, side, panel.h)),
+        (DropZone::Center, Rect::new(panel.x + side, panel.y, (panel.w - 2.0 * side).max(0.0), panel.h)),
+        (DropZone::Right, Rect::new(panel.x + panel.w - side, panel.y, side, panel.h)),
+    ]
+}
+
+/// Zona di rilascio del pannello `panel` sotto il punto (`None` fuori dal pannello).
+pub fn zone_at(panel: Rect, x: f32, y: f32) -> Option<DropZone> {
+    drop_zones(panel).into_iter().find(|(_, r)| r.contains(x, y)).map(|(z, _)| z)
+}
+
+/// Area che il documento occuperà rilasciandolo nella zona `z` del pannello `panel`: la metà
+/// sinistra o destra, o tutto il pannello (come tab).
+pub fn drop_preview(panel: Rect, z: DropZone) -> Rect {
+    let half = panel.w / 2.0;
+    match z {
+        DropZone::Left => Rect::new(panel.x, panel.y, half, panel.h),
+        DropZone::Right => Rect::new(panel.x + half, panel.y, panel.w - half, panel.h),
+        DropZone::Center => panel,
+    }
+}
+
+/// Distanza verticale (DIP) dalla barra delle tab oltre la quale una tab trascinata si stacca.
+pub const TEAR_OFF_DIST: f32 = 40.0;
+
+/// Una tab premuta nella barra `strip` e trascinata fino al punto (x, y) va staccata in una
+/// finestra: il punto è uscito dall'area client `client` della finestra, oppure si è allontanato
+/// in verticale dalla barra di più di [`TEAR_OFF_DIST`]. Muovendosi lungo la barra (anche sopra
+/// l'albero o i terminali, alla stessa altezza) la tab non si stacca: la regola non dipende dalla
+/// larghezza del pannello, che col documento staccato può cambiare o sparire.
+pub fn tears_off(strip: Rect, client: Rect, x: f32, y: f32) -> bool {
+    !client.contains(x, y) || y < strip.y - TEAR_OFF_DIST || y > strip.y + strip.h + TEAR_OFF_DIST
 }
 
 /// Tab di una barra che stanno in `avail` DIP (larghezze `widths`, `gap` fra una e l'altra):
@@ -456,5 +519,55 @@ mod tests {
         assert!((split_frac_at(full, 503.0) - 0.5).abs() < 1e-6);
         assert_eq!(split_frac_at(full, 0.0), 0.05);
         assert_eq!(split_frac_at(full, 5000.0), 0.95);
+    }
+
+    #[test]
+    fn zone_di_rilascio_del_pannello() {
+        let p = Rect::new(100.0, 50.0, 1000.0, 600.0);
+        let z = drop_zones(p);
+        assert_eq!(z[0], (DropZone::Left, Rect::new(100.0, 50.0, 300.0, 600.0)));
+        assert_eq!(z[1], (DropZone::Center, Rect::new(400.0, 50.0, 400.0, 600.0)));
+        assert_eq!(z[2], (DropZone::Right, Rect::new(800.0, 50.0, 300.0, 600.0)));
+        assert_eq!(zone_at(p, 120.0, 60.0), Some(DropZone::Left));
+        assert_eq!(zone_at(p, 399.0, 300.0), Some(DropZone::Left));
+        assert_eq!(zone_at(p, 400.0, 300.0), Some(DropZone::Center));
+        assert_eq!(zone_at(p, 1099.0, 649.0), Some(DropZone::Right));
+        assert_eq!(zone_at(p, 99.0, 300.0), None);
+        assert_eq!(zone_at(p, 500.0, 650.0), None);
+        assert_eq!(drop_preview(p, DropZone::Left), Rect::new(100.0, 50.0, 500.0, 600.0));
+        assert_eq!(drop_preview(p, DropZone::Right), Rect::new(600.0, 50.0, 500.0, 600.0));
+        assert_eq!(drop_preview(p, DropZone::Center), p);
+    }
+
+    #[test]
+    fn la_tab_si_stacca_lontano_dalla_barra_o_fuori_dalla_finestra() {
+        let strip = Rect::new(200.0, 28.0, 800.0, 30.0);
+        let client = Rect::new(0.0, 0.0, 1200.0, 800.0);
+        // Lungo la barra, anche oltre il pannello: no.
+        assert!(!tears_off(strip, client, 600.0, 40.0));
+        assert!(!tears_off(strip, client, 50.0, 40.0));
+        assert!(!tears_off(strip, client, 600.0, 58.0 + TEAR_OFF_DIST));
+        assert!(!tears_off(strip, client, 600.0, 1.0));
+        // Giù nel documento o sopra la finestra, oppure fuori ai lati: sì.
+        assert!(tears_off(strip, client, 600.0, 58.0 + TEAR_OFF_DIST + 1.0));
+        assert!(tears_off(strip, client, 600.0, -1.0));
+        assert!(tears_off(strip, client, -5.0, 40.0));
+        assert!(tears_off(strip, client, 1200.0, 40.0));
+    }
+
+    #[test]
+    fn sposta_una_tab_tenendo_l_attiva() {
+        let mut t = Tabs::default();
+        for n in ["a", "b", "c"] {
+            t.append(k(n));
+        }
+        t.activate(2);
+        assert!(t.move_to(&k("c"), 0));
+        assert_eq!(names(&t), ["c", "a", "b"]);
+        assert_eq!(t.active_key(), Some(&k("c")));
+        assert!(t.move_to(&k("c"), 99));
+        assert_eq!(names(&t), ["a", "b", "c"]);
+        assert_eq!(t.active(), Some(2));
+        assert!(!t.move_to(&k("x"), 0));
     }
 }

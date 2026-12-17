@@ -6,7 +6,8 @@ use crate::control::input::{CursorKind, Event, Handler, ImeUpdate, Mods, MouseBu
 use std::time::Duration;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT, ScreenToClient, ValidateRect};
+use windows::Win32::Foundation::COLORREF;
+use windows::Win32::Graphics::Gdi::{BeginPaint, ClientToScreen, EndPaint, InvalidateRect, PAINTSTRUCT, ScreenToClient, ValidateRect};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -15,8 +16,8 @@ use windows::Win32::UI::Input::Ime::{
     ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, ImmSetCandidateWindow,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetDoubleClickTime, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-    VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, GetDoubleClickTime, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
+    TrackMouseEvent, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LWIN, VK_MENU, VK_RBUTTON, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
@@ -26,6 +27,9 @@ const WM_WAKE: u32 = WM_APP + 1;
 /// Distruzione differita di una finestra secondaria ([`Window::destroy`]): fuori dal gestore,
 /// così l'attivazione della finestra principale non rientra nel gestore mentre lavora.
 const WM_DESTROY_SELF: u32 = WM_APP + 2;
+/// Spostamento col mouse chiesto da [`Window::begin_move_drag`]: anche questo fuori dal
+/// gestore, perché il ciclo modale dello spostamento consegna gli eventi della finestra.
+const WM_BEGIN_MOVE: u32 = WM_APP + 3;
 /// Nome della classe: `spritzer.exe hook` cerca la finestra per classe (src/boundary/cli/hook.rs).
 pub const CLASS_NAME: PCWSTR = w!("SpritzerWindow");
 pub(super) const CLASS_NAME_STR: &str = "SpritzerWindow";
@@ -411,6 +415,67 @@ impl Window {
         let _ = unsafe { GetWindowRect(self.0, &mut rc) };
         (rc.left, rc.top)
     }
+
+    /// Punto dello schermo (pixel) in coordinate dell'area client di questa finestra, in DIP.
+    pub fn screen_to_client_dip(self, x: i32, y: i32) -> (f32, f32) {
+        let mut pt = POINT { x, y };
+        let _ = unsafe { ScreenToClient(self.0, &mut pt) };
+        let k = 96.0 / self.dpi().max(1.0);
+        (pt.x as f32 * k, pt.y as f32 * k)
+    }
+
+    /// Punto dell'area client in DIP in pixel dello schermo.
+    pub fn client_dip_to_screen(self, x: f32, y: f32) -> (i32, i32) {
+        let k = self.dpi() / 96.0;
+        let mut pt = POINT { x: (x * k).round() as i32, y: (y * k).round() as i32 };
+        let _ = unsafe { ClientToScreen(self.0, &mut pt) };
+        (pt.x, pt.y)
+    }
+
+    /// Sposta la finestra (senza cambiarne la dimensione né attivarla) in modo che l'angolo in
+    /// alto a sinistra dell'area client stia nel punto (`x`, `y`) dello schermo, in pixel.
+    pub fn move_client_to(self, x: i32, y: i32) {
+        let (cx, cy) = self.client_dip_to_screen(0.0, 0.0);
+        let (wx, wy) = self.screen_pos();
+        let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+        let _ = unsafe { SetWindowPos(self.0, None, x - (cx - wx), y - (cy - wy), 0, 0, flags) };
+    }
+
+    /// Fa seguire il mouse alla finestra come se l'utente ne avesse preso la barra del titolo
+    /// (ciclo modale dello spostamento del sistema), finché il tasto sinistro resta premuto. Si
+    /// chiama col tasto premuto (un trascinamento in corso): la cattura del mouse passa alla
+    /// finestra, che riceve `Event::MoveStart`, `Event::Moving` e `Event::MoveEnd`. Il ciclo
+    /// parte appena il gestore ha finito (messaggio differito); se nel frattempo il tasto è stato
+    /// rilasciato non parte.
+    pub fn begin_move_drag(self) {
+        let _ = unsafe { PostMessageW(Some(self.0), WM_BEGIN_MOVE, WPARAM(0), LPARAM(0)) };
+    }
+
+    /// Opacità della finestra (0..1): sotto 1 diventa semitrasparente (finestra a strati).
+    pub fn set_opacity(self, a: f32) {
+        unsafe {
+            let ex = GetWindowLongPtrW(self.0, GWL_EXSTYLE);
+            let layered = WS_EX_LAYERED.0 as isize;
+            if a >= 1.0 {
+                if ex & layered != 0 {
+                    SetWindowLongPtrW(self.0, GWL_EXSTYLE, ex & !layered);
+                    let _ = InvalidateRect(Some(self.0), None, false);
+                }
+                return;
+            }
+            if ex & layered == 0 {
+                SetWindowLongPtrW(self.0, GWL_EXSTYLE, ex | layered);
+            }
+            let _ = SetLayeredWindowAttributes(self.0, COLORREF(0), (a.clamp(0.1, 1.0) * 255.0) as u8, LWA_ALPHA);
+        }
+    }
+}
+
+/// Posizione del mouse in pixel dello schermo.
+pub fn cursor_screen_pos() -> (i32, i32) {
+    let mut pt = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut pt) };
+    (pt.x, pt.y)
 }
 
 /// Mostra il cursore indicato (risposta a `Event::QueryCursor`).
@@ -496,6 +561,22 @@ pub fn run<H: Handler>(title: &str, init: impl FnOnce(Window) -> Result<H, Strin
 extern "system" fn wndproc<H: Handler>(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_DESTROY_SELF {
         let _ = unsafe { DestroyWindow(hwnd) };
+        return LRESULT(0);
+    }
+    if msg == WM_BEGIN_MOVE {
+        // SAFETY: chiamate sul thread della finestra; il ciclo modale di `DefWindowProcW` manda
+        // i messaggi (WM_ENTERSIZEMOVE, WM_MOVING, ...) a questa stessa procedura, fuori dal
+        // gestore. `lp` è la posizione del mouse sullo schermo, come per un click sulla barra.
+        unsafe {
+            // GetAsyncKeyState legge i tasti fisici: con i tasti invertiti il principale è il destro.
+            let primary = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+            if GetAsyncKeyState(primary.0 as i32) < 0 {
+                let _ = ReleaseCapture();
+                let (x, y) = cursor_screen_pos();
+                let lp = LPARAM(((y as u16 as isize) << 16) | x as u16 as isize);
+                DefWindowProcW(hwnd, WM_SYSCOMMAND, WPARAM((SC_MOVE | HTCAPTION) as usize), lp);
+            }
+        }
         return LRESULT(0);
     }
     // La finestra del messaggio resta nota al gestore per tutta la gestione (anche annidata).
@@ -619,6 +700,14 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
         WM_MOUSELEAVE => Event::MouseLeave,
         WM_CAPTURECHANGED => Event::CaptureLost,
         WM_CLOSE => Event::Close,
+        // Ciclo modale dello spostamento/ridimensionamento (barra del titolo o `begin_move_drag`):
+        // il mouse si legge dallo schermo, Esc annulla (la finestra torna dov'era).
+        WM_ENTERSIZEMOVE => Event::MoveStart,
+        WM_MOVING => {
+            let (x, y) = cursor_screen_pos();
+            Event::Moving { x, y }
+        }
+        WM_EXITSIZEMOVE => Event::MoveEnd { canceled: unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0 },
         WM_DROPFILES => read_drop(wp)?,
         _ => return None,
     })

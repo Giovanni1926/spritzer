@@ -722,6 +722,9 @@ impl App {
                     self.win.quit();
                 }
             }
+            // Spostamento della finestra principale: comportamento del sistema (le zone di
+            // rilascio valgono per le finestre staccate, dock_glue.rs).
+            Event::MoveStart | Event::Moving { .. } | Event::MoveEnd { .. } => return Reply::Default,
         }
         self.sync_sql_sessions_timer();
         Reply::Handled
@@ -2819,6 +2822,12 @@ impl App {
         // Esc annulla il trascinamento di una voce dell'albero.
         if vk == 0x1B && self.explorer.dragging().is_some() {
             self.explorer.take_dragged();
+            self.eat_char();
+            self.invalidate();
+            return true;
+        }
+        // Esc annulla il trascinamento di una tab dei documenti (prima che si stacchi).
+        if vk == 0x1B && self.explorer.cancel_tab_drag() {
             self.eat_char();
             self.invalidate();
             return true;

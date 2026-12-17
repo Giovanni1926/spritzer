@@ -3,6 +3,17 @@
 //! [`Explorer::with_floating`](crate::boundary::ui::explorer::Explorer::with_floating), che mette
 //! il documento di quella finestra al posto del pannello. Qui si creano e distruggono le finestre
 //! e i loro render target (src/boundary/ui/explorer/dock.rs per il resto).
+//!
+//! Docking col mouse. Strappo: una tab portata lontano dalla barra si stacca in una finestra
+//! creata sotto il mouse (il mouse sta sulla sua barra delle tab) e `Window::begin_move_drag`
+//! passa il trascinamento allo spostamento del sistema, come se l'utente avesse preso la barra
+//! del titolo: da lì in poi è lo stesso caso di una finestra staccata spostata a mano. Ritorno:
+//! mentre una finestra staccata si sposta (`Event::MoveStart`/`Moving`/`MoveEnd`, ciclo modale
+//! del sistema) con il mouse sul pannello della finestra principale, questa disegna le zone di
+//! rilascio (sinistra, destra, come tab) e la finestra spostata diventa semitrasparente; al
+//! rilascio su una zona il documento rientra lì. Durante il ciclo modale nessun gestore è in
+//! corso (il ciclo gira dentro `DefWindowProcW`), quindi i ridisegni della principale passano
+//! normalmente (niente modalità finestra, `dock_route` non li rimanda).
 
 use super::App;
 use crate::boundary::platform::gfx::hex;
@@ -23,7 +34,17 @@ pub(super) struct Dock {
     /// Tema, font, zoom e DPI dell'ultimo ridisegno: se cambiano si ridisegnano anche le
     /// finestre staccate.
     look: (usize, u32, u32, u32),
+    /// Finestra appena creata da uno strappo, il cui spostamento col mouse sta per cominciare.
+    pending_tear: Option<Window>,
+    /// Lo spostamento in corso è quello di uno strappo (Esc rimette la tab dov'era).
+    tearing: bool,
 }
+
+/// Opacità della finestra staccata trascinata sopra una zona di rilascio.
+const DRAG_OPACITY: f32 = 0.6;
+/// Punto della barra delle tab della finestra nuova (DIP dall'angolo dell'area client) che sta
+/// sotto il mouse dopo uno strappo.
+const TEAR_GRAB: (f32, f32) = (60.0, 15.0);
 
 impl App {
     /// Evento da gestire altrove: da una finestra staccata (`Some(risposta)`), oppure della
@@ -77,6 +98,9 @@ impl App {
     /// Dopo ogni evento: «Stacca» chiesto (si crea la finestra), finestre da chiudere, da
     /// portare davanti o da rinominare.
     pub(super) fn dock_sync(&mut self) {
+        if self.explorer.take_tear_request() {
+            self.tear_off();
+        }
         if self.explorer.take_detach_request() {
             self.detach();
         }
@@ -135,6 +159,71 @@ impl App {
         self.invalidate();
     }
 
+    /// Tab strappata dalla barra: il documento esce in una finestra nuova con il mouse sulla sua
+    /// barra delle tab, che poi segue il mouse finché il tasto resta premuto.
+    fn tear_off(&mut self) {
+        let Some(d) = self.explorer.detach_active() else {
+            self.win.release_mouse();
+            return;
+        };
+        let k = self.renderer.dpi / 96.0;
+        let (w, h) = ((d.size.0.clamp(480.0, 1100.0) * k) as i32, (d.size.1.clamp(360.0, 800.0) * k) as i32);
+        let (mx, my) = window::cursor_screen_pos();
+        let (gx, gy) = ((TEAR_GRAB.0 * k) as i32, (TEAR_GRAB.1 * k) as i32);
+        // Prima posizione stimata (bordo e barra del titolo), poi esatta con `move_client_to`.
+        match Window::create_secondary(&d.title(), mx - gx - (8.0 * k) as i32, my - gy - (31.0 * k) as i32, w, h) {
+            Ok(win) => {
+                win.move_client_to(mx - gx, my - gy);
+                win.set_dark_title_bar(self.theme.is_dark());
+                self.explorer.add_floating(win, d);
+                win.invalidate();
+                win.begin_move_drag();
+                self.dock.pending_tear = Some(win);
+            }
+            Err(err) => {
+                self.win.release_mouse();
+                self.explorer.attach(d);
+                self.win.message(&err, window::MessageKind::Error, super::ssh_settings::colors(self.theme));
+            }
+        }
+        self.relayout();
+        self.invalidate();
+    }
+
+    /// La finestra staccata `win` si sta spostando con il mouse nel punto (`x`, `y`) dello
+    /// schermo: zona di rilascio della finestra principale sotto il mouse (solo dentro la sua
+    /// area client), evidenziata; la finestra spostata diventa semitrasparente sopra una zona.
+    fn dock_moving(&mut self, win: Window, x: i32, y: i32) {
+        let (cx, cy) = self.win.screen_to_client_dip(x, y);
+        let (w, h) = self.client_dip();
+        let inside = !self.win.is_minimized() && crate::entity::layout::Rect::new(0.0, 0.0, w, h).contains(cx, cy);
+        let zone = if inside { self.explorer.dock_zone_at(cx, cy) } else { None };
+        if self.explorer.set_dock_target(zone) {
+            win.set_opacity(if zone.is_some() { DRAG_OPACITY } else { 1.0 });
+            self.invalidate();
+        }
+    }
+
+    /// Fine dello spostamento della finestra staccata `i`: rilasciata su una zona il documento
+    /// rientra lì; Esc durante uno strappo lo rimette dov'era; altrimenti la finestra resta.
+    fn dock_move_end(&mut self, i: usize, win: Window, canceled: bool) {
+        let tearing = std::mem::take(&mut self.dock.tearing);
+        let zone = self.explorer.dock_zone_target();
+        if self.explorer.set_dock_target(None) {
+            self.invalidate();
+        }
+        win.set_opacity(1.0);
+        if canceled {
+            if tearing {
+                self.explorer.return_floating(i);
+                self.win.bring_to_front();
+            }
+        } else if let Some(z) = zone {
+            self.explorer.drop_floating(i, z);
+            self.win.bring_to_front();
+        }
+    }
+
     /// Evento della finestra staccata `i` (`win`).
     fn floating_event(&mut self, i: usize, win: Window, ev: Event) -> Reply {
         let s = 96.0 / self.renderer.dpi;
@@ -191,8 +280,29 @@ impl App {
                 Reply::Handled
             }
             Event::MouseUp { .. } | Event::CaptureLost => {
+                // Tasto rilasciato prima che lo spostamento dello strappo cominciasse.
+                if matches!(ev, Event::MouseUp { .. }) && self.dock.pending_tear == Some(win) {
+                    self.dock.pending_tear = None;
+                }
                 self.explorer.with_floating(i, |ex| ex.mouse_up());
                 Reply::Handled
+            }
+            // Spostamento col ciclo del sistema (barra del titolo o strappo): zone di rilascio
+            // nella finestra principale; il sistema sposta la finestra.
+            Event::MoveStart => {
+                self.dock.tearing = self.dock.pending_tear.take() == Some(win);
+                repaint = false;
+                Reply::Default
+            }
+            Event::Moving { x, y } => {
+                self.dock_moving(win, x, y);
+                repaint = false;
+                Reply::Default
+            }
+            Event::MoveEnd { canceled } => {
+                self.dock_move_end(i, win, canceled);
+                repaint = false;
+                Reply::Default
             }
             Event::MouseMove { x, y, .. } => {
                 let (x, y) = dip(x, y);
