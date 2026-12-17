@@ -52,8 +52,10 @@ impl App {
         let n = match p {
             Page::Sql => self.config.sql.connections.len(),
             Page::Ssh => self.config.ssh.connections.len(),
+            Page::General | Page::Sandbox => return Vec::new(),
         };
         let note = match p {
+            Page::General | Page::Sandbox => "",
             Page::Sql => tr("File .spritzer-connections: le password salvate si possono includere, cifrate con una password scelta all'esportazione"),
             Page::Ssh => tr("File .spritzer-connections: solo i dati delle connessioni, mai i file delle chiavi private"),
         };
@@ -70,10 +72,7 @@ impl App {
             B_IMPORT => self.transfer_import(),
             B_EXPORT_ALL => self.transfer_export(p, None),
             B_EXPORT_ONE => {
-                let sel = match p {
-                    Page::Sql => self.sql_ui.ui.sel(),
-                    Page::Ssh => self.ssh_ui.ui.sel(),
-                };
+                let sel = self.cui(p).sel();
                 let Sel::Conn(i) = sel else { return true };
                 self.transfer_export(p, Some(i));
             }
@@ -93,6 +92,7 @@ impl App {
     fn transfer_export(&mut self, p: Page, one: Option<usize>) {
         let pick = |n: usize| (0..n).filter(move |i| one.is_none_or(|o| o == *i));
         let (sql, ssh, base) = match p {
+            Page::General | Page::Sandbox => return,
             Page::Sql => {
                 let v: Vec<SqlExport> = pick(self.config.sql.connections.len())
                     .map(|i| {

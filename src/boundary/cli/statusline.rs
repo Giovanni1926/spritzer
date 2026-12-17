@@ -18,6 +18,7 @@
 //! scrittura atomica che preserva il resto del JSON (ordine delle chiavi compreso).
 
 use crate::entity::config::Config;
+use crate::boundary::system::programs::git_bash;
 use crate::boundary::system::usage::Limit;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
@@ -203,28 +204,6 @@ pub fn previous_command(prev_json: &str) -> Option<String> {
 fn is_bridge_command(cmd: &str) -> bool {
     let c = cmd.to_ascii_lowercase();
     c.contains("spritzer") && c.trim_end().ends_with(SUBCOMMAND)
-}
-
-/// Bash di Git for Windows, come lo cerca Claude Code: `CLAUDE_CODE_GIT_BASH_PATH`, poi
-/// accanto a `git.exe` nel PATH, poi la cartella d'installazione standard.
-fn git_bash() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").map(PathBuf::from).filter(|p| p.is_file()) {
-        return Some(p);
-    }
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        if dir.join("git.exe").is_file() {
-            // ...\Git\cmd\git.exe o ...\Git\bin\git.exe → ...\Git\bin\bash.exe
-            if let Some(root) = dir.parent() {
-                let b = root.join("bin").join("bash.exe");
-                if b.is_file() {
-                    return Some(b);
-                }
-            }
-        }
-    }
-    let pf = std::env::var_os("ProgramFiles").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
-    Some(pf.join("Git").join("bin").join("bash.exe")).filter(|p| p.is_file())
 }
 
 /// Esegue la statusLine precedente con lo stesso stdin (come farebbe Claude Code: Git Bash se
