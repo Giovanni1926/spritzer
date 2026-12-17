@@ -81,6 +81,19 @@ fn en() -> &'static HashMap<&'static str, &'static str> {
 
 /// Traduzioni inglesi (chiave = testo italiano, valore = inglese). I testi composti usano `{}`.
 static EN: &[(&str, &str)] = &[
+    // Ricerca nel workspace (Cerca file, Cerca nei file, simboli).
+    ("Definizioni di {} ({})", "Definitions of {} ({})"),
+    ("Usage di {} ({})", "Usages of {} ({})"),
+    ("ricerca…", "searching…"),
+    ("indice in costruzione: ricerca più lenta", "index being built: slower search"),
+    ("non salvato", "unsaved"),
+    ("Cerca file…", "Search files…"),
+    ("indicizzazione in corso: elenco parziale", "indexing in progress: partial list"),
+    ("Cerca nei file…", "Find in files…"),
+    ("Filtro file (*.rs, src/)", "File filter (*.rs, src/)"),
+    ("indice in costruzione: ricerca completa ma più lenta", "index being built: search is complete but slower"),
+    ("{} risultati in {} file", "{} results in {} files"),
+    ("{}/{} file", "{}/{} files"),
     // Caricamento di file su SSH.
     ("Carica su SSH", "Upload over SSH"),
     ("Carica", "Upload"),

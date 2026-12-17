@@ -312,7 +312,7 @@ Ogni workspace (`control/workspace.rs`) ha **il suo indice**, indipendente dagli
    |---|---|---|
    | **Sottostringa** (predefinita, nessuna levetta) | testo letterale ovunque nella riga, maiuscole = minuscole | trigrammi case-folded della query (≥ 3 caratteri), altrimenti tutti i file |
    | **Maiuscole/minuscole** `Alt+C` | come sopra ma esatto sulle maiuscole | gli stessi trigrammi case-folded (filtro valido: un'occorrenza esatta è anche case-folded); l'esattezza la dà la verifica |
-   | **Parola intera** `Alt+W` | confini su lettere, cifre e `_` (Unicode) | se la query è un identificatore → `IdIndex` per i file con linguaggio noto (con case-fold se `Alt+C` spenta), trigrammi per `Lang::Plain`; altrimenti trigrammi |
+   | **Parola intera** `Alt+W` | confini su lettere, cifre e `_` (Unicode) | gli stessi trigrammi della sottostringa. **Non** l'`IdIndex` (corretto nell'ondata 2): contiene solo gli identificatori del codice e perderebbe le parole nei commenti, nelle stringhe e le parole chiave; l'`IdIndex` serve solo al `Ctrl+Click` |
    | **Espressione regolare** `Alt+R` | sintassi `regex-lite`; con `Alt+C` spenta case-insensitive, con `Alt+W` avvolta nei confini di parola | formula `AND`/`OR` di trigrammi obbligatori (Russ Cox); regex senza letterali utili → tutti i file |
 
    Regex non valida: messaggio in rosso nel popup («regex non valida»), nessuna ricerca, nessun
@@ -323,10 +323,7 @@ Ogni workspace (`control/workspace.rs`) ha **il suo indice**, indipendente dagli
    delle 4 modalità: zero falsi negativi).
 
 1. **Selezione dei candidati**:
-   - se l'opzione **Parola intera** è attiva e la query è un singolo identificatore valido → per i
-     file con `Lang != Plain` legge la pagina corrispondente di `IdIndex` (esatti per file!), più i
-     file `Lang::Plain` filtrati coi trigrammi;
-   - altrimenti `entity/index/trigram.rs` compila la query (o l'espressione regolare) in una
+   - `entity/index/trigram.rs` compila la query (o l'espressione regolare) in una
      **formula booleana `AND`/`OR` di trigrammi obbligatori** (algoritmo di Russ Cox) e interseca i
      relativi `bucket_id` nella sezione `BucketTrigrams`, espandendo ciascun bucket superstite nei
      suoi ≤ 8 `file_id`;
@@ -534,6 +531,26 @@ clippy. Cosa c'è e cosa cambia rispetto a sopra:
 Test di ondata: costruzione e ricerca su una cartella temporanea; **test di non-blocco**: con una
 costruzione in corso su 10 000 file finti, `registry.get`/`state`/`search` rispondono sempre entro
 1 ms sul thread chiamante; risultati in *dumb mode* identici a quelli con indice pronto.
+
+**Stato ondate 1 e 2 (2026-12-17): fatte.** 761 test passati, `check-layers` ok. Gli agenti
+hanno lavorato nello stesso worktree (`spritzer-ricerca`, una sola cartella di build: 7 GB di disco
+liberi non bastavano per una per agente), ognuno sui suoi file. Scelte e differenze dal piano:
+- **Parola intera** usa i trigrammi, non l'`IdIndex` (vedi §5.B.0): errore del piano trovato da 2d.
+- `store::cleanup` non cancella gli indici di cartelle sparite (un'unità di rete scollegata farebbe
+  perdere l'indice): scadono comunque dopo 30 giorni senza uso.
+- `builder::merge` riporta i trigrammi dei file invariati a livello di bucket: dopo molte
+  compattazioni il filtro diventa più largo (mai risultati persi). Ondata 4: ricostruzione completa
+  periodica (es. ogni N compattazioni).
+- `.spx`: SHA-256 controllato solo da `spx::verify`, non all'apertura; compressione misurata 3,9×
+  su dati sintetici (da misurare su codice vero nell'ondata 4).
+- Registro (2d): `with_dir` per i test, `Drop` che annulla senza `join`; chiave delle cartelle solo
+  testuale (due grafie della stessa cartella = due voci, stesso `.spx`); alla chiusura di un
+  workspace l'overlay sporco non si compatta (si riconcilia alla riapertura). Misure di non-blocco
+  con 4000 file in costruzione: p95 `sync` 16 µs, `state` 56 µs, `snapshot` 8 µs, `search` 0,29 ms.
+- Aggiunti dal coordinatore per l'ondata 3: `Explorer::open_at(path, riga, inizio, fine)`,
+  `Explorer::unsaved_docs(root)` (`explorer/search_hooks.rs`) ed `Editor::reveal`.
+- UI: Backspace in Cerca file passa da `key`, in Cerca nei file da `char` (come il launcher):
+  da uniformare nell'ondata 3.
 
 ### Ondata 3 — Integrazione (4 agenti in parallelo, uno per file glue; 3c e 3d al modello principale)
 | Agente | File posseduti | Contenuto |

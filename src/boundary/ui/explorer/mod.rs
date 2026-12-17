@@ -31,6 +31,7 @@ mod sql_schema;
 mod sql_sessions_view;
 mod sql_table_popup;
 pub mod symbol_popup;
+mod search_hooks;
 
 use crate::entity::doc_tabs::{DocSet, TabKey, Tabs};
 use crate::entity::file_tree as tree;

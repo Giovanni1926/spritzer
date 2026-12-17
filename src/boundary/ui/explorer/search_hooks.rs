@@ -1,0 +1,53 @@
+//! Agganci dell'explorer per la ricerca nel workspace (docs/PIANO-RICERCA-E-INDICE.md): aprire un
+//! risultato alla riga e colonna giuste (Cerca file, Cerca nei file, `Ctrl+Click` sui simboli) e
+//! raccogliere i documenti non salvati da cercare in memoria al posto del disco (§4-bis).
+
+use super::{Doc, Explorer};
+use crate::entity::index::UnsavedDoc;
+use crate::entity::workdoc::path_within;
+use std::path::Path;
+
+/// Stesso percorso, senza distinguere maiuscole (Windows).
+fn same_path(a: &Path, b: &Path) -> bool {
+    a.as_os_str().to_string_lossy().eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
+}
+
+impl Explorer {
+    /// Apre `path` (o ne attiva la tab, anche di una console) e seleziona i byte `start..end` della
+    /// riga `line` (0-based), portandoli in vista. La tastiera va all'editor; il pannello va reso
+    /// visibile da chi chiama.
+    pub fn open_at(&mut self, path: &Path, line: usize, start: usize, end: usize) {
+        self.open(path);
+        if let Some(e) = self.editor.as_mut().filter(|e| same_path(&e.path, path)) {
+            e.reveal(line, start, end);
+            self.focus = true;
+        }
+    }
+
+    /// Documenti non salvati dentro la cartella `root` del workspace: file modificati (a vista o
+    /// in altre tab) e console momentanee (in tab o messe via). Il testo è l'istantanea del buffer
+    /// (`Buffer::snapshot`: non si ricopia se non è cambiato).
+    pub fn unsaved_docs(&mut self, root: &Path) -> Vec<UnsavedDoc> {
+        let mut out = Vec::new();
+        let mut take = |e: &mut super::editor::Editor| {
+            let console = e.console.as_ref().map(|c| c.title());
+            if (console.is_none() && !e.modified()) || !path_within(root, &e.path) {
+                return;
+            }
+            let (version, text) = e.buf.snapshot();
+            out.push(UnsavedDoc { path: e.path.clone(), title: console.unwrap_or_default(), lang: e.lang, version, text });
+        };
+        if let Some(e) = self.editor.as_mut() {
+            take(e);
+        }
+        for p in self.parked.iter_mut() {
+            if let Doc::Editor(e) = &mut p.doc {
+                take(e);
+            }
+        }
+        for e in self.consoles.iter_mut() {
+            take(e);
+        }
+        out
+    }
+}

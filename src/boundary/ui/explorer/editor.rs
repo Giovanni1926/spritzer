@@ -211,6 +211,9 @@ pub struct Editor {
     /// Console momentanea (menu «Strumenti»): `path` è virtuale e non esiste sul disco finché
     /// non si salva con nome ([`Editor::save_as`]).
     pub console: Option<crate::entity::console::Console>,
+    /// Al prossimo disegno il cursore va portato in vista a un terzo dell'altezza
+    /// ([`Editor::reveal`]: Cerca nei file, `Ctrl+Click` sui simboli).
+    reveal_pending: bool,
 }
 
 /// Legge il file e lo valida: (testo, aveva CRLF, aveva BOM).
@@ -306,6 +309,7 @@ impl Editor {
             note: None,
             pending_preview_y: None,
             console: None,
+            reveal_pending: false,
         })
     }
 
@@ -346,6 +350,26 @@ impl Editor {
     /// File sul disco mostrato (`None` per le console momentanee).
     pub fn file(&self) -> Option<&Path> {
         self.console.is_none().then_some(self.path.as_path())
+    }
+
+    /// Seleziona i byte `start..end` della riga `line` (0-based) e porta la selezione in vista al
+    /// prossimo disegno: salto da Cerca nei file e dal `Ctrl+Click` sui simboli. Valori fuori dal
+    /// testo si limitano al testo, su confini di carattere.
+    pub fn reveal(&mut self, line: usize, start: usize, end: usize) {
+        let line = line.min(self.buf.lines.len().saturating_sub(1));
+        let text = &self.buf.lines[line];
+        let fix = |mut c: usize| {
+            c = c.min(text.len());
+            while !text.is_char_boundary(c) {
+                c -= 1;
+            }
+            c
+        };
+        let (a, b) = (fix(start), fix(end.max(start)));
+        self.buf.anchor = Pos::new(line, a);
+        self.buf.cursor = Pos::new(line, b);
+        self.buf.goal = None;
+        self.reveal_pending = true;
     }
 
     /// Dove si sta leggendo: scorrimenti, caret e selezione (per riaprire il file allo stesso punto).
@@ -423,6 +447,7 @@ impl Editor {
             note: None,
             pending_preview_y: None,
             console: None,
+            reveal_pending: false,
         }
     }
 
@@ -1479,6 +1504,16 @@ impl Editor {
         self.geo.ch = ch;
         self.geo.max_x = max_x;
         self.geo.max_y = max_y;
+        // Salto chiesto da `reveal`: riga del cursore a un terzo dell'altezza, colonna in vista.
+        if self.reveal_pending {
+            self.reveal_pending = false;
+            let c = self.buf.cursor;
+            self.scroll_y = (c.line as f32 * lh - area.h / 3.0).clamp(0.0, max_y);
+            let x = vcol(&self.buf.lines[c.line], c.col) as f32 * cw;
+            if x < self.scroll_x || x > self.scroll_x + text_w - cw {
+                self.scroll_x = (x - text_w / 2.0).clamp(0.0, max_x);
+            }
+        }
 
         d.push_clip(area.x, area.y, area.w, area.h);
         d.fill(area.x, area.y, area.w, area.h, hex(t.bg));

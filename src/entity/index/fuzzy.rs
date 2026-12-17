@@ -84,7 +84,7 @@ fn score_token(token: &str, path: &str) -> Option<(i32, Vec<u32>)> {
         let prev = if j > 0 { Some(p[j - 1].1) } else { None };
         match prev {
             None => sc += WORD_START,
-            Some(pc) if matches!(pc, '/' | '_' | '-' | '.' | ' ') => sc += WORD_START,
+            Some('/' | '_' | '-' | '.' | ' ') => sc += WORD_START,
             Some(pc) if c.is_uppercase() && (pc.is_lowercase() || pc.is_ascii_digit()) => sc += HUMP,
             _ => {}
         }

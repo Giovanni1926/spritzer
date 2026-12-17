@@ -4,8 +4,9 @@
 //!
 //! Regole:
 //! - sottostringa / maiuscole: trigrammi case-folded (`trigram::plan`);
-//! - parola intera con query identificatore: `IdIndex` per i file con simboli, trigrammi per gli
-//!   altri;
+//! - parola intera: gli stessi trigrammi della sottostringa (sovrainsieme). **Non** l'`IdIndex`:
+//!   contiene solo gli identificatori del codice, quindi perderebbe le parole nei commenti, nelle
+//!   stringhe e le parole chiave, che Cerca nei file deve trovare;
 //! - regex: formula di Russ Cox; senza letterali utili → tutti;
 //! - *dumb mode* (`IndexState::is_dumb`) → tutti i file;
 //! - sempre: + file sporchi dell'overlay non ancora ricalcolati; − file aperti non salvati (si
@@ -64,20 +65,9 @@ pub fn candidates_with(req: &Request, idx: &mut dyn Lookup, tri_query: &trigram:
         return all();
     }
     let n = idx.file_count();
-    let by_ids = req.opts.whole_word && !req.opts.regex && is_identifier(req.query);
-    let mut found: Vec<FileId> = if by_ids {
-        let mut v: Vec<FileId> = idx.ids(&req.query.to_lowercase()).into_iter().map(|(f, _)| f).collect();
-        // File senza simboli: solo trigrammi.
-        match tri_files(tri_query, idx, n) {
-            Some(t) => v.extend(t.into_iter().filter(|&f| !idx.has_symbols(f))),
-            None => v.extend((0..n).filter(|&f| !idx.has_symbols(f))),
-        }
-        v
-    } else {
-        match tri_files(tri_query, idx, n) {
-            Some(t) => t,
-            None => return all(),
-        }
+    let mut found: Vec<FileId> = match tri_files(tri_query, idx, n) {
+        Some(t) => t,
+        None => return all(),
     };
     found.extend(req.dirty.iter().copied());
     found.retain(|f| !req.unsaved.contains(f));
@@ -180,26 +170,16 @@ mod tests {
     }
 
     #[test]
-    fn parola_intera_ids_piu_senza_simboli() {
+    fn parola_intera_usa_i_trigrammi_non_gli_id() {
+        // Le parole nei commenti e nelle stringhe non sono nell'IdIndex: si filtra coi trigrammi.
         let t = trigram::tri(b'f', b'o', b'o');
         let mut f = fake();
-        f.tris.push((t, vec![1])); // file 8..16: senza simboli 10..16
+        f.tris.push((t, vec![1]));
         let (d, u) = (set(&[]), set(&[]));
         let opts = SearchOpts { whole_word: true, ..Default::default() };
         let req = Request { query: "foo", opts, dumb: false, dirty: &d, unsaved: &u };
         let got = candidates_with(&req, &mut f, &Query::Tri(t));
-        assert_eq!(got, Candidates::Some(vec![2, 5, 10, 11, 12, 13, 14, 15]));
-    }
-
-    #[test]
-    fn parola_intera_formula_all_prende_i_senza_simboli() {
-        let (d, u) = (set(&[]), set(&[10]));
-        let opts = SearchOpts { whole_word: true, ..Default::default() };
-        let req = Request { query: "ab", opts, dumb: false, dirty: &d, unsaved: &u };
-        let got = candidates_with(&req, &mut fake(), &Query::All);
-        let mut want = vec![2, 5];
-        want.extend(11..20);
-        assert_eq!(got, Candidates::Some(want));
+        assert_eq!(got, Candidates::Some((8..16).collect()));
     }
 
     #[test]
