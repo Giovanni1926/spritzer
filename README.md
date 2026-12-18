@@ -4,79 +4,95 @@
 
 <h1 align="center">Spritzer</h1>
 
-<p align="center"><em>Un'app desktop nativa per Windows che fa girare più terminali e agenti AI (Claude Code, Codex) in pane splittabili stile tmux: leggera, in Rust, con Direct2D e niente webview.</em></p>
+<p align="center">English · <a href="README.it.md">Italiano</a></p>
+
+<p align="center"><em>A native Windows desktop app that puts terminals, AI agents (Claude Code, Codex), an editor, a file explorer, SQL and SSH in one window: light, written in Rust, with Direct2D and no webview for the interface.</em></p>
 
 ---
 
-Ogni pane è una ConPTY locale con un emulatore VT (`libghostty-vt`). Oltre ai terminali ci sono tab e workspace con layout salvati, una sidebar con lo stato degli agenti, un pannello con i limiti d'uso residui, un file explorer e un browser di debug pilotabile via MCP.
+Terminals and agents run in tmux-style split panes, grouped into tabs and workspaces with saved layouts. Around them you get an editor with encodings and Markdown preview, a file explorer with git and worktrees, workspace-wide search (double Shift), SQL sheets, SSH connections, a debug browser that agents can drive over MCP, a Linux sandbox, `$env` variables passed only to agents, and a usage panel with the real limits of your agents.
 
-## Installazione
+<!-- TODO: add a screenshot of the main window here (assets/screenshot.png). -->
 
-In PowerShell (Windows PowerShell 5.1 o PowerShell 7), senza diritti di amministratore:
+## Installation
+
+In PowerShell (Windows PowerShell 5.1 or PowerShell 7), no administrator rights needed:
 
 ```powershell
 irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1 | iex
 ```
 
-L'installer scarica lo zip della release, ne verifica lo SHA-256 e installa in
-`%LOCALAPPDATA%\Programs\spritzer`. Poi aggiunge la cartella al PATH dell'utente (serve ai
-comandi `spritzer hook`, `statusline` e `mcp` usati da Claude Code e Codex), crea il collegamento
-nel menu Start e la voce in «App installate». Per una versione precisa:
+The installer downloads the release zip, checks its SHA-256 and installs into
+`%LOCALAPPDATA%\Programs\spritzer`. It then adds the folder to your user PATH (the `spritzer hook`,
+`statusline` and `mcp` commands used by Claude Code and Codex need it) and creates the Start menu
+shortcut and the entry in "Installed apps". For a specific version:
 
 ```powershell
 & ([scriptblock]::Create((irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1))) -Version 0.1.3
 ```
 
-**Requisiti**: Windows 10 1809 (build 17763) o successivo, x64; su ARM64 gira in emulazione.
-Il browser di debug e la Linux sandbox richiedono
+**Requirements**: Windows 10 1809 (build 17763) or later, x64; it runs emulated on ARM64. The debug
+browser and the Linux sandbox need the
 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/),
-già presente su Windows 11. L'eseguibile non è firmato: la firma del codice arriverà in una
-versione successiva.
+already present on Windows 11. The executable is not signed: code signing will come in a later
+version.
 
-**Disinstallazione**: Impostazioni → App → App installate → Spritzer, oppure
+**Uninstall**: Settings → Apps → Installed apps → Spritzer, or
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\spritzer\uninstall.ps1"          # tiene impostazioni e dati
-powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\spritzer\uninstall.ps1" -Purge   # cancella anche %APPDATA%\spritzer e %LOCALAPPDATA%\spritzer
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\spritzer\uninstall.ps1"          # keeps settings and data
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\spritzer\uninstall.ps1" -Purge   # also deletes %APPDATA%\spritzer and %LOCALAPPDATA%\spritzer
 ```
+
+## Getting started
+
+1. Start Spritzer and press "Open a folder", or "Start Claude Code" / "Start Codex", in the box shown at first launch.
+2. Split the pane with `Ctrl+B` then `%` or `"`; `Ctrl+B Space` opens the launcher with shells, agents, SSH connections and the Linux sandbox.
+3. Press `F1` for the shortcuts sheet, `Ctrl+,` for settings.
+
+The full guides (SQL, SSH, `$env`, sandbox, Claude Code and Codex integration) are on the
+[website](https://giovanni1926.github.io/spritzer/en/) and in
+[site/en/guide/](site/en/guide/index.html).
 
 ## Privacy
 
-Spritzer non raccoglie telemetria e non contatta server propri. Le connessioni di rete partono
-solo da tue azioni: le pagine che apri nel browser di debug, le immagini remote di un'anteprima
-Markdown, la rete della Linux sandbox (tramite un server Wisp locale su 127.0.0.1), le
-connessioni SSH che avvii e gli agenti (Claude Code, Codex) che lanci nei terminali, con le loro
-condizioni. Il pannello dei consumi legge solo file locali degli agenti. Impostazioni e dati
-restano sul tuo PC, in `%APPDATA%\spritzer` e `%LOCALAPPDATA%\spritzer`.
+Spritzer collects no telemetry and contacts no servers of its own. Network connections start only
+from your actions: pages you open in the debug browser, remote images in a Markdown preview, the
+Linux sandbox network (through a local Wisp server on 127.0.0.1), SSH connections you start, and
+the agents (Claude Code, Codex) you run in the terminals, under their own terms. The usage panel
+reads only local files of the agents. Settings and data stay on your PC, in `%APPDATA%\spritzer`
+and `%LOCALAPPDATA%\spritzer`.
 
-## Licenza
+## License
 
-Spritzer è software libero, distribuito sotto [licenza Apache 2.0](LICENSE)
-(© 2026 Giovanni Balzano), senza garanzie. I componenti di terze parti inclusi nell'eseguibile
-e le loro licenze sono in [NOTICE](NOTICE) e in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
-Fra questi c'è la Linux sandbox di [unkernel](https://github.com/pithings/unkernel), con un kernel
-Linux e BusyBox sotto GPL-2.0: i loro sorgenti sono allegati a ogni release.
+Spritzer is free software, released under the [Apache 2.0 license](LICENSE)
+(© 2026 Giovanni Balzano), without warranty. Third-party components included in the executable
+and their licenses are listed in [NOTICE](NOTICE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+They include the Linux sandbox from [unkernel](https://github.com/pithings/unkernel), with a Linux
+kernel and BusyBox under GPL-2.0: their sources are attached to every release.
 
-## Compilare dai sorgenti
+## Building from source
 
 ```powershell
-. .\dev.ps1     # PATH, Zig, CARGO_TARGET_DIR fuori da OneDrive, uno per worktree
-.\run.ps1       # compila in release e avvia (-Debug per la build di debug)
-.\scripts\package.ps1   # asset di una release in dist\ (zip, install.ps1, SHA256SUMS.txt)
+. .\dev.ps1     # PATH, Zig, CARGO_TARGET_DIR outside OneDrive, one per worktree
+.\run.ps1       # builds in release and starts (-Debug for the debug build)
+.\scripts\package.ps1   # release assets in dist\ (zip, install.ps1, SHA256SUMS.txt)
 ```
 
-I prerequisiti sono in [deps.md](deps.md).
+Prerequisites are listed in [deps.md](deps.md).
 
-## Sito (GitHub Pages)
+## Website (GitHub Pages)
 
-Il sito è nella cartella `site/` e viene pubblicato dal workflow `.github/workflows/pages.yml` a
-ogni push su `main` che modifica `site/`. Per pubblicarlo su un fork va attivato a mano una volta:
+The site is in the `site/` folder and the `.github/workflows/pages.yml` workflow publishes it on
+every push to `main` that changes `site/`. To publish it from a fork, turn it on once by hand:
 Settings → Pages → Source: **GitHub Actions**.
 
-## Documentazione
+## Documentation
 
-- [features/FEATURES.md](features/FEATURES.md): feature da fare (albero per dipendenze)
-- [features/IMPLEMENTED-FEATURES.md](features/IMPLEMENTED-FEATURES.md): feature implementate
-- [docs/ARCHITETTURA.md](docs/ARCHITETTURA.md): struttura del progetto, livelli Entity-Boundary-Control, scelte architetturali e tecnologiche, piano, stato e storico delle decisioni
-- [docs/kb/](docs/kb/README.md): cosa fa Spritzer, area per area (knowledge base funzionale)
-- [docs/studi/](docs/studi/): studi e approfondimenti
+The documentation is written in Italian.
+
+- [features/FEATURES.md](features/FEATURES.md): features to do (dependency tree)
+- [features/IMPLEMENTED-FEATURES.md](features/IMPLEMENTED-FEATURES.md): implemented features
+- [docs/ARCHITETTURA.md](docs/ARCHITETTURA.md): project structure, Entity-Boundary-Control layers, architecture and technology choices, plan, status and decision log
+- [docs/kb/](docs/kb/README.md): what Spritzer does, area by area (functional knowledge base)
+- [docs/studi/](docs/studi/): studies and deep dives
