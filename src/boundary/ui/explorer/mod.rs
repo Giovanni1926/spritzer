@@ -641,6 +641,19 @@ impl Explorer {
         self.open(path);
     }
 
+    /// Espande l'albero fino a `path` (una cartella o un file) e lo seleziona. Il pannello va
+    /// reso visibile da chi chiama. Niente se `path` è fuori dalla radice dell'albero.
+    pub fn select_path(&mut self, path: &Path) {
+        if let Some(row) = self.tree.reveal(path) {
+            self.sel = Some(path.to_path_buf());
+            let rows = self.visible_rows();
+            if row < self.tree.scroll || row >= self.tree.scroll + rows {
+                self.tree.scroll = row.saturating_sub(rows / 2);
+            }
+            self.tree.scroll_by(0, rows);
+        }
+    }
+
     pub fn editor_open(&self) -> bool {
         self.visible && self.has_docs()
     }
