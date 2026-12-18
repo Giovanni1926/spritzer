@@ -5,6 +5,7 @@
 //! separazione fra stdout (dati) e stderr (messaggi ed errori). Le funzionalità di
 //! interrogazione arrivano con le sotto-feature della issue #9.
 
+use crate::boundary::cli::sql_mcp;
 use crate::boundary::system::sql::catalog;
 use crate::boundary::system::sql::{connect_string, secret_key};
 use crate::entity::sql_catalog::ObjKind;
@@ -31,6 +32,8 @@ pub enum Action {
     Version,
     ListConnections { all: bool, format: OutFormat },
     Query(QueryArgs),
+    /// `--mcp`: server MCP su stdio (src/boundary/cli/sql_mcp.rs).
+    Mcp,
     /// `--connection NOME --tables [SCHEMA]`.
     Tables { connection: String, schema: Option<String>, format: OutFormat, timeout: Option<u32> },
     /// `--connection NOME --describe [SCHEMA.]TABELLA`.
@@ -172,7 +175,7 @@ Esempi:
 
 /// Opzioni e comandi riconosciuti da [`parse_args`]: ognuno deve comparire in [`HELP`] (test).
 /// Chi aggiunge un'opzione la mette qui e la descrive nell'aiuto.
-pub const OPTIONS: &[&str] = &["-h", "--help", "--version", "--list-connections", "--all", "--format", "--connection", "--query", "--file", "--max-rows", "--timeout", "--autocommit", "--tables", "--describe"];
+pub const OPTIONS: &[&str] = &["-h", "--help", "--version", "--list-connections", "--all", "--format", "--connection", "--query", "--file", "--max-rows", "--timeout", "--autocommit", "--tables", "--describe", "--mcp"];
 
 /// Analizza gli argomenti (senza il nome del programma) e restituisce il comando da eseguire.
 pub fn parse_args(args: &[String]) -> Result<Action, String> {
@@ -190,6 +193,7 @@ pub fn parse_args(args: &[String]) -> Result<Action, String> {
     let mut max_rows: Option<usize> = None;
     let mut timeout: Option<u32> = None;
     let mut autocommit = false;
+    let mut mcp = false;
     let mut tables: Option<Option<String>> = None;
     let mut describe: Option<String> = None;
     let mut i = 0;
@@ -209,6 +213,7 @@ pub fn parse_args(args: &[String]) -> Result<Action, String> {
                 let v = value(args, &mut i, "tabella, tsv, csv, json, markdown")?;
                 format = Some(OutFormat::parse(v).ok_or_else(|| format!("formato sconosciuto: {v} (usa tabella, tsv, csv, json o markdown)"))?);
             }
+            "--mcp" => mcp = true,
             "--tables" => {
                 // Lo schema è facoltativo: se il prossimo argomento è un'opzione non è lo schema.
                 let schema = args.get(i + 1).filter(|n| !n.starts_with('-')).cloned();
@@ -242,6 +247,12 @@ pub fn parse_args(args: &[String]) -> Result<Action, String> {
         return Ok(if help { Action::Help } else { Action::Version });
     }
     let format = format.unwrap_or_default();
+    if mcp {
+        if list || all || connection.is_some() || query.is_some() || file.is_some() || tables.is_some() || describe.is_some() {
+            return Err("--mcp non si combina con altri comandi".into());
+        }
+        return Ok(Action::Mcp);
+    }
     if list {
         if connection.is_some() || query.is_some() || file.is_some() {
             return Err("--list-connections non si combina con --connection, --query e --file".into());
@@ -605,6 +616,7 @@ pub fn run_with<W: Write, E: Write>(args: &[String], env: &mut Env, out: &mut W,
             let _ = out.write_all(render(&table, format).as_bytes());
             EXIT_OK
         }
+        Ok(Action::Mcp) => sql_mcp::serve(env, out),
         Ok(Action::Query(q)) => run_query(&q, env, out, err),
         Ok(Action::Tables { connection, schema, format, timeout }) => run_catalog(&connection, timeout, env, err, |r| {
             let (schema, objects) = catalog::list_tables(r, schema.as_deref())?;

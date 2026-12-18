@@ -4,4 +4,5 @@ pub mod hook;
 pub mod launch;
 pub mod mcp;
 pub mod sql_client;
+pub mod sql_mcp;
 pub mod statusline;
