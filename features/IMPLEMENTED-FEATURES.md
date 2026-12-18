@@ -21,3 +21,7 @@ Ordine di completamento.
 17. 2026-12-18 — Scarico degli indici non attivi dopo 10 s
 18. 2026-12-18 — Ricerca di uno snippet su più righe nel doppio Shift (incolla, Shift+Invio)
 19. 2026-12-18 — Avviso sui file troppo grandi in check-layers.ps1
+20. 2026-12-18 — Idoneità alla CLI e permesso di modifica nel modello della connessione
+21. 2026-12-18 — Motore obbligatorio e migrazione delle connessioni senza motore
+22. 2026-12-18 — Elenco dei driver di un motore con stato
+23. 2026-12-18 — Esecuzione sincrona di uno script SQL fuori dall'app

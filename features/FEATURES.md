@@ -192,7 +192,7 @@ Legenda:
     - [ ] Prova riuscita che rende idonea e sezione «CLI e MCP» nel modulo della connessione
       - Dove: `src/control/app/sql_settings.rs` (esito di `B_TEST`, nuovi campi e anteprima); `src/entity/i18n.rs`
       - Come: una prova riuscita salva l'impronta in `config.toml`. Nuova sezione «CLI e MCP»: stato («Idonea alla CLI» / «Non idonea: <motivo>» con «Prova connessione»), toggle «Consenti modifiche dalla CLI e da MCP». Nelle anteprime in fondo, sotto «Comando per il terminale», un'anteprima copiabile «Comando spritzer-sql» con il percorso di `spritzer-sql.exe` accanto all'exe e il nome della connessione tra virgolette: `"…\spritzer-sql.exe" --connection "NOME" --query "SELECT 1"`
-  - [ ] Esecuzione sincrona di uno script fuori dall'app
+  - [X] Esecuzione sincrona di uno script fuori dall'app (da verificare)
     - Dove: `src/boundary/system/sql.rs` (o nuovo `system/sql_exec.rs`), riusando le parti di ODBC, `sql_sqlite.rs` e `sql_oracle_native.rs`; `src/entity/sql.rs` (divisione delle istruzioni, `modifies_data`)
     - Come: funzione bloccante, senza thread della UI né `Waker`: apre la connessione con la password dai segreti, divide lo script come l'editor, esegue un'istruzione dopo l'altra e restituisce per ciascuna risultati (colonne, righe come testo, troncamento), righe toccate e messaggi; si ferma al primo errore (con la posizione). Rifiuta lo script prima di eseguire se contiene istruzioni che modificano e `cli_writes` è spento. Con modifiche consentite: tutto in una transazione, commit alla fine, rollback al primo errore; `autocommit` la disattiva. Limite di righe e timeout da `[sql]` (`row_limit`, `timeout`), sovrascrivibili. Test con SQLite su un file temporaneo
   - [ ] Eseguibile console spritzer-sql.exe
