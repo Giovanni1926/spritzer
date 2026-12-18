@@ -219,6 +219,8 @@ pub struct Editor {
     /// Al prossimo disegno il cursore va portato in vista a un terzo dell'altezza
     /// ([`Editor::reveal_block`]: Cerca nei file, `Ctrl+Click` sui simboli).
     reveal_pending: bool,
+    /// Ancora (`file.md#ancora`) a cui scorrere l'anteprima appena è impaginata.
+    pending_anchor: Option<String>,
 }
 
 /// Byte del file, entro il limite di dimensione.
@@ -323,6 +325,7 @@ impl Editor {
             pending_preview_y: None,
             console: None,
             reveal_pending: false,
+            pending_anchor: None,
         })
     }
 
@@ -466,6 +469,7 @@ impl Editor {
             pending_preview_y: None,
             console: None,
             reveal_pending: false,
+            pending_anchor: None,
         }
     }
 
@@ -1305,6 +1309,13 @@ impl Editor {
                     p.clear_find();
                 }
                 p.draw(d, preview, t, zoom, pfocus);
+                if let Some(a) = self.pending_anchor.take()
+                    && p.laid()
+                {
+                    // Primo disegno dopo l'apertura da un link `file.md#ancora`: scorre e ridisegna.
+                    p.scroll_to_anchor(&a);
+                    p.draw(d, preview, t, zoom, pfocus);
+                }
             }
             if self.mode == Mode::Split {
                 d.fill(preview.x - 1.0, preview.y, 1.0, preview.h, hex(t.surface));
@@ -1360,6 +1371,14 @@ impl Editor {
     }
 
     // ---------- anteprima: mouse ----------
+
+    /// Chiede di scorrere l'anteprima all'ancora appena sarà pronta (se non c'è resta in cima).
+    pub fn goto_anchor(&mut self, anchor: String) {
+        if self.is_markdown() && self.mode == Mode::Edit {
+            self.button(Btn::Mode(Mode::Preview));
+        }
+        self.pending_anchor = Some(anchor);
+    }
 
     /// Il punto è sull'anteprima?
     pub fn over_preview(&self, x: f32, y: f32) -> bool {
