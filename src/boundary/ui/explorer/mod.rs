@@ -2248,15 +2248,32 @@ impl Explorer {
             1 => self.tree.collapse_all(),
             _ => {
                 let Some(p) = self.document_path() else { return };
-                if let Some(row) = self.tree.reveal(&p) {
-                    self.sel = Some(p);
-                    let rows = self.visible_rows();
-                    if row < self.tree.scroll || row >= self.tree.scroll + rows {
-                        self.tree.scroll = row.saturating_sub(rows / 2);
-                    }
-                    self.tree.scroll_by(0, rows);
-                }
+                self.reveal_in_tree(&p);
             }
+        }
+    }
+
+    /// Rende visibile `p` nell'albero (espande le cartelle antenate), lo seleziona e lo porta
+    /// in vista.
+    fn reveal_in_tree(&mut self, p: &Path) {
+        if let Some(row) = self.tree.reveal(p) {
+            self.sel = Some(p.to_path_buf());
+            let rows = self.visible_rows();
+            if row < self.tree.scroll || row >= self.tree.scroll + rows {
+                self.tree.scroll = row.saturating_sub(rows / 2);
+            }
+            self.tree.scroll_by(0, rows);
+        }
+    }
+
+    /// Click su un link locale dell'anteprima Markdown: il file si apre come dall'albero, la
+    /// cartella si espande e si seleziona nell'albero.
+    fn open_local_target(&mut self, t: &crate::entity::text::md_link::LocalTarget) {
+        if t.is_dir {
+            self.tree.expand_path(&t.path);
+            self.reveal_in_tree(&t.path);
+        } else {
+            self.open(&t.path);
         }
     }
 
@@ -2856,11 +2873,13 @@ impl Explorer {
         if d == Drag::None {
             return None;
         }
-        let opened = d == Drag::Row && self.finish_row_drag();
+        let mut opened = d == Drag::Row && self.finish_row_drag();
         if d == Drag::Preview
             && let Some(e) = self.editor.as_mut()
+            && let Some(t) = e.preview_mouse_up()
         {
-            e.preview_mouse_up();
+            self.open_local_target(&t);
+            opened = true;
         }
         if let Some(f) = self.editor.as_mut().and_then(|e| e.form.as_deref_mut()) {
             f.mouse_up();

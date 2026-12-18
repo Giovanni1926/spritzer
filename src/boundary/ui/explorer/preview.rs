@@ -23,6 +23,7 @@ use crate::entity::i18n::tr;
 use crate::entity::layout::Rect;
 use crate::entity::text::buffer::{TAB, char_cols};
 use crate::entity::text::markdown::{self, AlertKind, Align, Block, Img, Inline, Node, Table};
+use crate::entity::text::md_link;
 use crate::entity::text::md_view::{self, LineMap, Pos};
 use crate::entity::text::search::Searcher;
 use crate::entity::text::syntax::{self, Lang, State, Tok};
@@ -757,6 +758,15 @@ enum Press {
     HThumb { region: usize, off: f32 },
 }
 
+/// Esito di un click su un link dell'anteprima.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Follow {
+    /// URL esterno (http, https, mailto).
+    Url(String),
+    /// File o cartella locale esistente.
+    Local(md_link::LocalTarget),
+}
+
 pub struct Preview {
     nodes: Vec<Node>,
     /// Righe del sorgente.
@@ -1083,7 +1093,7 @@ impl Preview {
 
     /// Fine della pressione: un click senza trascinamento segue il link o apre/chiude il
     /// `<details>`. Restituisce l'URL esterno da aprire.
-    pub fn mouse_up(&mut self) -> Option<String> {
+    pub fn mouse_up(&mut self) -> Option<Follow> {
         let press = self.press.take();
         if self.sel.is_some_and(|(a, b)| a == b) {
             self.sel = None;
@@ -1102,7 +1112,7 @@ impl Preview {
     }
 
     /// Segue un link: ancora interna (scorre lì) o URL esterno (restituito).
-    fn follow(&mut self, link: &str) -> Option<String> {
+    fn follow(&mut self, link: &str) -> Option<Follow> {
         let key = link.strip_prefix('#').map(|a| a.to_lowercase()).or_else(|| link.starts_with('^').then(|| link.to_lowercase()));
         if let Some(k) = key {
             if let Some(&y) = self.anchors.get(&k).or_else(|| self.anchors.get(&markdown::slug(&k))) {
@@ -1111,7 +1121,10 @@ impl Preview {
             return None;
         }
         let low = link.to_ascii_lowercase();
-        (low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:")).then(|| link.to_string())
+        if low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:") {
+            return Some(Follow::Url(link.to_string()));
+        }
+        md_link::resolve(&self.base, link).map(Follow::Local)
     }
 
     /// Doppio click: seleziona la parola.

@@ -5,6 +5,7 @@ pub mod encoding;
 pub mod format;
 pub mod mark;
 pub mod markdown;
+pub mod md_link;
 pub mod md_view;
 pub mod search;
 pub mod syntax;
