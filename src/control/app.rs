@@ -2085,6 +2085,7 @@ impl App {
         if let Some(p) = self.focused() {
             p.focus_event(false);
         }
+        self.explorer.release_keyboard();
         let target = self.tabs[self.active].layout.focus;
         let axis = self.split_axis(target);
         self.place_new_pane(target, axis, id);
@@ -2177,6 +2178,7 @@ impl App {
         if let Some(p) = self.focused() {
             p.focus_event(false);
         }
+        self.explorer.release_keyboard();
         let tab = &mut self.tabs[self.active];
         if !tab.deck_switch(id) {
             return;
@@ -2450,6 +2452,7 @@ impl App {
         if idx >= self.tabs.len() {
             return false;
         }
+        self.explorer.release_keyboard();
         if idx != self.active {
             let docs = self.explorer.doc_set();
             let root = self.tabs[idx].cwd.clone();
@@ -2503,6 +2506,7 @@ impl App {
     }
 
     fn set_focus(&mut self, id: PaneId) {
+        self.explorer.release_keyboard();
         if self.tabs[self.active].layout.focus == id {
             return;
         }

@@ -412,4 +412,16 @@ mod tests {
         assert!(ex.document_path().is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Il fuoco passa a un terminale da tastiera: l'albero non intercetta piu Ctrl+X.
+    #[test]
+    fn release_keyboard_stops_tree_shortcuts() {
+        let (dir, mut ex) = setup("release");
+        ex.tree_focus = true;
+        ex.focus = true;
+        ex.release_keyboard();
+        assert!(!ex.tree_focus && !ex.focus);
+        assert_eq!(ex.tree_shortcut(0x58), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -567,6 +567,15 @@ impl Explorer {
         true
     }
 
+    /// Il fuoco passa a un terminale per altra via (tastiera, tab, workspace): editor e albero
+    /// rilasciano la tastiera, cosi Ctrl+S / Ctrl+X vanno al terminale e non al file.
+    pub fn release_keyboard(&mut self) {
+        self.tree_focus = false;
+        if self.focus {
+            self.blur();
+        }
+    }
+
     fn blur(&mut self) {
         self.focus = false;
         self.creating = None;
