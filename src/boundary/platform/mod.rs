@@ -11,7 +11,8 @@
 //!   come trascinata per la barra del titolo), `move_client_to`, `set_opacity`,
 //!   `screen_to_client_dip`/`client_dip_to_screen`, `cursor_screen_pos`; lo spostamento di una
 //!   finestra col ciclo del sistema arriva come `Event::MoveStart`, `Event::Moving` (mouse in
-//!   pixel dello schermo) e `Event::MoveEnd { canceled }` (Esc).
+//!   pixel dello schermo) e `Event::MoveEnd { canceled }` (Esc). `Window::caret_blink_ms()` dà la
+//!   durata di una fase del cursore lampeggiante secondo il sistema (`None` = non lampeggiare).
 //! - [`pty`]: processi in una pseudo console (`Pty`, `Spawn`, `Job`).
 //! - [`clipboard`]: testo negli appunti.
 //! - [`browser`]: pannello del browser di debug.

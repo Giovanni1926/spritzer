@@ -90,6 +90,8 @@ const SESSION_MON_TIMER: usize = 0x534D;
 /// Timer che raggruppa le notifiche del file system prima di rileggere l'albero.
 const FS_TIMER: usize = 0x5F53;
 const FS_DELAY_MS: u32 = 250;
+/// Timer del lampeggio del cursore disegnato (src/boundary/ui/blink.rs).
+const BLINK_TIMER: usize = 0x5F42;
 const STATUS_H: f32 = 22.0;
 const TAB_H: f32 = 28.0;
 /// Altezza della riga «WORKSPACE» (etichetta e pulsante «/») in cima alla colonna sinistra.
@@ -269,6 +271,8 @@ struct App {
     dock: dock_glue::Dock,
     /// Periodo corrente del timer di auto-refresh delle sessioni SQL (`None` = fermo).
     sql_mon_ms: Option<u32>,
+    /// Periodo del timer del lampeggio del cursore (`None` = fermo).
+    blink_ms: Option<u32>,
     /// Schermata di primo avvio (src/boundary/ui/welcome.rs, src/control/app/welcome_glue.rs).
     welcome: crate::boundary::ui::welcome::Welcome,
     /// Foglio delle scorciatoie aperto (src/boundary/ui/shortcuts.rs, src/control/app/shortcuts_glue.rs).
@@ -285,6 +289,22 @@ impl Handler for App {
     }
 
     fn handle(&mut self, ev: Event) -> Reply {
+        // Un tasto o un click riaccende il cursore disegnato e riparte il conteggio del lampeggio.
+        if matches!(ev, Event::KeyDown { .. } | Event::Char { .. } | Event::MouseDown { .. } | Event::ImeComposition(_) | Event::ImeChar(_)) {
+            self.blink_input();
+        }
+        let paint = matches!(ev, Event::Paint);
+        let reply = self.handle_ev(ev);
+        // Dopo un disegno si sa se qualche campo ha il suo cursore con il focus: il timer segue.
+        if paint {
+            self.sync_blink_timer();
+        }
+        reply
+    }
+}
+
+impl App {
+    fn handle_ev(&mut self, ev: Event) -> Reply {
         // Eventi delle finestre con un documento staccato (src/control/app/dock_glue.rs).
         if let Some(r) = self.dock_route(&ev) {
             return r;
@@ -431,6 +451,16 @@ impl App {
                 self.win.kill_timer(FRAME_TIMER);
                 self.invalidate();
             }
+            BLINK_TIMER => {
+                if !crate::boundary::ui::blink::tick() {
+                    self.win.kill_timer(BLINK_TIMER);
+                    self.blink_ms = None;
+                }
+                // Ridisegno del cursore (anche nelle finestre staccate); il disegno è solo
+                // quello dei campi, non si ricalcola altro.
+                self.invalidate();
+                self.dock_invalidate();
+            }
             TIMER_PROMPT => self.on_prompt_timer(),
             SESSION_MON_TIMER => {
                 if self.explorer.on_sql_sessions_tick() {
@@ -525,6 +555,29 @@ impl App {
 }
 
 impl App {
+    /// Tasto o click: cursore acceso e, se il timer del lampeggio gira, riparte da capo.
+    fn blink_input(&mut self) {
+        crate::boundary::ui::blink::input();
+        if let Some(ms) = self.blink_ms {
+            self.win.set_timer(BLINK_TIMER, ms);
+        }
+    }
+
+    /// Il timer del lampeggio gira solo se un campo di testo ha il focus (ha disegnato il suo
+    /// cursore), Windows chiede di lampeggiare e l'ultimo input è recente.
+    fn sync_blink_timer(&mut self) {
+        use crate::boundary::ui::blink;
+        blink::set_period(Window::caret_blink_ms());
+        let want = if blink::wants_timer() { blink::period() } else { None };
+        if want != self.blink_ms {
+            self.blink_ms = want;
+            match want {
+                Some(ms) => self.win.set_timer(BLINK_TIMER, ms),
+                None => self.win.kill_timer(BLINK_TIMER),
+            }
+        }
+    }
+
     fn sync_sql_sessions_timer(&mut self) {
         let want = self.explorer.sql_sessions_poll_ms();
         if want != self.sql_mon_ms {
