@@ -12,6 +12,7 @@ use crate::boundary::ui::form::{EditKey, LineEdit};
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::control::workspace::Program;
 use crate::entity::agent_env::{self, AgentEnv, EnvVar, ErrorKind, ParseError, Target};
+use crate::entity::onboarding::HintEvent;
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::{PaneId, Rect};
 use crate::entity::theme::Theme;
@@ -130,6 +131,7 @@ impl App {
         self.env.reveal.clear();
         self.env_save();
         self.invalidate();
+        self.fire_hint(HintEvent::EnvRestart);
     }
 
     fn env_save(&mut self) {

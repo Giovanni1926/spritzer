@@ -270,6 +270,8 @@ struct App {
     tip: tooltip::Tip,
     /// Id del suggerimento una tantum mostrato ora (src/control/app/hints_glue.rs).
     hint_open: Option<&'static str>,
+    /// Ultimo input nel pane attivo: pane e istante (attesa di 3 s prima di un suggerimento).
+    hint_last_input: Option<(u32, std::time::Instant)>,
     /// Finestre con un documento staccato (src/control/app/dock_glue.rs).
     dock: dock_glue::Dock,
     /// Periodo corrente del timer di auto-refresh delle sessioni SQL (`None` = fermo).

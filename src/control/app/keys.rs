@@ -49,6 +49,7 @@ impl App {
         if bytes.is_empty() {
             return;
         }
+        self.note_input();
         if let Some(p) = self.focused_mut() {
             p.vt.scroll_to_bottom();
             // Scrivere toglie la selezione (come negli altri terminali).

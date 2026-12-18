@@ -10,7 +10,8 @@ use crate::boundary::ui::tooltip::{self as ui_tip, Bubble};
 use crate::control::workspace;
 use crate::entity::i18n::tr;
 use crate::entity::layout::Rect;
-use crate::entity::onboarding::Hint;
+use crate::entity::onboarding::{ActiveHints, Hint, HintEvent, LastInput, next_hint};
+use std::time::Instant;
 
 /// Testo (italiano, tradotto da `tr`) di un suggerimento, per id.
 pub(super) fn hint_text(id: &str) -> &'static str {
@@ -38,7 +39,46 @@ pub(super) fn anchor_gone(anchor: Option<Rect>) -> bool {
     anchor.is_none_or(|r| r.w <= 0.0 || r.h <= 0.0 || !r.x.is_finite() || !r.y.is_finite())
 }
 
+/// Ultimo input come lo vuole il modello: pane e tempo trascorso fino a `now`.
+pub(super) fn last_input_at(last: Option<(u32, Instant)>, now: Instant) -> Option<LastInput> {
+    last.map(|(pane, at)| LastInput::new(pane, now.saturating_duration_since(at)))
+}
+
 impl App {
+    /// Registra un input dell'utente nel pane attivo (per l'attesa prima di un suggerimento).
+    pub(super) fn note_input(&mut self) {
+        let focus = self.tabs[self.active].layout.focus;
+        self.hint_last_input = Some((focus.0, Instant::now()));
+    }
+
+    /// Suggerimenti disponibili ora: l'ancora c'è e la condizione dell'evento è vera.
+    fn hints_available(&self) -> Vec<&'static str> {
+        crate::entity::onboarding::HINTS
+            .iter()
+            .map(|h| h.id)
+            .filter(|id| {
+                self.hint_anchor(id).is_some()
+                    && match *id {
+                        "first-agent" => !self.sidebar_entries().is_empty(),
+                        "first-blocked" => self.panes.values().any(|p| p.state.as_deref() == Some("blocked")),
+                        "second-workspace" => self.tabs.len() >= 2,
+                        _ => true,
+                    }
+            })
+            .collect()
+    }
+
+    /// Un evento che può far comparire un suggerimento: lo mostra se il modello lo consente
+    /// (interruttore, uno alla volta, non visto, nessun input recente nel pane attivo).
+    pub(super) fn fire_hint(&mut self, event: HintEvent) {
+        let available = self.hints_available();
+        let active = ActiveHints { enabled: self.config.hints, open: self.hint_open, available: &available, active_pane: Some(self.tabs[self.active].layout.focus.0) };
+        let last = last_input_at(self.hint_last_input, Instant::now());
+        if let Some(h) = next_hint(event, &self.config.hints_seen, &active, last) {
+            self.open_hint(h);
+        }
+    }
+
     /// Rettangolo (DIP) a cui punta il suggerimento `id`, `None` se in questo momento non c'è
     /// (colonna nascosta, nessun divisore, pane chiuso...).
     pub(super) fn hint_anchor(&self, id: &str) -> Option<Rect> {
@@ -155,6 +195,20 @@ mod tests {
             assert!(t.chars().count() <= 3 * 37 + 20, "{} troppo lungo: {}", h.id, t.chars().count());
         }
         assert_eq!(hint_text("sconosciuto"), "");
+    }
+
+    #[test]
+    fn last_input_age_is_measured_from_now() {
+        use std::time::Duration;
+        let t0 = Instant::now();
+        assert_eq!(last_input_at(None, t0), None);
+        let li = last_input_at(Some((4, t0)), t0 + Duration::from_secs(2)).unwrap();
+        assert_eq!((li.pane, li.age), (Some(4), Duration::from_secs(2)));
+        assert!(li.is_writing_in(Some(4)));
+        let li = last_input_at(Some((4, t0)), t0 + Duration::from_secs(3)).unwrap();
+        assert!(!li.is_writing_in(Some(4)));
+        // Orologio che torna indietro: eta' zero, non panico.
+        assert_eq!(last_input_at(Some((4, t0 + Duration::from_secs(1))), t0).unwrap().age, Duration::ZERO);
     }
 
     #[test]
