@@ -66,6 +66,9 @@ impl App {
     /// browser), editor, prefisso `Ctrl+B`, scorciatoie dirette e infine il terminale.
     /// Restituisce se il tasto è stato consumato.
     pub(super) fn on_key_down(&mut self, vk: u16) -> bool {
+        if self.hint_key(vk) {
+            return true;
+        }
         if self.key_drags(vk) {
             return true;
         }

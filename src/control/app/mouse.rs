@@ -349,6 +349,9 @@ impl App {
     /// explorer, barra delle tab, colonna di sinistra, colonna AGENTI, intestazioni dei pane,
     /// pane.
     pub(super) fn on_click(&mut self, x: f32, y: f32) {
+        if self.hint_click(x, y) {
+            return;
+        }
         if self.rename.is_some() && self.header_at(x, y) != self.rename.as_ref().map(|r| r.id) {
             self.commit_rename();
         }

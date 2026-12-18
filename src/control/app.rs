@@ -30,6 +30,7 @@ mod browser_panel;
 mod drop_glue;
 mod conn_editor;
 mod env_glue;
+mod hints_glue;
 mod file_finder_glue;
 mod finder_hooks;
 mod index_glue;
@@ -265,6 +266,8 @@ struct App {
     ssh_upload: ssh_upload::UploadState,
     /// Tooltip dei pulsanti (src/control/app/tooltip.rs).
     tip: tooltip::Tip,
+    /// Id del suggerimento una tantum mostrato ora (src/control/app/hints_glue.rs).
+    hint_open: Option<&'static str>,
     /// Finestre con un documento staccato (src/control/app/dock_glue.rs).
     dock: dock_glue::Dock,
     /// Periodo corrente del timer di auto-refresh delle sessioni SQL (`None` = fermo).
