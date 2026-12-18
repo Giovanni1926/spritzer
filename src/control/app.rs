@@ -15,10 +15,12 @@ use crate::boundary::ui::menu::OpenMenu;
 use crate::control::input::{Event, Handler, Mods, Reply, Wake};
 use crate::control::pty::Inbox;
 use crate::control::workspace::{self, Tab};
+use crate::entity::chrome::{TAB_CLOSE_W, tab_close_rect};
 use crate::entity::config::Config;
 use crate::entity::keymap::Keymap;
 use crate::entity::layout::PaneId;
-use crate::entity::theme::Theme;
+use crate::entity::term::exit::start_failure;
+use crate::entity::theme::{Theme, state_color};
 use libghostty_vt::key;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -65,9 +67,8 @@ mod settings_glue;
 
 pub use startup::run;
 use menus::MenuCtx;
-use paint::{state_color, tab_close_rect};
 use panes::{PaneIo, PaneState, apply_theme_to};
-use startup::{host_threads, sandbox_mount, start_failure};
+use startup::{host_threads, sandbox_mount};
 
 /// Un programma che esce con un errore entro questo tempo non è riuscito ad avviarsi.
 const START_FAIL: Duration = Duration::from_secs(5);
@@ -110,8 +111,6 @@ const MIN_NEW_ROWS: f32 = 8.0;
 const MORE_W: f32 = 44.0;
 /// Spazio fra due tab.
 const TAB_GAP: f32 = 4.0;
-/// Zona della «×» in fondo a ogni tab della barra in alto.
-const TAB_CLOSE_W: f32 = 14.0;
 /// Caratteri al massimo nell'etichetta di una piccola tab del riquadro in background.
 const DECK_NAME_MAX: usize = 16;
 const MENU_W: f32 = 20.0;

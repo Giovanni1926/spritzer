@@ -12,7 +12,7 @@ use super::ime::Composition;
 use super::links::LinkHover;
 use super::symbol_glue::SymbolUi;
 use super::text_finder_glue::TextFinderUi;
-use super::{App, GAP, MENU_W, PLUS_W, PaneState, SETTINGS_PAGES, SETTINGS_PAGE_WORKSPACE, STATUS_H, TAB_CLOSE_W, TAB_H, WS_BTN_W, browser_panel, conn_editor, drop_glue, finder_hooks, index_glue, index_queue_glue, search, selection, ssh_upload, update_glue};
+use super::{App, GAP, MENU_W, PLUS_W, PaneState, SETTINGS_PAGES, SETTINGS_PAGE_WORKSPACE, STATUS_H, TAB_H, WS_BTN_W, browser_panel, conn_editor, drop_glue, finder_hooks, index_glue, index_queue_glue, search, selection, ssh_upload, update_glue};
 use crate::boundary::platform::browser;
 use crate::boundary::platform::gfx::{Draw, hex, rgb};
 use crate::boundary::system::usage;
@@ -22,9 +22,10 @@ use crate::boundary::ui::launcher::Launcher;
 use crate::boundary::ui::menu::OpenMenu;
 use crate::control::workspace::{self, SidebarState};
 use crate::entity::agent_env::AgentEnv;
+use crate::entity::chrome::tab_close_rect;
 use crate::entity::geom::Color;
 use crate::entity::layout::{PaneId, Rect};
-use crate::entity::theme::Theme;
+use crate::entity::theme::{Theme, state_color};
 use std::collections::HashMap;
 
 /// Colonna di sinistra: riga «WORKSPACE», lettera della striscia compressa, selettore.
@@ -738,20 +739,5 @@ fn draw_overlays(d: &mut Draw, t: &Theme, v: &Overlays) {
     // Tooltip del pulsante sotto il mouse (src/control/app/tooltip.rs), anche sopra i menu.
     if let Some((r, text)) = &v.tip {
         crate::boundary::ui::tooltip::draw(d, t, *r, text);
-    }
-}
-
-/// Zona della «×» in fondo alla tab `r` della barra in alto.
-pub(super) fn tab_close_rect(r: Rect) -> Rect {
-    Rect::new(r.x + r.w - TAB_CLOSE_W - 3.0, r.y, TAB_CLOSE_W, r.h)
-}
-
-pub(super) fn state_color(t: &Theme, state: Option<&str>) -> Option<crate::entity::geom::Color> {
-    match state {
-        Some("blocked") => Some(hex(t.err)),
-        Some("working") => Some(hex(t.warn)),
-        Some("done") => Some(hex(t.ok)),
-        Some("error") => Some(hex(t.err)),
-        _ => None,
     }
 }

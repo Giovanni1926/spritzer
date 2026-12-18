@@ -6,6 +6,7 @@ use crate::boundary::platform::{browser, clipboard};
 use crate::boundary::ui::header::RenameKey;
 use crate::control::input::{Mods, Reply};
 use crate::entity::keymap::{Action, Chord};
+use crate::entity::keys;
 use crate::entity::layout::{Axis, Dir};
 use libghostty_vt::key;
 use libghostty_vt::terminal::Mode;
@@ -359,7 +360,7 @@ impl App {
         // Ctrl+S e Ctrl+X in una ConPTY: da 0x13/0x18 nudi conhost non ricostruisce il tasto
         // (Claude Code li ignora), quindi si manda l'evento completo in win32-input-mode
         // (pressione e rilascio), come Windows Terminal. La sandbox Linux non è ConPTY.
-        if ctrl && !alt && let Some(seq) = win32_ctrl_seq(vk, shift) {
+        if ctrl && !alt && let Some(seq) = keys::win32_ctrl_seq(vk, shift) {
             let focus = self.tabs[self.active].layout.focus;
             if self.panes.get(&focus).is_some_and(|p| matches!(p.pty, PaneIo::Pty(_))) {
                 self.send_input(&seq);
@@ -368,7 +369,7 @@ impl App {
             }
         }
         // Tasti speciali codificati da libghostty-vt (rispetta app-cursor, kitty, ecc.).
-        let Some(k) = (if shift_enter { Some(key::Key::Enter) } else { special_key(vk, shift) }) else { return false };
+        let Some(k) = (if shift_enter { Some(key::Key::Enter) } else { keys::special_key(vk, shift) }) else { return false };
         let mut mods = key::Mods::empty();
         if ctrl {
             mods |= key::Mods::CTRL;
@@ -782,52 +783,5 @@ impl App {
             p.vt.scroll_to_row(row as usize);
             p.vt.refresh();
         }
-    }
-}
-
-/// Ctrl+S / Ctrl+X come sequenze win32-input-mode `CSI Vk;Sc;Uc;Kd;Cs;Rc _` (pressione e
-/// rilascio): Vk codice virtuale, Sc scan code, Uc carattere (il controllo C0), Cs stato dei
-/// modificatori (0x8 Ctrl sinistro, 0x10 Shift). `None` per gli altri tasti.
-pub(super) fn win32_ctrl_seq(vk: u16, shift: bool) -> Option<Vec<u8>> {
-    let (sc, uc) = match vk {
-        0x53 => (0x1F, 0x13), // S
-        0x58 => (0x2D, 0x18), // X
-        _ => return None,
-    };
-    let cs = 0x8 | if shift { 0x10 } else { 0 };
-    Some(format!("\x1b[{vk};{sc};{uc};1;{cs};1_\x1b[{vk};{sc};{uc};0;{cs};1_").into_bytes())
-}
-
-pub(super) fn special_key(vk: u16, shift: bool) -> Option<key::Key> {
-    use crate::entity::keys::*;
-    use key::Key as K;
-    const F: [K; 12] = [K::F1, K::F2, K::F3, K::F4, K::F5, K::F6, K::F7, K::F8, K::F9, K::F10, K::F11, K::F12];
-    Some(match vk {
-        VK_LEFT => K::ArrowLeft,
-        VK_UP => K::ArrowUp,
-        VK_RIGHT => K::ArrowRight,
-        VK_DOWN => K::ArrowDown,
-        VK_HOME => K::Home,
-        VK_END => K::End,
-        VK_PRIOR => K::PageUp,
-        VK_NEXT => K::PageDown,
-        VK_INSERT => K::Insert,
-        VK_DELETE => K::Delete,
-        VK_TAB if shift => K::Tab,
-        VK_F1..=VK_F12 => F[(vk - VK_F1) as usize],
-        _ => return None,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::win32_ctrl_seq;
-
-    /// Ctrl+S e Ctrl+X diventano pressione e rilascio in win32-input-mode; gli altri tasti no.
-    #[test]
-    fn ctrl_s_x_as_win32_input() {
-        assert_eq!(win32_ctrl_seq(0x53, false).unwrap(), b"\x1b[83;31;19;1;8;1_\x1b[83;31;19;0;8;1_");
-        assert_eq!(win32_ctrl_seq(0x58, true).unwrap(), b"\x1b[88;45;24;1;24;1_\x1b[88;45;24;0;24;1_");
-        assert!(win32_ctrl_seq(0x52, false).is_none());
     }
 }

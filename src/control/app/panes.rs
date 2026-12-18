@@ -10,7 +10,7 @@ use crate::boundary::system::usage;
 use crate::boundary::ui::header::{self, Rename};
 use crate::control::pty::Event as PtyEvent;
 use crate::control::workspace::{self, Program};
-use crate::entity::layout::{Axis, Layout, PaneId};
+use crate::entity::layout::{self, Axis, Layout, PaneId};
 use crate::entity::term::osc::Report;
 use crate::entity::term::pane::VtPane;
 use crate::entity::term::prompt::{self, Infer};
@@ -289,10 +289,7 @@ impl App {
     /// largo che alto, sotto altrimenti.
     pub(super) fn split_axis(&self, target: PaneId) -> Axis {
         let rect = self.tabs[self.active].layout.rects(self.pane_area(), GAP).into_iter().find(|(p, _)| *p == target).map(|(_, r)| r);
-        match rect {
-            Some(r) if r.h > r.w => Axis::Horizontal,
-            _ => Axis::Vertical,
-        }
+        rect.map_or(Axis::Vertical, layout::split_axis)
     }
 
     /// «Mostra i terminali in background»: porta nella pagina il riquadro con il primo terminale
@@ -391,10 +388,7 @@ impl App {
         let Some((_, r)) = layout.rects(self.pane_area(), GAP).into_iter().find(|(p, _)| *p == target) else { return true };
         let min_w = MIN_NEW_COLS * self.renderer.cell_w + 4.0;
         let min_h = header::HEADER_H + MIN_NEW_ROWS * self.renderer.cell_h + 2.0;
-        match axis {
-            Axis::Vertical => (r.w - GAP) / 2.0 >= min_w && r.h >= min_h,
-            Axis::Horizontal => r.w >= min_w && (r.h - GAP) / 2.0 >= min_h,
-        }
+        layout::split_fits(r, axis, GAP, min_w, min_h)
     }
 
     pub(super) fn remove_pane(&mut self, id: PaneId) {

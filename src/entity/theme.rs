@@ -399,6 +399,18 @@ pub fn index_of(name: &str) -> usize {
     THEMES.iter().position(|t| t.name.eq_ignore_ascii_case(name)).unwrap_or(0)
 }
 
+/// Colore dello stato di un agente (pallino, bordo del pane): `None` se è inattivo o sconosciuto.
+pub fn state_color(t: &Theme, state: Option<&str>) -> Option<crate::entity::geom::Color> {
+    use crate::entity::geom::hex;
+    match state {
+        Some("blocked") => Some(hex(t.err)),
+        Some("working") => Some(hex(t.warn)),
+        Some("done") => Some(hex(t.ok)),
+        Some("error") => Some(hex(t.err)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -464,5 +476,18 @@ mod tests {
             // La selezione si distingue dallo sfondo in tutti i temi.
             assert_ne!(t.selection(), t.bg, "{}", t.name);
         }
+    }
+
+    /// In attesa ed errore in rosso, al lavoro in arancione, finito in verde; il resto senza colore.
+    #[test]
+    fn state_colors() {
+        use crate::entity::geom::hex;
+        let t = &THEMES[0];
+        assert_eq!(state_color(t, Some("blocked")), Some(hex(t.err)));
+        assert_eq!(state_color(t, Some("error")), Some(hex(t.err)));
+        assert_eq!(state_color(t, Some("working")), Some(hex(t.warn)));
+        assert_eq!(state_color(t, Some("done")), Some(hex(t.ok)));
+        assert_eq!(state_color(t, Some("idle")), None);
+        assert_eq!(state_color(t, None), None);
     }
 }

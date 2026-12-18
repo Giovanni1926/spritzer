@@ -25,9 +25,10 @@ girano.
 | Modulo | Contenuto |
 |---|---|
 | `geom` | `Rect` e `Color` in DIP, `hex`/`rgb` |
-| `layout` | albero degli split stile tmux |
-| `theme`, `config`, `keymap`, `keys` | temi, `config.toml`, scorciatoie e codici dei tasti |
-| `term` | stato VT di un pane (libghostty-vt, portabile), scanner OSC, copy mode, riconoscimento dell'attesa input |
+| `chrome` | geometria fissa della cornice: «×» delle tab, «✕» del pannello impostazioni |
+| `layout` | albero degli split stile tmux; asse e spazio per dividere un pane |
+| `theme`, `config`, `keymap`, `keys` | temi e colore dello stato di un agente, `config.toml`, scorciatoie, codici dei tasti e loro codifica per il terminale (tasti speciali, Ctrl+S/Ctrl+X in win32-input-mode) |
+| `term` | stato VT di un pane (libghostty-vt, portabile), scanner OSC, copy mode, riconoscimento dell'attesa input, messaggio di avvio non riuscito |
 | `text` | buffer dell'editor, evidenziazione sintattica, parser Markdown |
 | `file_tree` | albero dei file dell'explorer |
 | `ssh` | connessioni SSH salvate e gruppi, argomenti di `ssh` e `scp`, lettura di `~/.ssh/config` |
@@ -57,7 +58,7 @@ aiuti di tutti (`invalidate`, `dip`, `client_dip`, `focused`, `eat_char`).
 
 | File in `src/control/app/` | Contenuto |
 |---|---|
-| `startup` | `run` (finestra e `App` iniziale), `start`, messaggio di avvio non riuscito, cartella montata e thread per la sandbox |
+| `startup` | `run` (finestra e `App` iniziale), `start`, cartella montata e thread per la sandbox |
 | `paint` | disegno della finestra, una funzione per zona: colonna di sinistra, barra delle tab, colonna AGENTI, pane, barra di stato, pulsanti in alto, pannelli, popup e menu sopra tutto |
 | `keys` | tasti e caratteri: catena di gestori per chi ha il focus, azioni della keymap per gruppo, input e incolla al pane, ricerca nel terminale |
 | `mouse` | pressione, rilascio, movimento, click, tasto destro e rotella divisi per zona; cursore; trascinamento dei divisori e del bordo della colonna di sinistra |

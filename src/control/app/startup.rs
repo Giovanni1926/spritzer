@@ -1,5 +1,5 @@
 //! Avvio di spritzer: `run` (finestra, configurazione, thread, ciclo dei messaggi), primo avvio dei
-//! pane, riconoscimento di un avvio non riuscito, thread dell'host e cartelle della sandbox.
+//! pane, thread dell'host e cartelle della sandbox.
 
 use super::{App, ICON_SCALE_MAX, ICON_SCALE_MIN, browser_panel, general_settings, git_glue, index_glue, sql_settings, ssh_settings, ssh_upload, subagent_glue, tooltip, ws_settings};
 use crate::boundary::platform::browser;
@@ -28,17 +28,6 @@ impl App {
         self.apply_ws_encoding();
         self.relayout();
     }
-}
-
-/// Messaggio per un programma uscito subito con il codice `code`, con le ultime righe che ha
-/// scritto; `None` se è uscito senza errori.
-pub(super) fn start_failure(code: u32, rows: &[String]) -> Option<String> {
-    if code == 0 {
-        return None;
-    }
-    let text: Vec<&str> = rows.iter().map(|r| r.trim()).filter(|r| !r.is_empty()).collect();
-    let tail = text[text.len().saturating_sub(12)..].join("\n");
-    Some(crate::entity::i18n::fill("Il programma si è chiuso subito (codice {}).\n\n{}", &[&code.to_string(), &tail]).trim_end().to_string())
 }
 
 pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), String> {

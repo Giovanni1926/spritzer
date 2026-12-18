@@ -3,6 +3,7 @@
 
 use super::{App, EXPLORER_SCALE_MAX, EXPLORER_SCALE_MIN, SETTINGS_PAGES, SETTINGS_PAGE_GENERAL, SETTINGS_PAGE_WORKSPACE, conn_editor};
 use crate::boundary::platform::browser;
+use crate::entity::chrome;
 use crate::entity::layout::Rect;
 
 impl App {
@@ -99,11 +100,6 @@ impl App {
         Rect::new((w - pw) / 2.0, ((h - ph) / 2.0).max(10.0), pw, ph)
     }
 
-    /// Pulsante ✕ in alto a destra del pannello impostazioni.
-    pub(super) fn settings_close_rect(r: Rect) -> Rect {
-        Rect::new(r.x + r.w - 40.0, r.y + 12.0, 30.0, 30.0)
-    }
-
     pub(super) fn settings_click(&mut self, x: f32, y: f32, double: bool) {
         let r = self.settings_rect();
         if !r.contains(x, y) {
@@ -112,7 +108,7 @@ impl App {
             self.invalidate();
             return;
         }
-        if Self::settings_close_rect(r).contains(x, y) {
+        if chrome::settings_close_rect(r).contains(x, y) {
             self.conn_leave();
             self.settings = None;
             self.invalidate();
