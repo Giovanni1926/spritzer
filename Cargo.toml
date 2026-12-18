@@ -1,6 +1,6 @@
 [package]
 name = "spritzer"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 description = "Native multiplexer for terminals and coding agents (Windows: ConPTY + Direct2D)"
 license = "Apache-2.0"
