@@ -35,7 +35,11 @@ pub enum Hit {
 impl Bar {
     /// `None` se il contenuto non eccede (barra invisibile).
     pub fn new(vertical: bool, track: Rect, view: f32, max: f32, scroll: f32) -> Option<Bar> {
-        (max > 0.0 && view > 0.0).then_some(Bar { vertical, track, view, max, scroll: scroll.clamp(0.0, max) })
+        if max > 0.0 && view > 0.0 {
+            Some(Bar { vertical, track, view, max, scroll: scroll.clamp(0.0, max) })
+        } else {
+            None
+        }
     }
 
     fn start(&self) -> f32 {
@@ -132,6 +136,8 @@ mod tests {
     #[test]
     fn nessuna_barra_senza_eccesso() {
         assert!(Bar::new(true, Rect::new(0.0, 0.0, 10.0, 100.0), 100.0, 0.0, 0.0).is_none());
+        // Contenuto più piccolo della vista (max negativo, es. finestra allargata): None senza panic.
+        assert!(Bar::new(false, Rect::new(0.0, 0.0, 100.0, 10.0), 100.0, -512.0, 0.0).is_none());
     }
 
     #[test]
