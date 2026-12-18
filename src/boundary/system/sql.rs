@@ -45,6 +45,10 @@ pub mod trace;
 #[path = "sql_oracle_native.rs"]
 mod oracle_native;
 
+/// Esecuzione sincrona di uno script fuori dall'app (CLI e server MCP), sugli stessi thread.
+#[path = "sql_exec.rs"]
+pub mod exec;
+
 /// Comando da eseguire con `cmd /c` per aprire la CLI della connessione `name`: la riga
 /// scritta in `cli`, altrimenti quella costruita dal profilo del motore. Vuoto se non c'è (si
 /// apre la shell). Con cmd funzionano anche gli shim `.cmd` e un eseguibile mancante dà il
@@ -307,8 +311,19 @@ fn ensure_worker(workers: &mut HashMap<String, Worker>, name: &str, connect: Opt
     let Some(cs) = connect else { return Err("connessione non aperta".into()) };
     let (tx, rx) = channel();
     let generation = NEXT.fetch_add(1, Ordering::Relaxed);
-    let owned = name.to_string();
     trace::note(name, &crate::entity::i18n::fill("avvio del thread della connessione: {}", &[&crate::entity::sql_trace::endpoint(&cs)]));
+    let (body, grace) = worker_body(name, generation, cs, rx);
+    std::thread::Builder::new().name(format!("sql-{name}")).stack_size(STACK).spawn(body).map_err(|e| e.to_string())?;
+    workers.insert(name.to_string(), Worker { generation, tx, grace });
+    Ok(())
+}
+
+/// Corpo del thread di una connessione secondo la stringa `cs` (password compresa): SQLite
+/// incorporato (`sqlite:percorso`), Oracle con il driver in Rust o ODBC; e l'attesa dopo «Annulla»
+/// prima di abbandonarla. Il corpo esegue i comandi di `rx` finché arriva `Cmd::Close` o il canale
+/// si chiude.
+fn worker_body(name: &str, generation: u64, cs: String, rx: Receiver<Cmd>) -> (Box<dyn FnOnce() + Send>, std::time::Duration) {
+    let owned = name.to_string();
     let native = oracle_native::is_oracle(&cs);
     let grace = if native { ORACLE_GRACE } else { CANCEL_GRACE };
     let body: Box<dyn FnOnce() + Send> = match crate::entity::sql_catalog::sqlite_path(&cs).map(PathBuf::from) {
@@ -316,9 +331,7 @@ fn ensure_worker(workers: &mut HashMap<String, Worker>, name: &str, connect: Opt
         None if native => Box::new(move || oracle_native::worker(owned, generation, cs, rx)),
         None => Box::new(move || worker(owned, generation, cs, rx)),
     };
-    std::thread::Builder::new().name(format!("sql-{name}")).stack_size(STACK).spawn(body).map_err(|e| e.to_string())?;
-    workers.insert(name.to_string(), Worker { generation, tx, grace });
-    Ok(())
+    (body, grace)
 }
 
 /// Accoda `cmd` (del lavoro `job`) al thread della connessione `name`, già nel registro.
@@ -1140,6 +1153,40 @@ fn try_connect(conn_str: &str) -> Result<String, String> {
 /// Chiave della password di una connessione nella Gestione credenziali.
 pub fn secret_key(name: &str) -> String {
     format!("spritzer:sql:{}", name.trim())
+}
+
+/// Perché non c'è la stringa di connessione completa di una connessione.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoConnect {
+    /// La connessione non ha né un driver né un DSN (né un file SQLite o un server Oracle).
+    Incomplete,
+    /// Serve una password: non è nella Gestione credenziali e non è stata data.
+    NoPassword,
+}
+
+impl NoConnect {
+    pub fn message(&self) -> &'static str {
+        match self {
+            NoConnect::Incomplete => crate::entity::i18n::tr("La connessione non ha né un driver né un DSN: completala nelle impostazioni (scheda SQL)."),
+            NoConnect::NoPassword => crate::entity::i18n::tr("Nessuna password salvata per la connessione: salvala nelle impostazioni (scheda SQL)."),
+        }
+    }
+}
+
+/// Stringa di connessione completa di `conn`, password compresa se serve: dalla Gestione
+/// credenziali, altrimenti da `ask` (che può chiederla all'utente o non darla).
+pub fn connect_string(conn: &crate::entity::sql::SqlConnection, ask: impl FnOnce() -> Option<String>) -> Result<String, NoConnect> {
+    let mut cs = conn.connection_string();
+    if cs.is_empty() {
+        return Err(NoConnect::Incomplete);
+    }
+    if conn.needs_password() {
+        let saved = crate::boundary::platform::secrets::get(&secret_key(&conn.name));
+        let pwd = saved.or_else(ask).ok_or(NoConnect::NoPassword)?;
+        cs.push(';');
+        cs.push_str(&crate::entity::sql::password_attr(&pwd));
+    }
+    Ok(cs)
 }
 
 // ---------- connessione ricordata per file ----------

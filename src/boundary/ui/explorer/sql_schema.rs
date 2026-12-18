@@ -173,23 +173,17 @@ pub fn connect_string(conn: &SqlConnection, ask: Option<(Window, &Theme)>) -> Re
     if runner::is_open(name) {
         return Ok(None);
     }
-    let mut cs = conn.connection_string();
-    if cs.is_empty() {
-        return Err(tr("La connessione non ha né un driver né un DSN: completala nelle impostazioni (scheda SQL).").into());
+    let ask = || {
+        let (w, t) = ask?;
+        let colors = PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err };
+        let label = fill("Password di «{}» per la connessione «{}»", &[conn.user.trim(), name]);
+        w.prompt_secret("SQL", &label, colors)
+    };
+    match runner::connect_string(conn, ask) {
+        Ok(cs) => Ok(Some(cs)),
+        Err(runner::NoConnect::NoPassword) => Err(String::new()),
+        Err(e) => Err(e.message().into()),
     }
-    if conn.needs_password() {
-        let saved = crate::boundary::platform::secrets::get(&runner::secret_key(name));
-        let pwd = saved.or_else(|| {
-            let (w, t) = ask?;
-            let colors = PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err };
-            let label = fill("Password di «{}» per la connessione «{}»", &[conn.user.trim(), name]);
-            w.prompt_secret("SQL", &label, colors)
-        });
-        let Some(pwd) = pwd else { return Err(String::new()) };
-        cs.push(';');
-        cs.push_str(&password_attr(&pwd));
-    }
-    Ok(Some(cs))
 }
 
 /// Stringa di connessione per aprire il monitor sessioni di `conn` se non è già aperto

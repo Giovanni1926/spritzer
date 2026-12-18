@@ -843,7 +843,6 @@ pub fn error_location(msg: &str, stmt: &str) -> Option<Range<usize>> {
 }
 
 /// Riga (0…) e colonna in caratteri (0…) del byte `off` di `text`.
-#[cfg(test)]
 pub fn line_col_of(text: &str, off: usize) -> (usize, usize) {
     let off = off.min(text.len());
     let before = &text[..off];

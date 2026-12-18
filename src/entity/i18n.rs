@@ -1005,6 +1005,7 @@ static EN: &[(&str, &str)] = &[
     ("La connessione «{}» è in sola lettura.\n\nEseguire comunque istruzioni che modificano dati o schema?", "Connection “{}” is read-only.\n\nRun statements that modify data or schema anyway?"),
     ("La connessione non ha né un driver né un DSN: completala nelle impostazioni (scheda SQL).", "The connection has neither a driver nor a DSN: complete it in Settings (SQL tab)."),
     ("connessione non aperta", "connection not open"),
+    ("Nessuna password salvata per la connessione: salvala nelle impostazioni (scheda SQL).", "No password saved for the connection: save it in Settings (SQL tab)."),
     ("la connessione si è chiusa", "the connection was closed"),
     // SQL fase 2 e 2b (sql_panel.rs, sql_viewer.rs, entity/sql_view.rs).
     ("Copia i messaggi", "Copy the messages"),

@@ -34,6 +34,7 @@ girano.
 | `update` | confronto delle versioni e lettura di `SHA256SUMS.txt` per l'avviso di aggiornamento |
 | `upload` | testo dei file trascinati sui terminali locali e coda degli invii SSH |
 | `sql` | connessioni SQL salvate (mai password), profili dei driver, stringa di connessione ODBC, divisione delle istruzioni, istruzioni che modificano, modello dei risultati, TSV |
+| `sql_script` | script eseguito fuori dall'app: istruzioni con la posizione nel testo, istruzioni che modificano (più prudente della conferma dell'app), posizione di un errore nello script |
 | `sql_view` | vista dei risultati SQL: ordinamento e filtro come permutazione delle righe caricate, statistiche della selezione, esportazioni (TSV, CSV, Markdown, JSON, `INSERT`), tabella di testo, formattazione del visualizzatore di valore, posizione degli errori del driver nell'istruzione |
 | `http_file` | file `.http`/`.rest` dell'API explorer: lettura e scrittura canonica, query, autenticazione, variabili e ambienti, formattazione JSON/XML |
 | `soap` | SOAP 1.1/1.2 dagli header, busta di un'operazione, lettura del WSDL (roxmltree) |
@@ -64,6 +65,9 @@ Oracle non passa da ODBC: `system/sql_oracle_native` usa il driver in Rust `orac
 del catalogo stanno in `entity/sql_oracle`. `system/sql_catalog` legge il catalogo un ramo alla volta
 (schemi, tabelle di uno schema, colonne di una tabella), mai tutto insieme;
 `platform::secrets` tiene le password.
+`system/sql_exec` (modulo `sql::exec`) esegue uno script in modo sincrono fuori dall'app (base di
+`spritzer-sql`, CLI e server MCP): stesso corpo del thread di connessione, un `Run` e un `Close`,
+eventi raccolti con `take` senza `Waker`; password solo dalla Gestione credenziali.
 Gli editor delle connessioni usano due widget generici di `ui`: `ui/form` (modulo a campi con
 modifica in linea, validazione, scelte e pulsanti) e `ui/conn_list` (elenco per gruppo con ricerca).
 

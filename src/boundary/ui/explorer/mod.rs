@@ -821,7 +821,7 @@ impl Explorer {
     /// Gestione credenziali o si chiede (e resta solo nel thread della connessione).
     fn sql_run(&mut self, all: bool) {
         use crate::boundary::system::sql as runner;
-        use crate::entity::sql::{modifies_data, password_attr, split, statement_at};
+        use crate::entity::sql::{modifies_data, split, statement_at};
         let (win, theme) = (self.win, self.theme);
         let cfg = &self.sql_cfg;
         let Some(e) = self.editor.as_mut() else { return };
@@ -874,24 +874,20 @@ impl Explorer {
         let connect = if runner::is_open(&name) {
             None
         } else {
-            let mut cs = conn.connection_string();
-            if cs.is_empty() {
-                p.fail(crate::entity::i18n::tr("La connessione non ha né un driver né un DSN: completala nelle impostazioni (scheda SQL)."));
-                return;
+            let ask = || {
+                let w = win?;
+                let colors = PromptColors { bg: theme.mantle, fg: theme.fg, muted: theme.muted, field: theme.surface, accent: theme.accent, warn: theme.warn, err: theme.err };
+                let label = crate::entity::i18n::fill("Password di «{}» per la connessione «{}»", &[conn.user.trim(), &name]);
+                w.prompt_secret("SQL", &label, colors)
+            };
+            match runner::connect_string(&conn, ask) {
+                Ok(cs) => Some(cs),
+                Err(runner::NoConnect::NoPassword) => return,
+                Err(e) => {
+                    p.fail(e.message());
+                    return;
+                }
             }
-            if conn.needs_password() {
-                let saved = crate::boundary::platform::secrets::get(&runner::secret_key(&name));
-                let pwd = saved.or_else(|| {
-                    let w = win?;
-                    let colors = PromptColors { bg: theme.mantle, fg: theme.fg, muted: theme.muted, field: theme.surface, accent: theme.accent, warn: theme.warn, err: theme.err };
-                    let label = crate::entity::i18n::fill("Password di «{}» per la connessione «{}»", &[conn.user.trim(), &name]);
-                    w.prompt_secret("SQL", &label, colors)
-                });
-                let Some(pwd) = pwd else { return };
-                cs.push(';');
-                cs.push_str(&password_attr(&pwd));
-            }
-            Some(cs)
         };
         match runner::run(&name, connect, stmts.clone(), runner::Limits::from_config(cfg)) {
             Ok(job) => p.start(job, stmts, origins, &name),
