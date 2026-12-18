@@ -857,7 +857,7 @@ fn version_items(engine: Engine, pick: &str, first: bool) -> Vec<Item> {
 fn driver_mismatch(dsn: bool, driver: &str, engine: Engine) -> Option<String> {
     let of_driver = Engine::from_driver(driver);
     // Oracle con un driver di un altro motore usa quello integrato (avviso sul campo del driver).
-    if dsn || driver.trim().is_empty() || of_driver == Engine::Generic || of_driver == engine || engine == Engine::Oracle {
+    if dsn || driver.trim().is_empty() || of_driver == Engine::Generic || of_driver == engine || engine == Engine::Oracle || engine == Engine::Generic {
         return None;
     }
     Some(fill(

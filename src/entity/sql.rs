@@ -103,8 +103,9 @@ pub struct SqlConnection {
     /// Origine dati ODBC configurata in Windows (al posto di `driver` e `server`).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub dsn: String,
-    /// Motore (`sqlserver`, `postgres`, `mysql`, `oracle`, `snowflake`, `databricks`, `sqlite`);
-    /// vuoto = dedotto dal nome del driver.
+    /// Motore (`sqlserver`, `postgres`, `mysql`, `oracle`, `snowflake`, `databricks`, `sqlite`,
+    /// `generic` = «Altro (ODBC)»). Vuoto = nessun motore scelto (connessione nuova); le
+    /// connessioni vecchie senza motore lo ricevono dal driver in [`SqlConfig::migrate_engines`].
     #[serde(skip_serializing_if = "String::is_empty")]
     pub engine: String,
     /// Host (o account Snowflake, o file per SQLite).
@@ -187,6 +188,20 @@ impl SqlConfig {
     /// Sezione com'è di default: non si scrive in `config.toml`.
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Migrazione al caricamento: una connessione con `engine` vuoto ma con un driver o un DSN
+    /// riceve il motore dedotto dal driver (si scrive in `config.toml` al primo salvataggio).
+    /// Le connessioni senza driver né DSN restano «senza motore». `true` se ha cambiato qualcosa.
+    pub fn migrate_engines(&mut self) -> bool {
+        let mut changed = false;
+        for c in &mut self.connections {
+            if c.engine.trim().is_empty() && (!c.driver.trim().is_empty() || !c.dsn.trim().is_empty()) {
+                c.engine = Engine::from_driver(&c.driver).profile().id.to_string();
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub fn find(&self, name: &str) -> Option<&SqlConnection> {
@@ -397,7 +412,7 @@ pub const PROFILES: [Profile; 8] = [
     Profile {
         engine: Engine::Generic,
         id: "generic",
-        label: "Generico",
+        label: "Altro (ODBC)",
         server_key: "Server",
         port_key: Some("Port"),
         default_port: 0,
@@ -542,6 +557,61 @@ impl Engine {
     }
 }
 
+/// Stato di una voce dell'elenco dei driver di un motore.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DriverState {
+    /// Driver ODBC installato.
+    Installed,
+    /// Driver integrato nell'app (Oracle `oracledb`, SQLite).
+    Builtin,
+    /// Pacchetto `winget` non installato (id del pacchetto).
+    Download(&'static str),
+}
+
+/// Una voce dell'elenco dei driver di un motore.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DriverChoice {
+    /// Nome del driver ODBC installato; vuoto per l'integrato e per i pacchetti da scaricare.
+    pub driver: String,
+    /// Testo mostrato.
+    pub label: String,
+    pub state: DriverState,
+}
+
+/// Elenco dei driver da proporre per `engine`: prima gli installati adatti (il migliore in cima),
+/// poi «integrato» (Oracle, SQLite), poi i `packages` winget non installati come
+/// «da scaricare · serie». Con «Altro (ODBC)» tutti gli installati, senza integrati né pacchetti.
+#[allow(dead_code)]
+pub fn driver_choices(engine: Engine, installed: &[String], packages: &[DriverPackage]) -> Vec<DriverChoice> {
+    let mut out: Vec<DriverChoice> = Vec::new();
+    let mut push_installed = |d: &String| out.push(DriverChoice { driver: d.clone(), label: d.clone(), state: DriverState::Installed });
+    if engine == Engine::Generic {
+        installed.iter().for_each(&mut push_installed);
+        return out;
+    }
+    let best = engine.best_driver(installed);
+    if let Some(b) = best {
+        push_installed(b);
+    }
+    installed.iter().filter(|d| Engine::from_driver(d) == engine && Some(*d) != best).for_each(&mut push_installed);
+    if matches!(engine, Engine::Oracle | Engine::Sqlite) {
+        let label = if engine == Engine::Oracle { "integrato (oracledb)" } else { "integrato" };
+        out.push(DriverChoice { driver: String::new(), label: label.into(), state: DriverState::Builtin });
+    }
+    for p in packages {
+        // Un pacchetto è già presente se c'è un driver installato della sua serie («18» in
+        // «ODBC Driver 18 for SQL Server»); senza serie, se c'è un driver del motore.
+        let present = installed.iter().any(|d| {
+            Engine::from_driver(d) == engine && (p.series.is_empty() || d.to_ascii_lowercase().contains(&format!("driver {}", p.series)))
+        });
+        if !present {
+            let label = if p.series.is_empty() { "da scaricare".to_string() } else { format!("da scaricare · {}", p.series) };
+            out.push(DriverChoice { driver: String::new(), label, state: DriverState::Download(p.id) });
+        }
+    }
+    out
+}
+
 impl SqlConnection {
     /// Motore: quello scritto in `engine`, altrimenti dedotto dal driver.
     pub fn engine(&self) -> Engine {
@@ -550,6 +620,13 @@ impl SqlConnection {
 
     pub fn profile(&self) -> &'static Profile {
         self.engine().profile()
+    }
+
+    /// Motore scelto esplicitamente; `None` = nessun motore (connessione nuova, il modulo
+    /// chiede di sceglierlo prima del driver). [`SqlConnection::engine`] resta totale.
+    #[allow(dead_code)]
+    pub fn engine_set(&self) -> Option<Engine> {
+        Engine::from_id(&self.engine)
     }
 
     /// Impronta stabile (FNV-1a a 64 bit, esadecimale) dei parametri che cambiano a cosa ci si
@@ -2092,5 +2169,79 @@ mod cli_tests {
         i.cli_ok = i.fingerprint();
         assert!(i.cli_status(false).is_eligible());
         assert!(!SqlConnection::default().cli_writes);
+    }
+}
+
+#[cfg(test)]
+mod engine_tests {
+    use super::*;
+
+    fn inst(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+    fn labels(v: &[DriverChoice]) -> Vec<&str> {
+        v.iter().map(|c| c.label.as_str()).collect()
+    }
+
+    #[test]
+    fn migration_gives_engine_from_driver() {
+        let mut cfg: SqlConfig = toml::from_str(
+            "[[connections]]\nname = \"a\"\ndriver = \"PostgreSQL Unicode(x64)\"\n[[connections]]\nname = \"b\"\ndsn = \"x\"\n[[connections]]\nname = \"c\"\nengine = \"mysql\"\ndriver = \"PostgreSQL\"\n[[connections]]\nname = \"nuova\"\n",
+        )
+        .unwrap();
+        assert!(cfg.migrate_engines());
+        assert_eq!(cfg.connections[0].engine, "postgres");
+        assert_eq!(cfg.connections[1].engine, "generic");
+        assert_eq!(cfg.connections[2].engine, "mysql");
+        assert_eq!(cfg.connections[3].engine, "");
+        assert_eq!(cfg.connections[3].engine_set(), None);
+        assert_eq!(cfg.connections[0].engine_set(), Some(Engine::Postgres));
+        assert!(!cfg.migrate_engines());
+        // Scritto in config.toml al salvataggio.
+        assert!(toml::to_string(&cfg).unwrap().contains("engine = \"postgres\""));
+    }
+
+    #[test]
+    fn generic_label() {
+        assert_eq!(Engine::Generic.profile().label, "Altro (ODBC)");
+    }
+
+    #[test]
+    fn choices_sql_server() {
+        let i = inst(&["SQL Server", "ODBC Driver 17 for SQL Server", "PostgreSQL Unicode(x64)"]);
+        let c = driver_choices(Engine::SqlServer, &i, Engine::SqlServer.driver_packages());
+        assert_eq!(labels(&c), ["ODBC Driver 17 for SQL Server", "SQL Server", "da scaricare · 18"]);
+        assert_eq!(c[2].state, DriverState::Download("Microsoft.msodbcsql.18"));
+        let i = inst(&["ODBC Driver 18 for SQL Server", "ODBC Driver 17 for SQL Server"]);
+        assert_eq!(labels(&driver_choices(Engine::SqlServer, &i, Engine::SqlServer.driver_packages())), ["ODBC Driver 18 for SQL Server", "ODBC Driver 17 for SQL Server"]);
+        assert_eq!(labels(&driver_choices(Engine::SqlServer, &[], Engine::SqlServer.driver_packages())), ["da scaricare · 18", "da scaricare · 17"]);
+    }
+
+    #[test]
+    fn choices_other_engines() {
+        let i = inst(&["PostgreSQL ANSI(x64)", "PostgreSQL Unicode(x64)", "MySQL ODBC 8.0 Unicode Driver", "Oracle in instantclient_23_6"]);
+        let pg = driver_choices(Engine::Postgres, &i, Engine::Postgres.driver_packages());
+        assert_eq!(labels(&pg), ["PostgreSQL Unicode(x64)", "PostgreSQL ANSI(x64)"]);
+        let my = driver_choices(Engine::MySql, &[], Engine::MySql.driver_packages());
+        assert_eq!(labels(&my), ["da scaricare"]);
+        assert_eq!(driver_choices(Engine::MySql, &i, Engine::MySql.driver_packages()).len(), 1);
+        let ora = driver_choices(Engine::Oracle, &i, Engine::Oracle.driver_packages());
+        assert_eq!(labels(&ora), ["Oracle in instantclient_23_6", "integrato (oracledb)"]);
+        assert_eq!(driver_choices(Engine::Oracle, &[], &[])[0].state, DriverState::Builtin);
+        let lite = driver_choices(Engine::Sqlite, &inst(&["SQLite3 ODBC Driver"]), &[]);
+        assert_eq!(labels(&lite), ["SQLite3 ODBC Driver", "integrato"]);
+        for e in [Engine::Snowflake, Engine::Databricks] {
+            let c = driver_choices(e, &i, e.driver_packages());
+            assert_eq!(c.len(), 1);
+            assert!(matches!(c[0].state, DriverState::Download(_)));
+        }
+    }
+
+    #[test]
+    fn choices_generic_lists_everything_installed() {
+        let i = inst(&["SQL Server", "PostgreSQL Unicode(x64)", "Microsoft Access Driver"]);
+        let c = driver_choices(Engine::Generic, &i, &[]);
+        assert_eq!(labels(&c), ["SQL Server", "PostgreSQL Unicode(x64)", "Microsoft Access Driver"]);
+        assert!(c.iter().all(|x| x.state == DriverState::Installed));
     }
 }

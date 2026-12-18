@@ -268,11 +268,20 @@ impl Config {
     pub fn load() -> Self {
         let Some(p) = path() else { return Self::default() };
         match std::fs::read_to_string(&p) {
+<<<<<<< HEAD
             Ok(s) => {
                 let mut c: Self = toml::from_str(&s).unwrap_or_default();
                 crate::entity::agent_env::unseal_registered(&mut c.agent_env);
                 c
             }
+=======
+            Ok(s) => toml::from_str::<Self>(&s)
+                .map(|mut c| {
+                    c.sql.migrate_engines();
+                    c
+                })
+                .unwrap_or_default(),
+>>>>>>> 5cef087 (SQL: migrazione del motore al caricamento, «Altro (ODBC)» e elenco dei driver di un motore con stato)
             Err(_) => Self::default(),
         }
     }

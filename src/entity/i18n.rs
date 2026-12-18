@@ -1050,7 +1050,7 @@ static EN: &[(&str, &str)] = &[
     ("Record {} di {}", "Record {} of {}"),
     ("← → record  ·  ↑ ↓ campo  ·  Invio valore  ·  Esc griglia", "← → record  ·  ↑ ↓ field  ·  Enter value  ·  Esc grid"),
     ("Integrata", "Integrated"),
-    ("Generico", "Generic"),
+    ("Altro (ODBC)", "Other (ODBC)"),
     ("tipo {}", "type {}"),
     ("Driver ODBC: {}", "ODBC drivers: {}"),
     ("Nessun driver ODBC installato", "No ODBC driver installed"),
