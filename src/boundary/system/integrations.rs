@@ -74,7 +74,6 @@ pub fn init(waker: Waker) {
 
 /// Chiede un nuovo giro di controlli in background: va chiamata all'apertura della categoria
 /// «Integrazioni» delle impostazioni. L'esito arriva con `Wake::Integrations`.
-#[allow(dead_code)] // la categoria che la richiama è la sotto-feature #31
 pub fn refresh(config: &Config) {
     let h = hub();
     let mut s = lock();
@@ -84,13 +83,11 @@ pub fn refresh(config: &Config) {
 }
 
 /// Ultimo esito dei controlli, `None` finché non ne è finito uno.
-#[allow(dead_code)] // usato dalla categoria «Integrazioni» (#31)
 pub fn checks() -> Option<Vec<Check>> {
     lock().result.clone()
 }
 
 /// Vero mentre è in corso un giro di controlli.
-#[allow(dead_code)] // usato dalla categoria «Integrazioni» (#31)
 pub fn is_running() -> bool {
     lock().running
 }
