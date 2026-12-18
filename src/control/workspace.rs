@@ -319,11 +319,29 @@ impl Program {
     }
 }
 
+/// Argomenti che riprendono l'ultima sessione della cartella (id vuoto in `Program::Resume`: il
+/// riavvio per le variabili cambiate non ha trovato la sessione del pane).
+pub fn continue_args(agent: &str) -> &'static str {
+    match agent {
+        "codex" => "resume --last",
+        _ => "--continue",
+    }
+}
+
 /// Riga di comando che riprende (o, con `fork`, duplica) la sessione `id` dell'agente:
-/// `claude --resume <id> [--fork-session]`, `codex resume|fork <id>`. Vuota (= shell) se l'id non
-/// è valido.
+/// `claude --resume <id> [--fork-session]`, `codex resume|fork <id>`. Con l'id vuoto riprende
+/// l'ultima sessione della cartella ([`continue_args`]); vuota (= shell) se l'id non è valido.
 fn resume_command(config: &Config, agent: &str, id: &str, fork: bool) -> String {
     use crate::boundary::system::programs::{agent_command, quote_arg};
+    if id.is_empty() && !fork {
+        let base = match agent {
+            "codex" => agent_command(config.codex_command.trim(), "codex"),
+            "opencode" => agent_command(config.opencode_command.trim(), "opencode"),
+            "copilot" => agent_command(config.copilot_command.trim(), "copilot"),
+            _ => agent_command(config.claude_command.trim(), "claude"),
+        };
+        return format!("{base} {}", continue_args(agent));
+    }
     if !crate::boundary::system::sessions::valid_id(id) {
         return String::new();
     }
@@ -1198,6 +1216,12 @@ mod tests {
         // Id non valido: niente argomenti sulla riga di comando, si apre la shell.
         let bad = Program::Resume { agent: "claude".into(), id: "x\" & calc".into(), fork: false };
         assert_eq!(bad.command_line(&c, ""), Program::Shell.command_line(&c, ""));
+        // Id vuoto: riprende l'ultima sessione della cartella.
+        let last = |agent: &str| Program::Resume { agent: agent.into(), id: String::new(), fork: false };
+        assert!(last("claude").command_line(&c, "").ends_with("/c \"claude --continue\""));
+        assert!(last("codex").command_line(&c, "").ends_with("/c \"codex resume --last\""));
+        assert!(last("opencode").command_line(&c, "").ends_with("/c \"opencode --continue\""));
+        assert!(last("copilot").command_line(&c, "").ends_with("/c \"copilot --continue\""));
         // Una ripresa si salva com'è, un fork come agente semplice.
         assert_eq!(r("claude", false).persisted(), r("claude", false));
         assert_eq!((r("claude", true).persisted(), r("codex", true).persisted()), (Program::Claude, Program::Codex));

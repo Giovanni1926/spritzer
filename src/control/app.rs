@@ -35,6 +35,7 @@ use std::time::{Duration, Instant};
 mod browser_panel;
 mod drop_glue;
 mod conn_editor;
+mod env_glue;
 mod file_finder_glue;
 mod finder_hooks;
 mod index_glue;
@@ -167,6 +168,8 @@ enum MenuCtx {
     ApiForm,
     /// Scelte di un campo dell'editor delle connessioni SSH/SQL (src/control/app/conn_editor.rs).
     ConnForm,
+    /// Profilo delle variabili «$env» (src/control/app/env_glue.rs).
+    EnvProfile,
 }
 
 /// Barra delle tab calcolata: tab visibili, pulsante del menu con tutti i terminali se non ci
@@ -226,6 +229,9 @@ struct PaneState {
     cwd: String,
     /// Avvio del programma: un'uscita con errore entro [`START_FAIL`] è un avvio non riuscito.
     started: Instant,
+    /// Agente e impronta delle variabili «$env» con cui è partito (None per shell e sandbox):
+    /// se l'impronta attuale è diversa il pane va riavviato (src/control/app/env_glue.rs).
+    env_fp: Option<(crate::entity::agent_env::Target, u64)>,
 }
 
 impl PaneState {
@@ -316,6 +322,8 @@ struct App {
     usage: usage::Monitor,
     /// Pannello consumo completo (Ctrl+B u, pulsante ◔): src/usage_panel.rs.
     usage_panel: crate::boundary::ui::usage_panel::Panel,
+    /// Popover «$env» delle variabili degli agenti (src/boundary/ui/env_popover.rs, src/control/app/env_glue.rs).
+    env: crate::boundary::ui::env_popover::Popover,
     /// Git: branch, file toccati, worktree (src/boundary/system/git.rs, src/control/app/git_glue.rs).
     git: git_glue::GitState,
     /// Sessioni degli agenti della cartella del workspace per la sezione SESSIONI
@@ -371,6 +379,7 @@ struct App {
 
 pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), String> {
     window::run("Spritzer", |win| {
+        crate::entity::agent_env::register_cipher(crate::boundary::platform::dpapi::seal, crate::boundary::platform::dpapi::unseal);
         let mut config = Config::load();
         config.claude_plan_detected = crate::boundary::system::claude_plan::detect().map(str::to_string);
         crate::entity::i18n::set_lang(crate::entity::i18n::Lang::from_id(&config.language));
@@ -422,6 +431,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             fonts: Vec::new(),
             usage: usage::Monitor::new(waker.clone()),
             usage_panel: crate::boundary::ui::usage_panel::Panel::new(waker.clone()),
+            env: crate::boundary::ui::env_popover::Popover::default(),
             git: git_glue::GitState::new(waker.clone()),
             sessions: crate::boundary::system::sessions::Lister::new(waker.clone()),
             fswatch: crate::boundary::system::fswatch::Monitor::new(waker.clone()),
@@ -678,6 +688,7 @@ impl Handler for App {
                     && self.launcher.is_none()
                     && self.settings.is_none()
                     && !self.usage_panel.is_open()
+                    && !self.env.open
                     && !self.browser_errors.is_open()
                     && !self.subs.panel.is_open()
                 {
@@ -734,13 +745,13 @@ impl App {
         }
     }
     fn on_mouse_down(&mut self, button: MouseButton, x: f32, y: f32, double: bool) {
-        // Click fuori da editor/anteprima: la tastiera torna ai terminali, qualunque cosa faccia
-        // poi il click (anche se va al programma con mouse reporting, come Claude Code).
         // Popup di ricerca nel workspace e Ctrl+Click sui simboli (src/control/app/finder_hooks.rs).
         if self.menu.is_none() && self.finders_mouse_down(button, x, y, double) {
             return;
         }
-        let overlay = self.menu.is_some() || self.launcher.is_some() || self.settings.is_some() || self.usage_panel.is_open() || self.browser_errors.is_open() || self.subs.panel.is_open() || self.finders_open();
+        // Click fuori da editor/anteprima: la tastiera torna ai terminali, qualunque cosa faccia
+        // poi il click (anche se va al programma con mouse reporting, come Claude Code).
+        let overlay = self.menu.is_some() || self.launcher.is_some() || self.settings.is_some() || self.usage_panel.is_open() || self.env.open || self.browser_errors.is_open() || self.subs.panel.is_open() || self.finders_open();
         if button == MouseButton::Left && !overlay && self.explorer.release_if_outside(x, y) {
             if let Some(p) = self.focused() {
                 p.focus_event(true);
@@ -763,6 +774,8 @@ impl App {
                 } else if self.menu.is_some() {
                     self.menu = None;
                     self.invalidate();
+                } else if self.env.open {
+                    self.env_close();
                 } else if self.browser_errors.is_open() {
                     self.browser_errors.close();
                     self.invalidate();
@@ -775,6 +788,7 @@ impl App {
                 }
             }
             MouseButton::Left if self.menu.is_some() => self.menu_click(x, y),
+            MouseButton::Left if self.env.open => self.env_click(x, y),
             MouseButton::Left if self.ws_picker.is_some() => {
                 let ev = self.ws_picker.as_mut().map(|p| p.click(x, y)).unwrap_or(workspace::PickerEvent::None);
                 self.picker_event(ev);
@@ -1046,6 +1060,9 @@ impl App {
             if let Some(p) = &self.ws_picker {
                 cuts.push(p.rect());
             }
+            if self.env.open {
+                cuts.push(self.env_layout().rect);
+            }
             if let Some((r, _)) = &self.tip.shown {
                 cuts.push(*r);
             }
@@ -1118,7 +1135,8 @@ impl App {
             let a = self.pane_area();
             a.x + a.w
         } else {
-            self.client_dip().0 - 116.0
+            // A sinistra del pulsante «$env».
+            self.env_button_rect().x - 4.0
         };
         let avail = (right - x0 - PLUS_W - MENU_W).max(0.0);
         let panes = self.tab_panes();
@@ -1159,7 +1177,12 @@ impl App {
             .rects(self.pane_area(), GAP)
             .into_iter()
             .filter(|(id, _)| self.panes.contains_key(id))
-            .find_map(|(id, r)| header::button_at(r, x, y).map(|b| (id, b)))
+            .find_map(|(id, r)| {
+                if header::restart_at(r, x, y) && self.env_pane_outdated(id) {
+                    return Some((id, HeaderBtn::Restart));
+                }
+                header::button_at(r, x, y).map(|b| (id, b))
+            })
     }
 
     /// Etichette delle piccole tab del riquadro dei terminali in background (accorciate) e i
@@ -1344,6 +1367,11 @@ impl App {
             self.invalidate();
             return;
         }
+        // Pulsante «$env»: popover delle variabili degli agenti.
+        if self.env_button_rect().contains(x, y) {
+            self.env_toggle();
+            return;
+        }
         if self.explorer.click(x, y) {
             self.session_click();
             if let Some((menu, mx, my)) = self.explorer.take_menu() {
@@ -1436,6 +1464,7 @@ impl App {
             match btn {
                 HeaderBtn::Close => self.close_pane(id),
                 HeaderBtn::Background => self.background_pane(id),
+                HeaderBtn::Restart => self.env_restart_one(id),
             }
             return;
         }
@@ -1668,6 +1697,7 @@ impl App {
                 self.relayout();
             }
             MenuCtx::ConnForm => self.conn_menu_chosen(id),
+            MenuCtx::EnvProfile => self.env_profile_action(id),
         }
         self.invalidate();
     }
@@ -1719,6 +1749,10 @@ impl App {
             if self.link_hover.take().is_some() {
                 self.invalidate();
             }
+            return;
+        }
+        if self.env.open {
+            self.env_mouse_move(x, y);
             return;
         }
         if self.divider_drag.is_some() {
@@ -1800,6 +1834,16 @@ impl App {
         }
         if let Some(c) = self.finders_cursor(x, y) {
             return Some(c);
+        }
+        // Popover «$env»: le sue zone; fuori freccia (il click lo chiude), sul pulsante manina.
+        if self.env.open {
+            if self.env_button_rect().contains(x, y) {
+                return Some(CursorKind::Hand);
+            }
+            return Some(self.env_cursor(x, y).unwrap_or(CursorKind::Arrow));
+        }
+        if self.settings.is_none() && self.env_button_rect().contains(x, y) {
+            return Some(CursorKind::Hand);
         }
         if let Some(p) = &self.ws_picker {
             return Some(if p.over_row(x, y) { CursorKind::Hand } else { CursorKind::Arrow });
@@ -2017,6 +2061,13 @@ impl App {
         if program == Program::GitBash {
             env.push(("CHERE_INVOKING", "1".to_string()));
         }
+        // Variabili «$env» solo per gli agenti (non per shell, WSL e sandbox): le proprie dell'app vincono.
+        let (agent_vars, env_fp) = self.env_for_spawn(&program);
+        for (k, v) in &agent_vars {
+            if !env.iter().any(|(n, _)| n.eq_ignore_ascii_case(k)) {
+                env.push((k.as_str(), v.clone()));
+            }
+        }
         let spec = Spawn { command_line: &command_line, cwd: &cwd, cols, rows, env: &env };
         let pty = if program == Program::Sandbox {
             let sb = &self.config.sandbox;
@@ -2037,7 +2088,7 @@ impl App {
         };
         let mut vt = VtPane::new(cols, rows, self.config.scrollback).map_err(|e| format!("{e:?}"))?;
         apply_theme_to(&mut vt, self.theme);
-        let state = PaneState { vt, pty, program, state: None, reported_app: None, reported: false, infer: Infer::default(), cwd, started: Instant::now() };
+        let state = PaneState { vt, pty, program, state: None, reported_app: None, reported: false, infer: Infer::default(), cwd, started: Instant::now(), env_fp };
         self.panes.insert(id, state);
         Ok(())
     }
@@ -2840,6 +2891,13 @@ impl App {
             self.eat_char();
             return true;
         }
+        // Popover «$env»: la tastiera va alle sue celle; i caratteri arrivano in on_char.
+        if self.env.open {
+            if !self.env_key(vk) {
+                self.eat_char();
+            }
+            return true;
+        }
         // Popup di scelta workspace: cattura la tastiera (frecce, Invio, Esc).
         if let Some(p) = self.ws_picker.as_mut() {
             let ev = p.key(vk);
@@ -3219,6 +3277,13 @@ impl App {
         if self.ws_picker.is_some() {
             return;
         }
+        // Popover «$env»: i caratteri vanno alla cella con il fuoco.
+        if self.env.open {
+            if !sys && self.menu.is_none() && let Some(c) = char::from_u32(unit as u32) {
+                self.env_char(c);
+            }
+            return;
+        }
         // Editor delle connessioni SSH/SQL: i caratteri vanno al campo o alla ricerca.
         if let Some(p) = self.conn_page() {
             if !sys && let Some(c) = char::from_u32(unit as u32) {
@@ -3321,6 +3386,10 @@ impl App {
             if let Some(p) = self.conn_page() {
                 self.conn_wheel(p, x, y, delta);
             }
+            return;
+        }
+        if self.env.open {
+            self.env_wheel(delta);
             return;
         }
         if self.usage_panel.is_open() {
@@ -3666,6 +3735,25 @@ impl App {
         let index_badge = self.index_badge();
         let queue_view = self.upload_rect();
         let drop_pane = self.tree_drop_pane();
+        // Pulsante e popover «$env» (src/control/app/env_glue.rs).
+        let env_btn = self.env_button_rect();
+        let env_label = self.env_button_label();
+        let env_outdated = self.env_outdated_panes();
+        let env_in_use = self.config.agent_env.active_count() > 0;
+        let env_layout = self.env.open.then(|| self.env_layout());
+        let (env_dup_c, env_dup_p) = if self.env.open { self.env_dups() } else { (Vec::new(), Vec::new()) };
+        let env_view = {
+            let e = &self.config.agent_env;
+            crate::boundary::ui::env_popover::View {
+                profile: e.active_profile().map(|p| p.name.as_str()),
+                common: &e.vars,
+                profile_vars: e.active_profile().map(|p| p.vars.as_slice()),
+                dup_common: &env_dup_c,
+                dup_profile: &env_dup_p,
+                outdated: env_outdated.len(),
+            }
+        };
+        let env_pop = &self.env;
         let explorer = &mut self.explorer;
         let _ = self.renderer.frame(self.win, hex(t.base), |d| {
             // Riga «WORKSPACE» con il pulsante «/»; in compressa resta la striscia col ».
@@ -3790,6 +3878,7 @@ impl App {
                     editing,
                     hover: header_hover.filter(|(p, _)| p == id).map(|(_, b)| b),
                     deck: deck_view,
+                    restart: env_outdated.contains(id),
                 };
                 header::draw(d, t, *r, &view);
                 let b = header::body_rect(*r);
@@ -3870,6 +3959,18 @@ impl App {
             crate::boundary::ui::icons::wrench(d, client_w - 47.0 - fe / 2.0, 13.0 - fe / 2.0, fe, hex(t.muted));
             // Pulsante pannello consumo (src/usage_panel.rs).
             d.icon("◔", client_w - 104.0, 4.0, 24.0, TAB_H, hex(if usage_panel.is_some() { t.accent } else { t.muted }));
+            // Pulsante «$env»: variabili degli agenti; pallino arancione se qualche agente va riavviato.
+            {
+                let r = env_btn;
+                if env_pop.open {
+                    d.fill(r.x, r.y, r.w, r.h, hex(t.surface));
+                }
+                let lw = d.r.ui_text_width(&env_label);
+                d.ui_text(&env_label, r.x + (r.w - lw) / 2.0 - 2.0, r.y + 4.0, lw + 4.0, r.h, hex(if env_pop.open || env_in_use { t.accent } else { t.muted }));
+                if !env_outdated.is_empty() {
+                    d.ellipse(r.x + r.w - 5.0, r.y + 6.0, 3.5, 3.5, hex(t.warn), None);
+                }
+            }
             if let Some(v) = &usage_panel {
                 crate::boundary::ui::usage_panel::draw(d, t, v, client_w, client_h);
             }
@@ -3919,6 +4020,10 @@ impl App {
 
             if let Some(p) = ws_picker {
                 p.draw(d, t);
+            }
+            // Popover «$env» (sotto al menu del profilo).
+            if let Some(l) = &env_layout {
+                crate::boundary::ui::env_popover::draw(d, t, env_pop, &env_view, l);
             }
             // Menu a comparsa: sopra a tutto.
             if let Some(m) = menu {

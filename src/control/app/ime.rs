@@ -25,6 +25,7 @@ impl App {
             && self.search.is_none()
             && self.rename.is_none()
             && self.settings.is_none()
+            && !self.env.open
             && !self.explorer.focus_editor()
     }
 
