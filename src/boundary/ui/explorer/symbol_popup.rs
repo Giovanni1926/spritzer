@@ -129,7 +129,6 @@ impl SymbolPopup {
         self.status = b;
     }
 
-    #[allow(dead_code)] // contratto dell'ondata 0: lo userà symbol_glue per `Open(i)`
     pub fn found(&self) -> &[Found] {
         &self.found
     }

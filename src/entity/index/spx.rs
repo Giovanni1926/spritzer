@@ -242,6 +242,7 @@ pub fn write(data: &SpxData, out: &mut impl Write) -> io::Result<()> {
 
 /// Controlla l'SHA-256 finale di un file `.spx` già letto per intero (usato dai test e dalla
 /// verifica facoltativa in background, non all'apertura).
+#[cfg(test)]
 pub fn verify(bytes: &[u8]) -> Result<(), SpxError> {
     if bytes.len() < 4 || &bytes[0..4] != MAGIC {
         return Err(SpxError::BadMagic);

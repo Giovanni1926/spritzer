@@ -500,7 +500,8 @@ clippy. Cosa c'è e cosa cambia rispetto a sopra:
   arriva a `sym_mouse_down` **prima** dell'explorer.
 - `Wake::Index`/`Wake::Search` (anche nei codici di `window.rs`), azioni `find-file` (senza tasto:
   doppio `Shift`) e `find-in-files` (`Ctrl+Alt+F`), gestite prima dell'editor.
-- **Già fatto** dall'agente 1f: `os::set_background_priority` (`THREAD_MODE_BACKGROUND_BEGIN/END`).
+- **Già fatto** dall'agente 1f: `os::set_background_priority` (`THREAD_MODE_BACKGROUND_BEGIN/END`;
+  nell'ondata 4 diventata `os::set_low_priority`, solo CPU: vedi «Stato ondate 3 e 4»).
   Resta a 1f solo `Buffer::snapshot(&mut self)` (firma `&mut` per poter memorizzare il testo).
 - Nota per 3a: `self.fswatch` osserva la radice dell'albero (cartella del pane attivo, anche una
   sottocartella): l'indice deve tenere un suo `Monitor` sulla cartella del workspace.
@@ -568,3 +569,32 @@ liberi non bastavano per una per agente), ognuno sui suoi file. Scelte e differe
   indicizzazione, uscita dall'app a metà scrittura, file non salvati e console momentanee.
 - `cargo clippy`, `scripts/check-layers.ps1`, build ARM64; aggiornamento di [STATO.md](STATO.md)
   (scelte e misure) e spunta delle voci in [FEATURES.md](FEATURES.md) con `(da verificare)`.
+
+**Stato ondate 3 e 4 (2026-12-18): fatte.** 778 test passati, clippy senza avvisi nei file della
+ricerca, `check-layers` ok. Ondata 3 come da tabella sopra. Ondata 4:
+- Rifiniture: anteprima di Cerca nei file con la riga accorciata (evidenza spostata di
+  `line_offset`), testi inglesi, tolti gli `allow(dead_code)` dello scheletro e le API mai usate
+  (`Lookup::has_symbols`/`ids`, `Snapshot.root`, `UnsavedDoc.version`), `Explorer::open_doc`
+  (Cerca file riprende anche una console messa da parte).
+- **Antivirus**: sulla macchina di sviluppo (Defender, Defender for Endpoint, Tanium) la prima
+  apertura di un file costa ~100-350 ms (la scansione avviene dentro `CreateFile`; la lettura del
+  contenuto è trascurabile), la seconda ~1 ms finché il file resta nella cache dell'antivirus, che
+  non tiene 80 000 file. È il limite della prima indicizzazione (accettato: non blocca nulla) e
+  della verifica dei candidati. IntelliJ paga lo stesso costo; sembra più veloce perché riusa gli
+  indici e propone le esclusioni di Defender.
+- Ottimizzazioni misurate: (1) priorità solo di CPU (`os::set_low_priority`,
+  `THREAD_PRIORITY_BELOW_NORMAL`) al posto di `THREAD_MODE_BACKGROUND_BEGIN`, che con l'I/O «molto
+  bassa» era 2,6× più lenta a sistema fermo e quasi ferma (0,08 file/s) con una build in corso;
+  (2) i binari per estensione (`facts::binary_ext`: immagini, archivi, `.class`, `.jasper`…) non
+  si aprono più (20 % dei file su un progetto Java); (3) 8 lettori invece di 4 (16-32 non
+  rendono); (4) la scoperta prende `mtime`/`size` dall'elenco delle cartelle (`DirEntry`) invece di
+  `fs::metadata` per file, che su Windows apre il file: 85 s → 8 s su 105 000 file; (5)
+  `discover_live` pubblica l'elenco solo quando raddoppia (prima: copia e ordinamento a ogni lotto,
+  costo quadratico).
+- **Pausa**: pulsante nella barra di stato accanto alla barra di avanzamento (percentuale); i
+  lettori aspettano fra un file e l'altro, le ricerche restano complete. Non si ricorda fra un
+  avvio e l'altro.
+- Non fatto: ricostruzione completa periodica dopo molte compattazioni; un indice diretto (file →
+  trigrammi, come IntelliJ) per aggiornare un file senza allargare il filtro dei bucket; prove a
+  mano con più workspace, chiusura a metà, frame UI; build ARM64; RAM a riposo.
+

@@ -2,7 +2,8 @@
 //! §4-quater): a ogni disegno `index_sync` passa al registro le cartelle dei workspace aperti e
 //! quella del workspace attivo (il registro non fa niente se non è cambiato nulla); i file
 //! cambiati sul disco arrivano all'indice del workspace attivo; la barra di stato mostra
-//! «Indicizzazione *workspace*… N/M» finché c'è lavoro in background.
+//! «Indicizzazione *workspace*…» con una barra di avanzamento, la percentuale e il pulsante
+//! pausa/ripresa finché c'è lavoro in background.
 //!
 //! `self.fswatch` osserva la radice dell'**albero** (cartella del pane attivo, che può essere una
 //! sottocartella del workspace): l'indice ha quindi un `fswatch::Monitor` proprio sulla cartella
@@ -53,15 +54,47 @@ fn group(n: u32) -> String {
     out
 }
 
+/// Larghezza della barra di avanzamento, della percentuale e del pulsante pausa/ripresa.
+const BAR_W: f32 = 90.0;
+const PCT_W: f32 = 38.0;
+const PAUSE_W: f32 = 22.0;
+
+/// Indicatore dell'indice nella barra di stato.
+pub(super) struct IndexBadge {
+    pub rect: Rect,
+    label: String,
+    /// Avanzamento della costruzione (0..=1); `None` se non si conosce il totale.
+    frac: Option<f32>,
+    /// Pulsante pausa/ripresa (durante scoperta e costruzione).
+    pub pause: Option<Rect>,
+    paused: bool,
+    failed: bool,
+}
+
 /// Testo dell'indicatore per lo stato dato; `None` se non c'è niente da mostrare.
-fn badge_text(state: &IndexState, name: &str) -> Option<String> {
+fn badge_text(state: &IndexState, name: &str, paused: bool) -> Option<String> {
     match state {
-        IndexState::Building { done, total } => Some(fill("Indicizzazione {}… {} / {}", &[name, &group(*done), &group(*total)])),
+        IndexState::Building { .. } | IndexState::Discovering { .. } if paused => Some(fill("Indicizzazione {} in pausa", &[name])),
+        IndexState::Building { .. } => Some(fill("Indicizzazione {}…", &[name])),
         IndexState::Discovering { found } => Some(fill("Indicizzazione {}: {} file trovati", &[name, &group(*found)])),
         IndexState::Updating { .. } => Some(tr("Aggiornamento indice…").to_string()),
         IndexState::Error(_) => Some(tr("Indice non disponibile").to_string()),
         IndexState::Absent | IndexState::Ready => None,
     }
+}
+
+/// Avanzamento della costruzione (file fatti / totali), se c'è.
+fn progress(state: &IndexState) -> Option<f32> {
+    match state {
+        IndexState::Building { done, total } if *total > 0 => Some((*done as f32 / *total as f32).clamp(0.0, 1.0)),
+        IndexState::Building { .. } => Some(0.0),
+        _ => None,
+    }
+}
+
+/// Percentuale mostrata: per difetto, così il 100% compare solo a lavoro finito.
+fn percent(frac: f32) -> String {
+    format!("{}%", (frac * 100.0).floor() as u32)
 }
 
 /// Testo del tooltip per lo stato dato.
@@ -132,37 +165,86 @@ impl App {
         Some((self.idx.registry.state(Path::new(root)), basename(root)))
     }
 
-    /// Indicatore nella barra di stato; `None` se non c'è lavoro in corso.
-    pub(super) fn index_badge(&self) -> Option<(Rect, String)> {
+    /// Indicatore nella barra di stato; `None` se non c'è lavoro in corso. Da destra: pulsante
+    /// pausa/ripresa, percentuale, barra di avanzamento, testo.
+    pub(super) fn index_badge(&self) -> Option<IndexBadge> {
         let (state, name) = self.index_active()?;
-        let label = badge_text(&state, name)?;
+        let paused = self.idx.registry.paused();
+        let label = badge_text(&state, name, paused)?;
+        let frac = progress(&state);
+        let can_pause = matches!(state, IndexState::Building { .. } | IndexState::Discovering { .. });
         let (w, h) = self.client_dip();
         let right = [self.upload_rect().map(|(r, _)| r.x), self.update_badge().map(|(r, _)| r.x)]
             .into_iter()
             .flatten()
             .fold(w - 4.0, f32::min)
             - 6.0;
-        let bw = (self.renderer.ui_text_width(&label) + 24.0).min(right.max(0.0));
-        Some((Rect::new((right - bw).max(0.0), h - STATUS_H, bw, STATUS_H), label))
+        let extra = if frac.is_some() { BAR_W + 8.0 + PCT_W } else { 0.0 } + if can_pause { PAUSE_W } else { 0.0 };
+        let bw = (self.renderer.ui_text_width(&label) + 24.0 + extra).min(right.max(0.0));
+        let rect = Rect::new((right - bw).max(0.0), h - STATUS_H, bw, STATUS_H);
+        let pause = can_pause.then(|| Rect::new(rect.x + rect.w - PAUSE_W, rect.y, PAUSE_W, rect.h));
+        let failed = matches!(state, IndexState::Error(_));
+        Some(IndexBadge { rect, label, frac, pause, paused, failed })
     }
 
-    /// Tooltip dell'indicatore.
-    pub(super) fn index_tip(&self) -> String {
+    /// Tooltip dell'indicatore nel punto (`x`, `y`): sul pulsante dice cosa fa.
+    pub(super) fn index_tip(&self, x: f32, y: f32) -> String {
+        if let Some(b) = self.index_badge()
+            && b.pause.is_some_and(|r| r.contains(x, y))
+        {
+            return tr(if b.paused { "Riprendi l'indicizzazione" } else { "Metti in pausa l'indicizzazione" }).to_string();
+        }
         match self.index_active() {
             Some((state, name)) => tip_text(&state, name),
             None => String::new(),
         }
     }
+
+    /// Il punto è sul pulsante pausa/ripresa?
+    pub(super) fn index_pause_hit(&self, x: f32, y: f32) -> bool {
+        self.index_badge().and_then(|b| b.pause).is_some_and(|r| r.contains(x, y))
+    }
+
+    /// Click sul pulsante pausa/ripresa: inverte la pausa. Vero se il click era suo.
+    pub(super) fn index_pause_click(&mut self, x: f32, y: f32) -> bool {
+        if !self.index_pause_hit(x, y) {
+            return false;
+        }
+        let on = !self.idx.registry.paused();
+        self.idx.registry.set_paused(on);
+        self.invalidate();
+        true
+    }
 }
 
-/// Disegna l'indicatore: pallino e testo attenuati (più spento se l'indice non è disponibile).
-pub(super) fn draw(d: &mut Draw, t: &Theme, badge: &Option<(Rect, String)>) {
-    if let Some((r, label)) = badge {
-        let failed = label == tr("Indice non disponibile");
-        let color = if failed { t.muted } else { t.accent };
-        d.fill(r.x + 6.0, r.y + r.h / 2.0 - 3.0, 6.0, 6.0, hex(color));
-        d.ui_text(label, r.x + 18.0, r.y + 3.0, r.w - 18.0, r.h, hex(t.muted));
+/// Disegna l'indicatore: pallino, testo, barra di avanzamento con percentuale e pulsante
+/// pausa (due barrette) o ripresa (▶). Pallino spento se l'indice non è disponibile o in pausa.
+pub(super) fn draw(d: &mut Draw, t: &Theme, badge: &Option<IndexBadge>) {
+    let Some(b) = badge else { return };
+    let r = b.rect;
+    let dot = if b.failed || b.paused { t.muted } else { t.accent };
+    d.fill(r.x + 6.0, r.y + r.h / 2.0 - 3.0, 6.0, 6.0, hex(dot));
+    let mut end = r.x + r.w;
+    if let Some(p) = b.pause {
+        let (cx, cy) = (p.x + p.w / 2.0, p.y + p.h / 2.0);
+        if b.paused {
+            d.ui_text("▶", cx - 5.0, r.y + 3.0, 14.0, r.h, hex(t.fg));
+        } else {
+            d.fill(cx - 4.0, cy - 5.0, 3.0, 10.0, hex(t.fg));
+            d.fill(cx + 1.0, cy - 5.0, 3.0, 10.0, hex(t.fg));
+        }
+        end = p.x;
     }
+    if let Some(frac) = b.frac {
+        let pct_x = end - PCT_W;
+        d.ui_text(&percent(frac), pct_x + 4.0, r.y + 3.0, PCT_W - 4.0, r.h, hex(t.muted));
+        let (bx, by) = (pct_x - BAR_W, r.y + r.h / 2.0 - 3.0);
+        d.fill(bx, by, BAR_W, 6.0, hex(t.surface));
+        let fill = if b.paused { t.muted } else { t.accent };
+        d.fill(bx, by, BAR_W * frac, 6.0, hex(fill));
+        end = bx - 8.0;
+    }
+    d.ui_text(&b.label, r.x + 18.0, r.y + 3.0, (end - r.x - 18.0).max(0.0), r.h, hex(t.muted));
 }
 
 #[cfg(test)]
@@ -179,12 +261,23 @@ mod tests {
 
     #[test]
     fn indicatore_per_stato() {
-        assert_eq!(badge_text(&IndexState::Ready, "w"), None);
-        assert_eq!(badge_text(&IndexState::Absent, "w"), None);
-        assert!(badge_text(&IndexState::Building { done: 1234, total: 5678 }, "app").unwrap().contains("1 234"));
-        assert!(badge_text(&IndexState::Discovering { found: 2345 }, "app").unwrap().contains("2 345"));
-        assert!(badge_text(&IndexState::Updating { pending: 3 }, "app").is_some());
-        assert!(badge_text(&IndexState::Error("x".into()), "app").is_some());
+        assert_eq!(badge_text(&IndexState::Ready, "w", false), None);
+        assert_eq!(badge_text(&IndexState::Absent, "w", true), None);
+        assert!(badge_text(&IndexState::Building { done: 1234, total: 5678 }, "app", false).unwrap().contains("app"));
+        assert!(badge_text(&IndexState::Building { done: 1, total: 2 }, "app", true).unwrap().contains("pausa"));
+        assert!(badge_text(&IndexState::Discovering { found: 2345 }, "app", false).unwrap().contains("2 345"));
+        assert!(badge_text(&IndexState::Updating { pending: 3 }, "app", true).is_some_and(|t| !t.contains("pausa")));
+        assert!(badge_text(&IndexState::Error("x".into()), "app", false).is_some());
+    }
+
+    #[test]
+    fn avanzamento_e_percentuale() {
+        assert_eq!(progress(&IndexState::Building { done: 1, total: 4 }), Some(0.25));
+        assert_eq!(progress(&IndexState::Building { done: 0, total: 0 }), Some(0.0));
+        assert_eq!(progress(&IndexState::Discovering { found: 9 }), None);
+        assert_eq!(percent(0.999), "99%");
+        assert_eq!(percent(1.0), "100%");
+        assert_eq!(percent(0.0), "0%");
     }
 
     #[test]

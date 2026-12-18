@@ -16,8 +16,8 @@
 //! - [`secrets`]: segreti dell'utente (password delle connessioni SQL) `get`/`set`/`delete`
 //!   in un archivio cifrato del sistema (Gestione credenziali, Keychain, Secret Service).
 //! - [`os`]: processi senza console, albero dei processi (`process_tree`), fuso orario,
-//!   programmi installati, canale degli hook, priorità bassa del thread corrente
-//!   (`set_background_priority`, per l'indice di ricerca).
+//!   programmi installati, canale degli hook, priorità di CPU bassa del thread corrente
+//!   (`set_low_priority`, per l'indice di ricerca; l'I/O resta a priorità normale).
 //! - [`watch`]: osservatore di una cartella e delle sottocartelle (`watch(dir, callback) ->
 //!   Option<Watch>`, fermato quando `Watch` viene distrutto): percorsi creati, eliminati, rinominati.
 

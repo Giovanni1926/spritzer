@@ -10,9 +10,6 @@
 //! sono usati da più parti; si possono **aggiungere** funzioni, ma cambiare una firma esistente
 //! va concordato (e riportato nel piano).
 
-// Scheletro dell'ondata 0: i corpi arrivano nelle ondate 1–2; si toglie nell'ondata 4.
-#![allow(dead_code, unused_variables)]
-
 pub mod codec;
 pub mod double_shift;
 pub mod facts;
@@ -184,8 +181,6 @@ pub struct UnsavedDoc {
     /// Titolo da mostrare per i documenti senza file («Console SQL 1»); vuoto per i file.
     pub title: String,
     pub lang: Lang,
-    /// `Buffer::version` del testo.
-    pub version: u64,
     pub text: Arc<str>,
 }
 

@@ -7,8 +7,6 @@
 //! Solo disegno e input: i risultati li calcola chi lo usa (`control/app/file_finder_glue.rs`).
 //! Ondata 1, agente 1g.
 
-#![allow(dead_code)]
-
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::icons::{DocGlyph, doc_glyph, doc_glyph_color};
 use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP};

@@ -3,6 +3,11 @@
 //! `entity::file_tree::HIDDEN`. I file vengono consegnati a lotti, così il doppio `Shift` funziona
 //! prima che la scoperta finisca (*dumb mode*, piano §4-quater.5).
 //!
+//! `mtime` e `size` vengono dall'elenco della cartella (`FindNextFileW`, `DirEntry::metadata`
+//! senza chiamate in più), mai da `fs::metadata` per file: su Windows quella apre il file, e
+//! con antivirus ed EDR ogni apertura passa dai loro filtri (85 s per 105 000 file contro 4 s).
+//! Con git si legge una volta ogni cartella che contiene file elencati.
+//!
 //! I file più grandi di `MAX_FILE_BYTES` restano nell'elenco (servono a "Cerca file", con la loro
 //! `size`): sarà il costruttore a non leggerne il contenuto.
 //!
@@ -12,11 +17,12 @@ use crate::boundary::platform::os::no_console;
 use crate::entity::file_tree::HIDDEN;
 use crate::entity::index::FileEntry;
 use crate::entity::text::syntax::Lang;
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Ogni quanti file nuovi si chiama `on_batch`.
 const BATCH: usize = 2000;
@@ -33,17 +39,9 @@ pub fn discover(root: &Path, cancel: &AtomicBool, on_batch: &mut dyn FnMut(&[Fil
             sent = out.len();
         }
     };
-    let git_done = git_files(root, cancel, &mut |rel| {
-        if let Some(e) = entry(root, rel) {
-            push(e, &mut out, on_batch);
-        }
-    });
+    let git_done = git_files(root, cancel, &mut |e| push(e, &mut out, on_batch));
     if !git_done {
-        walk(root, "", cancel, &mut |rel| {
-            if let Some(e) = entry(root, rel) {
-                push(e, &mut out, on_batch);
-            }
-        });
+        walk(root, "", cancel, &mut |e| push(e, &mut out, on_batch));
     }
     if sent < out.len() {
         on_batch(&out[sent..]);
@@ -52,23 +50,19 @@ pub fn discover(root: &Path, cancel: &AtomicBool, on_batch: &mut dyn FnMut(&[Fil
     out
 }
 
-/// `FileEntry` del file `rel` (relativo a `root`, con `/`); `None` se non è un file leggibile
-/// (cancellato ma ancora nell'indice git, cartella, submodule, errore di I/O).
-fn entry(root: &Path, rel: &str) -> Option<FileEntry> {
-    let full = root.join(rel);
-    let md = fs::metadata(&full).ok()?;
-    if !md.is_file() {
-        return None;
-    }
-    let mtime = md
-        .modified()
-        .ok()
+/// Secondi Unix di un istante (negativi prima del 1970; 0 se ignoto).
+fn unix_secs(t: std::io::Result<SystemTime>) -> i64 {
+    t.ok()
         .and_then(|t| match t.duration_since(UNIX_EPOCH) {
             Ok(d) => i64::try_from(d.as_secs()).ok(),
             Err(e) => i64::try_from(e.duration().as_secs()).ok().map(|s| -s),
         })
-        .unwrap_or(0);
-    Some(FileEntry { path: rel.to_string(), mtime, size: md.len(), lang: Lang::from_path(&full) })
+        .unwrap_or(0)
+}
+
+fn file_entry(rel: String, md: &fs::Metadata) -> FileEntry {
+    let lang = Lang::from_path(Path::new(&rel));
+    FileEntry { mtime: unix_secs(md.modified()), size: md.len(), lang, path: rel }
 }
 
 /// Il percorso contiene una cartella nascosta (`.git`, `target`, `node_modules`)?
@@ -78,12 +72,28 @@ fn in_hidden(rel: &str) -> bool {
     parts.any(|c| HIDDEN.contains(&c))
 }
 
+/// File di una cartella con i loro metadati, letti dall'elenco della cartella. I link simbolici
+/// si seguono (un link a cartella o rotto non è un file).
+fn dir_files(dir: &Path) -> HashMap<String, fs::Metadata> {
+    let mut out = HashMap::new();
+    let Ok(rd) = fs::read_dir(dir) else { return out };
+    for e in rd.flatten() {
+        let Ok(ft) = e.file_type() else { continue };
+        let md = if ft.is_symlink() { fs::metadata(e.path()) } else { e.metadata() };
+        if let Some(md) = md.ok().filter(|m| m.is_file()) {
+            out.insert(e.file_name().to_string_lossy().into_owned(), md);
+        }
+    }
+    out
+}
+
 /// Elenca con git. `false` se `root` non è in un repository (o git non c'è): si passa alla
 /// visita. `true` se git ha risposto (anche se annullato a metà).
 ///
 /// Con `-C root` i percorsi sono relativi a `root` e limitati a quella cartella, anche se è una
-/// sottocartella del repository.
-fn git_files(root: &Path, cancel: &AtomicBool, f: &mut dyn FnMut(&str)) -> bool {
+/// sottocartella del repository. I file elencati ma assenti (cancellati e ancora nell'indice di
+/// git), le cartelle e i submodule non diventano voci.
+fn git_files(root: &Path, cancel: &AtomicBool, f: &mut dyn FnMut(FileEntry)) -> bool {
     let git = |args: &[&str]| {
         no_console(&mut Command::new("git"))
             .arg("-C")
@@ -104,6 +114,9 @@ fn git_files(root: &Path, cancel: &AtomicBool, f: &mut dyn FnMut(&str)) -> bool 
     let Some(o) = git(&["--no-optional-locks", "ls-files", "--cached", "--others", "--exclude-standard", "-z"]) else {
         return false;
     };
+    // Una lettura per cartella, ricordata: i file di una cartella non sono sempre contigui
+    // nell'ordine di git (`a/b.txt`, `a/b/c.txt`, `a/c.txt`).
+    let mut dirs: HashMap<String, HashMap<String, fs::Metadata>> = HashMap::new();
     let mut last: Option<&[u8]> = None;
     for raw in o.stdout.split(|&b| b == 0) {
         if cancel.load(Ordering::Relaxed) {
@@ -119,15 +132,20 @@ fn git_files(root: &Path, cancel: &AtomicBool, f: &mut dyn FnMut(&str)) -> bool 
         }
         last = Some(raw);
         let rel = String::from_utf8_lossy(raw).replace('\\', "/");
-        if !in_hidden(&rel) {
-            f(&rel);
+        if in_hidden(&rel) {
+            continue;
+        }
+        let (dir, name) = rel.rsplit_once('/').unwrap_or(("", rel.as_str()));
+        let files = dirs.entry(dir.to_string()).or_insert_with(|| dir_files(&root.join(dir)));
+        if let Some(md) = files.get(name) {
+            f(file_entry(rel.clone(), md));
         }
     }
     true
 }
 
 /// Visita ricorsiva senza git: salta le cartelle nascoste e i link simbolici a cartelle.
-fn walk(dir: &Path, prefix: &str, cancel: &AtomicBool, f: &mut dyn FnMut(&str)) {
+fn walk(dir: &Path, prefix: &str, cancel: &AtomicBool, f: &mut dyn FnMut(FileEntry)) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         if cancel.load(Ordering::Relaxed) {
@@ -142,11 +160,13 @@ fn walk(dir: &Path, prefix: &str, cancel: &AtomicBool, f: &mut dyn FnMut(&str)) 
             }
         } else if ft.is_symlink() {
             // Link a file: si tiene; a cartella (o rotto): si salta.
-            if e.path().is_file() {
-                f(&rel);
+            if let Some(md) = fs::metadata(e.path()).ok().filter(|m| m.is_file()) {
+                f(file_entry(rel, &md));
             }
-        } else if ft.is_file() {
-            f(&rel);
+        } else if ft.is_file()
+            && let Ok(md) = e.metadata()
+        {
+            f(file_entry(rel, &md));
         }
     }
 }

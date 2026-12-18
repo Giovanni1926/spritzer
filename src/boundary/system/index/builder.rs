@@ -1,12 +1,12 @@
 //! Prima indicizzazione e compattazione (piano §4 e §4-quater): legge i file a lotti su più
-//! worker a priorità bassa, estrae i `FileFacts` (`entity::index::facts`), costruisce lo
+//! worker a priorità di CPU bassa (I/O normale, vedi `os::set_low_priority`), estrae i `FileFacts` (`entity::index::facts`), costruisce lo
 //! `SpxData` (la scrittura con `store::write_atomic` la fa il chiamante). Interrompibile in ogni
 //! momento; avanzamento con `progress(fatti, totali)`.
 //!
 //! Ondata 2, agente 2b.
 
 use super::store;
-use crate::boundary::platform::os::set_background_priority;
+use crate::boundary::platform::os::set_low_priority;
 use crate::entity::index::spx::SpxData;
 use crate::entity::index::{facts, DefLoc, FileEntry, FileFacts, FileId, BUCKET_SHIFT, MAX_FILE_BYTES};
 use std::collections::HashMap;
@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 
 /// File presi da un worker a ogni giro del contatore.
 const BATCH: usize = 16;
+/// Ogni quanto un worker in pausa guarda se ripartire.
+const PAUSE_POLL: Duration = Duration::from_millis(100);
 
 /// Accumulatore a mappe: costruisce le liste di `SpxData` senza inserimenti in mezzo ai vettori.
 #[derive(Default)]
@@ -62,15 +64,18 @@ impl Acc {
     }
 }
 
-/// Numero di worker: `min(4, core/2)`, almeno 1.
+/// Numero di worker: fra 4 e 8 secondo i core. Il lavoro è dominato dall'apertura dei file
+/// (con l'antivirus ~100 ms a file la prima volta, quasi tutto in attesa): misurato su 78 000
+/// file, 8 lettori rendono circa il doppio di 4, oltre non si guadagna (16-32 peggiorano).
 fn workers() -> usize {
-    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
-    (cores / 2).clamp(1, 4)
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    cores.clamp(4, 8)
 }
 
-/// Legge un file e ne estrae i fatti; `None` se troppo grande, binario o non leggibile.
+/// Legge un file e ne estrae i fatti; `None` se troppo grande, binario o non leggibile. I file
+/// binari per estensione non si aprono nemmeno.
 fn read_facts(path: &Path, entry: &FileEntry, buf: &mut Vec<u8>) -> Option<FileFacts> {
-    if entry.size > MAX_FILE_BYTES {
+    if entry.size > MAX_FILE_BYTES || facts::binary_ext(&entry.path) {
         return None;
     }
     buf.clear();
@@ -84,7 +89,9 @@ fn read_facts(path: &Path, entry: &FileEntry, buf: &mut Vec<u8>) -> Option<FileF
 }
 
 /// Costruisce l'indice completo dei `files` (ordinati, da `discover`). `None` se annullato.
-pub fn build(root: &Path, files: Vec<FileEntry>, cancel: &AtomicBool, progress: &dyn Fn(u32, u32)) -> Option<SpxData> {
+/// Finché `paused` è vero i worker aspettano fra un file e l'altro (senza leggere né consumare
+/// CPU); l'annullamento vale anche in pausa.
+pub fn build(root: &Path, files: Vec<FileEntry>, cancel: &AtomicBool, paused: &AtomicBool, progress: &dyn Fn(u32, u32)) -> Option<SpxData> {
     let total = files.len();
     let next = AtomicUsize::new(0);
     let mut acc = Acc::default();
@@ -97,7 +104,7 @@ pub fn build(root: &Path, files: Vec<FileEntry>, cancel: &AtomicBool, progress: 
             for _ in 0..workers() {
                 let tx = tx.clone();
                 s.spawn(move || {
-                    set_background_priority(true);
+                    set_low_priority(true);
                     let mut buf: Vec<u8> = Vec::new();
                     loop {
                         let start = next.fetch_add(BATCH, Ordering::Relaxed);
@@ -106,6 +113,9 @@ pub fn build(root: &Path, files: Vec<FileEntry>, cancel: &AtomicBool, progress: 
                         }
                         let end = (start + BATCH).min(files.len());
                         for (i, entry) in files.iter().enumerate().take(end).skip(start) {
+                            while paused.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
+                                std::thread::sleep(PAUSE_POLL);
+                            }
                             if cancel.load(Ordering::Relaxed) {
                                 return;
                             }
@@ -211,6 +221,7 @@ pub fn merge(base: SpxData, files: Vec<FileEntry>, changed: Vec<(String, Option<
 /// Aggiunge i fatti di un file allo `SpxData` (liste in qualunque ordine: poi si chiama
 /// [`finish`]). `build` e `merge` usano un accumulatore a mappe con la stessa logica, più veloce
 /// su molti file.
+#[cfg(test)]
 pub fn add_facts(data: &mut SpxData, file: FileId, facts: &FileFacts) {
     let mut acc = Acc::default();
     acc.add(file, facts);
@@ -318,13 +329,38 @@ mod tests {
     }
 
     #[test]
+    fn pause_waits_and_resumes() {
+        let dir = tmpdir("pause");
+        let files = setup(&dir);
+        let (cancel, paused) = (AtomicBool::new(false), AtomicBool::new(true));
+        let done = std::sync::Mutex::new(0u32);
+        let t = Instant::now();
+        let data = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(400));
+                // In pausa nessun file è stato fatto.
+                assert_eq!(*done.lock().unwrap(), 0);
+                paused.store(false, Ordering::Relaxed);
+            });
+            build(&dir, files, &cancel, &paused, &|d, _| *done.lock().unwrap() = d)
+        });
+        assert!(t.elapsed() >= Duration::from_millis(400));
+        assert!(data.unwrap().defs.iter().any(|(n, _)| n == "Alpha"));
+        // Annullare vale anche in pausa.
+        let paused = AtomicBool::new(true);
+        let cancel = AtomicBool::new(true);
+        assert!(build(&dir, setup(&dir), &cancel, &paused, &|_, _| {}).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn build_folder() {
         let dir = tmpdir("build");
         let files = setup(&dir);
         let mut files = files;
         files[4].size = MAX_FILE_BYTES + 1;
         let cancel = AtomicBool::new(false);
-        let data = build(&dir, files, &cancel, &|_, _| {}).unwrap();
+        let data = build(&dir, files, &cancel, &AtomicBool::new(false), &|_, _| {}).unwrap();
         sorted_ok(&data);
         assert_eq!(data.files.len(), 6);
         assert_eq!(data.root, store::root_key(&dir));
@@ -349,7 +385,7 @@ mod tests {
         let dir = tmpdir("cancel");
         let files = setup(&dir);
         let cancel = AtomicBool::new(true);
-        assert!(build(&dir, files, &cancel, &|_, _| {}).is_none());
+        assert!(build(&dir, files, &cancel, &AtomicBool::new(false), &|_, _| {}).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -364,7 +400,7 @@ mod tests {
         }
         let last = std::sync::Mutex::new((0, 0));
         let cancel = AtomicBool::new(false);
-        let data = build(&dir, files, &cancel, &|d, t| *last.lock().unwrap() = (d, t)).unwrap();
+        let data = build(&dir, files, &cancel, &AtomicBool::new(false), &|d, t| *last.lock().unwrap() = (d, t)).unwrap();
         sorted_ok(&data);
         assert_eq!(*last.lock().unwrap(), (100, 100));
         assert_eq!(data.defs.len(), 100);

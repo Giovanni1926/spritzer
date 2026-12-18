@@ -171,7 +171,7 @@ impl DirtyOverlay {
             let value = match fs::metadata(&full) {
                 Err(_) => None,
                 Ok(md) if !md.is_file() => None,
-                Ok(md) if md.len() > MAX_FILE_BYTES => Some(FileFacts::default()),
+                Ok(md) if md.len() > MAX_FILE_BYTES || facts::binary_ext(rel) => Some(FileFacts::default()),
                 Ok(_) => match fs::read(&full) {
                     Ok(bytes) if !facts::is_binary(&bytes) => {
                         let text = String::from_utf8_lossy(&bytes);
@@ -201,6 +201,7 @@ impl DirtyOverlay {
     }
 
     /// Il file della base non va usato.
+    #[cfg(test)]
     pub fn is_stale(&self, id: FileId) -> bool {
         self.stale.contains(&id)
     }

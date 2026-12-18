@@ -583,16 +583,17 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Chiudendo una console modificata: Salva come file / Scarta / Annulla; le console restano aperte finché l'app è aperta, non si salvano fra un avvio e l'altro (da verificare)
 
 ## Ricerca nel workspace e navigazione simboli (piano in docs/PIANO-RICERCA-E-INDICE.md)
-- [ ] Ricerca rapida di file, testo e simboli su indice singolo compresso `.spx` (studi in [STUDIO-RICERCA-FILE.md](STUDIO-RICERCA-FILE.md) e [STUDIO-ALGORITMI-RICERCA.md](STUDIO-ALGORITMI-RICERCA.md))
-  - [ ] Formato `.spx` a pagine DEFLATE da 64 KB (`%LOCALAPPDATA%\spritzer\index`), con front-coding, delta-varint, indice sparso in RAM e aggiornamento incrementale da `fswatch`
-  - [ ] Un indice per workspace: un `.spx` per cartella del workspace (worktree compresi; due workspace sulla stessa cartella lo condividono), caricato, aggiornato e scaricato col workspace; ricerche e `Ctrl+click` usano solo l'indice del proprio workspace
-  - [ ] Indicizzazione mai bloccante: prima indicizzazione su thread in background a bassa priorità, la UI non fa I/O dell'indice né aspetta lock; avanzamento nella barra di stato, annullabile alla chiusura del workspace o dell'app
-  - [ ] *Dumb mode* senza blocchi: finché l'indice non è pronto tutte le funzioni restano usabili (elenco file parziale, scansione diretta in parallelo per testo, definizioni e usage), con risultati esatti e solo più lenti
-  - [ ] Cerca file con doppio `Shift` (`find-file`): popup centrato, ricerca fuzzy a salti (`FiTr` → `file_tree.rs`), apertura nell'editor
-  - [ ] Cerca nei file del workspace («Find in Path»): parola intera, maiuscole/minuscole, regex, filtro candidati dall'indice + verifica parallela in streaming, buffer aperti inclusi e anteprima delle righe
-    - [ ] Modalità combinabili: sottostringa (predefinita), maiuscole/minuscole (`Alt+C`), parola intera (`Alt+W`), espressione regolare (`Alt+R`); regex non valida segnalata senza bloccare
-    - [ ] Ricerca anche nei file non salvati: buffer modificati (cercati in memoria al posto del file su disco), console momentanee e documenti mai salvati; vale anche per Cerca file e `Ctrl+click`
-  - [ ] `Ctrl+click` nell'editor sui file con estensione nota (`syntax.rs`): salto alla definizione e popup degli usage nel codice (esclusi commenti e stringhe)
+- [X] Ricerca rapida di file, testo e simboli su indice singolo compresso `.spx` (studi in [STUDIO-RICERCA-FILE.md](STUDIO-RICERCA-FILE.md) e [STUDIO-ALGORITMI-RICERCA.md](STUDIO-ALGORITMI-RICERCA.md)) (da verificare)
+  - [X] Formato `.spx` a pagine DEFLATE da 64 KB (`%LOCALAPPDATA%\spritzer\index`), con front-coding, delta-varint, indice sparso in RAM e aggiornamento incrementale da `fswatch` (da verificare)
+  - [X] Un indice per workspace: un `.spx` per cartella del workspace (worktree compresi; due workspace sulla stessa cartella lo condividono), caricato, aggiornato e scaricato col workspace; ricerche e `Ctrl+click` usano solo l'indice del proprio workspace (da verificare)
+  - [X] Indicizzazione mai bloccante: prima indicizzazione su thread in background a bassa priorità, la UI non fa I/O dell'indice né aspetta lock; avanzamento nella barra di stato, annullabile alla chiusura del workspace o dell'app (da verificare)
+    - [X] Barra di avanzamento con percentuale nella barra di stato e pulsante per mettere in pausa e riprendere l'indicizzazione (da verificare)
+  - [X] *Dumb mode* senza blocchi: finché l'indice non è pronto tutte le funzioni restano usabili (elenco file parziale, scansione diretta in parallelo per testo, definizioni e usage), con risultati esatti e solo più lenti (da verificare)
+  - [X] Cerca file con doppio `Shift` (`find-file`): popup centrato, ricerca fuzzy a salti (`FiTr` → `file_tree.rs`), apertura nell'editor (da verificare)
+  - [X] Cerca nei file del workspace («Find in Path»): parola intera, maiuscole/minuscole, regex, filtro candidati dall'indice + verifica parallela in streaming, buffer aperti inclusi e anteprima delle righe (da verificare)
+    - [X] Modalità combinabili: sottostringa (predefinita), maiuscole/minuscole (`Alt+C`), parola intera (`Alt+W`), espressione regolare (`Alt+R`); regex non valida segnalata senza bloccare (da verificare)
+    - [X] Ricerca anche nei file non salvati: buffer modificati (cercati in memoria al posto del file su disco), console momentanee e documenti mai salvati; vale anche per Cerca file e `Ctrl+click` (da verificare)
+  - [X] `Ctrl+click` nell'editor sui file con estensione nota (`syntax.rs`): salto alla definizione e popup degli usage nel codice (esclusi commenti e stringhe) (da verificare)
 
 ## Rilascio
 - [ ] Prima versione pubblica 0.1.0, installabile con `irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1 | iex`

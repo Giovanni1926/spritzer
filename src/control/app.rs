@@ -349,7 +349,6 @@ struct App {
     /// Aggiornamento automatico dell'albero dei file (src/boundary/system/fswatch.rs).
     fswatch: crate::boundary::system::fswatch::Monitor,
     /// Indici di ricerca, uno per workspace (src/control/app/index_glue.rs).
-    #[allow(dead_code)] // letto da index_glue dall'ondata 3
     idx: index_glue::IndexUi,
     /// Cerca file, doppio Shift (src/control/app/file_finder_glue.rs).
     ff: file_finder_glue::FileFinderUi,
@@ -852,6 +851,7 @@ impl App {
                 }
             }
             MouseButton::Left if self.settings.is_none() && self.update_badge().is_some_and(|(r, _)| r.contains(x, y)) => self.update_click(),
+            MouseButton::Left if self.settings.is_none() && self.index_pause_click(x, y) => {}
             MouseButton::Left if self.settings.is_none() && (self.upload_click(x, y) || self.upload_strip_click(x, y)) => {}
             MouseButton::Left => {
                 if self.settings.is_none() && self.menu.is_none() && self.browser_divider().is_some_and(|d| d.contains(x, y)) {
@@ -1885,7 +1885,11 @@ impl App {
         {
             return CursorKind::Hand;
         }
-        if self.settings.is_none() && (self.update_badge().is_some_and(|(r, _)| r.contains(x, y)) || self.upload_rect().is_some_and(|(r, s)| (s.finished || x >= r.x + r.w - drop_glue::CLEAR_W) && r.contains(x, y))) {
+        if self.settings.is_none()
+            && (self.update_badge().is_some_and(|(r, _)| r.contains(x, y))
+                || self.upload_rect().is_some_and(|(r, s)| (s.finished || x >= r.x + r.w - drop_glue::CLEAR_W) && r.contains(x, y))
+                || self.index_pause_hit(x, y))
+        {
             return CursorKind::Hand;
         }
         let (w, h) = self.client_dip();

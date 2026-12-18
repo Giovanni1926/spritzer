@@ -20,10 +20,6 @@ use std::collections::HashSet;
 /// Ciò che il piano chiede all'indice (implementato da `boundary::system::index` sul `.spx`).
 pub trait Lookup {
     fn file_count(&self) -> u32;
-    /// File con simboli (`symbols::has_symbols`) — per la parola intera.
-    fn has_symbols(&self, file: FileId) -> bool;
-    /// Posting list di un identificatore case-folded.
-    fn ids(&mut self, folded: &str) -> Vec<(FileId, u8)>;
     /// Bucket di un trigramma (`None` = assente).
     fn trigram(&mut self, tri: u32) -> Option<Vec<u32>>;
 }
@@ -106,19 +102,11 @@ mod tests {
 
     struct Fake {
         n: u32,
-        syms: Vec<bool>,
-        ids: Vec<(FileId, u8)>,
         tris: Vec<(u32, Vec<u32>)>,
     }
     impl Lookup for Fake {
         fn file_count(&self) -> u32 {
             self.n
-        }
-        fn has_symbols(&self, f: FileId) -> bool {
-            self.syms[f as usize]
-        }
-        fn ids(&mut self, _: &str) -> Vec<(FileId, u8)> {
-            self.ids.clone()
         }
         fn trigram(&mut self, t: u32) -> Option<Vec<u32>> {
             self.tris.iter().find(|(k, _)| *k == t).map(|(_, v)| v.clone())
@@ -130,7 +118,7 @@ mod tests {
     }
 
     fn fake() -> Fake {
-        Fake { n: 20, syms: (0..20).map(|i| i < 10).collect(), ids: vec![(2, 2), (5, 1)], tris: vec![] }
+        Fake { n: 20, tris: vec![] }
     }
 
     #[test]

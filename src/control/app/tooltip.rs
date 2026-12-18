@@ -61,8 +61,10 @@ impl App {
         if let Some((r, _)) = self.upload_rect().filter(|(r, _)| r.contains(x, y)) {
             return Some((r, self.upload_tip()));
         }
-        if let Some((r, _)) = self.index_badge().filter(|(r, _)| r.contains(x, y)) {
-            return Some((r, self.index_tip()));
+        if let Some(b) = self.index_badge().filter(|b| b.rect.contains(x, y)) {
+            // Zona del pulsante a parte, così il suggerimento cambia passando dal testo al pulsante.
+            let zone = b.pause.filter(|p| p.contains(x, y)).unwrap_or(b.rect);
+            return Some((zone, self.index_tip(x, y)));
         }
         if y < TAB_H {
             // Pulsanti a destra della barra delle tab: stesse zone di `on_click`.

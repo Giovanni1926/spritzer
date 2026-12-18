@@ -6,7 +6,7 @@
 //! Regola d'oro: **il thread della UI non aspetta mai**. Ogni metodo di [`IndexRegistry`] torna
 //! in microsecondi: niente I/O, niente lock tenuti dall'indicizzatore. Lo stato leggibile è un
 //! `Arc<Snapshot>` scambiato a fine lavoro; i lavori pesanti girano su thread a priorità bassa
-//! (`os::set_background_priority`), le ricerche su un pool a priorità normale. Le notifiche
+//! (`os::set_low_priority`: CPU bassa, I/O normale), le ricerche su un pool a priorità normale. Le notifiche
 //! arrivano con `Wake::Index` (stato/avanzamento, raggruppate a ≥ 100 ms) e `Wake::Search`
 //! (risultati nuovi, a lotti ogni ~25 ms).
 //!
@@ -27,16 +27,13 @@
 //! Proprietari nelle ondate: `mod.rs` e `search.rs` agente 2d; `store.rs` e `discover.rs` 2a;
 //! `builder.rs` 2b; `overlay.rs` 2c.
 
-// Scheletro dell'ondata 0: i corpi arrivano nell'ondata 2; si toglie nell'ondata 4.
-#![allow(dead_code, unused_variables)]
-
 mod builder;
 mod discover;
 mod overlay;
 mod search;
 mod store;
 
-use crate::boundary::platform::os::set_background_priority;
+use crate::boundary::platform::os::set_low_priority;
 use crate::boundary::system::fswatch::Changes;
 use crate::control::input::{Wake, Waker};
 use crate::entity::index::lifecycle::{self, Action, Input, Policy};
@@ -52,7 +49,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// Fotografia pubblicata dell'indice di un workspace: si clona l'`Arc` e si legge senza lock.
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
-    pub root: PathBuf,
     pub state: IndexState,
     /// File del workspace noti finora (in *dumb mode* l'elenco della scoperta, anche parziale),
     /// ordinati per percorso relativo.
@@ -196,7 +192,7 @@ struct Slot {
 
 impl Slot {
     fn new(key: String, root: PathBuf) -> Slot {
-        let snap = Arc::new(Snapshot { root: root.clone(), ..Snapshot::default() });
+        let snap = Arc::new(Snapshot::default());
         let published = Mutex::new(Arc::new(Published { snap, ..Published::default() }));
         Slot { key, root, published, cancel: AtomicBool::new(false) }
     }
@@ -307,6 +303,8 @@ pub struct IndexRegistry {
     last_active: Option<PathBuf>,
     synced: bool,
     stop: Arc<AtomicBool>,
+    /// Indicizzazione in pausa (tutte le cartelle): i lavori aspettano fra un file e l'altro.
+    paused: Arc<AtomicBool>,
 }
 
 impl IndexRegistry {
@@ -316,6 +314,7 @@ impl IndexRegistry {
 
     /// Come [`IndexRegistry::new`] con la cartella degli indici scelta (`None` = nessuna: solo
     /// scoperta e *dumb mode*). Per i test, che non scrivono in `%LOCALAPPDATA%`.
+    #[cfg(test)]
     pub fn with_dir(waker: Waker, dir: Option<PathBuf>) -> Self {
         Self::start(waker, Some(dir))
     }
@@ -324,17 +323,19 @@ impl IndexRegistry {
     fn start(waker: Waker, dir: Option<Option<PathBuf>>) -> Self {
         let (tx, rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(false));
+        let paused2 = paused.clone();
         let notifier = Arc::new(Notifier { waker: waker.clone(), last: Mutex::new(None), pending: AtomicBool::new(false) });
         let (stop2, tx2) = (stop.clone(), tx.clone());
         let spawned = std::thread::Builder::new()
             .name("index-coord".into())
             .spawn(move || {
-                set_background_priority(true);
+                set_low_priority(true);
                 let dir = dir.unwrap_or_else(store::index_dir);
                 if let Some(d) = &dir {
                     store::cleanup(d, lifecycle::STALE_DAYS);
                 }
-                Coordinator::new(dir, tx2, notifier, stop2).run(rx);
+                Coordinator::new(dir, tx2, notifier, stop2, paused2).run(rx);
             })
             .is_ok();
         Self {
@@ -346,7 +347,19 @@ impl IndexRegistry {
             last_active: None,
             synced: false,
             stop,
+            paused,
         }
+    }
+
+    /// Mette in pausa (`true`) o riprende l'indicizzazione di tutte le cartelle. In pausa le
+    /// ricerche restano complete (scansione diretta dove l'indice non è pronto). Non si ricorda
+    /// fra un avvio e l'altro.
+    pub fn set_paused(&self, on: bool) {
+        self.paused.store(on, Ordering::Relaxed);
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
     }
 
     fn send(&self, c: Cmd) {
@@ -499,6 +512,7 @@ struct Coordinator {
     tx: Sender<Cmd>,
     notifier: Arc<Notifier>,
     stop: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
     policy: Policy,
     entries: HashMap<String, Entry>,
     started: Instant,
@@ -509,8 +523,8 @@ fn unix_now() -> u64 {
 }
 
 impl Coordinator {
-    fn new(dir: Option<PathBuf>, tx: Sender<Cmd>, notifier: Arc<Notifier>, stop: Arc<AtomicBool>) -> Self {
-        Self { dir, tx, notifier, stop, policy: Policy::default(), entries: HashMap::new(), started: Instant::now() }
+    fn new(dir: Option<PathBuf>, tx: Sender<Cmd>, notifier: Arc<Notifier>, stop: Arc<AtomicBool>, paused: Arc<AtomicBool>) -> Self {
+        Self { dir, tx, notifier, stop, paused, policy: Policy::default(), entries: HashMap::new(), started: Instant::now() }
     }
 
     fn run(mut self, rx: Receiver<Cmd>) {
@@ -774,7 +788,7 @@ impl Coordinator {
                 let compact = matches!(a, Action::Compact(_));
                 let Some(slot) = self.entries.get(k).map(|e| e.slot.clone()) else { return };
                 let spx = self.spx_of(&slot.root);
-                let (tx, notifier) = (self.tx.clone(), self.notifier.clone());
+                let (tx, notifier, paused) = (self.tx.clone(), self.notifier.clone(), self.paused.clone());
                 let Some(e) = self.entries.get_mut(k) else { return };
                 e.working = true;
                 e.reconcile_after = false;
@@ -783,11 +797,11 @@ impl Coordinator {
                         let changed: Vec<(String, Option<FileFacts>)> =
                             e.overlay.facts.iter().map(|(p, f)| (p.clone(), f.clone())).collect();
                         let pending: Vec<String> = e.overlay.pending.iter().cloned().collect();
-                        spawn_job(move || job_compact(slot, spx, base, changed, pending, tx, notifier));
+                        spawn_job(move || job_compact(slot, spx, base, changed, pending, tx, notifier, &paused));
                     }
                     _ => {
                         let files = e.discovered.take();
-                        spawn_job(move || job_build(slot, spx, files, tx, notifier));
+                        spawn_job(move || job_build(slot, spx, files, tx, notifier, &paused));
                     }
                 }
             }
@@ -818,22 +832,30 @@ impl Coordinator {
 
 fn spawn_job(f: impl FnOnce() + Send + 'static) {
     let _ = std::thread::Builder::new().name("index-job".into()).spawn(move || {
-        set_background_priority(true);
+        set_low_priority(true);
         f();
     });
 }
 
-/// Scoperta che pubblica l'elenco parziale (stato `Discovering`) a ogni lotto.
+/// Scoperta che pubblica l'elenco parziale (stato `Discovering`). Il conteggio si aggiorna a ogni
+/// lotto; l'elenco (copiato e ordinato per intero) solo quando raddoppia (2 000, 4 000, 8 000…
+/// file): a ogni lotto, su 100 000 file, sarebbero 50 copie ordinate (costo quadratico).
 fn discover_live(slot: &Slot, notifier: &Notifier) -> Vec<FileEntry> {
     let mut acc: Vec<FileEntry> = Vec::new();
+    let mut next = 0usize;
     discover::discover(&slot.root, &slot.cancel, &mut |batch| {
         acc.extend_from_slice(batch);
-        let mut part = acc.clone();
-        part.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
-        let n = part.len() as u32;
-        let part = Arc::new(part);
+        let n = acc.len() as u32;
+        let part = (acc.len() >= next).then(|| {
+            next = acc.len() * 2;
+            let mut part = acc.clone();
+            part.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
+            Arc::new(part)
+        });
         slot.update(|p, s| {
-            s.files = part.clone();
+            if let Some(part) = &part {
+                s.files = part.clone();
+            }
             s.state = IndexState::Discovering { found: n };
             p.complete = false;
         });
@@ -873,7 +895,7 @@ fn write_spx(path: &Path, data: &spx::SpxData) -> Result<(), String> {
     store::write_atomic(path, &mut |w| spx::write(data, &mut &mut *w)).map_err(|e| e.to_string())
 }
 
-fn job_build(slot: Arc<Slot>, spx: Option<PathBuf>, files: Option<Vec<FileEntry>>, tx: Sender<Cmd>, notifier: Arc<Notifier>) {
+fn job_build(slot: Arc<Slot>, spx: Option<PathBuf>, files: Option<Vec<FileEntry>>, tx: Sender<Cmd>, notifier: Arc<Notifier>, paused: &AtomicBool) {
     let files = files.unwrap_or_else(|| discover_live(&slot, &notifier));
     if slot.cancelled() {
         let _ = tx.send(Cmd::Aborted(slot));
@@ -893,7 +915,7 @@ fn job_build(slot: Arc<Slot>, spx: Option<PathBuf>, files: Option<Vec<FileEntry>
         slot.update(|_, s| s.state = IndexState::Building { done, total });
         notifier.poke();
     };
-    let built = builder::build(&slot.root, files.clone(), &slot.cancel, &progress).filter(|_| !slot.cancelled());
+    let built = builder::build(&slot.root, files.clone(), &slot.cancel, paused, &progress).filter(|_| !slot.cancelled());
     let Some(data) = built else {
         let _ = tx.send(Cmd::Aborted(slot));
         return;
@@ -902,6 +924,7 @@ fn job_build(slot: Arc<Slot>, spx: Option<PathBuf>, files: Option<Vec<FileEntry>
     let _ = tx.send(Cmd::Built { slot, result, now: files });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn job_compact(
     slot: Arc<Slot>,
     spx: Option<PathBuf>,
@@ -910,6 +933,7 @@ fn job_compact(
     pending: Vec<String>,
     tx: Sender<Cmd>,
     notifier: Arc<Notifier>,
+    paused: &AtomicBool,
 ) {
     let now = discover::discover(&slot.root, &slot.cancel, &mut |_| {});
     if slot.cancelled() {
@@ -927,7 +951,7 @@ fn job_compact(
     // Base diversa da quella attesa (riscritta nel frattempo) o illeggibile: si ricostruisce.
     let data = match store::open(&spx, &slot.root).and_then(|mut r| r.read_all()) {
         Ok(d) if d.files == *base => Some(builder::merge(d, now.clone(), changed)),
-        _ => builder::build(&slot.root, now.clone(), &slot.cancel, &|_, _| {}),
+        _ => builder::build(&slot.root, now.clone(), &slot.cancel, paused, &|_, _| {}),
     };
     let Some(data) = data.filter(|_| !slot.cancelled()) else {
         let _ = tx.send(Cmd::Aborted(slot));

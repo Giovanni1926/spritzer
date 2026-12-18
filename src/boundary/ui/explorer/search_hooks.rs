@@ -13,11 +13,23 @@ fn same_path(a: &Path, b: &Path) -> bool {
 }
 
 impl Explorer {
+    /// Apre `path` o ne attiva la tab; per il percorso virtuale di una console messa via (cambio
+    /// di workspace) la riprende in una tab, come il menu «Strumenti», invece di cercarla sul disco.
+    pub fn open_doc(&mut self, path: &Path) {
+        if let Some(i) = self.consoles.iter().position(|e| same_path(&e.path, path)) {
+            let e = self.consoles.remove(i);
+            self.push_tab(Doc::Editor(Box::new(e)));
+            self.focus = true;
+            return;
+        }
+        self.open(path);
+    }
+
     /// Apre `path` (o ne attiva la tab, anche di una console) e seleziona i byte `start..end` della
     /// riga `line` (0-based), portandoli in vista. La tastiera va all'editor; il pannello va reso
     /// visibile da chi chiama.
     pub fn open_at(&mut self, path: &Path, line: usize, start: usize, end: usize) {
-        self.open(path);
+        self.open_doc(path);
         if let Some(e) = self.editor.as_mut().filter(|e| same_path(&e.path, path)) {
             e.reveal(line, start, end);
             self.focus = true;
@@ -34,8 +46,8 @@ impl Explorer {
             if (console.is_none() && !e.modified()) || !path_within(root, &e.path) {
                 return;
             }
-            let (version, text) = e.buf.snapshot();
-            out.push(UnsavedDoc { path: e.path.clone(), title: console.unwrap_or_default(), lang: e.lang, version, text });
+            let (_, text) = e.buf.snapshot();
+            out.push(UnsavedDoc { path: e.path.clone(), title: console.unwrap_or_default(), lang: e.lang, text });
         };
         if let Some(e) = self.editor.as_mut() {
             take(e);

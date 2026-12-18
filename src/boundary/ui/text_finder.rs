@@ -9,8 +9,6 @@
 //! Solo disegno e input: la ricerca la fa `control/app/text_finder_glue.rs`.
 //! Ondata 1, agente 1h.
 
-#![allow(dead_code, unused_variables)]
-
 use std::cell::Cell;
 use std::collections::HashMap;
 
@@ -250,11 +248,6 @@ impl TextFinder {
         &self.found
     }
 
-    /// Indice del risultato selezionato, se c'è.
-    pub fn selected(&self) -> Option<usize> {
-        self.sel
-    }
-
     /// Selezione la cui anteprima non è ancora caricata (il glue la chiede e risponde con
     /// [`TextFinder::set_preview`]).
     pub fn wants_preview(&self) -> Option<usize> {
@@ -299,7 +292,7 @@ impl TextFinder {
     }
 
     /// Tasto (anche `Alt+C`/`Alt+W`/`Alt+R`, `Tab` fra i campi).
-    pub fn key(&mut self, vk: u16, ctrl: bool, alt: bool, shift: bool) -> TextFinderEvent {
+    pub fn key(&mut self, vk: u16, ctrl: bool, alt: bool, _shift: bool) -> TextFinderEvent {
         if alt && !ctrl {
             match vk {
                 0x43 => return self.toggle(0),
@@ -404,7 +397,7 @@ impl TextFinder {
         self.geo(bounds).popup
     }
 
-    pub fn mouse_move(&mut self, x: f32, y: f32, bounds: (f32, f32)) -> bool {
+    pub fn mouse_move(&mut self, _x: f32, _y: f32, _bounds: (f32, f32)) -> bool {
         false
     }
 
@@ -598,8 +591,12 @@ impl TextFinder {
                 d.fill(r.x + 6.0, y, r.w - 12.0, lh, hex(t.surface));
             }
             d.etext(&(ln + 1).to_string(), r.x + 16.0, y, 50.0, lh, hex(t.muted));
-            // Le colonne dell'occorrenza sono della riga intera: l'anteprima la contiene.
+            // Le colonne dell'occorrenza sono della riga intera; se l'anteprima ripiega
+            // sulla riga accorciata del risultato, vanno spostate di `line_offset`.
             let span = is_hit.then(|| {
+                if *line == hit.line_text {
+                    return hit_span(hit);
+                }
                 let a = floor_boundary(line, hit.start as usize);
                 (a, floor_boundary(line, hit.end as usize).max(a))
             });
@@ -674,7 +671,7 @@ mod tests {
     #[test]
     fn navigation_skips_headers() {
         let mut f = sample();
-        assert_eq!(f.selected(), Some(0));
+        assert_eq!(f.sel, Some(0));
         assert_eq!(f.key(VK_DOWN, false, false, false), TextFinderEvent::Preview(1));
         assert_eq!(f.key(VK_DOWN, false, false, false), TextFinderEvent::Preview(2), "salta l'intestazione di b.rs");
         assert_eq!(f.key(VK_DOWN, false, false, false), TextFinderEvent::Redraw, "in fondo");

@@ -206,17 +206,6 @@ impl<R: Read + Seek> Lookup for SpxLookup<'_, R> {
         self.r.files().len() as u32
     }
 
-    fn has_symbols(&self, file: FileId) -> bool {
-        self.r.files().get(file as usize).is_some_and(|e| symbols::has_symbols(e.lang))
-    }
-
-    fn ids(&mut self, folded: &str) -> Vec<(FileId, u8)> {
-        self.r.ids(folded).unwrap_or_else(|e| {
-            self.err = Some(e);
-            Vec::new()
-        })
-    }
-
     fn trigram(&mut self, tri: u32) -> Option<Vec<u32>> {
         self.r.trigram(tri).unwrap_or_else(|e| {
             self.err = Some(e);
@@ -267,6 +256,8 @@ fn gather(
             out.retain(|c| !p.dirty.deleted.contains(&c.rel));
         }
     }
+    // I binari per estensione non hanno testo da cercare: non si aprono (costo dell'antivirus).
+    out.retain(|c| !facts::binary_ext(&c.rel));
     out.sort_by(|a, b| a.rel.as_bytes().cmp(b.rel.as_bytes()));
     out.dedup_by(|a, b| a.rel == b.rel);
     (out, dumb)
@@ -783,8 +774,8 @@ mod tests {
         let reg = IndexRegistry::with_dir(Waker::default(), None);
         let mut r = req(&d, "foo", opts(true, false, false));
         r.unsaved = vec![
-            UnsavedDoc { path: d.join("SRC").join("Main.rs"), title: String::new(), lang: Lang::Rust, version: 3, text: "niente\nfoo qui".into() },
-            UnsavedDoc { path: d.join("console-1.sql"), title: "Console SQL 1".into(), lang: Lang::Sql, version: 1, text: "select foo".into() },
+            UnsavedDoc { path: d.join("SRC").join("Main.rs"), title: String::new(), lang: Lang::Rust, text: "niente\nfoo qui".into() },
+            UnsavedDoc { path: d.join("console-1.sql"), title: "Console SQL 1".into(), lang: Lang::Sql, text: "select foo".into() },
         ];
         let b = wait(&reg.search(r));
         let ks = keys(&b);
@@ -851,7 +842,7 @@ mod tests {
         let b = sym("clienti", SymbolQuery::Definitions, Vec::new());
         assert_eq!(keys(&b), vec![k("query.sql", 0, 13)]);
         // Definizione in un documento non salvato che sostituisce il disco.
-        let un = vec![UnsavedDoc { path: d.join("src/main.rs"), title: String::new(), lang: Lang::Rust, version: 2, text: "\nfn foo() {}".into() }];
+        let un = vec![UnsavedDoc { path: d.join("src/main.rs"), title: String::new(), lang: Lang::Rust, text: "\nfn foo() {}".into() }];
         let b = sym("foo", SymbolQuery::Definitions, un);
         assert_eq!(b.found.len(), 1);
         assert_eq!((b.found[0].hit.line, &b.found[0].hit.origin), (1, &Origin::Unsaved(d.join("src/main.rs"))));
@@ -978,5 +969,85 @@ mod tests {
         reg.shutdown();
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&idx);
+    }
+
+    /// Misure su una cartella vera (`SPRITZER_BENCH_ROOT`, altrimenti questo repository):
+    /// `cargo test misure_su_cartella_vera -- --ignored --nocapture`. Con
+    /// `SPRITZER_BENCH_SPX_DIR` usa (e lascia) quella cartella degli indici: un indice già
+    /// costruito si riusa e si misurano solo le ricerche. Con `SPRITZER_BENCH_SCAN=0` niente
+    /// confronto con la scansione diretta (su una cartella grande con l'antivirus dura ore).
+    #[test]
+    #[ignore]
+    fn misure_su_cartella_vera() {
+        let root = std::env::var_os("SPRITZER_BENCH_ROOT").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+        let keep = std::env::var_os("SPRITZER_BENCH_SPX_DIR").map(PathBuf::from);
+        let scan = !matches!(std::env::var("SPRITZER_BENCH_SCAN").as_deref(), Ok("0"));
+        let idx = keep.clone().unwrap_or_else(|| temp_dir("bench-spx"));
+        let queries: [(&str, SearchOpts); 5] = [
+            ("IndexRegistry", SearchOpts::default()),
+            ("fn", opts(true, true, false)),
+            ("xyzzy_inesistente", SearchOpts::default()),
+            (r"Wake::(Index|Search)", opts(false, true, true)),
+            ("città", SearchOpts::default()),
+        ];
+        // Ricerca con l'avanzamento stampato ogni 5 s: candidati (`total`) e verificati.
+        let time = |reg: &IndexRegistry, q: &str, o: SearchOpts| {
+            let t = Instant::now();
+            let h = reg.search(req(&root, q, o));
+            let (mut n, mut last) = (0usize, Instant::now());
+            loop {
+                let b = h.take();
+                n += b.found.len();
+                if b.done {
+                    return (t.elapsed(), n, b.dumb, b.total);
+                }
+                assert!(t.elapsed() < Duration::from_secs(1800), "ricerca senza fine");
+                if last.elapsed() >= Duration::from_secs(5) {
+                    let p = h.progress.lock().unwrap();
+                    println!("    {q}: {:>5.1}s {}/{} verificati", t.elapsed().as_secs_f32(), p.batch.scanned, p.batch.total);
+                    last = Instant::now();
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let mut dumb = IndexRegistry::with_dir(Waker::default(), None);
+        dumb.sync(&[root.as_path()], None);
+        let t = Instant::now();
+        let mut reg = IndexRegistry::with_dir(Waker::default(), Some(idx.clone()));
+        reg.sync(&[root.as_path()], Some(root.as_path()));
+        let mut last = Instant::now();
+        let mut phase = std::mem::discriminant(&reg.state(&root));
+        loop {
+            let st = reg.state(&root);
+            if st == IndexState::Ready {
+                break;
+            }
+            assert!(t.elapsed() < Duration::from_secs(3600), "indice mai pronto: {st:?}");
+            let ph = std::mem::discriminant(&st);
+            if ph != phase || last.elapsed() >= Duration::from_secs(15) {
+                println!("{:>6.1}s {st:?}", t.elapsed().as_secs_f32());
+                phase = ph;
+                last = Instant::now();
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let build = t.elapsed();
+        let files = reg.snapshot(&root).unwrap().files.len();
+        let size: u64 = std::fs::read_dir(&idx).unwrap().flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();
+        println!("file indicizzati: {files}; pronto dopo: {build:?}; .spx: {} KB", size / 1024);
+        for (q, o) in queries {
+            let (ti, ni, di, ci) = time(&reg, q, o);
+            println!("{q:>24}: indice {ti:?} ({ni} risultati, {ci} candidati, dumb={di})");
+            if scan {
+                let (td, nd, dd, cd) = time(&dumb, q, o);
+                println!("{q:>24}: scansione {td:?} ({nd} risultati, {cd} file, dumb={dd})");
+                assert_eq!(ni, nd, "indice e scansione diversi per {q}");
+            }
+        }
+        reg.shutdown();
+        dumb.shutdown();
+        if keep.is_none() {
+            let _ = std::fs::remove_dir_all(&idx);
+        }
     }
 }

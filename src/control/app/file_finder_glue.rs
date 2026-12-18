@@ -188,7 +188,7 @@ impl App {
                     if !self.explorer.visible {
                         self.toggle_explorer();
                     }
-                    self.explorer.open_file(&path);
+                    self.explorer.open_doc(&path);
                     self.relayout();
                 }
                 self.invalidate();

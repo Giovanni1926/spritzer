@@ -157,10 +157,6 @@ fn collect_words(lang: Lang, line: &str, spans: &[Span], out: &mut Vec<Word>) {
 
 // ---------- regole di definizione ----------
 
-fn eq(a: &str, b: &str, ci: bool) -> bool {
-    if ci { a.eq_ignore_ascii_case(b) } else { a == b }
-}
-
 /// Parola chiave dichiarativa → tipo del simbolo che introduce.
 fn decl(lang: Lang, w: &str) -> Option<SymbolKind> {
     use SymbolKind as K;

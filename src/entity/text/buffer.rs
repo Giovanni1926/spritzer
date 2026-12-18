@@ -163,7 +163,6 @@ impl Buffer {
     /// Istantanea del testo per Cerca nei file e `Ctrl+Click` (docs/PIANO-RICERCA-E-INDICE.md
     /// §4-bis): `(version, testo)`. Ondata 1 (agente 1f): memorizzata per `version`, così
     /// chiederla di nuovo senza modifiche non ricopia il testo.
-    #[allow(dead_code)] // usato da Cerca nei file dall'ondata 3
     pub fn snapshot(&mut self) -> (u64, std::sync::Arc<str>) {
         if let Some((v, s)) = &self.snap
             && *v == self.version
