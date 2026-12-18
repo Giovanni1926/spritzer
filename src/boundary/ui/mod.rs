@@ -10,6 +10,7 @@ pub mod index_queue;
 pub mod icons;
 pub mod launcher;
 pub mod menu;
+pub mod scrollbar;
 pub mod subagent_panel;
 pub mod text_finder;
 pub mod tooltip;

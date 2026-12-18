@@ -2311,10 +2311,10 @@ impl Explorer {
                     };
             }
             let near = |t: Option<Rect>| t.is_some_and(|t| Rect::new(t.x - 4.0, t.y - 4.0, t.w + 8.0, t.h + 8.0).contains(x, y));
-            if near(e.geo.vthumb) {
+            if near(e.geo.vbar.map(|b| b.thumb())) {
                 return 3;
             }
-            if near(e.geo.hthumb) {
+            if near(e.geo.hbar.map(|b| b.thumb())) {
                 return 4;
             }
             if e.mode == Mode::Form
@@ -2674,7 +2674,7 @@ impl Explorer {
         let bottom = g.text.y + g.text.h;
         if x >= right - 12.0 && g.max_y > 0.0 {
             // Scrollbar verticale: sul pollice si trascina, sulla guida salta lì.
-            let t = g.vthumb.unwrap_or(editor::zero());
+            let t = g.vbar.map_or(editor::zero(), |b| b.thumb());
             let off = if y >= t.y && y <= t.y + t.h { y - t.y } else { t.h / 2.0 };
             e.drag_thumb(true, y - off);
             self.drag = Drag::Thumb { v: true, off };
@@ -2682,7 +2682,7 @@ impl Explorer {
             return true;
         }
         if y >= bottom - 12.0 && g.max_x > 0.0 && x > g.text.x + g.gutter {
-            let t = g.hthumb.unwrap_or(editor::zero());
+            let t = g.hbar.map_or(editor::zero(), |b| b.thumb());
             let off = if x >= t.x && x <= t.x + t.w { x - t.x } else { t.w / 2.0 };
             e.drag_thumb(false, x - off);
             self.drag = Drag::Thumb { v: false, off };
