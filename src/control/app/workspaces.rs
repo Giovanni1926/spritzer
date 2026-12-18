@@ -5,6 +5,7 @@ use super::{App, STATUS_H, TAB_H, WS_BTN_W, WS_LABEL_H, WS_SEL_H, state_color};
 use crate::boundary::system::persist::{self, Saved, SavedPane};
 use crate::control::workspace::{self, Program, Tab};
 use crate::entity::layout::{Layout, PaneId, Rect};
+use crate::entity::onboarding::HintEvent;
 
 impl App {
     /// Apre/chiude il popup di scelta del workspace (`Ctrl+B w` o pulsante nella barra):
@@ -345,6 +346,7 @@ impl App {
     /// Nuovo workspace in `cwd` con un terminale che avvia `program`, o senza terminali (`None`).
     pub(super) fn new_workspace(&mut self, cwd: String, program: Option<Program>) {
         let id = self.alloc_id();
+        let is_agent = program.as_ref().is_some_and(|p| p.app().is_some());
         let started = match program {
             Some(p) => self.spawn_pane(id, &cwd, p),
             None => Ok(()),
@@ -358,6 +360,10 @@ impl App {
                 self.switch_tab(self.tabs.len() - 1);
                 self.reveal_workspace_tree();
                 self.save();
+                if is_agent {
+                    self.fire_hint(HintEvent::FirstAgent);
+                }
+                self.fire_hint(HintEvent::SecondWorkspace);
             }
             Err(e) => self.status_msg = crate::entity::i18n::fill("nuovo workspace: {}", &[&e]),
         }
