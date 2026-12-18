@@ -112,8 +112,18 @@ impl App {
     }
 
     /// Popup aperti: menu a comparsa, popover «$env», scelta del workspace, launcher e popup
-    /// Cerca (anche il doppio Shift e le scorciatoie di ricerca).
+    /// Cerca (anche il doppio Shift e le scorciatoie di ricerca), foglio delle scorciatoie.
     fn key_popups(&mut self, vk: u16) -> bool {
+        // Foglio delle scorciatoie aperto: Esc chiude, PgSu/PgGi e frecce scorrono; il testo del
+        // filtro arriva dai caratteri in `on_char`.
+        if self.shortcuts.is_some() {
+            use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_UP};
+            if matches!(vk, VK_ESCAPE | VK_PRIOR | VK_NEXT | VK_UP | VK_DOWN | VK_HOME | VK_END) {
+                self.shortcuts_key(vk);
+                self.eat_char();
+            }
+            return true;
+        }
         // Menu a comparsa aperto: la tastiera è sua (i caratteri non arrivano al terminale).
         if let Some((m, _)) = self.menu.as_mut() {
             let ev = m.key(vk);
@@ -255,6 +265,14 @@ impl App {
             && self.explorer.focus_editor()
         {
             self.run_action(Action::FormatDocument);
+            self.eat_char();
+            self.invalidate();
+            return true;
+        }
+        // Foglio delle scorciatoie (F1 o la scorciatoia diretta configurata): anche con l'editor
+        // attivo, che altrimenti scarterebbe i tasti non suoi (l'F1 tra questi).
+        if !self.prefix && self.keymap.direct(chord) == Some(Action::ShowShortcuts) {
+            self.run_action(Action::ShowShortcuts);
             self.eat_char();
             self.invalidate();
             return true;
@@ -440,7 +458,8 @@ impl App {
             | A::PrevFileTab
             | A::FindFile
             | A::FindInFiles
-            | A::OpenToSide => self.window_action(a),
+            | A::OpenToSide
+            | A::ShowShortcuts => self.window_action(a),
         }
     }
 
@@ -610,12 +629,20 @@ impl App {
                 self.explorer.open_to_side();
                 self.relayout();
             }
+            Action::ShowShortcuts => self.open_shortcuts(),
             _ => {}
         }
     }
 
     pub(super) fn on_char(&mut self, unit: u16, sys: bool) {
         if self.upload_blocks_input() {
+            return;
+        }
+        // Foglio delle scorciatoie aperto: i caratteri vanno al filtro.
+        if self.shortcuts.is_some() {
+            if !sys && let Some(c) = char::from_u32(unit as u32) {
+                self.shortcuts_char(c);
+            }
             return;
         }
         // Popup di scelta workspace aperto: i caratteri non vanno da nessuna parte.

@@ -289,6 +289,28 @@ impl Program {
         }
     }
 
+    /// Comando configurato (primo elemento) e chiave di `config.toml` da correggere se il
+    /// comando non si trova (`claude_command`, `codex_command`, …). `None` per shell e sandbox.
+    pub fn missing_command(&self, config: &Config) -> Option<(String, Option<&'static str>)> {
+        let first = |s: &str| crate::boundary::system::programs::first_token(s).to_string();
+        let agent = |agent: &str| match agent {
+            "codex" => (first(&config.codex_command), Some("codex_command")),
+            "opencode" => (first(&config.opencode_command), Some("opencode_command")),
+            "copilot" => (first(&config.copilot_command), Some("copilot_command")),
+            _ => (first(&config.claude_command), Some("claude_command")),
+        };
+        Some(match self {
+            Program::Shell | Program::Sandbox => return None,
+            Program::Claude => agent("claude"),
+            Program::Codex => agent("codex"),
+            Program::OpenCode => agent("opencode"),
+            Program::Copilot => agent("copilot"),
+            Program::Resume { agent: a, .. } => agent(a),
+            Program::Template { command, .. } => (first(command), None),
+            Program::GitBash | Program::Wsl(_) | Program::Ssh(_) | Program::Sql(_) => (first(&self.command_line(config, "")), None),
+        })
+    }
+
     /// Nome dell'app per il riconoscimento degli agenti quando il programma non invia OSC 7501.
     pub fn app(&self) -> Option<&'static str> {
         match self {

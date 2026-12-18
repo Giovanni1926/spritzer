@@ -114,6 +114,8 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             dock: Default::default(),
             ssh_upload: ssh_upload::UploadState::default(),
             sql_mon_ms: None,
+            welcome: crate::boundary::ui::welcome::Welcome::default(),
+            shortcuts: None,
         };
         // Grandezze salvate di testo dell'editor e icone (1.0 = aspetto predefinito).
         app.explorer.set_zoom(app.config.editor_zoom);

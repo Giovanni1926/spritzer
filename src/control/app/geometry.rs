@@ -119,7 +119,7 @@ impl App {
             return;
         };
         let mut cuts: Vec<Rect> = Vec::new();
-        if self.settings.is_some() || self.usage_panel.is_open() || self.browser_errors.is_open() || self.subs.panel.is_open() {
+        if self.settings.is_some() || self.shortcuts.is_some() || self.usage_panel.is_open() || self.browser_errors.is_open() || self.subs.panel.is_open() {
             cuts.push(b);
         } else {
             // Solo il riquadro esatto: un margine scoprirebbe lo sfondo `base` della finestra sotto il

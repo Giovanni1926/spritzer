@@ -5,7 +5,7 @@ use super::{App, FRAME_TIMER, GAP, INITIAL_SIZE, MAX_FRAME_GAP, MIN_FRAME, MIN_N
 use crate::boundary::platform::{clipboard, sound};
 use crate::boundary::platform::pty::{Pty, Spawn};
 use crate::boundary::platform::sandbox::{self, Sandbox};
-use crate::boundary::platform::window::{MessageKind, PromptColors};
+use crate::boundary::platform::window::PromptColors;
 use crate::boundary::system::usage;
 use crate::boundary::ui::header::{self, Rename};
 use crate::control::pty::Event as PtyEvent;
@@ -558,7 +558,8 @@ impl App {
                     // Uscito subito con un errore (es. `claude` non installato bene): il pane si
                     // chiude, quindi ciò che ha scritto si mostra in un messaggio.
                     if p.program != Program::Shell && p.started.elapsed() < START_FAIL {
-                        start_error = start_failure(code, &p.vt.screen_rows()).or(start_error);
+                        let (command, key) = p.program.missing_command(&self.config).unwrap_or_default();
+                        start_error = start_failure(code, &p.vt.screen_rows(), &command, key).or(start_error);
                     }
                     self.remove_pane(id);
                 }
@@ -594,10 +595,8 @@ impl App {
             self.win.set_timer(FRAME_TIMER, ms);
         }
         // Per ultimo: il messaggio è modale.
-        if let Some(text) = start_error {
-            let t = self.theme;
-            let colors = PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err };
-            self.win.message(&text, MessageKind::Error, colors);
+        if let Some(failure) = start_error {
+            self.show_start_failure(failure);
         }
     }
 

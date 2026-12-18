@@ -130,6 +130,8 @@ struct Overlays<'a> {
     env_view: env_popover::View<'a>,
     env_layout: Option<env_popover::Layout>,
     menu: Option<&'a OpenMenu>,
+    /// Foglio delle scorciatoie aperto (src/boundary/ui/shortcuts.rs).
+    shortcuts: Option<&'a crate::boundary::ui::shortcuts::Sheet>,
     tip: Option<(Rect, String)>,
 }
 
@@ -192,10 +194,12 @@ impl App {
             env_view: env_view(&self.config.agent_env, &env_dup_c, &env_dup_p, panes_view.env_outdated.len()),
             env_layout: self.env.open.then(|| self.env_layout()),
             menu: self.menu.as_ref().map(|(m, _)| m),
+            shortcuts: self.shortcuts.as_ref(),
             tip: self.tip.shown.clone(),
         };
         let (link_hover, ime) = (self.link_hover.as_ref(), self.ime.as_ref());
         let panes = &self.panes;
+        let welcome = &self.welcome;
         let t = self.theme;
         let explorer = &mut self.explorer;
         explorer.set_caret_covered(covered);
@@ -204,7 +208,7 @@ impl App {
             draw_tab_bar(d, t, &tabs, panes);
             draw_agents_column(d, t, &agents);
             draw_panes(d, t, &panes_view, panes, link_hover, ime);
-            draw_empty_hint(d, t, &panes_view);
+            draw_empty_hint(d, t, &panes_view, welcome);
             // Explorer a destra ed editor (sopra l'area dei pane).
             explorer.draw(d, t);
             // Bordo della colonna di sinistra sotto il mouse o trascinato.
@@ -617,19 +621,14 @@ fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, Pa
     }
 }
 
-/// Schermata vuota (nessun workspace aperto), workspace senza terminali o con tutti in
-/// background: due righe di invito al centro dell'area dei pane.
-fn draw_empty_hint(d: &mut Draw, t: &Theme, v: &PanesView) {
+/// Schermata vuota (nessun workspace aperto: riquadro di primo avvio), workspace senza terminali
+/// o con tutti in background: invito al centro dell'area dei pane.
+fn draw_empty_hint(d: &mut Draw, t: &Theme, v: &PanesView, welcome: &crate::boundary::ui::welcome::Welcome) {
     let &PanesView { area, empty, no_terminals, all_background, .. } = v;
     if area.w <= 0.0 {
         // Il foglio SQL prende tutto lo spazio: niente invito sotto.
     } else if empty {
-        let msg = crate::entity::i18n::tr("Nessun workspace aperto");
-        let hint = crate::entity::i18n::tr("«+» o Ctrl+B Spazio per iniziare");
-        let mw = d.r.ui_text_width(msg);
-        d.ui_text(msg, area.cx() - mw / 2.0, area.cy() - 22.0, mw + 4.0, 22.0, hex(t.muted));
-        let hw = d.r.ui_text_width(hint);
-        d.ui_text(hint, area.cx() - hw / 2.0, area.cy() + 2.0, hw + 4.0, 22.0, hex(t.muted));
+        welcome.draw(d, t, area);
     } else if no_terminals || all_background {
         // Workspace senza terminali (invito ad aprirne uno) o con tutti in background.
         let (msg, hint) = if all_background {
@@ -754,6 +753,10 @@ fn draw_overlays(d: &mut Draw, t: &Theme, v: &Overlays) {
     // Menu a comparsa: sopra a tutto.
     if let Some(m) = v.menu {
         m.draw(d, t);
+    }
+    // Foglio delle scorciatoie (Ctrl+B ?, F1): overlay modale sopra tutto.
+    if let Some(s) = v.shortcuts {
+        s.draw(d, t, v.client);
     }
     // Tooltip del pulsante sotto il mouse (src/control/app/tooltip.rs), anche sopra i menu.
     if let Some((r, text)) = &v.tip {

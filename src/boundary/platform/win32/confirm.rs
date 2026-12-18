@@ -103,6 +103,12 @@ pub fn choose(owner: HWND, title: &str, text: &str, labels: Vec<String>, colors:
     run(owner, title, text, Some(('?' as u16, colors.accent)), labels, 0, colors)
 }
 
+/// Messaggio di errore con due pulsanti: OK e `action`. `true` se l'utente sceglie `action`.
+pub fn message_action(owner: HWND, title: &str, text: &str, action: &str, colors: Colors) -> bool {
+    let labels = vec![crate::entity::i18n::tr("OK").to_string(), action.to_string()];
+    run(owner, title, text, Some(('✕' as u16, colors.err)), labels, 0, colors) == Some(1)
+}
+
 /// Finestra modale con `labels` pulsanti (da 1 a 3); ritorna l'indice scelto, `None` se annullata.
 fn run(owner: HWND, title: &str, text: &str, icon: Option<(u16, u32)>, labels: Vec<String>, default: usize, colors: Colors) -> Option<usize> {
     unsafe {

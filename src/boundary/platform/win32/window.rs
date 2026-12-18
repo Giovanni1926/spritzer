@@ -323,6 +323,11 @@ impl Window {
         super::confirm::message(self.0, "Spritzer", crate::entity::i18n::tr_str(text), kind, colors)
     }
 
+    /// Messaggio di errore con un secondo pulsante d'azione (`action`): `true` se scelto.
+    pub fn message_action(self, text: &str, action: &str, colors: PromptColors) -> bool {
+        super::confirm::message_action(self.0, "Spritzer", crate::entity::i18n::tr_str(text), crate::entity::i18n::tr_str(action), colors)
+    }
+
     /// Domanda modale nei colori del tema con i pulsanti `labels` (da 1 a 3, tradotti; il primo
     /// è il predefinito). Indice del pulsante scelto, `None` se annullata (Esc o chiusura).
     pub fn choose(self, text: &str, labels: &[&str], colors: PromptColors) -> Option<usize> {

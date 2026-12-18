@@ -64,6 +64,9 @@ mod workspaces;
 mod geometry;
 mod menus;
 mod settings_glue;
+mod start_failure_glue;
+mod welcome_glue;
+mod shortcuts_glue;
 
 pub use startup::run;
 use menus::MenuCtx;
@@ -266,6 +269,10 @@ struct App {
     dock: dock_glue::Dock,
     /// Periodo corrente del timer di auto-refresh delle sessioni SQL (`None` = fermo).
     sql_mon_ms: Option<u32>,
+    /// Schermata di primo avvio (src/boundary/ui/welcome.rs, src/control/app/welcome_glue.rs).
+    welcome: crate::boundary::ui::welcome::Welcome,
+    /// Foglio delle scorciatoie aperto (src/boundary/ui/shortcuts.rs, src/control/app/shortcuts_glue.rs).
+    shortcuts: Option<crate::boundary::ui::shortcuts::Sheet>,
 }
 
 impl Handler for App {
@@ -493,6 +500,7 @@ impl App {
         if !gained {
             self.menu = None;
             self.launcher = None;
+            self.shortcuts = None;
             self.finders_close_all();
             self.tooltip_hide(false);
             self.explorer.window_focus_lost();

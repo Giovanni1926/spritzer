@@ -11,10 +11,12 @@ pub mod icons;
 pub mod launcher;
 pub mod menu;
 pub mod scrollbar;
+pub mod shortcuts;
 pub mod subagent_panel;
 pub mod text_finder;
 pub mod tooltip;
 pub mod usage_panel;
+pub mod welcome;
 
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::geom::Color;

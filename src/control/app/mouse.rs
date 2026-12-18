@@ -73,6 +73,7 @@ impl App {
     pub(super) fn on_hwheel(&mut self, delta: i32, x: i32, y: i32) -> Reply {
         if self.menu.is_none()
             && self.launcher.is_none()
+            && self.shortcuts.is_none()
             && self.settings.is_none()
             && !self.usage_panel.is_open()
             && !self.env.open
@@ -96,7 +97,7 @@ impl App {
         if self.header_hover.take().is_some() | self.tab_close_hover.take().is_some() {
             self.invalidate();
         }
-        if self.link_hover.take().is_some() {
+        if self.link_hover.take().is_some() || self.welcome_leave() {
             self.invalidate();
         }
         Reply::Handled
@@ -117,7 +118,7 @@ impl App {
         }
         // Click fuori da editor/anteprima: la tastiera torna ai terminali, qualunque cosa faccia
         // poi il click (anche se va al programma con mouse reporting, come Claude Code).
-        let overlay = self.menu.is_some() || self.launcher.is_some() || self.settings.is_some() || self.usage_panel.is_open() || self.env.open || self.browser_errors.is_open() || self.subs.panel.is_open() || self.finders_open();
+        let overlay = self.menu.is_some() || self.launcher.is_some() || self.shortcuts.is_some() || self.settings.is_some() || self.usage_panel.is_open() || self.env.open || self.browser_errors.is_open() || self.subs.panel.is_open() || self.finders_open();
         if button == MouseButton::Left && !overlay && self.explorer.release_if_outside(x, y) {
             if let Some(p) = self.focused() {
                 p.focus_event(true);
@@ -143,7 +144,9 @@ impl App {
 
     /// Tasto destro: chiude il popup o pannello aperto, altrimenti menu contestuale.
     fn right_down(&mut self, x: f32, y: f32) {
-        if self.launcher.is_some() {
+        if self.shortcuts.is_some() {
+            self.close_shortcuts();
+        } else if self.launcher.is_some() {
             self.launcher = None;
             self.invalidate();
         } else if self.menu.is_some() {
@@ -190,7 +193,8 @@ impl App {
 
     /// Click sinistro con un popup o un pannello aperto: lo gestisce lui.
     fn left_down_overlay(&mut self, x: f32, y: f32) -> bool {
-        if self.menu.is_some() {
+        if self.shortcuts_click(x, y) {
+        } else if self.menu.is_some() {
             self.menu_click(x, y);
         } else if self.env.open {
             self.env_click(x, y);
@@ -341,6 +345,9 @@ impl App {
     pub(super) fn on_click(&mut self, x: f32, y: f32) {
         if self.rename.is_some() && self.header_at(x, y) != self.rename.as_ref().map(|r| r.id) {
             self.commit_rename();
+        }
+        if self.welcome_click(x, y) {
+            return;
         }
         // Barra consumo: click sulla barra apre/fissa il riquadro di dettaglio.
         if self.usage.click(self.usage_strip(), x, y) {
@@ -595,6 +602,9 @@ impl App {
     /// della colonna di sinistra e delle intestazioni, explorer, link sotto il puntatore.
     pub(super) fn on_mouse_move(&mut self, x: f32, y: f32) {
         self.win.track_mouse_leave();
+        if self.shortcuts.is_some() {
+            return;
+        }
         if self.move_menu(x, y) || self.move_drags(x, y) || self.move_popups(x, y) {
             return;
         }
@@ -698,6 +708,9 @@ impl App {
     /// Effetti hover: selettore, «+», «×» e ingranaggio della colonna di sinistra; «–»/«×» nelle
     /// intestazioni e «×» nelle tab.
     fn move_hovers(&mut self, x: f32, y: f32) {
+        if self.settings.is_none() && self.welcome_mouse_move(x, y) {
+            self.invalidate();
+        }
         let sel_hover = self.ws_selector_rect().contains(x, y);
         let (add_hover, close_hover, gear_hover) = (self.ws_add_at(x, y), self.ws_close_at(x, y), self.ws_gear_at(x, y));
         if (sel_hover, add_hover, close_hover, gear_hover) != (self.ws_sel_hover, self.ws_add_hover, self.ws_close_hover, self.ws_gear_hover) {
@@ -721,11 +734,15 @@ impl App {
     /// `Some(cursore)` per le proprie aree; `None` lascia decidere al hit-test generale.
     pub(super) fn external_cursor_at(&self, x: f32, y: f32) -> Option<CursorKind> {
         // Menu a comparsa aperto: freccia ovunque.
-        if self.menu.is_some() || self.usage_panel.is_open() || self.launcher.is_some() || self.browser_errors.is_open() || self.subs.panel.is_open() {
+        if self.menu.is_some() || self.usage_panel.is_open() || self.launcher.is_some() || self.shortcuts.is_some() || self.browser_errors.is_open() || self.subs.panel.is_open() {
             return Some(CursorKind::Arrow);
         }
         if let Some(c) = self.finders_cursor(x, y) {
             return Some(c);
+        }
+        // Schermata di primo avvio: manina sui pulsanti.
+        if self.settings.is_none() && self.welcome_cursor_at(x, y) {
+            return Some(CursorKind::Hand);
         }
         // Popover «$env»: le sue zone; fuori freccia (il click lo chiude), sul pulsante manina.
         if self.env.open {
@@ -826,6 +843,9 @@ impl App {
 
     /// Rotella: scrollback, eventi mouse all'app, o frecce in alternate screen.
     pub(super) fn on_wheel(&mut self, delta: i32, x: f32, y: f32) {
+        if self.shortcuts_wheel(delta) {
+            return;
+        }
         if let Some((m, _)) = self.menu.as_mut() {
             // Le liste lunghe (es. i temi) scorrono.
             if m.wheel(x, y, delta) {
