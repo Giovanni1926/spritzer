@@ -10,7 +10,7 @@ Ultimo aggiornamento: 2026-12-18
 
 ```text
 spritzer/
-├── src/             codice (entity, control, boundary)
+├── src/             libreria (lib.rs: entity, control, boundary) e due binari: main.rs (GUI), bin/spritzer-sql.rs (CLI console)
 ├── features/        FEATURES.md (albero delle feature da fare), IMPLEMENTED-FEATURES.md (registro)
 ├── docs/            questo documento, kb/ (cosa fa l'app, per area), studi/ (approfondimenti)
 ├── scripts/         build, package, check-layers, build ARM64
@@ -335,7 +335,6 @@ avvio all'accesso a Windows.
 | — | Provare dal vivo lo stato "attende input" di Codex (richieste di approvazione) |
 | — | Completare il browser di debug: smistamento link configurabile, annotazioni complete (selezione testo/area/multi, tipo e gravità, componenti React, livelli di dettaglio, pannello note, screenshot, iframe/shadow DOM), errori console/rete mostrati in UI e inoltrati all'agente |
 | — | RAM: obiettivo working set < 35 MB non raggiunto (vedi Misure) |
-| — | `spritzer-sql.exe` (CLI e MCP sulle connessioni SQL, piano in `features/FEATURES.md` § SQL): secondo eseguibile, console, nello stesso crate, che diventa libreria (`src/lib.rs`) + due binari, perché l'exe GUI (`windows_subsystem = "windows"`) da PowerShell non viene atteso e non scrive in console |
 
 Misure già fatte: RAM della build release con 1 e 8 pane (vedi sezione Misure).
 

@@ -5,6 +5,15 @@ edition = "2024"
 description = "Native multiplexer for terminals and coding agents (Windows: ConPTY + Direct2D)"
 license = "Apache-2.0"
 build = "build.rs"
+default-run = "spritzer"
+
+[lib]
+name = "spritzer"
+path = "src/lib.rs"
+
+[[bin]]
+name = "spritzer-sql"
+path = "src/bin/spritzer-sql.rs"
 
 [features]
 default = ["mermaid", "sqlite", "oracle"]

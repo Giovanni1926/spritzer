@@ -44,6 +44,8 @@ $targetDir = $env:CARGO_TARGET_DIR
 if (-not $targetDir) { $targetDir = Join-Path $root 'target' }
 $exe = Join-Path $targetDir 'release\spritzer.exe'
 if (-not (Test-Path $exe)) { throw "$exe non trovato." }
+$sqlExe = Join-Path $targetDir 'release\spritzer-sql.exe'
+if (-not (Test-Path $sqlExe)) { throw "$sqlExe non trovato." }
 
 # Il runtime C deve essere statico (.cargo/config.toml): niente vcruntime140.dll.
 $dumpbin = Get-Command dumpbin -ErrorAction SilentlyContinue
@@ -57,10 +59,13 @@ if (-not $dumpbin) {
     }
 } else { $dumpbin = $dumpbin.Source }
 if ($dumpbin) {
-    $deps = & $dumpbin /nologo /dependents $exe | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() }
-    "DLL importate: $($deps -join ', ')"
-    $bad = $deps | Where-Object { $_ -match '^(vcruntime|msvcp|ucrtbase|api-ms-win-crt)' }
-    if ($bad) { throw "spritzer.exe dipende dal runtime C dinamico: $($bad -join ', ')" }
+    foreach ($bin in @($exe, $sqlExe)) {
+        $binName = Split-Path $bin -Leaf
+        $deps = & $dumpbin /nologo /dependents $bin | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() }
+        "${binName}: DLL importate: $($deps -join ', ')"
+        $bad = $deps | Where-Object { $_ -match '^(vcruntime|msvcp|ucrtbase|api-ms-win-crt)' }
+        if ($bad) { throw "$binName dipende dal runtime C dinamico: $($bad -join ', ')" }
+    }
 } else {
     Write-Warning 'dumpbin non trovato: controllo del runtime C statico saltato.'
 }
@@ -80,7 +85,7 @@ Remove-Item $crates
 $name = "spritzer-$version-x86_64-pc-windows-msvc"
 $stage = Join-Path $dist $name
 New-Item -ItemType Directory -Path $stage, (Join-Path $stage 'licenses\unkernel') | Out-Null
-Copy-Item $exe, LICENSE, NOTICE, THIRD-PARTY-NOTICES.md, uninstall.ps1 -Destination $stage
+Copy-Item $exe, $sqlExe, LICENSE, NOTICE, THIRD-PARTY-NOTICES.md, uninstall.ps1 -Destination $stage
 Copy-Item assets\unkernel\LICENSE, assets\unkernel\LICENSE-MIT, assets\unkernel\THIRD-PARTY.md -Destination (Join-Path $stage 'licenses\unkernel')
 $zip = Join-Path $dist "$name.zip"
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
