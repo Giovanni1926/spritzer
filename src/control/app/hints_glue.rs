@@ -1,0 +1,176 @@
+//! Suggerimenti una tantum (onboarding): riquadro con freccia vicino al punto giusto, chiuso da
+//! clic o Esc (chiuderlo lo segna visto in `config.hints_seen`). Il riquadro segue l'ancora a ogni
+//! frame, quindi si sposta con la finestra; se l'ancora sparisce (es. pane chiuso) si chiude
+//! senza segnare visto. Il disegno è in src/boundary/ui/tooltip.rs, il modello in
+//! src/entity/onboarding.rs. Chi decide *quando* aprirne uno (gli eventi) usa [`App::open_hint`].
+
+use super::{App, GAP, TAB_H};
+use crate::boundary::ui::header;
+use crate::boundary::ui::tooltip::{self as ui_tip, Bubble};
+use crate::control::workspace;
+use crate::entity::i18n::tr;
+use crate::entity::layout::Rect;
+use crate::entity::onboarding::Hint;
+
+/// Testo (italiano, tradotto da `tr`) di un suggerimento, per id.
+pub(super) fn hint_text(id: &str) -> &'static str {
+    match id {
+        "first-agent" => tr("Qui vedi i tuoi agenti e cosa stanno facendo. Clicca una riga per andare al suo terminale."),
+        "first-blocked" => tr("Questo agente attende una tua risposta: Spritzer avvisa con un suono e una notifica."),
+        "first-split" => tr("Trascina il divisore per cambiare la dimensione dei terminali."),
+        "second-workspace" => tr("Ogni cartella ha il suo workspace, con il suo layout di terminali."),
+        "env-restart" => tr("Le variabili d'ambiente sono cambiate: clicca ⟳ nell'intestazione per riavviare l'agente."),
+        _ => "",
+    }
+}
+
+/// Aggiunge `id` ai suggerimenti visti, senza doppioni. Restituisce se è cambiato qualcosa.
+pub(super) fn mark_seen(seen: &mut Vec<String>, id: &str) -> bool {
+    if seen.iter().any(|s| s == id) {
+        return false;
+    }
+    seen.push(id.to_string());
+    true
+}
+
+/// L'ancora non c'è più (nessun rettangolo, o vuoto): il riquadro va chiuso senza segnare visto.
+pub(super) fn anchor_gone(anchor: Option<Rect>) -> bool {
+    anchor.is_none_or(|r| r.w <= 0.0 || r.h <= 0.0 || !r.x.is_finite() || !r.y.is_finite())
+}
+
+impl App {
+    /// Rettangolo (DIP) a cui punta il suggerimento `id`, `None` se in questo momento non c'è
+    /// (colonna nascosta, nessun divisore, pane chiuso...).
+    pub(super) fn hint_anchor(&self, id: &str) -> Option<Rect> {
+        let nonempty = |r: Rect| (r.w > 0.0 && r.h > 0.0).then_some(r);
+        match id {
+            // Colonna AGENTI: l'intestazione della sezione.
+            "first-agent" => self.agents_item_rect(None),
+            // Riga dell'agente in attesa (altrimenti l'intestazione della colonna).
+            "first-blocked" => {
+                let entries = self.sidebar_entries();
+                let blocked = entries.iter().position(|(_, p)| self.panes.get(p).is_some_and(|s| s.state.as_deref() == Some("blocked")));
+                blocked.and_then(|i| self.agents_item_rect(Some(i))).or_else(|| self.agents_item_rect(None))
+            }
+            // Primo divisore dello split.
+            "first-split" => self.shown().dividers(self.pane_area(), GAP).first().map(|d| d.rect).and_then(nonempty),
+            // Selettore del workspace (o la riga WORKSPACE se la colonna è compressa).
+            "second-workspace" => nonempty(self.ws_selector_rect()).or_else(|| nonempty(self.ws_label_rect())),
+            // Intestazione del primo pane con le variabili da riavviare.
+            "env-restart" => {
+                let id = *self.env_outdated_panes().iter().find(|id| self.shown().contains(**id))?;
+                let rects = self.shown().rects(self.pane_area(), GAP);
+                rects.into_iter().find(|(p, _)| *p == id).map(|(_, r)| header::header_rect(r)).and_then(nonempty)
+            }
+            _ => None,
+        }
+    }
+
+    /// Rettangolo (DIP) di un elemento della colonna AGENTI: l'intestazione (`None`) o la riga
+    /// dell'agente `i` (indice in `sidebar_entries`).
+    fn agents_item_rect(&self, agent: Option<usize>) -> Option<Rect> {
+        let aw = self.agents_w();
+        if aw <= 0.0 {
+            return None;
+        }
+        let cw = self.client_dip().0;
+        let entries = self.sidebar_entries();
+        let shapes = self.agent_shapes(&entries);
+        let items = workspace::agent_items(self.sidebar, &shapes);
+        let it = items.into_iter().find(|it| match (agent, it.hit) {
+            (None, workspace::SidebarHit::SectionAgents | workspace::SidebarHit::Toggle) => true,
+            (Some(i), workspace::SidebarHit::Agent(j)) => i == j,
+            _ => false,
+        })?;
+        Some(Rect::new(cw - aw, TAB_H + it.y, aw, it.h))
+    }
+
+    /// Apre il riquadro del suggerimento `hint` se c'è posto per l'ancora; altrimenti nulla (non
+    /// lo segna visto: riproverà al prossimo evento). Un solo riquadro alla volta.
+    pub(super) fn open_hint(&mut self, hint: Hint) {
+        if self.hint_open.is_some() || self.hint_anchor(hint.id).is_none() {
+            return;
+        }
+        self.hint_open = Some(hint.id);
+        self.invalidate();
+    }
+
+    /// Chiude il riquadro aperto; con `seen` lo segna visto e salva la configurazione.
+    pub(super) fn close_hint(&mut self, seen: bool) {
+        let Some(id) = self.hint_open.take() else { return };
+        if seen && mark_seen(&mut self.config.hints_seen, id) {
+            let _ = self.config.save();
+        }
+        self.invalidate();
+    }
+
+    /// Prima di ogni frame: se l'ancora del riquadro aperto è sparita lo chiude senza segnarlo visto.
+    pub(super) fn hint_sync(&mut self) {
+        if let Some(id) = self.hint_open
+            && anchor_gone(self.hint_anchor(id))
+        {
+            self.close_hint(false);
+        }
+    }
+
+    /// Riquadro da disegnare ora (posizionato sull'ancora corrente).
+    pub(super) fn hint_view(&self) -> Option<Bubble> {
+        let id = self.hint_open?;
+        let anchor = self.hint_anchor(id)?;
+        Some(ui_tip::bubble(anchor, hint_text(id), self.client_dip(), &|s| self.renderer.ui_text_width(s)))
+    }
+
+    /// Click sul riquadro (o sulla sua «✕»): lo chiude segnandolo visto. Restituisce se il click
+    /// è stato consumato.
+    pub(super) fn hint_click(&mut self, x: f32, y: f32) -> bool {
+        if self.hint_open.is_none() || !self.hint_view().is_some_and(|b| b.rect.contains(x, y)) {
+            return false;
+        }
+        self.close_hint(true);
+        true
+    }
+
+    /// Esc con un riquadro aperto: lo chiude segnandolo visto. Restituisce se il tasto è stato consumato.
+    pub(super) fn hint_key(&mut self, vk: u16) -> bool {
+        if vk != crate::entity::keys::VK_ESCAPE || self.hint_open.is_none() {
+            return false;
+        }
+        self.close_hint(true);
+        self.eat_char();
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::onboarding::HINTS;
+
+    #[test]
+    fn every_hint_has_a_text_up_to_three_lines_worth() {
+        for h in HINTS {
+            let t = hint_text(h.id);
+            assert!(!t.is_empty(), "{}", h.id);
+            // Con ~7 DIP per carattere e ~260 DIP di testo: al massimo ~37 caratteri per riga.
+            assert!(t.chars().count() <= 3 * 37 + 20, "{} troppo lungo: {}", h.id, t.chars().count());
+        }
+        assert_eq!(hint_text("sconosciuto"), "");
+    }
+
+    #[test]
+    fn mark_seen_adds_once() {
+        let mut seen = Vec::new();
+        assert!(mark_seen(&mut seen, "first-agent"));
+        assert!(!mark_seen(&mut seen, "first-agent"));
+        assert!(mark_seen(&mut seen, "first-split"));
+        assert_eq!(seen, ["first-agent", "first-split"]);
+    }
+
+    #[test]
+    fn missing_or_empty_anchor_means_gone() {
+        assert!(anchor_gone(None));
+        assert!(anchor_gone(Some(Rect::new(0.0, 0.0, 0.0, 10.0))));
+        assert!(anchor_gone(Some(Rect::new(0.0, 0.0, 10.0, 0.0))));
+        assert!(!anchor_gone(Some(Rect::new(5.0, 5.0, 10.0, 10.0))));
+    }
+}

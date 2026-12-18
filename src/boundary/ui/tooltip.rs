@@ -90,6 +90,111 @@ pub fn draw(d: &mut Draw, t: &Theme, r: Rect, text: &str) {
     d.pop_clip();
 }
 
+// ---------- Riquadro dei suggerimenti (onboarding) ----------
+
+/// Righe al massimo del testo di un suggerimento.
+pub const BUBBLE_MAX_LINES: usize = 3;
+/// Larghezza massima del riquadro del suggerimento (DIP).
+const BUBBLE_W: f32 = 300.0;
+/// Lato del pulsante «✕» in alto a destra.
+const CLOSE_W: f32 = 16.0;
+/// Altezza e mezza base della freccia.
+const ARROW_H: f32 = 8.0;
+const ARROW_HALF: f32 = 7.0;
+
+/// Da che parte dell'ancora sta il riquadro.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Below,
+    Above,
+    RightOf,
+    LeftOf,
+}
+
+/// Riquadro del suggerimento calcolato: rettangolo, righe di testo, freccia e «✕».
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bubble {
+    pub rect: Rect,
+    pub lines: Vec<String>,
+    pub side: Side,
+    /// Punta della freccia (sul bordo dell'ancora) e i due vertici sul bordo del riquadro.
+    pub tip: (f32, f32),
+    pub base: [(f32, f32); 2],
+    pub close: Rect,
+}
+
+/// Testo a capo su al massimo [`BUBBLE_MAX_LINES`] righe: se non ci sta, l'ultima finisce con «…».
+fn bubble_lines(text: &str, max_w: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
+    let mut lines = wrap(text, max_w, measure);
+    if lines.len() > BUBBLE_MAX_LINES {
+        lines.truncate(BUBBLE_MAX_LINES);
+        let mut last = format!("{}…", lines[BUBBLE_MAX_LINES - 1].trim_end());
+        while measure(&last) > max_w && last.chars().count() > 1 {
+            last.pop(); // «…»
+            last.pop();
+            last.push('…');
+        }
+        lines[BUBBLE_MAX_LINES - 1] = last;
+    }
+    lines
+}
+
+/// Posiziona il riquadro del suggerimento vicino a `anchor`: sotto, altrimenti sopra, a destra o
+/// a sinistra, la prima posizione che sta intera nella finestra (`bounds`, DIP); se nessuna ci
+/// sta, sotto ma riportato dentro la finestra. La freccia punta al centro dell'ancora (tenuto
+/// dentro il riquadro).
+pub fn bubble(anchor: Rect, text: &str, bounds: (f32, f32), measure: &dyn Fn(&str) -> f32) -> Bubble {
+    let (bw, bh) = bounds;
+    let outer = BUBBLE_W.min((bw - 2.0 * EDGE).max(0.0));
+    let max_w = (outer - 2.0 * PAD_X - CLOSE_W).max(40.0);
+    let lines = bubble_lines(text, max_w, measure);
+    let tw = lines.iter().map(|l| measure(l)).fold(0.0, f32::max);
+    let w = (tw + 2.0 * PAD_X + CLOSE_W).min(outer);
+    let h = lines.len() as f32 * LINE_H + 2.0 * PAD_Y;
+    let cx = |x: f32| x.min(bw - EDGE - w).max(EDGE);
+    let cy = |y: f32| y.min(bh - EDGE - h).max(EDGE);
+    let fits = |r: &Rect| r.x >= EDGE && r.y >= EDGE && r.x + r.w <= bw - EDGE && r.y + r.h <= bh - EDGE;
+    let gap = GAP + ARROW_H;
+    let cands = [
+        (Side::Below, Rect::new(cx(anchor.cx() - w / 2.0), anchor.y + anchor.h + gap, w, h)),
+        (Side::Above, Rect::new(cx(anchor.cx() - w / 2.0), anchor.y - gap - h, w, h)),
+        (Side::RightOf, Rect::new(anchor.x + anchor.w + gap, cy(anchor.cy() - h / 2.0), w, h)),
+        (Side::LeftOf, Rect::new(anchor.x - gap - w, cy(anchor.cy() - h / 2.0), w, h)),
+    ];
+    let (side, mut rect) = cands.iter().copied().find(|(_, r)| fits(r)).unwrap_or((Side::Below, cands[0].1));
+    rect.x = cx(rect.x);
+    rect.y = cy(rect.y);
+    let (tip, base) = match side {
+        Side::Below | Side::Above => {
+            let tx = anchor.cx().clamp(rect.x + ARROW_HALF + 4.0, (rect.x + rect.w - ARROW_HALF - 4.0).max(rect.x + ARROW_HALF + 4.0));
+            let (by, ty) = if side == Side::Below { (rect.y, rect.y - ARROW_H) } else { (rect.y + rect.h, rect.y + rect.h + ARROW_H) };
+            ((tx, ty), [(tx - ARROW_HALF, by), (tx + ARROW_HALF, by)])
+        }
+        Side::RightOf | Side::LeftOf => {
+            let ty = anchor.cy().clamp(rect.y + ARROW_HALF + 4.0, (rect.y + rect.h - ARROW_HALF - 4.0).max(rect.y + ARROW_HALF + 4.0));
+            let (bx, tx) = if side == Side::RightOf { (rect.x, rect.x - ARROW_H) } else { (rect.x + rect.w, rect.x + rect.w + ARROW_H) };
+            ((tx, ty), [(bx, ty - ARROW_HALF), (bx, ty + ARROW_HALF)])
+        }
+    };
+    let close = Rect::new(rect.x + rect.w - CLOSE_W - 4.0, rect.y + 4.0, CLOSE_W, CLOSE_W);
+    Bubble { rect, lines, side, tip, base, close }
+}
+
+/// Disegna il riquadro del suggerimento: sfondo, freccia, testo e «✕».
+pub fn draw_bubble(d: &mut Draw, t: &Theme, b: &Bubble) {
+    let r = b.rect;
+    super::drop_shadow(d, r, 2.0);
+    d.fill(r.x, r.y, r.w, r.h, hex(t.surface));
+    d.outline(r.x, r.y, r.w, r.h, hex(t.accent), 1.0);
+    d.polyline(&[b.tip, b.base[0], b.base[1]], hex(t.accent), None);
+    d.push_clip(r.x, r.y, r.w, r.h);
+    for (i, line) in b.lines.iter().enumerate() {
+        d.ui_text(line, r.x + PAD_X, r.y + PAD_Y + i as f32 * LINE_H, (r.w - PAD_X - CLOSE_W).max(0.0), LINE_H + 3.0, hex(t.fg));
+    }
+    d.ui_text("✕", b.close.x + 2.0, b.close.y, b.close.w, b.close.h, hex(t.muted));
+    d.pop_clip();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,5 +248,92 @@ mod tests {
         // Finestra stretta: il riquadro non esce.
         let (r, _) = layout(anchor, &long, (200.0, 600.0), &m);
         assert!(r.x >= EDGE && r.x + r.w <= 200.0 - EDGE + 0.01);
+    }
+
+    fn bub(anchor: Rect, text: &str, bounds: (f32, f32)) -> Bubble {
+        bubble(anchor, text, bounds, &m)
+    }
+
+    fn inside(r: Rect, bounds: (f32, f32)) -> bool {
+        r.x >= EDGE && r.y >= EDGE && r.x + r.w <= bounds.0 - EDGE + 0.01 && r.y + r.h <= bounds.1 - EDGE + 0.01
+    }
+
+    #[test]
+    fn bubble_sits_below_anchor_with_arrow_up() {
+        let a = Rect::new(300.0, 40.0, 100.0, 30.0);
+        let b = bub(a, "ciao a tutti", (800.0, 600.0));
+        assert_eq!(b.side, Side::Below);
+        assert!(b.rect.y >= a.y + a.h + ARROW_H);
+        // La punta tocca il centro dell'ancora, vicino al suo bordo inferiore; la base e' sul riquadro.
+        assert_eq!(b.tip.0, a.cx());
+        assert!(b.tip.1 < b.rect.y && b.tip.1 >= a.y + a.h);
+        assert!(b.base.iter().all(|p| p.1 == b.rect.y));
+        assert_eq!(b.lines, ["ciao a tutti"]);
+    }
+
+    #[test]
+    fn bubble_goes_above_when_no_room_below() {
+        let a = Rect::new(300.0, 560.0, 100.0, 30.0);
+        let b = bub(a, "ciao", (800.0, 600.0));
+        assert_eq!(b.side, Side::Above);
+        assert!(b.rect.y + b.rect.h + ARROW_H <= a.y);
+        assert!(b.base.iter().all(|p| p.1 == b.rect.y + b.rect.h));
+        assert!(inside(b.rect, (800.0, 600.0)));
+    }
+
+    #[test]
+    fn bubble_goes_beside_tall_anchor_on_the_right_edge() {
+        // Colonna alta a tutta altezza sul bordo destro: ne' sotto ne' sopra: a sinistra.
+        let a = Rect::new(700.0, 28.0, 100.0, 550.0);
+        let b = bub(a, "ciao", (800.0, 600.0));
+        assert_eq!(b.side, Side::LeftOf);
+        assert!(b.rect.x + b.rect.w + ARROW_H <= a.x);
+        assert!(b.base.iter().all(|p| p.0 == b.rect.x + b.rect.w));
+        assert!(b.tip.1 >= b.rect.y && b.tip.1 <= b.rect.y + b.rect.h);
+        // Colonna a sinistra: a destra.
+        let b = bub(Rect::new(0.0, 28.0, 100.0, 550.0), "ciao", (800.0, 600.0));
+        assert_eq!(b.side, Side::RightOf);
+        assert!(b.rect.x >= 100.0 + ARROW_H);
+    }
+
+    #[test]
+    fn bubble_stays_inside_window_edges() {
+        let bounds = (800.0, 600.0);
+        for a in [Rect::new(0.0, 0.0, 10.0, 28.0), Rect::new(790.0, 0.0, 10.0, 28.0), Rect::new(0.0, 580.0, 10.0, 20.0), Rect::new(790.0, 580.0, 10.0, 20.0)] {
+            let b = bub(a, "uno due tre quattro cinque sei sette otto nove dieci", bounds);
+            assert!(inside(b.rect, bounds), "{a:?} -> {:?}", b.rect);
+            // La freccia resta dentro il lato del riquadro.
+            assert!(b.base.iter().all(|p| p.0 >= b.rect.x - 0.01 && p.0 <= b.rect.x + b.rect.w + 0.01));
+        }
+        // Finestra stretta: il riquadro si restringe.
+        let b = bub(Rect::new(10.0, 10.0, 20.0, 20.0), "uno due tre quattro", (150.0, 600.0));
+        assert!(b.rect.w <= 150.0 - 2.0 * EDGE);
+        assert!(inside(b.rect, (150.0, 600.0)));
+    }
+
+    #[test]
+    fn bubble_text_wraps_to_at_most_three_lines() {
+        let long = "parola ".repeat(80);
+        let b = bub(Rect::new(300.0, 40.0, 100.0, 30.0), &long, (800.0, 600.0));
+        assert_eq!(b.lines.len(), BUBBLE_MAX_LINES);
+        assert!(b.lines.last().unwrap().ends_with('…'));
+        assert!(b.lines.iter().all(|l| m(l) <= BUBBLE_W - 2.0 * PAD_X - CLOSE_W + 0.01));
+        assert_eq!(b.rect.h, 3.0 * LINE_H + 2.0 * PAD_Y);
+        // Testo breve: una riga sola e senza «…».
+        let b = bub(Rect::new(300.0, 40.0, 100.0, 30.0), "breve", (800.0, 600.0));
+        assert_eq!(b.lines, ["breve"]);
+        // Testo che occupa esattamente 3 righe non viene troncato.
+        let b = bub(Rect::new(300.0, 40.0, 100.0, 30.0), "uno due\ntre quattro\ncinque", (800.0, 600.0));
+        assert_eq!(b.lines, ["uno due", "tre quattro", "cinque"]);
+    }
+
+    #[test]
+    fn bubble_close_button_is_top_right_inside_the_box() {
+        let b = bub(Rect::new(300.0, 40.0, 100.0, 30.0), "ciao a tutti", (800.0, 600.0));
+        assert!(b.close.x + b.close.w <= b.rect.x + b.rect.w);
+        assert!(b.close.y >= b.rect.y && b.close.y < b.rect.y + b.rect.h / 2.0);
+        assert!(b.close.x > b.rect.cx());
+        // Il testo non finisce sotto la X.
+        assert!(b.lines.iter().all(|l| m(l) + PAD_X <= b.close.x - b.rect.x + 0.01 + PAD_X));
     }
 }
