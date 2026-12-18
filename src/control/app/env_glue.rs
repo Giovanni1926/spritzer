@@ -195,6 +195,9 @@ impl App {
 
     pub(super) fn env_wheel(&mut self, delta: i32) {
         let l = self.env_layout();
+        if l.empty.is_some() {
+            return;
+        }
         let total = self.env_entries().len();
         let max = total.saturating_sub(l.rows.len());
         self.env.scroll = if delta > 0 { self.env.scroll.saturating_sub(2) } else { (self.env.scroll + 2).min(max) };
@@ -448,6 +451,10 @@ impl App {
             Hit::Apply => self.env_apply_line(),
             Hit::CopyLine => self.env_copy_line(),
             Hit::Import => self.env_import(),
+            Hit::Example => {
+                self.env.line = LineEdit::new(env_popover::EXAMPLE_LINE, false);
+                self.env.focus = Focus::Line;
+            }
             Hit::RestartAll => self.env_restart_all(),
             Hit::Inside => {}
         }
@@ -729,5 +736,12 @@ mod tests {
         let (_, errs) = agent_env::parse_line("A;=1;B=2");
         let s = errors_text(&errs);
         assert!(s.contains("1 A") && s.contains("2 =1"), "{s}");
+    }
+
+    #[test]
+    fn example_line_is_valid() {
+        let (ok, errs) = agent_env::parse_line(env_popover::EXAMPLE_LINE);
+        assert!(errs.is_empty());
+        assert_eq!(ok, vec![("ANTHROPIC_MODEL".to_string(), String::new())]);
     }
 }

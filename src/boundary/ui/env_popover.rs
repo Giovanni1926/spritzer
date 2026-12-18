@@ -32,6 +32,12 @@ const LINE_H: f32 = 34.0;
 const BTNS_H: f32 = 34.0;
 const MSG_H: f32 = 22.0;
 const BTN_H: f32 = 24.0;
+const EMPTY_H: f32 = 74.0;
+
+/// Testo dell'esempio cliccabile nello stato vuoto.
+const EXAMPLE_TEXT: &str = "ANTHROPIC_MODEL=…";
+/// Riga inserita premendo l'esempio: manca solo il valore.
+pub const EXAMPLE_LINE: &str = "ANTHROPIC_MODEL=";
 
 // Colonne (scostamento dal bordo sinistro interno, larghezza).
 const NAME: (f32, f32) = (0.0, 170.0);
@@ -99,6 +105,7 @@ pub enum Hit {
     Apply,
     CopyLine,
     Import,
+    Example,
     RestartAll,
     /// Dentro il popover, su niente di cliccabile.
     Inside,
@@ -158,6 +165,11 @@ impl View<'_> {
         entries(self.common.len(), self.profile_vars.map(<[EnvVar]>::len))
     }
 
+    /// Nessuna variabile, né comuni né del profilo attivo.
+    pub fn is_empty(&self) -> bool {
+        self.common.is_empty() && self.profile_vars.is_none_or(|v| v.is_empty())
+    }
+
     fn bad_name(&self, s: Scope, v: &EnvVar) -> bool {
         let dups = if s == Scope::Common { self.dup_common } else { self.dup_profile };
         !crate::entity::agent_env::valid_name(&v.name) || dups.iter().any(|d| d.eq_ignore_ascii_case(&v.name))
@@ -172,6 +184,9 @@ pub struct Layout {
     /// Righe che stanno nel popover.
     pub max_rows: usize,
     pub profile: Rect,
+    /// Zona dello stato vuoto (al posto della tabella) e riquadro dell'esempio cliccabile.
+    pub empty: Option<Rect>,
+    pub example: Option<Rect>,
     pub line: Rect,
     pub apply: Rect,
     pub copy: Rect,
@@ -194,11 +209,13 @@ impl Popover {
     /// utile). `measure` misura il testo dei pulsanti.
     pub fn layout(&self, v: &View, anchor: Rect, bounds: (f32, f32), measure: &dyn Fn(&str) -> f32) -> Layout {
         let all = v.entries();
-        let fixed = TITLE_H + PROFILE_H + COLS_H + LINE_H + BTNS_H + MSG_H + PAD;
+        let empty_state = v.is_empty();
+        let table_fixed = if empty_state { EMPTY_H } else { COLS_H };
+        let fixed = TITLE_H + PROFILE_H + table_fixed + LINE_H + BTNS_H + MSG_H + PAD;
         let top = anchor.y + anchor.h + 2.0;
         let room = (bounds.1 - top - 8.0 - fixed).max(ROW_H * 3.0);
-        let max_rows = ((room / ROW_H).floor() as usize).max(3);
-        let shown = all.len().min(max_rows);
+        let max_rows = if empty_state { 0 } else { ((room / ROW_H).floor() as usize).max(3) };
+        let shown = if empty_state { 0 } else { all.len().min(max_rows) };
         let scroll = self.scroll.min(all.len().saturating_sub(shown));
         let h = fixed + shown as f32 * ROW_H;
         let x = (anchor.x + anchor.w - W).min(bounds.0 - W - 4.0).max(4.0);
@@ -206,26 +223,40 @@ impl Popover {
         let ix = x + PAD;
         let mut y = top + TITLE_H;
         let profile = Rect::new(ix + 60.0, y + 4.0, 220.0, BTN_H);
-        y += PROFILE_H + COLS_H;
-        let rows = all[scroll..scroll + shown]
-            .iter()
-            .enumerate()
-            .map(|(i, e)| (*e, Rect::new(ix, y + i as f32 * ROW_H, W - 2.0 * PAD, ROW_H)))
-            .collect();
-        y += shown as f32 * ROW_H + 6.0;
+        y += PROFILE_H;
+        let mut empty = None;
+        let mut example = None;
+        let rows = if empty_state {
+            let er = Rect::new(ix, y, W - 2.0 * PAD, EMPTY_H);
+            let prefix_w = measure(tr("Esempio:")) + 8.0;
+            let ew = measure(tr(EXAMPLE_TEXT)) + 16.0;
+            example = Some(Rect::new(er.x + 2.0 + prefix_w, er.y + 34.0, ew, BTN_H));
+            empty = Some(er);
+            y += EMPTY_H + 6.0;
+            Vec::new()
+        } else {
+            y += COLS_H;
+            let rows = all[scroll..scroll + shown]
+                .iter()
+                .enumerate()
+                .map(|(i, e)| (*e, Rect::new(ix, y + i as f32 * ROW_H, W - 2.0 * PAD, ROW_H)))
+                .collect();
+            y += shown as f32 * ROW_H + 6.0;
+            rows
+        };
         let line = Rect::new(ix + 44.0, y + 4.0, W - 2.0 * PAD - 44.0 - 30.0, BTN_H);
         let apply = Rect::new(line.x + line.w + 4.0, line.y, 26.0, BTN_H);
         y += LINE_H;
         let bw = |s: &str| measure(s) + 20.0;
         let copy = Rect::new(ix, y + 4.0, bw(tr("Copia come riga")), BTN_H);
-        let import = Rect::new(copy.x + copy.w + 8.0, copy.y, bw(tr("Importa .env…")), BTN_H);
+        let import = Rect::new(copy.x + copy.w + 8.0, copy.y, bw(tr("Importa .env")), BTN_H);
         let restart = (v.outdated > 0).then(|| {
             let label = restart_label(v.outdated);
             let w = bw(&label);
             Rect::new(x + W - PAD - w, copy.y, w, BTN_H)
         });
         let close = Rect::new(x + W - 32.0, top + 4.0, 26.0, 24.0);
-        Layout { rect, rows, max_rows, profile, line, apply, copy, import, restart, close }
+        Layout { rect, rows, max_rows, profile, empty, example, line, apply, copy, import, restart, close }
     }
 
     /// Zona sotto il punto, `None` fuori dal popover.
@@ -239,6 +270,12 @@ impl Popover {
         }
         if l.restart.is_some_and(|r| r.contains(x, y)) {
             return Some(Hit::RestartAll);
+        }
+        if l.example.is_some_and(|r| r.contains(x, y)) {
+            return Some(Hit::Example);
+        }
+        if l.empty.is_some() {
+            return Some(Hit::Inside);
         }
         for (e, r) in &l.rows {
             if !r.contains(x, y) {
@@ -391,12 +428,24 @@ pub fn draw(d: &mut Draw, t: &Theme, p: &Popover, v: &View, l: &Layout) {
     d.ui_text(pname, pr.x + 8.0, pr.y + 3.0, pr.w - 28.0, pr.h, hex(if v.profile.is_some() { t.fg } else { t.muted }));
     d.pop_clip();
     d.icon("▾", pr.x + pr.w - 18.0, pr.y + 3.0, 16.0, pr.h, hex(t.muted));
-    // Intestazioni delle colonne.
-    let hy = r.y + TITLE_H + PROFILE_H;
-    for (label, c) in [("NOME", NAME), ("VALORE", VALUE), ("AGENTE", TARGET), ("SEGRETO", SECRET), ("ATTIVA", ENABLED)] {
-        d.text_pt(tr(label), ix + c.0 + 2.0, hy + 3.0, c.1 + 10.0, COLS_H, hex(t.muted), 7.5, true, false);
+    // Intestazioni delle colonne (nello stato vuoto c'è il riquadro con l'esempio).
+    if l.empty.is_none() {
+        let hy = r.y + TITLE_H + PROFILE_H;
+        for (label, c) in [("NOME", NAME), ("VALORE", VALUE), ("AGENTE", TARGET), ("SEGRETO", SECRET), ("ATTIVA", ENABLED)] {
+            d.text_pt(tr(label), ix + c.0 + 2.0, hy + 3.0, c.1 + 10.0, COLS_H, hex(t.muted), 7.5, true, false);
+        }
+        d.fill(ix, hy + COLS_H - 1.0, W - 2.0 * PAD, 1.0, hex(t.surface));
     }
-    d.fill(ix, hy + COLS_H - 1.0, W - 2.0 * PAD, 1.0, hex(t.surface));
+    if let Some(er) = l.empty {
+        d.ui_text(tr("Variabili passate solo agli agenti, non alle shell."), er.x + 2.0, er.y + 8.0, er.w - 4.0, 20.0, hex(t.fg));
+        if let Some(ex) = l.example {
+            let over = hover == Some(Hit::Example);
+            d.ui_text(tr("Esempio:"), er.x + 2.0, ex.y + 3.0, er.w, 20.0, hex(t.muted));
+            d.fill_round(ex.x, ex.y, ex.w, ex.h, 4.0, hex(if over { t.surface } else { t.base }));
+            d.outline(ex.x, ex.y, ex.w, ex.h, hex(if over { t.accent } else { t.surface }), 1.0);
+            d.ui_text(tr(EXAMPLE_TEXT), ex.x + 8.0, ex.y + 3.0, ex.w - 16.0, 20.0, hex(if over { t.fg } else { t.accent }));
+        }
+    }
     // Righe.
     for (e, row) in &l.rows {
         match *e {
@@ -477,7 +526,7 @@ pub fn draw(d: &mut Draw, t: &Theme, p: &Popover, v: &View, l: &Layout) {
     button(d, t, l.apply, "↵", hover == Some(Hit::Apply), false);
     // Pulsanti.
     button(d, t, l.copy, tr("Copia come riga"), hover == Some(Hit::CopyLine), false);
-    button(d, t, l.import, tr("Importa .env…"), hover == Some(Hit::Import), false);
+    button(d, t, l.import, tr("Importa .env"), hover == Some(Hit::Import), false);
     if let Some(rr) = l.restart {
         button(d, t, rr, &restart_label(v.outdated), hover == Some(Hit::RestartAll), true);
     }
@@ -527,6 +576,16 @@ mod tests {
         assert_eq!(p.hit(&l, &v, head.x + head.w - 8.0, head.y + 5.0), Some(Hit::Add(Scope::Common)));
         assert!(l.restart.is_some());
         assert_eq!(p.hit(&l, &v, 1.0, 1.0), None);
+        // Stato vuoto: messaggio, esempio cliccabile e campo riga sempre raggiungibile.
+        let empty = view(&[], None);
+        assert!(empty.is_empty());
+        let l = p.layout(&empty, anchor, (1200.0, 800.0), &|s| s.len() as f32 * 7.0);
+        assert!(l.empty.is_some() && l.rows.is_empty());
+        let ex = l.example.expect("esempio cliccabile");
+        assert_eq!(p.hit(&l, &empty, ex.x + 2.0, ex.y + 2.0), Some(Hit::Example));
+        assert_eq!(p.hit(&l, &empty, l.line.x + 2.0, l.line.y + 2.0), Some(Hit::Line));
+        assert!(Hit::Example.clickable());
+        assert_eq!(EXAMPLE_LINE, "ANTHROPIC_MODEL=");
         // Finestra bassa: la tabella scorre.
         let many: Vec<EnvVar> = (0..40).map(|i| EnvVar::new(&format!("V{i}"), "x")).collect();
         let v = view(&many, None);
