@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spritzer — Connessioni SSH</title>
+  <meta name="description" content="Salvare una macchina, aprirla in un pane e trascinarci dei file.">
+  <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="../index.html">
+        <img src="../../assets/spritzer-256.png" alt="" width="32" height="32">
+        <span>Spritzer</span>
+      </a>
+      <nav class="site-nav" aria-label="Menu principale">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Guide</a>
+        <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a>
+        <a href="https://github.com/Giovanni1926/spritzer">GitHub</a>
+      </nav>
+      <nav class="lang-switch" aria-label="Lingua">
+        <span class="lang-current" aria-current="true">IT</span>
+        <a href="../../en/guide/ssh.html" lang="en" hreflang="en">EN</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap">
+      <div class="hero">
+        <h1>Connessioni SSH</h1>
+        <p class="lead">Salvare una macchina, aprirla in un pane e trascinarci dei file.</p>
+      </div>
+      <div class="prose">
+<p>Una connessione SSH è un terminale che esegue l'<code>ssh</code> di Windows (OpenSSH) in un pane. Spritzer non chiede né salva mai password o passphrase: ci pensa <code>ssh</code>, nel terminale.</p>
+<h2>Salvare una connessione</h2>
+<p>Nelle impostazioni (<kbd>Ctrl+,</kbd>) apri la scheda «SSH» e premi «Aggiungi connessione». Servono un nome e l'host; poi, se ti servono, utente, porta, file di chiave («Sfoglia…»), gruppo, comando remoto, cartella remota iniziale, <code>ProxyJump</code> e opzioni <code>-o</code>. Sotto il modulo c'è l'anteprima della riga di comando, e «Apri» avvia la connessione. Se hai un <code>~/.ssh/config</code>, i suoi host (senza caratteri jolly) compaiono già nell'elenco e si possono copiare come connessioni salvate.</p>
+<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot in arrivo: scheda SSH delle impostazioni">Screenshot in arrivo</div></figure>
+<h2>Aprirla</h2>
+<p>Le connessioni salvate stanno nel sottomenu SSH del <code>+</code> e di <code>▾</code>, raggruppate, e nel launcher (<kbd>Ctrl+B</kbd> <kbd>Spazio</kbd>). Da riga di comando si apre con <code>spritzer -t ssh:nome</code>.</p>
+<h2>Trascinare file nella sessione</h2>
+<p>Trascina file da Esplora risorse o dall'albero su un pane SSH: la conferma mostra nome, dimensione e destinazione, che è la cartella corrente della shell remota. Il caricamento passa dentro la sessione stessa, quindi non c'è nulla da installare sul server e funziona anche dopo <code>su</code> o con ssh annidati. Alla fine si verifica l'SHA-256. Serve la shell al prompt; se i file includono una cartella, tutto parte con <code>scp</code>. I trascinamenti successivi si accodano e la barra di stato mostra «N di M file».</p>
+<p>Le connessioni SSH si esportano e importano come quelle SQL; il file <code>.spritzer-connections</code> contiene il percorso della chiave privata, mai la chiave.</p>
+</div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p>© 2026 Giovanni Balzano · <a href="https://github.com/Giovanni1926/spritzer/blob/main/LICENSE">Licenza Apache 2.0</a></p>
+      <p><a href="https://github.com/Giovanni1926/spritzer">Sorgenti su GitHub</a> · <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></p>
+    </div>
+  </footer>
+</body>
+</html>

@@ -478,3 +478,65 @@ code {
     transition: border-color 0.15s;
   }
 }
+
+/* Guide */
+
+.prose {
+  max-width: 44rem;
+  margin-top: 1.5rem;
+}
+
+.prose h2 {
+  margin-top: 2rem;
+}
+
+.prose pre {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-soft);
+  font-size: 0.9rem;
+}
+
+.prose .shot {
+  margin: 0 0 1rem;
+}
+
+.prose table {
+  width: 100%;
+  margin: 0 0 1rem;
+  border-collapse: collapse;
+  font-size: 0.95rem;
+}
+
+.prose th,
+.prose td {
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.prose ol {
+  padding-left: 1.4rem;
+}
+
+kbd {
+  padding: 0.05rem 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-soft);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.85em;
+}
+
+.guide-list {
+  list-style: none;
+  padding: 0;
+}
+
+.guide-list li {
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--border);
+}

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spritzer — Scorciatoie</title>
+  <meta name="description" content="I tasti che servono ogni giorno e come vedere o cambiare gli altri.">
+  <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="../index.html">
+        <img src="../../assets/spritzer-256.png" alt="" width="32" height="32">
+        <span>Spritzer</span>
+      </a>
+      <nav class="site-nav" aria-label="Menu principale">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Guide</a>
+        <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a>
+        <a href="https://github.com/Giovanni1926/spritzer">GitHub</a>
+      </nav>
+      <nav class="lang-switch" aria-label="Lingua">
+        <span class="lang-current" aria-current="true">IT</span>
+        <a href="../../en/guide/shortcuts.html" lang="en" hreflang="en">EN</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap">
+      <div class="hero">
+        <h1>Scorciatoie</h1>
+        <p class="lead">I tasti che servono ogni giorno e come vedere o cambiare gli altri.</p>
+      </div>
+      <div class="prose">
+<p>Il prefisso dei comandi di Spritzer è <kbd>Ctrl+B</kbd>, come in tmux: si preme il prefisso, si rilascia e si preme il tasto dell'azione.</p>
+<h2>Il foglio delle scorciatoie</h2>
+<p><kbd>Ctrl+B</kbd> <kbd>?</kbd>, <kbd>F1</kbd> o Strumenti → Scorciatoie aprono un foglio a tutta finestra con i tasti attivi, divisi in Pane, Tab e workspace, Explorer ed editor, Ricerca, Agenti. Il campo in alto filtra per nome o per tasto, <kbd>Esc</kbd> chiude. Il foglio segue la tua configurazione: se hai cambiato un tasto, vedi quello nuovo.</p>
+<h2>Quelli da sapere</h2>
+<table>
+<thead><tr><th scope="col">Tasti</th><th scope="col">Azione</th></tr></thead>
+<tbody>
+<tr><td><kbd>Ctrl+B</kbd> <kbd>%</kbd> o <kbd>|</kbd></td><td>split verticale</td></tr>
+<tr><td><kbd>Ctrl+B</kbd> <kbd>"</kbd> o <kbd>-</kbd></td><td>split orizzontale</td></tr>
+<tr><td><kbd>Ctrl+B</kbd> frecce</td><td>sposta il focus fra i pane</td></tr>
+<tr><td><kbd>Ctrl+B</kbd> <kbd>z</kbd> / <kbd>x</kbd></td><td>zoom / chiudi il pane</td></tr>
+<tr><td><kbd>Ctrl+B</kbd> <kbd>c</kbd> / <kbd>n</kbd> / <kbd>p</kbd></td><td>nuova tab / successiva / precedente</td></tr>
+<tr><td><kbd>Ctrl+B</kbd> <kbd>Spazio</kbd></td><td>launcher</td></tr>
+<tr><td><kbd>Ctrl+B</kbd> <kbd>w</kbd></td><td>scelta del workspace</td></tr>
+<tr><td><kbd>Ctrl+B</kbd> <kbd>u</kbd></td><td>pannello consumo</td></tr>
+<tr><td><kbd>Ctrl+B</kbd> <kbd>[</kbd></td><td>copy mode</td></tr>
+<tr><td><kbd>Ctrl+,</kbd></td><td>impostazioni</td></tr>
+<tr><td>doppio <kbd>Shift</kbd></td><td>Cerca file</td></tr>
+<tr><td><kbd>Ctrl+Alt+F</kbd></td><td>Cerca nei file</td></tr>
+<tr><td><kbd>Ctrl+Shift+F</kbd></td><td>cerca nel testo del terminale</td></tr>
+</tbody></table>
+<p>Per inviare un vero <kbd>Ctrl+B</kbd> al programma nel terminale basta premerlo due volte.</p>
+<h2>Cambiare i tasti</h2>
+<p>La keymap sta nella sezione <code>[keys]</code> di <code>%APPDATA%\spritzer\config.toml</code>; ogni azione ha un nome, per esempio <code>find-file</code> o <code>open-to-side</code>. Per togliere un tasto lo si lega a <code>none</code>: <code>"F1" = "none"</code> restituisce <kbd>F1</kbd> al terminale, che altrimenti non lo riceve perché è legato al foglio delle scorciatoie.</p>
+</div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p>© 2026 Giovanni Balzano · <a href="https://github.com/Giovanni1926/spritzer/blob/main/LICENSE">Licenza Apache 2.0</a></p>
+      <p><a href="https://github.com/Giovanni1926/spritzer">Sorgenti su GitHub</a> · <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></p>
+    </div>
+  </footer>
+</body>
+</html>

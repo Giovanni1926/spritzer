@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spritzer — La sandbox Linux</title>
+  <meta name="description" content="Un Linux in WebAssembly dentro un pane, senza WSL.">
+  <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="../index.html">
+        <img src="../../assets/spritzer-256.png" alt="" width="32" height="32">
+        <span>Spritzer</span>
+      </a>
+      <nav class="site-nav" aria-label="Menu principale">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Guide</a>
+        <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a>
+        <a href="https://github.com/Giovanni1926/spritzer">GitHub</a>
+      </nav>
+      <nav class="lang-switch" aria-label="Lingua">
+        <span class="lang-current" aria-current="true">IT</span>
+        <a href="../../en/guide/sandbox.html" lang="en" hreflang="en">EN</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap">
+      <div class="hero">
+        <h1>La sandbox Linux</h1>
+        <p class="lead">Un Linux in WebAssembly dentro un pane, senza WSL.</p>
+      </div>
+      <div class="prose">
+<p>La sandbox è un Alpine Linux che gira in WebAssembly dentro il WebView2 di Spritzer. Non servono WSL, Node né virtualizzazione, ma serve il WebView2 Runtime (già presente su Windows 11).</p>
+<h2>Avviarla</h2>
+<p>Scegli «Linux sandbox» dal <code>+</code>, da <code>▾</code> o dal launcher. Il pane parte nella cartella del pane attivo, montata su <code>/work</code>: puoi crearvi, scrivere, rinominare e cancellare file, sempre dentro quella cartella. Se l'avvio fallisce, l'errore compare in rosso nel pane, che si chiude al primo tasto.</p>
+<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot in arrivo: pane con la sandbox Linux avviata">Screenshot in arrivo</div></figure>
+<h2>Rete e limiti</h2>
+<p>La rete passa da un server locale dell'app, raggiungibile solo su 127.0.0.1, e si può spegnere. Nelle impostazioni, scheda «Linux sandbox», regoli memoria (da 512 MB a 4 GB), CPU (da 1 a 16), rete e cosa montare su <code>/work</code>: solo le cartelle di progetto, la cartella del pane, una cartella fissa o niente. Con «solo cartelle di progetto» non si montano mai la home, i suoi antenati, la radice di un disco, <code>AppData</code>, <code>.ssh</code> e le cartelle di sistema, e il pane avvisa quando non monta nulla. Le modifiche valgono per le sandbox nuove.</p>
+<p>Le variabili <code>$env</code> non arrivano alla sandbox: sono pensate per gli agenti.</p>
+</div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p>© 2026 Giovanni Balzano · <a href="https://github.com/Giovanni1926/spritzer/blob/main/LICENSE">Licenza Apache 2.0</a></p>
+      <p><a href="https://github.com/Giovanni1926/spritzer">Sorgenti su GitHub</a> · <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></p>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spritzer — Primi passi</title>
+  <meta name="description" content="Dal primo avvio al primo terminale con un agente, in cinque minuti.">
+  <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="../index.html">
+        <img src="../../assets/spritzer-256.png" alt="" width="32" height="32">
+        <span>Spritzer</span>
+      </a>
+      <nav class="site-nav" aria-label="Menu principale">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Guide</a>
+        <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a>
+        <a href="https://github.com/Giovanni1926/spritzer">GitHub</a>
+      </nav>
+      <nav class="lang-switch" aria-label="Lingua">
+        <span class="lang-current" aria-current="true">IT</span>
+        <a href="../../en/guide/getting-started.html" lang="en" hreflang="en">EN</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap">
+      <div class="hero">
+        <h1>Primi passi</h1>
+        <p class="lead">Dal primo avvio al primo terminale con un agente, in cinque minuti.</p>
+      </div>
+      <div class="prose">
+<p>Spritzer si installa con un comando PowerShell, senza diritti di amministratore. Il comando è sulla <a href="../index.html#install-cmd">home</a>; l'installer scarica l'ultima release, ne verifica lo SHA-256, installa in <code>%LOCALAPPDATA%\Programs\spritzer</code> e aggiunge la cartella al PATH, perché Claude Code e Codex devono trovare i comandi <code>spritzer hook</code>, <code>statusline</code> e <code>mcp</code>.</p>
+<h2>Il primo avvio</h2>
+<p>Finché non esiste nessun workspace, al centro della finestra compare un riquadro con quattro pulsanti: «Apri una cartella», «Avvia Claude Code», «Avvia Codex» e «Apri un terminale». «Apri una cartella» chiede la cartella del progetto e apre lì un workspace con la shell predefinita. Gli altri aprono un workspace nella tua cartella utente, con l'agente o con la shell.</p>
+<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot in arrivo: riquadro di primo avvio con i quattro pulsanti">Screenshot in arrivo</div></figure>
+<p>Se un agente si chiude subito perché il comando non esiste, il pane dice quale comando è stato cercato e quale voce di <code>config.toml</code> correggere (<code>claude_command</code>, <code>codex_command</code>), con un pulsante «Apri config.toml».</p>
+<h2>Pane, tab e workspace</h2>
+<p>Un workspace è una cartella di lavoro con i suoi terminali, i file aperti e il suo indice di ricerca. Ogni terminale è un pane che si divide come in tmux: <kbd>Ctrl+B</kbd> seguito da <kbd>%</kbd> divide in verticale, da <kbd>"</kbd> in orizzontale, e le frecce spostano il focus. Il <code>+</code> in alto e il menu <code>▾</code> aprono altre shell, agenti, connessioni SSH e la sandbox Linux; <kbd>Ctrl+B</kbd> <kbd>Spazio</kbd> apre lo stesso elenco nel launcher.</p>
+<p>I workspace, le tab e i pane si salvano in <code>%APPDATA%\spritzer\layout.json</code> e si riaprono al prossimo avvio. L'albero dei file è nella colonna di sinistra; un file si apre in un editor accanto ai terminali. Per i tasti vedi <a href="shortcuts.html">Scorciatoie</a>.</p>
+</div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p>© 2026 Giovanni Balzano · <a href="https://github.com/Giovanni1926/spritzer/blob/main/LICENSE">Licenza Apache 2.0</a></p>
+      <p><a href="https://github.com/Giovanni1926/spritzer">Sorgenti su GitHub</a> · <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></p>
+    </div>
+  </footer>
+</body>
+</html>
