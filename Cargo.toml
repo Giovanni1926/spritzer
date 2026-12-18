@@ -47,6 +47,9 @@ roxmltree = "0.21"
 # Ricerca nei file con espressioni regolari (src/entity/text/search.rs): regex-lite è piccola (niente
 # tabelle Unicode), coerente con l'obiettivo di poca memoria e poco spazio su disco.
 regex-lite = "0.1"
+# Codifiche dei file di testo (src/entity/text/encoding.rs): tabelle Windows-125x e ISO-8859-x
+# dell'editor (UTF-8 e UTF-16 sono gestiti a mano).
+encoding_rs = "0.8"
 # Query SQL via ODBC (src/boundary/system/sql.rs): driver manager di sistema (odbc32.dll su
 # Windows, unixODBC/iODBC altrove), API sincrona e in UTF-16 su Windows. Senza le feature di
 # default: `prompt` porterebbe winit per il dialogo di connessione del driver.
