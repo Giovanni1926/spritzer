@@ -2625,15 +2625,16 @@ impl Explorer {
     /// sua (se è già aperta si rilegge, alla stessa altezza). Un click sull'albero apre invece il
     /// file normale.
     fn open_diff(&mut self, path: &Path) {
+        let enc = self.default_encoding();
         if self.reveal_tab(&TabKey::diff(path)) {
             if let Some(d) = self.diff.as_mut() {
                 let y = d.scroll();
-                *d = DiffView::open(path);
+                *d = DiffView::open(path, enc);
                 d.set_scroll(y);
             }
             return;
         }
-        self.push_tab(Doc::Diff(DiffView::open(path)));
+        self.push_tab(Doc::Diff(DiffView::open(path, enc)));
     }
 
     /// Chiude la tab a vista (salva/scarta/annulla se modificata; per le console Salva come
