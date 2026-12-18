@@ -198,12 +198,13 @@ impl App {
     fn tf_open(&mut self, i: usize) {
         let Some(f) = self.tf.popup.as_ref().and_then(|p| p.found().get(i)) else { return };
         let path = hit_path(&self.tf.root, &f.hit.origin);
-        let (line, start, end) = (f.hit.line as usize, f.hit.start as usize, f.hit.end as usize);
+        let (line, start) = (f.hit.line as usize, f.hit.start as usize);
+        let (end_line, end) = f.hit.block_end.unwrap_or((f.hit.line, f.hit.end));
         self.tf_close();
         if !self.explorer.visible {
             self.toggle_explorer();
         }
-        self.explorer.open_at(&path, line, start, end);
+        self.explorer.open_block(&path, line, start, end_line as usize, end as usize);
         self.relayout();
     }
 
@@ -220,15 +221,8 @@ impl App {
         }
         let Some(p) = self.tf.popup.as_mut() else { return false };
         let ev = if m.ctrl && !m.alt && vk == VK_V {
-            // Incolla nel campo la prima riga degli appunti.
-            let text = clipboard::get_text().unwrap_or_default();
-            let mut ev = TextFinderEvent::None;
-            for c in text.lines().next().unwrap_or("").chars() {
-                if p.char(c) == TextFinderEvent::Search {
-                    ev = TextFinderEvent::Search;
-                }
-            }
-            ev
+            // Nella query anche uno snippet su più righe; nel filtro la prima riga.
+            p.paste(&clipboard::get_text().unwrap_or_default())
         } else {
             p.key(vk, m.ctrl, m.alt, m.shift)
         };

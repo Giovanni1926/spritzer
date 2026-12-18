@@ -107,10 +107,16 @@ impl LineEdit {
 
     /// Sostituisce la selezione con `s` (senza a capo).
     pub fn insert(&mut self, s: &str) {
+        let s: String = s.chars().filter(|c| *c != '\n' && *c != '\r').collect();
+        self.insert_raw(&s);
+    }
+
+    /// Sostituisce la selezione con `s` così com'è, a capo compresi (campi su più righe, come la
+    /// ricerca di uno snippet nel doppio `Shift`).
+    pub fn insert_raw(&mut self, s: &str) {
         self.snapshot();
         let (a, b) = self.sel();
-        let s: String = s.chars().filter(|c| *c != '\n' && *c != '\r').collect();
-        self.text.replace_range(a..b, &s);
+        self.text.replace_range(a..b, s);
         self.caret = a + s.len();
         self.anchor = self.caret;
     }

@@ -37,7 +37,7 @@ use crate::boundary::platform::os::set_low_priority;
 use crate::boundary::system::fswatch::Changes;
 use crate::control::input::{Wake, Waker};
 use crate::entity::index::lifecycle::{self, Action, Input, Policy, Turn};
-use crate::entity::index::{spx, FileEntry, FileFacts, FileId, Hit, IndexState, SearchOpts, SymbolKind, UnsavedDoc};
+use crate::entity::index::{spx, FileEntry, FileFacts, FileId, FileList, Hit, IndexState, SearchOpts, SymbolKind, UnsavedDoc};
 use overlay::DirtyOverlay;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -51,8 +51,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub struct Snapshot {
     pub state: IndexState,
     /// File del workspace noti finora (in *dumb mode* l'elenco della scoperta, anche parziale),
-    /// ordinati per percorso relativo.
-    pub files: Arc<Vec<FileEntry>>,
+    /// ordinati per percorso relativo. Quasi sempre è lo stesso `Arc` della base del `.spx`.
+    pub files: Arc<FileList>,
+    /// Indice scaricato dalla RAM in ricarica (decimi di secondo): `files` è vuoto, le ricerche
+    /// aspettano e il doppio `Shift` lo tratta come un elenco parziale.
+    pub loading: bool,
 }
 
 /// Un indice come lo mostra la coda delle indicizzazioni ([`IndexRegistry::overview`]).
@@ -188,7 +191,7 @@ impl DirtyView {
 struct Published {
     snap: Arc<Snapshot>,
     /// `FileTable` del `.spx` in uso (`None` = nessun indice usabile).
-    base: Option<Arc<Vec<FileEntry>>>,
+    base: Option<Arc<FileList>>,
     /// File del `.spx` in uso.
     spx: Option<PathBuf>,
     dirty: Arc<DirtyView>,
@@ -299,15 +302,16 @@ enum Cmd {
     Close(String),
     Active(Option<String>),
     Fs(String, Changes),
-    /// Fine del caricamento: base del `.spx` (se valido) e scoperta.
-    Loaded { slot: Arc<Slot>, base: Option<Arc<Vec<FileEntry>>>, now: Vec<FileEntry> },
+    /// Fine del caricamento: base del `.spx` (se valido) e scoperta (`None` = saltata: workspace
+    /// lasciato da poco, vedi `lifecycle::needs_reconcile`).
+    Loaded { slot: Arc<Slot>, base: Option<Arc<FileList>>, now: Option<FileList> },
     /// Fine di costruzione o compattazione (`Ok(None)` = senza cartella degli indici: solo
     /// scoperta).
-    Built { slot: Arc<Slot>, result: Result<Option<Arc<Vec<FileEntry>>>, String>, now: Vec<FileEntry> },
+    Built { slot: Arc<Slot>, result: Result<Option<Arc<FileList>>, String>, now: FileList },
     /// Lavoro annullato senza risultato.
     Aborted(Arc<Slot>),
     /// Fine di una riconciliazione avviata con la base `base`.
-    Reconciled { slot: Arc<Slot>, base: Option<Arc<Vec<FileEntry>>>, now: Vec<FileEntry> },
+    Reconciled { slot: Arc<Slot>, base: Option<Arc<FileList>>, now: FileList },
 }
 
 /// Registro degli indici, uno per cartella di workspace.
@@ -330,18 +334,24 @@ pub struct IndexRegistry {
 
 impl IndexRegistry {
     pub fn new(waker: Waker) -> Self {
-        Self::start(waker, None)
+        Self::start(waker, None, Policy::default())
     }
 
     /// Come [`IndexRegistry::new`] con la cartella degli indici scelta (`None` = nessuna: solo
     /// scoperta e *dumb mode*). Per i test, che non scrivono in `%LOCALAPPDATA%`.
     #[cfg(test)]
     pub fn with_dir(waker: Waker, dir: Option<PathBuf>) -> Self {
-        Self::start(waker, Some(dir))
+        Self::start(waker, Some(dir), Policy::default())
+    }
+
+    /// Come [`IndexRegistry::with_dir`] con lo scarico dalla RAM dopo `secs` secondi.
+    #[cfg(test)]
+    fn with_unload_after(waker: Waker, dir: Option<PathBuf>, secs: u64) -> Self {
+        Self::start(waker, Some(dir), Policy::with_unload_after(secs))
     }
 
     /// `dir`: `None` = cartella predefinita (`store::index_dir`, risolta nel coordinatore).
-    fn start(waker: Waker, dir: Option<Option<PathBuf>>) -> Self {
+    fn start(waker: Waker, dir: Option<Option<PathBuf>>, policy: Policy) -> Self {
         let (tx, rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let paused = Arc::new(AtomicBool::new(false));
@@ -358,7 +368,7 @@ impl IndexRegistry {
                 if let Some(d) = &dir {
                     store::cleanup(d, lifecycle::STALE_DAYS);
                 }
-                Coordinator::new(dir, tx2, notifier, stop2, paused2, queue2).run(rx);
+                Coordinator::new(dir, tx2, notifier, stop2, paused2, queue2, policy).run(rx);
             })
             .is_ok();
         Self {
@@ -521,24 +531,27 @@ impl Drop for IndexRegistry {
 
 /// File sporchi ricalcolati a ogni giro.
 const REFRESH_PER_TICK: usize = 32;
-/// Intervallo minimo fra due riconciliazioni al ritorno su un workspace.
-const RECONCILE_GAP: Duration = Duration::from_secs(5);
 
 /// Stato del coordinatore per una cartella.
 struct Entry {
     slot: Arc<Slot>,
     overlay: DirtyOverlay,
     /// `FileTable` del `.spx` in uso.
-    base: Option<Arc<Vec<FileEntry>>>,
-    /// Scoperta fatta dal caricamento, da usare per la costruzione.
-    discovered: Option<Vec<FileEntry>>,
+    base: Option<Arc<FileList>>,
+    /// Scoperta fatta dal caricamento, da usare per la costruzione (lo stesso `Arc` pubblicato).
+    discovered: Option<Arc<FileList>>,
     /// Costruzione o compattazione in corso.
     working: bool,
     /// Cambiamenti arrivati durante un lavoro: a fine lavoro si riconcilia.
     reconcile_after: bool,
     /// Riconciliazione in corso.
     reconciling: bool,
-    last_reconcile: Option<Instant>,
+    /// Ultima volta in cui l'elenco era allineato al disco: fine di una scoperta o di una
+    /// riconciliazione, o uscita dal workspace attivo (finché è attivo lo segue il monitor dei
+    /// file). Decide se al ritorno si riconcilia (`lifecycle::needs_reconcile`).
+    synced: Option<Instant>,
+    /// Allo scarico dalla RAM l'overlay era vuoto: la ricarica può saltare la riconciliazione.
+    unloaded_clean: bool,
 }
 
 impl Entry {
@@ -551,8 +564,29 @@ impl Entry {
             working: false,
             reconcile_after: false,
             reconciling: false,
-            last_reconcile: None,
+            synced: None,
+            unloaded_clean: false,
         }
+    }
+
+    /// L'elenco va riletto dal disco tornando sul workspace?
+    fn needs_reconcile(&self) -> bool {
+        let clean = self.overlay.is_clean() && (self.base.is_some() || self.unloaded_clean);
+        lifecycle::needs_reconcile(self.synced.map(|t| t.elapsed().as_secs()), clean)
+    }
+
+    /// Lavoro del coordinatore in corso o in vista: l'indice non si scarica.
+    fn busy(&self) -> bool {
+        self.working || self.reconciling || self.reconcile_after || !self.overlay.is_clean()
+    }
+}
+
+/// Elenco da pubblicare per `now`: la base stessa se coincide (il caso normale), così in RAM
+/// ne resta una copia sola.
+fn shared(base: Option<&Arc<FileList>>, now: FileList) -> Arc<FileList> {
+    match base {
+        Some(b) if **b == now => b.clone(),
+        _ => Arc::new(now),
     }
 }
 
@@ -567,6 +601,8 @@ struct Coordinator {
     started: Instant,
     /// Ordine della coda pubblicato per la UI.
     queue: Queue,
+    /// Cartella del workspace attivo (chiave).
+    active: Option<String>,
 }
 
 fn unix_now() -> u64 {
@@ -574,8 +610,16 @@ fn unix_now() -> u64 {
 }
 
 impl Coordinator {
-    fn new(dir: Option<PathBuf>, tx: Sender<Cmd>, notifier: Arc<Notifier>, stop: Arc<AtomicBool>, paused: Arc<AtomicBool>, queue: Queue) -> Self {
-        Self { dir, tx, notifier, stop, paused, policy: Policy::default(), entries: HashMap::new(), started: Instant::now(), queue }
+    fn new(
+        dir: Option<PathBuf>,
+        tx: Sender<Cmd>,
+        notifier: Arc<Notifier>,
+        stop: Arc<AtomicBool>,
+        paused: Arc<AtomicBool>,
+        queue: Queue,
+        policy: Policy,
+    ) -> Self {
+        Self { dir, tx, notifier, stop, paused, policy, entries: HashMap::new(), started: Instant::now(), queue, active: None }
     }
 
     fn run(mut self, rx: Receiver<Cmd>) {
@@ -641,16 +685,26 @@ impl Coordinator {
             }
             Cmd::Close(key) => self.feed(Input::Close(key)),
             Cmd::Active(key) => {
-                // Ritorno su un workspace già pronto: riconciliazione veloce (era senza watcher).
+                // Il workspace lasciato era seguito dal monitor dei file: allineato fin qui.
+                if let Some(old) = self.active.take().filter(|o| key.as_ref() != Some(o))
+                    && let Some(e) = self.entries.get_mut(&old)
+                    && e.base.is_some()
+                    && !e.overlay.needs_full_reconcile
+                {
+                    e.synced = Some(Instant::now());
+                }
+                // Ritorno su un workspace in RAM: riconciliazione (era senza monitor), se non
+                // lasciato da poco. Se era scaricato decide la ricarica (`Action::Load`).
                 if let Some(k) = &key {
                     self.maybe_reconcile(k);
                 }
+                self.active = key.clone();
                 self.feed(Input::Active(key));
             }
             Cmd::Fs(key, changes) => {
                 let Some(e) = self.entries.get_mut(&key) else { return };
-                let base = e.base.clone();
-                e.overlay.on_changes(&e.slot.root, base.as_deref().map(Vec::as_slice).unwrap_or(&[]), &changes);
+                let base = e.base.clone().unwrap_or_default();
+                e.overlay.on_changes(&e.slot.root, &base, &changes);
                 if e.working || e.base.is_none() {
                     e.reconcile_after = true;
                 }
@@ -680,7 +734,8 @@ impl Coordinator {
                     Some(b) => e.overlay.reconcile(&b, &now),
                     None => e.overlay.clear(),
                 }
-                let files = Arc::new(now);
+                e.synced = Some(Instant::now());
+                let files = shared(e.base.as_ref(), now);
                 slot.update(|p, s| {
                     s.files = files.clone();
                     p.complete = true;
@@ -690,33 +745,46 @@ impl Coordinator {
         }
     }
 
-    fn on_loaded(&mut self, slot: Arc<Slot>, base: Option<Arc<Vec<FileEntry>>>, now: Vec<FileEntry>) {
+    fn on_loaded(&mut self, slot: Arc<Slot>, base: Option<Arc<FileList>>, now: Option<FileList>) {
         let no_dir = self.dir.is_none();
         let Some(e) = self.entry_of(&slot) else { return };
+        e.unloaded_clean = false;
         let ok = match base {
             Some(b) => {
-                e.overlay.clear();
-                e.overlay.reconcile(&b, &now);
+                let again = std::mem::take(&mut e.reconcile_after);
+                let skipped = now.is_none();
+                // Senza scoperta (ricarica di un workspace lasciato da poco, overlay vuoto allo
+                // scarico) l'elenco pubblicato da `job_load` è già la base.
+                if let Some(now) = now {
+                    e.overlay.clear();
+                    e.overlay.reconcile(&b, &now);
+                    e.synced = Some(Instant::now());
+                    let files = shared(Some(&b), now);
+                    slot.update(|p, s| {
+                        s.files = files.clone();
+                        p.complete = true;
+                    });
+                }
                 e.base = Some(b);
-                let files = Arc::new(now);
-                slot.update(|p, s| {
-                    s.files = files.clone();
-                    p.complete = true;
-                });
+                // Cambiamenti arrivati durante una ricarica senza scoperta: si riconcilia.
+                if again && skipped {
+                    self.spawn_reconcile(&slot.key);
+                }
                 self.publish_dirty(&slot.key);
                 true
             }
             None => {
-                let n = now.len() as u32;
-                let files = Arc::new(now.clone());
+                let files = Arc::new(now.unwrap_or_default());
+                let n = files.len() as u32;
                 slot.update(|p, s| {
                     s.files = files.clone();
                     s.state = if no_dir { IndexState::Absent } else { IndexState::Building { done: 0, total: n } };
                     p.complete = true;
                 });
                 e.overlay.clear();
-                e.discovered = Some(now);
+                e.discovered = Some(files);
                 e.reconcile_after = false;
+                e.synced = Some(Instant::now());
                 self.notifier.poke();
                 // Senza cartella degli indici non c'è niente da costruire.
                 no_dir
@@ -725,15 +793,17 @@ impl Coordinator {
         self.feed(Input::Loaded { root: slot.key.clone(), ok });
     }
 
-    fn on_built(&mut self, slot: Arc<Slot>, result: Result<Option<Arc<Vec<FileEntry>>>, String>, now: Vec<FileEntry>) {
+    fn on_built(&mut self, slot: Arc<Slot>, result: Result<Option<Arc<FileList>>, String>, now: FileList) {
         let spx = self.spx_of(&slot.root);
         let Some(e) = self.entry_of(&slot) else { return };
         e.working = false;
-        let files = Arc::new(now);
         match result {
             Ok(base) => {
+                // La costruzione parte dall'elenco appena scoperto: base e `now` coincidono.
+                let files = shared(base.as_ref(), now);
                 e.overlay.clear();
                 e.base = base.clone();
+                e.synced = Some(Instant::now());
                 let spx = base.as_ref().and(spx);
                 slot.update(|p, s| {
                     s.files = files.clone();
@@ -748,6 +818,7 @@ impl Coordinator {
             }
             Err(msg) => {
                 e.reconcile_after = false;
+                let files = Arc::new(now);
                 slot.update(|p, s| {
                     if !files.is_empty() {
                         s.files = files.clone();
@@ -783,9 +854,10 @@ impl Coordinator {
         self.notifier.poke();
     }
 
+    /// Ritorno su un workspace in RAM: riconcilia se l'elenco non è allineato da un po'.
     fn maybe_reconcile(&mut self, key: &str) {
         let Some(e) = self.entries.get(key) else { return };
-        if e.working || e.reconciling || e.base.is_none() || e.last_reconcile.is_some_and(|t| t.elapsed() < RECONCILE_GAP) {
+        if e.working || e.reconciling || e.base.is_none() || !e.needs_reconcile() {
             return;
         }
         self.spawn_reconcile(key);
@@ -794,12 +866,11 @@ impl Coordinator {
     fn spawn_reconcile(&mut self, key: &str) {
         let Some(e) = self.entries.get_mut(key) else { return };
         e.reconciling = true;
-        e.last_reconcile = Some(Instant::now());
         let slot = e.slot.clone();
         let base = e.base.clone();
         let tx = self.tx.clone();
         spawn_job(move || {
-            let now = discover::discover(&slot.root, &slot.cancel, &mut |_| {});
+            let now = FileList::from(discover::discover(&slot.root, &slot.cancel, &mut |_| {}));
             if !slot.cancelled() {
                 let _ = tx.send(Cmd::Reconciled { slot, base, now });
             }
@@ -807,6 +878,11 @@ impl Coordinator {
     }
 
     fn tick(&mut self) {
+        // Prima del giro della politica: un indice con un lavoro del coordinatore non si scarica.
+        let busy: Vec<String> = self.entries.iter().filter(|(_, e)| e.busy()).map(|(k, _)| k.clone()).collect();
+        for k in busy {
+            self.feed(Input::Busy(k));
+        }
         let secs = self.started.elapsed().as_secs();
         self.feed(Input::Tick(secs));
         let now = unix_now();
@@ -838,10 +914,16 @@ impl Coordinator {
     fn act(&mut self, a: Action) {
         match a {
             Action::Load(k) => {
-                let Some(slot) = self.entries.get(&k).map(|e| e.slot.clone()) else { return };
+                let Some(e) = self.entries.get(&k) else { return };
+                // Alla ricarica di un indice scaricato la scoperta si salta se il workspace è
+                // stato lasciato da poco e allineato.
+                let rescan = e.needs_reconcile();
+                let slot = e.slot.clone();
+                slot.update(|_, s| s.loading = true);
+                self.notifier.poke();
                 let spx = self.spx_of(&slot.root);
                 let (tx, notifier) = (self.tx.clone(), self.notifier.clone());
-                spawn_job(move || job_load(slot, spx, tx, notifier));
+                spawn_job(move || job_load(slot, spx, rescan, tx, notifier));
             }
             Action::Build(ref k) | Action::Compact(ref k) => {
                 let compact = matches!(a, Action::Compact(_));
@@ -866,6 +948,7 @@ impl Coordinator {
             }
             Action::Unload(k) => {
                 let Some(e) = self.entries.get_mut(&k) else { return };
+                e.unloaded_clean = e.base.is_some() && e.overlay.is_clean();
                 e.base = None;
                 e.discovered = None;
                 e.overlay.clear();
@@ -873,6 +956,7 @@ impl Coordinator {
                     *p = Published::default();
                     s.files = Arc::default();
                     s.state = IndexState::Absent;
+                    s.loading = false;
                 });
                 self.notifier.poke();
             }
@@ -896,6 +980,17 @@ fn spawn_job(f: impl FnOnce() + Send + 'static) {
     });
 }
 
+/// Elenco compatto ordinato per percorso dei file scoperti finora.
+fn sorted_list(acc: &[FileEntry]) -> FileList {
+    let mut refs: Vec<&FileEntry> = acc.iter().collect();
+    refs.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
+    let mut l = FileList::with_capacity(refs.len(), refs.iter().map(|f| f.path.len()).sum());
+    for f in refs {
+        l.push(&f.path, f.mtime, f.size, f.lang);
+    }
+    l
+}
+
 /// Scoperta che pubblica l'elenco parziale (stato `Discovering`). Il conteggio si aggiorna a ogni
 /// lotto; l'elenco (copiato e ordinato per intero) solo quando raddoppia (2 000, 4 000, 8 000…
 /// file): a ogni lotto, su 100 000 file, sarebbero 50 copie ordinate (costo quadratico).
@@ -907,9 +1002,7 @@ fn discover_live(slot: &Slot, notifier: &Notifier) -> Vec<FileEntry> {
         let n = acc.len() as u32;
         let part = (acc.len() >= next).then(|| {
             next = acc.len() * 2;
-            let mut part = acc.clone();
-            part.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
-            Arc::new(part)
+            Arc::new(sorted_list(&acc))
         });
         slot.update(|p, s| {
             if let Some(part) = &part {
@@ -922,8 +1015,10 @@ fn discover_live(slot: &Slot, notifier: &Notifier) -> Vec<FileEntry> {
     })
 }
 
-fn job_load(slot: Arc<Slot>, spx: Option<PathBuf>, tx: Sender<Cmd>, notifier: Arc<Notifier>) {
-    let base = spx.as_deref().and_then(|p| store::open(p, &slot.root).ok()).map(|r| Arc::new(r.files().to_vec()));
+/// Carica la `FileTable` del `.spx` e la pubblica subito; poi, se `rescan`, rilegge l'elenco dal
+/// disco per riconciliare. Senza indice valido la scoperta si fa sempre (serve a costruirlo).
+fn job_load(slot: Arc<Slot>, spx: Option<PathBuf>, rescan: bool, tx: Sender<Cmd>, notifier: Arc<Notifier>) {
+    let base = spx.as_deref().and_then(|p| store::open(p, &slot.root).ok()).map(|r| Arc::new(r.into_files()));
     let now = match &base {
         Some(b) => {
             // Indice valido: si usa subito, la scoperta serve solo a riconciliare.
@@ -931,17 +1026,21 @@ fn job_load(slot: Arc<Slot>, spx: Option<PathBuf>, tx: Sender<Cmd>, notifier: Ar
             slot.update(|p, s| {
                 s.files = b.clone();
                 s.state = IndexState::Ready;
+                s.loading = false;
                 p.base = Some(b.clone());
                 p.spx = spx.clone();
                 p.complete = true;
             });
             notifier.poke();
-            discover::discover(&slot.root, &slot.cancel, &mut |_| {})
+            rescan.then(|| FileList::from(discover::discover(&slot.root, &slot.cancel, &mut |_| {})))
         }
         None => {
-            slot.update(|_, s| s.state = IndexState::Discovering { found: 0 });
+            slot.update(|_, s| {
+                s.state = IndexState::Discovering { found: 0 };
+                s.loading = false;
+            });
             notifier.poke();
-            discover_live(&slot, &notifier)
+            Some(FileList::from(discover_live(&slot, &notifier)))
         }
     };
     if !slot.cancelled() {
@@ -954,15 +1053,19 @@ fn write_spx(path: &Path, data: &spx::SpxData) -> Result<(), String> {
     store::write_atomic(path, &mut |w| spx::write(data, &mut &mut *w)).map_err(|e| e.to_string())
 }
 
-fn job_build(slot: Arc<Slot>, spx: Option<PathBuf>, files: Option<Vec<FileEntry>>, tx: Sender<Cmd>, notifier: Arc<Notifier>, paused: &AtomicBool) {
+fn job_build(slot: Arc<Slot>, spx: Option<PathBuf>, files: Option<Arc<FileList>>, tx: Sender<Cmd>, notifier: Arc<Notifier>, paused: &AtomicBool) {
     slot.resumed.store(false, Ordering::Relaxed);
-    let files = files.unwrap_or_else(|| discover_live(&slot, &notifier));
+    let files = match files {
+        Some(f) => f.to_vec(),
+        None => discover_live(&slot, &notifier),
+    };
     if slot.cancelled() {
         let _ = tx.send(Cmd::Aborted(slot));
         return;
     }
+    let now = FileList::from(files.as_slice());
     let Some(spx) = spx else {
-        let _ = tx.send(Cmd::Built { slot, result: Ok(None), now: files });
+        let _ = tx.send(Cmd::Built { slot, result: Ok(None), now });
         return;
     };
     let total = files.len() as u32;
@@ -977,35 +1080,36 @@ fn job_build(slot: Arc<Slot>, spx: Option<PathBuf>, files: Option<Vec<FileEntry>
     };
     // Checkpoint della costruzione: se l'app si chiude a metà, alla riapertura si riprende da lì.
     let part = store::part_path(&spx);
-    let built = builder::build_resumable(&slot.root, files.clone(), &slot.cancel, paused, &progress, Some(&part), Some(&slot.resumed))
+    let built = builder::build_resumable(&slot.root, files, &slot.cancel, paused, &progress, Some(&part), Some(&slot.resumed))
         .filter(|_| !slot.cancelled());
     let Some(data) = built else {
         let _ = tx.send(Cmd::Aborted(slot));
         return;
     };
-    let result = write_spx(&spx, &data).map(|_| Some(Arc::new(data.files)));
+    let result = write_spx(&spx, &data).map(|_| Some(Arc::new(FileList::from(data.files))));
     if result.is_ok() {
         let _ = std::fs::remove_file(&part);
     }
-    let _ = tx.send(Cmd::Built { slot, result, now: files });
+    let _ = tx.send(Cmd::Built { slot, result, now });
 }
 
 #[allow(clippy::too_many_arguments)]
 fn job_compact(
     slot: Arc<Slot>,
     spx: Option<PathBuf>,
-    base: Arc<Vec<FileEntry>>,
+    base: Arc<FileList>,
     mut changed: Vec<(String, Option<FileFacts>)>,
     pending: Vec<String>,
     tx: Sender<Cmd>,
     notifier: Arc<Notifier>,
     paused: &AtomicBool,
 ) {
-    let now = discover::discover(&slot.root, &slot.cancel, &mut |_| {});
+    let found = discover::discover(&slot.root, &slot.cancel, &mut |_| {});
     if slot.cancelled() {
         let _ = tx.send(Cmd::Aborted(slot));
         return;
     }
+    let now = FileList::from(found.as_slice());
     let Some(spx) = spx else {
         let _ = tx.send(Cmd::Built { slot, result: Ok(None), now });
         return;
@@ -1016,14 +1120,312 @@ fn job_compact(
     changed.extend(tmp.facts);
     // Base diversa da quella attesa (riscritta nel frattempo) o illeggibile: si ricostruisce.
     let data = match store::open(&spx, &slot.root).and_then(|mut r| r.read_all()) {
-        Ok(d) if d.files == *base => Some(builder::merge(d, now.clone(), changed)),
-        _ => builder::build(&slot.root, now.clone(), &slot.cancel, paused, &|_, _| {}),
+        Ok(d) if base.same_as(&d.files) => Some(builder::merge(d, found, changed)),
+        _ => builder::build(&slot.root, found, &slot.cancel, paused, &|_, _| {}),
     };
     let Some(data) = data.filter(|_| !slot.cancelled()) else {
         let _ = tx.send(Cmd::Aborted(slot));
         return;
     };
     notifier.poke();
-    let result = write_spx(&spx, &data).map(|_| Some(Arc::new(data.files)));
+    let result = write_spx(&spx, &data).map(|_| Some(Arc::new(FileList::from(data.files))));
     let _ = tx.send(Cmd::Built { slot, result, now });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boundary::platform::os::private_bytes;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("spritzer-idx-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn put(root: &Path, rel: &str, body: &str) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    }
+
+    fn corpus(tag: &str) -> PathBuf {
+        let d = temp_dir(tag);
+        put(&d, "src/main.rs", "fn foo() {}\nfn main() { foo(); }\n");
+        put(&d, "src/util.rs", "pub struct Foo;\n");
+        put(&d, "docs/note.md", "foo nel testo\n");
+        d
+    }
+
+    /// Aspetta che la cartella sia pronta, senza lavori né caricamenti in corso.
+    fn wait_settled(reg: &IndexRegistry, root: &Path) -> Arc<Published> {
+        let t = Instant::now();
+        loop {
+            let row = reg.overview().into_iter().find(|r| r.root == root);
+            let p = reg.slot(root).unwrap().get();
+            if row.is_some_and(|r| r.state == IndexState::Ready && r.turn.is_none()) && !p.snap.loading && p.complete {
+                return p;
+            }
+            assert!(t.elapsed() < Duration::from_secs(60), "mai pronto: {:?}", reg.overview());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Aspetta lo scarico dalla RAM.
+    fn wait_unloaded(reg: &IndexRegistry, root: &Path) {
+        let t = Instant::now();
+        loop {
+            let p = reg.slot(root).unwrap().get();
+            if p.base.is_none() && p.snap.files.is_empty() && p.snap.state == IndexState::Absent {
+                return;
+            }
+            assert!(t.elapsed() < Duration::from_secs(30), "mai scaricato: {:?}", p.snap.state);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn hits(reg: &IndexRegistry, root: &Path, q: &str) -> Vec<String> {
+        let req = SearchRequest { root: root.to_path_buf(), query: q.into(), opts: SearchOpts::default(), filter: String::new(), unsaved: Vec::new(), max_hits: 100 };
+        let h = reg.search(req);
+        let t = Instant::now();
+        let mut out = Vec::new();
+        loop {
+            let b = h.take();
+            out.extend(b.found.into_iter().map(|f| match f.hit.origin {
+                crate::entity::index::Origin::Disk(p) => p,
+                crate::entity::index::Origin::Unsaved(p) => p.display().to_string(),
+            }));
+            if b.done {
+                assert!(!b.dumb, "con l'indice pronto la ricerca usa l'indice");
+                out.sort();
+                return out;
+            }
+            assert!(t.elapsed() < Duration::from_secs(30), "ricerca senza fine");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn una_copia_sola_dell_elenco() {
+        let d = corpus("shared");
+        let idx = temp_dir("shared-spx");
+        let mut reg = IndexRegistry::with_dir(Waker::default(), Some(idx.clone()));
+        reg.sync(&[d.as_path()], Some(d.as_path()));
+        // Prima apertura: costruzione, base e scoperta coincidono.
+        let p = wait_settled(&reg, &d);
+        assert_eq!(p.snap.files.len(), 3);
+        assert!(Arc::ptr_eq(p.base.as_ref().unwrap(), &p.snap.files), "dopo la costruzione");
+        drop(p);
+        reg.shutdown();
+        // Seconda apertura: caricamento dal `.spx` e riconciliazione senza differenze.
+        let mut reg = IndexRegistry::with_dir(Waker::default(), Some(idx.clone()));
+        reg.sync(&[d.as_path()], Some(d.as_path()));
+        let p = wait_settled(&reg, &d);
+        assert!(Arc::ptr_eq(p.base.as_ref().unwrap(), &p.snap.files), "dopo il caricamento");
+        reg.shutdown();
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&idx);
+    }
+
+    #[test]
+    fn scarico_e_ricarica_senza_riconciliazione() {
+        let a = corpus("unload-a");
+        let b = corpus("unload-b");
+        let idx = temp_dir("unload-spx");
+        let mut reg = IndexRegistry::with_unload_after(Waker::default(), Some(idx.clone()), 1);
+        reg.sync(&[a.as_path(), b.as_path()], Some(a.as_path()));
+        wait_settled(&reg, &a);
+        assert_eq!(hits(&reg, &a, "foo"), ["docs/note.md", "src/main.rs", "src/main.rs", "src/util.rs"]);
+        // A non è più attivo: si scarica dalla RAM (resta il `.spx`).
+        reg.sync(&[a.as_path(), b.as_path()], Some(b.as_path()));
+        wait_settled(&reg, &b);
+        wait_unloaded(&reg, &a);
+        assert!(reg.snapshot(&b).is_some_and(|s| s.files.len() == 3), "l'attivo resta in RAM");
+        // Un file nuovo mentre A non era seguito dal monitor.
+        put(&a, "nuovo.rs", "fn foo2() {}\n");
+        // Ritorno su A subito: ricarica dal `.spx` senza rileggere l'elenco dal disco.
+        reg.sync(&[a.as_path(), b.as_path()], Some(a.as_path()));
+        let p = wait_settled(&reg, &a);
+        assert_eq!(p.snap.files.len(), 3, "riconciliazione saltata");
+        assert!(Arc::ptr_eq(p.base.as_ref().unwrap(), &p.snap.files));
+        assert_eq!(hits(&reg, &a, "foo"), ["docs/note.md", "src/main.rs", "src/main.rs", "src/util.rs"]);
+        reg.shutdown();
+        for d in [a, b, idx] {
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    #[test]
+    fn non_scarica_con_cambiamenti_in_sospeso() {
+        let a = corpus("busy-a");
+        let b = corpus("busy-b");
+        let idx = temp_dir("busy-spx");
+        let mut reg = IndexRegistry::with_unload_after(Waker::default(), Some(idx.clone()), 1);
+        reg.sync(&[a.as_path(), b.as_path()], Some(a.as_path()));
+        wait_settled(&reg, &a);
+        // Un file cambiato in A (overlay non vuoto fino alla compattazione, dopo un minuto).
+        put(&a, "src/util.rs", "pub struct Bar;\n");
+        reg.on_fs_changes(&a, &Changes { paths: vec![a.join("src/util.rs")], overflow: false });
+        reg.sync(&[a.as_path(), b.as_path()], Some(b.as_path()));
+        std::thread::sleep(Duration::from_secs(4));
+        let p = reg.slot(&a).unwrap().get();
+        assert!(p.base.is_some() && !p.snap.files.is_empty(), "scaricato con l'overlay sporco");
+        reg.shutdown();
+        for d in [a, b, idx] {
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    #[test]
+    fn ricarica_aspettata_dalle_ricerche() {
+        // Durante la ricarica (`loading`) la ricerca aspetta invece di scoprire da sola.
+        let slot = Slot::new("k".into(), PathBuf::from("C:\\nessuna"));
+        slot.update(|_, s| s.loading = true);
+        let cancel = AtomicBool::new(false);
+        let s2 = Arc::new(slot);
+        let s3 = s2.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            s3.update(|p, s| {
+                s.loading = false;
+                s.state = IndexState::Ready;
+                p.complete = true;
+            });
+        });
+        let t0 = Instant::now();
+        let p = search::settle(Some(&s2), &cancel).unwrap();
+        assert!(t0.elapsed() >= Duration::from_millis(90) && p.complete);
+        t.join().unwrap();
+    }
+
+    fn mb(b: usize) -> f64 {
+        b as f64 / (1024.0 * 1024.0)
+    }
+
+    /// Byte stimati di un `Vec<FileEntry>` (com'era l'elenco): strutture più testo dei percorsi,
+    /// senza il costo dell'allocatore.
+    fn vec_bytes(v: &[FileEntry]) -> usize {
+        std::mem::size_of_val(v) + v.iter().map(|f| f.path.capacity()).sum::<usize>()
+    }
+
+    /// Misure del caricamento di un indice vero, in sola lettura (il `.spx` si copia in una
+    /// cartella temporanea): `SPRITZER_BENCH_SPX` = file `.spx`, `SPRITZER_BENCH_ROOT` = cartella
+    /// del workspace. In build ottimizzata:
+    /// `$env:CARGO_PROFILE_DEV_OPT_LEVEL="2"; cargo test misure_caricamento_indice -- --ignored --nocapture --test-threads=1`.
+    /// Tempi di `store::open` (lettura della `FileTable`) e della scoperta, memoria di una copia
+    /// dell'elenco (stima e memoria privata del processo), copie tenute da un registro caricato,
+    /// scarico e ricarica senza riconciliazione.
+    #[test]
+    #[ignore]
+    fn misure_caricamento_indice() {
+        let (Some(spx), Some(root)) = (std::env::var_os("SPRITZER_BENCH_SPX"), std::env::var_os("SPRITZER_BENCH_ROOT")) else {
+            eprintln!("servono SPRITZER_BENCH_SPX e SPRITZER_BENCH_ROOT");
+            return;
+        };
+        let (spx, root) = (PathBuf::from(spx), PathBuf::from(root));
+        let dir = temp_dir("bench-ram");
+        let copy = dir.join(spx.file_name().unwrap());
+        std::fs::copy(&spx, &copy).unwrap();
+        assert_eq!(copy, store::spx_path(&dir, &root), "il .spx non è di questa cartella");
+
+        // Caricamento: il primo a freddo (per il processo), poi a caldo.
+        let mut times = Vec::new();
+        for _ in 0..6 {
+            let t = Instant::now();
+            let r = store::open(&copy, &root).unwrap();
+            times.push(t.elapsed());
+            drop(r);
+        }
+        let warm: Vec<f64> = times[1..].iter().map(|d| d.as_secs_f64() * 1000.0).collect();
+        println!("store::open: freddo {:.1} ms, caldo {warm:.1?} ms", times[0].as_secs_f64() * 1000.0);
+
+        // Memoria di una copia dell'elenco: compatto e come `Vec<FileEntry>`.
+        let p0 = private_bytes();
+        let r = store::open(&copy, &root).unwrap();
+        let p1 = private_bytes();
+        let list = r.files().clone();
+        let p2 = private_bytes();
+        let old = list.to_vec();
+        let p3 = private_bytes();
+        let n = list.len();
+        let avg = list.iter().map(|f| f.path.len()).sum::<usize>() as f64 / n.max(1) as f64;
+        println!(
+            "elenco: {n} file, percorso medio {avg:.1} byte; compatto: stima {:.1} MB, privata {:.1} MB; Vec<FileEntry>: stima {:.1} MB, privata {:.1} MB; lettore {:.1} MB",
+            mb(list.heap_bytes()),
+            mb(p2.saturating_sub(p1)),
+            mb(vec_bytes(&old)),
+            mb(p3.saturating_sub(p2)),
+            mb(p1.saturating_sub(p0))
+        );
+        drop(old);
+        drop(list);
+        drop(r);
+
+        // Scoperta (riconciliazione).
+        let cancel = AtomicBool::new(false);
+        let t = Instant::now();
+        let now = discover::discover(&root, &cancel, &mut |_| {});
+        println!("discover: {:.2} s, {} file", t.elapsed().as_secs_f64(), now.len());
+        drop(now);
+
+        // Registro caricato con la cartella attiva: copie dell'elenco tenute. Scarico rapido
+        // (5 s qui, `UNLOAD_AFTER_SECS` nell'app) per misurare la ricarica.
+        let other = temp_dir("bench-other");
+        let p0 = private_bytes();
+        let t = Instant::now();
+        let mut reg = IndexRegistry::with_unload_after(Waker::default(), Some(dir.clone()), 5);
+        reg.sync(&[root.as_path(), other.as_path()], Some(root.as_path()));
+        let mut ready_at = None;
+        loop {
+            let row = reg.overview().into_iter().find(|r| r.root == root).unwrap();
+            if row.state == IndexState::Ready && ready_at.is_none() {
+                ready_at = Some(t.elapsed());
+            }
+            if row.state == IndexState::Ready && row.turn.is_none() {
+                break;
+            }
+            assert!(t.elapsed() < Duration::from_secs(600), "mai pronto: {row:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let loaded = t.elapsed();
+        std::thread::sleep(Duration::from_millis(300));
+        let p1 = private_bytes();
+        let p = reg.slot(&root).unwrap().get();
+        let shared = p.base.as_ref().is_some_and(|b| Arc::ptr_eq(b, &p.snap.files));
+        let copies = if shared { 1 } else { 2 };
+        println!(
+            "registro: indice usabile dopo {:.0} ms, riconciliato dopo {:.2} s; copie dell'elenco: {copies}; privata in più: {:.1} MB",
+            ready_at.unwrap_or_default().as_secs_f64() * 1000.0,
+            loaded.as_secs_f64(),
+            mb(p1.saturating_sub(p0))
+        );
+        drop(p);
+
+        // Scarico: si passa all'altra cartella.
+        reg.sync(&[root.as_path(), other.as_path()], Some(other.as_path()));
+        wait_unloaded(&reg, &root);
+        std::thread::sleep(Duration::from_millis(300));
+        let p2 = private_bytes();
+        println!("scarico: privata {:.1} MB in meno", (p1 as f64 - p2 as f64) / (1024.0 * 1024.0));
+        // Ricarica tornando subito: senza riconciliazione.
+        let t = Instant::now();
+        reg.sync(&[root.as_path(), other.as_path()], Some(root.as_path()));
+        let p = wait_settled(&reg, &root);
+        let reload = t.elapsed();
+        let shared = p.base.as_ref().is_some_and(|b| Arc::ptr_eq(b, &p.snap.files));
+        drop(p);
+        std::thread::sleep(Duration::from_millis(300));
+        let p3 = private_bytes();
+        println!(
+            "ricarica: pronta dopo {:.0} ms (senza riconciliazione), elenco condiviso: {shared}; privata {:.1} MB in più",
+            reload.as_secs_f64() * 1000.0,
+            (p3 as f64 - p2 as f64) / (1024.0 * 1024.0)
+        );
+        reg.shutdown();
+        drop(reg);
+        std::thread::sleep(Duration::from_millis(300));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&other);
+    }
 }

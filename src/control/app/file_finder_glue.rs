@@ -16,6 +16,11 @@
 //!
 //! `Invio` apre il file nell'editor (o attiva la tab); dal testo, alla prima occorrenza.
 //!
+//! Snippet su più righe (incollato o scritto con `Maiusc+Invio`, [`is_snippet`]): niente file
+//! (il fuzzy sui nomi con un blocco di codice non ha senso: la sezione sparisce) e la ricerca nel
+//! testo cerca il blocco intero; la voce del file mostra la prima riga del blocco e `Invio`
+//! apre il file con tutto il blocco selezionato.
+//!
 //! Agganci chiamati da `finder_hooks.rs`. Ondata 3, agente 3b.
 
 use super::App;
@@ -136,7 +141,7 @@ impl ListWorker {
                     if stale() {
                         continue;
                     }
-                    let disk: Vec<&str> = req.snap.as_ref().map(|s| s.files.iter().map(|f| f.path.as_str()).collect()).unwrap_or_default();
+                    let disk: Vec<&str> = req.snap.as_ref().map(|s| s.files.iter().map(|f| f.path).collect()).unwrap_or_default();
                     let list = build_list_until(&req.query, &disk, &req.docs, &stale);
                     if stale() {
                         continue;
@@ -182,8 +187,9 @@ pub(super) struct DocRef {
 #[derive(Default)]
 pub(super) struct TextHits {
     pub items: Vec<TextItem>,
-    /// Per ogni voce: file e prima occorrenza (riga, inizio, fine in byte della riga intera).
-    pub targets: Vec<(PathBuf, usize, usize, usize)>,
+    /// Per ogni voce: file e prima occorrenza (riga e byte d'inizio, riga e byte di fine; la
+    /// riga di fine è diversa solo per un blocco su più righe).
+    pub targets: Vec<(PathBuf, usize, usize, usize, usize)>,
     /// Voce di ogni file.
     index: HashMap<PathBuf, usize>,
     /// Occorrenze in tutto.
@@ -218,7 +224,8 @@ impl TextHits {
             let (line_text, span) = trim_line(&hit.line_text, a, b);
             self.index.insert(path.clone(), self.items.len());
             self.items.push(TextItem { label, unsaved, count: 1, line_text, span });
-            self.targets.push((path, hit.line as usize, hit.start as usize, hit.end as usize));
+            let (end_line, end) = hit.block_end.unwrap_or((hit.line, hit.end));
+            self.targets.push((path, hit.line as usize, hit.start as usize, end_line as usize, end as usize));
         }
     }
 }
@@ -227,6 +234,11 @@ impl TextHits {
 fn trim_line(line: &str, a: usize, b: usize) -> (String, (u32, u32)) {
     let cut = (line.len() - line.trim_start().len()).min(a);
     (line[cut..].to_string(), ((a - cut) as u32, (b.max(a) - cut) as u32))
+}
+
+/// La query è uno snippet su più righe (gli spazi e gli a capo in testa e in coda non contano).
+pub(super) fn is_snippet(query: &str) -> bool {
+    query.trim().contains('\n')
 }
 
 /// Elenco calcolato.
@@ -347,13 +359,20 @@ impl App {
             })
             .collect();
         let snap = self.idx.registry.snapshot(&root);
-        // Parziale solo durante la scoperta: durante la costruzione l'elenco dei file è già
-        // completo (e ricalcolarlo a ogni avanzamento riporterebbe la scelta in cima).
-        let partial = snap.as_ref().is_none_or(|s| matches!(s.state, IndexState::Discovering { .. }));
+        // Parziale solo durante la scoperta o la ricarica di un indice scaricato: durante la
+        // costruzione l'elenco dei file è già completo (e ricalcolarlo a ogni avanzamento riporterebbe
+        // la scelta in cima).
+        let partial = snap.as_ref().is_none_or(|s| s.loading || matches!(s.state, IndexState::Discovering { .. }));
         let n = snap.as_ref().map_or(0, |s| s.files.len());
         self.ff.partial = partial;
         self.ff.listed = n;
         self.ff.round += 1;
+        // Snippet su più righe: nessun file (si cerca solo il blocco nel testo).
+        if is_snippet(&query) {
+            self.ff.partial = false;
+            self.ff_apply(List::default());
+            return;
+        }
         // Con la query vuota non c'è classifica: si prendono i primi file, subito.
         if n > SYNC_FILES && !query.trim().is_empty() {
             if self.ff.worker.is_none() {
@@ -365,7 +384,7 @@ impl App {
                 return;
             }
         }
-        let disk: Vec<&str> = snap.as_ref().map(|s| s.files.iter().map(|f| f.path.as_str()).collect()).unwrap_or_default();
+        let disk: Vec<&str> = snap.as_ref().map(|s| s.files.iter().map(|f| f.path).collect()).unwrap_or_default();
         let list = build_list(&query, &disk, &docs);
         self.ff_apply(list);
     }
@@ -523,11 +542,11 @@ impl App {
             FinderEvent::Open(Pick::Text(i)) => {
                 let target = self.ff.texts.targets.get(i).cloned();
                 self.ff_close();
-                if let Some((path, line, start, end)) = target {
+                if let Some((path, line, start, end_line, end)) = target {
                     if !self.explorer.visible {
                         self.toggle_explorer();
                     }
-                    self.explorer.open_at(&path, line, start, end);
+                    self.explorer.open_block(&path, line, start, end_line, end);
                     self.relayout();
                 }
                 self.invalidate();
@@ -646,14 +665,14 @@ impl App {
         Some(if p.field_hit(x, y, self.client_dip()) { CursorKind::IBeam } else { CursorKind::Arrow })
     }
 
-    /// `Wake::Index`: durante la scoperta l'elenco si ricalcola quando i file pubblicati crescono
+    /// `Wake::Index`: durante la scoperta (o la ricarica) l'elenco si ricalcola quando i file pubblicati crescono
     /// (non a ogni risveglio: su 100 000 file ricalcolarlo costa). Vero se è cambiato.
     pub(super) fn ff_index_changed(&mut self) -> bool {
         if self.ff.popup.is_none() || !self.ff.partial {
             return false;
         }
         let snap = self.idx.registry.snapshot(&self.ff.root);
-        let same = snap.is_some_and(|s| matches!(s.state, IndexState::Discovering { .. }) && s.files.len() == self.ff.listed);
+        let same = snap.is_some_and(|s| (s.loading || matches!(s.state, IndexState::Discovering { .. })) && s.files.len() == self.ff.listed);
         if same {
             return false;
         }
@@ -703,7 +722,7 @@ mod tests {
     }
 
     fn found(origin: crate::entity::index::Origin, line: u32, text: &str, start: u32) -> Found {
-        let hit = crate::entity::index::Hit { origin, line, start, end: start + 3, line_text: text.into(), line_offset: 0 };
+        let hit = crate::entity::index::Hit { origin, line, start, end: start + 3, line_text: text.into(), line_offset: 0, block_end: None };
         Found { hit, def: None }
     }
 
@@ -721,8 +740,31 @@ mod tests {
         assert_eq!(labels, [("src/a.rs", 2, false), ("src/b.rs", 1, false), ("Console SQL 1", 1, true)]);
         // Spazi iniziali tolti, occorrenza spostata; si apre la prima occorrenza.
         assert_eq!((t.items[0].line_text.as_str(), t.items[0].span), ("let foo = 1;", (4, 7)));
-        assert_eq!(t.targets[0], (PathBuf::from(r"C:\w\src\a.rs"), 3, 8, 11));
+        assert_eq!(t.targets[0], (PathBuf::from(r"C:\w\src\a.rs"), 3, 8, 3, 11));
         assert_eq!(t.targets[2].0, console);
+    }
+
+    #[test]
+    fn snippet_hits_open_the_whole_block() {
+        use crate::entity::index::Origin as O;
+        let root = Path::new(r"C:\w");
+        let mut t = TextHits::default();
+        let mut a = found(O::Disk("src/a.rs".into()), 4, "    fn a() {", 4);
+        a.hit.end = 12;
+        a.hit.block_end = Some((6, 1));
+        let mut b = a.clone();
+        b.hit.line = 20;
+        t.add(root, &[a, b]);
+        assert_eq!((t.hits, t.items.len(), t.items[0].count), (2, 1, 2), "una voce per file con le occorrenze");
+        assert_eq!((t.items[0].line_text.as_str(), t.items[0].span), ("fn a() {", (0, 8)), "prima riga del blocco");
+        assert_eq!(t.targets[0], (PathBuf::from(r"C:\w\src\a.rs"), 4, 4, 6, 1), "si apre tutto il blocco");
+    }
+
+    #[test]
+    fn snippet_hides_the_files() {
+        assert!(is_snippet("fn a() {\n    b();\n}"));
+        assert!(!is_snippet("  foo\n"), "a capo solo in coda: una riga");
+        assert!(!is_snippet("main"));
     }
 
     #[test]
@@ -743,7 +785,7 @@ mod tests {
         let files: Vec<crate::entity::index::FileEntry> = (0..20_000)
             .map(|i| crate::entity::index::FileEntry { path: format!("src/mod{i}/file.rs"), mtime: 0, size: 1, lang: crate::entity::text::syntax::Lang::Rust })
             .collect();
-        let snap = Arc::new(Snapshot { files: Arc::new(files), ..Snapshot::default() });
+        let snap = Arc::new(Snapshot { files: Arc::new(files.into()), ..Snapshot::default() });
         for (round, q) in [(1, "mod1"), (2, "mod19999")] {
             assert!(w.ask(ListReq { round, query: q.into(), snap: Some(snap.clone()), docs: Vec::new() }));
         }

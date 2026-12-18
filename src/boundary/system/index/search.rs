@@ -2,7 +2,9 @@
 //! verifica esatta con `entity::text::search::Searcher` su thread a priorità di CPU bassa (il
 //! thread della UI passa sempre avanti: in *dumb mode* una ricerca legge e verifica tutti i file),
 //! buffer riusato da 64 KB per thread, binari e file oltre `MAX_FILE_BYTES` saltati, prefiltro sul
-//! file intero; documenti non salvati cercati in memoria al posto del disco, risultati a lotti
+//! file intero; query su più righe (snippet) cercate come blocco nel testo intero, con `\r\n`
+//! uguale a `\n` (`Searcher::find_blocks`, un `Found` per blocco con `Hit::block_end`);
+//! documenti non salvati cercati in memoria al posto del disco, risultati a lotti
 //! ogni ~100 ms con `Wake::Search` (ognuno ridisegna la finestra). In *dumb mode* i candidati
 //! sono tutti i file della scoperta.
 //!
@@ -232,14 +234,14 @@ fn gather(
     cancel: &AtomicBool,
     pick: &mut dyn FnMut(&mut Reader) -> Result<Pick, SpxError>,
 ) -> (Vec<Cand>, bool) {
-    let cand = |e: &crate::entity::index::FileEntry| Cand { rel: e.path.clone(), lang: e.lang };
+    let cand = |e: crate::entity::index::FileRef| Cand { rel: e.path.to_string(), lang: e.lang };
     let mut out: Vec<Cand> = Vec::new();
     let mut dumb = true;
     if let Some(p) = pubd
         && !p.snap.state.is_dumb()
         && let (Some(base), Some(spx)) = (&p.base, &p.spx)
         && let Ok(mut r) = store::open(spx, root)
-        && r.files() == base.as_slice()
+        && r.files() == &**base
     {
         match pick(&mut r) {
             Ok(Pick::Ids(ids)) => {
@@ -256,7 +258,7 @@ fn gather(
     if dumb && !cancel.load(Ordering::Relaxed) {
         match pubd {
             Some(p) if p.complete => out.extend(p.snap.files.iter().map(cand)),
-            _ => out.extend(discover::discover(root, cancel, &mut |_| {}).iter().map(cand)),
+            _ => out.extend(discover::discover(root, cancel, &mut |_| {}).iter().map(|e| cand(e.view()))),
         }
     }
     if let Some(p) = pubd {
@@ -275,12 +277,13 @@ fn gather(
 /// Stato pubblicato della cartella per la ricerca. Se la scoperta del registro è in corso la si
 /// aspetta (annullabile) invece di ripeterla: tante ricerche durante la scoperta non devono
 /// lanciare tanti `git ls-files`. Senza cartella aperta, o se il registro non sta scoprendo
-/// (chiusa, scaricata), `gather` fa una scoperta propria.
-fn settle(slot: Option<&Slot>, cancel: &AtomicBool) -> Option<Arc<Published>> {
+/// (chiusa), `gather` fa una scoperta propria. Durante la ricarica di un indice scaricato
+/// (`Snapshot::loading`, decimi di secondo) si aspetta allo stesso modo.
+pub(super) fn settle(slot: Option<&Slot>, cancel: &AtomicBool) -> Option<Arc<Published>> {
     let s = slot?;
     loop {
         let p = s.get();
-        let waiting = !p.complete && p.snap.state.busy();
+        let waiting = !p.complete && (p.snap.state.busy() || p.snap.loading);
         if !waiting || cancel.load(Ordering::Relaxed) || s.cancelled() {
             return Some(p);
         }
@@ -442,6 +445,8 @@ impl Matcher {
     fn text(query: &str, opts: SearchOpts, searcher: Searcher) -> Matcher {
         let meta = |c: char| "\\.^$|?*+()[]{}".contains(c);
         let lit = if opts.regex && query.chars().any(meta) { "" } else { query };
+        // Su più righe il fine riga del file può essere `\r\n`: basta la riga più lunga.
+        let lit = lit.split(['\n', '\r']).max_by_key(|l| l.len()).unwrap_or("");
         Matcher::Text { searcher, pre: Pre::of(lit, opts.case_sensitive) }
     }
 
@@ -454,6 +459,9 @@ impl Matcher {
             Matcher::Text { searcher, pre } => {
                 if pre.as_ref().is_some_and(|p| !p.found_in(text)) {
                     return out;
+                }
+                if searcher.multiline() {
+                    return blocks(searcher, text, origin, limit);
                 }
                 for (i, line) in text.split('\n').enumerate() {
                     let line = line.strip_suffix('\r').unwrap_or(line);
@@ -494,9 +502,30 @@ impl Matcher {
 fn found(origin: &Origin, line_no: usize, line: &str, s: usize, e: usize, def: Option<crate::entity::index::SymbolKind>) -> Found {
     let (line_text, line_offset) = clip(line, s, e);
     Found {
-        hit: Hit { origin: origin.clone(), line: line_no as u32, start: s as u32, end: e as u32, line_text, line_offset },
+        hit: Hit { origin: origin.clone(), line: line_no as u32, start: s as u32, end: e as u32, line_text, line_offset, block_end: None },
         def,
     }
+}
+
+/// Blocchi su più righe in `text`: un `Found` per blocco con la prima riga (evidenziata fino
+/// alla fine) e la fine del blocco in `Hit::block_end`.
+fn blocks(searcher: &Searcher, text: &str, origin: &Origin, limit: usize) -> Vec<Found> {
+    let mut out = Vec::new();
+    let mut lines = text.split('\n').enumerate().peekable();
+    for b in searcher.find_blocks(text, limit) {
+        let first = b.line as usize;
+        while lines.next_if(|(i, _)| *i < first).is_some() {}
+        let line = lines.peek().map_or("", |(_, l)| l);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let s = (b.start as usize).min(line.len());
+        let e = if b.end_line == b.line { (b.end as usize).min(line.len()) } else { line.len() };
+        let mut f = found(origin, first, line, s, e.max(s), None);
+        if b.end_line != b.line {
+            f.hit.block_end = Some((b.end_line, b.end));
+        }
+        out.push(f);
+    }
+    out
 }
 
 /// Riga accorciata a ~[`PREVIEW`] byte attorno all'occorrenza `s..e`, con l'inizio in byte.
@@ -857,6 +886,87 @@ mod tests {
         assert_eq!(b.found.len(), 1);
         assert_eq!((b.found[0].hit.line, &b.found[0].hit.origin), (1, &Origin::Unsaved(d.join("src/main.rs"))));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Blocco trovato: (origine, riga, inizio, fine del blocco).
+    type BlockKey = (String, u32, u32, Option<(u32, u32)>);
+
+    fn block_keys(b: &Batch) -> Vec<BlockKey> {
+        let mut v: Vec<_> = b
+            .found
+            .iter()
+            .map(|f| {
+                let o = match &f.hit.origin {
+                    Origin::Disk(p) => p.clone(),
+                    Origin::Unsaved(p) => format!("unsaved:{}", p.file_name().unwrap().to_string_lossy()),
+                };
+                (o, f.hit.line, f.hit.start, f.hit.block_end)
+            })
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn snippet_corpus(tag: &str) -> PathBuf {
+        let d = temp_dir(tag);
+        put(&d, "lf.rs", b"fn a() {\n    let x = 1;\n    foo(x);\n}\n");
+        put(&d, "crlf.rs", b"// copia\r\nfn a() {\r\n    let x = 1;\r\n    foo(x);\r\n}\r\n");
+        put(&d, "altro.rs", b"fn a() {\n    let y = 1;\n}\n");
+        put(&d, "una_riga.txt", b"let x = 1; foo(x);\n");
+        d
+    }
+
+    #[test]
+    fn snippet_su_piu_righe() {
+        let d = snippet_corpus("snippet");
+        let reg = IndexRegistry::with_dir(Waker::default(), None);
+        let q = "let x = 1;\n    foo(x);";
+        let b = wait(&reg.search(req(&d, q, SearchOpts::default())));
+        assert!(b.error.is_none());
+        let want = vec![("crlf.rs".to_string(), 2, 4, Some((3, 11))), ("lf.rs".to_string(), 1, 4, Some((2, 11)))];
+        assert_eq!(block_keys(&b), want, "LF e CRLF, mai su una riga sola");
+        // Prima riga mostrata ed evidenziata fino alla fine.
+        let h = &b.found.iter().find(|f| f.hit.origin == Origin::Disk("crlf.rs".into())).unwrap().hit;
+        assert_eq!((h.line_text.as_str(), h.start, h.end), ("    let x = 1;", 4, 14));
+        // Query incollata con \r\n, maiuscole, parola intera, regex con \n.
+        assert_eq!(block_keys(&wait(&reg.search(req(&d, "let x = 1;\r\n    foo(x);", SearchOpts::default())))), want);
+        assert_eq!(block_keys(&wait(&reg.search(req(&d, "LET X = 1;\n    FOO(x);", opts(false, true, false))))), vec![]);
+        assert_eq!(block_keys(&wait(&reg.search(req(&d, "LET X = 1;\n    FOO(x);", SearchOpts::default())))), want);
+        assert_eq!(block_keys(&wait(&reg.search(req(&d, "1;\n    fo", opts(true, false, false))))), vec![], "«fo» non è una parola intera");
+        let rx = wait(&reg.search(req(&d, r"let \w = 1;\n\s*foo", opts(false, false, true))));
+        assert_eq!(block_keys(&rx), vec![("crlf.rs".to_string(), 2, 4, Some((3, 7))), ("lf.rs".to_string(), 1, 4, Some((2, 7)))]);
+        // Un documento non salvato si cerca in memoria al posto del disco.
+        let mut r = req(&d, q, SearchOpts::default());
+        r.unsaved = vec![UnsavedDoc { path: d.join("lf.rs"), title: String::new(), lang: Lang::Rust, text: "\n\nlet x = 1;\r\n    foo(x);".into() }];
+        let ks = block_keys(&wait(&reg.search(r)));
+        assert_eq!(ks, vec![("crlf.rs".to_string(), 2, 4, Some((3, 11))), ("unsaved:lf.rs".to_string(), 2, 0, Some((3, 11)))]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn snippet_con_indice_uguale_alla_scansione() {
+        let d = snippet_corpus("snippet-idx");
+        let idx = temp_dir("snippet-idx-spx");
+        let mut reg = IndexRegistry::with_dir(Waker::default(), Some(idx.clone()));
+        reg.sync(&[d.as_path()], Some(d.as_path()));
+        wait_ready(&reg, &d);
+        let dumb = IndexRegistry::with_dir(Waker::default(), None);
+        let queries = ["let x = 1;\n    foo(x);", "fn a() {\n    let", "{\n    let x", "1;\n    foo(x);\n}", r"\{\n\s+let x", r"x\);$\n^\}"];
+        for q in queries {
+            for o in 0..8 {
+                let o = opts(o & 1 != 0, o & 2 != 0, o & 4 != 0);
+                let a = wait(&reg.search(req(&d, q, o)));
+                let b = wait(&dumb.search(req(&d, q, o)));
+                assert!(!a.dumb || a.error.is_some(), "con l'indice pronto non è dumb");
+                assert_eq!(block_keys(&a), block_keys(&b), "{q:?} {o:?}");
+            }
+        }
+        // Il file CRLF c'è anche con l'indice (nessun falso negativo dai trigrammi).
+        let a = wait(&reg.search(req(&d, "fn a() {\n    let x", SearchOpts::default())));
+        assert!(block_keys(&a).iter().any(|k| k.0 == "crlf.rs"));
+        reg.shutdown();
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&idx);
     }
 
     fn wait_ready(reg: &IndexRegistry, root: &Path) {

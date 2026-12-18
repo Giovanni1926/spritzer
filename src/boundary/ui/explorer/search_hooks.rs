@@ -29,9 +29,15 @@ impl Explorer {
     /// riga `line` (0-based), portandoli in vista. La tastiera va all'editor; il pannello va reso
     /// visibile da chi chiama.
     pub fn open_at(&mut self, path: &Path, line: usize, start: usize, end: usize) {
+        self.open_block(path, line, start, line, end.max(start));
+    }
+
+    /// Come [`Explorer::open_at`] per un blocco su più righe: da `start` della riga `line` a
+    /// `end` della riga `end_line` (ricerca di uno snippet).
+    pub fn open_block(&mut self, path: &Path, line: usize, start: usize, end_line: usize, end: usize) {
         self.open_doc(path);
         if let Some(e) = self.editor.as_mut().filter(|e| same_path(&e.path, path)) {
-            e.reveal(line, start, end);
+            e.reveal_block(line, start, end_line, end);
             self.focus = true;
         }
     }

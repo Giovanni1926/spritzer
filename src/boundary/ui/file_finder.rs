@@ -16,6 +16,14 @@
 //! [`FileFinder::paste`]. Piè di pagina: percorso della voce scelta e nota «indicizzazione…» mentre l'elenco dei
 //! file è ancora parziale.
 //!
+//! Snippet su più righe: `Ctrl+V` (e il tasto destro) incollano tutto il testo (`\r\n` → `\n`),
+//! `Maiusc+Invio` va a capo, `Invio` apre sempre la voce scelta. Il campo cresce di una riga alla
+//! volta fino a [`MAX_FIELD_LINES`], poi scorre; il popup si allunga e risale. Frecce su/giù: se la
+//! query ha più righe e il cursore non è sulla prima (su) o sull'ultima (giù) muovono il cursore
+//! nel campo, altrimenti la scelta nella lista; `Home`/`Fine` vanno a inizio/fine della riga.
+//! Con una query su più righe chi lo usa non mostra file (la sezione sparisce) e cerca il blocco
+//! nel testo.
+//!
 //! A destra del campo le levette «Aa» maiuscole/minuscole, «ab» parola intera, «.*» regex
 //! (`Alt+C`/`Alt+W`/`Alt+R`, disegno di `text_finder.rs`): valgono solo per la sezione del testo
 //! (i nomi dei file restano fuzzy) e cambiandole il popup dà [`FinderEvent::OptsChanged`].
@@ -47,6 +55,10 @@ const ROW_H: f32 = 28.0;
 const SEARCH_H: f32 = 48.0;
 const FOOTER_H: f32 = 30.0;
 const MAX_ROWS: usize = 14;
+/// Altezza di una riga in più del campo (query su più righe).
+const LINE_H: f32 = 20.0;
+/// Righe del campo visibili al massimo: oltre, il campo scorre.
+pub const MAX_FIELD_LINES: usize = 8;
 /// File mostrati prima della riga «altri N file» quando c'è anche la sezione del testo.
 pub const FILES_COLLAPSED: usize = 6;
 /// Larghezza del pulsante ✕ a destra del campo di ricerca.
@@ -151,6 +163,8 @@ pub struct FileFinder {
     carets: RefCell<Vec<(usize, f32)>>,
     /// Scorrimento orizzontale del campo (il cursore resta visibile).
     field_scroll: Cell<f32>,
+    /// Prima riga visibile del campo (query su più righe oltre [`MAX_FIELD_LINES`]).
+    field_top: Cell<usize>,
     /// Larghezza che il contenuto chiede (DIP), aggiornata a ogni disegno.
     want_w: Cell<f32>,
     /// Generazione dell'elenco (cresce a ogni elenco nuovo) e quella su cui si è misurato
@@ -198,6 +212,23 @@ fn glyph_for(name: &str) -> DocGlyph {
     }
 }
 
+/// Inizio e fine (senza `\n`) di ogni riga di `text`, in byte.
+fn line_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (i, _) in text.match_indices('\n') {
+        out.push((start, i));
+        start = i + 1;
+    }
+    out.push((start, text.len()));
+    out
+}
+
+/// Riga (0-based) che contiene la posizione `p`.
+fn line_of(text: &str, p: usize) -> usize {
+    text.as_bytes()[..p.min(text.len())].iter().filter(|&&b| b == b'\n').count()
+}
+
 /// Nome del file e cartella di un percorso con `/`.
 fn split_label(label: &str) -> (usize, &str, &str) {
     match label.rfind('/') {
@@ -220,6 +251,35 @@ impl FileFinder {
         &self.edit.text
     }
 
+    /// La query ha più righe (snippet).
+    pub fn multiline(&self) -> bool {
+        self.edit.text.contains('\n')
+    }
+
+    /// Righe del campo visibili insieme.
+    fn shown_lines(&self) -> usize {
+        line_spans(&self.edit.text).len().clamp(1, MAX_FIELD_LINES)
+    }
+
+    /// Altezza della zona del campo (cresce con le righe della query).
+    fn search_h(&self) -> f32 {
+        SEARCH_H + (self.shown_lines() - 1) as f32 * LINE_H
+    }
+
+    /// Cursore sulla riga sopra (`up`) o sotto, alla stessa colonna (in caratteri); `false` se è
+    /// già sulla prima o sull'ultima riga.
+    fn caret_line_move(&mut self, up: bool, shift: bool) -> bool {
+        let spans = line_spans(&self.edit.text);
+        let cur = line_of(&self.edit.text, self.edit.caret);
+        let to = if up { cur.checked_sub(1) } else { Some(cur + 1).filter(|&l| l < spans.len()) };
+        let Some(to) = to else { return false };
+        let col = self.edit.text[spans[cur].0..self.edit.caret].chars().count();
+        let (s, e) = spans[to];
+        let p = self.edit.text[s..e].char_indices().nth(col).map_or(e, |(i, _)| s + i);
+        self.edit.move_to(p, shift);
+        true
+    }
+
     /// Testo selezionato nel campo (per `Ctrl+C`/`Ctrl+X`).
     pub fn selection(&self) -> Option<&str> {
         let (a, b) = self.edit.sel();
@@ -235,14 +295,16 @@ impl FileFinder {
         FinderEvent::QueryChanged
     }
 
-    /// Incolla `text` al posto della selezione: di un testo su più righe solo la prima.
+    /// Incolla `text` al posto della selezione, anche su più righe (a capo ridotti a `\n`, senza
+    /// quelli in fondo).
     pub fn paste(&mut self, text: &str) -> FinderEvent {
-        let line = text.lines().next().unwrap_or("");
-        if line.is_empty() && !self.edit.has_sel() {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let text = text.trim_end_matches('\n');
+        if text.is_empty() && !self.edit.has_sel() {
             return FinderEvent::None;
         }
         let before = self.edit.text.clone();
-        self.edit.insert(line);
+        self.edit.insert_raw(text);
         if self.edit.text != before { FinderEvent::QueryChanged } else { FinderEvent::Redraw }
     }
 
@@ -342,15 +404,30 @@ impl FileFinder {
     }
 
     /// Tasto: Esc, Invio, Tab, `↑`/`↓`, PgSu/PgGiù e `Ctrl+Home`/`Ctrl+Fine` per la lista,
-    /// `Alt+C`/`Alt+W`/`Alt+R` per le levette; il resto al campo (frecce, `Home`/`Fine`,
-    /// Backspace/Canc, `Ctrl+A`, `Ctrl+Z`). `ctrl` è il Ctrl di una scorciatoia (non quello di
-    /// AltGr). `Ctrl+C`/`Ctrl+X`/`Ctrl+V` li gestisce chi lo usa.
+    /// `Alt+C`/`Alt+W`/`Alt+R` per le levette; `Maiusc+Invio` va a capo; il resto al campo (frecce,
+    /// `Home`/`Fine` della riga, Backspace/Canc, `Ctrl+A`, `Ctrl+Z`). Con una query su più righe
+    /// `↑`/`↓` muovono prima il cursore fra le righe del campo. `ctrl` è il Ctrl di una scorciatoia
+    /// (non quello di AltGr). `Ctrl+C`/`Ctrl+X`/`Ctrl+V` li gestisce chi lo usa.
     pub fn key(&mut self, vk: u16, ctrl: bool, alt: bool, shift: bool) -> FinderEvent {
         if alt && !ctrl {
             return match toggle_key(vk) {
                 Some(k) => self.toggle(k),
                 None => FinderEvent::None,
             };
+        }
+        if vk == VK_RETURN && shift && !ctrl {
+            self.edit.insert_raw("\n");
+            return FinderEvent::QueryChanged;
+        }
+        if matches!(vk, VK_UP | VK_DOWN) && !ctrl && self.multiline() && self.caret_line_move(vk == VK_UP, shift) {
+            return FinderEvent::Redraw;
+        }
+        if matches!(vk, VK_HOME | VK_END) && !ctrl && self.multiline() {
+            let spans = line_spans(&self.edit.text);
+            let (s, e) = spans[line_of(&self.edit.text, self.edit.caret)];
+            let before = self.edit.caret;
+            self.edit.move_to(if vk == VK_HOME { s } else { e }, shift);
+            return if self.edit.caret != before || !shift { FinderEvent::Redraw } else { FinderEvent::None };
         }
         let sels = self.selectables();
         let n = sels.len();
@@ -411,7 +488,7 @@ impl FileFinder {
     pub fn rect(&self, bounds: (f32, f32)) -> Rect {
         let base = MIN_W.min(bounds.0 * 0.8);
         let w = self.want_w.get().min(bounds.0 * MAX_FRAC).max(base).max(200.0).min(bounds.0);
-        let h = SEARCH_H + self.rows() as f32 * ROW_H + 8.0 + FOOTER_H;
+        let h = self.search_h() + self.rows() as f32 * ROW_H + 8.0 + FOOTER_H;
         let y = (bounds.1 * 0.15).min((bounds.1 - h).max(0.0)).max(10.0);
         Rect::new((bounds.0 - w) / 2.0, y, w, h)
     }
@@ -439,7 +516,7 @@ impl FileFinder {
     fn field_rect(&self, bounds: (f32, f32)) -> Rect {
         let r = self.rect(bounds);
         let t0 = self.toggle_rects(bounds)[0];
-        Rect::new(r.x + 10.0, r.y + 10.0, (t0.x - 6.0 - r.x - 10.0).max(0.0), SEARCH_H - 18.0)
+        Rect::new(r.x + 10.0, r.y + 10.0, (t0.x - 6.0 - r.x - 10.0).max(0.0), self.search_h() - 18.0)
     }
 
     /// Zona del testo dentro il campo.
@@ -453,18 +530,24 @@ impl FileFinder {
         self.field_rect(bounds).contains(x, y)
     }
 
-    /// Posizione nella query sotto l'ascissa `x` (con le misure dell'ultimo disegno).
-    fn caret_under(&self, x: f32, bounds: (f32, f32)) -> usize {
-        let rel = x - self.text_rect(bounds).x + self.field_scroll.get();
+    /// Posizione nella query sotto il punto (x, y) (con le misure dell'ultimo disegno): riga
+    /// dall'ordinata, colonna dall'ascissa.
+    fn caret_under(&self, x: f32, y: f32, bounds: (f32, f32)) -> usize {
+        let tr_ = self.text_rect(bounds);
+        let rel = x - tr_.x + self.field_scroll.get();
+        let spans = line_spans(&self.edit.text);
+        let k = ((y - tr_.y - 6.0) / LINE_H).floor().max(0.0) as usize;
+        let (s, e) = spans[(self.field_top.get() + k).min(spans.len() - 1)];
         let carets = self.carets.borrow();
-        let at = |s: &str| carets.iter().find(|(i, _)| *i == s.len()).map_or(0.0, |(_, w)| *w);
-        caret_at(&self.edit.text, rel, &at)
+        let at = |p: &str| carets.iter().find(|(i, _)| *i == s + p.len()).map_or(0.0, |(_, w)| *w);
+        s + caret_at(&self.edit.text[s..e], rel, &at)
     }
 
     /// Larghezza che chiede il contenuto: la query e le righe visibili (con margini, icona,
     /// cartella, «non salvato», occorrenze e riga trovata, come le disegna `draw`).
     fn natural_width(&self, m: &dyn Fn(&str) -> f32) -> f32 {
-        let mut w = 2.0 * 10.0 + 2.0 * FIELD_PAD + CLOSE_W + 4.0 + 3.0 * TOGGLE_W + 6.0 + m(&self.edit.text) + 8.0;
+        let query_w = self.edit.text.split('\n').map(m).fold(0.0, f32::max);
+        let mut w = 2.0 * 10.0 + 2.0 * FIELD_PAD + CLOSE_W + 4.0 + 3.0 * TOGGLE_W + 6.0 + query_w + 8.0;
         for row in self.layout().into_iter().skip(self.scroll).take(MAX_ROWS) {
             let rw = match row {
                 Row::File(i) => {
@@ -495,13 +578,29 @@ impl FileFinder {
             self.want_w.set(natural);
             self.fitted_gen.set(self.list_gen);
         }
+        // Confini di carattere con l'ascissa dall'inizio della loro riga.
         let text = &self.edit.text;
+        let spans = line_spans(text);
         let mut carets = Vec::with_capacity(text.len() + 1);
-        carets.push((0, 0.0));
-        carets.extend(text.char_indices().map(|(i, c)| i + c.len_utf8()).map(|e| (e, measure(&text[..e]))));
+        let mut full: f32 = 0.0;
+        for &(s, e) in &spans {
+            carets.push((s, 0.0));
+            let line = &text[s..e];
+            carets.extend(line.char_indices().map(|(i, c)| i + c.len_utf8()).map(|k| (s + k, measure(&line[..k]))));
+            full = full.max(carets.last().map_or(0.0, |c| c.1));
+        }
         let x_of = |p: usize| carets.iter().find(|(i, _)| *i == p).map_or(0.0, |(_, w)| *w);
         let view = (self.text_rect(bounds).w - 2.0).max(1.0);
-        let (cx, full) = (x_of(self.edit.caret), x_of(text.len()));
+        let cx = x_of(self.edit.caret);
+        // Righe: la riga del cursore resta fra quelle visibili.
+        let (cl, shown) = (line_of(text, self.edit.caret), self.shown_lines());
+        let mut top = self.field_top.get();
+        if cl < top {
+            top = cl;
+        } else if cl >= top + shown {
+            top = cl + 1 - shown;
+        }
+        self.field_top.set(top.min(spans.len() - shown));
         let mut sc = self.field_scroll.get();
         if cx - sc > view {
             sc = cx - view;
@@ -515,7 +614,7 @@ impl FileFinder {
     /// Riga sotto (x, y).
     fn row_at(&self, x: f32, y: f32, bounds: (f32, f32)) -> Option<Row> {
         let r = self.rect(bounds);
-        let top = r.y + SEARCH_H;
+        let top = r.y + self.search_h();
         if !r.contains(x, y) || y < top {
             return None;
         }
@@ -531,7 +630,7 @@ impl FileFinder {
     pub fn mouse_move(&mut self, x: f32, y: f32, bounds: (f32, f32)) -> bool {
         if self.dragging {
             let before = self.edit.caret;
-            let p = self.caret_under(x, bounds);
+            let p = self.caret_under(x, y, bounds);
             self.edit.move_to(p, true);
             return self.edit.caret != before;
         }
@@ -564,7 +663,7 @@ impl FileFinder {
             return self.toggle(k);
         }
         if self.field_hit(x, y, bounds) {
-            let p = self.caret_under(x, bounds);
+            let p = self.caret_under(x, y, bounds);
             if double {
                 self.edit.select_word(p);
             } else {
@@ -621,16 +720,27 @@ impl FileFinder {
             d.ui_text(tr("Cerca file e testo…"), tr_.x, ty, tr_.w, f.h, hex(t.muted));
             d.fill(tr_.x, f.y + 7.0, 1.0, 16.0, hex(t.fg));
         } else {
+            // Una riga alla volta (query su più righe: le visibili da `field_top`).
             let carets = self.carets.borrow();
             let x_of = |p: usize| carets.iter().find(|(i, _)| *i == p).map_or(0.0, |(_, w)| *w);
             let x0 = tr_.x - self.field_scroll.get();
             d.push_clip(tr_.x - 1.0, f.y, tr_.w + 2.0, f.h);
             let (a, b) = self.edit.sel();
-            if a < b {
-                d.fill(x0 + x_of(a), f.y + 6.0, x_of(b) - x_of(a), 18.0, hex(t.accent).with_alpha(0.35));
+            let top = self.field_top.get();
+            for (k, &(s, e)) in line_spans(&self.edit.text).iter().enumerate().skip(top).take(self.shown_lines()) {
+                let dy = (k - top) as f32 * LINE_H;
+                let (sa, sb) = (a.max(s), b.min(e));
+                if a < b && sa <= sb && (sa < sb || b > e) {
+                    // Selezione che continua oltre l'a capo: un poco oltre la fine della riga.
+                    let extra = if b > e { 6.0 } else { 0.0 };
+                    d.fill(x0 + x_of(sa), f.y + 6.0 + dy, x_of(sb) - x_of(sa) + extra, 18.0, hex(t.accent).with_alpha(0.35));
+                }
+                d.ui_text(&self.edit.text[s..e], x0, ty + dy, x_of(e) + 4.0, LINE_H + 10.0, hex(t.fg));
+                let c = self.edit.caret;
+                if c >= s && c <= e {
+                    d.fill(x0 + x_of(c), f.y + 7.0 + dy, 1.0, 16.0, hex(t.fg));
+                }
             }
-            d.ui_text(&self.edit.text, x0, ty, x_of(self.edit.text.len()) + 4.0, f.h, hex(t.fg));
-            d.fill(x0 + x_of(self.edit.caret), f.y + 7.0, 1.0, 16.0, hex(t.fg));
             d.pop_clip();
         }
         draw_toggles(d, t, &self.toggle_rects(bounds), self.opts);
@@ -638,7 +748,7 @@ impl FileFinder {
         d.icon("✕", cr.x + 5.0, cr.y + 3.0, 20.0, 24.0, hex(t.muted));
 
         // Righe.
-        let top = r.y + SEARCH_H;
+        let top = r.y + self.search_h();
         let layout = self.layout();
         if layout.is_empty() {
             d.ui_text(tr("Nessun risultato"), r.x + 20.0, top + 5.0, r.w - 40.0, ROW_H, hex(t.muted));
@@ -685,8 +795,10 @@ impl FileFinder {
         // Piè di pagina: percorso della voce scelta, nota di indicizzazione o aiuto.
         let fy = r.y + r.h - FOOTER_H;
         d.fill(r.x + 10.0, fy, r.w - 20.0, 1.0, hex(t.surface));
-        let (note, warn) = if self.partial {
+        let (note, warn) = if self.partial && !self.multiline() {
             (tr("indicizzazione in corso: elenco parziale"), true)
+        } else if self.multiline() {
+            (tr("Maiusc+Invio va a capo"), false)
         } else if self.text_state != TextState::Off {
             (tr("Tab cambia sezione"), false)
         } else {
@@ -975,8 +1087,8 @@ mod tests {
         assert_eq!(f.cut(), FinderEvent::QueryChanged);
         assert_eq!(f.query(), "foo ");
         assert_eq!(f.cut(), FinderEvent::None, "niente da tagliare");
-        // Incolla al cursore: di un testo su più righe solo la prima.
-        assert_eq!(f.paste("baz\r\nseconda riga"), FinderEvent::QueryChanged);
+        // Incolla al cursore.
+        assert_eq!(f.paste("baz"), FinderEvent::QueryChanged);
         assert_eq!(f.query(), "foo baz");
         assert_eq!(f.paste(""), FinderEvent::None);
         // Incolla sopra la selezione.
@@ -1081,6 +1193,86 @@ mod tests {
         let g = finder(1);
         g.prepare(&mono, small);
         assert_eq!(g.rect(small).w, 400.0);
+    }
+
+    #[test]
+    fn multiline_paste_and_shift_enter() {
+        let mut f = finder(3);
+        typed(&mut f, "x");
+        // Incolla tutto, a capo ridotti a \n e senza quelli in coda.
+        assert_eq!(f.paste("fn a() {\r\n    b();\r\n}\r\n"), FinderEvent::QueryChanged);
+        assert_eq!(f.query(), "xfn a() {\n    b();\n}");
+        assert!(f.multiline());
+        // Maiusc+Invio va a capo, Invio apre la voce scelta.
+        assert_eq!(f.key(VK_RETURN, false, false, true), FinderEvent::QueryChanged);
+        assert_eq!(f.query(), "xfn a() {\n    b();\n}\n");
+        typed(&mut f, "z");
+        assert_eq!(f.key(VK_RETURN, false, false, false), FinderEvent::Open(Pick::File(0)));
+        // Ctrl+Z toglie l'ultimo pezzo.
+        f.key(0x5A, true, false, false);
+        assert_eq!(f.query(), "xfn a() {\n    b();\n}\n");
+    }
+
+    #[test]
+    fn multiline_field_grows_and_scrolls() {
+        let b = (1200.0, 900.0);
+        let mut f = finder(3);
+        typed(&mut f, "uno");
+        f.prepare(&mono, b);
+        let (h1, y1) = (f.rect(b).h, f.rect(b).y);
+        assert_eq!(f.search_h(), SEARCH_H);
+        f.paste("\ndue\ntre");
+        f.prepare(&mono, b);
+        assert_eq!(f.search_h(), SEARCH_H + 2.0 * LINE_H);
+        assert_eq!(f.rect(b).h, h1 + 2.0 * LINE_H, "il popup si allunga");
+        assert_eq!(f.field_rect(b).h, f.search_h() - 18.0);
+        assert!(f.rect(b).y <= y1);
+        // Le righe della lista partono sotto il campo più alto.
+        let r = f.rect(b);
+        assert_eq!(f.row_at(r.x + 50.0, r.y + f.search_h() + 5.0, b), Some(Row::File(0)));
+        // Oltre il massimo il campo non cresce più e scorre col cursore.
+        let many: String = (0..20).map(|i| format!("\nriga {i}")).collect();
+        f.paste(&many);
+        f.prepare(&mono, b);
+        assert_eq!(f.search_h(), SEARCH_H + (MAX_FIELD_LINES - 1) as f32 * LINE_H);
+        assert_eq!(f.field_top.get(), 23 - MAX_FIELD_LINES, "il cursore (ultima riga) resta visibile");
+        f.key(VK_HOME, true, false, false);
+        assert_eq!(f.sel, Some(Row::File(0)), "Ctrl+Home resta della lista");
+        // Click su una riga del campo: cursore lì.
+        let t = f.text_rect(b);
+        f.click(t.x + 1.0, t.y + 6.0 + LINE_H + 5.0, b, false, false);
+        assert_eq!(line_of(f.query(), f.edit.caret), f.field_top.get() + 1);
+        assert_eq!(f.edit.caret, line_spans(f.query())[f.field_top.get() + 1].0);
+    }
+
+    #[test]
+    fn arrows_in_a_multiline_field() {
+        let mut f = finder(5);
+        f.paste("abcd\nxy\nlunga riga");
+        // Cursore in fondo (ultima riga): ↓ va alla lista, ↑ sale nel campo alla stessa colonna
+        // (o a fine riga se più corta).
+        assert_eq!(f.key(VK_DOWN, false, false, false), FinderEvent::Redraw);
+        assert_eq!(f.sel, Some(Row::File(1)), "dall'ultima riga ↓ muove la lista");
+        assert_eq!(f.key(VK_UP, false, false, false), FinderEvent::Redraw);
+        assert_eq!(f.edit.caret, "abcd\nxy".len(), "sulla riga sopra, a fine riga");
+        assert_eq!(f.sel, Some(Row::File(1)), "la lista non si muove");
+        f.key(VK_UP, false, false, false);
+        assert_eq!(f.edit.caret, 2, "stessa colonna");
+        // Dalla prima riga ↑ muove la lista; con Maiusc seleziona nel campo.
+        f.key(VK_UP, false, false, false);
+        assert_eq!(f.sel, Some(Row::File(0)));
+        f.key(VK_DOWN, false, false, true);
+        assert_eq!(f.selection(), Some("cd\nxy"));
+        // Home/Fine: inizio e fine della riga del cursore.
+        f.key(VK_HOME, false, false, false);
+        assert_eq!(f.edit.caret, "abcd\n".len());
+        f.key(VK_END, false, false, false);
+        assert_eq!(f.edit.caret, "abcd\nxy".len());
+        // Su una riga sola ↑/↓ sono sempre della lista.
+        let mut g = finder(5);
+        typed(&mut g, "abc");
+        g.key(VK_DOWN, false, false, false);
+        assert_eq!(g.sel, Some(Row::File(1)));
     }
 
     #[test]

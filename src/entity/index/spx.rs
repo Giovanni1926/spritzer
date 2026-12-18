@@ -12,7 +12,7 @@ use super::codec::{
     decode_buckets, decode_postings, encode_buckets, encode_postings, front_decode, front_encode,
     get_varint, put_varint, unzigzag, zigzag,
 };
-use super::{lang_from_u8, lang_to_u8, DefLoc, FileEntry, FileId, SymbolKind, BUCKET_SHIFT, FORMAT_VERSION};
+use super::{lang_from_u8, lang_to_u8, DefLoc, FileEntry, FileId, FileList, SymbolKind, BUCKET_SHIFT, FORMAT_VERSION};
 use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
 use flate2::Compression;
@@ -315,7 +315,7 @@ fn utf8(k: Vec<u8>) -> Result<String, SpxError> {
 pub struct SpxReader<R: Read + Seek> {
     src: R,
     root: String,
-    files: Vec<FileEntry>,
+    files: FileList,
     n_buckets: u32,
     sparse: [Vec<PageRef>; 3],
 }
@@ -408,9 +408,14 @@ impl<R: Read + Seek> SpxReader<R> {
         &self.root
     }
 
-    /// `FileTable` completa (l'indice nel vettore è il `FileId`).
-    pub fn files(&self) -> &[FileEntry] {
+    /// `FileTable` completa (la posizione è il `FileId`).
+    pub fn files(&self) -> &FileList {
         &self.files
+    }
+
+    /// Prende la `FileTable` lasciando il lettore (per tenerla in RAM senza copiarla).
+    pub fn into_files(self) -> FileList {
+        self.files
     }
 
     fn read_page(&mut self, sec: usize, idx: usize) -> Result<Vec<u8>, SpxError> {
@@ -479,7 +484,7 @@ impl<R: Read + Seek> SpxReader<R> {
 
     /// Tutto il contenuto (per la compattazione base + overlay, in background).
     pub fn read_all(&mut self) -> Result<SpxData, SpxError> {
-        let mut data = SpxData { root: self.root.clone(), files: self.files.clone(), ..Default::default() };
+        let mut data = SpxData { root: self.root.clone(), files: self.files.to_vec(), ..Default::default() };
         for i in 0..self.sparse[SEC_DEFS].len() {
             let raw = self.read_page(SEC_DEFS, i)?;
             for (k, v) in self.defs_page(&raw)? {
@@ -503,7 +508,7 @@ impl<R: Read + Seek> SpxReader<R> {
     }
 }
 
-fn parse_file_table(ft: &[u8], file_count: u32) -> Result<(String, Vec<FileEntry>), SpxError> {
+fn parse_file_table(ft: &[u8], file_count: u32) -> Result<(String, FileList), SpxError> {
     const BAD: SpxError = SpxError::Corrupt("FileTable non valida");
     let mut pos = 0;
     let rl = usize::try_from(get_varint(ft, &mut pos).ok_or(BAD)?).map_err(|_| BAD)?;
@@ -514,7 +519,9 @@ fn parse_file_table(ft: &[u8], file_count: u32) -> Result<(String, Vec<FileEntry
     if (file_count as usize) > ft.len() / 4 {
         return Err(BAD);
     }
-    let mut files = Vec::with_capacity(file_count as usize);
+    // Il front-coding dimezza circa i percorsi: si parte dal doppio della tabella e alla fine si
+    // stringe alla misura giusta.
+    let mut files = FileList::with_capacity(file_count as usize, ft.len().saturating_mul(2));
     let (mut key, mut mtime) = (Vec::<u8>::new(), 0i64);
     for _ in 0..file_count {
         front_decode(ft, &mut pos, &mut key).ok_or(BAD)?;
@@ -522,12 +529,13 @@ fn parse_file_table(ft: &[u8], file_count: u32) -> Result<(String, Vec<FileEntry
         let size = get_varint(ft, &mut pos).ok_or(BAD)?;
         let lang = lang_from_u8(*ft.get(pos).ok_or(BAD)?);
         pos += 1;
-        let path = String::from_utf8(key.clone()).map_err(|_| BAD)?;
-        files.push(FileEntry { path, mtime, size, lang });
+        let path = std::str::from_utf8(&key).map_err(|_| BAD)?;
+        files.push(path, mtime, size, lang);
     }
     if pos != ft.len() {
         return Err(BAD);
     }
+    files.shrink_to_fit();
     Ok((root, files))
 }
 
@@ -611,7 +619,7 @@ mod tests {
         verify(&bytes).unwrap();
         let mut r = SpxReader::open(Cursor::new(bytes)).unwrap();
         assert_eq!(r.root(), d.root);
-        assert_eq!(r.files(), &d.files[..]);
+        assert!(r.files().same_as(&d.files));
         for (s, pages) in r.sparse.iter().enumerate() {
             assert!(pages.len() > 1, "sezione {s} con più pagine");
         }

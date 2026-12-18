@@ -375,7 +375,7 @@ mod tests {
 
     fn hit(rel: &str, line: u32, text: &str, start: u32, end: u32) -> Found {
         Found {
-            hit: Hit { origin: Origin::Disk(rel.into()), line, start, end, line_text: text.into(), line_offset: 0 },
+            hit: Hit { origin: Origin::Disk(rel.into()), line, start, end, line_text: text.into(), line_offset: 0, block_end: None },
             def: Some(SymbolKind::Fn),
         }
     }

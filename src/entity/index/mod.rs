@@ -13,6 +13,7 @@
 pub mod codec;
 pub mod double_shift;
 pub mod facts;
+pub mod files;
 pub mod fuzzy;
 pub mod lifecycle;
 pub mod plan;
@@ -25,6 +26,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub use crate::entity::text::search::Opts as SearchOpts;
+pub use files::{FileList, FileRef};
 
 /// Posizione di un file nella `FileTable` dell'indice (ordinata per percorso relativo).
 pub type FileId = u32;
@@ -206,6 +208,9 @@ pub struct Hit {
     pub line_text: String,
     /// Inizio di `line_text` nella riga originale, in byte (0 se non accorciata).
     pub line_offset: u32,
+    /// Occorrenza su più righe (ricerca di uno snippet): riga e byte di fine del blocco. In quel
+    /// caso `end` è la fine della prima riga (quella mostrata in `line_text`).
+    pub block_end: Option<(u32, u32)>,
 }
 
 /// Stato dell'indice di un workspace (piano §4-ter / §4-quater). Tutto ciò che non è `Ready` o

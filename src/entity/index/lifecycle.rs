@@ -7,8 +7,22 @@
 //!
 //! Ondata 1, agente 1e.
 
-/// Indice non attivo da così tanto: si scaricano TOC e `FileTable` (resta il `.spx`).
-pub const UNLOAD_AFTER_SECS: u64 = 10 * 60;
+/// Indice non attivo (e senza lavori) da così tanto: si scarica la `FileTable` dalla RAM (resta
+/// il `.spx`). Ricaricarla al ritorno costa decimi di secondo (su 105 000 file: ~25-50 ms di
+/// lettura), tenerla ~10 MB per workspace.
+pub const UNLOAD_AFTER_SECS: u64 = 10;
+/// Al ritorno su un workspace l'elenco dei file si rilegge dal disco (riconciliazione, secondi di
+/// I/O sui progetti grandi) solo se l'ultima volta che era allineato è più vecchia di così: un
+/// workspace lasciato da poco, senza cambiamenti persi dal monitor dei file, si usa com'è.
+pub const RECONCILE_AFTER_SECS: u64 = 3 * 60;
+
+/// Serve rileggere l'elenco dal disco tornando su un workspace? `synced_secs` = secondi
+/// dall'ultima volta in cui l'elenco era allineato al disco (riconciliazione finita, o uscita dal
+/// workspace con il monitor dei file attivo); `None` = mai. `clean` = niente cambiamenti in
+/// sospeso né notifiche perse (overflow del monitor).
+pub fn needs_reconcile(synced_secs: Option<u64>, clean: bool) -> bool {
+    !clean || synced_secs.is_none_or(|s| s >= RECONCILE_AFTER_SECS)
+}
 /// `.spx` non aperti da così tanto (o di cartelle sparite) si cancellano.
 pub const STALE_DAYS: u64 = 30;
 
@@ -31,6 +45,10 @@ pub enum Input {
     JobDone(Root),
     /// Tempo che passa (secondi monotoni).
     Tick(u64),
+    /// Il motore ha un lavoro suo su questa cartella (riconciliazione, file cambiati da
+    /// ricalcolare o da compattare): il prossimo `Tick` lo conta come uso, l'indice non si
+    /// scarica.
+    Busy(Root),
     /// L'overlay di questa cartella è da fondere con la base (richiesta dell'overlay o alla
     /// chiusura): si accoda un `Compact`. Ignorato se l'indice non è pronto o ha già un lavoro.
     WantsCompact(Root),
@@ -79,6 +97,8 @@ struct Entry {
     phase: Phase,
     /// Ultimo istante in cui era attivo o usato.
     last_used: u64,
+    /// Il motore ha segnalato un lavoro suo dall'ultimo `Tick` ([`Input::Busy`]).
+    busy: bool,
 }
 
 /// Posto di un indice nella coda dei lavori pesanti (per mostrarla).
@@ -93,16 +113,29 @@ pub enum Turn {
 }
 
 /// Stato della politica.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Policy {
     entries: Vec<Entry>,
     queue: Vec<(Root, Job)>,
     running: Option<Root>,
     active: Option<Root>,
     now: u64,
+    /// Secondi di inattività prima dello scarico ([`UNLOAD_AFTER_SECS`]; i test lo accorciano).
+    unload_after: u64,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self::with_unload_after(UNLOAD_AFTER_SECS)
+    }
 }
 
 impl Policy {
+    /// Politica che scarica gli indici inattivi dopo `secs` secondi.
+    pub fn with_unload_after(secs: u64) -> Self {
+        Self { entries: Vec::new(), queue: Vec::new(), running: None, active: None, now: 0, unload_after: secs }
+    }
+
     /// Applica un evento e restituisce le azioni da eseguire, in ordine.
     pub fn feed(&mut self, input: Input) -> Vec<Action> {
         let mut out = Vec::new();
@@ -110,7 +143,7 @@ impl Policy {
             Input::Open(root) => match self.find(&root) {
                 Some(i) => self.entries[i].refs += 1,
                 None => {
-                    self.entries.push(Entry { root: root.clone(), refs: 1, phase: Phase::Loading, last_used: self.now });
+                    self.entries.push(Entry { root: root.clone(), refs: 1, phase: Phase::Loading, last_used: self.now, busy: false });
                     out.push(Action::Load(root));
                 }
             },
@@ -174,12 +207,17 @@ impl Policy {
                 let now = self.now;
                 let active = self.active.clone();
                 for e in &mut self.entries {
-                    if active.as_deref().is_some_and(|a| same_root(a, &e.root)) {
+                    if std::mem::take(&mut e.busy) || active.as_deref().is_some_and(|a| same_root(a, &e.root)) {
                         e.last_used = now;
-                    } else if e.phase == Phase::Ready && now.saturating_sub(e.last_used) >= UNLOAD_AFTER_SECS {
+                    } else if e.phase == Phase::Ready && now.saturating_sub(e.last_used) >= self.unload_after {
                         e.phase = Phase::Unloaded;
                         out.push(Action::Unload(e.root.clone()));
                     }
+                }
+            }
+            Input::Busy(root) => {
+                if let Some(i) = self.find(&root) {
+                    self.entries[i].busy = true;
                 }
             }
             Input::WantsCompact(root) => {
@@ -362,6 +400,54 @@ mod tests {
         let mut p = Policy::default();
         open_ready(&mut p, "A", false);
         assert!(p.feed(Input::Tick(UNLOAD_AFTER_SECS * 3)).is_empty());
+        // In coda (dietro al lavoro di A) neppure.
+        open_ready(&mut p, "B", false);
+        assert!(p.feed(Input::Tick(UNLOAD_AFTER_SECS * 6)).is_empty());
+    }
+
+    #[test]
+    fn scarico_rapido_e_lavori_del_motore() {
+        // Dopo pochi secondi, non dieci minuti.
+        const { assert!(UNLOAD_AFTER_SECS >= 5 && UNLOAD_AFTER_SECS <= 15) };
+        let mut p = Policy::default();
+        open_ready(&mut p, "A", true);
+        open_ready(&mut p, "B", true);
+        p.feed(Input::Active(Some(r("A"))));
+        // B ha una riconciliazione in corso fino al secondo 8: lo scarico si sposta.
+        p.feed(Input::Tick(4));
+        assert!(p.feed(Input::Busy(r("B"))).is_empty());
+        assert!(p.feed(Input::Tick(8)).is_empty());
+        assert!(p.feed(Input::Tick(UNLOAD_AFTER_SECS + 1)).is_empty());
+        assert!(p.feed(Input::Tick(7 + UNLOAD_AFTER_SECS)).is_empty());
+        assert_eq!(p.feed(Input::Tick(8 + UNLOAD_AFTER_SECS)), vec![Action::Unload(r("B"))]);
+        // Segnalato proprio al giro della soglia: non si scarica in quel giro.
+        let mut p = Policy::with_unload_after(1);
+        open_ready(&mut p, "A", true);
+        p.feed(Input::Busy(r("A")));
+        assert!(p.feed(Input::Tick(1)).is_empty());
+        assert_eq!(p.feed(Input::Tick(2)), vec![Action::Unload(r("A"))]);
+        // Cartella sconosciuta: ignorata.
+        assert!(p.feed(Input::Busy(r("Z"))).is_empty());
+        // Soglia scelta (per i test del motore).
+        let mut p = Policy::with_unload_after(2);
+        open_ready(&mut p, "A", true);
+        assert!(p.feed(Input::Tick(1)).is_empty());
+        assert_eq!(p.feed(Input::Tick(2)), vec![Action::Unload(r("A"))]);
+    }
+
+    #[test]
+    fn riconciliazione_al_ritorno() {
+        // Mai allineato, o allineato da tanto: si rilegge.
+        assert!(needs_reconcile(None, true));
+        assert!(needs_reconcile(Some(RECONCILE_AFTER_SECS), true));
+        // Lasciato da poco e pulito: si salta.
+        assert!(!needs_reconcile(Some(0), true));
+        assert!(!needs_reconcile(Some(RECONCILE_AFTER_SECS - 1), true));
+        // Cambiamenti in sospeso o notifiche perse: sempre.
+        assert!(needs_reconcile(Some(0), false));
+        // Lo scarico avviene prima che la riconciliazione torni necessaria: la ricarica di un
+        // workspace appena lasciato la salta.
+        const { assert!(UNLOAD_AFTER_SECS < RECONCILE_AFTER_SECS) };
     }
 
     #[test]
