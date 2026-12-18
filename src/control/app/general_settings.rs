@@ -553,7 +553,8 @@ impl App {
     /// Codifica predefinita dei file nell'editor (config ed explorer).
     fn set_editor_encoding(&mut self, e: Encoding) {
         self.config.editor_encoding = e.name().to_string();
-        self.explorer.set_default_encoding(e);
+        // Il workspace attivo può avere una codifica sua, che vince su questa.
+        self.apply_ws_encoding();
     }
 
     fn set_language(&mut self, l: i18n::Lang) {

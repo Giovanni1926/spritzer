@@ -400,7 +400,6 @@ static EN: &[(&str, &str)] = &[
     ("Font", "Font"),
     ("Testo dei terminali", "Terminal text"),
     ("Testo dell'editor", "Editor text"),
-    ("Codifica predefinita dei file", "Default file encoding"),
     ("Codifica", "Encoding"),
     ("Per i file senza BOM che non sono UTF-8 valido", "For files without BOM that are not valid UTF-8"),
     ("Apertura dei file nell'editor", "Opening files in the editor"),

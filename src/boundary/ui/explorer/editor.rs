@@ -228,11 +228,11 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| crate::entity::i18n::fill("Impossibile leggere il file:\n{}", &[&e.to_string()]))
 }
 
-/// Legge il file e ne riconosce la codifica (`default` se non ha BOM e non è UTF-8 valido):
-/// (testo, aveva CRLF, codifica).
-pub fn load_text(path: &Path, default: Encoding) -> Result<(String, bool, Encoding), String> {
+/// Legge il file e ne riconosce la codifica (`default` se non ha BOM e non è UTF-8 valido;
+/// `forced`, la codifica ricordata per il file, vince sul rilevamento): (testo, aveva CRLF, codifica).
+pub fn load_text(path: &Path, default: Encoding, forced: Option<Encoding>) -> Result<(String, bool, Encoding), String> {
     let bytes = read_bytes(path)?;
-    let (text, enc) = encoding::detect_decode(&bytes, default)
+    let (text, enc) = encoding::decode_with(&bytes, default, forced)
         .map_err(|_| crate::entity::i18n::tr("Il file sembra binario: non può essere aperto nell'editor.").to_string())?;
     let crlf = text.contains("\r\n");
     Ok((text, crlf, enc))
@@ -277,8 +277,15 @@ pub fn clipboard_set(text: &str) {
 
 impl Editor {
     /// Apre `path`; `default` è la codifica dei file senza BOM che non sono UTF-8 valido.
+    #[cfg(test)]
     pub fn open(path: &Path, default: Encoding) -> Result<Editor, String> {
-        let (text, crlf, encoding) = load_text(path, default)?;
+        Editor::open_as(path, default, None)
+    }
+
+    /// Come [`Editor::open`], con la codifica ricordata per il file (`forced`) che vince sul
+    /// rilevamento.
+    pub fn open_as(path: &Path, default: Encoding, forced: Option<Encoding>) -> Result<Editor, String> {
+        let (text, crlf, encoding) = load_text(path, default, forced)?;
         let lang = Lang::from_path(path);
         Ok(Editor {
             path: path.to_path_buf(),
@@ -1838,14 +1845,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let bin = dir.join("x.bin");
         std::fs::write(&bin, b"ab\0cd").unwrap();
-        assert!(load_text(&bin, d).is_err());
+        assert!(load_text(&bin, d, None).is_err());
         let latin = dir.join("l.txt");
         std::fs::write(&latin, b"caf\xe8").unwrap();
-        let (text, _, enc) = load_text(&latin, d).unwrap();
+        let (text, _, enc) = load_text(&latin, d, None).unwrap();
         assert_eq!((text.as_str(), enc), ("caf\u{e8}", d));
         let txt = dir.join("t.txt");
         std::fs::write(&txt, b"\xEF\xBB\xBFciao\r\nmondo").unwrap();
-        let (text, crlf, enc) = load_text(&txt, d).unwrap();
+        let (text, crlf, enc) = load_text(&txt, d, None).unwrap();
         assert_eq!(text, "ciao\r\nmondo");
         assert!(crlf && enc == Encoding::Utf8Bom);
         write_atomic(&txt, b"nuovo").unwrap();
@@ -1926,6 +1933,22 @@ mod tests {
         assert!(!e.modified());
         e.reopen_with(Encoding::Utf8).unwrap();
         assert_eq!(e.buf.text(), "caf\u{e9}\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_with_remembered_encoding() {
+        let dir = std::env::temp_dir().join(format!("spritzer-ed-forced-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("f.txt");
+        std::fs::write(&p, "caf\u{e9}".as_bytes()).unwrap();
+        let w = Encoding::fallback_default();
+        let e = Editor::open_as(&p, Encoding::Utf8, Some(w)).unwrap();
+        assert_eq!((e.encoding(), e.buf.text()), (w, "caf\u{c3}\u{a9}".to_string()));
+        let e = Editor::open_as(&p, w, None).unwrap();
+        assert_eq!(e.encoding(), Encoding::Utf8);
+        std::fs::write(&p, b"a\0b").unwrap();
+        assert!(Editor::open_as(&p, w, Some(w)).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

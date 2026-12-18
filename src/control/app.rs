@@ -1697,6 +1697,7 @@ impl App {
             MenuCtx::SessionGroup(name) => self.session_group_menu_action(&name, id),
             MenuCtx::ApiForm => {
                 self.explorer.form_menu(id);
+                self.record_encoding_choice();
                 self.relayout();
             }
             MenuCtx::ConnForm => self.conn_menu_chosen(id),

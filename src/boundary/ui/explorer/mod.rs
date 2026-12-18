@@ -367,6 +367,12 @@ pub struct Explorer {
     zoom: f32,
     /// Codifica dei file senza BOM che non sono UTF-8 valido (impostazioni dell'editor).
     default_encoding: crate::entity::text::encoding::Encoding,
+    /// Codifiche ricordate per file nel workspace attivo (percorso assoluto normalizzato con
+    /// `workspace_settings::norm_path` → codifica); vincono sul rilevamento all'apertura.
+    file_encodings: std::collections::HashMap<String, crate::entity::text::encoding::Encoding>,
+    /// Codifica scelta dall'utente per un file (`None` = coincide con quella rilevata, da
+    /// dimenticare): `control` la salva nel workspace con [`Explorer::take_encoding_choice`].
+    encoding_choice: Option<(PathBuf, Option<crate::entity::text::encoding::Encoding>)>,
     /// Tema corrente (per i dialoghi modali dell'explorer nei colori dell'app).
     theme: &'static Theme,
     /// Frazione dello spazio orizzontale (editor + pane) occupata dall'editor; in config.
@@ -454,6 +460,8 @@ impl Explorer {
             diff: None,
             zoom: 1.0,
             default_encoding: crate::entity::text::encoding::Encoding::fallback_default(),
+            file_encodings: std::collections::HashMap::new(),
+            encoding_choice: None,
             theme,
             editor_frac: if editor_frac > 0.05 && editor_frac < 0.95 { editor_frac } else { DEFAULT_EDITOR_FRAC },
             cols: Columns::default(),
@@ -554,6 +562,24 @@ impl Explorer {
 
     pub fn set_default_encoding(&mut self, enc: crate::entity::text::encoding::Encoding) {
         self.default_encoding = enc;
+    }
+
+    /// Codifiche ricordate per file nel workspace attivo (chiave: `workspace_settings::norm_path`
+    /// del percorso assoluto).
+    pub fn set_file_encodings(&mut self, map: std::collections::HashMap<String, crate::entity::text::encoding::Encoding>) {
+        self.file_encodings = map;
+    }
+
+    /// Codifica ricordata per `path`, se c'è.
+    fn file_encoding(&self, path: &Path) -> Option<crate::entity::text::encoding::Encoding> {
+        let key = crate::entity::workspace_settings::norm_path(&path.to_string_lossy());
+        self.file_encodings.get(&key).copied()
+    }
+
+    /// Codifica scelta dall'ultimo «Riapri/Salva con codifica» riuscito: (file, codifica da
+    /// ricordare; `None` = è quella rilevata in automatico, da dimenticare).
+    pub fn take_encoding_choice(&mut self) -> Option<(PathBuf, Option<crate::entity::text::encoding::Encoding>)> {
+        self.encoding_choice.take()
     }
 
     /// L'editor ha la tastiera?
@@ -2626,7 +2652,7 @@ impl Explorer {
             self.push_tab(Doc::Image(ImageViewer::open(path)));
             return;
         }
-        match Editor::open(path, self.default_encoding) {
+        match Editor::open_as(path, self.default_encoding, self.file_encoding(path)) {
             Ok(mut e) => {
                 e.root = Some(self.tree.root.clone()).filter(|r| !r.as_os_str().is_empty());
                 self.push_tab(Doc::Editor(Box::new(e)));
@@ -2641,16 +2667,16 @@ impl Explorer {
     /// sua (se è già aperta si rilegge, alla stessa altezza). Un click sull'albero apre invece il
     /// file normale.
     fn open_diff(&mut self, path: &Path) {
-        let enc = self.default_encoding();
+        let (enc, forced) = (self.default_encoding(), self.file_encoding(path));
         if self.reveal_tab(&TabKey::diff(path)) {
             if let Some(d) = self.diff.as_mut() {
                 let y = d.scroll();
-                *d = DiffView::open(path, enc);
+                *d = DiffView::open(path, enc, forced);
                 d.set_scroll(y);
             }
             return;
         }
-        self.push_tab(Doc::Diff(DiffView::open(path, enc)));
+        self.push_tab(Doc::Diff(DiffView::open(path, enc, forced)));
     }
 
     /// Chiude la tab a vista (salva/scarta/annulla se modificata; per le console Salva come
@@ -2730,10 +2756,26 @@ impl Explorer {
             }
             e.reopen_with(enc)
         };
-        if let Err(err) = res
-            && !err.is_empty()
-        {
-            message(win, theme, &err, MessageKind::Error);
+        match res {
+            Ok(()) => {
+                // Si ricorda solo se diversa da quella che il rilevamento darebbe al file.
+                let path = e.path.clone();
+                let auto = std::fs::read(&path)
+                    .ok()
+                    .and_then(|b| crate::entity::text::encoding::detect_decode(&b, self.default_encoding).ok())
+                    .map(|(_, a)| a);
+                let keep = (auto != Some(enc)).then_some(enc);
+                let key = crate::entity::workspace_settings::norm_path(&path.to_string_lossy());
+                match keep {
+                    Some(k) => self.file_encodings.insert(key, k),
+                    None => self.file_encodings.remove(&key),
+                };
+                self.encoding_choice = Some((path, keep));
+            }
+            Err(err) if !err.is_empty() => {
+                message(win, theme, &err, MessageKind::Error);
+            }
+            Err(_) => {}
         }
         self.focus = true;
         true

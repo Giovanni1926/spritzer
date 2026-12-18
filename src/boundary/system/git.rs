@@ -17,7 +17,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use crate::control::input::{Wake, Waker};
-use crate::entity::text::encoding::{Encoding, detect_decode};
+use crate::entity::text::encoding::{Encoding, decode_with};
 
 /// Intervallo fra due controlli.
 const POLL: Duration = Duration::from_secs(3);
@@ -259,12 +259,13 @@ pub fn is_clean(dir: &Path) -> Result<bool, String> {
 /// Diff unificato di un file rispetto a HEAD (modifiche in stage e fuori), per la vista diff.
 /// Per i file non tracciati restituisce l'intero contenuto come righe aggiunte.
 ///
-/// Le due versioni (HEAD e lavoro) si decodificano ognuna con [`detect_decode`] e lo stesso
+/// Le due versioni (HEAD e lavoro) si decodificano ognuna con [`decode_with`] e lo stesso
 /// `default` (BOM, poi UTF-8 se valido, poi `default`): se almeno una non è UTF-8 semplice il
 /// diff si fa sul testo decodificato (fine riga normalizzati), così un file Windows-1252 o
 /// UTF-16 mostra «café» e un cambio di sola codifica non produce differenze finte. Altrimenti
-/// (e per i binari) si usa `git diff HEAD` come prima.
-pub fn file_diff(path: &Path, default: Encoding) -> Result<String, String> {
+/// (e per i binari) si usa `git diff HEAD` come prima. `forced` (codifica ricordata per il
+/// file) vince sul rilevamento per entrambe le versioni.
+pub fn file_diff(path: &Path, default: Encoding, forced: Option<Encoding>) -> Result<String, String> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let Some(repo) = repo(dir) else {
         return Err(crate::entity::i18n::fill("«{}» non è in un repository git", &[&path.display().to_string()]));
@@ -278,8 +279,8 @@ pub fn file_diff(path: &Path, default: Encoding) -> Result<String, String> {
     // (nomi brevi 8.3, maiuscole), che può far fallire `strip_prefix` qui sopra.
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if let Ok(head) = git(dir, &["show", &format!("HEAD:./{name}")]) {
-        let old = detect_decode(&head, default);
-        let new = detect_decode(work.as_deref().unwrap_or(b""), default);
+        let old = decode_with(&head, default, forced);
+        let new = decode_with(work.as_deref().unwrap_or(b""), default, forced);
         if let (Ok((old, eo)), Ok((new, en))) = (old, new)
             && (eo != Encoding::Utf8 || en != Encoding::Utf8)
         {
@@ -296,7 +297,7 @@ pub fn file_diff(path: &Path, default: Encoding) -> Result<String, String> {
         // Eliminato senza HEAD di riferimento: niente da mostrare.
         return Ok(String::new());
     };
-    let text = match detect_decode(&bytes, default) {
+    let text = match decode_with(&bytes, default, forced) {
         Ok((s, _)) => s,
         Err(_) => String::from_utf8_lossy(&bytes).into_owned(),
     };
@@ -825,14 +826,17 @@ worktree C:/tmp/staccato\nHEAD 3333333333\ndetached\nprunable gitdir file points
         std::fs::write(base.join("s.txt"), utf16("caf\u{e8}\n")).unwrap();
         let w1252 = Encoding::Single(encoding_rs::WINDOWS_1252);
         for f in ["w.txt", "u.txt"] {
-            let d = file_diff(&base.join(f), w1252).unwrap();
+            let d = file_diff(&base.join(f), w1252, None).unwrap();
             assert!(d.starts_with("@@"), "{f}: {d}");
             assert!(d.contains(" caf\u{e8}\n"), "{f}: {d}");
             assert!(d.contains("+nuovo\n"), "{f}: {d}");
             assert!(!d.contains("-caf"), "{f}: {d}");
             assert!(!d.contains('\u{fffd}'), "{f}: {d}");
         }
-        assert_eq!(file_diff(&base.join("s.txt"), w1252).unwrap(), "");
+        assert_eq!(file_diff(&base.join("s.txt"), w1252, None).unwrap(), "");
+        // Codifica ricordata per il file: vince sulla predefinita (qui UTF-8, che darebbe U+FFFD).
+        let d = file_diff(&base.join("w.txt"), Encoding::Utf8, Some(w1252)).unwrap();
+        assert!(d.contains(" caf\u{e8}\n") && !d.contains('\u{fffd}'), "{d}");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -184,16 +184,28 @@ impl App {
 
     /// Codifica predefinita globale (impostazioni generali).
     fn global_encoding(&self) -> Encoding {
-        // TODO: «Codifica predefinita dei file» delle impostazioni generali, quando arriva in config.
-        Encoding::fallback_default()
+        self.config.editor_encoding()
     }
 
     /// Passa all'explorer la codifica predefinita effettiva: quella del workspace attivo se
     /// impostata, altrimenti quella globale. All'avvio, al cambio di workspace e quando cambia.
+    /// Con la predefinita passano anche le codifiche ricordate per i singoli file.
     pub(super) fn apply_ws_encoding(&mut self) {
         let global = self.global_encoding();
         let enc = self.tabs.get(self.active).map_or(global, |t| t.settings.effective_encoding(global));
         self.explorer.set_default_encoding(enc);
+        let files = self.tabs.get(self.active).map(|t| t.settings.file_encodings_abs(&t.cwd)).unwrap_or_default();
+        self.explorer.set_file_encodings(files);
+    }
+
+    /// Dopo una voce del menu della codifica: la scelta per il file (o il ritorno a quella
+    /// rilevata) si scrive nelle impostazioni del workspace attivo e si salva il layout.
+    pub(super) fn record_encoding_choice(&mut self) {
+        let Some((path, enc)) = self.explorer.take_encoding_choice() else { return };
+        let Some(t) = self.tabs.get_mut(self.active) else { return };
+        if t.settings.set_file_encoding(&t.cwd, &path.to_string_lossy(), enc) {
+            self.save();
+        }
     }
 }
 

@@ -169,6 +169,17 @@ pub fn detect_decode(bytes: &[u8], default: Encoding) -> Result<(String, Encodin
     Ok((decode_as(bytes, default), default))
 }
 
+/// Come [`detect_decode`], ma con una codifica ricordata per il file (`forced`) che vince sul
+/// rilevamento (best effort: non fallisce mai, salvo i binari; UTF-16 ammette i byte 0).
+pub fn decode_with(bytes: &[u8], default: Encoding, forced: Option<Encoding>) -> Result<(String, Encoding), DecodeError> {
+    let Some(enc) = forced else { return detect_decode(bytes, default) };
+    let utf16 = matches!(enc, Encoding::Utf16Le | Encoding::Utf16Be);
+    if !utf16 && bytes[..bytes.len().min(8000)].contains(&0) {
+        return Err(DecodeError::Binary);
+    }
+    Ok((decode_as(bytes, enc), enc))
+}
+
 /// Decodifica con una codifica scelta dall'utente («Riapri con codifica»): toglie il BOM
 /// corrispondente. UTF-8 non valido diventa lossy; le altre codifiche non falliscono mai.
 pub fn decode_as(bytes: &[u8], enc: Encoding) -> String {
@@ -277,6 +288,14 @@ mod tests {
         assert_eq!(encode("€\nł", w1252()), Err(Unmappable { ch: 'ł', line: 2 }));
         assert_eq!(encode("ok 😀", w1252()), Err(Unmappable { ch: '😀', line: 1 }));
         assert!(encode("ł", Encoding::Single(rs::ISO_8859_2)).is_ok());
+    }
+
+    #[test]
+    fn forced_encoding_wins() {
+        assert_eq!(decode_with(b"caf\xe8", Encoding::Utf8, None).unwrap().1, Encoding::Utf8);
+        assert_eq!(decode_with("caf\u{e9}".as_bytes(), Encoding::Utf8, Some(w1252())).unwrap(), ("caf\u{c3}\u{a9}".into(), w1252()));
+        assert_eq!(decode_with(b"ab\0", w1252(), Some(w1252())), Err(DecodeError::Binary));
+        assert_eq!(decode_with(b"a\0", w1252(), Some(Encoding::Utf16Le)).unwrap().0, "a");
     }
 
     #[test]
