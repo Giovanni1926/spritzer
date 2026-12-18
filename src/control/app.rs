@@ -65,6 +65,7 @@ mod geometry;
 mod menus;
 mod settings_glue;
 mod start_failure_glue;
+mod welcome_glue;
 
 pub use startup::run;
 use menus::MenuCtx;
@@ -267,6 +268,8 @@ struct App {
     dock: dock_glue::Dock,
     /// Periodo corrente del timer di auto-refresh delle sessioni SQL (`None` = fermo).
     sql_mon_ms: Option<u32>,
+    /// Schermata di primo avvio (src/boundary/ui/welcome.rs, src/control/app/welcome_glue.rs).
+    welcome: crate::boundary::ui::welcome::Welcome,
 }
 
 impl Handler for App {

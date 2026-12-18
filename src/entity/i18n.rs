@@ -302,6 +302,17 @@ static EN: &[(&str, &str)] = &[
     ("non installato", "not installed"),
     ("predefinita", "default"),
     ("premi un tasto per chiudere", "press a key to close"),
+    // Schermata di primo avvio (src/boundary/ui/welcome.rs).
+    ("Apri una cartella", "Open a folder"),
+    ("Avvia Claude Code", "Start Claude Code"),
+    ("Avvia Codex", "Start Codex"),
+    ("Apri un terminale", "Open a terminal"),
+    ("Terminali e agenti per i tuoi progetti", "Terminals and agents for your projects"),
+    ("Scorciatoie essenziali", "Essential shortcuts"),
+    ("Ctrl+B Spazio — avvia un programma o un agente", "Ctrl+B Space — start a program or an agent"),
+    ("Ctrl+B % / \" — dividi il pannello", "Ctrl+B % / \" — split the pane"),
+    ("Ctrl+Shift+F — cerca nel terminale", "Ctrl+Shift+F — search the terminal"),
+    ("Ctrl+B ? — tutte le scorciatoie", "Ctrl+B ? — all shortcuts"),
     // Launcher.
     ("Avvia programma o template…", "Launch a program or template…"),
     ("Nessun risultato", "No results"),

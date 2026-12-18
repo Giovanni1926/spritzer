@@ -96,7 +96,7 @@ impl App {
         if self.header_hover.take().is_some() | self.tab_close_hover.take().is_some() {
             self.invalidate();
         }
-        if self.link_hover.take().is_some() {
+        if self.link_hover.take().is_some() || self.welcome_leave() {
             self.invalidate();
         }
         Reply::Handled
@@ -341,6 +341,9 @@ impl App {
     pub(super) fn on_click(&mut self, x: f32, y: f32) {
         if self.rename.is_some() && self.header_at(x, y) != self.rename.as_ref().map(|r| r.id) {
             self.commit_rename();
+        }
+        if self.welcome_click(x, y) {
+            return;
         }
         // Barra consumo: click sulla barra apre/fissa il riquadro di dettaglio.
         if self.usage.click(self.usage_strip(), x, y) {
@@ -698,6 +701,9 @@ impl App {
     /// Effetti hover: selettore, «+», «×» e ingranaggio della colonna di sinistra; «–»/«×» nelle
     /// intestazioni e «×» nelle tab.
     fn move_hovers(&mut self, x: f32, y: f32) {
+        if self.settings.is_none() && self.welcome_mouse_move(x, y) {
+            self.invalidate();
+        }
         let sel_hover = self.ws_selector_rect().contains(x, y);
         let (add_hover, close_hover, gear_hover) = (self.ws_add_at(x, y), self.ws_close_at(x, y), self.ws_gear_at(x, y));
         if (sel_hover, add_hover, close_hover, gear_hover) != (self.ws_sel_hover, self.ws_add_hover, self.ws_close_hover, self.ws_gear_hover) {
@@ -726,6 +732,10 @@ impl App {
         }
         if let Some(c) = self.finders_cursor(x, y) {
             return Some(c);
+        }
+        // Schermata di primo avvio: manina sui pulsanti.
+        if self.settings.is_none() && self.welcome_cursor_at(x, y) {
+            return Some(CursorKind::Hand);
         }
         // Popover «$env»: le sue zone; fuori freccia (il click lo chiude), sul pulsante manina.
         if self.env.open {
