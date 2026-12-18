@@ -16,3 +16,4 @@ Ordine di completamento.
 12. 2026-12-18 — Copia e incolla nel campo di ricerca come in un campo di testo
 13. 2026-12-18 — Popup che si allarga col testo
 14. 2026-12-18 — Pulsanti «Aa» maiuscole/minuscole, «ab» parola intera, «.*» espressione regolare
+15. 2026-12-18 — Indice in RAM più leggero: una sola copia compatta dell'elenco dei file, scarico rapido dei workspace non attivi

@@ -136,7 +136,7 @@ impl ListWorker {
                     if stale() {
                         continue;
                     }
-                    let disk: Vec<&str> = req.snap.as_ref().map(|s| s.files.iter().map(|f| f.path.as_str()).collect()).unwrap_or_default();
+                    let disk: Vec<&str> = req.snap.as_ref().map(|s| s.files.iter().map(|f| f.path).collect()).unwrap_or_default();
                     let list = build_list_until(&req.query, &disk, &req.docs, &stale);
                     if stale() {
                         continue;
@@ -347,9 +347,10 @@ impl App {
             })
             .collect();
         let snap = self.idx.registry.snapshot(&root);
-        // Parziale solo durante la scoperta: durante la costruzione l'elenco dei file è già
-        // completo (e ricalcolarlo a ogni avanzamento riporterebbe la scelta in cima).
-        let partial = snap.as_ref().is_none_or(|s| matches!(s.state, IndexState::Discovering { .. }));
+        // Parziale solo durante la scoperta o la ricarica di un indice scaricato: durante la
+        // costruzione l'elenco dei file è già completo (e ricalcolarlo a ogni avanzamento riporterebbe
+        // la scelta in cima).
+        let partial = snap.as_ref().is_none_or(|s| s.loading || matches!(s.state, IndexState::Discovering { .. }));
         let n = snap.as_ref().map_or(0, |s| s.files.len());
         self.ff.partial = partial;
         self.ff.listed = n;
@@ -365,7 +366,7 @@ impl App {
                 return;
             }
         }
-        let disk: Vec<&str> = snap.as_ref().map(|s| s.files.iter().map(|f| f.path.as_str()).collect()).unwrap_or_default();
+        let disk: Vec<&str> = snap.as_ref().map(|s| s.files.iter().map(|f| f.path).collect()).unwrap_or_default();
         let list = build_list(&query, &disk, &docs);
         self.ff_apply(list);
     }
@@ -646,14 +647,14 @@ impl App {
         Some(if p.field_hit(x, y, self.client_dip()) { CursorKind::IBeam } else { CursorKind::Arrow })
     }
 
-    /// `Wake::Index`: durante la scoperta l'elenco si ricalcola quando i file pubblicati crescono
+    /// `Wake::Index`: durante la scoperta (o la ricarica) l'elenco si ricalcola quando i file pubblicati crescono
     /// (non a ogni risveglio: su 100 000 file ricalcolarlo costa). Vero se è cambiato.
     pub(super) fn ff_index_changed(&mut self) -> bool {
         if self.ff.popup.is_none() || !self.ff.partial {
             return false;
         }
         let snap = self.idx.registry.snapshot(&self.ff.root);
-        let same = snap.is_some_and(|s| matches!(s.state, IndexState::Discovering { .. }) && s.files.len() == self.ff.listed);
+        let same = snap.is_some_and(|s| (s.loading || matches!(s.state, IndexState::Discovering { .. })) && s.files.len() == self.ff.listed);
         if same {
             return false;
         }
@@ -743,7 +744,7 @@ mod tests {
         let files: Vec<crate::entity::index::FileEntry> = (0..20_000)
             .map(|i| crate::entity::index::FileEntry { path: format!("src/mod{i}/file.rs"), mtime: 0, size: 1, lang: crate::entity::text::syntax::Lang::Rust })
             .collect();
-        let snap = Arc::new(Snapshot { files: Arc::new(files), ..Snapshot::default() });
+        let snap = Arc::new(Snapshot { files: Arc::new(files.into()), ..Snapshot::default() });
         for (round, q) in [(1, "mod1"), (2, "mod19999")] {
             assert!(w.ask(ListReq { round, query: q.into(), snap: Some(snap.clone()), docs: Vec::new() }));
         }

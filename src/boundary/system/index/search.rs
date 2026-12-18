@@ -232,14 +232,14 @@ fn gather(
     cancel: &AtomicBool,
     pick: &mut dyn FnMut(&mut Reader) -> Result<Pick, SpxError>,
 ) -> (Vec<Cand>, bool) {
-    let cand = |e: &crate::entity::index::FileEntry| Cand { rel: e.path.clone(), lang: e.lang };
+    let cand = |e: crate::entity::index::FileRef| Cand { rel: e.path.to_string(), lang: e.lang };
     let mut out: Vec<Cand> = Vec::new();
     let mut dumb = true;
     if let Some(p) = pubd
         && !p.snap.state.is_dumb()
         && let (Some(base), Some(spx)) = (&p.base, &p.spx)
         && let Ok(mut r) = store::open(spx, root)
-        && r.files() == base.as_slice()
+        && r.files() == &**base
     {
         match pick(&mut r) {
             Ok(Pick::Ids(ids)) => {
@@ -256,7 +256,7 @@ fn gather(
     if dumb && !cancel.load(Ordering::Relaxed) {
         match pubd {
             Some(p) if p.complete => out.extend(p.snap.files.iter().map(cand)),
-            _ => out.extend(discover::discover(root, cancel, &mut |_| {}).iter().map(cand)),
+            _ => out.extend(discover::discover(root, cancel, &mut |_| {}).iter().map(|e| cand(e.view()))),
         }
     }
     if let Some(p) = pubd {
@@ -275,12 +275,13 @@ fn gather(
 /// Stato pubblicato della cartella per la ricerca. Se la scoperta del registro è in corso la si
 /// aspetta (annullabile) invece di ripeterla: tante ricerche durante la scoperta non devono
 /// lanciare tanti `git ls-files`. Senza cartella aperta, o se il registro non sta scoprendo
-/// (chiusa, scaricata), `gather` fa una scoperta propria.
-fn settle(slot: Option<&Slot>, cancel: &AtomicBool) -> Option<Arc<Published>> {
+/// (chiusa), `gather` fa una scoperta propria. Durante la ricarica di un indice scaricato
+/// (`Snapshot::loading`, decimi di secondo) si aspetta allo stesso modo.
+pub(super) fn settle(slot: Option<&Slot>, cancel: &AtomicBool) -> Option<Arc<Published>> {
     let s = slot?;
     loop {
         let p = s.get();
-        let waiting = !p.complete && p.snap.state.busy();
+        let waiting = !p.complete && (p.snap.state.busy() || p.snap.loading);
         if !waiting || cancel.load(Ordering::Relaxed) || s.cancelled() {
             return Some(p);
         }

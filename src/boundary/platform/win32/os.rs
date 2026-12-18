@@ -295,6 +295,36 @@ pub fn set_low_priority(on: bool) -> bool {
     unsafe { SetThreadPriority(GetCurrentThread(), prio).is_ok() }
 }
 
+/// Memoria privata (commit) del processo corrente, in byte; 0 se il sistema non risponde. Solo
+/// per le misure dei test (`PROCESS_MEMORY_COUNTERS_EX::PrivateUsage`).
+#[cfg(test)]
+pub fn private_bytes() -> usize {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set: usize,
+        working_set: usize,
+        quota_peak_paged_pool: usize,
+        quota_paged_pool: usize,
+        quota_peak_non_paged_pool: usize,
+        quota_non_paged_pool: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+        private_usage: usize,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, cb: u32) -> i32;
+    }
+    let mut c = Counters { cb: std::mem::size_of::<Counters>() as u32, ..Counters::default() };
+    // SAFETY: pseudo-handle del processo corrente; `c` è della dimensione dichiarata in `cb`.
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) };
+    if ok != 0 { c.private_usage } else { 0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

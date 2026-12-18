@@ -13,6 +13,7 @@
 pub mod codec;
 pub mod double_shift;
 pub mod facts;
+pub mod files;
 pub mod fuzzy;
 pub mod lifecycle;
 pub mod plan;
@@ -25,6 +26,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub use crate::entity::text::search::Opts as SearchOpts;
+pub use files::{FileList, FileRef};
 
 /// Posizione di un file nella `FileTable` dell'indice (ordinata per percorso relativo).
 pub type FileId = u32;

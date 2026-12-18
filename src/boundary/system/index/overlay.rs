@@ -9,7 +9,7 @@
 use crate::boundary::system::fswatch::Changes;
 use crate::entity::file_tree::HIDDEN;
 use crate::entity::index::facts;
-use crate::entity::index::{FileEntry, FileFacts, FileId, MAX_FILE_BYTES};
+use crate::entity::index::{FileFacts, FileId, FileList, MAX_FILE_BYTES};
 use crate::entity::text::syntax::Lang;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -40,47 +40,47 @@ fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-fn find(base: &[FileEntry], path: &str) -> Option<usize> {
-    base.binary_search_by(|e| e.path.as_str().cmp(path)).ok()
-}
-
-/// File della base sotto la cartella `dir` (relativa, senza `/` finale).
-fn under<'a>(base: &'a [FileEntry], dir: &str) -> impl Iterator<Item = (usize, &'a FileEntry)> {
+/// File della base sotto la cartella `dir` (relativa, senza `/` finale): posizione e percorso.
+fn under<'a>(base: &'a FileList, dir: &str) -> impl Iterator<Item = (usize, &'a str)> {
     let prefix = format!("{dir}/");
-    let start = base.partition_point(|e| e.path.as_str() < prefix.as_str());
-    base[start..].iter().enumerate().take_while(move |(_, e)| e.path.starts_with(&prefix)).map(move |(i, e)| (start + i, e))
+    let start = base.partition_point(|p| p < prefix.as_str());
+    (start..base.len()).map(move |i| (i, base.path(i))).take_while(move |(_, p)| p.starts_with(&prefix))
 }
 
 impl DirtyOverlay {
+    /// Niente di sporco né riconciliazione chiesta: la base (con l'elenco riletto alla sua
+    /// ultima riconciliazione) corrisponde al disco per quanto se ne sa.
+    pub fn is_clean(&self) -> bool {
+        self.stale.is_empty() && self.facts.is_empty() && self.pending.is_empty() && !self.needs_full_reconcile
+    }
+
     /// Confronta l'elenco attuale con la `FileTable` della base e segna i file diversi. Entrambe
     /// le liste sono ordinate per percorso (merge lineare). Nuovi o diversi: `pending`;
     /// cancellati: `facts[path] = None`; cambiati e cancellati: `stale` col `FileId` di base
     /// (posizione nella `FileTable`).
-    pub fn reconcile(&mut self, base: &[FileEntry], now: &[FileEntry]) {
+    pub fn reconcile(&mut self, base: &FileList, now: &FileList) {
         let (mut b, mut n) = (0, 0);
-        while b < base.len() || n < now.len() {
-            let ord = match (base.get(b), now.get(n)) {
-                (Some(x), Some(y)) => x.path.cmp(&y.path),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                _ => std::cmp::Ordering::Greater,
-            };
-            match ord {
-                std::cmp::Ordering::Equal => {
-                    if (base[b].mtime, base[b].size) != (now[n].mtime, now[n].size) {
+        loop {
+            match (base.get(b), now.get(n)) {
+                (Some(x), Some(y)) if x.path == y.path => {
+                    if (x.mtime, x.size) != (y.mtime, y.size) {
                         self.stale.insert(b as FileId);
-                        self.mark_pending(&now[n].path);
+                        self.mark_pending(y.path);
                     }
                     b += 1;
                     n += 1;
                 }
-                std::cmp::Ordering::Less => {
-                    self.mark_deleted(b as FileId, &base[b].path);
+                (Some(x), y) if y.is_none_or(|y| x.path < y.path) => {
+                    self.mark_deleted(b as FileId, x.path);
                     b += 1;
                 }
-                std::cmp::Ordering::Greater => {
-                    self.mark_pending(&now[n].path);
+                (_, Some(y)) => {
+                    self.mark_pending(y.path);
                     n += 1;
                 }
+                (None, None) => break,
+                // `(Some, None)` è preso dal ramo dei cancellati.
+                (Some(_), None) => unreachable!(),
             }
         }
     }
@@ -104,7 +104,7 @@ impl DirtyOverlay {
 
     /// Cambiamenti di `fswatch` (percorsi assoluti sotto `root`; `overflow` = riconcilia tutto).
     /// Usa l'orologio di sistema per l'ultimo cambiamento; vedi [`Self::on_changes_at`].
-    pub fn on_changes(&mut self, root: &Path, base: &[FileEntry], changes: &Changes) {
+    pub fn on_changes(&mut self, root: &Path, base: &FileList, changes: &Changes) {
         self.on_changes_at(root, base, changes, now_secs());
     }
 
@@ -115,7 +115,7 @@ impl DirtyOverlay {
     /// prefisso cancellati. Cartella esistente (creata o destinazione di una rinomina): i file di
     /// base sotto il prefisso diventano `pending`, ma i file nuovi al suo interno qui non si
     /// vedono: si imposta `needs_full_reconcile` e il registro fa un `reconcile` completo.
-    pub fn on_changes_at(&mut self, root: &Path, base: &[FileEntry], changes: &Changes, now_secs: u64) {
+    pub fn on_changes_at(&mut self, root: &Path, base: &FileList, changes: &Changes, now_secs: u64) {
         if changes.overflow {
             self.needs_full_reconcile = true;
             self.last_change_secs = now_secs;
@@ -131,24 +131,24 @@ impl DirtyOverlay {
             match fs::metadata(abs) {
                 Ok(md) if md.is_dir() => {
                     self.needs_full_reconcile = true;
-                    for (i, e) in under(base, &rel) {
+                    for (i, p) in under(base, &rel) {
                         self.stale.insert(i as FileId);
-                        self.mark_pending(&e.path);
+                        self.mark_pending(p);
                     }
                 }
                 Ok(_) => {
-                    if let Some(i) = find(base, &rel) {
+                    if let Some(i) = base.find(&rel) {
                         self.stale.insert(i as FileId);
                     }
                     self.mark_pending(&rel);
                 }
                 Err(_) => {
-                    if let Some(i) = find(base, &rel) {
+                    if let Some(i) = base.find(&rel) {
                         self.mark_deleted(i as FileId, &rel);
                     } else {
                         self.forget(&rel);
                     }
-                    let gone: Vec<(usize, String)> = under(base, &rel).map(|(i, e)| (i, e.path.clone())).collect();
+                    let gone: Vec<(usize, String)> = under(base, &rel).map(|(i, p)| (i, p.to_string())).collect();
                     for (i, p) in gone {
                         self.mark_deleted(i as FileId, &p);
                     }
@@ -215,6 +215,7 @@ impl DirtyOverlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::index::FileEntry;
     use std::path::PathBuf;
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -240,8 +241,8 @@ mod tests {
 
     #[test]
     fn reconcile_new_changed_deleted() {
-        let base = vec![fe("a.rs", 1, 10), fe("b.rs", 1, 10), fe("c.rs", 1, 10)];
-        let now = vec![fe("a.rs", 1, 10), fe("b.rs", 2, 10), fe("d.rs", 1, 1)];
+        let base = FileList::from(vec![fe("a.rs", 1, 10), fe("b.rs", 1, 10), fe("c.rs", 1, 10)]);
+        let now = FileList::from(vec![fe("a.rs", 1, 10), fe("b.rs", 2, 10), fe("d.rs", 1, 1)]);
         let mut o = DirtyOverlay::default();
         o.reconcile(&base, &now);
         assert!(!o.is_stale(0));
@@ -255,7 +256,7 @@ mod tests {
         let d = temp_dir("mad");
         put(&d, "a.rs", "fn a() {}");
         put(&d, "new.rs", "fn n() {}");
-        let base = vec![fe("a.rs", 1, 1), fe("gone.rs", 1, 1)];
+        let base = FileList::from(vec![fe("a.rs", 1, 1), fe("gone.rs", 1, 1)]);
         let mut o = DirtyOverlay::default();
         o.on_changes_at(&d, &base, &ch(&d, &["a.rs", "new.rs", "gone.rs"]), 100);
         assert!(o.is_stale(0) && o.is_stale(1));
@@ -288,7 +289,7 @@ mod tests {
     fn renamed_folder_deletes_old_and_asks_full_reconcile() {
         let d = temp_dir("dir");
         put(&d, "nuova/f.rs", "fn f() {}");
-        let base = vec![fe("a.rs", 1, 1), fe("vecchia/f.rs", 1, 1), fe("vecchia/g.rs", 1, 1)];
+        let base = FileList::from(vec![fe("a.rs", 1, 1), fe("vecchia/f.rs", 1, 1), fe("vecchia/g.rs", 1, 1)]);
         let mut o = DirtyOverlay::default();
         o.on_changes_at(&d, &base, &ch(&d, &["vecchia", "nuova"]), 5);
         assert!(!o.is_stale(0) && o.is_stale(1) && o.is_stale(2));
@@ -301,7 +302,7 @@ mod tests {
     fn existing_folder_marks_base_files_pending() {
         let d = temp_dir("dirp");
         put(&d, "s/f.rs", "x");
-        let base = vec![fe("s/f.rs", 1, 1)];
+        let base = FileList::from(vec![fe("s/f.rs", 1, 1)]);
         let mut o = DirtyOverlay::default();
         o.on_changes_at(&d, &base, &ch(&d, &["s"]), 5);
         assert!(o.pending.contains("s/f.rs") && o.is_stale(0));
@@ -316,15 +317,30 @@ mod tests {
         put(&other, "z.rs", "x");
         let mut o = DirtyOverlay::default();
         let c = Changes { paths: vec![d.join("node_modules/p/i.js"), other.join("z.rs")], overflow: false };
-        o.on_changes_at(&d, &[], &c, 7);
+        o.on_changes_at(&d, &FileList::default(), &c, 7);
         assert!(o.pending.is_empty() && o.facts.is_empty() && !o.needs_full_reconcile);
         assert_eq!(o.last_change_secs, 0);
-        o.on_changes_at(&d, &[], &Changes { paths: vec![], overflow: true }, 9);
+        o.on_changes_at(&d, &FileList::default(), &Changes { paths: vec![], overflow: true }, 9);
         assert!(o.needs_full_reconcile);
         o.clear();
         assert!(!o.needs_full_reconcile && o.last_change_secs == 0);
         let _ = fs::remove_dir_all(&d);
         let _ = fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn clean_only_without_changes() {
+        let base = FileList::from(vec![fe("a.rs", 1, 10), fe("b.rs", 1, 10)]);
+        let mut o = DirtyOverlay::default();
+        assert!(o.is_clean());
+        o.reconcile(&base, &base.clone());
+        assert!(o.is_clean(), "elenco uguale alla base: niente di sporco");
+        o.reconcile(&base, &FileList::from(vec![fe("a.rs", 1, 10)]));
+        assert!(!o.is_clean());
+        let mut o = DirtyOverlay { needs_full_reconcile: true, ..DirtyOverlay::default() };
+        assert!(!o.is_clean());
+        o.clear();
+        assert!(o.is_clean());
     }
 
     #[test]
