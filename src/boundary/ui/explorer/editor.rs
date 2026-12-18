@@ -1705,8 +1705,11 @@ impl Editor {
             let x = tx0 + vcol(&self.buf.lines[cur.line], cur.col) as f32 * cw;
             let y = area.y + cur.line as f32 * lh - self.scroll_y;
             if x >= x_text - 1.0 {
-                let c = if focused { hex(t.cursor) } else { hex(t.muted).with_alpha(0.6) };
-                d.fill(x - 0.5, y + 2.0, 2.0, lh - 4.0, c);
+                // Con il focus lampeggia (src/boundary/ui/blink.rs); senza resta attenuato e fisso.
+                if crate::boundary::ui::blink::show(focused) {
+                    let c = if focused { hex(t.cursor) } else { hex(t.muted).with_alpha(0.6) };
+                    d.fill(x - 0.5, y + 2.0, 2.0, lh - 4.0, c);
+                }
             }
         }
         // Scrollbar sottili a tema.
