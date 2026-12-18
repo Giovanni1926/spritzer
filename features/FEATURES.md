@@ -159,22 +159,22 @@ Legenda:
 
 ## Codice
 
-- [ ] Refactoring di app.rs: da 4399 righe a circa 600
+- [X] Refactoring di app.rs: da 4399 righe a circa 600 (da verificare)
   - Dove: `src/control/app.rs` e nuovi moduli figli in `src/control/app/` (stesso schema `impl App` dei `*_glue.rs`); `src/entity/` per la logica pura
   - Come: oggi `app.rs` contiene struttura, avvio, smistamento degli eventi, disegno, tastiera, mouse, ciclo di vita dei pane, workspace, menu e impostazioni. Il comportamento non deve cambiare. Va fatto prima delle feature SQL e senza altri branch aperti su `app.rs`, per evitare conflitti. Verifica a ogni passo: `cargo build`, `cargo test`, `cargo clippy`, `scripts/check-layers.ps1`; alla fine una lista di prove a mano da spuntare (split, chiusura e sfondo dei pane, deck, workspace e selettore, menu del tasto destro e del «+», tasti e azioni, incolla, rotellina, divisori, colonna di sinistra, browser, impostazioni, avvio con argomenti come `wt.exe`)
-  - [ ] Divisione di app.rs in moduli (solo spostamenti)
+  - [X] Divisione di app.rs in moduli (solo spostamenti) (da verificare)
     - Dove: `src/control/app.rs` → `app/startup.rs` (`run`, `start_failure`, `host_threads`, `sandbox_mount`), `app/paint.rs` (`paint`, `agent_rows`, `status_line`, `state_color`, `tab_close_rect`), `app/keys.rs` (`on_key_down`, `on_char`, `run_action`, `send_input`, `paste`/`paste_text`, `win32_ctrl_seq`, `special_key`), `app/mouse.rs` (`on_mouse_down/up/move`, `on_click`, `on_right_click`, `on_wheel`, `cursor_at`, `external_cursor_at`, divisori), `app/panes.rs` (`PaneIo`, `PaneState`, spawn, split, chiusura, sfondo, `show_pane`, `swap_pane`, deck, `place_new_pane`, `drain_inbox`, timer del prompt, `set_state`), `app/workspaces.rs` (selettore e rettangoli dell'intestazione, `new/close/drop/switch` dei workspace, `restore`, `save`), `app/geometry.rs` (`sidebar_w`, `pane_area`, browser, `tab_bar`, deck), `app/menus.rs` (`MenuCtx`, `open_menu`, `run_menu`, `tabs_menu`, `plus_menu`), `app/settings_glue.rs` (pannello impostazioni)
     - Come: un solo agente col modello pesante, in sequenza, un modulo per commit con build e test verdi dopo ognuno; il codice si sposta così com'è, cambiano solo `use` e visibilità (`pub(super)`). In `app.rs` restano `App`, `Handler`, `handle_main` e gli helper comuni (`invalidate`, `dip`, `focused`). Annotare la nuova mappa in `docs/ARCHITETTURA.md`
-    - [ ] Disegno spezzato per zona
+    - [X] Disegno spezzato per zona (da verificare)
       - Dove: `src/control/app/paint.rs`
       - Come: `paint` (415 righe) diventa una sequenza di funzioni per zona (sfondo e tema, colonna di sinistra, barra delle tab/deck, pane e intestazioni, colonna AGENTI, browser, barra di stato, popup e menu sopra tutto), ognuna sotto le 80 righe; stesso ordine di disegno
-    - [ ] Tastiera spezzata per contesto
+    - [X] Tastiera spezzata per contesto (da verificare)
       - Dove: `src/control/app/keys.rs`
       - Come: `on_key_down` (270 righe) diventa una catena di gestori per chi ha il focus (rinomina, popup e finder, impostazioni, explorer ed editor, browser, prefisso `Ctrl+B`, terminale), ognuno restituisce se ha consumato il tasto; `run_action` divisa per gruppo di azioni (pane, workspace, finestre e pannelli). Stessa precedenza di oggi
-    - [ ] Smistamento degli eventi e mouse spezzati
+    - [X] Smistamento degli eventi e mouse spezzati (da verificare)
       - Dove: `src/control/app.rs` (`handle_main`), `src/control/app/mouse.rs`
       - Come: `handle_main` (250 righe) resta una `match` di una riga per evento verso metodi nominati; `on_mouse_down`, `on_click` e `on_mouse_move` divise per zona colpita (sidebar, tab, intestazioni, divisori, pane), con la stessa precedenza
-    - [ ] Logica pura in entity, con test
+    - [X] Logica pura in entity, con test (da verificare)
       - Dove: `src/entity/keys.rs` (o `term`) per `win32_ctrl_seq`/`special_key` (con il test esistente `ctrl_s_x_as_win32_input`); `src/entity/` per `start_failure` (messaggio dai codici d'uscita), colore dello stato, scelta dell'asse dello split (`split_axis`, `split_fits`), calcoli di geometria senza `App`
       - Come: solo dove la funzione non usa UI né sistema; `control` le chiama. Ogni funzione spostata ha test
   - [X] Avviso sui file troppo grandi (da verificare)

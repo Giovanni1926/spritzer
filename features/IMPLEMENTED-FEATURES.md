@@ -32,3 +32,8 @@ Ordine di completamento.
 28. 2026-12-18 — Prova riuscita che rende idonea e sezione «CLI e MCP» nel modulo della connessione
 29. 2026-12-18 — Menu del driver nel modulo, con scaricamento (Collegamento → Motore → Driver)
 30. 2026-12-18 — DSN di Windows filtrati per motore
+31. 2026-12-18 — Divisione di app.rs in moduli (startup, paint, keys, mouse, panes, workspaces, geometry, menus, settings_glue)
+32. 2026-12-18 — Disegno di app.rs spezzato per zona
+33. 2026-12-18 — Tastiera di app.rs spezzata per contesto
+34. 2026-12-18 — Smistamento degli eventi e mouse di app.rs spezzati
+35. 2026-12-18 — Logica pura di app.rs in entity, con test
