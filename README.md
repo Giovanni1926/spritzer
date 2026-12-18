@@ -67,6 +67,12 @@ Linux e BusyBox sotto GPL-2.0: i loro sorgenti sono allegati a ogni release.
 
 I prerequisiti sono in [deps.md](deps.md).
 
+## Sito (GitHub Pages)
+
+Il sito è nella cartella `site/` e viene pubblicato dal workflow `.github/workflows/pages.yml` a
+ogni push su `main` che modifica `site/`. Per pubblicarlo su un fork va attivato a mano una volta:
+Settings → Pages → Source: **GitHub Actions**.
+
 ## Documentazione
 
 - [features/FEATURES.md](features/FEATURES.md): feature da fare (albero per dipendenze)
