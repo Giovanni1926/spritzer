@@ -39,6 +39,7 @@ const B_OPEN: Id = 100;
 const B_DUP: Id = 101;
 const B_DELETE: Id = 102;
 const B_SAVE_IMPORTED: Id = 103;
+const B_ADD: Id = 105;
 const C_LINE: Id = 110;
 // Impostazioni generali.
 const G_EXE: Id = 200;
@@ -129,8 +130,13 @@ impl App {
         match self.ssh_ui.ui.sel() {
             Sel::General => {
                 let keep = if s.keepalive == 0 { String::new() } else { s.keepalive.to_string() };
-                let mut v = vec![
-                    Item::Title { text: tr("Impostazioni SSH").to_string(), sub: tr("Valgono per tutte le connessioni SSH").to_string(), swatch: None },
+                let mut v = vec![Item::Title { text: tr("Impostazioni SSH").to_string(), sub: tr("Valgono per tutte le connessioni SSH").to_string(), swatch: None }];
+                if s.connections.is_empty() {
+                    v.push(Item::Note { text: tr("Le macchine di ~/.ssh/config compaiono qui da sole.").to_string(), tone: Tone::Muted, copy: None });
+                    v.push(Item::Note { text: imported_list(&self.ssh_ui.imported), tone: Tone::Muted, copy: None });
+                    v.push(Item::Buttons(vec![Button::new(B_ADD, "Aggiungi connessione", Style::Primary)]));
+                }
+                v.extend([
                     Item::Section("Generale".into()),
                     Item::Field(
                         Field::new(G_EXE, "Eseguibile ssh", Kind::Path { drop: false }, s.executable.trim())
@@ -148,7 +154,7 @@ impl App {
                             .check(check_keepalive),
                     ),
                     Item::Note { text: tr("Password e passphrase non vengono salvate: le chiede ssh nel terminale (o usa ssh-agent)").to_string(), tone: Tone::Muted, copy: None },
-                ];
+                ]);
                 v.extend(self.transfer_items(Page::Ssh));
                 v
             }
@@ -306,6 +312,7 @@ impl App {
     /// Pulsanti del modulo (anche «Sfoglia…»).
     pub(super) fn ssh_button(&mut self, id: Id) {
         match id {
+            B_ADD => self.ssh_add(),
             B_OPEN => {
                 let name = match self.ssh_ui.ui.sel() {
                     Sel::Other(j) => self.ssh_ui.imported.get(j).map(|h| h.alias.clone()),
@@ -406,6 +413,21 @@ fn check_keepalive(v: &str) -> Option<&'static str> {
     if v.trim().is_empty() { None } else { check_number(v) }
 }
 
+/// Elenco dei host trovati in `~/.ssh/config` per lo stato vuoto della scheda SSH.
+fn imported_list(hosts: &[ImportedHost]) -> String {
+    if hosts.is_empty() {
+        return tr("nessuna in ~/.ssh/config").to_string();
+    }
+    hosts
+        .iter()
+        .map(|h| {
+            let sum = h.summary();
+            if sum == h.alias { h.alias.clone() } else { format!("{} — {sum}", h.alias) }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,5 +437,16 @@ mod tests {
         assert!(check_keepalive("").is_none());
         assert!(check_keepalive("30").is_none());
         assert!(check_keepalive("x").is_some());
+    }
+
+    #[test]
+    fn imported_list_lists_hosts_or_none() {
+        assert_eq!(imported_list(&[]), "nessuna in ~/.ssh/config");
+        let hosts = [
+            ImportedHost { alias: "web".into(), host_name: "web.example.com".into(), user: "deploy".into(), port: 2200 },
+            ImportedHost { alias: "pi".into(), ..Default::default() },
+        ];
+        let text = imported_list(&hosts);
+        assert_eq!(text, "web — deploy@web.example.com:2200\npi");
     }
 }
