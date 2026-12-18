@@ -80,6 +80,10 @@ Esempi:
   spritzer-sql --mcp
 ";
 
+/// Opzioni e comandi riconosciuti da [`parse_args`]: ognuno deve comparire in [`HELP`] (test).
+/// Chi aggiunge un'opzione la mette qui e la descrive nell'aiuto.
+pub const OPTIONS: &[&str] = &["-h", "--help", "--version"];
+
 /// Analizza gli argomenti (senza il nome del programma) e restituisce il comando da eseguire.
 pub fn parse_args(args: &[String]) -> Result<Action, String> {
     let first = match args.first() {
@@ -190,6 +194,17 @@ mod tests {
         assert!(err.contains("extra"));
         assert!(parse_args(&args(&["--bogus"])).unwrap_err().contains("sconosciuta"));
         assert!(parse_args(&args(&["query.sql"])).unwrap_err().contains("inatteso"));
+    }
+
+    #[test]
+    fn every_recognized_option_is_in_the_help() {
+        for option in OPTIONS {
+            assert!(HELP.contains(option), "l'aiuto non cita {option}");
+            // Riconosciuta: mai «opzione sconosciuta».
+            if let Err(e) = parse_args(&args(&[option])) {
+                assert!(!e.contains("sconosciuta"), "{option}: {e}");
+            }
+        }
     }
 
     #[test]
