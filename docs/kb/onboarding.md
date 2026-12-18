@@ -39,6 +39,17 @@ entrambi i casi sotto ci sono le ultime righe dell'output.
 Il sito ufficiale è in `site/`, pubblicato con GitHub Pages: in italiano (`it/`) e inglese
 (`en/`), con tema chiaro o scuro secondo il sistema, testata con logo e menu (Home, Guide,
 Download, GitHub), selettore IT/EN e piè di pagina. La pagina d'ingresso sceglie la lingua del
-browser e offre i link manuali. Si aggiorna a ogni push su `main` che tocca `site/` (o a mano dal
-workflow Actions); chi fa un fork deve attivare GitHub Pages (Settings → Pages, sorgente GitHub
-Actions). Le guide sono per ora segnaposto.
+browser e offre i link manuali.
+
+- **Home**: in cima cosa fa Spritzer e il comando di installazione con il pulsante «Copia»
+  (conferma «Comando copiato.»); poi le funzioni principali (terminali e agenti, AGENTI e consumi,
+  explorer ed editor, ricerca, SQL, browser di debug, sandbox Linux, `$env`), requisiti, privacy,
+  licenza e link a release e guide. Gli screenshot sono per ora riquadri segnaposto.
+- **Guide**: in `guide/`, con un indice e una pagina per funzione. I percorsi sono stabili e
+  uguali nelle due lingue, così il selettore IT/EN resta sulla stessa guida: `getting-started`,
+  `shortcuts`, `database`, `env-variables`, `ssh`, `sandbox`, `agents-integration`. Il vecchio
+  `guide.html` porta all'indice.
+- Il sito si aggiorna a ogni push su `main` che tocca `site/` (o a mano dal workflow Actions);
+  chi fa un fork deve attivare GitHub Pages (Settings → Pages, sorgente GitHub Actions).
+
+Il `README.md` è in inglese e `README.it.md` in italiano, con un link reciproco in cima.
