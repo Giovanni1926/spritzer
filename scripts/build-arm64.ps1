@@ -20,5 +20,12 @@ try {
     if ($Check) { cargo check --target $target }
     else        { cargo build --release --target $target }
     if ($LASTEXITCODE -ne 0) { throw "cargo fallito ($LASTEXITCODE)" }
-    if (-not $Check) { Join-Path $env:CARGO_TARGET_DIR "$target\release\spritzer.exe" }
+    if (-not $Check) {
+        $release = Join-Path $env:CARGO_TARGET_DIR "$target\release"
+        $bins = @((Join-Path $release 'spritzer.exe'), (Join-Path $release 'spritzer-sql.exe'))
+        foreach ($b in $bins) {
+            if (-not (Test-Path $b)) { throw "$b non trovato." }
+        }
+        $bins
+    }
 } finally { Pop-Location }
