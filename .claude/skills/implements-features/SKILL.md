@@ -42,8 +42,8 @@ orchestration). Senza la riga vale il default: review visiva.
      un subagente per feature (`model: "sonnet"` per quelle semplici e delimitate, modello più
      pesante per quelle onerose o trasversali). Passa all'agente titolo, numero, Dove e Come.
      Se usi worktree separati, creali dal branch corrente con le modifiche già presenti (non da
-     `main`: verifica la base con `git merge-base`), con un `CARGO_TARGET_DIR` diverso per ognuno,
-     e riporta i file a fine riga LF.
+     `main`: verifica la base con `git merge-base`), in `..\spritzer-worktree\<nome>` (fuori dal
+     repo), con un `CARGO_TARGET_DIR` diverso per ognuno, e riporta i file a fine riga LF.
    - **Sequenziale**: feature che toccano gli stessi file o dipendono l'una dall'altra → una alla
      volta.
    - Un padre con lavoro proprio si implementa prima dei figli. Se il suo Dove e Come sono già

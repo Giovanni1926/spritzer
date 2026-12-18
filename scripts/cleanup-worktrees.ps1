@@ -1,4 +1,4 @@
-# Pulizia dei worktree temporanei di implementazione (.claude/worktrees/), da fare a fine
+# Pulizia dei worktree temporanei di implementazione (..\spritzer-worktree\), da fare a fine
 # review (la chiama la skill review-features). Per ogni worktree:
 # - se il suo HEAD e' gia' raggiungibile da develop o main e il worktree e' pulito, lo rimuove
 #   (`git worktree remove`), cancella il suo branch (`git branch -D`, solo dopo il controllo di
@@ -6,15 +6,20 @@
 #   spazio; vedi dev.ps1);
 # - altrimenti (branch non mergiato, modifiche non committate o worktree bloccato) lo salta e
 #   avvisa: niente viene perso senza avviso.
-# Non tocca i worktree fuori da .claude/worktrees/ (C:\dev\spritzer-*, .claude/worktrees e'
+# Non tocca i worktree fuori da ..\spritzer-worktree\ (C:\dev\spritzer-*, .claude/worktrees e'
 # gitignorato). Uso: . .\scripts\cleanup-worktrees.ps1
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 
-function Get-AgentWorktrees {
-    # Worktree sotto .claude/worktrees/ da `git worktree list --porcelain`.
+function Get-WorktreeDir {
+    # Cartella dei worktree temporanei: sorella del repository.
     $root = (git rev-parse --show-toplevel).Trim().Replace('/', '\')
-    $dir = Join-Path $root '.claude\worktrees'
+    return (Join-Path (Split-Path $root -Parent) 'spritzer-worktree')
+}
+
+function Get-AgentWorktrees {
+    # Worktree sotto ..\spritzer-worktree\ da `git worktree list --porcelain`.
+    $dir = Get-WorktreeDir
     $wt = @()
     $cur = $null
     foreach ($line in git worktree list --porcelain) {
@@ -53,11 +58,10 @@ function Remove-TargetDir([string]$WorktreePath, [ref]$FreedMb) {
 
 $worktrees = Get-AgentWorktrees
 if (-not $worktrees) {
-    'Nessun worktree temporaneo in .claude\worktrees: niente da pulire.'
+    'Nessun worktree temporaneo in ..\spritzer-worktree: niente da pulire.'
     return
 }
 
-$root = (git rev-parse --show-toplevel).Trim().Replace('/', '\')
 $freed = [long]0
 $skipped = @()
 foreach ($w in $worktrees) {
@@ -77,7 +81,7 @@ foreach ($w in $worktrees) {
     }
 }
 git worktree prune | Out-Null
-$dir = Join-Path $root '.claude\worktrees'
+$dir = Get-WorktreeDir
 if ((Test-Path $dir) -and -not (Get-ChildItem $dir -Force)) { Remove-Item $dir -Force }
 ''
 if ($freed -gt 0) { "Spazio liberato: $([math]::Round($freed / 1024, 1)) GB" }

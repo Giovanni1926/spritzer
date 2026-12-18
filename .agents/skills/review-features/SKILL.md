@@ -42,7 +42,7 @@ figli aperti, da recensire). Modello e funzioni in `scripts/features-gh.ps1`; la
    l'utente), saltate. Se ce ne sono di non passate, ricorda all'utente che può rilanciare
    `implements-features` per correggerle.
 7. Pulisci i worktree temporanei: `. .\scripts\cleanup-worktrees.ps1`. Rimuove i worktree di
-   `.claude/worktrees/` puliti e già mergiati in `develop` o `main`, con il loro branch e la
+   `..\spritzer-worktree\` puliti e già mergiati in `develop` o `main`, con il loro branch e la
    `CARGO_TARGET_DIR` dedicata (`C:\dev\target\<worktree>`, il grosso dello spazio); avvisa su
    quelli non mergiati, sporchi o bloccati, che lascia stare. Riporta l'esito all'utente
    (soprattutto i saltati).

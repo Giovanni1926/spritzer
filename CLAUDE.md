@@ -16,5 +16,6 @@ Le feature abbastanza semplici (ben delimitate, non trasversali) si implementano
 - [docs/kb/](docs/kb/README.md) — knowledge base funzionale: cosa fa l'app per area, come la vede l'utente (aggiornata a ogni feature implementata)
 - [docs/studi/](docs/studi/) — studi e approfondimenti
 - Ambiente di sviluppo: `. .\dev.ps1` (PATH, Zig 0.15.2, `CARGO_TARGET_DIR` fuori da OneDrive, uno per worktree)
+- Worktree temporanei di implementazione: `..\spritzer-worktree\<nome>` (fuori dal repo; pulizia con `scripts/cleanup-worktrees.ps1`)
 
 Gli studi e gli approfondimenti vanno in `docs/studi/`.
