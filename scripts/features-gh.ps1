@@ -1,4 +1,4 @@
-﻿# Funzioni per gestire le feature di Spritzer come issue GitHub (label `feature`).
+# Funzioni per gestire le feature di Spritzer come issue GitHub (label `feature`).
 # Uso: . .\scripts\features-gh.ps1   (poi le funzioni qui sotto; serve `gh` autenticato)
 #
 # Modello (vedi .agents/skills/implements-features/SKILL.md):
@@ -34,9 +34,12 @@ function Invoke-Gh {
         $GhArgs = $GhArgs + @('--input', $tmp)
     }
     try {
+        $prevEap = $ErrorActionPreference
+        if ($AllowFail) { $ErrorActionPreference = 'Continue' }
         $out = & gh @GhArgs 2>&1
         $code = $LASTEXITCODE
     } finally {
+        if ($AllowFail) { $ErrorActionPreference = $prevEap }
         if ($tmp) { Remove-Item $tmp -Force }
     }
     $text = ($out | ForEach-Object { "$_" }) -join "`n"
@@ -137,8 +140,8 @@ function Close-Feature {
         Invoke-Gh @('api', "repos/$Repo/issues/$Number", '-X', 'PATCH') -Body @{ state = 'closed'; state_reason = 'not_planned' } | Out-Null
         return
     }
-    if ($Review) { Set-FeatureLabels $Repo $Number @('da-recensire') @('da-verificare') }
-    else { Set-FeatureLabels $Repo $Number @() @('implementata', 'da-verificare') }
+    if ($Review) { Set-FeatureLabels $Repo $Number @('da-recensire') @() }
+    else { Set-FeatureLabels $Repo $Number @() @('implementata') }
     Invoke-Gh @('api', "repos/$Repo/issues/$Number", '-X', 'PATCH') -Body @{ state = 'closed'; state_reason = 'completed' } | Out-Null
 }
 
@@ -207,9 +210,9 @@ function Complete-Feature {
         if ($open.Count -gt 0) {
             if ($first) {
                 if (Get-FeatureNeedsReview $Repo $n) {
-                    Set-FeatureLabels $Repo $n @('implementata', 'da-recensire') @('da-verificare')
+                    Set-FeatureLabels $Repo $n @('implementata', 'da-recensire') @()
                 } else {
-                    Set-FeatureLabels $Repo $n @('implementata') @('da-verificare')
+                    Set-FeatureLabels $Repo $n @('implementata') @()
                 }
             }
             break
@@ -237,7 +240,7 @@ function Reject-FeatureReview {
     # (torna da fare) e annota cosa non va. -Problem: cosa risulta all'utente in interfaccia.
     param([string]$Repo, [int]$Number, [string]$Problem)
     Add-FeatureComment $Repo $Number ("Recensione non passata: " + $(if ($Problem) { $Problem } else { 'non specificato' }))
-    Set-FeatureLabels $Repo $Number @() @('da-recensire', 'implementata', 'da-verificare')
+    Set-FeatureLabels $Repo $Number @() @('da-recensire', 'implementata')
     Invoke-Gh @('api', "repos/$Repo/issues/$Number", '-X', 'PATCH') -Body @{ state = 'open' } | Out-Null
 }
 
@@ -248,7 +251,7 @@ function Convert-DaVerificare {
     Initialize-FeatureLabels $Repo @()
     $issues = @(Get-FeatureIssues $Repo | Where-Object { $_.labels -contains 'da-verificare' })
     foreach ($i in $issues) {
-        Set-FeatureLabels $Repo $i.number @('da-recensire') @('da-verificare')
+        Set-FeatureLabels $Repo $i.number @('da-recensire') @()
         "Migrata #$($i.number)"
     }
     Invoke-Gh @('label', 'delete', 'da-verificare', '--repo', $Repo, '--yes') | Out-Null
