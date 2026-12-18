@@ -328,6 +328,10 @@ struct App {
     browser_shown: bool,
     /// Trascinamento del divisore fra terminali e browser in corso.
     browser_drag: bool,
+    /// Trascinamento del bordo destro della colonna di sinistra in corso.
+    left_drag: bool,
+    /// Mouse sopra il bordo destro della colonna di sinistra (evidenziato).
+    left_edge_hover: bool,
     /// Barra consumo agenti: thread di lettura dei transcript (src/boundary/system/usage.rs).
     usage: usage::Monitor,
     /// Pannello consumo completo (Ctrl+B u, pulsante ◔): src/usage_panel.rs.
@@ -433,6 +437,8 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             divider_drag: None,
             browser_shown: false,
             browser_drag: false,
+            left_drag: false,
+            left_edge_hover: false,
             config,
             keymap,
             theme,
@@ -711,6 +717,8 @@ impl App {
             Event::CaptureLost => {
                 if self.selecting.is_some() {
                     self.selection_cancel();
+                } else if self.left_drag {
+                    self.left_drag_end();
                 } else if self.browser_drag {
                     self.browser_drag = false;
                     let _ = self.config.save();
@@ -869,7 +877,10 @@ impl App {
                 self.invalidate();
             }
             MouseButton::Left if double => {
-                if self.settings.is_none() && self.explorer.double_click(x, y) {
+                if self.settings.is_none() && self.left_edge().is_some_and(|r| r.contains(x, y)) {
+                    // Doppio click sul bordo della colonna di sinistra: adatta al nome più lungo.
+                    self.left_fit();
+                } else if self.settings.is_none() && self.explorer.double_click(x, y) {
                     self.invalidate();
                 } else if self.settings.is_none()
                     && (self.header_button_at(x, y).is_some() || self.deck_tab_at(x, y).is_some() || self.tab_item_at(x, y).is_some_and(|(id, c)| c || self.tabs[self.active].parked.contains(&id)))
@@ -894,6 +905,12 @@ impl App {
             MouseButton::Left if self.settings.is_none() && self.index_badge_click(x, y) => {}
             MouseButton::Left if self.settings.is_none() && (self.upload_click(x, y) || self.upload_strip_click(x, y)) => {}
             MouseButton::Left => {
+                if self.settings.is_none() && self.menu.is_none() && self.left_edge().is_some_and(|r| r.contains(x, y)) {
+                    self.left_drag = true;
+                    self.win.capture_mouse();
+                    self.invalidate();
+                    return;
+                }
                 if self.settings.is_none() && self.menu.is_none() && self.browser_divider().is_some_and(|d| d.contains(x, y)) {
                     self.browser_drag = true;
                     self.win.capture_mouse();
@@ -932,6 +949,9 @@ impl App {
         } else if self.mouse_forward.is_some() {
             self.forward_release(x, y);
         } else if button != MouseButton::Left {
+        } else if self.left_drag {
+            self.win.release_mouse();
+            self.left_drag_end();
         } else if self.browser_drag {
             self.browser_drag = false;
             self.win.release_mouse();
@@ -1008,8 +1028,37 @@ impl App {
         } else if self.sidebar.collapsed {
             workspace::SIDEBAR_COLLAPSED_W
         } else {
-            workspace::SIDEBAR_W
+            workspace::clamp_left_w(self.config.sidebar_width, self.client_dip().0)
         }
+    }
+
+    /// Fascia trascinabile sul bordo destro della colonna di sinistra espansa (DIP); `None`
+    /// se la colonna è compressa o nascosta.
+    fn left_edge(&self) -> Option<Rect> {
+        if self.sidebar.hidden || self.sidebar.collapsed || !self.explorer.visible {
+            return None;
+        }
+        let sw = self.sidebar_w();
+        let a = self.pane_area();
+        Some(Rect::new(sw - 3.0, TAB_H, 6.0, (a.y + a.h - TAB_H).max(0.0)))
+    }
+
+    /// Fine del trascinamento del bordo della colonna di sinistra: salva la larghezza.
+    fn left_drag_end(&mut self) {
+        self.left_drag = false;
+        let _ = self.config.save();
+        self.relayout();
+    }
+
+    /// Doppio click sul bordo della colonna di sinistra: larghezza del nome più lungo visibile
+    /// nell'albero (entro i limiti); se è già così torna a quella predefinita.
+    fn left_fit(&mut self) {
+        let r = &self.renderer;
+        let needed = self.explorer.tree_fit_width(&|s| r.etext_width(s));
+        let needed = if needed > 0.0 { needed } else { crate::entity::config::DEFAULT_SIDEBAR_W };
+        self.config.sidebar_width = workspace::fit_left_w(needed, self.sidebar_w(), self.client_dip().0);
+        let _ = self.config.save();
+        self.relayout();
     }
 
     /// Larghezza della colonna di destra (agenti in alto, sezione git in fondo): come la sidebar.
@@ -1851,6 +1900,19 @@ impl App {
             self.conn_mouse_move(p, x, y);
             return;
         }
+        if self.left_drag {
+            let w = workspace::clamp_left_w(x, self.client_dip().0);
+            if (w - self.config.sidebar_width).abs() >= 0.5 {
+                self.config.sidebar_width = w;
+                self.relayout();
+            }
+            return;
+        }
+        let edge_hover = self.settings.is_none() && self.left_edge().is_some_and(|r| r.contains(x, y));
+        if edge_hover != self.left_edge_hover {
+            self.left_edge_hover = edge_hover;
+            self.invalidate();
+        }
         if self.browser_drag {
             let right = self.client_dip().0 - self.agents_w();
             let avail = (right - self.sidebar_w()).max(1.0);
@@ -1938,6 +2000,9 @@ impl App {
         }
         if let Some(p) = self.conn_page() {
             return Some(self.conn_cursor(p, x, y));
+        }
+        if self.left_drag || (self.settings.is_none() && self.left_edge().is_some_and(|r| r.contains(x, y))) {
+            return Some(CursorKind::SizeWE);
         }
         if self.settings.is_none() && (self.ws_selector_rect().contains(x, y) || self.ws_toggle_at(x, y) || self.ws_add_at(x, y)) {
             return Some(CursorKind::Hand);
@@ -3788,6 +3853,7 @@ impl App {
         let tab_bar = self.tab_bar();
         let agents_w = self.agents_w();
         let sidebar = self.sidebar;
+        let left_edge_hi = if self.left_drag || self.left_edge_hover { self.left_edge() } else { None };
         let menu = self.menu.as_ref().map(|(m, _)| m);
         let ws_picker = self.ws_picker.as_ref();
         let ws_sel = self.ws_selector_rect();
@@ -4061,6 +4127,10 @@ impl App {
             }
             // Explorer a destra ed editor (sopra l'area dei pane).
             explorer.draw(d, t);
+            // Bordo della colonna di sinistra sotto il mouse o trascinato.
+            if let Some(r) = left_edge_hi {
+                d.fill(r.x + 2.0, r.y, 3.0, r.h, hex(t.accent));
+            }
             // Barra di stato.
             let y = client_h - STATUS_H;
             d.fill(0.0, y, 10000.0, STATUS_H, hex(t.mantle));

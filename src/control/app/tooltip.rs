@@ -61,7 +61,7 @@ impl App {
             || self.browser_errors.is_open()
             || self.subs.panel.is_open()
             || self.iq_rect().is_some_and(|r| r.contains(x, y));
-        let dragging = self.selecting.is_some() || self.mouse_forward.is_some() || self.divider_drag.is_some() || self.browser_drag;
+        let dragging = self.selecting.is_some() || self.mouse_forward.is_some() || self.divider_drag.is_some() || self.browser_drag || self.left_drag;
         if overlay || dragging {
             return None;
         }
@@ -127,6 +127,10 @@ impl App {
         // Albero dei file, sessioni, editor, anteprima, API explorer, immagine e diff.
         if let Some((r, text)) = self.explorer.tooltip_at(x, y) {
             return Some((r, text.to_string()));
+        }
+        // Righe dell'albero con il nome tagliato dalla larghezza della colonna: il nome intero.
+        if let Some(hit) = self.explorer.tree_tooltip_at(x, y, &|s| self.renderer.etext_width(s)) {
+            return Some(hit);
         }
         // Colonna sinistra: «+» e «/» nella riga WORKSPACE (o striscia compressa), selettore e «×».
         let l = self.ws_label_rect();
