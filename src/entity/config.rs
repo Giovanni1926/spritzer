@@ -51,6 +51,12 @@ pub struct Config {
     /// Controllo periodico di una nuova versione di spritzer (src/boundary/system/update.rs).
     #[serde(default = "yes")]
     pub update_check: bool,
+    /// Suggerimenti una tantum (src/entity/onboarding.rs).
+    #[serde(default = "yes")]
+    pub hints: bool,
+    /// Id dei suggerimenti già visti (src/entity/onboarding.rs); assente dal file se vuoto.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hints_seen: Vec<String>,
     /// Riga di comando della shell. Vuota = `pwsh.exe` se è nel PATH, altrimenti `powershell.exe`.
     pub shell_command: String,
     /// Comando per le shell "Claude Code" (riga eseguita con cmd /c: vanno bene gli shim npm).
@@ -212,6 +218,8 @@ impl Default for Config {
             shift_enter: ShiftEnter::Auto,
             usage_bar: true,
             update_check: true,
+            hints: true,
+            hints_seen: Vec::new(),
             shell_command: String::new(),
             claude_command: "claude".into(),
             codex_command: "codex".into(),
@@ -403,6 +411,32 @@ mod tests {
         assert_eq!(letta.editor_encoding(), Encoding::Utf8);
         let senza: Config = toml::from_str("font_size = 12.0").unwrap();
         assert_eq!(senza.editor_encoding(), Encoding::fallback_default());
+    }
+
+    #[test]
+    fn hints_roundtrip_and_absent_by_default() {
+        // Di default i suggerimenti sono attivi e nessuno è visto.
+        assert!(Config::default().hints);
+        assert!(Config::default().hints_seen.is_empty());
+        assert!(toml::from_str::<Config>("").unwrap().hints);
+        assert!(toml::from_str::<Config>("").unwrap().hints_seen.is_empty());
+        // L'elenco dei visti non compare nel file finché è vuoto.
+        let s = toml::to_string_pretty(&Config::default()).unwrap();
+        assert!(!s.contains("hints_seen"));
+        assert!(s.contains("hints = true"));
+        // Spento rispettato.
+        let off: Config = toml::from_str("hints = false\n").unwrap();
+        assert!(!off.hints);
+        // Roundtrip con id dei suggerimenti salvati.
+        let mut c = Config::default();
+        c.hints_seen.push("first-agent".into());
+        c.hints_seen.push("first-split".into());
+        let s = toml::to_string_pretty(&c).unwrap();
+        assert!(s.contains("hints_seen"));
+        assert_eq!(toml::from_str::<Config>(&s).unwrap(), c);
+        let parsed: Config = toml::from_str("hints = false\nhints_seen = [\"env-restart\"]\n").unwrap();
+        assert!(!parsed.hints);
+        assert!(parsed.hints_seen.contains(&"env-restart".to_string()));
     }
 
     #[test]
