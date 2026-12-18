@@ -68,6 +68,7 @@ fn wake_code(w: Wake) -> usize {
         Wake::Files => 12,
         Wake::Index => 13,
         Wake::Search => 14,
+        Wake::Integrations => 15,
     }
 }
 
@@ -88,6 +89,7 @@ fn wake_from(code: usize) -> Option<Wake> {
         12 => Wake::Files,
         13 => Wake::Index,
         14 => Wake::Search,
+        15 => Wake::Integrations,
         _ => return None,
     })
 }

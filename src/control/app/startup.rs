@@ -134,6 +134,8 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
         crate::boundary::system::sql::init(waker.clone());
         // Subagent di Claude Code: thread che legge i transcript dei pane osservati.
         crate::boundary::system::subagents::init(waker.clone());
+        // Controlli dello stato delle integrazioni (categoria «Integrazioni», #31).
+        crate::boundary::system::integrations::init(waker.clone());
         browser::set_notify(Box::new(move || waker.wake(Wake::Browser)));
         // Ponte locale per `spritzer.exe mcp` (agenti che comandano il browser).
         crate::boundary::cli::mcp::serve();
