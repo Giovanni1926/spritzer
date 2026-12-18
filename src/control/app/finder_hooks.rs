@@ -106,10 +106,14 @@ impl App {
     pub(super) fn finders_wake(&mut self, w: Wake) {
         match w {
             Wake::Index => {
-                self.index_wake();
-                self.ff_index_changed();
+                let badge = self.index_wake();
+                let list = self.ff_index_changed();
+                if !badge && !list {
+                    return;
+                }
             }
             Wake::Search => {
+                self.ff_list_wake();
                 self.ff_search_wake();
                 self.tf_search_wake();
                 self.sym_search_wake();

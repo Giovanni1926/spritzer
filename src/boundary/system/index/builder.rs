@@ -3,11 +3,16 @@
 //! `SpxData` (la scrittura con `store::write_atomic` la fa il chiamante). Interrompibile in ogni
 //! momento; avanzamento con `progress(fatti, totali)`.
 //!
+//! Con [`build_resumable`] la prima indicizzazione salva ogni tanto un checkpoint (`.spx.part`,
+//! stesso formato, i file non ancora letti con dimensione [`NOT_READ`]) e alla ripartenza
+//! dell'app riprende da lì: su 80 000 file con l'antivirus la prima indicizzazione dura mezz'ora
+//! e ricominciarla a ogni riavvio la renderebbe infinita.
+//!
 //! Ondata 2, agente 2b.
 
 use super::store;
 use crate::boundary::platform::os::set_low_priority;
-use crate::entity::index::spx::SpxData;
+use crate::entity::index::spx::{self, SpxData};
 use crate::entity::index::{facts, DefLoc, FileEntry, FileFacts, FileId, BUCKET_SHIFT, MAX_FILE_BYTES};
 use std::collections::HashMap;
 use std::io::Read;
@@ -20,6 +25,11 @@ use std::time::{Duration, Instant};
 const BATCH: usize = 16;
 /// Ogni quanto un worker in pausa guarda se ripartire.
 const PAUSE_POLL: Duration = Duration::from_millis(100);
+/// Dimensione dei file non ancora letti in un checkpoint: nessun file vero la ha, quindi alla
+/// ripresa non coincide mai con quella sul disco e il file si legge.
+pub const NOT_READ: u64 = u64::MAX;
+/// Intervallo minimo fra due checkpoint; si allunga se scriverli costa (al più ~1/10 del tempo).
+const CHECKPOINT_GAP: Duration = Duration::from_secs(30);
 
 /// Accumulatore a mappe: costruisce le liste di `SpxData` senza inserimenti in mezzo ai vettori.
 #[derive(Default)]
@@ -49,6 +59,11 @@ impl Acc {
                 v.push(bucket);
             }
         }
+    }
+
+    /// Il contrario di [`Acc::into_data`] (le chiavi di `data` sono già uniche).
+    fn from_data(data: SpxData) -> Acc {
+        Acc { defs: data.defs.into_iter().collect(), ids: data.ids.into_iter().collect(), tris: data.trigrams.into_iter().collect() }
     }
 
     fn into_data(self, root: String, files: Vec<FileEntry>) -> SpxData {
@@ -92,12 +107,35 @@ fn read_facts(path: &Path, entry: &FileEntry, buf: &mut Vec<u8>) -> Option<FileF
 /// Finché `paused` è vero i worker aspettano fra un file e l'altro (senza leggere né consumare
 /// CPU); l'annullamento vale anche in pausa.
 pub fn build(root: &Path, files: Vec<FileEntry>, cancel: &AtomicBool, paused: &AtomicBool, progress: &dyn Fn(u32, u32)) -> Option<SpxData> {
+    build_resumable(root, files, cancel, paused, progress, None)
+}
+
+/// Come [`build`], con un checkpoint in `part`: se c'è (di una costruzione interrotta) i file
+/// già letti e non cambiati (stessi dimensione e data) si prendono da lì; durante il lavoro lo si
+/// riscrive ogni [`CHECKPOINT_GAP`] o più, quando si entra in pausa e all'annullamento. Il
+/// chiamante lo cancella dopo aver scritto l'indice finito.
+pub fn build_resumable(
+    root: &Path,
+    files: Vec<FileEntry>,
+    cancel: &AtomicBool,
+    paused: &AtomicBool,
+    progress: &dyn Fn(u32, u32),
+    part: Option<&Path>,
+) -> Option<SpxData> {
     let total = files.len();
+    let key = store::root_key(root);
+    let (mut acc, mut read) = part.and_then(|p| resume(p, root, &files)).unwrap_or_else(|| (Acc::default(), vec![false; total]));
+    let todo: Vec<usize> = (0..total).filter(|&i| !read[i]).collect();
+    let mut done = total - todo.len();
+    if done > 0 {
+        progress(done as u32, total as u32);
+    }
     let next = AtomicUsize::new(0);
-    let mut acc = Acc::default();
     let mut cancelled = false;
+    let mut ck = Checkpoint { last: Instant::now(), gap: CHECKPOINT_GAP, dirty: false, saved_in_pause: false };
     {
         let files = &files;
+        let todo = &todo;
         let next = &next;
         let (tx, rx) = mpsc::sync_channel::<(usize, Option<FileFacts>)>(256);
         std::thread::scope(|s| {
@@ -108,17 +146,18 @@ pub fn build(root: &Path, files: Vec<FileEntry>, cancel: &AtomicBool, paused: &A
                     let mut buf: Vec<u8> = Vec::new();
                     loop {
                         let start = next.fetch_add(BATCH, Ordering::Relaxed);
-                        if start >= files.len() {
+                        if start >= todo.len() {
                             return;
                         }
-                        let end = (start + BATCH).min(files.len());
-                        for (i, entry) in files.iter().enumerate().take(end).skip(start) {
+                        let end = (start + BATCH).min(todo.len());
+                        for &i in &todo[start..end] {
                             while paused.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
                                 std::thread::sleep(PAUSE_POLL);
                             }
                             if cancel.load(Ordering::Relaxed) {
                                 return;
                             }
+                            let entry = &files[i];
                             let f = read_facts(&root.join(&entry.path), entry, &mut buf);
                             if tx.send((i, f)).is_err() {
                                 return;
@@ -128,7 +167,6 @@ pub fn build(root: &Path, files: Vec<FileEntry>, cancel: &AtomicBool, paused: &A
                 });
             }
             drop(tx);
-            let mut done = 0usize;
             let mut last = Instant::now();
             loop {
                 if cancel.load(Ordering::Relaxed) {
@@ -140,13 +178,33 @@ pub fn build(root: &Path, files: Vec<FileEntry>, cancel: &AtomicBool, paused: &A
                         if let Some(f) = f {
                             acc.add(i as FileId, &f);
                         }
+                        read[i] = true;
+                        ck.dirty = true;
                         done += 1;
                         if last.elapsed() >= Duration::from_millis(100) {
                             progress(done as u32, total as u32);
                             last = Instant::now();
                         }
+                        if let Some(p) = part
+                            && ck.last.elapsed() >= ck.gap
+                        {
+                            ck.save(&mut acc, &key, files, &read, p);
+                        }
                     }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        // In pausa: un checkpoint, così chi chiude l'app in pausa non perde niente.
+                        if paused.load(Ordering::Relaxed) {
+                            if let Some(p) = part
+                                && ck.dirty
+                                && !ck.saved_in_pause
+                            {
+                                ck.save(&mut acc, &key, files, &read, p);
+                                ck.saved_in_pause = true;
+                            }
+                        } else {
+                            ck.saved_in_pause = false;
+                        }
+                    }
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
@@ -158,10 +216,59 @@ pub fn build(root: &Path, files: Vec<FileEntry>, cancel: &AtomicBool, paused: &A
         }
     }
     if cancelled {
+        if let Some(p) = part
+            && ck.dirty
+        {
+            ck.save(&mut acc, &key, &files, &read, p);
+        }
         return None;
     }
     progress(total as u32, total as u32);
-    Some(acc.into_data(store::root_key(root), files))
+    Some(acc.into_data(key, files))
+}
+
+/// Quando riscrivere il checkpoint.
+struct Checkpoint {
+    last: Instant,
+    gap: Duration,
+    /// File letti dopo l'ultimo checkpoint.
+    dirty: bool,
+    saved_in_pause: bool,
+}
+
+impl Checkpoint {
+    /// Scrive in `path` i fatti raccolti finora (i file non letti con dimensione [`NOT_READ`]).
+    /// Se scriverlo costa, il prossimo si allontana: al più ~1/10 del tempo va nei checkpoint
+    /// (mentre si scrive i worker si fermano a canale pieno).
+    fn save(&mut self, acc: &mut Acc, key: &str, files: &[FileEntry], read: &[bool], path: &Path) {
+        let t = Instant::now();
+        let part_files: Vec<FileEntry> =
+            files.iter().zip(read).map(|(f, r)| if *r { f.clone() } else { FileEntry { size: NOT_READ, ..f.clone() } }).collect();
+        let data = std::mem::take(acc).into_data(key.to_string(), part_files);
+        let _ = store::write_atomic(path, &mut |w| spx::write(&data, &mut &mut *w));
+        *acc = Acc::from_data(data);
+        self.gap = CHECKPOINT_GAP.max(t.elapsed() * 10);
+        self.last = Instant::now();
+        self.dirty = false;
+    }
+}
+
+/// Riprende dal checkpoint `part`: i fatti dei file letti e non cambiati, rimappati sull'elenco
+/// `files`, e quali file sono già fatti. `None` se non c'è, non è leggibile o non serve a niente.
+fn resume(part: &Path, root: &Path, files: &[FileEntry]) -> Option<(Acc, Vec<bool>)> {
+    let old = store::open(part, root).ok()?.read_all().ok()?;
+    let read: Vec<bool> = {
+        let known: HashMap<&str, &FileEntry> = old.files.iter().filter(|e| e.size != NOT_READ).map(|e| (e.path.as_str(), e)).collect();
+        files.iter().map(|f| known.get(f.path.as_str()).is_some_and(|o| o.size == f.size && o.mtime == f.mtime)).collect()
+    };
+    if !read.contains(&true) {
+        return None;
+    }
+    // Gli altri file (mai letti o cambiati) si tolgono e si rileggono.
+    let stale: Vec<(String, Option<FileFacts>)> =
+        files.iter().zip(&read).filter(|(_, r)| !**r).map(|(f, _)| (f.path.clone(), None)).collect();
+    let data = merge(old, files.to_vec(), stale);
+    Some((Acc::from_data(data), read))
 }
 
 /// Fonde un indice esistente con i fatti ricalcolati (`changed`: per percorso, `None` = file
@@ -350,6 +457,55 @@ mod tests {
         let paused = AtomicBool::new(true);
         let cancel = AtomicBool::new(true);
         assert!(build(&dir, setup(&dir), &cancel, &paused, &|_, _| {}).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resume_from_checkpoint_reads_only_what_is_missing() {
+        let dir = tmpdir("resume");
+        let files = setup(&dir);
+        let part = dir.join("x.spx.part");
+        let key = store::root_key(&dir);
+        // Checkpoint finto: a.rs letto (con fatti diversi dal file vero, per vedere che non si
+        // rilegge), b.py letto ma poi cambiato (data diversa), il resto non letto.
+        let mut acc = Acc::default();
+        acc.add(0, &facts::extract(Lang::Rust, "fn Ghost() {}\n"));
+        acc.add(1, &facts::extract(Lang::Python, "def stale():\n    pass\n"));
+        let read = [true, true, false, false, false, false];
+        let mut old = files.clone();
+        old[1].mtime = 99;
+        let mut ck = Checkpoint { last: Instant::now(), gap: CHECKPOINT_GAP, dirty: true, saved_in_pause: false };
+        ck.save(&mut acc, &key, &old, &read, &part);
+        let seen = std::sync::Mutex::new(Vec::new());
+        let (cancel, paused) = (AtomicBool::new(false), AtomicBool::new(false));
+        let data = build_resumable(&dir, files.clone(), &cancel, &paused, &|d, t| seen.lock().unwrap().push((d, t)), Some(&part)).unwrap();
+        sorted_ok(&data);
+        assert_eq!(data.files, files);
+        let names: Vec<&str> = data.defs.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(names.contains(&"Ghost") && !names.contains(&"Alpha"), "a.rs dal checkpoint: {names:?}");
+        assert!(names.contains(&"beta") && !names.contains(&"stale"), "b.py riletto: {names:?}");
+        // L'avanzamento parte dal file già fatto.
+        assert_eq!(seen.lock().unwrap().first(), Some(&(1, 6)));
+        // Annullando, il checkpoint resta con quello che c'era.
+        let cancel = AtomicBool::new(true);
+        assert!(build_resumable(&dir, files.clone(), &cancel, &paused, &|_, _| {}, Some(&part)).is_none());
+        assert!(resume(&part, &dir, &files).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn checkpoint_marks_unread_files() {
+        let dir = tmpdir("ckpt");
+        let files = setup(&dir);
+        let part = dir.join("y.spx.part");
+        let mut acc = Acc::default();
+        let mut ck = Checkpoint { last: Instant::now(), gap: CHECKPOINT_GAP, dirty: true, saved_in_pause: false };
+        ck.save(&mut acc, &store::root_key(&dir), &files, &[false; 6], &part);
+        assert!(!ck.dirty && ck.gap >= CHECKPOINT_GAP);
+        let r = store::open(&part, &dir).unwrap();
+        assert!(r.files().iter().all(|f| f.size == NOT_READ));
+        // Niente di letto: non serve riprendere.
+        assert!(resume(&part, &dir, &files).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

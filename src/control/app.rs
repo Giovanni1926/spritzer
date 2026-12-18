@@ -579,6 +579,7 @@ impl Handler for App {
             Event::Timer(ssh_upload::TICK_TIMER) => self.upload_tick(),
             Event::Timer(selection::SEL_TIMER) => self.selection_tick(),
             Event::Timer(tooltip::TIP_TIMER) => self.tooltip_timer(),
+            Event::Timer(file_finder_glue::TEXT_TIMER) => self.ff_text_timer(),
             Event::Timer(_) => return Reply::Default,
             Event::Hook { pane, sig } => self.on_hook(pane, sig),
             Event::Launch(json) => self.on_launch(&json),

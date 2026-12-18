@@ -915,12 +915,17 @@ fn job_build(slot: Arc<Slot>, spx: Option<PathBuf>, files: Option<Vec<FileEntry>
         slot.update(|_, s| s.state = IndexState::Building { done, total });
         notifier.poke();
     };
-    let built = builder::build(&slot.root, files.clone(), &slot.cancel, paused, &progress).filter(|_| !slot.cancelled());
+    // Checkpoint della costruzione: se l'app si chiude a metà, alla riapertura si riprende da lì.
+    let part = store::part_path(&spx);
+    let built = builder::build_resumable(&slot.root, files.clone(), &slot.cancel, paused, &progress, Some(&part)).filter(|_| !slot.cancelled());
     let Some(data) = built else {
         let _ = tx.send(Cmd::Aborted(slot));
         return;
     };
     let result = write_spx(&spx, &data).map(|_| Some(Arc::new(data.files)));
+    if result.is_ok() {
+        let _ = std::fs::remove_file(&part);
+    }
     let _ = tx.send(Cmd::Built { slot, result, now: files });
 }
 

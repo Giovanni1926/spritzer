@@ -97,6 +97,19 @@ fn percent(frac: f32) -> String {
     format!("{}%", (frac * 100.0).floor() as u32)
 }
 
+/// Quello che dell'indicatore si vede: tipo di stato e percentuale (o file trovati). Due stati
+/// con lo stesso valore si disegnano uguali.
+fn visible(state: &IndexState) -> (u8, u32) {
+    match state {
+        IndexState::Absent => (0, 0),
+        IndexState::Discovering { found } => (1, *found),
+        IndexState::Building { .. } => (2, progress(state).map_or(0, |f| (f * 100.0).floor() as u32)),
+        IndexState::Updating { .. } => (3, 0),
+        IndexState::Ready => (4, 0),
+        IndexState::Error(_) => (5, 0),
+    }
+}
+
 /// Testo del tooltip per lo stato dato.
 fn tip_text(state: &IndexState, name: &str) -> String {
     let head = match state {
@@ -141,13 +154,15 @@ impl App {
         self.idx.active = active;
     }
 
-    /// `Wake::Index`: stato o avanzamento cambiato.
-    pub(super) fn index_wake(&mut self) {
-        // Il disegno ricalcola l'indicatore: qui basta sapere se lo stato visibile è cambiato
-        // (`finders_wake` invalida comunque; niente lavoro in più).
-        if let Some(root) = self.idx.active.as_deref() {
-            self.idx.seen = self.idx.registry.state(Path::new(root));
-        }
+    /// `Wake::Index`: stato o avanzamento cambiato. Vero se l'indicatore cambia a schermo: durante
+    /// la costruzione i risvegli arrivano ogni 100 ms, ma la percentuale cambia ogni qualche
+    /// secondo, e ridisegnare tutta la finestra a ogni risveglio rallenta l'interfaccia.
+    pub(super) fn index_wake(&mut self) -> bool {
+        let Some(root) = self.idx.active.as_deref() else { return false };
+        let now = self.idx.registry.state(Path::new(root));
+        let changed = visible(&now) != visible(&self.idx.seen);
+        self.idx.seen = now;
+        changed
     }
 
     /// Timer dei cambiamenti sul disco (`FS_TIMER`): cambiamenti all'indice del workspace attivo.

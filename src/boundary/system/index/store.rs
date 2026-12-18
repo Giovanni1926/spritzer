@@ -1,7 +1,8 @@
 //! Dove vivono gli indici e come si aprono: `%LOCALAPPDATA%\spritzer\index\<hash16>.spx`, con
 //! `hash16` = primi 16 caratteri esadecimali dello SHA-256 del percorso canonico della cartella
 //! del workspace (minuscolo su Windows). Scrittura atomica (`.spx.tmp` + `rename`), lettura a
-//! pagine, pulizia dei file vecchi (`lifecycle::STALE_DAYS`).
+//! pagine, pulizia dei file vecchi (`lifecycle::STALE_DAYS`). Accanto, durante la prima
+//! costruzione, il checkpoint `<hash16>.spx.part` (`builder::build_resumable`).
 //!
 //! Ondata 2, agente 2a.
 
@@ -59,6 +60,13 @@ pub fn open(path: &Path, root: &Path) -> Result<SpxReader<BufReader<File>>, SpxE
     Ok(reader)
 }
 
+/// Checkpoint della costruzione dell'indice `spx` (stesso formato).
+pub fn part_path(spx: &Path) -> PathBuf {
+    let mut s = spx.as_os_str().to_owned();
+    s.push(".part");
+    PathBuf::from(s)
+}
+
 fn tmp_path(path: &Path) -> PathBuf {
     let mut s = path.as_os_str().to_owned();
     s.push(".tmp");
@@ -83,7 +91,7 @@ pub fn write_atomic(path: &Path, write: &mut dyn FnMut(&mut dyn io::Write) -> io
     res
 }
 
-/// Cancella i `.spx` (e i `.tmp` rimasti) non usati da `stale_days`.
+/// Cancella i `.spx` e i checkpoint `.part` non usati da `stale_days` (e i `.tmp` rimasti).
 ///
 /// "Ultimo uso" = il più recente fra data di accesso e di modifica (l'accesso può essere
 /// disattivato dal sistema, la modifica no). Non si cancellano gli indici di cartelle che
@@ -97,7 +105,7 @@ pub fn cleanup(dir: &Path, stale_days: u64) {
         let name = e.file_name().to_string_lossy().to_lowercase();
         if name.ends_with(".tmp") {
             let _ = fs::remove_file(&p);
-        } else if name.ends_with(".spx") {
+        } else if name.ends_with(".spx") || name.ends_with(".spx.part") {
             let Ok(md) = e.metadata() else { continue };
             let used = [md.modified().ok(), md.accessed().ok()].into_iter().flatten().max();
             if used.is_some_and(|u| now.duration_since(u).is_ok_and(|age| age > limit)) {

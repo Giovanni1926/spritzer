@@ -1,36 +1,50 @@
 //! Cerca (docs/PIANO-RICERCA-E-INDICE.md §5.A): doppio `Shift` (`entity::index::double_shift`)
 //! o azione `find-file` aprono `boundary::ui::file_finder`, una lista in due sezioni:
 //! - **file**: dai file dell'indice del workspace attivo (`Snapshot::files`, parziale finché la
-//!   scoperta è in corso) più i documenti non salvati, ordinati con `entity::index::fuzzy`;
+//!   scoperta è in corso) più i documenti non salvati, ordinati con `entity::index::fuzzy`; oltre
+//!   [`SYNC_FILES`] file la classifica si calcola su un thread a parte ([`ListWorker`]): su
+//!   100 000 file costa centinaia di ms e sul thread della UI bloccherebbe la digitazione;
 //! - **testo nei file**: da [`MIN_TEXT`] caratteri parte anche una ricerca nel testo
 //!   (`IndexRegistry::search`, sottostringa senza distinguere le maiuscole, file non salvati
 //!   compresi) i cui risultati arrivano con `Wake::Search` e si raggruppano per file (occorrenze
-//!   e prima riga trovata).
+//!   e prima riga trovata). La ricerca parte dopo una pausa nella digitazione ([`TEXT_TIMER`]):
+//!   finché l'indice non è pronto ognuna legge tutti i file del workspace.
 //!
 //! `Invio` apre il file nell'editor (o attiva la tab); dal testo, alla prima occorrenza.
 //!
 //! Agganci chiamati da `finder_hooks.rs`. Ondata 3, agente 3b.
 
 use super::App;
-use crate::boundary::system::index::{Found, SearchHandle, SearchRequest};
+use crate::boundary::system::index::{Found, SearchHandle, SearchRequest, Snapshot};
 use crate::boundary::ui::file_finder::{FileFinder, FinderEvent, FinderItem, Pick, TextItem, TextState};
 use crate::boundary::ui::text_finder::hit_span;
 use crate::control::input::CursorKind;
-use crate::control::input::MouseButton;
+use crate::control::input::{MouseButton, Wake, Waker};
 use crate::entity::index::double_shift::{DoubleShift, Input};
 use crate::entity::index::{IndexState, SearchOpts};
 use crate::entity::index::fuzzy;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Voci mostrate al più.
 const LIMIT: usize = 100;
+/// Fino a questi file l'elenco si calcola subito, sul thread della UI (pochi ms); oltre, su
+/// [`ListWorker`].
+const SYNC_FILES: usize = 5_000;
 /// Caratteri minimi per cercare anche nel testo: con meno non ci sono trigrammi e si
 /// leggerebbero tutti i file del workspace.
 pub(super) const MIN_TEXT: usize = 3;
 /// Tetto alle occorrenze della ricerca nel testo.
 const MAX_TEXT_HITS: usize = 2_000;
+/// Timer della ricerca nel testo: parte quando si smette di scrivere.
+pub(super) const TEXT_TIMER: usize = 0x5F46;
+/// Pausa nella digitazione prima della ricerca nel testo, con l'indice pronto e senza.
+const TEXT_DELAY_MS: u32 = 120;
+const TEXT_DELAY_DUMB_MS: u32 = 350;
 const VK_SHIFT: u16 = 0x10;
 const VK_LSHIFT: u16 = 0xA0;
 const VK_RSHIFT: u16 = 0xA1;
@@ -46,6 +60,12 @@ pub(super) struct FileFinderUi {
     root: PathBuf,
     /// L'ultimo elenco era parziale (scoperta dei file in corso).
     partial: bool,
+    /// File dell'indice usati per l'ultimo elenco (per ricalcolarlo solo se crescono).
+    listed: usize,
+    /// Thread degli elenchi grandi (creato al primo uso).
+    worker: Option<ListWorker>,
+    /// Generazione dell'ultimo elenco chiesto: i risultati più vecchi si scartano.
+    round: u64,
     /// Ricerca nel testo in corso.
     handle: Option<SearchHandle>,
     /// Risultati nel testo raggruppati per file.
@@ -61,6 +81,9 @@ impl Default for FileFinderUi {
             origins: Vec::new(),
             root: PathBuf::new(),
             partial: false,
+            listed: 0,
+            worker: None,
+            round: 0,
             handle: None,
             texts: TextHits::default(),
         }
@@ -70,6 +93,63 @@ impl Default for FileFinderUi {
 impl FileFinderUi {
     fn now_ms(&self) -> u64 {
         self.start.elapsed().as_millis() as u64
+    }
+}
+
+/// Elenco da calcolare su [`ListWorker`].
+struct ListReq {
+    round: u64,
+    query: String,
+    snap: Option<Arc<Snapshot>>,
+    docs: Vec<DocRef>,
+}
+
+/// Thread che calcola gli elenchi grandi. Tiene solo l'ultima richiesta: quelle superate da una
+/// più nuova si saltano o si interrompono a metà (`latest`). Il risultato si prende con
+/// `Wake::Search`.
+pub(super) struct ListWorker {
+    tx: Sender<ListReq>,
+    latest: Arc<AtomicU64>,
+    done: Arc<Mutex<Option<(u64, List)>>>,
+}
+
+impl ListWorker {
+    fn new(waker: Waker) -> Option<Self> {
+        let (tx, rx) = mpsc::channel::<ListReq>();
+        let latest = Arc::new(AtomicU64::new(0));
+        let done: Arc<Mutex<Option<(u64, List)>>> = Arc::new(Mutex::new(None));
+        let (l, d) = (latest.clone(), done.clone());
+        std::thread::Builder::new()
+            .name("file-finder".into())
+            .spawn(move || {
+                while let Ok(mut req) = rx.recv() {
+                    while let Ok(newer) = rx.try_recv() {
+                        req = newer;
+                    }
+                    let stale = || l.load(Ordering::Relaxed) != req.round;
+                    if stale() {
+                        continue;
+                    }
+                    let disk: Vec<&str> = req.snap.as_ref().map(|s| s.files.iter().map(|f| f.path.as_str()).collect()).unwrap_or_default();
+                    let list = build_list_until(&req.query, &disk, &req.docs, &stale);
+                    if stale() {
+                        continue;
+                    }
+                    *d.lock().unwrap_or_else(|e| e.into_inner()) = Some((req.round, list));
+                    waker.wake(Wake::Search);
+                }
+            })
+            .ok()?;
+        Some(Self { tx, latest, done })
+    }
+
+    fn ask(&self, req: ListReq) -> bool {
+        self.latest.store(req.round, Ordering::Relaxed);
+        self.tx.send(req).is_ok()
+    }
+
+    fn take(&self) -> Option<(u64, List)> {
+        self.done.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 }
 
@@ -163,10 +243,17 @@ pub(super) fn rel_label(root: &Path, path: &Path) -> Option<String> {
     }
 }
 
+fn fold(c: char) -> char {
+    if c.is_ascii() { c.to_ascii_lowercase() } else { c.to_lowercase().next().unwrap_or(c) }
+}
+
 /// Scarto veloce come in `fuzzy::rank` (sottosequenza, senza distinguere le maiuscole).
 fn passes(token: &str, path: &str) -> bool {
-    let mut it = path.chars().flat_map(char::to_lowercase);
-    token.chars().flat_map(char::to_lowercase).all(|c| it.any(|p| p == c))
+    let mut it = path.chars();
+    token.chars().all(|q| {
+        let q = fold(q);
+        it.any(|c| fold(c) == q)
+    })
 }
 
 /// Costruisce l'elenco: i documenti non salvati prima (con query vuota restano in cima), poi i file
@@ -174,20 +261,41 @@ fn passes(token: &str, path: &str) -> bool {
 /// il numero di candidati che passano lo scarto veloce per sottosequenza: può superare di poco le
 /// voci davvero punteggiate, ma costa meno della classifica stessa.
 pub(super) fn build_list(query: &str, disk: &[&str], docs: &[DocRef]) -> List {
+    build_list_until(query, disk, docs, &|| false)
+}
+
+/// [`build_list`] interrompibile: se `stop` diventa vero il risultato è incompleto (da scartare).
+/// Prima lo scarto veloce (che dà il totale), poi la classifica sui soli candidati rimasti.
+fn build_list_until(query: &str, disk: &[&str], docs: &[DocRef], stop: &dyn Fn() -> bool) -> List {
     let n_docs = docs.len();
     let mut cands: Vec<&str> = Vec::with_capacity(disk.len() + n_docs);
     cands.extend(docs.iter().map(|d| d.label.as_str()));
+    let files: Vec<&str> = docs.iter().filter(|d| d.is_file).map(|d| d.label.as_str()).collect();
     for p in disk {
-        if docs.iter().any(|d| d.is_file && d.label.eq_ignore_ascii_case(p)) {
+        if !files.is_empty() && files.iter().any(|f| f.eq_ignore_ascii_case(p)) {
             continue;
         }
         cands.push(p);
     }
     let empty = query.split_whitespace().next().is_none();
-    let total = if empty { cands.len() } else { cands.iter().filter(|p| query.split_whitespace().all(|t| passes(t, p))).count() };
-    let mut out = List { total, ..List::default() };
-    for m in fuzzy::rank(query, cands.iter().copied(), LIMIT) {
-        let i = m.index as usize;
+    // Indici (in `cands`) dei candidati che passano lo scarto veloce.
+    let kept: Vec<u32> = if empty {
+        (0..cands.len() as u32).collect()
+    } else {
+        let mut kept = Vec::new();
+        for (i, p) in cands.iter().enumerate() {
+            if i % 4096 == 0 && stop() {
+                return List::default();
+            }
+            if query.split_whitespace().all(|t| passes(t, p)) {
+                kept.push(i as u32);
+            }
+        }
+        kept
+    };
+    let mut out = List { total: kept.len(), ..List::default() };
+    for m in fuzzy::rank(query, kept.iter().map(|&i| cands[i as usize]), LIMIT) {
+        let i = kept[m.index as usize] as usize;
         let label = cands[i].to_string();
         if i < n_docs {
             out.origins.push(Origin::Doc(docs[i].path.clone()));
@@ -221,13 +329,43 @@ impl App {
         // Parziale solo durante la scoperta: durante la costruzione l'elenco dei file è già
         // completo (e ricalcolarlo a ogni avanzamento riporterebbe la scelta in cima).
         let partial = snap.as_ref().is_none_or(|s| matches!(s.state, IndexState::Discovering { .. }));
+        let n = snap.as_ref().map_or(0, |s| s.files.len());
+        self.ff.partial = partial;
+        self.ff.listed = n;
+        self.ff.round += 1;
+        // Con la query vuota non c'è classifica: si prendono i primi file, subito.
+        if n > SYNC_FILES && !query.trim().is_empty() {
+            if self.ff.worker.is_none() {
+                self.ff.worker = ListWorker::new(self.win.waker());
+            }
+            let req = ListReq { round: self.ff.round, query: query.clone(), snap: snap.clone(), docs: docs.clone() };
+            if self.ff.worker.as_ref().is_some_and(|w| w.ask(req)) {
+                // L'elenco arriva con `Wake::Search`; intanto resta quello vecchio.
+                return;
+            }
+        }
         let disk: Vec<&str> = snap.as_ref().map(|s| s.files.iter().map(|f| f.path.as_str()).collect()).unwrap_or_default();
         let list = build_list(&query, &disk, &docs);
+        self.ff_apply(list);
+    }
+
+    /// Mostra un elenco calcolato.
+    fn ff_apply(&mut self, list: List) {
         self.ff.origins = list.origins;
-        self.ff.partial = partial;
+        let partial = self.ff.partial;
         if let Some(p) = self.ff.popup.as_mut() {
             p.set_items(list.items, list.total, partial);
         }
+    }
+
+    /// `Wake::Search`: elenco pronto su [`ListWorker`]. Vero se è cambiato.
+    pub(super) fn ff_list_wake(&mut self) -> bool {
+        let Some((round, list)) = self.ff.worker.as_ref().and_then(ListWorker::take) else { return false };
+        if round != self.ff.round || self.ff.popup.is_none() {
+            return false;
+        }
+        self.ff_apply(list);
+        true
     }
 
     pub(super) fn open_file_finder(&mut self) {
@@ -246,6 +384,35 @@ impl App {
         self.ff.popup = None;
         self.ff.handle = None;
         self.ff.texts = TextHits::default();
+        self.win.kill_timer(TEXT_TIMER);
+    }
+
+    /// La query è cambiata: la ricerca nel testo in corso si ferma e, con almeno [`MIN_TEXT`]
+    /// caratteri, la nuova parte dopo una pausa nella digitazione (più lunga finché l'indice non è
+    /// pronto, quando ogni ricerca legge tutti i file). Fino ad allora restano i risultati vecchi.
+    fn ff_text_schedule(&mut self) {
+        self.ff.handle = None;
+        if !self.ff_text_wanted() {
+            self.ff_text_search();
+            return;
+        }
+        let dumb = self.idx.registry.state(&self.ff.root).is_dumb();
+        self.win.set_timer(TEXT_TIMER, if dumb { TEXT_DELAY_DUMB_MS } else { TEXT_DELAY_MS });
+    }
+
+    /// [`TEXT_TIMER`]: parte la ricerca nel testo.
+    pub(super) fn ff_text_timer(&mut self) {
+        self.win.kill_timer(TEXT_TIMER);
+        if self.ff.popup.is_some() {
+            self.ff_text_search();
+            self.invalidate();
+        }
+    }
+
+    /// La query del popup è abbastanza lunga per cercare nel testo.
+    fn ff_text_wanted(&self) -> bool {
+        let n = self.ff.popup.as_ref().map_or(0, |p| p.query().trim().chars().count());
+        n >= MIN_TEXT && !self.ff.root.as_os_str().is_empty()
     }
 
     /// Annulla la ricerca nel testo in corso e, con almeno [`MIN_TEXT`] caratteri, ne avvia una
@@ -253,9 +420,10 @@ impl App {
     fn ff_text_search(&mut self) {
         self.ff.handle = None;
         self.ff.texts = TextHits::default();
+        self.win.kill_timer(TEXT_TIMER);
         let Some(query) = self.ff.popup.as_ref().map(|p| p.query().trim().to_string()) else { return };
         let root = self.ff.root.clone();
-        let state = if query.chars().count() < MIN_TEXT || root.as_os_str().is_empty() {
+        let state = if !self.ff_text_wanted() {
             TextState::Off
         } else {
             let unsaved = self.explorer.unsaved_docs(&root);
@@ -296,7 +464,7 @@ impl App {
             FinderEvent::Redraw => self.invalidate(),
             FinderEvent::QueryChanged => {
                 self.ff_refresh();
-                self.ff_text_search();
+                self.ff_text_schedule();
                 self.invalidate();
             }
             FinderEvent::Close => {
@@ -407,12 +575,19 @@ impl App {
         self.ff.popup.as_ref().map(|_| CursorKind::Arrow)
     }
 
-    /// Nuovi file nell'indice (`Wake::Index`): elenco da ricalcolare se il popup è aperto.
-    pub(super) fn ff_index_changed(&mut self) {
-        if self.ff.popup.is_some() && self.ff.partial {
-            self.ff_refresh();
-            self.invalidate();
+    /// `Wake::Index`: durante la scoperta l'elenco si ricalcola quando i file pubblicati crescono
+    /// (non a ogni risveglio: su 100 000 file ricalcolarlo costa). Vero se è cambiato.
+    pub(super) fn ff_index_changed(&mut self) -> bool {
+        if self.ff.popup.is_none() || !self.ff.partial {
+            return false;
         }
+        let snap = self.idx.registry.snapshot(&self.ff.root);
+        let same = snap.is_some_and(|s| matches!(s.state, IndexState::Discovering { .. }) && s.files.len() == self.ff.listed);
+        if same {
+            return false;
+        }
+        self.ff_refresh();
+        true
     }
 }
 
@@ -484,6 +659,34 @@ mod tests {
         assert_eq!(trim_line("  ab", 1, 3), (" ab".to_string(), (0, 2)));
         assert_eq!(trim_line("abc", 0, 3), ("abc".to_string(), (0, 3)));
         assert_eq!(trim_line("\tx", 1, 2), ("x".to_string(), (0, 1)));
+    }
+
+    #[test]
+    fn worker_delivers_only_the_latest_list() {
+        let (tx, rx) = std::sync::mpsc::channel::<Wake>();
+        let tx = Mutex::new(tx);
+        let w = ListWorker::new(Waker::new(move |k| {
+            let _ = tx.lock().unwrap().send(k);
+        }))
+        .unwrap();
+        let files: Vec<crate::entity::index::FileEntry> = (0..20_000)
+            .map(|i| crate::entity::index::FileEntry { path: format!("src/mod{i}/file.rs"), mtime: 0, size: 1, lang: crate::entity::text::syntax::Lang::Rust })
+            .collect();
+        let snap = Arc::new(Snapshot { files: Arc::new(files), ..Snapshot::default() });
+        for (round, q) in [(1, "mod1"), (2, "mod19999")] {
+            assert!(w.ask(ListReq { round, query: q.into(), snap: Some(snap.clone()), docs: Vec::new() }));
+        }
+        // Al più un risveglio per la richiesta superata (se era già finita): si guarda l'ultima.
+        let mut got = None;
+        while got.as_ref().is_none_or(|(r, _): &(u64, List)| *r != 2) {
+            assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap(), Wake::Search);
+            if let Some(d) = w.take() {
+                got = Some(d);
+            }
+        }
+        let (_, list) = got.unwrap();
+        assert_eq!(list.items[0].label, "src/mod19999/file.rs");
+        assert_eq!(list.total, 1);
     }
 
     #[test]

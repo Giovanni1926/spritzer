@@ -1,8 +1,10 @@
 //! Ricerca parallela interrompibile (piano §5.B.2 e §5.C): candidati da `entity::index::plan`,
-//! verifica esatta con `entity::text::search::Searcher` su un pool a priorità normale (buffer
-//! riusato da 64 KB per thread, binari e file oltre `MAX_FILE_BYTES` saltati, prefiltro sul file
-//! intero), documenti non salvati cercati in memoria al posto del disco, risultati a lotti ogni
-//! ~25 ms con `Wake::Search`. In *dumb mode* i candidati sono tutti i file della scoperta.
+//! verifica esatta con `entity::text::search::Searcher` su thread a priorità di CPU bassa (il
+//! thread della UI passa sempre avanti: in *dumb mode* una ricerca legge e verifica tutti i file),
+//! buffer riusato da 64 KB per thread, binari e file oltre `MAX_FILE_BYTES` saltati, prefiltro sul
+//! file intero; documenti non salvati cercati in memoria al posto del disco, risultati a lotti
+//! ogni ~100 ms con `Wake::Search` (ognuno ridisegna la finestra). In *dumb mode* i candidati
+//! sono tutti i file della scoperta.
 //!
 //! Ogni ricerca ha un thread `index-search` che sceglie i candidati (apre il `.spx` lì, mai sul
 //! thread della UI), verifica i documenti non salvati e poi distribuisce i file su worker con un
@@ -16,6 +18,7 @@
 //! Ondata 2, agente 2d.
 
 use super::{discover, store, Found, Progress, Published, SearchHandle, Slot, SearchRequest, SymbolQuery, SymbolRequest};
+use crate::boundary::platform::os::set_low_priority;
 use crate::control::input::{Wake, Waker};
 use crate::entity::index::plan::{self, Candidates, Lookup};
 use crate::entity::index::spx::{SpxError, SpxReader};
@@ -32,7 +35,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Intervallo minimo fra due `Wake::Search`.
-const WAKE_GAP: Duration = Duration::from_millis(25);
+const WAKE_GAP: Duration = Duration::from_millis(100);
 /// Lunghezza massima di `Hit::line_text` (byte).
 const PREVIEW: usize = 400;
 /// Buffer di lettura iniziale per worker.
@@ -140,7 +143,10 @@ pub(super) fn dispatcher() -> Option<Sender<Job>> {
         .spawn(move || {
             for job in rx {
                 // Se il thread non parte il lavoro si distrugge e `Ctx::drop` chiude la ricerca.
-                let _ = std::thread::Builder::new().name("index-search".into()).spawn(job);
+                let _ = std::thread::Builder::new().name("index-search".into()).spawn(move || {
+                    set_low_priority(true);
+                    job();
+                });
             }
         })
         .ok()?;
@@ -168,7 +174,10 @@ fn launch(waker: Waker, max_hits: usize, pool: Option<&Sender<Job>>, job: impl F
         None => Some(run),
     };
     if let Some(run) = run {
-        let _ = std::thread::Builder::new().name("index-search".into()).spawn(run);
+        let _ = std::thread::Builder::new().name("index-search".into()).spawn(move || {
+            set_low_priority(true);
+            run();
+        });
     }
     SearchHandle { cancel, progress }
 }
@@ -547,6 +556,7 @@ fn run(ctx: &Ctx, root: &Path, cands: Vec<Cand>, unsaved: Vec<UnsavedDoc>, m: &M
     std::thread::scope(|s| {
         for _ in 0..n {
             s.spawn(|| {
+                set_low_priority(true);
                 let mut buf: Vec<u8> = Vec::with_capacity(READ_BUF);
                 loop {
                     if ctx.stopped() {
