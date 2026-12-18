@@ -20,6 +20,14 @@ pub const DEFAULT_BATCH_SIZE: u32 = 100;
 /// Pausa predefinita fra un blocco e l'altro (ms).
 pub const DEFAULT_BATCH_PAUSE_MS: u32 = 0;
 
+/// Nome proposto per una connessione SQLite aperta dal file `path`: il nome del file senza
+/// estensione, oppure «SQLite» se manca.
+pub fn sqlite_file_title(path: &str) -> String {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or("").trim();
+    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s).trim();
+    if stem.is_empty() { "SQLite".to_string() } else { stem.to_string() }
+}
+
 /// Sezione `[sql]` di `config.toml`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -672,6 +680,20 @@ impl SqlConnection {
         } else {
             CliStatus::Eligible
         }
+    }
+
+    /// Connessione SQLite incorporata su un file: motore `sqlite`, nessun driver ODBC e nessuna
+    /// credenziale.
+    pub fn for_sqlite_file(name: &str, path: &str) -> SqlConnection {
+        let mut c = SqlConnection {
+            name: name.to_string(),
+            engine: Engine::Sqlite.profile().id.to_string(),
+            server: path.trim().to_string(),
+            auth: Auth::None,
+            ..Default::default()
+        };
+        c.options = c.profile().suggested.iter().map(|s| s.to_string()).collect();
+        c
     }
 
     /// Riassunto per menu e impostazioni: `utente@server:porta/database` o `DSN nome`.
@@ -1683,6 +1705,20 @@ mod tests {
 
     fn conn(driver: &str) -> SqlConnection {
         SqlConnection { name: "x".into(), driver: driver.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn sqlite_file_connection() {
+        assert_eq!(sqlite_file_title("C:\\dati\\app.db"), "app");
+        assert_eq!(sqlite_file_title("/tmp/clienti.sqlite3"), "clienti");
+        assert_eq!(sqlite_file_title("C:\\dati\\.db"), "SQLite");
+        assert_eq!(sqlite_file_title(""), "SQLite");
+        let c = SqlConnection::for_sqlite_file("app", "C:\\dati\\app.db");
+        assert_eq!(c.engine(), Engine::Sqlite);
+        assert_eq!(c.server, "C:\\dati\\app.db");
+        assert_eq!(c.auth, Auth::None);
+        assert!(c.driver.is_empty());
+        assert_eq!(c.connection_string(), "sqlite:C:\\dati\\app.db");
     }
 
     #[test]

@@ -46,6 +46,8 @@ pub enum Part {
     Add,
     Duplicate,
     Delete,
+    /// «Apri un file SQLite» nella schermata vuota.
+    OpenSqlite,
 }
 
 /// Cosa deve fare il chiamante.
@@ -61,8 +63,17 @@ pub enum ListAct {
     Add,
     Duplicate,
     Delete(usize),
+    /// Aprire un file SQLite come connessione.
+    OpenSqlite,
     /// Esc con la ricerca vuota: chiudere il pannello.
     Close,
+}
+
+/// Schermata vuota dell'elenco: che cosa serve e i pulsanti per iniziare.
+#[derive(Clone, Debug)]
+pub struct Empty {
+    pub text: String,
+    pub actions: Vec<(String, Part)>,
 }
 
 const SEARCH_H: f32 = 30.0;
@@ -109,6 +120,8 @@ pub struct ListLayout {
     pub rows: Vec<Rect>,
     pub buttons: Vec<(Part, Rect)>,
     pub content_h: f32,
+    /// L'elenco mostra la schermata vuota (testo e pulsanti al posto delle righe).
+    pub empty: bool,
 }
 
 impl ListLayout {
@@ -137,14 +150,16 @@ impl ListLayout {
 }
 
 /// `buttons`: con «Nuova», «Duplica», «Elimina» in fondo (gli editor delle connessioni; le
-/// categorie delle impostazioni generali non li hanno).
-pub fn layout(rows: &[Row], r: Rect, scroll: f32, buttons: bool, measure: &dyn Fn(&str) -> f32) -> ListLayout {
+/// categorie delle impostazioni generali non li hanno). `empty`: schermata vuota quando non ci
+/// sono voci (al posto dell'elenco e dei pulsanti in fondo).
+pub fn layout(rows: &[Row], r: Rect, scroll: f32, buttons: bool, empty: Option<&Empty>, measure: &dyn Fn(&str) -> f32) -> ListLayout {
     let search = Rect::new(r.x + 8.0, r.y + 8.0, r.w - 16.0, SEARCH_H);
-    let bar = if buttons { BAR_H } else { 0.0 };
+    let active = empty.is_some() && rows.iter().all(|row| row.key().is_none());
+    let bar = if buttons && !active { BAR_H } else { 0.0 };
     let view = Rect::new(r.x, search.y + SEARCH_H + 8.0, r.w, (r.h - SEARCH_H - 16.0 - bar).max(40.0));
     let mut y = view.y - scroll;
     let top = y;
-    let mut out = ListLayout { search, view, ..Default::default() };
+    let mut out = ListLayout { search, view, empty: active, ..Default::default() };
     for row in rows {
         let h = match row {
             Row::Header(_) => HEADER_H,
@@ -155,6 +170,19 @@ pub fn layout(rows: &[Row], r: Rect, scroll: f32, buttons: bool, measure: &dyn F
         y += h;
     }
     out.content_h = y - top + 4.0;
+    if active {
+        let e = empty.unwrap();
+        let tx = view.x + 14.0;
+        let maxw = (view.w - 28.0 - BAR).max(60.0);
+        let lines = wrap(&e.text, maxw, measure);
+        let mut by = view.y + 14.0 + lines.len() as f32 * 18.0 + 14.0;
+        for (label, p) in &e.actions {
+            let w = form::button_w(label, measure).min(maxw);
+            out.buttons.push((*p, Rect::new(tx, by, w, 30.0)));
+            by += 38.0;
+        }
+        return out;
+    }
     if !buttons {
         return out;
     }
@@ -274,6 +302,7 @@ impl ListState {
             Some(Part::Add) => ListAct::Add,
             Some(Part::Duplicate) => ListAct::Duplicate,
             Some(Part::Delete) => ListAct::Delete(self.sel),
+            Some(Part::OpenSqlite) => ListAct::OpenSqlite,
             None => ListAct::None,
         }
     }
@@ -328,9 +357,10 @@ impl ListState {
 
 /// Disegna la colonna. `focused`: la tastiera è nell'elenco (caret nella ricerca).
 /// `can_edit`: la voce selezionata si può duplicare ed eliminare. `texts`: segnaposto della
-/// ricerca e scritta dell'elenco vuoto (da tradurre).
+/// ricerca e scritta dell'elenco vuoto (da tradurre). `empty`: schermata vuota con testo e
+/// pulsanti.
 #[allow(clippy::too_many_arguments)]
-pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLayout, focused: bool, can_edit: bool, texts: (&str, &str)) {
+pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLayout, focused: bool, can_edit: bool, texts: (&str, &str), empty: Option<&Empty>) {
     // Ricerca.
     let s = lay.search;
     d.fill_round(s.x, s.y, s.w, s.h, 4.0, hex(t.bg));
@@ -359,8 +389,23 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
         let c = if st.hover == Some(Part::Clear) { t.fg } else { t.muted };
         d.ui_text("×", s.x + s.w - 20.0, s.y + 5.0, 16.0, 20.0, hex(c));
     }
-    // Righe.
+    // Righe (o schermata vuota).
     let v = lay.view;
+    if lay.empty
+        && let Some(e) = empty
+    {
+        let maxw = (v.w - 28.0 - BAR).max(60.0);
+        let measure = |s: &str| d.r.ui_text_width(s);
+        for (i, line) in wrap(&e.text, maxw, &measure).iter().enumerate() {
+            d.text(line, v.x + 14.0, v.y + 14.0 + i as f32 * 18.0, maxw, 18.0, hex(t.muted), Font::Ui);
+        }
+        for (k, (label, p)) in e.actions.iter().enumerate() {
+            let Some((_, r)) = lay.buttons.iter().find(|(q, _)| q == p) else { continue };
+            let style = if k == 0 { Style::Primary } else { Style::Normal };
+            form::draw_button(d, t, *r, label, style, true, st.hover == Some(*p), false);
+        }
+        return;
+    }
     d.push_clip(v.x, v.y, v.w, v.h);
     if !rows.iter().any(|r| r.key().is_some()) {
         d.ui_text(texts.1, v.x + 14.0, v.y + 10.0, v.w - 28.0, 20.0, hex(t.muted));
@@ -412,6 +457,7 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
         let (label, style, enabled) = match p {
             Part::Add => ("+ Nuova", Style::Primary, true),
             Part::Duplicate => ("Duplica", Style::Normal, can_edit),
+            Part::OpenSqlite => ("Apri un file SQLite", Style::Normal, can_edit),
             _ => ("Elimina", Style::Danger, can_edit),
         };
         form::draw_button(d, t, *r, label, style, enabled, st.hover == Some(*p) && enabled, false);
@@ -430,7 +476,7 @@ mod tests {
         assert_eq!(wrap("", 120.0, &measure), Vec::<String>::new());
         let rows = vec![Row::Item { key: 0, label: "x".into(), sub: "aaaa bbbb cccc".into(), swatch: None, icon: "", badge: None }];
         // Riga larga 108 → descrizione 90: «aaaa bbbb» (90) poi «cccc».
-        let lay = layout(&rows, Rect::new(0.0, 0.0, 116.0, 400.0), 0.0, false, &measure);
+        let lay = layout(&rows, Rect::new(0.0, 0.0, 116.0, 400.0), 0.0, false, None, &measure);
         assert_eq!(lay.rows[0].h, ITEM_H + SUB_LINE_H);
     }
 
@@ -470,14 +516,31 @@ mod tests {
         assert_eq!(plain.key(&r, 0x4E, true, false, false), ListAct::None);
         assert_eq!(plain.key(&r, 0x2E, false, false, false), ListAct::None);
         let m = |s: &str| s.chars().count() as f32 * 7.0;
-        assert!(layout(&r, Rect::new(0.0, 0.0, 240.0, 300.0), 0.0, false, &m).buttons.is_empty());
+        assert!(layout(&r, Rect::new(0.0, 0.0, 240.0, 300.0), 0.0, false, None, &m).buttons.is_empty());
+    }
+
+    #[test]
+    fn empty_state_has_actions() {
+        let m = |s: &str| s.chars().count() as f32 * 7.0;
+        let empty = Empty {
+            text: "Interroga i tuoi database dall'editor".into(),
+            actions: vec![("Aggiungi connessione".into(), Part::Add), ("Apri un file SQLite".into(), Part::OpenSqlite)],
+        };
+        let lay = layout(&[], Rect::new(0.0, 0.0, 240.0, 300.0), 0.0, true, Some(&empty), &m);
+        assert!(lay.empty);
+        assert_eq!(lay.buttons.len(), 2);
+        assert_eq!(lay.hit(&[], lay.buttons[0].1.x + 2.0, lay.buttons[0].1.y + 2.0), Some(Part::Add));
+        assert_eq!(lay.hit(&[], lay.buttons[1].1.x + 2.0, lay.buttons[1].1.y + 2.0), Some(Part::OpenSqlite));
+        let mut st = ListState::editable();
+        let r = &lay.buttons[1].1;
+        assert_eq!(st.click(&[], &lay, r.x + 2.0, r.y + 2.0, false, &m), ListAct::OpenSqlite);
     }
 
     #[test]
     fn clicks_and_scroll() {
         let r = rows();
         let m = |s: &str| s.chars().count() as f32 * 7.0;
-        let lay = layout(&r, Rect::new(0.0, 0.0, 240.0, 200.0), 0.0, true, &m);
+        let lay = layout(&r, Rect::new(0.0, 0.0, 240.0, 200.0), 0.0, true, None, &m);
         let mut st = ListState::default();
         // La riga 2 (voce 1) è dentro l'area visibile; la 3 cade appena sotto.
         let row = lay.rows[2];
