@@ -25,7 +25,7 @@
 //! (`conn_validate`, es. nome già usato) e mette da parte il valore; finito l'evento lo si
 //! applica davvero (`conn_apply`), così il modulo e l'`App` non si prestano a vicenda.
 
-use super::{App, MenuCtx, SETTINGS_PAGE_GENERAL, SETTINGS_PAGE_SANDBOX, SETTINGS_PAGE_SQL, SETTINGS_PAGE_SSH};
+use super::{App, MenuCtx, SETTINGS_PAGE_GENERAL, SETTINGS_PAGE_SANDBOX, SETTINGS_PAGE_SQL, SETTINGS_PAGE_SSH, SETTINGS_PAGE_WORKSPACE};
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::conn_list::{self, ListAct, ListLayout, ListState, Row};
@@ -43,9 +43,16 @@ pub(super) enum Page {
     Sandbox,
     Ssh,
     Sql,
+    /// Impostazioni del workspace (src/control/app/ws_settings.rs), aperte dall'ingranaggio.
+    Workspace,
 }
 
 impl Page {
+    /// Schede «Generali» e «Linux sandbox» (src/control/app/general_settings.rs).
+    pub(super) fn general(self) -> bool {
+        matches!(self, Page::General | Page::Sandbox)
+    }
+
     /// Scheda di connessioni (elenco con «Nuova», «Duplica», «Elimina»).
     pub(super) fn conns(self) -> bool {
         matches!(self, Page::Ssh | Page::Sql)
@@ -156,6 +163,7 @@ impl App {
             SETTINGS_PAGE_SANDBOX => Some(Page::Sandbox),
             SETTINGS_PAGE_SSH => Some(Page::Ssh),
             SETTINGS_PAGE_SQL => Some(Page::Sql),
+            SETTINGS_PAGE_WORKSPACE => Some(Page::Workspace),
             _ => None,
         }
     }
@@ -170,6 +178,7 @@ impl App {
             Page::Sandbox => &self.general_ui.sandbox,
             Page::Ssh => &self.ssh_ui.ui,
             Page::Sql => &self.sql_ui.ui,
+            Page::Workspace => &self.ws_ui.ui,
         }
     }
 
@@ -179,6 +188,7 @@ impl App {
             Page::Sandbox => &mut self.general_ui.sandbox,
             Page::Ssh => &mut self.ssh_ui.ui,
             Page::Sql => &mut self.sql_ui.ui,
+            Page::Workspace => &mut self.ws_ui.ui,
         }
     }
 
@@ -189,6 +199,7 @@ impl App {
             Page::General | Page::Sandbox => self.general_rows(p),
             Page::Ssh => self.ssh_rows(),
             Page::Sql => self.sql_rows(),
+            Page::Workspace => self.ws_settings_rows(),
         }
     }
 
@@ -197,13 +208,14 @@ impl App {
             Page::General | Page::Sandbox => self.general_items(p),
             Page::Ssh => self.ssh_items(),
             Page::Sql => self.sql_items(),
+            Page::Workspace => self.ws_settings_items(),
         }
     }
 
     /// Controllo prima di accettare un valore (nome già usato e simili).
     fn conn_validate(&self, p: Page, id: Id, v: &str) -> Result<(), String> {
         match p {
-            Page::General | Page::Sandbox => Ok(()),
+            Page::General | Page::Sandbox | Page::Workspace => Ok(()),
             Page::Ssh => self.ssh_validate(id, v),
             Page::Sql => self.sql_validate(id, v),
         }
@@ -214,6 +226,7 @@ impl App {
             Page::General | Page::Sandbox => self.general_apply(id, v),
             Page::Ssh => self.ssh_apply(id, v),
             Page::Sql => self.sql_apply(id, v),
+            Page::Workspace => self.ws_settings_apply(id, v),
         }
     }
 
@@ -223,6 +236,7 @@ impl App {
             Page::General | Page::Sandbox => self.general_choices(id),
             Page::Ssh => self.ssh_choices(id),
             Page::Sql => self.sql_choices(id),
+            Page::Workspace => self.ws_settings_choices(id),
         }
     }
 
@@ -231,7 +245,7 @@ impl App {
             return;
         }
         match p {
-            Page::General | Page::Sandbox => {}
+            Page::General | Page::Sandbox | Page::Workspace => {}
             Page::Ssh => self.ssh_button(id),
             Page::Sql => self.sql_button(id),
         }
@@ -349,8 +363,8 @@ impl App {
             Act::Leave => {
                 self.conn_blur(p);
             }
-            Act::Cycle(id, delta) if !p.conns() => self.general_cycle(id, delta),
-            Act::Drop(id) if !p.conns() && self.general_choices(id).is_empty() => self.general_cycle(id, 1),
+            Act::Cycle(id, delta) if p.general() => self.general_cycle(id, delta),
+            Act::Drop(id) if p.general() && self.general_choices(id).is_empty() => self.general_cycle(id, 1),
             Act::Cycle(id, delta) => {
                 let items = self.conn_items(p);
                 let cur = form::field(&items, id).map(|f| f.value.clone()).unwrap_or_default();
@@ -550,7 +564,7 @@ impl App {
             .iter()
             .enumerate()
             .map(|(i, (label, value))| {
-                let it = if p.conns() { MenuItem::new(i as u32 + 1, label) } else { self.general_menu_item(id, i as u32 + 1, label, value) };
+                let it = if p.general() { self.general_menu_item(id, i as u32 + 1, label, value) } else { MenuItem::new(i as u32 + 1, label) };
                 if *value != NEW_VALUE && value.eq_ignore_ascii_case(cur.trim()) { it.shortcut("✓") } else { it }
             })
             .collect();
@@ -561,14 +575,14 @@ impl App {
         if let (Some(i), Some((m, _))) = (current, self.menu.as_mut()) {
             m.highlight(i as u32 + 1);
         }
-        if !p.conns() {
+        if p.general() {
             self.general_menu_opened(id);
         }
     }
 
     /// Il menu delle scelte si è chiuso senza scelta.
     pub(super) fn conn_menu_closed(&mut self) {
-        for p in [Page::General, Page::Sandbox, Page::Ssh, Page::Sql] {
+        for p in [Page::General, Page::Sandbox, Page::Ssh, Page::Sql, Page::Workspace] {
             self.cui_mut(p).menu = None;
         }
     }
@@ -577,7 +591,7 @@ impl App {
     pub(super) fn conn_menu_chosen(&mut self, n: u32) {
         let Some(p) = self.conn_page() else { return };
         let Some((id, choices)) = self.cui_mut(p).menu.take() else { return };
-        if !p.conns() {
+        if p.general() {
             self.general_menu_done();
         }
         let Some((_, value)) = (n as usize).checked_sub(1).and_then(|i| choices.get(i)).cloned() else { return };
@@ -626,6 +640,11 @@ impl App {
             ),
             Page::Ssh => (CONN_LIST, "Password e passphrase non vengono salvate: le chiede ssh nel terminale (o usa ssh-agent)", ("Cerca connessioni…", "Nessuna connessione trovata")),
             Page::Sql => (CONN_LIST, "Le password non vanno in config.toml: stanno nella Gestione credenziali di Windows", ("Cerca connessioni…", "Nessuna connessione trovata")),
+            Page::Workspace => (
+                "↑↓ tab · Invio va alle impostazioni · scrivi per cercare · Esc chiude",
+                "Valgono solo per questo workspace: si salvano nel layout di Spritzer",
+                ("Cerca impostazioni…", "Nessuna impostazione trovata"),
+            ),
         };
         let hint = match (ui.in_form, ui.form.editing()) {
             (true, true) => "Invio conferma · Esc annulla · Tab campo successivo · Maiusc+Tab precedente · Alt+↓ scelte",
