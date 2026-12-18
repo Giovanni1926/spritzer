@@ -1489,7 +1489,7 @@ impl Editor {
         d.ui_text(shown, field.x + 8.0, field.y + 3.0, field.w - 12.0, field.h, hex(color));
         if find.active {
             let w = if find.query.is_empty() { 0.0 } else { d.r.ui_text_width(&find.query) };
-            d.fill((field.x + 8.0 + w).min(field.x + field.w - 4.0), field.y + 4.0, 1.5, field.h - 8.0, hex(t.fg));
+            if crate::boundary::ui::blink::show(true) { d.fill((field.x + 8.0 + w).min(field.x + field.w - 4.0), field.y + 4.0, 1.5, field.h - 8.0, hex(t.fg)); }
         }
         let label = if find.error.is_some() {
             crate::entity::i18n::tr("regex non valida").to_string()

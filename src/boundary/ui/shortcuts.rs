@@ -182,11 +182,11 @@ impl Sheet {
         let tx = fx + 10.0;
         if self.query.is_empty() {
             d.ui_text("Cerca per nome o tasto…", tx, fy + 6.0, fw - 20.0, fh, hex(t.muted));
-            d.fill(tx, fy + 7.0, 1.0, 16.0, hex(t.fg));
+            if crate::boundary::ui::blink::show(true) { d.fill(tx, fy + 7.0, 1.0, 16.0, hex(t.fg)); }
         } else {
             d.ui_text(&self.query, tx, fy + 6.0, fw - 20.0, fh, hex(t.fg));
             let cw = d.r.ui_text_width(&self.query).min(fw - 22.0);
-            d.fill(tx + cw + 1.0, fy + 7.0, 1.0, 16.0, hex(t.fg));
+            if crate::boundary::ui::blink::show(true) { d.fill(tx + cw + 1.0, fy + 7.0, 1.0, 16.0, hex(t.fg)); }
         }
 
         // Elenco con clip e scorrimento.

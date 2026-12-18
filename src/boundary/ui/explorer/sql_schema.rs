@@ -901,7 +901,7 @@ impl SchemaView {
                         d.push_clip(fx + 2.0, y, fw - 4.0, row_h());
                         let tw = d.r.etext_width(&e.text);
                         d.etext(&e.text, fx + 4.0, ty, fw - 8.0, row_h(), hex(t.fg));
-                        d.fill((fx + 4.0 + tw).min(fx + fw - 2.0), y + es(4.0), 1.5, row_h() - es(8.0), hex(t.accent));
+                        if crate::boundary::ui::blink::show(true) { d.fill((fx + 4.0 + tw).min(fx + fw - 2.0), y + es(4.0), 1.5, row_h() - es(8.0), hex(t.accent)); }
                         d.pop_clip();
                     } else if let Some(f) = folder {
                         d.etext(&f.filter, fx, ty, fw, row_h(), hex(t.accent));
