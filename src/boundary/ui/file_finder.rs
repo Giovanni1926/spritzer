@@ -16,6 +16,10 @@
 //! [`FileFinder::paste`]. Piè di pagina: percorso della voce scelta e nota «indicizzazione…» mentre l'elenco dei
 //! file è ancora parziale.
 //!
+//! Larghezza: segue la più larga fra la query e le righe visibili, da [`MIN_W`] fino al
+//! [`MAX_FRAC`] della finestra (oltre, il testo si taglia con «…»). Si allarga subito; si
+//! restringe solo quando cambia l'elenco, così non salta a ogni tasto ([`FileFinder::prepare`]).
+//!
 //! Solo disegno e input: i risultati li calcola chi lo usa (`control/app/file_finder_glue.rs`).
 //! Ondata 1, agente 1g; sezione del testo aggiunta dopo l'ondata 4.
 
@@ -30,7 +34,10 @@ use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR
 use crate::entity::layout::Rect;
 use crate::entity::theme::Theme;
 
-const MAX_W: f32 = 760.0;
+/// Larghezza minima (e di partenza) del popup.
+const MIN_W: f32 = 760.0;
+/// Frazione massima della larghezza della finestra.
+const MAX_FRAC: f32 = 0.9;
 const ROW_H: f32 = 28.0;
 const SEARCH_H: f32 = 48.0;
 const FOOTER_H: f32 = 30.0;
@@ -135,6 +142,12 @@ pub struct FileFinder {
     carets: RefCell<Vec<(usize, f32)>>,
     /// Scorrimento orizzontale del campo (il cursore resta visibile).
     field_scroll: Cell<f32>,
+    /// Larghezza che il contenuto chiede (DIP), aggiornata a ogni disegno.
+    want_w: Cell<f32>,
+    /// Generazione dell'elenco (cresce a ogni elenco nuovo) e quella su cui si è misurato
+    /// `want_w`: solo quando differiscono il popup può restringersi.
+    list_gen: u64,
+    fitted_gen: Cell<u64>,
     items: Vec<FinderItem>,
     /// Voci che corrispondono in tutto (l'elenco ne mostra al più ~100).
     total: usize,
@@ -246,6 +259,7 @@ impl FileFinder {
     /// Nuovo elenco dei file (la scelta torna in cima, la sezione dei file si richiude).
     pub fn set_items(&mut self, items: Vec<FinderItem>, total: usize, partial: bool) {
         self.items = items;
+        self.list_gen += 1;
         self.total = total;
         self.partial = partial;
         self.expanded = false;
@@ -257,6 +271,11 @@ impl FileFinder {
     /// Risultati della ricerca nel testo (una voce per file, nell'ordine di arrivo: le voci già
     /// mostrate non si spostano). La scelta resta dov'è se la voce c'è ancora.
     pub fn set_texts(&mut self, texts: Vec<TextItem>, state: TextState) {
+        // Una ricerca che riparte da zero non restringe il popup (i risultati arrivano subito
+        // dopo): solo i risultati veri o la sezione che sparisce.
+        if !texts.is_empty() || !matches!(state, TextState::Searching { .. }) {
+            self.list_gen += 1;
+        }
         self.texts = texts;
         self.text_state = state;
         let sels = self.selectables();
@@ -363,7 +382,8 @@ impl FileFinder {
 
     /// Rettangolo del popup nella finestra `bounds` (DIP).
     pub fn rect(&self, bounds: (f32, f32)) -> Rect {
-        let w = MAX_W.min(bounds.0 * 0.8).max(200.0).min(bounds.0);
+        let base = MIN_W.min(bounds.0 * 0.8);
+        let w = self.want_w.get().min(bounds.0 * MAX_FRAC).max(base).max(200.0).min(bounds.0);
         let h = SEARCH_H + self.rows() as f32 * ROW_H + 8.0 + FOOTER_H;
         let y = (bounds.1 * 0.15).min((bounds.1 - h).max(0.0)).max(10.0);
         Rect::new((bounds.0 - w) / 2.0, y, w, h)
@@ -399,9 +419,40 @@ impl FileFinder {
         caret_at(&self.edit.text, rel, &at)
     }
 
+    /// Larghezza che chiede il contenuto: la query e le righe visibili (con margini, icona,
+    /// cartella, «non salvato», occorrenze e riga trovata, come le disegna `draw`).
+    fn natural_width(&self, m: &dyn Fn(&str) -> f32) -> f32 {
+        let mut w = 2.0 * 10.0 + 2.0 * FIELD_PAD + CLOSE_W + m(&self.edit.text) + 8.0;
+        for row in self.layout().into_iter().skip(self.scroll).take(MAX_ROWS) {
+            let rw = match row {
+                Row::File(i) => {
+                    let e = &self.items[i];
+                    let (_, name, dir) = split_label(&e.label);
+                    let dir_w = if dir.is_empty() { 0.0 } else { 10.0 + m(dir) };
+                    let tag_w = if e.unsaved { m(tr("non salvato")) + 16.0 } else { 0.0 };
+                    44.0 + m(name) + dir_w + tag_w + 14.0 + 8.0
+                }
+                Row::Text(i) => {
+                    let e = &self.texts[i];
+                    let (_, name, _) = split_label(&e.label);
+                    44.0 + m(name) + 6.0 + m(&format!("({})", e.count)) + 14.0 + m(&e.line_text) + 14.0 + 8.0
+                }
+                _ => 0.0,
+            };
+            w = w.max(rw);
+        }
+        w.ceil()
+    }
+
     /// Misure che servono fra un disegno e l'altro (`measure` = larghezza di un testo in DIP):
-    /// confini di carattere della query per i click e scorrimento del campo.
+    /// larghezza del popup (si allarga subito, si restringe solo con un elenco nuovo), confini di
+    /// carattere della query per i click e scorrimento del campo.
     pub fn prepare(&self, measure: &dyn Fn(&str) -> f32, bounds: (f32, f32)) {
+        let natural = self.natural_width(measure);
+        if self.fitted_gen.get() != self.list_gen || natural > self.want_w.get() {
+            self.want_w.set(natural);
+            self.fitted_gen.set(self.list_gen);
+        }
         let text = &self.edit.text;
         let mut carets = Vec::with_capacity(text.len() + 1);
         carets.push((0, 0.0));
@@ -508,6 +559,7 @@ impl FileFinder {
     }
 
     pub fn draw(&self, d: &mut Draw, t: &Theme, bounds: (f32, f32)) {
+        self.prepare(&|s: &str| d.r.ui_text_width(s), bounds);
         super::veil(d, t, bounds.0, bounds.1, 0.5);
         let r = self.rect(bounds);
         super::drop_shadow(d, r, 4.0);
@@ -515,7 +567,6 @@ impl FileFinder {
         d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
 
         // Campo di ricerca: testo scorrevole, selezione, cursore.
-        self.prepare(&|s: &str| d.r.ui_text_width(s), bounds);
         let f = self.field_rect(bounds);
         d.fill(f.x, f.y, f.w, f.h, hex(t.surface));
         d.fill(f.x, f.y + f.h - 2.0, f.w, 2.0, hex(t.accent));
@@ -937,5 +988,52 @@ mod tests {
         f.key(VK_HOME, false, false);
         f.prepare(&mono, b);
         assert_eq!(f.field_scroll.get(), 0.0);
+    }
+
+    #[test]
+    fn width_grows_with_text_and_shrinks_with_a_new_list() {
+        let b = (2000.0, 900.0);
+        let mut f = finder(2);
+        f.prepare(&mono, b);
+        assert_eq!(f.rect(b).w, MIN_W, "testo corto: larghezza minima");
+        // Un percorso lungo nell'elenco: si allarga.
+        let long = format!("src/{}/main.rs", "cartella".repeat(12));
+        f.set_items(vec![FinderItem { label: long.clone(), unsaved: false, positions: Vec::new() }], 1, false);
+        f.prepare(&mono, b);
+        let wide = f.rect(b).w;
+        assert!(wide > MIN_W && wide < b.0 * MAX_FRAC, "{wide}");
+        // La query si allarga subito, accorciandola non si restringe (stesso elenco).
+        typed(&mut f, &"q".repeat(150));
+        f.prepare(&mono, b);
+        let wider = f.rect(b).w;
+        assert!(wider > wide, "{wider}");
+        for _ in 0..150 {
+            f.key(0x08, false, false);
+        }
+        f.prepare(&mono, b);
+        assert_eq!(f.rect(b).w, wider, "niente salti a ogni tasto");
+        // Elenco nuovo con testi corti: si restringe.
+        f.set_items(items(3), 3, false);
+        f.prepare(&mono, b);
+        assert_eq!(f.rect(b).w, MIN_W);
+        // Una ricerca nel testo che riparte non restringe; la riga trovata conta.
+        let mut t = texts(1);
+        t[0].line_text = "x".repeat(120);
+        f.set_texts(t, searching());
+        f.prepare(&mono, b);
+        let w_text = f.rect(b).w;
+        assert!(w_text > MIN_W);
+        f.set_texts(Vec::new(), searching());
+        f.prepare(&mono, b);
+        assert_eq!(f.rect(b).w, w_text);
+        // Oltre il massimo: 90% della finestra.
+        f.set_items(vec![FinderItem { label: "x".repeat(400), unsaved: false, positions: Vec::new() }], 1, false);
+        f.prepare(&mono, b);
+        assert_eq!(f.rect(b).w, b.0 * MAX_FRAC);
+        // Finestra stretta: come prima, l'80%.
+        let small = (500.0, 400.0);
+        let g = finder(1);
+        g.prepare(&mono, small);
+        assert_eq!(g.rect(small).w, 400.0);
     }
 }

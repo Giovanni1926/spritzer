@@ -109,7 +109,7 @@ Legenda:
   - [X] Copia e incolla nel campo di ricerca come in un campo di testo (da verificare)
     - Dove: `src/boundary/ui/file_finder.rs` (cursore e selezione nella query, `key`/`char`, click e trascinamento); `src/control/app/file_finder_glue.rs` (`boundary::platform::clipboard`)
     - Come: `Ctrl+V` incolla (di un testo su più righe solo la prima), `Ctrl+C`/`Ctrl+X` sulla selezione, `Ctrl+A` seleziona tutto, `Shift`+frecce/`Home`/`Fine` selezionano, `Ctrl`+frecce a parole, tasto destro incolla; ogni modifica rilancia la ricerca come la digitazione. Riusare se possibile il campo di testo di Cerca nei file (`text_finder.rs`) invece di riscriverlo
-  - [ ] Popup che si allarga col testo
+  - [X] Popup che si allarga col testo (da verificare)
     - Dove: `src/boundary/ui/file_finder.rs` (`rect`, `MAX_W`, misura del testo con il renderer)
     - Come: la larghezza segue la più larga fra query e righe visibili (percorsi e riga trovata), da 760 px fino a ~90% della finestra, e si restringe quando il testo si accorcia; oltre il massimo il testo si taglia con «…» come oggi. Niente salti a ogni tasto: si allarga subito, si restringe solo quando cambia l'elenco
   - [ ] Pulsanti «Aa» maiuscole/minuscole, «ab» parola intera, «.*» espressione regolare
