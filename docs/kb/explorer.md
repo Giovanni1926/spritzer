@@ -1,7 +1,8 @@
 # Explorer dei file
 
 Albero della cartella del pane attivo (o del workspace, se non ha terminali), nella colonna di
-sinistra sotto i workspace. Compare già alla scelta di un workspace. Per i file aperti vedi
+sinistra sotto i workspace. È visibile già al primo avvio; il pulsante lo nasconde e la scelta
+resta per le aperture successive (`explorer` in `config.toml`). Per i file aperti vedi
 [editor.md](editor.md).
 
 ## Albero

@@ -10,6 +10,9 @@ ConPTY.
   file di chiave («Sfoglia…»), gruppo, comando remoto, cartella remota iniziale, `ProxyJump`,
   opzioni `-o`; anteprima della riga di comando; «Apri».
 - Mai password né passphrase.
+- Senza connessioni salvate il modulo mostra «Le macchine di `~/.ssh/config` compaiono qui da
+  sole.» con l'elenco di quelle trovate (alias e `utente@host:porta`, se l'importazione degli host
+  di `~/.ssh/config` è attiva) oppure «nessuna in `~/.ssh/config`», e «Aggiungi connessione».
 - Impostazioni generali: eseguibile `ssh` (vuoto = `ssh.exe` nel PATH), importazione degli host
   di `~/.ssh/config` (alias senza caratteri jolly, copiabili come connessioni salvate),
   keep-alive.

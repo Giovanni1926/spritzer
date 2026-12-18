@@ -13,6 +13,7 @@ Ultimo aggiornamento: 2026-12-18
 |---|---|
 | [terminali.md](terminali.md) | pane stile tmux, programmi avviabili, selezione e copia, mouse, IME, link, file trascinati, Linux sandbox |
 | [workspace.md](workspace.md) | workspace, tab dei terminali, terminali in background, persistenza, impostazioni del workspace, avvio da riga di comando |
+| [onboarding.md](onboarding.md) | schermata di primo avvio, foglio delle scorciatoie, avvio fallito di un agente, sito web |
 | [agenti.md](agenti.md) | stato degli agenti, colonna AGENTI, subagent, notifiche, launcher, sessioni, variabili d'ambiente `$env` |
 | [consumo.md](consumo.md) | pannello consumo, barra del consumo, piani e limiti, ripartizione del contesto |
 | [explorer.md](explorer.md) | albero dei file, operazioni sui file, trascinamento, appunti, git e worktree |

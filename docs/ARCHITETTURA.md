@@ -15,6 +15,7 @@ spritzer/
 ├── docs/            questo documento, kb/ (cosa fa l'app, per area), studi/ (approfondimenti)
 ├── scripts/         build, package, check-layers, build ARM64
 ├── assets/          icona, manifest, unikernel
+├── site/            sito statico bilingue (GitHub Pages: it/, en/, style.css)
 ├── tests/           prove manuali
 ├── tools/           utility di sviluppo
 └── .github/         workflow di rilascio
@@ -32,7 +33,7 @@ src/
 ├── control/     casi d'uso: App, input, PTY, workspace
 └── boundary/    tutto ciò che sta al confine con l'esterno
     ├── ui/          widget disegnati dall'app (portabili)
-    ├── system/      sistemi esterni: git, consumo agenti, disco, programmi installati, ODBC
+    ├── system/      sistemi esterni: git, consumo agenti, disco, programmi installati, ODBC, integrazioni con gli agenti
     ├── cli/         sottocomandi usati da altri programmi: statusline, hook, mcp
     └── platform/    adattatori del sistema operativo
         ├── mod.rs       facciata neutra: gfx, window, pty, clipboard, browser, sandbox, sound, os, secrets
@@ -61,6 +62,8 @@ girano.
 | `sql_view` | vista dei risultati SQL: ordinamento e filtro come permutazione delle righe caricate, statistiche della selezione, esportazioni (TSV, CSV, Markdown, JSON, `INSERT`), tabella di testo, formattazione del visualizzatore di valore, posizione degli errori del driver nell'istruzione |
 | `http_file` | file `.http`/`.rest` dell'API explorer: lettura e scrittura canonica, query, autenticazione, variabili e ambienti, formattazione JSON/XML |
 | `soap` | SOAP 1.1/1.2 dagli header, busta di un'operazione, lettura del WSDL (roxmltree) |
+| `onboarding` | modello dei suggerimenti una tantum: eventi, id stabili, `next_hint`, visti e attivi |
+| `integrations` | modello dei controlli di integrazione con gli agenti (`Check`, `State`, `Fix`, `evaluate`) |
 
 **Control** (`src/control`): i casi d'uso.
 
@@ -147,6 +150,7 @@ l'input e gli altri non lo vedono. Ogni gestore restituisce se ha consumato (`bo
 | Ricerca e indici | `finder_hooks` (smistamento verso i finder), `file_finder_glue` (doppio Shift), `text_finder_glue` (Cerca nei file), `symbol_glue` (`Ctrl+click` sui simboli), `index_glue` (indici dei workspace), `index_queue_glue` (coda delle indicizzazioni) |
 | Explorer e documenti | `dock_glue` (documenti staccati in finestre), `git_glue`, `sessions_glue` (sezione SESSIONI), `tools_glue` (menu «Strumenti», console momentanee) |
 | Agenti | `subagent_glue` (subagent nella colonna AGENTI), `env_glue` («$env», variabili per gli agenti) |
+| Primo avvio e aiuti | `welcome_glue` (schermata di primo avvio), `shortcuts_glue` (foglio delle scorciatoie), `start_failure_glue` (messaggio di avvio non riuscito) |
 | Altro | `browser_panel` (errori del browser di debug), `launch_glue` (avvio da riga di comando), `update_glue` (avviso di aggiornamento), `tooltip` |
 
 **Logica pura spostata in entity** (con test): codifica dei tasti per il terminale
@@ -156,6 +160,9 @@ l'input e gli altri non lo vedono. Ogni gestore restituisce se ha consumato (`bo
 rettangoli fissi della cornice (`entity/chrome`: `tab_close_rect`, `settings_close_rect`). I metodi
 di `App` con lo stesso nome restano e le chiamano. `control::workspace::split_axis(w, h)` è
 un'altra funzione: sul pane quadrato sceglie orizzontale, quella di entity verticale.
+Sono pure e testate anche le regole dei suggerimenti (`entity/onboarding`: `next_hint`), dei
+controlli di integrazione (`entity/integrations`: `evaluate`) e l'evidenziazione della ricerca
+nelle impostazioni (`entity/text/mark`).
 
 **Dove mettere codice nuovo.**
 - Una funzione nuova dell'app va in un file nuovo `app/<nome>_glue.rs` con il suo `impl App`;
@@ -288,6 +295,7 @@ La build completa richiede anche i "MSVC ARM64 build tools" di Visual Studio (li
 | API explorer (REST e SOAP) | Ogni chiamata è un file `.http`/`.rest` del progetto nel formato dei client REST di VS Code e JetBrains (`src/entity/http_file.rs`: lettura tollerante e scrittura canonica; `src/entity/soap.rs`: SOAP 1.1/1.2 dagli header e WSDL letto con `roxmltree`, già nel grafo tramite resvg/usvg); invio con WinHTTP (`platform::http::send`) su un thread per richiesta (`boundary/system/api_client.rs`, `Wake::Api`); vista «Modulo» disegnata con Direct2D dentro l'editor (`boundary/ui/explorer/api_form.rs`) che rilegge e riscrive il `Buffer` | File di testo leggibili a mano e versionabili con il progetto, compatibili con gli strumenti esistenti; nessuna dipendenza HTTP nuova; il buffer unico dà Salva, annulla e conferma alla chiusura senza codice in più | Collezioni JSON alla Postman (illeggibili a mano), crate HTTP (reqwest/ureq: TLS e dipendenze in più), controlli nativi per il modulo (fuori tema) |
 | Git e worktree | Comando `git` del PATH in processi senza finestra (`CREATE_NO_WINDOW`, `--no-optional-locks`), thread `git` che ogni 3 s legge `HEAD` delle cartelle dei workspace e, solo con l'explorer visibile, esegue `git status --porcelain=v2`; risultati alla UI con `Wake::Git` | Nessuna dipendenza; `--no-optional-locks` evita di contendere `index.lock` agli agenti nello stesso repository | libgit2/gix (dipendenza pesante), `ReadDirectoryChangesW` su `.git` (più complesso, poco guadagno) |
 | Licenza e distribuzione | Apache-2.0, open source, © Giovanni Balzano; repo pubblico `Giovanni1926/spritzer` con binari nelle GitHub Releases; installazione per utente con `irm …/install.ps1 \| iex` in `%LOCALAPPDATA%\Programs\spritzer`; solo x64 | Nessun diritto di amministratore; PATH stabile per `spritzer hook`/`statusline`/`mcp`; stesso modello di bun, uv, herdr | EULA con accettazione (inutile con Apache-2.0, dava l'idea di software chiuso); MSI/winget (rimandati) |
+| Sito e guide | Sito statico bilingue in `site/` (HTML e CSS, tema chiaro/scuro da `prefers-color-scheme`, pagine `it/` e `en/`), pubblicato su GitHub Pages da `.github/workflows/pages.yml` (upload/deploy-pages, solo push su `main` con modifiche a `site/`); niente generatore | Poche pagine, nessuna dipendenza né build: si modifica a mano e si pubblica da sola; la lingua è scelta da `navigator.language` con link manuali | Generatore statico/hugo (build e dipendenze in più), wiki GitHub (meno controllo sulla presentazione) |
 | Runtime C | MSVC statico (`+crt-static` in `.cargo/config.toml`) | L'utente non deve installare il Visual C++ Redistributable | `vcruntime140.dll` dinamico |
 
 ### Ambiente di sviluppo

@@ -26,6 +26,10 @@ prende tutto lo spazio e torna alla larghezza di prima quando ne riappare uno.
 ## Modifica
 
 - Evidenziazione della sintassi secondo il tipo di file (anche `.sql` e `.http`).
+- Il cursore lampeggiante è disegnato da Spritzer; il caret di sistema di Windows non compare mai
+  sopra l'editor, i menu o i pannelli: resta solo come punto invisibile per l'IME, che apre ancora
+  la composizione accanto al cursore. Quando l'editor perde il focus (terminale, altra finestra,
+  menu o pannello aperto sopra) il caret di sistema viene distrutto e ricreato al ritorno.
 - `Ctrl+S` salva; chiudendo un file modificato si sceglie salva, scarta o annulla.
 - Zoom del contenuto con `Ctrl+=`/`Ctrl+-`/`Ctrl+0` quando il pannello ha la tastiera: cambia solo
   il testo dei file, non l'interfaccia né i terminali; salvato come «Testo dell'editor» (50–300%).

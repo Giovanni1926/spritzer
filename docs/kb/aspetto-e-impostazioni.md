@@ -4,17 +4,25 @@
 
 - `Ctrl+,`, `Ctrl+B ,` o l'ingranaggio. Schede «Generali», «Linux sandbox», «SSH», «SQL»
   (click o `PgSu`/`PgGiù`); ✕ per chiudere.
-- «Generali» ha otto categorie a sinistra e le righe a destra; la ricerca filtra anche per nome
-  dell'impostazione:
+- «Generali» ha otto categorie a sinistra e le righe a destra; la ricerca filtra per nome
+  della categoria e dell'impostazione e guarda anche la descrizione della categoria e il testo di
+  aiuto delle impostazioni (es. «scorrimento» trova Scrollback), evidenziando le parole trovate
+  nel nome e nell'aiuto:
   - Aspetto: tema, font, lingua;
   - Dimensioni del testo: le quattro grandezze (sotto);
   - Editor: codifica predefinita dei file;
   - Suoni: agente finito, agente in attesa, solo se la finestra non ha il focus;
   - Agenti e consumo: barra del consumo, piani Claude e Codex, collegamento a statusLine e hook
     di Claude Code;
-  - Terminali e finestre: quanti terminali affiancati nella pagina;
+  - Terminali e finestre: quanti terminali affiancati nella pagina; in fondo la sezione
+    «Avanzate», chiusa di default (un click la apre o chiude; lo stato resta finché l'app è
+    aperta), con Scrollback, Shift+Invio, comando della shell e comandi degli agenti. Una ricerca
+    che trova un'impostazione avanzata apre la sezione da sola;
   - Link e browser: dove si aprono i link;
   - Sistema: controllo degli aggiornamenti.
+- Le barre di scorrimento verticali di elenco e modulo (schede SQL, SSH, Generali, sandbox,
+  workspace) si trascinano afferrando il pollice, anche uscendo dal pannello; un click sulla
+  traccia scorre di una pagina.
 - Le impostazioni si salvano in `%APPDATA%\spritzer\config.toml`.
 - Le impostazioni del singolo workspace sono a parte (vedi [workspace.md](workspace.md)).
 
@@ -68,6 +76,7 @@ Prefisso `Ctrl+B`, stile tmux:
 | `E` | errori del browser |
 | `N` | invia le note del browser all'agente |
 | `Ctrl+B` | invia `Ctrl+B` al terminale |
+| `?` o `F1` | foglio delle scorciatoie (vedi [onboarding.md](onboarding.md)) |
 
 Senza prefisso: `Ctrl+Shift+F` cerca nel terminale, doppio `Shift` cerca file, `Ctrl+Alt+F` cerca
 nei file, `Ctrl+Shift+L` formatta, `Ctrl+W`/`Ctrl+Tab` per le tab dei file, `Ctrl+\` apri a lato.

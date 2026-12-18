@@ -9,6 +9,10 @@ Server, PostgreSQL, MySQL/MariaDB, Oracle, Snowflake, Databricks, SQLite e ODBC 
   «+ Nuova», «Duplica», «Elimina», «Impostazioni generali»; a destra il modulo della connessione
   (Generale, Server, Autenticazione, Avanzate), con validazione in linea e campi che compaiono solo
   quando servono.
+- Con nessuna connessione salvata l'elenco lascia il posto a un messaggio («Interroga i tuoi
+  database dall'editor: Oracle, SQL Server, SQLite, ODBC.») con «Aggiungi connessione» e «Apri un
+  file SQLite» (sceglie un file `.db`/`.sqlite` e crea una connessione SQLite incorporata col nome
+  del file, senza estensione).
 - Ordine dei campi: Collegamento (driver ODBC o DSN di Windows) → Motore (obbligatorio; «Altro
   (ODBC)» ammette qualunque driver) → Driver o DSN di quel motore → server, porta, database,
   utente…
@@ -29,7 +33,7 @@ Server, PostgreSQL, MySQL/MariaDB, Oracle, Snowflake, Databricks, SQLite e ODBC 
 - Sezione «CLI e MCP»: una prova riuscita rende la connessione idonea all'uso da riga di comando
   (finché non cambiano i parametri; con password, se è salvata); stato e motivo, interruttore
   «Consenti modifiche dalla CLI e da MCP» (spento di default), anteprima copiabile del comando
-  `spritzer-sql`. L'eseguibile `spritzer-sql` non è ancora disponibile.
+  `spritzer-sql`. Vedi sotto «Da riga di comando».
 - Icona per tipo di motore in barra, menu, explorer e impostazioni, col colore della connessione.
 - Importa ed esporta: vedi [ssh.md](ssh.md#importa-ed-esporta-connessioni).
 - Modello in `config.toml` (`[sql]`, `[[sql.connections]]`).
@@ -39,6 +43,15 @@ Server, PostgreSQL, MySQL/MariaDB, Oracle, Snowflake, Databricks, SQLite e ODBC 
 Limiti di righe e timeout, autocommit o modalità Commit (`autocommit`), batch (`batch_size`,
 predefinito 100, 0 = tutte insieme; `batch_pause_ms`; `batch_commit`), installazione dei driver
 per motore.
+
+## Da riga di comando (`spritzer-sql`)
+
+`spritzer-sql.exe`, distribuito accanto a `spritzer.exe` (anche ARM64), è un programma a console
+per interrogare i database delle connessioni salvate. Per ora risponde a `--help` (o `-h`, anche
+senza argomenti) con l'elenco di comandi, opzioni ed esempi, e a `--version` con la versione. I
+dati vanno su stdout, avvisi ed errori su stderr; codici di uscita: 0 riuscito, 1 errore SQL o di
+connessione, 2 argomenti sbagliati, 3 connessione non idonea o modifica non consentita. Query,
+catalogo e server MCP arriveranno con le prossime funzioni.
 
 ## Editor SQL
 
@@ -72,7 +85,13 @@ Pannello sotto l'editor con le schede dei result set (una per result set), «Mes
 
 - Griglia: intestazioni fisse con tipo, numero di riga, numeri a destra, `NULL` attenuato,
   selezione di celle, righe e colonne, scrollbar trascinabili.
-- Ordinamento col click sull'intestazione e filtro rapido, solo sulle righe caricate.
+- Ordinamento col click sull'intestazione e filtro (`Ctrl+F` o click sul campo), solo sulle righe
+  caricate. Il filtro è un campo di testo completo: cursore, selezione con `Shift`+frecce e col
+  mouse (anche doppio click su una parola), `Home`/`Fine`, `Ctrl`+frecce, `Ctrl+A`,
+  `Ctrl+C`/`Ctrl+X`/`Ctrl+V`, `Ctrl+Backspace`; ogni modifica rifiltra subito. `Ctrl+C` senza
+  selezione copia tutto il filtro (non le celle); con il fuoco sulla griglia copia le celle.
+  Incollando testo su più righe gli a capo diventano spazi. `Esc` svuota il filtro e, se già
+  vuoto, riporta il fuoco alla griglia. Il filtro è per scheda risultato e non si salva.
 - Statistiche della selezione: conteggio e, per i numeri, somma, media, minimo, massimo.
 - Visualizzatore di valore (doppio click o Invio): JSON/XML indentati, testo a capo, binari in
   esadecimale, copia intera. Vista record (`Ctrl+Shift+R`): la riga in verticale.
