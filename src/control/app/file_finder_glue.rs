@@ -5,23 +5,29 @@
 //!   [`SYNC_FILES`] file la classifica si calcola su un thread a parte ([`ListWorker`]): su
 //!   100 000 file costa centinaia di ms e sul thread della UI bloccherebbe la digitazione;
 //! - **testo nei file**: da [`MIN_TEXT`] caratteri parte anche una ricerca nel testo
-//!   (`IndexRegistry::search`, sottostringa senza distinguere le maiuscole, file non salvati
-//!   compresi) i cui risultati arrivano con `Wake::Search` e si raggruppano per file (occorrenze
+//!   (`IndexRegistry::search`, con le opzioni delle levette, file non salvati compresi) i cui
+//!   risultati arrivano con `Wake::Search` e si raggruppano per file (occorrenze
 //!   e prima riga trovata). La ricerca parte dopo una pausa nella digitazione ([`TEXT_TIMER`]):
 //!   finché l'indice non è pronto ognuna legge tutti i file del workspace.
+//!
+//! Le levette «Aa»/«ab»/«.*» del popup cambiano solo la ricerca nel testo: le opzioni sono
+//! quelle di Cerca nei file (`TextFinderUi::opts`), ricordate finché l'app è aperta. Una regex non
+//! valida dà «Regex non valida: …» nella sezione del testo; i file restano.
 //!
 //! `Invio` apre il file nell'editor (o attiva la tab); dal testo, alla prima occorrenza.
 //!
 //! Agganci chiamati da `finder_hooks.rs`. Ondata 3, agente 3b.
 
 use super::App;
+use crate::boundary::platform::clipboard;
 use crate::boundary::system::index::{Found, SearchHandle, SearchRequest, Snapshot};
-use crate::boundary::ui::file_finder::{FileFinder, FinderEvent, FinderItem, Pick, TextItem, TextState};
+use crate::boundary::ui::file_finder::{FileFinder, FinderEvent, FinderItem, Pick, TextItem, TextState, VK_C, VK_V, VK_X};
 use crate::boundary::ui::text_finder::hit_span;
 use crate::control::input::CursorKind;
 use crate::control::input::{MouseButton, Wake, Waker};
 use crate::entity::index::double_shift::{DoubleShift, Input};
-use crate::entity::index::{IndexState, SearchOpts};
+use crate::entity::i18n::fill;
+use crate::entity::index::{IndexState, SearchOpts, UnsavedDoc};
 use crate::entity::index::fuzzy;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -308,6 +314,21 @@ fn build_list_until(query: &str, disk: &[&str], docs: &[DocRef], stop: &dyn Fn()
     out
 }
 
+/// Richiesta della ricerca nel testo del popup, con le opzioni delle levette.
+fn text_request(root: PathBuf, query: String, opts: SearchOpts, unsaved: Vec<UnsavedDoc>) -> SearchRequest {
+    SearchRequest { root, query, opts, filter: String::new(), unsaved, max_hits: MAX_TEXT_HITS }
+}
+
+/// Testo dell'errore della ricerca nel testo: con la regex «Regex non valida: …» e l'ultima riga
+/// del messaggio del compilatore (le altre ripetono il modello con un segno sotto).
+fn text_error(e: &str, regex: bool) -> String {
+    if !regex {
+        return e.to_string();
+    }
+    let detail = e.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("");
+    fill("Regex non valida: {}", &[detail.strip_prefix("error: ").unwrap_or(detail)])
+}
+
 impl App {
     /// Ricalcola l'elenco del popup per la sua query.
     fn ff_refresh(&mut self) {
@@ -373,7 +394,7 @@ impl App {
             return;
         }
         self.ff.root = PathBuf::from(self.tabs[self.active].cwd.clone());
-        self.ff.popup = Some(FileFinder::new());
+        self.ff.popup = Some(FileFinder::with_opts(self.tf.opts));
         self.ff_refresh();
         self.ff_text_search();
         self.invalidate();
@@ -416,20 +437,19 @@ impl App {
     }
 
     /// Annulla la ricerca nel testo in corso e, con almeno [`MIN_TEXT`] caratteri, ne avvia una
-    /// nuova sulla query del popup (sottostringa senza distinguere le maiuscole).
+    /// nuova sulla query del popup con le opzioni delle levette.
     fn ff_text_search(&mut self) {
         self.ff.handle = None;
         self.ff.texts = TextHits::default();
         self.win.kill_timer(TEXT_TIMER);
-        let Some(query) = self.ff.popup.as_ref().map(|p| p.query().trim().to_string()) else { return };
+        let Some((query, opts)) = self.ff.popup.as_ref().map(|p| (p.query().trim().to_string(), p.opts())) else { return };
         let root = self.ff.root.clone();
         let state = if !self.ff_text_wanted() {
             TextState::Off
         } else {
             let unsaved = self.explorer.unsaved_docs(&root);
             self.ff.texts.titles = unsaved.iter().filter(|d| !d.title.is_empty()).map(|d| (d.path.clone(), d.title.clone())).collect();
-            let req = SearchRequest { root, query, opts: SearchOpts::default(), filter: String::new(), unsaved, max_hits: MAX_TEXT_HITS };
-            self.ff.handle = Some(self.idx.registry.search(req));
+            self.ff.handle = Some(self.idx.registry.search(text_request(root, query, opts, unsaved)));
             TextState::Searching { scanned: 0, total: 0 }
         };
         if let Some(p) = self.ff.popup.as_mut() {
@@ -444,8 +464,13 @@ impl App {
         let root = self.ff.root.clone();
         self.ff.texts.add(&root, &b.found);
         let hits = self.ff.texts.hits;
+        let regex = self.ff.popup.as_ref().is_some_and(|p| p.opts().regex);
         let state = match b.error {
-            Some(e) => TextState::Error(e),
+            Some(e) => {
+                // Al posto dei risultati del testo (i file restano).
+                self.ff.texts = TextHits::default();
+                TextState::Error(text_error(&e, regex))
+            }
             None if b.done => TextState::Done { hits, capped: hits >= MAX_TEXT_HITS },
             None => TextState::Searching { scanned: b.scanned, total: b.total },
         };
@@ -465,6 +490,14 @@ impl App {
             FinderEvent::QueryChanged => {
                 self.ff_refresh();
                 self.ff_text_schedule();
+                self.invalidate();
+            }
+            FinderEvent::OptsChanged => {
+                // Stesse opzioni di Cerca nei file; la ricerca nel testo riparte subito.
+                if let Some(p) = &self.ff.popup {
+                    self.tf.opts = p.opts();
+                }
+                self.ff_text_search();
                 self.invalidate();
             }
             FinderEvent::Close => {
@@ -502,6 +535,9 @@ impl App {
         }
     }
 
+    /// Con il popup aperto la tastiera è sua (`true`): nemmeno `Ctrl+C`/`Ctrl+V` arrivano
+    /// all'editor o al terminale sotto. Gli appunti si gestiscono qui; i tasti con `Ctrl` (non
+    /// AltGr) o `Alt` e quelli della lista si mangiano, gli altri danno il carattere in `ff_char`.
     pub(super) fn ff_key_down(&mut self, vk: u16) -> bool {
         let now = self.ff.now_ms();
         let input = if matches!(vk, VK_SHIFT | VK_LSHIFT | VK_RSHIFT) { Input::ShiftDown } else { Input::Other };
@@ -510,11 +546,24 @@ impl App {
             return false;
         }
         use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_TAB, VK_UP};
-        let (ctrl, shift) = (self.mods.ctrl, self.mods.shift);
-        let ev = self.ff.popup.as_mut().map(|p| p.key(vk, ctrl, shift)).unwrap_or(FinderEvent::None);
-        if matches!(vk, VK_ESCAPE | VK_RETURN | VK_TAB | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_PRIOR | VK_NEXT) {
+        let m = self.mods;
+        // Il Ctrl di AltGr (Ctrl+Alt) scrive caratteri: non è una scorciatoia.
+        let ctrl = m.ctrl && !m.alt;
+        if ctrl || m.alt || matches!(vk, VK_ESCAPE | VK_RETURN | VK_TAB | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_PRIOR | VK_NEXT) {
             self.eat_char();
         }
+        let Some(p) = self.ff.popup.as_mut() else { return false };
+        let ev = match vk {
+            VK_V if ctrl => p.paste(&clipboard::get_text().unwrap_or_default()),
+            VK_C | VK_X if ctrl => match p.selection() {
+                Some(s) => {
+                    clipboard::set_text(s);
+                    if vk == VK_X { p.cut() } else { FinderEvent::None }
+                }
+                None => FinderEvent::None,
+            },
+            _ => p.key(vk, ctrl, m.alt, m.shift),
+        };
         self.ff_event(ev);
         true
     }
@@ -539,15 +588,36 @@ impl App {
         true
     }
 
-    pub(super) fn ff_mouse_down(&mut self, _button: MouseButton, x: f32, y: f32, double: bool) -> bool {
+    /// Click: col tasto destro nel campo incolla, altrimenti come il sinistro.
+    pub(super) fn ff_mouse_down(&mut self, button: MouseButton, x: f32, y: f32, double: bool) -> bool {
         let now = self.ff.now_ms();
         self.ff.double_shift.feed(Input::Other, now);
         if self.ff.popup.is_none() {
             return false;
         }
         let bounds = self.client_dip();
-        let ev = self.ff.popup.as_mut().map(|p| p.click(x, y, bounds, double)).unwrap_or(FinderEvent::None);
+        let shift = self.mods.shift;
+        let Some(p) = self.ff.popup.as_mut() else { return false };
+        let ev = if button == MouseButton::Right && p.field_hit(x, y, bounds) {
+            p.paste(&clipboard::get_text().unwrap_or_default())
+        } else {
+            let ev = p.click(x, y, bounds, double, shift);
+            if p.dragging() {
+                // Comincia una selezione nel campo: il mouse resta al popup anche fuori finestra.
+                self.win.capture_mouse();
+            }
+            ev
+        };
         self.ff_event(ev);
+        true
+    }
+
+    /// Rilascio del tasto sinistro: fine della selezione col mouse nel campo.
+    pub(super) fn ff_mouse_up(&mut self) -> bool {
+        let Some(p) = self.ff.popup.as_mut() else { return false };
+        if p.mouse_up() {
+            self.win.release_mouse();
+        }
         true
     }
 
@@ -571,8 +641,9 @@ impl App {
         true
     }
 
-    pub(super) fn ff_cursor(&self, _x: f32, _y: f32) -> Option<CursorKind> {
-        self.ff.popup.as_ref().map(|_| CursorKind::Arrow)
+    pub(super) fn ff_cursor(&self, x: f32, y: f32) -> Option<CursorKind> {
+        let p = self.ff.popup.as_ref()?;
+        Some(if p.field_hit(x, y, self.client_dip()) { CursorKind::IBeam } else { CursorKind::Arrow })
     }
 
     /// `Wake::Index`: durante la scoperta l'elenco si ricalcola quando i file pubblicati crescono
@@ -699,5 +770,24 @@ mod tests {
         assert!(!l.items.is_empty() && l.items.len() <= LIMIT);
         eprintln!("build_list su 100.000 file: {ms} ms");
         assert!(ms < 3000);
+    }
+
+    #[test]
+    fn text_search_uses_the_toggles() {
+        let opts = SearchOpts { case_sensitive: true, whole_word: false, regex: true };
+        let req = text_request(PathBuf::from(r"C:\w"), "fo+".into(), opts, Vec::new());
+        assert_eq!(req.opts, opts);
+        assert_eq!((req.query.as_str(), req.filter.as_str(), req.max_hits), ("fo+", "", MAX_TEXT_HITS));
+        // Le opzioni del popup arrivano da quelle di Cerca nei file e tornano indietro.
+        let p = FileFinder::with_opts(opts);
+        assert_eq!(p.opts(), opts);
+    }
+
+    #[test]
+    fn invalid_regex_message() {
+        let e = "regex parse error:\n    (\n    ^\nerror: unclosed group";
+        assert_eq!(text_error(e, true), fill("Regex non valida: {}", &["unclosed group"]));
+        assert_eq!(text_error("cartella non trovata", false), "cartella non trovata");
+        assert_eq!(text_error("", true), fill("Regex non valida: {}", &[""]));
     }
 }

@@ -27,7 +27,8 @@ const QUERY_H: f32 = 30.0;
 const FILTER_H: f32 = 26.0;
 const STATUS_H: f32 = 26.0;
 const ROW_H: f32 = 22.0;
-const TOGGLE_W: f32 = 28.0;
+/// Larghezza di una levetta «Aa»/«ab»/«.*».
+pub(crate) const TOGGLE_W: f32 = 28.0;
 const CLOSE_W: f32 = 30.0;
 /// Frazione dell'altezza del popup occupata dall'anteprima.
 const PREVIEW_FRAC: f32 = 0.4;
@@ -174,6 +175,46 @@ pub(crate) fn draw_marked(d: &mut Draw, text: &str, span: Option<(usize, usize)>
     }
 }
 
+/// Levette «Aa» maiuscole/minuscole, «ab» parola intera (sottolineata a staffa), «.*» regex
+/// nei rettangoli `rects`, accese secondo `opts` (anche il popup Cerca, `file_finder.rs`).
+pub(crate) fn draw_toggles(d: &mut Draw, t: &Theme, rects: &[Rect; 3], opts: SearchOpts) {
+    let on = [opts.case_sensitive, opts.whole_word, opts.regex];
+    for (k, (r, label)) in rects.iter().zip(["Aa", "ab", ".*"]).enumerate() {
+        if on[k] {
+            d.fill(r.x + 1.0, r.y + 3.0, r.w - 2.0, r.h - 6.0, hex(t.accent).with_alpha(0.3));
+        }
+        let color = hex(if on[k] { t.fg } else { t.muted });
+        let lw = d.r.ui_text_width(label);
+        let ty = r.y + (r.h - 18.0) / 2.0;
+        d.ui_text(label, r.x + (r.w - lw) / 2.0, ty, r.w, r.h, color);
+        if k == 1 {
+            let (x0, x1, y) = (r.x + (r.w - lw) / 2.0, r.x + (r.w + lw) / 2.0, ty + 16.0);
+            d.fill(x0, y, x1 - x0, 1.0, color);
+            d.fill(x0, y - 2.0, 1.0, 3.0, color);
+            d.fill(x1 - 1.0, y - 2.0, 1.0, 3.0, color);
+        }
+    }
+}
+
+/// Cambia l'opzione `which` (0 = maiuscole/minuscole, 1 = parola intera, 2 = regex).
+pub(crate) fn flip(opts: &mut SearchOpts, which: usize) {
+    match which {
+        0 => opts.case_sensitive = !opts.case_sensitive,
+        1 => opts.whole_word = !opts.whole_word,
+        _ => opts.regex = !opts.regex,
+    }
+}
+
+/// Levetta di una scorciatoia `Alt+C`/`Alt+W`/`Alt+R` (codice del tasto).
+pub(crate) fn toggle_key(vk: u16) -> Option<usize> {
+    match vk {
+        0x43 => Some(0),
+        0x57 => Some(1),
+        0x52 => Some(2),
+        _ => None,
+    }
+}
+
 impl TextFinder {
     /// Con le opzioni ricordate nella sessione e, se c'è, il testo selezionato nell'editor.
     pub fn new(opts: SearchOpts, query: String) -> Self {
@@ -293,13 +334,8 @@ impl TextFinder {
 
     /// Tasto (anche `Alt+C`/`Alt+W`/`Alt+R`, `Tab` fra i campi).
     pub fn key(&mut self, vk: u16, ctrl: bool, alt: bool, _shift: bool) -> TextFinderEvent {
-        if alt && !ctrl {
-            match vk {
-                0x43 => return self.toggle(0),
-                0x57 => return self.toggle(1),
-                0x52 => return self.toggle(2),
-                _ => {}
-            }
+        if alt && !ctrl && let Some(k) = toggle_key(vk) {
+            return self.toggle(k);
         }
         match vk {
             VK_ESCAPE => TextFinderEvent::Close,
@@ -317,11 +353,7 @@ impl TextFinder {
     }
 
     fn toggle(&mut self, which: usize) -> TextFinderEvent {
-        match which {
-            0 => self.opts.case_sensitive = !self.opts.case_sensitive,
-            1 => self.opts.whole_word = !self.opts.whole_word,
-            _ => self.opts.regex = !self.opts.regex,
-        }
+        flip(&mut self.opts, which);
         TextFinderEvent::Search
     }
 
@@ -463,21 +495,7 @@ impl TextFinder {
         // Campi.
         self.draw_field(d, t, g.query, &self.query, tr("Cerca nei file…"), self.focus == Field::Query);
         self.draw_field(d, t, g.filter, &self.filter, tr("Filtro file (*.rs, src/)"), self.focus == Field::Filter);
-        let on = [self.opts.case_sensitive, self.opts.whole_word, self.opts.regex];
-        for (k, (r, label)) in g.toggles.iter().zip(["Aa", "ab", ".*"]).enumerate() {
-            if on[k] {
-                d.fill(r.x + 1.0, r.y + 3.0, r.w - 2.0, r.h - 6.0, hex(t.accent).with_alpha(0.3));
-            }
-            let color = hex(if on[k] { t.fg } else { t.muted });
-            let lw = d.r.ui_text_width(label);
-            d.ui_text(label, r.x + (r.w - lw) / 2.0, r.y + 6.0, r.w, r.h, color);
-            if k == 1 {
-                let (x0, x1, y) = (r.x + (r.w - lw) / 2.0, r.x + (r.w + lw) / 2.0, r.y + r.h - 8.0);
-                d.fill(x0, y, x1 - x0, 1.0, color);
-                d.fill(x0, y - 2.0, 1.0, 3.0, color);
-                d.fill(x1 - 1.0, y - 2.0, 1.0, 3.0, color);
-            }
-        }
+        draw_toggles(d, t, &g.toggles, self.opts);
         d.icon("✕", g.close.x + 5.0, g.close.y + 3.0, 20.0, 24.0, hex(t.muted));
 
         self.draw_list(d, t, g.list);

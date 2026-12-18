@@ -38,6 +38,14 @@ impl App {
     /// Pulsante sotto il punto (DIP) e testo (tradotto) del suo tooltip. `None` fuori dai
     /// pulsanti, con un menu o un pannello aperto e durante i trascinamenti.
     fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, String)> {
+        // Popup Cerca (doppio Shift): solo le levette; sotto il popup niente tooltip.
+        if let Some(p) = &self.ff.popup {
+            if self.menu.is_some() {
+                return None;
+            }
+            let texts = ["Maiuscole/minuscole (Alt+C)", "Parola intera (Alt+W)", "Espressione regolare (Alt+R)"];
+            return p.toggle_at(x, y, self.client_dip()).map(|(r, k)| (r, crate::entity::i18n::tr(texts[k]).to_string()));
+        }
         // Ingranaggio sulle righe della scelta dei workspace (unico tooltip del popup).
         if self.menu.is_none()
             && let Some(r) = self.ws_picker.as_ref().and_then(|p| p.gear_hit(x, y))
