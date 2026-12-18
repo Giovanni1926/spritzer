@@ -2274,6 +2274,11 @@ impl Explorer {
             self.reveal_in_tree(&t.path);
         } else {
             self.open(&t.path);
+            if let Some(a) = &t.anchor
+                && let Some(e) = self.editor.as_mut().filter(|e| rules_same(&e.path, &t.path))
+            {
+                e.goto_anchor(a.clone());
+            }
         }
     }
 
