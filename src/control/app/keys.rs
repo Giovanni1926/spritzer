@@ -1,5 +1,5 @@
-//! Tastiera: tasti premuti (`on_key_down`), caratteri (`on_char`), comandi della keymap
-//! (`run_action`), input al terminale, incolla, ricerca nel terminale e codifica dei tasti speciali.
+//! Tastiera: tasti e caratteri smistati a chi ha il focus (popup, impostazioni, editor, prefisso
+//! `Ctrl+B`, terminale), azioni della keymap, input e incolla verso il pane con il focus.
 
 use super::{App, MenuCtx, PaneIo, search};
 use crate::boundary::platform::{browser, clipboard};
@@ -26,7 +26,38 @@ impl App {
         }
     }
 
+    /// Tasto premuto: lo prende il primo gestore che lo consuma, in quest'ordine di precedenza:
+    /// trascinamenti in corso, popup (menu, «$env», scelta del workspace, launcher, Cerca),
+    /// ricerca nel terminale, rinomina, pannelli (impostazioni, consumo, subagent, errori del
+    /// browser), editor, prefisso `Ctrl+B`, scorciatoie dirette e infine il terminale.
+    /// Restituisce se il tasto è stato consumato.
     pub(super) fn on_key_down(&mut self, vk: u16) -> bool {
+        if self.key_drags(vk) {
+            return true;
+        }
+        let Mods { ctrl, alt, shift, meta } = self.mods;
+        let chord = Chord { ctrl, alt, shift, win: meta, vk };
+        if self.key_popups(vk) || self.key_search(vk) || self.key_rename(vk) {
+            return true;
+        }
+        if let Some(eaten) = self.key_panels(vk) {
+            return eaten;
+        }
+        if self.key_editor(vk, chord) {
+            return true;
+        }
+        if let Some(eaten) = self.key_prefix(chord) {
+            return eaten;
+        }
+        if let Some(eaten) = self.key_shortcuts(vk, chord) {
+            return eaten;
+        }
+        self.key_terminal(vk, chord)
+    }
+
+    /// Caricamento SSH in corso (src/control/app/ssh_upload.rs); Esc annulla il trascinamento di
+    /// una voce dell'albero o di una tab dei documenti.
+    fn key_drags(&mut self, vk: u16) -> bool {
         if self.upload_key(vk) {
             return true;
         }
@@ -43,9 +74,12 @@ impl App {
             self.invalidate();
             return true;
         }
-        let Mods { ctrl, alt, shift, meta } = self.mods;
-        let chord = Chord { ctrl, alt, shift, win: meta, vk };
+        false
+    }
 
+    /// Popup aperti: menu a comparsa, popover «$env», scelta del workspace, launcher e popup
+    /// Cerca (anche il doppio Shift e le scorciatoie di ricerca).
+    fn key_popups(&mut self, vk: u16) -> bool {
         // Menu a comparsa aperto: la tastiera è sua (i caratteri non arrivano al terminale).
         if let Some((m, _)) = self.menu.as_mut() {
             let ev = m.key(vk);
@@ -79,78 +113,89 @@ impl App {
         }
         // Ricerca nel workspace (src/control/app/finder_hooks.rs): popup aperti, doppio Shift,
         // find-file e find-in-files (anche con l'editor attivo).
-        if self.finders_key_down(vk) {
-            return true;
+        self.finders_key_down(vk)
+    }
+
+    /// Ricerca aperta (src/control/app/search.rs): navigazione qui, il testo arriva in on_char.
+    fn key_search(&mut self, vk: u16) -> bool {
+        if self.search.is_none() {
+            return false;
         }
-        // Ricerca aperta (src/control/app/search.rs): navigazione qui, il testo arriva in on_char.
-        if self.search.is_some() {
-            match vk {
-                0x1B => self.close_search(),
-                0x0D => {
-                    if let Some(s) = self.search.as_mut() {
-                        s.next();
-                    }
-                    self.scroll_to_match();
+        match vk {
+            0x1B => self.close_search(),
+            0x0D => {
+                if let Some(s) = self.search.as_mut() {
+                    s.next();
                 }
-                0x26 => {
-                    if let Some(s) = self.search.as_mut() {
-                        s.prev();
-                    }
-                    self.scroll_to_match();
-                }
-                0x28 => {
-                    if let Some(s) = self.search.as_mut() {
-                        s.next();
-                    }
-                    self.scroll_to_match();
-                }
-                0x08 => {
-                    if let Some(s) = self.search.as_mut() {
-                        s.pop_char();
-                    }
-                    self.scroll_to_match();
-                }
-                _ => return true,
+                self.scroll_to_match();
             }
-            self.eat_char();
-            self.invalidate();
-            return true;
-        }
-        if self.rename.is_some() {
-            // La tastiera va all'intestazione; i caratteri arrivano in on_char.
-            match vk {
-                0x0D => self.commit_rename(),
-                0x1B => self.rename = None,
-                // Frecce, Home, Fine: tolgono la selezione (il cursore resta in fondo).
-                0x23 | 0x24 | 0x25 | 0x27 => {
-                    if let Some(r) = self.rename.as_mut() {
-                        r.deselect();
-                    }
-                    self.invalidate();
-                    return true;
+            0x26 => {
+                if let Some(s) = self.search.as_mut() {
+                    s.prev();
                 }
-                _ => return true,
+                self.scroll_to_match();
             }
-            self.eat_char();
-            self.invalidate();
-            return true;
+            0x28 => {
+                if let Some(s) = self.search.as_mut() {
+                    s.next();
+                }
+                self.scroll_to_match();
+            }
+            0x08 => {
+                if let Some(s) = self.search.as_mut() {
+                    s.pop_char();
+                }
+                self.scroll_to_match();
+            }
+            _ => return true,
         }
+        self.eat_char();
+        self.invalidate();
+        true
+    }
+
+    /// Rinomina in linea di un pane: la tastiera va all'intestazione; i caratteri arrivano in on_char.
+    fn key_rename(&mut self, vk: u16) -> bool {
+        if self.rename.is_none() {
+            return false;
+        }
+        match vk {
+            0x0D => self.commit_rename(),
+            0x1B => self.rename = None,
+            // Frecce, Home, Fine: tolgono la selezione (il cursore resta in fondo).
+            0x23 | 0x24 | 0x25 | 0x27 => {
+                if let Some(r) = self.rename.as_mut() {
+                    r.deselect();
+                }
+                self.invalidate();
+                return true;
+            }
+            _ => return true,
+        }
+        self.eat_char();
+        self.invalidate();
+        true
+    }
+
+    /// Pannelli che catturano la tastiera: impostazioni, consumo, dettaglio di un subagent,
+    /// errori del browser. `Some(consumato)` se uno è aperto.
+    fn key_panels(&mut self, vk: u16) -> Option<bool> {
         if self.settings.is_some() {
-            return self.settings_key(vk);
+            return Some(self.settings_key(vk));
         }
         // Pannello consumo aperto: cattura la tastiera (Esc chiude, frecce scorrono).
         if self.usage_panel.is_open() {
             self.usage_panel.key(vk);
             self.eat_char();
             self.invalidate();
-            return true;
+            return Some(true);
         }
         // Dettaglio di un subagent: Esc chiude, Invio apre il transcript.
         if self.subs.panel.is_open() {
             self.sub_panel_key(vk);
             self.eat_char();
             self.invalidate();
-            return true;
+            return Some(true);
         }
         // Pannello errori browser: Esc chiude, Invio inoltra, frecce scorrono.
         if self.browser_errors.is_open() {
@@ -161,8 +206,14 @@ impl App {
             }
             self.eat_char();
             self.invalidate();
-            return true;
+            return Some(true);
         }
+        None
+    }
+
+    /// Editor attivo (src/boundary/ui/explorer): formattazione, tab dei documenti e tasti del
+    /// file, tranne il prefix e le scorciatoie dell'app.
+    fn key_editor(&mut self, vk: u16, chord: Chord) -> bool {
         // Formattazione del documento nell'editor (`format-document`, Ctrl+Shift+L di default):
         // prima dell'editor, che altrimenti scarterebbe la scorciatoia tra i Ctrl sconosciuti.
         if !self.prefix
@@ -200,11 +251,17 @@ impl App {
             self.relayout();
             return true;
         }
+        false
+    }
+
+    /// Impostazioni (valide anche col prefix attivo), inizio del prefix (`Ctrl+B` di default) e
+    /// accordi dopo il prefix. `Some(consumato)` se il tasto è del prefix.
+    fn key_prefix(&mut self, chord: Chord) -> Option<bool> {
         // Impostazioni (Ctrl+, di default): scorciatoia diretta valida anche col prefix attivo.
         if self.keymap.direct(chord) == Some(Action::Settings) {
             self.run_action(Action::Settings);
             self.eat_char();
-            return true;
+            return Some(true);
         }
 
         // Prefix (default Ctrl+B).
@@ -213,7 +270,7 @@ impl App {
             self.eat_char();
             self.status_msg = self.keymap.hint();
             self.invalidate();
-            return true;
+            return Some(true);
         }
         if self.prefix {
             // Accordi dopo il prefix (frecce, Alt+frecce, Ctrl+B...); i caratteri arrivano
@@ -225,27 +282,34 @@ impl App {
                 self.eat_char();
                 self.explorer.focus_editor();
                 self.invalidate();
-                return true;
+                return Some(true);
             }
-            return false;
+            return Some(false);
         }
+        None
+    }
 
+    /// Copy mode e scorciatoie dirette. `Some(consumato)` se il tasto è loro.
+    fn key_shortcuts(&mut self, vk: u16, chord: Chord) -> Option<bool> {
         // Copy mode (src/control/app/selection.rs): i suoi tasti hanno la precedenza sulle scorciatoie.
         let sel = self.selection_key(vk);
         if sel == Some(true) {
-            return true;
+            return Some(true);
         }
         // Scorciatoie dirette (copia/incolla, font, scrollback...). Quelle delle tab dei documenti
         // valgono solo con il pannello dell'editor attivo (sopra): qui il tasto va al terminale.
         if let Some(a) = self.keymap.direct(chord).filter(|a| !matches!(a, Action::CloseFileTab | Action::NextFileTab | Action::PrevFileTab | Action::OpenToSide)) {
             self.run_action(a);
             self.eat_char();
-            return true;
+            return Some(true);
         }
-        if let Some(handled) = sel {
-            return handled;
-        }
+        sel
+    }
 
+    /// Tasti per il terminale con il focus: `Shift+Invio`, Ctrl+S/Ctrl+X in win32-input-mode e
+    /// tasti speciali codificati da libghostty-vt.
+    fn key_terminal(&mut self, vk: u16, chord: Chord) -> bool {
+        let Chord { ctrl, alt, shift, .. } = chord;
         // `Shift+Invio`: a capo senza inviare (opzione `shift_enter`). Con il protocollo kitty attivo
         // lo codifica l'encoder (`CSI 13;2u`), altrimenti si mandano i byte scelti (`ESC CR`).
         let shift_enter = vk == crate::entity::keys::VK_RETURN && shift && !ctrl && !alt;
@@ -296,8 +360,59 @@ impl App {
         false
     }
 
-    /// Esegue un comando della keymap (dopo il prefix o da scorciatoia diretta).
+    /// Esegue un comando della keymap (dopo il prefix o da scorciatoia diretta), smistato per
+    /// gruppo. Il `match` elenca tutte le azioni: una nuova va assegnata a un gruppo.
     pub(super) fn run_action(&mut self, a: Action) {
+        use Action as A;
+        match a {
+            A::SplitVertical
+            | A::SplitHorizontal
+            | A::FocusLeft
+            | A::FocusRight
+            | A::FocusUp
+            | A::FocusDown
+            | A::ResizeLeft
+            | A::ResizeRight
+            | A::ResizeUp
+            | A::ResizeDown
+            | A::Zoom
+            | A::ClosePane
+            | A::SwapPane
+            | A::CopyMode
+            | A::SendPrefix
+            | A::CopySelection
+            | A::CopyOrInterrupt
+            | A::SelectAll
+            | A::Search
+            | A::Paste
+            | A::FontBigger
+            | A::FontSmaller
+            | A::FontReset
+            | A::ScrollPageUp
+            | A::ScrollPageDown => self.pane_action(a),
+            A::NewTab | A::NextTab | A::PrevTab | A::GotoTab(_) | A::CloseTab | A::Workspaces | A::Launcher => self.workspace_action(a),
+            A::Explorer
+            | A::Settings
+            | A::Usage
+            | A::SidebarCollapse
+            | A::SidebarHide
+            | A::BrowserForwardNotes
+            | A::BrowserErrors
+            | A::BrowserOpenClipboard
+            | A::BrowserAnnotate
+            | A::FormatDocument
+            | A::CloseFileTab
+            | A::NextFileTab
+            | A::PrevFileTab
+            | A::FindFile
+            | A::FindInFiles
+            | A::OpenToSide => self.window_action(a),
+        }
+    }
+
+    /// Azioni sui pane: split, focus, ridimensionamento, zoom, chiusura, scambio, copia e
+    /// incolla, ricerca, grandezza del font, scrollback.
+    fn pane_action(&mut self, a: Action) {
         let focus = |d: Dir, app: &mut App| {
             let before = app.tabs[app.active].layout.focus;
             if app.tabs[app.active].layout.focus_dir(d) {
@@ -332,41 +447,7 @@ impl App {
                 self.relayout();
                 self.save();
             }
-            Action::NewTab => self.new_tab(),
-            Action::NextTab => {
-                self.switch_tab((self.active + 1) % self.tabs.len());
-                self.save();
-            }
-            Action::PrevTab => {
-                self.switch_tab((self.active + self.tabs.len() - 1) % self.tabs.len());
-                self.save();
-            }
-            Action::GotoTab(i) => {
-                self.switch_tab(i as usize);
-                self.save();
-            }
-            Action::CloseTab => self.close_tab(),
-            Action::Explorer => self.toggle_explorer(),
-            Action::Workspaces => self.toggle_ws_picker(),
-            Action::Settings => self.open_settings(),
-            Action::Usage => self.usage_panel.toggle(),
-            Action::Launcher => self.open_launcher(),
             Action::CopyMode => self.enter_copy_mode(),
-            // Comprime/espande la sidebar, oppure la nasconde/mostra.
-            Action::SidebarCollapse | Action::SidebarHide => {
-                if a == Action::SidebarCollapse {
-                    self.sidebar.toggle_collapse();
-                } else {
-                    self.sidebar.toggle_hidden();
-                }
-                let hint = self.keymap.sidebar_hint();
-                self.status_msg = crate::entity::i18n::fill(
-                    "sidebar {}  ·  {}",
-                    &[crate::entity::i18n::tr(self.sidebar.label()), &hint],
-                );
-                self.relayout();
-                self.save();
-            }
             Action::SendPrefix => {
                 if let Some(b) = self.keymap.prefix_byte() {
                     self.send_input(&[b]);
@@ -383,33 +464,7 @@ impl App {
             Action::SelectAll => self.select_all(),
             Action::Search => self.open_search(),
             Action::Paste => self.paste(),
-            Action::FontBigger | Action::FontSmaller | Action::FontReset => {
-                // Col pannello dei file attivo lo zoom tocca solo il render del file (editor,
-                // anteprima, immagini); il font dei terminali non cambia.
-                if self.explorer.focus_editor() {
-                    let z = match a {
-                        Action::FontBigger => self.explorer.zoom() * 1.1,
-                        Action::FontSmaller => self.explorer.zoom() / 1.1,
-                        _ => 1.0,
-                    };
-                    self.explorer.set_zoom(z);
-                    self.status_msg = format!("zoom del file: {:.0}%", self.explorer.zoom() * 100.0);
-                    // È la stessa grandezza della riga «Testo dell'editor» delle impostazioni.
-                    self.config.editor_zoom = self.explorer.zoom();
-                    let _ = self.config.save();
-                    self.invalidate();
-                    return;
-                }
-                let size = match a {
-                    Action::FontBigger => self.renderer.font_size() + 1.0,
-                    Action::FontSmaller => self.renderer.font_size() - 1.0,
-                    _ => 11.0,
-                };
-                let _ = self.renderer.set_font_size(size);
-                self.config.font_size = self.renderer.font_size();
-                let _ = self.config.save();
-                self.relayout();
-            }
+            Action::FontBigger | Action::FontSmaller | Action::FontReset => self.font_action(a),
             Action::ScrollPageUp | Action::ScrollPageDown => {
                 if let Some(p) = self.focused_mut() {
                     let rows = p.vt.size().1 as isize;
@@ -417,6 +472,84 @@ impl App {
                     p.vt.refresh();
                 }
                 self.invalidate();
+            }
+            _ => {}
+        }
+    }
+
+    /// Font più grande, più piccolo o predefinito.
+    fn font_action(&mut self, a: Action) {
+        // Col pannello dei file attivo lo zoom tocca solo il render del file (editor,
+        // anteprima, immagini); il font dei terminali non cambia.
+        if self.explorer.focus_editor() {
+            let z = match a {
+                Action::FontBigger => self.explorer.zoom() * 1.1,
+                Action::FontSmaller => self.explorer.zoom() / 1.1,
+                _ => 1.0,
+            };
+            self.explorer.set_zoom(z);
+            self.status_msg = format!("zoom del file: {:.0}%", self.explorer.zoom() * 100.0);
+            // È la stessa grandezza della riga «Testo dell'editor» delle impostazioni.
+            self.config.editor_zoom = self.explorer.zoom();
+            let _ = self.config.save();
+            self.invalidate();
+            return;
+        }
+        let size = match a {
+            Action::FontBigger => self.renderer.font_size() + 1.0,
+            Action::FontSmaller => self.renderer.font_size() - 1.0,
+            _ => 11.0,
+        };
+        let _ = self.renderer.set_font_size(size);
+        self.config.font_size = self.renderer.font_size();
+        let _ = self.config.save();
+        self.relayout();
+    }
+
+    /// Azioni sui workspace: nuovo, successivo, precedente, per numero, chiusura, scelta, launcher.
+    fn workspace_action(&mut self, a: Action) {
+        match a {
+            Action::NewTab => self.new_tab(),
+            Action::NextTab => {
+                self.switch_tab((self.active + 1) % self.tabs.len());
+                self.save();
+            }
+            Action::PrevTab => {
+                self.switch_tab((self.active + self.tabs.len() - 1) % self.tabs.len());
+                self.save();
+            }
+            Action::GotoTab(i) => {
+                self.switch_tab(i as usize);
+                self.save();
+            }
+            Action::CloseTab => self.close_tab(),
+            Action::Workspaces => self.toggle_ws_picker(),
+            Action::Launcher => self.open_launcher(),
+            _ => {}
+        }
+    }
+
+    /// Azioni su finestre e pannelli: explorer, impostazioni, consumo, colonna di sinistra,
+    /// browser di debug, editor e tab dei documenti, Cerca.
+    fn window_action(&mut self, a: Action) {
+        match a {
+            Action::Explorer => self.toggle_explorer(),
+            Action::Settings => self.open_settings(),
+            Action::Usage => self.usage_panel.toggle(),
+            // Comprime/espande la sidebar, oppure la nasconde/mostra.
+            Action::SidebarCollapse | Action::SidebarHide => {
+                if a == Action::SidebarCollapse {
+                    self.sidebar.toggle_collapse();
+                } else {
+                    self.sidebar.toggle_hidden();
+                }
+                let hint = self.keymap.sidebar_hint();
+                self.status_msg = crate::entity::i18n::fill(
+                    "sidebar {}  ·  {}",
+                    &[crate::entity::i18n::tr(self.sidebar.label()), &hint],
+                );
+                self.relayout();
+                self.save();
             }
             Action::BrowserForwardNotes => self.forward_notes(),
             Action::BrowserErrors => {
@@ -443,6 +576,7 @@ impl App {
                 self.explorer.open_to_side();
                 self.relayout();
             }
+            _ => {}
         }
     }
 
