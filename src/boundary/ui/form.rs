@@ -690,6 +690,8 @@ pub struct FormState {
     pub edit: Option<Edit>,
     pub scroll: f32,
     pub hover: Option<Part>,
+    /// Query di ricerca della schermata: le parole trovate si evidenziano in nome e aiuto.
+    pub highlight: String,
     drag: bool,
     /// Pollice della scrollbar afferrato: scarto del mouse dall'inizio del pollice.
     thumb: Option<f32>,
@@ -1078,8 +1080,9 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
                     d.fill_round(x, r.y + 6.0, 12.0, 12.0, 3.0, hex(*c));
                     x += 20.0;
                 }
-                d.text(text, x, r.y + 2.0, r.w - (x - r.x), 22.0, hex(t.fg), Font::Ui);
-                d.text(sub, r.x, r.y + 22.0, r.w, 20.0, hex(t.muted), Font::Ui);
+                let mark = hex(t.warn).with_alpha(0.4);
+                draw_marked_words(d, text, &st.highlight, x, r.y + 2.0, r.w - (x - r.x), 22.0, hex(t.fg), mark);
+                draw_marked_words(d, sub, &st.highlight, r.x, r.y + 22.0, r.w, 20.0, hex(t.muted), mark);
             }
             Item::Section(s) => {
                 let label = tr_upper(s);
@@ -1140,12 +1143,29 @@ fn tr_upper(s: &str) -> String {
     crate::entity::i18n::tr_str(s).to_uppercase()
 }
 
+/// Testo nel font dell'interfaccia con le parole della ricerca evidenziate dietro.
+#[allow(clippy::too_many_arguments)]
+fn draw_marked_words(d: &mut Draw, text: &str, query: &str, x: f32, y: f32, w: f32, h: f32, fg: crate::boundary::platform::gfx::Color, mark: crate::boundary::platform::gfx::Color) {
+    if !query.trim().is_empty() {
+        for (a, b) in crate::entity::text::mark::spans(text, query) {
+            let x0 = x + d.r.ui_text_width(&text[..a]);
+            let x1 = x + d.r.ui_text_width(&text[..b]);
+            if x0 < x + w {
+                d.fill(x0, y, (x1 - x0).min(x + w - x0), h, mark);
+            }
+        }
+    }
+    d.text(text, x, y, w, h, fg, Font::Ui);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_field(d: &mut Draw, t: &Theme, f: &Field, st: &FormState, lay: &Layout, r: Rect, hover: Option<Part>, focus: Option<Id>, edit_error: Option<&str>) {
     let Some(b) = lay.rect(Part::Input(f.id)) else { return };
     let focused = focus == Some(f.id);
     let editing = st.edit.as_ref().filter(|e| e.id == f.id);
-    d.ui_text(&f.label, r.x, b.y + (INPUT_H - 18.0) / 2.0, lay.input_x - r.x - 12.0, 20.0, hex(if focused { t.fg } else { t.muted }));
+    let mark = hex(t.warn).with_alpha(0.4);
+    let label = crate::entity::i18n::tr_str(&f.label);
+    draw_marked_words(d, label, &st.highlight, r.x, b.y + (INPUT_H - 18.0) / 2.0, lay.input_x - r.x - 12.0, 20.0, hex(if focused { t.fg } else { t.muted }), mark);
     let hov = hover == Some(Part::Input(f.id)) || hover == Some(Part::Drop(f.id));
     let ty = b.y + (INPUT_H - 18.0) / 2.0;
     if f.kind == Kind::Toggle {
@@ -1221,7 +1241,8 @@ fn draw_field(d: &mut Draw, t: &Theme, f: &Field, st: &FormState, lay: &Layout, 
     } else if let Some(w) = &f.warn {
         d.text(w, lay.input_x + 2.0, sy, sw, SUB_H, hex(t.warn), Font::Ui);
     } else if !f.help.is_empty() {
-        d.ui_text(&f.help, lay.input_x + 2.0, sy, sw, SUB_H, hex(t.muted).with_alpha(0.85));
+        let help = crate::entity::i18n::tr_str(&f.help);
+        draw_marked_words(d, help, &st.highlight, lay.input_x + 2.0, sy, sw, SUB_H, hex(t.muted).with_alpha(0.85), mark);
     }
 }
 

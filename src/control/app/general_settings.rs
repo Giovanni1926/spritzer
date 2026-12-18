@@ -204,17 +204,14 @@ impl App {
         ui.in_form = false;
     }
 
-    /// Categorie che contengono la ricerca (nel nome o in quello di un'impostazione).
+    /// Categorie che contengono la ricerca (nel nome, nella descrizione, in quello o nell'aiuto
+    /// di un'impostazione).
     pub(super) fn general_rows(&self, p: Page) -> Vec<Row> {
         let q = self.cui(p).list.search.text.clone();
         categories(p)
             .iter()
             .enumerate()
-            .filter(|(_, c)| {
-                let mut hay: Vec<&str> = vec![tr(c.name)];
-                hay.extend(c.settings.iter().map(|s| tr(s.label())));
-                conn_list::matches(&q, &hay)
-            })
+            .filter(|(_, c)| self.category_matches(c, &q))
             .map(|(i, c)| Row::Item {
                 key: i,
                 label: tr(c.name).to_string(),
@@ -224,6 +221,27 @@ impl App {
                 badge: None,
             })
             .collect()
+    }
+
+    fn category_matches(&self, c: &Category, q: &str) -> bool {
+        let hay = category_hay(c, &|s| self.general_help(s));
+        let refs: Vec<&str> = hay.iter().map(String::as_str).collect();
+        conn_list::matches(q, &refs)
+    }
+
+    /// Aiuto dell'impostazione (mostrato sotto il campo e cercato dalla ricerca).
+    fn general_help(&self, s: Setting) -> String {
+        match s {
+            S::Theme => tr(if self.theme.is_dark() { "tema scuro · l'elenco mostra l'anteprima mentre ti sposti" } else { "tema chiaro · l'elenco mostra l'anteprima mentre ti sposti" }).to_string(),
+            S::LinkStatusLine | S::LinkHook => tr("Invio o click due volte: modifica ~/.claude/settings.json").to_string(),
+            S::Font => tr("font monospazio dei terminali e dell'editor").to_string(),
+            S::EditorEncoding => tr("Per i file senza BOM che non sono UTF-8 valido").to_string(),
+            S::SoundOnlyUnfocused => tr("No = suona sempre, anche se stai guardando l'agente").to_string(),
+            S::SbNetwork => tr(if self.config.sandbox.network { "internet tramite spritzer" } else { "sandbox isolata" }).to_string(),
+            S::SbWritable => tr(if self.config.sandbox.writable { "la sandbox può scrivere nella cartella" } else { "sola lettura" }).to_string(),
+            S::SbMount if self.config.sandbox.mount == MountMode::Folder => tr("la cartella fissa è mount_dir in [sandbox] di config.toml").to_string(),
+            _ => String::new(),
+        }
     }
 
     /// Impostazioni della categoria scelta.
@@ -236,6 +254,7 @@ impl App {
     }
 
     fn general_field(&self, s: Setting) -> Field {
+        let help = self.general_help(s);
         if s.toggle() {
             let on = match s {
                 S::SoundOnlyUnfocused => self.config.sound_only_unfocused,
@@ -244,23 +263,10 @@ impl App {
                 S::SbNetwork => self.config.sandbox.network,
                 _ => self.config.sandbox.writable,
             };
-            let help = match s {
-                S::SoundOnlyUnfocused => tr("No = suona sempre, anche se stai guardando l'agente"),
-                S::SbNetwork => tr(if on { "internet tramite spritzer" } else { "sandbox isolata" }),
-                S::SbWritable => tr(if on { "la sandbox può scrivere nella cartella" } else { "sola lettura" }),
-                _ => "",
-            };
             return Field::toggle(s.id(), s.label(), on).help(help);
         }
-        let f = Field::new(s.id(), s.label(), Kind::Choice, &self.general_code(s)).display(self.general_value(s));
-        match s {
-            S::Theme => f.swatch(Some(self.theme.accent)).help(if self.theme.is_dark() { tr("tema scuro · l'elenco mostra l'anteprima mentre ti sposti") } else { tr("tema chiaro · l'elenco mostra l'anteprima mentre ti sposti") }),
-            S::LinkStatusLine | S::LinkHook => f.help(tr("Invio o click due volte: modifica ~/.claude/settings.json")),
-            S::Font => f.help(tr("font monospazio dei terminali e dell'editor")),
-            S::EditorEncoding => f.help(tr("Per i file senza BOM che non sono UTF-8 valido")),
-            S::SbMount if self.config.sandbox.mount == MountMode::Folder => f.help(tr("la cartella fissa è mount_dir in [sandbox] di config.toml")),
-            _ => f,
-        }
+        let f = Field::new(s.id(), s.label(), Kind::Choice, &self.general_code(s)).display(self.general_value(s)).help(help);
+        if s == S::Theme { f.swatch(Some(self.theme.accent)) } else { f }
     }
 
     /// Codice del valore attuale (confrontato con le scelte del menu).
@@ -606,6 +612,17 @@ fn find_theme(name: &str) -> Option<&'static Theme> {
     theme::THEMES.iter().find(|t| t.name == name)
 }
 
+/// Testi in cui cerca la ricerca per una categoria: nome, descrizione e, per ogni impostazione,
+/// nome e aiuto.
+fn category_hay(c: &Category, help: &dyn Fn(Setting) -> String) -> Vec<String> {
+    let mut hay: Vec<String> = vec![tr(c.name).to_string(), tr(c.about).to_string()];
+    for s in c.settings {
+        hay.push(tr(s.label()).to_string());
+        hay.push(help(*s));
+    }
+    hay
+}
+
 /// Codice dei titoli dei gruppi nelle scelte del menu (non si scelgono).
 pub(super) const HEADER: &str = "\u{2}titolo";
 
@@ -664,5 +681,16 @@ mod tests {
     fn percent_steps() {
         assert_eq!(percents(0.8, 1.5, 0.1), vec![80, 90, 100, 110, 120, 130, 140, 150]);
         assert_eq!(percents(0.5, 3.0, 0.1).len(), 26);
+    }
+
+    #[test]
+    fn search_looks_at_category_description_and_setting_help() {
+        let c = Category { name: "Terminali e finestre", icon: "", about: "Quanti terminali stanno affiancati", settings: &[S::MaxPanes] };
+        let help = |s: Setting| if s == S::MaxPanes { "righe di storico (scorrimento)".to_string() } else { String::new() };
+        let hay = category_hay(&c, &help);
+        let refs: Vec<&str> = hay.iter().map(String::as_str).collect();
+        assert!(conn_list::matches("scorrimento", &refs));
+        assert!(conn_list::matches("affiancati", &refs));
+        assert!(!conn_list::matches("inesistente", &refs));
     }
 }

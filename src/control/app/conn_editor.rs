@@ -619,7 +619,9 @@ impl App {
         let rect = self.settings_rect();
         let (lr, _, footer) = areas(rect);
         let (rows, list_lay, items, form_lay) = self.conn_layouts(p);
+        let query = if p.general() { self.cui(p).list.search.text.clone() } else { String::new() };
         let mut form = std::mem::take(&mut self.cui_mut(p).form);
+        form.highlight = query;
         {
             let r = &self.renderer;
             form.prepare(&form_lay, &|s: &str| r.ui_text_width(s));
