@@ -23,8 +23,9 @@ use super::{App, EXPLORER_SCALE_MAX, EXPLORER_SCALE_MIN, EXPLORER_SCALE_STEP, IC
 use crate::boundary::platform::sound;
 use crate::boundary::system::usage;
 use crate::boundary::ui::conn_list::{self, Row};
-use crate::boundary::ui::form::{Field, Id, Item, Kind};
+use crate::boundary::ui::form::{Field, Id, Item, Kind, Section};
 use crate::boundary::ui::menu::MenuItem;
+use crate::entity::config::ShiftEnter;
 use crate::entity::i18n::{self, fill, tr};
 use crate::entity::sandbox::{MEMORY_CHOICES, MAX_CPUS, MountMode};
 use crate::entity::text::encoding::Encoding;
@@ -57,11 +58,18 @@ pub(super) enum Setting {
     SbMount,
     SbWritable,
     EditorEncoding,
+    Scrollback,
+    ShiftEnter,
+    ShellCommand,
+    ClaudeCommand,
+    CodexCommand,
+    OpenCodeCommand,
+    CopilotCommand,
 }
 
 use Setting as S;
 
-const ALL: [Setting; 24] = [
+const ALL: [Setting; 31] = [
     S::Theme,
     S::Font,
     S::TerminalText,
@@ -86,7 +94,18 @@ const ALL: [Setting; 24] = [
     S::SbMount,
     S::SbWritable,
     S::EditorEncoding,
+    S::Scrollback,
+    S::ShiftEnter,
+    S::ShellCommand,
+    S::ClaudeCommand,
+    S::CodexCommand,
+    S::OpenCodeCommand,
+    S::CopilotCommand,
 ];
+
+/// Scelte proposte per lo scrollback (righe di storico del terminale).
+const SCROLLBACK_CHOICES: [usize; 8] = [500, 1000, 2500, 5000, 10000, 25000, 50000, 100000];
+const SHIFT_ENTERS: [ShiftEnter; 4] = [ShiftEnter::Auto, ShiftEnter::EscCr, ShiftEnter::Lf, ShiftEnter::Cr];
 
 impl Setting {
     fn id(self) -> Id {
@@ -124,6 +143,13 @@ impl Setting {
             S::SbMount => "Cartella su /work",
             S::SbWritable => "/work modificabile",
             S::EditorEncoding => "Codifica predefinita dei file",
+            S::Scrollback => "Scrollback",
+            S::ShiftEnter => "Shift+Invio",
+            S::ShellCommand => "Comando della shell",
+            S::ClaudeCommand => "Comando di Claude Code",
+            S::CodexCommand => "Comando di Codex",
+            S::OpenCodeCommand => "Comando di opencode",
+            S::CopilotCommand => "Comando di GitHub Copilot",
         }
     }
 
@@ -133,33 +159,53 @@ impl Setting {
     }
 }
 
-/// Categoria dell'elenco a sinistra: nome, icona, descrizione, impostazioni.
+/// Categoria dell'elenco a sinistra: nome, icona, descrizione, impostazioni (e quelle avanzate,
+/// raccolte in fondo nella sezione ripiegabile «Avanzate»).
 struct Category {
     name: &'static str,
     icon: &'static str,
     about: &'static str,
     settings: &'static [Setting],
+    advanced: &'static [Setting],
 }
 
+const TERMINAL_ADVANCED: [Setting; 7] = [
+    S::Scrollback,
+    S::ShiftEnter,
+    S::ShellCommand,
+    S::ClaudeCommand,
+    S::CodexCommand,
+    S::OpenCodeCommand,
+    S::CopilotCommand,
+];
+
 const GENERAL: [Category; 8] = [
-    Category { name: "Aspetto", icon: "◐", about: "Tema, font e lingua dell'interfaccia", settings: &[S::Theme, S::Font, S::Language] },
+    Category { name: "Aspetto", icon: "◐", about: "Tema, font e lingua dell'interfaccia", settings: &[S::Theme, S::Font, S::Language], advanced: &[] },
     Category {
         name: "Dimensioni del testo",
         icon: "A",
         about: "Grandezza di testo e icone (Ctrl+= / Ctrl+- cambiano quella dove sei)",
         settings: &[S::TerminalText, S::EditorText, S::IconScale, S::ExplorerText],
+        advanced: &[],
     },
-    Category { name: "Editor", icon: "✎", about: "Apertura dei file nell'editor", settings: &[S::EditorEncoding] },
-    Category { name: "Suoni", icon: "♪", about: "Avvisi sonori degli agenti (si sentono mentre scegli)", settings: &[S::SoundDone, S::SoundBlocked, S::SoundOnlyUnfocused] },
+    Category { name: "Editor", icon: "✎", about: "Apertura dei file nell'editor", settings: &[S::EditorEncoding], advanced: &[] },
+    Category { name: "Suoni", icon: "♪", about: "Avvisi sonori degli agenti (si sentono mentre scegli)", settings: &[S::SoundDone, S::SoundBlocked, S::SoundOnlyUnfocused], advanced: &[] },
     Category {
         name: "Agenti e consumo",
         icon: "◔",
         about: "Barra del consumo, piani e collegamento con Claude Code",
         settings: &[S::UsageBar, S::ClaudePlan, S::CodexPlan, S::LinkStatusLine, S::LinkHook],
+        advanced: &[],
     },
-    Category { name: "Terminali e finestre", icon: "▤", about: "Quanti terminali stanno affiancati nella pagina", settings: &[S::MaxPanes] },
-    Category { name: "Link e browser", icon: "↗", about: "Dove si aprono i link cliccati nei terminali", settings: &[S::LinkRouting] },
-    Category { name: "Sistema", icon: "⚙", about: "Aggiornamenti di Spritzer", settings: &[S::UpdateCheck] },
+    Category {
+        name: "Terminali e finestre",
+        icon: "▤",
+        about: "Terminali affiancati, storico e comandi di shell e agenti",
+        settings: &[S::MaxPanes],
+        advanced: &TERMINAL_ADVANCED,
+    },
+    Category { name: "Link e browser", icon: "↗", about: "Dove si aprono i link cliccati nei terminali", settings: &[S::LinkRouting], advanced: &[] },
+    Category { name: "Sistema", icon: "⚙", about: "Aggiornamenti di Spritzer", settings: &[S::UpdateCheck], advanced: &[] },
 ];
 
 const SANDBOX: [Category; 1] = [Category {
@@ -167,6 +213,7 @@ const SANDBOX: [Category; 1] = [Category {
     icon: "▣",
     about: "Macchina Linux isolata: valgono per le nuove sandbox",
     settings: &[S::SbMemory, S::SbCpu, S::SbNetwork, S::SbMount, S::SbWritable],
+    advanced: &[],
 }];
 
 fn categories(p: Page) -> &'static [Category] {
@@ -202,6 +249,7 @@ impl App {
             ui.list.sel = 0;
         }
         ui.in_form = false;
+        self.general_open_for_search(p);
     }
 
     /// Categorie che contengono la ricerca (nel nome, nella descrizione, in quello o nell'aiuto
@@ -229,6 +277,25 @@ impl App {
         conn_list::matches(q, &refs)
     }
 
+    fn setting_matches(&self, s: Setting, q: &str) -> bool {
+        let help = self.general_help(s);
+        conn_list::matches(q, &[tr(s.label()), help.as_str()])
+    }
+
+    /// Una ricerca che trova un'impostazione avanzata apre la sua sezione per mostrarla.
+    pub(super) fn general_open_for_search(&mut self, p: Page) {
+        let q = self.cui(p).list.search.text.clone();
+        if q.trim().is_empty() {
+            return;
+        }
+        let cats = categories(p);
+        let Some(c) = cats.get(self.cui(p).list.sel).or(cats.first()) else { return };
+        if c.advanced.iter().any(|s| self.setting_matches(*s, &q)) {
+            let key = advanced_key(c);
+            self.cui_mut(p).form.set_section_open(&key, true);
+        }
+    }
+
     /// Aiuto dell'impostazione (mostrato sotto il campo e cercato dalla ricerca).
     fn general_help(&self, s: Setting) -> String {
         match s {
@@ -240,16 +307,26 @@ impl App {
             S::SbNetwork => tr(if self.config.sandbox.network { "internet tramite spritzer" } else { "sandbox isolata" }).to_string(),
             S::SbWritable => tr(if self.config.sandbox.writable { "la sandbox può scrivere nella cartella" } else { "sola lettura" }).to_string(),
             S::SbMount if self.config.sandbox.mount == MountMode::Folder => tr("la cartella fissa è mount_dir in [sandbox] di config.toml").to_string(),
+            S::Scrollback => tr("righe di storico del terminale (scorrimento); vale per i nuovi terminali").to_string(),
+            S::ShiftEnter => tr("cosa invia Shift+Invio nel terminale; si applica subito").to_string(),
+            S::ShellCommand => tr("riga di comando della shell; vuoto = pwsh.exe se c'è, altrimenti powershell.exe").to_string(),
+            S::ClaudeCommand | S::CodexCommand | S::OpenCodeCommand | S::CopilotCommand => tr("riga di comando dell'agente (con cmd /c)").to_string(),
             _ => String::new(),
         }
     }
 
-    /// Impostazioni della categoria scelta.
+    /// Impostazioni della categoria scelta, con in fondo la sezione «Avanzate» ripiegabile.
     pub(super) fn general_items(&self, p: Page) -> Vec<Item> {
         let cats = categories(p);
         let Some(c) = cats.get(self.cui(p).list.sel).or(cats.first()) else { return Vec::new() };
         let mut v = vec![Item::Title { text: tr(c.name).to_string(), sub: tr(c.about).to_string(), swatch: None }];
         v.extend(c.settings.iter().map(|&s| Item::Field(self.general_field(s))));
+        if !c.advanced.is_empty() {
+            let key = advanced_key(c);
+            let open = self.cui(p).form.section_open(&key, false);
+            v.push(Item::Section(Section::collapsible(key, "Avanzate", open)));
+            v.extend(c.advanced.iter().map(|&s| Item::Field(self.general_field(s))));
+        }
         v
     }
 
@@ -265,7 +342,20 @@ impl App {
             };
             return Field::toggle(s.id(), s.label(), on).help(help);
         }
-        let f = Field::new(s.id(), s.label(), Kind::Choice, &self.general_code(s)).display(self.general_value(s)).help(help);
+        let text = matches!(s, S::ShellCommand | S::ClaudeCommand | S::CodexCommand | S::OpenCodeCommand | S::CopilotCommand);
+        let kind = if text { Kind::Text } else { Kind::Choice };
+        let mut f = Field::new(s.id(), s.label(), kind, &self.general_code(s)).help(help);
+        if !text {
+            f = f.display(self.general_value(s));
+        }
+        f = match s {
+            S::ShellCommand => f.placeholder(tr("pwsh.exe se nel PATH, altrimenti powershell.exe")),
+            S::ClaudeCommand => f.placeholder("claude"),
+            S::CodexCommand => f.placeholder("codex"),
+            S::OpenCodeCommand => f.placeholder("opencode"),
+            S::CopilotCommand => f.placeholder("copilot"),
+            _ => f,
+        };
         if s == S::Theme { f.swatch(Some(self.theme.accent)) } else { f }
     }
 
@@ -290,6 +380,13 @@ impl App {
             S::SbCpu => c.sandbox.cpu_count(host_threads()).to_string(),
             S::SbMount => format!("{:?}", c.sandbox.mount),
             S::EditorEncoding => c.editor_encoding().name().to_string(),
+            S::Scrollback => c.scrollback.to_string(),
+            S::ShiftEnter => shift_enter_code(c.shift_enter).to_string(),
+            S::ShellCommand => c.shell_command.clone(),
+            S::ClaudeCommand => c.claude_command.clone(),
+            S::CodexCommand => c.codex_command.clone(),
+            S::OpenCodeCommand => c.opencode_command.clone(),
+            S::CopilotCommand => c.copilot_command.clone(),
             _ => String::new(),
         }
     }
@@ -322,6 +419,13 @@ impl App {
                 m => tr(mount_label(m)).to_string(),
             },
             S::EditorEncoding => c.editor_encoding().label().to_string(),
+            S::Scrollback => fill("{} righe di storico", &[&c.scrollback.to_string()]),
+            S::ShiftEnter => tr(shift_enter_label(c.shift_enter)).to_string(),
+            S::ShellCommand => c.shell_command.clone(),
+            S::ClaudeCommand => c.claude_command.clone(),
+            S::CodexCommand => c.codex_command.clone(),
+            S::OpenCodeCommand => c.opencode_command.clone(),
+            S::CopilotCommand => c.copilot_command.clone(),
             _ => String::new(),
         }
     }
@@ -358,6 +462,8 @@ impl App {
             S::SbCpu => (1..=MAX_CPUS.min(host_threads().max(1))).map(|n| (n.to_string(), n.to_string())).collect(),
             S::SbMount => MountMode::ALL.iter().map(|m| (tr(mount_label(*m)).to_string(), format!("{m:?}"))).collect(),
             S::EditorEncoding => Encoding::all().iter().map(|e| (e.label().to_string(), e.name().to_string())).collect(),
+            S::Scrollback => SCROLLBACK_CHOICES.iter().map(|n| (fill("{} righe di storico", &[&n.to_string()]), n.to_string())).collect(),
+            S::ShiftEnter => SHIFT_ENTERS.iter().map(|e| (tr(shift_enter_label(*e)).to_string(), shift_enter_code(*e).to_string())).collect(),
             _ => Vec::new(),
         }
     }
@@ -433,6 +539,13 @@ impl App {
                     self.config.sandbox.mount = *m;
                 }
             }
+            S::Scrollback => self.config.scrollback = v.parse::<usize>().unwrap_or(5000).max(100),
+            S::ShiftEnter => self.config.shift_enter = shift_enter_from_code(v),
+            S::ShellCommand => self.config.shell_command = v.trim().to_string(),
+            S::ClaudeCommand => self.config.claude_command = v.trim().to_string(),
+            S::CodexCommand => self.config.codex_command = v.trim().to_string(),
+            S::OpenCodeCommand => self.config.opencode_command = v.trim().to_string(),
+            S::CopilotCommand => self.config.copilot_command = v.trim().to_string(),
             // Interruttori: si cambia solo se il valore è davvero diverso.
             S::SoundOnlyUnfocused if on != self.config.sound_only_unfocused => return self.general_cycle(id, 1),
             S::UsageBar if on != self.config.usage_bar => return self.general_cycle(id, 1),
@@ -526,6 +639,20 @@ impl App {
                 let i = all.iter().position(|e| *e == self.config.editor_encoding()).unwrap_or(0);
                 self.set_editor_encoding(all[cycle(i, all.len())]);
             }
+            S::Scrollback => {
+                let cur = self.config.scrollback;
+                let i = SCROLLBACK_CHOICES
+                    .iter()
+                    .position(|&n| n == cur)
+                    .or_else(|| SCROLLBACK_CHOICES.iter().position(|&n| n > cur))
+                    .unwrap_or(SCROLLBACK_CHOICES.len() - 1);
+                self.config.scrollback = SCROLLBACK_CHOICES[cycle(i, SCROLLBACK_CHOICES.len())];
+            }
+            S::ShiftEnter => {
+                let i = SHIFT_ENTERS.iter().position(|e| *e == self.config.shift_enter).unwrap_or(0);
+                self.config.shift_enter = SHIFT_ENTERS[cycle(i, SHIFT_ENTERS.len())];
+            }
+            S::ShellCommand | S::ClaudeCommand | S::CodexCommand | S::OpenCodeCommand | S::CopilotCommand => {}
         }
         self.general_saved(s);
     }
@@ -612,15 +739,49 @@ fn find_theme(name: &str) -> Option<&'static Theme> {
     theme::THEMES.iter().find(|t| t.name == name)
 }
 
-/// Testi in cui cerca la ricerca per una categoria: nome, descrizione e, per ogni impostazione,
-/// nome e aiuto.
+/// Chiave della sezione «Avanzate» di una categoria (stato aperto/chiuso ricordato per schermata).
+fn advanced_key(c: &Category) -> String {
+    format!("{}::avanzate", c.name)
+}
+
+/// Testi in cui cerca la ricerca per una categoria: nome, descrizione e, per ogni impostazione
+/// (anche avanzata), nome e aiuto.
 fn category_hay(c: &Category, help: &dyn Fn(Setting) -> String) -> Vec<String> {
     let mut hay: Vec<String> = vec![tr(c.name).to_string(), tr(c.about).to_string()];
-    for s in c.settings {
+    for s in c.settings.iter().chain(c.advanced.iter()) {
         hay.push(tr(s.label()).to_string());
         hay.push(help(*s));
     }
     hay
+}
+
+/// Codice di `ShiftEnter` per `config.toml` e le scelte delle impostazioni.
+fn shift_enter_code(e: ShiftEnter) -> &'static str {
+    match e {
+        ShiftEnter::Auto => "auto",
+        ShiftEnter::EscCr => "esc-cr",
+        ShiftEnter::Lf => "lf",
+        ShiftEnter::Cr => "cr",
+    }
+}
+
+fn shift_enter_from_code(v: &str) -> ShiftEnter {
+    match v {
+        "esc-cr" => ShiftEnter::EscCr,
+        "lf" => ShiftEnter::Lf,
+        "cr" => ShiftEnter::Cr,
+        _ => ShiftEnter::Auto,
+    }
+}
+
+/// Etichetta italiana (tradotta al disegno) di una scelta di `Shift+Invio`.
+fn shift_enter_label(e: ShiftEnter) -> &'static str {
+    match e {
+        ShiftEnter::Auto => "Automatico (ESC+Invio, kitty dove attivo)",
+        ShiftEnter::EscCr => "ESC+Invio (a capo negli agenti)",
+        ShiftEnter::Lf => "Solo LF",
+        ShiftEnter::Cr => "CR (come Invio)",
+    }
 }
 
 /// Codice dei titoli dei gruppi nelle scelte del menu (non si scelgono).
@@ -637,6 +798,13 @@ fn short_label(s: Setting) -> &'static str {
         S::LinkHook => "Hook",
         S::MaxPanes => "Terminali affiancati",
         S::EditorEncoding => "Codifica",
+        S::Scrollback => "Scrollback",
+        S::ShiftEnter => "Shift+Invio",
+        S::ShellCommand => "Comando shell",
+        S::ClaudeCommand => "Comando Claude",
+        S::CodexCommand => "Comando Codex",
+        S::OpenCodeCommand => "Comando opencode",
+        S::CopilotCommand => "Comando Copilot",
         _ => s.label(),
     }
 }
@@ -671,10 +839,25 @@ mod tests {
     fn ids_round_trip_and_every_setting_has_a_category() {
         for s in ALL {
             assert_eq!(Setting::of(s.id()), Some(s));
-            let n = GENERAL.iter().chain(SANDBOX.iter()).filter(|c| c.settings.contains(&s)).count();
+            let n = GENERAL
+                .iter()
+                .chain(SANDBOX.iter())
+                .filter(|c| c.settings.contains(&s) || c.advanced.contains(&s))
+                .count();
             assert_eq!(n, 1, "{s:?} deve stare in una sola categoria");
         }
         assert_eq!(Setting::of(0), None);
+        // Le impostazioni avanzate stanno tutte nella sezione ripiegabile della loro categoria.
+        let all_adv: Vec<Setting> = GENERAL.iter().chain(SANDBOX.iter()).flat_map(|c| c.advanced.iter().copied()).collect();
+        assert!(all_adv.contains(&S::Scrollback) && all_adv.contains(&S::ShiftEnter) && all_adv.contains(&S::ShellCommand));
+    }
+
+    #[test]
+    fn shift_enter_codes_round_trip() {
+        for e in SHIFT_ENTERS {
+            assert_eq!(shift_enter_from_code(shift_enter_code(e)), e);
+        }
+        assert_eq!(shift_enter_from_code("sconosciuto"), ShiftEnter::Auto);
     }
 
     #[test]
@@ -685,12 +868,22 @@ mod tests {
 
     #[test]
     fn search_looks_at_category_description_and_setting_help() {
-        let c = Category { name: "Terminali e finestre", icon: "", about: "Quanti terminali stanno affiancati", settings: &[S::MaxPanes] };
-        let help = |s: Setting| if s == S::MaxPanes { "righe di storico (scorrimento)".to_string() } else { String::new() };
+        let c = Category {
+            name: "Terminali e finestre",
+            icon: "",
+            about: "Quanti terminali stanno affiancati",
+            settings: &[S::MaxPanes],
+            advanced: &[S::Scrollback],
+        };
+        let help = |s: Setting| {
+            if s == S::Scrollback { "righe di storico (scorrimento)".to_string() } else { String::new() }
+        };
         let hay = category_hay(&c, &help);
         let refs: Vec<&str> = hay.iter().map(String::as_str).collect();
         assert!(conn_list::matches("scorrimento", &refs));
         assert!(conn_list::matches("affiancati", &refs));
+        assert!(conn_list::matches("scrollback", &refs));
         assert!(!conn_list::matches("inesistente", &refs));
+        assert_eq!(advanced_key(&c), "Terminali e finestre::avanzate");
     }
 }

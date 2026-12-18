@@ -259,6 +259,9 @@ impl App {
         if p == Page::Sql {
             self.sql_selected();
         }
+        if p.general() {
+            self.general_open_for_search(p);
+        }
     }
 
     /// «Nuova», «Duplica», «Elimina» dell'elenco.
@@ -327,6 +330,9 @@ impl App {
             self.conn_select(p, Sel::of(k));
         }
         self.cui_mut(p).list.scroll = 0.0;
+        if p.general() {
+            self.general_open_for_search(p);
+        }
         self.conn_reveal(p);
     }
 
