@@ -4,13 +4,46 @@
 use super::{App, MenuCtx, PaneIo, search};
 use crate::boundary::platform::{browser, clipboard};
 use crate::boundary::ui::header::RenameKey;
-use crate::control::input::Mods;
+use crate::control::input::{Mods, Reply};
 use crate::entity::keymap::{Action, Chord};
 use crate::entity::layout::{Axis, Dir};
 use libghostty_vt::key;
 use libghostty_vt::terminal::Mode;
 
 impl App {
+    /// Tasto premuto (evento della finestra): via il tooltip; con Ctrl le tabelle dell'editor SQL
+    /// e i simboli sotto il mouse diventano link. Poi `on_key_down`.
+    pub(super) fn on_key_event(&mut self, key: u16) -> Reply {
+        self.tooltip_hide(true);
+        // Ctrl premuto: il nome di tabella sotto il mouse nell'editor SQL diventa un link.
+        if key == crate::entity::keys::VK_CONTROL && self.explorer.ctrl_changed() {
+            self.invalidate();
+        }
+        // Ctrl premuto: anche i simboli sotto il mouse diventano link (src/control/app/symbol_glue.rs).
+        if key == crate::entity::keys::VK_CONTROL && self.finders_ctrl_down() {
+            self.invalidate();
+        }
+        self.on_key_down(key);
+        Reply::Handled
+    }
+
+    /// Tasto rilasciato: solo Ctrl interessa; il resto va al sistema (Alt per il menu, F10).
+    pub(super) fn on_key_up(&mut self, key: u16) -> Reply {
+        if key == crate::entity::keys::VK_CONTROL && self.explorer.ctrl_changed() {
+            self.invalidate();
+        }
+        // Doppio Shift (Cerca file) e Ctrl rilasciato sui simboli (src/control/app/finder_hooks.rs).
+        if self.finders_key_up(key) {
+            self.invalidate();
+        }
+        Reply::Default
+    }
+
+    pub(super) fn on_char_event(&mut self, unit: u16, sys: bool) -> Reply {
+        self.on_char(unit, sys);
+        Reply::Handled
+    }
+
     pub(super) fn send_input(&mut self, bytes: &[u8]) {
         if bytes.is_empty() {
             return;

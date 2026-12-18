@@ -52,6 +52,7 @@ mod tools_glue;
 mod tooltip;
 mod update_glue;
 mod ws_settings;
+// Parti di `App` divise per argomento (mappa in docs/ARCHITETTURA.md).
 mod startup;
 mod paint;
 mod keys;
@@ -61,10 +62,11 @@ mod workspaces;
 mod geometry;
 mod menus;
 mod settings_glue;
+
+pub use startup::run;
 use menus::MenuCtx;
 use paint::{state_color, tab_close_rect};
 use panes::{PaneIo, PaneState, apply_theme_to};
-pub use startup::run;
 use startup::{host_threads, sandbox_mount, start_failure};
 
 /// Un programma che esce con un errore entro questo tempo non è riuscito ad avviarsi.
@@ -302,6 +304,8 @@ impl Handler for App {
 }
 
 impl App {
+    /// Smista un evento della finestra principale al suo gestore. Dopo un evento gestito
+    /// (`Reply::Handled`) il timer delle sessioni SQL si adegua all'explorer.
     fn handle_main(&mut self, ev: Event) -> Reply {
         match &ev {
             Event::KeyDown { mods, .. }
@@ -316,55 +320,98 @@ impl App {
         if matches!(ev, Event::MouseDown { double: false, .. }) {
             self.win.take_focus();
         }
-        match ev {
-            Event::Wake(Wake::Pty) => self.drain_inbox(),
-            Event::Wake(Wake::Browser) => {
-                // Pulsante della barra del browser sotto il mouse: tooltip.
-                self.tooltip_browser();
-                // Il browser si è aperto/chiuso: i terminali si stringono o si allargano.
-                if browser::is_open() != self.browser_shown {
-                    self.browser_shown = browser::is_open();
-                    self.relayout();
-                }
-                // "Invia all'agente" premuto nella pagina: incolla nel pane attivo.
-                if let Some(text) = browser::take_forward() {
-                    self.paste_text(&text);
-                    let name = self.pane_name(self.tabs[self.active].layout.focus);
-                    self.status_msg = crate::entity::i18n::fill("note del browser incollate in «{}»: premi Invio per mandarle", &[&name]);
-                }
-                self.invalidate();
-            }
-            Event::Wake(Wake::Usage) => {
+        let reply = match ev {
+            Event::Wake(w) => self.on_wake(w),
+            Event::DropFiles { x, y, paths } => self.on_drop_files(x, y, paths),
+            Event::Timer(id) => self.on_timer(id),
+            Event::Hook { pane, sig } => self.on_hook_signal(pane, sig),
+            Event::Launch(json) => self.on_launch_request(&json),
+            Event::Paint => self.on_paint(),
+            Event::Resize { w, h } => self.on_resize(w, h),
+            Event::DpiChanged(dpi) => self.on_dpi_changed(dpi),
+            Event::Focus(gained) => self.on_focus(gained),
+            ev @ (Event::ImeStart | Event::ImeComposition(_) | Event::ImeEnd | Event::ImeChar(_)) => self.on_ime(ev),
+            Event::KeyDown { key, .. } => self.on_key_event(key),
+            Event::KeyUp { key, .. } => self.on_key_up(key),
+            Event::Char { unit, sys } => self.on_char_event(unit, sys),
+            Event::MouseMove { x, y, .. } => self.on_mouse_move_event(x, y),
+            Event::MouseUp { button, x, y, .. } => self.on_mouse_up_event(button, x, y),
+            Event::CaptureLost => self.on_capture_lost(),
+            Event::Wheel { delta, x, y, .. } => self.on_wheel_event(delta, x, y),
+            Event::HWheel { delta, x, y, .. } => self.on_hwheel(delta, x, y),
+            Event::MouseLeave => self.on_mouse_leave(),
+            Event::MouseDown { button, x, y, double, .. } => self.on_mouse_down_event(button, x, y, double),
+            Event::QueryCursor { x, y } => self.on_query_cursor(x, y),
+            Event::Close => self.on_close(),
+            // Spostamento della finestra principale: comportamento del sistema (le zone di
+            // rilascio valgono per le finestre staccate, dock_glue.rs).
+            Event::MoveStart | Event::Moving { .. } | Event::MoveEnd { .. } => Reply::Default,
+        };
+        if matches!(reply, Reply::Handled) {
+            self.sync_sql_sessions_timer();
+        }
+        reply
+    }
+
+    /// Risveglio da un thread di lavoro (PTY, browser, consumo, risorse, API, SQL, file, indici,
+    /// git, sessioni, file system, aggiornamenti, invii).
+    fn on_wake(&mut self, w: Wake) -> Reply {
+        match w {
+            Wake::Pty => self.drain_inbox(),
+            Wake::Browser => self.on_browser_wake(),
+            Wake::Usage => {
                 self.refresh_subagents();
                 self.invalidate();
             }
             // Immagine o diagramma dell'anteprima Markdown pronto: si ridisegna (e reimpagina).
-            Event::Wake(Wake::Assets) => self.invalidate(),
-            Event::Wake(Wake::Api) => {
+            Wake::Assets => self.invalidate(),
+            Wake::Api => {
                 self.explorer.on_api_reply();
                 self.invalidate();
             }
-            Event::Wake(Wake::Sql) => {
+            Wake::Sql => {
                 self.explorer.on_sql_results();
                 self.sql_tests_arrived();
                 self.invalidate();
             }
-            Event::Wake(Wake::Files) => {
+            Wake::Files => {
                 self.explorer.on_files_done();
                 self.relayout();
             }
-            Event::Wake(w @ (Wake::Index | Wake::Search)) => self.finders_wake(w),
-            Event::Wake(Wake::Git) => self.on_git(false),
-            Event::Wake(Wake::GitRemovals) => self.on_git(true),
-            Event::Wake(Wake::Sessions) => self.on_sessions(),
+            w @ (Wake::Index | Wake::Search) => self.finders_wake(w),
+            Wake::Git => self.on_git(false),
+            Wake::GitRemovals => self.on_git(true),
+            Wake::Sessions => self.on_sessions(),
+            Wake::Update | Wake::Upload => self.invalidate(),
             // File cambiati sul disco: si raggruppano le notifiche per FS_DELAY_MS.
-            Event::Wake(Wake::Update) | Event::Wake(Wake::Upload) => self.invalidate(),
-            Event::DropFiles { x, y, paths } => {
-                let (x, y) = self.dip(x, y);
-                self.on_drop(x, y, paths);
-            }
-            Event::Wake(Wake::Fs) => self.win.set_timer(FS_TIMER, FS_DELAY_MS),
-            Event::Timer(FS_TIMER) => {
+            Wake::Fs => self.win.set_timer(FS_TIMER, FS_DELAY_MS),
+        }
+        Reply::Handled
+    }
+
+    /// Il browser di debug è cambiato: tooltip della sua barra, apertura/chiusura del pannello,
+    /// testo da «Invia all'agente».
+    fn on_browser_wake(&mut self) {
+        // Pulsante della barra del browser sotto il mouse: tooltip.
+        self.tooltip_browser();
+        // Il browser si è aperto/chiuso: i terminali si stringono o si allargano.
+        if browser::is_open() != self.browser_shown {
+            self.browser_shown = browser::is_open();
+            self.relayout();
+        }
+        // "Invia all'agente" premuto nella pagina: incolla nel pane attivo.
+        if let Some(text) = browser::take_forward() {
+            self.paste_text(&text);
+            let name = self.pane_name(self.tabs[self.active].layout.focus);
+            self.status_msg = crate::entity::i18n::fill("note del browser incollate in «{}»: premi Invio per mandarle", &[&name]);
+        }
+        self.invalidate();
+    }
+
+    /// Timer dell'app; gli altri vanno al sistema (`Reply::Default`).
+    fn on_timer(&mut self, id: usize) -> Reply {
+        match id {
+            FS_TIMER => {
                 self.win.kill_timer(FS_TIMER);
                 self.index_fs_tick();
                 if self.explorer.inline_busy() {
@@ -374,179 +421,96 @@ impl App {
                     self.invalidate();
                 }
             }
-            Event::Timer(FRAME_TIMER) => {
+            FRAME_TIMER => {
                 self.win.kill_timer(FRAME_TIMER);
                 self.invalidate();
             }
-            Event::Timer(TIMER_PROMPT) => self.on_prompt_timer(),
-            Event::Timer(SESSION_MON_TIMER) => {
+            TIMER_PROMPT => self.on_prompt_timer(),
+            SESSION_MON_TIMER => {
                 if self.explorer.on_sql_sessions_tick() {
                     self.invalidate();
                 }
             }
-            Event::Timer(ssh_upload::TICK_TIMER) => self.upload_tick(),
-            Event::Timer(selection::SEL_TIMER) => self.selection_tick(),
-            Event::Timer(tooltip::TIP_TIMER) => self.tooltip_timer(),
-            Event::Timer(file_finder_glue::TEXT_TIMER) => self.ff_text_timer(),
-            Event::Timer(_) => return Reply::Default,
-            Event::Hook { pane, sig } => self.on_hook(pane, sig),
-            Event::Launch(json) => self.on_launch(&json),
-            Event::Paint => self.paint(),
-            Event::Resize { w, h } => {
-                self.tooltip_hide(false);
-                self.renderer.resize(w, h);
-                self.relayout();
-            }
-            Event::DpiChanged(dpi) => {
-                self.tooltip_hide(false);
-                let _ = self.renderer.set_dpi(dpi);
-                self.relayout();
-            }
-            // Con l'editor attivo la tastiera resta all'editor (es. tornando con Alt+Tab).
-            Event::Focus(true) if !self.prefix && self.explorer.focus_editor() => {
-                self.explorer.caret_lost();
-                self.sql_focus_back();
-            }
-            Event::Focus(gained) => {
-                if gained {
-                    self.explorer.caret_lost();
-                    self.sql_focus_back();
-                }
-                if !gained {
-                    self.menu = None;
-                    self.launcher = None;
-                    self.finders_close_all();
-                    self.tooltip_hide(false);
-                }
-                if let Some(p) = self.focused() {
-                    p.focus_event(gained);
-                }
-                self.invalidate();
-            }
-            // IME: composizione disegnata in linea sul cursore del pane (src/control/app/ime.rs);
-            // i candidati restano nella finestra dell'IME, posizionata su `update_ime_pos`. Solo
-            // quando l'input va al terminale; altrimenti comportamento predefinito (l'editor ha
-            // il proprio caret di sistema).
-            Event::ImeStart | Event::ImeComposition(_) | Event::ImeEnd | Event::ImeChar(_) if !self.ime_target() => return Reply::Default,
-            Event::ImeStart => self.ime_start(),
-            Event::ImeComposition(u) => self.ime_update(u),
-            Event::ImeEnd => self.ime_end(),
-            Event::ImeChar(unit) => self.ime_char(unit),
-            Event::KeyDown { key, .. } => {
-                self.tooltip_hide(true);
-                // Ctrl premuto: il nome di tabella sotto il mouse nell'editor SQL diventa un link.
-                if key == crate::entity::keys::VK_CONTROL && self.explorer.ctrl_changed() {
-                    self.invalidate();
-                }
-                // Ctrl premuto: anche i simboli sotto il mouse diventano link (src/control/app/symbol_glue.rs).
-                if key == crate::entity::keys::VK_CONTROL && self.finders_ctrl_down() {
-                    self.invalidate();
-                }
-                self.on_key_down(key);
-            }
-            // Solo Ctrl interessa; il resto va al sistema (Alt per il menu, F10).
-            Event::KeyUp { key, .. } => {
-                if key == crate::entity::keys::VK_CONTROL && self.explorer.ctrl_changed() {
-                    self.invalidate();
-                }
-                // Doppio Shift (Cerca file) e Ctrl rilasciato sui simboli (src/control/app/finder_hooks.rs).
-                if self.finders_key_up(key) {
-                    self.invalidate();
-                }
-                return Reply::Default;
-            }
-            Event::Char { unit, sys } => self.on_char(unit, sys),
-            Event::MouseMove { x, y, .. } => {
-                let (x, y) = self.dip(x, y);
-                if self.selecting.is_some() {
-                    // Selezione col mouse nei pane (src/control/app/selection.rs).
-                    self.selection_move(x, y);
-                } else if self.mouse_forward.is_some() {
-                    // Mouse inoltrato ai programmi con mouse reporting.
-                    self.forward_move(x, y);
-                } else {
-                    self.on_mouse_move(x, y);
-                }
-                // Tooltip del pulsante sotto il mouse (src/control/app/tooltip.rs).
-                self.tooltip_move(x, y);
-            }
-            Event::MouseUp { button, x, y, .. } => {
-                let (x, y) = self.dip(x, y);
-                self.on_mouse_up(button, x, y);
-            }
-            Event::CaptureLost => {
-                if self.selecting.is_some() {
-                    self.selection_cancel();
-                } else if self.left_drag {
-                    self.left_drag_end();
-                } else if self.browser_drag {
-                    self.browser_drag = false;
-                    let _ = self.config.save();
-                    self.relayout();
-                } else if self.divider_drag.is_some() {
-                    // Capture perso (Alt+Tab, popup...): chiude il drag tenendo il ratio corrente.
-                    self.divider_drag = None;
-                    self.relayout();
-                    self.save();
-                } else if self.explorer.take_dragged().is_some() {
-                    self.invalidate();
-                }
-            }
-            Event::Wheel { delta, x, y, .. } => {
-                self.tooltip_hide(true);
-                let (x, y) = self.dip(x, y);
-                self.on_wheel(delta, x, y);
-            }
-            Event::HWheel { delta, x, y, .. } => {
-                // Solo l'explorer scorre di lato; menu, pannelli e terminali la ignorano.
-                if self.menu.is_none()
-                    && self.launcher.is_none()
-                    && self.settings.is_none()
-                    && !self.usage_panel.is_open()
-                    && !self.env.open
-                    && !self.browser_errors.is_open()
-                    && !self.subs.panel.is_open()
-                {
-                    let (x, y) = self.dip(x, y);
-                    if self.explorer.hwheel(x, y, delta) {
-                        self.invalidate();
-                    }
-                }
-            }
-            Event::MouseLeave => {
-                self.tooltip_leave();
-                if self.explorer.mouse_leave() {
-                    self.invalidate();
-                }
-                if self.header_hover.take().is_some() | self.tab_close_hover.take().is_some() {
-                    self.invalidate();
-                }
-                if self.link_hover.take().is_some() {
-                    self.invalidate();
-                }
-            }
-            Event::MouseDown { button, x, y, double, .. } => {
-                self.tooltip_hide(true);
-                let (x, y) = self.dip(x, y);
-                self.on_mouse_down(button, x, y, double);
-            }
-            Event::QueryCursor { x, y } => {
-                let (x, y) = self.dip(x, y);
-                return Reply::Cursor(self.cursor_at(x, y));
-            }
-            Event::Close => {
-                if self.confirm_close() && self.explorer.confirm_quit() {
-                    // Chiudere la finestra termina shell e agenti; il layout resta in layout.json.
-                    self.save();
-                    crate::boundary::system::sql::sessions::close_all();
-                    self.win.quit();
-                }
-            }
-            // Spostamento della finestra principale: comportamento del sistema (le zone di
-            // rilascio valgono per le finestre staccate, dock_glue.rs).
-            Event::MoveStart | Event::Moving { .. } | Event::MoveEnd { .. } => return Reply::Default,
+            ssh_upload::TICK_TIMER => self.upload_tick(),
+            selection::SEL_TIMER => self.selection_tick(),
+            tooltip::TIP_TIMER => self.tooltip_timer(),
+            file_finder_glue::TEXT_TIMER => self.ff_text_timer(),
+            _ => return Reply::Default,
         }
-        self.sync_sql_sessions_timer();
+        Reply::Handled
+    }
+
+    /// File rilasciati da Esplora risorse (pixel fisici).
+    fn on_drop_files(&mut self, x: i32, y: i32, paths: Vec<std::path::PathBuf>) -> Reply {
+        let (x, y) = self.dip(x, y);
+        self.on_drop(x, y, paths);
+        Reply::Handled
+    }
+
+    /// Segnale da `spritzer.exe hook` per il pane `pane`.
+    fn on_hook_signal(&mut self, pane: u32, sig: crate::entity::term::prompt::Signal) -> Reply {
+        self.on_hook(pane, sig);
+        Reply::Handled
+    }
+
+    /// Comando da un'altra istanza avviata da riga di comando.
+    fn on_launch_request(&mut self, json: &str) -> Reply {
+        self.on_launch(json);
+        Reply::Handled
+    }
+
+    fn on_paint(&mut self) -> Reply {
+        self.paint();
+        Reply::Handled
+    }
+
+    fn on_resize(&mut self, w: u32, h: u32) -> Reply {
+        self.tooltip_hide(false);
+        self.renderer.resize(w, h);
+        self.relayout();
+        Reply::Handled
+    }
+
+    fn on_dpi_changed(&mut self, dpi: f32) -> Reply {
+        self.tooltip_hide(false);
+        let _ = self.renderer.set_dpi(dpi);
+        self.relayout();
+        Reply::Handled
+    }
+
+    /// La finestra prende o perde il focus.
+    fn on_focus(&mut self, gained: bool) -> Reply {
+        // Con l'editor attivo la tastiera resta all'editor (es. tornando con Alt+Tab).
+        if gained && !self.prefix && self.explorer.focus_editor() {
+            self.explorer.caret_lost();
+            self.sql_focus_back();
+            return Reply::Handled;
+        }
+        if gained {
+            self.explorer.caret_lost();
+            self.sql_focus_back();
+        }
+        if !gained {
+            self.menu = None;
+            self.launcher = None;
+            self.finders_close_all();
+            self.tooltip_hide(false);
+        }
+        if let Some(p) = self.focused() {
+            p.focus_event(gained);
+        }
+        self.invalidate();
+        Reply::Handled
+    }
+
+    /// Chiusura della finestra: conferma se un agente lavora o ci sono file da salvare.
+    fn on_close(&mut self) -> Reply {
+        if self.confirm_close() && self.explorer.confirm_quit() {
+            // Chiudere la finestra termina shell e agenti; il layout resta in layout.json.
+            self.save();
+            crate::boundary::system::sql::sessions::close_all();
+            self.win.quit();
+        }
         Reply::Handled
     }
 }
@@ -592,4 +556,3 @@ impl App {
         self.panes.get_mut(&self.tabs[self.active].layout.focus)
     }
 }
-

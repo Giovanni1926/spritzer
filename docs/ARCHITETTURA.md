@@ -52,15 +52,15 @@ girano.
 
 `App` è un solo tipo, ma i suoi metodi stanno in più file: ogni file figlio di `src/control/app/`
 aggiunge un blocco `impl App` (metodi `pub(super)`, visibili a tutto `app`). In `app.rs` restano
-la struttura `App`, le costanti comuni, `Handler` (`handle` e lo smistamento `handle_main`) e gli
+la struttura `App`, le costanti comuni, `Handler` (`handle` e lo smistamento `handle_main`, una riga per evento verso un metodo `on_*`) e gli
 aiuti di tutti (`invalidate`, `dip`, `client_dip`, `focused`, `eat_char`).
 
 | File in `src/control/app/` | Contenuto |
 |---|---|
 | `startup` | `run` (finestra e `App` iniziale), `start`, messaggio di avvio non riuscito, cartella montata e thread per la sandbox |
-| `paint` | disegno della finestra (`paint`), righe della colonna AGENTI, barra di stato |
-| `keys` | tasti e caratteri (`on_key_down`, `on_char`), azioni della keymap (`run_action`), input e incolla al pane, ricerca nel terminale, codifica dei tasti speciali |
-| `mouse` | pressione, rilascio, movimento, click, tasto destro e rotella; cursore; trascinamento dei divisori e del bordo della colonna di sinistra |
+| `paint` | disegno della finestra, una funzione per zona: colonna di sinistra, barra delle tab, colonna AGENTI, pane, barra di stato, pulsanti in alto, pannelli, popup e menu sopra tutto |
+| `keys` | tasti e caratteri: catena di gestori per chi ha il focus, azioni della keymap per gruppo, input e incolla al pane, ricerca nel terminale |
+| `mouse` | pressione, rilascio, movimento, click, tasto destro e rotella divisi per zona; cursore; trascinamento dei divisori e del bordo della colonna di sinistra |
 | `panes` | `PaneIo`, `PaneState`, avvio, split, chiusura, background e riquadro dei terminali in background, rinomina, output dei processi, stato «attende input» |
 | `workspaces` | selettore e riga WORKSPACE, scelta, creazione, cambio e chiusura dei workspace, `restore` e `save` di `layout.json` |
 | `geometry` | colonne, area dei pane, pannello del browser, barra delle tab, intestazioni e riquadro, `relayout` |

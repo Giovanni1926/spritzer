@@ -5,7 +5,7 @@
 //! La finestra dei candidati resta dell'IME, posizionata da `App::update_ime_pos`.
 
 use super::App;
-use crate::control::input::ImeUpdate;
+use crate::control::input::{Event, ImeUpdate, Reply};
 
 /// Stato della composizione in corso, pronto per il disegno.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -18,6 +18,23 @@ pub(super) struct Composition {
 }
 
 impl App {
+    /// IME: composizione disegnata in linea sul cursore del pane; i candidati restano nella
+    /// finestra dell'IME, posizionata su `update_ime_pos`. Solo quando l'input va al terminale;
+    /// altrimenti comportamento predefinito (l'editor ha il proprio caret di sistema).
+    pub(super) fn on_ime(&mut self, ev: Event) -> Reply {
+        if !self.ime_target() {
+            return Reply::Default;
+        }
+        match ev {
+            Event::ImeStart => self.ime_start(),
+            Event::ImeComposition(u) => self.ime_update(u),
+            Event::ImeEnd => self.ime_end(),
+            Event::ImeChar(unit) => self.ime_char(unit),
+            _ => {}
+        }
+        Reply::Handled
+    }
+
     /// True se l'input IME va al terminale (non a editor, rinomina, impostazioni, menu...).
     pub(super) fn ime_target(&self) -> bool {
         self.menu.is_none()

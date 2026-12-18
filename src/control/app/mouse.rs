@@ -1,15 +1,115 @@
-//! Mouse: pressione, rilascio e movimento, click e tasto destro per zona, rotella, forma del
-//! cursore, divisori fra i pane e bordo della colonna di sinistra.
+//! Mouse: pressione, rilascio, movimento, click, tasto destro e rotella smistati per zona, cursore
+//! sotto il puntatore e trascinamento dei divisori.
 
 use super::{App, BROWSER_GAP, DIVIDER_SLOP, GAP, MENU_W, MIN_PANE_DIP, MenuCtx, PLUS_W, STATUS_H, TAB_H, drop_glue, search};
 use crate::boundary::ui::explorer;
 use crate::boundary::ui::header::{self, CursorKind, HeaderBtn};
-use crate::control::input::MouseButton;
+use crate::control::input::{MouseButton, Reply};
 use crate::control::workspace::{self, Program};
 use crate::entity::layout::{Axis, Layout, PaneId, Rect};
 use libghostty_vt::terminal::Mode;
 
 impl App {
+    /// Movimento del mouse (pixel fisici): selezione in corso, mouse inoltrato al programma o
+    /// movimento normale; poi il tooltip del pulsante sotto il mouse.
+    pub(super) fn on_mouse_move_event(&mut self, x: i32, y: i32) -> Reply {
+        let (x, y) = self.dip(x, y);
+        if self.selecting.is_some() {
+            // Selezione col mouse nei pane (src/control/app/selection.rs).
+            self.selection_move(x, y);
+        } else if self.mouse_forward.is_some() {
+            // Mouse inoltrato ai programmi con mouse reporting.
+            self.forward_move(x, y);
+        } else {
+            self.on_mouse_move(x, y);
+        }
+        // Tooltip del pulsante sotto il mouse (src/control/app/tooltip.rs).
+        self.tooltip_move(x, y);
+        Reply::Handled
+    }
+
+    pub(super) fn on_mouse_down_event(&mut self, button: MouseButton, x: i32, y: i32, double: bool) -> Reply {
+        self.tooltip_hide(true);
+        let (x, y) = self.dip(x, y);
+        self.on_mouse_down(button, x, y, double);
+        Reply::Handled
+    }
+
+    pub(super) fn on_mouse_up_event(&mut self, button: MouseButton, x: i32, y: i32) -> Reply {
+        let (x, y) = self.dip(x, y);
+        self.on_mouse_up(button, x, y);
+        Reply::Handled
+    }
+
+    /// Mouse catturato perso (Alt+Tab, popup...): chiude il trascinamento in corso.
+    pub(super) fn on_capture_lost(&mut self) -> Reply {
+        if self.selecting.is_some() {
+            self.selection_cancel();
+        } else if self.left_drag {
+            self.left_drag_end();
+        } else if self.browser_drag {
+            self.browser_drag = false;
+            let _ = self.config.save();
+            self.relayout();
+        } else if self.divider_drag.is_some() {
+            // Capture perso (Alt+Tab, popup...): chiude il drag tenendo il ratio corrente.
+            self.divider_drag = None;
+            self.relayout();
+            self.save();
+        } else if self.explorer.take_dragged().is_some() {
+            self.invalidate();
+        }
+        Reply::Handled
+    }
+
+    pub(super) fn on_wheel_event(&mut self, delta: i32, x: i32, y: i32) -> Reply {
+        self.tooltip_hide(true);
+        let (x, y) = self.dip(x, y);
+        self.on_wheel(delta, x, y);
+        Reply::Handled
+    }
+
+    /// Rotella orizzontale: solo l'explorer scorre di lato; menu, pannelli e terminali la ignorano.
+    pub(super) fn on_hwheel(&mut self, delta: i32, x: i32, y: i32) -> Reply {
+        if self.menu.is_none()
+            && self.launcher.is_none()
+            && self.settings.is_none()
+            && !self.usage_panel.is_open()
+            && !self.env.open
+            && !self.browser_errors.is_open()
+            && !self.subs.panel.is_open()
+        {
+            let (x, y) = self.dip(x, y);
+            if self.explorer.hwheel(x, y, delta) {
+                self.invalidate();
+            }
+        }
+        Reply::Handled
+    }
+
+    /// Il mouse esce dalla finestra: via tooltip ed effetti hover.
+    pub(super) fn on_mouse_leave(&mut self) -> Reply {
+        self.tooltip_leave();
+        if self.explorer.mouse_leave() {
+            self.invalidate();
+        }
+        if self.header_hover.take().is_some() | self.tab_close_hover.take().is_some() {
+            self.invalidate();
+        }
+        if self.link_hover.take().is_some() {
+            self.invalidate();
+        }
+        Reply::Handled
+    }
+
+    /// Cursore da mostrare nel punto (pixel fisici).
+    pub(super) fn on_query_cursor(&self, x: i32, y: i32) -> Reply {
+        let (x, y) = self.dip(x, y);
+        Reply::Cursor(self.cursor_at(x, y))
+    }
+
+    /// Tasto del mouse premuto: popup Cerca e simboli, poi la tastiera torna ai terminali se il
+    /// click cade fuori dall'editor, poi il tasto (centrale, destro, sinistro).
     pub(super) fn on_mouse_down(&mut self, button: MouseButton, x: f32, y: f32, double: bool) {
         // Popup di ricerca nel workspace e Ctrl+Click sui simboli (src/control/app/finder_hooks.rs).
         if self.menu.is_none() && self.finders_mouse_down(button, x, y, double) {
@@ -25,120 +125,153 @@ impl App {
             self.invalidate();
         }
         match button {
-            MouseButton::Middle => {
-                // Click centrale su una tab dei documenti: la chiude.
-                if !overlay && self.explorer.middle_click(x, y) {
-                    self.relayout();
-                } else {
-                    self.forward_button(x, y, 1, true);
-                }
-            }
-            MouseButton::Right => {
-                if self.launcher.is_some() {
-                    self.launcher = None;
-                    self.invalidate();
-                } else if self.menu.is_some() {
-                    self.menu = None;
-                    self.invalidate();
-                } else if self.env.open {
-                    self.env_close();
-                } else if self.browser_errors.is_open() {
-                    self.browser_errors.close();
-                    self.invalidate();
-                } else if self.subs.panel.is_open() {
-                    self.subs.panel.close();
-                    self.invalidate();
-                } else if self.settings.is_none() && !self.usage_panel.is_open() && self.right_button(x, y) {
-                } else if self.settings.is_none() && !self.usage_panel.is_open() {
-                    self.on_right_click(x, y);
-                }
-            }
-            MouseButton::Left if self.menu.is_some() => self.menu_click(x, y),
-            MouseButton::Left if self.env.open => self.env_click(x, y),
-            MouseButton::Left if self.ws_picker.is_some() => {
-                let ev = self.ws_picker.as_mut().map(|p| p.click(x, y)).unwrap_or(workspace::PickerEvent::None);
-                self.picker_event(ev);
-            }
-            MouseButton::Left if self.launcher.is_some() => {
-                let bounds = self.client_dip();
-                if let Some(ev) = self.launcher.as_mut().map(|l| l.click(x, y, bounds)) {
-                    self.launcher_event(ev);
-                }
-            }
-            MouseButton::Left
-                if self.search.is_some() && search::Search::close_rect(self.client_dip()).contains(x, y) =>
-            {
-                self.close_search();
-            }
-            MouseButton::Left if self.usage_panel.is_open() => {
-                let (w, h) = self.client_dip();
-                self.usage_panel.click(w, h, x, y);
-                self.invalidate();
-            }
-            MouseButton::Left if self.browser_errors.is_open() => {
-                let (w, h) = self.client_dip();
-                self.browser_errors.click(w, h, x, y);
-                self.invalidate();
-            }
-            MouseButton::Left if self.subs.panel.is_open() => {
-                self.sub_panel_click(x, y);
-                self.invalidate();
-            }
-            MouseButton::Left if double => {
-                if self.settings.is_none() && self.left_edge().is_some_and(|r| r.contains(x, y)) {
-                    // Doppio click sul bordo della colonna di sinistra: adatta al nome più lungo.
-                    self.left_fit();
-                } else if self.settings.is_none() && self.explorer.double_click(x, y) {
-                    self.invalidate();
-                } else if self.settings.is_none()
-                    && (self.header_button_at(x, y).is_some() || self.deck_tab_at(x, y).is_some() || self.tab_item_at(x, y).is_some_and(|(id, c)| c || self.tabs[self.active].parked.contains(&id)))
-                {
-                    // Secondo click rapido su «–»/«×», su una piccola tab o su una tab in
-                    // background: ignorato, così non chiude (né rimanda indietro) il terminale
-                    // che ha preso il posto del primo.
-                } else if self.settings.is_none() && self.header_at(x, y).is_some() {
-                    self.on_click(x, y);
-                    self.begin_rename();
-                } else if self.settings.is_some() {
-                    self.settings_click(x, y, true);
-                } else if self.forward_button(x, y, 0, true) {
-                    // Inoltrato al programma con mouse reporting.
-                } else {
-                    self.on_click(x, y);
-                    // Doppio click sul testo: selezione di parola (la gesture conta i click).
-                    self.selection_press(x, y);
-                }
-            }
-            MouseButton::Left if self.settings.is_none() && self.update_badge().is_some_and(|(r, _)| r.contains(x, y)) => self.update_click(),
-            MouseButton::Left if self.settings.is_none() && self.index_badge_click(x, y) => {}
-            MouseButton::Left if self.settings.is_none() && (self.upload_click(x, y) || self.upload_strip_click(x, y)) => {}
-            MouseButton::Left => {
-                if self.settings.is_none() && self.menu.is_none() && self.left_edge().is_some_and(|r| r.contains(x, y)) {
-                    self.left_drag = true;
-                    self.win.capture_mouse();
-                    self.invalidate();
-                    return;
-                }
-                if self.settings.is_none() && self.menu.is_none() && self.browser_divider().is_some_and(|d| d.contains(x, y)) {
-                    self.browser_drag = true;
-                    self.win.capture_mouse();
-                    return;
-                }
-                if self.start_divider_drag(x, y) {
-                    return;
-                }
-                if self.settings.is_some() {
-                    self.settings_click(x, y, false);
-                } else if self.mods.ctrl && !self.mods.shift && self.open_link(x, y) {
-                    // Ctrl+click su un link: apertura, nessuna selezione.
-                } else if self.forward_button(x, y, 0, true) {
-                    // Inoltrato al programma con mouse reporting.
-                } else {
-                    self.on_click(x, y);
-                    self.selection_press(x, y);
-                }
-            }
+            MouseButton::Middle => self.middle_down(x, y, overlay),
+            MouseButton::Right => self.right_down(x, y),
+            MouseButton::Left => self.left_down(x, y, double),
         }
+    }
+
+    /// Tasto centrale: chiude una tab dei documenti, altrimenti va al programma con mouse reporting.
+    fn middle_down(&mut self, x: f32, y: f32, overlay: bool) {
+        // Click centrale su una tab dei documenti: la chiude.
+        if !overlay && self.explorer.middle_click(x, y) {
+            self.relayout();
+        } else {
+            self.forward_button(x, y, 1, true);
+        }
+    }
+
+    /// Tasto destro: chiude il popup o pannello aperto, altrimenti menu contestuale.
+    fn right_down(&mut self, x: f32, y: f32) {
+        if self.launcher.is_some() {
+            self.launcher = None;
+            self.invalidate();
+        } else if self.menu.is_some() {
+            self.menu = None;
+            self.invalidate();
+        } else if self.env.open {
+            self.env_close();
+        } else if self.browser_errors.is_open() {
+            self.browser_errors.close();
+            self.invalidate();
+        } else if self.subs.panel.is_open() {
+            self.subs.panel.close();
+            self.invalidate();
+        } else if self.settings.is_none() && !self.usage_panel.is_open() && self.right_button(x, y) {
+        } else if self.settings.is_none() && !self.usage_panel.is_open() {
+            self.on_right_click(x, y);
+        }
+    }
+
+    /// Tasto sinistro, per zona: popup e pannelli aperti, doppio click, indicatori della barra
+    /// di stato, divisori, infine impostazioni, link, programma con mouse reporting o pane.
+    fn left_down(&mut self, x: f32, y: f32, double: bool) {
+        if self.left_down_overlay(x, y) {
+            return;
+        }
+        if double {
+            self.double_click(x, y);
+            return;
+        }
+        if self.left_down_badge(x, y) || self.left_down_divider(x, y) {
+            return;
+        }
+        if self.settings.is_some() {
+            self.settings_click(x, y, false);
+        } else if self.mods.ctrl && !self.mods.shift && self.open_link(x, y) {
+            // Ctrl+click su un link: apertura, nessuna selezione.
+        } else if self.forward_button(x, y, 0, true) {
+            // Inoltrato al programma con mouse reporting.
+        } else {
+            self.on_click(x, y);
+            self.selection_press(x, y);
+        }
+    }
+
+    /// Click sinistro con un popup o un pannello aperto: lo gestisce lui.
+    fn left_down_overlay(&mut self, x: f32, y: f32) -> bool {
+        if self.menu.is_some() {
+            self.menu_click(x, y);
+        } else if self.env.open {
+            self.env_click(x, y);
+        } else if self.ws_picker.is_some() {
+            let ev = self.ws_picker.as_mut().map(|p| p.click(x, y)).unwrap_or(workspace::PickerEvent::None);
+            self.picker_event(ev);
+        } else if self.launcher.is_some() {
+            let bounds = self.client_dip();
+            if let Some(ev) = self.launcher.as_mut().map(|l| l.click(x, y, bounds)) {
+                self.launcher_event(ev);
+            }
+        } else if self.search.is_some() && search::Search::close_rect(self.client_dip()).contains(x, y) {
+            self.close_search();
+        } else if self.usage_panel.is_open() {
+            let (w, h) = self.client_dip();
+            self.usage_panel.click(w, h, x, y);
+            self.invalidate();
+        } else if self.browser_errors.is_open() {
+            let (w, h) = self.client_dip();
+            self.browser_errors.click(w, h, x, y);
+            self.invalidate();
+        } else if self.subs.panel.is_open() {
+            self.sub_panel_click(x, y);
+            self.invalidate();
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Doppio click sinistro: bordo della colonna di sinistra, explorer, pulsanti e tab (ignorato),
+    /// intestazione (rinomina), impostazioni, programma con mouse reporting o selezione di parola.
+    fn double_click(&mut self, x: f32, y: f32) {
+        if self.settings.is_none() && self.left_edge().is_some_and(|r| r.contains(x, y)) {
+            // Doppio click sul bordo della colonna di sinistra: adatta al nome più lungo.
+            self.left_fit();
+        } else if self.settings.is_none() && self.explorer.double_click(x, y) {
+            self.invalidate();
+        } else if self.settings.is_none()
+            && (self.header_button_at(x, y).is_some() || self.deck_tab_at(x, y).is_some() || self.tab_item_at(x, y).is_some_and(|(id, c)| c || self.tabs[self.active].parked.contains(&id)))
+        {
+            // Secondo click rapido su «–»/«×», su una piccola tab o su una tab in
+            // background: ignorato, così non chiude (né rimanda indietro) il terminale
+            // che ha preso il posto del primo.
+        } else if self.settings.is_none() && self.header_at(x, y).is_some() {
+            self.on_click(x, y);
+            self.begin_rename();
+        } else if self.settings.is_some() {
+            self.settings_click(x, y, true);
+        } else if self.forward_button(x, y, 0, true) {
+            // Inoltrato al programma con mouse reporting.
+        } else {
+            self.on_click(x, y);
+            // Doppio click sul testo: selezione di parola (la gesture conta i click).
+            self.selection_press(x, y);
+        }
+    }
+
+    /// Indicatori della barra di stato: aggiornamento, indici, coda degli invii.
+    fn left_down_badge(&mut self, x: f32, y: f32) -> bool {
+        if self.settings.is_none() && self.update_badge().is_some_and(|(r, _)| r.contains(x, y)) {
+            self.update_click();
+            return true;
+        }
+        self.settings.is_none() && (self.index_badge_click(x, y) || self.upload_click(x, y) || self.upload_strip_click(x, y))
+    }
+
+    /// Divisori: bordo della colonna di sinistra, divisore del browser, divisori fra i pane.
+    fn left_down_divider(&mut self, x: f32, y: f32) -> bool {
+        if self.settings.is_none() && self.menu.is_none() && self.left_edge().is_some_and(|r| r.contains(x, y)) {
+            self.left_drag = true;
+            self.win.capture_mouse();
+            self.invalidate();
+            return true;
+        }
+        if self.settings.is_none() && self.menu.is_none() && self.browser_divider().is_some_and(|d| d.contains(x, y)) {
+            self.browser_drag = true;
+            self.win.capture_mouse();
+            return true;
+        }
+        self.start_divider_drag(x, y)
     }
 
     pub(super) fn on_mouse_up(&mut self, button: MouseButton, x: f32, y: f32) {
@@ -202,6 +335,9 @@ impl App {
         self.relayout();
     }
 
+    /// Click sinistro (senza popup aperti), per zona: barra consumo, pulsanti in alto,
+    /// explorer, barra delle tab, colonna di sinistra, colonna AGENTI, intestazioni dei pane,
+    /// pane.
     pub(super) fn on_click(&mut self, x: f32, y: f32) {
         if self.rename.is_some() && self.header_at(x, y) != self.rename.as_ref().map(|r| r.id) {
             self.commit_rename();
@@ -210,119 +346,158 @@ impl App {
         if self.usage.click(self.usage_strip(), x, y) {
             return;
         }
+        if self.click_top_buttons(x, y) || self.click_explorer(x, y) {
+            return;
+        }
+        if y < TAB_H {
+            self.click_tab_bar(x, y);
+            return;
+        }
+        if self.click_ws_column(x, y) || self.click_agents(x, y) || self.click_headers(x, y) {
+            return;
+        }
+        if let Some(id) = self.shown().pane_at(self.pane_area(), GAP, x, y) {
+            self.set_focus(id);
+        }
+    }
+
+    /// Pulsanti in alto a destra: impostazioni, strumenti, explorer, consumo, «$env».
+    fn click_top_buttons(&mut self, x: f32, y: f32) -> bool {
         if y < TAB_H && x > self.client_dip().0 - 34.0 {
             self.open_settings();
-            return;
+            return true;
         }
         if y < TAB_H && x > self.client_dip().0 - 60.0 {
             self.open_tools_menu();
-            return;
+            return true;
         }
         if y < TAB_H && x > self.client_dip().0 - 86.0 {
             self.toggle_explorer();
-            return;
+            return true;
         }
         if y < TAB_H && x > self.client_dip().0 - 112.0 {
             self.usage_panel.open();
             self.invalidate();
-            return;
+            return true;
         }
         // Pulsante «$env»: popover delle variabili degli agenti.
         if self.env_button_rect().contains(x, y) {
             self.env_toggle();
-            return;
+            return true;
         }
-        if self.explorer.click(x, y) {
-            self.session_click();
-            if let Some((menu, mx, my)) = self.explorer.take_menu() {
-                self.open_menu(menu, MenuCtx::ApiForm, mx, my);
-            }
-            self.relayout();
-            return;
+        false
+    }
+
+    /// Explorer, editor e sezione SESSIONI (src/boundary/ui/explorer).
+    fn click_explorer(&mut self, x: f32, y: f32) -> bool {
+        if !self.explorer.click(x, y) {
+            return false;
         }
-        if y < TAB_H {
-            let bar = self.tab_bar();
-            if let Some((id, on_close)) = self.tab_item_at(x, y) {
-                if on_close {
-                    // «×» della tab: chiude il terminale (conferma se l'agente lavora).
-                    self.close_pane(id);
-                } else if self.tabs[self.active].parked.contains(&id) {
-                    // Terminale in background: prende il posto di quello con il focus.
-                    self.swap_pane(id);
-                } else {
-                    // Tab di un terminale: prende il focus (con il browser aperto va accanto al browser).
-                    self.set_focus(id);
-                    self.save();
-                }
-            } else if let Some((r, _)) = bar.more.filter(|(r, _)| r.contains(x, y)) {
-                self.tabs_menu(r.x, TAB_H);
+        self.session_click();
+        if let Some((menu, mx, my)) = self.explorer.take_menu() {
+            self.open_menu(menu, MenuCtx::ApiForm, mx, my);
+        }
+        self.relayout();
+        true
+    }
+
+    /// Barra delle tab: tab di un terminale (o la sua «×»), «» N», `+` e `▾`.
+    fn click_tab_bar(&mut self, x: f32, y: f32) {
+        let bar = self.tab_bar();
+        if let Some((id, on_close)) = self.tab_item_at(x, y) {
+            if on_close {
+                // «×» della tab: chiude il terminale (conferma se l'agente lavora).
+                self.close_pane(id);
+            } else if self.tabs[self.active].parked.contains(&id) {
+                // Terminale in background: prende il posto di quello con il focus.
+                self.swap_pane(id);
             } else {
-                let end = bar.end;
-                if x > end && x < end + PLUS_W {
-                    self.new_shell(Program::Shell);
-                } else if x >= end + PLUS_W && x < end + PLUS_W + MENU_W {
-                    self.plus_menu(end + PLUS_W, TAB_H);
-                }
+                // Tab di un terminale: prende il focus (con il browser aperto va accanto al browser).
+                self.set_focus(id);
+                self.save();
             }
-            return;
+        } else if let Some((r, _)) = bar.more.filter(|(r, _)| r.contains(x, y)) {
+            self.tabs_menu(r.x, TAB_H);
+        } else {
+            let end = bar.end;
+            if x > end && x < end + PLUS_W {
+                self.new_shell(Program::Shell);
+            } else if x >= end + PLUS_W && x < end + PLUS_W + MENU_W {
+                self.plus_menu(end + PLUS_W, TAB_H);
+            }
         }
+    }
+
+    /// Colonna di sinistra: «+» e «/» della riga WORKSPACE, ingranaggio e «×» del selettore,
+    /// lettera della striscia compressa, selettore.
+    fn click_ws_column(&mut self, x: f32, y: f32) -> bool {
         // Pulsante «+» nella riga WORKSPACE: nuovo workspace.
         if self.ws_add_at(x, y) {
             self.ask_new_workspace();
-            return;
+            return true;
         }
         // Pulsante «/» nella riga WORKSPACE (o striscia compressa).
         if self.ws_toggle_at(x, y) {
             self.sidebar.toggle_collapse();
             self.relayout();
             self.save();
-            return;
+            return true;
         }
         // Ingranaggio del selettore: impostazioni del workspace attivo.
         if self.ws_gear_at(x, y) {
             self.open_ws_settings(self.active);
-            return;
+            return true;
         }
         // «×» del selettore: chiude il workspace attivo.
         if self.ws_close_at(x, y) {
             self.close_workspace(self.active);
-            return;
+            return true;
         }
         // Lettera del workspace nella striscia compressa: apre la scelta dei workspace.
         let letter = self.ws_letter_rect();
         if letter.w > 0.0 && letter.contains(x, y) {
             self.toggle_ws_picker();
-            return;
+            return true;
         }
         // Selettore del workspace in cima alla colonna sinistra.
         if self.ws_selector_rect().contains(x, y) {
             self.toggle_ws_picker();
-            return;
+            return true;
         }
-        // Colonna di destra: agenti (in alto) e sezione git (in fondo, gestita da `explorer.click`).
+        false
+    }
+
+    /// Colonna di destra: agenti (in alto) e sezione git (in fondo, gestita da `explorer.click`).
+    fn click_agents(&mut self, x: f32, y: f32) -> bool {
         let (cw, _) = self.client_dip();
-        if self.agents_w() > 0.0 && y >= TAB_H && x >= cw - self.agents_w() {
-            let agents = self.sidebar_entries();
-            let xl = x - (cw - self.agents_w());
-            let shapes = self.agent_shapes(&agents);
-            match workspace::agents_hit(self.sidebar, xl, y - TAB_H, &shapes) {
-                Some(workspace::SidebarHit::Agent(i)) => self.reveal(agents[i].1),
-                Some(workspace::SidebarHit::Fold(i)) => self.toggle_subs(agents[i].1),
-                Some(workspace::SidebarHit::Sub(i, j)) => self.open_sub_panel(agents[i].1, j),
-                Some(workspace::SidebarHit::SectionAgents) => {
-                    self.sidebar.agents_folded = !self.sidebar.agents_folded;
-                    self.save();
-                }
-                Some(workspace::SidebarHit::Toggle) => {
-                    self.sidebar.toggle_agents_collapse();
-                    self.relayout();
-                    self.save();
-                }
-                _ => {}
-            }
-            self.invalidate();
-            return;
+        if !(self.agents_w() > 0.0 && y >= TAB_H && x >= cw - self.agents_w()) {
+            return false;
         }
+        let agents = self.sidebar_entries();
+        let xl = x - (cw - self.agents_w());
+        let shapes = self.agent_shapes(&agents);
+        match workspace::agents_hit(self.sidebar, xl, y - TAB_H, &shapes) {
+            Some(workspace::SidebarHit::Agent(i)) => self.reveal(agents[i].1),
+            Some(workspace::SidebarHit::Fold(i)) => self.toggle_subs(agents[i].1),
+            Some(workspace::SidebarHit::Sub(i, j)) => self.open_sub_panel(agents[i].1, j),
+            Some(workspace::SidebarHit::SectionAgents) => {
+                self.sidebar.agents_folded = !self.sidebar.agents_folded;
+                self.save();
+            }
+            Some(workspace::SidebarHit::Toggle) => {
+                self.sidebar.toggle_agents_collapse();
+                self.relayout();
+                self.save();
+            }
+            _ => {}
+        }
+        self.invalidate();
+        true
+    }
+
+    /// Intestazioni dei pane: «–» in background, «×» chiude, riavvio; piccole tab del riquadro
+    /// dei terminali in background.
+    fn click_headers(&mut self, x: f32, y: f32) -> bool {
         // Pulsanti dell'intestazione: «–» in background, «×» chiude.
         if let Some((id, btn)) = self.header_button_at(x, y) {
             self.header_hover = None;
@@ -331,16 +506,14 @@ impl App {
                 HeaderBtn::Background => self.background_pane(id),
                 HeaderBtn::Restart => self.env_restart_one(id),
             }
-            return;
+            return true;
         }
         // Piccola tab del riquadro dei terminali in background: passa a quel terminale.
         if let Some(id) = self.deck_tab_at(x, y) {
             self.deck_switch(id);
-            return;
+            return true;
         }
-        if let Some(id) = self.shown().pane_at(self.pane_area(), GAP, x, y) {
-            self.set_focus(id);
-        }
+        false
     }
 
     /// Tasto destro: menu contestuale sull'explorer o sull'intestazione di un pane.
@@ -418,8 +591,32 @@ impl App {
         self.relayout();
     }
 
+    /// Movimento del mouse, per zona: menu e «$env», trascinamenti in corso, popup, effetti hover
+    /// della colonna di sinistra e delle intestazioni, explorer, link sotto il puntatore.
     pub(super) fn on_mouse_move(&mut self, x: f32, y: f32) {
         self.win.track_mouse_leave();
+        if self.move_menu(x, y) || self.move_drags(x, y) || self.move_popups(x, y) {
+            return;
+        }
+        self.move_hovers(x, y);
+        // Editor/explorer (src/boundary/ui/explorer): selezione e trascinamenti, effetti hover.
+        if self.settings.is_none() {
+            match self.explorer.mouse_move(x, y) {
+                Some(true) => self.relayout(),
+                Some(false) => self.invalidate(),
+                None => {}
+            }
+        }
+        if self.explorer.dragging().is_some() {
+            self.tree_drag_out(x, y);
+            return;
+        }
+        // Link sotto il puntatore (sottolineato e cursore a manina).
+        self.update_link_hover(x, y);
+    }
+
+    /// Menu a comparsa e popover «$env» aperti: il movimento è loro.
+    fn move_menu(&mut self, x: f32, y: f32) -> bool {
         if let Some((m, _)) = self.menu.as_mut() {
             if m.mouse_move(x, y) {
                 self.invalidate();
@@ -427,20 +624,26 @@ impl App {
             if self.link_hover.take().is_some() {
                 self.invalidate();
             }
-            return;
+            return true;
         }
         if self.env.open {
             self.env_mouse_move(x, y);
-            return;
+            return true;
         }
+        false
+    }
+
+    /// Trascinamenti: divisore fra pane, campi dell'editor delle connessioni, bordo della
+    /// colonna di sinistra (anche solo l'evidenziazione), divisore del browser.
+    fn move_drags(&mut self, x: f32, y: f32) -> bool {
         if self.divider_drag.is_some() {
             self.drag_divider(x, y);
-            return;
+            return true;
         }
         // Editor delle connessioni: hover e trascinamento nei campi.
         if let Some(p) = self.conn_page() {
             self.conn_mouse_move(p, x, y);
-            return;
+            return true;
         }
         if self.left_drag {
             let w = workspace::clamp_left_w(x, self.client_dip().0);
@@ -448,7 +651,7 @@ impl App {
                 self.config.sidebar_width = w;
                 self.relayout();
             }
-            return;
+            return true;
         }
         let edge_hover = self.settings.is_none() && self.left_edge().is_some_and(|r| r.contains(x, y));
         if edge_hover != self.left_edge_hover {
@@ -460,13 +663,18 @@ impl App {
             let avail = (right - self.sidebar_w()).max(1.0);
             self.config.browser_width = ((right - x - BROWSER_GAP / 2.0) / avail).clamp(0.15, 0.85);
             self.relayout();
-            return;
+            return true;
         }
+        false
+    }
+
+    /// Popup Cerca, launcher e scelta del workspace.
+    fn move_popups(&mut self, x: f32, y: f32) -> bool {
         if self.finders_mouse_move(x, y) {
             if self.link_hover.take().is_some() {
                 self.invalidate();
             }
-            return;
+            return true;
         }
         if self.launcher.is_some() {
             let bounds = self.client_dip();
@@ -476,14 +684,20 @@ impl App {
             if self.link_hover.take().is_some() {
                 self.invalidate();
             }
-            return;
+            return true;
         }
         if let Some(p) = self.ws_picker.as_mut() {
             if p.mouse_move(x, y) {
                 self.invalidate();
             }
-            return;
+            return true;
         }
+        false
+    }
+
+    /// Effetti hover: selettore, «+», «×» e ingranaggio della colonna di sinistra; «–»/«×» nelle
+    /// intestazioni e «×» nelle tab.
+    fn move_hovers(&mut self, x: f32, y: f32) {
         let sel_hover = self.ws_selector_rect().contains(x, y);
         let (add_hover, close_hover, gear_hover) = (self.ws_add_at(x, y), self.ws_close_at(x, y), self.ws_gear_at(x, y));
         if (sel_hover, add_hover, close_hover, gear_hover) != (self.ws_sel_hover, self.ws_add_hover, self.ws_close_hover, self.ws_gear_hover) {
@@ -501,20 +715,6 @@ impl App {
             self.tab_close_hover = th;
             self.invalidate();
         }
-        // Editor/explorer (src/boundary/ui/explorer): selezione e trascinamenti, effetti hover.
-        if self.settings.is_none() {
-            match self.explorer.mouse_move(x, y) {
-                Some(true) => self.relayout(),
-                Some(false) => self.invalidate(),
-                None => {}
-            }
-        }
-        if self.explorer.dragging().is_some() {
-            self.tree_drag_out(x, y);
-            return;
-        }
-        // Link sotto il puntatore (sottolineato e cursore a manina).
-        self.update_link_hover(x, y);
     }
 
     /// Aggancio per gli altri moduli (explorer a destra, barra consumo in basso): restituire
