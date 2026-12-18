@@ -27,6 +27,7 @@ use crate::boundary::ui::form::{Field, Id, Item, Kind};
 use crate::boundary::ui::menu::MenuItem;
 use crate::entity::i18n::{self, fill, tr};
 use crate::entity::sandbox::{MEMORY_CHOICES, MAX_CPUS, MountMode};
+use crate::entity::text::encoding::Encoding;
 use crate::entity::theme::{self, Theme};
 
 /// Un'impostazione delle schede «Generali» e «Linux sandbox» (il valore è l'id del campo).
@@ -55,11 +56,12 @@ pub(super) enum Setting {
     SbNetwork,
     SbMount,
     SbWritable,
+    EditorEncoding,
 }
 
 use Setting as S;
 
-const ALL: [Setting; 23] = [
+const ALL: [Setting; 24] = [
     S::Theme,
     S::Font,
     S::TerminalText,
@@ -83,6 +85,7 @@ const ALL: [Setting; 23] = [
     S::SbNetwork,
     S::SbMount,
     S::SbWritable,
+    S::EditorEncoding,
 ];
 
 impl Setting {
@@ -120,6 +123,7 @@ impl Setting {
             S::SbNetwork => "Rete",
             S::SbMount => "Cartella su /work",
             S::SbWritable => "/work modificabile",
+            S::EditorEncoding => "Codifica predefinita dei file",
         }
     }
 
@@ -137,7 +141,7 @@ struct Category {
     settings: &'static [Setting],
 }
 
-const GENERAL: [Category; 7] = [
+const GENERAL: [Category; 8] = [
     Category { name: "Aspetto", icon: "◐", about: "Tema, font e lingua dell'interfaccia", settings: &[S::Theme, S::Font, S::Language] },
     Category {
         name: "Dimensioni del testo",
@@ -145,6 +149,7 @@ const GENERAL: [Category; 7] = [
         about: "Grandezza di testo e icone (Ctrl+= / Ctrl+- cambiano quella dove sei)",
         settings: &[S::TerminalText, S::EditorText, S::IconScale, S::ExplorerText],
     },
+    Category { name: "Editor", icon: "✎", about: "Apertura dei file nell'editor", settings: &[S::EditorEncoding] },
     Category { name: "Suoni", icon: "♪", about: "Avvisi sonori degli agenti (si sentono mentre scegli)", settings: &[S::SoundDone, S::SoundBlocked, S::SoundOnlyUnfocused] },
     Category {
         name: "Agenti e consumo",
@@ -252,6 +257,7 @@ impl App {
             S::Theme => f.swatch(Some(self.theme.accent)).help(if self.theme.is_dark() { tr("tema scuro · l'elenco mostra l'anteprima mentre ti sposti") } else { tr("tema chiaro · l'elenco mostra l'anteprima mentre ti sposti") }),
             S::LinkStatusLine | S::LinkHook => f.help(tr("Invio o click due volte: modifica ~/.claude/settings.json")),
             S::Font => f.help(tr("font monospazio dei terminali e dell'editor")),
+            S::EditorEncoding => f.help(tr("Per i file senza BOM che non sono UTF-8 valido")),
             S::SbMount if self.config.sandbox.mount == MountMode::Folder => f.help(tr("la cartella fissa è mount_dir in [sandbox] di config.toml")),
             _ => f,
         }
@@ -277,6 +283,7 @@ impl App {
             S::SbMemory => c.sandbox.memory().to_string(),
             S::SbCpu => c.sandbox.cpu_count(host_threads()).to_string(),
             S::SbMount => format!("{:?}", c.sandbox.mount),
+            S::EditorEncoding => c.editor_encoding().name().to_string(),
             _ => String::new(),
         }
     }
@@ -308,6 +315,7 @@ impl App {
                 MountMode::Folder if !c.sandbox.mount_dir.trim().is_empty() => c.sandbox.mount_dir.trim().to_string(),
                 m => tr(mount_label(m)).to_string(),
             },
+            S::EditorEncoding => c.editor_encoding().label().to_string(),
             _ => String::new(),
         }
     }
@@ -343,6 +351,7 @@ impl App {
             S::SbMemory => MEMORY_CHOICES.iter().map(|m| (format!("{m} MB"), m.to_string())).collect(),
             S::SbCpu => (1..=MAX_CPUS.min(host_threads().max(1))).map(|n| (n.to_string(), n.to_string())).collect(),
             S::SbMount => MountMode::ALL.iter().map(|m| (tr(mount_label(*m)).to_string(), format!("{m:?}"))).collect(),
+            S::EditorEncoding => Encoding::all().iter().map(|e| (e.label().to_string(), e.name().to_string())).collect(),
             _ => Vec::new(),
         }
     }
@@ -407,6 +416,10 @@ impl App {
             S::LinkRouting => self.config.link_routing = v.to_string(),
             S::MaxPanes => self.config.max_panes = v.parse::<usize>().unwrap_or(1).clamp(1, 12),
             S::Language => self.set_language(i18n::Lang::from_id(v)),
+            S::EditorEncoding => {
+                let Some(e) = Encoding::from_name(v) else { return };
+                self.set_editor_encoding(e);
+            }
             S::SbMemory => self.config.sandbox.memory_mib = v.parse().unwrap_or(1024),
             S::SbCpu => self.config.sandbox.cpus = v.parse().unwrap_or(1),
             S::SbMount => {
@@ -502,6 +515,11 @@ impl App {
             S::SbNetwork => self.config.sandbox.network = !self.config.sandbox.network,
             S::SbMount => self.config.sandbox.step_mount(delta),
             S::SbWritable => self.config.sandbox.writable = !self.config.sandbox.writable,
+            S::EditorEncoding => {
+                let all = Encoding::all();
+                let i = all.iter().position(|e| *e == self.config.editor_encoding()).unwrap_or(0);
+                self.set_editor_encoding(all[cycle(i, all.len())]);
+            }
         }
         self.general_saved(s);
     }
@@ -530,6 +548,12 @@ impl App {
         // Le interrogazioni dei colori (OSC 10/11) ora rispondono col nuovo tema.
         self.apply_window_theme();
         self.invalidate();
+    }
+
+    /// Codifica predefinita dei file nell'editor (config ed explorer).
+    fn set_editor_encoding(&mut self, e: Encoding) {
+        self.config.editor_encoding = e.name().to_string();
+        self.explorer.set_default_encoding(e);
     }
 
     fn set_language(&mut self, l: i18n::Lang) {
@@ -594,6 +618,7 @@ fn short_label(s: Setting) -> &'static str {
         S::LinkStatusLine => "statusLine",
         S::LinkHook => "Hook",
         S::MaxPanes => "Terminali affiancati",
+        S::EditorEncoding => "Codifica",
         _ => s.label(),
     }
 }
