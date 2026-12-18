@@ -64,6 +64,7 @@ mod workspaces;
 mod geometry;
 mod menus;
 mod settings_glue;
+mod start_failure_glue;
 
 pub use startup::run;
 use menus::MenuCtx;

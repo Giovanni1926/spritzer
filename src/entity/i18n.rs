@@ -260,6 +260,20 @@ static EN: &[(&str, &str)] = &[
     ("annullo…", "cancelling…"),
     ("Esc annulla", "Esc to cancel"),
     ("Il programma si è chiuso subito (codice {}).\n\n{}", "The program exited right away (code {}).\n\n{}"),
+    (
+        "Il comando «{}» non è stato trovato. L'agente va installato oppure il comando va corretto in config.toml ({}).",
+        "The command “{}” was not found. Install the agent or fix the command in config.toml ({}).",
+    ),
+    (
+        "Il comando «{}» non è stato trovato. Va installato oppure il comando va corretto in config.toml.",
+        "The command “{}” was not found. Install it or fix the command in config.toml.",
+    ),
+    (
+        "Il comando non è stato trovato. Va installato oppure va corretto in config.toml ({}).",
+        "The command was not found. Install it or fix it in config.toml ({}).",
+    ),
+    ("Il comando non è stato trovato. Va installato oppure va corretto in config.toml.", "The command was not found. Install it or fix it in config.toml."),
+    ("Apri config.toml", "Open config.toml"),
     // Menu dell'intestazione.
     ("Split verticale", "Split vertically"),
     ("Split orizzontale", "Split horizontally"),
