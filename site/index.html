@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spritzer</title>
+  <meta name="description" content="Spritzer: terminali e agenti AI in pane splittabili per Windows.">
+  <link rel="icon" type="image/png" href="assets/spritzer-256.png">
+  <link rel="stylesheet" href="style.css">
+  <script>
+    (function () {
+      var lang = (navigator.language || navigator.userLanguage || 'it').toLowerCase();
+      window.location.replace(lang.indexOf('en') === 0 ? 'en/' : 'it/');
+    })();
+  </script>
+</head>
+<body>
+  <main class="landing">
+    <div class="landing-card">
+      <img class="hero-logo" src="assets/spritzer-256.png" alt="Logo di Spritzer" width="96" height="96">
+      <h1>Spritzer</h1>
+      <p class="lead">Scegli la lingua / Choose your language.</p>
+      <div class="landing-links">
+        <a class="button" href="it/" lang="it" hreflang="it">Italiano</a>
+        <a class="button secondary" href="en/" lang="en" hreflang="en">English</a>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
