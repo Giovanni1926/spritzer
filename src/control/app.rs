@@ -5,10 +5,9 @@
 //! entrambi accodano in `Inbox` e svegliano la UI con `PostMessageW(WM_PTY)`.
 
 use crate::boundary::platform::gfx::Renderer;
-use crate::boundary::platform::pty::{Job, Pty, Spawn};
-use crate::boundary::platform::sandbox::{self, Sandbox};
-use crate::boundary::platform::window::{MessageKind, PromptColors, Window};
-use crate::boundary::platform::{browser, clipboard, sound};
+use crate::boundary::platform::pty::Job;
+use crate::boundary::platform::window::Window;
+use crate::boundary::platform::browser;
 use crate::boundary::system::persist::{self, Saved, SavedPane};
 use crate::boundary::system::usage;
 use crate::boundary::ui::explorer;
@@ -16,21 +15,16 @@ use crate::boundary::ui::header::{self, HeaderBtn, MenuCmd, Rename, TabCmd};
 use crate::boundary::ui::launcher::{Launcher, LauncherEvent};
 use crate::boundary::ui::menu::{Menu, MenuEvent, MenuItem, OpenMenu};
 use crate::control::input::{Event, Handler, Mods, Reply, Wake};
-use crate::control::pty::{Event as PtyEvent, Inbox};
+use crate::control::pty::Inbox;
 use crate::control::workspace::{self, Program, Tab};
 use crate::entity::config::Config;
 use crate::entity::keymap::Keymap;
 use crate::entity::layout::{Axis, Layout, PaneId, Rect};
-use crate::entity::term::osc::Report;
-use crate::entity::term::pane::VtPane;
-use crate::entity::term::prompt::{self, Infer};
 use crate::entity::theme::Theme;
 use libghostty_vt::key;
-use libghostty_vt::style::RgbColor;
-use libghostty_vt::terminal::Mode;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 mod browser_panel;
 mod drop_glue;
@@ -64,7 +58,9 @@ mod startup;
 mod paint;
 mod keys;
 mod mouse;
+mod panes;
 use paint::{tab_close_rect, state_color};
+use panes::{PaneIo, PaneState, apply_theme_to};
 pub use startup::run;
 use startup::{host_threads, sandbox_mount, start_failure};
 
@@ -181,88 +177,6 @@ struct TabBar {
     /// Pulsante «» N» e numero di terminali rimasti fuori.
     more: Option<(Rect, usize)>,
     end: f32,
-}
-
-/// Da dove arriva il terminale di un pane: un processo in una ConPTY o una sandbox Linux
-/// (unkernel in WebView2). L'output di entrambi arriva nell'`Inbox` con la chiave del pane.
-enum PaneIo {
-    Pty(Pty),
-    Sandbox(Sandbox),
-}
-
-impl PaneIo {
-    fn write(&self, bytes: &[u8]) -> std::io::Result<()> {
-        match self {
-            PaneIo::Pty(p) => p.write(bytes),
-            PaneIo::Sandbox(s) => s.write(bytes),
-        }
-    }
-
-    fn resize(&self, cols: u16, rows: u16) {
-        match self {
-            PaneIo::Pty(p) => p.resize(cols, rows),
-            PaneIo::Sandbox(s) => s.resize(cols, rows),
-        }
-    }
-
-    /// «pid N» per un processo, «sandbox» per una sandbox.
-    fn label(&self) -> String {
-        match self {
-            PaneIo::Pty(p) => format!("pid {}", p.pid),
-            PaneIo::Sandbox(_) => "sandbox".into(),
-        }
-    }
-}
-
-struct PaneState {
-    vt: VtPane,
-    pty: PaneIo,
-    /// Programma con cui il pane è stato avviato (si riavvia uguale alla riapertura).
-    program: Program,
-    /// Stato agente: idle/working/done/blocked/error. Da OSC 7501 o, per Claude Code e Codex
-    /// che non lo inviano, da titolo, schermo e hook (vedi `infer`).
-    state: Option<String>,
-    /// `app` dell'ultimo OSC 7501; `reported` = il programma ha inviato almeno un OSC 7501.
-    reported_app: Option<String>,
-    reported: bool,
-    /// Stato ricavato senza OSC 7501 (titolo, schermo, hook): src/entity/term/prompt.rs.
-    infer: Infer,
-    /// Cartella corrente: quella di avvio, poi aggiornata da OSC 7 / OSC 9;9.
-    cwd: String,
-    /// Avvio del programma: un'uscita con errore entro [`START_FAIL`] è un avvio non riuscito.
-    started: Instant,
-    /// Agente e impronta delle variabili «$env» con cui è partito (None per shell e sandbox):
-    /// se l'impronta attuale è diversa il pane va riavviato (src/control/app/env_glue.rs).
-    env_fp: Option<(crate::entity::agent_env::Target, u64)>,
-}
-
-impl PaneState {
-    /// App in esecuzione: dichiarata via OSC 7501, altrimenti dal programma avviato o dal titolo.
-    fn app(&self) -> Option<&str> {
-        self.reported_app.as_deref().or(self.program.app()).or_else(|| match usage::detect(None, &self.vt.title) {
-            Some(usage::Agent::Claude) => Some("claude-code"),
-            Some(usage::Agent::Codex) => Some("codex"),
-            Some(usage::Agent::OpenCode) => Some("opencode"),
-            Some(usage::Agent::Copilot) => Some("copilot"),
-            None => None,
-        })
-    }
-
-    fn write(&self, bytes: &[u8]) {
-        let _ = self.pty.write(bytes);
-    }
-
-    /// Stato da ricavare senza OSC 7501: Claude Code o Codex che non l'hanno mai inviato.
-    fn infers(&self) -> bool {
-        !self.reported && matches!(self.app(), Some("claude-code" | "codex"))
-    }
-
-    /// Focus in/out al programma, solo se ha attivato la modalità 1004.
-    fn focus_event(&self, gained: bool) {
-        if self.vt.mode(Mode::FOCUS_EVENT) {
-            self.write(if gained { b"\x1b[I" } else { b"\x1b[O" });
-        }
-    }
 }
 
 struct App {
@@ -689,29 +603,6 @@ impl App {
     /// di Ctrl+B), così non arrivano anche alla shell.
     fn eat_char(&self) {
         self.win.discard_pending_chars();
-    }
-
-    /// Sposta la finestra di composizione/candidati dell'IME sul cursore del pane in primo
-    /// piano (pixel fisici). Con editor, rinomina o impostazioni non fa nulla: l'editor ha il
-    /// proprio caret di sistema.
-    fn update_ime_pos(&self) {
-        if self.rename.is_some() || self.settings.is_some() || self.explorer.focus_editor() {
-            return;
-        }
-        let Some(p) = self.focused() else { return };
-        let Some(c) = p.vt.cursor else { return };
-        let focus = self.tabs[self.active].layout.focus;
-        let Some(rect) = self.shown().rects(self.pane_area(), GAP).into_iter().find(|(i, _)| *i == focus).map(|(_, r)| r) else {
-            return;
-        };
-        let b = header::body_rect(rect);
-        let (cw, ch) = (self.renderer.cell_w, self.renderer.cell_h);
-        let s = self.renderer.dpi / 96.0;
-        let x = ((b.x + 2.0 + c.x as f32 * cw) * s) as i32;
-        let y = ((b.y + 1.0 + c.y as f32 * ch) * s) as i32;
-        // La composizione si disegna in linea (src/control/app/ime.rs); resta solo da posizionare
-        // la finestra dei candidati subito sotto la cella del cursore.
-        self.win.set_ime_candidate_pos(x, y + (ch * s) as i32);
     }
 
     fn invalidate(&self) {
@@ -1185,38 +1076,7 @@ impl App {
         })
     }
 
-    /// Se fra i terminali `ids` qualche agente sta ancora lavorando chiede conferma con il popup
-    /// nel tema dell'app: `text` compone la domanda dall'elenco degli agenti al lavoro.
-    /// true = si può procedere (nessun agente al lavoro o confermato).
-    fn confirm_busy(&self, ids: &[PaneId], title: &str, ok: &str, text: impl Fn(&str) -> String) -> bool {
-        let mut names: Vec<String> = ids
-            .iter()
-            .filter(|id| self.panes.get(id).is_some_and(|p| p.state.as_deref() == Some("working")))
-            .map(|id| self.pane_name(*id))
-            .collect();
-        if names.is_empty() {
-            return true;
-        }
-        names.sort();
-        names.dedup();
-        let what = if names.len() == 1 {
-            crate::entity::i18n::fill("«{}» sta ancora lavorando.", &[&names[0]])
-        } else {
-            crate::entity::i18n::fill("{} agenti stanno ancora lavorando:\n\n{}", &[&names.len().to_string(), &names.join("\n")])
-        };
-        let t = self.theme;
-        let colors = PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err };
-        self.win.confirm(title, &text(&what), ok, colors)
-    }
-
     // ---------- intestazione dei pane ----------
-
-    /// Nome mostrato nell'intestazione del pane.
-    fn pane_name(&self, id: PaneId) -> String {
-        let Some(p) = self.panes.get(&id) else { return "shell".into() };
-        let custom = self.names.get(&id).map(String::as_str).or(p.program.label());
-        header::display_name(custom, p.app(), &p.vt.title, &p.cwd)
-    }
 
     /// Pane la cui intestazione contiene il punto (DIP).
     fn header_at(&self, x: f32, y: f32) -> Option<PaneId> {
@@ -1226,26 +1086,6 @@ impl App {
             .filter(|(id, _)| self.panes.contains_key(id))
             .find(|(_, r)| header::header_rect(*r).contains(x, y))
             .map(|(id, _)| id)
-    }
-
-    /// Avvia la rinomina in linea del pane con focus.
-    fn begin_rename(&mut self) {
-        let id = self.tabs[self.active].layout.focus;
-        if self.panes.contains_key(&id) {
-            self.rename = Some(Rename::new(id, &self.pane_name(id)));
-            self.invalidate();
-        }
-    }
-
-    fn commit_rename(&mut self) {
-        if let Some(r) = self.rename.take() {
-            match r.result() {
-                Some(n) => self.names.insert(r.id, n),
-                None => self.names.remove(&r.id),
-            };
-            self.save();
-            self.invalidate();
-        }
     }
 
     // ---------- menu a comparsa ----------
@@ -1381,12 +1221,6 @@ impl App {
         self.tabs.push(Tab::new(String::new(), Layout::new(id), String::new()));
     }
 
-    fn alloc_id(&mut self) -> PaneId {
-        let id = PaneId(self.next_id);
-        self.next_id += 1;
-        id
-    }
-
     /// Ricrea workspace e layout da `layout.json`, con un processo nuovo in ogni pane.
     fn restore(&mut self) -> bool {
         let Some(saved) = persist::path().and_then(|p| persist::load_from(&p)) else { return false };
@@ -1462,329 +1296,6 @@ impl App {
     }
 
     // ---------- pane ----------
-
-    /// Avvia `program` in una ConPTY nella cartella `cwd` (o nella home se non esiste più).
-    fn spawn_pane(&mut self, id: PaneId, cwd: &str, program: Program) -> std::result::Result<(), String> {
-        let cwd = if std::path::Path::new(cwd).is_dir() { cwd.to_string() } else { workspace::home() };
-        let command_line = program.command_line(&self.config, &cwd);
-        let (cols, rows) = INITIAL_SIZE;
-        // Per il bridge degli hook di Claude Code (src/boundary/cli/hook.rs): finestra e pane di destinazione.
-        let mut env = vec![(crate::boundary::cli::hook::ENV_HWND, self.win.id().to_string()), (crate::boundary::cli::hook::ENV_PANE, id.0.to_string())];
-        // Il /etc/profile di Git Bash con --login fa `cd ~` se manca CHERE_INVOKING: così resta nella cartella del pane.
-        if program == Program::GitBash {
-            env.push(("CHERE_INVOKING", "1".to_string()));
-        }
-        // Variabili «$env» solo per gli agenti (non per shell, WSL e sandbox): le proprie dell'app vincono.
-        let (agent_vars, env_fp) = self.env_for_spawn(&program);
-        for (k, v) in &agent_vars {
-            if !env.iter().any(|(n, _)| n.eq_ignore_ascii_case(k)) {
-                env.push((k.as_str(), v.clone()));
-            }
-        }
-        let spec = Spawn { command_line: &command_line, cwd: &cwd, cols, rows, env: &env };
-        let pty = if program == Program::Sandbox {
-            let sb = &self.config.sandbox;
-            let (mount, notice) = sandbox_mount(sb, &cwd);
-            let spec = sandbox::Spec {
-                mount: &mount,
-                writable: sb.writable,
-                memory_mib: sb.memory(),
-                cpus: sb.cpu_count(host_threads()),
-                cols,
-                rows,
-                wisp: if sb.network { crate::boundary::system::wisp::url() } else { None },
-                notice,
-            };
-            PaneIo::Sandbox(Sandbox::spawn(&spec, self.inbox.clone(), id.0).map_err(|e| format!("Linux sandbox: {e}"))?)
-        } else {
-            PaneIo::Pty(Pty::spawn(&spec, self.job.as_ref(), self.inbox.clone(), id.0).map_err(|e| format!("{command_line}: {e}"))?)
-        };
-        let mut vt = VtPane::new(cols, rows, self.config.scrollback).map_err(|e| format!("{e:?}"))?;
-        apply_theme_to(&mut vt, self.theme);
-        let state = PaneState { vt, pty, program, state: None, reported_app: None, reported: false, infer: Infer::default(), cwd, started: Instant::now(), env_fp };
-        self.panes.insert(id, state);
-        Ok(())
-    }
-
-    fn split(&mut self, axis: Axis) {
-        let cwd = self.focused().map(|p| p.cwd.clone()).unwrap_or_else(|| self.tabs[self.active].cwd.clone());
-        let id = self.alloc_id();
-        let target = self.tabs[self.active].layout.focus;
-        match self.spawn_pane(id, &cwd, Program::Shell) {
-            Ok(()) => {
-                self.place_new_pane(target, axis, id);
-                self.relayout();
-                self.save();
-            }
-            Err(e) => self.status_msg = crate::entity::i18n::fill("split: {}", &[&e.to_string()]),
-        }
-    }
-
-    fn close_focused(&mut self) {
-        let id = self.tabs[self.active].layout.focus;
-        if !self.panes.contains_key(&id) {
-            return;
-        }
-        self.close_pane(id);
-    }
-
-    /// Chiude il terminale `id` («×» nell'intestazione o nella tab, menu, Ctrl+B x): se l'agente
-    /// sta lavorando chiede conferma. Anche chiudendo l'ultimo terminale il workspace resta
-    /// (vuoto), con i suoi file aperti.
-    fn close_pane(&mut self, id: PaneId) {
-        if !self.panes.contains_key(&id) {
-            return;
-        }
-        let ok = self.confirm_busy(&[id], "Chiudere il terminale?", "Chiudi", |what| {
-            crate::entity::i18n::fill("{}\n\nChiudere il terminale comunque?", &[what])
-        });
-        if ok {
-            self.remove_pane(id);
-        }
-    }
-
-    /// Invia in background il terminale `id` della pagina («–» nell'intestazione, menu): resta
-    /// come tab nella barra in alto. Se era l'ultimo della pagina resta la foglia vuota.
-    fn background_pane(&mut self, id: PaneId) {
-        let Some(t) = self.tabs.iter().position(|t| t.layout.contains(id)) else { return };
-        if !self.panes.contains_key(&id) {
-            return;
-        }
-        if self.rename.as_ref().is_some_and(|r| r.id == id) {
-            self.commit_rename();
-        }
-        let was_focus = self.tabs[t].layout.focus == id;
-        let placeholder = self.alloc_id();
-        if !self.tabs[t].send_to_background(id, placeholder) {
-            return;
-        }
-        if let Some(p) = self.panes.get(&id) {
-            p.focus_event(false);
-        }
-        if was_focus && t == self.active {
-            if let Some(p) = self.focused() {
-                p.focus_event(true);
-            }
-            // Con il browser aperto (o lo zoom) si vede solo il pane con il focus: va ridisegnato.
-            let f = self.tabs[t].layout.focus;
-            if let Some(p) = self.panes.get_mut(&f) {
-                p.vt.refresh();
-            }
-        }
-        self.status_msg = crate::entity::i18n::fill("«{}» è in background", &[&self.pane_name(id)]);
-        self.relayout();
-        self.update_title();
-        self.save();
-    }
-
-    /// Riporta nella pagina, come terminale intero, il terminale in background `id` (click sulla
-    /// sua tab, «Mostra»): affiancato a quello con il focus se c'è posto, altrimenti al suo posto
-    /// (quello esce in background). Il terminale nel riquadro dei terminali in background diventa
-    /// un terminale come gli altri.
-    fn show_pane(&mut self, id: PaneId) {
-        let tab = &mut self.tabs[self.active];
-        if tab.deck == Some(id) {
-            tab.deck = None;
-            self.set_focus(id);
-            self.save();
-            self.invalidate();
-            return;
-        }
-        if !tab.unpark(id) {
-            return;
-        }
-        if let Some(p) = self.focused() {
-            p.focus_event(false);
-        }
-        self.explorer.release_keyboard();
-        let target = self.tabs[self.active].layout.focus;
-        let axis = self.split_axis(target);
-        self.place_new_pane(target, axis, id);
-        self.tabs[self.active].layout.focus = id;
-        if let Some(p) = self.panes.get_mut(&id) {
-            p.vt.refresh();
-        }
-        if let Some(p) = self.focused() {
-            p.focus_event(true);
-        }
-        self.relayout();
-        self.update_title();
-        self.save();
-    }
-
-    /// Click sulla tab di un terminale in background, «Sostituisci al terminale attivo»: prende la
-    /// foglia di quello con il focus (che passa in background al suo posto fra le tab) e il
-    /// focus. Se la pagina non ha terminali visibili entra come con «Mostra».
-    fn swap_pane(&mut self, id: PaneId) {
-        let tab = &self.tabs[self.active];
-        if !tab.parked.contains(&id) {
-            return;
-        }
-        if !self.panes.contains_key(&tab.layout.focus) {
-            self.show_pane(id);
-            return;
-        }
-        if let Some(p) = self.focused() {
-            p.focus_event(false);
-        }
-        let Some(out) = self.tabs[self.active].swap_focused(id) else {
-            if let Some(p) = self.focused() {
-                p.focus_event(true);
-            }
-            return;
-        };
-        if let Some(p) = self.panes.get_mut(&id) {
-            p.vt.refresh();
-        }
-        if let Some(p) = self.panes.get_mut(&out) {
-            p.vt.refresh();
-        }
-        if let Some(p) = self.focused() {
-            p.focus_event(true);
-        }
-        self.status_msg = crate::entity::i18n::fill("«{}» è in background", &[&self.pane_name(out)]);
-        self.relayout();
-        self.update_title();
-        self.save();
-    }
-
-    /// Verso dello split per affiancare un terminale a `target`: accanto se il riquadro è più
-    /// largo che alto, sotto altrimenti.
-    fn split_axis(&self, target: PaneId) -> Axis {
-        let rect = self.tabs[self.active].layout.rects(self.pane_area(), GAP).into_iter().find(|(p, _)| *p == target).map(|(_, r)| r);
-        match rect {
-            Some(r) if r.h > r.w => Axis::Horizontal,
-            _ => Axis::Vertical,
-        }
-    }
-
-    /// «Mostra i terminali in background»: porta nella pagina il riquadro con il primo terminale
-    /// in background (piccole tab nell'intestazione per gli altri). Se c'è già, gli dà il focus.
-    fn open_deck(&mut self) {
-        let tab = &self.tabs[self.active];
-        if let Some(d) = tab.deck {
-            self.set_focus(d);
-            return;
-        }
-        let Some(first) = tab.parked.iter().copied().find(|p| self.panes.contains_key(p)) else { return };
-        self.show_pane(first);
-        let tab = &mut self.tabs[self.active];
-        if tab.layout.contains(first) {
-            tab.deck = Some(first);
-        }
-        self.save();
-        self.invalidate();
-    }
-
-    /// Piccola tab del riquadro: il riquadro passa al terminale in background `id`.
-    fn deck_switch(&mut self, id: PaneId) {
-        let tab = &mut self.tabs[self.active];
-        if tab.deck == Some(id) {
-            self.set_focus(id);
-            return;
-        }
-        if !tab.parked.contains(&id) || tab.deck.is_none() {
-            return;
-        }
-        if let Some(p) = self.focused() {
-            p.focus_event(false);
-        }
-        self.explorer.release_keyboard();
-        let tab = &mut self.tabs[self.active];
-        if !tab.deck_switch(id) {
-            return;
-        }
-        tab.layout.focus = id;
-        if let Some(p) = self.panes.get_mut(&id) {
-            p.vt.refresh();
-        }
-        if let Some(p) = self.focused() {
-            p.focus_event(true);
-        }
-        self.relayout();
-        self.update_title();
-        self.save();
-    }
-
-    /// Mette un terminale nuovo nella pagina del workspace attivo: affiancato a `target` se c'è
-    /// posto, cioè se nella pagina ci sono meno di `max_panes` terminali e lo split lascia a
-    /// entrambi almeno `MIN_NEW_COLS` × `MIN_NEW_ROWS`. Altrimenti entra al posto di quello con il
-    /// focus, che passa in una tab della barra in alto.
-    fn place_new_pane(&mut self, target: PaneId, axis: Axis, id: PaneId) {
-        if !self.panes.contains_key(&target) {
-            // Schermata vuota o pagina senza terminali: il terminale prende il posto della foglia
-            // segnaposto; quelli in background restano tali.
-            let panes = &self.panes;
-            let tab = &mut self.tabs[self.active];
-            tab.layout = Layout::new(id);
-            tab.parked.retain(|p| *p != id && panes.contains_key(p));
-            tab.deck = None;
-            return;
-        }
-        let max = self.config.max_panes.max(1);
-        let count = self.tabs[self.active].layout.panes().len();
-        let room = self.split_fits(target, axis);
-        let tab = &mut self.tabs[self.active];
-        if count < max && room {
-            tab.layout.split(target, axis, id);
-            return;
-        }
-        let out = tab.layout.focus;
-        if tab.layout.replace_pane(out, id) {
-            tab.parked.push(out);
-            // Se usciva il terminale del riquadro, il riquadro non c'è più.
-            tab.fix_deck();
-            let name = self.pane_name(out);
-            self.status_msg = if count >= max {
-                crate::entity::i18n::fill("limite di {} terminali nella pagina: «{}» è passato in una tab", &[&max.to_string(), &name])
-            } else {
-                crate::entity::i18n::fill(
-                    "spazio insufficiente per un altro terminale ({}×{}): «{}» è passato in una tab",
-                    &[&format!("{MIN_NEW_COLS:.0}"), &format!("{MIN_NEW_ROWS:.0}"), &name],
-                )
-            };
-        } else {
-            tab.layout.split(target, axis, id);
-        }
-    }
-
-    /// Lo split di `target` lungo `axis` lascia a entrambe le metà almeno la dimensione minima?
-    fn split_fits(&self, target: PaneId, axis: Axis) -> bool {
-        let layout = &self.tabs[self.active].layout;
-        let Some((_, r)) = layout.rects(self.pane_area(), GAP).into_iter().find(|(p, _)| *p == target) else { return true };
-        let min_w = MIN_NEW_COLS * self.renderer.cell_w + 4.0;
-        let min_h = header::HEADER_H + MIN_NEW_ROWS * self.renderer.cell_h + 2.0;
-        match axis {
-            Axis::Vertical => (r.w - GAP) / 2.0 >= min_w && r.h >= min_h,
-            Axis::Horizontal => r.w >= min_w && (r.h - GAP) / 2.0 >= min_h,
-        }
-    }
-
-    fn remove_pane(&mut self, id: PaneId) {
-        self.names.remove(&id);
-        if self.rename.as_ref().is_some_and(|r| r.id == id) {
-            self.rename = None;
-        }
-        // Il drop di PaneState termina il processo e chiude la pseudo console.
-        self.panes.remove(&id);
-        let Some(t) = self.tabs.iter().position(|t| t.contains(id)) else { return };
-        // Terminale in tab: sparisce solo dalla barra. Nella pagina: il fratello prende il suo
-        // posto; se era l'ultimo della pagina entra il primo di quelli in tab; se era l'ultimo
-        // del workspace il workspace resta, vuoto (foglia senza terminale).
-        let placeholder = self.alloc_id();
-        if let Some(next) = self.tabs[t].drop_pane(id, placeholder)
-            && let Some(p) = self.panes.get_mut(&next)
-        {
-            p.vt.refresh();
-        }
-        if !self.tabs[t].keep(|id| self.panes.contains_key(&id)) {
-            // Segnaposto rimasto senza terminali (non dovrebbe capitare): via la tab.
-            self.drop_workspace(t);
-        }
-        self.relayout();
-        self.update_title();
-        self.save();
-    }
 
     /// Toglie la tab `t` (i suoi terminali devono essere già chiusi): chiude i file se era
     /// l'attiva, propone la rimozione del worktree, sistema l'indice attivo; se non resta nessun
@@ -1884,46 +1395,6 @@ impl App {
         }
     }
 
-    /// `+`: nuova shell nella cartella del workspace attivo, split del pane attivo secondo la sua forma.
-    fn new_shell(&mut self, program: Program) {
-        self.new_shell_at(program, None);
-    }
-
-    /// Come `new_shell`, con una cartella di avvio diversa da quella del workspace (template).
-    fn new_shell_at(&mut self, program: Program, cwd: Option<String>) {
-        let layout = &self.tabs[self.active].layout;
-        let target = layout.focus;
-        let axis = layout
-            .rects(self.pane_area(), GAP)
-            .into_iter()
-            .find(|(p, _)| *p == target)
-            .map_or(Axis::Vertical, |(_, r)| workspace::split_axis(r.w, r.h));
-        let ws_cwd = Some(self.tabs[self.active].cwd.clone())
-            .filter(|c| !c.is_empty())
-            .or_else(|| self.focused().map(|p| p.cwd.clone()))
-            .unwrap_or_else(workspace::home);
-        let cwd = match cwd {
-            Some(c) => crate::boundary::system::programs::template_cwd(&c, &ws_cwd, &workspace::home()),
-            None => ws_cwd,
-        };
-        let id = self.alloc_id();
-        match self.spawn_pane(id, &cwd, program) {
-            Ok(()) => {
-                self.place_new_pane(target, axis, id);
-                if self.tabs[self.active].name.is_empty() {
-                    let names: Vec<String> = self.tabs.iter().map(|t| t.name.clone()).collect();
-                    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-                    self.tabs[self.active].name = workspace::default_name(&cwd, &refs);
-                    self.tabs[self.active].cwd = cwd.clone();
-                }
-                self.set_focus(id);
-                self.relayout();
-                self.save();
-            }
-            Err(e) => self.status_msg = crate::entity::i18n::fill("nuova shell: {}", &[&e]),
-        }
-    }
-
     /// Launcher (`Ctrl+B Spazio`): programmi avviabili e template di config.toml.
     fn open_launcher(&mut self) {
         let mut entries = crate::boundary::system::programs::programs();
@@ -2008,45 +1479,6 @@ impl App {
         self.close_workspace(self.active);
     }
 
-    /// Porta in primo piano il pane indicato, cambiando tab se serve.
-    fn reveal(&mut self, id: PaneId) {
-        if let Some(t) = self.tabs.iter().position(|t| t.contains(id)) {
-            if t != self.active {
-                self.switch_tab(t);
-            }
-            self.set_focus(id);
-        }
-    }
-
-    fn set_focus(&mut self, id: PaneId) {
-        self.explorer.release_keyboard();
-        if self.tabs[self.active].layout.focus == id {
-            return;
-        }
-        // Terminale in background: torna nella pagina (affiancato se c'è posto).
-        if self.tabs[self.active].parked.contains(&id) {
-            self.show_pane(id);
-            return;
-        }
-        if let Some(p) = self.focused() {
-            p.focus_event(false);
-        }
-        self.tabs[self.active].layout.focus = id;
-        if let Some(p) = self.focused() {
-            p.focus_event(true);
-        }
-        // Con il browser aperto (o lo zoom) si vede solo il pane con il focus: cambia quello mostrato.
-        if self.browser_shown || self.tabs[self.active].layout.zoomed {
-            if let Some(p) = self.panes.get_mut(&id) {
-                p.vt.refresh();
-            }
-            self.relayout();
-            self.update_title();
-        } else {
-            self.invalidate();
-        }
-    }
-
     /// Ricalcola la griglia di ogni pane visibile e la comunica alla sua pseudo console.
     fn relayout(&mut self) {
         let (cw, ch) = (self.renderer.cell_w, self.renderer.cell_h);
@@ -2081,196 +1513,7 @@ impl App {
 
     // ---------- output dei pane ----------
 
-    fn drain_inbox(&mut self) {
-        let focus = self.tabs[self.active].layout.focus;
-        let mut title_dirty = false;
-        let mut save = false;
-        let mut prompt_due = false;
-        let mut start_error = None;
-        for (key, ev) in self.inbox.drain() {
-            let id = PaneId(key);
-            match ev {
-                PtyEvent::Output(data) => {
-                    // Caricamento SSH in corso su questo pane: l'output non va al VT.
-                    let Some(data) = self.upload_filter(id, data) else { continue };
-                    let Some(p) = self.panes.get_mut(&id) else { continue };
-                    let res = p.vt.feed(&data);
-                    // Risposte alle interrogazioni del programma (DA, colori, dimensioni...).
-                    p.write(&res.replies);
-                    let mut new_state = None;
-                    let now = std::time::Instant::now();
-                    for r in res.reports {
-                        match r {
-                            Report::Cwd(cwd) if cwd != p.cwd => {
-                                p.cwd = cwd;
-                                save = true;
-                            }
-                            Report::Cwd(_) | Report::Upload(_) => {}
-                            Report::Status { state, app } => {
-                                p.reported = true;
-                                p.reported_app = app;
-                                new_state = Some(state);
-                            }
-                            // Il programma (es. Claude Code con la sua selezione) copia: OSC 52.
-                            Report::Clipboard(text) => {
-                                if !clipboard::set_text(&text) {
-                                    self.status_msg = crate::entity::i18n::tr("appunti occupati da un'altra applicazione: copia non riuscita").to_string();
-                                }
-                            }
-                        }
-                    }
-                    if res.title_changed {
-                        title_dirty |= id == focus;
-                    }
-                    if p.infers() {
-                        // Schermo da rileggere (richiesta di permesso, domanda...) a breve.
-                        p.infer.watch.touch(now);
-                        if res.title_changed
-                            && p.app() == Some("claude-code")
-                            && let Some(st) = p.infer.on_title(&p.vt.title, p.state.as_deref(), now)
-                        {
-                            new_state = Some(st.map(str::to_string));
-                        }
-                        prompt_due = true;
-                    }
-                    if let Some(st) = new_state {
-                        self.set_state(id, st);
-                    }
-                }
-                // Il programma è uscito (es. `exit` nella shell): chiudi il pane.
-                PtyEvent::Exited(code) => {
-                    let Some(p) = self.panes.get(&id) else { continue };
-                    // Uscito subito con un errore (es. `claude` non installato bene): il pane si
-                    // chiude, quindi ciò che ha scritto si mostra in un messaggio.
-                    if p.program != Program::Shell && p.started.elapsed() < START_FAIL {
-                        start_error = start_failure(code, &p.vt.screen_rows()).or(start_error);
-                    }
-                    self.remove_pane(id);
-                }
-            }
-        }
-        // Solo i pane visibili preparano le righe da disegnare; gli altri al cambio tab.
-        for id in self.tabs[self.active].layout.panes() {
-            if let Some(p) = self.panes.get_mut(&id) {
-                p.vt.refresh();
-            }
-        }
-        if title_dirty {
-            self.update_title();
-        }
-        if save {
-            self.save();
-        }
-        if prompt_due {
-            self.arm_prompt_timer();
-        }
-        self.upload_tick();
-        self.update_ime_pos();
-        // Eco di un tasto dopo una pausa: subito. Output continuo: al più un frame ogni
-        // MIN_FRAME, il resto si accorpa nel frame successivo.
-        let age = self.renderer.since_last_frame();
-        if age >= MAX_FRAME_GAP && !self.win.is_minimized() {
-            // Disegna adesso (paint convalida la finestra): niente attesa dietro altri messaggi.
-            self.paint();
-        } else if age >= MIN_FRAME {
-            self.invalidate();
-        } else {
-            let ms = (MIN_FRAME - age).as_millis().max(1) as u32;
-            self.win.set_timer(FRAME_TIMER, ms);
-        }
-        // Per ultimo: il messaggio è modale.
-        if let Some(text) = start_error {
-            let t = self.theme;
-            let colors = PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err };
-            self.win.message(&text, MessageKind::Error, colors);
-        }
-    }
-
     // ---------- stato "attende input" senza OSC 7501 (src/entity/term/prompt.rs, src/boundary/cli/hook.rs) ----------
-
-    /// (Ri)programma il timer per la prossima lettura dello schermo, o lo ferma se non serve.
-    fn arm_prompt_timer(&self) {
-        let now = std::time::Instant::now();
-        let next = self.panes.values().filter_map(|p| p.infer.watch.due).min();
-        match next {
-            Some(due) => {
-                let ms = due.saturating_duration_since(now).as_millis().clamp(10, 5000) as u32;
-                self.win.set_timer(TIMER_PROMPT, ms);
-            }
-            None => self.win.kill_timer(TIMER_PROMPT),
-        }
-    }
-
-    /// Legge le ultime righe dei pane con una lettura in scadenza e aggiorna il loro stato.
-    fn on_prompt_timer(&mut self) {
-        let now = std::time::Instant::now();
-        let mut changes = Vec::new();
-        for (id, p) in self.panes.iter_mut() {
-            if !p.infer.watch.is_due(now) {
-                continue;
-            }
-            if !p.infers() {
-                p.infer.watch.due = None;
-                continue;
-            }
-            let seen = prompt::awaiting_input(&p.vt.bottom_text(prompt::SCAN_ROWS));
-            if let Some(st) = p.infer.on_scan(seen, p.state.as_deref(), now) {
-                changes.push((*id, st.map(str::to_string)));
-            }
-        }
-        let any = !changes.is_empty();
-        for (id, st) in changes {
-            self.set_state(id, st);
-        }
-        self.arm_prompt_timer();
-        if any {
-            self.invalidate();
-        }
-    }
-
-    /// Segnale da `spritzer.exe hook` (WM_COPYDATA) per il pane `pane`.
-    fn on_hook(&mut self, pane: u32, sig: prompt::Signal) {
-        let id = PaneId(pane);
-        let Some(p) = self.panes.get_mut(&id) else { return };
-        if p.reported {
-            return; // il programma invia già OSC 7501
-        }
-        if let Some(st) = p.infer.on_hook(sig, p.state.as_deref()) {
-            self.set_state(id, st.map(str::to_string));
-            self.invalidate();
-        }
-    }
-
-    /// Nuovo stato agente di un pane: suoni e flash della taskbar quando cambia.
-    fn set_state(&mut self, id: PaneId, new_state: Option<String>) {
-        let focus = self.tabs[self.active].layout.focus;
-        let Some(pane) = self.panes.get_mut(&id) else { return };
-        if pane.state == new_state {
-            return;
-        }
-        pane.state = new_state;
-        let watching = id == focus && self.win.is_foreground();
-        let audible = !(self.config.sound_only_unfocused && watching);
-        match pane.state.as_deref() {
-            Some("blocked") => {
-                self.win.flash_if_background();
-                if audible {
-                    sound::play(&self.config.sound_blocked);
-                }
-            }
-            Some("done") if audible => sound::play(&self.config.sound_done),
-            _ => {}
-        }
-    }
-
-    fn update_title(&self) {
-        let title = self.focused().map(|p| p.program.label().map_or_else(|| p.vt.title.clone(), str::to_string)).filter(|t| !t.is_empty());
-        let text = match title {
-            Some(t) => format!("{t} — Spritzer"),
-            None => "Spritzer".to_string(),
-        };
-        self.win.set_title(&text);
-    }
 
     // ---------- input ----------
 
@@ -2400,15 +1643,5 @@ impl App {
     }
 
     // ---------- disegno ----------
-}
-
-fn apply_theme_to(vt: &mut VtPane, t: &Theme) {
-    let ansi: [RgbColor; 16] = std::array::from_fn(|i| to_rgb(t.ansi[i]));
-    vt.apply_theme(to_rgb(t.fg), to_rgb(t.bg), to_rgb(t.cursor), &ansi);
-    vt.set_selection_color(to_rgb(t.selection()));
-}
-
-fn to_rgb(v: u32) -> RgbColor {
-    RgbColor { r: (v >> 16) as u8, g: (v >> 8) as u8, b: v as u8 }
 }
 
