@@ -142,6 +142,8 @@ pub(super) struct ConnView {
     note: &'static str,
     /// Segnaposto della ricerca e scritta dell'elenco vuoto.
     texts: (&'static str, &'static str),
+    /// Schermata vuota dell'elenco (SQL senza connessioni).
+    empty: Option<conn_list::Empty>,
 }
 
 /// Aree della scheda nel pannello `r`: elenco, modulo, piè di pagina.
@@ -266,6 +268,7 @@ impl App {
         match (p, act) {
             (Page::Ssh, ListAct::Add) => self.ssh_add(),
             (Page::Sql, ListAct::Add) => self.sql_add(None),
+            (Page::Sql, ListAct::OpenSqlite) => self.sql_open_sqlite_file(),
             (Page::Ssh, ListAct::Duplicate) => self.ssh_duplicate(),
             (Page::Sql, ListAct::Duplicate) => self.sql_duplicate(),
             (Page::Ssh | Page::Sql, ListAct::Delete(k)) => {
@@ -290,13 +293,28 @@ impl App {
 
     // ---------- geometria ----------
 
+    /// Schermata vuota della scheda «SQL» quando non c'è ancora nessuna connessione.
+    fn conn_empty(&self, p: Page) -> Option<conn_list::Empty> {
+        if p != Page::Sql || !self.config.sql.connections.is_empty() || !self.cui(p).list.search.text.trim().is_empty() {
+            return None;
+        }
+        Some(conn_list::Empty {
+            text: tr("Interroga i tuoi database dall'editor: Oracle, SQL Server, SQLite, ODBC.").to_string(),
+            actions: vec![
+                (tr("Aggiungi connessione").to_string(), conn_list::Part::Add),
+                (tr("Apri un file SQLite").to_string(), conn_list::Part::OpenSqlite),
+            ],
+        })
+    }
+
     fn conn_layouts(&self, p: Page) -> (Vec<Row>, ListLayout, Vec<Item>, Layout) {
         let (lr, fr, _) = areas(self.settings_rect());
         let r = &self.renderer;
         let measure = |s: &str| r.ui_text_width(s);
         let rows = self.conn_rows(p);
         let ui = self.cui(p);
-        let list_lay = conn_list::layout(&rows, lr, ui.list.scroll, p.conns(), &measure);
+        let empty = self.conn_empty(p);
+        let list_lay = conn_list::layout(&rows, lr, ui.list.scroll, p.conns(), empty.as_ref(), &measure);
         let items = self.conn_items(p);
         let form_lay = form::layout(&items, fr, ui.form.scroll, &measure);
         (rows, list_lay, items, form_lay)
@@ -496,18 +514,24 @@ impl App {
         self.invalidate();
     }
 
-    /// Movimento del mouse con il pannello aperto: hover e trascinamento nel campo.
+    /// Movimento del mouse con il pannello aperto: hover e trascinamento in elenco e modulo
+    /// (selezione dei campi e pollici delle scrollbar).
     pub(super) fn conn_mouse_move(&mut self, p: Page, x: f32, y: f32) {
         let (rows, list_lay, _, form_lay) = self.conn_layouts(p);
         let mut form = std::mem::take(&mut self.cui_mut(p).form);
+        let mut list = std::mem::take(&mut self.cui_mut(p).list);
         let mut redraw = {
             let r = &self.renderer;
             form.drag_to(&form_lay, x, &|s: &str| r.ui_text_width(s))
         };
+        redraw |= form.hover(&form_lay, x, y);
+        redraw |= list.drag_to(&list_lay, y);
+        if !list.dragging() {
+            redraw |= list.hover(&rows, &list_lay, x, y);
+        }
         let ui = self.cui_mut(p);
         ui.form = form;
-        redraw |= ui.form.hover(&form_lay, x, y);
-        redraw |= ui.list.hover(&rows, &list_lay, x, y);
+        ui.list = list;
         if redraw {
             self.invalidate();
         }
@@ -515,8 +539,9 @@ impl App {
 
     pub(super) fn conn_mouse_up(&mut self, p: Page) -> bool {
         let ui = self.cui_mut(p);
-        let was = ui.form.dragging();
+        let was = ui.form.dragging() || ui.list.dragging();
         ui.form.mouse_up();
+        ui.list.mouse_up();
         was
     }
 
@@ -625,6 +650,7 @@ impl App {
             form.prepare(&form_lay, &|s: &str| r.ui_text_width(s));
         }
         self.cui_mut(p).form = form;
+        let empty = self.conn_empty(p);
         let ui = self.cui(p);
         const CONN_LIST: &str = "↑↓ scegli · Invio modifica · scrivi per cercare · Ctrl+N nuova · Ctrl+D duplica · Canc elimina · PgSu/PgGiù scheda · Esc chiude";
         let (hint_list, note, texts) = match p {
@@ -654,6 +680,7 @@ impl App {
         };
         ConnView {
             texts,
+            empty,
             can_edit: p.conns() && matches!(ui.sel(), Sel::Conn(_)),
             rows,
             list_lay,
@@ -672,7 +699,7 @@ impl App {
 
 /// Disegna la scheda nel pannello.
 pub(super) fn draw(d: &mut Draw, t: &Theme, v: &ConnView) {
-    conn_list::draw(d, t, &v.rows, &v.list, &v.list_lay, !v.in_form, v.can_edit, v.texts);
+    conn_list::draw(d, t, &v.rows, &v.list, &v.list_lay, !v.in_form, v.can_edit, v.texts, v.empty.as_ref());
     d.fill(v.sep.x, v.sep.y, v.sep.w, v.sep.h, hex(t.surface));
     form::draw(d, t, &v.items, &v.form, &v.form_lay, v.in_form);
     let f = v.footer;

@@ -120,6 +120,15 @@ impl App {
         }
         if let Some(p) = self.conn_page() {
             self.conn_click(p, x, y, double);
+            // Pollice della scrollbar o selezione nel campo: il mouse resta catturato anche
+            // uscendo dal pannello finché non si rilascia.
+            let dragging = {
+                let ui = self.cui(p);
+                ui.list.dragging() || ui.form.dragging()
+            };
+            if dragging {
+                self.win.capture_mouse();
+            }
         }
     }
 }

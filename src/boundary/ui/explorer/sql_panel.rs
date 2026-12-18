@@ -24,6 +24,7 @@ use super::editor::Geo as EditorGeo;
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, Font, hex};
 use crate::boundary::system::sql::{self as runner, Ev};
+use crate::boundary::ui::form::{EditKey, LineEdit};
 use crate::boundary::ui::icons::Icon;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::boundary::ui::scrollbar::{Bar, Hit};
@@ -161,6 +162,8 @@ struct Tab {
     more: bool,
     /// Ordinamento e filtro sulle righe caricate; `view_gen` cambia a ogni ricostruzione.
     view: View,
+    /// Campo del filtro (testo, cursore, selezione); il testo va tenuto uguale a `view.filter`.
+    filter_edit: LineEdit,
     view_gen: u64,
     mode: TabMode,
     /// Larghezze delle colonne (DIP) e righe già misurate.
@@ -282,6 +285,8 @@ enum Drag {
     Header { col: usize },
     /// Selezione di righe nella scheda Messaggi.
     Msgs,
+    /// Selezione col mouse nel campo del filtro.
+    Filter,
     /// Pollice di una scrollbar: `off` = scarto del mouse dall'inizio del pollice al click.
     Bar { which: Scroll, vertical: bool, off: f32 },
 }
@@ -372,6 +377,10 @@ pub struct SqlPanel {
     pub grid_focus: bool,
     /// La tastiera va al campo del filtro.
     filter_focus: bool,
+    /// Posizioni (byte, ascissa relativa) del testo del filtro misurate all'ultimo disegno.
+    filter_carets: Vec<(usize, f32)>,
+    /// Prima metà di una coppia surrogata in arrivo nel campo del filtro.
+    pending_surrogate: Option<u16>,
     tools: Vec<(Rect, Tool)>,
     /// Visualizzatore di valore aperto.
     viewer_open: bool,
@@ -388,6 +397,21 @@ pub struct SqlPanel {
 /// Dimensione di un carattere medio e di una cifra nel font dell'interfaccia.
 fn char_w(d: &Draw) -> f32 {
     (d.r.ui_text_width("0000000000") / 10.0).max(4.0)
+}
+
+/// Caret più vicino all'ascissa `x` (relativa all'inizio del testo) fra le posizioni misurate.
+fn caret_at_measure(carets: &[(usize, f32)], x: f32) -> usize {
+    if x <= 0.0 {
+        return carets.first().map_or(0, |c| c.0);
+    }
+    let mut prev = (0usize, 0.0f32);
+    for &(i, w) in carets.iter().skip(1) {
+        if w >= x {
+            return if x - prev.1 < w - x { prev.0 } else { i };
+        }
+        prev = (i, w);
+    }
+    carets.last().map_or(0, |c| c.0)
 }
 
 fn comma() -> bool {
@@ -430,6 +454,8 @@ impl SqlPanel {
             batch: None,
             grid_focus: false,
             filter_focus: false,
+            filter_carets: Vec::new(),
+            pending_surrogate: None,
             tools: Vec::new(),
             viewer_open: false,
             viewer: viewer::Viewer::default(),
@@ -1027,6 +1053,16 @@ impl SqlPanel {
             return out;
         }
         if let Some((tool, r)) = self.tools.iter().find(|(r, _)| r.contains(x, y)).map(|(r, t)| (*t, *r)) {
+            if tool == Tool::Filter {
+                self.filter_focus = true;
+                if let Some(p) = self.filter_caret_at(x)
+                    && let Some(t) = self.tabs.get_mut(self.tab)
+                {
+                    t.filter_edit.move_to(p, shift);
+                }
+                self.drag = Drag::Filter;
+                return Out::Capture;
+            }
             return self.tool(tool, r);
         }
         if let Some((i, _, _)) = self.tab_rects(None).into_iter().find(|(_, r, _)| r.contains(x, y)) {
@@ -1179,6 +1215,16 @@ impl SqlPanel {
         if !self.geo.results.contains(x, y) || self.over_divider(x, y) {
             return Out::None;
         }
+        if self.tools.iter().any(|(r, t)| *t == Tool::Filter && r.contains(x, y)) {
+            self.grid_focus = true;
+            self.filter_focus = true;
+            if let Some(p) = self.filter_caret_at(x) {
+                if let Some(t) = self.tabs.get_mut(self.tab) {
+                    t.filter_edit.select_word(p);
+                }
+            }
+            return Out::None;
+        }
         if self.trace_tab {
             return Out::None;
         }
@@ -1260,6 +1306,13 @@ impl SqlPanel {
                     && let (_, Some(s)) = self.list_state()
                 {
                     s.1 = line;
+                }
+            }
+            Drag::Filter => {
+                if let Some(p) = self.filter_caret_at(x)
+                    && let Some(t) = self.tabs.get_mut(self.tab)
+                {
+                    t.filter_edit.move_to(p, true);
                 }
             }
             Drag::Bar { which, vertical, off } => {
@@ -1396,23 +1449,54 @@ impl SqlPanel {
         (((self.geo.grid.h - HEAD_H) / ROW_H).floor() as usize).saturating_sub(1).max(1)
     }
 
-    /// Carattere scritto con il filtro attivo.
+    /// Posizione nel testo del filtro sotto l'ascissa `x` (secondo le misure dell'ultimo disegno).
+    fn filter_caret_at(&self, x: f32) -> Option<usize> {
+        let (field, _) = self.tools.iter().find(|(_, t)| *t == Tool::Filter).copied()?;
+        let scroll = self.tabs.get(self.tab).map_or(0.0, |t| t.filter_edit.scroll);
+        let rel = x - (field.x + 7.0 - scroll);
+        Some(caret_at_measure(&self.filter_carets, rel))
+    }
+
+    /// Allinea la vista del risultato al testo del campo del filtro, se è cambiato.
+    fn apply_filter_edit(&mut self) {
+        let Some(t) = self.tabs.get_mut(self.tab) else { return };
+        if t.view.filter == t.filter_edit.text {
+            return;
+        }
+        let text = t.filter_edit.text.clone();
+        t.view.set_filter(&text, &t.rs);
+        t.view_changed();
+    }
+
+    /// Carattere scritto con il filtro attivo (sostituisce la selezione, cursore compreso).
     pub fn char_unit(&mut self, unit: u16) {
         if !self.filter_focus {
             return;
         }
-        if let Some(ch) = char::from_u32(unit as u32)
-            && !ch.is_control()
-            && let Some(t) = self.current()
-        {
-            let mut f = t.view.filter.clone();
-            f.push(ch);
-            self.set_filter(&f);
+        let code = match unit {
+            0xD800..=0xDBFF => {
+                self.pending_surrogate = Some(unit);
+                return;
+            }
+            0xDC00..=0xDFFF => match self.pending_surrogate.take() {
+                Some(hi) => 0x10000 + (((hi as u32) - 0xD800) << 10) + (unit as u32 - 0xDC00),
+                None => return,
+            },
+            _ => {
+                self.pending_surrogate = None;
+                unit as u32
+            }
+        };
+        let Some(ch) = char::from_u32(code).filter(|c| !c.is_control()) else { return };
+        if let Some(t) = self.tabs.get_mut(self.tab) {
+            t.filter_edit.char(ch);
         }
+        self.apply_filter_edit();
     }
 
     fn set_filter(&mut self, text: &str) {
         if let Some(t) = self.tabs.get_mut(self.tab) {
+            t.filter_edit = LineEdit::new(text, false);
             t.view.set_filter(text, &t.rs);
             t.view_changed();
         }
@@ -1444,30 +1528,46 @@ impl SqlPanel {
     /// Tasto con la griglia (o i messaggi) attiva. `None` = non gestito.
     pub fn key(&mut self, vk: u16, ctrl: bool, shift: bool) -> Option<Out> {
         if self.filter_focus {
-            match vk {
-                0x1B => {
-                    let empty = self.current().is_none_or(|t| t.view.filter.is_empty());
-                    if empty {
-                        self.filter_focus = false;
-                    } else {
-                        self.set_filter("");
-                    }
+            if vk == 0x1B {
+                let empty = self.current().is_none_or(|t| t.filter_edit.text.is_empty());
+                if empty {
+                    self.filter_focus = false;
+                } else {
+                    self.set_filter("");
                 }
-                0x0D | 0x28 => self.filter_focus = false,
-                0x08 => {
-                    if let Some(t) = self.current() {
-                        let mut f = t.view.filter.clone();
-                        if ctrl {
-                            f.clear();
-                        } else {
-                            f.pop();
-                        }
-                        self.set_filter(&f);
-                    }
-                }
-                _ => return None,
+                return Some(Out::None);
             }
-            return Some(Out::None);
+            if vk == 0x0D || vk == 0x28 {
+                self.filter_focus = false;
+                return Some(Out::None);
+            }
+            let before = self.current().map(|t| t.filter_edit.text.clone()).unwrap_or_default();
+            let mut edit_key = EditKey::Done;
+            if ctrl && vk == 0x43 {
+                // Ctrl+C: la selezione, oppure tutto il filtro (mai le celle della griglia).
+                if let Some(t) = self.current() {
+                    let (a, b) = t.filter_edit.sel();
+                    let text = if a < b { &t.filter_edit.text[a..b] } else { &t.filter_edit.text[..] };
+                    clipboard::set_text(text);
+                }
+            } else if ctrl && vk == 0x56 {
+                // Ctrl+V: su una riga sola, gli a capo diventano spazi.
+                if let Some(raw) = clipboard::get_text() {
+                    let text = sv::normalize_filter_paste(&raw);
+                    if let Some(t) = self.tabs.get_mut(self.tab) {
+                        t.filter_edit.insert(&text);
+                    }
+                }
+            } else if let Some(t) = self.tabs.get_mut(self.tab) {
+                edit_key = t.filter_edit.key(vk, ctrl, shift);
+            }
+            if self.current().is_some_and(|t| t.filter_edit.text != before) {
+                self.apply_filter_edit();
+            }
+            return match edit_key {
+                EditKey::Char | EditKey::Ignored => None,
+                EditKey::Done => Some(Out::None),
+            };
         }
         if vk == 0x1B {
             if self.viewer_open {
@@ -1492,7 +1592,12 @@ impl SqlPanel {
             return self.msgs_key(vk, ctrl, shift);
         }
         if ctrl && vk == 0x46 {
-            self.filter_focus = true;
+            if self.current().is_some() {
+                self.filter_focus = true;
+                if let Some(t) = self.tabs.get_mut(self.tab) {
+                    t.filter_edit.select_all();
+                }
+            }
             return Some(Out::None);
         }
         if ctrl && shift && vk == 0x52 {
@@ -1870,7 +1975,7 @@ impl SqlPanel {
         }
         d.ui_text("⋯", menu.x + 8.0, menu.y + (h - 17.0) / 2.0, 20.0, h, hex(t.fg));
         self.tools.push((menu, Tool::Menu));
-        let Some((tab_mode, filter)) = self.current().map(|tb| (tb.mode, tb.view.filter.clone())) else { return };
+        let Some(tab_mode) = self.current().map(|tb| tb.mode) else { return };
         let mode_label = if tab_mode == TabMode::Text { "Griglia" } else { "Testo" };
         let mw = d.r.ui_text_width(mode_label) + 18.0;
         let mode = Rect::new(x - mw, y, mw, h);
@@ -1888,20 +1993,43 @@ impl SqlPanel {
         }
         let field = Rect::new(x - fw, y, fw, h);
         let active = focused && self.grid_focus && self.filter_focus;
+        let (text, scroll, caret, sel, has_sel) = {
+            let Some(tb) = self.tabs.get_mut(self.tab) else { return };
+            let measure = |s: &str| d.r.ui_text_width(s);
+            tb.filter_edit.keep_visible((fw - 7.0 - 26.0).max(10.0), &measure);
+            let e = &tb.filter_edit;
+            (e.text.clone(), e.scroll, e.caret, e.sel(), e.has_sel())
+        };
+        let mut carets = vec![(0usize, 0.0f32)];
+        for (i, ch) in text.char_indices() {
+            let end = i + ch.len_utf8();
+            carets.push((end, d.r.ui_text_width(&text[..end])));
+        }
+        self.filter_carets = carets;
         d.fill(field.x, field.y, field.w, field.h, hex(t.bg));
         d.outline(field.x, field.y, field.w, field.h, hex(if active { t.accent } else { t.surface }), 1.0);
-        let tx = field.x + 7.0;
-        if filter.is_empty() {
-            d.ui_text("Filtra le righe caricate…", tx, field.y + (h - 17.0) / 2.0, fw - 12.0, h, hex(t.muted).with_alpha(0.8));
+        let tx = field.x + 7.0 - scroll;
+        let clip_w = if text.is_empty() { fw - 4.0 } else { fw - 26.0 };
+        d.push_clip(field.x + 2.0, field.y, clip_w, field.h);
+        if text.is_empty() {
+            d.ui_text(tr("Filtra le righe caricate."), field.x + 7.0, field.y + (h - 17.0) / 2.0, fw - 12.0, h, hex(t.muted).with_alpha(0.8));
         } else {
-            d.text(&filter, tx, field.y + (h - 17.0) / 2.0, fw - 30.0, h, hex(t.fg), Font::Ui);
+            if active && has_sel {
+                let (a, b) = sel;
+                let (xa, xb) = (d.r.ui_text_width(&text[..a]), d.r.ui_text_width(&text[..b]));
+                d.fill(tx + xa, field.y + 3.0, xb - xa, h - 6.0, hex(t.accent).with_alpha(0.3));
+            }
+            d.text(&text, tx, field.y + (h - 17.0) / 2.0, 4000.0, h, hex(t.fg), Font::Ui);
+            if active {
+                let cx = tx + d.r.ui_text_width(&text[..caret]);
+                d.fill(cx - 0.5, field.y + 4.0, 1.5, h - 8.0, hex(t.cursor));
+            }
+        }
+        d.pop_clip();
+        if !text.is_empty() {
             let clear = Rect::new(field.x + fw - 22.0, y, 22.0, h);
             d.ui_text("✕", clear.x + 6.0, clear.y + (h - 17.0) / 2.0, 16.0, h, hex(if hovered(&clear) { t.fg } else { t.muted }));
             self.tools.push((clear, Tool::FilterClear));
-        }
-        if active {
-            let cx = (tx + d.r.ui_text_width(&filter)).min(field.x + fw - 24.0);
-            d.fill(cx, field.y + 4.0, 1.5, h - 8.0, hex(t.cursor));
         }
         self.tools.push((field, Tool::Filter));
     }
@@ -2358,6 +2486,39 @@ mod tests {
         assert_eq!(p.export_text(Format::Csv, true).unwrap(), "id\r\n11");
         p.set_filter("");
         assert_eq!(p.tabs[0].n(), 12);
+    }
+
+    #[test]
+    fn filter_field_supports_selection_and_word_delete() {
+        let mut p = SqlPanel::new(Path::new("C:\\nessuno\\q.sql"));
+        p.tabs.push(tab(12));
+        p.tab = 0;
+        p.grid_focus = true;
+        p.filter_focus = true;
+        // Ctrl+A seleziona tutto; il carattere scritto sostituisce la selezione e rifiltra.
+        p.set_filter("x");
+        assert!(matches!(p.key(0x41, true, false), Some(Out::None)));
+        p.char_unit('1' as u16);
+        assert_eq!(p.tabs[0].view.filter, "1");
+        assert_eq!(p.tabs[0].n(), 3);
+        // Ctrl+Backspace cancella la parola prima del cursore.
+        p.set_filter("uno due");
+        assert!(matches!(p.key(0x08, true, false), Some(Out::None)));
+        assert_eq!(p.tabs[0].view.filter, "uno ");
+        // Home con Shift seleziona dall'inizio; Esc svuota e poi toglie il fuoco.
+        p.set_filter("abc");
+        assert!(matches!(p.key(0x24, false, true), Some(Out::None)));
+        assert_eq!(p.tabs[0].filter_edit.sel(), (0, 3));
+        assert!(matches!(p.key(0x1B, false, false), Some(Out::None)));
+        assert_eq!(p.tabs[0].view.filter, "");
+        assert!(p.filter_focus);
+        assert!(matches!(p.key(0x1B, false, false), Some(Out::None)));
+        assert!(!p.filter_focus);
+        // Misure: caret sotto il punto.
+        assert_eq!(caret_at_measure(&[(0, 0.0), (1, 7.0), (2, 14.0)], 10.0), 1);
+        assert_eq!(caret_at_measure(&[(0, 0.0), (1, 7.0), (2, 14.0)], 12.0), 2);
+        assert_eq!(caret_at_measure(&[(0, 0.0), (1, 7.0)], -5.0), 0);
+        assert_eq!(caret_at_measure(&[(0, 0.0), (1, 7.0)], 50.0), 1);
     }
 
     #[test]

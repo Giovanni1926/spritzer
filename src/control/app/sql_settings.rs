@@ -15,7 +15,7 @@ use crate::boundary::ui::icons::Icon;
 use crate::boundary::ui::form::{BROWSE, Button, Field, Id, Item, Kind, Style, Tone, check_color, check_number, check_port, check_required, parse_color};
 use crate::control::workspace::Program;
 use crate::entity::i18n::{fill, tr};
-use crate::entity::sql::{Auth, CliStatus, DriverSource, DriverState, Engine, PROFILES, SqlConnection, driver_choices, join_options, password_attr, split_options, valid_version};
+use crate::entity::sql::{Auth, CliStatus, DriverSource, DriverState, Engine, PROFILES, SqlConnection, driver_choices, join_options, password_attr, split_options, sqlite_file_title, valid_version};
 
 /// Stato della scheda.
 #[derive(Default)]
@@ -246,6 +246,10 @@ impl App {
         let s = &self.config.sql;
         let q = self.sql_ui.ui.list.search.text.clone();
         let mut v = Vec::new();
+        // Senza connessioni la colonna mostra la schermata vuota (src/control/app/conn_editor.rs).
+        if s.connections.is_empty() && q.trim().is_empty() {
+            return v;
+        }
         if conn_list::matches(&q, &[tr("Impostazioni generali"), "odbc driver"]) {
             v.push(conn_editor::general_row(tr("limiti, timeout, driver ODBC")));
         }
@@ -736,6 +740,16 @@ impl App {
             }
         }
         self.config.sql.connections.push(c);
+        self.sql_save();
+        self.conn_edit_new(Page::Sql, self.config.sql.connections.len() - 1);
+    }
+
+    /// Sceglie un file SQLite e crea la connessione incorporata che lo apre.
+    pub(super) fn sql_open_sqlite_file(&mut self) {
+        let start = self.sql_conn().map(|(_, c)| c.server.clone()).unwrap_or_default();
+        let Some(path) = self.win.pick_file("File del database SQLite", &start) else { return };
+        let name = self.config.sql.unique_name(&sqlite_file_title(&path), None);
+        self.config.sql.connections.push(SqlConnection::for_sqlite_file(&name, &path));
         self.sql_save();
         self.conn_edit_new(Page::Sql, self.config.sql.connections.len() - 1);
     }
