@@ -1,0 +1,551 @@
+//! Popover «$env» della barra delle tab: variabili d'ambiente passate solo agli agenti
+//! (src/entity/agent_env.rs). La logica (cosa si modifica, salvataggio, riavvii) sta in
+//! src/control/app/env_glue.rs; qui ci sono stato, impaginazione, hit-test e disegno.
+//!
+//! ```text
+//!  Variabili d'ambiente degli agenti                         ✕
+//!  Profilo [ nessuno           ▾ ]
+//!  NOME           VALORE                 AGENTE  SEGRETO ATTIVA
+//!  COMUNI                                                     +
+//!  [API_URL     ] [https://…          ]  Tutti     ☐      ☑   ×
+//!  [TOKEN       ] [••••••••        👁 ]  Claude    ☑      ☑   ×
+//!  PROFILO «dev»                                              +
+//!  ─────────────────────────────────────────────────────────────
+//!  Riga [A=1;B=2                                          ] ↵
+//!  [Copia come riga] [Importa .env…] [Riavvia tutti (2)]
+//! ```
+
+use crate::boundary::platform::gfx::{Draw, hex};
+use crate::boundary::ui::form::LineEdit;
+use crate::entity::agent_env::EnvVar;
+use crate::entity::i18n::{fill, tr};
+use crate::entity::layout::Rect;
+use crate::entity::theme::Theme;
+
+pub const W: f32 = 664.0;
+const PAD: f32 = 12.0;
+const TITLE_H: f32 = 32.0;
+const PROFILE_H: f32 = 32.0;
+const COLS_H: f32 = 22.0;
+pub const ROW_H: f32 = 26.0;
+const LINE_H: f32 = 34.0;
+const BTNS_H: f32 = 34.0;
+const MSG_H: f32 = 22.0;
+const BTN_H: f32 = 24.0;
+
+// Colonne (scostamento dal bordo sinistro interno, larghezza).
+const NAME: (f32, f32) = (0.0, 170.0);
+const VALUE: (f32, f32) = (176.0, 250.0);
+const TARGET: (f32, f32) = (434.0, 80.0);
+const SECRET: (f32, f32) = (520.0, 54.0);
+const ENABLED: (f32, f32) = (578.0, 44.0);
+const REMOVE: (f32, f32) = (622.0, 18.0);
+const EYE_W: f32 = 22.0;
+
+/// Elenco di variabili: le comuni o quelle del profilo attivo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Common,
+    Profile,
+}
+
+/// Cella di testo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Col {
+    Name,
+    Value,
+}
+
+/// Riga della tabella: intestazione di un elenco (con il «+») o variabile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entry {
+    Header(Scope),
+    Var(Scope, usize),
+}
+
+/// Righe della tabella: le comuni e, con un profilo attivo, quelle del profilo.
+pub fn entries(n_common: usize, n_profile: Option<usize>) -> Vec<Entry> {
+    let mut v = vec![Entry::Header(Scope::Common)];
+    v.extend((0..n_common).map(|i| Entry::Var(Scope::Common, i)));
+    if let Some(n) = n_profile {
+        v.push(Entry::Header(Scope::Profile));
+        v.extend((0..n).map(|i| Entry::Var(Scope::Profile, i)));
+    }
+    v
+}
+
+/// Dove va la tastiera.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Focus {
+    #[default]
+    None,
+    Cell(Scope, usize, Col),
+    Line,
+}
+
+/// Zona sotto il puntatore.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Close,
+    Profile,
+    Add(Scope),
+    Cell(Scope, usize, Col),
+    Eye(Scope, usize),
+    Target(Scope, usize),
+    Secret(Scope, usize),
+    Enabled(Scope, usize),
+    Remove(Scope, usize),
+    Line,
+    Apply,
+    CopyLine,
+    Import,
+    RestartAll,
+    /// Dentro il popover, su niente di cliccabile.
+    Inside,
+}
+
+impl Hit {
+    /// Zona cliccabile (cursore a manina).
+    pub fn clickable(self) -> bool {
+        !matches!(self, Hit::Inside | Hit::Cell(..) | Hit::Line)
+    }
+
+    /// Campo di testo (cursore a I).
+    pub fn text(self) -> bool {
+        matches!(self, Hit::Cell(..) | Hit::Line)
+    }
+}
+
+/// Stato del popover fra un evento e l'altro.
+#[derive(Default)]
+pub struct Popover {
+    pub open: bool,
+    pub focus: Focus,
+    /// Testo della cella con il fuoco (riscritto nella variabile a ogni modifica).
+    pub edit: LineEdit,
+    /// Campo «Riga» stile IntelliJ (`A=1;B=2`).
+    pub line: LineEdit,
+    /// Segreti mostrati in chiaro (occhio).
+    pub reveal: Vec<(Scope, usize)>,
+    /// Prima riga visibile della tabella.
+    pub scroll: usize,
+    /// Esito dell'ultima azione: (testo, è un errore).
+    pub msg: Option<(String, bool)>,
+    pub hover: Option<Hit>,
+}
+
+/// Dati da mostrare, raccolti dal chiamante a ogni evento.
+pub struct View<'a> {
+    pub profile: Option<&'a str>,
+    pub common: &'a [EnvVar],
+    pub profile_vars: Option<&'a [EnvVar]>,
+    /// Nomi doppi (senza badare alle maiuscole) nei due elenchi.
+    pub dup_common: &'a [String],
+    pub dup_profile: &'a [String],
+    /// Pannelli di agenti partiti con variabili diverse da quelle attuali.
+    pub outdated: usize,
+}
+
+impl View<'_> {
+    pub fn list(&self, s: Scope) -> &[EnvVar] {
+        match s {
+            Scope::Common => self.common,
+            Scope::Profile => self.profile_vars.unwrap_or(&[]),
+        }
+    }
+
+    pub fn entries(&self) -> Vec<Entry> {
+        entries(self.common.len(), self.profile_vars.map(<[EnvVar]>::len))
+    }
+
+    fn bad_name(&self, s: Scope, v: &EnvVar) -> bool {
+        let dups = if s == Scope::Common { self.dup_common } else { self.dup_profile };
+        !crate::entity::agent_env::valid_name(&v.name) || dups.iter().any(|d| d.eq_ignore_ascii_case(&v.name))
+    }
+}
+
+/// Impaginazione calcolata.
+pub struct Layout {
+    pub rect: Rect,
+    /// Righe visibili della tabella: (riga, rettangolo).
+    pub rows: Vec<(Entry, Rect)>,
+    /// Righe che stanno nel popover.
+    pub max_rows: usize,
+    pub profile: Rect,
+    pub line: Rect,
+    pub apply: Rect,
+    pub copy: Rect,
+    pub import: Rect,
+    pub restart: Option<Rect>,
+    pub close: Rect,
+}
+
+fn col(row: Rect, c: (f32, f32)) -> Rect {
+    Rect::new(row.x + c.0, row.y + 2.0, c.1, row.h - 4.0)
+}
+
+/// Rettangolo di una colonna in una riga di variabile.
+pub fn cell_rect(row: Rect, c: Col) -> Rect {
+    col(row, if c == Col::Name { NAME } else { VALUE })
+}
+
+impl Popover {
+    /// Impaginazione sotto il pulsante `anchor`, dentro la finestra `bounds` (larghezza, altezza
+    /// utile). `measure` misura il testo dei pulsanti.
+    pub fn layout(&self, v: &View, anchor: Rect, bounds: (f32, f32), measure: &dyn Fn(&str) -> f32) -> Layout {
+        let all = v.entries();
+        let fixed = TITLE_H + PROFILE_H + COLS_H + LINE_H + BTNS_H + MSG_H + PAD;
+        let top = anchor.y + anchor.h + 2.0;
+        let room = (bounds.1 - top - 8.0 - fixed).max(ROW_H * 3.0);
+        let max_rows = ((room / ROW_H).floor() as usize).max(3);
+        let shown = all.len().min(max_rows);
+        let scroll = self.scroll.min(all.len().saturating_sub(shown));
+        let h = fixed + shown as f32 * ROW_H;
+        let x = (anchor.x + anchor.w - W).min(bounds.0 - W - 4.0).max(4.0);
+        let rect = Rect::new(x, top, W, h);
+        let ix = x + PAD;
+        let mut y = top + TITLE_H;
+        let profile = Rect::new(ix + 60.0, y + 4.0, 220.0, BTN_H);
+        y += PROFILE_H + COLS_H;
+        let rows = all[scroll..scroll + shown]
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (*e, Rect::new(ix, y + i as f32 * ROW_H, W - 2.0 * PAD, ROW_H)))
+            .collect();
+        y += shown as f32 * ROW_H + 6.0;
+        let line = Rect::new(ix + 44.0, y + 4.0, W - 2.0 * PAD - 44.0 - 30.0, BTN_H);
+        let apply = Rect::new(line.x + line.w + 4.0, line.y, 26.0, BTN_H);
+        y += LINE_H;
+        let bw = |s: &str| measure(s) + 20.0;
+        let copy = Rect::new(ix, y + 4.0, bw(tr("Copia come riga")), BTN_H);
+        let import = Rect::new(copy.x + copy.w + 8.0, copy.y, bw(tr("Importa .env…")), BTN_H);
+        let restart = (v.outdated > 0).then(|| {
+            let label = restart_label(v.outdated);
+            let w = bw(&label);
+            Rect::new(x + W - PAD - w, copy.y, w, BTN_H)
+        });
+        let close = Rect::new(x + W - 32.0, top + 4.0, 26.0, 24.0);
+        Layout { rect, rows, max_rows, profile, line, apply, copy, import, restart, close }
+    }
+
+    /// Zona sotto il punto, `None` fuori dal popover.
+    pub fn hit(&self, l: &Layout, v: &View, x: f32, y: f32) -> Option<Hit> {
+        if !l.rect.contains(x, y) {
+            return None;
+        }
+        let simple = [(l.close, Hit::Close), (l.profile, Hit::Profile), (l.line, Hit::Line), (l.apply, Hit::Apply), (l.copy, Hit::CopyLine), (l.import, Hit::Import)];
+        if let Some((_, h)) = simple.iter().find(|(r, _)| r.contains(x, y)) {
+            return Some(*h);
+        }
+        if l.restart.is_some_and(|r| r.contains(x, y)) {
+            return Some(Hit::RestartAll);
+        }
+        for (e, r) in &l.rows {
+            if !r.contains(x, y) {
+                continue;
+            }
+            return Some(match *e {
+                Entry::Header(s) if col(*r, REMOVE).contains(x, y) || x >= r.x + r.w - 40.0 => Hit::Add(s),
+                Entry::Header(_) => Hit::Inside,
+                Entry::Var(s, i) => {
+                    let secret = v.list(s).get(i).is_some_and(|v| v.secret);
+                    let value = col(*r, VALUE);
+                    if secret && value.contains(x, y) && x >= value.x + value.w - EYE_W {
+                        Hit::Eye(s, i)
+                    } else if value.contains(x, y) {
+                        Hit::Cell(s, i, Col::Value)
+                    } else if col(*r, NAME).contains(x, y) {
+                        Hit::Cell(s, i, Col::Name)
+                    } else if col(*r, TARGET).contains(x, y) {
+                        Hit::Target(s, i)
+                    } else if col(*r, SECRET).contains(x, y) {
+                        Hit::Secret(s, i)
+                    } else if col(*r, ENABLED).contains(x, y) {
+                        Hit::Enabled(s, i)
+                    } else if col(*r, REMOVE).contains(x, y) {
+                        Hit::Remove(s, i)
+                    } else {
+                        Hit::Inside
+                    }
+                }
+            });
+        }
+        Some(Hit::Inside)
+    }
+
+    /// Tiene visibile la riga `index` (in [`entries`]) con `max_rows` righe a vista.
+    pub fn ensure_visible(&mut self, index: usize, max_rows: usize) {
+        if index < self.scroll {
+            self.scroll = index;
+        } else if index >= self.scroll + max_rows {
+            self.scroll = index + 1 - max_rows;
+        }
+    }
+
+    pub fn revealed(&self, s: Scope, i: usize) -> bool {
+        self.reveal.contains(&(s, i))
+    }
+}
+
+/// Testo del pulsante dei riavvii.
+pub fn restart_label(n: usize) -> String {
+    fill("Riavvia tutti ({})", &[&n.to_string()])
+}
+
+/// Testo di un valore segreto nascosto.
+fn dots(n: usize) -> String {
+    "•".repeat(n.clamp(4, 12))
+}
+
+fn button(d: &mut Draw, t: &Theme, r: Rect, label: &str, hover: bool, accent: bool) {
+    d.fill(r.x, r.y, r.w, r.h, hex(if hover { t.surface } else { t.bg }));
+    d.outline(r.x, r.y, r.w, r.h, hex(if accent { t.warn } else { t.surface }), 1.0);
+    d.ui_text(label, r.x + 10.0, r.y + 3.0, r.w - 10.0, r.h, hex(if accent { t.warn } else { t.fg }));
+}
+
+fn checkbox(d: &mut Draw, t: &Theme, cell: Rect, on: bool, enabled: bool) {
+    let s = 13.0;
+    let (x, y) = (cell.x + (cell.w - s) / 2.0, cell.y + (cell.h - s) / 2.0);
+    let c = hex(if enabled { t.fg } else { t.muted });
+    if on {
+        d.fill(x, y, s, s, hex(t.accent));
+        d.polyline(&[(x + 3.0, y + 6.5), (x + 5.5, y + 9.5), (x + 10.0, y + 3.5)], hex(t.base), Some(1.8));
+    } else {
+        d.outline(x, y, s, s, c, 1.0);
+    }
+}
+
+/// Occhio (mostra/nascondi un segreto); barrato quando il valore è nascosto.
+fn eye(d: &mut Draw, t: &Theme, cx: f32, cy: f32, open: bool, hover: bool) {
+    let c = hex(if hover { t.fg } else { t.muted });
+    d.ellipse(cx, cy, 6.5, 4.0, c, Some(1.2));
+    d.ellipse(cx, cy, 1.8, 1.8, c, None);
+    if !open {
+        d.polyline(&[(cx - 6.0, cy + 5.0), (cx + 6.0, cy - 5.0)], c, Some(1.2));
+    }
+}
+
+/// Campo di testo con il caret (se ha il fuoco) e lo scorrimento del [`LineEdit`].
+fn text_field(d: &mut Draw, t: &Theme, r: Rect, shown: &str, edit: Option<&LineEdit>, fg: u32, placeholder: &str) {
+    d.fill(r.x, r.y, r.w, r.h, hex(t.base));
+    d.outline(r.x, r.y, r.w, r.h, hex(if edit.is_some() { t.accent } else { t.surface }), 1.0);
+    d.push_clip(r.x + 1.0, r.y, (r.w - 2.0).max(0.0), r.h);
+    let scroll = edit.map_or(0.0, |e| e.scroll);
+    let tx = r.x + 5.0 - scroll;
+    if shown.is_empty() && edit.is_none() && !placeholder.is_empty() {
+        d.ui_text(placeholder, r.x + 5.0, r.y + 3.0, r.w - 8.0, r.h, hex(t.muted));
+    }
+    if let Some(e) = edit
+        && e.has_sel()
+    {
+        let (a, b) = e.sel();
+        let (a, b) = (a.min(shown.len()), b.min(shown.len()));
+        if shown.is_char_boundary(a) && shown.is_char_boundary(b) {
+            let xa = d.r.ui_text_width(&shown[..a]);
+            let xb = d.r.ui_text_width(&shown[..b]);
+            d.fill(tx + xa, r.y + 3.0, xb - xa, r.h - 6.0, hex(t.accent).with_alpha(0.35));
+        }
+    }
+    d.ui_text(shown, tx, r.y + 3.0, 4000.0, r.h, hex(fg));
+    if let Some(e) = edit {
+        let c = e.caret.min(shown.len());
+        let cx = if shown.is_char_boundary(c) { d.r.ui_text_width(&shown[..c]) } else { d.r.ui_text_width(shown) };
+        d.fill(tx + cx, r.y + 4.0, 1.0, r.h - 8.0, hex(t.fg));
+    }
+    d.pop_clip();
+}
+
+/// Testo mostrato al posto di `text` quando è un segreto nascosto: un `•` per carattere, così il
+/// caret del [`LineEdit`] (in byte) va riportato con [`masked_edit`].
+fn masked(text: &str) -> String {
+    "•".repeat(text.chars().count())
+}
+
+/// Il [`LineEdit`] riportato sul testo mascherato (posizioni in byte dei `•`).
+fn masked_edit(e: &LineEdit) -> LineEdit {
+    let conv = |p: usize| e.text[..p.min(e.text.len())].chars().count() * '•'.len_utf8();
+    let mut m = LineEdit::new(&masked(&e.text), false);
+    m.caret = conv(e.caret);
+    m.anchor = conv(e.anchor);
+    m.scroll = e.scroll;
+    m
+}
+
+pub fn draw(d: &mut Draw, t: &Theme, p: &Popover, v: &View, l: &Layout) {
+    let r = l.rect;
+    d.fill(r.x + 3.0, r.y + 3.0, r.w, r.h, hex(t.base).with_alpha(0.5));
+    d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
+    d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+    let ix = r.x + PAD;
+    let hover = p.hover;
+    // Titolo e ✕.
+    d.ui_text(tr("Variabili d'ambiente degli agenti"), ix, r.y + 8.0, W - 60.0, 20.0, hex(t.fg));
+    d.icon("✕", l.close.x + 6.0, l.close.y + 2.0, 20.0, 20.0, hex(if hover == Some(Hit::Close) { t.err } else { t.muted }));
+    // Profilo.
+    d.ui_text(tr("Profilo"), ix, l.profile.y + 3.0, 60.0, 20.0, hex(t.muted));
+    let pr = l.profile;
+    d.fill(pr.x, pr.y, pr.w, pr.h, hex(if hover == Some(Hit::Profile) { t.surface } else { t.base }));
+    d.outline(pr.x, pr.y, pr.w, pr.h, hex(t.surface), 1.0);
+    let pname = v.profile.unwrap_or(tr("nessuno (solo comuni)"));
+    d.push_clip(pr.x, pr.y, pr.w - 20.0, pr.h);
+    d.ui_text(pname, pr.x + 8.0, pr.y + 3.0, pr.w - 28.0, pr.h, hex(if v.profile.is_some() { t.fg } else { t.muted }));
+    d.pop_clip();
+    d.icon("▾", pr.x + pr.w - 18.0, pr.y + 3.0, 16.0, pr.h, hex(t.muted));
+    // Intestazioni delle colonne.
+    let hy = r.y + TITLE_H + PROFILE_H;
+    for (label, c) in [("NOME", NAME), ("VALORE", VALUE), ("AGENTE", TARGET), ("SEGRETO", SECRET), ("ATTIVA", ENABLED)] {
+        d.text_pt(tr(label), ix + c.0 + 2.0, hy + 3.0, c.1 + 10.0, COLS_H, hex(t.muted), 7.5, true, false);
+    }
+    d.fill(ix, hy + COLS_H - 1.0, W - 2.0 * PAD, 1.0, hex(t.surface));
+    // Righe.
+    for (e, row) in &l.rows {
+        match *e {
+            Entry::Header(s) => {
+                let label = match (s, v.profile) {
+                    (Scope::Common, _) => tr("COMUNI (tutti i profili)").to_string(),
+                    (Scope::Profile, Some(n)) => fill("PROFILO «{}»", &[n]),
+                    (Scope::Profile, None) => String::new(),
+                };
+                d.text_pt(&label, row.x + 2.0, row.y + 7.0, W - 80.0, ROW_H, hex(t.accent), 7.5, true, false);
+                if v.list(s).is_empty() {
+                    // L'intestazione è nel font monospazio: larghezza = caratteri × avanzamento.
+                    let lw = d.r.mono_metrics_pt(7.5).0 * label.chars().count() as f32;
+                    d.ui_text(tr("vuoto: «+» per aggiungere"), row.x + lw + 20.0, row.y + 4.0, 300.0, ROW_H, hex(t.muted));
+                }
+                let over = hover == Some(Hit::Add(s));
+                let a = col(*row, REMOVE);
+                if over {
+                    d.fill(a.x - 2.0, a.y, a.w + 4.0, a.h, hex(t.surface));
+                }
+                d.icon("+", a.x + 3.0, row.y + 3.0, a.w, ROW_H, hex(if over { t.fg } else { t.accent }));
+            }
+            Entry::Var(s, i) => {
+                let Some(var) = v.list(s).get(i) else { continue };
+                let dim = !var.enabled || var.broken;
+                let fg = if dim { t.muted } else { t.fg };
+                // Nome (rosso se non valido o doppio).
+                let focus_name = p.focus == Focus::Cell(s, i, Col::Name);
+                let name_fg = if v.bad_name(s, var) { t.err } else { fg };
+                text_field(d, t, col(*row, NAME), &var.name, focus_name.then_some(&p.edit), name_fg, tr("NOME"));
+                // Valore (nascosto se segreto, con l'occhio).
+                let vr = col(*row, VALUE);
+                let focus_value = p.focus == Focus::Cell(s, i, Col::Value);
+                let hidden = var.secret && !p.revealed(s, i);
+                let field = if var.secret { Rect::new(vr.x, vr.y, vr.w - EYE_W, vr.h) } else { vr };
+                if var.broken {
+                    text_field(d, t, field, "", focus_value.then_some(&p.edit), t.err, tr("non decifrabile: reinserisci"));
+                } else if hidden && focus_value {
+                    let m = masked_edit(&p.edit);
+                    text_field(d, t, field, &m.text, Some(&m), fg, "");
+                } else if hidden {
+                    text_field(d, t, field, &if var.value.is_empty() { String::new() } else { dots(var.value.chars().count()) }, None, fg, tr("valore"));
+                } else {
+                    text_field(d, t, field, &var.value, focus_value.then_some(&p.edit), fg, tr("valore"));
+                }
+                if var.secret {
+                    eye(d, t, vr.x + vr.w - EYE_W / 2.0, vr.y + vr.h / 2.0, !hidden, hover == Some(Hit::Eye(s, i)));
+                }
+                // Agente.
+                let tg = col(*row, TARGET);
+                if hover == Some(Hit::Target(s, i)) {
+                    d.fill(tg.x, tg.y, tg.w, tg.h, hex(t.surface));
+                }
+                d.ui_text(tr(var.target.label()), tg.x + 6.0, tg.y + 1.0, tg.w - 6.0, tg.h, hex(if var.target == crate::entity::agent_env::Target::All { t.muted } else { t.accent }));
+                checkbox(d, t, col(*row, SECRET), var.secret, true);
+                checkbox(d, t, col(*row, ENABLED), var.enabled, !var.broken);
+                let x = col(*row, REMOVE);
+                let over = hover == Some(Hit::Remove(s, i));
+                d.icon("×", x.x + 3.0, row.y + 3.0, x.w, ROW_H, hex(if over { t.err } else { t.muted }));
+            }
+        }
+    }
+    // Barra di scorrimento se le righe non stanno.
+    let total = v.entries().len();
+    if total > l.rows.len() && !l.rows.is_empty() {
+        let top = l.rows[0].1.y;
+        let h = l.rows.len() as f32 * ROW_H;
+        let th = (h * l.rows.len() as f32 / total as f32).max(12.0);
+        let ty = top + (h - th) * (p.scroll as f32 / (total - l.rows.len()) as f32).min(1.0);
+        d.fill(r.x + r.w - 5.0, ty, 3.0, th, hex(t.surface));
+    }
+    // Riga stile IntelliJ.
+    let sep = l.line.y - 10.0;
+    d.fill(ix, sep, W - 2.0 * PAD, 1.0, hex(t.surface));
+    d.ui_text(tr("Riga"), ix, l.line.y + 3.0, 44.0, 20.0, hex(t.muted));
+    let focus_line = p.focus == Focus::Line;
+    text_field(d, t, l.line, &p.line.text, focus_line.then_some(&p.line), t.fg, tr("NOME=valore;ALTRO=valore  (Invio per dividere in righe)"));
+    button(d, t, l.apply, "↵", hover == Some(Hit::Apply), false);
+    // Pulsanti.
+    button(d, t, l.copy, tr("Copia come riga"), hover == Some(Hit::CopyLine), false);
+    button(d, t, l.import, tr("Importa .env…"), hover == Some(Hit::Import), false);
+    if let Some(rr) = l.restart {
+        button(d, t, rr, &restart_label(v.outdated), hover == Some(Hit::RestartAll), true);
+    }
+    // Esito dell'ultima azione.
+    if let Some((text, err)) = &p.msg {
+        d.push_clip(ix, l.copy.y + BTN_H + 4.0, W - 2.0 * PAD, MSG_H);
+        d.ui_text(text, ix, l.copy.y + BTN_H + 5.0, W - 2.0 * PAD, MSG_H, hex(if *err { t.err } else { t.muted }));
+        d.pop_clip();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::agent_env::EnvVar;
+
+    fn view<'a>(common: &'a [EnvVar], prof: Option<&'a [EnvVar]>) -> View<'a> {
+        View { profile: prof.map(|_| "dev"), common, profile_vars: prof, dup_common: &[], dup_profile: &[], outdated: 2 }
+    }
+
+    #[test]
+    fn entries_with_and_without_profile() {
+        assert_eq!(entries(1, None), vec![Entry::Header(Scope::Common), Entry::Var(Scope::Common, 0)]);
+        assert_eq!(
+            entries(0, Some(1)),
+            vec![Entry::Header(Scope::Common), Entry::Header(Scope::Profile), Entry::Var(Scope::Profile, 0)]
+        );
+    }
+
+    #[test]
+    fn layout_and_hits() {
+        let common = vec![EnvVar::new("A", "1"), EnvVar { secret: true, ..EnvVar::new("S", "pw") }];
+        let v = view(&common, None);
+        let p = Popover { open: true, ..Popover::default() };
+        let anchor = Rect::new(900.0, 4.0, 60.0, 24.0);
+        let l = p.layout(&v, anchor, (1200.0, 800.0), &|s| s.len() as f32 * 7.0);
+        assert!(l.rect.x + l.rect.w <= 1200.0 && l.rect.y > anchor.y + anchor.h);
+        assert_eq!(l.rows.len(), 3);
+        let row = l.rows[1].1;
+        let name = cell_rect(row, Col::Name);
+        assert_eq!(p.hit(&l, &v, name.x + 5.0, name.y + 5.0), Some(Hit::Cell(Scope::Common, 0, Col::Name)));
+        let secret_row = l.rows[2].1;
+        let val = cell_rect(secret_row, Col::Value);
+        assert_eq!(p.hit(&l, &v, val.x + val.w - 5.0, val.y + 5.0), Some(Hit::Eye(Scope::Common, 1)));
+        assert_eq!(p.hit(&l, &v, val.x + 5.0, val.y + 5.0), Some(Hit::Cell(Scope::Common, 1, Col::Value)));
+        let head = l.rows[0].1;
+        assert_eq!(p.hit(&l, &v, head.x + head.w - 8.0, head.y + 5.0), Some(Hit::Add(Scope::Common)));
+        assert!(l.restart.is_some());
+        assert_eq!(p.hit(&l, &v, 1.0, 1.0), None);
+        // Finestra bassa: la tabella scorre.
+        let many: Vec<EnvVar> = (0..40).map(|i| EnvVar::new(&format!("V{i}"), "x")).collect();
+        let v = view(&many, None);
+        let l = p.layout(&v, anchor, (1200.0, 500.0), &|s| s.len() as f32 * 7.0);
+        assert!(l.rows.len() < 41 && l.rows.len() == l.max_rows);
+        assert!(l.rect.y + l.rect.h <= 500.0);
+    }
+
+    #[test]
+    fn scroll_follows_focus_and_masking_keeps_caret() {
+        let mut p = Popover::default();
+        p.ensure_visible(10, 4);
+        assert_eq!(p.scroll, 7);
+        p.ensure_visible(2, 4);
+        assert_eq!(p.scroll, 2);
+        let mut e = LineEdit::new("pàss", false);
+        e.caret = 3; // dopo «pà»
+        let m = masked_edit(&e);
+        assert_eq!(m.text.chars().count(), 4);
+        assert_eq!(&m.text[..m.caret], "••");
+    }
+}

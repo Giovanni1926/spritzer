@@ -5,7 +5,8 @@
 //! gestire), DPI e tema identici al resto dell'interfaccia, risultato asincrono semplice
 //! (`MenuEvent::Chosen(id)` gestito da `App`). Il menu viene riposizionato per restare nell'area
 //! client (si ribalta sopra il punto di apertura o a sinistra del genitore se non ci sta).
-//! Il menu non può uscire dalla finestra: accettato in cambio della semplicità.
+//! Il menu non può uscire dalla finestra: accettato in cambio della semplicità. Una lista più
+//! alta della finestra scorre (rotella, frecce), con la barra di scorrimento a destra.
 
 use crate::entity::layout::Rect;
 use crate::boundary::platform::gfx::{Draw, hex};
@@ -37,6 +38,10 @@ pub struct MenuItem {
     pub separator: bool,
     /// Icona a sinistra dell'etichetta (src/boundary/ui/icons.rs).
     pub icon: Option<Icon>,
+    /// Quadratino a due colori (`0xrrggbb`: sfondo, accento) al posto dell'icona (es. i temi).
+    pub swatch: Option<(u32, u32)>,
+    /// Titolo di un gruppo di voci: non si sceglie, scritto col colore d'accento.
+    pub header: bool,
     /// Larghezze misurate di etichetta e scorciatoia (riempite da `OpenMenu::open`).
     tw: (f32, f32),
 }
@@ -57,6 +62,14 @@ impl MenuItem {
         self.enabled = false;
         self
     }
+    pub fn swatch(mut self, bg: u32, accent: u32) -> Self {
+        self.swatch = Some((bg, accent));
+        self
+    }
+    /// Titolo di un gruppo (es. «Scuri» / «Chiari»).
+    pub fn header(label: &str) -> Self {
+        Self { label: crate::entity::i18n::tr_str(label).to_string(), header: true, ..Default::default() }
+    }
     pub fn sub(label: &str, items: Vec<MenuItem>) -> Self {
         Self { label: crate::entity::i18n::tr_str(label).to_string(), enabled: true, submenu: items, ..Default::default() }
     }
@@ -64,7 +77,7 @@ impl MenuItem {
         Self { separator: true, ..Default::default() }
     }
     fn selectable(&self) -> bool {
-        !self.separator && self.enabled
+        !self.separator && !self.header && self.enabled
     }
     fn height(&self) -> f32 {
         if self.separator { SEP_H } else { ITEM_H }
@@ -90,8 +103,23 @@ pub enum MenuEvent {
 struct Level {
     /// Indici delle voci-sottomenu da attraversare dalla radice per arrivare a questa lista.
     path: Vec<usize>,
+    /// Riquadro visibile (alto al più quanto la finestra).
     rect: Rect,
     sel: Option<usize>,
+    /// Scorrimento della lista più alta della finestra (0 = in cima).
+    scroll: f32,
+    /// Altezza di tutte le voci.
+    content_h: f32,
+}
+
+impl Level {
+    fn new(path: Vec<usize>, rect: Rect, content_h: f32, sel: Option<usize>) -> Self {
+        Level { path, rect, sel, scroll: 0.0, content_h }
+    }
+
+    fn max_scroll(&self) -> f32 {
+        (self.content_h - self.rect.h).max(0.0)
+    }
 }
 
 /// Menu aperto: stato di navigazione e geometria (coordinate DIP della finestra).
@@ -120,7 +148,12 @@ fn list_size(items: &[MenuItem]) -> (f32, f32) {
 
 /// Spazio riservato alle icone nella lista (0 se nessuna voce ne ha).
 fn icon_w(items: &[MenuItem]) -> f32 {
-    if items.iter().any(|i| i.icon.is_some()) { ICON_W } else { 0.0 }
+    if items.iter().any(|i| i.icon.is_some() || i.swatch.is_some()) { ICON_W } else { 0.0 }
+}
+
+/// Altezza visibile di una lista alta `h` nella finestra `bounds` (scorre se non ci sta).
+fn fit_h(h: f32, bounds: (f32, f32)) -> f32 {
+    h.min((bounds.1 - 8.0).max(ITEM_H * 3.0))
 }
 
 /// Ordinata (relativa alla cima della lista) della voce `i`.
@@ -186,9 +219,65 @@ impl OpenMenu {
     pub fn open(menu: Menu, ax: f32, ay: f32, bounds: (f32, f32), measure: &dyn Fn(&str) -> f32) -> Self {
         let mut root = menu.items;
         measure_tree(&mut root, measure);
-        let (w, h) = list_size(&root);
+        let (w, full) = list_size(&root);
+        let h = fit_h(full, bounds);
         let (x, y) = place_root(ax, ay, w, h, bounds);
-        Self { root, levels: vec![Level { path: vec![], rect: Rect::new(x, y, w, h), sel: None }], bounds }
+        Self { root, levels: vec![Level::new(vec![], Rect::new(x, y, w, h), full, None)], bounds }
+    }
+
+    /// Evidenzia la voce con id `id` della radice e la porta in vista (es. il valore attuale).
+    pub fn highlight(&mut self, id: u32) {
+        if let Some(i) = self.root.iter().position(|it| it.selectable() && it.submenu.is_empty() && it.id == id) {
+            self.levels.truncate(1);
+            self.levels[0].sel = Some(i);
+            self.reveal(0);
+            // In vista anche qualche voce sopra (il titolo del gruppo).
+            let lvl = &mut self.levels[0];
+            if lvl.scroll > 0.0 {
+                lvl.scroll = (lvl.scroll + lvl.rect.h / 2.0 - ITEM_H).clamp(0.0, lvl.max_scroll());
+            }
+        }
+    }
+
+    /// Id della voce evidenziata nella lista più interna (anteprima mentre ci si sposta).
+    pub fn highlighted(&self) -> Option<u32> {
+        let k = self.levels.len() - 1;
+        let i = self.levels[k].sel?;
+        let it = &self.items(k)[i];
+        (it.selectable() && it.submenu.is_empty()).then_some(it.id)
+    }
+
+    /// Rotella sopra una lista che scorre. `true` se è cambiato qualcosa.
+    pub fn wheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
+        let Some(k) = self.level_at(x, y) else { return false };
+        let lvl = &mut self.levels[k];
+        let before = lvl.scroll;
+        let step = ITEM_H * 3.0;
+        lvl.scroll = (lvl.scroll + if delta > 0 { -step } else { step }).clamp(0.0, lvl.max_scroll());
+        if lvl.scroll != before {
+            // I sottomenu restano agganciati alla voce di prima: si chiudono.
+            self.levels.truncate(k + 1);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Scorre la lista `k` fino a mostrare la voce selezionata.
+    fn reveal(&mut self, k: usize) {
+        let Some(i) = self.levels[k].sel else { return };
+        let items = self.items(k);
+        // Con la voce anche il titolo del suo gruppo, se sta subito sopra.
+        let first = if i > 0 && items[i - 1].header { i - 1 } else { i };
+        let top = item_top(items, first);
+        let h = item_top(items, i) - top + items[i].height();
+        let lvl = &mut self.levels[k];
+        if top - PAD_Y < lvl.scroll {
+            lvl.scroll = top - PAD_Y;
+        } else if top + h + PAD_Y > lvl.scroll + lvl.rect.h {
+            lvl.scroll = top + h + PAD_Y - lvl.rect.h;
+        }
+        lvl.scroll = lvl.scroll.clamp(0.0, lvl.max_scroll());
     }
 
     /// Rettangoli delle liste aperte (radice e sottomenu), in DIP.
@@ -204,7 +293,7 @@ impl OpenMenu {
     fn item_rect(&self, level: usize, i: usize) -> Rect {
         let r = self.levels[level].rect;
         let items = self.items(level);
-        Rect::new(r.x, r.y + item_top(items, i), r.w, items[i].height())
+        Rect::new(r.x, r.y + item_top(items, i) - self.levels[level].scroll, r.w, items[i].height())
     }
 
     /// Livello più profondo che contiene il punto.
@@ -228,17 +317,18 @@ impl OpenMenu {
         let mut path = self.levels[k].path.clone();
         path.push(i);
         let sub = list_at(&self.root, &path);
-        let (w, h) = list_size(sub);
+        let (w, full) = list_size(sub);
+        let h = fit_h(full, self.bounds);
         let item_y = self.item_rect(k, i).y;
         let (x, y) = place_sub(self.levels[k].rect, item_y, w, h, self.bounds);
         let sel = if first { sub.iter().position(MenuItem::selectable) } else { None };
-        self.levels.push(Level { path, rect: Rect::new(x, y, w, h), sel });
+        self.levels.push(Level::new(path, Rect::new(x, y, w, h), full, sel));
     }
 
     /// Movimento del mouse: evidenzia/apre. Restituisce true se serve ridisegnare.
     pub fn mouse_move(&mut self, x: f32, y: f32) -> bool {
         let Some(k) = self.level_at(x, y) else { return false };
-        let i = item_at(self.items(k), y - self.levels[k].rect.y);
+        let i = item_at(self.items(k), y - self.levels[k].rect.y + self.levels[k].scroll);
         let i = i.filter(|&i| self.items(k)[i].enabled);
         let want_sub = i.is_some_and(|i| !self.items(k)[i].submenu.is_empty());
         if self.levels[k].sel == i && want_sub == (self.levels.len() > k + 1) {
@@ -252,7 +342,7 @@ impl OpenMenu {
     /// Click sinistro. Fuori dal menu = chiusura.
     pub fn click(&mut self, x: f32, y: f32) -> MenuEvent {
         let Some(k) = self.level_at(x, y) else { return MenuEvent::Close };
-        let Some(i) = item_at(self.items(k), y - self.levels[k].rect.y) else { return MenuEvent::None };
+        let Some(i) = item_at(self.items(k), y - self.levels[k].rect.y + self.levels[k].scroll) else { return MenuEvent::None };
         let it = &self.items(k)[i];
         if !it.enabled {
             return MenuEvent::None;
@@ -292,6 +382,7 @@ impl OpenMenu {
                 if next.is_some() {
                     // Con la tastiera il sottomenu si apre solo con → o Invio.
                     self.levels[k].sel = next;
+                    self.reveal(k);
                 }
             }
             VK_RIGHT => {
@@ -329,8 +420,19 @@ impl OpenMenu {
             d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
             d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
             let iw = icon_w(self.items(k));
+            let scrolls = lvl.content_h > r.h + 0.5;
+            if scrolls {
+                d.push_clip(r.x, r.y + 1.0, r.w, r.h - 2.0);
+            }
             for (i, it) in self.items(k).iter().enumerate() {
                 let ir = self.item_rect(k, i);
+                if ir.y + ir.h < r.y || ir.y > r.y + r.h {
+                    continue;
+                }
+                if it.header {
+                    d.ui_text(&it.label, ir.x + PAD_X, ir.y + 4.0, ir.w - PAD_X * 2.0, ir.h, hex(t.accent));
+                    continue;
+                }
                 if it.separator {
                     d.fill(ir.x + 8.0, ir.y + ir.h / 2.0, ir.w - 16.0, 1.0, hex(t.surface));
                     continue;
@@ -344,6 +446,12 @@ impl OpenMenu {
                     // Grandezza delle icone delle impostazioni, attorno al centro del posto riservato.
                     let s = ICON_SIZE * d.r.icon_scale();
                     icon.draw(d, t, ir.x + PAD_X - 2.0 + (ICON_SIZE - s) / 2.0, ir.y + (ir.h - s) / 2.0, s, alpha);
+                } else if let Some((bg, accent)) = it.swatch {
+                    // Sfondo del tema con una striscia del suo accento.
+                    let (sx, sy, s) = (ir.x + PAD_X - 2.0, ir.y + (ir.h - 14.0) / 2.0, 14.0);
+                    d.fill_round(sx, sy, s, s, 3.0, hex(bg));
+                    d.fill_round(sx + s * 0.55, sy + 3.0, s * 0.3, s - 6.0, 1.5, hex(accent));
+                    d.outline(sx, sy, s, s, hex(t.surface), 1.0);
                 }
                 d.ui_text(&it.label, ir.x + PAD_X + iw, ir.y + 4.0, ir.w - PAD_X * 2.0 - iw, ir.h, fg);
                 if !it.submenu.is_empty() {
@@ -352,6 +460,12 @@ impl OpenMenu {
                     let sx = ir.x + ir.w - PAD_X - it.tw.1;
                     d.ui_text(&it.shortcut, sx, ir.y + 4.0, it.tw.1 + 4.0, ir.h, muted);
                 }
+            }
+            if scrolls {
+                d.pop_clip();
+                let th = (r.h * r.h / lvl.content_h).max(20.0);
+                let ty = r.y + (r.h - th) * (lvl.scroll / lvl.max_scroll()).clamp(0.0, 1.0);
+                d.fill_round(r.x + r.w - 5.0, ty, 3.0, th, 1.5, hex(t.surface));
             }
         }
     }
@@ -438,6 +552,30 @@ mod tests {
         // Spostarsi su un'altra voce del livello 0 chiude il sottomenu.
         assert!(o.mouse_move(110.0, 100.0 + PAD_Y + ITEM_H + 5.0));
         assert_eq!(o.levels.len(), 1);
+    }
+
+    #[test]
+    fn long_lists_scroll() {
+        let mut items = vec![MenuItem::header("Scuri")];
+        items.extend((1..=60).map(|i| MenuItem::new(i, &format!("Tema {i}")).swatch(0x101010, 0xff0000)));
+        let mut o = OpenMenu::open(Menu { items }, 10.0, 10.0, (800.0, 400.0), &m);
+        let r = o.rects()[0];
+        assert!(r.h <= 400.0 && o.levels[0].content_h > r.h);
+        // Il titolo non si sceglie; giù parte dalla prima voce.
+        assert_eq!(o.click(r.x + 5.0, r.y + PAD_Y + 2.0), MenuEvent::None);
+        o.key(VK_END);
+        assert_eq!(o.highlighted(), Some(60));
+        assert!(o.levels[0].scroll > 0.0, "l'ultima voce è in vista");
+        o.key(VK_HOME);
+        assert_eq!((o.highlighted(), o.levels[0].scroll), (Some(1), 0.0));
+        assert!(o.wheel(r.x + 5.0, r.y + 5.0, -1));
+        let s = o.levels[0].scroll;
+        // Il click tiene conto dello scorrimento.
+        let y = r.y + PAD_Y + ITEM_H * 5.0 + 3.0;
+        let expect = ((y - r.y + s - PAD_Y) / ITEM_H).floor() as u32; // voce 0 = titolo
+        assert_eq!(o.click(r.x + 5.0, y), MenuEvent::Chosen(expect));
+        o.highlight(40);
+        assert_eq!(o.highlighted(), Some(40));
     }
 
     #[test]

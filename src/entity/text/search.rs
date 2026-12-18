@@ -2,11 +2,15 @@
 //! espressione regolare. Logica pura: la usano l'editor (per riga, intervalli in byte) e
 //! l'anteprima Markdown (per pezzo, intervalli in UTF-16).
 //!
-//! La ricerca è sempre su una riga o un pezzo alla volta (la query non attraversa gli a capo).
+//! Di norma la ricerca è su una riga o un pezzo alla volta (la query non attraversa gli a capo).
+//! Una query su più righe ([`is_multiline`]: testo con un a capo, o regex con `\n`) cerca invece
+//! un blocco nel testo intero ([`Searcher::find_blocks`]): i fine riga `\r\n` del testo valgono
+//! come `\n` ([`normalize_eol`]) e nella regex `^`/`$` restano inizio e fine riga.
 //! Il motore è `regex-lite` (tempo lineare, nessun backtracking catastrofico); la query semplice
 //! viene escapata e compilata una volta sola per ogni cambio di testo o di opzioni.
 
 use regex_lite::{Regex, RegexBuilder};
+use std::borrow::Cow;
 
 /// Tetto alle occorrenze trovate: oltre non serve (contatore, evidenziazione) e si evita di
 /// consumare memoria con espressioni che trovano quasi ovunque.
@@ -25,6 +29,43 @@ pub struct Opts {
 pub struct Searcher {
     re: Regex,
     whole: bool,
+    /// Cerca un blocco su più righe ([`is_multiline`]).
+    multiline: bool,
+}
+
+/// Occorrenza di un blocco su più righe: riga e byte di inizio, riga e byte di fine (righe
+/// 0-based, byte dentro la riga senza il fine riga).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Block {
+    pub line: u32,
+    pub start: u32,
+    pub end_line: u32,
+    pub end: u32,
+}
+
+/// La query cerca un blocco su più righe: contiene un a capo o, con la regex, l'escape `\n`.
+/// Altre forme che accettano un a capo (`\s`, `[^x]`, `\x0A`) non bastano: senza un a capo
+/// esplicito la ricerca resta per riga, come sempre.
+pub fn is_multiline(query: &str, o: Opts) -> bool {
+    if query.contains(['\n', '\r']) {
+        return true;
+    }
+    if !o.regex {
+        return false;
+    }
+    let mut it = query.chars();
+    while let Some(c) = it.next() {
+        if c == '\\' && it.next() == Some('n') {
+            return true;
+        }
+    }
+    false
+}
+
+/// Testo con i fine riga `\r\n` ridotti a `\n` (i `\r` isolati restano). Righe e byte dentro
+/// le righe non cambiano: le posizioni trovate valgono anche per il testo originale.
+pub fn normalize_eol(text: &str) -> Cow<'_, str> {
+    if text.contains("\r\n") { Cow::Owned(text.replace("\r\n", "\n")) } else { Cow::Borrowed(text) }
 }
 
 /// Il carattere come frammento di espressione che ne accetta anche l'altra forma (maiuscola/minuscola).
@@ -59,6 +100,10 @@ impl Searcher {
         if query.is_empty() {
             return Ok(None);
         }
+        let multiline = is_multiline(query, o);
+        // A capo incollati da Windows o da un vecchio Mac: tutti `\n`, come il testo cercato.
+        let query: Cow<str> = if query.contains('\r') { Cow::Owned(query.replace("\r\n", "\n").replace('\r', "\n")) } else { Cow::Borrowed(query) };
+        let query: &str = &query;
         // regex-lite confronta senza maiuscole solo l'ASCII: nel testo semplice ogni lettera con
         // un'altra forma diventa una classe `[àÀ]`, così «città» trova anche «CITTÀ». Nelle
         // espressioni regolari vale `(?i)` del motore (solo ASCII).
@@ -71,11 +116,46 @@ impl Searcher {
         };
         let re = RegexBuilder::new(&pattern)
             .case_insensitive(o.regex && !o.case_sensitive)
+            // Sul testo intero `^`/`$` restano inizio e fine riga, come nella ricerca per riga.
+            .multi_line(multiline)
             .size_limit(1 << 20)
             .nest_limit(100)
             .build()
             .map_err(|e| e.to_string())?;
-        Ok(Some(Searcher { re, whole: o.whole_word }))
+        Ok(Some(Searcher { re, whole: o.whole_word, multiline }))
+    }
+
+    /// La ricerca è di un blocco su più righe: si usa [`Searcher::find_blocks`] sul testo intero.
+    pub fn multiline(&self) -> bool {
+        self.multiline
+    }
+
+    /// Occorrenze (al più `limit`) nel testo intero, con riga e colonna di inizio e fine; i fine
+    /// riga `\r\n` valgono come `\n`. Serve alle query su più righe, ma funziona con qualsiasi.
+    pub fn find_blocks(&self, text: &str, limit: usize) -> Vec<Block> {
+        let norm = normalize_eol(text);
+        let t = norm.as_bytes();
+        let mut out = Vec::new();
+        // Riga corrente e suo inizio, avanzando in ordine (le occorrenze sono crescenti).
+        let (mut line, mut line_start, mut pos) = (0usize, 0usize, 0usize);
+        for (s, e) in self.find_in(&norm, limit) {
+            for (i, &b) in t[pos..s].iter().enumerate() {
+                if b == b'\n' {
+                    line += 1;
+                    line_start = pos + i + 1;
+                }
+            }
+            pos = s;
+            let (mut end_line, mut end_start) = (line, line_start);
+            for (i, &b) in t[s..e].iter().enumerate() {
+                if b == b'\n' {
+                    end_line += 1;
+                    end_start = s + i + 1;
+                }
+            }
+            out.push(Block { line: line as u32, start: (s - line_start) as u32, end_line: end_line as u32, end: (e - end_start) as u32 });
+        }
+        out
     }
 
     /// Occorrenze non vuote e senza sovrapposizioni in `text`, come intervalli in byte,
@@ -204,6 +284,56 @@ mod tests {
     #[test]
     fn non_overlapping() {
         assert_eq!(plain("aa").find_in("aaaa", 100), vec![(0, 2), (2, 4)]);
+    }
+
+    fn blocks(q: &str, o: Opts, text: &str) -> Vec<(u32, u32, u32, u32)> {
+        s(q, o).find_blocks(text, 100).into_iter().map(|b| (b.line, b.start, b.end_line, b.end)).collect()
+    }
+
+    #[test]
+    fn multiline_detection() {
+        let rx = Opts { regex: true, ..Opts::default() };
+        assert!(is_multiline("a\nb", Opts::default()) && is_multiline("a\r\nb", Opts::default()));
+        assert!(!is_multiline("a\\nb", Opts::default()), "senza regex `\\n` è testo");
+        assert!(is_multiline("a\\nb", rx) && !is_multiline("a\\\\nb", rx) && !is_multiline(r"a\s+b", rx));
+        assert!(!plain("foo").multiline() && plain("foo\nbar").multiline());
+    }
+
+    #[test]
+    fn block_search_lf_and_crlf() {
+        let q = "fn a() {\n    b();\n}";
+        let lf = "x\n  fn a() {\n    b();\n}\nfn a() {\n    b();\n}";
+        let crlf = lf.replace('\n', "\r\n");
+        let want = vec![(1, 2, 3, 1), (4, 0, 6, 1)];
+        assert_eq!(blocks(q, Opts::default(), lf), want);
+        assert_eq!(blocks(q, Opts::default(), &crlf), want, "\\r\\n nel file vale \\n");
+        // Query incollata con \r\n: uguale.
+        assert_eq!(blocks(&q.replace('\n', "\r\n"), Opts::default(), &crlf), want);
+        // Rientro diverso: niente.
+        assert!(blocks("fn a() {\nb();", Opts::default(), lf).is_empty());
+    }
+
+    #[test]
+    fn block_search_case_and_whole_word() {
+        let text = "Foo bar\nBAZ qux\nfoo bar\nbaz";
+        assert_eq!(blocks("foo bar\nbaz", Opts::default(), text), vec![(0, 0, 1, 3), (2, 0, 3, 3)]);
+        let cs = Opts { case_sensitive: true, ..Opts::default() };
+        assert_eq!(blocks("foo bar\nbaz", cs, text), vec![(2, 0, 3, 3)]);
+        let ww = Opts { whole_word: true, ..Opts::default() };
+        assert_eq!(blocks("bar\nba", ww, text), Vec::<(u32, u32, u32, u32)>::new(), "«ba» non è una parola intera");
+        assert_eq!(blocks("bar\nbaz", ww, text), vec![(0, 4, 1, 3), (2, 4, 3, 3)]);
+        assert_eq!(blocks("ar\nbaz", ww, text), Vec::<(u32, u32, u32, u32)>::new());
+    }
+
+    #[test]
+    fn block_search_regex_with_newline() {
+        let rx = Opts { regex: true, ..Opts::default() };
+        let text = "let a = 1;\r\nlet b = 2;\r\nlet c = 3;";
+        assert_eq!(blocks(r"a = \d;\nlet b", rx, text), vec![(0, 4, 1, 5)]);
+        // `^`/`$` sono inizio e fine riga anche sul testo intero.
+        assert_eq!(blocks(r"2;$\n^let", rx, text), vec![(1, 8, 2, 3)]);
+        // `.` non attraversa gli a capo.
+        assert!(blocks(r"1.let", rx, text).is_empty());
     }
 
     #[test]

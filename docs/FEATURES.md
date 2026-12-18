@@ -85,6 +85,8 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Se il programma ha attivato il protocollo tastiera kitty, `Shift+Invio` si codifica con l'encoder (`CSI 13;2u`): Claude Code, Codex e opencode lo riconoscono
   - [X] Altrimenti si invia `ESC` + `CR` (la convenzione dei terminali per «a capo» negli agenti) invece del solo `CR`
   - [X] Sequenza configurabile in `config.toml` (`shift_enter`: `auto` / `esc-cr` / `lf` / `cr`), per le shell che vogliono altro (es. PowerShell) (da verificare)
+- [X] Git Bash tra le shell avviabili (se Git for Windows è installato) (da verificare)
+- [X] Apertura di un nuovo terminale raggruppata per tipo: Shell (PowerShell, Git Bash), Agenti (Claude Code, Codex e gli altri agenti), SSH (le connessioni restanti) (da verificare)
 
 ## Tab, workspace e persistenza
 - [X] Tab: nuova, successiva/precedente, `1-9`, chiusura, click sulla barra, pulsante `+` (da verificare)
@@ -125,6 +127,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] `-h`/`--help` con l'elenco dei flag; errori di sintassi in un messaggio chiaro, senza aprire la finestra
   - [X] Spritzer già aperto: il comando va alla finestra esistente (`WM_COPYDATA`, come il bridge degli hook), che esegue e viene in primo piano; niente seconda istanza
   - [X] Spritzer chiuso: si avvia, ripristina la sessione salvata e poi applica il comando (da verificare)
+  - [X] Fix `--help`: testo con rientri e colonne corretti (le continuazioni `\` di Rust mangiavano gli spazi iniziali); da terminale stampato su stdout come `--version` (anche gli errori di sintassi), message box solo se lanciato senza console (da verificare)
 
 ## Agenti
 - [X] Sidebar "Terminali e agenti" (da verificare)
@@ -187,6 +190,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [X] Barra in basso con il consumo dell'agente nella shell selezionata (Claude Code o Codex) (da verificare)
   - [X] Cambia contenuto quando cambia la shell selezionata; nascosta o vuota se la shell non esegue un agente (da verificare)
   - [X] Opzione nelle impostazioni per mostrarla o nasconderla (da verificare)
+  - [X] Barra del consumo anche per GitHub Copilot CLI: contesto usato / finestra (`inputTokens` e `maxPromptTokens` dell'ultimo `session.usage_record`), modello e token della sessione dagli eventi locali (da verificare)
 - [X] Budget utilizzato rispetto al piano dell'utente (da verificare)
   - [X] Piano Claude scelto nelle impostazioni (Pro, Max 5x, Max 20x, API) e piano Codex (Plus, Pro, API) (da verificare)
   - [X] Piano Claude rilevato automaticamente (Automatico nelle impostazioni) (da verificare)
@@ -272,6 +276,21 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Osservatore della cartella radice (ReadDirectoryChangesW ricorsivo, thread con stop) nel modulo neutro `platform::watch` (da verificare)
   - [X] Monitor in `boundary/system/fswatch.rs`: segue la radice dell'albero, raggruppa le notifiche (~250 ms), ignora `.git`, `target`, `node_modules`, sveglia la UI (`Wake::Fs`) (da verificare)
   - [X] L'albero si rilegge solo se è cambiata una cartella visibile (radice o cartella espansa), mai durante una creazione o rinomina in linea (da verificare)
+- [X] Pulsanti nell'intestazione dell'albero dei file: espandi tutte le cartelle, comprimi tutte le cartelle (da verificare)
+- [X] Pulsante «mostra il file aperto nell'albero» (espande le cartelle fino al file dell'editor attivo e lo seleziona) (da verificare)
+- [X] Due file aperti affiancati nell'editor (vista divisa): due gruppi sinistra/destra, ognuno con la sua barra di tab; «Apri a lato» (menu della tab, `Ctrl+\`, azione `open-to-side` rimappabile) sposta il documento nell'altro gruppo, divisore trascinabile, un gruppo vuoto richiude la divisione (da verificare)
+- [X] Sistema di docking degli editor (da verificare)
+  - [X] Staccare un editor di file in una finestra separata (da verificare)
+  - [X] Riattaccarlo alla finestra principale (da verificare)
+  - [X] Trascinamento (docking col mouse) (da verificare)
+    - [X] Trascinare una tab fuori dalla finestra la stacca: la nuova finestra segue il mouse (da verificare)
+    - [X] Trascinare la finestra staccata sul pannello dell'editor la riattacca, con zone evidenziate (sinistra, destra, centro) (da verificare)
+- [X] Rifiniture dopo la prova (2026-12-17) (da verificare)
+  - [X] Spaziatura dei pulsanti dell'explorer delle risorse del database (da verificare)
+  - [X] La parola «Programma» non va tagliata nella casella a tendina (da verificare)
+  - [X] I pulsanti «mostra risorse» e «sessioni» non si sovrappongono agli altri pulsanti (da verificare)
+  - [X] Icona più chiara per «Stacca in una finestra» (da verificare)
+  - [X] I fogli `.sql` non si staccano in una finestra separata (da verificare)
 
 ## Sessioni agenti
 - [X] Sessioni degli agenti del workspace elencate sotto l'albero dei file (studio in docs/STUDIO-SESSIONI.md) (da verificare)
@@ -281,7 +300,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Lettura delle sessioni opencode (database SQLite locale `opencode.db`: cartella, titolo, token e costo; escluse archiviate e figlie) (da verificare)
   - [X] Lettura delle sessioni GitHub Copilot CLI (`session-state/<id>/events.jsonl`, ricerca tollerante di cartella/titolo/primo prompt) (da verificare)
   - [X] Ripresa e fork: opencode `--session <id>` / `--session <id> --fork`; GitHub Copilot CLI `--resume=<id>` (la CLI non offre il fork da riga di comando, voce disattivata); eliminazione dal database SQLite di opencode o della cartella di stato di Copilot (da verificare)
-  - [X] Raggruppamento, rinomina e chiavi dei gruppi anche per `opencode:` e `copilot:`; barra consumo opencode da token e costo della sessione (Copilot: eventi locali di utilizzo letti dal pannello consumo, non dalla barra del pane) (da verificare)
+  - [X] Raggruppamento, rinomina e chiavi dei gruppi anche per `opencode:` e `copilot:`; barra consumo opencode da token e costo della sessione (Copilot: eventi locali di utilizzo letti dal pannello consumo e, dal 2026-12-17, anche dalla barra del pane) (da verificare)
   - [X] Sezione SESSIONI sotto l'albero, raggruppata per agente (Claude Code, Codex, opencode, GitHub Copilot), comprimibile (da verificare)
   - [X] Click su una sessione: nuovo terminale che la riprende (`claude --resume <id>` / `codex resume <id>`)
   - [X] Fork dal menu contestuale (`claude --resume <id> --fork-session` / `codex fork <id>`) (da verificare)
@@ -388,6 +407,8 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Inoltro degli errori all'agente della shell attiva (Invio nel pannello) (da verificare)
 
 ## Aspetto e impostazioni
+- [X] Nome «Spritzer» con la maiuscola nei titoli visibili: finestra principale, messaggi e conferme, finestra del browser di debug (comando, `TERM_PROGRAM`, server MCP e identificativi restano minuscoli) (da verificare)
+- [X] Pulsante ✕ per chiudere in tutti i pop-up interni: impostazioni, launcher, barra di ricerca, riquadro di dettaglio del consumo (pannello consumo, subagent, errori del browser e tabella SQL lo hanno già) (da verificare)
 - [X] Interfaccia in italiano e inglese, lingua scelta nelle impostazioni (da verificare)
   - [X] Infrastruttura di traduzione (`entity::i18n`), lingua in `config.toml` (`language`) e cambio a caldo (da verificare)
   - [X] Riga «Lingua» nelle impostazioni (Italiano / English) (da verificare)
@@ -414,6 +435,12 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [X] Tooltip sulle icone dell'interfaccia (pulsanti di barre, intestazioni e colonne, editor, API explorer, barra del browser di debug) dopo 500 ms di mouse fermo, con la scorciatoia letta dalla keymap
 - [X] Icona dell'esplora file più esplicita: due documenti sovrapposti con l'angolo piegato, al posto di «☰»
 - [X] Tema scuro «Darcula» in stile IntelliJ: grigi scuri in contrasto con il nero, non nero puro
+- [X] Catalogo di ~40 temi con scelta da elenco (da verificare)
+  - [X] Palette dei nuovi temi scuri e chiari (`entity::theme`) (da verificare)
+  - [X] Selettore del tema a menu, diviso in «Scuri» / «Chiari», con anteprima ed Esc che ripristina (da verificare)
+- [X] Pannello impostazioni di grandezza fissa su tutte le schede (da verificare)
+- [X] «Generali» con categorie a sinistra e righe a destra (da verificare)
+- [ ] ~~Immagini di sfondo dietro ai terminali degli agenti~~ (scartata: l'utente non le vuole più)
 
 ## Tecnico
 - [X] Modalità senza `hc`: terminali avviati direttamente con ConPTY, output interpretato da libghostty
@@ -548,6 +575,15 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Scelte (driver, motore, autenticazione, gruppo, collegamento driver/DSN, file chiave SSH) con menu a tendina invece del ciclo con Invio; «Sfoglia…» per file chiave, eseguibile ssh e file SQLite (da verificare)
   - [X] Pulsanti chiari (Prova connessione con esito visibile, Salva password, Apri, Elimina) e anteprima della riga di comando o della stringa di connessione (da verificare)
   - [X] Mouse e tastiera, hover e fuoco visibili, colori del tema, testi tradotti (da verificare)
+- [X] Analisi delle sessioni SQL (Session Browser in stile Toad) nella colonna a destra dell'editor SQL (da verificare)
+  - [X] Doppio pulsante in fondo a destra della barra SQL con icone vettoriali coerenti: cilindro database per «Mostra o nascondi le risorse del database» e sessioni/tracciato attività per «Mostra o nascondi l'analisi delle sessioni», in sostituzione esclusiva nella colonna destra (niente popup overlay) (da verificare)
+  - [X] Larghezza trascinabile indipendente dall'esplora risorse e layout interno adattivo/commutabile (affiancato sinistra/destra o impilato alto/basso con divisore trascinabile) (da verificare)
+  - [X] Sessione di monitoraggio dedicata in background (Oracle nativo e ODBC), aperta solo a pannello Sessioni visibile e chiusa alla sua uscita, senza bloccare le query dell'editor SQL (da verificare)
+  - [X] Motori supportati: Oracle (`V$` e viste RAC `GV$`), SQL Server (`sys.dm_*`), PostgreSQL (`pg_stat_activity`, `pg_locks`, `pg_stat_io`, `pg_stat_progress_*`), MySQL/MariaDB (`processlist`, `innodb_trx`, `performance_schema`); pulsante disattivato con spiegazione per i motori senza sessioni server (es. SQLite) (da verificare)
+  - [X] Quadro principale con 4 schede d'istanza: `Sessioni` (albero raggruppabile per Programma, Utente, Macchina, Utente OS, Stato o piatto, con evidenziazione delle sessioni attive e bloccate), `Lock`, `RBS / Undo`, `Attese` (da verificare)
+  - [X] Quadro dettagli della sessione selezionata con tutte le 11 schede di Toad: `Sessione`, `Processo`, `I/O`, `Attese`, `Istruzione corrente` (sotto-schede `Istruzione` evidenziata + inserimento nell'editor SQL accanto, `Piano di esecuzione` ad albero espandibile dalla cache, `Informazioni`), `Cursori aperti`, `Accessi`, `Lock`, `RBS / Undo`, `Operazioni lunghe` (con barra `%`), `Statistiche` (con filtro rapido) (da verificare)
+  - [X] Barra controlli del pannello Sessioni: aggiorna manuale, auto-refresh configurabile (`5s`/`15s`/`30s`/`60s`/`120s`), filtro rapido testuale, `Solo attive`, `Raggruppa per`, espandi/comprimi tutto, toggle `Dettagli` e toggle `RAC (GV$)` per Oracle (da verificare)
+  - [X] Azioni `Disconnetti / Interrompi` e `Termina sessione (Kill)` con dialogo di conferma nel tema dell'app che mostra il comando SQL esatto prima di eseguirlo, e traduzioni in inglese (da verificare)
 
 ## Importa ed esporta connessioni (SQL e SSH)
 - [ ] Esportazione e importazione delle connessioni SQL e SSH, con le password cifrate da una password scelta all'esportazione (intervento 3 di 3, richiesto il 2026-12-16)
@@ -568,6 +604,23 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Console SQL: editor SQL con barra (connessione, Esegui, risultati, explorer del database), senza file (da verificare)
   - [X] «Salva» (`Ctrl+S`) su una console chiede se crearne un file (scelta di nome e cartella, proposta nella cartella del workspace) o lasciarla momentanea; dopo il salvataggio diventa un file normale (da verificare)
   - [X] Chiudendo una console modificata: Salva come file / Scarta / Annulla; le console restano aperte finché l'app è aperta, non si salvano fra un avvio e l'altro (da verificare)
+
+## Ricerca nel workspace e navigazione simboli (piano in docs/PIANO-RICERCA-E-INDICE.md)
+- [X] Ricerca rapida di file, testo e simboli su indice singolo compresso `.spx` (studi in [STUDIO-RICERCA-FILE.md](STUDIO-RICERCA-FILE.md) e [STUDIO-ALGORITMI-RICERCA.md](STUDIO-ALGORITMI-RICERCA.md)) (da verificare)
+  - [X] Formato `.spx` a pagine DEFLATE da 64 KB (`%LOCALAPPDATA%\spritzer\index`), con front-coding, delta-varint, indice sparso in RAM e aggiornamento incrementale da `fswatch` (da verificare)
+  - [X] Un indice per workspace: un `.spx` per cartella del workspace (worktree compresi; due workspace sulla stessa cartella lo condividono), caricato, aggiornato e scaricato col workspace; ricerche e `Ctrl+click` usano solo l'indice del proprio workspace (da verificare)
+  - [X] Indicizzazione mai bloccante: prima indicizzazione su thread in background a bassa priorità, la UI non fa I/O dell'indice né aspetta lock; avanzamento nella barra di stato, annullabile alla chiusura del workspace o dell'app (da verificare)
+    - [X] Barra di avanzamento con percentuale nella barra di stato e pulsante per mettere in pausa e riprendere l'indicizzazione (da verificare)
+    - [X] Coda delle indicizzazioni visibile: indicatore globale nella barra di stato (lavoro in corso di qualunque workspace, «+N in coda ▾»), pannello con in corso (file fatti, tempo stimato dalla velocità dell'ultimo minuto, «ripreso dal checkpoint»), in coda nell'ordine in cui partiranno (attivo in testa), pronti e non disponibili; pausa globale, click su una riga attiva quel workspace (da verificare)
+    - [X] La prima indicizzazione riprende da dove era arrivata se l'app si chiude a metà (checkpoint `.spx.part` ogni 30 s, in pausa e all'annullamento) (da verificare)
+    - [X] Interfaccia fluida durante l'indicizzazione: elenco dei file grandi calcolato fuori dal thread della UI, ricerca nel testo dopo una pausa nella digitazione, ricerche a priorità bassa, ridisegno solo quando l'indicatore cambia (da verificare)
+  - [X] *Dumb mode* senza blocchi: finché l'indice non è pronto tutte le funzioni restano usabili (elenco file parziale, scansione diretta in parallelo per testo, definizioni e usage), con risultati esatti e solo più lenti (da verificare)
+  - [X] Cerca file con doppio `Shift` (`find-file`): popup centrato, ricerca fuzzy a salti (`FiTr` → `file_tree.rs`), apertura nell'editor (da verificare)
+    - [X] Anche il testo nei file: lista unica con due sezioni, «FILE» (nomi, i primi 6 più «altri N file…») e «TESTO NEI FILE» (un file per riga con numero di occorrenze e prima riga trovata, da 3 caratteri in su, anche file non salvati); `Tab` cambia sezione, `Invio` apre il file alla prima occorrenza (da verificare)
+  - [X] Cerca nei file del workspace («Find in Path»): parola intera, maiuscole/minuscole, regex, filtro candidati dall'indice + verifica parallela in streaming, buffer aperti inclusi e anteprima delle righe (da verificare)
+    - [X] Modalità combinabili: sottostringa (predefinita), maiuscole/minuscole (`Alt+C`), parola intera (`Alt+W`), espressione regolare (`Alt+R`); regex non valida segnalata senza bloccare (da verificare)
+    - [X] Ricerca anche nei file non salvati: buffer modificati (cercati in memoria al posto del file su disco), console momentanee e documenti mai salvati; vale anche per Cerca file e `Ctrl+click` (da verificare)
+  - [X] `Ctrl+click` nell'editor sui file con estensione nota (`syntax.rs`): salto alla definizione e popup degli usage nel codice (esclusi commenti e stringhe) (da verificare)
 
 ## Rilascio
 - [ ] Prima versione pubblica 0.1.0, installabile con `irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1 | iex`

@@ -1,8 +1,10 @@
-//! Editor delle connessioni delle schede «SSH» e «SQL» del pannello impostazioni: a sinistra
-//! l'elenco per gruppo con ricerca, «Nuova», «Duplica», «Elimina» (src/boundary/ui/conn_list.rs),
-//! a destra il modulo della voce scelta (src/boundary/ui/form.rs). Qui sta la parte comune
-//! (geometria, tasti, mouse, menu delle scelte, disegno); i contenuti sono nelle due schede
-//! (src/control/app/ssh_settings.rs, src/control/app/sql_settings.rs).
+//! Impianto comune a tutte le schede del pannello impostazioni: a sinistra un elenco con
+//! ricerca (src/boundary/ui/conn_list.rs; nelle schede «SSH» e «SQL» le connessioni per gruppo,
+//! con «Nuova», «Duplica», «Elimina»; in «Generali» e «Linux sandbox» le categorie), a destra il
+//! modulo della voce scelta (src/boundary/ui/form.rs). Qui sta la parte comune (geometria,
+//! tasti, mouse, menu delle scelte, disegno); i contenuti sono nelle schede
+//! (src/control/app/general_settings.rs, src/control/app/ssh_settings.rs,
+//! src/control/app/sql_settings.rs).
 //!
 //! ```text
 //! ┌ Impostazioni  Generali │ Linux sandbox │ SSH │ SQL ───────────────────────────────┐
@@ -23,7 +25,7 @@
 //! (`conn_validate`, es. nome già usato) e mette da parte il valore; finito l'evento lo si
 //! applica davvero (`conn_apply`), così il modulo e l'`App` non si prestano a vicenda.
 
-use super::{App, MenuCtx, SETTINGS_PAGE_SQL, SETTINGS_PAGE_SSH};
+use super::{App, MenuCtx, SETTINGS_PAGE_GENERAL, SETTINGS_PAGE_SANDBOX, SETTINGS_PAGE_SQL, SETTINGS_PAGE_SSH, SETTINGS_PAGE_WORKSPACE};
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::conn_list::{self, ListAct, ListLayout, ListState, Row};
@@ -34,11 +36,27 @@ use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::Rect;
 use crate::entity::theme::Theme;
 
-/// Scheda con l'editor delle connessioni.
+/// Scheda del pannello impostazioni.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Page {
+    General,
+    Sandbox,
     Ssh,
     Sql,
+    /// Impostazioni del workspace (src/control/app/ws_settings.rs), aperte dall'ingranaggio.
+    Workspace,
+}
+
+impl Page {
+    /// Schede «Generali» e «Linux sandbox» (src/control/app/general_settings.rs).
+    pub(super) fn general(self) -> bool {
+        matches!(self, Page::General | Page::Sandbox)
+    }
+
+    /// Scheda di connessioni (elenco con «Nuova», «Duplica», «Elimina»).
+    pub(super) fn conns(self) -> bool {
+        matches!(self, Page::Ssh | Page::Sql)
+    }
 }
 
 /// Voce dell'elenco: le impostazioni generali, una connessione salvata, un'altra voce della
@@ -73,8 +91,7 @@ impl Sel {
 /// Valore della voce di menu «Nuovo gruppo…»: il campo passa in modifica, vuoto.
 pub(super) const NEW_VALUE: &str = "\u{1}nuovo";
 
-/// Stato comune delle due schede.
-#[derive(Default)]
+/// Stato comune delle schede.
 pub(super) struct ConnUi {
     pub(super) list: ListState,
     pub(super) form: FormState,
@@ -86,7 +103,24 @@ pub(super) struct ConnUi {
     pub(super) opened: bool,
 }
 
+impl Default for ConnUi {
+    /// Elenco di connessioni: si aggiungono, duplicano, eliminano.
+    fn default() -> Self {
+        ConnUi { list: ListState::editable(), form: FormState::default(), in_form: false, menu: None, opened: false }
+    }
+}
+
 impl ConnUi {
+    /// Elenco fisso (le categorie delle impostazioni generali).
+    pub(super) fn fixed() -> Self {
+        ConnUi { list: ListState::default(), ..Self::default() }
+    }
+
+    /// Campo del menu delle scelte aperto.
+    pub(super) fn menu_field(&self) -> Option<Id> {
+        self.menu.as_ref().map(|(id, _)| *id)
+    }
+
     pub(super) fn sel(&self) -> Sel {
         Sel::of(self.list.sel)
     }
@@ -106,6 +140,8 @@ pub(super) struct ConnView {
     footer: Rect,
     hint: &'static str,
     note: &'static str,
+    /// Segnaposto della ricerca e scritta dell'elenco vuoto.
+    texts: (&'static str, &'static str),
 }
 
 /// Aree della scheda nel pannello `r`: elenco, modulo, piè di pagina.
@@ -123,8 +159,11 @@ impl App {
     pub(super) fn conn_page(&self) -> Option<Page> {
         match self.settings_page {
             _ if self.settings.is_none() => None,
+            SETTINGS_PAGE_GENERAL => Some(Page::General),
+            SETTINGS_PAGE_SANDBOX => Some(Page::Sandbox),
             SETTINGS_PAGE_SSH => Some(Page::Ssh),
             SETTINGS_PAGE_SQL => Some(Page::Sql),
+            SETTINGS_PAGE_WORKSPACE => Some(Page::Workspace),
             _ => None,
         }
     }
@@ -133,17 +172,23 @@ impl App {
         self.cui(p).in_form
     }
 
-    fn cui(&self, p: Page) -> &ConnUi {
+    pub(super) fn cui(&self, p: Page) -> &ConnUi {
         match p {
+            Page::General => &self.general_ui.general,
+            Page::Sandbox => &self.general_ui.sandbox,
             Page::Ssh => &self.ssh_ui.ui,
             Page::Sql => &self.sql_ui.ui,
+            Page::Workspace => &self.ws_ui.ui,
         }
     }
 
-    fn cui_mut(&mut self, p: Page) -> &mut ConnUi {
+    pub(super) fn cui_mut(&mut self, p: Page) -> &mut ConnUi {
         match p {
+            Page::General => &mut self.general_ui.general,
+            Page::Sandbox => &mut self.general_ui.sandbox,
             Page::Ssh => &mut self.ssh_ui.ui,
             Page::Sql => &mut self.sql_ui.ui,
+            Page::Workspace => &mut self.ws_ui.ui,
         }
     }
 
@@ -151,21 +196,26 @@ impl App {
 
     fn conn_rows(&self, p: Page) -> Vec<Row> {
         match p {
+            Page::General | Page::Sandbox => self.general_rows(p),
             Page::Ssh => self.ssh_rows(),
             Page::Sql => self.sql_rows(),
+            Page::Workspace => self.ws_settings_rows(),
         }
     }
 
     fn conn_items(&self, p: Page) -> Vec<Item> {
         match p {
+            Page::General | Page::Sandbox => self.general_items(p),
             Page::Ssh => self.ssh_items(),
             Page::Sql => self.sql_items(),
+            Page::Workspace => self.ws_settings_items(),
         }
     }
 
     /// Controllo prima di accettare un valore (nome già usato e simili).
     fn conn_validate(&self, p: Page, id: Id, v: &str) -> Result<(), String> {
         match p {
+            Page::General | Page::Sandbox | Page::Workspace => Ok(()),
             Page::Ssh => self.ssh_validate(id, v),
             Page::Sql => self.sql_validate(id, v),
         }
@@ -173,16 +223,20 @@ impl App {
 
     fn conn_apply(&mut self, p: Page, id: Id, v: &str) {
         match p {
+            Page::General | Page::Sandbox => self.general_apply(id, v),
             Page::Ssh => self.ssh_apply(id, v),
             Page::Sql => self.sql_apply(id, v),
+            Page::Workspace => self.ws_settings_apply(id, v),
         }
     }
 
     /// Voci (etichetta, valore) del menu di un campo con ▾.
     fn conn_choices(&self, p: Page, id: Id) -> Vec<(String, String)> {
         match p {
+            Page::General | Page::Sandbox => self.general_choices(id),
             Page::Ssh => self.ssh_choices(id),
             Page::Sql => self.sql_choices(id),
+            Page::Workspace => self.ws_settings_choices(id),
         }
     }
 
@@ -191,6 +245,7 @@ impl App {
             return;
         }
         match p {
+            Page::General | Page::Sandbox | Page::Workspace => {}
             Page::Ssh => self.ssh_button(id),
             Page::Sql => self.sql_button(id),
         }
@@ -213,12 +268,9 @@ impl App {
             (Page::Sql, ListAct::Add) => self.sql_add(None),
             (Page::Ssh, ListAct::Duplicate) => self.ssh_duplicate(),
             (Page::Sql, ListAct::Duplicate) => self.sql_duplicate(),
-            (_, ListAct::Delete(k)) => {
+            (Page::Ssh | Page::Sql, ListAct::Delete(k)) => {
                 if let Sel::Conn(i) = Sel::of(k) {
-                    match p {
-                        Page::Ssh => self.ssh_delete(i),
-                        Page::Sql => self.sql_delete(i),
-                    }
+                    if p == Page::Ssh { self.ssh_delete(i) } else { self.sql_delete(i) }
                 }
             }
             _ => {}
@@ -244,7 +296,7 @@ impl App {
         let measure = |s: &str| r.ui_text_width(s);
         let rows = self.conn_rows(p);
         let ui = self.cui(p);
-        let list_lay = conn_list::layout(&rows, lr, ui.list.scroll, &measure);
+        let list_lay = conn_list::layout(&rows, lr, ui.list.scroll, p.conns(), &measure);
         let items = self.conn_items(p);
         let form_lay = form::layout(&items, fr, ui.form.scroll, &measure);
         (rows, list_lay, items, form_lay)
@@ -311,6 +363,8 @@ impl App {
             Act::Leave => {
                 self.conn_blur(p);
             }
+            Act::Cycle(id, delta) if p.general() => self.general_cycle(id, delta),
+            Act::Drop(id) if p.general() && self.general_choices(id).is_empty() => self.general_cycle(id, 1),
             Act::Cycle(id, delta) => {
                 let items = self.conn_items(p);
                 let cur = form::field(&items, id).map(|f| f.value.clone()).unwrap_or_default();
@@ -427,13 +481,13 @@ impl App {
         } else if lr.contains(x, y) {
             self.conn_blur(p);
             let (rows, lay, _, _) = self.conn_layouts(p);
-            let r = &self.renderer;
-            let measure = |s: &str| r.ui_text_width(s);
             let before = self.cui(p).list.search.text.clone();
-            let act = match p {
-                Page::Ssh => self.ssh_ui.ui.list.click(&rows, &lay, x, y, double, &measure),
-                Page::Sql => self.sql_ui.ui.list.click(&rows, &lay, x, y, double, &measure),
+            let mut list = std::mem::take(&mut self.cui_mut(p).list);
+            let act = {
+                let r = &self.renderer;
+                list.click(&rows, &lay, x, y, double, &|s: &str| r.ui_text_width(s))
             };
+            self.cui_mut(p).list = list;
             self.conn_list_act(p, act);
             if self.cui(p).list.search.text != before {
                 self.conn_follow_filter(p);
@@ -445,13 +499,13 @@ impl App {
     /// Movimento del mouse con il pannello aperto: hover e trascinamento nel campo.
     pub(super) fn conn_mouse_move(&mut self, p: Page, x: f32, y: f32) {
         let (rows, list_lay, _, form_lay) = self.conn_layouts(p);
-        let r = &self.renderer;
-        let measure = |s: &str| r.ui_text_width(s);
-        let ui = match p {
-            Page::Ssh => &mut self.ssh_ui.ui,
-            Page::Sql => &mut self.sql_ui.ui,
+        let mut form = std::mem::take(&mut self.cui_mut(p).form);
+        let mut redraw = {
+            let r = &self.renderer;
+            form.drag_to(&form_lay, x, &|s: &str| r.ui_text_width(s))
         };
-        let mut redraw = ui.form.drag_to(&form_lay, x, &measure);
+        let ui = self.cui_mut(p);
+        ui.form = form;
         redraw |= ui.form.hover(&form_lay, x, y);
         redraw |= ui.list.hover(&rows, &list_lay, x, y);
         if redraw {
@@ -506,24 +560,40 @@ impl App {
         let (_, _, items, lay) = self.conn_layouts(p);
         let cur = form::field(&items, id).map(|f| f.value.clone()).unwrap_or_default();
         let Some(r) = lay.rect(Part::Input(id)) else { return };
-        let menu = Menu {
-            items: choices
-                .iter()
-                .enumerate()
-                .map(|(i, (label, value))| {
-                    let it = MenuItem::new(i as u32 + 1, label);
-                    if *value != NEW_VALUE && value.eq_ignore_ascii_case(cur.trim()) { it.shortcut("✓") } else { it }
-                })
-                .collect(),
-        };
+        let items: Vec<MenuItem> = choices
+            .iter()
+            .enumerate()
+            .map(|(i, (label, value))| {
+                let it = if p.general() { self.general_menu_item(id, i as u32 + 1, label, value) } else { MenuItem::new(i as u32 + 1, label) };
+                if *value != NEW_VALUE && value.eq_ignore_ascii_case(cur.trim()) { it.shortcut("✓") } else { it }
+            })
+            .collect();
+        let current = choices.iter().position(|(_, v)| *v != NEW_VALUE && v.eq_ignore_ascii_case(cur.trim()));
         self.cui_mut(p).menu = Some((id, choices));
-        self.open_menu(menu, MenuCtx::ConnForm, r.x, r.y + r.h + 2.0);
+        self.open_menu(Menu { items }, MenuCtx::ConnForm, r.x, r.y + r.h + 2.0);
+        // Il valore attuale evidenziato e in vista (liste lunghe come i temi).
+        if let (Some(i), Some((m, _))) = (current, self.menu.as_mut()) {
+            m.highlight(i as u32 + 1);
+        }
+        if p.general() {
+            self.general_menu_opened(id);
+        }
+    }
+
+    /// Il menu delle scelte si è chiuso senza scelta.
+    pub(super) fn conn_menu_closed(&mut self) {
+        for p in [Page::General, Page::Sandbox, Page::Ssh, Page::Sql, Page::Workspace] {
+            self.cui_mut(p).menu = None;
+        }
     }
 
     /// Voce scelta nel menu di un campo.
     pub(super) fn conn_menu_chosen(&mut self, n: u32) {
         let Some(p) = self.conn_page() else { return };
         let Some((id, choices)) = self.cui_mut(p).menu.take() else { return };
+        if p.general() {
+            self.general_menu_done();
+        }
         let Some((_, value)) = (n as usize).checked_sub(1).and_then(|i| choices.get(i)).cloned() else { return };
         self.cui_mut(p).in_form = true;
         if value == NEW_VALUE {
@@ -545,27 +615,46 @@ impl App {
     // ---------- disegno ----------
 
     /// Dati per il disegno della scheda (prima del frame).
-    pub(super) fn conn_view(&mut self, p: Page, hint_list: &'static str, note: &'static str) -> ConnView {
+    pub(super) fn conn_view(&mut self, p: Page) -> ConnView {
         let rect = self.settings_rect();
         let (lr, _, footer) = areas(rect);
         let (rows, list_lay, items, form_lay) = self.conn_layouts(p);
+        let mut form = std::mem::take(&mut self.cui_mut(p).form);
         {
             let r = &self.renderer;
-            let measure = |s: &str| r.ui_text_width(s);
-            let ui = match p {
-                Page::Ssh => &mut self.ssh_ui.ui,
-                Page::Sql => &mut self.sql_ui.ui,
-            };
-            ui.form.prepare(&form_lay, &measure);
+            form.prepare(&form_lay, &|s: &str| r.ui_text_width(s));
         }
+        self.cui_mut(p).form = form;
         let ui = self.cui(p);
+        const CONN_LIST: &str = "↑↓ scegli · Invio modifica · scrivi per cercare · Ctrl+N nuova · Ctrl+D duplica · Canc elimina · PgSu/PgGiù scheda · Esc chiude";
+        let (hint_list, note, texts) = match p {
+            Page::General => (
+                "↑↓ categoria · Invio va alle impostazioni · scrivi per cercare · PgSu/PgGiù scheda · Esc chiude",
+                "Suono da file .wav: imposta il percorso in %APPDATA%\\spritzer\\config.toml",
+                ("Cerca impostazioni…", "Nessuna impostazione trovata"),
+            ),
+            Page::Sandbox => (
+                "Invio va alle impostazioni · PgSu/PgGiù scheda · Esc chiude",
+                "Valgono per le nuove sandbox · cartella fissa: mount_dir in [sandbox] di config.toml",
+                ("Cerca impostazioni…", "Nessuna impostazione trovata"),
+            ),
+            Page::Ssh => (CONN_LIST, "Password e passphrase non vengono salvate: le chiede ssh nel terminale (o usa ssh-agent)", ("Cerca connessioni…", "Nessuna connessione trovata")),
+            Page::Sql => (CONN_LIST, "Le password non vanno in config.toml: stanno nella Gestione credenziali di Windows", ("Cerca connessioni…", "Nessuna connessione trovata")),
+            Page::Workspace => (
+                "↑↓ tab · Invio va alle impostazioni · scrivi per cercare · Esc chiude",
+                "Valgono solo per questo workspace: si salvano nel layout di Spritzer",
+                ("Cerca impostazioni…", "Nessuna impostazione trovata"),
+            ),
+        };
         let hint = match (ui.in_form, ui.form.editing()) {
             (true, true) => "Invio conferma · Esc annulla · Tab campo successivo · Maiusc+Tab precedente · Alt+↓ scelte",
+            (true, false) if !p.conns() => "Tab o ↑↓ impostazione · Invio sceglie · ←→ cambia valore · Esc torna alle categorie",
             (true, false) => "Tab o ↑↓ campo · Invio modifica o sceglie · ←→ cambia valore · Esc torna all'elenco",
             _ => hint_list,
         };
         ConnView {
-            can_edit: matches!(ui.sel(), Sel::Conn(_)),
+            texts,
+            can_edit: p.conns() && matches!(ui.sel(), Sel::Conn(_)),
             rows,
             list_lay,
             list: ui.list.clone(),
@@ -583,7 +672,7 @@ impl App {
 
 /// Disegna la scheda nel pannello.
 pub(super) fn draw(d: &mut Draw, t: &Theme, v: &ConnView) {
-    conn_list::draw(d, t, &v.rows, &v.list, &v.list_lay, !v.in_form, v.can_edit);
+    conn_list::draw(d, t, &v.rows, &v.list, &v.list_lay, !v.in_form, v.can_edit, v.texts);
     d.fill(v.sep.x, v.sep.y, v.sep.w, v.sep.h, hex(t.surface));
     form::draw(d, t, &v.items, &v.form, &v.form_lay, v.in_form);
     let f = v.footer;

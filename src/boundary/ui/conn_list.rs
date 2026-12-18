@@ -68,6 +68,32 @@ const SEARCH_H: f32 = 30.0;
 const HEADER_H: f32 = 28.0;
 const ITEM_H: f32 = 42.0;
 const BAR_H: f32 = 42.0;
+/// Altezza di ogni riga in più della descrizione di una voce.
+const SUB_LINE_H: f32 = 16.0;
+
+/// Spazio per la descrizione in una riga larga `row_w`.
+fn sub_w(row_w: f32) -> f32 {
+    row_w - 18.0
+}
+
+/// Divide `text` in righe larghe al più `w` (a capo fra le parole; una parola più lunga di `w`
+/// resta intera sulla sua riga).
+fn wrap(text: &str, w: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for word in text.split(' ').filter(|s| !s.is_empty()) {
+        let next = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+        if !cur.is_empty() && measure(&next) > w {
+            lines.push(std::mem::replace(&mut cur, word.to_string()));
+        } else {
+            cur = next;
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
 
 /// Geometria della colonna.
 #[derive(Clone, Debug, Default)]
@@ -101,18 +127,28 @@ impl ListLayout {
     }
 }
 
-pub fn layout(rows: &[Row], r: Rect, scroll: f32, measure: &dyn Fn(&str) -> f32) -> ListLayout {
+/// `buttons`: con «Nuova», «Duplica», «Elimina» in fondo (gli editor delle connessioni; le
+/// categorie delle impostazioni generali non li hanno).
+pub fn layout(rows: &[Row], r: Rect, scroll: f32, buttons: bool, measure: &dyn Fn(&str) -> f32) -> ListLayout {
     let search = Rect::new(r.x + 8.0, r.y + 8.0, r.w - 16.0, SEARCH_H);
-    let view = Rect::new(r.x, search.y + SEARCH_H + 8.0, r.w, (r.h - SEARCH_H - 16.0 - BAR_H).max(40.0));
+    let bar = if buttons { BAR_H } else { 0.0 };
+    let view = Rect::new(r.x, search.y + SEARCH_H + 8.0, r.w, (r.h - SEARCH_H - 16.0 - bar).max(40.0));
     let mut y = view.y - scroll;
     let top = y;
     let mut out = ListLayout { search, view, ..Default::default() };
     for row in rows {
-        let h = if matches!(row, Row::Header(_)) { HEADER_H } else { ITEM_H };
+        let h = match row {
+            Row::Header(_) => HEADER_H,
+            // La descrizione va a capo invece di essere tagliata: una riga in più per ogni a capo.
+            Row::Item { sub, .. } => ITEM_H + (wrap(sub, sub_w(r.w - 8.0), measure).len().max(1) - 1) as f32 * SUB_LINE_H,
+        };
         out.rows.push(Rect::new(r.x + 4.0, y, r.w - 8.0, h));
         y += h;
     }
     out.content_h = y - top + 4.0;
+    if !buttons {
+        return out;
+    }
     // Pulsanti in basso, divisi in parti uguali (almeno la larghezza dell'etichetta).
     let labels = [(Part::Add, tr("+ Nuova")), (Part::Duplicate, tr("Duplica")), (Part::Delete, tr("Elimina"))];
     let by = r.y + r.h - BAR_H + 6.0;
@@ -135,9 +171,16 @@ pub struct ListState {
     pub search: LineEdit,
     pub scroll: f32,
     pub hover: Option<Part>,
+    /// Le voci si aggiungono, duplicano ed eliminano (Ctrl+N, Ctrl+D, Canc).
+    pub editable: bool,
 }
 
 impl ListState {
+    /// Elenco delle connessioni (con «Nuova», «Duplica», «Elimina»).
+    pub fn editable() -> Self {
+        ListState { editable: true, ..Default::default() }
+    }
+
     /// Indici delle voci selezionabili.
     fn items(rows: &[Row]) -> Vec<usize> {
         rows.iter().filter_map(Row::key).collect()
@@ -176,9 +219,9 @@ impl ListState {
                 ListAct::None
             }
             0x1B => ListAct::Close,
-            0x4E if shortcut => ListAct::Add,
-            0x44 if shortcut => ListAct::Duplicate,
-            0x2E if self.search.text.is_empty() => ListAct::Delete(self.sel),
+            0x4E if shortcut && self.editable => ListAct::Add,
+            0x44 if shortcut && self.editable => ListAct::Duplicate,
+            0x2E if self.search.text.is_empty() && self.editable => ListAct::Delete(self.sel),
             _ => match self.search.key(vk, shortcut, shift) {
                 EditKey::Char => ListAct::Char,
                 _ => ListAct::None,
@@ -241,8 +284,10 @@ impl ListState {
 }
 
 /// Disegna la colonna. `focused`: la tastiera è nell'elenco (caret nella ricerca).
-/// `can_edit`: la voce selezionata si può duplicare ed eliminare.
-pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLayout, focused: bool, can_edit: bool) {
+/// `can_edit`: la voce selezionata si può duplicare ed eliminare. `texts`: segnaposto della
+/// ricerca e scritta dell'elenco vuoto (da tradurre).
+#[allow(clippy::too_many_arguments)]
+pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLayout, focused: bool, can_edit: bool, texts: (&str, &str)) {
     // Ricerca.
     let s = lay.search;
     d.fill_round(s.x, s.y, s.w, s.h, 4.0, hex(t.bg));
@@ -253,7 +298,7 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
     let tw = s.w - 28.0 - 28.0;
     d.push_clip(tx - 1.0, s.y, tw + 2.0, s.h);
     if st.search.text.is_empty() {
-        d.ui_text("Cerca connessioni…", tx, s.y + 5.0, tw, 20.0, hex(t.muted).with_alpha(0.75));
+        d.ui_text(texts.0, tx, s.y + 5.0, tw, 20.0, hex(t.muted).with_alpha(0.75));
     } else {
         d.text(&st.search.text, tx, s.y + 5.0, 2000.0, 20.0, hex(t.fg), Font::Ui);
     }
@@ -275,7 +320,7 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
     let v = lay.view;
     d.push_clip(v.x, v.y, v.w, v.h);
     if !rows.iter().any(|r| r.key().is_some()) {
-        d.ui_text("Nessuna connessione trovata", v.x + 14.0, v.y + 10.0, v.w - 28.0, 20.0, hex(t.muted));
+        d.ui_text(texts.1, v.x + 14.0, v.y + 10.0, v.w - 28.0, 20.0, hex(t.muted));
     }
     for (row, r) in rows.iter().zip(&lay.rows) {
         if r.y > v.y + v.h || r.y + r.h < v.y {
@@ -307,7 +352,11 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
                     x += 20.0;
                 }
                 d.text(label, x, r.y + 3.0, r.x + r.w - x - 6.0, 20.0, hex(t.fg), Font::Ui);
-                d.text(sub, r.x + 12.0, r.y + 21.0, r.w - 18.0, 18.0, hex(t.muted), Font::Ui);
+                let measure = |s: &str| d.r.ui_text_width(s);
+                let lines = wrap(sub, sub_w(r.w), &measure);
+                for (i, l) in lines.iter().enumerate() {
+                    d.text(l, r.x + 12.0, r.y + 21.0 + i as f32 * SUB_LINE_H, r.w - 18.0, 18.0, hex(t.muted), Font::Ui);
+                }
             }
         }
     }
@@ -332,6 +381,18 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
 mod tests {
     use super::*;
 
+    /// La descrizione lunga va a capo fra le parole e la riga si allunga.
+    #[test]
+    fn long_sub_wraps_and_grows_row() {
+        let measure = |s: &str| s.chars().count() as f32 * 10.0;
+        assert_eq!(wrap("Usage bar, Claude plan, Codex plan", 120.0, &measure), ["Usage bar,", "Claude plan,", "Codex plan"]);
+        assert_eq!(wrap("", 120.0, &measure), Vec::<String>::new());
+        let rows = vec![Row::Item { key: 0, label: "x".into(), sub: "aaaa bbbb cccc".into(), swatch: None, icon: "", badge: None }];
+        // Riga larga 108 → descrizione 90: «aaaa bbbb» (90) poi «cccc».
+        let lay = layout(&rows, Rect::new(0.0, 0.0, 116.0, 400.0), 0.0, false, &measure);
+        assert_eq!(lay.rows[0].h, ITEM_H + SUB_LINE_H);
+    }
+
     fn rows() -> Vec<Row> {
         let item = |key: usize, label: &str| Row::Item { key, label: label.into(), sub: String::new(), swatch: None, icon: "", badge: None };
         vec![item(0, "Generali"), Row::Header("Clienti".into()), item(1, "a"), item(2, "b"), Row::Header("Altro".into()), item(5, "c")]
@@ -347,7 +408,7 @@ mod tests {
     #[test]
     fn keys_move_over_items_only() {
         let r = rows();
-        let mut st = ListState::default();
+        let mut st = ListState::editable();
         assert_eq!(st.key(&r, 0x28, false, false, false), ListAct::Select(1));
         assert_eq!(st.key(&r, 0x28, false, false, false), ListAct::Select(2));
         assert_eq!(st.key(&r, 0x28, false, false, false), ListAct::Select(5));
@@ -363,13 +424,19 @@ mod tests {
         assert_eq!(st.key(&r, 0x1B, false, false, false), ListAct::None);
         assert!(st.search.text.is_empty());
         assert_eq!(st.key(&r, 0x1B, false, false, false), ListAct::Close);
+        // Senza «Nuova»/«Elimina»: Ctrl+N e Canc non fanno nulla.
+        let mut plain = ListState::default();
+        assert_eq!(plain.key(&r, 0x4E, true, false, false), ListAct::None);
+        assert_eq!(plain.key(&r, 0x2E, false, false, false), ListAct::None);
+        let m = |s: &str| s.chars().count() as f32 * 7.0;
+        assert!(layout(&r, Rect::new(0.0, 0.0, 240.0, 300.0), 0.0, false, &m).buttons.is_empty());
     }
 
     #[test]
     fn clicks_and_scroll() {
         let r = rows();
         let m = |s: &str| s.chars().count() as f32 * 7.0;
-        let lay = layout(&r, Rect::new(0.0, 0.0, 240.0, 200.0), 0.0, &m);
+        let lay = layout(&r, Rect::new(0.0, 0.0, 240.0, 200.0), 0.0, true, &m);
         let mut st = ListState::default();
         // La riga 2 (voce 1) è dentro l'area visibile; la 3 cade appena sotto.
         let row = lay.rows[2];

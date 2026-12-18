@@ -1987,7 +1987,7 @@ impl Browser {
                 CreateWindowExW(
                     WINDOW_EX_STYLE::default(),
                     w!("SpritzerBrowserWindow"),
-                    w!("spritzer · browser"),
+                    w!("Spritzer · browser"),
                     WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
                     bx,
                     by,
@@ -2002,7 +2002,7 @@ impl Browser {
                 CreateWindowExW(
                     WINDOW_EX_STYLE::default(),
                     w!("SpritzerBrowserWindow"),
-                    w!("spritzer · browser"),
+                    w!("Spritzer · browser"),
                     WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                     CW_USEDEFAULT,
                     CW_USEDEFAULT,

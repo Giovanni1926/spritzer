@@ -38,14 +38,30 @@ impl App {
     /// Pulsante sotto il punto (DIP) e testo (tradotto) del suo tooltip. `None` fuori dai
     /// pulsanti, con un menu o un pannello aperto e durante i trascinamenti.
     fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, String)> {
+        // Popup Cerca (doppio Shift): solo le levette; sotto il popup niente tooltip.
+        if let Some(p) = &self.ff.popup {
+            if self.menu.is_some() {
+                return None;
+            }
+            let texts = ["Maiuscole/minuscole (Alt+C)", "Parola intera (Alt+W)", "Espressione regolare (Alt+R)"];
+            return p.toggle_at(x, y, self.client_dip()).map(|(r, k)| (r, crate::entity::i18n::tr(texts[k]).to_string()));
+        }
+        // Ingranaggio sulle righe della scelta dei workspace (unico tooltip del popup).
+        if self.menu.is_none()
+            && let Some(r) = self.ws_picker.as_ref().and_then(|p| p.gear_hit(x, y))
+        {
+            return Some((r, crate::entity::i18n::tr("Impostazioni del workspace").to_string()));
+        }
         let overlay = self.menu.is_some()
             || self.launcher.is_some()
             || self.ws_picker.is_some()
             || self.settings.is_some()
             || self.usage_panel.is_open()
+            || self.env.open
             || self.browser_errors.is_open()
-            || self.subs.panel.is_open();
-        let dragging = self.selecting.is_some() || self.mouse_forward.is_some() || self.divider_drag.is_some() || self.browser_drag;
+            || self.subs.panel.is_open()
+            || self.iq_rect().is_some_and(|r| r.contains(x, y));
+        let dragging = self.selecting.is_some() || self.mouse_forward.is_some() || self.divider_drag.is_some() || self.browser_drag || self.left_drag;
         if overlay || dragging {
             return None;
         }
@@ -61,6 +77,11 @@ impl App {
         if let Some((r, _)) = self.upload_rect().filter(|(r, _)| r.contains(x, y)) {
             return Some((r, self.upload_tip()));
         }
+        if let Some(b) = self.index_badge().filter(|b| b.rect.contains(x, y)) {
+            // Zona del pulsante a parte, così il suggerimento cambia passando dal testo al pulsante.
+            let zone = b.pause.filter(|p| p.contains(x, y)).unwrap_or(b.rect);
+            return Some((zone, self.index_tip(x, y)));
+        }
         if y < TAB_H {
             // Pulsanti a destra della barra delle tab: stesse zone di `on_click`.
             if x > cw - 34.0 {
@@ -74,6 +95,16 @@ impl App {
             }
             if x > cw - 112.0 {
                 return Some((Rect::new(cw - 112.0, 0.0, 26.0, TAB_H), with_key("Consumo degli agenti", Action::Usage)));
+            }
+            let env = self.env_button_rect();
+            if env.contains(x, y) {
+                let n = self.env_outdated_panes().len();
+                let text = if n > 0 {
+                    crate::entity::i18n::fill("Variabili d'ambiente degli agenti · {} da riavviare", &[&n.to_string()])
+                } else {
+                    tr("Variabili d'ambiente degli agenti").to_string()
+                };
+                return Some((env, text));
             }
             let bar = self.tab_bar();
             // «×» di una tab.
@@ -97,6 +128,10 @@ impl App {
         if let Some((r, text)) = self.explorer.tooltip_at(x, y) {
             return Some((r, text.to_string()));
         }
+        // Righe dell'albero con il nome tagliato dalla larghezza della colonna: il nome intero.
+        if let Some(hit) = self.explorer.tree_tooltip_at(x, y, &|s| self.renderer.etext_width(s)) {
+            return Some(hit);
+        }
         // Colonna sinistra: «+» e «/» nella riga WORKSPACE (o striscia compressa), selettore e «×».
         let l = self.ws_label_rect();
         if self.ws_add_at(x, y) {
@@ -111,6 +146,9 @@ impl App {
             return Some((r, with_key(text, Action::SidebarCollapse)));
         }
         let sel = self.ws_selector_rect();
+        if self.ws_gear_at(x, y) {
+            return Some((self.ws_gear_rect(), tr("Impostazioni del workspace").to_string()));
+        }
         if self.ws_close_at(x, y) {
             let r = Rect::new(sel.x + sel.w - WS_BTN_W - 4.0, sel.y, WS_BTN_W + 4.0, sel.h);
             return Some((r, with_key("Chiudi il workspace", Action::CloseTab)));
@@ -143,6 +181,7 @@ impl App {
             return Some(match btn {
                 HeaderBtn::Close => (header::close_rect(pane), with_key("Chiudi il terminale", Action::ClosePane)),
                 HeaderBtn::Background => (header::bg_rect(pane), tr("Manda in background (resta come tab in alto)").to_string()),
+                HeaderBtn::Restart => (header::restart_rect(pane), tr("Variabili cambiate: riavvia con resume").to_string()),
             });
         }
         None

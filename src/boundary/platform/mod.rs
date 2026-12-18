@@ -5,7 +5,13 @@
 //! - [`gfx`]: `Renderer` (font, metriche cella, frame), `Draw` (primitive in DIP con
 //!   colori `entity::geom::Color`), `Font`, `TextLayout`/`TextRun`.
 //! - [`window`]: `run` (ciclo eventi → `control::input::Handler`), `Window` (ridisegno,
-//!   timer, cattura del mouse, titolo, IME, dialoghi), `mods`.
+//!   timer, cattura del mouse, titolo, IME, dialoghi; finestre secondarie con
+//!   `Window::create_secondary`/`destroy`), `event_window` (finestra dell'evento in gestione), `mods`.
+//!   Docking col mouse: `Window::begin_move_drag` (la finestra segue il mouse col tasto premuto,
+//!   come trascinata per la barra del titolo), `move_client_to`, `set_opacity`,
+//!   `screen_to_client_dip`/`client_dip_to_screen`, `cursor_screen_pos`; lo spostamento di una
+//!   finestra col ciclo del sistema arriva come `Event::MoveStart`, `Event::Moving` (mouse in
+//!   pixel dello schermo) e `Event::MoveEnd { canceled }` (Esc).
 //! - [`pty`]: processi in una pseudo console (`Pty`, `Spawn`, `Job`).
 //! - [`clipboard`]: testo negli appunti.
 //! - [`browser`]: pannello del browser di debug.
@@ -15,8 +21,11 @@
 //!   timeout_ms)` per scaricare risorse.
 //! - [`secrets`]: segreti dell'utente (password delle connessioni SQL) `get`/`set`/`delete`
 //!   in un archivio cifrato del sistema (Gestione credenziali, Keychain, Secret Service).
+//! - [`dpapi`]: `seal(&str) -> Option<String>` / `unseal`: cifra un testo per l'utente corrente
+//!   (base64 del blob DPAPI su Windows; Keychain/libsecret altrove), per i segreti in config.toml.
 //! - [`os`]: processi senza console, albero dei processi (`process_tree`), fuso orario,
-//!   programmi installati, canale degli hook.
+//!   programmi installati, canale degli hook, priorità di CPU bassa del thread corrente
+//!   (`set_low_priority`, per l'indice di ricerca; l'I/O resta a priorità normale).
 //! - [`watch`]: osservatore di una cartella e delle sottocartelle (`watch(dir, callback) ->
 //!   Option<Watch>`, fermato quando `Watch` viene distrutto): percorsi creati, eliminati, rinominati.
 
@@ -24,7 +33,7 @@
 mod win32;
 
 #[cfg(windows)]
-pub use win32::{browser, clipboard, conpty as pty, http, os, render as gfx, sandbox, secrets, sound, watch, window};
+pub use win32::{browser, clipboard, conpty as pty, dpapi, http, os, render as gfx, sandbox, secrets, sound, watch, window};
 
 #[cfg(not(windows))]
 compile_error!(

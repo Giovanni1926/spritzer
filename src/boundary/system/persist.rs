@@ -80,9 +80,12 @@ mod tests {
         let p = temp_file("roundtrip");
         let mut layout = Layout::new(PaneId(1));
         layout.split(PaneId(1), Axis::Vertical, PaneId(2));
+        let mut tab = Tab::new("proj".into(), layout, "C:\\proj".into());
+        tab.settings.encoding = Some("windows-1250".into());
+        tab.settings.file_encodings.insert("src/a.txt".into(), "utf-16le".into());
         let saved = Saved {
             v: VERSION,
-            tabs: vec![Tab::new("proj".into(), layout, "C:\\proj".into())],
+            tabs: vec![tab],
             active: 0,
             sidebar: false,
             sidebar_ui: SidebarState { collapsed: true, ws_folded: false, agents_folded: true, agents_collapsed: true, hidden: false },
@@ -98,6 +101,7 @@ mod tests {
         assert_eq!(back.tabs.len(), 1);
         assert_eq!(back.tabs[0].layout.panes(), vec![PaneId(1), PaneId(2)]);
         assert_eq!((back.tabs[0].name.as_str(), back.tabs[0].cwd.as_str()), ("proj", "C:\\proj"));
+        assert_eq!(back.tabs[0].settings, saved.tabs[0].settings);
         assert!(!back.sidebar);
         assert_eq!(back.sidebar_ui, saved.sidebar_ui);
         assert_eq!(back.panes, saved.panes);
@@ -122,6 +126,7 @@ mod tests {
         std::fs::write(&p, format!(r#"{{"tabs":[{{"name":"a","layout":{layout}}}],"panes":{{"3":{{"cwd":"D:\\x"}}}}}}"#)).unwrap();
         let s = load_from(&p).unwrap();
         assert!(s.sidebar);
+        assert!(s.tabs[0].settings.is_empty(), "layout vecchio senza impostazioni del workspace");
         assert_eq!(s.sidebar_ui, SidebarState::default());
         assert_eq!(s.panes["3"], SavedPane { cwd: "D:\\x".into(), program: Program::Shell });
         let _ = std::fs::remove_dir_all(p.parent().unwrap());

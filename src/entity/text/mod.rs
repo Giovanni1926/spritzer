@@ -1,6 +1,7 @@
 //! Testo dell'editor: buffer con annulla/ripeti, evidenziazione sintattica, parser Markdown, formattatori.
 
 pub mod buffer;
+pub mod encoding;
 pub mod format;
 pub mod markdown;
 pub mod md_view;

@@ -337,6 +337,10 @@ impl App {
     /// Tasto con un caricamento sul pane in primo piano: la tastiera è bloccata, tranne Esc e
     /// Ctrl+C che annullano. `true` se il tasto è stato assorbito.
     pub(super) fn upload_key(&mut self, vk: u16) -> bool {
+        // Con un popup di ricerca aperto la tastiera è sua (Ctrl+C copia, non annulla).
+        if self.finders_open() {
+            return false;
+        }
         let focus = self.tabs[self.active].layout.focus;
         if !self.ssh_upload.active.as_ref().is_some_and(|a| a.pane == focus) {
             return false;

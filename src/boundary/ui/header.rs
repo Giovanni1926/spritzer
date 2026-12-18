@@ -102,6 +102,8 @@ pub enum HeaderBtn {
     Background,
     /// «×»: chiude il terminale.
     Close,
+    /// «⟳» arancione: le variabili degli agenti sono cambiate, riavvia con resume (src/control/app/env_glue.rs).
+    Restart,
 }
 
 fn has_buttons(pane: Rect) -> bool {
@@ -118,6 +120,17 @@ pub fn close_rect(pane: Rect) -> Rect {
 pub fn bg_rect(pane: Rect) -> Rect {
     let c = close_rect(pane);
     Rect::new(c.x - BTN_W, c.y, BTN_W, c.h)
+}
+
+/// Zona del «⟳» (a sinistra del «–»), solo nei terminali con le variabili cambiate.
+pub fn restart_rect(pane: Rect) -> Rect {
+    let b = bg_rect(pane);
+    Rect::new(b.x - BTN_W, b.y, BTN_W, b.h)
+}
+
+/// Sopra il «⟳» di un'intestazione che lo mostra.
+pub fn restart_at(pane: Rect, x: f32, y: f32) -> bool {
+    has_buttons(pane) && restart_rect(pane).contains(x, y)
 }
 
 /// Pulsante dell'intestazione sotto il punto.
@@ -180,6 +193,8 @@ pub struct HeaderView<'a> {
     pub hover: Option<HeaderBtn>,
     /// Riquadro dei terminali in background: (etichette delle piccole tab, indice dell'attiva).
     pub deck: Option<(&'a [String], usize)>,
+    /// Variabili degli agenti cambiate dall'avvio: «⟳» arancione prima del «–».
+    pub restart: bool,
 }
 
 /// Disegna l'intestazione: nome (o piccole tab del riquadro), «–» e «×».
@@ -205,7 +220,16 @@ pub fn draw(d: &mut Draw, t: &Theme, pane: Rect, v: &HeaderView) {
             d.ui_text(glyph, r.x + (r.w - gw) / 2.0, r.y + 1.0, r.w, r.h - 1.0, fg);
         }
     }
-    let end = text_end(pane);
+    let restart = v.restart && has_buttons(pane);
+    if restart {
+        let r = restart_rect(pane);
+        if v.hover == Some(HeaderBtn::Restart) {
+            d.fill(r.x, r.y + 2.0, r.w, r.h - 4.0, hex(if focused { t.mantle } else { t.surface }));
+        }
+        let gw = d.r.ui_text_width("⟳");
+        d.icon("⟳", r.x + (r.w - gw) / 2.0, r.y + 1.0, r.w, r.h - 1.0, hex(t.warn));
+    }
+    let end = if restart { restart_rect(pane).x - 4.0 } else { text_end(pane) };
     let fg = hex(if focused { t.fg } else { t.muted });
     if let (None, Some((labels, active))) = (v.editing, v.deck) {
         d.push_clip(h.x, h.y, (end - h.x).max(0.0), h.h);
@@ -420,6 +444,8 @@ mod tests {
         assert_eq!(button_at(pane, c.x + 2.0, 55.0), Some(HeaderBtn::Close));
         assert_eq!(button_at(pane, b.x + 2.0, 55.0), Some(HeaderBtn::Background));
         assert_eq!(button_at(pane, 150.0, 55.0), None, "sul nome");
+        let rr = restart_rect(pane);
+        assert!(rr.x + rr.w <= b.x && restart_at(pane, rr.x + 2.0, 55.0) && !restart_at(pane, b.x + 2.0, 55.0));
         assert_eq!(button_at(pane, c.x + 2.0, 80.0), None, "sotto l'intestazione");
         assert!(text_end(pane) < b.x);
         // Pane strettissimo: niente pulsanti.

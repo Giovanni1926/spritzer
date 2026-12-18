@@ -18,6 +18,7 @@
 
 mod api_form;
 mod diff;
+mod dock;
 mod editor;
 mod file_ops;
 pub mod git_section;
@@ -28,7 +29,12 @@ mod sql_panel;
 mod sql_complete;
 mod sql_hooks;
 mod sql_schema;
+mod sql_sessions_view;
 mod sql_table_popup;
+pub mod symbol_popup;
+mod search_hooks;
+mod symbol_link;
+pub use symbol_link::SymbolClick;
 
 use crate::entity::doc_tabs::{DocSet, TabKey, Tabs};
 use crate::entity::file_tree as tree;
@@ -46,6 +52,7 @@ use git_section::GitView;
 use sessions_section::{Hit as SessionHit, SessionsView};
 use crate::boundary::system::sessions::SessionInfo;
 use image::ImageViewer;
+pub use dock::FloatOp;
 use std::path::{Path, PathBuf};
 use crate::boundary::platform::window::{Answer, MessageKind, PromptColors, Window, mods};
 
@@ -64,6 +71,18 @@ fn row_h() -> f32 {
     crate::boundary::ui::es(ROW_H)
 }
 
+/// Distanza dal bordo sinistro della colonna all'inizio del nome di una riga dell'albero
+/// (margine, indentazione e ▸/▾), come in `draw_tree`.
+fn name_offset(depth: usize) -> f32 {
+    10.0 + depth as f32 * es(14.0) + es(14.0)
+}
+
+/// Larghezza della colonna che mostra per intero un nome largo `text_w` alla profondità
+/// `depth`: indentazione + icona + testo + margine destro (+ marcatore git).
+fn row_fit_width(depth: usize, text_w: f32, git: bool) -> f32 {
+    name_offset(depth) + text_w + 8.0 + if git { es(16.0) } else { 0.0 } + 4.0
+}
+
 /// Altezza dell'intestazione del pannello alla scala corrente.
 fn panel_header_h() -> f32 {
     crate::boundary::ui::es(PANEL_HEADER_H)
@@ -78,6 +97,15 @@ const STRIP_GAP: f32 = 2.0;
 const STRIP_MORE_W: f32 = 48.0;
 /// Id delle voci del menu «» N» (più l'indice della tab), lontani da quelli di Modulo e SQL.
 const TAB_MENU_ID: u32 = 0x7AB0_0000;
+/// Id del menu delle codifiche (barra di stato dell'editor): «Riapri con codifica» + indice in
+/// [`Encoding::all`](crate::entity::text::encoding::Encoding::all), «Salva con codifica» + `ENC_SAVE` + indice.
+const ENC_MENU_ID: u32 = 0x7AC0_0000;
+const ENC_SAVE: u32 = 0x100;
+/// Id delle voci del menu della tab (tasto destro): «Apri a lato» e «Chiudi», più l'indice.
+const TAB_SIDE_ID: u32 = 0x7AB1_0000;
+const TAB_CLOSE_ID: u32 = 0x7AB2_0000;
+/// «Stacca in una finestra» nel menu della tab, più l'indice.
+const TAB_DETACH_ID: u32 = 0x7AB3_0000;
 
 /// Documento di una tab non a vista: lo stato resta intero (testo, annulla, vista, Modulo,
 /// pannello SQL e risultati); dell'editor si liberano solo le cache ([`Editor::park`]).
@@ -127,6 +155,30 @@ impl Doc {
 struct Parked {
     key: TabKey,
     doc: Doc,
+}
+
+/// Gruppo di documenti del pannello diviso (due colonne affiancate, ognuna con la sua barra di
+/// tab): gli stessi campi che l'explorer ha per il gruppo attivo. Il gruppo non attivo sta in
+/// [`Explorer::other`]; per agire su di esso lo si scambia con l'attivo
+/// ([`Explorer::swap_groups`]) e poi si scambia di nuovo.
+#[derive(Default)]
+struct Group {
+    editor: Option<Editor>,
+    image: Option<ImageViewer>,
+    diff: Option<DiffView>,
+    tabs: Tabs,
+    parked: Vec<Parked>,
+}
+
+impl Group {
+    /// C'è un documento a vista.
+    fn shown(&self) -> bool {
+        self.editor.is_some() || self.image.is_some() || self.diff.is_some()
+    }
+
+    fn is_empty(&self) -> bool {
+        !self.shown() && self.tabs.is_empty()
+    }
 }
 
 /// Segno del tipo di documento sulla tab (`crate::boundary::ui::icons::DocGlyph`).
@@ -209,6 +261,8 @@ enum StripHit {
     Tab(usize),
     Close(usize),
     More(Rect),
+    /// Pulsante «Stacca in una finestra» / «Riattacca» (src/boundary/ui/explorer/dock.rs).
+    Dock(Rect),
     Empty,
 }
 
@@ -232,7 +286,10 @@ fn confirm_editor(win: Option<Window>, theme: &'static Theme, e: &mut Editor) ->
         return false;
     }
     if r == Answer::Yes && let Err(err) = e.save() {
-        message(win, theme, &err, MessageKind::Error);
+        // Errore vuoto: il motivo è già nella barra di stato dell'editor.
+        if !err.is_empty() {
+            message(win, theme, &err, MessageKind::Error);
+        }
         return false;
     }
     true
@@ -273,12 +330,19 @@ enum Drag {
     Sql,
     /// Bordo sinistro dell'explorer del database (lo gestisce `sql_schema`).
     Schema,
+    /// Bordo sinistro o divisore dell'analisi delle sessioni SQL (`sql_sessions_view`).
+    SqlSessions,
     /// Pressione su una riga dell'albero: può diventare un trascinamento (`row_drag`).
     Row,
     /// Selezione o pollice nell'anteprima Markdown (lo gestisce `preview`).
     Preview,
     /// Selezione nel popup della struttura di una tabella (`sql_table_popup`).
     TablePopup,
+    /// Divisore fra i due gruppi del pannello diviso.
+    Split,
+    /// Pressione su una tab dei documenti della finestra principale: portata lontano dalla barra
+    /// si stacca in una finestra (`dock.rs`, [`crate::entity::doc_tabs::tears_off`]).
+    Tab,
 }
 
 /// Azione della sezione SESSIONI da eseguire in `App` (aprire terminali è compito suo).
@@ -355,6 +419,14 @@ pub struct Explorer {
     /// Zoom del render dei file (`Ctrl+=`/`Ctrl+-`/`Ctrl+0` col pannello attivo): scala
     /// editor e anteprima; il visualizzatore lo applica alla dimensione dell'immagine.
     zoom: f32,
+    /// Codifica dei file senza BOM che non sono UTF-8 valido (impostazioni dell'editor).
+    default_encoding: crate::entity::text::encoding::Encoding,
+    /// Codifiche ricordate per file nel workspace attivo (percorso assoluto normalizzato con
+    /// `workspace_settings::norm_path` → codifica); vincono sul rilevamento all'apertura.
+    file_encodings: std::collections::HashMap<String, crate::entity::text::encoding::Encoding>,
+    /// Codifica scelta dall'utente per un file (`None` = coincide con quella rilevata, da
+    /// dimenticare): `control` la salva nel workspace con [`Explorer::take_encoding_choice`].
+    encoding_choice: Option<(PathBuf, Option<crate::entity::text::encoding::Encoding>)>,
     /// Tema corrente (per i dialoghi modali dell'explorer nei colori dell'app).
     theme: &'static Theme,
     /// Frazione dello spazio orizzontale (editor + pane) occupata dall'editor; in config.
@@ -397,9 +469,10 @@ pub struct Explorer {
     menu: Option<(Menu, f32, f32)>,
     /// Sezione `[sql]` di `config.toml` (connessioni dei file `.sql`), aggiornata da `App`.
     sql_cfg: crate::entity::sql::SqlConfig,
-    /// Explorer del database a destra dei file `.sql` e completamento dei nomi (`sql_schema.rs`,
-    /// `sql_complete.rs`, agganci in `sql_hooks.rs`).
+    /// Explorer del database a destra dei file `.sql`, analisi delle sessioni e completamento dei
+    /// nomi (`sql_schema.rs`, `sql_sessions_view.rs`, `sql_complete.rs`, agganci in `sql_hooks.rs`).
     schema: sql_schema::SchemaView,
+    sql_sessions: sql_sessions_view::SqlSessionsView,
     complete: Option<sql_complete::Popup>,
     /// Il completamento aspetta rami del catalogo in lettura: posizione del cursore e catalogo da
     /// cui è stato calcolato (si rifà quando cambia, se il cursore è ancora lì).
@@ -411,6 +484,8 @@ pub struct Explorer {
     /// e parola sotto il mouse con `Ctrl` premuto.
     table_popup: Option<sql_table_popup::TablePopup>,
     ctrl_link: Option<sql_table_popup::CtrlLink>,
+    /// Identificatore di codice sotto il mouse con `Ctrl` premuto (`symbol_link.rs`).
+    sym_link: Option<symbol_link::SymbolLink>,
     /// Console momentanee messe via (non in una tab: cambio di workspace): restano in memoria
     /// finché l'app è aperta, si riprendono dal menu «Strumenti» o tornando al workspace in cui
     /// erano aperte.
@@ -419,8 +494,31 @@ pub struct Explorer {
     /// `editor`/`image`/`diff`, gli altri in `parked`.
     tabs: Tabs,
     parked: Vec<Parked>,
+    /// Pannello diviso in due colonne: il gruppo non attivo (l'attivo è nei campi `editor`,
+    /// `image`, `diff`, `tabs`, `parked`). `None` = una colonna sola.
+    other: Option<Box<Group>>,
+    /// Il gruppo attivo è la colonna destra.
+    active_right: bool,
+    /// Frazione della colonna sinistra nel pannello diviso.
+    split_frac: f32,
+    /// Si sta disegnando il gruppo non attivo (niente explorer del database accanto).
+    drawing_other: bool,
     /// Numeri progressivi delle console (per tipo).
     console_numbers: crate::entity::console::Numbering,
+    /// Documenti staccati in finestre a sé (`dock.rs`).
+    floats: Vec<dock::Floating>,
+    /// I campi del gruppo attivo sono quelli di una finestra staccata (dentro `with_floating`).
+    in_float: bool,
+    /// Chieste: «Stacca in una finestra» (lo esegue `App`), «Riattacca» (finita la gestione
+    /// dell'evento della finestra staccata).
+    detach_req: bool,
+    reattach_req: bool,
+    /// Tab trascinata fuori dalla barra: l'`App` la stacca in una finestra che segue il mouse.
+    tear_req: bool,
+    /// Finestra staccata trascinata sul pannello: zona di rilascio sotto il mouse (si disegna).
+    dock_target: Option<crate::entity::doc_tabs::DropZone>,
+    /// Operazioni sulle finestre staccate da far eseguire all'`App`.
+    float_ops: Vec<FloatOp>,
 }
 
 /// Messaggio modale sulla finestra principale, nei colori del tema (`Cancel` se non c'è ancora
@@ -440,6 +538,9 @@ impl Explorer {
             image: None,
             diff: None,
             zoom: 1.0,
+            default_encoding: crate::entity::text::encoding::Encoding::fallback_default(),
+            file_encodings: std::collections::HashMap::new(),
+            encoding_choice: None,
             theme,
             editor_frac: if editor_frac > 0.05 && editor_frac < 0.95 { editor_frac } else { DEFAULT_EDITOR_FRAC },
             cols: Columns::default(),
@@ -464,15 +565,28 @@ impl Explorer {
             menu: None,
             sql_cfg: Default::default(),
             schema: Default::default(),
+            sql_sessions: Default::default(),
             complete: None,
             complete_wait: None,
             def_wait: None,
             table_popup: None,
             ctrl_link: None,
+            sym_link: None,
             consoles: Vec::new(),
             console_numbers: Default::default(),
             tabs: Tabs::default(),
             parked: Vec::new(),
+            other: None,
+            active_right: false,
+            split_frac: 0.5,
+            drawing_other: false,
+            floats: Vec::new(),
+            in_float: false,
+            detach_req: false,
+            reattach_req: false,
+            tear_req: false,
+            dock_target: None,
+            float_ops: Vec::new(),
         }
     }
 
@@ -491,11 +605,11 @@ impl Explorer {
     /// richieste `.http`, console, fogli SQL) prende tutto lo spazio; `editor_frac` non si tocca,
     /// così col ritorno di un terminale riprende la larghezza di prima.
     fn fills(&self, free_w: Option<f32>) -> Option<f32> {
-        free_w.filter(|_| self.editor.is_some() || self.image.is_some() || self.diff.is_some())
+        free_w.filter(|_| self.has_docs())
     }
 
     fn editor_w(&self, avail: f32, free_w: Option<f32>) -> f32 {
-        if !self.visible || (self.editor.is_none() && self.image.is_none() && self.diff.is_none()) || avail <= 0.0 {
+        if !self.visible || !self.has_docs() || avail <= 0.0 {
             return 0.0;
         }
         if let Some(w) = self.fills(free_w) {
@@ -521,7 +635,12 @@ impl Explorer {
     }
 
     pub fn editor_open(&self) -> bool {
-        self.visible && (self.editor.is_some() || self.image.is_some() || self.diff.is_some())
+        self.visible && self.has_docs()
+    }
+
+    /// C'è un documento a vista nel gruppo attivo o nell'altro (pannello diviso).
+    fn has_docs(&self) -> bool {
+        self.editor.is_some() || self.image.is_some() || self.diff.is_some() || self.other.as_ref().is_some_and(|g| g.shown())
     }
 
     /// Zoom del render dei file (1 = 100%).
@@ -531,6 +650,32 @@ impl Explorer {
 
     pub fn set_zoom(&mut self, z: f32) {
         self.zoom = z.clamp(0.5, 3.0);
+    }
+
+    pub fn default_encoding(&self) -> crate::entity::text::encoding::Encoding {
+        self.default_encoding
+    }
+
+    pub fn set_default_encoding(&mut self, enc: crate::entity::text::encoding::Encoding) {
+        self.default_encoding = enc;
+    }
+
+    /// Codifiche ricordate per file nel workspace attivo (chiave: `workspace_settings::norm_path`
+    /// del percorso assoluto).
+    pub fn set_file_encodings(&mut self, map: std::collections::HashMap<String, crate::entity::text::encoding::Encoding>) {
+        self.file_encodings = map;
+    }
+
+    /// Codifica ricordata per `path`, se c'è.
+    fn file_encoding(&self, path: &Path) -> Option<crate::entity::text::encoding::Encoding> {
+        let key = crate::entity::workspace_settings::norm_path(&path.to_string_lossy());
+        self.file_encodings.get(&key).copied()
+    }
+
+    /// Codifica scelta dall'ultimo «Riapri/Salva con codifica» riuscito: (file, codifica da
+    /// ricordare; `None` = è quella rilevata in automatico, da dimenticare).
+    pub fn take_encoding_choice(&mut self) -> Option<(PathBuf, Option<crate::entity::text::encoding::Encoding>)> {
+        self.encoding_choice.take()
     }
 
     /// L'editor ha la tastiera?
@@ -560,6 +705,15 @@ impl Explorer {
         }
         self.blur();
         true
+    }
+
+    /// Il fuoco passa a un terminale per altra via (tastiera, tab, workspace): editor e albero
+    /// rilasciano la tastiera, cosi Ctrl+S / Ctrl+X vanno al terminale e non al file.
+    pub fn release_keyboard(&mut self) {
+        self.tree_focus = false;
+        if self.focus {
+            self.blur();
+        }
     }
 
     fn blur(&mut self) {
@@ -605,12 +759,27 @@ impl Explorer {
 
     /// Voce scelta nel menu aperto dal Modulo (o dalla barra SQL).
     pub fn form_menu(&mut self, id: u32) {
+        // Menu della tab (tasto destro): Apri a lato / Sposta nell'altro gruppo, Chiudi.
+        if let Some(i) = id.checked_sub(TAB_SIDE_ID).map(|i| i as usize).filter(|i| *i < self.tabs.len()) {
+            self.activate_tab(i);
+            self.open_to_side();
+            return;
+        }
+        if let Some(i) = id.checked_sub(TAB_CLOSE_ID).map(|i| i as usize).filter(|i| *i < self.tabs.len()) {
+            self.close_tab_at(i);
+            return;
+        }
+        if let Some(i) = id.checked_sub(TAB_DETACH_ID).map(|i| i as usize).filter(|i| *i < self.tabs.len()) {
+            self.activate_tab(i);
+            self.detach_req = true;
+            return;
+        }
         // Menu «» N» della barra delle tab.
         if let Some(i) = id.checked_sub(TAB_MENU_ID).map(|i| i as usize).filter(|i| *i < self.tabs.len()) {
             self.activate_tab(i);
             return;
         }
-        if self.schema_menu(id) {
+        if self.schema_menu(id) || self.encoding_menu_chosen(id) {
             return;
         }
         let Some(e) = self.editor.as_mut() else { return };
@@ -629,12 +798,9 @@ impl Explorer {
         if let Some(p) = self.editor.as_mut().and_then(|e| e.sql.as_deref_mut()) {
             p.poll();
         }
-        // Anche le query lanciate da tab non a vista (o da console messe via) finiscono.
-        let parked = self.parked.iter_mut().filter_map(|p| match &mut p.doc {
-            Doc::Editor(e) => Some(&mut **e),
-            _ => None,
-        });
-        for e in parked.chain(self.consoles.iter_mut()) {
+        // Anche le query lanciate da tab non a vista, dall'altro gruppo del pannello diviso (o da
+        // console messe via) finiscono.
+        for e in self.background_editors() {
             if let Some(p) = e.sql.as_deref_mut() {
                 p.poll();
             }
@@ -642,6 +808,12 @@ impl Explorer {
         self.completion_arrived();
         self.definition_arrived();
         self.table_popup_arrived();
+        self.sql_sessions_arrived();
+        // Completamento e struttura delle tabelle chiesti da una finestra staccata.
+        self.each_floating(|s| {
+            s.completion_arrived();
+            s.table_popup_arrived();
+        });
     }
 
     /// Esegue l'istruzione sotto il cursore, la selezione o (`all`) tutto il file `.sql` sulla
@@ -791,16 +963,26 @@ impl Explorer {
         Some((m, x, y))
     }
 
+    /// Editor che non sono quello a vista nel gruppo attivo: tab non a vista, tutto l'altro gruppo
+    /// del pannello diviso e console messe via.
+    fn background_editors(&mut self) -> impl Iterator<Item = &mut Editor> {
+        fn ed(p: &mut Parked) -> Option<&mut Editor> {
+            match &mut p.doc {
+                Doc::Editor(e) => Some(&mut **e),
+                _ => None,
+            }
+        }
+        let other = self.other.as_deref_mut().into_iter().flat_map(|g| g.editor.iter_mut().chain(g.parked.iter_mut().filter_map(ed)));
+        let floats = self.floats.iter_mut().flat_map(|f| f.group.editor.iter_mut().chain(f.group.parked.iter_mut().filter_map(ed)));
+        self.parked.iter_mut().filter_map(ed).chain(other).chain(self.consoles.iter_mut()).chain(floats)
+    }
+
     /// Una risposta dell'API explorer è arrivata (`Wake::Api`).
     pub fn on_api_reply(&mut self) {
         if let Some(f) = self.editor.as_mut().and_then(|e| e.form.as_deref_mut()) {
             f.on_reply();
         }
-        let parked = self.parked.iter_mut().filter_map(|p| match &mut p.doc {
-            Doc::Editor(e) => Some(&mut **e),
-            _ => None,
-        });
-        for e in parked.chain(self.consoles.iter_mut()) {
+        for e in self.background_editors() {
             if let Some(f) = e.form.as_deref_mut() {
                 f.on_reply();
             }
@@ -811,7 +993,7 @@ impl Explorer {
 
     /// Il punto è in una delle aree dell'explorer (albero, editor, git)?
     fn own(&self, x: f32, y: f32) -> bool {
-        self.panel_rect().is_some_and(|r| r.contains(x, y)) || self.tree_col().contains(x, y) || self.git_rect().contains(x, y)
+        self.full_panel_rect().is_some_and(|r| r.contains(x, y)) || self.tree_col().contains(x, y) || self.git_rect().contains(x, y)
     }
 
     /// Colonna dell'albero: in basso nella colonna di sinistra, sotto la sezione workspace.
@@ -833,9 +1015,40 @@ impl Explorer {
         })
     }
 
-    /// Il pannello apre a destra della colonna di sinistra (l'albero resta a vista accanto).
+    /// Colonna del gruppo attivo: col pannello diviso la sua metà (sinistra o destra), altrimenti
+    /// tutto il pannello. Barra delle tab, documento ed explorer del database stanno qui dentro.
     fn panel_rect(&self) -> Option<Rect> {
-        if self.editor.is_none() && self.image.is_none() && self.diff.is_none() {
+        let full = self.full_panel_rect()?;
+        if self.other.is_none() {
+            return Some(full);
+        }
+        let (l, _, r) = crate::entity::doc_tabs::split_columns(full, self.split_frac);
+        Some(if self.active_right { r } else { l })
+    }
+
+    /// Colonna del gruppo non attivo del pannello diviso.
+    fn other_rect(&self) -> Option<Rect> {
+        self.other.as_ref()?;
+        let (l, _, r) = crate::entity::doc_tabs::split_columns(self.full_panel_rect()?, self.split_frac);
+        Some(if self.active_right { l } else { r })
+    }
+
+    /// Divisore trascinabile fra le due colonne del pannello diviso.
+    fn divider_rect(&self) -> Option<Rect> {
+        self.other.as_ref()?;
+        let (_, d, _) = crate::entity::doc_tabs::split_columns(self.full_panel_rect()?, self.split_frac);
+        Some(d)
+    }
+
+    /// Il punto è nella colonna del gruppo non attivo.
+    fn in_other(&self, x: f32, y: f32) -> bool {
+        self.other_rect().is_some_and(|r| r.contains(x, y))
+    }
+
+    /// Il pannello apre a destra della colonna di sinistra (l'albero resta a vista accanto): tutte
+    /// e due le colonne, se diviso.
+    fn full_panel_rect(&self) -> Option<Rect> {
+        if !self.has_docs() {
             return None;
         }
         let c = self.cols;
@@ -919,7 +1132,7 @@ impl Explorer {
         if self.fills(self.cols.free_w).is_some() {
             return None;
         }
-        let e = self.panel_rect()?;
+        let e = self.full_panel_rect()?;
         Some(Rect::new(e.x + e.w - 3.0, e.y, 7.0, e.h))
     }
 
@@ -971,9 +1184,11 @@ impl Explorer {
     /// linea; le console vanno fra quelle messe via (l'albero e la sezione git si aggiornano col
     /// prossimo workspace).
     pub fn close_documents(&mut self) {
+        self.reattach_all();
         self.creating = None;
         self.renaming = None;
         self.blur();
+        self.unsplit();
         self.rekey();
         let keys = self.tabs.items().to_vec();
         self.remove_keys(&keys);
@@ -995,6 +1210,21 @@ impl Explorer {
     /// Tutte le tab aperte (documenti con la loro vista, nell'ordine della barra) e quella a
     /// vista: le ricorda il workspace che si lascia.
     pub fn doc_set(&mut self) -> DocSet {
+        // I documenti staccati tornano nel pannello: il workspace li ricorda come tab.
+        self.reattach_all();
+        let mine = self.group_doc_set();
+        let Some(theirs) = self.with_other(Self::group_doc_set) else { return mine };
+        // Pannello diviso: prima le tab della colonna sinistra, a vista quella del gruppo attivo.
+        let (first, second) = if self.active_right { (theirs, mine) } else { (mine, theirs) };
+        let n = first.docs.len();
+        let active = if self.active_right { second.active.map(|i| i + n) } else { first.active };
+        let mut docs = first.docs;
+        docs.extend(second.docs);
+        DocSet { docs, active }
+    }
+
+    /// Tab del gruppo attivo come in [`Explorer::doc_set`].
+    fn group_doc_set(&mut self) -> DocSet {
         self.rekey();
         let act = self.tabs.active();
         let mut set = DocSet::default();
@@ -1014,13 +1244,14 @@ impl Explorer {
     /// ancora; le console fra quelle messe via) e rimette a vista quella che lo era, senza
     /// prendere la tastiera. `root` è la cartella del workspace.
     pub fn restore_docs(&mut self, set: &DocSet, root: &Path) {
-        self.rekey();
-        let (todo, active) = crate::entity::doc_tabs::restore_plan(self.tabs.items(), set);
+        self.reattach_all();
+        self.rekey_all();
+        let (todo, active) = crate::entity::doc_tabs::restore_plan(&self.all_keys(), set);
         for d in todo {
             self.restore_doc(d, root);
         }
-        if let Some(i) = active.and_then(|k| self.tabs.position(&k)) {
-            self.activate_tab(i);
+        if let Some(k) = active {
+            self.reveal_tab(&k);
         }
         self.blur();
     }
@@ -1029,8 +1260,9 @@ impl Explorer {
     /// console si mettono via), dopo aver chiesto se salvare quelle modificate. false =
     /// annullato (nessuna tab toccata).
     pub fn put_away_outside(&mut self, root: &Path) -> bool {
-        self.rekey();
-        let keys = crate::entity::doc_tabs::outside(self.tabs.items(), root);
+        self.reattach_all();
+        self.rekey_all();
+        let keys = crate::entity::doc_tabs::outside(&self.all_keys(), root);
         if keys.is_empty() {
             return true;
         }
@@ -1050,8 +1282,10 @@ impl Explorer {
     /// Chiede se salvare ogni tab modificata (prima di chiudere il workspace o l'app). false =
     /// annullato.
     pub fn confirm_all(&mut self) -> bool {
-        self.rekey();
-        let keys = self.tabs.items().to_vec();
+        // Prima di chiudere workspace o app i documenti staccati tornano nel pannello principale.
+        self.reattach_all();
+        self.rekey_all();
+        let keys = self.all_keys();
         self.confirm_keys(&keys)
     }
 
@@ -1085,6 +1319,126 @@ impl Explorer {
             Doc::Image(v) => self.image = Some(v),
             Doc::Diff(v) => self.diff = Some(v),
         }
+    }
+
+    // ---------- vista divisa (due gruppi affiancati) ----------
+
+    /// Scambia il gruppo attivo con l'altro del pannello diviso (senza l'altro non fa nulla).
+    fn swap_groups(&mut self) {
+        let Some(g) = self.other.as_deref_mut() else { return };
+        std::mem::swap(&mut self.editor, &mut g.editor);
+        std::mem::swap(&mut self.image, &mut g.image);
+        std::mem::swap(&mut self.diff, &mut g.diff);
+        std::mem::swap(&mut self.tabs, &mut g.tabs);
+        std::mem::swap(&mut self.parked, &mut g.parked);
+        self.active_right = !self.active_right;
+    }
+
+    /// Esegue `f` sul gruppo non attivo (lo scambia con l'attivo e poi lo rimette); `None` se il
+    /// pannello non è diviso.
+    fn with_other<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
+        self.other.as_ref()?;
+        self.swap_groups();
+        let r = f(self);
+        self.swap_groups();
+        Some(r)
+    }
+
+    /// Rende attivo il gruppo non attivo (click nella sua colonna, file già aperto lì): popup e
+    /// righe in linea del gruppo lasciato si chiudono.
+    fn focus_other(&mut self) {
+        if self.other.is_none() {
+            return;
+        }
+        self.close_completion();
+        self.table_popup = None;
+        self.ctrl_link = None;
+        self.creating = None;
+        self.renaming = None;
+        if let Some(e) = self.editor.as_mut() {
+            e.commit_form();
+        }
+        self.swap_groups();
+        self.rekey();
+    }
+
+    /// Un gruppo del pannello diviso è rimasto senza tab: il pannello torna a una colonna sola,
+    /// con il gruppo che resta.
+    fn normalize_split(&mut self) {
+        let Some(other_empty) = self.other.as_ref().map(|g| g.is_empty()) else { return };
+        let here_empty = self.active_slot_key().is_none() && self.tabs.is_empty();
+        if here_empty {
+            self.swap_groups();
+        } else if !other_empty {
+            return;
+        }
+        self.other = None;
+        self.active_right = false;
+    }
+
+    /// Riunisce i due gruppi in uno: le tab dell'altro in fondo, tutti i documenti restano aperti.
+    fn unsplit(&mut self) {
+        self.rekey();
+        self.with_other(|s| {
+            s.rekey();
+            s.park_active();
+        });
+        let Some(g) = self.other.take() else { return };
+        let Group { tabs, parked, .. } = *g;
+        for k in tabs.items() {
+            self.tabs.append(k.clone());
+        }
+        self.parked.extend(parked);
+        self.active_right = false;
+        if self.active_slot_key().is_none() {
+            self.show_tab_active();
+        }
+    }
+
+    /// Chiavi delle tab dei due gruppi (prima l'attivo).
+    fn all_keys(&self) -> Vec<TabKey> {
+        let mut keys = self.tabs.items().to_vec();
+        if let Some(g) = &self.other {
+            keys.extend(g.tabs.items().iter().cloned());
+        }
+        keys
+    }
+
+    /// Allinea le tab di tutti e due i gruppi ([`Explorer::rekey`]).
+    fn rekey_all(&mut self) {
+        self.rekey();
+        self.with_other(Self::rekey);
+    }
+
+    /// «Apri a lato» (`open-to-side`, Ctrl+\, menu della tab): sposta il documento a vista
+    /// nell'altro gruppo del pannello diviso, creandolo sul lato opposto se non c'è; il documento
+    /// non si chiude né si salva. Il gruppo rimasto vuoto si toglie (il pannello torna a una
+    /// colonna). Con un solo documento e nessuna divisione non fa nulla.
+    pub fn open_to_side(&mut self) {
+        self.rekey();
+        if self.other.is_none() && self.tabs.len() < 2 {
+            return;
+        }
+        let Some(mut d) = self.take_active() else { return };
+        if let Doc::Editor(e) = &mut d {
+            e.commit_form();
+        }
+        self.close_completion();
+        self.table_popup = None;
+        self.ctrl_link = None;
+        self.creating = None;
+        self.renaming = None;
+        let g = self.other.get_or_insert_with(Box::default);
+        crate::entity::doc_tabs::move_active(&mut self.tabs, &mut g.tabs);
+        self.show_tab_active();
+        self.swap_groups();
+        // Nel gruppo di arrivo la tab nuova è già l'attiva: il documento che era a vista va fra
+        // quelli non a vista (senza `rekey`, che lo rimetterebbe nella tab attiva).
+        self.park_active();
+        self.show_doc(d);
+        self.normalize_split();
+        self.focus = true;
+        self.drag = Drag::None;
     }
 
     /// Allinea le tab ai documenti: chiavi dei documenti rinominati, spostati o salvati come
@@ -1177,6 +1531,14 @@ impl Explorer {
     /// Se la tab `k` è aperta la porta a vista. true se c'era.
     fn reveal_tab(&mut self, k: &TabKey) -> bool {
         self.rekey();
+        // Aperto nell'altro gruppo del pannello diviso: si va lì (nessun doppione).
+        if self.tabs.position(k).is_none() && self.other.as_ref().is_some_and(|g| g.tabs.position(k).is_some()) {
+            self.focus_other();
+        }
+        // Aperto in una finestra staccata: si porta davanti quella.
+        if self.tabs.position(k).is_none() && self.raise_floating_with(k) {
+            return true;
+        }
         let Some(i) = self.tabs.position(k) else { return false };
         self.activate_tab(i);
         true
@@ -1225,6 +1587,11 @@ impl Explorer {
 
     /// Chiede se salvare i documenti modificati delle tab `keys` (le console no). false = annullato.
     fn confirm_keys(&mut self, keys: &[TabKey]) -> bool {
+        self.confirm_keys_here(keys) && self.with_other(|s| s.confirm_keys_here(keys)).unwrap_or(true) && self.all_floating(|s| s.confirm_keys_here(keys))
+    }
+
+    /// [`Explorer::confirm_keys`] nel solo gruppo attivo.
+    fn confirm_keys_here(&mut self, keys: &[TabKey]) -> bool {
         let (win, theme) = (self.win, self.theme);
         let shown = self.active_slot_key();
         for k in keys {
@@ -1243,6 +1610,14 @@ impl Explorer {
 
     /// Chiude le tab `keys` senza chiedere; le console vanno fra quelle messe via.
     fn remove_keys(&mut self, keys: &[TabKey]) {
+        self.remove_keys_here(keys);
+        self.with_other(|s| s.remove_keys_here(keys));
+        self.normalize_split();
+        self.each_floating(|s| s.remove_keys_here(keys));
+    }
+
+    /// [`Explorer::remove_keys`] nel solo gruppo attivo.
+    fn remove_keys_here(&mut self, keys: &[TabKey]) {
         let mut gone = Vec::new();
         let mut i = 0;
         while i < self.parked.len() {
@@ -1273,7 +1648,17 @@ impl Explorer {
     }
 
     /// Tab dei documenti su file (non le console) che stanno dentro `path` o lo sono.
-    fn keys_inside(&self, path: &Path) -> Vec<TabKey> {
+    fn keys_inside(&mut self, path: &Path) -> Vec<TabKey> {
+        let mut keys = self.keys_inside_here(path);
+        keys.extend(self.with_other(|s| s.keys_inside_here(path)).unwrap_or_default());
+        let mut more = Vec::new();
+        self.each_floating(|s| more.extend(s.keys_inside_here(path)));
+        keys.extend(more);
+        keys
+    }
+
+    /// [`Explorer::keys_inside`] nel solo gruppo attivo.
+    fn keys_inside_here(&self, path: &Path) -> Vec<TabKey> {
         let inside = |f: Option<&Path>| f.is_some_and(|f| crate::entity::file_ops::is_inside(f, path));
         let mut out: Vec<TabKey> = self.parked.iter().filter(|p| inside(p.doc.file())).map(|p| p.key.clone()).collect();
         let shown = self.editor.as_ref().and_then(|e| e.file()).or(self.image.as_ref().map(|v| v.path.as_path())).or(self.diff.as_ref().map(|v| v.path.as_path()));
@@ -1288,6 +1673,13 @@ impl Explorer {
     /// Un file o una cartella è passato da `from` a `to` (rinomina, spostamento): i documenti
     /// aperti che vi stanno seguono il nuovo percorso.
     fn rebase_docs(&mut self, from: &Path, to: &Path) {
+        self.rebase_docs_here(from, to);
+        self.with_other(|s| s.rebase_docs_here(from, to));
+        self.each_floating(|s| s.rebase_docs_here(from, to));
+    }
+
+    /// [`Explorer::rebase_docs`] nel solo gruppo attivo.
+    fn rebase_docs_here(&mut self, from: &Path, to: &Path) {
         use crate::entity::file_ops::rebase;
         let fix = |p: &mut PathBuf| {
             if let Some(n) = rebase(p, from, to) {
@@ -1358,8 +1750,10 @@ impl Explorer {
     fn strip_layout(&self, infos: &[TabInfo]) -> Option<(Rect, StripLayout)> {
         let s = self.strip_rect()?;
         let widths: Vec<f32> = infos.iter().map(|i| tab_w(&i.title)).collect();
-        // Il bordo destro del pannello ha il grip del ridimensionamento.
-        let avail = (s.w - 10.0).max(0.0);
+        // Il bordo destro del pannello ha il grip del ridimensionamento, poi il pulsante
+        // «Stacca» / «Riattacca».
+        let dock = self.dock_button().map_or(0.0, |r| r.w + 4.0);
+        let avail = (s.w - 10.0 - dock).max(0.0);
         let active = self.tabs.active().unwrap_or(0);
         let (shown, overflow) = crate::entity::doc_tabs::fit_tabs(&widths, active, avail, STRIP_GAP, STRIP_MORE_W);
         let x0 = s.x + 4.0;
@@ -1393,13 +1787,23 @@ impl Explorer {
         if let Some((r, _)) = l.more.filter(|(r, _)| r.contains(x, y)) {
             return Some(StripHit::More(r));
         }
+        if let Some(r) = self.dock_button().filter(|r| r.contains(x, y)) {
+            return Some(StripHit::Dock(r));
+        }
         Some(StripHit::Empty)
     }
 
     /// Click sulla barra delle tab: passa alla tab, la chiude o apre il menu con tutte.
     fn click_strip(&mut self, hit: StripHit) {
         match hit {
-            StripHit::Tab(i) => self.activate_tab(i),
+            StripHit::Tab(i) => {
+                self.activate_tab(i);
+                // Nella finestra principale la tab si può trascinare fuori (docking col mouse).
+                if !self.in_float {
+                    self.drag = Drag::Tab;
+                    self.capture();
+                }
+            }
             StripHit::Close(i) => self.close_tab_at(i),
             StripHit::More(r) => {
                 let act = self.tabs.active();
@@ -1415,12 +1819,14 @@ impl Explorer {
                     .collect();
                 self.menu = Some((Menu { items }, r.x, r.y + r.h));
             }
+            StripHit::Dock(_) => self.dock_click(),
             StripHit::Empty => self.focus = true,
         }
     }
 
     /// Click centrale: sopra una tab dei documenti la chiude. true se il punto è della barra.
     pub fn middle_click(&mut self, x: f32, y: f32) -> bool {
+        self.strip_of_other(x, y);
         match self.strip_hit(x, y) {
             Some(StripHit::Tab(i) | StripHit::Close(i)) => {
                 self.close_tab_at(i);
@@ -1429,6 +1835,29 @@ impl Explorer {
             Some(_) => true,
             None => false,
         }
+    }
+
+    /// Tasto destro su una tab dei documenti: il suo menu («Apri a lato», o «Sposta nell'altro
+    /// gruppo» col pannello diviso, e «Chiudi»); le voci tornano a [`Explorer::form_menu`].
+    /// `None` fuori dalle tab.
+    pub fn tab_context_menu(&mut self, x: f32, y: f32) -> Option<(Menu, f32, f32)> {
+        if !self.visible {
+            return None;
+        }
+        self.strip_of_other(x, y);
+        let i = match self.strip_hit(x, y)? {
+            StripHit::Tab(i) | StripHit::Close(i) => i,
+            _ => return None,
+        };
+        self.close_completion();
+        self.focus = true;
+        let label = if self.other.is_some() { "Sposta nell'altro gruppo" } else { "Apri a lato" };
+        let side = MenuItem::new(TAB_SIDE_ID + i as u32, label).shortcut("Ctrl+\\");
+        let side = if self.other.is_none() && self.tabs.len() < 2 { side.disabled() } else { side };
+        let detach = MenuItem::new(TAB_DETACH_ID + i as u32, "Stacca in una finestra");
+        let detach = if self.tab_detachable(i) { detach } else { detach.disabled() };
+        let items = vec![side, detach, MenuItem::separator(), MenuItem::new(TAB_CLOSE_ID + i as u32, "Chiudi").shortcut("Ctrl+W")];
+        Some((Menu { items }, x, y))
     }
 
     /// Disegna la barra delle tab dei documenti: segno del tipo (diverso da quello dei
@@ -1447,8 +1876,9 @@ impl Explorer {
             let sel = Some(*i) == act;
             let hov = hover.is_some_and(|(x, y)| r.contains(x, y));
             if sel {
+                // Nel gruppo non attivo del pannello diviso il filo è spento.
                 d.fill(r.x, r.y, r.w, r.h, hex(t.bg));
-                d.fill(r.x, r.y, r.w, 2.0, hex(t.accent));
+                d.fill(r.x, r.y, r.w, 2.0, hex(if self.drawing_other { t.muted } else { t.accent }));
             } else if hov {
                 d.fill(r.x, r.y, r.w, r.h, hex(t.surface).with_alpha(0.5));
             }
@@ -1476,6 +1906,7 @@ impl Explorer {
             d.fill(r.x, r.y, r.w, r.h, hex(if hov { t.surface } else { t.bg }));
             d.ui_text(&format!("» {hidden}"), r.x + 8.0, r.y + (r.h - 18.0) / 2.0, r.w - 8.0, r.h, hex(t.fg));
         }
+        self.draw_dock_button(d, t);
         d.pop_clip();
     }
 
@@ -1724,6 +2155,51 @@ impl Explorer {
         (i < self.tree.entries.len()).then_some(i)
     }
 
+    /// Spazio del nome nella riga `row` dell'albero, come in `draw_tree`: inizio del testo e
+    /// larghezza disponibile (meno il marcatore git, se c'è).
+    fn tree_name_span(&self, row: usize) -> Option<(f32, f32)> {
+        let e = self.tree.entries.get(row)?;
+        let c = self.tree_col();
+        let git = self.git.as_ref().and_then(|g| g.mark(&e.path, e.dir)).is_some();
+        let x = c.x + name_offset(e.depth);
+        let right = c.x + c.w - 8.0 - if git { es(16.0) } else { 0.0 };
+        Some((x, (right - x).max(0.0)))
+    }
+
+    /// Larghezza della colonna che serve per vedere per intero il nome più lungo fra le righe
+    /// visibili dell'albero (`measure`: larghezza del testo nel font degli explorer). 0 senza righe.
+    pub fn tree_fit_width(&self, measure: &dyn Fn(&str) -> f32) -> f32 {
+        let rows = self.visible_rows();
+        self.tree
+            .entries
+            .iter()
+            .skip(self.tree.scroll)
+            .take(rows + 1)
+            .map(|e| {
+                let git = self.git.as_ref().and_then(|g| g.mark(&e.path, e.dir)).is_some();
+                row_fit_width(e.depth, measure(&e.name), git)
+            })
+            .fold(0.0, f32::max)
+    }
+
+    /// Tooltip con il nome intero sulle righe dell'albero il cui nome è tagliato dalla larghezza
+    /// della colonna: riga e nome (non il percorso). `None` sui nomi interi.
+    pub fn tree_tooltip_at(&self, x: f32, y: f32, measure: &dyn Fn(&str) -> f32) -> Option<(Rect, String)> {
+        if self.drag != Drag::None || self.in_other(x, y) || self.creating.is_some()|| self.renaming.is_some() || self.row_drag.as_ref().is_some_and(|r| r.active) {
+            return None;
+        }
+        let row = self.row_at(x, y)?;
+        let (_, avail) = self.tree_name_span(row)?;
+        let e = &self.tree.entries[row];
+        if measure(&e.name) <= avail + 0.5 {
+            return None;
+        }
+        let c = self.tree_col();
+        let l = self.list_rect();
+        let ry = l.y + (row - self.tree.scroll) as f32 * row_h();
+        Some((Rect::new(c.x, ry, c.w, row_h()), e.name.clone()))
+    }
+
     /// Rettangolo della riga in linea (creazione o rinomina), calcolato come in `draw`.
     fn inline_row_rect(&self) -> Option<Rect> {
         let c = self.tree_col();
@@ -1744,6 +2220,35 @@ impl Explorer {
         Rect::new(c.x + c.w - 30.0, c.y + 4.0 + (panel_header_h() - PANEL_HEADER_H) / 2.0, 24.0, 22.0)
     }
 
+    /// Pulsanti dell'intestazione dell'albero a sinistra di «Aggiorna»: espandi tutto,
+    /// comprimi tutto, mostra il file aperto.
+    fn tree_buttons(&self) -> [Rect; 3] {
+        let r = self.refresh_button();
+        [0, 1, 2].map(|i| Rect::new(r.x - 72.0 + 24.0 * i as f32, r.y, 24.0, r.h))
+    }
+
+    fn tree_button_at(&self, x: f32, y: f32) -> Option<usize> {
+        (self.tree_col().w > 0.0).then(|| self.tree_buttons().iter().position(|b| b.contains(x, y))).flatten()
+    }
+
+    fn tree_button_click(&mut self, i: usize) {
+        match i {
+            0 => self.tree.expand_all(),
+            1 => self.tree.collapse_all(),
+            _ => {
+                let Some(p) = self.document_path() else { return };
+                if let Some(row) = self.tree.reveal(&p) {
+                    self.sel = Some(p);
+                    let rows = self.visible_rows();
+                    if row < self.tree.scroll || row >= self.tree.scroll + rows {
+                        self.tree.scroll = row.saturating_sub(rows / 2);
+                    }
+                    self.tree.scroll_by(0, rows);
+                }
+            }
+        }
+    }
+
     /// Identificativo dell'elemento sotto il punto (cambia → ridisegno per l'effetto hover).
     fn hover_key_at(&self, x: f32, y: f32) -> u32 {
         if !self.visible || !self.own(x, y) {
@@ -1758,6 +2263,9 @@ impl Explorer {
         if self.refresh_button().contains(x, y) {
             return 2;
         }
+        if let Some(i) = self.tree_button_at(x, y) {
+            return 40 + i as u32;
+        }
         let k = self.sessions.hover_key(self.sessions_rect(), x, y);
         if k != 0 {
             return 30_000 + k;
@@ -1767,12 +2275,19 @@ impl Explorer {
         {
             return 20_000 + i as u32;
         }
+        if self.divider_rect().is_some_and(|r| r.contains(x, y)) {
+            return 4_000_000;
+        }
+        if self.in_other(x, y) {
+            return 4_000_001;
+        }
         if let Some(h) = self.strip_hit(x, y) {
             return 3_000_000
                 + match h {
                     StripHit::Tab(i) => 2 * i as u32 + 2,
                     StripHit::Close(i) => 2 * i as u32 + 3,
                     StripHit::More(_) => 1,
+                    StripHit::Dock(_) => 1_000,
                     StripHit::Empty => 0,
                 };
         }
@@ -1827,10 +2342,16 @@ impl Explorer {
         if !self.visible {
             return None;
         }
-        if matches!(self.drag, Drag::Resize { .. }) || self.grip().is_some_and(|g| g.contains(x, y)) {
+        if matches!(self.drag, Drag::Resize { .. } | Drag::Split)
+            || self.grip().is_some_and(|g| g.contains(x, y))
+            || self.divider_rect().is_some_and(|r| r.contains(x, y))
+        {
             return Some(CursorKind::SizeWE);
         }
-        if !self.own(x, y) && self.drag != Drag::Schema {
+        if self.in_other(x, y) && self.drag == Drag::None {
+            return Some(CursorKind::Arrow);
+        }
+        if !self.own(x, y) && !matches!(self.drag, Drag::Schema | Drag::SqlSessions) {
             return None;
         }
         if let Some(c) = self.table_popup_cursor(x, y) {
@@ -1853,7 +2374,7 @@ impl Explorer {
             {
                 return Some(if p.clickable(x, y) { CursorKind::Hand } else { CursorKind::Arrow });
             }
-            if e.button_at(r, x, y).is_some() {
+            if e.button_at(r, x, y).is_some() || e.over_encoding(x, y) {
                 return Some(CursorKind::Hand);
             }
             if self.ctrl_link_cursor(x, y) {
@@ -1882,7 +2403,7 @@ impl Explorer {
         }
         let git_hit = self.git.as_ref().is_some_and(|g| g.hit(self.git_rect(), x, y).is_some());
         let session_hit = self.sessions.hit(self.sessions_rect(), x, y).is_some();
-        if self.row_at(x, y).is_some() || self.refresh_button().contains(x, y) || git_hit || session_hit {
+        if self.row_at(x, y).is_some() || self.refresh_button().contains(x, y) || self.tree_button_at(x, y).is_some() || git_hit || session_hit {
             return Some(CursorKind::Hand);
         }
         Some(CursorKind::Arrow)
@@ -1895,6 +2416,9 @@ impl Explorer {
             return None;
         }
         let tr = crate::entity::i18n::tr;
+        if self.in_other(x, y) {
+            return None;
+        }
         if let Some(h) = self.strip_hit(x, y) {
             let infos = self.tab_infos();
             let (_, l) = self.strip_layout(&infos)?;
@@ -1913,6 +2437,8 @@ impl Explorer {
                 }
                 StripHit::Close(i) => Some((tab_close_rect(rect_of(i)?), tr("Chiudi (Ctrl+W, click centrale sulla tab)").into())),
                 StripHit::More(r) => Some((r, tr("Altri documenti aperti").into())),
+                StripHit::Dock(r) if self.in_float => Some((r, tr("Riattacca alla finestra principale").into())),
+                StripHit::Dock(r) => Some((r, tr("Stacca in una finestra").into())),
                 StripHit::Empty => None,
             };
         }
@@ -1923,6 +2449,9 @@ impl Explorer {
             if let Some(e) = &self.editor {
                 if let Some((rect, text)) = e.sql.as_deref().and_then(|p| p.tooltip_at(x, y)) {
                     return Some((rect, tr(text).into()));
+                }
+                if e.over_encoding(x, y) {
+                    return Some((e.geo.enc, tr("Codifica del file: riapri o salva con un'altra codifica").into()));
                 }
                 let Some((b, rect)) = e.button_rect_at(r, x, y) else {
                     // Modulo dell'API explorer: i suoi pulsanti.
@@ -1957,6 +2486,10 @@ impl Explorer {
         if let Some(tip) = self.sessions.tooltip_at(self.sessions_rect(), x, y) {
             return Some(tip);
         }
+        if let Some(i) = self.tree_button_at(x, y) {
+            let tip = ["Espandi tutte le cartelle", "Comprimi tutte le cartelle", "Mostra il file aperto nell'albero"][i];
+            return Some((self.tree_buttons()[i], tr(tip).into()));
+        }
         let rb = self.refresh_button();
         (self.tree_col().w > 0.0 && rb.contains(x, y)).then(|| (rb, tr("Aggiorna l'albero dei file").into()))
     }
@@ -1989,10 +2522,21 @@ impl Explorer {
         self.creating = None;
         self.renaming = None;
         self.tree_focus = false;
-        if let (Some(g), Some(er)) = (self.grip(), self.panel_rect()) && g.contains(x, y) {
+        if let (Some(g), Some(er)) = (self.grip(), self.full_panel_rect()) && g.contains(x, y) {
             self.drag = Drag::Resize { x0: x, w0: er.w };
             self.capture();
             return true;
+        }
+        if self.divider_rect().is_some_and(|r| r.contains(x, y)) {
+            self.drag = Drag::Split;
+            self.capture();
+            return true;
+        }
+        // Click nella colonna dell'altro gruppo del pannello diviso: diventa il gruppo attivo, poi
+        // il click vale come sempre.
+        if self.in_other(x, y) {
+            self.focus_other();
+            self.focus = true;
         }
         if !self.own(x, y) {
             // Click sui terminali o sulle colonne laterali: la tastiera torna ai terminali.
@@ -2016,6 +2560,10 @@ impl Explorer {
         }
         if self.refresh_button().contains(x, y) {
             self.tree.refresh();
+            return true;
+        }
+        if let Some(i) = self.tree_button_at(x, y) {
+            self.tree_button_click(i);
             return true;
         }
         let sr = self.sessions_rect();
@@ -2082,6 +2630,12 @@ impl Explorer {
             }
             // Click sul testo: la tastiera torna all'editor.
             p.grid_focus = false;
+        }
+        if e.over_encoding(x, y) {
+            let r = e.geo.enc;
+            self.focus = true;
+            self.menu = Some((self.encoding_menu(), r.x, r.y));
+            return true;
         }
         if let Some(b) = e.button_at(er, x, y) {
             match b {
@@ -2155,6 +2709,9 @@ impl Explorer {
         if self.table_popup_over(x, y) {
             return true;
         }
+        if self.in_other(x, y) {
+            self.focus_other();
+        }
         // Secondo click rapido sulla barra delle tab: ignorato (non chiude la tab che ha preso il
         // posto di quella chiusa col primo).
         if self.strip_hit(x, y).is_some() {
@@ -2217,6 +2774,10 @@ impl Explorer {
                 self.schema.drag_to(x);
                 Some(false)
             }
+            Drag::SqlSessions => {
+                self.sql_sessions.drag_to(x, y);
+                Some(false)
+            }
             Drag::Resize { x0, w0 } => {
                 // Bordo destro dell'editor: trascinandolo verso destra l'editor si allarga.
                 let c = self.cols;
@@ -2232,7 +2793,23 @@ impl Explorer {
                 self.editor_frac = frac;
                 Some(true)
             }
+            Drag::Split => {
+                // Divisore del pannello diviso: la frazione si tiene già nei limiti delle colonne.
+                use crate::entity::doc_tabs::{SPLIT_DIVIDER_W, split_columns, split_frac_at};
+                let full = self.full_panel_rect()?;
+                let (l, _, _) = split_columns(full, split_frac_at(full, x));
+                let f = l.w / (full.w - SPLIT_DIVIDER_W).max(1.0);
+                if (f - self.split_frac).abs() < 0.0005 {
+                    return None;
+                }
+                self.split_frac = f;
+                Some(false)
+            }
             Drag::Row => self.row_drag_move(x, y),
+            Drag::Tab => {
+                self.tab_drag_move(x, y);
+                None
+            }
             Drag::Preview => {
                 self.editor.as_mut()?.preview_mouse_drag(x, y);
                 Some(false)
@@ -2281,6 +2858,7 @@ impl Explorer {
             p.mouse_up();
         }
         self.schema.end_drag();
+        self.sql_sessions.end_drag();
         if let Some(w) = self.win {
             w.release_mouse();
         }
@@ -2291,6 +2869,9 @@ impl Explorer {
     pub fn hwheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
         if !self.visible || !self.own(x, y) || self.strip_hit(x, y).is_some() {
             return false;
+        }
+        if self.wheel_other(x, y, delta, true) {
+            return true;
         }
         if self.table_popup_wheel(x, y, delta, true) {
             return true;
@@ -2310,6 +2891,9 @@ impl Explorer {
         if self.table_popup_wheel(x, y, delta, mods().shift) {
             return true;
         }
+        if self.wheel_other(x, y, delta, mods().shift) {
+            return true;
+        }
         if self.strip_hit(x, y).is_some() {
             return true;
         }
@@ -2321,6 +2905,30 @@ impl Explorer {
             return true;
         }
         self.wheel_side(x, y, delta)
+    }
+
+    /// Rotella sulla colonna dell'altro gruppo del pannello diviso: scorre il suo documento senza
+    /// renderlo attivo. true se il punto è di quella colonna.
+    fn wheel_other(&mut self, x: f32, y: f32, delta: i32, shift: bool) -> bool {
+        if !self.in_other(x, y) {
+            return false;
+        }
+        self.drawing_other = true;
+        self.with_other(|s| {
+            if s.editor_rect().is_some_and(|r| r.contains(x, y)) {
+                s.wheel_in_editor(x, y, delta, shift);
+            }
+        });
+        self.drawing_other = false;
+        true
+    }
+
+    /// Se il punto è sulla barra delle tab dell'altro gruppo del pannello diviso, lo rende attivo
+    /// (click centrale, menu della tab).
+    fn strip_of_other(&mut self, x: f32, y: f32) {
+        if self.with_other(|s| s.strip_hit(x, y)).flatten().is_some() {
+            self.focus_other();
+        }
     }
 
     /// Rotella sull'area dell'editor (immagine, diff, SQL, testo, anteprima).
@@ -2517,6 +3125,12 @@ impl Explorer {
             }
             return true;
         }
+        if self.sql_sessions.filtering() {
+            if let Some(ch) = char::from_u32(unit as u32) {
+                self.sql_sessions.filter_char(ch);
+            }
+            return true;
+        }
         if self.schema.filtering() {
             if let Some(ch) = char::from_u32(unit as u32) {
                 self.schema.filter_char(ch);
@@ -2573,7 +3187,7 @@ impl Explorer {
             self.push_tab(Doc::Image(ImageViewer::open(path)));
             return;
         }
-        match Editor::open(path) {
+        match Editor::open_as(path, self.default_encoding, self.file_encoding(path)) {
             Ok(mut e) => {
                 e.root = Some(self.tree.root.clone()).filter(|r| !r.as_os_str().is_empty());
                 self.push_tab(Doc::Editor(Box::new(e)));
@@ -2588,15 +3202,16 @@ impl Explorer {
     /// sua (se è già aperta si rilegge, alla stessa altezza). Un click sull'albero apre invece il
     /// file normale.
     fn open_diff(&mut self, path: &Path) {
+        let (enc, forced) = (self.default_encoding(), self.file_encoding(path));
         if self.reveal_tab(&TabKey::diff(path)) {
-            if let Some(d) = self.diff.as_mut() {
+            if let Some(d) = self.diff.as_mut().filter(|d| rules_same(&d.path, path)) {
                 let y = d.scroll();
-                *d = DiffView::open(path);
+                *d = DiffView::open(path, enc, forced);
                 d.set_scroll(y);
             }
             return;
         }
-        self.push_tab(Doc::Diff(DiffView::open(path)));
+        self.push_tab(Doc::Diff(DiffView::open(path, enc, forced)));
     }
 
     /// Chiude la tab a vista (salva/scarta/annulla se modificata; per le console Salva come
@@ -2610,6 +3225,7 @@ impl Explorer {
             return;
         }
         self.drop_active_tab();
+        self.normalize_split();
         self.blur();
         if self.editor_open() {
             self.focus = true;
@@ -2623,9 +3239,82 @@ impl Explorer {
             self.save_console();
             return;
         }
-        if let Err(err) = e.save() {
+        if let Err(err) = e.save()
+            && !err.is_empty()
+        {
             message(self.win, self.theme, &err, MessageKind::Error);
         }
+    }
+
+    /// Menu delle codifiche (click sull'etichetta nella barra di stato dell'editor).
+    fn encoding_menu(&self) -> Menu {
+        use crate::entity::text::encoding::Encoding;
+        let cur = self.editor.as_ref().map(|e| e.encoding());
+        let list = |base: u32| -> Vec<MenuItem> {
+            Encoding::all()
+                .iter()
+                .enumerate()
+                .map(|(i, e)| {
+                    let label = if Some(*e) == cur { format!("{}  ✓", e.label()) } else { e.label().to_string() };
+                    MenuItem::new(base + i as u32, &label)
+                })
+                .collect()
+        };
+        Menu {
+            items: vec![
+                MenuItem::sub("Riapri con codifica", list(ENC_MENU_ID)),
+                MenuItem::sub("Salva con codifica", list(ENC_MENU_ID + ENC_SAVE)),
+            ],
+        }
+    }
+
+    /// Voce scelta nel menu delle codifiche. false = l'id non è di quel menu.
+    fn encoding_menu_chosen(&mut self, id: u32) -> bool {
+        use crate::entity::text::encoding::Encoding;
+        let Some(off) = id.checked_sub(ENC_MENU_ID).filter(|o| *o < 2 * ENC_SAVE) else { return false };
+        let (save, i) = (off >= ENC_SAVE, (off % ENC_SAVE) as usize);
+        let Some(&enc) = Encoding::all().get(i) else { return true };
+        let (win, theme) = (self.win, self.theme);
+        let Some(e) = self.editor.as_mut() else { return true };
+        if !e.encoding_menu_enabled() {
+            return true;
+        }
+        let res = if save {
+            e.save_with(enc)
+        } else {
+            e.commit_form();
+            if e.modified() {
+                let name = e.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let q = crate::entity::i18n::fill("«{}» è stato modificato: riaprendolo con {} le modifiche si perdono.\n\nContinuare?", &[&name, enc.label()]);
+                if message(win, theme, &q, MessageKind::YesNo) != Answer::Yes {
+                    return true;
+                }
+            }
+            e.reopen_with(enc)
+        };
+        match res {
+            Ok(()) => {
+                // Si ricorda solo se diversa da quella che il rilevamento darebbe al file.
+                let path = e.path.clone();
+                let auto = std::fs::read(&path)
+                    .ok()
+                    .and_then(|b| crate::entity::text::encoding::detect_decode(&b, self.default_encoding).ok())
+                    .map(|(_, a)| a);
+                let keep = (auto != Some(enc)).then_some(enc);
+                let key = crate::entity::workspace_settings::norm_path(&path.to_string_lossy());
+                match keep {
+                    Some(k) => self.file_encodings.insert(key, k),
+                    None => self.file_encodings.remove(&key),
+                };
+                self.encoding_choice = Some((path, keep));
+            }
+            Err(err) if !err.is_empty() => {
+                message(win, theme, &err, MessageKind::Error);
+            }
+            Err(_) => {}
+        }
+        self.focus = true;
+        true
     }
 
     // ---------- console momentanee ----------
@@ -2665,6 +3354,20 @@ impl Explorer {
         if let Some(c) = self.editor.as_ref().and_then(|e| e.console) {
             out.push((c, self.editor.as_ref().is_some_and(Editor::modified), true));
         }
+        // Altro gruppo del pannello diviso: la sua console a vista è a vista anche lei.
+        if let Some(g) = &self.other {
+            let shown = g.editor.iter().map(|e| (e, true));
+            let parked = g.parked.iter().filter_map(|p| match &p.doc {
+                Doc::Editor(e) => Some((&**e, false)),
+                _ => None,
+            });
+            for (e, vis) in shown.chain(parked) {
+                if let Some(c) = e.console {
+                    out.push((c, e.modified(), vis));
+                }
+            }
+        }
+        out.extend(self.floating_consoles());
         out.sort_by_key(|(c, _, _)| (c.kind as u8, c.n));
         out
     }
@@ -2672,6 +3375,13 @@ impl Explorer {
     /// Riporta a vista la console `c` (dal menu «Strumenti»): la sua tab, o una tab nuova se era
     /// stata messa via. Il pannello va reso visibile da chi chiama.
     pub fn show_console(&mut self, c: crate::entity::console::Console) {
+        let is_c = |e: &Editor| e.console == Some(c);
+        if self.raise_floating_console(c) {
+            return;
+        }
+        if self.other.as_ref().is_some_and(|g| g.editor.as_ref().is_some_and(is_c) || g.parked.iter().any(|p| matches!(&p.doc, Doc::Editor(e) if is_c(e)))) {
+            self.focus_other();
+        }
         if self.editor.as_ref().is_some_and(|e| e.console == Some(c)) {
             self.focus = true;
             return;
@@ -2743,7 +3453,9 @@ impl Explorer {
         let Some(chosen) = w.save_file("Salva la console come file", &dir, &c.suggested_name()) else { return false };
         let path = c.save_target(Path::new(&chosen));
         if let Err(err) = e.save_as(&path) {
-            message(self.win, self.theme, &err, MessageKind::Error);
+            if !err.is_empty() {
+                message(self.win, self.theme, &err, MessageKind::Error);
+            }
             return false;
         }
         self.tree.refresh();
@@ -2761,39 +3473,50 @@ impl Explorer {
             return;
         }
         self.theme = t;
+        self.normalize_split();
         self.rekey();
         let hover = self.hover;
-        let focused = self.focus;
-        if let (Some(er), Some(panel)) = (self.editor_rect(), self.panel_rect()) {
-            if let Some(e) = &mut self.editor {
-                e.draw(d, er, t, focused, hover, self.zoom);
-                if let Some((bar, results, _)) = e.sql_rects(er)
-                    && let Some(p) = e.sql.as_deref_mut()
-                {
-                    p.draw_mark(d, &e.buf, &e.geo, (e.scroll_x, e.scroll_y), t);
-                    // A destra della barra il pulsante dell'explorer del database.
-                    p.draw_bar(d, sql_schema::SchemaView::bar_rest(bar), t, hover, &self.sql_cfg);
-                    p.draw_results(d, results, t, hover, focused);
+        if let Some(panel) = self.full_panel_rect() {
+            self.draw_group(d, t, true);
+            // Pannello diviso: l'altro gruppo senza tastiera né hover, poi il divisore.
+            if self.other.is_some() {
+                self.hover = None;
+                self.drawing_other = true;
+                self.swap_groups();
+                self.rekey();
+                self.draw_group(d, t, false);
+                self.swap_groups();
+                self.drawing_other = false;
+                self.hover = hover;
+            }
+            if let Some(r) = self.divider_rect() {
+                let on = self.drag == Drag::Split || hover.is_some_and(|(x, y)| r.contains(x, y));
+                d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
+                d.fill(r.x + r.w / 2.0 - 0.5, r.y, 1.0, r.h, hex(t.surface));
+                if on {
+                    d.fill(r.x + r.w / 2.0 - 1.5, r.y, 3.0, r.h, hex(t.accent));
                 }
             }
-            self.draw_ctrl_link(d, t);
-            self.draw_schema(d, t);
-            self.draw_strip(d, t);
-            let er = self.doc_rect().unwrap_or(panel);
-            if let Some(v) = &mut self.image {
-                v.draw(d, er, t, self.zoom, focused, hover);
-            }
-            if let Some(v) = &mut self.diff {
-                v.draw(d, er, t, self.zoom, focused, hover);
-            }
-            // Bordo destro, con il grip per il trascinamento (si evidenzia durante il resize).
+            // Bordo destro, con il grip per il trascinamento (si evidenzia durante il resize); la
+            // finestra staccata non lo ha.
             let er = panel;
+            if self.in_float {
+                self.draw_completion(d, t);
+                self.draw_table_popup(d, t);
+                self.update_caret();
+                return;
+            }
             let resizing = matches!(self.drag, Drag::Resize { .. }) || self.grip().is_some_and(|g| hover.is_some_and(|(x, y)| g.contains(x, y)));
             d.fill(er.x + er.w - 1.0, er.y, 1.0, er.h, hex(t.surface));
             if resizing {
                 d.fill(er.x + er.w - 1.0, er.y, 3.0, er.h, hex(t.accent));
             }
         }
+        if self.in_float {
+            self.update_caret();
+            return;
+        }
+        self.draw_drop_zones(d, t);
         self.draw_tree(d, t);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
         self.sessions.draw(d, t, self.sessions_rect(), self.hover, now);
@@ -2804,6 +3527,41 @@ impl Explorer {
         self.draw_completion(d, t);
         self.draw_table_popup(d, t);
         self.update_caret();
+    }
+
+    /// Documento a vista e barra delle tab del gruppo attivo (`active`, con tastiera, hover e
+    /// explorer del database) o di quello scambiato al suo posto per disegnarlo (senza).
+    fn draw_group(&mut self, d: &mut Draw, t: &'static Theme, active: bool) {
+        let (Some(er), Some(panel)) = (self.editor_rect(), self.panel_rect()) else { return };
+        let hover = self.hover;
+        let focused = active && self.focus;
+        if let Some(e) = &mut self.editor {
+            e.draw(d, er, t, focused, hover, self.zoom);
+            if let Some((bar, results, _)) = e.sql_rects(er)
+                && let Some(p) = e.sql.as_deref_mut()
+            {
+                p.draw_mark(d, &e.buf, &e.geo, (e.scroll_x, e.scroll_y), t);
+                // A destra della barra il pulsante dell'explorer del database.
+                p.draw_bar(d, sql_schema::SchemaView::bar_rest(bar), t, hover, &self.sql_cfg);
+                p.draw_results(d, results, t, hover, focused);
+            }
+        }
+        if active {
+            self.draw_ctrl_link(d, t);
+            self.draw_symbol_link(d, t);
+            // La finestra staccata non ha l'explorer del database accanto.
+            if !self.in_float {
+                self.draw_schema(d, t);
+            }
+        }
+        self.draw_strip(d, t);
+        let er = self.doc_rect().unwrap_or(panel);
+        if let Some(v) = &mut self.image {
+            v.draw(d, er, t, self.zoom, focused, hover);
+        }
+        if let Some(v) = &mut self.diff {
+            v.draw(d, er, t, self.zoom, focused, hover);
+        }
     }
 
     fn draw_tree(&mut self, d: &mut Draw, t: &Theme) {
@@ -2818,7 +3576,27 @@ impl Explorer {
         d.fill(c.x, c.y, c.w, c.h, hex(t.mantle));
         d.fill(c.x + c.w - 1.0, c.y, 1.0, c.h, hex(t.surface));
         let root = self.tree.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.tree.root.display().to_string());
-        d.etext(&format!("{} · {}", crate::entity::i18n::tr("FILE"), root.to_uppercase()), c.x + 12.0, c.y + es(8.0), c.w - 46.0, es(20.0), hex(t.muted));
+        d.etext(&format!("{} · {}", crate::entity::i18n::tr("FILE"), root.to_uppercase()), c.x + 12.0, c.y + es(8.0), (c.w - 118.0).max(0.0), es(20.0), hex(t.muted));
+        let has_doc = self.document_path().is_some_and(|p| p.starts_with(&self.tree.root));
+        for (i, b) in self.tree_buttons().iter().enumerate() {
+            let enabled = i != 2 || has_doc;
+            let col = if enabled { hex(t.muted) } else { hex(t.surface) };
+            if enabled && hover.is_some_and(|(x, y)| b.contains(x, y)) {
+                d.fill(b.x, b.y, b.w, b.h, hex(t.surface));
+            }
+            // Glifo vettoriale 10x10 al centro: quadrato con + / − / mirino.
+            let (gx, gy) = (b.x + (b.w - 10.0) / 2.0, b.y + (b.h - 10.0) / 2.0);
+            if i == 2 {
+                d.outline(gx, gy, 10.0, 10.0, col, 1.0);
+                d.fill(gx + 4.0, gy + 4.0, 2.0, 2.0, col);
+            } else {
+                d.outline(gx, gy, 10.0, 10.0, col, 1.0);
+                d.fill(gx + 2.0, gy + 4.5, 6.0, 1.0, col);
+                if i == 0 {
+                    d.fill(gx + 4.5, gy + 2.0, 1.0, 6.0, col);
+                }
+            }
+        }
         let rb = self.refresh_button();
         if hover.is_some_and(|(x, y)| rb.contains(x, y)) {
             d.fill(rb.x, rb.y, rb.w, rb.h, hex(t.surface));
@@ -2967,6 +3745,38 @@ mod tests {
         assert!(ex.creating.is_some());
         assert_eq!(ex.key(0x0D), Some(true));
         assert!(ex.creating.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nome_troncato_tooltip_e_adattamento() {
+        // Più in profondità o con il marcatore git serve più spazio.
+        assert!(row_fit_width(1, 100.0, false) > row_fit_width(0, 100.0, false));
+        assert!(row_fit_width(0, 100.0, true) > row_fit_width(0, 100.0, false));
+        assert!(row_fit_width(0, 100.0, false) > 100.0 + name_offset(0));
+        let dir = std::env::temp_dir().join(format!("spritzer-expl-tip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let long = "un_nome_di_file_molto_molto_lungo_che_non_ci_sta.txt";
+        std::fs::write(dir.join("a.txt"), "").unwrap();
+        std::fs::write(dir.join(long), "").unwrap();
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.visible = true;
+        ex.cols = Columns { left: 200.0, tree_w: 200.0, right: 0.0, top: 0.0, bottom: 600.0, tree_top: 100.0, free_w: None };
+        let measure = |s: &str| s.chars().count() as f32 * 7.0;
+        let l = ex.list_rect();
+        let row_of = |name: &str| ex.tree.entries.iter().position(|e| e.name == name).unwrap();
+        let y = |i: usize| l.y + i as f32 * row_h() + 2.0;
+        // Nome intero: nessun tooltip; nome tagliato: il nome, non il percorso.
+        assert_eq!(ex.tree_tooltip_at(20.0, y(row_of("a.txt")), &measure), None);
+        let (r, text) = ex.tree_tooltip_at(20.0, y(row_of(long)), &measure).expect("tooltip");
+        assert_eq!(text, long);
+        assert_eq!((r.x, r.w), (0.0, 200.0));
+        // Adattamento: il nome più lungo ci sta per intero.
+        let fit = ex.tree_fit_width(&measure);
+        assert_eq!(fit, row_fit_width(0, measure(long), false));
+        ex.cols.tree_w = fit;
+        assert_eq!(ex.tree_tooltip_at(20.0, y(row_of(long)), &measure), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3142,6 +3952,75 @@ mod tests {
         ex.remove_keys(&keys);
         assert_eq!(ex.tabs.len(), 1);
         assert_eq!(ex.document_path(), Some(dir.join("b.md")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vista_divisa_apri_a_lato() {
+        let (mut ex, dir) = tab_explorer("split");
+        ex.client_w = 1600.0;
+        ex.cols = Columns { left: 200.0, tree_w: 200.0, right: 0.0, top: 28.0, bottom: 700.0, tree_top: 100.0, free_w: None };
+        ex.open(&dir.join("a.txt"));
+        // Un solo documento: niente da affiancare.
+        ex.open_to_side();
+        assert!(ex.other.is_none());
+        ex.open(&dir.join("b.md"));
+        ex.open(&dir.join("c.rs"));
+        ex.editor.as_mut().unwrap().buf.insert("x", crate::entity::text::buffer::Kind::Other);
+        let full = ex.full_panel_rect().unwrap();
+        // c.rs (modificato) va a destra, senza chiedere di salvare né perdere le modifiche.
+        ex.open_to_side();
+        assert!(ex.other.is_some() && ex.active_right);
+        assert_eq!(ex.document_path(), Some(dir.join("c.rs")));
+        assert!(ex.editor.as_ref().unwrap().modified());
+        assert_eq!(ex.tabs.len(), 1);
+        assert_eq!(ex.other.as_ref().unwrap().tabs.len(), 2);
+        let (l, d, r) = crate::entity::doc_tabs::split_columns(full, 0.5);
+        assert_eq!(ex.panel_rect(), Some(r));
+        assert_eq!(ex.other_rect(), Some(l));
+        assert_eq!(ex.divider_rect(), Some(d));
+        assert_eq!(ex.full_panel_rect(), Some(full));
+        // Riaprire un file aperto nell'altro gruppo passa lì (nessun doppione).
+        ex.open(&dir.join("a.txt"));
+        assert!(!ex.active_right);
+        assert_eq!(ex.document_path(), Some(dir.join("a.txt")));
+        assert_eq!(ex.all_keys().len(), 3);
+        // Click nella colonna destra: il gruppo destro diventa attivo.
+        let er = ex.other_rect().unwrap();
+        ex.click(er.x + er.w / 2.0, er.y + er.h / 2.0);
+        assert!(ex.active_right);
+        assert_eq!(ex.document_path(), Some(dir.join("c.rs")));
+        // Trascinamento del divisore.
+        ex.click(d.x + 2.0, d.y + 50.0);
+        assert_eq!(ex.drag, Drag::Split);
+        ex.mouse_move(full.x + 300.0, d.y + 50.0);
+        ex.mouse_up();
+        assert!((ex.divider_rect().unwrap().x - (full.x + 300.0 - crate::entity::doc_tabs::SPLIT_DIVIDER_W / 2.0)).abs() < 1.0);
+        // Insieme delle tab del workspace: prima la colonna sinistra, a vista l'attiva.
+        let set = ex.doc_set();
+        assert_eq!(set.docs.len(), 3);
+        assert_eq!(set.active_doc().map(|d| d.path.clone()), Some(dir.join("c.rs")));
+        // Spostata indietro l'unica tab del gruppo destro: si torna a una colonna.
+        ex.open_to_side();
+        assert!(ex.other.is_none() && !ex.active_right);
+        assert_eq!(ex.tabs.len(), 3);
+        assert_eq!(ex.document_path(), Some(dir.join("c.rs")));
+        assert!(ex.editor.as_ref().unwrap().modified());
+        // Di nuovo divisa; chiusa l'ultima tab di un gruppo, il pannello torna a una colonna.
+        ex.open_to_side();
+        assert!(ex.other.is_some());
+        ex.activate_tab(0);
+        if ex.editor.as_ref().unwrap().modified() {
+            ex.editor.as_mut().unwrap().save().unwrap();
+        }
+        ex.close_active_tab();
+        assert!(ex.other.is_none());
+        assert_eq!(ex.tabs.len(), 2);
+        // Tab di tutti e due i gruppi nelle operazioni globali: fuori dal workspace si chiudono.
+        ex.open_to_side();
+        assert!(ex.other.is_some());
+        assert!(ex.put_away_outside(&std::env::temp_dir().join("spritzer-altrove-split")));
+        assert!(ex.other.is_none() && ex.tabs.is_empty() && !ex.editor_open());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

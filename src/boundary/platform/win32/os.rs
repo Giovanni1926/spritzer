@@ -133,14 +133,59 @@ pub fn process_tree(root: u32) -> Vec<u32> {
 /// Mostra un errore che impedisce l'avvio (nessuna finestra dell'app esiste ancora).
 pub fn fatal_message(msg: &str) {
     unsafe {
-        MessageBoxW(None, &HSTRING::from(msg), w!("spritzer"), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, &HSTRING::from(msg), w!("Spritzer"), MB_OK | MB_ICONERROR);
     }
 }
 
 /// Mostra un'informazione (es. l'aiuto della riga di comando) senza aprire la finestra dell'app.
 pub fn info_message(msg: &str) {
     unsafe {
-        MessageBoxW(None, &HSTRING::from(msg), w!("spritzer"), MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(None, &HSTRING::from(msg), w!("Spritzer"), MB_OK | MB_ICONINFORMATION);
+    }
+}
+
+/// Scrive `text` sulla console/redirezione del processo (stdout, o stderr se `error`). Con
+/// output rediretto (pipe/file) scrive UTF-8; altrimenti si aggancia alla console del processo
+/// padre (l'exe è senza console). False se non c'è nessuna console (avvio da collegamento o
+/// Esplora risorse): il chiamante ripiega su un MessageBox.
+pub fn print_console(text: &str, error: bool) -> bool {
+    use windows::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+    use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, WriteFile};
+    use windows::Win32::System::Console::{
+        ATTACH_PARENT_PROCESS, AttachConsole, CONSOLE_MODE, GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, WriteConsoleW,
+    };
+    let write_console = |h: HANDLE, s: &str| -> bool {
+        let wide: Vec<u16> = s.encode_utf16().collect();
+        let mut done = 0u32;
+        // SAFETY: `h` è un handle di console valido, il buffer vive per tutta la chiamata.
+        unsafe { WriteConsoleW(h, &wide, Some(&mut done), None).is_ok() }
+    };
+    let text = text.replace("\r\n", "\n").replace('\n', "\r\n");
+    let valid = |h: &HANDLE| !h.is_invalid() && h.0 as isize != 0;
+    // SAFETY: chiamate Win32 su handle ottenuti qui.
+    unsafe {
+        let std = GetStdHandle(if error { STD_ERROR_HANDLE } else { STD_OUTPUT_HANDLE }).ok().filter(valid);
+        if let Some(h) = std {
+            let mut mode = CONSOLE_MODE::default();
+            if GetConsoleMode(h, &mut mode).is_ok() {
+                return write_console(h, &format!("{text}\r\n"));
+            }
+            let mut done = 0u32;
+            return WriteFile(h, Some(format!("{text}\r\n").as_bytes()), Some(&mut done), None).is_ok();
+        }
+        if AttachConsole(ATTACH_PARENT_PROCESS).is_err() {
+            return false;
+        }
+        let Ok(h) = CreateFileW(w!("CONOUT$"), (FILE_GENERIC_READ | FILE_GENERIC_WRITE).0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, Default::default(), None) else {
+            return false;
+        };
+        if h == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        // La shell ha già stampato il prompt (non aspetta le app grafiche): riga vuota davanti.
+        let ok = write_console(h, &format!("\r\n{text}\r\n"));
+        let _ = windows::Win32::Foundation::CloseHandle(h);
+        ok
     }
 }
 
@@ -235,6 +280,49 @@ pub(super) unsafe fn read_copydata<'a>(lp: LPARAM) -> Option<&'a [u8]> {
         return None;
     }
     Some(unsafe { std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize) })
+}
+
+/// Priorità di CPU bassa (`true`, `THREAD_PRIORITY_BELOW_NORMAL`) o normale (`false`) del thread
+/// corrente: per i thread dell'indice di ricerca, così terminali ed editor restano reattivi.
+/// L'I/O resta a priorità normale: con `THREAD_MODE_BACKGROUND_BEGIN` (I/O «molto bassa») la
+/// lettura a freddo con l'antivirus attivo era 2,6 volte più lenta a sistema fermo e quasi
+/// ferma con altro I/O in corso (una build); la UI non fa I/O dell'indice, quindi non ne
+/// risente. `false` se il sistema rifiuta.
+pub fn set_low_priority(on: bool) -> bool {
+    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
+    let prio = if on { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL };
+    // SAFETY: pseudo-handle del thread corrente, sempre valido.
+    unsafe { SetThreadPriority(GetCurrentThread(), prio).is_ok() }
+}
+
+/// Memoria privata (commit) del processo corrente, in byte; 0 se il sistema non risponde. Solo
+/// per le misure dei test (`PROCESS_MEMORY_COUNTERS_EX::PrivateUsage`).
+#[cfg(test)]
+pub fn private_bytes() -> usize {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set: usize,
+        working_set: usize,
+        quota_peak_paged_pool: usize,
+        quota_paged_pool: usize,
+        quota_peak_non_paged_pool: usize,
+        quota_non_paged_pool: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+        private_usage: usize,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, cb: u32) -> i32;
+    }
+    let mut c = Counters { cb: std::mem::size_of::<Counters>() as u32, ..Counters::default() };
+    // SAFETY: pseudo-handle del processo corrente; `c` è della dimensione dichiarata in `cb`.
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) };
+    if ok != 0 { c.private_usage } else { 0 }
 }
 
 #[cfg(test)]

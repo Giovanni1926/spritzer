@@ -46,6 +46,8 @@ pub struct Launch {
 pub enum Kind {
     /// Shell predefinita dell'app.
     Shell,
+    /// Git Bash (`gitbash`).
+    GitBash,
     Claude,
     Codex,
     OpenCode,
@@ -64,6 +66,7 @@ impl Term {
         let lower = p.to_lowercase();
         match lower.as_str() {
             "shell" => return Kind::Shell,
+            "gitbash" | "git-bash" => return Kind::GitBash,
             "claude" => return Kind::Claude,
             "codex" => return Kind::Codex,
             "opencode" => return Kind::OpenCode,
@@ -112,26 +115,28 @@ pub fn wants_help(args: &[String]) -> bool {
 }
 
 /// Testo d'aiuto (italiano; la lingua dell'interfaccia non è ancora nota a questo punto).
-pub const HELP: &str = "spritzer [opzioni]\n\
-\n\
-  -w, --workspace <cartella>   apre (o riusa) il workspace di quella cartella e lo rende attivo\n\
-  -t, --terminal <programma>   aggiunge un terminale: pwsh, powershell, cmd, shell, claude, codex,\n\
-                               opencode, copilot, wsl, wsl:<distro>, ssh:<connessione>\n\
-                               o una riga di comando tra virgolette\n\
-\n\
-Opzioni del terminale indicato subito prima:\n\
-  -d, --dir <cartella>         cartella di partenza (default: quella del workspace)\n\
-      --title <nome>           nome dell'intestazione\n\
-      --bg                     aperto in background come tab\n\
-\n\
-  -h, --help                   questo testo\n\
-  --version                    versione\n\
-\n\
-Ogni -w inizia un nuovo gruppo; l'ultimo workspace indicato resta attivo. Senza -w i terminali\n\
-vanno nel workspace della cartella corrente. Se spritzer è già aperto il comando va a quella finestra.\n\
-\n\
-Esempio:\n\
-  spritzer -w C:\\progetto -t claude -t pwsh --title build -w D:\\altro -t ssh:server --bg";
+pub const HELP: &str = concat!(
+    "spritzer [opzioni]\n",
+    "\n",
+    "  -w, --workspace <cartella>   apre (o riusa) il workspace di quella cartella e lo rende attivo\n",
+    "  -t, --terminal <programma>   aggiunge un terminale: pwsh, powershell, cmd, shell, claude, codex,\n",
+    "                               opencode, copilot, wsl, wsl:<distro>, ssh:<connessione>\n",
+    "                               o una riga di comando tra virgolette\n",
+    "\n",
+    "Opzioni del terminale indicato subito prima:\n",
+    "  -d, --dir <cartella>         cartella di partenza (default: quella del workspace)\n",
+    "      --title <nome>           nome dell'intestazione\n",
+    "      --bg                     aperto in background come tab\n",
+    "\n",
+    "  -h, --help                   questo testo\n",
+    "  --version                    versione\n",
+    "\n",
+    "Ogni -w inizia un nuovo gruppo; l'ultimo workspace indicato resta attivo. Senza -w i terminali\n",
+    "vanno nel workspace della cartella corrente. Se spritzer è già aperto il comando va a quella finestra.\n",
+    "\n",
+    "Esempio:\n",
+    "  spritzer -w C:\\progetto -t claude -t pwsh --title build -w D:\\altro -t ssh:server --bg",
+);
 
 /// Analizza gli argomenti (senza il nome del programma). Le virgolette le ha già tolte la shell.
 pub fn parse(args: &[String]) -> Result<Launch, String> {
@@ -200,6 +205,13 @@ fn last_term<'a>(groups: &'a mut [Group], flag: &str) -> Result<&'a mut Term, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn help_mantiene_indentazione() {
+        assert!(HELP.contains("\n  -w, --workspace"));
+        assert!(HELP.contains("\n                               opencode, copilot"));
+        assert!(HELP.contains("\n      --title <nome>"));
+    }
 
     fn p(s: &str) -> Result<Launch, String> {
         parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>())

@@ -50,6 +50,8 @@ pub const MIN_EDITOR_W: f32 = 320.0;
 const HEADER_H: f32 = 34.0;
 /// Pulsante «mostra/nascondi» nella barra SQL.
 const TOGGLE_W: f32 = 30.0;
+/// Spazio tra i due pulsanti laterali della barra SQL (e tra questi e gli altri pulsanti).
+const BAR_GAP: f32 = 6.0;
 /// Righe per la SELECT del menu.
 pub const FIRST_ROWS: u32 = 100;
 /// Id delle voci del menu contestuale (sopra quelli della barra SQL).
@@ -190,6 +192,43 @@ pub fn connect_string(conn: &SqlConnection, ask: Option<(Window, &Theme)>) -> Re
     Ok(Some(cs))
 }
 
+/// Stringa di connessione per aprire il monitor sessioni di `conn` se non è già aperto
+/// (`Ok(None)` se lo è), con la password dalla Gestione credenziali o chiesta con `ask`.
+/// `Err` vuoto = password non data.
+pub fn monitor_connect_string(conn: &SqlConnection, ask: Option<(Window, &Theme)>) -> Result<Option<String>, String> {
+    let name = conn.name.trim();
+    if crate::boundary::system::sql::sessions::is_open(name) {
+        return Ok(None);
+    }
+    let mut cs = conn.connection_string();
+    if cs.is_empty() {
+        return Err(tr("La connessione non ha né un driver né un DSN: completala nelle impostazioni (scheda SQL).").into());
+    }
+    if conn.needs_password() {
+        let saved = crate::boundary::platform::secrets::get(&runner::secret_key(name));
+        let pwd = saved.or_else(|| {
+            let (w, t) = ask?;
+            let colors = PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err };
+            let label = fill("Password di «{}» per la connessione «{}»", &[conn.user.trim(), name]);
+            w.prompt_secret("SQL", &label, colors)
+        });
+        let Some(pwd) = pwd else { return Err(String::new()) };
+        cs.push(';');
+        cs.push_str(&password_attr(&pwd));
+    }
+    Ok(Some(cs))
+}
+
+/// Il monitor sessioni può aprirsi senza chiedere nulla all'utente (password già in Gestione
+/// credenziali o non richiesta).
+pub fn monitor_quiet(conn: &SqlConnection) -> bool {
+    let name = conn.name.trim();
+    crate::boundary::system::sql::sessions::is_open(name)
+        || conn.auth == Auth::None
+        || (conn.auth == Auth::Integrated && conn.engine() == Engine::SqlServer)
+        || (conn.needs_password() && crate::boundary::platform::secrets::get(&runner::secret_key(name)).is_some())
+}
+
 /// Chiede i rami `branches` di `conn` se si può fare senza chiedere nulla all'utente ([`quiet`]):
 /// false se no.
 pub fn load_quiet(conn: &SqlConnection, branches: Vec<Branch>) -> bool {
@@ -220,18 +259,30 @@ impl SchemaView {
         Some(Rect::new(panel.x + panel.w - w, panel.y, w, panel.h))
     }
 
-    /// Pulsante «mostra/nascondi» in fondo a destra della barra SQL `bar`.
+    /// Pulsante «mostra/nascondi risorse del database» in fondo a destra della barra SQL `bar`
+    /// (accanto a [`Self::sessions_toggle_rect`]).
     pub fn toggle_rect(bar: Rect) -> Rect {
+        Rect::new(bar.x + bar.w - 2.0 * TOGGLE_W - BAR_GAP - 6.0, bar.y + 4.0, TOGGLE_W, bar.h - 8.0)
+    }
+
+    /// Pulsante «mostra/nascondi analisi delle sessioni» all'estremità destra della barra SQL `bar`.
+    pub fn sessions_toggle_rect(bar: Rect) -> Rect {
         Rect::new(bar.x + bar.w - TOGGLE_W - 6.0, bar.y + 4.0, TOGGLE_W, bar.h - 8.0)
     }
 
-    /// Barra SQL senza lo spazio del pulsante (la disegna e la gestisce `sql_panel`).
+    /// Barra SQL senza lo spazio dei due pulsanti laterali (la disegna e la gestisce `sql_panel`).
     pub fn bar_rest(bar: Rect) -> Rect {
-        Rect::new(bar.x, bar.y, (bar.w - TOGGLE_W - 10.0).max(0.0), bar.h)
+        Rect::new(bar.x, bar.y, (bar.w - 2.0 * TOGGLE_W - BAR_GAP - 10.0).max(0.0), bar.h)
     }
 
     pub fn toggle(&mut self) {
         self.visible = !self.visible;
+        self.drag = None;
+        self.cancel_filter();
+    }
+
+    pub fn hide(&mut self) {
+        self.visible = false;
         self.drag = None;
         self.cancel_filter();
     }
@@ -247,12 +298,12 @@ impl SchemaView {
 
     fn refresh_btn(&self) -> Rect {
         let h = self.header();
-        Rect::new(h.x + h.w - 58.0, h.y + 6.0, 24.0, h.h - 12.0)
+        Rect::new(h.x + h.w - 54.0, h.y + (h.h - 22.0) / 2.0, 24.0, 22.0)
     }
 
     fn close_btn(&self) -> Rect {
         let h = self.header();
-        Rect::new(h.x + h.w - 30.0, h.y + 6.0, 24.0, h.h - 12.0)
+        Rect::new(h.x + h.w - 30.0, h.y + (h.h - 22.0) / 2.0, 24.0, 22.0)
     }
 
     pub fn contains(&self, x: f32, y: f32) -> bool {
@@ -900,21 +951,44 @@ impl SchemaView {
         d.pop_clip();
     }
 
-    /// Disegna il pulsante «mostra/nascondi» nella barra SQL.
+    /// Disegna il pulsante «mostra/nascondi risorse del database» nella barra SQL.
     pub fn draw_toggle(&self, d: &mut Draw, bar: Rect, t: &Theme, hover: Option<(f32, f32)>) {
         let b = Self::toggle_rect(bar);
         let hot = hover.is_some_and(|(x, y)| b.contains(x, y));
         if self.visible {
             d.fill(b.x, b.y, b.w, b.h, hex(t.surface));
+            d.fill(b.x, b.y + b.h - 2.0, b.w, 2.0, hex(t.accent));
         } else if hot {
             d.fill(b.x, b.y, b.w, b.h, hex(t.surface).with_alpha(0.5));
         }
-        d.outline(b.x, b.y, b.w, b.h, hex(t.surface), 1.0);
-        // Icona: pannello con la colonna a destra.
-        let (ix, iy, iw, ih) = (b.x + 8.0, b.y + (b.h - 12.0) / 2.0, b.w - 16.0, 12.0);
-        let c = hex(if self.visible || hot { t.fg } else { t.muted });
-        d.outline(ix, iy, iw, ih, c, 1.0);
-        d.fill(ix + iw - 5.0, iy, 5.0, ih, c);
+        d.outline(b.x, b.y, b.w, b.h, hex(if self.visible { t.accent } else { t.surface }), 1.0);
+        let s = (14.0 * d.icon_scale()).clamp(11.0, (b.h - 4.0).min(b.w - 6.0).max(11.0));
+        let c = hex(if self.visible { t.accent } else if hot { t.fg } else { t.muted });
+        crate::boundary::ui::icons::database_resources(d, b.x + (b.w - s) / 2.0, b.y + (b.h - s) / 2.0, s, c);
+    }
+
+    /// Disegna il pulsante «mostra/nascondi analisi delle sessioni» accanto a quello delle risorse.
+    pub fn draw_sessions_toggle(d: &mut Draw, bar: Rect, t: &Theme, active: bool, enabled: bool, hover: Option<(f32, f32)>) {
+        let b = Self::sessions_toggle_rect(bar);
+        let hot = enabled && hover.is_some_and(|(x, y)| b.contains(x, y));
+        if active {
+            d.fill(b.x, b.y, b.w, b.h, hex(t.surface));
+            d.fill(b.x, b.y + b.h - 2.0, b.w, 2.0, hex(t.accent));
+        } else if hot {
+            d.fill(b.x, b.y, b.w, b.h, hex(t.surface).with_alpha(0.5));
+        }
+        d.outline(b.x, b.y, b.w, b.h, hex(if active { t.accent } else { t.surface }), 1.0);
+        let s = (14.0 * d.icon_scale()).clamp(11.0, (b.h - 4.0).min(b.w - 6.0).max(11.0));
+        let c = if !enabled {
+            hex(t.muted).with_alpha(0.38)
+        } else if active {
+            hex(t.accent)
+        } else if hot {
+            hex(t.fg)
+        } else {
+            hex(t.muted)
+        };
+        crate::boundary::ui::icons::database_sessions(d, b.x + (b.w - s) / 2.0, b.y + (b.h - s) / 2.0, s, c);
     }
 }
 
@@ -985,7 +1059,8 @@ mod tests {
         assert!(v.strip(panel).is_none());
         let bar = Rect::new(0.0, 0.0, 500.0, 30.0);
         let tg = SchemaView::toggle_rect(bar);
-        assert!(tg.x + tg.w <= bar.w && SchemaView::bar_rest(bar).w < tg.x);
+        let st = SchemaView::sessions_toggle_rect(bar);
+        assert!(tg.x + tg.w <= st.x && st.x + st.w <= bar.w && SchemaView::bar_rest(bar).w < tg.x);
     }
 
     #[test]

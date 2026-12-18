@@ -36,11 +36,14 @@ pub struct Tab {
     /// finisce in `layout.json`.
     #[serde(skip)]
     pub docs: crate::entity::doc_tabs::DocSet,
+    /// Impostazioni del workspace (codifica predefinita…); assenti nei layout vecchi.
+    #[serde(default, skip_serializing_if = "crate::entity::workspace_settings::WorkspaceSettings::is_empty")]
+    pub settings: crate::entity::workspace_settings::WorkspaceSettings,
 }
 
 impl Tab {
     pub fn new(name: String, layout: Layout, cwd: String) -> Self {
-        Self { name, layout, cwd, worktree: None, parked: Vec::new(), deck: None, docs: Default::default() }
+        Self { name, layout, cwd, worktree: None, parked: Vec::new(), deck: None, docs: Default::default(), settings: Default::default() }
     }
 
     /// Ricorda le tab dei documenti aperte (insieme vuoto = nessuna).
@@ -216,6 +219,8 @@ impl Tab {
 pub enum Program {
     #[default]
     Shell,
+    /// Bash di Git for Windows (`bash.exe --login -i`).
+    GitBash,
     Claude,
     Codex,
     OpenCode,
@@ -258,6 +263,11 @@ impl Program {
     pub fn command_line(&self, config: &Config, cwd: &str) -> String {
         let cmd = match self {
             Program::Shell => String::new(),
+            Program::GitBash => {
+                let bash = crate::boundary::system::programs::detected().and_then(|d| d.git_bash.clone());
+                let exe = bash.map(|p| crate::boundary::system::programs::quote_arg(&p.to_string_lossy())).unwrap_or_else(|| "bash.exe".into());
+                return format!("{exe} --login -i");
+            }
             Program::Claude => crate::boundary::system::programs::agent_command(config.claude_command.trim(), "claude"),
             Program::Codex => crate::boundary::system::programs::agent_command(config.codex_command.trim(), "codex"),
             Program::OpenCode => crate::boundary::system::programs::agent_command(config.opencode_command.trim(), "opencode"),
@@ -282,7 +292,7 @@ impl Program {
     /// Nome dell'app per il riconoscimento degli agenti quando il programma non invia OSC 7501.
     pub fn app(&self) -> Option<&'static str> {
         match self {
-            Program::Shell | Program::Wsl(_) | Program::Sandbox => None,
+            Program::Shell | Program::GitBash | Program::Wsl(_) | Program::Sandbox => None,
             Program::Claude => Some("claude-code"),
             Program::Codex => Some("codex"),
             Program::OpenCode => Some("opencode"),
@@ -296,6 +306,11 @@ impl Program {
         }
     }
 
+    /// Un agente (Claude Code, Codex, …): nel menu «Nuova shell qui» sta sotto «Agenti».
+    pub fn is_agent(&self) -> bool {
+        self.app().is_some()
+    }
+
     /// Nome fisso dell'intestazione e della tab (al posto del titolo della console); un nome
     /// scelto dall'utente vince. Per SSH il nome della connessione.
     pub fn label(&self) -> Option<&str> {
@@ -307,11 +322,29 @@ impl Program {
     }
 }
 
+/// Argomenti che riprendono l'ultima sessione della cartella (id vuoto in `Program::Resume`: il
+/// riavvio per le variabili cambiate non ha trovato la sessione del pane).
+pub fn continue_args(agent: &str) -> &'static str {
+    match agent {
+        "codex" => "resume --last",
+        _ => "--continue",
+    }
+}
+
 /// Riga di comando che riprende (o, con `fork`, duplica) la sessione `id` dell'agente:
-/// `claude --resume <id> [--fork-session]`, `codex resume|fork <id>`. Vuota (= shell) se l'id non
-/// è valido.
+/// `claude --resume <id> [--fork-session]`, `codex resume|fork <id>`. Con l'id vuoto riprende
+/// l'ultima sessione della cartella ([`continue_args`]); vuota (= shell) se l'id non è valido.
 fn resume_command(config: &Config, agent: &str, id: &str, fork: bool) -> String {
     use crate::boundary::system::programs::{agent_command, quote_arg};
+    if id.is_empty() && !fork {
+        let base = match agent {
+            "codex" => agent_command(config.codex_command.trim(), "codex"),
+            "opencode" => agent_command(config.opencode_command.trim(), "opencode"),
+            "copilot" => agent_command(config.copilot_command.trim(), "copilot"),
+            _ => agent_command(config.claude_command.trim(), "claude"),
+        };
+        return format!("{base} {}", continue_args(agent));
+    }
     if !crate::boundary::system::sessions::valid_id(id) {
         return String::new();
     }
@@ -463,8 +496,16 @@ fn items_for(list: &[crate::boundary::system::programs::Launchable]) -> Vec<Menu
     };
     let list = &list[..list.len().min(MAX_PROGRAMS)];
     let wsl: Vec<usize> = (0..list.len()).filter(|&i| list[i].group == Group::Wsl).collect();
-    let mut items: Vec<MenuItem> =
-        list.iter().enumerate().filter(|(_, l)| l.group != Group::Wsl).map(|(i, l)| item(i, l, &l.label)).collect();
+    // Raggruppate per tipo: prima le shell (con WSL), poi gli agenti; SSH resta in fondo.
+    let base = |agents: bool| -> Vec<MenuItem> {
+        list.iter()
+            .enumerate()
+            .filter(|(_, l)| l.group != Group::Wsl && l.program.is_agent() == agents)
+            .map(|(i, l)| item(i, l, &l.label))
+            .collect()
+    };
+    let mut items = vec![MenuItem::header("Shell")];
+    items.extend(base(false));
     match wsl.as_slice() {
         [] => {}
         [i] => items.push(item(*i, &list[*i], &crate::boundary::system::programs::full_label(&list[*i]))),
@@ -472,6 +513,11 @@ fn items_for(list: &[crate::boundary::system::programs::Launchable]) -> Vec<Menu
             let sub = many.iter().map(|&i| item(i, &list[i], &list[i].label)).collect();
             items.push(MenuItem::sub("WSL", sub).icon(crate::boundary::ui::icons::Icon::Distro(String::new())));
         }
+    }
+    let agents = base(true);
+    if !agents.is_empty() {
+        items.push(MenuItem::header("Agenti"));
+        items.extend(agents);
     }
     items
 }
@@ -567,6 +613,29 @@ fn ssh_choice(id: u32, ssh: &[Launchable]) -> Option<Program> {
 
 pub const SIDEBAR_W: f32 = 230.0;
 pub const SIDEBAR_COLLAPSED_W: f32 = 44.0;
+/// Limiti della colonna di sinistra espansa quando se ne trascina il bordo.
+pub const LEFT_MIN_W: f32 = 160.0;
+pub const LEFT_MAX_W: f32 = 600.0;
+
+/// Larghezza della colonna di sinistra entro i limiti: 160–600 DIP e mai oltre metà finestra
+/// (`win_w`, DIP); con una finestra stretta vale comunque il minimo.
+pub fn clamp_left_w(w: f32, win_w: f32) -> f32 {
+    let max = LEFT_MAX_W.min(win_w / 2.0).max(LEFT_MIN_W);
+    let w = if w.is_finite() { w } else { crate::entity::config::DEFAULT_SIDEBAR_W };
+    w.clamp(LEFT_MIN_W, max)
+}
+
+/// Doppio click sul bordo della colonna di sinistra: larghezza che mostra per intero il nome
+/// più lungo (`needed`), entro i limiti; se la colonna è già così (`current`) torna a quella
+/// predefinita.
+pub fn fit_left_w(needed: f32, current: f32, win_w: f32) -> f32 {
+    let target = clamp_left_w(needed, win_w);
+    if (target - current).abs() < 1.0 {
+        clamp_left_w(crate::entity::config::DEFAULT_SIDEBAR_W, win_w)
+    } else {
+        target
+    }
+}
 const HEADER_H: f32 = 30.0;
 /// Riga workspace espansa: nome, cartella, shell (la terza riga ospita anche il branch git).
 pub const AGENT_ROW_H: f32 = 40.0;
@@ -859,6 +928,8 @@ pub enum PickerEvent {
     Choose(usize),
     /// «×» sulla riga (o `Canc` sulla riga selezionata): chiude il workspace della riga.
     CloseWs(usize),
+    /// Ingranaggio sulla riga: impostazioni del workspace della riga.
+    Settings(usize),
 }
 
 /// Popup di scelta del workspace (`Ctrl+B w` o pulsante nella barra delle tab): le righe sono
@@ -870,6 +941,8 @@ pub struct WsPicker {
     hover: Option<usize>,
     /// Il puntatore è sulla «×» della riga `hover`.
     hover_close: bool,
+    /// Il puntatore è sull'ingranaggio della riga `hover`.
+    hover_gear: bool,
     rect: Rect,
 }
 
@@ -884,7 +957,7 @@ impl WsPicker {
     pub fn new(rows: Vec<WsRow>, active: usize) -> Self {
         let h = PICK_HEADER_H + rows.len() as f32 * WS_ROW_H + PICK_PAD * 2.0;
         let sel = active.min(rows.len().saturating_sub(1));
-        Self { rows, sel, hover: None, hover_close: false, rect: Rect::new(0.0, 0.0, SIDEBAR_W, h) }
+        Self { rows, sel, hover: None, hover_close: false, hover_gear: false, rect: Rect::new(0.0, 0.0, SIDEBAR_W, h) }
     }
 
     /// Posiziona il popup in (x, y) DIP, tenendolo dentro l'area client `bounds`.
@@ -922,6 +995,21 @@ impl WsPicker {
         self.row_at(x, y).filter(|i| self.close_rect(*i).contains(x, y))
     }
 
+    /// Zona dell'ingranaggio (impostazioni del workspace) della riga `i`, a sinistra della «×».
+    fn gear_rect(&self, i: usize) -> Rect {
+        let cr = self.close_rect(i);
+        Rect::new(cr.x - CLOSE_W, cr.y, CLOSE_W, CLOSE_W)
+    }
+
+    fn gear_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.row_at(x, y).filter(|i| self.gear_rect(*i).contains(x, y))
+    }
+
+    /// Ingranaggio sotto il puntatore: (zona, riga), per il tooltip.
+    pub fn gear_hit(&self, x: f32, y: f32) -> Option<Rect> {
+        self.gear_at(x, y).map(|i| self.gear_rect(i))
+    }
+
     /// Il punto è su una riga (per il cursore a manina).
     pub fn over_row(&self, x: f32, y: f32) -> bool {
         self.row_at(x, y).is_some()
@@ -931,9 +1019,11 @@ impl WsPicker {
     pub fn mouse_move(&mut self, x: f32, y: f32) -> bool {
         let h = self.row_at(x, y);
         let hc = self.close_at(x, y).is_some();
-        if h != self.hover || hc != self.hover_close {
+        let hg = self.gear_at(x, y).is_some();
+        if h != self.hover || hc != self.hover_close || hg != self.hover_gear {
             self.hover = h;
             self.hover_close = hc;
+            self.hover_gear = hg;
             true
         } else {
             false
@@ -943,6 +1033,9 @@ impl WsPicker {
     pub fn click(&mut self, x: f32, y: f32) -> PickerEvent {
         if let Some(i) = self.close_at(x, y) {
             return PickerEvent::CloseWs(i);
+        }
+        if let Some(i) = self.gear_at(x, y) {
+            return PickerEvent::Settings(i);
         }
         match self.row_at(x, y) {
             Some(i) => PickerEvent::Choose(i),
@@ -991,10 +1084,10 @@ impl WsPicker {
             if !w.branch.is_empty() {
                 shells = format!("{shells} · ⎇ {}", w.branch);
             }
-            let name = fit_text(&w.name, text_w - CLOSE_W, |s: &str| d.r.ui_text_width(s));
+            let name = fit_text(&w.name, text_w - 2.0 * CLOSE_W, |s: &str| d.r.ui_text_width(s));
             let folder = fit_path(&w.folder, text_w, |s: &str| d.r.ui_text_width(s));
             let shells = fit_text(&shells, text_w, |s: &str| d.r.ui_text_width(s));
-            d.ui_text(&name, rr.x + 28.0, rr.y + 4.0, text_w - CLOSE_W, 18.0, hex(t.fg));
+            d.ui_text(&name, rr.x + 28.0, rr.y + 4.0, text_w - 2.0 * CLOSE_W, 18.0, hex(t.fg));
             d.ui_text(&folder, rr.x + 28.0, rr.y + 21.0, text_w, 16.0, hex(t.muted));
             d.ui_text(&shells, rr.x + 28.0, rr.y + 37.0, text_w, 16.0, hex(t.muted));
             // «×»: chiude il workspace (rossa sotto il puntatore).
@@ -1005,6 +1098,15 @@ impl WsPicker {
             }
             let fg = if over { hex(t.err) } else { hex(t.muted) };
             d.icon("×", cr.x + 7.0, cr.y + 2.0, cr.w, cr.h, fg);
+            // Ingranaggio: impostazioni del workspace (sulla riga sotto il puntatore e su quella attiva).
+            if self.hover == Some(i) || w.active {
+                let gr = self.gear_rect(i);
+                let over = self.hover == Some(i) && self.hover_gear;
+                if over {
+                    d.fill(gr.x, gr.y, gr.w, gr.h, hex(t.surface));
+                }
+                d.icon("⚙", gr.x + 5.0, gr.y + 2.0, gr.w, gr.h, hex(if over { t.fg } else { t.muted }));
+            }
         }
     }
 }
@@ -1173,6 +1275,12 @@ mod tests {
         // Id non valido: niente argomenti sulla riga di comando, si apre la shell.
         let bad = Program::Resume { agent: "claude".into(), id: "x\" & calc".into(), fork: false };
         assert_eq!(bad.command_line(&c, ""), Program::Shell.command_line(&c, ""));
+        // Id vuoto: riprende l'ultima sessione della cartella.
+        let last = |agent: &str| Program::Resume { agent: agent.into(), id: String::new(), fork: false };
+        assert!(last("claude").command_line(&c, "").ends_with("/c \"claude --continue\""));
+        assert!(last("codex").command_line(&c, "").ends_with("/c \"codex resume --last\""));
+        assert!(last("opencode").command_line(&c, "").ends_with("/c \"opencode --continue\""));
+        assert!(last("copilot").command_line(&c, "").ends_with("/c \"copilot --continue\""));
         // Una ripresa si salva com'è, un fork come agente semplice.
         assert_eq!(r("claude", false).persisted(), r("claude", false));
         assert_eq!((r("claude", true).persisted(), r("codex", true).persisted()), (Program::Claude, Program::Codex));
@@ -1191,6 +1299,7 @@ mod tests {
             ("\"codex\"", Program::Codex),
             ("\"opencode\"", Program::OpenCode),
             ("\"copilot\"", Program::Copilot),
+            ("\"gitbash\"", Program::GitBash),
         ] {
             assert_eq!(serde_json::from_str::<Program>(json).unwrap(), p);
             assert_eq!(serde_json::to_string(&p).unwrap(), json);
@@ -1213,19 +1322,25 @@ mod tests {
             codex: Found::InPath,
             opencode: Found::Missing,
             copilot: Found::Missing,
+            git_bash: None,
             wsl: vec![d("Ubuntu")],
         };
+        // Raggruppate per tipo: «Shell» (PowerShell, Git Bash, sandbox, WSL), poi «Agenti».
         let items = items_for(&programs_from(Some(&one)));
-        assert_eq!(items.len(), 7);
-        assert!(!items[1].enabled);
-        assert_eq!(items[1].shortcut, crate::boundary::system::programs::NOT_INSTALLED);
-        assert_eq!((items[5].label.as_str(), items[5].enabled), ("Linux sandbox", true));
-        assert_eq!((items[6].label.as_str(), items[6].id), ("WSL · Ubuntu", ID_PROGRAM + 6));
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["Shell", "PowerShell", "Git Bash", "Linux sandbox", "WSL · Ubuntu", "Agenti", "Claude Code", "Codex", "opencode", "GitHub Copilot"]);
+        assert!(items[0].header && items[5].header);
+        assert!(!items[2].enabled, "Git Bash non trovato");
+        assert!(!items[6].enabled);
+        assert_eq!(items[6].shortcut, crate::boundary::system::programs::NOT_INSTALLED);
+        assert!(items[7].enabled);
+        // Gli id restano l'indice nell'elenco dei programmi.
+        assert_eq!((items[1].id, items[6].id, items[4].id), (ID_PROGRAM, ID_PROGRAM + 2, ID_PROGRAM + 7));
         let two = Detected { wsl: vec![d("Debian"), d("Ubuntu")], ..one };
         let items = items_for(&programs_from(Some(&two)));
-        assert_eq!(items.len(), 7);
-        assert_eq!(items[6].label, "WSL");
-        assert_eq!(items[6].submenu.iter().map(|i| i.id).collect::<Vec<_>>(), [ID_PROGRAM + 6, ID_PROGRAM + 7]);
+        assert_eq!(items.len(), 10);
+        assert_eq!(items[4].label, "WSL");
+        assert_eq!(items[4].submenu.iter().map(|i| i.id).collect::<Vec<_>>(), [ID_PROGRAM + 7, ID_PROGRAM + 8]);
     }
 
     #[test]
@@ -1286,6 +1401,23 @@ mod tests {
         assert_eq!(short_path("c:\\users\\me\\src", "C:\\Users\\me"), "~\\src");
         assert_eq!(short_path("C:\\Users\\meX", "C:\\Users\\me"), "C:\\Users\\meX");
         assert_eq!(short_path("D:\\a\\b\\c\\d", ""), "…\\c\\d");
+    }
+
+    #[test]
+    fn left_width_limits_and_fit() {
+        // Limiti 160–600 e mai oltre metà finestra (ma mai sotto il minimo).
+        assert_eq!(clamp_left_w(100.0, 2000.0), LEFT_MIN_W);
+        assert_eq!(clamp_left_w(900.0, 2000.0), LEFT_MAX_W);
+        assert_eq!(clamp_left_w(500.0, 800.0), 400.0);
+        assert_eq!(clamp_left_w(300.0, 200.0), LEFT_MIN_W);
+        assert_eq!(clamp_left_w(f32::NAN, 2000.0), 230.0);
+        assert_eq!(clamp_left_w(275.0, 2000.0), 275.0);
+        // Doppio click: si adatta al nome più lungo, entro i limiti; già adattata torna a 230.
+        assert_eq!(fit_left_w(340.0, 230.0, 2000.0), 340.0);
+        assert_eq!(fit_left_w(340.0, 340.0, 2000.0), 230.0);
+        assert_eq!(fit_left_w(1200.0, 230.0, 2000.0), LEFT_MAX_W);
+        assert_eq!(fit_left_w(1200.0, LEFT_MAX_W, 2000.0), 230.0);
+        assert_eq!(fit_left_w(80.0, 300.0, 2000.0), LEFT_MIN_W);
     }
 
     #[test]
@@ -1586,13 +1718,14 @@ mod tests {
     #[test]
     fn menu_ids_map_to_choices() {
         assert_eq!(plus_choice(1, &[]), Some(MenuChoice::Workspace));
-        assert_eq!(plus_choice(11, &[]), Some(MenuChoice::Shell(Program::Claude)));
-        assert_eq!(plus_choice(13, &[]), Some(MenuChoice::Shell(Program::OpenCode)));
-        assert_eq!(plus_choice(14, &[]), Some(MenuChoice::Shell(Program::Copilot)));
-        assert_eq!(plus_choice(15, &[]), Some(MenuChoice::Shell(Program::Sandbox)));
-        assert_eq!(plus_choice(16, &[]), None);
+        assert_eq!(plus_choice(11, &[]), Some(MenuChoice::Shell(Program::GitBash)));
+        assert_eq!(plus_choice(12, &[]), Some(MenuChoice::Shell(Program::Claude)));
+        assert_eq!(plus_choice(14, &[]), Some(MenuChoice::Shell(Program::OpenCode)));
+        assert_eq!(plus_choice(15, &[]), Some(MenuChoice::Shell(Program::Copilot)));
+        assert_eq!(plus_choice(16, &[]), Some(MenuChoice::Shell(Program::Sandbox)));
+        assert_eq!(plus_choice(17, &[]), None);
         assert_eq!(plus_choice(0, &[]), None);
-        assert_eq!(program_choice(12, &[]), Some(Some(Program::Codex)));
+        assert_eq!(program_choice(13, &[]), Some(Some(Program::Codex)));
         assert_eq!(program_choice(0, &[]), None); // titolo disabilitato
         let pm = program_menu("C:\\x\\proj", &[]);
         assert_eq!(program_choice(pm.items.last().unwrap().id, &[]), Some(None), "ultima voce: nessun terminale");

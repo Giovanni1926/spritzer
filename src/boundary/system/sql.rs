@@ -31,6 +31,9 @@ use std::time::Instant;
 /// Catalogo (schemi, tabelle, colonne) delle connessioni, letto dal thread della connessione.
 #[path = "sql_catalog.rs"]
 pub mod catalog;
+/// Analisi delle sessioni server (Session Browser stile Toad) su connessione dedicata.
+#[path = "sql_sessions.rs"]
+pub mod sessions;
 /// SQLite incorporato (feature `sqlite`): stesso modello di thread e risultati di ODBC.
 #[path = "sql_sqlite.rs"]
 mod sqlite;

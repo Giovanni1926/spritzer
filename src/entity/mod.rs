@@ -7,6 +7,7 @@
 //! Regola: nessun modulo di questo livello usa `windows`, `webview2_com` o
 //! `crate::boundary`/`crate::control`. Lo verifica `scripts/check-layers.ps1`.
 
+pub mod agent_env;
 pub mod cli_launch;
 pub mod config;
 pub mod conn_transfer;
@@ -18,6 +19,7 @@ pub mod drop_paths;
 pub mod geom;
 pub mod http_file;
 pub mod i18n;
+pub mod index;
 pub mod keymap;
 pub mod keys;
 pub mod layout;
@@ -28,6 +30,7 @@ pub mod sql;
 pub mod sql_assist;
 pub mod sql_catalog;
 pub mod sql_objects;
+pub mod sql_sessions;
 pub mod sql_table_info;
 pub mod sql_oracle;
 pub mod sql_trace;
@@ -41,3 +44,4 @@ pub mod theme;
 pub mod update;
 pub mod upload;
 pub mod workdoc;
+pub mod workspace_settings;

@@ -35,7 +35,14 @@ use std::time::{Duration, Instant};
 mod browser_panel;
 mod drop_glue;
 mod conn_editor;
+mod env_glue;
+mod file_finder_glue;
+mod finder_hooks;
+mod index_glue;
+mod index_queue_glue;
 mod conn_transfer;
+mod dock_glue;
+mod general_settings;
 mod git_glue;
 mod ime;
 mod launch_glue;
@@ -47,9 +54,12 @@ mod sql_settings;
 mod ssh_settings;
 mod ssh_upload;
 mod subagent_glue;
+mod symbol_glue;
+mod text_finder_glue;
 mod tools_glue;
 mod tooltip;
 mod update_glue;
+mod ws_settings;
 
 /// Un programma che esce con un errore entro questo tempo non è riuscito ad avviarsi.
 const START_FAIL: Duration = Duration::from_secs(5);
@@ -74,6 +84,8 @@ const MAX_FRAME_GAP: Duration = Duration::from_millis(50);
 const FRAME_TIMER: usize = 0x5F01;
 /// Timer delle letture dello schermo per lo stato "attende input" (src/entity/term/prompt.rs).
 const TIMER_PROMPT: usize = 0x5350;
+/// Timer di auto-refresh per l'analisi delle sessioni SQL (`sql_sessions_view.rs`).
+const SESSION_MON_TIMER: usize = 0x534D;
 /// Timer che raggruppa le notifiche del file system prima di rileggere l'albero.
 const FS_TIMER: usize = 0x5F53;
 const FS_DELAY_MS: u32 = 250;
@@ -113,34 +125,6 @@ const DIVIDER_SLOP: f32 = 3.0;
 const MIN_PANE_DIP: f32 = 60.0;
 /// Griglia con cui parte un processo, prima che `relayout` gli dia quella del pane.
 const INITIAL_SIZE: (u16, u16) = (80, 24);
-const SETTINGS_ROWS: [&str; 18] = [
-    "Tema",
-    "Font",
-    // Righe 2-5: grandezze di testo dei terminali, testo dell'editor, icone e testo degli explorer.
-    "Testo dei terminali",
-    "Testo dell'editor",
-    "Icone dell'interfaccia",
-    // Riga 5: testo di albero dei file, git, colonna agenti e sessioni.
-    "Testo degli explorer",
-    "Suono: agente ha finito",
-    "Suono: agente attende il tuo input",
-    "Suona solo se non stai guardando l'agente",
-    "Barra consumo agenti",
-    // Righe 10-12: barra consumo (src/boundary/system/usage.rs, src/boundary/cli/statusline.rs).
-    "Piano Claude",
-    "Piano Codex",
-    "Collega Claude Code (statusLine)",
-    // Riga 13: hook "attende input" (src/boundary/cli/hook.rs).
-    "Collega Claude Code (hook attesa input)",
-    // Riga 14: smistamento dei link cliccabili.
-    "Apertura dei link",
-    // Riga 15: terminali affiancati al massimo (gli altri come tab).
-    "Terminali affiancati nella pagina",
-    // Riga 16: lingua dell'interfaccia (src/entity/i18n.rs).
-    "Lingua",
-    // Riga 17: avviso di nuova versione (src/boundary/system/update.rs).
-    "Controlla aggiornamenti",
-];
 /// Grandezza delle icone dell'interfaccia scelta nelle impostazioni: limiti e passo. Oltre il
 /// 150% le icone dei menu non stanno più nella loro riga.
 const ICON_SCALE_MIN: f32 = 0.8;
@@ -152,13 +136,17 @@ const EXPLORER_SCALE_MAX: f32 = 1.5;
 const EXPLORER_SCALE_STEP: f32 = 0.1;
 /// Schede del pannello impostazioni (nell'intestazione; PgSu/PgGiù per cambiarle).
 const SETTINGS_PAGES: [&str; 4] = ["Generali", "Linux sandbox", "SSH", "SQL"];
+/// Scheda «Generali»: src/control/app/general_settings.rs.
+const SETTINGS_PAGE_GENERAL: usize = 0;
 /// Scheda «Linux sandbox» (`[sandbox]`, src/entity/sandbox.rs).
 const SETTINGS_PAGE_SANDBOX: usize = 1;
-const SANDBOX_ROWS: [&str; 5] = ["Memoria", "CPU", "Rete", "Cartella su /work", "/work modificabile"];
 /// Scheda «SSH»: src/control/app/ssh_settings.rs.
 const SETTINGS_PAGE_SSH: usize = 2;
 /// Scheda «SQL»: src/control/app/sql_settings.rs.
 const SETTINGS_PAGE_SQL: usize = 3;
+/// Impostazioni del workspace (ingranaggio sulla riga del workspace): non è fra le schede in
+/// `SETTINGS_PAGES`, il pannello ha un suo titolo. src/control/app/ws_settings.rs.
+const SETTINGS_PAGE_WORKSPACE: usize = 4;
 
 /// Come interpretare l'id scelto nel menu a comparsa aperto.
 enum MenuCtx {
@@ -186,6 +174,8 @@ enum MenuCtx {
     ApiForm,
     /// Scelte di un campo dell'editor delle connessioni SSH/SQL (src/control/app/conn_editor.rs).
     ConnForm,
+    /// Profilo delle variabili «$env» (src/control/app/env_glue.rs).
+    EnvProfile,
 }
 
 /// Barra delle tab calcolata: tab visibili, pulsante del menu con tutti i terminali se non ci
@@ -245,6 +235,9 @@ struct PaneState {
     cwd: String,
     /// Avvio del programma: un'uscita con errore entro [`START_FAIL`] è un avvio non riuscito.
     started: Instant,
+    /// Agente e impronta delle variabili «$env» con cui è partito (None per shell e sandbox):
+    /// se l'impronta attuale è diversa il pane va riavviato (src/control/app/env_glue.rs).
+    env_fp: Option<(crate::entity::agent_env::Target, u64)>,
 }
 
 impl PaneState {
@@ -298,6 +291,8 @@ struct App {
     /// Puntatore sul «+» della riga WORKSPACE / sulla «×» del selettore (evidenziati).
     ws_add_hover: bool,
     ws_close_hover: bool,
+    /// Puntatore sull'ingranaggio del selettore (impostazioni del workspace).
+    ws_gear_hover: bool,
     /// Pulsante «–»/«×» dell'intestazione di un terminale sotto il puntatore.
     header_hover: Option<(PaneId, HeaderBtn)>,
     /// «×» della tab di un terminale (barra in alto) sotto il puntatore.
@@ -319,7 +314,10 @@ struct App {
     /// Scheda del pannello impostazioni (indice in `SETTINGS_PAGES`).
     settings_page: usize,
     /// Scheda «SSH» delle impostazioni (src/control/app/ssh_settings.rs).
+    general_ui: general_settings::GeneralUi,
     ssh_ui: ssh_settings::SshUi,
+    /// Pannello delle impostazioni del workspace (src/control/app/ws_settings.rs).
+    ws_ui: ws_settings::WsUi,
     sql_ui: sql_settings::SqlUi,
     fonts: Vec<String>,
     /// Explorer a destra, editor di file e anteprima Markdown (src/boundary/ui/explorer).
@@ -330,10 +328,16 @@ struct App {
     browser_shown: bool,
     /// Trascinamento del divisore fra terminali e browser in corso.
     browser_drag: bool,
+    /// Trascinamento del bordo destro della colonna di sinistra in corso.
+    left_drag: bool,
+    /// Mouse sopra il bordo destro della colonna di sinistra (evidenziato).
+    left_edge_hover: bool,
     /// Barra consumo agenti: thread di lettura dei transcript (src/boundary/system/usage.rs).
     usage: usage::Monitor,
     /// Pannello consumo completo (Ctrl+B u, pulsante ◔): src/usage_panel.rs.
     usage_panel: crate::boundary::ui::usage_panel::Panel,
+    /// Popover «$env» delle variabili degli agenti (src/boundary/ui/env_popover.rs, src/control/app/env_glue.rs).
+    env: crate::boundary::ui::env_popover::Popover,
     /// Git: branch, file toccati, worktree (src/boundary/system/git.rs, src/control/app/git_glue.rs).
     git: git_glue::GitState,
     /// Sessioni degli agenti della cartella del workspace per la sezione SESSIONI
@@ -341,6 +345,14 @@ struct App {
     sessions: crate::boundary::system::sessions::Lister,
     /// Aggiornamento automatico dell'albero dei file (src/boundary/system/fswatch.rs).
     fswatch: crate::boundary::system::fswatch::Monitor,
+    /// Indici di ricerca, uno per workspace (src/control/app/index_glue.rs).
+    idx: index_glue::IndexUi,
+    /// Cerca file, doppio Shift (src/control/app/file_finder_glue.rs).
+    ff: file_finder_glue::FileFinderUi,
+    /// Cerca nei file (src/control/app/text_finder_glue.rs).
+    tf: text_finder_glue::TextFinderUi,
+    /// Ctrl+Click sui simboli nell'editor (src/control/app/symbol_glue.rs).
+    sym: symbol_glue::SymbolUi,
     /// Avviso di nuova versione (src/boundary/system/update.rs).
     updater: crate::boundary::system::update::Checker,
     /// Coda degli invii dei file trascinati sui terminali SSH (src/control/app/drop_glue.rs).
@@ -375,10 +387,15 @@ struct App {
     ssh_upload: ssh_upload::UploadState,
     /// Tooltip dei pulsanti (src/control/app/tooltip.rs).
     tip: tooltip::Tip,
+    /// Finestre con un documento staccato (src/control/app/dock_glue.rs).
+    dock: dock_glue::Dock,
+    /// Periodo corrente del timer di auto-refresh delle sessioni SQL (`None` = fermo).
+    sql_mon_ms: Option<u32>,
 }
 
 pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), String> {
-    window::run("spritzer", |win| {
+    window::run("Spritzer", |win| {
+        crate::entity::agent_env::register_cipher(crate::boundary::platform::dpapi::seal, crate::boundary::platform::dpapi::unseal);
         let mut config = Config::load();
         config.claude_plan_detected = crate::boundary::system::claude_plan::detect().map(str::to_string);
         crate::entity::i18n::set_lang(crate::entity::i18n::Lang::from_id(&config.language));
@@ -406,6 +423,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             ws_sel_hover: false,
             ws_add_hover: false,
             ws_close_hover: false,
+            ws_gear_hover: false,
             header_hover: None,
             tab_close_hover: None,
             ws_picker_map: Vec::new(),
@@ -419,19 +437,28 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             divider_drag: None,
             browser_shown: false,
             browser_drag: false,
+            left_drag: false,
+            left_edge_hover: false,
             config,
             keymap,
             theme,
             settings: None,
             settings_page: 0,
+            general_ui: general_settings::GeneralUi::default(),
             ssh_ui: ssh_settings::SshUi::default(),
+            ws_ui: ws_settings::WsUi::default(),
             sql_ui: sql_settings::SqlUi::default(),
             fonts: Vec::new(),
             usage: usage::Monitor::new(waker.clone()),
             usage_panel: crate::boundary::ui::usage_panel::Panel::new(waker.clone()),
+            env: crate::boundary::ui::env_popover::Popover::default(),
             git: git_glue::GitState::new(waker.clone()),
             sessions: crate::boundary::system::sessions::Lister::new(waker.clone()),
             fswatch: crate::boundary::system::fswatch::Monitor::new(waker.clone()),
+            idx: index_glue::IndexUi::new(waker.clone()),
+            ff: Default::default(),
+            tf: Default::default(),
+            sym: Default::default(),
             updater: crate::boundary::system::update::Checker::new(waker.clone(), config_update_check),
             uploads: crate::boundary::system::upload::Uploader::new(waker.clone()),
             session_groups: crate::boundary::system::session_groups::load(),
@@ -447,10 +474,13 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             ime: None,
             subs: subagent_glue::SubState::default(),
             tip: tooltip::Tip::default(),
+            dock: Default::default(),
             ssh_upload: ssh_upload::UploadState::default(),
+            sql_mon_ms: None,
         };
         // Grandezze salvate di testo dell'editor e icone (1.0 = aspetto predefinito).
         app.explorer.set_zoom(app.config.editor_zoom);
+        app.explorer.set_default_encoding(app.config.editor_encoding());
         app.explorer.set_sql_config(&app.config.sql);
         app.renderer.set_icon_scale(app.config.icon_scale.clamp(ICON_SCALE_MIN, ICON_SCALE_MAX));
         app.apply_explorer_scale(app.config.explorer_text_scale);
@@ -479,13 +509,40 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
 
 impl Handler for App {
     fn shutdown(&mut self) {
-        // Prima si sbloccano i lettori, poi si chiudono i pane (processi e pseudo console),
-        // infine il job (con l'App): termina anche eventuali processi nipoti rimasti.
+        // Prima si sbloccano i lettori, poi si chiudono i pane (processi e pseudo console) e le
+        // sessioni di monitoraggio SQL, infine il job (con l'App).
         self.inbox.close();
         self.panes.clear();
+        crate::boundary::system::sql::sessions::close_all();
     }
 
     fn handle(&mut self, ev: Event) -> Reply {
+        // Eventi delle finestre con un documento staccato (src/control/app/dock_glue.rs).
+        if let Some(r) = self.dock_route(&ev) {
+            return r;
+        }
+        // Eventi che possono cambiare i documenti staccati: si ridisegnano anche quelli.
+        let touch_docs = matches!(
+            ev,
+            Event::Wake(Wake::Sql | Wake::Api | Wake::Assets | Wake::Files)
+                | Event::Timer(FS_TIMER)
+                | Event::KeyDown { .. }
+                | Event::Char { .. }
+                | Event::MouseDown { .. }
+                | Event::MouseUp { .. }
+                | Event::Launch(_)
+        );
+        let reply = self.handle_main(ev);
+        self.dock_sync();
+        if touch_docs {
+            self.dock_invalidate();
+        }
+        reply
+    }
+}
+
+impl App {
+    fn handle_main(&mut self, ev: Event) -> Reply {
         match &ev {
             Event::KeyDown { mods, .. }
             | Event::KeyUp { mods, .. }
@@ -536,6 +593,7 @@ impl Handler for App {
                 self.explorer.on_files_done();
                 self.relayout();
             }
+            Event::Wake(w @ (Wake::Index | Wake::Search)) => self.finders_wake(w),
             Event::Wake(Wake::Git) => self.on_git(false),
             Event::Wake(Wake::GitRemovals) => self.on_git(true),
             Event::Wake(Wake::Sessions) => self.on_sessions(),
@@ -548,6 +606,7 @@ impl Handler for App {
             Event::Wake(Wake::Fs) => self.win.set_timer(FS_TIMER, FS_DELAY_MS),
             Event::Timer(FS_TIMER) => {
                 self.win.kill_timer(FS_TIMER);
+                self.index_fs_tick();
                 if self.explorer.inline_busy() {
                     // Riga di creazione/rinomina aperta: si riprova più tardi.
                     self.win.set_timer(FS_TIMER, FS_DELAY_MS * 2);
@@ -560,9 +619,15 @@ impl Handler for App {
                 self.invalidate();
             }
             Event::Timer(TIMER_PROMPT) => self.on_prompt_timer(),
+            Event::Timer(SESSION_MON_TIMER) => {
+                if self.explorer.on_sql_sessions_tick() {
+                    self.invalidate();
+                }
+            }
             Event::Timer(ssh_upload::TICK_TIMER) => self.upload_tick(),
             Event::Timer(selection::SEL_TIMER) => self.selection_tick(),
             Event::Timer(tooltip::TIP_TIMER) => self.tooltip_timer(),
+            Event::Timer(file_finder_glue::TEXT_TIMER) => self.ff_text_timer(),
             Event::Timer(_) => return Reply::Default,
             Event::Hook { pane, sig } => self.on_hook(pane, sig),
             Event::Launch(json) => self.on_launch(&json),
@@ -578,14 +643,19 @@ impl Handler for App {
                 self.relayout();
             }
             // Con l'editor attivo la tastiera resta all'editor (es. tornando con Alt+Tab).
-            Event::Focus(true) if !self.prefix && self.explorer.focus_editor() => self.sql_focus_back(),
+            Event::Focus(true) if !self.prefix && self.explorer.focus_editor() => {
+                self.explorer.caret_lost();
+                self.sql_focus_back();
+            }
             Event::Focus(gained) => {
                 if gained {
+                    self.explorer.caret_lost();
                     self.sql_focus_back();
                 }
                 if !gained {
                     self.menu = None;
                     self.launcher = None;
+                    self.finders_close_all();
                     self.tooltip_hide(false);
                 }
                 if let Some(p) = self.focused() {
@@ -608,11 +678,19 @@ impl Handler for App {
                 if key == crate::entity::keys::VK_CONTROL && self.explorer.ctrl_changed() {
                     self.invalidate();
                 }
+                // Ctrl premuto: anche i simboli sotto il mouse diventano link (src/control/app/symbol_glue.rs).
+                if key == crate::entity::keys::VK_CONTROL && self.finders_ctrl_down() {
+                    self.invalidate();
+                }
                 self.on_key_down(key);
             }
             // Solo Ctrl interessa; il resto va al sistema (Alt per il menu, F10).
             Event::KeyUp { key, .. } => {
                 if key == crate::entity::keys::VK_CONTROL && self.explorer.ctrl_changed() {
+                    self.invalidate();
+                }
+                // Doppio Shift (Cerca file) e Ctrl rilasciato sui simboli (src/control/app/finder_hooks.rs).
+                if self.finders_key_up(key) {
                     self.invalidate();
                 }
                 return Reply::Default;
@@ -639,6 +717,8 @@ impl Handler for App {
             Event::CaptureLost => {
                 if self.selecting.is_some() {
                     self.selection_cancel();
+                } else if self.left_drag {
+                    self.left_drag_end();
                 } else if self.browser_drag {
                     self.browser_drag = false;
                     let _ = self.config.save();
@@ -663,6 +743,7 @@ impl Handler for App {
                     && self.launcher.is_none()
                     && self.settings.is_none()
                     && !self.usage_panel.is_open()
+                    && !self.env.open
                     && !self.browser_errors.is_open()
                     && !self.subs.panel.is_open()
                 {
@@ -697,19 +778,38 @@ impl Handler for App {
                 if self.confirm_close() && self.explorer.confirm_quit() {
                     // Chiudere la finestra termina shell e agenti; il layout resta in layout.json.
                     self.save();
+                    crate::boundary::system::sql::sessions::close_all();
                     self.win.quit();
                 }
             }
+            // Spostamento della finestra principale: comportamento del sistema (le zone di
+            // rilascio valgono per le finestre staccate, dock_glue.rs).
+            Event::MoveStart | Event::Moving { .. } | Event::MoveEnd { .. } => return Reply::Default,
         }
+        self.sync_sql_sessions_timer();
         Reply::Handled
     }
 }
 
 impl App {
+    fn sync_sql_sessions_timer(&mut self) {
+        let want = self.explorer.sql_sessions_poll_ms();
+        if want != self.sql_mon_ms {
+            self.sql_mon_ms = want;
+            match want {
+                Some(ms) => self.win.set_timer(SESSION_MON_TIMER, ms),
+                None => self.win.kill_timer(SESSION_MON_TIMER),
+            }
+        }
+    }
     fn on_mouse_down(&mut self, button: MouseButton, x: f32, y: f32, double: bool) {
+        // Popup di ricerca nel workspace e Ctrl+Click sui simboli (src/control/app/finder_hooks.rs).
+        if self.menu.is_none() && self.finders_mouse_down(button, x, y, double) {
+            return;
+        }
         // Click fuori da editor/anteprima: la tastiera torna ai terminali, qualunque cosa faccia
         // poi il click (anche se va al programma con mouse reporting, come Claude Code).
-        let overlay = self.menu.is_some() || self.launcher.is_some() || self.settings.is_some() || self.usage_panel.is_open() || self.browser_errors.is_open() || self.subs.panel.is_open();
+        let overlay = self.menu.is_some() || self.launcher.is_some() || self.settings.is_some() || self.usage_panel.is_open() || self.env.open || self.browser_errors.is_open() || self.subs.panel.is_open() || self.finders_open();
         if button == MouseButton::Left && !overlay && self.explorer.release_if_outside(x, y) {
             if let Some(p) = self.focused() {
                 p.focus_event(true);
@@ -732,6 +832,8 @@ impl App {
                 } else if self.menu.is_some() {
                     self.menu = None;
                     self.invalidate();
+                } else if self.env.open {
+                    self.env_close();
                 } else if self.browser_errors.is_open() {
                     self.browser_errors.close();
                     self.invalidate();
@@ -744,6 +846,7 @@ impl App {
                 }
             }
             MouseButton::Left if self.menu.is_some() => self.menu_click(x, y),
+            MouseButton::Left if self.env.open => self.env_click(x, y),
             MouseButton::Left if self.ws_picker.is_some() => {
                 let ev = self.ws_picker.as_mut().map(|p| p.click(x, y)).unwrap_or(workspace::PickerEvent::None);
                 self.picker_event(ev);
@@ -753,6 +856,11 @@ impl App {
                 if let Some(ev) = self.launcher.as_mut().map(|l| l.click(x, y, bounds)) {
                     self.launcher_event(ev);
                 }
+            }
+            MouseButton::Left
+                if self.search.is_some() && search::Search::close_rect(self.client_dip()).contains(x, y) =>
+            {
+                self.close_search();
             }
             MouseButton::Left if self.usage_panel.is_open() => {
                 let (w, h) = self.client_dip();
@@ -769,7 +877,10 @@ impl App {
                 self.invalidate();
             }
             MouseButton::Left if double => {
-                if self.settings.is_none() && self.explorer.double_click(x, y) {
+                if self.settings.is_none() && self.left_edge().is_some_and(|r| r.contains(x, y)) {
+                    // Doppio click sul bordo della colonna di sinistra: adatta al nome più lungo.
+                    self.left_fit();
+                } else if self.settings.is_none() && self.explorer.double_click(x, y) {
                     self.invalidate();
                 } else if self.settings.is_none()
                     && (self.header_button_at(x, y).is_some() || self.deck_tab_at(x, y).is_some() || self.tab_item_at(x, y).is_some_and(|(id, c)| c || self.tabs[self.active].parked.contains(&id)))
@@ -791,8 +902,15 @@ impl App {
                 }
             }
             MouseButton::Left if self.settings.is_none() && self.update_badge().is_some_and(|(r, _)| r.contains(x, y)) => self.update_click(),
+            MouseButton::Left if self.settings.is_none() && self.index_badge_click(x, y) => {}
             MouseButton::Left if self.settings.is_none() && (self.upload_click(x, y) || self.upload_strip_click(x, y)) => {}
             MouseButton::Left => {
+                if self.settings.is_none() && self.menu.is_none() && self.left_edge().is_some_and(|r| r.contains(x, y)) {
+                    self.left_drag = true;
+                    self.win.capture_mouse();
+                    self.invalidate();
+                    return;
+                }
                 if self.settings.is_none() && self.menu.is_none() && self.browser_divider().is_some_and(|d| d.contains(x, y)) {
                     self.browser_drag = true;
                     self.win.capture_mouse();
@@ -816,6 +934,10 @@ impl App {
     }
 
     fn on_mouse_up(&mut self, button: MouseButton, x: f32, y: f32) {
+        // Popup Cerca (src/control/app/finder_hooks.rs): fine della selezione nel campo.
+        if button == MouseButton::Left && self.finders_mouse_up() {
+            return;
+        }
         if button == MouseButton::Left
             && let Some(p) = self.conn_page()
         {
@@ -827,6 +949,9 @@ impl App {
         } else if self.mouse_forward.is_some() {
             self.forward_release(x, y);
         } else if button != MouseButton::Left {
+        } else if self.left_drag {
+            self.win.release_mouse();
+            self.left_drag_end();
         } else if self.browser_drag {
             self.browser_drag = false;
             self.win.release_mouse();
@@ -903,8 +1028,37 @@ impl App {
         } else if self.sidebar.collapsed {
             workspace::SIDEBAR_COLLAPSED_W
         } else {
-            workspace::SIDEBAR_W
+            workspace::clamp_left_w(self.config.sidebar_width, self.client_dip().0)
         }
+    }
+
+    /// Fascia trascinabile sul bordo destro della colonna di sinistra espansa (DIP); `None`
+    /// se la colonna è compressa o nascosta.
+    fn left_edge(&self) -> Option<Rect> {
+        if self.sidebar.hidden || self.sidebar.collapsed || !self.explorer.visible {
+            return None;
+        }
+        let sw = self.sidebar_w();
+        let a = self.pane_area();
+        Some(Rect::new(sw - 3.0, TAB_H, 6.0, (a.y + a.h - TAB_H).max(0.0)))
+    }
+
+    /// Fine del trascinamento del bordo della colonna di sinistra: salva la larghezza.
+    fn left_drag_end(&mut self) {
+        self.left_drag = false;
+        let _ = self.config.save();
+        self.relayout();
+    }
+
+    /// Doppio click sul bordo della colonna di sinistra: larghezza del nome più lungo visibile
+    /// nell'albero (entro i limiti); se è già così torna a quella predefinita.
+    fn left_fit(&mut self) {
+        let r = &self.renderer;
+        let needed = self.explorer.tree_fit_width(&|s| r.etext_width(s));
+        let needed = if needed > 0.0 { needed } else { crate::entity::config::DEFAULT_SIDEBAR_W };
+        self.config.sidebar_width = workspace::fit_left_w(needed, self.sidebar_w(), self.client_dip().0);
+        let _ = self.config.save();
+        self.relayout();
     }
 
     /// Larghezza della colonna di destra (agenti in alto, sezione git in fondo): come la sidebar.
@@ -1005,8 +1159,12 @@ impl App {
             if let Some(l) = &self.launcher {
                 cuts.push(l.rect(self.client_dip()));
             }
+            self.finders_cutouts(&mut cuts);
             if let Some(p) = &self.ws_picker {
                 cuts.push(p.rect());
+            }
+            if self.env.open {
+                cuts.push(self.env_layout().rect);
             }
             if let Some((r, _)) = &self.tip.shown {
                 cuts.push(*r);
@@ -1080,7 +1238,8 @@ impl App {
             let a = self.pane_area();
             a.x + a.w
         } else {
-            self.client_dip().0 - 116.0
+            // A sinistra del pulsante «$env».
+            self.env_button_rect().x - 4.0
         };
         let avail = (right - x0 - PLUS_W - MENU_W).max(0.0);
         let panes = self.tab_panes();
@@ -1121,7 +1280,12 @@ impl App {
             .rects(self.pane_area(), GAP)
             .into_iter()
             .filter(|(id, _)| self.panes.contains_key(id))
-            .find_map(|(id, r)| header::button_at(r, x, y).map(|b| (id, b)))
+            .find_map(|(id, r)| {
+                if header::restart_at(r, x, y) && self.env_pane_outdated(id) {
+                    return Some((id, HeaderBtn::Restart));
+                }
+                header::button_at(r, x, y).map(|b| (id, b))
+            })
     }
 
     /// Etichette delle piccole tab del riquadro dei terminali in background (accorciate) e i
@@ -1228,6 +1392,21 @@ impl App {
         r.w > 0.0 && r.contains(x, y) && x >= r.x + r.w - WS_BTN_W - 4.0 && self.tabs[self.active].keep(|id| self.panes.contains_key(&id))
     }
 
+    /// Ingranaggio del selettore, a sinistra della «×»: impostazioni del workspace attivo (vuoto
+    /// con la schermata vuota).
+    fn ws_gear_rect(&self) -> Rect {
+        let r = self.ws_selector_rect();
+        if r.w <= 0.0 || self.empty_state() {
+            return Rect::new(0.0, 0.0, 0.0, 0.0);
+        }
+        Rect::new(r.x + r.w - 2.0 * WS_BTN_W - 4.0, r.y, WS_BTN_W, r.h)
+    }
+
+    fn ws_gear_at(&self, x: f32, y: f32) -> bool {
+        let g = self.ws_gear_rect();
+        g.w > 0.0 && g.contains(x, y)
+    }
+
     /// Righe della scelta workspace, come nella vecchia sidebar: (righe, mappa riga → tab).
     fn ws_rows(&self) -> (Vec<workspace::WsRow>, Vec<usize>) {
         let t = self.theme;
@@ -1271,6 +1450,12 @@ impl App {
                     self.save();
                 }
             }
+            workspace::PickerEvent::Settings(i) => {
+                self.ws_picker = None;
+                if let Some(t) = self.ws_picker_map.get(i).copied() {
+                    self.open_ws_settings(t);
+                }
+            }
             workspace::PickerEvent::CloseWs(i) => {
                 self.ws_picker = None;
                 if let Some(t) = self.ws_picker_map.get(i).copied() {
@@ -1304,6 +1489,11 @@ impl App {
         if y < TAB_H && x > self.client_dip().0 - 112.0 {
             self.usage_panel.open();
             self.invalidate();
+            return;
+        }
+        // Pulsante «$env»: popover delle variabili degli agenti.
+        if self.env_button_rect().contains(x, y) {
+            self.env_toggle();
             return;
         }
         if self.explorer.click(x, y) {
@@ -1352,6 +1542,11 @@ impl App {
             self.save();
             return;
         }
+        // Ingranaggio del selettore: impostazioni del workspace attivo.
+        if self.ws_gear_at(x, y) {
+            self.open_ws_settings(self.active);
+            return;
+        }
         // «×» del selettore: chiude il workspace attivo.
         if self.ws_close_at(x, y) {
             self.close_workspace(self.active);
@@ -1398,6 +1593,7 @@ impl App {
             match btn {
                 HeaderBtn::Close => self.close_pane(id),
                 HeaderBtn::Background => self.background_pane(id),
+                HeaderBtn::Restart => self.env_restart_one(id),
             }
             return;
         }
@@ -1518,6 +1714,12 @@ impl App {
             self.open_menu(explorer::context_menu(&target), MenuCtx::Explorer(target), x, y);
             return;
         }
+        // Tab dei documenti dell'editor: Apri a lato, Chiudi (le voci tornano a `form_menu`).
+        if let Some((menu, mx, my)) = self.explorer.tab_context_menu(x, y) {
+            self.open_menu(menu, MenuCtx::ApiForm, mx, my);
+            self.invalidate();
+            return;
+        }
         // Risultati SQL: copia, esportazioni, viste (le voci tornano a `form_menu`).
         if let Some((menu, mx, my)) = self.explorer.sql_context_menu(x, y) {
             self.open_menu(menu, MenuCtx::ApiForm, mx, my);
@@ -1627,9 +1829,11 @@ impl App {
             MenuCtx::SessionGroup(name) => self.session_group_menu_action(&name, id),
             MenuCtx::ApiForm => {
                 self.explorer.form_menu(id);
+                self.record_encoding_choice();
                 self.relayout();
             }
             MenuCtx::ConnForm => self.conn_menu_chosen(id),
+            MenuCtx::EnvProfile => self.env_profile_action(id),
         }
         self.invalidate();
     }
@@ -1683,6 +1887,10 @@ impl App {
             }
             return;
         }
+        if self.env.open {
+            self.env_mouse_move(x, y);
+            return;
+        }
         if self.divider_drag.is_some() {
             self.drag_divider(x, y);
             return;
@@ -1692,11 +1900,30 @@ impl App {
             self.conn_mouse_move(p, x, y);
             return;
         }
+        if self.left_drag {
+            let w = workspace::clamp_left_w(x, self.client_dip().0);
+            if (w - self.config.sidebar_width).abs() >= 0.5 {
+                self.config.sidebar_width = w;
+                self.relayout();
+            }
+            return;
+        }
+        let edge_hover = self.settings.is_none() && self.left_edge().is_some_and(|r| r.contains(x, y));
+        if edge_hover != self.left_edge_hover {
+            self.left_edge_hover = edge_hover;
+            self.invalidate();
+        }
         if self.browser_drag {
             let right = self.client_dip().0 - self.agents_w();
             let avail = (right - self.sidebar_w()).max(1.0);
             self.config.browser_width = ((right - x - BROWSER_GAP / 2.0) / avail).clamp(0.15, 0.85);
             self.relayout();
+            return;
+        }
+        if self.finders_mouse_move(x, y) {
+            if self.link_hover.take().is_some() {
+                self.invalidate();
+            }
             return;
         }
         if self.launcher.is_some() {
@@ -1716,11 +1943,12 @@ impl App {
             return;
         }
         let sel_hover = self.ws_selector_rect().contains(x, y);
-        let (add_hover, close_hover) = (self.ws_add_at(x, y), self.ws_close_at(x, y));
-        if (sel_hover, add_hover, close_hover) != (self.ws_sel_hover, self.ws_add_hover, self.ws_close_hover) {
+        let (add_hover, close_hover, gear_hover) = (self.ws_add_at(x, y), self.ws_close_at(x, y), self.ws_gear_at(x, y));
+        if (sel_hover, add_hover, close_hover, gear_hover) != (self.ws_sel_hover, self.ws_add_hover, self.ws_close_hover, self.ws_gear_hover) {
             self.ws_sel_hover = sel_hover;
             self.ws_add_hover = add_hover;
             self.ws_close_hover = close_hover;
+            self.ws_gear_hover = gear_hover;
             self.invalidate();
         }
         // «–»/«×» nelle intestazioni e «×» nelle tab: evidenziati sotto il puntatore.
@@ -1754,11 +1982,27 @@ impl App {
         if self.menu.is_some() || self.usage_panel.is_open() || self.launcher.is_some() || self.browser_errors.is_open() || self.subs.panel.is_open() {
             return Some(CursorKind::Arrow);
         }
+        if let Some(c) = self.finders_cursor(x, y) {
+            return Some(c);
+        }
+        // Popover «$env»: le sue zone; fuori freccia (il click lo chiude), sul pulsante manina.
+        if self.env.open {
+            if self.env_button_rect().contains(x, y) {
+                return Some(CursorKind::Hand);
+            }
+            return Some(self.env_cursor(x, y).unwrap_or(CursorKind::Arrow));
+        }
+        if self.settings.is_none() && self.env_button_rect().contains(x, y) {
+            return Some(CursorKind::Hand);
+        }
         if let Some(p) = &self.ws_picker {
             return Some(if p.over_row(x, y) { CursorKind::Hand } else { CursorKind::Arrow });
         }
         if let Some(p) = self.conn_page() {
             return Some(self.conn_cursor(p, x, y));
+        }
+        if self.left_drag || (self.settings.is_none() && self.left_edge().is_some_and(|r| r.contains(x, y))) {
+            return Some(CursorKind::SizeWE);
         }
         if self.settings.is_none() && (self.ws_selector_rect().contains(x, y) || self.ws_toggle_at(x, y) || self.ws_add_at(x, y)) {
             return Some(CursorKind::Hand);
@@ -1814,7 +2058,11 @@ impl App {
         {
             return CursorKind::Hand;
         }
-        if self.settings.is_none() && (self.update_badge().is_some_and(|(r, _)| r.contains(x, y)) || self.upload_rect().is_some_and(|(r, s)| (s.finished || x >= r.x + r.w - drop_glue::CLEAR_W) && r.contains(x, y))) {
+        if self.settings.is_none()
+            && (self.update_badge().is_some_and(|(r, _)| r.contains(x, y))
+                || self.upload_rect().is_some_and(|(r, s)| (s.finished || x >= r.x + r.w - drop_glue::CLEAR_W) && r.contains(x, y))
+                || self.index_badge_hit(x, y))
+        {
             return CursorKind::Hand;
         }
         let (w, h) = self.client_dip();
@@ -1850,6 +2098,7 @@ impl App {
             self.new_placeholder();
             self.save();
         }
+        self.apply_ws_encoding();
         self.relayout();
     }
 
@@ -1961,7 +2210,18 @@ impl App {
         let command_line = program.command_line(&self.config, &cwd);
         let (cols, rows) = INITIAL_SIZE;
         // Per il bridge degli hook di Claude Code (src/boundary/cli/hook.rs): finestra e pane di destinazione.
-        let env = [(crate::boundary::cli::hook::ENV_HWND, self.win.id().to_string()), (crate::boundary::cli::hook::ENV_PANE, id.0.to_string())];
+        let mut env = vec![(crate::boundary::cli::hook::ENV_HWND, self.win.id().to_string()), (crate::boundary::cli::hook::ENV_PANE, id.0.to_string())];
+        // Il /etc/profile di Git Bash con --login fa `cd ~` se manca CHERE_INVOKING: così resta nella cartella del pane.
+        if program == Program::GitBash {
+            env.push(("CHERE_INVOKING", "1".to_string()));
+        }
+        // Variabili «$env» solo per gli agenti (non per shell, WSL e sandbox): le proprie dell'app vincono.
+        let (agent_vars, env_fp) = self.env_for_spawn(&program);
+        for (k, v) in &agent_vars {
+            if !env.iter().any(|(n, _)| n.eq_ignore_ascii_case(k)) {
+                env.push((k.as_str(), v.clone()));
+            }
+        }
         let spec = Spawn { command_line: &command_line, cwd: &cwd, cols, rows, env: &env };
         let pty = if program == Program::Sandbox {
             let sb = &self.config.sandbox;
@@ -1982,7 +2242,7 @@ impl App {
         };
         let mut vt = VtPane::new(cols, rows, self.config.scrollback).map_err(|e| format!("{e:?}"))?;
         apply_theme_to(&mut vt, self.theme);
-        let state = PaneState { vt, pty, program, state: None, reported_app: None, reported: false, infer: Infer::default(), cwd, started: Instant::now() };
+        let state = PaneState { vt, pty, program, state: None, reported_app: None, reported: false, infer: Infer::default(), cwd, started: Instant::now(), env_fp };
         self.panes.insert(id, state);
         Ok(())
     }
@@ -2077,6 +2337,7 @@ impl App {
         if let Some(p) = self.focused() {
             p.focus_event(false);
         }
+        self.explorer.release_keyboard();
         let target = self.tabs[self.active].layout.focus;
         let axis = self.split_axis(target);
         self.place_new_pane(target, axis, id);
@@ -2169,6 +2430,7 @@ impl App {
         if let Some(p) = self.focused() {
             p.focus_event(false);
         }
+        self.explorer.release_keyboard();
         let tab = &mut self.tabs[self.active];
         if !tab.deck_switch(id) {
             return;
@@ -2442,6 +2704,7 @@ impl App {
         if idx >= self.tabs.len() {
             return false;
         }
+        self.explorer.release_keyboard();
         if idx != self.active {
             let docs = self.explorer.doc_set();
             let root = self.tabs[idx].cwd.clone();
@@ -2473,6 +2736,8 @@ impl App {
     /// Riapre nell'explorer le tab ricordate dal workspace attivo (quelle non già aperte e i cui
     /// file esistono ancora) e rimette a vista quella che lo era.
     fn restore_workspace_doc(&mut self) {
+        // Codifica predefinita del workspace prima di riaprire i suoi documenti.
+        self.apply_ws_encoding();
         let root = self.tabs[self.active].cwd.clone();
         let docs = self.tabs[self.active].take_docs();
         if !docs.is_empty() {
@@ -2495,6 +2760,7 @@ impl App {
     }
 
     fn set_focus(&mut self, id: PaneId) {
+        self.explorer.release_keyboard();
         if self.tabs[self.active].layout.focus == id {
             return;
         }
@@ -2741,8 +3007,8 @@ impl App {
     fn update_title(&self) {
         let title = self.focused().map(|p| p.program.label().map_or_else(|| p.vt.title.clone(), str::to_string)).filter(|t| !t.is_empty());
         let text = match title {
-            Some(t) => format!("{t} — spritzer"),
-            None => "spritzer".to_string(),
+            Some(t) => format!("{t} — Spritzer"),
+            None => "Spritzer".to_string(),
         };
         self.win.set_title(&text);
     }
@@ -2775,6 +3041,12 @@ impl App {
             self.invalidate();
             return true;
         }
+        // Esc annulla il trascinamento di una tab dei documenti (prima che si stacchi).
+        if vk == 0x1B && self.explorer.cancel_tab_drag() {
+            self.eat_char();
+            self.invalidate();
+            return true;
+        }
         let Mods { ctrl, alt, shift, meta } = self.mods;
         let chord = Chord { ctrl, alt, shift, win: meta, vk };
 
@@ -2783,6 +3055,13 @@ impl App {
             let ev = m.key(vk);
             self.menu_event(ev);
             self.eat_char();
+            return true;
+        }
+        // Popover «$env»: la tastiera va alle sue celle; i caratteri arrivano in on_char.
+        if self.env.open {
+            if !self.env_key(vk) {
+                self.eat_char();
+            }
             return true;
         }
         // Popup di scelta workspace: cattura la tastiera (frecce, Invio, Esc).
@@ -2800,6 +3079,11 @@ impl App {
                 self.launcher_event(ev);
                 self.eat_char();
             }
+            return true;
+        }
+        // Ricerca nel workspace (src/control/app/finder_hooks.rs): popup aperti, doppio Shift,
+        // find-file e find-in-files (anche con l'editor attivo).
+        if self.finders_key_down(vk) {
             return true;
         }
         // Ricerca aperta (src/control/app/search.rs): navigazione qui, il testo arriva in on_char.
@@ -2895,11 +3179,11 @@ impl App {
             return true;
         }
         // Tab dei documenti del pannello dell'editor (`close-file-tab`, `next-file-tab`,
-        // `prev-file-tab`: Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab di default): solo con il pannello
-        // attivo; altrimenti gli stessi tasti vanno al terminale.
+        // `prev-file-tab`, `open-to-side`: Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+\ di default):
+        // solo con il pannello attivo; altrimenti gli stessi tasti vanno al terminale.
         if !self.prefix
             && self.explorer.focus_editor()
-            && let Some(a @ (Action::CloseFileTab | Action::NextFileTab | Action::PrevFileTab)) = self.keymap.direct(chord)
+            && let Some(a @ (Action::CloseFileTab | Action::NextFileTab | Action::PrevFileTab | Action::OpenToSide)) = self.keymap.direct(chord)
         {
             self.run_action(a);
             self.eat_char();
@@ -2957,7 +3241,7 @@ impl App {
         }
         // Scorciatoie dirette (copia/incolla, font, scrollback...). Quelle delle tab dei documenti
         // valgono solo con il pannello dell'editor attivo (sopra): qui il tasto va al terminale.
-        if let Some(a) = self.keymap.direct(chord).filter(|a| !matches!(a, Action::CloseFileTab | Action::NextFileTab | Action::PrevFileTab)) {
+        if let Some(a) = self.keymap.direct(chord).filter(|a| !matches!(a, Action::CloseFileTab | Action::NextFileTab | Action::PrevFileTab | Action::OpenToSide)) {
             self.run_action(a);
             self.eat_char();
             return true;
@@ -2975,6 +3259,17 @@ impl App {
             let kitty = p.vt.terminal().kitty_keyboard_flags().is_ok_and(|f| !f.is_empty());
             if let ShiftEnterSeq::Bytes(b) = self.config.shift_enter.sequence(kitty) {
                 self.send_input(b);
+                self.eat_char();
+                return true;
+            }
+        }
+        // Ctrl+S e Ctrl+X in una ConPTY: da 0x13/0x18 nudi conhost non ricostruisce il tasto
+        // (Claude Code li ignora), quindi si manda l'evento completo in win32-input-mode
+        // (pressione e rilascio), come Windows Terminal. La sandbox Linux non è ConPTY.
+        if ctrl && !alt && let Some(seq) = win32_ctrl_seq(vk, shift) {
+            let focus = self.tabs[self.active].layout.focus;
+            if self.panes.get(&focus).is_some_and(|p| matches!(p.pty, PaneIo::Pty(_))) {
+                self.send_input(&seq);
                 self.eat_char();
                 return true;
             }
@@ -3146,6 +3441,12 @@ impl App {
                 self.explorer.cycle_tab(a == Action::NextFileTab);
                 self.relayout();
             }
+            Action::FindFile => self.open_file_finder(),
+            Action::FindInFiles => self.open_text_finder(),
+            Action::OpenToSide => {
+                self.explorer.open_to_side();
+                self.relayout();
+            }
         }
     }
 
@@ -3157,6 +3458,13 @@ impl App {
         if self.ws_picker.is_some() {
             return;
         }
+        // Popover «$env»: i caratteri vanno alla cella con il fuoco.
+        if self.env.open {
+            if !sys && self.menu.is_none() && let Some(c) = char::from_u32(unit as u32) {
+                self.env_char(c);
+            }
+            return;
+        }
         // Editor delle connessioni SSH/SQL: i caratteri vanno al campo o alla ricerca.
         if let Some(p) = self.conn_page() {
             if !sys && let Some(c) = char::from_u32(unit as u32) {
@@ -3165,7 +3473,7 @@ impl App {
             return;
         }
         // Editor attivo (src/boundary/ui/explorer): i caratteri vanno al file (anche le coppie surrogate).
-        if self.rename.is_none() && self.settings.is_none() && self.menu.is_none() && self.launcher.is_none() && !self.prefix && !sys && self.explorer.char_unit(unit) {
+        if self.rename.is_none() && self.settings.is_none() && self.menu.is_none() && self.launcher.is_none() && !self.finders_open() && !self.prefix && !sys && self.explorer.char_unit(unit) {
             self.invalidate();
             return;
         }
@@ -3185,6 +3493,9 @@ impl App {
             }
         };
         let Some(c) = char::from_u32(unit32) else { return };
+        if !sys && self.finders_char(c) {
+            return;
+        }
         if let Some(l) = self.launcher.as_mut() {
             if !sys && l.char(c) {
                 self.invalidate();
@@ -3237,7 +3548,14 @@ impl App {
 
     /// Rotella: scrollback, eventi mouse all'app, o frecce in alternate screen.
     fn on_wheel(&mut self, delta: i32, x: f32, y: f32) {
-        if self.menu.is_some() {
+        if let Some((m, _)) = self.menu.as_mut() {
+            // Le liste lunghe (es. i temi) scorrono.
+            if m.wheel(x, y, delta) {
+                self.invalidate();
+            }
+            return;
+        }
+        if self.finders_wheel(delta) {
             return;
         }
         if let Some(l) = self.launcher.as_mut() {
@@ -3249,6 +3567,10 @@ impl App {
             if let Some(p) = self.conn_page() {
                 self.conn_wheel(p, x, y, delta);
             }
+            return;
+        }
+        if self.env.open {
+            self.env_wheel(delta);
             return;
         }
         if self.usage_panel.is_open() {
@@ -3389,8 +3711,7 @@ impl App {
 
     fn apply_window_theme(&self) {
         // Barra del titolo scura per i temi scuri (luminanza dello sfondo).
-        let (r, g, b) = ((self.theme.bg >> 16) & 0xff, (self.theme.bg >> 8) & 0xff, self.theme.bg & 0xff);
-        self.win.set_dark_title_bar((r * 299 + g * 587 + b * 114) / 1000 < 128);
+        self.win.set_dark_title_bar(self.theme.is_dark());
         browser::set_theme(self.theme);
     }
 
@@ -3399,34 +3720,37 @@ impl App {
             self.fonts = self.renderer.monospace_fonts();
         }
         self.settings = Some(0);
-        self.config.claude_plan_detected = crate::boundary::system::claude_plan::detect().map(str::to_string);
-        if self.settings_page == SETTINGS_PAGE_SSH {
-            self.ssh_page_opened();
-        } else if self.settings_page == SETTINGS_PAGE_SQL {
-            self.sql_page_opened();
+        if self.settings_page == SETTINGS_PAGE_WORKSPACE {
+            self.settings_page = SETTINGS_PAGE_GENERAL;
         }
+        self.config.claude_plan_detected = crate::boundary::system::claude_plan::detect().map(str::to_string);
+        self.settings_page_opened();
         self.invalidate();
     }
 
-    /// Righe della scheda aperta (Generali o Linux sandbox; la scheda SSH ha il suo disegno).
-    fn settings_rows(&self) -> &'static [&'static str] {
-        if self.settings_page == SETTINGS_PAGE_SANDBOX { &SANDBOX_ROWS } else { &SETTINGS_ROWS }
+    /// La scheda `settings_page` diventa visibile.
+    fn settings_page_opened(&mut self) {
+        match self.conn_page() {
+            Some(conn_editor::Page::Ssh) => self.ssh_page_opened(),
+            Some(conn_editor::Page::Sql) => self.sql_page_opened(),
+            Some(p) => self.general_page_opened(p),
+            None => {}
+        }
     }
 
     /// PgSu/PgGiù o click su una scheda: cambia scheda del pannello impostazioni.
     fn settings_switch_page(&mut self, page: usize) {
         self.conn_leave();
         self.settings_page = page % SETTINGS_PAGES.len();
-        if self.settings_page == SETTINGS_PAGE_SSH {
-            self.ssh_page_opened();
-        } else if self.settings_page == SETTINGS_PAGE_SQL {
-            self.sql_page_opened();
-        }
+        self.settings_page_opened();
         self.invalidate();
     }
 
     /// Schede nell'intestazione del pannello `r`, dopo il titolo.
     fn settings_tab_rects(&self, r: Rect) -> Vec<Rect> {
+        if self.settings_page == SETTINGS_PAGE_WORKSPACE {
+            return Vec::new();
+        }
         let mut x = r.x + 150.0;
         SETTINGS_PAGES
             .iter()
@@ -3439,63 +3763,6 @@ impl App {
             .collect()
     }
 
-    fn settings_value(&self, row: usize) -> String {
-        if self.settings_page == SETTINGS_PAGE_SANDBOX {
-            return self.sandbox_value(row);
-        }
-        match row {
-            0 => self.theme.name.to_string(),
-            1 => self.renderer.font_family().to_string(),
-            2 => format!("{:.0} pt", self.renderer.font_size()),
-            3 => format!("{:.0}%", self.explorer.zoom() * 100.0),
-            4 => format!("{:.0}%", self.renderer.icon_scale() * 100.0),
-            5 => format!("{:.0}%", self.renderer.explorer_scale() * 100.0),
-            6 => sound::label(&self.config.sound_done),
-            7 => sound::label(&self.config.sound_blocked),
-            9 => if self.config.usage_bar { "Sì" } else { "No" }.to_string(),
-            10 if self.config.claude_plan.is_empty() => match self.config.claude_plan_detected.as_deref() {
-                Some(id) => format!(
-                    "{} · {}",
-                    crate::entity::i18n::tr("Automatico"),
-                    usage::plan_label(usage::Agent::Claude, id)
-                ),
-                None => crate::entity::i18n::tr("Automatico (non rilevato)").to_string(),
-            },
-            10 => usage::plan_label(usage::Agent::Claude, &self.config.claude_plan).to_string(),
-            11 => usage::plan_label(usage::Agent::Codex, &self.config.codex_plan).to_string(),
-            12 => crate::boundary::cli::statusline::row_value(self.usage.link_pending),
-            13 => crate::boundary::cli::hook::row_value(self.hook_link_pending),
-            14 => match self.config.link_routing.as_str() {
-                "internal" => "browser interno".to_string(),
-                "external" => "browser di sistema".to_string(),
-                _ => "auto (localhost interno)".to_string(),
-            },
-            15 => crate::entity::i18n::fill("{} (gli altri in tab)", &[&self.config.max_panes.max(1).to_string()]),
-            16 => crate::entity::i18n::lang().label().to_string(),
-            17 => if self.config.update_check { "Sì" } else { "No" }.to_string(),
-            _ => if self.config.sound_only_unfocused { "Sì" } else { "No (sempre)" }.to_string(),
-        }
-    }
-
-    fn sandbox_value(&self, row: usize) -> String {
-        use crate::entity::i18n::tr;
-        use crate::entity::sandbox::MountMode;
-        let sb = &self.config.sandbox;
-        match row {
-            0 => format!("{} MB", sb.memory()),
-            1 => sb.cpu_count(host_threads()).to_string(),
-            2 => tr(if sb.network { "Sì (internet tramite spritzer)" } else { "No (isolata)" }).to_string(),
-            3 => match sb.mount {
-                MountMode::Project => tr("cartella del pane, se è un progetto").to_string(),
-                MountMode::Pane => tr("cartella del pane, sempre").to_string(),
-                MountMode::Folder if sb.mount_dir.trim().is_empty() => tr("cartella fissa (manca mount_dir)").to_string(),
-                MountMode::Folder => sb.mount_dir.trim().to_string(),
-                MountMode::None => tr("nessuna").to_string(),
-            },
-            _ => tr(if sb.writable { "Sì (la sandbox può scrivere)" } else { "No (sola lettura)" }).to_string(),
-        }
-    }
-
     /// Applica la scala del testo degli explorer: formato del renderer e scala condivisa da
     /// disegno e hit test (altezze delle righe). Il chiamante fa il relayout.
     fn apply_explorer_scale(&mut self, k: f32) {
@@ -3504,170 +3771,51 @@ impl App {
         crate::boundary::ui::set_explorer_scale(self.renderer.explorer_scale());
     }
 
-    fn settings_change(&mut self, row: usize, delta: i32) {
-        let cycle = |i: usize, n: usize| ((i as i32 + delta).rem_euclid(n as i32)) as usize;
-        let page = self.settings_page;
-        match row {
-            _ if page == SETTINGS_PAGE_SANDBOX => {
-                let sb = &mut self.config.sandbox;
-                match row {
-                    0 => sb.step_memory(delta),
-                    1 => sb.step_cpus(delta, host_threads()),
-                    2 => sb.network = !sb.network,
-                    3 => sb.step_mount(delta),
-                    _ => sb.writable = !sb.writable,
-                }
-                self.status_msg = crate::entity::i18n::tr("vale per le nuove sandbox").to_string();
-            }
-            0 => {
-                let i = cycle(theme::index_of(self.theme.name), theme::THEMES.len());
-                self.theme = &theme::THEMES[i];
-                self.config.theme = self.theme.name.to_string();
-                for p in self.panes.values_mut() {
-                    apply_theme_to(&mut p.vt, self.theme);
-                    p.vt.refresh();
-                }
-                // Le interrogazioni dei colori (OSC 10/11) ora rispondono col nuovo tema.
-                self.apply_window_theme();
-            }
-            1 if !self.fonts.is_empty() => {
-                let cur = self.fonts.iter().position(|f| f.eq_ignore_ascii_case(self.renderer.font_family())).unwrap_or(0);
-                let family = self.fonts[cycle(cur, self.fonts.len())].clone();
-                let _ = self.renderer.set_font_family(&family);
-                self.config.font_family = family;
-                self.relayout();
-            }
-            2 => {
-                let _ = self.renderer.set_font_size(self.renderer.font_size() + delta as f32);
-                self.config.font_size = self.renderer.font_size();
-                self.relayout();
-            }
-            3 => {
-                // A passi del 10%, partendo dal valore arrotondato (Ctrl+= / Ctrl+- vanno per 1,1×).
-                let z = ((self.explorer.zoom() * 10.0).round() + delta as f32) / 10.0;
-                self.explorer.set_zoom(z);
-                self.config.editor_zoom = self.explorer.zoom();
-            }
-            4 => {
-                let k = ((self.renderer.icon_scale() / ICON_SCALE_STEP).round() + delta as f32) * ICON_SCALE_STEP;
-                self.renderer.set_icon_scale(k.clamp(ICON_SCALE_MIN, ICON_SCALE_MAX));
-                self.config.icon_scale = self.renderer.icon_scale();
-            }
-            5 => {
-                let k = ((self.renderer.explorer_scale() / EXPLORER_SCALE_STEP).round() + delta as f32) * EXPLORER_SCALE_STEP;
-                self.apply_explorer_scale(k);
-                self.config.explorer_text_scale = self.renderer.explorer_scale();
-                self.relayout();
-            }
-            6 | 7 => {
-                let current = if row == 6 { &self.config.sound_done } else { &self.config.sound_blocked };
-                let next = match sound::index_of(current) {
-                    Some(i) => cycle(i, sound::CHOICES.len()),
-                    None => 0,
-                };
-                let value = sound::CHOICES[next].0.to_string();
-                sound::play(&value); // anteprima
-                if row == 6 {
-                    self.config.sound_done = value;
-                } else {
-                    self.config.sound_blocked = value;
-                }
-            }
-            8 => self.config.sound_only_unfocused = !self.config.sound_only_unfocused,
-            9 => {
-                self.config.usage_bar = !self.config.usage_bar;
-                self.relayout();
-            }
-            10 => self.config.claude_plan = usage::next_plan(usage::Agent::Claude, &self.config.claude_plan, delta),
-            11 => self.config.codex_plan = usage::next_plan(usage::Agent::Codex, &self.config.codex_plan, delta),
-            12 => self.status_msg = crate::boundary::cli::statusline::toggle(&mut self.config, &mut self.usage.link_pending),
-            13 => self.status_msg = crate::boundary::cli::hook::toggle(&mut self.hook_link_pending),
-            14 => {
-                let next = match self.config.link_routing.as_str() {
-                    "auto" => "internal",
-                    "internal" => "external",
-                    _ => "auto",
-                };
-                self.config.link_routing = next.to_string();
-            }
-            15 => self.config.max_panes = (self.config.max_panes.max(1) as i32 + delta).clamp(1, 12) as usize,
-            16 => {
-                let next = if crate::entity::i18n::lang() == crate::entity::i18n::Lang::It {
-                    crate::entity::i18n::Lang::En
-                } else {
-                    crate::entity::i18n::Lang::It
-                };
-                crate::entity::i18n::set_lang(next);
-                self.config.language = next.id().to_string();
-                // Anche la barra del browser e l'overlay seguono la lingua.
-                self.apply_window_theme();
-            }
-            17 => {
-                self.config.update_check = !self.config.update_check;
-                self.updater.set_enabled(self.config.update_check);
-            }
-            _ => {}
-        }
-        if let Err(e) = self.config.save() {
-            self.status_msg = crate::entity::i18n::fill("salvataggio impostazioni: {}", &[&e.to_string()]);
-        }
-        self.invalidate();
-    }
-
     /// Tasti con il pannello aperto. Restituisce sempre true (il pannello cattura la tastiera).
+    /// Ogni scheda ha elenco e modulo (src/control/app/conn_editor.rs); PgSu/PgGiù cambiano
+    /// scheda solo dall'elenco; i caratteri restano per il campo o la ricerca.
     fn settings_key(&mut self, vk: u16) -> bool {
-        let Some(row) = self.settings else { return false };
+        let Some(p) = self.conn_page() else { return false };
         let pages = SETTINGS_PAGES.len();
-        // Schede SSH e SQL: la tastiera va all'editor delle connessioni (PgSu/PgGiù cambiano
-        // scheda solo dall'elenco); i caratteri restano per il campo o la ricerca.
-        if let Some(p) = self.conn_page()
-            && !(matches!(vk, 0x21 | 0x22) && !self.conn_in_form(p))
-        {
-            if !self.conn_key(p, vk) {
-                self.eat_char();
-            }
-            self.invalidate();
-            return true;
-        }
+        let ws = self.settings_page == SETTINGS_PAGE_WORKSPACE;
         match vk {
-            0x21 => self.settings_switch_page(self.settings_page + pages - 1), // PgSu
-            0x22 => self.settings_switch_page(self.settings_page + 1),         // PgGiù
-            0x1B | 0x0D => self.settings = None, // Esc, Invio
-            0x26 => self.settings = Some((row + self.settings_rows().len() - 1) % self.settings_rows().len()),
-            0x28 | 0x09 => self.settings = Some((row + 1) % self.settings_rows().len()),
-            0x25 => self.settings_change(row, -1),
-            0x27 | 0x20 => self.settings_change(row, 1),
-            _ => {}
+            0x21 if !ws && !self.conn_in_form(p) => self.settings_switch_page(self.settings_page + pages - 1), // PgSu
+            0x22 if !ws && !self.conn_in_form(p) => self.settings_switch_page(self.settings_page + 1),         // PgGiù
+            _ => {
+                if !self.conn_key(p, vk) {
+                    self.eat_char();
+                }
+                self.invalidate();
+                return true;
+            }
         }
         self.eat_char();
         self.invalidate();
         true
     }
 
-    /// Passo verticale delle righe del pannello impostazioni: 44 DIP, ridotto se con tutte le
-    /// righe il pannello non starebbe nella finestra.
-    fn settings_pitch(&self) -> f32 {
-        let (_, h) = self.client_dip();
-        let n = SETTINGS_ROWS.len().max(SANDBOX_ROWS.len()) as f32;
-        ((h - 20.0 - 124.0) / n).clamp(30.0, 44.0)
-    }
-
+    /// Pannello impostazioni: stessa grandezza per tutte le schede (elenco e modulo affiancati).
     fn settings_rect(&self) -> Rect {
         let (w, h) = self.client_dip();
-        // Schede SSH e SQL: pannello più grande per elenco e modulo affiancati.
-        if matches!(self.settings_page, SETTINGS_PAGE_SSH | SETTINGS_PAGE_SQL) {
-            let pw = 1040.0_f32.min(w - 40.0).max(320.0);
-            let ph = 760.0_f32.min(h - 20.0).max(300.0);
-            return Rect::new((w - pw) / 2.0, ((h - ph) / 2.0).max(10.0), pw, ph);
-        }
-        let pw = 560.0_f32.min(w - 40.0);
-        let ph = 70.0 + SETTINGS_ROWS.len().max(SANDBOX_ROWS.len()) as f32 * self.settings_pitch() + 54.0;
+        let pw = 1040.0_f32.min(w - 40.0).max(320.0);
+        let ph = 760.0_f32.min(h - 20.0).max(300.0);
         Rect::new((w - pw) / 2.0, ((h - ph) / 2.0).max(10.0), pw, ph)
+    }
+
+    /// Pulsante ✕ in alto a destra del pannello impostazioni.
+    fn settings_close_rect(r: Rect) -> Rect {
+        Rect::new(r.x + r.w - 40.0, r.y + 12.0, 30.0, 30.0)
     }
 
     fn settings_click(&mut self, x: f32, y: f32, double: bool) {
         let r = self.settings_rect();
         if !r.contains(x, y) {
+            self.conn_leave();
+            self.settings = None;
+            self.invalidate();
+            return;
+        }
+        if Self::settings_close_rect(r).contains(x, y) {
             self.conn_leave();
             self.settings = None;
             self.invalidate();
@@ -3679,39 +3827,21 @@ impl App {
         }
         if let Some(p) = self.conn_page() {
             self.conn_click(p, x, y, double);
-            return;
         }
-        let row = ((y - r.y - 60.0) / self.settings_pitch()).floor();
-        if row < 0.0 || row as usize >= self.settings_rows().len() {
-            return;
-        }
-        let row = row as usize;
-        self.settings = Some(row);
-        let value_x = r.x + r.w * 0.52;
-        if x >= value_x {
-            let delta = if x < value_x + 24.0 { -1 } else { 1 };
-            self.settings_change(row, delta);
-        }
-        self.invalidate();
     }
 
     // ---------- disegno ----------
 
     fn paint(&mut self) {
-        // Editor delle connessioni SSH/SQL (src/control/app/conn_editor.rs): prima dei prestiti del frame.
-        let ssh_view = match self.conn_page() {
-            Some(p @ conn_editor::Page::Ssh) => Some(self.conn_view(
-                p,
-                "↑↓ scegli · Invio modifica · scrivi per cercare · Ctrl+N nuova · Ctrl+D duplica · Canc elimina · PgSu/PgGiù scheda · Esc chiude",
-                "Password e passphrase non vengono salvate: le chiede ssh nel terminale (o usa ssh-agent)",
-            )),
-            Some(p @ conn_editor::Page::Sql) => Some(self.conn_view(
-                p,
-                "↑↓ scegli · Invio modifica · scrivi per cercare · Ctrl+N nuova · Ctrl+D duplica · Canc elimina · PgSu/PgGiù scheda · Esc chiude",
-                "Le password non vanno in config.toml: stanno nella Gestione credenziali di Windows",
-            )),
-            None => None,
-        };
+        // Workspace aperti e attivo → indici di ricerca (src/control/app/index_glue.rs); costa
+        // pochissimo se non è cambiato nulla.
+        self.index_sync();
+        // Tema o font cambiati: anche le finestre dei documenti staccati (src/control/app/dock_glue.rs).
+        self.dock_look_changed();
+        // Anteprima del tema mentre si scorre il menu dei temi (src/control/app/general_settings.rs).
+        self.general_theme_preview();
+        // Scheda del pannello impostazioni (src/control/app/conn_editor.rs): prima dei prestiti del frame.
+        let settings_view = self.conn_page().map(|p| self.conn_view(p));
         // Menu, launcher o pannelli aperti sopra il browser: il browser lascia libere quelle aree.
         self.sync_browser_cutouts();
         // Git: cartella del pane attivo e dei workspace al thread di aggiornamento (src/control/app/git_glue.rs).
@@ -3734,12 +3864,14 @@ impl App {
         let tab_bar = self.tab_bar();
         let agents_w = self.agents_w();
         let sidebar = self.sidebar;
+        let left_edge_hi = if self.left_drag || self.left_edge_hover { self.left_edge() } else { None };
         let menu = self.menu.as_ref().map(|(m, _)| m);
         let ws_picker = self.ws_picker.as_ref();
         let ws_sel = self.ws_selector_rect();
         let ws_label = self.ws_label_rect();
         let ws_sel_hover = self.ws_sel_hover;
-        let (ws_add_hover, ws_close_hover) = (self.ws_add_hover, self.ws_close_hover);
+        let (ws_add_hover, ws_close_hover, ws_gear_hover) = (self.ws_add_hover, self.ws_close_hover, self.ws_gear_hover);
+        let ws_gear = self.ws_gear_rect();
         let empty = self.empty_state();
         let ws_closable = !empty && self.tabs[self.active].keep(|id| self.panes.contains_key(&id));
         let no_terminals = !empty && self.active_without_terminals();
@@ -3755,6 +3887,7 @@ impl App {
             (String::new(), String::new(), None)
         };
         let launcher = self.launcher.as_ref();
+        let (ff, tf, sym) = (&self.ff, &self.tf, &self.sym);
         let search = self.search.as_ref();
         let link_hover = self.link_hover.as_ref();
         let ime = self.ime.as_ref();
@@ -3777,11 +3910,9 @@ impl App {
             && !self.tabs[self.active].layout.panes().iter().any(|p| self.panes.contains_key(p))
             && parked_now.iter().any(|p| self.panes.contains_key(p));
         let usage_panel = self.usage_panel.view(&self.config, client_w, client_h);
-        let settings = self.settings.map(|row| (row, self.settings_rect(), (0..self.settings_rows().len()).map(|i| self.settings_value(i)).collect::<Vec<_>>()));
-        let settings_page = self.settings_page;
-        let settings_pitch = self.settings_pitch();
-        let settings_rows = self.settings_rows();
-        let settings_tabs = settings.as_ref().map(|(_, r, _)| (self.settings_page, self.settings_tab_rects(*r)));
+        let settings = self.settings.map(|_| self.settings_rect());
+        let settings_tabs = settings.map(|r| (self.settings_page, self.settings_tab_rects(r)));
+        let settings_title = if self.settings_page == SETTINGS_PAGE_WORKSPACE { self.ws_settings_title() } else { "Impostazioni".to_string() };
         let browser_errors_view = self.browser_errors.view(&browser::console_errors(), client_w, client_h);
         let sub_panel_view = self.sub_panel_view(client_w, client_h);
         // Radice dell'albero: cartella del pane attivo, o del workspace se non ha terminali.
@@ -3794,8 +3925,30 @@ impl App {
         self.fswatch.set_root(self.explorer.watched_root());
         let tip = self.tip.shown.clone();
         let update_badge = self.update_badge();
+        let index_badge = self.index_badge();
+        // Pannello della coda delle indicizzazioni (src/control/app/index_queue_glue.rs).
+        let index_queue = self.iq_view();
         let queue_view = self.upload_rect();
         let drop_pane = self.tree_drop_pane();
+        // Pulsante e popover «$env» (src/control/app/env_glue.rs).
+        let env_btn = self.env_button_rect();
+        let env_label = self.env_button_label();
+        let env_outdated = self.env_outdated_panes();
+        let env_in_use = self.config.agent_env.active_count() > 0;
+        let env_layout = self.env.open.then(|| self.env_layout());
+        let (env_dup_c, env_dup_p) = if self.env.open { self.env_dups() } else { (Vec::new(), Vec::new()) };
+        let env_view = {
+            let e = &self.config.agent_env;
+            crate::boundary::ui::env_popover::View {
+                profile: e.active_profile().map(|p| p.name.as_str()),
+                common: &e.vars,
+                profile_vars: e.active_profile().map(|p| p.vars.as_slice()),
+                dup_common: &env_dup_c,
+                dup_profile: &env_dup_p,
+                outdated: env_outdated.len(),
+            }
+        };
+        let env_pop = &self.env;
         let explorer = &mut self.explorer;
         let _ = self.renderer.frame(self.win, hex(t.base), |d| {
             // Riga «WORKSPACE» con il pulsante «/»; in compressa resta la striscia col ».
@@ -3837,7 +3990,7 @@ impl App {
                 d.icon("▾", ws_sel.x + 10.0, ws_sel.y + 8.0, 16.0, 20.0, hex(t.muted));
                 d.fill(ws_sel.x + 28.0, ws_sel.y + 14.0, 8.0, 8.0, ws_dot.unwrap_or(hex(t.muted)));
                 // Con la «×» il testo si ferma prima del pulsante.
-                let text_end = ws_sel.x + ws_sel.w - if ws_closable { WS_BTN_W + 6.0 } else { 0.0 };
+                let text_end = if ws_gear.w > 0.0 { ws_gear.x - 2.0 } else { ws_sel.x + ws_sel.w - if ws_closable { WS_BTN_W + 6.0 } else { 0.0 } };
                 let name_max = (text_end - ws_sel.x - 52.0).max(40.0);
                 let name = workspace::fit_text(&ws_name, name_max, |s: &str| d.r.ui_text_width(s));
                 let name_w = d.r.ui_text_width(&name);
@@ -3850,6 +4003,13 @@ impl App {
                     d.ui_text(&folder, fx, ws_sel.y + 9.0, text_end - 10.0 - fx, 18.0, hex(t.muted));
                 }
                 d.pop_clip();
+                // Ingranaggio: impostazioni del workspace attivo.
+                if ws_gear.w > 0.0 {
+                    if ws_gear_hover {
+                        d.fill(ws_gear.x, ws_sel.y + 6.0, WS_BTN_W, ws_sel.h - 13.0, hex(t.surface));
+                    }
+                    d.icon("⚙", ws_gear.x + 5.0, ws_sel.y + 8.0, WS_BTN_W, 20.0, hex(if ws_gear_hover { t.fg } else { t.muted }));
+                }
                 // «×»: chiude il workspace attivo (rossa sotto il puntatore).
                 if ws_closable {
                     let cx = ws_sel.x + ws_sel.w - WS_BTN_W - 4.0;
@@ -3920,6 +4080,7 @@ impl App {
                     editing,
                     hover: header_hover.filter(|(p, _)| p == id).map(|(_, b)| b),
                     deck: deck_view,
+                    restart: env_outdated.contains(id),
                 };
                 header::draw(d, t, *r, &view);
                 let b = header::body_rect(*r);
@@ -3977,11 +4138,16 @@ impl App {
             }
             // Explorer a destra ed editor (sopra l'area dei pane).
             explorer.draw(d, t);
+            // Bordo della colonna di sinistra sotto il mouse o trascinato.
+            if let Some(r) = left_edge_hi {
+                d.fill(r.x + 2.0, r.y, 3.0, r.h, hex(t.accent));
+            }
             // Barra di stato.
             let y = client_h - STATUS_H;
             d.fill(0.0, y, 10000.0, STATUS_H, hex(t.mantle));
             d.ui_text(&status, 8.0, y + 3.0, 10000.0, STATUS_H, hex(t.fg));
             update_glue::draw(d, t, &update_badge);
+            index_glue::draw(d, t, &index_badge);
             drop_glue::draw(d, t, &queue_view);
             drop_glue::draw_dragged(d, t, explorer.dragging());
             // Barra consumo agenti.
@@ -3999,6 +4165,19 @@ impl App {
             crate::boundary::ui::icons::wrench(d, client_w - 47.0 - fe / 2.0, 13.0 - fe / 2.0, fe, hex(t.muted));
             // Pulsante pannello consumo (src/usage_panel.rs).
             d.icon("◔", client_w - 104.0, 4.0, 24.0, TAB_H, hex(if usage_panel.is_some() { t.accent } else { t.muted }));
+            // Pulsante «$env»: variabili degli agenti; pallino arancione se qualche agente va riavviato.
+            {
+                let r = env_btn;
+                if env_pop.open {
+                    d.fill(r.x, r.y, r.w, r.h, hex(t.surface));
+                }
+                let lw = d.r.ui_text_width(&env_label);
+                // Stessa riga di testo di ◔ e ⚙ (in alto a y = 4), così le scritte stanno allineate alle icone.
+                d.ui_text(&env_label, r.x + (r.w - lw) / 2.0 - 2.0, r.y, lw + 4.0, r.h, hex(if env_pop.open || env_in_use { t.accent } else { t.muted }));
+                if !env_outdated.is_empty() {
+                    d.ellipse(r.x + r.w - 5.0, r.y + 4.0, 3.5, 3.5, hex(t.warn), None);
+                }
+            }
             if let Some(v) = &usage_panel {
                 crate::boundary::ui::usage_panel::draw(d, t, v, client_w, client_h);
             }
@@ -4010,13 +4189,14 @@ impl App {
             }
 
             // Pannello impostazioni.
-            if let Some((_, r, _)) = &settings {
+            if let Some(r) = &settings {
                 let mut veil = hex(t.base);
                 veil.a = 0.6;
                 d.fill(0.0, 0.0, client_w, client_h, veil);
                 d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
                 d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
-                d.ui_text("Impostazioni", r.x + 20.0, r.y + 18.0, r.w, 24.0, hex(t.fg));
+                d.ui_text(&settings_title, r.x + 20.0, r.y + 18.0, r.w - 70.0, 24.0, hex(t.fg));
+                d.icon("✕", r.x + r.w - 32.0, r.y + 16.0, 20.0, 24.0, hex(t.muted));
                 d.fill(r.x + 20.0, r.y + 46.0, r.w - 40.0, 1.0, hex(t.surface));
                 if let Some((page, tabs)) = &settings_tabs {
                     for (i, tab) in tabs.iter().enumerate() {
@@ -4028,43 +4208,19 @@ impl App {
                     }
                 }
             }
-            if let (Some(v), Some(_)) = (&ssh_view, &settings) {
+            if let (Some(v), Some(_)) = (&settings_view, &settings) {
                 conn_editor::draw(d, t, v);
-            } else if let Some((sel, r, values)) = &settings {
-                for (i, label) in settings_rows.iter().enumerate() {
-                    let ry = r.y + 60.0 + i as f32 * settings_pitch;
-                    let ty = ry + (settings_pitch - 22.0) / 2.0;
-                    if i == *sel {
-                        d.fill(r.x + 8.0, ry, r.w - 16.0, settings_pitch - 4.0, hex(t.surface));
-                        d.fill(r.x + 8.0, ry, 3.0, settings_pitch - 4.0, hex(t.accent));
-                    }
-                    d.ui_text(label, r.x + 22.0, ty, r.w * 0.5 - 22.0, 20.0, hex(t.fg));
-                    let vx = r.x + r.w * 0.52;
-                    let arrows = hex(if i == *sel { t.accent } else { t.muted });
-                    d.ui_text("◀", vx, ty, 20.0, 20.0, arrows);
-                    d.ui_text(&values[i], vx + 26.0, ty, r.w * 0.48 - 70.0, 20.0, hex(t.fg));
-                    d.ui_text("▶", r.x + r.w - 34.0, ty, 20.0, 20.0, arrows);
-                }
-                let fy = r.y + r.h - 40.0;
-                let (help, note) = if settings_page == SETTINGS_PAGE_SANDBOX {
-                    (
-                        "↑↓ scegli · ←→ cambia · PgSu/PgGiù scheda · Esc chiudi",
-                        "Valgono per le nuove sandbox · cartella fissa: mount_dir in [sandbox] di config.toml",
-                    )
-                } else {
-                    (
-                        "↑↓ scegli · ←→ cambia (con anteprima del suono) · PgSu/PgGiù scheda · Esc chiudi",
-                        "Suono da file .wav: imposta il percorso in %APPDATA%\\spritzer\\config.toml",
-                    )
-                };
-                d.ui_text(help, r.x + 20.0, fy, r.w - 40.0, 18.0, hex(t.muted));
-                d.ui_text(note, r.x + 20.0, fy + 18.0, r.w - 40.0, 18.0, hex(t.muted));
             }
 
             // Launcher (Ctrl+B Spazio).
             if let Some(l) = launcher {
                 l.draw(d, t, (client_w, client_h));
             }
+
+            // Coda delle indicizzazioni, sopra la barra di stato.
+            index_queue_glue::draw(d, t, &index_queue);
+            // Cerca file, Cerca nei file, popup dei simboli (src/control/app/finder_hooks.rs).
+            finder_hooks::draw(d, t, (client_w, client_h), ff, tf, sym);
 
             // Barra di ricerca (Ctrl+Shift+F).
             if let Some(s) = search {
@@ -4073,6 +4229,10 @@ impl App {
 
             if let Some(p) = ws_picker {
                 p.draw(d, t);
+            }
+            // Popover «$env» (sotto al menu del profilo).
+            if let Some(l) = &env_layout {
+                crate::boundary::ui::env_popover::draw(d, t, env_pop, &env_view, l);
             }
             // Menu a comparsa: sopra a tutto.
             if let Some(m) = menu {
@@ -4165,6 +4325,19 @@ fn to_rgb(v: u32) -> RgbColor {
     RgbColor { r: (v >> 16) as u8, g: (v >> 8) as u8, b: v as u8 }
 }
 
+/// Ctrl+S / Ctrl+X come sequenze win32-input-mode `CSI Vk;Sc;Uc;Kd;Cs;Rc _` (pressione e
+/// rilascio): Vk codice virtuale, Sc scan code, Uc carattere (il controllo C0), Cs stato dei
+/// modificatori (0x8 Ctrl sinistro, 0x10 Shift). `None` per gli altri tasti.
+fn win32_ctrl_seq(vk: u16, shift: bool) -> Option<Vec<u8>> {
+    let (sc, uc) = match vk {
+        0x53 => (0x1F, 0x13), // S
+        0x58 => (0x2D, 0x18), // X
+        _ => return None,
+    };
+    let cs = 0x8 | if shift { 0x10 } else { 0 };
+    Some(format!("\x1b[{vk};{sc};{uc};1;{cs};1_\x1b[{vk};{sc};{uc};0;{cs};1_").into_bytes())
+}
+
 fn special_key(vk: u16, shift: bool) -> Option<key::Key> {
     use crate::entity::keys::*;
     use key::Key as K;
@@ -4209,5 +4382,18 @@ fn sandbox_mount(sb: &crate::entity::sandbox::SandboxConfig, cwd: &str) -> (Stri
             let fix = crate::entity::i18n::tr("Impostazioni → Linux sandbox");
             (String::new(), Some(format!("{hint}: {why} ({fix})")))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::win32_ctrl_seq;
+
+    /// Ctrl+S e Ctrl+X diventano pressione e rilascio in win32-input-mode; gli altri tasti no.
+    #[test]
+    fn ctrl_s_x_as_win32_input() {
+        assert_eq!(win32_ctrl_seq(0x53, false).unwrap(), b"\x1b[83;31;19;1;8;1_\x1b[83;31;19;0;8;1_");
+        assert_eq!(win32_ctrl_seq(0x58, true).unwrap(), b"\x1b[88;45;24;1;24;1_\x1b[88;45;24;0;24;1_");
+        assert!(win32_ctrl_seq(0x52, false).is_none());
     }
 }

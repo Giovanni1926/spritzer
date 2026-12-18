@@ -12,6 +12,8 @@ use crate::entity::theme::Theme;
 
 const BAR_W: f32 = 420.0;
 const BAR_H: f32 = 28.0;
+/// Larghezza riservata al pulsante ✕ in fondo alla barra.
+const CLOSE_W: f32 = 28.0;
 
 pub struct Search {
     query: String,
@@ -82,6 +84,11 @@ impl Search {
         self.matches.get(self.cur).copied()
     }
 
+    /// Pulsante ✕ (chiude la ricerca) all'estremità destra della barra.
+    pub fn close_rect(bounds: (f32, f32)) -> crate::entity::layout::Rect {
+        crate::entity::layout::Rect::new(bounds.0 - 12.0 - CLOSE_W, 34.0, CLOSE_W, BAR_H)
+    }
+
     /// Disegna la barra di ricerca in alto a destra dell'area client.
     pub fn draw(&self, d: &mut Draw, t: &Theme, bounds: (f32, f32)) {
         let x = bounds.0 - BAR_W - 12.0;
@@ -100,7 +107,7 @@ impl Search {
             format!("{}/{}", self.cur + 1, self.count())
         };
         let sw = d.r.ui_text_width(&status);
-        d.ui_text(&status, x + BAR_W - sw - 10.0, y + 6.0, sw + 4.0, BAR_H - 8.0, hex(t.accent));
+        d.ui_text(&status, x + BAR_W - CLOSE_W - sw - 6.0, y + 6.0, sw + 4.0, BAR_H - 8.0, hex(t.accent));
         // Campo di testo (con cursore) a sinistra del contatore.
         let mut prompt = self.query.clone();
         if prompt.is_empty() {
@@ -109,8 +116,9 @@ impl Search {
             prompt.push('|');
         }
         let fg = if self.query.is_empty() { hex(t.muted) } else { hex(t.fg) };
-        let pw = (BAR_W - sw - 30.0).max(60.0);
+        let pw = (BAR_W - CLOSE_W - sw - 30.0).max(60.0);
         d.ui_text(&prompt, x + 10.0, y + 6.0, pw, BAR_H - 8.0, fg);
+        d.icon("✕", x + BAR_W - CLOSE_W + 4.0, y + 2.0, 20.0, 24.0, hex(t.muted));
     }
 }
 

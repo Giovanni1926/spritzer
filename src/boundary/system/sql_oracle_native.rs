@@ -37,8 +37,25 @@ pub(super) fn try_open(_cs: &str) -> Result<String, String> {
     Err(MISSING.into())
 }
 
+#[cfg(not(feature = "oracle"))]
+pub(super) struct Monitor;
+
+#[cfg(not(feature = "oracle"))]
+impl Monitor {
+    pub fn open(_cs: &str) -> Result<Self, String> {
+        Err(MISSING.into())
+    }
+    pub fn query(&self, _sql: &str, _max: usize) -> Result<Vec<Vec<String>>, (String, bool)> {
+        Err((MISSING.into(), true))
+    }
+    pub fn execute(&self, _sql: &str) -> Result<(), (String, bool)> {
+        Err((MISSING.into(), true))
+    }
+    pub fn close(self) {}
+}
+
 #[cfg(feature = "oracle")]
-pub(super) use imp::{try_open, worker};
+pub(super) use imp::{Monitor, try_open, worker};
 
 #[cfg(feature = "oracle")]
 mod imp {
@@ -165,6 +182,49 @@ mod imp {
     /// Chiude la connessione (il driver scrive al server anche quando la si libera).
     fn close(mut conn: Connection) {
         let _ = guard(move || conn.close());
+    }
+
+    /// Sessione Oracle dedicata per l'analisi delle sessioni (Session Browser): non blocca mai
+    /// il thread principale delle query dell'editor.
+    pub struct Monitor(Connection);
+
+    impl Monitor {
+        pub fn open(cs: &str) -> Result<Self, String> {
+            let conn = login(config(cs)?)?;
+            let _ = guard(|| conn.set_call_timeout(Some(Duration::from_secs(15))));
+            Ok(Self(conn))
+        }
+
+        pub fn query(&self, sql: &str, max: usize) -> Result<Vec<Vec<String>>, (String, bool)> {
+            let sql = statement_text(sql);
+            texts(&self.0, sql, max)
+                .map(|(rows, _)| {
+                    rows.into_iter()
+                        .map(|r| r.into_iter().map(|c| c.unwrap_or_default()).collect())
+                        .collect()
+                })
+                .map_err(|f| {
+                    let dead = matches!(f, Fail::Dead(_));
+                    (f.text(), dead)
+                })
+        }
+
+        pub fn execute(&self, sql: &str) -> Result<(), (String, bool)> {
+            let sql = statement_text(sql);
+            guard(|| {
+                let mut st = self.0.statement(sql)?.build()?;
+                st.execute(&[])?;
+                Ok(())
+            })
+            .map_err(|f| {
+                let dead = matches!(f, Fail::Dead(_));
+                (f.text(), dead)
+            })
+        }
+
+        pub fn close(self) {
+            close(self.0);
+        }
     }
 
     // ---------- celle ----------

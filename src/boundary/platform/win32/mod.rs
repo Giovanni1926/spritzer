@@ -3,6 +3,7 @@
 pub mod browser;
 pub mod clipboard;
 pub mod conpty;
+pub mod dpapi;
 mod confirm;
 pub mod http;
 pub mod os;

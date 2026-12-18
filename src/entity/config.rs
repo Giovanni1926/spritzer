@@ -4,12 +4,16 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use crate::entity::agent_env::AgentEnv;
 use crate::entity::sandbox::SandboxConfig;
 use crate::entity::sql::SqlConfig;
 use crate::entity::ssh::SshConfig;
+use crate::entity::text::encoding::Encoding;
 
 /// Frazione predefinita della larghezza (pane + pannello) data all'editor.
 pub const DEFAULT_EDITOR_FRAC: f32 = 0.45;
+/// Larghezza predefinita della colonna di sinistra (DIP).
+pub const DEFAULT_SIDEBAR_W: f32 = 230.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -24,6 +28,9 @@ pub struct Config {
     /// Testo di editor, anteprima e visualizzatori dell'explorer: fattore sul testo dei
     /// terminali (1.0 = uguale; è lo zoom del file di Ctrl+= / Ctrl+-).
     pub editor_zoom: f32,
+    /// Codifica dei file senza BOM che non sono UTF-8 valido (nome da `Encoding::name`,
+    /// es. `windows-1252`); un nome sconosciuto ripiega su Windows-1252.
+    pub editor_encoding: String,
     /// Grandezza delle icone dell'interfaccia (1.0 = normale).
     pub icon_scale: f32,
     /// Grandezza del testo di albero dei file, git, colonna agenti e sessioni (1.0 = normale).
@@ -61,6 +68,9 @@ pub struct Config {
     /// Larghezza del pannello del browser di debug (a destra nella finestra), come frazione
     /// della larghezza disponibile accanto alla sidebar.
     pub browser_width: f32,
+    /// Larghezza della colonna di sinistra (workspace + albero dei file) espansa, in DIP;
+    /// si cambia trascinandone il bordo destro (limiti in `control::workspace::clamp_left_w`).
+    pub sidebar_width: f32,
     /// Terminali affiancati al massimo nella pagina di un workspace (quelli disegnati): quelli in
     /// più restano come tab nella barra in alto. Vale anche un minimo di spazio per terminale,
     /// vedi `App::place_new_pane`.
@@ -97,6 +107,10 @@ pub struct Config {
     /// src/entity/sql.rs). Assente dal file finché resta com'è di default.
     #[serde(default, skip_serializing_if = "SqlConfig::is_default")]
     pub sql: SqlConfig,
+    /// Variabili d'ambiente solo per gli agenti (`[agent_env]`, vedi src/entity/agent_env.rs). I
+    /// segreti vi stanno cifrati: `load`/`save` li decifrano/cifrano con la cifratura registrata.
+    #[serde(default, skip_serializing_if = "AgentEnv::is_default")]
+    pub agent_env: AgentEnv,
     /// Template agenti per il launcher (`Ctrl+B Spazio`): sezioni `[[templates]]` con `name`,
     /// `command` (eseguito con cmd /c) e `cwd` facoltativa. Ultimo campo: in TOML le tabelle
     /// vanno dopo i valori semplici.
@@ -188,6 +202,7 @@ impl Default for Config {
             font_family: "Cascadia Mono".into(),
             font_size: 11.0,
             editor_zoom: 1.0,
+            editor_encoding: "windows-1252".into(),
             icon_scale: 1.0,
             explorer_text_scale: 1.0,
             sound_done: "spritzer:drop".into(),
@@ -205,6 +220,7 @@ impl Default for Config {
             explorer: false,
             editor_width: DEFAULT_EDITOR_FRAC,
             browser_width: 0.5,
+            sidebar_width: DEFAULT_SIDEBAR_W,
             max_panes: 8,
             link_routing: "auto".into(),
             claude_plan: String::new(),
@@ -215,6 +231,7 @@ impl Default for Config {
             keys: KeysConfig::default(),
             ssh: SshConfig::default(),
             sql: SqlConfig::default(),
+            agent_env: AgentEnv::default(),
             templates: Vec::new(),
         }
     }
@@ -243,10 +260,19 @@ impl Config {
         }
     }
 
+    /// Codifica predefinita dell'editor: `editor_encoding`, o Windows-1252 se sconosciuta.
+    pub fn editor_encoding(&self) -> Encoding {
+        Encoding::from_name(&self.editor_encoding).unwrap_or_else(Encoding::fallback_default)
+    }
+
     pub fn load() -> Self {
         let Some(p) = path() else { return Self::default() };
         match std::fs::read_to_string(&p) {
-            Ok(s) => toml::from_str(&s).unwrap_or_default(),
+            Ok(s) => {
+                let mut c: Self = toml::from_str(&s).unwrap_or_default();
+                crate::entity::agent_env::unseal_registered(&mut c.agent_env);
+                c
+            }
             Err(_) => Self::default(),
         }
     }
@@ -256,7 +282,16 @@ impl Config {
         if let Some(dir) = p.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
+        // I segreti delle variabili degli agenti vanno su disco solo cifrati.
+        let mut sealed;
+        let cfg = if self.agent_env.is_default() {
+            self
+        } else {
+            sealed = self.clone();
+            crate::entity::agent_env::seal_registered(&mut sealed.agent_env);
+            &sealed
+        };
+        let text = toml::to_string_pretty(cfg).map_err(std::io::Error::other)?;
         // Scrittura atomica: file temporaneo + rename.
         let tmp = p.with_extension("toml.tmp");
         std::fs::write(&tmp, text)?;
@@ -322,6 +357,10 @@ mod tests {
         assert_eq!(partial.theme, Config::default().theme);
         // File di prima delle grandezze di editor e icone: aspetto invariato.
         assert_eq!((partial.editor_zoom, partial.icon_scale, partial.explorer_text_scale), (1.0, 1.0, 1.0));
+        // File senza `sidebar_width`: colonna di sinistra alla larghezza di sempre.
+        assert_eq!(partial.sidebar_width, DEFAULT_SIDEBAR_W);
+        let wide = Config { sidebar_width: 340.0, ..Default::default() };
+        assert_eq!(toml::from_str::<Config>(&toml::to_string_pretty(&wide).unwrap()).unwrap().sidebar_width, 340.0);
         let sized = Config { editor_zoom: 1.3, icon_scale: 1.2, explorer_text_scale: 1.4, ..Default::default() };
         assert_eq!(toml::from_str::<Config>(&toml::to_string_pretty(&sized).unwrap()).unwrap(), sized);
     }
@@ -340,6 +379,19 @@ mod tests {
         assert_eq!(toml::from_str::<Config>(&s).unwrap(), c);
         let parsed: Config = toml::from_str("font_size = 12.0\n[[templates]]\nname = \"A\"\ncommand = \"codex\"\n").unwrap();
         assert_eq!(parsed.templates, vec![Template { name: "A".into(), command: "codex".into(), cwd: String::new() }]);
+    }
+
+    #[test]
+    fn editor_encoding_default_sconosciuta_e_toml() {
+        let c = Config::default();
+        assert_eq!(c.editor_encoding, "windows-1252");
+        assert_eq!(c.editor_encoding(), Encoding::fallback_default());
+        let ignota = Config { editor_encoding: "klingon".into(), ..Default::default() };
+        assert_eq!(ignota.editor_encoding(), Encoding::fallback_default());
+        let letta: Config = toml::from_str("editor_encoding = \"utf-8\"\n").unwrap();
+        assert_eq!(letta.editor_encoding(), Encoding::Utf8);
+        let senza: Config = toml::from_str("font_size = 12.0").unwrap();
+        assert_eq!(senza.editor_encoding(), Encoding::fallback_default());
     }
 
     #[test]
