@@ -291,6 +291,8 @@ enum Drag {
 enum Scroll {
     Grid,
     Text,
+    Msgs,
+    Trace,
 }
 
 /// Geometria dell'ultimo disegno (per mouse e tastiera).
@@ -1100,6 +1102,20 @@ impl SqlPanel {
 
     /// Imposta lo scorrimento di un'area (il disegno successivo lo riporta nei limiti).
     fn set_scroll(&mut self, which: Scroll, vertical: bool, v: f32) {
+        match which {
+            Scroll::Msgs => {
+                self.msg_scroll = v;
+                return;
+            }
+            Scroll::Trace => {
+                // Trascinando via dal fondo si smette di seguire le voci nuove; tornati in fondo si riprende.
+                self.trace_scroll = v;
+                let max = self.bars.iter().find(|(w, _, _)| *w == Scroll::Trace).map_or(0.0, |(_, _, b)| b.max);
+                self.trace_follow = v >= max - 0.5;
+                return;
+            }
+            _ => {}
+        }
         let tab = self.tab;
         let Some(t) = self.tabs.get_mut(tab) else { return };
         match (which, vertical) {
@@ -1107,6 +1123,7 @@ impl SqlPanel {
             (Scroll::Grid, false) => t.scroll_x = v,
             (Scroll::Text, true) => t.text_y = v,
             (Scroll::Text, false) => t.text_x = v,
+            _ => {}
         }
     }
 
@@ -1883,7 +1900,9 @@ impl SqlPanel {
 
     fn draw_messages(&mut self, d: &mut Draw, r: Rect, t: &Theme, hover: Option<(f32, f32)>, focused: bool) {
         let lines = self.msg_lines().len();
-        self.msg_scroll = self.msg_scroll.clamp(0.0, (lines as f32 * MSG_H + 12.0 - r.h).max(0.0));
+        let max = (lines as f32 * MSG_H + 12.0 - r.h).max(0.0);
+        self.msg_scroll = self.msg_scroll.clamp(0.0, max);
+        self.bars.extend(Bar::new(true, Rect::new(r.x + r.w - BAR, r.y, BAR, r.h), r.h, max, self.msg_scroll).map(|b| (Scroll::Msgs, true, b)));
         let mut y = r.y + 6.0 - self.msg_scroll;
         let sel = self.msg_sel.map(|(a, b)| (a.min(b), a.max(b)));
         let sel_color = hex(t.accent).with_alpha(if focused && self.grid_focus { 0.28 } else { 0.16 });
@@ -1942,6 +1961,7 @@ impl SqlPanel {
         let n = self.trace.len();
         let max = (n as f32 * MSG_H + 12.0 - r.h).max(0.0);
         self.trace_scroll = self.trace_scroll.clamp(0.0, max);
+        self.bars.extend(Bar::new(true, Rect::new(r.x + r.w - BAR, r.y, BAR, r.h), r.h, max, self.trace_scroll).map(|b| (Scroll::Trace, true, b)));
         let sel = self.trace_sel.map(|(a, b)| (a.min(b), a.max(b)));
         let sel_color = hex(t.accent).with_alpha(if focused && self.grid_focus { 0.28 } else { 0.16 });
         d.push_clip(r.x, r.y, r.w, r.h);
@@ -2330,5 +2350,38 @@ mod tests {
         assert_eq!(p.export_text(Format::Csv, true).unwrap(), "id\r\n11");
         p.set_filter("");
         assert_eq!(p.tabs[0].n(), 12);
+    }
+
+    #[test]
+    fn scrollbar_drag_scrolls_without_selecting() {
+        let mut p = SqlPanel::new(Path::new("C:\\nessuno\\q.sql"));
+        p.tabs.push(tab(100));
+        p.tab = 0;
+        let track = Rect::new(190.0, 40.0, BAR, 200.0);
+        p.bars.push((Scroll::Grid, true, Bar::new(true, track, 200.0, 400.0, 0.0).unwrap()));
+        // Premuto sul pollice: si cattura il mouse e non nasce una selezione.
+        assert!(matches!(p.bar_down(195.0, 45.0), Some(Out::Capture)));
+        assert!(matches!(p.drag, Drag::Bar { which: Scroll::Grid, vertical: true, .. }));
+        assert!(p.tabs[0].sel.is_none());
+        // Trascinato fuori dal pannello (a destra e oltre il fondo): scorre fino al massimo.
+        p.mouse_drag(900.0, 5000.0, 600.0);
+        assert_eq!(p.tabs[0].scroll_y, 400.0);
+        // Click sulla traccia sopra il pollice: una pagina indietro.
+        p.mouse_up();
+        // (il disegno successivo rifà la barra con lo scorrimento nuovo)
+        p.bars[0].2 = Bar::new(true, track, 200.0, 400.0, 400.0).unwrap();
+        assert!(matches!(p.bar_down(195.0, 41.0), Some(Out::None)));
+        assert_eq!(p.tabs[0].scroll_y, 400.0 - 180.0);
+    }
+
+    #[test]
+    fn trace_follow_stops_when_dragged_up_and_resumes_at_bottom() {
+        let mut p = SqlPanel::new(Path::new("C:\\nessuno\\q.sql"));
+        p.trace_follow = true;
+        p.bars.push((Scroll::Trace, true, Bar::new(true, Rect::new(0.0, 0.0, BAR, 200.0), 200.0, 300.0, 300.0).unwrap()));
+        p.set_scroll(Scroll::Trace, true, 120.0);
+        assert!(!p.trace_follow);
+        p.set_scroll(Scroll::Trace, true, 300.0);
+        assert!(p.trace_follow);
     }
 }
