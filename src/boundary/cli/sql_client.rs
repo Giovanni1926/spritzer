@@ -34,6 +34,9 @@ pub enum Action {
     Query(QueryArgs),
     /// `--mcp`: server MCP su stdio (src/boundary/cli/sql_mcp.rs).
     Mcp,
+    /// `--mcp install` (`true`) o `--mcp uninstall` (`false`): registra o toglie il server negli
+    /// agenti (Claude Code, Codex, Copilot).
+    McpInstall(bool),
     /// `--connection NOME --tables [SCHEMA]`.
     Tables { connection: String, schema: Option<String>, format: OutFormat, timeout: Option<u32> },
     /// `--connection NOME --describe [SCHEMA.]TABELLA`.
@@ -175,7 +178,7 @@ Esempi:
 
 /// Opzioni e comandi riconosciuti da [`parse_args`]: ognuno deve comparire in [`HELP`] (test).
 /// Chi aggiunge un'opzione la mette qui e la descrive nell'aiuto.
-pub const OPTIONS: &[&str] = &["-h", "--help", "--version", "--list-connections", "--all", "--format", "--connection", "--query", "--file", "--max-rows", "--timeout", "--autocommit", "--tables", "--describe", "--mcp"];
+pub const OPTIONS: &[&str] = &["-h", "--help", "--version", "--list-connections", "--all", "--format", "--connection", "--query", "--file", "--max-rows", "--timeout", "--autocommit", "--tables", "--describe", "--mcp", "install", "uninstall"];
 
 /// Analizza gli argomenti (senza il nome del programma) e restituisce il comando da eseguire.
 pub fn parse_args(args: &[String]) -> Result<Action, String> {
@@ -194,6 +197,7 @@ pub fn parse_args(args: &[String]) -> Result<Action, String> {
     let mut timeout: Option<u32> = None;
     let mut autocommit = false;
     let mut mcp = false;
+    let mut mcp_install: Option<bool> = None;
     let mut tables: Option<Option<String>> = None;
     let mut describe: Option<String> = None;
     let mut i = 0;
@@ -213,7 +217,15 @@ pub fn parse_args(args: &[String]) -> Result<Action, String> {
                 let v = value(args, &mut i, "tabella, tsv, csv, json, markdown")?;
                 format = Some(OutFormat::parse(v).ok_or_else(|| format!("formato sconosciuto: {v} (usa tabella, tsv, csv, json o markdown)"))?);
             }
-            "--mcp" => mcp = true,
+            "--mcp" => {
+                mcp = true;
+                // Sottocomando facoltativo: install o uninstall.
+                match args.get(i + 1).map(String::as_str) {
+                    Some("install") => (mcp_install, i) = (Some(true), i + 1),
+                    Some("uninstall") => (mcp_install, i) = (Some(false), i + 1),
+                    _ => {}
+                }
+            }
             "--tables" => {
                 // Lo schema è facoltativo: se il prossimo argomento è un'opzione non è lo schema.
                 let schema = args.get(i + 1).filter(|n| !n.starts_with('-')).cloned();
@@ -251,7 +263,7 @@ pub fn parse_args(args: &[String]) -> Result<Action, String> {
         if list || all || connection.is_some() || query.is_some() || file.is_some() || tables.is_some() || describe.is_some() {
             return Err("--mcp non si combina con altri comandi".into());
         }
-        return Ok(Action::Mcp);
+        return Ok(mcp_install.map_or(Action::Mcp, Action::McpInstall));
     }
     if list {
         if connection.is_some() || query.is_some() || file.is_some() {
@@ -617,6 +629,10 @@ pub fn run_with<W: Write, E: Write>(args: &[String], env: &mut Env, out: &mut W,
             EXIT_OK
         }
         Ok(Action::Mcp) => sql_mcp::serve(env, out),
+        Ok(Action::McpInstall(install)) => {
+            let exe = sql_mcp::exe_path().display().to_string();
+            if sql_mcp::install_all(install, &sql_mcp::Paths::from_env(), &exe, &sql_mcp::run_claude, out) { EXIT_OK } else { EXIT_SQL_ERROR }
+        }
         Ok(Action::Query(q)) => run_query(&q, env, out, err),
         Ok(Action::Tables { connection, schema, format, timeout }) => run_catalog(&connection, timeout, env, err, |r| {
             let (schema, objects) = catalog::list_tables(r, schema.as_deref())?;
@@ -1038,5 +1054,16 @@ mod tests {
         let (code, _, err) = db.run(&["--connection", "spenta", "--tables"], "");
         assert_eq!(code, EXIT_NOT_ALLOWED);
         assert!(err.contains("mai provata"), "{err}");
+    }
+
+    #[test]
+    fn mcp_parsing() {
+        let q = |items: &[&str]| parse_args(&args(items));
+        assert_eq!(q(&["--mcp"]), Ok(Action::Mcp));
+        assert_eq!(q(&["--mcp", "install"]), Ok(Action::McpInstall(true)));
+        assert_eq!(q(&["--mcp", "uninstall"]), Ok(Action::McpInstall(false)));
+        assert!(q(&["--mcp", "boh"]).is_err());
+        assert!(q(&["--mcp", "--list-connections"]).is_err());
+        assert!(q(&["install"]).is_err());
     }
 }
