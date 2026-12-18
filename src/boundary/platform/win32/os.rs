@@ -282,6 +282,19 @@ pub(super) unsafe fn read_copydata<'a>(lp: LPARAM) -> Option<&'a [u8]> {
     Some(unsafe { std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize) })
 }
 
+/// Priorità di CPU bassa (`true`, `THREAD_PRIORITY_BELOW_NORMAL`) o normale (`false`) del thread
+/// corrente: per i thread dell'indice di ricerca, così terminali ed editor restano reattivi.
+/// L'I/O resta a priorità normale: con `THREAD_MODE_BACKGROUND_BEGIN` (I/O «molto bassa») la
+/// lettura a freddo con l'antivirus attivo era 2,6 volte più lenta a sistema fermo e quasi
+/// ferma con altro I/O in corso (una build); la UI non fa I/O dell'indice, quindi non ne
+/// risente. `false` se il sistema rifiuta.
+pub fn set_low_priority(on: bool) -> bool {
+    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
+    let prio = if on { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL };
+    // SAFETY: pseudo-handle del thread corrente, sempre valido.
+    unsafe { SetThreadPriority(GetCurrentThread(), prio).is_ok() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

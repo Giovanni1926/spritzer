@@ -56,6 +56,8 @@ pub struct Buffer {
     pub version: u64,
     /// Prima riga cambiata dall'ultima volta che qualcuno l'ha azzerata (`usize::MAX` = nessuna).
     pub dirty_from: usize,
+    /// Ultima istantanea del testo per `snapshot` (`version`, testo).
+    snap: Option<(u64, std::sync::Arc<str>)>,
 }
 
 /// Celle occupate da un carattere (CJK, emoji e simili = 2, segni combinanti = 0).
@@ -149,12 +151,27 @@ impl Buffer {
             saved_id: 0,
             version: 0,
             dirty_from: 0,
+            snap: None,
         }
     }
 
     /// Testo con fine riga `\n`.
     pub fn text(&self) -> String {
         self.lines.join("\n")
+    }
+
+    /// Istantanea del testo per Cerca nei file e `Ctrl+Click` (docs/PIANO-RICERCA-E-INDICE.md
+    /// §4-bis): `(version, testo)`. Ondata 1 (agente 1f): memorizzata per `version`, così
+    /// chiederla di nuovo senza modifiche non ricopia il testo.
+    pub fn snapshot(&mut self) -> (u64, std::sync::Arc<str>) {
+        if let Some((v, s)) = &self.snap
+            && *v == self.version
+        {
+            return (*v, s.clone());
+        }
+        let s: std::sync::Arc<str> = std::sync::Arc::from(self.text());
+        self.snap = Some((self.version, s.clone()));
+        (self.version, s)
     }
 
     pub fn modified(&self) -> bool {
@@ -603,6 +620,20 @@ mod tests {
 
     fn at(b: &Buffer) -> (usize, usize) {
         (b.cursor.line, b.cursor.col)
+    }
+
+    #[test]
+    fn snapshot_cached_by_version() {
+        let mut b = Buffer::new("uno\ndue");
+        let (v1, a) = b.snapshot();
+        let (v2, c) = b.snapshot();
+        assert_eq!(v1, v2);
+        assert!(std::sync::Arc::ptr_eq(&a, &c));
+        b.move_to(Pos::new(0, 3), false);
+        b.insert("!", Kind::Type);
+        let (v3, d) = b.snapshot();
+        assert_ne!(v1, v3);
+        assert_eq!(&*d, "uno!\ndue");
     }
 
     #[test]

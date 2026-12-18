@@ -51,7 +51,8 @@ impl App {
             || self.usage_panel.is_open()
             || self.env.open
             || self.browser_errors.is_open()
-            || self.subs.panel.is_open();
+            || self.subs.panel.is_open()
+            || self.iq_rect().is_some_and(|r| r.contains(x, y));
         let dragging = self.selecting.is_some() || self.mouse_forward.is_some() || self.divider_drag.is_some() || self.browser_drag;
         if overlay || dragging {
             return None;
@@ -67,6 +68,11 @@ impl App {
         }
         if let Some((r, _)) = self.upload_rect().filter(|(r, _)| r.contains(x, y)) {
             return Some((r, self.upload_tip()));
+        }
+        if let Some(b) = self.index_badge().filter(|b| b.rect.contains(x, y)) {
+            // Zona del pulsante a parte, così il suggerimento cambia passando dal testo al pulsante.
+            let zone = b.pause.filter(|p| p.contains(x, y)).unwrap_or(b.rect);
+            return Some((zone, self.index_tip(x, y)));
         }
         if y < TAB_H {
             // Pulsanti a destra della barra delle tab: stesse zone di `on_click`.

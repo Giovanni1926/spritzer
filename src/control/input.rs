@@ -72,6 +72,10 @@ pub enum Wake {
     Sql,
     /// Una copia o uno spostamento di file dell'explorer è finito (src/boundary/system/file_ops.rs).
     Files,
+    /// Stato o avanzamento di un indice di ricerca cambiato (src/boundary/system/index).
+    Index,
+    /// Risultati nuovi di Cerca nei file o del `Ctrl+Click` sui simboli (src/boundary/system/index).
+    Search,
 }
 
 /// Maniglia `Send` con cui un thread qualsiasi sveglia il thread UI. Quella vuota

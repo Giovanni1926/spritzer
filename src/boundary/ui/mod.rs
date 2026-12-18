@@ -3,12 +3,15 @@
 pub mod conn_list;
 pub mod env_popover;
 pub mod explorer;
+pub mod file_finder;
 pub mod form;
 pub mod header;
+pub mod index_queue;
 pub mod icons;
 pub mod launcher;
 pub mod menu;
 pub mod subagent_panel;
+pub mod text_finder;
 pub mod tooltip;
 pub mod usage_panel;
 

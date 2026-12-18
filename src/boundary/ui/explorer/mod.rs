@@ -30,6 +30,10 @@ mod sql_hooks;
 mod sql_schema;
 mod sql_sessions_view;
 mod sql_table_popup;
+pub mod symbol_popup;
+mod search_hooks;
+mod symbol_link;
+pub use symbol_link::SymbolClick;
 
 use crate::entity::doc_tabs::{DocSet, TabKey, Tabs};
 use crate::entity::file_tree as tree;
@@ -430,6 +434,8 @@ pub struct Explorer {
     /// e parola sotto il mouse con `Ctrl` premuto.
     table_popup: Option<sql_table_popup::TablePopup>,
     ctrl_link: Option<sql_table_popup::CtrlLink>,
+    /// Identificatore di codice sotto il mouse con `Ctrl` premuto (`symbol_link.rs`).
+    sym_link: Option<symbol_link::SymbolLink>,
     /// Console momentanee messe via (non in una tab: cambio di workspace): restano in memoria
     /// finché l'app è aperta, si riprendono dal menu «Strumenti» o tornando al workspace in cui
     /// erano aperte.
@@ -492,6 +498,7 @@ impl Explorer {
             def_wait: None,
             table_popup: None,
             ctrl_link: None,
+            sym_link: None,
             consoles: Vec::new(),
             console_numbers: Default::default(),
             tabs: Tabs::default(),
@@ -2932,6 +2939,7 @@ impl Explorer {
                 }
             }
             self.draw_ctrl_link(d, t);
+            self.draw_symbol_link(d, t);
             self.draw_schema(d, t);
             self.draw_strip(d, t);
             let er = self.doc_rect().unwrap_or(panel);
