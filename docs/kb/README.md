@@ -2,8 +2,8 @@
 
 Cosa fa Spritzer oggi, visto da chi lo usa: funzioni, comandi, tasti, menu e dove finiscono i
 dati. Non spiega il codice (struttura, livelli e scelte tecniche sono in
-[ARCHITETTURA.md](../ARCHITETTURA.md)) e non tiene lo stato delle feature (da fare, da
-verificare, verificate: issue GitHub con label `feature`).
+[ARCHITETTURA.md](../ARCHITETTURA.md)) e non tiene lo stato delle feature (Todo, In progress, In
+review, Done: stato nativo delle issue GitHub).
 
 Ultimo aggiornamento: 2026-12-18
 

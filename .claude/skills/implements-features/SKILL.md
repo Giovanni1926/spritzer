@@ -1,23 +1,30 @@
 ---
 name: implements-features
-description: Implementa le feature di Spritzer non ancora fatte, tenute come issue GitHub con label `feature` (albero di sub-issue e dipendenze "blocked by"), in parallelo se indipendenti, altrimenti una alla volta; a implementazione compilata e testata chiude la issue, con `da-recensire` se serve una recensione visiva (la farà la skill `review-features`). Usare quando l'utente chiede di implementare le feature pianificate.
+description: Implementa le feature di Spritzer non ancora fatte, tenute come issue GitHub con label `feature` e stato nativo della issue (Todo, In progress, In review, Done; albero di sub-issue e dipendenze "blocked by"); in parallelo se indipendenti, altrimenti una alla volta; prima di cominciare mette `In progress` tutte quelle pianificate, a implementazione compilata e testata chiude la issue, con `In review` se serve una recensione visiva (la farà la skill `review-features`). Usare quando l'utente chiede di implementare le feature pianificate.
 ---
 
 # implements-features
 
-Le feature sono issue GitHub (label `feature`). Modello e funzioni in `scripts/features-gh.ps1`:
+Le feature sono issue GitHub (label `feature`). Lo stato è quello nativo della issue (campo
+`status` di GitHub: `Todo`, `In progress`, `In review`, `Done`; per le scartate `Not planned`).
+Modello e funzioni in `scripts/features-gh.ps1`: serve `gh` autenticato (se GitHub chiede uno
+scope per gli stati delle issue: `gh auth refresh -s project`; se manca, fermati e dillo
+all'utente). Le label di stato (`in-corso`, `da-recensire`, `implementata`) non si usano più:
+restano solo `feature` e `area:*`.
 
 | Stato | Su GitHub |
 |---|---|
-| da fare | issue aperta |
-| lavoro proprio fatto, sotto-feature aperte | aperta + label `implementata` |
-| fatta, in review (da recensire visivamente) | chiusa (completed) + `da-recensire`; padre con figli aperti: `implementata` + `da-recensire` |
-| recensita dall'utente | chiusa senza `da-recensire` (la toglie la skill `review-features`) |
-| scartata | chiusa (not planned), motivo nel commento |
+| da fare | issue aperta, stato `Todo` (o `Backlog`) |
+| pianificata in questa sessione, in lavorazione | issue aperta + stato `In progress` |
+| fatta, in review (da recensire visivamente) | issue aperta + stato `In review` (anche se è un padre con figli aperti) |
+| recensita dall'utente, o nessuna review visiva | issue chiusa + stato `Done` |
+| scartata | issue chiusa + stato `Not planned`, motivo nel commento |
 
-Un figlio (sub-issue) dipende dal padre: il padre è il prerequisito. I legami fra rami sono
-dipendenze "blocked by". `features/FEATURES.md` e `features/IMPLEMENTED-FEATURES.md` sono
-l'archivio di prima della migrazione: non si aggiornano più.
+Un figlio (sub-issue) dipende dal padre: il padre è il prerequisito; conta come fatto quando è
+chiuso (o ha stato `In review`/`Done`). I legami fra rami sono dipendenze "blocked by".
+`In review` lascia la issue aperta; `Done` la chiude; `Not planned` la chiude come scartata.
+`features/FEATURES.md` e `features/IMPLEMENTED-FEATURES.md` sono l'archivio di prima della
+migrazione: non si aggiornano più.
 
 **Review visiva**: il corpo di ogni issue dice se la feature ha modi visivi di essere provata:
 `**Review visiva:** si` (cambia ciò che l'utente vede: la recenserà visivamente l'utente con la
@@ -25,33 +32,51 @@ skill `review-features`) oppure `**Review visiva:** no` (refactoring o fix inter
 provarli: si chiude direttamente come recensita, fidandosi dei test automatici unitari **e**
 orchestration). Senza la riga vale il default: review visiva.
 
+## Modelli
+
+Per ogni task e subagente usa `deepseek v4.1 flash 1214`; se c'è del reasoning da fare
+(analisi, decisioni di design, diagnosi) usa `deepseek pro`. L'implementazione del codice
+però va sempre fatta con `deepseek v4.1 flash 1214`, anche se il ragionamento è stato fatto
+con il pro.
+
 ## Procedura
 
 1. Leggi `docs/ARCHITETTURA.md`, `docs/kb/README.md` (indice della knowledge base funzionale) e
    `dev.ps1` (ambiente: `. .\dev.ps1`). In PowerShell carica le
-   funzioni: `. .\scripts\features-gh.ps1; $repo = Get-FeatureRepo` (serve `gh` autenticato; se
-   manca, fermati e dillo all'utente).
+   funzioni: `. .\scripts\features-gh.ps1; $repo = Get-FeatureRepo` (serve `gh` autenticato;
+   se manca, fermati e dillo all'utente).
 2. Guarda l'albero con `Show-FeatureTree $repo` e le feature implementabili ora con
-   `Show-FeatureTree $repo -ReadyOnly`: issue aperte, senza `implementata`, con il padre chiuso o
-   `implementata` (o senza padre) e con ogni "blocked by" chiusa o `implementata`. Leggi il corpo
+   `Show-FeatureTree $repo -ReadyOnly`: issue aperte, non `In progress`/`In review`/`Done` (cioè
+   da fare), con il padre chiuso o con stato `In review`/`Done` (o senza padre) e con ogni
+   "blocked by" chiusa o con stato `In review`/`Done`. Leggi il corpo
    di ognuna (`gh issue view N`): **Dove** e **Come** sono la specifica, i commenti possono
    aggiungere decisioni.
+   Con `Show-FeatureTree $repo -InProgress` vedi le feature rimaste `In progress` da una sessione
+   interrotta: se l'utente non dice altro, riprendile per prime (il codice può essere già in parte
+   su un branch `feature/<nome>`).
 3. Se l'utente ha indicato quali feature (numeri o titoli), usa solo quelle.
+   **Pianifica e marca**: scegli tutte le feature che implementerai in questa sessione (anche
+   quelle che farai più tardi, una volta sbloccate da altre del piano) e, prima di scrivere codice,
+   mettile tutte `In progress`: `Start-Feature $repo @(N1, N2, ...)`. `-ReadyOnly` non mostra più le
+   feature `In progress`.
 4. Decidi l'esecuzione:
    - **Parallelo**: feature indipendenti (rami diversi, file e moduli che non si sovrappongono) →
-     un subagente per feature (`model: "sonnet"` per quelle semplici e delimitate, modello più
-     pesante per quelle onerose o trasversali). Passa all'agente titolo, numero, Dove e Come.
-     Se usi worktree separati, creali dal branch corrente con le modifiche già presenti (non da
-     `main`: verifica la base con `git merge-base`), in `..\spritzer-worktree\<nome>` (fuori dal
-     repo), con un `CARGO_TARGET_DIR` diverso per ognuno, e riporta i file a fine riga LF.
+     un subagente per feature (modelli come da sezione Modelli). Passa all'agente titolo,
+     numero, Dove e Come.
+     I branch si staccano da `main`: un branch per issue (`feature/<numero>-<nome>`), così ogni
+     issue si può mergiare su `main` da sola quando la review passa. Se usi worktree separati,
+     creali da `main` in `..\spritzer-worktree\<nome>` (fuori dal repo), con un `CARGO_TARGET_DIR`
+     diverso per ognuno, e riporta i file a fine riga LF.
    - **Sequenziale**: feature che toccano gli stessi file o dipendono l'una dall'altra → una alla
      volta.
    - Un padre con lavoro proprio si implementa prima dei figli. Se il suo Dove e Come sono già
      coperti tutti dai figli (padre solo contenitore), non c'è codice da scrivere: passa al punto 6.
 5. Ogni implementazione deve: seguire Dove e Come, rispettare i livelli di `docs/ARCHITETTURA.md`
-   (`scripts/check-layers.ps1`), compilare (`cargo build`) e passare i test pertinenti. Un branch
-   per feature o gruppo di feature (`feature/<nome>`); nel messaggio di merge o nella PR scrivi
-   `Closes #N` per ogni feature completa.
+   (`scripts/check-layers.ps1`), compilare (`cargo build`) e passare i test pertinenti. Flusso di
+   sviluppo: branch per issue staccato da `main` → si implementa → si mergia in `develop` per
+   provarlo insieme al resto (`Refs #N` nel messaggio) → dopo la review positiva si mergia su
+   `main` da solo (`Closes #N`, lo fa `review-features`). Non mergiare su `main` prima della
+   review.
 6. A implementazione compilata, **subito**:
    `Complete-Feature $repo N -Comment "<riepilogo>"`. Il riepilogo dice branch e commit, scelte
    fatte, come provare la feature a mano e i limiti noti. Prima di chiamarla:
@@ -60,11 +85,10 @@ orchestration). Senza la riga vale il default: review visiva.
      provata e i test automatici (unitari e orchestration) la coprono; altrimenti `si`;
    - una feature `no` si chiude direttamente solo se i test automatici pertinenti passano davvero:
      se non li hai, scrivili o passa a `si`.
-   La funzione legge la riga `**Review visiva:**` e mette la feature in review (`da-recensire`)
-   oppure la chiude come recensita; se ha sotto-feature aperte, le mette `implementata` e la lascia
-   aperta; chiude i padri `implementata` rimasti senza figli aperti.
-   Se una feature è fatta solo in parte, non chiamarla: aggiungi un commento con cosa manca
-   (`Add-FeatureComment $repo N "..."`).
+   La funzione legge la riga `**Review visiva:**`: se serve recensione visiva imposta lo stato
+   `In review` e lascia la issue aperta; se non serve imposta `Done` e la chiude.
+   Se una feature è fatta solo in parte, non chiamarla: `Stop-Feature $repo N -Reason "..."` (la
+   riporta a `Todo` e annota cosa manca).
 7. Aggiorna la documentazione:
    - `docs/ARCHITETTURA.md` se ci sono decisioni o misure rilevanti; se cambia una scelta
      architetturale o tecnologica, segnalalo all'utente;
@@ -74,10 +98,15 @@ orchestration). Senza la riga vale il default: review visiva.
      una e aggiungila all'indice in `docs/kb/README.md`, di cui aggiorni anche la data. Le regole di
      scrittura sono in fondo a `docs/kb/README.md`. Con i subagenti, a ognuno il file della sua
      area; se due agenti toccano la stessa area, aggiornala tu alla fine.
-8. Dopo ogni feature (o batch parallelo) ricalcola le feature sbloccate (`-ReadyOnly`) e ripeti
-   finché non ce ne sono più o l'utente ferma.
-9. Non cancellare mai issue. Se una feature non è realizzabile, lasciala aperta, scrivi il motivo
-   in un commento e spiegalo all'utente.
-10. Riepiloga all'utente cosa è stato implementato (con i numeri delle issue) e cosa va recensito
-    visivamente: `gh issue list --label da-recensire --state all`. La recensione la fa l'utente con
+8. Dopo ogni feature (o batch parallelo) passa alle feature del piano ora sbloccate e ripeti
+   finché il piano non è finito o l'utente ferma. Se l'utente vuole aggiungerne altre, mettile
+   `In progress` con `Start-Feature` prima di cominciarle. Se l'utente ferma la sessione, riporta
+   a `Todo` quelle non cominciate (`Stop-Feature $repo N -Reason "Rinviata"`); quelle cominciate e
+   non finite restano `In progress` con un commento su cosa manca.
+9. Non cancellare mai issue. Se una feature non è realizzabile, lasciala aperta, portala a `Todo`
+   scrivendo il motivo (`Stop-Feature $repo N -Reason "..."`) e spiegalo all'utente.
+10. A fine sessione nessuna feature del piano deve restare `In progress` senza motivo
+    (`Show-FeatureTree $repo -InProgress`). Riepiloga all'utente cosa è stato implementato (con i
+    numeri delle issue) e cosa va recensito
+    visivamente: `Show-FeatureTree $repo -InReview`. La recensione la fa l'utente con
     la skill `review-features`; se una recensione non passa, la issue torna aperta e la riprendi qui.

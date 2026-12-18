@@ -1,14 +1,16 @@
 ---
 name: create-update-features
-description: Discute una nuova feature (o la modifica di una esistente) di Spritzer con l'utente, facendo molte domande e cercando riferimenti su internet e nei doc, finché l'utente dice di terminare; poi scrive la feature come albero di issue GitHub (label `feature`, sub-issue, dipendenze "blocked by"). Usare quando l'utente vuole creare, definire, raffinare o aggiornare una feature.
+description: Discute una nuova feature (o la modifica di una esistente) di Spritzer con l'utente, facendo molte domande e cercando riferimenti su internet e nei doc, finché l'utente dice di terminare; poi scrive la feature come albero di issue GitHub (label `feature`, sub-issue, dipendenze "blocked by") con stato `Todo`. Usare quando l'utente vuole creare, definire, raffinare o aggiornare una feature.
 ---
 
 # create-update-features
 
 Le feature sono issue GitHub con label `feature`; modello e funzioni in `scripts/features-gh.ps1`
-(stati descritti nella skill `implements-features`). `features/FEATURES.md` e
-`features/IMPLEMENTED-FEATURES.md` sono l'archivio di prima della migrazione: si leggono, non si
-scrivono più.
+(stato nativo della issue: `Todo`, `In progress`, `In review`, `Done`, descritto nella skill
+`implements-features`; serve `gh` autenticato). Le label di stato (`in-corso`, `da-recensire`,
+`implementata`) non si usano; `Todo` è l'issue aperta da fare.
+`features/FEATURES.md` e `features/IMPLEMENTED-FEATURES.md` sono l'archivio di prima della
+migrazione: si leggono, non si scrivono più.
 
 ## Fase 1 — Discussione (non scrivere ancora nulla)
 
@@ -59,7 +61,7 @@ automatici unitari e orchestration)
 Comandi (PowerShell, dopo `. .\scripts\features-gh.ps1; $repo = Get-FeatureRepo`):
 
 ```powershell
-$p = New-FeatureIssue $repo 'Titolo del padre' $body @('feature', 'area:sql')   # -> {number, id}
+$p = New-FeatureIssue $repo 'Titolo del padre' $body @('feature', 'area:sql')   # -> {number, id}; nasce con stato Todo
 $c = New-FeatureIssue $repo 'Titolo del figlio' $body2 @('feature', 'area:sql')
 Add-SubIssue $repo $p.number $c.id                         # figlio sotto il padre
 Add-BlockedBy $repo $c.number (Get-FeatureId $repo 123)    # dipende da #123 di un altro ramo

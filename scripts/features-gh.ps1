@@ -1,16 +1,18 @@
-# Funzioni per gestire le feature di Spritzer come issue GitHub (label `feature`).
+﻿# Funzioni per gestire le feature di Spritzer come issue GitHub (label `feature`) con gli stati
+# nativi delle issue (PlanningStatus: Todo, In progress, In review, Done; Not planned per scartate).
 # Uso: . .\scripts\features-gh.ps1   (poi le funzioni qui sotto; serve `gh` autenticato)
 #
 # Modello (vedi .agents/skills/implements-features/SKILL.md):
 # - una feature = una issue con label `feature` e `area:<sezione>`; corpo con **Dove:** e **Come:**;
+# - lo stato e' quello nativo della issue (campo `status` di GitHub):
+#   Todo = da fare; In progress = pianificata/in lavorazione; In review = fatta, in attesa di
+#   recensione visiva (issue aperta); Done = recensita, o non serve review visiva (issue chiusa);
+#   Not planned = scartata (issue chiusa), motivo nel commento;
 # - figlio = sub-issue del padre (il padre e' prerequisito del figlio);
 # - legame fra rami = dipendenza "blocked by";
-# - stato: aperta = da fare; aperta + `implementata` = lavoro proprio del padre fatto, figli aperti;
-#   chiusa (completed) + `da-recensire` = fatta, in attesa di recensione visiva; chiusa senza label =
-#   recensita; chiusa (not planned) = scartata, motivo nel commento;
-# - review: il corpo dice «**Review visiva:** si» (cambia cio' che l'utente vede) o «**Review visiva:** no»
-#   (nessun modo visivo di provarla: si chiude direttamente, fidandosi dei test automatici unitari e
-#   orchestration). Senza la riga vale il default: review visiva.
+# - review: il corpo dice «**Review visiva:** si» (cambia cio' che l'utente vede) o «**Review
+#   visiva:** no» (nessun modo visivo di provarla: si chiude direttamente, fidandosi dei test
+#   automatici unitari e orchestration). Senza la riga vale il default: review visiva.
 # Tutte le chiamate passano da `gh api` con JSON in un file: niente problemi di virgolette o
 # accenti negli argomenti di PowerShell 5.1.
 
@@ -18,10 +20,13 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 $script:FgUtf8 = New-Object System.Text.UTF8Encoding $false
 
+$script:FeatureStatuses = @('Todo', 'In progress', 'In review', 'Done')
+$script:FeatureOpenStatuses = @('Todo', 'In progress', 'In review')
+$script:FeatureDiscardStatus = 'Not planned'
+$script:FgStatusIdCache = @{}
+
 $FeatureLabels = @(
-    @{ name = 'feature'; color = '1d76db'; description = 'Feature di Spritzer' },
-    @{ name = 'da-recensire'; color = 'fbca04'; description = 'Implementata, in attesa di recensione visiva' },
-    @{ name = 'implementata'; color = '0e8a16'; description = 'Lavoro proprio fatto, sotto-feature ancora aperte' }
+    @{ name = 'feature'; color = '1d76db'; description = 'Feature di Spritzer' }
 )
 
 function Invoke-Gh {
@@ -50,6 +55,26 @@ function Invoke-Gh {
     return $text
 }
 
+function Invoke-FeatureGraphQL {
+    # Chiamata GraphQL (gh api graphql).
+    param([string]$Query, $Variables)
+    if ($null -eq $Variables) { $Variables = @{} }
+    $scopeMsg = 'gh non ha gli scope necessari per gli stati delle issue: esegui `gh auth refresh -s project` e riprova.'
+    try {
+        $r = Invoke-Gh @('api', 'graphql', '-X', 'POST') -Body @{ query = $Query; variables = $Variables }
+    } catch {
+        if ("$($_.Exception.Message)" -match 'INSUFFICIENT_SCOPES|read:project|missing required scopes') { throw $scopeMsg }
+        throw
+    }
+    $obj = $r | ConvertFrom-Json
+    if ($obj.errors) {
+        $msg = ($obj.errors | ForEach-Object { $_.message }) -join '; '
+        if ($msg -match 'INSUFFICIENT_SCOPES|read:project') { throw $scopeMsg }
+        throw "GraphQL: $msg"
+    }
+    return $obj.data
+}
+
 function Get-FeatureRepo {
     # owner/nome del repository di origin.
     if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
@@ -71,19 +96,112 @@ function Initialize-FeatureLabels([string]$Repo, [string[]]$Areas) {
     }
 }
 
+function Get-FeatureNodeId([string]$Repo, [int]$Number) {
+    # Id di nodo GraphQL della issue.
+    return (Invoke-Gh @('api', "repos/$Repo/issues/$Number", '--jq', '.node_id')).Trim()
+}
+
+function Get-PlanningStatusIds {
+    # Hashtable nome -> id degli stati nativi delle issue del repo (Todo, In progress, In review,
+    # Done, Not planned, Backlog, Draft, Duplicate).
+    param([string]$Repo)
+    if ($script:FgStatusIdCache.ContainsKey($Repo)) { return $script:FgStatusIdCache[$Repo] }
+    $parts = $Repo -split '/', 2
+    $d = Invoke-FeatureGraphQL @'
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    planningStatuses(first: 50) { nodes { id name } }
+  }
+}
+'@ @{ owner = $parts[0]; name = $parts[1] }
+    $map = @{}
+    foreach ($s in @($d.repository.planningStatuses.nodes)) { $map[$s.name] = $s.id }
+    $script:FgStatusIdCache[$Repo] = $map
+    return $map
+}
+
+function Get-FeatureStatusMap {
+    # Hashtable numero issue -> nome dello stato nativo, per tutte le issue del repo.
+    param([string]$Repo)
+    $parts = $Repo -split '/', 2
+    $map = @{}
+    $cursor = $null
+    while ($true) {
+        $d = Invoke-FeatureGraphQL @'
+query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 100, after: $cursor, states: [OPEN, CLOSED]) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number status { name } }
+    }
+  }
+}
+'@ @{ owner = $parts[0]; name = $parts[1]; cursor = $cursor }
+        $conn = $d.repository.issues
+        foreach ($n in @($conn.nodes)) {
+            if ($n.status -and $n.status.name) { $map[[int]$n.number] = $n.status.name }
+        }
+        if (-not $conn.pageInfo.hasNextPage) { break }
+        $cursor = $conn.pageInfo.endCursor
+    }
+    return $map
+}
+
+function Get-FeatureStatus {
+    # Stato nativo attuale della issue (es. Todo, In progress, In review, Done, Not planned).
+    param([string]$Repo, [int]$Number)
+    $m = Get-FeatureStatusMap $Repo
+    if ($m.ContainsKey($Number)) { return $m[$Number] }
+    return $null
+}
+
+function Set-FeatureStatus {
+    # Imposta lo stato nativo della issue: `Todo`, `In progress`, `In review`, `Done` o `Not planned`.
+    # In review lascia la issue aperta (la riapre se era chiusa); Done la chiude completata;
+    # Not planned la chiude come non pianificata.
+    param([string]$Repo, [int]$Number, [string]$Status)
+    $ids = Get-PlanningStatusIds $Repo
+    if (-not $ids.ContainsKey($Status)) { throw "Stato nativo sconosciuto: $Status (ammessi: $($ids.Keys -join ', '))" }
+    $nodeId = Get-FeatureNodeId $Repo $Number
+    $r = Invoke-FeatureGraphQL @'
+mutation($issueId: ID!, $statusId: ID!) {
+  setIssueStatus(input: { issueId: $issueId, statusId: $statusId }) {
+    issue { state stateReason status { name } }
+  }
+}
+'@ @{ issueId = $nodeId; statusId = $ids[$Status] }
+    $iss = $r.setIssueStatus.issue
+    if ($Status -eq 'Done' -and $iss.state -ne 'CLOSED') {
+        Invoke-Gh @('api', "repos/$Repo/issues/$Number", '-X', 'PATCH') -Body @{ state = 'closed'; state_reason = 'completed' } | Out-Null
+    } elseif ($Status -eq $script:FeatureDiscardStatus -and $iss.state -ne 'CLOSED') {
+        Invoke-Gh @('api', "repos/$Repo/issues/$Number", '-X', 'PATCH') -Body @{ state = 'closed'; state_reason = 'not_planned' } | Out-Null
+    } elseif (($script:FeatureOpenStatuses -contains $Status) -and $iss.state -eq 'CLOSED') {
+        Invoke-Gh @('api', "repos/$Repo/issues/$Number", '-X', 'PATCH') -Body @{ state = 'open' } | Out-Null
+    }
+}
+
 function Get-FeatureIssues([string]$Repo) {
-    # Tutte le issue `feature` (aperte e chiuse): number, id, title, state, state_reason, labels.
+    # Tutte le issue `feature` (aperte e chiuse): number, id, title, state, state_reason, labels, status.
     $lines = Invoke-Gh @('api', '--paginate', "repos/$Repo/issues?state=all&labels=feature&per_page=100",
         '--jq', '.[] | select(.pull_request == null) | {number, id, title, state, state_reason, labels: [.labels[].name]} | @json')
     if (-not $lines) { return @() }
-    return @($lines -split "`n" | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+    $statuses = Get-FeatureStatusMap $Repo
+    return @($lines -split "`n" | Where-Object { $_ } | ForEach-Object {
+        $i = $_ | ConvertFrom-Json
+        $st = $null
+        if ($statuses.ContainsKey([int]$i.number)) { $st = $statuses[[int]$i.number] }
+        $i | Add-Member -NotePropertyName status -NotePropertyValue $st -Force
+        $i
+    })
 }
 
 function New-FeatureIssue {
-    # Crea la issue e restituisce {number, id}.
+    # Crea la issue, le mette lo stato `Todo` e restituisce {number, id}.
     param([string]$Repo, [string]$Title, [string]$Body, [string[]]$Labels)
     $r = Invoke-Gh @('api', "repos/$Repo/issues", '-X', 'POST', '--jq', '{number, id} | @json') -Body @{ title = $Title; body = $Body; labels = $Labels }
-    return $r | ConvertFrom-Json
+    $issue = $r | ConvertFrom-Json
+    Set-FeatureStatus $Repo ([int]$issue.number) 'Todo'
+    return $issue
 }
 
 function Get-FeatureId([string]$Repo, [int]$Number) {
@@ -133,26 +251,24 @@ function Get-FeatureNeedsReview([string]$Repo, [int]$Number) {
 }
 
 function Close-Feature {
-    # Chiude come completata (con `da-recensire` se -Review) o come scartata (-Discard, motivo nel commento).
-    param([string]$Repo, [int]$Number, [switch]$Review, [string]$Discard)
+    # Chiude come completata (stato Done) o come scartata (stato Not planned, motivo nel commento).
+    param([string]$Repo, [int]$Number, [switch]$Discard)
     if ($Discard) {
         Add-FeatureComment $Repo $Number "Scartata: $Discard"
-        Invoke-Gh @('api', "repos/$Repo/issues/$Number", '-X', 'PATCH') -Body @{ state = 'closed'; state_reason = 'not_planned' } | Out-Null
+        Set-FeatureStatus $Repo $Number $script:FeatureDiscardStatus
         return
     }
-    if ($Review) { Set-FeatureLabels $Repo $Number @('da-recensire') @() }
-    else { Set-FeatureLabels $Repo $Number @() @('implementata') }
-    Invoke-Gh @('api', "repos/$Repo/issues/$Number", '-X', 'PATCH') -Body @{ state = 'closed'; state_reason = 'completed' } | Out-Null
+    Set-FeatureStatus $Repo $Number 'Done'
 }
 
 function Get-FeatureTree([string]$Repo) {
-    # Issue `feature` con padre, figli e blocchi risolti; calcola quali sono implementabili ora.
+    # Issue `feature` con padre, figli, blocchi e stato risolti; calcola quali sono implementabili ora.
     $issues = Get-FeatureIssues $Repo
     $byNum = @{}
     foreach ($i in $issues) {
         $byNum[$i.number] = [pscustomobject]@{
             Number = $i.number; Id = $i.id; Title = $i.title; State = $i.state; Reason = $i.state_reason
-            Labels = @($i.labels); Parent = $null; Children = @(); BlockedBy = @(); Ready = $false
+            Labels = @($i.labels); Status = $i.status; Parent = $null; Children = @(); BlockedBy = @(); Ready = $false
         }
     }
     foreach ($f in $byNum.Values) {
@@ -160,9 +276,10 @@ function Get-FeatureTree([string]$Repo) {
         foreach ($c in $f.Children) { if ($byNum.ContainsKey($c)) { $byNum[$c].Parent = $f.Number } }
         if ($f.State -eq 'open') { $f.BlockedBy = @(Get-BlockedBy $Repo $f.Number | ForEach-Object { $_.number }) }
     }
-    $done = { param($n) $x = $byNum[$n]; $null -eq $x -or $x.State -eq 'closed' -or $x.Labels -contains 'implementata' }
+    $done = { param($n) $x = $byNum[$n]; $null -eq $x -or $x.State -eq 'closed' -or $x.Status -eq 'In review' -or $x.Status -eq 'Done' }
     foreach ($f in $byNum.Values) {
-        if ($f.State -ne 'open' -or $f.Labels -contains 'implementata') { continue }
+        if ($f.State -ne 'open') { continue }
+        if ($f.Status -eq 'In progress' -or $f.Status -eq 'In review' -or $f.Status -eq 'Done') { continue }
         $parentOk = ($null -eq $f.Parent) -or (& $done $f.Parent)
         $blocksOk = -not ($f.BlockedBy | Where-Object { -not (& $done $_) })
         $f.Ready = $parentOk -and $blocksOk
@@ -170,15 +287,28 @@ function Get-FeatureTree([string]$Repo) {
     return $byNum.Values | Sort-Object Number
 }
 
-function Show-FeatureTree([string]$Repo, [switch]$ReadyOnly) {
-    # Stampa l'albero (o solo le feature implementabili ora).
+function Show-FeatureTree([string]$Repo, [switch]$ReadyOnly, [switch]$InProgress, [switch]$InReview) {
+    # Stampa l'albero, o solo le feature implementabili ora (-ReadyOnly), o quelle In progress
+    # (-InProgress), o quelle In review (-InReview).
     $tree = @(Get-FeatureTree $Repo)
     $byNum = @{}; foreach ($f in $tree) { $byNum[$f.Number] = $f }
     $mark = {
         param($f)
-        if ($f.State -eq 'closed') { if ($f.Reason -eq 'not_planned') { '[~]' } elseif ($f.Labels -contains 'da-recensire') { '[X?]' } else { '[X]' } }
-        elseif ($f.Labels -contains 'implementata') { if ($f.Labels -contains 'da-recensire') { '[/?]' } else { '[/]' } }
+        if ($f.State -eq 'closed') {
+            if ($f.Reason -eq 'not_planned') { '[~]' } else { '[X]' }
+        }
+        elseif ($f.Status -eq 'In review') { '[?]' }
+        elseif ($f.Status -eq 'In progress') { '[*]' }
+        elseif ($f.Status -eq 'Done') { '[X]' }
         elseif ($f.Ready) { '[>]' } else { '[ ]' }
+    }
+    if ($InProgress) {
+        $tree | Where-Object { $_.State -eq 'open' -and $_.Status -eq 'In progress' } | ForEach-Object { '#{0} {1}' -f $_.Number, $_.Title }
+        return
+    }
+    if ($InReview) {
+        $tree | Where-Object { $_.Status -eq 'In review' } | ForEach-Object { '#{0} {1}' -f $_.Number, $_.Title }
+        return
     }
     if ($ReadyOnly) {
         $tree | Where-Object Ready | ForEach-Object { '#{0} {1}' -f $_.Number, $_.Title }
@@ -193,67 +323,70 @@ function Show-FeatureTree([string]$Repo, [switch]$ReadyOnly) {
     }
     foreach ($f in $tree | Where-Object { $null -eq $_.Parent }) { & $walk $f.Number 0 }
     ''
-    'Legenda: [>] implementabile ora  [ ] in attesa  [/] padre fatto, figli aperti  [/?] padre fatto, da recensire  [X?] da recensire  [X] recensita  [~] scartata'
+    'Legenda: [>] implementabile ora  [*] In progress  [?] In review  [ ] Todo in attesa  [X] Done  [~] scartata'
+}
+
+function Start-Feature {
+    # Porta in `In progress` le feature pianificate per questa sessione di implementazione, prima
+    # di cominciarne una. -Numbers: tutte quelle pianificate (anche quelle che si faranno piu' tardi).
+    param([string]$Repo, [int[]]$Numbers)
+    foreach ($n in $Numbers) { Set-FeatureStatus $Repo $n 'In progress' }
+}
+
+function Stop-Feature {
+    # Riporta a `Todo` una feature che non si completa in questa sessione (fatta in parte, non
+    # realizzabile, rinviata); -Reason finisce in un commento.
+    param([string]$Repo, [int]$Number, [string]$Reason)
+    if ($Reason) { Add-FeatureComment $Repo $Number $Reason }
+    Set-FeatureStatus $Repo $Number 'Todo'
 }
 
 function Complete-Feature {
-    # Da chiamare a implementazione compilata e testata: chiude la feature (o la marca `implementata`
-    # se ha sotto-feature aperte), con `da-recensire` se serve recensione visiva (il corpo non dice
-    # «**Review visiva:** no»); poi chiude i padri `implementata` rimasti senza figli aperti.
-    # -Comment: riepilogo (branch, commit, come provare a mano).
+    # Da chiamare a implementazione compilata e testata: se serve recensione visiva (il corpo non
+    # dice «**Review visiva:** no») mette la feature `In review` (issue aperta); altrimenti la
+    # mette `Done` (issue chiusa). -Comment: riepilogo (branch, commit, come provare a mano).
     param([string]$Repo, [int]$Number, [string]$Comment)
     if ($Comment) { Add-FeatureComment $Repo $Number $Comment }
-    $n = $Number
-    $first = $true
-    while ($n) {
-        $open = @(Get-SubIssueIds $Repo $n | Where-Object { $_.state -eq 'open' })
-        if ($open.Count -gt 0) {
-            if ($first) {
-                if (Get-FeatureNeedsReview $Repo $n) {
-                    Set-FeatureLabels $Repo $n @('implementata', 'da-recensire') @()
-                } else {
-                    Set-FeatureLabels $Repo $n @('implementata') @()
-                }
-            }
-            break
-        }
-        $issue = (Invoke-Gh @('api', "repos/$Repo/issues/$n", '--jq', '{state, labels: [.labels[].name]} | @json')) | ConvertFrom-Json
-        if (-not $first -and -not ($issue.labels -contains 'implementata')) { break }
-        if ($issue.state -eq 'open') {
-            if (Get-FeatureNeedsReview $Repo $n) { Close-Feature $Repo $n -Review } else { Close-Feature $Repo $n }
-        }
-        $first = $false
-        $parent = Invoke-Gh @('api', "repos/$Repo/issues/$n/parent", '--jq', '.number') -AllowFail
-        $n = if ($parent) { [int]$parent.Trim() } else { $null }
-    }
+    if (Get-FeatureNeedsReview $Repo $Number) { Set-FeatureStatus $Repo $Number 'In review' }
+    else { Set-FeatureStatus $Repo $Number 'Done' }
 }
 
 function Approve-FeatureReview {
-    # Recensione visiva passata: toglie `da-recensire` e annota l'esito. -Note: cosa ha detto l'utente.
+    # Recensione visiva passata: mette lo stato `Done` (issue chiusa) e annota l'esito.
+    # -Note: cosa ha detto l'utente.
     param([string]$Repo, [int]$Number, [string]$Note)
     Add-FeatureComment $Repo $Number ("Recensita dall'utente: ok" + $(if ($Note) { " ($Note)" } else { '' }))
-    Set-FeatureLabels $Repo $Number @() @('da-recensire')
+    Set-FeatureStatus $Repo $Number 'Done'
 }
 
 function Reject-FeatureReview {
-    # Recensione visiva non passata: riapre l'issue, toglie `da-recensire` e `implementata`
-    # (torna da fare) e annota cosa non va. -Problem: cosa risulta all'utente in interfaccia.
+    # Recensione visiva non passata: rimette lo stato `Todo` (issue riaperta, torna da fare) e
+    # annota cosa non va. -Problem: cosa risulta all'utente in interfaccia.
     param([string]$Repo, [int]$Number, [string]$Problem)
     Add-FeatureComment $Repo $Number ("Recensione non passata: " + $(if ($Problem) { $Problem } else { 'non specificato' }))
-    Set-FeatureLabels $Repo $Number @() @('da-recensire', 'implementata')
-    Invoke-Gh @('api', "repos/$Repo/issues/$Number", '-X', 'PATCH') -Body @{ state = 'open' } | Out-Null
+    Set-FeatureStatus $Repo $Number 'Todo'
 }
 
-function Convert-DaVerificare {
-    # Migrazione da `da-verificare` a `da-recensire`: crea la nuova label, la mette al posto della
-    # vecchia su tutte le issue che ce l'hanno e cancella la vecchia label.
+function Convert-FeatureLabelsToStatuses {
+    # Migrazione una tantum dalle vecchie label di stato (da-recensire, in-corso, implementata,
+    # da-verificare) allo stato nativo della issue; poi cancella le vecchie label.
     param([string]$Repo)
     Initialize-FeatureLabels $Repo @()
-    $issues = @(Get-FeatureIssues $Repo | Where-Object { $_.labels -contains 'da-verificare' })
+    $issues = @(Get-FeatureIssues $Repo)
     foreach ($i in $issues) {
-        Set-FeatureLabels $Repo $i.number @('da-recensire') @()
-        "Migrata #$($i.number)"
+        if ($i.state_reason -eq 'not_planned') { continue }
+        $l = @($i.labels)
+        $legacy = @($l | Where-Object { $_ -in @('da-recensire', 'in-corso', 'implementata', 'da-verificare') }).Count -gt 0
+        if (-not $legacy -and $i.status -and $i.status -ne 'Backlog') { continue }
+        $status = if ($l -contains 'da-recensire' -or $l -contains 'da-verificare') { 'In review' }
+                  elseif ($l -contains 'in-corso') { 'In progress' }
+                  elseif ($l -contains 'implementata') { 'Done' }
+                  else { 'Todo' }
+        Set-FeatureStatus $Repo $i.number $status
+        "Migrata #$($i.number) -> $status"
     }
-    Invoke-Gh @('label', 'delete', 'da-verificare', '--repo', $Repo, '--yes') | Out-Null
-    'Label da-verificare cancellata.'
+    foreach ($l in @('in-corso', 'da-recensire', 'implementata', 'da-verificare')) {
+        Invoke-Gh @('label', 'delete', $l, '--repo', $Repo, '--yes') -AllowFail | Out-Null
+    }
+    'Migrazione completata: stato nativo delle issue.'
 }
