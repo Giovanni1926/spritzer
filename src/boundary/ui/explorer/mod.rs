@@ -464,6 +464,11 @@ pub struct Explorer {
     clear_clip: bool,
     /// Caret di sistema creato (posiziona la finestra dell'IME e segue gli strumenti di accessibilità).
     caret: bool,
+    /// Un popup o pannello dell'app copre l'editor o ha la tastiera: il caret di sistema si
+    /// distrugge, così l'IME non lo usa e non compare sopra.
+    caret_covered: bool,
+    /// La finestra ha il focus del sistema (Alt+Tab): senza focus il caret non si crea.
+    window_focus: bool,
     /// Menu chiesto dal Modulo dell'API explorer o dalla barra SQL, da aprire da `App`
     /// ([`Explorer::take_menu`]).
     menu: Option<(Menu, f32, f32)>,
@@ -562,6 +567,8 @@ impl Explorer {
             dragged_out: None,
             clear_clip: false,
             caret: false,
+            caret_covered: false,
+            window_focus: true,
             menu: None,
             sql_cfg: Default::default(),
             schema: Default::default(),
@@ -727,6 +734,14 @@ impl Explorer {
                 f.active = false;
             }
         }
+        // L'editor perde la tastiera: il caret di sistema si distrugge subito.
+        self.update_caret();
+    }
+
+    /// Un menu o pannello dell'app copre l'editor o ha la tastiera: il caret di sistema
+    /// dell'editor va distrutto (vedi [`Explorer::update_caret`]).
+    pub fn set_caret_covered(&mut self, covered: bool) {
+        self.caret_covered = covered;
     }
 
     // ---------- API explorer ----------
@@ -3703,9 +3718,15 @@ impl Explorer {
     }
 
     /// Caret di sistema invisibile alla posizione del cursore dell'editor: l'IME apre lì la
-    /// finestra di composizione.
+    /// finestra di composizione. Si distrugge quando l'editor non ha la tastiera o è coperto da
+    /// un popup o pannello.
     fn update_caret(&mut self) {
-        let want = if self.focus_editor() { self.editor.as_ref().and_then(|e| e.caret_point()) } else { None };
+        let keyboard_elsewhere = self.tree_focus || self.creating.is_some() || self.renaming.is_some() || self.caret_covered;
+        let want = if self.window_focus && self.focus_editor() && !keyboard_elsewhere {
+            self.editor.as_ref().and_then(|e| e.caret_point())
+        } else {
+            None
+        };
         let s = self.dpi / 96.0;
         let Some(win) = self.win else { return };
         if want.is_none() && !self.caret {

@@ -134,9 +134,27 @@ struct Overlays<'a> {
 }
 
 impl App {
+    /// Un menu o pannello dell'app copre l'editor o ha la tastiera: il caret di sistema
+    /// dell'editor si distrugge, così non compare sopra e l'IME non lo usa.
+    fn editor_covered(&self) -> bool {
+        self.menu.is_some()
+            || self.launcher.is_some()
+            || self.ws_picker.is_some()
+            || self.settings.is_some()
+            || self.usage_panel.is_open()
+            || self.env.open
+            || self.browser_errors.is_open()
+            || self.subs.panel.is_open()
+            || self.search.is_some()
+            || self.rename.is_some()
+            || self.finders_open()
+            || self.idx.queue.open
+    }
+
     pub(super) fn paint(&mut self) {
         // Scheda del pannello impostazioni (src/control/app/conn_editor.rs): prima dei prestiti del frame.
         let settings_view = self.paint_sync();
+        let covered = self.editor_covered();
         let usage_bar = self.usage_strip().zip(self.usage_target()).map(|(r, tg)| self.usage.view(r, tg.agent, &self.config));
         let (client_w, client_h) = self.client_dip();
         let mut panes_view = self.panes_view();
@@ -180,6 +198,7 @@ impl App {
         let panes = &self.panes;
         let t = self.theme;
         let explorer = &mut self.explorer;
+        explorer.set_caret_covered(covered);
         let _ = self.renderer.frame(self.win, hex(t.base), |d| {
             draw_left_column(d, t, &left);
             draw_tab_bar(d, t, &tabs, panes);
