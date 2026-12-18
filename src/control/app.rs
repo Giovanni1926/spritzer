@@ -880,6 +880,10 @@ impl App {
     }
 
     fn on_mouse_up(&mut self, button: MouseButton, x: f32, y: f32) {
+        // Popup Cerca (src/control/app/finder_hooks.rs): fine della selezione nel campo.
+        if button == MouseButton::Left && self.finders_mouse_up() {
+            return;
+        }
         if button == MouseButton::Left
             && let Some(p) = self.conn_page()
         {

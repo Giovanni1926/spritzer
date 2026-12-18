@@ -15,8 +15,9 @@
 //! Agganci chiamati da `finder_hooks.rs`. Ondata 3, agente 3b.
 
 use super::App;
+use crate::boundary::platform::clipboard;
 use crate::boundary::system::index::{Found, SearchHandle, SearchRequest, Snapshot};
-use crate::boundary::ui::file_finder::{FileFinder, FinderEvent, FinderItem, Pick, TextItem, TextState};
+use crate::boundary::ui::file_finder::{FileFinder, FinderEvent, FinderItem, Pick, TextItem, TextState, VK_C, VK_V, VK_X};
 use crate::boundary::ui::text_finder::hit_span;
 use crate::control::input::CursorKind;
 use crate::control::input::{MouseButton, Wake, Waker};
@@ -502,6 +503,9 @@ impl App {
         }
     }
 
+    /// Con il popup aperto la tastiera è sua (`true`): nemmeno `Ctrl+C`/`Ctrl+V` arrivano
+    /// all'editor o al terminale sotto. Gli appunti si gestiscono qui; i tasti con `Ctrl` (non
+    /// AltGr) o `Alt` e quelli della lista si mangiano, gli altri danno il carattere in `ff_char`.
     pub(super) fn ff_key_down(&mut self, vk: u16) -> bool {
         let now = self.ff.now_ms();
         let input = if matches!(vk, VK_SHIFT | VK_LSHIFT | VK_RSHIFT) { Input::ShiftDown } else { Input::Other };
@@ -510,11 +514,24 @@ impl App {
             return false;
         }
         use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_TAB, VK_UP};
-        let (ctrl, shift) = (self.mods.ctrl, self.mods.shift);
-        let ev = self.ff.popup.as_mut().map(|p| p.key(vk, ctrl, shift)).unwrap_or(FinderEvent::None);
-        if matches!(vk, VK_ESCAPE | VK_RETURN | VK_TAB | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_PRIOR | VK_NEXT) {
+        let m = self.mods;
+        // Il Ctrl di AltGr (Ctrl+Alt) scrive caratteri: non è una scorciatoia.
+        let ctrl = m.ctrl && !m.alt;
+        if ctrl || m.alt || matches!(vk, VK_ESCAPE | VK_RETURN | VK_TAB | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_PRIOR | VK_NEXT) {
             self.eat_char();
         }
+        let Some(p) = self.ff.popup.as_mut() else { return false };
+        let ev = match vk {
+            VK_V if ctrl => p.paste(&clipboard::get_text().unwrap_or_default()),
+            VK_C | VK_X if ctrl => match p.selection() {
+                Some(s) => {
+                    clipboard::set_text(s);
+                    if vk == VK_X { p.cut() } else { FinderEvent::None }
+                }
+                None => FinderEvent::None,
+            },
+            _ => p.key(vk, ctrl, m.shift),
+        };
         self.ff_event(ev);
         true
     }
@@ -539,15 +556,36 @@ impl App {
         true
     }
 
-    pub(super) fn ff_mouse_down(&mut self, _button: MouseButton, x: f32, y: f32, double: bool) -> bool {
+    /// Click: col tasto destro nel campo incolla, altrimenti come il sinistro.
+    pub(super) fn ff_mouse_down(&mut self, button: MouseButton, x: f32, y: f32, double: bool) -> bool {
         let now = self.ff.now_ms();
         self.ff.double_shift.feed(Input::Other, now);
         if self.ff.popup.is_none() {
             return false;
         }
         let bounds = self.client_dip();
-        let ev = self.ff.popup.as_mut().map(|p| p.click(x, y, bounds, double)).unwrap_or(FinderEvent::None);
+        let shift = self.mods.shift;
+        let Some(p) = self.ff.popup.as_mut() else { return false };
+        let ev = if button == MouseButton::Right && p.field_hit(x, y, bounds) {
+            p.paste(&clipboard::get_text().unwrap_or_default())
+        } else {
+            let ev = p.click(x, y, bounds, double, shift);
+            if p.dragging() {
+                // Comincia una selezione nel campo: il mouse resta al popup anche fuori finestra.
+                self.win.capture_mouse();
+            }
+            ev
+        };
         self.ff_event(ev);
+        true
+    }
+
+    /// Rilascio del tasto sinistro: fine della selezione col mouse nel campo.
+    pub(super) fn ff_mouse_up(&mut self) -> bool {
+        let Some(p) = self.ff.popup.as_mut() else { return false };
+        if p.mouse_up() {
+            self.win.release_mouse();
+        }
         true
     }
 
@@ -571,8 +609,9 @@ impl App {
         true
     }
 
-    pub(super) fn ff_cursor(&self, _x: f32, _y: f32) -> Option<CursorKind> {
-        self.ff.popup.as_ref().map(|_| CursorKind::Arrow)
+    pub(super) fn ff_cursor(&self, x: f32, y: f32) -> Option<CursorKind> {
+        let p = self.ff.popup.as_ref()?;
+        Some(if p.field_hit(x, y, self.client_dip()) { CursorKind::IBeam } else { CursorKind::Arrow })
     }
 
     /// `Wake::Index`: durante la scoperta l'elenco si ricalcola quando i file pubblicati crescono

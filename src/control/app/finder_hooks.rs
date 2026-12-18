@@ -69,6 +69,12 @@ impl App {
             || (button == MouseButton::Left && self.iq_mouse_down(x, y))
     }
 
+    /// Rilascio del tasto sinistro (fine della selezione col mouse nel campo di Cerca).
+    /// `true` = gestito (non passa sotto).
+    pub(super) fn finders_mouse_up(&mut self) -> bool {
+        self.ff_mouse_up()
+    }
+
     /// Movimento del mouse. `true` = gestito (non passa sotto).
     pub(super) fn finders_mouse_move(&mut self, x: f32, y: f32) -> bool {
         self.ff_mouse_move(x, y) || self.tf_mouse_move(x, y) || self.sym_mouse_move(x, y) || self.iq_mouse_move(x, y)

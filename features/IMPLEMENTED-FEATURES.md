@@ -13,3 +13,4 @@ Ordine di completamento.
 9. 2026-12-18 — Ingranaggio e pannello delle impostazioni del workspace
 10. 2026-12-18 — Codifica predefinita del workspace
 11. 2026-12-18 — Codifica scelta per file ricordata nel workspace
+12. 2026-12-18 — Copia e incolla nel campo di ricerca come in un campo di testo

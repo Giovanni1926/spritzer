@@ -106,7 +106,7 @@ Legenda:
 - [ ] Popup doppio Shift: campo di ricerca completo, popup che si allarga col testo, pulsanti di modalità
   - Dove: `src/boundary/ui/file_finder.rs` (campo, layout, disegno, hit-test); `src/control/app/file_finder_glue.rs` (appunti, opzioni della ricerca nel testo); stato condiviso con `src/control/app/text_finder_glue.rs`
   - Come: tre rami indipendenti sullo stesso popup (lista unica FILE + TESTO NEI FILE); i nomi dei file restano sempre fuzzy, le modalità valgono solo per la sezione «TESTO NEI FILE»
-  - [ ] Copia e incolla nel campo di ricerca come in un campo di testo
+  - [X] Copia e incolla nel campo di ricerca come in un campo di testo (da verificare)
     - Dove: `src/boundary/ui/file_finder.rs` (cursore e selezione nella query, `key`/`char`, click e trascinamento); `src/control/app/file_finder_glue.rs` (`boundary::platform::clipboard`)
     - Come: `Ctrl+V` incolla (di un testo su più righe solo la prima), `Ctrl+C`/`Ctrl+X` sulla selezione, `Ctrl+A` seleziona tutto, `Shift`+frecce/`Home`/`Fine` selezionano, `Ctrl`+frecce a parole, tasto destro incolla; ogni modifica rilancia la ricerca come la digitazione. Riusare se possibile il campo di testo di Cerca nei file (`text_finder.rs`) invece di riscriverlo
   - [ ] Popup che si allarga col testo
