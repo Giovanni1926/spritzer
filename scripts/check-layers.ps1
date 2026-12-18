@@ -27,6 +27,22 @@ foreach ($r in $rules) {
         }
     }
 }
+# Avviso (non cambia il codice di uscita): file di src/ oltre $maxLines righe, contate fino al
+# blocco `#[cfg(test)]` di primo livello.
+$maxLines = 1500
+$big = foreach ($f in (Get-ChildItem $src -Recurse -Filter *.rs)) {
+    $n = 0
+    foreach ($l in [IO.File]::ReadLines($f.FullName)) {
+        if ($l.StartsWith('#[cfg(test)]')) { break }
+        $n++
+    }
+    if ($n -gt $maxLines) { [pscustomobject]@{ Lines = $n; File = $f.FullName.Substring($src.Length + 1) } }
+}
+if ($big) {
+    "Avviso: file oltre $maxLines righe (test esclusi):"
+    foreach ($b in ($big | Sort-Object Lines -Descending)) { "  {0,6}  {1}" -f $b.Lines, $b.File }
+    ''
+}
 if ($bad) {
     "`n$bad violazioni delle regole fra i livelli."
     exit 1

@@ -144,6 +144,7 @@ Legenda: ✅ verificata dall'utente · 🧪 compilata e coperta da test, da veri
 | — | Provare dal vivo lo stato "attende input" di Codex (richieste di approvazione) |
 | — | Completare il browser di debug: smistamento link configurabile, annotazioni complete (selezione testo/area/multi, tipo e gravità, componenti React, livelli di dettaglio, pannello note, screenshot, iframe/shadow DOM), errori console/rete mostrati in UI e inoltrati all'agente |
 | — | RAM: obiettivo working set < 35 MB non raggiunto (vedi Misure) |
+| — | `spritzer-sql.exe` (CLI e MCP sulle connessioni SQL, piano in `features/FEATURES.md` § SQL): secondo eseguibile, console, nello stesso crate, che diventa libreria (`src/lib.rs`) + due binari, perché l'exe GUI (`windows_subsystem = "windows"`) da PowerShell non viene atteso e non scrive in console |
 
 Misure già fatte: RAM della build release con 1 e 8 pane (vedi sezione Misure).
 

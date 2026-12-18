@@ -76,6 +76,8 @@ modifica in linea, validazione, scelte e pulsanti) e `ui/conn_list` (elenco per 
 3. Solo `boundary/platform/<sistema>/` conosce il sistema operativo.
 
 `scripts/check-layers.ps1` verifica le regole 1 e 2 (codice di uscita 1 se una è violata).
+Elenca anche, come avviso che non cambia il codice di uscita, i file `.rs` di `src/` oltre 1500
+righe (contate fino al blocco `#[cfg(test)]`): sono i candidati da dividere in moduli.
 
 `boundary` e `control` comunicano nei due sensi, come prevede il modello ECB: l'adattatore della
 finestra consegna gli eventi a un `control::input::Handler` (l'`App`), e l'`App` usa i servizi

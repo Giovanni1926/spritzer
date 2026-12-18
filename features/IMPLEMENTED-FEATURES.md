@@ -20,3 +20,4 @@ Ordine di completamento.
 16. 2026-12-18 — Indice in RAM più leggero: una sola copia compatta dell'elenco dei file, scarico rapido dei workspace non attivi
 17. 2026-12-18 — Scarico degli indici non attivi dopo 10 s
 18. 2026-12-18 — Ricerca di uno snippet su più righe nel doppio Shift (incolla, Shift+Invio)
+19. 2026-12-18 — Avviso sui file troppo grandi in check-layers.ps1
