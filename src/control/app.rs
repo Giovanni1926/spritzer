@@ -483,6 +483,7 @@ impl App {
         if gained && !self.prefix && self.explorer.focus_editor() {
             self.explorer.caret_lost();
             self.sql_focus_back();
+            self.invalidate();
             return Reply::Handled;
         }
         if gained {
@@ -494,6 +495,7 @@ impl App {
             self.launcher = None;
             self.finders_close_all();
             self.tooltip_hide(false);
+            self.explorer.window_focus_lost();
         }
         if let Some(p) = self.focused() {
             p.focus_event(gained);

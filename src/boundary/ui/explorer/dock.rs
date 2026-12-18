@@ -86,6 +86,8 @@ pub(super) struct Floating {
     hover: Option<(f32, f32)>,
     hover_key: u32,
     caret: bool,
+    caret_covered: bool,
+    window_focus: bool,
     complete: Option<sql_complete::Popup>,
     complete_wait: Option<(crate::entity::text::buffer::Pos, std::sync::Arc<crate::entity::sql_catalog::Catalog>)>,
     table_popup: Option<sql_table_popup::TablePopup>,
@@ -117,6 +119,8 @@ impl Floating {
             hover: None,
             hover_key: 0,
             caret: false,
+            caret_covered: false,
+            window_focus: true,
             complete: None,
             complete_wait: None,
             table_popup: None,
@@ -166,6 +170,8 @@ impl Explorer {
         swap(&mut self.hover, &mut f.hover);
         swap(&mut self.hover_key, &mut f.hover_key);
         swap(&mut self.caret, &mut f.caret);
+        swap(&mut self.caret_covered, &mut f.caret_covered);
+        swap(&mut self.window_focus, &mut f.window_focus);
         swap(&mut self.complete, &mut f.complete);
         swap(&mut self.complete_wait, &mut f.complete_wait);
         swap(&mut self.table_popup, &mut f.table_popup);
@@ -247,6 +253,20 @@ impl Explorer {
     /// unico per thread, quello creato da un'altra finestra non c'è più.
     pub fn caret_lost(&mut self) {
         self.caret = false;
+        self.window_focus = true;
+    }
+
+    /// La finestra ha perso il focus del sistema: il caret di sistema si distrugge e non si
+    /// ricrea finché non torna il focus.
+    pub fn window_focus_lost(&mut self) {
+        self.window_focus = false;
+        if self.caret {
+            if let Some(w) = self.win {
+                self.caret = w.set_caret(None, true);
+            } else {
+                self.caret = false;
+            }
+        }
     }
 
     /// Focus della tastiera della finestra staccata in gestione (con `with_floating`).

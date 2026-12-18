@@ -302,6 +302,9 @@ impl Window {
                 Some((x, y, h)) => {
                     let ok = exists || CreateCaret(self.0, None, 2, h).is_ok();
                     let _ = SetCaretPos(x, y);
+                    // Il cursore visibile lo disegna l'app: il caret di sistema serve solo come
+                    // punto per la finestra dell'IME e resta sempre nascosto.
+                    let _ = HideCaret(Some(self.0));
                     ok
                 }
                 None => {

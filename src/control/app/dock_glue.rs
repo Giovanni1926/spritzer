@@ -247,6 +247,8 @@ impl App {
                 self.explorer.with_floating(i, |ex| {
                     if gained {
                         ex.caret_lost();
+                    } else {
+                        ex.window_focus_lost();
                     }
                     ex.set_floating_focus(gained);
                 });
