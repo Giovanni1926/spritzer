@@ -58,6 +58,18 @@ Legenda:
       - Dove: `src/boundary/system/git.rs` (lettura del file di lavoro e di `git show` per il diff); `src/boundary/ui/explorer/diff.rs`
       - Come: entrambe le versioni del diff si decodificano con `detect` (stessa predefinita) invece di `from_utf8_lossy`, così un file Windows-1252 o UTF-16 non mostra caratteri sbagliati né differenze finte su ogni riga
 
+## Explorer
+
+- [X] Colonna di sinistra ridimensionabile e nomi dei file interi (da verificare)
+  - Dove: `src/control/workspace.rs` (`SidebarState`, `SIDEBAR_W`), `src/control/app.rs` (layout delle colonne, hit-test, cursore, trascinamento), `src/entity/config.rs`, `src/boundary/ui/explorer/` (albero dei file)
+  - Come: la colonna di sinistra (workspace + albero dei file) oggi è larga 230 px fissi; si allarga e si stringe trascinando il bordo destro, e i nomi troncati mostrano un tooltip con il nome intero
+  - [X] Larghezza variabile trascinando il bordo (da verificare)
+    - Dove: `src/control/workspace.rs` (`left_w` in `SidebarState` al posto della costante nei 5 punti d'uso), `src/control/app.rs` (bordo trascinabile sul modello di `Drag::Resize` dell'editor, cursore ↔, evidenziazione durante il trascinamento, `relayout`), `src/entity/config.rs` (`sidebar_width`, default 230)
+    - Come: larghezza fra 160 e 600 px (e mai oltre metà finestra); terminali ed editor si ridispongono subito; salvata in `config.toml` al rilascio. Doppio click sul bordo: si adatta al nome più lungo visibile nell'albero (entro i limiti); di nuovo doppio click torna a 230. Compressa/nascosta continuano a funzionare come prima e, riespansa, torna alla larghezza scelta. Test sui limiti e sul salvataggio
+  - [X] Tooltip con il nome intero sui file troncati (da verificare)
+    - Dove: `src/control/app/tooltip.rs` (`tooltip_at`), albero dei file in `src/boundary/ui/explorer/` (rettangolo e larghezza del nome per riga)
+    - Come: passando sopra un file o una cartella il cui nome è tagliato dalla larghezza della colonna, dopo il solito ritardo compare il tooltip con il nome completo (non il percorso); sui nomi interi nessun tooltip
+
 ## Agenti
 
 - [X] Variabili d'ambiente per gli agenti («$env»)

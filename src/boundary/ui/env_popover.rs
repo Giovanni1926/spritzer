@@ -408,8 +408,9 @@ pub fn draw(d: &mut Draw, t: &Theme, p: &Popover, v: &View, l: &Layout) {
                 };
                 d.text_pt(&label, row.x + 2.0, row.y + 7.0, W - 80.0, ROW_H, hex(t.accent), 7.5, true, false);
                 if v.list(s).is_empty() {
-                    let lw = d.r.ui_text_width(&label);
-                    d.ui_text(tr("vuoto: «+» per aggiungere"), row.x + lw + 24.0, row.y + 4.0, 300.0, ROW_H, hex(t.muted));
+                    // L'intestazione è nel font monospazio: larghezza = caratteri × avanzamento.
+                    let lw = d.r.mono_metrics_pt(7.5).0 * label.chars().count() as f32;
+                    d.ui_text(tr("vuoto: «+» per aggiungere"), row.x + lw + 20.0, row.y + 4.0, 300.0, ROW_H, hex(t.muted));
                 }
                 let over = hover == Some(Hit::Add(s));
                 let a = col(*row, REMOVE);

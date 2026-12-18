@@ -68,6 +68,32 @@ const SEARCH_H: f32 = 30.0;
 const HEADER_H: f32 = 28.0;
 const ITEM_H: f32 = 42.0;
 const BAR_H: f32 = 42.0;
+/// Altezza di ogni riga in più della descrizione di una voce.
+const SUB_LINE_H: f32 = 16.0;
+
+/// Spazio per la descrizione in una riga larga `row_w`.
+fn sub_w(row_w: f32) -> f32 {
+    row_w - 18.0
+}
+
+/// Divide `text` in righe larghe al più `w` (a capo fra le parole; una parola più lunga di `w`
+/// resta intera sulla sua riga).
+fn wrap(text: &str, w: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for word in text.split(' ').filter(|s| !s.is_empty()) {
+        let next = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+        if !cur.is_empty() && measure(&next) > w {
+            lines.push(std::mem::replace(&mut cur, word.to_string()));
+        } else {
+            cur = next;
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
 
 /// Geometria della colonna.
 #[derive(Clone, Debug, Default)]
@@ -111,7 +137,11 @@ pub fn layout(rows: &[Row], r: Rect, scroll: f32, buttons: bool, measure: &dyn F
     let top = y;
     let mut out = ListLayout { search, view, ..Default::default() };
     for row in rows {
-        let h = if matches!(row, Row::Header(_)) { HEADER_H } else { ITEM_H };
+        let h = match row {
+            Row::Header(_) => HEADER_H,
+            // La descrizione va a capo invece di essere tagliata: una riga in più per ogni a capo.
+            Row::Item { sub, .. } => ITEM_H + (wrap(sub, sub_w(r.w - 8.0), measure).len().max(1) - 1) as f32 * SUB_LINE_H,
+        };
         out.rows.push(Rect::new(r.x + 4.0, y, r.w - 8.0, h));
         y += h;
     }
@@ -322,7 +352,11 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
                     x += 20.0;
                 }
                 d.text(label, x, r.y + 3.0, r.x + r.w - x - 6.0, 20.0, hex(t.fg), Font::Ui);
-                d.text(sub, r.x + 12.0, r.y + 21.0, r.w - 18.0, 18.0, hex(t.muted), Font::Ui);
+                let measure = |s: &str| d.r.ui_text_width(s);
+                let lines = wrap(sub, sub_w(r.w), &measure);
+                for (i, l) in lines.iter().enumerate() {
+                    d.text(l, r.x + 12.0, r.y + 21.0 + i as f32 * SUB_LINE_H, r.w - 18.0, 18.0, hex(t.muted), Font::Ui);
+                }
             }
         }
     }
@@ -346,6 +380,18 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// La descrizione lunga va a capo fra le parole e la riga si allunga.
+    #[test]
+    fn long_sub_wraps_and_grows_row() {
+        let measure = |s: &str| s.chars().count() as f32 * 10.0;
+        assert_eq!(wrap("Usage bar, Claude plan, Codex plan", 120.0, &measure), ["Usage bar,", "Claude plan,", "Codex plan"]);
+        assert_eq!(wrap("", 120.0, &measure), Vec::<String>::new());
+        let rows = vec![Row::Item { key: 0, label: "x".into(), sub: "aaaa bbbb cccc".into(), swatch: None, icon: "", badge: None }];
+        // Riga larga 108 → descrizione 90: «aaaa bbbb» (90) poi «cccc».
+        let lay = layout(&rows, Rect::new(0.0, 0.0, 116.0, 400.0), 0.0, false, &measure);
+        assert_eq!(lay.rows[0].h, ITEM_H + SUB_LINE_H);
+    }
 
     fn rows() -> Vec<Row> {
         let item = |key: usize, label: &str| Row::Item { key, label: label.into(), sub: String::new(), swatch: None, icon: "", badge: None };

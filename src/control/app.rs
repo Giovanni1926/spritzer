@@ -4161,9 +4161,10 @@ impl App {
                     d.fill(r.x, r.y, r.w, r.h, hex(t.surface));
                 }
                 let lw = d.r.ui_text_width(&env_label);
-                d.ui_text(&env_label, r.x + (r.w - lw) / 2.0 - 2.0, r.y + 4.0, lw + 4.0, r.h, hex(if env_pop.open || env_in_use { t.accent } else { t.muted }));
+                // Stessa riga di testo di ◔ e ⚙ (in alto a y = 4), così le scritte stanno allineate alle icone.
+                d.ui_text(&env_label, r.x + (r.w - lw) / 2.0 - 2.0, r.y, lw + 4.0, r.h, hex(if env_pop.open || env_in_use { t.accent } else { t.muted }));
                 if !env_outdated.is_empty() {
-                    d.ellipse(r.x + r.w - 5.0, r.y + 6.0, 3.5, 3.5, hex(t.warn), None);
+                    d.ellipse(r.x + r.w - 5.0, r.y + 4.0, 3.5, 3.5, hex(t.warn), None);
                 }
             }
             if let Some(v) = &usage_panel {
