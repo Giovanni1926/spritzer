@@ -156,6 +156,7 @@ impl App {
     pub(super) fn paint(&mut self) {
         // Scheda del pannello impostazioni (src/control/app/conn_editor.rs): prima dei prestiti del frame.
         let settings_view = self.paint_sync();
+        self.welcome_refresh();
         let covered = self.editor_covered();
         let usage_bar = self.usage_strip().zip(self.usage_target()).map(|(r, tg)| self.usage.view(r, tg.agent, &self.config));
         let (client_w, client_h) = self.client_dip();
