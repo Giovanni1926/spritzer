@@ -1,4 +1,4 @@
-//! Popup centrato «Cerca» (doppio `Shift` o `find-file`, docs/PIANO-RICERCA-E-INDICE.md §5.A.3),
+//! Popup centrato «Cerca» (doppio `Shift` o `find-file`, docs/studi/PIANO-RICERCA-E-INDICE.md §5.A.3),
 //! sul modello di `launcher.rs`: un campo di ricerca e un'unica lista in due sezioni.
 //! - **File**: nomi dei file del workspace (fuzzy), con icona del tipo, caratteri trovati
 //!   evidenziati, cartella attenuata, etichetta «non salvato». Con la sezione del testo se ne

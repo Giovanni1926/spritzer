@@ -1,10 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod boundary;
-mod control;
-mod entity;
-
-use boundary::cli::{hook, mcp, statusline};
+use spritzer::boundary::cli::{hook, mcp, statusline};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -23,12 +19,12 @@ fn main() {
         Some(mcp::SUBCOMMAND) => mcp::run(args.get(1).map(String::as_str)),
         // Senza argomenti: l'app come sempre. Con argomenti: avvio come `wt.exe` (-w, -t, ...).
         None => {
-            if let Err(e) = control::app::run(None) {
+            if let Err(e) = spritzer::control::app::run(None) {
                 fatal(&e);
             }
         }
         Some(_) => {
-            if let Err(e) = boundary::cli::launch::run(&args, |l| control::app::run(Some(l))) {
+            if let Err(e) = spritzer::boundary::cli::launch::run(&args, |l| spritzer::control::app::run(Some(l))) {
                 fatal(&e);
             }
         }
@@ -36,6 +32,6 @@ fn main() {
 }
 
 fn fatal(msg: &str) {
-    boundary::platform::os::fatal_message(msg);
+    spritzer::boundary::platform::os::fatal_message(msg);
     std::process::exit(1);
 }

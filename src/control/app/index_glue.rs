@@ -1,4 +1,4 @@
-//! Collegamento fra i workspace e gli indici di ricerca (docs/PIANO-RICERCA-E-INDICE.md §4-ter,
+//! Collegamento fra i workspace e gli indici di ricerca (docs/studi/PIANO-RICERCA-E-INDICE.md §4-ter,
 //! §4-quater): a ogni disegno `index_sync` passa al registro le cartelle dei workspace aperti e
 //! quella del workspace attivo (il registro non fa niente se non è cambiato nulla); i file
 //! cambiati sul disco arrivano all'indice del workspace attivo; la barra di stato mostra, per

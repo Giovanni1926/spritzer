@@ -160,7 +160,7 @@ impl Buffer {
         self.lines.join("\n")
     }
 
-    /// Istantanea del testo per Cerca nei file e `Ctrl+Click` (docs/PIANO-RICERCA-E-INDICE.md
+    /// Istantanea del testo per Cerca nei file e `Ctrl+Click` (docs/studi/PIANO-RICERCA-E-INDICE.md
     /// §4-bis): `(version, testo)`. Ondata 1 (agente 1f): memorizzata per `version`, così
     /// chiederla di nuovo senza modifiche non ricopia il testo.
     pub fn snapshot(&mut self) -> (u64, std::sync::Arc<str>) {

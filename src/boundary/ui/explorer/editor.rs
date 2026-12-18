@@ -19,6 +19,7 @@ use crate::entity::text::encoding::{self, Encoding};
 use crate::entity::index::symbols;
 use crate::entity::layout::Rect;
 use crate::boundary::platform::clipboard;
+use crate::boundary::ui::scrollbar::Bar;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::theme::Theme;
 use crate::entity::workdoc::{ViewState, clamp_pos};
@@ -155,9 +156,9 @@ pub struct Geo {
     pub find: Rect,
     pub max_x: f32,
     pub max_y: f32,
-    /// Pollici di scorrimento: (cursore della barra verticale, di quella orizzontale).
-    pub vthumb: Option<Rect>,
-    pub hthumb: Option<Rect>,
+    /// Scrollbar verticale e orizzontale (se il contenuto eccede).
+    pub vbar: Option<Bar>,
+    pub hbar: Option<Bar>,
     /// Etichetta della codifica nella barra di stato (click = menu delle codifiche).
     pub enc: Rect,
 }
@@ -170,7 +171,7 @@ pub fn zero() -> Rect {
 impl Default for Geo {
     fn default() -> Self {
         let z = zero();
-        Self { text: z, gutter: 0.0, line_h: 0.0, cw: 0.0, pt: 0.0, ch: 0.0, preview: z, find: z, max_x: 0.0, max_y: 0.0, vthumb: None, hthumb: None, enc: z }
+        Self { text: z, gutter: 0.0, line_h: 0.0, cw: 0.0, pt: 0.0, ch: 0.0, preview: z, find: z, max_x: 0.0, max_y: 0.0, vbar: None, hbar: None, enc: z }
     }
 }
 
@@ -771,14 +772,11 @@ impl Editor {
     pub fn drag_thumb(&mut self, v: bool, along: f32) {
         let g = self.geo;
         if v {
-            if let Some(t) = g.vthumb {
-                let track = g.text.h - t.h;
-                self.scroll_y = ((along - g.text.y) / track.max(1.0) * g.max_y).clamp(0.0, g.max_y);
+            if let Some(b) = g.vbar {
+                self.scroll_y = b.scroll_for(along);
             }
-        } else if let Some(t) = g.hthumb {
-            let x0 = g.text.x + g.gutter;
-            let track = g.text.w - g.gutter - BAR - t.w;
-            self.scroll_x = ((along - x0) / track.max(1.0) * g.max_x).clamp(0.0, g.max_x);
+        } else if let Some(b) = g.hbar {
+            self.scroll_x = b.scroll_for(along);
         }
     }
 
@@ -1712,27 +1710,10 @@ impl Editor {
             }
         }
         // Scrollbar sottili a tema.
-        let hov = |r: &Rect| hover.is_some_and(|(x, y)| Rect::new(r.x - 4.0, r.y, r.w + 8.0, r.h).contains(x, y));
-        self.geo.vthumb = None;
-        self.geo.hthumb = None;
-        if max_y > 0.0 {
-            let total = max_y + area.h;
-            let h = (area.h * area.h / total).max(28.0);
-            let y = area.y + (area.h - h) * self.scroll_y / max_y;
-            let r = Rect::new(area.x + area.w - BAR, y, BAR, h);
-            let (w, a) = if hov(&r) { (6.0, 0.55) } else { (4.0, 0.3) };
-            d.fill(area.x + area.w - w - 3.0, y, w, h, hex(t.muted).with_alpha(a));
-            self.geo.vthumb = Some(r);
-        }
-        if max_x > 0.0 {
-            let track = text_w;
-            let total = max_x + text_w;
-            let w = (track * text_w / total).max(28.0);
-            let x = x_text + (track - w) * self.scroll_x / max_x;
-            let r = Rect::new(x, area.y + area.h - BAR, w, BAR);
-            let (h, a) = if hov(&r) { (6.0, 0.55) } else { (4.0, 0.3) };
-            d.fill(x, area.y + area.h - h - 3.0, w, h, hex(t.muted).with_alpha(a));
-            self.geo.hthumb = Some(r);
+        self.geo.vbar = Bar::new(true, Rect::new(area.x + area.w - BAR, area.y, BAR, area.h), area.h, max_y, self.scroll_y);
+        self.geo.hbar = Bar::new(false, Rect::new(x_text, area.y + area.h - BAR, text_w, BAR), text_w, max_x, self.scroll_x);
+        for b in [self.geo.vbar, self.geo.hbar].into_iter().flatten() {
+            b.draw(d, t, hover);
         }
         d.pop_clip();
     }
@@ -1780,13 +1761,13 @@ impl Editor {
             return None;
         }
         if x >= g.text.x + g.text.w - 12.0 && g.max_y > 0.0 {
-            let t = g.vthumb.unwrap_or(zero());
+            let t = g.vbar.map_or(zero(), |b| b.thumb());
             let off = if y >= t.y && y <= t.y + t.h { y - t.y } else { t.h / 2.0 };
             self.drag_thumb(true, y - off);
             return Some(TextDrag::Thumb { v: true, off });
         }
         if y >= g.text.y + g.text.h - 12.0 && g.max_x > 0.0 && x > g.text.x + g.gutter {
-            let t = g.hthumb.unwrap_or(zero());
+            let t = g.hbar.map_or(zero(), |b| b.thumb());
             let off = if x >= t.x && x <= t.x + t.w { x - t.x } else { t.w / 2.0 };
             self.drag_thumb(false, x - off);
             return Some(TextDrag::Thumb { v: false, off });

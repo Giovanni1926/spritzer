@@ -1,4 +1,4 @@
-//! Agganci fra `App` e le funzioni di ricerca nel workspace (docs/PIANO-RICERCA-E-INDICE.md):
+//! Agganci fra `App` e le funzioni di ricerca nel workspace (docs/studi/PIANO-RICERCA-E-INDICE.md):
 //! Cerca file (`file_finder_glue.rs`), Cerca nei file (`text_finder_glue.rs`), `Ctrl+Click` sui
 //! simboli (`symbol_glue.rs`), indice dei workspace (`index_glue.rs`) e la coda delle
 //! indicizzazioni (`index_queue_glue.rs`, pannello sopra la barra di stato). `app.rs` chiama solo

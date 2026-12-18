@@ -1,4 +1,4 @@
-//! Popup «Cerca nei file» (`find-in-files`, docs/PIANO-RICERCA-E-INDICE.md §5.B.3) in stile «Find
+//! Popup «Cerca nei file» (`find-in-files`, docs/studi/PIANO-RICERCA-E-INDICE.md §5.B.3) in stile «Find
 //! in Path»: campo di ricerca, levette «Aa» maiuscole/minuscole (`Alt+C`), «ab» parola intera
 //! (`Alt+W`), «.*» espressione regolare (`Alt+R`) come la barra `Ctrl+F` dell'editor, campo filtro
 //! dei file (`*.rs, src/`, `Tab` per passarci), risultati raggruppati per file (riga, testo con

@@ -101,6 +101,12 @@ impl View {
     }
 }
 
+/// Testo incollato nel filtro rapido (campo a una riga): gli a capo diventano spazi (un CRLF
+/// vale uno spazio) e quelli in fondo si scartano.
+pub fn normalize_filter_paste(text: &str) -> String {
+    text.trim_end_matches(['\r', '\n']).replace("\r\n", " ").replace(['\r', '\n'], " ")
+}
+
 fn row_matches(row: &[Option<Box<str>>], needle: &str) -> bool {
     row.iter().flatten().any(|v| contains_ci(v, needle))
 }
@@ -843,7 +849,6 @@ pub fn error_location(msg: &str, stmt: &str) -> Option<Range<usize>> {
 }
 
 /// Riga (0…) e colonna in caratteri (0…) del byte `off` di `text`.
-#[cfg(test)]
 pub fn line_col_of(text: &str, off: usize) -> (usize, usize) {
     let off = off.min(text.len());
     let before = &text[..off];
@@ -910,6 +915,14 @@ mod tests {
         assert_eq!(v.rows(0..9), [0, 1, 3, 4]);
         v.set_filter("città", &rs);
         assert_eq!(v.len(&rs), 0);
+    }
+
+    #[test]
+    fn filter_paste_normalizes_newlines_to_spaces() {
+        assert_eq!(normalize_filter_paste("a\r\nb\nc\rd"), "a b c d");
+        assert_eq!(normalize_filter_paste("  x  "), "  x  ");
+        assert_eq!(normalize_filter_paste("a\n\r\n"), "a");
+        assert_eq!(normalize_filter_paste(""), "");
     }
 
     #[test]

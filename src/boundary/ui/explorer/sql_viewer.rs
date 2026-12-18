@@ -3,7 +3,8 @@
 //! riga corrente in verticale «colonna → valore») e modalità testo (tabella a passo fisso).
 //! La formattazione è in src/entity/sql_view.rs, l'evidenziazione in src/entity/text/syntax.rs.
 
-use super::{Out, ROW_H, SqlPanel};
+use super::{BAR, Out, ROW_H, Scroll, SqlPanel};
+use crate::boundary::ui::scrollbar::Bar;
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, Font, hex};
 use crate::entity::i18n::{fill, tr};
@@ -50,6 +51,10 @@ type ViewerCell<'a> = (Option<(usize, usize, usize)>, Option<&'a Column>, Option
 impl Viewer {
     pub(super) fn scroll(&mut self, dy: f32) {
         self.scroll = (self.scroll + dy).max(0.0);
+    }
+
+    pub(super) fn set_scroll(&mut self, v: f32) {
+        self.scroll = v.max(0.0);
     }
 
     pub(super) fn hover_key(&self, x: f32, y: f32) -> u32 {
@@ -106,7 +111,7 @@ impl Viewer {
 
     /// Disegna il visualizzatore in `r` per la cella `key` (colonna e valore originale).
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, hover: Option<(f32, f32)>, key: Option<(usize, usize, usize)>, col: Option<&Column>, value: Option<Option<&str>>) {
+    pub(super) fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, hover: Option<(f32, f32)>, key: Option<(usize, usize, usize)>, col: Option<&Column>, value: Option<Option<&str>>) -> Option<Bar> {
         self.load(key, col, value);
         self.btns.clear();
         d.push_clip(r.x, r.y, r.w, r.h);
@@ -144,7 +149,8 @@ impl Viewer {
             self.wrapped = (cols, rows);
         }
         let total = self.wrapped.1.len();
-        self.scroll = self.scroll.clamp(0.0, (total as f32 * lh - body.h + lh).max(0.0));
+        let max = (total as f32 * lh - body.h + lh).max(0.0);
+        self.scroll = self.scroll.clamp(0.0, max);
         let first = (self.scroll / lh).floor() as usize;
         let last = (first + (body.h / lh).ceil() as usize + 1).min(total);
         let lang = self.lang();
@@ -170,13 +176,8 @@ impl Viewer {
             }
         }
         d.pop_clip();
-        if total as f32 * lh > body.h && body.h > 0.0 {
-            let content = total as f32 * lh;
-            let h = (body.h * body.h / content).max(24.0);
-            let y = body.y + (body.h - h) * (self.scroll / (content - body.h + lh).max(1.0)).min(1.0);
-            d.fill(r.x + r.w - 6.0, y, 4.0, h, hex(t.muted).with_alpha(0.35));
-        }
         d.pop_clip();
+        Bar::new(true, Rect::new(r.x + r.w - BAR, body.y, BAR, body.h), body.h, max, self.scroll)
     }
 }
 
@@ -234,7 +235,9 @@ impl SqlPanel {
         let hw = d.r.ui_text_width(hint);
         d.ui_text(hint, (g.x + g.w - hw - 12.0).max(g.x + 180.0), g.y + 4.0, hw + 4.0, 18.0, hex(t.muted));
         let body = Rect::new(g.x, g.y + TOP_H, g.w, (g.h - TOP_H).max(0.0));
-        tb.rec_y = tb.rec_y.clamp(0.0, (m as f32 * ROW_H - body.h + 4.0).max(0.0));
+        let max = (m as f32 * ROW_H - body.h + 4.0).max(0.0);
+        tb.rec_y = tb.rec_y.clamp(0.0, max);
+        let bar = Bar::new(true, Rect::new(body.x + body.w - BAR, body.y, BAR, body.h), body.h, max, tb.rec_y);
         let sel_color = hex(t.accent).with_alpha(if focused && self.grid_focus { 0.28 } else { 0.16 });
         let row = &tb.rs.rows[tb.view.row(r)];
         d.push_clip(body.x, body.y, body.w, body.h);
@@ -262,6 +265,7 @@ impl SqlPanel {
             d.fill(body.x, y + ROW_H - 1.0, body.w, 1.0, hex(t.surface).with_alpha(0.5));
         }
         d.pop_clip();
+        self.bars.extend(bar.map(|b| (Scroll::Record, true, b)));
     }
 
     /// Click nella vista record: sceglie il campo.
@@ -329,8 +333,12 @@ impl SqlPanel {
         let (adv, ch) = d.r.mono_metrics_pt(pt);
         let lh = (ch * 1.15).ceil();
         let longest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
-        tb.text_y = tb.text_y.clamp(0.0, (lines.len() as f32 * lh - g.h + lh).max(0.0));
-        tb.text_x = tb.text_x.clamp(0.0, (longest as f32 * adv - g.w + 40.0).max(0.0));
+        let max_y = (lines.len() as f32 * lh - g.h + lh).max(0.0);
+        let max_x = (longest as f32 * adv - g.w + 40.0).max(0.0);
+        tb.text_y = tb.text_y.clamp(0.0, max_y);
+        tb.text_x = tb.text_x.clamp(0.0, max_x);
+        let vbar = Bar::new(true, Rect::new(g.x + g.w - BAR, g.y, BAR, g.h), g.h, max_y, tb.text_y);
+        let hbar = Bar::new(false, Rect::new(g.x, g.y + g.h - BAR, g.w, BAR), g.w, max_x, tb.text_x);
         d.push_clip(g.x, g.y, g.w, g.h);
         let first = (tb.text_y / lh).floor() as usize;
         let last = (first + (g.h / lh).ceil() as usize + 1).min(lines.len());
@@ -344,5 +352,7 @@ impl SqlPanel {
             d.text_pt(&part, x, y, g.w + 2.0 * adv, lh, hex(t.fg), pt, false, false);
         }
         d.pop_clip();
+        self.bars.extend(vbar.map(|b| (Scroll::Text, true, b)));
+        self.bars.extend(hbar.map(|b| (Scroll::Text, false, b)));
     }
 }

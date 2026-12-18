@@ -24,8 +24,11 @@
 //! La logica (modifica del testo, fuoco, validazione, impaginazione) è pura e provata dai test;
 //! il disegno è in [`draw`].
 
+use std::collections::BTreeMap;
+
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, Font, hex};
+use super::scrollbar::{Bar, Hit};
 use crate::entity::i18n::tr;
 use crate::entity::layout::Rect;
 use crate::entity::theme::Theme;
@@ -408,13 +411,54 @@ pub enum Tone {
     Busy,
 }
 
+/// Titolo di una sezione del modulo. Con `open: Some(_)` è ripiegabile (▾ aperta, ▸ chiusa).
+#[derive(Clone, Debug)]
+pub struct Section {
+    pub title: String,
+    /// `None`: sempre aperta; `Some(open)`: ripiegabile, con lo stato aperto/chiuso mostrato.
+    pub open: Option<bool>,
+    /// Chiave dello stato aperto/chiuso (se vuota vale il titolo).
+    pub key: String,
+}
+
+impl From<&str> for Section {
+    fn from(s: &str) -> Self {
+        Section { title: s.to_string(), open: None, key: String::new() }
+    }
+}
+
+impl From<String> for Section {
+    fn from(s: String) -> Self {
+        Section { title: s, open: None, key: String::new() }
+    }
+}
+
+impl Section {
+    /// Sezione ripiegabile con il suo stato e la chiave con cui si ricorda.
+    pub fn collapsible(key: impl Into<String>, title: impl Into<String>, open: bool) -> Self {
+        Section { title: title.into(), open: Some(open), key: key.into() }
+    }
+
+    pub fn collapsible_section(&self) -> bool {
+        self.open.is_some()
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.unwrap_or(true)
+    }
+
+    pub fn key(&self) -> &str {
+        if self.key.is_empty() { &self.title } else { &self.key }
+    }
+}
+
 /// Elemento del modulo, dall'alto in basso.
 #[derive(Clone, Debug)]
 pub enum Item {
     /// Titolo (nome della connessione) con il riassunto sotto.
     Title { text: String, sub: String, swatch: Option<u32> },
-    /// Titolo di una sezione (Generale, Server, …).
-    Section(String),
+    /// Titolo di una sezione (Generale, Server, …), anche ripiegabile.
+    Section(Section),
     Field(Field),
     /// Riga di pulsanti.
     Buttons(Vec<Button>),
@@ -424,10 +468,27 @@ pub enum Item {
     Preview { label: String, text: String, copy: Id },
 }
 
+/// Elementi nascosti perché dentro una sezione ripiegabile chiusa.
+fn hidden_flags(items: &[Item]) -> Vec<bool> {
+    let mut out = Vec::with_capacity(items.len());
+    let mut hidden = false;
+    for it in items {
+        if let Item::Section(sec) = it {
+            hidden = sec.collapsible_section() && !sec.is_open();
+        }
+        out.push(hidden && !matches!(it, Item::Section(_)));
+    }
+    out
+}
+
 /// Fermate del fuoco (Tab) in ordine: campi, «Sfoglia…», pulsanti, «Copia».
 pub fn stops(items: &[Item]) -> Vec<Id> {
+    let hidden = hidden_flags(items);
     let mut v = Vec::new();
-    for it in items {
+    for (i, it) in items.iter().enumerate() {
+        if hidden[i] {
+            continue;
+        }
         match it {
             Item::Field(f) => {
                 v.push(f.id);
@@ -445,8 +506,9 @@ pub fn stops(items: &[Item]) -> Vec<Id> {
 }
 
 pub fn field(items: &[Item], id: Id) -> Option<&Field> {
-    items.iter().find_map(|it| match it {
-        Item::Field(f) if f.id == id => Some(f),
+    let hidden = hidden_flags(items);
+    items.iter().enumerate().find_map(|(i, it)| match it {
+        Item::Field(f) if !hidden[i] && f.id == id => Some(f),
         _ => None,
     })
 }
@@ -495,6 +557,8 @@ pub enum Part {
     Drop(Id),
     /// Pulsante, «Sfoglia…» o «Copia».
     Button(Id),
+    /// Titolo di una sezione ripiegabile (indice in `items`): il click la apre o la chiude.
+    Section(usize),
 }
 
 pub const INPUT_H: f32 = 28.0;
@@ -541,6 +605,11 @@ impl Layout {
 
     pub fn max_scroll(&self) -> f32 {
         (self.content_h - self.view.h).max(0.0)
+    }
+
+    /// Scrollbar verticale del modulo (se il contenuto eccede l'area).
+    pub fn bar(&self, scroll: f32) -> Option<Bar> {
+        Bar::new(true, Rect::new(self.view.x + self.view.w - 10.0, self.view.y, 10.0, self.view.h), self.view.h, self.max_scroll(), scroll)
     }
 }
 
@@ -590,11 +659,22 @@ pub fn layout(items: &[Item], view: Rect, scroll: f32, measure: &dyn Fn(&str) ->
     let mut lay = Layout { view, input_x, ..Default::default() };
     let mut y = view.y + 12.0 - scroll;
     let top = y;
-    for it in items {
+    let hidden = hidden_flags(items);
+    for (k, it) in items.iter().enumerate() {
+        if hidden[k] {
+            lay.rows.push(Rect::new(x, y, w, 0.0));
+            lay.lines.push(Vec::new());
+            continue;
+        }
         let mut lines = Vec::new();
         let h = match it {
             Item::Title { .. } => TITLE_H,
-            Item::Section(_) => SECTION_H,
+            Item::Section(sec) => {
+                if sec.collapsible_section() {
+                    lay.parts.push((Part::Section(k), Rect::new(x, y, w, SECTION_H)));
+                }
+                SECTION_H
+            }
             Item::Field(f) => {
                 let browse_w = if matches!(f.kind, Kind::Path { .. }) { button_w(tr("Sfoglia…"), measure) + 8.0 } else { 0.0 };
                 let bw = match f.kind {
@@ -684,13 +764,30 @@ pub struct FormState {
     pub edit: Option<Edit>,
     pub scroll: f32,
     pub hover: Option<Part>,
+    /// Query di ricerca della schermata: le parole trovate si evidenziano in nome e aiuto.
+    pub highlight: String,
+    /// Stato aperto/chiuso delle sezioni ripiegabili, per chiave.
+    sections: BTreeMap<String, bool>,
     drag: bool,
+    /// Pollice della scrollbar afferrato: scarto del mouse dall'inizio del pollice.
+    thumb: Option<f32>,
 }
 
 impl FormState {
-    /// Torna allo stato iniziale (altra connessione).
+    /// Torna allo stato iniziale (altra connessione). Lo stato aperto/chiuso delle sezioni
+    /// resta: vale per la schermata finché l'app è aperta.
     pub fn reset(&mut self) {
-        *self = FormState::default();
+        let sections = std::mem::take(&mut self.sections);
+        *self = FormState { sections, ..FormState::default() };
+    }
+
+    /// La sezione ripiegabile `key` è aperta (altrimenti vale `default`).
+    pub fn section_open(&self, key: &str, default: bool) -> bool {
+        self.sections.get(key).copied().unwrap_or(default)
+    }
+
+    pub fn set_section_open(&mut self, key: &str, open: bool) {
+        self.sections.insert(key.to_string(), open);
     }
 
     pub fn editing(&self) -> bool {
@@ -754,8 +851,9 @@ impl FormState {
 
     /// Fuoco sul primo campo (i pulsanti in cima restano a Maiusc+Tab), o sulla prima fermata.
     pub fn focus_first(&mut self, items: &[Item]) {
-        let first_field = items.iter().find_map(|it| match it {
-            Item::Field(f) => Some(f.id),
+        let hidden = hidden_flags(items);
+        let first_field = items.iter().enumerate().find_map(|(i, it)| match it {
+            Item::Field(f) if !hidden[i] => Some(f.id),
             _ => None,
         });
         if let Some(id) = first_field.or_else(|| stops(items).first().copied()) {
@@ -902,6 +1000,17 @@ impl FormState {
     /// Click sinistro nel modulo.
     #[allow(clippy::too_many_arguments)]
     pub fn click(&mut self, items: &[Item], lay: &Layout, x: f32, y: f32, shift: bool, double: bool, apply: &mut Apply, measure: &dyn Fn(&str) -> f32) -> Act {
+        // Scrollbar: sul pollice si trascina (nel `hover` dei movimenti), sulla traccia si scorre
+        // di una pagina; il campo in modifica resta com'è.
+        if let Some(bar) = lay.bar(self.scroll)
+            && let Some(hit) = bar.press(x, y)
+        {
+            match hit {
+                Hit::Thumb { off } => self.thumb = Some(off),
+                Hit::Track { forward } => self.scroll = bar.page(forward),
+            }
+            return Act::None;
+        }
         let hit = lay.hit(x, y);
         // Click nel campo già in modifica: caret, selezione, parola.
         if let (Some((id, x0)), Some(Part::Input(h))) = (self.text_x(lay), hit)
@@ -954,6 +1063,36 @@ impl FormState {
                 self.focus = Some(id);
                 Act::Button(id)
             }
+            Part::Section(k) => {
+                let Some(Item::Section(sec)) = items.get(k) else { return Act::None };
+                if sec.collapsible_section() {
+                    let key = sec.key().to_string();
+                    let open = self.section_open(&key, sec.is_open());
+                    self.set_section_open(&key, !open);
+                    if open {
+                        let mut inside = false;
+                        for it in items.iter().skip(k + 1) {
+                            if matches!(it, Item::Section(_)) {
+                                break;
+                            }
+                            match it {
+                                Item::Field(f) => {
+                                    inside |= self.focus == Some(f.id) || self.edit.as_ref().is_some_and(|e| e.id == f.id)
+                                }
+                                Item::Buttons(bs) => inside |= bs.iter().any(|b| self.focus == Some(b.id)),
+                                Item::Note { copy: Some(c), .. } => inside |= self.focus == Some(*c),
+                                Item::Preview { copy, .. } => inside |= self.focus == Some(*copy),
+                                _ => {}
+                            }
+                        }
+                        if inside {
+                            self.focus = None;
+                            self.edit = None;
+                        }
+                    }
+                }
+                Act::None
+            }
         }
     }
 
@@ -971,10 +1110,11 @@ impl FormState {
 
     pub fn mouse_up(&mut self) {
         self.drag = false;
+        self.thumb = None;
     }
 
     pub fn dragging(&self) -> bool {
-        self.drag
+        self.drag || self.thumb.is_some()
     }
 
     /// Rotella: scorre il modulo.
@@ -1000,6 +1140,13 @@ impl FormState {
 
     /// Parte sotto il mouse; `true` se è cambiata.
     pub fn hover(&mut self, lay: &Layout, x: f32, y: f32) -> bool {
+        // Pollice afferrato: i movimenti scorrono il modulo.
+        if let (Some(off), Some(bar)) = (self.thumb, lay.bar(self.scroll)) {
+            let v = bar.drag(off, x, y);
+            let changed = v != self.scroll;
+            self.scroll = v;
+            return changed;
+        }
         let h = lay.hit(x, y);
         let changed = h != self.hover;
         self.hover = h;
@@ -1051,14 +1198,26 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
                     d.fill_round(x, r.y + 6.0, 12.0, 12.0, 3.0, hex(*c));
                     x += 20.0;
                 }
-                d.text(text, x, r.y + 2.0, r.w - (x - r.x), 22.0, hex(t.fg), Font::Ui);
-                d.text(sub, r.x, r.y + 22.0, r.w, 20.0, hex(t.muted), Font::Ui);
+                let mark = hex(t.warn).with_alpha(0.4);
+                draw_marked_words(d, text, &st.highlight, x, r.y + 2.0, r.w - (x - r.x), 22.0, hex(t.fg), mark);
+                draw_marked_words(d, sub, &st.highlight, r.x, r.y + 22.0, r.w, 20.0, hex(t.muted), mark);
             }
-            Item::Section(s) => {
-                let label = tr_upper(s);
-                d.ui_text(&label, r.x, r.y + 14.0, r.w, 20.0, hex(t.accent));
+            Item::Section(sec) => {
+                let label = tr_upper(&sec.title);
                 let lw = d.r.ui_text_width(&label);
-                d.fill(r.x + lw + 10.0, r.y + 24.0, (r.w - lw - 10.0).max(0.0), 1.0, hex(t.surface));
+                let (tx, line_x) = if sec.collapsible_section() {
+                    let over = hover == Some(Part::Section(k));
+                    if over {
+                        d.fill_round(r.x, r.y + 10.0, r.w, 24.0, 4.0, hex(t.surface).with_alpha(0.5));
+                    }
+                    let arrow = if sec.is_open() { "▾" } else { "▸" };
+                    d.ui_text(arrow, r.x, r.y + 14.0, 16.0, 20.0, hex(if over { t.fg } else { t.accent }));
+                    (r.x + 16.0, r.x + 16.0 + lw + 10.0)
+                } else {
+                    (r.x, r.x + lw + 10.0)
+                };
+                d.ui_text(&label, tx, r.y + 14.0, r.w - (tx - r.x), 20.0, hex(t.accent));
+                d.fill(line_x, r.y + 24.0, (r.x + r.w - line_x).max(0.0), 1.0, hex(t.surface));
             }
             Item::Field(f) => draw_field(d, t, f, st, lay, r, hover, focus, edit_error.as_deref()),
             Item::Buttons(bs) => {
@@ -1103,10 +1262,8 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
     }
     d.pop_clip();
     // Barra di scorrimento.
-    if lay.content_h > v.h {
-        let th = (v.h * v.h / lay.content_h).max(24.0);
-        let ty = v.y + (v.h - th) * (st.scroll / lay.max_scroll()).clamp(0.0, 1.0);
-        d.fill_round(v.x + v.w - 6.0, ty, 4.0, th, 2.0, hex(t.surface));
+    if let Some(bar) = lay.bar(st.scroll) {
+        bar.draw(d, t, None);
     }
 }
 
@@ -1115,12 +1272,29 @@ fn tr_upper(s: &str) -> String {
     crate::entity::i18n::tr_str(s).to_uppercase()
 }
 
+/// Testo nel font dell'interfaccia con le parole della ricerca evidenziate dietro.
+#[allow(clippy::too_many_arguments)]
+fn draw_marked_words(d: &mut Draw, text: &str, query: &str, x: f32, y: f32, w: f32, h: f32, fg: crate::boundary::platform::gfx::Color, mark: crate::boundary::platform::gfx::Color) {
+    if !query.trim().is_empty() {
+        for (a, b) in crate::entity::text::mark::spans(text, query) {
+            let x0 = x + d.r.ui_text_width(&text[..a]);
+            let x1 = x + d.r.ui_text_width(&text[..b]);
+            if x0 < x + w {
+                d.fill(x0, y, (x1 - x0).min(x + w - x0), h, mark);
+            }
+        }
+    }
+    d.text(text, x, y, w, h, fg, Font::Ui);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_field(d: &mut Draw, t: &Theme, f: &Field, st: &FormState, lay: &Layout, r: Rect, hover: Option<Part>, focus: Option<Id>, edit_error: Option<&str>) {
     let Some(b) = lay.rect(Part::Input(f.id)) else { return };
     let focused = focus == Some(f.id);
     let editing = st.edit.as_ref().filter(|e| e.id == f.id);
-    d.ui_text(&f.label, r.x, b.y + (INPUT_H - 18.0) / 2.0, lay.input_x - r.x - 12.0, 20.0, hex(if focused { t.fg } else { t.muted }));
+    let mark = hex(t.warn).with_alpha(0.4);
+    let label = crate::entity::i18n::tr_str(&f.label);
+    draw_marked_words(d, label, &st.highlight, r.x, b.y + (INPUT_H - 18.0) / 2.0, lay.input_x - r.x - 12.0, 20.0, hex(if focused { t.fg } else { t.muted }), mark);
     let hov = hover == Some(Part::Input(f.id)) || hover == Some(Part::Drop(f.id));
     let ty = b.y + (INPUT_H - 18.0) / 2.0;
     if f.kind == Kind::Toggle {
@@ -1196,7 +1370,8 @@ fn draw_field(d: &mut Draw, t: &Theme, f: &Field, st: &FormState, lay: &Layout, 
     } else if let Some(w) = &f.warn {
         d.text(w, lay.input_x + 2.0, sy, sw, SUB_H, hex(t.warn), Font::Ui);
     } else if !f.help.is_empty() {
-        d.ui_text(&f.help, lay.input_x + 2.0, sy, sw, SUB_H, hex(t.muted).with_alpha(0.85));
+        let help = crate::entity::i18n::tr_str(&f.help);
+        draw_marked_words(d, help, &st.highlight, lay.input_x + 2.0, sy, sw, SUB_H, hex(t.muted).with_alpha(0.85), mark);
     }
 }
 
@@ -1415,6 +1590,60 @@ mod tests {
         assert!(st.scroll > 0.0);
         st.wheel(&lay, -1000);
         assert!(st.scroll <= lay.max_scroll());
+        // Scrollbar: il pollice afferrato segue i movimenti (il tasto non seleziona nei campi).
+        st.scroll = 0.0;
+        let bar = lay.bar(0.0).expect("il modulo eccede l'area");
+        let th = bar.thumb();
+        assert_eq!(st.click(&it, &lay, th.x + 2.0, th.y + 2.0, false, false, &mut ok, &m), Act::None);
+        assert!(st.dragging());
+        assert!(st.hover(&lay, th.x + 2.0, th.y + 2.0 + 40.0));
+        assert!(st.scroll > 0.0 && st.scroll <= lay.max_scroll());
+        st.mouse_up();
+        assert!(!st.dragging());
+        let before = st.scroll;
+        assert!(!st.hover(&lay, 500.0, 500.0) || st.scroll == before);
+        // Click sulla traccia sotto il pollice: una pagina avanti.
+        st.scroll = 0.0;
+        let tr = bar.track;
+        st.click(&it, &lay, tr.x + 2.0, tr.y + tr.h - 2.0, false, false, &mut ok, &m);
+        assert!(st.scroll > 0.0 && !st.dragging());
+    }
+
+    #[test]
+    fn collapsible_section_hides_items_and_keeps_state() {
+        let make = |open: bool| {
+            vec![
+                Item::Title { text: "t".into(), sub: String::new(), swatch: None },
+                Item::Field(Field::text(1, "Base", "x")),
+                Item::Section(Section::collapsible("adv", "Avanzate", open)),
+                Item::Field(Field::text(2, "Avanzata", "y")),
+                Item::Buttons(vec![Button::new(3, "B", Style::Primary)]),
+            ]
+        };
+        let closed = make(false);
+        assert_eq!(stops(&closed), vec![1], "i campi chiusi non sono fermate");
+        let view = Rect::new(0.0, 0.0, 600.0, 400.0);
+        let lay = layout(&closed, view, 0.0, &m);
+        assert_eq!(lay.rows[3].h, 0.0);
+        assert!(lay.rect(Part::Input(2)).is_none());
+        let sec = lay.rect(Part::Section(2)).unwrap();
+        let mut st = FormState::default();
+        let mut ok = |_: Id, _: &str| Ok(());
+        assert_eq!(st.click(&closed, &lay, sec.x + 2.0, sec.y + 2.0, false, false, &mut ok, &m), Act::None);
+        assert!(st.section_open("adv", false));
+        st.reset();
+        assert!(st.section_open("adv", false), "reset ricorda le sezioni della schermata");
+        let opened = make(st.section_open("adv", false));
+        assert_eq!(stops(&opened), vec![1, 2, 3]);
+        let lay = layout(&opened, view, 0.0, &m);
+        assert!(lay.rect(Part::Input(2)).is_some());
+        // Chiudendo con il fuoco dentro, il fuoco esce dai campi nascosti.
+        st.focus_on(&opened, 2);
+        assert!(st.editing());
+        let sec = lay.rect(Part::Section(2)).unwrap();
+        st.click(&opened, &lay, sec.x + 2.0, sec.y + 2.0, false, false, &mut ok, &m);
+        assert!(!st.section_open("adv", false));
+        assert!(st.focus.is_none() && !st.editing());
     }
 
     #[test]

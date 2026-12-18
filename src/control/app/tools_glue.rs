@@ -6,11 +6,13 @@
 use super::{App, MenuCtx, SETTINGS_PAGE_SQL, TAB_H};
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::console::ConsoleKind;
+use crate::entity::keymap::Action;
 
 const ID_REST: u32 = 1;
 const ID_SOAP: u32 = 2;
 const ID_SQL_SHEET: u32 = 3;
 const ID_SQL_CONNECTIONS: u32 = 4;
+const ID_SHORTCUTS: u32 = 5;
 /// Voci delle console aperte: `ID_CONSOLE + indice` in [`crate::boundary::ui::explorer::Explorer::console_list`].
 const ID_CONSOLE: u32 = 100;
 
@@ -23,6 +25,8 @@ impl App {
             MenuItem::separator(),
             MenuItem::new(ID_SQL_SHEET, "Console SQL"),
             MenuItem::new(ID_SQL_CONNECTIONS, "Connessioni SQL…"),
+            MenuItem::separator(),
+            MenuItem::new(ID_SHORTCUTS, "Scorciatoie").shortcut(&self.keymap.shortcut(Action::ShowShortcuts).unwrap_or_default()),
         ];
         let open = self.explorer.console_list();
         if !open.is_empty() {
@@ -46,6 +50,7 @@ impl App {
                 self.open_settings();
                 self.settings_switch_page(SETTINGS_PAGE_SQL);
             }
+            ID_SHORTCUTS => self.open_shortcuts(),
             n if n >= ID_CONSOLE => {
                 let Some((c, _, _)) = self.explorer.console_list().get((n - ID_CONSOLE) as usize).copied() else { return };
                 if !self.explorer.visible {

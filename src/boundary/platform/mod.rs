@@ -23,7 +23,7 @@
 //!   in un archivio cifrato del sistema (Gestione credenziali, Keychain, Secret Service).
 //! - [`dpapi`]: `seal(&str) -> Option<String>` / `unseal`: cifra un testo per l'utente corrente
 //!   (base64 del blob DPAPI su Windows; Keychain/libsecret altrove), per i segreti in config.toml.
-//! - [`os`]: processi senza console, albero dei processi (`process_tree`), fuso orario,
+//! - [`os`]: processi senza console (`no_console`, `raw_arg`), albero dei processi (`process_tree`), fuso orario,
 //!   programmi installati, canale degli hook, priorità di CPU bassa del thread corrente
 //!   (`set_low_priority`, per l'indice di ricerca; l'I/O resta a priorità normale).
 //! - [`watch`]: osservatore di una cartella e delle sottocartelle (`watch(dir, callback) ->

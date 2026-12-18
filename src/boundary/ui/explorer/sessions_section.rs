@@ -4,7 +4,7 @@
 //! riprende (o porta al terminale in cui gira già); tasto destro = menu (riprendi, fork, gruppi,
 //! elimina, …) gestito da `App`.
 //! I dati arrivano da [`crate::boundary::system::sessions::Lister`]; studio in
-//! `docs/STUDIO-SESSIONI.md`.
+//! `docs/studi/STUDIO-SESSIONI.md`.
 
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::system::sessions::SessionInfo;

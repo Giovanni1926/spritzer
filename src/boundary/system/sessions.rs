@@ -1,6 +1,6 @@
 //! Sessioni degli agenti (Claude Code, Codex) di una cartella, per la sezione SESSIONI
 //! dell'explorer (`src/boundary/ui/explorer/sessions_section.rs`). Studio e formati in
-//! `docs/STUDIO-SESSIONI.md`.
+//! `docs/studi/STUDIO-SESSIONI.md`.
 //!
 //! - **Claude Code**: `<claude home>\projects\<cwd codificato>\<id>.jsonl`; titolo dall'ultimo
 //!   record `custom-title` / `agent-name` / `ai-title` / `last-prompt`, altrimenti dal primo

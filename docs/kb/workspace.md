@@ -1,0 +1,81 @@
+# Workspace, tab e persistenza
+
+## Workspace
+
+Un workspace è una cartella di lavoro con i suoi terminali, i file aperti e il suo indice di
+ricerca.
+
+- Colonna di sinistra: selettore del workspace attivo in cima (pallino di stato, nome, cartella,
+  ▾) sotto l'etichetta «WORKSPACE», albero dei file sotto. Il popup dei workspace (selettore,
+  `Ctrl+B w` o «Scegli workspace…» nel menu ▾) mostra per ognuno pallino, nome, cartella, shell e
+  branch; frecce, Invio ed Esc. Percorsi e nomi troppo lunghi si accorciano con «…» all'inizio.
+- Nuovo workspace: «+» nell'intestazione WORKSPACE o «Nuovo workspace da cartella…»; si crea
+  subito dopo la scelta della cartella, senza terminali. Dal menu ▾ anche in un nuovo worktree git
+  (vedi [explorer.md](explorer.md#git-e-worktree)).
+- Un workspace può restare senza terminali: chiudendo l'ultimo resta vuoto con l'invito ad aprirne
+  uno; il foglio SQL o l'editor si prendono allora tutto lo spazio.
+- «×» sulla riga chiude il workspace (conferma se un agente al suo interno sta lavorando).
+- La colonna si comprime con « e si riapre con »: compressa mostra l'iniziale del workspace
+  attivo col suo pallino, e un click apre la scelta. Larghezza regolabile trascinando il bordo
+  (160–600 px, mai oltre metà finestra, salvata come `sidebar_width`); doppio click sul bordo la
+  adatta al nome più lungo visibile, un altro la riporta a 230. I nomi troncati nell'albero hanno
+  un tooltip col nome intero.
+- Cambiando workspace: l'albero si sposta sulla nuova cartella, le tab dei file restano al
+  workspace che le aveva (quelle fuori dalla cartella del nuovo si chiudono, con
+  salva/scarta/annulla se modificate) e tornandoci si riaprono alla stessa posizione.
+
+## Impostazioni del workspace
+
+L'ingranaggio ⚙ sulla riga del workspace (visibile al passaggio e sul workspace attivo) apre
+«Impostazioni del workspace». Si salvano in `layout.json`, mai nella cartella del progetto.
+
+- Scheda «Editor»: codifica predefinita dei file del workspace (o «Come le impostazioni
+  generali»). Le codifiche scelte per singoli file si ricordano qui (vedi
+  [editor.md](editor.md#codifiche)).
+
+## Tab dei terminali
+
+- La barra in alto ha una tab per terminale del workspace attivo, con nome dell'intestazione e
+  pallino di stato. `Ctrl+B c` nuova, `n`/`p` successiva/precedente, `1-9` vai alla tab, `&`
+  chiude.
+- Le tab che non ci stanno finiscono nel menu «» N» in fondo alla barra; la tab attiva resta
+  sempre visibile.
+- Le tab dei file (editor) hanno un segno diverso da quelle dei terminali.
+
+## Terminali nella pagina e in background
+
+- I terminali affiancati nella pagina sono al più 8 (da 1 a 12 nelle impostazioni), e uno nuovo
+  entra solo se lo split lascia almeno 40 colonne × 8 righe. Oltre il limite il nuovo prende il
+  posto di quello col focus, che passa in una tab, con un avviso nella barra di stato.
+- «–» nell'intestazione o «Invia in background» (menu dell'intestazione o della tab): il
+  terminale lascia la pagina e resta come tab.
+- Click su una tab in background: scambia quel terminale con quello attivo. Il menu della tab
+  offre «Sostituisci al terminale attivo», «Mostra affiancato», «Invia in background», «Chiudi».
+- «Mostra i terminali in background» (menu dell'intestazione) porta in pagina un riquadro con
+  piccole tab per passare dall'uno all'altro.
+- Chiudendo l'ultimo terminale della pagina entra il primo in tab.
+
+## Persistenza
+
+- Workspace, tab, layout dei pane, nomi delle intestazioni, terminali in background e larghezze
+  si salvano in `%APPDATA%\spritzer\layout.json` (scrittura atomica).
+- Alla riapertura workspace e layout si ricreano con processi nuovi, senza lo storico dei
+  terminali. Un pane che aveva ripreso una sessione di un agente la riprende di nuovo.
+- Chiudendo l'app con agenti al lavoro compare una conferma nel tema dell'app con l'elenco degli
+  agenti (Annulla è il tasto predefinito).
+
+## Avvio da riga di comando
+
+Come `wt.exe`: `spritzer -w <cartella> -t <programma> …`
+
+- `-w`/`--workspace <cartella>` apre (o riusa) il workspace della cartella e lo rende attivo;
+  ogni `-w` inizia un nuovo gruppo.
+- `-t`/`--terminal <programma>`, ripetibile: `pwsh`, `cmd`, `claude`, `codex`, `opencode`,
+  `copilot`, `wsl[:distro]`, `ssh:<connessione>` o una riga di comando tra virgolette; senza `-w`
+  vale la cartella corrente.
+- Opzioni del terminale appena indicato: `-d`/`--dir <cartella>`, `--title <nome>`, `--bg` (in
+  background).
+- `-h`/`--help` e `--version` stampano su stdout; gli errori di sintassi danno un messaggio senza
+  aprire la finestra.
+- Con Spritzer già aperto il comando va alla finestra esistente, che viene in primo piano; da
+  chiuso si avvia, ripristina la sessione salvata e poi applica il comando.

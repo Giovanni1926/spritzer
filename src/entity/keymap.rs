@@ -77,6 +77,8 @@ pub enum Action {
     /// Sposta il documento a vista nell'altro gruppo del pannello dell'editor diviso in due
     /// colonne, creandolo se serve («Apri a lato»; solo con il pannello attivo).
     OpenToSide,
+    /// Apre il foglio delle scorciatoie (Ctrl+B ?, F1).
+    ShowShortcuts,
 }
 
 const NAMES: &[(&str, Action)] = &[
@@ -127,6 +129,7 @@ const NAMES: &[(&str, Action)] = &[
     ("find-file", Action::FindFile),
     ("find-in-files", Action::FindInFiles),
     ("open-to-side", Action::OpenToSide),
+    ("show-shortcuts", Action::ShowShortcuts),
 ];
 
 impl Action {
@@ -149,6 +152,184 @@ impl Action {
         }
         NAMES.iter().find(|(n, _)| *n == s).map(|(_, a)| *a)
     }
+}
+
+/// Area del foglio delle scorciatoie.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    Pane,
+    Tabs,
+    Explorer,
+    Search,
+    Agents,
+}
+
+impl Area {
+    pub const ALL: [Area; 5] = [Area::Pane, Area::Tabs, Area::Explorer, Area::Search, Area::Agents];
+
+    pub fn label(self) -> &'static str {
+        let tr = crate::entity::i18n::tr;
+        match self {
+            Area::Pane => tr("Pane"),
+            Area::Tabs => tr("Tab e workspace"),
+            Area::Explorer => tr("Explorer ed editor"),
+            Area::Search => tr("Ricerca"),
+            Area::Agents => tr("Agenti"),
+        }
+    }
+}
+
+/// Voce dell'elenco delle azioni: azione, nome mostrato e area.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActionInfo {
+    pub action: Action,
+    pub label: String,
+    pub area: Area,
+}
+
+/// Nome leggibile di un'azione (per il foglio delle scorciatoie).
+pub fn action_label(a: Action) -> String {
+    use Action::*;
+    let tr = crate::entity::i18n::tr;
+    match a {
+        GotoTab(n) => crate::entity::i18n::fill("Vai al workspace {}", &[&(n + 1).to_string()]),
+        SplitVertical => tr("Dividi verticalmente").into(),
+        SplitHorizontal => tr("Dividi orizzontalmente").into(),
+        FocusLeft => tr("Focus a sinistra").into(),
+        FocusRight => tr("Focus a destra").into(),
+        FocusUp => tr("Focus in alto").into(),
+        FocusDown => tr("Focus in basso").into(),
+        ResizeLeft => tr("Ridimensiona a sinistra").into(),
+        ResizeRight => tr("Ridimensiona a destra").into(),
+        ResizeUp => tr("Ridimensiona in alto").into(),
+        ResizeDown => tr("Ridimensiona in basso").into(),
+        Zoom => tr("Zoom del pane").into(),
+        ClosePane => tr("Chiudi il pane").into(),
+        SwapPane => tr("Scambia i pane").into(),
+        NewTab => tr("Nuovo workspace").into(),
+        NextTab => tr("Workspace successivo").into(),
+        PrevTab => tr("Workspace precedente").into(),
+        CloseTab => tr("Chiudi il workspace").into(),
+        Explorer => tr("Mostra o nascondi l'explorer").into(),
+        Settings => tr("Impostazioni").into(),
+        Usage => tr("Pannello consumo agenti").into(),
+        Launcher => tr("Launcher dei programmi").into(),
+        CopyMode => tr("Modalità copia").into(),
+        SidebarCollapse => tr("Comprimi o espandi la sidebar").into(),
+        SidebarHide => tr("Nascondi o mostra la sidebar").into(),
+        Workspaces => tr("Scegli il workspace").into(),
+        SendPrefix => tr("Invia il prefix al terminale").into(),
+        CopySelection => tr("Copia la selezione").into(),
+        CopyOrInterrupt => tr("Copia o interrompi").into(),
+        SelectAll => tr("Seleziona tutto").into(),
+        Search => tr("Cerca nel terminale").into(),
+        Paste => tr("Incolla").into(),
+        FontBigger => tr("Testo più grande").into(),
+        FontSmaller => tr("Testo più piccolo").into(),
+        FontReset => tr("Testo predefinito").into(),
+        ScrollPageUp => tr("Scorri su di una pagina").into(),
+        ScrollPageDown => tr("Scorri giù di una pagina").into(),
+        BrowserForwardNotes => tr("Inoltra le note del browser all'agente").into(),
+        BrowserErrors => tr("Errori del browser").into(),
+        BrowserOpenClipboard => tr("Apri l'URL negli appunti").into(),
+        BrowserAnnotate => tr("Annota nel browser").into(),
+        FormatDocument => tr("Formatta il documento").into(),
+        CloseFileTab => tr("Chiudi la tab del documento").into(),
+        NextFileTab => tr("Tab del documento successiva").into(),
+        PrevFileTab => tr("Tab del documento precedente").into(),
+        FindFile => tr("Cerca file").into(),
+        FindInFiles => tr("Cerca nei file").into(),
+        OpenToSide => tr("Apri a lato").into(),
+        ShowShortcuts => tr("Foglio delle scorciatoie").into(),
+    }
+}
+
+/// Area del foglio a cui appartiene un'azione.
+pub fn action_area(a: Action) -> Area {
+    use Action::*;
+    match a {
+        SplitVertical | SplitHorizontal | FocusLeft | FocusRight | FocusUp | FocusDown | ResizeLeft | ResizeRight | ResizeUp | ResizeDown | Zoom
+        | ClosePane | SwapPane | CopyMode | SendPrefix | CopySelection | CopyOrInterrupt | SelectAll | Paste | FontBigger | FontSmaller | FontReset
+        | ScrollPageUp | ScrollPageDown => Area::Pane,
+        NewTab | NextTab | PrevTab | GotoTab(_) | CloseTab | Workspaces | Launcher | SidebarCollapse | SidebarHide | Settings | ShowShortcuts => Area::Tabs,
+        Explorer | FormatDocument | CloseFileTab | NextFileTab | PrevFileTab | OpenToSide => Area::Explorer,
+        Search | FindFile | FindInFiles => Area::Search,
+        Usage | BrowserForwardNotes | BrowserErrors | BrowserOpenClipboard | BrowserAnnotate => Area::Agents,
+    }
+}
+
+/// Tutte le azioni con nome e area, nell'ordine del foglio delle scorciatoie.
+pub fn action_catalog() -> Vec<ActionInfo> {
+    use Action::*;
+    const ORDER: &[Action] = &[
+        SplitVertical,
+        SplitHorizontal,
+        FocusLeft,
+        FocusRight,
+        FocusUp,
+        FocusDown,
+        ResizeLeft,
+        ResizeRight,
+        ResizeUp,
+        ResizeDown,
+        Zoom,
+        ClosePane,
+        SwapPane,
+        NewTab,
+        NextTab,
+        PrevTab,
+        GotoTab(0),
+        GotoTab(1),
+        GotoTab(2),
+        GotoTab(3),
+        GotoTab(4),
+        GotoTab(5),
+        GotoTab(6),
+        GotoTab(7),
+        GotoTab(8),
+        CloseTab,
+        Workspaces,
+        Launcher,
+        SidebarCollapse,
+        SidebarHide,
+        Settings,
+        ShowShortcuts,
+        Explorer,
+        FormatDocument,
+        CloseFileTab,
+        NextFileTab,
+        PrevFileTab,
+        OpenToSide,
+        Search,
+        FindFile,
+        FindInFiles,
+        Usage,
+        BrowserForwardNotes,
+        BrowserErrors,
+        BrowserOpenClipboard,
+        BrowserAnnotate,
+        CopyMode,
+        SendPrefix,
+        CopySelection,
+        CopyOrInterrupt,
+        SelectAll,
+        Paste,
+        FontBigger,
+        FontSmaller,
+        FontReset,
+        ScrollPageUp,
+        ScrollPageDown,
+    ];
+    ORDER.iter().map(|&action| ActionInfo { action, label: action_label(action), area: action_area(action) }).collect()
+}
+
+/// Riga del foglio delle scorciatoie: azione, area e tasti attivi (con il prefix configurato).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShortcutRow {
+    pub action: Action,
+    pub label: String,
+    pub area: Area,
+    pub keys: Vec<String>,
 }
 
 /// Accordo di tasti: virtual-key + modificatori.
@@ -355,6 +536,7 @@ impl Keymap {
             ch('E', BrowserErrors),
             ch('b', BrowserOpenClipboard),
             ch('a', BrowserAnnotate),
+            ch('?', ShowShortcuts),
         ];
         for i in 0..9u8 {
             p.push(ch((b'1' + i) as char, GotoTab(i)));
@@ -386,6 +568,7 @@ impl Keymap {
             cd(true, false, b'0' as u16, FontReset),
             (Binding::Chord(Chord::new(false, false, true, VK_PGUP)), ScrollPageUp),
             (Binding::Chord(Chord::new(false, false, true, VK_PGDN)), ScrollPageDown),
+            (Binding::Chord(Chord::new(false, false, false, crate::entity::keys::VK_F1)), ShowShortcuts),
         ];
         Keymap { prefix, prefix_table: p, direct: d }
     }
@@ -507,6 +690,36 @@ impl Keymap {
         self.first_label(a).map(|k| format!("{} {k}", label(&Binding::Chord(self.prefix))))
     }
 
+    /// Tasti attivi di un'azione: `Ctrl+B e` per il prefix (con il prefix configurato) e
+    /// `Ctrl+,` per le scorciatoie dirette; vuoto se non ha tasti.
+    pub fn bindings_for(&self, a: Action) -> Vec<String> {
+        let mut v = Vec::new();
+        let p = label(&Binding::Chord(self.prefix));
+        for (b, x) in &self.prefix_table {
+            if *x == a {
+                v.push(format!("{p} {}", label(b)));
+            }
+        }
+        for (b, x) in &self.direct {
+            if *x == a {
+                v.push(label(b));
+            }
+        }
+        v
+    }
+
+    /// Tutte le azioni con almeno un tasto attivo, con nome, area e tasti: è il contenuto del
+    /// foglio delle scorciatoie (le azioni senza tasti o tolti da `config.toml` non compaiono).
+    pub fn shortcut_rows(&self) -> Vec<ShortcutRow> {
+        action_catalog()
+            .into_iter()
+            .filter_map(|info| {
+                let keys = self.bindings_for(info.action);
+                (!keys.is_empty()).then(|| ShortcutRow { action: info.action, label: info.label, area: info.area, keys })
+            })
+            .collect()
+    }
+
     /// Suggerimento dopo `sidebar-collapse`/`sidebar-hide`.
     pub fn sidebar_hint(&self) -> String {
         let tr = crate::entity::i18n::tr;
@@ -586,6 +799,7 @@ mod tests {
         assert_eq!(pc('['), Some(Action::CopyMode));
         assert_eq!(pc('s'), Some(Action::SidebarCollapse));
         assert_eq!(pc('S'), Some(Action::SidebarHide));
+        assert_eq!(pc('?'), Some(Action::ShowShortcuts));
         assert_eq!(pc('q'), None);
         let pk = |s| k.prefix_chord(chord(s));
         assert_eq!(pk("Left"), Some(Action::FocusLeft));
@@ -612,6 +826,8 @@ mod tests {
         assert_eq!(d("Ctrl+Tab"), Some(Action::NextFileTab));
         assert_eq!(d("Ctrl+Shift+Tab"), Some(Action::PrevFileTab));
         assert_eq!(d("Ctrl+\\"), Some(Action::OpenToSide));
+        assert_eq!(d("F1"), Some(Action::ShowShortcuts));
+        assert_eq!(Action::from_name("show-shortcuts"), Some(Action::ShowShortcuts));
         assert_eq!(Action::from_name("next-file-tab"), Some(Action::NextFileTab));
         assert_eq!(Action::CloseFileTab.name(), "close-file-tab");
         assert_eq!(k.hint(), "prefix: % \" split · frecce focus · w workspace · z zoom · x chiudi · o swap · [ copy mode · Spazio avvia · u consumo · s sidebar compr./espandi · S nascondi");
@@ -674,6 +890,67 @@ mod tests {
         assert_eq!(k.prefix_char('w'), Some(Action::Zoom));
         assert_eq!(k.prefix_char('q'), None);
         assert_eq!(k.direct(chord("Ctrl+Q")), None);
+    }
+
+    /// Catalogo azioni: ognuna ha nome e una delle cinque aree; tutte le aree sono usate.
+    #[test]
+    fn action_catalog_labels_and_areas() {
+        let cat = action_catalog();
+        assert!(cat.iter().all(|i| !i.label.is_empty()));
+        for area in Area::ALL {
+            assert!(!area.label().is_empty());
+            assert!(cat.iter().any(|i| i.area == area), "area {:?} vuota", area);
+        }
+        let find = |a: Action| cat.iter().find(|i| i.action == a).unwrap();
+        assert_eq!(find(Action::SplitVertical).area, Area::Pane);
+        assert_eq!(find(Action::NewTab).area, Area::Tabs);
+        assert_eq!(find(Action::FindInFiles).area, Area::Search);
+        assert_eq!(find(Action::FormatDocument).area, Area::Explorer);
+        assert_eq!(find(Action::Usage).area, Area::Agents);
+        assert_eq!(find(Action::ShowShortcuts).label, "Foglio delle scorciatoie");
+        assert_eq!(find(Action::GotoTab(2)).label, "Vai al workspace 3");
+        // Tutti i nomi di `NAMES` sono nel catalogo.
+        for (_, a) in NAMES {
+            assert!(cat.iter().any(|i| i.action == *a), "azione {a:?} mancante dal catalogo");
+        }
+    }
+
+    /// Righe del foglio dai keybinding attivi: azioni senza tasti escluse, cambiamenti di
+    /// `config.toml` (prefix, rimozioni, nuovi tasti) riflessi.
+    #[test]
+    fn shortcut_rows_follow_active_bindings() {
+        let k = Keymap::default();
+        let rows = k.shortcut_rows();
+        let row = |a: Action| rows.iter().find(|r| r.action == a).cloned();
+        let show = row(Action::ShowShortcuts).unwrap();
+        assert_eq!(show.area, Area::Tabs);
+        assert_eq!(show.keys, vec!["Ctrl+B ?".to_string(), "F1".to_string()]);
+        let split = row(Action::SplitVertical).unwrap();
+        assert_eq!(split.area, Area::Pane);
+        assert_eq!(split.keys, vec!["Ctrl+B %".to_string(), "Ctrl+B |".to_string()]);
+        assert!(rows.iter().all(|r| !r.keys.is_empty()));
+        // Tutte le righe appartengono a un'area; ogni area ha almeno una riga di default.
+        for area in Area::ALL {
+            assert!(rows.iter().any(|r| r.area == area), "area {:?} vuota", area);
+        }
+
+        // Prefix diverso, F1 tolto, un tasto nuovo per ShowShortcuts.
+        let (k2, errs) = Keymap::from_config(&cfg(
+            Some("Ctrl+A"),
+            &[("?", "none")],
+            &[("F1", "none"), ("Ctrl+Shift+H", "show-shortcuts"), ("Ctrl+Shift+S", "split-vertical")],
+        ));
+        assert!(errs.is_empty(), "{errs:?}");
+        let rows = k2.shortcut_rows();
+        let show = rows.iter().find(|r| r.action == Action::ShowShortcuts).unwrap();
+        assert_eq!(show.keys, vec!["Ctrl+Shift+H".to_string()]);
+        let split = rows.iter().find(|r| r.action == Action::SplitVertical).unwrap();
+        assert!(split.keys.contains(&"Ctrl+A %".to_string()), "{:?}", split.keys);
+        assert!(split.keys.contains(&"Ctrl+A |".to_string()), "{:?}", split.keys);
+        assert!(split.keys.contains(&"Ctrl+Shift+S".to_string()), "{:?}", split.keys);
+        // Con `?` e F1 tolti l'azione senza tasti sparisce dal foglio.
+        let (k3, _) = Keymap::from_config(&cfg(None, &[("?", "none")], &[("F1", "none")]));
+        assert!(k3.shortcut_rows().iter().all(|r| r.action != Action::ShowShortcuts));
     }
 
     #[test]

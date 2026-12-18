@@ -60,16 +60,23 @@ Linux e BusyBox sotto GPL-2.0: i loro sorgenti sono allegati a ogni release.
 ## Compilare dai sorgenti
 
 ```powershell
-. .\dev.ps1     # PATH, Zig, CARGO_TARGET_DIR fuori da OneDrive
+. .\dev.ps1     # PATH, Zig, CARGO_TARGET_DIR fuori da OneDrive, uno per worktree
 .\run.ps1       # compila in release e avvia (-Debug per la build di debug)
 .\scripts\package.ps1   # asset di una release in dist\ (zip, install.ps1, SHA256SUMS.txt)
 ```
 
 I prerequisiti sono in [deps.md](deps.md).
 
+## Sito (GitHub Pages)
+
+Il sito è nella cartella `site/` e viene pubblicato dal workflow `.github/workflows/pages.yml` a
+ogni push su `main` che modifica `site/`. Per pubblicarlo su un fork va attivato a mano una volta:
+Settings → Pages → Source: **GitHub Actions**.
+
 ## Documentazione
 
-- [docs/FEATURES.md](docs/FEATURES.md): elenco delle feature e del loro stato
-- [docs/PLAN.md](docs/PLAN.md): piano e milestone
-- [docs/STATO.md](docs/STATO.md): scelte tecnologiche e storico delle decisioni
-- [docs/ARCHITETTURA.md](docs/ARCHITETTURA.md): livelli Entity-Boundary-Control e build ARM64
+- [features/FEATURES.md](features/FEATURES.md): feature da fare (albero per dipendenze)
+- [features/IMPLEMENTED-FEATURES.md](features/IMPLEMENTED-FEATURES.md): feature implementate
+- [docs/ARCHITETTURA.md](docs/ARCHITETTURA.md): struttura del progetto, livelli Entity-Boundary-Control, scelte architetturali e tecnologiche, piano, stato e storico delle decisioni
+- [docs/kb/](docs/kb/README.md): cosa fa Spritzer, area per area (knowledge base funzionale)
+- [docs/studi/](docs/studi/): studi e approfondimenti

@@ -1,0 +1,343 @@
+/* Stile comune del sito di Spritzer (pagina di ingresso e pagine it/en). */
+
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --bg-soft: #f5f6f8;
+  --fg: #1c1e21;
+  --fg-muted: #5b616a;
+  --border: #dfe3e8;
+  --accent: #1f6feb;
+  --accent-fg: #ffffff;
+  --card: #ffffff;
+  --radius: 10px;
+  --wrap: 56rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171c;
+    --bg-soft: #1b1f26;
+    --fg: #e8eaed;
+    --fg-muted: #a0a6b0;
+    --border: #2c323b;
+    --accent: #4c8dff;
+    --accent-fg: #0b1220;
+    --card: #1b1f26;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  line-height: 1.6;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover,
+a:focus-visible {
+  text-decoration: underline;
+}
+
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+}
+
+.wrap {
+  width: 100%;
+  max-width: var(--wrap);
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+
+/* Testata */
+
+.site-header {
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  padding-top: 0.85rem;
+  padding-bottom: 0.85rem;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--fg);
+  font-weight: 700;
+  font-size: 1.15rem;
+  letter-spacing: -0.01em;
+}
+
+.brand:hover,
+.brand:focus-visible {
+  text-decoration: none;
+}
+
+.brand img {
+  width: 32px;
+  height: 32px;
+  display: block;
+}
+
+.site-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin-left: auto;
+}
+
+.site-nav a {
+  color: var(--fg-muted);
+  font-weight: 500;
+  padding: 0.2rem 0.15rem;
+}
+
+.site-nav a:hover,
+.site-nav a:focus-visible {
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.site-nav a[aria-current="page"] {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding-left: 1rem;
+  border-left: 1px solid var(--border);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.lang-switch a {
+  color: var(--fg-muted);
+}
+
+.lang-switch a:hover,
+.lang-switch a:focus-visible {
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.lang-switch .lang-current {
+  color: var(--fg);
+}
+
+/* Contenuto */
+
+main {
+  flex: 1 0 auto;
+  padding: 2.75rem 0 3.5rem;
+}
+
+.hero {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1rem;
+  max-width: 44rem;
+}
+
+.hero-logo {
+  width: 96px;
+  height: 96px;
+}
+
+.hero h1 {
+  margin: 0;
+  font-size: 2rem;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.lead {
+  margin: 0;
+  font-size: 1.1rem;
+  color: var(--fg-muted);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.button {
+  display: inline-block;
+  padding: 0.55rem 1.1rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+
+.button:hover,
+.button:focus-visible {
+  text-decoration: none;
+  filter: brightness(1.05);
+}
+
+.button.secondary {
+  background: transparent;
+  color: var(--fg);
+  border-color: var(--border);
+}
+
+section {
+  margin-top: 2.75rem;
+}
+
+h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.35rem;
+  line-height: 1.3;
+}
+
+p {
+  margin: 0 0 0.9rem;
+}
+
+ul {
+  margin: 0 0 0.9rem;
+  padding-left: 1.25rem;
+}
+
+li + li {
+  margin-top: 0.35rem;
+}
+
+.card {
+  padding: 1.25rem 1.4rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.card h2 {
+  margin-top: 0;
+}
+
+.card p:last-child {
+  margin-bottom: 0;
+}
+
+.muted {
+  color: var(--fg-muted);
+}
+
+/* Piè di pagina */
+
+.site-footer {
+  border-top: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--fg-muted);
+  font-size: 0.9rem;
+}
+
+.footer-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  padding-top: 1.1rem;
+  padding-bottom: 1.1rem;
+}
+
+.footer-row p {
+  margin: 0;
+}
+
+/* Pagina di ingresso (scelta lingua) */
+
+.landing {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1.25rem;
+}
+
+.landing-card {
+  width: 100%;
+  max-width: 26rem;
+  text-align: center;
+}
+
+.landing-card .hero-logo {
+  margin: 0 auto 1rem;
+}
+
+.landing-card h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.9rem;
+}
+
+.landing-card .lead {
+  margin-bottom: 1.5rem;
+}
+
+.landing-links {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+@media (max-width: 34rem) {
+  .site-nav {
+    margin-left: 0;
+    width: 100%;
+    order: 3;
+  }
+
+  .lang-switch {
+    margin-left: auto;
+    border-left: 0;
+    padding-left: 0;
+  }
+
+  .hero h1 {
+    font-size: 1.6rem;
+  }
+}

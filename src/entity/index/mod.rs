@@ -1,5 +1,5 @@
 //! Indice di ricerca del workspace: Cerca file (doppio `Shift`), Cerca nei file e `Ctrl+Click`
-//! su definizioni e usage. Piano completo in `docs/PIANO-RICERCA-E-INDICE.md`.
+//! su definizioni e usage. Piano completo in `docs/studi/PIANO-RICERCA-E-INDICE.md`.
 //!
 //! Qui solo il dominio puro (niente file system, niente thread): tipi condivisi, codifiche
 //! compresse, formato `.spx` su `Read + Seek`, estrazione di simboli e trigrammi, scelta dei file

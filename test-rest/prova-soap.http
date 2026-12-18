@@ -1,0 +1,18 @@
+### Operazione SOAP
+# Usa la scheda SOAP del Modulo per importare il WSDL e generare la busta.
+POST http://www.dneonline.com/calculator.asmx
+Content-Type: application/xml
+SOAPAction: "http://tempuri.org/Add"
+
+<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tns="http://tempuri.org/">
+  <soap:Body>
+    <tns:Add>
+      <tns:intA>2</tns:intA>
+      <tns:intB>3</tns:intB>
+    </tns:Add>
+  </soap:Body>
+</soap:Envelope>
+
+### New request
+GET 

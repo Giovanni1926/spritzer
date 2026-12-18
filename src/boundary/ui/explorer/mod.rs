@@ -464,6 +464,11 @@ pub struct Explorer {
     clear_clip: bool,
     /// Caret di sistema creato (posiziona la finestra dell'IME e segue gli strumenti di accessibilità).
     caret: bool,
+    /// Un popup o pannello dell'app copre l'editor o ha la tastiera: il caret di sistema si
+    /// distrugge, così l'IME non lo usa e non compare sopra.
+    caret_covered: bool,
+    /// La finestra ha il focus del sistema (Alt+Tab): senza focus il caret non si crea.
+    window_focus: bool,
     /// Menu chiesto dal Modulo dell'API explorer o dalla barra SQL, da aprire da `App`
     /// ([`Explorer::take_menu`]).
     menu: Option<(Menu, f32, f32)>,
@@ -562,6 +567,8 @@ impl Explorer {
             dragged_out: None,
             clear_clip: false,
             caret: false,
+            caret_covered: false,
+            window_focus: true,
             menu: None,
             sql_cfg: Default::default(),
             schema: Default::default(),
@@ -727,6 +734,14 @@ impl Explorer {
                 f.active = false;
             }
         }
+        // L'editor perde la tastiera: il caret di sistema si distrugge subito.
+        self.update_caret();
+    }
+
+    /// Un menu o pannello dell'app copre l'editor o ha la tastiera: il caret di sistema
+    /// dell'editor va distrutto (vedi [`Explorer::update_caret`]).
+    pub fn set_caret_covered(&mut self, covered: bool) {
+        self.caret_covered = covered;
     }
 
     // ---------- API explorer ----------
@@ -821,7 +836,7 @@ impl Explorer {
     /// Gestione credenziali o si chiede (e resta solo nel thread della connessione).
     fn sql_run(&mut self, all: bool) {
         use crate::boundary::system::sql as runner;
-        use crate::entity::sql::{modifies_data, password_attr, split, statement_at};
+        use crate::entity::sql::{modifies_data, split, statement_at};
         let (win, theme) = (self.win, self.theme);
         let cfg = &self.sql_cfg;
         let Some(e) = self.editor.as_mut() else { return };
@@ -874,24 +889,20 @@ impl Explorer {
         let connect = if runner::is_open(&name) {
             None
         } else {
-            let mut cs = conn.connection_string();
-            if cs.is_empty() {
-                p.fail(crate::entity::i18n::tr("La connessione non ha né un driver né un DSN: completala nelle impostazioni (scheda SQL)."));
-                return;
+            let ask = || {
+                let w = win?;
+                let colors = PromptColors { bg: theme.mantle, fg: theme.fg, muted: theme.muted, field: theme.surface, accent: theme.accent, warn: theme.warn, err: theme.err };
+                let label = crate::entity::i18n::fill("Password di «{}» per la connessione «{}»", &[conn.user.trim(), &name]);
+                w.prompt_secret("SQL", &label, colors)
+            };
+            match runner::connect_string(&conn, ask) {
+                Ok(cs) => Some(cs),
+                Err(runner::NoConnect::NoPassword) => return,
+                Err(e) => {
+                    p.fail(e.message());
+                    return;
+                }
             }
-            if conn.needs_password() {
-                let saved = crate::boundary::platform::secrets::get(&runner::secret_key(&name));
-                let pwd = saved.or_else(|| {
-                    let w = win?;
-                    let colors = PromptColors { bg: theme.mantle, fg: theme.fg, muted: theme.muted, field: theme.surface, accent: theme.accent, warn: theme.warn, err: theme.err };
-                    let label = crate::entity::i18n::fill("Password di «{}» per la connessione «{}»", &[conn.user.trim(), &name]);
-                    w.prompt_secret("SQL", &label, colors)
-                });
-                let Some(pwd) = pwd else { return };
-                cs.push(';');
-                cs.push_str(&password_attr(&pwd));
-            }
-            Some(cs)
         };
         match runner::run(&name, connect, stmts.clone(), runner::Limits::from_config(cfg)) {
             Ok(job) => p.start(job, stmts, origins, &name),
@@ -2315,10 +2326,10 @@ impl Explorer {
                     };
             }
             let near = |t: Option<Rect>| t.is_some_and(|t| Rect::new(t.x - 4.0, t.y - 4.0, t.w + 8.0, t.h + 8.0).contains(x, y));
-            if near(e.geo.vthumb) {
+            if near(e.geo.vbar.map(|b| b.thumb())) {
                 return 3;
             }
-            if near(e.geo.hthumb) {
+            if near(e.geo.hbar.map(|b| b.thumb())) {
                 return 4;
             }
             if e.mode == Mode::Form
@@ -2678,7 +2689,7 @@ impl Explorer {
         let bottom = g.text.y + g.text.h;
         if x >= right - 12.0 && g.max_y > 0.0 {
             // Scrollbar verticale: sul pollice si trascina, sulla guida salta lì.
-            let t = g.vthumb.unwrap_or(editor::zero());
+            let t = g.vbar.map_or(editor::zero(), |b| b.thumb());
             let off = if y >= t.y && y <= t.y + t.h { y - t.y } else { t.h / 2.0 };
             e.drag_thumb(true, y - off);
             self.drag = Drag::Thumb { v: true, off };
@@ -2686,7 +2697,7 @@ impl Explorer {
             return true;
         }
         if y >= bottom - 12.0 && g.max_x > 0.0 && x > g.text.x + g.gutter {
-            let t = g.hthumb.unwrap_or(editor::zero());
+            let t = g.hbar.map_or(editor::zero(), |b| b.thumb());
             let off = if x >= t.x && x <= t.x + t.w { x - t.x } else { t.w / 2.0 };
             e.drag_thumb(false, x - off);
             self.drag = Drag::Thumb { v: false, off };
@@ -3707,9 +3718,15 @@ impl Explorer {
     }
 
     /// Caret di sistema invisibile alla posizione del cursore dell'editor: l'IME apre lì la
-    /// finestra di composizione.
+    /// finestra di composizione. Si distrugge quando l'editor non ha la tastiera o è coperto da
+    /// un popup o pannello.
     fn update_caret(&mut self) {
-        let want = if self.focus_editor() { self.editor.as_ref().and_then(|e| e.caret_point()) } else { None };
+        let keyboard_elsewhere = self.tree_focus || self.creating.is_some() || self.renaming.is_some() || self.caret_covered;
+        let want = if self.window_focus && self.focus_editor() && !keyboard_elsewhere {
+            self.editor.as_ref().and_then(|e| e.caret_point())
+        } else {
+            None
+        };
         let s = self.dpi / 96.0;
         let Some(win) = self.win else { return };
         if want.is_none() && !self.caret {

@@ -1,0 +1,29 @@
+# Consumo degli agenti
+
+## Pannello consumo
+
+`Ctrl+B u` o il pulsante ◔ nella barra delle tab.
+
+- Claude Code: limiti delle 5 ore e settimanali e costi, dal bridge statusLine e dai transcript.
+- Codex: dai rollout JSONL, con i prezzi del listino OpenAI.
+- opencode: token e costo per giorno e modello dal database locale, sessioni attive.
+- GitHub Copilot CLI: token e costo stimato a prezzi API dagli eventi locali, sessioni attive.
+- Piano Claude (Automatico, Pro, Max 5x, Max 20x, API) e piano Codex (Plus, Pro, API) nelle
+  impostazioni: percentuale del budget usata e tempo al reset, adattati al piano.
+- Il bridge statusLine di Claude Code (`spritzer statusline`), che legge i limiti reali, si
+  attiva esplicitamente dalle impostazioni.
+
+## Barra del consumo
+
+Barra in basso con il consumo dell'agente nel pane selezionato; cambia col pane e si nasconde se
+il pane non esegue un agente. Si mostra o nasconde dalle impostazioni.
+
+- Claude Code e Codex: contesto usato, costi, limiti.
+- opencode: token e costo della sessione.
+- GitHub Copilot CLI: contesto usato rispetto alla finestra, modello e token della sessione.
+- La sessione di Claude Code è quella del pane anche con più sessioni nella stessa cartella
+  (trovata dal processo del pane, poi da hook e statusLine).
+
+## Ripartizione del contesto
+
+Come `/context` di Claude Code: system prompt, tool, MCP, memoria, messaggi e spazio libero.

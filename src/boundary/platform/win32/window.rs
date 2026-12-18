@@ -68,6 +68,7 @@ fn wake_code(w: Wake) -> usize {
         Wake::Files => 12,
         Wake::Index => 13,
         Wake::Search => 14,
+        Wake::Integrations => 15,
     }
 }
 
@@ -88,6 +89,7 @@ fn wake_from(code: usize) -> Option<Wake> {
         12 => Wake::Files,
         13 => Wake::Index,
         14 => Wake::Search,
+        15 => Wake::Integrations,
         _ => return None,
     })
 }
@@ -300,6 +302,9 @@ impl Window {
                 Some((x, y, h)) => {
                     let ok = exists || CreateCaret(self.0, None, 2, h).is_ok();
                     let _ = SetCaretPos(x, y);
+                    // Il cursore visibile lo disegna l'app: il caret di sistema serve solo come
+                    // punto per la finestra dell'IME e resta sempre nascosto.
+                    let _ = HideCaret(Some(self.0));
                     ok
                 }
                 None => {
@@ -316,6 +321,11 @@ impl Window {
     /// Windows): i pulsanti dipendono da `kind` (OK, Sì/No, Sì/No/Annulla).
     pub fn message(self, text: &str, kind: MessageKind, colors: PromptColors) -> Answer {
         super::confirm::message(self.0, "Spritzer", crate::entity::i18n::tr_str(text), kind, colors)
+    }
+
+    /// Messaggio di errore con un secondo pulsante d'azione (`action`): `true` se scelto.
+    pub fn message_action(self, text: &str, action: &str, colors: PromptColors) -> bool {
+        super::confirm::message_action(self.0, "Spritzer", crate::entity::i18n::tr_str(text), crate::entity::i18n::tr_str(action), colors)
     }
 
     /// Domanda modale nei colori del tema con i pulsanti `labels` (da 1 a 3, tradotti; il primo

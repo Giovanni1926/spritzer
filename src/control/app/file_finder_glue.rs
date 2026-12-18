@@ -1,4 +1,4 @@
-//! Cerca (docs/PIANO-RICERCA-E-INDICE.md §5.A): doppio `Shift` (`entity::index::double_shift`)
+//! Cerca (docs/studi/PIANO-RICERCA-E-INDICE.md §5.A): doppio `Shift` (`entity::index::double_shift`)
 //! o azione `find-file` aprono `boundary::ui::file_finder`, una lista in due sezioni:
 //! - **file**: dai file dell'indice del workspace attivo (`Snapshot::files`, parziale finché la
 //!   scoperta è in corso) più i documenti non salvati, ordinati con `entity::index::fuzzy`; oltre

@@ -1,4 +1,4 @@
-//! Cerca nei file (docs/PIANO-RICERCA-E-INDICE.md §5.B): `find-in-files` apre
+//! Cerca nei file (docs/studi/PIANO-RICERCA-E-INDICE.md §5.B): `find-in-files` apre
 //! `boundary::ui::text_finder`; a ogni cambio di query, opzioni o filtro si annulla la ricerca
 //! precedente e se ne avvia una nuova con `IndexRegistry::search`, passando l'`UnsavedSet` dei
 //! documenti del workspace (`Buffer::snapshot`, piano §4-bis); i lotti arrivano con `Wake::Search`.

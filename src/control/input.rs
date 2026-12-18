@@ -76,6 +76,8 @@ pub enum Wake {
     Index,
     /// Risultati nuovi di Cerca nei file o del `Ctrl+Click` sui simboli (src/boundary/system/index).
     Search,
+    /// Esito dei controlli dello stato delle integrazioni (src/boundary/system/integrations.rs).
+    Integrations,
 }
 
 /// Maniglia `Send` con cui un thread qualsiasi sveglia il thread UI. Quella vuota

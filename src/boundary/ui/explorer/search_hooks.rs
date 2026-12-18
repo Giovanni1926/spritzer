@@ -1,4 +1,4 @@
-//! Agganci dell'explorer per la ricerca nel workspace (docs/PIANO-RICERCA-E-INDICE.md): aprire un
+//! Agganci dell'explorer per la ricerca nel workspace (docs/studi/PIANO-RICERCA-E-INDICE.md): aprire un
 //! risultato alla riga e colonna giuste (Cerca file, Cerca nei file, `Ctrl+Click` sui simboli) e
 //! raccogliere i documenti non salvati da cercare in memoria al posto del disco (§4-bis).
 

@@ -2,12 +2,16 @@
 
 ## Feature
 
-Le feature si gestiscono con le skill `create-update-feature` (definizione, in `features/FEATURES.md`) e `implements-features` (implementazione, registro in `features/IMPLEMENTED-FEATURES.md`).
+Le feature sono issue GitHub con label `feature` (albero di sub-issue, dipendenze "blocked by", stati nativi della issue: `Todo`, `In progress`, `In review`, `Done`; funzioni in `scripts/features-gh.ps1`, serve `gh` autenticato). Si gestiscono con le skill `create-update-features` (definizione), `implements-features` (implementazione) e `review-features` (recensione visiva). `features/FEATURES.md` e `features/IMPLEMENTED-FEATURES.md` sono l'archivio di prima della migrazione (`scripts/features-to-github.ps1`) e non si aggiornano più.
 
 ## Documentazione
 
-- [docs/PLAN.md](docs/PLAN.md) — piano e milestone
-- [docs/STATO.md](docs/STATO.md) — scelte tecnologiche, stato, storico decisioni
-- [docs/ARCHITETTURA.md](docs/ARCHITETTURA.md) — livelli Entity-Boundary-Control, regole di dipendenza (`scripts/check-layers.ps1`), contratto per nuovi sistemi operativi, build ARM64
-- [docs/hc-protocol.md](docs/hc-protocol.md) — protocollo JSON-RPC di `hc` (storico: `hc` è stato rimosso, i terminali girano in ConPTY locali, `src/boundary/platform/win32/conpty.rs`)
-- Ambiente di sviluppo: `. .\dev.ps1` (PATH, Zig 0.15.2, `CARGO_TARGET_DIR` fuori da OneDrive)
+- [docs/ARCHITETTURA.md](docs/ARCHITETTURA.md) — struttura del progetto, architettura Entity-Boundary-Control, scelte architetturali e tecnologiche, piano, stato, storico decisioni
+- Issue GitHub con label `feature` — feature da fare e fatte (`Show-FeatureTree` in `scripts/features-gh.ps1`)
+- [features/FEATURES.md](features/FEATURES.md), [features/IMPLEMENTED-FEATURES.md](features/IMPLEMENTED-FEATURES.md) — archivio delle feature prima della migrazione su GitHub
+- [docs/kb/](docs/kb/README.md) — knowledge base funzionale: cosa fa l'app per area, come la vede l'utente (aggiornata a ogni feature implementata)
+- [docs/studi/](docs/studi/) — studi e approfondimenti
+- Ambiente di sviluppo: `. .\dev.ps1` (PATH, Zig 0.15.2, `CARGO_TARGET_DIR` fuori da OneDrive uno per worktree, sccache con cache di compilazione condivisa in `C:\dev\sccache`: le dipendenze si compilano una volta sola per tutti i worktree, niente compilazione incrementale del crate root)
+- Worktree temporanei di implementazione: `..\spritzer-worktree\<nome>` (fuori dal repo; pulizia con `scripts/cleanup-worktrees.ps1`)
+
+Gli studi e gli approfondimenti vanno in `docs/studi/`.
