@@ -10,7 +10,7 @@
 /// Indice non attivo (e senza lavori) da così tanto: si scarica la `FileTable` dalla RAM (resta
 /// il `.spx`). Ricaricarla al ritorno costa decimi di secondo (su 105 000 file: ~25-50 ms di
 /// lettura), tenerla ~10 MB per workspace.
-pub const UNLOAD_AFTER_SECS: u64 = 45;
+pub const UNLOAD_AFTER_SECS: u64 = 10;
 /// Al ritorno su un workspace l'elenco dei file si rilegge dal disco (riconciliazione, secondi di
 /// I/O sui progetti grandi) solo se l'ultima volta che era allineato è più vecchia di così: un
 /// workspace lasciato da poco, senza cambiamenti persi dal monitor dei file, si usa com'è.
@@ -407,19 +407,19 @@ mod tests {
 
     #[test]
     fn scarico_rapido_e_lavori_del_motore() {
-        // Dopo meno di un minuto, non dieci.
-        const { assert!(UNLOAD_AFTER_SECS >= 30 && UNLOAD_AFTER_SECS <= 60) };
+        // Dopo pochi secondi, non dieci minuti.
+        const { assert!(UNLOAD_AFTER_SECS >= 5 && UNLOAD_AFTER_SECS <= 15) };
         let mut p = Policy::default();
         open_ready(&mut p, "A", true);
         open_ready(&mut p, "B", true);
         p.feed(Input::Active(Some(r("A"))));
-        // B ha una riconciliazione in corso fino al secondo 40: lo scarico si sposta.
-        p.feed(Input::Tick(20));
+        // B ha una riconciliazione in corso fino al secondo 8: lo scarico si sposta.
+        p.feed(Input::Tick(4));
         assert!(p.feed(Input::Busy(r("B"))).is_empty());
-        assert!(p.feed(Input::Tick(40)).is_empty());
+        assert!(p.feed(Input::Tick(8)).is_empty());
         assert!(p.feed(Input::Tick(UNLOAD_AFTER_SECS + 1)).is_empty());
-        assert!(p.feed(Input::Tick(39 + UNLOAD_AFTER_SECS)).is_empty());
-        assert_eq!(p.feed(Input::Tick(40 + UNLOAD_AFTER_SECS)), vec![Action::Unload(r("B"))]);
+        assert!(p.feed(Input::Tick(7 + UNLOAD_AFTER_SECS)).is_empty());
+        assert_eq!(p.feed(Input::Tick(8 + UNLOAD_AFTER_SECS)), vec![Action::Unload(r("B"))]);
         // Segnalato proprio al giro della soglia: non si scarica in quel giro.
         let mut p = Policy::with_unload_after(1);
         open_ready(&mut p, "A", true);

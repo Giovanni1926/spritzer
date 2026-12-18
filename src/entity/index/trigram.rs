@@ -3,6 +3,11 @@
 //! un'espressione regolare (algoritmo di Russ Cox, «Regular Expression Matching with a Trigram
 //! Index»). Regola d'oro: **mai falsi negativi**; nel dubbio la formula è `Query::All`.
 //!
+//! Query su più righe (snippet incollato, regex con `\n`): nei file l'a capo può essere `\r\n`
+//! mentre la ricerca lo confronta come `\n` (`entity::text::search::normalize_eol`), quindi i
+//! trigrammi si prendono solo da sequenze che non attraversano un fine riga (`\n`/`\r` spezzano
+//! la sequenza come un carattere qualsiasi): sovrainsieme sicuro dei candidati.
+//!
 //! Ondata 1, agente 1c.
 
 use super::SearchOpts;
@@ -132,7 +137,8 @@ fn plan_plain(query: &str, opts: SearchOpts) -> Query {
     for c in query.chars() {
         // Senza distinzione di maiuscole una lettera non ASCII può comparire nel testo in
         // un'altra forma (byte diversi): interrompe la sequenza di trigrammi.
-        if !opts.case_sensitive && !c.is_ascii() && has_case_forms(c) {
+        // Un fine riga può essere `\r\n` nel file: nessun trigramma lo attraversa.
+        if c == '\n' || c == '\r' || (!opts.case_sensitive && !c.is_ascii() && has_case_forms(c)) {
             parts.push(tris_of_str(&run));
             run.clear();
             continue;
@@ -287,7 +293,10 @@ struct Parser {
 }
 
 fn lit_char(c: char, ci: bool) -> Info {
-    if c.is_ascii() {
+    if c == '\n' || c == '\r' {
+        // Nel file l'a capo può essere `\r\n`: nessun trigramma attraverso il fine riga.
+        Info::any()
+    } else if c.is_ascii() {
         Info::lit(vec![vec![fold(c as u8)]])
     } else if ci {
         // Il confronto senza maiuscole potrebbe far corrispondere varianti non ASCII.
@@ -523,7 +532,7 @@ impl Parser {
                 any = true;
             }
         }
-        if any || set.is_empty() || (ci && set.iter().any(|c| !c.is_ascii())) {
+        if any || set.is_empty() || set.contains(&'\n') || set.contains(&'\r') || (ci && set.iter().any(|c| !c.is_ascii())) {
             return Some(Info::any());
         }
         let strs: Set = norm(
@@ -841,5 +850,59 @@ mod tests {
             }
         }
         assert!(positives > 500, "il corpus deve avere molti positivi: {positives}");
+    }
+
+    #[test]
+    fn multiline_plans_never_cross_line_ends() {
+        let o = SearchOpts::default();
+        // Il fine riga spezza la sequenza: niente «c\nd» né «\nde».
+        assert_eq!(plan("abc\ndef", o), Query::And(vec![t("abc"), t("def")]));
+        assert_eq!(plan("ab\ncd", o), Query::All);
+        assert_eq!(plan("abc\r\ndef", o), Query::And(vec![t("abc"), t("def")]));
+        assert_eq!(plan("abc\\ndef", rx(false)), Query::And(vec![t("abc"), t("def")]));
+        assert_eq!(plan("abc[\\n]def", rx(false)), Query::And(vec![t("abc"), t("def")]));
+    }
+
+    #[test]
+    fn multiline_no_false_negatives() {
+        // Testi LF e CRLF, query su più righe (testo e regex) cercate a blocchi come nel motore.
+        let lf = [
+            "fn main() {\n    let x = 1;\n    foo(x);\n}\n",
+            "SELECT a,\n       b\nFROM t\nWHERE x = 1;\n",
+            "  città\nCITTÀ e basta\n\nfine",
+            "ab\ncd\nef\n",
+        ];
+        let queries: &[(&str, bool)] = &[
+            ("fn main() {\n    let x", false),
+            ("let x = 1;\n    foo(x);\n}", false),
+            ("x = 1;\n    FOO", false),
+            ("b\nFROM t\nWHERE", false),
+            ("città\ncittà e", false),
+            ("ab\ncd", false),
+            ("b\nc", false),
+            ("\n\nfine", false),
+            (r"let x = \d;\n\s+foo", true),
+            (r"b$\n^FROM", true),
+            (r"\{\n.*let", true),
+            (r"ab[\n]cd", true),
+            (r"(?i)select a,\n\s*B", true),
+            (r"cd\r?\nef", true),
+        ];
+        let mut positives = 0usize;
+        for text in lf.iter().flat_map(|t| [t.to_string(), t.replace('\n', "\r\n"), t.to_uppercase()]) {
+            for &(q, regex) in queries {
+                for bits in 0..4u8 {
+                    let o = SearchOpts { whole_word: bits & 1 != 0, case_sensitive: bits & 2 != 0, regex };
+                    let Ok(Some(s)) = Searcher::new(q, o) else { continue };
+                    if s.find_blocks(&text, 1).is_empty() {
+                        continue;
+                    }
+                    positives += 1;
+                    let f = plan(q, o);
+                    assert!(holds(&f, &of_text(&text)), "falso negativo: query {q:?} opts {o:?} testo {text:?} formula {f:?}");
+                }
+            }
+        }
+        assert!(positives > 40, "servono positivi anche con CRLF: {positives}");
     }
 }

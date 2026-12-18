@@ -140,6 +140,7 @@ static EN: &[(&str, &str)] = &[
     ("{} file · {} risultati", "{} files · {} results"),
     ("{} file · primi {} risultati", "{} files · first {} results"),
     ("Tab cambia sezione", "Tab switches section"),
+    ("Maiusc+Invio va a capo", "Shift+Enter adds a new line"),
     // Variabili d'ambiente degli agenti («$env»).
     ("Variabili d'ambiente degli agenti", "Agent environment variables"),
     ("Profilo", "Profile"),

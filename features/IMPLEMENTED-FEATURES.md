@@ -17,3 +17,5 @@ Ordine di completamento.
 13. 2026-12-18 — Popup che si allarga col testo
 14. 2026-12-18 — Pulsanti «Aa» maiuscole/minuscole, «ab» parola intera, «.*» espressione regolare
 15. 2026-12-18 — Indice in RAM più leggero: una sola copia compatta dell'elenco dei file, scarico rapido dei workspace non attivi
+16. 2026-12-18 — Scarico degli indici non attivi dopo 10 s
+17. 2026-12-18 — Ricerca di uno snippet su più righe nel doppio Shift (incolla, Shift+Invio)

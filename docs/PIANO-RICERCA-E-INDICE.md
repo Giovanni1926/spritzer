@@ -229,7 +229,7 @@ Ogni workspace (`control/workspace.rs`) ha **il suo indice**, indipendente dagli
      `DirtyOverlay` del suo indice; al cambio di workspace il `Monitor` passa alla nuova radice;
    - **workspace non attivo**: nessun watcher; al ritorno si fa una riconciliazione veloce
      `(mtime, size)` in background (stessa della riapertura) mentre le ricerche partono subito;
-   - **RAM**: un indice non attivo da più di 45 secondi (senza lavori) scarica TOC e tabella file
+   - **RAM**: un indice non attivo da più di 10 secondi (senza lavori) scarica TOC e tabella file
      (resta solo il `.spx` su disco); si ricarica in background quando serve, senza riconciliazione
      se il workspace è stato lasciato da meno di 3 minuti (aggiornamento del 2026-12-18, prima
      erano 10 minuti; vedi STATO.md);
@@ -399,7 +399,7 @@ src/
 │       ├── trigram.rs       estrazione trigrammi e algebra booleana da testo/regex
 │       ├── facts.rs         FileFacts di un file (simboli + id + trigrammi), usato da builder e overlay
 │       ├── plan.rs          scelta dei candidati per modalità (§5.B.0) + unione base/overlay/non salvati
-│       ├── lifecycle.rs     politica pura per workspace: stati, coda e priorità, scarico dopo 45 s,
+│       ├── lifecycle.rs     politica pura per workspace: stati, coda e priorità, scarico dopo 10 s,
 │       │                    conteggio riferimenti, pulizia dei .spx vecchi
 │       ├── fuzzy.rs         matcher a salti CamelCase / percorsi per Cerca file
 │       └── double_shift.rs  macchina a stati pura per il doppio Shift
@@ -517,7 +517,7 @@ clippy. Cosa c'è e cosa cambia rispetto a sopra:
 | **1b** | `entity/index/symbols.rs` | `DEF`/`CODE` sopra `syntax.rs` per Rust, Python, JS/TS, C#/Java/Kotlin, C/C++, Go, PowerShell/Shell, SQL | un test per linguaggio; commenti e stringhe esclusi |
 | **1c** | `entity/index/trigram.rs` | trigrammi case-folded di testo; formula `AND`/`OR` da query e regex (Russ Cox); intersezione di bucket | nessun falso negativo contro scansione su corpus |
 | **1d** | `entity/index/{fuzzy,double_shift}.rs` | matcher a salti con posizioni evidenziate; doppio Shift (300 ms, reset su altri tasti/autorepeat/click) | casi limite, ordinamento |
-| **1e** | `entity/index/{plan,lifecycle}.rs` | candidati per le 4 modalità (§5.B.0) + unione base \ dirty ∪ overlay ∪ non salvati; politica per workspace (stati, priorità all'attivo, un solo lavoro pesante, scarico dopo 10 min (poi 45 s), refcount, pulizia 30 giorni) | tabella modalità × combinazioni; sequenze di eventi del ciclo di vita |
+| **1e** | `entity/index/{plan,lifecycle}.rs` | candidati per le 4 modalità (§5.B.0) + unione base \ dirty ∪ overlay ∪ non salvati; politica per workspace (stati, priorità all'attivo, un solo lavoro pesante, scarico dopo 10 min (poi 45 s, poi 10 s), refcount, pulizia 30 giorni) | tabella modalità × combinazioni; sequenze di eventi del ciclo di vita |
 | **1f** | `entity/text/buffer.rs`, `boundary/platform/win32/os.rs` | `Buffer::snapshot()` con `Arc<str>` memorizzato per `version`; `set_background_priority(bool)` del thread corrente | nessuna copia se la versione non cambia |
 | **1g** | `boundary/ui/file_finder.rs` | popup centrato sul modello di `launcher.rs`, evidenziazione, etichetta «non salvato», elenco parziale in *dumb mode* | disposizione e tasti con dati finti |
 | **1h** | `boundary/ui/text_finder.rs` | campo, levette `Alt+C`/`Alt+W`/`Alt+R` (stesse icone di `Ctrl+F`), filtro file, risultati per file, anteprima, «regex non valida», nota *dumb mode* | idem |
@@ -551,7 +551,7 @@ liberi non bastavano per una per agente), ognuno sui suoi file. Scelte e differe
   workspace l'overlay sporco non si compatta (si riconcilia alla riapertura). Misure di non-blocco
   con 4000 file in costruzione: p95 `sync` 16 µs, `state` 56 µs, `snapshot` 8 µs, `search` 0,29 ms.
 - Aggiunti dal coordinatore per l'ondata 3: `Explorer::open_at(path, riga, inizio, fine)`,
-  `Explorer::unsaved_docs(root)` (`explorer/search_hooks.rs`) ed `Editor::reveal`.
+  `Explorer::unsaved_docs(root)` (`explorer/search_hooks.rs`) ed `Editor::reveal_block`.
 - UI: Backspace in Cerca file passa da `key`, in Cerca nei file da `char` (come il launcher):
   da uniformare nell'ondata 3.
 

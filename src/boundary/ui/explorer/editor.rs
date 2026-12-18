@@ -216,7 +216,7 @@ pub struct Editor {
     /// non si salva con nome ([`Editor::save_as`]).
     pub console: Option<crate::entity::console::Console>,
     /// Al prossimo disegno il cursore va portato in vista a un terzo dell'altezza
-    /// ([`Editor::reveal`]: Cerca nei file, `Ctrl+Click` sui simboli).
+    /// ([`Editor::reveal_block`]: Cerca nei file, `Ctrl+Click` sui simboli).
     reveal_pending: bool,
 }
 
@@ -364,22 +364,27 @@ impl Editor {
         self.console.is_none().then_some(self.path.as_path())
     }
 
-    /// Seleziona i byte `start..end` della riga `line` (0-based) e porta la selezione in vista al
-    /// prossimo disegno: salto da Cerca nei file e dal `Ctrl+Click` sui simboli. Valori fuori dal
-    /// testo si limitano al testo, su confini di carattere.
-    pub fn reveal(&mut self, line: usize, start: usize, end: usize) {
-        let line = line.min(self.buf.lines.len().saturating_sub(1));
-        let text = &self.buf.lines[line];
-        let fix = |mut c: usize| {
+    /// Seleziona da `start` della riga `line` a `end` della riga `end_line` (0-based; la stessa
+    /// riga per un'occorrenza normale, righe diverse per uno snippet su più righe) e porta la
+    /// selezione in vista al prossimo disegno: salto da Cerca, Cerca nei file e dal `Ctrl+Click`
+    /// sui simboli. Valori fuori dal testo si limitano al testo, su confini di carattere.
+    pub fn reveal_block(&mut self, line: usize, start: usize, end_line: usize, end: usize) {
+        let last = self.buf.lines.len().saturating_sub(1);
+        let lines = &self.buf.lines;
+        let fix = |line: usize, mut c: usize| {
+            let text = &lines[line];
             c = c.min(text.len());
             while !text.is_char_boundary(c) {
                 c -= 1;
             }
             c
         };
-        let (a, b) = (fix(start), fix(end.max(start)));
-        self.buf.anchor = Pos::new(line, a);
-        self.buf.cursor = Pos::new(line, b);
+        let l0 = line.min(last);
+        let l1 = end_line.min(last).max(l0);
+        let a = fix(l0, start);
+        let b = if l1 == l0 { fix(l1, end).max(a) } else { fix(l1, end) };
+        self.buf.anchor = Pos::new(l0, a);
+        self.buf.cursor = Pos::new(l1, b);
         self.buf.goal = None;
         self.reveal_pending = true;
     }
@@ -1606,7 +1611,7 @@ impl Editor {
         self.geo.ch = ch;
         self.geo.max_x = max_x;
         self.geo.max_y = max_y;
-        // Salto chiesto da `reveal`: riga del cursore a un terzo dell'altezza, colonna in vista.
+        // Salto chiesto da `reveal_block`: riga del cursore a un terzo dell'altezza, colonna in vista.
         if self.reveal_pending {
             self.reveal_pending = false;
             let c = self.buf.cursor;
@@ -1835,6 +1840,23 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reveal_block_selects_across_lines() {
+        let mut e = Editor::scratch("uno\n  fn a() {\n    b();\n  }\nfine", Lang::Rust, false);
+        // Blocco dalla riga 1 (dopo l'indentazione) alla fine della riga 3.
+        e.reveal_block(1, 2, 3, 3);
+        assert_eq!(e.buf.selected_text(), "fn a() {\n    b();\n  }");
+        assert_eq!((e.buf.anchor, e.buf.cursor), (Pos::new(1, 2), Pos::new(3, 3)));
+        // Fuori dal testo: limitato all'ultima riga.
+        e.reveal_block(3, 0, 99, 99);
+        assert_eq!(e.buf.selected_text(), "  }\nfine");
+        // Su una riga sola: i byte della riga (fine mai prima dell'inizio).
+        e.reveal_block(0, 1, 0, 3);
+        assert_eq!(e.buf.selected_text(), "no");
+        e.reveal_block(0, 2, 0, 1);
+        assert!(!e.buf.has_sel());
+    }
 
     #[test]
     fn format_is_one_undo_step_and_keeps_cursor() {

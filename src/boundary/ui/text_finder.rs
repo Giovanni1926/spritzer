@@ -5,6 +5,8 @@
 //! l'occorrenza evidenziata, «non salvato» per i documenti in memoria), riquadro di anteprima in
 //! basso, riga di stato (file verificati, «indice in costruzione: ricerca completa ma più lenta»,
 //! «regex non valida» in rosso). `Invio` o doppio click aprono il risultato, `Esc` chiude.
+//! Snippet su più righe: [`TextFinder::paste`] incolla nella query tutto il testo, `Maiusc+Invio`
+//! aggiunge un a capo; il campo resta di una riga e mostra gli a capo come «↵».
 //!
 //! Solo disegno e input: la ricerca la fa `control/app/text_finder_glue.rs`.
 //! Ondata 1, agente 1h.
@@ -332,10 +334,30 @@ impl TextFinder {
         TextFinderEvent::Search
     }
 
-    /// Tasto (anche `Alt+C`/`Alt+W`/`Alt+R`, `Tab` fra i campi).
-    pub fn key(&mut self, vk: u16, ctrl: bool, alt: bool, _shift: bool) -> TextFinderEvent {
+    /// Incolla in fondo al campo con la tastiera: nella query tutto il testo (a capo ridotti a
+    /// `\n`, senza quelli in coda), nel filtro la prima riga.
+    pub fn paste(&mut self, text: &str) -> TextFinderEvent {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let text = text.trim_end_matches('\n');
+        let add: String = match self.focus {
+            Field::Query => text.chars().filter(|c| *c == '\n' || !c.is_control()).collect(),
+            Field::Filter => text.lines().next().unwrap_or("").chars().filter(|c| !c.is_control()).collect(),
+        };
+        if add.is_empty() {
+            return TextFinderEvent::None;
+        }
+        self.field_mut().push_str(&add);
+        TextFinderEvent::Search
+    }
+
+    /// Tasto (anche `Alt+C`/`Alt+W`/`Alt+R`, `Tab` fra i campi, `Maiusc+Invio` a capo nella query).
+    pub fn key(&mut self, vk: u16, ctrl: bool, alt: bool, shift: bool) -> TextFinderEvent {
         if alt && !ctrl && let Some(k) = toggle_key(vk) {
             return self.toggle(k);
+        }
+        if vk == VK_RETURN && shift && !ctrl && self.focus == Field::Query {
+            self.query.push('\n');
+            return TextFinderEvent::Search;
         }
         match vk {
             VK_ESCAPE => TextFinderEvent::Close,
@@ -493,7 +515,7 @@ impl TextFinder {
         d.outline(p.x, p.y, p.w, p.h, hex(t.surface), 1.0);
 
         // Campi.
-        self.draw_field(d, t, g.query, &self.query, tr("Cerca nei file…"), self.focus == Field::Query);
+        self.draw_field(d, t, g.query, &self.query.replace('\n', " ↵ "), tr("Cerca nei file…"), self.focus == Field::Query);
         self.draw_field(d, t, g.filter, &self.filter, tr("Filtro file (*.rs, src/)"), self.focus == Field::Filter);
         draw_toggles(d, t, &g.toggles, self.opts);
         d.icon("✕", g.close.x + 5.0, g.close.y + 3.0, 20.0, 24.0, hex(t.muted));
@@ -631,7 +653,7 @@ mod tests {
 
     fn found(path: &str, line: u32, text: &str, start: u32, end: u32) -> Found {
         Found {
-            hit: Hit { origin: Origin::Disk(path.into()), line, start, end, line_text: text.into(), line_offset: 0 },
+            hit: Hit { origin: Origin::Disk(path.into()), line, start, end, line_text: text.into(), line_offset: 0, block_end: None },
             def: None,
         }
     }
@@ -662,7 +684,7 @@ mod tests {
         assert_eq!(f.rows.iter().filter(|r| matches!(r, Row::Header(_))).count(), 3);
         // Stesso nome ma documento non salvato: gruppo distinto.
         f.push(batch(vec![Found {
-            hit: Hit { origin: Origin::Unsaved(PathBuf::from("src/a.rs")), line: 0, start: 0, end: 1, line_text: "x".into(), line_offset: 0 },
+            hit: Hit { origin: Origin::Unsaved(PathBuf::from("src/a.rs")), line: 0, start: 0, end: 1, line_text: "x".into(), line_offset: 0, block_end: None },
             def: None,
         }]));
         assert_eq!(f.groups.len(), 4);
@@ -713,7 +735,18 @@ mod tests {
         assert_eq!(f.char('\u{8}'), TextFinderEvent::Search);
         assert_eq!(f.query(), "ab");
         assert_eq!(f.char('\n'), TextFinderEvent::None);
+        // Snippet: incolla tutto nella query, Maiusc+Invio va a capo, Invio resta «apri».
+        assert_eq!(f.paste("cd\r\nef\r\n"), TextFinderEvent::Search);
+        assert_eq!(f.query(), "abcd\nef");
+        assert_eq!(f.key(VK_RETURN, false, false, true), TextFinderEvent::Search);
+        assert_eq!(f.query(), "abcd\nef\n");
+        assert_eq!(f.key(VK_RETURN, false, false, false), TextFinderEvent::None, "nessun risultato da aprire");
+        assert_eq!(f.paste(""), TextFinderEvent::None);
+        f.query = "ab".into();
         assert_eq!(f.key(VK_TAB, false, false, false), TextFinderEvent::Redraw);
+        assert_eq!(f.paste("*.rs\nsrc/"), TextFinderEvent::Search);
+        assert_eq!(f.filter(), "*.rs", "nel filtro solo la prima riga");
+        f.filter.clear();
         f.char('*');
         f.char('.');
         f.char('r');
@@ -759,7 +792,7 @@ mod tests {
 
     #[test]
     fn spans_follow_line_offset() {
-        let mut h = Hit { origin: Origin::Disk("a".into()), line: 0, start: 10, end: 13, line_text: "xx foo yy".into(), line_offset: 7 };
+        let mut h = Hit { origin: Origin::Disk("a".into()), line: 0, start: 10, end: 13, line_text: "xx foo yy".into(), line_offset: 7, block_end: None };
         assert_eq!(hit_span(&h), (3, 6));
         // Fuori limiti: si limita al testo.
         h.start = 100;
