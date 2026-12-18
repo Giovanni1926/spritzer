@@ -261,6 +261,9 @@ impl App {
         if p == Page::Sql {
             self.sql_selected();
         }
+        if p.general() {
+            self.general_open_for_search(p);
+        }
     }
 
     /// «Nuova», «Duplica», «Elimina» dell'elenco.
@@ -345,6 +348,9 @@ impl App {
             self.conn_select(p, Sel::of(k));
         }
         self.cui_mut(p).list.scroll = 0.0;
+        if p.general() {
+            self.general_open_for_search(p);
+        }
         self.conn_reveal(p);
     }
 
@@ -644,7 +650,9 @@ impl App {
         let rect = self.settings_rect();
         let (lr, _, footer) = areas(rect);
         let (rows, list_lay, items, form_lay) = self.conn_layouts(p);
+        let query = if p.general() { self.cui(p).list.search.text.clone() } else { String::new() };
         let mut form = std::mem::take(&mut self.cui_mut(p).form);
+        form.highlight = query;
         {
             let r = &self.renderer;
             form.prepare(&form_lay, &|s: &str| r.ui_text_width(s));
