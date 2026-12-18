@@ -5,6 +5,7 @@
 
 use super::form::{self, EditKey, LineEdit, Style};
 use super::icons::Icon;
+use super::scrollbar::{Bar, Hit};
 use crate::boundary::platform::gfx::{Draw, Font, hex};
 use crate::entity::i18n::tr;
 use crate::entity::layout::Rect;
@@ -95,6 +96,9 @@ fn wrap(text: &str, w: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
     lines
 }
 
+/// Zona sensibile della scrollbar.
+const BAR: f32 = 10.0;
+
 /// Geometria della colonna.
 #[derive(Clone, Debug, Default)]
 pub struct ListLayout {
@@ -124,6 +128,11 @@ impl ListLayout {
 
     fn max_scroll(&self) -> f32 {
         (self.content_h - self.view.h).max(0.0)
+    }
+
+    /// Scrollbar verticale dell'elenco (se le righe eccedono l'area).
+    pub fn bar(&self, scroll: f32) -> Option<Bar> {
+        Bar::new(true, Rect::new(self.view.x + self.view.w - BAR, self.view.y, BAR, self.view.h), self.view.h, self.max_scroll(), scroll)
     }
 }
 
@@ -173,6 +182,8 @@ pub struct ListState {
     pub hover: Option<Part>,
     /// Le voci si aggiungono, duplicano ed eliminano (Ctrl+N, Ctrl+D, Canc).
     pub editable: bool,
+    /// Pollice della scrollbar afferrato: scarto del mouse dall'inizio del pollice.
+    thumb: Option<f32>,
 }
 
 impl ListState {
@@ -236,6 +247,16 @@ impl ListState {
 
     /// Click nella colonna.
     pub fn click(&mut self, rows: &[Row], lay: &ListLayout, x: f32, y: f32, double: bool, measure: &dyn Fn(&str) -> f32) -> ListAct {
+        // Scrollbar: sul pollice si afferra (poi `drag_to`), sulla traccia si scorre di una pagina.
+        if let Some(bar) = lay.bar(self.scroll)
+            && let Some(hit) = bar.press(x, y)
+        {
+            match hit {
+                Hit::Thumb { off } => self.thumb = Some(off),
+                Hit::Track { forward } => self.scroll = bar.page(forward),
+            }
+            return ListAct::None;
+        }
         match lay.hit(rows, x, y) {
             Some(Part::Search) => {
                 let p = form::caret_at(&self.search.text, x - lay.search.x - 28.0, measure);
@@ -255,6 +276,28 @@ impl ListState {
             Some(Part::Delete) => ListAct::Delete(self.sel),
             None => ListAct::None,
         }
+    }
+
+    /// Trascinamento del pollice col mouse in `y`; `true` se lo scorrimento è cambiato.
+    /// Da chiamare dal movimento del mouse in src/control/app/conn_editor.rs (non ancora collegato).
+    #[allow(dead_code)]
+    pub fn drag_to(&mut self, lay: &ListLayout, y: f32) -> bool {
+        let (Some(off), Some(bar)) = (self.thumb, lay.bar(self.scroll)) else { return false };
+        let v = bar.drag(off, 0.0, y);
+        let changed = v != self.scroll;
+        self.scroll = v;
+        changed
+    }
+
+    /// Rilascio del tasto: lascia il pollice (da collegare come `drag_to`).
+    #[allow(dead_code)]
+    pub fn mouse_up(&mut self) {
+        self.thumb = None;
+    }
+
+    #[allow(dead_code)]
+    pub fn dragging(&self) -> bool {
+        self.thumb.is_some()
     }
 
     pub fn wheel(&mut self, lay: &ListLayout, delta: i32) {
@@ -361,10 +404,8 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
         }
     }
     d.pop_clip();
-    if lay.content_h > v.h {
-        let th = (v.h * v.h / lay.content_h).max(20.0);
-        let ty = v.y + (v.h - th) * (st.scroll / lay.max_scroll()).clamp(0.0, 1.0);
-        d.fill_round(v.x + v.w - 5.0, ty, 3.0, th, 1.5, hex(t.surface));
+    if let Some(bar) = lay.bar(st.scroll) {
+        bar.draw(d, t, None);
     }
     // Pulsanti.
     for (p, r) in &lay.buttons {
@@ -446,6 +487,20 @@ mod tests {
         assert_eq!(st.click(&r, &lay, header.x + 5.0, header.y + 5.0, false, &m), ListAct::None);
         let (_, add) = lay.buttons[0];
         assert_eq!(st.click(&r, &lay, add.x + 2.0, add.y + 2.0, false, &m), ListAct::Add);
+        // Scrollbar: pagina sulla traccia, pollice trascinabile.
+        let bar = lay.bar(0.0).expect("l'elenco eccede l'area");
+        let track = bar.track;
+        assert_eq!(st.click(&r, &lay, track.x + 2.0, track.y + track.h - 2.0, false, &m), ListAct::None);
+        assert!(st.scroll > 0.0 && !st.dragging());
+        st.scroll = 0.0;
+        let th = bar.thumb();
+        assert_eq!(st.click(&r, &lay, th.x + 2.0, th.y + 2.0, false, &m), ListAct::None);
+        assert!(st.dragging());
+        assert!(st.drag_to(&lay, th.y + 2.0 + 30.0));
+        assert!(st.scroll > 0.0 && st.scroll <= lay.max_scroll());
+        st.mouse_up();
+        assert!(!st.dragging() && !st.drag_to(&lay, 0.0));
+        st.scroll = 0.0;
         st.sel = 5;
         st.reveal(&r, &lay);
         let i = r.iter().position(|x| x.key() == Some(5)).unwrap();

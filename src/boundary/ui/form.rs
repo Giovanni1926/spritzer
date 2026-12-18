@@ -26,6 +26,7 @@
 
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, Font, hex};
+use super::scrollbar::{Bar, Hit};
 use crate::entity::i18n::tr;
 use crate::entity::layout::Rect;
 use crate::entity::theme::Theme;
@@ -542,6 +543,11 @@ impl Layout {
     pub fn max_scroll(&self) -> f32 {
         (self.content_h - self.view.h).max(0.0)
     }
+
+    /// Scrollbar verticale del modulo (se il contenuto eccede l'area).
+    pub fn bar(&self, scroll: f32) -> Option<Bar> {
+        Bar::new(true, Rect::new(self.view.x + self.view.w - 10.0, self.view.y, 10.0, self.view.h), self.view.h, self.max_scroll(), scroll)
+    }
 }
 
 /// Larghezza di un pulsante con l'etichetta.
@@ -685,6 +691,8 @@ pub struct FormState {
     pub scroll: f32,
     pub hover: Option<Part>,
     drag: bool,
+    /// Pollice della scrollbar afferrato: scarto del mouse dall'inizio del pollice.
+    thumb: Option<f32>,
 }
 
 impl FormState {
@@ -902,6 +910,17 @@ impl FormState {
     /// Click sinistro nel modulo.
     #[allow(clippy::too_many_arguments)]
     pub fn click(&mut self, items: &[Item], lay: &Layout, x: f32, y: f32, shift: bool, double: bool, apply: &mut Apply, measure: &dyn Fn(&str) -> f32) -> Act {
+        // Scrollbar: sul pollice si trascina (nel `hover` dei movimenti), sulla traccia si scorre
+        // di una pagina; il campo in modifica resta com'è.
+        if let Some(bar) = lay.bar(self.scroll)
+            && let Some(hit) = bar.press(x, y)
+        {
+            match hit {
+                Hit::Thumb { off } => self.thumb = Some(off),
+                Hit::Track { forward } => self.scroll = bar.page(forward),
+            }
+            return Act::None;
+        }
         let hit = lay.hit(x, y);
         // Click nel campo già in modifica: caret, selezione, parola.
         if let (Some((id, x0)), Some(Part::Input(h))) = (self.text_x(lay), hit)
@@ -971,10 +990,11 @@ impl FormState {
 
     pub fn mouse_up(&mut self) {
         self.drag = false;
+        self.thumb = None;
     }
 
     pub fn dragging(&self) -> bool {
-        self.drag
+        self.drag || self.thumb.is_some()
     }
 
     /// Rotella: scorre il modulo.
@@ -1000,6 +1020,13 @@ impl FormState {
 
     /// Parte sotto il mouse; `true` se è cambiata.
     pub fn hover(&mut self, lay: &Layout, x: f32, y: f32) -> bool {
+        // Pollice afferrato: i movimenti scorrono il modulo.
+        if let (Some(off), Some(bar)) = (self.thumb, lay.bar(self.scroll)) {
+            let v = bar.drag(off, x, y);
+            let changed = v != self.scroll;
+            self.scroll = v;
+            return changed;
+        }
         let h = lay.hit(x, y);
         let changed = h != self.hover;
         self.hover = h;
@@ -1103,10 +1130,8 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
     }
     d.pop_clip();
     // Barra di scorrimento.
-    if lay.content_h > v.h {
-        let th = (v.h * v.h / lay.content_h).max(24.0);
-        let ty = v.y + (v.h - th) * (st.scroll / lay.max_scroll()).clamp(0.0, 1.0);
-        d.fill_round(v.x + v.w - 6.0, ty, 4.0, th, 2.0, hex(t.surface));
+    if let Some(bar) = lay.bar(st.scroll) {
+        bar.draw(d, t, None);
     }
 }
 
@@ -1415,6 +1440,23 @@ mod tests {
         assert!(st.scroll > 0.0);
         st.wheel(&lay, -1000);
         assert!(st.scroll <= lay.max_scroll());
+        // Scrollbar: il pollice afferrato segue i movimenti (il tasto non seleziona nei campi).
+        st.scroll = 0.0;
+        let bar = lay.bar(0.0).expect("il modulo eccede l'area");
+        let th = bar.thumb();
+        assert_eq!(st.click(&it, &lay, th.x + 2.0, th.y + 2.0, false, false, &mut ok, &m), Act::None);
+        assert!(st.dragging());
+        assert!(st.hover(&lay, th.x + 2.0, th.y + 2.0 + 40.0));
+        assert!(st.scroll > 0.0 && st.scroll <= lay.max_scroll());
+        st.mouse_up();
+        assert!(!st.dragging());
+        let before = st.scroll;
+        assert!(!st.hover(&lay, 500.0, 500.0) || st.scroll == before);
+        // Click sulla traccia sotto il pollice: una pagina avanti.
+        st.scroll = 0.0;
+        let tr = bar.track;
+        st.click(&it, &lay, tr.x + 2.0, tr.y + tr.h - 2.0, false, false, &mut ok, &m);
+        assert!(st.scroll > 0.0 && !st.dragging());
     }
 
     #[test]
