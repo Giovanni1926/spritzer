@@ -15,6 +15,7 @@ use super::sql_panel::{self, SqlPanel};
 use super::preview::Preview;
 use crate::entity::text::search::{MAX_MATCHES, Opts, Searcher};
 use crate::entity::text::syntax::{self, Lang, State};
+use crate::entity::text::encoding::{self, Encoding};
 use crate::entity::layout::Rect;
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, hex};
@@ -156,6 +157,8 @@ pub struct Geo {
     /// Pollici di scorrimento: (cursore della barra verticale, di quella orizzontale).
     pub vthumb: Option<Rect>,
     pub hthumb: Option<Rect>,
+    /// Etichetta della codifica nella barra di stato (click = menu delle codifiche).
+    pub enc: Rect,
 }
 
 /// Rettangolo vuoto.
@@ -166,14 +169,14 @@ pub fn zero() -> Rect {
 impl Default for Geo {
     fn default() -> Self {
         let z = zero();
-        Self { text: z, gutter: 0.0, line_h: 0.0, cw: 0.0, pt: 0.0, ch: 0.0, preview: z, find: z, max_x: 0.0, max_y: 0.0, vthumb: None, hthumb: None }
+        Self { text: z, gutter: 0.0, line_h: 0.0, cw: 0.0, pt: 0.0, ch: 0.0, preview: z, find: z, max_x: 0.0, max_y: 0.0, vthumb: None, hthumb: None, enc: z }
     }
 }
 
 pub struct Editor {
     pub path: PathBuf,
     crlf: bool,
-    bom: bool,
+    encoding: Encoding,
     pub lang: Lang,
     pub buf: Buffer,
     pub mode: Mode,
@@ -213,8 +216,8 @@ pub struct Editor {
     pub console: Option<crate::entity::console::Console>,
 }
 
-/// Legge il file e lo valida: (testo, aveva CRLF, aveva BOM).
-pub fn load_text(path: &Path) -> Result<(String, bool, bool), String> {
+/// Byte del file, entro il limite di dimensione.
+fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
     let meta = std::fs::metadata(path).map_err(|e| crate::entity::i18n::fill("Impossibile leggere il file:\n{}", &[&e.to_string()]))?;
     if meta.len() > MAX_SIZE {
         return Err(crate::entity::i18n::fill(
@@ -222,17 +225,17 @@ pub fn load_text(path: &Path) -> Result<(String, bool, bool), String> {
             &[&format!("{:.1}", meta.len() as f64 / 1048576.0)],
         ));
     }
-    let bytes = std::fs::read(path).map_err(|e| crate::entity::i18n::fill("Impossibile leggere il file:\n{}", &[&e.to_string()]))?;
-    if bytes[..bytes.len().min(8000)].contains(&0) {
-        return Err("Il file sembra binario: non può essere aperto nell'editor.".into());
-    }
-    let (body, bom) = match bytes.strip_prefix(b"\xEF\xBB\xBF") {
-        Some(rest) => (rest, true),
-        None => (&bytes[..], false),
-    };
-    let text = String::from_utf8(body.to_vec()).map_err(|_| "Il file non è testo UTF-8: non può essere aperto nell'editor.".to_string())?;
+    std::fs::read(path).map_err(|e| crate::entity::i18n::fill("Impossibile leggere il file:\n{}", &[&e.to_string()]))
+}
+
+/// Legge il file e ne riconosce la codifica (`default` se non ha BOM e non è UTF-8 valido):
+/// (testo, aveva CRLF, codifica).
+pub fn load_text(path: &Path, default: Encoding) -> Result<(String, bool, Encoding), String> {
+    let bytes = read_bytes(path)?;
+    let (text, enc) = encoding::detect_decode(&bytes, default)
+        .map_err(|_| crate::entity::i18n::tr("Il file sembra binario: non può essere aperto nell'editor.").to_string())?;
     let crlf = text.contains("\r\n");
-    Ok((text, crlf, bom))
+    Ok((text, crlf, enc))
 }
 
 /// Testo dell'editor (fine riga qualsiasi) → testo da salvare con le fine riga originali.
@@ -273,13 +276,14 @@ pub fn clipboard_set(text: &str) {
 }
 
 impl Editor {
-    pub fn open(path: &Path) -> Result<Editor, String> {
-        let (text, crlf, bom) = load_text(path)?;
+    /// Apre `path`; `default` è la codifica dei file senza BOM che non sono UTF-8 valido.
+    pub fn open(path: &Path, default: Encoding) -> Result<Editor, String> {
+        let (text, crlf, encoding) = load_text(path, default)?;
         let lang = Lang::from_path(path);
         Ok(Editor {
             path: path.to_path_buf(),
             crlf,
-            bom,
+            encoding,
             lang,
             unit: indent_unit(&text),
             buf: Buffer::new(&text),
@@ -400,7 +404,7 @@ impl Editor {
         Editor {
             path: PathBuf::new(),
             crlf: false,
-            bom: false,
+            encoding: Encoding::Utf8,
             lang,
             unit: "  ".into(),
             buf: Buffer::new(text),
@@ -468,13 +472,64 @@ impl Editor {
     pub fn save(&mut self) -> Result<(), String> {
         self.commit_form();
         let text = normalize_eol(&self.buf.text(), self.crlf);
-        let mut bytes = Vec::with_capacity(text.len() + 3);
-        if self.bom {
-            bytes.extend_from_slice(b"\xEF\xBB\xBF");
-        }
-        bytes.extend_from_slice(text.as_bytes());
+        let bytes = match encoding::encode(&text, self.encoding) {
+            Ok(b) => b,
+            Err(u) => {
+                // Il messaggio è nella barra di stato: l'errore vuoto dice a chi chiama di non ripeterlo.
+                self.note = Some((
+                    crate::entity::i18n::fill(
+                        "Il carattere «{}» (riga {}) non esiste in {}: usa «Salva con codifica…» e scegli UTF-8",
+                        &[&u.ch.to_string(), &u.line.to_string(), self.encoding.label()],
+                    ),
+                    true,
+                ));
+                return Err(String::new());
+            }
+        };
         write_atomic(&self.path, &bytes).map_err(|e| crate::entity::i18n::fill("Salvataggio non riuscito:\n{}", &[&e.to_string()]))?;
         self.buf.mark_saved();
+        Ok(())
+    }
+
+    /// Il menu delle codifiche ha senso: file vero sul disco, modificabile.
+    pub fn encoding_menu_enabled(&self) -> bool {
+        !self.readonly && self.console.is_none() && !self.path.as_os_str().is_empty()
+    }
+
+    /// Il punto è sull'etichetta della codifica nella barra di stato.
+    pub fn over_encoding(&self, x: f32, y: f32) -> bool {
+        self.geo.enc.w > 0.0 && self.geo.enc.contains(x, y)
+    }
+
+    /// Codifica con cui il file è stato letto e sarà salvato.
+    pub fn encoding(&self) -> Encoding {
+        self.encoding
+    }
+
+    /// «Salva con codifica»: cambia la codifica e salva subito; se non riesce la codifica resta
+    /// quella di prima (errore vuoto = messaggio già nella barra di stato).
+    pub fn save_with(&mut self, enc: Encoding) -> Result<(), String> {
+        let old = std::mem::replace(&mut self.encoding, enc);
+        self.save().inspect_err(|_| self.encoding = old)
+    }
+
+    /// «Riapri con codifica»: rilegge i byte dal disco decodificandoli con `enc` (le modifiche
+    /// non salvate si perdono; chi chiama chiede conferma). Il caret resta dov'era, se c'è.
+    pub fn reopen_with(&mut self, enc: Encoding) -> Result<(), String> {
+        let bytes = read_bytes(&self.path)?;
+        let text = encoding::decode_as(&bytes, enc);
+        let view = self.view_state();
+        self.encoding = enc;
+        self.crlf = text.contains("\r\n");
+        self.unit = indent_unit(&text);
+        self.buf = Buffer::new(&text);
+        self.states.clear();
+        self.max_cols = (u64::MAX, 0);
+        self.preview_version = u64::MAX;
+        self.form = None;
+        self.find = None;
+        self.note = None;
+        self.set_view_state(&view);
         Ok(())
     }
 
@@ -1411,7 +1466,8 @@ impl Editor {
         }
     }
 
-    fn draw_status(&self, d: &mut Draw, s: Rect, t: &Theme) {
+    fn draw_status(&mut self, d: &mut Draw, s: Rect, t: &Theme) {
+        self.geo.enc = zero();
         d.fill(s.x, s.y, s.w, s.h, hex(t.mantle));
         d.fill(s.x, s.y, s.w, 1.0, hex(t.surface));
         if self.mode == Mode::Form {
@@ -1441,15 +1497,23 @@ impl Editor {
         } else if self.editing() {
             d.ui_text(&left, s.x + 12.0, s.y + 3.0, s.w / 2.0, s.h, hex(t.muted));
         }
-        let right = format!(
-            "{}  ·  {}  ·  {}  ·  {}",
-            self.lang.label(),
-            if self.bom { "UTF-8 BOM" } else { "UTF-8" },
+        let tail = format!(
+            "  ·  {}  ·  {}",
             if self.crlf { "CRLF" } else { "LF" },
             if self.unit == "\t" { "Tab" } else { crate::entity::i18n::tr("Spazi: 4") }
         );
-        let w = d.r.ui_text_width(&right);
-        d.ui_text(&right, s.x + s.w - w - 12.0, s.y + 3.0, w + 4.0, s.h, hex(t.muted));
+        let head = format!("{}  ·  ", self.lang.label());
+        let enc = self.encoding.label();
+        let (hw, ew, tw) = (d.r.ui_text_width(&head), d.r.ui_text_width(enc), d.r.ui_text_width(&tail));
+        let x0 = s.x + s.w - (hw + ew + tw) - 12.0;
+        d.ui_text(&head, x0, s.y + 3.0, hw + 4.0, s.h, hex(t.muted));
+        let ex = x0 + hw;
+        let menu = self.encoding_menu_enabled();
+        d.ui_text(enc, ex, s.y + 3.0, ew + 4.0, s.h, hex(if menu { t.fg } else { t.muted }));
+        if menu {
+            self.geo.enc = Rect::new(ex - 3.0, s.y, ew + 6.0, s.h);
+        }
+        d.ui_text(&tail, ex + ew, s.y + 3.0, tw + 4.0, s.h, hex(t.muted));
     }
 
     fn draw_text(&mut self, d: &mut Draw, area: Rect, t: &Theme, focused: bool, hover: Option<(f32, f32)>, zoom: f32) {
@@ -1769,19 +1833,21 @@ mod tests {
 
     #[test]
     fn load_rejects_binary_and_keeps_bom() {
+        let d = Encoding::fallback_default();
         let dir = std::env::temp_dir().join(format!("spritzer-ed-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let bin = dir.join("x.bin");
         std::fs::write(&bin, b"ab\0cd").unwrap();
-        assert!(load_text(&bin).is_err());
+        assert!(load_text(&bin, d).is_err());
         let latin = dir.join("l.txt");
         std::fs::write(&latin, b"caf\xe8").unwrap();
-        assert!(load_text(&latin).is_err());
+        let (text, _, enc) = load_text(&latin, d).unwrap();
+        assert_eq!((text.as_str(), enc), ("caf\u{e8}", d));
         let txt = dir.join("t.txt");
         std::fs::write(&txt, b"\xEF\xBB\xBFciao\r\nmondo").unwrap();
-        let (text, crlf, bom) = load_text(&txt).unwrap();
+        let (text, crlf, enc) = load_text(&txt, d).unwrap();
         assert_eq!(text, "ciao\r\nmondo");
-        assert!(crlf && bom);
+        assert!(crlf && enc == Encoding::Utf8Bom);
         write_atomic(&txt, b"nuovo").unwrap();
         assert_eq!(std::fs::read(&txt).unwrap(), b"nuovo");
         let _ = std::fs::remove_dir_all(&dir);
@@ -1793,7 +1859,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("a.rs");
         std::fs::write(&p, b"\xEF\xBB\xBFfn a() {}\r\n").unwrap();
-        let mut e = Editor::open(&p).unwrap();
+        let mut e = Editor::open(&p, Encoding::fallback_default()).unwrap();
         assert_eq!(e.lang, Lang::Rust);
         e.buf.move_to(Pos::new(1, 0), false);
         e.buf.insert("// x", EditKind::Type);
@@ -1801,6 +1867,65 @@ mod tests {
         e.save().unwrap();
         assert!(!e.modified());
         assert_eq!(std::fs::read(&p).unwrap(), b"\xEF\xBB\xBFfn a() {}\r\n// x");
+        // Un file Windows-1252 si riapre e si salva nella stessa codifica.
+        let l = dir.join("l.txt");
+        std::fs::write(&l, b"caf\xe8").unwrap();
+        let mut e = Editor::open(&l, Encoding::fallback_default()).unwrap();
+        assert_eq!(e.encoding().label(), "Windows-1252");
+        assert_eq!(e.buf.text(), "caf\u{e8}");
+        e.buf.move_to(Pos::new(0, e.buf.lines[0].len()), false);
+        e.buf.insert(" \u{e0}", EditKind::Type);
+        e.save().unwrap();
+        assert_eq!(std::fs::read(&l).unwrap(), b"caf\xe8 \xe0");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn utf16_roundtrip_and_unmappable() {
+        let dir = std::env::temp_dir().join(format!("spritzer-ed-enc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("u.txt");
+        std::fs::write(&p, b"\xFF\xFEa\0\xe8\0").unwrap();
+        let mut e = Editor::open(&p, Encoding::fallback_default()).unwrap();
+        assert_eq!(e.encoding(), Encoding::Utf16Le);
+        assert_eq!(e.buf.text(), "a\u{e8}");
+        e.buf.move_to(Pos::new(0, e.buf.lines[0].len()), false);
+        e.buf.insert("\u{142}", EditKind::Type);
+        e.save().unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), b"\xFF\xFEa\0\xe8\0\x42\x01");
+        // In Windows-1252 «ł» non esiste: niente salvataggio, file intatto, codifica di prima.
+        e.buf.insert("x", EditKind::Type);
+        let err = e.save_with(Encoding::fallback_default()).unwrap_err();
+        assert!(err.is_empty());
+        assert_eq!(e.encoding(), Encoding::Utf16Le);
+        let (msg, is_err) = e.note.clone().unwrap();
+        assert!(is_err && msg.contains('\u{142}') && msg.contains("riga 1") && msg.contains("Windows-1252"), "{msg}");
+        assert!(e.modified());
+        assert_eq!(std::fs::read(&p).unwrap(), b"\xFF\xFEa\0\xe8\0\x42\x01");
+        // «Salva con codifica» UTF-8.
+        e.save_with(Encoding::Utf8).unwrap();
+        assert_eq!(e.encoding(), Encoding::Utf8);
+        assert_eq!(std::fs::read(&p).unwrap(), "a\u{e8}\u{142}x".as_bytes());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reopen_with_other_encoding() {
+        let dir = std::env::temp_dir().join(format!("spritzer-ed-reopen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("r.txt");
+        // «é» in UTF-8 letto come Windows-1252 diventa «Ã©».
+        std::fs::write(&p, "caf\u{e9}\r\n".as_bytes()).unwrap();
+        let mut e = Editor::open(&p, Encoding::fallback_default()).unwrap();
+        assert_eq!(e.encoding(), Encoding::Utf8);
+        e.buf.insert("zzz", EditKind::Type);
+        e.reopen_with(Encoding::fallback_default()).unwrap();
+        assert_eq!(e.encoding(), Encoding::fallback_default());
+        assert_eq!(e.buf.text(), "caf\u{c3}\u{a9}\n");
+        assert!(e.crlf);
+        assert!(!e.modified());
+        e.reopen_with(Encoding::Utf8).unwrap();
+        assert_eq!(e.buf.text(), "caf\u{e9}\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1810,7 +1935,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("k.txt");
         std::fs::write(&p, "\tuno").unwrap();
-        let mut e = Editor::open(&p).unwrap();
+        let mut e = Editor::open(&p, Encoding::fallback_default()).unwrap();
         assert_eq!(e.unit, "\t");
         assert_eq!(e.key(0x41, false, false, false), KeyOut::Char);
         assert_eq!(e.key(0x42, true, false, false), KeyOut::Pass, "Ctrl+B resta al prefix");

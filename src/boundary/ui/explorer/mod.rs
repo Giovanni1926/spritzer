@@ -79,6 +79,10 @@ const STRIP_GAP: f32 = 2.0;
 const STRIP_MORE_W: f32 = 48.0;
 /// Id delle voci del menu «» N» (più l'indice della tab), lontani da quelli di Modulo e SQL.
 const TAB_MENU_ID: u32 = 0x7AB0_0000;
+/// Id del menu delle codifiche (barra di stato dell'editor): «Riapri con codifica» + indice in
+/// [`Encoding::all`](crate::entity::text::encoding::Encoding::all), «Salva con codifica» + `ENC_SAVE` + indice.
+const ENC_MENU_ID: u32 = 0x7AC0_0000;
+const ENC_SAVE: u32 = 0x100;
 
 /// Documento di una tab non a vista: lo stato resta intero (testo, annulla, vista, Modulo,
 /// pannello SQL e risultati); dell'editor si liberano solo le cache ([`Editor::park`]).
@@ -233,7 +237,10 @@ fn confirm_editor(win: Option<Window>, theme: &'static Theme, e: &mut Editor) ->
         return false;
     }
     if r == Answer::Yes && let Err(err) = e.save() {
-        message(win, theme, &err, MessageKind::Error);
+        // Errore vuoto: il motivo è già nella barra di stato dell'editor.
+        if !err.is_empty() {
+            message(win, theme, &err, MessageKind::Error);
+        }
         return false;
     }
     true
@@ -635,7 +642,7 @@ impl Explorer {
             self.activate_tab(i);
             return;
         }
-        if self.schema_menu(id) {
+        if self.schema_menu(id) || self.encoding_menu_chosen(id) {
             return;
         }
         let Some(e) = self.editor.as_mut() else { return };
@@ -1879,7 +1886,7 @@ impl Explorer {
             {
                 return Some(if p.clickable(x, y) { CursorKind::Hand } else { CursorKind::Arrow });
             }
-            if e.button_at(r, x, y).is_some() {
+            if e.button_at(r, x, y).is_some() || e.over_encoding(x, y) {
                 return Some(CursorKind::Hand);
             }
             if self.ctrl_link_cursor(x, y) {
@@ -1949,6 +1956,9 @@ impl Explorer {
             if let Some(e) = &self.editor {
                 if let Some((rect, text)) = e.sql.as_deref().and_then(|p| p.tooltip_at(x, y)) {
                     return Some((rect, tr(text).into()));
+                }
+                if e.over_encoding(x, y) {
+                    return Some((e.geo.enc, tr("Codifica del file: riapri o salva con un'altra codifica").into()));
                 }
                 let Some((b, rect)) = e.button_rect_at(r, x, y) else {
                     // Modulo dell'API explorer: i suoi pulsanti.
@@ -2108,6 +2118,12 @@ impl Explorer {
             }
             // Click sul testo: la tastiera torna all'editor.
             p.grid_focus = false;
+        }
+        if e.over_encoding(x, y) {
+            let r = e.geo.enc;
+            self.focus = true;
+            self.menu = Some((self.encoding_menu(), r.x, r.y));
+            return true;
         }
         if let Some(b) = e.button_at(er, x, y) {
             match b {
@@ -2610,7 +2626,7 @@ impl Explorer {
             self.push_tab(Doc::Image(ImageViewer::open(path)));
             return;
         }
-        match Editor::open(path) {
+        match Editor::open(path, self.default_encoding) {
             Ok(mut e) => {
                 e.root = Some(self.tree.root.clone()).filter(|r| !r.as_os_str().is_empty());
                 self.push_tab(Doc::Editor(Box::new(e)));
@@ -2660,9 +2676,66 @@ impl Explorer {
             self.save_console();
             return;
         }
-        if let Err(err) = e.save() {
+        if let Err(err) = e.save()
+            && !err.is_empty()
+        {
             message(self.win, self.theme, &err, MessageKind::Error);
         }
+    }
+
+    /// Menu delle codifiche (click sull'etichetta nella barra di stato dell'editor).
+    fn encoding_menu(&self) -> Menu {
+        use crate::entity::text::encoding::Encoding;
+        let cur = self.editor.as_ref().map(|e| e.encoding());
+        let list = |base: u32| -> Vec<MenuItem> {
+            Encoding::all()
+                .iter()
+                .enumerate()
+                .map(|(i, e)| {
+                    let label = if Some(*e) == cur { format!("{}  ✓", e.label()) } else { e.label().to_string() };
+                    MenuItem::new(base + i as u32, &label)
+                })
+                .collect()
+        };
+        Menu {
+            items: vec![
+                MenuItem::sub("Riapri con codifica", list(ENC_MENU_ID)),
+                MenuItem::sub("Salva con codifica", list(ENC_MENU_ID + ENC_SAVE)),
+            ],
+        }
+    }
+
+    /// Voce scelta nel menu delle codifiche. false = l'id non è di quel menu.
+    fn encoding_menu_chosen(&mut self, id: u32) -> bool {
+        use crate::entity::text::encoding::Encoding;
+        let Some(off) = id.checked_sub(ENC_MENU_ID).filter(|o| *o < 2 * ENC_SAVE) else { return false };
+        let (save, i) = (off >= ENC_SAVE, (off % ENC_SAVE) as usize);
+        let Some(&enc) = Encoding::all().get(i) else { return true };
+        let (win, theme) = (self.win, self.theme);
+        let Some(e) = self.editor.as_mut() else { return true };
+        if !e.encoding_menu_enabled() {
+            return true;
+        }
+        let res = if save {
+            e.save_with(enc)
+        } else {
+            e.commit_form();
+            if e.modified() {
+                let name = e.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let q = crate::entity::i18n::fill("«{}» è stato modificato: riaprendolo con {} le modifiche si perdono.\n\nContinuare?", &[&name, enc.label()]);
+                if message(win, theme, &q, MessageKind::YesNo) != Answer::Yes {
+                    return true;
+                }
+            }
+            e.reopen_with(enc)
+        };
+        if let Err(err) = res
+            && !err.is_empty()
+        {
+            message(win, theme, &err, MessageKind::Error);
+        }
+        self.focus = true;
+        true
     }
 
     // ---------- console momentanee ----------
@@ -2780,7 +2853,9 @@ impl Explorer {
         let Some(chosen) = w.save_file("Salva la console come file", &dir, &c.suggested_name()) else { return false };
         let path = c.save_target(Path::new(&chosen));
         if let Err(err) = e.save_as(&path) {
-            message(self.win, self.theme, &err, MessageKind::Error);
+            if !err.is_empty() {
+                message(self.win, self.theme, &err, MessageKind::Error);
+            }
             return false;
         }
         self.tree.refresh();
