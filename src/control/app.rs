@@ -41,6 +41,7 @@ mod finder_hooks;
 mod index_glue;
 mod index_queue_glue;
 mod conn_transfer;
+mod dock_glue;
 mod general_settings;
 mod git_glue;
 mod ime;
@@ -382,6 +383,8 @@ struct App {
     ssh_upload: ssh_upload::UploadState,
     /// Tooltip dei pulsanti (src/control/app/tooltip.rs).
     tip: tooltip::Tip,
+    /// Finestre con un documento staccato (src/control/app/dock_glue.rs).
+    dock: dock_glue::Dock,
     /// Periodo corrente del timer di auto-refresh delle sessioni SQL (`None` = fermo).
     sql_mon_ms: Option<u32>,
 }
@@ -465,6 +468,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             ime: None,
             subs: subagent_glue::SubState::default(),
             tip: tooltip::Tip::default(),
+            dock: Default::default(),
             ssh_upload: ssh_upload::UploadState::default(),
             sql_mon_ms: None,
         };
@@ -507,6 +511,32 @@ impl Handler for App {
     }
 
     fn handle(&mut self, ev: Event) -> Reply {
+        // Eventi delle finestre con un documento staccato (src/control/app/dock_glue.rs).
+        if let Some(r) = self.dock_route(&ev) {
+            return r;
+        }
+        // Eventi che possono cambiare i documenti staccati: si ridisegnano anche quelli.
+        let touch_docs = matches!(
+            ev,
+            Event::Wake(Wake::Sql | Wake::Api | Wake::Assets | Wake::Files)
+                | Event::Timer(FS_TIMER)
+                | Event::KeyDown { .. }
+                | Event::Char { .. }
+                | Event::MouseDown { .. }
+                | Event::MouseUp { .. }
+                | Event::Launch(_)
+        );
+        let reply = self.handle_main(ev);
+        self.dock_sync();
+        if touch_docs {
+            self.dock_invalidate();
+        }
+        reply
+    }
+}
+
+impl App {
+    fn handle_main(&mut self, ev: Event) -> Reply {
         match &ev {
             Event::KeyDown { mods, .. }
             | Event::KeyUp { mods, .. }
@@ -607,9 +637,13 @@ impl Handler for App {
                 self.relayout();
             }
             // Con l'editor attivo la tastiera resta all'editor (es. tornando con Alt+Tab).
-            Event::Focus(true) if !self.prefix && self.explorer.focus_editor() => self.sql_focus_back(),
+            Event::Focus(true) if !self.prefix && self.explorer.focus_editor() => {
+                self.explorer.caret_lost();
+                self.sql_focus_back();
+            }
             Event::Focus(gained) => {
                 if gained {
+                    self.explorer.caret_lost();
                     self.sql_focus_back();
                 }
                 if !gained {
@@ -740,6 +774,9 @@ impl Handler for App {
                     self.win.quit();
                 }
             }
+            // Spostamento della finestra principale: comportamento del sistema (le zone di
+            // rilascio valgono per le finestre staccate, dock_glue.rs).
+            Event::MoveStart | Event::Moving { .. } | Event::MoveEnd { .. } => return Reply::Default,
         }
         self.sync_sql_sessions_timer();
         Reply::Handled
@@ -1622,6 +1659,12 @@ impl App {
         }
         if let Some(target) = self.explorer.context_target(x, y) {
             self.open_menu(explorer::context_menu(&target), MenuCtx::Explorer(target), x, y);
+            return;
+        }
+        // Tab dei documenti dell'editor: Apri a lato, Chiudi (le voci tornano a `form_menu`).
+        if let Some((menu, mx, my)) = self.explorer.tab_context_menu(x, y) {
+            self.open_menu(menu, MenuCtx::ApiForm, mx, my);
+            self.invalidate();
             return;
         }
         // Risultati SQL: copia, esportazioni, viste (le voci tornano a `form_menu`).
@@ -2929,6 +2972,12 @@ impl App {
             self.invalidate();
             return true;
         }
+        // Esc annulla il trascinamento di una tab dei documenti (prima che si stacchi).
+        if vk == 0x1B && self.explorer.cancel_tab_drag() {
+            self.eat_char();
+            self.invalidate();
+            return true;
+        }
         let Mods { ctrl, alt, shift, meta } = self.mods;
         let chord = Chord { ctrl, alt, shift, win: meta, vk };
 
@@ -3061,11 +3110,11 @@ impl App {
             return true;
         }
         // Tab dei documenti del pannello dell'editor (`close-file-tab`, `next-file-tab`,
-        // `prev-file-tab`: Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab di default): solo con il pannello
-        // attivo; altrimenti gli stessi tasti vanno al terminale.
+        // `prev-file-tab`, `open-to-side`: Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+\ di default):
+        // solo con il pannello attivo; altrimenti gli stessi tasti vanno al terminale.
         if !self.prefix
             && self.explorer.focus_editor()
-            && let Some(a @ (Action::CloseFileTab | Action::NextFileTab | Action::PrevFileTab)) = self.keymap.direct(chord)
+            && let Some(a @ (Action::CloseFileTab | Action::NextFileTab | Action::PrevFileTab | Action::OpenToSide)) = self.keymap.direct(chord)
         {
             self.run_action(a);
             self.eat_char();
@@ -3123,7 +3172,7 @@ impl App {
         }
         // Scorciatoie dirette (copia/incolla, font, scrollback...). Quelle delle tab dei documenti
         // valgono solo con il pannello dell'editor attivo (sopra): qui il tasto va al terminale.
-        if let Some(a) = self.keymap.direct(chord).filter(|a| !matches!(a, Action::CloseFileTab | Action::NextFileTab | Action::PrevFileTab)) {
+        if let Some(a) = self.keymap.direct(chord).filter(|a| !matches!(a, Action::CloseFileTab | Action::NextFileTab | Action::PrevFileTab | Action::OpenToSide)) {
             self.run_action(a);
             self.eat_char();
             return true;
@@ -3314,6 +3363,10 @@ impl App {
             }
             Action::FindFile => self.open_file_finder(),
             Action::FindInFiles => self.open_text_finder(),
+            Action::OpenToSide => {
+                self.explorer.open_to_side();
+                self.relayout();
+            }
         }
     }
 
@@ -3703,6 +3756,8 @@ impl App {
         // Workspace aperti e attivo → indici di ricerca (src/control/app/index_glue.rs); costa
         // pochissimo se non è cambiato nulla.
         self.index_sync();
+        // Tema o font cambiati: anche le finestre dei documenti staccati (src/control/app/dock_glue.rs).
+        self.dock_look_changed();
         // Anteprima del tema mentre si scorre il menu dei temi (src/control/app/general_settings.rs).
         self.general_theme_preview();
         // Scheda del pannello impostazioni (src/control/app/conn_editor.rs): prima dei prestiti del frame.

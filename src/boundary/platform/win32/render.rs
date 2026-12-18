@@ -48,6 +48,14 @@ pub enum Font {
 /// Testo impaginato con `Renderer::text_layout`, da disegnare con `Draw::layout`.
 pub struct TextLayout(IDWriteTextLayout);
 
+/// Render target di una finestra secondaria (documento staccato), con pennello e bitmap sue.
+#[derive(Default)]
+struct Surface {
+    target: Option<ID2D1HwndRenderTarget>,
+    brush: Option<ID2D1SolidColorBrush>,
+    bitmaps: HashMap<usize, (Weak<Raster>, ID2D1Bitmap)>,
+}
+
 pub struct Renderer {
     factory: ID2D1Factory,
     dwrite: IDWriteFactory,
@@ -85,6 +93,11 @@ pub struct Renderer {
     /// Formati del font monospazio a dimensione arbitraria (anteprima Markdown, chiave:
     /// pt in quarti di punto + stile), indipendenti dalla dimensione del terminale.
     pt_formats: RefCell<HashMap<(u32, u8), IDWriteTextFormat>>,
+    /// Finestra del render target qui sopra (la principale: la prima disegnata).
+    main: Option<isize>,
+    /// Render target delle finestre secondarie, per maniglia: in `frame` si scambiano con quelli
+    /// qui sopra, così disegno e cache delle bitmap restano gli stessi.
+    others: HashMap<isize, Surface>,
 }
 
 /// Faccia del font monospazio di uno stile, con la cache carattere → glifo. I glifi del
@@ -196,6 +209,8 @@ impl Renderer {
             last_frame: None,
             bitmaps: RefCell::default(),
             pt_formats: RefCell::default(),
+            main: None,
+            others: HashMap::new(),
         };
         r.measure()?;
         Ok(r)
@@ -221,6 +236,10 @@ impl Renderer {
     pub fn set_dpi(&mut self, dpi: f32) -> Result<()> {
         self.dpi = dpi;
         if let Some(t) = &self.target {
+            unsafe { t.SetDpi(dpi, dpi) };
+        }
+        // Le finestre secondarie usano lo stesso DPI della principale.
+        for t in self.others.values().filter_map(|s| s.target.as_ref()) {
             unsafe { t.SetDpi(dpi, dpi) };
         }
         self.measure()
@@ -408,6 +427,41 @@ impl Renderer {
     }
 
     pub fn frame(&mut self, win: Window, bg: Color, draw: impl FnOnce(&mut Draw)) -> Result<()> {
+        let id = win.id();
+        let main = *self.main.get_or_insert(id);
+        if id == main {
+            return self.frame_here(win, bg, draw);
+        }
+        // Finestra secondaria: il suo target prende il posto di quello principale per il frame.
+        let mut s = self.others.remove(&id).unwrap_or_default();
+        self.swap_surface(&mut s);
+        let res = self.frame_here(win, bg, draw);
+        self.swap_surface(&mut s);
+        self.others.insert(id, s);
+        res
+    }
+
+    fn swap_surface(&mut self, s: &mut Surface) {
+        std::mem::swap(&mut self.target, &mut s.target);
+        std::mem::swap(&mut self.brush, &mut s.brush);
+        std::mem::swap(self.bitmaps.get_mut(), &mut s.bitmaps);
+    }
+
+    /// Nuova dimensione dell'area client della finestra `win` (principale o secondaria).
+    pub fn resize_window(&mut self, win: Window, w: u32, h: u32) {
+        if self.main.is_none_or(|m| m == win.id()) {
+            self.resize(w, h);
+        } else if let Some(t) = self.others.get(&win.id()).and_then(|s| s.target.as_ref()) {
+            let _ = unsafe { t.Resize(&D2D_SIZE_U { width: w, height: h }) };
+        }
+    }
+
+    /// Libera il render target di una finestra secondaria chiusa.
+    pub fn drop_window(&mut self, win: Window) {
+        self.others.remove(&win.id());
+    }
+
+    fn frame_here(&mut self, win: Window, bg: Color, draw: impl FnOnce(&mut Draw)) -> Result<()> {
         self.last_frame = Some(Instant::now());
         self.ensure_target(win.hwnd())?;
         let target = self.target.clone().unwrap();

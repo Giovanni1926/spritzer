@@ -74,6 +74,9 @@ pub enum Action {
     FindFile,
     /// Cerca nei file del workspace («Find in Path»).
     FindInFiles,
+    /// Sposta il documento a vista nell'altro gruppo del pannello dell'editor diviso in due
+    /// colonne, creandolo se serve («Apri a lato»; solo con il pannello attivo).
+    OpenToSide,
 }
 
 const NAMES: &[(&str, Action)] = &[
@@ -123,6 +126,7 @@ const NAMES: &[(&str, Action)] = &[
     ("prev-file-tab", Action::PrevFileTab),
     ("find-file", Action::FindFile),
     ("find-in-files", Action::FindInFiles),
+    ("open-to-side", Action::OpenToSide),
 ];
 
 impl Action {
@@ -376,6 +380,7 @@ impl Keymap {
             (Binding::Chord(Chord::new(true, false, false, b'W' as u16)), CloseFileTab),
             (Binding::Chord(Chord::new(true, false, false, 0x09)), NextFileTab),
             (Binding::Chord(Chord::new(true, false, true, 0x09)), PrevFileTab),
+            (Binding::Chord(Chord::new(true, false, false, 0xDC)), OpenToSide),
             cd(true, false, 0xBB, FontBigger),
             cd(true, false, 0xBD, FontSmaller),
             cd(true, false, b'0' as u16, FontReset),
@@ -606,6 +611,7 @@ mod tests {
         assert_eq!(d("Ctrl+W"), Some(Action::CloseFileTab));
         assert_eq!(d("Ctrl+Tab"), Some(Action::NextFileTab));
         assert_eq!(d("Ctrl+Shift+Tab"), Some(Action::PrevFileTab));
+        assert_eq!(d("Ctrl+\\"), Some(Action::OpenToSide));
         assert_eq!(Action::from_name("next-file-tab"), Some(Action::NextFileTab));
         assert_eq!(Action::CloseFileTab.name(), "close-file-tab");
         assert_eq!(k.hint(), "prefix: % \" split · frecce focus · w workspace · z zoom · x chiudi · o swap · [ copy mode · Spazio avvia · u consumo · s sidebar compr./espandi · S nascondi");

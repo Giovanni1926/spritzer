@@ -3,6 +3,7 @@
 //! apertura/attivazione/chiusura/ciclo, tab che stanno in una barra larga così (con il menu «» N»
 //! per le altre) e insieme delle tab ricordato da ogni workspace con il piano per riaprirlo.
 
+use crate::entity::geom::Rect;
 use crate::entity::workdoc::{DocKind, OpenDoc, path_within};
 use std::path::{Path, PathBuf};
 
@@ -144,6 +145,115 @@ impl Tabs {
         self.items.clear();
         self.active = None;
     }
+
+    /// Aggiunge `k` in fondo senza cambiare la tab attiva (attiva solo se non ce n'era una).
+    /// False se c'era già.
+    pub fn append(&mut self, k: TabKey) -> bool {
+        if self.position(&k).is_some() {
+            return false;
+        }
+        self.items.push(k);
+        if self.active.is_none() {
+            self.active = Some(self.items.len() - 1);
+        }
+        true
+    }
+
+    /// Sposta la tab `k` alla posizione `to` (in fondo se oltre), senza cambiare quale è attiva.
+    /// False se `k` non c'è.
+    pub fn move_to(&mut self, k: &TabKey, to: usize) -> bool {
+        let Some(from) = self.position(k) else { return false };
+        let active = self.active_key().cloned();
+        let key = self.items.remove(from);
+        let to = to.min(self.items.len());
+        self.items.insert(to, key);
+        self.active = active.and_then(|a| self.position(&a));
+        true
+    }
+}
+
+/// Sposta la tab attiva di `from` nell'altro gruppo `to` («Apri a lato»): in `from` diventa
+/// attiva la vicina (come chiudendola), in `to` la tab si apre dopo l'attiva e diventa attiva.
+/// Restituisce la chiave spostata (`None` se `from` è vuoto).
+pub fn move_active(from: &mut Tabs, to: &mut Tabs) -> Option<TabKey> {
+    let k = from.close(from.active()?)?;
+    to.open(k.clone());
+    Some(k)
+}
+
+/// Pannello dell'editor diviso in due gruppi affiancati: larghezza del divisore trascinabile e
+/// larghezza minima di ogni colonna (DIP).
+pub const SPLIT_DIVIDER_W: f32 = 6.0;
+pub const SPLIT_MIN_W: f32 = 260.0;
+
+/// Colonna sinistra, divisore e colonna destra del pannello `full` diviso: la sinistra prende
+/// la frazione `frac` dello spazio, con almeno [`SPLIT_MIN_W`] per colonna se ci stanno (in un
+/// pannello più stretto metà e metà).
+pub fn split_columns(full: Rect, frac: f32) -> (Rect, Rect, Rect) {
+    let avail = (full.w - SPLIT_DIVIDER_W).max(0.0);
+    let lw = if avail >= 2.0 * SPLIT_MIN_W { (avail * frac).clamp(SPLIT_MIN_W, avail - SPLIT_MIN_W) } else { avail * 0.5 };
+    let left = Rect::new(full.x, full.y, lw, full.h);
+    let div = Rect::new(full.x + lw, full.y, SPLIT_DIVIDER_W.min(full.w), full.h);
+    let right = Rect::new(full.x + lw + SPLIT_DIVIDER_W, full.y, avail - lw, full.h);
+    (left, div, right)
+}
+
+/// Frazione della colonna sinistra con il divisore trascinato al punto `x` del pannello `full`
+/// (fra 0.05 e 0.95; il minimo per colonna lo applica [`split_columns`]).
+pub fn split_frac_at(full: Rect, x: f32) -> f32 {
+    let avail = (full.w - SPLIT_DIVIDER_W).max(1.0);
+    ((x - full.x - SPLIT_DIVIDER_W / 2.0) / avail).clamp(0.05, 0.95)
+}
+
+/// Zona del pannello dell'editor su cui si rilascia una finestra staccata trascinata (docking
+/// col mouse): colonna sinistra o destra del pannello diviso, o tab nel gruppo attivo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropZone {
+    Left,
+    Center,
+    Right,
+}
+
+/// Parte della larghezza del pannello presa da ciascuna delle zone laterali.
+pub const DROP_SIDE_FRAC: f32 = 0.3;
+
+/// Le tre zone di rilascio del pannello `panel`, da sinistra: alte come il pannello, le laterali
+/// larghe [`DROP_SIDE_FRAC`] del pannello, la centrale il resto.
+pub fn drop_zones(panel: Rect) -> [(DropZone, Rect); 3] {
+    let side = panel.w * DROP_SIDE_FRAC;
+    [
+        (DropZone::Left, Rect::new(panel.x, panel.y, side, panel.h)),
+        (DropZone::Center, Rect::new(panel.x + side, panel.y, (panel.w - 2.0 * side).max(0.0), panel.h)),
+        (DropZone::Right, Rect::new(panel.x + panel.w - side, panel.y, side, panel.h)),
+    ]
+}
+
+/// Zona di rilascio del pannello `panel` sotto il punto (`None` fuori dal pannello).
+pub fn zone_at(panel: Rect, x: f32, y: f32) -> Option<DropZone> {
+    drop_zones(panel).into_iter().find(|(_, r)| r.contains(x, y)).map(|(z, _)| z)
+}
+
+/// Area che il documento occuperà rilasciandolo nella zona `z` del pannello `panel`: la metà
+/// sinistra o destra, o tutto il pannello (come tab).
+pub fn drop_preview(panel: Rect, z: DropZone) -> Rect {
+    let half = panel.w / 2.0;
+    match z {
+        DropZone::Left => Rect::new(panel.x, panel.y, half, panel.h),
+        DropZone::Right => Rect::new(panel.x + half, panel.y, panel.w - half, panel.h),
+        DropZone::Center => panel,
+    }
+}
+
+/// Distanza verticale (DIP) dalla barra delle tab oltre la quale una tab trascinata si stacca.
+pub const TEAR_OFF_DIST: f32 = 40.0;
+
+/// Una tab premuta nella barra `strip` e trascinata fino al punto (x, y) va staccata in una
+/// finestra: il punto è uscito dall'area client `client` della finestra, oppure si è allontanato
+/// in verticale dalla barra di più di [`TEAR_OFF_DIST`]. Muovendosi lungo la barra (anche sopra
+/// l'albero o i terminali, alla stessa altezza) la tab non si stacca: la regola non dipende dalla
+/// larghezza del pannello, che col documento staccato può cambiare o sparire.
+pub fn tears_off(strip: Rect, client: Rect, x: f32, y: f32) -> bool {
+    !client.contains(x, y) || y < strip.y - TEAR_OFF_DIST || y > strip.y + strip.h + TEAR_OFF_DIST
 }
 
 /// Tab di una barra che stanno in `avail` DIP (larghezze `widths`, `gap` fra una e l'altra):
@@ -351,5 +461,113 @@ mod tests {
         let (todo, act) = restore_plan(&[], &empty);
         assert!(todo.is_empty() && act.is_none());
         assert!(DocSet::default().is_empty());
+    }
+
+    #[test]
+    fn sposta_la_attiva_nell_altro_gruppo() {
+        let mut a = Tabs::default();
+        let mut b = Tabs::default();
+        for s in ["x", "y", "z"] {
+            a.open(k(s));
+        }
+        a.activate(1);
+        b.open(k("w"));
+        assert_eq!(move_active(&mut a, &mut b), Some(k("y")));
+        assert_eq!(names(&a), ["x", "z"]);
+        assert_eq!(a.active_key(), Some(&k("z")));
+        assert_eq!(names(&b), ["w", "y"]);
+        assert_eq!(b.active_key(), Some(&k("y")));
+        // Svuotato il gruppo, non resta nessuna attiva (il pannello torna a una colonna).
+        let mut c = Tabs::default();
+        c.open(k("solo"));
+        assert_eq!(move_active(&mut c, &mut b), Some(k("solo")));
+        assert!(c.is_empty() && c.active().is_none());
+        assert_eq!(move_active(&mut c, &mut b), None);
+        // Unione dei gruppi: in fondo, l'attiva resta.
+        let mut d = Tabs::default();
+        d.open(k("p"));
+        for key in b.items().to_vec() {
+            d.append(key);
+        }
+        assert!(!d.append(k("p")));
+        assert_eq!(names(&d), ["p", "w", "y", "solo"]);
+        assert_eq!(d.active_key(), Some(&k("p")));
+        let mut e = Tabs::default();
+        e.append(k("q"));
+        assert_eq!(e.active_key(), Some(&k("q")));
+    }
+
+    #[test]
+    fn colonne_della_vista_divisa() {
+        let full = Rect::new(100.0, 30.0, 806.0, 500.0);
+        let (l, d, r) = split_columns(full, 0.5);
+        assert_eq!((l.x, l.w), (100.0, 400.0));
+        assert_eq!((d.x, d.w), (500.0, SPLIT_DIVIDER_W));
+        assert_eq!((r.x, r.w), (506.0, 400.0));
+        assert_eq!((l.y, l.h, r.h), (30.0, 500.0, 500.0));
+        // Ogni colonna tiene almeno SPLIT_MIN_W.
+        let (l, _, r) = split_columns(full, 0.05);
+        assert_eq!(l.w, SPLIT_MIN_W);
+        assert_eq!(r.w, 800.0 - SPLIT_MIN_W);
+        let (l, _, r) = split_columns(full, 0.99);
+        assert_eq!(r.w, SPLIT_MIN_W);
+        assert_eq!(l.w + r.w + SPLIT_DIVIDER_W, full.w);
+        // Pannello troppo stretto per due minimi: metà e metà.
+        let (l, _, r) = split_columns(Rect::new(0.0, 0.0, 406.0, 10.0), 0.9);
+        assert_eq!((l.w, r.w), (200.0, 200.0));
+        // Trascinamento del divisore.
+        assert!((split_frac_at(full, 503.0) - 0.5).abs() < 1e-6);
+        assert_eq!(split_frac_at(full, 0.0), 0.05);
+        assert_eq!(split_frac_at(full, 5000.0), 0.95);
+    }
+
+    #[test]
+    fn zone_di_rilascio_del_pannello() {
+        let p = Rect::new(100.0, 50.0, 1000.0, 600.0);
+        let z = drop_zones(p);
+        assert_eq!(z[0], (DropZone::Left, Rect::new(100.0, 50.0, 300.0, 600.0)));
+        assert_eq!(z[1], (DropZone::Center, Rect::new(400.0, 50.0, 400.0, 600.0)));
+        assert_eq!(z[2], (DropZone::Right, Rect::new(800.0, 50.0, 300.0, 600.0)));
+        assert_eq!(zone_at(p, 120.0, 60.0), Some(DropZone::Left));
+        assert_eq!(zone_at(p, 399.0, 300.0), Some(DropZone::Left));
+        assert_eq!(zone_at(p, 400.0, 300.0), Some(DropZone::Center));
+        assert_eq!(zone_at(p, 1099.0, 649.0), Some(DropZone::Right));
+        assert_eq!(zone_at(p, 99.0, 300.0), None);
+        assert_eq!(zone_at(p, 500.0, 650.0), None);
+        assert_eq!(drop_preview(p, DropZone::Left), Rect::new(100.0, 50.0, 500.0, 600.0));
+        assert_eq!(drop_preview(p, DropZone::Right), Rect::new(600.0, 50.0, 500.0, 600.0));
+        assert_eq!(drop_preview(p, DropZone::Center), p);
+    }
+
+    #[test]
+    fn la_tab_si_stacca_lontano_dalla_barra_o_fuori_dalla_finestra() {
+        let strip = Rect::new(200.0, 28.0, 800.0, 30.0);
+        let client = Rect::new(0.0, 0.0, 1200.0, 800.0);
+        // Lungo la barra, anche oltre il pannello: no.
+        assert!(!tears_off(strip, client, 600.0, 40.0));
+        assert!(!tears_off(strip, client, 50.0, 40.0));
+        assert!(!tears_off(strip, client, 600.0, 58.0 + TEAR_OFF_DIST));
+        assert!(!tears_off(strip, client, 600.0, 1.0));
+        // Giù nel documento o sopra la finestra, oppure fuori ai lati: sì.
+        assert!(tears_off(strip, client, 600.0, 58.0 + TEAR_OFF_DIST + 1.0));
+        assert!(tears_off(strip, client, 600.0, -1.0));
+        assert!(tears_off(strip, client, -5.0, 40.0));
+        assert!(tears_off(strip, client, 1200.0, 40.0));
+    }
+
+    #[test]
+    fn sposta_una_tab_tenendo_l_attiva() {
+        let mut t = Tabs::default();
+        for n in ["a", "b", "c"] {
+            t.append(k(n));
+        }
+        t.activate(2);
+        assert!(t.move_to(&k("c"), 0));
+        assert_eq!(names(&t), ["c", "a", "b"]);
+        assert_eq!(t.active_key(), Some(&k("c")));
+        assert!(t.move_to(&k("c"), 99));
+        assert_eq!(names(&t), ["a", "b", "c"]);
+        assert_eq!(t.active(), Some(2));
+        assert!(!t.move_to(&k("x"), 0));
     }
 }

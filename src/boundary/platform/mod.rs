@@ -5,7 +5,13 @@
 //! - [`gfx`]: `Renderer` (font, metriche cella, frame), `Draw` (primitive in DIP con
 //!   colori `entity::geom::Color`), `Font`, `TextLayout`/`TextRun`.
 //! - [`window`]: `run` (ciclo eventi → `control::input::Handler`), `Window` (ridisegno,
-//!   timer, cattura del mouse, titolo, IME, dialoghi), `mods`.
+//!   timer, cattura del mouse, titolo, IME, dialoghi; finestre secondarie con
+//!   `Window::create_secondary`/`destroy`), `event_window` (finestra dell'evento in gestione), `mods`.
+//!   Docking col mouse: `Window::begin_move_drag` (la finestra segue il mouse col tasto premuto,
+//!   come trascinata per la barra del titolo), `move_client_to`, `set_opacity`,
+//!   `screen_to_client_dip`/`client_dip_to_screen`, `cursor_screen_pos`; lo spostamento di una
+//!   finestra col ciclo del sistema arriva come `Event::MoveStart`, `Event::Moving` (mouse in
+//!   pixel dello schermo) e `Event::MoveEnd { canceled }` (Esc).
 //! - [`pty`]: processi in una pseudo console (`Pty`, `Spawn`, `Job`).
 //! - [`clipboard`]: testo negli appunti.
 //! - [`browser`]: pannello del browser di debug.
