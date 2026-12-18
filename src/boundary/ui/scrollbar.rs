@@ -4,8 +4,6 @@
 //! convertire lo spostamento del mouse in scorrimento. Non tiene stato di trascinamento: il
 //! chiamante conserva lo scarto (`off`) restituito da [`Bar::press`] e lo passa a [`Bar::drag`].
 
-#![allow(dead_code)] // tolto quando i pannelli lo usano tutto
-
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::layout::Rect;
 use crate::entity::theme::Theme;

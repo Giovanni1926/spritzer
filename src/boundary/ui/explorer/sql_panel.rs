@@ -26,6 +26,7 @@ use crate::boundary::platform::gfx::{Draw, Font, hex};
 use crate::boundary::system::sql::{self as runner, Ev};
 use crate::boundary::ui::icons::Icon;
 use crate::boundary::ui::menu::{Menu, MenuItem};
+use crate::boundary::ui::scrollbar::{Bar, Hit};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::Rect;
 use crate::entity::sql::{ColClass, ResultSet, SqlConfig, cell_display, elapsed_label};
@@ -281,6 +282,15 @@ enum Drag {
     Header { col: usize },
     /// Selezione di righe nella scheda Messaggi.
     Msgs,
+    /// Pollice di una scrollbar: `off` = scarto del mouse dall'inizio del pollice al click.
+    Bar { which: Scroll, vertical: bool, off: f32 },
+}
+
+/// Aree del pannello che hanno scrollbar trascinabili.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scroll {
+    Grid,
+    Text,
 }
 
 /// Geometria dell'ultimo disegno (per mouse e tastiera).
@@ -367,6 +377,8 @@ pub struct SqlPanel {
     mark: Option<Mark>,
     drag: Drag,
     geo: Geo,
+    /// Scrollbar mostrate nell'ultimo disegno (visibili solo se il contenuto eccede).
+    bars: Vec<(Scroll, bool, Bar)>,
 }
 
 /// Dimensione di un carattere medio e di una cifra nel font dell'interfaccia.
@@ -421,6 +433,7 @@ impl SqlPanel {
             mark: None,
             drag: Drag::None,
             geo: Geo::default(),
+            bars: Vec::new(),
         }
     }
 
@@ -1006,6 +1019,9 @@ impl SqlPanel {
         }
         self.grid_focus = true;
         self.filter_focus = false;
+        if let Some(out) = self.bar_down(x, y) {
+            return out;
+        }
         if let Some((tool, r)) = self.tools.iter().find(|(r, _)| r.contains(x, y)).map(|(r, t)| (*t, *r)) {
             return self.tool(tool, r);
         }
@@ -1065,6 +1081,33 @@ impl SqlPanel {
         }
         self.drag = Drag::Select;
         Out::Capture
+    }
+
+    /// Click su una scrollbar: sul pollice si trascina, sulla traccia si scorre di una pagina.
+    fn bar_down(&mut self, x: f32, y: f32) -> Option<Out> {
+        let (which, vertical, bar, hit) = self.bars.iter().find_map(|&(w, v, b)| b.press(x, y).map(|h| (w, v, b, h)))?;
+        match hit {
+            Hit::Thumb { off } => {
+                self.drag = Drag::Bar { which, vertical, off };
+                Some(Out::Capture)
+            }
+            Hit::Track { forward } => {
+                self.set_scroll(which, vertical, bar.page(forward));
+                Some(Out::None)
+            }
+        }
+    }
+
+    /// Imposta lo scorrimento di un'area (il disegno successivo lo riporta nei limiti).
+    fn set_scroll(&mut self, which: Scroll, vertical: bool, v: f32) {
+        let tab = self.tab;
+        let Some(t) = self.tabs.get_mut(tab) else { return };
+        match (which, vertical) {
+            (Scroll::Grid, true) => t.scroll_y = v,
+            (Scroll::Grid, false) => t.scroll_x = v,
+            (Scroll::Text, true) => t.text_y = v,
+            (Scroll::Text, false) => t.text_x = v,
+        }
     }
 
     /// Click su uno strumento a destra delle schede.
@@ -1193,6 +1236,11 @@ impl SqlPanel {
                     && let (_, Some(s)) = self.list_state()
                 {
                     s.1 = line;
+                }
+            }
+            Drag::Bar { which, vertical, off } => {
+                if let Some(v) = self.bars.iter().find(|(w, vt, _)| *w == which && *vt == vertical).map(|(_, _, b)| b.drag(off, x, y)) {
+                    self.set_scroll(which, vertical, v);
                 }
             }
             Drag::None => {}
@@ -1714,6 +1762,7 @@ impl SqlPanel {
         self.msg_btns.clear();
         self.more_rect = None;
         self.log_rect = None;
+        self.bars.clear();
         if self.trace_tab {
             self.refresh_trace();
         }
@@ -1775,6 +1824,9 @@ impl SqlPanel {
             let (key, col, value) = self.viewer_cell();
             viewer.draw(d, self.geo.viewer, t, hover, key, col, value);
             self.viewer = viewer;
+        }
+        for (_, _, b) in &self.bars {
+            b.draw(d, t, hover);
         }
         self.draw_status(d, status, t, hover);
         d.pop_clip();
@@ -2115,22 +2167,15 @@ impl SqlPanel {
             d.ui_text(msg, data_x + 12.0, rows_y + 8.0, 400.0, 18.0, hex(t.muted));
         }
 
-        // Barre di scorrimento sottili (solo indicatori).
+        // Barre di scorrimento (stessi limiti di `clamp_scroll`).
         let content_h = n as f32 * ROW_H;
-        if content_h > view_h && view_h > 0.0 {
-            let h = (view_h * view_h / content_h).max(24.0);
-            let max = (content_h - view_h).max(1.0);
-            let y = rows_y + (view_h - h) * (tb.scroll_y / max).min(1.0);
-            d.fill(g.x + g.w - 6.0, y, 4.0, h, hex(t.muted).with_alpha(0.35));
-        }
+        let view_h = (g.h - HEAD_H - BAR).max(ROW_H);
         let content_w: f32 = tb.widths.iter().sum();
-        let view_w = (g.w - num_w).max(0.0);
-        if content_w > view_w && view_w > 0.0 {
-            let w = (view_w * view_w / content_w).max(24.0);
-            let max = (content_w - view_w).max(1.0);
-            let x = data_x + (view_w - w) * (tb.scroll_x / max).min(1.0);
-            d.fill(x, g.y + g.h - 6.0, w, 4.0, hex(t.muted).with_alpha(0.35));
-        }
+        let view_w = (g.w - num_w - BAR).max(10.0);
+        let vbar = Bar::new(true, Rect::new(g.x + g.w - BAR, rows_y, BAR, view_h), view_h, content_h - view_h, tb.scroll_y);
+        let hbar = Bar::new(false, Rect::new(data_x, g.y + g.h - BAR, view_w, BAR), view_w, content_w - view_w, tb.scroll_x);
+        self.bars.extend(vbar.map(|b| (Scroll::Grid, true, b)));
+        self.bars.extend(hbar.map(|b| (Scroll::Grid, false, b)));
     }
 }
 

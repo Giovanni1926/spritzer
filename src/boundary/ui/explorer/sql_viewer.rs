@@ -3,7 +3,8 @@
 //! riga corrente in verticale «colonna → valore») e modalità testo (tabella a passo fisso).
 //! La formattazione è in src/entity/sql_view.rs, l'evidenziazione in src/entity/text/syntax.rs.
 
-use super::{Out, ROW_H, SqlPanel};
+use super::{BAR, Out, ROW_H, Scroll, SqlPanel};
+use crate::boundary::ui::scrollbar::Bar;
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, Font, hex};
 use crate::entity::i18n::{fill, tr};
@@ -329,8 +330,12 @@ impl SqlPanel {
         let (adv, ch) = d.r.mono_metrics_pt(pt);
         let lh = (ch * 1.15).ceil();
         let longest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
-        tb.text_y = tb.text_y.clamp(0.0, (lines.len() as f32 * lh - g.h + lh).max(0.0));
-        tb.text_x = tb.text_x.clamp(0.0, (longest as f32 * adv - g.w + 40.0).max(0.0));
+        let max_y = (lines.len() as f32 * lh - g.h + lh).max(0.0);
+        let max_x = (longest as f32 * adv - g.w + 40.0).max(0.0);
+        tb.text_y = tb.text_y.clamp(0.0, max_y);
+        tb.text_x = tb.text_x.clamp(0.0, max_x);
+        let vbar = Bar::new(true, Rect::new(g.x + g.w - BAR, g.y, BAR, g.h), g.h, max_y, tb.text_y);
+        let hbar = Bar::new(false, Rect::new(g.x, g.y + g.h - BAR, g.w, BAR), g.w, max_x, tb.text_x);
         d.push_clip(g.x, g.y, g.w, g.h);
         let first = (tb.text_y / lh).floor() as usize;
         let last = (first + (g.h / lh).ceil() as usize + 1).min(lines.len());
@@ -344,5 +349,7 @@ impl SqlPanel {
             d.text_pt(&part, x, y, g.w + 2.0 * adv, lh, hex(t.fg), pt, false, false);
         }
         d.pop_clip();
+        self.bars.extend(vbar.map(|b| (Scroll::Text, true, b)));
+        self.bars.extend(hbar.map(|b| (Scroll::Text, false, b)));
     }
 }
