@@ -71,6 +71,18 @@ fn row_h() -> f32 {
     crate::boundary::ui::es(ROW_H)
 }
 
+/// Distanza dal bordo sinistro della colonna all'inizio del nome di una riga dell'albero
+/// (margine, indentazione e ▸/▾), come in `draw_tree`.
+fn name_offset(depth: usize) -> f32 {
+    10.0 + depth as f32 * es(14.0) + es(14.0)
+}
+
+/// Larghezza della colonna che mostra per intero un nome largo `text_w` alla profondità
+/// `depth`: indentazione + icona + testo + margine destro (+ marcatore git).
+fn row_fit_width(depth: usize, text_w: f32, git: bool) -> f32 {
+    name_offset(depth) + text_w + 8.0 + if git { es(16.0) } else { 0.0 } + 4.0
+}
+
 /// Altezza dell'intestazione del pannello alla scala corrente.
 fn panel_header_h() -> f32 {
     crate::boundary::ui::es(PANEL_HEADER_H)
@@ -2143,6 +2155,51 @@ impl Explorer {
         (i < self.tree.entries.len()).then_some(i)
     }
 
+    /// Spazio del nome nella riga `row` dell'albero, come in `draw_tree`: inizio del testo e
+    /// larghezza disponibile (meno il marcatore git, se c'è).
+    fn tree_name_span(&self, row: usize) -> Option<(f32, f32)> {
+        let e = self.tree.entries.get(row)?;
+        let c = self.tree_col();
+        let git = self.git.as_ref().and_then(|g| g.mark(&e.path, e.dir)).is_some();
+        let x = c.x + name_offset(e.depth);
+        let right = c.x + c.w - 8.0 - if git { es(16.0) } else { 0.0 };
+        Some((x, (right - x).max(0.0)))
+    }
+
+    /// Larghezza della colonna che serve per vedere per intero il nome più lungo fra le righe
+    /// visibili dell'albero (`measure`: larghezza del testo nel font degli explorer). 0 senza righe.
+    pub fn tree_fit_width(&self, measure: &dyn Fn(&str) -> f32) -> f32 {
+        let rows = self.visible_rows();
+        self.tree
+            .entries
+            .iter()
+            .skip(self.tree.scroll)
+            .take(rows + 1)
+            .map(|e| {
+                let git = self.git.as_ref().and_then(|g| g.mark(&e.path, e.dir)).is_some();
+                row_fit_width(e.depth, measure(&e.name), git)
+            })
+            .fold(0.0, f32::max)
+    }
+
+    /// Tooltip con il nome intero sulle righe dell'albero il cui nome è tagliato dalla larghezza
+    /// della colonna: riga e nome (non il percorso). `None` sui nomi interi.
+    pub fn tree_tooltip_at(&self, x: f32, y: f32, measure: &dyn Fn(&str) -> f32) -> Option<(Rect, String)> {
+        if self.drag != Drag::None || self.in_other(x, y) || self.creating.is_some()|| self.renaming.is_some() || self.row_drag.as_ref().is_some_and(|r| r.active) {
+            return None;
+        }
+        let row = self.row_at(x, y)?;
+        let (_, avail) = self.tree_name_span(row)?;
+        let e = &self.tree.entries[row];
+        if measure(&e.name) <= avail + 0.5 {
+            return None;
+        }
+        let c = self.tree_col();
+        let l = self.list_rect();
+        let ry = l.y + (row - self.tree.scroll) as f32 * row_h();
+        Some((Rect::new(c.x, ry, c.w, row_h()), e.name.clone()))
+    }
+
     /// Rettangolo della riga in linea (creazione o rinomina), calcolato come in `draw`.
     fn inline_row_rect(&self) -> Option<Rect> {
         let c = self.tree_col();
@@ -3688,6 +3745,38 @@ mod tests {
         assert!(ex.creating.is_some());
         assert_eq!(ex.key(0x0D), Some(true));
         assert!(ex.creating.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nome_troncato_tooltip_e_adattamento() {
+        // Più in profondità o con il marcatore git serve più spazio.
+        assert!(row_fit_width(1, 100.0, false) > row_fit_width(0, 100.0, false));
+        assert!(row_fit_width(0, 100.0, true) > row_fit_width(0, 100.0, false));
+        assert!(row_fit_width(0, 100.0, false) > 100.0 + name_offset(0));
+        let dir = std::env::temp_dir().join(format!("spritzer-expl-tip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let long = "un_nome_di_file_molto_molto_lungo_che_non_ci_sta.txt";
+        std::fs::write(dir.join("a.txt"), "").unwrap();
+        std::fs::write(dir.join(long), "").unwrap();
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.visible = true;
+        ex.cols = Columns { left: 200.0, tree_w: 200.0, right: 0.0, top: 0.0, bottom: 600.0, tree_top: 100.0, free_w: None };
+        let measure = |s: &str| s.chars().count() as f32 * 7.0;
+        let l = ex.list_rect();
+        let row_of = |name: &str| ex.tree.entries.iter().position(|e| e.name == name).unwrap();
+        let y = |i: usize| l.y + i as f32 * row_h() + 2.0;
+        // Nome intero: nessun tooltip; nome tagliato: il nome, non il percorso.
+        assert_eq!(ex.tree_tooltip_at(20.0, y(row_of("a.txt")), &measure), None);
+        let (r, text) = ex.tree_tooltip_at(20.0, y(row_of(long)), &measure).expect("tooltip");
+        assert_eq!(text, long);
+        assert_eq!((r.x, r.w), (0.0, 200.0));
+        // Adattamento: il nome più lungo ci sta per intero.
+        let fit = ex.tree_fit_width(&measure);
+        assert_eq!(fit, row_fit_width(0, measure(long), false));
+        ex.cols.tree_w = fit;
+        assert_eq!(ex.tree_tooltip_at(20.0, y(row_of(long)), &measure), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

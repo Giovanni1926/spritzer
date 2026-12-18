@@ -12,6 +12,8 @@ use crate::entity::text::encoding::Encoding;
 
 /// Frazione predefinita della larghezza (pane + pannello) data all'editor.
 pub const DEFAULT_EDITOR_FRAC: f32 = 0.45;
+/// Larghezza predefinita della colonna di sinistra (DIP).
+pub const DEFAULT_SIDEBAR_W: f32 = 230.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -66,6 +68,9 @@ pub struct Config {
     /// Larghezza del pannello del browser di debug (a destra nella finestra), come frazione
     /// della larghezza disponibile accanto alla sidebar.
     pub browser_width: f32,
+    /// Larghezza della colonna di sinistra (workspace + albero dei file) espansa, in DIP;
+    /// si cambia trascinandone il bordo destro (limiti in `control::workspace::clamp_left_w`).
+    pub sidebar_width: f32,
     /// Terminali affiancati al massimo nella pagina di un workspace (quelli disegnati): quelli in
     /// più restano come tab nella barra in alto. Vale anche un minimo di spazio per terminale,
     /// vedi `App::place_new_pane`.
@@ -215,6 +220,7 @@ impl Default for Config {
             explorer: false,
             editor_width: DEFAULT_EDITOR_FRAC,
             browser_width: 0.5,
+            sidebar_width: DEFAULT_SIDEBAR_W,
             max_panes: 8,
             link_routing: "auto".into(),
             claude_plan: String::new(),
@@ -351,6 +357,10 @@ mod tests {
         assert_eq!(partial.theme, Config::default().theme);
         // File di prima delle grandezze di editor e icone: aspetto invariato.
         assert_eq!((partial.editor_zoom, partial.icon_scale, partial.explorer_text_scale), (1.0, 1.0, 1.0));
+        // File senza `sidebar_width`: colonna di sinistra alla larghezza di sempre.
+        assert_eq!(partial.sidebar_width, DEFAULT_SIDEBAR_W);
+        let wide = Config { sidebar_width: 340.0, ..Default::default() };
+        assert_eq!(toml::from_str::<Config>(&toml::to_string_pretty(&wide).unwrap()).unwrap().sidebar_width, 340.0);
         let sized = Config { editor_zoom: 1.3, icon_scale: 1.2, explorer_text_scale: 1.4, ..Default::default() };
         assert_eq!(toml::from_str::<Config>(&toml::to_string_pretty(&sized).unwrap()).unwrap(), sized);
     }

@@ -613,6 +613,29 @@ fn ssh_choice(id: u32, ssh: &[Launchable]) -> Option<Program> {
 
 pub const SIDEBAR_W: f32 = 230.0;
 pub const SIDEBAR_COLLAPSED_W: f32 = 44.0;
+/// Limiti della colonna di sinistra espansa quando se ne trascina il bordo.
+pub const LEFT_MIN_W: f32 = 160.0;
+pub const LEFT_MAX_W: f32 = 600.0;
+
+/// Larghezza della colonna di sinistra entro i limiti: 160–600 DIP e mai oltre metà finestra
+/// (`win_w`, DIP); con una finestra stretta vale comunque il minimo.
+pub fn clamp_left_w(w: f32, win_w: f32) -> f32 {
+    let max = LEFT_MAX_W.min(win_w / 2.0).max(LEFT_MIN_W);
+    let w = if w.is_finite() { w } else { crate::entity::config::DEFAULT_SIDEBAR_W };
+    w.clamp(LEFT_MIN_W, max)
+}
+
+/// Doppio click sul bordo della colonna di sinistra: larghezza che mostra per intero il nome
+/// più lungo (`needed`), entro i limiti; se la colonna è già così (`current`) torna a quella
+/// predefinita.
+pub fn fit_left_w(needed: f32, current: f32, win_w: f32) -> f32 {
+    let target = clamp_left_w(needed, win_w);
+    if (target - current).abs() < 1.0 {
+        clamp_left_w(crate::entity::config::DEFAULT_SIDEBAR_W, win_w)
+    } else {
+        target
+    }
+}
 const HEADER_H: f32 = 30.0;
 /// Riga workspace espansa: nome, cartella, shell (la terza riga ospita anche il branch git).
 pub const AGENT_ROW_H: f32 = 40.0;
@@ -1378,6 +1401,23 @@ mod tests {
         assert_eq!(short_path("c:\\users\\me\\src", "C:\\Users\\me"), "~\\src");
         assert_eq!(short_path("C:\\Users\\meX", "C:\\Users\\me"), "C:\\Users\\meX");
         assert_eq!(short_path("D:\\a\\b\\c\\d", ""), "…\\c\\d");
+    }
+
+    #[test]
+    fn left_width_limits_and_fit() {
+        // Limiti 160–600 e mai oltre metà finestra (ma mai sotto il minimo).
+        assert_eq!(clamp_left_w(100.0, 2000.0), LEFT_MIN_W);
+        assert_eq!(clamp_left_w(900.0, 2000.0), LEFT_MAX_W);
+        assert_eq!(clamp_left_w(500.0, 800.0), 400.0);
+        assert_eq!(clamp_left_w(300.0, 200.0), LEFT_MIN_W);
+        assert_eq!(clamp_left_w(f32::NAN, 2000.0), 230.0);
+        assert_eq!(clamp_left_w(275.0, 2000.0), 275.0);
+        // Doppio click: si adatta al nome più lungo, entro i limiti; già adattata torna a 230.
+        assert_eq!(fit_left_w(340.0, 230.0, 2000.0), 340.0);
+        assert_eq!(fit_left_w(340.0, 340.0, 2000.0), 230.0);
+        assert_eq!(fit_left_w(1200.0, 230.0, 2000.0), LEFT_MAX_W);
+        assert_eq!(fit_left_w(1200.0, LEFT_MAX_W, 2000.0), 230.0);
+        assert_eq!(fit_left_w(80.0, 300.0, 2000.0), LEFT_MIN_W);
     }
 
     #[test]
