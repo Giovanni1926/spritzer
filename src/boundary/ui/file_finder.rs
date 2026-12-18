@@ -16,6 +16,10 @@
 //! [`FileFinder::paste`]. Piè di pagina: percorso della voce scelta e nota «indicizzazione…» mentre l'elenco dei
 //! file è ancora parziale.
 //!
+//! A destra del campo le levette «Aa» maiuscole/minuscole, «ab» parola intera, «.*» regex
+//! (`Alt+C`/`Alt+W`/`Alt+R`, disegno di `text_finder.rs`): valgono solo per la sezione del testo
+//! (i nomi dei file restano fuzzy) e cambiandole il popup dà [`FinderEvent::OptsChanged`].
+//!
 //! Larghezza: segue la più larga fra la query e le righe visibili, da [`MIN_W`] fino al
 //! [`MAX_FRAC`] della finestra (oltre, il testo si taglia con «…»). Si allarga subito; si
 //! restringe solo quando cambia l'elenco, così non salta a ogni tasto ([`FileFinder::prepare`]).
@@ -28,8 +32,9 @@ use std::cell::{Cell, RefCell};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::form::{EditKey, LineEdit, caret_at};
 use crate::boundary::ui::icons::{DocGlyph, doc_glyph, doc_glyph_color};
-use crate::boundary::ui::text_finder::draw_marked;
+use crate::boundary::ui::text_finder::{TOGGLE_W, draw_marked, draw_toggles, flip, toggle_key};
 use crate::entity::i18n::{fill, tr};
+use crate::entity::index::SearchOpts;
 use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_TAB, VK_UP};
 use crate::entity::layout::Rect;
 use crate::entity::theme::Theme;
@@ -106,6 +111,8 @@ pub enum FinderEvent {
     Redraw,
     /// Testo cambiato: ricalcolare l'elenco (`set_items`) e la ricerca nel testo (`set_texts`).
     QueryChanged,
+    /// Opzioni della ricerca nel testo cambiate (`opts`): rilanciarla.
+    OptsChanged,
     Open(Pick),
     Close,
 }
@@ -135,6 +142,8 @@ impl Row {
 pub struct FileFinder {
     /// Query in modifica (testo, cursore, selezione).
     edit: LineEdit,
+    /// Opzioni della ricerca nel testo (levette).
+    opts: SearchOpts,
     /// Selezione col mouse in corso nel campo.
     dragging: bool,
     /// Ascisse (DIP, dall'inizio del testo) dei confini di carattere della query, misurate
@@ -198,8 +207,13 @@ fn split_label(label: &str) -> (usize, &str, &str) {
 }
 
 impl FileFinder {
-    pub fn new() -> Self {
-        Self::default()
+    /// Con le opzioni della ricerca nel testo ricordate (condivise con Cerca nei file).
+    pub fn with_opts(opts: SearchOpts) -> Self {
+        Self { opts, ..Self::default() }
+    }
+
+    pub fn opts(&self) -> SearchOpts {
+        self.opts
     }
 
     pub fn query(&self) -> &str {
@@ -327,10 +341,17 @@ impl FileFinder {
         }
     }
 
-    /// Tasto: Esc, Invio, Tab, `↑`/`↓`, PgSu/PgGiù e `Ctrl+Home`/`Ctrl+Fine` per la lista; il resto
-    /// al campo (frecce, `Home`/`Fine`, Backspace/Canc, `Ctrl+A`, `Ctrl+Z`). `ctrl` è il Ctrl di
-    /// una scorciatoia (non quello di AltGr). `Ctrl+C`/`Ctrl+X`/`Ctrl+V` li gestisce chi lo usa.
-    pub fn key(&mut self, vk: u16, ctrl: bool, shift: bool) -> FinderEvent {
+    /// Tasto: Esc, Invio, Tab, `↑`/`↓`, PgSu/PgGiù e `Ctrl+Home`/`Ctrl+Fine` per la lista,
+    /// `Alt+C`/`Alt+W`/`Alt+R` per le levette; il resto al campo (frecce, `Home`/`Fine`,
+    /// Backspace/Canc, `Ctrl+A`, `Ctrl+Z`). `ctrl` è il Ctrl di una scorciatoia (non quello di
+    /// AltGr). `Ctrl+C`/`Ctrl+X`/`Ctrl+V` li gestisce chi lo usa.
+    pub fn key(&mut self, vk: u16, ctrl: bool, alt: bool, shift: bool) -> FinderEvent {
+        if alt && !ctrl {
+            return match toggle_key(vk) {
+                Some(k) => self.toggle(k),
+                None => FinderEvent::None,
+            };
+        }
         let sels = self.selectables();
         let n = sels.len();
         let list_key = matches!(vk, VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT) || (ctrl && matches!(vk, VK_HOME | VK_END));
@@ -380,6 +401,12 @@ impl FileFinder {
         }
     }
 
+    /// Accende o spegne la levetta `which` (0 = «Aa», 1 = «ab», 2 = «.*»).
+    fn toggle(&mut self, which: usize) -> FinderEvent {
+        flip(&mut self.opts, which);
+        FinderEvent::OptsChanged
+    }
+
     /// Rettangolo del popup nella finestra `bounds` (DIP).
     pub fn rect(&self, bounds: (f32, f32)) -> Rect {
         let base = MIN_W.min(bounds.0 * 0.8);
@@ -394,10 +421,25 @@ impl FileFinder {
         Rect::new(r.x + r.w - 10.0 - CLOSE_W, r.y + 10.0, CLOSE_W, SEARCH_H - 18.0)
     }
 
-    /// Campo di ricerca.
+    /// Levette «Aa», «ab», «.*» fra il campo e il pulsante ✕.
+    fn toggle_rects(&self, bounds: (f32, f32)) -> [Rect; 3] {
+        let c = self.close_rect(bounds);
+        let t2 = Rect::new(c.x - 4.0 - TOGGLE_W, c.y, TOGGLE_W, c.h);
+        let t1 = Rect::new(t2.x - TOGGLE_W, c.y, TOGGLE_W, c.h);
+        let t0 = Rect::new(t1.x - TOGGLE_W, c.y, TOGGLE_W, c.h);
+        [t0, t1, t2]
+    }
+
+    /// Levetta sotto il punto (per il tooltip): rettangolo e indice (0 = «Aa», 1 = «ab», 2 = «.*»).
+    pub fn toggle_at(&self, x: f32, y: f32, bounds: (f32, f32)) -> Option<(Rect, usize)> {
+        self.toggle_rects(bounds).into_iter().enumerate().find(|(_, r)| r.contains(x, y)).map(|(k, r)| (r, k))
+    }
+
+    /// Campo di ricerca (a sinistra delle levette).
     fn field_rect(&self, bounds: (f32, f32)) -> Rect {
         let r = self.rect(bounds);
-        Rect::new(r.x + 10.0, r.y + 10.0, r.w - 20.0 - CLOSE_W, SEARCH_H - 18.0)
+        let t0 = self.toggle_rects(bounds)[0];
+        Rect::new(r.x + 10.0, r.y + 10.0, (t0.x - 6.0 - r.x - 10.0).max(0.0), SEARCH_H - 18.0)
     }
 
     /// Zona del testo dentro il campo.
@@ -422,7 +464,7 @@ impl FileFinder {
     /// Larghezza che chiede il contenuto: la query e le righe visibili (con margini, icona,
     /// cartella, «non salvato», occorrenze e riga trovata, come le disegna `draw`).
     fn natural_width(&self, m: &dyn Fn(&str) -> f32) -> f32 {
-        let mut w = 2.0 * 10.0 + 2.0 * FIELD_PAD + CLOSE_W + m(&self.edit.text) + 8.0;
+        let mut w = 2.0 * 10.0 + 2.0 * FIELD_PAD + CLOSE_W + 4.0 + 3.0 * TOGGLE_W + 6.0 + m(&self.edit.text) + 8.0;
         for row in self.layout().into_iter().skip(self.scroll).take(MAX_ROWS) {
             let rw = match row {
                 Row::File(i) => {
@@ -518,6 +560,9 @@ impl FileFinder {
         if !self.rect(bounds).contains(x, y) || self.close_rect(bounds).contains(x, y) {
             return FinderEvent::Close;
         }
+        if let Some((_, k)) = self.toggle_at(x, y, bounds) {
+            return self.toggle(k);
+        }
         if self.field_hit(x, y, bounds) {
             let p = self.caret_under(x, bounds);
             if double {
@@ -588,6 +633,7 @@ impl FileFinder {
             d.fill(x0 + x_of(self.edit.caret), f.y + 7.0, 1.0, 16.0, hex(t.fg));
             d.pop_clip();
         }
+        draw_toggles(d, t, &self.toggle_rects(bounds), self.opts);
         let cr = self.close_rect(bounds);
         d.icon("✕", cr.x + 5.0, cr.y + 3.0, 20.0, 24.0, hex(t.muted));
 
@@ -742,7 +788,7 @@ mod tests {
     }
 
     fn finder(n: usize) -> FileFinder {
-        let mut f = FileFinder::new();
+        let mut f = FileFinder::default();
         f.set_items(items(n), n, false);
         f
     }
@@ -753,46 +799,46 @@ mod tests {
 
     #[test]
     fn query_editing() {
-        let mut f = FileFinder::new();
+        let mut f = FileFinder::default();
         assert_eq!(f.char('a'), FinderEvent::QueryChanged);
         f.char('b');
         f.char(' ');
         f.char('c');
         assert_eq!(f.char('\u{8}'), FinderEvent::None, "i controlli non entrano nella query");
         assert_eq!(f.query(), "ab c");
-        assert_eq!(f.key(VK_BACK, false, false), FinderEvent::QueryChanged);
+        assert_eq!(f.key(VK_BACK, false, false, false), FinderEvent::QueryChanged);
         assert_eq!(f.query(), "ab ");
         f.char('x');
-        assert_eq!(f.key(VK_BACK, true, false), FinderEvent::QueryChanged);
+        assert_eq!(f.key(VK_BACK, true, false, false), FinderEvent::QueryChanged);
         assert_eq!(f.query(), "ab ");
-        assert_eq!(f.key(VK_BACK, true, false), FinderEvent::QueryChanged);
+        assert_eq!(f.key(VK_BACK, true, false, false), FinderEvent::QueryChanged);
         assert_eq!(f.query(), "");
-        assert_eq!(f.key(VK_BACK, false, false), FinderEvent::None);
+        assert_eq!(f.key(VK_BACK, false, false, false), FinderEvent::None);
     }
 
     #[test]
     fn keyboard_selection_and_open() {
         let mut f = finder(30);
-        assert_eq!(f.key(VK_RETURN, false, false), FinderEvent::Open(Pick::File(0)));
-        f.key(VK_DOWN, false, false);
-        assert_eq!(f.key(VK_RETURN, false, false), FinderEvent::Open(Pick::File(1)));
-        f.key(VK_UP, false, false);
-        f.key(VK_UP, false, false);
+        assert_eq!(f.key(VK_RETURN, false, false, false), FinderEvent::Open(Pick::File(0)));
+        f.key(VK_DOWN, false, false, false);
+        assert_eq!(f.key(VK_RETURN, false, false, false), FinderEvent::Open(Pick::File(1)));
+        f.key(VK_UP, false, false, false);
+        f.key(VK_UP, false, false, false);
         assert_eq!(f.sel, Some(Row::File(29)), "giro dall'inizio alla fine");
         assert_eq!(f.scroll, 30 - MAX_ROWS);
-        assert_eq!(f.key(VK_HOME, false, false), FinderEvent::None, "Home senza Ctrl è del campo");
-        f.key(VK_HOME, true, false);
+        assert_eq!(f.key(VK_HOME, false, false, false), FinderEvent::None, "Home senza Ctrl è del campo");
+        f.key(VK_HOME, true, false, false);
         assert_eq!((f.sel, f.scroll), (Some(Row::File(0)), 0));
-        f.key(VK_NEXT, false, false);
+        f.key(VK_NEXT, false, false, false);
         assert_eq!(f.sel, Some(Row::File(MAX_ROWS)));
         assert_eq!(f.scroll, 1);
-        f.key(VK_PRIOR, false, false);
+        f.key(VK_PRIOR, false, false, false);
         assert_eq!(f.sel, Some(Row::File(0)));
-        assert_eq!(f.key(VK_ESCAPE, false, false), FinderEvent::Close);
-        assert_eq!(f.key(VK_TAB, false, false), FinderEvent::None, "senza la sezione del testo Tab non fa niente");
+        assert_eq!(f.key(VK_ESCAPE, false, false, false), FinderEvent::Close);
+        assert_eq!(f.key(VK_TAB, false, false, false), FinderEvent::None, "senza la sezione del testo Tab non fa niente");
         let mut e = finder(0);
-        assert_eq!(e.key(VK_RETURN, false, false), FinderEvent::None);
-        assert_eq!(e.key(VK_DOWN, false, false), FinderEvent::None);
+        assert_eq!(e.key(VK_RETURN, false, false, false), FinderEvent::None);
+        assert_eq!(e.key(VK_DOWN, false, false, false), FinderEvent::None);
     }
 
     #[test]
@@ -806,18 +852,18 @@ mod tests {
         assert_eq!(l.len(), FILES_COLLAPSED + 3 + 3);
         assert_eq!(f.sel, Some(Row::File(0)), "le intestazioni non si scelgono");
         // Tab: al testo e ritorno.
-        assert_eq!(f.key(VK_TAB, false, false), FinderEvent::Redraw);
+        assert_eq!(f.key(VK_TAB, false, false, false), FinderEvent::Redraw);
         assert_eq!(f.sel, Some(Row::Text(0)));
-        assert_eq!(f.key(VK_RETURN, false, false), FinderEvent::Open(Pick::Text(0)));
-        f.key(VK_TAB, false, false);
+        assert_eq!(f.key(VK_RETURN, false, false, false), FinderEvent::Open(Pick::Text(0)));
+        f.key(VK_TAB, false, false, false);
         assert_eq!(f.sel, Some(Row::File(0)));
         // «altri N file» apre il resto e sceglie il primo prima nascosto.
-        f.key(VK_UP, false, false);
-        f.key(VK_UP, false, false);
-        f.key(VK_UP, false, false);
-        f.key(VK_UP, false, false);
+        f.key(VK_UP, false, false, false);
+        f.key(VK_UP, false, false, false);
+        f.key(VK_UP, false, false, false);
+        f.key(VK_UP, false, false, false);
         assert_eq!(f.sel, Some(Row::More(4)));
-        assert_eq!(f.key(VK_RETURN, false, false), FinderEvent::Redraw);
+        assert_eq!(f.key(VK_RETURN, false, false, false), FinderEvent::Redraw);
         assert_eq!(f.sel, Some(Row::File(FILES_COLLAPSED)));
         assert!(!f.layout().iter().any(|r| matches!(r, Row::More(_))));
         // Nuova query: la sezione si richiude.
@@ -830,9 +876,9 @@ mod tests {
         let mut f = finder(2);
         f.set_texts(Vec::new(), searching());
         assert_eq!(f.sel, Some(Row::File(0)));
-        f.key(VK_DOWN, false, false);
+        f.key(VK_DOWN, false, false, false);
         f.set_texts(texts(1), searching());
-        f.key(VK_DOWN, false, false);
+        f.key(VK_DOWN, false, false, false);
         assert_eq!(f.sel, Some(Row::Text(0)));
         f.set_texts(texts(5), TextState::Done { hits: 5, capped: false });
         assert_eq!(f.sel, Some(Row::Text(0)), "le voci nuove vanno in fondo");
@@ -915,16 +961,16 @@ mod tests {
 
     #[test]
     fn field_selection_cut_and_paste() {
-        let mut f = FileFinder::new();
+        let mut f = FileFinder::default();
         typed(&mut f, "foo bar");
         assert_eq!(f.selection(), None);
         // Shift+Home seleziona fino all'inizio, Ctrl+A tutto.
-        assert_eq!(f.key(VK_HOME, false, true), FinderEvent::Redraw);
+        assert_eq!(f.key(VK_HOME, false, false, true), FinderEvent::Redraw);
         assert_eq!(f.selection(), Some("foo bar"));
-        f.key(VK_END, false, false);
+        f.key(VK_END, false, false, false);
         assert_eq!(f.selection(), None);
         // Ctrl+Shift+← seleziona l'ultima parola; la si taglia.
-        f.key(VK_LEFT, true, true);
+        f.key(VK_LEFT, true, false, true);
         assert_eq!(f.selection(), Some("bar"));
         assert_eq!(f.cut(), FinderEvent::QueryChanged);
         assert_eq!(f.query(), "foo ");
@@ -934,21 +980,21 @@ mod tests {
         assert_eq!(f.query(), "foo baz");
         assert_eq!(f.paste(""), FinderEvent::None);
         // Incolla sopra la selezione.
-        f.key(VK_A, true, false);
+        f.key(VK_A, true, false, false);
         assert_eq!(f.paste("x"), FinderEvent::QueryChanged);
         assert_eq!(f.query(), "x");
         // Ctrl+←/→ a parole, Canc, Ctrl+Z.
         typed(&mut f, " uno due");
-        f.key(VK_LEFT, true, false);
-        assert_eq!(f.key(VK_RIGHT, false, true), FinderEvent::Redraw);
+        f.key(VK_LEFT, true, false, false);
+        assert_eq!(f.key(VK_RIGHT, false, false, true), FinderEvent::Redraw);
         assert_eq!(f.selection(), Some("d"));
-        assert_eq!(f.key(0x2E, false, false), FinderEvent::QueryChanged);
+        assert_eq!(f.key(0x2E, false, false, false), FinderEvent::QueryChanged);
         assert_eq!(f.query(), "x uno ue");
-        assert_eq!(f.key(0x5A, true, false), FinderEvent::QueryChanged);
+        assert_eq!(f.key(0x5A, true, false, false), FinderEvent::QueryChanged);
         assert_eq!(f.query(), "x uno due");
         // Gli appunti non li tocca il popup.
-        assert_eq!(f.key(VK_V, true, false), FinderEvent::None);
-        assert_eq!(f.key(VK_C, true, false), FinderEvent::None);
+        assert_eq!(f.key(VK_V, true, false, false), FinderEvent::None);
+        assert_eq!(f.key(VK_C, true, false, false), FinderEvent::None);
         assert_eq!(f.query(), "x uno due");
     }
 
@@ -985,7 +1031,7 @@ mod tests {
         f.edit = LineEdit::new(&"x".repeat(200), false);
         f.prepare(&mono, b);
         assert!(f.field_scroll.get() > 0.0);
-        f.key(VK_HOME, false, false);
+        f.key(VK_HOME, false, false, false);
         f.prepare(&mono, b);
         assert_eq!(f.field_scroll.get(), 0.0);
     }
@@ -1008,7 +1054,7 @@ mod tests {
         let wider = f.rect(b).w;
         assert!(wider > wide, "{wider}");
         for _ in 0..150 {
-            f.key(0x08, false, false);
+            f.key(0x08, false, false, false);
         }
         f.prepare(&mono, b);
         assert_eq!(f.rect(b).w, wider, "niente salti a ogni tasto");
@@ -1035,5 +1081,32 @@ mod tests {
         let g = finder(1);
         g.prepare(&mono, small);
         assert_eq!(g.rect(small).w, 400.0);
+    }
+
+    #[test]
+    fn mode_toggles_by_click_and_alt_keys() {
+        let b = (1000.0, 800.0);
+        let mut f = FileFinder::with_opts(SearchOpts { whole_word: true, ..SearchOpts::default() });
+        typed(&mut f, "foo");
+        assert!(f.opts().whole_word, "opzioni ricordate");
+        // Alt+C/Alt+W/Alt+R: la query non cambia, la ricerca nel testo riparte.
+        assert_eq!(f.key(0x43, false, true, false), FinderEvent::OptsChanged);
+        assert_eq!(f.key(0x57, false, true, false), FinderEvent::OptsChanged);
+        assert_eq!(f.key(0x52, false, true, false), FinderEvent::OptsChanged);
+        assert_eq!(f.opts(), SearchOpts { case_sensitive: true, whole_word: false, regex: true });
+        assert_eq!(f.query(), "foo");
+        assert_eq!(f.key(0x41, false, true, false), FinderEvent::None, "altri Alt+tasto: niente");
+        assert_eq!(f.key(0x43, true, true, false), FinderEvent::None, "AltGr+C non è una levetta");
+        // Click: le levette stanno fra il campo e la ✕, in ordine Aa, ab, .*.
+        let [t0, t1, t2] = f.toggle_rects(b);
+        let (fr, cr) = (f.field_rect(b), f.close_rect(b));
+        assert!(fr.x + fr.w < t0.x && t0.x < t1.x && t1.x < t2.x && t2.x + t2.w < cr.x);
+        assert_eq!(f.click(t2.x + 3.0, t2.y + 5.0, b, false, false), FinderEvent::OptsChanged);
+        assert!(!f.opts().regex);
+        assert_eq!(f.toggle_at(t1.x + 3.0, t1.y + 5.0, b).map(|(_, k)| k), Some(1));
+        assert_eq!(f.toggle_at(fr.x + 3.0, fr.y + 5.0, b), None);
+        assert_eq!(f.click(t1.x + 3.0, t1.y + 5.0, b, false, false), FinderEvent::OptsChanged);
+        assert!(f.opts().whole_word);
+        assert!(!f.dragging(), "un click sulle levette non seleziona testo");
     }
 }

@@ -422,6 +422,7 @@ static EN: &[(&str, &str)] = &[
     ("Cerca nel file", "Find in file"),
     ("nessun risultato", "no results"),
     ("regex non valida", "invalid regex"),
+    ("Regex non valida: {}", "Invalid regex: {}"),
     ("Maiuscole/minuscole (Alt+C)", "Match case (Alt+C)"),
     ("Parola intera (Alt+W)", "Whole word (Alt+W)"),
     ("Espressione regolare (Alt+R)", "Regular expression (Alt+R)"),

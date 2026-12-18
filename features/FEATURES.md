@@ -103,7 +103,7 @@ Legenda:
 
 ## Ricerca
 
-- [ ] Popup doppio Shift: campo di ricerca completo, popup che si allarga col testo, pulsanti di modalità
+- [X] Popup doppio Shift: campo di ricerca completo, popup che si allarga col testo, pulsanti di modalità (da verificare)
   - Dove: `src/boundary/ui/file_finder.rs` (campo, layout, disegno, hit-test); `src/control/app/file_finder_glue.rs` (appunti, opzioni della ricerca nel testo); stato condiviso con `src/control/app/text_finder_glue.rs`
   - Come: tre rami indipendenti sullo stesso popup (lista unica FILE + TESTO NEI FILE); i nomi dei file restano sempre fuzzy, le modalità valgono solo per la sezione «TESTO NEI FILE»
   - [X] Copia e incolla nel campo di ricerca come in un campo di testo (da verificare)
@@ -112,6 +112,6 @@ Legenda:
   - [X] Popup che si allarga col testo (da verificare)
     - Dove: `src/boundary/ui/file_finder.rs` (`rect`, `MAX_W`, misura del testo con il renderer)
     - Come: la larghezza segue la più larga fra query e righe visibili (percorsi e riga trovata), da 760 px fino a ~90% della finestra, e si restringe quando il testo si accorcia; oltre il massimo il testo si taglia con «…» come oggi. Niente salti a ogni tasto: si allarga subito, si restringe solo quando cambia l'elenco
-  - [ ] Pulsanti «Aa» maiuscole/minuscole, «ab» parola intera, «.*» espressione regolare
+  - [X] Pulsanti «Aa» maiuscole/minuscole, «ab» parola intera, «.*» espressione regolare (da verificare)
     - Dove: `src/boundary/ui/file_finder.rs` (levette nel campo, come in `text_finder.rs`); `src/control/app/file_finder_glue.rs` (`SearchOpts` della ricerca nel testo); opzioni condivise con `src/control/app/text_finder_glue.rs`
     - Come: levette a destra del campo con tooltip e scorciatoie `Alt+C`/`Alt+W`/`Alt+R`; cambiano solo la ricerca di «TESTO NEI FILE» e la rilanciano; stesse opzioni di Cerca nei file (`Ctrl+Alt+F`), ricordate finché l'app è aperta. Regex non valida: «Regex non valida: …» al posto dei risultati del testo, i file restano visibili, nessun blocco. Con la regex la soglia di 3 caratteri resta

@@ -15,3 +15,4 @@ Ordine di completamento.
 11. 2026-12-18 — Codifica scelta per file ricordata nel workspace
 12. 2026-12-18 — Copia e incolla nel campo di ricerca come in un campo di testo
 13. 2026-12-18 — Popup che si allarga col testo
+14. 2026-12-18 — Pulsanti «Aa» maiuscole/minuscole, «ab» parola intera, «.*» espressione regolare
