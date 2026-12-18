@@ -1,0 +1,6 @@
+@base = https://httpbin.org
+
+### Richiesta di prova
+GET https://jsonplaceholder.typicode.com/posts/1
+Accept: application/json
+Authorization: Bearer

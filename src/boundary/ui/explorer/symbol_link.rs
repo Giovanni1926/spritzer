@@ -1,4 +1,4 @@
-//! `Ctrl` sopra un identificatore di codice nell'editor (docs/PIANO-RICERCA-E-INDICE.md §5.C.2):
+//! `Ctrl` sopra un identificatore di codice nell'editor (docs/studi/PIANO-RICERCA-E-INDICE.md §5.C.2):
 //! la parola si sottolinea, il cursore diventa la manina e `Ctrl+Click` la consegna a
 //! `control/app/symbol_glue.rs` ([`SymbolClick`]), che cerca definizioni e usage nell'indice.
 //!

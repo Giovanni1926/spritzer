@@ -1,0 +1,46 @@
+# Ricerca nel workspace
+
+## Indice
+
+- Ogni workspace ha un indice di file, testo e simboli (`.spx` in
+  `%LOCALAPPDATA%\spritzer\index`); due workspace sulla stessa cartella lo condividono. Le
+  ricerche usano solo l'indice del proprio workspace.
+- La prima indicizzazione gira in background e non blocca mai l'app; poi l'indice si aggiorna da
+  solo quando i file cambiano. Se l'app si chiude a metà, riparte dall'ultimo checkpoint.
+- Barra di stato: avanzamento in percentuale, pausa e ripresa; l'indicatore vale per qualunque
+  workspace («+N in coda ▾»). Un click apre il pannello della coda: in corso (file fatti, tempo
+  stimato, «ripreso dal checkpoint»), in coda nell'ordine in cui partiranno, pronti e non
+  disponibili; pausa globale, click su una riga attiva quel workspace.
+- Finché l'indice non è pronto tutto funziona lo stesso con una scansione diretta: risultati
+  esatti, solo più lenti.
+- Gli indici dei workspace non attivi si scaricano dalla RAM dopo 10 s.
+- Con un antivirus aggressivo la prima indicizzazione di un progetto grande può durare decine di
+  minuti.
+
+## Cerca file (doppio Shift)
+
+- Popup centrato (azione `find-file`) che si allarga col testo; ricerca fuzzy a salti (`FiTr` →
+  `file_tree.rs`).
+- Due sezioni: «FILE» (i primi 6 più «altri N file…») e «TESTO NEI FILE» (da 3 caratteri: un
+  file per riga con numero di occorrenze e prima riga trovata). `Tab` cambia sezione, Invio apre il
+  file alla prima occorrenza.
+- Pulsanti «Aa» maiuscole/minuscole, «ab» parola intera, «.*» espressione regolare.
+- Il campo si usa come un campo di testo (copia, taglia, incolla); si può cercare uno snippet su
+  più righe incollandolo o andando a capo con `Shift+Invio`.
+
+## Cerca nei file
+
+`Ctrl+Alt+F` («Find in Path»): sottostringa, maiuscole/minuscole (`Alt+C`), parola intera
+(`Alt+W`), regex (`Alt+R`), combinabili; risultati che arrivano man mano con l'anteprima delle
+righe.
+
+## File non salvati
+
+Buffer modificati, console momentanee e documenti mai salvati si cercano in memoria al posto del
+disco, in tutte le ricerche e nel `Ctrl+click`.
+
+## Definizioni e usage
+
+`Ctrl+click` nell'editor su un nome, nei file di linguaggi noti: salta alla definizione o mostra il
+popup degli usage (esclusi commenti e stringhe). Nell'editor SQL il `Ctrl+click` su una tabella fa
+altro (vedi [sql.md](sql.md#editor-sql)).

@@ -6,7 +6,7 @@ di sessione non sono documentati dai produttori e sono stati ricavati dai file s
 
 ## Il problema
 
-La barra del contesto ([`usage.rs`](../src/boundary/system/usage.rs)) trova la sessione
+La barra del contesto ([`usage.rs`](../../src/boundary/system/usage.rs)) trova la sessione
 dell'agente *del pane con il focus*, ma non c'è modo di vedere lo storico delle sessioni di una
 cartella né di riprenderne una. Si vuole, sotto l'albero dei file:
 

@@ -3,15 +3,15 @@
 Data: 2026-12-12. Esito: **fattibile**, con due strade distinte (plugin di sessione per Claude Code
 oggi; estensione MCP Skills come meccanismo universale). Fonti ufficiali verificate in questa data,
 riportate in fondo. Nessuna implementazione: questo documento prepara la voce «Skill per tipo di
-documento» di [FEATURES.md](FEATURES.md).
+documento» di [FEATURES.md](../../features/FEATURES.md).
 
 ## Il problema
 
-Spritzer avvia Claude Code e Codex nelle sue pane ([`Program::command_line`](../src/control/workspace.rs),
-[`agent_command`](../src/boundary/system/programs.rs)). Si vuole che, all'avvio, l'agente riceva le
+Spritzer avvia Claude Code e Codex nelle sue pane ([`Program::command_line`](../../src/control/workspace.rs),
+[`agent_command`](../../src/boundary/system/programs.rs)). Si vuole che, all'avvio, l'agente riceva le
 **skill proprie di spritzer** (formato `SKILL.md` dello standard
 [agentskills.io](https://agentskills.io), lo stesso usato da Claude Code, Codex e ChatGPT), con tre
-vincoli già scritti in FEATURES.md:
+vincoli già scritti in `features/FEATURES.md`:
 
 1. solo per quella sessione;
 2. **nulla scritto nel progetto** dell'utente (niente `.claude/`, niente `AGENTS.md` toccati);
@@ -32,7 +32,7 @@ pub struct Skill { pub id: &'static str, pub name: &'static str, pub description
 dove ogni file è un `include_str!("../../skills/<tipo>/SKILL.md")` e simili. Una cartella
 `skills/` del repository resta la sorgente dei contenuti, compilata dentro l'eseguibile
 (decine di KB: il binario release è già 22,88 MB, il costo è trascurabile). La cartella
-`%LOCALAPPDATA%\spritzer\skills\` prevista in FEATURES.md resta per le skill **personali**
+`%LOCALAPPDATA%\spritzer\skills\` prevista in `features/FEATURES.md` resta per le skill **personali**
 dell'utente; le due sorgenti si materializzano nello stesso posto all'avvio.
 
 ## Strade valutate
@@ -71,7 +71,7 @@ agenti; cambia solo il veicolo con cui arriva alla sessione.
 - **Launcher** (`Ctrl+B Spazio`, src/boundary/ui/launcher.rs): voci «agente + set di skill»; i
   template `[[templates]]` già permettono in via manuale `command = "claude --plugin-dir …"`, ma la
   scelta di un set deve essere di prima classe (con la proposta automatica per tipo di file già in
-  FEATURES.md).
+  `features/FEATURES.md`).
 - **MCP** (fase C): in `src/boundary/cli/mcp.rs` si aggiungono i metodi `skills/list`, `skills/get`
   e `resources/read` per URI `skill://spritzer/<nome>/…`, e la dichiarazione
   `capabilities.extensions."io.modelcontextprotocol/skills"` (più `resources`); i digest SHA-256 si
@@ -93,11 +93,11 @@ agenti; cambia solo il veicolo con cui arriva alla sessione.
 
 1. **Fase 1 — Claude Code subito**: skill nell'exe (includendo la libreria personale
    `%LOCALAPPDATA%\spritzer\skills\`) materializzate come plugin di sessione e avviate con
-   `--plugin-dir`; copre il caso principale e ricalca la voce già in FEATURES.md.
+   `--plugin-dir`; copre il caso principale e ricalca la voce già in `features/FEATURES.md`.
 2. **Fase 2 — universale**: estendere `spritzer.exe mcp` con l'estensione Skills over MCP: stesso
    contenuto, zero file su disco, un solo meccanismo per ogni agente che la supporta.
 3. **Codex**: prima di implementare, provare a mano se il CLI legge le skill dall'MCP (la voce
-   «da verificare» in FEATURES.md); altrimenti Codex resta scoperto finché non adotta l'estensione,
+   «da verificare» in `features/FEATURES.md`); altrimenti Codex resta scoperto finché non adotta l'estensione,
    e nel frattempo vale solo il plugin materializzato se un giorno aggiungerà un flag per sessione.
 
 ## Riferimenti (verificati il 2026-12-12)

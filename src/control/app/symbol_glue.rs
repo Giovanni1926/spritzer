@@ -1,4 +1,4 @@
-//! `Ctrl+Click` sui simboli nell'editor (docs/PIANO-RICERCA-E-INDICE.md §5.C): con `Ctrl` premuto
+//! `Ctrl+Click` sui simboli nell'editor (docs/studi/PIANO-RICERCA-E-INDICE.md §5.C): con `Ctrl` premuto
 //! l'identificatore di codice sotto il mouse si sottolinea (`boundary/ui/explorer/symbol_link.rs`,
 //! accanto al link delle tabelle SQL che ha la precedenza); al click su un uso si salta alla
 //! definizione (una) o si apre `boundary::ui::explorer::symbol_popup` (più definizioni); sulla

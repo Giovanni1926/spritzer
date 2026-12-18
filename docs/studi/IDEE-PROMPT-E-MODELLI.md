@@ -1,7 +1,7 @@
 # Idee: ottimizzazione dei prompt e scelta del modello (senza IA)
 
 Raccolta di idee da valutare, non ancora feature. Quando una diventa lavoro concreto
-va aggiunta a [FEATURES.md](FEATURES.md).
+va aggiunta a [features/FEATURES.md](../../features/FEATURES.md).
 
 Il punto di forza di Spritzer: conosce già workspace, terminali, git, schemi SQL e
 consumo degli agenti, quindi può ottimizzare in modo deterministico con dati che un
@@ -266,7 +266,7 @@ ottimizzazione → emissione. Ogni fase deterministica e testabile.
 | tabelle, colonne | `sql_catalog` | colonne reali, dialetto della connessione |
 | codici d'errore | scrollback del pane | blocco d'errore completo |
 | hash, branch, "l'ultimo commit" | `git.rs` | commit concreto |
-| nomi di feature | `docs/FEATURES.md` | voce e stato |
+| nomi di feature | `features/FEATURES.md` | voce e stato |
 
 **Deittici → riferimenti concreti**:
 - "questo file" → file attivo nell'editor

@@ -1,7 +1,7 @@
 # Feature di Spritzer
 
 Feature definite con la skill `create-update-feature`; si implementano con `implements-features`
-(registro in `features/IMPLEMENTED-FEATURES.md`). L'elenco storico resta in `docs/FEATURES.md`.
+(registro in `features/IMPLEMENTED-FEATURES.md`).
 
 Legenda:
 - `[ ]` da implementare · `[X]` implementata · `(da verificare)` in fondo alla riga se non ancora provata a mano.
@@ -17,7 +17,7 @@ Legenda:
   - Come: oggi premuti in un terminale con Claude Code non succede niente (es. per mandare il messaggio in coda), mentre Ctrl+R/O/T funzionano: 0x13 (XOFF) e 0x18 (CAN) sono gli unici due Ctrl+lettera con un significato speciale nell'input VT di ConPTY, che Spritzer usa senza win32-input-mode. Regola: i tasti vanno a chi ha il focus; nel terminale sempre al programma
   - [X] Diagnosi del punto in cui si perdono
     - Dove: `src/control/app.rs` (`on_key_down`/`on_char`, log temporaneo dei byte inviati); prova con un programma che stampa i tasti (es. `showkey`/`node -e` in raw mode) in una ConPTY di Spritzer
-    - Come: verificare se Spritzer invia 0x13/0x18 al pane e se il programma li riceve; se arrivano a `send_input` ma non al programma la causa è ConPTY (ramo sotto), se non arrivano è Spritzer (ramo focus). Annotare l'esito in `docs/STATO.md`
+    - Come: verificare se Spritzer invia 0x13/0x18 al pane e se il programma li riceve; se arrivano a `send_input` ma non al programma la causa è ConPTY (ramo sotto), se non arrivano è Spritzer (ramo focus). Annotare l'esito in `docs/ARCHITETTURA.md`
     - [X] Ctrl+S / Ctrl+X come sequenze win32-input-mode
       - Dove: `src/control/app.rs` (codifica dei tasti verso il pane); `src/entity/term/pane.rs` (eventuale funzione pura di codifica, con test)
       - Come: per i Ctrl+lettera che ConPTY scarta inviare `CSI Vk;Sc;Uc;Kd;Cs;Rc _` (pressione e rilascio, es. Ctrl+S = `\x1b[83;31;19;1;8;1_`) invece del byte nudo, così conhost li consegna come tasti veri; le altre combinazioni restano invariate. Vale anche per Codex, opencode, Copilot e le shell; non per la sandbox Linux (non è ConPTY)
@@ -31,7 +31,7 @@ Legenda:
   - Dove: entity (nuovo `src/entity/text/encoding.rs`), boundary (`ui/explorer/editor.rs`, `system/git.rs`), control (`general_settings.rs`); `Cargo.toml` (`encoding_rs`)
   - Come: l'editor apre e salva UTF-8 (con o senza BOM), UTF-16 LE/BE con BOM, Windows-125x e ISO-8859-x con `encoding_rs` (Rust puro, portabile, ~0,5–1 MB); salvando mantiene la codifica del file. Fuori scopo: indovinare la codifica (chardetng), code page OEM 437/850, codifiche asiatiche nel menu, codifica per estensione o cartella
   - [X] Modello delle codifiche: rilevamento, decodifica, codifica (da verificare)
-    - Dove: nuovo `src/entity/text/encoding.rs`; `Cargo.toml` (`encoding_rs`, senza feature in più; voce in `docs/STATO.md`)
+    - Dove: nuovo `src/entity/text/encoding.rs`; `Cargo.toml` (`encoding_rs`, senza feature in più; voce in `docs/ARCHITETTURA.md`)
     - Come: `Encoding` = UTF-8, UTF-8 BOM, UTF-16 LE/BE (sempre con BOM), Windows-1250…1258, ISO-8859-1…16 (etichetta per la barra di stato). `detect(bytes, default)`: un BOM decide; altrimenti UTF-8 se valido; altrimenti la predefinita. `decode` restituisce testo e codifica; `encode(text, enc)` → byte oppure errore con i caratteri non rappresentabili (primo carattere e riga). Il controllo dei byte `0` per i binari si salta se c'è un BOM UTF-16. Test per ogni caso
     - [X] Apertura e salvataggio dell'editor con la codifica del file (da verificare)
       - Dove: `src/boundary/ui/explorer/editor.rs` (`load_text`, `Editor::open`, `save`, `save_as`, campo `bom` → `encoding`, `draw_status`)
@@ -196,7 +196,7 @@ Legenda:
     - Dove: `src/boundary/system/sql.rs` (o nuovo `system/sql_exec.rs`), riusando le parti di ODBC, `sql_sqlite.rs` e `sql_oracle_native.rs`; `src/entity/sql.rs` (divisione delle istruzioni, `modifies_data`)
     - Come: funzione bloccante, senza thread della UI né `Waker`: apre la connessione con la password dai segreti, divide lo script come l'editor, esegue un'istruzione dopo l'altra e restituisce per ciascuna risultati (colonne, righe come testo, troncamento), righe toccate e messaggi; si ferma al primo errore (con la posizione). Rifiuta lo script prima di eseguire se contiene istruzioni che modificano e `cli_writes` è spento. Con modifiche consentite: tutto in una transazione, commit alla fine, rollback al primo errore; `autocommit` la disattiva. Limite di righe e timeout da `[sql]` (`row_limit`, `timeout`), sovrascrivibili. Test con SQLite su un file temporaneo
   - [ ] Eseguibile console spritzer-sql.exe
-    - Dove: `Cargo.toml` (`[lib]` + `[[bin]] spritzer-sql`, sottosistema console); nuovo `src/lib.rs` (i moduli `entity`/`control`/`boundary` passano lì, `src/main.rs` resta l'app GUI); nuovo `src/bin/spritzer-sql.rs` + `src/boundary/cli/sql_client.rs`; `scripts/package.ps1`, `scripts/build-arm64.ps1`, `scripts/check-layers.ps1`; `docs/ARCHITETTURA.md`, `docs/STATO.md`
+    - Dove: `Cargo.toml` (`[lib]` + `[[bin]] spritzer-sql`, sottosistema console); nuovo `src/lib.rs` (i moduli `entity`/`control`/`boundary` passano lì, `src/main.rs` resta l'app GUI); nuovo `src/bin/spritzer-sql.rs` + `src/boundary/cli/sql_client.rs`; `scripts/package.ps1`, `scripts/build-arm64.ps1`, `scripts/check-layers.ps1`; `docs/ARCHITETTURA.md`, `docs/ARCHITETTURA.md`
     - Come: un exe console, così PowerShell lo attende e l'output arriva in console come per qualunque CLI. Analisi degli argomenti, `--help`, `--version`; stdout per i dati, stderr per messaggi e errori; codici di uscita: 0 riuscito, 1 errore SQL o di connessione, 2 argomenti sbagliati, 3 connessione non idonea o modifica non consentita. Impacchettato accanto a `spritzer.exe` (anche ARM64)
     - [ ] --help che descrive cosa fa spritzer-sql
       - Dove: `src/boundary/cli/sql_client.rs` (testo dell'aiuto); `src/entity/i18n.rs` se tradotto
@@ -265,8 +265,8 @@ Legenda:
     - Dove: `src/boundary/ui/welcome.rs`; `src/entity/keymap.rs` (etichetta di un'azione, come `first_label`)
     - Come: le righe «avvia qualcosa», «dividi», «cerca», «tutte le scorciatoie» mostrano i tasti configurati, non testo fisso; se un'azione non ha tasto la riga non compare. «Tutte le scorciatoie» è anche un link che apre il foglio
   - [ ] Revisione dei valori predefiniti per partire senza configurare
-    - Dove: `src/entity/config.rs` (`Config::default` e test); `docs/STATO.md` se cambia una scelta
-    - Come: ogni valore predefinito si controlla chiedendosi se un utente nuovo dovrebbe cambiarlo per far funzionare l'app; quelli da cambiare si correggono (come «Explorer visibile al primo avvio» nella sezione Explorer). Si annota in `docs/STATO.md` cosa è cambiato e perché
+    - Dove: `src/entity/config.rs` (`Config::default` e test); `docs/ARCHITETTURA.md` se cambia una scelta
+    - Come: ogni valore predefinito si controlla chiedendosi se un utente nuovo dovrebbe cambiarlo per far funzionare l'app; quelli da cambiare si correggono (come «Explorer visibile al primo avvio» nella sezione Explorer). Si annota in `docs/ARCHITETTURA.md` cosa è cambiato e perché
 
 - [ ] Foglio delle scorciatoie (Ctrl+B ? e F1)
   - Dove: nuovo `src/boundary/ui/shortcuts.rs` (overlay); nuovo `src/control/app/shortcuts_glue.rs`; `src/entity/keymap.rs` (nuova `Action::ShowShortcuts`, default `Ctrl+B ?` e `F1`, elenco delle azioni con nome e area); `src/entity/i18n.rs`

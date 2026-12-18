@@ -69,7 +69,8 @@ I prerequisiti sono in [deps.md](deps.md).
 
 ## Documentazione
 
-- [docs/FEATURES.md](docs/FEATURES.md): elenco delle feature e del loro stato
-- [docs/PLAN.md](docs/PLAN.md): piano e milestone
-- [docs/STATO.md](docs/STATO.md): scelte tecnologiche e storico delle decisioni
-- [docs/ARCHITETTURA.md](docs/ARCHITETTURA.md): livelli Entity-Boundary-Control e build ARM64
+- [features/FEATURES.md](features/FEATURES.md): feature da fare (albero per dipendenze)
+- [features/IMPLEMENTED-FEATURES.md](features/IMPLEMENTED-FEATURES.md): feature implementate
+- [docs/ARCHITETTURA.md](docs/ARCHITETTURA.md): struttura del progetto, livelli Entity-Boundary-Control, scelte architetturali e tecnologiche, piano, stato e storico delle decisioni
+- [docs/kb/](docs/kb/README.md): cosa fa Spritzer, area per area (knowledge base funzionale)
+- [docs/studi/](docs/studi/): studi e approfondimenti

@@ -1,41 +1,92 @@
 ---
 name: create-update-feature
-description: Discute una nuova feature (o la modifica di una esistente) di Spritzer con l'utente, facendo molte domande e cercando riferimenti su internet e nei doc, finché l'utente dice di terminare; poi scrive la feature come albero di dipendenze in features/FEATURES.md. Usare quando l'utente vuole creare, definire, raffinare o aggiornare una feature.
+description: Discute una nuova feature (o la modifica di una esistente) di Spritzer con l'utente, facendo molte domande e cercando riferimenti su internet e nei doc, finché l'utente dice di terminare; poi scrive la feature come albero di issue GitHub (label `feature`, sub-issue, dipendenze "blocked by"). Usare quando l'utente vuole creare, definire, raffinare o aggiornare una feature.
 ---
 
 # create-update-feature
 
+Le feature sono issue GitHub con label `feature`; modello e funzioni in `scripts/features-gh.ps1`
+(stati descritti nella skill `implements-features`). `features/FEATURES.md` e
+`features/IMPLEMENTED-FEATURES.md` sono l'archivio di prima della migrazione: si leggono, non si
+scrivono più.
+
 ## Fase 1 — Discussione (non scrivere ancora nulla)
 
-1. Leggi `CLAUDE.md`/`AGENTS.md`, `docs/ARCHITETTURA.md`, `docs/STATO.md`, `features/FEATURES.md` e `features/IMPLEMENTED-FEATURES.md` (se esistono) per capire cosa c'è già.
-2. Se serve, cerca riferimenti su internet (come lo fanno altri terminali/tool, standard, API, crate) e nel codice/doc; riassumi all'utente cosa hai trovato.
-3. Fai **molte domande** all'utente (comportamento, casi limite, scorciatoie, UX, piattaforme, configurazione, dipendenze da altre feature, cosa è fuori scopo). Poche domande alla volta, mirate, con opzioni e il tuo consiglio di default.
-4. Continua finché l'utente **non dice esplicitamente di terminare** (es. "basta", "termina", "crea la feature"). Non fermarti di tua iniziativa.
+1. Leggi `CLAUDE.md`/`AGENTS.md` e `docs/ARCHITETTURA.md`. Leggi `docs/kb/README.md` e i file
+   della kb delle aree che la feature tocca: dicono cosa fa già l'app, così non chiedi
+   all'utente cose già decise, non proponi ciò che esiste e vedi con cosa la feature interagisce
+   (tasti già presi, impostazioni, file di dati). Se la kb non concorda col codice, vale il codice:
+   dillo all'utente. Guarda le feature esistenti:
+   `. .\scripts\features-gh.ps1; $repo = Get-FeatureRepo; Show-FeatureTree $repo`, e
+   `gh issue view N` per il dettaglio. Se `gh` manca o non è autenticato, dillo all'utente.
+2. Se serve, cerca riferimenti su internet (come lo fanno altri terminali e tool, standard, API,
+   crate) e nel codice e nei doc; riassumi all'utente cosa hai trovato.
+3. Fai **molte domande** all'utente (comportamento, casi limite, scorciatoie, UX, piattaforme,
+   configurazione, dipendenze da altre feature, cosa è fuori scopo) con lo strumento delle
+   domande, se l'agente ne ha uno (in Claude Code `AskUserQuestion`), non come testo in chat.
+   Poche domande alla volta, mirate, con opzioni e il tuo consiglio di default come prima opzione
+   («(Recommended)»).
+4. **L'ultima domanda di ogni giro è sempre «Mi fermo e scrivo la feature?»**, con le opzioni
+   «No, continua con le domande» e «Sì, basta: scrivi la feature». Se l'utente sceglie di fermarsi
+   passa alla Fase 2; le domande senza risposta prendono il tuo consiglio di default (dichiaralo
+   nel riepilogo finale).
+5. Continua finché l'utente **non dice esplicitamente di terminare** (con quella domanda o a
+   parole: "basta", "termina", "crea la feature"). Non fermarti di tua iniziativa.
 
-## Fase 2 — Scrittura in `features/FEATURES.md`
+## Fase 2 — Scrittura come issue GitHub
 
-Crea il file se manca (con intestazione e legenda). Formato, come in CLAUDE.md:
+**Albero per dipendenze**: la feature è un albero; un figlio dipende dal padre (il padre è il
+prerequisito), le foglie sono le unità implementabili. Ogni voce è una issue; un figlio è una
+**sub-issue** del padre. Feature indipendenti stanno su rami separati (così si fanno in
+parallelo). Se una voce dipende da una di un altro ramo, aggiungi la dipendenza **"blocked by"**.
 
-- `[ ]` da implementare · `[X]` implementata · `(da verificare)` in fondo alla riga se non ancora provata a mano dall'utente.
-- Mai cancellare voci: se abbandonata, `[ ] ~~testo~~ (scartata: motivo)`.
-- La voce padre si barra solo quando tutte le sotto-voci sono `[X]`.
+Ogni issue ha:
+- **titolo**: la feature, breve;
+- **label**: `feature` e `area:<sezione>` (es. `area:sql`, `area:terminali`; per un'area nuova
+  crea la label con `Initialize-FeatureLabels $repo @('area:<nome>')`);
+- **corpo** stringato e chiaro:
 
-**Albero per dipendenze**: la feature è un albero indentato; un figlio dipende dal padre (il padre è prerequisito), le **foglie** sono le unità implementabili. Feature indipendenti stanno su rami separati (così sono parallelizzabili). Se una feature dipende da una di un altro ramo, indicalo con `(dipende da: <titolo>)`.
+```markdown
+**Dove:** file, moduli e livelli (Entity-Boundary-Control) da toccare
 
-Ogni voce, oltre al titolo, ha una **descrizione stringata e chiara** su due righe indentate sotto:
-
+**Come:** approccio in 1-3 frasi, comportamento atteso e casi limite chiave
 ```
-- [ ] Titolo feature
-  - Dove: file/moduli/livelli (Entity-Boundary-Control) da toccare
-  - Come: approccio in 1-3 frasi, comportamento atteso e casi limite chiave
-  - [ ] Sotto-feature foglia
-    - Dove: ...
-    - Come: ...
+
+Comandi (PowerShell, dopo `. .\scripts\features-gh.ps1; $repo = Get-FeatureRepo`):
+
+```powershell
+$p = New-FeatureIssue $repo 'Titolo del padre' $body @('feature', 'area:sql')   # -> {number, id}
+$c = New-FeatureIssue $repo 'Titolo del figlio' $body2 @('feature', 'area:sql')
+Add-SubIssue $repo $p.number $c.id                         # figlio sotto il padre
+Add-BlockedBy $repo $c.number (Get-FeatureId $repo 123)    # dipende da #123 di un altro ramo
+Set-FeatureBody $repo 123 $nuovoCorpo                      # aggiornare una feature esistente
+Close-Feature $repo 123 -Discard 'motivo'                  # scartarla (mai cancellare)
 ```
+
+Sub-issue e dipendenze vogliono l'**id** della issue (`.id`, o `Get-FeatureId`), non il numero.
 
 Regole:
-- Se la feature esiste già, aggiornala invece di duplicarla; inseriscila nella sezione giusta o creane una nuova.
+- Se la feature esiste già (cercala con `gh issue list --label feature --state all --search "parole in:title"`),
+  aggiornala invece di duplicarla: corpo, nuove sub-issue, un commento con cosa cambia.
+- Mai cancellare issue: una feature abbandonata si chiude come scartata, col motivo.
 - Rispetta le regole di dipendenza tra livelli di `docs/ARCHITETTURA.md`.
 - Le foglie devono essere abbastanza piccole da essere implementate da un singolo agente.
-- Tieni allineati `docs/STATO.md` se cambiano decisioni tecnologiche.
-- A fine lavoro mostra all'utente l'albero scritto.
+- Quando la feature cambia un comportamento descritto in `docs/kb/`, il **Come** dice cosa cambia
+  rispetto a oggi. La kb non si scrive qui: la aggiorna `implements-features` a implementazione
+  fatta.
+- Se la feature introduce o cambia una scelta architetturale o tecnologica (struttura del
+  progetto, livelli, dipendenze, contratto di piattaforma, build, ecc.), **segnalalo
+  esplicitamente all'utente** e aggiorna `docs/ARCHITETTURA.md` (scelte architetturali e
+  tecnologiche, piano, stato o storico decisioni).
+- Gli studi e gli approfondimenti vanno in `docs/studi/`.
+- **Guide**: se la feature cambia ciò che l'utente vede o fa (nuova funzione, pannello,
+  impostazione, scorciatoia, integrazione, primo avvio), aggiungi nello stesso ramo una foglia
+  «Guide aggiornate per <titolo>», bloccata dalle foglie che cambiano il comportamento e da
+  «Guide per funzione sul sito» (area Onboarding).
+  - Dove: le pagine di `site/it/guide/` e `site/en/guide/` interessate (o una nuova, aggiunta
+    all'indice), la home del sito, e `README.md`/`README.it.md` se cambia l'elenco delle funzioni
+    principali.
+  - Come: quali passi e screenshot cambiano; per HTML e CSS valgono le regole del ramo «Sito
+    GitHub Pages» (skill `modern-web-guidance`).
+  - Le feature interne (refactoring, prestazioni, correzioni invisibili) non la richiedono.
+- A fine lavoro mostra all'utente l'albero scritto (`Show-FeatureTree $repo`) con i link alle issue.

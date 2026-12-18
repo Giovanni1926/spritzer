@@ -4,7 +4,7 @@ Data: 2026-12-17. Branch di lavoro: `file-and-snippet-search` (worktree
 `.claude/worktrees/file-and-snippet-search`, staccato da `develop`). Esito: **fattibile** con i
 pezzi già presenti (eventi `KeyDown`/`KeyUp`, overlay del launcher, `entity/text/search.rs` con
 `regex-lite`, thread che svegliano la UI). Nessuna implementazione: questo documento prepara la
-sezione «Ricerca file e testo nel workspace» di [FEATURES.md](FEATURES.md).
+sezione «Ricerca file e testo nel workspace» di [FEATURES.md](../../features/FEATURES.md).
 
 Le stime di tempo e memoria non misurate su spritzer sono segnate *(da verificare)*.
 
@@ -17,7 +17,7 @@ Le stime di tempo e memoria non misurate su spritzer sono segnate *(da verificar
    del workspace, con i risultati per file e riga, come «Find in Path» di IntelliJ.
 3. Capire **come indicizza IntelliJ** per decidere se e quanto copiarne l'approccio.
 
-Vincoli di spritzer (da [STATO.md](STATO.md) e [ARCHITETTURA.md](ARCHITETTURA.md)): GUI nativa
+Vincoli di spritzer (da [ARCHITETTURA.md](../ARCHITETTURA.md)): GUI nativa
 Direct2D, RAM e CPU minime, binario unico, livelli Entity-Boundary-Control con le API di sistema
 solo in `boundary/platform/`, lavoro lento in thread che svegliano la UI con un `Waker`.
 

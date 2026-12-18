@@ -3,7 +3,7 @@
 Data: 2026-12-17. Piano esecutivo basato sugli studi in
 [STUDIO-RICERCA-FILE.md](STUDIO-RICERCA-FILE.md) e
 [STUDIO-ALGORITMI-RICERCA.md](STUDIO-ALGORITMI-RICERCA.md), rispettando i vincoli di
-[STATO.md](STATO.md) e i livelli di [ARCHITETTURA.md](ARCHITETTURA.md).
+[ARCHITETTURA.md](../ARCHITETTURA.md).
 
 ---
 
@@ -232,7 +232,7 @@ Ogni workspace (`control/workspace.rs`) ha **il suo indice**, indipendente dagli
    - **RAM**: un indice non attivo da più di 10 secondi (senza lavori) scarica TOC e tabella file
      (resta solo il `.spx` su disco); si ricarica in background quando serve, senza riconciliazione
      se il workspace è stato lasciato da meno di 3 minuti (aggiornamento del 2026-12-18, prima
-     erano 10 minuti; vedi STATO.md);
+     erano 10 minuti; vedi ARCHITETTURA.md);
    - **chiusura del workspace**: compattazione dell'overlay se sporco, poi rilascio; il `.spx` resta
      per la prossima apertura. Pulizia pigra della cartella `index\`: file non usati da 30 giorni o
      di workspace non più esistenti.
@@ -437,8 +437,8 @@ Dipendenze Cargo:
 
 ## 7. Piano di implementazione a ondate (parallelizzato)
 
-Regole comuni (da [CLAUDE.md](../CLAUDE.md)): ogni ondata compila, ha i suoi test e passa
-`scripts/check-layers.ps1`; le voci di [FEATURES.md](FEATURES.md) si barrano a lavoro finito con
+Regole comuni (da [CLAUDE.md](../../CLAUDE.md)): ogni ondata compila, ha i suoi test e passa
+`scripts/check-layers.ps1`; le voci di [features/FEATURES.md](../../features/FEATURES.md) si barrano a lavoro finito con
 `(da verificare)`. Agenti **Sonnet** per i compiti ben delimitati, modello principale per contratti,
 motore di ricerca e integrazione trasversale. Agenti paralleli in **worktree creati dal branch
 corrente** (non da `main`), file riportati a fine riga LF; ogni agente tocca **solo i file che
@@ -459,7 +459,7 @@ Ondata 0 (contratti, sequenziale)
    ├──► Ondata 3: 3a index_glue │ 3b file_finder_glue │ 3c text_finder_glue │ 3d symbol_glue + editor
    │                      (4 agenti in parallelo; dipendono da ondata 2 e da 1g–1i)
    │
-   └──► Ondata 4: misure, prove di non-blocco, STATO.md, FEATURES.md (sequenziale)
+   └──► Ondata 4: misure, prove di non-blocco, ARCHITETTURA.md, features/FEATURES.md (sequenziale)
 ```
 
 Percorso critico: 0 → 1a/1b/1c → 2b/2d → 3c/3d → 4. Le UI (1g–1i) non stanno sul percorso critico:
@@ -474,7 +474,7 @@ si scrivono contro i tipi dell'ondata 0 con dati finti nei test.
 - `Wake::Index`, `Wake::Search`; azioni `find-file` e `find-in-files` nella keymap; file glue vuoti
   in `control/app/` già chiamati dai punti giusti di `app.rs` (apertura/cambio/chiusura workspace,
   tasti, eventi `Wake`), così l'ondata 3 non tocca `app.rs`.
-- Voci in [FEATURES.md](FEATURES.md) (fatto con questo piano). Commit dello scheletro prima di
+- Voci in [features/FEATURES.md](../../features/FEATURES.md) (fatto con questo piano). Commit dello scheletro prima di
   creare i worktree.
 
 **Stato (2026-12-17): fatta.** Compila, 649 test passati, `check-layers` ok, nessun avviso nuovo di
@@ -569,8 +569,8 @@ liberi non bastavano per una per agente), ognuno sui suoi file. Scelte e differe
   16 ms durante l'indicizzazione (scrittura e cambio workspace inclusi).
 - Prove con più workspace aperti (anche due sulla stessa cartella e un worktree), chiusura a metà
   indicizzazione, uscita dall'app a metà scrittura, file non salvati e console momentanee.
-- `cargo clippy`, `scripts/check-layers.ps1`, build ARM64; aggiornamento di [STATO.md](STATO.md)
-  (scelte e misure) e spunta delle voci in [FEATURES.md](FEATURES.md) con `(da verificare)`.
+- `cargo clippy`, `scripts/check-layers.ps1`, build ARM64; aggiornamento di [ARCHITETTURA.md](../ARCHITETTURA.md)
+  (scelte e misure) e spunta delle voci in [features/FEATURES.md](../../features/FEATURES.md) con `(da verificare)`.
 
 **Stato ondate 3 e 4 (2026-12-18): fatte.** 778 test passati, clippy senza avvisi nei file della
 ricerca, `check-layers` ok. Ondata 3 come da tabella sopra. Ondata 4:

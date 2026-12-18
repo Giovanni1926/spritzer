@@ -3,7 +3,7 @@
 Data: 2026-12-14. Esito: **fattibile**, senza WebView né runtime esterni, riusando editor,
 impostazioni e modello delle connessioni SSH. Strada consigliata: **ODBC** (driver manager già
 presente in Windows) come motore unico, più eventualmente SQLite incorporato. Nessuna
-implementazione: questo documento prepara la sezione «SQL» di [FEATURES.md](FEATURES.md).
+implementazione: questo documento prepara la sezione «SQL» di [FEATURES.md](../../features/FEATURES.md).
 
 I dati su crate e driver non verificati sul campo sono segnati *(da verificare)*.
 
@@ -14,7 +14,7 @@ I dati su crate e driver non verificati sul campo sono segnati *(da verificare)*
 3. **Configurare i driver**: quali motori si possono usare e con quali parametri.
 4. **Salvare le connessioni**, raggruppate, come per SSH, senza mai mettere password in chiaro.
 
-Vincoli di spritzer (da [STATO.md](STATO.md) e [ARCHITETTURA.md](ARCHITETTURA.md)): GUI nativa
+Vincoli di spritzer (da [ARCHITETTURA.md](../ARCHITETTURA.md)): GUI nativa
 Direct2D, RAM e CPU minime (niente webview per la UI, niente tokio), binario unico, livelli
 Entity-Boundary-Control con le API di sistema solo in `boundary/platform/`, lavoro lento in thread
 che svegliano la UI con un `Waker`.

@@ -1,4 +1,4 @@
-//! Popup del `Ctrl+Click` sui simboli (docs/PIANO-RICERCA-E-INDICE.md §5.C.2), nel tema e sullo
+//! Popup del `Ctrl+Click` sui simboli (docs/studi/PIANO-RICERCA-E-INDICE.md §5.C.2), nel tema e sullo
 //! schema di `sql_table_popup.rs`: titolo («Definizioni di `X`» o «Usage di `X`»), elenco
 //! cliccabile (file, riga, testo della riga con il nome evidenziato, tipo per le definizioni,
 //! «non salvato» per i documenti in memoria), «ricerca…» finché arrivano risultati, nota

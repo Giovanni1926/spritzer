@@ -1,0 +1,99 @@
+# Terminali e pane
+
+Ogni terminale è un pane con una ConPTY locale e un emulatore VT (libghostty). I pane si
+dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'elenco completo è in
+[aspetto-e-impostazioni.md](aspetto-e-impostazioni.md#tasti)).
+
+## Programmi avviabili
+
+- Si apre un terminale dal `+` della barra in alto, dal menu `▾` accanto («Nuova shell qui», o in
+  una cartella scelta con la finestra di Windows), dal launcher (`Ctrl+B Spazio`) e dal
+  menu dell'intestazione.
+- La scelta è raggruppata per tipo, con un'icona per voce:
+  - **Shell**: PowerShell, Git Bash (se c'è Git for Windows), WSL con la scelta della
+    distribuzione (se WSL è installato);
+  - **Agenti**: Claude Code, Codex, opencode, GitHub Copilot CLI;
+  - **SSH**: le connessioni salvate, per gruppo (vedi [ssh.md](ssh.md));
+  - **Linux sandbox** (sotto).
+- All'avvio Spritzer controlla quali CLI degli agenti sono installate: quelle mancanti restano
+  nei menu disattivate con «non installato». I comandi si possono cambiare in `config.toml`
+  (es. `opencode_command`, `copilot_command`).
+- Un programma che esce con un errore entro 5 s dall'avvio (es. `claude` installato male) lascia
+  nel pane il codice di uscita e le ultime righe scritte, invece di sparire.
+
+## Pane
+
+- Split verticale e orizzontale; il pane nuovo parte nella cartella del pane attivo.
+- Focus con le frecce o con un click, ridimensionamento con `Alt`/`Ctrl`+frecce o trascinando i
+  divisori, zoom, scambio, chiusura.
+- Intestazione del pane: mostra cosa sta facendo (titolo o processo in primo piano); si rinomina
+  con doppio click (il nome scelto resta e si salva finché non lo si azzera). Il menu del tasto
+  destro offre split, zoom, scambia, chiudi, rinomina, invia in background.
+- Pulsanti «–» (in background, vedi [workspace.md](workspace.md)) e «×» (chiude; se un agente
+  sta lavorando chiede conferma).
+- Il cursore del mouse cambia secondo la zona: I-beam sul testo, mano su tab e pulsanti, frecce
+  sui divisori.
+
+## Tastiera
+
+- I tasti speciali sono codificati come in Ghostty; il protocollo tastiera kitty è rispettato.
+- `Ctrl+S` e `Ctrl+X` arrivano ai programmi (Claude Code compreso).
+- `Shift+Invio` va a capo senza inviare: `CSI 13;2u` se il programma ha attivato il protocollo
+  kitty, altrimenti `ESC`+`CR`. Configurabile con `shift_enter` in `config.toml` (`auto`,
+  `esc-cr`, `lf`, `cr`).
+- `Ctrl+B` due volte invia `Ctrl+B` al terminale.
+- IME: finestra di composizione e candidati sul cursore, composizione disegnata in linea; emoji e
+  caratteri fuori dal BMP arrivano alla shell.
+
+## Scorrimento, selezione e copia
+
+Il comportamento di riferimento è quello di Windows Terminal.
+
+- Rotella e `Shift+PgSu`/`PgGiù` scorrono lo storico. Nei programmi che attivano il mouse
+  reporting (SGR/X10) click e rotella vanno al programma.
+- Selezione col trascinamento, doppio click per la parola, triplo per la riga; `Shift`+click
+  estende, `Alt`+trascinamento seleziona a blocco, `Ctrl+Shift+A` seleziona tutto. Nei programmi
+  che catturano il mouse (Claude Code, Codex, vim) si seleziona con `Shift`+trascinamento.
+- `Ctrl+C` copia se c'è una selezione, altrimenti invia l'interruzione; `Ctrl+Shift+C` copia
+  sempre. `Ctrl+V` e `Ctrl+Shift+V` incollano (bracketed paste).
+- Tasto destro: copia se c'è una selezione, altrimenti incolla.
+- La copia fatta dal programma (OSC 52: Claude Code, vim, tmux) finisce negli appunti di
+  Windows; la lettura degli appunti via OSC 52 è ignorata.
+- Copy mode (`Ctrl+B [`): movimenti vi, `v`/Spazio per selezionare, `y`/Invio per copiare,
+  `Esc`/`q` per uscire; indicatore COPY.
+- Ricerca nel testo e nello storico con `Ctrl+Shift+F`.
+
+## Link
+
+- URL nelle righe visibili e link OSC 8 si sottolineano al passaggio, con il cursore a manina;
+  `Ctrl`+click li apre. Anche i percorsi dei file sono cliccabili.
+- `localhost` e `127.0.0.1` si aprono nel browser di debug interno, gli altri nel browser di
+  sistema (configurabile, vedi [browser.md](browser.md)).
+
+## File trascinati sul terminale
+
+- Da Esplora risorse o dall'albero dei file sul pane sotto il mouse (anche se non è quello
+  attivo).
+- Nei terminali locali si incolla il percorso: più file separati da spazi, tra `"…"` per cmd,
+  PowerShell e agenti, tra `'…'` per le shell POSIX. In WSL il percorso diventa
+  `/mnt/<unità>/…`; nella Linux sandbox `/work/…` se il file è nella cartella montata,
+  altrimenti un avviso nella barra di stato.
+- Nei pane SSH parte invece il caricamento sulla macchina remota (vedi [ssh.md](ssh.md)).
+
+## Linux sandbox
+
+Un Linux (Alpine aarch64) che gira in WebAssembly dentro il WebView2 di Spritzer, con unkernel:
+non servono WSL, Node, Deno né virtualizzazione.
+
+- Voce «Linux sandbox» nel `+`/`▾` e nel launcher, sempre disponibile; intestazione e tab
+  dicono «Linux sandbox». Boot senza log del kernel.
+- La cartella del pane è montata su `/work`, modificabile (creare, scrivere, rinominare,
+  cancellare, sempre dentro la cartella).
+- Rete tramite un server locale dell'app (solo 127.0.0.1).
+- Un errore di avvio si mostra in rosso nel pane, che si chiude al primo tasto.
+- Scheda «Linux sandbox» delle impostazioni (`[sandbox]` in `config.toml`, vale per le sandbox
+  nuove): memoria (512 MB – 4 GB), CPU (1 – 16), rete sì/no, cosa montare su `/work` (solo
+  cartelle di progetto, la cartella del pane, una cartella fissa `mount_dir`, nessuna). Con «solo
+  cartelle di progetto» non si montano mai la home, i suoi antenati, la radice di un disco,
+  `AppData`, `.ssh` e le cartelle di sistema; il pane avvisa quando non monta nulla.
+- Le variabili `$env` non si passano alla sandbox.

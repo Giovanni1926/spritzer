@@ -1,4 +1,4 @@
-//! Motore dell'indice di ricerca, **uno per workspace** (docs/PIANO-RICERCA-E-INDICE.md §4-ter,
+//! Motore dell'indice di ricerca, **uno per workspace** (docs/studi/PIANO-RICERCA-E-INDICE.md §4-ter,
 //! §4-quater): scoperta dei file, costruzione e lettura del `.spx` in
 //! `%LOCALAPPDATA%\spritzer\index\`, `DirtyOverlay` dai cambiamenti di `fswatch`, ricerca
 //! parallela interrompibile con risultati in streaming.

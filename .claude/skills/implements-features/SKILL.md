@@ -1,23 +1,71 @@
 ---
 name: implements-features
-description: Implementa le feature foglia non ancora fatte di features/FEATURES.md, in parallelo se indipendenti, altrimenti una alla volta, e registra l'ordine di implementazione con la data in features/IMPLEMENTED-FEATURES.md. Usare quando l'utente chiede di implementare le feature pianificate.
+description: Implementa le feature di Spritzer non ancora fatte, tenute come issue GitHub con label `feature` (albero di sub-issue e dipendenze "blocked by"), in parallelo se indipendenti, altrimenti una alla volta; a implementazione compilata chiude la issue con `da-verificare`. Usare quando l'utente chiede di implementare le feature pianificate.
 ---
 
 # implements-features
 
+Le feature sono issue GitHub (label `feature`). Modello e funzioni in `scripts/features-gh.ps1`:
+
+| Stato | Su GitHub |
+|---|---|
+| da fare | issue aperta |
+| lavoro proprio fatto, sotto-feature aperte | aperta + label `implementata` |
+| fatta, da provare a mano | chiusa (completed) + `da-verificare` |
+| verificata dall'utente | chiusa senza `da-verificare` (la toglie l'utente) |
+| scartata | chiusa (not planned), motivo nel commento |
+
+Un figlio (sub-issue) dipende dal padre: il padre è il prerequisito. I legami fra rami sono
+dipendenze "blocked by". `features/FEATURES.md` e `features/IMPLEMENTED-FEATURES.md` sono
+l'archivio di prima della migrazione: non si aggiornano più.
+
 ## Procedura
 
-1. Leggi `features/FEATURES.md`, `docs/ARCHITETTURA.md` e `dev.ps1` (ambiente: `. .\dev.ps1`).
-2. Individua le **feature foglia** `[ ]` (senza sotto-voci non barrate) i cui prerequisiti (padre e `dipende da`) sono già `[X]` o non esistono. Escludi quelle scartate (`~~`).
-3. Se l'utente ha indicato quali, usa solo quelle.
+1. Leggi `docs/ARCHITETTURA.md`, `docs/kb/README.md` (indice della knowledge base funzionale) e
+   `dev.ps1` (ambiente: `. .\dev.ps1`). In PowerShell carica le
+   funzioni: `. .\scripts\features-gh.ps1; $repo = Get-FeatureRepo` (serve `gh` autenticato; se
+   manca, fermati e dillo all'utente).
+2. Guarda l'albero con `Show-FeatureTree $repo` e le feature implementabili ora con
+   `Show-FeatureTree $repo -ReadyOnly`: issue aperte, senza `implementata`, con il padre chiuso o
+   `implementata` (o senza padre) e con ogni "blocked by" chiusa o `implementata`. Leggi il corpo
+   di ognuna (`gh issue view N`): **Dove** e **Come** sono la specifica, i commenti possono
+   aggiungere decisioni.
+3. Se l'utente ha indicato quali feature (numeri o titoli), usa solo quelle.
 4. Decidi l'esecuzione:
-   - **Parallelo**: foglie indipendenti (rami diversi, file/moduli che non si sovrappongono) → un subagente per foglia (`model: "sonnet"` per quelle semplici e delimitate, modello più pesante per quelle onerose o trasversali). Se usi worktree separati, creali dal branch corrente con le modifiche già presenti (non da `main`) e riporta i file a fine riga LF.
-   - **Sequenziale**: foglie che toccano gli stessi file o dipendono l'una dall'altra → una alla volta.
-5. Ogni implementazione deve: seguire "Dove/Come" della feature, rispettare i livelli di `docs/ARCHITETTURA.md` (`scripts/check-layers.ps1`), compilare (`cargo build`) e passare i test pertinenti.
+   - **Parallelo**: feature indipendenti (rami diversi, file e moduli che non si sovrappongono) →
+     un subagente per feature (`model: "sonnet"` per quelle semplici e delimitate, modello più
+     pesante per quelle onerose o trasversali). Passa all'agente titolo, numero, Dove e Come.
+     Se usi worktree separati, creali dal branch corrente con le modifiche già presenti (non da
+     `main`: verifica la base con `git merge-base`), con un `CARGO_TARGET_DIR` diverso per ognuno,
+     e riporta i file a fine riga LF.
+   - **Sequenziale**: feature che toccano gli stessi file o dipendono l'una dall'altra → una alla
+     volta.
+   - Un padre con lavoro proprio si implementa prima dei figli. Se il suo Dove e Come sono già
+     coperti tutti dai figli (padre solo contenitore), non c'è codice da scrivere: passa al punto 6.
+5. Ogni implementazione deve: seguire Dove e Come, rispettare i livelli di `docs/ARCHITETTURA.md`
+   (`scripts/check-layers.ps1`), compilare (`cargo build`) e passare i test pertinenti. Un branch
+   per feature o gruppo di feature (`feature/<nome>`); nel messaggio di merge o nella PR scrivi
+   `Closes #N` per ogni feature completa.
 6. A implementazione compilata, **subito**:
-   - barra la foglia con `[X]` in `features/FEATURES.md` aggiungendo `(da verificare)` in fondo alla riga; barra il padre solo se tutte le sotto-voci sono `[X]`;
-   - aggiungi una riga in coda a `features/IMPLEMENTED-FEATURES.md` (crealo se manca, lista numerata): `N. AAAA-MM-GG — Titolo feature`. L'ordine è quello di completamento effettivo; con feature parallele numerale nell'ordine in cui finiscono.
-   - aggiorna `docs/STATO.md` se ci sono decisioni o misure rilevanti.
-7. Dopo ogni foglia (o batch parallelo) ricalcola le foglie ora sbloccate e ripeti finché non ce ne sono più o l'utente ferma.
-8. Non cancellare mai voci. Se una feature non è realizzabile, lasciala `[ ]` e spiega il motivo all'utente.
-9. Riepiloga all'utente cosa è stato implementato e cosa va verificato a mano.
+   `Complete-Feature $repo N -Comment "<riepilogo>"`. Il riepilogo dice branch e commit, scelte
+   fatte, cosa provare a mano e i limiti noti. La funzione:
+   - chiude la issue con `da-verificare`, oppure, se ha sotto-feature aperte, le mette
+     `implementata` + `da-verificare` e la lascia aperta;
+   - chiude i padri `implementata` rimasti senza figli aperti.
+   Se una feature è fatta solo in parte, non chiamarla: aggiungi un commento con cosa manca
+   (`Add-FeatureComment $repo N "..."`).
+7. Aggiorna la documentazione:
+   - `docs/ARCHITETTURA.md` se ci sono decisioni o misure rilevanti; se cambia una scelta
+     architetturale o tecnologica, segnalalo all'utente;
+   - `docs/kb/` per ogni feature completa o fatta in parte: nel file della sua area descrivi il
+     comportamento come lo vede l'utente (cosa fa, tasti, menu, limiti, dove salva i dati),
+     riscrivendo le voci che cambiano e togliendo quelle superate. Se nessuna area va bene creane
+     una e aggiungila all'indice in `docs/kb/README.md`, di cui aggiorni anche la data. Le regole di
+     scrittura sono in fondo a `docs/kb/README.md`. Con i subagenti, a ognuno il file della sua
+     area; se due agenti toccano la stessa area, aggiornala tu alla fine.
+8. Dopo ogni feature (o batch parallelo) ricalcola le feature sbloccate (`-ReadyOnly`) e ripeti
+   finché non ce ne sono più o l'utente ferma.
+9. Non cancellare mai issue. Se una feature non è realizzabile, lasciala aperta, scrivi il motivo
+   in un commento e spiegalo all'utente.
+10. Riepiloga all'utente cosa è stato implementato (con i numeri delle issue) e cosa va verificato
+    a mano: `gh issue list --label da-verificare --state closed`.

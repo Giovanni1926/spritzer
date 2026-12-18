@@ -1,12 +1,12 @@
 # Studio: immagini e diagrammi Mermaid nell'anteprima Markdown
 
 Data: 2026-12-12. Esito: **fattibile e implementato** (voce «Anteprima Markdown potenziata» in
-[FEATURES.md](FEATURES.md)). Questo documento spiega perché si è scelta questa strada, che cosa
+[FEATURES.md](../../features/FEATURES.md)). Questo documento spiega perché si è scelta questa strada, che cosa
 costa e che cosa resta fuori.
 
 ## Il problema
 
-L'anteprima ([preview.rs](../src/boundary/ui/explorer/preview.rs)) è disegnata in Direct2D e
+L'anteprima ([preview.rs](../../src/boundary/ui/explorer/preview.rs)) è disegnata in Direct2D e
 DirectWrite, senza browser. Un README tipico ha tre cose che finora non mostrava:
 
 1. righe di badge SVG remoti, spesso con link: `[![CI](https://…/badge.svg)](https://…)`;
@@ -32,22 +32,22 @@ altri).
 
 ## Come funziona
 
-- **Parser** ([markdown.rs](../src/entity/text/markdown.rs)): un paragrafo fatto solo di
+- **Parser** ([markdown.rs](../../src/entity/text/markdown.rs)): un paragrafo fatto solo di
   immagini, eventualmente con link, diventa `Block::Images`. Lo stesso vale per i blocchi HTML
   con `<img>`, che portano `width`, `height`, il link di un `<a>` contenitore e `align="center"`.
   Gli altri blocchi HTML perdono i tag e tengono il testo. I blocchi ```` ```mermaid ```` restano
   codice: è l'anteprima a decidere di disegnarli.
-- **Preparazione** ([md_assets.rs](../src/boundary/system/md_assets.rs)): un thread per asset,
+- **Preparazione** ([md_assets.rs](../../src/boundary/system/md_assets.rs)): un thread per asset,
   con cache in memoria per la sessione. Quando un asset è pronto il thread sveglia la UI
   (`Wake::Assets`).
   - Le immagini locali si risolvono rispetto alla cartella del file. Le remote si scaricano con
-    WinHTTP ([http.rs](../src/boundary/platform/win32/http.rs)), con un limite di 16 MB e 15 s.
+    WinHTTP ([http.rs](../../src/boundary/platform/win32/http.rs)), con un limite di 16 MB e 15 s.
   - Gli SVG si disegnano con resvg (la stessa copia usata da merman), sovracampionati ×2.
   - PNG, JPEG, GIF, BMP e TIFF si decodificano con WIC (`gfx::decode_image`), senza crate
     aggiuntivi.
   - I diagrammi Mermaid si disegnano con merman ×2, nel tema scuro o chiaro secondo lo sfondo
     dell'app, a meno che il sorgente non scelga già un tema.
-- **Disegno** ([render.rs](../src/boundary/platform/win32/render.rs)): `Draw::image` crea la
+- **Disegno** ([render.rs](../../src/boundary/platform/win32/render.rs)): `Draw::image` crea la
   bitmap Direct2D al primo uso e la tiene in cache finché il raster vive. La cache si svuota
   quando il render target viene ricreato.
 - **Anteprima**: le immagini vanno in riga e vanno a capo; si rispettano `width` e `height`, e
@@ -95,7 +95,7 @@ mentre il codice di spritzer resta in debug.
 - La resa dei diagrammi è quella di merman, molto vicina a mermaid.js ma non identica. I tipi
   più rari o le direttive non supportate finiscono nel ripiego (sorgente più nota).
 - Il click su un'immagine con link non apre ancora la destinazione (voce aperta in
-  FEATURES.md).
+  [FEATURES.md](../../features/FEATURES.md)).
 - Le immagini `data:` incorporate e le immagini dentro elenchi, citazioni o in mezzo al testo
   non sono gestite: restano testo alternativo.
 - La cache non si invalida se un'immagine locale cambia su disco mentre l'app è aperta.

@@ -45,7 +45,7 @@ Build-dependency:
 
 ## Crate transitive
 
-`Cargo.lock` contiene 247 pacchetti (270 righe uniche `cargo tree -e normal` per Windows con `mermaid`, 124 con `--no-default-features`; studio in [docs/STUDIO-DIPENDENZE.md](docs/STUDIO-DIPENDENZE.md)). L'elenco completo, con versione, licenza e testo integrale,
+`Cargo.lock` contiene 247 pacchetti (270 righe uniche `cargo tree -e normal` per Windows con `mermaid`, 124 con `--no-default-features`; studio in [docs/studi/STUDIO-DIPENDENZE.md](docs/studi/STUDIO-DIPENDENZE.md)). L'elenco completo, con versione, licenza e testo integrale,
 è in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), generato da `scripts/package.ps1` con
 [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --locked --features cli`).
 Le licenze ammesse sono in [about.toml](about.toml): una crate con una licenza diversa fa fallire
