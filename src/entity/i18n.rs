@@ -510,6 +510,8 @@ static EN: &[(&str, &str)] = &[
     ("Nuovo nome per «{}»", "New name for “{}”"),
     ("Eliminare definitivamente la cartella «{}»\ne tutto quello che contiene?", "Permanently delete the folder “{}”\nand everything inside it?"),
     ("Eliminare definitivamente «{}»?", "Permanently delete “{}”?"),
+    ("Eliminare definitivamente {} elementi?", "Permanently delete {} items?"),
+    ("Eliminare definitivamente {} elementi?\nLe cartelle si eliminano con tutto quello che contengono.", "Permanently delete {} items?\nFolders are deleted with everything inside them."),
     ("«{}» è stato modificato.\n\nSalvare le modifiche?", "“{}” has been modified.\n\nSave the changes?"),
     ("(cartella vuota)", "(empty folder)"),
     ("FILE", "FILES"),

@@ -2016,8 +2016,10 @@ impl Explorer {
                 }
             }
             4 => {
+                // Su una riga selezionata vale per tutta la selezione, altrimenti per la riga.
                 if let Some(p) = path {
-                    self.delete_entry(&p);
+                    let paths = crate::entity::file_ops::acting_on(&self.tree.selection(), &p);
+                    self.delete_entries(&paths);
                 }
             }
             7..=9 => self.clipboard_menu_action(target, id),
@@ -2123,34 +2125,42 @@ impl Explorer {
         }
     }
 
-    fn delete_entry(&mut self, path: &Path) {
-        let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else { return };
-        let q = if path.is_dir() {
-            crate::entity::i18n::fill("Eliminare definitivamente la cartella «{}»\ne tutto quello che contiene?", &[&name])
-        } else {
-            crate::entity::i18n::fill("Eliminare definitivamente «{}»?", &[&name])
-        };
+    /// Elimina `paths` (voci dell'albero, già senza i figli di cartelle dell'elenco) dopo una sola
+    /// conferma: per una voce col suo nome, per più voci col loro numero.
+    pub(super) fn delete_entries(&mut self, paths: &[PathBuf]) {
+        let Some(q) = crate::entity::file_ops::delete_question(paths, Path::is_dir) else { return };
         if message(self.win, self.theme, &q, MessageKind::YesNo) != Answer::Yes {
             return;
         }
         // Le tab dei file che stanno per sparire salvano (o scartano) prima, poi si chiudono.
-        let keys = self.keys_inside(path);
-        if !keys.is_empty() && !self.confirm_keys(&keys) {
+        let keys: Vec<Vec<TabKey>> = paths.iter().map(|p| self.keys_inside(p)).collect();
+        let all: Vec<TabKey> = keys.iter().flatten().cloned().collect();
+        if !all.is_empty() && !self.confirm_keys(&all) {
             return;
         }
-        match self.tree.delete(path) {
-            Ok(()) => {
-                if !keys.is_empty() {
-                    self.remove_keys(&keys);
-                    if !self.editor_open() {
-                        self.blur();
-                    }
-                    self.drag = Drag::None;
-                }
+        self.remove_entries(paths, keys);
+    }
+
+    /// Elimina dal disco `paths` e chiude le tab (`keys[i]` per `paths[i]`) dei file eliminati;
+    /// gli errori arrivano in un solo avviso, le voci riuscite restano eliminate.
+    fn remove_entries(&mut self, paths: &[PathBuf], keys: Vec<Vec<TabKey>>) {
+        let mut errors = Vec::new();
+        let mut gone = Vec::new();
+        for (p, k) in paths.iter().zip(keys) {
+            match self.tree.delete(p) {
+                Ok(()) => gone.extend(k),
+                Err(err) => errors.push(err),
             }
-            Err(err) => {
-                message(self.win, self.theme, &err, MessageKind::Warning);
+        }
+        if !gone.is_empty() {
+            self.remove_keys(&gone);
+            if !self.editor_open() {
+                self.blur();
             }
+            self.drag = Drag::None;
+        }
+        if !errors.is_empty() {
+            message(self.win, self.theme, &errors.join("\n"), MessageKind::Warning);
         }
     }
 
