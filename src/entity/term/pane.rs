@@ -46,14 +46,24 @@ pub enum CursorShape {
     Underline,
 }
 
-/// Link trovato in una riga del viewport (URL nel testo o hyperlink OSC 8).
+/// Tipo di link: URL (o hyperlink OSC 8) oppure percorso di file nel testo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkKind {
+    Url,
+    /// Percorso di file, con riga e colonna se il testo aveva il suffisso `:riga[:colonna]`.
+    Path { line: Option<u32>, col: Option<u32> },
+}
+
+/// Link trovato in una riga del viewport (URL nel testo, hyperlink OSC 8 o percorso).
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinkHit {
     pub row: u16,
     /// Prima e ultima cella del link (estremi inclusi).
     pub start: u16,
     pub end: u16,
+    /// L'URL, oppure il testo del percorso (senza virgolette né `:riga:colonna`).
     pub url: String,
+    pub kind: LinkKind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -407,17 +417,23 @@ impl VtPane {
         let (x, y) = cell;
         if let Some(uri) = self.hyperlink_uri_at(x, y) {
             let (start, end) = self.hyperlink_range(x, y, &uri);
-            return Some(LinkHit { row: y, start, end, url: uri });
+            return Some(LinkHit { row: y, start, end, url: uri, kind: LinkKind::Url });
         }
         let row = self.viewport_row(y);
         let text: String = row.iter().map(|(c, _, _)| *c).collect();
         let chars: Vec<char> = text.chars().collect();
         let ci = row.iter().position(|&(_, col, w)| x >= col && x < col + w)?;
-        let (cs, ce) = url_span_at(&chars, ci)?;
+        let (cs, ce, kind) = match url_span_at(&chars, ci) {
+            Some((s, e)) => (s, e, LinkKind::Url),
+            None => {
+                let p = path_span_at(&chars, ci)?;
+                (p.start, p.end, LinkKind::Path { line: p.line, col: p.col })
+            }
+        };
         let start = row[cs].1;
         let end = row[ce - 1].1 + row[ce - 1].2 - 1;
         let url: String = chars[cs..ce].iter().collect();
-        Some(LinkHit { row: y, start, end, url })
+        Some(LinkHit { row: y, start, end, url, kind })
     }
 
     /// URI dell'hyperlink OSC 8 della cella `(x, y)`, se presente.
@@ -547,6 +563,181 @@ fn url_span_at(chars: &[char], i: usize) -> Option<(usize, usize)> {
         p += 1;
     }
     None
+}
+
+/// Percorso di file riconosciuto in una riga: `start..end` (in caratteri) è il percorso, senza
+/// virgolette né suffisso `:riga:colonna`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PathSpan {
+    start: usize,
+    end: usize,
+    line: Option<u32>,
+    col: Option<u32>,
+}
+
+fn is_path_sep(c: char) -> bool {
+    c == '/' || c == '\\'
+}
+
+/// Caratteri che separano i token quando si cerca un percorso senza virgolette.
+fn is_path_delim(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>' | '|' | '(' | ')' | '[' | ']' | '{' | '}' | '=' | ',' | ';')
+}
+
+/// Estensioni che in un token senza separatori sono quasi sempre un dominio, non un file.
+const DOMAIN_EXTS: &[&str] = &["com", "org", "net", "io", "edu", "gov", "it", "de", "uk", "eu"];
+
+/// Se `s` termina con `:cifre` (al massimo due volte) le toglie: `(fine, riga, colonna)`.
+fn strip_location(s: &[char]) -> (usize, Option<u32>, Option<u32>) {
+    let mut end = s.len();
+    let mut nums: Vec<u32> = Vec::new();
+    for _ in 0..2 {
+        let mut k = end;
+        while k > 0 && s[k - 1].is_ascii_digit() {
+            k -= 1;
+        }
+        if k < end && k > 1 && s[k - 1] == ':' {
+            let Ok(n) = s[k..end].iter().collect::<String>().parse::<u32>() else { break };
+            nums.push(n);
+            end = k - 1;
+        } else {
+            break;
+        }
+    }
+    match nums.as_slice() {
+        [] => (end, None, None),
+        [l] => (end, Some(*l), None),
+        [c, l] => (end, Some(*l), Some(*c)),
+        _ => unreachable!(),
+    }
+}
+
+/// Nome ed estensione dell'ultimo componente di `s`, se l'estensione è plausibile (almeno una
+/// lettera: niente numeri di versione tipo `1.2.3`).
+fn file_ext(s: &[char]) -> Option<(String, String)> {
+    let last = s.iter().rposition(|&c| is_path_sep(c)).map_or(0, |p| p + 1);
+    let comp: String = s[last..].iter().collect();
+    let dot = comp.rfind('.')?;
+    let (name, ext) = (&comp[..dot], &comp[dot + 1..]);
+    if ext.is_empty() || ext.chars().count() > 10 || !ext.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
+        return None;
+    }
+    if !ext.chars().any(|c| c.is_alphabetic()) {
+        return None;
+    }
+    Some((name.to_string(), ext.to_string()))
+}
+
+/// Se `s` (senza suffisso di posizione) ha la forma di un percorso di file.
+fn looks_like_path(s: &[char]) -> bool {
+    let n = s.len();
+    if n < 2 || s.iter().collect::<String>().contains("://") {
+        return false;
+    }
+    // C:\... o C:/...
+    if n > 3 && s[0].is_ascii_alphabetic() && s[1] == ':' && is_path_sep(s[2]) {
+        return true;
+    }
+    // \\server\share
+    if n > 4 && s[0] == '\\' && s[1] == '\\' && !is_path_sep(s[2]) && s[3..].iter().any(|&c| is_path_sep(c)) {
+        return true;
+    }
+    // ./x ../x .\x ..\x
+    let dots = if s[0] == '.' && is_path_sep(s[1]) {
+        Some(2)
+    } else if n > 2 && s[0] == '.' && s[1] == '.' && is_path_sep(s[2]) {
+        Some(3)
+    } else {
+        None
+    };
+    if let Some(r) = dots {
+        return n > r;
+    }
+    // /x (non `//`, non opzioni tipo `/c`)
+    if s[0] == '/' {
+        return n >= 3 && s[1] != '/' && s[1] != '*';
+    }
+    let has_sep = s.iter().any(|&c| is_path_sep(c));
+    // Cartella relativa con barra finale (`src/entity/`).
+    if has_sep && is_path_sep(s[n - 1]) {
+        return n > 2 && s[..n - 1].iter().any(|&c| c.is_alphanumeric());
+    }
+    let Some((name, ext)) = file_ext(s) else { return false };
+    if has_sep {
+        return true;
+    }
+    if name.is_empty() {
+        // `.gitignore`, `.env`: ammessi solo se abbastanza lunghi.
+        return ext.chars().count() >= 3;
+    }
+    // Token semplice: scarta `e.g`, `i.e`, domini.
+    if name.chars().count() < 2 && ext.chars().count() < 2 {
+        return false;
+    }
+    !DOMAIN_EXTS.contains(&ext.to_lowercase().as_str())
+}
+
+/// Fine del token dopo aver tolto la punteggiatura finale che non fa parte di un percorso.
+fn trim_path_tail(chars: &[char], start: usize, mut end: usize) -> usize {
+    while end > start && matches!(chars[end - 1], '.' | ':' | '!' | '?') {
+        end -= 1;
+    }
+    end
+}
+
+/// Percorso fra virgolette (con spazi) che copre il carattere `i`.
+fn quoted_path_at(chars: &[char], i: usize) -> Option<PathSpan> {
+    for q in 0..i.min(chars.len()) {
+        let qc = chars[q];
+        if qc != '"' && qc != '\'' {
+            continue;
+        }
+        let Some(rel) = chars[q + 1..].iter().position(|&c| c == qc) else { continue };
+        let close = q + 1 + rel;
+        if i >= close {
+            continue;
+        }
+        let (s, inner) = (q + 1, &chars[q + 1..close]);
+        if !inner.contains(&' ') {
+            continue;
+        }
+        let (len, line, col) = strip_location(inner);
+        if len > 0 && looks_like_path(&inner[..len]) {
+            return (i < s + len).then_some(PathSpan { start: s, end: s + len, line, col });
+        }
+    }
+    None
+}
+
+/// Percorso di file che copre il carattere `i`, se c'è: assoluto Windows (`C:\...`, UNC),
+/// `./x`, `../x`, `/x`, relativo con estensione (`src/app.rs`, `Cargo.toml`), anche fra
+/// virgolette se contiene spazi. Il suffisso `:riga:colonna` non fa parte del percorso.
+fn path_span_at(chars: &[char], i: usize) -> Option<PathSpan> {
+    let n = chars.len();
+    if i >= n {
+        return None;
+    }
+    if let Some(p) = quoted_path_at(chars, i) {
+        return Some(p);
+    }
+    if is_path_delim(chars[i]) {
+        return None;
+    }
+    let mut s = i;
+    while s > 0 && !is_path_delim(chars[s - 1]) {
+        s -= 1;
+    }
+    let mut e = i + 1;
+    while e < n && !is_path_delim(chars[e]) {
+        e += 1;
+    }
+    let e = trim_path_tail(chars, s, e);
+    let (len, line, col) = strip_location(&chars[s..e]);
+    let end = s + len;
+    if i >= end || !looks_like_path(&chars[s..end]) {
+        return None;
+    }
+    Some(PathSpan { start: s, end, line, col })
 }
 
 /// Selezione e copy mode. Le coordinate `cell` sono nel viewport; `pos` è la posizione
@@ -1203,6 +1394,133 @@ mod tests {
         assert_eq!(hit.url, "https://example.com/path");
         assert_eq!((hit.start, hit.end), (7, 30));
         assert!(p.link_at((2, 0)).is_none());
+    }
+
+    /// Percorso trovato sul carattere che inizia con `at` (prima occorrenza), come testo.
+    fn path_at(text: &str, at: &str) -> Option<(String, Option<u32>, Option<u32>)> {
+        let chars: Vec<char> = text.chars().collect();
+        let byte = text.find(at).unwrap();
+        let i = text[..byte].chars().count();
+        path_span_at(&chars, i).map(|p| (chars[p.start..p.end].iter().collect(), p.line, p.col))
+    }
+
+    fn path_text(text: &str, at: &str) -> Option<String> {
+        path_at(text, at).map(|p| p.0)
+    }
+
+    #[test]
+    fn path_windows_absolute_and_unc() {
+        assert_eq!(path_text(r"apri C:\Users\me\a.txt ora", "Users").unwrap(), r"C:\Users\me\a.txt");
+        assert_eq!(path_text(r"in C:\Users\me\dir fine", "dir").unwrap(), r"C:\Users\me\dir");
+        assert_eq!(path_text("C:/proj/src/main.rs", "proj").unwrap(), "C:/proj/src/main.rs");
+        assert_eq!(path_text(r"\\server\share\f.txt", "share").unwrap(), r"\\server\share\f.txt");
+        assert!(path_text(r"\\ server", "server").is_none());
+    }
+
+    #[test]
+    fn path_relative_forms() {
+        assert_eq!(path_text("errore in src/app.rs riga", "app").unwrap(), "src/app.rs");
+        assert_eq!(path_text(r"vedi src\entity\x.rs", "entity").unwrap(), r"src\entity\x.rs");
+        assert_eq!(path_text("apri Cargo.toml", "Cargo").unwrap(), "Cargo.toml");
+        assert_eq!(path_text("cat ./run", "run").unwrap(), "./run");
+        assert_eq!(path_text("cd ../up/dir", "up").unwrap(), "../up/dir");
+        assert_eq!(path_text("ls /etc/hosts", "etc").unwrap(), "/etc/hosts");
+        assert_eq!(path_text("ls /tmp", "tmp").unwrap(), "/tmp");
+        assert_eq!(path_text("ls src/entity/", "entity").unwrap(), "src/entity/");
+        assert_eq!(path_text("a .gitignore b", "gitignore").unwrap(), ".gitignore");
+    }
+
+    #[test]
+    fn path_quoted_with_spaces() {
+        let t = r#"apri "C:\Program Files\App\x.exe" ora"#;
+        assert_eq!(path_text(t, "Files").unwrap(), r"C:\Program Files\App\x.exe");
+        assert!(path_text(t, "apri").is_none());
+        let t = "cat 'docs/my notes/a b.md' ok";
+        assert_eq!(path_text(t, "notes").unwrap(), "docs/my notes/a b.md");
+        // Le virgolette restano fuori.
+        assert!(path_text(t, "'docs").is_none());
+        // Frase fra virgolette non e' un percorso.
+        assert!(path_text(r#"disse "ciao a tutti" e"#, "tutti").is_none());
+    }
+
+    #[test]
+    fn path_location_suffix() {
+        assert_eq!(path_at("src/app.rs:12:5: error", "app").unwrap(), ("src/app.rs".into(), Some(12), Some(5)));
+        assert_eq!(path_at("src/app.rs:12", "app").unwrap(), ("src/app.rs".into(), Some(12), None));
+        assert_eq!(path_at(r"C:\x\a.rs:7:1", "x").unwrap(), (r"C:\x\a.rs".into(), Some(7), Some(1)));
+        assert_eq!(path_at("src/app.rs: errore", "app").unwrap(), ("src/app.rs".into(), None, None));
+        // Il suffisso non e' parte del link.
+        assert!(path_text("src/app.rs:12:5", "12").is_none());
+    }
+
+    #[test]
+    fn path_trailing_punctuation_and_brackets() {
+        assert_eq!(path_text("vedi src/app.rs.", "app").unwrap(), "src/app.rs");
+        assert_eq!(path_text("(src/app.rs)", "app").unwrap(), "src/app.rs");
+        assert_eq!(path_text("src/a.rs, src/b.rs", "b.rs").unwrap(), "src/b.rs");
+        assert_eq!(path_text("hai aperto src/app.rs?", "app").unwrap(), "src/app.rs");
+        assert_eq!(path_text("--file=src/app.rs", "app").unwrap(), "src/app.rs");
+        assert_eq!(path_text("[src/app.rs]", "app").unwrap(), "src/app.rs");
+        assert_eq!(path_text("<src/app.rs>", "app").unwrap(), "src/app.rs");
+    }
+
+    #[test]
+    fn path_false_positives() {
+        assert!(path_text("versione 1.2.3 uscita", "1.2").is_none());
+        assert!(path_text("v1.2", "v1").is_none());
+        assert!(path_text("e.g. questo", "e.g").is_none());
+        assert!(path_text("i.e. quello", "i.e").is_none());
+        assert!(path_text("vai su example.com ora", "example").is_none());
+        assert!(path_text("fine.", "fine").is_none());
+        assert!(path_text("cmd /c dir", "/c").is_none());
+        assert!(path_text("// commento", "//").is_none());
+        assert!(path_text("e/o and/or", "and").is_none());
+        assert!(path_text("3.14", "3.14").is_none());
+        assert!(path_text("2024/01/05", "2024").is_none());
+        assert!(path_text("https://example.com/a/b.html", "example").is_none());
+        assert!(path_text("a b", "a").is_none());
+        assert!(path_text("ore 10:30:45", "10").is_none());
+    }
+
+    #[test]
+    fn path_does_not_cover_neighbours() {
+        let chars: Vec<char> = "x src/app.rs y".chars().collect();
+        assert!(path_span_at(&chars, 1).is_none());
+        assert!(path_span_at(&chars, 12).is_none());
+        assert!(path_span_at(&chars, 99).is_none());
+        assert!(path_span_at(&chars, 2).is_some());
+    }
+
+    #[test]
+    fn link_at_finds_path_and_precedence() {
+        let mut p = VtPane::new(60, 3, 0).unwrap();
+        p.feed(b"err src/app.rs:3:9 e https://ex.com/a/b.rs ok\r\n");
+        p.feed(b"x \x1b]8;;file:///c/doc.txt\x1b\\src/lib.rs\x1b]8;;\x1b\\ y");
+        p.refresh();
+        let hit = p.link_at((6, 0)).unwrap();
+        assert_eq!(hit.url, "src/app.rs");
+        assert_eq!(hit.kind, LinkKind::Path { line: Some(3), col: Some(9) });
+        assert_eq!((hit.start, hit.end), (4, 13));
+        // Il suffisso :riga:colonna e' fuori dal link.
+        assert!(p.link_at((15, 0)).is_none());
+        // L'URL vince sul percorso al suo interno.
+        let hit = p.link_at((30, 0)).unwrap();
+        assert_eq!(hit.url, "https://ex.com/a/b.rs");
+        assert_eq!(hit.kind, LinkKind::Url);
+        // L'hyperlink OSC 8 vince sul percorso scritto nel testo.
+        let hit = p.link_at((5, 1)).unwrap();
+        assert_eq!(hit.url, "file:///c/doc.txt");
+        assert_eq!(hit.kind, LinkKind::Url);
+    }
+
+    #[test]
+    fn link_at_path_after_wide_chars() {
+        let mut p = VtPane::new(40, 2, 0).unwrap();
+        p.feed("日本 src/app.rs".as_bytes());
+        p.refresh();
+        let hit = p.link_at((8, 0)).unwrap();
+        assert_eq!(hit.url, "src/app.rs");
+        assert_eq!((hit.start, hit.end), (5, 14));
     }
 
     #[test]
