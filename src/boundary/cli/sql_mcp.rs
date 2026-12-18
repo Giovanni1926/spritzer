@@ -11,6 +11,7 @@
 use crate::boundary::cli::sql_client::{self, Env};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
 
 const DEFAULT_PROTOCOL: &str = "2025-06-18";
 
@@ -194,6 +195,247 @@ pub fn tools() -> Value {
     ])
 }
 
+// ---------- registrazione negli agenti ----------
+
+/// Nome con cui il server è registrato negli agenti.
+pub const SERVER_NAME: &str = "spritzer-sql";
+
+/// Agenti in cui si può registrare il server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Agent {
+    Claude,
+    Codex,
+    Copilot,
+}
+
+impl Agent {
+    pub const ALL: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Copilot];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Agent::Claude => "Claude Code",
+            Agent::Codex => "Codex",
+            Agent::Copilot => "Copilot",
+        }
+    }
+}
+
+/// File di configurazione degli agenti.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paths {
+    /// `~/.claude.json` (o `CLAUDE_CONFIG_DIR`): qui Claude Code tiene i server MCP dell'utente.
+    pub claude_json: PathBuf,
+    /// `config.toml` di Codex (`CODEX_HOME` o `~/.codex`).
+    pub codex_config: PathBuf,
+    /// `mcp-config.json` di Copilot (`COPILOT_HOME` o `~/.copilot`).
+    pub copilot_config: PathBuf,
+}
+
+impl Paths {
+    pub fn from_env() -> Paths {
+        let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_default();
+        let claude_json = std::env::var_os("CLAUDE_CONFIG_DIR").map(|d| PathBuf::from(d).join(".claude.json")).unwrap_or_else(|| home.join(".claude.json"));
+        let codex_config = std::env::var_os("CODEX_HOME").map(|d| PathBuf::from(d).join("config.toml")).unwrap_or_else(|| home.join(".codex").join("config.toml"));
+        let copilot_config = crate::boundary::system::usage::copilot_home().unwrap_or_else(|| home.join(".copilot")).join("mcp-config.json");
+        Paths { claude_json, codex_config, copilot_config }
+    }
+
+    fn of(&self, a: Agent) -> &Path {
+        match a {
+            Agent::Claude => &self.claude_json,
+            Agent::Codex => &self.codex_config,
+            Agent::Copilot => &self.copilot_config,
+        }
+    }
+}
+
+/// Percorso di `spritzer-sql.exe`: accanto all'eseguibile in corso.
+pub fn exe_path() -> PathBuf {
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("spritzer-sql.exe"))).unwrap_or_else(|| PathBuf::from("spritzer-sql.exe"))
+}
+
+/// Il comando da eseguire a mano per registrare il server in `agent`.
+pub fn manual_command(agent: Agent, exe: &str) -> String {
+    match agent {
+        Agent::Claude => format!("claude mcp add --scope user {SERVER_NAME} -- \"{exe}\" --mcp"),
+        Agent::Codex => format!("# in {}\n[mcp_servers.{SERVER_NAME}]\ncommand = {}\nargs = [\"--mcp\"]", "~/.codex/config.toml", toml::Value::String(exe.to_string())),
+        Agent::Copilot => format!("# in ~/.copilot/mcp-config.json\n\"mcpServers\": {{ \"{SERVER_NAME}\": {{ \"command\": {}, \"args\": [\"--mcp\"] }} }}", serde_json::Value::String(exe.to_string())),
+    }
+}
+
+fn read_text(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    String::from_utf8(bytes.to_vec()).ok()
+}
+
+fn codex_header(line: &str) -> Option<&str> {
+    let t = line.trim();
+    t.strip_prefix('[').filter(|r| !r.starts_with('[')).and_then(|r| r.split(']').next()).map(str::trim)
+}
+
+fn is_codex_server_header(line: &str) -> bool {
+    codex_header(line).is_some_and(|h| h == format!("mcp_servers.{SERVER_NAME}") || h.starts_with(&format!("mcp_servers.{SERVER_NAME}.")))
+}
+
+/// Il server è registrato in `agent` (si legge il suo file di configurazione).
+pub fn is_registered(agent: Agent, paths: &Paths) -> bool {
+    let Some(text) = read_text(paths.of(agent)) else { return false };
+    match agent {
+        Agent::Codex => text.lines().any(|l| codex_header(l) == Some(&format!("mcp_servers.{SERVER_NAME}"))),
+        Agent::Claude | Agent::Copilot => serde_json::from_str::<Value>(&text).ok().is_some_and(|v| v.get("mcpServers").and_then(|m| m.get(SERVER_NAME)).is_some()),
+    }
+}
+
+/// Stato di ogni agente, nell'ordine di [`Agent::ALL`].
+pub fn status(paths: &Paths) -> [bool; 3] {
+    Agent::ALL.map(|a| is_registered(a, paths))
+}
+
+fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let tmp = path.with_extension("tmp-spritzer");
+    std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("impossibile scrivere {}: {e}", path.display())
+    })
+}
+
+/// Cambia un file JSON di configurazione (oggetto) con `apply`; un file non valido non si tocca.
+fn edit_json(path: &Path, apply: impl FnOnce(&mut serde_json::Map<String, Value>)) -> Result<(), String> {
+    let mut root = match read_text(path) {
+        Some(t) if !t.trim().is_empty() => serde_json::from_str::<Value>(&t).map_err(|e| format!("{} non è JSON valido ({e}): non l'ho modificato", path.display()))?,
+        _ => json!({}),
+    };
+    let obj = root.as_object_mut().ok_or_else(|| format!("{} non è un oggetto JSON: non l'ho modificato", path.display()))?;
+    apply(obj);
+    let mut text = serde_json::to_string_pretty(&root).unwrap_or_default();
+    text.push('\n');
+    write_atomic(path, &text)
+}
+
+/// Registra il server in `agent` con `exe`. Claude Code si registra con il suo comando
+/// (`run` lo esegue: argomenti dopo `claude`, `true` se riuscito); Codex e Copilot scrivendo il
+/// loro file. Restituisce una riga che dice cosa è stato fatto.
+pub fn register(agent: Agent, paths: &Paths, exe: &str, run: &dyn Fn(&[String]) -> bool) -> Result<String, String> {
+    match agent {
+        Agent::Claude => {
+            let args: Vec<String> = ["mcp", "add", "--scope", "user", SERVER_NAME, "--", exe, "--mcp"].iter().map(|s| s.to_string()).collect();
+            if is_registered(agent, paths) {
+                // Già presente (forse con un percorso vecchio): si toglie e si riaggiunge.
+                run(&["mcp".into(), "remove".into(), "--scope".into(), "user".into(), SERVER_NAME.into()]);
+            }
+            if run(&args) {
+                Ok(format!("{}: server MCP «{SERVER_NAME}» registrato (scope utente).", agent.label()))
+            } else {
+                Err(format!("{}: registrazione non riuscita (claude non trovato?). Comando da eseguire a mano:\n  {}", agent.label(), manual_command(agent, exe)))
+            }
+        }
+        Agent::Codex => {
+            let current = read_text(&paths.codex_config).unwrap_or_default();
+            let mut text = remove_codex_block(&current);
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            let exe_toml = toml::Value::String(exe.to_string());
+            text.push_str(&format!("\n[mcp_servers.{SERVER_NAME}]\ncommand = {exe_toml}\nargs = [\"--mcp\"]\n"));
+            write_atomic(&paths.codex_config, &text)?;
+            Ok(format!("{}: aggiunto [mcp_servers.{SERVER_NAME}] in {}", agent.label(), paths.codex_config.display()))
+        }
+        Agent::Copilot => {
+            edit_json(&paths.copilot_config, |obj| {
+                let servers = obj.entry("mcpServers".to_string()).or_insert_with(|| json!({}));
+                if !servers.is_object() {
+                    *servers = json!({});
+                }
+                servers.as_object_mut().expect("oggetto").insert(SERVER_NAME.into(), json!({ "command": exe, "args": ["--mcp"] }));
+            })?;
+            Ok(format!("{}: server MCP «{SERVER_NAME}» registrato in {}", agent.label(), paths.copilot_config.display()))
+        }
+    }
+}
+
+/// Il testo di `config.toml` di Codex senza la tabella del server (e le sue sotto-tabelle).
+fn remove_codex_block(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut skipping = false;
+    for line in text.split_inclusive('\n') {
+        if let Some(_h) = codex_header(line) {
+            skipping = is_codex_server_header(line);
+        } else if line.trim_start().starts_with("[[") {
+            skipping = false;
+        }
+        if !skipping {
+            out.push_str(line);
+        }
+    }
+    // La riga vuota che precedeva il blocco non resta a fine file.
+    let trimmed = out.trim_end_matches(['\r', '\n']).len();
+    if trimmed < out.len() {
+        out.truncate(trimmed);
+        out.push('\n');
+    }
+    out
+}
+
+/// Toglie il server da `agent`. Se non c'era dice che non c'era (non è un errore).
+pub fn unregister(agent: Agent, paths: &Paths, run: &dyn Fn(&[String]) -> bool) -> Result<String, String> {
+    if !is_registered(agent, paths) {
+        return Ok(format!("{}: «{SERVER_NAME}» non era registrato.", agent.label()));
+    }
+    match agent {
+        Agent::Claude => {
+            let args: Vec<String> = ["mcp", "remove", "--scope", "user", SERVER_NAME].iter().map(|s| s.to_string()).collect();
+            if run(&args) {
+                Ok(format!("{}: server MCP «{SERVER_NAME}» rimosso.", agent.label()))
+            } else {
+                Err(format!("{}: rimozione non riuscita. Comando da eseguire a mano:\n  claude mcp remove --scope user {SERVER_NAME}", agent.label()))
+            }
+        }
+        Agent::Codex => {
+            let text = remove_codex_block(&read_text(&paths.codex_config).unwrap_or_default());
+            write_atomic(&paths.codex_config, &text)?;
+            Ok(format!("{}: rimosso [mcp_servers.{SERVER_NAME}] da {}", agent.label(), paths.codex_config.display()))
+        }
+        Agent::Copilot => {
+            edit_json(&paths.copilot_config, |obj| {
+                if let Some(m) = obj.get_mut("mcpServers").and_then(Value::as_object_mut) {
+                    m.remove(SERVER_NAME);
+                }
+            })?;
+            Ok(format!("{}: server MCP «{SERVER_NAME}» rimosso da {}", agent.label(), paths.copilot_config.display()))
+        }
+    }
+}
+
+/// Esegue `claude <args>` (via `cmd /c`, per gli shim `.cmd` di npm). Senza finestra.
+pub fn run_claude(args: &[String]) -> bool {
+    let mut cmd = std::process::Command::new("cmd");
+    cmd.arg("/c").arg("claude").args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+
+/// `spritzer-sql --mcp install` / `uninstall`: tutti gli agenti, una riga ciascuno su `out`.
+/// `true` se nessuno è fallito.
+pub fn install_all<W: Write>(install: bool, paths: &Paths, exe: &str, run: &dyn Fn(&[String]) -> bool, out: &mut W) -> bool {
+    let mut ok = true;
+    for a in Agent::ALL {
+        let r = if install { register(a, paths, exe, run) } else { unregister(a, paths, run) };
+        match r {
+            Ok(line) => {
+                let _ = writeln!(out, "{line}");
+            }
+            Err(e) => {
+                ok = false;
+                let _ = writeln!(out, "{e}");
+            }
+        }
+    }
+    ok
+}
+
 /// Legge i messaggi da `input` (per i test).
 #[allow(dead_code)]
 pub fn serve_from<R: Read, W: Write>(mut input: R, out: &mut W, cfg: &dyn Fn() -> crate::entity::sql::SqlConfig, reason: &dyn Fn(&crate::entity::sql::SqlConnection) -> Option<&'static str>) -> i32 {
@@ -345,5 +587,132 @@ mod tests {
         assert!(text(&r).contains("Colonne (2)") && text(&r).contains("PK"), "{}", text(&r));
         let r = db.call("sql_describe_table", json!({ "connection": "Prova", "table": "manca" }));
         assert_eq!(r["isError"], true);
+    }
+
+    // ---------- registrazione ----------
+
+    struct Fake {
+        dir: std::path::PathBuf,
+        paths: Paths,
+    }
+
+    impl Fake {
+        fn new(tag: &str) -> Fake {
+            let dir = std::env::temp_dir().join(format!("spritzer-sqlmcp-reg-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let paths = Paths { claude_json: dir.join(".claude.json"), codex_config: dir.join("codex").join("config.toml"), copilot_config: dir.join("copilot").join("mcp-config.json") };
+            Fake { dir, paths }
+        }
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    const EXE: &str = "C:\\Program Files\\Spritzer\\spritzer-sql.exe";
+
+    #[test]
+    fn claude_uses_its_command_and_status_reads_its_file() {
+        let f = Fake::new("claude");
+        assert_eq!(status(&f.paths), [false, false, false]);
+        let calls = std::cell::RefCell::new(Vec::<Vec<String>>::new());
+        let run = |a: &[String]| {
+            calls.borrow_mut().push(a.to_vec());
+            true
+        };
+        let line = register(Agent::Claude, &f.paths, EXE, &run).unwrap();
+        assert!(line.contains("registrato"), "{line}");
+        assert_eq!(calls.borrow()[0], ["mcp", "add", "--scope", "user", "spritzer-sql", "--", EXE, "--mcp"]);
+        // Il comando non scrive il file: finché il file non lo dice, non risulta registrato.
+        assert!(!is_registered(Agent::Claude, &f.paths));
+        std::fs::write(&f.paths.claude_json, r#"{"mcpServers":{"spritzer-sql":{"command":"x"},"altro":{}}}"#).unwrap();
+        assert!(is_registered(Agent::Claude, &f.paths));
+        // Già presente: prima remove, poi add.
+        calls.borrow_mut().clear();
+        register(Agent::Claude, &f.paths, EXE, &run).unwrap();
+        assert_eq!(calls.borrow()[0][1], "remove");
+        assert_eq!(calls.borrow()[1][1], "add");
+        calls.borrow_mut().clear();
+        unregister(Agent::Claude, &f.paths, &run).unwrap();
+        assert_eq!(calls.borrow()[0], ["mcp", "remove", "--scope", "user", "spritzer-sql"]);
+        let err = register(Agent::Claude, &f.paths, EXE, &|_| false).unwrap_err();
+        assert!(err.contains("claude mcp add --scope user spritzer-sql"), "{err}");
+    }
+
+    #[test]
+    fn codex_block_is_added_replaced_and_removed_keeping_the_rest() {
+        let f = Fake::new("codex");
+        std::fs::create_dir_all(f.paths.codex_config.parent().unwrap()).unwrap();
+        let original = "model = \"gpt\"\n\n[mcp_servers.spritzer]\ncommand = \"a\"\nargs = [\"mcp\"]\n\n[projects.x]\ntrust = true\n";
+        std::fs::write(&f.paths.codex_config, original).unwrap();
+        assert!(!is_registered(Agent::Codex, &f.paths), "«spritzer» non è «spritzer-sql»");
+        register(Agent::Codex, &f.paths, EXE, &|_| true).unwrap();
+        let text = std::fs::read_to_string(&f.paths.codex_config).unwrap();
+        assert!(text.starts_with(original.trim_end()), "{text}");
+        let parsed: toml::Value = toml::from_str(&text).unwrap();
+        assert_eq!(parsed["mcp_servers"]["spritzer-sql"]["command"].as_str(), Some(EXE));
+        assert_eq!(parsed["mcp_servers"]["spritzer-sql"]["args"][0].as_str(), Some("--mcp"));
+        assert_eq!(parsed["mcp_servers"]["spritzer"]["command"].as_str(), Some("a"));
+        assert!(is_registered(Agent::Codex, &f.paths));
+        // Registrare di nuovo non duplica.
+        register(Agent::Codex, &f.paths, "C:\\altro\\spritzer-sql.exe", &|_| true).unwrap();
+        let text = std::fs::read_to_string(&f.paths.codex_config).unwrap();
+        assert_eq!(text.matches("[mcp_servers.spritzer-sql]").count(), 1, "{text}");
+        assert!(text.contains("altro"));
+        unregister(Agent::Codex, &f.paths, &|_| true).unwrap();
+        let text = std::fs::read_to_string(&f.paths.codex_config).unwrap();
+        assert_eq!(text, original);
+        assert!(!is_registered(Agent::Codex, &f.paths));
+        assert!(unregister(Agent::Codex, &f.paths, &|_| true).unwrap().contains("non era registrato"));
+    }
+
+    #[test]
+    fn copilot_json_keeps_other_servers() {
+        let f = Fake::new("copilot");
+        std::fs::create_dir_all(f.paths.copilot_config.parent().unwrap()).unwrap();
+        std::fs::write(&f.paths.copilot_config, r#"{"mcpServers":{"spritzer":{"command":"a","args":["mcp"]}},"altro":1}"#).unwrap();
+        register(Agent::Copilot, &f.paths, EXE, &|_| true).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&f.paths.copilot_config).unwrap()).unwrap();
+        assert_eq!(v["mcpServers"]["spritzer-sql"]["command"], EXE);
+        assert_eq!(v["mcpServers"]["spritzer-sql"]["args"][0], "--mcp");
+        assert_eq!(v["mcpServers"]["spritzer"]["command"], "a");
+        assert_eq!(v["altro"], 1);
+        assert!(is_registered(Agent::Copilot, &f.paths));
+        unregister(Agent::Copilot, &f.paths, &|_| true).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&f.paths.copilot_config).unwrap()).unwrap();
+        assert!(v["mcpServers"].get("spritzer-sql").is_none() && v["mcpServers"].get("spritzer").is_some());
+    }
+
+    #[test]
+    fn invalid_json_is_not_touched_and_missing_files_are_created() {
+        let f = Fake::new("invalid");
+        std::fs::create_dir_all(f.paths.copilot_config.parent().unwrap()).unwrap();
+        std::fs::write(&f.paths.copilot_config, "{non json").unwrap();
+        let err = register(Agent::Copilot, &f.paths, EXE, &|_| true).unwrap_err();
+        assert!(err.contains("non è JSON valido"), "{err}");
+        assert_eq!(std::fs::read_to_string(&f.paths.copilot_config).unwrap(), "{non json");
+        let f = Fake::new("created");
+        register(Agent::Copilot, &f.paths, EXE, &|_| true).unwrap();
+        register(Agent::Codex, &f.paths, EXE, &|_| true).unwrap();
+        assert!(is_registered(Agent::Copilot, &f.paths) && is_registered(Agent::Codex, &f.paths));
+    }
+
+    #[test]
+    fn install_all_reports_each_agent() {
+        let f = Fake::new("all");
+        let mut out = Vec::new();
+        let ok = install_all(true, &f.paths, EXE, &|_| false, &mut out);
+        assert!(!ok, "Claude non riuscito");
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("Claude Code: registrazione non riuscita") && text.contains("Codex: aggiunto") && text.contains("Copilot: server MCP"), "{text}");
+        assert_eq!(status(&f.paths), [false, true, true]);
+        let mut out = Vec::new();
+        assert!(install_all(false, &f.paths, EXE, &|_| true, &mut out));
+        assert_eq!(status(&f.paths), [false, false, false]);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("Claude Code: «spritzer-sql» non era registrato"), "{text}");
     }
 }
