@@ -9,7 +9,8 @@ use crate::boundary::system::sql::secret_key;
 use crate::entity::config::Config;
 use crate::entity::sql::{ColClass, Column, ResultSet, SqlConfig, SqlConnection};
 use crate::entity::sql_view;
-use std::io::Write;
+use crate::boundary::system::sql::exec::{self, ExecError, Options, Outcome, Tx};
+use std::io::{Read, Write};
 
 /// Riuscito.
 pub const EXIT_OK: i32 = 0;
@@ -26,6 +27,29 @@ pub enum Action {
     Help,
     Version,
     ListConnections { all: bool, format: OutFormat },
+    Query(QueryArgs),
+}
+
+/// Da dove viene lo script di `--connection NOME --query / --file`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScriptSource {
+    /// `--query "SQL"`.
+    Inline(String),
+    /// `--query -`: standard input.
+    Stdin,
+    /// `--file FILE`.
+    File(String),
+}
+
+/// Argomenti di una query (`--connection NOME` con uno script).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueryArgs {
+    pub connection: String,
+    pub source: ScriptSource,
+    pub format: OutFormat,
+    pub max_rows: Option<usize>,
+    pub timeout: Option<u32>,
+    pub autocommit: bool,
 }
 
 /// Formato dell'output (`--format`).
@@ -141,7 +165,7 @@ Esempi:
 
 /// Opzioni e comandi riconosciuti da [`parse_args`]: ognuno deve comparire in [`HELP`] (test).
 /// Chi aggiunge un'opzione la mette qui e la descrive nell'aiuto.
-pub const OPTIONS: &[&str] = &["-h", "--help", "--version", "--list-connections", "--all", "--format"];
+pub const OPTIONS: &[&str] = &["-h", "--help", "--version", "--list-connections", "--all", "--format", "--connection", "--query", "--file", "--max-rows", "--timeout", "--autocommit"];
 
 /// Analizza gli argomenti (senza il nome del programma) e restituisce il comando da eseguire.
 pub fn parse_args(args: &[String]) -> Result<Action, String> {
@@ -153,7 +177,17 @@ pub fn parse_args(args: &[String]) -> Result<Action, String> {
     let mut list = false;
     let mut all = false;
     let mut format: Option<OutFormat> = None;
+    let mut connection: Option<String> = None;
+    let mut query: Option<String> = None;
+    let mut file: Option<String> = None;
+    let mut max_rows: Option<usize> = None;
+    let mut timeout: Option<u32> = None;
+    let mut autocommit = false;
     let mut i = 0;
+    fn value<'a>(args: &'a [String], i: &mut usize, what: &str) -> Result<&'a str, String> {
+        *i += 1;
+        args.get(*i).map(String::as_str).ok_or_else(|| format!("{} richiede un valore ({what})", args[*i - 1]))
+    }
     while i < args.len() {
         let a = args[i].as_str();
         match a {
@@ -161,17 +195,27 @@ pub fn parse_args(args: &[String]) -> Result<Action, String> {
             "--version" => version = true,
             "--list-connections" => list = true,
             "--all" => all = true,
+            "--autocommit" => autocommit = true,
             "--format" => {
-                i += 1;
-                let v = args.get(i).ok_or("--format richiede un valore (tabella, tsv, csv, json, markdown)")?;
+                let v = value(args, &mut i, "tabella, tsv, csv, json, markdown")?;
                 format = Some(OutFormat::parse(v).ok_or_else(|| format!("formato sconosciuto: {v} (usa tabella, tsv, csv, json o markdown)"))?);
+            }
+            "--connection" => connection = Some(value(args, &mut i, "nome della connessione")?.to_string()),
+            "--query" => query = Some(value(args, &mut i, "istruzione SQL, oppure - per lo standard input")?.to_string()),
+            "--file" => file = Some(value(args, &mut i, "file SQL")?.to_string()),
+            "--max-rows" => {
+                let v = value(args, &mut i, "numero di righe")?;
+                max_rows = Some(v.trim().parse::<usize>().ok().filter(|n| *n >= 1).ok_or_else(|| format!("--max-rows richiede un intero maggiore di zero, non \"{v}\""))?);
+            }
+            "--timeout" => {
+                let v = value(args, &mut i, "secondi")?;
+                timeout = Some(v.trim().parse::<u32>().map_err(|_| format!("--timeout richiede un numero intero di secondi (0 = nessun limite), non \"{v}\""))?);
             }
             _ if a.starts_with('-') => return Err(format!("opzione sconosciuta: {a}")),
             _ => return Err(format!("argomento inatteso: {a}")),
         }
         i += 1;
     }
-    let format_or_default = format.unwrap_or_default();
     if help || version {
         if args.len() > 1 {
             let extra = args.iter().find(|a| !matches!(a.as_str(), "-h" | "--help" | "--version")).unwrap_or(&args[1]);
@@ -179,13 +223,27 @@ pub fn parse_args(args: &[String]) -> Result<Action, String> {
         }
         return Ok(if help { Action::Help } else { Action::Version });
     }
+    let format = format.unwrap_or_default();
     if list {
-        return Ok(Action::ListConnections { all, format: format_or_default });
+        if connection.is_some() || query.is_some() || file.is_some() {
+            return Err("--list-connections non si combina con --connection, --query e --file".into());
+        }
+        return Ok(Action::ListConnections { all, format });
     }
     if all {
         return Err("--all si usa con --list-connections".into());
     }
-    Err("manca il comando (per esempio --list-connections)".into())
+    let Some(connection) = connection else {
+        return Err(if query.is_some() || file.is_some() { "manca --connection NOME".into() } else { "manca il comando (per esempio --list-connections o --connection NOME --query \"SELECT 1\")".into() });
+    };
+    let source = match (query, file) {
+        (Some(_), Some(_)) => return Err("--query e --file non si usano insieme".into()),
+        (Some(q), None) if q == "-" => ScriptSource::Stdin,
+        (Some(q), None) => ScriptSource::Inline(q),
+        (None, Some(f)) => ScriptSource::File(f),
+        (None, None) => return Err("con --connection serve uno script: --query \"SQL\", --query - o --file FILE".into()),
+    };
+    Ok(Action::Query(QueryArgs { connection, source, format, max_rows, timeout, autocommit }))
 }
 
 /// Testo di `--version`.
@@ -236,10 +294,127 @@ pub fn connections_table(cfg: &SqlConfig, all: bool, reason: &dyn Fn(&SqlConnect
     text_result(&columns, rows)
 }
 
+/// Dipendenze del programma, sostituibili nei test.
+pub struct Env<'a> {
+    /// Sezione `[sql]` della configurazione.
+    pub cfg: &'a dyn Fn() -> SqlConfig,
+    /// Perché una connessione non è idonea (`None` = idonea).
+    pub reason: &'a dyn Fn(&SqlConnection) -> Option<&'static str>,
+    /// Standard input (`--query -`).
+    pub input: &'a mut dyn Read,
+}
+
+/// Connessione `name` (senza distinguere maiuscole) se esiste ed è idonea; altrimenti il motivo.
+pub fn pick_connection<'a>(cfg: &'a SqlConfig, name: &str, reason: &dyn Fn(&SqlConnection) -> Option<&'static str>) -> Result<&'a SqlConnection, String> {
+    let wanted = name.trim();
+    let Some(c) = cfg.connections.iter().find(|c| c.name.trim().eq_ignore_ascii_case(wanted)) else {
+        let names: Vec<&str> = cfg.connections.iter().filter(|c| reason(c).is_none()).map(|c| c.name.trim()).collect();
+        let hint = if names.is_empty() { "nessuna connessione è idonea".to_string() } else { format!("idonee: {}", names.join(", ")) };
+        return Err(format!("nessuna connessione con il nome \"{wanted}\" ({hint})"));
+    };
+    match reason(c) {
+        None => Ok(c),
+        Some(why) => Err(format!("la connessione \"{}\" non è idonea alla riga di comando: {why}. Provala nelle impostazioni SQL di Spritzer (sezione CLI e MCP).", c.name.trim())),
+    }
+}
+
+fn read_script(source: &ScriptSource, input: &mut dyn Read) -> Result<String, String> {
+    let bytes = match source {
+        ScriptSource::Inline(q) => return Ok(q.clone()),
+        ScriptSource::Stdin => {
+            let mut b = Vec::new();
+            input.read_to_end(&mut b).map_err(|e| format!("lettura dello standard input: {e}"))?;
+            b
+        }
+        ScriptSource::File(f) => std::fs::read(f).map_err(|e| format!("impossibile leggere {f}: {e}"))?,
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())
+}
+
+/// Esegue uno script e ne scrive i risultati.
+fn run_query<W: Write, E: Write>(q: &QueryArgs, env: &mut Env, out: &mut W, err: &mut E) -> i32 {
+    let cfg = (env.cfg)();
+    let conn = match pick_connection(&cfg, &q.connection, env.reason) {
+        Ok(c) => c.clone(),
+        Err(m) => {
+            let _ = writeln!(err, "spritzer-sql: {m}");
+            return EXIT_NOT_ALLOWED;
+        }
+    };
+    let script = match read_script(&q.source, env.input) {
+        Ok(s) => s,
+        Err(m) => {
+            let _ = writeln!(err, "spritzer-sql: {m}");
+            return EXIT_BAD_ARGS;
+        }
+    };
+    let opts = Options { allow_writes: conn.cli_writes, autocommit: q.autocommit, row_limit: q.max_rows, timeout: q.timeout };
+    match exec::run_script(&cfg, &conn.name, &script, &opts) {
+        Err(ExecError::WritesNotAllowed { index, position, .. }) => {
+            let _ = writeln!(err, "spritzer-sql: l'istruzione {} (riga {}, colonna {}) modifica dati o schema e la connessione non consente le modifiche: lo script non è stato eseguito.", index + 1, position.line, position.column);
+            let _ = writeln!(err, "Per consentirle attiva \"Consenti modifiche dalla CLI e da MCP\" nella connessione \"{}\" (impostazioni SQL).", conn.name.trim());
+            EXIT_NOT_ALLOWED
+        }
+        Err(e @ ExecError::Empty) => {
+            let _ = writeln!(err, "spritzer-sql: {e}");
+            EXIT_BAD_ARGS
+        }
+        Err(e) => {
+            let _ = writeln!(err, "spritzer-sql: {e}");
+            EXIT_SQL_ERROR
+        }
+        Ok(outcome) => write_outcome(&outcome, q, out, err),
+    }
+}
+
+/// Risultati su stdout, il resto (messaggi, righe toccate, troncamento, errori) su stderr.
+fn write_outcome<W: Write, E: Write>(o: &Outcome, q: &QueryArgs, out: &mut W, err: &mut E) -> i32 {
+    // I messaggi della connessione (tempo di apertura) non servono a chi scrive uno script: solo
+    // l'abbandono dopo il timeout.
+    for m in o.messages.iter().filter(|m| m.contains("abbandonata")) {
+        let _ = writeln!(err, "{m}");
+    }
+    let mut first = true;
+    for st in &o.statements {
+        let n = st.index + 1;
+        for rs in &st.results {
+            if !first {
+                let _ = writeln!(out);
+            }
+            first = false;
+            let _ = out.write_all(render(rs, q.format).as_bytes());
+            if rs.truncated {
+                let _ = writeln!(err, "istruzione {n}: risultato troncato a {} righe (usa --max-rows per cambiare il limite)", rs.rows.len());
+            }
+        }
+        for m in &st.messages {
+            let _ = writeln!(err, "istruzione {n}: {m}");
+        }
+        if st.results.is_empty() && !(o.error.as_ref().is_some_and(|e| e.index == st.index)) {
+            match st.affected {
+                Some(k) => {
+                    let _ = writeln!(err, "istruzione {n}: {k} righe toccate");
+                }
+                None => {
+                    let _ = writeln!(err, "istruzione {n}: eseguita");
+                }
+            }
+        }
+    }
+    if let Some(e) = &o.error {
+        let _ = writeln!(err, "spritzer-sql: errore nell'istruzione {} (riga {}, colonna {}): {}", e.index + 1, e.position.line, e.position.column, e.message);
+        if o.tx == Tx::RolledBack {
+            let _ = writeln!(err, "Le modifiche dello script sono state annullate.");
+        }
+        return EXIT_SQL_ERROR;
+    }
+    EXIT_OK
+}
+
 /// Esegue il comando scrivendo su `out` (stdout) e `err` (stderr); restituisce il codice di
-/// uscita. Separata da [`run`] per i test: `cfg` è la sezione `[sql]` e `reason` dice perché una
-/// connessione non è idonea.
-pub fn run_with<W: Write, E: Write>(args: &[String], cfg: &dyn Fn() -> SqlConfig, reason: &dyn Fn(&SqlConnection) -> Option<&'static str>, out: &mut W, err: &mut E) -> i32 {
+/// uscita. Separata da [`run`] per i test.
+pub fn run_with<W: Write, E: Write>(args: &[String], env: &mut Env, out: &mut W, err: &mut E) -> i32 {
     match parse_args(args) {
         Ok(Action::Help) => {
             let _ = out.write_all(HELP.as_bytes());
@@ -250,14 +425,15 @@ pub fn run_with<W: Write, E: Write>(args: &[String], cfg: &dyn Fn() -> SqlConfig
             EXIT_OK
         }
         Ok(Action::ListConnections { all, format }) => {
-            let cfg = cfg();
-            let table = connections_table(&cfg, all, reason);
+            let cfg = (env.cfg)();
+            let table = connections_table(&cfg, all, env.reason);
             if table.rows.is_empty() {
                 let _ = writeln!(err, "spritzer-sql: nessuna connessione idonea{}", if all { "" } else { " (--all elenca anche le non idonee con il motivo)" });
             }
             let _ = out.write_all(render(&table, format).as_bytes());
             EXIT_OK
         }
+        Ok(Action::Query(q)) => run_query(&q, env, out, err),
         Err(message) => {
             let _ = writeln!(err, "spritzer-sql: {message}");
             let _ = writeln!(err, "Prova \"spritzer-sql --help\" per l'elenco dei comandi e delle opzioni.");
@@ -272,7 +448,9 @@ pub fn run(args: &[String]) -> i32 {
     let stderr = std::io::stderr();
     let mut out = stdout.lock();
     let mut err = stderr.lock();
-    run_with(args, &|| Config::load().sql, &ineligible_reason, &mut out, &mut err)
+    let mut input = std::io::stdin();
+    let mut env = Env { cfg: &|| Config::load().sql, reason: &ineligible_reason, input: &mut input };
+    run_with(args, &mut env, &mut out, &mut err)
 }
 
 #[cfg(test)]
@@ -286,7 +464,7 @@ mod tests {
     fn execute(items: &[&str]) -> (i32, String, String) {
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let code = run_with(&args(items), &|| SqlConfig::default(), &|_| None, &mut out, &mut err);
+        let code = run_with(&args(items), &mut Env { cfg: &|| SqlConfig::default(), reason: &|_| None, input: &mut std::io::empty() }, &mut out, &mut err);
         (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
     }
 
@@ -383,7 +561,7 @@ mod tests {
     fn execute_list(items: &[&str]) -> (i32, String, String) {
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let code = run_with(&args(items), &sample, &reason_of, &mut out, &mut err);
+        let code = run_with(&args(items), &mut Env { cfg: &sample, reason: &reason_of, input: &mut std::io::empty() }, &mut out, &mut err);
         (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
     }
 
@@ -426,8 +604,165 @@ mod tests {
     fn list_connections_empty_says_so_on_stderr() {
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let code = run_with(&args(&["--list-connections"]), &|| SqlConfig::default(), &|_| None, &mut out, &mut err);
+        let code = run_with(&args(&["--list-connections"]), &mut Env { cfg: &|| SqlConfig::default(), reason: &|_| None, input: &mut std::io::empty() }, &mut out, &mut err);
         assert_eq!(code, EXIT_OK);
         assert!(String::from_utf8(err).unwrap().contains("nessuna connessione idonea"));
+    }
+
+    /// Database SQLite temporaneo con `t(x, nome)` e la connessione `Prova` (idonea).
+    struct Db {
+        dir: std::path::PathBuf,
+        file: std::path::PathBuf,
+        cfg: SqlConfig,
+    }
+
+    impl Db {
+        fn new(tag: &str, writes: bool) -> Db {
+            let dir = std::env::temp_dir().join(format!("spritzer-sqlcli-{tag}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("prova.db");
+            let _ = std::fs::remove_file(&file);
+            rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE t(x INTEGER, nome TEXT); INSERT INTO t VALUES (1, 'uno'), (2, NULL), (3, 'tre');").unwrap();
+            let mut c = conn("Prova", "", &file.display().to_string());
+            c.cli_writes = writes;
+            Db { dir, file, cfg: SqlConfig { connections: vec![c, conn("Spenta", "", "x.db")], ..Default::default() } }
+        }
+
+        fn count(&self) -> i64 {
+            rusqlite::Connection::open(&self.file).unwrap().query_row("SELECT count(*) FROM t", [], |r| r.get(0)).unwrap()
+        }
+
+        fn run(&self, items: &[&str], stdin: &str) -> (i32, String, String) {
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let mut input = stdin.as_bytes();
+            let reason = |c: &SqlConnection| if c.name == "Spenta" { Some("mai provata") } else { None };
+            let cfg = || self.cfg.clone();
+            let code = run_with(&args(items), &mut Env { cfg: &cfg, reason: &reason, input: &mut input }, &mut out, &mut err);
+            (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+        }
+    }
+
+    impl Drop for Db {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn query_parsing() {
+        let q = |items: &[&str]| parse_args(&args(items));
+        assert_eq!(
+            q(&["--connection", "X", "--query", "select 1", "--format", "csv", "--max-rows", "5", "--timeout", "7", "--autocommit"]),
+            Ok(Action::Query(QueryArgs { connection: "X".into(), source: ScriptSource::Inline("select 1".into()), format: OutFormat::Csv, max_rows: Some(5), timeout: Some(7), autocommit: true }))
+        );
+        assert!(matches!(q(&["--connection", "X", "--query", "-"]), Ok(Action::Query(QueryArgs { source: ScriptSource::Stdin, .. }))));
+        assert!(matches!(q(&["--connection", "X", "--file", "a.sql"]), Ok(Action::Query(QueryArgs { source: ScriptSource::File(_), .. }))));
+        for bad in [
+            &["--connection", "X"][..],
+            &["--query", "select 1"][..],
+            &["--connection", "X", "--query", "a", "--file", "b"][..],
+            &["--connection", "X", "--query"][..],
+            &["--connection", "X", "--query", "a", "--max-rows", "0"][..],
+            &["--connection", "X", "--query", "a", "--max-rows", "x"][..],
+            &["--connection", "X", "--query", "a", "--timeout", "-1"][..],
+            &["--list-connections", "--query", "a"][..],
+        ] {
+            assert!(q(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn query_prints_a_table_by_default() {
+        let db = Db::new("table", false);
+        let (code, out, err) = db.run(&["--connection", "prova", "--query", "select x, nome from t order by x"], "");
+        assert_eq!(code, EXIT_OK, "{err}");
+        assert!(out.starts_with('┌') && out.contains("uno"), "{out}");
+        assert!(out.contains("NULL") && out.contains("tre"), "{out}");
+        assert!(err.is_empty(), "{err}");
+    }
+
+    #[test]
+    fn query_formats_reuse_the_exports() {
+        let db = Db::new("fmt", false);
+        let run = |fmt: &str| db.run(&["--connection", "Prova", "--query", "select x, nome from t order by x", "--format", fmt], "").1;
+        assert_eq!(run("tsv"), "x\tnome\r\n1\tuno\r\n2\t\r\n3\ttre\n");
+        assert!(run("csv").starts_with("x,nome\r\n1,uno"));
+        assert!(run("markdown").starts_with("| x | nome |"));
+        let json = run("json");
+        assert!(json.contains("\"nome\"") && json.contains("null"), "{json}");
+    }
+
+    #[test]
+    fn query_from_stdin_and_file_and_multiple_results() {
+        let db = Db::new("src", false);
+        let (code, out, _) = db.run(&["--connection", "Prova", "--query", "-", "--format", "tsv"], "select 1 as a;\nselect 2 as b");
+        assert_eq!(code, EXIT_OK);
+        assert!(out.contains("a\r\n1") && out.contains("b\r\n2"), "{out:?}");
+        let file = db.dir.join("q.sql");
+        std::fs::write(&file, "\u{feff}select count(*) as n from t").unwrap();
+        let (code, out, err) = db.run(&["--connection", "Prova", "--file", &file.display().to_string(), "--format", "tsv"], "");
+        assert_eq!(code, EXIT_OK, "{err}");
+        assert_eq!(out, "n\r\n3\n");
+        let (code, _, err) = db.run(&["--connection", "Prova", "--file", "non-esiste.sql"], "");
+        assert_eq!(code, EXIT_BAD_ARGS);
+        assert!(err.contains("non-esiste.sql"), "{err}");
+    }
+
+    #[test]
+    fn query_truncation_goes_to_stderr() {
+        let db = Db::new("trunc", false);
+        let (code, out, err) = db.run(&["--connection", "Prova", "--query", "select x from t", "--max-rows", "2", "--format", "tsv"], "");
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(out, "x\r\n1\r\n2\n");
+        assert!(err.contains("troncato a 2 righe"), "{err}");
+    }
+
+    #[test]
+    fn unknown_or_ineligible_connection_is_exit_3_with_reason() {
+        let db = Db::new("elig", false);
+        let (code, out, err) = db.run(&["--connection", "Boh", "--query", "select 1"], "");
+        assert_eq!(code, EXIT_NOT_ALLOWED);
+        assert!(out.is_empty());
+        assert!(err.contains("Boh") && err.contains("idonee: Prova"), "{err}");
+        let (code, _, err) = db.run(&["--connection", "spenta", "--query", "select 1"], "");
+        assert_eq!(code, EXIT_NOT_ALLOWED);
+        assert!(err.contains("mai provata"), "{err}");
+    }
+
+    #[test]
+    fn writes_need_cli_writes() {
+        let db = Db::new("nowrite", false);
+        let (code, out, err) = db.run(&["--connection", "Prova", "--query", "insert into t values (9, 'nove')"], "");
+        assert_eq!(code, EXIT_NOT_ALLOWED);
+        assert!(out.is_empty());
+        assert!(err.contains("non consente le modifiche") && err.contains("Consenti modifiche dalla CLI e da MCP"), "{err}");
+        assert_eq!(db.count(), 3);
+        let db = Db::new("write", true);
+        let (code, _, err) = db.run(&["--connection", "Prova", "--query", "insert into t values (9, 'nove'); update t set nome = 'x' where x < 3"], "");
+        assert_eq!(code, EXIT_OK, "{err}");
+        assert!(err.contains("istruzione 1: 1 righe toccate") && err.contains("istruzione 2: 2 righe toccate"), "{err}");
+        assert_eq!(db.count(), 4);
+    }
+
+    #[test]
+    fn sql_error_is_exit_1_and_rolls_back() {
+        let db = Db::new("sqlerr", true);
+        let (code, out, err) = db.run(&["--connection", "Prova", "--query", "insert into t values (9, 'nove'); select * from manca"], "");
+        assert_eq!(code, EXIT_SQL_ERROR);
+        assert!(out.is_empty());
+        assert!(err.contains("errore nell'istruzione 2") && err.contains("manca") && err.contains("annullate"), "{err}");
+        assert_eq!(db.count(), 3);
+        let (code, _, err) = db.run(&["--connection", "Prova", "--query", "insert into t values (9, 'nove'); select * from manca", "--autocommit"], "");
+        assert_eq!(code, EXIT_SQL_ERROR);
+        assert!(!err.contains("annullate"), "{err}");
+        assert_eq!(db.count(), 4);
+    }
+
+    #[test]
+    fn empty_script_is_a_usage_error() {
+        let db = Db::new("empty", false);
+        let (code, _, err) = db.run(&["--connection", "Prova", "--query", "  "], "");
+        assert_eq!(code, EXIT_BAD_ARGS, "{err}");
     }
 }
