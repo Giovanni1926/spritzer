@@ -25,9 +25,10 @@ girano.
 | Modulo | Contenuto |
 |---|---|
 | `geom` | `Rect` e `Color` in DIP, `hex`/`rgb` |
-| `layout` | albero degli split stile tmux |
-| `theme`, `config`, `keymap`, `keys` | temi, `config.toml`, scorciatoie e codici dei tasti |
-| `term` | stato VT di un pane (libghostty-vt, portabile), scanner OSC, copy mode, riconoscimento dell'attesa input |
+| `chrome` | geometria fissa della cornice: «×» delle tab, «✕» del pannello impostazioni |
+| `layout` | albero degli split stile tmux; asse e spazio per dividere un pane |
+| `theme`, `config`, `keymap`, `keys` | temi e colore dello stato di un agente, `config.toml`, scorciatoie, codici dei tasti e loro codifica per il terminale (tasti speciali, Ctrl+S/Ctrl+X in win32-input-mode) |
+| `term` | stato VT di un pane (libghostty-vt, portabile), scanner OSC, copy mode, riconoscimento dell'attesa input, messaggio di avvio non riuscito |
 | `text` | buffer dell'editor, evidenziazione sintattica, parser Markdown |
 | `file_tree` | albero dei file dell'explorer |
 | `ssh` | connessioni SSH salvate e gruppi, argomenti di `ssh` e `scp`, lettura di `~/.ssh/config` |
@@ -50,6 +51,24 @@ girano.
 | `app/conn_editor` | editor delle connessioni delle schede «SSH» e «SQL»: elenco a sinistra, modulo a destra, tasti, mouse, menu delle scelte |
 | `app/ssh_settings` | scheda «SSH» del pannello impostazioni (connessioni per gruppo, host di `~/.ssh/config`) |
 | `app/sql_settings` | scheda «SQL» del pannello impostazioni (connessioni per gruppo, driver ODBC, prova, password) |
+
+`App` è un solo tipo, ma i suoi metodi stanno in più file: ogni file figlio di `src/control/app/`
+aggiunge un blocco `impl App` (metodi `pub(super)`, visibili a tutto `app`). In `app.rs` restano
+la struttura `App`, le costanti comuni, `Handler` (`handle` e lo smistamento `handle_main`, una riga per evento verso un metodo `on_*`) e gli
+aiuti di tutti (`invalidate`, `dip`, `client_dip`, `focused`, `eat_char`).
+
+| File in `src/control/app/` | Contenuto |
+|---|---|
+| `startup` | `run` (finestra e `App` iniziale), `start`, cartella montata e thread per la sandbox |
+| `paint` | disegno della finestra, una funzione per zona: colonna di sinistra, barra delle tab, colonna AGENTI, pane, barra di stato, pulsanti in alto, pannelli, popup e menu sopra tutto |
+| `keys` | tasti e caratteri: catena di gestori per chi ha il focus, azioni della keymap per gruppo, input e incolla al pane, ricerca nel terminale |
+| `mouse` | pressione, rilascio, movimento, click, tasto destro e rotella divisi per zona; cursore; trascinamento dei divisori e del bordo della colonna di sinistra |
+| `panes` | `PaneIo`, `PaneState`, avvio, split, chiusura, background e riquadro dei terminali in background, rinomina, output dei processi, stato «attende input» |
+| `workspaces` | selettore e riga WORKSPACE, scelta, creazione, cambio e chiusura dei workspace, `restore` e `save` di `layout.json` |
+| `geometry` | colonne, area dei pane, pannello del browser, barra delle tab, intestazioni e riquadro, `relayout` |
+| `menus` | `MenuCtx`, menu a comparsa e launcher |
+| `settings_glue` | pannello impostazioni: apertura, schede, tasti, click (il contenuto delle schede è in `general_settings`, `ssh_settings`, `sql_settings`, `ws_settings`) |
+| `*_glue`, altri | una funzione dell'app ciascuno (git, sessioni, indici, ricerca, documenti staccati, upload SSH, tooltip, ...) |
 
 **Boundary** (`src/boundary`): interfaccia utente, sistemi esterni e sistema operativo.
 Per l'API explorer: `system/api_client` invia le richieste su un thread (risveglio

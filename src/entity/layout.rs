@@ -413,6 +413,21 @@ fn swap_ids(n: &mut Node, x: PaneId, y: PaneId) {
     }
 }
 
+/// Asse con cui dividere il pane `r` per farci posto a un nuovo pane: impilati se è più alto
+/// che largo, altrimenti affiancati (anche se è quadrato).
+pub fn split_axis(r: Rect) -> Axis {
+    if r.h > r.w { Axis::Horizontal } else { Axis::Vertical }
+}
+
+/// True se dividendo `r` lungo `axis` (separatore largo `gap`) ciascuna metà resta almeno
+/// `min_w` × `min_h`.
+pub fn split_fits(r: Rect, axis: Axis, gap: f32, min_w: f32, min_h: f32) -> bool {
+    match axis {
+        Axis::Vertical => (r.w - gap) / 2.0 >= min_w && r.h >= min_h,
+        Axis::Horizontal => r.w >= min_w && (r.h - gap) / 2.0 >= min_h,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -589,5 +604,24 @@ mod tests {
         let json = serde_json::to_string(&l).unwrap();
         let back: Layout = serde_json::from_str(&json).unwrap();
         assert_eq!(back, l);
+    }
+
+    /// Più alto che largo: impilati; più largo o quadrato: affiancati.
+    #[test]
+    fn split_axis_by_shape() {
+        assert_eq!(split_axis(Rect::new(0.0, 0.0, 400.0, 800.0)), Axis::Horizontal);
+        assert_eq!(split_axis(Rect::new(0.0, 0.0, 800.0, 400.0)), Axis::Vertical);
+        assert_eq!(split_axis(Rect::new(0.0, 0.0, 500.0, 500.0)), Axis::Vertical);
+    }
+
+    /// Le due metà (tolto il separatore) devono restare grandi almeno il minimo.
+    #[test]
+    fn split_fits_min_size() {
+        let r = Rect::new(0.0, 0.0, 401.0, 300.0);
+        assert!(split_fits(r, Axis::Vertical, 1.0, 200.0, 300.0));
+        assert!(!split_fits(r, Axis::Vertical, 1.0, 201.0, 300.0));
+        assert!(!split_fits(r, Axis::Vertical, 1.0, 200.0, 301.0));
+        assert!(split_fits(r, Axis::Horizontal, 1.0, 401.0, 149.5));
+        assert!(!split_fits(r, Axis::Horizontal, 1.0, 401.0, 150.0));
     }
 }
