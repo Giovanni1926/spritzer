@@ -1354,7 +1354,6 @@ static EN: &[(&str, &str)] = &[
     ("serve un numero maggiore di zero", "a number greater than zero is required"),
     ("limiti, timeout, driver ODBC", "limits, timeout, ODBC drivers"),
     ("Interroga i tuoi database dall'editor: Oracle, SQL Server, SQLite, ODBC.", "Query your databases from the editor: Oracle, SQL Server, SQLite, ODBC."),
-    ("Aggiungi connessione", "Add connection"),
     ("Apri un file SQLite", "Open a SQLite file"),
     ("Impostazioni SQL", "SQL settings"),
     ("Valgono per tutte le connessioni SQL", "Apply to all SQL connections"),
