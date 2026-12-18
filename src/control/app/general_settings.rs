@@ -65,11 +65,13 @@ pub(super) enum Setting {
     CodexCommand,
     OpenCodeCommand,
     CopilotCommand,
+    Hints,
+    HintsReset,
 }
 
 use Setting as S;
 
-const ALL: [Setting; 31] = [
+const ALL: [Setting; 33] = [
     S::Theme,
     S::Font,
     S::TerminalText,
@@ -101,6 +103,8 @@ const ALL: [Setting; 31] = [
     S::CodexCommand,
     S::OpenCodeCommand,
     S::CopilotCommand,
+    S::Hints,
+    S::HintsReset,
 ];
 
 /// Scelte proposte per lo scrollback (righe di storico del terminale).
@@ -150,12 +154,14 @@ impl Setting {
             S::CodexCommand => "Comando di Codex",
             S::OpenCodeCommand => "Comando di opencode",
             S::CopilotCommand => "Comando di GitHub Copilot",
+            S::Hints => "Suggerimenti",
+            S::HintsReset => "Mostra di nuovo i suggerimenti",
         }
     }
 
     /// Interruttore Sì/No (gli altri sono scelte: menu con Invio o click, ←→ per scorrere).
     fn toggle(self) -> bool {
-        matches!(self, S::SoundOnlyUnfocused | S::UsageBar | S::UpdateCheck | S::SbNetwork | S::SbWritable)
+        matches!(self, S::SoundOnlyUnfocused | S::UsageBar | S::UpdateCheck | S::SbNetwork | S::SbWritable | S::Hints)
     }
 }
 
@@ -205,7 +211,7 @@ const GENERAL: [Category; 8] = [
         advanced: &TERMINAL_ADVANCED,
     },
     Category { name: "Link e browser", icon: "↗", about: "Dove si aprono i link cliccati nei terminali", settings: &[S::LinkRouting], advanced: &[] },
-    Category { name: "Sistema", icon: "⚙", about: "Aggiornamenti di Spritzer", settings: &[S::UpdateCheck], advanced: &[] },
+    Category { name: "Sistema", icon: "⚙", about: "Aggiornamenti e suggerimenti di Spritzer", settings: &[S::UpdateCheck, S::Hints, S::HintsReset], advanced: &[] },
 ];
 
 const SANDBOX: [Category; 1] = [Category {
@@ -303,6 +309,8 @@ impl App {
             S::LinkStatusLine | S::LinkHook => tr("Invio o click due volte: modifica ~/.claude/settings.json").to_string(),
             S::Font => tr("font monospazio dei terminali e dell'editor").to_string(),
             S::EditorEncoding => tr("Per i file senza BOM che non sono UTF-8 valido").to_string(),
+            S::Hints => tr("No = nessun riquadro con consigli alla prima occasione").to_string(),
+            S::HintsReset => tr("Invio o click: i suggerimenti già visti ricompaiono").to_string(),
             S::SoundOnlyUnfocused => tr("No = suona sempre, anche se stai guardando l'agente").to_string(),
             S::SbNetwork => tr(if self.config.sandbox.network { "internet tramite spritzer" } else { "sandbox isolata" }).to_string(),
             S::SbWritable => tr(if self.config.sandbox.writable { "la sandbox può scrivere nella cartella" } else { "sola lettura" }).to_string(),
@@ -337,6 +345,7 @@ impl App {
                 S::SoundOnlyUnfocused => self.config.sound_only_unfocused,
                 S::UsageBar => self.config.usage_bar,
                 S::UpdateCheck => self.config.update_check,
+                S::Hints => self.config.hints,
                 S::SbNetwork => self.config.sandbox.network,
                 _ => self.config.sandbox.writable,
             };
@@ -426,6 +435,7 @@ impl App {
             S::CodexCommand => c.codex_command.clone(),
             S::OpenCodeCommand => c.opencode_command.clone(),
             S::CopilotCommand => c.copilot_command.clone(),
+            S::HintsReset => fill("{} già visti", &[&c.hints_seen.len().to_string()]),
             _ => String::new(),
         }
     }
@@ -550,6 +560,7 @@ impl App {
             S::SoundOnlyUnfocused if on != self.config.sound_only_unfocused => return self.general_cycle(id, 1),
             S::UsageBar if on != self.config.usage_bar => return self.general_cycle(id, 1),
             S::UpdateCheck if on != self.config.update_check => return self.general_cycle(id, 1),
+            S::Hints if on != self.config.hints => return self.general_cycle(id, 1),
             S::SbNetwork if on != self.config.sandbox.network => return self.general_cycle(id, 1),
             S::SbWritable if on != self.config.sandbox.writable => return self.general_cycle(id, 1),
             _ => return,
@@ -628,6 +639,16 @@ impl App {
             S::UpdateCheck => {
                 self.config.update_check = !self.config.update_check;
                 self.updater.set_enabled(self.config.update_check);
+            }
+            S::Hints => {
+                self.config.hints = !self.config.hints;
+                if !self.config.hints {
+                    self.close_hint(false);
+                }
+            }
+            S::HintsReset => {
+                self.config.reset_hints_seen();
+                self.status_msg = tr("i suggerimenti già visti ricompariranno").to_string();
             }
             S::SbMemory => self.config.sandbox.step_memory(delta),
             S::SbCpu => self.config.sandbox.step_cpus(delta, host_threads()),
@@ -850,6 +871,16 @@ mod tests {
         // Le impostazioni avanzate stanno tutte nella sezione ripiegabile della loro categoria.
         let all_adv: Vec<Setting> = GENERAL.iter().chain(SANDBOX.iter()).flat_map(|c| c.advanced.iter().copied()).collect();
         assert!(all_adv.contains(&S::Scrollback) && all_adv.contains(&S::ShiftEnter) && all_adv.contains(&S::ShellCommand));
+    }
+
+    #[test]
+    fn hints_settings_are_in_system_category_and_toggle() {
+        let sys = GENERAL.iter().find(|c| c.name == "Sistema").unwrap();
+        assert!(sys.settings.contains(&S::Hints) && sys.settings.contains(&S::HintsReset));
+        assert!(S::Hints.toggle());
+        assert!(!S::HintsReset.toggle());
+        assert_eq!(S::Hints.label(), "Suggerimenti");
+        assert_eq!(S::HintsReset.label(), "Mostra di nuovo i suggerimenti");
     }
 
     #[test]
