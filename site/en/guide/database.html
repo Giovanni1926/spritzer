@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spritzer — Connecting a database</title>
+  <meta name="description" content="From the first connection to the first query.">
+  <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="../index.html">
+        <img src="../../assets/spritzer-256.png" alt="" width="32" height="32">
+        <span>Spritzer</span>
+      </a>
+      <nav class="site-nav" aria-label="Main menu">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Guides</a>
+        <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a>
+        <a href="https://github.com/Giovanni1926/spritzer">GitHub</a>
+      </nav>
+      <nav class="lang-switch" aria-label="Language">
+        <span class="lang-current" aria-current="true">EN</span>
+        <a href="../../it/guide/database.html" lang="it" hreflang="it">IT</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap">
+      <div class="hero">
+        <h1>Connecting a database</h1>
+        <p class="lead">From the first connection to the first query.</p>
+      </div>
+      <div class="prose">
+<p>Spritzer runs queries from <code>.sql</code> sheets on SQL Server, PostgreSQL, MySQL/MariaDB, Oracle, Snowflake, Databricks, SQLite and, for everything else, ODBC.</p>
+<h2>Creating the connection</h2>
+<ol>
+<li>Open settings (<kbd>Ctrl+,</kbd>) and the "SQL" tab.</li>
+<li>Press "Add connection" (or "+ New" if you already have some). For a SQLite file there is also "Open a SQLite file", which picks a <code>.db</code> or <code>.sqlite</code> file and creates the connection named after it.</li>
+<li>Pick the engine, then the driver or Windows DSN. The menu lists suitable installed drivers first, then the built-in ones (Oracle and SQLite need nothing), then those you can download: choosing one starts the install with <code>winget</code> in a separate console.</li>
+<li>Fill in server, port, database and authentication, then press "Test connection" and check the result.</li>
+</ol>
+<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: SQL tab of the settings with the connection form">Screenshot coming soon</div></figure>
+<p>The password is saved in Windows Credential Manager ("Save password"), or asked for and kept in memory only; it never ends up in <code>config.toml</code>. If you mark a connection read-only or give it a color (for production, say), statements that change data ask for confirmation.</p>
+<h2>Running a query</h2>
+<p>Open or create a <code>.sql</code> file from the explorer. The bar above the sheet has the connection menu, and the choice is remembered per file. <kbd>Ctrl+Enter</kbd> runs the statement under the cursor or the selection, <kbd>Ctrl+Shift+Enter</kbd> the whole file, and "Cancel" really stops the running query. Completion suggests keywords, tables and columns from the catalog, and <kbd>Ctrl+click</kbd> on a table opens its columns, constraints and indexes. In Commit mode the transaction stays open between runs and the bar shows "Commit" and "Rollback".</p>
+<p>Connections are exported and imported from the same tabs, with or without passwords (encrypted with a password you choose).</p>
+</div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p>© 2026 Giovanni Balzano · <a href="https://github.com/Giovanni1926/spritzer/blob/main/LICENSE">Apache 2.0 license</a></p>
+      <p><a href="https://github.com/Giovanni1926/spritzer">Source on GitHub</a> · <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></p>
+    </div>
+  </footer>
+</body>
+</html>

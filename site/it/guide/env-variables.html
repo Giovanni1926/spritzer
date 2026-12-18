@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spritzer — Variabili per gli agenti</title>
+  <meta name="description" content="Passare ANTHROPIC_MODEL e simili solo agli agenti, con profili e segreti.">
+  <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="../index.html">
+        <img src="../../assets/spritzer-256.png" alt="" width="32" height="32">
+        <span>Spritzer</span>
+      </a>
+      <nav class="site-nav" aria-label="Menu principale">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Guide</a>
+        <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a>
+        <a href="https://github.com/Giovanni1926/spritzer">GitHub</a>
+      </nav>
+      <nav class="lang-switch" aria-label="Lingua">
+        <span class="lang-current" aria-current="true">IT</span>
+        <a href="../../en/guide/env-variables.html" lang="en" hreflang="en">EN</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap">
+      <div class="hero">
+        <h1>Variabili per gli agenti</h1>
+        <p class="lead">Passare ANTHROPIC_MODEL e simili solo agli agenti, con profili e segreti.</p>
+      </div>
+      <div class="prose">
+<p>Le variabili del pulsante <strong>$env</strong> vengono passate solo ai pane degli agenti (anche a quelli ripresi), mai alle shell né alla sandbox Linux. Servono, per esempio, per scegliere un modello o un endpoint senza toccare l'ambiente di sistema.</p>
+<h2>Aggiungere una variabile</h2>
+<p>Il pulsante «$env» sta nella barra delle tab, accanto a quello dei consumi. Mostra il numero di variabili attive, o il nome del profilo attivo, e un pallino arancione se ci sono agenti da riavviare. Il popover ha una tabella con nome, valore, destinatario (tutti gli agenti o uno solo), segreto e attiva. Oppure scrivi tutto in una riga nel campo in alto, nello stile di IntelliJ, e premi <kbd>Invio</kbd>:</p>
+<pre><code>ANTHROPIC_MODEL=claude-sonnet-4-5;API_TIMEOUT_MS=60000</code></pre>
+<p>Per un punto e virgola o una barra letterali si usano <code>\;</code> e <code>\\</code>. «Importa .env» legge un file <code>.env</code>, anche con <code>export</code>, commenti e virgolette, e «Copia come riga» fa il contrario senza i valori segreti.</p>
+<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot in arrivo: popover $env con la tabella delle variabili">Screenshot in arrivo</div></figure>
+<h2>Profili e segreti</h2>
+<p>Un profilo è un insieme di variabili con un nome (per esempio <code>dev</code>). Quello attivo vince sulle variabili comuni, e le variabili di Spritzer vincono su quelle di sistema; <code>${VAR}</code> nel valore espande una variabile esistente, quindi <code>PATH=C:\tools;${PATH}</code> funziona. Le variabili segrete si salvano in <code>config.toml</code> cifrate con DPAPI: se le apri da un altro utente o da un'altra macchina non si decifrano, restano in elenco disattivate e segnalate.</p>
+<h2>Riavviare gli agenti</h2>
+<p>Su Windows l'ambiente di un processo già avviato non si può cambiare, quindi un agente partito con variabili diverse risulta «da riavviare». Il riavvio lo riapre nello stesso pane riprendendo la sua sessione. «Riavvia tutti» nel popover salta gli agenti al lavoro e dice quanti sono; l'icona arancione ⟳ nell'intestazione del pane riavvia solo quello (con conferma se sta lavorando).</p>
+</div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p>© 2026 Giovanni Balzano · <a href="https://github.com/Giovanni1926/spritzer/blob/main/LICENSE">Licenza Apache 2.0</a></p>
+      <p><a href="https://github.com/Giovanni1926/spritzer">Sorgenti su GitHub</a> · <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></p>
+    </div>
+  </footer>
+</body>
+</html>
