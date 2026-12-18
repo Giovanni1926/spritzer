@@ -293,6 +293,8 @@ enum Scroll {
     Text,
     Msgs,
     Trace,
+    Record,
+    Viewer,
 }
 
 /// Geometria dell'ultimo disegno (per mouse e tastiera).
@@ -1107,6 +1109,10 @@ impl SqlPanel {
                 self.msg_scroll = v;
                 return;
             }
+            Scroll::Viewer => {
+                self.viewer.set_scroll(v);
+                return;
+            }
             Scroll::Trace => {
                 // Trascinando via dal fondo si smette di seguire le voci nuove; tornati in fondo si riprende.
                 self.trace_scroll = v;
@@ -1123,6 +1129,7 @@ impl SqlPanel {
             (Scroll::Grid, false) => t.scroll_x = v,
             (Scroll::Text, true) => t.text_y = v,
             (Scroll::Text, false) => t.text_x = v,
+            (Scroll::Record, _) => t.rec_y = v,
             _ => {}
         }
     }
@@ -1839,8 +1846,9 @@ impl SqlPanel {
             // Il visualizzatore è un campo a parte: si prende la cella senza copiarla.
             let mut viewer = std::mem::take(&mut self.viewer);
             let (key, col, value) = self.viewer_cell();
-            viewer.draw(d, self.geo.viewer, t, hover, key, col, value);
+            let bar = viewer.draw(d, self.geo.viewer, t, hover, key, col, value);
             self.viewer = viewer;
+            self.bars.extend(bar.map(|b| (Scroll::Viewer, true, b)));
         }
         for (_, _, b) in &self.bars {
             b.draw(d, t, hover);

@@ -53,6 +53,10 @@ impl Viewer {
         self.scroll = (self.scroll + dy).max(0.0);
     }
 
+    pub(super) fn set_scroll(&mut self, v: f32) {
+        self.scroll = v.max(0.0);
+    }
+
     pub(super) fn hover_key(&self, x: f32, y: f32) -> u32 {
         self.btns.iter().position(|(r, _)| r.contains(x, y)).map_or(0, |k| k as u32 + 1)
     }
@@ -107,7 +111,7 @@ impl Viewer {
 
     /// Disegna il visualizzatore in `r` per la cella `key` (colonna e valore originale).
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, hover: Option<(f32, f32)>, key: Option<(usize, usize, usize)>, col: Option<&Column>, value: Option<Option<&str>>) {
+    pub(super) fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, hover: Option<(f32, f32)>, key: Option<(usize, usize, usize)>, col: Option<&Column>, value: Option<Option<&str>>) -> Option<Bar> {
         self.load(key, col, value);
         self.btns.clear();
         d.push_clip(r.x, r.y, r.w, r.h);
@@ -145,7 +149,8 @@ impl Viewer {
             self.wrapped = (cols, rows);
         }
         let total = self.wrapped.1.len();
-        self.scroll = self.scroll.clamp(0.0, (total as f32 * lh - body.h + lh).max(0.0));
+        let max = (total as f32 * lh - body.h + lh).max(0.0);
+        self.scroll = self.scroll.clamp(0.0, max);
         let first = (self.scroll / lh).floor() as usize;
         let last = (first + (body.h / lh).ceil() as usize + 1).min(total);
         let lang = self.lang();
@@ -171,13 +176,8 @@ impl Viewer {
             }
         }
         d.pop_clip();
-        if total as f32 * lh > body.h && body.h > 0.0 {
-            let content = total as f32 * lh;
-            let h = (body.h * body.h / content).max(24.0);
-            let y = body.y + (body.h - h) * (self.scroll / (content - body.h + lh).max(1.0)).min(1.0);
-            d.fill(r.x + r.w - 6.0, y, 4.0, h, hex(t.muted).with_alpha(0.35));
-        }
         d.pop_clip();
+        Bar::new(true, Rect::new(r.x + r.w - BAR, body.y, BAR, body.h), body.h, max, self.scroll)
     }
 }
 
@@ -235,7 +235,9 @@ impl SqlPanel {
         let hw = d.r.ui_text_width(hint);
         d.ui_text(hint, (g.x + g.w - hw - 12.0).max(g.x + 180.0), g.y + 4.0, hw + 4.0, 18.0, hex(t.muted));
         let body = Rect::new(g.x, g.y + TOP_H, g.w, (g.h - TOP_H).max(0.0));
-        tb.rec_y = tb.rec_y.clamp(0.0, (m as f32 * ROW_H - body.h + 4.0).max(0.0));
+        let max = (m as f32 * ROW_H - body.h + 4.0).max(0.0);
+        tb.rec_y = tb.rec_y.clamp(0.0, max);
+        let bar = Bar::new(true, Rect::new(body.x + body.w - BAR, body.y, BAR, body.h), body.h, max, tb.rec_y);
         let sel_color = hex(t.accent).with_alpha(if focused && self.grid_focus { 0.28 } else { 0.16 });
         let row = &tb.rs.rows[tb.view.row(r)];
         d.push_clip(body.x, body.y, body.w, body.h);
@@ -263,6 +265,7 @@ impl SqlPanel {
             d.fill(body.x, y + ROW_H - 1.0, body.w, 1.0, hex(t.surface).with_alpha(0.5));
         }
         d.pop_clip();
+        self.bars.extend(bar.map(|b| (Scroll::Record, true, b)));
     }
 
     /// Click nella vista record: sceglie il campo.
