@@ -46,6 +46,8 @@ pub struct Launch {
 pub enum Kind {
     /// Shell predefinita dell'app.
     Shell,
+    /// Git Bash (`gitbash`).
+    GitBash,
     Claude,
     Codex,
     OpenCode,
@@ -64,6 +66,7 @@ impl Term {
         let lower = p.to_lowercase();
         match lower.as_str() {
             "shell" => return Kind::Shell,
+            "gitbash" | "git-bash" => return Kind::GitBash,
             "claude" => return Kind::Claude,
             "codex" => return Kind::Codex,
             "opencode" => return Kind::OpenCode,

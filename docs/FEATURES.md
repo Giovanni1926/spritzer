@@ -85,6 +85,8 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Se il programma ha attivato il protocollo tastiera kitty, `Shift+Invio` si codifica con l'encoder (`CSI 13;2u`): Claude Code, Codex e opencode lo riconoscono
   - [X] Altrimenti si invia `ESC` + `CR` (la convenzione dei terminali per «a capo» negli agenti) invece del solo `CR`
   - [X] Sequenza configurabile in `config.toml` (`shift_enter`: `auto` / `esc-cr` / `lf` / `cr`), per le shell che vogliono altro (es. PowerShell) (da verificare)
+- [X] Git Bash tra le shell avviabili (se Git for Windows è installato) (da verificare)
+- [X] Apertura di un nuovo terminale raggruppata per tipo: Shell (PowerShell, Git Bash), Agenti (Claude Code, Codex e gli altri agenti), SSH (le connessioni restanti) (da verificare)
 
 ## Tab, workspace e persistenza
 - [X] Tab: nuova, successiva/precedente, `1-9`, chiusura, click sulla barra, pulsante `+` (da verificare)
@@ -274,6 +276,12 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
   - [X] Osservatore della cartella radice (ReadDirectoryChangesW ricorsivo, thread con stop) nel modulo neutro `platform::watch` (da verificare)
   - [X] Monitor in `boundary/system/fswatch.rs`: segue la radice dell'albero, raggruppa le notifiche (~250 ms), ignora `.git`, `target`, `node_modules`, sveglia la UI (`Wake::Fs`) (da verificare)
   - [X] L'albero si rilegge solo se è cambiata una cartella visibile (radice o cartella espansa), mai durante una creazione o rinomina in linea (da verificare)
+- [ ] Pulsanti nell'intestazione dell'albero dei file: espandi tutte le cartelle, comprimi tutte le cartelle
+- [ ] Pulsante «mostra il file aperto nell'albero» (espande le cartelle fino al file dell'editor attivo e lo seleziona)
+- [ ] Due file aperti affiancati nell'editor (vista divisa)
+- [ ] Sistema di docking degli editor
+  - [ ] Staccare un editor di file in una finestra separata
+  - [ ] Riattaccarlo alla finestra principale
 
 ## Sessioni agenti
 - [X] Sessioni degli agenti del workspace elencate sotto l'albero dei file (studio in docs/STUDIO-SESSIONI.md) (da verificare)
@@ -418,6 +426,12 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
 - [X] Tooltip sulle icone dell'interfaccia (pulsanti di barre, intestazioni e colonne, editor, API explorer, barra del browser di debug) dopo 500 ms di mouse fermo, con la scorciatoia letta dalla keymap
 - [X] Icona dell'esplora file più esplicita: due documenti sovrapposti con l'angolo piegato, al posto di «☰»
 - [X] Tema scuro «Darcula» in stile IntelliJ: grigi scuri in contrasto con il nero, non nero puro
+- [X] Catalogo di ~40 temi con scelta da elenco (da verificare)
+  - [X] Palette dei nuovi temi scuri e chiari (`entity::theme`) (da verificare)
+  - [X] Selettore del tema a menu, diviso in «Scuri» / «Chiari», con anteprima ed Esc che ripristina (da verificare)
+- [X] Pannello impostazioni di grandezza fissa su tutte le schede (da verificare)
+- [X] «Generali» con categorie a sinistra e righe a destra (da verificare)
+- [ ] ~~Immagini di sfondo dietro ai terminali degli agenti~~ (scartata: l'utente non le vuole più)
 
 ## Tecnico
 - [X] Modalità senza `hc`: terminali avviati direttamente con ConPTY, output interpretato da libghostty

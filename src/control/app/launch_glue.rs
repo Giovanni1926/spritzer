@@ -14,6 +14,7 @@ use std::path::Path;
 fn program_of(term: &Term) -> Program {
     match term.kind() {
         Kind::Shell => Program::Shell,
+        Kind::GitBash => Program::GitBash,
         Kind::Claude => Program::Claude,
         Kind::Codex => Program::Codex,
         Kind::OpenCode => Program::OpenCode,

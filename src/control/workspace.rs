@@ -216,6 +216,8 @@ impl Tab {
 pub enum Program {
     #[default]
     Shell,
+    /// Bash di Git for Windows (`bash.exe --login -i`).
+    GitBash,
     Claude,
     Codex,
     OpenCode,
@@ -258,6 +260,11 @@ impl Program {
     pub fn command_line(&self, config: &Config, cwd: &str) -> String {
         let cmd = match self {
             Program::Shell => String::new(),
+            Program::GitBash => {
+                let bash = crate::boundary::system::programs::detected().and_then(|d| d.git_bash.clone());
+                let exe = bash.map(|p| crate::boundary::system::programs::quote_arg(&p.to_string_lossy())).unwrap_or_else(|| "bash.exe".into());
+                return format!("{exe} --login -i");
+            }
             Program::Claude => crate::boundary::system::programs::agent_command(config.claude_command.trim(), "claude"),
             Program::Codex => crate::boundary::system::programs::agent_command(config.codex_command.trim(), "codex"),
             Program::OpenCode => crate::boundary::system::programs::agent_command(config.opencode_command.trim(), "opencode"),
@@ -282,7 +289,7 @@ impl Program {
     /// Nome dell'app per il riconoscimento degli agenti quando il programma non invia OSC 7501.
     pub fn app(&self) -> Option<&'static str> {
         match self {
-            Program::Shell | Program::Wsl(_) | Program::Sandbox => None,
+            Program::Shell | Program::GitBash | Program::Wsl(_) | Program::Sandbox => None,
             Program::Claude => Some("claude-code"),
             Program::Codex => Some("codex"),
             Program::OpenCode => Some("opencode"),
@@ -294,6 +301,11 @@ impl Program {
             Program::Resume { agent, .. } if agent == "copilot" => Some("copilot"),
             Program::Resume { .. } => Some("claude-code"),
         }
+    }
+
+    /// Un agente (Claude Code, Codex, …): nel menu «Nuova shell qui» sta sotto «Agenti».
+    pub fn is_agent(&self) -> bool {
+        self.app().is_some()
     }
 
     /// Nome fisso dell'intestazione e della tab (al posto del titolo della console); un nome
@@ -463,8 +475,16 @@ fn items_for(list: &[crate::boundary::system::programs::Launchable]) -> Vec<Menu
     };
     let list = &list[..list.len().min(MAX_PROGRAMS)];
     let wsl: Vec<usize> = (0..list.len()).filter(|&i| list[i].group == Group::Wsl).collect();
-    let mut items: Vec<MenuItem> =
-        list.iter().enumerate().filter(|(_, l)| l.group != Group::Wsl).map(|(i, l)| item(i, l, &l.label)).collect();
+    // Raggruppate per tipo: prima le shell (con WSL), poi gli agenti; SSH resta in fondo.
+    let base = |agents: bool| -> Vec<MenuItem> {
+        list.iter()
+            .enumerate()
+            .filter(|(_, l)| l.group != Group::Wsl && l.program.is_agent() == agents)
+            .map(|(i, l)| item(i, l, &l.label))
+            .collect()
+    };
+    let mut items = vec![MenuItem::header("Shell")];
+    items.extend(base(false));
     match wsl.as_slice() {
         [] => {}
         [i] => items.push(item(*i, &list[*i], &crate::boundary::system::programs::full_label(&list[*i]))),
@@ -472,6 +492,11 @@ fn items_for(list: &[crate::boundary::system::programs::Launchable]) -> Vec<Menu
             let sub = many.iter().map(|&i| item(i, &list[i], &list[i].label)).collect();
             items.push(MenuItem::sub("WSL", sub).icon(crate::boundary::ui::icons::Icon::Distro(String::new())));
         }
+    }
+    let agents = base(true);
+    if !agents.is_empty() {
+        items.push(MenuItem::header("Agenti"));
+        items.extend(agents);
     }
     items
 }
@@ -1191,6 +1216,7 @@ mod tests {
             ("\"codex\"", Program::Codex),
             ("\"opencode\"", Program::OpenCode),
             ("\"copilot\"", Program::Copilot),
+            ("\"gitbash\"", Program::GitBash),
         ] {
             assert_eq!(serde_json::from_str::<Program>(json).unwrap(), p);
             assert_eq!(serde_json::to_string(&p).unwrap(), json);
@@ -1213,19 +1239,25 @@ mod tests {
             codex: Found::InPath,
             opencode: Found::Missing,
             copilot: Found::Missing,
+            git_bash: None,
             wsl: vec![d("Ubuntu")],
         };
+        // Raggruppate per tipo: «Shell» (PowerShell, Git Bash, sandbox, WSL), poi «Agenti».
         let items = items_for(&programs_from(Some(&one)));
-        assert_eq!(items.len(), 7);
-        assert!(!items[1].enabled);
-        assert_eq!(items[1].shortcut, crate::boundary::system::programs::NOT_INSTALLED);
-        assert_eq!((items[5].label.as_str(), items[5].enabled), ("Linux sandbox", true));
-        assert_eq!((items[6].label.as_str(), items[6].id), ("WSL · Ubuntu", ID_PROGRAM + 6));
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["Shell", "PowerShell", "Git Bash", "Linux sandbox", "WSL · Ubuntu", "Agenti", "Claude Code", "Codex", "opencode", "GitHub Copilot"]);
+        assert!(items[0].header && items[5].header);
+        assert!(!items[2].enabled, "Git Bash non trovato");
+        assert!(!items[6].enabled);
+        assert_eq!(items[6].shortcut, crate::boundary::system::programs::NOT_INSTALLED);
+        assert!(items[7].enabled);
+        // Gli id restano l'indice nell'elenco dei programmi.
+        assert_eq!((items[1].id, items[6].id, items[4].id), (ID_PROGRAM, ID_PROGRAM + 2, ID_PROGRAM + 7));
         let two = Detected { wsl: vec![d("Debian"), d("Ubuntu")], ..one };
         let items = items_for(&programs_from(Some(&two)));
-        assert_eq!(items.len(), 7);
-        assert_eq!(items[6].label, "WSL");
-        assert_eq!(items[6].submenu.iter().map(|i| i.id).collect::<Vec<_>>(), [ID_PROGRAM + 6, ID_PROGRAM + 7]);
+        assert_eq!(items.len(), 10);
+        assert_eq!(items[4].label, "WSL");
+        assert_eq!(items[4].submenu.iter().map(|i| i.id).collect::<Vec<_>>(), [ID_PROGRAM + 7, ID_PROGRAM + 8]);
     }
 
     #[test]
@@ -1586,13 +1618,14 @@ mod tests {
     #[test]
     fn menu_ids_map_to_choices() {
         assert_eq!(plus_choice(1, &[]), Some(MenuChoice::Workspace));
-        assert_eq!(plus_choice(11, &[]), Some(MenuChoice::Shell(Program::Claude)));
-        assert_eq!(plus_choice(13, &[]), Some(MenuChoice::Shell(Program::OpenCode)));
-        assert_eq!(plus_choice(14, &[]), Some(MenuChoice::Shell(Program::Copilot)));
-        assert_eq!(plus_choice(15, &[]), Some(MenuChoice::Shell(Program::Sandbox)));
-        assert_eq!(plus_choice(16, &[]), None);
+        assert_eq!(plus_choice(11, &[]), Some(MenuChoice::Shell(Program::GitBash)));
+        assert_eq!(plus_choice(12, &[]), Some(MenuChoice::Shell(Program::Claude)));
+        assert_eq!(plus_choice(14, &[]), Some(MenuChoice::Shell(Program::OpenCode)));
+        assert_eq!(plus_choice(15, &[]), Some(MenuChoice::Shell(Program::Copilot)));
+        assert_eq!(plus_choice(16, &[]), Some(MenuChoice::Shell(Program::Sandbox)));
+        assert_eq!(plus_choice(17, &[]), None);
         assert_eq!(plus_choice(0, &[]), None);
-        assert_eq!(program_choice(12, &[]), Some(Some(Program::Codex)));
+        assert_eq!(program_choice(13, &[]), Some(Some(Program::Codex)));
         assert_eq!(program_choice(0, &[]), None); // titolo disabilitato
         let pm = program_menu("C:\\x\\proj", &[]);
         assert_eq!(program_choice(pm.items.last().unwrap().id, &[]), Some(None), "ultima voce: nessun terminale");
