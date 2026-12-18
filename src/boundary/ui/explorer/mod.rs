@@ -358,6 +358,8 @@ pub struct Explorer {
     /// Zoom del render dei file (`Ctrl+=`/`Ctrl+-`/`Ctrl+0` col pannello attivo): scala
     /// editor e anteprima; il visualizzatore lo applica alla dimensione dell'immagine.
     zoom: f32,
+    /// Codifica dei file senza BOM che non sono UTF-8 valido (impostazioni dell'editor).
+    default_encoding: crate::entity::text::encoding::Encoding,
     /// Tema corrente (per i dialoghi modali dell'explorer nei colori dell'app).
     theme: &'static Theme,
     /// Frazione dello spazio orizzontale (editor + pane) occupata dall'editor; in config.
@@ -444,6 +446,7 @@ impl Explorer {
             image: None,
             diff: None,
             zoom: 1.0,
+            default_encoding: crate::entity::text::encoding::Encoding::fallback_default(),
             theme,
             editor_frac: if editor_frac > 0.05 && editor_frac < 0.95 { editor_frac } else { DEFAULT_EDITOR_FRAC },
             cols: Columns::default(),
@@ -536,6 +539,14 @@ impl Explorer {
 
     pub fn set_zoom(&mut self, z: f32) {
         self.zoom = z.clamp(0.5, 3.0);
+    }
+
+    pub fn default_encoding(&self) -> crate::entity::text::encoding::Encoding {
+        self.default_encoding
+    }
+
+    pub fn set_default_encoding(&mut self, enc: crate::entity::text::encoding::Encoding) {
+        self.default_encoding = enc;
     }
 
     /// L'editor ha la tastiera?
