@@ -25,3 +25,7 @@ Ordine di completamento.
 21. 2026-12-18 — Motore obbligatorio e migrazione delle connessioni senza motore
 22. 2026-12-18 — Elenco dei driver di un motore con stato
 23. 2026-12-18 — Esecuzione sincrona di uno script SQL fuori dall'app
+24. 2026-12-18 — Widget comune delle scrollbar (pollici trascinabili), usato dall'editor
+25. 2026-12-18 — Scrollbar trascinabili nella griglia dei risultati SQL
+26. 2026-12-18 — Scrollbar trascinabili nei Messaggi e nella Traccia SQL
+27. 2026-12-18 — Scrollbar trascinabili nel visualizzatore di valore e nella vista record

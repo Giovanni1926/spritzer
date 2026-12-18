@@ -236,16 +236,16 @@ Legenda:
 - [ ] Pollici delle scrollbar trascinabili nell'SQL
   - Dove: nuovo `src/boundary/ui/scrollbar.rs` (geometria del pollice e trascinamento, estratti da `ui/explorer/editor.rs`, `drag_thumb`/`vthumb`/`hthumb`)
   - Come: un widget comune: disegna la traccia e il pollice sottili a tema, dice se un punto è sul pollice o sulla traccia, converte lo spostamento del mouse in scorrimento. Premere sul pollice e trascinare scorre (verticale e orizzontale); click sulla traccia fuori dal pollice = una pagina in quella direzione. L'editor passa al widget senza cambiare comportamento
-  - [ ] Griglia dei risultati
+  - [X] Griglia dei risultati (da verificare)
     - Dove: `src/boundary/ui/explorer/sql_panel.rs` (`Drag`, `mouse_down`/`mouse_drag`, `clamp_scroll`, disegno della griglia)
     - Come: barra verticale a destra e orizzontale in basso, visibili solo se il contenuto eccede; il trascinamento non avvia la selezione delle celle. Anche in modalità testo
-  - [ ] Messaggi e traccia
+  - [X] Messaggi e traccia (da verificare)
     - Dove: `src/boundary/ui/explorer/sql_panel.rs` (`msg_scroll`, `trace_scroll`, `Drag::Msgs`)
     - Come: barra verticale trascinabile; trascinarla nella traccia spegne il «segui in fondo» finché non si torna in fondo
-  - [ ] Visualizzatore di valore e vista record
+  - [X] Visualizzatore di valore e vista record (da verificare)
     - Dove: `src/boundary/ui/explorer/sql_viewer.rs` (`scroll`, oggi disegna solo un indicatore); `src/boundary/ui/explorer/sql_panel.rs` (vista record)
     - Come: barre verticali (e orizzontale dove il testo non va a capo) trascinabili
-  - [ ] Pannello impostazioni SQL
+  - [ ] Pannello impostazioni SQL (a metà: pollice trascinabile nel modulo; nell'elenco delle connessioni solo click sulla traccia, manca il glue in `control/app/conn_editor.rs` — `ui.list.drag_to`/`mouse_up`/`dragging` — e la cattura del mouse in `settings_click`/`on_mouse_up`, da fare dopo il refactoring di app.rs)
     - Dove: `src/boundary/ui/conn_list.rs` (elenco delle connessioni), `src/boundary/ui/form.rs` (modulo a destra)
     - Come: barre verticali trascinabili nell'elenco e nel modulo; vale anche per le schede SSH e Generali che usano gli stessi widget
 
