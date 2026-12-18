@@ -58,6 +58,10 @@ impl App {
             self.save();
         } else if self.explorer.take_dragged().is_some() {
             self.invalidate();
+        } else if let Some(p) = self.conn_page()
+            && self.conn_mouse_up(p)
+        {
+            self.invalidate();
         }
         Reply::Handled
     }
@@ -282,7 +286,9 @@ impl App {
         if button == MouseButton::Left
             && let Some(p) = self.conn_page()
         {
-            self.conn_mouse_up(p);
+            if self.conn_mouse_up(p) {
+                self.win.release_mouse();
+            }
             return;
         }
         if button == MouseButton::Left && self.selecting.is_some() {

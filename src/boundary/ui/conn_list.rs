@@ -308,8 +308,6 @@ impl ListState {
     }
 
     /// Trascinamento del pollice col mouse in `y`; `true` se lo scorrimento è cambiato.
-    /// Da chiamare dal movimento del mouse in src/control/app/conn_editor.rs (non ancora collegato).
-    #[allow(dead_code)]
     pub fn drag_to(&mut self, lay: &ListLayout, y: f32) -> bool {
         let (Some(off), Some(bar)) = (self.thumb, lay.bar(self.scroll)) else { return false };
         let v = bar.drag(off, 0.0, y);
@@ -318,13 +316,11 @@ impl ListState {
         changed
     }
 
-    /// Rilascio del tasto: lascia il pollice (da collegare come `drag_to`).
-    #[allow(dead_code)]
+    /// Rilascio del tasto: lascia il pollice.
     pub fn mouse_up(&mut self) {
         self.thumb = None;
     }
 
-    #[allow(dead_code)]
     pub fn dragging(&self) -> bool {
         self.thumb.is_some()
     }

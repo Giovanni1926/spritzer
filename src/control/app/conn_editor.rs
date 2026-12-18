@@ -514,18 +514,24 @@ impl App {
         self.invalidate();
     }
 
-    /// Movimento del mouse con il pannello aperto: hover e trascinamento nel campo.
+    /// Movimento del mouse con il pannello aperto: hover e trascinamento in elenco e modulo
+    /// (selezione dei campi e pollici delle scrollbar).
     pub(super) fn conn_mouse_move(&mut self, p: Page, x: f32, y: f32) {
         let (rows, list_lay, _, form_lay) = self.conn_layouts(p);
         let mut form = std::mem::take(&mut self.cui_mut(p).form);
+        let mut list = std::mem::take(&mut self.cui_mut(p).list);
         let mut redraw = {
             let r = &self.renderer;
             form.drag_to(&form_lay, x, &|s: &str| r.ui_text_width(s))
         };
+        redraw |= form.hover(&form_lay, x, y);
+        redraw |= list.drag_to(&list_lay, y);
+        if !list.dragging() {
+            redraw |= list.hover(&rows, &list_lay, x, y);
+        }
         let ui = self.cui_mut(p);
         ui.form = form;
-        redraw |= ui.form.hover(&form_lay, x, y);
-        redraw |= ui.list.hover(&rows, &list_lay, x, y);
+        ui.list = list;
         if redraw {
             self.invalidate();
         }
@@ -533,8 +539,9 @@ impl App {
 
     pub(super) fn conn_mouse_up(&mut self, p: Page) -> bool {
         let ui = self.cui_mut(p);
-        let was = ui.form.dragging();
+        let was = ui.form.dragging() || ui.list.dragging();
         ui.form.mouse_up();
+        ui.list.mouse_up();
         was
     }
 
