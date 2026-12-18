@@ -2022,7 +2022,7 @@ impl SqlPanel {
             d.text(&text, tx, field.y + (h - 17.0) / 2.0, 4000.0, h, hex(t.fg), Font::Ui);
             if active {
                 let cx = tx + d.r.ui_text_width(&text[..caret]);
-                d.fill(cx - 0.5, field.y + 4.0, 1.5, h - 8.0, hex(t.cursor));
+                if crate::boundary::ui::blink::show(true) { d.fill(cx - 0.5, field.y + 4.0, 1.5, h - 8.0, hex(t.cursor)); }
             }
         }
         d.pop_clip();

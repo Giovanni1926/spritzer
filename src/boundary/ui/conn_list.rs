@@ -378,7 +378,7 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
             d.fill(tx + xa, s.y + 5.0, xb - xa, s.h - 10.0, hex(t.accent).with_alpha(0.3));
         }
         let cx = tx + d.r.ui_text_width(&st.search.text[..st.search.caret]);
-        d.fill(cx - 0.5, s.y + 6.0, 1.5, s.h - 12.0, hex(t.cursor));
+        if crate::boundary::ui::blink::show(true) { d.fill(cx - 0.5, s.y + 6.0, 1.5, s.h - 12.0, hex(t.cursor)); }
     }
     d.pop_clip();
     if !st.search.text.is_empty() {

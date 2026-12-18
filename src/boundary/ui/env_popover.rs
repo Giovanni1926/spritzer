@@ -387,7 +387,7 @@ fn text_field(d: &mut Draw, t: &Theme, r: Rect, shown: &str, edit: Option<&LineE
     if let Some(e) = edit {
         let c = e.caret.min(shown.len());
         let cx = if shown.is_char_boundary(c) { d.r.ui_text_width(&shown[..c]) } else { d.r.ui_text_width(shown) };
-        d.fill(tx + cx, r.y + 4.0, 1.0, r.h - 8.0, hex(t.fg));
+        if crate::boundary::ui::blink::show(true) { d.fill(tx + cx, r.y + 4.0, 1.0, r.h - 8.0, hex(t.fg)); }
     }
     d.pop_clip();
 }

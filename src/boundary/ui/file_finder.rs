@@ -718,7 +718,7 @@ impl FileFinder {
         let ty = f.y + 6.0;
         if self.edit.text.is_empty() {
             d.ui_text(tr("Cerca file e testo…"), tr_.x, ty, tr_.w, f.h, hex(t.muted));
-            d.fill(tr_.x, f.y + 7.0, 1.0, 16.0, hex(t.fg));
+            if crate::boundary::ui::blink::show(true) { d.fill(tr_.x, f.y + 7.0, 1.0, 16.0, hex(t.fg)); }
         } else {
             // Una riga alla volta (query su più righe: le visibili da `field_top`).
             let carets = self.carets.borrow();
@@ -738,7 +738,7 @@ impl FileFinder {
                 d.ui_text(&self.edit.text[s..e], x0, ty + dy, x_of(e) + 4.0, LINE_H + 10.0, hex(t.fg));
                 let c = self.edit.caret;
                 if c >= s && c <= e {
-                    d.fill(x0 + x_of(c), f.y + 7.0 + dy, 1.0, 16.0, hex(t.fg));
+                    if crate::boundary::ui::blink::show(true) { d.fill(x0 + x_of(c), f.y + 7.0 + dy, 1.0, 16.0, hex(t.fg)); }
                 }
             }
             d.pop_clip();
