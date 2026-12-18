@@ -70,11 +70,7 @@ pub(super) enum Setting {
 
 use Setting as S;
 
-<<<<<<< HEAD
-const ALL: [Setting; 29] = [
-=======
-const ALL: [Setting; 33] = [
->>>>>>> feature/28-hint-settings
+const ALL: [Setting; 31] = [
     S::Theme,
     S::Font,
     S::TerminalText,
