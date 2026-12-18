@@ -17,6 +17,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use crate::control::input::{Wake, Waker};
+use crate::entity::text::encoding::{Encoding, decode_with};
 
 /// Intervallo fra due controlli.
 const POLL: Duration = Duration::from_secs(3);
@@ -257,7 +258,14 @@ pub fn is_clean(dir: &Path) -> Result<bool, String> {
 
 /// Diff unificato di un file rispetto a HEAD (modifiche in stage e fuori), per la vista diff.
 /// Per i file non tracciati restituisce l'intero contenuto come righe aggiunte.
-pub fn file_diff(path: &Path) -> Result<String, String> {
+///
+/// Le due versioni (HEAD e lavoro) si decodificano ognuna con [`decode_with`] e lo stesso
+/// `default` (BOM, poi UTF-8 se valido, poi `default`): se almeno una non è UTF-8 semplice il
+/// diff si fa sul testo decodificato (fine riga normalizzati), così un file Windows-1252 o
+/// UTF-16 mostra «café» e un cambio di sola codifica non produce differenze finte. Altrimenti
+/// (e per i binari) si usa `git diff HEAD` come prima. `forced` (codifica ricordata per il
+/// file) vince sul rilevamento per entrambe le versioni.
+pub fn file_diff(path: &Path, default: Encoding, forced: Option<Encoding>) -> Result<String, String> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let Some(repo) = repo(dir) else {
         return Err(crate::entity::i18n::fill("«{}» non è in un repository git", &[&path.display().to_string()]));
@@ -266,17 +274,33 @@ pub fn file_diff(path: &Path) -> Result<String, String> {
         .strip_prefix(&repo.root)
         .map(|p| p.to_string_lossy().replace('\\', "/"))
         .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"));
+    let work = std::fs::read(path).ok();
+    // `HEAD:./nome` dalla cartella del file: non dipende da come è scritta la radice
+    // (nomi brevi 8.3, maiuscole), che può far fallire `strip_prefix` qui sopra.
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Ok(head) = git(dir, &["show", &format!("HEAD:./{name}")]) {
+        let old = decode_with(&head, default, forced);
+        let new = decode_with(work.as_deref().unwrap_or(b""), default, forced);
+        if let (Ok((old, eo)), Ok((new, en))) = (old, new)
+            && (eo != Encoding::Utf8 || en != Encoding::Utf8)
+        {
+            return text_diff(&repo.root, &old.replace("\r\n", "\n"), &new.replace("\r\n", "\n"));
+        }
+    }
     // Anche HEAD può mancare (repository appena creato): in quel caso la vista mostra il file.
     if let Ok(out) = git(&repo.root, &["diff", "--no-color", "HEAD", "--", &rel])
         && !out.is_empty()
     {
         return Ok(String::from_utf8_lossy(&out).into_owned());
     }
-    let Ok(bytes) = std::fs::read(path) else {
+    let Some(bytes) = work else {
         // Eliminato senza HEAD di riferimento: niente da mostrare.
         return Ok(String::new());
     };
-    let text = String::from_utf8_lossy(&bytes);
+    let text = match decode_with(&bytes, default, forced) {
+        Ok((s, _)) => s,
+        Err(_) => String::from_utf8_lossy(&bytes).into_owned(),
+    };
     let n = text.lines().count();
     let mut s = format!("@@ -0,0 +1,{n} @@\n");
     for l in text.lines() {
@@ -285,6 +309,46 @@ pub fn file_diff(path: &Path) -> Result<String, String> {
         s.push('\n');
     }
     Ok(s)
+}
+
+/// Diff unificato fra due testi (già decodificati), con l'algoritmo di `git diff --no-index`
+/// su due file temporanei UTF-8. Restituisce solo i blocchi (`@@ …`), senza le intestazioni
+/// che nominerebbero i file temporanei; testi uguali danno una stringa vuota.
+fn text_diff(dir: &Path, old: &str, new: &str) -> Result<String, String> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    if old == new {
+        return Ok(String::new());
+    }
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let base = std::env::temp_dir().join(format!("spritzer-diff-{}-{n}", std::process::id()));
+    let (a, b) = (base.with_extension("a"), base.with_extension("b"));
+    let res = (|| {
+        std::fs::write(&a, old).map_err(|e| e.to_string())?;
+        std::fs::write(&b, new).map_err(|e| e.to_string())?;
+        let out = no_console(&mut Command::new("git"))
+            .args(["--no-optional-locks", "diff", "--no-index", "--no-color", "--"])
+            .arg(&a)
+            .arg(&b)
+            .current_dir(dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| crate::entity::i18n::fill("git non disponibile: {}", &[&e.to_string()]))?;
+        // `--no-index` esce con 1 quando i file sono diversi.
+        if !matches!(out.status.code(), Some(0 | 1)) {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        Ok(match text.find("\n@@") {
+            Some(i) => text[i + 1..].to_string(),
+            None => String::new(),
+        })
+    })();
+    let _ = std::fs::remove_file(&a);
+    let _ = std::fs::remove_file(&b);
+    res
 }
 
 // ---------- worktree ----------
@@ -728,6 +792,51 @@ worktree C:/tmp/staccato\nHEAD 3333333333\ndetached\nprunable gitdir file points
         std::fs::create_dir_all(&plain).unwrap();
         // (la cartella temporanea potrebbe stare dentro un repository: si controlla solo che non sia `proj`)
         assert!(repo(&plain).is_none_or(|r| path_key(&r.root) != path_key(&main)));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+    /// Diff di file non UTF-8: Windows-1252 e UTF-16 LE con BOM mostrano «café», e un cambio
+    /// di sola codifica (UTF-8 → UTF-16) non produce differenze.
+    #[test]
+    fn file_diff_decodes_with_file_encoding() {
+        if !git_available() {
+            eprintln!("git non disponibile: test saltato");
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("spritzer-git-enc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let run = |args: &[&str]| git(&base, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.email", "test@example.invalid"]);
+        run(&["config", "user.name", "test"]);
+        run(&["config", "commit.gpgsign", "false"]);
+        run(&["config", "core.autocrlf", "false"]);
+        let utf16 = |s: &str| {
+            let mut v = vec![0xFF, 0xFE];
+            v.extend(s.encode_utf16().flat_map(|u| u.to_le_bytes()));
+            v
+        };
+        std::fs::write(base.join("w.txt"), b"caf\xe8\n").unwrap();
+        std::fs::write(base.join("u.txt"), utf16("caf\u{e8}\n")).unwrap();
+        std::fs::write(base.join("s.txt"), "caf\u{e8}\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-q", "-m", "primo"]);
+        std::fs::write(base.join("w.txt"), b"caf\xe8\nnuovo\n").unwrap();
+        std::fs::write(base.join("u.txt"), utf16("caf\u{e8}\nnuovo\n")).unwrap();
+        std::fs::write(base.join("s.txt"), utf16("caf\u{e8}\n")).unwrap();
+        let w1252 = Encoding::Single(encoding_rs::WINDOWS_1252);
+        for f in ["w.txt", "u.txt"] {
+            let d = file_diff(&base.join(f), w1252, None).unwrap();
+            assert!(d.starts_with("@@"), "{f}: {d}");
+            assert!(d.contains(" caf\u{e8}\n"), "{f}: {d}");
+            assert!(d.contains("+nuovo\n"), "{f}: {d}");
+            assert!(!d.contains("-caf"), "{f}: {d}");
+            assert!(!d.contains('\u{fffd}'), "{f}: {d}");
+        }
+        assert_eq!(file_diff(&base.join("s.txt"), w1252, None).unwrap(), "");
+        // Codifica ricordata per il file: vince sulla predefinita (qui UTF-8, che darebbe U+FFFD).
+        let d = file_diff(&base.join("w.txt"), Encoding::Utf8, Some(w1252)).unwrap();
+        assert!(d.contains(" caf\u{e8}\n") && !d.contains('\u{fffd}'), "{d}");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

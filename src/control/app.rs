@@ -52,6 +52,7 @@ mod subagent_glue;
 mod tools_glue;
 mod tooltip;
 mod update_glue;
+mod ws_settings;
 
 /// Un programma che esce con un errore entro questo tempo non è riuscito ad avviarsi.
 const START_FAIL: Duration = Duration::from_secs(5);
@@ -136,6 +137,9 @@ const SETTINGS_PAGE_SANDBOX: usize = 1;
 const SETTINGS_PAGE_SSH: usize = 2;
 /// Scheda «SQL»: src/control/app/sql_settings.rs.
 const SETTINGS_PAGE_SQL: usize = 3;
+/// Impostazioni del workspace (ingranaggio sulla riga del workspace): non è fra le schede in
+/// `SETTINGS_PAGES`, il pannello ha un suo titolo. src/control/app/ws_settings.rs.
+const SETTINGS_PAGE_WORKSPACE: usize = 4;
 
 /// Come interpretare l'id scelto nel menu a comparsa aperto.
 enum MenuCtx {
@@ -280,6 +284,8 @@ struct App {
     /// Puntatore sul «+» della riga WORKSPACE / sulla «×» del selettore (evidenziati).
     ws_add_hover: bool,
     ws_close_hover: bool,
+    /// Puntatore sull'ingranaggio del selettore (impostazioni del workspace).
+    ws_gear_hover: bool,
     /// Pulsante «–»/«×» dell'intestazione di un terminale sotto il puntatore.
     header_hover: Option<(PaneId, HeaderBtn)>,
     /// «×» della tab di un terminale (barra in alto) sotto il puntatore.
@@ -303,6 +309,8 @@ struct App {
     /// Scheda «SSH» delle impostazioni (src/control/app/ssh_settings.rs).
     general_ui: general_settings::GeneralUi,
     ssh_ui: ssh_settings::SshUi,
+    /// Pannello delle impostazioni del workspace (src/control/app/ws_settings.rs).
+    ws_ui: ws_settings::WsUi,
     sql_ui: sql_settings::SqlUi,
     fonts: Vec<String>,
     /// Explorer a destra, editor di file e anteprima Markdown (src/boundary/ui/explorer).
@@ -394,6 +402,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             ws_sel_hover: false,
             ws_add_hover: false,
             ws_close_hover: false,
+            ws_gear_hover: false,
             header_hover: None,
             tab_close_hover: None,
             ws_picker_map: Vec::new(),
@@ -414,6 +423,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             settings_page: 0,
             general_ui: general_settings::GeneralUi::default(),
             ssh_ui: ssh_settings::SshUi::default(),
+            ws_ui: ws_settings::WsUi::default(),
             sql_ui: sql_settings::SqlUi::default(),
             fonts: Vec::new(),
             usage: usage::Monitor::new(waker.clone()),
@@ -442,6 +452,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
         };
         // Grandezze salvate di testo dell'editor e icone (1.0 = aspetto predefinito).
         app.explorer.set_zoom(app.config.editor_zoom);
+        app.explorer.set_default_encoding(app.config.editor_encoding());
         app.explorer.set_sql_config(&app.config.sql);
         app.renderer.set_icon_scale(app.config.icon_scale.clamp(ICON_SCALE_MIN, ICON_SCALE_MAX));
         app.apply_explorer_scale(app.config.explorer_text_scale);
@@ -1255,6 +1266,21 @@ impl App {
         r.w > 0.0 && r.contains(x, y) && x >= r.x + r.w - WS_BTN_W - 4.0 && self.tabs[self.active].keep(|id| self.panes.contains_key(&id))
     }
 
+    /// Ingranaggio del selettore, a sinistra della «×»: impostazioni del workspace attivo (vuoto
+    /// con la schermata vuota).
+    fn ws_gear_rect(&self) -> Rect {
+        let r = self.ws_selector_rect();
+        if r.w <= 0.0 || self.empty_state() {
+            return Rect::new(0.0, 0.0, 0.0, 0.0);
+        }
+        Rect::new(r.x + r.w - 2.0 * WS_BTN_W - 4.0, r.y, WS_BTN_W, r.h)
+    }
+
+    fn ws_gear_at(&self, x: f32, y: f32) -> bool {
+        let g = self.ws_gear_rect();
+        g.w > 0.0 && g.contains(x, y)
+    }
+
     /// Righe della scelta workspace, come nella vecchia sidebar: (righe, mappa riga → tab).
     fn ws_rows(&self) -> (Vec<workspace::WsRow>, Vec<usize>) {
         let t = self.theme;
@@ -1296,6 +1322,12 @@ impl App {
                     self.switch_tab(t);
                     self.reveal_workspace_tree();
                     self.save();
+                }
+            }
+            workspace::PickerEvent::Settings(i) => {
+                self.ws_picker = None;
+                if let Some(t) = self.ws_picker_map.get(i).copied() {
+                    self.open_ws_settings(t);
                 }
             }
             workspace::PickerEvent::CloseWs(i) => {
@@ -1382,6 +1414,11 @@ impl App {
             self.sidebar.toggle_collapse();
             self.relayout();
             self.save();
+            return;
+        }
+        // Ingranaggio del selettore: impostazioni del workspace attivo.
+        if self.ws_gear_at(x, y) {
+            self.open_ws_settings(self.active);
             return;
         }
         // «×» del selettore: chiude il workspace attivo.
@@ -1660,6 +1697,7 @@ impl App {
             MenuCtx::SessionGroup(name) => self.session_group_menu_action(&name, id),
             MenuCtx::ApiForm => {
                 self.explorer.form_menu(id);
+                self.record_encoding_choice();
                 self.relayout();
             }
             MenuCtx::ConnForm => self.conn_menu_chosen(id),
@@ -1754,11 +1792,12 @@ impl App {
             return;
         }
         let sel_hover = self.ws_selector_rect().contains(x, y);
-        let (add_hover, close_hover) = (self.ws_add_at(x, y), self.ws_close_at(x, y));
-        if (sel_hover, add_hover, close_hover) != (self.ws_sel_hover, self.ws_add_hover, self.ws_close_hover) {
+        let (add_hover, close_hover, gear_hover) = (self.ws_add_at(x, y), self.ws_close_at(x, y), self.ws_gear_at(x, y));
+        if (sel_hover, add_hover, close_hover, gear_hover) != (self.ws_sel_hover, self.ws_add_hover, self.ws_close_hover, self.ws_gear_hover) {
             self.ws_sel_hover = sel_hover;
             self.ws_add_hover = add_hover;
             self.ws_close_hover = close_hover;
+            self.ws_gear_hover = gear_hover;
             self.invalidate();
         }
         // «–»/«×» nelle intestazioni e «×» nelle tab: evidenziati sotto il puntatore.
@@ -1898,6 +1937,7 @@ impl App {
             self.new_placeholder();
             self.save();
         }
+        self.apply_ws_encoding();
         self.relayout();
     }
 
@@ -2535,6 +2575,8 @@ impl App {
     /// Riapre nell'explorer le tab ricordate dal workspace attivo (quelle non già aperte e i cui
     /// file esistono ancora) e rimette a vista quella che lo era.
     fn restore_workspace_doc(&mut self) {
+        // Codifica predefinita del workspace prima di riaprire i suoi documenti.
+        self.apply_ws_encoding();
         let root = self.tabs[self.active].cwd.clone();
         let docs = self.tabs[self.active].take_docs();
         if !docs.is_empty() {
@@ -3483,6 +3525,9 @@ impl App {
             self.fonts = self.renderer.monospace_fonts();
         }
         self.settings = Some(0);
+        if self.settings_page == SETTINGS_PAGE_WORKSPACE {
+            self.settings_page = SETTINGS_PAGE_GENERAL;
+        }
         self.config.claude_plan_detected = crate::boundary::system::claude_plan::detect().map(str::to_string);
         self.settings_page_opened();
         self.invalidate();
@@ -3508,6 +3553,9 @@ impl App {
 
     /// Schede nell'intestazione del pannello `r`, dopo il titolo.
     fn settings_tab_rects(&self, r: Rect) -> Vec<Rect> {
+        if self.settings_page == SETTINGS_PAGE_WORKSPACE {
+            return Vec::new();
+        }
         let mut x = r.x + 150.0;
         SETTINGS_PAGES
             .iter()
@@ -3534,9 +3582,10 @@ impl App {
     fn settings_key(&mut self, vk: u16) -> bool {
         let Some(p) = self.conn_page() else { return false };
         let pages = SETTINGS_PAGES.len();
+        let ws = self.settings_page == SETTINGS_PAGE_WORKSPACE;
         match vk {
-            0x21 if !self.conn_in_form(p) => self.settings_switch_page(self.settings_page + pages - 1), // PgSu
-            0x22 if !self.conn_in_form(p) => self.settings_switch_page(self.settings_page + 1),         // PgGiù
+            0x21 if !ws && !self.conn_in_form(p) => self.settings_switch_page(self.settings_page + pages - 1), // PgSu
+            0x22 if !ws && !self.conn_in_form(p) => self.settings_switch_page(self.settings_page + 1),         // PgGiù
             _ => {
                 if !self.conn_key(p, vk) {
                     self.eat_char();
@@ -3620,7 +3669,8 @@ impl App {
         let ws_sel = self.ws_selector_rect();
         let ws_label = self.ws_label_rect();
         let ws_sel_hover = self.ws_sel_hover;
-        let (ws_add_hover, ws_close_hover) = (self.ws_add_hover, self.ws_close_hover);
+        let (ws_add_hover, ws_close_hover, ws_gear_hover) = (self.ws_add_hover, self.ws_close_hover, self.ws_gear_hover);
+        let ws_gear = self.ws_gear_rect();
         let empty = self.empty_state();
         let ws_closable = !empty && self.tabs[self.active].keep(|id| self.panes.contains_key(&id));
         let no_terminals = !empty && self.active_without_terminals();
@@ -3660,6 +3710,7 @@ impl App {
         let usage_panel = self.usage_panel.view(&self.config, client_w, client_h);
         let settings = self.settings.map(|_| self.settings_rect());
         let settings_tabs = settings.map(|r| (self.settings_page, self.settings_tab_rects(r)));
+        let settings_title = if self.settings_page == SETTINGS_PAGE_WORKSPACE { self.ws_settings_title() } else { "Impostazioni".to_string() };
         let browser_errors_view = self.browser_errors.view(&browser::console_errors(), client_w, client_h);
         let sub_panel_view = self.sub_panel_view(client_w, client_h);
         // Radice dell'albero: cartella del pane attivo, o del workspace se non ha terminali.
@@ -3734,7 +3785,7 @@ impl App {
                 d.icon("▾", ws_sel.x + 10.0, ws_sel.y + 8.0, 16.0, 20.0, hex(t.muted));
                 d.fill(ws_sel.x + 28.0, ws_sel.y + 14.0, 8.0, 8.0, ws_dot.unwrap_or(hex(t.muted)));
                 // Con la «×» il testo si ferma prima del pulsante.
-                let text_end = ws_sel.x + ws_sel.w - if ws_closable { WS_BTN_W + 6.0 } else { 0.0 };
+                let text_end = if ws_gear.w > 0.0 { ws_gear.x - 2.0 } else { ws_sel.x + ws_sel.w - if ws_closable { WS_BTN_W + 6.0 } else { 0.0 } };
                 let name_max = (text_end - ws_sel.x - 52.0).max(40.0);
                 let name = workspace::fit_text(&ws_name, name_max, |s: &str| d.r.ui_text_width(s));
                 let name_w = d.r.ui_text_width(&name);
@@ -3747,6 +3798,13 @@ impl App {
                     d.ui_text(&folder, fx, ws_sel.y + 9.0, text_end - 10.0 - fx, 18.0, hex(t.muted));
                 }
                 d.pop_clip();
+                // Ingranaggio: impostazioni del workspace attivo.
+                if ws_gear.w > 0.0 {
+                    if ws_gear_hover {
+                        d.fill(ws_gear.x, ws_sel.y + 6.0, WS_BTN_W, ws_sel.h - 13.0, hex(t.surface));
+                    }
+                    d.icon("⚙", ws_gear.x + 5.0, ws_sel.y + 8.0, WS_BTN_W, 20.0, hex(if ws_gear_hover { t.fg } else { t.muted }));
+                }
                 // «×»: chiude il workspace attivo (rossa sotto il puntatore).
                 if ws_closable {
                     let cx = ws_sel.x + ws_sel.w - WS_BTN_W - 4.0;
@@ -3926,7 +3984,7 @@ impl App {
                 d.fill(0.0, 0.0, client_w, client_h, veil);
                 d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
                 d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
-                d.ui_text("Impostazioni", r.x + 20.0, r.y + 18.0, r.w, 24.0, hex(t.fg));
+                d.ui_text(&settings_title, r.x + 20.0, r.y + 18.0, r.w - 70.0, 24.0, hex(t.fg));
                 d.icon("✕", r.x + r.w - 32.0, r.y + 16.0, 20.0, 24.0, hex(t.muted));
                 d.fill(r.x + 20.0, r.y + 46.0, r.w - 40.0, 1.0, hex(t.surface));
                 if let Some((page, tabs)) = &settings_tabs {

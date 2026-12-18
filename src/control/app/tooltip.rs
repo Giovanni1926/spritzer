@@ -38,6 +38,12 @@ impl App {
     /// Pulsante sotto il punto (DIP) e testo (tradotto) del suo tooltip. `None` fuori dai
     /// pulsanti, con un menu o un pannello aperto e durante i trascinamenti.
     fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, String)> {
+        // Ingranaggio sulle righe della scelta dei workspace (unico tooltip del popup).
+        if self.menu.is_none()
+            && let Some(r) = self.ws_picker.as_ref().and_then(|p| p.gear_hit(x, y))
+        {
+            return Some((r, crate::entity::i18n::tr("Impostazioni del workspace").to_string()));
+        }
         let overlay = self.menu.is_some()
             || self.launcher.is_some()
             || self.ws_picker.is_some()
@@ -122,6 +128,9 @@ impl App {
             return Some((r, with_key(text, Action::SidebarCollapse)));
         }
         let sel = self.ws_selector_rect();
+        if self.ws_gear_at(x, y) {
+            return Some((self.ws_gear_rect(), tr("Impostazioni del workspace").to_string()));
+        }
         if self.ws_close_at(x, y) {
             let r = Rect::new(sel.x + sel.w - WS_BTN_W - 4.0, sel.y, WS_BTN_W + 4.0, sel.h);
             return Some((r, with_key("Chiudi il workspace", Action::CloseTab)));

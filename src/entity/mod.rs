@@ -43,3 +43,4 @@ pub mod theme;
 pub mod update;
 pub mod upload;
 pub mod workdoc;
+pub mod workspace_settings;

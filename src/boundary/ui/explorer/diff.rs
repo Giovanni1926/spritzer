@@ -6,6 +6,7 @@ use super::editor::{Btn, KeyOut, HEADER_H, STATUS_H};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::system::git;
 use crate::entity::layout::Rect;
+use crate::entity::text::encoding::Encoding;
 use crate::entity::theme::Theme;
 use std::path::{Path, PathBuf};
 
@@ -45,8 +46,9 @@ impl DiffView {
         self.scroll = y.max(0.0);
     }
 
-    pub fn open(path: &Path) -> Self {
-        let (lines, error) = match git::file_diff(path) {
+    /// `forced`: codifica ricordata per il file (vince sul rilevamento).
+    pub fn open(path: &Path, default: Encoding, forced: Option<Encoding>) -> Self {
+        let (lines, error) = match git::file_diff(path, default, forced) {
             Ok(text) => (parse(&text), None),
             Err(e) => (Vec::new(), Some(e)),
         };

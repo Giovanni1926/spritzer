@@ -79,6 +79,10 @@ const STRIP_GAP: f32 = 2.0;
 const STRIP_MORE_W: f32 = 48.0;
 /// Id delle voci del menu «» N» (più l'indice della tab), lontani da quelli di Modulo e SQL.
 const TAB_MENU_ID: u32 = 0x7AB0_0000;
+/// Id del menu delle codifiche (barra di stato dell'editor): «Riapri con codifica» + indice in
+/// [`Encoding::all`](crate::entity::text::encoding::Encoding::all), «Salva con codifica» + `ENC_SAVE` + indice.
+const ENC_MENU_ID: u32 = 0x7AC0_0000;
+const ENC_SAVE: u32 = 0x100;
 
 /// Documento di una tab non a vista: lo stato resta intero (testo, annulla, vista, Modulo,
 /// pannello SQL e risultati); dell'editor si liberano solo le cache ([`Editor::park`]).
@@ -233,7 +237,10 @@ fn confirm_editor(win: Option<Window>, theme: &'static Theme, e: &mut Editor) ->
         return false;
     }
     if r == Answer::Yes && let Err(err) = e.save() {
-        message(win, theme, &err, MessageKind::Error);
+        // Errore vuoto: il motivo è già nella barra di stato dell'editor.
+        if !err.is_empty() {
+            message(win, theme, &err, MessageKind::Error);
+        }
         return false;
     }
     true
@@ -358,6 +365,14 @@ pub struct Explorer {
     /// Zoom del render dei file (`Ctrl+=`/`Ctrl+-`/`Ctrl+0` col pannello attivo): scala
     /// editor e anteprima; il visualizzatore lo applica alla dimensione dell'immagine.
     zoom: f32,
+    /// Codifica dei file senza BOM che non sono UTF-8 valido (impostazioni dell'editor).
+    default_encoding: crate::entity::text::encoding::Encoding,
+    /// Codifiche ricordate per file nel workspace attivo (percorso assoluto normalizzato con
+    /// `workspace_settings::norm_path` → codifica); vincono sul rilevamento all'apertura.
+    file_encodings: std::collections::HashMap<String, crate::entity::text::encoding::Encoding>,
+    /// Codifica scelta dall'utente per un file (`None` = coincide con quella rilevata, da
+    /// dimenticare): `control` la salva nel workspace con [`Explorer::take_encoding_choice`].
+    encoding_choice: Option<(PathBuf, Option<crate::entity::text::encoding::Encoding>)>,
     /// Tema corrente (per i dialoghi modali dell'explorer nei colori dell'app).
     theme: &'static Theme,
     /// Frazione dello spazio orizzontale (editor + pane) occupata dall'editor; in config.
@@ -444,6 +459,9 @@ impl Explorer {
             image: None,
             diff: None,
             zoom: 1.0,
+            default_encoding: crate::entity::text::encoding::Encoding::fallback_default(),
+            file_encodings: std::collections::HashMap::new(),
+            encoding_choice: None,
             theme,
             editor_frac: if editor_frac > 0.05 && editor_frac < 0.95 { editor_frac } else { DEFAULT_EDITOR_FRAC },
             cols: Columns::default(),
@@ -538,6 +556,32 @@ impl Explorer {
         self.zoom = z.clamp(0.5, 3.0);
     }
 
+    pub fn default_encoding(&self) -> crate::entity::text::encoding::Encoding {
+        self.default_encoding
+    }
+
+    pub fn set_default_encoding(&mut self, enc: crate::entity::text::encoding::Encoding) {
+        self.default_encoding = enc;
+    }
+
+    /// Codifiche ricordate per file nel workspace attivo (chiave: `workspace_settings::norm_path`
+    /// del percorso assoluto).
+    pub fn set_file_encodings(&mut self, map: std::collections::HashMap<String, crate::entity::text::encoding::Encoding>) {
+        self.file_encodings = map;
+    }
+
+    /// Codifica ricordata per `path`, se c'è.
+    fn file_encoding(&self, path: &Path) -> Option<crate::entity::text::encoding::Encoding> {
+        let key = crate::entity::workspace_settings::norm_path(&path.to_string_lossy());
+        self.file_encodings.get(&key).copied()
+    }
+
+    /// Codifica scelta dall'ultimo «Riapri/Salva con codifica» riuscito: (file, codifica da
+    /// ricordare; `None` = è quella rilevata in automatico, da dimenticare).
+    pub fn take_encoding_choice(&mut self) -> Option<(PathBuf, Option<crate::entity::text::encoding::Encoding>)> {
+        self.encoding_choice.take()
+    }
+
     /// L'editor ha la tastiera?
     pub fn focus_editor(&self) -> bool {
         self.focus && self.editor_open()
@@ -624,7 +668,7 @@ impl Explorer {
             self.activate_tab(i);
             return;
         }
-        if self.schema_menu(id) {
+        if self.schema_menu(id) || self.encoding_menu_chosen(id) {
             return;
         }
         let Some(e) = self.editor.as_mut() else { return };
@@ -1868,7 +1912,7 @@ impl Explorer {
             {
                 return Some(if p.clickable(x, y) { CursorKind::Hand } else { CursorKind::Arrow });
             }
-            if e.button_at(r, x, y).is_some() {
+            if e.button_at(r, x, y).is_some() || e.over_encoding(x, y) {
                 return Some(CursorKind::Hand);
             }
             if self.ctrl_link_cursor(x, y) {
@@ -1938,6 +1982,9 @@ impl Explorer {
             if let Some(e) = &self.editor {
                 if let Some((rect, text)) = e.sql.as_deref().and_then(|p| p.tooltip_at(x, y)) {
                     return Some((rect, tr(text).into()));
+                }
+                if e.over_encoding(x, y) {
+                    return Some((e.geo.enc, tr("Codifica del file: riapri o salva con un'altra codifica").into()));
                 }
                 let Some((b, rect)) = e.button_rect_at(r, x, y) else {
                     // Modulo dell'API explorer: i suoi pulsanti.
@@ -2097,6 +2144,12 @@ impl Explorer {
             }
             // Click sul testo: la tastiera torna all'editor.
             p.grid_focus = false;
+        }
+        if e.over_encoding(x, y) {
+            let r = e.geo.enc;
+            self.focus = true;
+            self.menu = Some((self.encoding_menu(), r.x, r.y));
+            return true;
         }
         if let Some(b) = e.button_at(er, x, y) {
             match b {
@@ -2599,7 +2652,7 @@ impl Explorer {
             self.push_tab(Doc::Image(ImageViewer::open(path)));
             return;
         }
-        match Editor::open(path) {
+        match Editor::open_as(path, self.default_encoding, self.file_encoding(path)) {
             Ok(mut e) => {
                 e.root = Some(self.tree.root.clone()).filter(|r| !r.as_os_str().is_empty());
                 self.push_tab(Doc::Editor(Box::new(e)));
@@ -2614,15 +2667,16 @@ impl Explorer {
     /// sua (se è già aperta si rilegge, alla stessa altezza). Un click sull'albero apre invece il
     /// file normale.
     fn open_diff(&mut self, path: &Path) {
+        let (enc, forced) = (self.default_encoding(), self.file_encoding(path));
         if self.reveal_tab(&TabKey::diff(path)) {
             if let Some(d) = self.diff.as_mut() {
                 let y = d.scroll();
-                *d = DiffView::open(path);
+                *d = DiffView::open(path, enc, forced);
                 d.set_scroll(y);
             }
             return;
         }
-        self.push_tab(Doc::Diff(DiffView::open(path)));
+        self.push_tab(Doc::Diff(DiffView::open(path, enc, forced)));
     }
 
     /// Chiude la tab a vista (salva/scarta/annulla se modificata; per le console Salva come
@@ -2649,9 +2703,82 @@ impl Explorer {
             self.save_console();
             return;
         }
-        if let Err(err) = e.save() {
+        if let Err(err) = e.save()
+            && !err.is_empty()
+        {
             message(self.win, self.theme, &err, MessageKind::Error);
         }
+    }
+
+    /// Menu delle codifiche (click sull'etichetta nella barra di stato dell'editor).
+    fn encoding_menu(&self) -> Menu {
+        use crate::entity::text::encoding::Encoding;
+        let cur = self.editor.as_ref().map(|e| e.encoding());
+        let list = |base: u32| -> Vec<MenuItem> {
+            Encoding::all()
+                .iter()
+                .enumerate()
+                .map(|(i, e)| {
+                    let label = if Some(*e) == cur { format!("{}  ✓", e.label()) } else { e.label().to_string() };
+                    MenuItem::new(base + i as u32, &label)
+                })
+                .collect()
+        };
+        Menu {
+            items: vec![
+                MenuItem::sub("Riapri con codifica", list(ENC_MENU_ID)),
+                MenuItem::sub("Salva con codifica", list(ENC_MENU_ID + ENC_SAVE)),
+            ],
+        }
+    }
+
+    /// Voce scelta nel menu delle codifiche. false = l'id non è di quel menu.
+    fn encoding_menu_chosen(&mut self, id: u32) -> bool {
+        use crate::entity::text::encoding::Encoding;
+        let Some(off) = id.checked_sub(ENC_MENU_ID).filter(|o| *o < 2 * ENC_SAVE) else { return false };
+        let (save, i) = (off >= ENC_SAVE, (off % ENC_SAVE) as usize);
+        let Some(&enc) = Encoding::all().get(i) else { return true };
+        let (win, theme) = (self.win, self.theme);
+        let Some(e) = self.editor.as_mut() else { return true };
+        if !e.encoding_menu_enabled() {
+            return true;
+        }
+        let res = if save {
+            e.save_with(enc)
+        } else {
+            e.commit_form();
+            if e.modified() {
+                let name = e.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let q = crate::entity::i18n::fill("«{}» è stato modificato: riaprendolo con {} le modifiche si perdono.\n\nContinuare?", &[&name, enc.label()]);
+                if message(win, theme, &q, MessageKind::YesNo) != Answer::Yes {
+                    return true;
+                }
+            }
+            e.reopen_with(enc)
+        };
+        match res {
+            Ok(()) => {
+                // Si ricorda solo se diversa da quella che il rilevamento darebbe al file.
+                let path = e.path.clone();
+                let auto = std::fs::read(&path)
+                    .ok()
+                    .and_then(|b| crate::entity::text::encoding::detect_decode(&b, self.default_encoding).ok())
+                    .map(|(_, a)| a);
+                let keep = (auto != Some(enc)).then_some(enc);
+                let key = crate::entity::workspace_settings::norm_path(&path.to_string_lossy());
+                match keep {
+                    Some(k) => self.file_encodings.insert(key, k),
+                    None => self.file_encodings.remove(&key),
+                };
+                self.encoding_choice = Some((path, keep));
+            }
+            Err(err) if !err.is_empty() => {
+                message(win, theme, &err, MessageKind::Error);
+            }
+            Err(_) => {}
+        }
+        self.focus = true;
+        true
     }
 
     // ---------- console momentanee ----------
@@ -2769,7 +2896,9 @@ impl Explorer {
         let Some(chosen) = w.save_file("Salva la console come file", &dir, &c.suggested_name()) else { return false };
         let path = c.save_target(Path::new(&chosen));
         if let Err(err) = e.save_as(&path) {
-            message(self.win, self.theme, &err, MessageKind::Error);
+            if !err.is_empty() {
+                message(self.win, self.theme, &err, MessageKind::Error);
+            }
             return false;
         }
         self.tree.refresh();

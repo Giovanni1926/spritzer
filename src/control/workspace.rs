@@ -36,11 +36,14 @@ pub struct Tab {
     /// finisce in `layout.json`.
     #[serde(skip)]
     pub docs: crate::entity::doc_tabs::DocSet,
+    /// Impostazioni del workspace (codifica predefinita…); assenti nei layout vecchi.
+    #[serde(default, skip_serializing_if = "crate::entity::workspace_settings::WorkspaceSettings::is_empty")]
+    pub settings: crate::entity::workspace_settings::WorkspaceSettings,
 }
 
 impl Tab {
     pub fn new(name: String, layout: Layout, cwd: String) -> Self {
-        Self { name, layout, cwd, worktree: None, parked: Vec::new(), deck: None, docs: Default::default() }
+        Self { name, layout, cwd, worktree: None, parked: Vec::new(), deck: None, docs: Default::default(), settings: Default::default() }
     }
 
     /// Ricorda le tab dei documenti aperte (insieme vuoto = nessuna).
@@ -902,6 +905,8 @@ pub enum PickerEvent {
     Choose(usize),
     /// «×» sulla riga (o `Canc` sulla riga selezionata): chiude il workspace della riga.
     CloseWs(usize),
+    /// Ingranaggio sulla riga: impostazioni del workspace della riga.
+    Settings(usize),
 }
 
 /// Popup di scelta del workspace (`Ctrl+B w` o pulsante nella barra delle tab): le righe sono
@@ -913,6 +918,8 @@ pub struct WsPicker {
     hover: Option<usize>,
     /// Il puntatore è sulla «×» della riga `hover`.
     hover_close: bool,
+    /// Il puntatore è sull'ingranaggio della riga `hover`.
+    hover_gear: bool,
     rect: Rect,
 }
 
@@ -927,7 +934,7 @@ impl WsPicker {
     pub fn new(rows: Vec<WsRow>, active: usize) -> Self {
         let h = PICK_HEADER_H + rows.len() as f32 * WS_ROW_H + PICK_PAD * 2.0;
         let sel = active.min(rows.len().saturating_sub(1));
-        Self { rows, sel, hover: None, hover_close: false, rect: Rect::new(0.0, 0.0, SIDEBAR_W, h) }
+        Self { rows, sel, hover: None, hover_close: false, hover_gear: false, rect: Rect::new(0.0, 0.0, SIDEBAR_W, h) }
     }
 
     /// Posiziona il popup in (x, y) DIP, tenendolo dentro l'area client `bounds`.
@@ -965,6 +972,21 @@ impl WsPicker {
         self.row_at(x, y).filter(|i| self.close_rect(*i).contains(x, y))
     }
 
+    /// Zona dell'ingranaggio (impostazioni del workspace) della riga `i`, a sinistra della «×».
+    fn gear_rect(&self, i: usize) -> Rect {
+        let cr = self.close_rect(i);
+        Rect::new(cr.x - CLOSE_W, cr.y, CLOSE_W, CLOSE_W)
+    }
+
+    fn gear_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.row_at(x, y).filter(|i| self.gear_rect(*i).contains(x, y))
+    }
+
+    /// Ingranaggio sotto il puntatore: (zona, riga), per il tooltip.
+    pub fn gear_hit(&self, x: f32, y: f32) -> Option<Rect> {
+        self.gear_at(x, y).map(|i| self.gear_rect(i))
+    }
+
     /// Il punto è su una riga (per il cursore a manina).
     pub fn over_row(&self, x: f32, y: f32) -> bool {
         self.row_at(x, y).is_some()
@@ -974,9 +996,11 @@ impl WsPicker {
     pub fn mouse_move(&mut self, x: f32, y: f32) -> bool {
         let h = self.row_at(x, y);
         let hc = self.close_at(x, y).is_some();
-        if h != self.hover || hc != self.hover_close {
+        let hg = self.gear_at(x, y).is_some();
+        if h != self.hover || hc != self.hover_close || hg != self.hover_gear {
             self.hover = h;
             self.hover_close = hc;
+            self.hover_gear = hg;
             true
         } else {
             false
@@ -986,6 +1010,9 @@ impl WsPicker {
     pub fn click(&mut self, x: f32, y: f32) -> PickerEvent {
         if let Some(i) = self.close_at(x, y) {
             return PickerEvent::CloseWs(i);
+        }
+        if let Some(i) = self.gear_at(x, y) {
+            return PickerEvent::Settings(i);
         }
         match self.row_at(x, y) {
             Some(i) => PickerEvent::Choose(i),
@@ -1034,10 +1061,10 @@ impl WsPicker {
             if !w.branch.is_empty() {
                 shells = format!("{shells} · ⎇ {}", w.branch);
             }
-            let name = fit_text(&w.name, text_w - CLOSE_W, |s: &str| d.r.ui_text_width(s));
+            let name = fit_text(&w.name, text_w - 2.0 * CLOSE_W, |s: &str| d.r.ui_text_width(s));
             let folder = fit_path(&w.folder, text_w, |s: &str| d.r.ui_text_width(s));
             let shells = fit_text(&shells, text_w, |s: &str| d.r.ui_text_width(s));
-            d.ui_text(&name, rr.x + 28.0, rr.y + 4.0, text_w - CLOSE_W, 18.0, hex(t.fg));
+            d.ui_text(&name, rr.x + 28.0, rr.y + 4.0, text_w - 2.0 * CLOSE_W, 18.0, hex(t.fg));
             d.ui_text(&folder, rr.x + 28.0, rr.y + 21.0, text_w, 16.0, hex(t.muted));
             d.ui_text(&shells, rr.x + 28.0, rr.y + 37.0, text_w, 16.0, hex(t.muted));
             // «×»: chiude il workspace (rossa sotto il puntatore).
@@ -1048,6 +1075,15 @@ impl WsPicker {
             }
             let fg = if over { hex(t.err) } else { hex(t.muted) };
             d.icon("×", cr.x + 7.0, cr.y + 2.0, cr.w, cr.h, fg);
+            // Ingranaggio: impostazioni del workspace (sulla riga sotto il puntatore e su quella attiva).
+            if self.hover == Some(i) || w.active {
+                let gr = self.gear_rect(i);
+                let over = self.hover == Some(i) && self.hover_gear;
+                if over {
+                    d.fill(gr.x, gr.y, gr.w, gr.h, hex(t.surface));
+                }
+                d.icon("⚙", gr.x + 5.0, gr.y + 2.0, gr.w, gr.h, hex(if over { t.fg } else { t.muted }));
+            }
         }
     }
 }

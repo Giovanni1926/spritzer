@@ -1,0 +1,147 @@
+//! Impostazioni proprie di un workspace, salvate nel `layout.json` di Spritzer insieme alla tab
+//! (niente file nella cartella del progetto). I campi vuoti non si scrivono, e un `layout.json`
+//! senza impostazioni si legge con i valori predefiniti.
+
+use crate::entity::text::encoding::Encoding;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkspaceSettings {
+    /// Codifica predefinita dei file (nome di [`Encoding::name`]); `None` = quella globale.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<String>,
+    /// Codifica scelta per singoli file: percorso relativo alla cartella del workspace (assoluto
+    /// se fuori) → nome della codifica.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub file_encodings: BTreeMap<String, String>,
+}
+
+impl WorkspaceSettings {
+    /// Nessuna impostazione propria.
+    pub fn is_empty(&self) -> bool {
+        self.encoding.is_none() && self.file_encodings.is_empty()
+    }
+
+    /// Codifica predefinita del workspace, se impostata e conosciuta.
+    pub fn default_encoding(&self) -> Option<Encoding> {
+        self.encoding.as_deref().and_then(Encoding::from_name)
+    }
+
+    /// Codifica predefinita effettiva: quella del workspace, altrimenti `global`.
+    pub fn effective_encoding(&self, global: Encoding) -> Encoding {
+        self.default_encoding().unwrap_or(global)
+    }
+
+    /// Ricorda (`Some`) o dimentica (`None`) la codifica del file `path` (assoluto) nel workspace
+    /// con cartella `root`. true se è cambiato qualcosa.
+    pub fn set_file_encoding(&mut self, root: &str, path: &str, enc: Option<Encoding>) -> bool {
+        let key = file_key(root, path);
+        match enc {
+            Some(e) => self.file_encodings.insert(key, e.name().to_string()).as_deref() != Some(e.name()),
+            None => self.file_encodings.remove(&key).is_some(),
+        }
+    }
+
+    /// Codifiche ricordate per file, con chiave il percorso assoluto normalizzato
+    /// ([`norm_path`]); le codifiche sconosciute si saltano.
+    pub fn file_encodings_abs(&self, root: &str) -> HashMap<String, Encoding> {
+        self.file_encodings
+            .iter()
+            .filter_map(|(k, v)| {
+                let enc = Encoding::from_name(v)?;
+                let abs = if is_absolute(k) { k.clone() } else { format!("{}/{k}", root.trim_end_matches(['/', '\\'])) };
+                Some((norm_path(&abs), enc))
+            })
+            .collect()
+    }
+}
+
+/// Percorso confrontabile: `/` come separatore, minuscole (file system Windows), senza `/` finale.
+pub fn norm_path(p: &str) -> String {
+    p.replace('\\', "/").trim_end_matches('/').to_lowercase()
+}
+
+fn is_absolute(p: &str) -> bool {
+    let b = p.as_bytes();
+    p.starts_with('/') || p.starts_with('\\') || (b.len() >= 2 && b[1] == b':')
+}
+
+/// Chiave di `file_encodings`: percorso relativo a `root` con `/` se `path` è dentro, altrimenti
+/// il percorso assoluto (con `/`).
+pub fn file_key(root: &str, path: &str) -> String {
+    let p = path.replace('\\', "/");
+    let r = root.replace('\\', "/");
+    let r = r.trim_end_matches('/');
+    if !r.is_empty()
+        && p.len() > r.len() + 1
+        && p.is_char_boundary(r.len())
+        && p[..r.len()].eq_ignore_ascii_case(r)
+        && p.as_bytes()[r.len()] == b'/'
+    {
+        return p[r.len() + 1..].to_string();
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_serializes_to_empty_object_and_back() {
+        let s = WorkspaceSettings::default();
+        assert!(s.is_empty());
+        assert_eq!(serde_json::to_string(&s).unwrap(), "{}");
+        assert_eq!(serde_json::from_str::<WorkspaceSettings>("{}").unwrap(), s);
+    }
+
+    #[test]
+    fn round_trip() {
+        let enc = Encoding::all()[1];
+        let s = WorkspaceSettings {
+            encoding: Some(enc.name().to_string()),
+            file_encodings: BTreeMap::from([("src/a.txt".to_string(), "windows-1252".to_string())]),
+        };
+        let back: WorkspaceSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        assert_eq!(back.default_encoding(), Some(enc));
+    }
+
+    #[test]
+    fn effective_encoding_falls_back_to_global() {
+        let global = Encoding::fallback_default();
+        let other = *Encoding::all().iter().find(|e| **e != global).unwrap();
+        let mut s = WorkspaceSettings::default();
+        assert_eq!(s.effective_encoding(global), global);
+        s.encoding = Some("sconosciuta".into());
+        assert_eq!(s.effective_encoding(global), global);
+        s.encoding = Some(other.name().into());
+        assert_eq!(s.effective_encoding(global), other);
+    }
+
+    #[test]
+    fn file_keys_relative_inside_absolute_outside() {
+        assert_eq!(file_key("C:\\ws\\prog", "C:\\ws\\prog\\src\\a.txt"), "src/a.txt");
+        assert_eq!(file_key("c:/WS/prog/", "C:\\ws\\prog\\b.txt"), "b.txt");
+        assert_eq!(file_key("C:\\ws\\prog", "C:\\ws\\progetto\\b.txt"), "C:/ws/progetto/b.txt");
+        assert_eq!(file_key("C:\\ws\\prog", "D:\\x.txt"), "D:/x.txt");
+    }
+
+    #[test]
+    fn set_file_encoding_adds_and_removes() {
+        let w = Encoding::fallback_default();
+        let mut s = WorkspaceSettings::default();
+        assert!(s.set_file_encoding("C:\\ws", "C:\\ws\\a.txt", Some(w)));
+        assert!(!s.set_file_encoding("C:\\ws", "C:\\ws\\a.txt", Some(w)));
+        assert!(s.set_file_encoding("C:\\ws", "D:\\b.txt", Some(Encoding::Utf16Le)));
+        assert_eq!(s.file_encodings.get("a.txt").map(String::as_str), Some(w.name()));
+        let abs = s.file_encodings_abs("C:\\ws");
+        assert_eq!(abs.get(&norm_path("C:\\WS\\A.txt")), Some(&w));
+        assert_eq!(abs.get(&norm_path("d:/b.txt")), Some(&Encoding::Utf16Le));
+        assert!(s.set_file_encoding("C:\\ws", "C:\\ws\\a.txt", None));
+        assert!(!s.set_file_encoding("C:\\ws", "C:\\ws\\a.txt", None));
+        assert_eq!(s.file_encodings.len(), 1);
+    }
+}
