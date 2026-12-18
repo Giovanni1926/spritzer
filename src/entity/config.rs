@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use crate::entity::agent_env::AgentEnv;
 use crate::entity::sandbox::SandboxConfig;
 use crate::entity::sql::SqlConfig;
 use crate::entity::ssh::SshConfig;
@@ -97,6 +98,10 @@ pub struct Config {
     /// src/entity/sql.rs). Assente dal file finché resta com'è di default.
     #[serde(default, skip_serializing_if = "SqlConfig::is_default")]
     pub sql: SqlConfig,
+    /// Variabili d'ambiente solo per gli agenti (`[agent_env]`, vedi src/entity/agent_env.rs). I
+    /// segreti vi stanno cifrati: `load`/`save` li decifrano/cifrano con la cifratura registrata.
+    #[serde(default, skip_serializing_if = "AgentEnv::is_default")]
+    pub agent_env: AgentEnv,
     /// Template agenti per il launcher (`Ctrl+B Spazio`): sezioni `[[templates]]` con `name`,
     /// `command` (eseguito con cmd /c) e `cwd` facoltativa. Ultimo campo: in TOML le tabelle
     /// vanno dopo i valori semplici.
@@ -215,6 +220,7 @@ impl Default for Config {
             keys: KeysConfig::default(),
             ssh: SshConfig::default(),
             sql: SqlConfig::default(),
+            agent_env: AgentEnv::default(),
             templates: Vec::new(),
         }
     }
@@ -246,7 +252,11 @@ impl Config {
     pub fn load() -> Self {
         let Some(p) = path() else { return Self::default() };
         match std::fs::read_to_string(&p) {
-            Ok(s) => toml::from_str(&s).unwrap_or_default(),
+            Ok(s) => {
+                let mut c: Self = toml::from_str(&s).unwrap_or_default();
+                crate::entity::agent_env::unseal_registered(&mut c.agent_env);
+                c
+            }
             Err(_) => Self::default(),
         }
     }
@@ -256,7 +266,16 @@ impl Config {
         if let Some(dir) = p.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
+        // I segreti delle variabili degli agenti vanno su disco solo cifrati.
+        let mut sealed;
+        let cfg = if self.agent_env.is_default() {
+            self
+        } else {
+            sealed = self.clone();
+            crate::entity::agent_env::seal_registered(&mut sealed.agent_env);
+            &sealed
+        };
+        let text = toml::to_string_pretty(cfg).map_err(std::io::Error::other)?;
         // Scrittura atomica: file temporaneo + rename.
         let tmp = p.with_extension("toml.tmp");
         std::fs::write(&tmp, text)?;

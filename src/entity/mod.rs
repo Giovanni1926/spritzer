@@ -7,6 +7,7 @@
 //! Regola: nessun modulo di questo livello usa `windows`, `webview2_com` o
 //! `crate::boundary`/`crate::control`. Lo verifica `scripts/check-layers.ps1`.
 
+pub mod agent_env;
 pub mod cli_launch;
 pub mod config;
 pub mod conn_transfer;
