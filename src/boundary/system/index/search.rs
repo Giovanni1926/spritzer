@@ -868,6 +868,30 @@ mod tests {
     }
 
     #[test]
+    fn panoramica_di_tutti_gli_indici() {
+        let a = corpus("ov-a");
+        let b = corpus("ov-b");
+        let idx = temp_dir("ov-spx");
+        let mut reg = IndexRegistry::with_dir(Waker::default(), Some(idx.clone()));
+        reg.sync(&[a.as_path(), b.as_path()], Some(b.as_path()));
+        wait_ready(&reg, &a);
+        wait_ready(&reg, &b);
+        // Finiti i lavori la coda pubblicata si svuota.
+        let t = Instant::now();
+        while reg.overview().iter().any(|r| r.turn.is_some()) {
+            assert!(t.elapsed() < Duration::from_secs(60), "coda mai vuota: {:?}", reg.overview());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let ov = reg.overview();
+        assert_eq!(ov.iter().map(|r| r.root.clone()).collect::<Vec<_>>(), vec![a.clone(), b.clone()]);
+        assert!(ov.iter().all(|r| r.state == IndexState::Ready && r.files == 6 && !r.resumed), "{ov:?}");
+        drop(reg);
+        for d in [a, b, idx] {
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    #[test]
     fn indice_costruito_uguale_alla_scansione() {
         let d = corpus("indexed");
         let idx = temp_dir("indexed-spx");

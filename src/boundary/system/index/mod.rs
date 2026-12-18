@@ -36,7 +36,7 @@ mod store;
 use crate::boundary::platform::os::set_low_priority;
 use crate::boundary::system::fswatch::Changes;
 use crate::control::input::{Wake, Waker};
-use crate::entity::index::lifecycle::{self, Action, Input, Policy};
+use crate::entity::index::lifecycle::{self, Action, Input, Policy, Turn};
 use crate::entity::index::{spx, FileEntry, FileFacts, FileId, Hit, IndexState, SearchOpts, SymbolKind, UnsavedDoc};
 use overlay::DirtyOverlay;
 use std::collections::{HashMap, HashSet};
@@ -54,6 +54,23 @@ pub struct Snapshot {
     /// ordinati per percorso relativo.
     pub files: Arc<Vec<FileEntry>>,
 }
+
+/// Un indice come lo mostra la coda delle indicizzazioni ([`IndexRegistry::overview`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexRow {
+    /// Cartella del workspace, com'è arrivata dalla UI.
+    pub root: PathBuf,
+    pub state: IndexState,
+    /// Posto nella coda dei lavori pesanti (`None` = nessun lavoro in vista).
+    pub turn: Option<Turn>,
+    /// La costruzione in corso è ripartita da un checkpoint.
+    pub resumed: bool,
+    /// File noti (elenco della scoperta o dell'indice).
+    pub files: u32,
+}
+
+/// Coda pubblicata dal coordinatore: chiavi delle cartelle nell'ordine di `Policy::order`.
+type Queue = Arc<Mutex<Arc<Vec<(String, Turn)>>>>;
 
 /// Richiesta di Cerca nei file.
 #[derive(Clone, Debug)]
@@ -188,13 +205,15 @@ struct Slot {
     published: Mutex<Arc<Published>>,
     /// Annulla i lavori di questa cartella (chiusura, uscita).
     cancel: AtomicBool,
+    /// La costruzione in corso è ripartita da un checkpoint (`builder::build_resumable`).
+    resumed: AtomicBool,
 }
 
 impl Slot {
     fn new(key: String, root: PathBuf) -> Slot {
         let snap = Arc::new(Snapshot::default());
         let published = Mutex::new(Arc::new(Published { snap, ..Published::default() }));
-        Slot { key, root, published, cancel: AtomicBool::new(false) }
+        Slot { key, root, published, cancel: AtomicBool::new(false), resumed: AtomicBool::new(false) }
     }
 
     fn get(&self) -> Arc<Published> {
@@ -305,6 +324,8 @@ pub struct IndexRegistry {
     stop: Arc<AtomicBool>,
     /// Indicizzazione in pausa (tutte le cartelle): i lavori aspettano fra un file e l'altro.
     paused: Arc<AtomicBool>,
+    /// Ordine della coda dei lavori pesanti, pubblicato dal coordinatore.
+    queue: Queue,
 }
 
 impl IndexRegistry {
@@ -325,6 +346,8 @@ impl IndexRegistry {
         let stop = Arc::new(AtomicBool::new(false));
         let paused = Arc::new(AtomicBool::new(false));
         let paused2 = paused.clone();
+        let queue: Queue = Arc::default();
+        let queue2 = queue.clone();
         let notifier = Arc::new(Notifier { waker: waker.clone(), last: Mutex::new(None), pending: AtomicBool::new(false) });
         let (stop2, tx2) = (stop.clone(), tx.clone());
         let spawned = std::thread::Builder::new()
@@ -335,7 +358,7 @@ impl IndexRegistry {
                 if let Some(d) = &dir {
                     store::cleanup(d, lifecycle::STALE_DAYS);
                 }
-                Coordinator::new(dir, tx2, notifier, stop2, paused2).run(rx);
+                Coordinator::new(dir, tx2, notifier, stop2, paused2, queue2).run(rx);
             })
             .is_ok();
         Self {
@@ -348,6 +371,7 @@ impl IndexRegistry {
             synced: false,
             stop,
             paused,
+            queue,
         }
     }
 
@@ -423,6 +447,31 @@ impl IndexRegistry {
     /// Stato per l'indicatore della barra di stato.
     pub fn state(&self, root: &Path) -> IndexState {
         self.slot(root).map(|s| s.get().snap.state.clone()).unwrap_or_default()
+    }
+
+    /// Tutti gli indici aperti per la coda delle indicizzazioni: prima quelli in coda nell'ordine
+    /// in cui lavoreranno (in corso, in coda, in caricamento), poi gli altri per nome. Costa un
+    /// lock breve per cartella, come [`IndexRegistry::state`].
+    pub fn overview(&self) -> Vec<IndexRow> {
+        let queue = self.queue.lock().unwrap().clone();
+        let mut rows: Vec<(usize, IndexRow)> = self
+            .slots
+            .values()
+            .map(|(slot, _)| {
+                let pos = queue.iter().position(|(k, _)| *k == slot.key);
+                let p = slot.get();
+                let row = IndexRow {
+                    root: slot.root.clone(),
+                    state: p.snap.state.clone(),
+                    turn: pos.map(|i| queue[i].1),
+                    resumed: slot.resumed.load(Ordering::Relaxed),
+                    files: p.snap.files.len() as u32,
+                };
+                (pos.unwrap_or(usize::MAX), row)
+            })
+            .collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| key_of(&a.1.root).cmp(&key_of(&b.1.root))));
+        rows.into_iter().map(|(_, r)| r).collect()
     }
 
     /// File cambiati sul disco nella cartella osservata (quella del workspace attivo).
@@ -516,6 +565,8 @@ struct Coordinator {
     policy: Policy,
     entries: HashMap<String, Entry>,
     started: Instant,
+    /// Ordine della coda pubblicato per la UI.
+    queue: Queue,
 }
 
 fn unix_now() -> u64 {
@@ -523,8 +574,8 @@ fn unix_now() -> u64 {
 }
 
 impl Coordinator {
-    fn new(dir: Option<PathBuf>, tx: Sender<Cmd>, notifier: Arc<Notifier>, stop: Arc<AtomicBool>, paused: Arc<AtomicBool>) -> Self {
-        Self { dir, tx, notifier, stop, paused, policy: Policy::default(), entries: HashMap::new(), started: Instant::now() }
+    fn new(dir: Option<PathBuf>, tx: Sender<Cmd>, notifier: Arc<Notifier>, stop: Arc<AtomicBool>, paused: Arc<AtomicBool>, queue: Queue) -> Self {
+        Self { dir, tx, notifier, stop, paused, policy: Policy::default(), entries: HashMap::new(), started: Instant::now(), queue }
     }
 
     fn run(mut self, rx: Receiver<Cmd>) {
@@ -558,6 +609,14 @@ impl Coordinator {
     fn feed(&mut self, input: Input) {
         for a in self.policy.feed(input) {
             self.act(a);
+        }
+        // Coda per la UI: si sostituisce (e si avvisa) solo se è cambiata.
+        let order = self.policy.order();
+        let mut q = self.queue.lock().unwrap();
+        if **q != order {
+            *q = Arc::new(order);
+            drop(q);
+            self.notifier.poke();
         }
     }
 
@@ -896,6 +955,7 @@ fn write_spx(path: &Path, data: &spx::SpxData) -> Result<(), String> {
 }
 
 fn job_build(slot: Arc<Slot>, spx: Option<PathBuf>, files: Option<Vec<FileEntry>>, tx: Sender<Cmd>, notifier: Arc<Notifier>, paused: &AtomicBool) {
+    slot.resumed.store(false, Ordering::Relaxed);
     let files = files.unwrap_or_else(|| discover_live(&slot, &notifier));
     if slot.cancelled() {
         let _ = tx.send(Cmd::Aborted(slot));
@@ -917,7 +977,8 @@ fn job_build(slot: Arc<Slot>, spx: Option<PathBuf>, files: Option<Vec<FileEntry>
     };
     // Checkpoint della costruzione: se l'app si chiude a metà, alla riapertura si riprende da lì.
     let part = store::part_path(&spx);
-    let built = builder::build_resumable(&slot.root, files.clone(), &slot.cancel, paused, &progress, Some(&part)).filter(|_| !slot.cancelled());
+    let built = builder::build_resumable(&slot.root, files.clone(), &slot.cancel, paused, &progress, Some(&part), Some(&slot.resumed))
+        .filter(|_| !slot.cancelled());
     let Some(data) = built else {
         let _ = tx.send(Cmd::Aborted(slot));
         return;

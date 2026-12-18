@@ -39,6 +39,7 @@ mod env_glue;
 mod file_finder_glue;
 mod finder_hooks;
 mod index_glue;
+mod index_queue_glue;
 mod conn_transfer;
 mod general_settings;
 mod git_glue;
@@ -842,7 +843,7 @@ impl App {
                 }
             }
             MouseButton::Left if self.settings.is_none() && self.update_badge().is_some_and(|(r, _)| r.contains(x, y)) => self.update_click(),
-            MouseButton::Left if self.settings.is_none() && self.index_pause_click(x, y) => {}
+            MouseButton::Left if self.settings.is_none() && self.index_badge_click(x, y) => {}
             MouseButton::Left if self.settings.is_none() && (self.upload_click(x, y) || self.upload_strip_click(x, y)) => {}
             MouseButton::Left => {
                 if self.settings.is_none() && self.menu.is_none() && self.browser_divider().is_some_and(|d| d.contains(x, y)) {
@@ -1909,7 +1910,7 @@ impl App {
         if self.settings.is_none()
             && (self.update_badge().is_some_and(|(r, _)| r.contains(x, y))
                 || self.upload_rect().is_some_and(|(r, s)| (s.finished || x >= r.x + r.w - drop_glue::CLEAR_W) && r.contains(x, y))
-                || self.index_pause_hit(x, y))
+                || self.index_badge_hit(x, y))
         {
             return CursorKind::Hand;
         }
@@ -3734,6 +3735,8 @@ impl App {
         let tip = self.tip.shown.clone();
         let update_badge = self.update_badge();
         let index_badge = self.index_badge();
+        // Pannello della coda delle indicizzazioni (src/control/app/index_queue_glue.rs).
+        let index_queue = self.iq_view();
         let queue_view = self.upload_rect();
         let drop_pane = self.tree_drop_pane();
         // Pulsante e popover «$env» (src/control/app/env_glue.rs).
@@ -4011,6 +4014,8 @@ impl App {
                 l.draw(d, t, (client_w, client_h));
             }
 
+            // Coda delle indicizzazioni, sopra la barra di stato.
+            index_queue_glue::draw(d, t, &index_queue);
             // Cerca file, Cerca nei file, popup dei simboli (src/control/app/finder_hooks.rs).
             finder_hooks::draw(d, t, (client_w, client_h), ff, tf, sym);
 

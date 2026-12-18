@@ -6,6 +6,7 @@ pub mod explorer;
 pub mod file_finder;
 pub mod form;
 pub mod header;
+pub mod index_queue;
 pub mod icons;
 pub mod launcher;
 pub mod menu;

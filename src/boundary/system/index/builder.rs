@@ -107,13 +107,14 @@ fn read_facts(path: &Path, entry: &FileEntry, buf: &mut Vec<u8>) -> Option<FileF
 /// Finché `paused` è vero i worker aspettano fra un file e l'altro (senza leggere né consumare
 /// CPU); l'annullamento vale anche in pausa.
 pub fn build(root: &Path, files: Vec<FileEntry>, cancel: &AtomicBool, paused: &AtomicBool, progress: &dyn Fn(u32, u32)) -> Option<SpxData> {
-    build_resumable(root, files, cancel, paused, progress, None)
+    build_resumable(root, files, cancel, paused, progress, None, None)
 }
 
 /// Come [`build`], con un checkpoint in `part`: se c'è (di una costruzione interrotta) i file
 /// già letti e non cambiati (stessi dimensione e data) si prendono da lì; durante il lavoro lo si
 /// riscrive ogni [`CHECKPOINT_GAP`] o più, quando si entra in pausa e all'annullamento. Il
-/// chiamante lo cancella dopo aver scritto l'indice finito.
+/// chiamante lo cancella dopo aver scritto l'indice finito. `resumed` diventa vero se la
+/// costruzione riparte da un checkpoint (lo mostra la coda delle indicizzazioni).
 pub fn build_resumable(
     root: &Path,
     files: Vec<FileEntry>,
@@ -121,10 +122,15 @@ pub fn build_resumable(
     paused: &AtomicBool,
     progress: &dyn Fn(u32, u32),
     part: Option<&Path>,
+    resumed: Option<&AtomicBool>,
 ) -> Option<SpxData> {
     let total = files.len();
     let key = store::root_key(root);
-    let (mut acc, mut read) = part.and_then(|p| resume(p, root, &files)).unwrap_or_else(|| (Acc::default(), vec![false; total]));
+    let from_part = part.and_then(|p| resume(p, root, &files));
+    if let Some(flag) = resumed {
+        flag.store(from_part.is_some(), Ordering::Relaxed);
+    }
+    let (mut acc, mut read) = from_part.unwrap_or_else(|| (Acc::default(), vec![false; total]));
     let todo: Vec<usize> = (0..total).filter(|&i| !read[i]).collect();
     let mut done = total - todo.len();
     if done > 0 {
@@ -478,7 +484,9 @@ mod tests {
         ck.save(&mut acc, &key, &old, &read, &part);
         let seen = std::sync::Mutex::new(Vec::new());
         let (cancel, paused) = (AtomicBool::new(false), AtomicBool::new(false));
-        let data = build_resumable(&dir, files.clone(), &cancel, &paused, &|d, t| seen.lock().unwrap().push((d, t)), Some(&part)).unwrap();
+        let flag = AtomicBool::new(false);
+        let data = build_resumable(&dir, files.clone(), &cancel, &paused, &|d, t| seen.lock().unwrap().push((d, t)), Some(&part), Some(&flag)).unwrap();
+        assert!(flag.load(Ordering::Relaxed), "ripresa dal checkpoint segnalata");
         sorted_ok(&data);
         assert_eq!(data.files, files);
         let names: Vec<&str> = data.defs.iter().map(|(n, _)| n.as_str()).collect();
@@ -488,7 +496,7 @@ mod tests {
         assert_eq!(seen.lock().unwrap().first(), Some(&(1, 6)));
         // Annullando, il checkpoint resta con quello che c'era.
         let cancel = AtomicBool::new(true);
-        assert!(build_resumable(&dir, files.clone(), &cancel, &paused, &|_, _| {}, Some(&part)).is_none());
+        assert!(build_resumable(&dir, files.clone(), &cancel, &paused, &|_, _| {}, Some(&part), None).is_none());
         assert!(resume(&part, &dir, &files).is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }

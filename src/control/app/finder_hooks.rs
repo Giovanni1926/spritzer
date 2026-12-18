@@ -1,6 +1,7 @@
 //! Agganci fra `App` e le funzioni di ricerca nel workspace (docs/PIANO-RICERCA-E-INDICE.md):
 //! Cerca file (`file_finder_glue.rs`), Cerca nei file (`text_finder_glue.rs`), `Ctrl+Click` sui
-//! simboli (`symbol_glue.rs`), indice dei workspace (`index_glue.rs`). `app.rs` chiama solo
+//! simboli (`symbol_glue.rs`), indice dei workspace (`index_glue.rs`) e la coda delle
+//! indicizzazioni (`index_queue_glue.rs`, pannello sopra la barra di stato). `app.rs` chiama solo
 //! queste funzioni; ognuna smista ai moduli glue, così il lavoro sui singoli moduli non tocca
 //! `app.rs`. Ordine: prima il popup aperto (che cattura input), poi le scorciatoie, poi il resto.
 
@@ -24,7 +25,7 @@ impl App {
     /// Tasto premuto: popup aperti, poi `find-file`/`find-in-files` (valgono anche con l'editor
     /// attivo, che altrimenti prenderebbe il tasto). `true` = gestito.
     pub(super) fn finders_key_down(&mut self, vk: u16) -> bool {
-        if self.ff_key_down(vk) || self.tf_key_down(vk) || self.sym_key_down(vk) {
+        if self.ff_key_down(vk) || self.tf_key_down(vk) || self.sym_key_down(vk) || self.iq_key_down(vk) {
             return true;
         }
         if self.prefix {
@@ -62,12 +63,15 @@ impl App {
 
     /// Click: popup aperti, poi `Ctrl+Click` nell'editor. `true` = gestito.
     pub(super) fn finders_mouse_down(&mut self, button: MouseButton, x: f32, y: f32, double: bool) -> bool {
-        self.ff_mouse_down(button, x, y, double) || self.tf_mouse_down(button, x, y, double) || self.sym_mouse_down(button, x, y, double)
+        self.ff_mouse_down(button, x, y, double)
+            || self.tf_mouse_down(button, x, y, double)
+            || self.sym_mouse_down(button, x, y, double)
+            || (button == MouseButton::Left && self.iq_mouse_down(x, y))
     }
 
     /// Movimento del mouse. `true` = gestito (non passa sotto).
     pub(super) fn finders_mouse_move(&mut self, x: f32, y: f32) -> bool {
-        self.ff_mouse_move(x, y) || self.tf_mouse_move(x, y) || self.sym_mouse_move(x, y)
+        self.ff_mouse_move(x, y) || self.tf_mouse_move(x, y) || self.sym_mouse_move(x, y) || self.iq_mouse_move(x, y)
     }
 
     /// Rotella. `true` = gestita.
@@ -76,7 +80,7 @@ impl App {
     }
 
     pub(super) fn finders_cursor(&self, x: f32, y: f32) -> Option<CursorKind> {
-        self.ff_cursor(x, y).or_else(|| self.tf_cursor(x, y)).or_else(|| self.sym_cursor(x, y))
+        self.ff_cursor(x, y).or_else(|| self.tf_cursor(x, y)).or_else(|| self.sym_cursor(x, y)).or_else(|| self.iq_cursor(x, y))
     }
 
     /// Aree dei popup da scoprire sopra il browser.
@@ -90,6 +94,9 @@ impl App {
         }
         if let Some(p) = &self.sym.popup {
             cuts.push(p.rect(b));
+        }
+        if let Some(r) = self.iq_rect() {
+            cuts.push(r);
         }
     }
 
