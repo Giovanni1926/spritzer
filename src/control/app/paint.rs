@@ -130,6 +130,8 @@ struct Overlays<'a> {
     env_view: env_popover::View<'a>,
     env_layout: Option<env_popover::Layout>,
     menu: Option<&'a OpenMenu>,
+    /// Foglio delle scorciatoie aperto (src/boundary/ui/shortcuts.rs).
+    shortcuts: Option<&'a crate::boundary::ui::shortcuts::Sheet>,
     tip: Option<(Rect, String)>,
 }
 
@@ -174,6 +176,7 @@ impl App {
             env_view: env_view(&self.config.agent_env, &env_dup_c, &env_dup_p, panes_view.env_outdated.len()),
             env_layout: self.env.open.then(|| self.env_layout()),
             menu: self.menu.as_ref().map(|(m, _)| m),
+            shortcuts: self.shortcuts.as_ref(),
             tip: self.tip.shown.clone(),
         };
         let (link_hover, ime) = (self.link_hover.as_ref(), self.ime.as_ref());
@@ -731,6 +734,10 @@ fn draw_overlays(d: &mut Draw, t: &Theme, v: &Overlays) {
     // Menu a comparsa: sopra a tutto.
     if let Some(m) = v.menu {
         m.draw(d, t);
+    }
+    // Foglio delle scorciatoie (Ctrl+B ?, F1): overlay modale sopra tutto.
+    if let Some(s) = v.shortcuts {
+        s.draw(d, t, v.client);
     }
     // Tooltip del pulsante sotto il mouse (src/control/app/tooltip.rs), anche sopra i menu.
     if let Some((r, text)) = &v.tip {
