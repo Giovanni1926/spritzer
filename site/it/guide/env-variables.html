@@ -38,7 +38,7 @@
 <p>Le variabili del pulsante <strong>$env</strong> vengono passate solo ai pane degli agenti (anche a quelli ripresi), mai alle shell né alla sandbox Linux. Servono, per esempio, per scegliere un modello o un endpoint senza toccare l'ambiente di sistema.</p>
 <h2>Aggiungere una variabile</h2>
 <p>Il pulsante «$env» sta nella barra delle tab, accanto a quello dei consumi. Mostra il numero di variabili attive, o il nome del profilo attivo, e un pallino arancione se ci sono agenti da riavviare. Il popover ha una tabella con nome, valore, destinatario (tutti gli agenti o uno solo), segreto e attiva. Oppure scrivi tutto in una riga nel campo in alto, nello stile di IntelliJ, e premi <kbd>Invio</kbd>:</p>
-<pre><code>ANTHROPIC_MODEL=claude-sonnet-4-5;API_TIMEOUT_MS=60000</code></pre>
+<pre><code>ANTHROPIC_MODEL=claude-sonnet-5-5;API_TIMEOUT_MS=60000</code></pre>
 <p>Per un punto e virgola o una barra letterali si usano <code>\;</code> e <code>\\</code>. «Importa .env» legge un file <code>.env</code>, anche con <code>export</code>, commenti e virgolette, e «Copia come riga» fa il contrario senza i valori segreti.</p>
 <figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot in arrivo: popover $env con la tabella delle variabili">Screenshot in arrivo</div></figure>
 <h2>Profili e segreti</h2>

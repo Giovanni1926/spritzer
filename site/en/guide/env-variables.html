@@ -38,7 +38,7 @@
 <p>The variables behind the <strong>$env</strong> button are passed only to agent panes (resumed ones too), never to shells or to the Linux sandbox. They are handy for choosing a model or an endpoint without touching your system environment.</p>
 <h2>Adding a variable</h2>
 <p>The "$env" button is in the tab bar, next to the usage one. It shows the number of active variables, or the name of the active profile, and an orange dot when some agents need a restart. The popover has a table with name, value, target (all agents or just one), secret and active. Or type everything on one line in the field at the top, IntelliJ style, and press <kbd>Enter</kbd>:</p>
-<pre><code>ANTHROPIC_MODEL=claude-sonnet-4-5;API_TIMEOUT_MS=60000</code></pre>
+<pre><code>ANTHROPIC_MODEL=claude-sonnet-5-5;API_TIMEOUT_MS=60000</code></pre>
 <p>Use <code>\;</code> and <code>\\</code> for a literal semicolon or backslash. "Import .env" reads a <code>.env</code> file, including <code>export</code>, comments and quotes, and "Copy as line" does the opposite without the secret values.</p>
 <figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: $env popover with the variables table">Screenshot coming soon</div></figure>
 <h2>Profiles and secrets</h2>
