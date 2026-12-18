@@ -378,6 +378,11 @@ static EN: &[(&str, &str)] = &[
     ("Il file è troppo grande ({} MB): il limite è 5 MB.", "The file is too large ({} MB): the limit is 5 MB."),
     ("Il file sembra binario: non può essere aperto nell'editor.", "The file looks binary: it cannot be opened in the editor."),
     ("Il file non è testo UTF-8: non può essere aperto nell'editor.", "The file is not UTF-8 text: it cannot be opened in the editor."),
+    ("Il carattere «{}» (riga {}) non esiste in {}: usa «Salva con codifica…» e scegli UTF-8", "The character “{}” (line {}) does not exist in {}: use “Save with encoding…” and choose UTF-8"),
+    ("Riapri con codifica", "Reopen with encoding"),
+    ("Salva con codifica", "Save with encoding"),
+    ("«{}» è stato modificato: riaprendolo con {} le modifiche si perdono.\n\nContinuare?", "“{}” has been modified: reopening it with {} discards the changes.\n\nContinue?"),
+    ("Codifica del file: riapri o salva con un'altra codifica", "File encoding: reopen or save with another encoding"),
     ("Salvataggio non riuscito:\n{}", "Save failed:\n{}"),
     // Impostazioni.
     ("Impostazioni", "Settings"),
