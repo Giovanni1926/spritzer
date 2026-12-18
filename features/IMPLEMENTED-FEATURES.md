@@ -3,3 +3,13 @@
 Ordine di completamento.
 
 1. 2026-12-18 — Variabili d'ambiente per gli agenti («$env»): modello, riga IntelliJ, .env, segreti DPAPI, passaggio all'avvio, pulsante, popover, riavvio con resume
+2. 2026-12-18 — Ctrl+S e Ctrl+X arrivano a Claude Code: diagnosi, sequenze win32-input-mode, focus della tastiera al terminale (implementata nel worktree `feature/ctrl-s-x`, verificata dall'utente)
+3. 2026-12-18 — Modello delle codifiche: rilevamento, decodifica, codifica (`encoding_rs`)
+4. 2026-12-18 — Codifica predefinita nelle impostazioni (categoria «Editor» delle impostazioni generali)
+5. 2026-12-18 — Diff e anteprima con la codifica del file
+6. 2026-12-18 — Apertura e salvataggio dell'editor con la codifica del file
+7. 2026-12-18 — Menu «Riapri con codifica» / «Salva con codifica» (click sulla codifica nella barra di stato)
+8. 2026-12-18 — Impostazioni del workspace (modello in `layout.json`)
+9. 2026-12-18 — Ingranaggio e pannello delle impostazioni del workspace
+10. 2026-12-18 — Codifica predefinita del workspace
+11. 2026-12-18 — Codifica scelta per file ricordata nel workspace

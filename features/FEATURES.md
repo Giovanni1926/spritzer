@@ -12,18 +12,51 @@ Legenda:
 
 ## Terminali
 
-- [ ] Ctrl+S e Ctrl+X arrivano a Claude Code (e agli altri programmi nei terminali)
+- [X] Ctrl+S e Ctrl+X arrivano a Claude Code (e agli altri programmi nei terminali)
   - Dove: `src/control/app.rs` (`on_key_down`, `on_char`, `send_input`); `src/entity/term/pane.rs` (win32-input-mode); `src/boundary/ui/explorer` (focus di editor e albero)
   - Come: oggi premuti in un terminale con Claude Code non succede niente (es. per mandare il messaggio in coda), mentre Ctrl+R/O/T funzionano: 0x13 (XOFF) e 0x18 (CAN) sono gli unici due Ctrl+lettera con un significato speciale nell'input VT di ConPTY, che Spritzer usa senza win32-input-mode. Regola: i tasti vanno a chi ha il focus; nel terminale sempre al programma
-  - [ ] Diagnosi del punto in cui si perdono
+  - [X] Diagnosi del punto in cui si perdono
     - Dove: `src/control/app.rs` (`on_key_down`/`on_char`, log temporaneo dei byte inviati); prova con un programma che stampa i tasti (es. `showkey`/`node -e` in raw mode) in una ConPTY di Spritzer
     - Come: verificare se Spritzer invia 0x13/0x18 al pane e se il programma li riceve; se arrivano a `send_input` ma non al programma la causa è ConPTY (ramo sotto), se non arrivano è Spritzer (ramo focus). Annotare l'esito in `docs/STATO.md`
-    - [ ] Ctrl+S / Ctrl+X come sequenze win32-input-mode
+    - [X] Ctrl+S / Ctrl+X come sequenze win32-input-mode
       - Dove: `src/control/app.rs` (codifica dei tasti verso il pane); `src/entity/term/pane.rs` (eventuale funzione pura di codifica, con test)
       - Come: per i Ctrl+lettera che ConPTY scarta inviare `CSI Vk;Sc;Uc;Kd;Cs;Rc _` (pressione e rilascio, es. Ctrl+S = `\x1b[83;31;19;1;8;1_`) invece del byte nudo, così conhost li consegna come tasti veri; le altre combinazioni restano invariate. Vale anche per Codex, opencode, Copilot e le shell; non per la sandbox Linux (non è ConPTY)
-    - [ ] Il focus della tastiera torna al terminale anche senza mouse
+    - [X] Il focus della tastiera torna al terminale anche senza mouse
       - Dove: `src/boundary/ui/explorer/mod.rs` (`tree_focus`, focus dell'editor); `src/control/app.rs` (cambio pane da tastiera, `GotoTab`, attivazione da sidebar)
       - Come: oggi `tree_focus` si spegne solo con un click fuori dall'albero: se il focus passa a un pane da tastiera o dalla sidebar, editor e albero rilasciano la tastiera, così Ctrl+S non salva un file e Ctrl+X non taglia un file dell'albero mentre si scrive nel terminale. Test sul passaggio di focus
+
+## Editor
+
+- [X] Codifiche dei file oltre a UTF-8 (da verificare)
+  - Dove: entity (nuovo `src/entity/text/encoding.rs`), boundary (`ui/explorer/editor.rs`, `system/git.rs`), control (`general_settings.rs`); `Cargo.toml` (`encoding_rs`)
+  - Come: l'editor apre e salva UTF-8 (con o senza BOM), UTF-16 LE/BE con BOM, Windows-125x e ISO-8859-x con `encoding_rs` (Rust puro, portabile, ~0,5–1 MB); salvando mantiene la codifica del file. Fuori scopo: indovinare la codifica (chardetng), code page OEM 437/850, codifiche asiatiche nel menu, codifica per estensione o cartella
+  - [X] Modello delle codifiche: rilevamento, decodifica, codifica (da verificare)
+    - Dove: nuovo `src/entity/text/encoding.rs`; `Cargo.toml` (`encoding_rs`, senza feature in più; voce in `docs/STATO.md`)
+    - Come: `Encoding` = UTF-8, UTF-8 BOM, UTF-16 LE/BE (sempre con BOM), Windows-1250…1258, ISO-8859-1…16 (etichetta per la barra di stato). `detect(bytes, default)`: un BOM decide; altrimenti UTF-8 se valido; altrimenti la predefinita. `decode` restituisce testo e codifica; `encode(text, enc)` → byte oppure errore con i caratteri non rappresentabili (primo carattere e riga). Il controllo dei byte `0` per i binari si salta se c'è un BOM UTF-16. Test per ogni caso
+    - [X] Apertura e salvataggio dell'editor con la codifica del file (da verificare)
+      - Dove: `src/boundary/ui/explorer/editor.rs` (`load_text`, `Editor::open`, `save`, `save_as`, campo `bom` → `encoding`, `draw_status`)
+      - Come: `load_text` usa `detect`/`decode` invece di rifiutare i file non UTF-8; `save` codifica con la codifica del file: se un carattere non è rappresentabile il salvataggio non avviene e la nota della barra di stato lo dice, suggerendo «Salva con codifica… UTF-8». La barra di stato mostra la codifica vera (es. «Windows-1252», «UTF-16 LE»). Test esistenti aggiornati (il file `caf\xe8` ora si apre come Windows-1252) e di andata e ritorno
+      - [X] Menu «Riapri con codifica» / «Salva con codifica» (da verificare)
+        - Dove: `src/boundary/ui/explorer/editor.rs` (hit-test della codifica nella barra di stato, menu); `src/boundary/ui/explorer/mod.rs` (inoltro del click); `src/entity/i18n.rs`
+        - Come: click sulla codifica nella barra di stato apre un menu con le due azioni e poi l'elenco delle codifiche. «Riapri» rilegge i byte dal disco con la codifica scelta (se il buffer è modificato chiede conferma: le modifiche si perdono); «Salva con codifica» cambia la codifica del buffer e salva subito (stesso errore sui caratteri non rappresentabili). Cursore a manina e tooltip sulla codifica
+    - [X] Codifica predefinita nelle impostazioni (da verificare)
+      - Dove: `src/entity/config.rs` (`editor_encoding`, default `windows-1252`); `src/control/app/general_settings.rs` (scelta nella categoria dell'editor); passaggio della predefinita all'explorer (`src/control/app.rs`)
+      - Come: la codifica usata quando un file non ha BOM e non è UTF-8 valido; i file nuovi restano UTF-8 senza BOM. Valore sconosciuto in `config.toml` → Windows-1252
+    - [X] Impostazioni del workspace (da verificare)
+      - Dove: `src/control/workspace.rs` (`Tab`: nuovo campo `settings: WorkspaceSettings`); nuovo `src/entity/workspace_settings.rs` (modello, serde); `src/boundary/system/persist.rs` (in `layout.json`, campo opzionale: i layout vecchi si leggono ancora)
+      - Come: impostazioni proprie di un workspace, salvate solo nel `layout.json` di Spritzer (niente file nella cartella del progetto). Per ora: `encoding: Option<String>` (codifica predefinita, `None` = quella globale) e `file_encodings: BTreeMap<percorso relativo, nome codifica>`. Test di andata e ritorno e di lettura di un `layout.json` senza il campo
+      - [X] Ingranaggio e pannello delle impostazioni del workspace (da verificare)
+        - Dove: `src/control/workspace.rs` / disegno della colonna WORKSPACE in `src/control/app.rs` (icona ⚙ sulla riga del workspace, visibile al passaggio del mouse e sul workspace attivo; hit-test, tooltip); nuovo `src/control/app/ws_settings.rs` (pannello sul modello di `general_settings.rs`: elenco di tab a sinistra, modulo a destra con `ui/form`); `src/boundary/ui/icons.rs`; `src/entity/i18n.rs`
+        - Come: click sull'ingranaggio apre il pannello «Impostazioni del workspace «nome»» con una prima tab «Editor»; Esc chiude, si salva alla chiusura come le altre impostazioni. Le tab sono un elenco per poterne aggiungere altre in seguito
+        - [X] Codifica predefinita del workspace (da verificare)
+          - Dove: tab «Editor» di `src/control/app/ws_settings.rs`; `src/control/app.rs` (`switch_tab` e apertura: `explorer.set_default_encoding`)
+          - Come: scelta «Codifica predefinita dei file» con prima voce «Come le impostazioni generali (Windows-1252)» più `Encoding::all()`. La predefinita usata dall'explorer è quella del workspace attivo, altrimenti quella globale, e si aggiorna al cambio di workspace. La regola di apertura resta: BOM, poi UTF-8 valido, poi la predefinita in best effort (mai un errore, salvo i binari); se la codifica è sbagliata si corregge con «Riapri con codifica» (dipende da: Codifica predefinita nelle impostazioni)
+      - [X] Codifica scelta per file ricordata nel workspace (da verificare)
+        - Dove: `src/boundary/ui/explorer/editor.rs` (`reopen_with`, `save_with`, `Editor::open`); `src/boundary/ui/explorer/mod.rs` (passaggio delle codifiche per file); `src/control/app.rs` (scrittura in `Tab::settings` e salvataggio del layout)
+        - Come: la codifica scelta dalla barra di stato («Riapri con codifica» o «Salva con codifica») si salva in `file_encodings` del workspace attivo (percorso relativo alla sua cartella; file fuori dalla cartella: percorso assoluto). All'apertura una codifica ricordata vince sul rilevamento (`decode_as`, best effort), così il file si mostra subito giusto; scegliendo di nuovo la codifica rilevata in automatico la voce si toglie. Diff dello stesso file con la stessa codifica (dipende da: Menu «Riapri con codifica» / «Salva con codifica»)
+    - [X] Diff e anteprima con la codifica del file (da verificare)
+      - Dove: `src/boundary/system/git.rs` (lettura del file di lavoro e di `git show` per il diff); `src/boundary/ui/explorer/diff.rs`
+      - Come: entrambe le versioni del diff si decodificano con `detect` (stessa predefinita) invece di `from_utf8_lossy`, così un file Windows-1252 o UTF-16 non mostra caratteri sbagliati né differenze finte su ogni riga
 
 ## Agenti
 
