@@ -1,6 +1,7 @@
 //! Elementi di interfaccia disegnati dall'app sulla superficie della piattaforma.
 
 pub mod conn_list;
+pub mod env_popover;
 pub mod explorer;
 pub mod form;
 pub mod header;

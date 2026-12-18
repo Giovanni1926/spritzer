@@ -638,6 +638,28 @@ fn list_with(cwd: &str, cache: &mut Cache, alive: &dyn Fn(u32) -> bool) -> Vec<S
     v
 }
 
+/// Sessione di Claude Code usata da uno dei processi `pids` (l'albero dei processi di un pane),
+/// da `<home>\sessions\<pid>.json`.
+pub fn claude_session_of(pids: &[u32]) -> Option<String> {
+    let home = usage::claude_home()?;
+    claude_active(&home, &|_| true).into_iter().find(|(_, pid)| pids.contains(pid)).map(|(id, _)| id)
+}
+
+/// Sessione più recente di `agent` (`"claude"`, `"codex"`, …) nella cartella `cwd` modificata da
+/// `since` (secondi Unix) in poi: quella di un pane avviato a quell'ora. Scansione sul posto.
+pub fn latest_session(agent: &str, cwd: &str, since: i64) -> Option<String> {
+    list_with(cwd, &mut Cache::default(), &|_| true)
+        .into_iter()
+        .filter(|s| agent_key(s.agent) == agent && s.modified >= since)
+        .max_by_key(|s| s.modified)
+        .map(|s| s.id)
+}
+
+/// Ora attuale in secondi Unix.
+pub fn now_secs() -> i64 {
+    secs(SystemTime::now())
+}
+
 // ---------- thread ----------
 
 #[derive(Default)]

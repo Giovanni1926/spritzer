@@ -43,6 +43,7 @@ impl App {
             || self.ws_picker.is_some()
             || self.settings.is_some()
             || self.usage_panel.is_open()
+            || self.env.open
             || self.browser_errors.is_open()
             || self.subs.panel.is_open();
         let dragging = self.selecting.is_some() || self.mouse_forward.is_some() || self.divider_drag.is_some() || self.browser_drag;
@@ -74,6 +75,16 @@ impl App {
             }
             if x > cw - 112.0 {
                 return Some((Rect::new(cw - 112.0, 0.0, 26.0, TAB_H), with_key("Consumo degli agenti", Action::Usage)));
+            }
+            let env = self.env_button_rect();
+            if env.contains(x, y) {
+                let n = self.env_outdated_panes().len();
+                let text = if n > 0 {
+                    crate::entity::i18n::fill("Variabili d'ambiente degli agenti · {} da riavviare", &[&n.to_string()])
+                } else {
+                    tr("Variabili d'ambiente degli agenti").to_string()
+                };
+                return Some((env, text));
             }
             let bar = self.tab_bar();
             // «×» di una tab.
@@ -143,6 +154,7 @@ impl App {
             return Some(match btn {
                 HeaderBtn::Close => (header::close_rect(pane), with_key("Chiudi il terminale", Action::ClosePane)),
                 HeaderBtn::Background => (header::bg_rect(pane), tr("Manda in background (resta come tab in alto)").to_string()),
+                HeaderBtn::Restart => (header::restart_rect(pane), tr("Variabili cambiate: riavvia con resume").to_string()),
             });
         }
         None
