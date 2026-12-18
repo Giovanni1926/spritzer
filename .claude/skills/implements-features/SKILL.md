@@ -1,6 +1,6 @@
 ---
 name: implements-features
-description: Implementa le feature di Spritzer non ancora fatte, tenute come issue GitHub con label `feature` (albero di sub-issue e dipendenze "blocked by"), in parallelo se indipendenti, altrimenti una alla volta; a implementazione compilata chiude la issue con `da-verificare`. Usare quando l'utente chiede di implementare le feature pianificate.
+description: Implementa le feature di Spritzer non ancora fatte, tenute come issue GitHub con label `feature` (albero di sub-issue e dipendenze "blocked by"), in parallelo se indipendenti, altrimenti una alla volta; a implementazione compilata e testata chiude la issue, con `da-recensire` se serve una recensione visiva (la farà la skill `review-features`). Usare quando l'utente chiede di implementare le feature pianificate.
 ---
 
 # implements-features
@@ -11,13 +11,19 @@ Le feature sono issue GitHub (label `feature`). Modello e funzioni in `scripts/f
 |---|---|
 | da fare | issue aperta |
 | lavoro proprio fatto, sotto-feature aperte | aperta + label `implementata` |
-| fatta, da provare a mano | chiusa (completed) + `da-verificare` |
-| verificata dall'utente | chiusa senza `da-verificare` (la toglie l'utente) |
+| fatta, in review (da recensire visivamente) | chiusa (completed) + `da-recensire`; padre con figli aperti: `implementata` + `da-recensire` |
+| recensita dall'utente | chiusa senza `da-recensire` (la toglie la skill `review-features`) |
 | scartata | chiusa (not planned), motivo nel commento |
 
 Un figlio (sub-issue) dipende dal padre: il padre è il prerequisito. I legami fra rami sono
 dipendenze "blocked by". `features/FEATURES.md` e `features/IMPLEMENTED-FEATURES.md` sono
 l'archivio di prima della migrazione: non si aggiornano più.
+
+**Review visiva**: il corpo di ogni issue dice se la feature ha modi visivi di essere provata:
+`**Review visiva:** si` (cambia ciò che l'utente vede: la recenserà visivamente l'utente con la
+skill `review-features`) oppure `**Review visiva:** no` (refactoring o fix interni, nessun modo visivo di
+provarli: si chiude direttamente come recensita, fidandosi dei test automatici unitari **e**
+orchestration). Senza la riga vale il default: review visiva.
 
 ## Procedura
 
@@ -48,10 +54,15 @@ l'archivio di prima della migrazione: non si aggiornano più.
    `Closes #N` per ogni feature completa.
 6. A implementazione compilata, **subito**:
    `Complete-Feature $repo N -Comment "<riepilogo>"`. Il riepilogo dice branch e commit, scelte
-   fatte, cosa provare a mano e i limiti noti. La funzione:
-   - chiude la issue con `da-verificare`, oppure, se ha sotto-feature aperte, le mette
-     `implementata` + `da-verificare` e la lascia aperta;
-   - chiude i padri `implementata` rimasti senza figli aperti.
+   fatte, come provare la feature a mano e i limiti noti. Prima di chiamarla:
+   - controlla che il corpo abbia `**Review visiva:** si|no`; se manca, aggiungila tu
+     (`Set-FeatureBody $repo N $corpo`): `no` solo se la feature non ha alcun modo visivo di essere
+     provata e i test automatici (unitari e orchestration) la coprono; altrimenti `si`;
+   - una feature `no` si chiude direttamente solo se i test automatici pertinenti passano davvero:
+     se non li hai, scrivili o passa a `si`.
+   La funzione legge la riga `**Review visiva:**` e mette la feature in review (`da-recensire`)
+   oppure la chiude come recensita; se ha sotto-feature aperte, le mette `implementata` e la lascia
+   aperta; chiude i padri `implementata` rimasti senza figli aperti.
    Se una feature è fatta solo in parte, non chiamarla: aggiungi un commento con cosa manca
    (`Add-FeatureComment $repo N "..."`).
 7. Aggiorna la documentazione:
@@ -67,5 +78,6 @@ l'archivio di prima della migrazione: non si aggiornano più.
    finché non ce ne sono più o l'utente ferma.
 9. Non cancellare mai issue. Se una feature non è realizzabile, lasciala aperta, scrivi il motivo
    in un commento e spiegalo all'utente.
-10. Riepiloga all'utente cosa è stato implementato (con i numeri delle issue) e cosa va verificato
-    a mano: `gh issue list --label da-verificare --state closed`.
+10. Riepiloga all'utente cosa è stato implementato (con i numeri delle issue) e cosa va recensito
+    visivamente: `gh issue list --label da-recensire --state all`. La recensione la fa l'utente con
+    la skill `review-features`; se una recensione non passa, la issue torna aperta e la riprendi qui.

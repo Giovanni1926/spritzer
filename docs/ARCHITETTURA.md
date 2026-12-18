@@ -291,7 +291,7 @@ La build completa richiede anche i "MSVC ARM64 build tools" di Visual Studio (li
 | Runtime C | MSVC statico (`+crt-static` in `.cargo/config.toml`) | L'utente non deve installare il Visual C++ Redistributable | `vcruntime140.dll` dinamico |
 
 ### Ambiente di sviluppo
-- `. .\dev.ps1` imposta PATH (cargo, Zig 0.15.2) e `CARGO_TARGET_DIR=C:\dev\target\spritzer` (fuori da OneDrive).
+- `. .\dev.ps1` imposta PATH (cargo, Zig 0.15.2) e `CARGO_TARGET_DIR=C:\dev\target\<nome-worktree>` (fuori da OneDrive, uno per worktree).
 - Le dipendenze Zig di libghostty sono nella cache di Zig (`%LOCALAPPDATA%\zig\p`); alcune sono state scaricate a mano in `C:\dev\zig-deps` e aggiunte con `zig fetch` perché la rete aziendale blocca il fetch di Zig.
 
 ## Piano e stato

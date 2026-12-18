@@ -1,13 +1,16 @@
 ﻿# Funzioni per gestire le feature di Spritzer come issue GitHub (label `feature`).
 # Uso: . .\scripts\features-gh.ps1   (poi le funzioni qui sotto; serve `gh` autenticato)
 #
-# Modello (vedi .claude/skills/implements-features/SKILL.md):
+# Modello (vedi .agents/skills/implements-features/SKILL.md):
 # - una feature = una issue con label `feature` e `area:<sezione>`; corpo con **Dove:** e **Come:**;
 # - figlio = sub-issue del padre (il padre e' prerequisito del figlio);
 # - legame fra rami = dipendenza "blocked by";
 # - stato: aperta = da fare; aperta + `implementata` = lavoro proprio del padre fatto, figli aperti;
-#   chiusa (completed) + `da-verificare` = fatta, da provare a mano; chiusa senza label = verificata;
-#   chiusa (not planned) = scartata, motivo nel commento.
+#   chiusa (completed) + `da-recensire` = fatta, in attesa di recensione visiva; chiusa senza label =
+#   recensita; chiusa (not planned) = scartata, motivo nel commento;
+# - review: il corpo dice «**Review visiva:** si» (cambia cio' che l'utente vede) o «**Review visiva:** no»
+#   (nessun modo visivo di provarla: si chiude direttamente, fidandosi dei test automatici unitari e
+#   orchestration). Senza la riga vale il default: review visiva.
 # Tutte le chiamate passano da `gh api` con JSON in un file: niente problemi di virgolette o
 # accenti negli argomenti di PowerShell 5.1.
 
@@ -17,7 +20,7 @@ $script:FgUtf8 = New-Object System.Text.UTF8Encoding $false
 
 $FeatureLabels = @(
     @{ name = 'feature'; color = '1d76db'; description = 'Feature di Spritzer' },
-    @{ name = 'da-verificare'; color = 'fbca04'; description = 'Implementata, da provare a mano' },
+    @{ name = 'da-recensire'; color = 'fbca04'; description = 'Implementata, in attesa di recensione visiva' },
     @{ name = 'implementata'; color = '0e8a16'; description = 'Lavoro proprio fatto, sotto-feature ancora aperte' }
 )
 
@@ -120,16 +123,22 @@ function Set-FeatureLabels([string]$Repo, [int]$Number, [string[]]$Add, [string[
     foreach ($l in $Remove) { Invoke-Gh @('api', "repos/$Repo/issues/$Number/labels/$l", '-X', 'DELETE') -AllowFail | Out-Null }
 }
 
+function Get-FeatureNeedsReview([string]$Repo, [int]$Number) {
+    # True se la feature va recensita visivamente: il corpo non dice «**Review visiva:** no».
+    $body = Invoke-Gh @('api', "repos/$Repo/issues/$Number", '--jq', '.body')
+    return -not ($body -match '(?im)^\s*\*{0,2}review visiva:\*{0,2}\s*no\b')
+}
+
 function Close-Feature {
-    # Chiude come completata (con `da-verificare` se -Verify) o come scartata (-Discard, motivo nel commento).
-    param([string]$Repo, [int]$Number, [switch]$Verify, [string]$Discard)
+    # Chiude come completata (con `da-recensire` se -Review) o come scartata (-Discard, motivo nel commento).
+    param([string]$Repo, [int]$Number, [switch]$Review, [string]$Discard)
     if ($Discard) {
         Add-FeatureComment $Repo $Number "Scartata: $Discard"
         Invoke-Gh @('api', "repos/$Repo/issues/$Number", '-X', 'PATCH') -Body @{ state = 'closed'; state_reason = 'not_planned' } | Out-Null
         return
     }
-    if ($Verify) { Set-FeatureLabels $Repo $Number @('da-verificare') @() }
-    Set-FeatureLabels $Repo $Number @() @('implementata')
+    if ($Review) { Set-FeatureLabels $Repo $Number @('da-recensire') @('da-verificare') }
+    else { Set-FeatureLabels $Repo $Number @() @('implementata', 'da-verificare') }
     Invoke-Gh @('api', "repos/$Repo/issues/$Number", '-X', 'PATCH') -Body @{ state = 'closed'; state_reason = 'completed' } | Out-Null
 }
 
@@ -164,8 +173,9 @@ function Show-FeatureTree([string]$Repo, [switch]$ReadyOnly) {
     $byNum = @{}; foreach ($f in $tree) { $byNum[$f.Number] = $f }
     $mark = {
         param($f)
-        if ($f.State -eq 'closed') { if ($f.Reason -eq 'not_planned') { '[~]' } elseif ($f.Labels -contains 'da-verificare') { '[X?]' } else { '[X]' } }
-        elseif ($f.Labels -contains 'implementata') { '[/]' } elseif ($f.Ready) { '[>]' } else { '[ ]' }
+        if ($f.State -eq 'closed') { if ($f.Reason -eq 'not_planned') { '[~]' } elseif ($f.Labels -contains 'da-recensire') { '[X?]' } else { '[X]' } }
+        elseif ($f.Labels -contains 'implementata') { if ($f.Labels -contains 'da-recensire') { '[/?]' } else { '[/]' } }
+        elseif ($f.Ready) { '[>]' } else { '[ ]' }
     }
     if ($ReadyOnly) {
         $tree | Where-Object Ready | ForEach-Object { '#{0} {1}' -f $_.Number, $_.Title }
@@ -180,13 +190,14 @@ function Show-FeatureTree([string]$Repo, [switch]$ReadyOnly) {
     }
     foreach ($f in $tree | Where-Object { $null -eq $_.Parent }) { & $walk $f.Number 0 }
     ''
-    'Legenda: [>] implementabile ora  [ ] in attesa  [/] padre fatto, figli aperti  [X?] da verificare  [X] verificata  [~] scartata'
+    'Legenda: [>] implementabile ora  [ ] in attesa  [/] padre fatto, figli aperti  [/?] padre fatto, da recensire  [X?] da recensire  [X] recensita  [~] scartata'
 }
 
 function Complete-Feature {
-    # Da chiamare a implementazione compilata: chiude la feature (o la marca `implementata` se ha
-    # sotto-feature aperte), con `da-verificare`; poi chiude i padri `implementata` rimasti senza
-    # figli aperti. -Comment: riepilogo (branch, commit, cosa provare a mano).
+    # Da chiamare a implementazione compilata e testata: chiude la feature (o la marca `implementata`
+    # se ha sotto-feature aperte), con `da-recensire` se serve recensione visiva (il corpo non dice
+    # «**Review visiva:** no»); poi chiude i padri `implementata` rimasti senza figli aperti.
+    # -Comment: riepilogo (branch, commit, come provare a mano).
     param([string]$Repo, [int]$Number, [string]$Comment)
     if ($Comment) { Add-FeatureComment $Repo $Number $Comment }
     $n = $Number
@@ -194,14 +205,52 @@ function Complete-Feature {
     while ($n) {
         $open = @(Get-SubIssueIds $Repo $n | Where-Object { $_.state -eq 'open' })
         if ($open.Count -gt 0) {
-            if ($first) { Set-FeatureLabels $Repo $n @('implementata', 'da-verificare') @() }
+            if ($first) {
+                if (Get-FeatureNeedsReview $Repo $n) {
+                    Set-FeatureLabels $Repo $n @('implementata', 'da-recensire') @('da-verificare')
+                } else {
+                    Set-FeatureLabels $Repo $n @('implementata') @('da-verificare')
+                }
+            }
             break
         }
         $issue = (Invoke-Gh @('api', "repos/$Repo/issues/$n", '--jq', '{state, labels: [.labels[].name]} | @json')) | ConvertFrom-Json
         if (-not $first -and -not ($issue.labels -contains 'implementata')) { break }
-        if ($issue.state -eq 'open') { Close-Feature $Repo $n -Verify }
+        if ($issue.state -eq 'open') {
+            if (Get-FeatureNeedsReview $Repo $n) { Close-Feature $Repo $n -Review } else { Close-Feature $Repo $n }
+        }
         $first = $false
         $parent = Invoke-Gh @('api', "repos/$Repo/issues/$n/parent", '--jq', '.number') -AllowFail
         $n = if ($parent) { [int]$parent.Trim() } else { $null }
     }
+}
+
+function Approve-FeatureReview {
+    # Recensione visiva passata: toglie `da-recensire` e annota l'esito. -Note: cosa ha detto l'utente.
+    param([string]$Repo, [int]$Number, [string]$Note)
+    Add-FeatureComment $Repo $Number ("Recensita dall'utente: ok" + $(if ($Note) { " ($Note)" } else { '' }))
+    Set-FeatureLabels $Repo $Number @() @('da-recensire')
+}
+
+function Reject-FeatureReview {
+    # Recensione visiva non passata: riapre l'issue, toglie `da-recensire` e `implementata`
+    # (torna da fare) e annota cosa non va. -Problem: cosa risulta all'utente in interfaccia.
+    param([string]$Repo, [int]$Number, [string]$Problem)
+    Add-FeatureComment $Repo $Number ("Recensione non passata: " + $(if ($Problem) { $Problem } else { 'non specificato' }))
+    Set-FeatureLabels $Repo $Number @() @('da-recensire', 'implementata', 'da-verificare')
+    Invoke-Gh @('api', "repos/$Repo/issues/$Number", '-X', 'PATCH') -Body @{ state = 'open' } | Out-Null
+}
+
+function Convert-DaVerificare {
+    # Migrazione da `da-verificare` a `da-recensire`: crea la nuova label, la mette al posto della
+    # vecchia su tutte le issue che ce l'hanno e cancella la vecchia label.
+    param([string]$Repo)
+    Initialize-FeatureLabels $Repo @()
+    $issues = @(Get-FeatureIssues $Repo | Where-Object { $_.labels -contains 'da-verificare' })
+    foreach ($i in $issues) {
+        Set-FeatureLabels $Repo $i.number @('da-recensire') @('da-verificare')
+        "Migrata #$($i.number)"
+    }
+    Invoke-Gh @('label', 'delete', 'da-verificare', '--repo', $Repo, '--yes') | Out-Null
+    'Label da-verificare cancellata.'
 }

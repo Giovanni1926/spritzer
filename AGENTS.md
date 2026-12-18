@@ -2,7 +2,7 @@
 
 ## Feature
 
-Le feature sono issue GitHub con label `feature` (albero di sub-issue, dipendenze "blocked by", stati con le label `implementata` e `da-verificare`; funzioni in `scripts/features-gh.ps1`, serve `gh` autenticato). Si gestiscono con le skill `create-update-feature` (definizione) e `implements-features` (implementazione). `features/FEATURES.md` e `features/IMPLEMENTED-FEATURES.md` sono l'archivio di prima della migrazione (`scripts/features-to-github.ps1`) e non si aggiornano più.
+Le feature sono issue GitHub con label `feature` (albero di sub-issue, dipendenze "blocked by", stati con le label `implementata` e `da-recensire`; funzioni in `scripts/features-gh.ps1`, serve `gh` autenticato). Si gestiscono con le skill `create-update-features` (definizione), `implements-features` (implementazione) e `review-features` (recensione visiva). `features/FEATURES.md` e `features/IMPLEMENTED-FEATURES.md` sono l'archivio di prima della migrazione (`scripts/features-to-github.ps1`) e non si aggiornano più.
 
 ## Documentazione
 
@@ -11,6 +11,6 @@ Le feature sono issue GitHub con label `feature` (albero di sub-issue, dipendenz
 - [features/FEATURES.md](features/FEATURES.md), [features/IMPLEMENTED-FEATURES.md](features/IMPLEMENTED-FEATURES.md) — archivio delle feature prima della migrazione su GitHub
 - [docs/kb/](docs/kb/README.md) — knowledge base funzionale: cosa fa l'app per area, come la vede l'utente (aggiornata a ogni feature implementata)
 - [docs/studi/](docs/studi/) — studi e approfondimenti
-- Ambiente di sviluppo: `. .\dev.ps1` (PATH, Zig 0.15.2, `CARGO_TARGET_DIR` fuori da OneDrive)
+- Ambiente di sviluppo: `. .\dev.ps1` (PATH, Zig 0.15.2, `CARGO_TARGET_DIR` fuori da OneDrive, uno per worktree)
 
 Gli studi e gli approfondimenti vanno in `docs/studi/`.

@@ -1,6 +1,6 @@
 # Feature di Spritzer
 
-Feature definite con la skill `create-update-feature`; si implementano con `implements-features`
+Feature definite con la skill `create-update-features`; si implementano con `implements-features`
 (registro in `features/IMPLEMENTED-FEATURES.md`).
 
 Legenda:

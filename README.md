@@ -60,7 +60,7 @@ Linux e BusyBox sotto GPL-2.0: i loro sorgenti sono allegati a ogni release.
 ## Compilare dai sorgenti
 
 ```powershell
-. .\dev.ps1     # PATH, Zig, CARGO_TARGET_DIR fuori da OneDrive
+. .\dev.ps1     # PATH, Zig, CARGO_TARGET_DIR fuori da OneDrive, uno per worktree
 .\run.ps1       # compila in release e avvia (-Debug per la build di debug)
 .\scripts\package.ps1   # asset di una release in dist\ (zip, install.ps1, SHA256SUMS.txt)
 ```

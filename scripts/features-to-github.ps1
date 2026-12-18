@@ -3,6 +3,7 @@
 # Uso:
 #   .\scripts\features-to-github.ps1            prova: stampa cosa farebbe, non chiama GitHub
 #   .\scripts\features-to-github.ps1 -Apply     crea label, issue, sub-issue, dipendenze e stati
+#   -OnlyOpen                                   solo le voci ancora da fare (niente [X] ne' scartate)
 #
 # Si puo' rilanciare: le issue gia' presenti (stesso titolo, label `feature`) si riusano, sub-issue
 # e dipendenze gia' presenti si saltano. Serve `gh` autenticato con permesso di scrittura sulle issue.
@@ -11,7 +12,7 @@
 #   ## Sezione                 -> label area:<sezione>
 #   - [ ] Titolo               -> issue aperta (con `implementata` se ha discendenti gia' [X])
 #   - [X] Titolo               -> issue chiusa (completed)
-#   (da verificare)            -> label da-verificare
+#   (da verificare)            -> label da-recensire
 #   [ ] ~~Titolo~~ (scartata: motivo) -> issue chiusa (not planned) + commento col motivo
 #   figlio indentato           -> sub-issue del padre
 #   (dipende da: A; B)         -> "blocked by" A e B (per titolo)
@@ -19,6 +20,7 @@
 #   (nota lunga in fondo)      -> «Nota» nel corpo
 param(
     [switch]$Apply,
+    [switch]$OnlyOpen,
     [string]$Path = (Join-Path (Split-Path $PSScriptRoot) 'features\FEATURES.md')
 )
 . (Join-Path $PSScriptRoot 'features-gh.ps1')
@@ -76,9 +78,18 @@ foreach ($it in $items) {
     if ($it.Done) { $p = $it.Parent; while ($p) { $p.HasDoneDesc = $true; $p = $p.Parent } }
 }
 
+# -OnlyOpen: solo le voci da fare; le dipendenze verso voci fatte o scartate sono gia' soddisfatte.
+if ($OnlyOpen -and -not $problems) {
+    $items = New-Object System.Collections.Generic.List[object] (, [object[]]@($items | Where-Object { -not $_.Done -and -not $_.Discard }))
+    foreach ($it in $items) {
+        $it.Deps = @($it.Deps | Where-Object { $t = $byTitle[$_]; -not $t.Done -and -not $t.Discard })
+        if ($it.Parent -and ($it.Parent.Done -or $it.Parent.Discard)) { $it.Parent = $null }
+    }
+}
+
 function Get-Labels($it) {
     $l = @('feature', (Get-AreaSlug $it.Section))
-    if ($it.Verify) { $l += 'da-verificare' }
+    if ($it.Verify) { $l += 'da-recensire' }
     if (-not $it.Done -and -not $it.Discard -and $it.HasDoneDesc) { $l += 'implementata' }
     return $l
 }

@@ -1,9 +1,9 @@
 ---
-name: create-update-feature
+name: create-update-features
 description: Discute una nuova feature (o la modifica di una esistente) di Spritzer con l'utente, facendo molte domande e cercando riferimenti su internet e nei doc, finché l'utente dice di terminare; poi scrive la feature come albero di issue GitHub (label `feature`, sub-issue, dipendenze "blocked by"). Usare quando l'utente vuole creare, definire, raffinare o aggiornare una feature.
 ---
 
-# create-update-feature
+# create-update-features
 
 Le feature sono issue GitHub con label `feature`; modello e funzioni in `scripts/features-gh.ps1`
 (stati descritti nella skill `implements-features`). `features/FEATURES.md` e
@@ -50,6 +50,10 @@ Ogni issue ha:
 **Dove:** file, moduli e livelli (Entity-Boundary-Control) da toccare
 
 **Come:** approccio in 1-3 frasi, comportamento atteso e casi limite chiave
+
+**Review visiva:** si|no  (si = la feature cambia ciò che l'utente vede e va recensita
+visivamente; no = nessun modo visivo di provarla, la si chiude direttamente fidandosi dei test
+automatici unitari e orchestration)
 ```
 
 Comandi (PowerShell, dopo `. .\scripts\features-gh.ps1; $repo = Get-FeatureRepo`):
@@ -71,6 +75,8 @@ Regole:
 - Mai cancellare issue: una feature abbandonata si chiude come scartata, col motivo.
 - Rispetta le regole di dipendenza tra livelli di `docs/ARCHITETTURA.md`.
 - Le foglie devono essere abbastanza piccole da essere implementate da un singolo agente.
+- `**Review visiva:** no` solo per le feature che non hanno alcun modo visivo di essere provate
+  (refactoring e fix interni): l'utente si fida dei test automatici. Tutto il resto è `si`.
 - Quando la feature cambia un comportamento descritto in `docs/kb/`, il **Come** dice cosa cambia
   rispetto a oggi. La kb non si scrive qui: la aggiorna `implements-features` a implementazione
   fatta.
