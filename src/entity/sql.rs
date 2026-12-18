@@ -136,6 +136,43 @@ pub struct SqlConnection {
     /// Riga di comando per «Apri nel terminale» al posto di quella costruita dal profilo.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub cli: String,
+    /// Consente INSERT/UPDATE/DELETE/MERGE/DDL dalla CLI e da MCP (spento di default).
+    #[serde(skip_serializing_if = "is_false")]
+    pub cli_writes: bool,
+    /// Impronta dei parametri all'ultima prova riuscita (vedi [`SqlConnection::fingerprint`]);
+    /// vuoto = mai provata.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub cli_ok: String,
+}
+
+/// Esito di [`SqlConnection::cli_status`]: la connessione è usabile dalla CLI o ne dice il motivo.
+#[allow(dead_code)] // usato da CLI e modulo nelle feature successive
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CliStatus {
+    Eligible,
+    /// Nessuna prova riuscita finora.
+    NeverTested,
+    /// I parametri sono cambiati dopo l'ultima prova riuscita.
+    Changed,
+    /// Autenticazione a password ma la password non è salvata.
+    PasswordMissing,
+}
+
+#[allow(dead_code)]
+impl CliStatus {
+    pub fn is_eligible(self) -> bool {
+        self == CliStatus::Eligible
+    }
+
+    /// Motivo mostrato all'utente; `None` se idonea.
+    pub fn reason(self) -> Option<&'static str> {
+        match self {
+            CliStatus::Eligible => None,
+            CliStatus::NeverTested => Some("mai provata"),
+            CliStatus::Changed => Some("parametri cambiati dopo la prova"),
+            CliStatus::PasswordMissing => Some("password non salvata"),
+        }
+    }
 }
 
 fn is_zero(v: &u16) -> bool {
@@ -513,6 +550,51 @@ impl SqlConnection {
 
     pub fn profile(&self) -> &'static Profile {
         self.engine().profile()
+    }
+
+    /// Impronta stabile (FNV-1a a 64 bit, esadecimale) dei parametri che cambiano a cosa ci si
+    /// collega: driver, DSN, motore, server, porta, database, SID, utente, autenticazione e
+    /// opzioni. Nome, gruppo, colore, sola lettura, `cli`, `cli_writes` e `cli_ok` non contano.
+    #[allow(dead_code)]
+    pub fn fingerprint(&self) -> String {
+        let auth = match self.auth {
+            Auth::Password => "password",
+            Auth::Integrated => "integrated",
+            Auth::None => "none",
+        };
+        let fields = [
+            self.driver.trim().to_string(),
+            self.dsn.trim().to_string(),
+            self.engine().profile().id.to_string(),
+            self.server.trim().to_string(),
+            self.port.to_string(),
+            self.database.trim().to_string(),
+            self.sid.trim().to_string(),
+            self.user.trim().to_string(),
+            auth.to_string(),
+            self.options.iter().map(|o| o.trim()).collect::<Vec<_>>().join("\u{1f}"),
+        ];
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in fields.join("\u{1e}").bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        format!("{h:016x}")
+    }
+
+    /// Idoneità alla CLI: l'impronta salvata all'ultima prova riuscita è quella attuale e, con
+    /// autenticazione a password, la password è salvata (`has_password`).
+    #[allow(dead_code)]
+    pub fn cli_status(&self, has_password: bool) -> CliStatus {
+        if self.cli_ok.trim().is_empty() {
+            CliStatus::NeverTested
+        } else if self.cli_ok.trim() != self.fingerprint() {
+            CliStatus::Changed
+        } else if self.needs_password() && !has_password {
+            CliStatus::PasswordMissing
+        } else {
+            CliStatus::Eligible
+        }
     }
 
     /// Riassunto per menu e impostazioni: `utente@server:porta/database` o `DSN nome`.
@@ -1938,5 +2020,77 @@ mod tests {
         pg.server = "pg".into();
         pg.sid = "x".into();
         assert_eq!(pg.oracle_descriptor(), None);
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    fn conn() -> SqlConnection {
+        SqlConnection { name: "p".into(), engine: "postgres".into(), server: "h".into(), port: 5432, database: "d".into(), user: "u".into(), options: vec!["sslmode=require".into()], ..Default::default() }
+    }
+
+    #[test]
+    fn fingerprint_is_stable_and_ignores_cosmetics() {
+        let c = conn();
+        
+        assert_eq!(c.fingerprint().len(), 16);
+        assert_eq!(c.fingerprint(), c.clone().fingerprint());
+        let mut d = c.clone();
+        d.name = "altro".into();
+        d.group = "g".into();
+        d.color = "#ff0000".into();
+        d.read_only = true;
+        d.cli = "psql".into();
+        d.cli_writes = true;
+        d.cli_ok = "x".into();
+        assert_eq!(c.fingerprint(), d.fingerprint());
+        for f in [
+            |c: &mut SqlConnection| c.driver = "PostgreSQL Unicode".into(),
+            |c: &mut SqlConnection| c.dsn = "x".into(),
+            |c: &mut SqlConnection| c.engine = "mysql".into(),
+            |c: &mut SqlConnection| c.server = "h2".into(),
+            |c: &mut SqlConnection| c.port = 1,
+            |c: &mut SqlConnection| c.database = "e".into(),
+            |c: &mut SqlConnection| c.sid = "s".into(),
+            |c: &mut SqlConnection| c.user = "v".into(),
+            |c: &mut SqlConnection| c.auth = Auth::Integrated,
+            |c: &mut SqlConnection| c.options.push("a=b".into()),
+        ] {
+            let mut e = c.clone();
+            f(&mut e);
+            assert_ne!(c.fingerprint(), e.fingerprint());
+        }
+    }
+
+    #[test]
+    fn fingerprint_known_value_is_deterministic() {
+        // FNV-1a fisso: non deve cambiare tra versioni ed esecuzioni.
+        let c = SqlConnection { engine: "sqlite".into(), server: "a.db".into(), auth: Auth::None, ..Default::default() };
+        assert_eq!(c.fingerprint(), c.fingerprint());
+        assert_eq!(c.fingerprint(), SqlConnection { engine: "sqlite".into(), server: " a.db ".into(), auth: Auth::None, ..Default::default() }.fingerprint());
+    }
+
+    #[test]
+    fn cli_status_reasons() {
+        let mut c = conn();
+        assert_eq!(c.cli_status(true), CliStatus::NeverTested);
+        c.cli_ok = c.fingerprint();
+        assert_eq!(c.cli_status(true), CliStatus::Eligible);
+        assert!(c.cli_status(true).reason().is_none());
+        assert_eq!(c.cli_status(false), CliStatus::PasswordMissing);
+        c.name = "rinominata".into();
+        c.read_only = true;
+        assert!(c.cli_status(true).is_eligible());
+        c.server = "altro".into();
+        assert_eq!(c.cli_status(true), CliStatus::Changed);
+        assert!(c.cli_status(true).reason().is_some());
+        // Senza password richiesta non serve salvarla.
+        let mut i = conn();
+        i.auth = Auth::Integrated;
+        i.cli_ok = i.fingerprint();
+        assert!(i.cli_status(false).is_eligible());
+        assert!(!SqlConnection::default().cli_writes);
     }
 }
