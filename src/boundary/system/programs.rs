@@ -141,6 +141,11 @@ fn path_exts() -> Vec<String> {
     s.split(';').map(|e| e.trim().to_ascii_lowercase()).filter(|e| e.starts_with('.')).collect()
 }
 
+/// Dove si trova il programma con cui inizia `cmd` (PATH e cartelle d'installazione note).
+pub(crate) fn locate_program(cmd: &str) -> Found {
+    locate(cmd, &install_dirs())
+}
+
 /// Dove si trova il programma con cui inizia `cmd`.
 fn locate(cmd: &str, extra: &[PathBuf]) -> Found {
     let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();

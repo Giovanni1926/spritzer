@@ -381,7 +381,7 @@ impl App {
             Wake::Git => self.on_git(false),
             Wake::GitRemovals => self.on_git(true),
             Wake::Sessions => self.on_sessions(),
-            Wake::Update | Wake::Upload => self.invalidate(),
+            Wake::Update | Wake::Upload | Wake::Integrations => self.invalidate(),
             // File cambiati sul disco: si raggruppano le notifiche per FS_DELAY_MS.
             Wake::Fs => self.win.set_timer(FS_TIMER, FS_DELAY_MS),
         }

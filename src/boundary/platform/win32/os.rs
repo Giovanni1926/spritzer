@@ -24,6 +24,13 @@ pub fn detached(cmd: &mut Command) -> &mut Command {
     cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
 }
 
+/// Aggiunge a `cmd` un argomento grezzo, senza le virgolette automatiche di `Command::arg`
+/// (serve per la riga di comando di `cmd.exe /s /c`).
+pub fn raw_arg<'a>(cmd: &'a mut Command, arg: &str) -> &'a mut Command {
+    use std::os::windows::process::CommandExt;
+    cmd.raw_arg(arg)
+}
+
 /// Il processo figlio apre una sua finestra di console (visibile all'utente).
 pub fn new_console(cmd: &mut Command) -> &mut Command {
     use std::os::windows::process::CommandExt;
