@@ -8,6 +8,7 @@ use crate::entity::agent_env::AgentEnv;
 use crate::entity::sandbox::SandboxConfig;
 use crate::entity::sql::SqlConfig;
 use crate::entity::ssh::SshConfig;
+use crate::entity::text::encoding::Encoding;
 
 /// Frazione predefinita della larghezza (pane + pannello) data all'editor.
 pub const DEFAULT_EDITOR_FRAC: f32 = 0.45;
@@ -25,6 +26,9 @@ pub struct Config {
     /// Testo di editor, anteprima e visualizzatori dell'explorer: fattore sul testo dei
     /// terminali (1.0 = uguale; è lo zoom del file di Ctrl+= / Ctrl+-).
     pub editor_zoom: f32,
+    /// Codifica dei file senza BOM che non sono UTF-8 valido (nome da `Encoding::name`,
+    /// es. `windows-1252`); un nome sconosciuto ripiega su Windows-1252.
+    pub editor_encoding: String,
     /// Grandezza delle icone dell'interfaccia (1.0 = normale).
     pub icon_scale: f32,
     /// Grandezza del testo di albero dei file, git, colonna agenti e sessioni (1.0 = normale).
@@ -193,6 +197,7 @@ impl Default for Config {
             font_family: "Cascadia Mono".into(),
             font_size: 11.0,
             editor_zoom: 1.0,
+            editor_encoding: "windows-1252".into(),
             icon_scale: 1.0,
             explorer_text_scale: 1.0,
             sound_done: "spritzer:drop".into(),
@@ -247,6 +252,11 @@ impl Config {
         } else {
             self.claude_plan_detected.as_deref().unwrap_or("")
         }
+    }
+
+    /// Codifica predefinita dell'editor: `editor_encoding`, o Windows-1252 se sconosciuta.
+    pub fn editor_encoding(&self) -> Encoding {
+        Encoding::from_name(&self.editor_encoding).unwrap_or_else(Encoding::fallback_default)
     }
 
     pub fn load() -> Self {
@@ -359,6 +369,19 @@ mod tests {
         assert_eq!(toml::from_str::<Config>(&s).unwrap(), c);
         let parsed: Config = toml::from_str("font_size = 12.0\n[[templates]]\nname = \"A\"\ncommand = \"codex\"\n").unwrap();
         assert_eq!(parsed.templates, vec![Template { name: "A".into(), command: "codex".into(), cwd: String::new() }]);
+    }
+
+    #[test]
+    fn editor_encoding_default_sconosciuta_e_toml() {
+        let c = Config::default();
+        assert_eq!(c.editor_encoding, "windows-1252");
+        assert_eq!(c.editor_encoding(), Encoding::fallback_default());
+        let ignota = Config { editor_encoding: "klingon".into(), ..Default::default() };
+        assert_eq!(ignota.editor_encoding(), Encoding::fallback_default());
+        let letta: Config = toml::from_str("editor_encoding = \"utf-8\"\n").unwrap();
+        assert_eq!(letta.editor_encoding(), Encoding::Utf8);
+        let senza: Config = toml::from_str("font_size = 12.0").unwrap();
+        assert_eq!(senza.editor_encoding(), Encoding::fallback_default());
     }
 
     #[test]
