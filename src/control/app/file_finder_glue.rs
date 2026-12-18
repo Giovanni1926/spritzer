@@ -1,21 +1,36 @@
-//! Cerca file (docs/PIANO-RICERCA-E-INDICE.md §5.A): doppio `Shift` (`entity::index::double_shift`)
-//! o azione `find-file` aprono `boundary::ui::file_finder`; l'elenco viene dai file dell'indice del
-//! workspace attivo (`Snapshot::files`, parziale in *dumb mode*) più i documenti non salvati,
-//! ordinato con `entity::index::fuzzy`; `Invio` apre il file nell'editor o attiva la tab.
+//! Cerca (docs/PIANO-RICERCA-E-INDICE.md §5.A): doppio `Shift` (`entity::index::double_shift`)
+//! o azione `find-file` aprono `boundary::ui::file_finder`, una lista in due sezioni:
+//! - **file**: dai file dell'indice del workspace attivo (`Snapshot::files`, parziale finché la
+//!   scoperta è in corso) più i documenti non salvati, ordinati con `entity::index::fuzzy`;
+//! - **testo nei file**: da [`MIN_TEXT`] caratteri parte anche una ricerca nel testo
+//!   (`IndexRegistry::search`, sottostringa senza distinguere le maiuscole, file non salvati
+//!   compresi) i cui risultati arrivano con `Wake::Search` e si raggruppano per file (occorrenze
+//!   e prima riga trovata).
+//!
+//! `Invio` apre il file nell'editor (o attiva la tab); dal testo, alla prima occorrenza.
 //!
 //! Agganci chiamati da `finder_hooks.rs`. Ondata 3, agente 3b.
 
 use super::App;
-use crate::boundary::ui::file_finder::{FileFinder, FinderEvent, FinderItem};
+use crate::boundary::system::index::{Found, SearchHandle, SearchRequest};
+use crate::boundary::ui::file_finder::{FileFinder, FinderEvent, FinderItem, Pick, TextItem, TextState};
+use crate::boundary::ui::text_finder::hit_span;
 use crate::control::input::CursorKind;
 use crate::control::input::MouseButton;
 use crate::entity::index::double_shift::{DoubleShift, Input};
+use crate::entity::index::{IndexState, SearchOpts};
 use crate::entity::index::fuzzy;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// Voci mostrate al più.
 const LIMIT: usize = 100;
+/// Caratteri minimi per cercare anche nel testo: con meno non ci sono trigrammi e si
+/// leggerebbero tutti i file del workspace.
+pub(super) const MIN_TEXT: usize = 3;
+/// Tetto alle occorrenze della ricerca nel testo.
+const MAX_TEXT_HITS: usize = 2_000;
 const VK_SHIFT: u16 = 0x10;
 const VK_LSHIFT: u16 = 0xA0;
 const VK_RSHIFT: u16 = 0xA1;
@@ -29,8 +44,12 @@ pub(super) struct FileFinderUi {
     origins: Vec<Origin>,
     /// Radice del workspace a cui si riferisce l'elenco.
     root: PathBuf,
-    /// L'ultimo elenco era parziale (indice in *dumb mode*).
+    /// L'ultimo elenco era parziale (scoperta dei file in corso).
     partial: bool,
+    /// Ricerca nel testo in corso.
+    handle: Option<SearchHandle>,
+    /// Risultati nel testo raggruppati per file.
+    texts: TextHits,
 }
 
 impl Default for FileFinderUi {
@@ -42,6 +61,8 @@ impl Default for FileFinderUi {
             origins: Vec::new(),
             root: PathBuf::new(),
             partial: false,
+            handle: None,
+            texts: TextHits::default(),
         }
     }
 }
@@ -68,6 +89,58 @@ pub(super) struct DocRef {
     pub label: String,
     pub path: PathBuf,
     pub is_file: bool,
+}
+
+/// Risultati della ricerca nel testo: una voce per file, nell'ordine di arrivo, con la prima
+/// occorrenza (quella che si apre).
+#[derive(Default)]
+pub(super) struct TextHits {
+    pub items: Vec<TextItem>,
+    /// Per ogni voce: file e prima occorrenza (riga, inizio, fine in byte della riga intera).
+    pub targets: Vec<(PathBuf, usize, usize, usize)>,
+    /// Voce di ogni file.
+    index: HashMap<PathBuf, usize>,
+    /// Occorrenze in tutto.
+    pub hits: usize,
+    /// Titoli dei documenti senza file (console) passati alla ricerca.
+    titles: HashMap<PathBuf, String>,
+}
+
+impl TextHits {
+    /// Aggiunge i risultati di un lotto (`root` = cartella del workspace).
+    pub fn add(&mut self, root: &Path, found: &[Found]) {
+        for f in found {
+            self.hits += 1;
+            let hit = &f.hit;
+            let (path, label, unsaved) = match &hit.origin {
+                crate::entity::index::Origin::Disk(rel) => (root.join(rel.replace('/', "\\")), rel.clone(), false),
+                crate::entity::index::Origin::Unsaved(p) => {
+                    let label = self
+                        .titles
+                        .get(p)
+                        .cloned()
+                        .or_else(|| rel_label(root, p))
+                        .unwrap_or_else(|| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+                    (p.clone(), label, true)
+                }
+            };
+            if let Some(&i) = self.index.get(&path) {
+                self.items[i].count += 1;
+                continue;
+            }
+            let (a, b) = hit_span(hit);
+            let (line_text, span) = trim_line(&hit.line_text, a, b);
+            self.index.insert(path.clone(), self.items.len());
+            self.items.push(TextItem { label, unsaved, count: 1, line_text, span });
+            self.targets.push((path, hit.line as usize, hit.start as usize, hit.end as usize));
+        }
+    }
+}
+
+/// Riga senza gli spazi iniziali (mai dentro l'occorrenza `a..b`), con l'occorrenza spostata.
+fn trim_line(line: &str, a: usize, b: usize) -> (String, (u32, u32)) {
+    let cut = (line.len() - line.trim_start().len()).min(a);
+    (line[cut..].to_string(), ((a - cut) as u32, (b.max(a) - cut) as u32))
 }
 
 /// Elenco calcolato.
@@ -145,7 +218,9 @@ impl App {
             })
             .collect();
         let snap = self.idx.registry.snapshot(&root);
-        let partial = snap.as_ref().is_none_or(|s| s.state.is_dumb());
+        // Parziale solo durante la scoperta: durante la costruzione l'elenco dei file è già
+        // completo (e ricalcolarlo a ogni avanzamento riporterebbe la scelta in cima).
+        let partial = snap.as_ref().is_none_or(|s| matches!(s.state, IndexState::Discovering { .. }));
         let disk: Vec<&str> = snap.as_ref().map(|s| s.files.iter().map(|f| f.path.as_str()).collect()).unwrap_or_default();
         let list = build_list(&query, &disk, &docs);
         self.ff.origins = list.origins;
@@ -162,7 +237,57 @@ impl App {
         self.ff.root = PathBuf::from(self.tabs[self.active].cwd.clone());
         self.ff.popup = Some(FileFinder::new());
         self.ff_refresh();
+        self.ff_text_search();
         self.invalidate();
+    }
+
+    /// Chiude il popup e annulla la ricerca nel testo.
+    pub(super) fn ff_close(&mut self) {
+        self.ff.popup = None;
+        self.ff.handle = None;
+        self.ff.texts = TextHits::default();
+    }
+
+    /// Annulla la ricerca nel testo in corso e, con almeno [`MIN_TEXT`] caratteri, ne avvia una
+    /// nuova sulla query del popup (sottostringa senza distinguere le maiuscole).
+    fn ff_text_search(&mut self) {
+        self.ff.handle = None;
+        self.ff.texts = TextHits::default();
+        let Some(query) = self.ff.popup.as_ref().map(|p| p.query().trim().to_string()) else { return };
+        let root = self.ff.root.clone();
+        let state = if query.chars().count() < MIN_TEXT || root.as_os_str().is_empty() {
+            TextState::Off
+        } else {
+            let unsaved = self.explorer.unsaved_docs(&root);
+            self.ff.texts.titles = unsaved.iter().filter(|d| !d.title.is_empty()).map(|d| (d.path.clone(), d.title.clone())).collect();
+            let req = SearchRequest { root, query, opts: SearchOpts::default(), filter: String::new(), unsaved, max_hits: MAX_TEXT_HITS };
+            self.ff.handle = Some(self.idx.registry.search(req));
+            TextState::Searching { scanned: 0, total: 0 }
+        };
+        if let Some(p) = self.ff.popup.as_mut() {
+            p.set_texts(Vec::new(), state);
+        }
+    }
+
+    /// `Wake::Search`: nuovi risultati della ricerca nel testo.
+    pub(super) fn ff_search_wake(&mut self) {
+        let Some(h) = &self.ff.handle else { return };
+        let b = h.take();
+        let root = self.ff.root.clone();
+        self.ff.texts.add(&root, &b.found);
+        let hits = self.ff.texts.hits;
+        let state = match b.error {
+            Some(e) => TextState::Error(e),
+            None if b.done => TextState::Done { hits, capped: hits >= MAX_TEXT_HITS },
+            None => TextState::Searching { scanned: b.scanned, total: b.total },
+        };
+        if b.done {
+            self.ff.handle = None;
+        }
+        let items = self.ff.texts.items.clone();
+        if let Some(p) = self.ff.popup.as_mut() {
+            p.set_texts(items, state);
+        }
     }
 
     fn ff_event(&mut self, ev: FinderEvent) {
@@ -171,15 +296,16 @@ impl App {
             FinderEvent::Redraw => self.invalidate(),
             FinderEvent::QueryChanged => {
                 self.ff_refresh();
+                self.ff_text_search();
                 self.invalidate();
             }
             FinderEvent::Close => {
-                self.ff.popup = None;
+                self.ff_close();
                 self.invalidate();
             }
-            FinderEvent::Open(i) => {
+            FinderEvent::Open(Pick::File(i)) => {
                 let origin = self.ff.origins.get(i).cloned();
-                self.ff.popup = None;
+                self.ff_close();
                 if let Some(o) = origin {
                     let path = match o {
                         Origin::Disk(rel) => self.ff.root.join(rel),
@@ -189,6 +315,18 @@ impl App {
                         self.toggle_explorer();
                     }
                     self.explorer.open_doc(&path);
+                    self.relayout();
+                }
+                self.invalidate();
+            }
+            FinderEvent::Open(Pick::Text(i)) => {
+                let target = self.ff.texts.targets.get(i).cloned();
+                self.ff_close();
+                if let Some((path, line, start, end)) = target {
+                    if !self.explorer.visible {
+                        self.toggle_explorer();
+                    }
+                    self.explorer.open_at(&path, line, start, end);
                     self.relayout();
                 }
                 self.invalidate();
@@ -203,10 +341,10 @@ impl App {
         if self.ff.popup.is_none() {
             return false;
         }
-        use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP};
+        use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_TAB, VK_UP};
         let (ctrl, shift) = (self.mods.ctrl, self.mods.shift);
         let ev = self.ff.popup.as_mut().map(|p| p.key(vk, ctrl, shift)).unwrap_or(FinderEvent::None);
-        if matches!(vk, VK_ESCAPE | VK_RETURN | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_PRIOR | VK_NEXT) {
+        if matches!(vk, VK_ESCAPE | VK_RETURN | VK_TAB | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_PRIOR | VK_NEXT) {
             self.eat_char();
         }
         self.ff_event(ev);
@@ -316,6 +454,36 @@ mod tests {
         assert_eq!(l.items.len(), 2);
         assert!(l.items.iter().any(|i| i.unsaved && i.label == "new/main_x.rs"));
         assert!(build_list("zzz", &disk, &[]).items.is_empty());
+    }
+
+    fn found(origin: crate::entity::index::Origin, line: u32, text: &str, start: u32) -> Found {
+        let hit = crate::entity::index::Hit { origin, line, start, end: start + 3, line_text: text.into(), line_offset: 0 };
+        Found { hit, def: None }
+    }
+
+    #[test]
+    fn text_hits_grouped_by_file() {
+        use crate::entity::index::Origin as O;
+        let root = Path::new(r"C:\w");
+        let mut t = TextHits::default();
+        let console = PathBuf::from(r"C:\w\.console-1");
+        t.titles.insert(console.clone(), "Console SQL 1".into());
+        t.add(root, &[found(O::Disk("src/a.rs".into()), 3, "    let foo = 1;", 8), found(O::Disk("src/b.rs".into()), 0, "foo", 0)]);
+        t.add(root, &[found(O::Disk("src/a.rs".into()), 9, "foo()", 0), found(O::Unsaved(console.clone()), 1, "select foo", 7)]);
+        assert_eq!(t.hits, 4);
+        let labels: Vec<_> = t.items.iter().map(|i| (i.label.as_str(), i.count, i.unsaved)).collect();
+        assert_eq!(labels, [("src/a.rs", 2, false), ("src/b.rs", 1, false), ("Console SQL 1", 1, true)]);
+        // Spazi iniziali tolti, occorrenza spostata; si apre la prima occorrenza.
+        assert_eq!((t.items[0].line_text.as_str(), t.items[0].span), ("let foo = 1;", (4, 7)));
+        assert_eq!(t.targets[0], (PathBuf::from(r"C:\w\src\a.rs"), 3, 8, 11));
+        assert_eq!(t.targets[2].0, console);
+    }
+
+    #[test]
+    fn trim_never_cuts_the_match() {
+        assert_eq!(trim_line("  ab", 1, 3), (" ab".to_string(), (0, 2)));
+        assert_eq!(trim_line("abc", 0, 3), ("abc".to_string(), (0, 3)));
+        assert_eq!(trim_line("\tx", 1, 2), ("x".to_string(), (0, 1)));
     }
 
     #[test]

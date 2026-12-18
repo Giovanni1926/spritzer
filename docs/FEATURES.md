@@ -604,6 +604,7 @@ Regole d'uso in [CLAUDE.md](../CLAUDE.md).
     - [X] Barra di avanzamento con percentuale nella barra di stato e pulsante per mettere in pausa e riprendere l'indicizzazione (da verificare)
   - [X] *Dumb mode* senza blocchi: finché l'indice non è pronto tutte le funzioni restano usabili (elenco file parziale, scansione diretta in parallelo per testo, definizioni e usage), con risultati esatti e solo più lenti (da verificare)
   - [X] Cerca file con doppio `Shift` (`find-file`): popup centrato, ricerca fuzzy a salti (`FiTr` → `file_tree.rs`), apertura nell'editor (da verificare)
+    - [X] Anche il testo nei file: lista unica con due sezioni, «FILE» (nomi, i primi 6 più «altri N file…») e «TESTO NEI FILE» (un file per riga con numero di occorrenze e prima riga trovata, da 3 caratteri in su, anche file non salvati); `Tab` cambia sezione, `Invio` apre il file alla prima occorrenza (da verificare)
   - [X] Cerca nei file del workspace («Find in Path»): parola intera, maiuscole/minuscole, regex, filtro candidati dall'indice + verifica parallela in streaming, buffer aperti inclusi e anteprima delle righe (da verificare)
     - [X] Modalità combinabili: sottostringa (predefinita), maiuscole/minuscole (`Alt+C`), parola intera (`Alt+W`), espressione regolare (`Alt+R`); regex non valida segnalata senza bloccare (da verificare)
     - [X] Ricerca anche nei file non salvati: buffer modificati (cercati in memoria al posto del file su disco), console momentanee e documenti mai salvati; vale anche per Cerca file e `Ctrl+click` (da verificare)

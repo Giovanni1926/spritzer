@@ -95,7 +95,7 @@ impl App {
 
     /// Finestra senza fuoco: i popup si chiudono (come il launcher) e le ricerche si fermano.
     pub(super) fn finders_close_all(&mut self) {
-        self.ff.popup = None;
+        self.ff_close();
         self.tf.popup = None;
         self.tf.handle = None;
         self.sym.popup = None;
@@ -110,6 +110,7 @@ impl App {
                 self.ff_index_changed();
             }
             Wake::Search => {
+                self.ff_search_wake();
                 self.tf_search_wake();
                 self.sym_search_wake();
             }

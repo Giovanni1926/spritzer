@@ -108,6 +108,13 @@ static EN: &[(&str, &str)] = &[
     ("Indice di «{}» pronto", "Index of “{}” ready"),
     ("Le ricerche funzionano già: finché l'indice non è pronto sono complete ma più lente", "Searches already work: until the index is ready they are complete but slower"),
     ("Cerca nei file: nessun workspace attivo", "Find in Files: no active workspace"),
+    ("Cerca file e testo…", "Search files and text…"),
+    ("TESTO NEI FILE", "TEXT IN FILES"),
+    ("altri {} file…", "{} more files…"),
+    ("ricerca… {}/{}", "searching… {}/{}"),
+    ("{} file · {} risultati", "{} files · {} results"),
+    ("{} file · primi {} risultati", "{} files · first {} results"),
+    ("Tab cambia sezione", "Tab switches section"),
     // Variabili d'ambiente degli agenti («$env»).
     ("Variabili d'ambiente degli agenti", "Agent environment variables"),
     ("Profilo", "Profile"),

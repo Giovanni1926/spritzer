@@ -158,7 +158,7 @@ pub fn hit_span(hit: &Hit) -> (usize, usize) {
 
 /// Disegna `text` con `span` evidenziato dal colore `mark` dietro; `mono` sceglie il carattere.
 #[allow(clippy::too_many_arguments)]
-fn draw_marked(d: &mut Draw, text: &str, span: Option<(usize, usize)>, x: f32, y: f32, w: f32, h: f32, fg: crate::boundary::platform::gfx::Color, mark: crate::boundary::platform::gfx::Color, mono: bool) {
+pub(crate) fn draw_marked(d: &mut Draw, text: &str, span: Option<(usize, usize)>, x: f32, y: f32, w: f32, h: f32, fg: crate::boundary::platform::gfx::Color, mark: crate::boundary::platform::gfx::Color, mono: bool) {
     let width = |d: &Draw, s: &str| if mono { d.r.etext_width(s) } else { d.r.ui_text_width(s) };
     if let Some((a, b)) = span.filter(|(a, b)| b > a) {
         let x0 = x + width(d, &text[..a]);
