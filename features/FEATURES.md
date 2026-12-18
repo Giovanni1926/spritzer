@@ -100,3 +100,18 @@ Legenda:
       - Dove: intestazione dei pane in `src/control/app.rs` (accanto a «–»/«×»); `src/boundary/ui/icons.rs`
       - Come: icona ⟳ arancione con tooltip «Variabili cambiate: riavvia con resume» sui soli pane da riavviare; il click riavvia quel pane (se sta lavorando, chiede conferma)
   - [ ] ~~Iniezione dal vivo senza riavvio~~ (scartata: l'ambiente di un processo Windows già avviato non si può cambiare; `CLAUDE_ENV_FILE` copre solo i comandi Bash di Claude e ha bug noti su resume e PowerShell)
+
+## Ricerca
+
+- [ ] Popup doppio Shift: campo di ricerca completo, popup che si allarga col testo, pulsanti di modalità
+  - Dove: `src/boundary/ui/file_finder.rs` (campo, layout, disegno, hit-test); `src/control/app/file_finder_glue.rs` (appunti, opzioni della ricerca nel testo); stato condiviso con `src/control/app/text_finder_glue.rs`
+  - Come: tre rami indipendenti sullo stesso popup (lista unica FILE + TESTO NEI FILE); i nomi dei file restano sempre fuzzy, le modalità valgono solo per la sezione «TESTO NEI FILE»
+  - [ ] Copia e incolla nel campo di ricerca come in un campo di testo
+    - Dove: `src/boundary/ui/file_finder.rs` (cursore e selezione nella query, `key`/`char`, click e trascinamento); `src/control/app/file_finder_glue.rs` (`boundary::platform::clipboard`)
+    - Come: `Ctrl+V` incolla (di un testo su più righe solo la prima), `Ctrl+C`/`Ctrl+X` sulla selezione, `Ctrl+A` seleziona tutto, `Shift`+frecce/`Home`/`Fine` selezionano, `Ctrl`+frecce a parole, tasto destro incolla; ogni modifica rilancia la ricerca come la digitazione. Riusare se possibile il campo di testo di Cerca nei file (`text_finder.rs`) invece di riscriverlo
+  - [ ] Popup che si allarga col testo
+    - Dove: `src/boundary/ui/file_finder.rs` (`rect`, `MAX_W`, misura del testo con il renderer)
+    - Come: la larghezza segue la più larga fra query e righe visibili (percorsi e riga trovata), da 760 px fino a ~90% della finestra, e si restringe quando il testo si accorcia; oltre il massimo il testo si taglia con «…» come oggi. Niente salti a ogni tasto: si allarga subito, si restringe solo quando cambia l'elenco
+  - [ ] Pulsanti «Aa» maiuscole/minuscole, «ab» parola intera, «.*» espressione regolare
+    - Dove: `src/boundary/ui/file_finder.rs` (levette nel campo, come in `text_finder.rs`); `src/control/app/file_finder_glue.rs` (`SearchOpts` della ricerca nel testo); opzioni condivise con `src/control/app/text_finder_glue.rs`
+    - Come: levette a destra del campo con tooltip e scorciatoie `Alt+C`/`Alt+W`/`Alt+R`; cambiano solo la ricerca di «TESTO NEI FILE» e la rilanciano; stesse opzioni di Cerca nei file (`Ctrl+Alt+F`), ricordate finché l'app è aperta. Regex non valida: «Regex non valida: …» al posto dei risultati del testo, i file restano visibili, nessun blocco. Con la regex la soglia di 3 caratteri resta
