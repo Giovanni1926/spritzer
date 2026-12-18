@@ -217,7 +217,7 @@ impl Default for Config {
             codex_command: "codex".into(),
             opencode_command: "opencode".into(),
             copilot_command: "copilot".into(),
-            explorer: false,
+            explorer: true,
             editor_width: DEFAULT_EDITOR_FRAC,
             browser_width: 0.5,
             sidebar_width: DEFAULT_SIDEBAR_W,
@@ -380,6 +380,16 @@ mod tests {
         assert_eq!(toml::from_str::<Config>(&s).unwrap(), c);
         let parsed: Config = toml::from_str("font_size = 12.0\n[[templates]]\nname = \"A\"\ncommand = \"codex\"\n").unwrap();
         assert_eq!(parsed.templates, vec![Template { name: "A".into(), command: "codex".into(), cwd: String::new() }]);
+    }
+
+    #[test]
+    fn explorer_visibile_di_default_e_false_rispettato() {
+        // Nessun config.toml (o chiave `explorer` assente): il pannello è visibile al primo avvio.
+        assert!(toml::from_str::<Config>("").unwrap().explorer);
+        assert!(Config::default().explorer);
+        // Chi ha `explorer = false` nel file lo tiene: nessuna migrazione.
+        let parsed: Config = toml::from_str("explorer = false").unwrap();
+        assert!(!parsed.explorer);
     }
 
     #[test]
