@@ -1,0 +1,5 @@
+@base = https://httpbin.org
+
+### Richiesta di prova
+GET {{base}}/get?saluto=ciao
+Accept: application/json

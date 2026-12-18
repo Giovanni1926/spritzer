@@ -1,0 +1,1 @@
+select * from ma_movtes
