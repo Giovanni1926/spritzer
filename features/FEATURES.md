@@ -186,10 +186,10 @@ Legenda:
 - [ ] spritzer-sql: interrogare i database delle connessioni di Spritzer da riga di comando e da MCP
   - Dove: nuovo eseguibile console `spritzer-sql.exe` (`[[bin]]` in `Cargo.toml`, il crate diventa libreria + due binari); `src/entity/sql.rs`; `src/boundary/system/sql*`; `src/boundary/cli/`; `src/control/app/sql_settings.rs`; `scripts/package.ps1`
   - Come: `spritzer-sql --list-connections` e `spritzer-sql --connection NOME --query "…"` usano le connessioni configurate nel pannello, senza l'app aperta: leggono `config.toml` e la password dalla Gestione credenziali (mai prompt: senza password salvata errore). Il nome `spritzer-sql` (e non `spritzer-db`) lascia spazio ad altri accessi ai dati in futuro. Niente alias `spritzer.exe --sql-client`: l'exe GUI non può scrivere bene in console
-  - [ ] Idoneità alla CLI e permesso di modifica nel modello della connessione
+  - [X] Idoneità alla CLI e permesso di modifica nel modello della connessione (da verificare)
     - Dove: `src/entity/sql.rs` (`SqlConnection`: `cli_writes: bool`, `cli_ok: String`; `fingerprint()`, `cli_status(has_password)`)
     - Come: una connessione è idonea se l'impronta salvata in `cli_ok` all'ultima prova riuscita è uguale a quella attuale (driver, DSN, motore, server, porta, database, SID, utente, autenticazione, opzioni; nome, gruppo, colore e sola lettura non contano) e, con autenticazione a password, la password è salvata. `cli_status` restituisce idonea o il motivo (mai provata, parametri cambiati dopo la prova, password non salvata). `cli_writes` (spento di default) consente INSERT/UPDATE/DELETE/MERGE/DDL dalla CLI e da MCP. Test sull'impronta e sui motivi
-    - [ ] Prova riuscita che rende idonea e sezione «CLI e MCP» nel modulo della connessione
+    - [X] Prova riuscita che rende idonea e sezione «CLI e MCP» nel modulo della connessione (da verificare)
       - Dove: `src/control/app/sql_settings.rs` (esito di `B_TEST`, nuovi campi e anteprima); `src/entity/i18n.rs`
       - Come: una prova riuscita salva l'impronta in `config.toml`. Nuova sezione «CLI e MCP»: stato («Idonea alla CLI» / «Non idonea: <motivo>» con «Prova connessione»), toggle «Consenti modifiche dalla CLI e da MCP». Nelle anteprime in fondo, sotto «Comando per il terminale», un'anteprima copiabile «Comando spritzer-sql» con il percorso di `spritzer-sql.exe` accanto all'exe e il nome della connessione tra virgolette: `"…\spritzer-sql.exe" --connection "NOME" --query "SELECT 1"`
   - [X] Esecuzione sincrona di uno script fuori dall'app (da verificare)
@@ -217,19 +217,19 @@ Legenda:
         - Dove: `src/boundary/cli/sql_mcp.rs` (`install`/`uninstall`, come `cli/mcp.rs` per Claude Code, Codex, Copilot); `src/control/app/sql_settings.rs` (impostazioni generali di `[sql]`)
         - Come: nelle impostazioni generali della scheda SQL una sezione «MCP spritzer-sql» con lo stato per agente (registrato / no), pulsanti «Registra in Claude Code / Codex / Copilot», «Rimuovi» e la riga da copiare per farlo a mano. La registrazione punta al percorso di `spritzer-sql.exe` accanto all'exe
 
-- [ ] Nuovo flusso del modulo della connessione: Collegamento → Motore → Driver
+- [X] Nuovo flusso del modulo della connessione: Collegamento → Motore → Driver (da verificare)
   - Dove: `src/control/app/sql_settings.rs` (`sql_conn_items`, `sql_apply`, scelte); `src/entity/sql.rs`; `src/boundary/system/sql.rs` (driver e DSN installati)
   - Come: oggi l'ordine è Collegamento → Driver → Motore (dedotto dal driver). Diventa: «Collegamento» (Driver ODBC / DSN di Windows), poi «Motore», poi il driver (o il DSN) tra quelli di quel motore, con la possibilità di scaricare quelli mancanti
-  - [ ] Motore obbligatorio e migrazione delle connessioni senza motore
+  - [X] Motore obbligatorio e migrazione delle connessioni senza motore (da verificare)
     - Dove: `src/entity/sql.rs` (lettura di `[[sql.connections]]`, `Engine::Generic` mostrato come «Altro (ODBC)»)
     - Come: una connessione con `engine` vuoto riceve al caricamento il motore dedotto dal driver e lo scrive in `config.toml` al primo salvataggio; le connessioni nuove partono senza motore e il modulo chiede di sceglierlo prima del driver. «Altro (ODBC)» ammette qualunque driver. Test sulla migrazione
-    - [ ] Elenco dei driver di un motore con stato
+    - [X] Elenco dei driver di un motore con stato (da verificare)
       - Dove: `src/entity/sql.rs` (funzione pura `driver_choices(engine, installed, packages)`)
       - Come: per un motore: prima i driver installati adatti (il migliore in cima), poi «integrato» per Oracle (`oracledb`) e SQLite, poi i pacchetti winget non installati come «da scaricare · <serie>». Con «Altro (ODBC)» tutti gli installati. Test per ogni motore
-      - [ ] Menu del driver nel modulo, con scaricamento
+      - [X] Menu del driver nel modulo, con scaricamento (da verificare)
         - Dove: `src/control/app/sql_settings.rs` (ordine dei campi, `F_DRIVER`, `B_USE_DRIVER`/`B_VER_OPEN`/`B_VER_INSTALL` assorbiti nel menu); `src/entity/i18n.rs`
         - Come: campi nell'ordine Collegamento → Motore → Driver → server… Il menu del driver usa `driver_choices`; scegliendo una voce «da scaricare» si chiede la versione (più recente di default, elenco di winget come oggi) e si avvia l'installazione; tornando nella finestra i driver si rileggono e quello installato si seleziona da solo. Cambiare motore svuota un driver non adatto. Avviso se il driver scelto non è più installato
-    - [ ] DSN di Windows filtrati per motore
+    - [X] DSN di Windows filtrati per motore (da verificare)
       - Dove: `src/boundary/system/sql.rs` (elenco dei DSN utente e di sistema con il loro driver, `SQLDataSources`); `src/control/app/sql_settings.rs` (`F_DSN` diventa una scelta)
       - Come: con Collegamento = DSN, dopo il motore un menu con i DSN il cui driver è di quel motore (tutti con «Altro (ODBC)»), con l'indicazione utente/sistema; resta possibile scrivere un nome a mano. Errore di lettura mostrato nel campo
 

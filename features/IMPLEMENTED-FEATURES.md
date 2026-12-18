@@ -29,3 +29,6 @@ Ordine di completamento.
 25. 2026-12-18 — Scrollbar trascinabili nella griglia dei risultati SQL
 26. 2026-12-18 — Scrollbar trascinabili nei Messaggi e nella Traccia SQL
 27. 2026-12-18 — Scrollbar trascinabili nel visualizzatore di valore e nella vista record
+28. 2026-12-18 — Prova riuscita che rende idonea e sezione «CLI e MCP» nel modulo della connessione
+29. 2026-12-18 — Menu del driver nel modulo, con scaricamento (Collegamento → Motore → Driver)
+30. 2026-12-18 — DSN di Windows filtrati per motore
