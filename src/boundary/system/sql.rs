@@ -995,6 +995,29 @@ pub fn drivers() -> Result<Vec<String>, String> {
     Ok(v)
 }
 
+/// Un DSN di Windows: nome, nome del driver con cui è configurato e se è di sistema (altrimenti
+/// dell'utente).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DataSource {
+    pub name: String,
+    pub driver: String,
+    pub system: bool,
+}
+
+/// DSN dell'utente e di sistema (`SQLDataSources`), in ordine alfabetico, prima quelli dell'utente
+/// a parità di nome.
+pub fn data_sources() -> Result<Vec<DataSource>, String> {
+    let env = odbc_api::environment().map_err(|e| e.to_string())?;
+    let mut v = Vec::new();
+    for (list, system) in [(env.user_data_sources(), false), (env.system_data_sources(), true)] {
+        for d in list.map_err(|e| e.to_string())? {
+            v.push(DataSource { name: d.server_name, driver: d.driver, system });
+        }
+    }
+    v.sort_by_key(|d| (d.name.to_lowercase(), d.system));
+    Ok(v)
+}
+
 /// Installa con `winget` il driver ODBC di un motore, in una console a parte che resta aperta
 /// per leggere l'esito (`cmd /k`, niente script). Oracle non ne ha bisogno
 /// ([`oracle_native`]). Torna subito; i driver si rileggono quando l'utente torna nella finestra. Con `version` installa quella (`--version`, mai `--force`: se winget rifiuta, il
