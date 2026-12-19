@@ -450,67 +450,85 @@ pub fn notes_markdown() -> String {
     let url = CURRENT_URL.lock().unwrap().clone();
     let notes = NOTES.lock().unwrap();
     let Some(list) = notes.get(&url) else { return String::new() };
-    markdown_for(&url, list, detail)
+    markdown_for(&url, list, detail, crate::entity::i18n::lang())
 }
 
-/// Testo per l'agente delle note *aperte* di una pagina (le risolte non si mandano più).
-fn markdown_for(url: &str, list: &[Note], detail: u32) -> String {
+/// Testo per l'agente delle note *aperte* di una pagina (le risolte non si mandano più), nella
+/// lingua `lang` dell'interfaccia (i testi italiani sono le chiavi del dizionario di `entity::i18n`).
+fn markdown_for(url: &str, list: &[Note], detail: u32, lang: crate::entity::i18n::Lang) -> String {
     let open: Vec<&Note> = list.iter().filter(|n| !n.resolved).collect();
     if open.is_empty() {
         return String::new();
     }
+    let t = |it: &'static str| crate::entity::i18n::t(lang, it);
     // Intestazione: dice all'agente da dove arrivano le note, cosa farne e come chiuderle.
     let mut out = format!(
-        "# Note dal browser di debug di spritzer\n\nPagina: {url}\n{} {} sulla pagina: ogni nota dice quale elemento (descrizione, posizione, selettore CSS) e cosa va cambiato.\nQuando hai sistemato una nota chiama lo strumento MCP `browser_resolve_note` del server `spritzer` con il suo id e una frase che spiega la soluzione: la nota sparisce dalla pagina e l'utente legge la spiegazione. Puoi verificare il risultato con `browser_open`, `browser_snapshot` e `browser_screenshot`.\n\n",
+        "{}\n\n{} {url}\n{} {} {}\n{}\n\n",
+        t("# Note dal browser di debug di spritzer"),
+        t("Pagina:"),
         open.len(),
-        if open.len() == 1 { "annotazione" } else { "annotazioni" },
+        if open.len() == 1 { t("annotazione") } else { t("annotazioni") },
+        t("sulla pagina: ogni nota dice quale elemento (descrizione, posizione, selettore CSS) e cosa va cambiato."),
+        t("Quando hai sistemato una nota chiama lo strumento MCP `browser_resolve_note` del server `spritzer` con il suo id e una frase che spiega la soluzione: la nota sparisce dalla pagina e l'utente legge la spiegazione. Puoi verificare il risultato con `browser_open`, `browser_snapshot` e `browser_screenshot`."),
     );
     for (i, n) in open.iter().enumerate() {
         let title = if n.label.is_empty() { String::new() } else { format!(" — {}", n.label) };
-        out.push_str(&format!("## Nota {}{title}\n\n", i + 1));
+        out.push_str(&format!("## {} {}{title}\n\n", t("Nota"), i + 1));
         if !n.note.is_empty() {
             out.push_str(&format!("{}\n\n", n.note));
         }
-        out.push_str(&format!("- Id: `{}`\n", n.id));
+        out.push_str(&format!("- {}: `{}`\n", t("Id"), n.id));
         if !n.label.is_empty() {
-            out.push_str(&format!("- Elemento: {}\n", n.label));
+            out.push_str(&format!("- {}: {}\n", t("Elemento"), n.label));
         }
         if !n.context.is_empty() {
-            out.push_str(&format!("- Dove: {}\n", n.context));
+            out.push_str(&format!("- {}: {}\n", t("Dove"), n.context));
         }
         if !n.selector.is_empty() {
-            out.push_str(&format!("- Selettore: `{}`\n", n.selector));
+            out.push_str(&format!("- {}: `{}`\n", t("Selettore"), n.selector));
         }
         if n.mode == "text" && !n.text.is_empty() {
-            out.push_str(&format!("- Testo selezionato: «{}»\n", n.text));
+            out.push_str(&format!("- {}: «{}»\n", t("Testo selezionato"), n.text));
         }
         if detail >= 1 {
             if !n.tag.is_empty() && n.tag != "multi" && n.tag != "area" {
                 out.push_str(&format!("- Tag: `<{}>`\n", n.tag));
             }
             if !n.classes.is_empty() {
-                out.push_str(&format!("- Classi: `{}`\n", n.classes));
+                out.push_str(&format!("- {}: `{}`\n", t("Classi"), n.classes));
             }
             if !n.text.is_empty() && n.mode != "text" {
-                out.push_str(&format!("- Testo dell'elemento: «{}»\n", n.text));
+                out.push_str(&format!("- {}: «{}»\n", t("Testo dell'elemento"), n.text));
             }
-            out.push_str(&format!("- Posizione/dimensioni (px nella pagina): x={} y={} w={} h={}\n", n.x, n.y, n.w, n.h));
+            out.push_str(&format!("- {}: x={} y={} w={} h={}\n", t("Posizione/dimensioni (px nella pagina)"), n.x, n.y, n.w, n.h));
             if !n.styles.is_empty() {
-                out.push_str(&format!("- Stili calcolati: {}\n", n.styles));
+                out.push_str(&format!("- {}: {}\n", t("Stili calcolati"), n.styles));
             }
         }
         if detail >= 2 {
+            // Tipo e gravità sono salvati con le parole italiane della pagina: qui si traducono.
+            let word = |v: &str| -> String {
+                match v {
+                    "modifica" => t("modifica"),
+                    "domanda" => t("domanda"),
+                    "bloccante" => t("bloccante"),
+                    "importante" => t("importante"),
+                    "suggerimento" => t("suggerimento"),
+                    other => other,
+                }
+                .to_string()
+            };
             if !n.note_type.is_empty() {
-                out.push_str(&format!("- Tipo: {}\n", n.note_type));
+                out.push_str(&format!("- {}: {}\n", t("Tipo"), word(&n.note_type)));
             }
             if !n.severity.is_empty() {
-                out.push_str(&format!("- Gravità: {}\n", n.severity));
+                out.push_str(&format!("- {}: {}\n", t("Gravità"), word(&n.severity)));
             }
             if !n.react.is_empty() {
-                out.push_str(&format!("- Componente React: {}\n", n.react));
+                out.push_str(&format!("- {}: {}\n", t("Componente React"), n.react));
             }
             if !n.source.is_empty() {
-                out.push_str(&format!("- Sorgente: {}\n", n.source));
+                out.push_str(&format!("- {}: {}\n", t("Sorgente"), n.source));
             }
         }
         if detail >= 3 && !n.shot.is_empty() {
@@ -527,7 +545,7 @@ pub fn resolve_note(id: &str, solution: &str) -> Result<String, String> {
     let (url, label) = {
         let mut notes = NOTES.lock().unwrap();
         let found = notes.iter_mut().find_map(|(url, list)| list.iter_mut().find(|n| n.id == id).map(|n| (url.clone(), n)));
-        let Some((url, n)) = found else { return Err(format!("nessuna nota con id `{id}`: usa browser_notes per l'elenco")) };
+        let Some((url, n)) = found else { return Err(crate::entity::i18n::fill("nessuna nota con id `{}`: usa browser_notes per l'elenco", &[id])) };
         n.resolved = true;
         n.solution = solution.to_string();
         (url, n.label.clone())
@@ -541,22 +559,31 @@ pub fn resolve_note(id: &str, solution: &str) -> Result<String, String> {
             push_export(&b.webview);
         })));
     }
-    Ok(format!("Nota `{id}` ({label}) segnata come risolta su {url}."))
+    Ok(crate::entity::i18n::fill("Nota `{}` ({}) segnata come risolta su {}.", &[id, &label, &url]))
 }
 
 /// Tutte le note (aperte e risolte) di tutte le pagine, per lo strumento MCP `browser_notes`.
 pub fn all_notes_markdown(include_resolved: bool) -> String {
     let notes = NOTES.lock().unwrap();
     let detail = DETAIL.load(Ordering::SeqCst).max(2);
+    let lang = crate::entity::i18n::lang();
     let mut out = String::new();
     let mut urls: Vec<&String> = notes.keys().collect();
     urls.sort();
     for url in urls {
         let list = &notes[url];
-        out.push_str(&markdown_for(url, list, detail));
+        out.push_str(&markdown_for(url, list, detail, lang));
         if include_resolved {
             for n in list.iter().filter(|n| n.resolved) {
-                out.push_str(&format!("- Risolta `{}` ({}): {} — soluzione: {}\n", n.id, n.label, n.note, n.solution));
+                out.push_str(&format!(
+                    "- {} `{}` ({}): {} — {}: {}\n",
+                    crate::entity::i18n::t(lang, "Risolta"),
+                    n.id,
+                    n.label,
+                    n.note,
+                    crate::entity::i18n::t(lang, "soluzione"),
+                    n.solution
+                ));
             }
         }
     }
@@ -2452,6 +2479,183 @@ mod tests {
         assert_eq!(export_info()["target"], "pwsh");
         DETAIL.store(1, Ordering::SeqCst);
         NOTES.lock().unwrap().remove(url);
+    }
+
+    fn sample_note(url: &str) -> Note {
+        parse_note(&serde_json::json!({
+            "id": "n1", "url": url, "selector": "#save", "tag": "button", "label": "pulsante «Salva»",
+            "text": "Salva", "note": "Verde", "note_type": "modifica",
+            "severity": "bloccante", "mode": "single", "pos": { "x": 1, "y": 2, "w": 3, "h": 4 }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn agent_text_follows_the_interface_language() {
+        use crate::entity::i18n::Lang;
+        let url = "http://localhost:9999/x";
+        let list = vec![sample_note(url)];
+        let it = markdown_for(url, &list, 2, Lang::It);
+        assert!(it.starts_with("# Note dal browser di debug di spritzer\n\nPagina: http://localhost:9999/x\n1 annotazione sulla pagina:"), "{it}");
+        assert!(it.contains("## Nota 1 — pulsante «Salva»") && it.contains("- Selettore: `#save`"), "{it}");
+        assert!(it.contains("- Tipo: modifica") && it.contains("- Gravità: bloccante"), "{it}");
+        let en = markdown_for(url, &list, 2, Lang::En);
+        assert!(en.starts_with("# Notes from the spritzer debug browser\n\nPage: http://localhost:9999/x\n1 annotation on the page:"), "{en}");
+        assert!(en.contains("## Note 1 — pulsante «Salva»") && en.contains("- Selector: `#save`"), "{en}");
+        assert!(en.contains("- Type: change") && en.contains("- Severity: blocking"), "{en}");
+        assert!(en.contains("When you have fixed a note"), "{en}");
+        for italiano in ["annotazione", "Quando hai", "Selettore", "Gravità", "Pagina:", "Nota 1"] {
+            assert!(!en.contains(italiano), "resta italiano in inglese: {italiano}");
+        }
+        let two = vec![sample_note(url), sample_note(url)];
+        assert!(markdown_for(url, &two, 0, Lang::En).contains("2 annotations on the page"));
+    }
+
+    /// Stringhe tra apici singoli di un sorgente JS (con `\'` e simili), come (inizio, valore).
+    fn js_literals(src: &str) -> Vec<(usize, String)> {
+        let b: Vec<char> = src.chars().collect();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < b.len() {
+            match b[i] {
+                '/' if b.get(i + 1) == Some(&'/') => {
+                    while i < b.len() && b[i] != '\n' {
+                        i += 1;
+                    }
+                }
+                '"' => {
+                    i += 1;
+                    while i < b.len() && b[i] != '"' && b[i] != '\n' {
+                        i += if b[i] == '\\' { 2 } else { 1 };
+                    }
+                    i += 1;
+                }
+                '\'' => {
+                    let start = i;
+                    let mut v = String::new();
+                    i += 1;
+                    while i < b.len() && b[i] != '\'' {
+                        if b[i] == '\\' && i + 1 < b.len() {
+                            i += 1;
+                        }
+                        v.push(b[i]);
+                        i += 1;
+                    }
+                    i += 1;
+                    out.push((start, v));
+                }
+                _ => i += 1,
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_visible_overlay_string_has_an_english_entry() {
+        let src = OVERLAY_JS.replace("\r\n", "\n");
+        let tr_start = src.find("var TR = {").expect("tabella TR");
+        let tr_end = tr_start + src[tr_start..].find("\n  };").expect("fine di TR");
+        // Chiavi di TR: i letterali seguiti da `:`.
+        let tr_lits = js_literals(&src[tr_start..tr_end]);
+        let keys: std::collections::HashSet<String> = {
+            let body: Vec<char> = src[tr_start..tr_end].chars().collect();
+            let _ = body;
+            let mut k = std::collections::HashSet::new();
+            let chars_before: Vec<char> = src[tr_start..tr_end].chars().collect();
+            for (start, v) in &tr_lits {
+                // dopo il letterale (che occupa v + escape + 2 apici) cerca `:` saltando gli spazi
+                let mut j = *start + 1;
+                while j < chars_before.len() && chars_before[j] != '\'' {
+                    j += if chars_before[j] == '\\' { 2 } else { 1 };
+                }
+                j += 1;
+                while j < chars_before.len() && chars_before[j] == ' ' {
+                    j += 1;
+                }
+                if chars_before.get(j) == Some(&':') {
+                    k.insert(v.clone());
+                }
+            }
+            k
+        };
+        assert!(keys.len() > 100, "chiavi di TR lette: {}", keys.len());
+
+        let rest = &src[tr_end..];
+        let chars: Vec<char> = rest.chars().collect();
+        let lits = js_literals(rest);
+        let mut needed: Vec<String> = Vec::new();
+        // 1) argomenti di `_(...)` e primo argomento di `_f(...)`.
+        for call in ["_(", "_f("] {
+            let mut from = 0;
+            while let Some(p) = rest[from..].find(call) {
+                let at = from + p;
+                from = at + call.len();
+                let prev = rest[..at].chars().last().unwrap_or(' ');
+                if prev.is_alphanumeric() || prev == '_' || rest[..at].ends_with("function ") {
+                    continue;
+                }
+                let char_at = rest[..from].chars().count();
+                let (mut depth, mut j) = (1, char_at);
+                let arg_start = j;
+                let mut arg_end = j;
+                let mut first_arg_end = None;
+                let mut quote = false;
+                while j < chars.len() && depth > 0 {
+                    let c = chars[j];
+                    if quote {
+                        if c == '\\' {
+                            j += 1;
+                        } else if c == '\'' {
+                            quote = false;
+                        }
+                    } else if c == '\'' {
+                        quote = true;
+                    } else if c == '(' || c == '[' || c == '{' {
+                        depth += 1;
+                    } else if c == ')' || c == ']' || c == '}' {
+                        depth -= 1;
+                        if depth == 0 {
+                            arg_end = j;
+                        }
+                    } else if c == ',' && depth == 1 && first_arg_end.is_none() {
+                        first_arg_end = Some(j);
+                    }
+                    j += 1;
+                }
+                let end = if call == "_f(" { first_arg_end.unwrap_or(arg_end) } else { arg_end };
+                let byte_pos = |ci: usize| chars[..ci].iter().map(|c| c.len_utf8()).sum::<usize>();
+                let (bs, be) = (byte_pos(arg_start), byte_pos(end));
+                for (_, v) in js_literals(&rest[bs..be]) {
+                    needed.push(v);
+                }
+            }
+        }
+        // 2) tabelle di testi che il codice passa a `_()` per variabile.
+        for table in ["var DETAIL_LABELS", "var MODE_LABELS", "var MODE_HELP", "var DETAIL_HELP", "var ROLE_NAMES", "var INPUT_NAMES", "var TAG_NAMES"] {
+            let p = rest.find(table).unwrap_or_else(|| panic!("tabella {table}"));
+            let end = p + rest[p..].find(";\n").unwrap();
+            let body = &rest[p..end];
+            let bchars: Vec<char> = body.chars().collect();
+            for (start, v) in js_literals(body) {
+                // saltare le chiavi (`'chiave': ...`): contano solo i valori
+                let mut j = start + 1;
+                while j < bchars.len() && bchars[j] != '\'' {
+                    j += if bchars[j] == '\\' { 2 } else { 1 };
+                }
+                j += 1;
+                if bchars.get(j) == Some(&':') {
+                    continue;
+                }
+                needed.push(v);
+            }
+        }
+        let _ = lits;
+        let missing: Vec<&String> = needed
+            .iter()
+            .filter(|v| v.chars().any(|c| c.is_alphabetic()) && !keys.contains(*v))
+            .collect();
+        assert!(needed.len() > 150, "stringhe trovate: {}", needed.len());
+        assert!(missing.is_empty(), "stringhe di overlay.js senza voce in TR: {missing:?}");
     }
 
     #[test]

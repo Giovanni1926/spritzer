@@ -14,7 +14,6 @@
 //! la prossima esecuzione ne apre una nuova. Un result set oltre il limite di righe dell'ultima
 //! istruzione resta aperto per «carica altre righe» ([`more`]).
 
-use crate::boundary::system::programs::quote_arg;
 use crate::control::input::{Wake, Waker};
 use crate::entity::sql::{ColClass, Column, DriverSource, SqlConfig, elapsed_label, parse_winget_versions, scrub_secrets, valid_version, winget_args, winget_versions_args};
 use odbc_api::buffers::{ColumnarBuffer, TextColumn, WCharColumn};
@@ -49,16 +48,31 @@ mod oracle_native;
 #[path = "sql_exec.rs"]
 pub mod exec;
 
-/// Comando da eseguire con `cmd /c` per aprire la CLI della connessione `name`: la riga
-/// scritta in `cli`, altrimenti quella costruita dal profilo del motore. Vuoto se non c'è (si
-/// apre la shell). Con cmd funzionano anche gli shim `.cmd` e un eseguibile mancante dà il
-/// messaggio di cmd nel terminale.
-pub fn cli_command(cfg: &SqlConfig, name: &str) -> String {
-    let Some(c) = cfg.find(name) else { return String::new() };
-    if !c.cli.trim().is_empty() {
-        return c.cli.trim().to_string();
-    }
-    c.cli_args().map(|a| a.iter().map(|x| quote_arg(x)).collect::<Vec<_>>().join(" ")).unwrap_or_default()
+fn spritzer_sql_exe() -> String {
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("spritzer-sql.exe"))).map_or_else(|| "spritzer-sql.exe".to_string(), |p| p.display().to_string())
+}
+
+/// Testo fra doppi apici per PowerShell (backtick, doppi apici e `$` protetti con backtick).
+fn ps_double(s: &str) -> String {
+    format!("\"{}\"", s.replace('`', "``").replace('"', "`\"").replace('$', "`$"))
+}
+
+/// Testo fra apici singoli per PowerShell (un apice si raddoppia).
+fn ps_single(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// Comando `spritzer-sql` per la connessione `name`, pronto da incollare in PowerShell: il call
+/// operator `&` serve per eseguire un percorso tra apici; `spritzer-sql.exe` sta accanto
+/// all'eseguibile dell'app (senza percorso se non si trova).
+pub fn spritzer_cli_command(name: &str) -> String {
+    format!("& {} --connection {} --query \"SELECT 1\"", ps_double(&spritzer_sql_exe()), ps_double(name))
+}
+
+/// Script PowerShell fra apici singoli (per stare in `-Command "..."`) che esegue il comando
+/// `spritzer-sql` della connessione: lo usa «Apri nel terminale» dentro una shell con `-NoExit`.
+pub fn spritzer_cli_script(name: &str) -> String {
+    format!("& {} --connection {} --query 'SELECT 1'", ps_single(&spritzer_sql_exe()), ps_single(name))
 }
 
 // ---------- esecuzione via ODBC ----------
@@ -1249,27 +1263,16 @@ mod tests {
     use crate::entity::sql::{Auth, SqlConnection};
 
     #[test]
-    fn cli_lines() {
-        let cfg = SqlConfig {
-            connections: vec![
-                SqlConnection {
-                    name: "vendite".into(),
-                    driver: "ODBC Driver 18 for SQL Server".into(),
-                    server: "db.lan".into(),
-                    database: "Vendite 2026".into(),
-                    auth: Auth::Integrated,
-                    group: "Prod".into(),
-                    ..Default::default()
-                },
-                SqlConnection { name: "locale".into(), dsn: "x".into(), cli: "duckdb C:\\dati\\a.duckdb".into(), ..Default::default() },
-                SqlConnection { name: "spark".into(), driver: "Simba Spark ODBC Driver".into(), ..Default::default() },
-            ],
-            ..Default::default()
-        };
-        assert_eq!(cli_command(&cfg, "vendite"), "sqlcmd -S db.lan -d \"Vendite 2026\" -E");
-        assert_eq!(cli_command(&cfg, "locale"), "duckdb C:\\dati\\a.duckdb");
-        assert_eq!(cli_command(&cfg, "spark"), "");
-        assert_eq!(cli_command(&cfg, "assente"), "");
+    fn spritzer_command_and_script() {
+        let cmd = spritzer_cli_command("vendite");
+        assert!(cmd.starts_with("& \""), "{cmd}");
+        assert!(cmd.contains("spritzer-sql.exe"), "{cmd}");
+        assert!(cmd.ends_with("--connection \"vendite\" --query \"SELECT 1\""), "{cmd}");
+        let script = spritzer_cli_script("l'utente");
+        assert!(script.starts_with("& '"), "{script}");
+        assert!(script.contains("--connection 'l''utente' --query 'SELECT 1'"), "{script}");
+        let odd = spritzer_cli_command("a\"$b");
+        assert!(odd.ends_with("--connection \"a`\"`$b\" --query \"SELECT 1\""), "{odd}");
     }
 
     #[test]
