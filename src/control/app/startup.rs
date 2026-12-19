@@ -72,6 +72,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             status_msg: if key_errs.is_empty() { String::new() } else { format!("config.toml [keys]: {}", key_errs.join(" · ")) },
             explorer: crate::boundary::ui::explorer::Explorer::new(config.explorer, config.editor_width, theme),
             divider_drag: None,
+            pane_drag: None,
             browser_shown: false,
             browser_drag: false,
             left_drag: false,

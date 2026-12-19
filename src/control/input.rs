@@ -171,6 +171,8 @@ pub enum CursorKind {
     IBeam,
     SizeWE,
     SizeNS,
+    /// Spostamento (quattro frecce): trascinamento di un terminale sopra un altro.
+    Move,
 }
 
 /// Risposta del controllo a un evento.

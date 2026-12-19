@@ -289,7 +289,6 @@ impl App {
     /// Scambia di posto i terminali `a` e `b` della pagina attiva: i riquadri (split e
     /// dimensioni) restano come sono, il focus va ad `a` nella sua nuova posizione. Non fa nulla
     /// con un solo pane, con un pane in zoom o se `a == b`. Salva il layout.
-    #[allow(dead_code)] // usato dalle sotto-feature #89/#90
     pub(super) fn swap_panes(&mut self, a: PaneId, b: PaneId) {
         if !self.tabs[self.active].layout.swap_panes(a, b) {
             return;

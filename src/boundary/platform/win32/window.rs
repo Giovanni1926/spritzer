@@ -172,6 +172,12 @@ impl Window {
         let _ = unsafe { ReleaseCapture() };
     }
 
+    /// Mostra subito il cursore indicato: con il mouse catturato Windows non chiede il cursore
+    /// (`Event::QueryCursor`), così un trascinamento può cambiarlo da sé.
+    pub fn show_cursor(self, kind: CursorKind) {
+        set_cursor(kind);
+    }
+
     /// Trascinamento di file dall'app verso un'altra finestra (`DoDragDrop`, solo copia). Va
     /// chiamato col tasto sinistro premuto e ritorna al rilascio. I file rilasciati su questa
     /// stessa finestra arrivano come [`Event::DropFiles`].
@@ -510,6 +516,7 @@ fn set_cursor(kind: CursorKind) {
         CursorKind::Hand => IDC_HAND,
         CursorKind::SizeWE => IDC_SIZEWE,
         CursorKind::SizeNS => IDC_SIZENS,
+        CursorKind::Move => IDC_SIZEALL,
     };
     unsafe {
         if let Ok(c) = LoadCursorW(None, id) {
