@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Ricerca nei file</title>
-  <meta name="description" content="Guida in preparazione">
+  <meta name="description" content="Trovare file e testo nel workspace con il doppio Shift, Cerca nei file e l'indice, e saltare alle definizioni.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,11 +75,39 @@
     <div class="wrap">
       <div class="hero">
         <h1>Ricerca nei file</h1>
-        <p class="lead">Guida in preparazione</p>
+        <p class="lead">Trovare file e testo nel workspace con il doppio Shift, Cerca nei file e l'indice, e saltare alle definizioni.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="In questa pagina">
+        <details open>
+          <summary>In questa pagina</summary>
+          <ul>
+            <li><a href="#cerca-file">Cerca file (doppio Shift)</a></li>
+            <li><a href="#cerca-nei-file">Cerca nei file</a></li>
+            <li><a href="#indice">L'indice</a></li>
+            <li><a href="#file-non-salvati">File non salvati</a></li>
+            <li><a href="#definizioni-e-usi">Definizioni e usi</a></li>
+            <li><a href="#vedi-anche">Vedi anche</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
-<p>Questa guida è in preparazione.</p>
-<p><a href="index.html">Torna all'indice delle guide</a></p>
+<p>Spritzer cerca nel workspace attivo con due strumenti: «Cerca file», che trova per nome e per contenuto, e «Cerca nei file», che cerca il testo con più opzioni. Entrambi leggono l'indice del workspace, un archivio di file, testo e simboli che Spritzer costruisce da solo.</p>
+<h2 id="cerca-file">Cerca file (doppio Shift)</h2>
+<p>Premi <kbd>Shift</kbd> due volte di seguito, entro un terzo di secondo e senza altri tasti in mezzo. Si apre un popup al centro della finestra, che si allarga mentre scrivi. Il comando compare nel foglio delle scorciatoie come «Cerca file».</p>
+<figure class="shot"><img src="../../assets/shots/it/find-file.webp" alt="Popup di ricerca con «cart» nel campo, due file trovati nella sezione FILE (cart.ts e cart.test.ts) e sotto la sezione TESTO NEI FILE con sette file e cinquanta risultati, ognuno con il numero di occorrenze e la prima riga trovata" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>La ricerca per «cart»: i file con quel nome in alto, il testo che lo contiene in basso.</figcaption></figure>
+<p>La ricerca per nome è fuzzy e ammette salti: scrivendo <code>FiTr</code> trovi <code>file_tree.rs</code>. Il popup ha due sezioni. «FILE» mostra i primi 6 risultati, più una riga «altri N file…». «TESTO NEI FILE» compare da 3 caratteri in su e ha una riga per file, con il numero di occorrenze e la prima riga trovata. <kbd>Tab</kbd> cambia sezione e <kbd>Invio</kbd> apre il file, nel caso del testo alla prima occorrenza. I pulsanti «Aa», «ab» e «.*» attivano maiuscole e minuscole, parola intera ed espressione regolare, e valgono per la sezione del testo.</p>
+<p>Il campo si comporta come un campo di testo, con copia, taglia e incolla. Per cercare uno snippet su più righe lo incolli, oppure vai a capo con <kbd>Shift+Invio</kbd>.</p>
+<h2 id="cerca-nei-file">Cerca nei file</h2>
+<p><kbd>Ctrl+Alt+F</kbd> («Cerca nei file», in altri programmi «Find in Path») cerca una sottostringa in tutto il workspace. Le tre opzioni sono maiuscole e minuscole (<kbd>Alt+C</kbd>), parola intera (<kbd>Alt+W</kbd>) ed espressione regolare (<kbd>Alt+R</kbd>), e si combinano. I risultati arrivano man mano che la ricerca procede, ognuno con l'anteprima delle righe.</p>
+<h2 id="indice">L'indice</h2>
+<p>Ogni workspace ha un indice di file, testo e simboli, salvato in file <code>.spx</code> nella cartella <code>%LOCALAPPDATA%\spritzer\index</code>. Due workspace sulla stessa cartella lo condividono, mentre le ricerche di un workspace usano solo il suo indice. La prima indicizzazione gira in background e non blocca l'app; poi l'indice si aggiorna da solo quando i file cambiano, e se chiudi Spritzer a metà riparte dall'ultimo checkpoint. Gli indici dei workspace non attivi vengono scaricati dalla memoria dopo 10 secondi.</p>
+<p>La barra di stato mostra l'avanzamento in percentuale, con i pulsanti di pausa e ripresa. L'indicatore vale per qualunque workspace, e quando ce ne sono più d'uno in attesa mostra «+N in coda ▾». Un click apre il pannello della coda, che elenca ciò che è in corso (file fatti, tempo stimato, «ripreso dal checkpoint»), ciò che è in coda nell'ordine di partenza, e i workspace pronti e quelli non disponibili. Lì trovi la pausa globale, e un click su una riga attiva quel workspace.</p>
+<p>Finché l'indice non è pronto, le ricerche funzionano lo stesso con una scansione diretta dei file: i risultati sono esatti, solo più lenti. Con un antivirus molto aggressivo la prima indicizzazione di un progetto grande può durare decine di minuti.</p>
+<h2 id="file-non-salvati">File non salvati</h2>
+<p>I file con modifiche non salvate, le console momentanee e i documenti mai salvati si cercano in memoria al posto del disco. Vale per tutte le ricerche e per il <kbd>Ctrl</kbd>+click, quindi trovi anche ciò che non hai ancora scritto su disco.</p>
+<h2 id="definizioni-e-usi">Definizioni e usi</h2>
+<p>Nell'editor, <kbd>Ctrl</kbd>+click su un nome in un file di un linguaggio che Spritzer conosce salta alla sua definizione, oppure mostra un popup con gli usi quando sono più d'uno. Commenti e stringhe sono esclusi. Nell'editor SQL il <kbd>Ctrl</kbd>+click su una tabella fa altro (vedi <a href="database.html">Collegare un database</a>).</p>
 <h2 id="vedi-anche">Vedi anche</h2>
 <ul>
 <li><a href="explorer.html">Explorer dei file</a></li>
@@ -87,6 +115,7 @@
 <li><a href="shortcuts.html">Scorciatoie</a></li>
 </ul>
 </div>
+      </div>
     </div>
   </main>
 

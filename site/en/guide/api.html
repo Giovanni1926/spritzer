@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — API requests</title>
-  <meta name="description" content="Guide in progress">
+  <meta name="description" content="Writing, sending and saving REST and SOAP requests as .http files in your project.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,18 +75,55 @@
     <div class="wrap">
       <div class="hero">
         <h1>API requests</h1>
-        <p class="lead">Guide in progress</p>
+        <p class="lead">Writing, sending and saving REST and SOAP requests as .http files in your project.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#creating-a-request">Creating a request</a></li>
+            <li><a href="#composing-and-sending">Composing and sending</a></li>
+            <li><a href="#variables-and-environments">Variables and environments</a></li>
+            <li><a href="#soap">SOAP and WSDL</a></li>
+            <li><a href="#the-response">The response</a></li>
+            <li><a href="#temporary-consoles">Temporary consoles</a></li>
+            <li><a href="#see-also">See also</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
-<p>This guide is in progress.</p>
-<p><a href="index.html">Back to the guides index</a></p>
+<p>Every API call is a <code>.http</code> file in your project, in the format used by the REST clients of VS Code and JetBrains: several requests separated by <code>###</code>, <code>@name = value</code> for variables, <code># @name</code> to name requests, and comments and scripts kept as they are. The file stays the only source of truth: you can version and share it, and Spritzer opens it as a form or as text.</p>
+<h2 id="creating-a-request">Creating a request</h2>
+<p>In the explorer menu choose "New API request…", then REST or SOAP: Spritzer creates a <code>.http</code> file from a template in the folder you clicked (with a workspace open; otherwise the message asks you to open one). Alternatively the Tools menu, the wrench at the top right, has "New REST request…" and "New SOAP request…", which open a <a href="#temporary-consoles">temporary console</a> without creating a file.</p>
+<figure class="shot"><img src="../../assets/shots/en/api.webp" alt="GET request in an orders.http file with the Params tab, the URL using the baseUrl variable and a 200 OK JSON response below" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>The <code>orders.http</code> file in the “Form” view: the request on top, the formatted response below.</figcaption></figure>
+<h2 id="composing-and-sending">Composing and sending</h2>
+<p>At the top right of the file there are two views, "Form" (the default) and "Source", the text with highlighting. Edits pass from one to the other, and Save, undo and the confirmation on close work as in the editor. If the file holds several requests, "Request:" chooses which one to show.</p>
+<p>In the form you type the method and URL, with <code>{{variables}}</code> highlighted, and press "Send" or <kbd>Ctrl+Enter</kbd>. Below are the tabs for the parts of the request.</p>
+<ul>
+<li>Params: the query parameters, kept in sync with the URL in both directions.</li>
+<li>Header: the headers, as a key and value table you edit in place.</li>
+<li>Auth: none, Basic or Bearer. Basic is written as <code>Authorization: Basic user password</code> and base64-encoded when sent; Bearer accepts variables too.</li>
+<li>Body: none, JSON, XML, text or form, with "Format" to tidy the content.</li>
+<li>SOAP and Variables: see below.</li>
+</ul>
+<p>Sending runs in the background, so the app stays usable, and "Cancel" discards the response if you change your mind. Network errors (an unresolved host, for example) show up as selectable text with "Copy error".</p>
+<h2 id="variables-and-environments">Variables and environments</h2>
+<p>Variables come from three places. From the file itself with <code>@name = value</code>; from environments, through the "Environment:" menu at the top, which reads <code>http-client.env.json</code> and <code>http-client.private.env.json</code> (if the first does not exist, the menu offers "Create http-client.env.json" and then "Open http-client.env.json"); or among those generated on every send: <code>{{$uuid}}</code>, <code>{{$timestamp}}</code> and <code>{{$randomInt}}</code>. An undefined variable is reported. The <code>.private.env.json</code> file is the place for keys and tokens, to keep out of version control.</p>
+<h2 id="soap">SOAP and WSDL</h2>
+<p>A SOAP request has a "SOAP" tab with version 1.1 or 1.2, the service URL, <code>SOAPAction</code> and <code>Content-Type</code>. "Import WSDL…" reads the operations from a URL (<code>…?WSDL</code>) or from a file relative to the request's folder; clicking an operation generates the envelope, headers and URL.</p>
+<h2 id="the-response">The response</h2>
+<p>The response bar shows the colored status, the time and the size, and responses that are not 2xx are shown in full too. The tabs are Body (JSON and XML formatted), Header and Raw; "Copy" puts the content on the clipboard and the divider between request and response can be dragged. "Save response…" writes <code>&lt;name&gt;.response.&lt;extension&gt;</code> next to the request and asks before replacing a file that already exists. Binary data is not displayed: the response says so, and "Save response…" writes it to a file.</p>
+<h2 id="temporary-consoles">Temporary consoles</h2>
+<p>The Tools menu also opens a REST, SOAP or SQL console that creates no file: the buffer lives in memory, with the same view as <code>.http</code> requests or the SQL sheet. <kbd>Ctrl+S</kbd> asks whether to make a file of it, proposed in the workspace folder, or keep it temporary; once saved it becomes a normal file. Closing a modified console offers "Save as file…", "Discard" and cancel. Consoles stay open while the app is open but are not restored at the next start, so save the text if you still need it.</p>
 <h2 id="see-also">See also</h2>
 <ul>
 <li><a href="database.html">Connecting a database</a></li>
+<li><a href="explorer.html">The file explorer</a></li>
 <li><a href="editor.html">Editor and Markdown preview</a></li>
-<li><a href="env-variables.html">Variables for agents</a></li>
 </ul>
 </div>
+      </div>
     </div>
   </main>
 

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Editor and Markdown preview</title>
-  <meta name="description" content="Opening files in the editor and following links to files and folders from the Markdown preview.">
+  <meta name="description" content="Edit files in tabs, split the view, format, pick an encoding and read Markdown files in preview.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,38 +75,53 @@
     <div class="wrap">
       <div class="hero">
         <h1>Editor and Markdown preview</h1>
-        <p class="lead">Opening files in the editor and following links to files and folders from the Markdown preview.</p>
+        <p class="lead">Edit files in tabs, split the view, format, pick an encoding and read Markdown files in preview.</p>
       </div>
       <div class="guide-layout">
       <nav class="toc" aria-label="On this page">
         <details open>
           <summary>On this page</summary>
           <ul>
-            <li><a href="#the-markdown-preview">The Markdown preview</a></li>
-            <li><a href="#opening-links-to-files-and-folders">Opening links to files and folders</a></li>
+            <li><a href="#tabs-and-split-view">Tabs and split view</a></li>
+            <li><a href="#editing">Editing and saving</a></li>
+            <li><a href="#find-and-format">Finding and formatting</a></li>
+            <li><a href="#encodings">Encodings</a></li>
+            <li><a href="#markdown-preview">Markdown preview</a></li>
+            <li><a href="#images-and-diff">Images and diff</a></li>
             <li><a href="#see-also">See also</a></li>
           </ul>
         </details>
       </nav>
       <div class="prose">
-<p>Files opened from the tree show up in a panel next to the explorer, without covering the terminals; drag its edge to widen it. Each document is a tab with its name, a ● when it has unsaved changes and a close button, and opening a file that is already open takes you to its tab. <kbd>Ctrl+S</kbd> saves; closing a modified file lets you choose between save, discard and cancel.</p>
-<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot coming: editor panel with a Markdown tab in preview">Screenshot coming</div></figure>
-<h2 id="the-markdown-preview">The Markdown preview</h2>
-<p>A <code>.md</code> file can be shown as source, as preview, or as the two side by side with scrolling kept in sync both ways. The preview renders tables, highlighted code blocks, GitHub-style alerts (<code>&gt; [!NOTE]</code>), task lists, local and remote images and Mermaid diagrams, and you search it with <kbd>Ctrl+F</kbd> as in the editor.</p>
-<h2 id="opening-links-to-files-and-folders">Opening links to files and folders</h2>
-<p>Clicking a link to an existing file or folder opens its target. The path can be relative to the folder of the <code>.md</code> file (<code>docs/guide.md</code>, also with <code>..</code> as in <code>../LICENSE</code>), absolute (<code>C:\projects\app\notes.txt</code>) or start with <code>file://</code>; both <code>/</code> and <code>\</code> work, and sequences such as <code>%20</code> for spaces are decoded. What happens depends on what is at the end of the path:</p>
-<ul>
-<li>a file opens in an editor tab, reusing the one that is already open if there is one;</li>
-<li>an image opens in the image viewer;</li>
-<li>a folder is expanded and selected in the tree, if it lies inside the folder the tree shows; outside the tree nothing happens;</li>
-<li>a path that does not exist does nothing, even though the pointer still turns into a hand over the link.</li>
-</ul>
-<p>A file outside the tree's folder still opens in the editor, but it is not selected in the tree.</p>
-<p>If the link has an anchor, such as <code>other.md#installation</code>, the file opens in preview even if it was open for editing, and the view scrolls to the heading you named, using the same rules as anchors inside a page. If the anchor does not exist the file stays at the top. <code>http</code>, <code>https</code> and <code>mailto</code> links open in the browser, as before.</p>
+<p>Files opened from the explorer appear in the panel next to the tree, without covering the terminals. You make it as wide as you like by dragging its edge. If the page has no terminals, the editor takes all the space and returns to its previous width when one comes back.</p>
+<h2 id="tabs-and-split-view">Tabs and split view</h2>
+<p>Every document is a tab with its name, a ● when it has unsaved changes and a close button. Documents are text files, Markdown previews, images, diffs, <code>.http</code> files and the REST, SOAP and SQL consoles. Opening a file that is already open switches to its tab. A middle click closes a tab, and a button with the » sign and a number gathers the tabs that do not fit. <kbd>Ctrl+W</kbd> closes the active tab, and <kbd>Ctrl+Tab</kbd> and <kbd>Ctrl+Shift+Tab</kbd> move to the next and previous one; all three work only while the editor panel is active. Each tab remembers its own state (text, undo history, position, connection and SQL results), even if you switch workspace and come back.</p>
+<p>To see two documents together, split the panel into two side-by-side groups, each with its own tabs. "Open to the side" (in the tab's menu, or <kbd>Ctrl+\</kbd>) moves the document to the other group. The divider can be dragged, and when a group becomes empty the split closes.</p>
+<p>A tab can also be detached: drag it out of the window, or choose "Detach into a window" in its menu, and it becomes a window that follows the mouse. To reattach it, drag the window onto the editor panel: the left, right and center zones highlight and you drop it in the one you want. <code>.sql</code> sheets cannot be detached.</p>
+<h2 id="editing">Editing and saving</h2>
+<p>Syntax is highlighted by file type, <code>.sql</code> and <code>.http</code> included. <kbd>Ctrl+S</kbd> saves. When you close a modified file you choose between saving, discarding and cancelling the close.</p>
+<p><kbd>Ctrl+=</kbd>, <kbd>Ctrl+-</kbd> and <kbd>Ctrl+0</kbd> enlarge, shrink and reset the content size while the panel has the keyboard. Only the text of files changes, not the interface or the terminals, and the value (50 to 300%) is saved in the settings as "Editor text". The horizontal wheel and the wheel tilt scroll sideways; scrollbars can be dragged and a click on the track scrolls one page. <kbd>Ctrl</kbd>+click on a name in a code file jumps to its definition or opens the list of usages (see <a href="search.html#definitions-and-usages">Searching files</a>).</p>
+<p>The blinking cursor is drawn by Spritzer, not by Windows, and follows the blink rate set in the system; if Windows says not to blink, it stays on. Every key or click turns it back on, so it does not blink while you type, and after about 30 seconds without input it stays steady. Without focus the editor shows it dimmed and steady. The same behavior applies to single-line fields such as those in the settings, the double Shift popup and the rename field in the tree. The Windows system caret never shows over the editor, menus or panels; it remains only as an invisible point so that the input method (IME) opens its composition next to the cursor.</p>
+<h2 id="find-and-format">Finding and formatting</h2>
+<p><kbd>Ctrl+F</kbd> opens "Find in file", and it also works in the Markdown preview. Matches are highlighted, with buttons for the next and previous one and a count. Three options are toggled with buttons or from the keyboard: whole word (<kbd>Alt+W</kbd>), match case (<kbd>Alt+C</kbd>) and regular expression (<kbd>Alt+R</kbd>). An invalid regex is reported and does not block the search. Your choices carry over from file to file. This is search only: the editor has no replace function.</p>
+<p><kbd>Ctrl+Shift+L</kbd> ("Format document") formats the document or, if there is a selection, just that, and a single <kbd>Ctrl+Z</kbd> undoes it all. It supports JSON (comments and numbers left intact), XML and HTML, CSS, SQL, TOML, YAML and INI (spacing only), Markdown (tables and whitespace) and the JSON or XML body of <code>.http</code> files. Invalid text is not touched: a message gives the line and the reason.</p>
+<h2 id="encodings">Encodings</h2>
+<p>Spritzer opens and saves UTF-8 files (with or without BOM), UTF-16 LE and BE with BOM, Windows-1250…1258 and ISO-8859-1…16, and when saving it keeps the file's encoding. On opening, a BOM decides if there is one; otherwise the file is UTF-8 if it is valid, and if it is not, the default encoding applies: the workspace's or, failing that, the general one, which is Windows-1252 unless you chose another. New files are UTF-8 without BOM. You change the general encoding in the settings, category "Editor", and the workspace's from the workspace gear.</p>
+<p>The status bar at the bottom of the editor shows the file's encoding, next to the file type, the line ending and the indentation. A click on the encoding opens "Reopen with encoding", which rereads the file from disk (asking first if you have unsaved changes), and "Save with encoding". The choice is remembered for that file in the workspace and takes precedence over detection; if you pick the detected encoding again, the memory is cleared. If a character does not exist in the chosen encoding, the save does not happen and the status bar suggests "Save with encoding…" with UTF-8. The diff and the preview use the same encoding as the file.</p>
+<h2 id="markdown-preview">Markdown preview</h2>
+<p>For <code>.md</code> files the editor bar has three modes: "Edit" (the source), "Preview" and "Split", with the source and the preview side by side and scrolling synchronized in both directions.</p>
+<figure class="shot"><img src="../../assets/shots/en/markdown-preview.webp" alt="README.md of a sample project in preview: title, a code block with the start-up commands, a Mermaid diagram, a table of endpoints and a task list with checked boxes" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>A README in preview, with a code block, a diagram, a table and a task list.</figcaption></figure>
+<p>The preview renders tables (with alignment, wrapping inside cells and horizontal scrolling), code blocks with syntax highlighting, quotes, GitHub alerts (<code>&gt; [!NOTE]</code> and the like), task lists, nested and numbered lists, footnotes, strikethrough, rules, <code>&lt;details&gt;</code> with <code>&lt;summary&gt;</code>, inline code, links and internal anchors. It shows local and remote images, SVG badges included, the HTML blocks typical of READMEs (<code>&lt;p align="center"&gt;</code>, <code>&lt;a&gt;&lt;img&gt;&lt;/a&gt;</code>) and Mermaid diagrams. Text can be selected and copied, cells and code included, and <kbd>Ctrl+F</kbd> searches it.</p>
+<p>A click on a link to an existing file or folder opens the destination. The path can be relative to the <code>.md</code> file's folder (<code>..</code> allowed), absolute or <code>file://</code>, with <code>%20</code> and the like, written with <code>/</code> or <code>\</code>. A file opens in an editor tab, reusing the one already open; images open in the viewer; a folder expands and is selected in the tree. If the path does not exist nothing happens, even though the cursor still turns into a hand. A file outside the tree's folder opens but is not selected, and a folder outside the tree does nothing.</p>
+<p>A link such as <code>file.md#anchor</code> opens the file in preview, even if it was open for editing, and scrolls to the indicated heading using the same rule as internal anchors; if the anchor does not exist the file stays at the top. <code>http(s)</code> and <code>mailto</code> links open in the browser.</p>
+<h2 id="images-and-diff">Images and diff</h2>
+<p>Images opened from the tree (PNG, JPEG, GIF, WebP, BMP, ICO, SVG and others) fit the area, and can be zoomed and scrolled. The ✕ closes them. The diff opens from the CHANGES section in the right column (see <a href="explorer.html#git-and-worktrees">The file explorer</a>): it shows the file against git, with added lines in green and removed lines in red, and it is read-only.</p>
 <h2 id="see-also">See also</h2>
 <ul>
 <li><a href="explorer.html">The file explorer</a></li>
 <li><a href="search.html">Searching files</a></li>
+<li><a href="api.html">API requests</a></li>
+<li><a href="database.html">Connecting a database</a></li>
 <li><a href="shortcuts.html">Shortcuts</a></li>
 </ul>
 </div>

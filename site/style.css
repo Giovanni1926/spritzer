@@ -1440,3 +1440,14 @@ a.guide-card:hover {
     border: 1px solid CanvasText;
   }
 }
+
+/* ---------- Home: riquadro Novità ---------- */
+
+.card[data-news] ul {
+  margin-block: 0.5rem;
+  padding-inline-start: 1.25rem;
+}
+
+.card[data-news] p {
+  margin-block: 0.5rem;
+}

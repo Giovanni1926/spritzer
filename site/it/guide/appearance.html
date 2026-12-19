@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Aspetto e impostazioni</title>
-  <meta name="description" content="Guida in preparazione">
+  <meta name="description" content="Il pannello delle impostazioni di Spritzer: categorie, temi, lingua, dimensioni del testo, integrazioni con gli agenti e keymap.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,11 +75,74 @@
     <div class="wrap">
       <div class="hero">
         <h1>Aspetto e impostazioni</h1>
-        <p class="lead">Guida in preparazione</p>
+        <p class="lead">Dove si trovano le impostazioni di Spritzer e che cosa si può cambiare: tema, lingua, dimensioni, integrazioni con gli agenti e scorciatoie.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="In questa pagina">
+        <details open>
+          <summary>In questa pagina</summary>
+          <ul>
+            <li><a href="#il-pannello-delle-impostazioni">Il pannello delle impostazioni</a></li>
+            <li><a href="#le-categorie-di-generali">Le categorie di «Generali»</a></li>
+            <li><a href="#temi-e-lingua">Temi e lingua</a></li>
+            <li><a href="#grandezze">Grandezze</a></li>
+            <li><a href="#scorciatoie-e-keymap">Scorciatoie e keymap</a></li>
+            <li><a href="#vedi-anche">Vedi anche</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
-<p>Questa guida è in preparazione.</p>
-<p><a href="index.html">Torna all'indice delle guide</a></p>
+<p>Le impostazioni di Spritzer stanno in un solo pannello, con una ricerca per trovare quello che cerchi. Qui trovi come si apre, che cosa c'è in ogni categoria, come si cambiano tema, lingua e dimensioni e come si personalizzano le scorciatoie.</p>
+<figure class="shot"><img src="../../assets/shots/it/settings.webp" alt="Pannello delle impostazioni sulla scheda Generali, categoria Aspetto, con tema, font e lingua" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>Il pannello delle impostazioni sulla categoria Aspetto: a sinistra categorie e ricerca, a destra le impostazioni.</figcaption></figure>
+<h2 id="il-pannello-delle-impostazioni">Il pannello delle impostazioni</h2>
+<p>Si apre con <kbd>Ctrl</kbd>+<kbd>,</kbd>, con <kbd>Ctrl</kbd>+<kbd>B</kbd> poi <kbd>,</kbd> o con l'icona a forma di ingranaggio. Ha quattro schede, «Generali», «Linux sandbox», «SSH» e «SQL», che cambi con un click o con <kbd>PgSu</kbd> e <kbd>PgGiù</kbd>; la ✕ e <kbd>Esc</kbd> chiudono. Le barre di scorrimento delle liste e dei moduli si trascinano afferrando il pollice, anche uscendo dal pannello, e un click sulla traccia scorre di una pagina. Le impostazioni si salvano in <code>%APPDATA%\spritzer\config.toml</code>; quelle del singolo workspace sono a parte e le trovi nella guida ai <a href="workspace.html">workspace</a>.</p>
+<p>Nelle schede SSH, SQL e Sandbox, nella categoria «Integrazioni» e nel popover <code>$env</code> c'è in alto a destra un'icona «?» con il tooltip «Guida»: un click apre nel browser di sistema la guida del sito per quella parte, nella lingua dell'interfaccia. Nelle schede SQL e SSH compare sul titolo di ogni sezione, e di ogni connessione. Le categorie senza guida non hanno l'icona.</p>
+<h2 id="le-categorie-di-generali">Le categorie di «Generali»</h2>
+<p>La scheda «Generali» ha le categorie a sinistra e le righe della categoria scelta a destra. La ricerca in cima filtra per nome della categoria e dell'impostazione, e guarda anche la descrizione della categoria e il testo di aiuto: scrivendo «scorrimento» trovi Scrollback. Le parole trovate sono evidenziate nel nome e nell'aiuto. Le categorie sono nove:</p>
+<ul>
+<li>«Aspetto» raccoglie tema, font e lingua;</li>
+<li>«Dimensioni del testo» le quattro grandezze (sotto);</li>
+<li>«Editor» la codifica predefinita dei file senza BOM che non sono UTF-8 valido;</li>
+<li>«Suoni» gli avvisi sonori per agente finito e agente in attesa, e l'opzione di suonare solo se non stai guardando l'agente;</li>
+<li>«Agenti e consumo» la barra del consumo e i piani Claude e Codex;</li>
+<li>«Integrazioni» il controllo del collegamento con gli agenti (sotto);</li>
+<li>«Terminali e finestre» quanti terminali stanno affiancati nella pagina, e in fondo la sezione «Avanzate»;</li>
+<li>«Link e browser» dove si aprono i link cliccati nei terminali (vedi il <a href="browser.html">browser di debug</a>);</li>
+<li>«Sistema» il controllo degli aggiornamenti e i suggerimenti.</li>
+</ul>
+<p>«Avanzate» è chiusa di default: un click la apre o la chiude (lo stato resta finché l'app è aperta), e una ricerca che trova un'impostazione avanzata la apre da sola. Contiene Scrollback (le righe di storico del terminale, per i terminali nuovi), che cosa invia <kbd>Shift</kbd>+<kbd>Invio</kbd>, il comando della shell (vuoto significa <code>pwsh.exe</code> se c'è, altrimenti <code>powershell.exe</code>) e i comandi di Claude Code, Codex, opencode e GitHub Copilot.</p>
+<p>In «Sistema», «Suggerimenti» (Sì o No) accende o spegne i riquadri con i consigli, e spegnerlo chiude anche quello aperto. «Mostra di nuovo i suggerimenti» (Invio o click) svuota l'elenco di quelli già visti, che ricompaiono alla prima occasione; accanto dice quanti ne risultano visti.</p>
+<h3 id="integrazioni">Integrazioni con gli agenti</h3>
+<p>La categoria «Integrazioni» controlla il collegamento tra Spritzer e gli agenti, con una sezione per Claude Code e una per Codex. Ogni riga mostra ✓ se è a posto, ✕ se manca, ⓘ se è facoltativa e non c'è. Controlla che il comando dell'agente si trovi (con la versione), che <code>spritzer.exe</code> sia nel PATH e, per Claude Code, che in <code>~/.claude/settings.json</code> ci siano la statusLine e gli hook di stato e di attesa input; poi, in una riga facoltativa, che il server MCP del browser sia registrato. Accanto alle ✕ riparabili c'è un pulsante, «Installa» per la statusLine e «Aggiungi» per gli hook: modifica <code>~/.claude/settings.json</code>, lascia un backup accanto e ripete subito il controllo. Da qui non si scollega mai niente. Un agente non installato mostra una sola riga «Non trovato» col comando configurato. I controlli si rifanno a ogni apertura della categoria. Il resto è nella guida all'<a href="agents-integration.html">integrazione con gli agenti</a>.</p>
+<h2 id="temi-e-lingua">Temi e lingua</h2>
+<p>I temi sono 43, divisi in «Scuri» e «Chiari», e tra loro c'è anche Darcula, nello stile di IntelliJ. Li scegli da un menu con anteprima: l'interfaccia cambia mentre ti sposti nell'elenco, e <kbd>Esc</kbd> ripristina quello di prima. La barra del titolo diventa chiara o scura col tema, e lo seguono anche menu, popup, conferme e browser di debug (la pagina caricata nel browser no).</p>
+<p>La lingua è italiano o inglese, si sceglie con «Lingua» e vale subito, senza riavviare. È tradotta tutta l'interfaccia, compresi il browser di debug, le annotazioni sulla pagina e i messaggi di <code>spritzer statusline</code> e <code>spritzer hook</code>.</p>
+<h2 id="grandezze">Grandezze</h2>
+<p>Le quattro grandezze stanno in «Dimensioni del testo» e valgono subito. «Testo dei terminali» (<code>font_size</code>) si cambia anche da un terminale con <kbd>Ctrl</kbd>+<kbd>=</kbd>, <kbd>Ctrl</kbd>+<kbd>-</kbd> e <kbd>Ctrl</kbd>+<kbd>0</kbd> (ripristina), e il font monospazio sta in «Aspetto». «Testo dell'editor» (<code>editor_zoom</code>) va dal 50% al 300%. «Icone dell'interfaccia» (<code>icon_scale</code>) va dall'80% al 150%: le zone cliccabili non cambiano, solo le icone. «Testo degli explorer» (<code>explorer_text_scale</code>), dall'80% al 150%, riguarda l'albero dei file, git, AGENTI e SESSIONI.</p>
+<p>Qualche dettaglio dell'interfaccia: le icone mostrano un tooltip dopo 500 ms di mouse fermo, con la scorciatoia della keymap; le liste lunghe dei menu scorrono e i titoli di gruppo non si selezionano; avvisi e conferme sono finestre col tema dell'app, non le MessageBox di Windows.</p>
+<h2 id="scorciatoie-e-keymap">Scorciatoie e keymap</h2>
+<p>I tasti si cambiano in <code>config.toml</code>, nella sezione <code>[keys]</code>: ogni azione ha un nome (per esempio <code>find-file</code>, <code>format-document</code>, <code>open-to-side</code>). I comandi del multiplexer partono dal prefisso <kbd>Ctrl</kbd>+<kbd>B</kbd>, come in tmux, seguito da un tasto:</p>
+<table>
+<thead><tr><th>Tasti dopo il prefisso</th><th>Azione</th></tr></thead>
+<tbody>
+<tr><td><kbd>%</kbd> o <kbd>|</kbd></td><td>dividi in verticale</td></tr>
+<tr><td><kbd>"</kbd> o <kbd>-</kbd></td><td>dividi in orizzontale</td></tr>
+<tr><td>frecce</td><td>sposta il fuoco</td></tr>
+<tr><td><kbd>Alt</kbd> o <kbd>Ctrl</kbd> + frecce</td><td>ridimensiona</td></tr>
+<tr><td><kbd>z</kbd>, <kbd>x</kbd>, <kbd>o</kbd></td><td>zoom, chiudi il pane, scambia</td></tr>
+<tr><td><kbd>c</kbd>, <kbd>n</kbd>, <kbd>p</kbd>, <kbd>1</kbd>-<kbd>9</kbd>, <kbd>&amp;</kbd></td><td>nuova tab, successiva, precedente, vai alla tab, chiudi la tab</td></tr>
+<tr><td><kbd>s</kbd></td><td>mostra o nasconde la sidebar</td></tr>
+<tr><td><kbd>w</kbd></td><td>scelta del workspace</td></tr>
+<tr><td><kbd>,</kbd></td><td>impostazioni</td></tr>
+<tr><td><kbd>[</kbd></td><td>copy mode</td></tr>
+<tr><td><kbd>Spazio</kbd></td><td>launcher</td></tr>
+<tr><td><kbd>u</kbd></td><td>pannello del consumo</td></tr>
+<tr><td><kbd>E</kbd>, <kbd>N</kbd></td><td>errori del browser, invia le note del browser all'agente</td></tr>
+<tr><td><kbd>?</kbd> o <kbd>F1</kbd></td><td>foglio delle scorciatoie</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td>manda <kbd>Ctrl</kbd>+<kbd>B</kbd> al terminale</td></tr>
+</tbody>
+</table>
+<p>Senza prefisso: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> cerca nel terminale, il doppio <kbd>Shift</kbd> cerca i file, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> cerca nei file, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> formatta, <kbd>Ctrl</kbd>+<kbd>W</kbd> e <kbd>Ctrl</kbd>+<kbd>Tab</kbd> gestiscono le tab dei file, <kbd>Ctrl</kbd>+<kbd>\</kbd> apre a lato. L'elenco completo, con ricerca, è nel foglio delle scorciatoie e nella guida alle <a href="shortcuts.html">scorciatoie</a>.</p>
 <h2 id="vedi-anche">Vedi anche</h2>
 <ul>
 <li><a href="shortcuts.html">Scorciatoie</a></li>
@@ -87,6 +150,7 @@
 <li><a href="workspace.html">Workspace e tab</a></li>
 </ul>
 </div>
+      </div>
     </div>
   </main>
 

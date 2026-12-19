@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Workspace e tab</title>
-  <meta name="description" content="Guida in preparazione">
+  <meta name="description" content="Workspace e tab di Spritzer: cartelle di lavoro, tab dei terminali, terminali in background, salvataggio del layout e avvio da riga di comando.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,11 +75,44 @@
     <div class="wrap">
       <div class="hero">
         <h1>Workspace e tab</h1>
-        <p class="lead">Guida in preparazione</p>
+        <p class="lead">Workspace, tab dei terminali, terminali in background, persistenza dell'ambiente e avvio da riga di comando.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="In questa pagina">
+        <details open>
+          <summary>In questa pagina</summary>
+          <ul>
+            <li><a href="#workspace">Workspace</a></li>
+            <li><a href="#impostazioni-del-workspace">Impostazioni del workspace</a></li>
+            <li><a href="#tab-dei-terminali">Tab dei terminali</a></li>
+            <li><a href="#terminali-nella-pagina-e-in-background">Terminali nella pagina e in background</a></li>
+            <li><a href="#persistenza">Persistenza</a></li>
+            <li><a href="#avvio-da-riga-di-comando">Avvio da riga di comando</a></li>
+            <li><a href="#vedi-anche">Vedi anche</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
-<p>Questa guida è in preparazione.</p>
-<p><a href="index.html">Torna all'indice delle guide</a></p>
+<p>Un workspace è una cartella di lavoro con i suoi terminali, i file aperti e il suo indice di ricerca. Nella colonna di sinistra scegli quale è attivo, la barra in alto ha una tab per ogni terminale e tutto si ritrova alla riapertura dell'app.</p>
+<figure class="shot"><img src="../../assets/shots/it/window.webp" alt="Finestra di Spritzer: a sinistra la colonna WORKSPACE col selettore di acme-shop e l'albero dei file, in alto le tab dei terminali" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>La colonna WORKSPACE a sinistra (selettore e albero dei file) e la barra delle tab in alto.</figcaption></figure>
+<h2 id="workspace">Workspace</h2>
+<p>In cima alla colonna di sinistra, sotto l'etichetta «WORKSPACE», c'è il selettore del workspace attivo (pallino di stato, nome, cartella e <code>▾</code>) e sotto l'albero dei file. Il popup dei workspace si apre dal selettore, con <kbd>Ctrl+B</kbd> <kbd>w</kbd> o da «Scegli workspace…» nel menu <code>▾</code> della barra in alto: per ogni workspace mostra pallino, nome, cartella, shell e branch, e si usa con frecce, <kbd>Invio</kbd> ed <kbd>Esc</kbd>. Percorsi e nomi troppo lunghi si accorciano con «…» all'inizio.</p>
+<p>Per crearne uno si preme <code>+</code> nell'intestazione WORKSPACE oppure si sceglie «Nuovo workspace da cartella…»: dopo la scelta della cartella il workspace esiste subito, senza terminali. Il menu <code>▾</code> offre anche «Nuovo workspace in un worktree…» per i repository git (vedi <a href="explorer.html">Explorer dei file</a>). Un workspace può restare senza terminali: chiudendo l'ultimo resta vuoto con l'invito ad aprirne uno, e il foglio SQL o l'editor si prendono tutto lo spazio. La <code>×</code> sulla riga chiude il workspace, con una conferma se un agente al suo interno sta lavorando.</p>
+<p>La colonna si comprime con <code>«</code> e si riapre con <code>»</code>; compressa mostra l'iniziale del workspace attivo col suo pallino, e un click apre la scelta. Si allarga trascinando il bordo (da 160 a 600 px, mai oltre metà finestra; la larghezza si salva come <code>sidebar_width</code>); un doppio click sul bordo la adatta al nome più lungo visibile e un secondo la riporta a 230. I nomi troncati nell'albero hanno un tooltip col nome intero.</p>
+<p>Cambiando workspace l'albero si sposta sulla nuova cartella. Le tab dei file restano al workspace che le aveva: quelle fuori dalla cartella del nuovo si chiudono (con salva, scarta o annulla se hanno modifiche) e tornando indietro si riaprono nella stessa posizione.</p>
+<h2 id="impostazioni-del-workspace">Impostazioni del workspace</h2>
+<p>L'ingranaggio sulla riga del workspace, visibile al passaggio del mouse e sul workspace attivo, apre «Impostazioni del workspace». La scheda «Editor» sceglie la codifica predefinita dei file del workspace, o «Come le impostazioni generali»; qui si ricordano anche le codifiche scelte per i singoli file (vedi <a href="editor.html">Editor</a>). Queste impostazioni si salvano in <code>layout.json</code> e mai nella cartella del progetto, quindi non sporcano il repository.</p>
+<h2 id="tab-dei-terminali">Tab dei terminali</h2>
+<p>La barra in alto ha una tab per ogni terminale del workspace attivo, con il nome dell'intestazione e il pallino di stato. <kbd>Ctrl+B</kbd> <kbd>c</kbd> ne apre una nuova, <kbd>n</kbd> e <kbd>p</kbd> passano alla successiva e alla precedente, <kbd>1</kbd>-<kbd>9</kbd> vanno alla tab col numero e <kbd>&amp;</kbd> la chiude. Le tab che non ci stanno finiscono nel menu <code>» N</code> in fondo alla barra, e la tab attiva resta sempre visibile. Le tab dei file dell'editor hanno un segno diverso da quelle dei terminali.</p>
+<h2 id="terminali-nella-pagina-e-in-background">Terminali nella pagina e in background</h2>
+<p>I terminali affiancati nella pagina sono al più 8 (da 1 a 12 nelle impostazioni), e uno nuovo entra solo se lo split lascia almeno 40 colonne per 8 righe. Oltre il limite il nuovo prende il posto di quello col focus, che passa in una tab, e la barra di stato avvisa.</p>
+<p>«–» nell'intestazione, oppure «Invia in background» nel menu dell'intestazione o della tab, toglie il terminale dalla pagina ma lo lascia in vita come tab. Un click su una tab in background scambia quel terminale con quello attivo; il menu della tab offre «Sostituisci al terminale attivo», «Mostra affiancato», «Invia in background» e «Chiudi». «Mostra i terminali in background», nel menu dell'intestazione, porta in pagina un riquadro con piccole tab per passare dall'uno all'altro. Chiudendo l'ultimo terminale della pagina entra il primo in tab.</p>
+<h2 id="persistenza">Persistenza</h2>
+<p>Workspace, tab, layout dei pane, nomi delle intestazioni, terminali in background e larghezze si salvano in <code>%APPDATA%\spritzer\layout.json</code>, con scrittura atomica. Alla riapertura workspace e layout si ricreano con processi nuovi, quindi senza lo storico dei terminali; un pane che aveva ripreso una sessione di un agente la riprende di nuovo. Chiudendo l'app con agenti al lavoro compare una conferma, nel tema dell'app, con l'elenco degli agenti: «Annulla» è il tasto predefinito.</p>
+<h2 id="avvio-da-riga-di-comando">Avvio da riga di comando</h2>
+<p>Spritzer si avvia come <code>wt.exe</code>: <code>spritzer -w &lt;cartella&gt; -t &lt;programma&gt; …</code>. <code>-w</code> (o <code>--workspace</code>) apre o riusa il workspace della cartella e lo rende attivo, e ogni <code>-w</code> comincia un nuovo gruppo. <code>-t</code> (o <code>--terminal</code>) si ripete per ogni terminale e accetta <code>pwsh</code>, <code>cmd</code>, <code>claude</code>, <code>codex</code>, <code>opencode</code>, <code>copilot</code>, <code>wsl[:distro]</code>, <code>ssh:&lt;connessione&gt;</code> o una riga di comando fra virgolette; senza <code>-w</code> vale la cartella corrente. Dopo un <code>-t</code> si possono dare <code>-d</code> (<code>--dir</code>, la cartella), <code>--title</code> (il nome) e <code>--bg</code> (in background) per quel terminale. Per esempio:</p>
+<pre><code>spritzer -w C:\progetti\app -t claude --title revisione -t pwsh --bg</code></pre>
+<p><code>-h</code> (<code>--help</code>) e <code>--version</code> stampano su stdout, e un errore di sintassi dà un messaggio senza aprire la finestra. Con Spritzer già aperto il comando va alla finestra esistente, che viene in primo piano; da chiuso l'app parte, ripristina la sessione salvata e poi applica il comando.</p>
 <h2 id="vedi-anche">Vedi anche</h2>
 <ul>
 <li><a href="terminals.html">Terminali e percorsi cliccabili</a></li>
@@ -87,6 +120,7 @@
 <li><a href="explorer.html">Explorer dei file</a></li>
 </ul>
 </div>
+      </div>
     </div>
   </main>
 

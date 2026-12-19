@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Searching files</title>
-  <meta name="description" content="Guide in progress">
+  <meta name="description" content="Find files and text in the workspace with double Shift, Find in files and the index, and jump to definitions.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,11 +75,39 @@
     <div class="wrap">
       <div class="hero">
         <h1>Searching files</h1>
-        <p class="lead">Guide in progress</p>
+        <p class="lead">Find files and text in the workspace with double Shift, Find in files and the index, and jump to definitions.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#find-file">Find file (double Shift)</a></li>
+            <li><a href="#find-in-files">Find in files</a></li>
+            <li><a href="#index">The index</a></li>
+            <li><a href="#unsaved-files">Unsaved files</a></li>
+            <li><a href="#definitions-and-usages">Definitions and usages</a></li>
+            <li><a href="#see-also">See also</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
-<p>This guide is in progress.</p>
-<p><a href="index.html">Back to the guides index</a></p>
+<p>Spritzer searches the active workspace with two tools: "Find file", which finds by name and by content, and "Find in files", which searches text with more options. Both read the workspace index, an archive of files, text and symbols that Spritzer builds on its own.</p>
+<h2 id="find-file">Find file (double Shift)</h2>
+<p>Press <kbd>Shift</kbd> twice in a row, within a third of a second and with no other key in between. A popup opens in the middle of the window and widens as you type. The command appears in the shortcuts sheet as "Find file".</p>
+<figure class="shot"><img src="../../assets/shots/en/find-file.webp" alt="Search popup with 'cart' in the field, two files found in the FILES section (cart.ts and cart.test.ts) and below it the TEXT IN FILES section with seven files and fifty results, each with its number of matches and the first line found" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>Searching for "cart": files with that name on top, text containing it below.</figcaption></figure>
+<p>The name search is fuzzy and allows skips: typing <code>FiTr</code> finds <code>file_tree.rs</code>. The popup has two sections. "FILES" shows the first 6 results, plus a "N more files…" row. "TEXT IN FILES" appears from 3 characters on and has one row per file, with the number of matches and the first line found. <kbd>Tab</kbd> switches section and <kbd>Enter</kbd> opens the file, at the first match in the case of text. The "Aa", "ab" and ".*" buttons turn on match case, whole word and regular expression, and apply to the text section.</p>
+<p>The field behaves like a text field, with copy, cut and paste. To search for a multi-line snippet, paste it or add a new line with <kbd>Shift+Enter</kbd>.</p>
+<h2 id="find-in-files">Find in files</h2>
+<p><kbd>Ctrl+Alt+F</kbd> ("Find in files", also known as "Find in Path" in other programs) searches for a substring across the whole workspace. The three options are match case (<kbd>Alt+C</kbd>), whole word (<kbd>Alt+W</kbd>) and regular expression (<kbd>Alt+R</kbd>), and they can be combined. Results arrive as the search proceeds, each with a preview of its lines.</p>
+<h2 id="index">The index</h2>
+<p>Every workspace has an index of files, text and symbols, stored in <code>.spx</code> files in the <code>%LOCALAPPDATA%\spritzer\index</code> folder. Two workspaces on the same folder share it, while a workspace's searches use only its own index. The first indexing run happens in the background and never blocks the app; after that the index updates itself when files change, and if you quit Spritzer halfway it restarts from the last checkpoint. The indexes of inactive workspaces are unloaded from memory after 10 seconds.</p>
+<p>The status bar shows progress as a percentage, with pause and resume buttons. The indicator covers any workspace, and when more than one is waiting it shows "+N queued ▾". A click opens the queue panel, which lists what is running (files done, estimated time, "resumed from checkpoint"), what is queued in the order it will start, and the workspaces that are ready and those that are unavailable. There you find the global pause, and a click on a row activates that workspace.</p>
+<p>Until the index is ready, searches still work by scanning the files directly: results are exact, only slower. With a very aggressive antivirus the first indexing of a large project can take tens of minutes.</p>
+<h2 id="unsaved-files">Unsaved files</h2>
+<p>Files with unsaved changes, temporary consoles and documents never saved are searched in memory instead of on disk. This applies to every search and to <kbd>Ctrl</kbd>+click, so you also find what you have not yet written to disk.</p>
+<h2 id="definitions-and-usages">Definitions and usages</h2>
+<p>In the editor, <kbd>Ctrl</kbd>+click on a name in a file of a language Spritzer knows jumps to its definition, or shows a popup with the usages when there is more than one. Comments and strings are excluded. In the SQL editor, <kbd>Ctrl</kbd>+click on a table does something else (see <a href="database.html">Connecting a database</a>).</p>
 <h2 id="see-also">See also</h2>
 <ul>
 <li><a href="explorer.html">The file explorer</a></li>
@@ -87,6 +115,7 @@
 <li><a href="shortcuts.html">Shortcuts</a></li>
 </ul>
 </div>
+      </div>
     </div>
   </main>
 

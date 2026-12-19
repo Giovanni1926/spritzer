@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Editor e anteprima Markdown</title>
-  <meta name="description" content="Aprire file nell'editor e seguire dall'anteprima Markdown i link a file e cartelle.">
+  <meta name="description" content="Modificare i file in tab, dividere la vista, formattare, scegliere la codifica e leggere i Markdown in anteprima.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,38 +75,53 @@
     <div class="wrap">
       <div class="hero">
         <h1>Editor e anteprima Markdown</h1>
-        <p class="lead">Aprire file nell'editor e seguire dall'anteprima Markdown i link a file e cartelle.</p>
+        <p class="lead">Modificare i file in tab, dividere la vista, formattare, scegliere la codifica e leggere i Markdown in anteprima.</p>
       </div>
       <div class="guide-layout">
       <nav class="toc" aria-label="In questa pagina">
         <details open>
           <summary>In questa pagina</summary>
           <ul>
-            <li><a href="#l-anteprima-markdown">L'anteprima Markdown</a></li>
-            <li><a href="#aprire-i-link-a-file-e-cartelle">Aprire i link a file e cartelle</a></li>
+            <li><a href="#tab-e-vista-divisa">Tab e vista divisa</a></li>
+            <li><a href="#modificare">Modificare e salvare</a></li>
+            <li><a href="#cercare-e-formattare">Cercare e formattare</a></li>
+            <li><a href="#codifiche">Codifiche</a></li>
+            <li><a href="#anteprima-markdown">Anteprima Markdown</a></li>
+            <li><a href="#immagini-e-diff">Immagini e diff</a></li>
             <li><a href="#vedi-anche">Vedi anche</a></li>
           </ul>
         </details>
       </nav>
       <div class="prose">
-<p>I file aperti dall'albero si mostrano in un pannello accanto all'explorer, senza coprire i terminali; ne trascini il bordo per allargarlo. Ogni documento è una tab con il suo nome, un ● se è modificato e un pulsante di chiusura, e aprire un file già aperto porta alla sua tab. <kbd>Ctrl+S</kbd> salva; chiudendo un file modificato scegli fra salva, scarta e annulla.</p>
-<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot in arrivo: pannello dell'editor con una tab Markdown in anteprima">Screenshot in arrivo</div></figure>
-<h2 id="l-anteprima-markdown">L'anteprima Markdown</h2>
-<p>Un file <code>.md</code> si può vedere come sorgente, come anteprima o con le due viste affiancate, con lo scorrimento sincronizzato nei due sensi. L'anteprima disegna tabelle, blocchi di codice colorati, avvisi nello stile di GitHub (<code>&gt; [!NOTE]</code>), liste di attività, immagini locali e remote e diagrammi Mermaid, e si cerca con <kbd>Ctrl+F</kbd> come l'editor.</p>
-<h2 id="aprire-i-link-a-file-e-cartelle">Aprire i link a file e cartelle</h2>
-<p>Un click su un link a un file o a una cartella esistente apre la destinazione. Il percorso può essere relativo alla cartella del file <code>.md</code> (<code>docs/guida.md</code>, anche con <code>..</code> come in <code>../LICENSE</code>), assoluto (<code>C:\progetti\app\note.txt</code>) o con <code>file://</code>; sono accettati sia <code>/</code> sia <code>\</code> e le sequenze come <code>%20</code> per gli spazi. Che cosa succede dipende da ciò che c'è in fondo al percorso:</p>
-<ul>
-<li>un file si apre in una tab dell'editor, riusando quella già aperta se c'è;</li>
-<li>un'immagine si apre nel visualizzatore;</li>
-<li>una cartella si espande e si seleziona nell'albero, se sta dentro la cartella che l'albero mostra; fuori dall'albero non succede nulla;</li>
-<li>un percorso che non esiste non fa niente, anche se il cursore diventa comunque una manina sul link.</li>
-</ul>
-<p>Un file che sta fuori dalla cartella dell'albero si apre lo stesso nell'editor, ma nell'albero non viene selezionato.</p>
-<p>Se il link ha un'ancora, come <code>altro.md#installazione</code>, il file si apre in anteprima anche se prima era aperto in modifica e la vista scorre fino al titolo indicato, con le stesse regole delle ancore interne alla pagina. Se l'ancora non esiste il file resta in cima. I link <code>http</code>, <code>https</code> e <code>mailto</code> si aprono nel browser, come sempre.</p>
+<p>I file aperti dall'explorer si mostrano nel pannello accanto all'albero, senza coprire i terminali. Lo rendi largo quanto vuoi trascinandone il bordo. Se nella pagina non ci sono terminali, l'editor prende tutto lo spazio e torna alla larghezza di prima quando ne riappare uno.</p>
+<h2 id="tab-e-vista-divisa">Tab e vista divisa</h2>
+<p>Ogni documento è una tab con il nome, un ● se è modificato e il pulsante di chiusura. I documenti sono i file di testo, le anteprime Markdown, le immagini, i diff, i file <code>.http</code> e le console REST, SOAP e SQL. Aprire un file già aperto porta alla sua tab. Il click centrale chiude la tab, e un pulsante con il segno » e il numero raccoglie quelle che non ci stanno. <kbd>Ctrl+W</kbd> chiude la tab attiva, <kbd>Ctrl+Tab</kbd> e <kbd>Ctrl+Shift+Tab</kbd> passano alla successiva e alla precedente; i tre tasti valgono solo con il pannello dell'editor attivo. Ogni tab ricorda il proprio stato (testo, cronologia di annulla, posizione, connessione e risultati SQL), anche se cambi workspace e torni.</p>
+<p>Per vedere due documenti insieme dividi il pannello in due gruppi affiancati, ognuno con le sue tab. «Apri a lato» (nel menu della tab, oppure <kbd>Ctrl+\</kbd>) sposta il documento nell'altro gruppo. Il divisore si trascina, e quando un gruppo si svuota la divisione si richiude.</p>
+<p>Una tab si può anche staccare: trascinala fuori dalla finestra, oppure scegli «Stacca in una finestra» nel suo menu, e diventa una finestra che segue il mouse. Per riattaccarla, trascina la finestra sul pannello dell'editor: le zone sinistra, destra e centro si evidenziano e rilasci in quella che vuoi. I fogli <code>.sql</code> non si staccano.</p>
+<h2 id="modificare">Modificare e salvare</h2>
+<p>La sintassi viene evidenziata secondo il tipo di file, compresi <code>.sql</code> e <code>.http</code>. <kbd>Ctrl+S</kbd> salva. Chiudendo un file modificato scegli fra salvare, scartare e annullare la chiusura.</p>
+<p><kbd>Ctrl+=</kbd>, <kbd>Ctrl+-</kbd> e <kbd>Ctrl+0</kbd> ingrandiscono, riducono e riportano alla misura normale il contenuto, quando il pannello ha la tastiera. Cambia solo il testo dei file, non l'interfaccia né i terminali, e il valore (da 50 a 300%) si salva nelle impostazioni come «Testo dell'editor». La rotella orizzontale e l'inclinazione della rotella scorrono di lato; le barre di scorrimento si trascinano e un click sulla traccia scorre di una pagina. Con <kbd>Ctrl</kbd>+click su un nome in un file di codice si salta alla definizione, o si apre l'elenco degli usi (vedi <a href="search.html#definizioni-e-usi">Ricerca nei file</a>).</p>
+<p>Il cursore lampeggiante lo disegna Spritzer, non Windows, e segue la velocità di lampeggio impostata nel sistema; se Windows chiede di non lampeggiare, resta acceso. Ogni tasto o click lo riaccende, per cui non lampeggia mentre scrivi, e dopo circa 30 secondi senza input resta fisso. Senza il focus l'editor lo mostra attenuato e fisso. Lo stesso comportamento vale per i campi a riga singola, come quelli delle impostazioni, del doppio Shift e della rinomina nell'albero. Il caret di sistema non compare mai sopra l'editor, i menu o i pannelli; resta solo come punto invisibile perché il metodo di input (IME) apra la composizione accanto al cursore.</p>
+<h2 id="cercare-e-formattare">Cercare e formattare</h2>
+<p><kbd>Ctrl+F</kbd> apre la ricerca nel file, e funziona anche nell'anteprima Markdown. Le occorrenze si evidenziano, con i pulsanti per andare alla successiva e alla precedente e il conteggio. Tre opzioni si attivano con i pulsanti o con la tastiera: parola intera (<kbd>Alt+W</kbd>), maiuscole e minuscole (<kbd>Alt+C</kbd>) ed espressione regolare (<kbd>Alt+R</kbd>). Una regex non valida viene segnalata e non blocca la ricerca. Le scelte restano da un file all'altro. La ricerca è solo di lettura: l'editor non ha una funzione di sostituzione.</p>
+<p><kbd>Ctrl+Shift+L</kbd> («Formatta il documento») formatta il documento o, se c'è una selezione, solo quella, e un solo <kbd>Ctrl+Z</kbd> annulla tutto. Supporta JSON (con commenti e numeri intatti), XML e HTML, CSS, SQL, TOML, YAML e INI (qui solo la spaziatura), Markdown (tabelle e spazi) e il corpo JSON o XML dei file <code>.http</code>. Un testo non valido non viene toccato: un messaggio indica la riga e il motivo.</p>
+<h2 id="codifiche">Codifiche</h2>
+<p>Spritzer apre e salva file UTF-8 (con o senza BOM), UTF-16 LE e BE con BOM, Windows-1250…1258 e ISO-8859-1…16, e salvando mantiene la codifica del file. All'apertura decide un BOM, se c'è; altrimenti il file è UTF-8 se è valido, e se non lo è vale la codifica predefinita, cioè quella del workspace o, in mancanza, quella generale, che senza altre scelte è Windows-1252. I file nuovi sono UTF-8 senza BOM. La codifica generale si cambia nelle impostazioni, categoria «Editor», e quella del workspace dall'ingranaggio del workspace.</p>
+<p>La barra di stato in fondo all'editor mostra la codifica del file, accanto al tipo di file, a fine riga e agli spazi di rientro. Un click sulla codifica apre «Riapri con codifica», che rilegge il file dal disco (con conferma se hai modifiche non salvate), e «Salva con codifica». La scelta si ricorda per quel file nel workspace e prevale sul rilevamento; se scegli di nuovo la codifica rilevata, il ricordo si toglie. Se un carattere non esiste nella codifica scelta, il salvataggio non avviene e la barra di stato suggerisce «Salva con codifica…» con UTF-8. Diff e anteprima usano la stessa codifica del file.</p>
+<h2 id="anteprima-markdown">Anteprima Markdown</h2>
+<p>Per i file <code>.md</code> la barra dell'editor ha tre modi: «Modifica» (il sorgente), «Anteprima» e «Affiancata», con il sorgente e l'anteprima fianco a fianco e lo scorrimento sincronizzato nei due sensi.</p>
+<figure class="shot"><img src="../../assets/shots/it/markdown-preview.webp" alt="README.md di un progetto d'esempio in anteprima: titolo, blocco di codice con i comandi di avvio, un diagramma Mermaid, una tabella di endpoint e un elenco di attività con caselle spuntate" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>Un README in anteprima, con blocco di codice, diagramma, tabella e lista di attività.</figcaption></figure>
+<p>L'anteprima disegna tabelle (con allineamento, a capo nelle celle e scorrimento orizzontale), blocchi di codice con sintassi evidenziata, citazioni, avvisi GitHub (<code>&gt; [!NOTE]</code> e simili), liste di attività, liste annidate e numerate, note a piè di pagina, testo barrato, linee, <code>&lt;details&gt;</code> con <code>&lt;summary&gt;</code>, codice in linea, link e ancore interne. Mostra immagini locali e remote, anche i badge SVG, i blocchi HTML tipici dei README (<code>&lt;p align="center"&gt;</code>, <code>&lt;a&gt;&lt;img&gt;&lt;/a&gt;</code>) e i diagrammi Mermaid. Il testo si può selezionare e copiare, celle e codice compresi, e <kbd>Ctrl+F</kbd> lo cerca.</p>
+<p>Un click su un link a un file o a una cartella esistente apre la destinazione. Il percorso può essere relativo alla cartella del file <code>.md</code> (anche con <code>..</code>), assoluto o <code>file://</code>, con <code>%20</code> e simili, e scritto con <code>/</code> o <code>\</code>. Un file si apre in una tab dell'editor, riusando quella già aperta; le immagini si aprono nel visualizzatore; una cartella si espande e si seleziona nell'albero. Se il percorso non esiste non succede niente, anche se il cursore diventa comunque una manina. Un file fuori dalla cartella dell'albero si apre ma non si seleziona, e una cartella fuori dall'albero non fa nulla.</p>
+<p>Un link come <code>file.md#ancora</code> apre il file in anteprima, anche se era aperto in modifica, e scorre fino al titolo indicato con la stessa regola delle ancore interne; se l'ancora non esiste il file resta in cima. I link <code>http(s)</code> e <code>mailto</code> si aprono nel browser.</p>
+<h2 id="immagini-e-diff">Immagini e diff</h2>
+<p>Le immagini aperte dall'albero (PNG, JPEG, GIF, WebP, BMP, ICO, SVG e altre) si adattano all'area, e si possono ingrandire e scorrere. Il ✕ le chiude. Il diff si apre dalla sezione MODIFICHE della colonna di destra (vedi <a href="explorer.html#git-e-worktree">Explorer dei file</a>): mostra il file rispetto a git, con le righe aggiunte in verde e quelle tolte in rosso, ed è in sola lettura.</p>
 <h2 id="vedi-anche">Vedi anche</h2>
 <ul>
 <li><a href="explorer.html">Explorer dei file</a></li>
 <li><a href="search.html">Ricerca nei file</a></li>
+<li><a href="api.html">Richieste API</a></li>
+<li><a href="database.html">Collegare un database</a></li>
 <li><a href="shortcuts.html">Scorciatoie</a></li>
 </ul>
 </div>

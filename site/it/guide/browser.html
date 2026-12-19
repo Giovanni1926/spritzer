@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Browser di debug</title>
-  <meta name="description" content="Guida in preparazione">
+  <meta name="description" content="Il browser dentro Spritzer per provare le interfacce web locali: barra, errori di console e rete, annotazioni per gli agenti e server MCP.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,18 +75,51 @@
     <div class="wrap">
       <div class="hero">
         <h1>Browser di debug</h1>
-        <p class="lead">Guida in preparazione</p>
+        <p class="lead">Un pannello del motore di Edge accanto ai terminali, per provare le interfacce web locali, passare gli errori all'agente e annotare la pagina.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="In questa pagina">
+        <details open>
+          <summary>In questa pagina</summary>
+          <ul>
+            <li><a href="#aprire-il-browser">Aprire il browser</a></li>
+            <li><a href="#la-barra-e-lindirizzo">La barra e l'indirizzo</a></li>
+            <li><a href="#errori-di-console-e-di-rete">Errori di console e di rete</a></li>
+            <li><a href="#annotare-la-pagina">Annotare la pagina</a></li>
+            <li><a href="#il-server-mcp">Il server MCP</a></li>
+            <li><a href="#vedi-anche">Vedi anche</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
-<p>Questa guida è in preparazione.</p>
-<p><a href="index.html">Torna all'indice delle guide</a></p>
+<p>Spritzer ha un browser di debug dentro la finestra: un pannello WebView2 (il motore di Edge) pensato per provare le interfacce web che sviluppi in locale e per farle controllare agli agenti. Si apre accanto ai terminali, non in una finestra a parte.</p>
+<figure class="shot"><img src="../../assets/shots/it/browser.webp" alt="La finestra di Spritzer con un terminale Claude Code a sinistra e il browser di debug a destra, con il pannello delle note aperto sopra una pagina di prova" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>Il browser di debug a destra del terminale, con il pannello delle note aperto.</figcaption></figure>
+<h2 id="aprire-il-browser">Aprire il browser</h2>
+<p>Il modo normale è <kbd>Ctrl</kbd>+click su un link <code>localhost</code> o <code>127.0.0.1</code> stampato in un terminale, per esempio l'indirizzo che il dev server scrive all'avvio. Il browser si apre anche da solo quando un agente lo usa attraverso il server MCP (più sotto). In <strong>Impostazioni → Generali → Link e browser</strong> la voce «Apertura dei link» decide che cosa succede ai link cliccati: «auto (localhost interno)» apre nel browser interno solo gli indirizzi locali e manda il resto al browser di sistema, «browser interno» apre tutto nel pannello, «browser di sistema» non lo apre mai. Con <kbd>Ctrl</kbd>+<kbd>B</kbd> poi <kbd>b</kbd> apri nel browser l'indirizzo che hai negli appunti.</p>
+<p>Il pannello sta a destra, i terminali a sinistra, e il divisore in mezzo si trascina: la larghezza viene ricordata (è <code>browser_width</code> in <code>config.toml</code>). Finché il browser è aperto la pagina mostra solo il terminale che ha il fuoco; gli altri diventano tab, e un click su una tab lo mette accanto al browser. La ✕ nella barra del browser lo chiude. Menu, launcher, impostazioni e pannelli dell'app restano sopra il browser, e aprire una pagina non toglie la tastiera al terminale: per riprenderla dalla pagina basta un click su Spritzer.</p>
+<h2 id="la-barra-e-lindirizzo">La barra e l'indirizzo</h2>
+<p>La barra ha, da sinistra, indietro e avanti, ricarica (che diventa «stop» mentre la pagina carica), il campo dell'indirizzo, il pulsante per annotare, gli strumenti di sviluppo, gli errori e la ✕. Una linea sotto la barra mostra il caricamento. Gli strumenti di sviluppo di Edge si aprono anche con <kbd>F12</kbd>.</p>
+<p>Per scrivere un indirizzo vai nel campo con <kbd>Ctrl</kbd>+<kbd>L</kbd> o <kbd>Alt</kbd>+<kbd>D</kbd>, oppure cliccaci: il testo si seleziona tutto, e <kbd>Esc</kbd> ripristina l'indirizzo della pagina. Se scrivi un indirizzo senza schema Spritzer aggiunge <code>http://</code> per gli indirizzi locali e <code>https://</code> per gli altri, e trasforma <code>0.0.0.0</code> e <code>[::]</code> in <code>localhost</code>, perché un browser quelli non li apre.</p>
+<p>La barra segue il tema dell'app, la pagina no: ha lo sfondo bianco di un browser normale. Se il server non risponde compare una pagina d'errore nel tema di Spritzer, con il motivo (connessione rifiutata, nome host non risolto, tempo scaduto) e un nuovo tentativo ogni due secondi, così la pagina si carica da sola appena avvii il server. «Riprova ora» salta l'attesa.</p>
+<h2 id="errori-di-console-e-di-rete">Errori di console e di rete</h2>
+<p>Spritzer raccoglie gli errori di console e di rete della pagina, tranne i 404 di <code>favicon.ico</code>. Li vedi dal pulsante degli errori nella barra del browser o con <kbd>Ctrl</kbd>+<kbd>B</kbd> poi <kbd>E</kbd>, che apre l'elenco dentro Spritzer. Con <kbd>Invio</kbd> li inoltri all'agente della shell attiva, che li riceve come testo incollato; <kbd>Esc</kbd> chiude l'elenco.</p>
+<h2 id="annotare-la-pagina">Annotare la pagina</h2>
+<p>Le annotazioni servono a dire a un agente «questo elemento qui è sbagliato» senza descriverlo a parole. Le inietta Spritzer nella pagina, quindi funzionano su qualsiasi sito e non c'è niente da installare nel progetto.</p>
+<p>Premi la matita nella barra (o <kbd>Ctrl</kbd>+<kbd>B</kbd> poi <kbd>a</kbd>) per entrare nella modalità annotazione; <kbd>Esc</kbd> ne esce. Intanto l'elemento sotto il puntatore si evidenzia con una descrizione leggibile: ruolo e nome accessibile, stato e zona della pagina. Una barra flottante offre quattro modi di scegliere, «Elemento», «Testo», «Più elementi» (si chiude con «Fine selezione» o Invio) e «Area» (si disegna un rettangolo), più un pulsante che ferma animazioni e video per annotare un fotogramma preciso.</p>
+<p>Ogni nota ha il suo testo, un tipo (fix, modifica, domanda) e una gravità (bloccante, importante, suggerimento), e sulla pagina compare un segnaposto numerato. Le note si modificano e si cancellano, e restano legate alla pagina finché non le cancelli. Per ognuna Spritzer registra l'URL, un selettore CSS che si può cercare con grep, il testo vicino, la posizione, gli stili principali e, in sviluppo, il componente React e il file sorgente; aggiunge anche uno screenshot dell'elemento o dell'area. Funziona anche dentro gli iframe dello stesso dominio e negli shadow DOM aperti.</p>
+<p>Il pannello «Note su questa pagina» è flottante e trascinabile come la barra, e Spritzer ricorda dove l'hai lasciato. Mostra l'anteprima esatta del testo Markdown che arriverà all'agente, in quattro livelli di dettaglio (Compatto, Standard, Dettagliato, Completo), e dice a quale pane andrà: il pane attivo, col suo nome. Ha due pulsanti, «Copia negli appunti» e «Invia all'agente», che incolla il testo nel pane <em>senza premere Invio</em>, così lo rileggi e lo mandi tu. Lo stesso invio parte con <kbd>Ctrl</kbd>+<kbd>B</kbd> poi <kbd>N</kbd>. Nel testo ogni nota porta il suo id.</p>
+<p>Quando l'agente ha sistemato una nota la segna come risolta e scrive una spiegazione: la nota sparisce dalla pagina, compare un avviso e la voce finisce nella sezione «Risolte» del pannello (con un pulsante per toglierla dall'elenco). Le note risolte non vengono più inviate.</p>
+<h2 id="il-server-mcp">Il server MCP</h2>
+<p><code>spritzer mcp</code> è un server MCP su stdio che permette a un agente di comandare il browser: aprire pagine e navigare, tornare indietro, ricaricare, prendere un'istantanea della pagina con i riferimenti agli elementi, cliccare, scrivere, premere tasti, fare screenshot, eseguire JavaScript, aspettare un testo o un elemento, leggere gli errori di console e di rete, leggere e risolvere le note. Mouse e tastiera sono input reali, passati dal protocollo DevTools, non eventi simulati dalla pagina. Il server si collega a Spritzer se è già aperto, altrimenti lo avvia.</p>
+<p><code>spritzer mcp install</code> lo registra in Claude Code e Codex, e anche in opencode e GitHub Copilot CLI. Se la registrazione in Claude Code non riesce (per esempio perché il server c'è già), il comando stampa la riga da eseguire a mano. Nelle impostazioni, categoria «Integrazioni», una riga dice se il server MCP del browser risulta registrato; è facoltativo e non ha un pulsante.</p>
 <h2 id="vedi-anche">Vedi anche</h2>
 <ul>
-<li><a href="agents-integration.html">Integrazione con Claude Code e Codex</a></li>
-<li><a href="api.html">Richieste API</a></li>
-<li><a href="agents.html">Agenti e colonna AGENTI</a></li>
+<li><a href="agents-integration.html">Integrazione con gli agenti</a></li>
+<li><a href="terminals.html">Terminali e percorsi cliccabili</a></li>
+<li><a href="shortcuts.html">Scorciatoie</a></li>
 </ul>
 </div>
+      </div>
     </div>
   </main>
 

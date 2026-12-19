@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Terminali e percorsi cliccabili</title>
-  <meta name="description" content="Aprire dal terminale, con Ctrl+click, i file e le cartelle di cui la shell stampa il percorso.">
+  <meta name="description" content="Terminali di Spritzer: programmi avviabili, pane, tastiera, selezione e copia, file trascinati e percorsi cliccabili.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,29 +75,48 @@
     <div class="wrap">
       <div class="hero">
         <h1>Terminali e percorsi cliccabili</h1>
-        <p class="lead">Aprire dal terminale, con Ctrl+click, i file e le cartelle di cui la shell stampa il percorso.</p>
+        <p class="lead">Aprire terminali e programmi, dividere i pane, selezionare e copiare, e aprire con Ctrl+click i percorsi che la shell stampa.</p>
       </div>
       <div class="guide-layout">
       <nav class="toc" aria-label="In questa pagina">
         <details open>
           <summary>In questa pagina</summary>
           <ul>
-            <li><a href="#che-cosa-si-apre">Che cosa si apre</a></li>
-            <li><a href="#quali-percorsi-vengono-riconosciuti">Quali percorsi vengono riconosciuti</a></li>
-            <li><a href="#quando-un-testo-ha-piu-significati">Quando un testo ha più significati</a></li>
+            <li><a href="#aprire-un-terminale">Aprire un terminale</a></li>
+            <li><a href="#pane">Pane</a></li>
+            <li><a href="#tastiera">Tastiera</a></li>
+            <li><a href="#scorrimento-selezione-e-copia">Scorrimento, selezione e copia</a></li>
+            <li><a href="#file-trascinati">File trascinati sul terminale</a></li>
+            <li><a href="#link-e-percorsi-cliccabili">Link e percorsi cliccabili</a></li>
             <li><a href="#vedi-anche">Vedi anche</a></li>
           </ul>
         </details>
       </nav>
       <div class="prose">
-<p>Ogni terminale di Spritzer è un pane con la sua shell, e quello che la shell scrive può contenere indirizzi e percorsi. Passando il mouse su un indirizzo web o su un percorso di file il testo si sottolinea e il cursore diventa una manina; <kbd>Ctrl</kbd>+click lo apre.</p>
-<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot in arrivo: percorso sottolineato nell'output di un terminale">Screenshot in arrivo</div></figure>
-<h2 id="che-cosa-si-apre">Che cosa si apre</h2>
-<p>Un percorso che porta a un file lo apre nell'editor, e se il pannello dell'editor era nascosto lo mostra. Un percorso che porta a una cartella la espande e la seleziona nell'albero dell'explorer. Se il percorso non esiste, il <kbd>Ctrl</kbd>+click non fa niente. I percorsi relativi si risolvono dalla cartella corrente del pane, che Spritzer legge dalla shell (sequenza OSC 7, la stessa con cui i pane nuovi partono nella cartella giusta), con <code>.</code> e <code>..</code> già applicati.</p>
-<h2 id="quali-percorsi-vengono-riconosciuti">Quali percorsi vengono riconosciuti</h2>
+<p>Ogni terminale di Spritzer è un pane: una shell vera (ConPTY locale) disegnata da un emulatore VT, che si divide e si dispone come in tmux. Questa guida dice come aprire un terminale, come muoversi fra i pane, come selezionare e copiare e come funzionano i percorsi cliccabili. I tasti col prefisso <kbd>Ctrl+B</kbd> sono tutti nella guida <a href="shortcuts.html">Scorciatoie</a>.</p>
+<figure class="shot"><img src="../../assets/shots/it/window.webp" alt="Finestra di Spritzer con tre terminali affiancati nella pagina (due Claude Code e un Codex), ognuno con la cornice e l'intestazione del proprio pane" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>Tre pane affiancati: l'intestazione di ognuno mostra il programma o il titolo che ha impostato.</figcaption></figure>
+<h2 id="aprire-un-terminale">Aprire un terminale</h2>
+<p>Il pulsante <code>+</code> della barra in alto apre una shell nella cartella del pane attivo. Il menu <code>▾</code> accanto offre «Nuova shell qui», con la scelta del programma, e «Nuovo workspace da cartella…»; lo stesso elenco si apre dal launcher (<kbd>Ctrl+B</kbd> <kbd>Spazio</kbd>) e dal menu dell'intestazione del pane. I programmi sono raggruppati per tipo, ognuno con la sua icona: Shell (PowerShell, Git Bash se c'è Git for Windows, WSL con la scelta della distribuzione se WSL è installato), Agenti (Claude Code, Codex, opencode, GitHub Copilot CLI), le connessioni SSH salvate, per gruppo, e la <a href="sandbox.html">Linux sandbox</a>.</p>
+<p>All'avvio Spritzer controlla quali CLI degli agenti sono installate: le mancanti restano nei menu disattivate, con la nota «non installato». I comandi usati si cambiano in <code>%APPDATA%\spritzer\config.toml</code> (per esempio <code>opencode_command</code> e <code>copilot_command</code>). Se un programma esce con un errore entro 5 secondi dall'avvio, perché per esempio <code>claude</code> è installato male, il pane non sparisce: resta con il codice di uscita e le ultime righe scritte.</p>
+<h2 id="pane">Pane</h2>
+<p>Un pane si divide in verticale o in orizzontale, e quello nuovo parte nella cartella del pane attivo. Il focus si sposta con le frecce o con un click, il ridimensionamento si fa con <kbd>Alt</kbd> o <kbd>Ctrl</kbd> più le frecce oppure trascinando i divisori, e lo stesso menu del tasto destro sull'intestazione offre split, zoom, scambia, chiudi, rinomina e «Invia in background». L'intestazione mostra che cosa sta facendo il pane (il titolo o il processo in primo piano); con un doppio click la si rinomina, e il nome scelto resta e si salva finché non lo si azzera.</p>
+<p>A destra dell'intestazione ci sono «–», che manda il terminale in background (vedi <a href="workspace.html">Workspace e tab</a>), e «×», che lo chiude: se dentro c'è un agente al lavoro, chiede conferma. Il cursore cambia con la zona: barra di testo sul terminale, manina su tab e pulsanti, frecce sui divisori.</p>
+<h2 id="tastiera">Tastiera</h2>
+<p>I tasti speciali sono codificati come in Ghostty e il protocollo tastiera kitty è rispettato. <kbd>Ctrl+S</kbd> e <kbd>Ctrl+X</kbd> arrivano ai programmi (Claude Code compreso). <kbd>Shift+Invio</kbd> va a capo senza inviare: manda <code>CSI 13;2u</code> se il programma ha attivato il protocollo kitty, altrimenti <code>ESC</code> seguito da <code>CR</code>; si cambia con <code>shift_enter</code> in <code>config.toml</code> (<code>auto</code>, <code>esc-cr</code>, <code>lf</code>, <code>cr</code>). Per mandare un vero <kbd>Ctrl+B</kbd> al programma lo si preme due volte. Per cinese, giapponese e simili, la finestra di composizione dell'IME compare sul cursore e il testo in composizione è disegnato in linea; emoji e caratteri fuori dal piano base di Unicode arrivano alla shell.</p>
+<h2 id="scorrimento-selezione-e-copia">Scorrimento, selezione e copia</h2>
+<p>Il riferimento è Windows Terminal. La rotella e <kbd>Shift+PagSu</kbd> o <kbd>Shift+PagGiù</kbd> scorrono lo storico. Si seleziona trascinando; il doppio click prende la parola, il triplo la riga, <kbd>Shift</kbd>+click estende la selezione, <kbd>Alt</kbd>+trascinamento seleziona a blocco e <kbd>Ctrl+Shift+A</kbd> seleziona tutto. I programmi che attivano il mouse reporting (Claude Code, Codex, vim) ricevono click e rotella: per selezionare lì si trascina tenendo <kbd>Shift</kbd>.</p>
+<p><kbd>Ctrl+C</kbd> copia se c'è una selezione e altrimenti invia l'interruzione al programma; <kbd>Ctrl+Shift+C</kbd> copia sempre. <kbd>Ctrl+V</kbd> e <kbd>Ctrl+Shift+V</kbd> incollano. Il tasto destro copia se c'è una selezione e altrimenti incolla. Quando è il programma a copiare (OSC 52, come fanno Claude Code, vim e tmux) il testo finisce negli appunti di Windows, mentre la lettura degli appunti richiesta dal programma viene ignorata.</p>
+<p>Il copy mode si attiva con <kbd>Ctrl+B</kbd> <kbd>[</kbd> e mostra l'indicatore COPY: ci si muove come in vi, <kbd>v</kbd> o <kbd>Spazio</kbd> comincia la selezione, <kbd>y</kbd> o <kbd>Invio</kbd> copia, <kbd>Esc</kbd> o <kbd>q</kbd> escono. Per cercare nel testo e nello storico si usa <kbd>Ctrl+Shift+F</kbd>.</p>
+<h2 id="file-trascinati">File trascinati sul terminale</h2>
+<p>Si può trascinare un file da Esplora risorse, o dall'albero dei file di Spritzer, sul pane sotto il mouse (anche se non è quello attivo). Nei terminali locali si incolla il percorso: più file sono separati da spazi e stanno fra <code>"…"</code> per cmd, PowerShell e agenti, fra <code>'…'</code> per le shell POSIX. In WSL il percorso diventa <code>/mnt/&lt;unità&gt;/…</code>; nella Linux sandbox diventa <code>/work/…</code> se il file è nella cartella montata, altrimenti compare un avviso nella barra di stato. Nei pane SSH il trascinamento non incolla niente: avvia il caricamento del file sulla macchina remota (vedi <a href="ssh.html">Connessioni SSH</a>).</p>
+<h2 id="link-e-percorsi-cliccabili">Link e percorsi cliccabili</h2>
+<p>Quello che la shell scrive può contenere indirizzi e percorsi. Passando il mouse su un indirizzo web o su un percorso di file il testo si sottolinea e il cursore diventa una manina; <kbd>Ctrl</kbd>+click lo apre. Gli indirizzi <code>localhost</code> e <code>127.0.0.1</code> si aprono nel browser di debug interno, gli altri nel browser di sistema (si cambia nelle impostazioni, vedi <a href="browser.html">Browser</a>).</p>
+<h3>Che cosa si apre</h3>
+<p>Un percorso che porta a un file lo apre nell'editor, e se il pannello dell'editor era nascosto lo mostra; se il file è già aperto riusa la sua tab. Un percorso che porta a una cartella la espande e la seleziona nell'albero dell'explorer (se è fuori dalla cartella del workspace, mostra solo il pannello). Se il percorso non esiste, il <kbd>Ctrl</kbd>+click non fa niente. I percorsi relativi si risolvono dalla cartella corrente del pane, che Spritzer legge dalla shell (sequenza OSC 7, la stessa con cui i pane nuovi partono nella cartella giusta), con <code>.</code> e <code>..</code> già applicati.</p>
+<h3>Quali percorsi vengono riconosciuti</h3>
 <p>Funzionano i percorsi assoluti di Windows (<code>C:\progetti\app\src\main.rs</code>, anche con <code>/</code>) e di rete (<code>\\server\condivisa\file.txt</code>), quelli che cominciano con <code>./</code>, <code>../</code> o <code>/</code>, e i relativi con un'estensione, come <code>src/app.rs</code> o <code>Cargo.toml</code>. Una cartella relativa va scritta con la barra finale (<code>src/entity/</code>). Un percorso con spazi è riconosciuto solo se sta fra virgolette, doppie o singole: <code>"C:\Documenti e file\note.txt"</code>. Spritzer scarta ciò che somiglia a un percorso senza esserlo, come <code>e.g</code>, i numeri di versione e i nomi di dominio (<code>esempio.com</code>).</p>
 <p>Un messaggio d'errore come <code>src/app.rs:42:7</code> è riconosciuto, ma il suffisso <code>:42:7</code> viene ignorato: il file si apre dall'inizio, non alla riga indicata.</p>
-<h2 id="quando-un-testo-ha-piu-significati">Quando un testo ha più significati</h2>
+<h3>Quando un testo ha più significati</h3>
 <p>Se la stessa parte di testo potrebbe essere più cose, vince la prima di questa lista: un link nascosto dal programma (OSC 8, come quelli di molti strumenti da riga di comando), poi un URL scritto nel testo, infine un percorso. Per questo <code>https://esempio.it/a/b.html</code> si apre nel browser e non come file.</p>
 <p>I percorsi cliccabili non funzionano nei pane WSL e SSH: lì la cartella corrente e i file stanno sull'altra macchina, e Spritzer non li raggiunge dall'albero locale.</p>
 <h2 id="vedi-anche">Vedi anche</h2>

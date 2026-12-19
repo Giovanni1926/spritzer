@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — The Linux sandbox</title>
-  <meta name="description" content="A Linux in WebAssembly inside a pane, without WSL.">
+  <meta name="description" content="Spritzer's Linux sandbox: Alpine in WebAssembly in a pane, with the pane folder on /work, local network and adjustable limits.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -83,19 +83,22 @@
           <summary>On this page</summary>
           <ul>
             <li><a href="#starting-it">Starting it</a></li>
-            <li><a href="#network-and-limits">Network and limits</a></li>
+            <li><a href="#network-and-resources">Network and resources</a></li>
+            <li><a href="#what-is-never-mounted">What is never mounted</a></li>
             <li><a href="#see-also">See also</a></li>
           </ul>
         </details>
       </nav>
       <div class="prose">
-<p>The sandbox is an Alpine Linux running in WebAssembly inside Spritzer's WebView2. It needs no WSL, Node or virtualization, but it does need the WebView2 Runtime (already present on Windows 11).</p>
+<p>The sandbox is an Alpine Linux (aarch64) running in WebAssembly inside Spritzer's WebView2, on an unkernel. It needs no WSL, Node, Deno or virtualization, only the WebView2 Runtime, which Windows 11 already has. Use it to try Linux commands or to run an agent in an environment that sees only the folder you give it.</p>
+<figure class="shot"><img src="../../assets/shots/en/sandbox.webp" alt="“Linux sandbox” pane showing the Alpine Linux startup and a listing of /work, mounted on the acme-shop folder" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>The sandbox running: the first line says which Windows folder is mounted on /work.</figcaption></figure>
 <h2 id="starting-it">Starting it</h2>
-<p>Choose "Linux sandbox" from <code>+</code>, from <code>▾</code> or from the launcher. The pane starts in the active pane's folder, mounted on <code>/work</code>: you can create, write, rename and delete files there, always inside that folder. If startup fails, the error shows in red in the pane, which closes at the first key press.</p>
-<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: pane with the Linux sandbox running">Screenshot coming soon</div></figure>
-<h2 id="network-and-limits">Network and limits</h2>
-<p>The network goes through a local server in the app, reachable only on 127.0.0.1, and can be turned off. In settings, "Linux sandbox" tab, you set memory (512 MB to 4 GB), CPUs (1 to 16), network, and what to mount on <code>/work</code>: project folders only, the pane folder, a fixed folder or nothing. With "project folders only" the home folder, its ancestors, a drive root, <code>AppData</code>, <code>.ssh</code> and system folders are never mounted, and the pane warns you when nothing is mounted. Changes apply to new sandboxes.</p>
-<p><code>$env</code> variables do not reach the sandbox: they are meant for agents.</p>
+<p>The “Linux sandbox” entry is in the <code>+</code> button, in the <code>▾</code> menu (under “New shell here”) and in the launcher (<kbd>Ctrl+B</kbd> <kbd>Space</kbd>), and it is always available. The header and the tab are named “Linux sandbox”. Boot prints no kernel log: after Alpine's welcome line you are already at the prompt.</p>
+<p>The pane's folder is mounted on <code>/work</code> and is writable: inside <code>/work</code> you can create, write, rename and delete files, but never leave that folder. If startup fails, the error appears in red in the pane, which closes on the first key you press.</p>
+<h2 id="network-and-resources">Network and resources</h2>
+<p>Network traffic goes through a local server in the app, reachable only on 127.0.0.1, and it can be turned off. The settings live in Settings (<kbd>Ctrl+,</kbd>), “Linux sandbox” tab (the <code>[sandbox]</code> section of <code>config.toml</code>), and apply to new sandboxes, not to ones already open. You set the memory (512 MB, 1, 2, 3 or 4 GB), the CPUs (1 to 16, never more than the computer's threads), the network, and the “Folder on /work”: the pane folder if it is a project, the pane folder always, a fixed folder (<code>mount_dir</code>, written in <code>config.toml</code>) or none.</p>
+<h2 id="what-is-never-mounted">What is never mounted</h2>
+<p>With “pane folder, if it is a project” Spritzer never mounts the home folder, its ancestors, a drive root, <code>AppData</code>, <code>.ssh</code> or the system folders, and the pane warns you when it mounts nothing. Files dropped on the sandbox become <code>/work/…</code> if they are inside the mounted folder; otherwise the status bar warns that the file cannot be reached. <code>$env</code> variables do not reach the sandbox: they are meant for agents (see <a href="env-variables.html">Environment variables</a>).</p>
 <h2 id="see-also">See also</h2>
 <ul>
 <li><a href="terminals.html">Terminals and clickable paths</a></li>

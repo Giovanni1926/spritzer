@@ -1,0 +1,15 @@
+@baseUrl = http://localhost:3000
+
+### Latest orders
+# @name latestOrders
+GET {{baseUrl}}/api/orders?limit=5
+Accept: application/json
+
+### Apply a discount code
+POST {{baseUrl}}/api/cart/discount
+Content-Type: application/json
+
+{
+  "cartId": "c-1042",
+  "code": "WELCOME10"
+}

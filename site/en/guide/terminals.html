@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Terminals and clickable paths</title>
-  <meta name="description" content="Opening, with Ctrl+click, the files and folders whose paths the shell prints in a terminal.">
+  <meta name="description" content="Spritzer terminals: programs you can start, panes, keyboard, selecting and copying, dropped files and clickable paths.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,29 +75,48 @@
     <div class="wrap">
       <div class="hero">
         <h1>Terminals and clickable paths</h1>
-        <p class="lead">Opening, with Ctrl+click, the files and folders whose paths the shell prints in a terminal.</p>
+        <p class="lead">Opening terminals and programs, splitting panes, selecting and copying, and opening with Ctrl+click the paths the shell prints.</p>
       </div>
       <div class="guide-layout">
       <nav class="toc" aria-label="On this page">
         <details open>
           <summary>On this page</summary>
           <ul>
-            <li><a href="#what-opens">What opens</a></li>
-            <li><a href="#which-paths-are-recognized">Which paths are recognized</a></li>
-            <li><a href="#when-a-piece-of-text-could-be-several-things">When a piece of text could be several things</a></li>
+            <li><a href="#opening-a-terminal">Opening a terminal</a></li>
+            <li><a href="#panes">Panes</a></li>
+            <li><a href="#keyboard">Keyboard</a></li>
+            <li><a href="#scrolling-selecting-and-copying">Scrolling, selecting and copying</a></li>
+            <li><a href="#dropping-files-on-a-terminal">Dropping files on a terminal</a></li>
+            <li><a href="#links-and-clickable-paths">Links and clickable paths</a></li>
             <li><a href="#see-also">See also</a></li>
           </ul>
         </details>
       </nav>
       <div class="prose">
-<p>Every Spritzer terminal is a pane with its own shell, and what the shell prints can contain web addresses and file paths. Hover over an address or a path and the text is underlined and the pointer becomes a hand; <kbd>Ctrl</kbd>+click opens it.</p>
-<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot coming: underlined path in a terminal's output">Screenshot coming</div></figure>
-<h2 id="what-opens">What opens</h2>
-<p>A path that points to a file opens it in the editor, and shows the editor panel if it was hidden. A path that points to a folder expands it and selects it in the explorer tree. If the path does not exist, <kbd>Ctrl</kbd>+click does nothing. Relative paths are resolved from the pane's current folder, which Spritzer reads from the shell (the OSC 7 sequence, the same one that lets new panes start in the right folder), with <code>.</code> and <code>..</code> already applied.</p>
-<h2 id="which-paths-are-recognized">Which paths are recognized</h2>
+<p>Every Spritzer terminal is a pane: a real shell (a local ConPTY) drawn by a VT emulator, which you split and arrange the way you would in tmux. This guide covers how to open a terminal, how to move between panes, how to select and copy, and how clickable paths work. The keys that use the <kbd>Ctrl+B</kbd> prefix are all listed in <a href="shortcuts.html">Shortcuts</a>.</p>
+<figure class="shot"><img src="../../assets/shots/en/window.webp" alt="Spritzer window with three terminals side by side in the page (two Claude Code and one Codex), each with its own pane border and header" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>Three panes side by side: each header shows the program or the title it has set.</figcaption></figure>
+<h2 id="opening-a-terminal">Opening a terminal</h2>
+<p>The <code>+</code> button in the top bar opens a shell in the active pane's folder. The <code>▾</code> menu next to it offers “New shell here”, where you pick the program, and “New workspace from folder…”; the same list opens from the launcher (<kbd>Ctrl+B</kbd> <kbd>Space</kbd>) and from the pane header menu. Programs are grouped by kind, each with its own icon: Shell (PowerShell, Git Bash if Git for Windows is installed, WSL with a choice of distribution if WSL is installed), Agents (Claude Code, Codex, opencode, GitHub Copilot CLI), the saved SSH connections, by group, and the <a href="sandbox.html">Linux sandbox</a>.</p>
+<p>At startup Spritzer checks which agent CLIs are installed. The missing ones stay in the menus, disabled, with the note “not installed”. The commands it runs can be changed in <code>%APPDATA%\spritzer\config.toml</code> (for example <code>opencode_command</code> and <code>copilot_command</code>). If a program exits with an error within 5 seconds of starting, say because <code>claude</code> is badly installed, the pane does not vanish: it stays with the exit code and the last lines the program wrote.</p>
+<h2 id="panes">Panes</h2>
+<p>A pane splits vertically or horizontally, and the new one starts in the active pane's folder. Focus moves with the arrow keys or a click, and you resize with <kbd>Alt</kbd> or <kbd>Ctrl</kbd> plus the arrows or by dragging the dividers. The right-click menu on the header offers split, zoom, swap, close, rename and “Send to background”. The header shows what the pane is doing (the title or the foreground process); double-click it to rename the pane, and the name you pick is kept and saved until you clear it.</p>
+<p>On the right of the header are “–”, which sends the terminal to the background (see <a href="workspace.html">Workspaces and tabs</a>), and “×”, which closes it and asks for confirmation if an agent inside is working. The mouse pointer changes with the area: a text bar over the terminal, a hand over tabs and buttons, arrows over the dividers.</p>
+<h2 id="keyboard">Keyboard</h2>
+<p>Special keys are encoded as in Ghostty and the kitty keyboard protocol is honored. <kbd>Ctrl+S</kbd> and <kbd>Ctrl+X</kbd> reach the programs (Claude Code included). <kbd>Shift+Enter</kbd> inserts a newline without sending: it sends <code>CSI 13;2u</code> if the program turned on the kitty protocol, and <code>ESC</code> followed by <code>CR</code> otherwise; change it with <code>shift_enter</code> in <code>config.toml</code> (<code>auto</code>, <code>esc-cr</code>, <code>lf</code>, <code>cr</code>). To send a real <kbd>Ctrl+B</kbd> to the program, press it twice. For Chinese, Japanese and similar input, the IME composition window appears at the cursor and the text being composed is drawn inline; emoji and characters outside the Unicode basic plane reach the shell.</p>
+<h2 id="scrolling-selecting-and-copying">Scrolling, selecting and copying</h2>
+<p>The reference is Windows Terminal. The wheel and <kbd>Shift+PgUp</kbd> or <kbd>Shift+PgDn</kbd> scroll the history. You select by dragging; double-click takes a word, triple-click a line, <kbd>Shift</kbd>+click extends the selection, <kbd>Alt</kbd>+drag selects a block and <kbd>Ctrl+Shift+A</kbd> selects everything. Programs that turn on mouse reporting (Claude Code, Codex, vim) receive clicks and the wheel, so to select there you drag while holding <kbd>Shift</kbd>.</p>
+<p><kbd>Ctrl+C</kbd> copies if there is a selection and otherwise sends the interrupt to the program; <kbd>Ctrl+Shift+C</kbd> always copies. <kbd>Ctrl+V</kbd> and <kbd>Ctrl+Shift+V</kbd> paste. Right-click copies if there is a selection and pastes otherwise. When the program does the copying (OSC 52, as Claude Code, vim and tmux do) the text lands in the Windows clipboard, while a program's request to read the clipboard is ignored.</p>
+<p>Copy mode starts with <kbd>Ctrl+B</kbd> <kbd>[</kbd> and shows a COPY indicator: you move as in vi, <kbd>v</kbd> or <kbd>Space</kbd> starts the selection, <kbd>y</kbd> or <kbd>Enter</kbd> copies, <kbd>Esc</kbd> or <kbd>q</kbd> leaves. To search the text and the history, use <kbd>Ctrl+Shift+F</kbd>.</p>
+<h2 id="dropping-files-on-a-terminal">Dropping files on a terminal</h2>
+<p>You can drag a file from Explorer, or from Spritzer's file tree, onto the pane under the mouse (even if it is not the active one). In local terminals the path is pasted: several files are separated by spaces and wrapped in <code>"…"</code> for cmd, PowerShell and agents, or in <code>'…'</code> for POSIX shells. In WSL the path becomes <code>/mnt/&lt;drive&gt;/…</code>; in the Linux sandbox it becomes <code>/work/…</code> if the file is inside the mounted folder, and otherwise a warning appears in the status bar. In SSH panes the drop pastes nothing: it starts uploading the file to the remote machine (see <a href="ssh.html">SSH connections</a>).</p>
+<h2 id="links-and-clickable-paths">Links and clickable paths</h2>
+<p>What the shell prints can contain addresses and paths. Hover over a web address or a file path and the text is underlined and the pointer becomes a hand; <kbd>Ctrl</kbd>+click opens it. <code>localhost</code> and <code>127.0.0.1</code> addresses open in the internal debug browser, all others in the system browser (configurable, see <a href="browser.html">Browser</a>).</p>
+<h3>What opens</h3>
+<p>A path that points to a file opens it in the editor, and shows the editor panel if it was hidden; if the file is already open, its tab is reused. A path that points to a folder expands it and selects it in the explorer tree (if it is outside the workspace folder, only the panel is shown). If the path does not exist, <kbd>Ctrl</kbd>+click does nothing. Relative paths are resolved from the pane's current folder, which Spritzer reads from the shell (the OSC 7 sequence, the same one that lets new panes start in the right folder), with <code>.</code> and <code>..</code> already applied.</p>
+<h3>Which paths are recognized</h3>
 <p>These work: absolute Windows paths (<code>C:\projects\app\src\main.rs</code>, also with <code>/</code>) and network paths (<code>\\server\share\file.txt</code>), paths starting with <code>./</code>, <code>../</code> or <code>/</code>, and relative paths with an extension, such as <code>src/app.rs</code> or <code>Cargo.toml</code>. A relative folder must be written with a trailing slash (<code>src/entity/</code>). A path with spaces is recognized only inside quotes, double or single: <code>"C:\My Documents\notes.txt"</code>. Spritzer ignores text that looks like a path but is not one, such as <code>e.g</code>, version numbers and domain names (<code>example.com</code>).</p>
 <p>An error message like <code>src/app.rs:42:7</code> is recognized, but the <code>:42:7</code> suffix is ignored: the file opens at the top, not at the line you see.</p>
-<h2 id="when-a-piece-of-text-could-be-several-things">When a piece of text could be several things</h2>
+<h3>When a piece of text could be several things</h3>
 <p>If the same text could be more than one thing, the first of this list wins: a link hidden by the program (OSC 8, as many command-line tools emit), then a URL written in the text, then a path. That is why <code>https://example.com/a/b.html</code> opens in the browser and not as a file.</p>
 <p>Clickable paths do not work in WSL and SSH panes: there the current folder and the files live on the other machine, which Spritzer cannot reach from the local tree.</p>
 <h2 id="see-also">See also</h2>

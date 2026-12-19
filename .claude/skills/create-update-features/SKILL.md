@@ -96,5 +96,7 @@ Regole:
     principali.
   - Come: quali passi e screenshot cambiano; per HTML e CSS valgono le regole del ramo «Sito
     GitHub Pages» (skill `modern-web-guidance`).
+  - Screenshot: la foglia rilancia `scripts/screenshots.ps1 -Scenes <scene>` per le scene toccate
+    e committa i `.webp` in `site/assets/shots/`.
   - Le feature interne (refactoring, prestazioni, correzioni invisibili) non la richiedono.
 - A fine lavoro mostra all'utente l'albero scritto (`Show-FeatureTree $repo`) con i link alle issue.
