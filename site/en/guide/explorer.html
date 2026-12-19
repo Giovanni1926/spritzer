@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — The file explorer</title>
-  <meta name="description" content="Opening files and folders from the tree, selecting several of them and moving or copying them together.">
+  <meta name="description" content="Open files and folders from the tree, select several at once, and move or copy them together.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,35 +75,53 @@
     <div class="wrap">
       <div class="hero">
         <h1>The file explorer</h1>
-        <p class="lead">Opening files and folders from the tree, selecting several of them and moving or copying them together.</p>
+        <p class="lead">Open files and folders from the tree, select several at once, and move or copy them together.</p>
       </div>
       <div class="guide-layout">
       <nav class="toc" aria-label="On this page">
         <details open>
           <summary>On this page</summary>
           <ul>
-            <li><a href="#selecting-several-entries">Selecting several entries</a></li>
-            <li><a href="#working-on-the-whole-set">Working on the whole set</a></li>
-            <li><a href="#dragging">Dragging</a></li>
+            <li><a href="#tree">The tree</a></li>
+            <li><a href="#multiple-selection">Multiple selection</a></li>
+            <li><a href="#create-rename-delete">Create, rename, delete</a></li>
+            <li><a href="#copy-move-drag">Copy, cut, drag</a></li>
+            <li><a href="#undo-and-redo">Undo and redo</a></li>
+            <li><a href="#git-and-worktrees">Git and worktrees</a></li>
             <li><a href="#see-also">See also</a></li>
           </ul>
         </details>
       </nav>
       <div class="prose">
-<p>The explorer is the tree of the active pane's folder, in the left column below the workspaces. A click on a file opens it in the editor when you release the button; if you drag instead, the file does not open. Right-clicking a row opens the menu with new file, new folder, rename and delete, and on empty space the same entries apply to the root.</p>
-<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot coming: file tree with several rows selected">Screenshot coming</div></figure>
-<h2 id="selecting-several-entries">Selecting several entries</h2>
-<p>A plain click selects one row. <kbd>Ctrl</kbd>+click adds a row to the selection or removes it, <kbd>Shift</kbd>+click selects every row from the last entry you touched to the one you click, upward or downward, and <kbd>Ctrl+Shift</kbd>+click adds that same range to what was already selected. While you hold a modifier, folders do not expand and files do not open in the editor: you are only choosing. <kbd>Ctrl+A</kbd> selects every visible row of the tree and <kbd>Esc</kbd> clears the selection, as does a click on the empty space below the last row. These two keys, like the ones in the next section, work when your last click was on the tree.</p>
-<h2 id="working-on-the-whole-set">Working on the whole set</h2>
-<p><kbd>Ctrl+C</kbd>, <kbd>Ctrl+X</kbd> and <kbd>Ctrl+V</kbd> copy, cut and paste the whole selection, through the Windows clipboard in file format: what you copy here pastes into File Explorer and the other way around. <kbd>Del</kbd> deletes every selected entry and asks for a single confirmation, not one per file.</p>
-<p>The right-click menu depends on where you click. On a row that is already selected, its entries act on the whole selection. On a row that is not selected they act on that row only.</p>
-<h2 id="dragging">Dragging</h2>
-<p>If you drag a selected entry, every entry in the selection moves with it into the folder you drop on (it is highlighted as you pass over it). Hold <kbd>Ctrl</kbd> and they are copied instead of moved. This is why a click on an entry that belongs to a selection does not change anything straight away: if you release without dragging, only that entry stays selected, and if you were holding <kbd>Ctrl</kbd> it is removed from the selection.</p>
+<p>The explorer is the tree of the active pane's folder (or of the workspace, if it has no terminals), in the left column below the workspaces. It is visible from the first launch. <kbd>Ctrl+B</kbd> <kbd>e</kbd> (the "Show or hide the explorer" action) hides and shows it, and Spritzer remembers the choice the next time it starts.</p>
+<figure class="shot"><img src="../../assets/shots/en/explorer-editor.webp" alt="Spritzer window with the file tree on the left, the src folder open and cart.ts selected, the file open in the editor in the middle and a PowerShell terminal on the right" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>The tree on the left with <code>cart.ts</code> selected; the file opens in the editor next to the terminal.</figcaption></figure>
+<h2 id="tree">The tree</h2>
+<p>A click expands a folder. A file opens in the editor when you release the mouse button, so dragging a file does not open it. The tree refreshes by itself when files and folders change outside Spritzer, for example because of an agent, a terminal or another program. Spritzer rereads only the folders that are visible and skips <code>.git</code>, <code>target</code> and <code>node_modules</code>.</p>
+<p>The tree header has four buttons: expand all folders, collapse all folders, reveal the open file in the tree (it expands the folders down to the active editor's file and selects it) and refresh the file tree. The text size is set in the settings, under "Explorer text".</p>
+<h2 id="multiple-selection">Multiple selection</h2>
+<p>It works like Windows Explorer. A plain click selects a single row and opens it as usual. <kbd>Ctrl</kbd>+click adds a row to the selection or removes it, <kbd>Shift</kbd>+click selects every row from the active entry to the one you click, and <kbd>Ctrl+Shift</kbd>+click adds that same range to what was already selected. With the modifier keys, folders do not open and files do not go to the editor: you are only choosing.</p>
+<p><kbd>Ctrl+A</kbd> selects all visible rows, and <kbd>Esc</kbd> clears the selection, as does a click on the empty space below the last row. These keys, and the ones in the sections below, work when your last click was in the tree, because the keyboard has to be there. Selected rows all share the same halo. Closing a folder drops what it contained from the selection, and entries deleted or renamed outside Spritzer leave it on their own.</p>
+<h2 id="create-rename-delete">Create, rename, delete</h2>
+<p>A right click on a row opens the menu with "New file…", "New folder…", "Rename…", "Delete", "Copy", "Cut" and "Paste"; on empty space the same entries apply to the root. The menu also has "New REST request…" and "New SOAP request…", which create an <code>.http</code> file (see <a href="api.html">API requests</a>).</p>
+<p>New file and new folder open a row to fill in directly in the tree: <kbd>Enter</kbd> creates, <kbd>Esc</kbd> or a click elsewhere cancels, and the name is checked before anything is created. The new file opens in the editor and the new folder expands. Renaming works the same way, with the name already selected, and the file's editor, preview and diff move to the new name.</p>
+<p>Deleting asks for confirmation, and for a folder the prompt warns that it goes away with everything inside it. If the file was open, its tab closes. <kbd>Delete</kbd> with the keyboard in the tree deletes all selected entries.</p>
+<p>With several entries selected, "Copy", "Cut" and "Delete" in the menu act on the whole selection when you right-click a selected row, and on that row alone when you do not (the selection then moves to it). Deleting several entries asks once ("Permanently delete N items?") and, if some cannot be deleted, reports all the errors in one message. Entries inside a selected folder go with it and are not counted separately. "Rename…" always applies to a single entry.</p>
+<h2 id="copy-move-drag">Copy, cut, drag</h2>
+<p><kbd>Ctrl+C</kbd>, <kbd>Ctrl+X</kbd> and <kbd>Ctrl+V</kbd> copy, cut and paste the whole selection, and the paste goes into the active entry's folder. Spritzer uses the Windows clipboard in file format, so what you copy in Windows Explorer pastes into the tree and the other way round. Pasting into the same folder creates "name - copy". If the name already exists elsewhere, you choose between "Overwrite", keeping both, or cancelling. Large copies do not freeze the interface.</p>
+<p>When you drag inside the tree, dropping on a folder (or on empty space, for the root) moves, and holding <kbd>Ctrl</kbd> copies instead. The target folder is highlighted as you pass over it, and a folder cannot be moved into itself. If you drag a selected entry, the whole selection moves and stays selected in the destination folder, and a label such as "N items" follows the mouse. If you drag an entry that is not selected, only that one is selected and moved. That is why a click without dragging on an entry that is part of a selection leaves only that entry selected, or removes it if you held <kbd>Ctrl</kbd>. Editors and previews follow the moved files.</p>
+<p>Dragging also works outside the tree. From Windows Explorer into the tree it copies the files into the folder under the mouse; from the tree to Windows Explorer or another application it copies; from the tree to a terminal, even with several entries, it behaves like files dragged from Windows (see <a href="terminals.html">Terminals and clickable paths</a>).</p>
+<h2 id="undo-and-redo">Undo and redo</h2>
+<p>With the keyboard in the tree, <kbd>Ctrl+Z</kbd> undoes the last file operation made from the tree (delete, move, copy and paste, drag) and <kbd>Ctrl+Y</kbd> or <kbd>Ctrl+Shift+Z</kbd> redoes it. Editors, previews and the tree follow the restored paths, and a message in the status bar says what was undone or redone.</p>
+<p>There is one limit to know about. Deletions and overwrites can be undone only while Spritzer stays open, because the original sits in a temporary copy that is removed when you quit. A new operation clears whatever could still have been redone.</p>
+<h2 id="git-and-worktrees">Git and worktrees</h2>
+<p>The explorer panel shows the current branch, and in the tree the modified, added, deleted and untracked files are highlighted. At the bottom of the right column, the CHANGES section lists the touched files in the style of <code>git status</code>: a click opens the read-only diff (see <a href="editor.html">Editor and Markdown preview</a>), while the same file opens normally from the tree. Untracked folders are not a single entry: the files inside them appear one by one, subfolders included, with the full relative path, while files and folders ignored by <code>.gitignore</code> do not appear. The section shows at most 8 rows and the rest scrolls; in the tree the untracked folder stays marked along with all its contents.</p>
+<p>You create a new workspace in a new worktree, with a new branch, from the ▾ menu of the workspaces, which show branch and worktree. Closing that workspace removes the worktree after you confirm; if it has uncommitted changes or untracked files, it is not removed. For workspaces, see <a href="workspace.html">Workspaces and tabs</a>.</p>
 <h2 id="see-also">See also</h2>
 <ul>
 <li><a href="editor.html">Editor and Markdown preview</a></li>
 <li><a href="search.html">Searching files</a></li>
 <li><a href="terminals.html">Terminals and clickable paths</a></li>
+<li><a href="workspace.html">Workspaces and tabs</a></li>
 </ul>
 </div>
       </div>
