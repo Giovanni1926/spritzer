@@ -133,6 +133,8 @@ struct Overlays<'a> {
     /// Foglio delle scorciatoie aperto (src/boundary/ui/shortcuts.rs).
     shortcuts: Option<&'a crate::boundary::ui::shortcuts::Sheet>,
     tip: Option<(Rect, String)>,
+    /// Riquadro del suggerimento una tantum (src/control/app/hints_glue.rs).
+    hint: Option<crate::boundary::ui::tooltip::Bubble>,
 }
 
 impl App {
@@ -154,6 +156,8 @@ impl App {
     }
 
     pub(super) fn paint(&mut self) {
+        // Il suggerimento il cui punto di ancoraggio è sparito si chiude.
+        self.hint_sync();
         // Scheda del pannello impostazioni (src/control/app/conn_editor.rs): prima dei prestiti del frame.
         let settings_view = self.paint_sync();
         let covered = self.editor_covered();
@@ -196,6 +200,7 @@ impl App {
             menu: self.menu.as_ref().map(|(m, _)| m),
             shortcuts: self.shortcuts.as_ref(),
             tip: self.tip.shown.clone(),
+            hint: self.hint_view(),
         };
         let (link_hover, ime) = (self.link_hover.as_ref(), self.ime.as_ref());
         let panes = &self.panes;
@@ -761,5 +766,9 @@ fn draw_overlays(d: &mut Draw, t: &Theme, v: &Overlays) {
     // Tooltip del pulsante sotto il mouse (src/control/app/tooltip.rs), anche sopra i menu.
     if let Some((r, text)) = &v.tip {
         crate::boundary::ui::tooltip::draw(d, t, *r, text);
+    }
+    // Suggerimento una tantum: sopra a tutto.
+    if let Some(b) = &v.hint {
+        crate::boundary::ui::tooltip::draw_bubble(d, t, b);
     }
 }
