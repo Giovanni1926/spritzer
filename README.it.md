@@ -6,13 +6,146 @@
 
 <p align="center"><a href="README.md">English</a> · Italiano</p>
 
-<p align="center"><em>Un'app desktop nativa per Windows che riunisce in una finestra terminali, agenti AI (Claude Code, Codex), editor, file explorer, SQL e SSH: leggera, in Rust, con Direct2D e niente webview per l'interfaccia.</em></p>
+Spritzer è un'app desktop per Windows per chi lavora con i terminali e con agenti AI di programmazione come Claude Code e Codex. Mette in una finestra terminali, agenti, editor, file explorer, SQL, SSH e un browser di debug, così non devi passare da cinque programmi per seguire ciò che sta facendo un agente. È scritta in Rust e disegna l'interfaccia con Direct2D, senza webview.
 
----
+<p align="center">
+  <img src="site/assets/shots/it/window.webp" alt="La finestra di Spritzer con terminali, colonna AGENTI e file explorer" width="900">
+</p>
 
-Terminali e agenti girano in pane splittabili stile tmux, raggruppati in tab e workspace con layout salvati. Intorno ci sono un editor con codifiche e anteprima Markdown, un file explorer con git e worktree, la ricerca nel workspace (doppio Shift), fogli SQL, connessioni SSH, un browser di debug pilotabile dagli agenti via MCP, una sandbox Linux, le variabili `$env` passate solo agli agenti e un pannello consumi con i limiti reali degli agenti.
+Ogni sezione qui sotto riguarda un'area dell'app e termina con i link alle pagine corrispondenti delle [guide del sito](https://giovanni1926.github.io/spritzer/it/guide/), che la spiegano passo per passo.
 
-<!-- TODO: aggiungere qui uno screenshot della finestra principale (assets/screenshot.png). -->
+## Terminali e agenti
+
+Ogni terminale è un pane con una ConPTY locale e un emulatore VT (libghostty). I pane si dividono e si dispongono come in tmux, con `Ctrl+B` come prefisso.
+
+<p align="center"><img src="site/assets/shots/it/agents.webp" alt="Terminali e agenti in pane divisi" width="800"></p>
+
+- Shell PowerShell, Git Bash e WSL, più Claude Code, Codex, opencode e GitHub Copilot CLI, dal pulsante `+` o dal launcher (`Ctrl+B Spazio`).
+- Split verticali e orizzontali, ridimensionamento, zoom, scambio e intestazioni dei pane rinominabili.
+- Tab e workspace con layout salvati, e terminali che si possono mandare in background.
+- Selezione e copia, e `Ctrl+click` sui percorsi e sui link che la shell stampa.
+- File trascinati sul terminale.
+
+Guide: [terminali](https://giovanni1926.github.io/spritzer/it/guide/terminals.html), [workspace e tab](https://giovanni1926.github.io/spritzer/it/guide/workspace.html), [integrazione con Claude Code e Codex](https://giovanni1926.github.io/spritzer/it/guide/agents-integration.html).
+
+## Colonna AGENTI e consumo
+
+Spritzer legge cosa sta facendo ogni agente e lo mostra accanto ai terminali, e legge i file locali degli agenti per mostrare quanto dei loro limiti hai usato.
+
+<p align="center"><img src="site/assets/shots/it/agents-column.webp" alt="La colonna AGENTI con agenti e subagent" width="800"></p>
+
+- Lo stato di ogni agente (al lavoro, in attesa di input, finito, bloccato) sul bordo del pane e sul pallino della tab, e la taskbar che lampeggia quando uno aspetta te.
+- Suoni per agente finito e in attesa, che si possono limitare a quando la finestra non ha il focus.
+- Una colonna con gli agenti dei terminali e, sotto ognuno, i suoi subagent letti dai transcript, con una vista di dettaglio.
+- Un elenco SESSIONI per riprendere, fare fork, rinominare e raggruppare le sessioni passate di Claude Code, Codex, opencode e GitHub Copilot CLI.
+- Un pannello consumo (`Ctrl+B u`) con i limiti delle 5 ore e settimanali di Claude Code e il consumo di Codex, opencode e Copilot CLI, una barra del consumo per il pane selezionato e la ripartizione del contesto.
+
+<p align="center"><img src="site/assets/shots/it/usage.webp" alt="Il pannello consumo" width="800"></p>
+
+Guide: [agenti e colonna AGENTI](https://giovanni1926.github.io/spritzer/it/guide/agents.html), [pannello consumo](https://giovanni1926.github.io/spritzer/it/guide/usage.html).
+
+## Explorer ed editor
+
+<p align="center"><img src="site/assets/shots/it/explorer-editor.webp" alt="Il file explorer accanto all'editor" width="800"></p>
+
+- Un albero di file che si aggiorna quando agenti o altri programmi cambiano i file, con selezione multipla, trascinamento, copia, taglia e incolla.
+- Stato git e worktree nell'explorer.
+- Tab dei file, vista divisa e finestre staccate, cerca e sostituisci, formattazione e scelta della codifica.
+- Anteprima Markdown, visualizzatori di immagini e diff.
+
+<p align="center"><img src="site/assets/shots/it/markdown-preview.webp" alt="Un file Markdown in anteprima" width="800"></p>
+
+Guide: [explorer dei file](https://giovanni1926.github.io/spritzer/it/guide/explorer.html), [editor e anteprima Markdown](https://giovanni1926.github.io/spritzer/it/guide/editor.html).
+
+## Ricerca
+
+Ogni workspace ha un indice di file, testo e simboli che si aggiorna da solo. Finché non è pronto le ricerche funzionano lo stesso con una scansione diretta, solo più lenta.
+
+<p align="center"><img src="site/assets/shots/it/find-file.webp" alt="Il popup Cerca file aperto con il doppio Shift" width="800"></p>
+
+- Cerca file per nome, anche approssimato, con il doppio Shift.
+- Cerca nei file, anche in quelli non salvati.
+- Definizioni e usi con `Ctrl+click`.
+
+Guida: [ricerca nei file](https://giovanni1926.github.io/spritzer/it/guide/search.html).
+
+## SQL e `spritzer-sql`
+
+Query da fogli `.sql` o console momentanee su SQL Server, PostgreSQL, MySQL/MariaDB, Oracle, Snowflake, Databricks, SQLite e ODBC generico.
+
+<p align="center"><img src="site/assets/shots/it/sql.webp" alt="Un foglio SQL con i risultati" width="800"></p>
+
+- Connessioni salvate con pulsante di prova; le password stanno nella Gestione credenziali di Windows e mai in `config.toml`.
+- Connessioni in sola lettura e colorate, che chiedono conferma prima delle istruzioni che modificano i dati.
+- Un explorer del database e un pannello dei risultati.
+- `spritzer-sql`, un comando da lanciare in PowerShell per una connessione, e un server MCP con cui gli agenti possono interrogarla. Le modifiche da CLI e MCP restano disattivate finché non le consenti per ogni connessione.
+
+Guida: [collegare un database](https://giovanni1926.github.io/spritzer/it/guide/database.html).
+
+## Richieste API
+
+Scrivi chiamate REST e SOAP come file `.http` del progetto, nel formato dei client REST di VS Code e JetBrains.
+
+<p align="center"><img src="site/assets/shots/it/api.webp" alt="Una richiesta .http con la risposta" width="800"></p>
+
+- Una vista a modulo e una vista sorgente dello stesso file, con variabili, ambienti da `http-client.env.json` e autenticazione Basic e Bearer.
+- SOAP 1.1 e 1.2 con importazione del WSDL.
+- Stato, tempo, dimensione e corpo formattato per la risposta.
+
+Guida: [richieste API](https://giovanni1926.github.io/spritzer/it/guide/api.html).
+
+## SSH
+
+<p align="center"><img src="site/assets/shots/it/ssh.webp" alt="Connessioni SSH salvate" width="800"></p>
+
+- Connessioni salvate che si aprono come terminali con l'`ssh` di OpenSSH per Windows, con file di chiave, `ProxyJump` e opzioni `-o`.
+- Gli host di `~/.ssh/config` possono comparire come connessioni.
+- I file trascinati su un pane SSH vengono caricati.
+- Password e passphrase non si salvano mai.
+
+Guida: [connessioni SSH](https://giovanni1926.github.io/spritzer/it/guide/ssh.html).
+
+## Browser di debug via MCP
+
+Un pannello WebView2 (il motore di Edge) accanto ai terminali, per provare le interfacce web locali. Gli agenti possono pilotarlo via MCP.
+
+<p align="center"><img src="site/assets/shots/it/browser.webp" alt="Il browser di debug accanto a un terminale" width="800"></p>
+
+- Si apre con `Ctrl+click` su un link `localhost` nel terminale.
+- Errori di console e di rete, che puoi inoltrare all'agente della shell attiva.
+- Annotazioni sugli elementi della pagina, con selettore, testo vicino, stili e screenshot, passate a un agente come Markdown.
+
+Guida: [browser di debug](https://giovanni1926.github.io/spritzer/it/guide/browser.html).
+
+## Sandbox Linux
+
+Un Linux in WebAssembly dentro un pane, senza WSL. La sua rete passa da un server Wisp locale su 127.0.0.1.
+
+<p align="center"><img src="site/assets/shots/it/sandbox.webp" alt="La sandbox Linux in un pane" width="800"></p>
+
+Guida: [la sandbox Linux](https://giovanni1926.github.io/spritzer/it/guide/sandbox.html).
+
+## Variabili `$env` per gli agenti
+
+Imposta variabili come `ANTHROPIC_MODEL` in modo che le ricevano solo gli agenti e non le tue shell, con profili e segreti.
+
+<p align="center"><img src="site/assets/shots/it/env.webp" alt="Profili di variabili d'ambiente per gli agenti" width="800"></p>
+
+Guida: [variabili per gli agenti](https://giovanni1926.github.io/spritzer/it/guide/env-variables.html).
+
+## Impostazioni e primo avvio
+
+<p align="center"><img src="site/assets/shots/it/settings.webp" alt="Il pannello delle impostazioni" width="800"></p>
+
+- Impostazioni (`Ctrl+,`) per tema, lingua, grandezze, integrazioni con Claude Code e Codex e scorciatoie.
+- Un riquadro di primo avvio per aprire una cartella o avviare Claude Code o Codex, e suggerimenti la prima volta che incontri una funzione.
+- Un foglio delle scorciatoie su `F1`.
+
+<p align="center"><img src="site/assets/shots/it/first-run.webp" alt="La schermata di primo avvio" width="800"></p>
+
+<p align="center"><img src="site/assets/shots/it/shortcuts.webp" alt="Il foglio delle scorciatoie" width="800"></p>
+
+Guide: [aspetto e impostazioni](https://giovanni1926.github.io/spritzer/it/guide/appearance.html), [scorciatoie](https://giovanni1926.github.io/spritzer/it/guide/shortcuts.html), [primi passi](https://giovanni1926.github.io/spritzer/it/guide/getting-started.html).
 
 ## Installazione
 
@@ -44,15 +177,16 @@ powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\spritzer\un
 powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\spritzer\uninstall.ps1" -Purge   # cancella anche %APPDATA%\spritzer e %LOCALAPPDATA%\spritzer
 ```
 
+La [guida all'installazione](https://giovanni1926.github.io/spritzer/it/guide/installation.html) spiega anche gli aggiornamenti e dove finiscono impostazioni e dati.
+
 ## Primi passi
 
 1. Avvia Spritzer e premi «Apri una cartella», oppure «Avvia Claude Code» o «Avvia Codex», nel riquadro del primo avvio.
-2. Dividi il pane con `Ctrl+B` poi `%` o `"`; `Ctrl+B Spazio` apre il launcher con shell, agenti, connessioni SSH e sandbox Linux.
-3. `F1` apre il foglio delle scorciatoie, `Ctrl+,` le impostazioni.
+2. Dividi il pane con `Ctrl+B` poi `%` o `"`. `Ctrl+B Spazio` apre il launcher con shell, agenti, connessioni SSH e sandbox Linux.
+3. Guarda la colonna AGENTI e la barra del consumo mentre l'agente lavora, e premi `Ctrl+B u` per il pannello consumo completo.
+4. `F1` apre il foglio delle scorciatoie, `Ctrl+,` le impostazioni.
 
-Le guide complete (SQL, SSH, `$env`, sandbox, integrazione con Claude Code e Codex) sono sul
-[sito](https://giovanni1926.github.io/spritzer/it/) e in
-[site/it/guide/](site/it/guide/index.html).
+La [guida ai primi passi](https://giovanni1926.github.io/spritzer/it/guide/getting-started.html) ripercorre gli stessi passi con più dettaglio.
 
 ## Privacy
 
@@ -81,16 +215,13 @@ Linux e BusyBox sotto GPL-2.0: i loro sorgenti sono allegati a ogni release.
 
 I prerequisiti sono in [deps.md](deps.md).
 
-## Sito (GitHub Pages)
-
-Il sito è nella cartella `site/` e viene pubblicato dal workflow `.github/workflows/pages.yml` a
-ogni push su `main` che modifica `site/`. Per pubblicarlo su un fork va attivato a mano una volta:
-Settings → Pages → Source: **GitHub Actions**.
-
 ## Documentazione
 
-- [features/FEATURES.md](features/FEATURES.md): feature da fare (albero per dipendenze)
-- [features/IMPLEMENTED-FEATURES.md](features/IMPLEMENTED-FEATURES.md): feature implementate
-- [docs/ARCHITETTURA.md](docs/ARCHITETTURA.md): struttura del progetto, livelli Entity-Boundary-Control, scelte architetturali e tecnologiche, piano, stato e storico delle decisioni
-- [docs/kb/](docs/kb/README.md): cosa fa Spritzer, area per area (knowledge base funzionale)
-- [docs/studi/](docs/studi/): studi e approfondimenti
+Se usi l'app, parti dalle [guide del sito](https://giovanni1926.github.io/spritzer/it/guide/), una pagina per area.
+
+Se contribuisci, questi documenti sono in italiano:
+
+- [Issue con label `feature`](https://github.com/Giovanni1926/spritzer/issues?q=label%3Afeature): feature da fare e fatte, come albero di sub-issue. [features/FEATURES.md](features/FEATURES.md) e [features/IMPLEMENTED-FEATURES.md](features/IMPLEMENTED-FEATURES.md) sono l'archivio di prima della migrazione su GitHub.
+- [docs/kb/](docs/kb/README.md): cosa fa Spritzer, area per area (knowledge base funzionale).
+- [docs/ARCHITETTURA.md](docs/ARCHITETTURA.md): struttura del progetto, livelli Entity-Boundary-Control, scelte architetturali e tecnologiche, piano, stato e storico delle decisioni.
+- [docs/studi/](docs/studi/): studi e approfondimenti.
