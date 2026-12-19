@@ -11,8 +11,6 @@
 //! - Claude Code: statusLine e hook di spritzer in `~/.claude/settings.json`;
 //! - server MCP del browser per l'agente (facoltativo).
 
-#![allow(dead_code)] // id, nomi e stato sono usati dalla categoria «Integrazioni» (#31)
-
 use serde_json::Value;
 
 /// Agente i cui collegamenti con spritzer vengono controllati.

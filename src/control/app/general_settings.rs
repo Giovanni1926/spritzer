@@ -21,11 +21,12 @@
 use super::conn_editor::{ConnUi, Page};
 use super::{App, EXPLORER_SCALE_MAX, EXPLORER_SCALE_MIN, EXPLORER_SCALE_STEP, ICON_SCALE_MAX, ICON_SCALE_MIN, ICON_SCALE_STEP, MenuCtx, apply_theme_to, host_threads};
 use crate::boundary::platform::sound;
-use crate::boundary::system::usage;
+use crate::boundary::system::{integrations, usage};
 use crate::boundary::ui::conn_list::{self, Row};
-use crate::boundary::ui::form::{Field, Id, Item, Kind, Section};
+use crate::boundary::ui::form::{Button, Field, Id, Item, Kind, Section, Style, Tone};
 use crate::boundary::ui::menu::MenuItem;
-use crate::entity::config::ShiftEnter;
+use crate::entity::config::{Config, ShiftEnter};
+use crate::entity::integrations::{Agent, Check, Fix, State, What};
 use crate::entity::i18n::{self, fill, tr};
 use crate::entity::sandbox::{MEMORY_CHOICES, MAX_CPUS, MountMode};
 use crate::entity::text::encoding::Encoding;
@@ -46,8 +47,6 @@ pub(super) enum Setting {
     UsageBar,
     ClaudePlan,
     CodexPlan,
-    LinkStatusLine,
-    LinkHook,
     LinkRouting,
     MaxPanes,
     Language,
@@ -69,7 +68,7 @@ pub(super) enum Setting {
 
 use Setting as S;
 
-const ALL: [Setting; 31] = [
+const ALL: [Setting; 29] = [
     S::Theme,
     S::Font,
     S::TerminalText,
@@ -82,8 +81,6 @@ const ALL: [Setting; 31] = [
     S::UsageBar,
     S::ClaudePlan,
     S::CodexPlan,
-    S::LinkStatusLine,
-    S::LinkHook,
     S::LinkRouting,
     S::MaxPanes,
     S::Language,
@@ -131,8 +128,6 @@ impl Setting {
             S::UsageBar => "Barra consumo agenti",
             S::ClaudePlan => "Piano Claude",
             S::CodexPlan => "Piano Codex",
-            S::LinkStatusLine => "Collega Claude Code (statusLine)",
-            S::LinkHook => "Collega Claude Code (hook attesa input)",
             S::LinkRouting => "Apertura dei link",
             S::MaxPanes => "Terminali affiancati nella pagina",
             S::Language => "Lingua",
@@ -159,6 +154,12 @@ impl Setting {
     }
 }
 
+/// Nome della categoria «Integrazioni»: ha una checklist al posto delle impostazioni.
+const INTEGRATIONS: &str = "Integrazioni";
+/// Pulsanti di riparazione della checklist (fuori dagli id delle impostazioni).
+const B_FIX_STATUSLINE: Id = 500;
+const B_FIX_HOOK: Id = 501;
+
 /// Categoria dell'elenco a sinistra: nome, icona, descrizione, impostazioni (e quelle avanzate,
 /// raccolte in fondo nella sezione ripiegabile «Avanzate»).
 struct Category {
@@ -179,7 +180,7 @@ const TERMINAL_ADVANCED: [Setting; 7] = [
     S::CopilotCommand,
 ];
 
-const GENERAL: [Category; 8] = [
+const GENERAL: [Category; 9] = [
     Category { name: "Aspetto", icon: "◐", about: "Tema, font e lingua dell'interfaccia", settings: &[S::Theme, S::Font, S::Language], advanced: &[] },
     Category {
         name: "Dimensioni del testo",
@@ -193,8 +194,15 @@ const GENERAL: [Category; 8] = [
     Category {
         name: "Agenti e consumo",
         icon: "◔",
-        about: "Barra del consumo, piani e collegamento con Claude Code",
-        settings: &[S::UsageBar, S::ClaudePlan, S::CodexPlan, S::LinkStatusLine, S::LinkHook],
+        about: "Barra del consumo e piani degli abbonamenti",
+        settings: &[S::UsageBar, S::ClaudePlan, S::CodexPlan],
+        advanced: &[],
+    },
+    Category {
+        name: INTEGRATIONS,
+        icon: "⇄",
+        about: "Controlla e ripara il collegamento con gli agenti (Claude Code, Codex)",
+        settings: &[],
         advanced: &[],
     },
     Category {
@@ -250,6 +258,51 @@ impl App {
         }
         ui.in_form = false;
         self.general_open_for_search(p);
+        self.integrations_refresh(p);
+    }
+
+    /// Se la categoria scelta è «Integrazioni», rifà i controlli (in background).
+    pub(super) fn integrations_refresh(&self, p: Page) {
+        let cats = categories(p);
+        if cats.get(self.cui(p).list.sel).is_some_and(is_integrations) {
+            recheck(&self.config);
+        }
+    }
+
+    /// Pulsante «Installa»/«Aggiungi» della checklist: ripara e rifà il controllo.
+    pub(super) fn general_button(&mut self, id: Id) {
+        let Some(fix) = fix_of_button(id) else { return };
+        self.status_msg = self.repair(fix);
+        recheck(&self.config);
+    }
+
+    /// Esegue la riparazione con le funzioni di collegamento esistenti (`statusline::toggle`,
+    /// `hook::toggle`). Il pulsante è già la conferma: si arma e si conferma in un colpo solo, ma
+    /// solo se il collegamento non c'è (mai scollegare da qui).
+    fn repair(&mut self, fix: Fix) -> String {
+        use crate::boundary::cli::{hook, statusline};
+        let Some(path) = statusline::claude_settings_path() else { return tr("USERPROFILE non impostato").to_string() };
+        match fix {
+            Fix::StatusLine => {
+                if statusline::link_state(&path) == statusline::LinkState::Linked {
+                    return tr("statusLine già collegata").to_string();
+                }
+                self.usage.link_pending = None;
+                statusline::toggle(&mut self.config, &mut self.usage.link_pending);
+                let msg = statusline::toggle(&mut self.config, &mut self.usage.link_pending);
+                self.general_saved(S::UsageBar);
+                msg
+            }
+            Fix::Hook => {
+                if hook::link_state(&path) == statusline::LinkState::Linked {
+                    return tr("Hook già collegati").to_string();
+                }
+                self.hook_link_pending = None;
+                hook::toggle(&mut self.hook_link_pending);
+                hook::toggle(&mut self.hook_link_pending)
+            }
+            Fix::Mcp => tr("La registrazione del server MCP si fa a mano").to_string(),
+        }
     }
 
     /// Categorie che contengono la ricerca (nel nome, nella descrizione, in quello o nell'aiuto
@@ -263,7 +316,11 @@ impl App {
             .map(|(i, c)| Row::Item {
                 key: i,
                 label: tr(c.name).to_string(),
-                sub: c.settings.iter().map(|s| tr(short_label(*s))).collect::<Vec<_>>().join(", "),
+                sub: if is_integrations(c) {
+                    Agent::ALL.iter().map(|a| a.label()).collect::<Vec<_>>().join(", ")
+                } else {
+                    c.settings.iter().map(|s| tr(short_label(*s))).collect::<Vec<_>>().join(", ")
+                },
                 swatch: None,
                 icon: c.icon,
                 badge: None,
@@ -300,7 +357,6 @@ impl App {
     fn general_help(&self, s: Setting) -> String {
         match s {
             S::Theme => tr(if self.theme.is_dark() { "tema scuro · l'elenco mostra l'anteprima mentre ti sposti" } else { "tema chiaro · l'elenco mostra l'anteprima mentre ti sposti" }).to_string(),
-            S::LinkStatusLine | S::LinkHook => tr("Invio o click due volte: modifica ~/.claude/settings.json").to_string(),
             S::Font => tr("font monospazio dei terminali e dell'editor").to_string(),
             S::EditorEncoding => tr("Per i file senza BOM che non sono UTF-8 valido").to_string(),
             S::SoundOnlyUnfocused => tr("No = suona sempre, anche se stai guardando l'agente").to_string(),
@@ -320,6 +376,10 @@ impl App {
         let cats = categories(p);
         let Some(c) = cats.get(self.cui(p).list.sel).or(cats.first()) else { return Vec::new() };
         let mut v = vec![Item::Title { text: tr(c.name).to_string(), sub: tr(c.about).to_string(), swatch: None }];
+        if is_integrations(c) {
+            v.extend(check_items(integrations::checks().as_deref()));
+            return v;
+        }
         v.extend(c.settings.iter().map(|&s| Item::Field(self.general_field(s))));
         if !c.advanced.is_empty() {
             let key = advanced_key(c);
@@ -407,8 +467,6 @@ impl App {
             },
             S::ClaudePlan => usage::plan_label(usage::Agent::Claude, &c.claude_plan).to_string(),
             S::CodexPlan => usage::plan_label(usage::Agent::Codex, &c.codex_plan).to_string(),
-            S::LinkStatusLine => tr_owned(&crate::boundary::cli::statusline::row_value(self.usage.link_pending)),
-            S::LinkHook => tr_owned(&crate::boundary::cli::hook::row_value(self.hook_link_pending)),
             S::LinkRouting => tr(routing_label(&c.link_routing)).to_string(),
             S::MaxPanes => fill("{} (gli altri in tab)", &[&c.max_panes.max(1).to_string()]),
             S::Language => i18n::lang().label().to_string(),
@@ -613,8 +671,6 @@ impl App {
             }
             S::ClaudePlan => self.config.claude_plan = usage::next_plan(usage::Agent::Claude, &self.config.claude_plan, delta),
             S::CodexPlan => self.config.codex_plan = usage::next_plan(usage::Agent::Codex, &self.config.codex_plan, delta),
-            S::LinkStatusLine => self.status_msg = crate::boundary::cli::statusline::toggle(&mut self.config, &mut self.usage.link_pending),
-            S::LinkHook => self.status_msg = crate::boundary::cli::hook::toggle(&mut self.hook_link_pending),
             S::LinkRouting => {
                 let all = ["auto", "internal", "external"];
                 let i = all.iter().position(|v| *v == self.config.link_routing).unwrap_or(0);
@@ -739,6 +795,76 @@ fn find_theme(name: &str) -> Option<&'static Theme> {
     theme::THEMES.iter().find(|t| t.name == name)
 }
 
+fn is_integrations(c: &Category) -> bool {
+    c.name == INTEGRATIONS
+}
+
+/// Rifà i controlli delle integrazioni (l'esito arriva con `Wake::Integrations`).
+fn recheck(config: &Config) {
+    integrations::refresh(config);
+}
+
+fn button_of_fix(fix: Fix) -> Option<(Id, &'static str)> {
+    match fix {
+        Fix::StatusLine => Some((B_FIX_STATUSLINE, "Installa")),
+        Fix::Hook => Some((B_FIX_HOOK, "Aggiungi")),
+        Fix::Mcp => None,
+    }
+}
+
+fn fix_of_button(id: Id) -> Option<Fix> {
+    [Fix::StatusLine, Fix::Hook].into_iter().find(|f| button_of_fix(*f).is_some_and(|(b, _)| b == id))
+}
+
+/// Testo di una riga della checklist (la nota mostra già ✓, ✕ o ⓘ secondo il tono).
+fn check_text(c: &Check) -> String {
+    let ok = c.state == State::Ok;
+    match c.what {
+        What::Command if ok && c.detail.is_empty() => tr("Comando trovato").to_string(),
+        What::Command if ok => fill("Comando trovato · versione {}", &[&c.detail]),
+        What::Command => fill("Non trovato: {}", &[&c.detail]),
+        What::SpritzerPath if ok => tr("spritzer.exe è nel PATH").to_string(),
+        What::SpritzerPath => tr("spritzer.exe non è nel PATH: gli agenti non possono richiamarlo").to_string(),
+        What::StatusLine if ok => tr("statusLine collegata (limiti di consumo)").to_string(),
+        What::StatusLine => tr("statusLine non collegata: i limiti di consumo non arrivano").to_string(),
+        What::Hooks if ok => tr("Hook collegati (stato e attesa input)").to_string(),
+        What::Hooks => tr("Hook non collegati: lo stato dell'agente non arriva").to_string(),
+        What::Mcp if ok => tr("Server MCP del browser registrato").to_string(),
+        What::Mcp => tr("Server MCP del browser non registrato (facoltativo)").to_string(),
+    }
+}
+
+/// Righe della checklist: una sezione per agente, per ogni controllo una nota col tono
+/// (✓ `Ok`, ✕ `Err`, ⓘ `Muted` per il facoltativo assente) e, solo sulle ✕ riparabili, il
+/// pulsante di riparazione. `None`: controlli non ancora finiti.
+fn check_items(checks: Option<&[Check]>) -> Vec<Item> {
+    let Some(checks) = checks else {
+        return vec![Item::Note { text: tr("Controllo in corso…").to_string(), tone: Tone::Busy, copy: None }];
+    };
+    let mut v = Vec::new();
+    for agent in Agent::ALL {
+        let rows: Vec<&Check> = checks.iter().filter(|c| c.agent == agent).collect();
+        if rows.is_empty() {
+            continue;
+        }
+        v.push(Item::Section(Section::from(agent.label())));
+        for c in rows {
+            let tone = match c.state {
+                State::Ok => Tone::Ok,
+                State::Missing => Tone::Err,
+                State::Optional => Tone::Muted,
+            };
+            v.push(Item::Note { text: check_text(c), tone, copy: None });
+            if c.state == State::Missing
+                && let Some((id, label)) = c.fix.and_then(button_of_fix)
+            {
+                v.push(Item::Buttons(vec![Button::new(id, tr(label), Style::Primary)]));
+            }
+        }
+    }
+    v
+}
+
 /// Chiave della sezione «Avanzate» di una categoria (stato aperto/chiuso ricordato per schermata).
 fn advanced_key(c: &Category) -> String {
     format!("{}::avanzate", c.name)
@@ -794,8 +920,6 @@ fn short_label(s: Setting) -> &'static str {
         S::SoundBlocked => "Attesa input",
         S::SoundOnlyUnfocused => "Solo se non guardi",
         S::UsageBar => "Barra consumo",
-        S::LinkStatusLine => "statusLine",
-        S::LinkHook => "Hook",
         S::MaxPanes => "Terminali affiancati",
         S::EditorEncoding => "Codifica",
         S::Scrollback => "Scrollback",
@@ -885,5 +1009,90 @@ mod tests {
         assert!(conn_list::matches("scrollback", &refs));
         assert!(!conn_list::matches("inesistente", &refs));
         assert_eq!(advanced_key(&c), "Terminali e finestre::avanzate");
+    }
+
+    fn chk(agent: Agent, what: What, state: State, fix: Option<Fix>, detail: &str) -> Check {
+        Check { agent, what, state, fix, detail: detail.into() }
+    }
+
+    fn buttons(items: &[Item]) -> Vec<Id> {
+        items
+            .iter()
+            .filter_map(|it| if let Item::Buttons(bs) = it { Some(bs.iter().map(|b| b.id).collect::<Vec<_>>()) } else { None })
+            .flatten()
+            .collect()
+    }
+
+    fn tones(items: &[Item]) -> Vec<Tone> {
+        items.iter().filter_map(|it| if let Item::Note { tone, .. } = it { Some(*tone) } else { None }).collect()
+    }
+
+    #[test]
+    fn checklist_rows_follow_state_and_button_only_on_missing() {
+        let checks = vec![
+            chk(Agent::Claude, What::Command, State::Ok, None, "2.1.341"),
+            chk(Agent::Claude, What::SpritzerPath, State::Missing, None, ""),
+            chk(Agent::Claude, What::StatusLine, State::Missing, Some(Fix::StatusLine), ""),
+            chk(Agent::Claude, What::Hooks, State::Ok, Some(Fix::Hook), ""),
+            chk(Agent::Claude, What::Mcp, State::Optional, Some(Fix::Mcp), ""),
+        ];
+        let items = check_items(Some(&checks));
+        assert!(matches!(&items[0], Item::Section(s) if s.title == "Claude Code"));
+        assert_eq!(tones(&items), [Tone::Ok, Tone::Err, Tone::Err, Tone::Ok, Tone::Muted]);
+        // Pulsante solo sulla statusLine mancante: non su ✓, né su –, né su ✗ senza riparazione.
+        assert_eq!(buttons(&items), [B_FIX_STATUSLINE]);
+        // Il pulsante segue la nota della riga a cui si riferisce.
+        let pos = items.iter().position(|it| matches!(it, Item::Buttons(_))).unwrap();
+        assert!(matches!(&items[pos - 1], Item::Note { text, tone: Tone::Err, .. } if text.contains("statusLine")));
+
+        let hooks_missing = vec![chk(Agent::Claude, What::Hooks, State::Missing, Some(Fix::Hook), "")];
+        assert_eq!(buttons(&check_items(Some(&hooks_missing))), [B_FIX_HOOK]);
+    }
+
+    #[test]
+    fn missing_agent_is_a_single_row_with_its_command_and_sections_are_per_agent() {
+        let checks = vec![
+            chk(Agent::Claude, What::Command, State::Missing, None, "claude --continue"),
+            chk(Agent::Codex, What::Command, State::Ok, None, "0.44.0"),
+            chk(Agent::Codex, What::SpritzerPath, State::Ok, None, ""),
+        ];
+        let items = check_items(Some(&checks));
+        let sections: Vec<&str> = items.iter().filter_map(|it| if let Item::Section(s) = it { Some(s.title.as_str()) } else { None }).collect();
+        assert_eq!(sections, ["Claude Code", "Codex"]);
+        assert!(matches!(&items[1], Item::Note { text, tone: Tone::Err, .. } if text == "Non trovato: claude --continue"));
+        assert!(matches!(&items[2], Item::Section(_)), "una sola riga per l'agente non installato");
+        assert!(buttons(&items).is_empty());
+    }
+
+    #[test]
+    fn checklist_waits_for_the_first_result() {
+        let items = check_items(None);
+        assert_eq!(items.len(), 1);
+        assert_eq!(tones(&items), [Tone::Busy]);
+    }
+
+    #[test]
+    fn repair_buttons_map_to_fixes() {
+        assert_eq!(fix_of_button(B_FIX_STATUSLINE), Some(Fix::StatusLine));
+        assert_eq!(fix_of_button(B_FIX_HOOK), Some(Fix::Hook));
+        assert_eq!(fix_of_button(1), None);
+        assert_eq!(button_of_fix(Fix::Mcp), None);
+        // Gli id dei pulsanti non coincidono con quelli delle impostazioni.
+        assert!(ALL.iter().all(|s| s.id() != B_FIX_STATUSLINE && s.id() != B_FIX_HOOK));
+    }
+
+    #[test]
+    fn integrations_category_exists_once_and_has_no_settings() {
+        let c: Vec<&Category> = GENERAL.iter().filter(|c| is_integrations(c)).collect();
+        assert_eq!(c.len(), 1);
+        assert!(c[0].settings.is_empty() && c[0].advanced.is_empty());
+    }
+
+    #[test]
+    fn repair_requests_a_new_check() {
+        // Nei test il thread dei controlli non c'è: la richiesta resta «in corso».
+        assert!(!integrations::is_running());
+        recheck(&Config::default());
+        assert!(integrations::is_running());
     }
 }

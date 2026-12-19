@@ -247,7 +247,8 @@ impl App {
             return;
         }
         match p {
-            Page::General | Page::Sandbox | Page::Workspace => {}
+            Page::General => self.general_button(id),
+            Page::Sandbox | Page::Workspace => {}
             Page::Ssh => self.ssh_button(id),
             Page::Sql => self.sql_button(id),
         }
@@ -263,6 +264,7 @@ impl App {
         }
         if p.general() {
             self.general_open_for_search(p);
+            self.integrations_refresh(p);
         }
     }
 
