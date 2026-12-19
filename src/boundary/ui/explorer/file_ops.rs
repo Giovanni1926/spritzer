@@ -73,9 +73,12 @@ impl Explorer {
 
     // ---------- appunti ----------
 
-    /// Mette negli appunti `path` (copiato o tagliato).
-    pub(super) fn copy_to_clipboard(&mut self, path: &Path, cut: bool) {
-        if !clipboard::set_files(&[path.to_path_buf()], cut) {
+    /// Mette negli appunti `paths` (copiati o tagliati), in formato file di Windows.
+    pub(super) fn copy_to_clipboard(&mut self, paths: &[PathBuf], cut: bool) {
+        if paths.is_empty() {
+            return;
+        }
+        if !clipboard::set_files(paths, cut) {
             message(self.win, self.theme, "Appunti non disponibili.", MessageKind::Warning);
         }
     }
@@ -87,8 +90,9 @@ impl Explorer {
         self.transfer(&paths, dir, cut);
     }
 
-    /// Tasti dell'albero con la tastiera sull'albero: Ctrl+C / Ctrl+X / Ctrl+V, Ctrl+A (seleziona
-    /// tutto), Esc (svuota la selezione). `None` = non è per l'albero.
+    /// Tasti dell'albero con la tastiera sull'albero: Ctrl+C / Ctrl+X (tutta la selezione),
+    /// Ctrl+V, Ctrl+A (seleziona tutto), Esc (svuota la selezione), Canc (elimina la selezione).
+    /// `None` = non è per l'albero.
     pub(super) fn tree_shortcut(&mut self, vk: u16) -> Option<bool> {
         if !self.tree_focus || !self.visible || self.creating.is_some() || self.renaming.is_some() || mods().alt {
             return None;
@@ -99,6 +103,11 @@ impl Explorer {
                 self.tree.clear_selection();
                 return Some(true);
             }
+            if vk == 0x2E && self.tree.selection_len() > 0 {
+                let paths = rules::top_level(&self.tree.selection());
+                self.delete_entries(&paths);
+                return Some(true);
+            }
             return None;
         }
         match vk {
@@ -107,8 +116,11 @@ impl Explorer {
                 Some(true)
             }
             0x43 | 0x58 => {
-                let p = self.tree.active()?.to_path_buf();
-                self.copy_to_clipboard(&p, vk == 0x58);
+                let paths = rules::top_level(&self.tree.selection());
+                if paths.is_empty() {
+                    return None;
+                }
+                self.copy_to_clipboard(&paths, vk == 0x58);
                 Some(true)
             }
             0x56 => {
@@ -131,8 +143,12 @@ impl Explorer {
     pub(super) fn clipboard_menu_action(&mut self, target: &ContextTarget, id: u32) {
         match (id, target) {
             (7 | 8, ContextTarget::Row { path, .. }) => {
-                self.tree.select_path(path);
-                self.copy_to_clipboard(path, id == 8);
+                // Su una riga selezionata: tutta la selezione; altrimenti la riga, che si seleziona.
+                let paths = rules::acting_on(&self.tree.selection(), path);
+                if !self.tree.is_selected(path) {
+                    self.tree.select_path(path);
+                }
+                self.copy_to_clipboard(&paths, id == 8);
             }
             (9, t) => {
                 let dir = match t {
@@ -453,6 +469,31 @@ mod tests {
         ex.creating = None;
         // Click nel vuoto dell'albero: nessuna selezione.
         assert!(ex.click(l.x + 20.0, l.y + l.h - 5.0));
+        assert!(ex.tree.selection().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Eliminazione di più voci (dopo la conferma): cartella con il contenuto e file; la tab del
+    /// file eliminato si chiude, le voci eliminate escono dalla selezione.
+    #[test]
+    fn remove_entries_deletes_selection_and_closes_tabs() {
+        let (dir, mut ex) = setup("del");
+        std::fs::write(dir.join("d").join("in.txt"), "x").unwrap();
+        std::fs::write(dir.join("b.txt"), "b").unwrap();
+        ex.tree.refresh();
+        ex.open(&dir.join("b.txt"));
+        assert!(ex.document_path().is_some());
+        ex.tree.expand_path(&dir.join("d"));
+        // Righe: d, in.txt, a.txt, b.txt; tutte selezionate tranne a.txt.
+        ex.tree.select_all();
+        ex.tree.toggle_selected(2);
+        let paths = rules::top_level(&ex.tree.selection());
+        assert_eq!(paths, vec![dir.join("d"), dir.join("b.txt")], "in.txt va con la sua cartella");
+        assert_eq!(rules::delete_question(&paths, Path::is_dir).unwrap(), "Eliminare definitivamente 2 elementi?\nLe cartelle si eliminano con tutto quello che contengono.");
+        let keys = paths.iter().map(|p| ex.keys_inside(p)).collect();
+        ex.remove_entries(&paths, keys);
+        assert!(!dir.join("d").exists() && !dir.join("b.txt").exists() && dir.join("a.txt").is_file());
+        assert!(ex.document_path().is_none(), "l'editor del file eliminato si chiude");
         assert!(ex.tree.selection().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
