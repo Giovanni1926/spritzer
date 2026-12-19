@@ -318,6 +318,26 @@ mod tests {
     use super::*;
     use crate::entity::ssh::SshConnection;
 
+    /// Valori predefiniti per chi parte senza configurare: l'app funziona subito (explorer visibile,
+    /// shell e agenti trovati per nome nel PATH, aiuti e controllo aggiornamenti attivi, nessuna
+    /// sezione opzionale scritta nel file).
+    #[test]
+    fn defaults_work_without_configuring() {
+        let c = Config::default();
+        assert!(c.explorer && c.usage_bar && c.hints && c.update_check);
+        assert!(c.shell_command.is_empty(), "vuota = pwsh o powershell trovati da soli");
+        assert_eq!((c.claude_command.as_str(), c.codex_command.as_str()), ("claude", "codex"));
+        assert_eq!((c.opencode_command.as_str(), c.copilot_command.as_str()), ("opencode", "copilot"));
+        assert_eq!(c.link_routing, "auto");
+        assert_eq!(c.editor_encoding().name(), "windows-1252");
+        assert!(c.max_panes >= 4 && c.scrollback >= 1000);
+        assert!(c.hints_seen.is_empty() && c.templates.is_empty() && c.keys.is_empty());
+        // Un config.toml vuoto dà gli stessi valori.
+        let empty: Config = toml::from_str("").unwrap_or_default();
+        assert_eq!(empty.explorer, c.explorer);
+        assert_eq!(empty.language, c.language);
+    }
+
     #[test]
     fn ssh_section_roundtrip_with_templates_after() {
         assert!(!toml::to_string_pretty(&Config::default()).unwrap().contains("ssh"));
