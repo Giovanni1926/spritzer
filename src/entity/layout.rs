@@ -264,6 +264,21 @@ impl Layout {
         swap_ids(&mut self.root, a, b);
         true
     }
+
+    /// Scambia di posto i terminali `a` e `b` della pagina: split e proporzioni restano,
+    /// cambiano solo i terminali nelle foglie. False (nulla cambia) se `a == b`, se uno dei
+    /// due non è in pagina, con un solo pane o con un pane in zoom.
+    pub fn swap_panes(&mut self, a: PaneId, b: PaneId) -> bool {
+        if a == b || self.zoomed {
+            return false;
+        }
+        let panes = self.panes();
+        if panes.len() < 2 || !panes.contains(&a) || !panes.contains(&b) {
+            return false;
+        }
+        swap_ids(&mut self.root, a, b);
+        true
+    }
 }
 
 fn overlap(a: f32, al: f32, b: f32, bl: f32) -> bool {
@@ -604,6 +619,56 @@ mod tests {
         let json = serde_json::to_string(&l).unwrap();
         let back: Layout = serde_json::from_str(&json).unwrap();
         assert_eq!(back, l);
+    }
+
+    #[test]
+    fn swap_panes_keeps_splits_and_moves_terminals() {
+        let mut l = three();
+        let before = l.rects(AREA, 0.0);
+        let rect_of = |rects: &[(PaneId, Rect)], id: PaneId| rects.iter().find(|(p, _)| *p == id).unwrap().1;
+        // [P1 | [P2 / P3]]: P1 e P3 si scambiano, P2 resta dove era.
+        assert!(l.swap_panes(P1, P3));
+        assert_eq!(l.panes(), vec![P3, P2, P1]);
+        let after = l.rects(AREA, 0.0);
+        assert_eq!(rect_of(&after, P1), rect_of(&before, P3));
+        assert_eq!(rect_of(&after, P3), rect_of(&before, P1));
+        assert_eq!(rect_of(&after, P2), rect_of(&before, P2));
+        // Le stesse foglie e gli stessi split: tornare indietro ripristina tutto.
+        assert!(l.swap_panes(P3, P1));
+        assert_eq!(l.panes(), vec![P1, P2, P3]);
+        assert_eq!(l.rects(AREA, 0.0), before);
+        // Anche a cavallo di split annidati e con dimensioni cambiate.
+        l.set_ratio(&[], 0.3);
+        let before = l.rects(AREA, 0.0);
+        assert!(l.swap_panes(P1, P2));
+        assert_eq!(l.panes(), vec![P2, P1, P3]);
+        let after = l.rects(AREA, 0.0);
+        assert_eq!(rect_of(&after, P2), rect_of(&before, P1));
+        assert_eq!(rect_of(&after, P1), rect_of(&before, P2));
+    }
+
+    #[test]
+    fn swap_panes_ignores_same_missing_single_or_zoomed() {
+        // a == b: nulla cambia.
+        let mut l = three();
+        let before = l.clone();
+        assert!(!l.swap_panes(P1, P1));
+        assert_eq!(l, before);
+        // Id inesistente: nulla cambia (e l'id esistente non viene rinominato).
+        assert!(!l.swap_panes(P1, PaneId(99)));
+        assert!(!l.swap_panes(PaneId(98), P1));
+        assert_eq!(l, before);
+        // Un solo pane.
+        let mut single = Layout::new(P1);
+        assert!(!single.swap_panes(P1, P2));
+        assert_eq!(single.panes(), vec![P1]);
+        // Pane in zoom: non si scambia.
+        let mut zoomed = three();
+        zoomed.toggle_zoom();
+        let before = zoomed.clone();
+        assert!(!zoomed.swap_panes(P1, P2));
+        assert_eq!(zoomed, before);
+        assert_eq!(zoomed.panes(), vec![P1, P2, P3]);
     }
 
     /// Più alto che largo: impilati; più largo o quadrato: affiancati.
