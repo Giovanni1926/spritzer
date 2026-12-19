@@ -56,7 +56,8 @@ sandbox.
   profilo attivo («$env 3», «$env dev») e un pallino arancione se ci sono agenti da riavviare.
 - Senza variabili (né comuni né del profilo attivo) il popover spiega «Variabili passate solo agli
   agenti, non alle shell.», offre un esempio cliccabile `ANTHROPIC_MODEL=…` che compila il campo
-  riga e il pulsante «Importa .env».
+  riga e il pulsante «Importa .env»; l'intestazione «COMUNI» con il `+` resta per aggiungere una
+  variabile.
 - Il popover ha la tendina del profilo (nessuno, profili con nome: nuovo, rinomina, elimina) e la
   tabella nome / valore / destinatario (tutti o un agente) / segreto / attiva, con `+` e `×`.
   Nomi duplicati o non validi in rosso.

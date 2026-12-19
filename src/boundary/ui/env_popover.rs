@@ -214,7 +214,7 @@ impl Popover {
     pub fn layout(&self, v: &View, anchor: Rect, bounds: (f32, f32), measure: &dyn Fn(&str) -> f32) -> Layout {
         let all = v.entries();
         let empty_state = v.is_empty();
-        let table_fixed = if empty_state { EMPTY_H } else { COLS_H };
+        let table_fixed = if empty_state { ROW_H + EMPTY_H } else { COLS_H };
         let fixed = TITLE_H + PROFILE_H + table_fixed + LINE_H + BTNS_H + MSG_H + PAD;
         let top = anchor.y + anchor.h + 2.0;
         let room = (bounds.1 - top - 8.0 - fixed).max(ROW_H * 3.0);
@@ -231,13 +231,15 @@ impl Popover {
         let mut empty = None;
         let mut example = None;
         let rows = if empty_state {
+            let header = (Entry::Header(Scope::Common), Rect::new(ix, y, W - 2.0 * PAD, ROW_H));
+            y += ROW_H;
             let er = Rect::new(ix, y, W - 2.0 * PAD, EMPTY_H);
             let prefix_w = measure(tr("Esempio:")) + 8.0;
             let ew = measure(tr(EXAMPLE_TEXT)) + 16.0;
             example = Some(Rect::new(er.x + 2.0 + prefix_w, er.y + 34.0, ew, BTN_H));
             empty = Some(er);
             y += EMPTY_H + 6.0;
-            Vec::new()
+            vec![header]
         } else {
             y += COLS_H;
             let rows = all[scroll..scroll + shown]
@@ -278,9 +280,6 @@ impl Popover {
         }
         if l.example.is_some_and(|r| r.contains(x, y)) {
             return Some(Hit::Example);
-        }
-        if l.empty.is_some() {
-            return Some(Hit::Inside);
         }
         for (e, r) in &l.rows {
             if !r.contains(x, y) {
@@ -586,7 +585,11 @@ mod tests {
         let empty = view(&[], None);
         assert!(empty.is_empty());
         let l = p.layout(&empty, anchor, (1200.0, 800.0), &|s| s.len() as f32 * 7.0);
-        assert!(l.empty.is_some() && l.rows.is_empty());
+        assert!(l.empty.is_some());
+        assert_eq!(l.rows.len(), 1);
+        assert_eq!(l.rows[0].0, Entry::Header(Scope::Common));
+        let header = l.rows[0].1;
+        assert_eq!(p.hit(&l, &empty, header.x + header.w - 8.0, header.y + 5.0), Some(Hit::Add(Scope::Common)));
         let ex = l.example.expect("esempio cliccabile");
         assert_eq!(p.hit(&l, &empty, ex.x + 2.0, ex.y + 2.0), Some(Hit::Example));
         assert_eq!(p.hit(&l, &empty, l.line.x + 2.0, l.line.y + 2.0), Some(Hit::Line));
