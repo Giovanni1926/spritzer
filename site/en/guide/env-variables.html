@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spritzer — Variables for agents</title>
+  <meta name="description" content="Passing ANTHROPIC_MODEL and the like to agents only, with profiles and secrets.">
+  <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="../index.html">
+        <img src="../../assets/spritzer-256.png" alt="" width="32" height="32">
+        <span>Spritzer</span>
+      </a>
+      <nav class="site-nav" aria-label="Main menu">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Guides</a>
+        <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a>
+        <a href="https://github.com/Giovanni1926/spritzer">GitHub</a>
+      </nav>
+      <nav class="lang-switch" aria-label="Language">
+        <span class="lang-current" aria-current="true">EN</span>
+        <a href="../../it/guide/env-variables.html" lang="it" hreflang="it">IT</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap">
+      <div class="hero">
+        <h1>Variables for agents</h1>
+        <p class="lead">Passing ANTHROPIC_MODEL and the like to agents only, with profiles and secrets.</p>
+      </div>
+      <div class="prose">
+<p>The variables behind the <strong>$env</strong> button are passed only to agent panes (resumed ones too), never to shells or to the Linux sandbox. They are handy for choosing a model or an endpoint without touching your system environment.</p>
+<h2>Adding a variable</h2>
+<p>The "$env" button is in the tab bar, next to the usage one. It shows the number of active variables, or the name of the active profile, and an orange dot when some agents need a restart. The popover has a table with name, value, target (all agents or just one), secret and active. Or type everything on one line in the field at the top, IntelliJ style, and press <kbd>Enter</kbd>:</p>
+<pre><code>ANTHROPIC_MODEL=claude-sonnet-5-5;API_TIMEOUT_MS=60000</code></pre>
+<p>Use <code>\;</code> and <code>\\</code> for a literal semicolon or backslash. "Import .env" reads a <code>.env</code> file, including <code>export</code>, comments and quotes, and "Copy as line" does the opposite without the secret values.</p>
+<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: $env popover with the variables table">Screenshot coming soon</div></figure>
+<h2>Profiles and secrets</h2>
+<p>A profile is a named set of variables (say <code>dev</code>). The active one wins over the common variables, and Spritzer's variables win over system ones; <code>${VAR}</code> in a value expands an existing variable, so <code>PATH=C:\tools;${PATH}</code> works. Secret variables are stored in <code>config.toml</code> encrypted with DPAPI: opened by another user or on another machine they cannot be decrypted, so they stay in the list, disabled and flagged.</p>
+<h2>Restarting agents</h2>
+<p>On Windows the environment of a running process cannot be changed, so an agent that started with different variables shows as "needs restart". Restarting reopens it in the same pane and resumes its session. "Restart all" in the popover skips agents that are working and tells you how many; the orange ⟳ in the pane header restarts only that one (with a confirmation if it is working).</p>
+</div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p>© 2026 Giovanni Balzano · <a href="https://github.com/Giovanni1926/spritzer/blob/main/LICENSE">Apache 2.0 license</a></p>
+      <p><a href="https://github.com/Giovanni1926/spritzer">Source on GitHub</a> · <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></p>
+    </div>
+  </footer>
+</body>
+</html>
