@@ -1127,6 +1127,11 @@ impl Preview {
         md_link::resolve(&self.base, link).map(Follow::Local)
     }
 
+    /// Scorre all'ancora `anchor` (come un link `#ancora`); se non esiste non fa nulla.
+    pub fn scroll_to_anchor(&mut self, anchor: &str) {
+        self.follow(&format!("#{anchor}"));
+    }
+
     /// Doppio click: seleziona la parola.
     pub fn double_click(&mut self, x: f32, y: f32) {
         if let Some((i, off)) = self.hit(x, y) {
