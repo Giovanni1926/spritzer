@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Variables for agents</title>
-  <meta name="description" content="Passing ANTHROPIC_MODEL and the like to agents only, with profiles and secrets.">
+  <meta name="description" content="Pass ANTHROPIC_MODEL and similar variables only to agents, with profiles and secrets.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,7 +75,7 @@
     <div class="wrap">
       <div class="hero">
         <h1>Variables for agents</h1>
-        <p class="lead">Passing ANTHROPIC_MODEL and the like to agents only, with profiles and secrets.</p>
+        <p class="lead">Pass ANTHROPIC_MODEL and similar variables only to agents, with profiles and secrets.</p>
       </div>
       <div class="guide-layout">
       <nav class="toc" aria-label="On this page">
@@ -90,16 +90,18 @@
         </details>
       </nav>
       <div class="prose">
-<p>The variables behind the <strong>$env</strong> button are passed only to agent panes (resumed ones too), never to shells or to the Linux sandbox. They are handy for choosing a model or an endpoint without touching your system environment.</p>
 <h2 id="adding-a-variable">Adding a variable</h2>
-<p>The "$env" button is in the tab bar, next to the usage one. It shows the number of active variables, or the name of the active profile, and an orange dot when some agents need a restart. The popover has a table with name, value, target (all agents or just one), secret and active. Or type everything on one line in the field at the top, IntelliJ style, and press <kbd>Enter</kbd>:</p>
+<p>The variables behind the <strong>$env</strong> button are passed only to agent panes (including resumed ones), never to shells or the Linux sandbox. They are useful, for example, to pick a model or an endpoint without touching the system environment.</p>
+<p>The “$env” button sits in the tab bar next to ◔. It shows the number of active variables (<code>$env 3</code>) or the name of the active profile (<code>$env dev</code>), and an orange dot when some agents need a restart. The “Agent environment variables” popover has a table with name, value, target (all agents or just one), secret and on, with <kbd>+</kbd> to add a row and <kbd>×</kbd> to remove it; a duplicate or invalid name turns red. When there are no variables the popover explains “Variables passed only to agents, not to shells.” and offers an <code>ANTHROPIC_MODEL=…</code> example you can click to fill the line field.</p>
+<p>The “Line” field, at the bottom and IntelliJ-style, takes everything at once; <kbd>Enter</kbd> splits it into table rows:</p>
 <pre><code>ANTHROPIC_MODEL=claude-sonnet-5-5;API_TIMEOUT_MS=60000</code></pre>
-<p>Use <code>\;</code> and <code>\\</code> for a literal semicolon or backslash. "Import .env" reads a <code>.env</code> file, including <code>export</code>, comments and quotes, and "Copy as line" does the opposite without the secret values.</p>
-<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: $env popover with the variables table">Screenshot coming soon</div></figure>
+<p>For a literal semicolon or backslash write <code>\;</code> and <code>\\</code>. “Import .env” reads a <code>.env</code> file (with <code>export</code>, comments and quotes too) and tells you how many variables it added, updated or skipped. “Copy as line” does the opposite and leaves secret values out.</p>
+<figure class="shot"><img src="../../assets/shots/en/env.webp" alt="The Agent environment variables popover with the dev profile: shared variables (ANTHROPIC_MODEL, SHOP_DB, NODE_OPTIONS, secret STRIPE_API_KEY) and profile ones (PORT, LOG_LEVEL), the Line field and the Copy as line and Import .env buttons." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>The “$env” popover with the “dev” profile: ANTHROPIC_MODEL goes only to Claude, STRIPE_API_KEY is a secret.</figcaption></figure>
 <h2 id="profiles-and-secrets">Profiles and secrets</h2>
-<p>A profile is a named set of variables (say <code>dev</code>). The active one wins over the common variables, and Spritzer's variables win over system ones; <code>${VAR}</code> in a value expands an existing variable, so <code>PATH=C:\tools;${PATH}</code> works. Secret variables are stored in <code>config.toml</code> encrypted with DPAPI: opened by another user or on another machine they cannot be decrypted, so they stay in the list, disabled and flagged.</p>
+<p>A profile is a named set of variables, for example <code>dev</code>. The “Profile” dropdown at the top of the popover switches the active profile (or “none (shared only)”) and lets you create, rename and delete profiles; the variables under “SHARED (all profiles)” always apply. When a name appears in both, the active profile wins, and Spritzer's variables win over the system's. <code>${VAR}</code> in a value expands an existing variable, so <code>PATH=C:\tools;${PATH}</code> works.</p>
+<p>Tick “Secret” for keys and tokens: the value is shown masked, stays out of “Copy as line” and is saved in <code>config.toml</code> encrypted with Windows DPAPI. That is why a secret can only be decrypted by the same user on the same machine; opened elsewhere, the variable stays in the list, switched off and flagged “cannot be decrypted: enter it again”.</p>
 <h2 id="restarting-agents">Restarting agents</h2>
-<p>On Windows the environment of a running process cannot be changed, so an agent that started with different variables shows as "needs restart". Restarting reopens it in the same pane and resumes its session. "Restart all" in the popover skips agents that are working and tells you how many; the orange ⟳ in the pane header restarts only that one (with a confirmation if it is working).</p>
+<p>On Windows the environment of a running process cannot be changed, so an agent that started with different variables than the current ones is flagged “to restart”. The orange ⟳ icon in the pane header restarts it: it reopens it in the same pane, resuming its session (or the latest one in the folder if the id cannot be found), asking for confirmation if it is working. “Restart all” in the popover does the same for every one, skips the agents at work and tells you how many it skipped; those stay flagged for another try.</p>
 <h2 id="see-also">See also</h2>
 <ul>
 <li><a href="agents.html">Agents and the AGENTS column</a></li>
