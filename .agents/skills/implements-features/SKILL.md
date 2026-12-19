@@ -112,6 +112,8 @@ scrive sempre Claude Opus, quello di una easy/medium sempre DeepSeek Flash.
    Se una prova fallisce, correggi e riprova: una feature che non passa la tua verifica non va in
    review. Se qualcosa non si può verificare da solo e non è interfaccia (serve un account, un
    servizio esterno, hardware), dillo nel riepilogo come limite e segnalalo all'utente.
+   Le foglie «Guide aggiornate per …» rilanciano `scripts/screenshots.ps1 -Scenes <scene>` per le
+   scene toccate e committano i `.webp` rigenerati.
 7. A implementazione compilata e verificata, **subito**:
    `Complete-Feature $repo N -Comment "<riepilogo>"`. Il riepilogo dice branch e commit, scelte
    fatte, **cosa hai verificato** (test scritti e prove da shell, con l'esito), i limiti noti e,

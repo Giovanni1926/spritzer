@@ -1,0 +1,735 @@
+﻿<#
+.SYNOPSIS
+  Screenshot di Spritzer per il sito e il README, in un profilo isolato con un workspace demo.
+
+.DESCRIPTION
+  Per ogni lingua e scena: crea un profilo finto (APPDATA, LOCALAPPDATA, USERPROFILE, TEMP del
+  processo figlio puntati in una cartella temporanea montata con `subst` su un'unità libera, così i
+  percorsi a schermo sono tipo `W:\acme-shop`), scrive config.toml e layout.json della scena, avvia
+  spritzer.exe, porta la finestra a 1600x1000 logici, la mette nello stato giusto (tasti e click con
+  SendInput solo se è in primo piano, finto agente con `spritzer hook`, MCP del browser) e la cattura
+  con PrintWindow. Le immagini vanno in site/assets/shots/<lingua>/<scena>.webp (cwebp, vedi deps.md).
+  Chiude solo l'istanza che ha avviato (per PID) e cancella la cartella temporanea.
+
+  Durante l'esecuzione la finestra demo prende il fuoco più volte: non scrivere nel frattempo.
+
+.EXAMPLE
+  .\scripts\screenshots.ps1
+  .\scripts\screenshots.ps1 -Scenes sql,api -Lang en
+#>
+param(
+    # Scene da rifare (default: tutte). Nomi fissi: vedi $AllScenes.
+    [string[]]$Scenes,
+    [ValidateSet('it', 'en')]
+    [string[]]$Lang = @('it', 'en'),
+    # spritzer.exe da usare (default: build release del worktree in CARGO_TARGET_DIR o C:\dev\target\<worktree>).
+    [string]$Exe,
+    [ValidateRange(1, 100)]
+    [int]$Quality = 80,
+    # Lascia la cartella temporanea e i PNG (per capire una scena che non torna).
+    [switch]$KeepTemp
+)
+
+# Elenco delle scene, in ordine. I nomi sono fissi: il sito e le guide li usano.
+$AllScenes = @(
+    'window',           # finestra intera: explorer, editor, pane divisi con agenti
+    'agents',           # pane con agenti in stati diversi (bordi colorati)
+    'agents-column',    # colonna AGENTI con i subagent e il dettaglio di uno
+    'usage',            # pannello consumo
+    'explorer-editor',  # albero dei file ed editor
+    'markdown-preview', # anteprima Markdown del README
+    'find-file',        # Cerca file (doppio Shift) con risultati
+    'sql',              # foglio SQL con la griglia dei risultati
+    'api',              # richiesta .http con la risposta
+    'ssh',              # scheda SSH delle impostazioni
+    'browser',          # browser di debug con una nota
+    'sandbox',          # Linux sandbox
+    'env',              # popover $env
+    'settings',         # impostazioni
+    'shortcuts',        # foglio delle scorciatoie (F1)
+    'first-run'         # schermata di primo avvio
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 2
+
+$repo = Split-Path $PSScriptRoot -Parent
+$data = Join-Path $PSScriptRoot 'screenshots'
+$shotsDir = Join-Path $repo 'site\assets\shots'
+$LogicalW = 1600
+$LogicalH = 1000
+
+if (-not $Scenes) { $Scenes = $AllScenes }
+$Scenes = @($Scenes | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$Lang = @($Lang | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+foreach ($s in $Scenes) { if ($AllScenes -notcontains $s) { throw "Scena sconosciuta: $s (scene: $($AllScenes -join ', '))" } }
+
+# ---------- strumenti ----------
+
+if (-not $Exe) {
+    $target = $env:CARGO_TARGET_DIR
+    if (-not $target) { $target = Join-Path 'C:\dev\target' (Split-Path $repo -Leaf) }
+    $Exe = Join-Path $target 'release\spritzer.exe'
+}
+if (-not (Test-Path $Exe)) { throw "spritzer.exe non trovato: $Exe (cargo build --release, o -Exe <percorso>)" }
+$Exe = (Resolve-Path $Exe).Path
+
+# cwebp: dal PATH o scaricato una volta da Google (libwebp, firma verificata con lo SHA-256 qui sotto).
+$WebpVersion = '1.6.0'
+$WebpSha256 = '48886f506b21f62e4661f0f4cbfca19800897c385128e8902542d29a950c93f1'
+function Get-Cwebp {
+    $cmd = Get-Command cwebp -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $cache = Join-Path $env:LOCALAPPDATA 'spritzer-dev\tools'
+    $exe = Join-Path $cache "libwebp-$WebpVersion-windows-x64\bin\cwebp.exe"
+    if (Test-Path $exe) { return $exe }
+    New-Item -ItemType Directory -Force $cache | Out-Null
+    $zip = Join-Path $cache "libwebp-$WebpVersion-windows-x64.zip"
+    $url = "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-$WebpVersion-windows-x64.zip"
+    Write-Host "Scarico cwebp: $url"
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+    $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($hash -ne $WebpSha256) {
+        Remove-Item $zip -Force
+        throw "SHA-256 di libwebp non corrisponde ($hash): download rifiutato"
+    }
+    Expand-Archive $zip -DestinationPath $cache -Force
+    Remove-Item $zip -Force
+    if (-not (Test-Path $exe)) { throw "cwebp.exe non trovato nello zip di libwebp" }
+    $exe
+}
+$Cwebp = Get-Cwebp
+
+Add-Type -AssemblyName System.Drawing
+if (-not ('Win32Shots' -as [type])) {
+    Add-Type -Path (Join-Path $data 'Win32Shots.cs') -ReferencedAssemblies System.Drawing
+}
+[Win32Shots]::DpiAware()
+
+# ---------- profilo e progetto demo ----------
+
+function Get-FreeDrive {
+    $used = [IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpperInvariant() }
+    $substed = @(subst) | ForEach-Object { if ($_ -match '^([A-Z]):') { $Matches[1] } }
+    foreach ($l in 'W', 'X', 'Y', 'Z', 'V', 'U', 'T', 'S', 'R', 'Q', 'P') {
+        if ($used -notcontains $l -and $substed -notcontains $l) { return $l }
+    }
+    throw 'Nessuna lettera di unità libera per subst'
+}
+
+$tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("spritzer-shots-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force $tempRoot | Out-Null
+$drive = Get-FreeDrive
+subst "${drive}:" $tempRoot
+if ($LASTEXITCODE -ne 0) { throw "subst ${drive}: non riuscito" }
+$D = "${drive}:"
+$Project = "$D\acme-shop"
+$Docs = "$D\acme-docs"
+$UserHome = "$D\Users\demo"
+$Roaming = "$UserHome\AppData\Roaming"
+$Local = "$UserHome\AppData\Local"
+$Temp = "$Local\Temp"
+$pngDir = Join-Path $tempRoot 'png'
+$script:app = $null
+$script:server = $null
+$report = New-Object System.Collections.Generic.List[string]
+
+function Invoke-Git([string]$dir) {
+    $gitArgs = @('-C', $dir, '-c', 'user.name=Demo Developer', '-c', 'user.email=dev@example.com', '-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false') + $args
+    & git @gitArgs 2>&1 | Out-Null
+}
+
+function New-DemoProject {
+    Copy-Item (Join-Path $data 'project') $Project -Recurse
+    # La richiesta .http punta al server locale della scena `api` (porta libera scelta adesso).
+    $http = Join-Path $Project 'api\orders.http'
+    [IO.File]::WriteAllText($http, ([IO.File]::ReadAllText($http) -replace 'localhost:3000', "localhost:$($script:server.Port)"), $utf8)
+    # Piccolo storico git e due modifiche in corso (sezione MODIFICHE, colori nell'albero):
+    # src/discounts.ts nuovo, src/cart.ts modificato.
+    Invoke-Git $Project init -q -b main
+    Invoke-Git $Project add -A
+    Invoke-Git $Project rm -q --cached src/discounts.ts
+    Invoke-Git $Project commit -q -m 'Cart, orders and SQLite schema'
+    Invoke-Git $Project checkout -q -b feature/discount-codes
+    $cart = Join-Path $Project 'src\cart.ts'
+    [IO.File]::AppendAllText($cart, "`nexport function isEmpty(cart: Cart): boolean {`n  return cart.items.length === 0;`n}`n", (New-Object Text.UTF8Encoding $false))
+    # Secondo workspace, per il selettore.
+    New-Item -ItemType Directory -Force "$Docs\guides" | Out-Null
+    Set-Content "$Docs\README.md" "# Acme docs`n`nGuides for the Acme Shop team.`n" -Encoding UTF8
+    Set-Content "$Docs\guides\deploy.md" "# Deploy`n`n1. Tag the release.`n2. Run the pipeline.`n" -Encoding UTF8
+    Invoke-Git $Docs init -q -b main
+    Invoke-Git $Docs add -A
+    Invoke-Git $Docs commit -q -m 'Docs skeleton'
+}
+
+$utf8 = New-Object Text.UTF8Encoding $false
+function Write-Json([string]$path, $obj) {
+    New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+    [IO.File]::WriteAllText($path, ($obj | ConvertTo-Json -Depth 20), $utf8)
+}
+function Add-JsonLine([string]$path, $obj) {
+    New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+    [IO.File]::AppendAllText($path, ($obj | ConvertTo-Json -Depth 12 -Compress) + "`n", $utf8)
+}
+function Get-Encoded([string]$cwd) { ($cwd.TrimEnd('\').ToCharArray() | ForEach-Object { if ($_ -match '[A-Za-z0-9]') { $_ } else { '-' } }) -join '' }
+
+# Storico di consumo finto degli ultimi 8 giorni (pannello consumo): transcript di Claude Code e
+# rollout di Codex, con timestamp relativi ad adesso.
+function New-UsageHistory {
+    $rand = New-Object Random 42
+    $models = @('claude-opus-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5')
+    $n = 0
+    foreach ($dir in @($Project, $Docs)) {
+        $proj = Join-Path $UserHome ".claude\projects\$(Get-Encoded $dir)"
+        for ($day = 8; $day -ge 0; $day--) {
+            $sessions = if ($dir -eq $Project) { 2 } else { 1 }
+            for ($s = 0; $s -lt $sessions; $s++) {
+                $sid = [guid]::NewGuid().ToString()
+                $file = Join-Path $proj "$sid.jsonl"
+                $start = [DateTime]::UtcNow.AddDays(-$day).AddHours(-($rand.Next(1, 9)))
+                if ($day -eq 0) { $start = [DateTime]::UtcNow.AddMinutes(-($rand.Next(40, 200))) }
+                $msgs = $rand.Next(14, 40)
+                for ($m = 0; $m -lt $msgs; $m++) {
+                    $n++
+                    $ts = $start.AddSeconds($m * 45)
+                    if ($ts -gt [DateTime]::UtcNow) { break }
+                    $model = $models[$rand.Next(0, $models.Count)]
+                    Add-JsonLine $file ([ordered]@{
+                        type = 'assistant'; sessionId = $sid; cwd = $dir; timestamp = $ts.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+                        message = [ordered]@{
+                            id = "msg_hist_$n"; model = $model; role = 'assistant'; content = @(@{ type = 'text'; text = '...' })
+                            usage = [ordered]@{ input_tokens = $rand.Next(4, 40); cache_creation_input_tokens = $rand.Next(500, 6000); cache_read_input_tokens = $rand.Next(20000, 90000); output_tokens = $rand.Next(150, 1800) }
+                        }
+                    })
+                }
+            }
+        }
+    }
+    # Codex: un rollout al giorno negli ultimi 5 giorni, con i limiti nell'ultimo evento.
+    $total = 0
+    for ($day = 5; $day -ge 0; $day--) {
+        $t = [DateTime]::Now.AddDays(-$day).AddHours(-2)
+        $dir = Join-Path $UserHome (".codex\sessions\{0:yyyy}\{0:MM}\{0:dd}" -f $t)
+        $file = Join-Path $dir ("rollout-{0:yyyy-MM-ddTHH-mm-ss}-{1}.jsonl" -f $t, [guid]::NewGuid())
+        $utc = $t.ToUniversalTime()
+        Add-JsonLine $file ([ordered]@{ timestamp = $utc.ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); type = 'session_meta'; payload = @{ id = [guid]::NewGuid().ToString(); cwd = $Project; cli_version = '0.80.0' } })
+        Add-JsonLine $file ([ordered]@{ timestamp = $utc.ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); type = 'turn_context'; payload = @{ model = 'gpt-5.5'; cwd = $Project } })
+        $inTok = 0; $cached = 0; $output = 0
+        for ($k = 1; $k -le 6; $k++) {
+            $inTok += $rand.Next(8000, 30000); $cached += $rand.Next(5000, 20000); $output += $rand.Next(800, 4000)
+            $ts = $utc.AddMinutes($k * 3)
+            $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            Add-JsonLine $file ([ordered]@{
+                timestamp = $ts.ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); type = 'event_msg'
+                payload = [ordered]@{
+                    type = 'token_count'
+                    info = [ordered]@{
+                        total_token_usage = [ordered]@{ input_tokens = $inTok + $cached; cached_input_tokens = $cached; output_tokens = $output; total_tokens = $inTok + $cached + $output }
+                        last_token_usage = [ordered]@{ input_tokens = 21000; cached_input_tokens = 12000; output_tokens = 1400; total_tokens = 22400 }
+                        model_context_window = 400000
+                    }
+                    rate_limits = [ordered]@{
+                        primary = [ordered]@{ used_percent = 27.0; window_minutes = 300; resets_at = $now + 3 * 3600 }
+                        secondary = [ordered]@{ used_percent = 44.0; window_minutes = 10080; resets_at = $now + 4 * 86400 }
+                    }
+                }
+            })
+        }
+    }
+}
+
+# Toglie sessioni, transcript e statusLine dei finti agenti della scena prima (lo storico resta).
+function Reset-LiveData {
+    Remove-Item (Join-Path $UserHome '.claude\sessions'), (Join-Path $Local 'spritzer\cc') -Recurse -Force -ErrorAction SilentlyContinue
+    Get-ChildItem (Join-Path $UserHome '.claude\projects') -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $script:historyFiles -notcontains $_.FullName } | Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem (Join-Path $UserHome '.claude\projects') -Directory -Recurse -ErrorAction SilentlyContinue |
+        Sort-Object { $_.FullName.Length } -Descending |
+        Where-Object { -not (Get-ChildItem $_.FullName -Recurse -File) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+function Protect-Secret([string]$plain) {
+    Add-Type -AssemblyName System.Security
+    $blob = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($plain), $null, 'CurrentUser')
+    [Convert]::ToBase64String($blob)
+}
+
+function Get-TomlString([string]$s) { "'" + $s + "'" }
+
+function Write-Config([string]$lang, [string]$extra = '') {
+    $agent = Join-Path $UserHome 'fake-agent.ps1'
+    $ps = 'powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass'
+    $sealed = Protect-Secret 'sk-demo-0000000000000000'
+    $toml = @"
+theme = "Catppuccin Mocha"
+language = "$lang"
+$extra
+font_size = 10.0
+sound_done = "none"
+sound_blocked = "none"
+update_check = false
+hints = false
+shell_command = "$ps -NoExit -Command \"`$Host.UI.RawUI.WindowTitle='PowerShell'\""
+claude_command = $(Get-TomlString "$ps -File `"$agent`" claude")
+codex_command = $(Get-TomlString "$ps -File `"$agent`" codex")
+opencode_command = "opencode-demo-missing"
+copilot_command = "copilot-demo-missing"
+explorer = true
+claude_plan = "max5"
+codex_plan = "plus"
+
+[sandbox]
+memory_mib = 1024
+cpus = 2
+network = false
+mount = "project"
+writable = true
+
+[ssh]
+import_ssh_config = false
+keepalive = 30
+
+[[ssh.connections]]
+name = "staging-web"
+host = "staging.acme.example"
+user = "deploy"
+port = 2222
+identity_file = "~/.ssh/id_ed25519_acme"
+group = "Acme"
+remote_dir = "/srv/acme-shop"
+options = ["ServerAliveCountMax=3"]
+
+[[ssh.connections]]
+name = "prod-db"
+host = "10.20.0.12"
+user = "ops"
+group = "Acme"
+proxy_jump = "ops@bastion.acme.example"
+
+[[ssh.connections]]
+name = "raspberry"
+host = "pi.local"
+user = "pi"
+group = "Home lab"
+
+[sql]
+row_limit = 1000
+
+[[sql.connections]]
+name = "shop"
+group = "Acme"
+engine = "sqlite"
+server = $(Get-TomlString "$Project\db\shop.db")
+auth = "none"
+
+[agent_env]
+active = "dev"
+
+[[agent_env.vars]]
+name = "ANTHROPIC_MODEL"
+value = "claude-opus-5-5"
+target = "claude"
+
+[[agent_env.vars]]
+name = "SHOP_DB"
+value = "db/shop.db"
+target = "all"
+
+[[agent_env.vars]]
+name = "NODE_OPTIONS"
+value = "--max-old-space-size=4096"
+target = "all"
+enabled = false
+
+[[agent_env.vars]]
+name = "STRIPE_API_KEY"
+value = ""
+target = "all"
+secret = true
+sealed = "$sealed"
+
+[[agent_env.profiles]]
+name = "dev"
+
+[[agent_env.profiles.vars]]
+name = "PORT"
+value = "3000"
+target = "all"
+
+[[agent_env.profiles.vars]]
+name = "LOG_LEVEL"
+value = "debug"
+target = "all"
+
+[[agent_env.profiles]]
+name = "staging"
+
+[[agent_env.profiles.vars]]
+name = "PORT"
+value = "8080"
+target = "all"
+"@
+    $dir = Join-Path $Roaming 'spritzer'
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dir 'config.toml'), $toml.Replace("`r`n", "`n"), $utf8)
+    # Due grafie: Cerca file apre `queries/top-customers.sql` con la barra in avanti.
+    Write-Json (Join-Path $dir 'sql-files.json') @{
+        ("$Project\queries\top-customers.sql").ToLowerInvariant() = 'shop'
+        ("$Project\queries/top-customers.sql").ToLowerInvariant() = 'shop'
+    }
+}
+
+# Layout: `$panes` = @{ id = @{ program; scenario?; name? } }, `$tree` = albero (vedi Split/Leaf).
+function Leaf([int]$id) { @{ Leaf = $id } }
+function Split([string]$axis, [double]$ratio, $a, $b) { @{ Split = [ordered]@{ axis = $axis; ratio = $ratio; a = $a; b = $b } } }
+
+function Write-Layout($workspaces, [int]$active = 0) {
+    $tabs = @(); $panes = [ordered]@{}; $names = [ordered]@{}; $agents = [ordered]@{}
+    foreach ($ws in $workspaces) {
+        $tabs += , ([ordered]@{ name = $ws.name; layout = [ordered]@{ root = $ws.tree; focus = $ws.focus; zoomed = $false }; cwd = $ws.cwd })
+        foreach ($k in $ws.panes.Keys) {
+            $p = $ws.panes[$k]
+            $panes["$k"] = [ordered]@{ cwd = $ws.cwd; program = $p.program }
+            if ($p.Contains('name')) { $names["$k"] = $p.name }
+            if ($p.Contains('scenario')) { $agents["$k"] = $p.scenario }
+        }
+    }
+    $saved = [ordered]@{ v = 1; tabs = $tabs; active = $active; sidebar = $true; panes = $panes; names = $names }
+    Write-Json (Join-Path $Roaming 'spritzer\layout.json') $saved
+    Write-Json (Join-Path $tempRoot 'agents.json') $agents
+}
+
+function Remove-Layout {
+    Remove-Item (Join-Path $Roaming 'spritzer\layout.json') -ErrorAction SilentlyContinue
+    Write-Json (Join-Path $tempRoot 'agents.json') @{}
+}
+
+# Workspace demo con i pane indicati; il secondo workspace (acme-docs) c'è sempre, per il selettore.
+function Use-Workspace($tree, $panes, [int]$focus = 1) {
+    $docs = @{ name = 'acme-docs'; cwd = $Docs; tree = (Leaf 90); focus = 90; panes = @{ 90 = @{ program = 'shell'; name = 'PowerShell' } } }
+    Write-Layout @(@{ name = 'acme-shop'; cwd = $Project; tree = $tree; focus = $focus; panes = $panes }, $docs) 0
+}
+
+# ---------- app ----------
+
+function Start-Demo([string]$lang) {
+    $psi = New-Object Diagnostics.ProcessStartInfo $Exe
+    $psi.UseShellExecute = $false
+    $psi.WorkingDirectory = $Project
+    $envs = $psi.EnvironmentVariables
+    # Niente variabili che portino fuori dal profilo isolato o verso un'altra istanza.
+    foreach ($k in @($envs.Keys)) {
+        if ($k -match '^(CLAUDE|CODEX|COPILOT|OPENCODE|ANTHROPIC|OPENAI|SPRITZER|XDG_|AI_AGENT|GIT_)') { $envs.Remove($k) }
+    }
+    $envs['USERPROFILE'] = $UserHome
+    $envs['HOME'] = $UserHome
+    $envs['HOMEDRIVE'] = $D
+    $envs['HOMEPATH'] = '\Users\demo'
+    $envs['APPDATA'] = $Roaming
+    $envs['LOCALAPPDATA'] = $Local
+    $envs['TEMP'] = $Temp
+    $envs['TMP'] = $Temp
+    $envs['SHOTS_LANG'] = $lang
+    $envs['SHOTS_ROOT'] = $tempRoot
+    $envs['SHOTS_EXE'] = $Exe
+    $script:app = [Diagnostics.Process]::Start($psi)
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $h = [IntPtr]::Zero
+    while ($sw.ElapsedMilliseconds -lt 20000) {
+        if ($script:app.HasExited) { throw "spritzer.exe è uscito subito (codice $($script:app.ExitCode))" }
+        $h = [Win32Shots]::FindByPid($script:app.Id, 'SpritzerWindow')
+        if ($h -ne [IntPtr]::Zero) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    if ($h -eq [IntPtr]::Zero) { throw 'finestra di spritzer non trovata' }
+    $scale = [Win32Shots]::Dpi($h) / 96.0
+    [Win32Shots]::Place($h, [int](24 * $scale), [int](16 * $scale), [int]($LogicalW * $scale), [int]($LogicalH * $scale))
+    [void][Win32Shots]::Activate($h)
+    $script:hwnd = $h
+    $script:scale = $scale
+    $h
+}
+
+function Stop-Demo {
+    if ($script:app -and -not $script:app.HasExited) {
+        # Solo l'istanza avviata da questo script (per PID), con i suoi processi figli.
+        # Solo processi nati dopo l'avvio dell'app: un PID padre riciclato non porta via altro.
+        $since = $script:app.StartTime
+        $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate | Where-Object { $_.CreationDate -ge $since })
+        $tree = New-Object System.Collections.Generic.List[int]
+        $queue = New-Object System.Collections.Generic.Queue[int]
+        $queue.Enqueue($script:app.Id)
+        while ($queue.Count) {
+            $id = $queue.Dequeue()
+            foreach ($c in $all) { if ($c.ParentProcessId -eq $id -and $c.ProcessId -ne $id -and -not $tree.Contains([int]$c.ProcessId)) { $tree.Add([int]$c.ProcessId); $queue.Enqueue([int]$c.ProcessId) } }
+        }
+        try { $script:app.Kill() } catch { }
+        [void]$script:app.WaitForExit(5000)
+        foreach ($id in $tree) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+    }
+    $script:app = $null
+}
+
+$VK = @{ Ctrl = 0x11; Shift = 0x10; Alt = 0x12; Enter = 0x0D; Esc = 0x1B; Tab = 0x09; F1 = 0x70; PgDn = 0x22; PgUp = 0x21; Down = 0x28; Up = 0x26; Home = 0x24; Comma = 0xBC }
+function Key([string]$spec) {
+    # "Ctrl+Shift+Enter", "F1", "Ctrl+B", "Ctrl+Comma"
+    $parts = $spec -split '\+'
+    $keyName = $parts[-1]
+    $mods = [uint16[]]@($parts[0..($parts.Count - 2)] | Where-Object { $_ -and $parts.Count -gt 1 } | ForEach-Object { $VK[$_] })
+    if ($parts.Count -eq 1) { $mods = [uint16[]]@() }
+    $vk = if ($VK.ContainsKey($keyName)) { $VK[$keyName] } else { [int][char]$keyName.ToUpperInvariant() }
+    [Win32Shots]::Chord($script:hwnd, $mods, [uint16]$vk)
+    Start-Sleep -Milliseconds 120
+}
+function Text([string]$s) { [Win32Shots]::Type($script:hwnd, $s, 25); Start-Sleep -Milliseconds 150 }
+function Prefix([string]$ch) { Key 'Ctrl+B'; Key $ch }
+# Esegue `$action` finché la finestra cambia in modo visibile (un pannello che si apre): un tasto
+# perso mentre l'app è ancora occupata all'avvio si riprova, fino a 3 volte.
+function Until-Changed([scriptblock]$action, [double]$min = 0.01) {
+    for ($i = 0; $i -lt 3; $i++) {
+        $before = [Win32Shots]::Capture($script:hwnd)
+        & $action
+        $changed = 0
+        foreach ($wait in 700, 1500) {
+            Start-Sleep -Milliseconds $wait
+            $after = [Win32Shots]::Capture($script:hwnd)
+            $changed = [Win32Shots]::ChangedFraction($before, $after)
+            $after.Dispose()
+            if ($changed -ge $min) { break }
+        }
+        $before.Dispose()
+        if ($changed -ge $min) { return }
+        Write-Host "   (nessun cambiamento, riprovo)"
+    }
+    $last = [Win32Shots]::Capture($script:hwnd)
+    New-Item -ItemType Directory -Force $pngDir | Out-Null
+    $last.Save((Join-Path $pngDir "failed-$($script:lang)-$($script:sceneName).png"))
+    $last.Dispose()
+    throw 'la finestra non risponde ai tasti'
+}
+function DoubleShift { Until-Changed { [Win32Shots]::DoubleShift($script:hwnd) } }
+function Open-File([string]$query) { DoubleShift; Text $query; Start-Sleep -Milliseconds 900; Key 'Enter'; Start-Sleep -Milliseconds 900 }
+function Click([double]$x, [double]$y) { [Win32Shots]::Click($script:hwnd, [int]($x * $script:scale), [int]($y * $script:scale)); Start-Sleep -Milliseconds 250 }
+# Click nel punto (x, y) dello screenshot (rettangolo visibile, barra del titolo compresa), in DIP.
+function Click-Shot([double]$x, [double]$y) {
+    $o = [Win32Shots]::ClientOffset($script:hwnd)
+    [Win32Shots]::Click($script:hwnd, [int]($x * $script:scale) - $o.X, [int]($y * $script:scale) - $o.Y)
+    Start-Sleep -Milliseconds 300
+}
+# Larghezza dell'area client in DIP.
+function Client-Width { $r = [Win32Shots]::Client($script:hwnd); ($r.Right - $r.Left) / $script:scale }
+function Park-Mouse { [Win32Shots]::MoveMouse($script:hwnd, [int](($LogicalW - 4) * $script:scale), [int](($LogicalH - 60) * $script:scale)) }
+
+# Chiamata al server MCP del browser dell'istanza demo (porta e token in LOCALAPPDATA\spritzer\mcp.json).
+function Invoke-Browser([string]$name, $arguments) {
+    $ep = Get-Content (Join-Path $Local 'spritzer\mcp.json') -Raw | ConvertFrom-Json
+    $client = New-Object Net.Sockets.TcpClient
+    $client.Connect('127.0.0.1', [int]$ep.port)
+    $stream = $client.GetStream()
+    $w = New-Object IO.StreamWriter($stream, $utf8)
+    $w.WriteLine((@{ token = $ep.token; name = $name; arguments = $arguments } | ConvertTo-Json -Compress -Depth 6))
+    $w.Flush()
+    $r = New-Object IO.StreamReader($stream, $utf8)
+    $line = $r.ReadLine()
+    $client.Close()
+    $line | ConvertFrom-Json
+}
+
+function Save-Shot([string]$lang, [string]$scene) {
+    Park-Mouse
+    Start-Sleep -Milliseconds 400
+    [void][Win32Shots]::Ping($script:hwnd, 2000)
+    $bmp = [Win32Shots]::Capture($script:hwnd)
+    try {
+        if ([Win32Shots]::DarkFraction($bmp) -gt 0.95) { throw "cattura vuota per $lang/$scene" }
+        New-Item -ItemType Directory -Force $pngDir | Out-Null
+        $png = Join-Path $pngDir "$lang-$scene.png"
+        $bmp.Save($png, [Drawing.Imaging.ImageFormat]::Png)
+    } finally { $bmp.Dispose() }
+    $outDir = Join-Path $shotsDir $lang
+    New-Item -ItemType Directory -Force $outDir | Out-Null
+    $webp = Join-Path $outDir "$scene.webp"
+    $resize = @()
+    if ([Math]::Abs($script:scale - 1.0) -gt 0.01) { $resize = @('-resize', "$LogicalW", "$LogicalH") }
+    & $Cwebp -quiet -q $Quality -m 6 -sharp_yuv @resize $png -o $webp
+    if ($LASTEXITCODE -ne 0) { throw "cwebp non riuscito per $png" }
+    $kb = [Math]::Round((Get-Item $webp).Length / 1KB)
+    Write-Host ("  {0}/{1}.webp  {2} KB" -f $lang, $scene, $kb)
+    $report.Add("$lang/$scene ($kb KB)")
+}
+
+# ---------- scene ----------
+
+# Ogni scena prepara il layout (prima dell'avvio) e poi porta la finestra nello stato giusto.
+$agentPanes = @{
+    1 = @{ program = 'claude'; scenario = 'claude-working' }
+    2 = @{ program = 'claude'; scenario = 'claude-blocked' }
+    3 = @{ program = 'codex'; scenario = 'codex-done' }
+    4 = @{ program = 'claude'; scenario = 'claude-done' }
+}
+$agentTree = Split 'Vertical' 0.5 (Split 'Horizontal' 0.55 (Leaf 1) (Leaf 3)) (Split 'Horizontal' 0.55 (Leaf 2) (Leaf 4))
+
+$SceneDefs = [ordered]@{
+    'first-run' = @{
+        Prepare = { Remove-Layout }
+        Act     = { Start-Sleep -Seconds 2 }
+    }
+    'window' = @{
+        Prepare = {
+            Use-Workspace (Split 'Horizontal' 0.56 (Leaf 1) (Split 'Vertical' 0.5 (Leaf 2) (Leaf 3))) @{
+                1 = @{ program = 'claude'; scenario = 'claude-working' }
+                2 = @{ program = 'claude'; scenario = 'claude-blocked' }
+                3 = @{ program = 'codex'; scenario = 'codex-done' }
+            }
+        }
+        Config  = 'editor_width = 0.40'
+        Act     = { Start-Sleep -Seconds 4; Open-File 'cart.ts'; Start-Sleep -Seconds 3 }
+    }
+    'agents' = @{
+        Prepare = { Use-Workspace $agentTree $agentPanes }
+        Act     = { Start-Sleep -Seconds 6 }
+    }
+    'agents-column' = @{
+        Prepare = { Use-Workspace $agentTree $agentPanes }
+        Act     = { Start-Sleep -Seconds 6; Until-Changed { Click-Shot 1450 161 }; Start-Sleep -Seconds 1 }
+    }
+    'usage' = @{
+        Prepare = { Use-Workspace $agentTree $agentPanes }
+        Act     = { Start-Sleep -Seconds 4; Until-Changed { Prefix 'u' }; Start-Sleep -Seconds 3 }
+    }
+    'explorer-editor' = @{
+        Config  = 'editor_width = 0.6'
+        Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
+        # Il terzo pulsante dell'intestazione FILES mostra il file aperto nell'albero.
+        Act     = { Start-Sleep -Seconds 3; Open-File 'discounts.ts'; Open-File 'cart.ts'; Click-Shot 189 140; Start-Sleep -Seconds 1 }
+    }
+    'markdown-preview' = @{
+        Config  = 'editor_width = 0.6'
+        Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
+        Act     = { Start-Sleep -Seconds 3; Open-File 'README.md'; Start-Sleep -Seconds 3 }
+    }
+    'find-file' = @{
+        Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
+        Act     = { Start-Sleep -Seconds 4; DoubleShift; Text 'cart'; Start-Sleep -Seconds 2 }
+    }
+    'sql' = @{
+        Config  = 'editor_width = 0.66'
+        Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
+        Act     = { Start-Sleep -Seconds 3; Open-File 'top-customers.sql'; Start-Sleep -Seconds 1; Until-Changed { Key 'Ctrl+Shift+Enter' }; Start-Sleep -Seconds 3 }
+    }
+    'api' = @{
+        Config  = 'editor_width = 0.62'
+        Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
+        Act     = { Start-Sleep -Seconds 3; Open-File 'orders.http'; Start-Sleep -Seconds 1; Key 'Ctrl+Enter'; Start-Sleep -Seconds 3 }
+    }
+    'ssh' = @{
+        Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
+        Act     = { Start-Sleep -Seconds 3; Until-Changed { Key 'Ctrl+Comma' }; Key 'PgDn'; Key 'PgDn'; Start-Sleep -Seconds 1 }
+    }
+    'browser' = @{
+        Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'claude'; scenario = 'claude-idle' } } }
+        Act     = {
+            Start-Sleep -Seconds 3
+            [void](Invoke-Browser 'browser_open' @{ url = "http://localhost:$($script:server.Port)/" })
+            Start-Sleep -Seconds 3
+            # Una nota come la scriverebbe l'utente: modalità annotazione, click sull'elemento,
+            # testo, gravità, Salva; poi il pannello delle note.
+            [void](Invoke-Browser 'browser_eval' @{ expression = 'window.__spritzer.toggleAnnotation()' })
+            Start-Sleep -Milliseconds 500
+            [void](Invoke-Browser 'browser_click' @{ target = '.grid .card:nth-child(3)' })
+            Start-Sleep -Milliseconds 700
+            $note = if ($script:lang -eq 'it') { 'Manca il pulsante «Add to cart»: il tag è scritto <buton>.' } else { 'The "Add to cart" button is missing: the tag is spelled <buton>.' }
+            [void](Invoke-Browser 'browser_type' @{ target = '#spr-note'; text = $note })
+            [void](Invoke-Browser 'browser_eval' @{ expression = "document.getElementById('spr-severity').value = 'bloccante'" })
+            [void](Invoke-Browser 'browser_click' @{ target = '#spr-save' })
+            Start-Sleep -Milliseconds 700
+            [void](Invoke-Browser 'browser_eval' @{ expression = 'window.__spritzer.showNotes()' })
+            Start-Sleep -Seconds 2
+        }
+    }
+    'sandbox' = @{
+        Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'sandbox' } } }
+        Act     = { Start-Sleep -Seconds 20; Text 'cat /etc/alpine-release; uname -sm; ls -l /work'; Key 'Enter'; Start-Sleep -Seconds 3 }
+    }
+    'env' = @{
+        Prepare = { Use-Workspace $agentTree $agentPanes }
+        Act     = { Start-Sleep -Seconds 4; Until-Changed { Click ((Client-Width) - 122) 16 }; Start-Sleep -Seconds 1 }
+    }
+    'settings' = @{
+        Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
+        Act     = { Start-Sleep -Seconds 3; Until-Changed { Key 'Ctrl+Comma' }; Start-Sleep -Seconds 1 }
+    }
+    'shortcuts' = @{
+        Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
+        Act     = { Start-Sleep -Seconds 3; Until-Changed { Key 'F1' }; Start-Sleep -Seconds 1 }
+    }
+}
+
+# ---------- esecuzione ----------
+
+$failed = New-Object System.Collections.Generic.List[string]
+try {
+    Write-Host "Profilo demo in $tempRoot (unità $D)"
+    # Porta 3000 se libera (come nel README del progetto), altrimenti una qualsiasi.
+    foreach ($port in 3000, 5173, 0) {
+        try { $script:server = New-Object DemoServer((Join-Path $data 'project\public'), $port); break } catch { }
+    }
+    New-DemoProject
+    New-Item -ItemType Directory -Force $Temp, $Local, $Roaming | Out-Null
+    Copy-Item (Join-Path $data 'fake-agent.ps1') (Join-Path $UserHome 'fake-agent.ps1') -Force
+    New-UsageHistory
+    $script:historyFiles = @(Get-ChildItem (Join-Path $UserHome '.claude\projects') -Recurse -File | ForEach-Object { $_.FullName })
+    $script:server.Json('/api/orders', (@(
+        [ordered]@{ id = 180; customer = 'Bar Centrale'; total = 3380; status = 'shipped'; createdAt = '2026-12-19T02:26:00Z' },
+        [ordered]@{ id = 179; customer = 'Morning Tide'; total = 6090; status = 'paid'; createdAt = '2026-12-18T22:58:00Z' },
+        [ordered]@{ id = 178; customer = 'Kaffeehaus Linde'; total = 3050; status = 'shipped'; createdAt = '2026-12-18T12:21:00Z' },
+        [ordered]@{ id = 177; customer = 'Northwind Café'; total = 4350; status = 'paid'; createdAt = '2026-12-18T09:40:00Z' },
+        [ordered]@{ id = 176; customer = 'Caffè Aurora'; total = 2580; status = 'refunded'; createdAt = '2026-12-17T17:05:00Z' }
+    ) | ConvertTo-Json -Depth 4))
+    $script:server.Json('/api/cart/discount', '{"kind":"percent","code":"WELCOME10","percent":10}')
+
+    foreach ($lang in $Lang) {
+        Write-Host "Lingua $lang"
+        foreach ($scene in $AllScenes) {
+            if ($Scenes -notcontains $scene) { continue }
+            $def = $SceneDefs[$scene]
+            Write-Host " $scene"
+            $script:lang = $lang
+            $script:sceneName = $scene
+            try {
+                Reset-LiveData
+                $extra = if ($def.Contains('Config')) { $def.Config } else { '' }
+                Write-Config $lang $extra
+                & $def.Prepare
+                [void](Start-Demo $lang)
+                & $def.Act
+                if (-not [Win32Shots]::IsForeground($script:hwnd)) { [void][Win32Shots]::Activate($script:hwnd) }
+                Save-Shot $lang $scene
+            } catch {
+                Write-Warning "Scena $lang/$scene saltata: $($_.Exception.Message)"
+                $failed.Add("$lang/$scene : $($_.Exception.Message)")
+            } finally {
+                Stop-Demo
+                Start-Sleep -Milliseconds 500
+            }
+        }
+    }
+} finally {
+    Stop-Demo
+    if ($script:server) { $script:server.Stop() }
+    subst "${drive}:" /D | Out-Null
+    if ($KeepTemp) {
+        Write-Host "Cartella temporanea lasciata: $tempRoot"
+    } else {
+        Remove-Item $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path $tempRoot) { Write-Warning "Non riesco a cancellare del tutto $tempRoot" }
+    }
+}
+
+Write-Host ''
+Write-Host "Scatti: $($report.Count)"
+if ($failed.Count) {
+    Write-Warning "Scene saltate:"
+    $failed | ForEach-Object { Write-Warning "  $_" }
+}
