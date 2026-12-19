@@ -26,14 +26,32 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
 - Split verticale e orizzontale; il pane nuovo parte nella cartella del pane attivo.
 - Focus con le frecce o con un click, ridimensionamento con `Alt`/`Ctrl`+frecce o trascinando i
   divisori, zoom, scambio, chiusura.
-- Due terminali qualsiasi della pagina si scambiano di posto dal menu dell'intestazione
-  («Scambia con…») o trascinando l'intestazione di uno sull'altro: i riquadri restano come sono,
-  cambiano solo i terminali che contengono, e il focus va al terminale scelto o trascinato. Con un
-  solo pane in pagina o con un pane in zoom non succede nulla. La disposizione si salva in
-  `layout.json`.
+- «Scambia» (`Ctrl+B o`, menu dell'intestazione compreso) resta come prima. Due terminali
+  qualsiasi della pagina si scambiano anche dal menu («Scambia con…») o trascinando
+  l'intestazione di uno sull'altro: i riquadri (split e dimensioni) restano come sono, cambiano
+  solo i terminali che contengono, il focus va al terminale scelto o trascinato e la disposizione
+  si salva in `layout.json`. Con un solo pane in pagina, con un pane in zoom o se sono lo stesso
+  non succede nulla.
+- «Scambia con…», nel menu dell'intestazione sotto «Scambia», elenca gli altri terminali della
+  pagina (numero di posizione in ordine di lettura e nome); scegliendone uno i due si scambiano e
+  il focus va a quello del menu. Voce disattivata con un solo pane in pagina o in zoom; i
+  terminali in background non compaiono.
+- Trascinamento dell'intestazione (non sui pulsanti «–», «×», «⟳» né sulle piccole tab del
+  riquadro): parte oltre 5 DIP; un'etichetta col nome segue il mouse, la destinazione (pane o tab)
+  si evidenzia col colore d'accento e il cursore diventa quello di spostamento. Rilasciato su un
+  altro pane si scambia col focus al trascinato; rilasciato sullo stesso pane, fuori dai pane
+  (barra, explorer, editor) o con `Esc` annulla. Click, doppio click (rinomina), menu e pulsanti
+  restano come prima. Con un solo pane in pagina, zoom o browser aperto il trascinamento non
+  parte.
+- Rilascio sul riquadro dei terminali in background: si scambia col terminale mostrato nel
+  riquadro e il riquadro (con le sue piccole tab) si sposta con lui.
+- Rilascio su una tab in background della barra in alto: la tab si evidenzia; rilasciandola, il
+  pane trascinato va in background al posto di quella tab e il terminale della tab prende il suo
+  riquadro in pagina col focus. Rilascio sulla tab di un terminale già in pagina: scambio col suo
+  pane. Sulle tab dei file non succede nulla.
 - Intestazione del pane: mostra cosa sta facendo (titolo o processo in primo piano); si rinomina
   con doppio click (il nome scelto resta e si salva finché non lo si azzera). Il menu del tasto
-  destro offre split, zoom, scambia, chiudi, rinomina, invia in background.
+  destro offre split, zoom, scambia, «Scambia con…», chiudi, rinomina, invia in background.
 - Pulsanti «–» (in background, vedi [workspace.md](workspace.md)) e «×» (chiude; se un agente
   sta lavorando chiede conferma).
 - Il cursore del mouse cambia secondo la zona: I-beam sul testo, mano su tab e pulsanti, frecce
@@ -114,3 +132,5 @@ non servono WSL, Node, Deno né virtualizzazione.
   cartelle di progetto» non si montano mai la home, i suoi antenati, la radice di un disco,
   `AppData`, `.ssh` e le cartelle di sistema; il pane avvisa quando non monta nulla.
 - Le variabili `$env` non si passano alla sandbox.
+- Chiuso l'ultimo pane sandbox, il WebView2 nascosto viene chiuso e la sandbox non occupa più
+  memoria; riaprendo un pane sandbox il WebView2 riparte normalmente.
