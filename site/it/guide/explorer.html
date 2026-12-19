@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Explorer dei file</title>
-  <meta name="description" content="Aprire file e cartelle dall'albero, selezionarne piÃ¹ d'una e spostarle o copiarle insieme.">
+  <meta name="description" content="Aprire file e cartelle dall'albero, selezionarne più d'una e spostarle o copiarle insieme.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,19 +75,38 @@
     <div class="wrap">
       <div class="hero">
         <h1>Explorer dei file</h1>
-        <p class="lead">Aprire file e cartelle dall'albero, selezionarne piÃ¹ d'una e spostarle o copiarle insieme.</p>
+        <p class="lead">Aprire file e cartelle dall'albero, selezionarne più d'una e spostarle o copiarle insieme.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="In questa pagina">
+        <details open>
+          <summary>In questa pagina</summary>
+          <ul>
+            <li><a href="#selezionare-piu-voci">Selezionare più voci</a></li>
+            <li><a href="#operare-sull-insieme">Operare sull'insieme</a></li>
+            <li><a href="#trascinare">Trascinare</a></li>
+            <li><a href="#vedi-anche">Vedi anche</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
-<p>L'explorer Ã¨ l'albero della cartella del pane attivo, nella colonna di sinistra sotto i workspace. Un click su un file lo apre nell'editor, quando rilasci il tasto; se lo trascini, il file non si apre. Il tasto destro su una riga apre il menu con nuovo file, nuova cartella, rinomina ed elimina, e sul vuoto le stesse voci valgono per la radice.</p>
+<p>L'explorer è l'albero della cartella del pane attivo, nella colonna di sinistra sotto i workspace. Un click su un file lo apre nell'editor, quando rilasci il tasto; se lo trascini, il file non si apre. Il tasto destro su una riga apre il menu con nuovo file, nuova cartella, rinomina ed elimina, e sul vuoto le stesse voci valgono per la radice.</p>
 <figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot in arrivo: albero dei file con alcune righe selezionate">Screenshot in arrivo</div></figure>
-<h2>Selezionare piÃ¹ voci</h2>
-<p>Il click semplice seleziona una sola riga. Con <kbd>Ctrl</kbd>+click aggiungi una riga alla selezione o la togli, con <kbd>Shift</kbd>+click selezioni tutte le righe dall'ultima voce toccata a quella su cui clicchi, in su o in giÃ¹, e con <kbd>Ctrl+Shift</kbd>+click lo stesso intervallo si aggiunge a ciÃ² che era giÃ  selezionato. Quando usi i tasti modificatori le cartelle non si aprono e i file non finiscono nell'editor: serve solo scegliere. <kbd>Ctrl+A</kbd> seleziona tutte le righe visibili dell'albero e <kbd>Esc</kbd> toglie la selezione; lo stesso fa un click sul vuoto sotto l'ultima riga. Questi due tasti, come quelli della sezione seguente, valgono quando l'ultimo click Ã¨ stato sull'albero.</p>
-<h2>Operare sull'insieme</h2>
+<h2 id="selezionare-piu-voci">Selezionare più voci</h2>
+<p>Il click semplice seleziona una sola riga. Con <kbd>Ctrl</kbd>+click aggiungi una riga alla selezione o la togli, con <kbd>Shift</kbd>+click selezioni tutte le righe dall'ultima voce toccata a quella su cui clicchi, in su o in giù, e con <kbd>Ctrl+Shift</kbd>+click lo stesso intervallo si aggiunge a ciò che era già selezionato. Quando usi i tasti modificatori le cartelle non si aprono e i file non finiscono nell'editor: serve solo scegliere. <kbd>Ctrl+A</kbd> seleziona tutte le righe visibili dell'albero e <kbd>Esc</kbd> toglie la selezione; lo stesso fa un click sul vuoto sotto l'ultima riga. Questi due tasti, come quelli della sezione seguente, valgono quando l'ultimo click è stato sull'albero.</p>
+<h2 id="operare-sull-insieme">Operare sull'insieme</h2>
 <p><kbd>Ctrl+C</kbd>, <kbd>Ctrl+X</kbd> e <kbd>Ctrl+V</kbd> copiano, tagliano e incollano tutta la selezione, e usano gli appunti di Windows in formato file: quello che copi qui si incolla in Esplora risorse e viceversa. <kbd>Canc</kbd> elimina tutte le voci selezionate chiedendo una sola conferma, non una per file.</p>
-<p>Il menu del tasto destro dipende da dove clicchi. Su una riga giÃ  selezionata le sue voci agiscono su tutta la selezione. Su una riga che non Ã¨ selezionata agiscono solo su quella riga, e la selezione si sposta lÃ¬.</p>
-<h2>Trascinare</h2>
+<p>Il menu del tasto destro dipende da dove clicchi. Su una riga già selezionata le sue voci agiscono su tutta la selezione. Su una riga che non è selezionata agiscono solo su quella riga, e la selezione si sposta lì.</p>
+<h2 id="trascinare">Trascinare</h2>
 <p>Se trascini una voce selezionata si muovono tutte le voci della selezione, che vanno nella cartella su cui rilasci (si evidenzia mentre passi). Tenendo premuto <kbd>Ctrl</kbd> le voci si copiano invece di spostarsi. Per questo un click su una voce che fa parte di una selezione non cambia subito nulla: se rilasci senza aver trascinato, resta selezionata solo quella voce, e se avevi usato <kbd>Ctrl</kbd> viene tolta dalla selezione.</p>
+<h2 id="vedi-anche">Vedi anche</h2>
+<ul>
+<li><a href="editor.html">Editor e anteprima Markdown</a></li>
+<li><a href="search.html">Ricerca nei file</a></li>
+<li><a href="terminals.html">Terminali e percorsi cliccabili</a></li>
+</ul>
 </div>
+      </div>
     </div>
   </main>
 

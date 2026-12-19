@@ -77,11 +77,23 @@
         <h1>Shortcuts</h1>
         <p class="lead">The keys you use every day, and how to see or change the rest.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#the-shortcuts-sheet">The shortcuts sheet</a></li>
+            <li><a href="#the-ones-to-know">The ones to know</a></li>
+            <li><a href="#changing-keys">Changing keys</a></li>
+            <li><a href="#see-also">See also</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
 <p>Spritzer's command prefix is <kbd>Ctrl+B</kbd>, as in tmux: press the prefix, release it, then press the key for the action.</p>
-<h2>The shortcuts sheet</h2>
+<h2 id="the-shortcuts-sheet">The shortcuts sheet</h2>
 <p><kbd>Ctrl+B</kbd> <kbd>?</kbd>, <kbd>F1</kbd> or Tools → Shortcuts opens a full-window sheet with the active keys, grouped as Pane, Tabs and workspaces, Explorer and editor, Search, Agents. The field at the top filters by name or key, and <kbd>Esc</kbd> closes it. The sheet follows your configuration: if you changed a key, you see the new one.</p>
-<h2>The ones to know</h2>
+<h2 id="the-ones-to-know">The ones to know</h2>
 <table>
 <thead><tr><th scope="col">Keys</th><th scope="col">Action</th></tr></thead>
 <tbody>
@@ -100,9 +112,16 @@
 <tr><td><kbd>Ctrl+Shift+F</kbd></td><td>search the terminal text</td></tr>
 </tbody></table>
 <p>To send a real <kbd>Ctrl+B</kbd> to the program in the terminal, press it twice.</p>
-<h2>Changing keys</h2>
+<h2 id="changing-keys">Changing keys</h2>
 <p>The keymap lives in the <code>[keys]</code> section of <code>%APPDATA%\spritzer\config.toml</code>; every action has a name, such as <code>find-file</code> or <code>open-to-side</code>. To remove a key, bind it to <code>none</code>: <code>"F1" = "none"</code> gives <kbd>F1</kbd> back to the terminal, which otherwise never sees it because it is bound to the shortcuts sheet.</p>
+<h2 id="see-also">See also</h2>
+<ul>
+<li><a href="getting-started.html">Getting started</a></li>
+<li><a href="terminals.html">Terminals and clickable paths</a></li>
+<li><a href="appearance.html">Appearance and settings</a></li>
+</ul>
 </div>
+      </div>
     </div>
   </main>
 

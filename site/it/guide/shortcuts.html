@@ -77,11 +77,23 @@
         <h1>Scorciatoie</h1>
         <p class="lead">I tasti che servono ogni giorno e come vedere o cambiare gli altri.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="In questa pagina">
+        <details open>
+          <summary>In questa pagina</summary>
+          <ul>
+            <li><a href="#il-foglio-delle-scorciatoie">Il foglio delle scorciatoie</a></li>
+            <li><a href="#quelli-da-sapere">Quelli da sapere</a></li>
+            <li><a href="#cambiare-i-tasti">Cambiare i tasti</a></li>
+            <li><a href="#vedi-anche">Vedi anche</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
 <p>Il prefisso dei comandi di Spritzer è <kbd>Ctrl+B</kbd>, come in tmux: si preme il prefisso, si rilascia e si preme il tasto dell'azione.</p>
-<h2>Il foglio delle scorciatoie</h2>
+<h2 id="il-foglio-delle-scorciatoie">Il foglio delle scorciatoie</h2>
 <p><kbd>Ctrl+B</kbd> <kbd>?</kbd>, <kbd>F1</kbd> o Strumenti → Scorciatoie aprono un foglio a tutta finestra con i tasti attivi, divisi in Pane, Tab e workspace, Explorer ed editor, Ricerca, Agenti. Il campo in alto filtra per nome o per tasto, <kbd>Esc</kbd> chiude. Il foglio segue la tua configurazione: se hai cambiato un tasto, vedi quello nuovo.</p>
-<h2>Quelli da sapere</h2>
+<h2 id="quelli-da-sapere">Quelli da sapere</h2>
 <table>
 <thead><tr><th scope="col">Tasti</th><th scope="col">Azione</th></tr></thead>
 <tbody>
@@ -100,9 +112,16 @@
 <tr><td><kbd>Ctrl+Shift+F</kbd></td><td>cerca nel testo del terminale</td></tr>
 </tbody></table>
 <p>Per inviare un vero <kbd>Ctrl+B</kbd> al programma nel terminale basta premerlo due volte.</p>
-<h2>Cambiare i tasti</h2>
+<h2 id="cambiare-i-tasti">Cambiare i tasti</h2>
 <p>La keymap sta nella sezione <code>[keys]</code> di <code>%APPDATA%\spritzer\config.toml</code>; ogni azione ha un nome, per esempio <code>find-file</code> o <code>open-to-side</code>. Per togliere un tasto lo si lega a <code>none</code>: <code>"F1" = "none"</code> restituisce <kbd>F1</kbd> al terminale, che altrimenti non lo riceve perché è legato al foglio delle scorciatoie.</p>
+<h2 id="vedi-anche">Vedi anche</h2>
+<ul>
+<li><a href="getting-started.html">Primi passi</a></li>
+<li><a href="terminals.html">Terminali e percorsi cliccabili</a></li>
+<li><a href="appearance.html">Aspetto e impostazioni</a></li>
+</ul>
 </div>
+      </div>
     </div>
   </main>
 

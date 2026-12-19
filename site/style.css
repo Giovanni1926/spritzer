@@ -56,14 +56,34 @@
  * Indice delle guide
  *   .guide-list        <ul> di <li><a>titolo</a>: descrizione</li> mostrato come schede
  *                      (tutta la scheda è cliccabile)
- *   .guide-cards + a.guide-card   stesso aspetto per markup nuovo (<a class="guide-card">
- *                      con .guide-card-title e <p>)
+ *   .guide-cards + a.guide-card   stesso aspetto per markup nuovo: <a class="guide-card">
+ *                      con .guide-card-shot (miniatura), .guide-card-title e <p>.
+ *                      .guide-cards-lead = schede grandi (in cima all'indice)
+ *   .guide-card-shot   riquadro 16:10 della miniatura. Segnaposto tratteggiato finché non
+ *                      c'è lo screenshot (attributo data-shot="<scena>", aria-hidden). Per
+ *                      metterlo: <span class="guide-card-shot"><img src="../../assets/shots/
+ *                      <lingua>/<scena>.webp" alt="" width="1600" height="1000"
+ *                      loading="lazy"></span> (senza data-shot)
+ *   .section-title     titolo h2 di una sezione dell'indice
  *
- * Guida (pagina di una funzione)
+ * Guida (pagina di una funzione) - MODELLO DI PAGINA
+ *   Dentro <main><div class="wrap">, in quest'ordine:
+ *   1. <div class="hero"> con <h1> (titolo) e <p class="lead"> (introduzione);
+ *   2. <div class="guide-layout"> con <nav class="toc" aria-label="In questa pagina">
+ *      <details open><summary>In questa pagina</summary><ul>: un <li><a href="#id"> per
+ *      ogni <h2> del testo (scritta a mano) più l'ultima voce "Vedi anche"; poi il
+ *      <div class="prose"> con il testo;
+ *   3. nel .prose ogni sezione è un <h2 id="..."> (id = titolo in minuscolo, con trattini
+ *      e senza accenti), con passi numerati (<ol>), <figure class="shot"> e .callout;
+ *   4. in fondo al .prose <h2 id="vedi-anche"> ("See also", id="see-also") con una <ul>
+ *      di 2-3 guide collegate.
+ *   Le pagine in preparazione hanno solo hero + .prose (senza .guide-layout né .toc).
+ *   Lo scrollspy (site.js) mette aria-current="true" sul link della .toc la cui sezione è
+ *   visibile; sotto 64em la .toc è un <details> a comparsa in cima alla pagina, da 64em in
+ *   su resta aperta e fissa a lato.
  *   .guide-layout      griglia: colonna .toc (indice laterale) + colonna .prose
  *   .toc               indice laterale, sticky da 64em in su; i link con
- *                      aria-current="true" (o .is-active) sono evidenziati (lo scrollspy
- *                      li imposta; lo scrive un'altra feature)
+ *                      aria-current="true" (o .is-active) sono evidenziati
  *   .prose             testo lungo: titoli, liste, tabelle, <pre><code>, <kbd>, <code>, figure
  *   .callout           riquadro di nota (.callout.warn per avvertenza)
  *   kbd                tasto della tastiera
@@ -1079,12 +1099,49 @@ kbd {
   font-size: 0.92rem;
 }
 
-.toc h2 {
+.toc summary {
   margin: 0 0 0.6rem;
   color: var(--fg-muted);
   font-size: 0.8rem;
+  font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
+  cursor: pointer;
+}
+
+/* Stretto: l'indice è un riquadro a comparsa in cima alla pagina */
+@media (max-width: 63.99em) {
+  .toc details {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+  }
+
+  .toc summary {
+    margin: 0;
+    padding: 0.7rem 1rem;
+    min-block-size: 2.75rem;
+  }
+
+  .toc details[open] summary {
+    border-block-end: 1px solid var(--border);
+  }
+
+  .toc ul {
+    margin: 0.5rem 0.5rem 0.6rem;
+  }
+}
+
+/* Largo: sempre aperto, il titolo non è un pulsante */
+@media (min-width: 64em) {
+  .toc summary {
+    list-style: none;
+    pointer-events: none;
+  }
+
+  .toc summary::-webkit-details-marker {
+    display: none;
+  }
 }
 
 .toc ul {
@@ -1261,6 +1318,46 @@ a.guide-card:hover {
 
 .guide-card p {
   margin: 0;
+}
+
+.section-title {
+  margin-block: 2.5rem 1rem;
+  font-size: 1.35rem;
+}
+
+.guide-cards-lead {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr));
+}
+
+.guide-cards-lead .guide-card {
+  padding: 1.4rem 1.5rem;
+  font-size: 1.02rem;
+}
+
+.guide-cards-lead .guide-card-title {
+  font-size: 1.3rem;
+}
+
+.guide-card-shot {
+  display: block;
+  aspect-ratio: 16 / 10;
+  margin-block-end: 0.9rem;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.guide-card-shot[data-shot] {
+  border: 2px dashed var(--border-strong);
+  background: var(--surface);
+}
+
+.guide-card-shot img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
 }
 
 /* ---------- Piè di pagina ---------- */

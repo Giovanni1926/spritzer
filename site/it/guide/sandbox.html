@@ -77,15 +77,33 @@
         <h1>La sandbox Linux</h1>
         <p class="lead">Un Linux in WebAssembly dentro un pane, senza WSL.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="In questa pagina">
+        <details open>
+          <summary>In questa pagina</summary>
+          <ul>
+            <li><a href="#avviarla">Avviarla</a></li>
+            <li><a href="#rete-e-limiti">Rete e limiti</a></li>
+            <li><a href="#vedi-anche">Vedi anche</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
 <p>La sandbox è un Alpine Linux che gira in WebAssembly dentro il WebView2 di Spritzer. Non servono WSL, Node né virtualizzazione, ma serve il WebView2 Runtime (già presente su Windows 11).</p>
-<h2>Avviarla</h2>
+<h2 id="avviarla">Avviarla</h2>
 <p>Scegli «Linux sandbox» dal <code>+</code>, da <code>▾</code> o dal launcher. Il pane parte nella cartella del pane attivo, montata su <code>/work</code>: puoi crearvi, scrivere, rinominare e cancellare file, sempre dentro quella cartella. Se l'avvio fallisce, l'errore compare in rosso nel pane, che si chiude al primo tasto.</p>
 <figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot in arrivo: pane con la sandbox Linux avviata">Screenshot in arrivo</div></figure>
-<h2>Rete e limiti</h2>
+<h2 id="rete-e-limiti">Rete e limiti</h2>
 <p>La rete passa da un server locale dell'app, raggiungibile solo su 127.0.0.1, e si può spegnere. Nelle impostazioni, scheda «Linux sandbox», regoli memoria (da 512 MB a 4 GB), CPU (da 1 a 16), rete e cosa montare su <code>/work</code>: solo le cartelle di progetto, la cartella del pane, una cartella fissa o niente. Con «solo cartelle di progetto» non si montano mai la home, i suoi antenati, la radice di un disco, <code>AppData</code>, <code>.ssh</code> e le cartelle di sistema, e il pane avvisa quando non monta nulla. Le modifiche valgono per le sandbox nuove.</p>
 <p>Le variabili <code>$env</code> non arrivano alla sandbox: sono pensate per gli agenti.</p>
+<h2 id="vedi-anche">Vedi anche</h2>
+<ul>
+<li><a href="terminals.html">Terminali e percorsi cliccabili</a></li>
+<li><a href="ssh.html">Connessioni SSH</a></li>
+<li><a href="workspace.html">Workspace e tab</a></li>
+</ul>
 </div>
+      </div>
     </div>
   </main>
 

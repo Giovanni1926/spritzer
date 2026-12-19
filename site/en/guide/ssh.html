@@ -77,17 +77,36 @@
         <h1>SSH connections</h1>
         <p class="lead">Saving a machine, opening it in a pane and dragging files into it.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#saving-a-connection">Saving a connection</a></li>
+            <li><a href="#opening-it">Opening it</a></li>
+            <li><a href="#dragging-files-into-the-session">Dragging files into the session</a></li>
+            <li><a href="#see-also">See also</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
 <p>An SSH connection is a terminal that runs Windows' <code>ssh</code> (OpenSSH) in a pane. Spritzer never asks for or stores passwords or passphrases: <code>ssh</code> handles them in the terminal.</p>
-<h2>Saving a connection</h2>
+<h2 id="saving-a-connection">Saving a connection</h2>
 <p>In settings (<kbd>Ctrl+,</kbd>) open the "SSH" tab and press "Add connection". You need a name and a host; then, if you want them, user, port, key file ("Browse…"), group, remote command, initial remote folder, <code>ProxyJump</code> and <code>-o</code> options. Below the form is a preview of the command line, and "Open" starts the connection. If you have a <code>~/.ssh/config</code>, its hosts (without wildcards) already appear in the list and can be copied as saved connections.</p>
 <figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: SSH tab of the settings">Screenshot coming soon</div></figure>
-<h2>Opening it</h2>
+<h2 id="opening-it">Opening it</h2>
 <p>Saved connections are in the SSH submenu of <code>+</code> and <code>▾</code>, grouped, and in the launcher (<kbd>Ctrl+B</kbd> <kbd>Space</kbd>). From the command line, use <code>spritzer -t ssh:name</code>.</p>
-<h2>Dragging files into the session</h2>
+<h2 id="dragging-files-into-the-session">Dragging files into the session</h2>
 <p>Drag files from File Explorer or from the tree onto an SSH pane: the confirmation shows name, size and destination, which is the current folder of the remote shell. The upload goes through the session itself, so there is nothing to install on the server and it works after <code>su</code> or with nested ssh. At the end the SHA-256 is checked. The shell must be at its prompt; if the items include a folder, everything goes with <code>scp</code>. Later drags queue up and the status bar shows "N of M files".</p>
 <p>SSH connections are exported and imported like SQL ones; the <code>.spritzer-connections</code> file holds the path of the private key, never the key.</p>
+<h2 id="see-also">See also</h2>
+<ul>
+<li><a href="terminals.html">Terminals and clickable paths</a></li>
+<li><a href="sandbox.html">The Linux sandbox</a></li>
+<li><a href="database.html">Connecting a database</a></li>
+</ul>
 </div>
+      </div>
     </div>
   </main>
 
