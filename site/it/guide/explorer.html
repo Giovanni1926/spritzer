@@ -82,28 +82,46 @@
         <details open>
           <summary>In questa pagina</summary>
           <ul>
-            <li><a href="#selezionare-piu-voci">Selezionare più voci</a></li>
-            <li><a href="#operare-sull-insieme">Operare sull'insieme</a></li>
-            <li><a href="#trascinare">Trascinare</a></li>
+            <li><a href="#albero">L'albero</a></li>
+            <li><a href="#selezione-multipla">Selezione multipla</a></li>
+            <li><a href="#creare-rinominare-eliminare">Creare, rinominare, eliminare</a></li>
+            <li><a href="#copiare-spostare">Copiare, tagliare, trascinare</a></li>
+            <li><a href="#annulla-e-rifai">Annulla e rifai</a></li>
+            <li><a href="#git-e-worktree">Git e worktree</a></li>
             <li><a href="#vedi-anche">Vedi anche</a></li>
           </ul>
         </details>
       </nav>
       <div class="prose">
-<p>L'explorer è l'albero della cartella del pane attivo, nella colonna di sinistra sotto i workspace. Un click su un file lo apre nell'editor, quando rilasci il tasto; se lo trascini, il file non si apre. Il tasto destro su una riga apre il menu con nuovo file, nuova cartella, rinomina ed elimina, e sul vuoto le stesse voci valgono per la radice.</p>
-<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot in arrivo: albero dei file con alcune righe selezionate">Screenshot in arrivo</div></figure>
-<h2 id="selezionare-piu-voci">Selezionare più voci</h2>
-<p>Il click semplice seleziona una sola riga. Con <kbd>Ctrl</kbd>+click aggiungi una riga alla selezione o la togli, con <kbd>Shift</kbd>+click selezioni tutte le righe dall'ultima voce toccata a quella su cui clicchi, in su o in giù, e con <kbd>Ctrl+Shift</kbd>+click lo stesso intervallo si aggiunge a ciò che era già selezionato. Quando usi i tasti modificatori le cartelle non si aprono e i file non finiscono nell'editor: serve solo scegliere. <kbd>Ctrl+A</kbd> seleziona tutte le righe visibili dell'albero e <kbd>Esc</kbd> toglie la selezione; lo stesso fa un click sul vuoto sotto l'ultima riga. Questi due tasti, come quelli della sezione seguente, valgono quando l'ultimo click è stato sull'albero.</p>
-<h2 id="operare-sull-insieme">Operare sull'insieme</h2>
-<p><kbd>Ctrl+C</kbd>, <kbd>Ctrl+X</kbd> e <kbd>Ctrl+V</kbd> copiano, tagliano e incollano tutta la selezione, e usano gli appunti di Windows in formato file: quello che copi qui si incolla in Esplora risorse e viceversa. <kbd>Canc</kbd> elimina tutte le voci selezionate chiedendo una sola conferma, non una per file.</p>
-<p>Il menu del tasto destro dipende da dove clicchi. Su una riga già selezionata le sue voci agiscono su tutta la selezione. Su una riga che non è selezionata agiscono solo su quella riga, e la selezione si sposta lì.</p>
-<h2 id="trascinare">Trascinare</h2>
-<p>Se trascini una voce selezionata si muovono tutte le voci della selezione, che vanno nella cartella su cui rilasci (si evidenzia mentre passi). Tenendo premuto <kbd>Ctrl</kbd> le voci si copiano invece di spostarsi. Per questo un click su una voce che fa parte di una selezione non cambia subito nulla: se rilasci senza aver trascinato, resta selezionata solo quella voce, e se avevi usato <kbd>Ctrl</kbd> viene tolta dalla selezione.</p>
+<p>L'explorer è l'albero della cartella del pane attivo (o del workspace, se non ha terminali), nella colonna di sinistra sotto i workspace. È visibile fin dal primo avvio. Lo nascondi e lo rimostri con <kbd>Ctrl+B</kbd> <kbd>e</kbd> (azione «Mostra o nascondi l'explorer»), e la scelta resta alla riapertura successiva.</p>
+<figure class="shot"><img src="../../assets/shots/it/explorer-editor.webp" alt="Finestra di Spritzer con l'albero dei file a sinistra, la cartella src aperta e cart.ts selezionato, il file aperto nell'editor al centro e a destra un terminale PowerShell" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>L'albero a sinistra con <code>cart.ts</code> selezionato; il file si apre nell'editor accanto al terminale.</figcaption></figure>
+<h2 id="albero">L'albero</h2>
+<p>Le cartelle si espandono con un click. Un file si apre nell'editor quando rilasci il tasto del mouse, quindi trascinarlo non lo apre. L'albero si aggiorna da solo quando file e cartelle cambiano fuori da Spritzer, per esempio per mano di un agente, di un terminale o di un altro programma: Spritzer rilegge soltanto le cartelle visibili e ignora <code>.git</code>, <code>target</code> e <code>node_modules</code>.</p>
+<p>L'intestazione dell'albero ha quattro pulsanti: espandi tutte le cartelle, comprimi tutte le cartelle, mostra il file aperto nell'albero (espande le cartelle fino al file dell'editor attivo e lo seleziona) e aggiorna l'albero. La grandezza del testo si regola nelle impostazioni, alla voce «Testo degli explorer».</p>
+<h2 id="selezione-multipla">Selezione multipla</h2>
+<p>Funziona come in Esplora risorse. Il click semplice seleziona una sola riga e la apre come sempre. <kbd>Ctrl</kbd>+click aggiunge una riga alla selezione o la toglie, <kbd>Shift</kbd>+click seleziona tutte le righe dalla voce attiva a quella su cui clicchi, e <kbd>Ctrl+Shift</kbd>+click aggiunge lo stesso intervallo a ciò che era già selezionato. Con i tasti modificatori le cartelle non si aprono e i file non finiscono nell'editor: serve solo scegliere.</p>
+<p><kbd>Ctrl+A</kbd> seleziona tutte le righe visibili e <kbd>Esc</kbd> toglie la selezione, come un click sul vuoto sotto l'ultima riga. Questi tasti, e quelli delle sezioni che seguono, valgono quando l'ultimo click è stato sull'albero, perché la tastiera deve essere lì. Le righe selezionate hanno tutte lo stesso alone. Chiudere una cartella toglie dalla selezione ciò che conteneva, e le voci eliminate o rinominate fuori da Spritzer escono da sole.</p>
+<h2 id="creare-rinominare-eliminare">Creare, rinominare, eliminare</h2>
+<p>Il tasto destro su una riga apre il menu con «Nuovo file…», «Nuova cartella…», «Rinomina…», «Elimina», «Copia», «Taglia» e «Incolla»; sul vuoto le stesse voci valgono per la radice. Il menu ha anche «Nuova richiesta REST…» e «Nuova richiesta SOAP…», che creano un file <code>.http</code> (vedi <a href="api.html">Richieste API</a>).</p>
+<p>Nuovo file e nuova cartella aprono una riga da compilare direttamente nell'albero: <kbd>Invio</kbd> crea, <kbd>Esc</kbd> o un click fuori annulla, e il nome viene controllato prima di creare. Il file nuovo si apre nell'editor, la cartella si espande. Rinominare lavora allo stesso modo, con il nome già selezionato, e l'editor, l'anteprima e il diff del file passano al nome nuovo.</p>
+<p>Eliminare chiede conferma, e per una cartella la conferma avverte che sparisce con tutto il contenuto. Se il file era aperto, la sua tab si chiude. <kbd>Canc</kbd> con la tastiera sull'albero elimina tutte le voci selezionate.</p>
+<p>Con più voci selezionate, «Copia», «Taglia» ed «Elimina» del menu agiscono su tutta la selezione se il tasto destro cade su una riga selezionata, e su quella riga sola se non lo è (in quel caso la selezione si sposta lì). L'eliminazione di più voci chiede una sola conferma («Eliminare definitivamente N elementi?») e, se qualche voce non si può eliminare, gli errori arrivano in un unico avviso. Le voci dentro una cartella selezionata vanno con lei e non si contano a parte. «Rinomina…» vale sempre per una voce sola.</p>
+<h2 id="copiare-spostare">Copiare, tagliare, trascinare</h2>
+<p><kbd>Ctrl+C</kbd>, <kbd>Ctrl+X</kbd> e <kbd>Ctrl+V</kbd> copiano, tagliano e incollano tutta la selezione, e l'incolla va nella cartella della voce attiva. Spritzer usa gli appunti di Windows in formato file, quindi ciò che copi in Esplora risorse si incolla nell'albero e viceversa. Incollando nella stessa cartella nasce «nome - copia». Se un nome esiste già altrove si sceglie fra «Sovrascrivi», mantieni entrambi o annulla. Le copie grandi non bloccano l'interfaccia.</p>
+<p>Trascinando dentro l'albero, il rilascio su una cartella (o sul vuoto, per la radice) sposta, e con <kbd>Ctrl</kbd> premuto copia; la cartella di destinazione si evidenzia mentre passi, e una cartella non si può spostare dentro sé stessa. Se trascini una voce selezionata, si muovono tutte le voci selezionate, e restano selezionate nella cartella di arrivo; accanto al mouse compare «N elementi». Se trascini una voce non selezionata, si seleziona e si sposta solo quella. Per questo un click senza trascinamento su una voce che fa parte di una selezione la lascia come unica selezionata, o la toglie se avevi premuto <kbd>Ctrl</kbd>. L'editor e l'anteprima seguono i file spostati.</p>
+<p>Il trascinamento funziona anche fuori dall'albero. Da Esplora risorse all'albero copia i file nella cartella sotto il mouse; dall'albero a Esplora risorse o a un'altra applicazione copia; dall'albero a un terminale, anche con più voci, si comporta come trascinare file da Windows (vedi <a href="terminals.html">Terminali e percorsi cliccabili</a>).</p>
+<h2 id="annulla-e-rifai">Annulla e rifai</h2>
+<p>Con la tastiera sull'albero, <kbd>Ctrl+Z</kbd> annulla l'ultima operazione sui file fatta dall'albero (eliminazione, spostamento, copia e incolla, trascinamento) e <kbd>Ctrl+Y</kbd> o <kbd>Ctrl+Shift+Z</kbd> la rifà. Editor, anteprima e albero seguono i percorsi ripristinati, e un messaggio nella barra di stato dice che cosa è stato annullato o rifatto.</p>
+<p>L'annullamento ha un limite da conoscere: le eliminazioni e le sovrascritture si possono annullare solo finché Spritzer resta aperto, perché l'originale sta in una copia temporanea che viene tolta alla chiusura. Una nuova operazione azzera quelle che si potevano rifare.</p>
+<h2 id="git-e-worktree">Git e worktree</h2>
+<p>Nel pannello dell'explorer compare il branch corrente, e nell'albero i file modificati, aggiunti, eliminati o non tracciati sono evidenziati. In fondo alla colonna di destra la sezione MODIFICHE elenca i file toccati, nello stile di <code>git status</code>: un click apre il diff in sola lettura (vedi <a href="editor.html">Editor e anteprima Markdown</a>), mentre dall'albero lo stesso file si apre normalmente. Le cartelle non tracciate non sono una voce sola: compaiono uno per uno i file al loro interno, anche nelle sottocartelle, con il percorso relativo completo, mentre i file e le cartelle ignorati da <code>.gitignore</code> non compaiono. La sezione mostra al massimo 8 righe e il resto scorre; nell'albero la cartella non tracciata resta marcata con tutto il suo contenuto.</p>
+<p>Un nuovo workspace in un nuovo worktree, con un nuovo branch, si crea dal menu ▾ dei workspace, che mostrano branch e worktree. Chiudendo quel workspace il worktree si rimuove, dopo conferma; se ha modifiche non committate o file non tracciati, non viene rimosso. Per i workspace vedi <a href="workspace.html">Workspace e tab</a>.</p>
 <h2 id="vedi-anche">Vedi anche</h2>
 <ul>
 <li><a href="editor.html">Editor e anteprima Markdown</a></li>
 <li><a href="search.html">Ricerca nei file</a></li>
 <li><a href="terminals.html">Terminali e percorsi cliccabili</a></li>
+<li><a href="workspace.html">Workspace e tab</a></li>
 </ul>
 </div>
       </div>
