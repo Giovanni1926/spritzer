@@ -259,6 +259,11 @@ pub fn path() -> Option<PathBuf> {
 }
 
 impl Config {
+    /// «Mostra di nuovo i suggerimenti»: svuota l'elenco dei suggerimenti già visti.
+    pub fn reset_hints_seen(&mut self) {
+        self.hints_seen.clear();
+    }
+
     /// Piano Claude in uso: la scelta manuale se non vuota, altrimenti quello rilevato, altrimenti "".
     pub fn claude_plan_effective(&self) -> &str {
         if !self.claude_plan.is_empty() {
@@ -413,6 +418,10 @@ mod tests {
         assert_eq!(senza.editor_encoding(), Encoding::fallback_default());
     }
 
+    fn parsed_seen() -> Config {
+        toml::from_str("hints_seen = [\"first-agent\", \"env-restart\"]\n").unwrap()
+    }
+
     #[test]
     fn hints_roundtrip_and_absent_by_default() {
         // Di default i suggerimenti sono attivi e nessuno è visto.
@@ -434,6 +443,14 @@ mod tests {
         let s = toml::to_string_pretty(&c).unwrap();
         assert!(s.contains("hints_seen"));
         assert_eq!(toml::from_str::<Config>(&s).unwrap(), c);
+        // Reset: l'elenco torna vuoto e sparisce dal file; l'interruttore resta com'e'.
+        let mut r = parsed_seen();
+        r.hints = false;
+        r.reset_hints_seen();
+        assert!(r.hints_seen.is_empty() && !r.hints);
+        let s = toml::to_string_pretty(&r).unwrap();
+        assert!(!s.contains("hints_seen") && s.contains("hints = false"));
+        assert_eq!(toml::from_str::<Config>(&s).unwrap(), r);
         let parsed: Config = toml::from_str("hints = false\nhints_seen = [\"env-restart\"]\n").unwrap();
         assert!(!parsed.hints);
         assert!(parsed.hints_seen.contains(&"env-restart".to_string()));
