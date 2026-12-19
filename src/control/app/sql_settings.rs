@@ -8,6 +8,7 @@
 use super::App;
 use super::conn_editor::{self, ConnUi, Page, Sel};
 use super::ssh_settings::colors;
+use crate::boundary::cli::sql_mcp;
 use crate::boundary::platform::secrets;
 use crate::boundary::system::sql::{self as runner, DataSource, Versions};
 use crate::boundary::ui::conn_list::{self, Row};
@@ -44,6 +45,9 @@ pub(super) struct SqlUi {
     /// Impronta della connessione all'avvio della prova (nome, impronta): una prova riuscita la
     /// salva in `cli_ok`.
     test_fps: Vec<(String, String)>,
+    /// Il server MCP «spritzer-sql» è registrato in Claude Code, Codex, Copilot (riletto quando si
+    /// apre la scheda e dopo ogni registrazione o rimozione).
+    mcp: [bool; 3],
 }
 
 // Campi del modulo di una connessione.
@@ -87,6 +91,12 @@ const C_CLI: Id = 112;
 const B_TEST_CLI: Id = 113;
 /// Copia del comando `spritzer-sql`.
 const C_SQLCLI: Id = 114;
+/// Riga da copiare per registrare l'MCP a mano.
+const C_MCP: Id = 115;
+/// «Registra in <agente>» (`B_MCP_ADD + j`) e «Rimuovi» (`B_MCP_REMOVE + j`) nelle impostazioni
+/// generali, con `j` indice in `sql_mcp::Agent::ALL`.
+const B_MCP_ADD: Id = 500;
+const B_MCP_REMOVE: Id = 510;
 // Impostazioni generali.
 const G_ROWS: Id = 200;
 const G_TIMEOUT: Id = 201;
@@ -194,6 +204,7 @@ impl App {
     pub(super) fn sql_page_opened(&mut self) {
         self.sql_read_drivers();
         self.sql_read_dsns();
+        self.sql_ui.mcp = sql_mcp::status(&sql_mcp::Paths::from_env());
         self.sql_ui.installing = false;
         let n = self.config.sql.connections.len();
         let keep = match self.sql_ui.ui.sel() {
@@ -337,6 +348,19 @@ impl App {
             }
         }
         v.push(Item::Note { text: tr("Le password non vanno in config.toml: stanno nella Gestione credenziali di Windows").to_string(), tone: Tone::Muted, copy: None });
+        v.push(Item::Section("MCP spritzer-sql".into()));
+        v.push(Item::Note { text: tr("Server MCP che fa interrogare agli agenti le connessioni provate (idonee alla CLI), anche con Spritzer chiuso. Punta a spritzer-sql.exe accanto a spritzer.exe.").to_string(), tone: Tone::Muted, copy: None });
+        for (j, a) in sql_mcp::Agent::ALL.iter().enumerate() {
+            let on = self.sql_ui.mcp[j];
+            let text = fill("{}: {}", &[a.label(), tr(if on { "registrato" } else { "non registrato" })]);
+            v.push(Item::Note { text, tone: if on { Tone::Ok } else { Tone::Muted }, copy: None });
+            v.push(Item::Buttons(vec![
+                Button::new(B_MCP_ADD + j as Id, &fill("Registra in {}", &[a.label()]), Style::Normal),
+                Button::new(B_MCP_REMOVE + j as Id, "Rimuovi", Style::Normal).enabled(on),
+            ]));
+        }
+        let exe = sql_mcp::exe_path().display().to_string();
+        v.push(Item::Preview { label: tr("Per registrarlo a mano in Claude Code").to_string(), text: sql_mcp::manual_command(sql_mcp::Agent::Claude, &exe), copy: C_MCP });
         v.extend(self.transfer_items(Page::Sql));
         v
     }
@@ -703,6 +727,8 @@ impl App {
             _ if (B_INSTALL_ENGINE..B_INSTALL_ENGINE + INSTALLABLE.len() as Id).contains(&id) => {
                 self.sql_install_driver(INSTALLABLE[(id - B_INSTALL_ENGINE) as usize], None, "");
             }
+            _ if (B_MCP_ADD..B_MCP_ADD + 3).contains(&id) => self.sql_mcp_register(sql_mcp::Agent::ALL[(id - B_MCP_ADD) as usize]),
+            _ if (B_MCP_REMOVE..B_MCP_REMOVE + 3).contains(&id) => self.sql_mcp_remove(sql_mcp::Agent::ALL[(id - B_MCP_REMOVE) as usize]),
             B_DELETE => {
                 if let Some((i, _)) = self.sql_conn() {
                     self.sql_delete(i);
@@ -723,6 +749,29 @@ impl App {
             _ => {}
         }
         self.invalidate();
+    }
+
+    /// «Registra in <agente>»: l'MCP punta a `spritzer-sql.exe` accanto all'eseguibile.
+    fn sql_mcp_register(&mut self, agent: sql_mcp::Agent) {
+        let exe = sql_mcp::exe_path();
+        if !exe.is_file() {
+            self.status_msg = fill("spritzer-sql.exe non trovato accanto a spritzer.exe ({}): niente da registrare.", &[&exe.display().to_string()]);
+            return;
+        }
+        let paths = sql_mcp::Paths::from_env();
+        self.status_msg = match sql_mcp::register(agent, &paths, &exe.display().to_string(), &sql_mcp::run_claude) {
+            Ok(line) | Err(line) => line,
+        };
+        self.sql_ui.mcp = sql_mcp::status(&paths);
+    }
+
+    /// «Rimuovi»: toglie l'MCP dall'agente.
+    fn sql_mcp_remove(&mut self, agent: sql_mcp::Agent) {
+        let paths = sql_mcp::Paths::from_env();
+        self.status_msg = match sql_mcp::unregister(agent, &paths, &sql_mcp::run_claude) {
+            Ok(line) | Err(line) => line,
+        };
+        self.sql_ui.mcp = sql_mcp::status(&paths);
     }
 
     /// «Nuova» (o un driver installato): connessione con il driver indicato o il primo, nel
