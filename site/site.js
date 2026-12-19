@@ -1,5 +1,6 @@
 // Script condiviso del sito: selettore tema, cassetto di navigazione su mobile,
-// screenshot ingrandibili. Nessuna dipendenza, nessuna rete. Tutto è miglioramento
+// screenshot ingrandibili, novità della home (unica chiamata di rete: l'API pubblica
+// delle release di GitHub). Nessuna dipendenza. Tutto è miglioramento
 // progressivo: senza JS le pagine restano leggibili e la navigazione va a capo.
 (function () {
   'use strict';
@@ -266,5 +267,81 @@
     items.forEach(function (it) { io.observe(it.target); });
     window.addEventListener('scroll', function () { if (window.innerHeight + window.scrollY >= doc.documentElement.scrollHeight - 2) update(); }, { passive: true });
     update();
+  })();
+  // ---------- Novità della home ----------
+  // Legge l'ultima release da GitHub nel browser e riempie il riquadro [data-news]:
+  // versione, data e i primi punti delle note. Tutto come testo (textContent), mai HTML.
+  // Se la chiamata fallisce o scade, resta il link statico scritto nella pagina.
+  (function initNews() {
+    var box = doc.querySelector('[data-news]');
+    var body = box && box.querySelector('[data-news-body]');
+    if (!body || typeof fetch !== 'function') return;
+    var API = 'https://api.github.com/repos/Giovanni1926/spritzer/releases/latest';
+    var SAFE = 'https://github.com/Giovanni1926/spritzer/';
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, 6000) : null;
+
+    function plain(line) {
+      return line.replace(/^\s*[-*]\s+/, '')
+        .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+        .replace(/\s+by @\S+ in https?:\/\/\S+/g, '')
+        .replace(/https?:\/\/\S+/g, '')
+        .replace(/[*_`]+/g, '')
+        .replace(/\s+/g, ' ').trim();
+    }
+
+    function link(href, text) {
+      var a = doc.createElement('a');
+      a.href = href;
+      a.textContent = text;
+      return a;
+    }
+
+    function render(rel) {
+      var url = typeof rel.html_url === 'string' && rel.html_url.indexOf(SAFE) === 0 ? rel.html_url : null;
+      var name = String(rel.name || rel.tag_name || '').trim();
+      if (!name) throw new Error('release senza nome');
+      var points = String(rel.body || '').split(/\r?\n/)
+        .filter(function (l) { return /^\s*[-*]\s+\S/.test(l); })
+        .map(plain).filter(Boolean).slice(0, 5)
+        .map(function (t) { return t.length > 180 ? t.slice(0, 177) + '...' : t; });
+      var head = doc.createElement('p');
+      var strong = doc.createElement('strong');
+      strong.textContent = name;
+      head.appendChild(strong);
+      var when = rel.published_at ? new Date(rel.published_at) : null;
+      if (when && !isNaN(when)) {
+        var time = doc.createElement('time');
+        time.dateTime = when.toISOString();
+        time.textContent = new Intl.DateTimeFormat(lang, { dateStyle: 'long' }).format(when);
+        head.appendChild(doc.createTextNode(' \u00b7 '));
+        head.appendChild(time);
+      }
+      var frag = doc.createDocumentFragment();
+      frag.appendChild(head);
+      if (points.length) {
+        var ul = doc.createElement('ul');
+        points.forEach(function (t) {
+          var li = doc.createElement('li');
+          li.textContent = t;
+          ul.appendChild(li);
+        });
+        frag.appendChild(ul);
+      }
+      var more = doc.createElement('p');
+      if (url) {
+        more.appendChild(link(url, box.dataset.newsFull));
+        more.appendChild(doc.createTextNode(' \u00b7 '));
+      }
+      more.appendChild(link('https://github.com/Giovanni1926/spritzer/releases', box.dataset.newsAll));
+      frag.appendChild(more);
+      body.replaceChildren(frag);
+    }
+
+    fetch(API, { headers: { Accept: 'application/vnd.github+json' }, signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(render)
+      .catch(function () { /* resta il link statico */ })
+      .then(function () { if (timer) clearTimeout(timer); });
   })();
 })();
