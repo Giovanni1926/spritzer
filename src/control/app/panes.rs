@@ -286,6 +286,40 @@ impl App {
         self.save();
     }
 
+    /// Trascinando l'intestazione del terminale `out` sulla tab in background `id`: `id` prende il
+    /// riquadro di `out` (stessa foglia) e il focus, `out` va in background al posto di quella tab.
+    /// Come [`Self::swap_pane`], ma parte dal terminale trascinato `out` invece che dal focus.
+    pub(super) fn swap_pane_with(&mut self, out: PaneId, id: PaneId) {
+        let tab = &self.tabs[self.active];
+        if !tab.parked.contains(&id) || !tab.layout.contains(out) || !self.panes.contains_key(&out) {
+            return;
+        }
+        let prev_focus = self.tabs[self.active].layout.focus;
+        if let Some(p) = self.panes.get_mut(&prev_focus) {
+            p.focus_event(false);
+        }
+        if self.tabs[self.active].swap_paged(out, id).is_none() {
+            if let Some(p) = self.panes.get_mut(&prev_focus) {
+                p.focus_event(true);
+            }
+            return;
+        }
+        if let Some(p) = self.panes.get_mut(&id) {
+            p.vt.refresh();
+        }
+        if let Some(p) = self.panes.get_mut(&out) {
+            p.vt.refresh();
+        }
+        if let Some(p) = self.focused() {
+            p.focus_event(true);
+        }
+        self.status_msg = crate::entity::i18n::fill("«{}» è in background", &[&self.pane_name(out)]);
+        self.relayout();
+        self.update_title();
+        self.save();
+        self.invalidate();
+    }
+
     /// Scambia di posto i terminali `a` e `b` della pagina attiva: i riquadri (split e
     /// dimensioni) restano come sono, il focus va ad `a` nella sua nuova posizione. Non fa nulla
     /// con un solo pane, con un pane in zoom o se `a == b`. Salva il layout.
