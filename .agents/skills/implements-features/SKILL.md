@@ -37,12 +37,25 @@ recenserà l'utente con la skill `review-features`) oppure `**Review visiva:** n
 fix interni, logica senza effetti in interfaccia: si chiude direttamente come recensita, fidandosi
 della tua verifica). Senza la riga vale il default: review visiva.
 
-## Modelli
+## Modelli e difficoltà
 
-Per ogni task e subagente usa `deepseek v4.1 flash 1214`; se c'è del reasoning da fare
-(analisi, decisioni di design, diagnosi) usa `deepseek pro`. L'implementazione del codice
-però va sempre fatta con `deepseek v4.1 flash 1214`, anche se il ragionamento è stato fatto
-con il pro.
+La difficoltà di una feature è nella label `difficulty:` (easy, medium, hard, very hard),
+assegnata in `create-update-features`; l'utente può sempre cambiarla. Ogni feature deve averla:
+se manca (es. feature create prima), assegnala tu in base a Dove e Come con
+`Set-FeatureDifficulty $repo N '<difficoltà>'` e segnalalo all'utente nel riepilogo.
+
+| Difficoltà | Agente subagente | Modello |
+|---|---|---|
+| easy, medium | `feature-impl-flash` | DeepSeek V4.1 Flash 1214 (`deepseek/deepseek-flash`) |
+| hard, very hard | `feature-impl-opus` | Claude Opus (`claude-agent/opus`) |
+
+Ogni implementazione va fatta dal subagente corrispondente alla difficoltà: l'agente principale
+pianifica, coordina e amministra le issue (punti 1-4, 7, 9-11), ma non scrive codice di feature nel
+proprio contesto. Al subagente passa numero, titolo, Dove e Come, difficoltà, branch/worktree e
+l'istruzione di caricare la skill `implements-features` con il tool `skill` e seguire i punti 5
+(implementazione), 6 (verifica) e 8 (aggiornamento della kb della sua area); il resto lo fa il
+padre. Nessuna eccezione per fix o ritocchi piccoli: il codice di una feature hard/very hard lo
+scrive sempre Claude Opus, quello di una easy/medium sempre DeepSeek Flash.
 
 ## Procedura
 
@@ -66,8 +79,9 @@ con il pro.
    feature `In progress`.
 4. Decidi l'esecuzione:
    - **Parallelo**: feature indipendenti (rami diversi, file e moduli che non si sovrappongono) →
-     un subagente per feature (modelli come da sezione Modelli). Passa all'agente titolo,
-     numero, Dove e Come, e chiedigli la verifica del punto 6 con il suo esito.
+     un subagente per feature, scelto dalla difficoltà (sezione Modelli e difficoltà: `feature-impl-flash`
+     per easy/medium, `feature-impl-opus` per hard/very hard). Passa all'agente titolo,
+     numero, Dove e Come, difficoltà, e chiedigli la verifica del punto 6 con il suo esito.
      Quanti agenti insieme: con lavoro che compila (cargo, codice Rust) 4-5 al massimo, meglio
      gruppi che toccano file diversi; il lavoro senza compilazione (sito, documentazione,
      analisi) può aggiungerne 2-3 sopra il tetto, perché non pesa sulla CPU. Si procede a ondate:
@@ -78,7 +92,8 @@ con il pro.
      creali da `main` in `..\spritzer-worktree\<nome>` (fuori dal repo), con un `CARGO_TARGET_DIR`
      diverso per ognuno, e riporta i file a fine riga LF.
    - **Sequenziale**: feature che toccano gli stessi file o dipendono l'una dall'altra → una alla
-     volta.
+     volta (sempre con il subagente della difficoltà, mai implementando direttamente nel contesto
+     principale).
    - Un padre con lavoro proprio si implementa prima dei figli. Se il suo Dove e Come sono già
      coperti tutti dai figli (padre solo contenitore), non c'è codice da scrivere: passa al punto 7.
 5. Ogni implementazione deve: seguire Dove e Come, rispettare i livelli di `docs/ARCHITETTURA.md`

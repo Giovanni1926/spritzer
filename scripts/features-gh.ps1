@@ -4,6 +4,8 @@
 #
 # Modello (vedi .agents/skills/implements-features/SKILL.md):
 # - una feature = una issue con label `feature` e `area:<sezione>`; corpo con **Dove:** e **Come:**;
+# - difficolta' obbligatoria (assegnata in create-update-features, l'utente puo' cambiarla):
+#   label `difficulty:easy`, `difficulty:medium`, `difficulty:hard` o `difficulty:very-hard`;
 # - lo stato e' quello nativo della issue (campo `status` di GitHub):
 #   Todo = da fare; In progress = pianificata/in lavorazione; In review = fatta, in attesa di
 #   recensione visiva (issue aperta); Done = recensita, o non serve review visiva (issue chiusa);
@@ -23,10 +25,15 @@ $script:FgUtf8 = New-Object System.Text.UTF8Encoding $false
 $script:FeatureStatuses = @('Todo', 'In progress', 'In review', 'Done')
 $script:FeatureOpenStatuses = @('Todo', 'In progress', 'In review')
 $script:FeatureDiscardStatus = 'Not planned'
+$script:FeatureDifficultySlugs = @('easy', 'medium', 'hard', 'very-hard')
 $script:FgStatusIdCache = @{}
 
 $FeatureLabels = @(
-    @{ name = 'feature'; color = '1d76db'; description = 'Feature di Spritzer' }
+    @{ name = 'feature'; color = '1d76db'; description = 'Feature di Spritzer' },
+    @{ name = 'difficulty:easy'; color = '0e8a16'; description = 'Difficolta feature: easy (DeepSeek Flash)' },
+    @{ name = 'difficulty:medium'; color = 'fbca04'; description = 'Difficolta feature: medium (DeepSeek Flash)' },
+    @{ name = 'difficulty:hard'; color = 'd93f0b'; description = 'Difficolta feature: hard (Claude Opus)' },
+    @{ name = 'difficulty:very-hard'; color = 'b60205'; description = 'Difficolta feature: very hard (Claude Opus)' }
 )
 
 function Invoke-Gh {
@@ -244,6 +251,31 @@ function Set-FeatureLabels([string]$Repo, [int]$Number, [string[]]$Add, [string[
     foreach ($l in $Remove) { Invoke-Gh @('api', "repos/$Repo/issues/$Number/labels/$l", '-X', 'DELETE') -AllowFail | Out-Null }
 }
 
+function ConvertTo-FeatureDifficulty([string[]]$Labels) {
+    # Ricava la difficolta' dalle label difficulty:* (easy, medium, hard, very hard); $null se assente.
+    $d = @($Labels | Where-Object { $_ -like 'difficulty:*' } | Select-Object -First 1)
+    if ($d.Count -eq 0) { return $null }
+    $slug = $d[0].Substring('difficulty:'.Length)
+    if ($slug -eq 'very-hard') { return 'very hard' }
+    if ($script:FeatureDifficultySlugs -contains $slug) { return $slug }
+    return $null
+}
+
+function Set-FeatureDifficulty {
+    # Imposta la difficolta' della feature: easy, medium, hard, very hard; -Clear la toglie.
+    param([string]$Repo, [int]$Number, [string]$Difficulty, [switch]$Clear)
+    $all = @($script:FeatureDifficultySlugs | ForEach-Object { "difficulty:$_" })
+    $add = @()
+    if (-not $Clear) {
+        $slug = ($Difficulty.Trim().ToLowerInvariant() -replace '\s+', '-')
+        if ($slug -notin $script:FeatureDifficultySlugs) {
+            throw "Difficolta' sconosciuta: $Difficulty (ammesse: easy, medium, hard, very hard)"
+        }
+        $add = @("difficulty:$slug")
+    }
+    Set-FeatureLabels $Repo $Number $add @($all | Where-Object { $add -notcontains $_ })
+}
+
 function Get-FeatureNeedsReview([string]$Repo, [int]$Number) {
     # True se la feature va recensita visivamente: il corpo non dice «**Review visiva:** no».
     $body = Invoke-Gh @('api', "repos/$Repo/issues/$Number", '--jq', '.body')
@@ -268,7 +300,8 @@ function Get-FeatureTree([string]$Repo) {
     foreach ($i in $issues) {
         $byNum[$i.number] = [pscustomobject]@{
             Number = $i.number; Id = $i.id; Title = $i.title; State = $i.state; Reason = $i.state_reason
-            Labels = @($i.labels); Status = $i.status; Parent = $null; Children = @(); BlockedBy = @(); Ready = $false
+            Labels = @($i.labels); Status = $i.status; Difficulty = (ConvertTo-FeatureDifficulty @($i.labels))
+            Parent = $null; Children = @(); BlockedBy = @(); Ready = $false
         }
     }
     foreach ($f in $byNum.Values) {
@@ -302,28 +335,30 @@ function Show-FeatureTree([string]$Repo, [switch]$ReadyOnly, [switch]$InProgress
         elseif ($f.Status -eq 'Done') { '[X]' }
         elseif ($f.Ready) { '[>]' } else { '[ ]' }
     }
+    $diffText = { param($f) if ($f.Difficulty) { " [$($f.Difficulty)]" } else { '' } }
     if ($InProgress) {
-        $tree | Where-Object { $_.State -eq 'open' -and $_.Status -eq 'In progress' } | ForEach-Object { '#{0} {1}' -f $_.Number, $_.Title }
+        $tree | Where-Object { $_.State -eq 'open' -and $_.Status -eq 'In progress' } | ForEach-Object { '#{0} {1}{2}' -f $_.Number, $_.Title, (& $diffText $_) }
         return
     }
     if ($InReview) {
-        $tree | Where-Object { $_.Status -eq 'In review' } | ForEach-Object { '#{0} {1}' -f $_.Number, $_.Title }
+        $tree | Where-Object { $_.Status -eq 'In review' } | ForEach-Object { '#{0} {1}{2}' -f $_.Number, $_.Title, (& $diffText $_) }
         return
     }
     if ($ReadyOnly) {
-        $tree | Where-Object Ready | ForEach-Object { '#{0} {1}' -f $_.Number, $_.Title }
+        $tree | Where-Object Ready | ForEach-Object { '#{0} {1}{2}' -f $_.Number, $_.Title, (& $diffText $_) }
         return
     }
     $walk = {
         param($n, $depth)
         $f = $byNum[$n]
         $extra = if ($f.BlockedBy) { '  (bloccata da ' + (($f.BlockedBy | ForEach-Object { "#$_" }) -join ', ') + ')' } else { '' }
-        '{0}{1} #{2} {3}{4}' -f ('  ' * $depth), (& $mark $f), $f.Number, $f.Title, $extra
+        '{0}{1} #{2} {3}{4}{5}' -f ('  ' * $depth), (& $mark $f), $f.Number, $f.Title, (& $diffText $f), $extra
         foreach ($c in $f.Children) { if ($byNum.ContainsKey($c)) { & $walk $c ($depth + 1) } }
     }
     foreach ($f in $tree | Where-Object { $null -eq $_.Parent }) { & $walk $f.Number 0 }
     ''
     'Legenda: [>] implementabile ora  [*] In progress  [?] In review  [ ] Todo in attesa  [X] Done  [~] scartata'
+    'Difficolta: [easy] [medium] [hard] [very hard]  (assente = non assegnata)'
 }
 
 function Start-Feature {

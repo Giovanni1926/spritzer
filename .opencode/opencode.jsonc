@@ -1,0 +1,28 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "feature-design": {
+      "description": "Definisce o aggiorna feature di Spritzer con Claude Opus (skill create-update-features)",
+      "mode": "primary",
+      "model": "claude-agent/opus"
+    },
+    "feature-impl-flash": {
+      "description": "Subagente che implementa una feature easy/medium con DeepSeek Flash",
+      "mode": "subagent",
+      "model": "deepseek/deepseek-flash"
+    },
+    "feature-impl-opus": {
+      "description": "Subagente che implementa una feature hard/very hard con Claude Opus",
+      "mode": "subagent",
+      "model": "claude-agent/opus"
+    }
+  },
+  "commands": {
+    "crea-feature": {
+      "description": "Crea o aggiorna una feature di Spritzer con Claude Opus (skill create-update-features)",
+      "agent": "feature-design",
+      "model": "claude-agent/opus",
+      "template": "Carica la skill `create-update-features` con il tool `skill` e seguila per questa richiesta: $ARGUMENTS"
+    }
+  }
+}
