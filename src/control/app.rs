@@ -291,6 +291,7 @@ impl Handler for App {
         self.inbox.close();
         self.panes.clear();
         crate::boundary::system::sql::sessions::close_all();
+        crate::boundary::system::file_ops::cleanup_backups();
     }
 
     fn handle(&mut self, ev: Event) -> Reply {

@@ -365,13 +365,18 @@ impl App {
             win.discard_pending_chars();
             return Reply::Handled;
         }
-        match self.explorer.with_floating(i, |ex| ex.key(vk)).flatten() {
+        let reply = match self.explorer.with_floating(i, |ex| ex.key(vk)).flatten() {
             Some(true) => {
                 win.discard_pending_chars();
                 Reply::Handled
             }
             Some(false) => Reply::Handled,
             None => Reply::Default,
+        };
+        if let Some(msg) = self.explorer.take_status() {
+            self.status_msg = msg;
+            self.invalidate();
         }
+        reply
     }
 }

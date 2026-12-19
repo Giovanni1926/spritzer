@@ -84,6 +84,14 @@ static EN: &[(&str, &str)] = &[
     // Suggerimenti (src/control/app/hints_glue.rs).
     ("Lo stato di Claude non arriva. Clicca qui per controllare l'integrazione.", "Claude's status is not coming through. Click here to check the integration."),
     ("Guida", "Guide"),
+    // Annulla/rifai dell'explorer (src/boundary/ui/explorer/file_ops.rs).
+    ("copia", "copy"),
+    ("spostamento", "move"),
+    ("eliminazione", "deletion"),
+    ("{} di «{}»", "{} of “{}”"),
+    ("{} di {} elementi", "{} of {} items"),
+    ("Rifatto: {}", "Redone: {}"),
+    ("Annullato: {}", "Undone: {}"),
     // Ricerca nel workspace (Cerca file, Cerca nei file, simboli).
     ("Definizioni di {} ({})", "Definitions of {} ({})"),
     ("Usage di {} ({})", "Usages of {} ({})"),
