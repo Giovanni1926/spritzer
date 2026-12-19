@@ -26,6 +26,11 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
 - Split verticale e orizzontale; il pane nuovo parte nella cartella del pane attivo.
 - Focus con le frecce o con un click, ridimensionamento con `Alt`/`Ctrl`+frecce o trascinando i
   divisori, zoom, scambio, chiusura.
+- Due terminali qualsiasi della pagina si scambiano di posto dal menu dell'intestazione
+  («Scambia con…») o trascinando l'intestazione di uno sull'altro: i riquadri restano come sono,
+  cambiano solo i terminali che contengono, e il focus va al terminale scelto o trascinato. Con un
+  solo pane in pagina o con un pane in zoom non succede nulla. La disposizione si salva in
+  `layout.json`.
 - Intestazione del pane: mostra cosa sta facendo (titolo o processo in primo piano); si rinomina
   con doppio click (il nome scelto resta e si salva finché non lo si azzera). Il menu del tasto
   destro offre split, zoom, scambia, chiudi, rinomina, invia in background.
