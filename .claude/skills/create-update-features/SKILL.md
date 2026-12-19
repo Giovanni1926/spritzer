@@ -12,6 +12,12 @@ Le feature sono issue GitHub con label `feature`; modello e funzioni in `scripts
 `features/FEATURES.md` e `features/IMPLEMENTED-FEATURES.md` sono l'archivio di prima della
 migrazione: si leggono, non si scrivono più.
 
+## Modello
+
+Questa skill va eseguita con **Claude Opus**: in OpenCode usa l'agente `feature-design` o il
+comando `/crea-feature` (una skill da sola non cambia il modello della sessione). Se la carichi in
+una sessione con un altro modello, segnalalo all'utente.
+
 ## Fase 1 — Discussione (non scrivere ancora nulla)
 
 1. Leggi `CLAUDE.md`/`AGENTS.md` e `docs/ARCHITETTURA.md`. Leggi `docs/kb/README.md` e i file
@@ -27,7 +33,9 @@ migrazione: si leggono, non si scrivono più.
    configurazione, dipendenze da altre feature, cosa è fuori scopo) con lo strumento delle
    domande, se l'agente ne ha uno (in Claude Code `AskUserQuestion`), non come testo in chat.
    Poche domande alla volta, mirate, con opzioni e il tuo consiglio di default come prima opzione
-   («(Recommended)»).
+   («(Recommended)»). La **difficoltà** (easy, medium, hard, very hard) la assegni tu a ogni
+   feature/issue in base alla complessità: non serve chiederla, ma nel riepilogo finale di' che
+   l'utente può sempre chiederti di cambiarla.
 4. **L'ultima domanda di ogni giro è sempre «Mi fermo e scrivo la feature?»**, con le opzioni
    «No, continua con le domande» e «Sì, basta: scrivi la feature». Se l'utente sceglie di fermarsi
    passa alla Fase 2; le domande senza risposta prendono il tuo consiglio di default (dichiaralo
@@ -44,8 +52,10 @@ parallelo). Se una voce dipende da una di un altro ramo, aggiungi la dipendenza 
 
 Ogni issue ha:
 - **titolo**: la feature, breve;
-- **label**: `feature` e `area:<sezione>` (es. `area:sql`, `area:terminali`; per un'area nuova
-  crea la label con `Initialize-FeatureLabels $repo @('area:<nome>')`);
+- **label**: `feature`, `area:<sezione>` (es. `area:sql`, `area:terminali`; per un'area nuova
+  crea la label con `Initialize-FeatureLabels $repo @('area:<nome>')`) e la difficoltà
+  (obbligatoria): `difficulty:easy`, `difficulty:medium`, `difficulty:hard` o
+  `difficulty:very-hard` (very hard);
 - **corpo** stringato e chiaro:
 
 ```markdown
@@ -61,19 +71,25 @@ automatici unitari e orchestration)
 Comandi (PowerShell, dopo `. .\scripts\features-gh.ps1; $repo = Get-FeatureRepo`):
 
 ```powershell
-$p = New-FeatureIssue $repo 'Titolo del padre' $body @('feature', 'area:sql')   # -> {number, id}; nasce con stato Todo
+$p = New-FeatureIssue $repo 'Titolo del padre' $body @('feature', 'area:sql', 'difficulty:medium')   # -> {number, id}; nasce con stato Todo
 $c = New-FeatureIssue $repo 'Titolo del figlio' $body2 @('feature', 'area:sql')
 Add-SubIssue $repo $p.number $c.id                         # figlio sotto il padre
 Add-BlockedBy $repo $c.number (Get-FeatureId $repo 123)    # dipende da #123 di un altro ramo
 Set-FeatureBody $repo 123 $nuovoCorpo                      # aggiornare una feature esistente
+Set-FeatureDifficulty $repo 123 'hard'                     # imposta/cambia difficolta: easy, medium, hard, very hard
 Close-Feature $repo 123 -Discard 'motivo'                  # scartarla (mai cancellare)
 ```
 
 Sub-issue e dipendenze vogliono l'**id** della issue (`.id`, o `Get-FeatureId`), non il numero.
 
 Regole:
+- Ogni feature ha **sempre** una difficoltà (`difficulty:*`), assegnata da te in base a Dove e
+  Come; l'utente può chiederti di cambiarla in qualsiasi momento (anche con
+  `Set-FeatureDifficulty`). Guida l'implementazione: easy/medium → DeepSeek Flash; hard/very
+  hard → Claude Opus. Nel riepilogo finale e nell'albero scritto indica la difficoltà di ogni
+  issue e ricorda all'utente che può cambiarla.
 - Se la feature esiste già (cercala con `gh issue list --label feature --state all --search "parole in:title"`),
-  aggiornala invece di duplicarla: corpo, nuove sub-issue, un commento con cosa cambia.
+  aggiornala invece di duplicarla: corpo, difficoltà, nuove sub-issue, un commento con cosa cambia.
 - Mai cancellare issue: una feature abbandonata si chiude come scartata, col motivo.
 - Rispetta le regole di dipendenza tra livelli di `docs/ARCHITETTURA.md`.
 - Le foglie devono essere abbastanza piccole da essere implementate da un singolo agente.
