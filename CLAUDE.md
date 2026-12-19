@@ -8,6 +8,11 @@ Le feature sono issue GitHub con label `feature` (albero di sub-issue, dipendenz
 
 Le feature abbastanza semplici (ben delimitate, non trasversali) si implementano con subagenti Sonnet (`model: "sonnet"`), senza aspettare che l'utente lo chieda; più feature indipendenti vanno in agenti paralleli. Il modello più pesante solo per lavoro oneroso o che tocca molte parti dell'app. Se gli agenti lavorano in worktree separati, vanno creati dal branch corrente con le modifiche già presenti (non da `main`), e i file vanno riportati a fine riga LF.
 
+Quanti agenti in parallelo (la macchina è una sola, le build Rust si contendono la CPU):
+- lavoro con cargo (codice Rust): 4-5 agenti al massimo, meglio scegliendo gruppi che toccano file diversi;
+- lavoro senza compilazione (sito, documentazione, analisi): se ne possono aggiungere 2-3 sopra il tetto, perché non pesano sulla CPU;
+- a ondate: quando un agente finisce ne parte un altro, così la macchina resta sempre carica ma non sovraccarica.
+
 ## Documentazione
 
 - [docs/ARCHITETTURA.md](docs/ARCHITETTURA.md) — struttura del progetto, architettura Entity-Boundary-Control, scelte architetturali e tecnologiche, piano, stato, storico decisioni
