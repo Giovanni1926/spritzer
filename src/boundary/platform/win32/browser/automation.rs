@@ -45,10 +45,54 @@ fn arg_bool(args: &Value, k: &str, default: bool) -> bool {
     args.get(k).and_then(Value::as_bool).unwrap_or(default)
 }
 
-/// Esegue `cmd` sul thread del browser, avviandolo (su about:blank) se non c'è o è stato
-/// chiuso: il comando va al browser in vita o a quello appena avviato, mai perso fra i due.
-fn run_ensuring_browser(cmd: Command) {
-    start_or_send("about:blank", Some(cmd), true);
+/// URL su cui riaprire il browser quando uno strumento MCP lavora sulla pagina: l'ultimo
+/// indirizzo visitato in questa sessione dell'app, oppure about:blank se non ce n'è uno.
+fn reopen_url() -> String {
+    super::last_address_or_blank()
+}
+
+/// true se la riapertura su `url` deve aspettare la fine del caricamento (about:blank è già
+/// pronta e resta il comportamento di prima).
+fn waits_for_load(url: &str) -> bool {
+    url != "about:blank"
+}
+
+/// Se il browser non c'è (mai aperto o chiuso) lo avvia sull'ultimo indirizzo visitato e
+/// aspetta che la pagina si carichi; se è già in vita non fa nulla.
+fn ensure_browser() -> Result<(), String> {
+    let url = reopen_url();
+    let wait = waits_for_load(&url);
+    let (nav_tx, nav_rx) = mpsc::channel();
+    let started = super::start_or_send_with(&url, None, false, move || {
+        if wait {
+            NAV_WAITERS.lock().unwrap().push(nav_tx);
+        }
+    });
+    if !started || !wait {
+        return Ok(());
+    }
+    match nav_rx.recv_timeout(Duration::from_secs(30)) {
+        Ok((true, _)) => Ok(()),
+        Ok((false, status)) => {
+            let reason = status_text(COREWEBVIEW2_WEB_ERROR_STATUS(status)).unwrap_or("errore di navigazione");
+            Err(format!(
+                "riapertura di {url}: la pagina non si è caricata ({reason}, codice {status}). Se è un server di sviluppo, controlla che sia avviato e su quale porta ascolta."
+            ))
+        }
+        Err(_) => Err(format!("riapertura di {url}: la navigazione non è terminata entro 30 s.")),
+    }
+}
+
+/// Esegue `cmd` sul thread del browser, avviandolo sull'ultimo indirizzo visitato (o
+/// about:blank) se non c'è o è stato chiuso e aspettando il caricamento: il comando va al
+/// browser in vita o a quello appena avviato, mai perso fra i due.
+fn run_ensuring_browser(cmd: Command) -> Result<(), String> {
+    ensure_browser()?;
+    if super::send(cmd) {
+        Ok(())
+    } else {
+        Err("il browser è stato chiuso".into())
+    }
 }
 
 /// Esegue `f` sul thread del browser e aspetta che chiami `done` (al massimo `timeout`).
@@ -57,7 +101,7 @@ where
     F: FnOnce(&mut Browser, Sender<Result<Value, String>>) + Send + 'static,
 {
     let (tx, rx) = mpsc::channel();
-    run_ensuring_browser(Command::Run(Box::new(move |b: &mut Browser| f(b, tx))));
+    run_ensuring_browser(Command::Run(Box::new(move |b: &mut Browser| f(b, tx))))?;
     rx.recv_timeout(timeout).map_err(|_| "il browser non ha risposto in tempo".to_string())?
 }
 
@@ -143,16 +187,27 @@ fn snapshot_text(with_text: bool) -> Result<String, String> {
 /// Se il browser non è ancora partito e `first_url` è dato, lo avvia direttamente su quell'URL
 /// (avviarlo su about:blank e poi navigare farebbe scattare l'attesa sulla pagina vuota).
 fn navigate_and_wait(what: &str, first_url: Option<String>, f: impl FnOnce(&mut Browser) + Send + 'static) -> ToolResult {
-    let (tx, rx) = mpsc::channel();
-    NAV_WAITERS.lock().unwrap().push(tx);
     let cmd = Command::Run(Box::new(f));
-    match first_url {
+    let rx = match first_url {
         // Avviato apposta su `url`: la navigazione iniziale è già quella attesa, `f` non serve.
         Some(url) => {
+            let (tx, rx) = mpsc::channel();
+            NAV_WAITERS.lock().unwrap().push(tx);
             start_or_send(&url, Some(cmd), false);
+            rx
         }
-        None => run_ensuring_browser(cmd),
-    }
+        None => {
+            // Se chiuso lo riapre sull'ultimo indirizzo e aspetta il caricamento; poi manda `f`
+            // (indietro/ricarica) e aspetta la navigazione che provoca.
+            ensure_browser()?;
+            let (tx, rx) = mpsc::channel();
+            NAV_WAITERS.lock().unwrap().push(tx);
+            if !super::send(cmd) {
+                return Err("il browser è stato chiuso".into());
+            }
+            rx
+        }
+    };
     match rx.recv_timeout(Duration::from_secs(30)) {
         Ok((true, _)) => {}
         Ok((false, status)) => {
@@ -469,6 +524,7 @@ pub fn wait_for(args: &Value) -> ToolResult {
 }
 
 pub fn console(args: &Value) -> ToolResult {
+    ensure_browser()?;
     let list = CONSOLE_ERRORS.lock().unwrap().clone();
     if arg_bool(args, "clear", false) {
         CONSOLE_ERRORS.lock().unwrap().clear();
@@ -510,5 +566,15 @@ mod tests {
         assert!(e[0].get("text").is_none());
         assert_eq!(key_events("F5").unwrap()[0]["windowsVirtualKeyCode"], 116);
         assert!(key_events("Ctrl+Nope").is_err());
+    }
+
+    #[test]
+    fn page_tools_reopen_on_last_address_with_blank_fallback() {
+        super::super::set_last_address_for_test("http://localhost:5173/app");
+        assert_eq!(reopen_url(), "http://localhost:5173/app");
+        assert!(waits_for_load(&reopen_url()));
+        super::super::set_last_address_for_test("");
+        assert_eq!(reopen_url(), "about:blank");
+        assert!(!waits_for_load(&reopen_url()));
     }
 }

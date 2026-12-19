@@ -101,6 +101,9 @@ static THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static OPEN: AtomicBool = AtomicBool::new(false);
 static NOTES: LazyLock<Mutex<HashMap<String, Vec<Note>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static CURRENT_URL: Mutex<String> = Mutex::new(String::new());
+/// Ultimo indirizzo navigato con successo in questa sessione dell'app (vuoto se nessuno):
+/// quando il browser viene riaperto dai comandi MCP ci torna invece di about:blank.
+static LAST_ADDRESS: Mutex<String> = Mutex::new(String::new());
 static CONSOLE_ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static CONSOLE_DIRTY: AtomicBool = AtomicBool::new(false);
 static DETAIL: AtomicU32 = AtomicU32::new(1);
@@ -323,6 +326,39 @@ fn on_navigation_completed(webview: &ICoreWebView2, ok: bool, status: COREWEBVIE
 }
 
 
+/// true se l'URL è una pagina interna (about:/data:), non una pagina web vera.
+fn is_internal_url(url: &str) -> bool {
+    url.starts_with("about:") || url.starts_with("data:")
+}
+
+/// Nuovo valore dell'ultimo indirizzo dopo una navigazione: si aggiorna solo se la navigazione
+/// è riuscita e porta a una pagina vera (non interna né la nostra pagina d'errore).
+fn updated_last_address(url: &str, ok: bool, our_error_page: bool) -> Option<String> {
+    (ok && !our_error_page && !url.is_empty() && !is_internal_url(url)).then(|| url.to_string())
+}
+
+fn remember_last_address(url: &str, ok: bool, our_error_page: bool) {
+    if let Some(url) = updated_last_address(url, ok, our_error_page) {
+        *LAST_ADDRESS.lock().unwrap() = url;
+    }
+}
+
+fn last_address_or_blank_from(last: &str) -> String {
+    if last.is_empty() { "about:blank".to_string() } else { last.to_string() }
+}
+
+/// Ultimo indirizzo navigato con successo, oppure about:blank se non ce n'è uno (browser mai
+/// aperto su una pagina in questa sessione dell'app).
+fn last_address_or_blank() -> String {
+    let last = LAST_ADDRESS.lock().unwrap().clone();
+    last_address_or_blank_from(&last)
+}
+
+#[cfg(test)]
+fn set_last_address_for_test(url: &str) {
+    *LAST_ADDRESS.lock().unwrap() = url.to_string();
+}
+
 /// Apre (o riapre) il browser di debug e naviga su `url`. `cwd` è riservato a usi futuri
 /// (es. cartella del profilo WebView2) e per ora è ignorato.
 pub fn open(url: &str, _cwd: &str) {
@@ -340,6 +376,17 @@ fn is_running() -> bool {
 /// stesso lock, quindi un comando non si perde mai fra un browser che si chiude e uno nuovo.
 /// Restituisce true se ha avviato un thread.
 fn start_or_send(start_url: &str, cmd: Option<Command>, queue_on_start: bool) -> bool {
+    start_or_send_with(start_url, cmd, queue_on_start, || {})
+}
+
+/// Come [`start_or_send`], ma chiama `before_spawn` dopo aver deciso di avviare un thread e
+/// prima di crearlo (così può registrare l'attesa della prima navigazione senza perderla).
+fn start_or_send_with(
+    start_url: &str,
+    cmd: Option<Command>,
+    queue_on_start: bool,
+    before_spawn: impl FnOnce(),
+) -> bool {
     let mut slot = CMD_TX.lock().unwrap();
     let Some((generation, rx)) = slot.start() else {
         if let Some(cmd) = cmd {
@@ -350,6 +397,7 @@ fn start_or_send(start_url: &str, cmd: Option<Command>, queue_on_start: bool) ->
     if queue_on_start && let Some(cmd) = cmd {
         slot.send(cmd);
     }
+    before_spawn();
     let url = start_url.to_string();
     let previous = LAST_THREAD.lock().unwrap().take();
     // OPEN diventa true quando la finestra si mostra davvero (`Browser::show`), che avvisa l'app.
@@ -697,12 +745,12 @@ fn push_console_error(msg: String) {
     notify();
 }
 
-/// Manda un comando al browser in vita; se non c'è (mai aperto o chiuso) il comando si scarta.
-fn send(cmd: Command) {
-    send_locked(&CMD_TX.lock().unwrap(), cmd);
+/// Manda un comando al browser in vita; false se non c'è (mai aperto o chiuso: comando scartato).
+fn send(cmd: Command) -> bool {
+    send_locked(&CMD_TX.lock().unwrap(), cmd)
 }
 
-fn send_locked(slot: &CmdSlot<Command>, cmd: Command) {
+fn send_locked(slot: &CmdSlot<Command>, cmd: Command) -> bool {
     if slot.send(cmd) {
         // Sveglia il ciclo dei messaggi. Se il thread nuovo sta ancora aspettando quello vecchio,
         // THREAD_ID è del vecchio (o 0): il comando resta nel canale e si esegue all'avvio.
@@ -712,6 +760,9 @@ fn send_locked(slot: &CmdSlot<Command>, cmd: Command) {
                 let _ = PostThreadMessageW(tid, WM_APP, WPARAM(0), LPARAM(0));
             }
         }
+        true
+    } else {
+        false
     }
 }
 
@@ -2345,11 +2396,20 @@ impl Browser {
                         let _ = args.IsSuccess(&mut ok);
                         let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                         let _ = args.WebErrorStatus(&mut status);
-                        let is_our_error_page = ok.as_bool() && SHOWING_ERROR.load(Ordering::SeqCst);
+                        let ok_now = ok.as_bool();
+                        let is_our_error_page = ok_now && SHOWING_ERROR.load(Ordering::SeqCst);
                         if !is_our_error_page {
-                            automation::navigation_finished(ok.as_bool(), status.0);
+                            automation::navigation_finished(ok_now, status.0);
                         }
-                        on_navigation_completed(&webview_for_done, ok.as_bool(), status);
+                        // Ultimo indirizzo: solo navigazioni riuscite verso pagine vere; la
+                        // pagina d'errore interna e about:/data: non lo sovrascrivono.
+                        if ok_now && !is_our_error_page {
+                            let mut pw = PWSTR::null();
+                            let _ = webview_for_done.Source(&mut pw);
+                            let source = take_pwstr(pw);
+                            remember_last_address(&source, ok_now, is_our_error_page);
+                        }
+                        on_navigation_completed(&webview_for_done, ok_now, status);
                     }
                     post_repaint(true);
                     Ok(())
@@ -2679,6 +2739,23 @@ mod tests {
             None
         });
         assert_eq!((none, calls), (None, 4));
+    }
+
+    #[test]
+    fn last_address_changes_only_on_successful_real_navigation() {
+        let url = "http://localhost:5173/page";
+        assert_eq!(updated_last_address(url, true, false), Some(url.to_string()));
+        assert_eq!(updated_last_address(url, false, false), None, "navigazione fallita");
+        assert_eq!(updated_last_address("data:text/html,errore", true, true), None, "pagina d'errore interna");
+        assert_eq!(updated_last_address("about:blank", true, false), None, "pagina interna");
+        assert_eq!(updated_last_address("data:text/html,x", true, false), None, "pagina interna");
+        assert_eq!(updated_last_address("", true, false), None, "URL vuoto");
+    }
+
+    #[test]
+    fn missing_last_address_falls_back_to_about_blank() {
+        assert_eq!(last_address_or_blank_from(""), "about:blank");
+        assert_eq!(last_address_or_blank_from("http://localhost:3000/app"), "http://localhost:3000/app");
     }
 
     #[test]
