@@ -32,7 +32,8 @@ use crate::boundary::ui::conn_list::{self, ListAct, ListLayout, ListState, Row};
 use crate::boundary::ui::form::{self, Act, FormState, Id, Item, Kind, Layout, Part};
 use crate::boundary::ui::header::CursorKind;
 use crate::boundary::ui::menu::{Menu, MenuItem};
-use crate::entity::i18n::{fill, tr};
+use crate::entity::guide::{self, HELP_BUTTON_ID, Topic};
+use crate::entity::i18n::{self, fill, tr};
 use crate::entity::layout::Rect;
 use crate::entity::theme::Theme;
 
@@ -206,12 +207,33 @@ impl App {
     }
 
     fn conn_items(&self, p: Page) -> Vec<Item> {
-        match p {
+        let mut items = match p {
             Page::General | Page::Sandbox => self.general_items(p),
             Page::Ssh => self.ssh_items(),
             Page::Sql => self.sql_items(),
             Page::Workspace => self.ws_settings_items(),
+        };
+        // Icona «?» nel titolo se la scheda o la categoria ha una guida sul sito.
+        if self.conn_topic(p).is_some() && matches!(items.first(), Some(Item::Title { .. })) {
+            items.insert(1, Item::Help { id: HELP_BUTTON_ID });
         }
+        items
+    }
+
+    /// Guida del sito della scheda (o della categoria scelta), se c'è.
+    pub(super) fn conn_topic(&self, p: Page) -> Option<Topic> {
+        match p {
+            Page::General => self.general_topic(p),
+            Page::Sandbox => Some(Topic::Sandbox),
+            Page::Ssh => Some(Topic::Ssh),
+            Page::Sql => Some(Topic::Sql),
+            Page::Workspace => None,
+        }
+    }
+
+    /// Rettangolo dell'icona «?» del modulo (DIP) se la scheda aperta la mostra.
+    pub(super) fn conn_help_rect(&self, p: Page) -> Option<Rect> {
+        self.conn_layouts(p).3.rect(Part::Button(HELP_BUTTON_ID))
     }
 
     /// Controllo prima di accettare un valore (nome già usato e simili).
@@ -243,6 +265,12 @@ impl App {
     }
 
     fn conn_button(&mut self, p: Page, id: Id) {
+        if id == HELP_BUTTON_ID {
+            if let Some(t) = self.conn_topic(p) {
+                crate::boundary::platform::browser::open_external(&guide::topic_url(i18n::lang(), t));
+            }
+            return;
+        }
         if self.transfer_button(p, id) {
             return;
         }

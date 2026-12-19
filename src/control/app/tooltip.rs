@@ -52,6 +52,18 @@ impl App {
         {
             return Some((r, crate::entity::i18n::tr("Impostazioni del workspace").to_string()));
         }
+        // Icona «?» (guida) del popover $env e delle impostazioni: unico tooltip del pannello.
+        if self.menu.is_none() {
+            if self.env.open {
+                let h = self.env_layout().help;
+                return h.contains(x, y).then(|| (h, crate::entity::i18n::tr("Guida").to_string()));
+            }
+            if let Some(p) = self.conn_page().filter(|_| self.settings.is_some())
+                && let Some(h) = self.conn_help_rect(p).filter(|h| h.contains(x, y))
+            {
+                return Some((h, crate::entity::i18n::tr("Guida").to_string()));
+            }
+        }
         let overlay = self.menu.is_some()
             || self.launcher.is_some()
             || self.ws_picker.is_some()

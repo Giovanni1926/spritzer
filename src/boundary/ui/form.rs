@@ -457,6 +457,9 @@ impl Section {
 pub enum Item {
     /// Titolo (nome della connessione) con il riassunto sotto.
     Title { text: String, sub: String, swatch: Option<u32> },
+    /// Icona «?» (guida) in alto a destra nel titolo che la precede; il click dà `Act::Button(id)`.
+    /// Non ha altezza propria.
+    Help { id: Id },
     /// Titolo di una sezione (Generale, Server, …), anche ripiegabile.
     Section(Section),
     Field(Field),
@@ -568,6 +571,8 @@ const SECTION_H: f32 = 40.0;
 const BTN_H: f32 = 30.0;
 const LINE_H: f32 = 19.0;
 const TITLE_H: f32 = 50.0;
+/// Lato dell'icona «?» del titolo.
+const HELP_W: f32 = 24.0;
 const DROP_W: f32 = 26.0;
 const PAD: f32 = 18.0;
 
@@ -669,6 +674,12 @@ pub fn layout(items: &[Item], view: Rect, scroll: f32, measure: &dyn Fn(&str) ->
         let mut lines = Vec::new();
         let h = match it {
             Item::Title { .. } => TITLE_H,
+            Item::Help { id } => {
+                if let Some(prev) = lay.rows.last() {
+                    lay.parts.push((Part::Button(*id), Rect::new(prev.x + prev.w - HELP_W, prev.y + 2.0, HELP_W, HELP_W)));
+                }
+                0.0
+            }
             Item::Section(sec) => {
                 if sec.collapsible_section() {
                     lay.parts.push((Part::Section(k), Rect::new(x, y, w, SECTION_H)));
@@ -1202,6 +1213,15 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
                 draw_marked_words(d, text, &st.highlight, x, r.y + 2.0, r.w - (x - r.x), 22.0, hex(t.fg), mark);
                 draw_marked_words(d, sub, &st.highlight, r.x, r.y + 22.0, r.w, 20.0, hex(t.muted), mark);
             }
+            Item::Help { id } => {
+                if let Some(br) = lay.rect(Part::Button(*id)) {
+                    let over = hover == Some(Part::Button(*id));
+                    if over {
+                        d.fill_round(br.x, br.y, br.w, br.h, 4.0, hex(t.surface));
+                    }
+                    d.ui_text("?", br.x + 8.0, br.y + 2.0, br.w, br.h, hex(if over { t.fg } else { t.muted }));
+                }
+            }
             Item::Section(sec) => {
                 let label = tr_upper(&sec.title);
                 let lw = d.r.ui_text_width(&label);
@@ -1559,6 +1579,19 @@ mod tests {
         assert_eq!(st.edit.as_ref().unwrap().line.text, "a", "si scrive sopra al valore");
         drop(apply);
         assert_eq!(got, vec![(4, "1".to_string())]);
+    }
+
+    #[test]
+    fn help_icon_sits_in_the_title_row_and_clicks_as_a_button() {
+        let it = vec![Item::Title { text: "t".into(), sub: String::new(), swatch: None }, Item::Help { id: 9000 }, Item::Section("S".into())];
+        let view = Rect::new(0.0, 0.0, 600.0, 300.0);
+        let lay = layout(&it, view, 0.0, &m);
+        let h = lay.rect(Part::Button(9000)).unwrap();
+        assert!(h.y < lay.rows[0].y + lay.rows[0].h && h.x > lay.rows[0].x + lay.rows[0].w - 40.0);
+        assert_eq!(lay.rows[1].h, 0.0);
+        let mut st = FormState::default();
+        let mut ok = |_: Id, _: &str| Ok(());
+        assert_eq!(st.click(&it, &lay, h.x + 2.0, h.y + 2.0, false, false, &mut ok, &m), Act::Button(9000));
     }
 
     #[test]

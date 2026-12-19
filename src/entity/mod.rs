@@ -18,6 +18,7 @@ pub mod file_ops;
 pub mod file_tree;
 pub mod drop_paths;
 pub mod geom;
+pub mod guide;
 pub mod http_file;
 pub mod i18n;
 pub mod index;
