@@ -112,6 +112,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             subs: subagent_glue::SubState::default(),
             tip: tooltip::Tip::default(),
             hint_open: None,
+            hint_last_input: None,
             dock: Default::default(),
             ssh_upload: ssh_upload::UploadState::default(),
             sql_mon_ms: None,

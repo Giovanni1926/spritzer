@@ -11,6 +11,7 @@ use crate::boundary::ui::header::{self, Rename};
 use crate::control::pty::Event as PtyEvent;
 use crate::control::workspace::{self, Program};
 use crate::entity::layout::{self, Axis, Layout, PaneId};
+use crate::entity::onboarding::HintEvent;
 use crate::entity::term::osc::Report;
 use crate::entity::term::pane::VtPane;
 use crate::entity::term::prompt::{self, Infer};
@@ -361,6 +362,7 @@ impl App {
         let tab = &mut self.tabs[self.active];
         if count < max && room {
             tab.layout.split(target, axis, id);
+            self.fire_hint(HintEvent::FirstSplit);
             return;
         }
         let out = tab.layout.focus;
@@ -440,6 +442,7 @@ impl App {
             None => ws_cwd,
         };
         let id = self.alloc_id();
+        let is_agent = program.app().is_some();
         match self.spawn_pane(id, &cwd, program) {
             Ok(()) => {
                 self.place_new_pane(target, axis, id);
@@ -452,6 +455,9 @@ impl App {
                 self.set_focus(id);
                 self.relayout();
                 self.save();
+                if is_agent {
+                    self.fire_hint(HintEvent::FirstAgent);
+                }
             }
             Err(e) => self.status_msg = crate::entity::i18n::fill("nuova shell: {}", &[&e]),
         }
@@ -669,6 +675,7 @@ impl App {
                 if audible {
                     sound::play(&self.config.sound_blocked);
                 }
+                self.fire_hint(HintEvent::FirstBlocked);
             }
             Some("done") if audible => sound::play(&self.config.sound_done),
             _ => {}
