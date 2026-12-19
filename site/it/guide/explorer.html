@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spritzer — Explorer dei file</title>
+  <meta name="description" content="Aprire file e cartelle dall'albero, selezionarne piÃ¹ d'una e spostarle o copiarle insieme.">
+  <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="../index.html">
+        <img src="../../assets/spritzer-256.png" alt="" width="32" height="32">
+        <span>Spritzer</span>
+      </a>
+      <nav class="site-nav" aria-label="Menu principale">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Guide</a>
+        <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a>
+        <a href="https://github.com/Giovanni1926/spritzer">GitHub</a>
+      </nav>
+      <nav class="lang-switch" aria-label="Lingua">
+        <span class="lang-current" aria-current="true">IT</span>
+        <a href="../../en/guide/explorer.html" lang="en" hreflang="en">EN</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap">
+      <div class="hero">
+        <h1>Explorer dei file</h1>
+        <p class="lead">Aprire file e cartelle dall'albero, selezionarne piÃ¹ d'una e spostarle o copiarle insieme.</p>
+      </div>
+      <div class="prose">
+<p>L'explorer Ã¨ l'albero della cartella del pane attivo, nella colonna di sinistra sotto i workspace. Un click su un file lo apre nell'editor, quando rilasci il tasto; se lo trascini, il file non si apre. Il tasto destro su una riga apre il menu con nuovo file, nuova cartella, rinomina ed elimina, e sul vuoto le stesse voci valgono per la radice.</p>
+<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot in arrivo: albero dei file con alcune righe selezionate">Screenshot in arrivo</div></figure>
+<h2>Selezionare piÃ¹ voci</h2>
+<p>Il click semplice seleziona una sola riga. Con <kbd>Ctrl</kbd>+click aggiungi una riga alla selezione o la togli, con <kbd>Shift</kbd>+click selezioni tutte le righe dall'ultima voce toccata a quella su cui clicchi, in su o in giÃ¹, e con <kbd>Ctrl+Shift</kbd>+click lo stesso intervallo si aggiunge a ciÃ² che era giÃ  selezionato. Quando usi i tasti modificatori le cartelle non si aprono e i file non finiscono nell'editor: serve solo scegliere. <kbd>Ctrl+A</kbd> seleziona tutte le righe visibili dell'albero e <kbd>Esc</kbd> toglie la selezione; lo stesso fa un click sul vuoto sotto l'ultima riga. Questi due tasti, come quelli della sezione seguente, valgono quando l'ultimo click Ã¨ stato sull'albero.</p>
+<h2>Operare sull'insieme</h2>
+<p><kbd>Ctrl+C</kbd>, <kbd>Ctrl+X</kbd> e <kbd>Ctrl+V</kbd> copiano, tagliano e incollano tutta la selezione, e usano gli appunti di Windows in formato file: quello che copi qui si incolla in Esplora risorse e viceversa. <kbd>Canc</kbd> elimina tutte le voci selezionate chiedendo una sola conferma, non una per file.</p>
+<p>Il menu del tasto destro dipende da dove clicchi. Su una riga giÃ  selezionata le sue voci agiscono su tutta la selezione. Su una riga che non Ã¨ selezionata agiscono solo su quella riga, e la selezione si sposta lÃ¬.</p>
+<h2>Trascinare</h2>
+<p>Se trascini una voce selezionata si muovono tutte le voci della selezione, che vanno nella cartella su cui rilasci (si evidenzia mentre passi). Tenendo premuto <kbd>Ctrl</kbd> le voci si copiano invece di spostarsi. Per questo un click su una voce che fa parte di una selezione non cambia subito nulla: se rilasci senza aver trascinato, resta selezionata solo quella voce, e se avevi usato <kbd>Ctrl</kbd> viene tolta dalla selezione.</p>
+</div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p>© 2026 Giovanni Balzano · <a href="https://github.com/Giovanni1926/spritzer/blob/main/LICENSE">Licenza Apache 2.0</a></p>
+      <p><a href="https://github.com/Giovanni1926/spritzer">Sorgenti su GitHub</a> · <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></p>
+    </div>
+  </footer>
+</body>
+</html>

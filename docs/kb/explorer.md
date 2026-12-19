@@ -53,5 +53,9 @@ Menu del tasto destro su una riga; sul vuoto le voci valgono per la radice.
   tracciati sono evidenziati.
 - Sezione MODIFICHE (colonna di destra) con i file toccati, stile `git status`: un click apre il
   diff in sola lettura (vedi [editor.md](editor.md#diff)); dall'albero il file si apre normale.
+  Le cartelle non tracciate non sono una voce sola: compaiono uno per uno i file al loro interno
+  (anche nelle sottocartelle), con il percorso relativo completo; i file e le cartelle ignorati da
+  `.gitignore` non compaiono. Al massimo 8 righe visibili, il resto scorre. Nell'albero la
+  cartella non tracciata resta marcata con tutto il suo contenuto.
 - Nuovo workspace in un nuovo worktree con un nuovo branch dal menu ▾; i workspace mostrano branch
   e worktree. Chiudendo il workspace il worktree si rimuove, dopo conferma.

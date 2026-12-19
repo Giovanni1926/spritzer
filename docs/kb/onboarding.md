@@ -13,6 +13,25 @@ Sotto ci sono quattro scorciatoie essenziali. Il riquadro sparisce appena si apr
 la finestra stretta le scorciatoie si nascondono prima dei pulsanti, che vanno a capo e infine in
 colonna. I workspace creati si salvano in `%APPDATA%\spritzer\layout.json` come gli altri.
 
+## Suggerimenti alla prima occasione
+
+Alla prima occasione compare un piccolo riquadro con una freccia che punta al punto giusto
+dell'interfaccia. Ce n'è uno solo alla volta e ognuno compare una volta sola:
+
+- primo agente avviato: punta alla colonna AGENTI;
+- primo agente che attende input: punta alla riga dell'agente e parla di suono e notifica;
+- primo split: punta al divisore, che si trascina per ridimensionare;
+- secondo workspace: punta al selettore dei workspace (ogni cartella ha il suo layout);
+- primo cambio di `$env` con agenti da riavviare: punta all'intestazione del pane con l'icona ⟳.
+
+Il testo sta su al massimo 3 righe, con una «✕» in alto a destra. Un clic sul riquadro o Esc lo
+chiude e lo segna come visto. Segue la finestra quando si sposta; se il punto a cui indica sparisce
+(per esempio il pane viene chiuso) si chiude senza segnarlo visto e può ricomparire. Se nel pane
+attivo hai scritto negli ultimi 3 secondi il suggerimento aspetta l'occasione successiva. Il
+ripristino dei workspace all'avvio non ne fa comparire. Sopra il browser di debug il riquadro può
+restare coperto. Si spengono dalle impostazioni (categoria «Sistema»); quelli già visti sono
+salvati in `config.toml` (`hints_seen`).
+
 ## Foglio delle scorciatoie
 
 `Ctrl+B ?` o `F1`, oppure Strumenti → Scorciatoie, apre un foglio a tutta finestra con le
@@ -39,6 +58,17 @@ entrambi i casi sotto ci sono le ultime righe dell'output.
 Il sito ufficiale è in `site/`, pubblicato con GitHub Pages: in italiano (`it/`) e inglese
 (`en/`), con tema chiaro o scuro secondo il sistema, testata con logo e menu (Home, Guide,
 Download, GitHub), selettore IT/EN e piè di pagina. La pagina d'ingresso sceglie la lingua del
-browser e offre i link manuali. Si aggiorna a ogni push su `main` che tocca `site/` (o a mano dal
-workflow Actions); chi fa un fork deve attivare GitHub Pages (Settings → Pages, sorgente GitHub
-Actions). Le guide sono per ora segnaposto.
+browser e offre i link manuali.
+
+- **Home**: in cima cosa fa Spritzer e il comando di installazione con il pulsante «Copia»
+  (conferma «Comando copiato.»); poi le funzioni principali (terminali e agenti, AGENTI e consumi,
+  explorer ed editor, ricerca, SQL, browser di debug, sandbox Linux, `$env`), requisiti, privacy,
+  licenza e link a release e guide. Gli screenshot sono per ora riquadri segnaposto.
+- **Guide**: in `guide/`, con un indice e una pagina per funzione. I percorsi sono stabili e
+  uguali nelle due lingue, così il selettore IT/EN resta sulla stessa guida: `getting-started`,
+  `shortcuts`, `database`, `env-variables`, `ssh`, `sandbox`, `agents-integration`. Il vecchio
+  `guide.html` porta all'indice.
+- Il sito si aggiorna a ogni push su `main` che tocca `site/` (o a mano dal workflow Actions);
+  chi fa un fork deve attivare GitHub Pages (Settings → Pages, sorgente GitHub Actions).
+
+Il `README.md` è in inglese e `README.it.md` in italiano, con un link reciproco in cima.
