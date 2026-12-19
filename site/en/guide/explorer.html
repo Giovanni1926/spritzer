@@ -6,45 +6,107 @@
   <title>Spritzer — The file explorer</title>
   <meta name="description" content="Opening files and folders from the tree, selecting several of them and moving or copying them together.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
+  <meta name="color-scheme" content="light dark">
+  <meta name="text-scale" content="scale">
+  <script>
+    (function () {
+      var d = document.documentElement;
+      d.classList.add("js");
+      try {
+        var t = localStorage.getItem("color-scheme");
+        if (t === "light" || t === "dark") document.querySelector('meta[name="color-scheme"]').content = t;
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="../../style.css">
+  <script src="../../site.js" defer></script>
 </head>
 <body>
+  <a class="skip-link" href="#content">Skip to content</a>
   <header class="site-header">
     <div class="wrap header-row">
       <a class="brand" href="../index.html">
-        <img src="../../assets/spritzer-256.png" alt="" width="32" height="32">
+        <img src="../../assets/spritzer-256.png" alt="" width="34" height="34">
         <span>Spritzer</span>
       </a>
       <nav class="site-nav" aria-label="Main menu">
-        <a href="../index.html">Home</a>
-        <a href="index.html" aria-current="page">Guides</a>
-        <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a>
-        <a href="https://github.com/Giovanni1926/spritzer">GitHub</a>
+        <ul>
+          <li><a href="../index.html">Home</a></li>
+          <li><a href="index.html" aria-current="page">Guides</a></li>
+          <li><a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></li>
+          <li><a href="https://github.com/Giovanni1926/spritzer">GitHub</a></li>
+        </ul>
       </nav>
-      <nav class="lang-switch" aria-label="Language">
-        <span class="lang-current" aria-current="true">EN</span>
-        <a href="../../it/guide/explorer.html" lang="it" hreflang="it">IT</a>
-      </nav>
+      <div class="header-tools">
+        <nav class="lang-switch" aria-label="Language"><span class="lang-current" aria-current="true">EN</span><a href="../../it/guide/explorer.html" lang="it" hreflang="it">IT</a></nav>
+        <button type="button" class="theme-toggle" data-theme-toggle><span class="when-light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><span class="visually-hidden">Switch to dark theme</span></span><span class="when-dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span class="visually-hidden">Switch to light theme</span></span></button>
+      </div>
+      <button type="button" class="menu-button" aria-controls="site-drawer" aria-expanded="false" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        <span>Menu</span>
+      </button>
     </div>
   </header>
 
-  <main>
+  <dialog class="drawer" id="site-drawer" aria-label="Menu">
+    <div class="drawer-scroller">
+      <div class="drawer-sheet">
+        <div class="drawer-head">
+          <span class="drawer-title">Spritzer</span>
+          <button type="button" class="drawer-close" autofocus aria-label="Close menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
+        <nav aria-label="Main menu">
+          <ul>
+            <li><a href="../index.html">Home</a></li>
+            <li><a href="index.html" aria-current="page">Guides</a></li>
+            <li><a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></li>
+            <li><a href="https://github.com/Giovanni1926/spritzer">GitHub</a></li>
+          </ul>
+        </nav>
+        <div class="drawer-tools">
+          <nav class="lang-switch" aria-label="Language"><span class="lang-current" aria-current="true">EN</span><a href="../../it/guide/explorer.html" lang="it" hreflang="it">IT</a></nav>
+          <button type="button" class="theme-toggle" data-theme-toggle><span class="when-light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><span class="label">Switch to dark theme</span></span><span class="when-dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span class="label">Switch to light theme</span></span></button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <main id="content">
     <div class="wrap">
       <div class="hero">
         <h1>The file explorer</h1>
         <p class="lead">Opening files and folders from the tree, selecting several of them and moving or copying them together.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#selecting-several-entries">Selecting several entries</a></li>
+            <li><a href="#working-on-the-whole-set">Working on the whole set</a></li>
+            <li><a href="#dragging">Dragging</a></li>
+            <li><a href="#see-also">See also</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
 <p>The explorer is the tree of the active pane's folder, in the left column below the workspaces. A click on a file opens it in the editor when you release the button; if you drag instead, the file does not open. Right-clicking a row opens the menu with new file, new folder, rename and delete, and on empty space the same entries apply to the root.</p>
 <figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot coming: file tree with several rows selected">Screenshot coming</div></figure>
-<h2>Selecting several entries</h2>
+<h2 id="selecting-several-entries">Selecting several entries</h2>
 <p>A plain click selects one row. <kbd>Ctrl</kbd>+click adds a row to the selection or removes it, <kbd>Shift</kbd>+click selects every row from the last entry you touched to the one you click, upward or downward, and <kbd>Ctrl+Shift</kbd>+click adds that same range to what was already selected. While you hold a modifier, folders do not expand and files do not open in the editor: you are only choosing. <kbd>Ctrl+A</kbd> selects every visible row of the tree and <kbd>Esc</kbd> clears the selection, as does a click on the empty space below the last row. These two keys, like the ones in the next section, work when your last click was on the tree.</p>
-<h2>Working on the whole set</h2>
+<h2 id="working-on-the-whole-set">Working on the whole set</h2>
 <p><kbd>Ctrl+C</kbd>, <kbd>Ctrl+X</kbd> and <kbd>Ctrl+V</kbd> copy, cut and paste the whole selection, through the Windows clipboard in file format: what you copy here pastes into File Explorer and the other way around. <kbd>Del</kbd> deletes every selected entry and asks for a single confirmation, not one per file.</p>
 <p>The right-click menu depends on where you click. On a row that is already selected, its entries act on the whole selection. On a row that is not selected they act on that row only.</p>
-<h2>Dragging</h2>
+<h2 id="dragging">Dragging</h2>
 <p>If you drag a selected entry, every entry in the selection moves with it into the folder you drop on (it is highlighted as you pass over it). Hold <kbd>Ctrl</kbd> and they are copied instead of moved. This is why a click on an entry that belongs to a selection does not change anything straight away: if you release without dragging, only that entry stays selected, and if you were holding <kbd>Ctrl</kbd> it is removed from the selection.</p>
+<h2 id="see-also">See also</h2>
+<ul>
+<li><a href="editor.html">Editor and Markdown preview</a></li>
+<li><a href="search.html">Searching files</a></li>
+<li><a href="terminals.html">Terminals and clickable paths</a></li>
+</ul>
 </div>
+      </div>
     </div>
   </main>
 
