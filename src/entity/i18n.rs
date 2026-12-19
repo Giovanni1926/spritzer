@@ -61,6 +61,13 @@ pub fn tr_str(s: &str) -> &str {
     en().get(s).copied().unwrap_or(s)
 }
 
+/// Traduzione con una chiave del dizionario diversa dal testo italiano mostrato: serve quando
+/// due testi italiani uguali devono avere traduzioni inglesi diverse (es. «Sistema»).
+pub fn tr_key(it: &'static str, key: &'static str) -> &'static str {
+    if lang() == Lang::It { return it; }
+    en().get(key).copied().unwrap_or(it)
+}
+
 /// Testo tradotto con i valori al posto di `{}`, in ordine.
 pub fn fill(it: &'static str, values: &[&str]) -> String {
     fill_lang(lang(), it, values)
@@ -868,6 +875,7 @@ static EN: &[(&str, &str)] = &[
     ("Annulla", "Cancel"),
     ("Chiudi comunque", "Close anyway"),
     // Errori del browser e pagina d'errore.
+    ("Errori del browser", "Browser errors"),
     ("connessione rifiutata", "connection refused"),
     ("connessione interrotta", "connection interrupted"),
     ("connessione reimpostata", "connection reset"),
@@ -1638,7 +1646,8 @@ static EN: &[(&str, &str)] = &[
     ("Inattiva", "Inactive"),
     ("Bloccata", "Blocked"),
     ("Terminata", "Killed"),
-    ("Sistema", "Background"),
+    ("Sistema", "System"),
+    ("Sistema (sessioni SQL)", "Background"),
     ("Programma", "Program"),
     ("Macchina", "Machine"),
     ("Utente OS", "OS User"),
