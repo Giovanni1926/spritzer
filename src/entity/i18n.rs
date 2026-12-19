@@ -341,6 +341,7 @@ static EN: &[(&str, &str)] = &[
     ("Split verticale", "Split vertically"),
     ("Split orizzontale", "Split horizontally"),
     ("Scambia", "Swap"),
+    ("Scambia con…", "Swap with…"),
     ("Rinomina", "Rename"),
     ("Inoltra note all'agente", "Send notes to the agent"),
     ("Errori browser", "Browser errors"),
@@ -1932,6 +1933,7 @@ mod tests {
     fn translates_known_and_leaves_unknown() {
         assert_eq!(t(Lang::It, "Salva"), "Salva");
         assert_eq!(t(Lang::En, "Salva"), "Save");
+        assert_eq!(t(Lang::En, "Scambia con…"), "Swap with…");
         assert_eq!(t(Lang::En, "testo sconosciuto"), "testo sconosciuto");
     }
 
