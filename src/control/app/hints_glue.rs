@@ -10,7 +10,10 @@ use crate::boundary::ui::tooltip::{self as ui_tip, Bubble};
 use crate::control::workspace;
 use crate::entity::i18n::tr;
 use crate::entity::layout::Rect;
-use crate::entity::onboarding::{ActiveHints, Hint, HintEvent, LastInput, next_hint};
+use crate::boundary::system::integrations;
+use crate::entity::integrations::{Agent, has_missing};
+use crate::entity::layout::PaneId;
+use crate::entity::onboarding::{ActiveHints, Hint, HintEvent, INTEGRATION_SILENT, LastInput, SILENCE_AFTER, SILENCE_RETRY, next_hint, state_is_silent};
 use std::time::Instant;
 
 /// Testo (italiano, tradotto da `tr`) di un suggerimento, per id.
@@ -21,6 +24,7 @@ pub(super) fn hint_text(id: &str) -> &'static str {
         "first-split" => tr("Trascina il divisore per cambiare la dimensione dei terminali."),
         "second-workspace" => tr("Ogni cartella ha il suo workspace, con il suo layout di terminali."),
         "env-restart" => tr("Le variabili d'ambiente sono cambiate: clicca ⟳ nell'intestazione per riavviare l'agente."),
+        INTEGRATION_SILENT => tr("Lo stato di Claude non arriva. Clicca qui per controllare l'integrazione."),
         _ => "",
     }
 }
@@ -32,6 +36,11 @@ pub(super) fn mark_seen(seen: &mut Vec<String>, id: &str) -> bool {
     }
     seen.push(id.to_string());
     true
+}
+
+/// Il pane è un Claude Code in esecuzione da 30 s o più senza OSC 7501 né hook.
+fn pane_is_silent(p: &super::panes::PaneState) -> bool {
+    state_is_silent(p.app() == Some("claude-code"), p.reported, p.hooked, p.started.elapsed())
 }
 
 /// L'ancora non c'è più (nessun rettangolo, o vuoto): il riquadro va chiuso senza segnare visto.
@@ -62,6 +71,7 @@ impl App {
                         "first-agent" => !self.sidebar_entries().is_empty(),
                         "first-blocked" => self.panes.values().any(|p| p.state.as_deref() == Some("blocked")),
                         "second-workspace" => self.tabs.len() >= 2,
+                        INTEGRATION_SILENT => self.silent_pane().is_some() && integrations::checks().is_some_and(|c| has_missing(&c, Agent::Claude)),
                         _ => true,
                     }
             })
@@ -102,8 +112,53 @@ impl App {
                 let rects = self.shown().rects(self.pane_area(), GAP);
                 rects.into_iter().find(|(p, _)| *p == id).map(|(_, r)| header::header_rect(r)).and_then(nonempty)
             }
+            // Intestazione del primo pane Claude Code il cui stato non arriva.
+            INTEGRATION_SILENT => {
+                let id = self.silent_pane()?;
+                let rects = self.shown().rects(self.pane_area(), GAP);
+                rects.into_iter().find(|(p, _)| *p == id).map(|(_, r)| header::header_rect(r)).and_then(nonempty)
+            }
             _ => None,
         }
+    }
+
+    /// Pane Claude Code visibile il cui stato non arriva (né OSC 7501 né hook) da 30 s.
+    fn silent_pane(&self) -> Option<PaneId> {
+        self.panes.iter().filter(|(id, p)| self.shown().contains(**id) && pane_is_silent(p)).map(|(id, _)| *id).min()
+    }
+
+    /// Quando guardare di nuovo se serve il suggerimento «stato non arriva»: alla scadenza dei 30 s
+    /// del primo pane Claude Code ancora senza segnali, poi ogni [`SILENCE_RETRY`] finché il
+    /// suggerimento non compare. `None` se non serve (suggerimenti spenti, già visto, integrazione a
+    /// posto, nessun pane da guardare). Usa il timer dei pane (`TIMER_PROMPT`).
+    pub(super) fn integration_silence_due(&self, now: Instant) -> Option<Instant> {
+        if !self.config.hints || self.config.hints_seen.iter().any(|s| s == INTEGRATION_SILENT) {
+            return None;
+        }
+        if integrations::checks().is_some_and(|c| !has_missing(&c, Agent::Claude)) {
+            return None;
+        }
+        self.panes
+            .values()
+            .filter(|p| !p.reported && !p.hooked && p.app() == Some("claude-code"))
+            .map(|p| p.started + SILENCE_AFTER)
+            .map(|d| if d <= now { now + SILENCE_RETRY } else { d })
+            .min()
+    }
+
+    /// Alla scadenza del timer: se c'è un pane muto controlla l'integrazione (la prima volta fa
+    /// partire i controlli in background) e prova a mostrare il suggerimento.
+    pub(super) fn integration_silence_tick(&mut self) {
+        if self.integration_silence_due(Instant::now()).is_none() || !self.panes.values().any(pane_is_silent) {
+            return;
+        }
+        if integrations::checks().is_none() {
+            if !integrations::is_running() {
+                integrations::refresh(&self.config);
+            }
+            return; // riprova al prossimo giro, a controlli finiti
+        }
+        self.fire_hint(HintEvent::IntegrationSilent);
     }
 
     /// Rettangolo (DIP) di un elemento della colonna AGENTI: l'intestazione (`None`) o la riga
@@ -166,7 +221,11 @@ impl App {
         if self.hint_open.is_none() || !self.hint_view().is_some_and(|b| b.rect.contains(x, y)) {
             return false;
         }
+        let id = self.hint_open;
         self.close_hint(true);
+        if id == Some(INTEGRATION_SILENT) {
+            self.open_settings_integrations();
+        }
         true
     }
 

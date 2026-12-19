@@ -139,7 +139,7 @@ impl App {
         };
         let mut vt = VtPane::new(cols, rows, self.config.scrollback).map_err(|e| format!("{e:?}"))?;
         apply_theme_to(&mut vt, self.theme);
-        let state = PaneState { vt, pty, program, state: None, reported_app: None, reported: false, infer: Infer::default(), cwd, started: Instant::now(), env_fp };
+        let state = PaneState { vt, pty, program, state: None, reported_app: None, reported: false, hooked: false, infer: Infer::default(), cwd, started: Instant::now(), env_fp };
         self.panes.insert(id, state);
         Ok(())
     }
@@ -609,7 +609,7 @@ impl App {
     /// (Ri)programma il timer per la prossima lettura dello schermo, o lo ferma se non serve.
     pub(super) fn arm_prompt_timer(&self) {
         let now = std::time::Instant::now();
-        let next = self.panes.values().filter_map(|p| p.infer.watch.due).min();
+        let next = self.panes.values().filter_map(|p| p.infer.watch.due).chain(self.integration_silence_due(now)).min();
         match next {
             Some(due) => {
                 let ms = due.saturating_duration_since(now).as_millis().clamp(10, 5000) as u32;
@@ -640,6 +640,7 @@ impl App {
         for (id, st) in changes {
             self.set_state(id, st);
         }
+        self.integration_silence_tick();
         self.arm_prompt_timer();
         if any {
             self.invalidate();
@@ -650,6 +651,7 @@ impl App {
     pub(super) fn on_hook(&mut self, pane: u32, sig: prompt::Signal) {
         let id = PaneId(pane);
         let Some(p) = self.panes.get_mut(&id) else { return };
+        p.hooked = true;
         if p.reported {
             return; // il programma invia già OSC 7501
         }
@@ -734,6 +736,8 @@ pub(super) struct PaneState {
     /// `app` dell'ultimo OSC 7501; `reported` = il programma ha inviato almeno un OSC 7501.
     pub(super) reported_app: Option<String>,
     pub(super) reported: bool,
+    /// Ha ricevuto almeno un hook di Claude Code (`spritzer.exe hook`).
+    pub(super) hooked: bool,
     /// Stato ricavato senza OSC 7501 (titolo, schermo, hook): src/entity/term/prompt.rs.
     pub(super) infer: Infer,
     /// Cartella corrente: quella di avvio, poi aggiornata da OSC 7 / OSC 9;9.
