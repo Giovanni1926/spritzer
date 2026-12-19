@@ -77,17 +77,36 @@
         <h1>Claude Code and Codex integration</h1>
         <p class="lead">What links Spritzer to the two agents and how to turn it on.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#status-limits-and-claude-code-hooks">Status, limits and Claude Code hooks</a></li>
+            <li><a href="#the-debug-browser-via-mcp">The debug browser via MCP</a></li>
+            <li><a href="#when-something-does-not-start">When something does not start</a></li>
+            <li><a href="#see-also">See also</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
 <p>Spritzer launches Claude Code and Codex like any program, but linking them gives you more: live status, real usage limits and a browser the agent can drive.</p>
-<h2>Status, limits and Claude Code hooks</h2>
+<h2 id="status-limits-and-claude-code-hooks">Status, limits and Claude Code hooks</h2>
 <p>In settings, "Agents and usage" category, there are two explicit links for Claude Code. "Link Claude Code (waiting-input hook)" adds the <code>spritzer hook</code> hooks to <code>~/.claude/settings.json</code>; they report when the agent waits for an answer (pane border, tab dot, flashing taskbar). "Link Claude Code (statusLine)" adds <code>spritzer statusline</code>, from which the usage panel reads the real 5-hour and weekly limits. Both can be removed from the same screen, which reports the backup next to <code>settings.json</code>. Hooks apply to sessions started after linking. Without these links Spritzer still derives the status from the screen and the transcripts.</p>
 <p>For them to work, <code>spritzer</code> must be on your PATH, which the installer does for you.</p>
-<h2>The debug browser via MCP</h2>
+<h2 id="the-debug-browser-via-mcp">The debug browser via MCP</h2>
 <p><code>spritzer mcp install</code> registers Spritzer's MCP server for Claude Code and Codex (and for opencode and GitHub Copilot CLI). From then on the agent can open a page in Spritzer's browser, read a snapshot of it, click, type, read console and network errors and resolve the notes you wrote on the page. The server connects to the running app, or starts it.</p>
 <figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: debug browser panel with annotations">Screenshot coming soon</div></figure>
-<h2>When something does not start</h2>
+<h2 id="when-something-does-not-start">When something does not start</h2>
 <p>Each agent's command can be changed in <code>config.toml</code> (<code>claude_command</code>, <code>codex_command</code>). If an agent exits right away, the pane says which command it looked for and offers "Open config.toml". CLIs that are not installed stay disabled in the menus, marked "not installed".</p>
+<h2 id="see-also">See also</h2>
+<ul>
+<li><a href="agents.html">Agents and the AGENTS column</a></li>
+<li><a href="env-variables.html">Variables for agents</a></li>
+<li><a href="installation.html">Installation and updates</a></li>
+</ul>
 </div>
+      </div>
     </div>
   </main>
 

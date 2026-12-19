@@ -77,17 +77,36 @@
         <h1>Integrazione con Claude Code e Codex</h1>
         <p class="lead">Cosa collega Spritzer ai due agenti e come attivarlo.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="In questa pagina">
+        <details open>
+          <summary>In questa pagina</summary>
+          <ul>
+            <li><a href="#stato-limiti-e-hook-di-claude-code">Stato, limiti e hook di Claude Code</a></li>
+            <li><a href="#il-browser-di-debug-via-mcp">Il browser di debug via MCP</a></li>
+            <li><a href="#se-qualcosa-non-parte">Se qualcosa non parte</a></li>
+            <li><a href="#vedi-anche">Vedi anche</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
 <p>Spritzer lancia Claude Code e Codex come qualunque programma, ma può fare di più se li collega: stato in tempo reale, limiti d'uso reali e un browser che l'agente può pilotare.</p>
-<h2>Stato, limiti e hook di Claude Code</h2>
+<h2 id="stato-limiti-e-hook-di-claude-code">Stato, limiti e hook di Claude Code</h2>
 <p>Nelle impostazioni, categoria «Agenti e consumo», ci sono due collegamenti espliciti per Claude Code. «Collega Claude Code (hook attesa input)» aggiunge a <code>~/.claude/settings.json</code> gli hook <code>spritzer hook</code>, che segnalano quando l'agente aspetta una risposta (bordo del pane, pallino della tab, taskbar che lampeggia). «Collega Claude Code (statusLine)» aggiunge <code>spritzer statusline</code>, da cui il pannello consumo legge i limiti reali delle 5 ore e settimanali. Entrambi si tolgono dalla stessa schermata, che riporta il backup accanto a <code>settings.json</code>. Gli hook valgono per le sessioni avviate dopo il collegamento. Senza questi collegamenti Spritzer ricava comunque lo stato dallo schermo e dai transcript.</p>
 <p>Perché funzionino <code>spritzer</code> deve essere nel PATH, cosa che l'installer fa da solo.</p>
-<h2>Il browser di debug via MCP</h2>
+<h2 id="il-browser-di-debug-via-mcp">Il browser di debug via MCP</h2>
 <p><code>spritzer mcp install</code> registra il server MCP di Spritzer per Claude Code e Codex (e per opencode e GitHub Copilot CLI). Da quel momento l'agente può aprire una pagina nel browser di Spritzer, leggerne un'istantanea, fare click, scrivere, leggere gli errori di console e rete e risolvere le note che hai scritto sulla pagina. Il server si collega all'app aperta, o la avvia.</p>
 <figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot in arrivo: pannello del browser di debug con le annotazioni">Screenshot in arrivo</div></figure>
-<h2>Se qualcosa non parte</h2>
+<h2 id="se-qualcosa-non-parte">Se qualcosa non parte</h2>
 <p>Il comando di ogni agente si cambia in <code>config.toml</code> (<code>claude_command</code>, <code>codex_command</code>). Se un agente si chiude subito, il pane dice quale comando ha cercato e offre «Apri config.toml». Le CLI non installate restano nei menu disattivate con «non installato».</p>
+<h2 id="vedi-anche">Vedi anche</h2>
+<ul>
+<li><a href="agents.html">Agenti e colonna AGENTI</a></li>
+<li><a href="env-variables.html">Variabili per gli agenti</a></li>
+<li><a href="installation.html">Installazione e aggiornamenti</a></li>
+</ul>
 </div>
+      </div>
     </div>
   </main>
 

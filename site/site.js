@@ -199,4 +199,72 @@
       });
     });
   })();
+
+  // ---------- Indice delle guide (scrollspy) ----------
+  // Evidenzia nella .toc il link della sezione visibile (aria-current="true") con un
+  // IntersectionObserver: una fascia in alto nella finestra, e vince la prima sezione in
+  // fascia; se nessuna c'è resta l'ultima superata. Su schermi stretti la .toc è un
+  // <details> chiuso; da 64em in su resta sempre aperta.
+  (function initToc() {
+    var toc = doc.querySelector('.toc');
+    if (!toc) return;
+    var links = Array.prototype.slice.call(toc.querySelectorAll('a[href^="#"]'));
+    var details = toc.querySelector('details');
+    var wide = window.matchMedia('(min-width: 64em)');
+
+    if (details) {
+      var syncOpen = function () { details.open = wide.matches; };
+      syncOpen();
+      wide.addEventListener('change', syncOpen);
+      // Largo: l'indice non si chiude (il titolo non è un pulsante).
+      details.addEventListener('toggle', function () { if (wide.matches && !details.open) details.open = true; });
+      // Stretto: scelta una voce, l'indice si richiude.
+      toc.addEventListener('click', function (e) {
+        if (!wide.matches && e.target.closest && e.target.closest('a')) details.open = false;
+      });
+    }
+
+    var items = [];
+    links.forEach(function (a) {
+      var target = doc.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));
+      if (target) items.push({ link: a, target: target });
+    });
+    if (!items.length || typeof IntersectionObserver === 'undefined') return;
+
+    var visible = new Set();
+    var current = null;
+
+    function setCurrent(item) {
+      if (item === current) return;
+      current = item;
+      items.forEach(function (it) {
+        if (it === item) it.link.setAttribute('aria-current', 'true');
+        else it.link.removeAttribute('aria-current');
+      });
+    }
+
+    function update() {
+      var first = items.filter(function (it) { return visible.has(it.target); })[0];
+      if (first) return setCurrent(first);
+      // In fondo alla pagina l'ultima sezione può non arrivare mai in fascia: vince se nessun'altra è in fascia.
+      if (window.innerHeight + window.scrollY >= doc.documentElement.scrollHeight - 2 && window.scrollY > 0) return setCurrent(items[items.length - 1]);
+      // Nessuna sezione in fascia: l'ultima che sta sopra la fascia.
+      var band = window.innerHeight * 0.25;
+      var above = null;
+      items.forEach(function (it) { if (it.target.getBoundingClientRect().top < band) above = it; });
+      setCurrent(above);
+    }
+
+    // Si osservano le intestazioni: la sezione corrente è la prima intestazione nella fascia,
+    // altrimenti l'ultima già superata.
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting) visible.add(e.target); else visible.delete(e.target);
+      });
+      update();
+    }, { rootMargin: '-72px 0px -70% 0px', threshold: 0 });
+    items.forEach(function (it) { io.observe(it.target); });
+    window.addEventListener('scroll', function () { if (window.innerHeight + window.scrollY >= doc.documentElement.scrollHeight - 2) update(); }, { passive: true });
+    update();
+  })();
 })();
