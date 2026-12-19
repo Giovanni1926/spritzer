@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spritzer — Terminali e percorsi cliccabili</title>
+  <meta name="description" content="Aprire dal terminale, con Ctrl+click, i file e le cartelle di cui la shell stampa il percorso.">
+  <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="../index.html">
+        <img src="../../assets/spritzer-256.png" alt="" width="32" height="32">
+        <span>Spritzer</span>
+      </a>
+      <nav class="site-nav" aria-label="Menu principale">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Guide</a>
+        <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a>
+        <a href="https://github.com/Giovanni1926/spritzer">GitHub</a>
+      </nav>
+      <nav class="lang-switch" aria-label="Lingua">
+        <span class="lang-current" aria-current="true">IT</span>
+        <a href="../../en/guide/terminals.html" lang="en" hreflang="en">EN</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap">
+      <div class="hero">
+        <h1>Terminali e percorsi cliccabili</h1>
+        <p class="lead">Aprire dal terminale, con Ctrl+click, i file e le cartelle di cui la shell stampa il percorso.</p>
+      </div>
+      <div class="prose">
+<p>Ogni terminale di Spritzer è un pane con la sua shell, e quello che la shell scrive può contenere indirizzi e percorsi. Passando il mouse su un indirizzo web o su un percorso di file il testo si sottolinea e il cursore diventa una manina; <kbd>Ctrl</kbd>+click lo apre. Un click semplice non fa niente, così non perdi la selezione del testo.</p>
+<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot in arrivo: percorso sottolineato nell'output di un terminale">Screenshot in arrivo</div></figure>
+<h2>Che cosa si apre</h2>
+<p>Un percorso che porta a un file lo apre nell'editor, e se il pannello dell'editor era nascosto lo mostra. Un percorso che porta a una cartella la espande e la seleziona nell'albero dell'explorer. Se il percorso non esiste, il <kbd>Ctrl</kbd>+click non fa niente. I percorsi relativi si risolvono dalla cartella corrente del pane, che Spritzer legge dalla shell (sequenza OSC 7, la stessa con cui i pane nuovi partono nella cartella giusta), con <code>.</code> e <code>..</code> già applicati.</p>
+<h2>Quali percorsi vengono riconosciuti</h2>
+<p>Funzionano i percorsi assoluti di Windows (<code>C:\progetti\app\src\main.rs</code>, anche con <code>/</code>) e di rete (<code>\\server\condivisa\file.txt</code>), quelli che cominciano con <code>./</code>, <code>../</code> o <code>/</code>, e i relativi con un'estensione, come <code>src/app.rs</code> o <code>Cargo.toml</code>. Una cartella relativa va scritta con la barra finale (<code>src/entity/</code>). Un percorso con spazi è riconosciuto solo se sta fra virgolette, doppie o singole: <code>"C:\Documenti e file\note.txt"</code>. Spritzer scarta ciò che somiglia a un percorso senza esserlo, come <code>e.g</code>, i numeri di versione e i nomi di dominio (<code>esempio.com</code>).</p>
+<p>Un messaggio d'errore come <code>src/app.rs:42:7</code> è riconosciuto, ma il suffisso <code>:42:7</code> viene ignorato: il file si apre dall'inizio, non alla riga indicata.</p>
+<h2>Quando un testo ha più significati</h2>
+<p>Se la stessa parte di testo potrebbe essere più cose, vince la prima di questa lista: un link nascosto dal programma (OSC 8, come quelli di molti strumenti da riga di comando), poi un URL scritto nel testo, infine un percorso. Per questo <code>https://esempio.it/a/b.html</code> si apre nel browser e non come file.</p>
+<p>I percorsi cliccabili non funzionano nei pane WSL e SSH: lì la cartella corrente e i file stanno sull'altra macchina, e Spritzer non li raggiunge dall'albero locale.</p>
+</div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p>© 2026 Giovanni Balzano · <a href="https://github.com/Giovanni1926/spritzer/blob/main/LICENSE">Licenza Apache 2.0</a></p>
+      <p><a href="https://github.com/Giovanni1926/spritzer">Sorgenti su GitHub</a> · <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></p>
+    </div>
+  </footer>
+</body>
+</html>
