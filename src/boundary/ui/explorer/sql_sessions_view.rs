@@ -1625,7 +1625,7 @@ impl SqlSessionsView {
             let tw = d.r.ui_text_width(&self.filter_text);
             d.ui_text(&self.filter_text, fb.x + 6.0, fb.y + 2.0, fb.w - 22.0, fb.h, hex(t.fg));
             if f_active {
-                d.fill((fb.x + 6.0 + tw).min(fb.x + fb.w - 6.0), fb.y + 4.0, 1.5, fb.h - 8.0, hex(t.accent));
+                if crate::boundary::ui::blink::show(true) { d.fill((fb.x + 6.0 + tw).min(fb.x + fb.w - 6.0), fb.y + 4.0, 1.5, fb.h - 8.0, hex(t.accent)); }
             }
         }
         d.pop_clip();
@@ -1900,7 +1900,7 @@ impl SqlSessionsView {
                             let tw = d.r.ui_text_width(&self.stat_filter);
                             d.ui_text(&self.stat_filter, sf.x + 6.0, sf.y + 1.0, sf.w - 10.0, sf.h, hex(t.fg));
                             if act {
-                                d.fill((sf.x + 6.0 + tw).min(sf.x + sf.w - 6.0), sf.y + 3.0, 1.5, sf.h - 6.0, hex(t.accent));
+                                if crate::boundary::ui::blink::show(true) { d.fill((sf.x + 6.0 + tw).min(sf.x + sf.w - 6.0), sf.y + 3.0, 1.5, sf.h - 6.0, hex(t.accent)); }
                             }
                         }
                     }

@@ -540,13 +540,13 @@ impl TextFinder {
         if text.is_empty() {
             d.ui_text(placeholder, tx, ty, r.w - 20.0, 20.0, hex(t.muted));
             if focused {
-                d.fill(tx, ty + 1.0, 1.0, 16.0, hex(t.fg));
+                if crate::boundary::ui::blink::show(true) { d.fill(tx, ty + 1.0, 1.0, 16.0, hex(t.fg)); }
             }
         } else {
             d.ui_text(text, tx, ty, r.w - 20.0, 20.0, hex(t.fg));
             if focused {
                 let cw = d.r.ui_text_width(text).min(r.w - 22.0);
-                d.fill(tx + cw + 1.0, ty + 1.0, 1.0, 16.0, hex(t.fg));
+                if crate::boundary::ui::blink::show(true) { d.fill(tx + cw + 1.0, ty + 1.0, 1.0, 16.0, hex(t.fg)); }
             }
         }
     }

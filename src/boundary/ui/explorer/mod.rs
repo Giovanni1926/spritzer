@@ -3676,7 +3676,7 @@ impl Explorer {
                 if r.sel_all {
                     d.fill(fx + 4.0, y + es(3.0), (tw + 3.0).min(fw - 8.0), row_h() - es(6.0), hex(t.accent).with_alpha(0.35));
                 } else {
-                    d.fill((fx + 4.0 + tw).min(fx + fw - 2.0), y + es(4.0), 1.5, row_h() - es(8.0), hex(t.accent));
+                    if crate::boundary::ui::blink::show(true) { d.fill((fx + 4.0 + tw).min(fx + fw - 2.0), y + es(4.0), 1.5, row_h() - es(8.0), hex(t.accent)); }
                 }
                 d.etext(&r.name, fx + 4.0, y + es(3.0), fw - 8.0, row_h(), hex(t.fg));
                 d.pop_clip();
@@ -3725,7 +3725,7 @@ impl Explorer {
                 d.push_clip(fx + 2.0, y, fw - 4.0, row_h());
                 d.etext(&cr.name, fx + 4.0, y + es(3.0), fw - 8.0, row_h(), hex(t.fg));
                 let tw = d.r.etext_width(&cr.name);
-                d.fill((fx + 4.0 + tw).min(fx + fw - 2.0), y + es(4.0), 1.5, row_h() - es(8.0), hex(t.accent));
+                if crate::boundary::ui::blink::show(true) { d.fill((fx + 4.0 + tw).min(fx + fw - 2.0), y + es(4.0), 1.5, row_h() - es(8.0), hex(t.accent)); }
                 d.pop_clip();
             }
         }
