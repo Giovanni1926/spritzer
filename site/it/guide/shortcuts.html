@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Scorciatoie</title>
-  <meta name="description" content="I tasti che servono ogni giorno e come vedere o cambiare gli altri.">
+  <meta name="description" content="Tutte le scorciatoie predefinite di Spritzer per area, e come vederle o cambiarle.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,45 +75,123 @@
     <div class="wrap">
       <div class="hero">
         <h1>Scorciatoie</h1>
-        <p class="lead">I tasti che servono ogni giorno e come vedere o cambiare gli altri.</p>
+        <p class="lead">Tutte le scorciatoie predefinite di Spritzer, per area, e come vederle o cambiarle.</p>
       </div>
       <div class="guide-layout">
       <nav class="toc" aria-label="In questa pagina">
         <details open>
           <summary>In questa pagina</summary>
           <ul>
+            <li><a href="#il-prefisso">Il prefisso</a></li>
             <li><a href="#il-foglio-delle-scorciatoie">Il foglio delle scorciatoie</a></li>
-            <li><a href="#quelli-da-sapere">Quelli da sapere</a></li>
+            <li><a href="#tabella-delle-scorciatoie">Tabella delle scorciatoie</a></li>
+            <li><a href="#tasti-fuori-dalla-tabella">Tasti fuori dalla tabella</a></li>
             <li><a href="#cambiare-i-tasti">Cambiare i tasti</a></li>
             <li><a href="#vedi-anche">Vedi anche</a></li>
           </ul>
         </details>
       </nav>
       <div class="prose">
-<p>Il prefisso dei comandi di Spritzer è <kbd>Ctrl+B</kbd>, come in tmux: si preme il prefisso, si rilascia e si preme il tasto dell'azione.</p>
+<p>Spritzer si usa quasi tutto da tastiera, con i tasti di tmux per i terminali e le scorciatoie solite di Windows per il resto. Questa pagina elenca quelle predefinite; ciò che vedi in Spritzer è sempre il foglio delle scorciatoie, che segue i tasti in uso.</p>
+<h2 id="il-prefisso">Il prefisso</h2>
+<p>Molti comandi si danno in due tempi: si preme il prefisso <kbd>Ctrl+B</kbd>, lo si rilascia e si preme il tasto del comando. Nella tabella <kbd>Ctrl+B</kbd> <kbd>%</kbd> significa quindi «<kbd>Ctrl+B</kbd>, poi <kbd>%</kbd>». I tasti che seguono il prefisso valgono come carattere: <kbd>%</kbd>, <kbd>"</kbd> e <kbd>&amp;</kbd> dipendono dal layout della tastiera. Per inviare un vero <kbd>Ctrl+B</kbd> al programma nel terminale (tmux dentro Spritzer, per esempio) si preme <kbd>Ctrl+B</kbd> <kbd>Ctrl+B</kbd>. Le scorciatoie senza prefisso, come <kbd>Ctrl+Shift+C</kbd>, funzionano da sole.</p>
 <h2 id="il-foglio-delle-scorciatoie">Il foglio delle scorciatoie</h2>
-<p><kbd>Ctrl+B</kbd> <kbd>?</kbd>, <kbd>F1</kbd> o Strumenti → Scorciatoie aprono un foglio a tutta finestra con i tasti attivi, divisi in Pane, Tab e workspace, Explorer ed editor, Ricerca, Agenti. Il campo in alto filtra per nome o per tasto, <kbd>Esc</kbd> chiude. Il foglio segue la tua configurazione: se hai cambiato un tasto, vedi quello nuovo.</p>
-<h2 id="quelli-da-sapere">Quelli da sapere</h2>
+<p><kbd>Ctrl+B</kbd> <kbd>?</kbd>, <kbd>F1</kbd> o la voce «Scorciatoie» del menu «Strumenti» (la chiave inglese in alto a destra) aprono un foglio a tutta finestra con le scorciatoie attive, divise per area. Il campo in alto filtra per nome o per tasto; <kbd>Esc</kbd> chiude, e la rotella, <kbd>PgSu</kbd> e <kbd>PgGiù</kbd>, le frecce, <kbd>Home</kbd> e <kbd>Fine</kbd> scorrono l'elenco. Le righe seguono i tasti configurati in <code>config.toml</code>: se ne hai cambiato uno, il foglio mostra il nuovo, e se lo hai tolto la riga sparisce.</p>
+<figure class="shot"><img src="../../assets/shots/it/shortcuts.webp" alt="Il foglio delle scorciatoie aperto sopra un terminale: il campo «Cerca per nome o tasto…» e l'elenco dell'area Pane, con i tasti a destra di ogni azione" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>Il foglio delle scorciatoie, aperto con F1.</figcaption></figure>
+<h2 id="tabella-delle-scorciatoie">Tabella delle scorciatoie</h2>
+<p>Le aree sono quelle del foglio. Dove un'azione ha più tasti, valgono tutti.</p>
+<h3 id="pane">Pane</h3>
 <table>
-<thead><tr><th scope="col">Tasti</th><th scope="col">Azione</th></tr></thead>
+<thead><tr><th scope="col">Azione</th><th scope="col">Tasti</th></tr></thead>
 <tbody>
-<tr><td><kbd>Ctrl+B</kbd> <kbd>%</kbd> o <kbd>|</kbd></td><td>split verticale</td></tr>
-<tr><td><kbd>Ctrl+B</kbd> <kbd>"</kbd> o <kbd>-</kbd></td><td>split orizzontale</td></tr>
-<tr><td><kbd>Ctrl+B</kbd> frecce</td><td>sposta il focus fra i pane</td></tr>
-<tr><td><kbd>Ctrl+B</kbd> <kbd>z</kbd> / <kbd>x</kbd></td><td>zoom / chiudi il pane</td></tr>
-<tr><td><kbd>Ctrl+B</kbd> <kbd>c</kbd> / <kbd>n</kbd> / <kbd>p</kbd></td><td>nuova tab / successiva / precedente</td></tr>
-<tr><td><kbd>Ctrl+B</kbd> <kbd>Spazio</kbd></td><td>launcher</td></tr>
-<tr><td><kbd>Ctrl+B</kbd> <kbd>w</kbd></td><td>scelta del workspace</td></tr>
-<tr><td><kbd>Ctrl+B</kbd> <kbd>u</kbd></td><td>pannello consumo</td></tr>
-<tr><td><kbd>Ctrl+B</kbd> <kbd>[</kbd></td><td>copy mode</td></tr>
-<tr><td><kbd>Ctrl+,</kbd></td><td>impostazioni</td></tr>
-<tr><td>doppio <kbd>Shift</kbd></td><td>Cerca file</td></tr>
-<tr><td><kbd>Ctrl+Alt+F</kbd></td><td>Cerca nei file</td></tr>
-<tr><td><kbd>Ctrl+Shift+F</kbd></td><td>cerca nel testo del terminale</td></tr>
-</tbody></table>
-<p>Per inviare un vero <kbd>Ctrl+B</kbd> al programma nel terminale basta premerlo due volte.</p>
+<tr><td>Dividi verticalmente</td><td><kbd>Ctrl+B</kbd> <kbd>%</kbd> oppure <kbd>Ctrl+B</kbd> <kbd>|</kbd></td></tr>
+<tr><td>Dividi orizzontalmente</td><td><kbd>Ctrl+B</kbd> <kbd>"</kbd> oppure <kbd>Ctrl+B</kbd> <kbd>-</kbd></td></tr>
+<tr><td>Focus a sinistra</td><td><kbd>Ctrl+B</kbd> <kbd>Left</kbd></td></tr>
+<tr><td>Focus a destra</td><td><kbd>Ctrl+B</kbd> <kbd>Right</kbd></td></tr>
+<tr><td>Focus in alto</td><td><kbd>Ctrl+B</kbd> <kbd>Up</kbd></td></tr>
+<tr><td>Focus in basso</td><td><kbd>Ctrl+B</kbd> <kbd>Down</kbd></td></tr>
+<tr><td>Ridimensiona a sinistra</td><td><kbd>Ctrl+B</kbd> <kbd>Alt+Left</kbd> oppure <kbd>Ctrl+B</kbd> <kbd>Ctrl+Left</kbd> oppure <kbd>Ctrl+B</kbd> <kbd>Ctrl+Alt+Left</kbd></td></tr>
+<tr><td>Ridimensiona a destra</td><td><kbd>Ctrl+B</kbd> <kbd>Alt+Right</kbd> oppure <kbd>Ctrl+B</kbd> <kbd>Ctrl+Right</kbd> oppure <kbd>Ctrl+B</kbd> <kbd>Ctrl+Alt+Right</kbd></td></tr>
+<tr><td>Ridimensiona in alto</td><td><kbd>Ctrl+B</kbd> <kbd>Alt+Up</kbd> oppure <kbd>Ctrl+B</kbd> <kbd>Ctrl+Up</kbd> oppure <kbd>Ctrl+B</kbd> <kbd>Ctrl+Alt+Up</kbd></td></tr>
+<tr><td>Ridimensiona in basso</td><td><kbd>Ctrl+B</kbd> <kbd>Alt+Down</kbd> oppure <kbd>Ctrl+B</kbd> <kbd>Ctrl+Down</kbd> oppure <kbd>Ctrl+B</kbd> <kbd>Ctrl+Alt+Down</kbd></td></tr>
+<tr><td>Zoom del pane</td><td><kbd>Ctrl+B</kbd> <kbd>z</kbd></td></tr>
+<tr><td>Chiudi il pane</td><td><kbd>Ctrl+B</kbd> <kbd>x</kbd></td></tr>
+<tr><td>Scambia i pane</td><td><kbd>Ctrl+B</kbd> <kbd>o</kbd></td></tr>
+<tr><td>Modalità copia</td><td><kbd>Ctrl+B</kbd> <kbd>[</kbd></td></tr>
+<tr><td>Invia il prefix al terminale</td><td><kbd>Ctrl+B</kbd> <kbd>Ctrl+B</kbd></td></tr>
+<tr><td>Copia la selezione</td><td><kbd>Ctrl+Shift+C</kbd></td></tr>
+<tr><td>Copia o interrompi</td><td><kbd>Ctrl+C</kbd></td></tr>
+<tr><td>Seleziona tutto</td><td><kbd>Ctrl+Shift+A</kbd></td></tr>
+<tr><td>Incolla</td><td><kbd>Ctrl+Shift+V</kbd> oppure <kbd>Ctrl+V</kbd></td></tr>
+<tr><td>Testo più grande</td><td><kbd>Ctrl+=</kbd></td></tr>
+<tr><td>Testo più piccolo</td><td><kbd>Ctrl+-</kbd></td></tr>
+<tr><td>Testo predefinito</td><td><kbd>Ctrl+0</kbd></td></tr>
+<tr><td>Scorri su di una pagina</td><td><kbd>Shift+PgUp</kbd></td></tr>
+<tr><td>Scorri giù di una pagina</td><td><kbd>Shift+PgDn</kbd></td></tr>
+</tbody>
+</table>
+<h3 id="tab-e-workspace">Tab e workspace</h3>
+<table>
+<thead><tr><th scope="col">Azione</th><th scope="col">Tasti</th></tr></thead>
+<tbody>
+<tr><td>Nuovo workspace</td><td><kbd>Ctrl+B</kbd> <kbd>c</kbd></td></tr>
+<tr><td>Workspace successivo</td><td><kbd>Ctrl+B</kbd> <kbd>n</kbd></td></tr>
+<tr><td>Workspace precedente</td><td><kbd>Ctrl+B</kbd> <kbd>p</kbd></td></tr>
+<tr><td>Vai al workspace 1-9</td><td><kbd>Ctrl+B</kbd> <kbd>1</kbd> … <kbd>Ctrl+B</kbd> <kbd>9</kbd></td></tr>
+<tr><td>Chiudi il workspace</td><td><kbd>Ctrl+B</kbd> <kbd>&amp;</kbd></td></tr>
+<tr><td>Scegli il workspace</td><td><kbd>Ctrl+B</kbd> <kbd>w</kbd></td></tr>
+<tr><td>Launcher dei programmi</td><td><kbd>Ctrl+B</kbd> <kbd>Space</kbd></td></tr>
+<tr><td>Comprimi o espandi la sidebar</td><td><kbd>Ctrl+B</kbd> <kbd>s</kbd></td></tr>
+<tr><td>Nascondi o mostra la sidebar</td><td><kbd>Ctrl+B</kbd> <kbd>S</kbd></td></tr>
+<tr><td>Impostazioni</td><td><kbd>Ctrl+B</kbd> <kbd>,</kbd> oppure <kbd>Ctrl+,</kbd></td></tr>
+<tr><td>Foglio delle scorciatoie</td><td><kbd>Ctrl+B</kbd> <kbd>?</kbd> oppure <kbd>F1</kbd></td></tr>
+</tbody>
+</table>
+<h3 id="explorer-ed-editor">Explorer ed editor</h3>
+<table>
+<thead><tr><th scope="col">Azione</th><th scope="col">Tasti</th></tr></thead>
+<tbody>
+<tr><td>Mostra o nascondi l'explorer</td><td><kbd>Ctrl+B</kbd> <kbd>e</kbd></td></tr>
+<tr><td>Formatta il documento</td><td><kbd>Ctrl+Shift+L</kbd></td></tr>
+<tr><td>Chiudi la tab del documento</td><td><kbd>Ctrl+W</kbd></td></tr>
+<tr><td>Tab del documento successiva</td><td><kbd>Ctrl+Tab</kbd></td></tr>
+<tr><td>Tab del documento precedente</td><td><kbd>Ctrl+Shift+Tab</kbd></td></tr>
+<tr><td>Apri a lato</td><td><kbd>Ctrl+\</kbd></td></tr>
+</tbody>
+</table>
+<h3 id="ricerca">Ricerca</h3>
+<table>
+<thead><tr><th scope="col">Azione</th><th scope="col">Tasti</th></tr></thead>
+<tbody>
+<tr><td>Cerca nel terminale</td><td><kbd>Ctrl+Shift+F</kbd></td></tr>
+<tr><td>Cerca nei file</td><td><kbd>Ctrl+Alt+F</kbd></td></tr>
+</tbody>
+</table>
+<h3 id="agenti">Agenti</h3>
+<table>
+<thead><tr><th scope="col">Azione</th><th scope="col">Tasti</th></tr></thead>
+<tbody>
+<tr><td>Pannello consumo agenti</td><td><kbd>Ctrl+B</kbd> <kbd>u</kbd></td></tr>
+<tr><td>Inoltra le note del browser all'agente</td><td><kbd>Ctrl+B</kbd> <kbd>N</kbd></td></tr>
+<tr><td>Errori del browser</td><td><kbd>Ctrl+B</kbd> <kbd>E</kbd></td></tr>
+<tr><td>Apri l'URL negli appunti</td><td><kbd>Ctrl+B</kbd> <kbd>b</kbd></td></tr>
+<tr><td>Annota nel browser</td><td><kbd>Ctrl+B</kbd> <kbd>a</kbd></td></tr>
+</tbody>
+</table>
+<h2 id="tasti-fuori-dalla-tabella">Tasti fuori dalla tabella</h2>
+<p>«Cerca file» non ha un tasto da tastiera: si apre premendo due volte <kbd>Shift</kbd> in fretta, per questo non è nel foglio. Si può comunque dare un tasto all'azione <code>find-file</code> (vedi sotto). Il tasto <kbd>F1</kbd> è legato al foglio e quindi non arriva più al terminale né all'editor; se ti serve nel terminale, togli il legame con <code>"F1" = "none"</code> e <kbd>F1</kbd> torna ai programmi.</p>
 <h2 id="cambiare-i-tasti">Cambiare i tasti</h2>
-<p>La keymap sta nella sezione <code>[keys]</code> di <code>%APPDATA%\spritzer\config.toml</code>; ogni azione ha un nome, per esempio <code>find-file</code> o <code>open-to-side</code>. Per togliere un tasto lo si lega a <code>none</code>: <code>"F1" = "none"</code> restituisce <kbd>F1</kbd> al terminale, che altrimenti non lo riceve perché è legato al foglio delle scorciatoie.</p>
+<p>La mappa dei tasti sta nella sezione <code>[keys]</code> di <code>config.toml</code>, che si apre dal pulsante «Apri config.toml» oppure aprendo <code>%APPDATA%\spritzer\config.toml</code>. Ogni azione ha un nome, scritto in minuscolo con i trattini (<code>split-vertical</code>, <code>find-file</code>, <code>format-document</code>, <code>open-to-side</code>…); il valore <code>"none"</code> toglie un tasto. Una voce non valida viene ignorata e l'errore compare nella barra di stato all'avvio. Un esempio che cambia il prefisso, libera <kbd>%</kbd> e aggiunge una scorciatoia:</p>
+<pre><code>[keys]
+prefix = "Ctrl+A"
+
+[keys.prefix_bindings]
+"%" = "none"
+
+[keys.bindings]
+"Alt+T" = "new-tab"
+"Ctrl+Shift+P" = "find-file"</code></pre>
+<p>Le voci di <code>[keys.prefix_bindings]</code> sono i tasti dopo il prefisso, quelle di <code>[keys.bindings]</code> le scorciatoie dirette, che devono avere un modificatore (<kbd>Ctrl</kbd>, <kbd>Alt</kbd>, <kbd>Shift</kbd>) a meno che siano tasti funzione. Altri dettagli sulle impostazioni sono in <a href="appearance.html">Aspetto e impostazioni</a>.</p>
 <h2 id="vedi-anche">Vedi anche</h2>
 <ul>
 <li><a href="getting-started.html">Primi passi</a></li>
