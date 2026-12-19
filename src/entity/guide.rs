@@ -7,7 +7,26 @@ use crate::entity::i18n::Lang;
 pub const SITE_BASE_URL: &str = "https://giovanni1926.github.io/spritzer";
 
 /// Slug delle guide (file `site/<lingua>/guide/<slug>.html`).
-pub const GUIDE_SLUGS: [&str; 7] = ["getting-started", "shortcuts", "database", "env-variables", "ssh", "sandbox", "agents-integration"];
+pub const GUIDE_SLUGS: [&str; 18] = [
+    "getting-started",
+    "shortcuts",
+    "database",
+    "env-variables",
+    "ssh",
+    "sandbox",
+    "agents-integration",
+    "installation",
+    "terminals",
+    "workspace",
+    "agents",
+    "usage",
+    "explorer",
+    "editor",
+    "search",
+    "api",
+    "browser",
+    "appearance",
+];
 
 /// Guida di una voce delle impostazioni.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +36,12 @@ pub enum Topic {
     Ssh,
     Sandbox,
     EnvVariables,
+    Appearance,
+    Editor,
+    Usage,
+    Terminals,
+    Browser,
+    Installation,
 }
 
 impl Topic {
@@ -28,6 +53,12 @@ impl Topic {
             Topic::Ssh => "ssh",
             Topic::Sandbox => "sandbox",
             Topic::EnvVariables => "env-variables",
+            Topic::Appearance => "appearance",
+            Topic::Editor => "editor",
+            Topic::Usage => "usage",
+            Topic::Terminals => "terminals",
+            Topic::Browser => "browser",
+            Topic::Installation => "installation",
         }
     }
 }
@@ -59,7 +90,19 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    const TOPICS: [Topic; 5] = [Topic::Integrations, Topic::Sql, Topic::Ssh, Topic::Sandbox, Topic::EnvVariables];
+    const TOPICS: [Topic; 11] = [
+        Topic::Integrations,
+        Topic::Sql,
+        Topic::Ssh,
+        Topic::Sandbox,
+        Topic::EnvVariables,
+        Topic::Appearance,
+        Topic::Editor,
+        Topic::Usage,
+        Topic::Terminals,
+        Topic::Browser,
+        Topic::Installation,
+    ];
 
     #[test]
     fn url_follows_language_and_topic() {
@@ -71,7 +114,7 @@ mod tests {
     }
 
     #[test]
-    fn categories_without_guide_have_no_topic() {
+    fn categories_map_to_their_guide() {
         assert_eq!(topic_of_category("Integrazioni"), Some(Topic::Integrations));
         for name in ["Aspetto", "Dimensioni del testo", "Editor", "Suoni", "Agenti e consumo", "Terminali e finestre", "Link e browser", "Sistema", ""] {
             assert_eq!(topic_of_category(name), None, "{name}");

@@ -34,11 +34,11 @@
   MCP è facoltativo e non ha pulsante. I controlli si rifanno a ogni apertura della categoria;
   dopo un clic la riga si aggiorna quando arriva l'esito del controllo.
 - Icona «?» con tooltip «Guida» in alto a destra dei titoli nelle schede SQL, SSH e Sandbox,
-  nella categoria «Integrazioni» e nel popover `$env` (accanto alla ✕): un clic apre nel browser
+  nelle categorie delle impostazioni generali (sotto) e nel popover `$env` (accanto alla ✕): un clic apre nel browser
   di sistema la guida corrispondente del sito (`database`, `ssh`, `sandbox`,
-  `agents-integration`, `env-variables`), in italiano o inglese secondo la lingua
+  `agents-integration`, `env-variables`, `appearance`, `editor`, `usage`, `terminals`, `browser`, `installation`), in italiano o inglese secondo la lingua
   dell'interfaccia. Nelle schede SQL e SSH compare sul titolo di ogni sezione, anche di ogni
-  connessione. Le categorie senza guida (Aspetto, Editor, Suoni, Workspace…) non hanno l'icona.
+  connessione. Guide delle categorie generali: Aspetto e Dimensioni del testo → `appearance`, Editor → `editor`, Agenti e consumo → `usage`, Integrazioni → `agents-integration`, Terminali e finestre → `terminals`, Link e browser → `browser`, Sistema → `installation`. Suoni non ha guida e quindi nemmeno l'icona.
 - Le barre di scorrimento verticali di elenco e modulo (schede SQL, SSH, Generali, sandbox,
   workspace) si trascinano afferrando il pollice, anche uscendo dal pannello; un click sulla
   traccia scorre di una pagina.
