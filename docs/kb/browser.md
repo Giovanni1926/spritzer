@@ -44,6 +44,7 @@ qualsiasi sito senza installare nulla nel progetto.
 - Barra e pannello delle note flottanti e trascinabili (posizione ricordata). Il pannello mostra
   l'anteprima esatta del testo Markdown per l'agente, con quattro livelli di dettaglio (compatto,
   standard, dettagliato, completo), e la destinazione (il pane attivo, col suo nome).
+  Barra, pannello e testo per l'agente seguono la lingua dell'interfaccia (italiano o inglese).
 - «Copia negli appunti» e «Invia all'agente» (incolla nel pane senza premere Invio; anche
   `Ctrl+B N`). Il testo riporta l'id di ogni nota.
 - L'agente segna una nota risolta con una spiegazione: la nota sparisce dalla pagina, compare un
