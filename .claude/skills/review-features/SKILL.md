@@ -1,6 +1,6 @@
 ---
 name: review-features
-description: Recensisce visivamente le feature di Spritzer nello stato `In review` della issue GitHub (label `feature`): per ognuna fa una domanda con cosa fare per provarla, l'utente risponde sì o no e cosa gli risulta in interfaccia; se la recensione non passa, l'issue torna da implementare. Usare quando l'utente chiede di recensire le feature implementate.
+description: Recensisce visivamente le feature di Spritzer nello stato `In review` della issue GitHub (label `feature`): per ognuna fa una domanda con cosa provare in interfaccia (il funzionamento l'ha già verificato `implements-features`), l'utente risponde sì o no e cosa gli risulta in interfaccia; se la recensione non passa, l'issue torna da implementare. Usare quando l'utente chiede di recensire le feature implementate.
 ---
 
 # review-features
@@ -13,6 +13,11 @@ padre con figli aperti). Modello e funzioni in `scripts/features-gh.ps1`; serve 
 mergiate in `develop` per provarle. Quando la review passa, la issue va mergiata su `main` da
 sola, una issue alla volta.
 
+L'utente prova **solo le interfacce**: ciò che vede e con cui interagisce (finestre, pannelli,
+menu, tasti, aspetto). Che la feature funzioni l'ha già verificato `implements-features` (test
+unitari e prove da shell): non chiedere all'utente di eseguire comandi, leggere log o file,
+controllare dati o logica.
+
 ## Procedura
 
 1. Carica le funzioni: `. .\scripts\features-gh.ps1; $repo = Get-FeatureRepo` (serve `gh`
@@ -20,13 +25,15 @@ sola, una issue alla volta.
 2. Elenca le issue da recensire: `Show-FeatureTree $repo -InReview` (in ordine di numero). Se non
    ce ne sono, dillo all'utente e fermati.
 3. Per ogni issue, in ordine, leggi il corpo (`gh issue view N --comments`): il **Come** del corpo
-   e il riepilogo di `implements-features` (ultimo commento) dicono come provare la feature a
-   mano. Se mancano passi concreti, ricavali dal codice e dai test.
+   e il riepilogo di `implements-features` (ultimo commento, sezione «cosa provare in
+   interfaccia») dicono cosa provare. Tieni solo i passi da interfaccia; se mancano, ricavali dal
+   codice. Se il riepilogo non dice che il funzionamento è stato verificato (test e prove da
+   shell), verificalo tu prima di chiedere all'utente.
 4. Fai **una domanda per issue** con lo strumento delle domande (in Claude Code
    `AskUserQuestion`), non come testo in chat. Nel testo della domanda metti:
    - il numero e il titolo della feature;
-   - **cosa fare per provarla** (passi concreti: comandi da eseguire, tasti da premere, cosa
-     dovrebbe apparire in interfaccia);
+   - **cosa provare in interfaccia** (passi concreti: dove andare, cosa cliccare o premere, cosa
+     dovrebbe apparire; niente comandi da shell);
    - la domanda «Ti risulta come previsto?».
    Opzioni: «Sì, va bene» e «No, non va». L'utente può rispondere sì o no **e** descrivere
    liberamente cosa gli risulta in interfaccia (risposta libera al posto delle opzioni).

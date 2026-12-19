@@ -1,6 +1,6 @@
 ---
 name: implements-features
-description: Implementa le feature di Spritzer non ancora fatte, tenute come issue GitHub con label `feature` e stato nativo della issue (Todo, In progress, In review, Done; albero di sub-issue e dipendenze "blocked by"); in parallelo se indipendenti, altrimenti una alla volta; prima di cominciare mette `In progress` tutte quelle pianificate, a implementazione compilata e testata chiude la issue, con `In review` se serve una recensione visiva (la farà la skill `review-features`). Usare quando l'utente chiede di implementare le feature pianificate.
+description: Implementa le feature di Spritzer non ancora fatte, tenute come issue GitHub con label `feature` e stato nativo della issue (Todo, In progress, In review, Done; albero di sub-issue e dipendenze "blocked by"); in parallelo se indipendenti, altrimenti una alla volta; prima di cominciare mette `In progress` tutte quelle pianificate, verifica da sé che ogni feature funzioni (test unitari e prove da shell) e poi chiude la issue, con `In review` se l'utente deve provarne l'interfaccia (la farà la skill `review-features`). Usare quando l'utente chiede di implementare le feature pianificate.
 ---
 
 # implements-features
@@ -26,11 +26,16 @@ chiuso (o ha stato `In review`/`Done`). I legami fra rami sono dipendenze "block
 `features/FEATURES.md` e `features/IMPLEMENTED-FEATURES.md` sono l'archivio di prima della
 migrazione: non si aggiornano più.
 
-**Review visiva**: il corpo di ogni issue dice se la feature ha modi visivi di essere provata:
-`**Review visiva:** si` (cambia ciò che l'utente vede: la recenserà visivamente l'utente con la
-skill `review-features`) oppure `**Review visiva:** no` (refactoring o fix interni, nessun modo visivo di
-provarli: si chiude direttamente come recensita, fidandosi dei test automatici unitari **e**
-orchestration). Senza la riga vale il default: review visiva.
+**Chi prova cosa**: che la feature funzioni lo verifichi tu, da solo, prima di chiuderla (test
+unitari e prove da shell, punto 6). L'utente prova **solo le interfacce**: ciò che vede e con cui
+interagisce (finestre, pannelli, menu, tasti, aspetto). Non lasciargli mai da verificare qualcosa
+che puoi verificare tu.
+
+**Review visiva**: il corpo di ogni issue dice se la feature cambia l'interfaccia:
+`**Review visiva:** si` (cambia ciò che l'utente vede o con cui interagisce: l'interfaccia la
+recenserà l'utente con la skill `review-features`) oppure `**Review visiva:** no` (refactoring,
+fix interni, logica senza effetti in interfaccia: si chiude direttamente come recensita, fidandosi
+della tua verifica). Senza la riga vale il default: review visiva.
 
 ## Modelli
 
@@ -62,7 +67,12 @@ con il pro.
 4. Decidi l'esecuzione:
    - **Parallelo**: feature indipendenti (rami diversi, file e moduli che non si sovrappongono) →
      un subagente per feature (modelli come da sezione Modelli). Passa all'agente titolo,
-     numero, Dove e Come.
+     numero, Dove e Come, e chiedigli la verifica del punto 6 con il suo esito.
+     Quanti agenti insieme: con lavoro che compila (cargo, codice Rust) 4-5 al massimo, meglio
+     gruppi che toccano file diversi; il lavoro senza compilazione (sito, documentazione,
+     analisi) può aggiungerne 2-3 sopra il tetto, perché non pesa sulla CPU. Si procede a ondate:
+     quando un agente finisce ne parte un altro, così la macchina resta carica ma non
+     sovraccarica.
      I branch si staccano da `main`: un branch per issue (`feature/<numero>-<nome>`), così ogni
      issue si può mergiare su `main` da sola quando la review passa. Se usi worktree separati,
      creali da `main` in `..\spritzer-worktree\<nome>` (fuori dal repo), con un `CARGO_TARGET_DIR`
@@ -70,26 +80,36 @@ con il pro.
    - **Sequenziale**: feature che toccano gli stessi file o dipendono l'una dall'altra → una alla
      volta.
    - Un padre con lavoro proprio si implementa prima dei figli. Se il suo Dove e Come sono già
-     coperti tutti dai figli (padre solo contenitore), non c'è codice da scrivere: passa al punto 6.
+     coperti tutti dai figli (padre solo contenitore), non c'è codice da scrivere: passa al punto 7.
 5. Ogni implementazione deve: seguire Dove e Come, rispettare i livelli di `docs/ARCHITETTURA.md`
    (`scripts/check-layers.ps1`), compilare (`cargo build`) e passare i test pertinenti. Flusso di
    sviluppo: branch per issue staccato da `main` → si implementa → si mergia in `develop` per
    provarlo insieme al resto (`Refs #N` nel messaggio) → dopo la review positiva si mergia su
    `main` da solo (`Closes #N`, lo fa `review-features`). Non mergiare su `main` prima della
    review.
-6. A implementazione compilata, **subito**:
+6. **Verifica che la feature funzioni, da solo**, prima di chiuderla. Tutto ciò che si può
+   controllare senza guardare l'interfaccia lo controlli tu:
+   - **test unitari**: scrivi i test della logica nuova o cambiata (casi normali, limiti, errori)
+     e falli passare, insieme ai test esistenti toccati (`cargo test`);
+   - **prove da shell**: esegui davvero il comportamento (`cargo run`, comandi, script, chiamate a
+     servizi o DB locali, file di configurazione e dati scritti, log, codici di uscita) e controlla
+     che l'esito sia quello del **Come**, compresi i casi d'errore.
+   Se una prova fallisce, correggi e riprova: una feature che non passa la tua verifica non va in
+   review. Se qualcosa non si può verificare da solo e non è interfaccia (serve un account, un
+   servizio esterno, hardware), dillo nel riepilogo come limite e segnalalo all'utente.
+7. A implementazione compilata e verificata, **subito**:
    `Complete-Feature $repo N -Comment "<riepilogo>"`. Il riepilogo dice branch e commit, scelte
-   fatte, come provare la feature a mano e i limiti noti. Prima di chiamarla:
-   - controlla che il corpo abbia `**Review visiva:** si|no`; se manca, aggiungila tu
-     (`Set-FeatureBody $repo N $corpo`): `no` solo se la feature non ha alcun modo visivo di essere
-     provata e i test automatici (unitari e orchestration) la coprono; altrimenti `si`;
-   - una feature `no` si chiude direttamente solo se i test automatici pertinenti passano davvero:
-     se non li hai, scrivili o passa a `si`.
+   fatte, **cosa hai verificato** (test scritti e prove da shell, con l'esito), i limiti noti e,
+   se c'è review visiva, **cosa provare in interfaccia**: solo passi da interfaccia (dove andare,
+   cosa cliccare o premere, cosa deve apparire), niente comandi né controlli di logica, già fatti
+   da te. Prima di chiamarla controlla che il corpo abbia `**Review visiva:** si|no`; se manca,
+   aggiungila tu (`Set-FeatureBody $repo N $corpo`): `si` se la feature cambia l'interfaccia,
+   altrimenti `no`.
    La funzione legge la riga `**Review visiva:**`: se serve recensione visiva imposta lo stato
    `In review` e lascia la issue aperta; se non serve imposta `Done` e la chiude.
    Se una feature è fatta solo in parte, non chiamarla: `Stop-Feature $repo N -Reason "..."` (la
    riporta a `Todo` e annota cosa manca).
-7. Aggiorna la documentazione:
+8. Aggiorna la documentazione:
    - `docs/ARCHITETTURA.md` se ci sono decisioni o misure rilevanti; se cambia una scelta
      architetturale o tecnologica, segnalalo all'utente;
    - `docs/kb/` per ogni feature completa o fatta in parte: nel file della sua area descrivi il
@@ -98,15 +118,15 @@ con il pro.
      una e aggiungila all'indice in `docs/kb/README.md`, di cui aggiorni anche la data. Le regole di
      scrittura sono in fondo a `docs/kb/README.md`. Con i subagenti, a ognuno il file della sua
      area; se due agenti toccano la stessa area, aggiornala tu alla fine.
-8. Dopo ogni feature (o batch parallelo) passa alle feature del piano ora sbloccate e ripeti
+9. Dopo ogni feature (o batch parallelo) passa alle feature del piano ora sbloccate e ripeti
    finché il piano non è finito o l'utente ferma. Se l'utente vuole aggiungerne altre, mettile
    `In progress` con `Start-Feature` prima di cominciarle. Se l'utente ferma la sessione, riporta
    a `Todo` quelle non cominciate (`Stop-Feature $repo N -Reason "Rinviata"`); quelle cominciate e
    non finite restano `In progress` con un commento su cosa manca.
-9. Non cancellare mai issue. Se una feature non è realizzabile, lasciala aperta, portala a `Todo`
+10. Non cancellare mai issue. Se una feature non è realizzabile, lasciala aperta, portala a `Todo`
    scrivendo il motivo (`Stop-Feature $repo N -Reason "..."`) e spiegalo all'utente.
-10. A fine sessione nessuna feature del piano deve restare `In progress` senza motivo
+11. A fine sessione nessuna feature del piano deve restare `In progress` senza motivo
     (`Show-FeatureTree $repo -InProgress`). Riepiloga all'utente cosa è stato implementato (con i
-    numeri delle issue) e cosa va recensito
-    visivamente: `Show-FeatureTree $repo -InReview`. La recensione la fa l'utente con
-    la skill `review-features`; se una recensione non passa, la issue torna aperta e la riprendi qui.
+    numeri delle issue), cosa hai verificato da solo e cosa resta da provare in interfaccia:
+    `Show-FeatureTree $repo -InReview`. La recensione dell'interfaccia la fa l'utente con la skill
+    `review-features`; se una recensione non passa, la issue torna aperta e la riprendi qui.
