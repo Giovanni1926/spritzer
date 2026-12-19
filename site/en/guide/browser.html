@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Debug browser</title>
-  <meta name="description" content="Guide in progress">
+  <meta name="description" content="The browser inside Spritzer for trying local web interfaces: bar, console and network errors, annotations for agents and the MCP server.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,18 +75,51 @@
     <div class="wrap">
       <div class="hero">
         <h1>Debug browser</h1>
-        <p class="lead">Guide in progress</p>
+        <p class="lead">An Edge-engine panel next to your terminals, for trying local web interfaces, passing errors to the agent and annotating the page.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#opening-the-browser">Opening the browser</a></li>
+            <li><a href="#the-bar-and-the-address">The bar and the address</a></li>
+            <li><a href="#console-and-network-errors">Console and network errors</a></li>
+            <li><a href="#annotating-the-page">Annotating the page</a></li>
+            <li><a href="#the-mcp-server">The MCP server</a></li>
+            <li><a href="#see-also">See also</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
-<p>This guide is in progress.</p>
-<p><a href="index.html">Back to the guides index</a></p>
+<p>Spritzer has a debug browser inside its window: a WebView2 panel (the Edge engine) meant for trying the web interfaces you build locally and for letting agents drive them. It opens next to your terminals, not in a separate window.</p>
+<figure class="shot"><img src="../../assets/shots/en/browser.webp" alt="Spritzer window with a Claude Code terminal on the left and the debug browser on the right, with the notes panel open over a test page" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>The debug browser to the right of the terminal, with the notes panel open. A few labels in this image are still in Italian.</figcaption></figure>
+<h2 id="opening-the-browser">Opening the browser</h2>
+<p>The usual way is <kbd>Ctrl</kbd>+click on a <code>localhost</code> or <code>127.0.0.1</code> link printed in a terminal, such as the address your dev server writes at startup. The browser also opens by itself when an agent uses it through the MCP server (below). In <strong>Settings → General → Links and browser</strong> the «Link opening» setting decides what happens to clicked links: «auto (localhost internal)» opens only local addresses in the internal browser and sends the rest to the system browser, «internal browser» opens everything in the panel, and «system browser» never does. <kbd>Ctrl</kbd>+<kbd>B</kbd> then <kbd>b</kbd> opens the address on your clipboard in the browser.</p>
+<p>The panel sits on the right, the terminals on the left, and the divider between them can be dragged; the width is remembered (it is <code>browser_width</code> in <code>config.toml</code>). While the browser is open the page shows only the terminal that has focus; the others become tabs, and clicking a tab puts that terminal next to the browser. The ✕ in the browser bar closes it. Menus, the launcher, settings and the app's panels stay on top of the browser, and opening a page does not take the keyboard away from the terminal: to take it back from the page, click Spritzer.</p>
+<h2 id="the-bar-and-the-address">The bar and the address</h2>
+<p>From the left the bar has back and forward, reload (which becomes «stop» while the page loads), the address field, the annotate button, the developer tools, the errors button and the ✕. A line under the bar shows loading progress. Edge's developer tools also open with <kbd>F12</kbd>.</p>
+<p>To type an address go to the field with <kbd>Ctrl</kbd>+<kbd>L</kbd> or <kbd>Alt</kbd>+<kbd>D</kbd>, or click it: all the text is selected, and <kbd>Esc</kbd> restores the page's address. If you type an address without a scheme, Spritzer adds <code>http://</code> for local addresses and <code>https://</code> for the rest, and turns <code>0.0.0.0</code> and <code>[::]</code> into <code>localhost</code>, which a browser cannot open.</p>
+<p>The bar follows the app's theme, the page does not: it has the white background of an ordinary browser. If the server does not answer, an error page in Spritzer's theme appears with the reason (connection refused, host name not resolved, timed out) and a new attempt every two seconds, so the page loads by itself as soon as you start the server. «Retry now» skips the wait.</p>
+<h2 id="console-and-network-errors">Console and network errors</h2>
+<p>Spritzer collects the page's console and network errors, except 404s for <code>favicon.ico</code>. You see them from the errors button in the browser bar, or with <kbd>Ctrl</kbd>+<kbd>B</kbd> then <kbd>E</kbd>, which opens the list inside Spritzer. <kbd>Enter</kbd> forwards them to the agent in the active shell, which receives them as pasted text; <kbd>Esc</kbd> closes the list.</p>
+<h2 id="annotating-the-page">Annotating the page</h2>
+<p>Annotations let you tell an agent «this element is wrong» without describing it in words. Spritzer injects them into the page, so they work on any site and nothing has to be installed in your project.</p>
+<p>Press the pencil in the bar (or <kbd>Ctrl</kbd>+<kbd>B</kbd> then <kbd>a</kbd>) to enter annotation mode; <kbd>Esc</kbd> leaves it. Meanwhile the element under the pointer is highlighted with a readable description: role and accessible name, state and area of the page. A floating bar offers four ways to choose, «Element», «Text», «Multiple elements» (finished with «Finish selection» or Enter) and «Area» (you draw a rectangle), plus a button that pauses animations and videos so you can annotate an exact frame.</p>
+<p>Each note has its text, a type (fix, change, question) and a severity (blocking, important, suggestion), and a numbered marker appears on the page. Notes can be edited and deleted, and stay attached to the page until you delete them. For each one Spritzer records the URL, a CSS selector you can search with grep, the nearby text, the position, the main styles and, in development, the React component and source file; it also adds a screenshot of the element or area. It works inside same-origin iframes and open shadow DOMs too.</p>
+<p>The «Notes on this page» panel floats and can be dragged like the bar, and Spritzer remembers where you left it. It shows the exact preview of the Markdown text the agent will receive, at four levels of detail (Compact, Standard, Detailed, Full), and says which pane it goes to: the active pane, by name. It has two buttons, «Copy to clipboard» and «Send to agent», which pastes the text into the pane <em>without pressing Enter</em>, so you can review it and send it yourself. The same send starts with <kbd>Ctrl</kbd>+<kbd>B</kbd> then <kbd>N</kbd>. Every note in the text carries its id.</p>
+<p>When the agent has dealt with a note it marks it resolved and writes an explanation: the note disappears from the page, a notice appears, and the entry lands in the «Resolved» section of the panel (with a button to remove it from the list). Resolved notes are not sent again.</p>
+<h2 id="the-mcp-server">The MCP server</h2>
+<p><code>spritzer mcp</code> is an MCP server over stdio that lets an agent drive the browser: open pages and navigate, go back, reload, take a snapshot of the page with element references, click, type, press keys, take screenshots, run JavaScript, wait for text or an element, read console and network errors, and read and resolve notes. Mouse and keyboard are real input sent through the DevTools Protocol, not events faked by the page. The server connects to Spritzer if it is already open and starts it otherwise.</p>
+<p><code>spritzer mcp install</code> registers it in Claude Code and Codex, and also in opencode and GitHub Copilot CLI. If the registration in Claude Code fails (for instance because the server is already there), the command prints the line to run by hand. In Settings, under «Integrations», a row tells you whether the browser MCP server is registered; it is optional and has no button.</p>
 <h2 id="see-also">See also</h2>
 <ul>
-<li><a href="agents-integration.html">Claude Code and Codex integration</a></li>
-<li><a href="api.html">API requests</a></li>
-<li><a href="agents.html">Agents and the AGENTS column</a></li>
+<li><a href="agents-integration.html">Agent integration</a></li>
+<li><a href="terminals.html">Terminals and clickable paths</a></li>
+<li><a href="shortcuts.html">Shortcuts</a></li>
 </ul>
 </div>
+      </div>
     </div>
   </main>
 
