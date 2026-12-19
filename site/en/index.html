@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Home</title>
-  <meta name="description" content="Spritzer: a native Windows desktop app with terminals and AI agents in panes, editor, explorer, SQL, SSH, debug browser and Linux sandbox.">
+  <meta name="description" content="Spritzer: a native Windows desktop app that puts terminals, AI agents, an editor, a file explorer, SQL, SSH, a debug browser and a Linux sandbox in one window.">
   <link rel="icon" type="image/png" href="../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -74,84 +74,154 @@
 
   <main id="content">
     <div class="wrap">
-      <div class="hero">
-        <img class="hero-logo" src="../assets/spritzer-256.png" alt="Spritzer logo" width="96" height="96" fetchpriority="high">
-        <h1>Spritzer</h1>
-        <p class="lead">Spritzer is a native Windows desktop app that puts terminals, AI agents (Claude Code, Codex, opencode, GitHub Copilot), an editor, a file explorer and SQL and SSH clients in one window. It is written in Rust and its interface uses no webview.</p>
-        <div class="install">
-          <p>In PowerShell, no administrator rights needed:</p>
-          <div class="install-row">
-            <pre><code id="install-cmd">irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1 | iex</code></pre>
-            <button type="button" class="copy-button" data-copy-target="install-cmd" data-copy-status="install-status" data-ok-text="Command copied." data-fail-text="Copy failed: select the command by hand." aria-label="Copy the install command">Copy</button>
+      <div class="hero hero-wide">
+        <div class="hero-copy">
+          <h1>Terminals and AI agents in one window</h1>
+          <p class="lead">Spritzer is a native Windows app written in Rust with Direct2D. It splits the window into panes for terminals and AI agents (Claude Code, Codex, opencode, GitHub Copilot CLI) and puts an editor, explorer, search, SQL, API requests, SSH, a debug browser and a Linux sandbox beside them.</p>
+          <div class="install">
+            <p>In PowerShell, no administrator rights needed:</p>
+            <div class="install-row">
+              <pre><code id="install-cmd">irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1 | iex</code></pre>
+              <button type="button" class="copy-button" data-copy-target="install-cmd" data-copy-status="install-status" data-ok-text="Command copied." data-fail-text="Copy failed: select the command by hand." aria-label="Copy the install command">Copy</button>
+            </div>
+            <p class="copy-status" id="install-status" role="status"></p>
           </div>
-          <p class="copy-status" id="install-status" role="status"></p>
+          <div class="actions">
+            <a class="button" href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a>
+            <a class="button secondary" href="guide/index.html">Guides</a>
+          </div>
         </div>
-        <div class="actions">
-          <a class="button" href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a>
-          <a class="button secondary" href="guide/index.html">Guides</a>
-        </div>
+        <figure class="shot shot-hero">
+          <img src="../assets/shots/en/window.webp" alt="The Spritzer window with terminals, agents, explorer and editor" width="1600" height="1000" fetchpriority="high">
+        </figure>
       </div>
 
       <section aria-labelledby="funzioni">
-        <h2 id="funzioni">What it does</h2>
-        <p>Each feature has its own guide. Screenshots are still being prepared.</p>
-        <div class="feature-grid">
-          <article class="feature">
-            <h3>Terminals and agents in panes</h3>
-            <p>Every pane is a local ConPTY with a VT emulator. Panes split the way they do in tmux and are grouped into tabs and workspaces with saved layouts. An agent started in a pane colors the pane border and the tab dot by its state, and the taskbar flashes when it waits for input.</p>
+        <div class="section-head">
+          <h2 id="funzioni">What it does</h2>
+          <p>Every area has its own guide.</p>
+        </div>
+        <div class="showcase">
+          <article class="showcase-item">
+            <div class="showcase-text">
+              <h3>Terminals and agents, side by side</h3>
+              <p>Every pane is a real terminal (ConPTY) and splits the way tmux panes do. Start Claude Code, Codex, opencode or GitHub Copilot CLI: the pane border and the tab dot change color with the agent's state, and the taskbar flashes when it is waiting for you.</p>
+              <p><a href="guide/agents.html">Guide to terminals and agents</a></p>
+            </div>
             <figure class="shot">
-              <div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: several split terminal panes with state-colored borders">Screenshot coming soon</div>
+              <img src="../assets/shots/en/agents.webp" alt="Split panes running AI agents, with borders colored by state" width="1600" height="1000" loading="lazy">
             </figure>
           </article>
-          <article class="feature">
-            <h3>AGENTS column and usage</h3>
-            <p>The right-hand column lists the open agents with their subagents, read from the transcripts. The usage panel shows the 5-hour and weekly limits and costs for Claude Code, Codex, opencode and GitHub Copilot CLI; a bar at the bottom follows the selected pane.</p>
+          <article class="showcase-item">
+            <div class="showcase-text">
+              <h3>The open agents and what they cost</h3>
+              <p>The AGENTS column lists the open agents with their subagents, read from the transcripts. The usage panel shows the 5-hour and weekly limits and the cost of each agent; a bar at the bottom follows the selected pane.</p>
+              <p><a href="guide/usage.html">Guide to usage</a></p>
+            </div>
             <figure class="shot">
-              <div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: AGENTS column with subagents and the usage panel">Screenshot coming soon</div>
+              <img src="../assets/shots/en/agents-column.webp" alt="AGENTS column with agents and subagents" width="1600" height="1000" loading="lazy">
             </figure>
           </article>
-          <article class="feature">
-            <h3>Explorer and editor</h3>
-            <p>The file tree sits next to the terminals, with file operations, git and worktrees. Files open in a tabbed editor with split view, encodings, Markdown preview, images and diffs.</p>
+          <article class="showcase-item">
+            <div class="showcase-text">
+              <h3>Explorer and editor within reach</h3>
+              <p>The file tree sits next to the terminals, with file operations, git and worktrees. Files open in a tabbed editor with split view, encodings, Markdown preview, images and diffs.</p>
+              <p><a href="guide/explorer.html">Guide to the explorer</a></p>
+            </div>
             <figure class="shot">
-              <div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: explorer and editor beside the terminals">Screenshot coming soon</div>
+              <img src="../assets/shots/en/explorer-editor.webp" alt="File explorer and editor next to the terminals" width="1600" height="1000" loading="lazy">
             </figure>
           </article>
-          <article class="feature">
-            <h3>Search with double Shift</h3>
-            <p>Double Shift opens «Find file»: fuzzy search on names and on text, backed by a workspace index that updates itself. There is also search in files, and Ctrl+click on definitions and usages.</p>
+          <article class="showcase-item">
+            <div class="showcase-text">
+              <h3>Double Shift and you find the file</h3>
+              <p>«Find file» does a fuzzy search on names and on text, backed by a workspace index that updates itself. There is also search in files, and Ctrl+click jumps to definitions and usages.</p>
+              <p><a href="guide/search.html">Guide to search</a></p>
+            </div>
             <figure class="shot">
-              <div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: Find file popup with results">Screenshot coming soon</div>
+              <img src="../assets/shots/en/find-file.webp" alt="Find file popup with results" width="1600" height="1000" loading="lazy">
             </figure>
           </article>
-          <article class="feature">
-            <h3>SQL</h3>
-            <p><code>.sql</code> sheets with saved connections to SQL Server, PostgreSQL, MySQL/MariaDB, Oracle, Snowflake, Databricks, SQLite and generic ODBC, with results in a grid and a database explorer.</p>
+          <article class="showcase-item">
+            <div class="showcase-text">
+              <h3>SQL with saved connections</h3>
+              <p><code>.sql</code> sheets for SQL Server, PostgreSQL, MySQL/MariaDB, Oracle, Snowflake, Databricks, SQLite and generic ODBC, with results in a grid and a database explorer. From a terminal, the same database answers to the <code>spritzer-sql</code> command.</p>
+              <p><a href="guide/database.html">Guide to the database</a></p>
+            </div>
             <figure class="shot">
-              <div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: SQL sheet with the results grid">Screenshot coming soon</div>
+              <img src="../assets/shots/en/sql.webp" alt="SQL sheet with the results grid" width="1600" height="1000" loading="lazy">
             </figure>
           </article>
-          <article class="feature">
-            <h3>Debug browser via MCP</h3>
-            <p>A WebView2 panel next to the terminals for trying local web interfaces. You can annotate elements and send the notes to the agent; the MCP server (spritzer mcp) lets the agent open, inspect and test the page.</p>
+          <article class="showcase-item">
+            <div class="showcase-text">
+              <h3>API requests in .http files</h3>
+              <p>Write requests in an <code>.http</code> file, run them from the editor and read the response next to the text. The requests stay in the repository with the rest of the code.</p>
+              <p><a href="guide/api.html">Guide to API requests</a></p>
+            </div>
             <figure class="shot">
-              <div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: debug browser with the annotation bar">Screenshot coming soon</div>
+              <img src="../assets/shots/en/api.webp" alt="An .http file with a request's response" width="1600" height="1000" loading="lazy">
             </figure>
           </article>
-          <article class="feature">
-            <h3>Linux sandbox</h3>
-            <p>An Alpine Linux running in WebAssembly inside Spritzer, with the pane folder mounted on /work. It needs neither WSL nor virtualization.</p>
+          <article class="showcase-item">
+            <div class="showcase-text">
+              <h3>SSH without leaving the window</h3>
+              <p>Saved connections open in a pane like any other terminal, with workspace layouts. Remote machines live in the same window as your local shells.</p>
+              <p><a href="guide/ssh.html">Guide to SSH</a></p>
+            </div>
             <figure class="shot">
-              <div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: pane with the Linux sandbox running">Screenshot coming soon</div>
+              <img src="../assets/shots/en/ssh.webp" alt="Pane with an SSH session" width="1600" height="1000" loading="lazy">
             </figure>
           </article>
-          <article class="feature">
-            <h3>$env variables for agents</h3>
-            <p>Environment variables passed only to agent panes, with profiles, secrets encrypted with DPAPI and import from .env files. Shells and the sandbox do not receive them.</p>
+          <article class="showcase-item">
+            <div class="showcase-text">
+              <h3>A debug browser for the agent</h3>
+              <p>A WebView2 panel next to the terminals for trying local web interfaces. You annotate elements and send the notes to the agent; the MCP server (<code>spritzer mcp</code>) lets it open, inspect and test the page.</p>
+              <p><a href="guide/browser.html">Guide to the debug browser</a></p>
+            </div>
             <figure class="shot">
-              <div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: $env popover with the variables table">Screenshot coming soon</div>
+              <img src="../assets/shots/en/browser.webp" alt="Debug browser with the annotation bar" width="1600" height="1000" loading="lazy">
             </figure>
           </article>
+          <article class="showcase-item">
+            <div class="showcase-text">
+              <h3>A Linux inside Spritzer</h3>
+              <p>An Alpine Linux running in WebAssembly, with the pane folder mounted on /work. It needs neither WSL nor virtualization.</p>
+              <p><a href="guide/sandbox.html">Guide to the sandbox</a></p>
+            </div>
+            <figure class="shot">
+              <img src="../assets/shots/en/sandbox.webp" alt="Pane with the Linux sandbox running" width="1600" height="1000" loading="lazy">
+            </figure>
+          </article>
+          <article class="showcase-item">
+            <div class="showcase-text">
+              <h3>$env variables for agents only</h3>
+              <p>Environment variables passed only to agent panes, with profiles, secrets encrypted with DPAPI and import from <code>.env</code> files. Shells and the sandbox do not receive them.</p>
+              <p><a href="guide/env-variables.html">Guide to $env variables</a></p>
+            </div>
+            <figure class="shot">
+              <img src="../assets/shots/en/env.webp" alt="$env popover with the variables table" width="1600" height="1000" loading="lazy">
+            </figure>
+          </article>
+        </div>
+      </section>
+
+      <section aria-labelledby="perche">
+        <div class="section-head">
+          <h2 id="perche">Why Spritzer</h2>
+        </div>
+        <div class="facts">
+          <div class="card"><h3>Native</h3><p>Rust and Direct2D, with no webview for the interface. Only the debug browser and the sandbox use WebView2.</p></div>
+          <div class="card"><h3>Light</h3><p>A single executable that starts at once and carries no embedded browser.</p></div>
+          <div class="card"><h3>No telemetry</h3><p>No servers of its own: settings and data stay on your PC.</p></div>
+          <div class="card"><h3>Everything in one window</h3><p>Terminals, agents, files, databases and SSH in one place, with layouts saved per workspace.</p></div>
+          <div class="card"><h3>Open source</h3><p>Free software under the Apache 2.0 license, with the source on GitHub.</p></div>
+        </div>
+      </section>
+
+      <section class="card" id="novita" aria-labelledby="novita-titolo" data-news data-news-all="All releases" data-news-full="Full notes">
+        <h2 id="novita-titolo">What's new</h2>
+        <div data-news-body>
+          <p><a href="https://github.com/Giovanni1926/spritzer/releases">All releases</a></p>
         </div>
       </section>
 
@@ -162,11 +232,6 @@
           <div class="card"><h3>Privacy</h3><p>No telemetry and no servers of its own. The network is used only for actions you take: pages in the debug browser, SSH and SQL connections, agents you start, the sandbox network. Settings and data stay on your PC.</p></div>
           <div class="card"><h3>License</h3><p>Free software under the Apache 2.0 license. Third-party components and their licenses are listed in the repository. <a href="https://github.com/Giovanni1926/spritzer/blob/main/LICENSE">Apache 2.0 license</a>.</p></div>
         </div>
-      </section>
-
-      <section class="card">
-        <h2>Releases and guides</h2>
-        <p>Download versions from the <a href="https://github.com/Giovanni1926/spritzer/releases/latest">GitHub releases</a>; step-by-step instructions are in the <a href="guide/index.html">guides</a>.</p>
       </section>
     </div>
   </main>
