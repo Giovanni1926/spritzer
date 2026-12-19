@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — La sandbox Linux</title>
-  <meta name="description" content="Un Linux in WebAssembly dentro un pane, senza WSL.">
+  <meta name="description" content="La sandbox Linux di Spritzer: Alpine in WebAssembly in un pane, con la cartella del pane su /work, rete locale e limiti regolabili.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -83,19 +83,22 @@
           <summary>In questa pagina</summary>
           <ul>
             <li><a href="#avviarla">Avviarla</a></li>
-            <li><a href="#rete-e-limiti">Rete e limiti</a></li>
+            <li><a href="#rete-e-risorse">Rete e risorse</a></li>
+            <li><a href="#cosa-non-si-monta">Cosa non si monta</a></li>
             <li><a href="#vedi-anche">Vedi anche</a></li>
           </ul>
         </details>
       </nav>
       <div class="prose">
-<p>La sandbox è un Alpine Linux che gira in WebAssembly dentro il WebView2 di Spritzer. Non servono WSL, Node né virtualizzazione, ma serve il WebView2 Runtime (già presente su Windows 11).</p>
+<p>La sandbox è un Alpine Linux (aarch64) che gira in WebAssembly dentro il WebView2 di Spritzer, su un unkernel. Non servono WSL, Node, Deno né la virtualizzazione, ma serve il WebView2 Runtime, già presente su Windows 11. Serve per provare comandi Linux o far girare un agente in un ambiente che vede solo la cartella che gli dai.</p>
+<figure class="shot"><img src="../../assets/shots/it/sandbox.webp" alt="Pane «Linux sandbox» con l'avvio di Alpine Linux e l'elenco dei file di /work, montata sulla cartella acme-shop" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>La sandbox avviata: la prima riga dice quale cartella di Windows è montata su /work.</figcaption></figure>
 <h2 id="avviarla">Avviarla</h2>
-<p>Scegli «Linux sandbox» dal <code>+</code>, da <code>▾</code> o dal launcher. Il pane parte nella cartella del pane attivo, montata su <code>/work</code>: puoi crearvi, scrivere, rinominare e cancellare file, sempre dentro quella cartella. Se l'avvio fallisce, l'errore compare in rosso nel pane, che si chiude al primo tasto.</p>
-<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot in arrivo: pane con la sandbox Linux avviata">Screenshot in arrivo</div></figure>
-<h2 id="rete-e-limiti">Rete e limiti</h2>
-<p>La rete passa da un server locale dell'app, raggiungibile solo su 127.0.0.1, e si può spegnere. Nelle impostazioni, scheda «Linux sandbox», regoli memoria (da 512 MB a 4 GB), CPU (da 1 a 16), rete e cosa montare su <code>/work</code>: solo le cartelle di progetto, la cartella del pane, una cartella fissa o niente. Con «solo cartelle di progetto» non si montano mai la home, i suoi antenati, la radice di un disco, <code>AppData</code>, <code>.ssh</code> e le cartelle di sistema, e il pane avvisa quando non monta nulla. Le modifiche valgono per le sandbox nuove.</p>
-<p>Le variabili <code>$env</code> non arrivano alla sandbox: sono pensate per gli agenti.</p>
+<p>La voce «Linux sandbox» è nel <code>+</code>, nel menu <code>▾</code> (sotto «Nuova shell qui») e nel launcher (<kbd>Ctrl+B</kbd> <kbd>Spazio</kbd>), ed è sempre disponibile. L'intestazione e la tab si chiamano «Linux sandbox». Il boot non stampa il log del kernel: dopo il benvenuto di Alpine c'è già il prompt.</p>
+<p>La cartella del pane è montata su <code>/work</code> e si può modificare: dentro <code>/work</code> puoi creare, scrivere, rinominare e cancellare file, ma mai uscire da quella cartella. Se l'avvio fallisce, l'errore compare in rosso nel pane, che si chiude al primo tasto.</p>
+<h2 id="rete-e-risorse">Rete e risorse</h2>
+<p>La rete passa da un server locale dell'app, raggiungibile solo su 127.0.0.1, e si può spegnere. Le impostazioni stanno in Impostazioni (<kbd>Ctrl+,</kbd>), scheda «Linux sandbox» (sezione <code>[sandbox]</code> di <code>config.toml</code>), e valgono per le sandbox nuove, non per quelle già aperte. Si regolano la memoria (512 MB, 1, 2, 3 o 4 GB), le CPU (da 1 a 16, mai più dei thread del computer), la rete e la «Cartella su /work»: la cartella del pane se è un progetto, la cartella del pane sempre, una cartella fissa (<code>mount_dir</code>, da scrivere in <code>config.toml</code>) o nessuna.</p>
+<h2 id="cosa-non-si-monta">Cosa non si monta</h2>
+<p>Con «cartella del pane, se è un progetto» Spritzer non monta mai la home, i suoi antenati, la radice di un disco, <code>AppData</code>, <code>.ssh</code> e le cartelle di sistema, e il pane avvisa quando non monta nulla. I file trascinati sulla sandbox diventano <code>/work/…</code> se stanno nella cartella montata; altrimenti la barra di stato avvisa che il file non è raggiungibile. Le variabili <code>$env</code> non arrivano alla sandbox: sono pensate per gli agenti (vedi <a href="env-variables.html">Variabili d'ambiente</a>).</p>
 <h2 id="vedi-anche">Vedi anche</h2>
 <ul>
 <li><a href="terminals.html">Terminali e percorsi cliccabili</a></li>
