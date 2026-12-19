@@ -77,16 +77,34 @@
         <h1>Getting started</h1>
         <p class="lead">From the first launch to your first terminal with an agent, in five minutes.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#first-launch">First launch</a></li>
+            <li><a href="#panes-tabs-and-workspaces">Panes, tabs and workspaces</a></li>
+            <li><a href="#see-also">See also</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
 <p>Spritzer installs with one PowerShell command and needs no administrator rights. The command is on the <a href="../index.html#install-cmd">home page</a>. The installer downloads the latest release, checks its SHA-256, installs into <code>%LOCALAPPDATA%\Programs\spritzer</code> and adds that folder to your PATH, because Claude Code and Codex must find the <code>spritzer hook</code>, <code>statusline</code> and <code>mcp</code> commands.</p>
-<h2>First launch</h2>
+<h2 id="first-launch">First launch</h2>
 <p>While no workspace exists, a box in the middle of the window offers four buttons: "Open a folder", "Start Claude Code", "Start Codex" and "Open a terminal". "Open a folder" asks for your project folder and opens a workspace there with the default shell. The others open a workspace in your user folder, with the agent or the shell.</p>
 <figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: first-launch box with the four buttons">Screenshot coming soon</div></figure>
 <p>If an agent exits right away because its command does not exist, the pane says which command it looked for and which <code>config.toml</code> entry to fix (<code>claude_command</code>, <code>codex_command</code>), with an "Open config.toml" button.</p>
-<h2>Panes, tabs and workspaces</h2>
+<h2 id="panes-tabs-and-workspaces">Panes, tabs and workspaces</h2>
 <p>A workspace is a working folder with its terminals, open files and search index. Each terminal is a pane that splits the way tmux panes do: <kbd>Ctrl+B</kbd> then <kbd>%</kbd> splits vertically, <kbd>"</kbd> horizontally, and the arrow keys move focus. The <code>+</code> at the top and the <code>▾</code> menu open more shells, agents, SSH connections and the Linux sandbox; <kbd>Ctrl+B</kbd> <kbd>Space</kbd> opens the same list in the launcher.</p>
 <p>Workspaces, tabs and panes are saved in <code>%APPDATA%\spritzer\layout.json</code> and come back at the next launch. The file tree is in the left column, and a file opens in an editor next to the terminals. For keys, see <a href="shortcuts.html">Shortcuts</a>.</p>
+<h2 id="see-also">See also</h2>
+<ul>
+<li><a href="installation.html">Installation and updates</a></li>
+<li><a href="shortcuts.html">Shortcuts</a></li>
+<li><a href="workspace.html">Workspaces and tabs</a></li>
+</ul>
 </div>
+      </div>
     </div>
   </main>
 

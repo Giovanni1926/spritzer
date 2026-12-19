@@ -77,12 +77,23 @@
         <h1>Editor e anteprima Markdown</h1>
         <p class="lead">Aprire file nell'editor e seguire dall'anteprima Markdown i link a file e cartelle.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="In questa pagina">
+        <details open>
+          <summary>In questa pagina</summary>
+          <ul>
+            <li><a href="#l-anteprima-markdown">L'anteprima Markdown</a></li>
+            <li><a href="#aprire-i-link-a-file-e-cartelle">Aprire i link a file e cartelle</a></li>
+            <li><a href="#vedi-anche">Vedi anche</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
 <p>I file aperti dall'albero si mostrano in un pannello accanto all'explorer, senza coprire i terminali; ne trascini il bordo per allargarlo. Ogni documento è una tab con il suo nome, un ● se è modificato e un pulsante di chiusura, e aprire un file già aperto porta alla sua tab. <kbd>Ctrl+S</kbd> salva; chiudendo un file modificato scegli fra salva, scarta e annulla.</p>
 <figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot in arrivo: pannello dell'editor con una tab Markdown in anteprima">Screenshot in arrivo</div></figure>
-<h2>L'anteprima Markdown</h2>
+<h2 id="l-anteprima-markdown">L'anteprima Markdown</h2>
 <p>Un file <code>.md</code> si può vedere come sorgente, come anteprima o con le due viste affiancate, con lo scorrimento sincronizzato nei due sensi. L'anteprima disegna tabelle, blocchi di codice colorati, avvisi nello stile di GitHub (<code>&gt; [!NOTE]</code>), liste di attività, immagini locali e remote e diagrammi Mermaid, e si cerca con <kbd>Ctrl+F</kbd> come l'editor.</p>
-<h2>Aprire i link a file e cartelle</h2>
+<h2 id="aprire-i-link-a-file-e-cartelle">Aprire i link a file e cartelle</h2>
 <p>Un click su un link a un file o a una cartella esistente apre la destinazione. Il percorso può essere relativo alla cartella del file <code>.md</code> (<code>docs/guida.md</code>, anche con <code>..</code> come in <code>../LICENSE</code>), assoluto (<code>C:\progetti\app\note.txt</code>) o con <code>file://</code>; sono accettati sia <code>/</code> sia <code>\</code> e le sequenze come <code>%20</code> per gli spazi. Che cosa succede dipende da ciò che c'è in fondo al percorso:</p>
 <ul>
 <li>un file si apre in una tab dell'editor, riusando quella già aperta se c'è;</li>
@@ -92,7 +103,14 @@
 </ul>
 <p>Un file che sta fuori dalla cartella dell'albero si apre lo stesso nell'editor, ma nell'albero non viene selezionato.</p>
 <p>Se il link ha un'ancora, come <code>altro.md#installazione</code>, il file si apre in anteprima anche se prima era aperto in modifica e la vista scorre fino al titolo indicato, con le stesse regole delle ancore interne alla pagina. Se l'ancora non esiste il file resta in cima. I link <code>http</code>, <code>https</code> e <code>mailto</code> si aprono nel browser, come sempre.</p>
+<h2 id="vedi-anche">Vedi anche</h2>
+<ul>
+<li><a href="explorer.html">Explorer dei file</a></li>
+<li><a href="search.html">Ricerca nei file</a></li>
+<li><a href="shortcuts.html">Scorciatoie</a></li>
+</ul>
 </div>
+      </div>
     </div>
   </main>
 

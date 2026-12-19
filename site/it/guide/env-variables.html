@@ -77,18 +77,37 @@
         <h1>Variabili per gli agenti</h1>
         <p class="lead">Passare ANTHROPIC_MODEL e simili solo agli agenti, con profili e segreti.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="In questa pagina">
+        <details open>
+          <summary>In questa pagina</summary>
+          <ul>
+            <li><a href="#aggiungere-una-variabile">Aggiungere una variabile</a></li>
+            <li><a href="#profili-e-segreti">Profili e segreti</a></li>
+            <li><a href="#riavviare-gli-agenti">Riavviare gli agenti</a></li>
+            <li><a href="#vedi-anche">Vedi anche</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
 <p>Le variabili del pulsante <strong>$env</strong> vengono passate solo ai pane degli agenti (anche a quelli ripresi), mai alle shell né alla sandbox Linux. Servono, per esempio, per scegliere un modello o un endpoint senza toccare l'ambiente di sistema.</p>
-<h2>Aggiungere una variabile</h2>
+<h2 id="aggiungere-una-variabile">Aggiungere una variabile</h2>
 <p>Il pulsante «$env» sta nella barra delle tab, accanto a quello dei consumi. Mostra il numero di variabili attive, o il nome del profilo attivo, e un pallino arancione se ci sono agenti da riavviare. Il popover ha una tabella con nome, valore, destinatario (tutti gli agenti o uno solo), segreto e attiva. Oppure scrivi tutto in una riga nel campo in alto, nello stile di IntelliJ, e premi <kbd>Invio</kbd>:</p>
 <pre><code>ANTHROPIC_MODEL=claude-sonnet-5-5;API_TIMEOUT_MS=60000</code></pre>
 <p>Per un punto e virgola o una barra letterali si usano <code>\;</code> e <code>\\</code>. «Importa .env» legge un file <code>.env</code>, anche con <code>export</code>, commenti e virgolette, e «Copia come riga» fa il contrario senza i valori segreti.</p>
 <figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot in arrivo: popover $env con la tabella delle variabili">Screenshot in arrivo</div></figure>
-<h2>Profili e segreti</h2>
+<h2 id="profili-e-segreti">Profili e segreti</h2>
 <p>Un profilo è un insieme di variabili con un nome (per esempio <code>dev</code>). Quello attivo vince sulle variabili comuni, e le variabili di Spritzer vincono su quelle di sistema; <code>${VAR}</code> nel valore espande una variabile esistente, quindi <code>PATH=C:\tools;${PATH}</code> funziona. Le variabili segrete si salvano in <code>config.toml</code> cifrate con DPAPI: se le apri da un altro utente o da un'altra macchina non si decifrano, restano in elenco disattivate e segnalate.</p>
-<h2>Riavviare gli agenti</h2>
+<h2 id="riavviare-gli-agenti">Riavviare gli agenti</h2>
 <p>Su Windows l'ambiente di un processo già avviato non si può cambiare, quindi un agente partito con variabili diverse risulta «da riavviare». Il riavvio lo riapre nello stesso pane riprendendo la sua sessione. «Riavvia tutti» nel popover salta gli agenti al lavoro e dice quanti sono; l'icona arancione ⟳ nell'intestazione del pane riavvia solo quello (con conferma se sta lavorando).</p>
+<h2 id="vedi-anche">Vedi anche</h2>
+<ul>
+<li><a href="agents.html">Agenti e colonna AGENTI</a></li>
+<li><a href="agents-integration.html">Integrazione con Claude Code e Codex</a></li>
+<li><a href="appearance.html">Aspetto e impostazioni</a></li>
+</ul>
 </div>
+      </div>
     </div>
   </main>
 

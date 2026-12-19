@@ -77,9 +77,20 @@
         <h1>Connecting a database</h1>
         <p class="lead">From the first connection to the first query.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#creating-the-connection">Creating the connection</a></li>
+            <li><a href="#running-a-query">Running a query</a></li>
+            <li><a href="#see-also">See also</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
 <p>Spritzer runs queries from <code>.sql</code> sheets on SQL Server, PostgreSQL, MySQL/MariaDB, Oracle, Snowflake, Databricks, SQLite and, for everything else, ODBC.</p>
-<h2>Creating the connection</h2>
+<h2 id="creating-the-connection">Creating the connection</h2>
 <ol>
 <li>Open settings (<kbd>Ctrl+,</kbd>) and the "SQL" tab.</li>
 <li>Press "Add connection" (or "+ New" if you already have some). For a SQLite file there is also "Open a SQLite file", which picks a <code>.db</code> or <code>.sqlite</code> file and creates the connection named after it.</li>
@@ -89,10 +100,17 @@
 <figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: SQL tab of the settings with the connection form">Screenshot coming soon</div></figure>
 <p>The password is saved in Windows Credential Manager ("Save password"), or asked for and kept in memory only; it never ends up in <code>config.toml</code>. If you mark a connection read-only or give it a color (for production, say), statements that change data ask for confirmation.</p>
 <p>Under the connection buttons there is the ready-to-copy <code>spritzer-sql</code> command to paste into PowerShell, and "Open in terminal" opens a shell that runs it on the connection and stays open at the prompt. The "Command line" field under Advanced is an optional override: empty uses <code>spritzer-sql</code>. The engine CLI (for example <code>sqlplus</code>) is not shown in the tab: the command to use from the command line is <code>spritzer-sql</code>.</p>
-<h2>Running a query</h2>
+<h2 id="running-a-query">Running a query</h2>
 <p>Open or create a <code>.sql</code> file from the explorer. The bar above the sheet has the connection menu, and the choice is remembered per file. <kbd>Ctrl+Enter</kbd> runs the statement under the cursor or the selection, <kbd>Ctrl+Shift+Enter</kbd> the whole file, and "Cancel" really stops the running query. Completion suggests keywords, tables and columns from the catalog, and <kbd>Ctrl+click</kbd> on a table opens its columns, constraints and indexes. In Commit mode the transaction stays open between runs and the bar shows "Commit" and "Rollback".</p>
 <p>Connections are exported and imported from the same tabs, with or without passwords (encrypted with a password you choose).</p>
+<h2 id="see-also">See also</h2>
+<ul>
+<li><a href="editor.html">Editor and Markdown preview</a></li>
+<li><a href="api.html">API requests</a></li>
+<li><a href="ssh.html">SSH connections</a></li>
+</ul>
 </div>
+      </div>
     </div>
   </main>
 
