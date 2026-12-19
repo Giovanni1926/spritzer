@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Restyle: icone prima e dopo</title>
+<link rel="stylesheet" href="mockup.css">
+<script src="temi.js"></script>
+<script src="stile.js"></script>
+<style>
+  body { padding: 16px 20px; background: var(--chrome); }
+  h1 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
+  p { margin: 0 0 12px; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; }
+  th { text-align: left; font-weight: 600; font-size: 11px; text-transform: uppercase; color: var(--muted); padding: 4px 8px; border-bottom: 1px solid var(--border); }
+  td { padding: 0 8px; height: 26px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  td.g { width: 56px; text-align: center; }
+  .prima { font: 12px var(--ui); color: var(--muted); }
+  .dopo { font-family: var(--icone); font-size: 14px; color: var(--muted); }
+  .dopo.s { font-size: 10px; }
+  .dopo.xs { font-size: 8px; }
+  code { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+</style>
+</head>
+<body>
+<h1>Icone: oggi glifi Unicode di Segoe UI, domani Segoe Fluent Icons</h1>
+<p>Una sola famiglia per i comandi (ripiego Segoe MDL2 Assets su Windows 10), 14 DIP nei pulsanti, 10 DIP nelle intestazioni e nei controlli della finestra, 8 DIP per le frecce dell'albero.</p>
+<table>
+  <thead><tr><th>Comando</th><th>Prima</th><th>Dopo</th><th>Glifo Fluent</th><th>Dove</th></tr></thead>
+  <tbody id="righe"></tbody>
+</table>
+<script>
+  // [comando, glifo di oggi, codice Fluent, nome Fluent, dimensione, dove]
+  const ICONE = [
+    ['Impostazioni', '⚙', 'E713', 'Settings', '', 'barra del titolo, workspace'],
+    ['Esplora file', '⧉', 'E8B7', 'Folder', '', 'barra del titolo'],
+    ['Strumenti', '🔧', 'E90F', 'Repair', '', 'barra del titolo'],
+    ['Consumo', '◔', 'E9D9', 'Diagnostic', '', 'barra del titolo'],
+    ['Nuovo terminale', '+', 'E710', 'Add', '', 'barra del titolo, colonne'],
+    ['Menu dei terminali', '▾', 'E70D', 'ChevronDown', 's', 'barra del titolo, selettori'],
+    ['Terminale (tab)', '⌨', 'E756', 'CommandPrompt', 's', 'tab'],
+    ['Chiudi (tab, pane)', '×', 'E711', 'Cancel', 's', 'tab, intestazioni, popup'],
+    ['In background', '–', 'E738', 'Remove', 's', 'intestazione del pane'],
+    ['Riavvia (variabili)', '⟳', 'E72C', 'Refresh', 's', 'intestazione del pane'],
+    ['Comprimi colonna', '«', 'E89F', 'ClosePane', 's', 'colonne'],
+    ['Espandi colonna', '»', 'E8A0', 'OpenPane', 's', 'colonne'],
+    ['Cartella chiusa / aperta', '▸', 'E970', 'ChevronRightSmall', 'xs', 'albero, sezioni'],
+    ['', '▾', 'E96E', 'ChevronDownSmall', 'xs', 'albero, sezioni'],
+    ['Cerca', '⌕', 'E721', 'Search', '', 'campi di ricerca'],
+    ['Aggiorna', '↻', 'E895', 'Sync', 's', 'sessioni, git'],
+    ['Nuova cartella', '⊞', 'E8F4', 'NewFolder', 's', 'explorer'],
+    ['Altro', '…', 'E712', 'More', 's', 'menu'],
+    ['Fatto', '✓', 'E73E', 'CheckMark', 's', 'subagent, liste'],
+    ['Riduci a icona', '(DWM)', 'E921', 'ChromeMinimize', 's', 'controlli della finestra'],
+    ['Ingrandisci', '(DWM)', 'E922', 'ChromeMaximize', 's', 'controlli della finestra'],
+    ['Ripristina', '(DWM)', 'E923', 'ChromeRestore', 's', 'controlli della finestra'],
+    ['Chiudi la finestra', '(DWM)', 'E8BB', 'ChromeClose', 's', 'controlli della finestra'],
+  ];
+  const tb = document.getElementById('righe');
+  for (const [cmd, prima, cp, nome, dim, dove] of ICONE) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${cmd}</td><td class="g prima">${prima}</td>` +
+      `<td class="g"><span class="dopo ${dim}">&#x${cp};</span></td>` +
+      `<td><code>U+${cp}</code> ${nome}</td><td class="muted">${dove}</td>`;
+    tb.appendChild(tr);
+  }
+</script>
+</body>
+</html>
