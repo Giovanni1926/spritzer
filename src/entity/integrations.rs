@@ -169,6 +169,12 @@ pub fn evaluate(agent: Agent, facts: &Facts) -> Vec<Check> {
     out
 }
 
+/// Vero se la checklist di `agent` ha almeno una riga ✗ (`Missing`): l'integrazione non è tutta
+/// a posto. Le righe facoltative (–) non contano.
+pub fn has_missing(checks: &[Check], agent: Agent) -> bool {
+    checks.iter().any(|c| c.agent == agent && c.state == State::Missing)
+}
+
 /// Versione semver-like dall'output di `--version` (prima riga: `2.1.341 (Claude Code)` o
 /// `codex-cli 0.44.0`). `None` se non c'è un numero di versione riconoscibile.
 pub fn version_from_output(text: &str) -> Option<String> {
@@ -334,5 +340,19 @@ mod tests {
         assert!(!codex_mcp_configured("model = \"x\"\n"));
         assert!(!codex_mcp_configured(""));
         assert!(!codex_mcp_configured("[mcp_servers.spritzer\nnon toml"));
+    }
+
+    #[test]
+    fn has_missing_ignores_optional_and_other_agents() {
+        let all_ok = evaluate(Agent::Claude, &claude_facts());
+        assert!(!has_missing(&all_ok, Agent::Claude));
+        let mut f = claude_facts();
+        f.mcp = false; // facoltativo: non conta
+        assert!(!has_missing(&evaluate(Agent::Claude, &f), Agent::Claude));
+        f.hooks = false;
+        let checks = evaluate(Agent::Claude, &f);
+        assert!(has_missing(&checks, Agent::Claude));
+        assert!(!has_missing(&checks, Agent::Codex));
+        assert!(!has_missing(&[], Agent::Claude));
     }
 }

@@ -267,6 +267,19 @@ impl App {
         self.integrations_refresh(p);
     }
 
+    /// Apre le impostazioni sulla categoria «Integrazioni» (dal suggerimento «stato non arriva»).
+    pub(super) fn open_settings_integrations(&mut self) {
+        self.conn_leave();
+        self.settings_page = super::SETTINGS_PAGE_GENERAL;
+        self.open_settings();
+        let idx = GENERAL.iter().position(is_integrations).unwrap_or(0);
+        let ui = self.cui_mut(Page::General);
+        ui.list.sel = idx;
+        ui.list.search = Default::default();
+        ui.in_form = false;
+        self.integrations_refresh(Page::General);
+    }
+
     /// Se la categoria scelta è «Integrazioni», rifà i controlli (in background).
     pub(super) fn integrations_refresh(&self, p: Page) {
         let cats = categories(p);
