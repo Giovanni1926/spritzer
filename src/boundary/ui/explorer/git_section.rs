@@ -55,12 +55,10 @@ impl GitView {
     pub fn new(repo: Arc<RepoStatus>) -> Self {
         let mut files = HashMap::new();
         let mut dirs = HashSet::new();
-        let mut untracked_dirs = Vec::new();
+        let untracked_dirs: Vec<String> = repo.status.untracked_dirs.iter().map(|d| key_of(d)).collect();
         for c in &repo.status.changes {
             let k = key_of(&c.path);
-            if k.ends_with('/') {
-                untracked_dirs.push(k.clone());
-            } else {
+            if !k.ends_with('/') {
                 files.insert(k.clone(), c.kind);
             }
             // Tutte le cartelle antenate.
@@ -260,7 +258,8 @@ mod tests {
             linked: false,
             status: Status {
                 branch: Some("main".into()),
-                changes: vec![ch("src/app.rs", Kind::Modified), ch("docs/a/b.md", Kind::Added), ch("tmp/", Kind::Untracked), ch("gone.txt", Kind::Deleted)],
+                changes: vec![ch("src/app.rs", Kind::Modified), ch("docs/a/b.md", Kind::Added), ch("tmp/x/y.txt", Kind::Untracked), ch("gone.txt", Kind::Deleted)],
+                untracked_dirs: vec!["tmp/".into()],
                 ..Default::default()
             },
         }))

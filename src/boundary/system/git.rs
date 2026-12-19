@@ -164,6 +164,9 @@ pub struct Status {
     pub ahead: u32,
     pub behind: u32,
     pub changes: Vec<Change>,
+    /// Cartelle interamente non tracciate: servono ai marcatori
+    /// dell'albero, perche' `changes` elenca i file uno per uno.
+    pub untracked_dirs: Vec<String>,
 }
 
 impl Status {
@@ -248,7 +251,14 @@ fn ordinary_kind(xy: &str) -> Kind {
 
 /// `git status` della cartella (stato del repository che la contiene).
 pub fn status(dir: &Path) -> Result<Status, String> {
-    git(dir, &["status", "--porcelain=v2", "-z", "--branch"]).map(|o| parse_status(&o))
+    let mut st = git(dir, &["status", "--porcelain=v2", "-z", "--branch", "-uall"]).map(|o| parse_status(&o))?;
+    if st.changes.iter().any(|c| c.kind == Kind::Untracked) {
+        // Senza `-uall` git comprime le cartelle non tracciate in una voce `cartella/`.
+        if let Ok(o) = git(dir, &["status", "--porcelain=v2", "-z"]) {
+            st.untracked_dirs = parse_status(&o).changes.into_iter().filter(|c| c.kind == Kind::Untracked && c.path.ends_with('/')).map(|c| c.path).collect();
+        }
+    }
+    Ok(st)
 }
 
 /// Nessun file modificato, aggiunto, eliminato o non tracciato.
@@ -763,6 +773,23 @@ worktree C:/tmp/staccato\nHEAD 3333333333\ndetached\nprunable gitdir file points
         assert_eq!(st.branch.as_deref(), Some("main"));
         let kinds: Vec<(&str, Kind)> = st.changes.iter().map(|c| (c.path.as_str(), c.kind)).collect();
         assert_eq!(kinds, [("a.txt", Kind::Modified), ("b.txt", Kind::Untracked)]);
+
+        // Cartella non tracciata: i file annidati compaiono uno per uno, l'ignorato no.
+        std::fs::write(main.join(".gitignore"), "*.log\nbuild/\n").unwrap();
+        std::fs::create_dir_all(main.join("nuova/sotto")).unwrap();
+        std::fs::write(main.join("nuova/uno.txt"), "x").unwrap();
+        std::fs::write(main.join("nuova/sotto/due.txt"), "x").unwrap();
+        std::fs::write(main.join("nuova/ignorato.log"), "x").unwrap();
+        std::fs::create_dir_all(main.join("build")).unwrap();
+        std::fs::write(main.join("build/out.txt"), "x").unwrap();
+        let st = status(&main).unwrap();
+        let paths: Vec<&str> = st.changes.iter().map(|c| c.path.as_str()).collect();
+        assert_eq!(paths, ["a.txt", ".gitignore", "b.txt", "nuova/sotto/due.txt", "nuova/uno.txt"]);
+        assert!(st.changes.iter().filter(|c| c.path != "a.txt").all(|c| c.kind == Kind::Untracked));
+        assert_eq!(st.untracked_dirs, ["nuova/"]);
+        std::fs::remove_dir_all(main.join("nuova")).unwrap();
+        std::fs::remove_dir_all(main.join("build")).unwrap();
+        std::fs::remove_file(main.join(".gitignore")).unwrap();
 
         // Worktree su un branch nuovo.
         let wt = default_worktree_path(&r.main_root(), "feat/prova");
