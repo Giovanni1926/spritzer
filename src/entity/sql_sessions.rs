@@ -100,7 +100,7 @@ impl SessionStatus {
             Self::Inactive => tr("Inattiva"),
             Self::Blocked => tr("Bloccata"),
             Self::Killed => tr("Terminata"),
-            Self::System => tr("Sistema"),
+            Self::System => crate::entity::i18n::tr_key("Sistema", "Sistema (sessioni SQL)"),
         }
     }
 }

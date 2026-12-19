@@ -210,7 +210,9 @@ impl Sheet {
                 Line::Row(row) => {
                     if y + ROW_H >= body.y && y <= body.y + body.h {
                         let keys = row.keys.join(" · ");
-                        let kw = d.r.ui_text_width(&keys).min(body.w * 0.62);
+                        // La colonna dei tasti può prendersi fino all'80% della riga: le tre
+                        // alternative di «Ridimensiona» non vanno troncate.
+                        let kw = d.r.ui_text_width(&keys).min(body.w * 0.8);
                         let lw = (body.w - kw - 16.0).max(40.0);
                         d.ui_text(&row.label, body.x + 4.0, y + 5.0, lw, ROW_H, hex(t.fg));
                         let kx = body.x + body.w - kw;
