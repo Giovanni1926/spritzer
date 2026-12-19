@@ -1,6 +1,9 @@
 //! Albero di file dell'explorer come lista piatta di righe visibili: espandere una cartella
-//! inserisce i figli subito dopo (lettura pigra), comprimerla li toglie.
+//! inserisce i figli subito dopo (lettura pigra), comprimerla li toglie. L'albero tiene anche la
+//! selezione (una o più voci, stile Esplora risorse): contiene solo righe visibili, quindi le voci
+//! sparite dal disco o nascoste da una cartella chiusa ne escono da sole.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Cartelle mai mostrate.
@@ -26,6 +29,10 @@ pub struct Tree {
     /// Prima riga visibile.
     pub scroll: usize,
     pub error: Option<String>,
+    /// Voci selezionate (sempre righe di `entries`).
+    selected: HashSet<PathBuf>,
+    /// Voce attiva: l'ultima cliccata, da cui parte l'intervallo di Shift+click.
+    active: Option<PathBuf>,
 }
 
 impl Tree {
@@ -35,6 +42,7 @@ impl Tree {
         self.entries.clear();
         self.scroll = 0;
         self.error = None;
+        self.clear_selection();
     }
 
     /// Imposta la cartella radice (non fa nulla se è già quella).
@@ -76,6 +84,7 @@ impl Tree {
             i += 1;
         }
         self.scroll = self.scroll.min(self.entries.len().saturating_sub(1));
+        self.prune_selection();
     }
 
     /// Click su una riga: espande/comprime le cartelle. Restituisce il file se la riga è un file.
@@ -104,6 +113,7 @@ impl Tree {
         self.entries[i].expanded = false;
         let end = self.entries[i + 1..].iter().position(|e| e.depth <= depth).map_or(self.entries.len(), |p| i + 1 + p);
         self.entries.drain(i + 1..end);
+        self.prune_selection();
     }
 
     pub fn scroll_by(&mut self, rows: isize, visible: usize) {
@@ -201,6 +211,7 @@ impl Tree {
             e.expanded = false;
         }
         self.scroll = 0;
+        self.prune_selection();
     }
 
     /// Rende visibile `path`: espande le cartelle antenate e restituisce l'indice della riga.
@@ -215,6 +226,109 @@ impl Tree {
             self.expand_path(&cur);
         }
         self.entries.iter().position(|e| e.path == path)
+    }
+
+    // ---------- selezione ----------
+
+    /// Click semplice sulla riga `i`: la selezione diventa solo quella voce, che è anche attiva.
+    pub fn select_only(&mut self, i: usize) {
+        let Some(p) = self.entries.get(i).map(|e| e.path.clone()) else { return };
+        self.selected.clear();
+        self.selected.insert(p.clone());
+        self.active = Some(p);
+    }
+
+    /// Come [`Tree::select_only`] per percorso; niente se `path` non è una riga dell'albero.
+    pub fn select_path(&mut self, path: &Path) {
+        if let Some(i) = self.entries.iter().position(|e| e.path == path) {
+            self.select_only(i);
+        }
+    }
+
+    /// Ctrl+click sulla riga `i`: la aggiunge o la toglie dalla selezione; diventa la voce attiva.
+    pub fn toggle_selected(&mut self, i: usize) {
+        let Some(p) = self.entries.get(i).map(|e| e.path.clone()) else { return };
+        if !self.selected.remove(&p) {
+            self.selected.insert(p.clone());
+        }
+        self.active = Some(p);
+    }
+
+    /// Shift+click sulla riga `i`: seleziona le righe dalla voce attiva a `i` (in su o in giù).
+    /// Con `add` (Ctrl+Shift) l'intervallo si aggiunge alla selezione, altrimenti la sostituisce.
+    /// La voce attiva resta quella di partenza; senza voce attiva vale come click semplice.
+    pub fn extend_selection(&mut self, i: usize, add: bool) {
+        if i >= self.entries.len() {
+            return;
+        }
+        let Some(a) = self.active.as_ref().and_then(|a| self.entries.iter().position(|e| &e.path == a)) else {
+            self.select_only(i);
+            return;
+        };
+        if !add {
+            self.selected.clear();
+        }
+        let (lo, hi) = (a.min(i), a.max(i));
+        self.selected.extend(self.entries[lo..=hi].iter().map(|e| e.path.clone()));
+    }
+
+    /// Ctrl+A: seleziona tutte le righe (la voce attiva non cambia; se non c'è diventa la prima).
+    pub fn select_all(&mut self) {
+        self.selected = self.entries.iter().map(|e| e.path.clone()).collect();
+        if self.active.is_none() {
+            self.active = self.entries.first().map(|e| e.path.clone());
+        }
+    }
+
+    /// Esc o click nel vuoto: nessuna voce selezionata né attiva.
+    pub fn clear_selection(&mut self) {
+        self.selected.clear();
+        self.active = None;
+    }
+
+    pub fn is_selected(&self, path: &Path) -> bool {
+        self.selected.contains(path)
+    }
+
+    /// Voce attiva (l'ultima cliccata).
+    pub fn active(&self) -> Option<&Path> {
+        self.active.as_deref()
+    }
+
+    /// Voci selezionate nell'ordine delle righe.
+    pub fn selection(&self) -> Vec<PathBuf> {
+        if self.selected.is_empty() {
+            return Vec::new();
+        }
+        self.entries.iter().filter(|e| self.selected.contains(&e.path)).map(|e| e.path.clone()).collect()
+    }
+
+    pub fn selection_len(&self) -> usize {
+        self.selected.len()
+    }
+
+    /// Aggiunge `path` alla selezione (e lo rende attivo con `active`) se è una riga dell'albero:
+    /// una voce selezionata spostata resta selezionata nella posizione nuova.
+    pub fn add_selected(&mut self, path: &Path, active: bool) {
+        if self.entries.iter().any(|e| e.path == path) {
+            self.selected.insert(path.to_path_buf());
+            if active {
+                self.active = Some(path.to_path_buf());
+            }
+        }
+    }
+
+    /// Toglie dalla selezione le voci che non sono più righe dell'albero (sparite dal disco,
+    /// rinominate fuori da Spritzer, dentro una cartella chiusa).
+    fn prune_selection(&mut self) {
+        if self.selected.is_empty() && self.active.is_none() {
+            return;
+        }
+        let rows: HashSet<&Path> = self.entries.iter().map(|e| e.path.as_path()).collect();
+        self.selected.retain(|p| rows.contains(p.as_path()));
+        if self.active.as_deref().is_some_and(|a| !rows.contains(a)) {
+            self.active = None;
+        }
     }
 }
 
@@ -378,6 +492,101 @@ mod tests {
         assert!(!d.exists() && !r.exists());
         t.delete(&f).unwrap();
         assert!(!f.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn names_of(t: &Tree) -> Vec<String> {
+        t.selection().iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn selection_toggle_range_all_clear() {
+        let base = temp_tree();
+        let mut t = Tree::default();
+        t.set_root(&base);
+        // Righe: A_dir, b_dir, a.md, B.rs, z.txt.
+        t.select_only(2);
+        assert_eq!(names_of(&t), ["a.md"]);
+        assert_eq!(t.active(), Some(base.join("a.md").as_path()));
+        // Ctrl+click aggiunge e toglie; una cartella si seleziona senza aprirsi.
+        t.toggle_selected(4);
+        t.toggle_selected(1);
+        assert_eq!(names_of(&t), ["b_dir", "a.md", "z.txt"], "in ordine di riga");
+        assert!(!t.entries[1].expanded);
+        assert_eq!(t.entries.len(), 5);
+        t.toggle_selected(2);
+        assert_eq!(names_of(&t), ["b_dir", "z.txt"]);
+        assert_eq!(t.active(), Some(base.join("a.md").as_path()), "anche togliendo diventa attiva");
+        // Shift+click: intervallo dalla voce attiva (a.md) che sostituisce la selezione, in giù...
+        t.extend_selection(4, false);
+        assert_eq!(names_of(&t), ["a.md", "B.rs", "z.txt"]);
+        // ...e in su; la voce attiva resta quella di partenza.
+        t.extend_selection(0, false);
+        assert_eq!(names_of(&t), ["A_dir", "b_dir", "a.md"]);
+        assert_eq!(t.active(), Some(base.join("a.md").as_path()));
+        // Ctrl+Shift: l'intervallo si aggiunge.
+        t.select_only(0);
+        t.toggle_selected(4);
+        t.extend_selection(3, true);
+        assert_eq!(names_of(&t), ["A_dir", "B.rs", "z.txt"]);
+        // Ctrl+A e Esc.
+        t.select_all();
+        assert_eq!(t.selection_len(), 5);
+        t.clear_selection();
+        assert!(t.selection().is_empty() && t.active().is_none());
+        // Shift+click senza voce attiva: come un click semplice.
+        t.extend_selection(3, false);
+        assert_eq!(names_of(&t), ["B.rs"]);
+        // Righe inesistenti: niente.
+        t.toggle_selected(99);
+        t.extend_selection(99, false);
+        t.select_only(99);
+        assert_eq!(names_of(&t), ["B.rs"]);
+        // Ctrl+A senza voce attiva: la prima diventa attiva.
+        t.clear_selection();
+        t.select_all();
+        assert_eq!(t.active(), Some(base.join("A_dir").as_path()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn selection_prunes_vanished_and_hidden_rows() {
+        let base = temp_tree();
+        let mut t = Tree::default();
+        t.set_root(&base);
+        t.activate(1); // espande b_dir: A_dir, b_dir, inner, x.txt, a.md, B.rs, z.txt
+        t.select_all();
+        assert_eq!(t.selection_len(), 7);
+        // Voci sparite fuori da Spritzer: escono dalla selezione all'aggiornamento.
+        std::fs::remove_file(base.join("z.txt")).unwrap();
+        std::fs::rename(base.join("a.md"), base.join("c.md")).unwrap();
+        t.refresh();
+        assert_eq!(names_of(&t), ["A_dir", "b_dir", "inner", "x.txt", "B.rs"]);
+        // Cartella chiusa: i figli nascosti escono dalla selezione, la cartella resta.
+        t.select_only(3); // x.txt, attiva
+        t.toggle_selected(1);
+        t.activate(1); // comprime b_dir
+        assert_eq!(names_of(&t), ["b_dir"]);
+        assert_eq!(t.active(), Some(base.join("b_dir").as_path()));
+        t.activate(1); // riapre b_dir
+        t.select_only(2); // inner
+        t.activate(1); // comprime
+        t.activate(1); // riapre
+        assert!(t.selection().is_empty(), "riaprendo, i figli non tornano selezionati");
+        assert!(t.active().is_none());
+        // Comprimi tutto e svuota l'albero.
+        t.expand_all();
+        t.select_all();
+        t.collapse_all();
+        assert_eq!(names_of(&t), ["A_dir", "b_dir", "B.rs", "c.md"]);
+        t.clear();
+        assert!(t.selection().is_empty());
+        // Voce spostata: add_selected solo se è una riga.
+        t.set_root(&base);
+        t.add_selected(&base.join("B.rs"), true);
+        t.add_selected(&base.join("b_dir").join("x.txt"), false);
+        assert_eq!(names_of(&t), ["B.rs"]);
+        assert_eq!(t.active(), Some(base.join("B.rs").as_path()));
         let _ = std::fs::remove_dir_all(&base);
     }
 
