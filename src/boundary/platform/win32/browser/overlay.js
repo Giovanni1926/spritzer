@@ -43,7 +43,7 @@
     'Note': 'Notes', 'Invia all\'agente ➜': 'Send to agent ➜', 'Copia negli appunti': 'Copy to clipboard',
     'Cosa va cambiato?': 'What should change?', 'Nuova nota': 'New note', 'Modifica nota': 'Edit note',
     'Salva': 'Save', 'Annulla': 'Cancel', 'Elimina': 'Delete',
-    'modifica': 'change', 'domanda': 'question', 'bloccante': 'blocking', 'importante': 'important', 'suggerimento': 'suggestion',
+    'Modifica': 'Edit',
     'Modifica il testo, il tipo o la gravità della nota': 'Edit the note text, type or severity',
     'Elimina la nota': 'Delete the note', '(nota vuota)': '(empty note)', 'con screenshot': 'with screenshot',
     'Risolte': 'Resolved', 'Rimuovi': 'Remove', 'Togli le note risolte da questo elenco': 'Remove resolved notes from this list',
@@ -108,7 +108,7 @@
     'testo in grassetto': 'bold text', 'testo in corsivo': 'italic text', 'riepilogo espandibile': 'expandable summary',
     'sezione espandibile': 'expandable section', 'gruppo di campi': 'field group', 'titolo del gruppo': 'group title',
     'figura': 'figure', 'didascalia': 'caption', 'linea di separazione': 'separator', 'pagina': 'page',
-    'corpo della pagina': 'page body',
+    'corpo della pagina': 'page body', 'video': 'video', 'audio': 'audio',
     '(selezionato)': '(selected)', '(non selezionato)': '(not selected)', '(compilato)': '(filled)',
     '(vuoto)': '(empty)', '(aperto)': '(open)', '(chiuso)': '(closed)', '(disattivato)': '(disabled)',
     'sotto il titolo «': 'under the heading «', 'dentro un iframe': 'inside an iframe',
@@ -117,6 +117,13 @@
     '(valore «': '(value «', '(scelto «': '(selected «'
   };
   function _(s) { return (LANG === 'en' && TR[s]) || s; }
+  // Tipo e gravità delle note: salvati in italiano (così li legge anche l'agente), mostrati nella lingua
+  // dell'interfaccia. Tabella a parte perché «suggerimento» come gravità non è «tooltip» come ruolo.
+  var KIND_EN = {
+    fix: 'fix', modifica: 'change', domanda: 'question',
+    bloccante: 'blocking', importante: 'important', suggerimento: 'suggestion'
+  };
+  function kindLabel(s) { return (LANG === 'en' && KIND_EN[s]) || s; }
   function _f(s, vals) {
     var out = _(s);
     for (var i = 0; i < vals.length; i++) out = out.replace('{}', vals[i]);
@@ -730,14 +737,14 @@
       '<textarea id="spr-note" placeholder="' + _('Cosa va cambiato?') + '" style="width:100%;height:64px;box-sizing:border-box;resize:vertical;' + inputCss() + '">' + esc(note) + '</textarea>' +
       '<div style="margin-top:6px;display:flex;gap:6px;">' +
         '<select id="spr-type" style="flex:1;' + inputCss() + '">' +
-          '<option value="fix"' + (noteType === 'fix' ? ' selected' : '') + '>' + _('fix') + '</option>' +
-          '<option value="modifica"' + (noteType === 'modifica' ? ' selected' : '') + '>' + _('modifica') + '</option>' +
-          '<option value="domanda"' + (noteType === 'domanda' ? ' selected' : '') + '>' + _('domanda') + '</option>' +
+          '<option value="fix"' + (noteType === 'fix' ? ' selected' : '') + '>' + kindLabel('fix') + '</option>' +
+          '<option value="modifica"' + (noteType === 'modifica' ? ' selected' : '') + '>' + kindLabel('modifica') + '</option>' +
+          '<option value="domanda"' + (noteType === 'domanda' ? ' selected' : '') + '>' + kindLabel('domanda') + '</option>' +
         '</select>' +
         '<select id="spr-severity" style="flex:1;' + inputCss() + '">' +
-          '<option value="bloccante"' + (severity === 'bloccante' ? ' selected' : '') + '>' + _('bloccante') + '</option>' +
-          '<option value="importante"' + (severity === 'importante' ? ' selected' : '') + '>' + _('importante') + '</option>' +
-          '<option value="suggerimento"' + (severity === 'suggerimento' ? ' selected' : '') + '>' + _('suggerimento') + '</option>' +
+          '<option value="bloccante"' + (severity === 'bloccante' ? ' selected' : '') + '>' + kindLabel('bloccante') + '</option>' +
+          '<option value="importante"' + (severity === 'importante' ? ' selected' : '') + '>' + kindLabel('importante') + '</option>' +
+          '<option value="suggerimento"' + (severity === 'suggerimento' ? ' selected' : '') + '>' + kindLabel('suggerimento') + '</option>' +
         '</select>' +
       '</div>' +
       '<div style="margin-top:8px;display:flex;gap:6px;">' +
@@ -978,7 +985,7 @@
             '<button data-a="del" title="' + _('Elimina la nota') + '" style="' + btnCss('normal') + 'padding:1px 8px;color:' + T.err + ';">✕</button>' +
           '</span></div>' +
           '<div style="color:' + T.fg + ';margin:6px 0 0 26px;padding-left:8px;border-left:2px solid ' + markerColor(n) + '">' + esc(n.note || _('(nota vuota)')) + '</div>' +
-          '<div style="color:' + T.muted + ';margin:3px 0 0 26px;">' + esc(n.note_type || '') + (n.severity ? ' · ' + esc(n.severity) : '') + (n.shot ? ' · ' + _('con screenshot') : '') + '</div>';
+          '<div style="color:' + T.muted + ';margin:3px 0 0 26px;">' + esc(kindLabel(n.note_type || '')) + (n.severity ? ' · ' + esc(kindLabel(n.severity)) : '') + (n.shot ? ' · ' + _('con screenshot') : '') + '</div>';
         row.querySelector('[data-a="edit"]').onclick = function () { openEditorForNote(n); };
         row.querySelector('[data-a="del"]').onclick = function () { deleteNote(n.id); };
         body.appendChild(row);
@@ -1124,7 +1131,7 @@
     var multiOn = mode === 'multi' && multiEls.length;
     fine.style.cssText = btnCss('ok') + (multiOn ? '' : 'display:none;');
     var hint = bar.querySelector('#spr-hint');
-    var h = MODE_HELP[mode];
+    var h = _(MODE_HELP[mode]);
     if (multiOn) h = multiEls.length + ' ' + (multiEls.length === 1 ? _('elemento selezionato') : _('elementi selezionati')) + ': ' + _('continua a cliccare, poi «Fine selezione» o Invio.');
     hint.textContent = h + '  ·  ' + _('Esc per uscire') + '  ·  ' + _('il testo va') + ' ' + targetLabel() + '.';
   }
