@@ -93,6 +93,8 @@ pub enum Focus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
     Close,
+    /// Icona «?» del titolo: apre la guida delle variabili d'ambiente.
+    Help,
     Profile,
     Add(Scope),
     Cell(Scope, usize, Col),
@@ -193,6 +195,8 @@ pub struct Layout {
     pub import: Rect,
     pub restart: Option<Rect>,
     pub close: Rect,
+    /// Icona «?» (guida) accanto alla ✕.
+    pub help: Rect,
 }
 
 fn col(row: Rect, c: (f32, f32)) -> Rect {
@@ -256,7 +260,8 @@ impl Popover {
             Rect::new(x + W - PAD - w, copy.y, w, BTN_H)
         });
         let close = Rect::new(x + W - 32.0, top + 4.0, 26.0, 24.0);
-        Layout { rect, rows, max_rows, profile, empty, example, line, apply, copy, import, restart, close }
+        let help = Rect::new(close.x - 28.0, close.y, 26.0, 24.0);
+        Layout { rect, rows, max_rows, profile, empty, example, line, apply, copy, import, restart, close, help }
     }
 
     /// Zona sotto il punto, `None` fuori dal popover.
@@ -264,7 +269,7 @@ impl Popover {
         if !l.rect.contains(x, y) {
             return None;
         }
-        let simple = [(l.close, Hit::Close), (l.profile, Hit::Profile), (l.line, Hit::Line), (l.apply, Hit::Apply), (l.copy, Hit::CopyLine), (l.import, Hit::Import)];
+        let simple = [(l.close, Hit::Close), (l.help, Hit::Help), (l.profile, Hit::Profile), (l.line, Hit::Line), (l.apply, Hit::Apply), (l.copy, Hit::CopyLine), (l.import, Hit::Import)];
         if let Some((_, h)) = simple.iter().find(|(r, _)| r.contains(x, y)) {
             return Some(*h);
         }
@@ -417,6 +422,7 @@ pub fn draw(d: &mut Draw, t: &Theme, p: &Popover, v: &View, l: &Layout) {
     let hover = p.hover;
     // Titolo e ✕.
     d.ui_text(tr("Variabili d'ambiente degli agenti"), ix, r.y + 8.0, W - 60.0, 20.0, hex(t.fg));
+    d.ui_text("?", l.help.x + 9.0, l.help.y + 2.0, 20.0, 20.0, hex(if hover == Some(Hit::Help) { t.fg } else { t.muted }));
     d.icon("✕", l.close.x + 6.0, l.close.y + 2.0, 20.0, 20.0, hex(if hover == Some(Hit::Close) { t.err } else { t.muted }));
     // Profilo.
     d.ui_text(tr("Profilo"), ix, l.profile.y + 3.0, 60.0, 20.0, hex(t.muted));

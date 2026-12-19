@@ -391,6 +391,7 @@ impl App {
         let env = &mut self.config.agent_env;
         match hit {
             Hit::Close => self.env_close(),
+            Hit::Help => crate::boundary::platform::browser::open_external(&crate::entity::guide::topic_url(crate::entity::i18n::lang(), crate::entity::guide::Topic::EnvVariables)),
             Hit::Profile => {
                 let r = self.env_layout().profile;
                 self.env_profile_menu(r.x, r.y + r.h);

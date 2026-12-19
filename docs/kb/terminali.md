@@ -66,7 +66,19 @@ Il comportamento di riferimento è quello di Windows Terminal.
 ## Link
 
 - URL nelle righe visibili e link OSC 8 si sottolineano al passaggio, con il cursore a manina;
-  `Ctrl`+click li apre. Anche i percorsi dei file sono cliccabili.
+  `Ctrl`+click li apre.
+- Anche i percorsi di file nel testo si sottolineano al passaggio, con la manina: assoluti di
+  Windows (`C:\…`, `\\server\condivisione\…`), quelli che iniziano con `./`, `../` o `/`, i nomi
+  relativi con estensione (`src/app.rs`, `Cargo.toml`) e, fra virgolette, anche quelli con spazi
+  (`"C:\Program Files\app.exe"`, virgolette escluse dal link). Il suffisso `:riga:colonna` dei
+  compilatori resta fuori dal link e non si usa in apertura. Numeri di versione (`1.2.3`), `e.g.`
+  e nomi di dominio non contano come percorsi. Se lo stesso testo è un link OSC 8 o un URL, vale
+  quello.
+- `Ctrl`+click su un percorso lo risolve dalla cartella corrente del pane (quella che la shell
+  comunica con OSC 7): un file si apre nell'editor, mostrando il pannello se era nascosto e
+  riusando la tab se è già aperto; una cartella si espande e si seleziona nell'albero (se è fuori
+  dalla cartella del workspace si mostra solo il pannello); un percorso inesistente non fa nulla.
+  Non valgono i percorsi di macchine remote (WSL, SSH).
 - `localhost` e `127.0.0.1` si aprono nel browser di debug interno, gli altri nel browser di
   sistema (configurabile, vedi [browser.md](browser.md)).
 

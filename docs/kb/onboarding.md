@@ -3,13 +3,22 @@
 ## Schermata di primo avvio
 
 Quando non esiste nessun workspace (al primo avvio, o chiudendo tutti i workspace), al centro
-della finestra compare un riquadro con il nome Spritzer, una riga su cosa fa e quattro pulsanti:
+della finestra compare un riquadro con il nome Spritzer, una riga su cosa fa e i pulsanti:
 
-- «Apri una cartella»: chiede la cartella e apre lì un workspace con la shell predefinita;
-- «Avvia Claude Code» e «Avvia Codex»: aprono un workspace nella cartella dell'utente con l'agente;
-- «Apri un terminale»: apre un workspace nella cartella dell'utente con la shell predefinita.
+- «Apri una cartella»: apre la scelta della cartella di Windows, poi il launcher già impostato su
+  quella cartella; Esc nella scelta non fa nulla (Esc nel launcher lascia il workspace vuoto);
+- «Avvia Claude Code» e «Avvia Codex»: compaiono solo se il comando (`claude_command`,
+  `codex_command`) si trova nel PATH o nelle cartelle d'installazione note, e partono nella
+  cartella dell'utente; i comandi si rilevano all'avvio, quindi un cambio vale dal riavvio;
+- «Apri un terminale»: avvia la shell predefinita nella cartella dell'utente.
 
-Sotto ci sono quattro scorciatoie essenziali. Il riquadro sparisce appena si apre qualcosa; con
+Da tastiera: frecce o Tab spostano il fuoco sui pulsanti (Maiusc+Tab indietro), Invio o Spazio
+attivano quello a fuoco, Esc toglie il fuoco.
+
+Sotto ci sono quattro scorciatoie essenziali (avvia un programma o un agente, dividi il pannello,
+cerca nel terminale, tutte le scorciatoie) con i tasti attivi in `config.toml`: se cambi un tasto
+cambia la riga, se lo togli la riga sparisce. «Tutte le scorciatoie» è un link che apre il foglio
+delle scorciatoie. Il riquadro sparisce appena si apre qualcosa; con
 la finestra stretta le scorciatoie si nascondono prima dei pulsanti, che vanno a capo e infine in
 colonna. I workspace creati si salvano in `%APPDATA%\spritzer\layout.json` come gli altri.
 
@@ -66,8 +75,9 @@ browser e offre i link manuali.
   licenza e link a release e guide. Gli screenshot sono per ora riquadri segnaposto.
 - **Guide**: in `guide/`, con un indice e una pagina per funzione. I percorsi sono stabili e
   uguali nelle due lingue, così il selettore IT/EN resta sulla stessa guida: `getting-started`,
-  `shortcuts`, `database`, `env-variables`, `ssh`, `sandbox`, `agents-integration`. Il vecchio
-  `guide.html` porta all'indice.
+  `shortcuts`, `database`, `env-variables`, `ssh`, `sandbox`, `agents-integration`, `explorer`
+  (selezione multipla e operazioni sull'insieme), `editor` (anteprima Markdown e link a file e
+  cartelle), `terminals` (percorsi cliccabili). Il vecchio `guide.html` porta all'indice.
 - Il sito si aggiorna a ogni push su `main` che tocca `site/` (o a mano dal workflow Actions);
   chi fa un fork deve attivare GitHub Pages (Settings → Pages, sorgente GitHub Actions).
 
