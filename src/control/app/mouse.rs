@@ -1,6 +1,8 @@
 //! Mouse: pressione, rilascio, movimento, click, tasto destro e rotella smistati per zona, cursore
-//! sotto il puntatore e trascinamento dei divisori.
+//! sotto il puntatore, trascinamento dei divisori e delle intestazioni dei terminali (scambio,
+//! regole in `pane_drag.rs`).
 
+use super::pane_drag::{self, PaneDrag};
 use super::{App, BROWSER_GAP, DIVIDER_SLOP, GAP, MENU_W, MIN_PANE_DIP, MenuCtx, PLUS_W, STATUS_H, TAB_H, drop_glue, search};
 use crate::boundary::ui::explorer;
 use crate::boundary::ui::header::{self, CursorKind, HeaderBtn};
@@ -43,7 +45,8 @@ impl App {
 
     /// Mouse catturato perso (Alt+Tab, popup...): chiude il trascinamento in corso.
     pub(super) fn on_capture_lost(&mut self) -> Reply {
-        if self.selecting.is_some() {
+        if self.pane_drag_cancel() {
+        } else if self.selecting.is_some() {
             self.selection_cancel();
         } else if self.left_drag {
             self.left_drag_end();
@@ -185,6 +188,8 @@ impl App {
         }
         if self.settings.is_some() {
             self.settings_click(x, y, false);
+        } else if self.pane_drag_press(x, y) {
+            // Intestazione di un terminale: click e, muovendo, trascinamento per scambiarlo.
         } else if self.mods.ctrl && !self.mods.shift && self.open_link(x, y) {
             // Ctrl+click su un link: apertura, nessuna selezione.
         } else if self.forward_button(x, y, 0, true) {
@@ -293,6 +298,10 @@ impl App {
             if self.conn_mouse_up(p) {
                 self.win.release_mouse();
             }
+            return;
+        }
+        if button == MouseButton::Left && self.pane_drag.is_some() {
+            self.pane_drag_release(x, y);
             return;
         }
         if button == MouseButton::Left && self.selecting.is_some() {
@@ -605,6 +614,81 @@ impl App {
         self.relayout();
     }
 
+    /// Pressione sull'intestazione di un terminale (non sui suoi pulsanti né sulle piccole tab del
+    /// riquadro dei terminali in background): il click di sempre (focus, fine della rinomina di
+    /// un altro) e il trascinamento in attesa della soglia, con il mouse catturato. False se il
+    /// punto non è su un'intestazione.
+    fn pane_drag_press(&mut self, x: f32, y: f32) -> bool {
+        let Some(id) = self.header_at(x, y) else { return false };
+        if self.header_button_at(x, y).is_some() || self.deck_tab_at(x, y).is_some() {
+            return false;
+        }
+        self.on_click(x, y);
+        // Il click è arrivato all'intestazione (il terminale ha il focus: nessun popup o pannello
+        // sopra l'ha preso) e non è nel campo della rinomina.
+        if self.tabs[self.active].layout.focus == id && self.rename.as_ref().is_none_or(|r| r.id != id) {
+            self.pane_drag = Some(PaneDrag::press(id, x, y));
+            self.win.capture_mouse();
+        }
+        true
+    }
+
+    /// Terminali visibili nella pagina con i loro riquadri: le destinazioni del trascinamento.
+    fn pane_drag_rects(&self) -> Vec<(PaneId, Rect)> {
+        self.shown().rects(self.pane_area(), GAP).into_iter().filter(|(id, _)| self.panes.contains_key(id)).collect()
+    }
+
+    /// Il trascinamento può partire: almeno due terminali nella pagina, nessuno in zoom (anche
+    /// quello implicito del browser aperto).
+    fn pane_drag_can_start(&self) -> bool {
+        let shown = self.shown();
+        pane_drag::can_start(shown.zoomed, shown.panes().iter().filter(|p| self.panes.contains_key(p)).count())
+    }
+
+    /// Movimento con l'intestazione premuta: oltre la soglia parte il trascinamento (cursore di
+    /// spostamento), poi destinazione ed etichetta seguono il mouse.
+    fn pane_drag_move(&mut self, x: f32, y: f32) {
+        let (can, rects) = (self.pane_drag_can_start(), self.pane_drag_rects());
+        let Some(d) = self.pane_drag.as_mut() else { return };
+        let was = d.active;
+        if d.moved(x, y, can, &rects) {
+            if !was {
+                self.header_hover = None;
+                self.win.show_cursor(CursorKind::Move);
+            }
+            self.invalidate();
+        }
+    }
+
+    /// Rilascio: se il trascinamento era partito e il mouse è su un altro terminale, i due si
+    /// scambiano (focus al trascinato); altrimenti non succede nulla.
+    fn pane_drag_release(&mut self, x: f32, y: f32) {
+        let rects = self.pane_drag_rects();
+        let Some(mut d) = self.pane_drag.take() else { return };
+        self.win.release_mouse();
+        if !d.active {
+            return;
+        }
+        d.moved(x, y, true, &rects);
+        if let Some((a, b)) = d.release() {
+            self.swap_panes(a, b);
+        }
+        self.win.show_cursor(self.cursor_at(x, y));
+        self.invalidate();
+    }
+
+    /// Annulla il trascinamento di un'intestazione (`Esc`, mouse catturato perso). True se
+    /// c'era.
+    pub(super) fn pane_drag_cancel(&mut self) -> bool {
+        let Some(d) = self.pane_drag.take() else { return false };
+        self.win.release_mouse();
+        if d.active {
+            self.win.show_cursor(CursorKind::Arrow);
+            self.invalidate();
+        }
+        true
+    }
+
     /// Movimento del mouse, per zona: menu e «$env», trascinamenti in corso, popup, effetti hover
     /// della colonna di sinistra e delle intestazioni, explorer, link sotto il puntatore.
     pub(super) fn on_mouse_move(&mut self, x: f32, y: f32) {
@@ -653,6 +737,10 @@ impl App {
     /// Trascinamenti: divisore fra pane, campi dell'editor delle connessioni, bordo della
     /// colonna di sinistra (anche solo l'evidenziazione), divisore del browser.
     fn move_drags(&mut self, x: f32, y: f32) -> bool {
+        if self.pane_drag.is_some() {
+            self.pane_drag_move(x, y);
+            return true;
+        }
         if self.divider_drag.is_some() {
             self.drag_divider(x, y);
             return true;
@@ -812,6 +900,9 @@ impl App {
     }
 
     pub(super) fn cursor_at(&self, x: f32, y: f32) -> CursorKind {
+        if self.pane_drag.as_ref().is_some_and(|d| d.active) {
+            return CursorKind::Move;
+        }
         if let Some(k) = self.external_cursor_at(x, y) {
             return k;
         }

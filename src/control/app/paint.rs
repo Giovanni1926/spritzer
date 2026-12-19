@@ -12,7 +12,7 @@ use super::ime::Composition;
 use super::links::LinkHover;
 use super::symbol_glue::SymbolUi;
 use super::text_finder_glue::TextFinderUi;
-use super::{App, GAP, MENU_W, PLUS_W, PaneState, SETTINGS_PAGES, SETTINGS_PAGE_WORKSPACE, STATUS_H, TAB_H, WS_BTN_W, browser_panel, conn_editor, drop_glue, finder_hooks, index_glue, index_queue_glue, search, selection, ssh_upload, update_glue};
+use super::{App, GAP, MENU_W, PLUS_W, PaneState, SETTINGS_PAGES, SETTINGS_PAGE_WORKSPACE, STATUS_H, TAB_H, WS_BTN_W, browser_panel, conn_editor, drop_glue, finder_hooks, pane_drag, index_glue, index_queue_glue, search, selection, ssh_upload, update_glue};
 use crate::boundary::platform::browser;
 use crate::boundary::platform::gfx::{Draw, hex, rgb};
 use crate::boundary::system::usage;
@@ -79,6 +79,8 @@ struct PanesView {
     upload_view: Option<(PaneId, String, f32)>,
     env_outdated: Vec<PaneId>,
     drop_pane: Option<PaneId>,
+    /// Terminale su cui si rilascerebbe quello trascinato per l'intestazione (scambio).
+    swap_target: Option<PaneId>,
     empty: bool,
     no_terminals: bool,
     all_background: bool,
@@ -203,6 +205,8 @@ impl App {
             tip: self.tip.shown.clone(),
             hint: self.hint_view(),
         };
+        // Etichetta col nome del terminale trascinato per l'intestazione, accanto al mouse.
+        let drag_label = self.pane_drag.as_ref().filter(|d| d.active).map(|d| (self.pane_name(d.id), d.pos.0, d.pos.1));
         let (link_hover, ime) = (self.link_hover.as_ref(), self.ime.as_ref());
         let panes = &self.panes;
         let welcome = &self.welcome;
@@ -224,6 +228,9 @@ impl App {
             draw_status_bar(d, t, &status, explorer.dragging());
             draw_top_buttons(d, t, &top, explorer.visible);
             draw_panels(d, t, &panels);
+            if let Some((name, x, y)) = &drag_label {
+                header::draw_drag_label(d, t, name, *x, *y);
+            }
             draw_overlays(d, t, &overlays);
         });
         self.win.validate();
@@ -325,6 +332,9 @@ impl App {
             upload_view: self.upload_view(),
             env_outdated: Vec::new(),
             drop_pane: None,
+            swap_target: self.pane_drag.as_ref().filter(|d| d.active).and_then(|d| d.target).map(|t| match t {
+                pane_drag::DropTarget::Pane(id) => id,
+            }),
             empty,
             no_terminals: !empty && self.active_without_terminals(),
             all_background,
@@ -623,6 +633,10 @@ fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, Pa
         // Terminale che riceverebbe la voce trascinata dall'albero.
         if drop_pane == Some(*id) {
             d.outline(r.x, r.y, r.w, r.h, hex(t.accent), 3.0);
+        }
+        // Terminale con cui si scambierebbe quello trascinato per l'intestazione.
+        if v.swap_target == Some(*id) {
+            header::draw_drop_target(d, t, *r);
         }
     }
 }
