@@ -5,6 +5,7 @@
 
 use super::{App, GAP};
 use crate::entity::layout::PaneId;
+use crate::entity::term::pane::LinkKind;
 use crate::boundary::ui::header;
 
 /// Link sotto il puntatore, con il pane e l'intervallo di celle da sottolineare.
@@ -15,6 +16,7 @@ pub(super) struct LinkHover {
     pub start: u16,
     pub end: u16,
     pub url: String,
+    pub kind: LinkKind,
 }
 
 impl App {
@@ -42,7 +44,7 @@ impl App {
         let (id, cell) = self.link_cell(x, y)?;
         let p = self.panes.get(&id)?;
         let hit = p.vt.link_at(cell)?;
-        Some(LinkHover { pane: id, row: hit.row, start: hit.start, end: hit.end, url: hit.url })
+        Some(LinkHover { pane: id, row: hit.row, start: hit.start, end: hit.end, url: hit.url, kind: hit.kind })
     }
 
     /// Aggiorna lo stato di hover (per la sottolineatura e il cursore a manina).
@@ -57,6 +59,10 @@ impl App {
     /// `Ctrl+click` su un link: lo apre. True se c'era un link (il click non avvia selezione).
     pub(super) fn open_link(&mut self, x: f32, y: f32) -> bool {
         let Some(h) = self.link_under(x, y) else { return false };
+        if matches!(h.kind, LinkKind::Path { .. }) {
+            // L'apertura dei percorsi e' in open_path (feature successiva).
+            return true;
+        }
         let url = h.url.clone();
         let cwd = self.panes.get(&h.pane).map(|p| p.cwd.clone()).unwrap_or_default();
         self.set_focus(h.pane);
