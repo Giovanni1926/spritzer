@@ -35,7 +35,7 @@
         <p class="lead">Opening, with Ctrl+click, the files and folders whose paths the shell prints in a terminal.</p>
       </div>
       <div class="prose">
-<p>Every Spritzer terminal is a pane with its own shell, and what the shell prints can contain web addresses and file paths. Hover over an address or a path and the text is underlined and the pointer becomes a hand; <kbd>Ctrl</kbd>+click opens it. A plain click does nothing, so you do not lose your text selection.</p>
+<p>Every Spritzer terminal is a pane with its own shell, and what the shell prints can contain web addresses and file paths. Hover over an address or a path and the text is underlined and the pointer becomes a hand; <kbd>Ctrl</kbd>+click opens it.</p>
 <figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot coming: underlined path in a terminal's output">Screenshot coming</div></figure>
 <h2>What opens</h2>
 <p>A path that points to a file opens it in the editor, and shows the editor panel if it was hidden. A path that points to a folder expands it and selects it in the explorer tree. If the path does not exist, <kbd>Ctrl</kbd>+click does nothing. Relative paths are resolved from the pane's current folder, which Spritzer reads from the shell (the OSC 7 sequence, the same one that lets new panes start in the right folder), with <code>.</code> and <code>..</code> already applied.</p>
