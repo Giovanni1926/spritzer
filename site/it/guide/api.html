@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Richieste API</title>
-  <meta name="description" content="Guida in preparazione">
+  <meta name="description" content="Scrivere, inviare e salvare richieste REST e SOAP come file .http del progetto.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,18 +75,55 @@
     <div class="wrap">
       <div class="hero">
         <h1>Richieste API</h1>
-        <p class="lead">Guida in preparazione</p>
+        <p class="lead">Scrivere, inviare e salvare richieste REST e SOAP come file .http del progetto.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="In questa pagina">
+        <details open>
+          <summary>In questa pagina</summary>
+          <ul>
+            <li><a href="#creare-una-richiesta">Creare una richiesta</a></li>
+            <li><a href="#comporre-e-inviare">Comporre e inviare</a></li>
+            <li><a href="#variabili-e-ambienti">Variabili e ambienti</a></li>
+            <li><a href="#soap">SOAP e WSDL</a></li>
+            <li><a href="#la-risposta">La risposta</a></li>
+            <li><a href="#console-momentanee">Console momentanee</a></li>
+            <li><a href="#vedi-anche">Vedi anche</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
-<p>Questa guida è in preparazione.</p>
-<p><a href="index.html">Torna all'indice delle guide</a></p>
+<p>Ogni chiamata API è un file <code>.http</code> del progetto, nel formato dei client REST di VS Code e JetBrains: più richieste separate da <code>###</code>, <code>@nome = valore</code> per le variabili, <code># @name</code> per dare un nome alle richieste, e commenti e script conservati come stanno. Il file resta l'unica fonte: puoi versionarlo e condividerlo, e Spritzer lo apre in un modulo oppure come testo.</p>
+<h2 id="creare-una-richiesta">Creare una richiesta</h2>
+<p>Nel menu dell'explorer scegli «Nuova richiesta API…», poi REST o SOAP: Spritzer crea un file <code>.http</code> da un modello nella cartella su cui hai fatto click (a workspace aperto; altrimenti il messaggio chiede di aprirne uno). In alternativa il menu Strumenti, la chiave inglese in alto a destra, ha «Nuova richiesta REST…» e «Nuova richiesta SOAP…», che aprono una <a href="#console-momentanee">console momentanea</a> senza creare file.</p>
+<figure class="shot"><img src="../../assets/shots/it/api.webp" alt="Richiesta GET in un file orders.http con il modulo Params, l'URL con la variabile baseUrl e la risposta 200 OK in JSON sotto" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>Il file <code>orders.http</code> nella vista «Modulo»: la richiesta in alto, la risposta formattata in basso.</figcaption></figure>
+<h2 id="comporre-e-inviare">Comporre e inviare</h2>
+<p>In alto a destra del file ci sono due viste, «Modulo» (quella predefinita) e «Sorgente», il testo con l'evidenziazione. Le modifiche passano dall'una all'altra, e Salva, annulla e la conferma alla chiusura funzionano come nell'editor. Se il file ha più richieste, «Richiesta:» sceglie quale mostrare.</p>
+<p>Nel modulo scrivi metodo e URL, con le <code>{{variabili}}</code> evidenziate, e premi «Invia» o <kbd>Ctrl+Invio</kbd>. Sotto ci sono le schede per le parti della richiesta.</p>
+<ul>
+<li>Params: i parametri della query, sincronizzati con l'URL in entrambe le direzioni.</li>
+<li>Header: le intestazioni, come tabella chiave e valore modificabile in linea.</li>
+<li>Auth: nessuna, Basic o Bearer. Basic viene scritta come <code>Authorization: Basic utente password</code> e codificata in base64 all'invio; Bearer accetta anche variabili.</li>
+<li>Body: nessuno, JSON, XML, testo o form, con «Formatta» per rimettere in ordine il contenuto.</li>
+<li>SOAP e Variabili: vedi più sotto.</li>
+</ul>
+<p>L'invio parte in background, quindi l'app resta usabile, e «Annulla» scarta la risposta se nel frattempo cambi idea. Gli errori di rete (per esempio un host non risolto) compaiono come testo selezionabile con «Copia errore».</p>
+<h2 id="variabili-e-ambienti">Variabili e ambienti</h2>
+<p>Le variabili si definiscono in tre modi. Nel file con <code>@nome = valore</code>; negli ambienti, dal menu «Ambiente:» in alto, che legge <code>http-client.env.json</code> e <code>http-client.private.env.json</code> (se il primo non c'è, il menu offre «Crea http-client.env.json», e poi «Apri http-client.env.json»); oppure fra quelle generate a ogni invio: <code>{{$uuid}}</code>, <code>{{$timestamp}}</code> e <code>{{$randomInt}}</code>. Una variabile non definita viene segnalata. Il file <code>.private.env.json</code> è il posto per chiavi e token, da tenere fuori dal controllo di versione.</p>
+<h2 id="soap">SOAP e WSDL</h2>
+<p>Una richiesta SOAP ha la scheda «SOAP» con la versione 1.1 o 1.2, l'URL del servizio, <code>SOAPAction</code> e <code>Content-Type</code>. «Importa WSDL…» legge le operazioni da un URL (<code>…?WSDL</code>) o da un file relativo alla cartella della richiesta; un click su un'operazione genera la busta, gli header e l'URL.</p>
+<h2 id="la-risposta">La risposta</h2>
+<p>La barra della risposta mostra lo stato colorato, il tempo e la dimensione, e anche le risposte non 2xx si leggono per intero. Le schede sono Body (JSON e XML formattati), Header e Grezzo; «Copia» porta il contenuto negli appunti e il divisore fra richiesta e risposta si trascina. «Salva risposta…» scrive <code>&lt;nome&gt;.response.&lt;estensione&gt;</code> accanto alla richiesta e, se il file esiste già, chiede se sostituirlo. Per i dati binari il corpo non si mostra: la risposta lo dice e «Salva risposta…» li scrive su file.</p>
+<h2 id="console-momentanee">Console momentanee</h2>
+<p>Dal menu Strumenti si apre anche una console REST, SOAP o SQL che non crea file: il buffer sta in memoria, con la stessa vista delle richieste <code>.http</code> o del foglio SQL. <kbd>Ctrl+S</kbd> chiede se farne un file, proposto nella cartella del workspace, o lasciarla momentanea; una volta salvata diventa un file normale. Chiudendo una console modificata si sceglie fra «Salva come file…», «Scarta» e annulla. Le console restano aperte finché l'app è aperta, ma non si ritrovano al riavvio: se il testo ti serve ancora, salvalo.</p>
 <h2 id="vedi-anche">Vedi anche</h2>
 <ul>
 <li><a href="database.html">Collegare un database</a></li>
+<li><a href="explorer.html">L'explorer dei file</a></li>
 <li><a href="editor.html">Editor e anteprima Markdown</a></li>
-<li><a href="env-variables.html">Variabili per gli agenti</a></li>
 </ul>
 </div>
+      </div>
     </div>
   </main>
 
