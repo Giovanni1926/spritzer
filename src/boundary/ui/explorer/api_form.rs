@@ -1473,7 +1473,9 @@ impl ApiForm {
             }
             self.mono_vars(d, &text, x0, ty, r.w, t.fg, t, vars);
             let focused = self.focus == Focus::Field;
-            d.fill(x0 + vcol(&text, caret) as f32 * cw - 0.5, r.y + 4.0, 1.5, r.h - 8.0, hex(if focused { t.cursor } else { t.muted }));
+            if crate::boundary::ui::blink::show(focused) {
+                d.fill(x0 + vcol(&text, caret) as f32 * cw - 0.5, r.y + 4.0, 1.5, r.h - 8.0, hex(if focused { t.cursor } else { t.muted }));
+            }
         } else if value.is_empty() {
             d.ui_text(placeholder, r.x + 8.0, r.y + (r.h - 18.0) / 2.0, r.w - 12.0, r.h, hex(t.muted).with_alpha(0.7));
         } else {
