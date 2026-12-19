@@ -18,6 +18,11 @@ menu, tasti, aspetto). Che la feature funzioni l'ha già verificato `implements-
 unitari e prove da shell): non chiedere all'utente di eseguire comandi, leggere log o file,
 controllare dati o logica.
 
+**Tassativo:** prima di fare qualsiasi domanda di review, l'app aggiornata (build di `develop`)
+deve essere già avviata e in esecuzione, così l'utente può provare subito le interfacce.
+Compila `develop` (`cargo build`) e lancia l'eseguibile (`spritzer.exe`), poi verifica che la
+finestra sia aperta: senza app avviata non fare domande di review.
+
 ## Procedura
 
 1. Carica le funzioni: `. .\scripts\features-gh.ps1; $repo = Get-FeatureRepo` (serve `gh`
@@ -29,7 +34,10 @@ controllare dati o logica.
    interfaccia») dicono cosa provare. Tieni solo i passi da interfaccia; se mancano, ricavali dal
    codice. Se il riepilogo non dice che il funzionamento è stato verificato (test e prove da
    shell), verificalo tu prima di chiedere all'utente.
-4. Fai **una domanda per issue** con lo strumento delle domande (in Claude Code
+4. **Avvia l'app** aggiornata da `develop` (tassativo, vedi sopra): compila e lancia
+   l'eseguibile, verifica che la finestra sia aperta. Non proseguire finché l'app non è in
+   esecuzione.
+5. Fai **una domanda per issue** con lo strumento delle domande (in Claude Code
    `AskUserQuestion`), non come testo in chat. Nel testo della domanda metti:
    - il numero e il titolo della feature;
    - **cosa provare in interfaccia** (passi concreti: dove andare, cosa cliccare o premere, cosa
@@ -37,7 +45,7 @@ controllare dati o logica.
    - la domanda «Ti risulta come previsto?».
    Opzioni: «Sì, va bene» e «No, non va». L'utente può rispondere sì o no **e** descrivere
    liberamente cosa gli risulta in interfaccia (risposta libera al posto delle opzioni).
-5. Per ogni risposta:
+6. Per ogni risposta:
    - **Sì** → mergia su `main` solo la issue recensita: `git checkout main`, `git merge --no-ff
      feature/<numero>-<nome> -m "Merge feature/<numero>-<nome> (Closes #N)"`, `git push origin
      main` (se la issue non ha un branch suo nato da `main`, cherry-pick del suo commit su `main`
@@ -52,10 +60,10 @@ controllare dati o logica.
    - Se l'utente vuole saltare una feature, lascia lo stato `In review` e passa alla prossima.
    - Se la risposta è ambigua (descrizione senza un sì o un no chiaro), chiedi conferma prima di
      agire.
-6. Alla fine riepiloga: recensite ok (`Done`, chiuse), non passate (tornate `Todo`, riaperte, con
+7. Alla fine riepiloga: recensite ok (`Done`, chiuse), non passate (tornate `Todo`, riaperte, con
    cosa ha detto l'utente), saltate (ancora `In review`). Se ce ne sono di non passate, ricorda
    all'utente che può rilanciare `implements-features` per correggerle.
-7. Pulisci i worktree temporanei: `. .\scripts\cleanup-worktrees.ps1`. Rimuove i worktree di
+8. Pulisci i worktree temporanei: `. .\scripts\cleanup-worktrees.ps1`. Rimuove i worktree di
    `..\spritzer-worktree\` puliti e già mergiati in `develop` o `main`, con il loro branch e la
    `CARGO_TARGET_DIR` dedicata (`C:\dev\target\<worktree>`, il grosso dello spazio); avvisa su
    quelli non mergiati, sporchi o bloccati, che lascia stare. Riporta l'esito all'utente
