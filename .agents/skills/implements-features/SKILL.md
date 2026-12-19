@@ -14,6 +14,7 @@ restano solo `feature` e `area:*`.
 
 | Stato | Su GitHub |
 |---|---|
+| bozza da analizzare | issue aperta, stato `Draft` (la trasforma in feature `create-update-features`) |
 | da fare | issue aperta, stato `Todo` (o `Backlog`) |
 | pianificata in questa sessione, in lavorazione | issue aperta + stato `In progress` |
 | fatta, in review (da recensire visivamente) | issue aperta + stato `In review` (anche se è un padre con figli aperti) |
@@ -44,10 +45,18 @@ assegnata in `create-update-features`; l'utente può sempre cambiarla. Ogni feat
 se manca (es. feature create prima), assegnala tu in base a Dove e Come con
 `Set-FeatureDifficulty $repo N '<difficoltà>'` e segnalalo all'utente nel riepilogo.
 
-| Difficoltà | Agente subagente | Modello |
+| Difficoltà | OpenCode | Claude Code |
 |---|---|---|
-| easy, medium | `feature-impl-flash` | DeepSeek V4.1 Flash 1214 (`deepseek/deepseek-flash`) |
-| hard, very hard | `feature-impl-opus` | Claude Opus (`claude-agent/opus`) |
+| easy, medium | `feature-impl-flash` — DeepSeek V4.1 Flash 1214 (`deepseek/deepseek-flash`) | `feature-impl-sonnet` — Claude Sonnet (`sonnet`) |
+| hard, very hard | `feature-impl-opus` — Claude Opus (`claude-agent/opus`) | `feature-impl-opus` — Claude Opus (`opus`) |
+
+La scelta del modello è orizzontale: la mappa difficoltà → subagente è qui (skill condivisa,
+uguale in `.agents/skills/` e `.claude/skills/`); le definizioni dei subagenti stanno nella
+configurazione di ciascuno strumento: `.opencode/opencode.jsonc` per OpenCode (agenti
+`feature-impl-flash` e `feature-impl-opus`) e `.claude/agents/feature-impl-sonnet.md` /
+`feature-impl-opus.md` per Claude Code. Per cambiare il modello di una difficoltà si aggiornano
+quelle definizioni; la skill resta la stessa. In Claude Code il subagente si invoca con l'Agent
+tool passando il nome come `subagent_type`.
 
 Ogni implementazione va fatta dal subagente corrispondente alla difficoltà: l'agente principale
 pianifica, coordina e amministra le issue (punti 1-4, 7, 9-11), ma non scrive codice di feature nel
@@ -55,7 +64,8 @@ proprio contesto. Al subagente passa numero, titolo, Dove e Come, difficoltà, b
 l'istruzione di caricare la skill `implements-features` con il tool `skill` e seguire i punti 5
 (implementazione), 6 (verifica) e 8 (aggiornamento della kb della sua area); il resto lo fa il
 padre. Nessuna eccezione per fix o ritocchi piccoli: il codice di una feature hard/very hard lo
-scrive sempre Claude Opus, quello di una easy/medium sempre DeepSeek Flash.
+scrive sempre Claude Opus, quello di una easy/medium sempre il subagente leggero (DeepSeek Flash
+in OpenCode, Claude Sonnet in Claude Code).
 
 ## Procedura
 
@@ -79,8 +89,9 @@ scrive sempre Claude Opus, quello di una easy/medium sempre DeepSeek Flash.
    feature `In progress`.
 4. Decidi l'esecuzione:
    - **Parallelo**: feature indipendenti (rami diversi, file e moduli che non si sovrappongono) →
-     un subagente per feature, scelto dalla difficoltà (sezione Modelli e difficoltà: `feature-impl-flash`
-     per easy/medium, `feature-impl-opus` per hard/very hard). Passa all'agente titolo,
+     un subagente per feature, scelto dalla difficoltà (sezione Modelli e difficoltà: in OpenCode
+     `feature-impl-flash` per easy/medium, in Claude Code `feature-impl-sonnet`; `feature-impl-opus`
+     per hard/very hard in entrambi). Passa all'agente titolo,
      numero, Dove e Come, difficoltà, e chiedigli la verifica del punto 6 con il suo esito.
      Quanti agenti insieme: con lavoro che compila (cargo, codice Rust) 4-5 al massimo, meglio
      gruppi che toccano file diversi; il lavoro senza compilazione (sito, documentazione,
