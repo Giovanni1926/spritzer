@@ -18,6 +18,15 @@ Scaricate nella cache di Zig (`%LOCALAPPDATA%\zig\p`). Dove la rete blocca il fe
 - `uucode-0.2.0-ZZjBPqZVVABQepOqZHR7vV_NcaN-wats0IB6o-Exj6m9.tar.gz`
 - `z2d-0.10.0-j5P_Hu-6FgBsZNgwphIqh17jDnj8_yPtD8yzjO6PpHRQ.tar.gz`
 
+### Screenshot del sito (`scripts/screenshots.ps1`)
+
+Non entrano nell'eseguibile né nel pacchetto: servono solo a chi rigenera gli screenshot.
+
+| Strumento | Versione | Note |
+|---|---|---|
+| `cwebp` (libwebp) | 1.6.0 | encoder WebP (Windows non ne ha uno in WIC). Se non è nel PATH lo script scarica `libwebp-1.6.0-windows-x64.zip` da `storage.googleapis.com/downloads.webmproject.org/releases/webp/`, ne controlla lo SHA-256 (`48886f50…93f1`, fissato nello script; lo zip è firmato dalla chiave WebP `6B0E 6B70 976D E303 EDF2 F601 F9C3 D6BD B823 2B5D`) e lo tiene in `%LOCALAPPDATA%\spritzer-dev\tools`. Licenza BSD-3-Clause |
+| `git`, `subst` | — | progetto demo con storico e unità virtuale per i percorsi a schermo |
+
 ## Crate dirette (Cargo.toml)
 
 | Crate | Versione | Uso |
