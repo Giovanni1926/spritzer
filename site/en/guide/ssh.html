@@ -6,29 +6,72 @@
   <title>Spritzer — SSH connections</title>
   <meta name="description" content="Saving a machine, opening it in a pane and dragging files into it.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
+  <meta name="color-scheme" content="light dark">
+  <meta name="text-scale" content="scale">
+  <script>
+    (function () {
+      var d = document.documentElement;
+      d.classList.add("js");
+      try {
+        var t = localStorage.getItem("color-scheme");
+        if (t === "light" || t === "dark") document.querySelector('meta[name="color-scheme"]').content = t;
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="../../style.css">
+  <script src="../../site.js" defer></script>
 </head>
 <body>
+  <a class="skip-link" href="#content">Skip to content</a>
   <header class="site-header">
     <div class="wrap header-row">
       <a class="brand" href="../index.html">
-        <img src="../../assets/spritzer-256.png" alt="" width="32" height="32">
+        <img src="../../assets/spritzer-256.png" alt="" width="34" height="34">
         <span>Spritzer</span>
       </a>
       <nav class="site-nav" aria-label="Main menu">
-        <a href="../index.html">Home</a>
-        <a href="index.html" aria-current="page">Guides</a>
-        <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a>
-        <a href="https://github.com/Giovanni1926/spritzer">GitHub</a>
+        <ul>
+          <li><a href="../index.html">Home</a></li>
+          <li><a href="index.html" aria-current="page">Guides</a></li>
+          <li><a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></li>
+          <li><a href="https://github.com/Giovanni1926/spritzer">GitHub</a></li>
+        </ul>
       </nav>
-      <nav class="lang-switch" aria-label="Language">
-        <span class="lang-current" aria-current="true">EN</span>
-        <a href="../../it/guide/ssh.html" lang="it" hreflang="it">IT</a>
-      </nav>
+      <div class="header-tools">
+        <nav class="lang-switch" aria-label="Language"><span class="lang-current" aria-current="true">EN</span><a href="../../it/guide/ssh.html" lang="it" hreflang="it">IT</a></nav>
+        <button type="button" class="theme-toggle" data-theme-toggle><span class="when-light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><span class="visually-hidden">Switch to dark theme</span></span><span class="when-dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span class="visually-hidden">Switch to light theme</span></span></button>
+      </div>
+      <button type="button" class="menu-button" aria-controls="site-drawer" aria-expanded="false" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        <span>Menu</span>
+      </button>
     </div>
   </header>
 
-  <main>
+  <dialog class="drawer" id="site-drawer" aria-label="Menu">
+    <div class="drawer-scroller">
+      <div class="drawer-sheet">
+        <div class="drawer-head">
+          <span class="drawer-title">Spritzer</span>
+          <button type="button" class="drawer-close" autofocus aria-label="Close menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
+        <nav aria-label="Main menu">
+          <ul>
+            <li><a href="../index.html">Home</a></li>
+            <li><a href="index.html" aria-current="page">Guides</a></li>
+            <li><a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></li>
+            <li><a href="https://github.com/Giovanni1926/spritzer">GitHub</a></li>
+          </ul>
+        </nav>
+        <div class="drawer-tools">
+          <nav class="lang-switch" aria-label="Language"><span class="lang-current" aria-current="true">EN</span><a href="../../it/guide/ssh.html" lang="it" hreflang="it">IT</a></nav>
+          <button type="button" class="theme-toggle" data-theme-toggle><span class="when-light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><span class="label">Switch to dark theme</span></span><span class="when-dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span class="label">Switch to light theme</span></span></button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <main id="content">
     <div class="wrap">
       <div class="hero">
         <h1>SSH connections</h1>
