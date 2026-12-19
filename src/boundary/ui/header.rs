@@ -277,6 +277,8 @@ pub enum MenuCmd {
     SplitHorizontal,
     Zoom,
     Swap,
+    /// «Scambia con…»: scambia il terminale del menu con quello indicato.
+    SwapWith(PaneId),
     Rename,
     ForwardNotes,
     BrowserErrors,
@@ -300,9 +302,28 @@ const MENU: [(MenuCmd, &str, &str); 10] = [
     (MenuCmd::Close, "Chiudi", "Ctrl+B x"),
 ];
 
+/// Primo id delle voci di «Scambia con…» (gli id delle voci radice sono 1..=10).
+const SWAP_ID_BASE: u32 = 1000;
+
+/// Id della voce di «Scambia con…» per il terminale `pane`.
+fn swap_id(pane: PaneId) -> u32 {
+    SWAP_ID_BASE + pane.0
+}
+
 /// Menu contestuale dell'intestazione (disegnato da `ui::menu`); l'id di ogni voce è l'indice + 1.
 /// `deck_ok` = ci sono terminali in background e il loro riquadro non è già nella pagina.
-pub fn menu(deck_ok: bool) -> Menu {
+/// `pane` = terminale dell'intestazione su cui si apre il menu; `page` = terminali della pagina in
+/// ordine di lettura con il nome dell'intestazione (i terminali in background non compaiono);
+/// `zoomed` = un pane è in zoom. Con un solo pane in pagina o con lo zoom, «Scambia con…» è
+/// disattivata.
+pub fn menu(deck_ok: bool, pane: PaneId, page: &[(PaneId, String)], zoomed: bool) -> Menu {
+    let mut swap_items: Vec<MenuItem> = page
+        .iter()
+        .enumerate()
+        .filter(|(_, (id, _))| *id != pane)
+        .map(|(i, (id, name))| MenuItem::new(swap_id(*id), &format!("{}. {}", i + 1, name)))
+        .collect();
+    let swap_ok = !zoomed && page.len() > 1 && !swap_items.is_empty();
     let mut items = Vec::new();
     for (i, (cmd, label, shortcut)) in MENU.iter().enumerate() {
         if matches!(cmd, MenuCmd::Background | MenuCmd::Close) {
@@ -310,13 +331,20 @@ pub fn menu(deck_ok: bool) -> Menu {
         }
         let it = MenuItem::new(i as u32 + 1, label).shortcut(shortcut);
         items.push(if *cmd == MenuCmd::ShowDeck && !deck_ok { it.disabled() } else { it });
+        if *cmd == MenuCmd::Swap {
+            let sub = MenuItem::sub("Scambia con…", std::mem::take(&mut swap_items));
+            items.push(if swap_ok { sub } else { sub.disabled() });
+        }
     }
     Menu { items }
 }
 
 /// Comando corrispondente all'id di una voce di `menu()`.
 pub fn cmd_from_id(id: u32) -> Option<MenuCmd> {
-    (1..=MENU.len() as u32).contains(&id).then(|| MENU[id as usize - 1].0)
+    if (1..=MENU.len() as u32).contains(&id) {
+        return Some(MENU[id as usize - 1].0);
+    }
+    id.checked_sub(SWAP_ID_BASE).map(|p| MenuCmd::SwapWith(PaneId(p)))
 }
 
 /// Voce del menu di una tab della barra in alto (tasto destro).
@@ -405,10 +433,15 @@ mod tests {
         assert_eq!(display_name(None, None, "", ""), "shell");
     }
 
+    fn page(panes: &[(u32, &str)]) -> Vec<(PaneId, String)> {
+        panes.iter().map(|(id, name)| (PaneId(*id), name.to_string())).collect()
+    }
+
     #[test]
     fn menu_ids_map_to_commands() {
-        let m = menu(true);
-        assert_eq!(m.items.len(), 12); // 10 voci + 2 separatori
+        let page = page(&[(1, "claude"), (2, "shell")]);
+        let m = menu(true, PaneId(1), &page, false);
+        assert_eq!(m.items.len(), 13); // 10 voci + sottomenu + 2 separatori
         assert_eq!(cmd_from_id(1), Some(MenuCmd::SplitVertical));
         assert_eq!(cmd_from_id(6), Some(MenuCmd::ForwardNotes));
         assert_eq!(cmd_from_id(8), Some(MenuCmd::Background));
@@ -416,13 +449,49 @@ mod tests {
         assert_eq!(cmd_from_id(10), Some(MenuCmd::Close));
         assert_eq!(cmd_from_id(0), None);
         assert_eq!(cmd_from_id(11), None);
-        // Ogni voce rimanda al suo comando; «Mostra i terminali in background» spenta se non serve.
-        for it in m.items.iter().filter(|i| !i.separator) {
+        // Ogni voce radice rimanda al suo comando; «Mostra i terminali in background» spenta se non serve.
+        for it in m.items.iter().filter(|i| !i.separator && i.submenu.is_empty()) {
             assert!(cmd_from_id(it.id).is_some() && it.enabled);
         }
-        let off = menu(false);
+        let off = menu(false, PaneId(1), &page, false);
         let deck = off.items.iter().find(|i| cmd_from_id(i.id) == Some(MenuCmd::ShowDeck) && !i.separator).unwrap();
         assert!(!deck.enabled);
+    }
+
+    #[test]
+    fn swap_with_submenu_lists_other_page_panes_with_position() {
+        // Nomi uguali («claude»): il numero di posizione in ordine di lettura li distingue.
+        let page = page(&[(1, "claude"), (2, "claude"), (3, "shell")]);
+        let m = menu(true, PaneId(2), &page, false);
+        let swap = m.items.iter().position(|i| cmd_from_id(i.id) == Some(MenuCmd::Swap)).unwrap();
+        let sub = &m.items[swap + 1];
+        assert_eq!(sub.label, "Scambia con…");
+        assert!(sub.enabled);
+        // Il terminale del menu non compare; restano le posizioni della pagina (1 e 3).
+        let labels: Vec<&str> = sub.submenu.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["1. claude", "3. shell"]);
+        assert!(sub.submenu.iter().all(|i| i.enabled));
+        // Scelto uno, l'id torna al terminale giusto.
+        assert_eq!(cmd_from_id(sub.submenu[0].id), Some(MenuCmd::SwapWith(PaneId(1))));
+        assert_eq!(cmd_from_id(sub.submenu[1].id), Some(MenuCmd::SwapWith(PaneId(3))));
+    }
+
+    #[test]
+    fn swap_with_disabled_with_single_pane_or_zoom() {
+        let swap_entry = |m: &Menu| m.items.iter().find(|i| i.label == "Scambia con…").unwrap().clone();
+        // Un solo pane in pagina: voce disattivata e nessun destino.
+        let single = menu(true, PaneId(1), &page(&[(1, "shell")]), false);
+        let sub = swap_entry(&single);
+        assert!(!sub.enabled);
+        assert!(sub.submenu.is_empty());
+        // Pane in zoom: voce disattivata anche con più pane in pagina.
+        let two = page(&[(1, "claude"), (2, "shell")]);
+        let sub = swap_entry(&menu(true, PaneId(1), &two, true));
+        assert!(!sub.enabled);
+        // Senza zoom e con più pane: attiva.
+        let sub = swap_entry(&menu(true, PaneId(1), &two, false));
+        assert!(sub.enabled);
+        assert_eq!(sub.submenu.len(), 1);
     }
 
     #[test]

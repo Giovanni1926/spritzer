@@ -571,9 +571,7 @@ impl App {
             self.commit_rename();
         }
         self.set_focus(id);
-        let tab = &self.tabs[self.active];
-        let deck_ok = tab.deck.is_none() && tab.parked.iter().any(|p| self.panes.contains_key(p));
-        self.open_menu(header::menu(deck_ok), MenuCtx::Header, x, y);
+        self.open_header_menu(id, x, y);
     }
 
     /// Divisore sotto il punto (DIP), se visibile e nessun overlay lo copre.

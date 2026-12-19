@@ -25,6 +25,15 @@ impl App {
         self.open_menu(Menu { items }, MenuCtx::Tabs(panes), x, y);
     }
 
+    /// Menu del tasto destro dell'intestazione del terminale `pane` nella pagina attiva.
+    pub(super) fn open_header_menu(&mut self, pane: PaneId, x: f32, y: f32) {
+        let tab = &self.tabs[self.active];
+        let deck_ok = tab.deck.is_none() && tab.parked.iter().any(|p| self.panes.contains_key(p));
+        let page = page_names(tab, |p| self.pane_name(p));
+        let menu = header::menu(deck_ok, pane, &page, tab.layout.zoomed);
+        self.open_menu(menu, MenuCtx::Header(pane), x, y);
+    }
+
     /// Apre un menu con l'angolo in (x, y) DIP; la scelta arriva da `menu_event`.
     pub(super) fn open_menu(&mut self, menu: Menu, ctx: MenuCtx, x: f32, y: f32) {
         let r = &self.renderer;
@@ -49,7 +58,7 @@ impl App {
 
     pub(super) fn run_menu(&mut self, ctx: MenuCtx, id: u32) {
         match ctx {
-            MenuCtx::Header => match header::cmd_from_id(id) {
+            MenuCtx::Header(pane) => match header::cmd_from_id(id) {
                 Some(MenuCmd::SplitVertical) => self.split(Axis::Vertical),
                 Some(MenuCmd::SplitHorizontal) => self.split(Axis::Horizontal),
                 Some(MenuCmd::Zoom) => {
@@ -61,6 +70,7 @@ impl App {
                     self.relayout();
                     self.save();
                 }
+                Some(MenuCmd::SwapWith(other)) => self.swap_panes(pane, other),
                 Some(MenuCmd::Rename) => self.begin_rename(),
                 Some(MenuCmd::ForwardNotes) => self.forward_notes(),
                 Some(MenuCmd::BrowserErrors) => {
@@ -157,10 +167,16 @@ impl App {
     }
 }
 
+/// Terminali della pagina di un tab in ordine di lettura con il loro nome dell'intestazione: i
+/// terminali in background restano esclusi (per loro c'è «Sostituisci al terminale attivo»).
+fn page_names(tab: &workspace::Tab, mut name: impl FnMut(PaneId) -> String) -> Vec<(PaneId, String)> {
+    tab.layout.panes().into_iter().map(|p| (p, name(p))).collect()
+}
+
 /// Come interpretare l'id scelto nel menu a comparsa aperto.
 pub(super) enum MenuCtx {
-    /// Menu dell'intestazione di un pane.
-    Header,
+    /// Menu dell'intestazione del terminale indicato.
+    Header(PaneId),
     /// Menu `▾` della barra delle tab, aperto in (x, y) DIP.
     Plus((f32, f32)),
     /// Scelta del programma per un nuovo workspace nella cartella indicata.
@@ -185,4 +201,54 @@ pub(super) enum MenuCtx {
     ConnForm,
     /// Profilo delle variabili «$env» (src/control/app/env_glue.rs).
     EnvProfile,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::layout::Layout;
+
+    fn three_pane_tab() -> workspace::Tab {
+        let mut layout = Layout::new(PaneId(1));
+        assert!(layout.split(PaneId(1), Axis::Vertical, PaneId(2)));
+        assert!(layout.split(PaneId(2), Axis::Horizontal, PaneId(3)));
+        let mut tab = workspace::Tab::new("1".into(), layout, String::new());
+        // Terminali in background: non devono entrare in «Scambia con…».
+        tab.parked = vec![PaneId(4), PaneId(5)];
+        tab
+    }
+
+    #[test]
+    fn page_names_keeps_only_page_panes_in_reading_order() {
+        let tab = three_pane_tab();
+        let got = page_names(&tab, |p| format!("term{}", p.0));
+        assert_eq!(
+            got,
+            vec![
+                (PaneId(1), "term1".to_string()),
+                (PaneId(2), "term2".to_string()),
+                (PaneId(3), "term3".to_string()),
+            ],
+            "i terminali in background (4, 5) restano esclusi"
+        );
+    }
+
+    #[test]
+    fn swap_choice_moves_chosen_pane_in_the_menu_pane_spot() {
+        let tab = three_pane_tab();
+        let page = page_names(&tab, |p| format!("term{}", p.0));
+        let menu = header::menu(true, PaneId(2), &page, tab.layout.zoomed);
+        let sub = menu.items.iter().find(|i| !i.submenu.is_empty()).unwrap();
+        assert_eq!(sub.submenu.len(), 2, "se stesso e i terminali in background esclusi");
+        let chosen = sub.submenu.iter().find(|i| i.label.contains("term3")).unwrap().id;
+        // La scelta del sottomenu arriva come id e diventa il comando sul terminale scelto.
+        let cmd = header::cmd_from_id(chosen);
+        assert_eq!(cmd, Some(MenuCmd::SwapWith(PaneId(3))));
+        let mut layout = tab.layout.clone();
+        layout.focus = PaneId(2);
+        let Some(MenuCmd::SwapWith(other)) = cmd else { unreachable!() };
+        assert!(layout.swap_panes(layout.focus, other));
+        assert_eq!(layout.panes(), vec![PaneId(1), PaneId(3), PaneId(2)]);
+        assert_eq!(layout.focus, PaneId(2), "il terminale del menu tiene il focus");
+    }
 }
