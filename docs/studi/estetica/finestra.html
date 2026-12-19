@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Restyle: finestra (scena «agents»)</title>
+<link rel="stylesheet" href="mockup.css">
+<script src="temi.js"></script>
+<script src="stile.js"></script>
+<style>
+  body { width: 1600px; height: 1000px; position: relative; overflow: hidden; }
+  .overlay { display: none; }
+  html[data-overlay="cerca"] #cerca, html[data-overlay="impostazioni"] #impostazioni { display: block; }
+</style>
+</head>
+<body>
+<!-- Barra del titolo (36 DIP): icona e titolo, tab dei terminali, pulsanti dell'app, controlli della finestra. -->
+<div class="titolo">
+  <div class="app"><img src="../../../assets/spritzer-256.png" alt=""><span class="nome">Discount codes</span></div>
+  <div class="tabs">
+    <div class="tab attiva"><span class="dot working"></span><span class="term">&#xE756;</span><span class="lbl">claude-code</span><span class="x"><span class="ico s">&#xE711;</span></span></div>
+    <div class="tab"><span class="dot done"></span><span class="term">&#xE756;</span><span class="lbl">codex</span><span class="x"><span class="ico s">&#xE711;</span></span></div>
+    <div class="tab hover"><span class="dot blocked"></span><span class="term">&#xE756;</span><span class="lbl">claude-code</span><span class="x"><span class="ico s">&#xE711;</span></span></div>
+    <div class="tab"><span class="dot done"></span><span class="term">&#xE756;</span><span class="lbl">claude-code</span><span class="x"><span class="ico s">&#xE711;</span></span></div>
+    <div class="tab fondo"><span class="term">&#xE756;</span><span class="lbl">PowerShell</span><span class="x"><span class="ico s">&#xE711;</span></span></div>
+    <span class="btn-ico"><span class="ico">&#xE710;</span></span>
+    <span class="btn-ico"><span class="ico s">&#xE70D;</span></span>
+  </div>
+  <div class="spazio"></div>
+  <span class="app-btn env">$env dev<span class="avviso"></span></span>
+  <span class="app-btn"><span class="ico">&#xE9D9;</span></span>
+  <span class="app-btn on"><span class="ico">&#xE8B7;</span></span>
+  <span class="app-btn"><span class="ico">&#xE90F;</span></span>
+  <span class="app-btn"><span class="ico">&#xE713;</span></span>
+  <span class="sep"></span>
+  <span class="didascalia"><span class="ico">&#xE921;</span></span>
+  <span class="didascalia"><span class="ico">&#xE922;</span></span>
+  <span class="didascalia chiudi"><span class="ico">&#xE8BB;</span></span>
+</div>
+
+<!-- Colonna sinistra: workspace, albero, sessioni. -->
+<div class="colonna sx" style="left:0;top:36px;width:230px;bottom:24px">
+  <div class="sezione"><span class="etichetta">Workspace</span><span class="btn-ico"><span class="ico m">&#xE710;</span></span><span class="btn-ico"><span class="ico s">&#xE89F;</span></span></div>
+  <div class="ws"><span class="ico s muted">&#xE70D;</span><span class="dot blocked"></span><span class="nome">acme-shop</span><span class="path">W:\acme-shop</span><span class="btn-ico"><span class="ico m">&#xE713;</span></span></div>
+  <div class="sezione" style="margin-top:6px"><span class="etichetta">File · acme-shop</span><span class="btn-ico"><span class="ico m">&#xECC8;</span></span><span class="btn-ico"><span class="ico m">&#xE8F4;</span></span><span class="btn-ico"><span class="ico m">&#xE895;</span></span></div>
+  <div class="riga"><span class="chev">&#xE970;</span>api</div>
+  <div class="riga"><span class="chev">&#xE970;</span>db</div>
+  <div class="riga"><span class="chev">&#xE970;</span>public</div>
+  <div class="riga hover"><span class="chev">&#xE970;</span>queries</div>
+  <div class="riga"><span class="chev">&#xE96E;</span>src</div>
+  <div class="riga" style="padding-left:26px">cart.ts</div>
+  <div class="riga sel" style="padding-left:26px">discounts.ts</div>
+  <div class="riga"><span class="chev">&#xE970;</span>tests</div>
+  <div class="riga" style="padding-left:24px">.gitignore</div>
+  <div class="riga" style="padding-left:24px">package.json</div>
+  <div class="riga" style="padding-left:24px">README.md</div>
+  <div class="riga" style="padding-left:24px">tsconfig.json</div>
+  <div style="position:absolute;left:0;right:0;bottom:0;border-top:1px solid var(--border);padding-bottom:4px">
+    <div class="sezione"><span class="freccia">&#xE96E;</span><span class="etichetta">Sessioni · 9</span><span class="btn-ico"><span class="ico m">&#xE895;</span></span></div>
+    <div class="riga"><span class="chev">&#xE96E;</span><b style="font-weight:600">Claude Code</b><span class="muted">3</span></div>
+    <div class="riga" style="padding-left:22px"><span class="dot done" style="width:6px;height:6px"></span><span style="overflow:hidden;text-overflow:ellipsis">Aggiungi i codici sconto al carrello</span><span class="dx">6 s fa</span></div>
+    <div class="riga" style="padding-left:22px"><span class="dot done" style="width:6px;height:6px"></span><span style="overflow:hidden;text-overflow:ellipsis">Lancia i test e sistema quelli</span><span class="dx">6 s fa</span></div>
+    <div class="riga" style="padding-left:22px"><span class="dot done" style="width:6px;height:6px"></span><span style="overflow:hidden;text-overflow:ellipsis">Riassumi i TODO aperti nel README</span><span class="dx">6 s fa</span></div>
+    <div class="riga"><span class="chev">&#xE96E;</span><b style="font-weight:600">Codex</b><span class="muted">6</span></div>
+    <div class="riga mono" style="padding-left:22px;font:12px var(--ui)">d1ea4c1f<span class="dx">20 s fa</span></div>
+    <div class="riga" style="padding-left:22px">567f790d<span class="dx">20 s fa</span></div>
+    <div class="riga" style="padding-left:22px">fe21651d<span class="dx">20 s fa</span></div>
+  </div>
+</div>
+
+<!-- Colonna destra: agenti e modifiche git. -->
+<div class="colonna dx" style="right:0;top:36px;width:230px;bottom:24px">
+  <div class="sezione"><span class="freccia">&#xE96E;</span><span class="etichetta">Agenti</span><span class="btn-ico"><span class="ico s">&#xE8A0;</span></span></div>
+  <div class="agente sel"><span class="dot working"></span><span class="t">claude-code · working</span><span class="n">&#x25BE;3</span><span class="s">pid 30784 · acme-shop · acme-shop</span></div>
+  <div class="sub"><span class="ok">&#xE73E;</span><span>Esplora il carrello</span><span class="s">Read cart.ts</span></div>
+  <div class="sub"><span class="dot working"></span><span>Test degli sconti</span><span class="s">Bash npx vitest…</span></div>
+  <div class="sub"><span class="dot working"></span><span>Rivedi il checkout</span><span class="s">Grep findDisc…</span></div>
+  <div class="agente"><span class="dot done"></span><span class="t">codex · done</span><span class="s">pid 28024 · acme-shop · acme-shop</span></div>
+  <div class="agente"><span class="dot blocked"></span><span class="t">claude-code · blocked</span><span class="s">pid 27764 · acme-shop · acme-shop</span></div>
+  <div class="agente"><span class="dot done"></span><span class="t">claude-code · done</span><span class="s">pid 28580 · acme-shop · acme-shop</span></div>
+  <div style="position:absolute;left:0;right:0;bottom:0;border-top:1px solid var(--border);padding-bottom:4px">
+    <div class="sezione"><span class="freccia">&#xE96E;</span><span class="etichetta">Modifiche · feature/discount</span><span class="muted" style="margin-right:6px">2</span></div>
+    <div class="riga"><span style="color:var(--warn);width:10px">M</span>cart.ts<span class="muted">src</span></div>
+    <div class="riga"><span style="color:var(--ok);width:10px">U</span>discounts.ts<span class="muted">src</span></div>
+  </div>
+</div>
+
+<!-- Pane 2x2: margine 4, spazio 4, raggio 4, bordo neutro, accento solo sul pane attivo. -->
+<div class="pane attivo" data-stato="working" style="left:234px;top:40px;width:564px;height:451px">
+  <div class="intest"><span class="dot working"></span><span class="nome">claude-code</span><span class="stato">al lavoro</span><span class="b">&#xE738;</span><span class="b">&#xE711;</span></div>
+<div class="term"><span class="g">●</span> <b>Read</b>(src/cart.ts)
+  <span class="d">└ Lette 52 righe</span>
+
+<span class="g">●</span> <b>Task</b>(Esplora il carrello)
+  <span class="d">└ Fatto (2 strumenti · 18,4k token · 1m 30s)</span>
+
+<span class="g">●</span> <b>Update</b>(src/cart.ts)
+  <span class="d">└ Aggiornato src/cart.ts con 14 aggiunte e 2 rimozioni</span>
+       export function total(cart: Cart): number {
+         const gross = subtotal(cart);
+    <span class="g">+</span>    if (!cart.discount) {
+    <span class="g">+</span>      return gross;
+    <span class="g">+</span>    }
+    <span class="g">+</span>    return Math.max(0, gross - applyDiscount(cart.di
+
+<span class="g">●</span> <b>Task</b>(Test degli sconti)
+  <span class="d">└ Bash(npx vitest run tests/discounts.test.ts)</span>
+<span class="g">●</span> <b>Task</b>(Rivedi il checkout)
+  <span class="d">└ Grep(findDiscount)</span>
+
+<span class="a">✶ Scrivo i test…</span> <span class="d">(4m 21s · ↓ 6.1k tokens · esc to interrupt)</span>
+
+<span class="d">──────────────────────────────────────────────────────────────────</span>
+&gt; <span class="cur"> </span>
+<span class="d">──────────────────────────────────────────────────────────────────</span>
+  <span class="d">? for shortcuts</span></div>
+</div>
+
+<div class="pane" data-stato="blocked" style="left:802px;top:40px;width:564px;height:451px">
+  <div class="intest"><span class="dot blocked"></span><span class="nome">claude-code</span><span class="stato">in attesa</span><span class="b">&#xE738;</span><span class="b close hover">&#xE711;</span></div>
+<div class="term"><span class="box" style="border-color:var(--accent);padding:4px 10px;margin:2px 0 4px"><span class="a">✻</span> Welcome to <b>Claude Code</b>!
+  <span class="d">/help for help, /status for your current setup</span>
+  <span class="d">cwd: W:\acme-shop</span></span>
+&gt; Lancia i test e sistema quelli che falliscono
+
+<span class="g">●</span> Lancio prima la suite per vedere cosa fallisce.
+
+<span class="g">●</span> <b>Bash</b>(npm test -- --reporter=dot)
+  <span class="d">└</span>
+<span class="box" style="padding:4px 10px;margin:2px 0"><b>Bash command</b>
+  npm test -- --reporter=dot
+  <span class="d">Esegue la suite dei test unitari</span>
+
+Do you want to proceed?
+<span class="b">❯ 1. Yes</span>
+  2. Yes, and don't ask again for <b>npm test</b> commands
+  3. No, and tell Claude what to do differently (esc)</span>
+  <span class="d">esc to cancel</span></div>
+</div>
+
+<div class="pane" data-stato="done" style="left:234px;top:495px;width:564px;height:451px">
+  <div class="intest"><span class="dot done"></span><span class="nome">codex</span><span class="stato">finito</span><span class="b">&#xE738;</span><span class="b">&#xE711;</span></div>
+<div class="term">&gt;_ <b>OpenAI Codex</b> (v0.80.0)
+
+<span class="d">model:</span>     gpt-5.5 high
+<span class="d">directory:</span> W:\acme-shop
+
+<span class="d">›</span> Rendi stabile il test degli ordini che a volte fallisce
+
+<span class="d">•</span> <b>Explored</b>
+  <span class="d">└ Read orders.ts, orders.test.ts</span>
+<span class="d">•</span> <b>Ran</b> npx vitest run tests/orders.test.ts
+  <span class="d">└</span> <span class="g">✓ 12 passed (480ms)</span>
+
+<span class="d">•</span> Il test dipendeva dall'ora di sistema: ora usa un orologio finto.
+
+<span class="d">─ Lavorato per 1m 12s ─</span>
+
+<span class="d">› Chiedi a Codex di fare qualcosa</span>
+
+  <span class="d">⏎ send   ⇧⏎ newline   ^T transcript   ^C quit</span></div>
+</div>
+
+<div class="pane" data-stato="done" style="left:802px;top:495px;width:564px;height:451px">
+  <div class="intest"><span class="dot done"></span><span class="nome">claude-code</span><span class="stato">finito</span><span class="b restart">&#xE72C;</span><span class="b">&#xE738;</span><span class="b">&#xE711;</span></div>
+<div class="term">&gt; Riassumi i TODO aperti nel README
+
+<span class="g">●</span> <b>Read</b>(README.md)
+  <span class="d">└ Lette 41 righe</span>
+
+<span class="g">●</span> Nel README restano due attività aperte:
+
+  1. Codici sconto – `src/discounts.ts` esiste ma il carrello
+     non lo usa ancora.
+  2. Ricevute via email – nessun codice ancora.
+
+  Vuoi che parta dai codici sconto?
+
+<span class="d">──────────────────────────────────────────────────────────────────</span>
+&gt;
+<span class="d">──────────────────────────────────────────────────────────────────</span>
+  <span class="d">? for shortcuts</span></div>
+</div>
+
+<!-- Barra consumo (in fondo all'area dei pane) e barra di stato (24 DIP). -->
+<div class="consumo" style="left:234px;top:950px;width:1132px">
+  <span class="dot working" style="width:6px;height:6px"></span><span>Claude Code · opus-5-5 · sessione 228k tok · valore API ~$0,28</span>
+  <span style="margin-left:auto">contesto</span><span class="bar"><i style="width:7%"></i></span><span>67k/1,00M</span>
+  <span>5h</span><span class="bar"><i style="width:42%;background:var(--warn)"></i></span><span>42% ↻2h16</span>
+  <span>sett.</span><span class="bar"><i style="width:63%;background:var(--warn)"></i></span><span>63% ↻3g4h</span>
+</div>
+<div class="stato-barra">
+  <span><span class="dot working" style="width:6px;height:6px;margin-right:6px"></span><span class="fg">pid 30784</span></span>
+  <span>claude-code [working]</span><span>W:\acme-shop</span><span>agenti: 1 al lavoro, 1 in attesa</span>
+  <span style="margin-left:auto">Ctrl+B per i comandi</span>
+</div>
+
+<!-- Cerca file (doppio Maiusc): modale arrotondata con ombra, velo sotto. -->
+<div class="overlay" id="cerca">
+  <div class="velo"></div>
+  <div class="modale" style="left:316px;top:140px;width:968px">
+    <div style="display:flex;align-items:center;gap:6px;padding:10px 10px 8px">
+      <div class="campo focus" style="flex:1;height:32px"><span class="ico m muted">&#xE721;</span><span>cart<span class="caret"></span></span></div>
+      <span class="toggle">Aa</span><span class="toggle on"><u>ab</u></span><span class="toggle">.*</span>
+      <span class="btn-ico"><span class="ico s">&#xE711;</span></span>
+    </div>
+    <div style="display:flex;padding:6px 16px 4px"><span class="etichetta" style="flex:1">File</span><span class="muted">2</span></div>
+    <div style="padding:0 6px">
+      <div class="riga lista-sel" style="height:28px;margin:0"><span class="ico m muted">&#xE7C3;</span><span><span class="match">cart</span>.ts</span><span class="muted">src</span></div>
+      <div class="riga" style="height:28px;margin:0"><span class="ico m muted">&#xE7C3;</span><span><span class="match">cart</span>.test.ts</span><span class="muted">tests</span></div>
+    </div>
+    <div style="display:flex;padding:10px 16px 4px;border-top:1px solid var(--border);margin-top:6px"><span class="etichetta" style="flex:1">Testo nei file</span><span class="muted">7 file · 50 risultati</span></div>
+    <div style="padding:0 6px 6px">
+      <div class="riga" style="height:28px;margin:0"><span class="ico m muted">&#xE7C3;</span>README.md <span class="muted">(7)</span><span class="muted" style="margin-left:12px">A small storefront API for the Acme coffee roastery: catalog, <span class="match">cart</span>, discount codes and orders.</span></div>
+      <div class="riga" style="height:28px;margin:0"><span class="ico m muted">&#xE7C3;</span>orders.http <span class="muted">(2)</span><span class="muted" style="margin-left:12px">POST {{baseUrl}}/api/<span class="match">cart</span>/discount</span></div>
+      <div class="riga hover" style="height:28px;margin:0;background:var(--hover-raised)"><span class="ico m muted">&#xE7C3;</span>discounts.ts <span class="muted">(1)</span><span class="muted" style="margin-left:12px">/** Discount amount in cents for a <span class="match">cart</span> subtotal. */</span></div>
+      <div class="riga" style="height:28px;margin:0"><span class="ico m muted">&#xE7C3;</span>server.ts <span class="muted">(1)</span><span class="muted" style="margin-left:12px">app.post("/api/<span class="match">cart</span>/discount", async (c) =&gt; {</span></div>
+      <div class="riga" style="height:28px;margin:0"><span class="ico m muted">&#xE7C3;</span>cart.test.ts <span class="muted">(6)</span><span class="muted" style="margin-left:12px">import { addItem, subtotal, total } from "../src/<span class="match">cart</span>.js";</span></div>
+      <div class="riga" style="height:28px;margin:0"><span class="ico m muted">&#xE7C3;</span>cart.ts <span class="muted">(29)</span><span class="muted" style="margin-left:12px">export interface <span class="match">Cart</span>Item {</span></div>
+    </div>
+    <div style="height:30px;display:flex;align-items:center;padding:0 16px;border-top:1px solid var(--border);color:var(--muted)"><span style="flex:1">src/cart.ts</span><span>Tab cambia sezione</span></div>
+  </div>
+</div>
+
+<!-- Impostazioni: modale con raggio 8, titolo semibold 14, schede, campi da 28. -->
+<div class="overlay" id="impostazioni">
+  <div class="velo"></div>
+  <div class="modale" style="left:280px;top:120px;width:1040px;height:760px">
+    <div style="height:48px;display:flex;align-items:center;gap:4px;padding:0 12px 0 20px;border-bottom:1px solid var(--border)">
+      <span style="font-size:14px;font-weight:600;width:130px">Impostazioni</span>
+      <span class="tab attiva" style="min-width:0;padding:0 12px">Generali</span>
+      <span class="tab" style="min-width:0;padding:0 12px">Linux sandbox</span>
+      <span class="tab" style="min-width:0;padding:0 12px">SSH</span>
+      <span class="tab" style="min-width:0;padding:0 12px">SQL</span>
+      <span style="flex:1"></span><span class="btn-ico"><span class="ico s">&#xE711;</span></span>
+    </div>
+    <div style="display:flex;height:664px">
+      <div style="width:300px;padding:12px;border-right:1px solid var(--border)">
+        <div class="campo focus"><span class="ico m muted">&#xE721;</span><span class="caret"></span><span class="ph">Cerca impostazioni…</span></div>
+        <div style="margin-top:10px">
+          <div class="lista-sel" style="border-radius:4px;padding:5px 10px"><div>Aspetto</div><div class="muted" style="font-size:11px">Tema, Font, Lingua</div></div>
+          <div style="padding:5px 10px"><div>Dimensioni del testo</div><div class="muted" style="font-size:11px">Testo dei terminali, Testo dell'editor, Icone dell'interfaccia</div></div>
+          <div style="padding:5px 10px"><div>Editor</div><div class="muted" style="font-size:11px">Codifica</div></div>
+          <div style="padding:5px 10px;border-radius:4px;background:var(--hover-raised)"><div>Suoni</div><div class="muted" style="font-size:11px">Agente ha finito, Attesa input, Solo se non guardi</div></div>
+          <div style="padding:5px 10px"><div>Agenti e consumo</div><div class="muted" style="font-size:11px">Barra consumo, Piano Claude, Piano Codex</div></div>
+          <div style="padding:5px 10px"><div>Integrazioni</div><div class="muted" style="font-size:11px">Claude Code, Codex</div></div>
+          <div style="padding:5px 10px"><div>Terminali e finestre</div><div class="muted" style="font-size:11px">Terminali affiancati</div></div>
+          <div style="padding:5px 10px"><div>Link e browser</div><div class="muted" style="font-size:11px">Apertura dei link</div></div>
+          <div style="padding:5px 10px"><div>Sistema</div><div class="muted" style="font-size:11px">Controlla aggiornamenti, Suggerimenti</div></div>
+        </div>
+      </div>
+      <div style="flex:1;padding:16px 24px">
+        <div style="font-size:14px;font-weight:600">Aspetto</div>
+        <div class="muted" style="margin-bottom:16px">Tema, font e lingua dell'interfaccia</div>
+        <div style="display:grid;grid-template-columns:180px 1fr;row-gap:6px;align-items:center">
+          <span>Tema</span><div class="campo"><span style="width:12px;height:12px;border-radius:3px;background:var(--accent)"></span><span style="flex:1">Catppuccin Mocha</span><span class="ico s muted">&#xE70D;</span></div>
+          <span></span><span class="muted" style="font-size:11px;margin-bottom:10px">tema scuro · l'elenco mostra l'anteprima mentre ti sposti</span>
+          <span>Font</span><div class="campo"><span style="flex:1">Cascadia Mono</span><span class="ico s muted">&#xE70D;</span></div>
+          <span></span><span class="muted" style="font-size:11px;margin-bottom:10px">font monospazio dei terminali e dell'editor</span>
+          <span>Lingua</span><div class="campo"><span style="flex:1">Italiano</span><span class="ico s muted">&#xE70D;</span></div>
+        </div>
+      </div>
+    </div>
+    <div style="height:48px;display:flex;align-items:center;gap:8px;padding:0 20px;border-top:1px solid var(--border);color:var(--muted)">
+      <span style="flex:1">↑↓ categoria · Invio va alle impostazioni · scrivi per cercare · PgSu/PgGiù scheda · Esc chiude</span>
+    </div>
+  </div>
+</div>
+<script>
+  const ov = window.Stile.parametro('overlay');
+  if (ov) document.documentElement.dataset.overlay = ov;
+</script>
+</body>
+</html>
