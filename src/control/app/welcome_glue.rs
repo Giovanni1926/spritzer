@@ -4,7 +4,7 @@
 
 use super::App;
 use crate::boundary::system::programs;
-use crate::boundary::ui::welcome::{Agents, WelcomeAction, WelcomeEvent, BUTTONS};
+use crate::boundary::ui::welcome::{essential_lines, Agents, WelcomeAction, WelcomeEvent, BUTTONS};
 use crate::control::workspace::{self, Program};
 
 impl App {
@@ -24,6 +24,10 @@ impl App {
             self.welcome_action(a);
             return true;
         }
+        if self.welcome.link_hit(x, y, area) {
+            self.run_action(crate::entity::keymap::Action::ShowShortcuts);
+            return true;
+        }
         self.welcome.inside(x, y, area)
     }
 
@@ -37,7 +41,7 @@ impl App {
 
     /// La freccia diventa manina sopra un pulsante della schermata di primo avvio.
     pub(super) fn welcome_cursor_at(&self, x: f32, y: f32) -> bool {
-        self.welcome_shown() && self.welcome.hit(x, y, self.pane_area()).is_some()
+        self.welcome_shown() && (self.welcome.hit(x, y, self.pane_area()).is_some() || self.welcome.link_hit(x, y, self.pane_area()))
     }
 
     /// Esc/impostazioni o uscita del mouse: via l'evidenziazione.
@@ -49,6 +53,7 @@ impl App {
     pub(super) fn welcome_refresh(&mut self) {
         let agents = programs::detected().map_or(Agents::default(), |d| Agents { claude: d.claude.ok(), codex: d.codex.ok() });
         self.welcome.set_agents(agents);
+        self.welcome.set_shortcuts(essential_lines(&self.keymap));
     }
 
     /// Tastiera sulla schermata di primo avvio (frecce, Tab, Invio, Esc). Con Ctrl, Alt o Win
