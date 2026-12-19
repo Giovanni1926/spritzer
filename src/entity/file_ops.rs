@@ -1,6 +1,8 @@
 //! Regole pure per copiare e spostare file nell'albero dell'explorer: nomi delle copie,
-//! destinazioni vietate. Niente accesso al disco (lo fa `boundary::system::file_ops`).
+//! destinazioni vietate, voci su cui agisce un'operazione sulla selezione multipla dell'albero.
+//! Niente accesso al disco (lo fa `boundary::system::file_ops`).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Nome di una copia: «nome - copia.ext» per `n = 1`, «nome - copia (2).ext» per `n = 2`...
@@ -67,6 +69,49 @@ pub fn verdict(src: &Path, dest: &Path, mv: bool) -> Verdict {
     Verdict::Ok
 }
 
+/// Voci su cui agisce un'operazione su più voci: tolte quelle che stanno dentro un'altra voce
+/// dell'elenco (una cartella porta con sé il suo contenuto) e i doppioni; l'ordine resta.
+pub fn top_level(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let all: HashSet<String> = paths.iter().map(|p| norm(p)).collect();
+    let mut seen = HashSet::new();
+    paths
+        .iter()
+        .filter(|p| seen.insert(norm(p)) && !p.ancestors().skip(1).any(|a| !a.as_os_str().is_empty() && all.contains(&norm(a))))
+        .cloned()
+        .collect()
+}
+
+/// Voci su cui agisce un comando (menu contestuale, trascinamento) partito dalla riga `row`:
+/// tutta la selezione se la riga ne fa parte, altrimenti la sola riga.
+pub fn acting_on(selection: &[PathBuf], row: &Path) -> Vec<PathBuf> {
+    if selection.iter().any(|p| same_path(p, row)) { top_level(selection) } else { vec![row.to_path_buf()] }
+}
+
+/// Domanda della conferma unica per eliminare `paths` (già passate da [`top_level`]): per una voce
+/// il suo nome, per più voci il loro numero. `None` se non c'è niente da eliminare.
+pub fn delete_question(paths: &[PathBuf], is_dir: impl Fn(&Path) -> bool) -> Option<String> {
+    use crate::entity::i18n::fill;
+    match paths {
+        [] => None,
+        [p] => {
+            let name = p.file_name()?.to_string_lossy().into_owned();
+            Some(if is_dir(p) {
+                fill("Eliminare definitivamente la cartella «{}»\ne tutto quello che contiene?", &[&name])
+            } else {
+                fill("Eliminare definitivamente «{}»?", &[&name])
+            })
+        }
+        _ => {
+            let n = paths.len().to_string();
+            Some(if paths.iter().any(|p| is_dir(p)) {
+                fill("Eliminare definitivamente {} elementi?\nLe cartelle si eliminano con tutto quello che contengono.", &[&n])
+            } else {
+                fill("Eliminare definitivamente {} elementi?", &[&n])
+            })
+        }
+    }
+}
+
 /// Operazione pianificata: da `src` a `target` (percorso finale completo).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
@@ -118,6 +163,41 @@ mod tests {
         assert_eq!(verdict(p("C:\\r\\a"), p("C:\\r"), false), Verdict::Ok);
         assert_eq!(verdict(p("C:\\r\\a"), p("C:\\r\\ab"), true), Verdict::Ok);
         assert_eq!(verdict(p("C:\\r\\a.txt"), p("C:\\r\\d"), true), Verdict::Ok);
+    }
+
+    #[test]
+    fn top_level_drops_children_and_duplicates() {
+        let v = |s: &[&str]| s.iter().map(PathBuf::from).collect::<Vec<_>>();
+        // Figli (anche profondi) di una cartella dell'elenco: tolti, prima o dopo che sia.
+        assert_eq!(
+            top_level(&v(&["C:\\r\\a\\f.txt", "C:\\r\\a", "C:\\r\\a\\s\\g.txt", "C:\\r\\ab", "C:\\r\\b.txt"])),
+            v(&["C:\\r\\a", "C:\\r\\ab", "C:\\r\\b.txt"])
+        );
+        // Doppioni (anche con maiuscole diverse): il primo resta.
+        assert_eq!(top_level(&v(&["C:\\r\\x", "c:\\R\\X", "C:\\r\\y"])), v(&["C:\\r\\x", "C:\\r\\y"]));
+        assert!(top_level(&[]).is_empty());
+    }
+
+    #[test]
+    fn acting_on_selection_or_row() {
+        let sel = vec![PathBuf::from("C:\\r\\a"), PathBuf::from("C:\\r\\a\\f.txt"), PathBuf::from("C:\\r\\b.txt")];
+        assert_eq!(acting_on(&sel, Path::new("C:\\r\\b.txt")), vec![PathBuf::from("C:\\r\\a"), PathBuf::from("C:\\r\\b.txt")]);
+        assert_eq!(acting_on(&sel, Path::new("C:\\r\\a\\f.txt")).len(), 2, "anche dalla riga di un figlio vale tutta la selezione");
+        assert_eq!(acting_on(&sel, Path::new("C:\\r\\c.txt")), vec![PathBuf::from("C:\\r\\c.txt")]);
+        assert_eq!(acting_on(&[], Path::new("C:\\r\\c.txt")), vec![PathBuf::from("C:\\r\\c.txt")]);
+    }
+
+    #[test]
+    fn delete_questions() {
+        let dir = |p: &Path| !p.to_string_lossy().contains('.');
+        assert_eq!(delete_question(&[], dir), None);
+        assert_eq!(delete_question(&[PathBuf::from("C:\\r\\b.txt")], dir).unwrap(), "Eliminare definitivamente «b.txt»?");
+        assert!(delete_question(&[PathBuf::from("C:\\r\\a")], dir).unwrap().contains("la cartella «a»"));
+        let two = [PathBuf::from("C:\\r\\b.txt"), PathBuf::from("C:\\r\\c.txt")];
+        assert_eq!(delete_question(&two, dir).unwrap(), "Eliminare definitivamente 2 elementi?");
+        let three = [PathBuf::from("C:\\r\\a"), PathBuf::from("C:\\r\\b.txt"), PathBuf::from("C:\\r\\c.txt")];
+        let q = delete_question(&three, dir).unwrap();
+        assert!(q.starts_with("Eliminare definitivamente 3 elementi?") && q.contains("cartelle"));
     }
 
     #[test]
