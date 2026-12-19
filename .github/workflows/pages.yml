@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      - 'scripts/check-site.ps1'
   workflow_dispatch:
 
 permissions:
@@ -23,6 +24,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Controlla link, immagini e parita' it/en del sito
+        run: pwsh -NoProfile -File scripts/check-site.ps1
 
       - name: Configura Pages
         uses: actions/configure-pages@v5
