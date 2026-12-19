@@ -11,6 +11,13 @@ web locali e farle controllare agli agenti.
 - Terminali a sinistra, browser a destra, divisore trascinabile (larghezza salvata come
   `browser_width`), ✕ per chiudere. Con il browser aperto resta nella pagina solo il terminale
   col focus; gli altri diventano tab, e un click ne mette uno accanto al browser.
+- Il ✕ (e la chiusura della finestra del browser) chiude davvero il browser e libera la memoria:
+  i processi `msedgewebview2` escono entro circa un secondo e la finestra DevTools si chiude con
+  loro. Si perdono la pagina aperta, la cronologia avanti/indietro, lo stato della pagina e la
+  modalità annotazione; restano le note e gli errori di console e rete (`Ctrl+B E`), mentre
+  cookie e login restano nel profilo su disco. Un `Ctrl`+click su un link o un comando MCP
+  riaprono il browser anche subito dopo. Ridotto a icona, coperto o in un altro workspace il
+  browser non si chiude: la pagina si ferma soltanto.
 - Barra: indietro/avanti, ricarica/stop, indirizzo, annota, DevTools (anche `F12`), errori; linea
   di caricamento. Indirizzo: `Ctrl+L`/`Alt+D`, tutto selezionato al click, Esc ripristina; senza
   schema si usa `http://` per gli indirizzi locali e `https://` per il resto; `0.0.0.0` e `[::]`
@@ -59,4 +66,8 @@ screenshot, JavaScript, attesa di testo o elementi, errori di console e rete, le
 risoluzione delle note. Mouse e tastiera sono input reali (DevTools Protocol).
 
 - Si collega all'app aperta, o la avvia.
+- Con il browser chiuso, gli strumenti che lavorano sulla pagina lo riaprono sull'ultimo
+  indirizzo visitato nella sessione dell'app (o su `about:blank` se non ce n'è uno), aspettano il
+  caricamento e poi eseguono. Le pagine d'errore interne non sostituiscono l'ultimo indirizzo;
+  un'apertura con URL o un link `Ctrl`+click vanno direttamente all'URL richiesto.
 - `spritzer mcp install` registra il server anche in opencode e GitHub Copilot CLI.
