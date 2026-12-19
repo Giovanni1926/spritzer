@@ -235,8 +235,8 @@ pub enum Program {
     /// Connessione SSH di nome indicato (salvata in `config.toml` o alias di `~/.ssh/config`):
     /// `ssh` con gli argomenti della connessione (src/entity/ssh.rs).
     Ssh(String),
-    /// CLI del motore di una connessione SQL salvata (`sqlcmd`, `psql`, `mysql`…: «Apri nel
-    /// terminale», src/entity/sql.rs), di nome indicato.
+    /// Connessione SQL salvata di nome indicato: il comando `spritzer-sql` della connessione
+    /// («Apri nel terminale», src/boundary/system/sql.rs).
     Sql(String),
     /// Sessione esistente di un agente ripresa dalla sezione SESSIONI dell'explorer
     /// (src/boundary/system/sessions.rs): `agent` è `"claude"`, `"codex"`, `"opencode"` o `"copilot"`; con `fork` si apre una
@@ -1412,9 +1412,19 @@ mod tests {
         };
         let p = Program::Sql("pg".into());
         let line = p.command_line(&c, "");
-        assert!(line.ends_with("/c \"psql -h h -U me\""), "{line}");
+        assert!(line.contains("spritzer-sql.exe") && line.contains("--connection \"pg\""), "{line}");
+        assert!(!line.contains("psql"), "{line}");
         assert_eq!(p.label(), Some("pg"));
         assert_eq!(serde_json::to_string(&p).unwrap(), r#"{"sql":"pg"}"#);
+        // La riga scritta in `cli` resta un override facoltativo.
+        let custom = Config {
+            sql: SqlConfig {
+                connections: vec![SqlConnection { name: "pg".into(), cli: "psql -h h -U me".into(), ..Default::default() }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(p.command_line(&custom, "").ends_with("/c \"psql -h h -U me\""), "{}", p.command_line(&custom, ""));
     }
 
     #[test]

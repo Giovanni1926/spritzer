@@ -14,7 +14,6 @@
 //! la prossima esecuzione ne apre una nuova. Un result set oltre il limite di righe dell'ultima
 //! istruzione resta aperto per «carica altre righe» ([`more`]).
 
-use crate::boundary::system::programs::quote_arg;
 use crate::control::input::{Wake, Waker};
 use crate::entity::sql::{ColClass, Column, DriverSource, SqlConfig, elapsed_label, parse_winget_versions, scrub_secrets, valid_version, winget_args, winget_versions_args};
 use odbc_api::buffers::{ColumnarBuffer, TextColumn, WCharColumn};
@@ -49,16 +48,23 @@ mod oracle_native;
 #[path = "sql_exec.rs"]
 pub mod exec;
 
-/// Comando da eseguire con `cmd /c` per aprire la CLI della connessione `name`: la riga
-/// scritta in `cli`, altrimenti quella costruita dal profilo del motore. Vuoto se non c'è (si
-/// apre la shell). Con cmd funzionano anche gli shim `.cmd` e un eseguibile mancante dà il
-/// messaggio di cmd nel terminale.
+/// Comando da eseguire con `cmd /c` per aprire il terminale della connessione `name`: la riga
+/// scritta in `cli` (override facoltativo), altrimenti il comando `spritzer-sql` della
+/// connessione. Vuoto se la connessione non esiste (si apre la shell). Con cmd funzionano anche
+/// gli shim `.cmd` e un eseguibile mancante dà il messaggio di cmd nel terminale.
 pub fn cli_command(cfg: &SqlConfig, name: &str) -> String {
     let Some(c) = cfg.find(name) else { return String::new() };
     if !c.cli.trim().is_empty() {
         return c.cli.trim().to_string();
     }
-    c.cli_args().map(|a| a.iter().map(|x| quote_arg(x)).collect::<Vec<_>>().join(" ")).unwrap_or_default()
+    spritzer_cli_command(name)
+}
+
+/// Comando `spritzer-sql` per usare la connessione `name` dalla riga di comando:
+/// `spritzer-sql.exe` sta accanto all'eseguibile dell'app (senza percorso se non si trova).
+pub fn spritzer_cli_command(name: &str) -> String {
+    let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("spritzer-sql.exe"))).map_or_else(|| "spritzer-sql.exe".to_string(), |p| p.display().to_string());
+    format!("\"{exe}\" --connection \"{}\" --query \"SELECT 1\"", name.replace('"', "\\\""))
 }
 
 // ---------- esecuzione via ODBC ----------
@@ -1266,10 +1272,16 @@ mod tests {
             ],
             ..Default::default()
         };
-        assert_eq!(cli_command(&cfg, "vendite"), "sqlcmd -S db.lan -d \"Vendite 2026\" -E");
+        for name in ["vendite", "spark"] {
+            let cmd = cli_command(&cfg, name);
+            assert!(cmd.ends_with(&format!("--connection \"{name}\" --query \"SELECT 1\"")), "{cmd}");
+            assert!(cmd.contains("spritzer-sql.exe"), "{cmd}");
+            assert!(!cmd.contains("sqlcmd") && !cmd.contains("sqlplus"), "{cmd}");
+        }
         assert_eq!(cli_command(&cfg, "locale"), "duckdb C:\\dati\\a.duckdb");
-        assert_eq!(cli_command(&cfg, "spark"), "");
         assert_eq!(cli_command(&cfg, "assente"), "");
+        let odd = spritzer_cli_command("a\"b");
+        assert!(odd.contains("--connection \"a\\\"b\""), "{odd}");
     }
 
     #[test]

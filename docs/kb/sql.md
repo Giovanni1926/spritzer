@@ -28,12 +28,13 @@ Server, PostgreSQL, MySQL/MariaDB, Oracle, Snowflake, Databricks, SQLite e ODBC 
   mai in `config.toml`. Anche autenticazione integrata.
 - Sola lettura e colore della connessione: le istruzioni che modificano chiedono conferma sulle
   connessioni in sola lettura o colorate («produzione»).
-- Anteprima della stringa di connessione (senza password) e del comando per il terminale. «Apri
-  nel terminale» avvia la CLI del motore (`sqlcmd`, `psql`, `mysql`, `sqlite3`, `sqlplus`…).
+- Anteprima della stringa di connessione (senza password). In evidenza vicino ai pulsanti c'è il
+  comando `spritzer-sql` copiabile; «Apri nel terminale» avvia `spritzer-sql` per la connessione.
+  Il campo «Riga di comando» in Avanzate è un override facoltativo di quel comando (vuoto =
+  `spritzer-sql`). Nella scheda non compare la CLI del motore (`sqlplus`, `sqlcmd`, `psql`…).
 - Sezione «CLI e MCP»: una prova riuscita rende la connessione idonea all'uso da riga di comando
   (finché non cambiano i parametri; con password, se è salvata); stato e motivo, interruttore
-  «Consenti modifiche dalla CLI e da MCP» (spento di default), anteprima copiabile del comando
-  `spritzer-sql`. Vedi sotto «Da riga di comando».
+  «Consenti modifiche dalla CLI e da MCP» (spento di default). Vedi sotto «Da riga di comando».
 - Icona per tipo di motore in barra, menu, explorer e impostazioni, col colore della connessione.
 - Importa ed esporta: vedi [ssh.md](ssh.md#importa-ed-esporta-connessioni).
 - Modello in `config.toml` (`[sql]`, `[[sql.connections]]`).
