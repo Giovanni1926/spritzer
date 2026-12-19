@@ -13,6 +13,13 @@ resta per le aperture successive (`explorer` in `config.toml`). Per i file apert
 - Pulsanti nell'intestazione: espandi tutto, comprimi tutto, mostra il file aperto nell'albero
   (espande fino al file dell'editor attivo e lo seleziona).
 - Il testo dell'albero ha una sua grandezza nelle impostazioni («Testo degli explorer»).
+- Selezione multipla come in Esplora risorse: `Ctrl`+click aggiunge o toglie una voce (le
+  cartelle non si aprono), `Shift`+click seleziona dalla voce attiva a quella cliccata (con
+  `Ctrl+Shift` l'intervallo si aggiunge), `Ctrl+A` seleziona tutte le voci visibili, `Esc` svuota
+  la selezione. Il click semplice lascia selezionata solo la voce cliccata e la apre come sempre;
+  il click nel vuoto svuota la selezione. Le voci selezionate hanno tutte lo stesso alone, visibile
+  quando la tastiera è sull'albero. Chiudere una cartella toglie dalla selezione le voci che
+  conteneva; le voci eliminate o rinominate fuori da Spritzer escono da sole.
 
 ## Operazioni sui file
 
@@ -23,7 +30,12 @@ Menu del tasto destro su una riga; sul vuoto le voci valgono per la radice.
 - Rinomina in linea con il nome selezionato; editor, anteprima e diff del file passano al nome
   nuovo.
 - Eliminazione con conferma (una cartella con tutto il contenuto); l'editor del file eliminato
-  si chiude.
+  si chiude. `Canc` con la tastiera sull'albero elimina le voci selezionate.
+- Con più voci selezionate, Copia, Taglia ed Elimina del menu su una voce selezionata valgono per
+  tutta la selezione (su una voce non selezionata solo per quella); l'eliminazione chiede una sola
+  conferma («Eliminare definitivamente N elementi?») e, se qualche voce non si elimina, gli errori
+  arrivano in un solo avviso. Le voci dentro una cartella selezionata vanno con lei e non si
+  contano a parte. Rinomina vale sempre per una voce.
 - «Nuova richiesta API…» crea un file `.http` (vedi [api.md](api.md)).
 - Avvisi e conferme nel tema dell'app.
 
@@ -32,15 +44,19 @@ Menu del tasto destro su una riga; sul vuoto le voci valgono per la radice.
 - Dentro l'albero: rilascio su una cartella (o sulla radice nel vuoto) sposta, con `Ctrl` copia;
   la destinazione si evidenzia; una cartella non si sposta dentro sé stessa. Editor e anteprima
   seguono il file spostato.
+- Trascinando una voce selezionata si spostano (con `Ctrl` si copiano) tutte le voci selezionate,
+  che restano selezionate nella cartella di arrivo; trascinando una voce non selezionata si
+  seleziona e si sposta solo quella. Accanto al mouse compare «N elementi». Un click senza
+  trascinare su una voce della selezione lascia selezionata solo quella.
 - Da Esplora risorse all'albero: copia nella cartella sotto il mouse.
 - Dall'albero a Esplora risorse o ad altre app: copia.
-- Dall'albero a un terminale: come un file trascinato da Windows (vedi
+- Dall'albero a un terminale (anche più voci): come file trascinati da Windows (vedi
   [terminali.md](terminali.md#file-trascinati-sul-terminale)).
 
 ## Copia, taglia e incolla
 
-- `Ctrl+C`, `Ctrl+X`, `Ctrl+V` con l'albero che ha la tastiera, o le voci del menu; un elemento
-  alla volta (niente selezione multipla).
+- `Ctrl+C`, `Ctrl+X`, `Ctrl+V` con l'albero che ha la tastiera, o le voci del menu: copia e
+  taglia valgono per tutte le voci selezionate, incolla va nella cartella della voce attiva.
 - Usa gli appunti di Windows in formato file: si incolla nell'albero ciò che si copia in Esplora
   risorse e viceversa.
 - Nella stessa cartella si crea «nome - copia»; se il nome esiste già altrove si sceglie fra
