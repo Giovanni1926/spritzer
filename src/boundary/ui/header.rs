@@ -201,15 +201,17 @@ pub struct HeaderView<'a> {
 pub fn draw(d: &mut Draw, t: &Theme, pane: Rect, v: &HeaderView) {
     let h = header_rect(pane);
     let focused = v.focused;
-    d.fill(h.x, h.y, h.w, h.h, hex(if focused { t.surface } else { t.mantle }));
-    if focused {
-        d.fill(h.x, h.y + h.h - 1.0, h.w, 1.0, hex(t.accent));
-    }
+    // L'intestazione appartiene al pane (livello `pane`, src/entity/style.rs), così non si
+    // confonde con le colonne (`chrome`); quella del pane attivo ha il fondo `selected`.
+    let o = crate::entity::style::tones(t);
+    let btn_hover = hex(if focused { o.pane } else { o.hover_pane });
+    d.fill(h.x, h.y, h.w, h.h, hex(if focused { o.selected } else { o.pane }));
+    d.fill(h.x, h.y + h.h - 1.0, h.w, 1.0, hex(if focused { t.accent } else { o.border }));
     if has_buttons(pane) {
         for (btn, r, glyph) in [(HeaderBtn::Background, bg_rect(pane), "–"), (HeaderBtn::Close, close_rect(pane), "×")] {
             let over = v.hover == Some(btn);
             if over {
-                d.fill(r.x, r.y + 2.0, r.w, r.h - 4.0, hex(if focused { t.mantle } else { t.surface }));
+                d.fill(r.x, r.y + 2.0, r.w, r.h - 4.0, btn_hover);
             }
             let fg = match (over, btn) {
                 (true, HeaderBtn::Close) => hex(t.err),
@@ -224,7 +226,7 @@ pub fn draw(d: &mut Draw, t: &Theme, pane: Rect, v: &HeaderView) {
     if restart {
         let r = restart_rect(pane);
         if v.hover == Some(HeaderBtn::Restart) {
-            d.fill(r.x, r.y + 2.0, r.w, r.h - 4.0, hex(if focused { t.mantle } else { t.surface }));
+            d.fill(r.x, r.y + 2.0, r.w, r.h - 4.0, btn_hover);
         }
         let gw = d.r.ui_text_width("⟳");
         d.icon("⟳", r.x + (r.w - gw) / 2.0, r.y + 1.0, r.w, r.h - 1.0, hex(t.warn));
@@ -235,7 +237,7 @@ pub fn draw(d: &mut Draw, t: &Theme, pane: Rect, v: &HeaderView) {
         d.push_clip(h.x, h.y, (end - h.x).max(0.0), h.h);
         for (i, (r, l)) in deck_tab_rects(pane, labels).iter().zip(labels.iter()).enumerate() {
             let sel = i == active;
-            d.fill(r.x, r.y, r.w, r.h, hex(if sel { t.base } else { t.bg }));
+            d.fill(r.x, r.y, r.w, r.h, hex(if sel { o.canvas } else { o.pane }));
             if sel {
                 d.fill(r.x, r.y + r.h - 2.0, r.w, 2.0, hex(t.accent));
             }

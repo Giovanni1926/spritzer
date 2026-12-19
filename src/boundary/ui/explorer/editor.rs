@@ -1429,8 +1429,10 @@ impl Editor {
     }
 
     fn draw_header(&self, d: &mut Draw, h: Rect, t: &Theme, focused: bool, hover: Option<(f32, f32)>) {
-        d.fill(h.x, h.y, h.w, h.h, hex(t.mantle));
-        d.fill(h.x, h.y + h.h - 1.0, h.w, 1.0, hex(t.surface));
+        // Barra dell'editor: livello `chrome` con il filo `border` (src/entity/style.rs).
+        let o = crate::entity::style::tones(t);
+        d.fill(h.x, h.y, h.w, h.h, hex(o.chrome));
+        d.fill(h.x, h.y + h.h - 1.0, h.w, 1.0, hex(o.border));
         if focused {
             d.fill(h.x, h.y + h.h - 2.0, h.w, 2.0, hex(t.accent));
         }
@@ -1488,8 +1490,9 @@ impl Editor {
     }
 
     fn draw_find(&mut self, d: &mut Draw, f: Rect, t: &Theme, hover: Option<(f32, f32)>) {
-        d.fill(f.x, f.y, f.w, f.h, hex(t.mantle));
-        d.fill(f.x, f.y + f.h - 1.0, f.w, 1.0, hex(t.surface));
+        let o = crate::entity::style::tones(t);
+        d.fill(f.x, f.y, f.w, f.h, hex(o.chrome));
+        d.fill(f.x, f.y + f.h - 1.0, f.w, 1.0, hex(o.border));
         let version = self.buf.version;
         let Some(find) = &mut self.find else { return };
         // Nell'anteprima: occorrenza corrente e totale.
@@ -1557,8 +1560,9 @@ impl Editor {
 
     fn draw_status(&mut self, d: &mut Draw, s: Rect, t: &Theme) {
         self.geo.enc = zero();
-        d.fill(s.x, s.y, s.w, s.h, hex(t.mantle));
-        d.fill(s.x, s.y, s.w, 1.0, hex(t.surface));
+        let o = crate::entity::style::tones(t);
+        d.fill(s.x, s.y, s.w, s.h, hex(o.chrome));
+        d.fill(s.x, s.y, s.w, 1.0, hex(o.border));
         if self.mode == Mode::Form {
             let left = self.form.as_ref().map(|f| f.status_text()).unwrap_or_default();
             d.ui_text(&left, s.x + 12.0, s.y + 3.0, s.w * 0.7, s.h, hex(t.muted));

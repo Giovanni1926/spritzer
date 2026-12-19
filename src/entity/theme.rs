@@ -391,6 +391,21 @@ pub fn mix(a: u32, b: u32, t: f32) -> u32 {
     one(16) | one(8) | one(0)
 }
 
+/// Luminanza relativa WCAG (0 = nero, 1 = bianco) di un colore 0xRRGGBB.
+pub fn luminance(v: u32) -> f64 {
+    let lin = |c: u32| {
+        let c = c as f64 / 255.0;
+        if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * lin((v >> 16) & 0xff) + 0.7152 * lin((v >> 8) & 0xff) + 0.0722 * lin(v & 0xff)
+}
+
+/// Rapporto di contrasto WCAG fra due colori 0xRRGGBB (1 = uguali, 21 = nero su bianco).
+pub fn contrast(a: u32, b: u32) -> f64 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
 pub fn by_name(name: &str) -> &'static Theme {
     THEMES.iter().find(|t| t.name.eq_ignore_ascii_case(name)).unwrap_or(&THEMES[0])
 }
@@ -422,14 +437,11 @@ mod tests {
         assert_eq!(t.bg, 0x2b2b2b);
     }
 
-    fn contrast(a: u32, b: u32) -> f64 {
-        let lin = |c: u32| {
-            let c = c as f64 / 255.0;
-            if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-        };
-        let l = |v: u32| 0.2126 * lin((v >> 16) & 0xff) + 0.7152 * lin((v >> 8) & 0xff) + 0.0722 * lin(v & 0xff);
-        let (la, lb) = (l(a), l(b));
-        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    #[test]
+    fn contrast_limits() {
+        assert!((contrast(0x000000, 0xffffff) - 21.0).abs() < 1e-9);
+        assert!((contrast(0x123456, 0x123456) - 1.0).abs() < 1e-9);
+        assert_eq!(contrast(0x000000, 0x808080), contrast(0x808080, 0x000000));
     }
 
     #[test]

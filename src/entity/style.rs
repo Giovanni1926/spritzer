@@ -1,0 +1,480 @@
+//! Stile condiviso dell'interfaccia: misure in DIP, durate, ombre e toni di superficie ricavati
+//! dal tema.
+//!
+//! È la traduzione di `docs/studi/estetica/stile.js` (studio in `docs/studi/STUDIO-ESTETICA.md`):
+//! ogni disegno legge da qui raggi, spaziature, altezze e colori intermedi, così non ci sono
+//! valori magici sparsi. I 43 temi di `theme.rs` non cambiano: i livelli intermedi (`raised`,
+//! `hover_*`, `border`, …) si calcolano con [`mix`] a partire da `bg`, `fg`, `base`, `mantle`,
+//! `surface`, `muted` e `accent`, quindi anche un tema aggiunto domani li ha già tutti.
+//!
+//! Le costanti delle issue figlie del restyle (#98-#104) sono già qui anche se non ancora usate:
+//! sono i valori fissati dallo studio.
+#![allow(dead_code)]
+
+use crate::entity::theme::{Theme, contrast, mix};
+
+// ---------------------------------------------------------------------------------------------
+// Raggi degli angoli
+// ---------------------------------------------------------------------------------------------
+
+/// Pulsanti, campi, righe selezionate, tab del riquadro, voci dei menu, tooltip.
+pub const RADIUS_CONTROL: f32 = 4.0;
+/// Menu a comparsa, popover, tab della barra del titolo, selettore del workspace.
+pub const RADIUS_POPUP: f32 = 6.0;
+/// Modali: impostazioni, launcher, Cerca file, scorciatoie, consumo, coda delle indicizzazioni.
+pub const RADIUS_MODAL: f32 = 8.0;
+/// Angoli dei pane.
+pub const RADIUS_PANE: f32 = 4.0;
+
+// ---------------------------------------------------------------------------------------------
+// Griglia delle spaziature (multipli di 4)
+// ---------------------------------------------------------------------------------------------
+
+pub const SP_2: f32 = 2.0;
+pub const SP_4: f32 = 4.0;
+pub const SP_8: f32 = 8.0;
+pub const SP_12: f32 = 12.0;
+pub const SP_16: f32 = 16.0;
+pub const SP_20: f32 = 20.0;
+pub const SP_24: f32 = 24.0;
+
+/// Margine orizzontale del testo nelle colonne.
+pub const COLUMN_PAD_X: f32 = 12.0;
+/// Rientro delle righe selezionate (arrotondate) nelle colonne.
+pub const ROW_INSET: f32 = 4.0;
+/// Larghezza delle colonne sinistra e destra.
+pub const COLUMN_W: f32 = 230.0;
+
+// ---------------------------------------------------------------------------------------------
+// Barra del titolo e tab dei terminali (#103)
+// ---------------------------------------------------------------------------------------------
+
+/// Altezza della barra del titolo unica (didascalia di Windows + tab).
+pub const TITLE_H: f32 = 36.0;
+/// Tab nella barra del titolo: altezza, larghezza minima e massima, distanza fra le tab.
+pub const TITLE_TAB_H: f32 = 28.0;
+pub const TITLE_TAB_MIN_W: f32 = 96.0;
+pub const TITLE_TAB_MAX_W: f32 = 200.0;
+pub const TITLE_TAB_GAP: f32 = 2.0;
+/// «×» della tab (visibile sull'attiva e su quella sotto il mouse).
+pub const TITLE_TAB_CLOSE: f32 = 18.0;
+/// Pulsanti «+» e menu dei terminali.
+pub const TITLE_TAB_BTN: f32 = 24.0;
+/// Icona dell'app a sinistra e sua posizione.
+pub const TITLE_ICON: f32 = 16.0;
+pub const TITLE_ICON_X: f32 = 12.0;
+/// Pulsanti dell'app ($env, consumo, esplora file, strumenti, impostazioni).
+pub const APP_BTN_W: f32 = 32.0;
+pub const APP_BTN_H: f32 = 28.0;
+/// Separatore fra pulsanti dell'app e controlli della finestra.
+pub const TITLE_SEP_H: f32 = 16.0;
+/// Controlli della finestra (riduci, ingrandisci, chiudi).
+pub const CAPTION_W: f32 = 46.0;
+pub const CAPTION_H: f32 = TITLE_H;
+/// Fascia in alto che ridimensiona la finestra (solo se non è ingrandita).
+pub const RESIZE_TOP: f32 = 4.0;
+/// «Chiudi la finestra» sotto il mouse, come in Windows 11, con glifo bianco.
+pub const CLOSE_HOVER: u32 = 0xc42b1c;
+pub const CLOSE_HOVER_GLYPH: u32 = 0xffffff;
+
+// ---------------------------------------------------------------------------------------------
+// Pane (#98)
+// ---------------------------------------------------------------------------------------------
+
+/// Spazio fra i pane e margine dell'area dei pane (colore `canvas`).
+pub const PANE_GAP: f32 = 4.0;
+pub const PANE_MARGIN: f32 = 4.0;
+/// Rientro del terminale dentro il pane, su ogni lato (più del raggio a 45°).
+pub const PANE_INSET: f32 = 2.0;
+/// Intestazione del pane.
+pub const HEADER_H: f32 = 22.0;
+/// Pulsanti dell'intestazione («–», «×», «⟳»).
+pub const HEADER_BTN_W: f32 = 20.0;
+pub const HEADER_BTN_H: f32 = 18.0;
+/// Pillole del riquadro dei terminali in background.
+pub const DECK_TAB_H: f32 = 18.0;
+/// Barretta dello stato dell'agente in cima al pane.
+pub const STATE_BAR_H: f32 = 2.0;
+/// Pallino di stato nell'intestazione e nelle colonne; quello delle tab è più piccolo.
+pub const DOT: f32 = 8.0;
+pub const TAB_DOT: f32 = 6.0;
+/// Bordo neutro dei pane e bordo d'accento del pane attivo.
+pub const BORDER_W: f32 = 1.0;
+/// Contorno del pane che riceverebbe un trascinamento.
+pub const DROP_OUTLINE_W: f32 = 3.0;
+
+// ---------------------------------------------------------------------------------------------
+// Struttura: colonne e barra di stato (#99)
+// ---------------------------------------------------------------------------------------------
+
+/// Barra di stato.
+pub const STATUS_H: f32 = 24.0;
+/// Riga di sezione (WORKSPACE, FILE, AGENTI, …).
+pub const SECTION_H: f32 = 30.0;
+/// Riga dell'albero e sottoriga.
+pub const ROW_H: f32 = 22.0;
+/// Riga di un agente.
+pub const AGENT_ROW_H: f32 = 40.0;
+/// Selettore del workspace: altezza e rientro del riquadro arrotondato.
+pub const WS_SEL_H: f32 = 36.0;
+pub const WS_SEL_INSET: f32 = 6.0;
+
+// ---------------------------------------------------------------------------------------------
+// Tipografia (#99): Segoe UI per l'interfaccia, in DIP
+// ---------------------------------------------------------------------------------------------
+
+/// Corpo del testo (9 pt).
+pub const FONT_BODY: f32 = 12.0;
+/// Etichette di sezione (Semibold maiuscole) e testo secondario.
+pub const FONT_SMALL: f32 = 11.0;
+/// Titoli delle modali (Semibold).
+pub const FONT_TITLE: f32 = 14.0;
+
+// ---------------------------------------------------------------------------------------------
+// Pannelli interni (#100)
+// ---------------------------------------------------------------------------------------------
+
+/// Campo di testo ed elenco a discesa.
+pub const INPUT_H: f32 = 28.0;
+/// Pulsante dei moduli.
+pub const BUTTON_H: f32 = 28.0;
+/// Anello del focus attorno al campo.
+pub const FOCUS_RING_W: f32 = 1.0;
+/// Interruttore e suo pomello.
+pub const SWITCH_W: f32 = 36.0;
+pub const SWITCH_H: f32 = 18.0;
+pub const SWITCH_KNOB: f32 = 12.0;
+/// Titolo e piede dei pannelli.
+pub const PANEL_TITLE_H: f32 = 48.0;
+pub const PANEL_FOOTER_H: f32 = 48.0;
+/// Schede delle impostazioni (pillole).
+pub const SETTINGS_TAB_H: f32 = 28.0;
+/// Barretta d'accento della categoria selezionata e suo rientro sopra e sotto.
+pub const LIST_ACCENT_W: f32 = 2.0;
+pub const LIST_ACCENT_INSET: f32 = 5.0;
+/// Rientri: colonne del pannello, contenuto, titolo e piede.
+pub const PANEL_PAD_COLUMN: f32 = 12.0;
+pub const PANEL_PAD_CONTENT: f32 = 24.0;
+pub const PANEL_PAD_TITLE: f32 = 20.0;
+
+// ---------------------------------------------------------------------------------------------
+// Popup, menu e modali (#101)
+// ---------------------------------------------------------------------------------------------
+
+/// Voce di menu, padding del menu, separatore e suo rientro.
+pub const MENU_ITEM_H: f32 = 24.0;
+pub const MENU_PAD: f32 = 4.0;
+pub const MENU_SEP_H: f32 = 9.0;
+pub const MENU_SEP_INSET: f32 = 8.0;
+/// Distacco minimo fra il testo della voce e la scorciatoia allineata a destra.
+pub const MENU_SHORTCUT_GAP: f32 = 28.0;
+
+/// Strato dell'ombra finta: rettangolo arrotondato semitrasparente nero sotto il popup.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowLayer {
+    /// Scostamento verticale.
+    pub dy: f32,
+    /// Allargamento su ogni lato (il raggio dello strato è quello del popup + `spread`).
+    pub spread: f32,
+    /// Opacità nei temi scuri (× [`SHADOW_LIGHT_K`] nei chiari).
+    pub alpha: f32,
+}
+
+const fn layer(dy: f32, spread: f32, alpha: f32) -> ShadowLayer {
+    ShadowLayer { dy, spread, alpha }
+}
+
+/// Ombra di menu, tooltip e popover.
+pub const SHADOW_POPUP: [ShadowLayer; 3] = [layer(1.0, 0.0, 0.20), layer(3.0, 2.0, 0.10), layer(8.0, 6.0, 0.05)];
+/// Ombra delle modali.
+pub const SHADOW_MODAL: [ShadowLayer; 3] = [layer(2.0, 0.0, 0.24), layer(6.0, 3.0, 0.12), layer(16.0, 10.0, 0.06)];
+/// Moltiplicatore delle alfa dell'ombra nei temi chiari.
+pub const SHADOW_LIGHT_K: f32 = 0.6;
+/// Alfa del velo (`base`) dietro le modali.
+pub const VEIL_DARK: f32 = 0.55;
+pub const VEIL_LIGHT: f32 = 0.40;
+
+// ---------------------------------------------------------------------------------------------
+// Icone (#102): Segoe Fluent Icons
+// ---------------------------------------------------------------------------------------------
+
+/// Pulsanti della barra del titolo e voci dei menu.
+pub const ICON_L: f32 = 14.0;
+/// Colonne.
+pub const ICON_M: f32 = 12.0;
+/// Intestazioni dei pane e controlli della finestra.
+pub const ICON_S: f32 = 10.0;
+/// Frecce dell'albero e delle sezioni.
+pub const ICON_XS: f32 = 8.0;
+/// Riquadro dell'icona nelle voci dei menu.
+pub const ICON_MENU_BOX: f32 = 16.0;
+
+// ---------------------------------------------------------------------------------------------
+// Micro-animazioni (#104)
+// ---------------------------------------------------------------------------------------------
+
+/// Durata di ogni animazione.
+pub const ANIM_MS: u32 = 120;
+/// Periodo del timer dei fotogrammi, attivo solo durante un'animazione.
+pub const FRAME_MS: u32 = 16;
+/// Scostamento verticale dei popup e delle modali che si aprono.
+pub const ANIM_OFFSET: f32 = 4.0;
+
+/// Curva delle animazioni: ease-out cubica, `p = 1 − (1 − t)³` con `t` in 0..=1.
+pub fn ease_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Soglie di contrasto (verificate dai test su tutti i temi)
+// ---------------------------------------------------------------------------------------------
+
+/// `fg` su `raised`.
+pub const MIN_FG_RAISED: f64 = 4.5;
+/// `muted` su `raised`.
+pub const MIN_MUTED_RAISED: f64 = 2.0;
+/// `border` su `bg`.
+pub const MIN_BORDER_BG: f64 = 1.15;
+/// `border_strong` su `raised`.
+pub const MIN_BORDER_STRONG_RAISED: f64 = 1.25;
+/// `hover_chrome` su `mantle`.
+pub const MIN_HOVER_CHROME: f64 = 1.08;
+/// `hover_raised` su `raised`.
+pub const MIN_HOVER_RAISED: f64 = 1.06;
+/// Distinguibilità dei livelli vicini, come rapporto di contrasto (cioè di luminanza): `chrome`
+/// (colonne e barre) contro `pane`. Il minimo fra i 43 temi è Ayu Dark (1,015), dove `mantle` e
+/// `bg` sono quasi uguali: lì le colonne si staccano dai pane anche con il filo `border`.
+pub const MIN_CHROME_PANE: f64 = 1.01;
+/// `canvas` (fondo fra pane e colonne) contro `pane`: minimo Ayu Dark 1,032. `canvas` contro
+/// `chrome` non ha soglia: in Gruvbox Dark `base` e `mantle` coincidono.
+pub const MIN_CANVAS_PANE: f64 = 1.02;
+/// `selected` contro `chrome` e contro `pane`: minimo GitHub Light 1,069.
+pub const MIN_SELECTED: f64 = 1.05;
+/// Filo `border` contro `chrome` (bordo delle colonne verso l'area dei pane): minimo Darcula
+/// 1,044, dove però `chrome` si stacca già dal `pane` per tono (1,335).
+pub const MIN_BORDER_CHROME: f64 = 1.04;
+/// Il bordo di una colonna deve vedersi per tono o per filo: il più forte fra `chrome`/`pane` e
+/// `border`/`chrome` arriva almeno qui (minimo Tokyo Night Day 1,135).
+pub const MIN_COLUMN_EDGE: f64 = 1.10;
+/// `hover_pane` su `pane`: minimo Tokyo Night Day 1,091.
+pub const MIN_HOVER_PANE: f64 = 1.06;
+
+// ---------------------------------------------------------------------------------------------
+// Toni ricavati dal tema
+// ---------------------------------------------------------------------------------------------
+
+/// Quota di `fg` in `raised` nei temi scuri, prima della riduzione per il contrasto.
+const RAISED_K_DARK: f32 = 0.06;
+/// Quota di bianco in `raised` nei temi chiari.
+const RAISED_K_LIGHT: f32 = 0.7;
+
+/// Livelli di superficie e toni intermedi di un tema, tutti 0xRRGGBB.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tones {
+    pub dark: bool,
+    /// Fondo della finestra fra pane e colonne (`base`).
+    pub canvas: u32,
+    /// Barra del titolo, colonne, barra di stato (`mantle`).
+    pub chrome: u32,
+    /// Terminale, editor e intestazione dei pane (`bg`).
+    pub pane: u32,
+    /// Menu, popup, modali, tooltip.
+    pub raised: u32,
+    /// Riga o tab selezionata (`surface`).
+    pub selected: u32,
+    /// Sfondo sotto il mouse sulle barre e colonne, sui pane e sui popup.
+    pub hover_chrome: u32,
+    pub hover_pane: u32,
+    pub hover_raised: u32,
+    /// Bordo neutro dei pane, separatori fra le zone.
+    pub border: u32,
+    /// Bordo di popup, modali, campi e pulsanti.
+    pub border_strong: u32,
+    /// Interruttori accesi, testo trovato.
+    pub accent_soft: u32,
+    /// Voci spente, tab in background.
+    pub disabled: u32,
+    /// Testo su `accent`: `base` o bianco, quello col contrasto maggiore.
+    pub on_accent: u32,
+    /// Velo dietro le modali: colore e alfa.
+    pub veil: u32,
+    pub veil_alpha: f32,
+    /// Moltiplicatore delle alfa dell'ombra ([`SHADOW_POPUP`], [`SHADOW_MODAL`]).
+    pub shadow_k: f32,
+    /// Colore dell'ombra (nero).
+    pub shadow: u32,
+    /// «Chiudi la finestra» sotto il mouse e suo glifo.
+    pub close_hover: u32,
+    pub close_hover_glyph: u32,
+}
+
+impl Tones {
+    /// Toni del tema `t` (formule della sezione 1 dello studio).
+    pub fn of(t: &Theme) -> Self {
+        let d = t.is_dark();
+        let raised = if d { mix(t.bg, t.fg, raised_k(t)) } else { mix(t.bg, 0xffffff, RAISED_K_LIGHT) };
+        let hover = |under: u32| mix(under, t.fg, if d { 0.08 } else { 0.07 });
+        Self {
+            dark: d,
+            canvas: t.base,
+            chrome: t.mantle,
+            pane: t.bg,
+            raised,
+            selected: t.surface,
+            hover_chrome: hover(t.mantle),
+            hover_pane: hover(t.bg),
+            hover_raised: hover(raised),
+            border: mix(t.bg, t.fg, if d { 0.12 } else { 0.16 }),
+            border_strong: mix(t.bg, t.fg, if d { 0.22 } else { 0.26 }),
+            accent_soft: mix(t.bg, t.accent, if d { 0.22 } else { 0.16 }),
+            disabled: mix(t.muted, t.bg, 0.4),
+            on_accent: if contrast(t.base, t.accent) >= contrast(0xffffff, t.accent) { t.base } else { 0xffffff },
+            veil: t.base,
+            veil_alpha: if d { VEIL_DARK } else { VEIL_LIGHT },
+            shadow_k: if d { 1.0 } else { SHADOW_LIGHT_K },
+            shadow: 0x000000,
+            close_hover: CLOSE_HOVER,
+            close_hover_glyph: CLOSE_HOVER_GLYPH,
+        }
+    }
+
+    /// Alfa effettiva di uno strato d'ombra per questo tema.
+    pub fn shadow_alpha(&self, l: &ShadowLayer) -> f32 {
+        l.alpha * self.shadow_k
+    }
+}
+
+/// Quota di `fg` in `raised` per un tema scuro: 0,06, ridotta a passi di 0,01 finché `fg` su
+/// `raised` non ha contrasto ≥ [`MIN_FG_RAISED`] (Solarized Dark scende a 0,04).
+fn raised_k(t: &Theme) -> f32 {
+    let top = (RAISED_K_DARK * 100.0).round() as u32;
+    (1..=top)
+        .rev()
+        .map(|k| k as f32 / 100.0)
+        .find(|&k| contrast(t.fg, mix(t.bg, t.fg, k)) >= MIN_FG_RAISED)
+        .unwrap_or(0.0)
+}
+
+/// Scorciatoia: toni del tema.
+pub fn tones(t: &Theme) -> Tones {
+    Tones::of(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::theme::{THEMES, by_name, luminance};
+
+    fn check(name: &str, what: &str, v: f64, min: f64) {
+        assert!(v >= min, "{name}: {what} {v:.3} < {min}");
+    }
+
+    /// Soglie della sezione 1 dello studio, su tutti i 43 temi.
+    #[test]
+    fn contrast_thresholds_on_all_themes() {
+        assert_eq!(THEMES.len(), 43);
+        for t in THEMES {
+            let o = Tones::of(t);
+            check(t.name, "fg/raised", contrast(t.fg, o.raised), MIN_FG_RAISED);
+            check(t.name, "muted/raised", contrast(t.muted, o.raised), MIN_MUTED_RAISED);
+            check(t.name, "border/bg", contrast(o.border, t.bg), MIN_BORDER_BG);
+            check(t.name, "borderStrong/raised", contrast(o.border_strong, o.raised), MIN_BORDER_STRONG_RAISED);
+            check(t.name, "hoverChrome/mantle", contrast(o.hover_chrome, t.mantle), MIN_HOVER_CHROME);
+            check(t.name, "hoverRaised/raised", contrast(o.hover_raised, o.raised), MIN_HOVER_RAISED);
+        }
+    }
+
+    /// Le zone si separano per tono: colonne/barre (`chrome`), fondo (`canvas`), pane,
+    /// selezione e hover differiscono almeno delle soglie `MIN_*`; il bordo forte è più marcato
+    /// di quello neutro; nei temi scuri i popup sono più chiari dei pane.
+    #[test]
+    fn levels_are_distinguishable() {
+        for t in THEMES {
+            let o = Tones::of(t);
+            check(t.name, "chrome/pane", contrast(o.chrome, o.pane), MIN_CHROME_PANE);
+            check(t.name, "canvas/pane", contrast(o.canvas, o.pane), MIN_CANVAS_PANE);
+            check(t.name, "selected/chrome", contrast(o.selected, o.chrome), MIN_SELECTED);
+            check(t.name, "selected/pane", contrast(o.selected, o.pane), MIN_SELECTED);
+            check(t.name, "border/chrome", contrast(o.border, o.chrome), MIN_BORDER_CHROME);
+            check(t.name, "hoverPane/pane", contrast(o.hover_pane, o.pane), MIN_HOVER_PANE);
+            let edge = contrast(o.chrome, o.pane).max(contrast(o.border, o.chrome));
+            check(t.name, "bordo colonna", edge, MIN_COLUMN_EDGE);
+            assert!(contrast(o.border_strong, t.bg) > contrast(o.border, t.bg), "{}: borderStrong non più marcato di border", t.name);
+            if o.dark {
+                assert!(luminance(o.raised) > luminance(o.pane), "{}: raised non più chiaro di pane", t.name);
+                assert!(luminance(o.hover_chrome) > luminance(o.chrome), "{}", t.name);
+            } else {
+                assert!(luminance(o.raised) >= luminance(o.pane), "{}: raised più scuro di pane", t.name);
+                assert!(luminance(o.hover_chrome) < luminance(o.chrome), "{}", t.name);
+            }
+        }
+    }
+
+    /// Solarized Dark: con k = 0,06 e 0,05 `fg` su `raised` scende sotto 4,5, quindi k si
+    /// riduce a passi di 0,01 fino a 0,04 (4,51 nello studio).
+    #[test]
+    fn raised_k_reduced_for_solarized_dark() {
+        let t = by_name("Solarized Dark");
+        assert!(contrast(t.fg, mix(t.bg, t.fg, 0.06)) < MIN_FG_RAISED);
+        assert!(contrast(t.fg, mix(t.bg, t.fg, 0.05)) < MIN_FG_RAISED);
+        assert_eq!(raised_k(t), 0.04);
+        let o = Tones::of(t);
+        assert_eq!(o.raised, mix(t.bg, t.fg, 0.04));
+        let c = contrast(t.fg, o.raised);
+        assert!((4.5..4.6).contains(&c), "{c}");
+        // Un tema con molto contrasto tiene k pieno.
+        assert_eq!(raised_k(by_name("Catppuccin Mocha")), 0.06);
+    }
+
+    /// Valori calcolati a mano per Catppuccin Mocha (scuro) e Latte (chiaro), come in `stile.js`.
+    #[test]
+    fn formulas_match_study() {
+        let m = by_name("Catppuccin Mocha");
+        let o = Tones::of(m);
+        assert!(o.dark);
+        assert_eq!((o.canvas, o.chrome, o.pane, o.selected), (m.base, m.mantle, m.bg, m.surface));
+        assert_eq!(o.raised, mix(m.bg, m.fg, 0.06));
+        assert_eq!(o.hover_chrome, mix(m.mantle, m.fg, 0.08));
+        assert_eq!(o.border, mix(m.bg, m.fg, 0.12));
+        assert_eq!(o.border_strong, mix(m.bg, m.fg, 0.22));
+        assert_eq!(o.accent_soft, mix(m.bg, m.accent, 0.22));
+        assert_eq!(o.disabled, mix(m.muted, m.bg, 0.4));
+        assert_eq!((o.veil, o.veil_alpha, o.shadow_k), (m.base, VEIL_DARK, 1.0));
+        let l = by_name("Catppuccin Latte");
+        let o = Tones::of(l);
+        assert!(!o.dark);
+        assert_eq!(o.raised, mix(l.bg, 0xffffff, 0.7));
+        assert_eq!(o.hover_pane, mix(l.bg, l.fg, 0.07));
+        assert_eq!(o.border, mix(l.bg, l.fg, 0.16));
+        assert_eq!(o.border_strong, mix(l.bg, l.fg, 0.26));
+        assert_eq!((o.veil_alpha, o.shadow_k), (VEIL_LIGHT, SHADOW_LIGHT_K));
+        assert!((o.shadow_alpha(&SHADOW_POPUP[0]) - 0.12).abs() < 1e-6);
+    }
+
+    /// Il testo su `accent` è quello fra `base` e bianco con più contrasto.
+    #[test]
+    fn on_accent_picks_best_contrast() {
+        for t in THEMES {
+            let o = Tones::of(t);
+            assert!(o.on_accent == t.base || o.on_accent == 0xffffff, "{}", t.name);
+            let other = if o.on_accent == t.base { 0xffffff } else { t.base };
+            assert!(contrast(o.on_accent, t.accent) >= contrast(other, t.accent), "{}", t.name);
+        }
+    }
+
+    #[test]
+    fn ease_out_curve() {
+        assert_eq!(ease_out(0.0), 0.0);
+        assert_eq!(ease_out(1.0), 1.0);
+        assert_eq!(ease_out(2.0), 1.0);
+        assert!((ease_out(0.5) - 0.875).abs() < 1e-6);
+    }
+
+    #[test]
+    fn shadow_layers_grow() {
+        for s in [SHADOW_POPUP, SHADOW_MODAL] {
+            assert!(s.windows(2).all(|w| w[1].dy > w[0].dy && w[1].spread > w[0].spread && w[1].alpha < w[0].alpha));
+        }
+    }
+}

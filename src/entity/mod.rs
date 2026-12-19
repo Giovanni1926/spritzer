@@ -42,6 +42,7 @@ pub mod sql_trace;
 pub mod sql_view;
 pub mod ssh;
 pub mod ssh_upload;
+pub mod style;
 pub mod subagent;
 pub mod term;
 pub mod text;

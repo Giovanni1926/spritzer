@@ -1895,8 +1895,10 @@ impl Explorer {
         let Some((s, l)) = self.strip_layout(&infos) else { return };
         let hover = self.hover.filter(|&(x, y)| s.contains(x, y) && self.drag == Drag::None);
         d.push_clip(s.x, s.y, s.w, s.h);
-        d.fill(s.x, s.y, s.w, s.h, hex(t.mantle));
-        d.fill(s.x, s.y + s.h - 1.0, s.w, 1.0, hex(t.surface));
+        // Barra delle tab dei documenti: livello `chrome`, filo `border` verso il documento.
+        let o = crate::entity::style::tones(t);
+        d.fill(s.x, s.y, s.w, s.h, hex(o.chrome));
+        d.fill(s.x, s.y + s.h - 1.0, s.w, 1.0, hex(o.border));
         let act = self.tabs.active();
         for (i, r) in &l.tabs {
             let info = &infos[*i];
@@ -3589,8 +3591,10 @@ impl Explorer {
             }
             if let Some(r) = self.divider_rect() {
                 let on = self.drag == Drag::Split || hover.is_some_and(|(x, y)| r.contains(x, y));
-                d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-                d.fill(r.x + r.w / 2.0 - 0.5, r.y, 1.0, r.h, hex(t.surface));
+                // Divisore fra i due gruppi: fondo `canvas` come lo spazio fra i pane, filo `border`.
+                let o = crate::entity::style::tones(t);
+                d.fill(r.x, r.y, r.w, r.h, hex(o.canvas));
+                d.fill(r.x + r.w / 2.0 - 0.5, r.y, 1.0, r.h, hex(o.border));
                 if on {
                     d.fill(r.x + r.w / 2.0 - 1.5, r.y, 3.0, r.h, hex(t.accent));
                 }
@@ -3605,7 +3609,8 @@ impl Explorer {
                 return;
             }
             let resizing = matches!(self.drag, Drag::Resize { .. }) || self.grip().is_some_and(|g| hover.is_some_and(|(x, y)| g.contains(x, y)));
-            d.fill(er.x + er.w - 1.0, er.y, 1.0, er.h, hex(t.surface));
+            // Editor e pane hanno lo stesso livello `pane`: li separa il filo `border`.
+            d.fill(er.x + er.w - 1.0, er.y, 1.0, er.h, hex(crate::entity::style::tones(t).border));
             if resizing {
                 d.fill(er.x + er.w - 1.0, er.y, 3.0, er.h, hex(t.accent));
             }
@@ -3671,8 +3676,10 @@ impl Explorer {
         self.tree.scroll_by(0, rows);
         let hover = self.hover.filter(|&(x, y)| c.contains(x, y) && self.drag == Drag::None);
         d.push_clip(c.x, c.y, c.w, c.h);
-        d.fill(c.x, c.y, c.w, c.h, hex(t.mantle));
-        d.fill(c.x + c.w - 1.0, c.y, 1.0, c.h, hex(t.surface));
+        // Livello `chrome` della colonna con il filo `border` verso l'area dei pane.
+        let o = crate::entity::style::tones(t);
+        d.fill(c.x, c.y, c.w, c.h, hex(o.chrome));
+        d.fill(c.x + c.w - 1.0, c.y, 1.0, c.h, hex(o.border));
         let root = self.tree.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.tree.root.display().to_string());
         d.etext(&format!("{} · {}", crate::entity::i18n::tr("FILE"), root.to_uppercase()), c.x + 12.0, c.y + es(8.0), (c.w - 118.0).max(0.0), es(20.0), hex(t.muted));
         let has_doc = self.document_path().is_some_and(|p| p.starts_with(&self.tree.root));
