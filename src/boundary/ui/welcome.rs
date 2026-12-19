@@ -279,7 +279,7 @@ impl Welcome {
         );
 
         for (br, action) in &l.buttons {
-            let label = BUTTONS.iter().find(|(a, _)| a == action).map(|(_, s)| *s).unwrap_or("");
+            let label = BUTTONS.iter().find(|(a, _)| a == action).map(|(_, s)| crate::entity::i18n::tr(s)).unwrap_or("");
             let over = self.hover == Some(*action);
             let focused = self.focus == Some(*action);
             d.fill(br.x, br.y, br.w, br.h, hex(if over { t.accent } else { t.surface }));
@@ -295,7 +295,7 @@ impl Welcome {
         if l.show_shortcuts {
             let mut y = l.shortcuts_y;
             d.fill(r.x + PAD, y - 6.0, r.w - 2.0 * PAD, 1.0, hex(t.surface));
-            d.ui_text("Scorciatoie essenziali", r.x + PAD, y + 2.0, r.w - 2.0 * PAD, SHORTCUT_H, hex(t.muted));
+            d.ui_text(crate::entity::i18n::tr("Scorciatoie essenziali"), r.x + PAD, y + 2.0, r.w - 2.0 * PAD, SHORTCUT_H, hex(t.muted));
             y += 22.0;
             for line in &self.lines {
                 let col = if line.opens_sheet { t.accent } else { t.fg };
@@ -319,6 +319,18 @@ mod tests {
 
     fn labels() -> Vec<WelcomeAction> {
         BUTTONS.iter().map(|(a, _)| *a).collect()
+    }
+
+    /// Con l'inglese tutti i testi del riquadro hanno la traduzione (nessuna resta in italiano).
+    #[test]
+    fn all_texts_have_english() {
+        use crate::entity::i18n::{Lang, t};
+        let mut texts: Vec<&'static str> = BUTTONS.iter().map(|(_, s)| *s).collect();
+        texts.extend(["Terminali e agenti per i tuoi progetti", "Scorciatoie essenziali"]);
+        texts.extend(essential_lines(&Keymap::default()).iter().map(|l| l.text));
+        for it in texts {
+            assert_ne!(t(Lang::En, it), it, "manca la traduzione inglese di «{it}»");
+        }
     }
 
     /// Finestra larga: riquadro centrato, quattro pulsanti in una riga e scorciatoie visibili.
