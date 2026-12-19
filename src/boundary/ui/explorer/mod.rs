@@ -461,6 +461,12 @@ pub struct Explorer {
     dragged_out: Option<Vec<PathBuf>>,
     /// L'incolla in corso viene da «Taglia»: a fine spostamento gli appunti si svuotano.
     clear_clip: bool,
+    /// Cronologia delle operazioni sui file dell'albero annullabili con Ctrl+Z.
+    undo_stack: Vec<crate::entity::file_ops::UndoEntry>,
+    /// Operazioni annullate, rifacibili con Ctrl+Y o Ctrl+Maiusc+Z.
+    redo_stack: Vec<crate::entity::file_ops::UndoEntry>,
+    /// Messaggio per la barra di stato dell'App ([`Explorer::take_status`]).
+    status: Option<String>,
     /// Caret di sistema creato (posiziona la finestra dell'IME e segue gli strumenti di accessibilità).
     caret: bool,
     /// Un popup o pannello dell'app copre l'editor o ha la tastiera: il caret di sistema si
@@ -564,6 +570,9 @@ impl Explorer {
             row_drag: None,
             dragged_out: None,
             clear_clip: false,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            status: None,
             caret: false,
             caret_covered: false,
             window_focus: true,
@@ -2151,15 +2160,29 @@ impl Explorer {
     }
 
     /// Elimina dal disco `paths` e chiude le tab (`keys[i]` per `paths[i]`) dei file eliminati;
-    /// gli errori arrivano in un solo avviso, le voci riuscite restano eliminate.
+    /// gli errori arrivano in un solo avviso, le voci riuscite restano eliminate. Le voci vanno
+    /// nei backup temporanei della sessione, così Ctrl+Z può rimetterle a posto.
     fn remove_entries(&mut self, paths: &[PathBuf], keys: Vec<Vec<TabKey>>) {
         let mut errors = Vec::new();
         let mut gone = Vec::new();
+        let mut forward = Vec::new();
+        let mut name = String::new();
         for (p, k) in paths.iter().zip(keys) {
-            match self.tree.delete(p) {
-                Ok(()) => gone.extend(k),
-                Err(err) => errors.push(err),
+            match crate::boundary::system::file_ops::backup_move(p) {
+                Ok(backup) => {
+                    if name.is_empty() {
+                        name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    }
+                    forward.push(crate::entity::file_ops::Step::Move { from: p.clone(), to: backup });
+                    gone.extend(k);
+                }
+                Err(err) => errors.push(crate::entity::i18n::fill("Impossibile eliminare:\n{}", &[&err.to_string()])),
             }
+        }
+        if !forward.is_empty() {
+            let count = forward.len();
+            self.record_history(crate::entity::file_ops::UndoEntry::new(crate::entity::file_ops::OpKind::Delete, name, count, forward));
+            self.tree.refresh();
         }
         if !gone.is_empty() {
             self.remove_keys(&gone);

@@ -145,6 +145,60 @@ pub fn rebase(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
     Some(if rest.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rest) })
 }
 
+/// Passo eseguito sul disco da un'operazione dell'albero; il suo inverso riporta indietro
+/// l'operazione.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Sposta o rinomina `from` in `to`.
+    Move { from: PathBuf, to: PathBuf },
+    /// Copia `from` in `to`.
+    Copy { from: PathBuf, to: PathBuf },
+    /// Elimina definitivamente `path` (per togliere una copia annullandola).
+    Remove { path: PathBuf },
+}
+
+/// Tipo di operazione sul file system dell'albero, per il messaggio in barra di stato.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpKind {
+    Copy,
+    Move,
+    Delete,
+}
+
+/// Operazione completata e annullabile: i passi fatti (`forward`, da rieseguire per rifarla), i
+/// passi che la annullano (`undo`) e i dati per il messaggio.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UndoEntry {
+    pub kind: OpKind,
+    /// Nome (del primo elemento) per il messaggio di una voce sola.
+    pub name: String,
+    /// Quante voci ha toccato l'operazione.
+    pub count: usize,
+    pub forward: Vec<Step>,
+    pub undo: Vec<Step>,
+}
+
+impl UndoEntry {
+    /// Costruisce la voce calcolando l'inverso dei passi.
+    pub fn new(kind: OpKind, name: impl Into<String>, count: usize, forward: Vec<Step>) -> Self {
+        let undo = inverse_steps(&forward);
+        Self { kind, name: name.into(), count, forward, undo }
+    }
+}
+
+/// Passi che annullano `steps`, nell'ordine in cui vanno eseguiti (inverso, dal fondo).
+pub fn inverse_steps(steps: &[Step]) -> Vec<Step> {
+    steps
+        .iter()
+        .rev()
+        .map(|s| match s {
+            Step::Move { from, to } => Step::Move { from: to.clone(), to: from.clone() },
+            Step::Copy { to, .. } => Step::Remove { path: to.clone() },
+            Step::Remove { path } => Step::Remove { path: path.clone() },
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,5 +289,24 @@ mod tests {
         assert_eq!(rebase(p("C:\\r\\a\\f.txt"), p("C:\\r\\a"), p("C:\\r\\d\\a")), Some(PathBuf::from("C:\\r\\d\\a\\f.txt")));
         assert_eq!(rebase(p("C:\\r\\a"), p("C:\\r\\a"), p("C:\\r\\d\\a")), Some(PathBuf::from("C:\\r\\d\\a")));
         assert_eq!(rebase(p("C:\\r\\ab"), p("C:\\r\\a"), p("C:\\x")), None);
+    }
+
+    #[test]
+    fn undo_steps_are_the_inverse_in_reverse_order() {
+        let p = PathBuf::from;
+        let steps = vec![
+            Step::Move { from: p("C:\\r\\x"), to: p("C:\\bk\\x") },
+            Step::Copy { from: p("C:\\r\\a.txt"), to: p("C:\\r\\d\\a.txt") },
+        ];
+        assert_eq!(
+            inverse_steps(&steps),
+            vec![
+                Step::Remove { path: p("C:\\r\\d\\a.txt") },
+                Step::Move { from: p("C:\\bk\\x"), to: p("C:\\r\\x") },
+            ]
+        );
+        let e = UndoEntry::new(OpKind::Copy, "a.txt", 1, steps);
+        assert_eq!(e.forward.len(), 2);
+        assert_eq!(e.undo.len(), 2);
     }
 }
