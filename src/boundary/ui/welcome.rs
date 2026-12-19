@@ -6,6 +6,7 @@
 
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::geom::Rect;
+use crate::entity::keymap::{Action, Keymap};
 use crate::entity::theme::Theme;
 
 const W: f32 = 580.0;
@@ -57,13 +58,36 @@ pub const BUTTONS: [(WelcomeAction, &str); 4] = [
     (WelcomeAction::Terminal, "Apri un terminale"),
 ];
 
-/// Quattro scorciatoie essenziali (per ora testo statico; diventeranno lette dai keybinding).
-pub const SHORTCUTS: [&str; 4] = [
-    "Ctrl+B Spazio — avvia un programma o un agente",
-    "Ctrl+B % / \" — dividi il pannello",
-    "Ctrl+Shift+F — cerca nel terminale",
-    "Ctrl+B ? — tutte le scorciatoie",
-];
+/// Riga delle scorciatoie essenziali: tasti letti dai keybinding attivi e descrizione.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShortcutLine {
+    pub keys: String,
+    pub text: &'static str,
+    /// La riga è un link che apre il foglio di tutte le scorciatoie.
+    pub opens_sheet: bool,
+}
+
+impl ShortcutLine {
+    fn display(&self) -> String {
+        format!("{} — {}", self.keys, crate::entity::i18n::tr(self.text))
+    }
+}
+
+/// Le quattro righe essenziali dai keybinding attivi: quelle la cui azione non ha nessun tasto
+/// non compaiono (per «dividi» bastano i tasti di una delle due azioni).
+pub fn essential_lines(km: &Keymap) -> Vec<ShortcutLine> {
+    let join = |actions: &[Action]| -> Option<String> {
+        let keys: Vec<String> = actions.iter().filter_map(|a| km.shortcut(*a)).collect();
+        (!keys.is_empty()).then(|| keys.join(" / "))
+    };
+    let rows: [(&[Action], &'static str, bool); 4] = [
+        (&[Action::Launcher], "avvia un programma o un agente", false),
+        (&[Action::SplitVertical, Action::SplitHorizontal], "dividi il pannello", false),
+        (&[Action::Search], "cerca nel terminale", false),
+        (&[Action::ShowShortcuts], "tutte le scorciatoie", true),
+    ];
+    rows.into_iter().filter_map(|(a, text, opens_sheet)| join(a).map(|keys| ShortcutLine { keys, text, opens_sheet })).collect()
+}
 
 /// Geometria del riquadro per l'area disponibile `bounds` (DIP).
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +97,8 @@ pub struct Layout {
     pub show_shortcuts: bool,
     /// Y del titolo «Scorciatoie essenziali» e delle quattro righe.
     pub shortcuts_y: f32,
+    /// Riga che apre il foglio delle scorciatoie, se è mostrata.
+    pub link: Option<Rect>,
 }
 
 /// Riquadro disegnato, con il pulsante sotto il puntatore.
@@ -82,9 +108,24 @@ pub struct Welcome {
     /// Pulsante a fuoco da tastiera.
     focus: Option<WelcomeAction>,
     agents: Agents,
+    lines: Vec<ShortcutLine>,
 }
 
 impl Welcome {
+    /// Imposta le righe delle scorciatoie. True se è cambiato qualcosa.
+    pub fn set_shortcuts(&mut self, lines: Vec<ShortcutLine>) -> bool {
+        if self.lines == lines {
+            return false;
+        }
+        self.lines = lines;
+        true
+    }
+
+    /// Il punto è sulla riga-link «tutte le scorciatoie».
+    pub fn link_hit(&self, x: f32, y: f32, bounds: Rect) -> bool {
+        self.layout(bounds).link.is_some_and(|r| r.contains(x, y))
+    }
+
     /// Imposta quali agenti sono disponibili. True se è cambiato qualcosa.
     pub fn set_agents(&mut self, agents: Agents) -> bool {
         if self.agents == agents {
@@ -163,8 +204,8 @@ impl Welcome {
         let btn_w = (inner_w - (cols as f32 - 1.0) * BTN_GAP) / cols as f32;
         let buttons_h = rows as f32 * BTN_H + (rows as f32 - 1.0) * BTN_GAP;
         let base_h = PAD + TITLE_H + TAGLINE_H + buttons_h + PAD;
-        let with_shortcuts = base_h + SHORTCUTS_GAP + 22.0 + SHORTCUTS.len() as f32 * SHORTCUT_H;
-        let show_shortcuts = box_w >= SHORTCUTS_MIN_W && bounds.h >= with_shortcuts + 16.0;
+        let with_shortcuts = base_h + SHORTCUTS_GAP + 22.0 + self.lines.len() as f32 * SHORTCUT_H;
+        let show_shortcuts = !self.lines.is_empty() && box_w >= SHORTCUTS_MIN_W && bounds.h >= with_shortcuts + 16.0;
         let box_h = if show_shortcuts { with_shortcuts } else { base_h };
         let x = bounds.x + (bounds.w - box_w) / 2.0;
         let y = bounds.y + ((bounds.h - box_h) / 2.0).max(8.0);
@@ -179,7 +220,11 @@ impl Welcome {
             buttons.push((Rect::new(bx, by, btn_w, BTN_H), *action));
         }
         let shortcuts_y = btn_y0 + buttons_h + SHORTCUTS_GAP;
-        Layout { rect, buttons, show_shortcuts, shortcuts_y }
+        let link = show_shortcuts
+            .then(|| self.lines.iter().position(|l| l.opens_sheet))
+            .flatten()
+            .map(|i| Rect::new(x + PAD, shortcuts_y + 22.0 + i as f32 * SHORTCUT_H, box_w - 2.0 * PAD, SHORTCUT_H));
+        Layout { rect, buttons, show_shortcuts, shortcuts_y, link }
     }
 
     /// Pulsante sotto il punto (x, y), se c'è.
@@ -252,8 +297,9 @@ impl Welcome {
             d.fill(r.x + PAD, y - 6.0, r.w - 2.0 * PAD, 1.0, hex(t.surface));
             d.ui_text("Scorciatoie essenziali", r.x + PAD, y + 2.0, r.w - 2.0 * PAD, SHORTCUT_H, hex(t.muted));
             y += 22.0;
-            for line in SHORTCUTS {
-                d.ui_text(line, r.x + PAD, y + 2.0, r.w - 2.0 * PAD, SHORTCUT_H, hex(t.fg));
+            for line in &self.lines {
+                let col = if line.opens_sheet { t.accent } else { t.fg };
+                d.ui_text(&line.display(), r.x + PAD, y + 2.0, r.w - 2.0 * PAD, SHORTCUT_H, hex(col));
                 y += SHORTCUT_H;
             }
         }
@@ -267,6 +313,7 @@ mod tests {
     fn both() -> Welcome {
         let mut w = Welcome::default();
         w.set_agents(Agents { claude: true, codex: true });
+        w.set_shortcuts(essential_lines(&Keymap::default()));
         w
     }
 
@@ -389,5 +436,56 @@ mod tests {
         assert_eq!(w.focused(), Some(WelcomeAction::Claude));
         w.set_agents(Agents::default());
         assert_eq!(w.focused(), None);
+    }
+
+    fn keymap(prefix_bindings: &[(&str, &str)], bindings: &[(&str, &str)]) -> Keymap {
+        let m = |v: &[(&str, &str)]| v.iter().map(|(k, a)| (k.to_string(), a.to_string())).collect::<std::collections::BTreeMap<_, _>>();
+        let cfg = crate::entity::config::KeysConfig { prefix: None, prefix_bindings: m(prefix_bindings), bindings: m(bindings) };
+        Keymap::from_config(&cfg).0
+    }
+
+    /// Con i tasti predefiniti le quattro righe ci sono, con i tasti attivi, e solo l'ultima apre il foglio.
+    #[test]
+    fn essential_lines_follow_default_keys() {
+        let lines = essential_lines(&Keymap::default());
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0].keys, "Ctrl+B Spazio");
+        assert!(lines[1].keys.contains("Ctrl+B %") && lines[1].keys.contains(" / "), "{}", lines[1].keys);
+        assert_eq!(lines[2].keys, "Ctrl+Shift+F");
+        assert_eq!(lines[3].keys, "F1", "il tasto diretto ha la precedenza sul prefisso");
+        assert_eq!(lines.iter().filter(|l| l.opens_sheet).count(), 1);
+        assert!(lines[3].opens_sheet);
+    }
+
+    /// Tasti cambiati: la riga mostra quelli nuovi; tasti tolti: la riga sparisce.
+    #[test]
+    fn essential_lines_follow_config() {
+        let km = keymap(&[], &[("Ctrl+Shift+F", "none")]);
+        let lines = essential_lines(&km);
+        assert!(lines.iter().all(|l| l.text != "cerca nel terminale"), "{lines:?}");
+        assert_eq!(lines.len(), 3);
+        let km = keymap(&[("Space", "none"), ("g", "launcher")], &[("F1", "none"), ("Ctrl+Alt+K", "show-shortcuts")]);
+        let lines = essential_lines(&km);
+        assert!(lines[0].keys.contains("Ctrl+B g"), "{}", lines[0].keys);
+        assert!(lines.iter().find(|l| l.opens_sheet).unwrap().keys.contains("Ctrl+Alt+K"));
+        // Tolte tutte le azioni dividi: la riga sparisce.
+        let km = keymap(&[("%", "none"), ("|", "none"), ("v", "none"), ("\"", "none"), ("-", "none"), ("h", "none")], &[]);
+        assert!(essential_lines(&km).iter().all(|l| l.text != "dividi il pannello"));
+    }
+
+    /// Il link «tutte le scorciatoie» ha un rettangolo cliccabile solo se la riga c'è ed è mostrata.
+    #[test]
+    fn link_row_hit_test() {
+        let b = Rect::new(0.0, 0.0, 1200.0, 800.0);
+        let w = both();
+        let r = w.layout(b).link.expect("link");
+        assert!(w.link_hit(r.x + 3.0, r.y + 3.0, b));
+        assert!(!w.link_hit(r.x + 3.0, r.y - 40.0, b));
+        let mut none = both();
+        none.set_shortcuts(vec![]);
+        assert!(none.layout(b).link.is_none());
+        assert!(!none.layout(b).show_shortcuts);
+        // Finestra stretta: righe nascoste, nessun link.
+        assert!(w.layout(Rect::new(0.0, 0.0, 430.0, 800.0)).link.is_none());
     }
 }
