@@ -13,6 +13,25 @@ Sotto ci sono quattro scorciatoie essenziali. Il riquadro sparisce appena si apr
 la finestra stretta le scorciatoie si nascondono prima dei pulsanti, che vanno a capo e infine in
 colonna. I workspace creati si salvano in `%APPDATA%\spritzer\layout.json` come gli altri.
 
+## Suggerimenti alla prima occasione
+
+Alla prima occasione compare un piccolo riquadro con una freccia che punta al punto giusto
+dell'interfaccia. Ce n'è uno solo alla volta e ognuno compare una volta sola:
+
+- primo agente avviato: punta alla colonna AGENTI;
+- primo agente che attende input: punta alla riga dell'agente e parla di suono e notifica;
+- primo split: punta al divisore, che si trascina per ridimensionare;
+- secondo workspace: punta al selettore dei workspace (ogni cartella ha il suo layout);
+- primo cambio di `$env` con agenti da riavviare: punta all'intestazione del pane con l'icona ⟳.
+
+Il testo sta su al massimo 3 righe, con una «✕» in alto a destra. Un clic sul riquadro o Esc lo
+chiude e lo segna come visto. Segue la finestra quando si sposta; se il punto a cui indica sparisce
+(per esempio il pane viene chiuso) si chiude senza segnarlo visto e può ricomparire. Se nel pane
+attivo hai scritto negli ultimi 3 secondi il suggerimento aspetta l'occasione successiva. Il
+ripristino dei workspace all'avvio non ne fa comparire. Sopra il browser di debug il riquadro può
+restare coperto. Si spengono dalle impostazioni (categoria «Sistema»); quelli già visti sono
+salvati in `config.toml` (`hints_seen`).
+
 ## Foglio delle scorciatoie
 
 `Ctrl+B ?` o `F1`, oppure Strumenti → Scorciatoie, apre un foglio a tutta finestra con le

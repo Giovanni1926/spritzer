@@ -30,6 +30,12 @@ prende tutto lo spazio e torna alla larghezza di prima quando ne riappare uno.
   sopra l'editor, i menu o i pannelli: resta solo come punto invisibile per l'IME, che apre ancora
   la composizione accanto al cursore. Quando l'editor perde il focus (terminale, altra finestra,
   menu o pannello aperto sopra) il caret di sistema viene distrutto e ricreato al ritorno.
+- Il cursore lampeggia alla velocità impostata in Windows (se Windows dice «non lampeggiare» resta
+  sempre acceso). Ogni tasto o click lo riaccende e riparte il conteggio, quindi non lampeggia
+  mentre scrivi; dopo circa 30 secondi senza input resta acceso e fisso. Vale per l'editor, le
+  aree di testo del Modulo `.http` e i campi a riga singola (impostazioni, doppio Shift, Cerca
+  nei file, filtro dei risultati SQL, `$env`, launcher, rinomina nell'albero). Senza focus
+  l'editor mostra il cursore attenuato e fisso. Il cursore sta sempre sotto menu, popup e pannelli.
 - `Ctrl+S` salva; chiudendo un file modificato si sceglie salva, scarta o annulla.
 - Zoom del contenuto con `Ctrl+=`/`Ctrl+-`/`Ctrl+0` quando il pannello ha la tastiera: cambia solo
   il testo dei file, non l'interfaccia né i terminali; salvato come «Testo dell'editor» (50–300%).
@@ -77,6 +83,15 @@ tocca: messaggio con riga e motivo.
 - Immagini locali e remote (anche badge SVG), blocchi HTML dei README (`<p align="center">`,
   `<a><img></a>`), diagrammi Mermaid.
 - Selezione e copia del testo (anche celle e codice), ricerca con `Ctrl+F`.
+- Un click su un link a un file o a una cartella esistente apre la destinazione: il percorso può
+  essere relativo alla cartella del file `.md` (anche con `..`), assoluto o `file://`, con `%20` e
+  simili e con `/` o `\`. Un file si apre in una tab dell'editor (riusa quella già aperta), le
+  immagini nel visualizzatore; una cartella si espande e si seleziona nell'albero. Se il percorso
+  non esiste non succede nulla (la manina compare comunque). Un file fuori dalla cartella
+  dell'albero si apre ma non si seleziona; una cartella fuori dall'albero non fa nulla.
+- Un link `file.md#ancora` apre il file in anteprima (anche se era aperto in modifica) e scorre
+  al titolo indicato, con la stessa regola delle ancore interne; se l'ancora non esiste il file
+  resta in cima. I link `http(s)` e `mailto` si aprono nel browser come prima.
 
 ## Immagini
 

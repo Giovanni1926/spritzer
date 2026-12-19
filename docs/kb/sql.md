@@ -44,14 +44,42 @@ Limiti di righe e timeout, autocommit o modalità Commit (`autocommit`), batch (
 predefinito 100, 0 = tutte insieme; `batch_pause_ms`; `batch_commit`), installazione dei driver
 per motore.
 
+Sezione «MCP spritzer-sql»: per Claude Code, Codex e Copilot dice se il server MCP di
+`spritzer-sql` è registrato, con i pulsanti «Registra in …» e «Rimuovi» (attivo solo se
+registrato); la registrazione punta a `spritzer-sql.exe` accanto a `spritzer.exe` e l'esito
+compare nella barra di stato. Lo stato si rilegge all'apertura e dopo ogni azione. Sotto c'è la
+riga `claude mcp add …` da copiare per farlo a mano. La registrazione in Claude Code chiama il
+comando `claude`: la finestra può fermarsi qualche secondo.
+
 ## Da riga di comando (`spritzer-sql`)
 
 `spritzer-sql.exe`, distribuito accanto a `spritzer.exe` (anche ARM64), è un programma a console
-per interrogare i database delle connessioni salvate. Per ora risponde a `--help` (o `-h`, anche
-senza argomenti) con l'elenco di comandi, opzioni ed esempi, e a `--version` con la versione. I
-dati vanno su stdout, avvisi ed errori su stderr; codici di uscita: 0 riuscito, 1 errore SQL o di
-connessione, 2 argomenti sbagliati, 3 connessione non idonea o modifica non consentita. Query,
-catalogo e server MCP arriveranno con le prossime funzioni.
+per interrogare i database delle connessioni salvate. Non serve Spritzer aperto. I dati vanno su
+stdout, avvisi ed errori su stderr; codici di uscita: 0 riuscito, 1 errore SQL o di connessione,
+2 argomenti sbagliati, 3 connessione non idonea o modifica non consentita.
+
+- `--help` (o `-h`, o senza argomenti): a cosa serve, sintassi di ogni comando e opzione, regole,
+  codici di uscita ed esempi da copiare; `--version`: la versione. Un argomento sbagliato stampa
+  l'errore e rimanda a `--help`.
+- `--list-connections`: le connessioni utilizzabili (nome, gruppo, motore, server/database, sola
+  lettura, modifiche consentite); con `--all` anche le non idonee, col motivo (mai provata,
+  parametri cambiati dopo la prova, password non salvata).
+- `--connection NOME` con `--query "SQL"`, `--file F` o `--query -` (stdin) esegue lo script; il
+  nome non distingue le maiuscole. Ogni risultato va su stdout; righe toccate, troncamento
+  (`--max-rows N`), messaggi del server ed errori (con riga e colonna) su stderr. `--timeout S`
+  imposta il timeout, `--autocommit` conferma ogni istruzione da sé. Le istruzioni che modificano
+  sono rifiutate se nella connessione non è attivo «Consenti modifiche dalla CLI e da MCP»;
+  altrimenti lo script è un'unica transazione annullata al primo errore.
+- `--connection NOME --tables [schema]` elenca tabelle e viste (lo schema predefinito se manca);
+  `--describe [schema.]tabella` mostra colonne (tipo, null, default, chiave), vincoli, indici e
+  trigger come il popup `Ctrl+click`.
+- `--format tsv|csv|json|markdown` vale per tutti gli elenchi e i risultati (predefinito: tabella
+  di testo).
+- `--mcp` avvia un server MCP su stdio con gli strumenti `sql_list_connections`, `sql_query`,
+  `sql_list_tables` e `sql_describe_table`, con le stesse regole: al massimo 200 righe per
+  risultato salvo `max_rows` (fino a 1000), con il troncamento detto nel testo.
+  `--mcp install` / `--mcp uninstall` lo registrano o tolgono in Claude Code, Codex e Copilot
+  (come la sezione «MCP spritzer-sql» delle impostazioni).
 
 ## Editor SQL
 

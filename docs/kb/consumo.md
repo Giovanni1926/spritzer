@@ -11,7 +11,8 @@
 - Piano Claude (Automatico, Pro, Max 5x, Max 20x, API) e piano Codex (Plus, Pro, API) nelle
   impostazioni: percentuale del budget usata e tempo al reset, adattati al piano.
 - Il bridge statusLine di Claude Code (`spritzer statusline`), che legge i limiti reali, si
-  attiva esplicitamente dalle impostazioni.
+  attiva dalla categoria «Integrazioni» delle impostazioni (vedi
+  [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md)).
 
 ## Barra del consumo
 

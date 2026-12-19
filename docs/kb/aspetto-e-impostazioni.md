@@ -12,14 +12,27 @@
   - Dimensioni del testo: le quattro grandezze (sotto);
   - Editor: codifica predefinita dei file;
   - Suoni: agente finito, agente in attesa, solo se la finestra non ha il focus;
-  - Agenti e consumo: barra del consumo, piani Claude e Codex, collegamento a statusLine e hook
-    di Claude Code;
+  - Agenti e consumo: barra del consumo, piani Claude e Codex;
+  - Integrazioni: la checklist del collegamento con gli agenti (sotto);
   - Terminali e finestre: quanti terminali affiancati nella pagina; in fondo la sezione
     «Avanzate», chiusa di default (un click la apre o chiude; lo stato resta finché l'app è
     aperta), con Scrollback, Shift+Invio, comando della shell e comandi degli agenti. Una ricerca
     che trova un'impostazione avanzata apre la sezione da sola;
   - Link e browser: dove si aprono i link;
-  - Sistema: controllo degli aggiornamenti.
+  - Sistema: controllo degli aggiornamenti; «Suggerimenti» (Sì/No) accende o spegne i riquadri
+    dei suggerimenti (spegnerlo chiude anche quello aperto); «Mostra di nuovo i suggerimenti»
+    (Invio o click) svuota l'elenco di quelli già visti, che ricompaiono alla prima occasione,
+    e accanto dice quanti ne risultano visti.
+- La categoria «Integrazioni» controlla il collegamento di Spritzer con gli agenti, con una
+  sezione per Claude Code e una per Codex. Ogni riga mostra ✓ (a posto), ✕ (manca) o ⓘ
+  (facoltativo non presente): comando dell'agente trovato (con la versione), `spritzer.exe` nel
+  PATH, per Claude Code la statusLine e gli hook di stato e attesa input in
+  `~/.claude/settings.json`, il server MCP del browser. Accanto alle ✕ riparabili c'è il
+  pulsante «Installa» (statusLine) o «Aggiungi» (hook): modifica `~/.claude/settings.json`
+  (con un backup accanto) e ripete subito il controllo; da qui non si scollega mai nulla. Un
+  agente non installato mostra una sola riga «Non trovato» con il comando configurato. Il server
+  MCP è facoltativo e non ha pulsante. I controlli si rifanno a ogni apertura della categoria;
+  dopo un clic la riga si aggiorna quando arriva l'esito del controllo.
 - Le barre di scorrimento verticali di elenco e modulo (schede SQL, SSH, Generali, sandbox,
   workspace) si trascinano afferrando il pollice, anche uscendo dal pannello; un click sulla
   traccia scorre di una pagina.
