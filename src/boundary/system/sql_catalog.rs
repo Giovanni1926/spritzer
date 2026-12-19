@@ -278,6 +278,9 @@ fn wake() {
 
 /// Nomi degli schemi arrivati (dal thread della connessione): tutti i rami sono da leggere.
 pub(super) fn finish(name: &str, res: Result<Schemas, String>) {
+    if sync_push(name, None, SyncAnswer::Schemas(res.clone())) {
+        return;
+    }
     let mut st = lock(&STORE);
     let Some(took) = st.answered(name, None) else { return };
     match res {
@@ -323,6 +326,9 @@ fn describe(b: &Branch) -> String {
 
 /// Ramo `b` arrivato (dal thread della connessione).
 pub(super) fn finish_branch(name: &str, b: &Branch, res: Result<Answer, String>) {
+    if sync_push(name, Some(b.clone()), SyncAnswer::Branch(res.clone())) {
+        return;
+    }
     let what = Some(b.clone());
     let mut st = lock(&STORE);
     let Some(took) = st.answered(name, what.clone()) else { return };
@@ -367,6 +373,165 @@ pub(super) fn gone(name: &str, generation: u64, msg: &str) {
     if !left.is_empty() {
         trace::error(name, &fill("catalogo: {}", &[msg]), None);
         wake();
+    }
+}
+
+// ---------- lettura sincrona (CLI e server MCP) ----------
+
+/// Risposta consegnata a un [`Reader`].
+#[derive(Clone, Debug)]
+enum SyncAnswer {
+    Schemas(Result<Schemas, String>),
+    Branch(Result<Answer, String>),
+}
+
+/// Risposte per i lettori sincroni, per nome (univoco) del lettore: se il nome c'è, `finish` e
+/// `finish_branch` consegnano qui invece che alla cache dell'app.
+static SYNC: LazyLock<Mutex<HashMap<String, Vec<(What, SyncAnswer)>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Consegna `ans` al lettore `name` se c'è; `false` se `name` non è un lettore sincrono.
+fn sync_push(name: &str, what: What, ans: SyncAnswer) -> bool {
+    match lock(&SYNC).get_mut(name) {
+        Some(v) => {
+            v.push((what, ans));
+            true
+        }
+        None => false,
+    }
+}
+
+/// Lettura **sincrona** del catalogo fuori dall'app (CLI e MCP): una connessione propria, aperta
+/// con lo stesso thread dell'app (ODBC, SQLite, Oracle), che risponde ai comandi del catalogo
+/// uno alla volta; niente cache né `Waker`. Si chiude quando il lettore viene lasciato.
+pub struct Reader {
+    name: String,
+    tx: std::sync::mpsc::Sender<Cmd>,
+    done: std::sync::mpsc::Receiver<()>,
+    timeout: Duration,
+}
+
+impl Reader {
+    /// Apre il thread della connessione con la stringa `cs` (password compresa). Il login avviene
+    /// alla prima richiesta, che dà l'errore se non riesce.
+    pub fn open(label: &str, cs: String, timeout: Duration) -> Result<Reader, String> {
+        use std::sync::atomic::Ordering;
+        let id = super::NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("{label} (cli {id})");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (done_tx, done) = std::sync::mpsc::channel();
+        lock(&SYNC).insert(name.clone(), Vec::new());
+        let (body, _) = super::worker_body(&name, id, cs, rx);
+        let spawned = std::thread::Builder::new().name(format!("sql-cat-{id}")).stack_size(super::STACK).spawn(move || {
+            body();
+            let _ = done_tx.send(());
+        });
+        if let Err(e) = spawned {
+            lock(&SYNC).remove(&name);
+            return Err(e.to_string());
+        }
+        Ok(Reader { name, tx, done, timeout })
+    }
+
+    fn ask(&self, what: What) -> Result<SyncAnswer, String> {
+        let cmd = match &what {
+            None => Cmd::Catalog,
+            Some(b) => Cmd::Branch(b.clone()),
+        };
+        self.tx.send(cmd).map_err(|_| tr("la connessione si è chiusa").to_string())?;
+        let start = Instant::now();
+        let mut ended = false;
+        loop {
+            {
+                let mut m = lock(&SYNC);
+                if let Some(v) = m.get_mut(&self.name)
+                    && let Some(k) = v.iter().position(|(w, _)| *w == what)
+                {
+                    return Ok(v.remove(k).1);
+                }
+            }
+            if ended {
+                return Err(tr("la connessione si è chiusa").to_string());
+            }
+            if self.timeout > Duration::ZERO && start.elapsed() > self.timeout {
+                return Err(fill("nessuna risposta dal database entro {} s", &[&self.timeout.as_secs().to_string()]));
+            }
+            // Il thread finito: un ultimo giro per le risposte arrivate prima di chiudersi.
+            ended = !matches!(self.done.recv_timeout(Duration::from_millis(20)), Err(std::sync::mpsc::RecvTimeoutError::Timeout));
+        }
+    }
+
+    /// Nomi degli schemi, schema predefinito e motore.
+    pub fn schemas(&self) -> Result<Schemas, String> {
+        match self.ask(None)? {
+            SyncAnswer::Schemas(r) => r,
+            SyncAnswer::Branch(_) => Err("risposta inattesa".into()),
+        }
+    }
+
+    /// Un ramo del catalogo (pagina di una cartella, colonne, struttura di una tabella…).
+    pub fn branch(&self, b: Branch) -> Result<Answer, String> {
+        match self.ask(Some(b))? {
+            SyncAnswer::Branch(r) => r,
+            SyncAnswer::Schemas(_) => Err("risposta inattesa".into()),
+        }
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Cmd::Close);
+        let _ = self.done.recv_timeout(Duration::from_secs(3));
+        lock(&SYNC).remove(&self.name);
+    }
+}
+
+/// Schema da usare: quello indicato (senza distinguere maiuscole), altrimenti il predefinito, o
+/// l'unico se ce n'è uno solo; più schemi e nessun predefinito = errore con l'elenco.
+pub fn resolve_schema(s: &Schemas, wanted: Option<&str>) -> Result<String, String> {
+    let list = || s.names.iter().filter(|n| !n.is_empty()).cloned().collect::<Vec<_>>().join(", ");
+    match wanted.map(str::trim).filter(|w| !w.is_empty()) {
+        Some(w) => s
+            .names
+            .iter()
+            .find(|n| n.as_str() == w)
+            .or_else(|| s.names.iter().find(|n| n.eq_ignore_ascii_case(w)))
+            .cloned()
+            .ok_or_else(|| fill("schema «{}» non trovato (schemi: {})", &[w, &list()])),
+        None if !s.default.is_empty() => Ok(s.default.clone()),
+        None if s.names.len() == 1 => Ok(s.names[0].clone()),
+        None => Err(fill("indica lo schema (schemi: {})", &[&list()])),
+    }
+}
+
+/// Tabelle e viste dello schema (predefinito se manca), in ordine di nome: `(schema, voci)`.
+pub fn list_tables(r: &Reader, schema: Option<&str>) -> Result<(String, Vec<Obj>), String> {
+    let schemas = r.schemas()?;
+    let schema = resolve_schema(&schemas, schema)?;
+    let mut all: Vec<Obj> = Vec::new();
+    for kind in object_kinds(schemas.engine).into_iter().filter(|k| k.has_columns()) {
+        let mut offset = 0;
+        loop {
+            let b = Branch::Objects { schema: schema.clone(), kind, filter: String::new(), offset };
+            let Answer::Page(page) = r.branch(b)? else { return Err("risposta inattesa".into()) };
+            offset += page.rows.len();
+            let more = page.more && !page.rows.is_empty();
+            all.extend(page.rows);
+            if !more {
+                break;
+            }
+        }
+    }
+    all.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name)));
+    Ok((schema, all))
+}
+
+/// Struttura di `[schema.]table` (colonne, vincoli, indici, trigger) come nel popup `Ctrl+click`.
+pub fn describe_table(r: &Reader, schema: Option<&str>, table: &str) -> Result<TableInfo, String> {
+    let schemas = r.schemas()?;
+    let schema = resolve_schema(&schemas, schema)?;
+    match r.branch(Branch::TableInfo { schema, table: table.to_string() })? {
+        Answer::Info(i) => Ok(*i),
+        _ => Err("risposta inattesa".into()),
     }
 }
 

@@ -5,7 +5,10 @@
 //! separazione fra stdout (dati) e stderr (messaggi ed errori). Le funzionalità di
 //! interrogazione arrivano con le sotto-feature della issue #9.
 
-use crate::boundary::system::sql::secret_key;
+use crate::boundary::system::sql::catalog;
+use crate::boundary::system::sql::{connect_string, secret_key};
+use crate::entity::sql_catalog::ObjKind;
+use crate::entity::sql_table_info::{self, ConsKind, TableInfo};
 use crate::entity::config::Config;
 use crate::entity::sql::{ColClass, Column, ResultSet, SqlConfig, SqlConnection};
 use crate::entity::sql_view;
@@ -28,6 +31,10 @@ pub enum Action {
     Version,
     ListConnections { all: bool, format: OutFormat },
     Query(QueryArgs),
+    /// `--connection NOME --tables [SCHEMA]`.
+    Tables { connection: String, schema: Option<String>, format: OutFormat, timeout: Option<u32> },
+    /// `--connection NOME --describe [SCHEMA.]TABELLA`.
+    Describe { connection: String, table: String, format: OutFormat, timeout: Option<u32> },
 }
 
 /// Da dove viene lo script di `--connection NOME --query / --file`.
@@ -165,7 +172,7 @@ Esempi:
 
 /// Opzioni e comandi riconosciuti da [`parse_args`]: ognuno deve comparire in [`HELP`] (test).
 /// Chi aggiunge un'opzione la mette qui e la descrive nell'aiuto.
-pub const OPTIONS: &[&str] = &["-h", "--help", "--version", "--list-connections", "--all", "--format", "--connection", "--query", "--file", "--max-rows", "--timeout", "--autocommit"];
+pub const OPTIONS: &[&str] = &["-h", "--help", "--version", "--list-connections", "--all", "--format", "--connection", "--query", "--file", "--max-rows", "--timeout", "--autocommit", "--tables", "--describe"];
 
 /// Analizza gli argomenti (senza il nome del programma) e restituisce il comando da eseguire.
 pub fn parse_args(args: &[String]) -> Result<Action, String> {
@@ -183,6 +190,8 @@ pub fn parse_args(args: &[String]) -> Result<Action, String> {
     let mut max_rows: Option<usize> = None;
     let mut timeout: Option<u32> = None;
     let mut autocommit = false;
+    let mut tables: Option<Option<String>> = None;
+    let mut describe: Option<String> = None;
     let mut i = 0;
     fn value<'a>(args: &'a [String], i: &mut usize, what: &str) -> Result<&'a str, String> {
         *i += 1;
@@ -200,6 +209,15 @@ pub fn parse_args(args: &[String]) -> Result<Action, String> {
                 let v = value(args, &mut i, "tabella, tsv, csv, json, markdown")?;
                 format = Some(OutFormat::parse(v).ok_or_else(|| format!("formato sconosciuto: {v} (usa tabella, tsv, csv, json o markdown)"))?);
             }
+            "--tables" => {
+                // Lo schema è facoltativo: se il prossimo argomento è un'opzione non è lo schema.
+                let schema = args.get(i + 1).filter(|n| !n.starts_with('-')).cloned();
+                if schema.is_some() {
+                    i += 1;
+                }
+                tables = Some(schema);
+            }
+            "--describe" => describe = Some(value(args, &mut i, "[schema.]tabella")?.to_string()),
             "--connection" => connection = Some(value(args, &mut i, "nome della connessione")?.to_string()),
             "--query" => query = Some(value(args, &mut i, "istruzione SQL, oppure - per lo standard input")?.to_string()),
             "--file" => file = Some(value(args, &mut i, "file SQL")?.to_string()),
@@ -234,14 +252,24 @@ pub fn parse_args(args: &[String]) -> Result<Action, String> {
         return Err("--all si usa con --list-connections".into());
     }
     let Some(connection) = connection else {
-        return Err(if query.is_some() || file.is_some() { "manca --connection NOME".into() } else { "manca il comando (per esempio --list-connections o --connection NOME --query \"SELECT 1\")".into() });
+        return Err(if query.is_some() || file.is_some() || tables.is_some() || describe.is_some() { "manca --connection NOME".into() } else { "manca il comando (per esempio --list-connections o --connection NOME --query \"SELECT 1\")".into() });
     };
+    let uses_script = query.is_some() || file.is_some();
+    if usize::from(uses_script) + usize::from(tables.is_some()) + usize::from(describe.is_some()) > 1 {
+        return Err("--query/--file, --tables e --describe non si usano insieme".into());
+    }
+    if let Some(schema) = tables {
+        return Ok(Action::Tables { connection, schema, format, timeout });
+    }
+    if let Some(table) = describe {
+        return Ok(Action::Describe { connection, table, format, timeout });
+    }
     let source = match (query, file) {
         (Some(_), Some(_)) => return Err("--query e --file non si usano insieme".into()),
         (Some(q), None) if q == "-" => ScriptSource::Stdin,
         (Some(q), None) => ScriptSource::Inline(q),
         (None, Some(f)) => ScriptSource::File(f),
-        (None, None) => return Err("con --connection serve uno script: --query \"SQL\", --query - o --file FILE".into()),
+        (None, None) => return Err("con --connection serve un comando: --query \"SQL\", --query -, --file FILE, --tables o --describe TABELLA".into()),
     };
     Ok(Action::Query(QueryArgs { connection, source, format, max_rows, timeout, autocommit }))
 }
@@ -292,6 +320,150 @@ pub fn connections_table(cfg: &SqlConfig, all: bool, reason: &dyn Fn(&SqlConnect
         columns.extend(["idonea", "motivo"]);
     }
     text_result(&columns, rows)
+}
+
+/// Tipo di una voce del catalogo per `--tables`.
+fn kind_label(k: ObjKind) -> &'static str {
+    match k {
+        ObjKind::Table => "tabella",
+        ObjKind::View => "vista",
+        ObjKind::MatView => "vista materializzata",
+        _ => "altro",
+    }
+}
+
+/// `schema.tabella` o `tabella`; con più punti lo schema è tutto fino all'ultimo.
+pub fn split_table(target: &str) -> (Option<&str>, &str) {
+    match target.trim().rsplit_once('.') {
+        Some((s, t)) if !s.is_empty() && !t.is_empty() => (Some(s), t),
+        _ => (None, target.trim()),
+    }
+}
+
+fn yn(v: Option<bool>) -> String {
+    match v {
+        Some(true) => "sì".into(),
+        Some(false) => "no".into(),
+        None => String::new(),
+    }
+}
+
+/// Struttura di una tabella: nel formato tabella come il popup `Ctrl+click`; negli altri una
+/// sezione per colonne, vincoli e indici (JSON: un oggetto con le tre liste).
+pub fn render_info(info: &TableInfo, format: OutFormat) -> String {
+    if format == OutFormat::Table {
+        let mut text = format!("{}\n", if info.schema.is_empty() { info.table.clone() } else { format!("{}.{}", info.schema, info.table) });
+        for l in sql_table_info::info_lines(info) {
+            text.push_str(&l.text);
+            text.push('\n');
+        }
+        return text;
+    }
+    let fk: Vec<&str> = info.constraints.as_ref().map(|v| v.iter().filter(|c| c.kind == ConsKind::Foreign).flat_map(|c| c.columns.iter().map(String::as_str)).collect()).unwrap_or_default();
+    let columns = text_result(
+        &["colonna", "tipo", "null", "default", "chiave"],
+        info.columns
+            .as_ref()
+            .map(|v| {
+                v.iter()
+                    .map(|c| {
+                        let mut keys = Vec::new();
+                        if c.pk {
+                            keys.push("PK");
+                        }
+                        if fk.contains(&c.name.as_str()) {
+                            keys.push("FK");
+                        }
+                        vec![c.name.clone(), c.type_name.clone(), yn(c.nullable), c.default.clone().unwrap_or_default(), keys.join(" ")]
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    );
+    let constraints = text_result(
+        &["vincolo", "tipo", "colonne", "riferimento"],
+        info.constraints
+            .as_ref()
+            .map(|v| {
+                v.iter()
+                    .map(|c| {
+                        let mut target = String::new();
+                        if c.kind == ConsKind::Foreign && !c.ref_table.is_empty() {
+                            target = if c.ref_schema.is_empty() { c.ref_table.clone() } else { format!("{}.{}", c.ref_schema, c.ref_table) };
+                            if !c.ref_columns.is_empty() {
+                                target.push_str(&format!(" ({})", c.ref_columns.join(", ")));
+                            }
+                        } else if !c.condition.is_empty() {
+                            target = c.condition.clone();
+                        }
+                        vec![c.name.clone(), c.kind.label().to_string(), c.columns.join(", "), target]
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    );
+    let indexes = text_result(
+        &["indice", "colonne", "unico"],
+        info.indexes.as_ref().map(|v| v.iter().map(|i| vec![i.name.clone(), i.columns.join(", "), yes_no(i.unique)]).collect()).unwrap_or_default(),
+    );
+    let parts = [("colonne", columns), ("vincoli", constraints), ("indici", indexes)];
+    let mut out = String::new();
+    if format == OutFormat::Json {
+        out.push_str("{\n");
+        for (k, (name, rs)) in parts.iter().enumerate() {
+            let body = render(rs, format);
+            let body = body.trim_end().replace('\n', "\n  ");
+            out.push_str(&format!("  \"{name}\": {body}{}\n", if k + 1 < parts.len() { "," } else { "" }));
+        }
+        out.push_str("}\n");
+    } else {
+        for (k, (name, rs)) in parts.iter().enumerate() {
+            if k > 0 {
+                out.push('\n');
+            }
+            out.push_str(&format!("# {name}\n"));
+            out.push_str(&render(rs, format));
+        }
+    }
+    out
+}
+
+/// Apre una connessione di sola lettura del catalogo e ne scrive il risultato (stdout) o l'errore.
+fn run_catalog<W: Write, E: Write>(name: &str, timeout: Option<u32>, env: &mut Env, err: &mut E, read: impl FnOnce(&catalog::Reader) -> Result<String, String>, out: &mut W) -> i32 {
+    let cfg = (env.cfg)();
+    let conn = match pick_connection(&cfg, name, env.reason) {
+        Ok(c) => c.clone(),
+        Err(m) => {
+            let _ = writeln!(err, "spritzer-sql: {m}");
+            return EXIT_NOT_ALLOWED;
+        }
+    };
+    let cs = match connect_string(&conn, || None) {
+        Ok(cs) => cs,
+        Err(e) => {
+            let _ = writeln!(err, "spritzer-sql: {}", e.message());
+            return EXIT_NOT_ALLOWED;
+        }
+    };
+    let secs = timeout.unwrap_or(cfg.timeout);
+    let secs = if secs == 0 { 120 } else { secs };
+    let reader = match catalog::Reader::open(conn.name.trim(), cs, std::time::Duration::from_secs(secs.into())) {
+        Ok(r) => r,
+        Err(m) => {
+            let _ = writeln!(err, "spritzer-sql: {m}");
+            return EXIT_SQL_ERROR;
+        }
+    };
+    match read(&reader) {
+        Ok(text) => {
+            let _ = out.write_all(text.as_bytes());
+            EXIT_OK
+        }
+        Err(m) => {
+            let _ = writeln!(err, "spritzer-sql: {m}");
+            EXIT_SQL_ERROR
+        }
+    }
 }
 
 /// Dipendenze del programma, sostituibili nei test.
@@ -434,6 +606,19 @@ pub fn run_with<W: Write, E: Write>(args: &[String], env: &mut Env, out: &mut W,
             EXIT_OK
         }
         Ok(Action::Query(q)) => run_query(&q, env, out, err),
+        Ok(Action::Tables { connection, schema, format, timeout }) => run_catalog(&connection, timeout, env, err, |r| {
+            let (schema, objects) = catalog::list_tables(r, schema.as_deref())?;
+            let rows = objects.iter().map(|o| vec![schema.clone(), o.name.clone(), kind_label(o.kind).to_string()]).collect();
+            Ok(render(&text_result(&["schema", "nome", "tipo"], rows), format))
+        }, out),
+        Ok(Action::Describe { connection, table, format, timeout }) => run_catalog(&connection, timeout, env, err, |r| {
+            let (schema, name) = split_table(&table);
+            let info = catalog::describe_table(r, schema, name)?;
+            if info.columns.as_ref().is_ok_and(Vec::is_empty) {
+                return Err(format!("tabella \"{table}\" non trovata (o non visibile con questo utente)"));
+            }
+            Ok(render_info(&info, format))
+        }, out),
         Err(message) => {
             let _ = writeln!(err, "spritzer-sql: {message}");
             let _ = writeln!(err, "Prova \"spritzer-sql --help\" per l'elenco dei comandi e delle opzioni.");
@@ -764,5 +949,82 @@ mod tests {
         let db = Db::new("empty", false);
         let (code, _, err) = db.run(&["--connection", "Prova", "--query", "  "], "");
         assert_eq!(code, EXIT_BAD_ARGS, "{err}");
+    }
+
+    #[test]
+    fn catalog_parsing() {
+        let q = |items: &[&str]| parse_args(&args(items));
+        assert!(matches!(q(&["--connection", "X", "--tables"]), Ok(Action::Tables { schema: None, .. })));
+        assert!(matches!(q(&["--connection", "X", "--tables", "main", "--format", "json"]), Ok(Action::Tables { schema: Some(s), format: OutFormat::Json, .. }) if s == "main"));
+        assert!(matches!(q(&["--connection", "X", "--tables", "--format", "csv"]), Ok(Action::Tables { schema: None, format: OutFormat::Csv, .. })));
+        assert!(matches!(q(&["--connection", "X", "--describe", "dbo.clienti"]), Ok(Action::Describe { table, .. }) if table == "dbo.clienti"));
+        for bad in [&["--connection", "X", "--describe"][..], &["--tables"][..], &["--connection", "X", "--tables", "--query", "a"][..], &["--connection", "X", "--describe", "t", "--tables"][..]] {
+            assert!(q(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(split_table("dbo.clienti"), (Some("dbo"), "clienti"));
+        assert_eq!(split_table("clienti"), (None, "clienti"));
+        assert_eq!(split_table("db.sch.t"), (Some("db.sch"), "t"));
+    }
+
+    fn catalog_db(tag: &str) -> Db {
+        let db = Db::new(tag, false);
+        rusqlite::Connection::open(&db.file)
+            .unwrap()
+            .execute_batch("CREATE TABLE clienti(id INTEGER PRIMARY KEY, nome TEXT NOT NULL, citta TEXT DEFAULT 'Roma'); CREATE INDEX ix_citta ON clienti(citta); CREATE TABLE ordini(id INTEGER PRIMARY KEY, cliente_id INTEGER REFERENCES clienti(id), tot REAL); CREATE VIEW v_ordini AS SELECT * FROM ordini;")
+            .unwrap();
+        db
+    }
+
+    #[test]
+    fn tables_lists_tables_and_views() {
+        let db = catalog_db("tables");
+        let (code, out, err) = db.run(&["--connection", "prova", "--tables", "--format", "tsv"], "");
+        assert_eq!(code, EXIT_OK, "{err}");
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines[0], "schema\tnome\ttipo");
+        let body = out.replace('\r', "");
+        for expected in ["main\tclienti\ttabella", "main\tordini\ttabella", "main\tt\ttabella", "main\tv_ordini\tvista"] {
+            assert!(body.contains(expected), "{expected} in {body}");
+        }
+        let (code, out, _) = db.run(&["--connection", "prova", "--tables", "MAIN"], "");
+        assert_eq!(code, EXIT_OK);
+        assert!(out.contains("v_ordini") && out.starts_with('┌'), "{out}");
+        let (code, _, err) = db.run(&["--connection", "prova", "--tables", "inesistente"], "");
+        assert_eq!(code, EXIT_SQL_ERROR);
+        assert!(err.contains("schema") && err.contains("main"), "{err}");
+    }
+
+    #[test]
+    fn describe_shows_columns_constraints_and_indexes() {
+        let db = catalog_db("describe");
+        let (code, out, err) = db.run(&["--connection", "prova", "--describe", "ordini"], "");
+        assert_eq!(code, EXIT_OK, "{err}");
+        assert!(out.contains("Colonne (3)") && out.contains("PK") && out.contains("FK") && out.contains("FOREIGN KEY"), "{out}");
+        assert!(out.contains("→ clienti"), "{out}");
+        let (code, out, _) = db.run(&["--connection", "prova", "--describe", "main.clienti", "--format", "tsv"], "");
+        assert_eq!(code, EXIT_OK);
+        let body = out.replace('\r', "");
+        assert!(body.contains("# colonne\ncolonna\ttipo\tnull\tdefault\tchiave\n"), "{body}");
+        assert!(body.contains("nome\tTEXT\tno\t\t") && body.contains("citta\tTEXT\tsì\t'Roma'\t"), "{body}");
+        assert!(body.contains("id\tINTEGER") && body.contains("\tPK"), "{body}");
+        assert!(body.contains("# indici") && body.contains("ix_citta\tcitta\tno"), "{body}");
+        let (_, json, _) = db.run(&["--connection", "prova", "--describe", "clienti", "--format", "json"], "");
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_else(|e| panic!("{e}: {json}"));
+        assert_eq!(v["colonne"].as_array().unwrap().len(), 3);
+        assert_eq!(v["indici"][0]["indice"], "ix_citta");
+        let (_, md, _) = db.run(&["--connection", "prova", "--describe", "clienti", "--format", "markdown"], "");
+        assert!(md.contains("# colonne\n| colonna | tipo |"), "{md}");
+    }
+
+    #[test]
+    fn describe_missing_table_and_ineligible_connection() {
+        let db = catalog_db("missing");
+        let (code, out, err) = db.run(&["--connection", "prova", "--describe", "manca"], "");
+        assert_eq!(code, EXIT_SQL_ERROR);
+        assert!(out.is_empty());
+        assert!(err.contains("manca") && err.contains("non trovata"), "{err}");
+        let (code, _, err) = db.run(&["--connection", "spenta", "--tables"], "");
+        assert_eq!(code, EXIT_NOT_ALLOWED);
+        assert!(err.contains("mai provata"), "{err}");
     }
 }
