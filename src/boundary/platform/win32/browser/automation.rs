@@ -17,7 +17,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, CoTaskMemPWSTR};
 
 use super::{
-    Browser, CMD_TX, CONSOLE_ERRORS, Command, LOADING, notify, open, save_shot, send, status_text,
+    Browser, CONSOLE_ERRORS, Command, LOADING, notify, save_shot, start_or_send, status_text,
 };
 
 /// Contenuti MCP (`{"type":"text"}` / `{"type":"image"}`) o messaggio d'errore.
@@ -45,11 +45,10 @@ fn arg_bool(args: &Value, k: &str, default: bool) -> bool {
     args.get(k).and_then(Value::as_bool).unwrap_or(default)
 }
 
-/// Avvia il browser (su about:blank) se non è ancora partito.
-fn ensure_running() {
-    if CMD_TX.lock().unwrap().is_none() {
-        open("about:blank", "");
-    }
+/// Esegue `cmd` sul thread del browser, avviandolo (su about:blank) se non c'è o è stato
+/// chiuso: il comando va al browser in vita o a quello appena avviato, mai perso fra i due.
+fn run_ensuring_browser(cmd: Command) {
+    start_or_send("about:blank", Some(cmd), true);
 }
 
 /// Esegue `f` sul thread del browser e aspetta che chiami `done` (al massimo `timeout`).
@@ -57,9 +56,8 @@ fn on_browser<F>(timeout: Duration, f: F) -> Result<Value, String>
 where
     F: FnOnce(&mut Browser, Sender<Result<Value, String>>) + Send + 'static,
 {
-    ensure_running();
     let (tx, rx) = mpsc::channel();
-    send(Command::Run(Box::new(move |b: &mut Browser| f(b, tx))));
+    run_ensuring_browser(Command::Run(Box::new(move |b: &mut Browser| f(b, tx))));
     rx.recv_timeout(timeout).map_err(|_| "il browser non ha risposto in tempo".to_string())?
 }
 
@@ -146,14 +144,14 @@ fn snapshot_text(with_text: bool) -> Result<String, String> {
 /// (avviarlo su about:blank e poi navigare farebbe scattare l'attesa sulla pagina vuota).
 fn navigate_and_wait(what: &str, first_url: Option<String>, f: impl FnOnce(&mut Browser) + Send + 'static) -> ToolResult {
     let (tx, rx) = mpsc::channel();
-    let start_fresh = first_url.is_some() && CMD_TX.lock().unwrap().is_none();
-    if !start_fresh {
-        ensure_running();
-    }
     NAV_WAITERS.lock().unwrap().push(tx);
+    let cmd = Command::Run(Box::new(f));
     match first_url {
-        Some(url) if start_fresh => open(&url, ""),
-        _ => send(Command::Run(Box::new(f))),
+        // Avviato apposta su `url`: la navigazione iniziale è già quella attesa, `f` non serve.
+        Some(url) => {
+            start_or_send(&url, Some(cmd), false);
+        }
+        None => run_ensuring_browser(cmd),
     }
     match rx.recv_timeout(Duration::from_secs(30)) {
         Ok((true, _)) => {}

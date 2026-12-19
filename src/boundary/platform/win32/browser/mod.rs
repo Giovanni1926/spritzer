@@ -11,15 +11,20 @@
 //! Windows 10), colori del tema (`mantle` per le barre, `surface` per hover/attivo, `muted` per
 //! il testo secondario, `accent` per focus e stato), misure in DIP scalate col DPI del monitor.
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{LazyLock, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
+    BrowserProcessExitedEventHandler,
     CallDevToolsProtocolMethodCompletedHandler, CoTaskMemPWSTR,
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
     DevToolsProtocolEventReceivedEventHandler, ExecuteScriptCompletedHandler,
@@ -86,7 +91,12 @@ const G_CLOSE: &str = "\u{E711}";
 const OVERLAY_JS: &str = include_str!("overlay.js");
 const CONSOLE_JS: &str = include_str!("console.js");
 
-static CMD_TX: Mutex<Option<Sender<Command>>> = Mutex::new(None);
+/// Canale dei comandi del thread del browser in vita (vuoto = nessun browser o browser in
+/// chiusura: il prossimo comando ne avvia uno nuovo).
+static CMD_TX: Mutex<CmdSlot<Command>> = Mutex::new(CmdSlot::new());
+/// Thread del browser avviato per ultimo: quello nuovo aspetta che finisca di chiudersi
+/// (finestra distrutta, processi WebView2 usciti) prima di creare la sua WebView.
+static LAST_THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 static THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static OPEN: AtomicBool = AtomicBool::new(false);
 static NOTES: LazyLock<Mutex<HashMap<String, Vec<Note>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -127,6 +137,51 @@ static TOOL_TIP: Mutex<Option<ToolTip>> = Mutex::new(None);
 /// Pulsante della barra per il tooltip: (x, y, w, h) in pixel fisici della finestra ospite e
 /// testo italiano da tradurre.
 pub type ToolTip = ((i32, i32, i32, i32), &'static str);
+
+/// Canale verso il thread del browser con la sua generazione. Ogni avvio ne apre uno nuovo; la
+/// chiusura (✕ del browser) lo svuota subito, così i comandi che arrivano durante o dopo vanno a
+/// un thread nuovo invece di perdersi in quello che sta uscendo. Un thread svuota solo il canale
+/// della propria generazione, mai quello di un browser riaperto nel frattempo.
+struct CmdSlot<T> {
+    generation: u64,
+    tx: Option<Sender<T>>,
+}
+
+impl<T> CmdSlot<T> {
+    const fn new() -> Self {
+        Self { generation: 0, tx: None }
+    }
+
+    fn is_running(&self) -> bool {
+        self.tx.is_some()
+    }
+
+    /// Apre un canale nuovo se non ce n'è uno: generazione e ricevitore per il thread da avviare.
+    /// `None` se un browser è già in vita.
+    fn start(&mut self) -> Option<(u64, Receiver<T>)> {
+        if self.tx.is_some() {
+            return None;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.generation += 1;
+        self.tx = Some(tx);
+        Some((self.generation, rx))
+    }
+
+    /// Chiude il canale della generazione `generation` (se è ancora quello corrente).
+    fn stop(&mut self, generation: u64) -> bool {
+        if self.generation != generation || self.tx.is_none() {
+            return false;
+        }
+        self.tx = None;
+        true
+    }
+
+    /// Manda un comando al thread in vita; false se non c'è (comando scartato).
+    fn send(&self, cmd: T) -> bool {
+        self.tx.as_ref().is_some_and(|tx| tx.send(cmd).is_ok())
+    }
+}
 
 enum Command {
     Navigate(String),
@@ -271,23 +326,51 @@ fn on_navigation_completed(webview: &ICoreWebView2, ok: bool, status: COREWEBVIE
 /// Apre (o riapre) il browser di debug e naviga su `url`. `cwd` è riservato a usi futuri
 /// (es. cartella del profilo WebView2) e per ora è ignorato.
 pub fn open(url: &str, _cwd: &str) {
-    let url = url.to_string();
-    let mut guard = CMD_TX.lock().unwrap();
-    if guard.is_none() {
-        let (tx, rx) = mpsc::channel();
-        *guard = Some(tx);
-        drop(guard);
-        // OPEN diventa true quando la finestra si mostra davvero (`Browser::show`), che avvisa l'app.
-        let _ = std::thread::Builder::new().name("spritzer-browser".into()).spawn(move || {
-            run_browser_thread(rx, url);
-            OPEN.store(false, Ordering::SeqCst);
-            *CMD_TX.lock().unwrap() = None;
-            notify();
-        });
-        return;
+    start_or_send(url, Some(Command::Navigate(url.to_string())), false);
+}
+
+/// true se c'è un thread del browser in vita (anche con la finestra nascosta o ridotta a icona).
+fn is_running() -> bool {
+    CMD_TX.lock().unwrap().is_running()
+}
+
+/// Se il browser non c'è (mai aperto, o chiuso col ✕) avvia un thread nuovo su `start_url`;
+/// altrimenti gli manda `cmd`. Con `queue_on_start` il comando va anche al thread appena
+/// avviato (strumenti MCP che devono girare comunque). Decisione e invio avvengono sotto lo
+/// stesso lock, quindi un comando non si perde mai fra un browser che si chiude e uno nuovo.
+/// Restituisce true se ha avviato un thread.
+fn start_or_send(start_url: &str, cmd: Option<Command>, queue_on_start: bool) -> bool {
+    let mut slot = CMD_TX.lock().unwrap();
+    let Some((generation, rx)) = slot.start() else {
+        if let Some(cmd) = cmd {
+            send_locked(&slot, cmd);
+        }
+        return false;
+    };
+    if queue_on_start && let Some(cmd) = cmd {
+        slot.send(cmd);
     }
-    drop(guard);
-    send(Command::Navigate(url));
+    let url = start_url.to_string();
+    let previous = LAST_THREAD.lock().unwrap().take();
+    // OPEN diventa true quando la finestra si mostra davvero (`Browser::show`), che avvisa l'app.
+    let spawned = std::thread::Builder::new().name("spritzer-browser".into()).spawn(move || {
+        // Il browser chiuso prima finisce di uscire (finestra, controller, processi WebView2):
+        // così i due thread non si contendono lo stato condiviso né la cartella del profilo.
+        if let Some(previous) = previous {
+            let _ = previous.join();
+        }
+        run_browser_thread(rx, url, generation);
+        CMD_TX.lock().unwrap().stop(generation);
+        OPEN.store(false, Ordering::SeqCst);
+        notify();
+    });
+    match spawned {
+        Ok(handle) => *LAST_THREAD.lock().unwrap() = Some(handle),
+        Err(_) => {
+            slot.stop(generation);
+        }
+    }
+    true
 }
 
 /// true se la finestra del browser è attualmente visibile.
@@ -553,7 +636,7 @@ pub fn resolve_note(id: &str, solution: &str) -> Result<String, String> {
     notify();
     let id_js = serde_json::to_string(id).unwrap_or_default();
     let sol_js = serde_json::to_string(solution).unwrap_or_default();
-    if CMD_TX.lock().unwrap().is_some() {
+    if is_running() {
         send(Command::Run(Box::new(move |b: &mut Browser| {
             b.exec(&format!("window.__spritzer && window.__spritzer.onResolved && window.__spritzer.onResolved({id_js}, {sol_js})"));
             push_export(&b.webview);
@@ -614,10 +697,15 @@ fn push_console_error(msg: String) {
     notify();
 }
 
+/// Manda un comando al browser in vita; se non c'è (mai aperto o chiuso) il comando si scarta.
 fn send(cmd: Command) {
-    let guard = CMD_TX.lock().unwrap();
-    if let Some(tx) = guard.as_ref() {
-        let _ = tx.send(cmd);
+    send_locked(&CMD_TX.lock().unwrap(), cmd);
+}
+
+fn send_locked(slot: &CmdSlot<Command>, cmd: Command) {
+    if slot.send(cmd) {
+        // Sveglia il ciclo dei messaggi. Se il thread nuovo sta ancora aspettando quello vecchio,
+        // THREAD_ID è del vecchio (o 0): il comando resta nel canale e si esegue all'avvio.
         let tid = THREAD_ID.load(Ordering::SeqCst);
         if tid != 0 {
             unsafe {
@@ -1140,6 +1228,9 @@ document.getElementById('r').onclick=go;
 
 struct Browser {
     hwnd: HWND,
+    /// Generazione del canale dei comandi di questo thread (vedi [`CmdSlot`]).
+    generation: u64,
+    environment: ICoreWebView2Environment,
     controller: ICoreWebView2Controller,
     webview: ICoreWebView2,
     theme: Theme,
@@ -1159,6 +1250,8 @@ struct Browser {
     can_fwd: bool,
     cdp_receivers: Vec<ICoreWebView2DevToolsProtocolEventReceiver>,
     cdp_tokens: Vec<i64>,
+    /// Chiusura chiesta (✕): i comandi rimasti nel canale non si eseguono più.
+    closing: bool,
 }
 
 impl Browser {
@@ -1369,12 +1462,23 @@ impl Browser {
         }
     }
 
-    fn hide(&self) {
+    /// Chiude il browser (✕ della barra o della finestra): sparisce subito, l'app riprende lo
+    /// spazio e il thread esce dal ciclo dei messaggi, dove `run_browser_thread` chiude
+    /// controller, finestra e processi WebView2. Il canale dei comandi si svuota adesso, così un
+    /// `open` che arriva da qui in poi avvia un browser nuovo. Ridotto a icona o coperto il
+    /// browser non passa di qui (WM_SIZE spegne solo la WebView).
+    fn close(&mut self) {
+        if self.closing {
+            return;
+        }
+        self.closing = true;
+        CMD_TX.lock().unwrap().stop(self.generation);
         self.set_tool_tip(None);
         self.set_visible(false);
         unsafe { let _ = ShowWindow(self.hwnd, SW_HIDE); }
         OPEN.store(false, Ordering::SeqCst);
         notify();
+        unsafe { PostQuitMessage(0) };
     }
 
     /// Porta il pannello nella posizione decisa dall'app (e aggiorna la scala se il DPI è cambiato).
@@ -1802,7 +1906,7 @@ impl Browser {
                                 self.focus_page();
                             }
                             Tool::Errors => self.toggle_panel(),
-                            Tool::Close => self.hide(),
+                            Tool::Close => self.close(),
                         }
                     }
                     Some(Hit::Addr) => {
@@ -1940,7 +2044,7 @@ impl Browser {
                 None
             }
             WM_CLOSE => {
-                self.hide();
+                self.close();
                 Some(LRESULT(0))
             }
             _ => None,
@@ -1948,20 +2052,22 @@ impl Browser {
     }
 }
 
-fn run_browser_thread(rx: Receiver<Command>, initial_url: String) {
+fn run_browser_thread(rx: Receiver<Command>, initial_url: String, generation: u64) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
     THREAD_ID.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
 
-    let Some(mut browser) = Browser::create(initial_url) else {
+    let Some(mut browser) = Browser::create(initial_url, generation) else {
         THREAD_ID.store(0, Ordering::SeqCst);
         return;
     };
 
     let mut msg = MSG::default();
     loop {
-        while let Ok(cmd) = rx.try_recv() {
+        while !browser.closing
+            && let Ok(cmd) = rx.try_recv()
+        {
             browser.command(cmd);
         }
         if browser.panel_open && CONSOLE_DIRTY.load(Ordering::SeqCst) {
@@ -1988,20 +2094,96 @@ fn run_browser_thread(rx: Receiver<Command>, initial_url: String) {
         }
     }
 
+    // Chiusura: anche se il ciclo è finito per un WM_QUIT non nostro, i comandi da qui in poi
+    // vanno a un browser nuovo. Quelli rimasti nel canale si scartano (gli strumenti MCP in
+    // attesa ricevono subito un errore: il loro canale di risposta si chiude).
+    CMD_TX.lock().unwrap().stop(browser.generation);
+    drop(rx);
     BROWSER_HWND.store(0, Ordering::SeqCst);
     THREAD_ID.store(0, Ordering::SeqCst);
+    *TOOL_TIP.lock().unwrap() = None;
+    let environment = browser.environment.clone();
+    // L'evento si registra prima di chiudere, per non perderlo.
+    let exited = watch_browser_exit(&environment);
     unsafe {
         SetWindowLongPtrW(browser.hwnd, GWLP_USERDATA, 0);
+        // Chiude la WebView (e la finestra DevTools): con l'ultima WebView dell'environment
+        // escono anche i processi msedgewebview2 del profilo.
         let _ = browser.controller.Close();
         let _ = DestroyWindow(browser.hwnd);
     }
     delete_font(&mut browser.font);
     delete_font(&mut browser.font_bold);
     delete_font(&mut browser.icon_font);
+    drop(browser);
+    if let Some(exited) = exited {
+        pump_until(Duration::from_secs(3), || exited.get());
+    }
+    drop(environment);
+}
+
+/// Segnala quando i processi WebView2 dell'environment sono usciti (`BrowserProcessExited`).
+/// `None` se il runtime è troppo vecchio per l'evento.
+fn watch_browser_exit(environment: &ICoreWebView2Environment) -> Option<Rc<Cell<bool>>> {
+    let env5 = environment.cast::<ICoreWebView2Environment5>().ok()?;
+    let flag = Rc::new(Cell::new(false));
+    let seen = flag.clone();
+    let mut token = 0i64;
+    unsafe {
+        env5.add_BrowserProcessExited(
+            &BrowserProcessExitedEventHandler::create(Box::new(move |_env, _args| {
+                seen.set(true);
+                Ok(())
+            })),
+            &mut token,
+        )
+        .ok()?;
+    }
+    Some(flag)
+}
+
+/// Smaltisce i messaggi del thread (gli eventi WebView2 arrivano da lì) finché `done` non è
+/// vero o scade `max`.
+fn pump_until(max: Duration, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + max;
+    let mut msg = MSG::default();
+    while !done() && Instant::now() < deadline {
+        unsafe {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+/// Ripete `f` finché riesce, al massimo `attempts` volte con `pause` fra un tentativo e l'altro.
+fn retry<T>(attempts: u32, pause: Duration, mut f: impl FnMut() -> Option<T>) -> Option<T> {
+    for i in 0..attempts {
+        if let Some(v) = f() {
+            return Some(v);
+        }
+        if i + 1 < attempts {
+            std::thread::sleep(pause);
+        }
+    }
+    None
+}
+
+/// Environment e controller della WebView. Se il browser appena chiuso sta ancora uscendo
+/// (processi del profilo non ancora terminati) la creazione può fallire: si riprova per qualche
+/// centinaio di ms.
+fn create_webview(hwnd: HWND) -> Option<(ICoreWebView2Environment, ICoreWebView2Controller)> {
+    retry(8, Duration::from_millis(150), || {
+        let environment = create_environment()?;
+        let controller = create_controller(&environment, hwnd)?;
+        Some((environment, controller))
+    })
 }
 
 impl Browser {
-    fn create(initial_url: String) -> Option<Box<Browser>> {
+    fn create(initial_url: String, generation: u64) -> Option<Box<Browser>> {
         unsafe {
             let inst = GetModuleHandleW(None).ok().map(|h| HINSTANCE(h.0))?;
             register_class(inst);
@@ -2048,12 +2230,16 @@ impl Browser {
                 let _ = SetWindowPos(hwnd, None, 0, 0, (1200.0 * scale) as i32, (800.0 * scale) as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
 
-            let environment = create_environment()?;
-            let controller = create_controller(&environment, hwnd)?;
+            let Some((environment, controller)) = create_webview(hwnd) else {
+                let _ = DestroyWindow(hwnd);
+                return None;
+            };
             let webview = controller.CoreWebView2().ok()?;
 
             let mut browser = Box::new(Browser {
                 hwnd,
+                generation,
+                environment,
                 controller,
                 webview,
                 theme: theme(),
@@ -2072,6 +2258,7 @@ impl Browser {
                 can_fwd: false,
                 cdp_receivers: Vec::new(),
                 cdp_tokens: Vec::new(),
+                closing: false,
             });
             browser.rebuild_fonts();
             let ptr: *mut Browser = &mut *browser;
@@ -2433,6 +2620,66 @@ fn create_controller(environment: &ICoreWebView2Environment, hwnd: HWND) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slot_starts_once_and_routes_commands_to_the_running_thread() {
+        let mut slot = CmdSlot::<u32>::new();
+        assert!(!slot.is_running());
+        assert!(!slot.send(1), "senza browser il comando si scarta");
+        let (generation, rx) = slot.start().expect("primo avvio");
+        assert!(slot.is_running());
+        assert!(slot.start().is_none(), "con un browser in vita non se ne avvia un altro");
+        assert!(slot.send(7));
+        assert_eq!(rx.try_recv().ok(), Some(7));
+        assert!(slot.stop(generation));
+        assert!(!slot.is_running());
+        assert!(!slot.stop(generation), "chiudere due volte non fa nulla");
+    }
+
+    #[test]
+    fn command_during_close_goes_to_a_new_thread() {
+        let mut slot = CmdSlot::<&str>::new();
+        let (old_gen, old_rx) = slot.start().unwrap();
+        // ✕: il canale si svuota all'inizio della chiusura, mentre il vecchio thread esce.
+        assert!(slot.stop(old_gen));
+        assert!(!slot.send("perso"), "dopo la chiusura il vecchio thread non riceve più nulla");
+        // Un `open` che arriva adesso avvia un thread nuovo (start_or_send) e il comando ci arriva.
+        let (new_gen, new_rx) = slot.start().expect("riapertura dopo la chiusura");
+        assert_ne!(new_gen, old_gen);
+        assert!(slot.send("naviga"));
+        assert_eq!(new_rx.try_recv().ok(), Some("naviga"));
+        assert!(old_rx.try_recv().is_err());
+        // Il vecchio thread, finendo, prova a svuotare il canale della sua generazione: non deve
+        // toccare quello del browser riaperto.
+        assert!(!slot.stop(old_gen));
+        assert!(slot.is_running());
+        assert!(slot.send("ancora"));
+        assert_eq!(new_rx.try_recv().ok(), Some("ancora"));
+    }
+
+    #[test]
+    fn closed_channel_disconnects_the_old_receiver() {
+        let mut slot = CmdSlot::<u8>::new();
+        let (generation, rx) = slot.start().unwrap();
+        slot.stop(generation);
+        assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
+
+    #[test]
+    fn retry_stops_at_first_success_and_gives_up_after_the_attempts() {
+        let mut calls = 0;
+        let got = retry(5, Duration::ZERO, || {
+            calls += 1;
+            (calls == 3).then_some(calls)
+        });
+        assert_eq!((got, calls), (Some(3), 3));
+        let mut calls = 0;
+        let none: Option<()> = retry(4, Duration::ZERO, || {
+            calls += 1;
+            None
+        });
+        assert_eq!((none, calls), (None, 4));
+    }
 
     #[test]
     fn address_without_scheme_gets_http_for_local_hosts() {
