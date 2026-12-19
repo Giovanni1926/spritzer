@@ -23,6 +23,14 @@
       "agent": "feature-design",
       "model": "claude-agent/opus",
       "template": "Carica la skill `create-update-features` con il tool `skill` e seguila per questa richiesta: $ARGUMENTS"
+    },
+    "implementa-feature": {
+      "description": "Implementa le feature di Spritzer pianificate su GitHub (skill implements-features)",
+      "template": "Carica la skill `implements-features` con il tool `skill` e seguila per questa richiesta: $ARGUMENTS"
+    },
+    "recensisci-feature": {
+      "description": "Recensisce in interfaccia le feature di Spritzer in stato In review (skill review-features)",
+      "template": "Carica la skill `review-features` con il tool `skill` e seguila per questa richiesta: $ARGUMENTS"
     }
   }
 }
