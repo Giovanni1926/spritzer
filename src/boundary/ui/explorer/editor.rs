@@ -12,7 +12,7 @@
 use crate::entity::text::buffer::{Buffer, Kind as EditKind, Pos, TAB, char_cols, col_at, vcol};
 use super::api_form::ApiForm;
 use super::sql_panel::{self, SqlPanel};
-use super::preview::Preview;
+use super::preview::{Follow, Preview};
 use crate::entity::text::search::{MAX_MATCHES, Opts, Searcher};
 use crate::entity::text::syntax::{self, Lang, State};
 use crate::entity::text::encoding::{self, Encoding};
@@ -1392,9 +1392,13 @@ impl Editor {
     }
 
     /// Fine della pressione: un click su un link esterno lo apre nel browser predefinito.
-    pub fn preview_mouse_up(&mut self) {
-        if let Some(url) = self.preview.as_mut().and_then(Preview::mouse_up) {
-            crate::boundary::platform::browser::open_external(&url);
+    pub fn preview_mouse_up(&mut self) -> Option<crate::entity::text::md_link::LocalTarget> {
+        match self.preview.as_mut().and_then(Preview::mouse_up)? {
+            Follow::Url(url) => {
+                crate::boundary::platform::browser::open_external(&url);
+                None
+            }
+            Follow::Local(t) => Some(t),
         }
     }
 
