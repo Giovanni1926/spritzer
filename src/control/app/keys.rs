@@ -84,6 +84,9 @@ impl App {
         if self.key_editor(vk, chord) {
             return true;
         }
+        if self.welcome_key(vk) {
+            return true;
+        }
         if let Some(eaten) = self.key_prefix(chord) {
             return eaten;
         }
