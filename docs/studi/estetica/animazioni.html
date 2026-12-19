@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Restyle: micro-animazioni (fotogrammi)</title>
+<link rel="stylesheet" href="mockup.css">
+<script src="temi.js"></script>
+<script src="stile.js"></script>
+<style>
+  body { width: 820px; padding: 12px 16px; background: var(--canvas); }
+  h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); margin: 14px 0 6px; }
+  h2:first-child { margin-top: 0; }
+  .nota { color: var(--muted); font-size: 11px; margin-left: 8px; text-transform: none; font-weight: 400; }
+  .fila { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  .fot { position: relative; height: 110px; background: var(--pane); border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+  .fot.basso { height: 44px; background: var(--chrome); }
+  .ms { position: absolute; right: 6px; bottom: 4px; font: 10px var(--mono); color: var(--muted); }
+  .curva { margin-top: 6px; color: var(--muted); font-size: 11px; }
+</style>
+</head>
+<body>
+<h2>Apertura di menu e popup <span class="nota">120 ms · opacità 0→1 e 4 DIP verso l'alto→0 · chiusura istantanea</span></h2>
+<div class="fila" id="menu"></div>
+<h2>Sfondo sotto il mouse <span class="nota">120 ms · alfa del tono hover 0→1 (in uscita 1→0)</span></h2>
+<div class="fila" id="hover"></div>
+<h2>Cambio di stato dell'agente <span class="nota">120 ms · colore di pallino e barretta mescolato con <code>mix</code></span></h2>
+<div class="fila" id="stato"></div>
+<div class="curva">Curva: ease-out cubica, p = 1 − (1 − t)³ con t = trascorso / 120 ms. Fotogrammi ogni 30 ms (il timer dei fotogrammi gira a 16 ms solo mentre un'animazione è in corso). Con «Effetti di animazione» di Windows spento (<code>SPI_GETCLIENTAREAANIMATION</code>) si salta subito all'ultimo fotogramma.</div>
+<script>
+  const S = window.Stile;
+  const t = S.tema(S.parametro('tema'));
+  const o = S.toni(t);
+  const ease = (x) => 1 - Math.pow(1 - x, 3);
+  const MS = [0, 30, 60, 90, 120];
+  const add = (id, html) => {
+    const el = document.createElement('div');
+    el.innerHTML = html;
+    document.getElementById(id).appendChild(el.firstElementChild);
+  };
+  for (const ms of MS) {
+    const p = ease(ms / 120);
+    add('menu', `<div class="fot"><div class="popup" style="left:10px;top:${10 + 4 * (1 - p)}px;width:130px;opacity:${p.toFixed(2)}">
+      <div class="voce">Split verticale</div><div class="voce hover">Split orizzontale</div><div class="voce">Zoom</div></div>
+      <span class="ms">${ms} ms · ${(p * 100).toFixed(0)}%</span></div>`);
+    add('hover', `<div class="fot basso"><div class="riga" style="margin:10px 6px;background:${S.rgba(o.hoverChrome, p)}"><span class="chev">&#xE970;</span>queries</div>
+      <span class="ms">${ms} ms</span></div>`);
+    const c = S.hex(S.mix(t.warn, t.ok, p));
+    add('stato', `<div class="fot" style="height:60px;border-top:2px solid ${c}"><div class="intest"><span class="dot" style="background:${c}"></span><span class="nome">claude-code</span></div>
+      <span class="ms">${ms} ms</span></div>`);
+  }
+</script>
+</body>
+</html>

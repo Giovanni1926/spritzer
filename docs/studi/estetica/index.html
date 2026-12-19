@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Restyle di Spritzer: prima e dopo</title>
+<style>
+  body { margin: 0; padding: 16px 24px 40px; background: #1b1b1f; color: #e6e6e6; font: 13px/1.5 'Segoe UI', sans-serif; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+  h2 { font-size: 14px; font-weight: 600; margin: 28px 0 8px; }
+  p { margin: 0 0 8px; color: #aaa; max-width: 1100px; }
+  .coppia { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .coppia.tre { grid-template-columns: 1fr 1fr 1fr; }
+  figure { margin: 0; }
+  figcaption { color: #aaa; font-size: 12px; margin-bottom: 4px; }
+  img { width: 100%; display: block; border: 1px solid #333; border-radius: 4px; }
+  a { color: #8ab4f8; }
+</style>
+</head>
+<body>
+<h1>Restyle leggero di Spritzer: prima e dopo</h1>
+<p>Prima: screenshot dell'app di oggi (<code>site/assets/shots/it</code>, Catppuccin Mocha). Dopo: mockup HTML/CSS con gli stessi colori del tema e le misure in DIP proposte, fotografati con Edge headless da <code>genera-mockup.ps1</code>. Valori e motivazioni in <a href="../STUDIO-ESTETICA.md">STUDIO-ESTETICA.md</a>.</p>
+
+<h2>Finestra: barra del titolo con le tab, colonne, pane con stato</h2>
+<div class="coppia">
+  <figure><figcaption>Prima</figcaption><img src="../../../site/assets/shots/it/agents.webp" alt=""></figure>
+  <figure><figcaption>Dopo · Catppuccin Mocha</figcaption><img src="png/finestra-mocha.png" alt=""></figure>
+</div>
+<div class="coppia" style="margin-top:12px">
+  <figure><figcaption>Dopo · Catppuccin Latte</figcaption><img src="png/finestra-latte.png" alt=""></figure>
+  <figure><figcaption>Dopo · Darcula</figcaption><img src="png/finestra-darcula.png" alt=""></figure>
+</div>
+
+<h2>Cerca file: modale arrotondata con ombra</h2>
+<div class="coppia">
+  <figure><figcaption>Prima</figcaption><img src="../../../site/assets/shots/it/find-file.webp" alt=""></figure>
+  <figure><figcaption>Dopo · Catppuccin Mocha</figcaption><img src="png/cerca-mocha.png" alt=""></figure>
+</div>
+<div class="coppia" style="margin-top:12px">
+  <figure><figcaption>Dopo · Catppuccin Latte</figcaption><img src="png/cerca-latte.png" alt=""></figure>
+  <figure><figcaption>Dopo · Darcula</figcaption><img src="png/cerca-darcula.png" alt=""></figure>
+</div>
+
+<h2>Impostazioni: pannelli interni</h2>
+<div class="coppia">
+  <figure><figcaption>Prima</figcaption><img src="../../../site/assets/shots/it/settings.webp" alt=""></figure>
+  <figure><figcaption>Dopo · Catppuccin Mocha</figcaption><img src="png/impostazioni-mocha.png" alt=""></figure>
+</div>
+<div class="coppia" style="margin-top:12px">
+  <figure><figcaption>Dopo · Catppuccin Latte</figcaption><img src="png/impostazioni-latte.png" alt=""></figure>
+  <figure><figcaption>Dopo · Darcula</figcaption><img src="png/impostazioni-darcula.png" alt=""></figure>
+</div>
+
+<h2>Dettagli dei componenti (200%)</h2>
+<div class="coppia tre">
+  <figure><figcaption>Catppuccin Mocha</figcaption><img src="png/dettagli-mocha.png" alt=""></figure>
+  <figure><figcaption>Catppuccin Latte</figcaption><img src="png/dettagli-latte.png" alt=""></figure>
+  <figure><figcaption>Darcula</figcaption><img src="png/dettagli-darcula.png" alt=""></figure>
+</div>
+
+<h2>Icone, micro-animazioni, livelli di superficie</h2>
+<div class="coppia">
+  <figure><figcaption>Icone (200%)</figcaption><img src="png/icone.png" alt=""></figure>
+  <figure><figcaption>Micro-animazioni, fotogrammi ogni 30 ms (200%)</figcaption><img src="png/animazioni.png" alt=""></figure>
+</div>
+<figure style="margin-top:12px"><figcaption>Livelli di superficie e controllo dei contrasti su tutti i 43 temi</figcaption><img src="png/livelli.png" alt="" style="max-width:1200px"></figure>
+</body>
+</html>

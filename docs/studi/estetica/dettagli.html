@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Restyle: dettagli dei componenti (200%)</title>
+<link rel="stylesheet" href="mockup.css">
+<script src="temi.js"></script>
+<script src="stile.js"></script>
+<style>
+  body { width: 820px; padding: 12px 16px; background: var(--canvas); }
+  h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); margin: 14px 0 6px; }
+  h2:first-child { margin-top: 0; }
+  .nota { color: var(--muted); font-size: 11px; margin-left: 8px; text-transform: none; font-weight: 400; }
+  .riquadro { position: relative; background: var(--chrome); border: 1px dashed var(--border); }
+  .fila { display: flex; gap: 12px; align-items: flex-start; }
+  .titolo { position: relative; border-bottom: 0; }
+  .pane { position: relative; display: inline-block; }
+  .misura { position: absolute; font: 10px var(--mono); color: var(--accent); }
+</style>
+</head>
+<body>
+<h2>Barra del titolo <span class="nota">36 DIP · tab 28 con raggio 6 · pulsanti 32×28 · controlli 46×36</span></h2>
+<div class="riquadro" style="height:36px;overflow:hidden">
+  <div class="titolo" style="width:100%">
+    <div class="app" style="width:150px"><img src="../../../assets/spritzer-256.png" alt="" style="width:16px;height:16px"><span class="nome">acme-shop</span></div>
+    <div class="tabs">
+      <div class="tab attiva"><span class="dot working"></span><span class="term">&#xE756;</span><span class="lbl">claude-code</span><span class="x"><span class="ico s">&#xE711;</span></span></div>
+      <div class="tab hover"><span class="dot blocked"></span><span class="term">&#xE756;</span><span class="lbl">claude-code</span><span class="x" style="background:var(--selected)"><span class="ico s" style="color:var(--err)">&#xE711;</span></span></div>
+      <div class="tab fondo"><span class="term">&#xE756;</span><span class="lbl">PowerShell</span><span class="x"><span class="ico s">&#xE711;</span></span></div>
+      <span class="btn-ico"><span class="ico">&#xE710;</span></span>
+    </div>
+    <div class="spazio"></div>
+    <span class="app-btn hover"><span class="ico">&#xE713;</span></span>
+    <span class="sep"></span>
+    <span class="didascalia"><span class="ico">&#xE921;</span></span>
+    <span class="didascalia"><span class="ico">&#xE922;</span></span>
+    <span class="didascalia chiudi hover"><span class="ico">&#xE8BB;</span></span>
+  </div>
+</div>
+<div class="muted" style="font-size:11px;margin-top:4px">Tab: attiva (<code>selected</code>), sotto il mouse (<code>hoverChrome</code>, «×» rossa sotto il puntatore), in background (testo <code>disabled</code>). Chiudi la finestra: rosso di Windows #c42b1c.</div>
+
+<h2>Intestazione dei pane <span class="nota">22 DIP · pallino 8 · barretta di stato 2 · bordo 1 · raggio 4</span></h2>
+<div class="fila">
+  <div class="pane attivo" data-stato="working" style="width:390px;height:60px">
+    <div class="intest"><span class="dot working"></span><span class="nome">claude-code</span><span class="stato">al lavoro</span><span class="b hover">&#xE738;</span><span class="b">&#xE711;</span></div>
+    <div class="term" style="padding:2px 4px">&gt; <span class="cur"> </span></div>
+  </div>
+  <div class="pane" style="width:390px;height:60px">
+    <div class="intest"><span class="dot idle"></span><span class="nome">PowerShell</span><span class="b">&#xE738;</span><span class="b close hover">&#xE711;</span></div>
+    <div class="term" style="padding:2px 4px">PS W:\acme-shop&gt;</div>
+  </div>
+</div>
+<div class="fila" style="margin-top:8px">
+  <div class="pane" data-stato="blocked" style="width:390px;height:60px">
+    <div class="intest"><span class="dot blocked"></span><span class="nome">claude-code</span><span class="stato">in attesa</span><span class="b restart">&#xE72C;</span><span class="b">&#xE738;</span><span class="b">&#xE711;</span></div>
+    <div class="term" style="padding:2px 4px">Do you want to proceed?</div>
+  </div>
+  <div class="pane" style="width:390px;height:60px">
+    <div class="intest" style="padding-left:4px;gap:2px"><span class="dtab sel">claude-code</span><span class="dtab">shell</span><span class="dtab">codex</span><span style="flex:1"></span><span class="b">&#xE738;</span><span class="b">&#xE711;</span></div>
+    <div class="term" style="padding:2px 4px">(riquadro dei terminali in background)</div>
+  </div>
+</div>
+<div class="fila" style="margin-top:8px">
+  <div class="pane attivo" data-stato="done" style="width:390px;height:60px">
+    <div class="intest"><span class="dot done"></span><span class="rinomina"><span class="s">claude-code</span></span><span class="b">&#xE738;</span><span class="b">&#xE711;</span></div>
+    <div class="term" style="padding:2px 4px">(rinomina in linea)</div>
+  </div>
+  <div class="pane" data-stato="error" style="width:390px;height:60px">
+    <div class="intest"><span class="dot error"></span><span class="nome">codex</span><span class="stato">errore</span><span class="b">&#xE738;</span><span class="b">&#xE711;</span></div>
+    <div class="term" style="padding:2px 4px">&nbsp;</div>
+  </div>
+</div>
+
+<h2>Menu, tooltip <span class="nota">raggio 6 · padding 4 · voci 24 con raggio 4 · ombra a 3 strati</span></h2>
+<div style="position:relative;height:300px">
+  <div class="popup" style="left:4px;top:4px;width:300px">
+    <div class="voce"><span class="ico">&#xE90C;</span>Split verticale<span class="tasto">Ctrl+B %</span></div>
+    <div class="voce hover"><span class="ico">&#xE90E;</span>Split orizzontale<span class="tasto">Ctrl+B "</span></div>
+    <div class="voce"><span class="ico">&#xE740;</span>Zoom<span class="tasto">Ctrl+B z</span></div>
+    <div class="voce"><span class="ico">&#xE8AB;</span>Scambia<span class="tasto">Ctrl+B o</span></div>
+    <div class="voce"><span class="ico">&#xE8AC;</span>Rinomina<span class="tasto">Doppio click</span></div>
+    <div class="voce"><span class="ico">&#xE724;</span>Inoltra note all'agente<span class="tasto">Ctrl+B N</span></div>
+    <div class="separatore"></div>
+    <div class="voce"><span class="ico">&#xE738;</span>Invia in background</div>
+    <div class="voce off"><span class="ico" style="color:var(--disabled)">&#xE8A0;</span>Mostra i terminali in background</div>
+    <div class="separatore"></div>
+    <div class="voce"><span class="ico">&#xE711;</span>Chiudi<span class="tasto">Ctrl+B x</span></div>
+  </div>
+  <div class="tooltip" style="left:340px;top:16px">Impostazioni<span class="tasto">Ctrl+,</span></div>
+  <div class="tooltip" style="left:340px;top:60px;border-color:var(--accent);white-space:normal;width:260px;padding:8px 10px">
+    <b style="font-weight:600">Suggerimento</b><br><span class="muted">Trascina un file dall'albero su un terminale per incollarne il percorso.</span>
+  </div>
+</div>
+
+<h2>Campi, pulsanti, interruttori, righe <span class="nota">campo e pulsante 28 · raggio 4 · focus: bordo d'accento 1 + anello 1</span></h2>
+<div class="riquadro" style="background:var(--raised);padding:12px;border-radius:8px">
+  <div class="fila" style="align-items:center">
+    <div class="campo" style="width:220px"><span class="ph">Cerca impostazioni…</span></div>
+    <div class="campo focus" style="width:220px"><span>cart<span class="caret"></span></span></div>
+    <span class="toggle">Aa</span><span class="toggle on"><u>ab</u></span><span class="toggle">.*</span>
+    <span class="interruttore"></span><span class="interruttore on"></span>
+  </div>
+  <div class="fila" style="align-items:center;margin-top:10px">
+    <span class="pulsante">Annulla</span><span class="pulsante hover">Prova connessione</span><span class="pulsante primario">Salva</span>
+    <div class="campo" style="width:200px"><span style="width:12px;height:12px;border-radius:3px;background:var(--accent)"></span><span style="flex:1">Catppuccin Mocha</span><span class="ico s muted">&#xE70D;</span></div>
+  </div>
+  <div style="margin-top:10px;width:420px">
+    <div class="riga lista-sel" style="height:28px;margin:0"><span class="ico m muted">&#xE7C3;</span><span><span class="match">cart</span>.ts</span><span class="muted">src</span></div>
+    <div class="riga" style="height:28px;margin:0;background:var(--hover-raised)"><span class="ico m muted">&#xE7C3;</span><span><span class="match">cart</span>.test.ts</span><span class="muted">tests</span></div>
+    <div class="riga" style="height:28px;margin:0"><span class="ico m muted">&#xE7C3;</span><span>orders.http</span><span class="muted">api</span></div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Restyle: livelli di superficie e contrasti</title>
+<link rel="stylesheet" href="mockup.css">
+<script src="temi.js"></script>
+<script src="stile.js"></script>
+<style>
+  html { background: #f3f3f3; }
+  body { padding: 16px 20px; background: #f3f3f3; color: #1b1b1b; }
+  h1 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
+  h2 { font-size: 12px; font-weight: 600; margin: 16px 0 6px; }
+  p { margin: 0 0 8px; color: #555; }
+  .temi { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .scheda { border-radius: 8px; overflow: hidden; border: 1px solid #ccc; }
+  .scheda .t { padding: 6px 10px; font-weight: 600; }
+  .sw { display: grid; grid-template-columns: 26px 98px 1fr; align-items: center; height: 22px; padding: 0 10px; gap: 6px; font-size: 11px; }
+  .sw i { width: 22px; height: 16px; border-radius: 4px; display: inline-block; border: 1px solid rgba(128,128,128,.35); }
+  .sw code { font-family: var(--mono); }
+  .prova { margin: 8px 10px 10px; height: 92px; border-radius: 6px; position: relative; }
+  table { border-collapse: collapse; width: 100%; font-size: 11px; }
+  th { text-align: left; font-weight: 600; padding: 2px 6px; border-bottom: 1px solid #bbb; }
+  td { padding: 0 6px; height: 20px; border-bottom: 1px solid #e0e0e0; white-space: nowrap; }
+  td.n { text-align: right; font-family: var(--mono); }
+  td.no { color: #c42b1c; font-weight: 600; }
+  .chip { display: inline-block; width: 14px; height: 12px; border-radius: 3px; vertical-align: middle; margin-right: 1px; border: 1px solid rgba(128,128,128,.35); }
+</style>
+</head>
+<body>
+<h1>Livelli di superficie ricavati dal tema</h1>
+<p>Colonne del tema (<code>base</code>, <code>mantle</code>, <code>bg</code>, <code>surface</code>) invariate; i toni intermedi si calcolano con <code>mix</code>. Formule in <code>stile.js</code>, da portare in <code>src/entity/style.rs</code> (#97).</p>
+<div class="temi" id="temi"></div>
+<h2>Controllo su tutti i temi (soglie del futuro test di <code>style.rs</code>)</h2>
+<p>fg/raised ≥ 4,5 · muted/raised ≥ 2,0 · border/bg ≥ 1,15 · borderStrong/raised ≥ 1,25 · hover/chrome ≥ 1,08 · hover/raised ≥ 1,06</p>
+<table>
+  <thead><tr><th>Tema</th><th></th><th>Toni</th><th>fg/raised</th><th>muted/raised</th><th>border/bg</th><th>bStrong/raised</th><th>hover/chrome</th><th>hover/raised</th><th>Esito</th></tr></thead>
+  <tbody id="controllo"></tbody>
+</table>
+<script>
+  const S = window.Stile;
+  const h = S.hex;
+  const VOCI = [
+    ['canvas', 'base'], ['chrome', 'mantle'], ['pane', 'bg'], ['raised', 'mix'], ['selected', 'surface'],
+    ['hoverChrome', 'mix'], ['hoverRaised', 'mix'], ['border', 'mix'], ['borderStrong', 'mix'], ['accentSoft', 'mix'], ['disabled', 'mix'],
+  ];
+  const cont = document.getElementById('temi');
+  for (const nome of ['Catppuccin Mocha', 'Catppuccin Latte', 'Darcula']) {
+    const t = S.tema(nome), o = S.toni(t);
+    const d = document.createElement('div');
+    d.className = 'scheda';
+    d.style.background = h(o.chrome);
+    d.style.color = h(t.fg);
+    let html = `<div class="t">${t.name}</div>`;
+    for (const [k, src] of VOCI) {
+      html += `<div class="sw"><i style="background:${h(o[k])}"></i><span>${k}</span><code style="color:${h(t.muted)}">${h(o[k])} · ${src}</code></div>`;
+    }
+    // Prova: canvas, pane con bordo, popup con ombra.
+    const ombra = S.OMBRA_POPUP.map(([dy, s, a]) => `0 ${dy}px 0 ${s}px rgba(0,0,0,${(a * o.ombra).toFixed(3)})`).join(',');
+    html += `<div class="prova" style="background:${h(o.canvas)}">
+      <div style="position:absolute;left:8px;top:8px;width:150px;height:76px;background:${h(o.pane)};border:1px solid ${h(o.border)};border-radius:4px">
+        <div style="height:22px;border-bottom:1px solid ${h(o.border)};padding:0 8px;line-height:21px;color:${h(t.muted)}">pane</div></div>
+      <div style="position:absolute;left:120px;top:30px;width:150px;height:52px;background:${h(o.raised)};border:1px solid ${h(o.borderStrong)};border-radius:6px;box-shadow:${ombra};padding:4px">
+        <div style="height:22px;border-radius:4px;background:${h(o.hoverRaised)};padding:0 8px;line-height:22px">voce sotto il mouse</div>
+        <div style="height:22px;padding:0 8px;line-height:22px;color:${h(o.disabled)}">voce spenta</div></div>
+    </div>`;
+    d.innerHTML = html;
+    cont.appendChild(d);
+  }
+  const tb = document.getElementById('controllo');
+  for (const t of window.TEMI) {
+    const o = S.toni(t);
+    const v = [
+      ['fg/raised', S.contrasto(t.fg, o.raised), 4.5],
+      ['muted/raised', S.contrasto(t.muted, o.raised), 2.0],
+      ['border/bg', S.contrasto(o.border, t.bg), 1.15],
+      ['borderStrong/raised', S.contrasto(o.borderStrong, o.raised), 1.25],
+      ['hover/chrome', S.contrasto(o.hoverChrome, t.mantle), 1.08],
+      ['hover/raised', S.contrasto(o.hoverRaised, o.raised), 1.06],
+    ];
+    const ko = v.filter(([, x, min]) => x < min);
+    const tr = document.createElement('tr');
+    tr.dataset.esito = ko.length ? 'fallito' : 'ok';
+    tr.dataset.tema = t.name;
+    tr.dataset.dettaglio = ko.map(([n, x, min]) => `${n} ${x.toFixed(2)} < ${min}`).join('; ');
+    const chips = ['canvas', 'chrome', 'pane', 'raised', 'selected', 'border', 'accentSoft'].map((k) => `<span class="chip" style="background:${h(o[k])}"></span>`).join('');
+    tr.innerHTML = `<td>${t.name}</td><td>${o.scuro ? 'scuro' : 'chiaro'}</td><td>${chips}</td>` +
+      v.map(([, x, min]) => `<td class="n ${x < min ? 'no' : ''}">${x.toFixed(2)}</td>`).join('') +
+      `<td class="${ko.length ? 'no' : ''}">${ko.length ? 'fuori soglia' : 'ok'}</td>`;
+    tb.appendChild(tr);
+  }
+</script>
+</body>
+</html>
