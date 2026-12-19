@@ -1520,6 +1520,23 @@ mod tests {
     }
 
     #[test]
+    fn swap_with_deck_moves_the_deck_with_its_terminal() {
+        // Trascinare un terminale sul riquadro dei terminali in background lo scambia con quello
+        // mostrato nel riquadro: il riquadro (con le sue piccole tab) segue il suo terminale.
+        use crate::entity::layout::PaneId as P;
+        let mut layout = Layout::new(P(1));
+        layout.split(P(1), Axis::Vertical, P(5));
+        let mut t = Tab::new("w".into(), layout, "C:\\w".into());
+        t.parked = vec![P(3)];
+        t.deck = Some(P(5));
+        assert!(t.layout.swap_panes(P(1), P(5)));
+        t.fix_deck();
+        assert_eq!(t.layout.panes(), vec![P(5), P(1)]);
+        assert_eq!((t.deck, t.parked.clone()), (Some(P(5)), vec![P(3)]));
+        assert_eq!(t.deck_tabs(), vec![P(3), P(5)]);
+    }
+
+    #[test]
     fn deck_switch_background_and_close() {
         use crate::entity::layout::PaneId as P;
         let mut layout = Layout::new(P(1));

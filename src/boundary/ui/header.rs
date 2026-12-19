@@ -269,6 +269,24 @@ pub fn draw(d: &mut Draw, t: &Theme, pane: Rect, v: &HeaderView) {
     }
 }
 
+/// Terminale trascinato per l'intestazione: velo e bordo col colore d'accento sulla
+/// destinazione `target` (il terminale con cui si scambierebbe).
+pub fn draw_drop_target(d: &mut Draw, t: &Theme, target: Rect) {
+    d.fill(target.x, target.y, target.w, target.h, hex(t.accent).with_alpha(0.15));
+    d.outline(target.x, target.y, target.w, target.h, hex(t.accent), 3.0);
+}
+
+/// Etichetta col nome del terminale trascinato, accanto al mouse (x, y).
+pub fn draw_drag_label(d: &mut Draw, t: &Theme, name: &str, x: f32, y: f32) {
+    let w = d.r.ui_text_width(name).min(240.0) + 16.0;
+    let (x, y) = (x + 14.0, y + 12.0);
+    d.fill(x, y, w, 24.0, hex(t.surface));
+    d.outline(x, y, w, 24.0, hex(t.accent), 1.0);
+    d.push_clip(x, y, w, 24.0);
+    d.ui_text(name, x + 8.0, y + 4.0, w - 12.0, 20.0, hex(t.fg));
+    d.pop_clip();
+}
+
 // ---------- menu contestuale ----------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

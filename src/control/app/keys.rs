@@ -96,10 +96,15 @@ impl App {
         self.key_terminal(vk, chord)
     }
 
-    /// Caricamento SSH in corso (src/control/app/ssh_upload.rs); Esc annulla il trascinamento di
-    /// una voce dell'albero o di una tab dei documenti.
+    /// Caricamento SSH in corso (src/control/app/ssh_upload.rs); Esc annulla il trascinamento
+    /// dell'intestazione di un terminale, di una voce dell'albero o di una tab dei documenti.
     fn key_drags(&mut self, vk: u16) -> bool {
         if self.upload_key(vk) {
+            return true;
+        }
+        // Esc annulla il trascinamento dell'intestazione di un terminale (scambio).
+        if vk == 0x1B && self.pane_drag_cancel() {
+            self.eat_char();
             return true;
         }
         // Esc annulla il trascinamento di una voce dell'albero.

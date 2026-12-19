@@ -42,6 +42,7 @@ mod git_glue;
 mod ime;
 mod launch_glue;
 mod links;
+mod pane_drag;
 mod selection;
 mod search;
 mod sessions_glue;
@@ -205,6 +206,9 @@ struct App {
     explorer: crate::boundary::ui::explorer::Explorer,
     /// Divisore fra pane in trascinamento (con il mouse catturato).
     divider_drag: Option<crate::entity::layout::Divider>,
+    /// Intestazione di un terminale premuta o trascinata su un altro per scambiarli
+    /// (src/control/app/pane_drag.rs), con il mouse catturato.
+    pane_drag: Option<pane_drag::PaneDrag>,
     /// Pannello del browser di debug visibile a destra (finestra figlia, src/boundary/platform/win32/browser).
     browser_shown: bool,
     /// Trascinamento del divisore fra terminali e browser in corso.
