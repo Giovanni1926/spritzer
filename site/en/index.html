@@ -4,9 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Home</title>
-  <meta name="description" content="Spritzer: a native Windows desktop app that runs multiple terminals and AI agents in tmux-style split panes.">
+  <meta name="description" content="Spritzer: a native Windows desktop app with terminals and AI agents in panes, editor, explorer, SQL, SSH, debug browser and Linux sandbox.">
   <link rel="icon" type="image/png" href="../assets/spritzer-256.png">
   <link rel="stylesheet" href="../style.css">
+  <script src="../copy.js" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -22,8 +23,8 @@
         <a href="https://github.com/Giovanni1926/spritzer">GitHub</a>
       </nav>
       <nav class="lang-switch" aria-label="Language">
-        <a href="../it/index.html" lang="it" hreflang="it">IT</a>
         <span class="lang-current" aria-current="true">EN</span>
+        <a href="../it/index.html" lang="it" hreflang="it">IT</a>
       </nav>
     </div>
   </header>
@@ -31,37 +32,105 @@
   <main>
     <div class="wrap">
       <div class="hero">
-        <img class="hero-logo" src="../assets/spritzer-256.png" alt="Spritzer logo" width="96" height="96">
+        <img class="hero-logo" src="../assets/spritzer-256.png" alt="Spritzer logo" width="96" height="96" fetchpriority="high">
         <h1>Spritzer</h1>
-        <p class="lead">A native Windows desktop app that runs multiple terminals and AI agents (Claude Code, Codex) in tmux-style split panes: lightweight, written in Rust, with Direct2D and no webview.</p>
+        <p class="lead">Spritzer is a native Windows desktop app that puts terminals, AI agents (Claude Code, Codex, opencode, GitHub Copilot), an editor, a file explorer and SQL and SSH clients in one window. It is written in Rust and its interface uses no webview.</p>
+        <div class="install">
+          <p>In PowerShell, no administrator rights needed:</p>
+          <div class="install-row">
+            <pre><code id="install-cmd">irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1 | iex</code></pre>
+            <button type="button" class="copy-button" data-copy-target="install-cmd" data-copy-status="install-status" data-ok-text="Command copied." data-fail-text="Copy failed: select the command by hand." aria-label="Copy the install command">Copy</button>
+          </div>
+          <p class="copy-status" id="install-status" role="status"></p>
+        </div>
         <div class="actions">
           <a class="button" href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a>
           <a class="button secondary" href="guide.html">Guides</a>
         </div>
       </div>
 
-      <section>
-        <h2>Why Spritzer</h2>
-        <p>Each pane is a local ConPTY with a VT emulator. Alongside terminals there are tabs and workspaces with saved layouts, a sidebar showing agent status, a panel with remaining usage limits, a file explorer and a debug browser controllable over MCP.</p>
-        <ul>
-          <li>tmux-style split panes, all in one window</li>
-          <li>Tabs and workspaces with saved layouts</li>
-          <li>Sidebar with agent status and remaining usage limits</li>
-          <li>File explorer and debug browser</li>
-        </ul>
+      <section aria-labelledby="funzioni">
+        <h2 id="funzioni">What it does</h2>
+        <p>Each feature has its own guide. Screenshots are still being prepared.</p>
+        <div class="feature-grid">
+          <article class="feature">
+            <h3>Terminals and agents in panes</h3>
+            <p>Every pane is a local ConPTY with a VT emulator. Panes split the way they do in tmux and are grouped into tabs and workspaces with saved layouts. An agent started in a pane colors the pane border and the tab dot by its state, and the taskbar flashes when it waits for input.</p>
+            <figure class="shot">
+              <div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: several split terminal panes with state-colored borders">Screenshot coming soon</div>
+            </figure>
+          </article>
+          <article class="feature">
+            <h3>AGENTS column and usage</h3>
+            <p>The right-hand column lists the open agents with their subagents, read from the transcripts. The usage panel shows the 5-hour and weekly limits and costs for Claude Code, Codex, opencode and GitHub Copilot CLI; a bar at the bottom follows the selected pane.</p>
+            <figure class="shot">
+              <div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: AGENTS column with subagents and the usage panel">Screenshot coming soon</div>
+            </figure>
+          </article>
+          <article class="feature">
+            <h3>Explorer and editor</h3>
+            <p>The file tree sits next to the terminals, with file operations, git and worktrees. Files open in a tabbed editor with split view, encodings, Markdown preview, images and diffs.</p>
+            <figure class="shot">
+              <div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: explorer and editor beside the terminals">Screenshot coming soon</div>
+            </figure>
+          </article>
+          <article class="feature">
+            <h3>Search with double Shift</h3>
+            <p>Double Shift opens «Find file»: fuzzy search on names and on text, backed by a workspace index that updates itself. There is also search in files, and Ctrl+click on definitions and usages.</p>
+            <figure class="shot">
+              <div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: Find file popup with results">Screenshot coming soon</div>
+            </figure>
+          </article>
+          <article class="feature">
+            <h3>SQL</h3>
+            <p><code>.sql</code> sheets with saved connections to SQL Server, PostgreSQL, MySQL/MariaDB, Oracle, Snowflake, Databricks, SQLite and generic ODBC, with results in a grid and a database explorer.</p>
+            <figure class="shot">
+              <div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: SQL sheet with the results grid">Screenshot coming soon</div>
+            </figure>
+          </article>
+          <article class="feature">
+            <h3>Debug browser via MCP</h3>
+            <p>A WebView2 panel next to the terminals for trying local web interfaces. You can annotate elements and send the notes to the agent; the MCP server (spritzer mcp) lets the agent open, inspect and test the page.</p>
+            <figure class="shot">
+              <div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: debug browser with the annotation bar">Screenshot coming soon</div>
+            </figure>
+          </article>
+          <article class="feature">
+            <h3>Linux sandbox</h3>
+            <p>An Alpine Linux running in WebAssembly inside Spritzer, with the pane folder mounted on /work. It needs neither WSL nor virtualization.</p>
+            <figure class="shot">
+              <div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: pane with the Linux sandbox running">Screenshot coming soon</div>
+            </figure>
+          </article>
+          <article class="feature">
+            <h3>$env variables for agents</h3>
+            <p>Environment variables passed only to agent panes, with profiles, secrets encrypted with DPAPI and import from .env files. Shells and the sandbox do not receive them.</p>
+            <figure class="shot">
+              <div class="shot-placeholder" role="img" aria-label="Screenshot coming soon: $env popover with the variables table">Screenshot coming soon</div>
+            </figure>
+          </article>
+        </div>
+      </section>
+
+      <section aria-labelledby="fatti">
+        <h2 id="fatti">Requirements, privacy and license</h2>
+        <div class="facts">
+          <div class="card"><h3>Requirements</h3><p>Windows 10 1809 (build 17763) or later, x64; it runs emulated on ARM64. The debug browser and the Linux sandbox use WebView2, already present on Windows 11. The executable is not signed.</p></div>
+          <div class="card"><h3>Privacy</h3><p>No telemetry and no servers of its own. The network is used only for actions you take: pages in the debug browser, SSH and SQL connections, agents you start, the sandbox network. Settings and data stay on your PC.</p></div>
+          <div class="card"><h3>License</h3><p>Free software under the Apache 2.0 license. Third-party components and their licenses are listed in the repository. <a href="https://github.com/Giovanni1926/spritzer/blob/main/LICENSE">Apache 2.0 license</a>.</p></div>
+        </div>
       </section>
 
       <section class="card">
-        <h2>Guides</h2>
-        <p>Feature guides are on their way. In the meantime you can download Spritzer from the <a href="https://github.com/Giovanni1926/spritzer/releases/latest">releases page</a> or read about the project on <a href="https://github.com/Giovanni1926/spritzer">GitHub</a>.</p>
-        <p class="muted">Requirements: Windows 10 1809 or later, x64.</p>
+        <h2>Releases and guides</h2>
+        <p>Download versions from the <a href="https://github.com/Giovanni1926/spritzer/releases/latest">GitHub releases</a>; step-by-step instructions are in the <a href="guide.html">guides</a>.</p>
       </section>
     </div>
   </main>
 
   <footer class="site-footer">
     <div class="wrap footer-row">
-      <p>© 2026 Giovanni Balzano · <a href="https://github.com/Giovanni1926/spritzer/blob/main/LICENSE">Apache 2.0 License</a></p>
+      <p>© 2026 Giovanni Balzano · <a href="https://github.com/Giovanni1926/spritzer/blob/main/LICENSE">Apache 2.0 license</a></p>
       <p><a href="https://github.com/Giovanni1926/spritzer">Source on GitHub</a> · <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></p>
     </div>
   </footer>
