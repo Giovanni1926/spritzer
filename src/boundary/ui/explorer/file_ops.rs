@@ -130,6 +130,18 @@ impl Explorer {
                 self.tree.select_all();
                 Some(true)
             }
+            0x5A if mods().shift => {
+                self.redo_file_op();
+                Some(true)
+            }
+            0x5A => {
+                self.undo_file_op();
+                Some(true)
+            }
+            0x59 if !mods().shift => {
+                self.redo_file_op();
+                Some(true)
+            }
             0x43 | 0x58 => {
                 let paths = rules::top_level(&self.tree.selection());
                 if paths.is_empty() {
@@ -371,6 +383,18 @@ impl Explorer {
     }
 
     fn apply_done(&mut self, d: job::Done) {
+        if !d.steps.is_empty() {
+            let count = d.moved.len() + d.copied.len();
+            let kind = if d.moved.is_empty() { rules::OpKind::Copy } else { rules::OpKind::Move };
+            let name = d
+                .moved
+                .first()
+                .or_else(|| d.copied.first())
+                .and_then(|(from, _)| from.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            self.record_history(rules::UndoEntry::new(kind, name, count, d.steps));
+        }
         // Le voci selezionate spostate restano selezionate (dopo aver espanso la destinazione).
         let mut follow = Vec::new();
         for (from, to) in &d.moved {
@@ -395,6 +419,127 @@ impl Explorer {
             message(self.win, self.theme, &text, MessageKind::Warning);
         }
     }
+
+    // ---------- annulla / rifai ----------
+
+    /// Registra un'operazione completata da poter annullare (e azzera quelle rifacibili).
+    pub(super) fn record_history(&mut self, entry: rules::UndoEntry) {
+        self.undo_stack.push(entry);
+        self.redo_stack.clear();
+    }
+
+    /// Messaggio per la barra di stato dell'App, da leggere dopo il tasto.
+    pub fn take_status(&mut self) -> Option<String> {
+        self.status.take()
+    }
+
+    /// Annulla l'ultima operazione sui file dell'albero (Ctrl+Z).
+    fn undo_file_op(&mut self) {
+        let Some(e) = self.undo_stack.pop() else { return };
+        let errors = self.apply_history(e.kind, &e.undo);
+        if errors.is_empty() {
+            self.status = Some(history_message(false, &e));
+            self.redo_stack.push(e);
+        } else {
+            self.history_errors(errors);
+        }
+    }
+
+    /// Rifà l'ultima operazione annullata (Ctrl+Y o Ctrl+Maiusc+Z).
+    fn redo_file_op(&mut self) {
+        let Some(e) = self.redo_stack.pop() else { return };
+        let errors = self.apply_history(e.kind, &e.forward);
+        if errors.is_empty() {
+            self.status = Some(history_message(true, &e));
+            self.undo_stack.push(e);
+        } else {
+            self.history_errors(errors);
+        }
+    }
+
+    fn history_errors(&mut self, errors: Vec<String>) {
+        let text = crate::entity::i18n::fill("Operazione non riuscita:\n{}", &[&errors.join("\n")]);
+        message(self.win, self.theme, &text, MessageKind::Warning);
+    }
+
+    /// Esegue i passi di un annullamento o di un rifacimento, aggiornando albero e documenti.
+    fn apply_history(&mut self, kind: rules::OpKind, steps: &[rules::Step]) -> Vec<String> {
+        let mut errors = Vec::new();
+        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut removed: Vec<PathBuf> = Vec::new();
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for step in steps {
+            match step {
+                rules::Step::Move { from, to } => match job::move_path(from, to) {
+                    Ok(()) => {
+                        if job::is_backup_path(to) {
+                            if kind == rules::OpKind::Delete {
+                                removed.push(from.clone());
+                            }
+                        } else if job::is_backup_path(from) {
+                            dirs.push(to.clone());
+                        } else {
+                            moved.push((from.clone(), to.clone()));
+                        }
+                    }
+                    Err(err) => errors.push(step_error(from, &err)),
+                },
+                rules::Step::Copy { from, to } => match job::copy_recursive(from, to) {
+                    Ok(()) => dirs.push(to.clone()),
+                    Err(err) => errors.push(step_error(from, &err)),
+                },
+                rules::Step::Remove { path } => match job::delete_path(path) {
+                    Ok(()) => removed.push(path.clone()),
+                    Err(err) => errors.push(step_error(path, &err)),
+                },
+            }
+        }
+        for (from, to) in &moved {
+            self.rebase_docs(from, to);
+        }
+        let mut keys: Vec<TabKey> = Vec::new();
+        for p in &removed {
+            keys.extend(self.keys_inside(p));
+        }
+        if !keys.is_empty() {
+            self.remove_keys(&keys);
+        }
+        self.tree.refresh();
+        for (_, to) in &moved {
+            if let Some(parent) = to.parent() {
+                self.tree.expand_path(parent);
+            }
+        }
+        for d in &dirs {
+            if let Some(parent) = d.parent() {
+                self.tree.expand_path(parent);
+            }
+            self.tree.expand_path(d);
+        }
+        errors
+    }
+}
+
+/// Messaggio in barra di stato per un'operazione annullata o rifatta.
+fn history_message(redo: bool, e: &rules::UndoEntry) -> String {
+    use crate::entity::i18n::{fill, tr};
+    let verb = match e.kind {
+        rules::OpKind::Copy => tr("copia"),
+        rules::OpKind::Move => tr("spostamento"),
+        rules::OpKind::Delete => tr("eliminazione"),
+    };
+    let what = if e.count == 1 {
+        fill("{} di «{}»", &[verb, &e.name])
+    } else {
+        fill("{} di {} elementi", &[verb, &e.count.to_string()])
+    };
+    if redo { fill("Rifatto: {}", &[&what]) } else { fill("Annullato: {}", &[&what]) }
+}
+
+/// Errore di un passo, col nome della voce coinvolta.
+fn step_error(p: &Path, err: &std::io::Error) -> String {
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string());
+    format!("{name}: {err}")
 }
 
 #[cfg(test)]
@@ -605,6 +750,82 @@ mod tests {
         ex.release_keyboard();
         assert!(!ex.tree_focus && !ex.focus);
         assert_eq!(ex.tree_shortcut(0x58), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Ctrl+Z rimette una cartella eliminata (col contenuto); Ctrl+Y la elimina di nuovo.
+    #[test]
+    fn undo_and_redo_delete_restore_the_item() {
+        let (dir, mut ex) = setup("undo-del");
+        std::fs::write(dir.join("d").join("in.txt"), "x").unwrap();
+        ex.tree.refresh();
+        ex.tree.expand_path(&dir.join("d"));
+        ex.remove_entries(&[dir.join("d")], vec![Vec::new()]);
+        assert!(!dir.join("d").exists());
+        ex.undo_file_op();
+        assert_eq!(std::fs::read_to_string(dir.join("d").join("in.txt")).unwrap(), "x");
+        assert!(ex.tree.entries.iter().any(|e| e.path == dir.join("d")));
+        assert!(ex.take_status().unwrap_or_default().starts_with("Annullato: eliminazione"));
+        ex.redo_file_op();
+        assert!(!dir.join("d").exists());
+        assert!(ex.take_status().unwrap_or_default().starts_with("Rifatto: eliminazione"));
+        ex.undo_file_op();
+        assert!(dir.join("d").join("in.txt").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Spostamento: annullarlo lo riporta indietro, rifarlo lo sposta di nuovo; la copia si
+    /// annulla togliendo la copia e la si rifà ricopiando.
+    #[test]
+    fn undo_and_redo_move_and_copy() {
+        let (dir, mut ex) = setup("undo-move");
+        ex.transfer(&[dir.join("a.txt")], &dir.join("d"), true);
+        assert!(dir.join("d/a.txt").is_file() && !dir.join("a.txt").exists());
+        ex.undo_file_op();
+        assert!(dir.join("a.txt").is_file() && !dir.join("d/a.txt").exists());
+        ex.redo_file_op();
+        assert!(dir.join("d/a.txt").is_file() && !dir.join("a.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (dir, mut ex) = setup("undo-copy");
+        ex.transfer(&[dir.join("a.txt")], &dir.join("d"), false);
+        assert!(dir.join("d/a.txt").is_file() && dir.join("a.txt").is_file());
+        ex.undo_file_op();
+        assert!(!dir.join("d/a.txt").exists() && dir.join("a.txt").is_file());
+        assert!(ex.take_status().unwrap_or_default().starts_with("Annullato: copia"));
+        ex.redo_file_op();
+        assert!(dir.join("d/a.txt").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Sovrascrittura: l'annulla rimette a posto il file che c'era prima e fa tornare la sorgente
+    /// dov'era; il rifà risovrascrive.
+    #[test]
+    fn undo_and_redo_overwrite() {
+        let (dir, mut ex) = setup("undo-over");
+        std::fs::write(dir.join("d").join("a.txt"), "vecchio").unwrap();
+        let items = [Item { src: dir.join("a.txt"), target: dir.join("d").join("a.txt"), mv: true, overwrite: true }];
+        let done = job::run(&items);
+        assert!(done.errors.is_empty(), "{:?}", done.errors);
+        assert_eq!(std::fs::read_to_string(dir.join("d").join("a.txt")).unwrap(), "a");
+        let entry = rules::UndoEntry::new(rules::OpKind::Move, "a.txt", 1, done.steps);
+        assert!(ex.apply_history(entry.kind, &entry.undo).is_empty());
+        assert_eq!(std::fs::read_to_string(dir.join("d").join("a.txt")).unwrap(), "vecchio");
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "a");
+        assert!(ex.apply_history(entry.kind, &entry.forward).is_empty());
+        assert_eq!(std::fs::read_to_string(dir.join("d").join("a.txt")).unwrap(), "a");
+        assert!(!dir.join("a.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Cronologia vuota: annulla e rifai non fanno nulla.
+    #[test]
+    fn undo_and_redo_with_empty_history_do_nothing() {
+        let (dir, mut ex) = setup("undo-empty");
+        ex.undo_file_op();
+        ex.redo_file_op();
+        assert!(dir.join("a.txt").is_file());
+        assert!(ex.take_status().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

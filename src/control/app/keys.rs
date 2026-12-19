@@ -307,6 +307,9 @@ impl App {
             if let Some((menu, mx, my)) = self.explorer.take_menu() {
                 self.open_menu(menu, MenuCtx::ApiForm, mx, my);
             }
+            if let Some(msg) = self.explorer.take_status() {
+                self.status_msg = msg;
+            }
             self.relayout();
             return true;
         }
