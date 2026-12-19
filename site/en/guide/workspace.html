@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Workspaces and tabs</title>
-  <meta name="description" content="Guide in progress">
+  <meta name="description" content="Spritzer workspaces and tabs: working folders, terminal tabs, background terminals, layout persistence and command-line start.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,18 +75,52 @@
     <div class="wrap">
       <div class="hero">
         <h1>Workspaces and tabs</h1>
-        <p class="lead">Guide in progress</p>
+        <p class="lead">Workspaces, terminal tabs, background terminals, how the environment is saved, and starting from the command line.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#workspaces">Workspaces</a></li>
+            <li><a href="#workspace-settings">Workspace settings</a></li>
+            <li><a href="#terminal-tabs">Terminal tabs</a></li>
+            <li><a href="#terminals-in-the-page-and-in-the-background">Terminals in the page and in the background</a></li>
+            <li><a href="#persistence">Persistence</a></li>
+            <li><a href="#command-line-start">Starting from the command line</a></li>
+            <li><a href="#see-also">See also</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
-<p>This guide is in progress.</p>
-<p><a href="index.html">Back to the guides index</a></p>
+<p>A workspace is a working folder with its terminals, its open files and its search index. You choose the active one in the left column, the top bar has a tab for each terminal, and everything comes back when you reopen the app.</p>
+<figure class="shot"><img src="../../assets/shots/en/window.webp" alt="Spritzer window: on the left the WORKSPACE column with the acme-shop selector and the file tree, at the top the terminal tabs" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>The WORKSPACE column on the left (selector and file tree) and the tab bar at the top.</figcaption></figure>
+<h2 id="workspaces">Workspaces</h2>
+<p>At the top of the left column, under the “WORKSPACE” label, sits the active workspace selector (status dot, name, folder and <code>▾</code>), with the file tree below it. The workspace popup opens from the selector, with <kbd>Ctrl+B</kbd> <kbd>w</kbd>, or from “Choose workspace…” in the <code>▾</code> menu of the top bar. For each workspace it shows the dot, name, folder, shell and branch, and you drive it with the arrows, <kbd>Enter</kbd> and <kbd>Esc</kbd>. Paths and names that are too long are shortened with “…” at the start.</p>
+<p>To create one, press <code>+</code> in the WORKSPACE header or choose “New workspace from folder…”. Once you pick the folder the workspace exists right away, with no terminals. The <code>▾</code> menu also offers “New workspace in a worktree…” for git repositories (see <a href="explorer.html">File explorer</a>). A workspace can be left without terminals: when you close the last one it stays empty with a prompt to open one, and the SQL sheet or the editor takes all the space. The <code>×</code> on the row closes the workspace, asking first if an agent inside is working.</p>
+<p>The column collapses with <code>«</code> and reopens with <code>»</code>; collapsed, it shows the initial of the active workspace with its dot, and a click opens the picker. Drag the edge to resize it (160 to 600 px, never more than half the window; the width is saved as <code>sidebar_width</code>); double-click the edge to fit the longest visible name, and a second double-click returns it to 230. Names truncated in the tree have a tooltip with the full name.</p>
+<p>When you switch workspace the tree moves to the new folder. File tabs stay with the workspace that owned them: those outside the new folder are closed (with save, discard or cancel if they have changes) and come back at the same position when you return.</p>
+<h2 id="workspace-settings">Workspace settings</h2>
+<p>The gear on the workspace row, visible on hover and on the active workspace, opens “Workspace settings”. Its “Editor” tab sets the default encoding for the workspace's files, or “Same as general settings”; the encodings you chose for single files are remembered here too (see <a href="editor.html">Editor</a>). These settings are saved in <code>layout.json</code> and never in the project folder, so they don't dirty the repository.</p>
+<h2 id="terminal-tabs">Terminal tabs</h2>
+<p>The top bar has a tab for each terminal of the active workspace, with the header's name and the status dot. <kbd>Ctrl+B</kbd> <kbd>c</kbd> opens a new one, <kbd>n</kbd> and <kbd>p</kbd> go to the next and the previous, <kbd>1</kbd>-<kbd>9</kbd> jump to the numbered tab and <kbd>&amp;</kbd> closes it. Tabs that don't fit go into the <code>» N</code> menu at the end of the bar, and the active tab always stays visible. Editor file tabs carry a different mark from terminal tabs.</p>
+<h2 id="terminals-in-the-page-and-in-the-background">Terminals in the page and in the background</h2>
+<p>At most 8 terminals sit side by side in the page (1 to 12 in the settings), and a new one is added only if the split leaves at least 40 columns by 8 rows. Past the limit the new terminal takes the place of the focused one, which moves to a tab, and the status bar warns you.</p>
+<p>“–” in the header, or “Send to background” in the header or tab menu, takes the terminal off the page but keeps it alive as a tab. Clicking a background tab swaps that terminal with the active one; the tab menu offers “Replace the active terminal”, “Show side by side”, “Send to background” and “Close”. “Show background terminals”, in the header menu, brings a strip with small tabs into the page to switch between them. When you close the last terminal in the page, the first one in a tab comes in.</p>
+<h2 id="persistence">Persistence</h2>
+<p>Workspaces, tabs, pane layout, header names, background terminals and widths are saved in <code>%APPDATA%\spritzer\layout.json</code>, written atomically. On reopening, workspaces and layout are recreated with new processes, so without the terminals' history; a pane that had resumed an agent session resumes it again. Closing the app with agents at work shows a confirmation, in the app's theme, listing the agents: “Cancel” is the default button.</p>
+<h2 id="command-line-start">Starting from the command line</h2>
+<p>Spritzer starts like <code>wt.exe</code>: <code>spritzer -w &lt;folder&gt; -t &lt;program&gt; …</code>. <code>-w</code> (or <code>--workspace</code>) opens or reuses the folder's workspace and makes it active, and each <code>-w</code> starts a new group. <code>-t</code> (or <code>--terminal</code>) is repeated for each terminal and accepts <code>pwsh</code>, <code>cmd</code>, <code>claude</code>, <code>codex</code>, <code>opencode</code>, <code>copilot</code>, <code>wsl[:distro]</code>, <code>ssh:&lt;connection&gt;</code> or a quoted command line; without <code>-w</code> the current folder is used. After a <code>-t</code> you can give <code>-d</code> (<code>--dir</code>, the folder), <code>--title</code> (the name) and <code>--bg</code> (in the background) for that terminal. For example:</p>
+<pre><code>spritzer -w C:\projects\app -t claude --title review -t pwsh --bg</code></pre>
+<p><code>-h</code> (<code>--help</code>) and <code>--version</code> print to stdout, and a syntax error produces a message without opening the window. If Spritzer is already running, the command goes to the existing window, which comes to the front; if it is closed, the app starts, restores the saved session and then applies the command.</p>
 <h2 id="see-also">See also</h2>
 <ul>
 <li><a href="terminals.html">Terminals and clickable paths</a></li>
 <li><a href="agents.html">Agents and the AGENTS column</a></li>
-<li><a href="explorer.html">The file explorer</a></li>
+<li><a href="explorer.html">File explorer</a></li>
 </ul>
 </div>
+      </div>
     </div>
   </main>
 
