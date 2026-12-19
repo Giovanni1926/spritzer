@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Appearance and settings</title>
-  <meta name="description" content="Guide in progress">
+  <meta name="description" content="The Spritzer settings panel: categories, themes, language, text sizes, agent integrations and keymap.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,11 +75,74 @@
     <div class="wrap">
       <div class="hero">
         <h1>Appearance and settings</h1>
-        <p class="lead">Guide in progress</p>
+        <p class="lead">Where Spritzer's settings are and what you can change: theme, language, sizes, agent integrations and shortcuts.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#the-settings-panel">The settings panel</a></li>
+            <li><a href="#the-general-categories">The «General» categories</a></li>
+            <li><a href="#themes-and-language">Themes and language</a></li>
+            <li><a href="#sizes">Sizes</a></li>
+            <li><a href="#shortcuts-and-keymap">Shortcuts and keymap</a></li>
+            <li><a href="#see-also">See also</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
-<p>This guide is in progress.</p>
-<p><a href="index.html">Back to the guides index</a></p>
+<p>Spritzer's settings live in a single panel with a search box to find what you need. This page covers how to open it, what each category holds, how to change theme, language and sizes, and how to customize shortcuts.</p>
+<figure class="shot"><img src="../../assets/shots/en/settings.webp" alt="Settings panel on the General tab, Appearance category, showing theme, font and language" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>The settings panel on the Appearance category: categories and search on the left, settings on the right.</figcaption></figure>
+<h2 id="the-settings-panel">The settings panel</h2>
+<p>Open it with <kbd>Ctrl</kbd>+<kbd>,</kbd>, with <kbd>Ctrl</kbd>+<kbd>B</kbd> then <kbd>,</kbd>, or with the gear icon. It has four tabs, «General», «Linux sandbox», «SSH» and «SQL», which you switch with a click or with <kbd>PgUp</kbd> and <kbd>PgDn</kbd>; the ✕ and <kbd>Esc</kbd> close it. The scrollbars of lists and forms can be dragged by the thumb, even outside the panel, and a click on the track scrolls one page. Settings are saved in <code>%APPDATA%\spritzer\config.toml</code>; the settings of a single workspace are kept separately and described in the <a href="workspace.html">workspaces</a> guide.</p>
+<p>In the SSH, SQL and Sandbox tabs, in the «Integrations» category and in the <code>$env</code> popover there is a «?» icon at the top right with the tooltip «Guide»: a click opens the site's guide for that area in the system browser, in the interface language. In the SQL and SSH tabs it appears on the title of every section, and of every connection. Categories without a guide have no icon.</p>
+<h2 id="the-general-categories">The «General» categories</h2>
+<p>The «General» tab has the categories on the left and the rows of the chosen category on the right. The search box at the top filters by category and setting name, and also looks at the category description and the help text: typing «scrolling» finds Scrollback. The words found are highlighted in the name and the help. There are nine categories:</p>
+<ul>
+<li>«Appearance» holds theme, font and language;</li>
+<li>«Text size» the four sizes (below);</li>
+<li>«Editor» the default encoding for files without a BOM that are not valid UTF-8;</li>
+<li>«Sounds» the sound alerts for agent finished and agent waiting, and the option to play only when you are not looking at the agent;</li>
+<li>«Agents and usage» the usage bar and the Claude and Codex plans;</li>
+<li>«Integrations» the check of the link with the agents (below);</li>
+<li>«Terminals and windows» how many terminals sit side by side on the page, and at the bottom the «Advanced» section;</li>
+<li>«Links and browser» where clicked terminal links open (see the <a href="browser.html">debug browser</a>);</li>
+<li>«Background» the update check and the tips.</li>
+</ul>
+<p>«Advanced» is closed by default: a click opens or closes it (the state lasts while the app is open), and a search that finds an advanced setting opens it by itself. It holds Scrollback (terminal history lines, for new terminals), what <kbd>Shift</kbd>+<kbd>Enter</kbd> sends, the shell command (empty means <code>pwsh.exe</code> if present, otherwise <code>powershell.exe</code>) and the commands for Claude Code, Codex, opencode and GitHub Copilot.</p>
+<p>In «Background», «Tips» (Yes or No) turns the tip bubbles on or off, and turning it off also closes the one that is open. «Show tips again» (Enter or click) empties the list of tips already seen, which then come back on the first occasion; next to it you see how many have been seen.</p>
+<h3 id="integrations">Integrations with agents</h3>
+<p>The «Integrations» category checks the link between Spritzer and the agents, with one section for Claude Code and one for Codex. Each row shows ✓ when it is fine, ✕ when it is missing, and ⓘ when it is optional and absent. It checks that the agent's command is found (with its version), that <code>spritzer.exe</code> is in the PATH and, for Claude Code, that <code>~/.claude/settings.json</code> has the statusLine and the status and waiting-for-input hooks; then, in an optional row, that the browser MCP server is registered. Next to the fixable ✕ rows there is a button, «Install» for the statusLine and «Add» for the hooks: it edits <code>~/.claude/settings.json</code>, leaves a backup next to it and repeats the check right away. Nothing is ever unlinked from here. An agent that is not installed shows a single «Not found» row with the configured command. The checks run again every time you open the category. The rest is in the <a href="agents-integration.html">agent integration</a> guide.</p>
+<h2 id="themes-and-language">Themes and language</h2>
+<p>There are 43 themes, split into «Dark» and «Light», and among them is Darcula, in the IntelliJ style. You pick one from a menu with preview: the interface changes as you move through the list, and <kbd>Esc</kbd> restores the previous one. The title bar turns light or dark with the theme, and menus, popups, confirmations and the debug browser follow it too (the page loaded in the browser does not).</p>
+<p>The language is Italian or English, chosen with «Language» and applied at once, with no restart. The whole interface is translated, including the debug browser, the on-page annotations and the messages of <code>spritzer statusline</code> and <code>spritzer hook</code>.</p>
+<h2 id="sizes">Sizes</h2>
+<p>The four sizes live in «Text size» and apply at once. «Terminal text» (<code>font_size</code>) can also be changed from a terminal with <kbd>Ctrl</kbd>+<kbd>=</kbd>, <kbd>Ctrl</kbd>+<kbd>-</kbd> and <kbd>Ctrl</kbd>+<kbd>0</kbd> (reset), and the monospace font is in «Appearance». «Editor text» (<code>editor_zoom</code>) goes from 50% to 300%. «Interface icons» (<code>icon_scale</code>) goes from 80% to 150%: the clickable areas do not change, only the icons. «Explorer text» (<code>explorer_text_scale</code>), from 80% to 150%, covers the file tree, git, AGENTS and SESSIONS.</p>
+<p>A few interface details: icons show a tooltip after 500 ms of a still mouse, with the shortcut from the keymap; long menu lists scroll and group titles cannot be selected; alerts and confirmations are windows in the app's theme, not Windows MessageBoxes.</p>
+<h2 id="shortcuts-and-keymap">Shortcuts and keymap</h2>
+<p>Keys are changed in <code>config.toml</code>, in the <code>[keys]</code> section: every action has a name (for example <code>find-file</code>, <code>format-document</code>, <code>open-to-side</code>). Multiplexer commands start with the <kbd>Ctrl</kbd>+<kbd>B</kbd> prefix, as in tmux, followed by a key:</p>
+<table>
+<thead><tr><th>Keys after the prefix</th><th>Action</th></tr></thead>
+<tbody>
+<tr><td><kbd>%</kbd> or <kbd>|</kbd></td><td>split vertically</td></tr>
+<tr><td><kbd>"</kbd> or <kbd>-</kbd></td><td>split horizontally</td></tr>
+<tr><td>arrows</td><td>move focus</td></tr>
+<tr><td><kbd>Alt</kbd> or <kbd>Ctrl</kbd> + arrows</td><td>resize</td></tr>
+<tr><td><kbd>z</kbd>, <kbd>x</kbd>, <kbd>o</kbd></td><td>zoom, close pane, swap</td></tr>
+<tr><td><kbd>c</kbd>, <kbd>n</kbd>, <kbd>p</kbd>, <kbd>1</kbd>-<kbd>9</kbd>, <kbd>&amp;</kbd></td><td>new tab, next, previous, go to tab, close tab</td></tr>
+<tr><td><kbd>s</kbd></td><td>show or hide the sidebar</td></tr>
+<tr><td><kbd>w</kbd></td><td>workspace chooser</td></tr>
+<tr><td><kbd>,</kbd></td><td>settings</td></tr>
+<tr><td><kbd>[</kbd></td><td>copy mode</td></tr>
+<tr><td><kbd>Space</kbd></td><td>launcher</td></tr>
+<tr><td><kbd>u</kbd></td><td>usage panel</td></tr>
+<tr><td><kbd>E</kbd>, <kbd>N</kbd></td><td>browser errors, send the browser notes to the agent</td></tr>
+<tr><td><kbd>?</kbd> or <kbd>F1</kbd></td><td>shortcuts sheet</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td>send <kbd>Ctrl</kbd>+<kbd>B</kbd> to the terminal</td></tr>
+</tbody>
+</table>
+<p>Without the prefix: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> searches the terminal, a double <kbd>Shift</kbd> searches for files, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> searches in files, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> formats, <kbd>Ctrl</kbd>+<kbd>W</kbd> and <kbd>Ctrl</kbd>+<kbd>Tab</kbd> handle file tabs, <kbd>Ctrl</kbd>+<kbd>\</kbd> opens to the side. The full list, with search, is in the shortcuts sheet and in the <a href="shortcuts.html">shortcuts</a> guide.</p>
 <h2 id="see-also">See also</h2>
 <ul>
 <li><a href="shortcuts.html">Shortcuts</a></li>
@@ -87,6 +150,7 @@
 <li><a href="workspace.html">Workspaces and tabs</a></li>
 </ul>
 </div>
+      </div>
     </div>
   </main>
 
