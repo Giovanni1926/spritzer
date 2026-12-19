@@ -2,7 +2,7 @@
 
 ## Feature
 
-Le feature sono issue GitHub con label `feature` (albero di sub-issue, dipendenze "blocked by", stati nativi della issue: `Todo`, `In progress`, `In review`, `Done`; funzioni in `scripts/features-gh.ps1`, serve `gh` autenticato). Si gestiscono con le skill `create-update-features` (definizione), `implements-features` (implementazione) e `review-features` (recensione visiva). `features/FEATURES.md` e `features/IMPLEMENTED-FEATURES.md` sono l'archivio di prima della migrazione (`scripts/features-to-github.ps1`) e non si aggiornano più.
+Le feature sono issue GitHub con label `feature` (albero di sub-issue, dipendenze "blocked by", stati nativi della issue: `Draft`, `Todo`, `In progress`, `In review`, `Done`; funzioni in `scripts/features-gh.ps1`, serve `gh` autenticato). Si gestiscono con le skill `create-update-features` (definizione, anche a partire dalle issue in stato `Draft`), `implements-features` (implementazione) e `review-features` (recensione visiva). `features/FEATURES.md` e `features/IMPLEMENTED-FEATURES.md` sono l'archivio di prima della migrazione (`scripts/features-to-github.ps1`) e non si aggiornano più.
 
 ## Documentazione
 

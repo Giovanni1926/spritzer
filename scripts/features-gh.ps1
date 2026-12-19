@@ -7,6 +7,7 @@
 # - difficolta' obbligatoria (assegnata in create-update-features, l'utente puo' cambiarla):
 #   label `difficulty:easy`, `difficulty:medium`, `difficulty:hard` o `difficulty:very-hard`;
 # - lo stato e' quello nativo della issue (campo `status` di GitHub):
+#   Draft = bozza da analizzare (create-update-features la trasforma in feature);
 #   Todo = da fare; In progress = pianificata/in lavorazione; In review = fatta, in attesa di
 #   recensione visiva (issue aperta); Done = recensita, o non serve review visiva (issue chiusa);
 #   Not planned = scartata (issue chiusa), motivo nel commento;
@@ -30,8 +31,8 @@ $script:FgStatusIdCache = @{}
 
 $FeatureLabels = @(
     @{ name = 'feature'; color = '1d76db'; description = 'Feature di Spritzer' },
-    @{ name = 'difficulty:easy'; color = '0e8a16'; description = 'Difficolta feature: easy (DeepSeek Flash)' },
-    @{ name = 'difficulty:medium'; color = 'fbca04'; description = 'Difficolta feature: medium (DeepSeek Flash)' },
+    @{ name = 'difficulty:easy'; color = '0e8a16'; description = 'Difficolta feature: easy (Flash in OpenCode, Sonnet in Claude Code)' },
+    @{ name = 'difficulty:medium'; color = 'fbca04'; description = 'Difficolta feature: medium (Flash in OpenCode, Sonnet in Claude Code)' },
     @{ name = 'difficulty:hard'; color = 'd93f0b'; description = 'Difficolta feature: hard (Claude Opus)' },
     @{ name = 'difficulty:very-hard'; color = 'b60205'; description = 'Difficolta feature: very hard (Claude Opus)' }
 )
@@ -202,6 +203,49 @@ function Get-FeatureIssues([string]$Repo) {
     })
 }
 
+function Get-DraftIssues([string]$Repo) {
+    # Issue aperte (di qualunque label) in stato nativo `Draft`: bozze da analizzare con
+    # create-update-features per trasformarle in feature. Restituisce number, id, title, body, labels.
+    $statuses = Get-FeatureStatusMap $Repo
+    $draftNums = @($statuses.GetEnumerator() | Where-Object { $_.Value -eq 'Draft' } | ForEach-Object { [int]$_.Key })
+    if ($draftNums.Count -eq 0) { return @() }
+    $lines = Invoke-Gh @('api', '--paginate', "repos/$Repo/issues?state=open&per_page=100",
+        '--jq', '.[] | select(.pull_request == null) | {number, id, title, body, labels: [.labels[].name]} | @json')
+    if (-not $lines) { return @() }
+    return @($lines -split "`n" | Where-Object { $_ } | ForEach-Object {
+        $i = $_ | ConvertFrom-Json
+        if ($draftNums -contains [int]$i.number) {
+            $i | Add-Member -NotePropertyName status -NotePropertyValue 'Draft' -Force
+            $i
+        }
+    } | Sort-Object number)
+}
+
+function Show-DraftIssues([string]$Repo) {
+    # Elenca le issue in stato `Draft` (bozze da analizzare): una riga per issue.
+    $drafts = @(Get-DraftIssues $Repo)
+    if ($drafts.Count -eq 0) { 'Nessuna issue in stato Draft.'; return }
+    $drafts | ForEach-Object { '#{0} {1}' -f $_.number, $_.title }
+}
+
+function Convert-DraftToFeature {
+    # Trasforma una issue in stato `Draft` nella feature corrispondente: la stessa issue riceve
+    # corpo, label (feature + area:*), difficolta' e passa allo stato `Todo` (numero e storico
+    # restano). -Areas: sezioni dell'area (es. 'sql' o 'area:sql'); -Difficulty: easy, medium,
+    # hard, very hard.
+    param([string]$Repo, [int]$Number, [string]$Body, [string]$Difficulty, [string[]]$Areas)
+    if (-not $Body) { throw 'Il corpo della feature (Dove, Come, Review visiva) e obbligatorio.' }
+    $labels = @('feature')
+    foreach ($a in @($Areas)) {
+        if (-not $a) { continue }
+        $labels += if ($a -like 'area:*') { $a } else { Get-AreaSlug $a }
+    }
+    Set-FeatureBody $Repo $Number $Body
+    Set-FeatureLabels $Repo $Number @($labels | Select-Object -Unique) @()
+    if ($Difficulty) { Set-FeatureDifficulty $Repo $Number $Difficulty }
+    Set-FeatureStatus $Repo $Number 'Todo'
+}
+
 function New-FeatureIssue {
     # Crea la issue, le mette lo stato `Todo` e restituisce {number, id}.
     param([string]$Repo, [string]$Title, [string]$Body, [string[]]$Labels)
@@ -312,7 +356,7 @@ function Get-FeatureTree([string]$Repo) {
     $done = { param($n) $x = $byNum[$n]; $null -eq $x -or $x.State -eq 'closed' -or $x.Status -eq 'In review' -or $x.Status -eq 'Done' }
     foreach ($f in $byNum.Values) {
         if ($f.State -ne 'open') { continue }
-        if ($f.Status -eq 'In progress' -or $f.Status -eq 'In review' -or $f.Status -eq 'Done') { continue }
+        if ($f.Status -eq 'Draft' -or $f.Status -eq 'In progress' -or $f.Status -eq 'In review' -or $f.Status -eq 'Done') { continue }
         $parentOk = ($null -eq $f.Parent) -or (& $done $f.Parent)
         $blocksOk = -not ($f.BlockedBy | Where-Object { -not (& $done $_) })
         $f.Ready = $parentOk -and $blocksOk
@@ -332,6 +376,7 @@ function Show-FeatureTree([string]$Repo, [switch]$ReadyOnly, [switch]$InProgress
         }
         elseif ($f.Status -eq 'In review') { '[?]' }
         elseif ($f.Status -eq 'In progress') { '[*]' }
+        elseif ($f.Status -eq 'Draft') { '[D]' }
         elseif ($f.Status -eq 'Done') { '[X]' }
         elseif ($f.Ready) { '[>]' } else { '[ ]' }
     }
@@ -357,7 +402,7 @@ function Show-FeatureTree([string]$Repo, [switch]$ReadyOnly, [switch]$InProgress
     }
     foreach ($f in $tree | Where-Object { $null -eq $_.Parent }) { & $walk $f.Number 0 }
     ''
-    'Legenda: [>] implementabile ora  [*] In progress  [?] In review  [ ] Todo in attesa  [X] Done  [~] scartata'
+    'Legenda: [>] implementabile ora  [*] In progress  [?] In review  [ ] Todo in attesa  [D] Draft  [X] Done  [~] scartata'
     'Difficolta: [easy] [medium] [hard] [very hard]  (assente = non assegnata)'
 }
 

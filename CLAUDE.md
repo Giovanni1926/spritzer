@@ -2,11 +2,11 @@
 
 ## Feature
 
-Le feature sono issue GitHub con label `feature` (albero di sub-issue, dipendenze "blocked by", stati nativi della issue: `Todo`, `In progress`, `In review`, `Done`; funzioni in `scripts/features-gh.ps1`, serve `gh` autenticato). Si gestiscono con le skill `create-update-features` (definizione), `implements-features` (implementazione) e `review-features` (recensione visiva). `features/FEATURES.md` e `features/IMPLEMENTED-FEATURES.md` sono l'archivio di prima della migrazione (`scripts/features-to-github.ps1`) e non si aggiornano più.
+Le feature sono issue GitHub con label `feature` (albero di sub-issue, dipendenze "blocked by", stati nativi della issue: `Draft`, `Todo`, `In progress`, `In review`, `Done`; funzioni in `scripts/features-gh.ps1`, serve `gh` autenticato). Si gestiscono con le skill `create-update-features` (definizione, anche a partire dalle issue in stato `Draft`), `implements-features` (implementazione) e `review-features` (recensione visiva). `features/FEATURES.md` e `features/IMPLEMENTED-FEATURES.md` sono l'archivio di prima della migrazione (`scripts/features-to-github.ps1`) e non si aggiornano più.
 
 ## Implementazione con subagenti
 
-Le feature abbastanza semplici (ben delimitate, non trasversali) si implementano con subagenti Sonnet (`model: "sonnet"`), senza aspettare che l'utente lo chieda; più feature indipendenti vanno in agenti paralleli. Il modello più pesante solo per lavoro oneroso o che tocca molte parti dell'app. Se gli agenti lavorano in worktree separati, vanno creati dal branch corrente con le modifiche già presenti (non da `main`), e i file vanno riportati a fine riga LF.
+Le feature easy/medium (ben delimitate, non trasversali) si implementano con il subagente `feature-impl-sonnet` (Sonnet), senza aspettare che l'utente lo chieda; hard/very hard con `feature-impl-opus` (Opus), solo per lavoro oneroso o che tocca molte parti dell'app. In OpenCode il routing è in `.opencode/opencode.jsonc` (`feature-impl-flash` per easy/medium, `feature-impl-opus` per hard/very hard); la mappa delle difficoltà è nella skill `implements-features`. Più feature indipendenti vanno in agenti paralleli. Se gli agenti lavorano in worktree separati, vanno creati dal branch corrente con le modifiche già presenti (non da `main`), e i file vanno riportati a fine riga LF.
 
 Quanti agenti in parallelo (la macchina è una sola, le build Rust si contendono la CPU):
 - lavoro con cargo (codice Rust): 4-5 agenti al massimo, meglio scegliendo gruppi che toccano file diversi;
