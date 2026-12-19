@@ -457,8 +457,8 @@ pub struct Explorer {
     tree_focus: bool,
     /// Trascinamento di una riga dell'albero in corso.
     row_drag: Option<file_ops::RowDrag>,
-    /// Voce dell'albero trascinata fuori dalla finestra (`file_ops::drop_files`).
-    dragged_out: Option<PathBuf>,
+    /// Voci dell'albero trascinate fuori dalla finestra (`file_ops::drop_files`).
+    dragged_out: Option<Vec<PathBuf>>,
     /// L'incolla in corso viene da «Taglia»: a fine spostamento gli appunti si svuotano.
     clear_clip: bool,
     /// Caret di sistema creato (posiziona la finestra dell'IME e segue gli strumenti di accessibilità).
@@ -2632,14 +2632,25 @@ impl Explorer {
             self.tree_focus = true;
             // Ctrl+click aggiunge o toglie la voce, Shift+click estende dalla voce attiva (con Ctrl
             // in aggiunta): le cartelle non si aprono e i file non si aprono.
+            // Su una voce già selezionata il cambio di selezione aspetta il rilascio: se la
+            // pressione diventa un trascinamento, si trascinano tutti i selezionati.
             let m = mods();
+            let selected = self.tree.is_selected(&self.tree.entries[i].path);
             if m.ctrl || m.shift {
                 if m.shift {
                     self.tree.extend_selection(i, m.ctrl);
-                } else {
+                } else if !selected {
                     self.tree.toggle_selected(i);
                 }
                 self.begin_row_drag(i, false, None, x, y);
+                if m.ctrl && !m.shift && selected {
+                    self.set_row_drag_pending(file_ops::Pending::Toggle);
+                }
+                return true;
+            }
+            if selected && self.tree.selection_len() > 1 {
+                self.begin_row_drag(i, false, None, x, y);
+                self.set_row_drag_pending(file_ops::Pending::SelectOnly);
                 return true;
             }
             self.tree.select_only(i);

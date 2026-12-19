@@ -112,6 +112,20 @@ pub fn delete_question(paths: &[PathBuf], is_dir: impl Fn(&Path) -> bool) -> Opt
     }
 }
 
+/// Verifica di un gruppo di voci `srcs` rilasciato nella cartella `dest`: vietato se lo è per una
+/// voce (una cartella dentro sé stessa), nessuna operazione se nessuna voce cambierebbe posto.
+pub fn drop_verdict(srcs: &[PathBuf], dest: &Path, mv: bool) -> Verdict {
+    let mut out = Verdict::Noop;
+    for s in srcs {
+        match verdict(s, dest, mv) {
+            Verdict::Forbidden => return Verdict::Forbidden,
+            Verdict::Ok => out = Verdict::Ok,
+            Verdict::Noop => {}
+        }
+    }
+    out
+}
+
 /// Operazione pianificata: da `src` a `target` (percorso finale completo).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
@@ -198,6 +212,21 @@ mod tests {
         let three = [PathBuf::from("C:\\r\\a"), PathBuf::from("C:\\r\\b.txt"), PathBuf::from("C:\\r\\c.txt")];
         let q = delete_question(&three, dir).unwrap();
         assert!(q.starts_with("Eliminare definitivamente 3 elementi?") && q.contains("cartelle"));
+    }
+
+    #[test]
+    fn drop_verdicts_for_groups() {
+        let v = |s: &[&str]| s.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let p = Path::new;
+        assert_eq!(drop_verdict(&v(&["C:\\r\\a.txt", "C:\\r\\b.txt"]), p("C:\\r\\d"), true), Verdict::Ok);
+        // Una cartella del gruppo dentro sé stessa: vietato per tutto il gruppo.
+        assert_eq!(drop_verdict(&v(&["C:\\r\\a.txt", "C:\\r\\d"]), p("C:\\r\\d\\s"), true), Verdict::Forbidden);
+        assert_eq!(drop_verdict(&v(&["C:\\r\\a.txt", "C:\\r\\d"]), p("C:\\r\\d"), false), Verdict::Forbidden);
+        // Tutte già nella cartella: niente da fare; basta una che cambia posto.
+        assert_eq!(drop_verdict(&v(&["C:\\r\\a.txt", "C:\\r\\b.txt"]), p("C:\\r"), true), Verdict::Noop);
+        assert_eq!(drop_verdict(&v(&["C:\\r\\a.txt", "C:\\r\\d\\c.txt"]), p("C:\\r"), true), Verdict::Ok);
+        assert_eq!(drop_verdict(&v(&["C:\\r\\a.txt"]), p("C:\\r"), false), Verdict::Ok, "copia nella stessa cartella");
+        assert_eq!(drop_verdict(&[], p("C:\\r"), true), Verdict::Noop);
     }
 
     #[test]
