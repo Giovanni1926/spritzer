@@ -87,14 +87,27 @@ impl Explorer {
         self.transfer(&paths, dir, cut);
     }
 
-    /// Ctrl+C / Ctrl+X / Ctrl+V con la tastiera sull'albero. `None` = non è per l'albero.
+    /// Tasti dell'albero con la tastiera sull'albero: Ctrl+C / Ctrl+X / Ctrl+V, Ctrl+A (seleziona
+    /// tutto), Esc (svuota la selezione). `None` = non è per l'albero.
     pub(super) fn tree_shortcut(&mut self, vk: u16) -> Option<bool> {
-        if !self.tree_focus || !self.visible || self.creating.is_some() || self.renaming.is_some() || !mods().ctrl || mods().alt {
+        if !self.tree_focus || !self.visible || self.creating.is_some() || self.renaming.is_some() || mods().alt {
+            return None;
+        }
+        if !mods().ctrl {
+            // Esc svuota la selezione; senza selezione il tasto prosegue come prima.
+            if vk == 0x1B && !mods().shift && (self.tree.selection_len() > 0 || self.tree.active().is_some()) {
+                self.tree.clear_selection();
+                return Some(true);
+            }
             return None;
         }
         match vk {
+            0x41 if !mods().shift => {
+                self.tree.select_all();
+                Some(true)
+            }
             0x43 | 0x58 => {
-                let p = self.sel.clone()?;
+                let p = self.tree.active()?.to_path_buf();
                 self.copy_to_clipboard(&p, vk == 0x58);
                 Some(true)
             }
@@ -102,7 +115,7 @@ impl Explorer {
                 if !clipboard::has_files() {
                     return None;
                 }
-                let sel = self.sel.clone().map(|p| {
+                let sel = self.tree.active().map(Path::to_path_buf).map(|p| {
                     let d = self.tree.entries.iter().find(|e| e.path == p).map_or_else(|| p.is_dir(), |e| e.dir);
                     (p, d)
                 });
@@ -118,7 +131,7 @@ impl Explorer {
     pub(super) fn clipboard_menu_action(&mut self, target: &ContextTarget, id: u32) {
         match (id, target) {
             (7 | 8, ContextTarget::Row { path, .. }) => {
-                self.sel = Some(path.clone());
+                self.tree.select_path(path);
                 self.copy_to_clipboard(path, id == 8);
             }
             (9, t) => {
@@ -298,15 +311,20 @@ impl Explorer {
     }
 
     fn apply_done(&mut self, d: job::Done) {
+        // Le voci selezionate spostate restano selezionate (dopo aver espanso la destinazione).
+        let mut follow = Vec::new();
         for (from, to) in &d.moved {
             self.rebase_docs(from, to);
-            if self.sel.as_ref().is_some_and(|s| s == from) {
-                self.sel = Some(to.clone());
+            if self.tree.is_selected(from) || self.tree.active() == Some(from.as_path()) {
+                follow.push((to.clone(), self.tree.active() == Some(from.as_path())));
             }
         }
         self.tree.refresh();
         for dir in &d.dests {
             self.tree.expand_path(dir);
+        }
+        for (to, active) in &follow {
+            self.tree.add_selected(to, *active);
         }
         if d.any_move && self.clear_clip {
             clipboard::clear();
@@ -410,6 +428,32 @@ mod tests {
         assert!(ex.document_path().is_none());
         assert_eq!(ex.mouse_up(), Some(true));
         assert!(ex.document_path().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Click semplice: la selezione diventa la sola voce cliccata; Esc la svuota (poi il tasto
+    /// non è più dell'albero); click nel vuoto la svuota.
+    #[test]
+    fn plain_click_selects_one_and_esc_clears() {
+        let (dir, mut ex) = setup("sel");
+        let l = ex.list_rect();
+        ex.tree.select_all();
+        assert_eq!(ex.tree.selection_len(), 2);
+        let (x, y) = (l.x + 20.0, l.y + row_h() * 1.5);
+        assert!(ex.click(x, y));
+        ex.mouse_up();
+        assert_eq!(ex.tree.selection(), vec![dir.join("a.txt")]);
+        assert_eq!(ex.tree_shortcut(0x1B), Some(true));
+        assert!(ex.tree.selection().is_empty());
+        assert_eq!(ex.tree_shortcut(0x1B), None);
+        // Riga in linea aperta: la selezione è sospesa, Esc non è dell'albero.
+        ex.tree.select_all();
+        ex.begin_create(&ContextTarget::Root, false);
+        assert_eq!(ex.tree_shortcut(0x1B), None);
+        ex.creating = None;
+        // Click nel vuoto dell'albero: nessuna selezione.
+        assert!(ex.click(l.x + 20.0, l.y + l.h - 5.0));
+        assert!(ex.tree.selection().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

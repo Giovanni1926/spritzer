@@ -452,10 +452,9 @@ pub struct Explorer {
     creating: Option<Create>,
     /// Rinomina in linea della voce dell'albero, al posto del popup.
     renaming: Option<Renaming>,
-    /// L'ultimo click è stato sull'albero: Ctrl+C/X/V agiscono sulla voce selezionata.
+    /// L'ultimo click è stato sull'albero: Ctrl+C/X/V, Ctrl+A ed Esc agiscono sulla selezione
+    /// dell'albero (tenuta in `tree`).
     tree_focus: bool,
-    /// Voce selezionata dell'albero (ultima cliccata).
-    sel: Option<PathBuf>,
     /// Trascinamento di una riga dell'albero in corso.
     row_drag: Option<file_ops::RowDrag>,
     /// Voce dell'albero trascinata fuori dalla finestra (`file_ops::drop_files`).
@@ -562,7 +561,6 @@ impl Explorer {
             creating: None,
             renaming: None,
             tree_focus: false,
-            sel: None,
             row_drag: None,
             dragged_out: None,
             clear_clip: false,
@@ -644,14 +642,10 @@ impl Explorer {
     /// Espande l'albero fino a `path` (una cartella o un file) e lo seleziona. Il pannello va
     /// reso visibile da chi chiama. Niente se `path` è fuori dalla radice dell'albero.
     pub fn select_path(&mut self, path: &Path) {
-        if let Some(row) = self.tree.reveal(path) {
-            self.sel = Some(path.to_path_buf());
-            let rows = self.visible_rows();
-            if row < self.tree.scroll || row >= self.tree.scroll + rows {
-                self.tree.scroll = row.saturating_sub(rows / 2);
-            }
-            self.tree.scroll_by(0, rows);
+        if path.is_dir() {
+            self.tree.expand_path(path);
         }
+        self.reveal_in_tree(path);
     }
 
     pub fn editor_open(&self) -> bool {
@@ -2270,7 +2264,7 @@ impl Explorer {
     /// in vista.
     fn reveal_in_tree(&mut self, p: &Path) {
         if let Some(row) = self.tree.reveal(p) {
-            self.sel = Some(p.to_path_buf());
+            self.tree.select_path(p);
             let rows = self.visible_rows();
             if row < self.tree.scroll || row >= self.tree.scroll + rows {
                 self.tree.scroll = row.saturating_sub(rows / 2);
@@ -2626,7 +2620,19 @@ impl Explorer {
         }
         if let Some(i) = self.row_at(x, y) {
             self.tree_focus = true;
-            self.sel = Some(self.tree.entries[i].path.clone());
+            // Ctrl+click aggiunge o toglie la voce, Shift+click estende dalla voce attiva (con Ctrl
+            // in aggiunta): le cartelle non si aprono e i file non si aprono.
+            let m = mods();
+            if m.ctrl || m.shift {
+                if m.shift {
+                    self.tree.extend_selection(i, m.ctrl);
+                } else {
+                    self.tree.toggle_selected(i);
+                }
+                self.begin_row_drag(i, false, None, x, y);
+                return true;
+            }
+            self.tree.select_only(i);
             let was_dir = self.tree.entries[i].dir;
             let open = self.tree.activate(i);
             let rows = self.visible_rows();
@@ -2637,7 +2643,7 @@ impl Explorer {
         }
         if self.list_rect().contains(x, y) {
             self.tree_focus = true;
-            self.sel = None;
+            self.tree.clear_selection();
         }
         let gr = self.git_rect();
         if let Some(path) = self.git.as_ref().and_then(|g| g.hit(gr, x, y)) {
@@ -3702,7 +3708,7 @@ impl Explorer {
             } else if open.as_ref() == Some(&e.path) {
                 d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.surface));
                 d.fill(c.x + 1.0, y, 3.0, row_h(), hex(t.accent));
-            } else if self.tree_focus && self.sel.as_ref() == Some(&e.path) {
+            } else if self.tree_focus && self.tree.is_selected(&e.path) {
                 d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.surface).with_alpha(0.7));
             } else if hovered_row == Some(row) {
                 d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.surface).with_alpha(0.5));
