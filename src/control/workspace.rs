@@ -277,7 +277,7 @@ impl Program {
             Program::Sandbox => return "Linux sandbox (unkernel)".into(),
             Program::Template { command, .. } => command.trim().to_string(),
             Program::Ssh(name) => return crate::boundary::system::ssh::command_line(&config.ssh, name),
-            Program::Sql(name) => crate::boundary::system::sql::cli_command(&config.sql, name),
+            Program::Sql(name) => sql_terminal_command(config, name),
             Program::Resume { agent, id, fork } => resume_command(config, agent, id, *fork),
         };
         if !cmd.is_empty() {
@@ -342,6 +342,18 @@ impl Program {
             _ => None,
         }
     }
+}
+
+/// Riga di comando per «Apri nel terminale» sulla connessione SQL `name`: l'eventuale override
+/// scritto in `cli` così com'è, altrimenti una shell PowerShell che esegue il comando
+/// `spritzer-sql` della connessione e resta aperta (`-NoExit`). Vuota se la connessione non c'è.
+fn sql_terminal_command(config: &Config, name: &str) -> String {
+    let Some(c) = config.sql.find(name) else { return String::new() };
+    if !c.cli.trim().is_empty() {
+        return c.cli.trim().to_string();
+    }
+    let script = crate::boundary::system::sql::spritzer_cli_script(name);
+    format!("{} -NoExit -Command \"{script}\"", crate::control::pty::default_shell())
 }
 
 /// Argomenti che riprendono l'ultima sessione della cartella (id vuoto in `Program::Resume`: il
@@ -1412,7 +1424,8 @@ mod tests {
         };
         let p = Program::Sql("pg".into());
         let line = p.command_line(&c, "");
-        assert!(line.contains("spritzer-sql.exe") && line.contains("--connection \"pg\""), "{line}");
+        assert!(line.contains("-NoExit -Command"), "{line}");
+        assert!(line.contains("spritzer-sql.exe") && line.contains("--connection 'pg'"), "{line}");
         assert!(!line.contains("psql"), "{line}");
         assert_eq!(p.label(), Some("pg"));
         assert_eq!(serde_json::to_string(&p).unwrap(), r#"{"sql":"pg"}"#);

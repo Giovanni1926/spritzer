@@ -29,9 +29,11 @@ Server, PostgreSQL, MySQL/MariaDB, Oracle, Snowflake, Databricks, SQLite e ODBC 
 - Sola lettura e colore della connessione: le istruzioni che modificano chiedono conferma sulle
   connessioni in sola lettura o colorate («produzione»).
 - Anteprima della stringa di connessione (senza password). In evidenza vicino ai pulsanti c'è il
-  comando `spritzer-sql` copiabile; «Apri nel terminale» avvia `spritzer-sql` per la connessione.
-  Il campo «Riga di comando» in Avanzate è un override facoltativo di quel comando (vuoto =
-  `spritzer-sql`). Nella scheda non compare la CLI del motore (`sqlplus`, `sqlcmd`, `psql`…).
+  comando `spritzer-sql` copiabile nel formato di PowerShell (con `&` davanti al percorso);
+  «Apri nel terminale» apre una shell che esegue `spritzer-sql` per la connessione e resta aperta
+  sul prompt. Il campo «Riga di comando» in Avanzate è un override facoltativo di quel comando
+  (vuoto = `spritzer-sql`). Nella scheda non compare la CLI del motore (`sqlplus`, `sqlcmd`,
+  `psql`…).
 - Sezione «CLI e MCP»: una prova riuscita rende la connessione idonea all'uso da riga di comando
   (finché non cambiano i parametri; con password, se è salvata); stato e motivo, interruttore
   «Consenti modifiche dalla CLI e da MCP» (spento di default). Vedi sotto «Da riga di comando».
