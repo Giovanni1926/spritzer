@@ -3,7 +3,8 @@
 //! sparisce.
 
 use super::App;
-use crate::boundary::ui::welcome::{WelcomeAction, BUTTONS};
+use crate::boundary::system::programs;
+use crate::boundary::ui::welcome::{Agents, WelcomeAction, WelcomeEvent, BUTTONS};
 use crate::control::workspace::{self, Program};
 
 impl App {
@@ -44,19 +45,54 @@ impl App {
         self.welcome.leave()
     }
 
+    /// Aggiorna quali pulsanti degli agenti mostrare (il rilevamento all'avvio finisce a parte).
+    pub(super) fn welcome_refresh(&mut self) {
+        let agents = programs::detected().map_or(Agents::default(), |d| Agents { claude: d.claude.ok(), codex: d.codex.ok() });
+        self.welcome.set_agents(agents);
+    }
+
+    /// Tastiera sulla schermata di primo avvio (frecce, Tab, Invio, Esc). Con Ctrl, Alt o Win
+    /// premuti, o con il prefisso attivo, i tasti restano alle scorciatoie.
+    pub(super) fn welcome_key(&mut self, vk: u16) -> bool {
+        if !self.welcome_shown() || self.prefix || self.mods.ctrl || self.mods.alt || self.mods.meta {
+            return false;
+        }
+        self.welcome_refresh();
+        let Some(ev) = self.welcome.key(vk, self.mods.shift) else { return false };
+        self.eat_char();
+        if let WelcomeEvent::Run(a) = ev {
+            self.welcome_action(a);
+        }
+        self.invalidate();
+        true
+    }
+
+    /// Avvia `program` nella cartella `dir` come fa il launcher (`new_shell_at` sul workspace
+    /// segnaposto), poi mostra l'albero dei file.
+    fn welcome_launch(&mut self, program: Program, dir: String) {
+        self.new_shell_at(program, Some(dir));
+        if !self.empty_state() {
+            self.reveal_workspace_tree();
+        }
+    }
+
     fn welcome_action(&mut self, a: WelcomeAction) {
         self.welcome.leave();
         let home = workspace::home();
         match a {
             WelcomeAction::OpenFolder => {
                 let title = BUTTONS.iter().find(|(x, _)| *x == a).map(|(_, s)| *s).unwrap_or("Apri una cartella");
+                // Esc nella scelta: non succede nulla. Altrimenti workspace sulla cartella e
+                // launcher per scegliere cosa avviarvi.
                 if let Some(folder) = self.win.pick_folder(crate::entity::i18n::tr(title), &home) {
-                    self.new_workspace(folder, Some(Program::Shell));
+                    self.new_workspace(folder, None);
+                    self.tag_new_workspace();
+                    self.open_launcher();
                 }
             }
-            WelcomeAction::Claude => self.new_workspace(home, Some(Program::Claude)),
-            WelcomeAction::Codex => self.new_workspace(home, Some(Program::Codex)),
-            WelcomeAction::Terminal => self.new_workspace(home, Some(Program::Shell)),
+            WelcomeAction::Claude => self.welcome_launch(Program::Claude, home),
+            WelcomeAction::Codex => self.welcome_launch(Program::Codex, home),
+            WelcomeAction::Terminal => self.welcome_launch(Program::Shell, home),
         }
         self.invalidate();
     }
