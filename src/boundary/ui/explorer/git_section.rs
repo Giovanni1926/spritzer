@@ -185,8 +185,11 @@ pub fn draw_git_section(d: &mut Draw, t: &Theme, r: Rect, view: &GitView, select
         return;
     }
     d.push_clip(r.x, r.y, r.w, r.h);
-    d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-    d.fill(r.x + 1.0, r.y, r.w - 1.0, 1.0, hex(t.surface));
+    // Livello `chrome` della colonna, filo `border` sopra e verso l'area dei pane.
+    let o = crate::entity::style::tones(t);
+    d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
+    d.fill(r.x, r.y, 1.0, r.h, hex(o.border));
+    d.fill(r.x + 1.0, r.y, r.w - 1.0, 1.0, hex(o.border));
     let st = &view.repo.status;
     let n = st.changes.len();
     let mut head = format!("{} · ⎇ {}", crate::entity::i18n::tr("MODIFICHE"), st.branch_label());

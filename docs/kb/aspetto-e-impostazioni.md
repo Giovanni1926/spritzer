@@ -51,6 +51,21 @@
 con anteprima; Esc ripristina quello di prima. La barra del titolo diventa chiara o scura col
 tema; menu, popup, conferme e browser di debug seguono il tema.
 
+Ogni tema dà alle zone della finestra toni distinti, ricavati dai suoi colori:
+
+- colonna sinistra (WORKSPACE, FILE, SESSIONI), colonna AGENTI con MODIFICHE, barra delle tab,
+  barra di stato e barre dell'editor hanno il tono delle barre;
+- terminali, editor e intestazioni dei pane hanno il tono del pane; l'intestazione del pane
+  attivo è più marcata, con il filo d'accento sotto;
+- lo spazio fra i pane e il divisore fra i due gruppi dell'editor hanno il tono di fondo della
+  finestra;
+- le tab dei terminali in pagina hanno il tono del pane, quella attiva il tono della selezione,
+  quelle in background il tono della barra con un bordo.
+
+Le colonne e le barre si separano dall'area dei pane con un filo sottile neutro, più tenue delle
+righe di prima. Nei temi in cui barre e pane hanno quasi lo stesso colore (Ayu Dark) è il filo a
+staccarle.
+
 ## Lingua
 
 Italiano e inglese, scelti con «Lingua» (`language`), cambio immediato. Tutta l'interfaccia è

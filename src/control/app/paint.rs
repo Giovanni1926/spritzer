@@ -25,6 +25,7 @@ use crate::entity::agent_env::AgentEnv;
 use crate::entity::chrome::tab_close_rect;
 use crate::entity::geom::Color;
 use crate::entity::layout::{PaneId, Rect};
+use crate::entity::style::tones;
 use crate::entity::theme::{Theme, state_color};
 use std::collections::HashMap;
 
@@ -216,7 +217,8 @@ impl App {
         let t = self.theme;
         let explorer = &mut self.explorer;
         explorer.set_caret_covered(covered);
-        let _ = self.renderer.frame(self.win, hex(t.base), |d| {
+        // Fondo della finestra fra pane e colonne: livello `canvas` (src/entity/style.rs).
+        let _ = self.renderer.frame(self.win, hex(tones(t).canvas), |d| {
             draw_left_column(d, t, &left);
             draw_tab_bar(d, t, &tabs, panes);
             draw_agents_column(d, t, &agents);
@@ -453,10 +455,11 @@ fn env_view<'a>(e: &'a AgentEnv, dup_common: &'a [String], dup_profile: &'a [Str
 /// selettore del workspace attivo con ingranaggio e «×».
 fn draw_left_column(d: &mut Draw, t: &Theme, v: &LeftColumn) {
     let &LeftColumn { ws_label, ws_letter, sidebar, ws_add_hover, ref ws_name, ws_dot, .. } = v;
+    let o = tones(t);
     // Riga «WORKSPACE» con il pulsante «/»; in compressa resta la striscia col ».
     if ws_label.w > 0.0 {
-        d.fill(ws_label.x, ws_label.y, ws_label.w, ws_label.h, hex(t.mantle));
-        d.fill(ws_label.x, ws_label.y + ws_label.h - 1.0, ws_label.w, 1.0, hex(t.surface));
+        d.fill(ws_label.x, ws_label.y, ws_label.w, ws_label.h, hex(o.chrome));
+        d.fill(ws_label.x, ws_label.y + ws_label.h - 1.0, ws_label.w, 1.0, hex(o.border));
         if sidebar.collapsed {
             let g = "»";
             let gw = d.r.ui_text_width(g);
@@ -491,10 +494,11 @@ fn draw_ws_selector(d: &mut Draw, t: &Theme, v: &LeftColumn) {
     if ws_sel.w <= 0.0 {
         return;
     }
-    d.fill(ws_sel.x, ws_sel.y, ws_sel.w, ws_sel.h, hex(t.mantle));
-    d.fill(ws_sel.x, ws_sel.y + ws_sel.h - 1.0, ws_sel.w, 1.0, hex(t.surface));
+    let o = tones(t);
+    d.fill(ws_sel.x, ws_sel.y, ws_sel.w, ws_sel.h, hex(o.chrome));
+    d.fill(ws_sel.x, ws_sel.y + ws_sel.h - 1.0, ws_sel.w, 1.0, hex(o.border));
     if ws_sel_hover {
-        d.fill(ws_sel.x, ws_sel.y, ws_sel.w, ws_sel.h - 1.0, hex(t.surface).with_alpha(0.4));
+        d.fill(ws_sel.x, ws_sel.y, ws_sel.w, ws_sel.h - 1.0, hex(o.hover_chrome));
     }
     d.icon("▾", ws_sel.x + 10.0, ws_sel.y + 8.0, 16.0, 20.0, hex(t.muted));
     d.fill(ws_sel.x + 28.0, ws_sel.y + 14.0, 8.0, 8.0, ws_dot.unwrap_or(hex(t.muted)));
@@ -533,17 +537,19 @@ fn draw_ws_selector(d: &mut Draw, t: &Theme, v: &LeftColumn) {
 fn draw_tab_bar(d: &mut Draw, t: &Theme, v: &TabsView, panes: &HashMap<PaneId, PaneState>) {
     let TabsView { tab_bar, focus, parked_now, tab_close_hover, swap_tab, client_w } = v;
     let (focus, tab_close_hover, swap_tab) = (*focus, *tab_close_hover, *swap_tab);
-    // Barra delle tab.
-    d.fill(0.0, 0.0, *client_w, TAB_H, hex(t.mantle));
+    let o = tones(t);
+    // Barra delle tab: livello `chrome`, come colonne e barra di stato.
+    d.fill(0.0, 0.0, *client_w, TAB_H, hex(o.chrome));
 
     // Una tab per terminale del workspace attivo; selezionata quella con il focus.
     for (id, label, r) in &tab_bar.tabs {
         let sel = *id == focus;
-        // In background: fondo più scuro con un filo, per distinguerla da quelle in pagina.
+        // In background: fondo della barra con un filo, per distinguerla da quelle in pagina
+        // (che hanno il fondo dei pane).
         let bg = parked_now.contains(id);
-        d.fill(r.x, r.y, r.w, r.h, if sel { hex(t.surface) } else if bg { hex(t.mantle) } else { hex(t.bg) });
+        d.fill(r.x, r.y, r.w, r.h, hex(if sel { o.selected } else if bg { o.chrome } else { o.pane }));
         if bg {
-            d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+            d.outline(r.x, r.y, r.w, r.h, hex(o.border_strong), 1.0);
         }
         if sel {
             d.fill(r.x, r.y + r.h - 2.0, r.w, 2.0, hex(t.accent));
@@ -563,7 +569,7 @@ fn draw_tab_bar(d: &mut Draw, t: &Theme, v: &TabsView, panes: &HashMap<PaneId, P
         // «×»: chiude il terminale (rossa sotto il puntatore).
         let over = tab_close_hover == Some(*id);
         if over {
-            d.fill(cr.x, cr.y + 4.0, cr.w, cr.h - 8.0, hex(t.base));
+            d.fill(cr.x, cr.y + 4.0, cr.w, cr.h - 8.0, hex(o.canvas));
         }
         let gw = d.r.ui_text_width("×");
         d.icon("×", cr.x + (cr.w - gw) / 2.0, r.y + 4.0, cr.w, r.h, hex(if over { t.err } else { t.muted }));
@@ -574,7 +580,7 @@ fn draw_tab_bar(d: &mut Draw, t: &Theme, v: &TabsView, panes: &HashMap<PaneId, P
     }
     // Terminali che non ci stanno: pulsante del menu con tutti i terminali.
     if let Some((r, hidden)) = &tab_bar.more {
-        d.fill(r.x, r.y, r.w, r.h, hex(t.bg));
+        d.fill(r.x, r.y, r.w, r.h, hex(o.pane));
         d.ui_text(&format!("» {hidden}"), r.x + 8.0, r.y + 4.0, r.w - 8.0, r.h, hex(t.fg));
     }
     let end = tab_bar.end;
@@ -672,7 +678,10 @@ fn draw_empty_hint(d: &mut Draw, t: &Theme, v: &PanesView, welcome: &crate::boun
 /// dall'albero e barra consumo agenti.
 fn draw_status_bar(d: &mut Draw, t: &Theme, v: &StatusView, dragging: Option<(&[std::path::PathBuf], f32, f32)>) {
     let y = v.client_h - STATUS_H;
-    d.fill(0.0, y, 10000.0, STATUS_H, hex(t.mantle));
+    let o = tones(t);
+    // Livello `chrome` con il filo `border` sopra, verso l'area dei pane.
+    d.fill(0.0, y, 10000.0, STATUS_H, hex(o.chrome));
+    d.fill(0.0, y, 10000.0, 1.0, hex(o.border));
     d.ui_text(&v.status, 8.0, y + 3.0, 10000.0, STATUS_H, hex(t.fg));
     update_glue::draw(d, t, &v.update_badge);
     index_glue::draw(d, t, &v.index_badge);
@@ -692,7 +701,7 @@ fn draw_top_buttons(d: &mut Draw, t: &Theme, v: &TopButtons, explorer_visible: b
     // Pulsante esplora file: due documenti sovrapposti (src/boundary/ui/icons.rs),
     // ingrandito con la scala delle icone attorno al centro di sempre.
     let fe = 14.0 * d.icon_scale();
-    crate::boundary::ui::icons::file_explorer(d, client_w - 73.0 - fe / 2.0, 13.0 - fe / 2.0, fe, hex(if explorer_visible { t.accent } else { t.muted }), hex(t.mantle));
+    crate::boundary::ui::icons::file_explorer(d, client_w - 73.0 - fe / 2.0, 13.0 - fe / 2.0, fe, hex(if explorer_visible { t.accent } else { t.muted }), hex(tones(t).chrome));
     // Pulsante strumenti: chiave inglese (menu con richieste API e fogli SQL).
     crate::boundary::ui::icons::wrench(d, client_w - 47.0 - fe / 2.0, 13.0 - fe / 2.0, fe, hex(t.muted));
     // Pulsante pannello consumo (src/usage_panel.rs).
