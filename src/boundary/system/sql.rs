@@ -1232,25 +1232,48 @@ fn files_path() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("APPDATA")?).join("spritzer").join("sql-files.json"))
 }
 
+/// Chiave canonica di un percorso: separatori `/` e minuscole (Windows non distingue le
+/// maiuscole e un file aperto da «Cerca file» può aver ricevuto separatori misti).
+fn normalize_key(key: &str) -> String {
+    key.replace('\\', "/").to_lowercase()
+}
+
 fn file_key(path: &Path) -> String {
-    path.to_string_lossy().to_lowercase()
+    normalize_key(&path.to_string_lossy())
+}
+
+fn lookup(map: &HashMap<String, String>, key: &str) -> Option<String> {
+    map.get(key)
+        .or_else(|| map.iter().find(|(k, _)| normalize_key(k) == key).map(|(_, v)| v))
+        .cloned()
 }
 
 /// Connessione scelta l'ultima volta per il file `path`.
 pub fn remembered(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(files_path()?).ok()?;
     let map: HashMap<String, String> = serde_json::from_str(&text).ok()?;
-    map.get(&file_key(path)).cloned()
+    lookup(&map, &file_key(path))
+}
+
+/// Inserisce la voce in `map` con chiave canonica e toglie le vecchie chiavi equivalenti.
+/// Restituisce `true` se il contenuto è cambiato (e va riscritto).
+fn remember_in(map: &mut HashMap<String, String>, path: &Path, name: &str) -> bool {
+    let key = file_key(path);
+    if map.get(&key).map(String::as_str) == Some(name) {
+        return false;
+    }
+    map.retain(|k, _| normalize_key(k) != key);
+    map.insert(key, name.to_string());
+    true
 }
 
 /// Ricorda la connessione `name` per il file `path` (file piccolo, scritto solo quando cambia).
 pub fn remember(path: &Path, name: &str) {
     let Some(p) = files_path() else { return };
     let mut map: HashMap<String, String> = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    if map.get(&file_key(path)).map(String::as_str) == Some(name) {
+    if !remember_in(&mut map, path, name) {
         return;
     }
-    map.insert(file_key(path), name.to_string());
     if let (Some(dir), Ok(text)) = (p.parent(), serde_json::to_string_pretty(&map)) {
         let _ = std::fs::create_dir_all(dir);
         let _ = std::fs::write(&p, text);
@@ -1261,6 +1284,27 @@ pub fn remember(path: &Path, name: &str) {
 mod tests {
     use super::*;
     use crate::entity::sql::{Auth, SqlConnection};
+
+    #[test]
+    fn remembered_file_key_ignores_separators_and_case() {
+        let backslash = Path::new(r"W:\acme-shop\queries\top-customers.sql");
+        let mixed = Path::new(r"W:\acme-shop\queries/top-customers.sql");
+        let slash = Path::new("w:/ACME-SHOP/queries/top-customers.sql");
+        assert_eq!(file_key(backslash), "w:/acme-shop/queries/top-customers.sql");
+        assert_eq!(file_key(backslash), file_key(mixed));
+        assert_eq!(file_key(backslash), file_key(slash));
+
+        // Una voce salvata prima del fix (con `\`) si ritrova da un percorso con `/` misti.
+        let mut map = HashMap::from([(r"W:\acme-shop\queries\top-customers.sql".to_string(), "Produzione".to_string())]);
+        assert_eq!(lookup(&map, &file_key(mixed)).as_deref(), Some("Produzione"));
+        // La riscrittura usa la chiave canonica e toglie il vecchio duplicato.
+        assert!(remember_in(&mut map, mixed, "Produzione"));
+        assert_eq!(map.len(), 1);
+        assert_eq!(map.get("w:/acme-shop/queries/top-customers.sql").map(String::as_str), Some("Produzione"));
+        assert!(!remember_in(&mut map, backslash, "Produzione"), "nessuna riscrittura se la voce non cambia");
+        assert!(remember_in(&mut map, backslash, "Test"));
+        assert_eq!(map.get("w:/acme-shop/queries/top-customers.sql").map(String::as_str), Some("Test"));
+    }
 
     #[test]
     fn spritzer_command_and_script() {

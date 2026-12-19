@@ -205,7 +205,7 @@ impl TextHits {
             self.hits += 1;
             let hit = &f.hit;
             let (path, label, unsaved) = match &hit.origin {
-                crate::entity::index::Origin::Disk(rel) => (root.join(rel.replace('/', "\\")), rel.clone(), false),
+                crate::entity::index::Origin::Disk(rel) => (disk_path(root, rel), rel.clone(), false),
                 crate::entity::index::Origin::Unsaved(p) => {
                     let label = self
                         .titles
@@ -247,6 +247,15 @@ pub(super) struct List {
     pub items: Vec<FinderItem>,
     pub origins: Vec<Origin>,
     pub total: usize,
+}
+
+/// Percorso assoluto di un file dell'indice: il relativo può avere separatori misti (`/` e `\`).
+pub(super) fn disk_path(root: &Path, rel: &str) -> PathBuf {
+    let mut p = root.to_path_buf();
+    for part in rel.split(['/', '\\']).filter(|s| !s.is_empty()) {
+        p.push(part);
+    }
+    p
 }
 
 /// Percorso relativo a `root` con `/` (`None` se `path` è fuori).
@@ -528,7 +537,7 @@ impl App {
                 self.ff_close();
                 if let Some(o) = origin {
                     let path = match o {
-                        Origin::Disk(rel) => self.ff.root.join(rel),
+                        Origin::Disk(rel) => disk_path(&self.ff.root, &rel),
                         Origin::Doc(p) => p,
                     };
                     if !self.explorer.visible {
@@ -688,6 +697,16 @@ mod tests {
     fn doc(label: &str, is_file: bool) -> DocRef {
         let path = if is_file { PathBuf::from(format!("C:/w/{label}")) } else { PathBuf::from("C:/w/.console1") };
         DocRef { label: label.into(), path, is_file }
+    }
+
+    #[test]
+    fn disk_path_normalizes_mixed_separators() {
+        let root = Path::new(r"W:\acme-shop");
+        let p = disk_path(root, "queries/top-customers.sql");
+        assert_eq!(p, PathBuf::from(r"W:\acme-shop\queries\top-customers.sql"));
+        assert!(!p.to_string_lossy().contains('/'));
+        assert_eq!(disk_path(root, "queries\\report/top.sql"), PathBuf::from(r"W:\acme-shop\queries\report\top.sql"));
+        assert_eq!(disk_path(root, "a//b/"), PathBuf::from(r"W:\acme-shop\a\b"));
     }
 
     #[test]
