@@ -26,6 +26,8 @@ pub enum HintEvent {
     SecondWorkspace,
     /// Primo cambio di `$env` con agenti da riavviare (icona ⟳).
     EnvRestart,
+    /// Un agente Claude Code gira da un po' ma il suo stato non arriva (né OSC 7501 né hook).
+    IntegrationSilent,
 }
 
 /// Suggerimento definito: id stabile (chiave in `config.hints_seen`) e evento che lo fa nascere.
@@ -43,7 +45,23 @@ pub const HINTS: &[Hint] = &[
     Hint { id: "first-split", event: HintEvent::FirstSplit },
     Hint { id: "second-workspace", event: HintEvent::SecondWorkspace },
     Hint { id: "env-restart", event: HintEvent::EnvRestart },
+    Hint { id: INTEGRATION_SILENT, event: HintEvent::IntegrationSilent },
 ];
+
+/// Id del suggerimento «Lo stato di Claude non arriva» (apre la categoria «Integrazioni»).
+pub const INTEGRATION_SILENT: &str = "integration-silent";
+
+/// Da quanto gira un pane Claude Code senza segnali di stato prima del suggerimento.
+pub const SILENCE_AFTER: Duration = Duration::from_secs(30);
+
+/// Quando riprovare, a suggerimento ancora in attesa (input recente, controlli non pronti...).
+pub const SILENCE_RETRY: Duration = Duration::from_secs(5);
+
+/// Vero se un pane è un Claude Code il cui stato non arriva: gira da almeno [`SILENCE_AFTER`]
+/// senza aver mai inviato OSC 7501 (`reported`) né ricevuto un hook (`hooked`).
+pub fn state_is_silent(is_claude: bool, reported: bool, hooked: bool, running: Duration) -> bool {
+    is_claude && !reported && !hooked && running >= SILENCE_AFTER
+}
 
 /// Suggerimento associato a un evento, se esiste.
 pub fn hint_for(event: HintEvent) -> Option<Hint> {
@@ -145,7 +163,7 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), n, "id dei suggerimenti duplicati");
-        assert_eq!(n, 5);
+        assert_eq!(n, 6);
         for h in HINTS {
             assert!(!h.id.is_empty());
             assert_eq!(hint_for(h.event), Some(*h));
@@ -155,6 +173,33 @@ mod tests {
         assert_eq!(hint_for(HintEvent::FirstSplit).unwrap().id, "first-split");
         assert_eq!(hint_for(HintEvent::SecondWorkspace).unwrap().id, "second-workspace");
         assert_eq!(hint_for(HintEvent::EnvRestart).unwrap().id, "env-restart");
+        assert_eq!(hint_for(HintEvent::IntegrationSilent).unwrap().id, INTEGRATION_SILENT);
+    }
+
+    #[test]
+    fn silent_state_needs_thirty_seconds_without_osc_or_hook() {
+        let s = |claude, reported, hooked, secs| state_is_silent(claude, reported, hooked, Duration::from_secs(secs));
+        assert!(s(true, false, false, 30));
+        assert!(s(true, false, false, 600));
+        assert!(!s(true, false, false, 29));
+        assert!(!s(true, true, false, 60)); // OSC 7501 arrivato
+        assert!(!s(true, false, true, 60)); // hook arrivato
+        assert!(!s(false, false, false, 60)); // non è Claude Code
+    }
+
+    #[test]
+    fn silent_hint_shows_once_and_respects_the_switch() {
+        let a = all_available();
+        let ev = HintEvent::IntegrationSilent;
+        assert_eq!(next_hint(ev, &none(), &active(&a), None).unwrap().id, INTEGRATION_SILENT);
+        // Una volta sola: visto, non ricompare.
+        assert_eq!(next_hint(ev, &seen(&[INTEGRATION_SILENT]), &active(&a), None), None);
+        // Interruttore «Suggerimenti» spento.
+        let mut off = active(&a);
+        off.enabled = false;
+        assert_eq!(next_hint(ev, &none(), &off, None), None);
+        // Non disponibile (integrazione a posto o nessun pane muto).
+        assert_eq!(next_hint(ev, &none(), &active(&[]), None), None);
     }
 
     #[test]
