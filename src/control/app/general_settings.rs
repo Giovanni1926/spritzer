@@ -26,6 +26,7 @@ use crate::boundary::ui::conn_list::{self, Row};
 use crate::boundary::ui::form::{Button, Field, Id, Item, Kind, Section, Style, Tone};
 use crate::boundary::ui::menu::MenuItem;
 use crate::entity::config::{Config, ShiftEnter};
+use crate::entity::guide::{self, Topic};
 use crate::entity::integrations::{Agent, Check, Fix, State, What};
 use crate::entity::i18n::{self, fill, tr};
 use crate::entity::sandbox::{MEMORY_CHOICES, MAX_CPUS, MountMode};
@@ -265,6 +266,13 @@ impl App {
         ui.in_form = false;
         self.general_open_for_search(p);
         self.integrations_refresh(p);
+    }
+
+    /// Guida del sito della categoria scelta (`None` = nessuna guida, nessuna icona «?»).
+    pub(super) fn general_topic(&self, p: Page) -> Option<Topic> {
+        let cats = categories(p);
+        let c = cats.get(self.cui(p).list.sel).or(cats.first())?;
+        if p == Page::Sandbox { Some(Topic::Sandbox) } else { guide::topic_of_category(c.name) }
     }
 
     /// Se la categoria scelta è «Integrazioni», rifà i controlli (in background).

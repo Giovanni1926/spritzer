@@ -81,6 +81,7 @@ fn en() -> &'static HashMap<&'static str, &'static str> {
 
 /// Traduzioni inglesi (chiave = testo italiano, valore = inglese). I testi composti usano `{}`.
 static EN: &[(&str, &str)] = &[
+    ("Guida", "Guide"),
     // Ricerca nel workspace (Cerca file, Cerca nei file, simboli).
     ("Definizioni di {} ({})", "Definitions of {} ({})"),
     ("Usage di {} ({})", "Usages of {} ({})"),
