@@ -650,7 +650,7 @@ fn draw_empty_hint(d: &mut Draw, t: &Theme, v: &PanesView, welcome: &crate::boun
 
 /// Barra di stato: testo, indicatori (aggiornamento, indici, coda degli invii), voce trascinata
 /// dall'albero e barra consumo agenti.
-fn draw_status_bar(d: &mut Draw, t: &Theme, v: &StatusView, dragging: Option<(&std::path::Path, f32, f32)>) {
+fn draw_status_bar(d: &mut Draw, t: &Theme, v: &StatusView, dragging: Option<(&[std::path::PathBuf], f32, f32)>) {
     let y = v.client_h - STATUS_H;
     d.fill(0.0, y, 10000.0, STATUS_H, hex(t.mantle));
     d.ui_text(&v.status, 8.0, y + 3.0, 10000.0, STATUS_H, hex(t.fg));

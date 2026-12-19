@@ -65,9 +65,9 @@ impl App {
             return false;
         }
         let Some(id) = self.drop_pane(x, y) else { return false };
-        let Some(path) = self.explorer.take_dragged() else { return false };
+        let Some(paths) = self.explorer.take_dragged() else { return false };
         self.explorer.release_if_outside(x, y);
-        self.drop_on_pane(id, vec![path]);
+        self.drop_on_pane(id, paths);
         true
     }
 
@@ -78,10 +78,10 @@ impl App {
         if self.explorer.dragging().is_none() || Rect::new(0.0, 0.0, w, h).contains(x, y) {
             return;
         }
-        let Some(path) = self.explorer.take_dragged() else { return };
-        self.explorer.set_dragged_out(path.clone());
+        let Some(paths) = self.explorer.take_dragged() else { return };
+        self.explorer.set_dragged_out(paths.clone());
         self.invalidate();
-        if let Err(e) = self.win.drag_files(&[path]) {
+        if let Err(e) = self.win.drag_files(&paths) {
             self.status_msg = crate::entity::i18n::fill("trascinamento non riuscito: {}", &[&e.message()]);
             self.invalidate();
         }
@@ -198,9 +198,13 @@ impl App {
 }
 
 /// Nome della voce trascinata dall'albero, accanto al mouse.
-pub(super) fn draw_dragged(d: &mut Draw, t: &Theme, dragged: Option<(&std::path::Path, f32, f32)>) {
-    let Some((p, x, y)) = dragged else { return };
-    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+pub(super) fn draw_dragged(d: &mut Draw, t: &Theme, dragged: Option<(&[PathBuf], f32, f32)>) {
+    let Some((ps, x, y)) = dragged else { return };
+    // Una voce: il suo nome; più voci: quante sono.
+    let name = match ps {
+        [p] => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        _ => crate::entity::i18n::fill("{} elementi", &[&ps.len().to_string()]),
+    };
     let w = d.r.ui_text_width(&name) + 16.0;
     let (x, y) = (x + 14.0, y + 12.0);
     d.fill(x, y, w, 24.0, hex(t.surface));

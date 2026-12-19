@@ -11,9 +11,24 @@ use crate::entity::file_ops::{self as rules, Item, Verdict};
 /// Pixel di movimento oltre i quali una pressione su una riga diventa un trascinamento.
 const DRAG_THRESHOLD: f32 = 5.0;
 
+/// Cambio di selezione rimandato al rilascio di una pressione su una voce selezionata (se non è
+/// diventata un trascinamento).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pending {
+    /// Click semplice: resta selezionata solo la voce, che si apre come con un click normale.
+    SelectOnly,
+    /// Ctrl+click: la voce esce dalla selezione.
+    Toggle,
+}
+
 /// Trascinamento di una riga dell'albero.
 pub(super) struct RowDrag {
+    /// Riga premuta.
     pub path: PathBuf,
+    /// Voci trascinate, fissate all'inizio del trascinamento: tutta la selezione se la riga
+    /// premuta ne fa parte, altrimenti la sola riga (che diventa la selezione).
+    pub paths: Vec<PathBuf>,
+    pub pending: Option<Pending>,
     /// Riga premuta e se era una cartella chiusa/aperta dal click (da ripristinare se si trascina).
     pub row: usize,
     pub toggled: bool,
@@ -31,13 +46,13 @@ impl Explorer {
     /// coordinate di [`Explorer::click`]. Restituisce true se il punto è sull'albero dei file
     /// (il drop è stato preso in carico), false altrimenti.
     pub fn drop_files(&mut self, paths: &[PathBuf], x: f32, y: f32) -> bool {
-        // Voce uscita da quest'albero e tornata: nella sua stessa cartella non si duplica.
-        let own = self.dragged_out.take().filter(|p| paths == std::slice::from_ref(p));
+        // Voci uscite da quest'albero e tornate: nella loro stessa cartella non si duplicano.
+        let own = self.dragged_out.take().filter(|p| paths == p.as_slice());
         if !self.visible || !self.list_rect().contains(x, y) {
             return false;
         }
         let dest = self.dir_at(x, y);
-        if own.is_some_and(|p| p.parent().is_some_and(|d| rules::same_path(d, &dest))) {
+        if own.is_some_and(|ps| ps.iter().all(|p| p.parent().is_some_and(|d| rules::same_path(d, &dest)))) {
             return true;
         }
         self.transfer(paths, &dest, false);
@@ -166,9 +181,15 @@ impl Explorer {
     /// Pressione su una riga: da qui un movimento oltre la soglia avvia il trascinamento.
     pub(super) fn begin_row_drag(&mut self, row: usize, toggled: bool, open: Option<PathBuf>, x: f32, y: f32) {
         let e = &self.tree.entries[row];
-        self.row_drag = Some(RowDrag { path: e.path.clone(), row, toggled, x0: x, y0: y, active: false, open, target: None });
+        self.row_drag = Some(RowDrag { path: e.path.clone(), paths: Vec::new(), pending: None, row, toggled, x0: x, y0: y, active: false, open, target: None });
         self.drag = Drag::Row;
         self.capture();
+    }
+
+    pub(super) fn set_row_drag_pending(&mut self, p: Pending) {
+        if let Some(d) = &mut self.row_drag {
+            d.pending = Some(p);
+        }
     }
 
     /// Movimento col tasto premuto su una riga. `Some(false)` = ridisegnare.
@@ -183,15 +204,25 @@ impl Explorer {
             if toggled {
                 self.tree.activate(row);
             }
+            // Si trascina tutta la selezione se la riga ne fa parte, altrimenti la sola riga.
+            let path = self.row_drag.as_ref().map(|d| d.path.clone())?;
+            let paths = if self.tree.is_selected(&path) {
+                rules::top_level(&self.tree.selection())
+            } else {
+                self.tree.select_path(&path);
+                vec![path]
+            };
             if let Some(d) = &mut self.row_drag {
                 d.active = true;
+                d.pending = None;
+                d.paths = paths;
             }
         }
         let l = self.list_rect();
         let target = l.contains(x, y).then(|| self.dir_at(x, y));
         let mv = !mods().ctrl;
-        let src = self.row_drag.as_ref()?.path.clone();
-        let target = target.filter(|t| rules::verdict(&src, t, mv) == Verdict::Ok);
+        let srcs = self.row_drag.as_ref()?.paths.clone();
+        let target = target.filter(|t| rules::drop_verdict(&srcs, t, mv) == Verdict::Ok);
         if let Some(d) = &mut self.row_drag {
             d.target = target;
         }
@@ -206,33 +237,46 @@ impl Explorer {
         Some(false)
     }
 
-    /// Voce dell'albero che si sta trascinando, con la posizione del mouse.
-    pub fn dragging(&self) -> Option<(&Path, f32, f32)> {
+    /// Voci dell'albero che si stanno trascinando, con la posizione del mouse.
+    pub fn dragging(&self) -> Option<(&[PathBuf], f32, f32)> {
         let (x, y) = self.hover?;
-        self.row_drag.as_ref().filter(|d| d.active).map(|d| (d.path.as_path(), x, y))
+        self.row_drag.as_ref().filter(|d| d.active).map(|d| (d.paths.as_slice(), x, y))
     }
 
-    /// Interrompe il trascinamento di una voce (Esc, rilascio su un terminale, uscita dalla
-    /// finestra) e ne restituisce il percorso.
-    pub fn take_dragged(&mut self) -> Option<PathBuf> {
+    /// Interrompe il trascinamento delle voci (Esc, rilascio su un terminale, uscita dalla
+    /// finestra) e ne restituisce i percorsi.
+    pub fn take_dragged(&mut self) -> Option<Vec<PathBuf>> {
         let d = self.row_drag.take()?;
         // Prima lo stato, poi il rilascio: `ReleaseCapture` fa arrivare subito `CaptureLost`.
         self.drag = Drag::None;
         if let Some(w) = self.win {
             w.release_mouse();
         }
-        d.active.then_some(d.path)
+        d.active.then_some(d.paths)
     }
 
-    /// La voce `path` continua il trascinamento fuori dalla finestra ([`Explorer::drop_files`]).
-    pub fn set_dragged_out(&mut self, path: PathBuf) {
-        self.dragged_out = Some(path);
+    /// Le voci `paths` continuano il trascinamento fuori dalla finestra ([`Explorer::drop_files`]).
+    pub fn set_dragged_out(&mut self, paths: Vec<PathBuf>) {
+        self.dragged_out = Some(paths);
     }
 
-    /// Rilascio: sposta (con Ctrl: copia) la voce nella cartella evidenziata; se il mouse non si è
-    /// mosso apre il file. Vero se ha aperto un file.
+    /// Rilascio: sposta (con Ctrl: copia) le voci nella cartella evidenziata; se il mouse non si è
+    /// mosso apre il file (o applica il cambio di selezione rimandato). Vero se ha aperto un file.
     pub(super) fn finish_row_drag(&mut self) -> bool {
-        let Some(d) = self.row_drag.take() else { return false };
+        let Some(mut d) = self.row_drag.take() else { return false };
+        if !d.active && let Some(p) = d.pending {
+            let Some(i) = self.tree.entries.iter().position(|e| e.path == d.path) else { return false };
+            match p {
+                Pending::Toggle => self.tree.toggle_selected(i),
+                Pending::SelectOnly => {
+                    // Come un click semplice: solo questa voce, la cartella si apre/chiude.
+                    self.tree.select_only(i);
+                    d.open = self.tree.activate(i);
+                    let rows = self.visible_rows();
+                    self.tree.scroll_by(0, rows);
+                }
+            }
+        }
         if !d.active {
             if let Some(p) = &d.open {
                 self.open(p);
@@ -241,7 +285,7 @@ impl Explorer {
         }
         if let Some(t) = d.target {
             let mv = !mods().ctrl;
-            self.transfer(&[d.path], &t, mv);
+            self.transfer(&d.paths, &t, mv);
         }
         false
     }
@@ -430,13 +474,13 @@ mod tests {
         let (x, y) = (l.x + 20.0, l.y + row_h() * 1.5);
         assert!(ex.click(x, y));
         ex.mouse_move(x + 40.0, y);
-        assert_eq!(ex.dragging().map(|(p, ..)| p.to_path_buf()), Some(dir.join("a.txt")));
+        assert_eq!(ex.dragging().map(|(p, ..)| p.to_vec()), Some(vec![dir.join("a.txt")]));
         // Preso da un terminale: l'editor non si apre e l'albero non sposta nulla.
-        assert_eq!(ex.take_dragged(), Some(dir.join("a.txt")));
+        assert_eq!(ex.take_dragged(), Some(vec![dir.join("a.txt")]));
         assert_eq!(ex.mouse_up(), None);
         assert!(ex.document_path().is_none() && dir.join("a.txt").is_file());
         // Uscito dalla finestra e tornato nella sua cartella: nessun doppione.
-        ex.set_dragged_out(dir.join("a.txt"));
+        ex.set_dragged_out(vec![dir.join("a.txt")]);
         assert!(ex.drop_files(&[dir.join("a.txt")], l.x + 20.0, l.y + l.h - 5.0));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         // Click senza muovere il mouse: si apre al rilascio.
@@ -495,6 +539,60 @@ mod tests {
         assert!(!dir.join("d").exists() && !dir.join("b.txt").exists() && dir.join("a.txt").is_file());
         assert!(ex.document_path().is_none(), "l'editor del file eliminato si chiude");
         assert!(ex.tree.selection().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Trascinamento di una voce selezionata: si spostano tutti i selezionati; un click senza
+    /// trascinare su una voce della selezione lascia selezionata solo quella.
+    #[test]
+    fn dragging_selected_row_moves_whole_selection() {
+        let (dir, mut ex) = setup("multidrag");
+        std::fs::write(dir.join("b.txt"), "b").unwrap();
+        std::fs::write(dir.join("c.txt"), "c").unwrap();
+        ex.tree.refresh();
+        ex.open(&dir.join("b.txt"));
+        // Righe: d, a.txt, b.txt, c.txt.
+        let l = ex.list_rect();
+        let row_y = |r: usize| l.y + row_h() * (r as f32 + 0.5);
+        ex.tree.select_only(1);
+        ex.tree.toggle_selected(2);
+        // Click senza trascinare su a.txt: al rilascio resta solo a.txt (e si apre).
+        assert!(ex.click(l.x + 20.0, row_y(1)));
+        assert_eq!(ex.tree.selection_len(), 2, "fino al rilascio la selezione non cambia");
+        assert_eq!(ex.mouse_up(), Some(true));
+        assert_eq!(ex.tree.selection(), vec![dir.join("a.txt")]);
+        // Trascinamento di b.txt (selezionata con a.txt) sulla cartella d: si spostano entrambe.
+        ex.tree.toggle_selected(2);
+        assert!(ex.click(l.x + 20.0, row_y(2)));
+        ex.mouse_move(l.x + 20.0, row_y(0));
+        assert_eq!(ex.dragging().map(|(p, ..)| p.to_vec()), Some(vec![dir.join("a.txt"), dir.join("b.txt")]));
+        ex.mouse_up();
+        assert!(dir.join("d/a.txt").is_file() && dir.join("d/b.txt").is_file() && dir.join("c.txt").is_file());
+        assert!(!dir.join("a.txt").exists() && !dir.join("b.txt").exists());
+        assert_eq!(ex.document_path(), Some(dir.join("d").join("a.txt")), "l'editor segue il file spostato");
+        let mut sel = ex.tree.selection();
+        sel.sort();
+        assert_eq!(sel, vec![dir.join("d").join("a.txt"), dir.join("d").join("b.txt")], "restano selezionate dove sono finite");
+        // Voce non selezionata: si seleziona e si trascina da sola (in d, dentro la cartella d: nulla).
+        let c = ex.tree.entries.iter().position(|e| e.path == dir.join("c.txt")).unwrap();
+        let d = ex.tree.entries.iter().position(|e| e.path == dir.join("d")).unwrap();
+        assert!(ex.click(l.x + 20.0, row_y(c)));
+        ex.mouse_move(l.x + 20.0, row_y(d));
+        assert_eq!(ex.dragging().map(|(p, ..)| p.to_vec()), Some(vec![dir.join("c.txt")]));
+        assert_eq!(ex.tree.selection(), vec![dir.join("c.txt")]);
+        ex.mouse_up();
+        assert!(dir.join("d/c.txt").is_file());
+        // Una cartella col suo contenuto non va dentro sé stessa: niente destinazione.
+        let d = ex.tree.entries.iter().position(|e| e.path == dir.join("d")).unwrap();
+        let inner = ex.tree.entries.iter().position(|e| e.path == dir.join("d").join("a.txt")).unwrap();
+        ex.tree.select_only(d);
+        ex.tree.toggle_selected(inner);
+        assert!(ex.click(l.x + 20.0, row_y(d)));
+        ex.mouse_move(l.x + 20.0, row_y(inner));
+        assert_eq!(ex.dragging().map(|(p, ..)| p.to_vec()), Some(vec![dir.join("d")]), "il figlio va con la cartella");
+        assert!(ex.row_drag.as_ref().unwrap().target.is_none());
+        ex.mouse_up();
+        assert!(dir.join("d").is_dir() && !dir.join("d").join("d").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
