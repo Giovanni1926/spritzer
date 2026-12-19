@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Shortcuts</title>
-  <meta name="description" content="The keys you use every day, and how to see or change the rest.">
+  <meta name="description" content="Every default Spritzer shortcut by area, and how to see or change them.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,45 +75,123 @@
     <div class="wrap">
       <div class="hero">
         <h1>Shortcuts</h1>
-        <p class="lead">The keys you use every day, and how to see or change the rest.</p>
+        <p class="lead">Every default Spritzer shortcut, by area, and how to see or change them.</p>
       </div>
       <div class="guide-layout">
       <nav class="toc" aria-label="On this page">
         <details open>
           <summary>On this page</summary>
           <ul>
+            <li><a href="#the-prefix">The prefix</a></li>
             <li><a href="#the-shortcuts-sheet">The shortcuts sheet</a></li>
-            <li><a href="#the-ones-to-know">The ones to know</a></li>
-            <li><a href="#changing-keys">Changing keys</a></li>
+            <li><a href="#shortcut-table">Shortcut table</a></li>
+            <li><a href="#keys-not-in-the-table">Keys not in the table</a></li>
+            <li><a href="#changing-the-keys">Changing the keys</a></li>
             <li><a href="#see-also">See also</a></li>
           </ul>
         </details>
       </nav>
       <div class="prose">
-<p>Spritzer's command prefix is <kbd>Ctrl+B</kbd>, as in tmux: press the prefix, release it, then press the key for the action.</p>
+<p>Spritzer is meant to be driven from the keyboard, with tmux keys for the terminals and the usual Windows shortcuts for the rest. This page lists the defaults; what you see inside Spritzer is always the shortcuts sheet, which follows the keys in use.</p>
+<h2 id="the-prefix">The prefix</h2>
+<p>Many commands take two steps: press the prefix <kbd>Ctrl+B</kbd>, release it, then press the command key. In the table, <kbd>Ctrl+B</kbd> <kbd>%</kbd> therefore means "<kbd>Ctrl+B</kbd>, then <kbd>%</kbd>". Keys after the prefix count as characters, so <kbd>%</kbd>, <kbd>"</kbd> and <kbd>&amp;</kbd> depend on your keyboard layout. To send a real <kbd>Ctrl+B</kbd> to the program in the terminal (tmux inside Spritzer, for instance), press <kbd>Ctrl+B</kbd> <kbd>Ctrl+B</kbd>. Shortcuts without the prefix, such as <kbd>Ctrl+Shift+C</kbd>, work on their own.</p>
 <h2 id="the-shortcuts-sheet">The shortcuts sheet</h2>
-<p><kbd>Ctrl+B</kbd> <kbd>?</kbd>, <kbd>F1</kbd> or Tools → Shortcuts opens a full-window sheet with the active keys, grouped as Pane, Tabs and workspaces, Explorer and editor, Search, Agents. The field at the top filters by name or key, and <kbd>Esc</kbd> closes it. The sheet follows your configuration: if you changed a key, you see the new one.</p>
-<h2 id="the-ones-to-know">The ones to know</h2>
+<p><kbd>Ctrl+B</kbd> <kbd>?</kbd>, <kbd>F1</kbd> or the "Shortcuts" entry of the "Tools" menu (the wrench at the top right) open a full-window sheet with the active shortcuts, grouped by area. The field at the top filters by name or key; <kbd>Esc</kbd> closes it, and the wheel, <kbd>PgUp</kbd> and <kbd>PgDn</kbd>, the arrows, <kbd>Home</kbd> and <kbd>End</kbd> scroll the list. The rows follow the keys set in <code>config.toml</code>: if you changed one the sheet shows the new key, and if you removed it the row disappears.</p>
+<figure class="shot"><img src="../../assets/shots/en/shortcuts.webp" alt="The shortcuts sheet open over a terminal: the Search by name or key field and the Pane list, with the keys to the right of each action" width="1600" height="1000" loading="lazy" decoding="async"><figcaption>The shortcuts sheet, opened with F1.</figcaption></figure>
+<h2 id="shortcut-table">Shortcut table</h2>
+<p>The areas are those of the sheet. Where an action has several keys, all of them work.</p>
+<h3 id="pane">Pane</h3>
 <table>
-<thead><tr><th scope="col">Keys</th><th scope="col">Action</th></tr></thead>
+<thead><tr><th scope="col">Action</th><th scope="col">Keys</th></tr></thead>
 <tbody>
-<tr><td><kbd>Ctrl+B</kbd> <kbd>%</kbd> or <kbd>|</kbd></td><td>vertical split</td></tr>
-<tr><td><kbd>Ctrl+B</kbd> <kbd>"</kbd> or <kbd>-</kbd></td><td>horizontal split</td></tr>
-<tr><td><kbd>Ctrl+B</kbd> arrows</td><td>move focus between panes</td></tr>
-<tr><td><kbd>Ctrl+B</kbd> <kbd>z</kbd> / <kbd>x</kbd></td><td>zoom / close the pane</td></tr>
-<tr><td><kbd>Ctrl+B</kbd> <kbd>c</kbd> / <kbd>n</kbd> / <kbd>p</kbd></td><td>new tab / next / previous</td></tr>
-<tr><td><kbd>Ctrl+B</kbd> <kbd>Space</kbd></td><td>launcher</td></tr>
-<tr><td><kbd>Ctrl+B</kbd> <kbd>w</kbd></td><td>workspace picker</td></tr>
-<tr><td><kbd>Ctrl+B</kbd> <kbd>u</kbd></td><td>usage panel</td></tr>
-<tr><td><kbd>Ctrl+B</kbd> <kbd>[</kbd></td><td>copy mode</td></tr>
-<tr><td><kbd>Ctrl+,</kbd></td><td>settings</td></tr>
-<tr><td>double <kbd>Shift</kbd></td><td>Find file</td></tr>
-<tr><td><kbd>Ctrl+Alt+F</kbd></td><td>Find in files</td></tr>
-<tr><td><kbd>Ctrl+Shift+F</kbd></td><td>search the terminal text</td></tr>
-</tbody></table>
-<p>To send a real <kbd>Ctrl+B</kbd> to the program in the terminal, press it twice.</p>
-<h2 id="changing-keys">Changing keys</h2>
-<p>The keymap lives in the <code>[keys]</code> section of <code>%APPDATA%\spritzer\config.toml</code>; every action has a name, such as <code>find-file</code> or <code>open-to-side</code>. To remove a key, bind it to <code>none</code>: <code>"F1" = "none"</code> gives <kbd>F1</kbd> back to the terminal, which otherwise never sees it because it is bound to the shortcuts sheet.</p>
+<tr><td>Split vertically</td><td><kbd>Ctrl+B</kbd> <kbd>%</kbd> or <kbd>Ctrl+B</kbd> <kbd>|</kbd></td></tr>
+<tr><td>Split horizontally</td><td><kbd>Ctrl+B</kbd> <kbd>"</kbd> or <kbd>Ctrl+B</kbd> <kbd>-</kbd></td></tr>
+<tr><td>Focus left</td><td><kbd>Ctrl+B</kbd> <kbd>Left</kbd></td></tr>
+<tr><td>Focus right</td><td><kbd>Ctrl+B</kbd> <kbd>Right</kbd></td></tr>
+<tr><td>Focus up</td><td><kbd>Ctrl+B</kbd> <kbd>Up</kbd></td></tr>
+<tr><td>Focus down</td><td><kbd>Ctrl+B</kbd> <kbd>Down</kbd></td></tr>
+<tr><td>Resize left</td><td><kbd>Ctrl+B</kbd> <kbd>Alt+Left</kbd> or <kbd>Ctrl+B</kbd> <kbd>Ctrl+Left</kbd> or <kbd>Ctrl+B</kbd> <kbd>Ctrl+Alt+Left</kbd></td></tr>
+<tr><td>Resize right</td><td><kbd>Ctrl+B</kbd> <kbd>Alt+Right</kbd> or <kbd>Ctrl+B</kbd> <kbd>Ctrl+Right</kbd> or <kbd>Ctrl+B</kbd> <kbd>Ctrl+Alt+Right</kbd></td></tr>
+<tr><td>Resize up</td><td><kbd>Ctrl+B</kbd> <kbd>Alt+Up</kbd> or <kbd>Ctrl+B</kbd> <kbd>Ctrl+Up</kbd> or <kbd>Ctrl+B</kbd> <kbd>Ctrl+Alt+Up</kbd></td></tr>
+<tr><td>Resize down</td><td><kbd>Ctrl+B</kbd> <kbd>Alt+Down</kbd> or <kbd>Ctrl+B</kbd> <kbd>Ctrl+Down</kbd> or <kbd>Ctrl+B</kbd> <kbd>Ctrl+Alt+Down</kbd></td></tr>
+<tr><td>Pane zoom</td><td><kbd>Ctrl+B</kbd> <kbd>z</kbd></td></tr>
+<tr><td>Close pane</td><td><kbd>Ctrl+B</kbd> <kbd>x</kbd></td></tr>
+<tr><td>Swap panes</td><td><kbd>Ctrl+B</kbd> <kbd>o</kbd></td></tr>
+<tr><td>Copy mode</td><td><kbd>Ctrl+B</kbd> <kbd>[</kbd></td></tr>
+<tr><td>Send the prefix to the terminal</td><td><kbd>Ctrl+B</kbd> <kbd>Ctrl+B</kbd></td></tr>
+<tr><td>Copy selection</td><td><kbd>Ctrl+Shift+C</kbd></td></tr>
+<tr><td>Copy or interrupt</td><td><kbd>Ctrl+C</kbd></td></tr>
+<tr><td>Select all</td><td><kbd>Ctrl+Shift+A</kbd></td></tr>
+<tr><td>Paste</td><td><kbd>Ctrl+Shift+V</kbd> or <kbd>Ctrl+V</kbd></td></tr>
+<tr><td>Larger text</td><td><kbd>Ctrl+=</kbd></td></tr>
+<tr><td>Smaller text</td><td><kbd>Ctrl+-</kbd></td></tr>
+<tr><td>Default text size</td><td><kbd>Ctrl+0</kbd></td></tr>
+<tr><td>Scroll up one page</td><td><kbd>Shift+PgUp</kbd></td></tr>
+<tr><td>Scroll down one page</td><td><kbd>Shift+PgDn</kbd></td></tr>
+</tbody>
+</table>
+<h3 id="tabs-and-workspaces">Tabs and workspaces</h3>
+<table>
+<thead><tr><th scope="col">Action</th><th scope="col">Keys</th></tr></thead>
+<tbody>
+<tr><td>New workspace</td><td><kbd>Ctrl+B</kbd> <kbd>c</kbd></td></tr>
+<tr><td>Next workspace</td><td><kbd>Ctrl+B</kbd> <kbd>n</kbd></td></tr>
+<tr><td>Previous workspace</td><td><kbd>Ctrl+B</kbd> <kbd>p</kbd></td></tr>
+<tr><td>Go to workspace 1-9</td><td><kbd>Ctrl+B</kbd> <kbd>1</kbd> … <kbd>Ctrl+B</kbd> <kbd>9</kbd></td></tr>
+<tr><td>Close the workspace</td><td><kbd>Ctrl+B</kbd> <kbd>&amp;</kbd></td></tr>
+<tr><td>Choose the workspace</td><td><kbd>Ctrl+B</kbd> <kbd>w</kbd></td></tr>
+<tr><td>Program launcher</td><td><kbd>Ctrl+B</kbd> <kbd>Space</kbd></td></tr>
+<tr><td>Collapse or expand the sidebar</td><td><kbd>Ctrl+B</kbd> <kbd>s</kbd></td></tr>
+<tr><td>Hide or show the sidebar</td><td><kbd>Ctrl+B</kbd> <kbd>S</kbd></td></tr>
+<tr><td>Settings</td><td><kbd>Ctrl+B</kbd> <kbd>,</kbd> or <kbd>Ctrl+,</kbd></td></tr>
+<tr><td>Keyboard shortcuts</td><td><kbd>Ctrl+B</kbd> <kbd>?</kbd> or <kbd>F1</kbd></td></tr>
+</tbody>
+</table>
+<h3 id="explorer-and-editor">Explorer and editor</h3>
+<table>
+<thead><tr><th scope="col">Action</th><th scope="col">Keys</th></tr></thead>
+<tbody>
+<tr><td>Show or hide the explorer</td><td><kbd>Ctrl+B</kbd> <kbd>e</kbd></td></tr>
+<tr><td>Format document</td><td><kbd>Ctrl+Shift+L</kbd></td></tr>
+<tr><td>Close document tab</td><td><kbd>Ctrl+W</kbd></td></tr>
+<tr><td>Next document tab</td><td><kbd>Ctrl+Tab</kbd></td></tr>
+<tr><td>Previous document tab</td><td><kbd>Ctrl+Shift+Tab</kbd></td></tr>
+<tr><td>Open to the side</td><td><kbd>Ctrl+\</kbd></td></tr>
+</tbody>
+</table>
+<h3 id="search">Search</h3>
+<table>
+<thead><tr><th scope="col">Action</th><th scope="col">Keys</th></tr></thead>
+<tbody>
+<tr><td>Search the terminal</td><td><kbd>Ctrl+Shift+F</kbd></td></tr>
+<tr><td>Find in files</td><td><kbd>Ctrl+Alt+F</kbd></td></tr>
+</tbody>
+</table>
+<h3 id="agents">Agents</h3>
+<table>
+<thead><tr><th scope="col">Action</th><th scope="col">Keys</th></tr></thead>
+<tbody>
+<tr><td>Agent usage panel</td><td><kbd>Ctrl+B</kbd> <kbd>u</kbd></td></tr>
+<tr><td>Send browser notes to the agent</td><td><kbd>Ctrl+B</kbd> <kbd>N</kbd></td></tr>
+<tr><td>Browser errors</td><td><kbd>Ctrl+B</kbd> <kbd>E</kbd></td></tr>
+<tr><td>Open the URL in the clipboard</td><td><kbd>Ctrl+B</kbd> <kbd>b</kbd></td></tr>
+<tr><td>Annotate in the browser</td><td><kbd>Ctrl+B</kbd> <kbd>a</kbd></td></tr>
+</tbody>
+</table>
+<h2 id="keys-not-in-the-table">Keys not in the table</h2>
+<p>"Find file" has no keyboard shortcut: you open it by pressing <kbd>Shift</kbd> twice quickly, which is why it is not in the sheet. You can still bind the <code>find-file</code> action to a key (see below). <kbd>F1</kbd> is bound to the sheet, so it no longer reaches the terminal or the editor; if you need it in the terminal, remove the binding with <code>"F1" = "none"</code> and <kbd>F1</kbd> goes back to your programs.</p>
+<h2 id="changing-the-keys">Changing the keys</h2>
+<p>The key map lives in the <code>[keys]</code> section of <code>config.toml</code>, at <code>%APPDATA%\spritzer\config.toml</code>. Every action has a name (<code>split-vertical</code>, <code>find-file</code>, <code>format-document</code>, <code>open-to-side</code>…), and the value <code>"none"</code> removes a key. An invalid entry is ignored and the error shows in the status bar at startup. This example changes the prefix, frees <kbd>%</kbd> and adds two shortcuts:</p>
+<pre><code>[keys]
+prefix = "Ctrl+A"
+
+[keys.prefix_bindings]
+"%" = "none"
+
+[keys.bindings]
+"Alt+T" = "new-tab"
+"Ctrl+Shift+P" = "find-file"</code></pre>
+<p>Entries under <code>[keys.prefix_bindings]</code> are the keys after the prefix. Entries under <code>[keys.bindings]</code> are direct shortcuts, which need a modifier (<kbd>Ctrl</kbd>, <kbd>Alt</kbd>, <kbd>Shift</kbd>) unless they are function keys. More about the settings is in <a href="appearance.html">Appearance and settings</a>.</p>
 <h2 id="see-also">See also</h2>
 <ul>
 <li><a href="getting-started.html">Getting started</a></li>
