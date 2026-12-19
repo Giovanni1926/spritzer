@@ -20,6 +20,23 @@ pub(super) struct LinkHover {
 }
 
 impl App {
+    /// `Ctrl+click` su un percorso: lo risolve dalla cartella del pane. File: si apre nell'editor
+    /// (pannello mostrato se nascosto); cartella: si espande e si seleziona nell'albero;
+    /// inesistente: niente. Riga e colonna del testo non vengono usate.
+    fn open_path_link(&mut self, cwd: &str, text: &str) {
+        let Some(path) = resolve_pane_path(cwd, text) else { return };
+        let is_dir = path.is_dir();
+        if !self.explorer.visible {
+            self.toggle_explorer();
+        }
+        if is_dir {
+            self.explorer.select_path(&path);
+        } else {
+            self.explorer.open_file(&path);
+        }
+        self.relayout();
+    }
+
     /// Pane e cella del viewport sotto il punto (DIP), se sul testo di un pane.
     pub(super) fn link_cell(&self, x: f32, y: f32) -> Option<(PaneId, (u16, u16))> {
         let area = self.pane_area();
@@ -60,7 +77,9 @@ impl App {
     pub(super) fn open_link(&mut self, x: f32, y: f32) -> bool {
         let Some(h) = self.link_under(x, y) else { return false };
         if matches!(h.kind, LinkKind::Path { .. }) {
-            // L'apertura dei percorsi e' in open_path (feature successiva).
+            self.set_focus(h.pane);
+            let cwd = self.panes.get(&h.pane).map(|p| p.cwd.clone()).unwrap_or_default();
+            self.open_path_link(&cwd, &h.url);
             return true;
         }
         let url = h.url.clone();
@@ -78,5 +97,51 @@ impl App {
             }
         }
         true
+    }
+}
+
+/// Percorso esistente indicato da `text` nel terminale con cartella corrente `cwd`: assoluto
+/// così com'è, relativo dalla cartella del pane (`.` e `..` risolti). `None` se non esiste.
+pub(super) fn resolve_pane_path(cwd: &str, text: &str) -> Option<std::path::PathBuf> {
+    use std::path::{Component, Path, PathBuf};
+    let p = Path::new(text);
+    let joined = if p.is_absolute() || p.has_root() && cwd.is_empty() { p.to_path_buf() } else { Path::new(cwd).join(p) };
+    let mut out = PathBuf::new();
+    for c in joined.components() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out.exists().then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_pane_path;
+
+    #[test]
+    fn resolves_file_dir_missing_relative_and_absolute() {
+        let root = std::env::temp_dir().join(format!("spritzer-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::fs::write(root.join("a/f.txt"), "x").unwrap();
+        std::fs::write(root.join("top.txt"), "x").unwrap();
+        let cwd = root.join("a").to_string_lossy().into_owned();
+
+        assert_eq!(resolve_pane_path(&cwd, "f.txt"), Some(root.join("a").join("f.txt")));
+        assert_eq!(resolve_pane_path(&cwd, "./f.txt"), Some(root.join("a").join("f.txt")));
+        assert!(resolve_pane_path(&cwd, "b").unwrap().is_dir());
+        assert!(resolve_pane_path(&cwd, "b/").unwrap().is_dir());
+        assert_eq!(resolve_pane_path(&cwd, "../top.txt"), Some(root.join("top.txt")));
+        assert_eq!(resolve_pane_path(&cwd, "b/../f.txt"), Some(root.join("a").join("f.txt")));
+        assert!(resolve_pane_path(&cwd, "nope.txt").is_none());
+        let abs = root.join("top.txt").to_string_lossy().into_owned();
+        assert_eq!(resolve_pane_path("", &abs), Some(root.join("top.txt")));
+        assert_eq!(resolve_pane_path(&cwd, &abs), Some(root.join("top.txt")));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
