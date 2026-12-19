@@ -52,6 +52,8 @@ struct TabsView {
     focus: PaneId,
     parked_now: Vec<PaneId>,
     tab_close_hover: Option<PaneId>,
+    /// Tab in background su cui si rilascerebbe il terminale trascinato per l'intestazione.
+    swap_tab: Option<PaneId>,
     client_w: f32,
 }
 
@@ -168,7 +170,8 @@ impl App {
         let (client_w, client_h) = self.client_dip();
         let mut panes_view = self.panes_view();
         let left = self.left_column_view();
-        let tabs = TabsView { tab_bar: self.tab_bar(), focus: panes_view.focus, parked_now: self.tabs[self.active].parked.clone(), tab_close_hover: self.tab_close_hover, client_w };
+        let swap_tab = self.pane_drag.as_ref().filter(|d| d.active).and_then(|d| d.target).and_then(pane_drag::DropTarget::tab);
+        let tabs = TabsView { tab_bar: self.tab_bar(), focus: panes_view.focus, parked_now: self.tabs[self.active].parked.clone(), tab_close_hover: self.tab_close_hover, swap_tab, client_w };
         let agents = self.agents_view(panes_view.area, client_w);
         let status = self.status_line();
         let left_edge_hi = if self.left_drag || self.left_edge_hover { self.left_edge() } else { None };
@@ -332,9 +335,7 @@ impl App {
             upload_view: self.upload_view(),
             env_outdated: Vec::new(),
             drop_pane: None,
-            swap_target: self.pane_drag.as_ref().filter(|d| d.active).and_then(|d| d.target).map(|t| match t {
-                pane_drag::DropTarget::Pane(id) => id,
-            }),
+            swap_target: self.pane_drag.as_ref().filter(|d| d.active).and_then(|d| d.target).and_then(pane_drag::DropTarget::pane),
             empty,
             no_terminals: !empty && self.active_without_terminals(),
             all_background,
@@ -530,8 +531,8 @@ fn draw_ws_selector(d: &mut Draw, t: &Theme, v: &LeftColumn) {
 
 /// Barra delle tab: una tab per terminale del workspace attivo, «» N» e i pulsanti `+` e `▾`.
 fn draw_tab_bar(d: &mut Draw, t: &Theme, v: &TabsView, panes: &HashMap<PaneId, PaneState>) {
-    let TabsView { tab_bar, focus, parked_now, tab_close_hover, client_w } = v;
-    let (focus, tab_close_hover) = (*focus, *tab_close_hover);
+    let TabsView { tab_bar, focus, parked_now, tab_close_hover, swap_tab, client_w } = v;
+    let (focus, tab_close_hover, swap_tab) = (*focus, *tab_close_hover, *swap_tab);
     // Barra delle tab.
     d.fill(0.0, 0.0, *client_w, TAB_H, hex(t.mantle));
 
@@ -566,6 +567,10 @@ fn draw_tab_bar(d: &mut Draw, t: &Theme, v: &TabsView, panes: &HashMap<PaneId, P
         }
         let gw = d.r.ui_text_width("×");
         d.icon("×", cr.x + (cr.w - gw) / 2.0, r.y + 4.0, cr.w, r.h, hex(if over { t.err } else { t.muted }));
+        // Tab in background su cui si rilascerebbe il terminale trascinato per l'intestazione.
+        if swap_tab == Some(*id) {
+            header::draw_drop_target(d, t, *r);
+        }
     }
     // Terminali che non ci stanno: pulsante del menu con tutti i terminali.
     if let Some((r, hidden)) = &tab_bar.more {

@@ -2,7 +2,7 @@
 //! sotto il puntatore, trascinamento dei divisori e delle intestazioni dei terminali (scambio,
 //! regole in `pane_drag.rs`).
 
-use super::pane_drag::{self, PaneDrag};
+use super::pane_drag::{self, DropAction, PaneDrag, TabHit};
 use super::{App, BROWSER_GAP, DIVIDER_SLOP, GAP, MENU_W, MIN_PANE_DIP, MenuCtx, PLUS_W, STATUS_H, TAB_H, drop_glue, search};
 use crate::boundary::ui::explorer;
 use crate::boundary::ui::header::{self, CursorKind, HeaderBtn};
@@ -638,6 +638,17 @@ impl App {
         self.shown().rects(self.pane_area(), GAP).into_iter().filter(|(id, _)| self.panes.contains_key(id)).collect()
     }
 
+    /// Tab visibili della barra in alto (solo terminali; quelle dei documenti non sono qui), con
+    /// l'indicazione se il terminale è in background: le destinazioni del trascinamento in barra.
+    fn pane_drag_tabs(&self) -> Vec<(TabHit, Rect)> {
+        let parked = &self.tabs[self.active].parked;
+        self.tab_bar()
+            .tabs
+            .into_iter()
+            .map(|(id, _, r)| (TabHit { id, background: parked.contains(&id) }, r))
+            .collect()
+    }
+
     /// Il trascinamento può partire: almeno due terminali nella pagina, nessuno in zoom (anche
     /// quello implicito del browser aperto).
     fn pane_drag_can_start(&self) -> bool {
@@ -648,10 +659,10 @@ impl App {
     /// Movimento con l'intestazione premuta: oltre la soglia parte il trascinamento (cursore di
     /// spostamento), poi destinazione ed etichetta seguono il mouse.
     fn pane_drag_move(&mut self, x: f32, y: f32) {
-        let (can, rects) = (self.pane_drag_can_start(), self.pane_drag_rects());
+        let (can, rects, tabs) = (self.pane_drag_can_start(), self.pane_drag_rects(), self.pane_drag_tabs());
         let Some(d) = self.pane_drag.as_mut() else { return };
         let was = d.active;
-        if d.moved(x, y, can, &rects) {
+        if d.moved(x, y, can, &rects, &tabs) {
             if !was {
                 self.header_hover = None;
                 self.win.show_cursor(CursorKind::Move);
@@ -660,18 +671,22 @@ impl App {
         }
     }
 
-    /// Rilascio: se il trascinamento era partito e il mouse è su un altro terminale, i due si
-    /// scambiano (focus al trascinato); altrimenti non succede nulla.
+    /// Rilascio: se il trascinamento era partito e il mouse è su un altro terminale della pagina
+    /// (anche tramite la sua tab) i due si scambiano; su una tab in background il trascinato va in
+    /// background al suo posto e il terminale della tab prende il suo riquadro, col focus.
+    /// Altrimenti non succede nulla.
     fn pane_drag_release(&mut self, x: f32, y: f32) {
-        let rects = self.pane_drag_rects();
+        let (rects, tabs) = (self.pane_drag_rects(), self.pane_drag_tabs());
         let Some(mut d) = self.pane_drag.take() else { return };
         self.win.release_mouse();
         if !d.active {
             return;
         }
-        d.moved(x, y, true, &rects);
-        if let Some((a, b)) = d.release() {
-            self.swap_panes(a, b);
+        d.moved(x, y, true, &rects, &tabs);
+        match d.release() {
+            Some(DropAction::SwapPane(a, b)) => self.swap_panes(a, b),
+            Some(DropAction::BackgroundTab { dragged, tab }) => self.swap_pane_with(dragged, tab),
+            None => {}
         }
         self.win.show_cursor(self.cursor_at(x, y));
         self.invalidate();

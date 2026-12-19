@@ -111,8 +111,17 @@ impl Tab {
     /// del riquadro, il riquadro segue `other`. Restituisce il terminale uscito; `None` (nulla
     /// cambia) se `other` non è in background o il focus non è su una foglia della pagina.
     pub fn swap_focused(&mut self, other: PaneId) -> Option<PaneId> {
-        let i = self.parked.iter().position(|p| *p == other)?;
         let out = self.layout.focus;
+        self.swap_paged(out, other)
+    }
+
+    /// Scambia il terminale della pagina `out` con quello in background `other`: `other` prende
+    /// la foglia di `out` (stessa posizione e dimensione) e il focus; `out` va in background nella
+    /// posizione che `other` lasciava libera. Se la foglia di `out` era quella del riquadro, il
+    /// riquadro segue `other`. Restituisce `out`; `None` (nulla cambia) se `other` non è in
+    /// background o `out` non è una foglia della pagina.
+    pub fn swap_paged(&mut self, out: PaneId, other: PaneId) -> Option<PaneId> {
+        let i = self.parked.iter().position(|p| *p == other)?;
         if out == other || !self.layout.replace_pane(out, other) {
             return None;
         }
@@ -1589,6 +1598,29 @@ mod tests {
         // Scambio ripetuto: torna com'era.
         assert_eq!(t.swap_focused(P(2)), Some(P(4)));
         assert_eq!((t.layout.panes(), t.parked.clone()), (vec![P(1), P(2)], vec![P(3), P(4), P(5)]));
+    }
+
+    #[test]
+    fn swap_paged_parks_outgoing_and_focuses_incoming() {
+        use crate::entity::layout::PaneId as P;
+        let mut layout = Layout::new(P(1));
+        layout.split(P(1), Axis::Vertical, P(2));
+        // Trascinato il pane 1 (senza focus su di esso: qui il focus resta sul 2).
+        layout.focus = P(2);
+        let mut t = Tab::new("w".into(), layout, "C:\\w".into());
+        t.parked = vec![P(3), P(4)];
+        assert_eq!(t.swap_paged(P(1), P(4)), Some(P(1)));
+        assert_eq!(t.layout.panes(), vec![P(4), P(2)], "stessa foglia del pane trascinato");
+        assert_eq!((t.layout.focus, t.parked.clone(), t.deck), (P(4), vec![P(3), P(1)], None));
+        // Incoming non in background, out non in pagina o coincidente: nulla cambia.
+        assert_eq!(t.swap_paged(P(2), P(2)), None);
+        assert_eq!(t.swap_paged(P(99), P(3)), None);
+        assert_eq!(t.swap_paged(P(2), P(4)), None);
+        assert_eq!((t.layout.panes(), t.layout.focus, t.parked.clone()), (vec![P(4), P(2)], P(4), vec![P(3), P(1)]));
+        // Se il trascinato era nel riquadro, il riquadro segue il terminale entrante.
+        t.deck = Some(P(2));
+        assert_eq!(t.swap_paged(P(2), P(1)), Some(P(2)));
+        assert_eq!((t.deck, t.parked.clone(), t.layout.focus), (Some(P(1)), vec![P(3), P(2)], P(1)));
     }
 
     #[test]
