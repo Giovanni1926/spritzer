@@ -31,7 +31,12 @@ dell'interfaccia. Ce n'è uno solo alla volta e ognuno compare una volta sola:
 - primo agente che attende input: punta alla riga dell'agente e parla di suono e notifica;
 - primo split: punta al divisore, che si trascina per ridimensionare;
 - secondo workspace: punta al selettore dei workspace (ogni cartella ha il suo layout);
-- primo cambio di `$env` con agenti da riavviare: punta all'intestazione del pane con l'icona ⟳.
+- primo cambio di `$env` con agenti da riavviare: punta all'intestazione del pane con l'icona ⟳;
+- stato di Claude che non arriva: se un pane Claude Code gira da circa 30 secondi senza segnali
+  di stato (né la sequenza di stato né gli hook) e la checklist «Integrazioni» ha qualche riga ✕,
+  il riquadro «Lo stato di Claude non arriva» punta all'intestazione del pane; un clic sul
+  riquadro apre le impostazioni sulla categoria «Integrazioni» (Esc lo chiude e basta). Non
+  compare se l'integrazione è a posto (le righe facoltative non contano).
 
 Il testo sta su al massimo 3 righe, con una «✕» in alto a destra. Un clic sul riquadro o Esc lo
 chiude e lo segna come visto. Segue la finestra quando si sposta; se il punto a cui indica sparisce
