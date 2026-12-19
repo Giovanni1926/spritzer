@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spritzer — Terminals and clickable paths</title>
+  <meta name="description" content="Opening, with Ctrl+click, the files and folders whose paths the shell prints in a terminal.">
+  <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="../index.html">
+        <img src="../../assets/spritzer-256.png" alt="" width="32" height="32">
+        <span>Spritzer</span>
+      </a>
+      <nav class="site-nav" aria-label="Main menu">
+        <a href="../index.html">Home</a>
+        <a href="index.html" aria-current="page">Guides</a>
+        <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a>
+        <a href="https://github.com/Giovanni1926/spritzer">GitHub</a>
+      </nav>
+      <nav class="lang-switch" aria-label="Language">
+        <span class="lang-current" aria-current="true">EN</span>
+        <a href="../../it/guide/terminals.html" lang="it" hreflang="it">IT</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap">
+      <div class="hero">
+        <h1>Terminals and clickable paths</h1>
+        <p class="lead">Opening, with Ctrl+click, the files and folders whose paths the shell prints in a terminal.</p>
+      </div>
+      <div class="prose">
+<p>Every Spritzer terminal is a pane with its own shell, and what the shell prints can contain web addresses and file paths. Hover over an address or a path and the text is underlined and the pointer becomes a hand; <kbd>Ctrl</kbd>+click opens it.</p>
+<figure class="shot"><div class="shot-placeholder" role="img" aria-label="Screenshot coming: underlined path in a terminal's output">Screenshot coming</div></figure>
+<h2>What opens</h2>
+<p>A path that points to a file opens it in the editor, and shows the editor panel if it was hidden. A path that points to a folder expands it and selects it in the explorer tree. If the path does not exist, <kbd>Ctrl</kbd>+click does nothing. Relative paths are resolved from the pane's current folder, which Spritzer reads from the shell (the OSC 7 sequence, the same one that lets new panes start in the right folder), with <code>.</code> and <code>..</code> already applied.</p>
+<h2>Which paths are recognized</h2>
+<p>These work: absolute Windows paths (<code>C:\projects\app\src\main.rs</code>, also with <code>/</code>) and network paths (<code>\\server\share\file.txt</code>), paths starting with <code>./</code>, <code>../</code> or <code>/</code>, and relative paths with an extension, such as <code>src/app.rs</code> or <code>Cargo.toml</code>. A relative folder must be written with a trailing slash (<code>src/entity/</code>). A path with spaces is recognized only inside quotes, double or single: <code>"C:\My Documents\notes.txt"</code>. Spritzer ignores text that looks like a path but is not one, such as <code>e.g</code>, version numbers and domain names (<code>example.com</code>).</p>
+<p>An error message like <code>src/app.rs:42:7</code> is recognized, but the <code>:42:7</code> suffix is ignored: the file opens at the top, not at the line you see.</p>
+<h2>When a piece of text could be several things</h2>
+<p>If the same text could be more than one thing, the first of this list wins: a link hidden by the program (OSC 8, as many command-line tools emit), then a URL written in the text, then a path. That is why <code>https://example.com/a/b.html</code> opens in the browser and not as a file.</p>
+<p>Clickable paths do not work in WSL and SSH panes: there the current folder and the files live on the other machine, which Spritzer cannot reach from the local tree.</p>
+</div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p>© 2026 Giovanni Balzano · <a href="https://github.com/Giovanni1926/spritzer/blob/main/LICENSE">Apache 2.0 license</a></p>
+      <p><a href="https://github.com/Giovanni1926/spritzer">Source on GitHub</a> · <a href="https://github.com/Giovanni1926/spritzer/releases/latest">Download</a></p>
+    </div>
+  </footer>
+</body>
+</html>
