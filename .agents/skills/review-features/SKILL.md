@@ -18,10 +18,19 @@ menu, tasti, aspetto). Che la feature funzioni l'ha già verificato `implements-
 unitari e prove da shell): non chiedere all'utente di eseguire comandi, leggere log o file,
 controllare dati o logica.
 
-**Tassativo:** prima di fare qualsiasi domanda di review, l'app aggiornata (build di `develop`)
-deve essere già avviata e in esecuzione, così l'utente può provare subito le interfacce.
-Compila `develop` (`cargo build`) e lancia l'eseguibile (`spritzer.exe`), poi verifica che la
-finestra sia aperta: senza app avviata non fare domande di review.
+**Cosa serve per la review:** prima di fare qualsiasi domanda, guarda cosa cambia la issue
+recensita (i file toccati dal suo commit o dal branch, o il riepilogo di `implements-features`).
+
+- Se la review comprende **codice nuovo** (o modifiche all'app: `src/`, script, build, ecc.):
+  **tassativo** che l'app aggiornata (build di `develop`) sia già avviata e in esecuzione, così
+  l'utente può provare subito le interfacce. Compila `develop` (`cargo build`) e lancia
+  l'eseguibile (`spritzer.exe`), poi verifica che la finestra sia aperta: senza app avviata non
+  fare domande di review.
+- Se la review comprende **solo documentazione** (nessun codice nuovo: `docs/`, `site/`,
+  `README*`, guide, skill; per esempio uno studio o dei mockup): **non** compilare e **non** far
+  partire l'app. Fai comunque la domanda con cosa guardare (per esempio una pagina nel browser) e,
+  dopo il feedback positivo dell'utente, metti direttamente la issue `Done` (`Approve-FeatureReview`),
+  mergiando su `main` la documentazione senza build né test.
 
 ## Procedura
 
@@ -34,9 +43,10 @@ finestra sia aperta: senza app avviata non fare domande di review.
    interfaccia») dicono cosa provare. Tieni solo i passi da interfaccia; se mancano, ricavali dal
    codice. Se il riepilogo non dice che il funzionamento è stato verificato (test e prove da
    shell), verificalo tu prima di chiedere all'utente.
-4. **Avvia l'app** aggiornata da `develop` (tassativo, vedi sopra): compila e lancia
-   l'eseguibile, verifica che la finestra sia aperta. Non proseguire finché l'app non è in
-   esecuzione.
+4. **Avvia l'app** aggiornata da `develop` solo se la review comprende codice nuovo (tassativo,
+   vedi sopra): compila e lancia l'eseguibile, verifica che la finestra sia aperta. Non
+   proseguire finché l'app non è in esecuzione. Se la review comprende solo documentazione, salta
+   questo passo.
 5. Fai **una domanda per issue** con lo strumento delle domande (in Claude Code
    `AskUserQuestion`), non come testo in chat. Nel testo della domanda metti:
    - il numero e il titolo della feature;
@@ -49,7 +59,8 @@ finestra sia aperta: senza app avviata non fare domande di review.
    - **Sì** → mergia su `main` solo la issue recensita: `git checkout main`, `git merge --no-ff
      feature/<numero>-<nome> -m "Merge feature/<numero>-<nome> (Closes #N)"`, `git push origin
      main` (se la issue non ha un branch suo nato da `main`, cherry-pick del suo commit su `main`
-     sciogliendo eventuali conflitti; compila e passa i test su `main` prima di pushare). Poi
+     sciogliendo eventuali conflitti; compila e passa i test su `main` prima di pushare, tranne
+     per le review di sola documentazione, che non hanno bisogno di build né test). Poi
      `Approve-FeatureReview $repo N "<eventuale nota>"`: mette lo stato `Done`, chiude l'issue e
      scrive un commento «Recensita dall'utente: ok».
    - **No**, o descrizione di un problema → `Reject-FeatureReview $repo N "<cosa non va, con le

@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Restyle: micro-animazioni dal vivo</title>
+<link rel="stylesheet" href="mockup.css">
+<script src="temi.js"></script>
+<script src="stile.js"></script>
+<style>
+  body { width: 820px; padding: 12px 16px; background: var(--canvas); }
+  h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); margin: 14px 0 6px; }
+  h2:first-child { margin-top: 0; }
+  .nota { color: var(--muted); font-size: 11px; margin-left: 8px; text-transform: none; font-weight: 400; }
+  .demo { position: relative; height: 118px; background: var(--pane); border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+  .demo.basso { height: 56px; background: var(--chrome); }
+  .demo .popup { position: absolute; left: 14px; top: 12px; width: 150px; }
+  .demo .riga { margin: 14px 8px; }
+  .demo .intest { position: absolute; left: 0; right: 0; top: 0; }
+  .demo .fondo { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; }
+  .barra { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+  .barra button {
+    font: 11px var(--ui, "Segoe UI", sans-serif); color: var(--fg); background: var(--raised, var(--chrome));
+    border: 1px solid var(--border); border-radius: 4px; padding: 4px 10px; cursor: pointer;
+  }
+  .barra button:hover { background: var(--hover-chrome, var(--hover-raised)); }
+  .barra .ms { margin-left: auto; font: 10px var(--mono); color: var(--muted); }
+  .curva { margin-top: 10px; color: var(--muted); font-size: 11px; }
+</style>
+</head>
+<body>
+<h2>Apertura di menu e popup <span class="nota">120 ms · opacità 0→1 e 4 DIP verso l'alto→0 · chiusura istantanea</span></h2>
+<div class="demo">
+  <div class="popup" id="menu">
+    <div class="voce">Split verticale</div>
+    <div class="voce hover">Split orizzontale</div>
+    <div class="voce">Zoom</div>
+  </div>
+</div>
+<div class="barra">
+  <button id="apri">Riproduci</button>
+  <button id="chiudi">Chiudi (istantaneo)</button>
+  <span class="ms" id="menu-ms">0 ms</span>
+</div>
+
+<h2>Sfondo sotto il mouse <span class="nota">120 ms · alfa del tono hover 0→1 (in uscita 1→0)</span></h2>
+<div class="demo basso">
+  <div class="riga" id="riga-hover"><span class="chev">&#xE970;</span>queries</div>
+</div>
+<div class="barra">
+  <button id="entra">Entra</button>
+  <button id="esci">Esci</button>
+  <span class="ms" id="hover-ms">0 ms</span>
+</div>
+
+<h2>Cambio di stato dell'agente <span class="nota">120 ms · colore di pallino e barretta mescolato con <code>mix</code></span></h2>
+<div class="demo">
+  <div class="intest"><span class="dot" id="dot"></span><span class="nome">claude-code</span></div>
+  <div class="fondo" id="fondo"></div>
+</div>
+<div class="barra">
+  <button id="stato-btn">Riproduci (in attesa → ok)</button>
+  <span class="ms" id="stato-ms">0 ms</span>
+</div>
+
+<div class="curva">Curva: ease-out cubica, p = 1 − (1 − t)³ con t = trascorso / 120 ms, calcolata con requestAnimationFrame. Con «Effetti di animazione» di Windows spento (<code>SPI_GETCLIENTAREAANIMATION</code>) si salta subito all'ultimo fotogramma.</div>
+<script>
+  const S = window.Stile;
+  const t = S.tema(S.parametro('tema'));
+  const o = S.toni(t);
+  const DUR = 120;
+  const ease = (x) => 1 - Math.pow(1 - x, 3);
+
+  // Ragiona sui millisecondi trascorsi da `t0` e suona `frame(ms, p)` finché non arriva a DUR.
+  function anima(etichetta, da, a, frame) {
+    const t0 = performance.now();
+    const ms = document.getElementById(etichetta);
+    function tick(now) {
+      const elapsed = Math.min(DUR, now - t0);
+      const p = ease(elapsed / DUR);
+      frame(da + (a - da) * p, elapsed, p);
+      if (elapsed < DUR) requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  // 1. Menu/popup.
+  const menu = document.getElementById('menu');
+  const menuMs = document.getElementById('menu-ms');
+  function menuA(alpha, dy, elapsed, p) {
+    menu.style.opacity = alpha.toFixed(3);
+    menu.style.transform = `translateY(${dy.toFixed(2)}px)`;
+    menuMs.textContent = `${Math.round(elapsed || 0)} ms · ${Math.round((p || 0) * 100)}%`;
+  }
+  menuA(0, 4, 0, 0);
+  document.getElementById('apri').onclick = () => anima('menu-ms', 0, 1, (p, elapsed) => menuA(p, 4 * (1 - p), elapsed, p));
+  document.getElementById('chiudi').onclick = () => menuA(0, 4, 0, 0);
+
+  // 2. Hover: alfa del tono hoverChrome 0→1 (e in uscita 1→0).
+  const riga = document.getElementById('riga-hover');
+  const hoverMs = document.getElementById('hover-ms');
+  const hoverA = (a, elapsed, p) => {
+    riga.style.background = S.rgba(o.hoverChrome, a);
+    hoverMs.textContent = `${Math.round(elapsed || 0)} ms · ${Math.round((p || 0) * 100)}%`;
+  };
+  hoverA(0, 0, 0);
+  document.getElementById('entra').onclick = () => anima('hover-ms', 0, 1, (p, elapsed) => hoverA(p, elapsed, p));
+  document.getElementById('esci').onclick = () => anima('hover-ms', 1, 0, (p, elapsed) => hoverA(1 - p, elapsed, 1 - p));
+
+  // 3. Stato dell'agente: colore di pallino e barretta da warn a ok.
+  const dot = document.getElementById('dot');
+  const fondo = document.getElementById('fondo');
+  const statoMs = document.getElementById('stato-ms');
+  let versoOk = true;
+  function statoP(p, elapsed, q) {
+    const c = S.hex(S.mix(versoOk ? t.warn : t.ok, versoOk ? t.ok : t.warn, p));
+    dot.style.background = c;
+    fondo.style.background = c;
+    statoMs.textContent = `${Math.round(elapsed || 0)} ms · ${Math.round((q || 0) * 100)}%`;
+  }
+  statoP(0, 0, 0);
+  document.getElementById('stato-btn').onclick = () => {
+    const p0 = versoOk ? 0 : 1;
+    versoOk = !versoOk;
+    anima('stato-ms', p0, versoOk ? 1 : 0, (p, elapsed) => statoP(p, elapsed, p));
+  };
+
+  // Tema scelto (?tema=latte|darcula|...).
+  document.body.dataset.tema = t.nome || S.parametro('tema');
+</script>
+</body>
+</html>
