@@ -114,6 +114,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             dock: Default::default(),
             ssh_upload: ssh_upload::UploadState::default(),
             sql_mon_ms: None,
+            blink_ms: None,
             welcome: crate::boundary::ui::welcome::Welcome::default(),
             shortcuts: None,
         };

@@ -214,6 +214,16 @@ impl Window {
         let _ = unsafe { KillTimer(Some(self.0), id) };
     }
 
+    /// Durata in ms di una fase (acceso o spento) del cursore lampeggiante secondo Windows;
+    /// `None` se Windows dice di non lampeggiare (o non risponde).
+    pub fn caret_blink_ms() -> Option<u32> {
+        // 0 = errore, u32::MAX (INFINITE) = il cursore non lampeggia.
+        match unsafe { GetCaretBlinkTime() } {
+            0 | u32::MAX => None,
+            ms => Some(ms),
+        }
+    }
+
     /// Intervallo e distanza (pixel) entro cui due click sono un doppio click.
     pub fn double_click(self) -> (Duration, f64) {
         let interval = Duration::from_millis(unsafe { GetDoubleClickTime() } as u64);
