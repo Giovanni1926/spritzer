@@ -86,7 +86,6 @@ const B_INSTALL_ENGINE: Id = 400;
 const INSTALLABLE: [Engine; 5] = [Engine::SqlServer, Engine::Postgres, Engine::MySql, Engine::Snowflake, Engine::Databricks];
 const C_TEST: Id = 110;
 const C_STRING: Id = 111;
-const C_CLI: Id = 112;
 /// «Prova connessione» nella sezione «CLI e MCP».
 const B_TEST_CLI: Id = 113;
 /// Copia del comando `spritzer-sql`.
@@ -384,6 +383,7 @@ impl App {
                 Button::new(B_DELETE, "Elimina", Style::Danger),
             ]),
         ];
+        v.push(Item::Preview { label: tr("Comando spritzer-sql").to_string(), text: runner::spritzer_cli_command(name), copy: C_SQLCLI });
         if let Some((_, tone, text)) = self.sql_ui.test.as_ref().filter(|(n, _, _)| n == name) {
             v.push(Item::Note { text: text.clone(), tone: *tone, copy: (*tone == Tone::Err).then_some(C_TEST) });
         }
@@ -404,7 +404,7 @@ impl App {
         let set = c.engine_set();
         let mut engine_field = Field::new(F_ENGINE, "Motore", Kind::Choice, set.map_or("", |e| e.profile().id))
             .placeholder(tr("scegli il motore"))
-            .help(tr("decide dialetto, porta predefinita e riga di comando del terminale; il driver si sceglie dopo"))
+            .help(tr("decide dialetto e porta predefinita; il driver si sceglie dopo"))
             .warn(driver_mismatch(dsn, &c.driver, engine));
         if let Some(e) = set {
             engine_field = engine_field.display(e.profile().label);
@@ -519,8 +519,11 @@ impl App {
         v.push(Item::Field(
             Field::text(F_OPTIONS, "Opzioni", &join_options(&c.options)).placeholder(tr("nessuna")).help(tr("attributi chiave=valore separati da ; es. Encrypt=yes; sslmode=require")),
         ));
-        let cli_ph = if c.cli_args().is_some() { fill("dal profilo ({})", &[p.cli]) } else { tr("nessuna CLI nota: si apre la shell").to_string() };
-        v.push(Item::Field(Field::text(F_CLI, "Riga di comando", c.cli.trim()).placeholder(cli_ph).help(tr("per «Apri nel terminale»; la password la chiede la CLI"))));
+        v.push(Item::Field(
+            Field::text(F_CLI, "Riga di comando", c.cli.trim())
+                .placeholder(tr("spritzer-sql (predefinito)"))
+                .help(tr("per «Apri nel terminale»: vuoto = comando spritzer-sql della connessione; se compilato lo sostituisce")),
+        ));
         // CLI e MCP.
         v.push(Item::Section("CLI e MCP".into()));
         let status = c.cli_status(self.sql_ui.has_password);
@@ -536,17 +539,12 @@ impl App {
         v.push(Item::Field(
             Field::toggle(F_CLI_WRITES, "Consenti modifiche dalla CLI e da MCP", c.cli_writes).help(tr("spento: dalla CLI e da MCP solo istruzioni di lettura; la prova riuscita rende la connessione idonea")),
         ));
-        // Anteprime.
+        // Anteprima della stringa di connessione (il comando spritzer-sql è in evidenza sopra).
         v.push(Item::Preview {
             label: tr("Stringa di connessione (senza password)").to_string(),
             text: if cs.is_empty() { tr("(scegli un driver o un DSN)").to_string() } else { cs },
             copy: C_STRING,
         });
-        let cmd = runner::cli_command(&self.config.sql, name);
-        if !cmd.is_empty() {
-            v.push(Item::Preview { label: tr("Comando per il terminale").to_string(), text: cmd, copy: C_CLI });
-        }
-        v.push(Item::Preview { label: tr("Comando spritzer-sql").to_string(), text: sql_cli_command(name), copy: C_SQLCLI });
         v
     }
 
@@ -985,13 +983,6 @@ fn version_items(engine: Engine, pkg: Option<&'static str>, pick: &str) -> Vec<I
         copy: None,
     });
     v
-}
-
-/// Comando per usare la connessione `name` dalla riga di comando: `spritzer-sql.exe` sta
-/// accanto all'eseguibile dell'app.
-fn sql_cli_command(name: &str) -> String {
-    let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("spritzer-sql.exe"))).map_or_else(|| "spritzer-sql.exe".to_string(), |p| p.display().to_string());
-    format!("\"{exe}\" --connection \"{}\" --query \"SELECT 1\"", name.replace('"', "\\\""))
 }
 
 /// Avviso se il driver scelto è di un altro motore (es. «SQL Server» con motore Oracle): la
