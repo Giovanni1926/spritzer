@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Agenti e colonna AGENTI</title>
-  <meta name="description" content="Guida in preparazione">
+  <meta name="description" content="Stato degli agenti, colonna AGENTI con i subagent, launcher e sessioni riprendibili.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,11 +75,40 @@
     <div class="wrap">
       <div class="hero">
         <h1>Agenti e colonna AGENTI</h1>
-        <p class="lead">Guida in preparazione</p>
+        <p class="lead">Come Spritzer mostra cosa fa ogni agente, come si avviano e come si riprendono le sessioni passate.</p>
       </div>
+      <div class="guide-layout">
+      <nav class="toc" aria-label="In questa pagina">
+        <details open>
+          <summary>In questa pagina</summary>
+          <ul>
+            <li><a href="#stato-degli-agenti">Stato degli agenti</a></li>
+            <li><a href="#la-colonna-agenti">La colonna AGENTI e i subagent</a></li>
+            <li><a href="#avviare-un-agente">Avviare un agente</a></li>
+            <li><a href="#sessioni">Sessioni</a></li>
+            <li><a href="#vedi-anche">Vedi anche</a></li>
+          </ul>
+        </details>
+      </nav>
       <div class="prose">
-<p>Questa guida è in preparazione.</p>
-<p><a href="index.html">Torna all'indice delle guide</a></p>
+<h2 id="stato-degli-agenti">Stato degli agenti</h2>
+<p>Spritzer tratta Claude Code, Codex, opencode e GitHub Copilot CLI come programmi da avviare in un pane, ma ne segue anche lo stato: al lavoro, in attesa di una tua risposta, finito o bloccato. Lo ricava da più fonti insieme, cioè dal titolo di Claude Code, dalla lettura dello schermo, dalla sequenza OSC 7501 e, per Claude Code, dagli hook (vedi <a href="agents-integration.html">Integrazione con Claude Code e Codex</a>). La cartella corrente di ogni pane arriva dalle sequenze OSC 7 e OSC 9;9.</p>
+<p>Lo stato si legge a colpo d'occhio: il bordo del pane e il pallino della tab prendono il colore dello stato, e la barra di stato in basso conta gli agenti al lavoro e in attesa. Quando un agente aspetta una risposta la taskbar di Windows lampeggia, così te ne accorgi anche con Spritzer in secondo piano.</p>
+<p>Ai due momenti che contano, agente finito e agente in attesa, puoi associare un suono. Apri le impostazioni (<kbd>Ctrl</kbd>+<kbd>,</kbd> o l'ingranaggio), categoria «Suoni», e scegli per «Agente ha finito» e «Agente attende il tuo input» uno dei suoni integrati (goccia d'acqua, campanella morbida e altri); l'elenco ne fa sentire l'anteprima mentre ti sposti. «Solo se non guardi» limita il suono ai momenti in cui la finestra non ha il focus.</p>
+<figure class="shot"><img src="../../assets/shots/it/agents.webp" alt="Quattro terminali con Claude Code e Codex, ciascuno con il bordo colorato secondo lo stato; a destra la colonna AGENTI, in basso a sinistra la sezione SESSIONI e sotto i terminali la barra del consumo." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>Quattro agenti in un workspace: il bordo giallo è un agente al lavoro, quello rosa uno che attende una risposta, quello verde uno finito.</figcaption></figure>
+<h2 id="la-colonna-agenti">La colonna AGENTI e i subagent</h2>
+<p>A destra della finestra c'è la colonna AGENTI: un elenco degli agenti dei tuoi terminali con lo stato e il pid, e sotto la sezione delle modifiche git. Il pulsante in alto a destra della colonna la riduce a una striscia sottile, che resta visibile ma lascia spazio ai terminali.</p>
+<p>Sotto ogni agente Claude Code compaiono i suoi subagent, quelli che lancia con lo strumento Task. Spritzer li legge dai transcript e ne mostra lo stato (● al lavoro, ✓ completato, ✗ fallito), la descrizione e l'attività corrente. Si piegano con ▸ e ▾, e restano aperti finché uno lavora; nella striscia ridotta un contatore dice quanti ce ne sono.</p>
+<p>Un click su un subagent apre una finestra di dettaglio con tipo, stato, durata, numero di strumenti usati, inizio del prompt e ultima attività. «Apri transcript» (o <kbd>Invio</kbd>) apre il file del transcript nell'editor; <kbd>Esc</kbd> o un click fuori dalla finestra la chiudono. Se il transcript non è ancora stato scritto, Spritzer lo dice invece di aprire un file vuoto. I subagent sono una funzione di Claude Code: per gli altri agenti la colonna mostra solo l'agente.</p>
+<figure class="shot"><img src="../../assets/shots/it/agents-column.webp" alt="La colonna AGENTI con una finestra di dettaglio di un subagent: tipo general-purpose, stato al lavoro, durata 2 min 08 s, strumenti usati, ultima attività e inizio del prompt, con il pulsante Apri transcript." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>Il dettaglio di un subagent di Claude Code.</figcaption></figure>
+<h2 id="avviare-un-agente">Avviare un agente</h2>
+<p><kbd>Ctrl</kbd>+<kbd>B</kbd> e poi <kbd>Spazio</kbd> apre il launcher, un riquadro al centro della finestra con i programmi avviabili, le connessioni SSH e i template che hai definito in <code>config.toml</code> con le sezioni <code>[[templates]]</code> (un nome e il comando da lanciare, per esempio un agente con un modello o degli argomenti fissi). Le CLI non installate restano nell'elenco disattivate con la nota «non installato». Il comando di ogni agente si cambia in <code>config.toml</code>, con <code>claude_command</code>, <code>codex_command</code> e gli analoghi per opencode e GitHub Copilot, oppure nelle impostazioni, categoria «Terminali e finestre».</p>
+<p>Le <a href="env-variables.html">variabili d'ambiente degli agenti</a> si applicano a ogni agente avviato da qui.</p>
+<h2 id="sessioni">Sessioni</h2>
+<p>In fondo alla colonna dell'albero, sotto l'explorer, la sezione SESSIONI elenca le sessioni degli agenti avviate nella cartella esatta del workspace, raggruppate per agente (Claude Code, Codex, opencode, GitHub Copilot) e comprimibili. Si aggiorna ogni 5 secondi finché è aperta. Passando il mouse su una sessione un tooltip mostra il titolo intero (e quello originale, se l'hai rinominata), l'agente e l'ultima attività.</p>
+<p>Un click su una sessione porta il fuoco sul terminale dove gira già; se non gira in nessun terminale ne apre uno che la riprende, con <code>claude --resume</code>, <code>codex resume</code>, <code>opencode --session</code> o <code>copilot --resume</code>. Il tasto destro apre un menu con queste voci: «Riprendi la sessione», «Fork della sessione» (assente per Copilot, la cui CLI non lo offre), «Vai al terminale», «Copia l'id della sessione», «Rinomina…» (con «Ripristina il titolo originale»), «Sposta nel gruppo», «Nuovo gruppo…» e «Elimina sessione».</p>
+<p>I gruppi sono etichette con un nome a tua scelta: si creano, si rinominano, si eliminano e si comprimono come le cartelle, e «Togli dal gruppo» riporta la sessione fuori. Eliminare un gruppo non cancella nulla, le sessioni tornano senza gruppo. Il nome che dai a una sessione e i gruppi stanno solo in Spritzer, in <code>%APPDATA%\spritzer\sessions.json</code>: l'agente continua a usare il suo titolo.</p>
+<p>«Elimina sessione» chiede conferma e cancella davvero i dati: il transcript, la sessione nel database di opencode o la cartella di stato di Copilot. Non si può annullare, e Spritzer la rifiuta se la sessione è attiva o aperta in un terminale: chiudila prima.</p>
 <h2 id="vedi-anche">Vedi anche</h2>
 <ul>
 <li><a href="agents-integration.html">Integrazione con Claude Code e Codex</a></li>
@@ -87,6 +116,7 @@
 <li><a href="usage.html">Pannello consumo</a></li>
 </ul>
 </div>
+      </div>
     </div>
   </main>
 
