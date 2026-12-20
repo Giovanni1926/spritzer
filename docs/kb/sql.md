@@ -172,6 +172,21 @@ Pannello in stile Session Browser di Toad, nella stessa colonna dell'explorer de
 PostgreSQL, MySQL/MariaDB; disattivato con spiegazione per gli altri (es. SQLite). Usa una
 connessione a parte, aperta solo col pannello visibile.
 
+- Aspetto come l'explorer del database e i risultati: fondo della colonna come la barra SQL,
+  intestazione «SESSIONI · connessione (attive/totali)» come etichetta di sezione in grassetto
+  leggero (nome della connessione com'è), ⟳ e ⬓/⬒ con fondo arrotondato sotto il mouse, ✕
+  condivisa. Nella barra dei filtri il filtro è un campo arrotondato (bordo e anello d'accento
+  mentre si scrive, ✕ per svuotarlo); Attive, Raggruppa (con la freccia del menu), Dettagli, RAC
+  e l'intervallo di aggiornamento sono interruttori con fondo tenue e bordo d'accento quando
+  accesi; «Disconnetti / Interrompi» e «Termina» sono pulsanti arrotondati, «Termina» con il
+  testo rosso, spenti senza una sessione scelta.
+- Schede d'istanza, di dettaglio e sottoschede di Istruzione corrente a pillola arrotondata
+  (l'attiva ha il fondo della selezione; le sottoschede in fondo anche una barretta d'accento).
+  Le tabelle (elenco sessioni, griglie, Parametro/Valore, piano di esecuzione) hanno
+  l'intestazione in rilievo con separatori sottili, fili fra le righe, la riga sotto il mouse
+  appena più chiara e la selezionata col fondo della selezione, come la griglia dei risultati; le
+  sessioni bloccate restano velate di rosso. Il divisore fra lista e dettagli è un filo sottile,
+  d'accento sotto il mouse o mentre si trascina.
 - Disposizione affiancata o impilata, divisori trascinabili.
 - Schede d'istanza: Sessioni (raggruppabili per programma, utente, macchina, utente OS, stato,
   con le sessioni attive e bloccate evidenziate), Lock, RBS / Undo, Attese.
