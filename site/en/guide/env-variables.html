@@ -92,7 +92,7 @@
       <div class="prose">
 <h2 id="adding-a-variable">Adding a variable</h2>
 <p>The variables behind the <strong>$env</strong> button are passed only to agent panes (including resumed ones), never to shells or the Linux sandbox. They are useful, for example, to pick a model or an endpoint without touching the system environment.</p>
-<p>The “$env” button sits in the tab bar next to ◔. It shows the number of active variables (<code>$env 3</code>) or the name of the active profile (<code>$env dev</code>), and an orange dot when some agents need a restart. The “Agent environment variables” popover has a table with name, value, target (all agents or just one), secret and on, with <kbd>+</kbd> to add a row and <kbd>×</kbd> to remove it; a duplicate or invalid name turns red. When there are no variables the popover explains “Variables passed only to agents, not to shells.” and offers an <code>ANTHROPIC_MODEL=…</code> example you can click to fill the line field.</p>
+<p>The “$env” button sits in the title bar next to the usage button (◔). It shows the number of active variables (<code>$env 3</code>) or the name of the active profile (<code>$env dev</code>), and an orange dot when some agents need a restart. The “Agent environment variables” popover has a table with name, value, target (all agents or just one), secret and on, with <kbd>+</kbd> to add a row and <kbd>×</kbd> to remove it; a duplicate or invalid name turns red. When there are no variables the popover explains “Variables passed only to agents, not to shells.” and offers an <code>ANTHROPIC_MODEL=…</code> example you can click to fill the line field.</p>
 <p>The “Line” field, at the bottom and IntelliJ-style, takes everything at once; <kbd>Enter</kbd> splits it into table rows:</p>
 <pre><code>ANTHROPIC_MODEL=claude-sonnet-5-5;API_TIMEOUT_MS=60000</code></pre>
 <p>For a literal semicolon or backslash write <code>\;</code> and <code>\\</code>. “Import .env” reads a <code>.env</code> file (with <code>export</code>, comments and quotes too) and tells you how many variables it added, updated or skipped. “Copy as line” does the opposite and leaves secret values out.</p>
@@ -104,7 +104,7 @@
 <p>On Windows the environment of a running process cannot be changed, so an agent that started with different variables than the current ones is flagged “to restart”. The orange ⟳ icon in the pane header restarts it: it reopens it in the same pane, resuming its session (or the latest one in the folder if the id cannot be found), asking for confirmation if it is working. “Restart all” in the popover does the same for every one, skips the agents at work and tells you how many it skipped; those stay flagged for another try.</p>
 <h2 id="see-also">See also</h2>
 <ul>
-<li><a href="agents.html">Agents and the AGENTS column</a></li>
+<li><a href="agents.html">Agents and the Agents column</a></li>
 <li><a href="agents-integration.html">Claude Code and Codex integration</a></li>
 <li><a href="appearance.html">Appearance and settings</a></li>
 </ul>

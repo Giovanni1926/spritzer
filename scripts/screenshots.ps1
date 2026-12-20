@@ -654,7 +654,7 @@ $SceneDefs = [ordered]@{
     }
     'env' = @{
         Prepare = { Use-Workspace $agentTree $agentPanes }
-        Act     = { Start-Sleep -Seconds 4; Until-Changed { Click ((Client-Width) - 122) 16 }; Start-Sleep -Seconds 1 }
+        Act     = { Start-Sleep -Seconds 4; Until-Changed { Click ((Client-Width) - 310) 18 }; Start-Sleep -Seconds 1 }
     }
     'settings' = @{
         Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }

@@ -9,7 +9,7 @@
 Spritzer è un'app desktop per Windows per chi lavora con i terminali e con agenti AI di programmazione come Claude Code e Codex. Mette in una finestra terminali, agenti, editor, file explorer, SQL, SSH e un browser di debug, così non devi passare da cinque programmi per seguire ciò che sta facendo un agente. È scritta in Rust e disegna l'interfaccia con Direct2D, senza webview.
 
 <p align="center">
-  <img src="site/assets/shots/it/window.webp" alt="La finestra di Spritzer con terminali, colonna AGENTI e file explorer" width="900">
+  <img src="site/assets/shots/it/window.webp" alt="La finestra di Spritzer con terminali, colonna Agenti e file explorer" width="900">
 </p>
 
 Ogni sezione qui sotto riguarda un'area dell'app e termina con i link alle pagine corrispondenti delle [guide del sito](https://giovanni1926.github.io/spritzer/it/guide/), che la spiegano passo per passo.
@@ -28,21 +28,21 @@ Ogni terminale è un pane con una ConPTY locale e un emulatore VT (libghostty). 
 
 Guide: [terminali](https://giovanni1926.github.io/spritzer/it/guide/terminals.html), [workspace e tab](https://giovanni1926.github.io/spritzer/it/guide/workspace.html), [integrazione con Claude Code e Codex](https://giovanni1926.github.io/spritzer/it/guide/agents-integration.html).
 
-## Colonna AGENTI e consumo
+## Colonna Agenti e consumo
 
 Spritzer legge cosa sta facendo ogni agente e lo mostra accanto ai terminali, e legge i file locali degli agenti per mostrare quanto dei loro limiti hai usato.
 
-<p align="center"><img src="site/assets/shots/it/agents-column.webp" alt="La colonna AGENTI con agenti e subagent" width="800"></p>
+<p align="center"><img src="site/assets/shots/it/agents-column.webp" alt="La colonna Agenti con agenti e subagent" width="800"></p>
 
-- Lo stato di ogni agente (al lavoro, in attesa di input, finito, bloccato) sul bordo del pane e sul pallino della tab, e la taskbar che lampeggia quando uno aspetta te.
+- Lo stato di ogni agente (al lavoro, in attesa di input, finito, bloccato) come barretta colorata in cima al pane, pallino ed etichetta nell'intestazione e pallino nella tab, e la taskbar che lampeggia quando uno aspetta te.
 - Suoni per agente finito e in attesa, che si possono limitare a quando la finestra non ha il focus.
 - Una colonna con gli agenti dei terminali e, sotto ognuno, i suoi subagent letti dai transcript, con una vista di dettaglio.
-- Un elenco SESSIONI per riprendere, fare fork, rinominare e raggruppare le sessioni passate di Claude Code, Codex, opencode e GitHub Copilot CLI.
+- Un elenco Sessioni per riprendere, fare fork, rinominare e raggruppare le sessioni passate di Claude Code, Codex, opencode e GitHub Copilot CLI.
 - Un pannello consumo (`Ctrl+B u`) con i limiti delle 5 ore e settimanali di Claude Code e il consumo di Codex, opencode e Copilot CLI, una barra del consumo per il pane selezionato e la ripartizione del contesto.
 
 <p align="center"><img src="site/assets/shots/it/usage.webp" alt="Il pannello consumo" width="800"></p>
 
-Guide: [agenti e colonna AGENTI](https://giovanni1926.github.io/spritzer/it/guide/agents.html), [pannello consumo](https://giovanni1926.github.io/spritzer/it/guide/usage.html).
+Guide: [agenti e colonna Agenti](https://giovanni1926.github.io/spritzer/it/guide/agents.html), [pannello consumo](https://giovanni1926.github.io/spritzer/it/guide/usage.html).
 
 ## Explorer ed editor
 
@@ -183,7 +183,7 @@ La [guida all'installazione](https://giovanni1926.github.io/spritzer/it/guide/in
 
 1. Avvia Spritzer e premi «Apri una cartella», oppure «Avvia Claude Code» o «Avvia Codex», nel riquadro del primo avvio.
 2. Dividi il pane con `Ctrl+B` poi `%` o `"`. `Ctrl+B Spazio` apre il launcher con shell, agenti, connessioni SSH e sandbox Linux.
-3. Guarda la colonna AGENTI e la barra del consumo mentre l'agente lavora, e premi `Ctrl+B u` per il pannello consumo completo.
+3. Guarda la colonna Agenti e la barra del consumo mentre l'agente lavora, e premi `Ctrl+B u` per il pannello consumo completo.
 4. `F1` apre il foglio delle scorciatoie, `Ctrl+,` le impostazioni.
 
 La [guida ai primi passi](https://giovanni1926.github.io/spritzer/it/guide/getting-started.html) ripercorre gli stessi passi con più dettaglio.

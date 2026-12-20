@@ -91,7 +91,7 @@
       </nav>
       <div class="prose">
 <h2 id="il-pannello-consumo">Il pannello consumo</h2>
-<p>Si apre con <kbd>Ctrl</kbd>+<kbd>B</kbd> e poi <kbd>u</kbd>, o con il pulsante ◔ nella barra delle tab; <kbd>Esc</kbd> o un click fuori lo chiudono, la rotella e <kbd>PgSu</kbd>/<kbd>PgGiù</kbd> lo fanno scorrere, e si aggiorna ogni 5 secondi. Ha una sezione per agente.</p>
+<p>Si apre con <kbd>Ctrl</kbd>+<kbd>B</kbd> e poi <kbd>u</kbd>, o con il pulsante ◔ nella barra del titolo; <kbd>Esc</kbd> o un click fuori lo chiudono, la rotella e <kbd>PgSu</kbd>/<kbd>PgGiù</kbd> lo fanno scorrere, e si aggiorna ogni 5 secondi. Ha una sezione per agente.</p>
 <p>Per Claude Code mostra i limiti delle 5 ore e settimanali con la percentuale usata e il tempo al reset, e sotto il valore a prezzi API (non addebitato con l'abbonamento) per oggi, gli ultimi 7 giorni e il mese corrente, una tabella per modello e le sessioni attive. I limiti reali vengono dal bridge statusLine; senza, il pannello ricade su una stima del blocco di 5 ore e ti invita a collegarlo (<a href="agents-integration.html">Integrazione con Claude Code e Codex</a>). I costi vengono dai transcript. Codex mostra gli stessi blocchi, con limiti dall'ultimo rollout e costi calcolati sul listino OpenAI. Per opencode il pannello legge token e costo per giorno e modello dal database locale e mostra le sessioni attive; per GitHub Copilot CLI stima token e costo a prezzi API dagli eventi locali, e Copilot non espone i limiti. Una riga dice quando una fonte manca, per esempio «Nessun database locale di opencode».</p>
 <figure class="shot"><img src="../../assets/shots/it/usage.webp" alt="Il pannello Consumo agenti con la sezione Claude Code piano Max 5x (limite 5 ore 42% usato, settimanale 63%), il valore a prezzi API per oggi, 7 giorni e mese, la tabella per modello e le sessioni attive; sotto la sezione Codex piano Plus." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>Il pannello consumo: limiti reali di Claude Code, costi a prezzi API e sessioni attive.</figcaption></figure>
 <h2 id="la-barra-del-consumo">La barra del consumo</h2>
@@ -101,7 +101,7 @@
 <p>La ripartizione del contesto funziona come <code>/context</code> di Claude Code: divide la finestra in sistema più tool più MCP, memoria (<code>CLAUDE.md</code>), messaggi e spazio libero. I valori con ~ sono stime, e il pannello nota che l'MCP è compreso in sistema e tool perché dai file locali non si separa.</p>
 <h2 id="vedi-anche">Vedi anche</h2>
 <ul>
-<li><a href="agents.html">Agenti e colonna AGENTI</a></li>
+<li><a href="agents.html">Agenti e colonna Agenti</a></li>
 <li><a href="agents-integration.html">Integrazione con Claude Code e Codex</a></li>
 <li><a href="appearance.html">Aspetto e impostazioni</a></li>
 </ul>
