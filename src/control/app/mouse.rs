@@ -107,6 +107,14 @@ impl App {
         if self.link_hover.take().is_some() || self.welcome_leave() {
             self.invalidate();
         }
+        if self.settings.is_some() {
+            self.settings_hover_reset();
+            self.invalidate();
+        }
+        if self.hint_close_hover {
+            self.hint_close_hover = false;
+            self.invalidate();
+        }
         Reply::Handled
     }
 
@@ -119,6 +127,11 @@ impl App {
     /// Tasto del mouse premuto: popup Cerca e simboli, poi la tastiera torna ai terminali se il
     /// click cade fuori dall'editor, poi il tasto (centrale, destro, sinistro).
     pub(super) fn on_mouse_down(&mut self, button: MouseButton, x: f32, y: f32, double: bool) {
+        // Il suggerimento una tantum è sopra a tutto: il click sul riquadro o sulla «✕» lo
+        // chiude sempre, prima di impostazioni, menu, popup e altri pannelli.
+        if self.hint_left_down(button, x, y) {
+            return;
+        }
         // Popup di ricerca nel workspace e Ctrl+Click sui simboli (src/control/app/finder_hooks.rs).
         if self.menu.is_none() && self.finders_mouse_down(button, x, y, double) {
             return;
@@ -655,6 +668,9 @@ impl App {
     /// della colonna di sinistra e delle intestazioni, explorer, link sotto il puntatore.
     pub(super) fn on_mouse_move(&mut self, x: f32, y: f32) {
         self.win.track_mouse_leave();
+        // Il suggerimento sta sopra a tutto: l'hover sulla sua «✕» si aggiorna sempre.
+        self.hint_hover_move(x, y);
+        self.settings_hover_update(x, y);
         if self.shortcuts.is_some() {
             return;
         }
@@ -867,6 +883,10 @@ impl App {
     }
 
     pub(super) fn cursor_at(&self, x: f32, y: f32) -> CursorKind {
+        // Manina sul riquadro e sulla «✕» del suggerimento, anche sopra altri overlay.
+        if self.hint_view().is_some_and(|b| b.rect.contains(x, y)) {
+            return CursorKind::Hand;
+        }
         if self.pane_drag.as_ref().is_some_and(|d| d.active) {
             return CursorKind::Move;
         }

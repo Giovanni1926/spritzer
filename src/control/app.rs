@@ -199,6 +199,8 @@ struct App {
     settings: Option<usize>,
     /// Scheda del pannello impostazioni (indice in `SETTINGS_PAGES`).
     settings_page: usize,
+    /// Hover su «✕» e schede a pillola del pannello impostazioni.
+    settings_hover: settings_glue::SettingsHover,
     /// Scheda «SSH» delle impostazioni (src/control/app/ssh_settings.rs).
     general_ui: general_settings::GeneralUi,
     ssh_ui: ssh_settings::SshUi,
@@ -278,6 +280,8 @@ struct App {
     tip: tooltip::Tip,
     /// Id del suggerimento una tantum mostrato ora (src/control/app/hints_glue.rs).
     hint_open: Option<&'static str>,
+    /// Puntatore sulla «✕» del suggerimento aperto (hover rosso).
+    hint_close_hover: bool,
     /// Ultimo input nel pane attivo: pane e istante (attesa di 3 s prima di un suggerimento).
     hint_last_input: Option<(u32, std::time::Instant)>,
     /// Finestre con un documento staccato (src/control/app/dock_glue.rs).

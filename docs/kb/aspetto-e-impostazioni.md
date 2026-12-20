@@ -43,7 +43,13 @@
   workspace) si trascinano afferrando il pollice, anche uscendo dal pannello; un click sulla
   traccia scorre di una pagina.
 - Le impostazioni si salvano in `%APPDATA%\spritzer\config.toml`.
-- Le impostazioni del singolo workspace sono a parte (vedi [workspace.md](workspace.md)).
+- Le impostazioni del singolo workspace sono a parte (vedi [workspace.md](workspace.md)); il
+  pannello del workspace ha il titolo per esteso, senza lo spazio riservato alle schede.
+- In tutte le schede del pannello (Generali, Linux sandbox, SSH, SQL e impostazioni del workspace)
+  i controlli cliccabili si evidenziano sotto il mouse e mostrano il cursore a manina: schede a
+  pillola, «✕», «?» Guida, pulsanti, interruttori, campi e elenchi a discesa, righe degli elenchi.
+  I pulsanti spenti non si evidenziano e non mostrano la manina. L'evidenziazione sparisce quando
+  il mouse esce dalla finestra o il pannello cambia scheda o si chiude.
 
 ### Aspetto del pannello e dei moduli
 

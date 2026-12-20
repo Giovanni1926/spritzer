@@ -179,8 +179,8 @@ pub fn bubble(anchor: Rect, text: &str, bounds: (f32, f32), measure: &dyn Fn(&st
     Bubble { rect, lines, side, tip, base, close }
 }
 
-/// Disegna il riquadro del suggerimento: sfondo, freccia, testo e «✕».
-pub fn draw_bubble(d: &mut Draw, t: &Theme, b: &Bubble) {
+/// Disegna il riquadro del suggerimento: sfondo, freccia, testo e «✕» (rossa sotto il mouse).
+pub fn draw_bubble(d: &mut Draw, t: &Theme, b: &Bubble, close_hover: bool) {
     let r = b.rect;
     // Come il tooltip, ma col bordo e la freccia `accent` (#101).
     super::widgets::surface_with(d, t, r, crate::entity::style::Surface::Tooltip, Some(t.accent));
@@ -189,7 +189,7 @@ pub fn draw_bubble(d: &mut Draw, t: &Theme, b: &Bubble) {
     for (i, line) in b.lines.iter().enumerate() {
         d.ui_text(line, r.x + PAD_X, r.y + PAD_Y + i as f32 * LINE_H, (r.w - PAD_X - CLOSE_W).max(0.0), LINE_H + 3.0, hex(t.fg));
     }
-    super::widgets::close_glyph(d, t, b.close, crate::entity::style::glyph::Zone::Raised, false);
+    super::widgets::close_glyph(d, t, b.close, crate::entity::style::glyph::Zone::Raised, close_hover);
     d.pop_clip();
 }
 
