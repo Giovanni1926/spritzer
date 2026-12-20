@@ -33,6 +33,7 @@ use crate::boundary::ui::form::{self, Act, FormState, Id, Item, Kind, Layout, Pa
 use crate::boundary::ui::header::CursorKind;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::boundary::ui::widgets;
+use crate::entity::chrome;
 use crate::entity::style;
 use crate::entity::guide::{self, HELP_BUTTON_ID, Topic};
 use crate::entity::i18n::{self, fill, tr};
@@ -471,6 +472,7 @@ impl App {
         if let Some(p) = self.conn_page() {
             self.conn_blur(p);
         }
+        self.settings_hover_reset();
     }
 
     /// Tasto con la scheda aperta. `true` se il tasto scriverà un carattere (non va scartato).
@@ -510,7 +512,10 @@ impl App {
                 ui.form.focus_first(&items);
                 self.conn_reveal(p);
             }
-            ListAct::Close => self.settings = None,
+            ListAct::Close => {
+                self.settings_hover_reset();
+                self.settings = None;
+            }
             a => self.conn_list_cmd(p, a),
         }
     }
@@ -559,7 +564,7 @@ impl App {
     /// Movimento del mouse con il pannello aperto: hover e trascinamento in elenco e modulo
     /// (selezione dei campi e pollici delle scrollbar).
     pub(super) fn conn_mouse_move(&mut self, p: Page, x: f32, y: f32) {
-        let (rows, list_lay, _, form_lay) = self.conn_layouts(p);
+        let (rows, list_lay, items, form_lay) = self.conn_layouts(p);
         let mut form = std::mem::take(&mut self.cui_mut(p).form);
         let mut list = std::mem::take(&mut self.cui_mut(p).list);
         let mut redraw = {
@@ -567,9 +572,19 @@ impl App {
             form.drag_to(&form_lay, x, &|s: &str| r.ui_text_width(s))
         };
         redraw |= form.hover(&form_lay, x, y);
+        // Pulsanti spenti: niente hover.
+        if let Some(Part::Button(id)) = form.hover
+            && !form::button_enabled(&items, id)
+        {
+            form.hover = None;
+        }
         redraw |= list.drag_to(&list_lay, y);
         if !list.dragging() {
             redraw |= list.hover(&rows, &list_lay, x, y);
+            let can_edit = p.conns() && matches!(Sel::of(list.sel), Sel::Conn(_));
+            if !can_edit && matches!(list.hover, Some(conn_list::Part::Duplicate | conn_list::Part::Delete)) {
+                list.hover = None;
+            }
         }
         let ui = self.cui_mut(p);
         ui.form = form;
@@ -601,16 +616,24 @@ impl App {
 
     /// Cursore sopra la scheda: I sopra i testi da scrivere, manina sopra pulsanti e scelte.
     pub(super) fn conn_cursor(&self, p: Page, x: f32, y: f32) -> CursorKind {
+        let r = self.settings_rect();
+        if chrome::settings_close_rect(r).contains(x, y) || self.settings_tab_rects(r).iter().any(|t| t.contains(x, y)) {
+            return CursorKind::Hand;
+        }
         let (rows, list_lay, items, form_lay) = self.conn_layouts(p);
         match form_lay.hit(x, y) {
             Some(Part::Input(id)) => {
                 return if form::field(&items, id).is_some_and(|f| f.kind.editable()) { CursorKind::IBeam } else { CursorKind::Hand };
             }
+            Some(Part::Button(id)) => return if form::button_enabled(&items, id) { CursorKind::Hand } else { CursorKind::Arrow },
             Some(_) => return CursorKind::Hand,
             None => {}
         }
+        let can_edit = p.conns() && matches!(Sel::of(self.cui(p).list.sel), Sel::Conn(_));
         match list_lay.hit(&rows, x, y) {
             Some(conn_list::Part::Search) => CursorKind::IBeam,
+            Some(conn_list::Part::Clear) if self.cui(p).list.search.text.is_empty() => CursorKind::IBeam,
+            Some(conn_list::Part::Duplicate | conn_list::Part::Delete) if !can_edit => CursorKind::Arrow,
             Some(_) => CursorKind::Hand,
             None => CursorKind::Arrow,
         }

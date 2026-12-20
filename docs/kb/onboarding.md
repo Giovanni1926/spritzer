@@ -36,17 +36,21 @@ dell'interfaccia. Ce n'è uno solo alla volta e ognuno compare una volta sola:
 - primo cambio di `$env` con agenti da riavviare: punta all'intestazione del pane con l'icona ⟳;
 - stato di Claude che non arriva: se un pane Claude Code gira da circa 30 secondi senza segnali
   di stato (né la sequenza di stato né gli hook) e la checklist «Integrazioni» ha qualche riga ✕,
-  il riquadro «Lo stato di Claude non arriva» punta all'intestazione del pane; un clic sul
-  riquadro apre le impostazioni sulla categoria «Integrazioni» (Esc lo chiude e basta). Non
-  compare se l'integrazione è a posto (le righe facoltative non contano).
+  il riquadro «Lo stato di Claude non arriva» punta all'intestazione del pane; un clic sul resto
+  del riquadro apre le impostazioni sulla categoria «Integrazioni», mentre un clic sulla sua «✕»
+  chiude e basta (Esc lo chiude e basta). Non compare se l'integrazione è a posto (le righe
+  facoltative non contano).
 
-Il testo sta su al massimo 3 righe, con una «✕» in alto a destra. Un clic sul riquadro o Esc lo
-chiude e lo segna come visto. Segue la finestra quando si sposta; se il punto a cui indica sparisce
-(per esempio il pane viene chiuso) si chiude senza segnarlo visto e può ricomparire. Se nel pane
-attivo hai scritto negli ultimi 3 secondi il suggerimento aspetta l'occasione successiva. Il
-ripristino dei workspace all'avvio non ne fa comparire. Sopra il browser di debug il riquadro può
-restare coperto. Si spengono dalle impostazioni (categoria «Sistema»); quelli già visti sono
-salvati in `config.toml` (`hints_seen`).
+Il testo sta su al massimo 3 righe, con una «✕» in alto a destra, che diventa rossa sotto il
+mouse; il cursore è a manina sul riquadro e sulla «✕». Un clic sul riquadro o sulla «✕», oppure
+Esc, lo chiude e lo segna come visto. Il clic sul riquadro o sulla «✕» funziona sempre, anche
+quando sopra ci sono impostazioni, menu, popup o altri pannelli; un clic fuori dal riquadro
+invece non lo chiude e arriva al controllo che sta sotto. Segue la finestra quando si sposta; se
+il punto a cui indica sparisce (per esempio il pane viene chiuso) si chiude senza segnarlo visto e
+può ricomparire. Se nel pane attivo hai scritto negli ultimi 3 secondi il suggerimento aspetta
+l'occasione successiva. Il ripristino dei workspace all'avvio non ne fa comparire. Sopra il
+browser di debug il riquadro può restare coperto. Si spengono dalle impostazioni (categoria
+«Sistema»); quelli già visti sono salvati in `config.toml` (`hints_seen`).
 
 ## Foglio delle scorciatoie
 
