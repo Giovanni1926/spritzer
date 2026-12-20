@@ -64,6 +64,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             header_hover: None,
             tab_close_hover: None,
             tab_hover: None,
+            title_hover: None,
             ws_picker_map: Vec::new(),
             panes: HashMap::new(),
             next_id: 1,

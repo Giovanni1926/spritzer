@@ -75,13 +75,15 @@ Tasti, ordine dei campi e testi sono quelli di sempre.
 ## Temi
 
 43 temi divisi in «Scuri» e «Chiari» (fra questi Darcula, in stile IntelliJ), scelti da un menu
-con anteprima; Esc ripristina quello di prima. La barra del titolo diventa chiara o scura col
-tema; menu, popup, conferme e browser di debug seguono il tema.
+con anteprima; Esc ripristina quello di prima. La barra del titolo (disegnata da Spritzer, vedi
+[workspace.md](workspace.md#barra-del-titolo-e-tab-dei-terminali)) segue il tema, e su Windows 11
+anche il filo attorno alla finestra prende il tono dei bordi; menu, popup, conferme, browser di
+debug e finestre staccate seguono il tema.
 
 Ogni tema dà alle zone della finestra toni distinti, ricavati dai suoi colori:
 
-- colonna sinistra (Workspace, File, Sessioni), colonna Agenti con Modifiche, barra delle tab,
-  barra di stato e barre dell'editor hanno il tono delle barre;
+- colonna sinistra (Workspace, File, Sessioni), colonna Agenti con Modifiche, barra del titolo
+  con le tab, barra di stato e barre dell'editor hanno il tono delle barre;
 - terminali, editor e intestazioni dei pane hanno il tono del pane; l'intestazione del pane
   attivo è più marcata, con il filo d'accento sotto;
 - lo spazio fra i pane e il divisore fra i due gruppi dell'editor hanno il tono di fondo della

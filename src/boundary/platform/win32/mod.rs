@@ -5,6 +5,7 @@ pub mod clipboard;
 pub mod conpty;
 pub mod dpapi;
 mod confirm;
+mod frame;
 pub mod http;
 pub mod os;
 mod prompt;

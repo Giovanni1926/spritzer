@@ -5,7 +5,7 @@
 use crate::control::input::{CursorKind, Event, Handler, ImeUpdate, Mods, MouseButton, Reply, Wake, Waker};
 use std::time::Duration;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Foundation::COLORREF;
 use windows::Win32::Graphics::Gdi::{BeginPaint, ClientToScreen, EndPaint, InvalidateRect, PAINTSTRUCT, ScreenToClient, ValidateRect};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -245,6 +245,35 @@ impl Window {
     pub fn set_dark_title_bar(self, dark: bool) {
         let dark = dark as i32;
         let _ = unsafe { DwmSetWindowAttribute(self.0, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const i32 as _, 4) };
+    }
+
+    /// Colore `0xRRGGBB` del filo attorno alla finestra (Windows 11, build 22000+; su Windows 10
+    /// la chiamata non ha effetto e resta quello di sistema).
+    pub fn set_border_color(self, rgb: u32) {
+        let bgr = ((rgb & 0xff) << 16) | (rgb & 0xff00) | ((rgb >> 16) & 0xff);
+        let _ = unsafe { DwmSetWindowAttribute(self.0, DWMWA_BORDER_COLOR, &bgr as *const u32 as _, 4) };
+    }
+
+    /// Testo del titolo della finestra (barra delle applicazioni, Alt+Tab), che l'app disegna
+    /// anche nella sua barra del titolo.
+    pub fn title(self) -> String {
+        let mut buf = [0u16; 512];
+        let n = unsafe { GetWindowTextW(self.0, &mut buf) }.max(0) as usize;
+        String::from_utf16_lossy(&buf[..n.min(buf.len())])
+    }
+
+    /// Zone della barra del titolo disegnata dall'app (DIP dell'area client), da pubblicare
+    /// dopo ogni layout o disegno: la finestra le usa per dire al sistema dove si trascina, dove
+    /// c'è il menu di sistema e dove sono i controlli. Senza effetto sulle finestre secondarie,
+    /// che hanno la cornice del sistema.
+    pub fn set_title_zones(self, zones: crate::entity::titlebar::TitleZones) {
+        super::frame::set_zones(self.0, zones);
+    }
+
+    /// Stato dei controlli della finestra disegnati dall'app: mouse sopra, premuto, finestra
+    /// ingrandita, attiva. La finestra chiede un ridisegno quando cambia.
+    pub fn caption_state(self) -> crate::entity::titlebar::CaptionState {
+        super::frame::state(self.0)
     }
 
     /// True se la finestra è quella in primo piano.
@@ -568,6 +597,9 @@ pub fn run<H: Handler>(title: &str, init: impl FnOnce(Window) -> Result<H, Strin
             None,
         )
         .map_err(err)?;
+        // Barra del titolo disegnata dall'app (src/boundary/platform/win32/frame.rs): prima di
+        // `init`, così l'app parte con l'area client definitiva.
+        super::frame::install(hwnd);
         super::clipboard::set_owner(hwnd);
         // File trascinati da Esplora file: WM_DROPFILES.
         windows::Win32::UI::Shell::DragAcceptFiles(hwnd, true);
@@ -609,6 +641,10 @@ extern "system" fn wndproc<H: Handler>(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             }
         }
         return LRESULT(0);
+    }
+    // Cornice personalizzata della finestra principale (anche prima che il gestore sia collegato).
+    if let Some(r) = super::frame::handle(hwnd, msg, wp, lp) {
+        return r;
     }
     // La finestra del messaggio resta nota al gestore per tutta la gestione (anche annidata).
     let prev = CURRENT.with(|c| c.replace(hwnd.0 as isize));

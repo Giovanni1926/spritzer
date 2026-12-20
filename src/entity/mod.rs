@@ -47,6 +47,7 @@ pub mod subagent;
 pub mod term;
 pub mod text;
 pub mod theme;
+pub mod titlebar;
 pub mod update;
 pub mod upload;
 pub mod workdoc;

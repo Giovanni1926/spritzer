@@ -37,8 +37,9 @@ impl App {
                 items.push(MenuItem::new(ID_CONSOLE + i as u32, &label));
             }
         }
-        let (cw, _) = self.client_dip();
-        self.open_menu(Menu { items }, MenuCtx::Tools, cw - 60.0, TAB_H);
+        // Sotto il pulsante «Strumenti» della barra del titolo.
+        let x = self.title_fixed().tools.x;
+        self.open_menu(Menu { items }, MenuCtx::Tools, x, TAB_H);
     }
 
     pub(super) fn tools_menu_action(&mut self, id: u32) {

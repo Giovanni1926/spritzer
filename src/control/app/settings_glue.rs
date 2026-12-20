@@ -34,6 +34,9 @@ impl App {
     pub(super) fn apply_window_theme(&self) {
         // Barra del titolo scura per i temi scuri (luminanza dello sfondo).
         self.win.set_dark_title_bar(self.theme.is_dark());
+        // Filo attorno alla finestra col tono `border` (Windows 11; su Windows 10 resta quello di
+        // sistema): la barra del titolo la disegna l'app (src/control/app/titlebar.rs).
+        self.win.set_border_color(crate::entity::style::tones(self.theme).border);
         browser::set_theme(self.theme);
     }
 

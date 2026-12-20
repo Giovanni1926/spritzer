@@ -1,7 +1,8 @@
-//! Geometria della finestra: larghezza delle colonne, area dei pane, posto del browser, barra delle
-//! tab e deck, intestazioni dei pane e `relayout` (dimensioni dei terminali).
+//! Geometria della finestra: larghezza delle colonne, area dei pane, posto del browser, deck,
+//! intestazioni dei pane e `relayout` (dimensioni dei terminali). La barra del titolo con le tab
+//! è in `titlebar.rs`.
 
-use super::{App, BROWSER_GAP, BROWSER_MIN_W, DECK_NAME_MAX, GAP, MENU_W, MORE_W, PLUS_W, PaneIo, STATUS_H, TAB_CLOSE_W, TAB_GAP, TAB_H, TAB_NAME_MAX, WS_LABEL_H, WS_SEL_H, tab_close_rect};
+use super::{App, BROWSER_GAP, BROWSER_MIN_W, DECK_NAME_MAX, GAP, PaneIo, STATUS_H, TAB_H, TAB_NAME_MAX, WS_LABEL_H, WS_SEL_H};
 use crate::boundary::platform::browser;
 use crate::boundary::system::usage;
 use crate::boundary::ui::header::{self, HeaderBtn};
@@ -212,50 +213,6 @@ impl App {
         }
     }
 
-    /// Barra delle tab: le tab non vanno oltre il bordo destro (con il browser aperto il bordo
-    /// del terminale, altrimenti i pulsanti ◔ ☰ ⚙); quelle che non ci stanno si scelgono dal menu «».
-    pub(super) fn tab_bar(&self) -> TabBar {
-        let x0 = self.sidebar_w() + 6.0;
-        let right = if self.browser_shown {
-            let a = self.pane_area();
-            a.x + a.w
-        } else {
-            // A sinistra del pulsante «$env».
-            self.env_button_rect().x - 4.0
-        };
-        let avail = (right - x0 - PLUS_W - MENU_W).max(0.0);
-        let panes = self.tab_panes();
-        let focus = self.tabs[self.active].layout.focus;
-        let labels: Vec<String> = panes.iter().map(|id| self.tab_label(*id)).collect();
-        // Pallino di stato, segno del terminale (`icons::terminal_glyph`), nome e «×».
-        let widths: Vec<f32> = labels.iter().map(|l| (48.0 + TAB_CLOSE_W + l.chars().count() as f32 * 7.0).min(avail.max(40.0))).collect();
-        let active = panes.iter().position(|p| *p == focus).unwrap_or(0);
-        let (shown, overflow) = workspace::fit_tabs(&widths, active, avail, TAB_GAP, MORE_W);
-        let mut x = x0;
-        let mut tabs = Vec::new();
-        for i in shown.iter().copied() {
-            let w = widths[i].min((avail - (x - x0) - if overflow { MORE_W } else { 0.0 }).max(40.0));
-            tabs.push((panes[i], labels[i].clone(), Rect::new(x, 4.0, w, TAB_H - 4.0)));
-            x += w + TAB_GAP;
-        }
-        let more = overflow.then(|| {
-            let r = Rect::new(x, 4.0, MORE_W - TAB_GAP, TAB_H - 4.0);
-            x += MORE_W;
-            (r, panes.len() - shown.len())
-        });
-        TabBar { tabs, more, end: x - TAB_GAP }
-    }
-
-    /// Tab della barra in alto sotto il punto: (terminale, sulla sua «×»).
-    pub(super) fn tab_item_at(&self, x: f32, y: f32) -> Option<(PaneId, bool)> {
-        if y >= TAB_H || self.settings.is_some() {
-            return None;
-        }
-        let bar = self.tab_bar();
-        let (id, _, r) = bar.tabs.iter().find(|(_, _, r)| r.contains(x, y))?;
-        Some((*id, tab_close_rect(*r).contains(x, y)))
-    }
-
     /// Pulsante «–»/«×» nell'intestazione di un terminale sotto il punto.
     pub(super) fn header_button_at(&self, x: f32, y: f32) -> Option<(PaneId, HeaderBtn)> {
         self.shown()
@@ -343,15 +300,6 @@ impl App {
 fn pane_area_in(slot: Rect) -> Rect {
     let m = crate::entity::style::PANE_MARGIN;
     Rect::new(slot.x + m, slot.y + m, (slot.w - 2.0 * m).max(0.0), (slot.h - 2.0 * m).max(0.0))
-}
-
-/// Barra delle tab calcolata: tab visibili, pulsante del menu con tutti i terminali se non ci
-/// stanno, e dove iniziano i pulsanti `+` e `▾`.
-pub(super) struct TabBar {
-    pub(super) tabs: Vec<(PaneId, String, Rect)>,
-    /// Pulsante «» N» e numero di terminali rimasti fuori.
-    pub(super) more: Option<(Rect, usize)>,
-    pub(super) end: f32,
 }
 
 #[cfg(test)]
