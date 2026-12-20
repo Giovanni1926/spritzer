@@ -1555,9 +1555,7 @@ pub struct View {
 
 pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
     let r = v.rect;
-    super::veil(d, t, client_w, client_h, 0.6);
-    d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-    d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+    widgets::modal(d, t, r, (client_w, client_h));
     widgets::panel_title(d, t, r, "Consumo agenti", r.w - 80.0);
     widgets::close_button(d, t, Rect::new(r.x + r.w - 40.0, style::center_y(r.y, HEAD_H, 30.0), 30.0, 30.0), false);
 

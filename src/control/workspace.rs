@@ -1107,20 +1107,16 @@ impl WsPicker {
     /// Disegna il popup (righe come la vecchia sidebar).
     pub fn draw(&self, d: &mut Draw, t: &Theme) {
         let r = self.rect;
-        crate::boundary::ui::drop_shadow(d, r, 3.0);
-        d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-        d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+        crate::boundary::ui::widgets::surface(d, t, r, crate::entity::style::Surface::Popup); // #101
+        let o = crate::entity::style::tones(t);
         d.ui_text(crate::entity::i18n::tr("WORKSPACE"), r.x + 12.0, r.y + 8.0, r.w - 24.0, 20.0, hex(t.muted));
-        d.fill(r.x + 8.0, r.y + PICK_HEADER_H - 1.0, r.w - 16.0, 1.0, hex(t.surface));
+        d.fill(r.x + 8.0, r.y + PICK_HEADER_H - 1.0, r.w - 16.0, 1.0, hex(o.border));
         let text_w = r.w - 2.0 * PICK_PAD - 20.0;
         for (i, w) in self.rows.iter().enumerate() {
             let rr = self.row_rect(i);
             let hot = self.hover == Some(i) || i == self.sel;
-            if w.active {
-                d.fill(rr.x, rr.y, rr.w, rr.h, hex(t.surface));
-                d.fill(rr.x, rr.y, 3.0, rr.h, hex(t.accent));
-            } else if hot {
-                d.fill(rr.x, rr.y, rr.w, rr.h, hex(t.surface).with_alpha(0.5));
+            if w.active || hot {
+                crate::boundary::ui::widgets::list_row(d, t, rr, w.active, true, hot);
             }
             d.fill(rr.x + 12.0, rr.y + 10.0, 8.0, 8.0, w.dot.unwrap_or(hex(t.muted)));
             let mut shells = if w.shells == 1 { "1 shell".to_string() } else { crate::entity::i18n::fill("{} shell", &[&w.shells.to_string()]) };

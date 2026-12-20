@@ -266,9 +266,8 @@ impl Welcome {
         }
         let l = self.layout(bounds);
         let r = l.rect;
-        super::drop_shadow(d, r, 4.0);
-        d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-        d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+        // Scheda sopraelevata come le modali (raggio 8, ombra), ma senza velo: sta nell'area vuota.
+        widgets::surface(d, t, r, style::Surface::Modal);
 
         // Titolo 14 DIP Semibold, pulsanti ed etichette dello stile dei pannelli (widgets.rs).
         d.ui_text_as("Spritzer", r.x + PAD, r.y + PAD, r.w - 2.0 * PAD, TITLE_H, hex(t.accent), style::FONT_TITLE, true);

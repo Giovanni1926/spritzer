@@ -23,7 +23,7 @@ Ultimo aggiornamento: 2026-12-20
 | [api.md](api.md) | richieste REST e SOAP in file `.http`, console momentanee, menu Strumenti |
 | [ssh.md](ssh.md) | connessioni SSH, caricamento dei file nelle sessioni, importa ed esporta connessioni |
 | [browser.md](browser.md) | browser di debug, annotazioni sulla pagina, errori, server MCP |
-| [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md) | pannello impostazioni, temi, lingue, grandezze, tooltip, tasti |
+| [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md) | pannello impostazioni, temi, lingue, grandezze, popup e modali, tooltip, tasti |
 | [installazione.md](installazione.md) | installazione, disinstallazione, aggiornamenti, file e cartelle dei dati |
 
 ## Come si aggiorna

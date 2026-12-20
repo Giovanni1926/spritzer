@@ -11,7 +11,9 @@
 use crate::boundary::platform::gfx::{Draw, Font, hex};
 use crate::boundary::system::index::{Batch, Found, SymbolQuery};
 use crate::boundary::ui::icons::{DocGlyph, doc_glyph, doc_glyph_color};
+use crate::boundary::ui::widgets;
 use crate::entity::i18n::{fill, tr};
+use crate::entity::style::{self, Surface};
 use crate::entity::index::{Hit, Origin, SymbolKind};
 use crate::entity::layout::Rect;
 use crate::entity::text::buffer::vcol;
@@ -292,14 +294,14 @@ impl SymbolPopup {
     pub fn draw(&self, d: &mut Draw, t: &Theme, bounds: (f32, f32)) {
         let r = self.rect(bounds);
         let (x, y, w, h) = (r.x, r.y, r.w, r.h);
-        d.fill(x + 3.0, y + 4.0, w, h, hex(0x000000).with_alpha(0.28));
-        d.fill(x, y, w, h, hex(t.mantle));
-        d.outline(x, y, w, h, hex(t.surface), 1.0);
+        // Popup: raggio 6, `raised` con bordo `borderStrong`, ombra dei popup (#101).
+        widgets::surface(d, t, r, Surface::Popup);
+        let o = widgets::tones(t);
         // Intestazione.
         let close = Self::close_rect(r);
         d.icon("✕", close.x + 7.0, close.y + 1.0, close.w, close.h, hex(t.muted));
         d.text(&self.title(), x + 10.0, y + 5.0, (close.x - x - 14.0).max(10.0), TOP_H, hex(t.fg), Font::Ui);
-        d.fill(x + 1.0, y + TOP_H - 1.0, w - 2.0, 1.0, hex(t.surface));
+        d.fill(x + 1.0, y + TOP_H - 1.0, w - 2.0, 1.0, hex(o.border));
         // Righe.
         let pt = d.r.font_size();
         let (adv, _) = d.r.mono_metrics_pt(pt);
@@ -310,10 +312,9 @@ impl SymbolPopup {
         for i in self.scroll..last {
             let f = &self.found[i];
             let ry = top + (i - self.scroll) as f32 * ROW_H;
-            if i == self.sel {
-                d.fill(x + 1.0, ry, w - 2.0, ROW_H, hex(t.surface));
-            } else if self.hover == Some(i) {
-                d.fill(x + 1.0, ry, w - 2.0, ROW_H, hex(t.surface).with_alpha(0.5));
+            if i == self.sel || self.hover == Some(i) {
+                let b = style::menu_item_box(Rect::new(x, ry, w, ROW_H));
+                d.fill_round(b.x, b.y, b.w, b.h, style::RADIUS_CONTROL, hex(if i == self.sel { o.selected } else { o.hover_raised }));
             }
             let (name, dir, unsaved) = split_origin(&f.hit.origin);
             let g = glyph_for(&name);
@@ -359,7 +360,7 @@ impl SymbolPopup {
             let bh = shown as f32 * ROW_H;
             let th = (bh * shown as f32 / self.found.len() as f32).max(18.0);
             let ty = top + (bh - th) * (self.scroll as f32 / self.max_scroll().max(1) as f32).min(1.0);
-            d.fill(x + w - 6.0, ty, 4.0, th, hex(t.muted).with_alpha(0.4));
+            d.fill_round(x + w - 6.0, ty, 4.0, th, 2.0, hex(o.border_strong));
         }
         if let Some((msg, err)) = self.footer() {
             let fy = y + h - PAD - FOOT_H + 2.0;

@@ -50,6 +50,49 @@ fn is_dark(c: u32) -> bool {
     (r * 299 + g * 587 + b * 114) / 1000 < 128
 }
 
+/// Bordo dei dialoghi, dei campi e dei pulsanti: `borderStrong` calcolato dai colori del dialogo
+/// (src/entity/style.rs).
+pub(super) fn border_strong(c: &Colors) -> u32 {
+    crate::entity::theme::mix(c.bg, c.fg, if is_dark(c.bg) { 0.22 } else { 0.26 })
+}
+
+/// Aspetto della finestra di un dialogo (#101): barra del titolo scura nei temi scuri, angoli
+/// arrotondati e ombra di DWM, bordo `borderStrong`. Angoli e colore del bordo ci sono solo su
+/// Windows 11; su Windows 10 restano quelli di sistema.
+///
+/// # Safety
+/// `hwnd` è una finestra valida del thread chiamante.
+pub(super) unsafe fn style_dialog(hwnd: HWND, colors: &Colors) {
+    use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+    let dark: i32 = is_dark(colors.bg) as i32;
+    let corner = DWMWCP_ROUND;
+    let border = cref(border_strong(colors));
+    unsafe {
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const i32 as _, 4);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as _, size_of_val(&corner) as u32);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const _ as _, size_of_val(&border) as u32);
+    }
+}
+
+/// Riquadro arrotondato di raggio `radius` px pieno di `fill` con il bordo `border` da 1 px
+/// (campi e pulsanti dei dialoghi).
+///
+/// # Safety
+/// `hdc` è un contesto di disegno valido.
+pub(super) unsafe fn round_box(hdc: HDC, rc: &RECT, radius: i32, fill: u32, border: u32) {
+    unsafe {
+        let brush = CreateSolidBrush(cref(fill));
+        let pen = CreatePen(PS_SOLID, 1, cref(border));
+        let ob = SelectObject(hdc, brush.into());
+        let op = SelectObject(hdc, pen.into());
+        let _ = RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, 2 * radius, 2 * radius);
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        let _ = DeleteObject(brush.into());
+        let _ = DeleteObject(pen.into());
+    }
+}
+
 /// Chiede un testo. `None` se annullato (o se il testo confermato è vuoto). Con `secret` il
 /// campo mostra pallini al posto dei caratteri (password).
 pub fn prompt(owner: HWND, title: &str, label: &str, initial: &str, colors: Colors, secret: bool) -> Option<String> {
@@ -94,8 +137,7 @@ pub fn prompt(owner: HWND, title: &str, label: &str, initial: &str, colors: Colo
             None,
         )
         .ok()?;
-        let dark: i32 = is_dark(colors.bg) as i32;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const i32 as _, 4);
+        style_dialog(hwnd, &colors);
 
         let mut lf = LOGFONTW { lfHeight: -px(14.0), lfWeight: 400, lfQuality: CLEARTYPE_QUALITY, ..Default::default() };
         for (i, c) in "Segoe UI".encode_utf16().enumerate() {
@@ -206,11 +248,8 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                         let mut pts = [windows::Win32::Foundation::POINT { x: er.left, y: er.top }, windows::Win32::Foundation::POINT { x: er.right, y: er.bottom }];
                         MapWindowPoints(None, Some(hwnd), &mut pts);
                         let frame = RECT { left: pts[0].x - px(8.0), top: pts[0].y - px(6.0), right: pts[1].x + px(8.0), bottom: pts[1].y + px(6.0) };
-                        FillRect(hdc, &frame, u.field);
-                        let accent = CreateSolidBrush(cref(u.colors.accent));
-                        let line = RECT { left: frame.left, top: frame.bottom - px(2.0), right: frame.right, bottom: frame.bottom };
-                        FillRect(hdc, &line, accent);
-                        let _ = DeleteObject(accent.into());
+                        // Campo con la tastiera: raggio 4 e bordo `accent` (#100, #101).
+                        round_box(hdc, &frame, px(4.0), u.colors.field, u.colors.accent);
 
                         let old = SelectObject(hdc, u.font.into());
                         SetBkMode(hdc, TRANSPARENT);

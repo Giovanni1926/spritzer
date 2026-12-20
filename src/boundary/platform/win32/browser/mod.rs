@@ -36,7 +36,7 @@ use wv::Win32::Foundation::{
     COLORREF, E_POINTER, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
 };
 use wv::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CombineRgn, CreateRectRgn, RGN_DIFF,
+    BeginPaint, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CombineRgn, CreateRectRgn, CreateRoundRectRgn, RGN_DIFF,
     CreateCompatibleDC, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER, DT_END_ELLIPSIS,
     DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect,
     GetTextExtentPoint32W, GetTextFaceW, HDC, HFONT, HGDIOBJ, InvalidateRect, OUT_DEFAULT_PRECIS,
@@ -132,7 +132,7 @@ static BOUNDS: Mutex<(i32, i32, i32, i32)> = Mutex::new((0, 0, 800, 600));
 /// Rettangoli (x, y, w, h in pixel fisici della finestra ospite) coperti da elementi dell'app
 /// disegnati sopra il pannello (menu, launcher, editor a comparsa, pannelli): lì il browser viene
 /// ritagliato, così l'app li mostra e riceve i click.
-static CUTOUTS: Mutex<Vec<(i32, i32, i32, i32)>> = Mutex::new(Vec::new());
+static CUTOUTS: Mutex<Vec<Cutout>> = Mutex::new(Vec::new());
 /// Pulsante della barra sotto il mouse (rettangolo nella finestra ospite in pixel fisici e testo
 /// italiano): il tooltip lo disegna l'app, come i suoi, ritagliando il browser.
 static TOOL_TIP: Mutex<Option<ToolTip>> = Mutex::new(None);
@@ -555,10 +555,10 @@ pub fn set_bounds(x: i32, y: i32, w: i32, h: i32) {
     }
 }
 
-/// Aree della finestra ospite (pixel fisici) dove l'app disegna sopra il browser: la pagina non
-/// si ridimensiona, quelle parti vengono ritagliate (region della finestra) e mostrano l'app.
-/// Lista vuota = browser intero.
-pub fn set_cutouts(rects: Vec<(i32, i32, i32, i32)>) {
+/// Area della finestra ospite dove l'app disegna sopra il browser, in pixel fisici: x, y, w, h e raggio degli angoli (0 = dritti).
+pub type Cutout = (i32, i32, i32, i32, i32);
+/// Ritaglia dal browser (region della finestra) le aree [`Cutout`], che mostrano l'app con gli angoli dei popup; lista vuota = browser intero.
+pub fn set_cutouts(rects: Vec<Cutout>) {
     {
         let mut c = CUTOUTS.lock().unwrap();
         if *c == rects {
@@ -1552,8 +1552,8 @@ impl Browser {
                 SetWindowRgn(self.hwnd, None, true);
             } else {
                 let rgn = CreateRectRgn(0, 0, w.max(1), h.max(1));
-                for (cx, cy, cw, ch) in cuts {
-                    let cut = CreateRectRgn(cx - x, cy - y, cx - x + cw, cy - y + ch);
+                for (cx, cy, cw, ch, cr) in cuts {
+                    let cut = if cr > 0 { CreateRoundRectRgn(cx - x, cy - y, cx - x + cw + 1, cy - y + ch + 1, 2 * cr, 2 * cr) } else { CreateRectRgn(cx - x, cy - y, cx - x + cw, cy - y + ch) }; // arrotondata: GDI esclude l'ultima riga e colonna, +1
                     CombineRgn(Some(rgn), Some(rgn), Some(cut), RGN_DIFF);
                     let _ = DeleteObject(cut.into());
                 }

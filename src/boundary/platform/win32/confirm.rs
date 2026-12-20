@@ -9,7 +9,6 @@
 
 use std::cell::{Cell, RefCell};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -30,8 +29,6 @@ struct Ui {
     icon: Option<(u16, u32)>,
     colors: Colors,
     bg: HBRUSH,
-    field: HBRUSH,
-    accent: HBRUSH,
     icon_brush: HBRUSH,
     font: HFONT,
     icon_font: HFONT,
@@ -51,11 +48,6 @@ thread_local! {
 
 fn cref(c: u32) -> COLORREF {
     COLORREF(((c >> 16) & 0xff) | (c & 0xff00) | ((c & 0xff) << 16))
-}
-
-fn is_dark(c: u32) -> bool {
-    let (r, g, b) = ((c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff);
-    (r * 299 + g * 587 + b * 114) / 1000 < 128
 }
 
 fn hit(r: RECT, x: i32, y: i32) -> bool {
@@ -202,8 +194,7 @@ fn run(owner: HWND, title: &str, text: &str, icon: Option<(u16, u32)>, labels: V
                 return None;
             }
         };
-        let dark: i32 = is_dark(colors.bg) as i32;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const i32 as _, 4);
+        super::prompt::style_dialog(hwnd, &colors);
 
         UI.with(|u| {
             *u.borrow_mut() = Some(Ui {
@@ -212,8 +203,6 @@ fn run(owner: HWND, title: &str, text: &str, icon: Option<(u16, u32)>, labels: V
                 icon,
                 colors,
                 bg: CreateSolidBrush(cref(colors.bg)),
-                field: CreateSolidBrush(cref(colors.field)),
-                accent: CreateSolidBrush(cref(colors.accent)),
                 icon_brush: CreateSolidBrush(cref(icon.map_or(colors.accent, |(_, c)| c))),
                 font,
                 icon_font,
@@ -270,8 +259,6 @@ fn run(owner: HWND, title: &str, text: &str, icon: Option<(u16, u32)>, labels: V
         let _ = DestroyWindow(hwnd);
         if let Some(u) = UI.with(|u| u.borrow_mut().take()) {
             let _ = DeleteObject(u.bg.into());
-            let _ = DeleteObject(u.field.into());
-            let _ = DeleteObject(u.accent.into());
             let _ = DeleteObject(u.icon_brush.into());
             let _ = DeleteObject(u.font.into());
             let _ = DeleteObject(u.icon_font.into());
@@ -326,7 +313,9 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
 
                     for (i, r) in u.buttons.iter().enumerate() {
                         let active = u.hover.map_or(u.sel == i, |h| h == i);
-                        FillRect(hdc, r, if active { u.accent } else { u.field });
+                        // Pulsanti con raggio 4 e bordo `borderStrong`; quello attivo in `accent`.
+                        let (fill, border) = if active { (u.colors.accent, u.colors.accent) } else { (u.colors.field, super::prompt::border_strong(&u.colors)) };
+                        super::prompt::round_box(hdc, r, px(4.0), fill, border);
                         SetTextColor(hdc, cref(if active { u.colors.bg } else { u.colors.fg }));
                         let mut label: Vec<u16> = u.labels[i].encode_utf16().collect();
                         let mut lr = *r;

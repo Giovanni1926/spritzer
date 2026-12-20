@@ -7,6 +7,7 @@ use crate::boundary::system::usage;
 use crate::boundary::ui::header::{self, HeaderBtn};
 use crate::control::workspace;
 use crate::entity::layout::{Layout, PaneId, Rect};
+use crate::entity::style::Surface;
 
 impl App {
     /// Larghezza della colonna di sinistra (etichetta WORKSPACE, selettore e albero): compressa
@@ -120,41 +121,43 @@ impl App {
 
     /// Aree dove l'app disegna sopra il browser (il browser è una finestra figlia e coprirebbe il
     /// disegno e i click): menu aperti, launcher; i pannelli modali (impostazioni, consumo,
-    /// errori) velano tutta la finestra e nascondono il browser.
+    /// errori) velano tutta la finestra e nascondono il browser. Ogni area ha il raggio del suo
+    /// popup (`Surface`, #101), così il ritaglio segue gli angoli arrotondati.
     pub(super) fn sync_browser_cutouts(&self) {
         let Some(b) = self.browser_rect() else {
             browser::set_cutouts(Vec::new());
             return;
         };
-        let mut cuts: Vec<Rect> = Vec::new();
+        let (popup, modal) = (Surface::Popup.radius(), Surface::Modal.radius());
+        let mut cuts: Vec<(Rect, f32)> = Vec::new();
         if self.settings.is_some() || self.shortcuts.is_some() || self.usage_panel.is_open() || self.browser_errors.is_open() || self.subs.panel.is_open() {
-            cuts.push(b);
+            cuts.push((b, 0.0));
         } else {
-            // Solo il riquadro esatto: un margine scoprirebbe lo sfondo `base` della finestra sotto il
-            // browser, una cornice scura attorno al menu.
+            // Solo il riquadro esatto, senza l'ombra: un margine scoprirebbe lo sfondo `base` della
+            // finestra sotto il browser, una cornice scura attorno al menu.
             if let Some((m, _)) = &self.menu {
-                cuts.extend(m.rects());
+                cuts.extend(m.rects().into_iter().map(|r| (r, popup)));
             }
             if let Some(l) = &self.launcher {
-                cuts.push(l.rect(self.client_dip()));
+                cuts.push((l.rect(self.client_dip()), modal));
             }
             self.finders_cutouts(&mut cuts);
             if let Some(p) = &self.ws_picker {
-                cuts.push(p.rect());
+                cuts.push((p.rect(), popup));
             }
             if self.env.open {
-                cuts.push(self.env_layout().rect);
+                cuts.push((self.env_layout().rect, popup));
             }
             if let Some((r, _)) = &self.tip.shown {
-                cuts.push(*r);
+                cuts.push((*r, Surface::Tooltip.radius()));
             }
         }
         let s = self.renderer.dpi / 96.0;
         let px = |v: f32| (v * s).round() as i32;
         browser::set_cutouts(
             cuts.into_iter()
-                .filter(|r| r.x < b.x + b.w && r.x + r.w > b.x && r.y < b.y + b.h && r.y + r.h > b.y)
-                .map(|r| (px(r.x), px(r.y), px(r.w), px(r.h)))
+                .filter(|(r, _)| r.x < b.x + b.w && r.x + r.w > b.x && r.y < b.y + b.h && r.y + r.h > b.y)
+                .map(|(r, rad)| (px(r.x), px(r.y), px(r.w), px(r.h), px(rad)))
                 .collect(),
         );
     }
