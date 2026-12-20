@@ -13,6 +13,7 @@ pub mod launcher;
 pub mod menu;
 pub mod scrollbar;
 pub mod shortcuts;
+pub mod structure;
 pub mod subagent_panel;
 pub mod text_finder;
 pub mod tooltip;

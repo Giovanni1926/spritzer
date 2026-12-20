@@ -1174,7 +1174,10 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
             SidebarHit::SectionAgents => {
                 let arrow = if st.agents_folded { "▸" } else { "▾" };
                 let text_w = (r.w - 60.0).max(40.0);
-                d.etext(&format!("{arrow} {}", crate::entity::i18n::tr("AGENTI")), r.x + 12.0, y + es(8.0), text_w, es(20.0), hex(t.muted));
+                // Freccia ed etichetta di sezione Semibold 11, senza maiuscolo forzato.
+                d.etext(arrow, r.x + 12.0, y + es(7.0), es(14.0), es(20.0), hex(t.muted));
+                let label = crate::entity::i18n::tr("Agenti");
+                crate::boundary::ui::structure::section_label(d, t, label, r.x + 12.0 + es(14.0), y, text_w - es(14.0), it.h, crate::boundary::ui::explorer_scale());
                 d.icon("»", r.x + r.w - 24.0, y + 6.0, 20.0, 20.0, hex(t.muted));
                 if agents.is_empty() && !st.agents_folded {
                     d.etext("Nessun agente attivo", r.x + es(28.0), y + es(HEADER_H + 4.0), text_w, es(18.0), hex(t.muted));
@@ -1190,9 +1193,9 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
                         d.fill(r.x + 8.0, y - SECTION_GAP / 2.0, r.w - 16.0, 1.0, hex(t.surface));
                     }
                     if a.selected {
-                        d.fill(r.x + 1.0, y, r.w - 1.0, it.h, hex(t.surface));
+                        crate::boundary::ui::structure::row_selected(d, t, r.x, r.w, y, it.h, false);
                     }
-                    d.fill(r.x + 8.0, y + 10.0, 8.0, 8.0, a.dot.unwrap_or(hex(t.muted)));
+                    d.ellipse(r.x + 12.0, y + 14.0, 4.0, 4.0, a.dot.unwrap_or(hex(t.muted)), None);
                     d.ui_text(&initial(&a.title), r.x + 22.0, y + 5.0, 16.0, 18.0, hex(t.fg));
                     // Subagent: solo un piccolo contatore (in colore «al lavoro» se uno gira).
                     if !a.subs.is_empty() {
@@ -1203,12 +1206,16 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
                     }
                 } else {
                     if a.selected {
-                        d.fill(r.x + 1.0, y, r.w - 1.0, it.h, hex(t.surface));
+                        // Un solo riquadro arrotondato per l'agente e le righe aperte dei subagent.
+                        let open_subs = if a.open { a.subs.len() as f32 * es(SUB_ROW_H) } else { 0.0 };
+                        crate::boundary::ui::structure::row_selected(d, t, r.x, r.w, y, it.h + open_subs, false);
                     }
-                    d.fill(r.x + es(12.0), y + es(10.0), es(8.0), es(8.0), a.dot.unwrap_or(hex(t.muted)));
+                    d.ellipse(r.x + es(16.0), y + es(14.0), es(4.0), es(4.0), a.dot.unwrap_or(hex(t.muted)), None);
                     let title_w = if a.subs.is_empty() { text_w } else { text_w - es(FOLD_W) + 6.0 };
                     d.etext(&a.title, r.x + es(28.0), y + es(4.0), title_w, es(18.0), hex(t.fg));
-                    d.etext(&a.sub, r.x + es(28.0), y + es(21.0), text_w, es(16.0), hex(t.muted));
+                    // Sottoriga: testo secondario 11 DIP (per la scala del testo degli explorer).
+                    let small = crate::entity::style::FONT_SMALL * crate::boundary::ui::explorer_scale();
+                    d.ui_text_sized(&a.sub, r.x + es(28.0), y + es(21.0), text_w, es(16.0), hex(t.muted), small, false);
                     if !a.subs.is_empty() {
                         let arrow = if a.open { "▾" } else { "▸" };
                         d.etext(&format!("{arrow}{}", a.subs.len()), r.x + r.w - es(FOLD_W), y + es(4.0), es(FOLD_W), es(18.0), hex(t.muted));
@@ -1217,9 +1224,6 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
             }
             SidebarHit::Sub(i, j) => {
                 let Some(s) = agents.get(i).and_then(|a| a.subs.get(j)) else { continue };
-                if agents[i].selected {
-                    d.fill(r.x + 1.0, y, r.w - 1.0, it.h, hex(t.surface));
-                }
                 let (glyph, color) = match s.status {
                     SubStatus::Running => ("●", t.warn),
                     SubStatus::Done => ("✓", t.ok),

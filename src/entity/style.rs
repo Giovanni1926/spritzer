@@ -150,6 +150,86 @@ pub const AGENT_ROW_H: f32 = 40.0;
 /// Selettore del workspace: altezza e rientro del riquadro arrotondato.
 pub const WS_SEL_H: f32 = 36.0;
 pub const WS_SEL_INSET: f32 = 6.0;
+/// Rientro verticale del riquadro del selettore dentro la sua fascia.
+pub const WS_SEL_INSET_Y: f32 = 2.0;
+/// Margine orizzontale del testo nella barra di stato.
+pub const STATUS_PAD_X: f32 = 12.0;
+/// Altezza della riga di testo del corpo (Segoe UI 12): serve a centrarla nelle fasce.
+pub const UI_LINE_H: f32 = 16.0;
+/// Indicatore d'accento della tab attiva (terminali e documenti): spessore e rientro dai lati.
+pub const TAB_INDICATOR_H: f32 = 2.0;
+pub const TAB_INDICATOR_INSET: f32 = 8.0;
+/// Quota di `fg` nelle etichette di sezione: fra `muted` e `fg`, più contrasto di `muted`.
+pub const SECTION_FG_K: f32 = 0.5;
+
+/// Riga di una colonna larga `col_w` a partire da `col_x`, rientrata di [`ROW_INSET`] per lato:
+/// è il riquadro arrotondato (raggio [`RADIUS_CONTROL`]) della riga selezionata o sotto il mouse.
+pub fn row_rect(col_x: f32, col_w: f32, y: f32, h: f32) -> Rect {
+    Rect::new(col_x + ROW_INSET, y, (col_w - 2.0 * ROW_INSET).max(0.0), h)
+}
+
+/// Riquadro arrotondato (raggio [`RADIUS_POPUP`], fondo `hover_chrome`) del selettore del
+/// workspace nella sua fascia `sel`: rientrato di [`WS_SEL_INSET`] ai lati e di
+/// [`WS_SEL_INSET_Y`] sopra e sotto.
+pub fn ws_box(sel: Rect) -> Rect {
+    Rect::new(sel.x + WS_SEL_INSET, sel.y + WS_SEL_INSET_Y, (sel.w - 2.0 * WS_SEL_INSET).max(0.0), (sel.h - 2.0 * WS_SEL_INSET_Y).max(0.0))
+}
+
+/// Indicatore d'accento in fondo alla tab `r`, rientrato di [`TAB_INDICATOR_INSET`] (più del
+/// raggio, così sta sul tratto dritto del bordo); mai più largo della tab.
+pub fn tab_indicator(r: Rect) -> Rect {
+    let inset = TAB_INDICATOR_INSET.min(r.w / 4.0);
+    Rect::new(r.x + inset, r.y + r.h - TAB_INDICATOR_H, (r.w - 2.0 * inset).max(0.0), TAB_INDICATOR_H)
+}
+
+/// Ordinata del testo del corpo centrato nella fascia (`top`, `h`): barra di stato e indicatori.
+pub fn text_top(top: f32, h: f32) -> f32 {
+    center_y(top, h, UI_LINE_H)
+}
+
+/// Aspetto di una tab (terminali in alto e documenti del pannello dell'editor): stesso disegno
+/// per entrambe le barre.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabLook {
+    /// Selezionata: fondo `selected` e indicatore d'accento in basso.
+    Active,
+    /// Sotto il mouse: fondo `hover_chrome`.
+    Hover,
+    /// A vista ma non selezionata: niente fondo, testo `muted`.
+    Shown,
+    /// Terminale in background: niente fondo, testo `disabled`.
+    Background,
+}
+
+impl TabLook {
+    /// Aspetto di una tab: la selezione vince sul mouse, il mouse sul background.
+    pub fn of(active: bool, hover: bool, background: bool) -> Self {
+        match (active, hover, background) {
+            (true, _, _) => Self::Active,
+            (false, true, _) => Self::Hover,
+            (false, false, true) => Self::Background,
+            _ => Self::Shown,
+        }
+    }
+
+    /// Fondo della tab (`None`: trasparente sulla barra).
+    pub fn fill(self, o: &Tones) -> Option<u32> {
+        match self {
+            Self::Active => Some(o.selected),
+            Self::Hover => Some(o.hover_chrome),
+            Self::Shown | Self::Background => None,
+        }
+    }
+
+    /// Colore del testo della tab.
+    pub fn text(self, t: &Theme, o: &Tones) -> u32 {
+        match self {
+            Self::Active | Self::Hover => t.fg,
+            Self::Shown => t.muted,
+            Self::Background => o.disabled,
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------------------------
 // Tipografia (#99): Segoe UI per l'interfaccia, in DIP
@@ -157,7 +237,7 @@ pub const WS_SEL_INSET: f32 = 6.0;
 
 /// Corpo del testo (9 pt).
 pub const FONT_BODY: f32 = 12.0;
-/// Etichette di sezione (Semibold maiuscole) e testo secondario.
+/// Etichette di sezione (Semibold, senza maiuscolo forzato: #99) e testo secondario.
 pub const FONT_SMALL: f32 = 11.0;
 /// Titoli delle modali (Semibold).
 pub const FONT_TITLE: f32 = 14.0;
@@ -383,6 +463,8 @@ pub struct Tones {
     pub accent_soft: u32,
     /// Voci spente, tab in background.
     pub disabled: u32,
+    /// Etichette di sezione delle colonne (Workspace, File, Agenti, …): `muted` verso `fg`.
+    pub section: u32,
     /// Testo su `accent`: `base` o bianco, quello col contrasto maggiore.
     pub on_accent: u32,
     /// Velo dietro le modali: colore e alfa.
@@ -417,6 +499,7 @@ impl Tones {
             border_strong: mix(t.bg, t.fg, if d { 0.22 } else { 0.26 }),
             accent_soft: mix(t.bg, t.accent, if d { 0.22 } else { 0.16 }),
             disabled: mix(t.muted, t.bg, 0.4),
+            section: mix(t.muted, t.fg, SECTION_FG_K),
             on_accent: if contrast(t.base, t.accent) >= contrast(0xffffff, t.accent) { t.base } else { 0xffffff },
             veil: t.base,
             veil_alpha: if d { VEIL_DARK } else { VEIL_LIGHT },
@@ -627,6 +710,75 @@ mod tests {
         assert_eq!(INPUT_H, BUTTON_H);
         assert_eq!(INPUT_H, 28.0);
         const { assert!(SWITCH_KNOB + 2.0 * SWITCH_KNOB_INSET == SWITCH_H) };
+    }
+
+    /// Le etichette di sezione hanno più contrasto di `muted` sulle colonne (`chrome`), in tutti
+    /// i temi, e restano distinte dal testo delle righe (`fg`).
+    #[test]
+    fn section_labels_have_more_contrast() {
+        for t in THEMES {
+            let o = Tones::of(t);
+            assert!(contrast(o.section, o.chrome) > contrast(t.muted, o.chrome), "{}", t.name);
+            assert_ne!(o.section, t.fg, "{}", t.name);
+        }
+    }
+
+    /// Altezze della struttura: barra di stato 24 (+2 rispetto a prima), le altre come oggi, e
+    /// tutte su griglia di 2 (righe ±2 DIP, stessa densità).
+    #[test]
+    fn structure_heights_follow_study() {
+        assert_eq!((STATUS_H, SECTION_H, ROW_H, AGENT_ROW_H, WS_SEL_H, COLUMN_W), (24.0, 30.0, 22.0, 40.0, 36.0, 230.0));
+        for h in [STATUS_H, SECTION_H, ROW_H, AGENT_ROW_H, WS_SEL_H, HEADER_H] {
+            assert_eq!(h % 2.0, 0.0, "{h}");
+        }
+        for s in [ROW_INSET, COLUMN_PAD_X, STATUS_PAD_X, WS_SEL_INSET_Y, TAB_INDICATOR_INSET] {
+            assert_eq!(s % 2.0, 0.0, "{s}");
+        }
+    }
+
+    #[test]
+    fn rows_are_inset_on_both_sides() {
+        assert_eq!(row_rect(0.0, 230.0, 50.0, ROW_H), Rect::new(4.0, 50.0, 222.0, 22.0));
+        assert_eq!(row_rect(10.0, 6.0, 0.0, 22.0).w, 0.0);
+        // Il riquadro arrotondato copre il filo `border` (1 DIP) sul lato della colonna.
+        const { assert!(ROW_INSET > BORDER_W && ROW_INSET >= RADIUS_CONTROL) };
+    }
+
+    /// Selettore del workspace: riquadro rientrato di 6 ai lati e 2 sopra e sotto (36 → 32).
+    #[test]
+    fn ws_box_inset() {
+        assert_eq!(ws_box(Rect::new(0.0, 58.0, 230.0, WS_SEL_H)), Rect::new(6.0, 60.0, 218.0, 32.0));
+        assert_eq!(ws_box(Rect::new(0.0, 0.0, 4.0, 2.0)), Rect::new(6.0, 2.0, 0.0, 0.0));
+    }
+
+    /// Indicatore in fondo alla tab, sul tratto dritto (rientro ≥ raggio), mai più largo.
+    #[test]
+    fn tab_indicator_sits_at_bottom() {
+        let r = Rect::new(100.0, 4.0, 120.0, 24.0);
+        assert_eq!(tab_indicator(r), Rect::new(108.0, 26.0, 104.0, 2.0));
+        let narrow = tab_indicator(Rect::new(0.0, 0.0, 16.0, 24.0));
+        assert_eq!((narrow.x, narrow.w), (4.0, 8.0));
+        const { assert!(TAB_INDICATOR_INSET >= RADIUS_POPUP) };
+    }
+
+    #[test]
+    fn text_is_centered_in_bars() {
+        assert_eq!(text_top(976.0, STATUS_H), 980.0);
+        assert_eq!(text_top(0.0, 22.0), 3.0);
+    }
+
+    /// Aspetto delle tab: selezione > mouse > background; fondo e testo per ciascuno.
+    #[test]
+    fn tab_look_states() {
+        use TabLook::*;
+        assert_eq!(TabLook::of(true, true, true), Active);
+        assert_eq!(TabLook::of(false, true, true), Hover);
+        assert_eq!(TabLook::of(false, false, true), Background);
+        assert_eq!(TabLook::of(false, false, false), Shown);
+        let t = by_name("Catppuccin Mocha");
+        let o = Tones::of(t);
+        assert_eq!((Active.fill(&o), Hover.fill(&o), Shown.fill(&o), Background.fill(&o)), (Some(o.selected), Some(o.hover_chrome), None, None));
+        assert_eq!((Active.text(t, &o), Hover.text(t, &o), Shown.text(t, &o), Background.text(t, &o)), (t.fg, t.fg, t.muted, o.disabled));
     }
 
     #[test]

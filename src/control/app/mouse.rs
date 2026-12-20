@@ -101,7 +101,7 @@ impl App {
         if self.explorer.mouse_leave() {
             self.invalidate();
         }
-        if self.header_hover.take().is_some() | self.tab_close_hover.take().is_some() {
+        if self.header_hover.take().is_some() | self.tab_close_hover.take().is_some() | self.tab_hover.take().is_some() {
             self.invalidate();
         }
         if self.link_hover.take().is_some() || self.welcome_leave() {
@@ -832,10 +832,13 @@ impl App {
         }
         // «–»/«×» nelle intestazioni e «×» nelle tab: evidenziati sotto il puntatore.
         let hh = if self.settings.is_none() { self.header_button_at(x, y) } else { None };
-        let th = self.tab_item_at(x, y).filter(|(_, c)| *c).map(|(id, _)| id);
-        if (hh, th) != (self.header_hover, self.tab_close_hover) {
+        let tab = if self.settings.is_none() { self.tab_item_at(x, y) } else { None };
+        let th = tab.filter(|(_, c)| *c).map(|(id, _)| id);
+        let tab = tab.map(|(id, _)| id);
+        if (hh, th, tab) != (self.header_hover, self.tab_close_hover, self.tab_hover) {
             self.header_hover = hh;
             self.tab_close_hover = th;
+            self.tab_hover = tab;
             self.invalidate();
         }
     }

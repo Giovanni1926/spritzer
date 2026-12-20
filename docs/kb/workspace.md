@@ -5,11 +5,12 @@
 Un workspace è una cartella di lavoro con i suoi terminali, i file aperti e il suo indice di
 ricerca.
 
-- Colonna di sinistra: selettore del workspace attivo in cima (pallino di stato, nome, cartella,
-  ▾) sotto l'etichetta «WORKSPACE», albero dei file sotto. Il popup dei workspace (selettore,
+- Colonna di sinistra: selettore del workspace attivo in cima (riquadro arrotondato con ▾,
+  pallino di stato, nome in grassetto leggero e cartella) sotto il titolo «Workspace», albero dei
+  file sotto. Il popup dei workspace (selettore,
   `Ctrl+B w` o «Scegli workspace…» nel menu ▾) mostra per ognuno pallino, nome, cartella, shell e
   branch; frecce, Invio ed Esc. Percorsi e nomi troppo lunghi si accorciano con «…» all'inizio.
-- Nuovo workspace: «+» nell'intestazione WORKSPACE o «Nuovo workspace da cartella…»; si crea
+- Nuovo workspace: «+» nell'intestazione Workspace o «Nuovo workspace da cartella…»; si crea
   subito dopo la scelta della cartella, senza terminali. Dal menu ▾ anche in un nuovo worktree git
   (vedi [explorer.md](explorer.md#git-e-worktree)).
 - Un workspace può restare senza terminali: chiudendo l'ultimo resta vuoto con l'invito ad aprirne
@@ -40,7 +41,10 @@ L'ingranaggio ⚙ sulla riga del workspace (visibile al passaggio e sul workspac
   chiude.
 - Le tab che non ci stanno finiscono nel menu «» N» in fondo alla barra; la tab attiva resta
   sempre visibile.
-- Le tab dei file (editor) hanno un segno diverso da quelle dei terminali.
+- Le tab dei file (editor) hanno un segno diverso da quelle dei terminali, ma lo stesso aspetto:
+  l'attiva è una pillola arrotondata col tono della selezione e un trattino d'accento in basso, la
+  tab sotto il mouse si schiarisce, la «×» sotto il mouse ha un riquadro arrotondato. I terminali
+  in pagina hanno il testo attenuato, quelli in background ancora più tenue.
 
 ## Terminali nella pagina e in background
 

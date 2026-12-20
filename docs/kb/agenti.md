@@ -19,10 +19,13 @@ consumo vedi [consumo.md](consumo.md).
   scelti nelle impostazioni con ascolto di prova; si possono limitare a quando la finestra non ha
   il focus.
 
-## Colonna AGENTI
+## Colonna Agenti
 
 - Colonna di destra con gli agenti dei terminali (e sotto la sezione git); il suo pulsante la
-  riduce a una striscia.
+  riduce a una striscia. Il titolo «Agenti» è in grassetto leggero, non in maiuscolo.
+- Ogni agente ha un pallino tondo di stato, il titolo e sotto, in testo più piccolo, programma,
+  workspace e cartella. L'agente del pane attivo è in un riquadro arrotondato, insieme ai suoi
+  subagent aperti.
 - Sotto ogni agente i suoi subagent, letti dai transcript: stato (● al lavoro, ✓, ✗),
   descrizione e attività corrente; piegabili ▸/▾ (aperti mentre uno lavora), contatore nella
   striscia ridotta.
@@ -36,7 +39,7 @@ agenti definiti in `config.toml` (`[[templates]]`).
 
 ## Sessioni
 
-Sezione SESSIONI in fondo alla colonna dell'albero: le sessioni degli agenti della cartella
+Sezione «Sessioni» in fondo alla colonna dell'albero: le sessioni degli agenti della cartella
 esatta del workspace, raggruppate per agente (Claude Code, Codex, opencode, GitHub Copilot) e
 comprimibili. Si aggiorna ogni 5 s quando è aperta.
 
