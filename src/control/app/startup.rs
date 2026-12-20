@@ -1,7 +1,7 @@
 //! Avvio di spritzer: `run` (finestra, configurazione, thread, ciclo dei messaggi), primo avvio dei
 //! pane, thread dell'host e cartelle della sandbox.
 
-use super::{App, ICON_SCALE_MAX, ICON_SCALE_MIN, browser_panel, general_settings, git_glue, index_glue, sql_settings, ssh_settings, ssh_upload, subagent_glue, tooltip, ws_settings};
+use super::{App, ICON_SCALE_MAX, ICON_SCALE_MIN, anim_glue, browser_panel, general_settings, git_glue, index_glue, sql_settings, ssh_settings, ssh_upload, subagent_glue, tooltip, ws_settings};
 use crate::boundary::platform::browser;
 use crate::boundary::platform::gfx::Renderer;
 use crate::boundary::platform::pty::Job;
@@ -63,6 +63,8 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             ws_gear_hover: false,
             header_hover: None,
             tab_close_hover: None,
+            tab_hover: None,
+            title_hover: None,
             ws_picker_map: Vec::new(),
             panes: HashMap::new(),
             next_id: 1,
@@ -118,6 +120,8 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             ssh_upload: ssh_upload::UploadState::default(),
             sql_mon_ms: None,
             blink_ms: None,
+            anim: anim_glue::AppAnim::new(),
+            anim_timer_on: false,
             welcome: crate::boundary::ui::welcome::Welcome::default(),
             shortcuts: None,
         };

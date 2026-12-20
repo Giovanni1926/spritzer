@@ -10,15 +10,16 @@
 
 use crate::entity::layout::Rect;
 use crate::boundary::platform::gfx::{Draw, hex};
+use crate::entity::style;
 use crate::entity::theme::Theme;
 use crate::boundary::ui::icons::Icon;
 
-pub const ITEM_H: f32 = 24.0;
-pub const SEP_H: f32 = 9.0;
-const PAD_Y: f32 = 4.0;
+pub const ITEM_H: f32 = style::MENU_ITEM_H;
+pub const SEP_H: f32 = style::MENU_SEP_H;
+const PAD_Y: f32 = style::MENU_PAD;
 const PAD_X: f32 = 12.0;
 const MIN_W: f32 = 150.0;
-const SHORTCUT_GAP: f32 = 28.0;
+const SHORTCUT_GAP: f32 = style::MENU_SHORTCUT_GAP;
 const ARROW_W: f32 = 16.0;
 /// Spazio dell'icona a sinistra dell'etichetta (solo nelle liste che hanno almeno un'icona).
 const ICON_W: f32 = 22.0;
@@ -38,6 +39,9 @@ pub struct MenuItem {
     pub separator: bool,
     /// Icona a sinistra dell'etichetta (src/boundary/ui/icons.rs).
     pub icon: Option<Icon>,
+    /// Glifo di Segoe Fluent Icons a sinistra dell'etichetta (comandi: `entity::style::glyph`),
+    /// 14 DIP nel posto dell'icona.
+    pub glyph: Option<char>,
     /// Quadratino a due colori (`0xrrggbb`: sfondo, accento) al posto dell'icona (es. i temi).
     pub swatch: Option<(u32, u32)>,
     /// Titolo di un gruppo di voci: non si sceglie, scritto col colore d'accento.
@@ -56,6 +60,11 @@ impl MenuItem {
     }
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+    /// Glifo del comando ([`MenuItem::glyph`]).
+    pub fn glyph(mut self, code: char) -> Self {
+        self.glyph = Some(code);
         self
     }
     pub fn disabled(mut self) -> Self {
@@ -127,6 +136,9 @@ pub struct OpenMenu {
     root: Vec<MenuItem>,
     levels: Vec<Level>,
     bounds: (f32, f32),
+    /// Il menu si è aperto in su (ribaltato sopra il punto): lo scostamento di comparsa va
+    /// verso il basso (#104).
+    opens_up: bool,
 }
 
 // ---------- geometria (pura) ----------
@@ -148,7 +160,7 @@ fn list_size(items: &[MenuItem]) -> (f32, f32) {
 
 /// Spazio riservato alle icone nella lista (0 se nessuna voce ne ha).
 fn icon_w(items: &[MenuItem]) -> f32 {
-    if items.iter().any(|i| i.icon.is_some() || i.swatch.is_some()) { ICON_W } else { 0.0 }
+    if items.iter().any(|i| i.icon.is_some() || i.glyph.is_some() || i.swatch.is_some()) { ICON_W } else { 0.0 }
 }
 
 /// Altezza visibile di una lista alta `h` nella finestra `bounds` (scorre se non ci sta).
@@ -222,7 +234,12 @@ impl OpenMenu {
         let (w, full) = list_size(&root);
         let h = fit_h(full, bounds);
         let (x, y) = place_root(ax, ay, w, h, bounds);
-        Self { root, levels: vec![Level::new(vec![], Rect::new(x, y, w, h), full, None)], bounds }
+        Self { root, levels: vec![Level::new(vec![], Rect::new(x, y, w, h), full, None)], bounds, opens_up: ay + h > bounds.1 }
+    }
+
+    /// Vero se il menu si è aperto in su (ribaltato sopra il punto di apertura).
+    pub fn opens_up(&self) -> bool {
+        self.opens_up
     }
 
     /// Evidenzia la voce con id `id` della radice e la porta in vista (es. il valore attuale).
@@ -414,11 +431,11 @@ impl OpenMenu {
     }
 
     pub fn draw(&self, d: &mut Draw, t: &Theme) {
+        let o = style::tones(t);
         for (k, lvl) in self.levels.iter().enumerate() {
             let r = lvl.rect;
-            super::drop_shadow(d, r, 3.0);
-            d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-            d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+            // Raggio 6, fondo `raised`, bordo `borderStrong`, ombra dei popup (#101).
+            super::widgets::surface(d, t, r, style::Surface::Popup);
             let iw = icon_w(self.items(k));
             let scrolls = lvl.content_h > r.h + 0.5;
             if scrolls {
@@ -434,28 +451,38 @@ impl OpenMenu {
                     continue;
                 }
                 if it.separator {
-                    d.fill(ir.x + 8.0, ir.y + ir.h / 2.0, ir.w - 16.0, 1.0, hex(t.surface));
+                    let s = style::menu_separator(ir);
+                    d.fill(s.x, s.y, s.w, s.h, hex(o.border));
                     continue;
                 }
-                if lvl.sel == Some(i) && it.enabled {
-                    d.fill(ir.x + 3.0, ir.y, ir.w - 6.0, ir.h, hex(t.surface));
+                // Voce sotto il mouse o scelta con le frecce: sfondo in dissolvenza (#104);
+                // le voci spente non hanno hover.
+                if it.enabled {
+                    let b = style::menu_item_box(ir);
+                    d.fill_hover(lvl.sel == Some(i), b.x, b.y, b.w, b.h, style::RADIUS_CONTROL, hex(o.hover_raised));
                 }
-                let (fg, muted) = super::item_colors(t, it.enabled);
+                // Voci spente in `disabled`, scorciatoie e frecce in `muted`.
+                let (fg, muted) = if it.enabled { (hex(t.fg), hex(t.muted)) } else { (hex(o.disabled), hex(o.disabled)) };
                 if let Some(icon) = &it.icon {
                     let alpha = if it.enabled { 1.0 } else { 0.45 };
                     // Grandezza delle icone delle impostazioni, attorno al centro del posto riservato.
                     let s = ICON_SIZE * d.r.icon_scale();
                     icon.draw(d, t, ir.x + PAD_X - 2.0 + (ICON_SIZE - s) / 2.0, ir.y + (ir.h - s) / 2.0, s, alpha);
+                } else if let Some(code) = it.glyph {
+                    // Glifo da 14 nel riquadro da 16 dell'icona, con la scala delle icone.
+                    let slot = Rect::new(ir.x + PAD_X - 2.0, ir.y, ICON_SIZE, ir.h);
+                    super::widgets::icon(d, code, slot, style::glyph::Size::Title, muted);
                 } else if let Some((bg, accent)) = it.swatch {
                     // Sfondo del tema con una striscia del suo accento.
                     let (sx, sy, s) = (ir.x + PAD_X - 2.0, ir.y + (ir.h - 14.0) / 2.0, 14.0);
                     d.fill_round(sx, sy, s, s, 3.0, hex(bg));
                     d.fill_round(sx + s * 0.55, sy + 3.0, s * 0.3, s - 6.0, 1.5, hex(accent));
-                    d.outline(sx, sy, s, s, hex(t.surface), 1.0);
+                    d.outline_round(sx, sy, s, s, 3.0, hex(o.border_strong), 1.0);
                 }
                 d.ui_text(&it.label, ir.x + PAD_X + iw, ir.y + 4.0, ir.w - PAD_X * 2.0 - iw, ir.h, fg);
                 if !it.submenu.is_empty() {
-                    d.icon("▸", ir.x + ir.w - PAD_X - 6.0, ir.y + 4.0, 14.0, ir.h, muted);
+                    let slot = Rect::new(ir.x + ir.w - PAD_X - ARROW_W + 4.0, ir.y, ARROW_W - 4.0, ir.h);
+                    super::widgets::icon(d, style::glyph::CHEVRON_RIGHT, slot, style::glyph::Size::Header, muted);
                 } else if !it.shortcut.is_empty() {
                     let sx = ir.x + ir.w - PAD_X - it.tw.1;
                     d.ui_text(&it.shortcut, sx, ir.y + 4.0, it.tw.1 + 4.0, ir.h, muted);
@@ -465,7 +492,7 @@ impl OpenMenu {
                 d.pop_clip();
                 let th = (r.h * r.h / lvl.content_h).max(20.0);
                 let ty = r.y + (r.h - th) * (lvl.scroll / lvl.max_scroll()).clamp(0.0, 1.0);
-                d.fill_round(r.x + r.w - 5.0, ty, 3.0, th, 1.5, hex(t.surface));
+                d.fill_round(r.x + r.w - 5.0, ty, 3.0, th, 1.5, hex(o.border_strong));
             }
         }
     }

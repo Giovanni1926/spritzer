@@ -6,6 +6,7 @@
 use crate::entity::layout::Rect;
 use crate::boundary::system::programs::Launchable;
 use crate::boundary::platform::gfx::{Draw, hex};
+use crate::boundary::ui::widgets;
 use crate::entity::theme::Theme;
 use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP};
 
@@ -189,16 +190,13 @@ impl Launcher {
     }
 
     pub fn draw(&self, d: &mut Draw, t: &Theme, bounds: (f32, f32)) {
-        super::veil(d, t, bounds.0, bounds.1, 0.5);
         let r = self.rect(bounds);
-        super::drop_shadow(d, r, 4.0);
-        d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-        d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+        // Modale: velo, raggio 8, `raised` con bordo `borderStrong`, ombra delle modali (#101).
+        widgets::modal(d, t, r, bounds);
 
-        // Campo di ricerca.
+        // Campo di ricerca (sempre con la tastiera).
         let (fx, fy, fw, fh) = (r.x + 10.0, r.y + 10.0, r.w - 20.0 - CLOSE_W, SEARCH_H - 18.0);
-        d.fill(fx, fy, fw, fh, hex(t.surface));
-        d.fill(fx, fy + fh - 2.0, fw, 2.0, hex(t.accent));
+        widgets::field_box(d, t, Rect::new(fx, fy, fw, fh), widgets::FieldLook { focused: true, ..Default::default() });
         let tx = fx + 10.0;
         if self.query.is_empty() {
             d.ui_text("Avvia programma o template…", tx, fy + 6.0, fw - 20.0, fh, hex(t.muted));
@@ -210,7 +208,7 @@ impl Launcher {
         }
 
         let cr = self.close_rect(bounds);
-        d.icon("✕", cr.x + 5.0, cr.y + 3.0, 20.0, 24.0, hex(t.muted));
+        super::widgets::close_button(d, t, cr, false);
 
         // Righe.
         let vis = self.visible();
@@ -222,8 +220,7 @@ impl Launcher {
             let e = &self.entries[vis[k]];
             let y = top + row as f32 * ROW_H;
             if self.sel == Some(k) && e.enabled {
-                d.fill(r.x + 6.0, y, r.w - 12.0, ROW_H, hex(t.surface));
-                d.fill(r.x + 6.0, y, 3.0, ROW_H, hex(t.accent));
+                widgets::list_row(d, t, Rect::new(r.x + 6.0, y, r.w - 12.0, ROW_H), true, true, false);
             }
             let alpha = if e.enabled { 1.0 } else { 0.45 };
             let s = 16.0 * d.r.icon_scale();
@@ -247,12 +244,12 @@ impl Launcher {
             let track = MAX_ROWS as f32 * ROW_H;
             let th = (track * MAX_ROWS as f32 / vis.len() as f32).max(12.0);
             let ty = top + (track - th) * self.top as f32 / (vis.len() - MAX_ROWS) as f32;
-            d.fill(r.x + r.w - 5.0, ty, 2.0, th, hex(t.surface));
+            d.fill_round(r.x + r.w - 5.0, ty, 2.0, th, 1.0, hex(widgets::tones(t).border_strong));
         }
 
         // Piè di pagina.
         let fy = r.y + r.h - FOOTER_H;
-        d.fill(r.x + 10.0, fy, r.w - 20.0, 1.0, hex(t.surface));
+        widgets::rule(d, t, r.x + 10.0, fy, r.w - 20.0, 1.0);
         d.ui_text(
             "↑↓ scegli · Invio avvia · Esc chiudi · template in config.toml ([[templates]])",
             r.x + 14.0,

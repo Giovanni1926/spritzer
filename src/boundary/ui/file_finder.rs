@@ -41,6 +41,7 @@ use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::form::{EditKey, LineEdit, caret_at};
 use crate::boundary::ui::icons::{DocGlyph, doc_glyph, doc_glyph_color};
 use crate::boundary::ui::text_finder::{TOGGLE_W, draw_marked, draw_toggles, flip, toggle_key};
+use crate::boundary::ui::widgets;
 use crate::entity::i18n::{fill, tr};
 use crate::entity::index::SearchOpts;
 use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_TAB, VK_UP};
@@ -704,16 +705,13 @@ impl FileFinder {
 
     pub fn draw(&self, d: &mut Draw, t: &Theme, bounds: (f32, f32)) {
         self.prepare(&|s: &str| d.r.ui_text_width(s), bounds);
-        super::veil(d, t, bounds.0, bounds.1, 0.5);
         let r = self.rect(bounds);
-        super::drop_shadow(d, r, 4.0);
-        d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-        d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+        // Modale: velo, raggio 8, `raised` con bordo `borderStrong`, ombra delle modali (#101).
+        widgets::modal(d, t, r, bounds);
 
-        // Campo di ricerca: testo scorrevole, selezione, cursore.
+        // Campo di ricerca (con la tastiera): testo scorrevole, selezione, cursore.
         let f = self.field_rect(bounds);
-        d.fill(f.x, f.y, f.w, f.h, hex(t.surface));
-        d.fill(f.x, f.y + f.h - 2.0, f.w, 2.0, hex(t.accent));
+        widgets::field_box(d, t, f, widgets::FieldLook { focused: true, ..Default::default() });
         let tr_ = self.text_rect(bounds);
         let ty = f.y + 6.0;
         if self.edit.text.is_empty() {
@@ -745,7 +743,7 @@ impl FileFinder {
         }
         draw_toggles(d, t, &self.toggle_rects(bounds), self.opts);
         let cr = self.close_rect(bounds);
-        d.icon("✕", cr.x + 5.0, cr.y + 3.0, 20.0, 24.0, hex(t.muted));
+        super::widgets::close_button(d, t, cr, false);
 
         // Righe.
         let top = r.y + self.search_h();
@@ -756,11 +754,9 @@ impl FileFinder {
         let lx = r.x + 44.0;
         for (k, row) in layout.iter().copied().enumerate().skip(self.scroll).take(MAX_ROWS) {
             let y = top + (k - self.scroll) as f32 * ROW_H;
-            if self.sel == Some(row) {
-                d.fill(r.x + 6.0, y, r.w - 12.0, ROW_H, hex(t.surface));
-                d.fill(r.x + 6.0, y, 3.0, ROW_H, hex(t.accent));
-            } else if self.hover == Some(row) {
-                d.fill(r.x + 6.0, y, r.w - 12.0, ROW_H, hex(t.surface).with_alpha(0.5));
+            let (sel, hover) = (self.sel == Some(row), self.hover == Some(row));
+            if sel || hover {
+                widgets::list_row(d, t, Rect::new(r.x + 6.0, y, r.w - 12.0, ROW_H), sel, true, hover);
             }
             match row {
                 Row::FilesHeader => {
@@ -771,7 +767,7 @@ impl FileFinder {
                 }
                 Row::TextHeader => {
                     if k > 0 {
-                        d.fill(r.x + 10.0, y + 2.0, r.w - 20.0, 1.0, hex(t.surface));
+                        widgets::rule(d, t, r.x + 10.0, y + 2.0, r.w - 20.0, 1.0);
                     }
                     d.ui_text(tr("TESTO NEI FILE"), r.x + 16.0, y + 7.0, 260.0, ROW_H, hex(t.muted));
                     let (s, err) = self.text_status();
@@ -789,12 +785,12 @@ impl FileFinder {
             let track = MAX_ROWS as f32 * ROW_H;
             let th = (track * MAX_ROWS as f32 / layout.len() as f32).max(12.0);
             let ty = top + (track - th) * self.scroll as f32 / (layout.len() - MAX_ROWS) as f32;
-            d.fill(r.x + r.w - 5.0, ty, 2.0, th, hex(t.surface));
+            d.fill_round(r.x + r.w - 5.0, ty, 2.0, th, 1.0, hex(widgets::tones(t).border_strong));
         }
 
         // Piè di pagina: percorso della voce scelta, nota di indicizzazione o aiuto.
         let fy = r.y + r.h - FOOTER_H;
-        d.fill(r.x + 10.0, fy, r.w - 20.0, 1.0, hex(t.surface));
+        widgets::rule(d, t, r.x + 10.0, fy, r.w - 20.0, 1.0);
         let (note, warn) = if self.partial && !self.multiline() {
             (tr("indicizzazione in corso: elenco parziale"), true)
         } else if self.multiline() {

@@ -3,7 +3,7 @@
 //! delle tab, tastiera, mouse e menu dei profili del popover, salvataggio in config.toml, variabili
 //! all'avvio di un agente e riavvio con resume dei pannelli partiti con valori vecchi.
 
-use super::{App, MenuCtx, PaneIo, PaneState, STATUS_H, TAB_H};
+use super::{App, MenuCtx, PaneIo, PaneState, STATUS_H};
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::window::PromptColors;
 use crate::boundary::system::sessions;
@@ -14,7 +14,7 @@ use crate::control::workspace::Program;
 use crate::entity::agent_env::{self, AgentEnv, EnvVar, ErrorKind, ParseError, Target};
 use crate::entity::onboarding::HintEvent;
 use crate::entity::i18n::{fill, tr};
-use crate::entity::layout::{PaneId, Rect};
+use crate::entity::layout::PaneId;
 use crate::entity::theme::Theme;
 
 /// Menu del profilo: «nessuno», un profilo (base + indice), nuovo, rinomina, elimina.
@@ -104,12 +104,7 @@ impl App {
         self.config.agent_env.button_label()
     }
 
-    /// Pulsante «$env», a sinistra del ◔ del pannello consumo.
-    pub(super) fn env_button_rect(&self) -> Rect {
-        let cw = self.client_dip().0;
-        let w = self.renderer.ui_text_width(&self.env_button_label()) + 22.0;
-        Rect::new(cw - 114.0 - w, 4.0, w, TAB_H - 4.0)
-    }
+    // Il riquadro del pulsante è nella barra del titolo: `env_button_rect` in titlebar.rs.
 
     pub(super) fn env_toggle(&mut self) {
         if self.env.open {

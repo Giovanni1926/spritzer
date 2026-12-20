@@ -311,10 +311,10 @@ impl App {
     }
 }
 
-/// Disegna il pannello aperto.
-pub(super) fn draw(d: &mut Draw, t: &Theme, v: &Option<(View, Layout)>) {
+/// Disegna il pannello aperto sopra il velo della finestra `client`.
+pub(super) fn draw(d: &mut Draw, t: &Theme, v: &Option<(View, Layout)>, client: (f32, f32)) {
     if let Some((v, l)) = v {
-        ui::draw(d, t, v, l);
+        ui::draw(d, t, v, l, client);
     }
 }
 

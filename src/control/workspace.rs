@@ -9,7 +9,9 @@ use crate::boundary::system::programs::Launchable;
 use crate::boundary::ui::es;
 use crate::boundary::ui::icons::Icon;
 use crate::boundary::ui::menu::{Menu, MenuItem};
+use crate::boundary::ui::widgets;
 use crate::entity::geom::Color;
+use crate::entity::style::glyph::{self, Size, Zone};
 use crate::entity::subagent::{SubStatus, Subagent};
 
 /// Un workspace: una tab con il suo layout di pane e la sua cartella.
@@ -1107,21 +1109,15 @@ impl WsPicker {
     /// Disegna il popup (righe come la vecchia sidebar).
     pub fn draw(&self, d: &mut Draw, t: &Theme) {
         let r = self.rect;
-        crate::boundary::ui::drop_shadow(d, r, 3.0);
-        d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-        d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+        crate::boundary::ui::widgets::surface(d, t, r, crate::entity::style::Surface::Popup); // #101
+        let o = crate::entity::style::tones(t);
         d.ui_text(crate::entity::i18n::tr("WORKSPACE"), r.x + 12.0, r.y + 8.0, r.w - 24.0, 20.0, hex(t.muted));
-        d.fill(r.x + 8.0, r.y + PICK_HEADER_H - 1.0, r.w - 16.0, 1.0, hex(t.surface));
+        d.fill(r.x + 8.0, r.y + PICK_HEADER_H - 1.0, r.w - 16.0, 1.0, hex(o.border));
         let text_w = r.w - 2.0 * PICK_PAD - 20.0;
         for (i, w) in self.rows.iter().enumerate() {
             let rr = self.row_rect(i);
             let hot = self.hover == Some(i) || i == self.sel;
-            if w.active {
-                d.fill(rr.x, rr.y, rr.w, rr.h, hex(t.surface));
-                d.fill(rr.x, rr.y, 3.0, rr.h, hex(t.accent));
-            } else if hot {
-                d.fill(rr.x, rr.y, rr.w, rr.h, hex(t.surface).with_alpha(0.5));
-            }
+            crate::boundary::ui::widgets::list_row(d, t, rr, w.active, true, hot);
             d.fill(rr.x + 12.0, rr.y + 10.0, 8.0, 8.0, w.dot.unwrap_or(hex(t.muted)));
             let mut shells = if w.shells == 1 { "1 shell".to_string() } else { crate::entity::i18n::fill("{} shell", &[&w.shells.to_string()]) };
             if !w.branch.is_empty() {
@@ -1136,19 +1132,12 @@ impl WsPicker {
             // «×»: chiude il workspace (rossa sotto il puntatore).
             let cr = self.close_rect(i);
             let over = self.hover == Some(i) && self.hover_close;
-            if over {
-                d.fill(cr.x, cr.y, cr.w, cr.h, hex(t.surface));
-            }
-            let fg = if over { hex(t.err) } else { hex(t.muted) };
-            d.icon("×", cr.x + 7.0, cr.y + 2.0, cr.w, cr.h, fg);
+            widgets::close_glyph(d, t, cr, Zone::Raised, over);
             // Ingranaggio: impostazioni del workspace (sulla riga sotto il puntatore e su quella attiva).
             if self.hover == Some(i) || w.active {
                 let gr = self.gear_rect(i);
                 let over = self.hover == Some(i) && self.hover_gear;
-                if over {
-                    d.fill(gr.x, gr.y, gr.w, gr.h, hex(t.surface));
-                }
-                d.icon("⚙", gr.x + 5.0, gr.y + 2.0, gr.w, gr.h, hex(if over { t.fg } else { t.muted }));
+                widgets::icon_button(d, t, gr, glyph::SETTINGS, Size::Column, Zone::Raised, over, hex(if over { t.fg } else { t.muted }));
             }
         }
     }
@@ -1160,8 +1149,10 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
     if r.w <= 0.0 || r.h <= 0.0 {
         return;
     }
-    d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-    d.fill(r.x, r.y, 1.0, r.h, hex(t.surface));
+    // Livello `chrome` con il filo `border` verso l'area dei pane (src/entity/style.rs).
+    let o = crate::entity::style::tones(t);
+    d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
+    d.fill(r.x, r.y, 1.0, r.h, hex(o.border));
     d.push_clip(r.x + 1.0, r.y, r.w - 1.0, r.h);
     let shapes: Vec<AgentShape> = agents.iter().map(AgentRow::shape).collect();
     let items = agent_items(st, &shapes);
@@ -1170,16 +1161,20 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
         let y = r.y + it.y;
         match it.hit {
             SidebarHit::SectionAgents => {
-                let arrow = if st.agents_folded { "▸" } else { "▾" };
                 let text_w = (r.w - 60.0).max(40.0);
-                d.etext(&format!("{arrow} {}", crate::entity::i18n::tr("AGENTI")), r.x + 12.0, y + es(8.0), text_w, es(20.0), hex(t.muted));
-                d.icon("»", r.x + r.w - 24.0, y + 6.0, 20.0, 20.0, hex(t.muted));
+                // Freccia ed etichetta di sezione Semibold 11, senza maiuscolo forzato.
+                widgets::tree_arrow(d, Rect::new(r.x + 10.0, y, es(14.0), it.h), !st.agents_folded, es(glyph::Size::Arrow.dip()), hex(t.muted));
+                let label = crate::entity::i18n::tr("Agenti");
+                crate::boundary::ui::structure::section_label(d, t, label, r.x + 12.0 + es(14.0), y, text_w - es(14.0), it.h, crate::boundary::ui::explorer_scale());
+                // Comprimi il pannello: la freccia va verso il bordo destro.
+                widgets::icon(d, glyph::OPEN_PANE, Rect::new(r.x + r.w - TOGGLE_W, y, TOGGLE_W, it.h), Size::Header, hex(t.muted));
                 if agents.is_empty() && !st.agents_folded {
                     d.etext("Nessun agente attivo", r.x + es(28.0), y + es(HEADER_H + 4.0), text_w, es(18.0), hex(t.muted));
                 }
             }
             SidebarHit::Toggle => {
-                d.icon("«", r.x + (r.w - 20.0) / 2.0, y + 6.0, 20.0, 20.0, hex(t.muted));
+                // Espandi il pannello compresso: la freccia va verso il resto della finestra.
+                widgets::icon(d, glyph::CLOSE_PANE, Rect::new(r.x, y, r.w, it.h), Size::Header, hex(t.muted));
             }
             SidebarHit::Agent(i) => {
                 let Some(a) = agents.get(i) else { continue };
@@ -1188,9 +1183,9 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
                         d.fill(r.x + 8.0, y - SECTION_GAP / 2.0, r.w - 16.0, 1.0, hex(t.surface));
                     }
                     if a.selected {
-                        d.fill(r.x + 1.0, y, r.w - 1.0, it.h, hex(t.surface));
+                        crate::boundary::ui::structure::row_selected(d, t, r.x, r.w, y, it.h, false);
                     }
-                    d.fill(r.x + 8.0, y + 10.0, 8.0, 8.0, a.dot.unwrap_or(hex(t.muted)));
+                    d.ellipse(r.x + 12.0, y + 14.0, 4.0, 4.0, a.dot.unwrap_or(hex(t.muted)), None);
                     d.ui_text(&initial(&a.title), r.x + 22.0, y + 5.0, 16.0, 18.0, hex(t.fg));
                     // Subagent: solo un piccolo contatore (in colore «al lavoro» se uno gira).
                     if !a.subs.is_empty() {
@@ -1201,30 +1196,32 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
                     }
                 } else {
                     if a.selected {
-                        d.fill(r.x + 1.0, y, r.w - 1.0, it.h, hex(t.surface));
+                        // Un solo riquadro arrotondato per l'agente e le righe aperte dei subagent.
+                        let open_subs = if a.open { a.subs.len() as f32 * es(SUB_ROW_H) } else { 0.0 };
+                        crate::boundary::ui::structure::row_selected(d, t, r.x, r.w, y, it.h + open_subs, false);
                     }
-                    d.fill(r.x + es(12.0), y + es(10.0), es(8.0), es(8.0), a.dot.unwrap_or(hex(t.muted)));
+                    d.ellipse(r.x + es(16.0), y + es(14.0), es(4.0), es(4.0), a.dot.unwrap_or(hex(t.muted)), None);
                     let title_w = if a.subs.is_empty() { text_w } else { text_w - es(FOLD_W) + 6.0 };
                     d.etext(&a.title, r.x + es(28.0), y + es(4.0), title_w, es(18.0), hex(t.fg));
-                    d.etext(&a.sub, r.x + es(28.0), y + es(21.0), text_w, es(16.0), hex(t.muted));
+                    // Sottoriga: testo secondario 11 DIP (per la scala del testo degli explorer).
+                    let small = crate::entity::style::FONT_SMALL * crate::boundary::ui::explorer_scale();
+                    d.ui_text_sized(&a.sub, r.x + es(28.0), y + es(21.0), text_w, es(16.0), hex(t.muted), small, false);
                     if !a.subs.is_empty() {
-                        let arrow = if a.open { "▾" } else { "▸" };
-                        d.etext(&format!("{arrow}{}", a.subs.len()), r.x + r.w - es(FOLD_W), y + es(4.0), es(FOLD_W), es(18.0), hex(t.muted));
+                        let fx = r.x + r.w - es(FOLD_W);
+                        widgets::tree_arrow(d, Rect::new(fx, y + es(4.0), es(12.0), es(18.0)), a.open, es(glyph::Size::Arrow.dip()), hex(t.muted));
+                        d.etext(&a.subs.len().to_string(), fx + es(12.0), y + es(4.0), es(FOLD_W) - es(12.0), es(18.0), hex(t.muted));
                     }
                 }
             }
             SidebarHit::Sub(i, j) => {
                 let Some(s) = agents.get(i).and_then(|a| a.subs.get(j)) else { continue };
-                if agents[i].selected {
-                    d.fill(r.x + 1.0, y, r.w - 1.0, it.h, hex(t.surface));
-                }
-                let (glyph, color) = match s.status {
-                    SubStatus::Running => ("●", t.warn),
-                    SubStatus::Done => ("✓", t.ok),
-                    SubStatus::Failed => ("✗", t.err),
-                };
                 d.etext("└", r.x + es(16.0), y + es(2.0), es(12.0), es(18.0), hex(t.muted));
-                d.etext(glyph, r.x + es(28.0), y + es(2.0), es(12.0), es(18.0), hex(color));
+                let sr = Rect::new(r.x + es(28.0), y + es(2.0), es(12.0), es(18.0));
+                match s.status {
+                    SubStatus::Running => d.ellipse(sr.cx(), sr.cy(), 3.0, 3.0, hex(t.warn), None),
+                    SubStatus::Done => widgets::icon(d, glyph::CHECK_MARK, sr, Size::Header, hex(t.ok)),
+                    SubStatus::Failed => widgets::icon(d, glyph::ERROR, sr, Size::Header, hex(t.err)),
+                }
                 let (x0, w) = (r.x + es(42.0), (r.w - es(42.0) - 8.0).max(0.0));
                 let rr = d.r;
                 let measure = |s: &str| rr.etext_width(s);

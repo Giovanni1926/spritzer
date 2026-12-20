@@ -2,18 +2,23 @@
 //! attive divise per area, campo di ricerca in alto (filtra per nome o tasto) e scorrimento con
 //! rotella e PgSu/PgGi. Esc chiude; si apre anche dalla voce del menu Strumenti.
 
+use super::widgets::{self, FieldLook};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::geom::Rect;
+use crate::entity::style;
 use crate::entity::keymap::{Area, ShortcutRow};
 use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_UP};
 use crate::entity::theme::Theme;
 
 const W: f32 = 720.0;
 const MARGIN: f32 = 28.0;
-const PAD_X: f32 = 20.0;
-const HEADER_H: f32 = 42.0;
-const SEARCH_H: f32 = 34.0;
-const FOOTER_H: f32 = 26.0;
+// Misure dello stile condiviso (src/entity/style.rs): titolo e piede da 48, contenuto rientrato
+// di 24, campo di ricerca da 28.
+const PAD_X: f32 = style::PANEL_PAD_CONTENT;
+const HEADER_H: f32 = style::PANEL_TITLE_H;
+/// Fascia del campo di ricerca sotto il titolo: 12 sopra, il campo, 8 sotto.
+const SEARCH_H: f32 = 12.0 + style::INPUT_H + 8.0;
+const FOOTER_H: f32 = style::PANEL_FOOTER_H;
 const AREA_H: f32 = 30.0;
 const ROW_H: f32 = 26.0;
 const CLOSE_W: f32 = 30.0;
@@ -85,7 +90,7 @@ impl Sheet {
 
     fn body(&self, bounds: (f32, f32)) -> Rect {
         let r = self.rect(bounds);
-        let top = r.y + HEADER_H + SEARCH_H + 6.0;
+        let top = r.y + HEADER_H + SEARCH_H;
         Rect::new(r.x + PAD_X, top, (r.w - 2.0 * PAD_X).max(0.0), (r.y + r.h - FOOTER_H - top).max(0.0))
     }
 
@@ -149,7 +154,7 @@ impl Sheet {
 
     fn close_rect(&self, bounds: (f32, f32)) -> Rect {
         let r = self.rect(bounds);
-        Rect::new(r.x + r.w - PAD_X - CLOSE_W, r.y + 8.0, CLOSE_W, 26.0)
+        Rect::new(r.x + r.w - 10.0 - CLOSE_W, style::center_y(r.y, HEADER_H, CLOSE_W), CLOSE_W, CLOSE_W)
     }
 
     /// Click: il ✕ o un click fuori dal riquadro chiude; dentro non fa nulla.
@@ -161,32 +166,29 @@ impl Sheet {
     }
 
     pub fn draw(&self, d: &mut Draw, t: &Theme, bounds: (f32, f32)) {
-        super::veil(d, t, bounds.0, bounds.1, 0.55);
         let r = self.rect(bounds);
-        super::drop_shadow(d, r, 4.0);
-        d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-        d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+        // Modale: velo, raggio 8, `raised` con bordo `borderStrong`, ombra delle modali (#101).
+        widgets::modal(d, t, r, bounds);
 
-        // Intestazione con titolo e ✕.
-        d.ui_text("Foglio delle scorciatoie", r.x + PAD_X, r.y + 12.0, r.w - 2.0 * PAD_X - CLOSE_W, 24.0, hex(t.fg));
-        let cr = self.close_rect(bounds);
-        d.icon("✕", cr.x + 5.0, cr.y + 3.0, 20.0, 22.0, hex(t.muted));
+        // Titolo 14 DIP Semibold con il filo sotto e ✕.
+        widgets::panel_title(d, t, r, "Foglio delle scorciatoie", r.w - 2.0 * PAD_X - CLOSE_W);
+        widgets::close_button(d, t, self.close_rect(bounds), false);
 
-        // Campo di ricerca.
+        // Campo di ricerca: ha sempre la tastiera, quindi bordo e anello `accent`.
         let fx = r.x + PAD_X;
-        let fy = r.y + HEADER_H;
+        let fy = r.y + HEADER_H + 12.0;
         let fw = (r.w - 2.0 * PAD_X).max(0.0);
-        let fh = SEARCH_H - 6.0;
-        d.fill(fx, fy, fw, fh, hex(t.surface));
-        d.fill(fx, fy + fh - 2.0, fw, 2.0, hex(t.accent));
+        let fh = style::INPUT_H;
+        widgets::field_box(d, t, Rect::new(fx, fy, fw, fh), FieldLook { focused: true, ..FieldLook::default() });
         let tx = fx + 10.0;
+        let ty = style::center_y(fy, fh, 18.0);
         if self.query.is_empty() {
-            d.ui_text("Cerca per nome o tasto…", tx, fy + 6.0, fw - 20.0, fh, hex(t.muted));
-            if crate::boundary::ui::blink::show(true) { d.fill(tx, fy + 7.0, 1.0, 16.0, hex(t.fg)); }
+            d.ui_text("Cerca per nome o tasto…", tx, ty, fw - 20.0, 20.0, hex(t.muted));
+            if crate::boundary::ui::blink::show(true) { d.fill(tx, fy + 6.0, 1.0, 16.0, hex(t.fg)); }
         } else {
-            d.ui_text(&self.query, tx, fy + 6.0, fw - 20.0, fh, hex(t.fg));
+            d.ui_text(&self.query, tx, ty, fw - 20.0, 20.0, hex(t.fg));
             let cw = d.r.ui_text_width(&self.query).min(fw - 22.0);
-            if crate::boundary::ui::blink::show(true) { d.fill(tx + cw + 1.0, fy + 7.0, 1.0, 16.0, hex(t.fg)); }
+            if crate::boundary::ui::blink::show(true) { d.fill(tx + cw + 1.0, fy + 6.0, 1.0, 16.0, hex(t.fg)); }
         }
 
         // Elenco con clip e scorrimento.
@@ -202,8 +204,8 @@ impl Sheet {
             match line {
                 Line::Area(area) => {
                     if y + AREA_H >= body.y && y <= body.y + body.h {
-                        d.ui_text(area.label(), body.x + 4.0, y + 8.0, body.w - 8.0, 20.0, hex(t.accent));
-                        d.fill(body.x, y + AREA_H - 2.0, body.w, 1.0, hex(t.surface));
+                        widgets::section_label(d, area.label(), body.x + 4.0, y + 10.0, body.w - 8.0, 18.0, hex(t.accent));
+                        widgets::rule(d, t, body.x, y + AREA_H - 2.0, body.w, 1.0);
                     }
                     y += AREA_H;
                 }
@@ -225,19 +227,18 @@ impl Sheet {
         d.pop_clip();
 
         // Barra di scorrimento.
+        // Barra di scorrimento condivisa (src/boundary/ui/scrollbar.rs), nel margine a destra.
         let content = Self::content_h(&lines);
-        if content > body.h && body.h > 0.0 {
-            let th = (body.h * body.h / content).max(16.0);
-            let max = content - body.h;
-            let ty = body.y + (body.h - th) * (self.scroll / max).clamp(0.0, 1.0);
-            d.fill(body.x + body.w - 3.0, body.y, 2.0, body.h, hex(t.surface));
-            d.fill(body.x + body.w - 3.0, ty, 2.0, th, hex(t.muted));
+        let track = Rect::new(body.x + body.w + PAD_X - 14.0, body.y, 10.0, body.h);
+        if let Some(bar) = super::scrollbar::Bar::new(true, track, body.h, content - body.h, self.scroll) {
+            bar.draw(d, t, None);
         }
 
-        // Piè di pagina.
+        // Piè di pagina: filo `border` sopra, testo a 20 DIP dai bordi.
         let by = r.y + r.h - FOOTER_H;
-        d.fill(r.x + PAD_X, by, r.w - 2.0 * PAD_X, 1.0, hex(t.surface));
-        d.ui_text("PgSu/PgGi o rotella scorrono · Esc chiudi", r.x + PAD_X, by + 5.0, r.w - 2.0 * PAD_X, 18.0, hex(t.muted));
+        widgets::panel_footer(d, t, r, FOOTER_H);
+        let fpad = style::PANEL_PAD_TITLE;
+        d.ui_text("PgSu/PgGi o rotella scorrono · Esc chiudi", r.x + fpad, style::center_y(by, FOOTER_H, 18.0), r.w - 2.0 * fpad, 18.0, hex(t.muted));
     }
 }
 
@@ -325,6 +326,19 @@ mod tests {
         assert!(s.scroll > 0.0);
         s.key(VK_UP, b);
         assert_eq!(s.scroll, 0.0);
+    }
+
+    /// Titolo e piede da 48, ricerca da 28 sotto il titolo, contenuto rientrato di 24, ✕ centrata
+    /// nel titolo.
+    #[test]
+    fn panel_style_geometry() {
+        let b = (1000.0, 700.0);
+        let s = sheet();
+        let (r, body, c) = (s.rect(b), s.body(b), s.close_rect(b));
+        assert_eq!(body.y, r.y + style::PANEL_TITLE_H + 12.0 + style::INPUT_H + 8.0);
+        assert_eq!(body.y + body.h, r.y + r.h - style::PANEL_FOOTER_H);
+        assert_eq!(body.x, r.x + style::PANEL_PAD_CONTENT);
+        assert_eq!(c.y + c.h / 2.0, r.y + style::PANEL_TITLE_H / 2.0);
     }
 
     /// Click sul ✕ o fuori dal riquadro chiude; dentro non fa nulla.

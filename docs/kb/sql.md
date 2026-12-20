@@ -89,7 +89,10 @@ stdout, avvisi ed errori su stderr; codici di uscita: 0 riuscito, 1 errore SQL o
 - Barra SQL sopra il foglio: connessione (ricordata per file in
   `%APPDATA%\spritzer\sql-files.json`), Esegui (`Ctrl+Invio` istruzione sotto il cursore o
   selezione, `Ctrl+Shift+Invio` tutto il file), Annulla, e in modalità Commit «✓ Commit» e
-  «↶ Rollback». Avanzamento «blocco i di N» negli script a blocchi.
+  «↶ Rollback». Avanzamento «blocco i di N» negli script a blocchi. La connessione ha l'aspetto
+  di un elenco a discesa (pallino colorato, icona del motore, nome, freccia), «▶ Esegui» è il
+  pulsante principale (fondo d'accento), «↶ Rollback» ha il testo rosso; i pulsanti spenti sono
+  attenuati. Lo stato (in esecuzione, sola lettura, commit manuale…) sta a destra.
 - Le istruzioni si dividono su `;` fuori da stringhe e commenti, righe `GO`, dollar-quoting; per
   Oracle blocchi `DECLARE … END` e `CREATE PROCEDURE/FUNCTION/PACKAGE/TRIGGER/TYPE BODY` interi,
   riga `/`, stringhe `q'[…]'`.
@@ -114,15 +117,22 @@ stdout, avvisi ed errori su stderr; codici di uscita: 0 riuscito, 1 errore SQL o
 Pannello sotto l'editor con le schede dei result set (una per result set), «Messaggi» e
 «Traccia».
 
+- Schede a pillola: l'attiva ha il fondo evidenziato e, quando i risultati hanno la tastiera,
+  una barretta d'accento sotto; «Messaggi» è rossa se c'è un errore.
 - Griglia: intestazioni fisse con tipo, numero di riga, numeri a destra, `NULL` attenuato,
-  selezione di celle, righe e colonne, scrollbar trascinabili.
+  selezione di celle, righe e colonne, scrollbar trascinabili. Intestazioni e numeri di riga
+  hanno un tono più chiaro del foglio, separati da fili sottili; righe alterne leggermente
+  ombreggiate; la riga sotto il mouse si illumina; le celle scelte hanno il fondo della
+  selezione e, con la tastiera sui risultati, la cella corrente un contorno d'accento. La vista
+  record usa gli stessi toni, con una barretta d'accento sul campo scelto.
 - Ordinamento col click sull'intestazione e filtro (`Ctrl+F` o click sul campo), solo sulle righe
   caricate. Il filtro è un campo di testo completo: cursore, selezione con `Shift`+frecce e col
   mouse (anche doppio click su una parola), `Home`/`Fine`, `Ctrl`+frecce, `Ctrl+A`,
   `Ctrl+C`/`Ctrl+X`/`Ctrl+V`, `Ctrl+Backspace`; ogni modifica rifiltra subito. `Ctrl+C` senza
   selezione copia tutto il filtro (non le celle); con il fuoco sulla griglia copia le celle.
   Incollando testo su più righe gli a capo diventano spazi. `Esc` svuota il filtro e, se già
-  vuoto, riporta il fuoco alla griglia. Il filtro è per scheda risultato e non si salva.
+  vuoto, riporta il fuoco alla griglia. Il filtro è per scheda risultato e non si salva. Il campo
+  ha gli angoli arrotondati e, quando è attivo, il bordo e un anello d'accento; «✕» lo svuota.
 - Statistiche della selezione: conteggio e, per i numeri, somma, media, minimo, massimo.
 - Visualizzatore di valore (doppio click o Invio): JSON/XML indentati, testo a capo, binari in
   esadecimale, copia intera. Vista record (`Ctrl+Shift+R`): la riga in verticale.
@@ -137,8 +147,15 @@ Pannello sotto l'editor con le schede dei result set (una per result set), «Mes
 ## Explorer del database
 
 Colonna a destra dell'editor SQL (pulsante col cilindro in fondo alla barra SQL), larghezza
-trascinabile.
+trascinabile. Il pulsante è acceso con fondo tenue e bordo d'accento quando la colonna è visibile;
+accanto c'è quello delle sessioni.
 
+- Fondo della colonna come la barra SQL e filo sottile verso l'editor; l'intestazione
+  «DATABASE · connessione» è un'etichetta di sezione in grassetto leggero (il nome della
+  connessione resta com'è, senza maiuscolo forzato), con ⟳ e ✕. Le righe dell'albero hanno
+  l'altezza di quelle dell'albero dei file; la riga selezionata ha il fondo arrotondato e
+  rientrato con una barretta d'accento a sinistra, quella sotto il mouse un fondo arrotondato.
+  Il filtro in scrittura è un campo arrotondato con bordo e anello d'accento.
 - Si legge un passo alla volta: schemi, poi le cartelle per tipo di uno schema (Tabelle, Viste,
   Viste materializzate, Procedure, Funzioni, Package, Sequenze, Trigger, Indici, Sinonimi,
   Tipi… solo quelle del motore), poi le colonne di una tabella.
@@ -155,6 +172,21 @@ Pannello in stile Session Browser di Toad, nella stessa colonna dell'explorer de
 PostgreSQL, MySQL/MariaDB; disattivato con spiegazione per gli altri (es. SQLite). Usa una
 connessione a parte, aperta solo col pannello visibile.
 
+- Aspetto come l'explorer del database e i risultati: fondo della colonna come la barra SQL,
+  intestazione «SESSIONI · connessione (attive/totali)» come etichetta di sezione in grassetto
+  leggero (nome della connessione com'è), ⟳ e ⬓/⬒ con fondo arrotondato sotto il mouse, ✕
+  condivisa. Nella barra dei filtri il filtro è un campo arrotondato (bordo e anello d'accento
+  mentre si scrive, ✕ per svuotarlo); Attive, Raggruppa (con la freccia del menu), Dettagli, RAC
+  e l'intervallo di aggiornamento sono interruttori con fondo tenue e bordo d'accento quando
+  accesi; «Disconnetti / Interrompi» e «Termina» sono pulsanti arrotondati, «Termina» con il
+  testo rosso, spenti senza una sessione scelta.
+- Schede d'istanza, di dettaglio e sottoschede di Istruzione corrente a pillola arrotondata
+  (l'attiva ha il fondo della selezione; le sottoschede in fondo anche una barretta d'accento).
+  Le tabelle (elenco sessioni, griglie, Parametro/Valore, piano di esecuzione) hanno
+  l'intestazione in rilievo con separatori sottili, fili fra le righe, la riga sotto il mouse
+  appena più chiara e la selezionata col fondo della selezione, come la griglia dei risultati; le
+  sessioni bloccate restano velate di rosso. Il divisore fra lista e dettagli è un filo sottile,
+  d'accento sotto il mouse o mentre si trascina.
 - Disposizione affiancata o impilata, divisori trascinabili.
 - Schede d'istanza: Sessioni (raggruppabili per programma, utente, macchina, utente OS, stato,
   con le sessioni attive e bloccate evidenziate), Lock, RBS / Undo, Attese.

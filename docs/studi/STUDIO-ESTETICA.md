@@ -244,14 +244,24 @@ agenti e dei tipi di file (`icons.rs`).
 | Terminale (tab) | `E756` CommandPrompt, 12 DIP | Altro | `E712` More |
 | Chiudi (tab, pane, popup) | `E711` Cancel, 10 DIP | Riduci, ingrandisci, ripristina, chiudi la finestra | `E921`, `E922`, `E923`, `E8BB`, 10 DIP |
 | In background | `E738` Remove, 10 DIP | Riavvia per le variabili | `E72C` Refresh, 10 DIP, colore `warn` |
+| **SQL** Esegui / Tutto | `E768` Play | **SQL** Annulla | `E71A` Stop |
+| **SQL** Commit | `E73E` CheckMark | **SQL** Rollback | `E7A7` Undo |
+| **SQL** Schema (risorse) | `E80A` (griglia) | **SQL** Sessioni (analisi) | `E9D9` Diagnostic |
+| **SQL** Connessione | `E71B` Link | **SQL** Esporta / importa | `E896` Download / `E8B5` Import |
+| **REST/SOAP** Invia | `E724` Send | **REST/SOAP** Annulla richiesta | `E71A` Stop |
+| **REST/SOAP** Formatta | `E8E4` (righe) | **REST/SOAP** Copia | `E8C8` Copy |
+| **REST/SOAP** Salva risposta | `E74E` Save | **REST/SOAP** Importa WSDL | `E8B5` Import |
+| **REST/SOAP** Modulo / Sorgente | `E8A1` / `E943` | Categorie, avvisi, ordine griglia | `E790`, `E8D2`, `E70F`, `E767`, `E8AB`, `E774`, `E72E`, `E82F`, `E7BA`, `E74A`/`E74B`, `E946`, `E783`, `E897` |
 
-Dimensioni: 14 DIP nei pulsanti della barra del titolo e dei menu, 12 nelle colonne, 10 nelle
-intestazioni e nei controlli della finestra. `Draw::icon` continua ad applicare la scala delle
-icone dell'interfaccia (`icon_scale`, 80-150%) attorno al centro, quindi le zone cliccabili non
-cambiano. Tutti i glifi della tabella sono stati verificati in `icone.png` (Edge li disegna con il
-font di sistema). Le voci del menu contestuale del pane in `dettagli.png` usano `E90C`/`E90E`
-(DockLeft/DockBottom per gli split), `E740` (FullScreen), `E8AB` (Switch), `E8AC` (Rename) e
-`E724` (Send).
+Dimensioni: 14 DIP nei pulsanti della barra del titolo e dei menu, 12 nelle colonne e nei
+pulsanti con etichetta (SQL, REST/SOAP), 10 nelle intestazioni e nei controlli della finestra, 8
+nelle frecce dell'albero. `Draw::glyph` applica la scala delle icone dell'interfaccia
+(`icon_scale`, 80-150%) attorno al centro del riquadro (`entity::style::glyph::glyph_box`),
+quindi le zone cliccabili non cambiano. Tutti i glifi della tabella sono stati verificati in
+`icone.png` (Edge li disegna con il font di sistema). Le voci del menu contestuale del pane in
+`dettagli.png` usano `E90C`/`E90E` (DockLeft/DockBottom per gli split), `E740` (FullScreen),
+`E8AB` (Switch), `E8AC` (Rename) e `E724` (Send). I pulsanti d'icona condividono lo stato
+hover/premuto (`widgets::icon_button`, sfondo arrotondato col tono hover della zona).
 
 ## 7. Tab dei terminali nella barra del titolo (#103)
 

@@ -2,12 +2,14 @@
 
 ## Pannello consumo
 
-`Ctrl+B u` o il pulsante ◔ nella barra delle tab.
+`Ctrl+B u` o il pulsante ◔ nella barra del titolo.
 
 - Claude Code: limiti delle 5 ore e settimanali e costi, dal bridge statusLine e dai transcript.
 - Codex: dai rollout JSONL, con i prezzi del listino OpenAI.
 - opencode: token e costo per giorno e modello dal database locale, sessioni attive.
 - GitHub Copilot CLI: token e costo stimato a prezzi API dagli eventi locali, sessioni attive.
+- Titolo «Consumo agenti» in grassetto leggero con un filo sotto, sezioni per agente con il nome
+  in maiuscolo piccolo, barre dei limiti arrotondate, piede con i tasti sotto un filo sottile.
 - Piano Claude (Automatico, Pro, Max 5x, Max 20x, API) e piano Codex (Plus, Pro, API) nelle
   impostazioni: percentuale del budget usata e tempo al reset, adattati al piano.
 - Il bridge statusLine di Claude Code (`spritzer statusline`), che legge i limiti reali, si

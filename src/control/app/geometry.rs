@@ -1,12 +1,14 @@
-//! Geometria della finestra: larghezza delle colonne, area dei pane, posto del browser, barra delle
-//! tab e deck, intestazioni dei pane e `relayout` (dimensioni dei terminali).
+//! Geometria della finestra: larghezza delle colonne, area dei pane, posto del browser, deck,
+//! intestazioni dei pane e `relayout` (dimensioni dei terminali). La barra del titolo con le tab
+//! è in `titlebar.rs`.
 
-use super::{App, BROWSER_GAP, BROWSER_MIN_W, DECK_NAME_MAX, GAP, MENU_W, MORE_W, PLUS_W, PaneIo, STATUS_H, TAB_CLOSE_W, TAB_GAP, TAB_H, TAB_NAME_MAX, WS_LABEL_H, WS_SEL_H, tab_close_rect};
+use super::{App, BROWSER_GAP, BROWSER_MIN_W, DECK_NAME_MAX, GAP, PaneIo, STATUS_H, TAB_H, TAB_NAME_MAX, WS_LABEL_H, WS_SEL_H};
 use crate::boundary::platform::browser;
 use crate::boundary::system::usage;
 use crate::boundary::ui::header::{self, HeaderBtn};
 use crate::control::workspace;
 use crate::entity::layout::{Layout, PaneId, Rect};
+use crate::entity::style::Surface;
 
 impl App {
     /// Larghezza della colonna di sinistra (etichetta WORKSPACE, selettore e albero): compressa
@@ -28,7 +30,7 @@ impl App {
             return None;
         }
         let sw = self.sidebar_w();
-        let a = self.pane_area();
+        let a = self.pane_slot();
         Some(Rect::new(sw - 3.0, TAB_H, 6.0, (a.y + a.h - TAB_H).max(0.0)))
     }
 
@@ -37,7 +39,15 @@ impl App {
         self.sidebar.agents_width()
     }
 
+    /// Area dei pane: lo spazio fra le colonne ([`Self::pane_slot`]) meno il margine `canvas` di
+    /// `PANE_MARGIN` su ogni lato (src/entity/style.rs).
     pub(super) fn pane_area(&self) -> Rect {
+        pane_area_in(self.pane_slot())
+    }
+
+    /// Spazio fra le colonne, dalla barra delle tab alla barra di stato (o alla barra consumo),
+    /// senza il margine attorno ai pane.
+    pub(super) fn pane_slot(&self) -> Rect {
         let (w, h) = self.client_dip();
         let sw = self.sidebar_w();
         let aw = self.agents_w();
@@ -112,41 +122,43 @@ impl App {
 
     /// Aree dove l'app disegna sopra il browser (il browser è una finestra figlia e coprirebbe il
     /// disegno e i click): menu aperti, launcher; i pannelli modali (impostazioni, consumo,
-    /// errori) velano tutta la finestra e nascondono il browser.
+    /// errori) velano tutta la finestra e nascondono il browser. Ogni area ha il raggio del suo
+    /// popup (`Surface`, #101), così il ritaglio segue gli angoli arrotondati.
     pub(super) fn sync_browser_cutouts(&self) {
         let Some(b) = self.browser_rect() else {
             browser::set_cutouts(Vec::new());
             return;
         };
-        let mut cuts: Vec<Rect> = Vec::new();
+        let (popup, modal) = (Surface::Popup.radius(), Surface::Modal.radius());
+        let mut cuts: Vec<(Rect, f32)> = Vec::new();
         if self.settings.is_some() || self.shortcuts.is_some() || self.usage_panel.is_open() || self.browser_errors.is_open() || self.subs.panel.is_open() {
-            cuts.push(b);
+            cuts.push((b, 0.0));
         } else {
-            // Solo il riquadro esatto: un margine scoprirebbe lo sfondo `base` della finestra sotto il
-            // browser, una cornice scura attorno al menu.
+            // Solo il riquadro esatto, senza l'ombra: un margine scoprirebbe lo sfondo `base` della
+            // finestra sotto il browser, una cornice scura attorno al menu.
             if let Some((m, _)) = &self.menu {
-                cuts.extend(m.rects());
+                cuts.extend(m.rects().into_iter().map(|r| (r, popup)));
             }
             if let Some(l) = &self.launcher {
-                cuts.push(l.rect(self.client_dip()));
+                cuts.push((l.rect(self.client_dip()), modal));
             }
             self.finders_cutouts(&mut cuts);
             if let Some(p) = &self.ws_picker {
-                cuts.push(p.rect());
+                cuts.push((p.rect(), popup));
             }
             if self.env.open {
-                cuts.push(self.env_layout().rect);
+                cuts.push((self.env_layout().rect, popup));
             }
             if let Some((r, _)) = &self.tip.shown {
-                cuts.push(*r);
+                cuts.push((*r, Surface::Tooltip.radius()));
             }
         }
         let s = self.renderer.dpi / 96.0;
         let px = |v: f32| (v * s).round() as i32;
         browser::set_cutouts(
             cuts.into_iter()
-                .filter(|r| r.x < b.x + b.w && r.x + r.w > b.x && r.y < b.y + b.h && r.y + r.h > b.y)
-                .map(|r| (px(r.x), px(r.y), px(r.w), px(r.h)))
+                .filter(|(r, _)| r.x < b.x + b.w && r.x + r.w > b.x && r.y < b.y + b.h && r.y + r.h > b.y)
+                .map(|(r, rad)| (px(r.x), px(r.y), px(r.w), px(r.h), px(rad)))
                 .collect(),
         );
     }
@@ -171,7 +183,7 @@ impl App {
     /// Rettangolo della barra consumo (sotto l'area dei pane), se visibile.
     pub(super) fn usage_strip(&self) -> Option<Rect> {
         self.usage_target()?;
-        let a = self.pane_area();
+        let a = self.pane_slot();
         Some(Rect::new(a.x, a.y + a.h, a.w, usage::BAR_H))
     }
 
@@ -199,50 +211,6 @@ impl App {
         } else {
             name
         }
-    }
-
-    /// Barra delle tab: le tab non vanno oltre il bordo destro (con il browser aperto il bordo
-    /// del terminale, altrimenti i pulsanti ◔ ☰ ⚙); quelle che non ci stanno si scelgono dal menu «».
-    pub(super) fn tab_bar(&self) -> TabBar {
-        let x0 = self.sidebar_w() + 6.0;
-        let right = if self.browser_shown {
-            let a = self.pane_area();
-            a.x + a.w
-        } else {
-            // A sinistra del pulsante «$env».
-            self.env_button_rect().x - 4.0
-        };
-        let avail = (right - x0 - PLUS_W - MENU_W).max(0.0);
-        let panes = self.tab_panes();
-        let focus = self.tabs[self.active].layout.focus;
-        let labels: Vec<String> = panes.iter().map(|id| self.tab_label(*id)).collect();
-        // Pallino di stato, segno del terminale (`icons::terminal_glyph`), nome e «×».
-        let widths: Vec<f32> = labels.iter().map(|l| (48.0 + TAB_CLOSE_W + l.chars().count() as f32 * 7.0).min(avail.max(40.0))).collect();
-        let active = panes.iter().position(|p| *p == focus).unwrap_or(0);
-        let (shown, overflow) = workspace::fit_tabs(&widths, active, avail, TAB_GAP, MORE_W);
-        let mut x = x0;
-        let mut tabs = Vec::new();
-        for i in shown.iter().copied() {
-            let w = widths[i].min((avail - (x - x0) - if overflow { MORE_W } else { 0.0 }).max(40.0));
-            tabs.push((panes[i], labels[i].clone(), Rect::new(x, 4.0, w, TAB_H - 4.0)));
-            x += w + TAB_GAP;
-        }
-        let more = overflow.then(|| {
-            let r = Rect::new(x, 4.0, MORE_W - TAB_GAP, TAB_H - 4.0);
-            x += MORE_W;
-            (r, panes.len() - shown.len())
-        });
-        TabBar { tabs, more, end: x - TAB_GAP }
-    }
-
-    /// Tab della barra in alto sotto il punto: (terminale, sulla sua «×»).
-    pub(super) fn tab_item_at(&self, x: f32, y: f32) -> Option<(PaneId, bool)> {
-        if y >= TAB_H || self.settings.is_some() {
-            return None;
-        }
-        let bar = self.tab_bar();
-        let (id, _, r) = bar.tabs.iter().find(|(_, _, r)| r.contains(x, y))?;
-        Some((*id, tab_close_rect(*r).contains(x, y)))
     }
 
     /// Pulsante «–»/«×» nell'intestazione di un terminale sotto il punto.
@@ -299,6 +267,7 @@ impl App {
         let (cw, ch) = (self.renderer.cell_w, self.renderer.cell_h);
         let px = self.renderer.dpi / 96.0;
         let area = self.pane_area();
+        let slot = self.pane_slot();
         let rects = self.shown().rects(area, GAP);
         for (id, rect) in rects {
             let Some(p) = self.panes.get_mut(&id) else { continue };
@@ -317,7 +286,7 @@ impl App {
             tree_w: if self.explorer.visible && !self.sidebar.collapsed && sw > 0.0 { sw } else { 0.0 },
             right: self.agents_w(),
             top: TAB_H,
-            bottom: area.y + area.h,
+            bottom: slot.y + slot.h,
             tree_top: TAB_H + WS_LABEL_H + WS_SEL_H,
             free_w: self.free_w(),
         };
@@ -327,11 +296,35 @@ impl App {
     }
 }
 
-/// Barra delle tab calcolata: tab visibili, pulsante del menu con tutti i terminali se non ci
-/// stanno, e dove iniziano i pulsanti `+` e `▾`.
-pub(super) struct TabBar {
-    pub(super) tabs: Vec<(PaneId, String, Rect)>,
-    /// Pulsante «» N» e numero di terminali rimasti fuori.
-    pub(super) more: Option<(Rect, usize)>,
-    pub(super) end: f32,
+/// Area dei pane dentro lo spazio `slot`: margine `PANE_MARGIN` su ogni lato (mai negativa).
+fn pane_area_in(slot: Rect) -> Rect {
+    let m = crate::entity::style::PANE_MARGIN;
+    Rect::new(slot.x + m, slot.y + m, (slot.w - 2.0 * m).max(0.0), (slot.h - 2.0 * m).max(0.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::layout::Axis;
+
+    /// Margine di 4 attorno all'area e spazio di 4 fra i pane: due pane affiancati in uno spazio
+    /// largo 1000 perdono 8 + 4 DIP in larghezza, e la griglia dei terminali (colonne = (w − 4) /
+    /// cella) perde solo quei DIP.
+    #[test]
+    fn margin_and_gap_around_panes() {
+        let slot = Rect::new(230.0, 28.0, 1000.0, 600.0);
+        let a = pane_area_in(slot);
+        assert_eq!((a.x, a.y, a.w, a.h), (234.0, 32.0, 992.0, 592.0));
+        let mut l = Layout::new(PaneId(1));
+        l.split(PaneId(1), Axis::Vertical, PaneId(2));
+        let rs = l.rects(a, GAP);
+        assert_eq!(rs.len(), 2);
+        let (r1, r2) = (rs[0].1, rs[1].1);
+        assert_eq!(r2.x - (r1.x + r1.w), 4.0, "spazio fra i pane");
+        assert_eq!(r1.w + r2.w, 1000.0 - 8.0 - 4.0);
+        assert_eq!((r1.x, r2.x + r2.w), (slot.x + 4.0, slot.x + slot.w - 4.0));
+        // Uno spazio più stretto del margine non dà rettangoli negativi.
+        let tiny = pane_area_in(Rect::new(0.0, 0.0, 5.0, 3.0));
+        assert_eq!((tiny.w, tiny.h), (0.0, 0.0));
+    }
 }

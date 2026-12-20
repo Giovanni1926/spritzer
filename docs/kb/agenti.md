@@ -8,16 +8,24 @@ consumo vedi [consumo.md](consumo.md).
 - Lo stato (al lavoro, in attesa di input, finito, bloccato) arriva da OSC 7501, dal titolo di
   Claude Code, dalla lettura dello schermo e dagli hook di Claude Code (`spritzer hook`). La
   cartella corrente arriva da OSC 7 / OSC 9;9.
-- Bordo del pane e pallino della tab sono colorati secondo lo stato.
+- Nel pane lo stato si vede in tre punti: una barretta colorata di 2 DIP in cima al pane, che
+  segue gli angoli arrotondati; un pallino nell'intestazione prima del nome; a destra del nome,
+  accanto ai pulsanti, l'etichetta grigia «al lavoro» (giallo), «in attesa» (rosso), «finito»
+  (verde) o «errore» (rosso). Senza uno stato noto non c'è niente di questo, e il bordo del pane
+  resta quello neutro (l'accento è solo del pane attivo). Anche il pallino della tab ha il colore
+  dello stato.
 - Quando un agente attende input la taskbar lampeggia.
 - Suoni per agente finito e in attesa: suoni integrati (goccia d'acqua, campanella morbida…),
   scelti nelle impostazioni con ascolto di prova; si possono limitare a quando la finestra non ha
   il focus.
 
-## Colonna AGENTI
+## Colonna Agenti
 
 - Colonna di destra con gli agenti dei terminali (e sotto la sezione git); il suo pulsante la
-  riduce a una striscia.
+  riduce a una striscia. Il titolo «Agenti» è in grassetto leggero, non in maiuscolo.
+- Ogni agente ha un pallino tondo di stato, il titolo e sotto, in testo più piccolo, programma,
+  workspace e cartella. L'agente del pane attivo è in un riquadro arrotondato, insieme ai suoi
+  subagent aperti.
 - Sotto ogni agente i suoi subagent, letti dai transcript: stato (● al lavoro, ✓, ✗),
   descrizione e attività corrente; piegabili ▸/▾ (aperti mentre uno lavora), contatore nella
   striscia ridotta.
@@ -31,7 +39,7 @@ agenti definiti in `config.toml` (`[[templates]]`).
 
 ## Sessioni
 
-Sezione SESSIONI in fondo alla colonna dell'albero: le sessioni degli agenti della cartella
+Sezione «Sessioni» in fondo alla colonna dell'albero: le sessioni degli agenti della cartella
 esatta del workspace, raggruppate per agente (Claude Code, Codex, opencode, GitHub Copilot) e
 comprimibili. Si aggiorna ogni 5 s quando è aperta.
 
@@ -52,7 +60,7 @@ comprimibili. Si aggiorna ogni 5 s quando è aperta.
 Variabili passate solo ai pane degli agenti (anche quelli ripresi), mai alle shell né alla Linux
 sandbox.
 
-- Pulsante «$env» nella barra delle tab, accanto a ◔: mostra il numero di variabili attive o il
+- Pulsante «$env» nella barra del titolo, accanto a ◔: mostra il numero di variabili attive o il
   profilo attivo («$env 3», «$env dev») e un pallino arancione se ci sono agenti da riavviare.
 - Senza variabili (né comuni né del profilo attivo) il popover spiega «Variabili passate solo agli
   agenti, non alle shell.», offre un esempio cliccabile `ANTHROPIC_MODEL=…` che compila il campo

@@ -89,20 +89,21 @@ impl App {
         self.ff_cursor(x, y).or_else(|| self.tf_cursor(x, y)).or_else(|| self.sym_cursor(x, y)).or_else(|| self.iq_cursor(x, y))
     }
 
-    /// Aree dei popup da scoprire sopra il browser.
-    pub(super) fn finders_cutouts(&self, cuts: &mut Vec<Rect>) {
-        let b = self.client_dip();
+    /// Aree dei popup da scoprire sopra il browser, con il raggio dei loro angoli.
+    pub(super) fn finders_cutouts(&self, cuts: &mut Vec<(Rect, f32)>) {
+        use crate::entity::style::Surface;
+        let (b, modal) = (self.client_dip(), Surface::Modal.radius());
         if let Some(p) = &self.ff.popup {
-            cuts.push(p.rect(b));
+            cuts.push((p.rect(b), modal));
         }
         if let Some(p) = &self.tf.popup {
-            cuts.push(p.rect(b));
+            cuts.push((p.rect(b), modal));
         }
         if let Some(p) = &self.sym.popup {
-            cuts.push(p.rect(b));
+            cuts.push((p.rect(b), Surface::Popup.radius()));
         }
         if let Some(r) = self.iq_rect() {
-            cuts.push(r);
+            cuts.push((r, modal));
         }
     }
 

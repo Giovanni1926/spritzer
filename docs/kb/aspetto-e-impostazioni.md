@@ -45,11 +45,83 @@
 - Le impostazioni si salvano in `%APPDATA%\spritzer\config.toml`.
 - Le impostazioni del singolo workspace sono a parte (vedi [workspace.md](workspace.md)).
 
+### Aspetto del pannello e dei moduli
+
+Impostazioni, schede SSH e SQL, consumo, foglio delle scorciatoie e schermata iniziale hanno gli
+stessi controlli:
+
+- **Titolo** del pannello in grassetto leggero più grande del testo, in una fascia alta quanto il
+  piede, con un filo sottile sotto. Le schede «Generali», «Linux sandbox», «SSH», «SQL» sono
+  pillole arrotondate accanto al titolo; quella aperta ha lo sfondo della selezione.
+- **Elenco a sinistra** (categorie o connessioni): righe arrotondate; quella scelta ha lo sfondo
+  della selezione e una barretta colorata a sinistra (grigia se la tastiera è nel modulo). I
+  titoli dei gruppi sono in maiuscolo piccolo. Un filo sottile separa l'elenco dal modulo.
+- **Campi** ed **elenchi a discesa**: riquadri arrotondati col fondo del pane e un bordo neutro;
+  con il focus il bordo diventa del colore d'accento e ha un anello attorno, con un errore
+  diventa rosso. Gli elenchi a discesa hanno una freccia a destra.
+- **Pulsanti** arrotondati alti come i campi, con bordo; quello principale (es. «+ Nuova») ha lo
+  sfondo d'accento e la scritta in grassetto; «Elimina» ha la scritta rossa; quelli spenti sono
+  attenuati.
+- **Icone**: tutte le icone dell'interfaccia vengono dalla stessa famiglia di icone di Windows
+  (Segoe Fluent Icons; su Windows 10 Segoe MDL2 Assets), con la stessa grandezza secondo il
+  posto (più grandi nella barra del titolo e nei menu, medie nelle colonne, piccole nelle
+  intestazioni e nei controlli della finestra, minime nelle frecce dell'albero), centrate e
+  allineate al testo accanto. I pulsanti d'icona mostrano lo stesso sfondo arrotondato sotto il
+  mouse, più marcato mentre si premono. Restano disegnati a parte i loghi colorati di agenti e
+  programmi e le icone dei tipi di file. Anche la barra e l'albero SQL e il modulo REST/SOAP
+  usano le stesse icone (Esegui e Tutto, Annulla, Commit, Rollback, connessione, schema,
+  sessioni, esporta/importa, Invia e Annulla richiesta, Formatta, Copia, Salva risposta,
+  Modulo e Sorgente).
+- **Interruttori** Sì/No più compatti: acceso la pista è del colore d'accento.
+- I titoli delle sezioni del modulo (GENERALE, SERVER, …) sono in maiuscolo piccolo con un filo
+  che arriva al bordo.
+- **Piede** con i suggerimenti dei tasti sotto un filo sottile, alla stessa altezza in tutti i
+  pannelli.
+- Le barre di scorrimento (qui e in editor, risultati SQL e visualizzatore) hanno un pollice
+  sottile arrotondato col tono dei bordi, più largo e marcato con il mouse sopra.
+
+Tasti, ordine dei campi e testi sono quelli di sempre.
+
 ## Temi
 
 43 temi divisi in «Scuri» e «Chiari» (fra questi Darcula, in stile IntelliJ), scelti da un menu
-con anteprima; Esc ripristina quello di prima. La barra del titolo diventa chiara o scura col
-tema; menu, popup, conferme e browser di debug seguono il tema.
+con anteprima; Esc ripristina quello di prima. La barra del titolo (disegnata da Spritzer, vedi
+[workspace.md](workspace.md#barra-del-titolo-e-tab-dei-terminali)) segue il tema, e su Windows 11
+anche il filo attorno alla finestra prende il tono dei bordi; menu, popup, conferme, browser di
+debug e finestre staccate seguono il tema.
+
+Ogni tema dà alle zone della finestra toni distinti, ricavati dai suoi colori:
+
+- colonna sinistra (Workspace, File, Sessioni), colonna Agenti con Modifiche, barra del titolo
+  con le tab, barra di stato e barre dell'editor hanno il tono delle barre;
+- terminali, editor e intestazioni dei pane hanno il tono del pane; l'intestazione del pane
+  attivo è più marcata, con il filo d'accento sotto;
+- lo spazio fra i pane e il divisore fra i due gruppi dell'editor hanno il tono di fondo della
+  finestra;
+- le tab dei terminali e quelle dei file hanno lo stesso aspetto: la tab attiva è una pillola
+  arrotondata col tono della selezione e un trattino d'accento in basso, quella sotto il mouse si
+  schiarisce, le altre non hanno fondo (testo attenuato, più tenue ancora per i terminali in
+  background).
+
+Le colonne e le barre si separano dall'area dei pane con un filo sottile neutro, più tenue delle
+righe di prima. Nei temi in cui barre e pane hanno quasi lo stesso colore (Ayu Dark) è il filo a
+staccarle.
+
+Tipografia e spaziature della struttura:
+
+- i titoli di sezione delle colonne (Workspace, File · cartella, Sessioni, Agenti, Modifiche ·
+  branch) sono in grassetto leggero (Segoe UI Semibold 11), scritti come sono e non più in
+  maiuscolo, con un tono a metà fra il testo attenuato e quello normale; il nome della cartella
+  nel titolo File resta com'è sul disco;
+- le righe selezionate o sotto il mouse dell'albero, delle sessioni, delle modifiche e degli
+  agenti sono riquadri arrotondati rientrati dai bordi della colonna; l'agente selezionato e i
+  suoi subagent aperti stanno in un unico riquadro; il file aperto ha in più un trattino d'accento
+  a sinistra;
+- il selettore del workspace è un riquadro arrotondato con il nome in grassetto leggero;
+- la riga sotto ogni agente (programma, workspace, cartella) è in testo secondario più piccolo;
+- i pallini di stato nelle colonne e nelle tab sono cerchi;
+- la barra di stato è alta 24 px (prima 22), con il testo centrato e un margine di 12 a sinistra;
+  le altre altezze (righe dell'albero, degli agenti, delle sezioni) sono quelle di prima.
 
 ## Lingua
 
@@ -61,8 +133,40 @@ tradotta, compresi browser, overlay delle annotazioni e messaggi di `spritzer st
 - «Testo dei terminali» (`font_size`, anche `Ctrl+=`/`Ctrl+-`/`Ctrl+0` su un terminale) e font
   monospazio.
 - «Testo dell'editor» (`editor_zoom`, 50–300%).
-- «Icone dell'interfaccia» (`icon_scale`, 80–150%): le zone cliccabili non cambiano.
-- «Testo degli explorer» (`explorer_text_scale`, 80–150%): albero, git, AGENTI, SESSIONI.
+- «Icone dell'interfaccia» (`icon_scale`, 80–150%): vale per tutte le icone dei comandi, che
+  crescono o diminuiscono restando centrate nel loro pulsante senza cambiarne la zona cliccabile.
+- «Testo degli explorer» (`explorer_text_scale`, 80–150%): albero, git, Agenti, Sessioni
+  (anche i titoli di sezione e le sottorighe degli agenti).
+
+## Popup e modali
+
+Menu, popup e finestre che si aprono sopra il resto si staccano dalla finestra con un fondo un
+poco più chiaro del pane (nei temi chiari quasi bianco), un bordo sottile più marcato di quello
+dei pane, angoli arrotondati e un'ombra leggera sotto, un po' più lunga in basso. Nei temi chiari
+l'ombra è più tenue.
+
+- **Menu a comparsa** e sottomenu, popover `$env`, scelta del workspace, popup dei simboli
+  (`Ctrl+click`), popup della tabella SQL e lista del completamento SQL: angoli da 6.
+- **Tooltip**: angoli da 4. Il suggerimento una tantum con la freccia ha bordo e freccia nel
+  colore d'accento.
+- **Launcher**, Cerca file, Cerca nei file, impostazioni, foglio delle scorciatoie, consumo, coda
+  delle indicizzazioni, subagent ed errori del browser: angoli da 8, ombra più profonda, e il resto
+  della finestra è coperto da un velo uniforme del colore di fondo (più leggero nei temi chiari).
+  La schermata iniziale ha lo stesso riquadro, senza velo.
+- Nei menu la voce sotto il mouse o scelta con le frecce è un riquadro arrotondato rientrato dai
+  bordi; le scorciatoie sono attenuate e allineate a destra; le voci spente sono più tenui; i
+  separatori sono fili sottili rientrati dai lati.
+- Nei popup di ricerca il campo è arrotondato con il bordo d'accento e l'anello (ha sempre la
+  tastiera); le levette «Aa», «ab», «.*» accese hanno un fondo d'accento tenue arrotondato; la riga
+  scelta ha lo sfondo della selezione con la barretta d'accento a sinistra.
+- Avvisi, conferme e richieste di testo (es. «Importa WSDL», nome del branch) sono finestre di
+  Windows nel tema dell'app: su Windows 11 hanno angoli arrotondati, ombra e bordo nel tono dei
+  bordi; i pulsanti e il campo sono arrotondati. Su Windows 10 angoli e bordo restano quelli di
+  sistema.
+- Con il browser di debug aperto, l'area tolta al browser per mostrare un popup segue i suoi angoli
+  arrotondati; l'ombra sopra il browser non si vede.
+
+Click, tasti e posizioni dei popup non cambiano.
 
 ## Interfaccia
 
@@ -70,6 +174,15 @@ tradotta, compresi browser, overlay delle annotazioni e messaggi di `spritzer st
 - Le liste lunghe dei menu scorrono; i titoli di gruppo non si selezionano.
 - Avvisi e conferme sono finestre nel tema dell'app, non MessageBox di Windows.
 - Icona: bicchiere di spritz con `>_`.
+- **Micro-animazioni**: la comparsa di menu, sottomenu, popup, tooltip e finestre modali è
+  accompagnata da una breve dissolvenza con un leggero scostamento di 4 px (verso l'alto, o verso
+  il basso per i menu che si aprono in su); la chiusura è immediata. Anche lo sfondo sotto il mouse
+  (pulsanti, righe, tab, voci dei menu) entra ed esce in dissolvenza, l'indicatore della tab attiva
+  scorre da una tab all'altra e pallino e barretta dello stato dell'agente sfumano cambiando stato.
+  Le animazioni durano circa 120 ms, non toccano mai il testo del terminale e non si applicano a
+  scorrimento, ridimensionamento, apertura delle cartelle, divisione dei pane o compressione delle
+  colonne. Seguono l'impostazione «Effetti di animazione» di Windows (anche in Desktop remoto):
+  con l'effetto spento i cambi sono istantanei, senza riavviare l'app.
 
 ## Tasti
 

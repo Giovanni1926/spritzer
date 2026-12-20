@@ -42,7 +42,7 @@ $Scatti = @(
     @{ Nome = 'cerca';        File = 'finestra.html';   Query = 'overlay=cerca';        W = 1600; H = 1000; Scala = 1; PerTema = $true },
     @{ Nome = 'impostazioni'; File = 'finestra.html';   Query = 'overlay=impostazioni'; W = 1600; H = 1000; Scala = 1; PerTema = $true },
     @{ Nome = 'dettagli';     File = 'dettagli.html';   Query = '';                     W = 820;  H = 960; Scala = 2; PerTema = $true },
-    @{ Nome = 'icone';        File = 'icone.html';      Query = '';                     W = 720;  H = 740;  Scala = 2; PerTema = $false },
+    @{ Nome = 'icone';        File = 'icone.html';      Query = '';                     W = 720;  H = 1180; Scala = 2; PerTema = $false },
     @{ Nome = 'animazioni';   File = 'animazioni.html'; Query = '';                     W = 820;  H = 370;  Scala = 2; PerTema = $false },
     @{ Nome = 'livelli';      File = 'livelli.html';    Query = '';                     W = 1200; H = 1410; Scala = 1; PerTema = $false }
 )

@@ -5,7 +5,7 @@
 use crate::control::input::{CursorKind, Event, Handler, ImeUpdate, Mods, MouseButton, Reply, Wake, Waker};
 use std::time::Duration;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Foundation::COLORREF;
 use windows::Win32::Graphics::Gdi::{BeginPaint, ClientToScreen, EndPaint, InvalidateRect, PAINTSTRUCT, ScreenToClient, ValidateRect};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -220,6 +220,24 @@ impl Window {
         let _ = unsafe { KillTimer(Some(self.0), id) };
     }
 
+    /// «Effetti di animazione» di Windows acceso? (`SPI_GETCLIENTAREAANIMATION`). Con false le
+    /// micro-animazioni dell'app sono istantanee (anche in Desktop remoto). Il valore si rilegge
+    /// a ogni `Event::SettingsChanged`.
+    pub fn animations_enabled() -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+        let mut on: i32 = 0;
+        // SAFETY: `on` è un BOOL/i32 vivo per la durata della chiamata.
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                Some(&mut on as *mut i32 as *mut core::ffi::c_void),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+        };
+        ok.is_ok() && on != 0
+    }
+
     /// Durata in ms di una fase (acceso o spento) del cursore lampeggiante secondo Windows;
     /// `None` se Windows dice di non lampeggiare (o non risponde).
     pub fn caret_blink_ms() -> Option<u32> {
@@ -245,6 +263,35 @@ impl Window {
     pub fn set_dark_title_bar(self, dark: bool) {
         let dark = dark as i32;
         let _ = unsafe { DwmSetWindowAttribute(self.0, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const i32 as _, 4) };
+    }
+
+    /// Colore `0xRRGGBB` del filo attorno alla finestra (Windows 11, build 22000+; su Windows 10
+    /// la chiamata non ha effetto e resta quello di sistema).
+    pub fn set_border_color(self, rgb: u32) {
+        let bgr = ((rgb & 0xff) << 16) | (rgb & 0xff00) | ((rgb >> 16) & 0xff);
+        let _ = unsafe { DwmSetWindowAttribute(self.0, DWMWA_BORDER_COLOR, &bgr as *const u32 as _, 4) };
+    }
+
+    /// Testo del titolo della finestra (barra delle applicazioni, Alt+Tab), che l'app disegna
+    /// anche nella sua barra del titolo.
+    pub fn title(self) -> String {
+        let mut buf = [0u16; 512];
+        let n = unsafe { GetWindowTextW(self.0, &mut buf) }.max(0) as usize;
+        String::from_utf16_lossy(&buf[..n.min(buf.len())])
+    }
+
+    /// Zone della barra del titolo disegnata dall'app (DIP dell'area client), da pubblicare
+    /// dopo ogni layout o disegno: la finestra le usa per dire al sistema dove si trascina, dove
+    /// c'è il menu di sistema e dove sono i controlli. Senza effetto sulle finestre secondarie,
+    /// che hanno la cornice del sistema.
+    pub fn set_title_zones(self, zones: crate::entity::titlebar::TitleZones) {
+        super::frame::set_zones(self.0, zones);
+    }
+
+    /// Stato dei controlli della finestra disegnati dall'app: mouse sopra, premuto, finestra
+    /// ingrandita, attiva. La finestra chiede un ridisegno quando cambia.
+    pub fn caption_state(self) -> crate::entity::titlebar::CaptionState {
+        super::frame::state(self.0)
     }
 
     /// True se la finestra è quella in primo piano.
@@ -568,6 +615,9 @@ pub fn run<H: Handler>(title: &str, init: impl FnOnce(Window) -> Result<H, Strin
             None,
         )
         .map_err(err)?;
+        // Barra del titolo disegnata dall'app (src/boundary/platform/win32/frame.rs): prima di
+        // `init`, così l'app parte con l'area client definitiva.
+        super::frame::install(hwnd);
         super::clipboard::set_owner(hwnd);
         // File trascinati da Esplora file: WM_DROPFILES.
         windows::Win32::UI::Shell::DragAcceptFiles(hwnd, true);
@@ -609,6 +659,10 @@ extern "system" fn wndproc<H: Handler>(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             }
         }
         return LRESULT(0);
+    }
+    // Cornice personalizzata della finestra principale (anche prima che il gestore sia collegato).
+    if let Some(r) = super::frame::handle(hwnd, msg, wp, lp) {
+        return r;
     }
     // La finestra del messaggio resta nota al gestore per tutta la gestione (anche annidata).
     let prev = CURRENT.with(|c| c.replace(hwnd.0 as isize));
@@ -730,6 +784,7 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
         }
         WM_MOUSELEAVE => Event::MouseLeave,
         WM_CAPTURECHANGED => Event::CaptureLost,
+        WM_SETTINGCHANGE => Event::SettingsChanged,
         WM_CLOSE => Event::Close,
         // Ciclo modale dello spostamento/ridimensionamento (barra del titolo o `begin_move_drag`):
         // il mouse si legge dallo schermo, Esc annulla (la finestra torna dov'era).

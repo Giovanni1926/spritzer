@@ -5,6 +5,8 @@
 
 use super::{BAR, Out, ROW_H, Scroll, SqlPanel};
 use crate::boundary::ui::scrollbar::Bar;
+use crate::boundary::ui::widgets;
+use crate::entity::style;
 use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, Font, hex};
 use crate::entity::i18n::{fill, tr};
@@ -17,7 +19,7 @@ use crate::entity::theme::Theme;
 use std::ops::Range;
 
 /// Intestazione del visualizzatore e della vista record.
-const TOP_H: f32 = 26.0;
+pub(super) const TOP_H: f32 = 26.0;
 
 /// Pulsanti del visualizzatore.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,24 +117,22 @@ impl Viewer {
         self.load(key, col, value);
         self.btns.clear();
         d.push_clip(r.x, r.y, r.w, r.h);
+        let o = widgets::tones(t);
         d.fill(r.x, r.y, r.w, r.h, hex(t.bg));
-        d.fill(r.x, r.y, 1.0, r.h, hex(t.surface));
-        // Intestazione: titolo, Copia, ✕.
-        d.fill(r.x + 1.0, r.y, r.w - 1.0, TOP_H, hex(t.mantle));
+        // Intestazione in tono `raised` come quella della griglia: titolo, Copia, ✕.
+        d.fill(r.x + 1.0, r.y, r.w - 1.0, TOP_H, hex(o.raised));
+        widgets::rule(d, t, r.x + 1.0, r.y + TOP_H - 1.0, r.w - 1.0, 1.0);
+        widgets::rule(d, t, r.x, r.y, 1.0, r.h);
         let hovered = |b: &Rect| hover.is_some_and(|(x, y)| b.contains(x, y));
         let close = Rect::new(r.x + r.w - 28.0, r.y + 3.0, 24.0, TOP_H - 6.0);
-        let cw = d.r.ui_text_width("Copia") + 16.0;
+        let cw = widgets::button_icon_w(d, "Copia", false).max(64.0);
         let copy = Rect::new(close.x - cw - 4.0, close.y, cw, close.h);
         for (b, kind) in [(copy, VBtn::Copy), (close, VBtn::Close)] {
-            if hovered(&b) {
-                d.fill(b.x, b.y, b.w, b.h, hex(t.surface));
-            }
             match kind {
                 VBtn::Copy => {
-                    d.outline(b.x, b.y, b.w, b.h, hex(t.surface), 1.0);
-                    d.ui_text("Copia", b.x + 8.0, b.y + 1.0, b.w, b.h, hex(t.fg));
+                    widgets::draw_button_icon(d, t, b, crate::entity::style::glyph::COPY, "Copia", widgets::Style::Normal, true, hovered(&b), false);
                 }
-                VBtn::Close => d.ui_text("✕", b.x + 7.0, b.y + 1.0, b.w, b.h, hex(t.muted)),
+                VBtn::Close => widgets::close_button(d, t, b, hovered(&b)),
             }
             self.btns.push((b, kind));
         }
@@ -211,17 +211,22 @@ impl SqlPanel {
         (longest + 24.0).clamp(100.0, (g.w * 0.4).max(100.0))
     }
 
-    /// Vista record: la riga corrente in verticale, un campo per riga.
-    pub(super) fn draw_record(&mut self, d: &mut Draw, g: Rect, t: &Theme, focused: bool) {
+    /// Vista record: la riga corrente in verticale, un campo per riga (intestazione `raised`,
+    /// fili `border`, campo scelto `selected`, `hoverPane` sotto il mouse).
+    pub(super) fn draw_record(&mut self, d: &mut Draw, g: Rect, t: &Theme, hover: Option<(f32, f32)>, focused: bool) {
         self.geo.num_w = 0.0;
         let name_w = self.record_name_w(d, g);
         let cw = (d.r.ui_text_width("0000000000") / 10.0).max(4.0);
+        let hot = hover.and_then(|(x, y)| self.hover_row(x, y));
+        let keys = focused && self.grid_focus;
+        let o = widgets::tones(t);
+        let line = hex(o.border);
         let tab = self.tab;
         let tb = &mut self.tabs[tab];
         let n = tb.n();
         let m = tb.rs.columns.len();
-        d.fill(g.x, g.y, g.w, TOP_H, hex(t.mantle));
-        d.fill(g.x, g.y + TOP_H - 1.0, g.w, 1.0, hex(t.surface));
+        d.fill(g.x, g.y, g.w, TOP_H, hex(o.raised));
+        d.fill(g.x, g.y + TOP_H - 1.0, g.w, 1.0, line);
         if n == 0 || m == 0 {
             d.ui_text("Nessuna riga", g.x + 12.0, g.y + 4.0, 300.0, 18.0, hex(t.muted));
             return;
@@ -238,7 +243,6 @@ impl SqlPanel {
         let max = (m as f32 * ROW_H - body.h + 4.0).max(0.0);
         tb.rec_y = tb.rec_y.clamp(0.0, max);
         let bar = Bar::new(true, Rect::new(body.x + body.w - BAR, body.y, BAR, body.h), body.h, max, tb.rec_y);
-        let sel_color = hex(t.accent).with_alpha(if focused && self.grid_focus { 0.28 } else { 0.16 });
         let row = &tb.rs.rows[tb.view.row(r)];
         d.push_clip(body.x, body.y, body.w, body.h);
         let first = (tb.rec_y / ROW_H).floor() as usize;
@@ -246,7 +250,14 @@ impl SqlPanel {
         for k in first..last {
             let y = body.y + k as f32 * ROW_H - tb.rec_y;
             if k == field {
-                d.fill(body.x, y, body.w, ROW_H, sel_color);
+                d.fill(body.x, y, body.w, ROW_H, hex(o.selected));
+                if keys {
+                    // Barretta d'accento come nelle righe d'elenco: i risultati hanno la tastiera.
+                    let a = style::list_accent(Rect::new(body.x, y, body.w, ROW_H));
+                    d.fill_round(a.x, a.y, a.w, a.h, a.w / 2.0, hex(t.accent));
+                }
+            } else if hot == Some(k) {
+                d.fill(body.x, y, body.w, ROW_H, hex(o.hover_pane));
             } else if k % 2 == 1 {
                 d.fill(body.x, y, body.w, ROW_H, hex(t.surface).with_alpha(0.25));
             }
@@ -261,8 +272,8 @@ impl SqlPanel {
                     d.text(&cell_display(v, max_chars), vx, y + 2.0, vw, ROW_H, hex(t.fg), Font::Ui);
                 }
             }
-            d.fill(body.x + name_w - 8.0, y, 1.0, ROW_H, hex(t.surface).with_alpha(0.6));
-            d.fill(body.x, y + ROW_H - 1.0, body.w, 1.0, hex(t.surface).with_alpha(0.5));
+            d.fill(body.x + name_w - 8.0, y, 1.0, ROW_H, line);
+            d.fill(body.x, y + ROW_H - 1.0, body.w, 1.0, line);
         }
         d.pop_clip();
         self.bars.extend(bar.map(|b| (Scroll::Record, true, b)));

@@ -13,6 +13,17 @@
 //!   finestra col ciclo del sistema arriva come `Event::MoveStart`, `Event::Moving` (mouse in
 //!   pixel dello schermo) e `Event::MoveEnd { canceled }` (Esc). `Window::caret_blink_ms()` dà la
 //!   durata di una fase del cursore lampeggiante secondo il sistema (`None` = non lampeggiare).
+//!   Barra del titolo disegnata dall'app nella finestra principale (niente didascalia di
+//!   sistema): `Window::set_title_zones(entity::titlebar::TitleZones)` riceve dopo ogni disegno
+//!   gli spazi che trascinano la finestra (doppio clic: ingrandisci; tasto destro: menu di
+//!   sistema), l'icona (menu di sistema) e i tre controlli, che la finestra esegue da sé;
+//!   `TitleZones::hit` dice cosa c'è in un punto (bordo in alto che ridimensiona solo da non
+//!   ingrandita). `Window::caption_state()` dà controllo sotto il mouse e premuto, finestra
+//!   ingrandita e attiva (con un ridisegno quando cambiano); `Window::title()` il titolo;
+//!   `Window::set_border_color` il colore del filo attorno alla finestra (può non fare nulla).
+//!   `Window::animations_enabled()` dice se le animazioni di sistema sono accese
+//!   (`SPI_GETCLIENTAREAANIMATION`, da rileggere a `Event::SettingsChanged`).
+//!   Le finestre secondarie tengono la cornice di sistema.
 //! - [`pty`]: processi in una pseudo console (`Pty`, `Spawn`, `Job`).
 //! - [`clipboard`]: testo negli appunti.
 //! - [`browser`]: pannello del browser di debug.

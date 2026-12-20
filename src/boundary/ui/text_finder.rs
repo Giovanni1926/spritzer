@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use crate::boundary::platform::gfx::{hex, Draw};
 use crate::boundary::system::index::{Batch, Found};
 use crate::boundary::ui::icons::{doc_glyph, doc_glyph_color, DocGlyph};
+use crate::boundary::ui::widgets;
 use crate::entity::i18n::{fill, tr};
 use crate::entity::index::{Hit, Origin, SearchOpts};
 use crate::entity::keys::{VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_TAB, VK_UP};
@@ -183,7 +184,9 @@ pub(crate) fn draw_toggles(d: &mut Draw, t: &Theme, rects: &[Rect; 3], opts: Sea
     let on = [opts.case_sensitive, opts.whole_word, opts.regex];
     for (k, (r, label)) in rects.iter().zip(["Aa", "ab", ".*"]).enumerate() {
         if on[k] {
-            d.fill(r.x + 1.0, r.y + 3.0, r.w - 2.0, r.h - 6.0, hex(t.accent).with_alpha(0.3));
+            // Acceso: `accentSoft` arrotondato (studio sezione 1).
+            let soft = widgets::tones(t).accent_soft;
+            d.fill_round(r.x + 1.0, r.y + 3.0, r.w - 2.0, r.h - 6.0, crate::entity::style::RADIUS_CONTROL, hex(soft));
         }
         let color = hex(if on[k] { t.fg } else { t.muted });
         let lw = d.r.ui_text_width(label);
@@ -509,32 +512,27 @@ impl TextFinder {
     pub fn draw(&self, d: &mut Draw, t: &Theme, bounds: (f32, f32)) {
         let g = self.geo(bounds);
         let p = g.popup;
-        super::veil(d, t, bounds.0, bounds.1, 0.5);
-        super::drop_shadow(d, p, 4.0);
-        d.fill(p.x, p.y, p.w, p.h, hex(t.mantle));
-        d.outline(p.x, p.y, p.w, p.h, hex(t.surface), 1.0);
+        // Modale: velo, raggio 8, `raised` con bordo `borderStrong`, ombra delle modali (#101).
+        widgets::modal(d, t, p, bounds);
 
         // Campi.
         self.draw_field(d, t, g.query, &self.query.replace('\n', " ↵ "), tr("Cerca nei file…"), self.focus == Field::Query);
         self.draw_field(d, t, g.filter, &self.filter, tr("Filtro file (*.rs, src/)"), self.focus == Field::Filter);
         draw_toggles(d, t, &g.toggles, self.opts);
-        d.icon("✕", g.close.x + 5.0, g.close.y + 3.0, 20.0, 24.0, hex(t.muted));
+        widgets::close_button(d, t, g.close, false);
 
         self.draw_list(d, t, g.list);
         self.draw_preview(d, t, g.preview);
 
         // Stato.
         let s = g.status;
-        d.fill(s.x + PAD, s.y, s.w - 2.0 * PAD, 1.0, hex(t.surface));
+        widgets::rule(d, t, s.x + PAD, s.y, s.w - 2.0 * PAD, 1.0);
         let (text, err) = self.status_line();
         d.ui_text(&text, s.x + PAD, s.y + 5.0, s.w - 2.0 * PAD, 18.0, hex(if err { t.err } else { t.muted }));
     }
 
     fn draw_field(&self, d: &mut Draw, t: &Theme, r: Rect, text: &str, placeholder: &str, focused: bool) {
-        d.fill(r.x, r.y, r.w, r.h, hex(t.surface));
-        if focused {
-            d.fill(r.x, r.y + r.h - 2.0, r.w, 2.0, hex(t.accent));
-        }
+        widgets::field_box(d, t, r, widgets::FieldLook { focused, ..Default::default() });
         let ty = r.y + (r.h - 18.0) / 2.0;
         let tx = r.x + 10.0;
         if text.is_empty() {
@@ -561,7 +559,7 @@ impl TextFinder {
                 Row::Header(gi) => {
                     let grp = &self.groups[gi];
                     let (name, dir) = name_and_dir(&grp.origin);
-                    d.fill(r.x + 6.0, y, r.w - 12.0, ROW_H, hex(t.surface).with_alpha(0.5));
+                    d.fill_round(r.x + 6.0, y, r.w - 12.0, ROW_H, crate::entity::style::RADIUS_CONTROL, hex(widgets::tones(t).hover_raised));
                     let gl = glyph_for(&name);
                     let s = 14.0;
                     doc_glyph(d, gl, r.x + 14.0, y + (ROW_H - s) / 2.0, s, hex(doc_glyph_color(gl, t)));
@@ -582,8 +580,7 @@ impl TextFinder {
                 Row::Item(i) => {
                     let hit = &self.found[i].hit;
                     if self.sel == Some(i) {
-                        d.fill(r.x + 6.0, y, r.w - 12.0, ROW_H, hex(t.surface));
-                        d.fill(r.x + 6.0, y, 3.0, ROW_H, hex(t.accent));
+                        widgets::list_row(d, t, Rect::new(r.x + 6.0, y, r.w - 12.0, ROW_H), true, true, false);
                     }
                     let num = (hit.line + 1).to_string();
                     d.ui_text(&num, r.x + 24.0, y + 3.0, 50.0, ROW_H, hex(t.muted));
@@ -611,12 +608,12 @@ impl TextFinder {
         if self.rows.len() > vis {
             let th = (r.h * vis as f32 / self.rows.len() as f32).max(12.0);
             let ty = r.y + (r.h - th) * self.scroll as f32 / (self.rows.len() - vis) as f32;
-            d.fill(r.x + r.w - 5.0, ty, 2.0, th, hex(t.surface));
+            d.fill_round(r.x + r.w - 5.0, ty, 2.0, th, 1.0, hex(widgets::tones(t).border_strong));
         }
     }
 
     fn draw_preview(&self, d: &mut Draw, t: &Theme, r: Rect) {
-        d.fill(r.x + PAD, r.y, r.w - 2.0 * PAD, 1.0, hex(t.surface));
+        widgets::rule(d, t, r.x + PAD, r.y, r.w - 2.0 * PAD, 1.0);
         let Some(i) = self.sel.filter(|&s| self.preview_of == Some(s)) else { return };
         let hit = &self.found[i].hit;
         let (lines, first) = (&self.preview.0, self.preview.1);
@@ -628,7 +625,7 @@ impl TextFinder {
             let ln = first + k as u32;
             let is_hit = ln == hit.line;
             if is_hit {
-                d.fill(r.x + 6.0, y, r.w - 12.0, lh, hex(t.surface));
+                d.fill_round(r.x + 6.0, y, r.w - 12.0, lh, crate::entity::style::RADIUS_CONTROL, hex(t.surface));
             }
             d.etext(&(ln + 1).to_string(), r.x + 16.0, y, 50.0, lh, hex(t.muted));
             // Le colonne dell'occorrenza sono della riga intera; se l'anteprima ripiega

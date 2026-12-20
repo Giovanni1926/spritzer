@@ -185,11 +185,14 @@ pub fn draw_git_section(d: &mut Draw, t: &Theme, r: Rect, view: &GitView, select
         return;
     }
     d.push_clip(r.x, r.y, r.w, r.h);
-    d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-    d.fill(r.x + 1.0, r.y, r.w - 1.0, 1.0, hex(t.surface));
+    // Livello `chrome` della colonna, filo `border` sopra e verso l'area dei pane.
+    let o = crate::entity::style::tones(t);
+    d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
+    d.fill(r.x, r.y, 1.0, r.h, hex(o.border));
+    d.fill(r.x + 1.0, r.y, r.w - 1.0, 1.0, hex(o.border));
     let st = &view.repo.status;
     let n = st.changes.len();
-    let mut head = format!("{} · ⎇ {}", crate::entity::i18n::tr("MODIFICHE"), st.branch_label());
+    let mut head = format!("{} · ⎇ {}", crate::entity::i18n::tr("Modifiche"), st.branch_label());
     if st.ahead > 0 {
         head.push_str(&format!(" ↑{}", st.ahead));
     }
@@ -199,7 +202,8 @@ pub fn draw_git_section(d: &mut Draw, t: &Theme, r: Rect, view: &GitView, select
     if view.repo.linked {
         head.push_str(" · worktree");
     }
-    d.etext(&head, r.x + 12.0, r.y + es(6.0), r.w - 50.0, es(20.0), hex(t.muted));
+    // Etichetta di sezione Semibold 11, senza maiuscolo forzato (src/boundary/ui/structure.rs).
+    crate::boundary::ui::structure::section_label(d, t, &head, r.x + 12.0, r.y + 1.0, r.w - 50.0, head_h() - 1.0, crate::boundary::ui::explorer_scale());
     if n > 0 {
         d.etext(&n.to_string(), r.x + r.w - 34.0, r.y + es(6.0), 28.0, es(20.0), hex(t.muted));
     }
@@ -214,11 +218,9 @@ pub fn draw_git_section(d: &mut Draw, t: &Theme, r: Rect, view: &GitView, select
         let abs = view.repo.root.join(c.path.replace('/', "\\"));
         let is_sel = sel_key.as_ref().is_some_and(|s| *s == crate::boundary::system::git::path_key(&abs));
         let is_hov = hover.is_some_and(|(hx, hy)| hx >= r.x && hx < r.x + r.w && hy >= y && hy < y + row_h());
+        crate::boundary::ui::structure::row_hover(d, t, r.x, r.w, y, row_h(), is_hov && !is_sel);
         if is_sel {
-            d.fill(r.x + 1.0, y, r.w - 1.0, row_h(), hex(t.surface));
-            d.fill(r.x + 1.0, y, 3.0, row_h(), hex(t.accent));
-        } else if is_hov {
-            d.fill(r.x + 1.0, y, r.w - 1.0, row_h(), hex(t.surface).with_alpha(0.5));
+            crate::boundary::ui::structure::row_selected(d, t, r.x, r.w, y, row_h(), true);
         }
         let col = kind_color(t, c.kind);
         d.etext(c.kind.letter(), r.x + 12.0, y + es(1.0), es(14.0), row_h(), col);

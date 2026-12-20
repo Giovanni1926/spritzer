@@ -6,9 +6,12 @@
 use super::form::{self, EditKey, LineEdit, Style};
 use super::icons::Icon;
 use super::scrollbar::{Bar, Hit};
+use super::widgets::{self, FieldLook};
 use crate::boundary::platform::gfx::{Draw, Font, hex};
 use crate::entity::i18n::tr;
 use crate::entity::layout::Rect;
+use crate::entity::style;
+use crate::entity::style::glyph;
 use crate::entity::theme::Theme;
 
 /// Riga dell'elenco.
@@ -76,16 +79,22 @@ pub struct Empty {
     pub actions: Vec<(String, Part)>,
 }
 
-const SEARCH_H: f32 = 30.0;
-const HEADER_H: f32 = 28.0;
-const ITEM_H: f32 = 42.0;
+// Misure dello stile condiviso (src/entity/style.rs): ricerca alta come i campi, colonna
+// rientrata di 12, righe arrotondate.
+const SEARCH_H: f32 = style::INPUT_H;
+const HEADER_H: f32 = style::LIST_HEADER_H;
+const ITEM_H: f32 = style::LIST_ITEM_H;
 const BAR_H: f32 = 42.0;
 /// Altezza di ogni riga in più della descrizione di una voce.
 const SUB_LINE_H: f32 = 16.0;
+/// Rientro della colonna (ricerca, righe, pulsanti).
+const PAD: f32 = style::PANEL_PAD_COLUMN;
+/// Rientro del testo dentro la riga.
+const TEXT_X: f32 = 10.0;
 
 /// Spazio per la descrizione in una riga larga `row_w`.
 fn sub_w(row_w: f32) -> f32 {
-    row_w - 18.0
+    row_w - TEXT_X - 6.0
 }
 
 /// Divide `text` in righe larghe al più `w` (a capo fra le parole; una parola più lunga di `w`
@@ -153,20 +162,21 @@ impl ListLayout {
 /// categorie delle impostazioni generali non li hanno). `empty`: schermata vuota quando non ci
 /// sono voci (al posto dell'elenco e dei pulsanti in fondo).
 pub fn layout(rows: &[Row], r: Rect, scroll: f32, buttons: bool, empty: Option<&Empty>, measure: &dyn Fn(&str) -> f32) -> ListLayout {
-    let search = Rect::new(r.x + 8.0, r.y + 8.0, r.w - 16.0, SEARCH_H);
+    let search = Rect::new(r.x + PAD, r.y + PAD, r.w - 2.0 * PAD, SEARCH_H);
     let active = empty.is_some() && rows.iter().all(|row| row.key().is_none());
     let bar = if buttons && !active { BAR_H } else { 0.0 };
-    let view = Rect::new(r.x, search.y + SEARCH_H + 8.0, r.w, (r.h - SEARCH_H - 16.0 - bar).max(40.0));
+    let view = Rect::new(r.x, search.y + SEARCH_H + 8.0, r.w, (r.h - PAD - SEARCH_H - 8.0 - bar).max(40.0));
     let mut y = view.y - scroll;
     let top = y;
     let mut out = ListLayout { search, view, empty: active, ..Default::default() };
+    let row_w = r.w - 2.0 * PAD;
     for row in rows {
         let h = match row {
             Row::Header(_) => HEADER_H,
             // La descrizione va a capo invece di essere tagliata: una riga in più per ogni a capo.
-            Row::Item { sub, .. } => ITEM_H + (wrap(sub, sub_w(r.w - 8.0), measure).len().max(1) - 1) as f32 * SUB_LINE_H,
+            Row::Item { sub, .. } => ITEM_H + (wrap(sub, sub_w(row_w), measure).len().max(1) - 1) as f32 * SUB_LINE_H,
         };
-        out.rows.push(Rect::new(r.x + 4.0, y, r.w - 8.0, h));
+        out.rows.push(Rect::new(r.x + PAD, y, row_w, h));
         y += h;
     }
     out.content_h = y - top + 4.0;
@@ -178,7 +188,7 @@ pub fn layout(rows: &[Row], r: Rect, scroll: f32, buttons: bool, empty: Option<&
         let mut by = view.y + 14.0 + lines.len() as f32 * 18.0 + 14.0;
         for (label, p) in &e.actions {
             let w = form::button_w(label, measure).min(maxw);
-            out.buttons.push((*p, Rect::new(tx, by, w, 30.0)));
+            out.buttons.push((*p, Rect::new(tx, by, w, style::BUTTON_H)));
             by += 38.0;
         }
         return out;
@@ -188,13 +198,13 @@ pub fn layout(rows: &[Row], r: Rect, scroll: f32, buttons: bool, empty: Option<&
     }
     // Pulsanti in basso, divisi in parti uguali (almeno la larghezza dell'etichetta).
     let labels = [(Part::Add, tr("+ Nuova")), (Part::Duplicate, tr("Duplica")), (Part::Delete, tr("Elimina"))];
-    let by = r.y + r.h - BAR_H + 6.0;
-    let avail = r.w - 16.0 - 12.0;
+    let by = style::center_y(r.y + r.h - BAR_H, BAR_H, style::BUTTON_H);
+    let avail = r.w - 2.0 * PAD - 12.0;
     let natural: f32 = labels.iter().map(|(_, l)| form::button_w(l, measure)).sum();
-    let mut bx = r.x + 8.0;
+    let mut bx = r.x + PAD;
     for (p, l) in labels {
         let w = form::button_w(l, measure) * (avail / natural).max(0.5);
-        out.buttons.push((p, Rect::new(bx, by, w, 30.0)));
+        out.buttons.push((p, Rect::new(bx, by, w, style::BUTTON_H)));
         bx += w + 6.0;
     }
     out
@@ -359,17 +369,17 @@ impl ListState {
 pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLayout, focused: bool, can_edit: bool, texts: (&str, &str), empty: Option<&Empty>) {
     // Ricerca.
     let s = lay.search;
-    d.fill_round(s.x, s.y, s.w, s.h, 4.0, hex(t.bg));
     let hov = matches!(st.hover, Some(Part::Search | Part::Clear));
-    d.outline(s.x, s.y, s.w, s.h, hex(if focused { t.accent } else if hov { t.muted } else { t.surface }), if focused { 1.5 } else { 1.0 });
-    d.ui_text("⌕", s.x + 8.0, s.y + 5.0, 18.0, 20.0, hex(t.muted));
+    widgets::field_box(d, t, s, FieldLook { focused, hover: hov, error: false });
+    let ty = style::center_y(s.y, s.h, 18.0);
+    widgets::icon(d, glyph::SEARCH, Rect::new(s.x + 6.0, s.y, 20.0, s.h), glyph::Size::Column, hex(t.muted));
     let tx = s.x + 28.0;
     let tw = s.w - 28.0 - 28.0;
     d.push_clip(tx - 1.0, s.y, tw + 2.0, s.h);
     if st.search.text.is_empty() {
-        d.ui_text(texts.0, tx, s.y + 5.0, tw, 20.0, hex(t.muted).with_alpha(0.75));
+        d.ui_text(texts.0, tx, ty, tw, 20.0, hex(t.muted).with_alpha(0.75));
     } else {
-        d.text(&st.search.text, tx, s.y + 5.0, 2000.0, 20.0, hex(t.fg), Font::Ui);
+        d.text(&st.search.text, tx, ty, 2000.0, 20.0, hex(t.fg), Font::Ui);
     }
     if focused {
         let (a, b) = st.search.sel();
@@ -382,8 +392,9 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
     }
     d.pop_clip();
     if !st.search.text.is_empty() {
-        let c = if st.hover == Some(Part::Clear) { t.fg } else { t.muted };
-        d.ui_text("×", s.x + s.w - 20.0, s.y + 5.0, 16.0, 20.0, hex(c));
+        let hot = st.hover == Some(Part::Clear);
+        let c = hex(if hot { t.fg } else { t.muted });
+        widgets::icon_button(d, t, Rect::new(s.x + s.w - 24.0, s.y + 2.0, 22.0, s.h - 4.0), glyph::CANCEL, glyph::Size::Header, glyph::Zone::Raised, hot, c);
     }
     // Righe (o schermata vuota).
     let v = lay.view;
@@ -412,21 +423,21 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
         }
         match row {
             Row::Header(g) => {
-                d.text(g, r.x + 10.0, r.y + 8.0, r.w - 20.0, 18.0, hex(t.accent), Font::Ui);
+                // Titolo di gruppo: etichetta di sezione 11 DIP Semibold maiuscola.
+                // Nome del gruppo scelto dall'utente: non si traduce.
+                d.text_as(&g.to_uppercase(), r.x + TEXT_X, r.y + 10.0, r.w - 2.0 * TEXT_X, 18.0, hex(t.accent), style::FONT_SMALL, true);
             }
             Row::Item { key, label, sub, swatch, icon, badge } => {
                 let sel = *key == st.sel;
                 let hov = st.hover == Some(Part::Row(*key));
-                if sel {
-                    d.fill_round(r.x, r.y + 1.0, r.w, r.h - 2.0, 4.0, hex(t.surface));
-                    d.fill(r.x, r.y + 6.0, 3.0, r.h - 12.0, hex(if focused { t.accent } else { t.muted }));
-                } else if hov {
-                    d.fill_round(r.x, r.y + 1.0, r.w, r.h - 2.0, 4.0, hex(t.surface).with_alpha(0.45));
-                }
-                let mut x = r.x + 12.0;
+                widgets::list_row(d, t, Rect::new(r.x, r.y + 1.0, r.w, r.h - 2.0), sel, focused, hov);
+                let mut x = r.x + TEXT_X;
                 if let Some(c) = swatch {
                     d.fill_round(x, r.y + 8.0, 10.0, 10.0, 3.0, hex(*c));
                     x += 16.0;
+                } else if let Some(code) = icon.chars().next().filter(|c| glyph::is_icon(*c)) {
+                    widgets::icon(d, code, Rect::new(x, r.y + 3.0, 16.0, 20.0), glyph::Size::Column, hex(t.muted));
+                    x += 18.0;
                 } else if !icon.is_empty() {
                     d.ui_text(icon, x, r.y + 3.0, 16.0, 20.0, hex(t.muted));
                     x += 18.0;
@@ -439,7 +450,7 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
                 let measure = |s: &str| d.r.ui_text_width(s);
                 let lines = wrap(sub, sub_w(r.w), &measure);
                 for (i, l) in lines.iter().enumerate() {
-                    d.text(l, r.x + 12.0, r.y + 21.0 + i as f32 * SUB_LINE_H, r.w - 18.0, 18.0, hex(t.muted), Font::Ui);
+                    d.text(l, r.x + TEXT_X, r.y + 21.0 + i as f32 * SUB_LINE_H, sub_w(r.w), 18.0, hex(t.muted), Font::Ui);
                 }
             }
         }
@@ -471,14 +482,32 @@ mod tests {
         assert_eq!(wrap("Usage bar, Claude plan, Codex plan", 120.0, &measure), ["Usage bar,", "Claude plan,", "Codex plan"]);
         assert_eq!(wrap("", 120.0, &measure), Vec::<String>::new());
         let rows = vec![Row::Item { key: 0, label: "x".into(), sub: "aaaa bbbb cccc".into(), swatch: None, icon: "", badge: None }];
-        // Riga larga 108 → descrizione 90: «aaaa bbbb» (90) poi «cccc».
-        let lay = layout(&rows, Rect::new(0.0, 0.0, 116.0, 400.0), 0.0, false, None, &measure);
+        // Colonna larga 130 → riga 106 (rientro 12 per lato) → descrizione 90: «aaaa bbbb» (90)
+        // poi «cccc».
+        let lay = layout(&rows, Rect::new(0.0, 0.0, 130.0, 400.0), 0.0, false, None, &measure);
+        assert_eq!(lay.rows[0].w, 130.0 - 2.0 * PAD);
         assert_eq!(lay.rows[0].h, ITEM_H + SUB_LINE_H);
     }
 
     fn rows() -> Vec<Row> {
         let item = |key: usize, label: &str| Row::Item { key, label: label.into(), sub: String::new(), swatch: None, icon: "", badge: None };
         vec![item(0, "Generali"), Row::Header("Clienti".into()), item(1, "a"), item(2, "b"), Row::Header("Altro".into()), item(5, "c")]
+    }
+
+    /// Ricerca, righe e pulsanti rientrati di 12 nella colonna; ricerca e pulsanti alti 28.
+    #[test]
+    fn column_uses_panel_style() {
+        let m = |s: &str| s.chars().count() as f32 * 7.0;
+        let lay = layout(&rows(), Rect::new(100.0, 50.0, 240.0, 400.0), 0.0, true, None, &m);
+        assert_eq!(lay.search, Rect::new(112.0, 62.0, 216.0, style::INPUT_H));
+        assert!(lay.rows.iter().all(|row| row.x == 112.0 && row.w == 216.0));
+        assert_eq!(lay.buttons.len(), 3);
+        for (_, b) in &lay.buttons {
+            assert_eq!(b.h, style::BUTTON_H);
+            assert!(b.x >= 112.0 && b.x + b.w <= 328.0 + 0.01, "{b:?}");
+            // Centrati nella fascia in fondo.
+            assert_eq!(b.y, 50.0 + 400.0 - BAR_H + (BAR_H - style::BUTTON_H) / 2.0);
+        }
     }
 
     #[test]

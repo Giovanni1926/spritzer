@@ -118,7 +118,7 @@ impl Search {
         let fg = if self.query.is_empty() { hex(t.muted) } else { hex(t.fg) };
         let pw = (BAR_W - CLOSE_W - sw - 30.0).max(60.0);
         d.ui_text(&prompt, x + 10.0, y + 6.0, pw, BAR_H - 8.0, fg);
-        d.icon("✕", x + BAR_W - CLOSE_W + 4.0, y + 2.0, 20.0, 24.0, hex(t.muted));
+        crate::boundary::ui::widgets::close_button(d, t, crate::entity::geom::Rect::new(x + BAR_W - CLOSE_W, y, CLOSE_W, BAR_H), false);
     }
 }
 

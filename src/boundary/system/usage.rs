@@ -1810,7 +1810,7 @@ fn draw_popup(d: &mut Draw, t: &Theme, r: Rect, lines: &[Line], pinned: bool) {
     }
     if pinned {
         let c = close_rect(r);
-        d.icon("✕", c.x + 4.0, c.y + 2.0, 20.0, 24.0, hex(t.muted));
+        crate::boundary::ui::widgets::close_button(d, t, c, false);
     }
     d.pop_clip();
 }

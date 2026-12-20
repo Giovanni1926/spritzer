@@ -143,12 +143,13 @@ pub fn wrap(text: &str, w: f32, max_lines: usize, measure: impl Fn(&str) -> f32)
     lines
 }
 
-/// Glifo, etichetta e colore di uno stato.
-pub fn status_look(t: &Theme, s: SubStatus) -> (&'static str, &'static str, u32) {
+/// Glifo (se c'è; `None` = pallino), etichetta e colore di uno stato.
+pub fn status_look(t: &Theme, s: SubStatus) -> (Option<char>, &'static str, u32) {
+    use crate::entity::style::glyph;
     match s {
-        SubStatus::Running => ("●", "al lavoro", t.warn),
-        SubStatus::Done => ("✓", "completato", t.ok),
-        SubStatus::Failed => ("✗", "fallito", t.err),
+        SubStatus::Running => (None, "al lavoro", t.warn),
+        SubStatus::Done => (Some(glyph::CHECK_MARK), "completato", t.ok),
+        SubStatus::Failed => (Some(glyph::ERROR), "fallito", t.err),
     }
 }
 
@@ -166,20 +167,18 @@ pub fn view(sub: &Subagent, now_ms: u64, client_w: f32, client_h: f32) -> View {
 pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
     let r = v.rect;
     let s = &v.sub;
-    super::veil(d, t, client_w, client_h, 0.6);
-    super::drop_shadow(d, r, 4.0);
-    d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-    d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+    // Modale: velo, raggio 8, `raised` con bordo `borderStrong`, ombra delle modali (#101).
+    super::widgets::modal(d, t, r, (client_w, client_h));
     d.push_clip(r.x, r.y, r.w, r.h);
     let title = if s.description.is_empty() { tr("Subagent").to_string() } else { format!("{} · {}", tr("Subagent"), s.description) };
     let rr = d.r;
     let measure = |x: &str| rr.ui_text_width(x);
     let title = crate::control::workspace::fit_text(&title, r.w - 80.0, measure);
     d.ui_text(&title, r.x + 20.0, r.y + 12.0, r.w - 80.0, 24.0, hex(t.fg));
-    d.icon("✕", r.x + r.w - 32.0, r.y + 12.0, 20.0, 24.0, hex(t.muted));
-    d.fill(r.x + 20.0, r.y + HEAD_H - 4.0, r.w - 40.0, 1.0, hex(t.surface));
+    super::widgets::close_button(d, t, crate::entity::geom::Rect::new(r.x + r.w - 36.0, r.y + 10.0, 22.0, 22.0), false);
+    super::widgets::rule(d, t, r.x + 20.0, r.y + HEAD_H - 4.0, r.w - 40.0, 1.0);
 
-    let (glyph, label, color) = status_look(t, s.status);
+    let (code, label, color) = status_look(t, s.status);
     let dash = "—".to_string();
     let duration = s.duration_ms(v.now_ms).map(fmt_duration).unwrap_or_else(|| dash.clone());
     let kind = if s.kind.is_empty() { dash.clone() } else { s.kind.clone() };
@@ -194,7 +193,15 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
         *y += ROW_H;
     };
     row(d, "Tipo", &kind, t.fg, &mut y);
-    row(d, "Stato", &format!("{glyph} {}", crate::entity::i18n::tr_str(label)), color, &mut y);
+    {
+        d.ui_text("Stato", lx, y, LABEL_W - 8.0, 20.0, hex(t.muted));
+        match code {
+            Some(g) => super::widgets::icon(d, g, Rect::new(vx, y, 14.0, 20.0), crate::entity::style::glyph::Size::Header, hex(color)),
+            None => d.ellipse(vx + 6.0, y + 10.0, 3.5, 3.5, hex(color), None),
+        }
+        d.ui_text(crate::entity::i18n::tr_str(label), vx + 18.0, y, vw - 18.0, 20.0, hex(color));
+        y += ROW_H;
+    }
     row(d, "Durata", &duration, t.fg, &mut y);
     row(d, "Strumenti usati", &s.tools.to_string(), t.fg, &mut y);
     row(d, "Ultima attività", &last, t.fg, &mut y);
@@ -208,7 +215,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
     // Piede: aiuto a sinistra, pulsante a destra (spento se il file non c'è ancora).
     let b = button_rect(r);
     let foot_y = b.y - 10.0;
-    d.fill(r.x + 20.0, foot_y, r.w - 40.0, 1.0, hex(t.surface));
+    super::widgets::rule(d, t, r.x + 20.0, foot_y, r.w - 40.0, 1.0);
     let on = s.transcript.is_some();
     d.fill_round(b.x, b.y, b.w, b.h, 4.0, hex(if on { t.accent } else { t.surface }));
     let bl = tr("Apri transcript");

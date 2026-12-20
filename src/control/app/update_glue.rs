@@ -57,6 +57,6 @@ impl App {
 pub(super) fn draw(d: &mut Draw, t: &Theme, badge: &Option<(Rect, String)>) {
     if let Some((r, label)) = badge {
         d.fill(r.x, r.y + 2.0, r.w, r.h - 4.0, hex(t.accent));
-        d.ui_text(label, r.x + 8.0, r.y + 3.0, r.w, r.h, hex(t.base));
+        d.ui_text(label, r.x + 8.0, crate::entity::style::text_top(r.y, r.h), r.w, r.h, hex(t.base));
     }
 }

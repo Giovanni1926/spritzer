@@ -21,7 +21,10 @@ use crate::boundary::platform::gfx::{Draw, Font, hex};
 use crate::boundary::platform::window::mods;
 use crate::boundary::system::sql::catalog;
 use crate::boundary::ui::header::CursorKind;
+use crate::boundary::ui::widgets;
 use crate::entity::i18n::tr;
+use crate::entity::style;
+use crate::entity::style::glyph;
 use crate::entity::layout::Rect;
 use crate::entity::sql_catalog::{Branch, ObjKind, guess_table, name_at, resolve_name};
 use crate::entity::sql_table_info::{InfoLine, LineKind, TableInfo, info_lines};
@@ -353,9 +356,9 @@ impl TablePopup {
             (bounds.y + bounds.h - h - 8.0).max(bounds.y + 8.0)
         };
         self.rect = Rect::new(x, y, w, h);
-        d.fill(x + 3.0, y + 4.0, w, h, hex(0x000000).with_alpha(0.28));
-        d.fill(x, y, w, h, hex(t.mantle));
-        d.outline(x, y, w, h, hex(t.surface), 1.0);
+        // Popup: raggio 6, `raised` con bordo `borderStrong`, ombra dei popup (#101).
+        widgets::surface(d, t, self.rect, style::Surface::Popup);
+        let o = widgets::tones(t);
         // Intestazione: ← (se si può tornare), titolo, Copia, ✕.
         self.btns.clear();
         let hovered = |b: &Rect| hover.is_some_and(|(hx, hy)| b.contains(hx, hy));
@@ -372,19 +375,19 @@ impl TablePopup {
         self.btns.push((close, Btn::Close));
         for (b, kind) in self.btns.clone() {
             if hovered(&b) {
-                d.fill(b.x, b.y, b.w, b.h, hex(t.surface));
+                d.fill_round(b.x, b.y, b.w, b.h, style::RADIUS_CONTROL, hex(o.hover_raised));
             }
             match kind {
-                Btn::Back => d.icon("←", b.x + 6.0, b.y + 1.0, b.w, b.h, hex(t.fg)),
+                Btn::Back => widgets::icon(d, glyph::BACK, b, glyph::Size::Header, hex(t.fg)),
                 Btn::Copy => {
-                    d.outline(b.x, b.y, b.w, b.h, hex(t.surface), 1.0);
+                    d.outline_round(b.x, b.y, b.w, b.h, style::RADIUS_CONTROL, hex(o.border_strong), 1.0);
                     d.ui_text("Copia", b.x + 8.0, b.y + 1.0, b.w, b.h, hex(t.fg));
                 }
-                Btn::Close => d.icon("✕", b.x + 7.0, b.y + 1.0, b.w, b.h, hex(t.muted)),
+                Btn::Close => widgets::icon(d, glyph::CANCEL, b, glyph::Size::Header, hex(if hovered(&b) { t.fg } else { t.muted })),
             }
         }
         d.text(&title, tx, y + 5.0, (copy.x - tx - 8.0).max(10.0), TOP_H, hex(t.fg), Font::Ui);
-        d.fill(x + 1.0, y + TOP_H - 1.0, w - 2.0, 1.0, hex(t.surface));
+        d.fill(x + 1.0, y + TOP_H - 1.0, w - 2.0, 1.0, hex(o.border));
         // Corpo a passo fisso.
         self.body = Rect::new(x + 10.0, y + TOP_H + 4.0, (w - 20.0).max(10.0), (h - TOP_H - 8.0).max(0.0));
         let b = self.body;
@@ -433,7 +436,7 @@ impl TablePopup {
         if total > b.h && b.h > 0.0 {
             let th = (b.h * b.h / total).max(18.0);
             let ty = b.y + (b.h - th) * (self.sy / (total - b.h).max(1.0)).min(1.0);
-            d.fill(x + w - 6.0, ty, 4.0, th, hex(t.muted).with_alpha(0.4));
+            d.fill_round(x + w - 6.0, ty, 4.0, th, 2.0, hex(o.border_strong));
         }
     }
 }

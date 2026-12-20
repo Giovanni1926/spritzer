@@ -4,9 +4,11 @@
 //! del launcher (`launcher.rs`): con la finestra stretta le scorciatoie si nascondono prima dei
 //! pulsanti.
 
+use super::widgets;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::geom::Rect;
 use crate::entity::keymap::{Action, Keymap};
+use crate::entity::style;
 use crate::entity::theme::Theme;
 
 const W: f32 = 580.0;
@@ -264,11 +266,11 @@ impl Welcome {
         }
         let l = self.layout(bounds);
         let r = l.rect;
-        super::drop_shadow(d, r, 4.0);
-        d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-        d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+        // Scheda sopraelevata come le modali (raggio 8, ombra), ma senza velo: sta nell'area vuota.
+        widgets::surface(d, t, r, style::Surface::Modal);
 
-        d.ui_text("Spritzer", r.x + PAD, r.y + PAD, r.w - 2.0 * PAD, TITLE_H, hex(t.accent));
+        // Titolo 14 DIP Semibold, pulsanti ed etichette dello stile dei pannelli (widgets.rs).
+        d.ui_text_as("Spritzer", r.x + PAD, r.y + PAD, r.w - 2.0 * PAD, TITLE_H, hex(t.accent), style::FONT_TITLE, true);
         d.ui_text(
             "Terminali e agenti per i tuoi progetti",
             r.x + PAD,
@@ -282,20 +284,13 @@ impl Welcome {
             let label = BUTTONS.iter().find(|(a, _)| a == action).map(|(_, s)| crate::entity::i18n::tr(s)).unwrap_or("");
             let over = self.hover == Some(*action);
             let focused = self.focus == Some(*action);
-            d.fill(br.x, br.y, br.w, br.h, hex(if over { t.accent } else { t.surface }));
-            d.outline(br.x, br.y, br.w, br.h, hex(if over { t.accent } else { t.surface }), 1.0);
-            if focused {
-                d.outline(br.x, br.y, br.w, br.h, hex(t.accent), 2.0);
-            }
-            let fg = hex(if over { t.base } else { t.fg });
-            let tw = d.r.ui_text_width(label).min(br.w - 8.0);
-            d.ui_text(label, br.x + (br.w - tw) / 2.0, br.y + 7.0, tw + 4.0, br.h, fg);
+            widgets::draw_button(d, t, *br, label, widgets::Style::Normal, true, over, focused);
         }
 
         if l.show_shortcuts {
             let mut y = l.shortcuts_y;
-            d.fill(r.x + PAD, y - 6.0, r.w - 2.0 * PAD, 1.0, hex(t.surface));
-            d.ui_text(crate::entity::i18n::tr("Scorciatoie essenziali"), r.x + PAD, y + 2.0, r.w - 2.0 * PAD, SHORTCUT_H, hex(t.muted));
+            widgets::rule(d, t, r.x + PAD, y - 6.0, r.w - 2.0 * PAD, 1.0);
+            widgets::section_label(d, "Scorciatoie essenziali", r.x + PAD, y + 4.0, r.w - 2.0 * PAD, SHORTCUT_H, hex(t.muted));
             y += 22.0;
             for line in &self.lines {
                 let col = if line.opens_sheet { t.accent } else { t.fg };

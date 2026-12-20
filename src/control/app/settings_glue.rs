@@ -3,13 +3,40 @@
 
 use super::{App, EXPLORER_SCALE_MAX, EXPLORER_SCALE_MIN, SETTINGS_PAGES, SETTINGS_PAGE_GENERAL, SETTINGS_PAGE_WORKSPACE, conn_editor};
 use crate::boundary::platform::browser;
+use crate::boundary::platform::gfx::Draw;
+use crate::boundary::ui::widgets;
 use crate::entity::chrome;
 use crate::entity::layout::Rect;
+use crate::entity::style;
+use crate::entity::theme::Theme;
+
+/// Inizio delle schede nel titolo, dopo «Impostazioni».
+const TABS_X: f32 = 150.0;
+
+/// Cornice del pannello impostazioni `r`: velo, fondo, titolo 14 DIP Semibold con il filo sotto,
+/// «✕» e, tranne che per il workspace, le schede a pillola (`page` è l'attiva).
+pub(super) fn draw_frame(d: &mut Draw, t: &Theme, r: Rect, client: (f32, f32), title: &str, tabs: Option<(usize, &[Rect])>) {
+    // Modale: velo, raggio 8, `raised` con bordo `borderStrong`, ombra delle modali (#101).
+    widgets::modal(d, t, r, client);
+    let title_w = if tabs.is_some() { TABS_X - style::PANEL_PAD_TITLE } else { r.w - 70.0 };
+    widgets::panel_title(d, t, r, title, title_w);
+    // «✕» centrata nella fascia del titolo (la zona del click resta `settings_close_rect`).
+    let c = chrome::settings_close_rect(r);
+    widgets::close_button(d, t, Rect::new(c.x, style::center_y(r.y, style::PANEL_TITLE_H, c.h), c.w, c.h), false);
+    if let Some((page, tabs)) = tabs {
+        for (i, tab) in tabs.iter().enumerate() {
+            widgets::pill_tab(d, t, *tab, SETTINGS_PAGES[i], i == page, false);
+        }
+    }
+}
 
 impl App {
     pub(super) fn apply_window_theme(&self) {
         // Barra del titolo scura per i temi scuri (luminanza dello sfondo).
         self.win.set_dark_title_bar(self.theme.is_dark());
+        // Filo attorno alla finestra col tono `border` (Windows 11; su Windows 10 resta quello di
+        // sistema): la barra del titolo la disegna l'app (src/control/app/titlebar.rs).
+        self.win.set_border_color(crate::entity::style::tones(self.theme).border);
         browser::set_theme(self.theme);
     }
 
@@ -49,16 +76,9 @@ impl App {
         if self.settings_page == SETTINGS_PAGE_WORKSPACE {
             return Vec::new();
         }
-        let mut x = r.x + 150.0;
-        SETTINGS_PAGES
-            .iter()
-            .map(|p| {
-                let w = self.renderer.ui_text_width(crate::entity::i18n::tr_str(p)) + 24.0;
-                let tab = Rect::new(x, r.y + 12.0, w, 30.0);
-                x += w + 4.0;
-                tab
-            })
-            .collect()
+        // Pillole da 28 centrate nel titolo da 48 (src/entity/style.rs).
+        let widths: Vec<f32> = SETTINGS_PAGES.iter().map(|p| self.renderer.ui_text_width(crate::entity::i18n::tr_str(p))).collect();
+        style::pill_tabs(r.x + TABS_X, r.y, &widths)
     }
 
     /// Applica la scala del testo degli explorer: formato del renderer e scala condivisa da

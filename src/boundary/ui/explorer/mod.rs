@@ -41,6 +41,7 @@ use crate::entity::file_tree as tree;
 use crate::entity::workdoc::{DocKind, OpenDoc, ViewState};
 
 use crate::entity::layout::Rect;
+use crate::entity::style::glyph;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::theme::Theme;
 use crate::boundary::ui::header::CursorKind;
@@ -1888,32 +1889,30 @@ impl Explorer {
     }
 
     /// Disegna la barra delle tab dei documenti: segno del tipo (diverso da quello dei
-    /// terminali), nome, pallino «modificato» o «✕»; la tab a vista ha il filo d'accento in alto
-    /// (quelle dei terminali lo hanno in basso).
+    /// terminali), nome, pallino «modificato» o «✕»; la tab a vista ha l'indicatore d'accento in
+    /// basso, come quelle dei terminali.
     fn draw_strip(&self, d: &mut Draw, t: &Theme) {
         let infos = self.tab_infos();
         let Some((s, l)) = self.strip_layout(&infos) else { return };
         let hover = self.hover.filter(|&(x, y)| s.contains(x, y) && self.drag == Drag::None);
         d.push_clip(s.x, s.y, s.w, s.h);
-        d.fill(s.x, s.y, s.w, s.h, hex(t.mantle));
-        d.fill(s.x, s.y + s.h - 1.0, s.w, 1.0, hex(t.surface));
+        // Barra delle tab dei documenti: livello `chrome`, filo `border` verso il documento.
+        let o = crate::entity::style::tones(t);
+        d.fill(s.x, s.y, s.w, s.h, hex(o.chrome));
+        d.fill(s.x, s.y + s.h - 1.0, s.w, 1.0, hex(o.border));
         let act = self.tabs.active();
         for (i, r) in &l.tabs {
             let info = &infos[*i];
             let sel = Some(*i) == act;
             let hov = hover.is_some_and(|(x, y)| r.contains(x, y));
-            if sel {
-                // Nel gruppo non attivo del pannello diviso il filo è spento.
-                d.fill(r.x, r.y, r.w, r.h, hex(t.bg));
-                d.fill(r.x, r.y, r.w, 2.0, hex(if self.drawing_other { t.muted } else { t.accent }));
-            } else if hov {
-                d.fill(r.x, r.y, r.w, r.h, hex(t.surface).with_alpha(0.5));
-            }
+            // Stesso disegno delle tab dei terminali: pillola e indicatore d'accento in basso;
+            // nel gruppo non attivo del pannello diviso l'indicatore è spento.
+            let look = crate::entity::style::TabLook::of(sel, hov, false);
+            let fg = crate::boundary::ui::structure::tab_face(d, t, &o, *r, look, !self.drawing_other, None);
             let glyph = crate::boundary::ui::icons::doc_glyph_color(info.icon, t);
             crate::boundary::ui::icons::doc_glyph(d, info.icon, r.x + 8.0, r.y + (r.h - 14.0) / 2.0, 14.0, hex(glyph).with_alpha(if sel { 1.0 } else { 0.75 }));
             let cr = tab_close_rect(*r);
             let tx = r.x + 28.0;
-            let fg = if sel { hex(t.fg) } else { hex(t.muted) };
             d.push_clip(tx, r.y, (cr.x - tx).max(0.0), r.h);
             d.ui_text(&info.title, tx, r.y + (r.h - 18.0) / 2.0, (cr.x - tx).max(0.0), r.h, fg);
             d.pop_clip();
@@ -1922,15 +1921,14 @@ impl Explorer {
                 d.fill(cr.x + cr.w / 2.0 - 3.0, r.y + r.h / 2.0 - 3.0, 6.0, 6.0, hex(t.warn));
             } else if sel || hov {
                 if over {
-                    d.fill(cr.x, cr.y, cr.w, cr.h, hex(t.surface));
+                    crate::boundary::ui::structure::tab_close_hover(d, &o, cr);
                 }
-                let gw = d.r.ui_text_width("✕");
-                d.icon("✕", cr.x + (cr.w - gw) / 2.0, r.y + (r.h - 18.0) / 2.0, cr.w, r.h, hex(if over { t.err } else { t.muted }));
+                crate::boundary::ui::widgets::icon(d, glyph::CANCEL, cr, glyph::Size::Header, hex(if over { t.err } else { t.muted }));
             }
         }
         if let Some((r, hidden)) = l.more {
             let hov = hover.is_some_and(|(x, y)| r.contains(x, y));
-            d.fill(r.x, r.y, r.w, r.h, hex(if hov { t.surface } else { t.bg }));
+            d.fill_round(r.x, r.y, r.w, r.h, crate::entity::style::RADIUS_CONTROL, hex(if hov { o.selected } else { o.hover_chrome }));
             d.ui_text(&format!("» {hidden}"), r.x + 8.0, r.y + (r.h - 18.0) / 2.0, r.w - 8.0, r.h, hex(t.fg));
         }
         self.draw_dock_button(d, t);
@@ -3589,8 +3587,10 @@ impl Explorer {
             }
             if let Some(r) = self.divider_rect() {
                 let on = self.drag == Drag::Split || hover.is_some_and(|(x, y)| r.contains(x, y));
-                d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-                d.fill(r.x + r.w / 2.0 - 0.5, r.y, 1.0, r.h, hex(t.surface));
+                // Divisore fra i due gruppi: fondo `canvas` come lo spazio fra i pane, filo `border`.
+                let o = crate::entity::style::tones(t);
+                d.fill(r.x, r.y, r.w, r.h, hex(o.canvas));
+                d.fill(r.x + r.w / 2.0 - 0.5, r.y, 1.0, r.h, hex(o.border));
                 if on {
                     d.fill(r.x + r.w / 2.0 - 1.5, r.y, 3.0, r.h, hex(t.accent));
                 }
@@ -3605,7 +3605,8 @@ impl Explorer {
                 return;
             }
             let resizing = matches!(self.drag, Drag::Resize { .. }) || self.grip().is_some_and(|g| hover.is_some_and(|(x, y)| g.contains(x, y)));
-            d.fill(er.x + er.w - 1.0, er.y, 1.0, er.h, hex(t.surface));
+            // Editor e pane hanno lo stesso livello `pane`: li separa il filo `border`.
+            d.fill(er.x + er.w - 1.0, er.y, 1.0, er.h, hex(crate::entity::style::tones(t).border));
             if resizing {
                 d.fill(er.x + er.w - 1.0, er.y, 3.0, er.h, hex(t.accent));
             }
@@ -3671,16 +3672,20 @@ impl Explorer {
         self.tree.scroll_by(0, rows);
         let hover = self.hover.filter(|&(x, y)| c.contains(x, y) && self.drag == Drag::None);
         d.push_clip(c.x, c.y, c.w, c.h);
-        d.fill(c.x, c.y, c.w, c.h, hex(t.mantle));
-        d.fill(c.x + c.w - 1.0, c.y, 1.0, c.h, hex(t.surface));
+        // Livello `chrome` della colonna con il filo `border` verso l'area dei pane.
+        let o = crate::entity::style::tones(t);
+        d.fill(c.x, c.y, c.w, c.h, hex(o.chrome));
+        d.fill(c.x + c.w - 1.0, c.y, 1.0, c.h, hex(o.border));
         let root = self.tree.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.tree.root.display().to_string());
-        d.etext(&format!("{} · {}", crate::entity::i18n::tr("FILE"), root.to_uppercase()), c.x + 12.0, c.y + es(8.0), (c.w - 118.0).max(0.0), es(20.0), hex(t.muted));
+        // Etichetta di sezione Semibold 11 col nome della cartella com'è (niente maiuscolo).
+        crate::boundary::ui::structure::section_label(d, t, &format!("{} · {root}", crate::entity::i18n::tr("File")), c.x + 12.0, c.y + es(4.0), c.w - 118.0, es(24.0), crate::boundary::ui::explorer_scale());
         let has_doc = self.document_path().is_some_and(|p| p.starts_with(&self.tree.root));
         for (i, b) in self.tree_buttons().iter().enumerate() {
             let enabled = i != 2 || has_doc;
             let col = if enabled { hex(t.muted) } else { hex(t.surface) };
             if enabled && hover.is_some_and(|(x, y)| b.contains(x, y)) {
-                d.fill(b.x, b.y, b.w, b.h, hex(t.surface));
+                let bg = glyph::button_fill(&crate::entity::style::tones(t), t.fg, glyph::Zone::Chrome, true, d.primary_down()).unwrap_or(t.surface);
+                d.fill_round(b.x, b.y, b.w, b.h, crate::entity::style::RADIUS_CONTROL, hex(bg));
             }
             // Glifo vettoriale 10x10 al centro: quadrato con + / − / mirino.
             let (gx, gy) = (b.x + (b.w - 10.0) / 2.0, b.y + (b.h - 10.0) / 2.0);
@@ -3696,10 +3701,8 @@ impl Explorer {
             }
         }
         let rb = self.refresh_button();
-        if hover.is_some_and(|(x, y)| rb.contains(x, y)) {
-            d.fill(rb.x, rb.y, rb.w, rb.h, hex(t.surface));
-        }
-        d.icon("⟳", rb.x + 6.0, rb.y + 2.0, rb.w, rb.h, hex(t.muted));
+        let over = hover.is_some_and(|(x, y)| rb.contains(x, y));
+        crate::boundary::ui::widgets::icon_button(d, t, rb, glyph::SYNC, glyph::Size::Column, glyph::Zone::Chrome, over, hex(if over { t.fg } else { t.muted }));
         let l = self.list_rect();
         d.push_clip(l.x, l.y, l.w, l.h);
         if let Some(err) = &self.tree.error {
@@ -3728,7 +3731,7 @@ impl Explorer {
                 d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.bg));
                 let x = c.x + 10.0 + e.depth as f32 * es(14.0);
                 if e.dir {
-                    d.icon(if e.expanded { "▾" } else { "▸" }, x, y + es(3.0), es(14.0), row_h(), hex(t.muted));
+                    crate::boundary::ui::widgets::tree_arrow(d, Rect::new(x, y, es(14.0), row_h()), e.expanded, es(glyph::Size::Arrow.dip()), hex(t.muted));
                 }
                 let fx = x + es(14.0);
                 let fw = (c.x + c.w - 8.0 - fx).max(20.0);
@@ -3746,20 +3749,21 @@ impl Explorer {
                 continue;
             }
             let drop_hi = drop_target.is_some_and(|dt| dt == e.path.as_path());
+            let selected = open.as_ref() == Some(&e.path) || (self.tree_focus && self.tree.is_selected(&e.path));
+            // Hover in dissolvenza: va chiamato a ogni frame per questa riga (#104).
+            crate::boundary::ui::structure::row_hover(d, t, c.x, c.w, y, row_h(), hovered_row == Some(row) && !drop_hi && !selected);
             if drop_hi {
                 d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.accent).with_alpha(0.25));
                 d.outline(c.x + 1.0, y, c.w - 2.0, row_h(), hex(t.accent), 1.0);
             } else if open.as_ref() == Some(&e.path) {
-                d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.surface));
-                d.fill(c.x + 1.0, y, 3.0, row_h(), hex(t.accent));
+                // Righe arrotondate rientrate di 4 (src/boundary/ui/structure.rs).
+                crate::boundary::ui::structure::row_selected(d, t, c.x, c.w, y, row_h(), true);
             } else if self.tree_focus && self.tree.is_selected(&e.path) {
-                d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.surface).with_alpha(0.7));
-            } else if hovered_row == Some(row) {
-                d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.surface).with_alpha(0.5));
+                crate::boundary::ui::structure::row_selected(d, t, c.x, c.w, y, row_h(), false);
             }
             let x = c.x + 10.0 + e.depth as f32 * es(14.0);
             if e.dir {
-                d.icon(if e.expanded { "▾" } else { "▸" }, x, y + es(3.0), es(14.0), row_h(), hex(t.muted));
+                crate::boundary::ui::widgets::tree_arrow(d, Rect::new(x, y, es(14.0), row_h()), e.expanded, es(glyph::Size::Arrow.dip()), hex(t.muted));
             }
             let mut name_color = if e.dir { hex(t.fg) } else { hex(t.fg).with_alpha(0.85) };
             // Marcatori git (lettera o pallino a destra) e colore del nome.
@@ -3779,7 +3783,7 @@ impl Explorer {
                 d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.bg));
                 let x = c.x + 10.0 + cr.depth as f32 * es(14.0);
                 if cr.folder {
-                    d.icon("▸", x, y + es(3.0), es(14.0), row_h(), hex(t.muted));
+                    crate::boundary::ui::widgets::tree_arrow(d, Rect::new(x, y, es(14.0), row_h()), false, es(glyph::Size::Arrow.dip()), hex(t.muted));
                 }
                 let fx = x + es(14.0);
                 let fw = (c.x + c.w - 8.0 - fx).max(20.0);

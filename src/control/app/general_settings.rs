@@ -188,44 +188,45 @@ const TERMINAL_ADVANCED: [Setting; 7] = [
 ];
 
 const GENERAL: [Category; 9] = [
-    Category { name: "Aspetto", icon: "◐", about: "Tema, font e lingua dell'interfaccia", settings: &[S::Theme, S::Font, S::Language], advanced: &[] },
+    // Icone: glifi di Segoe Fluent Icons (`entity::style::glyph`), disegnati con `widgets::icon`.
+    Category { name: "Aspetto", icon: "\u{E790}", about: "Tema, font e lingua dell'interfaccia", settings: &[S::Theme, S::Font, S::Language], advanced: &[] },
     Category {
         name: "Dimensioni del testo",
-        icon: "A",
+        icon: "\u{E8D2}",
         about: "Grandezza di testo e icone (Ctrl+= / Ctrl+- cambiano quella dove sei)",
         settings: &[S::TerminalText, S::EditorText, S::IconScale, S::ExplorerText],
         advanced: &[],
     },
-    Category { name: "Editor", icon: "✎", about: "Apertura dei file nell'editor", settings: &[S::EditorEncoding], advanced: &[] },
-    Category { name: "Suoni", icon: "♪", about: "Avvisi sonori degli agenti (si sentono mentre scegli)", settings: &[S::SoundDone, S::SoundBlocked, S::SoundOnlyUnfocused], advanced: &[] },
+    Category { name: "Editor", icon: "\u{E70F}", about: "Apertura dei file nell'editor", settings: &[S::EditorEncoding], advanced: &[] },
+    Category { name: "Suoni", icon: "\u{E767}", about: "Avvisi sonori degli agenti (si sentono mentre scegli)", settings: &[S::SoundDone, S::SoundBlocked, S::SoundOnlyUnfocused], advanced: &[] },
     Category {
         name: "Agenti e consumo",
-        icon: "◔",
+        icon: "\u{E9D9}",
         about: "Barra del consumo e piani degli abbonamenti",
         settings: &[S::UsageBar, S::ClaudePlan, S::CodexPlan],
         advanced: &[],
     },
     Category {
         name: INTEGRATIONS,
-        icon: "⇄",
+        icon: "\u{E8AB}",
         about: "Controlla e ripara il collegamento con gli agenti (Claude Code, Codex)",
         settings: &[],
         advanced: &[],
     },
     Category {
         name: "Terminali e finestre",
-        icon: "▤",
+        icon: "\u{E8A9}",
         about: "Terminali affiancati, storico e comandi di shell e agenti",
         settings: &[S::MaxPanes],
         advanced: &TERMINAL_ADVANCED,
     },
-    Category { name: "Link e browser", icon: "↗", about: "Dove si aprono i link cliccati nei terminali", settings: &[S::LinkRouting], advanced: &[] },
-    Category { name: "Sistema", icon: "⚙", about: "Aggiornamenti e suggerimenti di Spritzer", settings: &[S::UpdateCheck, S::Hints, S::HintsReset], advanced: &[] },
+    Category { name: "Link e browser", icon: "\u{E774}", about: "Dove si aprono i link cliccati nei terminali", settings: &[S::LinkRouting], advanced: &[] },
+    Category { name: "Sistema", icon: "\u{E713}", about: "Aggiornamenti e suggerimenti di Spritzer", settings: &[S::UpdateCheck, S::Hints, S::HintsReset], advanced: &[] },
 ];
 
 const SANDBOX: [Category; 1] = [Category {
     name: "Sandbox",
-    icon: "▣",
+    icon: "\u{E72E}",
     about: "Macchina Linux isolata: valgono per le nuove sandbox",
     settings: &[S::SbMemory, S::SbCpu, S::SbNetwork, S::SbMount, S::SbWritable],
     advanced: &[],

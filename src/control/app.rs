@@ -15,7 +15,6 @@ use crate::boundary::ui::menu::OpenMenu;
 use crate::control::input::{Event, Handler, Mods, Reply, Wake};
 use crate::control::pty::Inbox;
 use crate::control::workspace::{self, Tab};
-use crate::entity::chrome::{TAB_CLOSE_W, tab_close_rect};
 use crate::entity::config::Config;
 use crate::entity::keymap::Keymap;
 use crate::entity::layout::PaneId;
@@ -27,6 +26,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod browser_panel;
+mod anim_glue;
 mod drop_glue;
 mod conn_editor;
 mod env_glue;
@@ -53,6 +53,7 @@ mod subagent_glue;
 mod symbol_glue;
 mod text_finder_glue;
 mod tools_glue;
+mod titlebar;
 mod tooltip;
 mod update_glue;
 mod ws_settings;
@@ -94,12 +95,15 @@ const FS_TIMER: usize = 0x5F53;
 const FS_DELAY_MS: u32 = 250;
 /// Timer del lampeggio del cursore disegnato (src/boundary/ui/blink.rs).
 const BLINK_TIMER: usize = 0x5F42;
-const STATUS_H: f32 = 22.0;
-const TAB_H: f32 = 28.0;
-/// Altezza della riga «WORKSPACE» (etichetta e pulsante «/») in cima alla colonna sinistra.
-const WS_LABEL_H: f32 = 30.0;
+/// Barra di stato (24, src/entity/style.rs).
+const STATUS_H: f32 = crate::entity::style::STATUS_H;
+/// Barra del titolo unica in alto (36, src/entity/style.rs): tab dei terminali, pulsanti e
+/// controlli della finestra (src/control/app/titlebar.rs).
+const TAB_H: f32 = crate::entity::style::TITLE_H;
+/// Altezza della riga «Workspace» (etichetta e pulsante «/») in cima alla colonna sinistra.
+const WS_LABEL_H: f32 = crate::entity::style::SECTION_H;
 /// Altezza del selettore del workspace (sotto l'etichetta).
-const WS_SEL_H: f32 = 36.0;
+const WS_SEL_H: f32 = crate::entity::style::WS_SEL_H;
 /// Larghezza dei pulsanti «+» (riga WORKSPACE) e «×» (selettore del workspace).
 const WS_BTN_W: f32 = 24.0;
 /// Caratteri al massimo nell'etichetta di una tab (nome del terminale).
@@ -108,22 +112,18 @@ const TAB_NAME_MAX: usize = 28;
 const BROWSER_GAP: f32 = 4.0;
 /// Larghezza minima del pannello browser e dei terminali accanto (DIP).
 const BROWSER_MIN_W: f32 = 320.0;
-/// Larghezza dei pulsanti `+` e `▾` dopo l'ultima tab.
-const PLUS_W: f32 = 24.0;
 /// Dimensione minima (colonne × righe) di un terminale nuovo nella pagina: se lo split la
 /// darebbe più piccola, il terminale va in una tab.
 const MIN_NEW_COLS: f32 = 40.0;
 const MIN_NEW_ROWS: f32 = 8.0;
 /// Pulsante «» N» alla fine della barra delle tab quando i terminali non ci stanno tutti.
 const MORE_W: f32 = 44.0;
-/// Spazio fra due tab.
-const TAB_GAP: f32 = 4.0;
 /// Caratteri al massimo nell'etichetta di una piccola tab del riquadro in background.
 const DECK_NAME_MAX: usize = 16;
-const MENU_W: f32 = 20.0;
-const GAP: f32 = 1.0;
+/// Spazio fra i pane (colore `canvas`, src/entity/style.rs): è anche la presa dei divisori.
+const GAP: f32 = crate::entity::style::PANE_GAP;
 /// Mezza larghezza (DIP) della zona sensibile dei divisori fra pane, oltre al gap visivo.
-const DIVIDER_SLOP: f32 = 3.0;
+const DIVIDER_SLOP: f32 = 2.0;
 /// Lato minimo (DIP) di un pane durante il trascinamento di un divisore.
 const MIN_PANE_DIP: f32 = 60.0;
 /// Griglia con cui parte un processo, prima che `relayout` gli dia quella del pane.
@@ -179,6 +179,10 @@ struct App {
     header_hover: Option<(PaneId, HeaderBtn)>,
     /// «×» della tab di un terminale (barra in alto) sotto il puntatore.
     tab_close_hover: Option<PaneId>,
+    /// Tab di un terminale (barra in alto) sotto il puntatore.
+    tab_hover: Option<PaneId>,
+    /// Pulsante della barra del titolo sotto il puntatore (src/control/app/titlebar.rs).
+    title_hover: Option<titlebar::TitleBtn>,
     /// Mappa riga del popup → indice della tab (i segnaposto non compaiono).
     ws_picker_map: Vec<usize>,
     panes: HashMap<PaneId, PaneState>,
@@ -282,6 +286,9 @@ struct App {
     sql_mon_ms: Option<u32>,
     /// Periodo del timer del lampeggio del cursore (`None` = fermo).
     blink_ms: Option<u32>,
+    /// Micro-animazioni (#104): tracce attive, impostazione di Windows e timer dei fotogrammi.
+    pub(super) anim: anim_glue::AppAnim,
+    pub(super) anim_timer_on: bool,
     /// Schermata di primo avvio (src/boundary/ui/welcome.rs, src/control/app/welcome_glue.rs).
     welcome: crate::boundary::ui::welcome::Welcome,
     /// Foglio delle scorciatoie aperto (src/boundary/ui/shortcuts.rs, src/control/app/shortcuts_glue.rs).
@@ -305,9 +312,11 @@ impl Handler for App {
         }
         let paint = matches!(ev, Event::Paint);
         let reply = self.handle_ev(ev);
-        // Dopo un disegno si sa se qualche campo ha il suo cursore con il focus: il timer segue.
+        // Dopo un disegno si sa se qualche campo ha il suo cursore con il focus e se qualche
+        // micro-animazione è ancora in corso: i timer seguono.
         if paint {
             self.sync_blink_timer();
+            self.sync_anim_timer();
         }
         reply
     }
@@ -378,6 +387,7 @@ impl App {
             Event::MouseLeave => self.on_mouse_leave(),
             Event::MouseDown { button, x, y, double, .. } => self.on_mouse_down_event(button, x, y, double),
             Event::QueryCursor { x, y } => self.on_query_cursor(x, y),
+            Event::SettingsChanged => self.on_settings_changed(),
             Event::Close => self.on_close(),
             // Spostamento della finestra principale: comportamento del sistema (le zone di
             // rilascio valgono per le finestre staccate, dock_glue.rs).
@@ -481,6 +491,7 @@ impl App {
             selection::SEL_TIMER => self.selection_tick(),
             tooltip::TIP_TIMER => self.tooltip_timer(),
             file_finder_glue::TEXT_TIMER => self.ff_text_timer(),
+            anim_glue::ANIM_TIMER => self.anim_tick(),
             _ => return Reply::Default,
         }
         Reply::Handled
@@ -513,6 +524,8 @@ impl App {
     fn on_resize(&mut self, w: u32, h: u32) -> Reply {
         self.tooltip_hide(false);
         self.renderer.resize(w, h);
+        // Il layout non si anima (#104): l'indicatore della tab attiva salta alla nuova posizione.
+        self.anim.snap_layout();
         self.relayout();
         Reply::Handled
     }
@@ -520,6 +533,7 @@ impl App {
     fn on_dpi_changed(&mut self, dpi: f32) -> Reply {
         self.tooltip_hide(false);
         let _ = self.renderer.set_dpi(dpi);
+        self.anim.snap_layout();
         self.relayout();
         Reply::Handled
     }

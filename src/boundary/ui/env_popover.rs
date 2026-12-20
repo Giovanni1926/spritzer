@@ -17,6 +17,9 @@
 
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::form::LineEdit;
+use crate::boundary::ui::widgets;
+use crate::entity::style;
+use crate::entity::style::glyph::{self, Size, Zone};
 use crate::entity::agent_env::EnvVar;
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::Rect;
@@ -339,8 +342,9 @@ fn dots(n: usize) -> String {
 }
 
 fn button(d: &mut Draw, t: &Theme, r: Rect, label: &str, hover: bool, accent: bool) {
-    d.fill(r.x, r.y, r.w, r.h, hex(if hover { t.surface } else { t.bg }));
-    d.outline(r.x, r.y, r.w, r.h, hex(if accent { t.warn } else { t.surface }), 1.0);
+    let o = widgets::tones(t);
+    d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(if hover { o.hover_raised } else { o.raised }));
+    d.outline_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(if accent { t.warn } else { o.border_strong }), 1.0);
     d.ui_text(label, r.x + 10.0, r.y + 3.0, r.w - 10.0, r.h, hex(if accent { t.warn } else { t.fg }));
 }
 
@@ -368,8 +372,9 @@ fn eye(d: &mut Draw, t: &Theme, cx: f32, cy: f32, open: bool, hover: bool) {
 
 /// Campo di testo con il caret (se ha il fuoco) e lo scorrimento del [`LineEdit`].
 fn text_field(d: &mut Draw, t: &Theme, r: Rect, shown: &str, edit: Option<&LineEdit>, fg: u32, placeholder: &str) {
-    d.fill(r.x, r.y, r.w, r.h, hex(t.base));
-    d.outline(r.x, r.y, r.w, r.h, hex(if edit.is_some() { t.accent } else { t.surface }), 1.0);
+    let o = widgets::tones(t);
+    d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.pane));
+    d.outline_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(if edit.is_some() { t.accent } else { o.border_strong }), 1.0);
     d.push_clip(r.x + 1.0, r.y, (r.w - 2.0).max(0.0), r.h);
     let scroll = edit.map_or(0.0, |e| e.scroll);
     let tx = r.x + 5.0 - scroll;
@@ -414,40 +419,39 @@ fn masked_edit(e: &LineEdit) -> LineEdit {
 
 pub fn draw(d: &mut Draw, t: &Theme, p: &Popover, v: &View, l: &Layout) {
     let r = l.rect;
-    d.fill(r.x + 3.0, r.y + 3.0, r.w, r.h, hex(t.base).with_alpha(0.5));
-    d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-    d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+    let o = widgets::tones(t);
+    // Popover: raggio 6, `raised` con bordo `borderStrong`, ombra dei popup (#101).
+    widgets::surface(d, t, r, style::Surface::Popup);
     let ix = r.x + PAD;
     let hover = p.hover;
     // Titolo e ✕.
     d.ui_text(tr("Variabili d'ambiente degli agenti"), ix, r.y + 8.0, W - 60.0, 20.0, hex(t.fg));
-    d.ui_text("?", l.help.x + 9.0, l.help.y + 2.0, 20.0, 20.0, hex(if hover == Some(Hit::Help) { t.fg } else { t.muted }));
-    d.icon("✕", l.close.x + 6.0, l.close.y + 2.0, 20.0, 20.0, hex(if hover == Some(Hit::Close) { t.err } else { t.muted }));
+    widgets::icon_button(d, t, l.help, glyph::HELP, Size::Column, Zone::Raised, hover == Some(Hit::Help), hex(if hover == Some(Hit::Help) { t.fg } else { t.muted }));
+    widgets::close_glyph(d, t, l.close, Zone::Raised, hover == Some(Hit::Close));
     // Profilo.
     d.ui_text(tr("Profilo"), ix, l.profile.y + 3.0, 60.0, 20.0, hex(t.muted));
     let pr = l.profile;
-    d.fill(pr.x, pr.y, pr.w, pr.h, hex(if hover == Some(Hit::Profile) { t.surface } else { t.base }));
-    d.outline(pr.x, pr.y, pr.w, pr.h, hex(t.surface), 1.0);
+    widgets::field_box(d, t, pr, widgets::FieldLook { hover: hover == Some(Hit::Profile), ..Default::default() });
     let pname = v.profile.unwrap_or(tr("nessuno (solo comuni)"));
     d.push_clip(pr.x, pr.y, pr.w - 20.0, pr.h);
     d.ui_text(pname, pr.x + 8.0, pr.y + 3.0, pr.w - 28.0, pr.h, hex(if v.profile.is_some() { t.fg } else { t.muted }));
     d.pop_clip();
-    d.icon("▾", pr.x + pr.w - 18.0, pr.y + 3.0, 16.0, pr.h, hex(t.muted));
+    widgets::chevron(d, style::drop_zone(pr), hex(t.muted));
     // Intestazioni delle colonne (nello stato vuoto c'è il riquadro con l'esempio).
     if l.empty.is_none() {
         let hy = r.y + TITLE_H + PROFILE_H;
         for (label, c) in [("NOME", NAME), ("VALORE", VALUE), ("AGENTE", TARGET), ("SEGRETO", SECRET), ("ATTIVA", ENABLED)] {
             d.text_pt(tr(label), ix + c.0 + 2.0, hy + 3.0, c.1 + 10.0, COLS_H, hex(t.muted), 7.5, true, false);
         }
-        d.fill(ix, hy + COLS_H - 1.0, W - 2.0 * PAD, 1.0, hex(t.surface));
+        d.fill(ix, hy + COLS_H - 1.0, W - 2.0 * PAD, 1.0, hex(o.border));
     }
     if let Some(er) = l.empty {
         d.ui_text(tr("Variabili passate solo agli agenti, non alle shell."), er.x + 2.0, er.y + 8.0, er.w - 4.0, 20.0, hex(t.fg));
         if let Some(ex) = l.example {
             let over = hover == Some(Hit::Example);
             d.ui_text(tr("Esempio:"), er.x + 2.0, ex.y + 3.0, er.w, 20.0, hex(t.muted));
-            d.fill_round(ex.x, ex.y, ex.w, ex.h, 4.0, hex(if over { t.surface } else { t.base }));
-            d.outline(ex.x, ex.y, ex.w, ex.h, hex(if over { t.accent } else { t.surface }), 1.0);
+            d.fill_round(ex.x, ex.y, ex.w, ex.h, 4.0, hex(if over { o.hover_raised } else { o.pane }));
+            d.outline_round(ex.x, ex.y, ex.w, ex.h, 4.0, hex(if over { t.accent } else { o.border_strong }), 1.0);
             d.ui_text(tr(EXAMPLE_TEXT), ex.x + 8.0, ex.y + 3.0, ex.w - 16.0, 20.0, hex(if over { t.fg } else { t.accent }));
         }
     }
@@ -468,10 +472,8 @@ pub fn draw(d: &mut Draw, t: &Theme, p: &Popover, v: &View, l: &Layout) {
                 }
                 let over = hover == Some(Hit::Add(s));
                 let a = col(*row, REMOVE);
-                if over {
-                    d.fill(a.x - 2.0, a.y, a.w + 4.0, a.h, hex(t.surface));
-                }
-                d.icon("+", a.x + 3.0, row.y + 3.0, a.w, ROW_H, hex(if over { t.fg } else { t.accent }));
+                let a = Rect::new(a.x - 2.0, a.y, a.w + 4.0, a.h);
+                widgets::icon_button(d, t, a, glyph::ADD, Size::Column, Zone::Raised, over, hex(if over { t.fg } else { t.accent }));
             }
             Entry::Var(s, i) => {
                 let Some(var) = v.list(s).get(i) else { continue };
@@ -502,14 +504,14 @@ pub fn draw(d: &mut Draw, t: &Theme, p: &Popover, v: &View, l: &Layout) {
                 // Agente.
                 let tg = col(*row, TARGET);
                 if hover == Some(Hit::Target(s, i)) {
-                    d.fill(tg.x, tg.y, tg.w, tg.h, hex(t.surface));
+                    d.fill_round(tg.x, tg.y, tg.w, tg.h, style::RADIUS_CONTROL, hex(o.hover_raised));
                 }
                 d.ui_text(tr(var.target.label()), tg.x + 6.0, tg.y + 1.0, tg.w - 6.0, tg.h, hex(if var.target == crate::entity::agent_env::Target::All { t.muted } else { t.accent }));
                 checkbox(d, t, col(*row, SECRET), var.secret, true);
                 checkbox(d, t, col(*row, ENABLED), var.enabled, !var.broken);
                 let x = col(*row, REMOVE);
                 let over = hover == Some(Hit::Remove(s, i));
-                d.icon("×", x.x + 3.0, row.y + 3.0, x.w, ROW_H, hex(if over { t.err } else { t.muted }));
+                widgets::close_glyph(d, t, Rect::new(x.x, row.y, x.w, ROW_H), Zone::Raised, over);
             }
         }
     }
@@ -520,11 +522,11 @@ pub fn draw(d: &mut Draw, t: &Theme, p: &Popover, v: &View, l: &Layout) {
         let h = l.rows.len() as f32 * ROW_H;
         let th = (h * l.rows.len() as f32 / total as f32).max(12.0);
         let ty = top + (h - th) * (p.scroll as f32 / (total - l.rows.len()) as f32).min(1.0);
-        d.fill(r.x + r.w - 5.0, ty, 3.0, th, hex(t.surface));
+        d.fill_round(r.x + r.w - 5.0, ty, 3.0, th, 1.5, hex(o.border_strong));
     }
     // Riga stile IntelliJ.
     let sep = l.line.y - 10.0;
-    d.fill(ix, sep, W - 2.0 * PAD, 1.0, hex(t.surface));
+    d.fill(ix, sep, W - 2.0 * PAD, 1.0, hex(o.border));
     d.ui_text(tr("Riga"), ix, l.line.y + 3.0, 44.0, 20.0, hex(t.muted));
     let focus_line = p.focus == Focus::Line;
     text_field(d, t, l.line, &p.line.text, focus_line.then_some(&p.line), t.fg, tr("NOME=valore;ALTRO=valore  (Invio per dividere in righe)"));
