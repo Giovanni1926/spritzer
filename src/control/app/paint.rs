@@ -12,7 +12,7 @@ use super::ime::Composition;
 use super::links::LinkHover;
 use super::symbol_glue::SymbolUi;
 use super::text_finder_glue::TextFinderUi;
-use super::{App, GAP, MENU_W, PLUS_W, PaneState, SETTINGS_PAGES, SETTINGS_PAGE_WORKSPACE, STATUS_H, TAB_H, WS_BTN_W, browser_panel, conn_editor, drop_glue, finder_hooks, pane_drag, index_glue, index_queue_glue, search, selection, ssh_upload, update_glue};
+use super::{App, GAP, MENU_W, PLUS_W, PaneState, SETTINGS_PAGE_WORKSPACE, STATUS_H, TAB_H, WS_BTN_W, browser_panel, conn_editor, drop_glue, finder_hooks, pane_drag, index_glue, index_queue_glue, search, selection, ssh_upload, update_glue};
 use crate::boundary::platform::browser;
 use crate::boundary::platform::gfx::{Draw, hex, rgb};
 use crate::boundary::system::usage;
@@ -732,25 +732,10 @@ fn draw_panels(d: &mut Draw, t: &Theme, v: &Panels) {
         crate::boundary::ui::subagent_panel::draw(d, t, v, client_w, client_h);
     }
 
-    // Pannello impostazioni.
+    // Pannello impostazioni (src/control/app/settings_glue.rs).
     if let Some(r) = &v.settings {
-        let mut veil = hex(t.base);
-        veil.a = 0.6;
-        d.fill(0.0, 0.0, client_w, client_h, veil);
-        d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-        d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
-        d.ui_text(&v.settings_title, r.x + 20.0, r.y + 18.0, r.w - 70.0, 24.0, hex(t.fg));
-        d.icon("✕", r.x + r.w - 32.0, r.y + 16.0, 20.0, 24.0, hex(t.muted));
-        d.fill(r.x + 20.0, r.y + 46.0, r.w - 40.0, 1.0, hex(t.surface));
-        if let Some((page, tabs)) = &v.settings_tabs {
-            for (i, tab) in tabs.iter().enumerate() {
-                let on = i == *page;
-                if on {
-                    d.fill(tab.x, tab.y + tab.h + 2.0, tab.w, 2.0, hex(t.accent));
-                }
-                d.ui_text(SETTINGS_PAGES[i], tab.x + 12.0, tab.y + 6.0, tab.w, 20.0, hex(if on { t.fg } else { t.muted }));
-            }
-        }
+        let tabs = v.settings_tabs.as_ref().map(|(page, tabs)| (*page, tabs.as_slice()));
+        super::settings_glue::draw_frame(d, t, *r, (client_w, client_h), &v.settings_title, tabs);
     }
     if let (Some(v), Some(_)) = (&v.settings_view, &v.settings) {
         conn_editor::draw(d, t, v);

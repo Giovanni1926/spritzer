@@ -32,6 +32,8 @@ use crate::boundary::ui::conn_list::{self, ListAct, ListLayout, ListState, Row};
 use crate::boundary::ui::form::{self, Act, FormState, Id, Item, Kind, Layout, Part};
 use crate::boundary::ui::header::CursorKind;
 use crate::boundary::ui::menu::{Menu, MenuItem};
+use crate::boundary::ui::widgets;
+use crate::entity::style;
 use crate::entity::guide::{self, HELP_BUTTON_ID, Topic};
 use crate::entity::i18n::{self, fill, tr};
 use crate::entity::layout::Rect;
@@ -148,13 +150,17 @@ pub(super) struct ConnView {
 }
 
 /// Aree della scheda nel pannello `r`: elenco, modulo, piè di pagina.
+/// Sotto il titolo da 48 e sopra il piede da 48 (src/entity/style.rs): elenco dal bordo sinistro
+/// (rientra di 12 da sé), filo `border` verticale, modulo fino al bordo destro; il piede ha il
+/// testo a 20 DIP dai bordi.
 fn areas(r: Rect) -> (Rect, Rect, Rect) {
-    let top = r.y + 54.0;
-    let bottom = r.y + r.h - 46.0;
-    let lw = (r.w * 0.3).clamp(200.0, 290.0);
-    let list = Rect::new(r.x + 8.0, top, lw, bottom - top);
-    let form = Rect::new(r.x + lw + 16.0, top, r.w - lw - 20.0, bottom - top);
-    (list, form, Rect::new(r.x + 20.0, bottom + 6.0, r.w - 40.0, 40.0))
+    let top = r.y + style::PANEL_TITLE_H;
+    let bottom = r.y + r.h - style::PANEL_FOOTER_H;
+    let lw = (r.w * 0.3).clamp(200.0, 290.0) + 2.0 * style::PANEL_PAD_COLUMN;
+    let list = Rect::new(r.x, top, lw, bottom - top);
+    let form = Rect::new(r.x + lw + 1.0, top, (r.w - lw - 2.0).max(0.0), bottom - top);
+    let pad = style::PANEL_PAD_TITLE;
+    (list, form, Rect::new(r.x + pad, bottom + 6.0, (r.w - 2.0 * pad).max(0.0), 36.0))
 }
 
 impl App {
@@ -727,7 +733,7 @@ impl App {
             form_lay,
             form: ui.form.clone(),
             in_form: ui.in_form,
-            sep: Rect::new(lr.x + lr.w + 4.0, lr.y, 1.0, lr.h),
+            sep: Rect::new(lr.x + lr.w, lr.y, 1.0, lr.h),
             footer,
             hint,
             note,
@@ -738,10 +744,12 @@ impl App {
 /// Disegna la scheda nel pannello.
 pub(super) fn draw(d: &mut Draw, t: &Theme, v: &ConnView) {
     conn_list::draw(d, t, &v.rows, &v.list, &v.list_lay, !v.in_form, v.can_edit, v.texts, v.empty.as_ref());
-    d.fill(v.sep.x, v.sep.y, v.sep.w, v.sep.h, hex(t.surface));
+    widgets::rule(d, t, v.sep.x, v.sep.y, v.sep.w, v.sep.h);
     form::draw(d, t, &v.items, &v.form, &v.form_lay, v.in_form);
+    // Piede: filo `border` sopra, lungo tutto il pannello, e due righe di suggerimenti.
     let f = v.footer;
-    d.fill(f.x - 12.0, f.y - 6.0, f.w + 24.0, 1.0, hex(t.surface));
+    let pad = style::PANEL_PAD_TITLE;
+    widgets::rule(d, t, f.x - pad + 1.0, f.y - 6.0, f.w + 2.0 * pad - 2.0, 1.0);
     d.ui_text(v.hint, f.x, f.y, f.w, 18.0, hex(t.muted));
     d.ui_text(v.note, f.x, f.y + 18.0, f.w, 18.0, hex(t.muted));
 }
@@ -796,5 +804,10 @@ mod tests {
         assert!(l.x + l.w < f.x);
         assert!(f.x + f.w <= 1000.0);
         assert!(foot.y >= l.y + l.h);
+        // Titolo e piede da 48; testo del piede a 20 DIP dai bordi.
+        assert_eq!(l.y, style::PANEL_TITLE_H);
+        assert_eq!(l.y + l.h, 700.0 - style::PANEL_FOOTER_H);
+        assert_eq!((foot.x, foot.x + foot.w), (style::PANEL_PAD_TITLE, 1000.0 - style::PANEL_PAD_TITLE));
+        assert!(foot.y + foot.h <= 700.0);
     }
 }

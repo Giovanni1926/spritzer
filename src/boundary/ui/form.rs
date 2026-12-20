@@ -30,7 +30,9 @@ use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, Font, hex};
 use super::scrollbar::{Bar, Hit};
 use crate::entity::i18n::tr;
+use super::widgets::{self, FieldLook};
 use crate::entity::layout::Rect;
+use crate::entity::style;
 use crate::entity::theme::Theme;
 
 /// Identificatore di un campo o di un pulsante, scelto dal chiamante.
@@ -374,14 +376,8 @@ impl Field {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Style {
-    Normal,
-    /// Azione principale (sfondo accento).
-    Primary,
-    /// Azione distruttiva (testo rosso).
-    Danger,
-}
+/// Aspetto e disegno dei pulsanti: comuni a tutti i pannelli (src/boundary/ui/widgets.rs).
+pub use super::widgets::{Style, draw_button};
 
 #[derive(Clone, Debug)]
 pub struct Button {
@@ -564,17 +560,19 @@ pub enum Part {
     Section(usize),
 }
 
-pub const INPUT_H: f32 = 28.0;
+// Misure dello stile condiviso (src/entity/style.rs): campi e pulsanti da 28, titolo da 48,
+// contenuto rientrato di 24.
+pub const INPUT_H: f32 = style::INPUT_H;
 const SUB_H: f32 = 18.0;
 const GAP: f32 = 10.0;
 const SECTION_H: f32 = 40.0;
-const BTN_H: f32 = 30.0;
+const BTN_H: f32 = style::BUTTON_H;
 const LINE_H: f32 = 19.0;
-const TITLE_H: f32 = 50.0;
+const TITLE_H: f32 = style::PANEL_TITLE_H;
 /// Lato dell'icona «?» del titolo.
 const HELP_W: f32 = 24.0;
-const DROP_W: f32 = 26.0;
-const PAD: f32 = 18.0;
+const DROP_W: f32 = style::DROP_W;
+const PAD: f32 = style::PANEL_PAD_CONTENT;
 
 /// Geometria del modulo nell'area `view`, già spostata dello scorrimento.
 #[derive(Clone, Debug, Default)]
@@ -662,7 +660,7 @@ pub fn layout(items: &[Item], view: Rect, scroll: f32, measure: &dyn Fn(&str) ->
     let input_x = x + label_w;
     let input_w = (w - label_w).max(80.0);
     let mut lay = Layout { view, input_x, ..Default::default() };
-    let mut y = view.y + 12.0 - scroll;
+    let mut y = view.y + style::SP_16 - scroll;
     let top = y;
     let hidden = hidden_flags(items);
     for (k, it) in items.iter().enumerate() {
@@ -1210,34 +1208,35 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
                     x += 20.0;
                 }
                 let mark = hex(t.warn).with_alpha(0.4);
-                draw_marked_words(d, text, &st.highlight, x, r.y + 2.0, r.w - (x - r.x), 22.0, hex(t.fg), mark);
-                draw_marked_words(d, sub, &st.highlight, r.x, r.y + 22.0, r.w, 20.0, hex(t.muted), mark);
+                // Titolo 14 DIP Semibold, riassunto sotto nel corpo `muted`.
+                draw_marked_words(d, text, &st.highlight, x, r.y + 2.0, r.w - (x - r.x), 22.0, hex(t.fg), mark, true);
+                draw_marked_words(d, sub, &st.highlight, r.x, r.y + 24.0, r.w, 20.0, hex(t.muted), mark, false);
             }
             Item::Help { id } => {
                 if let Some(br) = lay.rect(Part::Button(*id)) {
                     let over = hover == Some(Part::Button(*id));
                     if over {
-                        d.fill_round(br.x, br.y, br.w, br.h, 4.0, hex(t.surface));
+                        d.fill_round(br.x, br.y, br.w, br.h, style::RADIUS_CONTROL, hex(widgets::tones(t).hover_raised));
                     }
                     d.ui_text("?", br.x + 8.0, br.y + 2.0, br.w, br.h, hex(if over { t.fg } else { t.muted }));
                 }
             }
             Item::Section(sec) => {
-                let label = tr_upper(&sec.title);
-                let lw = d.r.ui_text_width(&label);
-                let (tx, line_x) = if sec.collapsible_section() {
+                // Etichetta 11 DIP Semibold maiuscola con il filo `border` fino al bordo.
+                let tx = if sec.collapsible_section() {
                     let over = hover == Some(Part::Section(k));
                     if over {
-                        d.fill_round(r.x, r.y + 10.0, r.w, 24.0, 4.0, hex(t.surface).with_alpha(0.5));
+                        d.fill_round(r.x, r.y + 10.0, r.w, 24.0, style::RADIUS_CONTROL, hex(widgets::tones(t).hover_raised));
                     }
                     let arrow = if sec.is_open() { "▾" } else { "▸" };
                     d.ui_text(arrow, r.x, r.y + 14.0, 16.0, 20.0, hex(if over { t.fg } else { t.accent }));
-                    (r.x + 16.0, r.x + 16.0 + lw + 10.0)
+                    r.x + 16.0
                 } else {
-                    (r.x, r.x + lw + 10.0)
+                    r.x
                 };
-                d.ui_text(&label, tx, r.y + 14.0, r.w - (tx - r.x), 20.0, hex(t.accent));
-                d.fill(line_x, r.y + 24.0, (r.x + r.w - line_x).max(0.0), 1.0, hex(t.surface));
+                let lw = widgets::section_label(d, &sec.title, tx, r.y + 16.0, r.w - (tx - r.x), 18.0, hex(t.accent));
+                let line_x = tx + lw + 10.0;
+                widgets::rule(d, t, line_x, r.y + 24.0, (r.x + r.w - line_x).max(0.0), 1.0);
             }
             Item::Field(f) => draw_field(d, t, f, st, lay, r, hover, focus, edit_error.as_deref()),
             Item::Buttons(bs) => {
@@ -1272,8 +1271,9 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
                 }
                 let lines = &lay.lines[k];
                 let bh = lines.len() as f32 * LINE_H + 12.0;
-                d.fill_round(r.x, r.y + 28.0, r.w, bh, 4.0, hex(t.bg));
-                d.outline(r.x, r.y + 28.0, r.w, bh, hex(t.surface), 1.0);
+                let o = widgets::tones(t);
+                d.fill_round(r.x, r.y + 28.0, r.w, bh, style::RADIUS_CONTROL, hex(o.pane));
+                d.outline_round(r.x, r.y + 28.0, r.w, bh, style::RADIUS_CONTROL, hex(o.border_strong), 1.0);
                 for (i, line) in lines.iter().enumerate() {
                     d.text(line, r.x + 10.0, r.y + 34.0 + i as f32 * LINE_H, r.w - 20.0, LINE_H, hex(t.fg), Font::Ui);
                 }
@@ -1287,24 +1287,25 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
     }
 }
 
-/// Titolo di sezione in maiuscolo (dopo la traduzione).
-fn tr_upper(s: &str) -> String {
-    crate::entity::i18n::tr_str(s).to_uppercase()
-}
-
-/// Testo nel font dell'interfaccia con le parole della ricerca evidenziate dietro.
+/// Testo con le parole della ricerca evidenziate dietro: nel corpo dell'interfaccia o, con
+/// `title`, 14 DIP Semibold (titolo del modulo).
 #[allow(clippy::too_many_arguments)]
-fn draw_marked_words(d: &mut Draw, text: &str, query: &str, x: f32, y: f32, w: f32, h: f32, fg: crate::boundary::platform::gfx::Color, mark: crate::boundary::platform::gfx::Color) {
+fn draw_marked_words(d: &mut Draw, text: &str, query: &str, x: f32, y: f32, w: f32, h: f32, fg: crate::boundary::platform::gfx::Color, mark: crate::boundary::platform::gfx::Color, title: bool) {
+    let measure = |d: &Draw, s: &str| if title { d.r.ui_text_width_as(s, style::FONT_TITLE, true) } else { d.r.ui_text_width(s) };
     if !query.trim().is_empty() {
         for (a, b) in crate::entity::text::mark::spans(text, query) {
-            let x0 = x + d.r.ui_text_width(&text[..a]);
-            let x1 = x + d.r.ui_text_width(&text[..b]);
+            let x0 = x + measure(d, &text[..a]);
+            let x1 = x + measure(d, &text[..b]);
             if x0 < x + w {
                 d.fill(x0, y, (x1 - x0).min(x + w - x0), h, mark);
             }
         }
     }
-    d.text(text, x, y, w, h, fg, Font::Ui);
+    if title {
+        d.text_as(text, x, y, w, h, fg, style::FONT_TITLE, true);
+    } else {
+        d.text(text, x, y, w, h, fg, Font::Ui);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1314,35 +1315,17 @@ fn draw_field(d: &mut Draw, t: &Theme, f: &Field, st: &FormState, lay: &Layout, 
     let editing = st.edit.as_ref().filter(|e| e.id == f.id);
     let mark = hex(t.warn).with_alpha(0.4);
     let label = crate::entity::i18n::tr_str(&f.label);
-    draw_marked_words(d, label, &st.highlight, r.x, b.y + (INPUT_H - 18.0) / 2.0, lay.input_x - r.x - 12.0, 20.0, hex(if focused { t.fg } else { t.muted }), mark);
+    draw_marked_words(d, label, &st.highlight, r.x, b.y + (INPUT_H - 18.0) / 2.0, lay.input_x - r.x - 12.0, 20.0, hex(if focused { t.fg } else { t.muted }), mark, false);
     let hov = hover == Some(Part::Input(f.id)) || hover == Some(Part::Drop(f.id));
     let ty = b.y + (INPUT_H - 18.0) / 2.0;
     if f.kind == Kind::Toggle {
-        // Interruttore: pista arrotondata con il pallino a destra quando è acceso.
+        // Interruttore 36×18 centrato nella riga, «Sì»/«No» accanto.
         let on = f.on();
-        let (sx, sy) = (b.x, b.y + 5.0);
-        d.fill_round(sx, sy, 38.0, 18.0, 9.0, hex(if on { t.accent } else { t.surface }));
-        let kx = if on { sx + 22.0 } else { sx + 2.0 };
-        d.fill_round(kx, sy + 2.0, 14.0, 14.0, 7.0, hex(if on { t.bg } else { t.muted }));
-        if focused {
-            d.outline(sx - 3.0, sy - 3.0, 44.0, 24.0, hex(t.accent), 1.5);
-        } else if hov {
-            d.outline(sx - 3.0, sy - 3.0, 44.0, 24.0, hex(t.muted).with_alpha(0.5), 1.0);
-        }
-        d.ui_text(if on { "Sì" } else { "No" }, sx + 48.0, ty, 60.0, 20.0, hex(t.fg));
+        widgets::switch(d, t, b.x, style::center_y(b.y, INPUT_H, style::SWITCH_H), on, focused, hov);
+        d.ui_text(if on { "Sì" } else { "No" }, b.x + style::SWITCH_W + style::SWITCH_LABEL_GAP, ty, 60.0, 20.0, hex(t.fg));
     } else {
         let error = editing.and(edit_error).is_some();
-        d.fill_round(b.x, b.y, b.w, b.h, 4.0, hex(t.bg));
-        let border = if error {
-            hex(t.err)
-        } else if focused || editing.is_some() {
-            hex(t.accent)
-        } else if hov {
-            hex(t.muted)
-        } else {
-            hex(t.surface)
-        };
-        d.outline(b.x, b.y, b.w, b.h, border, if focused || error { 1.5 } else { 1.0 });
+        widgets::field_box(d, t, b, FieldLook { focused: focused || editing.is_some(), hover: hov, error });
         let drop_w = if f.kind.has_drop() { DROP_W } else { 0.0 };
         let mut tx = b.x + 8.0;
         if let Some(c) = f.swatch {
@@ -1372,11 +1355,9 @@ fn draw_field(d: &mut Draw, t: &Theme, f: &Field, st: &FormState, lay: &Layout, 
         }
         d.pop_clip();
         if f.kind.has_drop() {
+            // Elenco a discesa: `ChevronDown` da 10 DIP, `accent` sotto il mouse o col focus.
             let dh = hover == Some(Part::Drop(f.id)) || (f.kind == Kind::Choice && hov);
-            if f.kind != Kind::Choice {
-                d.fill(b.x + b.w - DROP_W, b.y + 5.0, 1.0, b.h - 10.0, hex(t.surface));
-            }
-            d.ui_text("▾", b.x + b.w - DROP_W + 8.0, ty, 16.0, 20.0, hex(if dh || focused { t.accent } else { t.muted }));
+            widgets::chevron(d, Rect::new(b.x + b.w - DROP_W, b.y, DROP_W, b.h), hex(if dh || focused { t.accent } else { t.muted }));
         }
     }
     if let Some(br) = lay.rect(Part::Button(f.id + BROWSE)) {
@@ -1391,25 +1372,8 @@ fn draw_field(d: &mut Draw, t: &Theme, f: &Field, st: &FormState, lay: &Layout, 
         d.text(w, lay.input_x + 2.0, sy, sw, SUB_H, hex(t.warn), Font::Ui);
     } else if !f.help.is_empty() {
         let help = crate::entity::i18n::tr_str(&f.help);
-        draw_marked_words(d, help, &st.highlight, lay.input_x + 2.0, sy, sw, SUB_H, hex(t.muted).with_alpha(0.85), mark);
+        draw_marked_words(d, help, &st.highlight, lay.input_x + 2.0, sy, sw, SUB_H, hex(t.muted).with_alpha(0.85), mark, false);
     }
-}
-
-/// Pulsante con hover e fuoco.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_button(d: &mut Draw, t: &Theme, r: Rect, label: &str, style: Style, enabled: bool, hover: bool, focused: bool) {
-    let (bg, fg) = match style {
-        Style::Primary if enabled => (hex(t.accent).with_alpha(if hover { 1.0 } else { 0.88 }), hex(t.bg)),
-        Style::Danger if enabled => (if hover { hex(t.err).with_alpha(0.18) } else { hex(t.surface).with_alpha(0.55) }, hex(t.err)),
-        _ if enabled => (hex(t.surface).with_alpha(if hover { 1.0 } else { 0.6 }), hex(t.fg)),
-        _ => (hex(t.surface).with_alpha(0.3), hex(t.muted).with_alpha(0.6)),
-    };
-    d.fill_round(r.x, r.y, r.w, r.h, 4.0, bg);
-    if focused {
-        d.outline(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, hex(t.accent), 1.5);
-    }
-    let lw = d.r.ui_text_width(label);
-    d.ui_text(label, r.x + ((r.w - lw) / 2.0).max(4.0), r.y + (r.h - 18.0) / 2.0, r.w - 4.0, r.h, fg);
 }
 
 #[cfg(test)]

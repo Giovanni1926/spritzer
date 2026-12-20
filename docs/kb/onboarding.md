@@ -3,7 +3,9 @@
 ## Schermata di primo avvio
 
 Quando non esiste nessun workspace (al primo avvio, o chiudendo tutti i workspace), al centro
-della finestra compare un riquadro con il nome Spritzer, una riga su cosa fa e i pulsanti:
+della finestra compare un riquadro con il nome Spritzer in grassetto leggero, una riga su cosa fa
+e i pulsanti (arrotondati con bordo, come quelli dei pannelli; il fuoco si vede come un anello
+colorato):
 
 - «Apri una cartella»: apre la scelta della cartella di Windows, poi il launcher già impostato su
   quella cartella; Esc nella scelta non fa nulla (Esc nel launcher lascia il workspace vuoto);
@@ -15,7 +17,7 @@ della finestra compare un riquadro con il nome Spritzer, una riga su cosa fa e i
 Da tastiera: frecce o Tab spostano il fuoco sui pulsanti (Maiusc+Tab indietro), Invio o Spazio
 attivano quello a fuoco, Esc toglie il fuoco.
 
-Sotto ci sono quattro scorciatoie essenziali (avvia un programma o un agente, dividi il pannello,
+Sotto il titolo in maiuscolo piccolo SCORCIATOIE ESSENZIALI ci sono quattro scorciatoie (avvia un programma o un agente, dividi il pannello,
 cerca nel terminale, tutte le scorciatoie) con i tasti attivi in `config.toml`: se cambi un tasto
 cambia la riga, se lo togli la riga sparisce. «Tutte le scorciatoie» è un link che apre il foglio
 delle scorciatoie. Il riquadro sparisce appena si apre qualcosa; con
@@ -52,7 +54,8 @@ salvati in `config.toml` (`hints_seen`).
 scorciatoie attive divise in Pane, Tab e workspace, Explorer ed editor, Ricerca, Agenti. Le righe
 seguono i tasti configurati in `config.toml` (`[keys]` e prefisso), comprese quelle tolte; il
 campo in alto filtra per nome o tasto, `Esc` chiude e rotella, `PgSu`/`PgGiù`, frecce,
-`Home`/`Fine` scorrono.
+`Home`/`Fine` scorrono. Il foglio ha l'aspetto degli altri pannelli: titolo con un filo sotto,
+campo di ricerca arrotondato con l'anello del focus, aree in maiuscolo piccolo, piede con i tasti.
 
 `F1` è legato al foglio e quindi non arriva più al terminale né all'editor; togliendolo in
 `config.toml` (`"F1" = "none"`) il tasto torna al terminale.

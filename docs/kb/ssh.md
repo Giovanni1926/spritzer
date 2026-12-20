@@ -8,7 +8,8 @@ ConPTY.
 - Scheda «SSH» delle impostazioni, a due colonne come quella SQL: elenco per gruppo con ricerca,
   «+ Nuova», «Duplica», «Elimina», «Impostazioni generali»; modulo con nome, host, utente, porta,
   file di chiave («Sfoglia…»), gruppo, comando remoto, cartella remota iniziale, `ProxyJump`,
-  opzioni `-o`; anteprima della riga di comando; «Apri».
+  opzioni `-o`; anteprima della riga di comando; «Apri». Campi, pulsanti ed elenco hanno lo stile
+  comune dei pannelli (vedi [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md)).
 - Mai password né passphrase.
 - Senza connessioni salvate il modulo mostra «Le macchine di `~/.ssh/config` compaiono qui da
   sole.» con l'elenco di quelle trovate (alias e `utente@host:porta`, se l'importazione degli host
