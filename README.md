@@ -28,21 +28,21 @@ Every terminal is a pane with a local ConPTY and a VT emulator (libghostty). Pan
 
 Guides: [terminals](https://giovanni1926.github.io/spritzer/en/guide/terminals.html), [workspaces and tabs](https://giovanni1926.github.io/spritzer/en/guide/workspace.html), [Claude Code and Codex integration](https://giovanni1926.github.io/spritzer/en/guide/agents-integration.html).
 
-## The AGENTS column and usage
+## The Agents column and usage
 
 Spritzer reads what each agent is doing and shows it next to the terminals, and it reads the agents' local files to show how much of their limits you have used.
 
-<p align="center"><img src="site/assets/shots/en/agents-column.webp" alt="The AGENTS column with agents and subagents" width="800"></p>
+<p align="center"><img src="site/assets/shots/en/agents-column.webp" alt="The Agents column with agents and subagents" width="800"></p>
 
-- The state of each agent (working, waiting for input, finished, blocked) on the pane border and the tab dot, and a taskbar flash when one waits for you.
+- The state of each agent (working, waiting for input, finished, blocked) as a coloured bar at the top of the pane, a dot and label in the pane header and a dot on the tab, and a taskbar flash when one waits for you.
 - Sounds for finished and waiting agents, which you can limit to when the window is not focused.
 - A column with the agents of your terminals and, under each, its subagents read from the transcripts, with a detail view for each.
-- A SESSIONS list to resume, fork, rename and group past sessions of Claude Code, Codex, opencode and GitHub Copilot CLI.
+- A Sessions list to resume, fork, rename and group past sessions of Claude Code, Codex, opencode and GitHub Copilot CLI.
 - A usage panel (`Ctrl+B u`) with the 5-hour and weekly limits of Claude Code and the usage of Codex, opencode and Copilot CLI, a usage bar for the selected pane and the context breakdown.
 
 <p align="center"><img src="site/assets/shots/en/usage.webp" alt="The usage panel" width="800"></p>
 
-Guides: [agents and the AGENTS column](https://giovanni1926.github.io/spritzer/en/guide/agents.html), [usage panel](https://giovanni1926.github.io/spritzer/en/guide/usage.html).
+Guides: [agents and the Agents column](https://giovanni1926.github.io/spritzer/en/guide/agents.html), [usage panel](https://giovanni1926.github.io/spritzer/en/guide/usage.html).
 
 ## Explorer and editor
 
@@ -183,7 +183,7 @@ The [installation guide](https://giovanni1926.github.io/spritzer/en/guide/instal
 
 1. Start Spritzer and press "Open a folder", or "Start Claude Code" or "Start Codex", in the box shown at first launch.
 2. Split the pane with `Ctrl+B` then `%` or `"`. `Ctrl+B Space` opens the launcher with shells, agents, SSH connections and the Linux sandbox.
-3. Watch the AGENTS column and the usage bar while the agent works, and press `Ctrl+B u` for the full usage panel.
+3. Watch the Agents column and the usage bar while the agent works, and press `Ctrl+B u` for the full usage panel.
 4. Press `F1` for the shortcuts sheet and `Ctrl+,` for settings.
 
 The [getting started guide](https://giovanni1926.github.io/spritzer/en/guide/getting-started.html) goes through the same steps in more detail.

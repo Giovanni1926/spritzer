@@ -91,7 +91,7 @@
       </nav>
       <div class="prose">
 <h2 id="the-usage-panel">The usage panel</h2>
-<p>Open it with <kbd>Ctrl</kbd>+<kbd>B</kbd> and then <kbd>u</kbd>, or with the ◔ button in the tab bar; <kbd>Esc</kbd> or a click outside closes it, the wheel and <kbd>PgUp</kbd>/<kbd>PgDn</kbd> scroll it, and it refreshes every 5 seconds. It has one section per agent.</p>
+<p>Open it with <kbd>Ctrl</kbd>+<kbd>B</kbd> and then <kbd>u</kbd>, or with the ◔ button in the title bar; <kbd>Esc</kbd> or a click outside closes it, the wheel and <kbd>PgUp</kbd>/<kbd>PgDn</kbd> scroll it, and it refreshes every 5 seconds. It has one section per agent.</p>
 <p>For Claude Code it shows the 5-hour and weekly limits with the percentage used and the time to reset, and below that the value at API prices (not charged with a subscription) for today, the last 7 days and the current month, a per-model table and the active sessions. Real limits come from the statusLine bridge; without it the panel falls back to an estimate of the 5-hour block and invites you to link it (<a href="agents-integration.html">Claude Code and Codex integration</a>). Costs come from the transcripts. Codex shows the same blocks, with limits from the latest rollout and costs computed on OpenAI's price list. For opencode the panel reads tokens and cost per day and model from the local database and shows active sessions; for GitHub Copilot CLI it estimates tokens and cost at API prices from local events, and Copilot exposes no limits. A line says when a source is missing, for example “No local opencode database”.</p>
 <figure class="shot"><img src="../../assets/shots/en/usage.webp" alt="The Agent usage panel with the Claude Code Max 5x plan section (5-hour limit 42% used, weekly 63%), value at API prices for today, 7 days and month, the per-model table and the active sessions; below it the Codex Plus plan section." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>The usage panel: real Claude Code limits, costs at API prices and active sessions.</figcaption></figure>
 <h2 id="the-usage-bar">The usage bar</h2>
@@ -101,7 +101,7 @@
 <p>The context breakdown works like Claude Code's <code>/context</code>: it splits the window into system plus tools plus MCP, memory (<code>CLAUDE.md</code>), messages and free space. Values with ~ are estimates, and the panel notes that MCP is included in system and tools because local files cannot separate it.</p>
 <h2 id="see-also">See also</h2>
 <ul>
-<li><a href="agents.html">Agents and the AGENTS column</a></li>
+<li><a href="agents.html">Agents and the Agents column</a></li>
 <li><a href="agents-integration.html">Claude Code and Codex integration</a></li>
 <li><a href="appearance.html">Appearance and settings</a></li>
 </ul>

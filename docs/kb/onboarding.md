@@ -82,9 +82,10 @@ Download, GitHub), selettore IT/EN e piè di pagina. La pagina d'ingresso scegli
 browser e offre i link manuali.
 
 - **Home**: in cima cosa fa Spritzer e il comando di installazione con il pulsante «Copia»
-  (conferma «Comando copiato.»); poi le funzioni principali (terminali e agenti, AGENTI e consumi,
+  (conferma «Comando copiato.»); poi le funzioni principali (terminali e agenti, Agenti e consumi,
   explorer ed editor, ricerca, SQL, browser di debug, sandbox Linux, `$env`), requisiti, privacy,
-  licenza e link a release e guide. Gli screenshot sono per ora riquadri segnaposto.
+  licenza e link a release e guide. Gli screenshot stanno in `site/assets/shots/` (italiano e
+  inglese) e si rigenerano con `scripts/screenshots.ps1`.
 - **Guide**: in `guide/`, con un indice e una pagina per funzione. I percorsi sono stabili e
   uguali nelle due lingue, così il selettore IT/EN resta sulla stessa guida: `getting-started`,
   `shortcuts`, `database`, `env-variables`, `ssh`, `sandbox`, `agents-integration`, `explorer`
