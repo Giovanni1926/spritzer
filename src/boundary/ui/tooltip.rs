@@ -80,9 +80,8 @@ pub fn layout(anchor: Rect, text: &str, bounds: (f32, f32), measure: &dyn Fn(&st
 
 /// Disegna il tooltip nel riquadro calcolato da [`layout`]; `text` ha una riga per `\n`.
 pub fn draw(d: &mut Draw, t: &Theme, r: Rect, text: &str) {
-    super::drop_shadow(d, r, 2.0);
-    d.fill(r.x, r.y, r.w, r.h, hex(t.surface));
-    d.outline(r.x, r.y, r.w, r.h, hex(t.muted).with_alpha(0.5), 1.0);
+    // Raggio 4, `raised` con bordo `borderStrong`, ombra dei popup (#101).
+    super::widgets::surface(d, t, r, crate::entity::style::Surface::Tooltip);
     d.push_clip(r.x, r.y, r.w, r.h);
     for (i, line) in text.split('\n').enumerate() {
         d.ui_text(line, r.x + PAD_X, r.y + 3.0 + i as f32 * LINE_H, (r.w - PAD_X).max(0.0), LINE_H + 3.0, hex(t.fg));
@@ -183,9 +182,8 @@ pub fn bubble(anchor: Rect, text: &str, bounds: (f32, f32), measure: &dyn Fn(&st
 /// Disegna il riquadro del suggerimento: sfondo, freccia, testo e «✕».
 pub fn draw_bubble(d: &mut Draw, t: &Theme, b: &Bubble) {
     let r = b.rect;
-    super::drop_shadow(d, r, 2.0);
-    d.fill(r.x, r.y, r.w, r.h, hex(t.surface));
-    d.outline(r.x, r.y, r.w, r.h, hex(t.accent), 1.0);
+    // Come il tooltip, ma col bordo e la freccia `accent` (#101).
+    super::widgets::surface_with(d, t, r, crate::entity::style::Surface::Tooltip, Some(t.accent));
     d.polyline(&[b.tip, b.base[0], b.base[1]], hex(t.accent), None);
     d.push_clip(r.x, r.y, r.w, r.h);
     for (i, line) in b.lines.iter().enumerate() {

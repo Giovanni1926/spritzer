@@ -166,10 +166,8 @@ pub fn view(sub: &Subagent, now_ms: u64, client_w: f32, client_h: f32) -> View {
 pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
     let r = v.rect;
     let s = &v.sub;
-    super::veil(d, t, client_w, client_h, 0.6);
-    super::drop_shadow(d, r, 4.0);
-    d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-    d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+    // Modale: velo, raggio 8, `raised` con bordo `borderStrong`, ombra delle modali (#101).
+    super::widgets::modal(d, t, r, (client_w, client_h));
     d.push_clip(r.x, r.y, r.w, r.h);
     let title = if s.description.is_empty() { tr("Subagent").to_string() } else { format!("{} · {}", tr("Subagent"), s.description) };
     let rr = d.r;
@@ -177,7 +175,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
     let title = crate::control::workspace::fit_text(&title, r.w - 80.0, measure);
     d.ui_text(&title, r.x + 20.0, r.y + 12.0, r.w - 80.0, 24.0, hex(t.fg));
     d.icon("✕", r.x + r.w - 32.0, r.y + 12.0, 20.0, 24.0, hex(t.muted));
-    d.fill(r.x + 20.0, r.y + HEAD_H - 4.0, r.w - 40.0, 1.0, hex(t.surface));
+    super::widgets::rule(d, t, r.x + 20.0, r.y + HEAD_H - 4.0, r.w - 40.0, 1.0);
 
     let (glyph, label, color) = status_look(t, s.status);
     let dash = "—".to_string();
@@ -208,7 +206,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
     // Piede: aiuto a sinistra, pulsante a destra (spento se il file non c'è ancora).
     let b = button_rect(r);
     let foot_y = b.y - 10.0;
-    d.fill(r.x + 20.0, foot_y, r.w - 40.0, 1.0, hex(t.surface));
+    super::widgets::rule(d, t, r.x + 20.0, foot_y, r.w - 40.0, 1.0);
     let on = s.transcript.is_some();
     d.fill_round(b.x, b.y, b.w, b.h, 4.0, hex(if on { t.accent } else { t.surface }));
     let bl = tr("Apri transcript");

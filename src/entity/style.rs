@@ -362,6 +362,88 @@ pub const SHADOW_LIGHT_K: f32 = 0.6;
 pub const VEIL_DARK: f32 = 0.55;
 pub const VEIL_LIGHT: f32 = 0.40;
 
+/// Tipo di superficie sopraelevata (sezione 5 dello studio): decide raggio, ombra e velo. Fondo
+/// `raised` e bordo `borderStrong` per tutte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    /// Menu e sottomenu, popover `$env`, scelta del workspace, popup dei simboli e del SQL.
+    Popup,
+    /// Tooltip e suggerimento con freccia.
+    Tooltip,
+    /// Launcher, Cerca file, Cerca nei file, impostazioni, scorciatoie, consumo, coda delle
+    /// indicizzazioni, conferme e prompt: sopra il velo.
+    Modal,
+}
+
+impl Surface {
+    /// Raggio degli angoli: 6 i popup, 4 i tooltip, 8 le modali.
+    pub fn radius(self) -> f32 {
+        match self {
+            Self::Popup => RADIUS_POPUP,
+            Self::Tooltip => RADIUS_CONTROL,
+            Self::Modal => RADIUS_MODAL,
+        }
+    }
+
+    /// Strati dell'ombra: le modali hanno l'ombra più profonda.
+    pub fn shadow(self) -> &'static [ShadowLayer; 3] {
+        match self {
+            Self::Popup | Self::Tooltip => &SHADOW_POPUP,
+            Self::Modal => &SHADOW_MODAL,
+        }
+    }
+
+    /// Le modali stanno sopra il velo che attenua il resto della finestra.
+    pub fn veiled(self) -> bool {
+        self == Self::Modal
+    }
+}
+
+/// Strato d'ombra pronto da disegnare: riquadro, raggio e opacità del nero.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowRect {
+    pub rect: Rect,
+    pub radius: f32,
+    pub alpha: f32,
+}
+
+/// Strati dell'ombra finta sotto il riquadro `r` con angoli da `radius`: ognuno allargato di
+/// `spread` per lato, scostato in basso di `dy`, con raggio `radius + spread` e alfa moltiplicata
+/// per `k` (1 nei temi scuri, [`SHADOW_LIGHT_K`] nei chiari). Dal più largo al più stretto, così
+/// si disegnano nell'ordine.
+pub fn shadow_rects(r: Rect, radius: f32, layers: &[ShadowLayer], k: f32) -> Vec<ShadowRect> {
+    layers
+        .iter()
+        .rev()
+        .map(|l| ShadowRect {
+            rect: Rect::new(r.x - l.spread, r.y - l.spread + l.dy, r.w + 2.0 * l.spread, r.h + 2.0 * l.spread),
+            radius: radius + l.spread,
+            alpha: l.alpha * k,
+        })
+        .collect()
+}
+
+/// Riquadro che contiene il popup `r` e tutta la sua ombra (per ridisegnare o ritagliare).
+pub fn shadow_bounds(r: Rect, s: Surface) -> Rect {
+    shadow_rects(r, s.radius(), s.shadow(), 1.0).iter().fold(r, |a, l| {
+        let (x0, y0) = (a.x.min(l.rect.x), a.y.min(l.rect.y));
+        let (x1, y1) = ((a.x + a.w).max(l.rect.x + l.rect.w), (a.y + a.h).max(l.rect.y + l.rect.h));
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    })
+}
+
+/// Riquadro arrotondato della voce di menu nella fascia `item` del menu: rientrato di
+/// [`MENU_PAD`] ai lati (raggio [`RADIUS_CONTROL`], fondo `hoverRaised` sotto il mouse).
+pub fn menu_item_box(item: Rect) -> Rect {
+    Rect::new(item.x + MENU_PAD, item.y, (item.w - 2.0 * MENU_PAD).max(0.0), item.h)
+}
+
+/// Filo del separatore nella fascia `sep` (alta [`MENU_SEP_H`]): 1 DIP al centro, rientrato di
+/// [`MENU_SEP_INSET`] per lato.
+pub fn menu_separator(sep: Rect) -> Rect {
+    Rect::new(sep.x + MENU_SEP_INSET, (sep.y + sep.h / 2.0).floor(), (sep.w - 2.0 * MENU_SEP_INSET).max(0.0), BORDER_W)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Icone (#102): Segoe Fluent Icons
 // ---------------------------------------------------------------------------------------------
@@ -779,6 +861,58 @@ mod tests {
         let o = Tones::of(t);
         assert_eq!((Active.fill(&o), Hover.fill(&o), Shown.fill(&o), Background.fill(&o)), (Some(o.selected), Some(o.hover_chrome), None, None));
         assert_eq!((Active.text(t, &o), Hover.text(t, &o), Shown.text(t, &o), Background.text(t, &o)), (t.fg, t.fg, t.muted, o.disabled));
+    }
+
+    /// Raggi, ombre e velo per tipo di superficie (sezione 5 dello studio).
+    #[test]
+    fn surfaces_follow_study() {
+        assert_eq!((Surface::Popup.radius(), Surface::Tooltip.radius(), Surface::Modal.radius()), (6.0, 4.0, 8.0));
+        assert_eq!(Surface::Popup.shadow(), &SHADOW_POPUP);
+        assert_eq!(Surface::Tooltip.shadow(), &SHADOW_POPUP);
+        assert_eq!(Surface::Modal.shadow(), &SHADOW_MODAL);
+        assert!(Surface::Modal.veiled() && !Surface::Popup.veiled() && !Surface::Tooltip.veiled());
+    }
+
+    /// Strati del popup sotto (100, 50, 200×80) con raggio 6: dal più largo al più stretto,
+    /// allargati e scostati come nella tabella, raggio = raggio + allargamento.
+    #[test]
+    fn shadow_rects_geometry() {
+        let r = Rect::new(100.0, 50.0, 200.0, 80.0);
+        let s = shadow_rects(r, 6.0, &SHADOW_POPUP, 1.0);
+        assert_eq!(s.len(), 3);
+        assert_eq!(s[0], ShadowRect { rect: Rect::new(94.0, 52.0, 212.0, 92.0), radius: 12.0, alpha: 0.05 });
+        assert_eq!(s[1], ShadowRect { rect: Rect::new(98.0, 51.0, 204.0, 84.0), radius: 8.0, alpha: 0.10 });
+        assert_eq!(s[2], ShadowRect { rect: Rect::new(100.0, 51.0, 200.0, 80.0), radius: 6.0, alpha: 0.20 });
+        // Temi chiari: alfa × 0,6.
+        let light = shadow_rects(r, 6.0, &SHADOW_POPUP, SHADOW_LIGHT_K);
+        assert!((light[2].alpha - 0.12).abs() < 1e-6);
+        // Modale: lo strato più largo scende di 16 e si allarga di 10.
+        let m = shadow_rects(r, 8.0, &SHADOW_MODAL, 1.0);
+        assert_eq!(m[0], ShadowRect { rect: Rect::new(90.0, 56.0, 220.0, 100.0), radius: 18.0, alpha: 0.06 });
+    }
+
+    /// Il riquadro dell'ombra contiene il popup e tutti gli strati; sotto si allunga più che sopra.
+    #[test]
+    fn shadow_bounds_cover_all_layers() {
+        let r = Rect::new(100.0, 50.0, 200.0, 80.0);
+        assert_eq!(shadow_bounds(r, Surface::Popup), Rect::new(94.0, 50.0, 212.0, 94.0));
+        assert_eq!(shadow_bounds(r, Surface::Modal), Rect::new(90.0, 50.0, 220.0, 106.0));
+        for s in [Surface::Popup, Surface::Tooltip, Surface::Modal] {
+            let b = shadow_bounds(r, s);
+            for l in shadow_rects(r, s.radius(), s.shadow(), 1.0) {
+                assert!(l.rect.x >= b.x && l.rect.y >= b.y && l.rect.x + l.rect.w <= b.x + b.w && l.rect.y + l.rect.h <= b.y + b.h);
+            }
+        }
+    }
+
+    /// Voce di menu rientrata di 4 per lato; separatore di 1 DIP al centro dei 9, rientrato di 8.
+    #[test]
+    fn menu_item_and_separator_geometry() {
+        assert_eq!(menu_item_box(Rect::new(10.0, 20.0, 160.0, MENU_ITEM_H)), Rect::new(14.0, 20.0, 152.0, 24.0));
+        assert_eq!(menu_separator(Rect::new(10.0, 20.0, 160.0, MENU_SEP_H)), Rect::new(18.0, 24.0, 144.0, 1.0));
+        assert_eq!(menu_item_box(Rect::new(0.0, 0.0, 4.0, 24.0)).w, 0.0);
+        // La voce arrotondata sta dentro gli angoli del menu (raggio 6 ≤ rientro 4 + raggio 4).
+        const { assert!(MENU_PAD + RADIUS_CONTROL >= RADIUS_POPUP) };
     }
 
     #[test]

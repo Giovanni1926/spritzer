@@ -10,15 +10,16 @@
 
 use crate::entity::layout::Rect;
 use crate::boundary::platform::gfx::{Draw, hex};
+use crate::entity::style;
 use crate::entity::theme::Theme;
 use crate::boundary::ui::icons::Icon;
 
-pub const ITEM_H: f32 = 24.0;
-pub const SEP_H: f32 = 9.0;
-const PAD_Y: f32 = 4.0;
+pub const ITEM_H: f32 = style::MENU_ITEM_H;
+pub const SEP_H: f32 = style::MENU_SEP_H;
+const PAD_Y: f32 = style::MENU_PAD;
 const PAD_X: f32 = 12.0;
 const MIN_W: f32 = 150.0;
-const SHORTCUT_GAP: f32 = 28.0;
+const SHORTCUT_GAP: f32 = style::MENU_SHORTCUT_GAP;
 const ARROW_W: f32 = 16.0;
 /// Spazio dell'icona a sinistra dell'etichetta (solo nelle liste che hanno almeno un'icona).
 const ICON_W: f32 = 22.0;
@@ -414,11 +415,11 @@ impl OpenMenu {
     }
 
     pub fn draw(&self, d: &mut Draw, t: &Theme) {
+        let o = style::tones(t);
         for (k, lvl) in self.levels.iter().enumerate() {
             let r = lvl.rect;
-            super::drop_shadow(d, r, 3.0);
-            d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-            d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+            // Raggio 6, fondo `raised`, bordo `borderStrong`, ombra dei popup (#101).
+            super::widgets::surface(d, t, r, style::Surface::Popup);
             let iw = icon_w(self.items(k));
             let scrolls = lvl.content_h > r.h + 0.5;
             if scrolls {
@@ -434,13 +435,16 @@ impl OpenMenu {
                     continue;
                 }
                 if it.separator {
-                    d.fill(ir.x + 8.0, ir.y + ir.h / 2.0, ir.w - 16.0, 1.0, hex(t.surface));
+                    let s = style::menu_separator(ir);
+                    d.fill(s.x, s.y, s.w, s.h, hex(o.border));
                     continue;
                 }
                 if lvl.sel == Some(i) && it.enabled {
-                    d.fill(ir.x + 3.0, ir.y, ir.w - 6.0, ir.h, hex(t.surface));
+                    let b = style::menu_item_box(ir);
+                    d.fill_round(b.x, b.y, b.w, b.h, style::RADIUS_CONTROL, hex(o.hover_raised));
                 }
-                let (fg, muted) = super::item_colors(t, it.enabled);
+                // Voci spente in `disabled`, scorciatoie e frecce in `muted`.
+                let (fg, muted) = if it.enabled { (hex(t.fg), hex(t.muted)) } else { (hex(o.disabled), hex(o.disabled)) };
                 if let Some(icon) = &it.icon {
                     let alpha = if it.enabled { 1.0 } else { 0.45 };
                     // Grandezza delle icone delle impostazioni, attorno al centro del posto riservato.
@@ -451,7 +455,7 @@ impl OpenMenu {
                     let (sx, sy, s) = (ir.x + PAD_X - 2.0, ir.y + (ir.h - 14.0) / 2.0, 14.0);
                     d.fill_round(sx, sy, s, s, 3.0, hex(bg));
                     d.fill_round(sx + s * 0.55, sy + 3.0, s * 0.3, s - 6.0, 1.5, hex(accent));
-                    d.outline(sx, sy, s, s, hex(t.surface), 1.0);
+                    d.outline_round(sx, sy, s, s, 3.0, hex(o.border_strong), 1.0);
                 }
                 d.ui_text(&it.label, ir.x + PAD_X + iw, ir.y + 4.0, ir.w - PAD_X * 2.0 - iw, ir.h, fg);
                 if !it.submenu.is_empty() {
@@ -465,7 +469,7 @@ impl OpenMenu {
                 d.pop_clip();
                 let th = (r.h * r.h / lvl.content_h).max(20.0);
                 let ty = r.y + (r.h - th) * (lvl.scroll / lvl.max_scroll()).clamp(0.0, 1.0);
-                d.fill_round(r.x + r.w - 5.0, ty, 3.0, th, 1.5, hex(t.surface));
+                d.fill_round(r.x + r.w - 5.0, ty, 3.0, th, 1.5, hex(o.border_strong));
             }
         }
     }

@@ -167,11 +167,11 @@ pub fn clickable(l: &Layout, x: f32, y: f32) -> bool {
     l.close.contains(x, y) || l.pause.contains(x, y) || row_at(l, x, y).is_some()
 }
 
-pub fn draw(d: &mut Draw, t: &Theme, v: &View, l: &Layout) {
+/// Disegna il pannello sopra il velo della finestra `client` (larghezza, altezza).
+pub fn draw(d: &mut Draw, t: &Theme, v: &View, l: &Layout, client: (f32, f32)) {
     let r = l.rect;
-    super::drop_shadow(d, r, 3.0);
-    d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-    d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+    // Modale: velo, raggio 8, `raised` con bordo `borderStrong`, ombra delle modali (#101).
+    super::widgets::modal(d, t, r, client);
     d.push_clip(r.x, r.y, r.w, r.h);
     let rr = d.r;
     let measure = |s: &str| rr.ui_text_width(s);
@@ -186,7 +186,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, l: &Layout) {
         d.fill(cx + 1.0, cy - 5.0, 3.0, 10.0, hex(t.fg));
     }
     d.icon("✕", l.close.x + 3.0, l.close.y, 20.0, l.close.h, hex(t.muted));
-    d.fill(r.x + PAD, r.y + HEAD_H - 4.0, r.w - 2.0 * PAD, 1.0, hex(t.surface));
+    super::widgets::rule(d, t, r.x + PAD, r.y + HEAD_H - 4.0, r.w - 2.0 * PAD, 1.0);
 
     d.push_clip(r.x, r.y + HEAD_H - 3.0, r.w, (l.foot_y - r.y - HEAD_H + 3.0).max(0.0));
     for (s, y) in &l.heads {
@@ -195,7 +195,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, l: &Layout) {
     for (i, (row, rect)) in v.rows.iter().zip(&l.rows).enumerate() {
         let Some(b) = rect else { continue };
         if v.hover == Some(i) {
-            d.fill(b.x, b.y, b.w, b.h, hex(t.surface));
+            d.fill_round(b.x, b.y, b.w, b.h, crate::entity::style::RADIUS_CONTROL, hex(super::widgets::tones(t).hover_raised));
         }
         let failed = row.section == Section::Failed;
         let mark_c = match row.section {
@@ -242,7 +242,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, l: &Layout) {
     d.pop_clip();
 
     // Piede: la frase sulle ricerche.
-    d.fill(r.x + PAD, l.foot_y, r.w - 2.0 * PAD, 1.0, hex(t.surface));
+    super::widgets::rule(d, t, r.x + PAD, l.foot_y, r.w - 2.0 * PAD, 1.0);
     let note = tr("Le ricerche funzionano in tutti i workspace: dove l'indice non è pronto leggono i file uno per uno (complete, ma più lente).");
     let lines = super::subagent_panel::wrap(note, r.w - 2.0 * PAD, FOOT_LINES, measure);
     let mut y = l.foot_y + 6.0;

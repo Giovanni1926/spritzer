@@ -186,6 +186,46 @@ pub fn rule(d: &mut Draw, t: &Theme, x: f32, y: f32, w: f32, h: f32) {
     d.fill(x, y, w, h, hex(style::tones(t).border));
 }
 
+// ---------- Popup e modali (#101, studio sezione 5) ----------
+
+/// Ombra finta sotto il riquadro `r` della superficie `s`: pila di rettangoli arrotondati neri
+/// semitrasparenti (nessun effetto Direct2D), alfa ridotte nei temi chiari.
+pub fn shadow(d: &mut Draw, t: &Theme, r: Rect, s: style::Surface) {
+    let o = style::tones(t);
+    for l in style::shadow_rects(r, s.radius(), s.shadow(), o.shadow_k) {
+        d.fill_round(l.rect.x, l.rect.y, l.rect.w, l.rect.h, l.radius, hex(o.shadow).with_alpha(l.alpha));
+    }
+}
+
+/// Velo uniforme (`base` con l'alfa del tema) su tutta la finestra larga `w` e alta `h`, dietro
+/// le modali.
+pub fn veil(d: &mut Draw, t: &Theme, w: f32, h: f32) {
+    let o = style::tones(t);
+    d.fill(0.0, 0.0, w, h, hex(o.veil).with_alpha(o.veil_alpha));
+}
+
+/// Riquadro di un popup o di una modale: ombra, fondo `raised` arrotondato e bordo
+/// `borderStrong` (o `border` se dato, es. `accent` per il suggerimento). Il velo delle modali lo
+/// disegna il chiamante con [`veil`], prima.
+pub fn surface_with(d: &mut Draw, t: &Theme, r: Rect, s: style::Surface, border: Option<u32>) {
+    let o = style::tones(t);
+    shadow(d, t, r, s);
+    let rad = s.radius();
+    d.fill_round(r.x, r.y, r.w, r.h, rad, hex(o.raised));
+    d.outline_round(r.x, r.y, r.w, r.h, rad, hex(border.unwrap_or(o.border_strong)), style::BORDER_W);
+}
+
+/// [`surface_with`] col bordo `borderStrong`.
+pub fn surface(d: &mut Draw, t: &Theme, r: Rect, s: style::Surface) {
+    surface_with(d, t, r, s, None);
+}
+
+/// Modale `r` sopra il velo della finestra `client` (larghezza, altezza).
+pub fn modal(d: &mut Draw, t: &Theme, r: Rect, client: (f32, f32)) {
+    veil(d, t, client.0, client.1);
+    surface(d, t, r, style::Surface::Modal);
+}
+
 /// Toni del tema (scorciatoia per i pannelli che disegnano altro a mano).
 pub fn tones(t: &Theme) -> Tones {
     style::tones(t)

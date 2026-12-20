@@ -3,7 +3,7 @@
 
 use super::{App, EXPLORER_SCALE_MAX, EXPLORER_SCALE_MIN, SETTINGS_PAGES, SETTINGS_PAGE_GENERAL, SETTINGS_PAGE_WORKSPACE, conn_editor};
 use crate::boundary::platform::browser;
-use crate::boundary::platform::gfx::{Draw, hex};
+use crate::boundary::platform::gfx::Draw;
 use crate::boundary::ui::widgets;
 use crate::entity::chrome;
 use crate::entity::layout::Rect;
@@ -16,11 +16,8 @@ const TABS_X: f32 = 150.0;
 /// Cornice del pannello impostazioni `r`: velo, fondo, titolo 14 DIP Semibold con il filo sotto,
 /// «✕» e, tranne che per il workspace, le schede a pillola (`page` è l'attiva).
 pub(super) fn draw_frame(d: &mut Draw, t: &Theme, r: Rect, client: (f32, f32), title: &str, tabs: Option<(usize, &[Rect])>) {
-    let mut veil = hex(t.base);
-    veil.a = 0.6;
-    d.fill(0.0, 0.0, client.0, client.1, veil);
-    d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-    d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+    // Modale: velo, raggio 8, `raised` con bordo `borderStrong`, ombra delle modali (#101).
+    widgets::modal(d, t, r, client);
     let title_w = if tabs.is_some() { TABS_X - style::PANEL_PAD_TITLE } else { r.w - 70.0 };
     widgets::panel_title(d, t, r, title, title_w);
     // «✕» centrata nella fascia del titolo (la zona del click resta `settings_close_rect`).

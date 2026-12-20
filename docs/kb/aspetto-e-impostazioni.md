@@ -125,6 +125,36 @@ tradotta, compresi browser, overlay delle annotazioni e messaggi di `spritzer st
 - «Testo degli explorer» (`explorer_text_scale`, 80–150%): albero, git, Agenti, Sessioni
   (anche i titoli di sezione e le sottorighe degli agenti).
 
+## Popup e modali
+
+Menu, popup e finestre che si aprono sopra il resto si staccano dalla finestra con un fondo un
+poco più chiaro del pane (nei temi chiari quasi bianco), un bordo sottile più marcato di quello
+dei pane, angoli arrotondati e un'ombra leggera sotto, un po' più lunga in basso. Nei temi chiari
+l'ombra è più tenue.
+
+- **Menu a comparsa** e sottomenu, popover `$env`, scelta del workspace, popup dei simboli
+  (`Ctrl+click`), popup della tabella SQL e lista del completamento SQL: angoli da 6.
+- **Tooltip**: angoli da 4. Il suggerimento una tantum con la freccia ha bordo e freccia nel
+  colore d'accento.
+- **Launcher**, Cerca file, Cerca nei file, impostazioni, foglio delle scorciatoie, consumo, coda
+  delle indicizzazioni, subagent ed errori del browser: angoli da 8, ombra più profonda, e il resto
+  della finestra è coperto da un velo uniforme del colore di fondo (più leggero nei temi chiari).
+  La schermata iniziale ha lo stesso riquadro, senza velo.
+- Nei menu la voce sotto il mouse o scelta con le frecce è un riquadro arrotondato rientrato dai
+  bordi; le scorciatoie sono attenuate e allineate a destra; le voci spente sono più tenui; i
+  separatori sono fili sottili rientrati dai lati.
+- Nei popup di ricerca il campo è arrotondato con il bordo d'accento e l'anello (ha sempre la
+  tastiera); le levette «Aa», «ab», «.*» accese hanno un fondo d'accento tenue arrotondato; la riga
+  scelta ha lo sfondo della selezione con la barretta d'accento a sinistra.
+- Avvisi, conferme e richieste di testo (es. «Importa WSDL», nome del branch) sono finestre di
+  Windows nel tema dell'app: su Windows 11 hanno angoli arrotondati, ombra e bordo nel tono dei
+  bordi; i pulsanti e il campo sono arrotondati. Su Windows 10 angoli e bordo restano quelli di
+  sistema.
+- Con il browser di debug aperto, l'area tolta al browser per mostrare un popup segue i suoi angoli
+  arrotondati; l'ombra sopra il browser non si vede.
+
+Click, tasti e posizioni dei popup non cambiano.
+
 ## Interfaccia
 
 - Tooltip sulle icone dopo 500 ms di mouse fermo, con la scorciatoia della keymap.

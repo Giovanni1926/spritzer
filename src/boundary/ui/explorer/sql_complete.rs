@@ -13,8 +13,9 @@
 
 use super::editor::Editor;
 use crate::boundary::platform::gfx::{Draw, hex};
-use crate::boundary::ui::es;
+use crate::boundary::ui::{es, widgets};
 use crate::entity::layout::Rect;
+use crate::entity::style;
 use crate::entity::sql::{Script, split, statement_at};
 use crate::boundary::ui::icons::object_color;
 use crate::entity::sql_assist::{Clause, clause_at, ghost, used_words};
@@ -247,14 +248,15 @@ impl Popup {
         let below = ay + lh;
         let y = if below + h > bounds.y + bounds.h && ay - h >= bounds.y { ay - h } else { below };
         self.rect = Rect::new(x, y, w, h);
-        d.fill(x + 2.0, y + 3.0, w, h, hex(0x000000).with_alpha(0.25));
-        d.fill(x, y, w, h, hex(t.mantle));
-        d.outline(x, y, w, h, hex(t.surface), 1.0);
+        // Popup: raggio 6, `raised` con bordo `borderStrong`, ombra dei popup (#101).
+        widgets::surface(d, t, self.rect, style::Surface::Popup);
+        let o = widgets::tones(t);
         d.push_clip(x, y, w, h);
         for (k, c) in self.items.iter().enumerate().skip(self.top).take(shown) {
             let ry = y + 2.0 + (k - self.top) as f32 * row_h();
             if k == self.sel {
-                d.fill(x + 1.0, ry, w - 2.0, row_h(), hex(t.accent).with_alpha(0.3));
+                let b = style::menu_item_box(Rect::new(x, ry, w, row_h()));
+                d.fill_round(b.x, b.y, b.w, b.h, style::RADIUS_CONTROL, hex(o.selected));
             }
             let (letter, color) = match c.kind {
                 CandKind::Column => ("c", t.muted),
@@ -276,7 +278,7 @@ impl Popup {
             let track = h - 4.0;
             let th = (track * SHOWN as f32 / self.items.len() as f32).max(12.0);
             let ty = y + 2.0 + (track - th) * self.top as f32 / (self.items.len() - SHOWN) as f32;
-            d.fill(x + w - 4.0, ty, 2.0, th, hex(t.muted).with_alpha(0.4));
+            d.fill_round(x + w - 4.0, ty, 2.0, th, 1.0, hex(o.border_strong));
         }
         d.pop_clip();
     }

@@ -166,11 +166,9 @@ impl Sheet {
     }
 
     pub fn draw(&self, d: &mut Draw, t: &Theme, bounds: (f32, f32)) {
-        super::veil(d, t, bounds.0, bounds.1, 0.55);
         let r = self.rect(bounds);
-        super::drop_shadow(d, r, 4.0);
-        d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
-        d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
+        // Modale: velo, raggio 8, `raised` con bordo `borderStrong`, ombra delle modali (#101).
+        widgets::modal(d, t, r, bounds);
 
         // Titolo 14 DIP Semibold con il filo sotto e ✕.
         widgets::panel_title(d, t, r, "Foglio delle scorciatoie", r.w - 2.0 * PAD_X - CLOSE_W);

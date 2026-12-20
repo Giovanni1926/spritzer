@@ -746,7 +746,7 @@ fn draw_overlays(d: &mut Draw, t: &Theme, v: &Overlays) {
     }
 
     // Coda delle indicizzazioni, sopra la barra di stato.
-    index_queue_glue::draw(d, t, &v.index_queue);
+    index_queue_glue::draw(d, t, &v.index_queue, v.client);
     // Cerca file, Cerca nei file, popup dei simboli (src/control/app/finder_hooks.rs).
     let (ff, tf, sym) = v.finders;
     finder_hooks::draw(d, t, (client_w, client_h), ff, tf, sym);
