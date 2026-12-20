@@ -29,11 +29,12 @@ use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::platform::window::{PromptColors, Window};
 use crate::boundary::system::sql::{self as runner, catalog};
-use crate::boundary::ui::es;
+use crate::boundary::ui::{es, structure, widgets};
 use crate::boundary::ui::icons::{Icon, object_badge};
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::Rect;
+use crate::entity::style;
 use crate::entity::sql::{Auth, Engine, LimitStyle, SqlConfig, SqlConnection, password_attr};
 use crate::entity::sql_catalog::{Branch, Catalog, More, Node, NodeKind, Note, ObjKind, nodes, open_unread, quote_ident, select_first};
 use crate::entity::sql_objects::can_define;
@@ -774,19 +775,23 @@ impl SchemaView {
         }
         self.cat = cat;
         let hover = hover.filter(|&(x, y)| r.contains(x, y) && self.drag.is_none());
+        let o = widgets::tones(t);
         d.push_clip(r.x, r.y, r.w, r.h);
-        d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
+        d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
         let edge_hot = self.drag.is_some() || hover.is_some_and(|(x, y)| self.over_edge(x, y));
-        d.fill(r.x, r.y, if edge_hot { 3.0 } else { 1.0 }, r.h, hex(if edge_hot { t.accent } else { t.surface }));
+        d.fill(r.x, r.y, if edge_hot { 3.0 } else { 1.0 }, r.h, hex(if edge_hot { t.accent } else { o.border }));
 
-        // Intestazione: DATABASE · connessione, ⟳ e ✕.
+        // Intestazione: etichetta di sezione (Semibold 11, senza maiuscolo) col nome della
+        // connessione com'è, ⟳ e ✕ coi controlli condivisi.
         let h = self.header();
-        d.fill(h.x + 1.0, h.y + h.h - 1.0, h.w - 1.0, 1.0, hex(t.surface));
+        widgets::rule(d, t, h.x + 1.0, h.y + h.h - 1.0, h.w - 1.0, 1.0);
         let title = match conn {
-            Some(c) => format!("{} · {}", tr("DATABASE"), c.name.trim().to_uppercase()),
+            Some(c) => format!("{} · {}", tr("DATABASE"), c.name.trim()),
             None => tr("DATABASE").to_string(),
         };
         let rb = self.refresh_btn();
+        let cb = self.close_btn();
+        let hot = |b: Rect| hover.is_some_and(|(x, y)| b.contains(x, y));
         // Icona del motore prima del titolo (solo con una connessione scelta).
         let mut tx = h.x + 12.0;
         if let Some(c) = conn {
@@ -794,15 +799,13 @@ impl SchemaView {
             Icon::Sql(c.engine()).draw(d, t, tx, h.y + (h.h - side) / 2.0, side, 1.0);
             tx += side + es(6.0);
         }
-        d.etext(&title, tx, h.y + (h.h - es(18.0)) / 2.0, (rb.x - tx - 4.0).max(0.0), es(20.0), hex(t.muted));
-        for (b, glyph) in [(rb, "⟳"), (self.close_btn(), "✕")] {
-            if hover.is_some_and(|(x, y)| b.contains(x, y)) {
-                d.fill(b.x, b.y, b.w, b.h, hex(t.surface));
-            }
-            // ⟳ acceso mentre gli schemi si rileggono (l'albero di prima resta a vista).
-            let busy = b == rb && catalog::refreshing(&self.built_conn);
-            d.icon(glyph, b.x + 6.0, b.y + 2.0, b.w, b.h, hex(if busy { t.accent } else { t.muted }));
-        }
+        structure::section_label(d, t, &title, tx, h.y, (rb.x - tx - 4.0).max(0.0), h.h, crate::boundary::ui::explorer_scale());
+        widgets::tool_frame(d, t, rb, hot(rb), false);
+        widgets::close_button(d, t, cb, hot(cb));
+        // ⟳ acceso mentre gli schemi si rileggono (l'albero di prima resta a vista).
+        let busy = catalog::refreshing(&self.built_conn);
+        let gw = d.r.ui_text_width("⟳");
+        d.icon("⟳", rb.x + (rb.w - gw) / 2.0, style::center_y(rb.y, rb.h, 18.0), gw + 2.0, 20.0, hex(if busy { t.accent } else { t.muted }));
 
         let l = self.list();
         d.push_clip(l.x, l.y, l.w, l.h);
@@ -836,11 +839,11 @@ impl SchemaView {
         };
         for (i, n) in self.rows.iter().enumerate().skip(self.scroll).take(rows + 1) {
             let y = l.y + (i - self.scroll) as f32 * row_h();
+            // Righe arrotondate rientrate di 4 come l'albero dei file (structure.rs).
             if self.sel == Some(i) {
-                d.fill(l.x + 1.0, y, l.w - 1.0, row_h(), hex(t.surface));
-                d.fill(l.x + 1.0, y, 3.0, row_h(), hex(t.accent));
+                structure::row_selected(d, t, l.x, l.w, y, row_h(), true);
             } else if hovered == Some(i) {
-                d.fill(l.x + 1.0, y, l.w - 1.0, row_h(), hex(t.surface).with_alpha(0.5));
+                structure::row_hover(d, t, l.x, l.w, y, row_h());
             }
             let x = l.x + 10.0 + n.depth as f32 * es(14.0);
             if n.has_children {
@@ -895,9 +898,9 @@ impl SchemaView {
                     let fx = tx + lw + 6.0;
                     let fw = (right - 22.0 - fx).max(20.0);
                     if let Some(e) = editing {
-                        // Campo in linea, come la rinomina nell'albero dei file.
-                        d.fill(fx, y + 1.0, fw, row_h() - 2.0, hex(t.surface));
-                        d.outline(fx, y + 1.0, fw, row_h() - 2.0, hex(t.accent), 1.0);
+                        // Campo in linea col controllo condiviso (raggio 4, bordo d'accento e
+                        // anello del focus).
+                        widgets::field_box(d, t, Rect::new(fx, y + 1.0, fw, row_h() - 2.0), widgets::FieldLook { focused: true, ..widgets::FieldLook::default() });
                         d.push_clip(fx + 2.0, y, fw - 4.0, row_h());
                         let tw = d.r.etext_width(&e.text);
                         d.etext(&e.text, fx + 4.0, ty, fw - 8.0, row_h(), hex(t.fg));
@@ -907,6 +910,9 @@ impl SchemaView {
                         d.etext(&f.filter, fx, ty, fw, row_h(), hex(t.accent));
                         let b = self.clear_filter_btn(i);
                         let hot = hover.is_some_and(|(hx, hy)| b.contains(hx, hy));
+                        if hot {
+                            d.fill_round(b.x + 2.0, b.y + 2.0, b.w - 4.0, b.h - 4.0, style::RADIUS_CONTROL, hex(o.hover_chrome));
+                        }
                         d.icon("✕", b.x + 5.0, ty, b.w, row_h(), hex(if hot { t.fg } else { t.muted }));
                     }
                 }
@@ -949,13 +955,7 @@ impl SchemaView {
     pub fn draw_toggle(&self, d: &mut Draw, bar: Rect, t: &Theme, hover: Option<(f32, f32)>) {
         let b = Self::toggle_rect(bar);
         let hot = hover.is_some_and(|(x, y)| b.contains(x, y));
-        if self.visible {
-            d.fill(b.x, b.y, b.w, b.h, hex(t.surface));
-            d.fill(b.x, b.y + b.h - 2.0, b.w, 2.0, hex(t.accent));
-        } else if hot {
-            d.fill(b.x, b.y, b.w, b.h, hex(t.surface).with_alpha(0.5));
-        }
-        d.outline(b.x, b.y, b.w, b.h, hex(if self.visible { t.accent } else { t.surface }), 1.0);
+        widgets::toggle_frame(d, t, b, self.visible, hot, true);
         let s = (14.0 * d.icon_scale()).clamp(11.0, (b.h - 4.0).min(b.w - 6.0).max(11.0));
         let c = hex(if self.visible { t.accent } else if hot { t.fg } else { t.muted });
         crate::boundary::ui::icons::database_resources(d, b.x + (b.w - s) / 2.0, b.y + (b.h - s) / 2.0, s, c);
@@ -965,13 +965,7 @@ impl SchemaView {
     pub fn draw_sessions_toggle(d: &mut Draw, bar: Rect, t: &Theme, active: bool, enabled: bool, hover: Option<(f32, f32)>) {
         let b = Self::sessions_toggle_rect(bar);
         let hot = enabled && hover.is_some_and(|(x, y)| b.contains(x, y));
-        if active {
-            d.fill(b.x, b.y, b.w, b.h, hex(t.surface));
-            d.fill(b.x, b.y + b.h - 2.0, b.w, 2.0, hex(t.accent));
-        } else if hot {
-            d.fill(b.x, b.y, b.w, b.h, hex(t.surface).with_alpha(0.5));
-        }
-        d.outline(b.x, b.y, b.w, b.h, hex(if active { t.accent } else { t.surface }), 1.0);
+        widgets::toggle_frame(d, t, b, active, hot, enabled);
         let s = (14.0 * d.icon_scale()).clamp(11.0, (b.h - 4.0).min(b.w - 6.0).max(11.0));
         let c = if !enabled {
             hex(t.muted).with_alpha(0.38)
@@ -1055,6 +1049,26 @@ mod tests {
         let tg = SchemaView::toggle_rect(bar);
         let st = SchemaView::sessions_toggle_rect(bar);
         assert!(tg.x + tg.w <= st.x && st.x + st.w <= bar.w && SchemaView::bar_rest(bar).w < tg.x);
+    }
+
+    /// Intestazione: ⟳ e ✕ dentro la fascia, non sovrapposti, con spazio per l'etichetta di
+    /// sezione; le righe dell'albero restano alte 22 e il loro riquadro è rientrato di 4.
+    #[test]
+    fn header_buttons_and_row_frames() {
+        let v = view_with(cat(Engine::SqlServer));
+        let h = v.header();
+        let (rb, cb) = (v.refresh_btn(), v.close_btn());
+        for b in [rb, cb] {
+            assert!(b.x >= h.x && b.y >= h.y && b.x + b.w <= h.x + h.w && b.y + b.h <= h.y + h.h);
+        }
+        assert!(rb.x + rb.w <= cb.x && cb.x + cb.w <= h.x + h.w);
+        let tx = h.x + 12.0 + es(16.0) + es(6.0);
+        assert!(tx + 20.0 < rb.x);
+        assert_eq!(row_h(), es(style::ROW_H));
+        let l = v.list();
+        let r = v.row_rect(0);
+        assert_eq!((r.x, r.w, r.h), (l.x, l.w, style::ROW_H));
+        assert_eq!(style::row_rect(l.x, l.w, r.y, r.h), Rect::new(l.x + style::ROW_INSET, r.y, l.w - 2.0 * style::ROW_INSET, r.h));
     }
 
     #[test]
