@@ -1457,6 +1457,29 @@ mod tests {
         let px = r.dpi / 96.0;
         let c = Canvas::new(&r, (cols as f32 * r.cell_w * px) as i32, (rows as f32 * r.cell_h * px) as i32);
         let (w, h) = (c.w as f32 / px, c.h as f32 / px);
+        // Budget di leggerezza (#105): 600 fotogrammi del pane, mediana e 95° percentile.
+        for _ in 0..10 {
+            c.draw(&r, |d| d.pane(&p, 0.0, 0.0, w, h, true));
+        }
+        let mut samples = Vec::with_capacity(600);
+        for _ in 0..600 {
+            let t = std::time::Instant::now();
+            c.draw(&r, |d| d.pane(&p, 0.0, 0.0, w, h, true));
+            samples.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        let sorted = {
+            let mut s = samples.clone();
+            s.sort_by(|a, b| a.total_cmp(b));
+            s
+        };
+        let median = sorted[sorted.len() / 2];
+        let p95 = sorted[(sorted.len() * 95).div_ceil(100) - 1];
+        let mean = samples.iter().sum::<f64>() / samples.len() as f64;
+        println!(
+            "pane 600 fotogrammi: mediana {median:.3} ms, p95 {p95:.3} ms, media {mean:.3} ms, min {:.3} ms, max {:.3} ms",
+            sorted[0],
+            sorted[sorted.len() - 1]
+        );
         let n = 30;
         let t = std::time::Instant::now();
         for _ in 0..n {
