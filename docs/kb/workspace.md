@@ -34,13 +34,30 @@ L'ingranaggio ⚙ sulla riga del workspace (visibile al passaggio e sul workspac
   generali»). Le codifiche scelte per singoli file si ricordano qui (vedi
   [editor.md](editor.md#codifiche)).
 
-## Tab dei terminali
+## Barra del titolo e tab dei terminali
 
-- La barra in alto ha una tab per terminale del workspace attivo, con nome dell'intestazione e
-  pallino di stato. `Ctrl+B c` nuova, `n`/`p` successiva/precedente, `1-9` vai alla tab, `&`
-  chiude.
-- Le tab che non ci stanno finiscono nel menu «» N» in fondo alla barra; la tab attiva resta
-  sempre visibile.
+Come in Windows Terminal, in alto c'è una sola barra, che prende il posto della barra del titolo
+di Windows e della vecchia barra delle tab. Da sinistra:
+
+- icona di Spritzer e titolo della finestra (attenuato), nello spazio largo quanto la colonna di
+  sinistra; il titolo resta anche nella barra delle applicazioni e in Alt+Tab;
+- le tab dei terminali del workspace attivo, allineate all'inizio dell'area dei pane: pallino di
+  stato, segno del terminale, nome dell'intestazione e «×» (sulla tab attiva e su quella sotto il
+  mouse). `Ctrl+B c` nuova, `n`/`p` successiva/precedente, `1-9` vai alla tab, `&` chiude;
+- «» N» con le tab che non ci stanno (la tab attiva resta sempre visibile), poi «+» (nuovo
+  terminale) e la freccia del menu (altri programmi, workspace e worktree);
+- a destra i pulsanti `$env`, consumo, esplora file, strumenti e impostazioni (acceso in colore
+  d'accento quando il pannello è aperto), un separatore e i controlli della finestra: riduci,
+  ingrandisci/ripristina, chiudi (rossa sotto il mouse).
+
+Lo spazio vuoto della barra (anche attorno al titolo e sopra e sotto le tab) sposta la finestra;
+il doppio clic la ingrandisce o la ripristina, il tasto destro apre il menu di sistema, come il
+clic sull'icona. Passando sul pulsante «ingrandisci» Windows 11 mostra i layout di Snap. Bordi,
+angoli e Aero Snap ridimensionano come prima, anche dal bordo in alto; da ingrandita la barra non
+esce dallo schermo. Con la finestra non attiva titolo, pulsanti e controlli sono attenuati. Con un
+menu o un popup aperto, un clic sullo spazio vuoto chiude il popup invece di spostare la finestra.
+`Alt+Spazio` apre il menu di sistema. Le finestre staccate dei documenti tengono la barra del
+titolo di Windows.
 - Le tab dei file (editor) hanno un segno diverso da quelle dei terminali, ma lo stesso aspetto:
   l'attiva è una pillola arrotondata col tono della selezione e un trattino d'accento in basso, la
   tab sotto il mouse si schiarisce, la «×» sotto il mouse ha un riquadro arrotondato. I terminali

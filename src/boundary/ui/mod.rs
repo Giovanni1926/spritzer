@@ -16,6 +16,7 @@ pub mod shortcuts;
 pub mod structure;
 pub mod subagent_panel;
 pub mod text_finder;
+pub mod titlebar;
 pub mod tooltip;
 pub mod usage_panel;
 pub mod welcome;

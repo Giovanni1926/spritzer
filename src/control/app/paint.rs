@@ -1,18 +1,18 @@
-//! Disegno della finestra principale: barra delle tab, colonna di sinistra, pane, colonna AGENTI,
-//! barra di stato, pannelli e menu sopra tutto.
+//! Disegno della finestra principale: barra del titolo, colonna di sinistra, pane, colonna
+//! AGENTI, barra di stato, pannelli e menu sopra tutto.
 //!
 //! `paint` prepara prima tutto ciò che serve (in viste per zona, nello stesso ordine di sempre
 //! rispetto alle sincronizzazioni che cambiano lo stato), poi disegna le zone una dopo l'altra:
-//! colonna di sinistra, barra delle tab, colonna AGENTI, pane, explorer, barra di stato, pulsanti
-//! in alto, pannelli e infine popup e menu sopra tutto.
+//! colonna di sinistra, colonna AGENTI, pane, explorer, barra di stato, barra del titolo (tab e
+//! pulsanti, src/control/app/titlebar.rs), pannelli, controlli della finestra e infine popup e
+//! menu sopra tutto.
 
 use super::file_finder_glue::FileFinderUi;
-use super::geometry::TabBar;
 use super::ime::Composition;
 use super::links::LinkHover;
 use super::symbol_glue::SymbolUi;
 use super::text_finder_glue::TextFinderUi;
-use super::{App, GAP, MENU_W, PLUS_W, PaneState, SETTINGS_PAGE_WORKSPACE, STATUS_H, TAB_H, WS_BTN_W, browser_panel, conn_editor, drop_glue, finder_hooks, pane_drag, index_glue, index_queue_glue, search, selection, ssh_upload, update_glue};
+use super::{App, GAP, PaneState, SETTINGS_PAGE_WORKSPACE, STATUS_H, TAB_H, WS_BTN_W, browser_panel, conn_editor, drop_glue, finder_hooks, pane_drag, index_glue, index_queue_glue, search, selection, ssh_upload, titlebar, update_glue};
 use crate::boundary::platform::browser;
 use crate::boundary::platform::gfx::{Draw, hex, rgb};
 use crate::boundary::system::usage;
@@ -23,7 +23,6 @@ use crate::boundary::ui::menu::OpenMenu;
 use crate::boundary::ui::structure;
 use crate::control::workspace::{self, SidebarState};
 use crate::entity::agent_env::AgentEnv;
-use crate::entity::chrome::tab_close_rect;
 use crate::entity::geom::Color;
 use crate::entity::layout::{PaneId, Rect};
 use crate::entity::style::{self, tones};
@@ -46,19 +45,6 @@ struct LeftColumn {
     ws_name: String,
     ws_folder: String,
     ws_dot: Option<Color>,
-}
-
-/// Barra delle tab in alto: una tab per terminale del workspace attivo.
-struct TabsView {
-    tab_bar: TabBar,
-    focus: PaneId,
-    parked_now: Vec<PaneId>,
-    tab_close_hover: Option<PaneId>,
-    /// Tab sotto il mouse (fondo `hover_chrome`).
-    tab_hover: Option<PaneId>,
-    /// Tab in background su cui si rilascerebbe il terminale trascinato per l'intestazione.
-    swap_tab: Option<PaneId>,
-    client_w: f32,
 }
 
 /// Colonna AGENTI a destra.
@@ -100,17 +86,6 @@ struct StatusView {
     index_badge: Option<index_glue::IndexBadge>,
     queue_view: Option<(Rect, crate::entity::upload::Summary)>,
     usage_bar: Option<usage::View>,
-}
-
-/// Pulsanti in alto a destra: ⚙, explorer, strumenti, ◔ e «$env».
-struct TopButtons {
-    client_w: f32,
-    usage_open: bool,
-    env_btn: Rect,
-    env_label: String,
-    env_open: bool,
-    env_in_use: bool,
-    env_warn: bool,
 }
 
 /// Pannelli che velano la finestra: consumo, errori del browser, subagent, impostazioni.
@@ -174,8 +149,6 @@ impl App {
         let (client_w, client_h) = self.client_dip();
         let mut panes_view = self.panes_view();
         let left = self.left_column_view();
-        let swap_tab = self.pane_drag.as_ref().filter(|d| d.active).and_then(|d| d.target).and_then(pane_drag::DropTarget::tab);
-        let tabs = TabsView { tab_bar: self.tab_bar(), focus: panes_view.focus, parked_now: self.tabs[self.active].parked.clone(), tab_close_hover: self.tab_close_hover, tab_hover: self.tab_hover, swap_tab, client_w };
         let agents = self.agents_view(self.pane_slot(), client_w);
         let status = self.status_line();
         let left_edge_hi = if self.left_drag || self.left_edge_hover { self.left_edge() } else { None };
@@ -194,7 +167,9 @@ impl App {
         panes_view.drop_pane = self.tree_drop_pane();
         // Pulsante e popover «$env» (src/control/app/env_glue.rs).
         panes_view.env_outdated = self.env_outdated_panes();
-        let top = self.top_buttons_view(client_w, panels.usage_panel.is_some(), !panes_view.env_outdated.is_empty());
+        // Barra del titolo unica (src/control/app/titlebar.rs): zone alla finestra e vista.
+        self.publish_title_zones();
+        let title = self.title_view(panels.usage_panel.is_some(), !panes_view.env_outdated.is_empty());
         let (env_dup_c, env_dup_p) = if self.env.open { self.env_dups() } else { (Vec::new(), Vec::new()) };
         let overlays = Overlays {
             client: (client_w, client_h),
@@ -223,7 +198,6 @@ impl App {
         // Fondo della finestra fra pane e colonne: livello `canvas` (src/entity/style.rs).
         let _ = self.renderer.frame(self.win, hex(tones(t).canvas), |d| {
             draw_left_column(d, t, &left);
-            draw_tab_bar(d, t, &tabs, panes);
             draw_agents_column(d, t, &agents);
             draw_panes(d, t, &panes_view, panes, link_hover, ime);
             draw_empty_hint(d, t, &panes_view, welcome);
@@ -234,8 +208,10 @@ impl App {
                 d.fill(r.x + 2.0, r.y, 3.0, r.h, hex(t.accent));
             }
             draw_status_bar(d, t, &status, explorer.dragging());
-            draw_top_buttons(d, t, &top, explorer.visible);
+            titlebar::draw_title_bar(d, t, &title, panes);
             draw_panels(d, t, &panels);
+            // Controlli della finestra sopra i pannelli: restano sempre utilizzabili.
+            titlebar::draw_caption(d, t, &title);
             if let Some((name, x, y)) = &drag_label {
                 header::draw_drag_label(d, t, name, *x, *y);
             }
@@ -356,19 +332,6 @@ impl App {
             client_w,
             sidebar: self.sidebar,
             agent_rows: if agents_w > 0.0 { self.agent_rows() } else { Vec::new() },
-        }
-    }
-
-    /// Pulsanti in alto a destra; `env_warn` se qualche agente va riavviato per le variabili.
-    fn top_buttons_view(&self, client_w: f32, usage_open: bool, env_warn: bool) -> TopButtons {
-        TopButtons {
-            client_w,
-            usage_open,
-            env_btn: self.env_button_rect(),
-            env_label: self.env_button_label(),
-            env_open: self.env.open,
-            env_in_use: self.config.agent_env.active_count() > 0,
-            env_warn,
         }
     }
 
@@ -536,53 +499,6 @@ fn draw_ws_selector(d: &mut Draw, t: &Theme, v: &LeftColumn) {
     }
 }
 
-/// Barra delle tab: una tab per terminale del workspace attivo, «» N» e i pulsanti `+` e `▾`.
-fn draw_tab_bar(d: &mut Draw, t: &Theme, v: &TabsView, panes: &HashMap<PaneId, PaneState>) {
-    let TabsView { tab_bar, focus, parked_now, tab_close_hover, tab_hover, swap_tab, client_w } = v;
-    let (focus, tab_close_hover, tab_hover, swap_tab) = (*focus, *tab_close_hover, *tab_hover, *swap_tab);
-    let o = tones(t);
-    // Barra delle tab: livello `chrome`, come colonne e barra di stato.
-    d.fill(0.0, 0.0, *client_w, TAB_H, hex(o.chrome));
-
-    // Una tab per terminale del workspace attivo; selezionata quella con il focus. Stesso
-    // disegno delle tab dei documenti (src/boundary/ui/structure.rs): pillola `selected` con
-    // l'indicatore d'accento, `hover_chrome` sotto il mouse, testo `disabled` in background.
-    for (id, label, r) in &tab_bar.tabs {
-        let look = style::TabLook::of(*id == focus, tab_hover == Some(*id), parked_now.contains(id));
-        let fg = structure::tab_face(d, t, &o, *r, look, true);
-        // Pallino col colore dello stato dell'agente nel terminale.
-        if let Some(c) = state_color(t, panes.get(id).and_then(|p| p.state.as_deref())) {
-            d.ellipse(r.x + 10.0, r.y + r.h / 2.0, style::TAB_DOT / 2.0, style::TAB_DOT / 2.0, c, None);
-        }
-        let cr = tab_close_rect(*r);
-        d.push_clip(r.x, r.y, (cr.x - r.x).max(0.0), r.h);
-        // Segno del terminale: distingue queste tab da quelle dei documenti nel pannello
-        // dell'editor (che hanno il segno del tipo di file).
-        crate::boundary::ui::icons::terminal_glyph(d, r.x + 17.0, r.y + (r.h - 12.0) / 2.0, 12.0, fg.with_alpha(0.8));
-        d.ui_text(label, r.x + 33.0, style::text_top(r.y, r.h), r.w - 33.0, r.h, fg);
-        d.pop_clip();
-        // «×»: chiude il terminale (rossa sotto il puntatore).
-        let over = tab_close_hover == Some(*id);
-        if over {
-            structure::tab_close_hover(d, &o, cr);
-        }
-        let gw = d.r.ui_text_width("×");
-        d.icon("×", cr.x + (cr.w - gw) / 2.0, r.y + 4.0, cr.w, r.h, hex(if over { t.err } else { t.muted }));
-        // Tab in background su cui si rilascerebbe il terminale trascinato per l'intestazione.
-        if swap_tab == Some(*id) {
-            header::draw_drop_target(d, t, *r, 0.0);
-        }
-    }
-    // Terminali che non ci stanno: pulsante del menu con tutti i terminali.
-    if let Some((r, hidden)) = &tab_bar.more {
-        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_chrome));
-        d.ui_text(&format!("» {hidden}"), r.x + 8.0, style::text_top(r.y, r.h), r.w - 8.0, r.h, hex(t.fg));
-    }
-    let end = tab_bar.end;
-    d.icon("+", end + 10.0, 5.0, PLUS_W, TAB_H, hex(t.muted));
-    d.icon("▾", end + PLUS_W + 4.0, 5.0, MENU_W, TAB_H, hex(t.muted));
-}
-
 /// Colonna destra: agenti in alto (la sezione git la disegna l'explorer in fondo).
 fn draw_agents_column(d: &mut Draw, t: &Theme, v: &AgentsView) {
     if v.agents_w > 0.0 {
@@ -684,32 +600,6 @@ fn draw_status_bar(d: &mut Draw, t: &Theme, v: &StatusView, dragging: Option<(&[
     // Barra consumo agenti.
     if let Some(v) = &v.usage_bar {
         usage::draw(d, t, v);
-    }
-}
-
-/// Pulsanti in alto a destra: impostazioni, explorer, strumenti, consumo e «$env».
-fn draw_top_buttons(d: &mut Draw, t: &Theme, v: &TopButtons, explorer_visible: bool) {
-    let client_w = v.client_w;
-    // Pulsante impostazioni.
-    d.icon("⚙", client_w - 26.0, 4.0, 24.0, TAB_H, hex(t.muted));
-    // Pulsante esplora file: due documenti sovrapposti (src/boundary/ui/icons.rs),
-    // ingrandito con la scala delle icone attorno al centro di sempre.
-    let fe = 14.0 * d.icon_scale();
-    crate::boundary::ui::icons::file_explorer(d, client_w - 73.0 - fe / 2.0, 13.0 - fe / 2.0, fe, hex(if explorer_visible { t.accent } else { t.muted }), hex(tones(t).chrome));
-    // Pulsante strumenti: chiave inglese (menu con richieste API e fogli SQL).
-    crate::boundary::ui::icons::wrench(d, client_w - 47.0 - fe / 2.0, 13.0 - fe / 2.0, fe, hex(t.muted));
-    // Pulsante pannello consumo (src/usage_panel.rs).
-    d.icon("◔", client_w - 104.0, 4.0, 24.0, TAB_H, hex(if v.usage_open { t.accent } else { t.muted }));
-    // Pulsante «$env»: variabili degli agenti; pallino arancione se qualche agente va riavviato.
-    let r = v.env_btn;
-    if v.env_open {
-        d.fill(r.x, r.y, r.w, r.h, hex(t.surface));
-    }
-    let lw = d.r.ui_text_width(&v.env_label);
-    // Stessa riga di testo di ◔ e ⚙ (in alto a y = 4), così le scritte stanno allineate alle icone.
-    d.ui_text(&v.env_label, r.x + (r.w - lw) / 2.0 - 2.0, r.y, lw + 4.0, r.h, hex(if v.env_open || v.env_in_use { t.accent } else { t.muted }));
-    if v.env_warn {
-        d.ellipse(r.x + r.w - 5.0, r.y + 4.0, 3.5, 3.5, hex(t.warn), None);
     }
 }
 

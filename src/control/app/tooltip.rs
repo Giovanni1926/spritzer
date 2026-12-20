@@ -6,7 +6,7 @@
 //! riceve lei il mouse) lo pubblica il browser ([`browser::hovered_tool`]). Sopra il browser il
 //! tooltip è un ritaglio come i menu (`sync_browser_cutouts`).
 
-use super::{App, GAP, MENU_W, PLUS_W, TAB_H, WS_BTN_W, tab_close_rect, workspace};
+use super::{App, GAP, TAB_H, WS_BTN_W, workspace};
 use crate::boundary::ui::header::{self, HeaderBtn};
 use crate::boundary::platform::browser;
 use crate::boundary::ui::tooltip as ui_tip;
@@ -95,46 +95,8 @@ impl App {
             return Some((zone, self.index_tip(x, y)));
         }
         if y < TAB_H {
-            // Pulsanti a destra della barra delle tab: stesse zone di `on_click`.
-            if x > cw - 34.0 {
-                return Some((Rect::new(cw - 34.0, 0.0, 34.0, TAB_H), with_key("Impostazioni", Action::Settings)));
-            }
-            if x > cw - 60.0 {
-                return Some((Rect::new(cw - 60.0, 0.0, 26.0, TAB_H), tr("Strumenti").to_string()));
-            }
-            if x > cw - 86.0 {
-                return Some((Rect::new(cw - 86.0, 0.0, 26.0, TAB_H), with_key("Esplora file", Action::Explorer)));
-            }
-            if x > cw - 112.0 {
-                return Some((Rect::new(cw - 112.0, 0.0, 26.0, TAB_H), with_key("Consumo degli agenti", Action::Usage)));
-            }
-            let env = self.env_button_rect();
-            if env.contains(x, y) {
-                let n = self.env_outdated_panes().len();
-                let text = if n > 0 {
-                    crate::entity::i18n::fill("Variabili d'ambiente degli agenti · {} da riavviare", &[&n.to_string()])
-                } else {
-                    tr("Variabili d'ambiente degli agenti").to_string()
-                };
-                return Some((env, text));
-            }
-            let bar = self.tab_bar();
-            // «×» di una tab.
-            if let Some((_, _, r)) = bar.tabs.iter().find(|(_, _, r)| r.contains(x, y)) {
-                let c = tab_close_rect(*r);
-                return c.contains(x, y).then(|| (c, tr("Chiudi il terminale").to_string()));
-            }
-            if let Some((r, _)) = bar.more.filter(|(r, _)| r.contains(x, y)) {
-                return Some((r, tr("Tutti i terminali del workspace").to_string()));
-            }
-            let end = bar.end;
-            if x > end && x < end + PLUS_W {
-                return Some((Rect::new(end, 0.0, PLUS_W, TAB_H), tr("Nuovo terminale nel workspace").to_string()));
-            }
-            if x >= end + PLUS_W && x < end + PLUS_W + MENU_W {
-                return Some((Rect::new(end + PLUS_W, 0.0, MENU_W, TAB_H), tr("Altri programmi, workspace e worktree").to_string()));
-            }
-            return None;
+            // Pulsanti e tab della barra del titolo: stesse zone del click (src/control/app/titlebar.rs).
+            return self.title_tooltip(x, y);
         }
         // Albero dei file, sessioni, editor, anteprima, API explorer, immagine e diff.
         if let Some((r, text)) = self.explorer.tooltip_at(x, y) {

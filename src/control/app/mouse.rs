@@ -3,11 +3,11 @@
 //! regole in `pane_drag.rs`).
 
 use super::pane_drag::{self, DropAction, PaneDrag, TabHit};
-use super::{App, BROWSER_GAP, DIVIDER_SLOP, GAP, MENU_W, MIN_PANE_DIP, MenuCtx, PLUS_W, STATUS_H, TAB_H, drop_glue, search};
+use super::{App, BROWSER_GAP, DIVIDER_SLOP, GAP, MIN_PANE_DIP, MenuCtx, STATUS_H, TAB_H, drop_glue, search};
 use crate::boundary::ui::explorer;
 use crate::boundary::ui::header::{self, CursorKind, HeaderBtn};
 use crate::control::input::{MouseButton, Reply};
-use crate::control::workspace::{self, Program};
+use crate::control::workspace;
 use crate::entity::layout::{Axis, Layout, PaneId, Rect};
 use libghostty_vt::terminal::Mode;
 
@@ -101,7 +101,7 @@ impl App {
         if self.explorer.mouse_leave() {
             self.invalidate();
         }
-        if self.header_hover.take().is_some() | self.tab_close_hover.take().is_some() | self.tab_hover.take().is_some() {
+        if self.header_hover.take().is_some() | self.tab_close_hover.take().is_some() | self.tab_hover.take().is_some() | self.title_hover.take().is_some() {
             self.invalidate();
         }
         if self.link_hover.take().is_some() || self.welcome_leave() {
@@ -371,11 +371,12 @@ impl App {
         if self.usage.click(self.usage_strip(), x, y) {
             return;
         }
-        if self.click_top_buttons(x, y) || self.click_explorer(x, y) {
+        // Barra del titolo (src/control/app/titlebar.rs): pulsanti e tab.
+        if y < TAB_H {
+            self.click_title_bar(x, y);
             return;
         }
-        if y < TAB_H {
-            self.click_tab_bar(x, y);
+        if self.click_explorer(x, y) {
             return;
         }
         if self.click_ws_column(x, y) || self.click_agents(x, y) || self.click_headers(x, y) {
@@ -384,33 +385,6 @@ impl App {
         if let Some(id) = self.shown().pane_at(self.pane_area(), GAP, x, y) {
             self.set_focus(id);
         }
-    }
-
-    /// Pulsanti in alto a destra: impostazioni, strumenti, explorer, consumo, «$env».
-    fn click_top_buttons(&mut self, x: f32, y: f32) -> bool {
-        if y < TAB_H && x > self.client_dip().0 - 34.0 {
-            self.open_settings();
-            return true;
-        }
-        if y < TAB_H && x > self.client_dip().0 - 60.0 {
-            self.open_tools_menu();
-            return true;
-        }
-        if y < TAB_H && x > self.client_dip().0 - 86.0 {
-            self.toggle_explorer();
-            return true;
-        }
-        if y < TAB_H && x > self.client_dip().0 - 112.0 {
-            self.usage_panel.open();
-            self.invalidate();
-            return true;
-        }
-        // Pulsante «$env»: popover delle variabili degli agenti.
-        if self.env_button_rect().contains(x, y) {
-            self.env_toggle();
-            return true;
-        }
-        false
     }
 
     /// Explorer, editor e sezione SESSIONI (src/boundary/ui/explorer).
@@ -424,33 +398,6 @@ impl App {
         }
         self.relayout();
         true
-    }
-
-    /// Barra delle tab: tab di un terminale (o la sua «×»), «» N», `+` e `▾`.
-    fn click_tab_bar(&mut self, x: f32, y: f32) {
-        let bar = self.tab_bar();
-        if let Some((id, on_close)) = self.tab_item_at(x, y) {
-            if on_close {
-                // «×» della tab: chiude il terminale (conferma se l'agente lavora).
-                self.close_pane(id);
-            } else if self.tabs[self.active].parked.contains(&id) {
-                // Terminale in background: prende il posto di quello con il focus.
-                self.swap_pane(id);
-            } else {
-                // Tab di un terminale: prende il focus (con il browser aperto va accanto al browser).
-                self.set_focus(id);
-                self.save();
-            }
-        } else if let Some((r, _)) = bar.more.filter(|(r, _)| r.contains(x, y)) {
-            self.tabs_menu(r.x, TAB_H);
-        } else {
-            let end = bar.end;
-            if x > end && x < end + PLUS_W {
-                self.new_shell(Program::Shell);
-            } else if x >= end + PLUS_W && x < end + PLUS_W + MENU_W {
-                self.plus_menu(end + PLUS_W, TAB_H);
-            }
-        }
     }
 
     /// Colonna di sinistra: «+» e «/» della riga WORKSPACE, ingranaggio e «×» del selettore,
@@ -835,10 +782,13 @@ impl App {
         let tab = if self.settings.is_none() { self.tab_item_at(x, y) } else { None };
         let th = tab.filter(|(_, c)| *c).map(|(id, _)| id);
         let tab = tab.map(|(id, _)| id);
-        if (hh, th, tab) != (self.header_hover, self.tab_close_hover, self.tab_hover) {
+        // Pulsanti della barra del titolo (src/control/app/titlebar.rs).
+        let tb = if self.settings.is_none() { self.title_btn_at(x, y) } else { None };
+        if (hh, th, tab, tb) != (self.header_hover, self.tab_close_hover, self.tab_hover, self.title_hover) {
             self.header_hover = hh;
             self.tab_close_hover = th;
             self.tab_hover = tab;
+            self.title_hover = tb;
             self.invalidate();
         }
     }
@@ -883,9 +833,8 @@ impl App {
         if self.settings.is_none() && (self.header_button_at(x, y).is_some() || self.deck_tab_at(x, y).is_some()) {
             return Some(CursorKind::Hand);
         }
-        // Pulsante ◔ del pannello consumo (a sinistra di ☰).
-        let cw = self.client_dip().0;
-        if self.settings.is_none() && y < TAB_H && x > cw - 112.0 && x <= cw - 34.0 {
+        // Pulsanti della barra del titolo.
+        if self.settings.is_none() && self.title_btn_at(x, y).is_some() {
             return Some(CursorKind::Hand);
         }
         if self.settings.is_none() && self.usage.hover(self.usage_strip(), x, y) {
@@ -940,10 +889,11 @@ impl App {
         {
             return CursorKind::Hand;
         }
-        let (w, h) = self.client_dip();
+        let (_, h) = self.client_dip();
         let bar = self.tab_bar();
+        let f = self.title_fixed();
         let tab_rects: Vec<Rect> = bar.tabs.iter().map(|(_, _, r)| *r).chain(bar.more.map(|(r, _)| r)).collect();
-        let plus = Some(Rect::new(bar.end, 0.0, PLUS_W + MENU_W, TAB_H));
+        let plus = Some(Rect::new(bar.plus.x, bar.plus.y, bar.menu.x + bar.menu.w - bar.plus.x, bar.plus.h));
         let panes: Vec<(PaneId, Rect)> = self.shown().rects(self.pane_area(), GAP).into_iter().filter(|(id, _)| self.panes.contains_key(id)).collect();
         let ctx = header::HitCtx {
             settings_open: self.settings.is_some(),
@@ -951,7 +901,8 @@ impl App {
             status_top: h - STATUS_H,
             tab_rects: &tab_rects,
             plus,
-            gear: Rect::new(w - 34.0, 0.0, 34.0, TAB_H),
+            // Pulsanti dell'app, da «$env» a impostazioni.
+            gear: Rect::new(f.env.x, f.env.y, f.settings.x + f.settings.w - f.env.x, f.env.h),
             panes: &panes,
         };
         header::cursor_kind(&ctx, x, y)

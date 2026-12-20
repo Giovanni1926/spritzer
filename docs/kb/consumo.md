@@ -2,7 +2,7 @@
 
 ## Pannello consumo
 
-`Ctrl+B u` o il pulsante ◔ nella barra delle tab.
+`Ctrl+B u` o il pulsante ◔ nella barra del titolo.
 
 - Claude Code: limiti delle 5 ore e settimanali e costi, dal bridge statusLine e dai transcript.
 - Codex: dai rollout JSONL, con i prezzi del listino OpenAI.

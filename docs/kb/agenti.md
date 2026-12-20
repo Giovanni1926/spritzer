@@ -60,7 +60,7 @@ comprimibili. Si aggiorna ogni 5 s quando è aperta.
 Variabili passate solo ai pane degli agenti (anche quelli ripresi), mai alle shell né alla Linux
 sandbox.
 
-- Pulsante «$env» nella barra delle tab, accanto a ◔: mostra il numero di variabili attive o il
+- Pulsante «$env» nella barra del titolo, accanto a ◔: mostra il numero di variabili attive o il
   profilo attivo («$env 3», «$env dev») e un pallino arancione se ci sono agenti da riavviare.
 - Senza variabili (né comuni né del profilo attivo) il popover spiega «Variabili passate solo agli
   agenti, non alle shell.», offre un esempio cliccabile `ANTHROPIC_MODEL=…` che compila il campo

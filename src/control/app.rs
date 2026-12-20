@@ -15,7 +15,6 @@ use crate::boundary::ui::menu::OpenMenu;
 use crate::control::input::{Event, Handler, Mods, Reply, Wake};
 use crate::control::pty::Inbox;
 use crate::control::workspace::{self, Tab};
-use crate::entity::chrome::{TAB_CLOSE_W, tab_close_rect};
 use crate::entity::config::Config;
 use crate::entity::keymap::Keymap;
 use crate::entity::layout::PaneId;
@@ -53,6 +52,7 @@ mod subagent_glue;
 mod symbol_glue;
 mod text_finder_glue;
 mod tools_glue;
+mod titlebar;
 mod tooltip;
 mod update_glue;
 mod ws_settings;
@@ -96,7 +96,9 @@ const FS_DELAY_MS: u32 = 250;
 const BLINK_TIMER: usize = 0x5F42;
 /// Barra di stato (24, src/entity/style.rs).
 const STATUS_H: f32 = crate::entity::style::STATUS_H;
-const TAB_H: f32 = 28.0;
+/// Barra del titolo unica in alto (36, src/entity/style.rs): tab dei terminali, pulsanti e
+/// controlli della finestra (src/control/app/titlebar.rs).
+const TAB_H: f32 = crate::entity::style::TITLE_H;
 /// Altezza della riga «Workspace» (etichetta e pulsante «/») in cima alla colonna sinistra.
 const WS_LABEL_H: f32 = crate::entity::style::SECTION_H;
 /// Altezza del selettore del workspace (sotto l'etichetta).
@@ -109,19 +111,14 @@ const TAB_NAME_MAX: usize = 28;
 const BROWSER_GAP: f32 = 4.0;
 /// Larghezza minima del pannello browser e dei terminali accanto (DIP).
 const BROWSER_MIN_W: f32 = 320.0;
-/// Larghezza dei pulsanti `+` e `▾` dopo l'ultima tab.
-const PLUS_W: f32 = 24.0;
 /// Dimensione minima (colonne × righe) di un terminale nuovo nella pagina: se lo split la
 /// darebbe più piccola, il terminale va in una tab.
 const MIN_NEW_COLS: f32 = 40.0;
 const MIN_NEW_ROWS: f32 = 8.0;
 /// Pulsante «» N» alla fine della barra delle tab quando i terminali non ci stanno tutti.
 const MORE_W: f32 = 44.0;
-/// Spazio fra due tab.
-const TAB_GAP: f32 = 4.0;
 /// Caratteri al massimo nell'etichetta di una piccola tab del riquadro in background.
 const DECK_NAME_MAX: usize = 16;
-const MENU_W: f32 = 20.0;
 /// Spazio fra i pane (colore `canvas`, src/entity/style.rs): è anche la presa dei divisori.
 const GAP: f32 = crate::entity::style::PANE_GAP;
 /// Mezza larghezza (DIP) della zona sensibile dei divisori fra pane, oltre al gap visivo.
@@ -183,6 +180,8 @@ struct App {
     tab_close_hover: Option<PaneId>,
     /// Tab di un terminale (barra in alto) sotto il puntatore.
     tab_hover: Option<PaneId>,
+    /// Pulsante della barra del titolo sotto il puntatore (src/control/app/titlebar.rs).
+    title_hover: Option<titlebar::TitleBtn>,
     /// Mappa riga del popup → indice della tab (i segnaposto non compaiono).
     ws_picker_map: Vec<usize>,
     panes: HashMap<PaneId, PaneState>,
