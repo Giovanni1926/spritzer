@@ -92,7 +92,7 @@
       <div class="prose">
 <h2 id="aggiungere-una-variabile">Aggiungere una variabile</h2>
 <p>Le variabili del pulsante <strong>$env</strong> vengono passate solo ai pane degli agenti (anche a quelli ripresi), mai alle shell né alla sandbox Linux. Servono, per esempio, per scegliere un modello o un endpoint senza toccare l'ambiente di sistema.</p>
-<p>Il pulsante «$env» sta nella barra delle tab, accanto a ◔. Mostra il numero di variabili attive (<code>$env 3</code>) o il nome del profilo attivo (<code>$env dev</code>), e un pallino arancione se ci sono agenti da riavviare. Il popover «Variabili d'ambiente degli agenti» ha una tabella con nome, valore, destinatario (tutti gli agenti o uno solo), segreto e attiva, con <kbd>+</kbd> per aggiungere una riga e <kbd>×</kbd> per toglierla; un nome duplicato o non valido diventa rosso. Quando non c'è nessuna variabile il popover spiega «Variabili passate solo agli agenti, non alle shell.» e propone un esempio <code>ANTHROPIC_MODEL=…</code> su cui puoi cliccare per compilare il campo riga.</p>
+<p>Il pulsante «$env» sta nella barra del titolo, accanto al pulsante del consumo (◔). Mostra il numero di variabili attive (<code>$env 3</code>) o il nome del profilo attivo (<code>$env dev</code>), e un pallino arancione se ci sono agenti da riavviare. Il popover «Variabili d'ambiente degli agenti» ha una tabella con nome, valore, destinatario (tutti gli agenti o uno solo), segreto e attiva, con <kbd>+</kbd> per aggiungere una riga e <kbd>×</kbd> per toglierla; un nome duplicato o non valido diventa rosso. Quando non c'è nessuna variabile il popover spiega «Variabili passate solo agli agenti, non alle shell.» e propone un esempio <code>ANTHROPIC_MODEL=…</code> su cui puoi cliccare per compilare il campo riga.</p>
 <p>Il campo «Riga», in basso e nello stile di IntelliJ, accetta tutto in una volta; <kbd>Invio</kbd> lo spezza in righe della tabella:</p>
 <pre><code>ANTHROPIC_MODEL=claude-sonnet-5-5;API_TIMEOUT_MS=60000</code></pre>
 <p>Per un punto e virgola o una barra letterali si scrive <code>\;</code> e <code>\\</code>. «Importa .env» legge un file <code>.env</code> (anche con <code>export</code>, commenti e virgolette) e dice quante variabili ha aggiunto, aggiornato o scartato. «Copia come riga» fa il contrario e lascia fuori i valori segreti.</p>
@@ -104,7 +104,7 @@
 <p>Su Windows l'ambiente di un processo già avviato non si può cambiare, quindi un agente partito con variabili diverse da quelle attuali risulta «da riavviare». L'icona ⟳ arancione nell'intestazione del pane lo riavvia: lo riapre nello stesso pane riprendendo la sua sessione (o l'ultima della cartella, se l'id non si trova), con una conferma se sta lavorando. «Riavvia tutti» nel popover fa lo stesso per tutti, salta gli agenti al lavoro e dice quanti ne ha saltati, che restano segnati per un altro tentativo.</p>
 <h2 id="vedi-anche">Vedi anche</h2>
 <ul>
-<li><a href="agents.html">Agenti e colonna AGENTI</a></li>
+<li><a href="agents.html">Agenti e colonna Agenti</a></li>
 <li><a href="agents-integration.html">Integrazione con Claude Code e Codex</a></li>
 <li><a href="appearance.html">Aspetto e impostazioni</a></li>
 </ul>
