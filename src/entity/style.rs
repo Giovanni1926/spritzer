@@ -337,16 +337,49 @@ pub fn focus_ring(r: Rect) -> Rect {
 /// alte [`SETTINGS_TAB_H`], centrate nella fascia del titolo, larghe l'etichetta più
 /// [`SETTINGS_TAB_PAD`], distanti [`SETTINGS_TAB_GAP`].
 pub fn pill_tabs(x: f32, title_y: f32, label_widths: &[f32]) -> Vec<Rect> {
-    let y = center_y(title_y, PANEL_TITLE_H, SETTINGS_TAB_H);
+    pill_row(x, center_y(title_y, PANEL_TITLE_H, SETTINGS_TAB_H), SETTINGS_TAB_H, label_widths)
+}
+
+/// Pillole in fila a partire da (`x`, `y`), alte `h`: larghe l'etichetta più
+/// [`SETTINGS_TAB_PAD`], distanti [`SETTINGS_TAB_GAP`].
+pub fn pill_row(x: f32, y: f32, h: f32, label_widths: &[f32]) -> Vec<Rect> {
     let mut x = x;
     label_widths
         .iter()
         .map(|lw| {
-            let r = Rect::new(x, y, lw + SETTINGS_TAB_PAD, SETTINGS_TAB_H);
+            let r = Rect::new(x, y, lw + SETTINGS_TAB_PAD, h);
             x += r.w + SETTINGS_TAB_GAP;
             r
         })
         .collect()
+}
+
+/// Larghezza di una fila di pillole (da [`pill_row`]) con queste etichette.
+pub fn pill_row_w(label_widths: &[f32]) -> f32 {
+    let n = label_widths.len() as f32;
+    label_widths.iter().sum::<f32>() + n * SETTINGS_TAB_PAD + (n - 1.0).max(0.0) * SETTINGS_TAB_GAP
+}
+
+// ---------------------------------------------------------------------------------------------
+// REST/SOAP: modulo della richiesta e pannello della risposta (#110)
+// ---------------------------------------------------------------------------------------------
+
+/// Pillola delle schede del Modulo, centrata nella fascia delle schede (30 DIP).
+pub const FORM_PILL_H: f32 = 24.0;
+/// Filo del divisore trascinabile sotto il mouse o mentre lo si trascina (`accent`); fermo è
+/// 1 DIP `border`.
+pub const DIVIDER_HOT_W: f32 = 2.0;
+
+/// Filo del divisore al centro della fascia `band`: 1 DIP, [`DIVIDER_HOT_W`] se `hot`.
+pub fn divider_line(band: Rect, hot: bool) -> Rect {
+    let h = if hot { DIVIDER_HOT_W } else { BORDER_W };
+    Rect::new(band.x, (band.y + (band.h - h) / 2.0).floor(), band.w, h)
+}
+
+/// Zona del `ChevronDown` a destra dell'elenco a discesa `r`, larga [`DROP_W`].
+pub fn drop_zone(r: Rect) -> Rect {
+    let w = DROP_W.min(r.w);
+    Rect::new(r.x + r.w - w, r.y, w, r.h)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -950,6 +983,34 @@ mod tests {
         assert_eq!(menu_item_box(Rect::new(0.0, 0.0, 4.0, 24.0)).w, 0.0);
         // La voce arrotondata sta dentro gli angoli del menu (raggio 6 ≤ rientro 4 + raggio 4).
         const { assert!(MENU_PAD + RADIUS_CONTROL >= RADIUS_POPUP) };
+    }
+
+    /// Pillole in fila: larghe etichetta + 24, distanti 4; la larghezza totale torna con l'ultima.
+    #[test]
+    fn pill_row_geometry() {
+        let rs = pill_row(10.0, 3.0, FORM_PILL_H, &[40.0, 20.0, 30.0]);
+        assert_eq!(rs, vec![Rect::new(10.0, 3.0, 64.0, 24.0), Rect::new(78.0, 3.0, 44.0, 24.0), Rect::new(126.0, 3.0, 54.0, 24.0)]);
+        let last = rs.last().unwrap();
+        assert_eq!(pill_row_w(&[40.0, 20.0, 30.0]), last.x + last.w - 10.0);
+        assert_eq!(pill_row_w(&[]), 0.0);
+        assert_eq!(pill_tabs(0.0, 100.0, &[10.0])[0], Rect::new(0.0, 110.0, 34.0, SETTINGS_TAB_H));
+        // Le pillole del Modulo stanno nella fascia delle schede da 30.
+        assert_eq!(center_y(0.0, 30.0, FORM_PILL_H), 3.0);
+    }
+
+    /// Filo del divisore centrato nella fascia da 7: 1 DIP fermo, 2 sotto il mouse.
+    #[test]
+    fn divider_line_is_centered() {
+        let band = Rect::new(0.0, 100.0, 300.0, 7.0);
+        assert_eq!(divider_line(band, false), Rect::new(0.0, 103.0, 300.0, 1.0));
+        assert_eq!(divider_line(band, true), Rect::new(0.0, 102.0, 300.0, 2.0));
+    }
+
+    /// Zona del ChevronDown: 26 DIP a destra, mai più larga del campo.
+    #[test]
+    fn drop_zone_on_the_right() {
+        assert_eq!(drop_zone(Rect::new(10.0, 4.0, 100.0, 24.0)), Rect::new(84.0, 4.0, 26.0, 24.0));
+        assert_eq!(drop_zone(Rect::new(10.0, 4.0, 20.0, 24.0)), Rect::new(10.0, 4.0, 20.0, 24.0));
     }
 
     #[test]
