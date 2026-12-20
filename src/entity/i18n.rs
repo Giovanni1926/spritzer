@@ -541,6 +541,7 @@ static EN: &[(&str, &str)] = &[
     ("Elimina", "Delete"),
     ("Taglia", "Cut"),
     ("Incolla", "Paste"),
+    ("Copia come percorso", "Copy as path"),
     ("Appunti non disponibili.", "Clipboard not available."),
     ("In questa cartella esiste già «{}».\n\nSì = sovrascrivi\nNo = mantieni entrambi\nAnnulla = salta", "“{}” already exists in this folder.\n\nYes = overwrite\nNo = keep both\nCancel = skip"),
     ("Non si può spostare o copiare una cartella dentro sé stessa.", "A folder cannot be moved or copied into itself."),
@@ -1938,6 +1939,7 @@ mod tests {
         assert_eq!(t(Lang::It, "Salva"), "Salva");
         assert_eq!(t(Lang::En, "Salva"), "Save");
         assert_eq!(t(Lang::En, "Scambia con…"), "Swap with…");
+        assert_eq!(t(Lang::En, "Copia come percorso"), "Copy as path");
         assert_eq!(t(Lang::En, "testo sconosciuto"), "testo sconosciuto");
     }
 

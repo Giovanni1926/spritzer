@@ -387,7 +387,7 @@ struct Create {
 }
 
 /// Menu contestuale dell'albero (id: 1 nuovo file, 2 nuova cartella, 3 rinomina, 4 elimina,
-/// 5/6 nuova richiesta API REST/SOAP, 7 copia, 8 taglia, 9 incolla).
+/// 5/6 nuova richiesta API REST/SOAP, 7 copia, 8 taglia, 9 incolla, 10 copia come percorso).
 pub fn context_menu(target: &ContextTarget) -> Menu {
     let mut items = vec![
         MenuItem::new(1, "Nuovo file…"),
@@ -402,6 +402,7 @@ pub fn context_menu(target: &ContextTarget) -> Menu {
     let paste = MenuItem::new(9, "Incolla").shortcut("Ctrl+V");
     items.push(if crate::boundary::platform::clipboard::has_files() { paste } else { paste.disabled() });
     if matches!(target, ContextTarget::Row { .. }) {
+        items.push(MenuItem::new(10, "Copia come percorso"));
         items.push(MenuItem::separator());
         items.push(MenuItem::new(3, "Rinomina…"));
         items.push(MenuItem::new(4, "Elimina"));
@@ -2038,7 +2039,7 @@ impl Explorer {
                     self.delete_entries(&paths);
                 }
             }
-            7..=9 => self.clipboard_menu_action(target, id),
+            7..=10 => self.clipboard_menu_action(target, id),
             _ => {}
         }
     }
@@ -3830,6 +3831,21 @@ impl Explorer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_as_path_menu_item_on_rows_only() {
+        let row = ContextTarget::Row { path: PathBuf::from("C:\\r\\a.txt"), dir: false };
+        let m = context_menu(&row);
+        let item = m.items.iter().find(|i| i.id == 10).expect("Copia come percorso nel menu della riga");
+        assert_eq!(item.label, "Copia come percorso");
+        assert!(item.enabled && !item.separator);
+        for id in [7, 8, 9] {
+            assert!(m.items.iter().any(|i| i.id == id), "voce {id} presente");
+        }
+        let root = context_menu(&ContextTarget::Root);
+        assert!(root.items.iter().all(|i| i.id != 10), "niente Copia come percorso sul vuoto");
+        assert!(root.items.iter().any(|i| i.id == 9), "Incolla resta sul vuoto");
+    }
 
     #[test]
     fn inline_row_keeps_typing_and_clicks() {

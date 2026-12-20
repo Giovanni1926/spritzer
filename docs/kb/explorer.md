@@ -39,6 +39,9 @@ Menu del tasto destro su una riga; sul vuoto le voci valgono per la radice.
   conferma («Eliminare definitivamente N elementi?») e, se qualche voce non si elimina, gli errori
   arrivano in un solo avviso. Le voci dentro una cartella selezionata vanno con lei e non si
   contano a parte. Rinomina vale sempre per una voce.
+- «Copia come percorso» (solo su una riga, non sul vuoto) copia negli appunti il percorso assoluto
+  come testo; con più voci selezionate ne copia uno per riga, senza i figli delle cartelle
+  selezionate. Se gli appunti non sono disponibili compare un avviso.
 - Annulla e rifai: con la tastiera sull'albero `Ctrl+Z` annulla l'ultima operazione sui file
   fatta dall'albero (eliminazione, spostamento, copia/incolla, trascinamento), `Ctrl+Y` o
   `Ctrl+Maiusc+Z` la rifà. Editor, anteprima e albero seguono i percorsi ripristinati e un
