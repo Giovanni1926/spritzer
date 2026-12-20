@@ -17,6 +17,7 @@ use crate::entity::layout::Rect;
 use crate::entity::sql::{ColClass, SqlConfig, cell_display, elapsed_label};
 use crate::entity::sql_view as sv;
 use crate::entity::style;
+use crate::entity::style::glyph;
 use crate::entity::text::buffer::{Buffer, vcol};
 use crate::entity::theme::Theme;
 
@@ -40,9 +41,9 @@ fn tab_focus_bar(r: Rect) -> Rect {
     Rect::new(r.x + TAB_FOCUS_INSET, r.y + r.h - style::LIST_ACCENT_W, (r.w - 2.0 * TAB_FOCUS_INSET).max(0.0), style::LIST_ACCENT_W)
 }
 
-/// Nome della connessione senza il pallino e il «▾» dell'etichetta (disegnati a parte).
+/// Nome della connessione: il pallino, l'icona del motore e la freccia sono disegnati a parte.
 fn conn_name(label: &str) -> &str {
-    label.trim_start_matches('●').trim_start().trim_end_matches('▾').trim_end()
+    label
 }
 
 /// Zona del `ChevronDown` nel campo della connessione `r`.
@@ -56,6 +57,17 @@ fn bar_style(b: BarBtn) -> widgets::Style {
         BarBtn::Run => widgets::Style::Primary,
         BarBtn::Rollback => widgets::Style::Danger,
         _ => widgets::Style::Normal,
+    }
+}
+
+/// Glifo del pulsante della barra SQL (la connessione ha il campo a discesa, non un glifo).
+fn bar_glyph(b: BarBtn) -> Option<char> {
+    match b {
+        BarBtn::Connection => None,
+        BarBtn::Run | BarBtn::RunAll => Some(glyph::PLAY),
+        BarBtn::Cancel => Some(glyph::STOP),
+        BarBtn::Commit => Some(glyph::CHECK_MARK),
+        BarBtn::Rollback => Some(glyph::UNDO),
     }
 }
 
@@ -96,12 +108,17 @@ impl SqlPanel {
             };
             let hot = hovered(&r) && enabled;
             if b == BarBtn::Connection {
-                // Elenco a discesa: pallino nel colore della connessione, icona del motore, nome
-                // (dato dell'utente: non tradotto) e ChevronDown.
+                // Elenco a discesa: pallino nel colore della connessione (o glifo della
+                // connessione se non ce n'è una scelta), icona del motore, nome (dato
+                // dell'utente: non tradotto) e ChevronDown.
                 widgets::field_box(d, t, r, FieldLook { hover: hot, ..FieldLook::default() });
                 let ty = style::center_y(r.y, r.h, 17.0);
-                d.ui_text("●", r.x + 10.0, ty, 14.0, r.h, hex(dot));
-                let mut tx = r.x + 24.0;
+                if self.conn.is_some() {
+                    d.ellipse(r.x + 17.0, r.y + r.h / 2.0, 4.0, 4.0, hex(dot), None);
+                } else {
+                    widgets::icon(d, glyph::CONNECTION, Rect::new(r.x + 8.0, r.y, 18.0, r.h), glyph::Size::Column, hex(t.muted));
+                }
+                let mut tx = r.x + 28.0;
                 // Icona del motore (stessa larghezza riservata in `bar_buttons`).
                 if self.conn.is_some() {
                     if let Some(c) = conn {
@@ -112,6 +129,8 @@ impl SqlPanel {
                 let chev = conn_chevron(r);
                 d.text(conn_name(&text), tx, ty, (chev.x - tx).max(0.0), r.h, hex(t.fg), Font::Ui);
                 widgets::chevron(d, chev, hex(if hot { t.accent } else { t.muted }));
+            } else if let Some(code) = bar_glyph(b) {
+                widgets::draw_button_icon(d, t, r, code, &text, bar_style(b), enabled, hot, false);
             } else {
                 widgets::draw_button(d, t, r, &text, bar_style(b), enabled, hot, false);
             }
@@ -266,8 +285,8 @@ impl SqlPanel {
         let mut x = tabs.x + tabs.w - 8.0;
         let menu = Rect::new(x - 28.0, y, 28.0, h);
         x = menu.x - 6.0;
-        widgets::tool_frame(d, t, menu, hovered(&menu), false);
-        d.ui_text("⋯", menu.x + 8.0, ty, 20.0, h, hex(t.fg));
+        let mcol = hex(t.fg);
+        widgets::icon_button(d, t, menu, glyph::MORE, glyph::Size::Column, glyph::Zone::Chrome, hovered(&menu), mcol);
         self.tools.push((menu, Tool::Menu));
         let Some(tab_mode) = self.current().map(|tb| tb.mode) else { return };
         let mode_label = if tab_mode == TabMode::Text { "Griglia" } else { "Testo" };
@@ -319,12 +338,9 @@ impl SqlPanel {
         }
         d.pop_clip();
         if !text.is_empty() {
-            let clear = Rect::new(field.x + fw - 22.0, y, 22.0, h);
+            let clear = Rect::new(field.x + fw - 24.0, y + 1.0, 22.0, h - 2.0);
             let hot = hovered(&clear);
-            if hot {
-                d.fill_round(clear.x + 2.0, clear.y + 2.0, clear.w - 4.0, clear.h - 4.0, style::RADIUS_CONTROL, hex(widgets::tones(t).hover_pane));
-            }
-            d.ui_text("✕", clear.x + 6.0, ty, 16.0, h, hex(if hot { t.fg } else { t.muted }));
+            widgets::icon_button(d, t, clear, glyph::CANCEL, glyph::Size::Header, glyph::Zone::Pane, hot, hex(if hot { t.fg } else { t.muted }));
             self.tools.push((clear, Tool::FilterClear));
         }
         self.tools.push((field, Tool::Filter));
@@ -353,12 +369,12 @@ impl SqlPanel {
                     let mut right = r.x + r.w - 10.0;
                     // Pulsanti sulla prima riga di un errore: Copia, e la posizione nell'editor.
                     if m.error && li == 0 {
-                        let cw = d.r.ui_text_width("Copia") + 14.0;
+                        let cw = d.r.ui_text_width("Copia") + 14.0 + 17.0;
                         let copy = Rect::new(right - cw, y, cw, MSG_H - 2.0);
                         right = copy.x - 6.0;
                         btns.push((copy, mi, MsgBtn::Copy));
                         if let Some((_, _, label)) = &m.at {
-                            let lw = d.r.ui_text_width(label) + 24.0;
+                            let lw = d.r.ui_text_width(label) + 24.0 + 17.0;
                             let go = Rect::new(right - lw, y, lw, MSG_H - 2.0);
                             right = go.x - 6.0;
                             btns.push((go, mi, MsgBtn::Goto));
@@ -366,10 +382,14 @@ impl SqlPanel {
                         for &(br, _, b) in btns.iter().rev().take(if m.at.is_some() { 2 } else { 1 }) {
                             widgets::tool_frame(d, t, br, hovered(&br), true);
                             match b {
-                                MsgBtn::Copy => d.ui_text("Copia", br.x + 7.0, br.y + 1.0, br.w, br.h, hex(t.fg)),
+                                MsgBtn::Copy => {
+                                    widgets::icon(d, glyph::COPY, Rect::new(br.x + 5.0, br.y, 14.0, br.h), glyph::Size::Header, hex(t.fg));
+                                    d.ui_text("Copia", br.x + 21.0, br.y + 1.0, br.w - 21.0, br.h, hex(t.fg));
+                                }
                                 MsgBtn::Goto => {
-                                    let label = m.at.as_ref().map_or(String::new(), |a| format!("→ {}", a.2));
-                                    d.text(&label, br.x + 7.0, br.y + 1.0, br.w, br.h, hex(t.accent), Font::Ui);
+                                    let label = m.at.as_ref().map_or(String::new(), |a| a.2.clone());
+                                    widgets::icon(d, glyph::REVEAL, Rect::new(br.x + 5.0, br.y, 14.0, br.h), glyph::Size::Header, hex(t.accent));
+                                    d.text(&label, br.x + 21.0, br.y + 1.0, (br.w - 21.0).max(0.0), br.h, hex(t.accent), Font::Ui);
                                 }
                             }
                         }
@@ -599,13 +619,13 @@ impl SqlPanel {
             if sel_cols.contains(&k) && tb.sel.is_some_and(|s| s.kind == SelKind::Cols) {
                 d.fill(cx, g.y, w, HEAD_H, sel_color);
             }
-            let sorted = tb.view.sort.filter(|(sc, _)| *sc == k).map(|(_, asc)| if asc { "▲" } else { "▼" });
+            let sorted = tb.view.sort.filter(|(sc, _)| *sc == k).map(|(_, asc)| if asc { glyph::UP } else { glyph::DOWN });
             let arrow_w = if sorted.is_some() { 14.0 } else { 0.0 };
             let max_chars = ((w - 12.0 - arrow_w) / cw).floor().max(1.0) as usize;
             d.text(&cell_display(&c.name, max_chars), cx + 6.0, g.y + 2.0, w - 10.0 - arrow_w, 18.0, hex(t.fg), Font::Ui);
             d.text(&cell_display(&c.type_name, max_chars), cx + 6.0, g.y + 18.0, w - 10.0, 16.0, hex(t.muted), Font::Ui);
             if let Some(a) = sorted {
-                d.text(a, cx + w - 16.0, g.y + 3.0, 14.0, 16.0, hex(t.accent), Font::Ui);
+                widgets::icon(d, a, Rect::new(cx + w - 16.0, g.y + 1.0, 14.0, 16.0), glyph::Size::Header, hex(t.accent));
             }
             d.fill(cx + w - 1.0, g.y + 4.0, 1.0, HEAD_H - 8.0, line);
         }
@@ -673,9 +693,7 @@ mod tests {
 
     #[test]
     fn connection_field_parts() {
-        assert_eq!(conn_name("● prod  ▾"), "prod");
-        assert_eq!(conn_name("● Scegli connessione  ▾"), "Scegli connessione");
-        assert_eq!(conn_name("● a ▾ b  ▾"), "a ▾ b");
+        assert_eq!(conn_name("prod"), "prod");
         let c = conn_chevron(Rect::new(8.0, 4.0, 150.0, 22.0));
         assert_eq!(c, Rect::new(136.0, 4.0, CHEVRON_ZONE, 22.0));
         assert_eq!(c.x + c.w, 158.0);
@@ -688,6 +706,22 @@ mod tests {
         for b in [BarBtn::RunAll, BarBtn::Cancel, BarBtn::Commit, BarBtn::Connection] {
             assert_eq!(bar_style(b), widgets::Style::Normal);
         }
+    }
+
+    /// Ogni comando della barra SQL (tranne la connessione, che è un elenco a discesa) ha un
+    /// glifo della stessa famiglia; i comandi opposti usano glifi diversi.
+    #[test]
+    fn bar_commands_use_the_shared_icon_font() {
+        assert_eq!(bar_glyph(BarBtn::Connection), None);
+        for b in [BarBtn::Run, BarBtn::RunAll, BarBtn::Cancel, BarBtn::Commit, BarBtn::Rollback] {
+            let code = bar_glyph(b).expect("glifo del comando");
+            assert!(glyph::is_icon(code), "{b:?}: {:X}", code as u32);
+        }
+        assert_eq!(bar_glyph(BarBtn::Run), Some(glyph::PLAY));
+        assert_eq!(bar_glyph(BarBtn::Cancel), Some(glyph::STOP));
+        assert_eq!(bar_glyph(BarBtn::Commit), Some(glyph::CHECK_MARK));
+        assert_eq!(bar_glyph(BarBtn::Rollback), Some(glyph::UNDO));
+        assert_eq!(bar_glyph(BarBtn::RunAll), Some(glyph::PLAY));
     }
 
     #[test]

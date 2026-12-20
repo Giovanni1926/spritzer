@@ -1470,6 +1470,11 @@ impl Editor {
             d.outline(x0, first.1.y, x1 - x0, first.1.h, hex(t.surface), 1.0);
         }
         for (b, r, label) in &buttons {
+            if *b == Btn::Close {
+                let c = hex(if hovered(r) { t.fg } else { t.muted });
+                crate::boundary::ui::widgets::icon_button(d, t, *r, crate::entity::style::glyph::CANCEL, crate::entity::style::glyph::Size::Header, crate::entity::style::glyph::Zone::Chrome, hovered(r), c);
+                continue;
+            }
             let lw = d.r.ui_text_width(label);
             let (bg, fg) = match b {
                 Btn::Mode(m) if *m == self.mode => (Some(hex(t.surface)), hex(t.fg)),
@@ -1480,10 +1485,20 @@ impl Editor {
             if let Some(bg) = bg {
                 d.fill(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0, bg);
             }
-            let (lx, ly) = (r.x + (r.w - lw) / 2.0, r.y + (r.h - 17.0) / 2.0);
-            if *b == Btn::Close {
-                d.icon(label, lx, ly, r.w, r.h, fg);
+            let ly = r.y + (r.h - 17.0) / 2.0;
+            use crate::entity::style::glyph::{self as g, Size};
+            let icon = match b {
+                Btn::Mode(Mode::Form) => Some(g::MODULE),
+                Btn::Mode(Mode::Edit) if self.is_http() => Some(g::SOURCE),
+                _ => None,
+            };
+            if let Some(code) = icon {
+                let total = crate::boundary::ui::widgets::BUTTON_ICON + crate::boundary::ui::widgets::BUTTON_ICON_GAP + lw;
+                let x0 = r.x + ((r.w - total) / 2.0).max(4.0);
+                crate::boundary::ui::widgets::icon(d, code, Rect::new(x0, r.y, crate::boundary::ui::widgets::BUTTON_ICON, r.h), Size::Column, fg);
+                d.ui_text(label, x0 + crate::boundary::ui::widgets::BUTTON_ICON + crate::boundary::ui::widgets::BUTTON_ICON_GAP, ly, lw + 4.0, r.h, fg);
             } else {
+                let (lx, _) = (r.x + (r.w - lw) / 2.0, ly);
                 d.ui_text(label, lx, ly, r.w, r.h, fg);
             }
         }
@@ -1532,18 +1547,19 @@ impl Editor {
         };
         let lc = if find.error.is_some() || (count == 0 && !find.query.is_empty()) { t.err } else { t.muted };
         d.ui_text(&label, field.x + field.w + 10.0, f.y + 8.0, 110.0, 18.0, hex(lc));
+        use crate::entity::style::glyph::{self as g, Size, Zone};
         for (b, r, label) in self.find_buttons(f) {
             let hov = hover.is_some_and(|(x, y)| r.contains(x, y));
             let on = Self::find_opt_on(b);
-            if on {
-                d.fill(r.x, r.y, r.w, r.h, hex(t.accent).with_alpha(0.25));
-                d.outline(r.x, r.y, r.w, r.h, hex(t.accent), 1.0);
-            } else if hov {
-                d.fill(r.x, r.y, r.w, r.h, hex(t.surface));
-            }
-            let lw = d.r.ui_text_width(label);
             let color = hex(if on || hov { t.fg } else { t.muted });
             if matches!(b, Btn::FindCase | Btn::FindWord | Btn::FindRegex) {
+                if on {
+                    d.fill(r.x, r.y, r.w, r.h, hex(t.accent).with_alpha(0.25));
+                    d.outline(r.x, r.y, r.w, r.h, hex(t.accent), 1.0);
+                } else if hov {
+                    d.fill(r.x, r.y, r.w, r.h, hex(t.surface));
+                }
+                let lw = d.r.ui_text_width(label);
                 d.ui_text(label, r.x + (r.w - lw) / 2.0, r.y + 2.0, r.w, r.h, color);
                 if b == Btn::FindWord {
                     // Sottolineatura a parentesi: la parola è delimitata.
@@ -1553,7 +1569,12 @@ impl Editor {
                     d.fill(x1 - 1.0, y - 2.0, 1.0, 3.0, color);
                 }
             } else {
-                d.icon(label, r.x + (r.w - lw) / 2.0, r.y + 2.0, r.w, r.h, color);
+                match b {
+                    Btn::FindClose => crate::boundary::ui::widgets::close_glyph(d, t, r, Zone::Chrome, hov),
+                    Btn::FindNext => crate::boundary::ui::widgets::icon_button(d, t, r, g::DOWN, Size::Header, Zone::Chrome, hov, color),
+                    Btn::FindPrev => crate::boundary::ui::widgets::icon_button(d, t, r, g::UP, Size::Header, Zone::Chrome, hov, color),
+                    _ => {}
+                }
             }
         }
     }

@@ -12,6 +12,7 @@ use crate::boundary::system::usage::{self, Agent};
 use crate::boundary::ui::icons::Icon;
 use crate::boundary::ui::es;
 use crate::entity::layout::Rect;
+use crate::entity::style::glyph;
 use crate::entity::session_groups::FolderGroups;
 use crate::entity::theme::Theme;
 use std::borrow::Cow;
@@ -289,17 +290,14 @@ impl SessionsView {
         if hov(r.y, head_h()) && !hover.is_some_and(|(x, y)| Self::refresh_button(r).contains(x, y)) {
             crate::boundary::ui::structure::row_hover(d, t, r.x, r.w, r.y + 1.0, head_h() - 1.0);
         }
-        let arrow = if self.open { "▾" } else { "▸" };
         let n = self.list.len();
-        // Freccia ed etichetta di sezione Semibold 11, senza maiuscolo forzato.
-        d.etext(arrow, r.x + 12.0, r.y + es(5.0), es(14.0), es(20.0), hex(t.muted));
+        // Freccia (ChevronSmall da 8) ed etichetta di sezione Semibold 11, senza maiuscolo forzato.
+        crate::boundary::ui::widgets::tree_arrow(d, Rect::new(r.x + 10.0, r.y + 1.0, es(12.0), head_h() - 1.0), self.open, es(crate::entity::style::ICON_XS), hex(t.muted));
         let head = if n > 0 { format!("{} · {n}", crate::entity::i18n::tr("Sessioni")) } else { crate::entity::i18n::tr("Sessioni").to_string() };
         crate::boundary::ui::structure::section_label(d, t, &head, r.x + 12.0 + es(14.0), r.y + 1.0, r.w - 46.0 - es(14.0), head_h() - 1.0, crate::boundary::ui::explorer_scale());
         let rb = Self::refresh_button(r);
-        if hover.is_some_and(|(x, y)| rb.contains(x, y)) {
-            d.fill(rb.x, rb.y, rb.w, rb.h, hex(t.surface));
-        }
-        d.icon("⟳", rb.x + 6.0, rb.y + 2.0, rb.w, rb.h, hex(t.muted));
+        let over = hover.is_some_and(|(x, y)| rb.contains(x, y));
+        crate::boundary::ui::widgets::icon_button(d, t, rb, glyph::SYNC, glyph::Size::Column, glyph::Zone::Chrome, over, hex(if over { t.fg } else { t.muted }));
         if !self.open {
             d.pop_clip();
             return;
@@ -319,14 +317,14 @@ impl SessionsView {
             match *row {
                 Row::UserGroup(gi, count) => {
                     let name = &self.groups.groups[gi].name;
-                    let arrow = if self.closed_groups.contains(name) { "▸" } else { "▾" };
-                    d.etext(arrow, r.x + 8.0, y + es(2.0), es(12.0), row_h(), hex(t.muted));
+                    let open = !self.closed_groups.contains(name);
+                    crate::boundary::ui::widgets::tree_arrow(d, Rect::new(r.x + 6.0, y, es(12.0), row_h()), open, es(crate::entity::style::ICON_XS), hex(t.muted));
                     d.fill_round(r.x + es(25.0), y + es(6.0), es(10.0), es(10.0), 2.0, hex(t.accent));
                     d.etext(&format!("{name}  {count}"), r.x + es(44.0), y + es(2.0), r.w - es(44.0) - 8.0, row_h(), hex(t.fg));
                 }
                 Row::Group(a, count) => {
-                    let arrow = if self.closed.contains(&a) { "▸" } else { "▾" };
-                    d.etext(arrow, r.x + 8.0, y + es(2.0), es(12.0), row_h(), hex(t.muted));
+                    let open = !self.closed.contains(&a);
+                    crate::boundary::ui::widgets::tree_arrow(d, Rect::new(r.x + 6.0, y, es(12.0), row_h()), open, es(crate::entity::style::ICON_XS), hex(t.muted));
                     agent_icon(a).draw(d, t, r.x + es(22.0), y + es(3.0), es(16.0), 1.0);
                     d.etext(&format!("{}  {count}", agent_label(a)), r.x + es(44.0), y + es(2.0), r.w - es(44.0) - 8.0, row_h(), hex(t.fg));
                 }

@@ -121,10 +121,8 @@ impl ImageViewer {
         d.ui_text(&name, header.x + 14.0, header.y + 9.0, header.w * 0.5, 18.0, hex(t.fg));
         let close = self.close_btn(header);
         let hovered = hover.is_some_and(|(x, y)| close.contains(x, y));
-        if hovered {
-            d.fill(close.x + 1.0, close.y + 1.0, close.w - 2.0, close.h - 2.0, hex(t.surface));
-        }
-        d.icon("✕", close.x + 6.0, close.y + 3.0, close.w, close.h, hex(if hovered { t.fg } else { t.muted }));
+        let c = hex(if hovered { t.fg } else { t.muted });
+        crate::boundary::ui::widgets::icon_button(d, t, close, crate::entity::style::glyph::CANCEL, crate::entity::style::glyph::Size::Header, crate::entity::style::glyph::Zone::Chrome, hovered, c);
 
         // Corpo: immagine (o segnaposto/errore), adattata all'area e scalata dallo zoom.
         d.push_clip(body.x, body.y, body.w, body.h);

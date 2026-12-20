@@ -14,18 +14,19 @@ use crate::entity::style::{
     TITLE_TAB_H, TITLE_TAB_MAX_W, TITLE_TAB_MIN_W,
 };
 
-/// Glifi di Segoe Fluent Icons (stessi codici in Segoe MDL2 Assets) della barra del titolo.
-pub const GLYPH_MINIMIZE: char = '\u{E921}';
-pub const GLYPH_MAXIMIZE: char = '\u{E922}';
-pub const GLYPH_RESTORE: char = '\u{E923}';
-pub const GLYPH_CLOSE: char = '\u{E8BB}';
+/// Glifi di Segoe Fluent Icons (stessi codici in Segoe MDL2 Assets) della barra del titolo: i
+/// codici stanno in `entity::style::glyph` (unica tavola per tutta l'app).
+pub const GLYPH_MINIMIZE: char = crate::entity::style::glyph::CHROME_MINIMIZE;
+pub const GLYPH_MAXIMIZE: char = crate::entity::style::glyph::CHROME_MAXIMIZE;
+pub const GLYPH_RESTORE: char = crate::entity::style::glyph::CHROME_RESTORE;
+pub const GLYPH_CLOSE: char = crate::entity::style::glyph::CHROME_CLOSE;
 /// Glifo del terminale nelle tab (`CommandPrompt`) e sua dimensione.
-pub const GLYPH_TERMINAL: char = '\u{E756}';
-pub const TERMINAL_GLYPH_SIZE: f32 = 12.0;
+pub const GLYPH_TERMINAL: char = crate::entity::style::glyph::COMMAND_PROMPT;
+pub const TERMINAL_GLYPH_SIZE: f32 = crate::entity::style::ICON_M;
 /// Glifi dei controlli della finestra: 10 DIP.
-pub const CAPTION_GLYPH_SIZE: f32 = 10.0;
+pub const CAPTION_GLYPH_SIZE: f32 = crate::entity::style::ICON_S;
 /// «+» (`Add`) dopo le tab.
-pub const GLYPH_ADD: char = '\u{E710}';
+pub const GLYPH_ADD: char = crate::entity::style::glyph::ADD;
 
 /// Rientro sinistro del contenuto della tab, spazio fra gli elementi e rientro destro.
 const TAB_PAD_L: f32 = 10.0;

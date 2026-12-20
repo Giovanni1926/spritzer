@@ -24,6 +24,7 @@ use crate::boundary::ui::header::CursorKind;
 use crate::boundary::ui::widgets;
 use crate::entity::i18n::tr;
 use crate::entity::style;
+use crate::entity::style::glyph;
 use crate::entity::layout::Rect;
 use crate::entity::sql_catalog::{Branch, ObjKind, guess_table, name_at, resolve_name};
 use crate::entity::sql_table_info::{InfoLine, LineKind, TableInfo, info_lines};
@@ -377,12 +378,12 @@ impl TablePopup {
                 d.fill_round(b.x, b.y, b.w, b.h, style::RADIUS_CONTROL, hex(o.hover_raised));
             }
             match kind {
-                Btn::Back => d.icon("←", b.x + 6.0, b.y + 1.0, b.w, b.h, hex(t.fg)),
+                Btn::Back => widgets::icon(d, glyph::BACK, b, glyph::Size::Header, hex(t.fg)),
                 Btn::Copy => {
                     d.outline_round(b.x, b.y, b.w, b.h, style::RADIUS_CONTROL, hex(o.border_strong), 1.0);
                     d.ui_text("Copia", b.x + 8.0, b.y + 1.0, b.w, b.h, hex(t.fg));
                 }
-                Btn::Close => d.icon("✕", b.x + 7.0, b.y + 1.0, b.w, b.h, hex(t.muted)),
+                Btn::Close => widgets::icon(d, glyph::CANCEL, b, glyph::Size::Header, hex(if hovered(&b) { t.fg } else { t.muted })),
             }
         }
         d.text(&title, tx, y + 5.0, (copy.x - tx - 8.0).max(10.0), TOP_H, hex(t.fg), Font::Ui);

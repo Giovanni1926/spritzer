@@ -33,6 +33,7 @@ use crate::entity::i18n::tr;
 use super::widgets::{self, FieldLook};
 use crate::entity::layout::Rect;
 use crate::entity::style;
+use crate::entity::style::glyph;
 use crate::entity::theme::Theme;
 
 /// Identificatore di un campo o di un pulsante, scelto dal chiamante.
@@ -714,7 +715,7 @@ pub fn layout(items: &[Item], view: Rect, scroll: f32, measure: &dyn Fn(&str) ->
                 by - y + BTN_H + GAP + 2.0
             }
             Item::Note { text, copy, .. } => {
-                let cw = copy.map_or(0.0, |_| button_w(tr("Copia"), measure) + 8.0);
+                let cw = copy.map_or(0.0, |_| button_w(tr("Copia"), measure) + 8.0 + widgets::BUTTON_ICON + widgets::BUTTON_ICON_GAP);
                 lines = wrap(text, w - cw - 22.0, measure);
                 if let Some(c) = copy {
                     lay.parts.push((Part::Button(*c), Rect::new(x + w - cw + 8.0, y, cw - 8.0, 24.0)));
@@ -723,7 +724,7 @@ pub fn layout(items: &[Item], view: Rect, scroll: f32, measure: &dyn Fn(&str) ->
             }
             Item::Preview { text, copy, .. } => {
                 lines = wrap(text, w - 20.0, measure);
-                let cw = button_w(tr("Copia"), measure);
+                let cw = button_w(tr("Copia"), measure) + widgets::BUTTON_ICON + widgets::BUTTON_ICON_GAP;
                 lay.parts.push((Part::Button(*copy), Rect::new(x + w - cw, y, cw, 24.0)));
                 28.0 + lines.len() as f32 * LINE_H + 12.0 + GAP
             }
@@ -1215,10 +1216,7 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
             Item::Help { id } => {
                 if let Some(br) = lay.rect(Part::Button(*id)) {
                     let over = hover == Some(Part::Button(*id));
-                    if over {
-                        d.fill_round(br.x, br.y, br.w, br.h, style::RADIUS_CONTROL, hex(widgets::tones(t).hover_raised));
-                    }
-                    d.ui_text("?", br.x + 8.0, br.y + 2.0, br.w, br.h, hex(if over { t.fg } else { t.muted }));
+                    widgets::icon_button(d, t, br, glyph::HELP, glyph::Size::Column, glyph::Zone::Raised, over, hex(if over { t.fg } else { t.muted }));
                 }
             }
             Item::Section(sec) => {
@@ -1228,8 +1226,7 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
                     if over {
                         d.fill_round(r.x, r.y + 10.0, r.w, 24.0, style::RADIUS_CONTROL, hex(widgets::tones(t).hover_raised));
                     }
-                    let arrow = if sec.is_open() { "▾" } else { "▸" };
-                    d.ui_text(arrow, r.x, r.y + 14.0, 16.0, 20.0, hex(if over { t.fg } else { t.accent }));
+                    widgets::tree_arrow(d, Rect::new(r.x, r.y + 14.0, 16.0, 20.0), sec.is_open(), glyph::Size::Arrow.dip(), hex(if over { t.fg } else { t.accent }));
                     r.x + 16.0
                 } else {
                     r.x
@@ -1247,13 +1244,13 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
                 }
             }
             Item::Note { tone, copy, .. } => {
-                let (icon, c) = match tone {
-                    Tone::Ok => ("✓", t.ok),
-                    Tone::Err => ("✕", t.err),
-                    Tone::Busy => ("…", t.warn),
-                    Tone::Muted => ("ⓘ", t.muted),
+                let (code, c) = match tone {
+                    Tone::Ok => (glyph::CHECK_MARK, t.ok),
+                    Tone::Err => (glyph::ERROR, t.err),
+                    Tone::Busy => (glyph::SYNC, t.warn),
+                    Tone::Muted => (glyph::INFO, t.muted),
                 };
-                d.text(icon, r.x, r.y + 2.0, 18.0, LINE_H, hex(c), Font::Ui);
+                widgets::icon(d, code, Rect::new(r.x, r.y + 2.0, 18.0, LINE_H), glyph::Size::Column, hex(c));
                 let fg = if *tone == Tone::Muted { t.muted } else { c };
                 for (i, line) in lay.lines[k].iter().enumerate() {
                     d.text(line, r.x + 20.0, r.y + 2.0 + i as f32 * LINE_H, r.w - 20.0, LINE_H, hex(fg), Font::Ui);
@@ -1261,13 +1258,13 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
                 if let Some(c) = copy
                     && let Some(br) = lay.rect(Part::Button(*c))
                 {
-                    draw_button(d, t, br, "Copia", Style::Normal, true, hover == Some(Part::Button(*c)), focus == Some(*c));
+                    widgets::draw_button_icon(d, t, br, glyph::COPY, "Copia", Style::Normal, true, hover == Some(Part::Button(*c)), focus == Some(*c));
                 }
             }
             Item::Preview { label, copy, .. } => {
                 d.ui_text(label, r.x, r.y + 3.0, r.w, 20.0, hex(t.muted));
                 if let Some(br) = lay.rect(Part::Button(*copy)) {
-                    draw_button(d, t, br, "Copia", Style::Normal, true, hover == Some(Part::Button(*copy)), focus == Some(*copy));
+                    widgets::draw_button_icon(d, t, br, glyph::COPY, "Copia", Style::Normal, true, hover == Some(Part::Button(*copy)), focus == Some(*copy));
                 }
                 let lines = &lay.lines[k];
                 let bh = lines.len() as f32 * LINE_H + 12.0;

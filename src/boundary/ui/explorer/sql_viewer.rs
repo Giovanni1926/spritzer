@@ -125,12 +125,12 @@ impl Viewer {
         widgets::rule(d, t, r.x, r.y, 1.0, r.h);
         let hovered = |b: &Rect| hover.is_some_and(|(x, y)| b.contains(x, y));
         let close = Rect::new(r.x + r.w - 28.0, r.y + 3.0, 24.0, TOP_H - 6.0);
-        let cw = d.r.ui_text_width("Copia") + 16.0;
+        let cw = widgets::button_icon_w(d, "Copia", false).max(64.0);
         let copy = Rect::new(close.x - cw - 4.0, close.y, cw, close.h);
         for (b, kind) in [(copy, VBtn::Copy), (close, VBtn::Close)] {
             match kind {
                 VBtn::Copy => {
-                    widgets::draw_button(d, t, b, "Copia", widgets::Style::Normal, true, hovered(&b), false);
+                    widgets::draw_button_icon(d, t, b, crate::entity::style::glyph::COPY, "Copia", widgets::Style::Normal, true, hovered(&b), false);
                 }
                 VBtn::Close => widgets::close_button(d, t, b, hovered(&b)),
             }

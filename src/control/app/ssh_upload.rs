@@ -502,7 +502,7 @@ pub(super) fn draw_strip(d: &mut crate::boundary::platform::gfx::Draw, t: &crate
     d.fill(body.x, y, body.w, h, hex(t.mantle));
     d.fill(body.x, y, body.w, 1.0, hex(t.surface));
     d.ui_text(text, body.x + 10.0, y + 4.0, (body.w - 40.0).max(0.0), 18.0, hex(t.fg));
-    d.ui_text("✕", close_rect(body).x + 6.0, y + 6.0, 20.0, 18.0, hex(t.muted));
+    crate::boundary::ui::widgets::close_glyph(d, t, close_rect(body), crate::entity::style::glyph::Zone::Pane, false);
     let bar_w = (body.w - 40.0).max(0.0);
     d.fill(body.x + 10.0, y + h - 6.0, bar_w, 3.0, hex(t.surface));
     d.fill(body.x + 10.0, y + h - 6.0, bar_w * frac, 3.0, hex(t.accent));

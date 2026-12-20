@@ -800,12 +800,11 @@ impl SchemaView {
             tx += side + es(6.0);
         }
         structure::section_label(d, t, &title, tx, h.y, (rb.x - tx - 4.0).max(0.0), h.h, crate::boundary::ui::explorer_scale());
-        widgets::tool_frame(d, t, rb, hot(rb), false);
         widgets::close_button(d, t, cb, hot(cb));
-        // ⟳ acceso mentre gli schemi si rileggono (l'albero di prima resta a vista).
+        // Aggiorna acceso mentre gli schemi si rileggono (l'albero di prima resta a vista).
         let busy = catalog::refreshing(&self.built_conn);
-        let gw = d.r.ui_text_width("⟳");
-        d.icon("⟳", rb.x + (rb.w - gw) / 2.0, style::center_y(rb.y, rb.h, 18.0), gw + 2.0, 20.0, hex(if busy { t.accent } else { t.muted }));
+        let c = hex(if busy { t.accent } else if hot(rb) { t.fg } else { t.muted });
+        widgets::icon_button(d, t, rb, crate::entity::style::glyph::SYNC, crate::entity::style::glyph::Size::Column, crate::entity::style::glyph::Zone::Chrome, hot(rb), c);
 
         let l = self.list();
         d.push_clip(l.x, l.y, l.w, l.h);
@@ -847,7 +846,7 @@ impl SchemaView {
             }
             let x = l.x + 10.0 + n.depth as f32 * es(14.0);
             if n.has_children {
-                d.icon(if n.expanded { "▾" } else { "▸" }, x, y + es(3.0), es(14.0), row_h(), hex(t.muted));
+                widgets::tree_arrow(d, Rect::new(x, y, es(14.0), row_h()), n.expanded, es(style::ICON_XS), hex(t.muted));
             }
             let s = &cat.schemas[n.schema];
             let tx = x + es(14.0);
@@ -910,10 +909,8 @@ impl SchemaView {
                         d.etext(&f.filter, fx, ty, fw, row_h(), hex(t.accent));
                         let b = self.clear_filter_btn(i);
                         let hot = hover.is_some_and(|(hx, hy)| b.contains(hx, hy));
-                        if hot {
-                            d.fill_round(b.x + 2.0, b.y + 2.0, b.w - 4.0, b.h - 4.0, style::RADIUS_CONTROL, hex(o.hover_chrome));
-                        }
-                        d.icon("✕", b.x + 5.0, ty, b.w, row_h(), hex(if hot { t.fg } else { t.muted }));
+                        let c = hex(if hot { t.fg } else { t.muted });
+                        widgets::icon_button(d, t, Rect::new(b.x + 2.0, b.y + 2.0, b.w - 4.0, b.h - 4.0), crate::entity::style::glyph::CANCEL, crate::entity::style::glyph::Size::Header, crate::entity::style::glyph::Zone::Chrome, hot, c);
                     }
                 }
                 NodeKind::More => {
@@ -956,9 +953,8 @@ impl SchemaView {
         let b = Self::toggle_rect(bar);
         let hot = hover.is_some_and(|(x, y)| b.contains(x, y));
         widgets::toggle_frame(d, t, b, self.visible, hot, true);
-        let s = (14.0 * d.icon_scale()).clamp(11.0, (b.h - 4.0).min(b.w - 6.0).max(11.0));
         let c = hex(if self.visible { t.accent } else if hot { t.fg } else { t.muted });
-        crate::boundary::ui::icons::database_resources(d, b.x + (b.w - s) / 2.0, b.y + (b.h - s) / 2.0, s, c);
+        widgets::icon(d, crate::entity::style::glyph::SCHEMA, b, crate::entity::style::glyph::Size::Column, c);
     }
 
     /// Disegna il pulsante «mostra/nascondi analisi delle sessioni» accanto a quello delle risorse.
@@ -966,7 +962,6 @@ impl SchemaView {
         let b = Self::sessions_toggle_rect(bar);
         let hot = enabled && hover.is_some_and(|(x, y)| b.contains(x, y));
         widgets::toggle_frame(d, t, b, active, hot, enabled);
-        let s = (14.0 * d.icon_scale()).clamp(11.0, (b.h - 4.0).min(b.w - 6.0).max(11.0));
         let c = if !enabled {
             hex(t.muted).with_alpha(0.38)
         } else if active {
@@ -976,7 +971,7 @@ impl SchemaView {
         } else {
             hex(t.muted)
         };
-        crate::boundary::ui::icons::database_sessions(d, b.x + (b.w - s) / 2.0, b.y + (b.h - s) / 2.0, s, c);
+        widgets::icon(d, crate::entity::style::glyph::SESSIONS, b, crate::entity::style::glyph::Size::Column, c);
     }
 }
 

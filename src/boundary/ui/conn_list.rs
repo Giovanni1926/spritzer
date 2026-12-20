@@ -11,6 +11,7 @@ use crate::boundary::platform::gfx::{Draw, Font, hex};
 use crate::entity::i18n::tr;
 use crate::entity::layout::Rect;
 use crate::entity::style;
+use crate::entity::style::glyph;
 use crate::entity::theme::Theme;
 
 /// Riga dell'elenco.
@@ -371,7 +372,7 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
     let hov = matches!(st.hover, Some(Part::Search | Part::Clear));
     widgets::field_box(d, t, s, FieldLook { focused, hover: hov, error: false });
     let ty = style::center_y(s.y, s.h, 18.0);
-    d.ui_text("⌕", s.x + 8.0, ty, 18.0, 20.0, hex(t.muted));
+    widgets::icon(d, glyph::SEARCH, Rect::new(s.x + 6.0, s.y, 20.0, s.h), glyph::Size::Column, hex(t.muted));
     let tx = s.x + 28.0;
     let tw = s.w - 28.0 - 28.0;
     d.push_clip(tx - 1.0, s.y, tw + 2.0, s.h);
@@ -391,8 +392,9 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
     }
     d.pop_clip();
     if !st.search.text.is_empty() {
-        let c = if st.hover == Some(Part::Clear) { t.fg } else { t.muted };
-        d.ui_text("×", s.x + s.w - 20.0, ty, 16.0, 20.0, hex(c));
+        let hot = st.hover == Some(Part::Clear);
+        let c = hex(if hot { t.fg } else { t.muted });
+        widgets::icon_button(d, t, Rect::new(s.x + s.w - 24.0, s.y + 2.0, 22.0, s.h - 4.0), glyph::CANCEL, glyph::Size::Header, glyph::Zone::Raised, hot, c);
     }
     // Righe (o schermata vuota).
     let v = lay.view;
@@ -433,6 +435,9 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
                 if let Some(c) = swatch {
                     d.fill_round(x, r.y + 8.0, 10.0, 10.0, 3.0, hex(*c));
                     x += 16.0;
+                } else if let Some(code) = icon.chars().next().filter(|c| glyph::is_icon(*c)) {
+                    widgets::icon(d, code, Rect::new(x, r.y + 3.0, 16.0, 20.0), glyph::Size::Column, hex(t.muted));
+                    x += 18.0;
                 } else if !icon.is_empty() {
                     d.ui_text(icon, x, r.y + 3.0, 16.0, 20.0, hex(t.muted));
                     x += 18.0;

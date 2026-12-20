@@ -39,6 +39,9 @@ pub struct MenuItem {
     pub separator: bool,
     /// Icona a sinistra dell'etichetta (src/boundary/ui/icons.rs).
     pub icon: Option<Icon>,
+    /// Glifo di Segoe Fluent Icons a sinistra dell'etichetta (comandi: `entity::style::glyph`),
+    /// 14 DIP nel posto dell'icona.
+    pub glyph: Option<char>,
     /// Quadratino a due colori (`0xrrggbb`: sfondo, accento) al posto dell'icona (es. i temi).
     pub swatch: Option<(u32, u32)>,
     /// Titolo di un gruppo di voci: non si sceglie, scritto col colore d'accento.
@@ -57,6 +60,11 @@ impl MenuItem {
     }
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+    /// Glifo del comando ([`MenuItem::glyph`]).
+    pub fn glyph(mut self, code: char) -> Self {
+        self.glyph = Some(code);
         self
     }
     pub fn disabled(mut self) -> Self {
@@ -149,7 +157,7 @@ fn list_size(items: &[MenuItem]) -> (f32, f32) {
 
 /// Spazio riservato alle icone nella lista (0 se nessuna voce ne ha).
 fn icon_w(items: &[MenuItem]) -> f32 {
-    if items.iter().any(|i| i.icon.is_some() || i.swatch.is_some()) { ICON_W } else { 0.0 }
+    if items.iter().any(|i| i.icon.is_some() || i.glyph.is_some() || i.swatch.is_some()) { ICON_W } else { 0.0 }
 }
 
 /// Altezza visibile di una lista alta `h` nella finestra `bounds` (scorre se non ci sta).
@@ -450,6 +458,10 @@ impl OpenMenu {
                     // Grandezza delle icone delle impostazioni, attorno al centro del posto riservato.
                     let s = ICON_SIZE * d.r.icon_scale();
                     icon.draw(d, t, ir.x + PAD_X - 2.0 + (ICON_SIZE - s) / 2.0, ir.y + (ir.h - s) / 2.0, s, alpha);
+                } else if let Some(code) = it.glyph {
+                    // Glifo da 14 nel riquadro da 16 dell'icona, con la scala delle icone.
+                    let slot = Rect::new(ir.x + PAD_X - 2.0, ir.y, ICON_SIZE, ir.h);
+                    super::widgets::icon(d, code, slot, style::glyph::Size::Title, muted);
                 } else if let Some((bg, accent)) = it.swatch {
                     // Sfondo del tema con una striscia del suo accento.
                     let (sx, sy, s) = (ir.x + PAD_X - 2.0, ir.y + (ir.h - 14.0) / 2.0, 14.0);
@@ -459,7 +471,8 @@ impl OpenMenu {
                 }
                 d.ui_text(&it.label, ir.x + PAD_X + iw, ir.y + 4.0, ir.w - PAD_X * 2.0 - iw, ir.h, fg);
                 if !it.submenu.is_empty() {
-                    d.icon("▸", ir.x + ir.w - PAD_X - 6.0, ir.y + 4.0, 14.0, ir.h, muted);
+                    let slot = Rect::new(ir.x + ir.w - PAD_X - ARROW_W + 4.0, ir.y, ARROW_W - 4.0, ir.h);
+                    super::widgets::icon(d, style::glyph::CHEVRON_RIGHT, slot, style::glyph::Size::Header, muted);
                 } else if !it.shortcut.is_empty() {
                     let sx = ir.x + ir.w - PAD_X - it.tw.1;
                     d.ui_text(&it.shortcut, sx, ir.y + 4.0, it.tw.1 + 4.0, ir.h, muted);

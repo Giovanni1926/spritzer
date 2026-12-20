@@ -9,7 +9,9 @@ use crate::boundary::system::programs::Launchable;
 use crate::boundary::ui::es;
 use crate::boundary::ui::icons::Icon;
 use crate::boundary::ui::menu::{Menu, MenuItem};
+use crate::boundary::ui::widgets;
 use crate::entity::geom::Color;
+use crate::entity::style::glyph::{self, Size, Zone};
 use crate::entity::subagent::{SubStatus, Subagent};
 
 /// Un workspace: una tab con il suo layout di pane e la sua cartella.
@@ -1132,19 +1134,12 @@ impl WsPicker {
             // «×»: chiude il workspace (rossa sotto il puntatore).
             let cr = self.close_rect(i);
             let over = self.hover == Some(i) && self.hover_close;
-            if over {
-                d.fill(cr.x, cr.y, cr.w, cr.h, hex(t.surface));
-            }
-            let fg = if over { hex(t.err) } else { hex(t.muted) };
-            d.icon("×", cr.x + 7.0, cr.y + 2.0, cr.w, cr.h, fg);
+            widgets::close_glyph(d, t, cr, Zone::Raised, over);
             // Ingranaggio: impostazioni del workspace (sulla riga sotto il puntatore e su quella attiva).
             if self.hover == Some(i) || w.active {
                 let gr = self.gear_rect(i);
                 let over = self.hover == Some(i) && self.hover_gear;
-                if over {
-                    d.fill(gr.x, gr.y, gr.w, gr.h, hex(t.surface));
-                }
-                d.icon("⚙", gr.x + 5.0, gr.y + 2.0, gr.w, gr.h, hex(if over { t.fg } else { t.muted }));
+                widgets::icon_button(d, t, gr, glyph::SETTINGS, Size::Column, Zone::Raised, over, hex(if over { t.fg } else { t.muted }));
             }
         }
     }
@@ -1168,19 +1163,20 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
         let y = r.y + it.y;
         match it.hit {
             SidebarHit::SectionAgents => {
-                let arrow = if st.agents_folded { "▸" } else { "▾" };
                 let text_w = (r.w - 60.0).max(40.0);
                 // Freccia ed etichetta di sezione Semibold 11, senza maiuscolo forzato.
-                d.etext(arrow, r.x + 12.0, y + es(7.0), es(14.0), es(20.0), hex(t.muted));
+                widgets::tree_arrow(d, Rect::new(r.x + 10.0, y, es(14.0), it.h), !st.agents_folded, es(glyph::Size::Arrow.dip()), hex(t.muted));
                 let label = crate::entity::i18n::tr("Agenti");
                 crate::boundary::ui::structure::section_label(d, t, label, r.x + 12.0 + es(14.0), y, text_w - es(14.0), it.h, crate::boundary::ui::explorer_scale());
-                d.icon("»", r.x + r.w - 24.0, y + 6.0, 20.0, 20.0, hex(t.muted));
+                // Comprimi il pannello: la freccia va verso il bordo destro.
+                widgets::icon(d, glyph::OPEN_PANE, Rect::new(r.x + r.w - TOGGLE_W, y, TOGGLE_W, it.h), Size::Header, hex(t.muted));
                 if agents.is_empty() && !st.agents_folded {
                     d.etext("Nessun agente attivo", r.x + es(28.0), y + es(HEADER_H + 4.0), text_w, es(18.0), hex(t.muted));
                 }
             }
             SidebarHit::Toggle => {
-                d.icon("«", r.x + (r.w - 20.0) / 2.0, y + 6.0, 20.0, 20.0, hex(t.muted));
+                // Espandi il pannello compresso: la freccia va verso il resto della finestra.
+                widgets::icon(d, glyph::CLOSE_PANE, Rect::new(r.x, y, r.w, it.h), Size::Header, hex(t.muted));
             }
             SidebarHit::Agent(i) => {
                 let Some(a) = agents.get(i) else { continue };
@@ -1213,20 +1209,21 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
                     let small = crate::entity::style::FONT_SMALL * crate::boundary::ui::explorer_scale();
                     d.ui_text_sized(&a.sub, r.x + es(28.0), y + es(21.0), text_w, es(16.0), hex(t.muted), small, false);
                     if !a.subs.is_empty() {
-                        let arrow = if a.open { "▾" } else { "▸" };
-                        d.etext(&format!("{arrow}{}", a.subs.len()), r.x + r.w - es(FOLD_W), y + es(4.0), es(FOLD_W), es(18.0), hex(t.muted));
+                        let fx = r.x + r.w - es(FOLD_W);
+                        widgets::tree_arrow(d, Rect::new(fx, y + es(4.0), es(12.0), es(18.0)), a.open, es(glyph::Size::Arrow.dip()), hex(t.muted));
+                        d.etext(&a.subs.len().to_string(), fx + es(12.0), y + es(4.0), es(FOLD_W) - es(12.0), es(18.0), hex(t.muted));
                     }
                 }
             }
             SidebarHit::Sub(i, j) => {
                 let Some(s) = agents.get(i).and_then(|a| a.subs.get(j)) else { continue };
-                let (glyph, color) = match s.status {
-                    SubStatus::Running => ("●", t.warn),
-                    SubStatus::Done => ("✓", t.ok),
-                    SubStatus::Failed => ("✗", t.err),
-                };
                 d.etext("└", r.x + es(16.0), y + es(2.0), es(12.0), es(18.0), hex(t.muted));
-                d.etext(glyph, r.x + es(28.0), y + es(2.0), es(12.0), es(18.0), hex(color));
+                let sr = Rect::new(r.x + es(28.0), y + es(2.0), es(12.0), es(18.0));
+                match s.status {
+                    SubStatus::Running => d.ellipse(sr.cx(), sr.cy(), 3.0, 3.0, hex(t.warn), None),
+                    SubStatus::Done => widgets::icon(d, glyph::CHECK_MARK, sr, Size::Header, hex(t.ok)),
+                    SubStatus::Failed => widgets::icon(d, glyph::ERROR, sr, Size::Header, hex(t.err)),
+                }
                 let (x0, w) = (r.x + es(42.0), (r.w - es(42.0) - 8.0).max(0.0));
                 let rr = d.r;
                 let measure = |s: &str| rr.etext_width(s);

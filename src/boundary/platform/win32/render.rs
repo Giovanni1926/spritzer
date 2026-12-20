@@ -71,9 +71,8 @@ pub struct Renderer {
     /// Glifi dei quattro stili per il terminale.
     glyphs: [Glyphs; 4],
     ui_format: IDWriteTextFormat,
-    /// Font dell'interfaccia scalato di `icon_scale`: glifi delle icone (`Draw::icon`).
-    icon_format: IDWriteTextFormat,
-    /// Scala delle icone dell'interfaccia (1.0 = grandezza normale).
+    /// Scala delle icone dell'interfaccia (1.0 = grandezza normale): glifi di `Draw::glyph` e
+    /// icone vettoriali dei programmi.
     icon_scale: f32,
     /// Font dell'interfaccia scalato di `explorer_scale`: testo di albero, git, agenti e sessioni.
     explorer_format: IDWriteTextFormat,
@@ -100,7 +99,7 @@ pub struct Renderer {
     pt_formats: RefCell<HashMap<(u32, u8), IDWriteTextFormat>>,
     /// Formati dell'interfaccia a dimensione e peso dati, centrati in verticale (chiave: DIP in
     /// quarti, peso, font delle icone): intestazioni dei pane, glifi di Segoe Fluent Icons.
-    styled_formats: RefCell<HashMap<(u32, i32, bool), IDWriteTextFormat>>,
+    styled_formats: RefCell<HashMap<(u32, i32), IDWriteTextFormat>>,
     /// Finestra del render target qui sopra (la principale: la prima disegnata).
     main: Option<isize>,
     /// Render target delle finestre secondarie, per maniglia: in `frame` si scambiano con quelli
@@ -202,7 +201,6 @@ impl Renderer {
             brush: None,
             formats,
             glyphs,
-            icon_format: ui_format.clone(),
             explorer_format: ui_format.clone(),
             explorer_scale: 1.0,
             ui_format,
@@ -270,14 +268,10 @@ impl Renderer {
         self.font_size_pt
     }
 
-    /// Scala delle icone dell'interfaccia: glifi disegnati con `Draw::icon` e icone vettoriali
+    /// Scala delle icone dell'interfaccia: glifi disegnati con `Draw::glyph` e icone vettoriali
     /// dei programmi (src/boundary/ui/icons.rs, la scala la applica chi le disegna).
     pub fn set_icon_scale(&mut self, k: f32) {
-        let k = if k.is_finite() { k.clamp(0.5, 2.0) } else { 1.0 };
-        if let Ok(f) = ui_format_scaled(&self.dwrite, k) {
-            self.icon_format = f;
-            self.icon_scale = k;
-        }
+        self.icon_scale = if k.is_finite() { k.clamp(0.5, 2.0) } else { 1.0 };
     }
 
     pub fn icon_scale(&self) -> f32 {
@@ -345,32 +339,22 @@ impl Renderer {
         }
     }
 
-    /// Formato Segoe UI a `size` DIP e peso `weight` (400 normale, 600 Semibold), oppure il font
-    /// delle icone (`icons`: Segoe Fluent Icons, o Segoe MDL2 Assets su Windows 10, stessi codici),
-    /// centrato in verticale nel riquadro, in cache. `None` se DirectWrite non lo crea.
-    fn styled_format(&self, size: f32, weight: i32, icons: bool) -> Option<IDWriteTextFormat> {
-        use windows::Win32::Graphics::DirectWrite::{DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER};
-        let key = ((size * 4.0).round().max(1.0) as u32, weight, icons);
+    /// Formato Segoe UI a `size` DIP e peso `weight` (400 normale, 600 Semibold), centrato in
+    /// verticale nel riquadro, in cache. `None` se DirectWrite non lo crea. I glifi delle icone
+    /// hanno il loro formato in `render_ui.rs` (`Draw::glyph`).
+    fn styled_format(&self, size: f32, weight: i32) -> Option<IDWriteTextFormat> {
+        use windows::Win32::Graphics::DirectWrite::DWRITE_PARAGRAPH_ALIGNMENT_CENTER;
+        let key = ((size * 4.0).round().max(1.0) as u32, weight);
         if let Some(f) = self.styled_formats.borrow().get(&key) {
             return Some(f.clone());
         }
-        let family = if !icons {
-            "Segoe UI"
-        } else if font_face(&self.dwrite, "Segoe Fluent Icons", DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL).is_some() {
-            "Segoe Fluent Icons"
-        } else {
-            "Segoe MDL2 Assets"
-        };
         let f = unsafe {
             let f = self
                 .dwrite
-                .CreateTextFormat(&HSTRING::from(family), None, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size.max(1.0), &HSTRING::from("en-us"))
+                .CreateTextFormat(&HSTRING::from("Segoe UI"), None, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size.max(1.0), &HSTRING::from("en-us"))
                 .ok()?;
             f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP).ok()?;
             f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER).ok()?;
-            if icons {
-                f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER).ok()?;
-            }
             f
         };
         self.styled_formats.borrow_mut().insert(key, f.clone());
@@ -379,7 +363,7 @@ impl Renderer {
 
     /// Larghezza in DIP di `text` in Segoe UI a `size` DIP (`semibold` = peso 600).
     pub fn ui_text_width_sized(&self, text: &str, size: f32, semibold: bool) -> f32 {
-        match self.styled_format(size, if semibold { 600 } else { 400 }, false) {
+        match self.styled_format(size, if semibold { 600 } else { 400 }) {
             Some(f) => self.width_with(text, &f),
             None => self.ui_text_width(text),
         }
@@ -698,31 +682,9 @@ impl Draw<'_> {
     }
 
     /// Scala delle icone dell'interfaccia (impostazione «Icone dell'interfaccia»), per le
-    /// icone vettoriali disegnate fuori da [`Draw::icon`].
+    /// icone vettoriali disegnate fuori da [`Draw::glyph`].
     pub fn icon_scale(&self) -> f32 {
         self.r.icon_scale
-    }
-
-    /// Glifo d'icona dell'interfaccia (⚙ ☰ ✕ ▸ …): come `ui_text`, ma con la scala delle
-    /// icone, attorno al centro che il glifo avrebbe a grandezza normale. Le zone cliccabili
-    /// restano quelle di sempre; a scala 1 il disegno è identico a `ui_text`.
-    pub fn icon(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, c: Color) {
-        let k = self.r.icon_scale;
-        if (k - 1.0).abs() < 0.001 {
-            return self.ui_text(s, x, y, w, h, c);
-        }
-        let wide: Vec<u16> = s.encode_utf16().collect();
-        let mut m = DWRITE_TEXT_METRICS::default();
-        // SAFETY: layout temporaneo su un buffer locale.
-        let measured = unsafe { self.r.dwrite.CreateTextLayout(&wide, &self.r.ui_format, 10_000.0, 100.0).and_then(|l| l.GetMetrics(&mut m)) };
-        if measured.is_err() {
-            return self.ui_text(s, x, y, w, h, c);
-        }
-        let (gw, gh) = (m.widthIncludingTrailingWhitespace, m.height);
-        let (cx, cy) = (x + gw / 2.0, y + gh / 2.0);
-        let format = self.r.icon_format.clone();
-        // Margine per i glifi che sbordano dalla loro scatola (simboli di ripiego).
-        self.draw_text(s, cx - gw * k / 2.0, cy - gh * k / 2.0, gw * k + 4.0, gh * k + 4.0, c, &format);
     }
 
     pub fn push_clip(&mut self, x: f32, y: f32, w: f32, h: f32) {
@@ -1127,20 +1089,10 @@ impl Draw<'_> {
     #[allow(clippy::too_many_arguments)]
     pub fn ui_text_sized(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, c: Color, size: f32, semibold: bool) {
         let s = crate::entity::i18n::tr_str(s);
-        match self.r.styled_format(size, if semibold { 600 } else { 400 }, false) {
+        match self.r.styled_format(size, if semibold { 600 } else { 400 }) {
             Some(f) => self.draw_text(s, x, y, w, h, c, &f),
             None => self.text(s, x, y, w, h, c, Font::Ui),
         }
-    }
-
-    /// Glifo di Segoe Fluent Icons (`code`, es. `0xE711` Cancel) a `size` DIP, centrato in
-    /// (`cx`, `cy`) e ingrandito con la scala delle icone dell'interfaccia attorno al centro.
-    pub fn fluent(&mut self, code: u32, cx: f32, cy: f32, size: f32, c: Color) {
-        let Some(ch) = char::from_u32(code) else { return };
-        let size = size * self.r.icon_scale;
-        let Some(f) = self.r.styled_format(size, 400, true) else { return };
-        let b = size * 2.0;
-        self.draw_text(ch.encode_utf8(&mut [0; 4]), cx - b / 2.0, cy - b / 2.0, b, b, c, &f);
     }
 
     /// Ellisse piena (`width` = None) o contorno con lo spessore indicato.
@@ -1299,28 +1251,64 @@ mod tests {
         }
     }
 
-    /// Con la scala delle icone il glifo cresce attorno allo stesso centro.
+    /// Riquadro dell'inchiostro (bordi inclusi) di un glifo `code` da `size` DIP alla scala
+    /// `k`, centrato nella zona (50, 50, 24, 24) di una tela 120×120.
+    fn glyph_ink(code: char, size: f32, k: f32) -> (f32, f32, f32, f32) {
+        let mut r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+        r.set_icon_scale(k);
+        let c = Canvas::new(&r, 120, 120);
+        c.draw(&r, |d| {
+            d.fill(0.0, 0.0, 120.0, 120.0, hex(0x000000));
+            d.glyph(code, 50.0, 50.0, 24.0, 24.0, size, hex(0xffffff));
+        });
+        let on = |x: usize, y: usize| c.bright(x, y) > 0x60;
+        let xs: Vec<usize> = (0..c.w).filter(|&x| (0..c.h).any(|y| on(x, y))).collect();
+        let ys: Vec<usize> = (0..c.h).filter(|&y| (0..c.w).any(|x| on(x, y))).collect();
+        assert!(!xs.is_empty(), "nessun inchiostro dal glifo {:X}", code as u32);
+        (xs[0] as f32, *xs.last().unwrap() as f32 + 1.0, ys[0] as f32, *ys.last().unwrap() as f32 + 1.0)
+    }
+
+    /// Con la scala delle icone il glifo cresce attorno allo stesso centro, quello della zona.
     #[test]
     fn icon_scale_grows_around_the_center() {
-        let ink = |k: f32| {
-            let mut r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
-            r.set_icon_scale(k);
-            let c = Canvas::new(&r, 120, 120);
-            c.draw(&r, |d| d.icon("M", 50.0, 50.0, 24.0, 24.0, hex(0xffffff)));
-            let on = |x: usize, y: usize| c.bright(x, y) > 0x80;
-            let xs: Vec<usize> = (0..c.w).filter(|&x| (0..c.h).any(|y| on(x, y))).collect();
-            let ys: Vec<usize> = (0..c.h).filter(|&y| (0..c.w).any(|x| on(x, y))).collect();
-            let (x0, x1, y0, y1) = (xs[0] as f32, *xs.last().unwrap() as f32, ys[0] as f32, *ys.last().unwrap() as f32);
-            (x1 - x0, (x0 + x1) / 2.0, (y0 + y1) / 2.0)
-        };
-        let (w1, cx1, cy1) = ink(1.0);
-        let (w2, cx2, cy2) = ink(2.0);
-        assert!(w2 > w1 * 1.7 && w2 < w1 * 2.3, "larghezze {w1} → {w2}");
-        assert!((cx1 - cx2).abs() <= 2.0 && (cy1 - cy2).abs() <= 2.0, "centro ({cx1}, {cy1}) → ({cx2}, {cy2})");
+        let size = |(x0, x1, y0, y1): (f32, f32, f32, f32)| (x1 - x0, (x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        let (w1, cx1, cy1) = size(glyph_ink(crate::entity::style::glyph::SETTINGS, 14.0, 1.0));
+        let (w2, cx2, cy2) = size(glyph_ink(crate::entity::style::glyph::SETTINGS, 14.0, 1.5));
+        assert!(w2 > w1 * 1.3 && w2 < w1 * 1.7, "larghezze {w1} → {w2}");
+        assert!((cx1 - cx2).abs() <= 1.5 && (cy1 - cy2).abs() <= 1.5, "centro ({cx1}, {cy1}) → ({cx2}, {cy2})");
+        assert!((cx1 - 62.0).abs() <= 1.5 && (cy1 - 62.0).abs() <= 1.5, "centro della zona ({cx1}, {cy1})");
+    }
+
+    /// Glifi dei comandi alle grandezze dello studio: l'inchiostro sta dentro il quadrato di
+    /// `size` DIP centrato nella zona (peso ottico uniforme: nessun glifo sborda), e quelli
+    /// simmetrici (chiudi, aggiungi, impostazioni, cerca) sono centrati entro 1 DIP.
+    #[test]
+    fn command_glyphs_fit_their_size_and_stay_centred() {
+        use crate::entity::style::glyph as g;
+        for (code, size, symmetric) in [
+            (g::CANCEL, 10.0, true),
+            (g::ADD, 14.0, true),
+            (g::SETTINGS, 14.0, true),
+            (g::SEARCH, 12.0, false),
+            (g::CHEVRON_DOWN, 10.0, true),
+            (g::CHEVRON_RIGHT_SMALL, 8.0, false),
+            (g::CHEVRON_DOWN_SMALL, 8.0, false),
+            (g::COMMAND_PROMPT, 12.0, true),
+            (g::FOLDER, 14.0, false),
+            (g::CHROME_CLOSE, 10.0, true),
+        ] {
+            let (x0, x1, y0, y1) = glyph_ink(code, size, 1.0);
+            let b = crate::entity::style::glyph::glyph_box(crate::entity::geom::Rect::new(50.0, 50.0, 24.0, 24.0), size, 1.0);
+            let tag = format!("{:X} a {size}", code as u32);
+            assert!(x0 >= b.x - 1.0 && x1 <= b.x + b.w + 1.0 && y0 >= b.y - 1.0 && y1 <= b.y + b.h + 1.0, "{tag}: inchiostro ({x0}..{x1}, {y0}..{y1}) fuori da {b:?}");
+            if symmetric {
+                assert!(((x0 + x1) / 2.0 - 62.0).abs() <= 1.0 && ((y0 + y1) / 2.0 - 62.0).abs() <= 1.0, "{tag}: centro ({}, {})", (x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            }
+        }
     }
 
     /// Contorno arrotondato: lati accesi, angolo vuoto; glifo di Segoe Fluent Icons (o MDL2)
-    /// centrato nel punto dato; Semibold più largo del peso normale.
+    /// centrato nella zona data; Semibold più largo del peso normale.
     #[test]
     fn rounded_outline_fluent_glyph_and_semibold() {
         let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
@@ -1335,7 +1323,7 @@ mod tests {
         let c = Canvas::new(&r, 40, 40);
         c.draw(&r, |d| {
             d.fill(0.0, 0.0, 40.0, 40.0, hex(0x000000));
-            d.fluent(0xE711, 20.0, 20.0, 10.0, hex(0xffffff));
+            d.glyph(crate::entity::style::glyph::CANCEL, 10.0, 10.0, 20.0, 20.0, 10.0, hex(0xffffff));
         });
         let on = |x: usize, y: usize| c.bright(x, y) > 0x60;
         let xs: Vec<usize> = (0..c.w).filter(|&x| (0..c.h).any(|y| on(x, y))).collect();

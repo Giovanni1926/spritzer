@@ -292,10 +292,10 @@ pub(super) fn draw_title_bar(d: &mut Draw, t: &Theme, v: &TitleView, panes: &Has
     }
     let p = v.bar.plus;
     let c = ui::button(d, t, &o, p, hover(TitleBtn::Plus), false, active);
-    d.glyph(tb::GLYPH_ADD, p.x, p.y, p.w, p.h, 12.0, c);
+    crate::boundary::ui::widgets::icon(d, crate::entity::style::glyph::ADD, p, crate::entity::style::glyph::Size::Title, c);
     let m = v.bar.menu;
     let c = ui::button(d, t, &o, m, hover(TitleBtn::Menu), false, active);
-    d.glyph(style::GLYPH_CHEVRON_DOWN, m.x, m.y, m.w, m.h, style::CHEVRON_SIZE, c);
+    crate::boundary::ui::widgets::icon(d, crate::entity::style::glyph::CHEVRON_DOWN, m, crate::entity::style::glyph::Size::Header, c);
     draw_app_buttons(d, t, v);
     ui::separator(d, &o, f.sep);
 }
@@ -313,25 +313,24 @@ fn draw_app_buttons(d: &mut Draw, t: &Theme, v: &TitleView) {
     if v.env_warn {
         d.ellipse(r.x + r.w - 6.0, r.y + 8.0, 3.0, 3.0, hex(t.warn), None);
     }
-    // Glifi di testo (◔ ⚙) centrati nel pulsante, con la scala delle icone.
-    let text_icon = |d: &mut Draw, g: &str, r: Rect, c| {
-        let gw = d.r.ui_text_width(g);
-        d.icon(g, r.cx() - gw / 2.0, style::text_top(r.y, r.h), gw + 4.0, r.h, c);
+    // Glifi di Segoe Fluent Icons a 14 DIP centrati nei pulsanti (con la scala delle icone).
+    let app_icon = |d: &mut Draw, code: char, r: Rect, c| {
+        crate::boundary::ui::widgets::icon(d, code, r, crate::entity::style::glyph::Size::Title, c);
     };
+    use crate::entity::style::glyph;
     let r = f.usage;
     let c = ui::button(d, t, &o, r, hover(TitleBtn::Usage), v.usage_open, active);
-    text_icon(d, "◔", r, c);
-    let fe = 14.0 * d.icon_scale();
+    app_icon(d, glyph::DIAGNOSTIC, r, c);
     let r = f.explorer;
     let h = hover(TitleBtn::Explorer);
     let c = ui::button(d, t, &o, r, h, v.explorer_visible, active);
-    crate::boundary::ui::icons::file_explorer(d, r.cx() - fe / 2.0, r.cy() - fe / 2.0, fe, c, hex(if h { o.hover_chrome } else { o.chrome }));
+    app_icon(d, glyph::FOLDER, r, c);
     let r = f.tools;
     let c = ui::button(d, t, &o, r, hover(TitleBtn::Tools), false, active);
-    crate::boundary::ui::icons::wrench(d, r.cx() - fe / 2.0, r.cy() - fe / 2.0, fe, c);
+    app_icon(d, glyph::REPAIR, r, c);
     let r = f.settings;
     let c = ui::button(d, t, &o, r, hover(TitleBtn::Settings), false, active);
-    text_icon(d, "⚙", r, c);
+    app_icon(d, glyph::SETTINGS, r, c);
 }
 
 /// Controlli della finestra (riduci, ingrandisci/ripristina, chiudi), sopra tutto il resto

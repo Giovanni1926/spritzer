@@ -178,14 +178,11 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, l: &Layout, client: (f32, f32)) {
     // Intestazione: titolo, pausa/ripresa, chiudi.
     d.ui_text(tr("Indicizzazione"), r.x + PAD, r.y + 8.0, r.w - 2.0 * PAD - 2.0 * BTN_W, 22.0, hex(t.fg));
     let p = l.pause;
-    let (cx, cy) = (p.x + p.w / 2.0, p.y + p.h / 2.0);
-    if v.paused {
-        d.ui_text("▶", cx - 5.0, p.y + 4.0, 14.0, p.h, hex(t.fg));
-    } else {
-        d.fill(cx - 4.0, cy - 5.0, 3.0, 10.0, hex(t.fg));
-        d.fill(cx + 1.0, cy - 5.0, 3.0, 10.0, hex(t.fg));
+    {
+        use crate::entity::style::glyph::{PAUSE, PLAY, Size};
+        super::widgets::icon(d, if v.paused { PLAY } else { PAUSE }, p, Size::Header, hex(t.fg));
     }
-    d.icon("✕", l.close.x + 3.0, l.close.y, 20.0, l.close.h, hex(t.muted));
+    super::widgets::close_button(d, t, l.close, false);
     super::widgets::rule(d, t, r.x + PAD, r.y + HEAD_H - 4.0, r.w - 2.0 * PAD, 1.0);
 
     d.push_clip(r.x, r.y + HEAD_H - 3.0, r.w, (l.foot_y - r.y - HEAD_H + 3.0).max(0.0));
@@ -205,7 +202,18 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, l: &Layout, client: (f32, f32)) {
             Section::Queued => t.muted,
         };
         let x0 = r.x + PAD;
-        d.ui_text(&row.mark, x0, b.y + 2.0, 18.0, LINE_H, hex(mark_c));
+        use crate::entity::style::glyph;
+        let mark_code = match row.mark.as_str() {
+            "▶" => Some(glyph::PLAY),
+            "✓" => Some(glyph::CHECK_MARK),
+            "✗" => Some(glyph::ERROR),
+            _ => None,
+        };
+        if let Some(code) = mark_code {
+            super::widgets::icon(d, code, Rect::new(x0, b.y + 2.0, 16.0, LINE_H), glyph::Size::Header, hex(mark_c));
+        } else {
+            d.ui_text(&row.mark, x0, b.y + 2.0, 18.0, LINE_H, hex(mark_c));
+        }
         // A destra: barra con percentuale, o testo.
         let mut end = b.x + b.w - PAD + 4.0;
         if let Some(frac) = row.frac {
@@ -222,16 +230,17 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, l: &Layout, client: (f32, f32)) {
             d.ui_text(&txt, end - tw - 4.0, b.y + 2.0, tw + 4.0, LINE_H, hex(if failed { t.err } else { t.muted }));
             end -= tw + 14.0;
         }
-        // Nome ed eventuale «● attivo».
+        // Nome ed eventuale pallino «attivo».
         let name_x = x0 + 22.0;
-        let tag = if row.active { format!("● {}", tr("attivo")) } else { String::new() };
-        let tag_w = if tag.is_empty() { 0.0 } else { measure(&tag) + 12.0 };
+        let tag = if row.active { tr("attivo") } else { "" };
+        let tag_w = if tag.is_empty() { 0.0 } else { 10.0 + measure(tag) + 12.0 };
         let name_w = (end - name_x - tag_w).max(0.0);
         let name = crate::control::workspace::fit_text(&row.name, name_w, measure);
         d.ui_text(&name, name_x, b.y + 2.0, name_w, LINE_H, hex(t.fg));
         if !tag.is_empty() {
             let tx = name_x + measure(&name) + 12.0;
-            d.ui_text(&tag, tx, b.y + 2.0, tag_w, LINE_H, hex(t.accent));
+            d.ellipse(tx + 3.0, b.y + 2.0 + LINE_H / 2.0, 3.0, 3.0, hex(t.accent), None);
+            d.ui_text(tag, tx + 10.0, b.y + 2.0, tag_w - 10.0, LINE_H, hex(t.accent));
         }
         if !row.detail.is_empty() {
             let dw = (b.x + b.w - PAD - name_x).max(0.0);

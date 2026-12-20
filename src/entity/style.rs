@@ -111,11 +111,6 @@ pub const HEADER_GAP: f32 = 6.0;
 /// Rientro delle pillole del riquadro in background e spazio fra l'una e l'altra.
 pub const DECK_TAB_PAD: f32 = 8.0;
 pub const DECK_TAB_GAP: f32 = 2.0;
-/// Glifi di Segoe Fluent Icons dei pulsanti dell'intestazione (stessi codici in Segoe MDL2
-/// Assets): «–» in background, «×» chiudi, «⟳» riavvia per le variabili.
-pub const GLYPH_REMOVE: u32 = 0xE738;
-pub const GLYPH_CANCEL: u32 = 0xE711;
-pub const GLYPH_REFRESH: u32 = 0xE72C;
 
 /// Etichetta dello stato dell'agente a destra del nome nell'intestazione del pane (in italiano,
 /// tradotta al disegno): `None` se il pane non ha uno stato noto, come per `state_color`.
@@ -280,10 +275,9 @@ pub const SWITCH_LABEL_GAP: f32 = 10.0;
 pub const LIST_ITEM_H: f32 = 42.0;
 /// Riga dei titoli di gruppo negli elenchi dei pannelli.
 pub const LIST_HEADER_H: f32 = 28.0;
-/// Glifo `ChevronDown` di Segoe Fluent Icons e sua dimensione negli elenchi a discesa.
-pub const GLYPH_CHEVRON_DOWN: char = '\u{E70D}';
-pub const CHEVRON_SIZE: f32 = 10.0;
-/// Larghezza della zona del ▾ a destra di un campo.
+/// Dimensione del `ChevronDown` ([`glyph::CHEVRON_DOWN`]) negli elenchi a discesa.
+pub const CHEVRON_SIZE: f32 = ICON_S;
+/// Larghezza della zona della freccia a destra di un campo.
 pub const DROP_W: f32 = 26.0;
 /// Rientro sopra e sotto della pillola di una scheda nella sua fascia (viste SQL: sessioni).
 pub const TAB_PILL_INSET: f32 = 2.0;
@@ -515,6 +509,9 @@ pub const ICON_S: f32 = 10.0;
 pub const ICON_XS: f32 = 8.0;
 /// Riquadro dell'icona nelle voci dei menu.
 pub const ICON_MENU_BOX: f32 = 16.0;
+
+/// Codici dei glifi, riquadro del glifo e fondo dei pulsanti d'icona.
+pub mod glyph;
 
 // ---------------------------------------------------------------------------------------------
 // Micro-animazioni (#104)

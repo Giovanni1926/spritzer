@@ -29,6 +29,8 @@ use crate::boundary::ui::form::{EditKey, LineEdit};
 use crate::boundary::ui::icons::Icon;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::boundary::ui::scrollbar::{Bar, Hit};
+use crate::boundary::ui::widgets;
+use crate::entity::style::glyph;
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::Rect;
 use crate::entity::sql::{ResultSet, SqlConfig, cell_display, elapsed_label};
@@ -728,7 +730,7 @@ impl SqlPanel {
         }
         if let Some(name) = self.conn.as_deref().filter(|n| runner::is_open(n)) {
             items.push(MenuItem::separator());
-            items.push(MenuItem::new(CLOSE_ID, &fill("Chiudi la connessione «{}»", &[name])));
+            items.push(MenuItem::new(CLOSE_ID, &fill("Chiudi la connessione «{}»", &[name])).glyph(glyph::CANCEL));
         }
         Menu { items }
     }
@@ -737,32 +739,37 @@ impl SqlPanel {
     fn results_menu(&self) -> Menu {
         if self.trace_tab {
             let sel = if self.trace_sel.is_some() { "Copia le righe selezionate" } else { "Copia la traccia" };
-            return Menu { items: vec![MenuItem::new(M_COPY_TRACE, sel).shortcut("Ctrl+C"), MenuItem::new(M_OPEN_LOG, "Apri il file di log")] };
+            return Menu {
+                items: vec![
+                    MenuItem::new(M_COPY_TRACE, sel).shortcut("Ctrl+C").glyph(glyph::COPY),
+                    MenuItem::new(M_OPEN_LOG, "Apri il file di log").glyph(glyph::REVEAL),
+                ],
+            };
         }
         let Some(t) = self.current() else {
-            return Menu { items: vec![MenuItem::new(M_COPY_MSGS, "Copia i messaggi").shortcut("Ctrl+C")] };
+            return Menu { items: vec![MenuItem::new(M_COPY_MSGS, "Copia i messaggi").shortcut("Ctrl+C").glyph(glyph::COPY)] };
         };
         let sel = if t.sel.is_some() { "la selezione" } else { "tutto" };
         let copy_as: Vec<MenuItem> = FORMATS.iter().enumerate().map(|(k, f)| MenuItem::new(M_COPY_AS + k as u32, f.label())).collect();
         let save_as: Vec<MenuItem> = FORMATS.iter().enumerate().map(|(k, f)| MenuItem::new(M_SAVE_AS + k as u32, &format!("{}…", tr(f.label())))).collect();
         let mut items = vec![
-            MenuItem::new(M_COPY, &fill("Copia {} (TSV)", &[tr(sel)])).shortcut("Ctrl+C"),
-            MenuItem::new(M_COPY_HEAD, "Copia con le intestazioni").shortcut("Ctrl+Shift+C"),
-            MenuItem::sub(&fill("Copia {} come", &[tr(sel)]), copy_as),
-            MenuItem::new(M_COPY_VALUE, "Copia il valore intero della cella"),
+            MenuItem::new(M_COPY, &fill("Copia {} (TSV)", &[tr(sel)])).shortcut("Ctrl+C").glyph(glyph::COPY),
+            MenuItem::new(M_COPY_HEAD, "Copia con le intestazioni").shortcut("Ctrl+Shift+C").glyph(glyph::COPY),
+            MenuItem::sub(&fill("Copia {} come", &[tr(sel)]), copy_as).glyph(glyph::COPY),
+            MenuItem::new(M_COPY_VALUE, "Copia il valore intero della cella").glyph(glyph::COPY),
             MenuItem::separator(),
-            MenuItem::sub("Salva le righe caricate come", save_as),
+            MenuItem::sub("Salva le righe caricate come", save_as).glyph(glyph::EXPORT),
             MenuItem::separator(),
-            MenuItem::new(M_VIEWER, if self.viewer_open { "Chiudi il visualizzatore di valore" } else { "Visualizza il valore" }).shortcut(tr("Invio")),
+            MenuItem::new(M_VIEWER, if self.viewer_open { "Chiudi il visualizzatore di valore" } else { "Visualizza il valore" }).shortcut(tr("Invio")).glyph(glyph::REVEAL),
             MenuItem::new(M_RECORD, if t.mode == TabMode::Record { "Torna alla griglia" } else { "Vista record" }).shortcut("Ctrl+Shift+R"),
             MenuItem::new(M_TEXT, if t.mode == TabMode::Text { "Torna alla griglia" } else { "Modalità testo" }),
         ];
         if t.view.active() {
-            items.push(MenuItem::new(M_CLEAR_VIEW, "Togli ordinamento e filtro"));
+            items.push(MenuItem::new(M_CLEAR_VIEW, "Togli ordinamento e filtro").glyph(glyph::CANCEL));
         }
         if t.more && !self.running() {
             items.push(MenuItem::separator());
-            items.push(MenuItem::new(M_MORE, "Carica altre righe"));
+            items.push(MenuItem::new(M_MORE, "Carica altre righe").glyph(glyph::ADD));
         }
         Menu { items }
     }
@@ -850,23 +857,24 @@ impl SqlPanel {
     fn bar_buttons(&self, bar: Rect, d: Option<&Draw>, label: &str) -> Vec<(BarBtn, Rect, String)> {
         let y = bar.y + 4.0;
         let h = bar.h - 8.0;
-        let conn_label = format!("● {label}  ▾");
         // Con una connessione scelta, tra il pallino e il nome c'è l'icona del motore.
         let icon_w = if self.conn.is_some() { CONN_ICON + 4.0 } else { 0.0 };
-        let w = d.map_or(conn_label.chars().count() as f32 * 7.5, |d| d.r.ui_text_width(&conn_label)) + 20.0 + icon_w;
+        let w = d.map_or(label.chars().count() as f32 * 7.5, |d| d.r.ui_text_width(label)) + 62.0 + icon_w;
         let mut x = bar.x + 8.0;
         let mut out = Vec::new();
         let mut add = |b: BarBtn, w: f32, s: String| {
             out.push((b, Rect::new(x, y, w, h), s));
             x += w + 6.0;
         };
-        add(BarBtn::Connection, w.min(bar.w * 0.4), conn_label);
-        add(BarBtn::Run, 76.0, "▶ Esegui".into());
-        add(BarBtn::RunAll, 70.0, "▶ Tutto".into());
-        add(BarBtn::Cancel, 82.0, "■ Annulla".into());
+        // Larghezza del pulsante con glifo e etichetta: non meno di quella di prima.
+        let btn = |label: &str, semibold: bool, min: f32| d.map_or(min, |dr| widgets::button_icon_w(dr, label, semibold).max(min));
+        add(BarBtn::Connection, w.min(bar.w * 0.4), label.to_string());
+        add(BarBtn::Run, btn("Esegui", true, 76.0), "Esegui".into());
+        add(BarBtn::RunAll, btn("Tutto", true, 70.0), "Tutto".into());
+        add(BarBtn::Cancel, btn("Annulla", false, 82.0), "Annulla".into());
         if !self.autocommit {
-            add(BarBtn::Commit, 82.0, "✓ Commit".into());
-            add(BarBtn::Rollback, 92.0, "↶ Rollback".into());
+            add(BarBtn::Commit, btn("Commit", false, 82.0), "Commit".into());
+            add(BarBtn::Rollback, btn("Rollback", false, 92.0), "Rollback".into());
         }
         // Mai oltre la barra (a destra stanno i pulsanti risorse/sessioni): quelli che non ci
         // stanno si tolgono, gli ultimi per primi.

@@ -21,10 +21,12 @@ use crate::boundary::ui::header::{self, HeaderBtn};
 use crate::boundary::ui::launcher::Launcher;
 use crate::boundary::ui::menu::OpenMenu;
 use crate::boundary::ui::structure;
+use crate::boundary::ui::widgets;
 use crate::control::workspace::{self, SidebarState};
 use crate::entity::agent_env::AgentEnv;
 use crate::entity::geom::Color;
 use crate::entity::layout::{PaneId, Rect};
+use crate::entity::style::glyph::{self, Size, Zone};
 use crate::entity::style::{self, tones};
 use crate::entity::theme::{Theme, state_color};
 use std::collections::HashMap;
@@ -426,19 +428,29 @@ fn draw_left_column(d: &mut Draw, t: &Theme, v: &LeftColumn) {
     if ws_label.w > 0.0 {
         d.fill(ws_label.x, ws_label.y, ws_label.w, ws_label.h, hex(o.chrome));
         if sidebar.collapsed {
-            let g = "»";
-            let gw = d.r.ui_text_width(g);
-            d.icon(g, (ws_label.w - gw) / 2.0, ws_label.y + 6.0, ws_label.w, 20.0, hex(t.muted));
+            widgets::icon(d, glyph::OPEN_PANE, Rect::new(ws_label.x, ws_label.y, ws_label.w, ws_label.h), Size::Header, hex(t.muted));
         } else {
             // Etichetta di sezione: Semibold 11, senza maiuscolo forzato (src/boundary/ui/structure.rs).
             structure::section_label(d, t, crate::entity::i18n::tr("Workspace"), ws_label.x + style::COLUMN_PAD_X, ws_label.y, ws_label.w - 44.0 - WS_BTN_W, ws_label.h, 1.0);
             // «+»: nuovo workspace (cartella, poi programma).
             let ax = ws_label.x + ws_label.w - 30.0 - WS_BTN_W;
-            if ws_add_hover {
-                d.fill_round(ax, ws_label.y + 3.0, WS_BTN_W, ws_label.h - 6.0, style::RADIUS_CONTROL, hex(o.hover_chrome));
-            }
-            d.icon("+", ax + 7.0, ws_label.y + 4.0, WS_BTN_W, 20.0, hex(if ws_add_hover { t.fg } else { t.muted }));
-            d.icon("«", ws_label.x + ws_label.w - 24.0, ws_label.y + 4.0, ws_label.w, 20.0, hex(t.muted));
+            widgets::icon_button(
+                d,
+                t,
+                Rect::new(ax, ws_label.y + 3.0, WS_BTN_W, ws_label.h - 6.0),
+                glyph::ADD,
+                Size::Column,
+                Zone::Chrome,
+                ws_add_hover,
+                hex(if ws_add_hover { t.fg } else { t.muted }),
+            );
+            widgets::icon(
+                d,
+                glyph::CLOSE_PANE,
+                Rect::new(ws_label.x + ws_label.w - 30.0, ws_label.y, 30.0, ws_label.h),
+                Size::Header,
+                hex(t.muted),
+            );
         }
     }
     // Colonna compressa: iniziale del workspace attivo in un riquadro con l'accento e pallino di stato.
@@ -465,7 +477,7 @@ fn draw_ws_selector(d: &mut Draw, t: &Theme, v: &LeftColumn) {
     // Riquadro arrotondato rientrato di 6 con fondo `hover_chrome` (`selected` sotto il mouse).
     let b = style::ws_box(ws_sel);
     d.fill_round(b.x, b.y, b.w, b.h, style::RADIUS_POPUP, hex(if ws_sel_hover { o.selected } else { o.hover_chrome }));
-    d.icon("▾", ws_sel.x + 10.0, ws_sel.y + 8.0, 16.0, 20.0, hex(t.muted));
+    widgets::icon(d, glyph::CHEVRON_DOWN, Rect::new(ws_sel.x + 8.0, ws_sel.y + 4.0, 18.0, ws_sel.h - 8.0), Size::Header, hex(t.muted));
     d.ellipse(ws_sel.x + 32.0, ws_sel.y + 18.0, style::DOT / 2.0, style::DOT / 2.0, ws_dot.unwrap_or(hex(t.muted)), None);
     // Con la «×» il testo si ferma prima del pulsante.
     let text_end = if ws_gear.w > 0.0 { ws_gear.x - 2.0 } else { ws_sel.x + ws_sel.w - if ws_closable { WS_BTN_W + 6.0 } else { 0.0 } };
@@ -485,17 +497,19 @@ fn draw_ws_selector(d: &mut Draw, t: &Theme, v: &LeftColumn) {
     // Ingranaggio: impostazioni del workspace attivo (hover `border`, visibile sul riquadro).
     if ws_gear.w > 0.0 {
         if ws_gear_hover {
-            d.fill_round(ws_gear.x, ws_sel.y + 6.0, WS_BTN_W, ws_sel.h - 12.0, style::RADIUS_CONTROL, hex(o.border));
+            let bg = if d.primary_down() { crate::entity::theme::mix(o.border, t.fg, glyph::PRESS_K) } else { o.border };
+            d.fill_round(ws_gear.x, ws_sel.y + 6.0, WS_BTN_W, ws_sel.h - 12.0, style::RADIUS_CONTROL, hex(bg));
         }
-        d.icon("⚙", ws_gear.x + 5.0, ws_sel.y + 8.0, WS_BTN_W, 20.0, hex(if ws_gear_hover { t.fg } else { t.muted }));
+        widgets::icon(d, glyph::SETTINGS, Rect::new(ws_gear.x, ws_sel.y + 6.0, WS_BTN_W, ws_sel.h - 12.0), Size::Column, hex(if ws_gear_hover { t.fg } else { t.muted }));
     }
     // «×»: chiude il workspace attivo (rossa sotto il puntatore).
     if ws_closable {
         let cx = ws_sel.x + ws_sel.w - WS_BTN_W - 4.0;
         if ws_close_hover {
-            d.fill_round(cx, ws_sel.y + 6.0, WS_BTN_W - 2.0, ws_sel.h - 12.0, style::RADIUS_CONTROL, hex(o.border));
+            let bg = if d.primary_down() { crate::entity::theme::mix(o.border, t.fg, glyph::PRESS_K) } else { o.border };
+            d.fill_round(cx, ws_sel.y + 6.0, WS_BTN_W - 2.0, ws_sel.h - 12.0, style::RADIUS_CONTROL, hex(bg));
         }
-        d.icon("×", cx + 7.0, ws_sel.y + 8.0, WS_BTN_W, 20.0, hex(if ws_close_hover { t.err } else { t.muted }));
+        widgets::icon(d, glyph::CANCEL, Rect::new(cx, ws_sel.y + 6.0, WS_BTN_W - 2.0, ws_sel.h - 12.0), Size::Header, hex(if ws_close_hover { t.err } else { t.muted }));
     }
 }
 

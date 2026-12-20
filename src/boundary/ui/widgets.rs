@@ -6,6 +6,7 @@
 
 use crate::boundary::platform::gfx::{Color, Draw, hex};
 use crate::entity::geom::Rect;
+use crate::entity::style::glyph::{self, Size, Zone};
 use crate::entity::style::{self, Tones};
 use crate::entity::theme::{Theme, mix};
 
@@ -57,12 +58,41 @@ fn ring(d: &mut Draw, r: Rect, radius: f32, c: Color) {
 
 /// `ChevronDown` da 10 DIP centrato nella zona `r` (elenchi a discesa).
 pub fn chevron(d: &mut Draw, r: Rect, c: Color) {
-    d.glyph(style::GLYPH_CHEVRON_DOWN, r.x, r.y, r.w, r.h, style::CHEVRON_SIZE, c);
+    icon(d, glyph::CHEVRON_DOWN, r, Size::Header, c);
 }
 
-/// Pulsante con hover e focus: alto quanto `r`, raggio 4, bordo `borderStrong`.
+/// Glifo `code` della grandezza `size` centrato nella zona `r` (scala delle icone compresa).
+pub fn icon(d: &mut Draw, code: char, r: Rect, size: Size, c: Color) {
+    d.glyph(code, r.x, r.y, r.w, r.h, size.dip(), c);
+}
+
+/// Freccia dell'albero e delle sezioni (`ChevronDownSmall` aperta, `ChevronRightSmall` chiusa)
+/// da `size` DIP centrata nella zona `r`: 8 DIP, moltiplicati dal chiamante per la scala degli
+/// explorer dove serve.
+pub fn tree_arrow(d: &mut Draw, r: Rect, open: bool, size: f32, c: Color) {
+    d.glyph(glyph::tree_arrow(open), r.x, r.y, r.w, r.h, size, c);
+}
+
+/// Pulsante d'icona, uguale in tutta l'app: sotto il mouse fondo arrotondato (raggio 4) col tono
+/// hover della zona `z`, più scuro (o più chiaro) mentre è premuto; poi il glifo `code` da
+/// `size` centrato in `r` col colore `c`.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_button(d: &mut Draw, t: &Theme, r: Rect, label: &str, style: Style, enabled: bool, hover: bool, focused: bool) {
+pub fn icon_button(d: &mut Draw, t: &Theme, r: Rect, code: char, size: Size, z: Zone, hover: bool, c: Color) {
+    let pressed = hover && d.primary_down();
+    if let Some(bg) = glyph::button_fill(&style::tones(t), t.fg, z, hover, pressed) {
+        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(bg));
+    }
+    icon(d, code, r, size, c);
+}
+
+/// Lato del glifo dentro un pulsante con etichetta e spazio fra glifo e testo.
+pub const BUTTON_ICON: f32 = 12.0;
+pub const BUTTON_ICON_GAP: f32 = 5.0;
+
+/// Fondo, bordo e colori di un pulsante condiviso: disegna il riquadro e restituisce colore del
+/// contenuto e peso del testo.
+#[allow(clippy::too_many_arguments)]
+fn button_look(d: &mut Draw, t: &Theme, r: Rect, style: Style, enabled: bool, hover: bool, focused: bool) -> (Color, bool) {
     let o = style::tones(t);
     let rad = style::RADIUS_CONTROL;
     let (bg, border, fg, semibold) = match style {
@@ -76,10 +106,41 @@ pub fn draw_button(d: &mut Draw, t: &Theme, r: Rect, label: &str, style: Style, 
     if focused {
         ring(d, r, rad, hex(t.accent));
     }
+    (hex(fg), semibold)
+}
+
+/// Pulsante con hover e focus: alto quanto `r`, raggio 4, bordo `borderStrong`.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_button(d: &mut Draw, t: &Theme, r: Rect, label: &str, style: Style, enabled: bool, hover: bool, focused: bool) {
+    button_content(d, t, r, None, label, style, enabled, hover, focused);
+}
+
+/// Pulsante con un glifo `code` (`Size::Column`) a sinistra dell'etichetta: stesso aspetto di
+/// [`draw_button`]. Usato dai comandi di SQL e REST/SOAP (Esegui, Invia, Formatta, …).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_button_icon(d: &mut Draw, t: &Theme, r: Rect, code: char, label: &str, style: Style, enabled: bool, hover: bool, focused: bool) {
+    button_content(d, t, r, Some(code), label, style, enabled, hover, focused);
+}
+
+/// Larghezza di un pulsante con glifo ed etichetta, con gli stessi rientri di [`draw_button_icon`].
+pub fn button_icon_w(d: &Draw, label: &str, semibold: bool) -> f32 {
+    d.r.ui_text_width_as(label, style::FONT_BODY, semibold) + BUTTON_ICON + BUTTON_ICON_GAP + 20.0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn button_content(d: &mut Draw, t: &Theme, r: Rect, glyph_code: Option<char>, label: &str, style: Style, enabled: bool, hover: bool, focused: bool) {
+    let (fg, semibold) = button_look(d, t, r, style, enabled, hover, focused);
     let size = style::FONT_BODY;
     let lw = d.r.ui_text_width_as(label, size, semibold);
     let ty = style::center_y(r.y, r.h, 18.0);
-    d.ui_text_as(label, r.x + ((r.w - lw) / 2.0).max(4.0), ty, r.w - 4.0, 20.0, hex(fg), size, semibold);
+    if let Some(code) = glyph_code {
+        let total = BUTTON_ICON + BUTTON_ICON_GAP + lw;
+        let x0 = r.x + ((r.w - total) / 2.0).max(4.0);
+        icon(d, code, Rect::new(x0, r.y, BUTTON_ICON, r.h), Size::Column, fg);
+        d.ui_text_as(label, x0 + BUTTON_ICON + BUTTON_ICON_GAP, ty, lw + 4.0, 20.0, fg, size, semibold);
+    } else {
+        d.ui_text_as(label, r.x + ((r.w - lw) / 2.0).max(4.0), ty, r.w - 4.0, 20.0, fg, size, semibold);
+    }
 }
 
 /// Interruttore 36×18 con il pista in (`x`, `y`): spento pista `selected` e pomello `muted`,
@@ -107,13 +168,15 @@ pub fn panel_title(d: &mut Draw, t: &Theme, r: Rect, title: &str, w: f32) {
     d.fill(r.x + 1.0, r.y + h - 1.0, (r.w - 2.0).max(0.0), 1.0, hex(o.border));
 }
 
-/// «✕» di chiusura centrata nella zona `r`; sotto il mouse fondo `hoverRaised` arrotondato.
+/// Chiudi (`Cancel` da 10 DIP) centrato nella zona `r` di popup e modali; sotto il mouse fondo
+/// `hoverRaised` arrotondato.
 pub fn close_button(d: &mut Draw, t: &Theme, r: Rect, hover: bool) {
-    if hover {
-        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(style::tones(t).hover_raised));
-    }
-    let gw = d.r.ui_text_width("✕");
-    d.icon("✕", r.x + (r.w - gw) / 2.0, style::center_y(r.y, r.h, 18.0), gw + 2.0, 20.0, hex(if hover { t.fg } else { t.muted }));
+    icon_button(d, t, r, glyph::CANCEL, Size::Header, Zone::Raised, hover, hex(if hover { t.fg } else { t.muted }));
+}
+
+/// Chiudi di una riga o di una tab nella zona `z`: `Cancel` da 10 DIP, rosso sotto il mouse.
+pub fn close_glyph(d: &mut Draw, t: &Theme, r: Rect, z: Zone, hover: bool) {
+    icon_button(d, t, r, glyph::CANCEL, Size::Header, z, hover, hex(if hover { t.err } else { t.muted }));
 }
 
 /// Filo `border` sopra il piede alto `foot_h` del pannello `r`.

@@ -299,7 +299,7 @@ impl SymbolPopup {
         let o = widgets::tones(t);
         // Intestazione.
         let close = Self::close_rect(r);
-        d.icon("✕", close.x + 7.0, close.y + 1.0, close.w, close.h, hex(t.muted));
+        widgets::close_button(d, t, close, false);
         d.text(&self.title(), x + 10.0, y + 5.0, (close.x - x - 14.0).max(10.0), TOP_H, hex(t.fg), Font::Ui);
         d.fill(x + 1.0, y + TOP_H - 1.0, w - 2.0, 1.0, hex(o.border));
         // Righe.

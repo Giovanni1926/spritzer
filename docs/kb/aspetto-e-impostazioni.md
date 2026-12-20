@@ -58,10 +58,20 @@ stessi controlli:
   titoli dei gruppi sono in maiuscolo piccolo. Un filo sottile separa l'elenco dal modulo.
 - **Campi** ed **elenchi a discesa**: riquadri arrotondati col fondo del pane e un bordo neutro;
   con il focus il bordo diventa del colore d'accento e ha un anello attorno, con un errore
-  diventa rosso. Gli elenchi a discesa hanno una freccia ⌄ a destra.
+  diventa rosso. Gli elenchi a discesa hanno una freccia a destra.
 - **Pulsanti** arrotondati alti come i campi, con bordo; quello principale (es. «+ Nuova») ha lo
   sfondo d'accento e la scritta in grassetto; «Elimina» ha la scritta rossa; quelli spenti sono
   attenuati.
+- **Icone**: tutte le icone dell'interfaccia vengono dalla stessa famiglia di icone di Windows
+  (Segoe Fluent Icons; su Windows 10 Segoe MDL2 Assets), con la stessa grandezza secondo il
+  posto (più grandi nella barra del titolo e nei menu, medie nelle colonne, piccole nelle
+  intestazioni e nei controlli della finestra, minime nelle frecce dell'albero), centrate e
+  allineate al testo accanto. I pulsanti d'icona mostrano lo stesso sfondo arrotondato sotto il
+  mouse, più marcato mentre si premono. Restano disegnati a parte i loghi colorati di agenti e
+  programmi e le icone dei tipi di file. Anche la barra e l'albero SQL e il modulo REST/SOAP
+  usano le stesse icone (Esegui e Tutto, Annulla, Commit, Rollback, connessione, schema,
+  sessioni, esporta/importa, Invia e Annulla richiesta, Formatta, Copia, Salva risposta,
+  Modulo e Sorgente).
 - **Interruttori** Sì/No più compatti: acceso la pista è del colore d'accento.
 - I titoli delle sezioni del modulo (GENERALE, SERVER, …) sono in maiuscolo piccolo con un filo
   che arriva al bordo.
@@ -123,7 +133,8 @@ tradotta, compresi browser, overlay delle annotazioni e messaggi di `spritzer st
 - «Testo dei terminali» (`font_size`, anche `Ctrl+=`/`Ctrl+-`/`Ctrl+0` su un terminale) e font
   monospazio.
 - «Testo dell'editor» (`editor_zoom`, 50–300%).
-- «Icone dell'interfaccia» (`icon_scale`, 80–150%): le zone cliccabili non cambiano.
+- «Icone dell'interfaccia» (`icon_scale`, 80–150%): vale per tutte le icone dei comandi, che
+  crescono o diminuiscono restando centrate nel loro pulsante senza cambiarne la zona cliccabile.
 - «Testo degli explorer» (`explorer_text_scale`, 80–150%): albero, git, Agenti, Sessioni
   (anche i titoli di sezione e le sottorighe degli agenti).
 
