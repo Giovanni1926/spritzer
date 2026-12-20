@@ -151,6 +151,8 @@ pub enum Event {
     CaptureLost,
     /// Che cursore mostrare nel punto (risposta [`Reply::Cursor`]).
     QueryCursor { x: i32, y: i32 },
+    /// Impostazioni di sistema cambiate (`WM_SETTINGCHANGE`): l'app rilegge le animazioni.
+    SettingsChanged,
     /// Richiesta di chiusura della finestra.
     Close,
     /// Inizio dello spostamento (o del ridimensionamento) della finestra con il ciclo modale del

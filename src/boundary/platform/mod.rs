@@ -21,6 +21,8 @@
 //!   ingrandita). `Window::caption_state()` dà controllo sotto il mouse e premuto, finestra
 //!   ingrandita e attiva (con un ridisegno quando cambiano); `Window::title()` il titolo;
 //!   `Window::set_border_color` il colore del filo attorno alla finestra (può non fare nulla).
+//!   `Window::animations_enabled()` dice se le animazioni di sistema sono accese
+//!   (`SPI_GETCLIENTAREAANIMATION`, da rileggere a `Event::SettingsChanged`).
 //!   Le finestre secondarie tengono la cornice di sistema.
 //! - [`pty`]: processi in una pseudo console (`Pty`, `Spawn`, `Job`).
 //! - [`clipboard`]: testo negli appunti.

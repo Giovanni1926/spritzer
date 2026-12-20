@@ -1115,9 +1115,7 @@ impl WsPicker {
         for (i, w) in self.rows.iter().enumerate() {
             let rr = self.row_rect(i);
             let hot = self.hover == Some(i) || i == self.sel;
-            if w.active || hot {
-                crate::boundary::ui::widgets::list_row(d, t, rr, w.active, true, hot);
-            }
+            crate::boundary::ui::widgets::list_row(d, t, rr, w.active, true, hot);
             d.fill(rr.x + 12.0, rr.y + 10.0, 8.0, 8.0, w.dot.unwrap_or(hex(t.muted)));
             let mut shells = if w.shells == 1 { "1 shell".to_string() } else { crate::entity::i18n::fill("{} shell", &[&w.shells.to_string()]) };
             if !w.branch.is_empty() {
@@ -1132,18 +1130,14 @@ impl WsPicker {
             // «×»: chiude il workspace (rossa sotto il puntatore).
             let cr = self.close_rect(i);
             let over = self.hover == Some(i) && self.hover_close;
-            if over {
-                d.fill(cr.x, cr.y, cr.w, cr.h, hex(t.surface));
-            }
+            d.fill_hover(over, cr.x, cr.y, cr.w, cr.h, 0.0, hex(t.surface));
             let fg = if over { hex(t.err) } else { hex(t.muted) };
             d.icon("×", cr.x + 7.0, cr.y + 2.0, cr.w, cr.h, fg);
             // Ingranaggio: impostazioni del workspace (sulla riga sotto il puntatore e su quella attiva).
             if self.hover == Some(i) || w.active {
                 let gr = self.gear_rect(i);
                 let over = self.hover == Some(i) && self.hover_gear;
-                if over {
-                    d.fill(gr.x, gr.y, gr.w, gr.h, hex(t.surface));
-                }
+                d.fill_hover(over, gr.x, gr.y, gr.w, gr.h, 0.0, hex(t.surface));
                 d.icon("⚙", gr.x + 5.0, gr.y + 2.0, gr.w, gr.h, hex(if over { t.fg } else { t.muted }));
             }
         }

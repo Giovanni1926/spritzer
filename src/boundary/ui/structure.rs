@@ -38,21 +38,29 @@ pub fn row_selected(d: &mut Draw, t: &Theme, col_x: f32, col_w: f32, y: f32, h: 
     }
 }
 
-/// Riga sotto il mouse: fondo `hover_chrome`.
-pub fn row_hover(d: &mut Draw, t: &Theme, col_x: f32, col_w: f32, y: f32, h: f32) {
-    row_fill(d, col_x, col_w, y, h, hex(style::tones(t).hover_chrome));
+/// Riga sotto il mouse in dissolvenza (#104): `on` = il puntatore è lì in questo frame (`false`
+/// disegna la coda della dissolvenza in uscita). Va chiamata a ogni frame per ogni riga che può
+/// andare sotto il mouse.
+pub fn row_hover(d: &mut Draw, t: &Theme, col_x: f32, col_w: f32, y: f32, h: f32, on: bool) {
+    let r = style::row_rect(col_x, col_w, y, h);
+    d.fill_hover(on, r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(style::tones(t).hover_chrome));
 }
 
 /// Fondo di una tab con l'aspetto `look`: pillola con raggio 4 (`selected` l'attiva,
-/// `hover_chrome` sotto il mouse) e indicatore d'accento in fondo alla tab attiva (`accent_on`
-/// falso: spento in `muted`, per il gruppo non attivo del pannello diviso). Restituisce il colore
-/// del testo.
-pub fn tab_face(d: &mut Draw, t: &Theme, o: &Tones, r: Rect, look: TabLook, accent_on: bool) -> Color {
-    if let Some(c) = look.fill(o) {
-        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(c));
+/// `hover_chrome` sotto il mouse, in dissolvenza) e indicatore d'accento in fondo alla tab attiva
+/// (`accent_on` falso: spento in `muted`, per il gruppo non attivo del pannello diviso; `indicator`
+/// lo sostituisce quando scorre da una tab all'altra, #104). Restituisce il colore del testo.
+pub fn tab_face(d: &mut Draw, t: &Theme, o: &Tones, r: Rect, look: TabLook, accent_on: bool, indicator: Option<Rect>) -> Color {
+    match look {
+        TabLook::Active => {
+            d.fill_hover(false, r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_chrome));
+            d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.selected));
+        }
+        TabLook::Hover => d.fill_hover(true, r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_chrome)),
+        TabLook::Shown | TabLook::Background => d.fill_hover(false, r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_chrome)),
     }
     if look == TabLook::Active {
-        let i = style::tab_indicator(r);
+        let i = indicator.unwrap_or_else(|| style::tab_indicator(r));
         d.fill_round(i.x, i.y, i.w, i.h, i.h / 2.0, hex(if accent_on { t.accent } else { t.muted }));
     }
     hex(look.text(t, o))

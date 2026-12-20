@@ -101,6 +101,12 @@ pub struct Renderer {
     /// Formati dell'interfaccia a dimensione e peso dati, centrati in verticale (chiave: DIP in
     /// quarti, peso, font delle icone): intestazioni dei pane, glifi di Segoe Fluent Icons.
     styled_formats: RefCell<HashMap<(u32, i32, bool), IDWriteTextFormat>>,
+    /// Micro-animazioni (#104): vero se «Effetti di animazione» di Windows è acceso.
+    anim_enabled: std::cell::Cell<bool>,
+    /// Alfa attuali degli sfondi sotto il mouse (chiave: riquadro in quarti di DIP).
+    hover_alphas: RefCell<HashMap<crate::entity::anim::ItemKey, f32>>,
+    /// Riquadri sotto il mouse visti nell'ultimo frame (`Draw::fill_hover`).
+    hover_seen: RefCell<Vec<crate::entity::anim::ItemKey>>,
     /// Finestra del render target qui sopra (la principale: la prima disegnata).
     main: Option<isize>,
     /// Render target delle finestre secondarie, per maniglia: in `frame` si scambiano con quelli
@@ -218,6 +224,9 @@ impl Renderer {
             bitmaps: RefCell::default(),
             pt_formats: RefCell::default(),
             styled_formats: RefCell::default(),
+            anim_enabled: std::cell::Cell::new(true),
+            hover_alphas: RefCell::default(),
+            hover_seen: RefCell::default(),
             main: None,
             others: HashMap::new(),
         };
@@ -469,6 +478,24 @@ impl Renderer {
         (w as f32 * s, h as f32 * s)
     }
 
+    /// Prepara il frame delle micro-animazioni: se sono accese, gli sfondi sotto il mouse
+    /// disegnati con [`Draw::fill_hover`] prendono l'alfa della loro traccia; se sono spente il
+    /// disegno salta direttamente al fotogramma finale.
+    pub fn set_anim_hover(&mut self, enabled: bool, alphas: impl IntoIterator<Item = (crate::entity::anim::ItemKey, f32)>) {
+        self.anim_enabled.set(enabled);
+        let mut map = self.hover_alphas.borrow_mut();
+        map.clear();
+        if enabled {
+            map.extend(alphas);
+        }
+        self.hover_seen.borrow_mut().clear();
+    }
+
+    /// Riquadri che hanno disegnato il proprio hover nell'ultimo frame.
+    pub fn take_hover_seen(&self) -> Vec<crate::entity::anim::ItemKey> {
+        std::mem::take(&mut *self.hover_seen.borrow_mut())
+    }
+
     /// Esegue un frame. `draw` riceve un contesto di disegno.
     /// Tempo dall'inizio dell'ultimo frame (`Duration::MAX` se non ce ne sono stati).
     pub fn since_last_frame(&self) -> Duration {
@@ -604,11 +631,66 @@ pub struct Draw<'a> {
     /// Buffer riusati per i glifi del terminale (indici e avanzamenti).
     glyph_ids: Vec<u16>,
     advances: Vec<f32>,
+    /// Moltiplicatore d'alfa del disegno (#104): opacità di popup e modali durante l'apertura.
+    opacity: f32,
+    /// Scostamento del disegno in DIP (#104): comparsa di popup e modali.
+    ox: f32,
+    oy: f32,
 }
 
 impl<'a> Draw<'a> {
     fn new(target: &'a ID2D1RenderTarget, brush: &'a ID2D1SolidColorBrush, r: &'a Renderer) -> Self {
-        Self { target, brush, r, glyph_ids: Vec::new(), advances: Vec::new() }
+        Self { target, brush, r, glyph_ids: Vec::new(), advances: Vec::new(), opacity: 1.0, ox: 0.0, oy: 0.0 }
+    }
+
+    fn c(&self, c: Color) -> Color {
+        Color { a: c.a * self.opacity, ..c }
+    }
+
+    fn pt(&self, x: f32, y: f32) -> (f32, f32) {
+        (x + self.ox, y + self.oy)
+    }
+
+    /// Disegna con l'opacità moltiplicata per `a` (0..=1), senza layer Direct2D: i colori di
+    /// riempimento e del testo vengono attenuati dall'alfa. Vale per il testo di popup e modali,
+    /// mai per quello del terminale (che si disegna fuori da questi blocchi).
+    pub fn with_opacity<T>(&mut self, a: f32, f: impl FnOnce(&mut Self) -> T) -> T {
+        let prev = self.opacity;
+        self.opacity *= a.clamp(0.0, 1.0);
+        let out = f(self);
+        self.opacity = prev;
+        out
+    }
+
+    /// Disegna tutto ciò che fa `f` scostato di (`dx`, `dy`) DIP.
+    pub fn with_offset<T>(&mut self, dx: f32, dy: f32, f: impl FnOnce(&mut Self) -> T) -> T {
+        let (px, py) = (self.ox, self.oy);
+        self.ox += dx;
+        self.oy += dy;
+        let out = f(self);
+        (self.ox, self.oy) = (px, py);
+        out
+    }
+
+    /// Sfondo sotto il mouse in dissolvenza (#104): riempie il riquadro arrotondato con `color`
+    /// all'alfa dell'animazione (`on` = il puntatore è lì in questo frame; `false` disegna la
+    /// coda della dissolvenza in uscita finchè l'alfa è > 0). Registra il riquadro fra quelli
+    /// visti nell'ultimo frame. Con le animazioni di sistema spente è subito 1 o 0.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fill_hover(&mut self, on: bool, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) {
+        let key = crate::entity::anim::item_key(crate::entity::geom::Rect::new(x, y, w, h));
+        let enabled = self.r.anim_enabled.get();
+        let a = if !enabled {
+            if on { 1.0 } else { 0.0 }
+        } else {
+            if on {
+                self.r.hover_seen.borrow_mut().push(key);
+            }
+            self.r.hover_alphas.borrow().get(&key).copied().unwrap_or(0.0)
+        };
+        if a > 0.004 {
+            self.fill_round(x, y, w, h, radius, color.with_alpha(color.a * a));
+        }
     }
 }
 
@@ -636,11 +718,14 @@ impl Draw<'_> {
             slot.insert((Arc::downgrade(img), bmp));
         }
         let Some((_, bmp)) = cache.get(&key) else { return };
+        let (x, y) = self.pt(x, y);
         let dest = D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h };
-        unsafe { self.target.DrawBitmap(bmp, Some(&dest), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
+        unsafe { self.target.DrawBitmap(bmp, Some(&dest), opacity * self.opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
     }
 
     pub fn fill(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color) {
+        let (x, y) = self.pt(x, y);
+        let c = self.c(c);
         unsafe {
             self.brush.SetColor(&d2d(c));
             self.target.FillRectangle(&D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h }, self.brush);
@@ -648,6 +733,8 @@ impl Draw<'_> {
     }
 
     pub fn outline(&mut self, x: f32, y: f32, w: f32, h: f32, c: Color, width: f32) {
+        let (x, y) = self.pt(x, y);
+        let c = self.c(c);
         unsafe {
             self.brush.SetColor(&d2d(c));
             let r = D2D_RECT_F { left: x + width / 2.0, top: y + width / 2.0, right: x + w - width / 2.0, bottom: y + h - width / 2.0 };
@@ -674,6 +761,8 @@ impl Draw<'_> {
     #[allow(clippy::too_many_arguments)]
     fn draw_text(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, c: Color, format: &IDWriteTextFormat) {
         let wide: Vec<u16> = s.encode_utf16().collect();
+        let (x, y) = self.pt(x, y);
+        let c = self.c(c);
         unsafe {
             self.brush.SetColor(&d2d(c));
             self.target.DrawText(
@@ -726,6 +815,7 @@ impl Draw<'_> {
     }
 
     pub fn push_clip(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let (x, y) = self.pt(x, y);
         unsafe {
             self.target.PushAxisAlignedClip(
                 &D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h },
@@ -1102,6 +1192,8 @@ impl Draw<'_> {
 impl Draw<'_> {
     pub fn fill_round(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, c: Color) {
         use windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT;
+        let (x, y) = self.pt(x, y);
+        let c = self.c(c);
         let rr = D2D1_ROUNDED_RECT { rect: D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h }, radiusX: radius, radiusY: radius };
         unsafe {
             self.brush.SetColor(&d2d(c));
@@ -1113,6 +1205,8 @@ impl Draw<'_> {
     #[allow(clippy::too_many_arguments)]
     pub fn outline_round(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, c: Color, width: f32) {
         use windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT;
+        let (x, y) = self.pt(x, y);
+        let c = self.c(c);
         let k = width / 2.0;
         let rect = D2D_RECT_F { left: x + k, top: y + k, right: x + w - k, bottom: y + h - k };
         let rr = D2D1_ROUNDED_RECT { rect, radiusX: (radius - k).max(0.0), radiusY: (radius - k).max(0.0) };
@@ -1146,6 +1240,8 @@ impl Draw<'_> {
     /// Ellisse piena (`width` = None) o contorno con lo spessore indicato.
     pub fn ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, c: Color, width: Option<f32>) {
         use windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE;
+        let (cx, cy) = self.pt(cx, cy);
+        let c = self.c(c);
         let e = D2D1_ELLIPSE { point: windows::Foundation::Numerics::Vector2 { x: cx, y: cy }, radiusX: rx, radiusY: ry };
         unsafe {
             self.brush.SetColor(&d2d(c));
@@ -1164,12 +1260,15 @@ impl Draw<'_> {
         };
         use windows::Win32::Graphics::Direct2D::{D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_SOLID, D2D1_LINE_JOIN_ROUND, D2D1_STROKE_STYLE_PROPERTIES};
         let Some(&(x0, y0)) = pts.first() else { return };
+        let (x0, y0) = self.pt(x0, y0);
+        let c = self.c(c);
         unsafe {
             let Ok(geom) = self.r.factory.CreatePathGeometry() else { return };
             let Ok(sink) = geom.Open() else { return };
             let filled = width.is_none();
             sink.BeginFigure(Vector2 { x: x0, y: y0 }, if filled { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
             for &(x, y) in &pts[1..] {
+                let (x, y) = self.pt(x, y);
                 sink.AddLine(Vector2 { x, y });
             }
             sink.EndFigure(if filled { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });

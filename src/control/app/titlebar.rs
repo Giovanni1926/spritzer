@@ -52,6 +52,10 @@ pub(super) struct TitleView {
     parked: Vec<PaneId>,
     tab_close_hover: Option<PaneId>,
     tab_hover: Option<PaneId>,
+    /// Rettangolo attuale dell'indicatore della tab attiva (scorre cambiando tab, #104).
+    indicator: Option<Rect>,
+    /// Colore dello stato di ogni pane per i pallini delle tab (in transizione fra stati, #104).
+    dots: HashMap<PaneId, Option<crate::boundary::platform::gfx::Color>>,
     /// Tab in background su cui si rilascerebbe il terminale trascinato per l'intestazione.
     swap_tab: Option<PaneId>,
     hover: Option<TitleBtn>,
@@ -238,6 +242,11 @@ impl App {
     /// Vista della barra per il disegno.
     pub(super) fn title_view(&self, usage_open: bool, env_warn: bool) -> TitleView {
         let swap_tab = self.pane_drag.as_ref().filter(|d| d.active).and_then(|d| d.target).and_then(pane_drag::DropTarget::tab);
+        let dots = self
+            .panes
+            .iter()
+            .map(|(id, p)| (*id, self.pane_state_color(self.theme, *id, p.state.as_deref())))
+            .collect();
         TitleView {
             fixed: self.title_fixed(),
             title: self.win.title(),
@@ -246,6 +255,8 @@ impl App {
             parked: self.tabs[self.active].parked.clone(),
             tab_close_hover: self.tab_close_hover,
             tab_hover: self.tab_hover,
+            indicator: self.anim.indicator_rect(),
+            dots,
             swap_tab,
             hover: self.title_hover,
             client_w: self.client_dip().0,
@@ -276,9 +287,10 @@ pub(super) fn draw_title_bar(d: &mut Draw, t: &Theme, v: &TitleView, panes: &Has
     for (id, label, r) in &v.bar.tabs {
         let hover = v.tab_hover == Some(*id);
         let look = style::TabLook::of(*id == v.focus, hover, v.parked.contains(id));
-        let dot = state_color(t, panes.get(id).and_then(|p| p.state.as_deref()));
+        let dot = v.dots.get(id).copied().flatten().or_else(|| state_color(t, panes.get(id).and_then(|p| p.state.as_deref())));
         let close = (*id == v.focus || hover).then_some(v.tab_close_hover == Some(*id));
-        ui::tab(d, t, &o, *r, look, label, dot, close);
+        let ind = (*id == v.focus).then(|| v.indicator).flatten();
+        ui::tab(d, t, &o, *r, look, ind, label, dot, close);
         if v.swap_tab == Some(*id) {
             header::draw_drop_target(d, t, *r, style::RADIUS_POPUP);
         }

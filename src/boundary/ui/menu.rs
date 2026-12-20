@@ -128,6 +128,9 @@ pub struct OpenMenu {
     root: Vec<MenuItem>,
     levels: Vec<Level>,
     bounds: (f32, f32),
+    /// Il menu si è aperto in su (ribaltato sopra il punto): lo scostamento di comparsa va
+    /// verso il basso (#104).
+    opens_up: bool,
 }
 
 // ---------- geometria (pura) ----------
@@ -223,7 +226,12 @@ impl OpenMenu {
         let (w, full) = list_size(&root);
         let h = fit_h(full, bounds);
         let (x, y) = place_root(ax, ay, w, h, bounds);
-        Self { root, levels: vec![Level::new(vec![], Rect::new(x, y, w, h), full, None)], bounds }
+        Self { root, levels: vec![Level::new(vec![], Rect::new(x, y, w, h), full, None)], bounds, opens_up: ay + h > bounds.1 }
+    }
+
+    /// Vero se il menu si è aperto in su (ribaltato sopra il punto di apertura).
+    pub fn opens_up(&self) -> bool {
+        self.opens_up
     }
 
     /// Evidenzia la voce con id `id` della radice e la porta in vista (es. il valore attuale).
@@ -439,9 +447,11 @@ impl OpenMenu {
                     d.fill(s.x, s.y, s.w, s.h, hex(o.border));
                     continue;
                 }
-                if lvl.sel == Some(i) && it.enabled {
+                // Voce sotto il mouse o scelta con le frecce: sfondo in dissolvenza (#104);
+                // le voci spente non hanno hover.
+                if it.enabled {
                     let b = style::menu_item_box(ir);
-                    d.fill_round(b.x, b.y, b.w, b.h, style::RADIUS_CONTROL, hex(o.hover_raised));
+                    d.fill_hover(lvl.sel == Some(i), b.x, b.y, b.w, b.h, style::RADIUS_CONTROL, hex(o.hover_raised));
                 }
                 // Voci spente in `disabled`, scorciatoie e frecce in `muted`.
                 let (fg, muted) = if it.enabled { (hex(t.fg), hex(t.muted)) } else { (hex(o.disabled), hex(o.disabled)) };

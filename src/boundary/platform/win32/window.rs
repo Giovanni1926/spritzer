@@ -220,6 +220,24 @@ impl Window {
         let _ = unsafe { KillTimer(Some(self.0), id) };
     }
 
+    /// «Effetti di animazione» di Windows acceso? (`SPI_GETCLIENTAREAANIMATION`). Con false le
+    /// micro-animazioni dell'app sono istantanee (anche in Desktop remoto). Il valore si rilegge
+    /// a ogni `Event::SettingsChanged`.
+    pub fn animations_enabled() -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+        let mut on: i32 = 0;
+        // SAFETY: `on` è un BOOL/i32 vivo per la durata della chiamata.
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                Some(&mut on as *mut i32 as *mut core::ffi::c_void),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+        };
+        ok.is_ok() && on != 0
+    }
+
     /// Durata in ms di una fase (acceso o spento) del cursore lampeggiante secondo Windows;
     /// `None` se Windows dice di non lampeggiare (o non risponde).
     pub fn caret_blink_ms() -> Option<u32> {
@@ -766,6 +784,7 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
         }
         WM_MOUSELEAVE => Event::MouseLeave,
         WM_CAPTURECHANGED => Event::CaptureLost,
+        WM_SETTINGCHANGE => Event::SettingsChanged,
         WM_CLOSE => Event::Close,
         // Ciclo modale dello spostamento/ridimensionamento (barra del titolo o `begin_move_drag`):
         // il mouse si legge dallo schermo, Esc annulla (la finestra torna dov'era).
