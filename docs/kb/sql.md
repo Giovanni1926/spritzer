@@ -147,8 +147,15 @@ Pannello sotto l'editor con le schede dei result set (una per result set), «Mes
 ## Explorer del database
 
 Colonna a destra dell'editor SQL (pulsante col cilindro in fondo alla barra SQL), larghezza
-trascinabile.
+trascinabile. Il pulsante è acceso con fondo tenue e bordo d'accento quando la colonna è visibile;
+accanto c'è quello delle sessioni.
 
+- Fondo della colonna come la barra SQL e filo sottile verso l'editor; l'intestazione
+  «DATABASE · connessione» è un'etichetta di sezione in grassetto leggero (il nome della
+  connessione resta com'è, senza maiuscolo forzato), con ⟳ e ✕. Le righe dell'albero hanno
+  l'altezza di quelle dell'albero dei file; la riga selezionata ha il fondo arrotondato e
+  rientrato con una barretta d'accento a sinistra, quella sotto il mouse un fondo arrotondato.
+  Il filtro in scrittura è un campo arrotondato con bordo e anello d'accento.
 - Si legge un passo alla volta: schemi, poi le cartelle per tipo di uno schema (Tabelle, Viste,
   Viste materializzate, Procedure, Funzioni, Package, Sequenze, Trigger, Indici, Sinonimi,
   Tipi… solo quelle del motore), poi le colonne di una tabella.
