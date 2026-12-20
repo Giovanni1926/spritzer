@@ -89,7 +89,10 @@ stdout, avvisi ed errori su stderr; codici di uscita: 0 riuscito, 1 errore SQL o
 - Barra SQL sopra il foglio: connessione (ricordata per file in
   `%APPDATA%\spritzer\sql-files.json`), Esegui (`Ctrl+Invio` istruzione sotto il cursore o
   selezione, `Ctrl+Shift+Invio` tutto il file), Annulla, e in modalità Commit «✓ Commit» e
-  «↶ Rollback». Avanzamento «blocco i di N» negli script a blocchi.
+  «↶ Rollback». Avanzamento «blocco i di N» negli script a blocchi. La connessione ha l'aspetto
+  di un elenco a discesa (pallino colorato, icona del motore, nome, freccia), «▶ Esegui» è il
+  pulsante principale (fondo d'accento), «↶ Rollback» ha il testo rosso; i pulsanti spenti sono
+  attenuati. Lo stato (in esecuzione, sola lettura, commit manuale…) sta a destra.
 - Le istruzioni si dividono su `;` fuori da stringhe e commenti, righe `GO`, dollar-quoting; per
   Oracle blocchi `DECLARE … END` e `CREATE PROCEDURE/FUNCTION/PACKAGE/TRIGGER/TYPE BODY` interi,
   riga `/`, stringhe `q'[…]'`.
@@ -114,15 +117,22 @@ stdout, avvisi ed errori su stderr; codici di uscita: 0 riuscito, 1 errore SQL o
 Pannello sotto l'editor con le schede dei result set (una per result set), «Messaggi» e
 «Traccia».
 
+- Schede a pillola: l'attiva ha il fondo evidenziato e, quando i risultati hanno la tastiera,
+  una barretta d'accento sotto; «Messaggi» è rossa se c'è un errore.
 - Griglia: intestazioni fisse con tipo, numero di riga, numeri a destra, `NULL` attenuato,
-  selezione di celle, righe e colonne, scrollbar trascinabili.
+  selezione di celle, righe e colonne, scrollbar trascinabili. Intestazioni e numeri di riga
+  hanno un tono più chiaro del foglio, separati da fili sottili; righe alterne leggermente
+  ombreggiate; la riga sotto il mouse si illumina; le celle scelte hanno il fondo della
+  selezione e, con la tastiera sui risultati, la cella corrente un contorno d'accento. La vista
+  record usa gli stessi toni, con una barretta d'accento sul campo scelto.
 - Ordinamento col click sull'intestazione e filtro (`Ctrl+F` o click sul campo), solo sulle righe
   caricate. Il filtro è un campo di testo completo: cursore, selezione con `Shift`+frecce e col
   mouse (anche doppio click su una parola), `Home`/`Fine`, `Ctrl`+frecce, `Ctrl+A`,
   `Ctrl+C`/`Ctrl+X`/`Ctrl+V`, `Ctrl+Backspace`; ogni modifica rifiltra subito. `Ctrl+C` senza
   selezione copia tutto il filtro (non le celle); con il fuoco sulla griglia copia le celle.
   Incollando testo su più righe gli a capo diventano spazi. `Esc` svuota il filtro e, se già
-  vuoto, riporta il fuoco alla griglia. Il filtro è per scheda risultato e non si salva.
+  vuoto, riporta il fuoco alla griglia. Il filtro è per scheda risultato e non si salva. Il campo
+  ha gli angoli arrotondati e, quando è attivo, il bordo e un anello d'accento; «✕» lo svuota.
 - Statistiche della selezione: conteggio e, per i numeri, somma, media, minimo, massimo.
 - Visualizzatore di valore (doppio click o Invio): JSON/XML indentati, testo a capo, binari in
   esadecimale, copia intera. Vista record (`Ctrl+Shift+R`): la riga in verticale.
