@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod browser_panel;
+mod anim_glue;
 mod drop_glue;
 mod conn_editor;
 mod env_glue;
@@ -285,6 +286,9 @@ struct App {
     sql_mon_ms: Option<u32>,
     /// Periodo del timer del lampeggio del cursore (`None` = fermo).
     blink_ms: Option<u32>,
+    /// Micro-animazioni (#104): tracce attive, impostazione di Windows e timer dei fotogrammi.
+    pub(super) anim: anim_glue::AppAnim,
+    pub(super) anim_timer_on: bool,
     /// Schermata di primo avvio (src/boundary/ui/welcome.rs, src/control/app/welcome_glue.rs).
     welcome: crate::boundary::ui::welcome::Welcome,
     /// Foglio delle scorciatoie aperto (src/boundary/ui/shortcuts.rs, src/control/app/shortcuts_glue.rs).
@@ -308,9 +312,11 @@ impl Handler for App {
         }
         let paint = matches!(ev, Event::Paint);
         let reply = self.handle_ev(ev);
-        // Dopo un disegno si sa se qualche campo ha il suo cursore con il focus: il timer segue.
+        // Dopo un disegno si sa se qualche campo ha il suo cursore con il focus e se qualche
+        // micro-animazione è ancora in corso: i timer seguono.
         if paint {
             self.sync_blink_timer();
+            self.sync_anim_timer();
         }
         reply
     }
@@ -381,6 +387,7 @@ impl App {
             Event::MouseLeave => self.on_mouse_leave(),
             Event::MouseDown { button, x, y, double, .. } => self.on_mouse_down_event(button, x, y, double),
             Event::QueryCursor { x, y } => self.on_query_cursor(x, y),
+            Event::SettingsChanged => self.on_settings_changed(),
             Event::Close => self.on_close(),
             // Spostamento della finestra principale: comportamento del sistema (le zone di
             // rilascio valgono per le finestre staccate, dock_glue.rs).
@@ -484,6 +491,7 @@ impl App {
             selection::SEL_TIMER => self.selection_tick(),
             tooltip::TIP_TIMER => self.tooltip_timer(),
             file_finder_glue::TEXT_TIMER => self.ff_text_timer(),
+            anim_glue::ANIM_TIMER => self.anim_tick(),
             _ => return Reply::Default,
         }
         Reply::Handled
@@ -516,6 +524,8 @@ impl App {
     fn on_resize(&mut self, w: u32, h: u32) -> Reply {
         self.tooltip_hide(false);
         self.renderer.resize(w, h);
+        // Il layout non si anima (#104): l'indicatore della tab attiva salta alla nuova posizione.
+        self.anim.snap_layout();
         self.relayout();
         Reply::Handled
     }
@@ -523,6 +533,7 @@ impl App {
     fn on_dpi_changed(&mut self, dpi: f32) -> Reply {
         self.tooltip_hide(false);
         let _ = self.renderer.set_dpi(dpi);
+        self.anim.snap_layout();
         self.relayout();
         Reply::Handled
     }

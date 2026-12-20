@@ -286,9 +286,7 @@ impl SessionsView {
         d.fill(r.x, r.y, r.w - 1.0, 1.0, hex(o.border));
         d.fill(r.x + r.w - 1.0, r.y, 1.0, r.h, hex(o.border));
         let hov = |y: f32, h: f32| hover.is_some_and(|(hx, hy)| hx >= r.x && hx < r.x + r.w && hy >= y && hy < y + h);
-        if hov(r.y, head_h()) && !hover.is_some_and(|(x, y)| Self::refresh_button(r).contains(x, y)) {
-            crate::boundary::ui::structure::row_hover(d, t, r.x, r.w, r.y + 1.0, head_h() - 1.0);
-        }
+        crate::boundary::ui::structure::row_hover(d, t, r.x, r.w, r.y + 1.0, head_h() - 1.0, hov(r.y, head_h()) && !hover.is_some_and(|(x, y)| Self::refresh_button(r).contains(x, y)));
         let arrow = if self.open { "▾" } else { "▸" };
         let n = self.list.len();
         // Freccia ed etichetta di sezione Semibold 11, senza maiuscolo forzato.
@@ -313,9 +311,7 @@ impl SessionsView {
         let fit = Self::rows_fit(r);
         for (k, row) in rows.iter().skip(self.scroll).take(fit).enumerate() {
             let y = top + k as f32 * row_h();
-            if hov(y, row_h()) {
-                crate::boundary::ui::structure::row_hover(d, t, r.x, r.w, y, row_h());
-            }
+            crate::boundary::ui::structure::row_hover(d, t, r.x, r.w, y, row_h(), hov(y, row_h()));
             match *row {
                 Row::UserGroup(gi, count) => {
                     let name = &self.groups.groups[gi].name;

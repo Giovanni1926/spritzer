@@ -840,10 +840,9 @@ impl SchemaView {
         for (i, n) in self.rows.iter().enumerate().skip(self.scroll).take(rows + 1) {
             let y = l.y + (i - self.scroll) as f32 * row_h();
             // Righe arrotondate rientrate di 4 come l'albero dei file (structure.rs).
+            structure::row_hover(d, t, l.x, l.w, y, row_h(), hovered == Some(i) && self.sel != Some(i));
             if self.sel == Some(i) {
                 structure::row_selected(d, t, l.x, l.w, y, row_h(), true);
-            } else if hovered == Some(i) {
-                structure::row_hover(d, t, l.x, l.w, y, row_h());
             }
             let x = l.x + 10.0 + n.depth as f32 * es(14.0);
             if n.has_children {

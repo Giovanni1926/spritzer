@@ -262,9 +262,7 @@ pub fn draw(d: &mut Draw, t: &Theme, pane: Rect, v: &HeaderView) {
         let btns = [Some((HeaderBtn::Background, bg_rect(pane), style::GLYPH_REMOVE)), Some((HeaderBtn::Close, close_rect(pane), style::GLYPH_CANCEL)), restart];
         for (btn, r, glyph) in btns.into_iter().flatten() {
             let over = v.hover == Some(btn);
-            if over {
-                d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_pane));
-            }
+            d.fill_hover(over, r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_pane));
             let fg = match (over, btn) {
                 (_, HeaderBtn::Restart) => t.warn,
                 (true, HeaderBtn::Close) => t.err,
