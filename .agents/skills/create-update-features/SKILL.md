@@ -118,9 +118,10 @@ Regole:
   `Close-Feature -Discard` e il motivo.
 - Ogni feature ha **sempre** una difficoltà (`difficulty:*`), assegnata da te in base a Dove e
   Come; l'utente può chiederti di cambiarla in qualsiasi momento (anche con
-  `Set-FeatureDifficulty`). Guida l'implementazione: easy/medium → subagente leggero (DeepSeek
-  Flash in OpenCode, Sonnet in Claude Code); hard/very hard → Claude Opus. Nel riepilogo finale e
-  nell'albero scritto indica la difficoltà di ogni issue e ricorda all'utente che può cambiarla.
+  `Set-FeatureDifficulty`). Guida l'implementazione: easy/medium → DeepSeek Flash low reasoning in
+  OpenCode, Sonnet in Claude Code; hard → DeepSeek Flash max reasoning in OpenCode, Claude Opus in
+  Claude Code; very hard → Claude Opus in entrambi. Nel riepilogo finale e nell'albero scritto
+  indica la difficoltà di ogni issue e ricorda all'utente che può cambiarla.
 - Se la feature esiste già (cercala con `gh issue list --label feature --state all --search "parole in:title"`),
   aggiornala invece di duplicarla: corpo, difficoltà, nuove sub-issue, un commento con cosa cambia.
 - Mai cancellare issue: una feature abbandonata si chiude come scartata, col motivo.
