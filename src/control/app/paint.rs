@@ -105,6 +105,7 @@ struct Panels {
     settings: Option<Rect>,
     settings_tabs: Option<(usize, Vec<Rect>)>,
     settings_title: String,
+    settings_hover: super::settings_glue::SettingsHover,
     settings_view: Option<conn_editor::ConnView>,
 }
 
@@ -125,6 +126,7 @@ struct Overlays<'a> {
     tip: Option<(Rect, String)>,
     /// Riquadro del suggerimento una tantum (src/control/app/hints_glue.rs).
     hint: Option<crate::boundary::ui::tooltip::Bubble>,
+    hint_close_hover: bool,
     fx: OverlayFx,
 }
 
@@ -260,6 +262,7 @@ impl App {
             shortcuts: self.shortcuts.as_ref(),
             tip: self.tip.shown.clone(),
             hint: self.hint_view(),
+            hint_close_hover: self.hint_close_hover,
             fx: OverlayFx {
                 launcher: fx.launcher,
                 index_queue: fx.index_queue,
@@ -444,8 +447,11 @@ impl App {
             browser_errors_view: self.browser_errors.view(&browser::console_errors(), client_w, client_h),
             sub_panel_view: self.sub_panel_view(client_w, client_h),
             settings,
-            settings_tabs: settings.map(|r| (self.settings_page, self.settings_tab_rects(r))),
+            settings_tabs: settings
+                .filter(|_| self.settings_page != SETTINGS_PAGE_WORKSPACE)
+                .map(|r| (self.settings_page, self.settings_tab_rects(r))),
             settings_title: if self.settings_page == SETTINGS_PAGE_WORKSPACE { self.ws_settings_title() } else { "Impostazioni".to_string() },
+            settings_hover: self.settings_hover,
             settings_view,
         }
     }
@@ -731,7 +737,7 @@ fn draw_panels(d: &mut Draw, t: &Theme, v: &Panels, fx: &OverlayFx) {
     if let Some(r) = &v.settings {
         let tabs = v.settings_tabs.as_ref().map(|(page, tabs)| (*page, tabs.as_slice()));
         with_open_fx(d, fx.settings, |d| {
-            super::settings_glue::draw_frame(d, t, *r, (client_w, client_h), &v.settings_title, tabs);
+            super::settings_glue::draw_frame(d, t, *r, (client_w, client_h), &v.settings_title, tabs, v.settings_hover);
             if let Some(sv) = &v.settings_view {
                 conn_editor::draw(d, t, sv);
             }
@@ -780,6 +786,6 @@ fn draw_overlays(d: &mut Draw, t: &Theme, v: &Overlays) {
     }
     // Suggerimento una tantum: sopra a tutto.
     if let Some(b) = &v.hint {
-        with_open_fx(d, v.fx.hint, |d| crate::boundary::ui::tooltip::draw_bubble(d, t, b));
+        with_open_fx(d, v.fx.hint, |d| crate::boundary::ui::tooltip::draw_bubble(d, t, b, v.hint_close_hover));
     }
 }

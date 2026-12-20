@@ -513,6 +513,18 @@ pub fn field(items: &[Item], id: Id) -> Option<&Field> {
     })
 }
 
+/// Il pulsante `id` è acceso: i pulsanti spenti non hanno hover né manina.
+pub fn button_enabled(items: &[Item], id: Id) -> bool {
+    items.iter().any(|it| match it {
+        Item::Buttons(bs) => bs.iter().any(|b| b.id == id && b.enabled),
+        Item::Field(f) => id == f.id + BROWSE,
+        Item::Note { copy: Some(c), .. } => *c == id,
+        Item::Preview { copy, .. } => *copy == id,
+        Item::Help { id: h } => *h == id,
+        _ => false,
+    })
+}
+
 // ---------- validazioni comuni ----------
 
 /// Porta: vuoto (predefinita) o 1-65535.
@@ -1520,6 +1532,16 @@ mod tests {
         st.char('0');
         st.blur(&it, &mut never);
         assert!(!st.editing());
+    }
+
+    #[test]
+    fn disabled_buttons_are_not_enabled() {
+        let it = items();
+        assert!(button_enabled(&it, 10));
+        assert!(!button_enabled(&it, 11));
+        assert!(button_enabled(&it, 12));
+        assert!(button_enabled(&it, 5 + BROWSE));
+        assert!(!button_enabled(&it, 999));
     }
 
     #[test]

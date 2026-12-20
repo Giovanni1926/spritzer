@@ -6,6 +6,7 @@
 
 use super::{App, GAP, TAB_H};
 use crate::boundary::ui::header;
+use crate::control::input::MouseButton;
 use crate::boundary::ui::tooltip::{self as ui_tip, Bubble};
 use crate::control::workspace;
 use crate::entity::i18n::tr;
@@ -41,6 +42,38 @@ pub(super) fn mark_seen(seen: &mut Vec<String>, id: &str) -> bool {
 /// Il pane è un Claude Code in esecuzione da 30 s o più senza OSC 7501 né hook.
 fn pane_is_silent(p: &super::panes::PaneState) -> bool {
     state_is_silent(p.app() == Some("claude-code"), p.reported, p.hooked, p.started.elapsed())
+}
+
+/// Parte del riquadro del suggerimento sotto il punto: la «✕» o il resto del riquadro.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HintHit {
+    Close,
+    Body,
+}
+
+/// Punto `(x, y)` dentro il riquadro `b`: `None` fuori (il click non si consuma).
+pub(super) fn hint_hit(b: &Bubble, x: f32, y: f32) -> Option<HintHit> {
+    if !b.rect.contains(x, y) {
+        return None;
+    }
+    Some(if b.close.contains(x, y) { HintHit::Close } else { HintHit::Body })
+}
+
+/// La «✕» del suggerimento `b` è sotto il puntatore (hover rosso).
+pub(super) fn hint_hover_close(b: Option<&Bubble>, x: f32, y: f32) -> bool {
+    b.is_some_and(|b| b.close.contains(x, y))
+}
+
+/// Il click su questa parte del suggerimento `id` apre le impostazioni sulla categoria
+/// «Integrazioni»: il resto del riquadro di «Lo stato di Claude non arriva»; la sua «✕» chiude
+/// e basta.
+pub(super) fn hint_opens_settings(id: &str, hit: HintHit) -> bool {
+    id == INTEGRATION_SILENT && hit == HintHit::Body
+}
+
+/// Solo il click sinistro consuma il suggerimento (e lo fa prima di qualunque overlay).
+pub(super) fn left_click_hint(button: MouseButton, hit: Option<HintHit>) -> Option<HintHit> {
+    if button == MouseButton::Left { hit } else { None }
 }
 
 /// L'ancora non c'è più (nessun rettangolo, o vuoto): il riquadro va chiuso senza segnare visto.
@@ -187,12 +220,14 @@ impl App {
             return;
         }
         self.hint_open = Some(hint.id);
+        self.hint_close_hover = false;
         self.invalidate();
     }
 
     /// Chiude il riquadro aperto; con `seen` lo segna visto e salva la configurazione.
     pub(super) fn close_hint(&mut self, seen: bool) {
         let Some(id) = self.hint_open.take() else { return };
+        self.hint_close_hover = false;
         if seen && mark_seen(&mut self.config.hints_seen, id) {
             let _ = self.config.save();
         }
@@ -215,18 +250,33 @@ impl App {
         Some(ui_tip::bubble(anchor, hint_text(id), self.client_dip(), &|s| self.renderer.ui_text_width(s)))
     }
 
-    /// Click sul riquadro (o sulla sua «✕»): lo chiude segnandolo visto. Restituisce se il click
-    /// è stato consumato.
-    pub(super) fn hint_click(&mut self, x: f32, y: f32) -> bool {
-        if self.hint_open.is_none() || !self.hint_view().is_some_and(|b| b.rect.contains(x, y)) {
-            return false;
+    /// Hover sulla «✕» del suggerimento aperto: aggiorna lo stato se cambia.
+    pub(super) fn hint_hover_move(&mut self, x: f32, y: f32) {
+        let h = hint_hover_close(self.hint_view().as_ref(), x, y);
+        if h != self.hint_close_hover {
+            self.hint_close_hover = h;
+            self.invalidate();
         }
-        let id = self.hint_open;
+    }
+
+    /// Click sinistro sul suggerimento (riquadro o «✕»): lo chiude segnandolo visto. Va
+    /// controllato prima di ogni overlay così funziona anche sopra impostazioni, menu e popup.
+    /// Restituisce se il click è stato consumato.
+    pub(super) fn hint_left_down(&mut self, button: MouseButton, x: f32, y: f32) -> bool {
+        let hit = self.hint_view().and_then(|b| hint_hit(&b, x, y));
+        let Some(hit) = left_click_hint(button, hit) else { return false };
+        let Some(id) = self.hint_open else { return false };
         self.close_hint(true);
-        if id == Some(INTEGRATION_SILENT) {
+        if hint_opens_settings(id, hit) {
             self.open_settings_integrations();
         }
         true
+    }
+
+    /// Click sul riquadro (o sulla sua «✕»): lo chiude segnandolo visto. Restituisce se il click
+    /// è stato consumato.
+    pub(super) fn hint_click(&mut self, x: f32, y: f32) -> bool {
+        self.hint_left_down(MouseButton::Left, x, y)
     }
 
     /// Esc con un riquadro aperto: lo chiude segnandolo visto. Restituisce se il tasto è stato consumato.
@@ -285,5 +335,43 @@ mod tests {
         assert!(anchor_gone(Some(Rect::new(0.0, 0.0, 0.0, 10.0))));
         assert!(anchor_gone(Some(Rect::new(0.0, 0.0, 10.0, 0.0))));
         assert!(!anchor_gone(Some(Rect::new(5.0, 5.0, 10.0, 10.0))));
+    }
+
+    fn measure(s: &str) -> f32 {
+        s.chars().count() as f32 * 7.0
+    }
+
+    fn bubble() -> Bubble {
+        ui_tip::bubble(Rect::new(100.0, 100.0, 40.0, 24.0), "ciao a tutti", (800.0, 600.0), &measure)
+    }
+
+    #[test]
+    fn hint_hit_distinguishes_close_body_and_outside() {
+        let b = bubble();
+        assert_eq!(hint_hit(&b, b.close.cx(), b.close.cy()), Some(HintHit::Close));
+        assert_eq!(hint_hit(&b, b.rect.x + 4.0, b.rect.cy()), Some(HintHit::Body));
+        assert_eq!(hint_hit(&b, 0.0, 0.0), None);
+        // Solo il click sinistro consuma il suggerimento.
+        assert_eq!(left_click_hint(MouseButton::Left, Some(HintHit::Close)), Some(HintHit::Close));
+        assert_eq!(left_click_hint(MouseButton::Left, Some(HintHit::Body)), Some(HintHit::Body));
+        assert_eq!(left_click_hint(MouseButton::Left, None), None);
+        assert_eq!(left_click_hint(MouseButton::Right, Some(HintHit::Close)), None);
+    }
+
+    #[test]
+    fn hint_close_hover_only_on_the_close_glyph() {
+        let b = bubble();
+        assert!(hint_hover_close(Some(&b), b.close.cx(), b.close.cy()));
+        assert!(!hint_hover_close(Some(&b), b.rect.x + 4.0, b.rect.cy()));
+        assert!(!hint_hover_close(Some(&b), 0.0, 0.0));
+        assert!(!hint_hover_close(None, b.close.cx(), b.close.cy()));
+    }
+
+    #[test]
+    fn silent_hint_close_only_on_body_opens_integrations() {
+        assert!(hint_opens_settings(INTEGRATION_SILENT, HintHit::Body));
+        assert!(!hint_opens_settings(INTEGRATION_SILENT, HintHit::Close));
+        assert!(!hint_opens_settings("first-agent", HintHit::Body));
+        assert!(!hint_opens_settings("first-agent", HintHit::Close));
     }
 }
