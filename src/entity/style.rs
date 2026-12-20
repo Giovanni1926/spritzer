@@ -102,6 +102,37 @@ pub const TAB_DOT: f32 = 6.0;
 pub const BORDER_W: f32 = 1.0;
 /// Contorno del pane che riceverebbe un trascinamento.
 pub const DROP_OUTLINE_W: f32 = 3.0;
+/// Rientro del contenuto dell'intestazione a sinistra e a destra (oltre al bordo).
+pub const HEADER_PAD_L: f32 = 8.0;
+pub const HEADER_PAD_R: f32 = 2.0;
+/// Spazio fra gli elementi dell'intestazione: pallino, nome, stato, pulsanti.
+pub const HEADER_GAP: f32 = 6.0;
+/// Rientro delle pillole del riquadro in background e spazio fra l'una e l'altra.
+pub const DECK_TAB_PAD: f32 = 8.0;
+pub const DECK_TAB_GAP: f32 = 2.0;
+/// Glifi di Segoe Fluent Icons dei pulsanti dell'intestazione (stessi codici in Segoe MDL2
+/// Assets): «–» in background, «×» chiudi, «⟳» riavvia per le variabili.
+pub const GLYPH_REMOVE: u32 = 0xE738;
+pub const GLYPH_CANCEL: u32 = 0xE711;
+pub const GLYPH_REFRESH: u32 = 0xE72C;
+
+/// Etichetta dello stato dell'agente a destra del nome nell'intestazione del pane (in italiano,
+/// tradotta al disegno): `None` se il pane non ha uno stato noto, come per `state_color`.
+pub fn state_label(state: Option<&str>) -> Option<&'static str> {
+    match state? {
+        "working" => Some("al lavoro"),
+        "blocked" => Some("in attesa"),
+        "done" => Some("finito"),
+        "error" => Some("errore"),
+        _ => None,
+    }
+}
+
+/// Bordo d'accento del pane: solo su quello col focus e solo se nella pagina se ne vede più
+/// d'uno; gli altri hanno il bordo neutro `border`.
+pub fn pane_accent(focused: bool, multi: bool) -> bool {
+    focused && multi
+}
 
 // ---------------------------------------------------------------------------------------------
 // Struttura: colonne e barra di stato (#99)
@@ -469,6 +500,35 @@ mod tests {
         assert_eq!(ease_out(1.0), 1.0);
         assert_eq!(ease_out(2.0), 1.0);
         assert!((ease_out(0.5) - 0.875).abs() < 1e-6);
+    }
+
+    /// Ogni stato con un colore (`state_color`) ha la sua etichetta, e viceversa.
+    #[test]
+    fn state_labels_follow_state_colors() {
+        let t = by_name("Catppuccin Mocha");
+        for s in [None, Some("working"), Some("blocked"), Some("done"), Some("error"), Some("idle"), Some("")] {
+            assert_eq!(state_label(s).is_some(), crate::entity::theme::state_color(t, s).is_some(), "{s:?}");
+        }
+        assert_eq!(state_label(Some("blocked")), Some("in attesa"));
+        assert_eq!(state_label(Some("working")), Some("al lavoro"));
+    }
+
+    #[test]
+    fn accent_only_on_focused_pane_with_others_visible() {
+        assert!(pane_accent(true, true));
+        assert!(!pane_accent(true, false));
+        assert!(!pane_accent(false, true));
+    }
+
+    /// Il terminale rientrato di `PANE_INSET` resta dentro l'arco dell'angolo del pane: lo
+    /// scarto del raggio a 45° è r·(1 − 1/√2).
+    #[test]
+    fn pane_inset_clears_rounded_corner() {
+        let cut = RADIUS_PANE * (1.0 - std::f32::consts::FRAC_1_SQRT_2);
+        assert!(PANE_INSET > cut, "{PANE_INSET} <= {cut}");
+        // Il bordo e la barretta di stato stanno nel rientro e nell'intestazione; i pulsanti
+        // stanno nell'intestazione, sotto la barretta.
+        const { assert!(BORDER_W < PANE_INSET && STATE_BAR_H < HEADER_H && STATE_BAR_H + HEADER_BTN_H <= HEADER_H) };
     }
 
     #[test]

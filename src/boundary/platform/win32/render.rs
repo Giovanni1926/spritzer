@@ -93,6 +93,9 @@ pub struct Renderer {
     /// Formati del font monospazio a dimensione arbitraria (anteprima Markdown, chiave:
     /// pt in quarti di punto + stile), indipendenti dalla dimensione del terminale.
     pt_formats: RefCell<HashMap<(u32, u8), IDWriteTextFormat>>,
+    /// Formati dell'interfaccia a dimensione e peso dati, centrati in verticale (chiave: DIP in
+    /// quarti, peso, font delle icone): intestazioni dei pane, glifi di Segoe Fluent Icons.
+    styled_formats: RefCell<HashMap<(u32, i32, bool), IDWriteTextFormat>>,
     /// Finestra del render target qui sopra (la principale: la prima disegnata).
     main: Option<isize>,
     /// Render target delle finestre secondarie, per maniglia: in `frame` si scambiano con quelli
@@ -209,6 +212,7 @@ impl Renderer {
             last_frame: None,
             bitmaps: RefCell::default(),
             pt_formats: RefCell::default(),
+            styled_formats: RefCell::default(),
             main: None,
             others: HashMap::new(),
         };
@@ -333,6 +337,46 @@ impl Renderer {
                 return (pt * 96.0 / 72.0 * 0.6, pt * 96.0 / 72.0 * 1.2);
             }
             (m.widthIncludingTrailingWhitespace, m.height)
+        }
+    }
+
+    /// Formato Segoe UI a `size` DIP e peso `weight` (400 normale, 600 Semibold), oppure il font
+    /// delle icone (`icons`: Segoe Fluent Icons, o Segoe MDL2 Assets su Windows 10, stessi codici),
+    /// centrato in verticale nel riquadro, in cache. `None` se DirectWrite non lo crea.
+    fn styled_format(&self, size: f32, weight: i32, icons: bool) -> Option<IDWriteTextFormat> {
+        use windows::Win32::Graphics::DirectWrite::{DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER};
+        let key = ((size * 4.0).round().max(1.0) as u32, weight, icons);
+        if let Some(f) = self.styled_formats.borrow().get(&key) {
+            return Some(f.clone());
+        }
+        let family = if !icons {
+            "Segoe UI"
+        } else if font_face(&self.dwrite, "Segoe Fluent Icons", DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL).is_some() {
+            "Segoe Fluent Icons"
+        } else {
+            "Segoe MDL2 Assets"
+        };
+        let f = unsafe {
+            let f = self
+                .dwrite
+                .CreateTextFormat(&HSTRING::from(family), None, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size.max(1.0), &HSTRING::from("en-us"))
+                .ok()?;
+            f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP).ok()?;
+            f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER).ok()?;
+            if icons {
+                f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER).ok()?;
+            }
+            f
+        };
+        self.styled_formats.borrow_mut().insert(key, f.clone());
+        Some(f)
+    }
+
+    /// Larghezza in DIP di `text` in Segoe UI a `size` DIP (`semibold` = peso 600).
+    pub fn ui_text_width_sized(&self, text: &str, size: f32, semibold: bool) -> f32 {
+        match self.styled_format(size, if semibold { 600 } else { 400 }, false) {
+            Some(f) => self.width_with(text, &f),
+            None => self.ui_text_width(text),
         }
     }
 
@@ -1060,6 +1104,40 @@ impl Draw<'_> {
         }
     }
 
+    /// Contorno di un rettangolo arrotondato, spesso `width` e tutto dentro il rettangolo.
+    #[allow(clippy::too_many_arguments)]
+    pub fn outline_round(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, c: Color, width: f32) {
+        use windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT;
+        let k = width / 2.0;
+        let rect = D2D_RECT_F { left: x + k, top: y + k, right: x + w - k, bottom: y + h - k };
+        let rr = D2D1_ROUNDED_RECT { rect, radiusX: (radius - k).max(0.0), radiusY: (radius - k).max(0.0) };
+        unsafe {
+            self.brush.SetColor(&d2d(c));
+            self.target.DrawRoundedRectangle(&rr, self.brush, width, None);
+        }
+    }
+
+    /// Testo in Segoe UI a `size` DIP (`semibold` = peso 600), centrato in verticale fra `y` e
+    /// `y + h` e tagliato a `w`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ui_text_sized(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, c: Color, size: f32, semibold: bool) {
+        let s = crate::entity::i18n::tr_str(s);
+        match self.r.styled_format(size, if semibold { 600 } else { 400 }, false) {
+            Some(f) => self.draw_text(s, x, y, w, h, c, &f),
+            None => self.text(s, x, y, w, h, c, Font::Ui),
+        }
+    }
+
+    /// Glifo di Segoe Fluent Icons (`code`, es. `0xE711` Cancel) a `size` DIP, centrato in
+    /// (`cx`, `cy`) e ingrandito con la scala delle icone dell'interfaccia attorno al centro.
+    pub fn fluent(&mut self, code: u32, cx: f32, cy: f32, size: f32, c: Color) {
+        let Some(ch) = char::from_u32(code) else { return };
+        let size = size * self.r.icon_scale;
+        let Some(f) = self.r.styled_format(size, 400, true) else { return };
+        let b = size * 2.0;
+        self.draw_text(ch.encode_utf8(&mut [0; 4]), cx - b / 2.0, cy - b / 2.0, b, b, c, &f);
+    }
+
     /// Ellisse piena (`width` = None) o contorno con lo spessore indicato.
     pub fn ellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, c: Color, width: Option<f32>) {
         use windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE;
@@ -1234,6 +1312,34 @@ mod tests {
         let (w2, cx2, cy2) = ink(2.0);
         assert!(w2 > w1 * 1.7 && w2 < w1 * 2.3, "larghezze {w1} → {w2}");
         assert!((cx1 - cx2).abs() <= 2.0 && (cy1 - cy2).abs() <= 2.0, "centro ({cx1}, {cy1}) → ({cx2}, {cy2})");
+    }
+
+    /// Contorno arrotondato: lati accesi, angolo vuoto; glifo di Segoe Fluent Icons (o MDL2)
+    /// centrato nel punto dato; Semibold più largo del peso normale.
+    #[test]
+    fn rounded_outline_fluent_glyph_and_semibold() {
+        let r = Renderer::new(96.0, "Consolas", 11.0).unwrap();
+        let c = Canvas::new(&r, 60, 60);
+        c.draw(&r, |d| {
+            d.fill(0.0, 0.0, 60.0, 60.0, hex(0x000000));
+            d.outline_round(10.0, 10.0, 40.0, 40.0, 4.0, hex(0xffffff), 1.0);
+        });
+        assert!(c.bright(30, 10) > 0x80 && c.bright(10, 30) > 0x80 && c.bright(49, 30) > 0x80, "lati");
+        assert!(c.bright(10, 10) < 0x40, "angolo arrotondato");
+        assert_eq!(c.bright(30, 30), 0, "interno");
+        let c = Canvas::new(&r, 40, 40);
+        c.draw(&r, |d| {
+            d.fill(0.0, 0.0, 40.0, 40.0, hex(0x000000));
+            d.fluent(0xE711, 20.0, 20.0, 10.0, hex(0xffffff));
+        });
+        let on = |x: usize, y: usize| c.bright(x, y) > 0x60;
+        let xs: Vec<usize> = (0..c.w).filter(|&x| (0..c.h).any(|y| on(x, y))).collect();
+        let ys: Vec<usize> = (0..c.h).filter(|&y| (0..c.w).any(|x| on(x, y))).collect();
+        assert!(!xs.is_empty(), "nessun inchiostro dal glifo Cancel");
+        let (w, cx, cy) = ((xs[xs.len() - 1] - xs[0]) as f32, (xs[0] + xs[xs.len() - 1]) as f32 / 2.0, (ys[0] + ys[ys.len() - 1]) as f32 / 2.0);
+        assert!((4.0..=12.0).contains(&w), "larghezza {w}");
+        assert!((cx - 19.5).abs() <= 2.0 && (cy - 19.5).abs() <= 2.0, "centro ({cx}, {cy})");
+        assert!(r.ui_text_width_sized("claude-code", 12.0, true) > r.ui_text_width_sized("claude-code", 12.0, false));
     }
 
     /// Tempo di disegno di una schermata piena e colorata: glifi a passo fisso contro un

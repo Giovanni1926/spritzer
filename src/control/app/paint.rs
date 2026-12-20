@@ -25,7 +25,7 @@ use crate::entity::agent_env::AgentEnv;
 use crate::entity::chrome::tab_close_rect;
 use crate::entity::geom::Color;
 use crate::entity::layout::{PaneId, Rect};
-use crate::entity::style::tones;
+use crate::entity::style::{self, tones};
 use crate::entity::theme::{Theme, state_color};
 use std::collections::HashMap;
 
@@ -173,7 +173,7 @@ impl App {
         let left = self.left_column_view();
         let swap_tab = self.pane_drag.as_ref().filter(|d| d.active).and_then(|d| d.target).and_then(pane_drag::DropTarget::tab);
         let tabs = TabsView { tab_bar: self.tab_bar(), focus: panes_view.focus, parked_now: self.tabs[self.active].parked.clone(), tab_close_hover: self.tab_close_hover, swap_tab, client_w };
-        let agents = self.agents_view(panes_view.area, client_w);
+        let agents = self.agents_view(self.pane_slot(), client_w);
         let status = self.status_line();
         let left_edge_hi = if self.left_drag || self.left_edge_hover { self.left_edge() } else { None };
         // Il browser di debug mostra dove andrà il testo di "Invia all'agente".
@@ -575,7 +575,7 @@ fn draw_tab_bar(d: &mut Draw, t: &Theme, v: &TabsView, panes: &HashMap<PaneId, P
         d.icon("×", cr.x + (cr.w - gw) / 2.0, r.y + 4.0, cr.w, r.h, hex(if over { t.err } else { t.muted }));
         // Tab in background su cui si rilascerebbe il terminale trascinato per l'intestazione.
         if swap_tab == Some(*id) {
-            header::draw_drop_target(d, t, *r);
+            header::draw_drop_target(d, t, *r, 0.0);
         }
     }
     // Terminali che non ci stanno: pulsante del menu con tutti i terminali.
@@ -596,8 +596,9 @@ fn draw_agents_column(d: &mut Draw, t: &Theme, v: &AgentsView) {
     }
 }
 
-/// Pane visibili: intestazione, terminale, striscia del caricamento SSH, link sotto il
-/// puntatore, composizione IME, copy mode e bordi (stato dell'agente, focus, rilascio).
+/// Pane visibili: cornice arrotondata (bordo neutro, accento sul pane attivo, barretta dello
+/// stato dell'agente), intestazione, terminale, striscia del caricamento SSH, link sotto il
+/// puntatore, composizione IME, copy mode e contorni di rilascio.
 fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, PaneState>, link_hover: Option<&LinkHover>, ime: Option<&Composition>) {
     let PanesView { rects, names, renaming, deck, deck_ids, deck_labels, header_hover, upload_view, env_outdated, .. } = v;
     let (focus, multi, drop_pane) = (v.focus, v.multi, v.drop_pane);
@@ -606,9 +607,13 @@ fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, Pa
         let name = names.iter().find(|(i, _)| i == id).map_or("shell", |(_, n)| n.as_str());
         let editing = renaming.as_ref().filter(|(i, _, _)| i == id).map(|(_, t, s)| (t.as_str(), *s));
         let deck_view = (Some(*id) == *deck).then(|| (deck_labels.as_slice(), deck_ids.iter().position(|p| p == id).unwrap_or(0)));
+        // Stato dell'agente: pallino ed etichetta nell'intestazione, barretta in cima al pane.
+        let state = state_color(t, p.state.as_deref());
+        header::draw_frame(d, t, *r, style::pane_accent(*id == focus, multi), state);
         let view = header::HeaderView {
             name,
             focused: *id == focus,
+            state: state.zip(style::state_label(p.state.as_deref())),
             editing,
             hover: header_hover.filter(|(p, _)| p == id).map(|(_, b)| b),
             deck: deck_view,
@@ -635,19 +640,13 @@ fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, Pa
         if p.vt.in_copy_mode() {
             selection::draw_copy_badge(d, t, *r, p.vt.copy_selecting());
         }
-        let accent = state_color(t, p.state.as_deref());
-        if let Some(c) = accent {
-            d.outline(r.x, r.y, r.w, r.h, c, 2.0);
-        } else if multi && *id == focus {
-            d.outline(r.x, r.y, r.w, r.h, hex(t.accent), 1.0);
-        }
         // Terminale che riceverebbe la voce trascinata dall'albero.
         if drop_pane == Some(*id) {
-            d.outline(r.x, r.y, r.w, r.h, hex(t.accent), 3.0);
+            d.outline_round(r.x, r.y, r.w, r.h, style::RADIUS_PANE, hex(t.accent), style::DROP_OUTLINE_W);
         }
         // Terminale con cui si scambierebbe quello trascinato per l'intestazione.
         if v.swap_target == Some(*id) {
-            header::draw_drop_target(d, t, *r);
+            header::draw_drop_target(d, t, *r, style::RADIUS_PANE);
         }
     }
 }

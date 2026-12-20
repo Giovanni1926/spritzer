@@ -1105,6 +1105,10 @@ static EN: &[(&str, &str)] = &[
     ("Inizio del prompt", "Prompt (start)"),
     ("Apri transcript", "Open transcript"),
     ("al lavoro", "working"),
+    // Stato dell'agente nell'intestazione del pane (src/entity/style.rs, `state_label`).
+    ("in attesa", "waiting"),
+    ("finito", "done"),
+    ("errore", "error"),
     ("completato", "done"),
     ("fallito", "failed"),
     ("Esc chiudi · Invio apre il transcript", "Esc close · Enter opens the transcript"),

@@ -49,11 +49,27 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
   pane trascinato va in background al posto di quella tab e il terminale della tab prende il suo
   riquadro in pagina col focus. Rilascio sulla tab di un terminale già in pagina: scambio col suo
   pane. Sulle tab dei file non succede nulla.
-- Intestazione del pane: mostra cosa sta facendo (titolo o processo in primo piano); si rinomina
-  con doppio click (il nome scelto resta e si salva finché non lo si azzera). Il menu del tasto
-  destro offre split, zoom, scambia, «Scambia con…», chiudi, rinomina, invia in background.
-- Pulsanti «–» (in background, vedi [workspace.md](workspace.md)) e «×» (chiude; se un agente
-  sta lavorando chiede conferma).
+- Aspetto: i pane hanno angoli arrotondati e un bordo neutro sottile, sono separati da 4 DIP del
+  fondo della finestra e hanno lo stesso margine attorno all'area dei pane. Con più pane in
+  pagina quello col focus ha il bordo nel colore d'accento; con un pane solo nessuno ce l'ha. Lo
+  stato di un agente è una barretta colorata in cima e un pallino nell'intestazione (vedi
+  [agenti.md](agenti.md#stato)), non più un contorno colorato attorno al pane. Il testo del
+  terminale resta a 2 DIP dal bordo: rispetto a prima un pane ha qualche DIP in meno di spazio
+  (margine, spazio fra i pane, intestazione più alta), le dimensioni del carattere e della
+  griglia non cambiano.
+- Intestazione del pane (22 DIP, stesso fondo del terminale, filo sottile sotto): mostra cosa sta
+  facendo (titolo o processo in primo piano), in grassetto leggero e colore pieno sul pane attivo,
+  in grigio sugli altri; si rinomina con doppio click (campo arrotondato col bordo d'accento; il
+  nome scelto resta e si salva finché non lo si azzera). Il menu del tasto destro offre split,
+  zoom, scambia, «Scambia con…», chiudi, rinomina, invia in background.
+- Pulsanti a destra, tutti uguali (icone di Windows in zone 20×18 arrotondate che si schiariscono
+  sotto il mouse): «–» (in background, vedi [workspace.md](workspace.md)), «×» (chiude, rossa
+  sotto il mouse; se un agente sta lavorando chiede conferma) e, solo se le variabili degli
+  agenti sono cambiate, «⟳» arancione. Si cliccano su tutta l'altezza dell'intestazione.
+- Il riquadro dei terminali in background mostra nell'intestazione delle pillole arrotondate: quella
+  del terminale mostrato ha il fondo di selezione, le altre solo il nome in grigio.
+- Mentre si trascina una voce dell'albero o l'intestazione di un pane, il pane di destinazione ha
+  un contorno d'accento di 3 DIP con gli stessi angoli arrotondati.
 - Il cursore del mouse cambia secondo la zona: I-beam sul testo, mano su tab e pulsanti, frecce
   sui divisori.
 

@@ -441,7 +441,7 @@ pub(super) fn draw_copy_badge(d: &mut Draw, t: &Theme, pane: Rect, selecting: bo
     if x <= h.x {
         return;
     }
-    d.fill(x, h.y + 3.0, w, h.h - 6.0, hex(t.accent));
+    d.fill_round(x, h.y + 3.0, w, h.h - 6.0, crate::entity::style::RADIUS_CONTROL, hex(t.accent));
     d.ui_text(label, x + 6.0, h.y + 2.0, w, h.h - 2.0, hex(t.base));
 }
 
