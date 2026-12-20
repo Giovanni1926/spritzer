@@ -28,7 +28,7 @@ impl App {
             return None;
         }
         let sw = self.sidebar_w();
-        let a = self.pane_area();
+        let a = self.pane_slot();
         Some(Rect::new(sw - 3.0, TAB_H, 6.0, (a.y + a.h - TAB_H).max(0.0)))
     }
 
@@ -37,7 +37,15 @@ impl App {
         self.sidebar.agents_width()
     }
 
+    /// Area dei pane: lo spazio fra le colonne ([`Self::pane_slot`]) meno il margine `canvas` di
+    /// `PANE_MARGIN` su ogni lato (src/entity/style.rs).
     pub(super) fn pane_area(&self) -> Rect {
+        pane_area_in(self.pane_slot())
+    }
+
+    /// Spazio fra le colonne, dalla barra delle tab alla barra di stato (o alla barra consumo),
+    /// senza il margine attorno ai pane.
+    pub(super) fn pane_slot(&self) -> Rect {
         let (w, h) = self.client_dip();
         let sw = self.sidebar_w();
         let aw = self.agents_w();
@@ -171,7 +179,7 @@ impl App {
     /// Rettangolo della barra consumo (sotto l'area dei pane), se visibile.
     pub(super) fn usage_strip(&self) -> Option<Rect> {
         self.usage_target()?;
-        let a = self.pane_area();
+        let a = self.pane_slot();
         Some(Rect::new(a.x, a.y + a.h, a.w, usage::BAR_H))
     }
 
@@ -299,6 +307,7 @@ impl App {
         let (cw, ch) = (self.renderer.cell_w, self.renderer.cell_h);
         let px = self.renderer.dpi / 96.0;
         let area = self.pane_area();
+        let slot = self.pane_slot();
         let rects = self.shown().rects(area, GAP);
         for (id, rect) in rects {
             let Some(p) = self.panes.get_mut(&id) else { continue };
@@ -317,7 +326,7 @@ impl App {
             tree_w: if self.explorer.visible && !self.sidebar.collapsed && sw > 0.0 { sw } else { 0.0 },
             right: self.agents_w(),
             top: TAB_H,
-            bottom: area.y + area.h,
+            bottom: slot.y + slot.h,
             tree_top: TAB_H + WS_LABEL_H + WS_SEL_H,
             free_w: self.free_w(),
         };
@@ -327,6 +336,12 @@ impl App {
     }
 }
 
+/// Area dei pane dentro lo spazio `slot`: margine `PANE_MARGIN` su ogni lato (mai negativa).
+fn pane_area_in(slot: Rect) -> Rect {
+    let m = crate::entity::style::PANE_MARGIN;
+    Rect::new(slot.x + m, slot.y + m, (slot.w - 2.0 * m).max(0.0), (slot.h - 2.0 * m).max(0.0))
+}
+
 /// Barra delle tab calcolata: tab visibili, pulsante del menu con tutti i terminali se non ci
 /// stanno, e dove iniziano i pulsanti `+` e `▾`.
 pub(super) struct TabBar {
@@ -334,4 +349,31 @@ pub(super) struct TabBar {
     /// Pulsante «» N» e numero di terminali rimasti fuori.
     pub(super) more: Option<(Rect, usize)>,
     pub(super) end: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::layout::Axis;
+
+    /// Margine di 4 attorno all'area e spazio di 4 fra i pane: due pane affiancati in uno spazio
+    /// largo 1000 perdono 8 + 4 DIP in larghezza, e la griglia dei terminali (colonne = (w − 4) /
+    /// cella) perde solo quei DIP.
+    #[test]
+    fn margin_and_gap_around_panes() {
+        let slot = Rect::new(230.0, 28.0, 1000.0, 600.0);
+        let a = pane_area_in(slot);
+        assert_eq!((a.x, a.y, a.w, a.h), (234.0, 32.0, 992.0, 592.0));
+        let mut l = Layout::new(PaneId(1));
+        l.split(PaneId(1), Axis::Vertical, PaneId(2));
+        let rs = l.rects(a, GAP);
+        assert_eq!(rs.len(), 2);
+        let (r1, r2) = (rs[0].1, rs[1].1);
+        assert_eq!(r2.x - (r1.x + r1.w), 4.0, "spazio fra i pane");
+        assert_eq!(r1.w + r2.w, 1000.0 - 8.0 - 4.0);
+        assert_eq!((r1.x, r2.x + r2.w), (slot.x + 4.0, slot.x + slot.w - 4.0));
+        // Uno spazio più stretto del margine non dà rettangoli negativi.
+        let tiny = pane_area_in(Rect::new(0.0, 0.0, 5.0, 3.0));
+        assert_eq!((tiny.w, tiny.h), (0.0, 0.0));
+    }
 }

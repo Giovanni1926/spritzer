@@ -435,7 +435,7 @@ impl App {
         let layout = &self.tabs[self.active].layout;
         let Some((_, r)) = layout.rects(self.pane_area(), GAP).into_iter().find(|(p, _)| *p == target) else { return true };
         let min_w = MIN_NEW_COLS * self.renderer.cell_w + 4.0;
-        let min_h = header::HEADER_H + MIN_NEW_ROWS * self.renderer.cell_h + 2.0;
+        let min_h = header::FRAME_H + MIN_NEW_ROWS * self.renderer.cell_h;
         layout::split_fits(r, axis, GAP, min_w, min_h)
     }
 

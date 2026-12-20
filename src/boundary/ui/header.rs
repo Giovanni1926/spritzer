@@ -1,22 +1,30 @@
 //! Intestazione dei pane (striscia in cima a ogni pane), rinomina in linea, voci del menu contestuale e scelta del cursore del mouse.
 
 use crate::entity::layout::{PaneId, Rect};
-use crate::boundary::platform::gfx::{Draw, hex};
+use crate::boundary::platform::gfx::{Color, Draw, hex};
+use crate::entity::style::{self, tones};
 use crate::entity::theme::Theme;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 
-/// Altezza dell'intestazione in DIP.
-pub const HEADER_H: f32 = 20.0;
+/// Altezza dell'intestazione in DIP (src/entity/style.rs).
+pub const HEADER_H: f32 = style::HEADER_H;
+
+/// Altezza del pane che non va alle righe del terminale: intestazione e rientri sopra e sotto
+/// (vedi `body_rect`).
+pub const FRAME_H: f32 = HEADER_H + 1.0 + style::PANE_INSET;
 
 /// Rettangolo dell'intestazione dentro il rettangolo del pane.
 pub fn header_rect(pane: Rect) -> Rect {
     Rect::new(pane.x, pane.y, pane.w, HEADER_H.min(pane.h))
 }
 
-/// Rettangolo riservato al terminale (sotto l'intestazione).
+/// Rettangolo riservato al terminale (sotto l'intestazione). Il terminale si disegna rientrato
+/// di 2 DIP ai lati e di 1 sopra e sotto (`x + 2`, `y + 1`): il rettangolo lascia 1 DIP in fondo,
+/// così il terminale resta a `PANE_INSET` dal bordo basso e non copre gli angoli arrotondati.
 pub fn body_rect(pane: Rect) -> Rect {
     let h = HEADER_H.min(pane.h);
-    Rect::new(pane.x, pane.y + h, pane.w, pane.h - h)
+    let bottom = style::PANE_INSET - 1.0;
+    Rect::new(pane.x, pane.y + h, pane.w, (pane.h - h - bottom).max(0.0))
 }
 
 /// Nome mostrato: nome personalizzato, poi app dell'agente, poi titolo VT, poi cartella, poi "shell".
@@ -90,8 +98,9 @@ impl Rename {
 
 // ---------- pulsanti «–» (in background) e «×» (chiudi) ----------
 
-/// Larghezza di ciascun pulsante a destra nell'intestazione.
-pub const BTN_W: f32 = 18.0;
+/// Zona di ciascun pulsante a destra nell'intestazione (20×18, raggio 4).
+pub const BTN_W: f32 = style::HEADER_BTN_W;
+const BTN_H: f32 = style::HEADER_BTN_H;
 /// Sotto questa larghezza l'intestazione non ha pulsanti (solo il nome).
 const BTN_MIN_HEADER_W: f32 = 90.0;
 
@@ -110,36 +119,42 @@ fn has_buttons(pane: Rect) -> bool {
     header_rect(pane).w >= BTN_MIN_HEADER_W
 }
 
-/// Zona della «×» (all'estremità destra dell'intestazione).
+/// Zona della «×» (all'estremità destra dell'intestazione, dentro il bordo), centrata in
+/// verticale.
 pub fn close_rect(pane: Rect) -> Rect {
     let h = header_rect(pane);
-    Rect::new(h.x + h.w - BTN_W - 2.0, h.y, BTN_W, h.h)
+    Rect::new(h.x + h.w - style::BORDER_W - style::HEADER_PAD_R - BTN_W, h.y + (h.h - BTN_H) / 2.0, BTN_W, BTN_H)
 }
 
 /// Zona del «–» (a sinistra della «×»).
 pub fn bg_rect(pane: Rect) -> Rect {
     let c = close_rect(pane);
-    Rect::new(c.x - BTN_W, c.y, BTN_W, c.h)
+    Rect::new(c.x - style::HEADER_GAP - BTN_W, c.y, BTN_W, c.h)
 }
 
 /// Zona del «⟳» (a sinistra del «–»), solo nei terminali con le variabili cambiate.
 pub fn restart_rect(pane: Rect) -> Rect {
     let b = bg_rect(pane);
-    Rect::new(b.x - BTN_W, b.y, BTN_W, b.h)
+    Rect::new(b.x - style::HEADER_GAP - BTN_W, b.y, BTN_W, b.h)
+}
+
+/// Il punto è sul pulsante `r`: la zona cliccabile prende tutta l'altezza dell'intestazione.
+fn on_button(pane: Rect, r: Rect, x: f32, y: f32) -> bool {
+    header_rect(pane).contains(x, y) && x >= r.x && x < r.x + r.w
 }
 
 /// Sopra il «⟳» di un'intestazione che lo mostra.
 pub fn restart_at(pane: Rect, x: f32, y: f32) -> bool {
-    has_buttons(pane) && restart_rect(pane).contains(x, y)
+    has_buttons(pane) && on_button(pane, restart_rect(pane), x, y)
 }
 
 /// Pulsante dell'intestazione sotto il punto.
 pub fn button_at(pane: Rect, x: f32, y: f32) -> Option<HeaderBtn> {
     if !has_buttons(pane) {
         None
-    } else if close_rect(pane).contains(x, y) {
+    } else if on_button(pane, close_rect(pane), x, y) {
         Some(HeaderBtn::Close)
-    } else if bg_rect(pane).contains(x, y) {
+    } else if on_button(pane, bg_rect(pane), x, y) {
         Some(HeaderBtn::Background)
     } else {
         None
@@ -149,7 +164,7 @@ pub fn button_at(pane: Rect, x: f32, y: f32) -> Option<HeaderBtn> {
 /// Bordo destro dello spazio per nome (o tab del riquadro) prima dei pulsanti.
 pub fn text_end(pane: Rect) -> f32 {
     let h = header_rect(pane);
-    if has_buttons(pane) { bg_rect(pane).x - 4.0 } else { h.x + h.w - 4.0 }
+    if has_buttons(pane) { bg_rect(pane).x - style::HEADER_GAP } else { h.x + h.w - style::BORDER_W - style::HEADER_PAD_R - 2.0 }
 }
 
 // ---------- riquadro dei terminali in background ----------
@@ -157,21 +172,24 @@ pub fn text_end(pane: Rect) -> f32 {
 /// Larghezza minima di una piccola tab del riquadro.
 const DECK_TAB_MIN_W: f32 = 28.0;
 
-/// Piccole tab del riquadro dei terminali in background, nell'intestazione: una per etichetta
-/// (larghezza stimata a 7 DIP per carattere), ristrette in parti uguali se non ci stanno.
+/// Piccole tab del riquadro dei terminali in background, nell'intestazione: pillole alte 18 e
+/// centrate in verticale, una per etichetta (larghezza stimata a 7 DIP per carattere), ristrette
+/// in parti uguali se non ci stanno.
 pub fn deck_tab_rects(pane: Rect, labels: &[String]) -> Vec<Rect> {
     let h = header_rect(pane);
-    let x0 = h.x + 4.0;
+    let x0 = h.x + style::BORDER_W + 3.0;
     let avail = (text_end(pane) - x0).max(0.0);
     let n = labels.len().max(1) as f32;
-    let share = ((avail - 2.0 * (n - 1.0)) / n).max(DECK_TAB_MIN_W);
+    let gap = style::DECK_TAB_GAP;
+    let share = ((avail - gap * (n - 1.0)) / n).max(DECK_TAB_MIN_W);
+    let th = style::DECK_TAB_H.min(h.h);
     let mut x = x0;
     labels
         .iter()
         .map(|l| {
-            let w = (16.0 + l.chars().count() as f32 * 7.0).min(share);
-            let r = Rect::new(x, h.y + 2.0, w, h.h - 3.0);
-            x += w + 2.0;
+            let w = (2.0 * style::DECK_TAB_PAD + l.chars().count() as f32 * 7.0).min(share);
+            let r = Rect::new(x, h.y + (h.h - th) / 2.0, w, th);
+            x += w + gap;
             r
         })
         .collect()
@@ -180,13 +198,18 @@ pub fn deck_tab_rects(pane: Rect, labels: &[String]) -> Vec<Rect> {
 /// Indice della piccola tab del riquadro sotto il punto (solo quelle che stanno nell'intestazione).
 pub fn deck_tab_at(pane: Rect, labels: &[String], x: f32, y: f32) -> Option<usize> {
     let end = text_end(pane);
-    deck_tab_rects(pane, labels).iter().position(|r| r.contains(x, y) && x < end)
+    if !header_rect(pane).contains(x, y) {
+        return None;
+    }
+    deck_tab_rects(pane, labels).iter().position(|r| x >= r.x && x < r.x + r.w && x < end)
 }
 
 /// Cosa mostra l'intestazione oltre al fondo.
 pub struct HeaderView<'a> {
     pub name: &'a str,
     pub focused: bool,
+    /// Stato dell'agente: colore del pallino (`state_color`) ed etichetta a destra del nome.
+    pub state: Option<(Color, &'a str)>,
     /// Testo in modifica e se è tutto selezionato.
     pub editing: Option<(&'a str, bool)>,
     /// Pulsante sotto il puntatore (evidenziato).
@@ -197,85 +220,123 @@ pub struct HeaderView<'a> {
     pub restart: bool,
 }
 
-/// Disegna l'intestazione: nome (o piccole tab del riquadro), «–» e «×».
+/// Cornice del pane, sotto intestazione e terminale: fondo `pane` con angoli arrotondati,
+/// bordo da 1 DIP (`accent` se `accent`, altrimenti `border`) e, se l'agente ha uno stato,
+/// barretta da 2 DIP in cima col suo colore (prende il posto del bordo superiore e segue il
+/// raggio: clip sulla fascia alta e `fill_round` dell'intero pane). Sotto l'intestazione, il filo
+/// `border`.
+pub fn draw_frame(d: &mut Draw, t: &Theme, pane: Rect, accent: bool, state: Option<Color>) {
+    let o = tones(t);
+    let (rad, bw) = (style::RADIUS_PANE, style::BORDER_W);
+    let edge = hex(if accent { t.accent } else { o.border });
+    d.fill_round(pane.x, pane.y, pane.w, pane.h, rad, edge);
+    d.fill_round(pane.x + bw, pane.y + bw, (pane.w - 2.0 * bw).max(0.0), (pane.h - 2.0 * bw).max(0.0), (rad - bw).max(0.0), hex(o.pane));
+    if let Some(c) = state {
+        d.push_clip(pane.x, pane.y, pane.w, style::STATE_BAR_H.min(pane.h));
+        d.fill_round(pane.x, pane.y, pane.w, pane.h, rad, c);
+        d.pop_clip();
+    }
+    let h = header_rect(pane);
+    d.fill(h.x + bw, h.y + h.h - 1.0, (h.w - 2.0 * bw).max(0.0), 1.0, hex(o.border));
+}
+
+/// Inizio del nome nell'intestazione: dopo il pallino di stato, se c'è.
+pub fn name_x(pane: Rect, dot: bool) -> f32 {
+    let x = pane.x + style::HEADER_PAD_L;
+    if dot { x + style::DOT + style::HEADER_GAP } else { x }
+}
+
+/// Disegna l'intestazione (il fondo è della cornice, `draw_frame`): pallino di stato, nome
+/// (Semibold sul pane attivo), etichetta dello stato, o le pillole del riquadro; poi «⟳», «–»
+/// e «×».
 pub fn draw(d: &mut Draw, t: &Theme, pane: Rect, v: &HeaderView) {
     let h = header_rect(pane);
     let focused = v.focused;
-    // L'intestazione appartiene al pane (livello `pane`, src/entity/style.rs), così non si
-    // confonde con le colonne (`chrome`); quella del pane attivo ha il fondo `selected`.
-    let o = crate::entity::style::tones(t);
-    let btn_hover = hex(if focused { o.pane } else { o.hover_pane });
-    d.fill(h.x, h.y, h.w, h.h, hex(if focused { o.selected } else { o.pane }));
-    d.fill(h.x, h.y + h.h - 1.0, h.w, 1.0, hex(if focused { t.accent } else { o.border }));
+    let o = tones(t);
+    // Testo centrato fra il bordo superiore e il filo sotto l'intestazione.
+    let (ty, th) = (h.y + style::BORDER_W, (h.h - style::BORDER_W - 1.0).max(0.0));
+    let cy = ty + th / 2.0;
+    let size = style::FONT_BODY;
     if has_buttons(pane) {
-        for (btn, r, glyph) in [(HeaderBtn::Background, bg_rect(pane), "–"), (HeaderBtn::Close, close_rect(pane), "×")] {
+        let restart = v.restart.then(|| (HeaderBtn::Restart, restart_rect(pane), style::GLYPH_REFRESH));
+        let btns = [Some((HeaderBtn::Background, bg_rect(pane), style::GLYPH_REMOVE)), Some((HeaderBtn::Close, close_rect(pane), style::GLYPH_CANCEL)), restart];
+        for (btn, r, glyph) in btns.into_iter().flatten() {
             let over = v.hover == Some(btn);
             if over {
-                d.fill(r.x, r.y + 2.0, r.w, r.h - 4.0, btn_hover);
+                d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_pane));
             }
             let fg = match (over, btn) {
-                (true, HeaderBtn::Close) => hex(t.err),
-                (true, _) => hex(t.fg),
-                _ => hex(t.muted),
+                (_, HeaderBtn::Restart) => t.warn,
+                (true, HeaderBtn::Close) => t.err,
+                (true, _) => t.fg,
+                _ => t.muted,
             };
-            let gw = d.r.ui_text_width(glyph);
-            d.ui_text(glyph, r.x + (r.w - gw) / 2.0, r.y + 1.0, r.w, r.h - 1.0, fg);
+            d.fluent(glyph, r.x + r.w / 2.0, r.y + r.h / 2.0, style::ICON_S, hex(fg));
         }
     }
-    let restart = v.restart && has_buttons(pane);
-    if restart {
-        let r = restart_rect(pane);
-        if v.hover == Some(HeaderBtn::Restart) {
-            d.fill(r.x, r.y + 2.0, r.w, r.h - 4.0, btn_hover);
-        }
-        let gw = d.r.ui_text_width("⟳");
-        d.icon("⟳", r.x + (r.w - gw) / 2.0, r.y + 1.0, r.w, r.h - 1.0, hex(t.warn));
-    }
-    let end = if restart { restart_rect(pane).x - 4.0 } else { text_end(pane) };
-    let fg = hex(if focused { t.fg } else { t.muted });
+    let end = if v.restart && has_buttons(pane) { restart_rect(pane).x - style::HEADER_GAP } else { text_end(pane) };
     if let (None, Some((labels, active))) = (v.editing, v.deck) {
         d.push_clip(h.x, h.y, (end - h.x).max(0.0), h.h);
         for (i, (r, l)) in deck_tab_rects(pane, labels).iter().zip(labels.iter()).enumerate() {
             let sel = i == active;
-            d.fill(r.x, r.y, r.w, r.h, hex(if sel { o.canvas } else { o.pane }));
             if sel {
-                d.fill(r.x, r.y + r.h - 2.0, r.w, 2.0, hex(t.accent));
+                d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.selected));
             }
             d.push_clip(r.x, r.y, r.w, r.h);
-            d.ui_text(l, r.x + 8.0, r.y, r.w - 8.0, r.h, if sel { fg } else { hex(t.muted) });
+            let pad = style::DECK_TAB_PAD;
+            d.ui_text_sized(l, r.x + pad, r.y, r.w - pad, r.h, hex(if sel { t.fg } else { t.muted }), size, false);
             d.pop_clip();
         }
         d.pop_clip();
         return;
     }
-    let (name, editing) = (v.name, v.editing);
-    let tw = (end - h.x).max(0.0);
-    match editing {
+    let dot = v.state.filter(|_| v.editing.is_none());
+    if let Some((c, _)) = dot {
+        let r = style::DOT / 2.0;
+        d.ellipse(pane.x + style::HEADER_PAD_L + r, cy, r, r, c, None);
+    }
+    let x = name_x(pane, dot.is_some());
+    let tw = (end - x).max(0.0);
+    match v.editing {
         Some((text, selected)) => {
-            d.fill(h.x + 4.0, h.y + 2.0, tw - 4.0, h.h - 4.0, hex(t.base));
-            d.outline(h.x + 4.0, h.y + 2.0, tw - 4.0, h.h - 4.0, hex(t.accent), 1.0);
+            // Campo come nello studio: alto 18, raggio 4, fondo `canvas`, bordo d'accento.
+            let (fx, fy, fw, fh) = (h.x + 4.0, cy - style::HEADER_BTN_H / 2.0, (end - h.x - 4.0).max(0.0), style::HEADER_BTN_H);
+            d.fill_round(fx, fy, fw, fh, style::RADIUS_CONTROL, hex(o.canvas));
+            d.outline_round(fx, fy, fw, fh, style::RADIUS_CONTROL, hex(t.accent), 1.0);
+            d.push_clip(fx, fy, fw, fh);
             if selected {
                 // Selezione come in un campo di testo: sfondo accento, testo in contrasto.
-                let w = d.r.ui_text_width(text).min(tw - 10.0);
-                d.fill(h.x + 7.0, h.y + 4.0, w + 2.0, h.h - 8.0, hex(t.accent));
-                d.ui_text(text, h.x + 8.0, h.y + 2.0, tw - 12.0, h.h - 2.0, hex(t.base));
+                let w = d.r.ui_text_width_sized(text, size, false).min(fw - 8.0);
+                d.fill(fx + 4.0, fy + 2.0, w + 2.0, fh - 4.0, hex(t.accent));
+                d.ui_text_sized(text, fx + 5.0, fy, fw - 8.0, fh, hex(o.on_accent), size, false);
             } else {
-                d.ui_text(&format!("{text}|"), h.x + 8.0, h.y + 2.0, tw - 12.0, h.h - 2.0, hex(t.fg));
+                d.ui_text_sized(&format!("{text}|"), fx + 5.0, fy, fw - 8.0, fh, hex(t.fg), size, false);
             }
+            d.pop_clip();
         }
         None => {
-            d.push_clip(h.x, h.y, tw, h.h);
-            d.ui_text(name, h.x + 8.0, h.y + 2.0, tw - 8.0, h.h - 2.0, fg);
+            // Etichetta dello stato a destra, accanto ai pulsanti; il nome si ferma prima.
+            let mut name_end = end;
+            if let Some((_, label)) = v.state {
+                let lw = d.r.ui_text_width_sized(label, style::FONT_SMALL, false);
+                if lw + 40.0 < tw {
+                    name_end = end - lw - style::HEADER_GAP;
+                    d.ui_text_sized(label, end - lw, ty, lw + 2.0, th, hex(t.muted), style::FONT_SMALL, false);
+                }
+            }
+            let fg = hex(if focused { t.fg } else { t.muted });
+            d.push_clip(x, h.y, (name_end - x).max(0.0), h.h);
+            d.ui_text_sized(v.name, x, ty, (name_end - x).max(0.0) + 8.0, th, fg, size, focused);
             d.pop_clip();
         }
     }
 }
 
-/// Terminale trascinato per l'intestazione: velo e bordo col colore d'accento sulla
-/// destinazione `target` (il terminale con cui si scambierebbe).
-pub fn draw_drop_target(d: &mut Draw, t: &Theme, target: Rect) {
-    d.fill(target.x, target.y, target.w, target.h, hex(t.accent).with_alpha(0.15));
-    d.outline(target.x, target.y, target.w, target.h, hex(t.accent), 3.0);
+/// Terminale trascinato per l'intestazione: velo e bordo col colore d'accento (3 DIP, con il
+/// raggio `radius`) sulla destinazione `target` (il terminale con cui si scambierebbe).
+pub fn draw_drop_target(d: &mut Draw, t: &Theme, target: Rect, radius: f32) {
+    d.fill_round(target.x, target.y, target.w, target.h, radius, hex(t.accent).with_alpha(0.15));
+    d.outline_round(target.x, target.y, target.w, target.h, radius, hex(t.accent), style::DROP_OUTLINE_W);
 }
 
 /// Etichetta col nome del terminale trascinato, accanto al mouse (x, y).
@@ -529,7 +590,7 @@ mod tests {
         let pane = Rect::new(100.0, 50.0, 400.0, 300.0);
         let c = close_rect(pane);
         let b = bg_rect(pane);
-        assert!(c.x + c.w <= 500.0 && c.x > b.x && (b.x + b.w - c.x).abs() < 0.01);
+        assert!(c.x + c.w <= 500.0 && c.x > b.x && (c.x - (b.x + b.w) - style::HEADER_GAP).abs() < 0.01);
         assert_eq!(button_at(pane, c.x + 2.0, 55.0), Some(HeaderBtn::Close));
         assert_eq!(button_at(pane, b.x + 2.0, 55.0), Some(HeaderBtn::Background));
         assert_eq!(button_at(pane, 150.0, 55.0), None, "sul nome");
@@ -540,6 +601,48 @@ mod tests {
         // Pane strettissimo: niente pulsanti.
         let narrow = Rect::new(0.0, 0.0, 60.0, 100.0);
         assert_eq!(button_at(narrow, close_rect(narrow).x + 2.0, 5.0), None);
+    }
+
+    /// Pulsanti 20×18 centrati nell'intestazione da 22, distanti `HEADER_GAP`, dentro il bordo;
+    /// la zona cliccabile prende tutta l'altezza dell'intestazione.
+    #[test]
+    fn header_buttons_uniform_and_centered() {
+        let pane = Rect::new(10.0, 20.0, 400.0, 300.0);
+        let (c, b, rr) = (close_rect(pane), bg_rect(pane), restart_rect(pane));
+        for r in [c, b, rr] {
+            assert_eq!((r.w, r.h), (20.0, 18.0));
+            assert_eq!(r.y - pane.y, (HEADER_H - r.h) / 2.0);
+        }
+        assert_eq!(pane.x + pane.w - (c.x + c.w), style::BORDER_W + style::HEADER_PAD_R);
+        assert_eq!(c.x - (b.x + b.w), style::HEADER_GAP);
+        assert_eq!(b.x - (rr.x + rr.w), style::HEADER_GAP);
+        assert_eq!(button_at(pane, c.x + 1.0, pane.y + 0.5), Some(HeaderBtn::Close), "sopra la zona disegnata");
+        assert_eq!(button_at(pane, c.x + 1.0, pane.y + HEADER_H - 0.5), Some(HeaderBtn::Close));
+        assert_eq!(button_at(pane, c.x - 2.0, pane.y + 10.0), None, "fra due pulsanti");
+        assert_eq!(text_end(pane), b.x - style::HEADER_GAP);
+    }
+
+    /// Intestazione da 22; il terminale (`body_rect` + 2 ai lati e + 1 sopra e sotto) resta a
+    /// `PANE_INSET` dai bordi e la sua altezza utile è quella del pane meno `FRAME_H`.
+    #[test]
+    fn body_leaves_inset_for_rounded_corners() {
+        let pane = Rect::new(0.0, 0.0, 300.0, 200.0);
+        assert_eq!(header_rect(pane).h, 22.0);
+        let b = body_rect(pane);
+        assert_eq!(b.y, 22.0);
+        let (term_x, term_bottom) = (b.x + 2.0, b.y + 1.0 + (b.h - 2.0));
+        assert_eq!(term_x - pane.x, style::PANE_INSET);
+        assert_eq!(pane.y + pane.h - term_bottom, style::PANE_INSET);
+        assert_eq!(b.h - 2.0, pane.h - FRAME_H);
+        // Pane più basso dell'intestazione: niente altezze negative.
+        assert_eq!(body_rect(Rect::new(0.0, 0.0, 100.0, 10.0)).h, 0.0);
+    }
+
+    #[test]
+    fn name_after_state_dot() {
+        let pane = Rect::new(100.0, 0.0, 300.0, 200.0);
+        assert_eq!(name_x(pane, false), 108.0);
+        assert_eq!(name_x(pane, true), 108.0 + style::DOT + style::HEADER_GAP);
     }
 
     #[test]

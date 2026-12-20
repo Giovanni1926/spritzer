@@ -121,9 +121,10 @@ const TAB_GAP: f32 = 4.0;
 /// Caratteri al massimo nell'etichetta di una piccola tab del riquadro in background.
 const DECK_NAME_MAX: usize = 16;
 const MENU_W: f32 = 20.0;
-const GAP: f32 = 1.0;
+/// Spazio fra i pane (colore `canvas`, src/entity/style.rs): è anche la presa dei divisori.
+const GAP: f32 = crate::entity::style::PANE_GAP;
 /// Mezza larghezza (DIP) della zona sensibile dei divisori fra pane, oltre al gap visivo.
-const DIVIDER_SLOP: f32 = 3.0;
+const DIVIDER_SLOP: f32 = 2.0;
 /// Lato minimo (DIP) di un pane durante il trascinamento di un divisore.
 const MIN_PANE_DIP: f32 = 60.0;
 /// Griglia con cui parte un processo, prima che `relayout` gli dia quella del pane.
