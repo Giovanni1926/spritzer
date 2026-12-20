@@ -743,7 +743,7 @@ impl FileFinder {
         }
         draw_toggles(d, t, &self.toggle_rects(bounds), self.opts);
         let cr = self.close_rect(bounds);
-        d.icon("✕", cr.x + 5.0, cr.y + 3.0, 20.0, 24.0, hex(t.muted));
+        super::widgets::close_button(d, t, cr, false);
 
         // Righe.
         let top = r.y + self.search_h();

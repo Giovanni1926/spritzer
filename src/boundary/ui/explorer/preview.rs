@@ -27,6 +27,7 @@ use crate::entity::text::md_link;
 use crate::entity::text::md_view::{self, LineMap, Pos};
 use crate::entity::text::search::Searcher;
 use crate::entity::text::syntax::{self, Lang, State, Tok};
+use crate::entity::style::glyph;
 use crate::entity::theme::Theme;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -130,6 +131,9 @@ enum Deco {
     Outline { x: f32, y: f32, w: f32, h: f32, c: Paint },
     /// Testo non selezionabile: marcatori degli elenchi, titoli degli avvisi.
     Label { layout: TextLayout, x: f32, y: f32, h: f32, c: Paint },
+    /// Glifo di Segoe Fluent Icons (`entity::style::glyph`): frecce dei `<details>`, icone
+    /// degli avvisi.
+    Glyph { code: char, x: f32, y: f32, w: f32, h: f32, size: f32, c: Paint },
     /// Casella di una lista di attività.
     Check { x: f32, y: f32, s: f32, done: bool },
     Pic(Pic),
@@ -139,7 +143,7 @@ impl Deco {
     /// (y, altezza) per scartare ciò che è fuori vista.
     fn span(&self) -> (f32, f32) {
         match self {
-            Deco::Fill { y, h, .. } | Deco::Outline { y, h, .. } | Deco::Label { y, h, .. } => (*y, *h),
+            Deco::Fill { y, h, .. } | Deco::Outline { y, h, .. } | Deco::Label { y, h, .. } | Deco::Glyph { y, h, .. } => (*y, *h),
             Deco::Check { y, s, .. } => (*y, *s),
             Deco::Pic(p) => (p.y, p.h),
         }
@@ -507,7 +511,10 @@ impl Lay<'_> {
                 self.details += 1;
                 let open = self.open.get(idx).copied().unwrap_or(false);
                 let tx = x + 18.0 * z;
-                self.marker(if open { "▾" } else { "▸" }, tx - 5.0 * z, y, body, Paint::Accent);
+                self.decos.push((
+                    Deco::Glyph { code: glyph::tree_arrow(open), x: tx - 17.0 * z, y, w: 12.0 * z, h: body * 1.33, size: 8.0 * z, c: Paint::Accent },
+                    None,
+                ));
                 let label = if summary.is_empty() { vec![Inline { text: tr("Dettagli").to_string(), ..Inline::default() }] } else { summary.clone() };
                 let ink = self.ink;
                 let h = self.text(&label, tx, y, w - 18.0 * z, body, false, ink, Some(idx));
@@ -571,16 +578,19 @@ impl Lay<'_> {
         let iw = (w - bar - 24.0 * z).max(20.0);
         let mut cy = y + pad;
         if let Some(k) = kind {
-            let (icon, label) = match k {
-                AlertKind::Note => ("ⓘ", "Nota"),
-                AlertKind::Tip => ("💡", "Suggerimento"),
-                AlertKind::Important => ("❗", "Importante"),
-                AlertKind::Warning => ("⚠", "Avvertenza"),
-                AlertKind::Caution => ("⛔", "Attenzione"),
+            let (code, label) = match k {
+                AlertKind::Note => (glyph::INFO, "Nota"),
+                AlertKind::Tip => (glyph::LIGHTBULB, "Suggerimento"),
+                AlertKind::Important => (glyph::INFO, "Importante"),
+                AlertKind::Warning => (glyph::WARNING, "Avvertenza"),
+                AlertKind::Caution => (glyph::ERROR, "Attenzione"),
             };
-            let title = format!("{icon}  {}", tr(label));
-            if let Some((layout, h)) = self.r.text_layout(&title, UI_FONT, body, true, iw, false, &[]) {
-                self.decos.push((Deco::Label { layout, x: ix, y: cy, h, c: Paint::Alert(k, 1.0) }, None));
+            let title = tr(label);
+            let gw = 14.0 * z;
+            let x_title = ix + gw + 6.0 * z;
+            if let Some((layout, h)) = self.r.text_layout(&title, UI_FONT, body, true, (iw - gw - 6.0 * z).max(1.0), false, &[]) {
+                self.decos.push((Deco::Glyph { code, x: ix, y: cy + (h - gw).max(0.0) / 2.0, w: gw, h: gw, size: 12.0 * z, c: Paint::Alert(k, 1.0) }, None));
+                self.decos.push((Deco::Label { layout, x: x_title, y: cy, h, c: Paint::Alert(k, 1.0) }, None));
                 cy += h + 4.0 * z;
             }
         }
@@ -1307,6 +1317,7 @@ impl Preview {
                 }
                 Deco::Outline { x, y, w, h, c } => d.outline(bx + x, oy + y, *w, *h, paint(*c, t), 1.0),
                 Deco::Label { layout, x, y, c, .. } => d.layout(layout, bx + x, oy + y, paint(*c, t)),
+                Deco::Glyph { code, x, y, w, h, size, c } => d.glyph(*code, bx + x, oy + y, *w, *h, *size, paint(*c, t)),
                 Deco::Check { x, y, s, done } => {
                     let (cx, cy) = (bx + x, oy + y);
                     if *done {

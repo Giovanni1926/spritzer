@@ -141,17 +141,18 @@ impl SqlSessionsView {
         structure::section_label(d, t, &title, tx, h.y, (auto_b.x - tx - 6.0).max(0.0), h.h, crate::boundary::ui::explorer_scale());
 
         // Aggiornamento automatico: interruttore della barra (acceso con un intervallo scelto).
-        let auto_lbl = if self.auto_secs > 0 { format!("⟳ {}s", self.auto_secs) } else { "⏱ ▾".to_string() };
-        toggle_button(d, t, auto_b, &auto_lbl, self.auto_secs > 0, true, false, hover);
+        use crate::entity::style::glyph as g;
+        let auto_on = self.auto_secs > 0;
+        let auto_lbl = if auto_on { format!("{}s", self.auto_secs) } else { String::new() };
+        let auto_code = if auto_on { g::SYNC } else { g::TIMER };
+        toggle_button(d, t, auto_b, &auto_lbl, auto_on, true, false, Some(auto_code), hover);
 
         let busy = snap.loading_main || snap.loading_detail;
-        let flip_glyph = if self.is_horizontal() { "⬓" } else { "⬒" };
-        for (b, glyph, lit) in [(self.flip_btn(), flip_glyph, false), (self.refresh_btn(), "⟳", busy)] {
+        let flip_glyph = if self.is_horizontal() { g::DOCK_BOTTOM } else { g::DOCK_RIGHT };
+        for (b, code, lit) in [(self.flip_btn(), flip_glyph, false), (self.refresh_btn(), g::SYNC, busy)] {
             let hot = hit(hover, b);
-            widgets::tool_frame(d, t, b, hot, false);
             let col = if lit { t.accent } else if hot { t.fg } else { t.muted };
-            let gw = d.r.ui_text_width(glyph);
-            d.icon(glyph, b.x + (b.w - gw) / 2.0, style::center_y(b.y, b.h, 18.0), gw + 2.0, 20.0, hex(col));
+            widgets::icon_button(d, t, b, code, g::Size::Column, g::Zone::Chrome, hot, hex(col));
         }
         widgets::close_button(d, t, self.close_btn(), hit(hover, self.close_btn()));
     }
@@ -165,14 +166,14 @@ impl SqlSessionsView {
         filter_field(d, t, fb, &self.filter_text, tr("Filtra…"), editing, hit(hover, fb), self.filter_clear_rect(), hover);
 
         if let Some(ab) = self.active_only_btn() {
-            toggle_button(d, t, ab, tr("Attive"), self.active_only, true, false, hover);
+            toggle_button(d, t, ab, tr("Attive"), self.active_only, true, false, None, hover);
         }
         if let Some(gb) = self.group_btn() {
-            toggle_button(d, t, gb, self.group_by.label(), self.group_by != GroupBy::None, true, true, hover);
+            toggle_button(d, t, gb, self.group_by.label(), self.group_by != GroupBy::None, true, true, None, hover);
         }
-        toggle_button(d, t, self.details_btn(), tr("Dettagli"), self.fetch_details, true, false, hover);
+        toggle_button(d, t, self.details_btn(), tr("Dettagli"), self.fetch_details, true, false, None, hover);
         if let Some(rb) = self.rac_btn() {
-            toggle_button(d, t, rb, "RAC", self.rac, true, false, hover);
+            toggle_button(d, t, rb, "RAC", self.rac, true, false, None, hover);
         }
 
         let has_sel = self.selected_session().is_some();
@@ -243,7 +244,7 @@ impl SqlSessionsView {
             match tr_row {
                 TreeRow::Group { name, count, active, blocked, expanded } => {
                     d.fill(l.x, y, l.w, rh, hex(if hovered == Some(row_i) { o.hover_chrome } else { o.chrome }));
-                    d.icon(if *expanded { "▾" } else { "▸" }, l.x + 6.0, y + es(2.0), es(14.0), rh, hex(t.muted));
+                    widgets::tree_arrow(d, Rect::new(l.x + 6.0, y, es(14.0), rh), *expanded, es(style::ICON_XS), hex(t.muted));
                     let busy_n = active + blocked;
                     let badge = if busy_n > 0 {
                         format!("{name}  ({count} · {busy_n} {})", tr("attive"))
@@ -498,7 +499,7 @@ impl SqlSessionsView {
             row_back(d, t, list.x, y, list.w, rh, self.plan_sel == Some(vi), hot, false);
             let x = list.x + 6.0 + n.depth.min(14) as f32 * es(14.0);
             if has_children {
-                d.icon(if expanded { "▾" } else { "▸" }, x, y + es(2.0), es(12.0), rh, hex(t.muted));
+                widgets::tree_arrow(d, Rect::new(x, y, es(12.0), rh), expanded, es(style::ICON_XS), hex(t.muted));
             }
             let op_x = x + es(14.0);
             let op_max = (list.x + list.w - metrics_w - op_x - 6.0).max(20.0);
@@ -576,7 +577,7 @@ fn tab_pill(d: &mut Draw, t: &Theme, r: Rect, label: &str, active: bool, hot: bo
 /// aggiornamento automatico) con il disegno condiviso di [`widgets::toggle_frame`]; con
 /// `chevron` un `ChevronDown` a destra (il pulsante apre un menu).
 #[allow(clippy::too_many_arguments)]
-fn toggle_button(d: &mut Draw, t: &Theme, b: Rect, label: &str, active: bool, enabled: bool, chevron: bool, hover: Option<(f32, f32)>) {
+fn toggle_button(d: &mut Draw, t: &Theme, b: Rect, label: &str, active: bool, enabled: bool, chevron: bool, icon: Option<char>, hover: Option<(f32, f32)>) {
     let o = widgets::tones(t);
     let hot = enabled && hit(hover, b);
     widgets::toggle_frame(d, t, b, active, hot, enabled);
@@ -591,8 +592,15 @@ fn toggle_button(d: &mut Draw, t: &Theme, b: Rect, label: &str, active: bool, en
     };
     let cz = if chevron { CHEVRON_ZONE } else { 0.0 };
     let lw = d.r.ui_text_width(label);
-    let x = b.x + ((b.w - cz - lw) / 2.0).max(4.0);
-    d.ui_text(label, x, style::center_y(b.y, b.h, 18.0), (b.w - cz - 4.0).max(0.0), 20.0, hex(fg));
+    let lead = if icon.is_some() { widgets::BUTTON_ICON + if lw > 0.0 { widgets::BUTTON_ICON_GAP } else { 0.0 } } else { 0.0 };
+    let total = lead + lw;
+    let x = b.x + ((b.w - cz - total) / 2.0).max(4.0);
+    if let Some(code) = icon {
+        widgets::icon(d, code, Rect::new(x, b.y, widgets::BUTTON_ICON, b.h), crate::entity::style::glyph::Size::Column, hex(fg));
+    }
+    if lw > 0.0 {
+        d.ui_text(label, x + lead, style::center_y(b.y, b.h, 18.0), (b.w - cz - 4.0).max(0.0), 20.0, hex(fg));
+    }
     if chevron {
         widgets::chevron(d, Rect::new(b.x + b.w - cz - 4.0, b.y, cz, b.h), hex(fg));
     }
@@ -618,11 +626,9 @@ fn filter_field(d: &mut Draw, t: &Theme, f: Rect, text: &str, placeholder: &str,
     d.pop_clip();
     if let Some(cb) = clear {
         let hot = hit(hover, cb);
-        if hot {
-            d.fill_round(cb.x + 2.0, cb.y + 2.0, cb.w - 4.0, cb.h - 4.0, style::RADIUS_CONTROL, hex(widgets::tones(t).hover_pane));
-        }
-        let gw = d.r.ui_text_width("✕");
-        d.ui_text("✕", cb.x + (cb.w - gw) / 2.0, ty, cb.w, cb.h, hex(if hot { t.fg } else { t.muted }));
+        let inner = Rect::new(cb.x + 2.0, cb.y + 2.0, cb.w - 4.0, cb.h - 4.0);
+        let c = hex(if hot { t.fg } else { t.muted });
+        widgets::icon_button(d, t, inner, crate::entity::style::glyph::CANCEL, crate::entity::style::glyph::Size::Header, crate::entity::style::glyph::Zone::Pane, hot, c);
     }
 }
 

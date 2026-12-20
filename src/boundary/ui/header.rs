@@ -258,18 +258,18 @@ pub fn draw(d: &mut Draw, t: &Theme, pane: Rect, v: &HeaderView) {
     let cy = ty + th / 2.0;
     let size = style::FONT_BODY;
     if has_buttons(pane) {
-        let restart = v.restart.then(|| (HeaderBtn::Restart, restart_rect(pane), style::GLYPH_REFRESH));
-        let btns = [Some((HeaderBtn::Background, bg_rect(pane), style::GLYPH_REMOVE)), Some((HeaderBtn::Close, close_rect(pane), style::GLYPH_CANCEL)), restart];
-        for (btn, r, glyph) in btns.into_iter().flatten() {
+        use crate::entity::style::glyph::{self as g, Size, Zone};
+        let restart = v.restart.then(|| (HeaderBtn::Restart, restart_rect(pane), g::REFRESH));
+        let btns = [Some((HeaderBtn::Background, bg_rect(pane), g::REMOVE)), Some((HeaderBtn::Close, close_rect(pane), g::CANCEL)), restart];
+        for (btn, r, code) in btns.into_iter().flatten() {
             let over = v.hover == Some(btn);
-            d.fill_hover(over, r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_pane));
             let fg = match (over, btn) {
                 (_, HeaderBtn::Restart) => t.warn,
                 (true, HeaderBtn::Close) => t.err,
                 (true, _) => t.fg,
                 _ => t.muted,
             };
-            d.fluent(glyph, r.x + r.w / 2.0, r.y + r.h / 2.0, style::ICON_S, hex(fg));
+            super::widgets::icon_button(d, t, r, code, Size::Header, Zone::Pane, over, hex(fg));
         }
     }
     let end = if v.restart && has_buttons(pane) { restart_rect(pane).x - style::HEADER_GAP } else { text_end(pane) };
@@ -381,6 +381,23 @@ const MENU: [(MenuCmd, &str, &str); 10] = [
     (MenuCmd::Close, "Chiudi", "Ctrl+B x"),
 ];
 
+/// Glifo di Segoe Fluent Icons della voce `cmd` del menu contestuale (studio, sezione 6).
+pub fn cmd_glyph(cmd: MenuCmd) -> char {
+    use crate::entity::style::glyph as g;
+    match cmd {
+        MenuCmd::SplitVertical => g::DOCK_LEFT,
+        MenuCmd::SplitHorizontal => g::DOCK_BOTTOM,
+        MenuCmd::Zoom => g::FULL_SCREEN,
+        MenuCmd::Swap | MenuCmd::SwapWith(_) => g::SWITCH,
+        MenuCmd::Rename => g::RENAME,
+        MenuCmd::ForwardNotes => g::SEND,
+        MenuCmd::BrowserErrors => g::ERROR,
+        MenuCmd::Background => g::REMOVE,
+        MenuCmd::ShowDeck => g::VIEW_ALL,
+        MenuCmd::Close => g::CANCEL,
+    }
+}
+
 /// Primo id delle voci di «Scambia con…» (gli id delle voci radice sono 1..=10).
 const SWAP_ID_BASE: u32 = 1000;
 
@@ -408,10 +425,10 @@ pub fn menu(deck_ok: bool, pane: PaneId, page: &[(PaneId, String)], zoomed: bool
         if matches!(cmd, MenuCmd::Background | MenuCmd::Close) {
             items.push(MenuItem::separator());
         }
-        let it = MenuItem::new(i as u32 + 1, label).shortcut(shortcut);
+        let it = MenuItem::new(i as u32 + 1, label).shortcut(shortcut).glyph(cmd_glyph(*cmd));
         items.push(if *cmd == MenuCmd::ShowDeck && !deck_ok { it.disabled() } else { it });
         if *cmd == MenuCmd::Swap {
-            let sub = MenuItem::sub("Scambia con…", std::mem::take(&mut swap_items));
+            let sub = MenuItem::sub("Scambia con…", std::mem::take(&mut swap_items)).glyph(cmd_glyph(*cmd));
             items.push(if swap_ok { sub } else { sub.disabled() });
         }
     }
@@ -450,7 +467,14 @@ pub fn tab_menu(in_background: bool, in_deck: bool) -> Menu {
         .iter()
         .enumerate()
         .map(|(i, (cmd, label))| {
-            let it = MenuItem::new(i as u32 + 1, label);
+            use crate::entity::style::glyph as g;
+            let code = match cmd {
+                TabCmd::Replace => g::SWITCH,
+                TabCmd::Show => g::DOCK_LEFT,
+                TabCmd::Background => g::REMOVE,
+                TabCmd::Close => g::CANCEL,
+            };
+            let it = MenuItem::new(i as u32 + 1, label).glyph(code);
             let off = match cmd {
                 TabCmd::Replace => !in_background,
                 TabCmd::Show => !in_background && !in_deck,

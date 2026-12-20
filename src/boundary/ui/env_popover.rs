@@ -19,6 +19,7 @@ use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::form::LineEdit;
 use crate::boundary::ui::widgets;
 use crate::entity::style;
+use crate::entity::style::glyph::{self, Size, Zone};
 use crate::entity::agent_env::EnvVar;
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::Rect;
@@ -425,8 +426,8 @@ pub fn draw(d: &mut Draw, t: &Theme, p: &Popover, v: &View, l: &Layout) {
     let hover = p.hover;
     // Titolo e ✕.
     d.ui_text(tr("Variabili d'ambiente degli agenti"), ix, r.y + 8.0, W - 60.0, 20.0, hex(t.fg));
-    d.ui_text("?", l.help.x + 9.0, l.help.y + 2.0, 20.0, 20.0, hex(if hover == Some(Hit::Help) { t.fg } else { t.muted }));
-    d.icon("✕", l.close.x + 6.0, l.close.y + 2.0, 20.0, 20.0, hex(if hover == Some(Hit::Close) { t.err } else { t.muted }));
+    widgets::icon_button(d, t, l.help, glyph::HELP, Size::Column, Zone::Raised, hover == Some(Hit::Help), hex(if hover == Some(Hit::Help) { t.fg } else { t.muted }));
+    widgets::close_glyph(d, t, l.close, Zone::Raised, hover == Some(Hit::Close));
     // Profilo.
     d.ui_text(tr("Profilo"), ix, l.profile.y + 3.0, 60.0, 20.0, hex(t.muted));
     let pr = l.profile;
@@ -435,7 +436,7 @@ pub fn draw(d: &mut Draw, t: &Theme, p: &Popover, v: &View, l: &Layout) {
     d.push_clip(pr.x, pr.y, pr.w - 20.0, pr.h);
     d.ui_text(pname, pr.x + 8.0, pr.y + 3.0, pr.w - 28.0, pr.h, hex(if v.profile.is_some() { t.fg } else { t.muted }));
     d.pop_clip();
-    d.icon("▾", pr.x + pr.w - 18.0, pr.y + 3.0, 16.0, pr.h, hex(t.muted));
+    widgets::chevron(d, style::drop_zone(pr), hex(t.muted));
     // Intestazioni delle colonne (nello stato vuoto c'è il riquadro con l'esempio).
     if l.empty.is_none() {
         let hy = r.y + TITLE_H + PROFILE_H;
@@ -471,10 +472,8 @@ pub fn draw(d: &mut Draw, t: &Theme, p: &Popover, v: &View, l: &Layout) {
                 }
                 let over = hover == Some(Hit::Add(s));
                 let a = col(*row, REMOVE);
-                if over {
-                    d.fill_round(a.x - 2.0, a.y, a.w + 4.0, a.h, style::RADIUS_CONTROL, hex(o.hover_raised));
-                }
-                d.icon("+", a.x + 3.0, row.y + 3.0, a.w, ROW_H, hex(if over { t.fg } else { t.accent }));
+                let a = Rect::new(a.x - 2.0, a.y, a.w + 4.0, a.h);
+                widgets::icon_button(d, t, a, glyph::ADD, Size::Column, Zone::Raised, over, hex(if over { t.fg } else { t.accent }));
             }
             Entry::Var(s, i) => {
                 let Some(var) = v.list(s).get(i) else { continue };
@@ -512,7 +511,7 @@ pub fn draw(d: &mut Draw, t: &Theme, p: &Popover, v: &View, l: &Layout) {
                 checkbox(d, t, col(*row, ENABLED), var.enabled, !var.broken);
                 let x = col(*row, REMOVE);
                 let over = hover == Some(Hit::Remove(s, i));
-                d.icon("×", x.x + 3.0, row.y + 3.0, x.w, ROW_H, hex(if over { t.err } else { t.muted }));
+                widgets::close_glyph(d, t, Rect::new(x.x, row.y, x.w, ROW_H), Zone::Raised, over);
             }
         }
     }

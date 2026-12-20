@@ -208,7 +208,7 @@ impl Launcher {
         }
 
         let cr = self.close_rect(bounds);
-        d.icon("✕", cr.x + 5.0, cr.y + 3.0, 20.0, 24.0, hex(t.muted));
+        super::widgets::close_button(d, t, cr, false);
 
         // Righe.
         let vis = self.visible();

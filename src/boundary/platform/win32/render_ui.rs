@@ -6,6 +6,8 @@
 //! (si disegna solo da lì), indicizzata per dimensione e tipo.
 
 use super::{Color, Draw, Font, Renderer, font_face};
+use crate::entity::geom::Rect;
+use crate::entity::style::glyph;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use windows::Win32::Graphics::DirectWrite::{
@@ -95,15 +97,25 @@ impl Draw<'_> {
         }
     }
 
-    /// Glifo di Segoe Fluent Icons (`ChevronDown` = `'\u{E70D}'`, …) a `size` DIP, moltiplicato
-    /// per la scala delle icone dell'interfaccia e centrato nel riquadro: le zone cliccabili non
-    /// cambiano con la scala.
+    /// Unica primitiva delle icone dell'interfaccia: glifo di Segoe Fluent Icons (codici in
+    /// `entity::style::glyph`) a `size` DIP (14, 12, 10 o 8 secondo la zona), moltiplicato per la
+    /// scala delle icone e centrato nella zona (`x`, `y`, `w`, `h`) con lo spigolo su un DIP
+    /// intero ([`glyph::glyph_box`]). La zona è quella cliccabile, che non cambia con la scala.
     #[allow(clippy::too_many_arguments)]
     pub fn glyph(&mut self, code: char, x: f32, y: f32, w: f32, h: f32, size: f32, c: Color) {
-        let Some(f) = format(&self.r.dwrite, size * self.r.icon_scale, Kind::Icon) else { return };
+        let b = glyph::glyph_box(Rect::new(x, y, w, h), size, self.r.icon_scale);
+        let Some(f) = format(&self.r.dwrite, b.w, Kind::Icon) else { return };
         let mut buf = [0u8; 4];
-        // Margine attorno al riquadro: un glifo più grande del riquadro resta centrato.
-        let m = size;
-        self.draw_text(code.encode_utf8(&mut buf), x - m, y - m, w + 2.0 * m, h + 2.0 * m, c, &f);
+        // Riquadro del testo largo il triplo, con lo stesso centro: il formato centra il glifo
+        // in orizzontale e in verticale e nessun tratto viene tagliato.
+        self.draw_text(code.encode_utf8(&mut buf), b.x - b.w, b.y - b.h, 3.0 * b.w, 3.0 * b.h, c, &f);
+    }
+
+    /// Vero se il tasto principale del mouse è giù (stato della coda dei messaggi): con il
+    /// puntatore sopra, il pulsante d'icona si disegna premuto.
+    pub fn primary_down(&self) -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_LBUTTON};
+        // SAFETY: lettura dello stato dei tasti del thread, senza puntatori.
+        unsafe { GetKeyState(VK_LBUTTON.0 as i32) < 0 }
     }
 }

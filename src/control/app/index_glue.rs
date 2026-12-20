@@ -353,13 +353,8 @@ pub(super) fn draw(d: &mut Draw, t: &Theme, badge: &Option<IndexBadge>) {
         end = q.x;
     }
     if let Some(p) = b.pause {
-        let (cx, cy) = (p.x + p.w / 2.0, p.y + p.h / 2.0);
-        if b.paused {
-            d.ui_text("▶", cx - 5.0, crate::entity::style::text_top(r.y, r.h), 14.0, r.h, hex(t.fg));
-        } else {
-            d.fill(cx - 4.0, cy - 5.0, 3.0, 10.0, hex(t.fg));
-            d.fill(cx + 1.0, cy - 5.0, 3.0, 10.0, hex(t.fg));
-        }
+        let code = if b.paused { crate::entity::style::glyph::PLAY } else { crate::entity::style::glyph::PAUSE };
+        crate::boundary::ui::widgets::icon(d, code, p, crate::entity::style::glyph::Size::Header, hex(t.fg));
         end = p.x;
     }
     if let Some(frac) = b.frac {

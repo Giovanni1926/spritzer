@@ -101,7 +101,7 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
     // Modale: velo, raggio 8, `raised` con bordo `borderStrong`, ombra delle modali (#101).
     crate::boundary::ui::widgets::modal(d, t, r, (client_w, client_h));
     d.ui_text("Errori browser", r.x + 20.0, r.y + 12.0, r.w - 80.0, 24.0, hex(t.fg));
-    d.icon("✕", r.x + r.w - 32.0, r.y + 12.0, 20.0, 24.0, hex(t.muted));
+    crate::boundary::ui::widgets::close_button(d, t, crate::entity::geom::Rect::new(r.x + r.w - 36.0, r.y + 10.0, 22.0, 22.0), false);
     crate::boundary::ui::widgets::rule(d, t, r.x + 20.0, r.y + HEAD_H - 4.0, r.w - 40.0, 1.0);
 
     let (top, bottom) = (r.y + HEAD_H, r.y + r.h - FOOT_H);

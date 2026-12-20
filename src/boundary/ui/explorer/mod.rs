@@ -41,6 +41,7 @@ use crate::entity::file_tree as tree;
 use crate::entity::workdoc::{DocKind, OpenDoc, ViewState};
 
 use crate::entity::layout::Rect;
+use crate::entity::style::glyph;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::theme::Theme;
 use crate::boundary::ui::header::CursorKind;
@@ -1922,8 +1923,7 @@ impl Explorer {
                 if over {
                     crate::boundary::ui::structure::tab_close_hover(d, &o, cr);
                 }
-                let gw = d.r.ui_text_width("✕");
-                d.icon("✕", cr.x + (cr.w - gw) / 2.0, r.y + (r.h - 18.0) / 2.0, cr.w, r.h, hex(if over { t.err } else { t.muted }));
+                crate::boundary::ui::widgets::icon(d, glyph::CANCEL, cr, glyph::Size::Header, hex(if over { t.err } else { t.muted }));
             }
         }
         if let Some((r, hidden)) = l.more {
@@ -3684,7 +3684,8 @@ impl Explorer {
             let enabled = i != 2 || has_doc;
             let col = if enabled { hex(t.muted) } else { hex(t.surface) };
             if enabled && hover.is_some_and(|(x, y)| b.contains(x, y)) {
-                d.fill(b.x, b.y, b.w, b.h, hex(t.surface));
+                let bg = glyph::button_fill(&crate::entity::style::tones(t), t.fg, glyph::Zone::Chrome, true, d.primary_down()).unwrap_or(t.surface);
+                d.fill_round(b.x, b.y, b.w, b.h, crate::entity::style::RADIUS_CONTROL, hex(bg));
             }
             // Glifo vettoriale 10x10 al centro: quadrato con + / − / mirino.
             let (gx, gy) = (b.x + (b.w - 10.0) / 2.0, b.y + (b.h - 10.0) / 2.0);
@@ -3700,10 +3701,8 @@ impl Explorer {
             }
         }
         let rb = self.refresh_button();
-        if hover.is_some_and(|(x, y)| rb.contains(x, y)) {
-            d.fill(rb.x, rb.y, rb.w, rb.h, hex(t.surface));
-        }
-        d.icon("⟳", rb.x + 6.0, rb.y + 2.0, rb.w, rb.h, hex(t.muted));
+        let over = hover.is_some_and(|(x, y)| rb.contains(x, y));
+        crate::boundary::ui::widgets::icon_button(d, t, rb, glyph::SYNC, glyph::Size::Column, glyph::Zone::Chrome, over, hex(if over { t.fg } else { t.muted }));
         let l = self.list_rect();
         d.push_clip(l.x, l.y, l.w, l.h);
         if let Some(err) = &self.tree.error {
@@ -3732,7 +3731,7 @@ impl Explorer {
                 d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.bg));
                 let x = c.x + 10.0 + e.depth as f32 * es(14.0);
                 if e.dir {
-                    d.icon(if e.expanded { "▾" } else { "▸" }, x, y + es(3.0), es(14.0), row_h(), hex(t.muted));
+                    crate::boundary::ui::widgets::tree_arrow(d, Rect::new(x, y, es(14.0), row_h()), e.expanded, es(glyph::Size::Arrow.dip()), hex(t.muted));
                 }
                 let fx = x + es(14.0);
                 let fw = (c.x + c.w - 8.0 - fx).max(20.0);
@@ -3764,7 +3763,7 @@ impl Explorer {
             }
             let x = c.x + 10.0 + e.depth as f32 * es(14.0);
             if e.dir {
-                d.icon(if e.expanded { "▾" } else { "▸" }, x, y + es(3.0), es(14.0), row_h(), hex(t.muted));
+                crate::boundary::ui::widgets::tree_arrow(d, Rect::new(x, y, es(14.0), row_h()), e.expanded, es(glyph::Size::Arrow.dip()), hex(t.muted));
             }
             let mut name_color = if e.dir { hex(t.fg) } else { hex(t.fg).with_alpha(0.85) };
             // Marcatori git (lettera o pallino a destra) e colore del nome.
@@ -3784,7 +3783,7 @@ impl Explorer {
                 d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.bg));
                 let x = c.x + 10.0 + cr.depth as f32 * es(14.0);
                 if cr.folder {
-                    d.icon("▸", x, y + es(3.0), es(14.0), row_h(), hex(t.muted));
+                    crate::boundary::ui::widgets::tree_arrow(d, Rect::new(x, y, es(14.0), row_h()), false, es(glyph::Size::Arrow.dip()), hex(t.muted));
                 }
                 let fx = x + es(14.0);
                 let fw = (c.x + c.w - 8.0 - fx).max(20.0);

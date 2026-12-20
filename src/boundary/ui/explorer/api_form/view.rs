@@ -12,6 +12,7 @@ use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::Rect;
 use crate::entity::soap::{self, Version};
 use crate::entity::style;
+use crate::entity::style::glyph;
 use crate::entity::text::buffer::{Buffer, col_at, vcol};
 use crate::entity::text::syntax::Lang;
 use crate::entity::theme::Theme;
@@ -71,11 +72,16 @@ impl ApiForm {
         self.hits.push((h, r));
     }
 
-    /// Pulsante condiviso (normale, primario o distruttivo).
+    /// Pulsante condiviso con un glifo a sinistra dell'etichetta (`entity::style::glyph`).
     #[allow(clippy::too_many_arguments)]
-    fn button(&mut self, d: &mut Draw, t: &Theme, h: Hit, r: Rect, label: &str, look: Style, hover: Hover) {
-        widgets::draw_button(d, t, r, label, look, true, over(hover, r), false);
+    fn button_icon(&mut self, d: &mut Draw, t: &Theme, h: Hit, r: Rect, code: char, label: &str, look: Style, hover: Hover) {
+        widgets::draw_button_icon(d, t, r, code, label, look, true, over(hover, r), false);
         self.hit(h, r);
+    }
+
+    /// Larghezza di un pulsante con glifo ed etichetta.
+    fn icon_btn_w(d: &Draw, label: &str, semibold: bool) -> f32 {
+        widgets::button_icon_w(d, label, semibold)
     }
 
     /// Scelta fra alternative (Auth, tipo di corpo, versione SOAP): pulsante a interruttore,
@@ -236,9 +242,10 @@ impl ApiForm {
         self.dropdown(d, t, Hit::Method, mr, &method, method_color(t, &method), hover);
         let sending = matches!(self.net, Net::Sending(_));
         let send_label = if sending { "Annulla" } else { "Invia" };
-        let sw = bw(d, send_label).max(80.0);
+        let sw = Self::icon_btn_w(d, send_label, !sending).max(80.0);
         let sr = Rect::new(r.x + r.w - PAD - sw, ly, sw, lh);
-        self.button(d, t, Hit::Send, sr, send_label, if sending { Style::Normal } else { Style::Primary }, hover);
+        let (send_code, send_look) = if sending { (glyph::STOP, Style::Normal) } else { (glyph::SEND, Style::Primary) };
+        self.button_icon(d, t, Hit::Send, sr, send_code, send_label, send_look, hover);
         let ur = Rect::new(mr.x + mw + 6.0, ly, (sr.x - mr.x - mw - 12.0).max(40.0), lh);
         self.draw_field(d, t, Hit::Url, ur, &req.url, "URL (es. https://api.example.com/users)", &vars, true, hover);
         y += LINE_H;
@@ -348,17 +355,13 @@ impl ApiForm {
                 // «✕» di eliminazione: sotto il mouse fondo `border` (si stacca dall'hover della
                 // riga) e glifo rosso, perché l'azione è distruttiva.
                 let hot = over(hover, xr);
-                if hot {
-                    d.fill_round(xr.x, xr.y, xr.w, xr.h, style::RADIUS_CONTROL, hex(o.border));
-                }
-                let gw = d.r.ui_text_width("✕");
-                d.icon("✕", xr.x + (xr.w - gw) / 2.0, style::center_y(xr.y, xr.h, 18.0), gw + 2.0, 20.0, hex(if hot { t.err } else { t.muted }));
+                widgets::close_glyph(d, t, xr, crate::entity::style::glyph::Zone::Pane, hot);
                 self.hit(Hit::DelRow(i), xr);
             }
             y += ROW_H;
         }
-        if !editing_new && let Some(ar) = clip(Rect::new(x0, y + 4.0, bw(d, "+ Aggiungi"), ROW_H - 6.0)) {
-            self.button(d, t, Hit::AddRow, ar, "+ Aggiungi", Style::Normal, hover);
+        if !editing_new && let Some(ar) = clip(Rect::new(x0, y + 4.0, Self::icon_btn_w(d, "Aggiungi", false), ROW_H - 6.0)) {
+            self.button_icon(d, t, Hit::AddRow, ar, glyph::ADD, "Aggiungi", Style::Normal, hover);
         }
         y += ROW_H + 6.0;
         if self.tab == Tab::Vars {
@@ -431,8 +434,8 @@ impl ApiForm {
             x += w + 4.0;
         }
         if matches!(kind, BodyKind::Json | BodyKind::Xml) {
-            let w = bw(d, "Formatta");
-            self.button(d, t, Hit::Format, Rect::new(c.x + c.w - PAD - w, y, w, 24.0), "Formatta", Style::Normal, hover);
+            let w = Self::icon_btn_w(d, "Formatta", false);
+            self.button_icon(d, t, Hit::Format, Rect::new(c.x + c.w - PAD - w, y, w, 24.0), glyph::FORMAT, "Formatta", Style::Normal, hover);
         }
         // Area di testo: ricaricata dal modello se non la si sta modificando.
         let want = (self.index, req.body.clone());
@@ -458,8 +461,8 @@ impl ApiForm {
             self.choice(d, t, Hit::Soap(v), Rect::new(x, y, w, 26.0), v.label(), current == Some(v), hover);
             x += w + 4.0;
         }
-        let w = bw(d, "Importa WSDL…");
-        self.button(d, t, Hit::ImportWsdl, Rect::new((x + 12.0).max(c.x + c.w - PAD - w), y, w, 26.0), "Importa WSDL…", Style::Normal, hover);
+        let w = Self::icon_btn_w(d, "Importa WSDL…", false);
+        self.button_icon(d, t, Hit::ImportWsdl, Rect::new((x + 12.0).max(c.x + c.w - PAD - w), y, w, 26.0), glyph::IMPORT, "Importa WSDL…", Style::Normal, hover);
         y += 36.0;
         let info = match (current, soap::action(&req.headers)) {
             (Some(v), Some(a)) if !a.is_empty() => fill("{} · azione «{}»", &[v.label(), &a]),
@@ -530,8 +533,8 @@ impl ApiForm {
                 d.ui_text_as(tr("Errore"), r.x + PAD, ty, r.w - 2.0 * PAD, 18.0, hex(t.err), style::FONT_BODY, true);
                 // «Copia errore»: il testo è anche selezionabile e Ctrl+C lo copia.
                 let label = "Copia errore";
-                let w = bw(d, label);
-                self.button(d, t, Hit::Copy, Rect::new(right - w, by, w, bh), label, Style::Normal, hover);
+                let w = Self::icon_btn_w(d, label, false);
+                self.button_icon(d, t, Hit::Copy, Rect::new(right - w, by, w, bh), glyph::COPY, label, Style::Normal, hover);
             }
             Net::Done(resp) => {
                 let (status, reason, ms, size, n) = (resp.status, resp.reason.clone(), resp.elapsed_ms, resp.body.len(), resp.headers.len());
@@ -544,13 +547,13 @@ impl ApiForm {
                     x += d.r.ui_text_width(&part) + 14.0;
                 }
                 let copy_label = if status >= 400 { "Copia errore" } else { "Copia" };
-                for (h, label) in [(Hit::SaveResp, "Salva risposta…"), (Hit::Copy, copy_label)] {
-                    let w = bw(d, label);
+                for (h, code, label) in [(Hit::SaveResp, glyph::SAVE, "Salva risposta…"), (Hit::Copy, glyph::COPY, copy_label)] {
+                    let w = Self::icon_btn_w(d, label, false);
                     if right - w < x {
                         break;
                     }
                     right -= w;
-                    self.button(d, t, h, Rect::new(right, by, w, bh), label, Style::Normal, hover);
+                    self.button_icon(d, t, h, Rect::new(right, by, w, bh), code, label, Style::Normal, hover);
                     right -= 6.0;
                 }
                 // Schede della risposta.

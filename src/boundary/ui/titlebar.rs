@@ -8,6 +8,7 @@
 use crate::boundary::platform::gfx::{Draw, decode_image, hex};
 use crate::entity::geom::{Color, Raster, Rect};
 use crate::entity::style::{self, TabLook, Tones};
+use crate::entity::style::glyph;
 use crate::entity::theme::Theme;
 use crate::entity::titlebar::{self as tb, CaptionBtn, CaptionState, Fixed};
 use std::sync::Arc;
@@ -136,9 +137,10 @@ pub fn tab(
     if let Some(over) = close {
         let c = p.close;
         if over {
-            d.fill_round(c.x, c.y, c.w, c.h, style::RADIUS_CONTROL, hex(o.border));
+            let bg = if d.primary_down() { crate::entity::theme::mix(o.border, t.fg, glyph::PRESS_K) } else { o.border };
+            d.fill_round(c.x, c.y, c.w, c.h, style::RADIUS_CONTROL, hex(bg));
         }
-        d.glyph(char::from_u32(style::GLYPH_CANCEL).unwrap_or('×'), c.x, c.y, c.w, c.h, 10.0, hex(if over { t.err } else { fg_of(t, look) }));
+        d.glyph(glyph::CANCEL, c.x, c.y, c.w, c.h, style::ICON_S, hex(if over { t.err } else { fg_of(t, look) }));
     }
 }
 
@@ -150,7 +152,9 @@ fn fg_of(t: &Theme, look: TabLook) -> u32 {
 /// 4 sotto il mouse o aperto. Restituisce il colore del contenuto: `accent` se acceso, `fg`
 /// sotto il mouse, `muted` altrimenti (`disabled` con la finestra inattiva).
 pub fn button(d: &mut Draw, t: &Theme, o: &Tones, r: Rect, hover: bool, on: bool, active: bool) -> Color {
-    d.fill_hover(hover, r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_chrome));
+    let pressed = hover && d.primary_down();
+    let bg = glyph::button_fill(o, t.fg, glyph::Zone::Chrome, true, pressed).unwrap_or(o.hover_chrome);
+    d.fill_hover(hover, r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(bg));
     hex(if on {
         t.accent
     } else if hover {
@@ -193,7 +197,7 @@ pub fn caption_buttons(d: &mut Draw, t: &Theme, o: &Tones, f: &Fixed, s: Caption
         } else {
             hex(if s.active { t.fg } else { o.disabled })
         };
-        d.glyph(g, r.x, r.y, r.w, r.h, tb::CAPTION_GLYPH_SIZE, glyph);
+        d.glyph(g, r.x, r.y, r.w, r.h, style::ICON_S, glyph);
     }
 }
 

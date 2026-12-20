@@ -189,7 +189,7 @@ pub fn draw_bubble(d: &mut Draw, t: &Theme, b: &Bubble) {
     for (i, line) in b.lines.iter().enumerate() {
         d.ui_text(line, r.x + PAD_X, r.y + PAD_Y + i as f32 * LINE_H, (r.w - PAD_X - CLOSE_W).max(0.0), LINE_H + 3.0, hex(t.fg));
     }
-    d.ui_text("✕", b.close.x + 2.0, b.close.y, b.close.w, b.close.h, hex(t.muted));
+    super::widgets::close_glyph(d, t, b.close, crate::entity::style::glyph::Zone::Raised, false);
     d.pop_clip();
 }
 

@@ -234,7 +234,7 @@ pub(super) fn draw(d: &mut Draw, t: &Theme, view: &Option<(Rect, Summary)>) {
     // Testo a sinistra, poi barra di avanzamento e «✕».
     let bw = 70.0;
     let x = clear_rect(*r);
-    d.ui_text("✕", x.x + 6.0, crate::entity::style::text_top(r.y, r.h), CLEAR_W, r.h, hex(t.muted));
+    crate::boundary::ui::widgets::close_glyph(d, t, x, crate::entity::style::glyph::Zone::Chrome, false);
     let (bx, by) = (x.x - bw - 4.0, r.y + r.h / 2.0 - 3.0);
     d.fill(bx, by, bw, 6.0, hex(t.surface));
     let fill = if s.finished && s.failed > 0 { t.err } else { t.accent };

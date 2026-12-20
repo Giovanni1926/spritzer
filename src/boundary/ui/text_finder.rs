@@ -519,7 +519,7 @@ impl TextFinder {
         self.draw_field(d, t, g.query, &self.query.replace('\n', " ↵ "), tr("Cerca nei file…"), self.focus == Field::Query);
         self.draw_field(d, t, g.filter, &self.filter, tr("Filtro file (*.rs, src/)"), self.focus == Field::Filter);
         draw_toggles(d, t, &g.toggles, self.opts);
-        d.icon("✕", g.close.x + 5.0, g.close.y + 3.0, 20.0, 24.0, hex(t.muted));
+        widgets::close_button(d, t, g.close, false);
 
         self.draw_list(d, t, g.list);
         self.draw_preview(d, t, g.preview);
