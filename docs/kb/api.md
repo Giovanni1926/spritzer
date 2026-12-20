@@ -24,6 +24,18 @@ crea con «Nuova richiesta API…» nel menu dell'explorer (modello REST o SOAP)
 - L'invio va in background; «Annulla» scarta la risposta.
 - Response: stato colorato, tempo, dimensione; schede Body (JSON/XML formattati), Header, Grezzo;
   «Copia»; divisore trascinabile. Anche le risposte non 2xx si mostrano.
+- Aspetto: lo stesso dei pannelli interni (impostazioni, SQL). Richiesta, ambiente e metodo sono
+  elenchi a discesa arrotondati con la freccia in giù (il metodo nel suo colore: GET verde, POST
+  giallo, DELETE rosso…); l'URL è un campo arrotondato che in modifica ha il bordo e l'anello
+  d'accento; «Invia» è il pulsante pieno nel colore d'accento. Le schede sono pillole, l'attiva
+  evidenziata. Nessuna/Basic/Bearer, il tipo di corpo e SOAP 1.1/1.2 sono pulsanti a interruttore,
+  quello scelto col fondo e il bordo d'accento. Le tabelle chiave/valore hanno i titoli delle
+  colonne in grassetto piccolo, un filo fra le righe e la riga sotto il mouse evidenziata; la
+  «✕» che elimina la riga diventa rossa sotto il mouse.
+- La risposta comincia con una fascia del colore delle barre: stato in grassetto nel colore del
+  codice (2xx verde, 3xx giallo, altri rossi), tempo e dimensione allineati, «Salva risposta…» e
+  «Copia» a destra, poi le schede a pillola. Il divisore è un filo sottile che diventa d'accento
+  sotto il mouse e mentre lo si trascina.
 - Errori di rete e risposte d'errore selezionabili, con «Copia errore».
 - «Salva risposta…» scrive `<nome>.response.<ext>` accanto alla richiesta.
 
