@@ -114,12 +114,13 @@ impl Bar {
                 Rect::new(th.x, th.y - 4.0, th.w, th.h + 8.0).contains(x, y)
             }
         });
-        let (w, a) = if near { (6.0, 0.55) } else { (4.0, 0.3) };
-        let c = hex(t.muted).with_alpha(a);
+        // Pollice arrotondato col tono `borderStrong` (src/entity/style.rs), `muted` col mouse
+        // sopra, come la `.scrollbar` dello studio.
+        let (w, c) = if near { (6.0, hex(t.muted).with_alpha(0.7)) } else { (4.0, hex(crate::entity::style::tones(t).border_strong)) };
         if self.vertical {
-            d.fill(self.track.x + self.track.w - w - 3.0, th.y, w, th.h, c);
+            d.fill_round(self.track.x + self.track.w - w - 3.0, th.y, w, th.h, w / 2.0, c);
         } else {
-            d.fill(th.x, self.track.y + self.track.h - w - 3.0, th.w, w, c);
+            d.fill_round(th.x, self.track.y + self.track.h - w - 3.0, th.w, w, w / 2.0, c);
         }
     }
 }

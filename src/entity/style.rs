@@ -11,6 +11,7 @@
 //! sono i valori fissati dallo studio.
 #![allow(dead_code)]
 
+use crate::entity::geom::Rect;
 use crate::entity::theme::{Theme, contrast, mix};
 
 // ---------------------------------------------------------------------------------------------
@@ -187,6 +188,62 @@ pub const LIST_ACCENT_INSET: f32 = 5.0;
 pub const PANEL_PAD_COLUMN: f32 = 12.0;
 pub const PANEL_PAD_CONTENT: f32 = 24.0;
 pub const PANEL_PAD_TITLE: f32 = 20.0;
+/// Distanza fra le pillole delle schede.
+pub const SETTINGS_TAB_GAP: f32 = 4.0;
+/// Spazio orizzontale attorno all'etichetta di una pillola (metà per lato).
+pub const SETTINGS_TAB_PAD: f32 = 24.0;
+/// Margine del pomello dentro l'interruttore.
+pub const SWITCH_KNOB_INSET: f32 = 3.0;
+/// Spazio fra l'interruttore e la scritta «Sì»/«No».
+pub const SWITCH_LABEL_GAP: f32 = 10.0;
+/// Riga d'elenco a due righe (titolo e descrizione) nelle colonne dei pannelli.
+pub const LIST_ITEM_H: f32 = 42.0;
+/// Riga dei titoli di gruppo negli elenchi dei pannelli.
+pub const LIST_HEADER_H: f32 = 28.0;
+/// Glifo `ChevronDown` di Segoe Fluent Icons e sua dimensione negli elenchi a discesa.
+pub const GLYPH_CHEVRON_DOWN: char = '\u{E70D}';
+pub const CHEVRON_SIZE: f32 = 10.0;
+/// Larghezza della zona del ▾ a destra di un campo.
+pub const DROP_W: f32 = 26.0;
+
+/// Ordinata che centra in verticale un elemento alto `item_h` in una fascia alta `box_h` che
+/// comincia in `top`.
+pub fn center_y(top: f32, box_h: f32, item_h: f32) -> f32 {
+    top + (box_h - item_h) / 2.0
+}
+
+/// Pomello dell'interruttore con la pista in (`x`, `y`): a sinistra spento, a destra acceso.
+pub fn switch_knob(x: f32, y: f32, on: bool) -> Rect {
+    let kx = if on { x + SWITCH_W - SWITCH_KNOB_INSET - SWITCH_KNOB } else { x + SWITCH_KNOB_INSET };
+    Rect::new(kx, y + (SWITCH_H - SWITCH_KNOB) / 2.0, SWITCH_KNOB, SWITCH_KNOB)
+}
+
+/// Barretta d'accento di una riga d'elenco selezionata: 2 DIP a sinistra, rientrata di 5 sopra e
+/// sotto.
+pub fn list_accent(row: Rect) -> Rect {
+    Rect::new(row.x, row.y + LIST_ACCENT_INSET, LIST_ACCENT_W, (row.h - 2.0 * LIST_ACCENT_INSET).max(0.0))
+}
+
+/// Anello del focus attorno al riquadro `r`: lo stesso riquadro allargato di [`FOCUS_RING_W`].
+pub fn focus_ring(r: Rect) -> Rect {
+    Rect::new(r.x - FOCUS_RING_W, r.y - FOCUS_RING_W, r.w + 2.0 * FOCUS_RING_W, r.h + 2.0 * FOCUS_RING_W)
+}
+
+/// Pillole delle schede nel titolo di un pannello che comincia in `title_y`, a partire da `x`:
+/// alte [`SETTINGS_TAB_H`], centrate nella fascia del titolo, larghe l'etichetta più
+/// [`SETTINGS_TAB_PAD`], distanti [`SETTINGS_TAB_GAP`].
+pub fn pill_tabs(x: f32, title_y: f32, label_widths: &[f32]) -> Vec<Rect> {
+    let y = center_y(title_y, PANEL_TITLE_H, SETTINGS_TAB_H);
+    let mut x = x;
+    label_widths
+        .iter()
+        .map(|lw| {
+            let r = Rect::new(x, y, lw + SETTINGS_TAB_PAD, SETTINGS_TAB_H);
+            x += r.w + SETTINGS_TAB_GAP;
+            r
+        })
+        .collect()
+}
 
 // ---------------------------------------------------------------------------------------------
 // Popup, menu e modali (#101)
@@ -529,6 +586,47 @@ mod tests {
         // Il bordo e la barretta di stato stanno nel rientro e nell'intestazione; i pulsanti
         // stanno nell'intestazione, sotto la barretta.
         const { assert!(BORDER_W < PANE_INSET && STATE_BAR_H < HEADER_H && STATE_BAR_H + HEADER_BTN_H <= HEADER_H) };
+    }
+
+    /// Interruttore 36×18 con pomello da 12 a 3 DIP dai bordi, a sinistra spento e a destra
+    /// acceso (come `.interruttore` di mockup.css: left 3 → 21).
+    #[test]
+    fn switch_knob_positions() {
+        let off = switch_knob(100.0, 50.0, false);
+        let on = switch_knob(100.0, 50.0, true);
+        assert_eq!(off, Rect::new(103.0, 53.0, 12.0, 12.0));
+        assert_eq!(on, Rect::new(121.0, 53.0, 12.0, 12.0));
+        assert_eq!(on.x + on.w + SWITCH_KNOB_INSET, 100.0 + SWITCH_W);
+    }
+
+    /// Barretta della riga selezionata: 2 DIP, rientrata di 5 sopra e sotto; mai negativa.
+    #[test]
+    fn list_accent_inset() {
+        assert_eq!(list_accent(Rect::new(10.0, 20.0, 200.0, 42.0)), Rect::new(10.0, 25.0, 2.0, 32.0));
+        assert_eq!(list_accent(Rect::new(0.0, 0.0, 10.0, 6.0)).h, 0.0);
+    }
+
+    #[test]
+    fn focus_ring_wraps_the_box() {
+        let r = focus_ring(Rect::new(10.0, 10.0, 100.0, INPUT_H));
+        assert_eq!(r, Rect::new(9.0, 9.0, 102.0, INPUT_H + 2.0));
+    }
+
+    /// Pillole alte 28, centrate nel titolo da 48 (10 sopra e sotto), una dopo l'altra a 4 DIP.
+    #[test]
+    fn pill_tabs_layout() {
+        let tabs = pill_tabs(150.0, 100.0, &[50.0, 80.0]);
+        assert_eq!(tabs, vec![Rect::new(150.0, 110.0, 74.0, 28.0), Rect::new(228.0, 110.0, 104.0, 28.0)]);
+        assert_eq!(center_y(0.0, PANEL_TITLE_H, SETTINGS_TAB_H) * 2.0 + SETTINGS_TAB_H, PANEL_TITLE_H);
+        assert!(pill_tabs(0.0, 0.0, &[]).is_empty());
+    }
+
+    /// Campi e pulsanti dei pannelli hanno la stessa altezza, che resta quella dei campi di oggi.
+    #[test]
+    fn panel_controls_share_height() {
+        assert_eq!(INPUT_H, BUTTON_H);
+        assert_eq!(INPUT_H, 28.0);
+        const { assert!(SWITCH_KNOB + 2.0 * SWITCH_KNOB_INSET == SWITCH_H) };
     }
 
     #[test]

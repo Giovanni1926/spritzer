@@ -45,6 +45,33 @@
 - Le impostazioni si salvano in `%APPDATA%\spritzer\config.toml`.
 - Le impostazioni del singolo workspace sono a parte (vedi [workspace.md](workspace.md)).
 
+### Aspetto del pannello e dei moduli
+
+Impostazioni, schede SSH e SQL, consumo, foglio delle scorciatoie e schermata iniziale hanno gli
+stessi controlli:
+
+- **Titolo** del pannello in grassetto leggero più grande del testo, in una fascia alta quanto il
+  piede, con un filo sottile sotto. Le schede «Generali», «Linux sandbox», «SSH», «SQL» sono
+  pillole arrotondate accanto al titolo; quella aperta ha lo sfondo della selezione.
+- **Elenco a sinistra** (categorie o connessioni): righe arrotondate; quella scelta ha lo sfondo
+  della selezione e una barretta colorata a sinistra (grigia se la tastiera è nel modulo). I
+  titoli dei gruppi sono in maiuscolo piccolo. Un filo sottile separa l'elenco dal modulo.
+- **Campi** ed **elenchi a discesa**: riquadri arrotondati col fondo del pane e un bordo neutro;
+  con il focus il bordo diventa del colore d'accento e ha un anello attorno, con un errore
+  diventa rosso. Gli elenchi a discesa hanno una freccia ⌄ a destra.
+- **Pulsanti** arrotondati alti come i campi, con bordo; quello principale (es. «+ Nuova») ha lo
+  sfondo d'accento e la scritta in grassetto; «Elimina» ha la scritta rossa; quelli spenti sono
+  attenuati.
+- **Interruttori** Sì/No più compatti: acceso la pista è del colore d'accento.
+- I titoli delle sezioni del modulo (GENERALE, SERVER, …) sono in maiuscolo piccolo con un filo
+  che arriva al bordo.
+- **Piede** con i suggerimenti dei tasti sotto un filo sottile, alla stessa altezza in tutti i
+  pannelli.
+- Le barre di scorrimento (qui e in editor, risultati SQL e visualizzatore) hanno un pollice
+  sottile arrotondato col tono dei bordi, più largo e marcato con il mouse sopra.
+
+Tasti, ordine dei campi e testi sono quelli di sempre.
+
 ## Temi
 
 43 temi divisi in «Scuri» e «Chiari» (fra questi Darcula, in stile IntelliJ), scelti da un menu

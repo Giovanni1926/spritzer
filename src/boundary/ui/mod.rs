@@ -18,6 +18,7 @@ pub mod text_finder;
 pub mod tooltip;
 pub mod usage_panel;
 pub mod welcome;
+pub mod widgets;
 
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::geom::Color;

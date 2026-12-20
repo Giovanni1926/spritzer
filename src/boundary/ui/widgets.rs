@@ -1,0 +1,192 @@
+//! Controlli dei pannelli interni con lo stile condiviso (src/entity/style.rs, studio in
+//! docs/studi/STUDIO-ESTETICA.md sezione 4): campi, pulsanti, interruttori, elenchi a discesa,
+//! titolo e piede dei pannelli, schede a pillola, righe degli elenchi, etichette di sezione.
+//! Impostazioni, SQL, SSH, consumo, scorciatoie e coda delle indicizzazioni li disegnano tutti
+//! da qui, così l'app ha un solo linguaggio visivo.
+
+use crate::boundary::platform::gfx::{Color, Draw, hex};
+use crate::entity::geom::Rect;
+use crate::entity::style::{self, Tones};
+use crate::entity::theme::{Theme, mix};
+
+/// Aspetto di un pulsante.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    Normal,
+    /// Azione principale (fondo `accent`, testo `onAccent` Semibold).
+    Primary,
+    /// Azione distruttiva (testo rosso).
+    Danger,
+}
+
+/// Stato di un campo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FieldLook {
+    pub focused: bool,
+    pub hover: bool,
+    pub error: bool,
+}
+
+/// Riquadro di un campo di testo o di un elenco a discesa: raggio 4, fondo `pane`, bordo
+/// `borderStrong`; con il focus bordo `accent` più un anello di 1 DIP `accent`; con un errore
+/// bordo `err`.
+pub fn field_box(d: &mut Draw, t: &Theme, r: Rect, look: FieldLook) {
+    let o = style::tones(t);
+    let rad = style::RADIUS_CONTROL;
+    d.fill_round(r.x, r.y, r.w, r.h, rad, hex(o.pane));
+    let border = if look.error {
+        t.err
+    } else if look.focused {
+        t.accent
+    } else if look.hover {
+        mix(o.border_strong, t.fg, 0.25)
+    } else {
+        o.border_strong
+    };
+    d.outline_round(r.x, r.y, r.w, r.h, rad, hex(border), 1.0);
+    if look.focused || look.error {
+        ring(d, r, rad, hex(border));
+    }
+}
+
+/// Anello di 1 DIP attorno al riquadro `r` (fuori dal suo bordo).
+fn ring(d: &mut Draw, r: Rect, radius: f32, c: Color) {
+    let g = style::focus_ring(r);
+    d.outline_round(g.x, g.y, g.w, g.h, radius + style::FOCUS_RING_W, c, style::FOCUS_RING_W);
+}
+
+/// `ChevronDown` da 10 DIP centrato nella zona `r` (elenchi a discesa).
+pub fn chevron(d: &mut Draw, r: Rect, c: Color) {
+    d.glyph(style::GLYPH_CHEVRON_DOWN, r.x, r.y, r.w, r.h, style::CHEVRON_SIZE, c);
+}
+
+/// Pulsante con hover e focus: alto quanto `r`, raggio 4, bordo `borderStrong`.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_button(d: &mut Draw, t: &Theme, r: Rect, label: &str, style: Style, enabled: bool, hover: bool, focused: bool) {
+    let o = style::tones(t);
+    let rad = style::RADIUS_CONTROL;
+    let (bg, border, fg, semibold) = match style {
+        Style::Primary if enabled => (if hover { mix(t.accent, o.on_accent, 0.12) } else { t.accent }, t.accent, o.on_accent, true),
+        Style::Danger if enabled => (if hover { mix(o.raised, t.err, 0.18) } else { o.raised }, o.border_strong, t.err, false),
+        _ if enabled => (if hover { o.hover_raised } else { o.raised }, o.border_strong, t.fg, false),
+        _ => (o.raised, o.border, o.disabled, false),
+    };
+    d.fill_round(r.x, r.y, r.w, r.h, rad, hex(bg));
+    d.outline_round(r.x, r.y, r.w, r.h, rad, hex(if focused { t.accent } else { border }), 1.0);
+    if focused {
+        ring(d, r, rad, hex(t.accent));
+    }
+    let size = style::FONT_BODY;
+    let lw = d.r.ui_text_width_as(label, size, semibold);
+    let ty = style::center_y(r.y, r.h, 18.0);
+    d.ui_text_as(label, r.x + ((r.w - lw) / 2.0).max(4.0), ty, r.w - 4.0, 20.0, hex(fg), size, semibold);
+}
+
+/// Interruttore 36×18 con il pista in (`x`, `y`): spento pista `selected` e pomello `muted`,
+/// acceso pista `accent` e pomello `onAccent`. Il focus è un anello `accent`, l'hover uno
+/// `borderStrong`.
+pub fn switch(d: &mut Draw, t: &Theme, x: f32, y: f32, on: bool, focused: bool, hover: bool) {
+    let o = style::tones(t);
+    let (w, h) = (style::SWITCH_W, style::SWITCH_H);
+    d.fill_round(x, y, w, h, h / 2.0, hex(if on { t.accent } else { o.selected }));
+    let k = style::switch_knob(x, y, on);
+    d.fill_round(k.x, k.y, k.w, k.h, k.h / 2.0, hex(if on { o.on_accent } else { t.muted }));
+    if focused || hover {
+        let g = 2.0;
+        d.outline_round(x - g, y - g, w + 2.0 * g, h + 2.0 * g, h / 2.0 + g, hex(if focused { t.accent } else { o.border_strong }), 1.0);
+    }
+}
+
+/// Fascia del titolo di un pannello `r`: titolo a 20 DIP dal bordo, 14 DIP Semibold, centrato
+/// nei 48 DIP, filo `border` sotto lungo tutto il pannello. `w` è lo spazio per il titolo.
+pub fn panel_title(d: &mut Draw, t: &Theme, r: Rect, title: &str, w: f32) {
+    let o = style::tones(t);
+    let h = style::PANEL_TITLE_H;
+    let y = style::center_y(r.y, h, 20.0);
+    d.ui_text_as(title, r.x + style::PANEL_PAD_TITLE, y, w, 22.0, hex(t.fg), style::FONT_TITLE, true);
+    d.fill(r.x + 1.0, r.y + h - 1.0, (r.w - 2.0).max(0.0), 1.0, hex(o.border));
+}
+
+/// «✕» di chiusura centrata nella zona `r`; sotto il mouse fondo `hoverRaised` arrotondato.
+pub fn close_button(d: &mut Draw, t: &Theme, r: Rect, hover: bool) {
+    if hover {
+        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(style::tones(t).hover_raised));
+    }
+    let gw = d.r.ui_text_width("✕");
+    d.icon("✕", r.x + (r.w - gw) / 2.0, style::center_y(r.y, r.h, 18.0), gw + 2.0, 20.0, hex(if hover { t.fg } else { t.muted }));
+}
+
+/// Filo `border` sopra il piede alto `foot_h` del pannello `r`.
+pub fn panel_footer(d: &mut Draw, t: &Theme, r: Rect, foot_h: f32) {
+    d.fill(r.x + 1.0, r.y + r.h - foot_h, (r.w - 2.0).max(0.0), 1.0, hex(style::tones(t).border));
+}
+
+/// Scheda a pillola (schede delle impostazioni): raggio 6, `selected` l'attiva, `hoverRaised`
+/// sotto il mouse; testo `fg` sull'attiva e `muted` sulle altre.
+pub fn pill_tab(d: &mut Draw, t: &Theme, r: Rect, label: &str, active: bool, hover: bool) {
+    let o = style::tones(t);
+    if active || hover {
+        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_POPUP, hex(if active { o.selected } else { o.hover_raised }));
+    }
+    let lw = d.r.ui_text_width(label);
+    d.ui_text(label, r.x + ((r.w - lw) / 2.0).max(4.0), style::center_y(r.y, r.h, 18.0), r.w, 20.0, hex(if active { t.fg } else { t.muted }));
+}
+
+/// Fondo di una riga d'elenco: raggio 4; selezionata `selected` con la barretta d'accento da
+/// 2 DIP (`muted` se l'elenco non ha la tastiera), sotto il mouse `hoverRaised`.
+pub fn list_row(d: &mut Draw, t: &Theme, r: Rect, sel: bool, focused: bool, hover: bool) {
+    let o = style::tones(t);
+    if sel {
+        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.selected));
+        let a = style::list_accent(r);
+        d.fill_round(a.x, a.y, a.w, a.h, a.w / 2.0, hex(if focused { t.accent } else { t.muted }));
+    } else if hover {
+        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_raised));
+    }
+}
+
+/// Etichetta di sezione: 11 DIP Semibold maiuscola (dopo la traduzione).
+#[allow(clippy::too_many_arguments)]
+pub fn section_label(d: &mut Draw, text: &str, x: f32, y: f32, w: f32, h: f32, c: Color) -> f32 {
+    let up = crate::entity::i18n::tr_str(text).to_uppercase();
+    d.ui_text_as(&up, x, y, w, h, c, style::FONT_SMALL, true);
+    d.r.ui_text_width_as(&up, style::FONT_SMALL, true)
+}
+
+/// Pulsante di una barra degli strumenti (SQL, sessioni): raggio 4, sotto il mouse fondo
+/// `hoverChrome`, con `outline` il bordo `borderStrong`. Il testo lo disegna il chiamante.
+pub fn tool_frame(d: &mut Draw, t: &Theme, r: Rect, hover: bool, outline: bool) {
+    let o = style::tones(t);
+    let rad = style::RADIUS_CONTROL;
+    if hover {
+        d.fill_round(r.x, r.y, r.w, r.h, rad, hex(o.hover_chrome));
+    }
+    if outline {
+        d.outline_round(r.x, r.y, r.w, r.h, rad, hex(o.border_strong), 1.0);
+    }
+}
+
+/// Pulsante a interruttore di una barra (risorse del database, sessioni, pillole dei filtri):
+/// raggio 4; acceso fondo `accentSoft` e bordo `accent`, sotto il mouse `hoverChrome`, altrimenti
+/// solo il bordo `borderStrong` (`border` se spento).
+pub fn toggle_frame(d: &mut Draw, t: &Theme, r: Rect, active: bool, hover: bool, enabled: bool) {
+    let o = style::tones(t);
+    let rad = style::RADIUS_CONTROL;
+    if active {
+        d.fill_round(r.x, r.y, r.w, r.h, rad, hex(o.accent_soft));
+    } else if hover {
+        d.fill_round(r.x, r.y, r.w, r.h, rad, hex(o.hover_chrome));
+    }
+    let border = if active { t.accent } else if enabled { o.border_strong } else { o.border };
+    d.outline_round(r.x, r.y, r.w, r.h, rad, hex(border), 1.0);
+}
+
+/// Filo di separazione `border` (orizzontale o verticale).
+pub fn rule(d: &mut Draw, t: &Theme, x: f32, y: f32, w: f32, h: f32) {
+    d.fill(x, y, w, h, hex(style::tones(t).border));
+}
+
+/// Toni del tema (scorciatoia per i pannelli che disegnano altro a mano).
+pub fn tones(t: &Theme) -> Tones {
+    style::tones(t)
+}

@@ -35,6 +35,7 @@ use crate::entity::layout::Rect;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::cli::statusline::{Spend, StatusLine};
 use crate::entity::theme::Theme;
+use {super::widgets, crate::entity::style};
 use crate::boundary::system::usage::{self, Limit, MsgUsage, Tail, fmt_reset, fmt_tokens, fmt_usd};
 use serde_json::Value;
 use std::cell::Cell;
@@ -1534,8 +1535,8 @@ pub fn rows(report: Option<&Report>, claude_plan: &str, codex_plan: &str, now: i
 // ---------- disegno ----------
 
 const PANEL_W: f32 = 700.0;
-const HEAD_H: f32 = 50.0;
-const FOOT_H: f32 = 34.0;
+const HEAD_H: f32 = style::PANEL_TITLE_H;
+const FOOT_H: f32 = style::PANEL_FOOTER_H;
 
 /// Pannello centrato, alto quanto il contenuto (al massimo la finestra meno un margine).
 pub fn panel_rect(client_w: f32, client_h: f32, content_h: f32) -> Rect {
@@ -1557,12 +1558,11 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
     super::veil(d, t, client_w, client_h, 0.6);
     d.fill(r.x, r.y, r.w, r.h, hex(t.mantle));
     d.outline(r.x, r.y, r.w, r.h, hex(t.surface), 1.0);
-    d.ui_text("Consumo agenti", r.x + 20.0, r.y + 16.0, r.w - 80.0, 24.0, hex(t.fg));
-    d.icon("✕", r.x + r.w - 32.0, r.y + 16.0, 20.0, 24.0, hex(t.muted));
-    d.fill(r.x + 20.0, r.y + 44.0, r.w - 40.0, 1.0, hex(t.surface));
+    widgets::panel_title(d, t, r, "Consumo agenti", r.w - 80.0);
+    widgets::close_button(d, t, Rect::new(r.x + r.w - 40.0, style::center_y(r.y, HEAD_H, 30.0), 30.0, 30.0), false);
 
     let (top, bottom) = (r.y + HEAD_H, r.y + r.h - FOOT_H);
-    let (x, w) = (r.x + 20.0, r.w - 40.0);
+    let (x, w) = (r.x + style::PANEL_PAD_CONTENT, r.w - 2.0 * style::PANEL_PAD_CONTENT);
     d.push_clip(r.x, top, r.w, (bottom - top).max(0.0));
     let mut y = top - v.scroll;
     for row in &v.rows {
@@ -1573,28 +1573,27 @@ pub fn draw(d: &mut Draw, t: &Theme, v: &View, client_w: f32, client_h: f32) {
         y += lh;
     }
     d.pop_clip();
-    // Barretta di scorrimento.
+    // Barretta di scorrimento condivisa (scrollbar.rs), titolo e piede di widgets.rs.
     let visible = bottom - top;
-    if v.content > visible && visible > 0.0 {
-        let th = (visible * visible / v.content).max(20.0);
-        let ty = top + (visible - th) * (v.scroll / (v.content - visible)).clamp(0.0, 1.0);
-        d.fill(r.x + r.w - 8.0, ty, 3.0, th, hex(t.muted));
+    if let Some(bar) = super::scrollbar::Bar::new(true, Rect::new(r.x + r.w - 10.0, top, 10.0, visible), visible, v.content - visible, v.scroll) {
+        bar.draw(d, t, None);
     }
-    d.fill(r.x + 20.0, bottom, r.w - 40.0, 1.0, hex(t.surface));
-    d.ui_text("↑↓ PgSu/PgGiù rotella scorri · Esc chiudi · Ctrl+B u riapre · aggiornato ogni 5 s", x, bottom + 8.0, w, 18.0, hex(t.muted));
+    widgets::panel_footer(d, t, r, FOOT_H);
+    let hint = "↑↓ PgSu/PgGiù rotella scorri · Esc chiudi · Ctrl+B u riapre · aggiornato ogni 5 s";
+    d.ui_text(hint, r.x + style::PANEL_PAD_TITLE, style::center_y(bottom, FOOT_H, 18.0), r.w - 2.0 * style::PANEL_PAD_TITLE, 18.0, hex(t.muted));
 }
 
 fn draw_row(d: &mut Draw, t: &Theme, row: &Row, x: f32, y: f32, w: f32, lh: f32) {
     match row {
         Row::Header(s) => {
-            d.ui_text(s, x, y + 8.0, w, lh, hex(t.accent));
+            widgets::section_label(d, s, x, y + 10.0, w, lh, hex(t.accent));
         }
         Row::Bar { label, frac, text } => {
             d.ui_text(label, x, y, 170.0, lh, hex(t.muted));
             let (bx, by, bw) = (x + 174.0, y + 6.0, 110.0);
-            d.fill(bx, by, bw, 6.0, hex(t.surface));
+            d.fill_round(bx, by, bw, 6.0, 3.0, hex(style::tones(t).selected));
             let c = usage::level_color(t, *frac);
-            d.fill(bx, by, bw * frac, 6.0, hex(c));
+            d.fill_round(bx, by, if *frac > 0.0 { (bw * frac).max(6.0) } else { 0.0 }, 6.0, 3.0, hex(c));
             d.ui_text(text, bx + bw + 10.0, y, w - 174.0 - bw - 10.0, lh, hex(if *frac >= 0.8 { c } else { t.fg }));
         }
         Row::Kv(k, val) => {
