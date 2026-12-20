@@ -235,13 +235,14 @@ impl<K: Clone + Eq + Hash> OpenSet<K> {
         }
     }
 
-    /// Fa avanzare le tracce; toglie quelle arrivate in fondo.
+    /// Fa avanzare le tracce; restano nell'insieme anche finite, finché la superficie è aperta
+    /// (le toglie [`OpenSet::sync`] quando si chiude): così l'apertura stabile non riparte a
+    /// ogni ridisegno. Restituisce `true` se almeno una traccia sta ancora animando.
     pub fn advance(&mut self, dt_ms: f32) -> bool {
         for t in self.tracks.values_mut() {
             t.advance(dt_ms);
         }
-        self.tracks.retain(|_, t| !t.done());
-        !self.tracks.is_empty()
+        self.running()
     }
 
     /// Effetto della superficie `k`: dal progresso della sua traccia, o [`OpenFx::NONE`] se è
@@ -265,9 +266,12 @@ impl<K: Clone + Eq + Hash> OpenSet<K> {
         self.tracks.values().any(Track::running)
     }
 
-    /// Salta tutte le aperture all'ultimo fotogramma.
+    /// Salta tutte le aperture all'ultimo fotogramma, senza toglierle dall'insieme: un
+    /// ridisegno con la superficie ancora aperta non le fa ripartire.
     pub fn finish_all(&mut self) {
-        self.tracks.clear();
+        for t in self.tracks.values_mut() {
+            t.finish();
+        }
     }
 }
 
@@ -527,13 +531,23 @@ mod tests {
         // Un secondo sync della stessa superficie non la fa ripartire.
         set.sync(&[(K::Menu, true)], true);
         assert_eq!(set.fx(&K::Menu, true).alpha, 0.875);
-        // Arrivata in fondo: la traccia esce e il timer si spegne.
+        // Arrivata in fondo: il timer si spegne e un nuovo sync con la superficie ancora
+        // aperta non la fa ripartire (regressione: gli overlay lampeggiavano a ogni frame).
         assert!(!set.advance(60.0));
         assert!(!set.running());
         assert_eq!(set.fx(&K::Menu, true), OpenFx::NONE);
-        // Chiusura istantanea: sparisce senza dissolvenza.
+        for _ in 0..5 {
+            set.sync(&[(K::Menu, true)], true);
+            assert!(!set.running(), "superficie stabile: nessuna nuova animazione");
+            assert_eq!(set.fx(&K::Menu, true), OpenFx::NONE);
+        }
+        assert!(!set.advance(16.0));
+        // Chiusura istantanea: sparisce senza dissolvenza; riaprendola riparte da zero.
+        set.sync(&[(K::Menu, false)], true);
+        assert!(!set.running());
+        assert_eq!(set.fx(&K::Menu, true), OpenFx::NONE);
         set.sync(&[(K::Menu, true)], true);
-        assert!(set.running());
+        assert!(set.running(), "riapertura: il timer riparte");
         set.sync(&[(K::Menu, false)], true);
         assert!(!set.running());
         assert_eq!(set.fx(&K::Menu, true), OpenFx::NONE);
@@ -545,6 +559,10 @@ mod tests {
         set.sync(&[(K::Menu, true)], true);
         assert_eq!(set.fx_dir(&K::Menu, true), OpenFx::from_progress(0.0, true));
         set.finish_all();
+        assert!(!set.running());
+        assert_eq!(set.fx(&K::Menu, true), OpenFx::NONE);
+        // Dopo finish_all una superficie ancora aperta non riparte.
+        set.sync(&[(K::Menu, true)], true);
         assert!(!set.running());
         assert_eq!(set.fx(&K::Menu, true), OpenFx::NONE);
     }
