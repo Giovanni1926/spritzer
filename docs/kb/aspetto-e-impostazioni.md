@@ -80,18 +80,36 @@ tema; menu, popup, conferme e browser di debug seguono il tema.
 
 Ogni tema dà alle zone della finestra toni distinti, ricavati dai suoi colori:
 
-- colonna sinistra (WORKSPACE, FILE, SESSIONI), colonna AGENTI con MODIFICHE, barra delle tab,
+- colonna sinistra (Workspace, File, Sessioni), colonna Agenti con Modifiche, barra delle tab,
   barra di stato e barre dell'editor hanno il tono delle barre;
 - terminali, editor e intestazioni dei pane hanno il tono del pane; l'intestazione del pane
   attivo è più marcata, con il filo d'accento sotto;
 - lo spazio fra i pane e il divisore fra i due gruppi dell'editor hanno il tono di fondo della
   finestra;
-- le tab dei terminali in pagina hanno il tono del pane, quella attiva il tono della selezione,
-  quelle in background il tono della barra con un bordo.
+- le tab dei terminali e quelle dei file hanno lo stesso aspetto: la tab attiva è una pillola
+  arrotondata col tono della selezione e un trattino d'accento in basso, quella sotto il mouse si
+  schiarisce, le altre non hanno fondo (testo attenuato, più tenue ancora per i terminali in
+  background).
 
 Le colonne e le barre si separano dall'area dei pane con un filo sottile neutro, più tenue delle
 righe di prima. Nei temi in cui barre e pane hanno quasi lo stesso colore (Ayu Dark) è il filo a
 staccarle.
+
+Tipografia e spaziature della struttura:
+
+- i titoli di sezione delle colonne (Workspace, File · cartella, Sessioni, Agenti, Modifiche ·
+  branch) sono in grassetto leggero (Segoe UI Semibold 11), scritti come sono e non più in
+  maiuscolo, con un tono a metà fra il testo attenuato e quello normale; il nome della cartella
+  nel titolo File resta com'è sul disco;
+- le righe selezionate o sotto il mouse dell'albero, delle sessioni, delle modifiche e degli
+  agenti sono riquadri arrotondati rientrati dai bordi della colonna; l'agente selezionato e i
+  suoi subagent aperti stanno in un unico riquadro; il file aperto ha in più un trattino d'accento
+  a sinistra;
+- il selettore del workspace è un riquadro arrotondato con il nome in grassetto leggero;
+- la riga sotto ogni agente (programma, workspace, cartella) è in testo secondario più piccolo;
+- i pallini di stato nelle colonne e nelle tab sono cerchi;
+- la barra di stato è alta 24 px (prima 22), con il testo centrato e un margine di 12 a sinistra;
+  le altre altezze (righe dell'albero, degli agenti, delle sezioni) sono quelle di prima.
 
 ## Lingua
 
@@ -104,7 +122,8 @@ tradotta, compresi browser, overlay delle annotazioni e messaggi di `spritzer st
   monospazio.
 - «Testo dell'editor» (`editor_zoom`, 50–300%).
 - «Icone dell'interfaccia» (`icon_scale`, 80–150%): le zone cliccabili non cambiano.
-- «Testo degli explorer» (`explorer_text_scale`, 80–150%): albero, git, AGENTI, SESSIONI.
+- «Testo degli explorer» (`explorer_text_scale`, 80–150%): albero, git, Agenti, Sessioni
+  (anche i titoli di sezione e le sottorighe degli agenti).
 
 ## Interfaccia
 

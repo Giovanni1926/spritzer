@@ -20,6 +20,7 @@ use crate::boundary::ui::env_popover;
 use crate::boundary::ui::header::{self, HeaderBtn};
 use crate::boundary::ui::launcher::Launcher;
 use crate::boundary::ui::menu::OpenMenu;
+use crate::boundary::ui::structure;
 use crate::control::workspace::{self, SidebarState};
 use crate::entity::agent_env::AgentEnv;
 use crate::entity::chrome::tab_close_rect;
@@ -53,6 +54,8 @@ struct TabsView {
     focus: PaneId,
     parked_now: Vec<PaneId>,
     tab_close_hover: Option<PaneId>,
+    /// Tab sotto il mouse (fondo `hover_chrome`).
+    tab_hover: Option<PaneId>,
     /// Tab in background su cui si rilascerebbe il terminale trascinato per l'intestazione.
     swap_tab: Option<PaneId>,
     client_w: f32,
@@ -172,7 +175,7 @@ impl App {
         let mut panes_view = self.panes_view();
         let left = self.left_column_view();
         let swap_tab = self.pane_drag.as_ref().filter(|d| d.active).and_then(|d| d.target).and_then(pane_drag::DropTarget::tab);
-        let tabs = TabsView { tab_bar: self.tab_bar(), focus: panes_view.focus, parked_now: self.tabs[self.active].parked.clone(), tab_close_hover: self.tab_close_hover, swap_tab, client_w };
+        let tabs = TabsView { tab_bar: self.tab_bar(), focus: panes_view.focus, parked_now: self.tabs[self.active].parked.clone(), tab_close_hover: self.tab_close_hover, tab_hover: self.tab_hover, swap_tab, client_w };
         let agents = self.agents_view(self.pane_slot(), client_w);
         let status = self.status_line();
         let left_edge_hi = if self.left_drag || self.left_edge_hover { self.left_edge() } else { None };
@@ -456,20 +459,20 @@ fn env_view<'a>(e: &'a AgentEnv, dup_common: &'a [String], dup_profile: &'a [Str
 fn draw_left_column(d: &mut Draw, t: &Theme, v: &LeftColumn) {
     let &LeftColumn { ws_label, ws_letter, sidebar, ws_add_hover, ref ws_name, ws_dot, .. } = v;
     let o = tones(t);
-    // Riga «WORKSPACE» con il pulsante «/»; in compressa resta la striscia col ».
+    // Riga «Workspace» con il pulsante «/»; in compressa resta la striscia col ».
     if ws_label.w > 0.0 {
         d.fill(ws_label.x, ws_label.y, ws_label.w, ws_label.h, hex(o.chrome));
-        d.fill(ws_label.x, ws_label.y + ws_label.h - 1.0, ws_label.w, 1.0, hex(o.border));
         if sidebar.collapsed {
             let g = "»";
             let gw = d.r.ui_text_width(g);
             d.icon(g, (ws_label.w - gw) / 2.0, ws_label.y + 6.0, ws_label.w, 20.0, hex(t.muted));
         } else {
-            d.ui_text(crate::entity::i18n::tr("WORKSPACE"), ws_label.x + 12.0, ws_label.y + 6.0, ws_label.w - 44.0 - WS_BTN_W, 20.0, hex(t.muted));
+            // Etichetta di sezione: Semibold 11, senza maiuscolo forzato (src/boundary/ui/structure.rs).
+            structure::section_label(d, t, crate::entity::i18n::tr("Workspace"), ws_label.x + style::COLUMN_PAD_X, ws_label.y, ws_label.w - 44.0 - WS_BTN_W, ws_label.h, 1.0);
             // «+»: nuovo workspace (cartella, poi programma).
             let ax = ws_label.x + ws_label.w - 30.0 - WS_BTN_W;
             if ws_add_hover {
-                d.fill(ax, ws_label.y + 3.0, WS_BTN_W, ws_label.h - 7.0, hex(t.surface));
+                d.fill_round(ax, ws_label.y + 3.0, WS_BTN_W, ws_label.h - 6.0, style::RADIUS_CONTROL, hex(o.hover_chrome));
             }
             d.icon("+", ax + 7.0, ws_label.y + 4.0, WS_BTN_W, 20.0, hex(if ws_add_hover { t.fg } else { t.muted }));
             d.icon("«", ws_label.x + ws_label.w - 24.0, ws_label.y + 4.0, ws_label.w, 20.0, hex(t.muted));
@@ -496,30 +499,30 @@ fn draw_ws_selector(d: &mut Draw, t: &Theme, v: &LeftColumn) {
     }
     let o = tones(t);
     d.fill(ws_sel.x, ws_sel.y, ws_sel.w, ws_sel.h, hex(o.chrome));
-    d.fill(ws_sel.x, ws_sel.y + ws_sel.h - 1.0, ws_sel.w, 1.0, hex(o.border));
-    if ws_sel_hover {
-        d.fill(ws_sel.x, ws_sel.y, ws_sel.w, ws_sel.h - 1.0, hex(o.hover_chrome));
-    }
+    // Riquadro arrotondato rientrato di 6 con fondo `hover_chrome` (`selected` sotto il mouse).
+    let b = style::ws_box(ws_sel);
+    d.fill_round(b.x, b.y, b.w, b.h, style::RADIUS_POPUP, hex(if ws_sel_hover { o.selected } else { o.hover_chrome }));
     d.icon("▾", ws_sel.x + 10.0, ws_sel.y + 8.0, 16.0, 20.0, hex(t.muted));
-    d.fill(ws_sel.x + 28.0, ws_sel.y + 14.0, 8.0, 8.0, ws_dot.unwrap_or(hex(t.muted)));
+    d.ellipse(ws_sel.x + 32.0, ws_sel.y + 18.0, style::DOT / 2.0, style::DOT / 2.0, ws_dot.unwrap_or(hex(t.muted)), None);
     // Con la «×» il testo si ferma prima del pulsante.
     let text_end = if ws_gear.w > 0.0 { ws_gear.x - 2.0 } else { ws_sel.x + ws_sel.w - if ws_closable { WS_BTN_W + 6.0 } else { 0.0 } };
     let name_max = (text_end - ws_sel.x - 52.0).max(40.0);
-    let name = workspace::fit_text(ws_name, name_max, |s: &str| d.r.ui_text_width(s));
-    let name_w = d.r.ui_text_width(&name);
+    // Nome del workspace in Semibold, come nel mockup.
+    let name = workspace::fit_text(ws_name, name_max, |s: &str| d.r.ui_text_width_sized(s, style::FONT_BODY, true));
+    let name_w = d.r.ui_text_width_sized(&name, style::FONT_BODY, true);
     d.push_clip(ws_sel.x, ws_sel.y, text_end - ws_sel.x - 1.0, ws_sel.h - 1.0);
-    d.ui_text(&name, ws_sel.x + 42.0, ws_sel.y + 8.0, name_max, 20.0, hex(if empty { t.muted } else { t.fg }));
+    d.ui_text_sized(&name, ws_sel.x + 42.0, ws_sel.y, name_max, ws_sel.h, hex(if empty { t.muted } else { t.fg }), style::FONT_BODY, true);
     let fx = ws_sel.x + 42.0 + name_w + 10.0;
     // Il percorso si accorcia con «…» all'inizio; se non ci sta nemmeno così, sparisce.
     let folder = workspace::fit_path(ws_folder, text_end - 10.0 - fx, |s: &str| d.r.ui_text_width(s));
     if fx + 24.0 < text_end - 10.0 && folder.chars().count() > 1 {
-        d.ui_text(&folder, fx, ws_sel.y + 9.0, text_end - 10.0 - fx, 18.0, hex(t.muted));
+        d.ui_text(&folder, fx, style::text_top(ws_sel.y, ws_sel.h), text_end - 10.0 - fx, 18.0, hex(t.muted));
     }
     d.pop_clip();
-    // Ingranaggio: impostazioni del workspace attivo.
+    // Ingranaggio: impostazioni del workspace attivo (hover `border`, visibile sul riquadro).
     if ws_gear.w > 0.0 {
         if ws_gear_hover {
-            d.fill(ws_gear.x, ws_sel.y + 6.0, WS_BTN_W, ws_sel.h - 13.0, hex(t.surface));
+            d.fill_round(ws_gear.x, ws_sel.y + 6.0, WS_BTN_W, ws_sel.h - 12.0, style::RADIUS_CONTROL, hex(o.border));
         }
         d.icon("⚙", ws_gear.x + 5.0, ws_sel.y + 8.0, WS_BTN_W, 20.0, hex(if ws_gear_hover { t.fg } else { t.muted }));
     }
@@ -527,7 +530,7 @@ fn draw_ws_selector(d: &mut Draw, t: &Theme, v: &LeftColumn) {
     if ws_closable {
         let cx = ws_sel.x + ws_sel.w - WS_BTN_W - 4.0;
         if ws_close_hover {
-            d.fill(cx, ws_sel.y + 6.0, WS_BTN_W, ws_sel.h - 13.0, hex(t.surface));
+            d.fill_round(cx, ws_sel.y + 6.0, WS_BTN_W - 2.0, ws_sel.h - 12.0, style::RADIUS_CONTROL, hex(o.border));
         }
         d.icon("×", cx + 7.0, ws_sel.y + 8.0, WS_BTN_W, 20.0, hex(if ws_close_hover { t.err } else { t.muted }));
     }
@@ -535,41 +538,33 @@ fn draw_ws_selector(d: &mut Draw, t: &Theme, v: &LeftColumn) {
 
 /// Barra delle tab: una tab per terminale del workspace attivo, «» N» e i pulsanti `+` e `▾`.
 fn draw_tab_bar(d: &mut Draw, t: &Theme, v: &TabsView, panes: &HashMap<PaneId, PaneState>) {
-    let TabsView { tab_bar, focus, parked_now, tab_close_hover, swap_tab, client_w } = v;
-    let (focus, tab_close_hover, swap_tab) = (*focus, *tab_close_hover, *swap_tab);
+    let TabsView { tab_bar, focus, parked_now, tab_close_hover, tab_hover, swap_tab, client_w } = v;
+    let (focus, tab_close_hover, tab_hover, swap_tab) = (*focus, *tab_close_hover, *tab_hover, *swap_tab);
     let o = tones(t);
     // Barra delle tab: livello `chrome`, come colonne e barra di stato.
     d.fill(0.0, 0.0, *client_w, TAB_H, hex(o.chrome));
 
-    // Una tab per terminale del workspace attivo; selezionata quella con il focus.
+    // Una tab per terminale del workspace attivo; selezionata quella con il focus. Stesso
+    // disegno delle tab dei documenti (src/boundary/ui/structure.rs): pillola `selected` con
+    // l'indicatore d'accento, `hover_chrome` sotto il mouse, testo `disabled` in background.
     for (id, label, r) in &tab_bar.tabs {
-        let sel = *id == focus;
-        // In background: fondo della barra con un filo, per distinguerla da quelle in pagina
-        // (che hanno il fondo dei pane).
-        let bg = parked_now.contains(id);
-        d.fill(r.x, r.y, r.w, r.h, hex(if sel { o.selected } else if bg { o.chrome } else { o.pane }));
-        if bg {
-            d.outline(r.x, r.y, r.w, r.h, hex(o.border_strong), 1.0);
-        }
-        if sel {
-            d.fill(r.x, r.y + r.h - 2.0, r.w, 2.0, hex(t.accent));
-        }
+        let look = style::TabLook::of(*id == focus, tab_hover == Some(*id), parked_now.contains(id));
+        let fg = structure::tab_face(d, t, &o, *r, look, true);
         // Pallino col colore dello stato dell'agente nel terminale.
         if let Some(c) = state_color(t, panes.get(id).and_then(|p| p.state.as_deref())) {
-            d.fill(r.x + 7.0, r.y + r.h / 2.0 - 3.0, 6.0, 6.0, c);
+            d.ellipse(r.x + 10.0, r.y + r.h / 2.0, style::TAB_DOT / 2.0, style::TAB_DOT / 2.0, c, None);
         }
-        let fg = if sel { hex(t.fg) } else { hex(t.muted) };
         let cr = tab_close_rect(*r);
         d.push_clip(r.x, r.y, (cr.x - r.x).max(0.0), r.h);
         // Segno del terminale: distingue queste tab da quelle dei documenti nel pannello
         // dell'editor (che hanno il segno del tipo di file).
         crate::boundary::ui::icons::terminal_glyph(d, r.x + 17.0, r.y + (r.h - 12.0) / 2.0, 12.0, fg.with_alpha(0.8));
-        d.ui_text(label, r.x + 33.0, r.y + 4.0, r.w - 33.0, r.h, fg);
+        d.ui_text(label, r.x + 33.0, style::text_top(r.y, r.h), r.w - 33.0, r.h, fg);
         d.pop_clip();
         // «×»: chiude il terminale (rossa sotto il puntatore).
         let over = tab_close_hover == Some(*id);
         if over {
-            d.fill(cr.x, cr.y + 4.0, cr.w, cr.h - 8.0, hex(o.canvas));
+            structure::tab_close_hover(d, &o, cr);
         }
         let gw = d.r.ui_text_width("×");
         d.icon("×", cr.x + (cr.w - gw) / 2.0, r.y + 4.0, cr.w, r.h, hex(if over { t.err } else { t.muted }));
@@ -580,8 +575,8 @@ fn draw_tab_bar(d: &mut Draw, t: &Theme, v: &TabsView, panes: &HashMap<PaneId, P
     }
     // Terminali che non ci stanno: pulsante del menu con tutti i terminali.
     if let Some((r, hidden)) = &tab_bar.more {
-        d.fill(r.x, r.y, r.w, r.h, hex(o.pane));
-        d.ui_text(&format!("» {hidden}"), r.x + 8.0, r.y + 4.0, r.w - 8.0, r.h, hex(t.fg));
+        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_chrome));
+        d.ui_text(&format!("» {hidden}"), r.x + 8.0, style::text_top(r.y, r.h), r.w - 8.0, r.h, hex(t.fg));
     }
     let end = tab_bar.end;
     d.icon("+", end + 10.0, 5.0, PLUS_W, TAB_H, hex(t.muted));
@@ -681,7 +676,7 @@ fn draw_status_bar(d: &mut Draw, t: &Theme, v: &StatusView, dragging: Option<(&[
     // Livello `chrome` con il filo `border` sopra, verso l'area dei pane.
     d.fill(0.0, y, 10000.0, STATUS_H, hex(o.chrome));
     d.fill(0.0, y, 10000.0, 1.0, hex(o.border));
-    d.ui_text(&v.status, 8.0, y + 3.0, 10000.0, STATUS_H, hex(t.fg));
+    d.ui_text(&v.status, style::STATUS_PAD_X, style::text_top(y, STATUS_H), 10000.0, STATUS_H, hex(t.fg));
     update_glue::draw(d, t, &v.update_badge);
     index_glue::draw(d, t, &v.index_badge);
     drop_glue::draw(d, t, &v.queue_view);

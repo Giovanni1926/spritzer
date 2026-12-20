@@ -7,7 +7,10 @@ resta per le aperture successive (`explorer` in `config.toml`). Per i file apert
 
 ## Albero
 
-- Cartelle espandibili; un file si apre al rilascio del click (trascinandolo non si apre).
+- In cima il titolo «File · <cartella>» in grassetto leggero, col nome della cartella com'è.
+- Cartelle espandibili; un file si apre al rilascio del click (trascinandolo non si apre). Il file
+  aperto, la riga selezionata e quella sotto il mouse sono riquadri arrotondati rientrati dai
+  bordi; il file aperto ha un trattino d'accento a sinistra.
 - Si aggiorna da solo quando file e cartelle cambiano fuori da Spritzer (agenti, terminali, altri
   programmi): rilegge solo le cartelle visibili, ignora `.git`, `target`, `node_modules`.
 - Pulsanti nell'intestazione: espandi tutto, comprimi tutto, mostra il file aperto nell'albero
@@ -73,7 +76,7 @@ Menu del tasto destro su una riga; sul vuoto le voci valgono per la radice.
 
 - Nel pannello il branch corrente; nell'albero i file modificati, aggiunti, eliminati o non
   tracciati sono evidenziati.
-- Sezione MODIFICHE (colonna di destra) con i file toccati, stile `git status`: un click apre il
+- Sezione «Modifiche · branch» (colonna di destra) con i file toccati, stile `git status`: un click apre il
   diff in sola lettura (vedi [editor.md](editor.md#diff)); dall'albero il file si apre normale.
   Le cartelle non tracciate non sono una voce sola: compaiono uno per uno i file al loro interno
   (anche nelle sottocartelle), con il percorso relativo completo; i file e le cartelle ignorati da

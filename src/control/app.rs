@@ -94,12 +94,13 @@ const FS_TIMER: usize = 0x5F53;
 const FS_DELAY_MS: u32 = 250;
 /// Timer del lampeggio del cursore disegnato (src/boundary/ui/blink.rs).
 const BLINK_TIMER: usize = 0x5F42;
-const STATUS_H: f32 = 22.0;
+/// Barra di stato (24, src/entity/style.rs).
+const STATUS_H: f32 = crate::entity::style::STATUS_H;
 const TAB_H: f32 = 28.0;
-/// Altezza della riga «WORKSPACE» (etichetta e pulsante «/») in cima alla colonna sinistra.
-const WS_LABEL_H: f32 = 30.0;
+/// Altezza della riga «Workspace» (etichetta e pulsante «/») in cima alla colonna sinistra.
+const WS_LABEL_H: f32 = crate::entity::style::SECTION_H;
 /// Altezza del selettore del workspace (sotto l'etichetta).
-const WS_SEL_H: f32 = 36.0;
+const WS_SEL_H: f32 = crate::entity::style::WS_SEL_H;
 /// Larghezza dei pulsanti «+» (riga WORKSPACE) e «×» (selettore del workspace).
 const WS_BTN_W: f32 = 24.0;
 /// Caratteri al massimo nell'etichetta di una tab (nome del terminale).
@@ -180,6 +181,8 @@ struct App {
     header_hover: Option<(PaneId, HeaderBtn)>,
     /// «×» della tab di un terminale (barra in alto) sotto il puntatore.
     tab_close_hover: Option<PaneId>,
+    /// Tab di un terminale (barra in alto) sotto il puntatore.
+    tab_hover: Option<PaneId>,
     /// Mappa riga del popup → indice della tab (i segnaposto non compaiono).
     ws_picker_map: Vec<usize>,
     panes: HashMap<PaneId, PaneState>,
