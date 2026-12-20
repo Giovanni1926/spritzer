@@ -285,6 +285,30 @@ pub const GLYPH_CHEVRON_DOWN: char = '\u{E70D}';
 pub const CHEVRON_SIZE: f32 = 10.0;
 /// Larghezza della zona del ▾ a destra di un campo.
 pub const DROP_W: f32 = 26.0;
+/// Rientro sopra e sotto della pillola di una scheda nella sua fascia (viste SQL: sessioni).
+pub const TAB_PILL_INSET: f32 = 2.0;
+/// Rientro del testo dentro le celle delle griglie e delle intestazioni di colonna.
+pub const GRID_CELL_PAD: f32 = 6.0;
+/// Rientro della barretta d'accento sotto la scheda attiva delle sottoschede in fondo.
+pub const SUB_TAB_BAR_INSET: f32 = 8.0;
+
+/// Pillola di una scheda nella fascia `r` alta quanto la barra: stessa x e larghezza, rientrata
+/// di [`TAB_PILL_INSET`] sopra e sotto.
+pub fn tab_pill(r: Rect) -> Rect {
+    Rect::new(r.x, r.y + TAB_PILL_INSET, r.w, (r.h - 2.0 * TAB_PILL_INSET).max(0.0))
+}
+
+/// Barretta d'accento da [`LIST_ACCENT_W`] in fondo alla pillola `p` della sottoscheda attiva,
+/// rientrata di [`SUB_TAB_BAR_INSET`] ai lati.
+pub fn sub_tab_bar(p: Rect) -> Rect {
+    Rect::new(p.x + SUB_TAB_BAR_INSET, p.y + p.h - LIST_ACCENT_W, (p.w - 2.0 * SUB_TAB_BAR_INSET).max(0.0), LIST_ACCENT_W)
+}
+
+/// Separatore verticale `border` alla fine di una colonna d'intestazione alta `h` che comincia in
+/// `top` e finisce in `right`: rientrato di 4 sopra e sotto come nella griglia dei risultati.
+pub fn head_separator(right: f32, top: f32, h: f32) -> Rect {
+    Rect::new(right - 1.0, top + SP_4, 1.0, (h - 2.0 * SP_4).max(0.0))
+}
 
 /// Ordinata che centra in verticale un elemento alto `item_h` in una fascia alta `box_h` che
 /// comincia in `top`.
@@ -536,6 +560,19 @@ pub fn tones(t: &Theme) -> Tones {
 mod tests {
     use super::*;
     use crate::entity::theme::{THEMES, by_name, luminance};
+
+    #[test]
+    fn session_view_geometry() {
+        // Pillola nella fascia da 24 delle schede: 2 sopra e sotto.
+        assert_eq!(tab_pill(Rect::new(10.0, 100.0, 80.0, 24.0)), Rect::new(10.0, 102.0, 80.0, 20.0));
+        assert_eq!(tab_pill(Rect::new(0.0, 0.0, 10.0, 3.0)).h, 0.0);
+        // Barretta della sottoscheda attiva in fondo alla pillola, rientrata di 8.
+        assert_eq!(sub_tab_bar(Rect::new(10.0, 102.0, 80.0, 20.0)), Rect::new(18.0, 120.0, 64.0, 2.0));
+        assert_eq!(sub_tab_bar(Rect::new(0.0, 0.0, 10.0, 20.0)).w, 0.0);
+        // Separatore d'intestazione: 1 DIP prima del bordo destro, rientrato di 4.
+        assert_eq!(head_separator(100.0, 50.0, 22.0), Rect::new(99.0, 54.0, 1.0, 14.0));
+        assert_eq!(head_separator(100.0, 50.0, 6.0).h, 0.0);
+    }
 
     fn check(name: &str, what: &str, v: f64, min: f64) {
         assert!(v >= min, "{name}: {what} {v:.3} < {min}");
