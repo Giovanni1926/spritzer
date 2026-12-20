@@ -79,9 +79,14 @@ pub fn tree_arrow(d: &mut Draw, r: Rect, open: bool, size: f32, c: Color) {
 #[allow(clippy::too_many_arguments)]
 pub fn icon_button(d: &mut Draw, t: &Theme, r: Rect, code: char, size: Size, z: Zone, hover: bool, c: Color) {
     let pressed = hover && d.primary_down();
-    if let Some(bg) = glyph::button_fill(&style::tones(t), t.fg, z, hover, pressed) {
-        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(bg));
-    }
+    let o = style::tones(t);
+    let base = match z {
+        Zone::Chrome => o.hover_chrome,
+        Zone::Pane => o.hover_pane,
+        Zone::Raised => o.hover_raised,
+    };
+    let bg = if pressed { glyph::button_fill(&o, t.fg, z, true, true).unwrap_or(base) } else { base };
+    d.fill_hover(hover, r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(bg));
     icon(d, code, r, size, c);
 }
 
@@ -96,12 +101,21 @@ fn button_look(d: &mut Draw, t: &Theme, r: Rect, style: Style, enabled: bool, ho
     let o = style::tones(t);
     let rad = style::RADIUS_CONTROL;
     let (bg, border, fg, semibold) = match style {
-        Style::Primary if enabled => (if hover { mix(t.accent, o.on_accent, 0.12) } else { t.accent }, t.accent, o.on_accent, true),
-        Style::Danger if enabled => (if hover { mix(o.raised, t.err, 0.18) } else { o.raised }, o.border_strong, t.err, false),
-        _ if enabled => (if hover { o.hover_raised } else { o.raised }, o.border_strong, t.fg, false),
+        Style::Primary if enabled => (t.accent, t.accent, o.on_accent, true),
+        Style::Danger if enabled => (o.raised, o.border_strong, t.err, false),
+        _ if enabled => (o.raised, o.border_strong, t.fg, false),
         _ => (o.raised, o.border, o.disabled, false),
     };
     d.fill_round(r.x, r.y, r.w, r.h, rad, hex(bg));
+    if enabled {
+        // Hover in dissolvenza (#104): tinta sovrapposta al fondo base.
+        let tint = match style {
+            Style::Primary => hex(o.on_accent).with_alpha(0.12),
+            Style::Danger => hex(t.err).with_alpha(0.18),
+            Style::Normal => hex(o.hover_raised),
+        };
+        d.fill_hover(hover, r.x, r.y, r.w, r.h, rad, tint);
+    }
     d.outline_round(r.x, r.y, r.w, r.h, rad, hex(if focused { t.accent } else { border }), 1.0);
     if focused {
         ring(d, r, rad, hex(t.accent));
@@ -188,8 +202,10 @@ pub fn panel_footer(d: &mut Draw, t: &Theme, r: Rect, foot_h: f32) {
 /// sotto il mouse; testo `fg` sull'attiva e `muted` sulle altre.
 pub fn pill_tab(d: &mut Draw, t: &Theme, r: Rect, label: &str, active: bool, hover: bool) {
     let o = style::tones(t);
-    if active || hover {
-        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_POPUP, hex(if active { o.selected } else { o.hover_raised }));
+    if active {
+        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_POPUP, hex(o.selected));
+    } else {
+        d.fill_hover(hover, r.x, r.y, r.w, r.h, style::RADIUS_POPUP, hex(o.hover_raised));
     }
     let lw = d.r.ui_text_width(label);
     d.ui_text(label, r.x + ((r.w - lw) / 2.0).max(4.0), style::center_y(r.y, r.h, 18.0), r.w, 20.0, hex(if active { t.fg } else { t.muted }));
@@ -200,11 +216,12 @@ pub fn pill_tab(d: &mut Draw, t: &Theme, r: Rect, label: &str, active: bool, hov
 pub fn list_row(d: &mut Draw, t: &Theme, r: Rect, sel: bool, focused: bool, hover: bool) {
     let o = style::tones(t);
     if sel {
+        d.fill_hover(false, r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_raised));
         d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.selected));
         let a = style::list_accent(r);
         d.fill_round(a.x, a.y, a.w, a.h, a.w / 2.0, hex(if focused { t.accent } else { t.muted }));
-    } else if hover {
-        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_raised));
+    } else {
+        d.fill_hover(hover, r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(o.hover_raised));
     }
 }
 
@@ -221,9 +238,7 @@ pub fn section_label(d: &mut Draw, text: &str, x: f32, y: f32, w: f32, h: f32, c
 pub fn tool_frame(d: &mut Draw, t: &Theme, r: Rect, hover: bool, outline: bool) {
     let o = style::tones(t);
     let rad = style::RADIUS_CONTROL;
-    if hover {
-        d.fill_round(r.x, r.y, r.w, r.h, rad, hex(o.hover_chrome));
-    }
+    d.fill_hover(hover, r.x, r.y, r.w, r.h, rad, hex(o.hover_chrome));
     if outline {
         d.outline_round(r.x, r.y, r.w, r.h, rad, hex(o.border_strong), 1.0);
     }
@@ -236,9 +251,10 @@ pub fn toggle_frame(d: &mut Draw, t: &Theme, r: Rect, active: bool, hover: bool,
     let o = style::tones(t);
     let rad = style::RADIUS_CONTROL;
     if active {
+        d.fill_hover(false, r.x, r.y, r.w, r.h, rad, hex(o.hover_chrome));
         d.fill_round(r.x, r.y, r.w, r.h, rad, hex(o.accent_soft));
-    } else if hover {
-        d.fill_round(r.x, r.y, r.w, r.h, rad, hex(o.hover_chrome));
+    } else {
+        d.fill_hover(hover, r.x, r.y, r.w, r.h, rad, hex(o.hover_chrome));
     }
     let border = if active { t.accent } else if enabled { o.border_strong } else { o.border };
     d.outline_round(r.x, r.y, r.w, r.h, rad, hex(border), 1.0);
@@ -264,7 +280,9 @@ pub fn shadow(d: &mut Draw, t: &Theme, r: Rect, s: style::Surface) {
 /// le modali.
 pub fn veil(d: &mut Draw, t: &Theme, w: f32, h: f32) {
     let o = style::tones(t);
-    d.fill(0.0, 0.0, w, h, hex(o.veil).with_alpha(o.veil_alpha));
+    // Un margine attorno alla finestra: durante l'apertura il velo è scostato di 4 DIP come il
+    // pannello (#104) e non deve lasciare scoperto il bordo.
+    d.fill(-40.0, -40.0, w + 80.0, h + 80.0, hex(o.veil).with_alpha(o.veil_alpha));
 }
 
 /// Riquadro di un popup o di una modale: ombra, fondo `raised` arrotondato e bordo

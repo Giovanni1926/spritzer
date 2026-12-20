@@ -1908,7 +1908,7 @@ impl Explorer {
             // Stesso disegno delle tab dei terminali: pillola e indicatore d'accento in basso;
             // nel gruppo non attivo del pannello diviso l'indicatore è spento.
             let look = crate::entity::style::TabLook::of(sel, hov, false);
-            let fg = crate::boundary::ui::structure::tab_face(d, t, &o, *r, look, !self.drawing_other);
+            let fg = crate::boundary::ui::structure::tab_face(d, t, &o, *r, look, !self.drawing_other, None);
             let glyph = crate::boundary::ui::icons::doc_glyph_color(info.icon, t);
             crate::boundary::ui::icons::doc_glyph(d, info.icon, r.x + 8.0, r.y + (r.h - 14.0) / 2.0, 14.0, hex(glyph).with_alpha(if sel { 1.0 } else { 0.75 }));
             let cr = tab_close_rect(*r);
@@ -3749,6 +3749,9 @@ impl Explorer {
                 continue;
             }
             let drop_hi = drop_target.is_some_and(|dt| dt == e.path.as_path());
+            let selected = open.as_ref() == Some(&e.path) || (self.tree_focus && self.tree.is_selected(&e.path));
+            // Hover in dissolvenza: va chiamato a ogni frame per questa riga (#104).
+            crate::boundary::ui::structure::row_hover(d, t, c.x, c.w, y, row_h(), hovered_row == Some(row) && !drop_hi && !selected);
             if drop_hi {
                 d.fill(c.x + 1.0, y, c.w - 1.0, row_h(), hex(t.accent).with_alpha(0.25));
                 d.outline(c.x + 1.0, y, c.w - 2.0, row_h(), hex(t.accent), 1.0);
@@ -3757,8 +3760,6 @@ impl Explorer {
                 crate::boundary::ui::structure::row_selected(d, t, c.x, c.w, y, row_h(), true);
             } else if self.tree_focus && self.tree.is_selected(&e.path) {
                 crate::boundary::ui::structure::row_selected(d, t, c.x, c.w, y, row_h(), false);
-            } else if hovered_row == Some(row) {
-                crate::boundary::ui::structure::row_hover(d, t, c.x, c.w, y, row_h());
             }
             let x = c.x + 10.0 + e.depth as f32 * es(14.0);
             if e.dir {

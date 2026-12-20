@@ -12,7 +12,8 @@ use super::ime::Composition;
 use super::links::LinkHover;
 use super::symbol_glue::SymbolUi;
 use super::text_finder_glue::TextFinderUi;
-use super::{App, GAP, PaneState, SETTINGS_PAGE_WORKSPACE, STATUS_H, TAB_H, WS_BTN_W, browser_panel, conn_editor, drop_glue, finder_hooks, pane_drag, index_glue, index_queue_glue, search, selection, ssh_upload, titlebar, update_glue};
+use super::{App, GAP, PaneState, SETTINGS_PAGE_WORKSPACE, STATUS_H, TAB_H, WS_BTN_W, anim_glue, browser_panel, conn_editor, drop_glue, finder_hooks, pane_drag, index_glue, index_queue_glue, search, selection, ssh_upload, titlebar, update_glue};
+use super::anim_glue::Overlay;
 use crate::boundary::platform::browser;
 use crate::boundary::platform::gfx::{Draw, hex, rgb};
 use crate::boundary::system::usage;
@@ -24,12 +25,14 @@ use crate::boundary::ui::structure;
 use crate::boundary::ui::widgets;
 use crate::control::workspace::{self, SidebarState};
 use crate::entity::agent_env::AgentEnv;
+use crate::entity::anim::OpenFx;
 use crate::entity::geom::Color;
 use crate::entity::layout::{PaneId, Rect};
 use crate::entity::style::glyph::{self, Size, Zone};
 use crate::entity::style::{self, tones};
 use crate::entity::theme::{Theme, state_color};
 use std::collections::HashMap;
+use std::time::Instant;
 
 /// Colonna di sinistra: riga «WORKSPACE», lettera della striscia compressa, selettore.
 struct LeftColumn {
@@ -70,6 +73,8 @@ struct PanesView {
     deck_ids: Vec<PaneId>,
     deck_labels: Vec<String>,
     header_hover: Option<(PaneId, HeaderBtn)>,
+    /// Colore dello stato di ogni pane visibile (#104: può essere in transizione).
+    states: Vec<(PaneId, Option<Color>)>,
     upload_view: Option<(PaneId, String, f32)>,
     env_outdated: Vec<PaneId>,
     drop_pane: Option<PaneId>,
@@ -120,6 +125,62 @@ struct Overlays<'a> {
     tip: Option<(Rect, String)>,
     /// Riquadro del suggerimento una tantum (src/control/app/hints_glue.rs).
     hint: Option<crate::boundary::ui::tooltip::Bubble>,
+    fx: OverlayFx,
+}
+
+/// Effetti di comparsa delle superfici (opacità e scostamento) di questo frame.
+struct OverlayFx {
+    launcher: OpenFx,
+    index_queue: OpenFx,
+    finders: OpenFx,
+    search: OpenFx,
+    ws_picker: OpenFx,
+    env: OpenFx,
+    menu: OpenFx,
+    shortcuts: OpenFx,
+    tooltip: OpenFx,
+    hint: OpenFx,
+    settings: OpenFx,
+    usage: OpenFx,
+    browser_errors: OpenFx,
+    sub_agent: OpenFx,
+}
+
+/// Disegna `f` con l'effetto di apertura `fx` (opacità e scostamento verticale).
+fn with_open_fx(d: &mut Draw, fx: OpenFx, f: impl FnOnce(&mut Draw)) {
+    d.with_opacity(fx.alpha, |d| d.with_offset(0.0, fx.dy, f));
+}
+
+impl App {
+    /// Effetti di comparsa delle superfici di questo frame (#104).
+    fn overlay_fx(&self) -> OverlayFx {
+        let finder = if self.ff.popup.is_some() {
+            Some(Overlay::FileFinder)
+        } else if self.tf.popup.is_some() {
+            Some(Overlay::TextFinder)
+        } else if self.sym.popup.is_some() {
+            Some(Overlay::SymbolPopup)
+        } else {
+            None
+        };
+        let menu_up = self.menu.as_ref().is_some_and(|(m, _)| m.opens_up());
+        OverlayFx {
+            launcher: self.anim.overlay_fx(Overlay::Launcher, false),
+            index_queue: self.anim.overlay_fx(Overlay::IndexQueue, false),
+            finders: finder.map_or(OpenFx::NONE, |o| self.anim.overlay_fx(o, false)),
+            search: self.anim.overlay_fx(Overlay::Search, false),
+            ws_picker: self.anim.overlay_fx(Overlay::WsPicker, false),
+            env: self.anim.overlay_fx(Overlay::Env, false),
+            menu: self.anim.overlay_fx(Overlay::Menu, menu_up),
+            shortcuts: self.anim.overlay_fx(Overlay::Shortcuts, false),
+            tooltip: self.anim.overlay_fx(Overlay::Tooltip, false),
+            hint: self.anim.overlay_fx(Overlay::Hint, false),
+            settings: self.anim.overlay_fx(Overlay::Settings, false),
+            usage: self.anim.overlay_fx(Overlay::UsagePanel, false),
+            browser_errors: self.anim.overlay_fx(Overlay::BrowserErrors, false),
+            sub_agent: self.anim.overlay_fx(Overlay::SubAgent, false),
+        }
+    }
 }
 
 impl App {
@@ -143,9 +204,20 @@ impl App {
     pub(super) fn paint(&mut self) {
         // Il suggerimento il cui punto di ancoraggio è sparito si chiude.
         self.hint_sync();
+        // Micro-animazioni (#104): prima il tempo trascorso, poi le tracce nuove (superfici
+        // appena aperte, cambio di stato degli agenti, tab attiva). Gli hover si aggiornano
+        // dopo il disegno con i riquadri visti nel frame.
+        let now = Instant::now();
+        self.anim.advance(now);
         // Scheda del pannello impostazioni (src/control/app/conn_editor.rs): prima dei prestiti del frame.
         let settings_view = self.paint_sync();
         self.welcome_refresh();
+        let flags = self.overlay_flags();
+        self.anim.sync_overlays(&flags);
+        self.anim.sync_states(self.theme, &self.panes);
+        let ind_target = anim_glue::title_indicator_target(self);
+        self.anim.sync_indicator(ind_target);
+        let fx = self.overlay_fx();
         let covered = self.editor_covered();
         let usage_bar = self.usage_strip().zip(self.usage_target()).map(|(r, tg)| self.usage.view(r, tg.agent, &self.config));
         let (client_w, client_h) = self.client_dip();
@@ -188,6 +260,22 @@ impl App {
             shortcuts: self.shortcuts.as_ref(),
             tip: self.tip.shown.clone(),
             hint: self.hint_view(),
+            fx: OverlayFx {
+                launcher: fx.launcher,
+                index_queue: fx.index_queue,
+                finders: fx.finders,
+                search: fx.search,
+                ws_picker: fx.ws_picker,
+                env: fx.env,
+                menu: fx.menu,
+                shortcuts: fx.shortcuts,
+                tooltip: fx.tooltip,
+                hint: fx.hint,
+                settings: fx.settings,
+                usage: fx.usage,
+                browser_errors: fx.browser_errors,
+                sub_agent: fx.sub_agent,
+            },
         };
         // Etichetta col nome del terminale trascinato per l'intestazione, accanto al mouse.
         let drag_label = self.pane_drag.as_ref().filter(|d| d.active).map(|d| (self.pane_name(d.id), d.pos.0, d.pos.1));
@@ -197,6 +285,8 @@ impl App {
         let t = self.theme;
         let explorer = &mut self.explorer;
         explorer.set_caret_covered(covered);
+        // Sfondi sotto il mouse in dissolvenza: alfa del frame corrente e riquadri da registrare.
+        self.renderer.set_anim_hover(self.anim.enabled, self.anim.hover_alphas());
         // Fondo della finestra fra pane e colonne: livello `canvas` (src/entity/style.rs).
         let _ = self.renderer.frame(self.win, hex(tones(t).canvas), |d| {
             draw_left_column(d, t, &left);
@@ -211,7 +301,7 @@ impl App {
             }
             draw_status_bar(d, t, &status, explorer.dragging());
             titlebar::draw_title_bar(d, t, &title, panes);
-            draw_panels(d, t, &panels);
+            draw_panels(d, t, &panels, &fx);
             // Controlli della finestra sopra i pannelli: restano sempre utilizzabili.
             titlebar::draw_caption(d, t, &title);
             if let Some((name, x, y)) = &drag_label {
@@ -219,6 +309,8 @@ impl App {
             }
             draw_overlays(d, t, &overlays);
         });
+        let seen = self.renderer.take_hover_seen();
+        self.anim.sync_hover(&seen);
         self.win.validate();
     }
 
@@ -304,6 +396,10 @@ impl App {
         let (deck_ids, deck_labels) = self.deck_labels();
         let tab = &self.tabs[self.active];
         let all_background = !empty && !tab.layout.panes().iter().any(|p| self.panes.contains_key(p)) && tab.parked.iter().any(|p| self.panes.contains_key(p));
+        let states = rects
+            .iter()
+            .map(|(id, _)| (*id, self.pane_state_color(self.theme, *id, self.panes.get(id).and_then(|p| p.state.as_deref()))))
+            .collect();
         PanesView {
             area,
             focus: tab.layout.focus,
@@ -315,6 +411,7 @@ impl App {
             deck_ids,
             deck_labels,
             header_hover: self.header_hover,
+            states,
             upload_view: self.upload_view(),
             env_outdated: Vec::new(),
             drop_pane: None,
@@ -371,7 +468,7 @@ impl App {
                 Some(workspace::AgentRow {
                     title: format!("{title}{state}"),
                     sub: format!("{} · {} · {}", p.pty.label(), self.tabs[ti].name, workspace::basename(&p.cwd)),
-                    dot: state_color(t, p.state.as_deref()),
+                    dot: self.pane_state_color(t, id, p.state.as_deref()),
                     selected: ti == self.active && id == focus,
                     subs,
                     open,
@@ -474,9 +571,11 @@ fn draw_ws_selector(d: &mut Draw, t: &Theme, v: &LeftColumn) {
     }
     let o = tones(t);
     d.fill(ws_sel.x, ws_sel.y, ws_sel.w, ws_sel.h, hex(o.chrome));
-    // Riquadro arrotondato rientrato di 6 con fondo `hover_chrome` (`selected` sotto il mouse).
+    // Riquadro arrotondato rientrato di 6 con fondo `hover_chrome` (`selected` sotto il mouse, in
+    // dissolvenza #104).
     let b = style::ws_box(ws_sel);
-    d.fill_round(b.x, b.y, b.w, b.h, style::RADIUS_POPUP, hex(if ws_sel_hover { o.selected } else { o.hover_chrome }));
+    d.fill_round(b.x, b.y, b.w, b.h, style::RADIUS_POPUP, hex(o.hover_chrome));
+    d.fill_hover(ws_sel_hover, b.x, b.y, b.w, b.h, style::RADIUS_POPUP, hex(o.selected));
     widgets::icon(d, glyph::CHEVRON_DOWN, Rect::new(ws_sel.x + 8.0, ws_sel.y + 4.0, 18.0, ws_sel.h - 8.0), Size::Header, hex(t.muted));
     d.ellipse(ws_sel.x + 32.0, ws_sel.y + 18.0, style::DOT / 2.0, style::DOT / 2.0, ws_dot.unwrap_or(hex(t.muted)), None);
     // Con la «×» il testo si ferma prima del pulsante.
@@ -496,19 +595,17 @@ fn draw_ws_selector(d: &mut Draw, t: &Theme, v: &LeftColumn) {
     d.pop_clip();
     // Ingranaggio: impostazioni del workspace attivo (hover `border`, visibile sul riquadro).
     if ws_gear.w > 0.0 {
-        if ws_gear_hover {
-            let bg = if d.primary_down() { crate::entity::theme::mix(o.border, t.fg, glyph::PRESS_K) } else { o.border };
-            d.fill_round(ws_gear.x, ws_sel.y + 6.0, WS_BTN_W, ws_sel.h - 12.0, style::RADIUS_CONTROL, hex(bg));
-        }
+        let pressed = ws_gear_hover && d.primary_down();
+        let bg = if pressed { crate::entity::theme::mix(o.border, t.fg, glyph::PRESS_K) } else { o.border };
+        d.fill_hover(ws_gear_hover, ws_gear.x, ws_sel.y + 6.0, WS_BTN_W, ws_sel.h - 12.0, style::RADIUS_CONTROL, hex(bg));
         widgets::icon(d, glyph::SETTINGS, Rect::new(ws_gear.x, ws_sel.y + 6.0, WS_BTN_W, ws_sel.h - 12.0), Size::Column, hex(if ws_gear_hover { t.fg } else { t.muted }));
     }
     // «×»: chiude il workspace attivo (rossa sotto il puntatore).
     if ws_closable {
         let cx = ws_sel.x + ws_sel.w - WS_BTN_W - 4.0;
-        if ws_close_hover {
-            let bg = if d.primary_down() { crate::entity::theme::mix(o.border, t.fg, glyph::PRESS_K) } else { o.border };
-            d.fill_round(cx, ws_sel.y + 6.0, WS_BTN_W - 2.0, ws_sel.h - 12.0, style::RADIUS_CONTROL, hex(bg));
-        }
+        let pressed = ws_close_hover && d.primary_down();
+        let bg = if pressed { crate::entity::theme::mix(o.border, t.fg, glyph::PRESS_K) } else { o.border };
+        d.fill_hover(ws_close_hover, cx, ws_sel.y + 6.0, WS_BTN_W - 2.0, ws_sel.h - 12.0, style::RADIUS_CONTROL, hex(bg));
         widgets::icon(d, glyph::CANCEL, Rect::new(cx, ws_sel.y + 6.0, WS_BTN_W - 2.0, ws_sel.h - 12.0), Size::Header, hex(if ws_close_hover { t.err } else { t.muted }));
     }
 }
@@ -533,7 +630,7 @@ fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, Pa
         let editing = renaming.as_ref().filter(|(i, _, _)| i == id).map(|(_, t, s)| (t.as_str(), *s));
         let deck_view = (Some(*id) == *deck).then(|| (deck_labels.as_slice(), deck_ids.iter().position(|p| p == id).unwrap_or(0)));
         // Stato dell'agente: pallino ed etichetta nell'intestazione, barretta in cima al pane.
-        let state = state_color(t, p.state.as_deref());
+        let state = v.states.iter().find(|(pid, _)| pid == id).and_then(|(_, c)| *c);
         header::draw_frame(d, t, *r, style::pane_accent(*id == focus, multi), state);
         let view = header::HeaderView {
             name,
@@ -618,25 +715,27 @@ fn draw_status_bar(d: &mut Draw, t: &Theme, v: &StatusView, dragging: Option<(&[
 }
 
 /// Pannelli consumo, errori del browser e subagent, poi il pannello impostazioni con la scheda.
-fn draw_panels(d: &mut Draw, t: &Theme, v: &Panels) {
+fn draw_panels(d: &mut Draw, t: &Theme, v: &Panels, fx: &OverlayFx) {
     let (client_w, client_h) = (v.client_w, v.client_h);
     if let Some(v) = &v.usage_panel {
-        crate::boundary::ui::usage_panel::draw(d, t, v, client_w, client_h);
+        with_open_fx(d, fx.usage, |d| crate::boundary::ui::usage_panel::draw(d, t, v, client_w, client_h));
     }
     if let Some(v) = &v.browser_errors_view {
-        browser_panel::draw(d, t, v, client_w, client_h);
+        with_open_fx(d, fx.browser_errors, |d| browser_panel::draw(d, t, v, client_w, client_h));
     }
     if let Some(v) = &v.sub_panel_view {
-        crate::boundary::ui::subagent_panel::draw(d, t, v, client_w, client_h);
+        with_open_fx(d, fx.sub_agent, |d| crate::boundary::ui::subagent_panel::draw(d, t, v, client_w, client_h));
     }
 
     // Pannello impostazioni (src/control/app/settings_glue.rs).
     if let Some(r) = &v.settings {
         let tabs = v.settings_tabs.as_ref().map(|(page, tabs)| (*page, tabs.as_slice()));
-        super::settings_glue::draw_frame(d, t, *r, (client_w, client_h), &v.settings_title, tabs);
-    }
-    if let (Some(v), Some(_)) = (&v.settings_view, &v.settings) {
-        conn_editor::draw(d, t, v);
+        with_open_fx(d, fx.settings, |d| {
+            super::settings_glue::draw_frame(d, t, *r, (client_w, client_h), &v.settings_title, tabs);
+            if let Some(sv) = &v.settings_view {
+                conn_editor::draw(d, t, sv);
+            }
+        });
     }
 }
 
@@ -645,42 +744,42 @@ fn draw_panels(d: &mut Draw, t: &Theme, v: &Panels) {
 fn draw_overlays(d: &mut Draw, t: &Theme, v: &Overlays) {
     let (client_w, client_h) = v.client;
     // Launcher (Ctrl+B Spazio).
-    if let Some(l) = v.launcher {
-        l.draw(d, t, (client_w, client_h));
+    if let Some(l) = &v.launcher {
+        with_open_fx(d, v.fx.launcher, |d| l.draw(d, t, (client_w, client_h)));
     }
 
     // Coda delle indicizzazioni, sopra la barra di stato.
-    index_queue_glue::draw(d, t, &v.index_queue, v.client);
+    with_open_fx(d, v.fx.index_queue, |d| index_queue_glue::draw(d, t, &v.index_queue, v.client));
     // Cerca file, Cerca nei file, popup dei simboli (src/control/app/finder_hooks.rs).
     let (ff, tf, sym) = v.finders;
-    finder_hooks::draw(d, t, (client_w, client_h), ff, tf, sym);
+    with_open_fx(d, v.fx.finders, |d| finder_hooks::draw(d, t, (client_w, client_h), ff, tf, sym));
 
     // Barra di ricerca (Ctrl+Shift+F).
     if let Some(s) = v.search {
-        s.draw(d, t, (client_w, client_h));
+        with_open_fx(d, v.fx.search, |d| s.draw(d, t, (client_w, client_h)));
     }
 
     if let Some(p) = v.ws_picker {
-        p.draw(d, t);
+        with_open_fx(d, v.fx.ws_picker, |d| p.draw(d, t));
     }
     // Popover «$env» (sotto al menu del profilo).
     if let Some(l) = &v.env_layout {
-        env_popover::draw(d, t, v.env_pop, &v.env_view, l);
+        with_open_fx(d, v.fx.env, |d| env_popover::draw(d, t, v.env_pop, &v.env_view, l));
     }
     // Menu a comparsa: sopra a tutto.
     if let Some(m) = v.menu {
-        m.draw(d, t);
+        with_open_fx(d, v.fx.menu, |d| m.draw(d, t));
     }
     // Foglio delle scorciatoie (Ctrl+B ?, F1): overlay modale sopra tutto.
     if let Some(s) = v.shortcuts {
-        s.draw(d, t, v.client);
+        with_open_fx(d, v.fx.shortcuts, |d| s.draw(d, t, v.client));
     }
     // Tooltip del pulsante sotto il mouse (src/control/app/tooltip.rs), anche sopra i menu.
     if let Some((r, text)) = &v.tip {
-        crate::boundary::ui::tooltip::draw(d, t, *r, text);
+        with_open_fx(d, v.fx.tooltip, |d| crate::boundary::ui::tooltip::draw(d, t, *r, text));
     }
     // Suggerimento una tantum: sopra a tutto.
     if let Some(b) = &v.hint {
-        crate::boundary::ui::tooltip::draw_bubble(d, t, b);
+        with_open_fx(d, v.fx.hint, |d| crate::boundary::ui::tooltip::draw_bubble(d, t, b));
     }
 }

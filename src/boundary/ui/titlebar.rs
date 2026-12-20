@@ -100,12 +100,28 @@ pub fn title_text(d: &mut Draw, t: &Theme, r: Rect, text: &str, active: bool) {
 /// l'indicatore d'accento, `hover_chrome` sotto il mouse), pallino di stato, glifo del
 /// terminale, nome e «×» (solo sull'attiva e su quella sotto il mouse; rossa sotto il mouse).
 #[allow(clippy::too_many_arguments)]
-pub fn tab(d: &mut Draw, t: &Theme, o: &Tones, r: Rect, look: TabLook, label: &str, dot: Option<Color>, close: Option<bool>) {
-    if let Some(c) = look.fill(o) {
-        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_POPUP, hex(c));
+pub fn tab(
+    d: &mut Draw,
+    t: &Theme,
+    o: &Tones,
+    r: Rect,
+    look: TabLook,
+    indicator: Option<Rect>,
+    label: &str,
+    dot: Option<Color>,
+    close: Option<bool>,
+) {
+    // Fondo in dissolvenza (#104); sull'attiva l'eventuale coda dell'hover resta sotto la pillola.
+    match look {
+        TabLook::Active => {
+            d.fill_hover(false, r.x, r.y, r.w, r.h, style::RADIUS_POPUP, hex(o.hover_chrome));
+            d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_POPUP, hex(o.selected));
+        }
+        TabLook::Hover => d.fill_hover(true, r.x, r.y, r.w, r.h, style::RADIUS_POPUP, hex(o.hover_chrome)),
+        TabLook::Shown | TabLook::Background => d.fill_hover(false, r.x, r.y, r.w, r.h, style::RADIUS_POPUP, hex(o.hover_chrome)),
     }
     if look == TabLook::Active {
-        let i = style::tab_indicator(r);
+        let i = indicator.unwrap_or_else(|| style::tab_indicator(r));
         d.fill_round(i.x, i.y, i.w, i.h, i.h / 2.0, hex(t.accent));
     }
     let fg = hex(look.text(t, o));
@@ -136,9 +152,9 @@ fn fg_of(t: &Theme, look: TabLook) -> u32 {
 /// 4 sotto il mouse o aperto. Restituisce il colore del contenuto: `accent` se acceso, `fg`
 /// sotto il mouse, `muted` altrimenti (`disabled` con la finestra inattiva).
 pub fn button(d: &mut Draw, t: &Theme, o: &Tones, r: Rect, hover: bool, on: bool, active: bool) -> Color {
-    if let Some(bg) = glyph::button_fill(o, t.fg, glyph::Zone::Chrome, hover, hover && d.primary_down()) {
-        d.fill_round(r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(bg));
-    }
+    let pressed = hover && d.primary_down();
+    let bg = glyph::button_fill(o, t.fg, glyph::Zone::Chrome, true, pressed).unwrap_or(o.hover_chrome);
+    d.fill_hover(hover, r.x, r.y, r.w, r.h, style::RADIUS_CONTROL, hex(bg));
     hex(if on {
         t.accent
     } else if hover {
@@ -163,16 +179,24 @@ pub fn caption_buttons(d: &mut Draw, t: &Theme, o: &Tones, f: &Fixed, s: Caption
     for (b, r, g) in [(CaptionBtn::Minimize, f.minimize, tb::GLYPH_MINIMIZE), (CaptionBtn::Maximize, f.maximize, max_glyph), (CaptionBtn::Close, f.close, tb::GLYPH_CLOSE)] {
         let hover = s.hover == Some(b);
         let pressed = hover && s.pressed == Some(b);
-        let (fill, glyph) = match (b, hover, pressed) {
-            (CaptionBtn::Close, true, false) => (Some(hex(o.close_hover)), hex(o.close_hover_glyph)),
-            (CaptionBtn::Close, true, true) => (Some(hex(o.close_hover).with_alpha(0.8)), hex(o.close_hover_glyph)),
-            (_, true, false) => (Some(hex(o.hover_chrome)), hex(t.fg)),
-            (_, true, true) => (Some(hex(o.selected)), hex(t.fg)),
-            _ => (None, hex(if s.active { t.fg } else { o.disabled })),
-        };
-        if let Some(c) = fill {
+        let hover_col = if b == CaptionBtn::Close { o.close_hover } else { o.hover_chrome };
+        if pressed {
+            d.fill_hover(false, r.x, r.y, r.w, r.h, 0.0, hex(hover_col));
+            let c = match b {
+                CaptionBtn::Close => hex(o.close_hover).with_alpha(0.8),
+                _ => hex(o.selected),
+            };
             d.fill(r.x, r.y, r.w, r.h, c);
+        } else {
+            d.fill_hover(hover, r.x, r.y, r.w, r.h, 0.0, hex(hover_col));
         }
+        let glyph = if b == CaptionBtn::Close && hover {
+            hex(o.close_hover_glyph)
+        } else if hover {
+            hex(t.fg)
+        } else {
+            hex(if s.active { t.fg } else { o.disabled })
+        };
         d.glyph(g, r.x, r.y, r.w, r.h, style::ICON_S, glyph);
     }
 }

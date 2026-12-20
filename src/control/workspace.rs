@@ -1117,9 +1117,7 @@ impl WsPicker {
         for (i, w) in self.rows.iter().enumerate() {
             let rr = self.row_rect(i);
             let hot = self.hover == Some(i) || i == self.sel;
-            if w.active || hot {
-                crate::boundary::ui::widgets::list_row(d, t, rr, w.active, true, hot);
-            }
+            crate::boundary::ui::widgets::list_row(d, t, rr, w.active, true, hot);
             d.fill(rr.x + 12.0, rr.y + 10.0, 8.0, 8.0, w.dot.unwrap_or(hex(t.muted)));
             let mut shells = if w.shells == 1 { "1 shell".to_string() } else { crate::entity::i18n::fill("{} shell", &[&w.shells.to_string()]) };
             if !w.branch.is_empty() {

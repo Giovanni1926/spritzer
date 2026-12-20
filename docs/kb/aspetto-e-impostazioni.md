@@ -174,6 +174,15 @@ Click, tasti e posizioni dei popup non cambiano.
 - Le liste lunghe dei menu scorrono; i titoli di gruppo non si selezionano.
 - Avvisi e conferme sono finestre nel tema dell'app, non MessageBox di Windows.
 - Icona: bicchiere di spritz con `>_`.
+- **Micro-animazioni**: la comparsa di menu, sottomenu, popup, tooltip e finestre modali è
+  accompagnata da una breve dissolvenza con un leggero scostamento di 4 px (verso l'alto, o verso
+  il basso per i menu che si aprono in su); la chiusura è immediata. Anche lo sfondo sotto il mouse
+  (pulsanti, righe, tab, voci dei menu) entra ed esce in dissolvenza, l'indicatore della tab attiva
+  scorre da una tab all'altra e pallino e barretta dello stato dell'agente sfumano cambiando stato.
+  Le animazioni durano circa 120 ms, non toccano mai il testo del terminale e non si applicano a
+  scorrimento, ridimensionamento, apertura delle cartelle, divisione dei pane o compressione delle
+  colonne. Seguono l'impostazione «Effetti di animazione» di Windows (anche in Desktop remoto):
+  con l'effetto spento i cambi sono istantanei, senza riavviare l'app.
 
 ## Tasti
 

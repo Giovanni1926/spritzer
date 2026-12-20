@@ -8,6 +8,7 @@
 //! `crate::boundary`/`crate::control`. Lo verifica `scripts/check-layers.ps1`.
 
 pub mod agent_env;
+pub mod anim;
 pub mod chrome;
 pub mod cli_launch;
 pub mod config;

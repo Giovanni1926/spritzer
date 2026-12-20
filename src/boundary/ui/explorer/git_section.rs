@@ -218,10 +218,9 @@ pub fn draw_git_section(d: &mut Draw, t: &Theme, r: Rect, view: &GitView, select
         let abs = view.repo.root.join(c.path.replace('/', "\\"));
         let is_sel = sel_key.as_ref().is_some_and(|s| *s == crate::boundary::system::git::path_key(&abs));
         let is_hov = hover.is_some_and(|(hx, hy)| hx >= r.x && hx < r.x + r.w && hy >= y && hy < y + row_h());
+        crate::boundary::ui::structure::row_hover(d, t, r.x, r.w, y, row_h(), is_hov && !is_sel);
         if is_sel {
             crate::boundary::ui::structure::row_selected(d, t, r.x, r.w, y, row_h(), true);
-        } else if is_hov {
-            crate::boundary::ui::structure::row_hover(d, t, r.x, r.w, y, row_h());
         }
         let col = kind_color(t, c.kind);
         d.etext(c.kind.letter(), r.x + 12.0, y + es(1.0), es(14.0), row_h(), col);
