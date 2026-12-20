@@ -166,7 +166,7 @@ impl Explorer {
         }
     }
 
-    /// Voci «Copia», «Taglia», «Incolla» del menu contestuale.
+    /// Voci «Copia», «Taglia», «Incolla» e «Copia come percorso» del menu contestuale.
     pub(super) fn clipboard_menu_action(&mut self, target: &ContextTarget, id: u32) {
         match (id, target) {
             (7 | 8, ContextTarget::Row { path, .. }) => {
@@ -176,6 +176,15 @@ impl Explorer {
                     self.tree.select_path(path);
                 }
                 self.copy_to_clipboard(&paths, id == 8);
+            }
+            (10, ContextTarget::Row { path, .. }) => {
+                let paths = rules::acting_on(&self.tree.selection(), path);
+                if !self.tree.is_selected(path) {
+                    self.tree.select_path(path);
+                }
+                if !clipboard::set_text(&rules::paths_text(&paths)) {
+                    message(self.win, self.theme, "Appunti non disponibili.", MessageKind::Warning);
+                }
             }
             (9, t) => {
                 let dir = match t {

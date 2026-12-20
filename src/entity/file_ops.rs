@@ -87,6 +87,11 @@ pub fn acting_on(selection: &[PathBuf], row: &Path) -> Vec<PathBuf> {
     if selection.iter().any(|p| same_path(p, row)) { top_level(selection) } else { vec![row.to_path_buf()] }
 }
 
+/// Testo per «Copia come percorso»: un percorso per riga, separati da CRLF.
+pub fn paths_text(paths: &[PathBuf]) -> String {
+    paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\r\n")
+}
+
 /// Domanda della conferma unica per eliminare `paths` (già passate da [`top_level`]): per una voce
 /// il suo nome, per più voci il loro numero. `None` se non c'è niente da eliminare.
 pub fn delete_question(paths: &[PathBuf], is_dir: impl Fn(&Path) -> bool) -> Option<String> {
@@ -253,6 +258,16 @@ mod tests {
         assert_eq!(acting_on(&sel, Path::new("C:\\r\\a\\f.txt")).len(), 2, "anche dalla riga di un figlio vale tutta la selezione");
         assert_eq!(acting_on(&sel, Path::new("C:\\r\\c.txt")), vec![PathBuf::from("C:\\r\\c.txt")]);
         assert_eq!(acting_on(&[], Path::new("C:\\r\\c.txt")), vec![PathBuf::from("C:\\r\\c.txt")]);
+    }
+
+    #[test]
+    fn paths_text_joins_one_per_line_with_crlf() {
+        let p = |s: &str| PathBuf::from(s);
+        assert_eq!(paths_text(&[]), "");
+        assert_eq!(paths_text(&[p("C:\\r\\a.txt")]), "C:\\r\\a.txt");
+        let sel = vec![p("C:\\r\\a"), p("C:\\r\\a\\f.txt"), p("C:\\r\\b.txt")];
+        let paths = acting_on(&sel, Path::new("C:\\r\\b.txt"));
+        assert_eq!(paths_text(&paths), "C:\\r\\a\r\nC:\\r\\b.txt");
     }
 
     #[test]
