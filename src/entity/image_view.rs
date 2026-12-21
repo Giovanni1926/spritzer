@@ -9,6 +9,12 @@ pub const MIN_ZOOM: f32 = 0.10;
 pub const MAX_ZOOM: f32 = 8.0;
 /// Fattore di uno scatto di zoom (`Ctrl+=` / `Ctrl+-`).
 pub const ZOOM_STEP: f32 = 1.25;
+/// Dimensione massima della minimappa (DIP), margine dai bordi del corpo e spessore della
+/// striscia di una scrollbar (come in `image.rs`).
+pub const MINIMAP_MAX_W: f32 = 160.0;
+pub const MINIMAP_MAX_H: f32 = 120.0;
+pub const MINIMAP_MARGIN: f32 = 10.0;
+pub const SCROLLBAR_BAND: f32 = 10.0;
 
 /// Limita lo zoom all'intervallo 10%–800%; un valore non finito torna a 100%.
 pub fn clamp_zoom(zoom: f32) -> f32 {
@@ -148,6 +154,60 @@ impl Metrics {
         let sy = (fy * self.height - view_h.max(0.0) / 2.0).clamp(0.0, self.max_scroll_y);
         (sx, sy)
     }
+
+    /// True se l'immagine supera l'area visibile in almeno una direzione: serve la minimappa.
+    pub fn scrollable(&self) -> bool {
+        self.max_scroll_x > 0.0 || self.max_scroll_y > 0.0
+    }
+
+    /// Riquadro della vista dentro la minimappa `map` (coordinate finestra): le frazioni di
+    /// [`Metrics::minimap_rect`] riportate sui pixel della mappa, limitate alla mappa stessa.
+    pub fn minimap_viewport(&self, map: Rect, view_w: f32, view_h: f32, scroll_x: f32, scroll_y: f32) -> Rect {
+        if !(map.w > 0.0 && map.h > 0.0) {
+            return Rect::new(map.x, map.y, 0.0, 0.0);
+        }
+        let f = self.minimap_rect(view_w, view_h, scroll_x, scroll_y);
+        let x0 = (map.x + f.x * map.w).clamp(map.x, map.x + map.w);
+        let y0 = (map.y + f.y * map.h).clamp(map.y, map.y + map.h);
+        let x1 = (map.x + (f.x + f.w) * map.w).clamp(x0, map.x + map.w);
+        let y1 = (map.y + (f.y + f.h) * map.h).clamp(y0, map.y + map.h);
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    }
+}
+
+/// Rettangolo della minimappa in basso a destra del corpo `body` (coordinate finestra):
+/// l'anteprima dell'intera immagine `img_w`×`img_h` pixel naturali con le stesse proporzioni,
+/// al massimo circa [`MINIMAP_MAX_W`]×[`MINIMAP_MAX_H`] DIP e comunque dentro il corpo, a
+/// [`MINIMAP_MARGIN`] DIP dai bordi: a sinistra e sopra la striscia di [`SCROLLBAR_BAND`] DIP
+/// della scrollbar verticale/orizzontale quando visibili (`vbar`/`hbar`). `None` se immagine o
+/// corpo non sono validi o se il corpo è troppo piccolo per contenerla.
+pub fn minimap_frame(body: Rect, img_w: f32, img_h: f32, vbar: bool, hbar: bool) -> Option<Rect> {
+    if !(body.w > 0.0
+        && body.h > 0.0
+        && body.w.is_finite()
+        && body.h.is_finite()
+        && img_w > 0.0
+        && img_h > 0.0
+        && img_w.is_finite()
+        && img_h.is_finite())
+    {
+        return None;
+    }
+    let right_gap = MINIMAP_MARGIN + if vbar { SCROLLBAR_BAND } else { 0.0 };
+    let bottom_gap = MINIMAP_MARGIN + if hbar { SCROLLBAR_BAND } else { 0.0 };
+    let avail_w = body.w - MINIMAP_MARGIN - right_gap;
+    let avail_h = body.h - MINIMAP_MARGIN - bottom_gap;
+    if !(avail_w > 0.0 && avail_h > 0.0) {
+        return None;
+    }
+    let scale = (MINIMAP_MAX_W / img_w).min(MINIMAP_MAX_H / img_h).min(avail_w / img_w).min(avail_h / img_h);
+    let (w, h) = (img_w * scale, img_h * scale);
+    if !(w > 0.0 && h > 0.0) {
+        return None;
+    }
+    let x = body.x + body.w - right_gap - w;
+    let y = body.y + body.h - bottom_gap - h;
+    Some(Rect::new(x, y, w, h))
 }
 
 /// Scorrimento che centra l'area visibile sul punto `(fx, fy)` della minimappa, in frazioni
@@ -561,5 +621,93 @@ mod tests {
         // Oltre gli estremi: limitato.
         assert_eq!(st.zoom_to(100.0, 100.0, 50.0, 800.0, 600.0, 400.0, 300.0), MAX_ZOOM);
         assert_eq!(st.zoom_to(0.001, 100.0, 50.0, 800.0, 600.0, 400.0, 300.0), MIN_ZOOM);
+    }
+
+    #[test]
+    fn minimappa_in_basso_a_destra_con_o_senza_scrollbar() {
+        let body = Rect::new(0.0, 0.0, 600.0, 400.0);
+        // 1000×500: scala 160/1000 = 0.16 → 160×80 (proporzioni rispettate), in basso a destra.
+        let no_bars = minimap_frame(body, 1000.0, 500.0, false, false).unwrap();
+        assert!((no_bars.w - 160.0).abs() < 1e-4 && (no_bars.h - 80.0).abs() < 1e-4);
+        assert!((no_bars.x - (600.0 - MINIMAP_MARGIN - 160.0)).abs() < 1e-4);
+        assert!((no_bars.y - (400.0 - MINIMAP_MARGIN - 80.0)).abs() < 1e-4);
+        // Scrollbar verticale/orizzontale: la minimappa si sposta sopra/sinistra della striscia.
+        let v = minimap_frame(body, 1000.0, 500.0, true, false).unwrap();
+        assert!((v.x - (no_bars.x - SCROLLBAR_BAND)).abs() < 1e-4);
+        assert!((v.y - no_bars.y).abs() < 1e-4);
+        let h = minimap_frame(body, 1000.0, 500.0, false, true).unwrap();
+        assert!((h.x - no_bars.x).abs() < 1e-4);
+        assert!((h.y - (no_bars.y - SCROLLBAR_BAND)).abs() < 1e-4);
+        let both = minimap_frame(body, 1000.0, 500.0, true, true).unwrap();
+        assert!(both.x + both.w <= body.x + body.w - MINIMAP_MARGIN - SCROLLBAR_BAND + 1e-4);
+        assert!(both.y + both.h <= body.y + body.h - MINIMAP_MARGIN - SCROLLBAR_BAND + 1e-4);
+        // Vertice in basso a destra del corpo traslato.
+        let shifted = minimap_frame(Rect::new(10.0, 20.0, 600.0, 400.0), 1000.0, 500.0, false, false).unwrap();
+        assert!((shifted.x - (no_bars.x + 10.0)).abs() < 1e-4);
+        assert!((shifted.y - (no_bars.y + 20.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn minimappa_rispetta_proporzioni_massimo_e_corpo_piccolo() {
+        // Verticale: il lato limitante è l'altezza massima 120.
+        let portrait = minimap_frame(Rect::new(0.0, 0.0, 600.0, 400.0), 500.0, 1000.0, false, false).unwrap();
+        assert!((portrait.h - MINIMAP_MAX_H).abs() < 1e-4);
+        assert!((portrait.w - 60.0).abs() < 1e-4);
+        // Quadrata: 120×120, non 160×160.
+        let square = minimap_frame(Rect::new(0.0, 0.0, 600.0, 400.0), 1000.0, 1000.0, false, false).unwrap();
+        assert!((square.w - 120.0).abs() < 1e-4 && (square.h - 120.0).abs() < 1e-4);
+        // Corpo piccolo: la minimappa si restringe per starci con il margine.
+        let small = minimap_frame(Rect::new(0.0, 0.0, 100.0, 100.0), 1000.0, 500.0, false, false).unwrap();
+        assert!((small.w - 80.0).abs() < 1e-4 && (small.h - 40.0).abs() < 1e-4);
+        assert!((small.x - 10.0).abs() < 1e-4 && (small.y - 50.0).abs() < 1e-4);
+        // Corpo troppo piccolo per margine e minimappa, o dati non validi: nessuna minimappa.
+        assert!(minimap_frame(Rect::new(0.0, 0.0, 15.0, 15.0), 1000.0, 500.0, false, false).is_none());
+        assert!(minimap_frame(Rect::new(0.0, 0.0, 0.0, 400.0), 1000.0, 500.0, false, false).is_none());
+        assert!(minimap_frame(Rect::new(0.0, 0.0, 600.0, 400.0), 0.0, 500.0, false, false).is_none());
+        assert!(minimap_frame(Rect::new(0.0, 0.0, 600.0, 400.0), f32::NAN, 500.0, false, false).is_none());
+    }
+
+    #[test]
+    fn riquadro_della_vista_dentro_la_minimappa() {
+        let m = Metrics::new(1000.0, 500.0, 1.0, 400.0, 300.0);
+        assert!(m.scrollable());
+        let map = Rect::new(400.0, 250.0, 160.0, 80.0);
+        // In cima a sinistra: 400/1000 = 40% della mappa in larghezza, 300/500 = 60% in altezza.
+        let vp = m.minimap_viewport(map, 400.0, 300.0, 0.0, 0.0);
+        assert!((vp.x - map.x).abs() < 1e-4 && (vp.y - map.y).abs() < 1e-4);
+        assert!((vp.w - 64.0).abs() < 1e-4 && (vp.h - 48.0).abs() < 1e-4);
+        // In fondo a destra: il riquadro tocca il bordo della mappa senza uscirne.
+        let end = m.minimap_viewport(map, 400.0, 300.0, 9999.0, 9999.0);
+        assert!((end.x + end.w - (map.x + map.w)).abs() < 1e-3);
+        assert!((end.y + end.h - (map.y + map.h)).abs() < 1e-3);
+        assert!(end.x >= map.x && end.y >= map.y);
+        // A metà scorrimento il riquadro è centrato a metà mappa.
+        let half = m.minimap_viewport(map, 400.0, 300.0, 300.0, 100.0);
+        assert!((half.x + half.w / 2.0 - map.cx()).abs() < 1e-3);
+        assert!((half.y + half.h / 2.0 - map.cy()).abs() < 1e-3);
+        // Immagine che sta tutta: non scorre, il riquadro è l'intera mappa.
+        let fits = Metrics::new(100.0, 50.0, 1.0, 400.0, 300.0);
+        assert!(!fits.scrollable());
+        let full = fits.minimap_viewport(map, 400.0, 300.0, 0.0, 0.0);
+        assert!((full.x - map.x).abs() < 1e-4 && (full.w - map.w).abs() < 1e-4);
+        // Mappa degenere: riquadro vuoto.
+        let empty = m.minimap_viewport(Rect::new(10.0, 20.0, 0.0, 80.0), 400.0, 300.0, 0.0, 0.0);
+        assert_eq!(empty, Rect::new(10.0, 20.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn punto_della_minimappa_fuori_dai_bordi_si_limita() {
+        let m = Metrics::new(1000.0, 500.0, 1.0, 400.0, 300.0);
+        let map = Rect::new(400.0, 250.0, 160.0, 80.0);
+        // Sopra a sinistra della mappa → inizio dell'immagine.
+        assert_eq!(scroll_for_minimap_at(map, 0.0, 0.0, 1000.0, 500.0, 1.0, 400.0, 300.0), (0.0, 0.0));
+        // Sotto a destra → fondo dell'immagine (600, 200).
+        let (sx, sy) = scroll_for_minimap_at(map, 9999.0, 9999.0, 1000.0, 500.0, 1.0, 400.0, 300.0);
+        assert!((sx - 600.0).abs() < 1e-4 && (sy - 200.0).abs() < 1e-4);
+        // Un punto interno centra la vista lì.
+        let (cx, cy) = scroll_for_minimap_at(map, map.cx(), map.cy(), 1000.0, 500.0, 1.0, 400.0, 300.0);
+        assert!((cx - 300.0).abs() < 1e-4 && (cy - 100.0).abs() < 1e-4);
+        // Oltre il bordo senza superare i limiti di scorrimento del modello.
+        assert!(cx <= m.max_scroll_x && cy <= m.max_scroll_y);
     }
 }

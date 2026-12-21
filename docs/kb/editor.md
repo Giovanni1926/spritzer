@@ -118,6 +118,13 @@ tocca: messaggio con riga e motivo.
   Home/Fine e con le scrollbar; trascinando col tasto sinistro sul corpo dell'immagine la vista
   si sposta (cursore a manina), senza intercettare intestazione e scrollbar. L'immagine resta
   centrata finché sta tutta nell'area.
+- Quando l'immagine supera l'area visibile, in basso a destra del corpo compare una minimappa:
+  l'anteprima ridotta dell'immagine (proporzioni rispettate, al massimo circa 160×120 DIP, con
+  un margine dai bordi e senza coprire le scrollbar), un velo sul resto e il riquadro di ciò che
+  si vede. Il riquadro segue zoom e scorrimento; un click sulla minimappa porta il riquadro sotto
+  il puntatore e trascinandolo la vista si sposta (cursore a manina), senza interferire con il
+  trascinamento dell'immagine né con le scrollbar. Se l'immagine sta tutta nell'area la minimappa
+  non compare.
 - `Esc` toglie la tastiera al pannello, ✕ chiude la tab.
 
 ## Diff
