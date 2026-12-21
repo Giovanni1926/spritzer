@@ -30,10 +30,10 @@ fn method_color(t: &Theme, m: &str) -> u32 {
     match m {
         "GET" => t.ok,
         "POST" => t.warn,
-        "PUT" => t.ansi[4],
-        "PATCH" => t.ansi[5],
+        "PUT" => t.terminal.ansi[4],
+        "PATCH" => t.terminal.ansi[5],
         "DELETE" => t.err,
-        _ => t.ansi[6],
+        _ => t.terminal.ansi[6],
     }
 }
 
@@ -171,7 +171,7 @@ impl ApiForm {
             self.mono_vars(d, &text, x0, ty, r.w, t.fg, t, vars);
             let focused = self.focus == Focus::Field;
             if crate::boundary::ui::blink::show(focused) {
-                d.fill(x0 + vcol(&text, caret) as f32 * cw - 0.5, r.y + 4.0, 1.5, r.h - 8.0, hex(if focused { t.cursor } else { t.muted }));
+                d.fill(x0 + vcol(&text, caret) as f32 * cw - 0.5, r.y + 4.0, 1.5, r.h - 8.0, hex(if focused { t.terminal.cursor } else { t.muted }));
             }
         } else if value.is_empty() {
             d.ui_text(placeholder, r.x + 8.0, style::center_y(r.y, r.h, 18.0), r.w - 12.0, r.h, hex(widgets::tones(t).disabled));
@@ -595,7 +595,7 @@ mod tests {
         assert_eq!(method_color(t, "GET"), t.ok);
         assert_eq!(method_color(t, "POST"), t.warn);
         assert_eq!(method_color(t, "DELETE"), t.err);
-        assert_eq!(method_color(t, "OPTIONS"), t.ansi[6]);
+        assert_eq!(method_color(t, "OPTIONS"), t.terminal.ansi[6]);
     }
 
     #[test]

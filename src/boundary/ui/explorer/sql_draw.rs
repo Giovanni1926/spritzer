@@ -332,7 +332,7 @@ impl SqlPanel {
             if active {
                 let cx = tx + d.r.ui_text_width(&text[..caret]);
                 if crate::boundary::ui::blink::show(true) {
-                    d.fill(cx - 0.5, field.y + 4.0, 1.5, h - 8.0, hex(t.cursor));
+                    d.fill(cx - 0.5, field.y + 4.0, 1.5, h - 8.0, hex(t.terminal.cursor));
                 }
             }
         }

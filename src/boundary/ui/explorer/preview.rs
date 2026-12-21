@@ -63,11 +63,11 @@ enum Paint {
 
 fn alert_color(k: AlertKind, t: &Theme) -> u32 {
     match k {
-        AlertKind::Note => t.ansi[4],
-        AlertKind::Tip => t.ansi[2],
-        AlertKind::Important => t.ansi[5],
-        AlertKind::Warning => t.ansi[3],
-        AlertKind::Caution => t.ansi[1],
+        AlertKind::Note => t.terminal.ansi[4],
+        AlertKind::Tip => t.terminal.ansi[2],
+        AlertKind::Important => t.terminal.ansi[5],
+        AlertKind::Warning => t.terminal.ansi[3],
+        AlertKind::Caution => t.terminal.ansi[1],
     }
 }
 

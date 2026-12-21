@@ -6,7 +6,7 @@
 //! C (Rust, JS/TS, C/C++, C#, Go, Java, Python, PowerShell, shell, batch); JSON, TOML/INI,
 //! YAML, Markdown, HTML/XML e CSS hanno funzioni dedicate. I colori vengono dal tema attivo.
 
-use crate::entity::theme::Theme;
+use crate::entity::theme::{SyntaxPalette, Theme};
 use std::path::Path;
 
 /// Categoria di un tratto di testo.
@@ -158,19 +158,41 @@ impl Lang {
 }
 
 /// Colore di una categoria nel tema: palette ANSI del tema (leggibile anche sui temi chiari).
+/// Finché il tema dell'app pilota la sintassi, come prima di #124, resta questa mappatura;
+/// la palette di sintassi del catalogo si legge con [`palette_color`].
 pub fn color(t: &Theme, tok: Tok) -> u32 {
     match tok {
-        Tok::Text | Tok::Strong => t.fg,
-        Tok::Keyword => t.ansi[5],
-        Tok::Type => t.ansi[3],
-        Tok::Str => t.ansi[2],
-        Tok::Num | Tok::Const => t.accent,
-        Tok::Comment | Tok::Punct => t.muted,
-        Tok::Func => t.ansi[4],
-        Tok::Attr => t.ansi[6],
-        Tok::Tag => t.ansi[1],
-        Tok::Key => t.ansi[4],
-        Tok::Heading => t.accent,
+        Tok::Text | Tok::Strong => t.ui.fg,
+        Tok::Keyword => t.terminal.ansi[5],
+        Tok::Type => t.terminal.ansi[3],
+        Tok::Str => t.terminal.ansi[2],
+        Tok::Num | Tok::Const => t.ui.accent,
+        Tok::Comment | Tok::Punct => t.ui.muted,
+        Tok::Func => t.terminal.ansi[4],
+        Tok::Attr => t.terminal.ansi[6],
+        Tok::Tag => t.terminal.ansi[1],
+        Tok::Key => t.terminal.ansi[4],
+        Tok::Heading => t.ui.accent,
+    }
+}
+
+/// Colore di una categoria nella palette di sintassi: `Text` e `Strong` restano il `fg`
+/// del tema dell'app.
+pub fn palette_color(p: &SyntaxPalette, app_fg: u32, tok: Tok) -> u32 {
+    match tok {
+        Tok::Text | Tok::Strong => app_fg,
+        Tok::Keyword => p.keyword,
+        Tok::Type => p.ty,
+        Tok::Str => p.string,
+        Tok::Num => p.num,
+        Tok::Const => p.constant,
+        Tok::Comment => p.comment,
+        Tok::Punct => p.punct,
+        Tok::Func => p.func,
+        Tok::Attr => p.attr,
+        Tok::Tag => p.tag,
+        Tok::Key => p.key,
+        Tok::Heading => p.heading,
     }
 }
 
@@ -1793,7 +1815,26 @@ mod tests {
     fn theme_colors_differ_from_text() {
         for t in crate::entity::theme::THEMES {
             for tok in [Tok::Keyword, Tok::Str, Tok::Comment, Tok::Func] {
-                assert_ne!(color(t, tok), t.bg, "{} {:?}", t.name, tok);
+                assert_ne!(color(t, tok), t.ui.bg, "{} {:?}", t.name, tok);
+            }
+        }
+    }
+
+    #[test]
+    fn palette_covers_every_token() {
+        const TOKS: [Tok; 12] = [
+            Tok::Keyword, Tok::Type, Tok::Str, Tok::Num, Tok::Const, Tok::Comment, Tok::Punct, Tok::Func, Tok::Attr,
+            Tok::Tag, Tok::Key, Tok::Heading,
+        ];
+        for t in crate::entity::theme::THEMES {
+            let p = &t.syntax;
+            assert_eq!(palette_color(p, t.ui.fg, Tok::Text), t.ui.fg, "{}", t.name);
+            assert_eq!(palette_color(p, t.ui.fg, Tok::Strong), t.ui.fg, "{}", t.name);
+            let expected = [
+                p.keyword, p.ty, p.string, p.num, p.constant, p.comment, p.punct, p.func, p.attr, p.tag, p.key, p.heading,
+            ];
+            for (tok, want) in TOKS.into_iter().zip(expected) {
+                assert_eq!(palette_color(p, t.ui.fg, tok), want, "{} {:?}", t.name, tok);
             }
         }
     }
