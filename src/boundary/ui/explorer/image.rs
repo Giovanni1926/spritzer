@@ -180,11 +180,60 @@ impl ImageViewer {
         hit.contains(x, y).then_some(hit)
     }
 
+    /// Rettangolo della minimappa in basso a destra del corpo, se l'immagine supera l'area
+    /// visibile (altrimenti `None`: niente minimappa). Sta sopra/sinistra le strisce delle
+    /// scrollbar attive e ha un margine costante dai bordi del corpo.
+    pub fn minimap_rect(&self, r: Rect) -> Option<Rect> {
+        let (_, body, _) = self.areas(r);
+        let (w, h) = self.natural_px?;
+        let m = self.metrics_in(body)?;
+        if !m.scrollable() {
+            return None;
+        }
+        image_view::minimap_frame(body, w as f32, h as f32, m.max_scroll_y > 0.0, m.max_scroll_x > 0.0)
+    }
+
+    /// Il punto è dentro la minimappa?
+    pub fn minimap_contains(&self, r: Rect, x: f32, y: f32) -> bool {
+        self.minimap_rect(r).is_some_and(|m| m.contains(x, y))
+    }
+
+    /// Pressione sulla minimappa: porta il riquadro della vista sotto il puntatore (centrato e
+    /// limitato agli estremi dell'immagine). True se il punto era sulla minimappa.
+    pub fn minimap_press(&mut self, r: Rect, x: f32, y: f32) -> bool {
+        let Some(map) = self.minimap_rect(r) else { return false };
+        if !map.contains(x, y) {
+            return false;
+        }
+        self.minimap_scroll_to(r, map, x, y);
+        true
+    }
+
+    /// Trascinamento sulla minimappa: la vista segue il puntatore (anche fuori dai bordi della
+    /// mappa, con limite agli estremi dell'immagine).
+    pub fn minimap_drag(&mut self, r: Rect, x: f32, y: f32) {
+        let Some(map) = self.minimap_rect(r) else { return };
+        self.minimap_scroll_to(r, map, x, y);
+    }
+
+    fn minimap_scroll_to(&mut self, r: Rect, map: Rect, x: f32, y: f32) {
+        let (_, body, _) = self.areas(r);
+        self.body = body;
+        let Some((w, h)) = self.natural_px else { return };
+        let Some(m) = self.metrics_in(body) else { return };
+        let (sx, sy) = image_view::scroll_for_minimap_at(map, x, y, w as f32, h as f32, self.zoom(), body.w, body.h);
+        self.view.set_scroll(sx, sy);
+        self.view.clamp(&m);
+    }
+
     /// Pressione sul corpo dell'immagine (fuori da intestazione, scrollbar e minimappa): da qui
     /// parte il trascinamento della vista. `None`/false se il punto non è trascinabile.
     pub fn pan_start(&self, r: Rect, x: f32, y: f32) -> bool {
         let (_, body, _) = self.areas(r);
         if self.natural_px.is_none() || !body.contains(x, y) {
+            return false;
+        }
+        if self.minimap_contains(r, x, y) {
             return false;
         }
         if let Some(m) = self.metrics() {
@@ -482,8 +531,14 @@ impl ImageViewer {
                 // Sfondo di contrasto sotto le aree trasparenti (PNG).
                 d.fill(x, y, m.width, m.height, hex(t.surface));
                 d.image(&img, x, y, m.width, m.height, 1.0);
-                // Scrollbar trascinabili a tema, coerenti con i limiti della vista.
                 let (vbar, hbar) = self.bars_in(body);
+                // Minimappa in basso a destra, solo quando l'immagine supera l'area visibile.
+                if m.scrollable()
+                    && let Some(map) = image_view::minimap_frame(body, nw, nh, vbar.is_some(), hbar.is_some())
+                {
+                    draw_minimap(d, t, &img, map, &m, body, sx, sy, hover);
+                }
+                // Scrollbar trascinabili a tema, coerenti con i limiti della vista.
                 for b in [vbar, hbar].into_iter().flatten() {
                     b.draw(d, t, hover);
                 }
@@ -523,6 +578,51 @@ impl ImageViewer {
         d.ui_text(&kind, rail.x - SLIDER_PAD - 16.0 - kw, status.y + 3.0, kw + 4.0, status.h, hex(t.muted));
         d.pop_clip();
     }
+}
+
+/// Disegna la minimappa: anteprima intera dell'immagine, velo sul resto e riquadro della vista.
+/// Colori dal tema (sfondo, mantello, accento) leggibili su temi chiari e scuri.
+#[allow(clippy::too_many_arguments)]
+fn draw_minimap(
+    d: &mut Draw,
+    t: &Theme,
+    img: &std::sync::Arc<crate::entity::geom::Raster>,
+    map: Rect,
+    m: &Metrics,
+    body: Rect,
+    sx: f32,
+    sy: f32,
+    hover: Option<(f32, f32)>,
+) {
+    let hovered = hover.is_some_and(|(x, y)| map.contains(x, y));
+    // Cornice dietro alla mappa per staccarla dall'immagine sottostante, poi l'anteprima.
+    d.fill(map.x - 1.5, map.y - 1.5, map.w + 3.0, map.h + 3.0, hex(t.base).with_alpha(0.9));
+    d.fill(map.x, map.y, map.w, map.h, hex(t.surface).with_alpha(0.95));
+    d.image(img, map.x, map.y, map.w, map.h, 0.95);
+    // Velo sul resto della mappa (le quattro fasce attorno al riquadro della vista).
+    let vp = m.minimap_viewport(map, body.w, body.h, sx, sy);
+    let veil = hex(t.bg).with_alpha(0.55);
+    let (mx0, my0, mx1, my1) = (map.x, map.y, map.x + map.w, map.y + map.h);
+    let (vx0, vy0, vx1, vy1) = (vp.x, vp.y, vp.x + vp.w, vp.y + vp.h);
+    if vy0 > my0 {
+        d.fill(mx0, my0, map.w, vy0 - my0, veil);
+    }
+    if vy1 < my1 {
+        d.fill(mx0, vy1, map.w, my1 - vy1, veil);
+    }
+    if vx0 > mx0 {
+        d.fill(mx0, vy0, vx0 - mx0, (vy1 - vy0).max(0.0), veil);
+    }
+    if vx1 < mx1 {
+        d.fill(vx1, vy0, mx1 - vx1, (vy1 - vy0).max(0.0), veil);
+    }
+    // Riquadro della vista: riempimento leggero d'accento e bordo marcato (più vivo col mouse
+    // sopra la mappa).
+    if vp.w > 0.0 && vp.h > 0.0 {
+        d.fill(vp.x, vp.y, vp.w, vp.h, hex(t.accent).with_alpha(if hovered { 0.20 } else { 0.12 }));
+        d.outline(vp.x, vp.y, vp.w, vp.h, hex(t.accent), 1.5);
+    }
+    d.outline(map.x, map.y, map.w, map.h, hex(if hovered { t.accent } else { t.muted }), 1.0);
 }
 
 #[cfg(test)]
@@ -775,5 +875,74 @@ mod tests {
         assert!(fit.bar_press(r, body2.x + body2.w - 4.0, body2.y + 100.0).is_none());
         assert_eq!(fit.bar_hover_key(r, body2.x + body2.w - 4.0, body2.y + 100.0), None);
         assert!(fit.pan_start(r, body2.x + body2.w - 4.0, body2.y + 100.0));
+    }
+
+    #[test]
+    fn minimappa_compare_solo_se_servire_e_sta_in_basso_a_destra() {
+        let mut v = viewer();
+        let (r, body, _) = frame(&mut v);
+        // 800×600 a 100% supera l'area del corpo: minimappa in basso a destra, dentro il corpo,
+        // con margine costante e senza coprire le strisce delle scrollbar.
+        let m = v.metrics().unwrap();
+        let map = v.minimap_rect(r).expect("minimappa con immagine che eccede");
+        assert!(map.w <= 160.0 + 1e-3 && map.h <= 120.0 + 1e-3);
+        assert!((map.w / map.h - 800.0 / 600.0).abs() < 1e-3);
+        assert!(map.x >= body.x && map.y >= body.y);
+        assert!(map.x + map.w <= body.x + body.w - image_view::MINIMAP_MARGIN + 1e-3);
+        assert!(map.y + map.h <= body.y + body.h - image_view::MINIMAP_MARGIN + 1e-3);
+        if m.max_scroll_x > 0.0 {
+            assert!(map.y + map.h <= body.y + body.h - BAR - image_view::MINIMAP_MARGIN + 1e-3);
+        }
+        if m.max_scroll_y > 0.0 {
+            assert!(map.x + map.w <= body.x + body.w - BAR - image_view::MINIMAP_MARGIN + 1e-3);
+        }
+        assert!(v.minimap_contains(r, map.cx(), map.cy()));
+        // Il trascinamento del corpo non parte sulla minimappa (che ha precedenza).
+        assert!(!v.pan_start(r, map.cx(), map.cy()));
+        assert!(v.pan_start(r, map.x - 5.0, map.cy()));
+        // Immagine che sta tutta nell'area: nessuna minimappa e il corpo si trascina.
+        v.view.set_zoom(0.4);
+        v.view.set_scroll(0.0, 0.0);
+        v.sync_clamp();
+        assert!(v.minimap_rect(r).is_none());
+        assert!(!v.minimap_contains(r, map.cx(), map.cy()));
+        assert!(!v.minimap_press(r, map.cx(), map.cy()));
+        assert!(v.pan_start(r, map.cx(), map.cy()));
+        // Solo una direzione eccede (verticale): la mappa si scosta solo della striscia verticale.
+        let mut tall = ImageViewer::open(Path::new("prova.png"));
+        tall.natural_px = Some((500, 3000));
+        tall.view.set_zoom(1.0);
+        let (r2, body2, _) = frame(&mut tall);
+        let map2 = tall.minimap_rect(r2).expect("minimappa verticale");
+        assert!((map2.x + map2.w - (body2.x + body2.w - BAR - image_view::MINIMAP_MARGIN)).abs() < 1e-3);
+        assert!((map2.y + map2.h - (body2.y + body2.h - image_view::MINIMAP_MARGIN)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn click_e_trascinamento_sulla_minimappa_spostano_la_vista() {
+        let mut v = viewer();
+        let (r, body, _) = frame(&mut v);
+        let map = v.minimap_rect(r).unwrap();
+        let m = v.metrics().unwrap();
+        assert!(m.max_scroll_x > 0.0 && m.max_scroll_y > 0.0);
+        // Click al centro della minimappa: il riquadro della vista si centra lì (scorrimento
+        // a metà dei massimi, con clamp).
+        assert!(v.minimap_press(r, map.cx(), map.cy()));
+        let (sx, sy) = v.scroll();
+        assert!((sx - m.max_scroll_x / 2.0).abs() < 1e-2, "scroll x {sx} su {}", m.max_scroll_x);
+        assert!((sy - m.max_scroll_y / 2.0).abs() < 1e-2, "scroll y {sy} su {}", m.max_scroll_y);
+        // Trascinando prima in alto a sinistra e poi oltre il fondo a destra: limitato agli estremi.
+        v.minimap_drag(r, map.x, map.y);
+        assert_eq!(v.scroll(), (0.0, 0.0));
+        v.minimap_drag(r, map.x + map.w + 500.0, map.y + map.h + 500.0);
+        assert!((v.scroll().0 - m.max_scroll_x).abs() < 1e-3);
+        assert!((v.scroll().1 - m.max_scroll_y).abs() < 1e-3);
+        // Trascinamento dentro la mappa: il centro del riquadro segue il puntatore.
+        v.minimap_drag(r, map.x + map.w * 0.25, map.y + map.h * 0.5);
+        let expected = m.scroll_for_fraction(0.25, 0.5, body.w, body.h);
+        assert!((v.scroll().0 - expected.0).abs() < 1e-2);
+        assert!((v.scroll().1 - expected.1).abs() < 1e-2);
+        // Fuori dalla minimappa nessuna pressione.
+        assert!(!v.minimap_press(r, map.x - 20.0, map.y - 20.0));
     }
 }

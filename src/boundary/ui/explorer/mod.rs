@@ -351,6 +351,8 @@ enum Drag {
     ImagePan { last_x: f32, last_y: f32 },
     /// Pollice di una scrollbar dell'immagine: verticale?, scarto dal bordo del pollice.
     ImageBar { vertical: bool, off: f32 },
+    /// Trascinamento sulla minimappa dell'immagine: la vista segue il puntatore.
+    ImageMinimap,
 }
 
 /// Azione della sezione SESSIONI da eseguire in `App` (aprire terminali è compito suo).
@@ -2433,6 +2435,9 @@ impl Explorer {
             if let Some(k) = v.bar_hover_key(r, x, y) {
                 return k;
             }
+            if v.minimap_contains(r, x, y) {
+                return 7;
+            }
         }
         if let (Some(v), Some(r)) = (&self.diff, self.editor_rect()) && v.button_at(r, x, y).is_some() {
             return 100 + 11;
@@ -2451,7 +2456,10 @@ impl Explorer {
         {
             return Some(CursorKind::SizeWE);
         }
-        if matches!(self.drag, Drag::ImageZoom { .. } | Drag::ImagePan { .. } | Drag::ImageBar { .. }) {
+        if matches!(
+            self.drag,
+            Drag::ImageZoom { .. } | Drag::ImagePan { .. } | Drag::ImageBar { .. } | Drag::ImageMinimap
+        ) {
             return Some(CursorKind::Hand);
         }
         if self.in_other(x, y) && self.drag == Drag::None {
@@ -2505,6 +2513,7 @@ impl Explorer {
             let hand = v.button_at(r, x, y).is_some()
                 || v.slider_contains(r, x, y)
                 || v.bar_contains(r, x, y)
+                || v.minimap_contains(r, x, y)
                 || v.pan_start(r, x, y);
             return Some(if hand { CursorKind::Hand } else { CursorKind::Arrow });
         }
@@ -2754,6 +2763,10 @@ impl Explorer {
                 if let Some(off) = v.slider_press(er, x, y) {
                     self.drag = Drag::ImageZoom { off };
                     self.capture();
+                } else if v.minimap_press(er, x, y) {
+                    v.blur();
+                    self.drag = Drag::ImageMinimap;
+                    self.capture();
                 } else if let Some((vertical, off)) = v.bar_press(er, x, y) {
                     v.blur();
                     self.drag = Drag::ImageBar { vertical, off };
@@ -2981,6 +2994,11 @@ impl Explorer {
             Drag::ImageBar { vertical, off } => {
                 let er = self.editor_rect()?;
                 self.image.as_mut()?.bar_drag(er, vertical, off, x, y);
+                Some(false)
+            }
+            Drag::ImageMinimap => {
+                let er = self.editor_rect()?;
+                self.image.as_mut()?.minimap_drag(er, x, y);
                 Some(false)
             }
             Drag::None => {
@@ -4343,6 +4361,49 @@ mod tests {
         // Immagine che sta tutta: nessuna barra, il corpo si trascina fino al bordo.
         ex.image.as_mut().unwrap().prepare_test(er, 800, 600, 0.5, (0.0, 0.0));
         assert!(ex.click(body.x + body.w - 4.0, body.y + 100.0));
+        assert!(matches!(ex.drag, Drag::ImagePan { .. }));
+        ex.mouse_up();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn immagine_minimappa_click_trascinamento_e_pan_escluso() {
+        let (mut ex, dir) = tab_explorer("imgmap");
+        ex.client_w = 1600.0;
+        ex.cols = Columns { left: 200.0, tree_w: 200.0, right: 0.0, top: 28.0, bottom: 700.0, tree_top: 100.0, free_w: None };
+        ex.image = Some(ImageViewer::open(&dir.join("foto.png")));
+        let er = ex.editor_rect().expect("area del documento");
+        let body = Rect::new(er.x, er.y + editor::HEADER_H, er.w, er.h - editor::HEADER_H - editor::STATUS_H);
+        ex.image.as_mut().unwrap().prepare_test(er, 3000, 2000, 1.0, (0.0, 0.0));
+        let map = ex.image.as_ref().unwrap().minimap_rect(er).expect("minimappa con immagine che eccede");
+        let (mx, my) = (map.cx(), map.cy());
+        // Manina e chiave di hover sulla minimappa.
+        assert_eq!(ex.cursor_at(mx, my), Some(CursorKind::Hand));
+        assert_eq!(ex.hover_key_at(mx, my), 7);
+        // Click sulla minimappa: parte il trascinamento dedicato e sposta la vista al centro.
+        assert!(ex.click(mx, my));
+        assert_eq!(ex.drag, Drag::ImageMinimap);
+        assert_eq!(ex.cursor_at(mx, my), Some(CursorKind::Hand));
+        let mid = ex.image.as_ref().unwrap().scroll();
+        assert!(mid.0 > 0.0 && mid.1 > 0.0, "click sulla minimappa: {mid:?}");
+        // Trascinando in alto a sinistra la vista va all'inizio, oltre il fondo a destra al fondo.
+        ex.mouse_move(map.x, map.y);
+        assert_eq!(ex.image.as_ref().unwrap().scroll(), (0.0, 0.0));
+        ex.mouse_move(map.x + map.w + 500.0, map.y + map.h + 500.0);
+        let end = ex.image.as_ref().unwrap().scroll();
+        assert!(end.0 > mid.0 && end.1 > mid.1, "trascinamento sulla minimappa: {end:?}");
+        ex.mouse_up();
+        assert_eq!(ex.drag, Drag::None);
+        // Il pan dell'immagine esclude la minimappa ma resta sul resto del corpo.
+        ex.image.as_mut().unwrap().prepare_test(er, 3000, 2000, 1.0, (0.0, 0.0));
+        assert!(ex.click(body.x + 20.0, map.cy()));
+        assert!(matches!(ex.drag, Drag::ImagePan { .. }));
+        ex.mouse_up();
+        // Immagine che sta tutta nell'area: nessuna minimappa, il click lì è un pan del corpo.
+        ex.image.as_mut().unwrap().prepare_test(er, 300, 200, 1.0, (0.0, 0.0));
+        assert!(ex.image.as_ref().unwrap().minimap_rect(er).is_none());
+        assert_eq!(ex.hover_key_at(mx, my), 1);
+        assert!(ex.click(mx, my));
         assert!(matches!(ex.drag, Drag::ImagePan { .. }));
         ex.mouse_up();
         let _ = std::fs::remove_dir_all(&dir);
