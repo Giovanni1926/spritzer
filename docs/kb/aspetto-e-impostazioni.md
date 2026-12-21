@@ -64,7 +64,11 @@ stessi controlli:
   titoli dei gruppi sono in maiuscolo piccolo. Un filo sottile separa l'elenco dal modulo.
 - **Campi** ed **elenchi a discesa**: riquadri arrotondati col fondo del pane e un bordo neutro;
   con il focus il bordo diventa del colore d'accento e ha un anello attorno, con un errore
-  diventa rosso. Gli elenchi a discesa hanno una freccia a destra.
+  diventa rosso. Gli elenchi a discesa hanno una freccia a destra. L'etichetta a sinistra va a
+  capo su più righe quando è più larga della colonna (dopo spazi, `;` e `,`): la riga del campo
+  o dell'interruttore cresce quanto basta e l'etichetta resta centrata in altezza rispetto al
+  controllo; le etichette corte stanno su una riga come prima. Le parole della ricerca
+  evidenziate seguono le righe a capo dell'etichetta.
 - **Pulsanti** arrotondati alti come i campi, con bordo; quello principale (es. «+ Nuova») ha lo
   sfondo d'accento e la scritta in grassetto; «Elimina» ha la scritta rossa; quelli spenti sono
   attenuati.
