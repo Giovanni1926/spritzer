@@ -49,6 +49,13 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
   pane trascinato va in background al posto di quella tab e il terminale della tab prende il suo
   riquadro in pagina col focus. Rilascio sulla tab di un terminale già in pagina: scambio col suo
   pane. Sulle tab dei file non succede nulla.
+- Colori: sfondo, testo, cursore, selezione e i 16 colori ANSI del terminale vengono dal tema
+  del terminale (`terminal_theme` in `config.toml`, oppure il tema dell'app se vuoto o
+  sconosciuto). Intestazione, bordo, barretta e pallino dello stato dell'agente restano del tema
+  dell'app. Al cambio del tema (anche in anteprima) i terminali aperti si aggiornano subito; i
+  terminali nuovi nascono col tema del terminale. Con il tema del terminale uguale a quello
+  dell'app l'aspetto è quello di sempre (vedi
+  [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md#temi)).
 - Aspetto: i pane hanno angoli arrotondati e un bordo neutro sottile, sono separati da 4 DIP del
   fondo della finestra e hanno lo stesso margine attorno all'area dei pane. Con più pane in
   pagina quello col focus ha il bordo nel colore d'accento; con un pane solo nessuno ce l'ha. Lo

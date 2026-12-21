@@ -662,7 +662,7 @@ fn draw_panes(d: &mut Draw, t: &Theme, v: &PanesView, panes: &HashMap<PaneId, Pa
             && let (Some(comp), Some(cur)) = (ime, p.vt.cursor.filter(|_| !p.vt.in_copy_mode()))
         {
             d.push_clip(b.x + 2.0, b.y + 1.0, (b.w - 4.0).max(0.0), (b.h - 2.0).max(0.0));
-            d.ime_composition(b.x + 2.0, b.y + 1.0, (cur.x, cur.y), &comp.text, &comp.attrs, comp.caret, hex(t.fg), rgb(p.vt.bg));
+            d.ime_composition(b.x + 2.0, b.y + 1.0, (cur.x, cur.y), &comp.text, &comp.attrs, comp.caret, rgb(p.vt.fg), rgb(p.vt.bg));
             d.pop_clip();
         }
         if p.vt.in_copy_mode() {

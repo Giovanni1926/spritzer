@@ -825,14 +825,91 @@ impl PaneState {
 }
 
 /// Applica al terminale la sua parte terminale del tema (`t` è il tema del terminale,
-/// che quando `terminal_theme` è vuoto coincide con quello dell'app).
+/// che quando `terminal_theme` è vuoto coincide con quello dell'app): solo sfondo, testo,
+/// cursore, selezione e 16 ANSI; intestazioni, bordi e stato restano alla UI del tema app.
 pub(super) fn apply_theme_to(vt: &mut VtPane, t: &Theme) {
     let term = &t.terminal;
     let ansi: [RgbColor; 16] = std::array::from_fn(|i| to_rgb(term.ansi[i]));
-    vt.apply_theme(to_rgb(term.fg), to_rgb(term.bg), to_rgb(term.cursor), &ansi);
-    vt.set_selection_color(to_rgb(term.selection()));
+    vt.apply_theme(to_rgb(term.fg), to_rgb(term.bg), to_rgb(term.cursor), to_rgb(term.selection()), &ansi);
 }
 
 pub(super) fn to_rgb(v: u32) -> RgbColor {
     RgbColor { r: (v >> 16) as u8, g: (v >> 8) as u8, b: v as u8 }
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::*;
+    use crate::entity::config::Config;
+    use crate::entity::theme::{self, state_color};
+
+    /// Con `terminal_theme` diversa dall'app il pane prende sfondo, testo, cursore, selezione
+    /// e 16 ANSI del tema del terminale, non di quello dell'app.
+    #[test]
+    fn terminal_uses_terminal_theme_colors() {
+        let config = Config {
+            theme: "Dracula".into(),
+            terminal_theme: "Nord".into(),
+            ..Default::default()
+        };
+        let resolved = theme::resolve_themes(&config);
+        let app = resolved.app;
+        let term = resolved.terminal;
+        assert_ne!(app.name, term.name);
+        let mut vt = VtPane::new(10, 2, 0).unwrap();
+        apply_theme_to(&mut vt, term);
+        let expected_ansi: [RgbColor; 16] = std::array::from_fn(|i| to_rgb(term.terminal.ansi[i]));
+        assert_eq!(vt.fg, to_rgb(term.terminal.fg));
+        assert_eq!(vt.bg, to_rgb(term.terminal.bg));
+        assert_eq!(vt.cursor_color, to_rgb(term.terminal.cursor));
+        assert_eq!(vt.sel_color, to_rgb(term.terminal.selection()));
+        assert_eq!(vt.ansi_palette(), Some(expected_ansi));
+        // I colori del tema dell'app non sono quelli applicati al terminale.
+        assert_ne!(vt.bg, to_rgb(app.terminal.bg));
+        assert_ne!(vt.sel_color, to_rgb(app.terminal.selection()));
+    }
+
+    /// Applicare la parte terminale di un tema con UI diversa lascia la UI (stato agenti,
+    /// colori delle barre) sul tema dell'app: il tema terminale non la tocca.
+    #[test]
+    fn ui_colors_stay_from_app_theme() {
+        let app = theme::find("Dracula").unwrap();
+        let term = theme::find("Nord").unwrap();
+        // Tema con la UI di Dracula e il terminale di Nord (come `theme` + `terminal_theme`).
+        let mut split = app.clone();
+        split.terminal = term.terminal;
+        let mut vt = VtPane::new(10, 2, 0).unwrap();
+        apply_theme_to(&mut vt, &split);
+        assert_eq!(vt.fg, to_rgb(term.terminal.fg));
+        assert_eq!(vt.bg, to_rgb(term.terminal.bg));
+        assert_eq!(split.selection(), term.terminal.selection());
+        assert_eq!(state_color(&split, Some("done")), state_color(app, Some("done")));
+        // Cambiare il tema dell'app (UI) non cambia la selezione del terminale.
+        let mut other_ui = theme::find("GitHub Light").unwrap().clone();
+        other_ui.terminal = term.terminal;
+        assert_eq!(other_ui.selection(), split.selection());
+    }
+
+    /// Tema del terminale vuoto o sconosciuto: eredita dall'app e i colori sono gli stessi
+    /// di sempre (tema app usato anche per il terminale).
+    #[test]
+    fn inherited_terminal_theme_matches_app() {
+        for terminal_name in ["", "Tema Rimosso"] {
+            let config = Config {
+                theme: "Dracula".into(),
+                terminal_theme: terminal_name.into(),
+                ..Default::default()
+            };
+            let resolved = theme::resolve_themes(&config);
+            assert!(std::ptr::eq(resolved.terminal, resolved.app));
+            let mut vt = VtPane::new(10, 2, 0).unwrap();
+            apply_theme_to(&mut vt, resolved.terminal);
+            assert_eq!(vt.fg, to_rgb(resolved.app.terminal.fg));
+            assert_eq!(vt.bg, to_rgb(resolved.app.terminal.bg));
+            assert_eq!(vt.cursor_color, to_rgb(resolved.app.terminal.cursor));
+            assert_eq!(vt.sel_color, to_rgb(resolved.app.terminal.selection()));
+            let expected_ansi: [RgbColor; 16] = std::array::from_fn(|i| to_rgb(resolved.app.terminal.ansi[i]));
+            assert_eq!(vt.ansi_palette(), Some(expected_ansi));
+        }
+    }
 }

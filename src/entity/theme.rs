@@ -898,6 +898,21 @@ mod tests {
         }
     }
 
+    /// La selezione del terminale si deriva dalla parte terminale del tema, non dalla UI:
+    /// cambiando la UI (o il tema app) resta quella del tema del terminale.
+    #[test]
+    fn selection_uses_terminal_part_not_ui() {
+        let app = by_name("Dracula");
+        let term = by_name("Nord");
+        let mut split = app.clone();
+        split.terminal = term.terminal;
+        assert_eq!(split.selection(), term.terminal.selection());
+        assert_ne!(split.selection(), app.terminal.selection());
+        let mut other_ui = by_name("GitHub Light").clone();
+        other_ui.terminal = term.terminal;
+        assert_eq!(other_ui.selection(), split.selection());
+    }
+
     #[test]
     fn find_theme_by_name() {
         assert_eq!(find("Darcula").unwrap().name, "Darcula");
