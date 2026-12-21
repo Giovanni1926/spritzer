@@ -103,17 +103,21 @@ impl Bar {
         (if forward { self.scroll + step } else { self.scroll - step }).clamp(0.0, self.max)
     }
 
+    /// Il punto è vicino al pollice (la stessa zona che lo evidenzia al passaggio del mouse).
+    pub fn near_thumb(&self, x: f32, y: f32) -> bool {
+        let th = self.thumb();
+        if self.vertical {
+            Rect::new(th.x - 4.0, th.y, th.w + 8.0, th.h).contains(x, y)
+        } else {
+            Rect::new(th.x, th.y - 4.0, th.w, th.h + 8.0).contains(x, y)
+        }
+    }
+
     /// Disegna il pollice sottile (più largo e marcato col mouse sopra) e, sotto il mouse, una
     /// traccia appena visibile.
     pub fn draw(&self, d: &mut Draw, t: &Theme, hover: Option<(f32, f32)>) {
         let th = self.thumb();
-        let near = hover.is_some_and(|(x, y)| {
-            if self.vertical {
-                Rect::new(th.x - 4.0, th.y, th.w + 8.0, th.h).contains(x, y)
-            } else {
-                Rect::new(th.x, th.y - 4.0, th.w, th.h + 8.0).contains(x, y)
-            }
-        });
+        let near = hover.is_some_and(|(x, y)| self.near_thumb(x, y));
         // Pollice arrotondato col tono `borderStrong` (src/entity/style.rs), `muted` col mouse
         // sopra, come la `.scrollbar` dello studio.
         let (w, c) = if near { (6.0, hex(t.muted).with_alpha(0.7)) } else { (4.0, hex(crate::entity::style::tones(t).border_strong)) };

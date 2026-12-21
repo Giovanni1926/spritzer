@@ -349,6 +349,8 @@ enum Drag {
     ImageZoom { off: f32 },
     /// Trascinamento della vista dell'immagine: ultimo punto del mouse.
     ImagePan { last_x: f32, last_y: f32 },
+    /// Pollice di una scrollbar dell'immagine: verticale?, scarto dal bordo del pollice.
+    ImageBar { vertical: bool, off: f32 },
 }
 
 /// Azione della sezione SESSIONI da eseguire in `App` (aprire terminali è compito suo).
@@ -2424,8 +2426,13 @@ impl Explorer {
                 return 1_000_000 + f.hover_key(x, y);
             }
         }
-        if let (Some(v), Some(r)) = (&self.image, self.editor_rect()) && v.button_at(r, x, y).is_some() {
-            return 100 + 11;
+        if let (Some(v), Some(r)) = (&self.image, self.editor_rect()) {
+            if v.button_at(r, x, y).is_some() {
+                return 100 + 11;
+            }
+            if let Some(k) = v.bar_hover_key(r, x, y) {
+                return k;
+            }
         }
         if let (Some(v), Some(r)) = (&self.diff, self.editor_rect()) && v.button_at(r, x, y).is_some() {
             return 100 + 11;
@@ -2444,7 +2451,7 @@ impl Explorer {
         {
             return Some(CursorKind::SizeWE);
         }
-        if matches!(self.drag, Drag::ImageZoom { .. } | Drag::ImagePan { .. }) {
+        if matches!(self.drag, Drag::ImageZoom { .. } | Drag::ImagePan { .. } | Drag::ImageBar { .. }) {
             return Some(CursorKind::Hand);
         }
         if self.in_other(x, y) && self.drag == Drag::None {
@@ -2495,7 +2502,10 @@ impl Explorer {
             return Some(CursorKind::Arrow);
         }
         if let (Some(v), Some(r)) = (&self.image, self.editor_rect()) && r.contains(x, y) {
-            let hand = v.button_at(r, x, y).is_some() || v.slider_contains(r, x, y) || v.pan_start(r, x, y);
+            let hand = v.button_at(r, x, y).is_some()
+                || v.slider_contains(r, x, y)
+                || v.bar_contains(r, x, y)
+                || v.pan_start(r, x, y);
             return Some(if hand { CursorKind::Hand } else { CursorKind::Arrow });
         }
         if let (Some(v), Some(r)) = (&self.diff, self.editor_rect()) && r.contains(x, y) {
@@ -2744,6 +2754,10 @@ impl Explorer {
                 if let Some(off) = v.slider_press(er, x, y) {
                     self.drag = Drag::ImageZoom { off };
                     self.capture();
+                } else if let Some((vertical, off)) = v.bar_press(er, x, y) {
+                    v.blur();
+                    self.drag = Drag::ImageBar { vertical, off };
+                    self.capture();
                 } else if v.pan_start(er, x, y) {
                     v.blur();
                     self.drag = Drag::ImagePan { last_x: x, last_y: y };
@@ -2962,6 +2976,11 @@ impl Explorer {
             Drag::ImagePan { last_x, last_y } => {
                 self.image.as_mut()?.pan(x - last_x, y - last_y);
                 self.drag = Drag::ImagePan { last_x: x, last_y: y };
+                Some(false)
+            }
+            Drag::ImageBar { vertical, off } => {
+                let er = self.editor_rect()?;
+                self.image.as_mut()?.bar_drag(er, vertical, off, x, y);
                 Some(false)
             }
             Drag::None => {
@@ -4282,6 +4301,50 @@ mod tests {
         ex.image.as_mut().unwrap().prepare_test(er, 800, 600, 1.0, (0.0, 0.0));
         assert!(ex.click(body.x + 20.0, status.y + status.h / 2.0));
         assert_eq!(ex.drag, Drag::None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn immagine_scrollbar_trascinabili_click_e_hover() {
+        let (mut ex, dir) = tab_explorer("imgbar");
+        ex.client_w = 1600.0;
+        ex.cols = Columns { left: 200.0, tree_w: 200.0, right: 0.0, top: 28.0, bottom: 700.0, tree_top: 100.0, free_w: None };
+        ex.image = Some(ImageViewer::open(&dir.join("foto.png")));
+        let er = ex.editor_rect().expect("area del documento");
+        let body = Rect::new(er.x, er.y + editor::HEADER_H, er.w, er.h - editor::HEADER_H - editor::STATUS_H);
+        ex.image.as_mut().unwrap().prepare_test(er, 800, 3000, 1.0, (0.0, 0.0));
+        let vx = body.x + body.w - 4.0;
+        let max_y = 3000.0 - body.h;
+        // Cursore a manina sulla scrollbar; hover sul pollice con chiave dedicata.
+        assert_eq!(ex.cursor_at(vx, body.y + 100.0), Some(CursorKind::Hand));
+        assert_eq!(ex.hover_key_at(vx, body.y + 5.0), 5);
+        assert_eq!(ex.hover_key_at(vx, body.y + 200.0), 1);
+        // Trascinamento del pollice con cattura: parte dal pollice, lo scorrimento segue il mouse
+        // anche fuori dall'area e si limita agli estremi.
+        assert!(ex.click(vx, body.y + 5.0));
+        assert!(matches!(ex.drag, Drag::ImageBar { vertical: true, .. }));
+        assert_eq!(ex.cursor_at(vx, body.y - 300.0), Some(CursorKind::Hand));
+        ex.mouse_move(vx, body.y - 300.0);
+        assert_eq!(ex.image.as_ref().unwrap().scroll().1, 0.0);
+        ex.mouse_move(vx, body.y + body.h + 5000.0);
+        assert!((ex.image.as_ref().unwrap().scroll().1 - max_y).abs() < 1e-3);
+        ex.mouse_up();
+        assert_eq!(ex.drag, Drag::None);
+        // Click sulla traccia orizzontale: una pagina avanti, poi indietro.
+        ex.image.as_mut().unwrap().prepare_test(er, 3000, 600, 1.0, (0.0, 0.0));
+        let hy = body.y + body.h - 4.0;
+        assert_eq!(ex.cursor_at(body.x + 400.0, hy), Some(CursorKind::Hand));
+        assert!(ex.click(body.x + 400.0, hy));
+        assert_eq!(ex.drag, Drag::None);
+        assert!((ex.image.as_ref().unwrap().scroll().0 - body.w * 0.9).abs() < 1e-3);
+        assert!(ex.click(body.x + 5.0, hy));
+        assert_eq!(ex.drag, Drag::None);
+        assert_eq!(ex.image.as_ref().unwrap().scroll().0, 0.0);
+        // Immagine che sta tutta: nessuna barra, il corpo si trascina fino al bordo.
+        ex.image.as_mut().unwrap().prepare_test(er, 800, 600, 0.5, (0.0, 0.0));
+        assert!(ex.click(body.x + body.w - 4.0, body.y + 100.0));
+        assert!(matches!(ex.drag, Drag::ImagePan { .. }));
+        ex.mouse_up();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
