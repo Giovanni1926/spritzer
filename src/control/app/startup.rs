@@ -39,7 +39,8 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
         let (keymap, key_errs) = Keymap::from_config(&config.keys);
         // CLI degli agenti e distribuzioni WSL installate: rilevate su un thread a parte (src/boundary/system/programs.rs).
         crate::boundary::system::programs::start_detection(&config);
-        let theme = theme::by_name(&config.theme);
+        let themes = theme::resolve_themes(&config);
+        let theme = themes.app;
         let dpi = win.dpi();
         let renderer = Renderer::new(dpi, &config.font_family, config.font_size)
             .or_else(|_| Renderer::new(dpi, "Consolas", config.font_size))
@@ -82,6 +83,8 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             config,
             keymap,
             theme,
+            terminal_theme: themes.terminal,
+            editor_theme: themes.editor,
             settings: None,
             settings_page: 0,
             settings_hover: Default::default(),

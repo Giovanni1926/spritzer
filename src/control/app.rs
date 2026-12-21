@@ -194,7 +194,12 @@ struct App {
     status_msg: String,
     config: Config,
     keymap: Keymap,
+    /// Tema dell'app (interfaccia).
     theme: &'static Theme,
+    /// Tema dei terminali: da `terminal_theme`, oppure `theme` se vuoto/sconosciuto.
+    terminal_theme: &'static Theme,
+    /// Tema dell'editor (sintassi): da `editor_theme`, oppure `theme` se vuoto/sconosciuto.
+    editor_theme: &'static Theme,
     /// Pannello impostazioni aperto: riga selezionata.
     settings: Option<usize>,
     /// Scheda del pannello impostazioni (indice in `SETTINGS_PAGES`).

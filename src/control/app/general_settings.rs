@@ -768,13 +768,18 @@ impl App {
     }
 
     /// Applica un tema a interfaccia, terminali e barra del titolo (senza salvarlo).
+    /// I temi di terminale ed editor restano quelli configurati, o seguono `t` se vuoti.
     fn set_theme(&mut self, t: &'static Theme) {
-        if std::ptr::eq(self.theme, t) {
+        let terminal = theme::resolve_terminal(&self.config, t);
+        let editor = theme::resolve_editor(&self.config, t);
+        if std::ptr::eq(self.theme, t) && std::ptr::eq(self.terminal_theme, terminal) && std::ptr::eq(self.editor_theme, editor) {
             return;
         }
         self.theme = t;
+        self.terminal_theme = terminal;
+        self.editor_theme = editor;
         for p in self.panes.values_mut() {
-            apply_theme_to(&mut p.vt, t);
+            apply_theme_to(&mut p.vt, terminal);
             p.vt.refresh();
         }
         // Le interrogazioni dei colori (OSC 10/11) ora rispondono col nuovo tema.
@@ -810,6 +815,8 @@ impl App {
         if let Some(t) = self.general_ui.theme_before.take() {
             // Si riparte dal tema di prima: `set_theme` del valore scelto vede il cambio.
             self.theme = t;
+            self.terminal_theme = theme::resolve_terminal(&self.config, t);
+            self.editor_theme = theme::resolve_editor(&self.config, t);
         }
     }
 

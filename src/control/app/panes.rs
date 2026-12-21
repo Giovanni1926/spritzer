@@ -138,7 +138,7 @@ impl App {
             PaneIo::Pty(Pty::spawn(&spec, self.job.as_ref(), self.inbox.clone(), id.0).map_err(|e| format!("{command_line}: {e}"))?)
         };
         let mut vt = VtPane::new(cols, rows, self.config.scrollback).map_err(|e| format!("{e:?}"))?;
-        apply_theme_to(&mut vt, self.theme);
+        apply_theme_to(&mut vt, self.terminal_theme);
         let state = PaneState { vt, pty, program, state: None, reported_app: None, reported: false, hooked: false, infer: Infer::default(), cwd, started: Instant::now(), env_fp };
         self.panes.insert(id, state);
         Ok(())
@@ -824,10 +824,13 @@ impl PaneState {
     }
 }
 
+/// Applica al terminale la sua parte terminale del tema (`t` è il tema del terminale,
+/// che quando `terminal_theme` è vuoto coincide con quello dell'app).
 pub(super) fn apply_theme_to(vt: &mut VtPane, t: &Theme) {
-    let ansi: [RgbColor; 16] = std::array::from_fn(|i| to_rgb(t.terminal.ansi[i]));
-    vt.apply_theme(to_rgb(t.terminal.fg), to_rgb(t.terminal.bg), to_rgb(t.terminal.cursor), &ansi);
-    vt.set_selection_color(to_rgb(t.selection()));
+    let term = &t.terminal;
+    let ansi: [RgbColor; 16] = std::array::from_fn(|i| to_rgb(term.ansi[i]));
+    vt.apply_theme(to_rgb(term.fg), to_rgb(term.bg), to_rgb(term.cursor), &ansi);
+    vt.set_selection_color(to_rgb(term.selection()));
 }
 
 pub(super) fn to_rgb(v: u32) -> RgbColor {
