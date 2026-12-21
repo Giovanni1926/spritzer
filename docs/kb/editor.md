@@ -25,7 +25,14 @@ prende tutto lo spazio e torna alla larghezza di prima quando ne riappare uno.
 
 ## Modifica
 
-- Evidenziazione della sintassi secondo il tipo di file (anche `.sql` e `.http`).
+- Evidenziazione della sintassi secondo il tipo di file (anche `.sql` e `.http`). I colori dei
+  token vengono dalla palette di sintassi del tema dell'editor (`editor_theme`, che se vuoto o
+  sconosciuto segue il tema dell'app; vedi [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md#temi)):
+  lo stesso vale per i blocchi di codice dell'anteprima Markdown, per il corpo e la risposta del
+  Modulo `.http`/SOAP, per il visualizzatore JSON/XML dei risultati SQL e per le istruzioni
+  dell'analisi delle sessioni SQL. Sfondo, testo normale, numeri di riga, selezione, gutter,
+  bordi e il resto della UI restano del tema dell'app; `Text` e `Strong` del Markdown restano il
+  colore del testo dell'app.
 - Il cursore lampeggiante è disegnato da Spritzer; il caret di sistema di Windows non compare mai
   sopra l'editor, i menu o i pannelli: resta solo come punto invisibile per l'IME, che apre ancora
   la composizione accanto al cursore. Quando l'editor perde il focus (terminale, altra finestra,

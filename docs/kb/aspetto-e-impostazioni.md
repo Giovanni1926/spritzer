@@ -99,6 +99,15 @@ terminale ed editor: `terminal_theme = ""` e `editor_theme = ""`. Vuote seguono 
 dell'app; un nome sconosciuto o rimosso dal catalogo equivale a vuoto e segue anch'esso il tema
 dell'app. Senza queste chiavi (configurazioni esistenti) tutto resta come prima.
 
+Il colore della sintassi (editor dei file, blocchi di codice dell'anteprima Markdown, risposte e
+corpo del Modulo `.http`, istruzioni e valori JSON/XML dei pannelli SQL, istruzioni dell'analisi
+delle sessioni SQL) viene dalla palette di sintassi del tema scelto per l'editor (`editor_theme`);
+se `editor_theme` è vuoto o sconosciuto la sintassi segue il tema dell'app. Sfondo, testo, numeri
+di riga, selezione, bordi e il resto dell'interfaccia restano sempre del tema dell'app: cambiando
+`editor_theme` cambiano solo i colori dei token, mentre testo normale e grassetto del Markdown
+restano del colore del testo del tema dell'app. Per provare un tema editor diverso si modifica
+`editor_theme` in `config.toml` e si riavvia Spritzer.
+
 La barra del titolo (disegnata da Spritzer, vedi
 [workspace.md](workspace.md#barra-del-titolo-e-tab-dei-terminali)) segue il tema, e su Windows 11
 anche il filo attorno alla finestra prende il tono dei bordi; menu, popup, conferme, browser di

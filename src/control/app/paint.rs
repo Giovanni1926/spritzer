@@ -286,6 +286,7 @@ impl App {
         let panes = &self.panes;
         let welcome = &self.welcome;
         let t = self.theme;
+        let et = self.editor_theme;
         let explorer = &mut self.explorer;
         explorer.set_caret_covered(covered);
         // Sfondi sotto il mouse in dissolvenza: alfa del frame corrente e riquadri da registrare.
@@ -297,7 +298,7 @@ impl App {
             draw_panes(d, t, &panes_view, panes, link_hover, ime);
             draw_empty_hint(d, t, &panes_view, welcome);
             // Explorer a destra ed editor (sopra l'area dei pane).
-            explorer.draw(d, t);
+            explorer.draw(d, t, et);
             // Bordo della colonna di sinistra sotto il mouse o trascinato.
             if let Some(r) = left_edge_hi {
                 d.fill(r.x + 2.0, r.y, 3.0, r.h, hex(t.accent));

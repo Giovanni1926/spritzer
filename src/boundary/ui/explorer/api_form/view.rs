@@ -182,8 +182,9 @@ impl ApiForm {
     }
 
     /// Disegna il Modulo nel corpo dell'editor (sotto l'intestazione, sopra la barra di stato).
+    /// `et` è il tema dell'editor (palette di sintassi di corpo e risposta).
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, focused: bool, hover: Hover, zoom: f32, buf: &mut Buffer) {
+    pub fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, et: &Theme, focused: bool, hover: Hover, zoom: f32, buf: &mut Buffer) {
         self.sync(buf);
         self.hits.clear();
         self.area = r;
@@ -277,7 +278,7 @@ impl ApiForm {
         match self.tab {
             Tab::Params | Tab::Headers | Tab::Vars => self.draw_table(d, t, content, &vars, hover),
             Tab::Auth => self.draw_auth(d, t, content, &req, &vars, hover),
-            Tab::Body => self.draw_body(d, t, content, &req, focused, hover, zoom),
+            Tab::Body => self.draw_body(d, t, et, content, &req, focused, hover, zoom),
             Tab::Soap => self.draw_soap(d, t, content, &req, hover),
         }
         d.pop_clip();
@@ -288,7 +289,7 @@ impl ApiForm {
         d.fill(line.x, line.y, line.w, line.h, hex(if hot { t.accent } else { o.border }));
         self.hit(Hit::Divider, dr);
 
-        self.draw_response(d, t, Rect::new(r.x, div_y + DIV_H, r.w, (r.y + r.h - div_y - DIV_H).max(0.0)), focused, hover, zoom);
+        self.draw_response(d, t, et, Rect::new(r.x, div_y + DIV_H, r.w, (r.y + r.h - div_y - DIV_H).max(0.0)), focused, hover, zoom);
         // Suggerimento sulla variabile sotto il mouse nell'URL.
         if let Some((hx, hy)) = hover
             && self.hit_at(hx, hy) == Some(Hit::Url)
@@ -422,7 +423,7 @@ impl ApiForm {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_body(&mut self, d: &mut Draw, t: &Theme, c: Rect, req: &Request, focused: bool, hover: Hover, zoom: f32) {
+    fn draw_body(&mut self, d: &mut Draw, t: &Theme, et: &Theme, c: Rect, req: &Request, focused: bool, hover: Hover, zoom: f32) {
         self.req_max_scroll = 0.0;
         let kind = BodyKind::of(req.header("Content-Type"), &req.body);
         let mut x = c.x + PAD;
@@ -447,7 +448,7 @@ impl ApiForm {
         self.body.lang = lang;
         let area = Rect::new(c.x, y + 32.0, c.w, (c.y + c.h - y - 32.0).max(0.0));
         widgets::rule(d, t, area.x, area.y - 1.0, area.w, 1.0);
-        self.body.draw_area(d, area, t, focused && self.focus == Focus::Body, hover, zoom);
+        self.body.draw_area(d, area, t, et, focused && self.focus == Focus::Body, hover, zoom);
         self.hit(Hit::BodyText, area);
     }
 
@@ -510,7 +511,7 @@ impl ApiForm {
     /// Pannello della risposta: riga di riepilogo e schede su fondo `chrome` (filo `border`
     /// sotto), testo della risposta sul fondo del pane.
     #[allow(clippy::too_many_arguments)]
-    fn draw_response(&mut self, d: &mut Draw, t: &Theme, r: Rect, focused: bool, hover: Hover, zoom: f32) {
+    fn draw_response(&mut self, d: &mut Draw, t: &Theme, et: &Theme, r: Rect, focused: bool, hover: Hover, zoom: f32) {
         if r.h <= 0.0 {
             return;
         }
@@ -567,7 +568,7 @@ impl ApiForm {
         let top = r.y + head_h;
         let area = Rect::new(r.x, top, r.w, (r.y + r.h - top).max(0.0));
         if matches!(self.net, Net::Done(_) | Net::Failed(_)) && area.h > 0.0 {
-            self.resp.draw_area(d, area, t, focused && self.focus == Focus::Resp, hover, zoom);
+            self.resp.draw_area(d, area, t, et, focused && self.focus == Focus::Resp, hover, zoom);
             self.hit(Hit::RespText, area);
         }
     }

@@ -4,9 +4,11 @@
 //! stringa su più righe, tag HTML aperto, blocco di codice Markdown), così l'editor ricalcola
 //! solo dalla prima riga modificata. Un unico scanner "a parole chiave" copre i linguaggi tipo
 //! C (Rust, JS/TS, C/C++, C#, Go, Java, Python, PowerShell, shell, batch); JSON, TOML/INI,
-//! YAML, Markdown, HTML/XML e CSS hanno funzioni dedicate. I colori vengono dal tema attivo.
+//! YAML, Markdown, HTML/XML e CSS hanno funzioni dedicate. I colori vengono dalla palette di
+//! sintassi del tema dell'editor (`palette_color`); sfondo, testo e resto della UI restano del
+//! tema dell'app.
 
-use crate::entity::theme::{SyntaxPalette, Theme};
+use crate::entity::theme::SyntaxPalette;
 use std::path::Path;
 
 /// Categoria di un tratto di testo.
@@ -157,27 +159,9 @@ impl Lang {
     }
 }
 
-/// Colore di una categoria nel tema: palette ANSI del tema (leggibile anche sui temi chiari).
-/// Finché il tema dell'app pilota la sintassi, come prima di #124, resta questa mappatura;
-/// la palette di sintassi del catalogo si legge con [`palette_color`].
-pub fn color(t: &Theme, tok: Tok) -> u32 {
-    match tok {
-        Tok::Text | Tok::Strong => t.ui.fg,
-        Tok::Keyword => t.terminal.ansi[5],
-        Tok::Type => t.terminal.ansi[3],
-        Tok::Str => t.terminal.ansi[2],
-        Tok::Num | Tok::Const => t.ui.accent,
-        Tok::Comment | Tok::Punct => t.ui.muted,
-        Tok::Func => t.terminal.ansi[4],
-        Tok::Attr => t.terminal.ansi[6],
-        Tok::Tag => t.terminal.ansi[1],
-        Tok::Key => t.terminal.ansi[4],
-        Tok::Heading => t.ui.accent,
-    }
-}
-
-/// Colore di una categoria nella palette di sintassi: `Text` e `Strong` restano il `fg`
-/// del tema dell'app.
+/// Colore di una categoria nella palette di sintassi del tema dell'editor: `Text` e `Strong`
+/// restano il `fg` del tema dell'app (`app_fg`), passato a parte perché lo sfondo e il testo
+/// dell'editor seguono il tema dell'app.
 pub fn palette_color(p: &SyntaxPalette, app_fg: u32, tok: Tok) -> u32 {
     match tok {
         Tok::Text | Tok::Strong => app_fg,
@@ -1811,11 +1795,16 @@ mod tests {
         assert_eq!(Lang::from_path(Path::new("senza")), Lang::Plain);
     }
 
+    const ALL_TOKS: [Tok; 14] = [
+        Tok::Text, Tok::Keyword, Tok::Type, Tok::Str, Tok::Num, Tok::Comment, Tok::Func, Tok::Const, Tok::Attr, Tok::Tag,
+        Tok::Key, Tok::Heading, Tok::Strong, Tok::Punct,
+    ];
+
     #[test]
     fn theme_colors_differ_from_text() {
         for t in crate::entity::theme::THEMES {
             for tok in [Tok::Keyword, Tok::Str, Tok::Comment, Tok::Func] {
-                assert_ne!(color(t, tok), t.ui.bg, "{} {:?}", t.name, tok);
+                assert_ne!(palette_color(&t.syntax, t.ui.fg, tok), t.ui.bg, "{} {:?}", t.name, tok);
             }
         }
     }
@@ -1836,6 +1825,40 @@ mod tests {
             for (tok, want) in TOKS.into_iter().zip(expected) {
                 assert_eq!(palette_color(p, t.ui.fg, tok), want, "{} {:?}", t.name, tok);
             }
+        }
+    }
+
+    /// La sintassi segue la palette del tema dell'editor scelto, non quella del tema dell'app;
+    /// `Text` e `Strong` restano il `fg` del tema dell'app.
+    #[test]
+    fn syntax_follows_editor_theme() {
+        let app = crate::entity::theme::by_name("Catppuccin Mocha");
+        let editor = crate::entity::theme::by_name("Dracula");
+        let other = crate::entity::theme::by_name("One Dark");
+        // Stesso tema dell'app, temi editor diversi: keyword e commenti cambiano.
+        assert_ne!(
+            palette_color(&editor.syntax, app.ui.fg, Tok::Keyword),
+            palette_color(&other.syntax, app.ui.fg, Tok::Keyword)
+        );
+        assert_ne!(
+            palette_color(&editor.syntax, app.ui.fg, Tok::Comment),
+            palette_color(&other.syntax, app.ui.fg, Tok::Comment)
+        );
+        // Ogni categoria risolve sulla palette dell'editor, non su quella dell'app.
+        assert_eq!(palette_color(&editor.syntax, app.ui.fg, Tok::Keyword), editor.syntax.keyword);
+        assert_eq!(palette_color(&editor.syntax, app.ui.fg, Tok::Comment), editor.syntax.comment);
+        assert_ne!(palette_color(&editor.syntax, app.ui.fg, Tok::Keyword), app.syntax.keyword);
+        // Ogni `Tok` è coperto e nessuno dipende da un colore mancante.
+        for t in crate::entity::theme::THEMES {
+            for tok in ALL_TOKS {
+                let _ = palette_color(&t.syntax, app.ui.fg, tok);
+            }
+        }
+        for tok in [Tok::Text, Tok::Strong] {
+            assert_eq!(palette_color(&editor.syntax, app.ui.fg, tok), app.ui.fg);
+            // Con un altro tema dell'app il testo segue l'app, non l'editor.
+            let app2 = crate::entity::theme::by_name("Solarized Light");
+            assert_eq!(palette_color(&editor.syntax, app2.ui.fg, tok), app2.ui.fg);
         }
     }
 }

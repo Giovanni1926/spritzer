@@ -1258,8 +1258,11 @@ impl Preview {
 
     // ---------- disegno ----------
 
-    /// Disegna l'anteprima in `area`. `focused` = l'anteprima ha la tastiera (colore della selezione).
-    pub fn draw(&mut self, d: &mut Draw, area: Rect, t: &Theme, zoom: f32, focused: bool) {
+    /// Disegna l'anteprima in `area`. `t` è il tema dell'app ed `et` il tema dell'editor
+    /// (palette di sintassi dei blocchi di codice). `focused` = l'anteprima ha la tastiera
+    /// (colore della selezione).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&mut self, d: &mut Draw, area: Rect, t: &Theme, et: &Theme, zoom: f32, focused: bool) {
         self.view_h = area.h;
         self.area = area;
         let width = (area.w - 2.0 * PAD).clamp(50.0, MAX_W);
@@ -1408,7 +1411,7 @@ impl Preview {
                         if !s.trim().is_empty() {
                             let (bold, italic) = syntax::style(*tok);
                             let rx = x + col as f32 * code_adv;
-                            d.text_pt(s, rx, y, ((cols + 2) as f32) * code_adv, code_lh, hex(syntax::color(t, *tok)), code_pt, bold, italic);
+                            d.text_pt(s, rx, y, ((cols + 2) as f32) * code_adv, code_lh, hex(syntax::palette_color(&et.syntax, t.fg, *tok)), code_pt, bold, italic);
                         }
                         col += cols;
                     }

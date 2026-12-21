@@ -31,9 +31,9 @@ pub(super) struct Dock {
     deferred: Vec<Event>,
     /// Un ridisegno della finestra principale saltato per lo stesso motivo.
     missed_paint: bool,
-    /// Tema, font, zoom e DPI dell'ultimo ridisegno: se cambiano si ridisegnano anche le
-    /// finestre staccate.
-    look: (usize, u32, u32, u32),
+    /// Temi (app ed editor), font, zoom e DPI dell'ultimo ridisegno: se cambiano si ridisegnano
+    /// anche le finestre staccate.
+    look: (usize, usize, u32, u32, u32),
     /// Finestra appena creata da uno strappo, il cui spostamento col mouse sta per cominciare.
     pending_tear: Option<Window>,
     /// Lo spostamento in corso è quello di uno strappo (Esc rimette la tab dov'era).
@@ -118,11 +118,13 @@ impl App {
         }
     }
 
-    /// Tema o font cambiati dall'ultimo ridisegno della finestra principale: si ridisegnano
-    /// anche le finestre staccate (con la barra del titolo scura o chiara).
+    /// Tema (dell'app o dell'editor) o font cambiati dall'ultimo ridisegno della finestra
+    /// principale: si ridisegnano anche le finestre staccate (con la barra del titolo scura o
+    /// chiara).
     pub(super) fn dock_look_changed(&mut self) {
         let look = (
             self.theme as *const _ as usize,
+            self.editor_theme as *const _ as usize,
             self.renderer.font_size().to_bits(),
             self.explorer.zoom().to_bits(),
             self.renderer.dpi.to_bits(),
@@ -232,9 +234,10 @@ impl App {
         let reply = match ev {
             Event::Paint => {
                 let t = self.theme;
+                let et = self.editor_theme;
                 let ex = &mut self.explorer;
                 let _ = self.renderer.frame(win, hex(t.base), |d| {
-                    ex.with_floating(i, |ex| ex.draw(d, t));
+                    ex.with_floating(i, |ex| ex.draw(d, t, et));
                 });
                 repaint = false;
                 Reply::Handled
