@@ -12,7 +12,7 @@
 use super::editor::{Btn, KeyOut, HEADER_H, STATUS_H};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::system::md_assets::{self, Request, State as Asset};
-use crate::boundary::ui::scrollbar::Bar;
+use crate::boundary::ui::scrollbar::{Bar, Hit};
 use crate::entity::image_view::{self, Metrics, State, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP};
 use crate::entity::layout::Rect;
 use crate::entity::theme::Theme;
@@ -204,6 +204,83 @@ impl ImageViewer {
         self.scroll_delta(-dx, -dy);
     }
 
+    /// Barre di scorrimento del corpo (verticale a destra, orizzontale in fondo), solo se
+    /// l'immagine eccede l'area lungo quell'asse.
+    fn bars_in(&self, body: Rect) -> (Option<Bar>, Option<Bar>) {
+        let Some(m) = self.metrics_in(body) else { return (None, None) };
+        let (sx, sy) = self.view.scroll();
+        let vbar = Bar::new(true, Rect::new(body.x + body.w - BAR, body.y, BAR, body.h), body.h, m.max_scroll_y, sy);
+        let hbar = Bar::new(false, Rect::new(body.x, body.y + body.h - BAR, body.w, BAR), body.w, m.max_scroll_x, sx);
+        (vbar, hbar)
+    }
+
+    /// Il punto è sulla traccia di una scrollbar attiva?
+    pub fn bar_contains(&self, r: Rect, x: f32, y: f32) -> bool {
+        let (_, body, _) = self.areas(r);
+        let (vbar, hbar) = self.bars_in(body);
+        [vbar, hbar].into_iter().flatten().any(|b| b.on_track(x, y))
+    }
+
+    /// Pressione su una scrollbar: sul pollice restituisce `(verticale, scarto)` per il
+    /// trascinamento; sulla traccia scorre di una pagina nella direzione del click e restituisce
+    /// `None`. `None` anche fuori dalle barre.
+    pub fn bar_press(&mut self, r: Rect, x: f32, y: f32) -> Option<(bool, f32)> {
+        let (_, body, _) = self.areas(r);
+        self.body = body;
+        let Some(m) = self.metrics_in(body) else { return None };
+        let (vbar, hbar) = self.bars_in(body);
+        for (vertical, bar) in [(true, vbar), (false, hbar)] {
+            let Some(bar) = bar else { continue };
+            let Some(hit) = bar.press(x, y) else { continue };
+            match hit {
+                Hit::Thumb { off } => return Some((vertical, off)),
+                Hit::Track { forward } => {
+                    let s = bar.page(forward);
+                    let (sx, sy) = self.view.scroll();
+                    if vertical {
+                        self.view.set_scroll(sx, s);
+                    } else {
+                        self.view.set_scroll(s, sy);
+                    }
+                    self.view.clamp(&m);
+                    return None;
+                }
+            }
+        }
+        None
+    }
+
+    /// Trascinamento del pollice di una scrollbar: il puntatore meno lo scarto dà lo
+    /// scorrimento lungo l'asse, limitato ai limiti della vista (anche fuori dall'area).
+    pub fn bar_drag(&mut self, r: Rect, vertical: bool, off: f32, x: f32, y: f32) {
+        let (_, body, _) = self.areas(r);
+        self.body = body;
+        let Some(m) = self.metrics_in(body) else { return };
+        let (vbar, hbar) = self.bars_in(body);
+        let Some(bar) = (if vertical { vbar } else { hbar }) else { return };
+        let s = bar.drag(off, x, y);
+        let (sx, sy) = self.view.scroll();
+        if vertical {
+            self.view.set_scroll(sx, s);
+        } else {
+            self.view.set_scroll(s, sy);
+        }
+        self.view.clamp(&m);
+    }
+
+    /// Identificativo hover (per ridisegnare) quando il punto è vicino al pollice di una barra.
+    pub fn bar_hover_key(&self, r: Rect, x: f32, y: f32) -> Option<u32> {
+        let (_, body, _) = self.areas(r);
+        let (vbar, hbar) = self.bars_in(body);
+        if vbar.is_some_and(|b| b.near_thumb(x, y)) {
+            return Some(5);
+        }
+        if hbar.is_some_and(|b| b.near_thumb(x, y)) {
+            return Some(6);
+        }
+        None
+    }
+
     /// Rotella con `Ctrl` sul corpo dell'immagine: zooma di uno scatto attorno al puntatore
     /// `(x, y)`. True se il punto è del corpo (consuma l'evento anche se l'immagine non è ancora
     /// caricata). Fuori dal corpo false: la rotella resta allo scorrimento.
@@ -242,11 +319,15 @@ impl ImageViewer {
 
     /// Geometria corrente dell'immagine nell'area, se caricata e con l'area nota.
     fn metrics(&self) -> Option<Metrics> {
+        self.metrics_in(self.body)
+    }
+
+    fn metrics_in(&self, body: Rect) -> Option<Metrics> {
         let (w, h) = self.natural_px?;
-        if self.body.w <= 0.0 || self.body.h <= 0.0 {
+        if body.w <= 0.0 || body.h <= 0.0 {
             return None;
         }
-        Some(Metrics::new(w as f32, h as f32, self.zoom(), self.body.w, self.body.h))
+        Some(Metrics::new(w as f32, h as f32, self.zoom(), body.w, body.h))
     }
 
     fn sync_clamp(&mut self) {
@@ -401,9 +482,8 @@ impl ImageViewer {
                 // Sfondo di contrasto sotto le aree trasparenti (PNG).
                 d.fill(x, y, m.width, m.height, hex(t.surface));
                 d.image(&img, x, y, m.width, m.height, 1.0);
-                // Scrollbar sottili a tema, coerenti con i limiti della vista.
-                let vbar = Bar::new(true, Rect::new(body.x + body.w - BAR, body.y, BAR, body.h), body.h, m.max_scroll_y, sy);
-                let hbar = Bar::new(false, Rect::new(body.x, body.y + body.h - BAR, body.w, BAR), body.w, m.max_scroll_x, sx);
+                // Scrollbar trascinabili a tema, coerenti con i limiti della vista.
+                let (vbar, hbar) = self.bars_in(body);
                 for b in [vbar, hbar].into_iter().flatten() {
                     b.draw(d, t, hover);
                 }
@@ -616,5 +696,84 @@ mod tests {
         // Oltre i limiti: fermo a zero / al massimo.
         v.pan(10000.0, 10000.0);
         assert_eq!(v.scroll(), (0.0, 0.0));
+    }
+
+    #[test]
+    fn scrollbar_trascinabili_e_click_sulla_traccia() {
+        let mut v = ImageViewer::open(Path::new("prova.png"));
+        v.natural_px = Some((800, 3000));
+        v.view.set_zoom(1.0);
+        v.view.set_scroll(0.0, 0.0);
+        let r = Rect::new(10.0, 20.0, 600.0, 420.0);
+        let (_, body, _) = v.areas(r);
+        v.body = body;
+        v.sync_clamp();
+        let vx = body.x + body.w - 4.0;
+        let m = v.metrics().unwrap();
+        assert_eq!(m.max_scroll_y, 3000.0 - body.h);
+        assert!(v.bar_contains(r, vx, body.y + 100.0));
+        assert!(v.bar_contains(r, body.x + 100.0, body.y + body.h - 4.0));
+        // Click sulla traccia sotto il pollice: una pagina avanti (0.9 dell'area visibile).
+        assert!(v.bar_press(r, vx, body.y + body.h - 4.0).is_none());
+        assert!((v.scroll().1 - body.h * 0.9).abs() < 1e-3);
+        // Click sulla traccia sopra il pollice: una pagina indietro, ferma a zero.
+        assert!(v.bar_press(r, vx, body.y + 1.0).is_none());
+        assert_eq!(v.scroll().1, 0.0);
+        // Pressione sul pollice: scarto dal suo inizio. Trascinando oltre i limiti (anche fuori
+        // dall'area) lo scorrimento si ferma a zero / al massimo.
+        let track = Rect::new(body.x + body.w - BAR, body.y, BAR, body.h);
+        let thumb = Bar::new(true, track, body.h, m.max_scroll_y, 0.0).unwrap().thumb();
+        let y = thumb.y + 5.0;
+        let (vertical, off) = v.bar_press(r, vx, y).expect("pollice verticale");
+        assert!(vertical && (off - 5.0).abs() < 1e-3);
+        assert_eq!(v.bar_hover_key(r, vx, y), Some(5));
+        v.bar_drag(r, true, off, vx, body.y - 500.0);
+        assert_eq!(v.scroll().1, 0.0);
+        v.bar_drag(r, true, off, vx, body.y + body.h + 5000.0);
+        assert_eq!(v.scroll().1, m.max_scroll_y);
+        // Il trascinamento del corpo non parte sopra le barre.
+        assert!(!v.pan_start(r, vx, body.y + 100.0));
+        assert!(v.pan_start(r, body.x + 50.0, body.y + 100.0));
+    }
+
+    #[test]
+    fn scrollbar_orizzontale_e_niente_barre_se_l_immagine_sta_tutta() {
+        let r = Rect::new(10.0, 20.0, 600.0, 420.0);
+        let mut v = ImageViewer::open(Path::new("prova.png"));
+        v.natural_px = Some((3000, 600));
+        v.view.set_zoom(1.0);
+        v.view.set_scroll(0.0, 0.0);
+        let (_, body, _) = v.areas(r);
+        v.body = body;
+        v.sync_clamp();
+        let hy = body.y + body.h - 4.0;
+        let m = v.metrics().unwrap();
+        assert_eq!(m.max_scroll_x, 3000.0 - body.w);
+        // Click sulla traccia a destra del pollice: una pagina avanti.
+        assert!(v.bar_contains(r, body.x + 400.0, hy));
+        assert!(v.bar_press(r, body.x + 400.0, hy).is_none());
+        assert!((v.scroll().0 - body.w * 0.9).abs() < 1e-3);
+        // Click a sinistra del pollice: una pagina indietro fino a zero.
+        assert!(v.bar_press(r, body.x + 5.0, hy).is_none());
+        assert_eq!(v.scroll().0, 0.0);
+        // Hover vicino al pollice orizzontale.
+        let track = Rect::new(body.x, body.y + body.h - BAR, body.w, BAR);
+        let thumb = Bar::new(false, track, body.w, m.max_scroll_x, 0.0).unwrap().thumb();
+        assert_eq!(v.bar_hover_key(r, thumb.x + 5.0, hy), Some(6));
+        assert_eq!(v.bar_hover_key(r, body.x + body.w - 200.0, hy), None);
+        // Immagine che sta tutta nell'area: nessuna barra, nessuna pressione né hover, e la
+        // striscia resta trascinabile come corpo.
+        let mut fit = ImageViewer::open(Path::new("prova.png"));
+        fit.natural_px = Some((800, 600));
+        fit.view.set_zoom(0.5);
+        fit.view.set_scroll(0.0, 0.0);
+        let (_, body2, _) = fit.areas(r);
+        fit.body = body2;
+        fit.sync_clamp();
+        assert!(!fit.bar_contains(r, body2.x + body2.w - 4.0, body2.y + 100.0));
+        assert!(!fit.bar_contains(r, body2.x + 100.0, body2.y + body2.h - 4.0));
+        assert!(fit.bar_press(r, body2.x + body2.w - 4.0, body2.y + 100.0).is_none());
+        assert_eq!(fit.bar_hover_key(r, body2.x + body2.w - 4.0, body2.y + 100.0), None);
+        assert!(fit.pan_start(r, body2.x + body2.w - 4.0, body2.y + 100.0));
     }
 }

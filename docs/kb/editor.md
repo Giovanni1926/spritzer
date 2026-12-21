@@ -117,10 +117,14 @@ tocca: messaggio con riga e motivo.
   cursore e frecce).
 - `Ctrl+rotella` ingrandisce/rimpicciolisce attorno al puntatore; la rotella semplice e
   `Shift+rotella` scorrono come prima.
-- Scorrimento con la rotella (Shift per l'orizzontale), frecce, Pagina su/giù, Home/Fine e con le
-  scrollbar; trascinando col tasto sinistro sul corpo dell'immagine la vista si sposta (cursore a
-  manina), senza intercettare intestazione, scrollbar e minimappa. L'immagine resta centrata
-  finché sta tutta nell'area.
+- Scrollbar verticale a destra e orizzontale in basso, visibili solo quando l'immagine supera
+  l'area: il pollice si trascina (anche uscendo dall'area), un click sulla traccia scorre di una
+  pagina nella direzione del click e al passaggio del mouse il pollice si evidenzia; il cursore
+  diventa una manina sulle scrollbar.
+- Scorrimento con la rotella (Shift per l'orizzontale), inclinazione, frecce, Pagina su/giù,
+  Home/Fine e con le scrollbar; trascinando col tasto sinistro sul corpo dell'immagine la vista
+  si sposta (cursore a manina), senza intercettare intestazione e scrollbar. L'immagine resta
+  centrata finché sta tutta nell'area.
 - `Esc` toglie la tastiera al pannello, ✕ chiude la tab.
 
 ## Diff
