@@ -16,7 +16,7 @@
 //!   [`codex_price`].
 //! - **opencode**: `opencode.db` locale (SQLite): messaggi `assistant` con `tokens` e `cost`
 //!   per giorno/modello (costo effettivo registrato da opencode, niente stima), sessioni attive
-//!   dalla tabella `session` (aggiornate negli ultimi 15 minuti).
+//!   dalla tabella `session_v2` (aggiornate negli ultimi 15 minuti).
 //! - **GitHub Copilot CLI**: `%COPILOT_HOME%\session-state\<id>\events.jsonl`. I token arrivano
 //!   dagli eventi persistiti `session.usage_record` (per chiamata) o, se assenti, da
 //!   `session.shutdown` → `data.modelMetrics` (cumulativi per sessione: si contano le
@@ -713,7 +713,7 @@ fn opencode_activity(db: &Path, tz: i64, start_day: i64, now: i64) -> Option<Act
     let since_active = (now - ACTIVE_SECS) * 1000;
     let mut sessions = Vec::new();
     if let Ok(mut st) = conn.prepare(
-        "SELECT id, directory, time_updated, cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, model FROM session WHERE parent_id IS NULL AND time_archived IS NULL AND time_updated >= ?1 ORDER BY time_updated DESC LIMIT 50",
+        "SELECT id, directory, time_updated, cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, model FROM session_v2 WHERE parent_id IS NULL AND time_archived IS NULL AND time_updated >= ?1 ORDER BY time_updated DESC LIMIT 50",
     ) && let Ok(rows) = st.query_map([since_active], |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -1862,7 +1862,7 @@ mod tests {
         let conn = rusqlite::Connection::open(&db).unwrap();
         conn.execute_batch(
             "CREATE TABLE message(id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT);
-             CREATE TABLE session(id TEXT PRIMARY KEY, parent_id TEXT, time_archived INTEGER, directory TEXT, time_updated INTEGER, cost REAL, tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER, model TEXT);",
+             CREATE TABLE session_v2(id TEXT PRIMARY KEY, parent_id TEXT, time_archived INTEGER, directory TEXT, time_updated INTEGER, cost REAL, tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER, tokens_cache_read INTEGER, tokens_cache_write INTEGER, model TEXT);",
         )
         .unwrap();
         let now = ts("2026-12-11T12:00:00Z");
@@ -1880,12 +1880,12 @@ mod tests {
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO session VALUES ('s1', NULL, NULL, 'C:/proj/app', ?1, 3.5, 300, 30, 8, 60, 10, ?2)",
+            "INSERT INTO session_v2 VALUES ('s1', NULL, NULL, 'C:/proj/app', ?1, 3.5, 300, 30, 8, 60, 10, ?2)",
             rusqlite::params![now * 1000, r#"{"id":"deepseek-flash","providerID":"deepseek"}"#],
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO session VALUES ('s0', NULL, NULL, 'C:/proj/app', ?1, 99.0, 1, 1, 0, 0, 0, NULL)",
+            "INSERT INTO session_v2 VALUES ('s0', NULL, NULL, 'C:/proj/app', ?1, 99.0, 1, 1, 0, 0, 0, NULL)",
             rusqlite::params![(now - DAY) * 1000],
         )
         .unwrap();
