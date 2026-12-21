@@ -95,7 +95,15 @@ Tasti, ordine dei campi e testi sono quelli di sempre.
 ## Temi
 
 43 temi divisi in «Scuri» e «Chiari» (fra questi Darcula, in stile IntelliJ), scelti da un menu
-con anteprima; Esc ripristina quello di prima. La barra del titolo (disegnata da Spritzer, vedi
+con anteprima; Esc ripristina quello di prima.
+
+In `config.toml` il tema dell'app si sceglie con `theme` (un nome sconosciuto ricade sul
+predefinito, Catppuccin Mocha). Due chiavi facoltative permettono di dare un tema diverso a
+terminale ed editor: `terminal_theme = ""` e `editor_theme = ""`. Vuote seguono il tema
+dell'app; un nome sconosciuto o rimosso dal catalogo equivale a vuoto e segue anch'esso il tema
+dell'app. Senza queste chiavi (configurazioni esistenti) tutto resta come prima.
+
+La barra del titolo (disegnata da Spritzer, vedi
 [workspace.md](workspace.md#barra-del-titolo-e-tab-dei-terminali)) segue il tema, e su Windows 11
 anche il filo attorno alla finestra prende il tono dei bordi; menu, popup, conferme, browser di
 debug e finestre staccate seguono il tema.

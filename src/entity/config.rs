@@ -18,7 +18,14 @@ pub const DEFAULT_SIDEBAR_W: f32 = 230.0;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// Tema dell'app (vedi `theme.rs`); un nome sconosciuto ripiega sul predefinito.
     pub theme: String,
+    /// Tema del terminale: vuoto = segue `theme`; un nome sconosciuto si scarta come vuoto.
+    #[serde(default, deserialize_with = "deserialize_optional_theme")]
+    pub terminal_theme: String,
+    /// Tema dell'editor: vuoto = segue `theme`; un nome sconosciuto si scarta come vuoto.
+    #[serde(default, deserialize_with = "deserialize_optional_theme")]
+    pub editor_theme: String,
     /// Lingua dell'interfaccia: `it` (predefinita) o `en` (vedi src/entity/i18n.rs).
     #[serde(default = "default_language")]
     pub language: String,
@@ -204,6 +211,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             theme: "Catppuccin Mocha".into(),
+            terminal_theme: String::new(),
+            editor_theme: String::new(),
             language: default_language(),
             font_family: "Cascadia Mono".into(),
             font_size: 11.0,
@@ -251,6 +260,16 @@ fn yes() -> bool {
 
 fn default_language() -> String {
     "it".into()
+}
+
+/// Nome di tema opzionale: un nome sconosciuto (o rimosso) equivale a vuoto,
+/// cioè il tema segue quello dell'app.
+fn deserialize_optional_theme<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let name = String::deserialize(deserializer)?;
+    Ok(if crate::entity::theme::find(&name).is_some() { name } else { String::new() })
 }
 
 pub fn path() -> Option<PathBuf> {
@@ -474,6 +493,52 @@ mod tests {
         let parsed: Config = toml::from_str("hints = false\nhints_seen = [\"env-restart\"]\n").unwrap();
         assert!(!parsed.hints);
         assert!(parsed.hints_seen.contains(&"env-restart".to_string()));
+    }
+
+    #[test]
+    fn temi_di_terminale_e_editor_roundtrip_ed_eredita() {
+        // Di default vuoti: seguono il tema dell'app, scritti come chiavi vuote nel file.
+        let c = Config::default();
+        assert!(c.terminal_theme.is_empty() && c.editor_theme.is_empty());
+        let s = toml::to_string_pretty(&c).unwrap();
+        assert!(s.contains("terminal_theme = \"\""));
+        assert!(s.contains("editor_theme = \"\""));
+        // Nomi validi: scritti com'erano e riletti uguali.
+        let custom = Config {
+            theme: "Dracula".into(),
+            terminal_theme: "Nord".into(),
+            editor_theme: "GitHub Light".into(),
+            ..Default::default()
+        };
+        let s = toml::to_string_pretty(&custom).unwrap();
+        assert!(s.contains("theme = \"Dracula\""));
+        assert!(s.contains("terminal_theme = \"Nord\""));
+        assert!(s.contains("editor_theme = \"GitHub Light\""));
+        assert_eq!(toml::from_str::<Config>(&s).unwrap(), custom);
+        // File esistenti senza le chiavi nuove: tutto come prima (vuote = seguono l'app).
+        let old: Config = toml::from_str("theme = \"Darcula\"\nfont_size = 12.0\n").unwrap();
+        assert_eq!(old.theme, "Darcula");
+        assert!(old.terminal_theme.is_empty() && old.editor_theme.is_empty());
+        // Nome sconosciuto o rimosso alla lettura equivale a vuoto.
+        let unknown: Config = toml::from_str(
+            "theme = \"Dracula\"\nterminal_theme = \"Tema Rimosso\"\neditor_theme = \"klingon\"\n",
+        )
+        .unwrap();
+        assert_eq!(unknown.theme, "Dracula");
+        assert!(unknown.terminal_theme.is_empty() && unknown.editor_theme.is_empty());
+        let resolved = crate::entity::theme::resolve_themes(&unknown);
+        assert_eq!(resolved.terminal.name, "Dracula");
+        assert_eq!(resolved.editor.name, "Dracula");
+        // Esplicitamente vuote restano vuote (seguono l'app).
+        let empty: Config = toml::from_str("terminal_theme = \"\"\neditor_theme = \"\"\n").unwrap();
+        assert!(empty.terminal_theme.is_empty() && empty.editor_theme.is_empty());
+        // Un nome valido con maiuscole diverse si conserva com'era.
+        let cased: Config = toml::from_str("terminal_theme = \"nord\"\n").unwrap();
+        assert_eq!(cased.terminal_theme, "nord");
+        assert_eq!(
+            crate::entity::theme::resolve_themes(&cased).terminal.name,
+            "Nord"
+        );
     }
 
     #[test]

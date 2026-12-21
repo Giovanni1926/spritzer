@@ -764,6 +764,47 @@ pub fn by_name(name: &str) -> &'static Theme {
     THEMES.iter().find(|t| t.name.eq_ignore_ascii_case(name)).unwrap_or(&THEMES[0])
 }
 
+/// Tema del catalogo con esattamente questo nome (senza distinguere maiuscole);
+/// `None` se il nome è vuoto o sconosciuto.
+pub fn find(name: &str) -> Option<&'static Theme> {
+    if name.is_empty() {
+        return None;
+    }
+    THEMES.iter().find(|t| t.name.eq_ignore_ascii_case(name))
+}
+
+/// I tre temi in uso risolti dalla configurazione.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ResolvedThemes {
+    /// Tema dell'app (interfaccia), da `theme` con fallback al predefinito.
+    pub app: &'static Theme,
+    /// Tema del terminale: da `terminal_theme`, oppure quello dell'app se vuoto o sconosciuto.
+    pub terminal: &'static Theme,
+    /// Tema dell'editor: da `editor_theme`, oppure quello dell'app se vuoto o sconosciuto.
+    pub editor: &'static Theme,
+}
+
+/// Tema del terminale che eredita dall'app quando il nome è vuoto o sconosciuto.
+pub fn resolve_terminal(config: &crate::entity::config::Config, app: &'static Theme) -> &'static Theme {
+    find(&config.terminal_theme).unwrap_or(app)
+}
+
+/// Tema dell'editor che eredita dall'app quando il nome è vuoto o sconosciuto.
+pub fn resolve_editor(config: &crate::entity::config::Config, app: &'static Theme) -> &'static Theme {
+    find(&config.editor_theme).unwrap_or(app)
+}
+
+/// Risolve i tre temi dalla configurazione: `theme` sceglie l'app (fallback al predefinito),
+/// `terminal_theme` ed `editor_theme` vuoti o sconosciuti seguono il tema dell'app.
+pub fn resolve_themes(config: &crate::entity::config::Config) -> ResolvedThemes {
+    let app = by_name(&config.theme);
+    ResolvedThemes {
+        app,
+        terminal: resolve_terminal(config, app),
+        editor: resolve_editor(config, app),
+    }
+}
+
 pub fn index_of(name: &str) -> usize {
     THEMES.iter().position(|t| t.name.eq_ignore_ascii_case(name)).unwrap_or(0)
 }
@@ -855,6 +896,72 @@ mod tests {
             // La selezione si distingue dallo sfondo in tutti i temi.
             assert_ne!(t.selection(), t.terminal.bg, "{}", t.name);
         }
+    }
+
+    #[test]
+    fn find_theme_by_name() {
+        assert_eq!(find("Darcula").unwrap().name, "Darcula");
+        assert_eq!(find("darcula").unwrap().name, "Darcula");
+        assert!(find("").is_none());
+        assert!(find("Tema Rimosso").is_none());
+    }
+
+    #[test]
+    fn resolve_themes_inheritance_and_fallback() {
+        use crate::entity::config::Config;
+        // Config senza chiavi nuove: terminale ed editor seguono l'app.
+        let mut c = Config::default();
+        let t = resolve_themes(&c);
+        assert_eq!(t.app.name, "Catppuccin Mocha");
+        assert!(std::ptr::eq(t.terminal, t.app) && std::ptr::eq(t.editor, t.app));
+        // Tema dell'app scelto: i due vuoti lo seguono.
+        c.theme = "Dracula".into();
+        let t = resolve_themes(&c);
+        assert_eq!(t.app.name, "Dracula");
+        assert!(std::ptr::eq(t.terminal, t.app) && std::ptr::eq(t.editor, t.app));
+        // Tema dell'app sconosciuto: fallback attuale al predefinito, seguito da terminale/editor.
+        c.theme = "non esiste".into();
+        let t = resolve_themes(&c);
+        assert_eq!(t.app.name, THEMES[0].name);
+        assert!(std::ptr::eq(t.terminal, t.app) && std::ptr::eq(t.editor, t.app));
+        // Nomi validi indipendenti.
+        let mutual = Config {
+            theme: "Dracula".into(),
+            terminal_theme: "Nord".into(),
+            editor_theme: "GitHub Light".into(),
+            ..Default::default()
+        };
+        let t = resolve_themes(&mutual);
+        assert_eq!(
+            (t.app.name, t.terminal.name, t.editor.name),
+            ("Dracula", "Nord", "GitHub Light")
+        );
+        // Sconosciuti costruiti a mano (saltando la lettura): ereditano comunque l'app.
+        let unknown = Config {
+            theme: "Dracula".into(),
+            terminal_theme: "Rimosso".into(),
+            editor_theme: "klingon".into(),
+            ..Default::default()
+        };
+        let t = resolve_themes(&unknown);
+        assert!(std::ptr::eq(t.terminal, t.app) && std::ptr::eq(t.editor, t.app));
+        // Solo il terminale personalizzato: l'editor segue l'app.
+        let terminal_only = Config {
+            terminal_theme: "Nord".into(),
+            editor_theme: String::new(),
+            ..mutual.clone()
+        };
+        let t = resolve_themes(&terminal_only);
+        assert_eq!(t.terminal.name, "Nord");
+        assert!(std::ptr::eq(t.editor, t.app));
+        // Solo l'editor personalizzato: il terminale segue l'app.
+        let editor_only = Config { terminal_theme: String::new(), editor_theme: "Nord".into(), ..mutual };
+        let t = resolve_themes(&editor_only);
+        assert!(std::ptr::eq(t.terminal, t.app));
+        assert_eq!(t.editor.name, "Nord");
+        // Maiuscole diverse: trova il tema del catalogo.
+        let cased = Config { terminal_theme: "nord".into(), ..Default::default() };
+        assert_eq!(resolve_themes(&cased).terminal.name, "Nord");
     }
 
     /// In attesa ed errore in rosso, al lavoro in arancione, finito in verde; il resto senza colore.
