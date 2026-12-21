@@ -547,8 +547,22 @@ impl App {
 
     /// Font più grande, più piccolo o predefinito.
     fn font_action(&mut self, a: Action) {
+        // Con un'immagine attiva lo zoom è quello proprio del visualizzatore (10–800%,
+        // Ctrl+0 riadatta all'area) e non tocca editor, anteprima né configurazione.
+        if self.explorer.image_active() {
+            let z = match a {
+                Action::FontBigger => self.explorer.zoom_image(true),
+                Action::FontSmaller => self.explorer.zoom_image(false),
+                _ => self.explorer.reset_image_zoom(),
+            };
+            if let Some(z) = z {
+                self.status_msg = format!("zoom immagine: {:.0}%", z * 100.0);
+            }
+            self.invalidate();
+            return;
+        }
         // Col pannello dei file attivo lo zoom tocca solo il render del file (editor,
-        // anteprima, immagini); il font dei terminali non cambia.
+        // anteprima); il font dei terminali non cambia.
         if self.explorer.focus_editor() {
             let z = match a {
                 Action::FontBigger => self.explorer.zoom() * 1.1,

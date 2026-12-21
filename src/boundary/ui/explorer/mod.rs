@@ -237,7 +237,8 @@ fn editor_doc(e: &Editor) -> Option<OpenDoc> {
 }
 
 fn image_doc(v: &ImageViewer) -> OpenDoc {
-    let view = ViewState { scroll_x: v.scroll_x, scroll_y: v.scroll_y, ..ViewState::default() };
+    let (scroll_x, scroll_y) = v.scroll();
+    let view = ViewState { scroll_x, scroll_y, ..ViewState::default() };
     OpenDoc { path: v.path.clone(), kind: DocKind::Image, view }
 }
 
@@ -675,6 +676,23 @@ impl Explorer {
 
     pub fn set_zoom(&mut self, z: f32) {
         self.zoom = z.clamp(0.5, 3.0);
+    }
+
+    /// True se il documento attivo del pannello (con la tastiera) è un'immagine: `Ctrl+=`/
+    /// `Ctrl+-`/`Ctrl+0` agiscono sul suo zoom, non su editor e anteprima.
+    pub fn image_active(&self) -> bool {
+        self.visible && self.focus_editor() && self.image.is_some()
+    }
+
+    /// Uno scatto di zoom dell'immagine attiva (`Ctrl+=` se `bigger`, `Ctrl+-` altrimenti).
+    pub fn zoom_image(&mut self, bigger: bool) -> Option<f32> {
+        let v = self.image.as_mut()?;
+        Some(if bigger { v.zoom_in() } else { v.zoom_out() })
+    }
+
+    /// Riadatta l'immagine attiva all'area (`Ctrl+0`).
+    pub fn reset_image_zoom(&mut self) -> Option<f32> {
+        self.image.as_mut().map(|v| v.zoom_reset())
     }
 
     pub fn default_encoding(&self) -> crate::entity::text::encoding::Encoding {
@@ -1955,8 +1973,7 @@ impl Explorer {
             DocKind::Image => {
                 self.open(&doc.path);
                 if let Some(v) = self.image.as_mut() {
-                    v.scroll_x = doc.view.scroll_x;
-                    v.scroll_y = doc.view.scroll_y;
+                    v.set_scroll(doc.view.scroll_x, doc.view.scroll_y);
                 }
             }
             DocKind::Diff => {
@@ -3657,7 +3674,7 @@ impl Explorer {
         self.draw_strip(d, t);
         let er = self.doc_rect().unwrap_or(panel);
         if let Some(v) = &mut self.image {
-            v.draw(d, er, t, self.zoom, focused, hover);
+            v.draw(d, er, t, focused, hover);
         }
         if let Some(v) = &mut self.diff {
             v.draw(d, er, t, self.zoom, focused, hover);
