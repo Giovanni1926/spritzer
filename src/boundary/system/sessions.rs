@@ -7,7 +7,7 @@
 //!   messaggio utente. Attive: `<claude home>\sessions\<pid>.json` con il pid vivo.
 //! - **Codex**: `<codex home>\sessions\YYYY\MM\DD\rollout-*.jsonl`, `session_meta` (id, cwd) in
 //!   prima riga; titolo dal primo messaggio utente.
-//! - **opencode**: `<opencode home>\opencode.db` (SQLite): tabella `session` (id, directory,
+//! - **opencode**: `<opencode home>\opencode.db` (SQLite): tabella `session_v2` (id, directory,
 //!   title, time_updated, token e costo).
 //! - **GitHub Copilot CLI**: `<copilot home>\session-state\<id>\events.jsonl`: si cercano cwd,
 //!   titolo e primo prompt utente negli eventi (formato permissivo, campi ricercati per nome).
@@ -125,7 +125,7 @@ fn delete_opencode(id: &str) -> std::io::Result<()> {
     let mut ids = vec![id.to_string()];
     let mut i = 0;
     while i < ids.len() {
-        let mut st = conn.prepare("SELECT id FROM session WHERE parent_id = ?1").map_err(|e| std::io::Error::other(e.to_string()))?;
+        let mut st = conn.prepare("SELECT id FROM session_v2 WHERE parent_id = ?1").map_err(|e| std::io::Error::other(e.to_string()))?;
         let kids: Vec<String> = st
             .query_map([&ids[i]], |r| r.get::<_, String>(0))
             .map_err(|e| std::io::Error::other(e.to_string()))?
@@ -136,10 +136,20 @@ fn delete_opencode(id: &str) -> std::io::Result<()> {
     }
     conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| std::io::Error::other(e.to_string()))?;
     for sid in &ids {
-        for table in ["part", "message", "session_message", "session_input", "todo", "session_share", "session_context_epoch"] {
+        for table in [
+            "session_part",
+            "session_message",
+            "session_inbox",
+            "session_asset",
+            "blob_ref_v2",
+            "codemode_repl_blob_ref",
+            "codemode_repl_session",
+            "instruction_entry",
+            "instruction_state",
+        ] {
             let _ = conn.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [sid]);
         }
-        conn.execute("DELETE FROM session WHERE id = ?1", [sid]).map_err(|e| std::io::Error::other(e.to_string()))?;
+        conn.execute("DELETE FROM session_v2 WHERE id = ?1", [sid]).map_err(|e| std::io::Error::other(e.to_string()))?;
     }
     conn.execute_batch("COMMIT").map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(())
@@ -461,10 +471,10 @@ fn scan_opencode_db(db: &Path, cwd: &str) -> Vec<SessionInfo> {
     let Ok(conn) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX) else { return Vec::new() };
     let _ = conn.busy_timeout(Duration::from_millis(500));
     let mut out = Vec::new();
-    let q = "SELECT id, title, directory, time_updated FROM session WHERE parent_id IS NULL AND time_archived IS NULL ORDER BY time_updated DESC LIMIT 5000";
+    let q = "SELECT id, title, directory, time_updated FROM session_v2 WHERE parent_id IS NULL AND time_archived IS NULL ORDER BY time_updated DESC LIMIT 5000";
     let Ok(mut st) = conn.prepare(q) else { return Vec::new() };
     let Ok(rows) = st.query_map([], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))
+        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))
     }) else { return Vec::new() };
     for (id, title, directory, updated) in rows.flatten() {
         if out.len() >= MAX_PER_AGENT {
@@ -473,6 +483,7 @@ fn scan_opencode_db(db: &Path, cwd: &str) -> Vec<SessionInfo> {
         if !valid_id(&id) || !usage::same_dir(&directory, cwd) {
             continue;
         }
+        let title = title.unwrap_or_default();
         let title = if title.trim().is_empty() { id.chars().take(8).collect() } else { clean_title(&title) };
         out.push(SessionInfo {
             agent: Agent::OpenCode,
@@ -945,15 +956,15 @@ mod tests {
         let conn = rusqlite::Connection::open(&db).unwrap();
         conn.execute_batch(
             "CREATE TABLE project(id TEXT PRIMARY KEY, worktree TEXT);
-             CREATE TABLE session(id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, title TEXT, directory TEXT, time_updated INTEGER, time_archived INTEGER);",
+             CREATE TABLE session_v2(id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, title TEXT, directory TEXT, time_updated INTEGER, time_archived INTEGER);",
         )
         .unwrap();
         conn.execute_batch(
             "INSERT INTO project VALUES ('p1', 'C:/work/proj');
-             INSERT INTO session VALUES ('ses_a', 'p1', NULL, 'Sessione A', 'C:/work/proj', 2000, NULL);
-             INSERT INTO session VALUES ('ses_child', 'p1', 'ses_a', 'Child', 'C:/work/proj', 3000, NULL);
-             INSERT INTO session VALUES ('ses_arch', 'p1', NULL, 'Archiviata', 'C:/work/proj', 4000, 10);
-             INSERT INTO session VALUES ('ses_other', 'p1', NULL, 'Altrove', 'C:/other', 5000, NULL);",
+             INSERT INTO session_v2 VALUES ('ses_a', 'p1', NULL, 'Sessione A', 'C:/work/proj', 2000, NULL);
+             INSERT INTO session_v2 VALUES ('ses_child', 'p1', 'ses_a', 'Child', 'C:/work/proj', 3000, NULL);
+             INSERT INTO session_v2 VALUES ('ses_arch', 'p1', NULL, 'Archiviata', 'C:/work/proj', 4000, 10);
+             INSERT INTO session_v2 VALUES ('ses_other', 'p1', NULL, 'Altrove', 'C:/other', 5000, NULL);",
         )
         .unwrap();
         drop(conn);
