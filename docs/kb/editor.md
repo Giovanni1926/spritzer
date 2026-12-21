@@ -101,10 +101,19 @@ tocca: messaggio con riga e motivo.
   all'area (mai ingrandita oltre il 100%).
 - Zoom proprio del visualizzatore, reale in percentuale: 100% = un pixel dell'immagine per pixel
   DIP, da 10% a 800%. `Ctrl+=`/`Ctrl+-` cambiano lo zoom di un'immagine alla volta e `Ctrl+0` la
-  riadatta all'area; editor, anteprima e terminali non cambiano. La percentuale si legge nella
-  barra di stato del visualizzatore.
+  riadatta all'area; editor, anteprima e terminali non cambiano.
+- Nella barra di stato del visualizzatore c'è un cursore dello zoom con accanto la percentuale
+  reale (es. «100%»). La scala è logaritmica fra 10% e 800%: clic sulla traccia porta lo zoom lì,
+  il pollice si trascina, e con il cursore selezionato (click sul cursore) le frecce su/giù e
+  destra/sinistra cambiano lo zoom di uno scatto, `Home` va al 10% e `Fine` all'800%. A ogni
+  cambiamento la vista resta centrata sul punto attorno a cui si zooma (al centro dell'area per
+  cursore e frecce).
+- `Ctrl+rotella` ingrandisce/rimpicciolisce attorno al puntatore; la rotella semplice e
+  `Shift+rotella` scorrono come prima.
 - Scorrimento con la rotella (Shift per l'orizzontale), frecce, Pagina su/giù, Home/Fine e con le
-  scrollbar; l'immagine resta centrata finché sta tutta nell'area.
+  scrollbar; trascinando col tasto sinistro sul corpo dell'immagine la vista si sposta (cursore a
+  manina), senza intercettare intestazione, scrollbar e minimappa. L'immagine resta centrata
+  finché sta tutta nell'area.
 - `Esc` toglie la tastiera al pannello, ✕ chiude la tab.
 
 ## Diff

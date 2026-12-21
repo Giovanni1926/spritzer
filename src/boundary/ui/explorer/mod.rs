@@ -345,6 +345,10 @@ enum Drag {
     /// Pressione su una tab dei documenti della finestra principale: portata lontano dalla barra
     /// si stacca in una finestra (`dock.rs`, [`crate::entity::doc_tabs::tears_off`]).
     Tab,
+    /// Trascinamento del cursore dello zoom dell'immagine: scarto dal centro del pollice.
+    ImageZoom { off: f32 },
+    /// Trascinamento della vista dell'immagine: ultimo punto del mouse.
+    ImagePan { last_x: f32, last_y: f32 },
 }
 
 /// Azione della sezione SESSIONI da eseguire in `App` (aprire terminali è compito suo).
@@ -769,6 +773,9 @@ impl Explorer {
             if let Some(f) = e.find.as_mut() {
                 f.active = false;
             }
+        }
+        if let Some(v) = self.image.as_mut() {
+            v.blur();
         }
         // L'editor perde la tastiera: il caret di sistema si distrugge subito.
         self.update_caret();
@@ -2437,6 +2444,9 @@ impl Explorer {
         {
             return Some(CursorKind::SizeWE);
         }
+        if matches!(self.drag, Drag::ImageZoom { .. } | Drag::ImagePan { .. }) {
+            return Some(CursorKind::Hand);
+        }
         if self.in_other(x, y) && self.drag == Drag::None {
             return Some(CursorKind::Arrow);
         }
@@ -2485,7 +2495,8 @@ impl Explorer {
             return Some(CursorKind::Arrow);
         }
         if let (Some(v), Some(r)) = (&self.image, self.editor_rect()) && r.contains(x, y) {
-            return Some(if v.button_at(r, x, y).is_some() { CursorKind::Hand } else { CursorKind::Arrow });
+            let hand = v.button_at(r, x, y).is_some() || v.slider_contains(r, x, y) || v.pan_start(r, x, y);
+            return Some(if hand { CursorKind::Hand } else { CursorKind::Arrow });
         }
         if let (Some(v), Some(r)) = (&self.diff, self.editor_rect()) && r.contains(x, y) {
             return Some(if v.button_at(r, x, y).is_some() { CursorKind::Hand } else { CursorKind::Arrow });
@@ -2566,6 +2577,9 @@ impl Explorer {
             }
             if let Some((_, rect)) = self.image.as_ref().and_then(|v| v.button_rect_at(r, x, y)) {
                 return Some((rect, tr("Chiudi l'immagine").into()));
+            }
+            if let Some(rect) = self.image.as_ref().and_then(|v| v.slider_tooltip_rect(r, x, y)) {
+                return Some((rect, tr("Zoom dell'immagine").into()));
             }
             if let Some((_, rect)) = self.diff.as_ref().and_then(|v| v.button_rect_at(r, x, y)) {
                 return Some((rect, tr("Chiudi il diff").into()));
@@ -2722,11 +2736,21 @@ impl Explorer {
             }
             return true;
         }
-        if let Some(v) = &self.image {
+        if let Some(v) = &mut self.image {
             if v.button_at(er, x, y) == Some(Btn::Close) {
                 self.close();
             } else {
                 self.focus = true;
+                if let Some(off) = v.slider_press(er, x, y) {
+                    self.drag = Drag::ImageZoom { off };
+                    self.capture();
+                } else if v.pan_start(er, x, y) {
+                    v.blur();
+                    self.drag = Drag::ImagePan { last_x: x, last_y: y };
+                    self.capture();
+                } else {
+                    v.blur();
+                }
             }
             return true;
         }
@@ -2930,6 +2954,16 @@ impl Explorer {
                 self.table_popup_drag(x, y);
                 Some(false)
             }
+            Drag::ImageZoom { off } => {
+                let er = self.editor_rect()?;
+                self.image.as_mut()?.slider_drag(er, x, off);
+                Some(false)
+            }
+            Drag::ImagePan { last_x, last_y } => {
+                self.image.as_mut()?.pan(x - last_x, y - last_y);
+                self.drag = Drag::ImagePan { last_x: x, last_y: y };
+                Some(false)
+            }
             Drag::None => {
                 // Con Ctrl premuto la parola sotto il mouse può diventare un link.
                 let link = self.ctrl_link_update();
@@ -2991,7 +3025,7 @@ impl Explorer {
             return true;
         }
         if self.editor_rect().is_some_and(|r| r.contains(x, y)) {
-            self.wheel_in_editor(x, y, delta, true);
+            self.wheel_in_editor(x, y, delta, true, false);
             return true;
         }
         false
@@ -3015,7 +3049,8 @@ impl Explorer {
             return true;
         }
         if self.editor_rect().is_some_and(|r| r.contains(x, y)) {
-            self.wheel_in_editor(x, y, delta, mods().shift);
+            let m = mods();
+            self.wheel_in_editor(x, y, delta, m.shift, m.ctrl && !m.shift);
             return true;
         }
         self.wheel_side(x, y, delta)
@@ -3030,7 +3065,7 @@ impl Explorer {
         self.drawing_other = true;
         self.with_other(|s| {
             if s.editor_rect().is_some_and(|r| r.contains(x, y)) {
-                s.wheel_in_editor(x, y, delta, shift);
+                s.wheel_in_editor(x, y, delta, shift, mods().ctrl && !shift);
             }
         });
         self.drawing_other = false;
@@ -3045,11 +3080,16 @@ impl Explorer {
         }
     }
 
-    /// Rotella sull'area dell'editor (immagine, diff, SQL, testo, anteprima).
-    fn wheel_in_editor(&mut self, x: f32, y: f32, delta: i32, shift: bool) {
+    /// Rotella sull'area dell'editor (immagine, diff, SQL, testo, anteprima). `zoom_ctrl`:
+    /// `Ctrl+rotella` sull'immagine zooma attorno al puntatore invece di scorrere.
+    fn wheel_in_editor(&mut self, x: f32, y: f32, delta: i32, shift: bool, zoom_ctrl: bool) {
         {
             if let Some(v) = &mut self.image {
-                v.wheel(delta, shift);
+                if zoom_ctrl {
+                    v.zoom_wheel(x, y, delta);
+                } else {
+                    v.wheel(delta, shift);
+                }
                 return;
             }
             if let Some(v) = &mut self.diff {
@@ -4197,6 +4237,51 @@ mod tests {
         let (_, hidden) = l.more.expect("menu «» N»");
         assert_eq!(hidden + l.tabs.len(), 13);
         assert!(l.tabs.iter().any(|(i, _)| Some(*i) == ex.tabs.active()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn immagine_mouse_cursore_e_trascinamenti() {
+        let (mut ex, dir) = tab_explorer("img");
+        ex.client_w = 1600.0;
+        ex.cols = Columns { left: 200.0, tree_w: 200.0, right: 0.0, top: 28.0, bottom: 700.0, tree_top: 100.0, free_w: None };
+        ex.image = Some(ImageViewer::open(&dir.join("foto.png")));
+        let er = ex.editor_rect().expect("area del documento");
+        let (_, body, status) = {
+            // Stesse aree del visualizzatore (intestazione, corpo, barra di stato).
+            (Rect::new(er.x, er.y, er.w, editor::HEADER_H), Rect::new(er.x, er.y + editor::HEADER_H, er.w, er.h - editor::HEADER_H - editor::STATUS_H), Rect::new(er.x, er.y + er.h - editor::STATUS_H, er.w, editor::STATUS_H))
+        };
+        ex.image.as_mut().unwrap().prepare_test(er, 800, 600, 1.0, (0.0, 0.0));
+        // Manina sul corpo dell'immagine e sul cursore dello zoom, freccia sull'intestazione.
+        let (cx, cy) = (body.x + body.w / 2.0, body.y + body.h / 2.0);
+        assert_eq!(ex.cursor_at(cx, cy), Some(CursorKind::Hand));
+        let rail = ex.image.as_ref().unwrap().slider_rail_test(er);
+        let sy = status.y + status.h / 2.0;
+        assert_eq!(ex.cursor_at(rail.x + rail.w / 2.0, sy), Some(CursorKind::Hand));
+        // Trascinamento del corpo: parte come ImagePan e sposta lo scorrimento della vista.
+        assert!(ex.click(cx, cy));
+        assert!(matches!(ex.drag, Drag::ImagePan { .. }));
+        assert_eq!(ex.cursor_at(cx, cy), Some(CursorKind::Hand));
+        ex.mouse_move(cx - 20.0, cy - 10.0);
+        let (sx, sy_scroll) = ex.image.as_ref().unwrap().scroll();
+        assert!(sx > 0.0 && sy_scroll > 0.0, "lo scorrimento segue il trascinamento: {sx}, {sy_scroll}");
+        ex.mouse_up();
+        assert_eq!(ex.drag, Drag::None);
+        // Click sul cursore dello zoom: parte ImageZoom, dà il fuoco al cursore e cambia lo zoom.
+        let x_track = rail.x + rail.w * 0.75;
+        assert!(ex.click(x_track, sy));
+        assert!(matches!(ex.drag, Drag::ImageZoom { .. }));
+        assert!(ex.image.as_ref().unwrap().slider_focused());
+        let z = ex.image.as_ref().unwrap().zoom();
+        assert!(z > 1.0, "zoom cambiato dal click sulla traccia: {z}");
+        ex.mouse_move(rail.x + rail.w, sy);
+        ex.mouse_up();
+        assert_eq!(ex.drag, Drag::None);
+        assert!(ex.image.as_ref().unwrap().zoom() > z);
+        // La barra di stato non avvia il trascinamento della vista.
+        ex.image.as_mut().unwrap().prepare_test(er, 800, 600, 1.0, (0.0, 0.0));
+        assert!(ex.click(body.x + 20.0, status.y + status.h / 2.0));
+        assert_eq!(ex.drag, Drag::None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

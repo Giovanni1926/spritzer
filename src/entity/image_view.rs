@@ -15,6 +15,33 @@ pub fn clamp_zoom(zoom: f32) -> f32 {
     if zoom.is_finite() { zoom.clamp(MIN_ZOOM, MAX_ZOOM) } else { 1.0 }
 }
 
+/// Frazione (0..=1) del cursore dello zoom lungo la sua traccia, in scala logaritmica fra
+/// 10% e 800%: così 100% sta poco oltre la metà e i valori utili (10%–200%) hanno più spazio.
+pub fn zoom_to_fraction(zoom: f32) -> f32 {
+    let z = clamp_zoom(zoom);
+    (z / MIN_ZOOM).ln() / (MAX_ZOOM / MIN_ZOOM).ln()
+}
+
+/// Zoom (10%–800%) corrispondente alla frazione `f` (0..=1) della traccia dello zoom.
+pub fn fraction_to_zoom(f: f32) -> f32 {
+    let t = if f.is_finite() { f.clamp(0.0, 1.0) } else { 0.0 };
+    clamp_zoom(MIN_ZOOM * (MAX_ZOOM / MIN_ZOOM).powf(t))
+}
+
+/// Posizione x del pollice lungo la corsa `x..x+w` della traccia dello zoom.
+pub fn slider_thumb_x(zoom: f32, x: f32, w: f32) -> f32 {
+    x + w * zoom_to_fraction(zoom)
+}
+
+/// Zoom corrispondente a un click o trascinamento in `px` sulla traccia `x..x+w`: un click
+/// sulla traccia porta lo zoom lì (scala logaritmica); fuori dalla traccia si limita agli estremi.
+pub fn slider_zoom_at(px: f32, x: f32, w: f32) -> f32 {
+    if !(w > 0.0 && w.is_finite() && px.is_finite() && x.is_finite()) {
+        return 1.0;
+    }
+    fraction_to_zoom((px - x) / w)
+}
+
 /// Zoom che adatta un'immagine di `img_w`×`img_h` pixel naturali dentro l'area, lasciando
 /// `margin` DIP attorno; non ingrandisce oltre il 100%. Immagine o area non valide → 100%.
 /// Il risultato resta nell'intervallo 10%–800%: un'immagine enorme si ferma al 10%.
@@ -258,6 +285,23 @@ impl State {
         self.scroll_y = clamp_scroll(fy * new.height - py, new.max_scroll_y);
         zoom
     }
+
+    /// Porta lo zoom esattamente a `zoom` (limitato a 10%–800%) mantenendo fermo il punto
+    /// `(px, py)` dell'area visibile sotto il cursore (per il cursore dello zoom e la tastiera).
+    /// Se il valore non cambia lascia anche la modalità di adattamento com'è.
+    #[allow(clippy::too_many_arguments)]
+    pub fn zoom_to(&mut self, zoom: f32, px: f32, py: f32, img_w: f32, img_h: f32, area_w: f32, area_h: f32) -> f32 {
+        let target = clamp_zoom(zoom);
+        if !(img_w > 0.0 && img_h > 0.0 && area_w > 0.0 && area_h > 0.0)
+            || !(self.zoom > 0.0 && self.zoom.is_finite())
+        {
+            return self.set_zoom(target);
+        }
+        if (target - self.zoom).abs() < 1e-6 {
+            return self.zoom;
+        }
+        self.zoom_at(target / self.zoom, px, py, img_w, img_h, area_w, area_h)
+    }
 }
 
 #[cfg(test)]
@@ -447,5 +491,75 @@ mod tests {
         let (ox, oy) = m.origin(400.0, 300.0, sx, sy);
         assert!((ox + 0.125 * m.width - 100.0).abs() < 1e-3);
         assert!((oy + (50.0 / 600.0) * m.height - 50.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn cursore_zoom_logaritmico_e_estremi() {
+        // Estremi della traccia: 10% a sinistra, 800% a destra.
+        assert_eq!(zoom_to_fraction(MIN_ZOOM), 0.0);
+        assert!((zoom_to_fraction(MAX_ZOOM) - 1.0).abs() < 1e-5);
+        assert!((fraction_to_zoom(0.0) - MIN_ZOOM).abs() < 1e-6);
+        assert!((fraction_to_zoom(1.0) - MAX_ZOOM).abs() < 1e-4);
+        // Andata e ritorno: valore → posizione → valore.
+        for z in [0.1, 0.25, 0.5, 1.0, 1.5, 2.0, 4.0, 8.0] {
+            let f = zoom_to_fraction(z);
+            let back = fraction_to_zoom(f);
+            assert!((back - z).abs() < 1e-4, "zoom {z} → {f} → {back}");
+        }
+        // Il 100% sta oltre la metà (scala logaritmica), non al centro.
+        let f100 = zoom_to_fraction(1.0);
+        assert!(f100 > 0.5 && f100 < 0.6);
+        // Fuori dagli estremi: limitato a 10%/800%; frazioni non finite → 10%.
+        assert!((fraction_to_zoom(-3.0) - MIN_ZOOM).abs() < 1e-6);
+        assert!((fraction_to_zoom(9.0) - MAX_ZOOM).abs() < 1e-4);
+        assert_eq!(fraction_to_zoom(f32::NAN), MIN_ZOOM);
+        assert_eq!(zoom_to_fraction(f32::NAN), zoom_to_fraction(1.0));
+    }
+
+    #[test]
+    fn click_sulla_traccia_dello_zoom() {
+        // Traccia da x=100 a x=300 (200 DIP): il centro vale il 100% della scala logaritmica,
+        // cioè sqrt(0.1 * 8) ≈ 0.894.
+        let x = 100.0;
+        let w = 200.0;
+        let mid = slider_zoom_at(100.0 + w / 2.0, x, w);
+        assert!((mid - (MIN_ZOOM * MAX_ZOOM).sqrt()).abs() < 1e-4);
+        // Estremi e fuori traccia: il click a sinistra è 10%, a destra 800%.
+        assert!((slider_zoom_at(x, x, w) - MIN_ZOOM).abs() < 1e-6);
+        assert!((slider_zoom_at(x + w, x, w) - MAX_ZOOM).abs() < 1e-4);
+        assert!((slider_zoom_at(x - 50.0, x, w) - MIN_ZOOM).abs() < 1e-6);
+        assert!((slider_zoom_at(x + w + 50.0, x, w) - MAX_ZOOM).abs() < 1e-4);
+        // Il pollice in quella posizione riporta lo stesso zoom.
+        let t = slider_thumb_x(mid, x, w);
+        assert!((t - (x + w / 2.0)).abs() < 1e-3);
+        // Traccia degenere: 100%.
+        assert_eq!(slider_zoom_at(x, x, 0.0), 1.0);
+        assert_eq!(slider_zoom_at(f32::NAN, x, w), 1.0);
+    }
+
+    #[test]
+    fn zoom_to_mantiene_il_punto_e_non_tocca_l_adattamento_se_non_cambia() {
+        let mut st = State::new();
+        st.sync_fit(800.0, 600.0, 448.0, 348.0, 24.0);
+        assert!((st.zoom() - 0.5).abs() < 1e-4);
+        // Stesso valore: resta in adattamento.
+        let z = st.zoom_to(st.zoom(), 200.0, 150.0, 800.0, 600.0, 400.0, 300.0);
+        assert_eq!(z, st.zoom());
+        assert!(st.is_fit());
+        // Nuovo valore attorno al punto (100, 50) in area 400×300.
+        let old = Metrics::new(800.0, 600.0, st.zoom(), 400.0, 300.0);
+        let (ox, oy) = old.origin(400.0, 300.0, st.scroll().0, st.scroll().1);
+        let fx = (100.0 - ox) / old.width;
+        let fy = (50.0 - oy) / old.height;
+        let z = st.zoom_to(2.0, 100.0, 50.0, 800.0, 600.0, 400.0, 300.0);
+        assert!((z - 2.0).abs() < 1e-5);
+        assert!(!st.is_fit());
+        let new = Metrics::new(800.0, 600.0, st.zoom(), 400.0, 300.0);
+        let (nx, ny) = new.origin(400.0, 300.0, st.scroll().0, st.scroll().1);
+        assert!((nx + fx * new.width - 100.0).abs() < 1e-2);
+        assert!((ny + fy * new.height - 50.0).abs() < 1e-2);
+        // Oltre gli estremi: limitato.
+        assert_eq!(st.zoom_to(100.0, 100.0, 50.0, 800.0, 600.0, 400.0, 300.0), MAX_ZOOM);
+        assert_eq!(st.zoom_to(0.001, 100.0, 50.0, 800.0, 600.0, 400.0, 300.0), MIN_ZOOM);
     }
 }
