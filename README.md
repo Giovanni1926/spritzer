@@ -161,7 +161,7 @@ The installer downloads the release zip, checks its SHA-256 and installs into
 shortcut and the entry in "Installed apps". For a specific version:
 
 ```powershell
-& ([scriptblock]::Create((irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1))) -Version 0.1.3
+& ([scriptblock]::Create((irm https://github.com/Giovanni1926/spritzer/releases/latest/download/install.ps1))) -Version 0.2.0
 ```
 
 **Requirements**: Windows 10 1809 (build 17763) or later, x64; it runs emulated on ARM64. The debug

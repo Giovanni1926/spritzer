@@ -594,7 +594,7 @@ pub struct Layout {
     /// Riquadro di ogni elemento (stesso indice di `items`).
     pub rows: Vec<Rect>,
     pub parts: Vec<(Part, Rect)>,
-    /// Righe già spezzate di note e anteprime (stesso indice di `items`).
+    /// Righe già spezzate di etichette dei campi, note e anteprime (stesso indice di `items`).
     pub lines: Vec<Vec<String>>,
     /// Ascissa dei riquadri dei campi.
     pub input_x: f32,
@@ -698,20 +698,25 @@ pub fn layout(items: &[Item], view: Rect, scroll: f32, measure: &dyn Fn(&str) ->
                 SECTION_H
             }
             Item::Field(f) => {
+                let label = crate::entity::i18n::tr_str(&f.label);
+                lines = wrap(label, (label_w - 12.0).max(1.0), measure);
+                let label_h = lines.len() as f32 * LINE_H;
+                let content_h = label_h.max(INPUT_H);
+                let by = y + (content_h - INPUT_H) / 2.0;
                 let browse_w = if matches!(f.kind, Kind::Path { .. }) { button_w(tr("Sfoglia…"), measure) + 8.0 } else { 0.0 };
                 let bw = match f.kind {
                     Kind::Toggle => 46.0 + measure(tr("No")).max(measure(tr("Sì"))) + 16.0,
                     _ => (input_w - browse_w).max(60.0),
                 };
-                let b = Rect::new(input_x, y, bw, INPUT_H);
+                let b = Rect::new(input_x, by, bw, INPUT_H);
                 lay.parts.push((Part::Input(f.id), b));
                 if f.kind.has_drop() && f.kind != Kind::Choice {
                     lay.parts.push((Part::Drop(f.id), Rect::new(b.x + b.w - DROP_W, b.y, DROP_W, b.h)));
                 }
                 if browse_w > 0.0 {
-                    lay.parts.push((Part::Button(f.id + BROWSE), Rect::new(b.x + b.w + 8.0, y, browse_w - 8.0, INPUT_H)));
+                    lay.parts.push((Part::Button(f.id + BROWSE), Rect::new(b.x + b.w + 8.0, by, browse_w - 8.0, INPUT_H)));
                 }
-                INPUT_H + if f.has_sub() { SUB_H } else { 0.0 } + GAP
+                content_h + if f.has_sub() { SUB_H } else { 0.0 } + GAP
             }
             Item::Buttons(bs) => {
                 let (mut bx, mut by) = (x, y);
@@ -1247,7 +1252,7 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
                 let line_x = tx + lw + 10.0;
                 widgets::rule(d, t, line_x, r.y + 24.0, (r.x + r.w - line_x).max(0.0), 1.0);
             }
-            Item::Field(f) => draw_field(d, t, f, st, lay, r, hover, focus, edit_error.as_deref()),
+            Item::Field(f) => draw_field(d, t, f, st, lay, k, r, hover, focus, edit_error.as_deref()),
             Item::Buttons(bs) => {
                 for b in bs {
                     if let Some(br) = lay.rect(Part::Button(b.id)) {
@@ -1296,18 +1301,28 @@ pub fn draw(d: &mut Draw, t: &Theme, items: &[Item], st: &FormState, lay: &Layou
     }
 }
 
+/// Intervalli orizzontali (relativi all'inizio della riga) delle parole di `query` trovate in
+/// `text`, misurati con `measure`.
+fn marked_ranges(text: &str, query: &str, measure: &dyn Fn(&str) -> f32) -> Vec<(f32, f32)> {
+    if query.trim().is_empty() {
+        return Vec::new();
+    }
+    crate::entity::text::mark::spans(text, query)
+        .into_iter()
+        .map(|(a, b)| (measure(&text[..a]), measure(&text[..b])))
+        .collect()
+}
+
 /// Testo con le parole della ricerca evidenziate dietro: nel corpo dell'interfaccia o, con
 /// `title`, 14 DIP Semibold (titolo del modulo).
 #[allow(clippy::too_many_arguments)]
 fn draw_marked_words(d: &mut Draw, text: &str, query: &str, x: f32, y: f32, w: f32, h: f32, fg: crate::boundary::platform::gfx::Color, mark: crate::boundary::platform::gfx::Color, title: bool) {
-    let measure = |d: &Draw, s: &str| if title { d.r.ui_text_width_as(s, style::FONT_TITLE, true) } else { d.r.ui_text_width(s) };
-    if !query.trim().is_empty() {
-        for (a, b) in crate::entity::text::mark::spans(text, query) {
-            let x0 = x + measure(d, &text[..a]);
-            let x1 = x + measure(d, &text[..b]);
-            if x0 < x + w {
-                d.fill(x0, y, (x1 - x0).min(x + w - x0), h, mark);
-            }
+    let measure = |s: &str| if title { d.r.ui_text_width_as(s, style::FONT_TITLE, true) } else { d.r.ui_text_width(s) };
+    for (x0, x1) in marked_ranges(text, query, &measure) {
+        let x0 = x + x0;
+        let x1 = x + x1;
+        if x0 < x + w {
+            d.fill(x0, y, (x1 - x0).min(x + w - x0), h, mark);
         }
     }
     if title {
@@ -1318,13 +1333,18 @@ fn draw_marked_words(d: &mut Draw, text: &str, query: &str, x: f32, y: f32, w: f
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_field(d: &mut Draw, t: &Theme, f: &Field, st: &FormState, lay: &Layout, r: Rect, hover: Option<Part>, focus: Option<Id>, edit_error: Option<&str>) {
+fn draw_field(d: &mut Draw, t: &Theme, f: &Field, st: &FormState, lay: &Layout, k: usize, r: Rect, hover: Option<Part>, focus: Option<Id>, edit_error: Option<&str>) {
     let Some(b) = lay.rect(Part::Input(f.id)) else { return };
     let focused = focus == Some(f.id);
     let editing = st.edit.as_ref().filter(|e| e.id == f.id);
     let mark = hex(t.warn).with_alpha(0.4);
-    let label = crate::entity::i18n::tr_str(&f.label);
-    draw_marked_words(d, label, &st.highlight, r.x, b.y + (INPUT_H - 18.0) / 2.0, lay.input_x - r.x - 12.0, 20.0, hex(if focused { t.fg } else { t.muted }), mark, false);
+    let lines = &lay.lines[k];
+    let label_h = lines.len() as f32 * LINE_H;
+    let content_h = label_h.max(INPUT_H);
+    let label_y = if lines.len() <= 1 { r.y + (INPUT_H - 18.0) / 2.0 } else { r.y + (content_h - label_h) / 2.0 };
+    for (i, line) in lines.iter().enumerate() {
+        draw_marked_words(d, line, &st.highlight, r.x, label_y + i as f32 * LINE_H, lay.input_x - r.x - 12.0, 20.0, hex(if focused { t.fg } else { t.muted }), mark, false);
+    }
     let hov = hover == Some(Part::Input(f.id)) || hover == Some(Part::Drop(f.id));
     let ty = b.y + (INPUT_H - 18.0) / 2.0;
     if f.kind == Kind::Toggle {
@@ -1373,7 +1393,7 @@ fn draw_field(d: &mut Draw, t: &Theme, f: &Field, st: &FormState, lay: &Layout, 
         draw_button(d, t, br, "Sfoglia…", Style::Normal, true, hover == Some(Part::Button(f.id + BROWSE)), focus == Some(f.id + BROWSE));
     }
     // Riga sotto il campo: errore della modifica, avviso, aiuto.
-    let sy = b.y + INPUT_H + 1.0;
+    let sy = r.y + content_h + 1.0;
     let sw = r.x + r.w - lay.input_x;
     if let (Some(msg), Some(_)) = (edit_error, editing) {
         d.text(msg, lay.input_x + 2.0, sy, sw, SUB_H, hex(t.err), Font::Ui);
@@ -1660,6 +1680,62 @@ mod tests {
         st.click(&opened, &lay, sec.x + 2.0, sec.y + 2.0, false, false, &mut ok, &m);
         assert!(!st.section_open("adv", false));
         assert!(st.focus.is_none() && !st.editing());
+    }
+
+    #[test]
+    fn field_labels_wrap_and_grow_rows() {
+        let view = Rect::new(0.0, 0.0, 700.0, 400.0);
+        let short = vec![Item::Field(Field::text(1, "Nome", "db"))];
+        let lay = layout(&short, view, 0.0, &m);
+        assert_eq!(lay.lines[0], vec!["Nome".to_string()]);
+        let r = lay.rows[0];
+        assert_eq!(r.h, INPUT_H + GAP, "etichetta corta: riga invariata");
+        let inp = lay.rect(Part::Input(1)).unwrap();
+        assert_eq!(inp.y, r.y);
+
+        let label = "Consenti modifiche dalla CLI e da MCP";
+        let long = vec![
+            Item::Field(Field::toggle(1, label, true)),
+            Item::Field(Field::text(2, "Dopo", "x")),
+        ];
+        let lay = layout(&long, view, 0.0, &m);
+        let lines = &lay.lines[0];
+        assert!(lines.len() >= 2, "etichetta lunga su più righe: {lines:?}");
+        let lw = lay.input_x - lay.rows[0].x - 12.0;
+        assert!(lines.iter().all(|l| m(l) <= lw));
+        assert_eq!(lines.join(" "), label);
+        let r = lay.rows[0];
+        let content_h = lines.len() as f32 * LINE_H;
+        assert_eq!(r.h, content_h + GAP, "la riga cresce per le righe dell'etichetta");
+        let b = lay.rect(Part::Input(1)).unwrap();
+        assert!((b.y - (r.y + (content_h - INPUT_H) / 2.0)).abs() < 0.01, "campo centrato rispetto all'etichetta");
+        assert!(lay.rows[1].y >= r.y + content_h, "la riga dopo non si sovrappone all'etichetta");
+    }
+
+    #[test]
+    fn field_label_highlight_follows_wrapped_lines() {
+        let view = Rect::new(0.0, 0.0, 700.0, 400.0);
+        let label = "Consenti modifiche dalla CLI e da MCP";
+        let it = vec![Item::Field(Field::toggle(1, label, false))];
+        let lay = layout(&it, view, 0.0, &m);
+        let lines = &lay.lines[0];
+        assert!(lines.len() >= 2);
+        let lw = lay.input_x - lay.rows[0].x - 12.0;
+        let first = &lines[0];
+        let last = lines.last().unwrap();
+        // «modifiche» sta nella prima riga, non nell'ultima.
+        let r = marked_ranges(first, "modifiche", &m);
+        assert_eq!(r.len(), 1);
+        assert_eq!((r[0].0 / 7.0) as usize, first.find("modifiche").unwrap());
+        assert!(r[0].1 <= lw);
+        assert!(marked_ranges(last, "modifiche", &m).is_empty());
+        // «MCP» sta nell'ultima riga.
+        let r = marked_ranges(last, "MCP", &m);
+        assert_eq!(r.len(), 1);
+        assert_eq!((r[0].0 / 7.0) as usize, last.find("MCP").unwrap());
+        assert!(r[0].0 >= 0.0 && r[0].1 <= lw && r[0].1 > r[0].0);
+        // Query vuota: nessuna evidenziazione.
+        assert!(marked_ranges(first, "  ", &m).is_empty());
     }
 
     #[test]
