@@ -4,7 +4,7 @@
 
 - `Ctrl+,`, `Ctrl+B ,` o l'ingranaggio. Schede «Generali», «Linux sandbox», «SSH», «SQL»
   (click o `PgSu`/`PgGiù`); ✕ per chiudere.
-- «Generali» ha otto categorie a sinistra e le righe a destra; la ricerca filtra per nome
+- «Generali» ha nove categorie a sinistra e le righe a destra; la ricerca filtra per nome
   della categoria e dell'impostazione e guarda anche la descrizione della categoria e il testo di
   aiuto delle impostazioni (es. «scorrimento» trova Scrollback), evidenziando le parole trovate
   nel nome e nell'aiuto:
