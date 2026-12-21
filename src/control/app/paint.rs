@@ -306,8 +306,11 @@ impl App {
             draw_status_bar(d, t, &status, explorer.dragging());
             titlebar::draw_title_bar(d, t, &title, panes);
             draw_panels(d, t, &panels, &fx);
-            // Controlli della finestra sopra i pannelli: restano sempre utilizzabili.
-            titlebar::draw_caption(d, t, &title);
+            // Controlli della finestra sopra i pannelli: restano sempre utilizzabili, tranne con
+            // il pannello impostazioni aperto, che li copre.
+            if panels.settings.is_none() {
+                titlebar::draw_caption(d, t, &title);
+            }
             if let Some((name, x, y)) = &drag_label {
                 header::draw_drag_label(d, t, name, *x, *y);
             }

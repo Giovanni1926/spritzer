@@ -200,7 +200,14 @@ impl App {
         let f = self.title_fixed();
         let bar = self.tab_bar();
         let popup = self.menu.is_some() || self.launcher.is_some() || self.ws_picker.is_some() || self.env.open || self.finders_open() || self.shortcuts.is_some();
-        self.win.set_title_zones(tb::zones(&f, bar.menu.x + bar.menu.w, !popup));
+        let mut zones = tb::zones(&f, bar.menu.x + bar.menu.w, !popup);
+        // Con le impostazioni aperte i controlli della finestra non si vedono e non si premono.
+        if self.settings.is_some() {
+            zones.minimize = Rect::new(0.0, 0.0, 0.0, 0.0);
+            zones.maximize = Rect::new(0.0, 0.0, 0.0, 0.0);
+            zones.close = Rect::new(0.0, 0.0, 0.0, 0.0);
+        }
+        self.win.set_title_zones(zones);
     }
 
     /// Suggerimento dei pulsanti e delle tab della barra (stesse zone del click).
