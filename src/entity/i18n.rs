@@ -217,6 +217,10 @@ static EN: &[(&str, &str)] = &[
     // Impostazioni generali per categorie, temi, menu dei programmi.
     ("Scuri", "Dark"),
     ("Chiari", "Light"),
+    ("Segui il tema dell'app", "Follow app theme"),
+    ("Tema dell'app", "App theme"),
+    ("Tema del terminale", "Terminal theme"),
+    ("Tema dell'editor", "Editor theme"),
     ("Shell", "Shell"),
     ("Agenti", "Agents"),
     ("Aspetto", "Appearance"),
@@ -226,7 +230,7 @@ static EN: &[(&str, &str)] = &[
     ("Terminali e finestre", "Terminals and windows"),
     ("Link e browser", "Links and browser"),
     ("Sandbox", "Sandbox"),
-    ("Tema, font e lingua dell'interfaccia", "Theme, font and interface language"),
+    ("Temi di app, terminale ed editor, font e lingua", "App, terminal and editor themes, font and language"),
     ("Grandezza di testo e icone (Ctrl+= / Ctrl+- cambiano quella dove sei)", "Size of text and icons (Ctrl+= / Ctrl+- change the one where you are)"),
     ("Avvisi sonori degli agenti (si sentono mentre scegli)", "Agent sound alerts (played while you choose)"),
     ("Barra del consumo e piani degli abbonamenti", "Usage bar and subscription plans"),
@@ -290,6 +294,7 @@ static EN: &[(&str, &str)] = &[
     ("la sandbox può scrivere nella cartella", "the sandbox can write to the folder"),
     ("tema scuro · l'elenco mostra l'anteprima mentre ti sposti", "dark theme · the list previews themes as you move"),
     ("tema chiaro · l'elenco mostra l'anteprima mentre ti sposti", "light theme · the list previews themes as you move"),
+    ("«Segui il tema dell'app» lo eredita dall'app · anteprima mentre ti sposti", "“Follow app theme” inherits it from the app · preview as you move"),
     ("font monospazio dei terminali e dell'editor", "monospace font of terminals and editor"),
     ("la cartella fissa è mount_dir in [sandbox] di config.toml", "the fixed folder is mount_dir in [sandbox] of config.toml"),
     ("Automatico (piano rilevato)", "Automatic (detected plan)"),
@@ -1954,5 +1959,23 @@ mod tests {
         assert_eq!(Lang::from_id("EN"), Lang::En);
         assert_eq!(Lang::from_id(""), Lang::It);
         assert_eq!((Lang::It.label(), Lang::En.label()), ("Italiano", "English"));
+    }
+
+    #[test]
+    fn theme_settings_are_translated_in_english() {
+        for (it, en) in [
+            ("Tema dell'app", "App theme"),
+            ("Tema del terminale", "Terminal theme"),
+            ("Tema dell'editor", "Editor theme"),
+            ("Segui il tema dell'app", "Follow app theme"),
+            ("Temi di app, terminale ed editor, font e lingua", "App, terminal and editor themes, font and language"),
+            (
+                "«Segui il tema dell'app» lo eredita dall'app · anteprima mentre ti sposti",
+                "“Follow app theme” inherits it from the app · preview as you move",
+            ),
+        ] {
+            assert_eq!(t(Lang::It, it), it);
+            assert_eq!(t(Lang::En, it), en);
+        }
     }
 }

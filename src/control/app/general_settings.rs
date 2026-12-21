@@ -5,8 +5,8 @@
 //! ```text
 //! ┌ Impostazioni  Generali │ Linux sandbox │ SSH │ SQL ────────────────────────────────┐
 //! │ [⌕ Cerca impostazioni…] │  Aspetto                                               │
-//! │ ▌◐ Aspetto              │  Tema, font e lingua dell'interfaccia                  │
-//! │  Tema, Font, Lingua     │  Tema       [■ Catppuccin Mocha                 ]      │
+//! │ ▌◐ Aspetto              │  Temi di app, terminale ed editor, font e lingua       │
+//! │  Tema, Font, Lingua     │  Tema dell'app [■ Catppuccin Mocha              ]      │
 //! │  A Dimensioni del testo │  Font       [ Cascadia Mono                     ]      │
 //! │  ♪ Suoni                │  Lingua     [ Italiano                          ]      │
 //! │  …                      │                                                        │
@@ -37,6 +37,8 @@ use crate::entity::theme::{self, Theme};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Setting {
     Theme = 1,
+    TerminalTheme,
+    EditorTheme,
     Font,
     TerminalText,
     EditorText,
@@ -71,8 +73,10 @@ pub(super) enum Setting {
 
 use Setting as S;
 
-const ALL: [Setting; 31] = [
+const ALL: [Setting; 33] = [
     S::Theme,
+    S::TerminalTheme,
+    S::EditorTheme,
     S::Font,
     S::TerminalText,
     S::EditorText,
@@ -121,7 +125,9 @@ impl Setting {
     /// Etichetta (italiana, tradotta al disegno).
     fn label(self) -> &'static str {
         match self {
-            S::Theme => "Tema",
+            S::Theme => "Tema dell'app",
+            S::TerminalTheme => "Tema del terminale",
+            S::EditorTheme => "Tema dell'editor",
             S::Font => "Font",
             S::TerminalText => "Testo dei terminali",
             S::EditorText => "Testo dell'editor",
@@ -159,6 +165,11 @@ impl Setting {
     fn toggle(self) -> bool {
         matches!(self, S::SoundOnlyUnfocused | S::UsageBar | S::UpdateCheck | S::SbNetwork | S::SbWritable | S::Hints)
     }
+
+    /// Riga che sceglie un tema (app, terminale o editor): menu con anteprima e ripristino.
+    fn is_theme(self) -> bool {
+        matches!(self, S::Theme | S::TerminalTheme | S::EditorTheme)
+    }
 }
 
 /// Nome della categoria «Integrazioni»: ha una checklist al posto delle impostazioni.
@@ -189,7 +200,13 @@ const TERMINAL_ADVANCED: [Setting; 7] = [
 
 const GENERAL: [Category; 9] = [
     // Icone: glifi di Segoe Fluent Icons (`entity::style::glyph`), disegnati con `widgets::icon`.
-    Category { name: "Aspetto", icon: "\u{E790}", about: "Tema, font e lingua dell'interfaccia", settings: &[S::Theme, S::Font, S::Language], advanced: &[] },
+    Category {
+        name: "Aspetto",
+        icon: "\u{E790}",
+        about: "Temi di app, terminale ed editor, font e lingua",
+        settings: &[S::Theme, S::TerminalTheme, S::EditorTheme, S::Font, S::Language],
+        advanced: &[],
+    },
     Category {
         name: "Dimensioni del testo",
         icon: "\u{E8D2}",
@@ -236,17 +253,24 @@ fn categories(p: Page) -> &'static [Category] {
     if p == Page::Sandbox { &SANDBOX } else { &GENERAL }
 }
 
+/// Fotografia dei tre temi risolti prima dell'anteprima di un menu dei temi (Esc la rimette).
+#[derive(Clone, Copy, Debug)]
+struct ThemePreview {
+    field: Setting,
+    themes: theme::ResolvedThemes,
+}
+
 /// Stato delle due schede.
 pub(super) struct GeneralUi {
     pub(super) general: ConnUi,
     pub(super) sandbox: ConnUi,
-    /// Tema di prima mentre il menu dei temi mostra l'anteprima (Esc lo rimette).
-    theme_before: Option<&'static Theme>,
+    /// Riga e temi di prima mentre il menu di una riga dei temi mostra l'anteprima (Esc li rimette).
+    theme_preview: Option<ThemePreview>,
 }
 
 impl Default for GeneralUi {
     fn default() -> Self {
-        GeneralUi { general: ConnUi::fixed(), sandbox: ConnUi::fixed(), theme_before: None }
+        GeneralUi { general: ConnUi::fixed(), sandbox: ConnUi::fixed(), theme_preview: None }
     }
 }
 
@@ -385,6 +409,7 @@ impl App {
     fn general_help(&self, s: Setting) -> String {
         match s {
             S::Theme => tr(if self.theme.is_dark() { "tema scuro · l'elenco mostra l'anteprima mentre ti sposti" } else { "tema chiaro · l'elenco mostra l'anteprima mentre ti sposti" }).to_string(),
+            S::TerminalTheme | S::EditorTheme => tr("«Segui il tema dell'app» lo eredita dall'app · anteprima mentre ti sposti").to_string(),
             S::Font => tr("font monospazio dei terminali e dell'editor").to_string(),
             S::EditorEncoding => tr("Per i file senza BOM che non sono UTF-8 valido").to_string(),
             S::Hints => tr("No = nessun riquadro con consigli alla prima occasione").to_string(),
@@ -447,7 +472,13 @@ impl App {
             S::CopilotCommand => f.placeholder("copilot"),
             _ => f,
         };
-        if s == S::Theme { f.swatch(Some(self.theme.accent)) } else { f }
+        let accent = match s {
+            S::Theme => Some(self.theme.accent),
+            S::TerminalTheme => Some(self.terminal_theme.accent),
+            S::EditorTheme => Some(self.editor_theme.accent),
+            _ => None,
+        };
+        if let Some(accent) = accent { f.swatch(Some(accent)) } else { f }
     }
 
     /// Codice del valore attuale (confrontato con le scelte del menu).
@@ -455,6 +486,8 @@ impl App {
         let c = &self.config;
         match s {
             S::Theme => self.theme.name.to_string(),
+            S::TerminalTheme => theme::find(&c.terminal_theme).map(|t| t.name).unwrap_or("").to_string(),
+            S::EditorTheme => theme::find(&c.editor_theme).map(|t| t.name).unwrap_or("").to_string(),
             S::Font => self.renderer.font_family().to_string(),
             S::TerminalText => format!("{:.0}", self.renderer.font_size()),
             S::EditorText => format!("{:.0}", self.explorer.zoom() * 100.0),
@@ -487,6 +520,8 @@ impl App {
         let c = &self.config;
         match s {
             S::Theme => self.theme.name.to_string(),
+            S::TerminalTheme => theme_display_value(&c.terminal_theme),
+            S::EditorTheme => theme_display_value(&c.editor_theme),
             S::Font => self.renderer.font_family().to_string(),
             S::TerminalText => format!("{:.0} pt", self.renderer.font_size()),
             S::EditorText | S::IconScale | S::ExplorerText => format!("{}%", self.general_code(s)),
@@ -526,14 +561,7 @@ impl App {
         let Some(s) = Setting::of(id) else { return Vec::new() };
         let pct = |min: f32, max: f32, step: f32| -> Vec<(String, String)> { percents(min, max, step).into_iter().map(|p| (format!("{p}%"), p.to_string())).collect() };
         match s {
-            S::Theme => {
-                let mut v = Vec::new();
-                for (title, dark) in [("Scuri", true), ("Chiari", false)] {
-                    v.push((tr(title).to_string(), HEADER.to_string()));
-                    v.extend(theme::THEMES.iter().filter(|t| t.is_dark() == dark).map(|t| (t.name.to_string(), t.name.to_string())));
-                }
-                v
-            }
+            S::Theme | S::TerminalTheme | S::EditorTheme => theme_choices_for(s).unwrap_or_default(),
             S::Font => self.fonts.iter().map(|f| (f.clone(), f.clone())).collect(),
             S::TerminalText => (6..=36).map(|p| (format!("{p} pt"), p.to_string())).collect(),
             S::EditorText => pct(0.5, 3.0, 0.1),
@@ -560,14 +588,7 @@ impl App {
 
     /// Voce del menu di un campo: i temi col quadratino dei colori, i titoli dei gruppi.
     pub(super) fn general_menu_item(&self, id: Id, n: u32, label: &str, value: &str) -> MenuItem {
-        if value == HEADER {
-            return MenuItem::header(label);
-        }
-        let it = MenuItem::new(n, label);
-        match find_theme(value) {
-            Some(t) if id == S::Theme.id() => it.swatch(t.bg, t.accent),
-            _ => it,
-        }
+        general_menu_item_for(id, n, label, value, self.theme)
     }
 
     /// Valore scelto nel menu o con l'interruttore.
@@ -576,11 +597,11 @@ impl App {
         let on = v == "1";
         let num = v.trim().parse::<f32>().ok();
         match s {
-            S::Theme => {
-                if let Some(t) = find_theme(v) {
-                    self.set_theme(t);
-                    self.config.theme = t.name.to_string();
+            S::Theme | S::TerminalTheme | S::EditorTheme => {
+                if !write_theme_key(&mut self.config, s, v) {
+                    return;
                 }
+                self.apply_theme_setting(s);
             }
             S::Font => {
                 let _ = self.renderer.set_font_family(v);
@@ -655,8 +676,20 @@ impl App {
         match s {
             S::Theme => {
                 let t = &theme::THEMES[cycle(theme::index_of(self.theme.name), theme::THEMES.len())];
-                self.set_theme(t);
                 self.config.theme = t.name.to_string();
+                self.set_theme(t);
+            }
+            S::TerminalTheme | S::EditorTheme => {
+                let current = if s == S::TerminalTheme { &self.config.terminal_theme } else { &self.config.editor_theme };
+                let i = theme::find(current).map(|t| theme::index_of(t.name) + 1).unwrap_or(0);
+                let next = cycle(i, theme::THEMES.len() + 1);
+                let value = if next == 0 { String::new() } else { theme::THEMES[next - 1].name.to_string() };
+                if s == S::TerminalTheme {
+                    self.config.terminal_theme = value;
+                } else {
+                    self.config.editor_theme = value;
+                }
+                self.apply_theme_setting(s);
             }
             S::Font => {
                 if self.fonts.is_empty() {
@@ -767,24 +800,73 @@ impl App {
         self.invalidate();
     }
 
-    /// Applica un tema a interfaccia, terminali e barra del titolo (senza salvarlo).
-    /// I temi di terminale ed editor restano quelli configurati, o seguono `t` se vuoti.
-    fn set_theme(&mut self, t: &'static Theme) {
-        let terminal = theme::resolve_terminal(&self.config, t);
-        let editor = theme::resolve_editor(&self.config, t);
-        if std::ptr::eq(self.theme, t) && std::ptr::eq(self.terminal_theme, terminal) && std::ptr::eq(self.editor_theme, editor) {
+    /// Applica i tre temi risolti (senza cambiarne le chiavi): l'app con la barra del titolo e
+    /// il browser, i terminali aperti se cambia il loro tema, l'editor; poi ridisegna tutto.
+    fn set_resolved_themes(&mut self, themes: theme::ResolvedThemes) {
+        let app_changed = !std::ptr::eq(self.theme, themes.app);
+        let terminal_changed = !std::ptr::eq(self.terminal_theme, themes.terminal);
+        let editor_changed = !std::ptr::eq(self.editor_theme, themes.editor);
+        if !app_changed && !terminal_changed && !editor_changed {
             return;
         }
-        self.theme = t;
-        self.terminal_theme = terminal;
-        self.editor_theme = editor;
-        for p in self.panes.values_mut() {
-            apply_theme_to(&mut p.vt, terminal);
-            p.vt.refresh();
+        self.theme = themes.app;
+        self.terminal_theme = themes.terminal;
+        self.editor_theme = themes.editor;
+        if terminal_changed {
+            for p in self.panes.values_mut() {
+                apply_theme_to(&mut p.vt, themes.terminal);
+                p.vt.refresh();
+            }
         }
-        // Le interrogazioni dei colori (OSC 10/11) ora rispondono col nuovo tema.
-        self.apply_window_theme();
+        if app_changed {
+            // Le interrogazioni dei colori (OSC 10/11), la barra del titolo e il browser
+            // ora rispondono col nuovo tema dell'app.
+            self.apply_window_theme();
+        }
         self.invalidate();
+    }
+
+    /// Applica un tema all'app: terminale ed editor restano quelli configurati, o seguono `t`
+    /// se vuoti/sconosciuti (senza salvarlo).
+    fn set_theme(&mut self, t: &'static Theme) {
+        let themes = theme::ResolvedThemes {
+            app: t,
+            terminal: theme::resolve_terminal(&self.config, t),
+            editor: theme::resolve_editor(&self.config, t),
+        };
+        self.set_resolved_themes(themes);
+    }
+
+    /// Applica solo il tema dei terminali aperti (senza salvarlo).
+    fn apply_terminal_theme(&mut self, t: &'static Theme) {
+        let themes = theme::ResolvedThemes { app: self.theme, terminal: t, editor: self.editor_theme };
+        self.set_resolved_themes(themes);
+    }
+
+    /// Applica solo il tema dell'editor (senza salvarlo).
+    fn apply_editor_theme(&mut self, t: &'static Theme) {
+        let themes = theme::ResolvedThemes { app: self.theme, terminal: self.terminal_theme, editor: t };
+        self.set_resolved_themes(themes);
+    }
+
+    /// Applica i temi risolti dalle chiavi di `config` per la riga scelta (dopo una conferma).
+    fn apply_theme_setting(&mut self, s: Setting) {
+        let app = self.theme;
+        match s {
+            S::Theme => {
+                let t = theme::by_name(&self.config.theme);
+                self.set_theme(t);
+            }
+            S::TerminalTheme => {
+                let t = theme::resolve_terminal(&self.config, app);
+                self.apply_terminal_theme(t);
+            }
+            S::EditorTheme => {
+                let t = theme::resolve_editor(&self.config, app);
+                self.apply_editor_theme(t);
+            }
+            _ => {}
+        }
     }
 
     /// Codifica predefinita dei file nell'editor (config ed explorer).
@@ -801,48 +883,148 @@ impl App {
         self.apply_window_theme();
     }
 
-    // ---------- anteprima del tema nel menu ----------
+    // ---------- anteprima dei temi nel menu ----------
 
-    /// Si è aperto il menu di un campo: per il tema si ricorda quello attuale.
+    /// Si è aperto il menu di un campo: per una riga dei temi si ricorda la situazione di prima.
     pub(super) fn general_menu_opened(&mut self, id: Id) {
-        if id == S::Theme.id() {
-            self.general_ui.theme_before = Some(self.theme);
+        if let Some(field) = Setting::of(id).filter(|s| s.is_theme()) {
+            self.general_ui.theme_preview = Some(ThemePreview {
+                field,
+                themes: theme::ResolvedThemes { app: self.theme, terminal: self.terminal_theme, editor: self.editor_theme },
+            });
         }
     }
 
-    /// Scelta fatta nel menu: l'anteprima diventa il valore (lo applica `general_apply`).
+    /// Scelta fatta nel menu: si torna ai temi di prima; `general_apply` applica il valore scelto.
     pub(super) fn general_menu_done(&mut self) {
-        if let Some(t) = self.general_ui.theme_before.take() {
-            // Si riparte dal tema di prima: `set_theme` del valore scelto vede il cambio.
-            self.theme = t;
-            self.terminal_theme = theme::resolve_terminal(&self.config, t);
-            self.editor_theme = theme::resolve_editor(&self.config, t);
+        if let Some(preview) = self.general_ui.theme_preview.take() {
+            // Si riparte dalla situazione di prima: `general_apply` del valore scelto vede il cambio.
+            self.set_resolved_themes(preview.themes);
         }
     }
 
-    /// Prima di ogni disegno: col menu dei temi aperto il tema sotto la selezione si vede subito;
-    /// chiuso il menu senza scelta (Esc, click fuori) torna quello di prima.
+    /// Prima di ogni disegno: col menu di una riga dei temi aperto il tema sotto la selezione si
+    /// applica subito; chiuso il menu senza scelta (Esc, click fuori) torna quello di prima.
     pub(super) fn general_theme_preview(&mut self) {
-        let Some(before) = self.general_ui.theme_before else { return };
+        let Some(preview) = self.general_ui.theme_preview else { return };
         let theme_menu = matches!(self.menu, Some((_, MenuCtx::ConnForm)))
-            && self.conn_page().is_some_and(|p| self.cui(p).menu_field() == Some(S::Theme.id()));
+            && self.conn_page().is_some_and(|p| self.cui(p).menu_field() == Some(preview.field.id()));
         if !theme_menu {
-            self.general_ui.theme_before = None;
+            self.general_ui.theme_preview = None;
             self.conn_menu_closed();
-            self.set_theme(before);
+            self.set_resolved_themes(preview.themes);
             return;
         }
         let Some(n) = self.menu.as_ref().and_then(|(m, _)| m.highlighted()) else { return };
-        let choices = self.general_choices(S::Theme.id());
-        if let Some(t) = (n as usize).checked_sub(1).and_then(|i| choices.get(i)).and_then(|(_, v)| find_theme(v)) {
-            self.set_theme(t);
+        let choices = self.general_choices(preview.field.id());
+        let Some((_, value)) = (n as usize).checked_sub(1).and_then(|i| choices.get(i)) else { return };
+        if value == HEADER {
+            return;
+        }
+        if let Some(themes) = preview_themes(&self.config, preview.themes, preview.field, value) {
+            self.set_resolved_themes(themes);
         }
     }
 }
 
-/// Tema con questo nome (senza ripiego sul predefinito).
-fn find_theme(name: &str) -> Option<&'static Theme> {
-    theme::THEMES.iter().find(|t| t.name == name)
+/// Scelte del menu di una riga dei temi: sezioni «Scuri» e «Chiari» con tutto il catalogo,
+/// indipendentemente dal tema dell'app; per terminale ed editor in cima «Segui il tema
+/// dell'app» (codice vuoto).
+fn theme_menu_choices(follow: bool) -> Vec<(String, String)> {
+    let mut v = Vec::new();
+    if follow {
+        v.push((tr("Segui il tema dell'app").to_string(), String::new()));
+    }
+    for (title, dark) in [("Scuri", true), ("Chiari", false)] {
+        v.push((tr(title).to_string(), HEADER.to_string()));
+        v.extend(theme::THEMES.iter().filter(|t| t.is_dark() == dark).map(|t| (t.name.to_string(), t.name.to_string())));
+    }
+    v
+}
+
+/// Scelte del menu di una riga dei temi (solo per le tre righe dei temi).
+fn theme_choices_for(field: Setting) -> Option<Vec<(String, String)>> {
+    match field {
+        S::Theme => Some(theme_menu_choices(false)),
+        S::TerminalTheme | S::EditorTheme => Some(theme_menu_choices(true)),
+        _ => None,
+    }
+}
+
+/// Testo mostrato nel campo di una riga dei temi di terminale/editor: il nome scelto, oppure
+/// «Segui il tema dell'app» se la chiave è vuota o sconosciuta.
+fn theme_display_value(key: &str) -> String {
+    match theme::find(key) {
+        Some(t) => t.name.to_string(),
+        None => tr("Segui il tema dell'app").to_string(),
+    }
+}
+
+/// Scrive in `config` la chiave della riga scelta: tema esplicito → nome del catalogo;
+/// «Segui il tema dell'app» (valore vuoto, solo terminale/editor) → chiave vuota.
+/// `false` se il campo non è una riga dei temi o il nome non esiste.
+fn write_theme_key(config: &mut Config, field: Setting, value: &str) -> bool {
+    if !field.is_theme() {
+        return false;
+    }
+    let value = value.trim();
+    let name = if value.is_empty() && field != S::Theme {
+        String::new()
+    } else {
+        match theme::find(value) {
+            Some(t) => t.name.to_string(),
+            None => return false,
+        }
+    };
+    match field {
+        S::Theme => config.theme = name,
+        S::TerminalTheme => config.terminal_theme = name,
+        _ => config.editor_theme = name,
+    }
+    true
+}
+
+/// Temi risolti per l'anteprima di una scelta, senza toccare `config`: per il tema dell'app
+/// cambia l'app e chi la segue; per terminale ed editor cambia solo il loro tema (o torna
+/// all'app col valore vuoto). `None` se il valore non è una scelta valida per il campo.
+fn preview_themes(config: &Config, before: theme::ResolvedThemes, field: Setting, value: &str) -> Option<theme::ResolvedThemes> {
+    let value = value.trim();
+    match field {
+        S::Theme => {
+            let app = theme::find(value)?;
+            Some(theme::ResolvedThemes {
+                app,
+                terminal: theme::resolve_terminal(config, app),
+                editor: theme::resolve_editor(config, app),
+            })
+        }
+        S::TerminalTheme => {
+            let terminal = if value.is_empty() { before.app } else { theme::find(value)? };
+            Some(theme::ResolvedThemes { terminal, ..before })
+        }
+        S::EditorTheme => {
+            let editor = if value.is_empty() { before.app } else { theme::find(value)? };
+            Some(theme::ResolvedThemes { editor, ..before })
+        }
+        _ => None,
+    }
+}
+
+/// Voce del menu di un campo: i temi col quadratino dei colori, i titoli dei gruppi.
+/// Nella riga terminale/editor «Segui il tema dell'app» mostra il quadratino del tema dell'app.
+fn general_menu_item_for(id: Id, n: u32, label: &str, value: &str, app: &Theme) -> MenuItem {
+    if value == HEADER {
+        return MenuItem::header(label);
+    }
+    let it = MenuItem::new(n, label);
+    let Some(field) = Setting::of(id).filter(|s| s.is_theme()) else { return it };
+    if let Some(t) = theme::find(value) {
+        return it.swatch(t.bg, t.accent);
+    }
+    if field != S::Theme && value.is_empty() {
+        return it.swatch(app.bg, app.accent);
+    }
+    it
 }
 
 fn is_integrations(c: &Category) -> bool {
@@ -1154,5 +1336,166 @@ mod tests {
         assert!(!integrations::is_running());
         recheck(&Config::default());
         assert!(integrations::is_running());
+    }
+
+    #[test]
+    fn appearance_category_has_the_three_theme_rows() {
+        let appearance = GENERAL.iter().find(|c| c.name == "Aspetto").unwrap();
+        assert_eq!(
+            &appearance.settings[..5],
+            &[S::Theme, S::TerminalTheme, S::EditorTheme, S::Font, S::Language]
+        );
+        assert_eq!(S::Theme.label(), "Tema dell'app");
+        assert_eq!(S::TerminalTheme.label(), "Tema del terminale");
+        assert_eq!(S::EditorTheme.label(), "Tema dell'editor");
+        assert!(S::Theme.is_theme() && S::TerminalTheme.is_theme() && S::EditorTheme.is_theme());
+        assert!(!S::Font.is_theme());
+    }
+
+    #[test]
+    fn theme_choices_have_dark_and_light_sections_with_the_whole_catalog() {
+        for (field, follow) in [(S::Theme, false), (S::TerminalTheme, true), (S::EditorTheme, true)] {
+            let choices = theme_choices_for(field).unwrap();
+            let mut i = 0;
+            if follow {
+                assert_eq!(choices[0], ("Segui il tema dell'app".to_string(), String::new()));
+                i = 1;
+            }
+            assert_eq!(choices[i], ("Scuri".to_string(), HEADER.to_string()));
+            i += 1;
+            let dark_start = i;
+            while i < choices.len() && choices[i].1 != HEADER {
+                let t = theme::find(&choices[i].1).unwrap();
+                assert!(t.is_dark(), "{} deve stare tra gli scuri", t.name);
+                assert_eq!(choices[i].0, t.name);
+                i += 1;
+            }
+            assert_eq!(i - dark_start, theme::THEMES.iter().filter(|t| t.is_dark()).count());
+            assert_eq!(choices[i], ("Chiari".to_string(), HEADER.to_string()));
+            i += 1;
+            let light_start = i;
+            while i < choices.len() {
+                let t = theme::find(&choices[i].1).unwrap();
+                assert!(!t.is_dark(), "{} deve stare tra i chiari", t.name);
+                i += 1;
+            }
+            assert_eq!(i - light_start, theme::THEMES.iter().filter(|t| !t.is_dark()).count());
+            assert_eq!(choices.len(), theme::THEMES.len() + if follow { 3 } else { 2 });
+            // Tutto il catalogo, una volta sola, senza filtri legati al tema dell'app.
+            for t in theme::THEMES {
+                assert_eq!(choices.iter().filter(|(_, v)| v == t.name).count(), 1, "{}", t.name);
+            }
+        }
+        assert!(theme_choices_for(S::Font).is_none());
+    }
+
+    #[test]
+    fn theme_menu_items_show_swatches_and_follow_on_top() {
+        let app = theme::by_name("Dracula");
+        let choices = theme_choices_for(S::TerminalTheme).unwrap();
+        let items: Vec<MenuItem> = choices
+            .iter()
+            .enumerate()
+            .map(|(i, (label, value))| general_menu_item_for(S::TerminalTheme.id(), i as u32 + 1, label, value, app))
+            .collect();
+        assert_eq!(items[0].label, "Segui il tema dell'app");
+        assert_eq!(items[0].id, 1);
+        assert!(!items[0].header);
+        assert_eq!(items[0].swatch, Some((app.bg, app.accent)));
+        assert!(items[1].header);
+        let nord_i = choices.iter().position(|(_, v)| v == "Nord").unwrap();
+        let nord = theme::find("Nord").unwrap();
+        assert_eq!(items[nord_i].id, nord_i as u32 + 1);
+        assert_eq!(items[nord_i].swatch, Some((nord.bg, nord.accent)));
+        // Per il tema dell'app la prima voce è direttamente il titolo «Scuri».
+        let choices = theme_choices_for(S::Theme).unwrap();
+        assert_eq!(choices[0].1, HEADER);
+        let first = general_menu_item_for(S::Theme.id(), 1, &choices[0].0, &choices[0].1, app);
+        assert!(first.header && first.swatch.is_none());
+    }
+
+    #[test]
+    fn theme_keys_change_only_the_chosen_row_follow_clears_and_unknown_is_ignored() {
+        let mut c = Config::default();
+        // Tema dell'app: scrive `theme`; terminale ed editor vuoti restano vuoti e lo seguono.
+        assert!(write_theme_key(&mut c, S::Theme, "dracula"));
+        assert_eq!((c.theme.as_str(), c.terminal_theme.as_str(), c.editor_theme.as_str()), ("Dracula", "", ""));
+        let t = theme::resolve_themes(&c);
+        assert_eq!((t.app.name, t.terminal.name, t.editor.name), ("Dracula", "Dracula", "Dracula"));
+        // Tema del terminale esplicito: solo `terminal_theme`.
+        assert!(write_theme_key(&mut c, S::TerminalTheme, "Nord"));
+        assert_eq!((c.theme.as_str(), c.terminal_theme.as_str(), c.editor_theme.as_str()), ("Dracula", "Nord", ""));
+        assert!(toml::to_string_pretty(&c).unwrap().contains("terminal_theme = \"Nord\""));
+        let t = theme::resolve_themes(&c);
+        assert_eq!((t.app.name, t.terminal.name, t.editor.name), ("Dracula", "Nord", "Dracula"));
+        // Tema dell'editor esplicito: solo `editor_theme`.
+        assert!(write_theme_key(&mut c, S::EditorTheme, "GitHub Light"));
+        let t = theme::resolve_themes(&c);
+        assert_eq!((t.app.name, t.terminal.name, t.editor.name), ("Dracula", "Nord", "GitHub Light"));
+        // «Segui il tema dell'app»: chiave vuota, torna a ereditare dall'app.
+        assert!(write_theme_key(&mut c, S::TerminalTheme, ""));
+        assert!(write_theme_key(&mut c, S::EditorTheme, "  "));
+        assert!(c.terminal_theme.is_empty() && c.editor_theme.is_empty());
+        let saved = toml::to_string_pretty(&c).unwrap();
+        assert!(saved.contains("terminal_theme = \"\"") && saved.contains("editor_theme = \"\""));
+        let t = theme::resolve_themes(&c);
+        assert_eq!((t.app.name, t.terminal.name, t.editor.name), ("Dracula", "Dracula", "Dracula"));
+        // Cambiare il tema dell'app aggiorna chi lo segue, non chi ha un tema esplicito.
+        let mut c = Config { theme: "Dracula".into(), terminal_theme: "Nord".into(), ..Default::default() };
+        assert!(write_theme_key(&mut c, S::Theme, "GitHub Light"));
+        let t = theme::resolve_themes(&c);
+        assert_eq!((t.app.name, t.terminal.name, t.editor.name), ("GitHub Light", "Nord", "GitHub Light"));
+        // Nome sconosciuto (o vuoto per il tema dell'app): la chiave resta com'era.
+        let before = c.clone();
+        assert!(!write_theme_key(&mut c, S::TerminalTheme, "Tema Rimosso"));
+        assert!(!write_theme_key(&mut c, S::Theme, ""));
+        assert!(!write_theme_key(&mut c, S::Theme, "Sconosciuto"));
+        assert!(!write_theme_key(&mut c, S::Font, "Nord"));
+        assert_eq!(c, before);
+        // Chiave di terminale/editor sconosciuta nel file: mostra «Segui il tema dell'app» e
+        // nell'anteprima eredita dall'app.
+        assert_eq!(theme_display_value("Nord"), "Nord");
+        assert_eq!(theme_display_value("Tema Rimosso"), tr("Segui il tema dell'app"));
+        let broken = Config {
+            theme: "Dracula".into(),
+            terminal_theme: "Tema Rimosso".into(),
+            editor_theme: "klingon".into(),
+            ..Default::default()
+        };
+        let t = theme::resolve_themes(&broken);
+        assert_eq!((t.app.name, t.terminal.name, t.editor.name), ("Dracula", "Dracula", "Dracula"));
+    }
+
+    #[test]
+    fn theme_preview_changes_only_its_part_and_restore_returns_before() {
+        let c = Config { theme: "Dracula".into(), ..Default::default() };
+        let before = theme::resolve_themes(&c);
+        // Tema dell'app: cambia l'app e terminale/editor che la seguono.
+        let p = preview_themes(&c, before, S::Theme, "Nord").unwrap();
+        assert_eq!((p.app.name, p.terminal.name, p.editor.name), ("Nord", "Nord", "Nord"));
+        // Con un tema esplicito il terminale resta il suo.
+        let c2 = Config { terminal_theme: "Gruvbox Dark".into(), ..c.clone() };
+        let b2 = theme::resolve_themes(&c2);
+        let p = preview_themes(&c2, b2, S::Theme, "Nord").unwrap();
+        assert_eq!((p.app.name, p.terminal.name, p.editor.name), ("Nord", "Gruvbox Dark", "Nord"));
+        // Tema del terminale: cambia solo il terminale; «Segui» (vuoto) lo riporta all'app.
+        let p = preview_themes(&c, before, S::TerminalTheme, "Nord").unwrap();
+        assert_eq!((p.app.name, p.terminal.name, p.editor.name), ("Dracula", "Nord", "Dracula"));
+        let p = preview_themes(&c, before, S::TerminalTheme, "").unwrap();
+        assert_eq!((p.app.name, p.terminal.name, p.editor.name), ("Dracula", "Dracula", "Dracula"));
+        // Tema dell'editor: cambia solo l'editor; «Segui» lo riporta all'app.
+        let p = preview_themes(&c, before, S::EditorTheme, "One Dark").unwrap();
+        assert_eq!((p.app.name, p.terminal.name, p.editor.name), ("Dracula", "Dracula", "One Dark"));
+        let p = preview_themes(&c, before, S::EditorTheme, "").unwrap();
+        assert_eq!((p.app.name, p.terminal.name, p.editor.name), ("Dracula", "Dracula", "Dracula"));
+        // L'anteprima non tocca `config`; Esc/uscita ripristina la fotografia di prima.
+        assert_eq!(c.theme, "Dracula");
+        assert!(c.terminal_theme.is_empty() && c.editor_theme.is_empty());
+        assert_eq!(before, theme::resolve_themes(&c));
+        // Valori sconosciuti, titoli o campi di altro tipo non producono anteprime.
+        assert!(preview_themes(&c, before, S::TerminalTheme, "Sconosciuto").is_none());
+        assert!(preview_themes(&c, before, S::EditorTheme, "klingon").is_none());
+        assert!(preview_themes(&c, before, S::Theme, HEADER).is_none());
+        assert!(preview_themes(&c, before, S::Font, "Nord").is_none());
     }
 }
