@@ -1260,9 +1260,11 @@ impl Editor {
         self.max_cols.1
     }
 
-    /// Disegna l'editor nel rettangolo `r` (intestazione compresa). `zoom` cambia solo la
-    /// dimensione del font del testo (`Ctrl+=` col pannello attivo), non il resto del rendering.
-    pub fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, focused: bool, hover: Option<(f32, f32)>, zoom: f32) {
+    /// Disegna l'editor nel rettangolo `r` (intestazione compresa). `t` è il tema dell'app
+    /// (sfondo, testo, bordi) ed `et` il tema dell'editor (palette di sintassi). `zoom` cambia
+    /// solo la dimensione del font del testo (`Ctrl+=` col pannello attivo), non il resto.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, et: &Theme, focused: bool, hover: Option<(f32, f32)>, zoom: f32) {
         let (header, find, body, status) = self.areas(r);
         if self.mode == Mode::Split && r.w < SPLIT_MIN_W {
             self.mode = Mode::Edit;
@@ -1271,7 +1273,7 @@ impl Editor {
         d.fill(r.x, r.y, r.w, r.h, hex(t.bg));
         if self.mode == Mode::Form {
             let form = self.form.get_or_insert_with(|| Box::new(ApiForm::new(&self.path, self.root.as_deref()).for_console(self.console)));
-            form.draw(d, body, t, focused, hover, zoom, &mut self.buf);
+            form.draw(d, body, t, et, focused, hover, zoom, &mut self.buf);
             self.geo.text = zero();
             self.geo.preview = zero();
             self.geo.find = zero();
@@ -1308,13 +1310,13 @@ impl Editor {
                 if !searching {
                     p.clear_find();
                 }
-                p.draw(d, preview, t, zoom, pfocus);
+                p.draw(d, preview, t, et, zoom, pfocus);
                 if let Some(a) = self.pending_anchor.take()
                     && p.laid()
                 {
                     // Primo disegno dopo l'apertura da un link `file.md#ancora`: scorre e ridisegna.
                     p.scroll_to_anchor(&a);
-                    p.draw(d, preview, t, zoom, pfocus);
+                    p.draw(d, preview, t, et, zoom, pfocus);
                 }
             }
             if self.mode == Mode::Split {
@@ -1323,7 +1325,7 @@ impl Editor {
         }
         self.geo.preview = preview;
         if self.editing() {
-            self.draw_text(d, text, t, focused, hover, zoom);
+            self.draw_text(d, text, t, et, focused, hover, zoom);
         } else {
             self.geo.text = text;
         }
@@ -1630,7 +1632,8 @@ impl Editor {
         d.ui_text(&tail, ex + ew, s.y + 3.0, tw + 4.0, s.h, hex(t.muted));
     }
 
-    fn draw_text(&mut self, d: &mut Draw, area: Rect, t: &Theme, focused: bool, hover: Option<(f32, f32)>, zoom: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text(&mut self, d: &mut Draw, area: Rect, t: &Theme, et: &Theme, focused: bool, hover: Option<(f32, f32)>, zoom: f32) {
         // Metriche del font del testo alla dimensione scalata dallo zoom (solo il testo).
         // `cw` è l'avanzamento naturale esatto del font: arrotondarlo ai pixel farebbe
         // scivolare le lettere dentro i token lunghi, facendole sovrapporre al token dopo.
@@ -1706,7 +1709,7 @@ impl Editor {
             let (spans, _) = syntax::highlight(self.lang, line, self.states[i]);
             let mut col = 0usize;
             'runs: for (s, e, tok) in syntax::runs(line, &spans) {
-                let color = hex(syntax::color(t, tok));
+                let color = hex(syntax::palette_color(&et.syntax, t.fg, tok));
                 let (bold, italic) = syntax::style(tok);
                 let mut chunk = String::new();
                 let mut chunk_col = col;
@@ -1771,14 +1774,15 @@ impl Editor {
 
     /// Disegna solo l'area di testo (con la barra di ricerca se aperta) in `r`: corpo e
     /// risposta dentro il Modulo dell'API explorer.
-    pub fn draw_area(&mut self, d: &mut Draw, r: Rect, t: &Theme, focused: bool, hover: Option<(f32, f32)>, zoom: f32) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_area(&mut self, d: &mut Draw, r: Rect, t: &Theme, et: &Theme, focused: bool, hover: Option<(f32, f32)>, zoom: f32) {
         let (find, text) = if self.find.is_some() {
             (Some(Rect::new(r.x, r.y, r.w, FIND_H)), Rect::new(r.x, r.y + FIND_H, r.w, (r.h - FIND_H).max(0.0)))
         } else {
             (None, r)
         };
         d.push_clip(r.x, r.y, r.w, r.h);
-        self.draw_text(d, text, t, focused, hover, zoom);
+        self.draw_text(d, text, t, et, focused, hover, zoom);
         if let Some(f) = find {
             self.draw_find(d, f, t, hover);
         }

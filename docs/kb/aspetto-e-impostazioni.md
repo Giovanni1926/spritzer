@@ -109,6 +109,15 @@ finestra restano del tema dell'app. Se il tema del terminale segue l'app il risu
 a prima. Al cambio del tema (anche durante l'anteprima dal menu) tutti i terminali aperti
 prendono subito i nuovi colori e i terminali nuovi nascono già col tema del terminale.
 
+Il colore della sintassi (editor dei file, blocchi di codice dell'anteprima Markdown, risposte e
+corpo del Modulo `.http`, istruzioni e valori JSON/XML dei pannelli SQL, istruzioni dell'analisi
+delle sessioni SQL) viene dalla palette di sintassi del tema scelto per l'editor (`editor_theme`);
+se `editor_theme` è vuoto o sconosciuto la sintassi segue il tema dell'app. Sfondo, testo, numeri
+di riga, selezione, bordi e il resto dell'interfaccia restano sempre del tema dell'app: cambiando
+`editor_theme` cambiano solo i colori dei token, mentre testo normale e grassetto del Markdown
+restano del colore del testo del tema dell'app. Per provare un tema editor diverso si modifica
+`editor_theme` in `config.toml` e si riavvia Spritzer.
+
 La barra del titolo (disegnata da Spritzer, vedi
 [workspace.md](workspace.md#barra-del-titolo-e-tab-dei-terminali)) segue il tema, e su Windows 11
 anche il filo attorno alla finestra prende il tono dei bordi; menu, popup, conferme, browser di

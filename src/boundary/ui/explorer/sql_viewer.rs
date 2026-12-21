@@ -112,8 +112,9 @@ impl Viewer {
     }
 
     /// Disegna il visualizzatore in `r` per la cella `key` (colonna e valore originale).
+    /// `t` è il tema dell'app ed `et` il tema dell'editor (palette di sintassi).
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, hover: Option<(f32, f32)>, key: Option<(usize, usize, usize)>, col: Option<&Column>, value: Option<Option<&str>>) -> Option<Bar> {
+    pub(super) fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, et: &Theme, hover: Option<(f32, f32)>, key: Option<(usize, usize, usize)>, col: Option<&Column>, value: Option<Option<&str>>) -> Option<Bar> {
         self.load(key, col, value);
         self.btns.clear();
         d.push_clip(r.x, r.y, r.w, r.h);
@@ -172,7 +173,7 @@ impl Viewer {
                 }
                 let x = body.x + line[range.start..s].chars().map(char_cols).sum::<usize>() as f32 * adv;
                 let (bold, italic) = syntax::style(tok);
-                d.text_pt(&line[s..e], x, y, body.w, lh, hex(syntax::color(t, tok)), pt, bold, italic);
+                d.text_pt(&line[s..e], x, y, body.w, lh, hex(syntax::palette_color(&et.syntax, t.fg, tok)), pt, bold, italic);
             }
         }
         d.pop_clip();

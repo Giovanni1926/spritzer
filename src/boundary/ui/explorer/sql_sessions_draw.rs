@@ -34,7 +34,8 @@ fn hit(hover: Option<(f32, f32)>, r: Rect) -> bool {
 }
 
 impl SqlSessionsView {
-    pub fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, conn: Option<&SqlConnection>, cfg: &SqlConfig, hover: Option<(f32, f32)>) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, et: &Theme, conn: Option<&SqlConnection>, cfg: &SqlConfig, hover: Option<(f32, f32)>) {
         self.rect = r;
         self.sync_connection(conn, cfg);
         let snap = mon::snapshot(&self.conn_name);
@@ -114,7 +115,7 @@ impl SqlSessionsView {
             } else {
                 widgets::rule(d, t, s.x, s.y + (s.h / 2.0).floor(), s.w, 1.0);
             }
-            self.draw_detail_pane(d, det, t, &snap, hover);
+            self.draw_detail_pane(d, det, t, et, &snap, hover);
         }
         d.pop_clip();
     }
@@ -326,7 +327,8 @@ impl SqlSessionsView {
         d.pop_clip();
     }
 
-    fn draw_detail_pane(&mut self, d: &mut Draw, det: Rect, t: &Theme, snap: &mon::MonitorSnapshot, hover: Option<(f32, f32)>) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_detail_pane(&mut self, d: &mut Draw, det: Rect, t: &Theme, et: &Theme, snap: &mon::MonitorSnapshot, hover: Option<(f32, f32)>) {
         let o = widgets::tones(t);
         d.push_clip(det.x, det.y, det.w, det.h);
         widgets::rule(d, t, det.x, det.y + TAB_H - 1.0, det.w, 1.0);
@@ -376,7 +378,7 @@ impl SqlSessionsView {
                 draw_key_values(d, c, t, kvs, &mut self.detail_scroll, self.detail_sel, hover);
             }
             DetailPayload::Statement(st) => {
-                self.draw_statement_bundle(d, c, t, st, hover);
+                self.draw_statement_bundle(d, c, t, et, st, hover);
             }
             DetailPayload::LongOps(ops) => {
                 draw_long_ops(d, c, t, ops, &mut self.detail_scroll);
@@ -400,7 +402,8 @@ impl SqlSessionsView {
         d.pop_clip();
     }
 
-    fn draw_statement_bundle(&mut self, d: &mut Draw, c: Rect, t: &Theme, st: &StatementBundle, hover: Option<(f32, f32)>) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_statement_bundle(&mut self, d: &mut Draw, c: Rect, t: &Theme, et: &Theme, st: &StatementBundle, hover: Option<(f32, f32)>) {
         let o = widgets::tones(t);
         // Barra superiore azioni: SQL ID + Copia SQL + Inserisci nell'editor (+ Inserisci EXPLAIN).
         d.fill(c.x, c.y, c.w, SUB_BAR_H, hex(o.chrome));
@@ -433,7 +436,7 @@ impl SqlSessionsView {
         match self.stmt_sub_tab {
             StmtSubTab::Statement => {
                 self.sql_cache.sync(&st.sql_text);
-                draw_highlighted_sql(d, body, t, &mut self.sql_cache, !has_sql);
+                draw_highlighted_sql(d, body, t, et, &mut self.sql_cache, !has_sql);
             }
             StmtSubTab::ExplainPlan => {
                 self.draw_explain_plan(d, body, t, &st.plan, st.plan_note.as_deref().unwrap_or(""), hover);
@@ -790,7 +793,7 @@ fn draw_long_ops(d: &mut Draw, area: Rect, t: &Theme, ops: &[LongOpRow], scroll:
     d.pop_clip();
 }
 
-fn draw_highlighted_sql(d: &mut Draw, r: Rect, t: &Theme, cache: &mut SqlViewCache, muted: bool) {
+fn draw_highlighted_sql(d: &mut Draw, r: Rect, t: &Theme, et: &Theme, cache: &mut SqlViewCache, muted: bool) {
     let pt = d.r.font_size();
     let (adv, ch) = d.r.mono_metrics_pt(pt);
     let adv = adv.max(1.0);
@@ -829,7 +832,7 @@ fn draw_highlighted_sql(d: &mut Draw, r: Rect, t: &Theme, cache: &mut SqlViewCac
             }
             let x = body.x + line[range.start..s].chars().map(char_cols).sum::<usize>() as f32 * adv;
             let (bold, italic) = syntax::style(tok);
-            d.text_pt(&line[s..e], x, y, body.w, lh, hex(syntax::color(t, tok)), pt, bold, italic);
+            d.text_pt(&line[s..e], x, y, body.w, lh, hex(syntax::palette_color(&et.syntax, t.fg, tok)), pt, bold, italic);
         }
     }
     d.pop_clip();

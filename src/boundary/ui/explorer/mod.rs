@@ -3621,7 +3621,7 @@ impl Explorer {
     /// Disegna le aree dell'explorer: editor/anteprima (lo zoom cambia solo il font del
     /// contenuto), albero dei file in basso nella colonna sinistra e sezione git in fondo alla
     /// colonna destra.
-    pub fn draw(&mut self, d: &mut Draw, t: &'static Theme) {
+    pub fn draw(&mut self, d: &mut Draw, t: &'static Theme, et: &'static Theme) {
         if !self.visible {
             self.update_caret();
             return;
@@ -3631,14 +3631,14 @@ impl Explorer {
         self.rekey();
         let hover = self.hover;
         if let Some(panel) = self.full_panel_rect() {
-            self.draw_group(d, t, true);
+            self.draw_group(d, t, et, true);
             // Pannello diviso: l'altro gruppo senza tastiera né hover, poi il divisore.
             if self.other.is_some() {
                 self.hover = None;
                 self.drawing_other = true;
                 self.swap_groups();
                 self.rekey();
-                self.draw_group(d, t, false);
+                self.draw_group(d, t, et, false);
                 self.swap_groups();
                 self.drawing_other = false;
                 self.hover = hover;
@@ -3688,19 +3688,19 @@ impl Explorer {
 
     /// Documento a vista e barra delle tab del gruppo attivo (`active`, con tastiera, hover e
     /// explorer del database) o di quello scambiato al suo posto per disegnarlo (senza).
-    fn draw_group(&mut self, d: &mut Draw, t: &'static Theme, active: bool) {
+    fn draw_group(&mut self, d: &mut Draw, t: &'static Theme, et: &'static Theme, active: bool) {
         let (Some(er), Some(panel)) = (self.editor_rect(), self.panel_rect()) else { return };
         let hover = self.hover;
         let focused = active && self.focus;
         if let Some(e) = &mut self.editor {
-            e.draw(d, er, t, focused, hover, self.zoom);
+            e.draw(d, er, t, et, focused, hover, self.zoom);
             if let Some((bar, results, _)) = e.sql_rects(er)
                 && let Some(p) = e.sql.as_deref_mut()
             {
                 p.draw_mark(d, &e.buf, &e.geo, (e.scroll_x, e.scroll_y), t);
                 // A destra della barra il pulsante dell'explorer del database.
                 p.draw_bar(d, sql_schema::SchemaView::bar_rest(bar), t, hover, &self.sql_cfg);
-                p.draw_results(d, results, t, hover, focused);
+                p.draw_results(d, results, t, et, hover, focused);
             }
         }
         if active {
@@ -3708,7 +3708,7 @@ impl Explorer {
             self.draw_symbol_link(d, t);
             // La finestra staccata non ha l'explorer del database accanto.
             if !self.in_float {
-                self.draw_schema(d, t);
+                self.draw_schema(d, t, et);
             }
         }
         self.draw_strip(d, t);

@@ -451,14 +451,15 @@ impl Explorer {
     }
 
     /// Disegna la colonna destra attiva (Risorse oppure Sessioni) e i due pulsanti nella barra SQL.
-    pub(super) fn draw_schema(&mut self, d: &mut crate::boundary::platform::gfx::Draw, t: &crate::entity::theme::Theme) {
+    /// `et` è il tema dell'editor (palette di sintassi delle istruzioni SQL).
+    pub(super) fn draw_schema(&mut self, d: &mut crate::boundary::platform::gfx::Draw, t: &crate::entity::theme::Theme, et: &crate::entity::theme::Theme) {
         let bar = self.editor_rect().and_then(|er| self.editor.as_ref()?.sql_rects(er)).map(|(bar, _, _)| bar);
         let Some(bar) = bar else { return };
         if self.sql_sessions.visible {
             if let Some(r) = self.schema_rect() {
                 let conn = self.active_sql_conn();
                 let cfg = self.sql_cfg.clone();
-                self.sql_sessions.draw(d, r, t, conn.as_ref(), &cfg, self.hover);
+                self.sql_sessions.draw(d, r, t, et, conn.as_ref(), &cfg, self.hover);
             }
         } else {
             if let Some(name) = self.sql_conn_name() {

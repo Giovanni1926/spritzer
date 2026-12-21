@@ -193,8 +193,10 @@ impl SqlPanel {
         d.pop_clip();
     }
 
-    /// Disegna il pannello risultati in `r` (vuoto se 0 di altezza).
-    pub fn draw_results(&mut self, d: &mut Draw, r: Rect, t: &Theme, hover: Option<(f32, f32)>, focused: bool) {
+    /// Disegna il pannello risultati in `r` (vuoto se 0 di altezza). `et` è il tema
+    /// dell'editor (palette di sintassi del visualizzatore di valori).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_results(&mut self, d: &mut Draw, r: Rect, t: &Theme, et: &Theme, hover: Option<(f32, f32)>, focused: bool) {
         self.geo.results = r;
         self.tools.clear();
         self.msg_btns.clear();
@@ -265,7 +267,7 @@ impl SqlPanel {
             // Il visualizzatore è un campo a parte: si prende la cella senza copiarla.
             let mut viewer = std::mem::take(&mut self.viewer);
             let (key, col, value) = self.viewer_cell();
-            let bar = viewer.draw(d, self.geo.viewer, t, hover, key, col, value);
+            let bar = viewer.draw(d, self.geo.viewer, t, et, hover, key, col, value);
             self.viewer = viewer;
             self.bars.extend(bar.map(|b| (Scroll::Viewer, true, b)));
         }
