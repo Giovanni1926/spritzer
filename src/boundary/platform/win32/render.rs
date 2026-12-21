@@ -828,7 +828,7 @@ impl Draw<'_> {
         self.selection(p, x, y, 0.3);
         if let Some((cx, cy)) = p.copy_cursor {
             // Cursore del copy mode (al posto di quello del terminale).
-            let color = p.cursor.and_then(|c| c.color).map(rgb).unwrap_or(hex(0xf5e0dc));
+            let color = p.cursor.and_then(|c| c.color).map(rgb).unwrap_or_else(|| rgb(p.cursor_color));
             let (cx, cy) = (x + cx as f32 * cw, y + cy as f32 * ch);
             let mut col = color;
             col.a = 0.45;
@@ -838,7 +838,7 @@ impl Draw<'_> {
         if let Some(c) = p.cursor.filter(|_| !p.in_copy_mode()) {
             let cx = x + c.x as f32 * cw;
             let cy = y + c.y as f32 * ch;
-            let color = c.color.map(rgb).unwrap_or(hex(0xf5e0dc));
+            let color = c.color.map(rgb).unwrap_or_else(|| rgb(p.cursor_color));
             let shape = if focused { c.shape } else { CursorShape::BlockHollow };
             match shape {
                 CursorShape::Block => {

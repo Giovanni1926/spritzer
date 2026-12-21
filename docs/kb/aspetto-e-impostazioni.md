@@ -103,6 +103,12 @@ terminale ed editor: `terminal_theme = ""` e `editor_theme = ""`. Vuote seguono 
 dell'app; un nome sconosciuto o rimosso dal catalogo equivale a vuoto e segue anch'esso il tema
 dell'app. Senza queste chiavi (configurazioni esistenti) tutto resta come prima.
 
+Il tema del terminale vale per lo sfondo, il testo, il cursore, la selezione e i 16 colori ANSI
+dei pane; intestazioni dei pane, tab, barre, bordi, stato degli agenti e tutto il resto della
+finestra restano del tema dell'app. Se il tema del terminale segue l'app il risultato è identico
+a prima. Al cambio del tema (anche durante l'anteprima dal menu) tutti i terminali aperti
+prendono subito i nuovi colori e i terminali nuovi nascono già col tema del terminale.
+
 La barra del titolo (disegnata da Spritzer, vedi
 [workspace.md](workspace.md#barra-del-titolo-e-tab-dei-terminali)) segue il tema, e su Windows 11
 anche il filo attorno alla finestra prende il tono dei bordi; menu, popup, conferme, browser di

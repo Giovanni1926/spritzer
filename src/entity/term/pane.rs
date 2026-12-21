@@ -92,6 +92,8 @@ pub struct VtPane {
     pub cursor: Option<CursorInfo>,
     pub fg: RgbColor,
     pub bg: RgbColor,
+    /// Colore predefinito del cursore del tema del terminale (ripiego per il cursore).
+    pub cursor_color: RgbColor,
     pub title: String,
     cols: u16,
     rows: u16,
@@ -171,6 +173,7 @@ impl VtPane {
             cursor: None,
             fg: RgbColor { r: 0xdd, g: 0xdd, b: 0xdd },
             bg: RgbColor { r: 0x1e, g: 0x1e, b: 0x2e },
+            cursor_color: RgbColor { r: 0xf5, g: 0xe0, b: 0xdc },
             title: String::new(),
             cols,
             rows,
@@ -199,8 +202,15 @@ impl VtPane {
         let _ = self.term.set_default_bg_color(Some(bg));
     }
 
-    /// Applica tema: colori predefiniti, cursore e i 16 colori ANSI (gli altri 240 restano standard).
-    pub fn apply_theme(&mut self, fg: RgbColor, bg: RgbColor, cursor: RgbColor, ansi: &[RgbColor; 16]) {
+    /// Applica i colori del tema del terminale: sfondo, testo, cursore, selezione e i 16
+    /// colori ANSI (gli altri 240 restano standard). Aggiorna subito anche i campi letti dal
+    /// disegno (`fg`, `bg`, `cursor_color`, `sel_color`), così il tema nuovo vale anche prima
+    /// del prossimo `refresh`.
+    pub fn apply_theme(&mut self, fg: RgbColor, bg: RgbColor, cursor: RgbColor, selection: RgbColor, ansi: &[RgbColor; 16]) {
+        self.fg = fg;
+        self.bg = bg;
+        self.cursor_color = cursor;
+        self.set_selection_color(selection);
         self.set_default_colors(fg, bg);
         self.dark.set((fg.r as u32 * 299 + fg.g as u32 * 587 + fg.b as u32 * 114) > (bg.r as u32 * 299 + bg.g as u32 * 587 + bg.b as u32 * 114));
         let _ = self.term.set_default_cursor_color(Some(cursor));
@@ -211,6 +221,13 @@ impl VtPane {
         // Forza il ridisegno completo con i nuovi colori.
         self.lines.iter_mut().for_each(Vec::clear);
         self.force_full = true;
+    }
+
+    /// Palette ANSI (i primi 16 colori) attualmente applicata al terminale.
+    #[cfg(test)]
+    pub fn ansi_palette(&self) -> Option<[RgbColor; 16]> {
+        let palette = self.term.default_color_palette().ok()?;
+        Some(std::array::from_fn(|i| palette.0[i]))
     }
 
     /// Alimenta il terminale con byte dello stream (output del programma).
@@ -1202,6 +1219,7 @@ mod tests {
             RgbColor { r: 0xcd, g: 0xd6, b: 0xf4 },
             RgbColor { r: 0x1e, g: 0x1e, b: 0x2e },
             RgbColor { r: 0xf5, g: 0xe0, b: 0xdc },
+            RgbColor { r: 0x31, g: 0x32, b: 0x44 },
             &[RgbColor { r: 0, g: 0, b: 0 }; 16],
         );
         let r = p.feed(b"\x1b]11;?\x07");
@@ -1215,6 +1233,26 @@ mod tests {
         assert!(s.contains("\x1b[6;18;9t") && s.contains("\x1b[8;5;30t"), "{s:?}");
         let r = p.feed(b"\x1b[?996n");
         assert_eq!(r.replies, b"\x1b[?997;1n");
+    }
+
+    /// `apply_theme` applica subito sfondo, testo, cursore, selezione e 16 ANSI (compresi i
+    /// campi letti dal disegno e dalle risposte OSC) e segnala il cambio chiaro/scuro.
+    #[test]
+    fn apply_theme_sets_all_terminal_colors() {
+        let mut p = VtPane::new(10, 2, 0).unwrap();
+        let rgb = |r, g, b| RgbColor { r, g, b };
+        let (fg, bg, cursor, selection) = (rgb(0x11, 0x22, 0x33), rgb(0xaa, 0xbb, 0xcc), rgb(0x44, 0x55, 0x66), rgb(0x77, 0x88, 0x99));
+        let ansi: [RgbColor; 16] = std::array::from_fn(|i| rgb(i as u8, (i as u8) * 2, (i as u8) * 3));
+        p.apply_theme(fg, bg, cursor, selection, &ansi);
+        assert_eq!((p.fg, p.bg, p.cursor_color, p.sel_color), (fg, bg, cursor, selection));
+        assert_eq!(p.ansi_palette(), Some(ansi));
+        let r = p.feed(b"\x1b]10;?\x1b\\\x1b]11;?\x07");
+        let s = String::from_utf8_lossy(&r.replies);
+        assert!(s.contains("1111/2222/3333"), "{s:?}");
+        assert!(s.contains("aaaa/bbbb/cccc"), "{s:?}");
+        // Sfondo chiaro: la risposta alla query dello schema colore è "chiaro" (?997;2).
+        let r = p.feed(b"\x1b[?996n");
+        assert_eq!(r.replies, b"\x1b[?997;2n");
     }
 
     fn press(p: &mut VtPane, cell: (u16, u16), ms: u64) {
