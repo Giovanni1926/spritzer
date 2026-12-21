@@ -608,6 +608,104 @@ pub const THEMES: &[Theme] = &[
             comment: 0x8b949e, punct: 0xb1bac4, func: 0xd2a8ff, attr: 0xffa657, tag: 0x7ee787,
             key: 0x79c0ff, heading: 0x79c0ff },
     },
+    Theme {
+        name: "Zenburn",
+        ui: UiTheme {
+            bg: 0x3f3f3f, fg: 0xdcdccc, base: 0x2f2f2f, mantle: 0x353535, surface: 0x505050,
+            muted: 0x9a9a9a, accent: 0xdfaf8f, ok: 0x7f9f7f, warn: 0xf0dfaf, err: 0xcc9393 },
+        terminal: TerminalTheme {
+            bg: 0x3f3f3f, fg: 0xdcdccc, cursor: 0xdcdccc,
+            ansi: [0x4f4f4f, 0xcc9393, 0x7f9f7f, 0xf0dfaf, 0x8cd0d3, 0xdc8cc3, 0x93e0e3, 0xdcdccc,
+                   0x709080, 0xdca3a3, 0xbfebbf, 0xf0dfaf, 0x94bff3, 0xec93d3, 0x93e0e3, 0xffffff] },
+        syntax: SyntaxPalette {
+            keyword: 0xf0dfaf, ty: 0x8cd0d3, string: 0xcc9393, num: 0xdfaf8f, constant: 0xdfaf8f,
+            comment: 0x9a9a9a, punct: 0xdcdccc, func: 0xefef8f, attr: 0xdfaf8f, tag: 0xcc9393,
+            key: 0x8cd0d3, heading: 0xf0dfaf },
+    },
+    Theme {
+        name: "Tomorrow Night",
+        ui: UiTheme {
+            bg: 0x1d1f21, fg: 0xc5c8c6, base: 0x151719, mantle: 0x282a2e, surface: 0x373b41,
+            muted: 0x969896, accent: 0x81a2be, ok: 0xb5bd68, warn: 0xf0c674, err: 0xcc6666 },
+        terminal: TerminalTheme {
+            bg: 0x1d1f21, fg: 0xc5c8c6, cursor: 0xc5c8c6,
+            ansi: [0x282a2e, 0xcc6666, 0xb5bd68, 0xf0c674, 0x81a2be, 0xb294bb, 0x8abeb7, 0xc5c8c6,
+                   0x969896, 0xd54e53, 0xb9ca4a, 0xe7c547, 0x7aa6da, 0xc397d8, 0x70c0b1, 0xffffff] },
+        syntax: SyntaxPalette {
+            keyword: 0xb294bb, ty: 0xf0c674, string: 0xb5bd68, num: 0xde935f, constant: 0xde935f,
+            comment: 0x969896, punct: 0xc5c8c6, func: 0x81a2be, attr: 0xde935f, tag: 0xcc6666,
+            key: 0x81a2be, heading: 0x81a2be },
+    },
+    Theme {
+        name: "Iceberg Dark",
+        ui: UiTheme {
+            bg: 0x161821, fg: 0xc6c8d1, base: 0x0f1117, mantle: 0x1e2132, surface: 0x2e313f,
+            muted: 0x6b7089, accent: 0x84a0c6, ok: 0xb5bf82, warn: 0xe2a478, err: 0xe27878 },
+        terminal: TerminalTheme {
+            bg: 0x161821, fg: 0xc6c8d1, cursor: 0xc6c8d1,
+            ansi: [0x1e2132, 0xe27878, 0xb5bf82, 0xe9b189, 0x84a0c6, 0xa093c7, 0x89b8c2, 0xc6c8d1,
+                   0x6b7089, 0xe98989, 0xc0ca8e, 0xf0b189, 0x91acd1, 0xada0d3, 0x95c4ce, 0xd2d4de] },
+        syntax: SyntaxPalette {
+            keyword: 0xa093c7, ty: 0x89b8c2, string: 0xb5bf82, num: 0xe2a478, constant: 0xe2a478,
+            comment: 0x6b7089, punct: 0xc6c8d1, func: 0x84a0c6, attr: 0xe2a478, tag: 0xe27878,
+            key: 0x84a0c6, heading: 0x84a0c6 },
+    },
+    Theme {
+        name: "Oceanic Next",
+        ui: UiTheme {
+            bg: 0x1b2b34, fg: 0xc0c5ce, base: 0x16232b, mantle: 0x1f303b, surface: 0x343d46,
+            muted: 0x65737e, accent: 0x6699cc, ok: 0x99c794, warn: 0xfac863, err: 0xec5f67 },
+        terminal: TerminalTheme {
+            bg: 0x1b2b34, fg: 0xc0c5ce, cursor: 0xc0c5ce,
+            ansi: [0x343d46, 0xec5f67, 0x99c794, 0xfac863, 0x6699cc, 0xc594c5, 0x5fb3b3, 0xc0c5ce,
+                   0x65737e, 0xf2777a, 0x99c794, 0xfac863, 0x6699cc, 0xc594c5, 0x5fb3b3, 0xffffff] },
+        syntax: SyntaxPalette {
+            keyword: 0xc594c5, ty: 0xfac863, string: 0x99c794, num: 0xf99157, constant: 0xf99157,
+            comment: 0x6b7a85, punct: 0xc0c5ce, func: 0x6699cc, attr: 0xfac863, tag: 0xec5f67,
+            key: 0x6699cc, heading: 0x6699cc },
+    },
+    Theme {
+        name: "One Half Dark",
+        ui: UiTheme {
+            bg: 0x282c34, fg: 0xdcdfe4, base: 0x1e2127, mantle: 0x21252b, surface: 0x3e4451,
+            muted: 0x636a76, accent: 0x61afef, ok: 0x98c379, warn: 0xe5c07b, err: 0xe06c75 },
+        terminal: TerminalTheme {
+            bg: 0x282c34, fg: 0xdcdfe4, cursor: 0xdcdfe4,
+            ansi: [0x282c34, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xdcdfe4,
+                   0x5c6370, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xffffff] },
+        syntax: SyntaxPalette {
+            keyword: 0xc678dd, ty: 0xe5c07b, string: 0x98c379, num: 0xd19a66, constant: 0xd19a66,
+            comment: 0x767d89, punct: 0xabb2bf, func: 0x61afef, attr: 0xd19a66, tag: 0xe06c75,
+            key: 0xe06c75, heading: 0x61afef },
+    },
+    Theme {
+        name: "GitHub Dark Dimmed",
+        ui: UiTheme {
+            bg: 0x22272e, fg: 0xadbac7, base: 0x1c2128, mantle: 0x1c2128, surface: 0x373e47,
+            muted: 0x768390, accent: 0x539bf5, ok: 0x57ab5a, warn: 0xc69026, err: 0xe5534b },
+        terminal: TerminalTheme {
+            bg: 0x22272e, fg: 0xadbac7, cursor: 0x539bf5,
+            ansi: [0x545d68, 0xf47067, 0x57ab5a, 0xc69026, 0x539bf5, 0xb083f0, 0x39c5cf, 0x909dab,
+                   0x636e7b, 0xff938a, 0x6bc46d, 0xdaaa3f, 0x6cb6ff, 0xdcbdfb, 0x56d4dd, 0xcdd9e5] },
+        syntax: SyntaxPalette {
+            keyword: 0xf47067, ty: 0x6cb6ff, string: 0x96d0ff, num: 0x6cb6ff, constant: 0x6cb6ff,
+            comment: 0x768390, punct: 0xadbac7, func: 0xdcbdfb, attr: 0xf69d50, tag: 0x8ddb8c,
+            key: 0x6cb6ff, heading: 0x6cb6ff },
+    },
+    Theme {
+        name: "Nightfly",
+        ui: UiTheme {
+            bg: 0x011627, fg: 0xd6deeb, base: 0x01111d, mantle: 0x0b253a, surface: 0x1d3b53,
+            muted: 0x7e8aa0, accent: 0x82aaff, ok: 0xa1cd5e, warn: 0xe3d18a, err: 0xfc514e },
+        terminal: TerminalTheme {
+            bg: 0x011627, fg: 0xd6deeb, cursor: 0x82aaff,
+            ansi: [0x1d3b53, 0xfc514e, 0xa1cd5e, 0xe3d18a, 0x82aaff, 0xae81ff, 0x7fdbca, 0xd6deeb,
+                   0x7e8aa0, 0xff6e6e, 0xb8e071, 0xffe08a, 0x9ab8ff, 0xc7a0ff, 0x8ce6d8, 0xffffff] },
+        syntax: SyntaxPalette {
+            keyword: 0xc792ea, ty: 0xffcb8b, string: 0xa1cd5e, num: 0xf78c6c, constant: 0xf78c6c,
+            comment: 0x7e8aa0, punct: 0xd6deeb, func: 0x82aaff, attr: 0xaddb67, tag: 0x7fdbca,
+            key: 0xaddb67, heading: 0x82aaff },
+    },
     // ---- altri temi chiari ----
     Theme {
         name: "Solarized Light",
@@ -721,6 +819,48 @@ pub const THEMES: &[Theme] = &[
             comment: 0x7a8398, punct: 0x403f53, func: 0x288ed7, attr: 0xa87d00, tag: 0xde3d3b,
             key: 0x288ed7, heading: 0x288ed7 },
     },
+    Theme {
+        name: "Iceberg Light",
+        ui: UiTheme {
+            bg: 0xe8e9ec, fg: 0x33374c, base: 0xdcdfe7, mantle: 0xd2d5df, surface: 0xc0c5d3,
+            muted: 0x6e7389, accent: 0x2d539e, ok: 0x668e3d, warn: 0xc57339, err: 0xcc517a },
+        terminal: TerminalTheme {
+            bg: 0xe8e9ec, fg: 0x33374c, cursor: 0x33374c,
+            ansi: [0xdcdfe7, 0xcc517a, 0x668e3d, 0xc57339, 0x2d539e, 0x7759b4, 0x3f83a6, 0x33374c,
+                   0x8389a3, 0xcc3768, 0x598030, 0xb6662d, 0x22478e, 0x6845ad, 0x327698, 0x262a3f] },
+        syntax: SyntaxPalette {
+            keyword: 0x7759b4, ty: 0x3f83a6, string: 0x598030, num: 0xb6662d, constant: 0xb6662d,
+            comment: 0x6e7389, punct: 0x33374c, func: 0x2d539e, attr: 0xb6662d, tag: 0xcc517a,
+            key: 0x2d539e, heading: 0x2d539e },
+    },
+    Theme {
+        name: "One Half Light",
+        ui: UiTheme {
+            bg: 0xfafafa, fg: 0x383a42, base: 0xdbdbdc, mantle: 0xf0f0f0, surface: 0xe5e5e6,
+            muted: 0x696c77, accent: 0x0184bc, ok: 0x50a14f, warn: 0xc18401, err: 0xe45649 },
+        terminal: TerminalTheme {
+            bg: 0xfafafa, fg: 0x383a42, cursor: 0x526fff,
+            ansi: [0x383a42, 0xe45649, 0x50a14f, 0xc18401, 0x0184bc, 0xa626a4, 0x0997b3, 0xa0a1a7,
+                   0x4f525e, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xffffff] },
+        syntax: SyntaxPalette {
+            keyword: 0xa626a4, ty: 0x986801, string: 0x50a14f, num: 0x986801, constant: 0x986801,
+            comment: 0x696c77, punct: 0x383a42, func: 0x4078f2, attr: 0x986801, tag: 0xe45649,
+            key: 0xe45649, heading: 0x4078f2 },
+    },
+    Theme {
+        name: "Dracula Alucard",
+        ui: UiTheme {
+            bg: 0xfffbeb, fg: 0x1f1f1f, base: 0xf1ebd9, mantle: 0xf5efdd, surface: 0xe5dfcd,
+            muted: 0x6c664b, accent: 0x644ac9, ok: 0x14710a, warn: 0x846e15, err: 0xcb3a2a },
+        terminal: TerminalTheme {
+            bg: 0xfffbeb, fg: 0x1f1f1f, cursor: 0x644ac9,
+            ansi: [0x1f1f1f, 0xcb3a2a, 0x14710a, 0x846e15, 0x644ac9, 0xa3144d, 0x036a96, 0xcfcfde,
+                   0x6c664b, 0xcb3a2a, 0x14710a, 0x846e15, 0x644ac9, 0xa3144d, 0x036a96, 0x1f1f1f] },
+        syntax: SyntaxPalette {
+            keyword: 0x644ac9, ty: 0x036a96, string: 0x14710a, num: 0xa34d14, constant: 0xa34d14,
+            comment: 0x6c664b, punct: 0x1f1f1f, func: 0x14710a, attr: 0xa34d14, tag: 0xcb3a2a,
+            key: 0x036a96, heading: 0x644ac9 },
+    },
 ];
 
 impl Theme {
@@ -831,6 +971,23 @@ mod tests {
         let t = by_name("Darcula");
         assert_eq!(t.name, "Darcula");
         assert_eq!(t.ui.bg, 0x2b2b2b);
+    }
+
+    #[test]
+    fn classic_themes_exist_in_their_sections() {
+        let dark = [
+            "Zenburn", "Tomorrow Night", "Iceberg Dark", "Oceanic Next",
+            "One Half Dark", "GitHub Dark Dimmed", "Nightfly",
+        ];
+        let light = ["Iceberg Light", "One Half Light", "Dracula Alucard"];
+        for name in dark {
+            let t = THEMES.iter().find(|t| t.name == name).expect(name);
+            assert!(t.is_dark(), "{name} dovrebbe essere scuro");
+        }
+        for name in light {
+            let t = THEMES.iter().find(|t| t.name == name).expect(name);
+            assert!(!t.is_dark(), "{name} dovrebbe essere chiaro");
+        }
     }
 
     #[test]

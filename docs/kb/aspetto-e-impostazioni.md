@@ -94,7 +94,7 @@ Tasti, ordine dei campi e testi sono quelli di sempre.
 
 ## Temi
 
-43 temi divisi in «Scuri» e «Chiari» (fra questi Darcula, in stile IntelliJ), scelti da un menu
+53 temi divisi in «Scuri» e «Chiari» (fra questi Darcula, in stile IntelliJ), scelti da un menu
 con anteprima; Esc ripristina quello di prima.
 
 In `config.toml` il tema dell'app si sceglie con `theme` (un nome sconosciuto ricade sul
