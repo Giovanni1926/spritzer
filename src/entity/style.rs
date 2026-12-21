@@ -3,7 +3,7 @@
 //!
 //! È la traduzione di `docs/studi/estetica/stile.js` (studio in `docs/studi/STUDIO-ESTETICA.md`):
 //! ogni disegno legge da qui raggi, spaziature, altezze e colori intermedi, così non ci sono
-//! valori magici sparsi. I 43 temi di `theme.rs` non cambiano: i livelli intermedi (`raised`,
+//! valori magici sparsi. I 53 temi di `theme.rs` non cambiano: i livelli intermedi (`raised`,
 //! `hover_*`, `border`, …) si calcolano con [`mix`] a partire da `bg`, `fg`, `base`, `mantle`,
 //! `surface`, `muted` e `accent`, quindi anche un tema aggiunto domani li ha già tutti.
 //!
@@ -547,7 +547,7 @@ pub const MIN_HOVER_CHROME: f64 = 1.08;
 /// `hover_raised` su `raised`.
 pub const MIN_HOVER_RAISED: f64 = 1.06;
 /// Distinguibilità dei livelli vicini, come rapporto di contrasto (cioè di luminanza): `chrome`
-/// (colonne e barre) contro `pane`. Il minimo fra i 43 temi è Ayu Dark (1,015), dove `mantle` e
+/// (colonne e barre) contro `pane`. Il minimo fra i 53 temi è Ayu Dark (1,015), dove `mantle` e
 /// `bg` sono quasi uguali: lì le colonne si staccano dai pane anche con il filo `border`.
 pub const MIN_CHROME_PANE: f64 = 1.01;
 /// `canvas` (fondo fra pane e colonne) contro `pane`: minimo Ayu Dark 1,032. `canvas` contro
@@ -692,10 +692,10 @@ mod tests {
         assert!(v >= min, "{name}: {what} {v:.3} < {min}");
     }
 
-    /// Soglie della sezione 1 dello studio, su tutti i 43 temi.
+    /// Soglie della sezione 1 dello studio, su tutti i 53 temi.
     #[test]
     fn contrast_thresholds_on_all_themes() {
-        assert_eq!(THEMES.len(), 43);
+        assert_eq!(THEMES.len(), 53);
         for t in THEMES {
             let ui = &t.ui;
             let o = Tones::of(t);

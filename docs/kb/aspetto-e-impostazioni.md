@@ -90,7 +90,7 @@ Tasti, ordine dei campi e testi sono quelli di sempre.
 
 ## Temi
 
-43 temi divisi in «Scuri» e «Chiari» (fra questi Darcula, in stile IntelliJ), scelti da un menu
+53 temi divisi in «Scuri» e «Chiari» (fra questi Darcula, in stile IntelliJ), scelti da un menu
 con anteprima; Esc ripristina quello di prima. La barra del titolo (disegnata da Spritzer, vedi
 [workspace.md](workspace.md#barra-del-titolo-e-tab-dei-terminali)) segue il tema, e su Windows 11
 anche il filo attorno alla finestra prende il tono dei bordi; menu, popup, conferme, browser di
