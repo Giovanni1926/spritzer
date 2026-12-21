@@ -3,12 +3,17 @@
 //! centro del pannello con uno zoom proprio, reale in percentuale (100% = un pixel
 //! dell'immagine per pixel DIP, 10%–800%). Le regole di adattamento, scorrimento, vista visibile
 //! e minimappa stanno in [`crate::entity::image_view`].
+//!
+//! Nella barra di stato un cursore regola lo zoom (scala logaritmica fra 10% e 800%, con la
+//! percentuale accanto): click sulla traccia, trascinamento del pollice, frecce/Home/Fine col
+//! fuoco. `Ctrl+rotella` zooma attorno al puntatore; il trascinamento col tasto sinistro sul
+//! corpo sposta la vista.
 
 use super::editor::{Btn, KeyOut, HEADER_H, STATUS_H};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::system::md_assets::{self, Request, State as Asset};
 use crate::boundary::ui::scrollbar::Bar;
-use crate::entity::image_view::{Metrics, State};
+use crate::entity::image_view::{self, Metrics, State, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP};
 use crate::entity::layout::Rect;
 use crate::entity::theme::Theme;
 use std::path::{Path, PathBuf};
@@ -25,6 +30,12 @@ pub fn is_image(path: &Path) -> bool {
 const MARGIN: f32 = 24.0;
 /// Spessore della traccia delle scrollbar (come l'editor).
 const BAR: f32 = 10.0;
+/// Lunghezza della corsa del cursore dello zoom nella barra di stato, raggio del pollice oltre
+/// gli estremi, larghezza della casella della percentuale e spazio fra cursore e percentuale.
+const SLIDER_W: f32 = 120.0;
+const SLIDER_PAD: f32 = 6.0;
+const SLIDER_SLOT: f32 = 44.0;
+const SLIDER_GAP: f32 = 8.0;
 
 pub struct ImageViewer {
     pub path: PathBuf,
@@ -34,12 +45,21 @@ pub struct ImageViewer {
     /// Corpo del pannello all'ultimo disegno (per pagina su/giù, rotella e scrollbar).
     body: Rect,
     view: State,
+    /// Il cursore dello zoom ha il fuoco della tastiera (frecce, Home/Fine).
+    slider_focused: bool,
 }
 
 impl ImageViewer {
     pub fn open(path: &Path) -> Self {
         let req = Request::Image { src: path.display().to_string(), base: path.parent().map(Path::to_path_buf).unwrap_or_default() };
-        Self { path: path.to_path_buf(), req, natural_px: None, body: Rect::new(0.0, 0.0, 0.0, 0.0), view: State::new() }
+        Self {
+            path: path.to_path_buf(),
+            req,
+            natural_px: None,
+            body: Rect::new(0.0, 0.0, 0.0, 0.0),
+            view: State::new(),
+            slider_focused: false,
+        }
     }
 
     fn asset(&self) -> (Option<std::sync::Arc<crate::entity::geom::Raster>>, Option<String>) {
@@ -68,16 +88,148 @@ impl ImageViewer {
 
     /// Uno scatto di zoom in avanti (`Ctrl+=`), senza toccare editor e anteprima.
     pub fn zoom_in(&mut self) -> f32 {
-        self.view.zoom_in();
-        self.sync_clamp();
-        self.view.zoom()
+        self.apply_zoom(self.zoom() * ZOOM_STEP)
     }
 
     /// Uno scatto di zoom indietro (`Ctrl+-`).
     pub fn zoom_out(&mut self) -> f32 {
-        self.view.zoom_out();
+        self.apply_zoom(self.zoom() / ZOOM_STEP)
+    }
+
+    /// Cambia lo zoom mantenendo fermo il centro dell'area visibile (cursore, frecce, Ctrl+=/-).
+    fn apply_zoom(&mut self, zoom: f32) -> f32 {
+        match self.natural_px {
+            Some((w, h)) if self.body.w > 0.0 && self.body.h > 0.0 => {
+                self.view.zoom_to(
+                    zoom,
+                    self.body.w / 2.0,
+                    self.body.h / 2.0,
+                    w as f32,
+                    h as f32,
+                    self.body.w,
+                    self.body.h,
+                );
+            }
+            _ => {
+                self.view.set_zoom(image_view::clamp_zoom(zoom));
+            }
+        }
         self.sync_clamp();
         self.view.zoom()
+    }
+
+    /// Il cursore dello zoom ha il fuoco della tastiera.
+    #[cfg(test)]
+    pub fn slider_focused(&self) -> bool {
+        self.slider_focused
+    }
+
+    /// Toglie il fuoco al cursore dello zoom (click altrove o perdita della tastiera).
+    pub fn blur(&mut self) {
+        self.slider_focused = false;
+    }
+
+    /// Traccia (corsa del pollice) del cursore dello zoom nella barra di stato di `r`.
+    fn slider_rail(&self, r: Rect) -> Rect {
+        let (_, _, status) = self.areas(r);
+        let x = status.x + status.w - 12.0 - SLIDER_SLOT - SLIDER_GAP - SLIDER_W;
+        Rect::new(x, status.y + status.h / 2.0 - 2.0, SLIDER_W, 4.0)
+    }
+
+    /// Area cliccabile del cursore dello zoom (comprende il raggio del pollice e un po' di
+    /// margine in verticale).
+    fn slider_hit_rect(&self, r: Rect) -> Rect {
+        let rail = self.slider_rail(r);
+        Rect::new(rail.x - SLIDER_PAD, rail.y - 8.0, rail.w + 2.0 * SLIDER_PAD, rail.h + 16.0)
+    }
+
+    /// Il punto è sul cursore dello zoom?
+    pub fn slider_contains(&self, r: Rect, x: f32, y: f32) -> bool {
+        self.slider_hit_rect(r).contains(x, y)
+    }
+
+    /// Pressione sul cursore dello zoom: dà il fuoco al cursore e restituisce lo scarto del
+    /// pollice dal puntatore (per il trascinamento); un click sulla traccia porta subito lo zoom
+    /// lì. `None` se il punto non è sul cursore.
+    pub fn slider_press(&mut self, r: Rect, x: f32, y: f32) -> Option<f32> {
+        if !self.slider_contains(r, x, y) {
+            return None;
+        }
+        self.slider_focused = true;
+        let rail = self.slider_rail(r);
+        let thumb_x = image_view::slider_thumb_x(self.zoom(), rail.x, rail.w);
+        if (x - thumb_x).abs() <= SLIDER_PAD + 1.0 {
+            return Some(x - thumb_x);
+        }
+        let z = image_view::slider_zoom_at(x, rail.x, rail.w);
+        self.apply_zoom(z);
+        Some(0.0)
+    }
+
+    /// Trascinamento del cursore dello zoom: il puntatore, meno lo scarto del pollice, dà lo
+    /// zoom sulla traccia (scala logaritmica); la vista resta ferma sul centro.
+    pub fn slider_drag(&mut self, r: Rect, x: f32, off: f32) {
+        let rail = self.slider_rail(r);
+        let z = image_view::slider_zoom_at(x - off, rail.x, rail.w);
+        self.apply_zoom(z);
+    }
+
+    /// Rettangolo del cursore per il tooltip.
+    pub fn slider_tooltip_rect(&self, r: Rect, x: f32, y: f32) -> Option<Rect> {
+        let hit = self.slider_hit_rect(r);
+        hit.contains(x, y).then_some(hit)
+    }
+
+    /// Pressione sul corpo dell'immagine (fuori da intestazione, scrollbar e minimappa): da qui
+    /// parte il trascinamento della vista. `None`/false se il punto non è trascinabile.
+    pub fn pan_start(&self, r: Rect, x: f32, y: f32) -> bool {
+        let (_, body, _) = self.areas(r);
+        if self.natural_px.is_none() || !body.contains(x, y) {
+            return false;
+        }
+        if let Some(m) = self.metrics() {
+            // Scrollbar attive: la striscia a destra e quella in fondo restano a loro.
+            if m.max_scroll_y > 0.0 && x >= body.x + body.w - BAR {
+                return false;
+            }
+            if m.max_scroll_x > 0.0 && y >= body.y + body.h - BAR {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Trascinamento della vista: il contenuto segue il mouse di `(dx, dy)` DIP.
+    pub fn pan(&mut self, dx: f32, dy: f32) {
+        self.scroll_delta(-dx, -dy);
+    }
+
+    /// Rotella con `Ctrl` sul corpo dell'immagine: zooma di uno scatto attorno al puntatore
+    /// `(x, y)`. True se il punto è del corpo (consuma l'evento anche se l'immagine non è ancora
+    /// caricata). Fuori dal corpo false: la rotella resta allo scorrimento.
+    pub fn zoom_wheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
+        if !self.body.contains(x, y) {
+            return false;
+        }
+        if delta == 0 {
+            return true;
+        }
+        let Some((w, h)) = self.natural_px else { return true };
+        if !(self.body.w > 0.0 && self.body.h > 0.0) {
+            return true;
+        }
+        let factor = ZOOM_STEP.powf(delta as f32 / 120.0);
+        self.view.zoom_at(
+            factor,
+            x - self.body.x,
+            y - self.body.y,
+            w as f32,
+            h as f32,
+            self.body.w,
+            self.body.h,
+        );
+        self.sync_clamp();
+        true
     }
 
     /// Riadatta l'immagine all'area (`Ctrl+0`).
@@ -154,6 +306,29 @@ impl ImageViewer {
                 0x42 | 0xBC | 0xBB | 0xBD | 0x30 => KeyOut::Pass,
                 _ => KeyOut::Done,
             };
+        }
+        // Cursore dello zoom col fuoco: frecce su/giù e destra/sinistra cambiano lo zoom di uno
+        // scatto, Home/End vanno agli estremi (10%/800%) invece di scorrere l'immagine.
+        if self.slider_focused {
+            match vk {
+                0x26 | 0x27 => {
+                    self.apply_zoom(self.zoom() * ZOOM_STEP);
+                    return KeyOut::Done;
+                }
+                0x28 | 0x25 => {
+                    self.apply_zoom(self.zoom() / ZOOM_STEP);
+                    return KeyOut::Done;
+                }
+                0x24 => {
+                    self.apply_zoom(MIN_ZOOM);
+                    return KeyOut::Done;
+                }
+                0x23 => {
+                    self.apply_zoom(MAX_ZOOM);
+                    return KeyOut::Done;
+                }
+                _ => {}
+            }
         }
         let page = (self.body.h * 0.9).max(40.0);
         match vk {
@@ -244,7 +419,8 @@ impl ImageViewer {
             }
         }
         d.pop_clip();
-        // Barra di stato: dimensioni naturali a sinistra, tipo e zoom reale a destra.
+        // Barra di stato: dimensioni naturali a sinistra, tipo, cursore dello zoom e percentuale
+        // reale a destra.
         d.fill(status.x, status.y, status.w, status.h, hex(t.mantle));
         d.fill(status.x, status.y, status.w, 1.0, hex(t.surface));
         if let Some((w, h)) = self.natural_px {
@@ -253,12 +429,192 @@ impl ImageViewer {
             d.ui_text(&dims, status.x + 12.0, status.y + 3.0, w2 + 4.0, status.h, hex(t.muted));
         }
         let kind = self.path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_uppercase()).unwrap_or_default();
-        let pct = format!("{:.0}", self.zoom() * 100.0);
-        let zoom_txt = crate::entity::i18n::fill("zoom {}%", &[&pct]);
-        let w2 = d.r.ui_text_width(&zoom_txt);
-        d.ui_text(&zoom_txt, status.x + status.w - w2 - 12.0, status.y + 3.0, w2 + 4.0, status.h, hex(t.muted));
+        let rail = self.slider_rail(r);
+        let hit = self.slider_hit_rect(r);
+        let hover_slider = hover.is_some_and(|(x, y)| hit.contains(x, y));
+        let frac = image_view::zoom_to_fraction(self.zoom());
+        crate::boundary::ui::widgets::slider(d, t, rail, frac, hover_slider, self.slider_focused);
+        let pct = format!("{:.0}%", self.zoom() * 100.0);
+        let pw = d.r.ui_text_width(&pct);
+        let pct_x = status.x + status.w - 12.0 - SLIDER_SLOT + (SLIDER_SLOT - pw).max(0.0);
+        let pct_col = if self.slider_focused || hover_slider { t.fg } else { t.muted };
+        d.ui_text(&pct, pct_x, status.y + 3.0, pw + 4.0, status.h, hex(pct_col));
         let kw = d.r.ui_text_width(&kind);
-        d.ui_text(&kind, status.x + status.w - w2 - 12.0 - kw - 28.0, status.y + 3.0, kw + 4.0, status.h, hex(t.muted));
+        d.ui_text(&kind, rail.x - SLIDER_PAD - 16.0 - kw, status.y + 3.0, kw + 4.0, status.h, hex(t.muted));
         d.pop_clip();
+    }
+}
+
+#[cfg(test)]
+impl ImageViewer {
+    /// Prepara il visualizzatore per i test dell'explorer: immagine caricata, area del corpo
+    /// ricavata da `r`, zoom e scorrimento iniziali.
+    pub(super) fn prepare_test(&mut self, r: Rect, w: u32, h: u32, zoom: f32, scroll: (f32, f32)) {
+        let (_, body, _) = self.areas(r);
+        self.body = body;
+        self.natural_px = Some((w, h));
+        self.view.set_zoom(zoom);
+        self.view.set_scroll(scroll.0, scroll.1);
+        self.sync_clamp();
+    }
+
+    /// Rettangolo della traccia del cursore dello zoom nella barra di stato di `r`.
+    pub(super) fn slider_rail_test(&self, r: Rect) -> Rect {
+        self.slider_rail(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn viewer() -> ImageViewer {
+        // File inesistente: qui si provano solo geometria e interazioni, senza decodifica.
+        let mut v = ImageViewer::open(Path::new("prova.png"));
+        v.natural_px = Some((800, 600));
+        v.view.set_zoom(1.0);
+        v
+    }
+
+    fn frame(v: &mut ImageViewer) -> (Rect, Rect, Rect) {
+        let r = Rect::new(10.0, 20.0, 600.0, 420.0);
+        let (_, body, _) = v.areas(r);
+        v.body = body;
+        (r, body, v.areas(r).2)
+    }
+
+    #[test]
+    fn cursore_nella_barra_di_stato_e_percentuale() {
+        let mut v = viewer();
+        let (r, body, status) = frame(&mut v);
+        let rail = v.slider_rail(r);
+        // Il cursore sta nella barra di stato, a destra del tipo, non nel corpo né nell'intestazione.
+        assert!(status.contains(rail.x, rail.y + rail.h / 2.0));
+        assert!(rail.x + rail.w <= status.x + status.w - 12.0);
+        assert!(!body.contains(rail.x, rail.y + rail.h / 2.0));
+        assert!(v.slider_contains(r, rail.x + rail.w / 2.0, status.y + status.h / 2.0));
+        assert!(!v.slider_contains(r, body.x + 20.0, body.y + 20.0));
+    }
+
+    #[test]
+    fn click_sulla_traccia_e_trascinamento_del_pollice() {
+        use crate::entity::image_view::{self, Metrics};
+        let mut v = viewer();
+        let (r, body, status) = frame(&mut v);
+        let rail = v.slider_rail(r);
+        let y = status.y + status.h / 2.0;
+        // Click sulla traccia a tre quarti della corsa (lontano dal pollice al 100%): lo zoom
+        // segue la scala logaritmica e la vista resta ferma sul centro.
+        let old = Metrics::new(800.0, 600.0, v.zoom(), body.w, body.h);
+        let (ox, oy) = old.origin(body.w, body.h, v.scroll().0, v.scroll().1);
+        let fx = (body.w / 2.0 - ox) / old.width;
+        let fy = (body.h / 2.0 - oy) / old.height;
+        let off = v.slider_press(r, rail.x + rail.w * 0.75, y).expect("click sul cursore");
+        assert_eq!(off, 0.0);
+        assert!(v.slider_focused());
+        assert!((v.zoom() - image_view::fraction_to_zoom(0.75)).abs() < 1e-4);
+        let new = Metrics::new(800.0, 600.0, v.zoom(), body.w, body.h);
+        let (nx, ny) = new.origin(body.w, body.h, v.scroll().0, v.scroll().1);
+        // Il punto che era al centro dell'area resta al centro.
+        assert!((nx + fx * new.width - body.w / 2.0).abs() < 1e-2);
+        assert!((ny + fy * new.height - body.h / 2.0).abs() < 1e-2);
+        // Trascinando il pollice agli estremi la vista va a 800% e 10%, limitata.
+        v.slider_drag(r, rail.x + rail.w + 50.0, 0.0);
+        assert!((v.zoom() - MAX_ZOOM).abs() < 1e-4);
+        v.slider_drag(r, rail.x - 50.0, 0.0);
+        assert!((v.zoom() - MIN_ZOOM).abs() < 1e-5);
+        // Pressione sul pollice: restituisce lo scarto per non farlo saltare.
+        let rail = v.slider_rail(r);
+        let thumb = image_view::slider_thumb_x(v.zoom(), rail.x, rail.w);
+        let off = v.slider_press(r, thumb + 2.0, y).expect("pressione sul pollice");
+        assert!((off - 2.0).abs() < 1e-3);
+        assert!((v.zoom() - MIN_ZOOM).abs() < 1e-5);
+        // Fuori dal cursore: niente pressione.
+        assert!(v.slider_press(r, body.x + 10.0, body.y + 10.0).is_none());
+    }
+
+    #[test]
+    fn tastiera_sul_cursore_zoom() {
+        use crate::entity::image_view::{MAX_ZOOM, MIN_ZOOM, ZOOM_STEP};
+        let mut v = viewer();
+        let (r, _body, status) = frame(&mut v);
+        let rail = v.slider_rail(r);
+        let y = status.y + status.h / 2.0;
+        assert!(v.slider_press(r, rail.x + rail.w * 0.5, y).is_some());
+        let base = v.zoom();
+        // Destra/su: uno scatto in avanti; sinistra/giù: indietro.
+        v.key(0x27, false, false, false);
+        assert!((v.zoom() - (base * ZOOM_STEP).min(MAX_ZOOM)).abs() < 1e-4);
+        v.key(0x28, false, false, false);
+        assert!((v.zoom() - base).abs() < 1e-3);
+        v.key(0x26, false, false, false);
+        assert!((v.zoom() - (base * ZOOM_STEP).min(MAX_ZOOM)).abs() < 1e-4);
+        v.key(0x25, false, false, false);
+        assert!((v.zoom() - base).abs() < 1e-3);
+        v.key(0x25, false, false, false);
+        assert!((v.zoom() - base / ZOOM_STEP).abs() < 1e-3);
+        // Home/End vanno agli estremi della scala.
+        v.key(0x24, false, false, false);
+        assert!((v.zoom() - MIN_ZOOM).abs() < 1e-5);
+        v.key(0x23, false, false, false);
+        assert!((v.zoom() - MAX_ZOOM).abs() < 1e-4);
+        // Perso il fuoco, le frecce tornano a scorrerei.
+        v.blur();
+        assert!(!v.slider_focused());
+        let sx = v.scroll().0;
+        v.key(0x27, false, false, false);
+        assert!((v.scroll().0 - (sx + 40.0)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn rotella_con_ctrl_zooma_attorno_al_puntatore() {
+        use crate::entity::image_view::Metrics;
+        let mut v = viewer();
+        let (r, body, _) = frame(&mut v);
+        // Punto del corpo a (200, 120) dal suo angolo in alto a sinistra.
+        let (px, py) = (body.x + 200.0, body.y + 120.0);
+        let old = Metrics::new(800.0, 600.0, v.zoom(), body.w, body.h);
+        let (ox, oy) = old.origin(body.w, body.h, v.scroll().0, v.scroll().1);
+        let fx = (200.0 - ox) / old.width;
+        let fy = (120.0 - oy) / old.height;
+        let before = v.scroll();
+        // Rotella su di uno scatto: 125%, il punto sotto il puntatore resta fermo.
+        assert!(v.zoom_wheel(px, py, 120));
+        assert!((v.zoom() - 1.25).abs() < 1e-5);
+        let new = Metrics::new(800.0, 600.0, v.zoom(), body.w, body.h);
+        let (nx, ny) = new.origin(body.w, body.h, v.scroll().0, v.scroll().1);
+        assert!((nx + fx * new.width - 200.0).abs() < 1e-2);
+        assert!((ny + fy * new.height - 120.0).abs() < 1e-2);
+        // Rotella indietro: torna a 100% e allo scorrimento di prima.
+        assert!(v.zoom_wheel(px, py, -120));
+        assert!((v.zoom() - 1.0).abs() < 1e-5);
+        assert!((v.scroll().0 - before.0).abs() < 1e-2 && (v.scroll().1 - before.1).abs() < 1e-2);
+        // Fuori dal corpo (intestazione): non consuma e non cambia lo zoom.
+        let z = v.zoom();
+        assert!(!v.zoom_wheel(body.x + 20.0, r.y + 5.0, 120));
+        assert_eq!(v.zoom(), z);
+    }
+
+    #[test]
+    fn trascinamento_del_corpo_esclude_intestazione_e_scrollbar() {
+        let mut v = viewer();
+        let (r, body, _) = frame(&mut v);
+        // A 100% in area 600×... l'immagine 800×600 è più grande: scrollbar attive.
+        assert!(v.metrics().is_some());
+        assert!(v.pan_start(r, body.x + 50.0, body.y + 50.0));
+        // Intestazione e barra di stato fuori.
+        assert!(!v.pan_start(r, r.x + 50.0, r.y + 8.0));
+        assert!(!v.pan_start(r, r.x + 50.0, r.y + r.h - 8.0));
+        // Strisce delle scrollbar a destra e in fondo.
+        assert!(!v.pan_start(r, body.x + body.w - 4.0, body.y + 50.0));
+        assert!(!v.pan_start(r, body.x + 50.0, body.y + body.h - 4.0));
+        // Trascinando verso destra il contenuto segue il mouse: lo scorrimento cala.
+        v.view.set_scroll(150.0, 120.0);
+        v.pan(20.0, -10.0);
+        assert!((v.scroll().0 - 130.0).abs() < 1e-3);
+        assert!((v.scroll().1 - 130.0).abs() < 1e-3);
+        // Oltre i limiti: fermo a zero / al massimo.
+        v.pan(10000.0, 10000.0);
+        assert_eq!(v.scroll(), (0.0, 0.0));
     }
 }

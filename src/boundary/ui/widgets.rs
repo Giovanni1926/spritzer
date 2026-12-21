@@ -225,6 +225,35 @@ pub fn list_row(d: &mut Draw, t: &Theme, r: Rect, sel: bool, focused: bool, hove
     }
 }
 
+/// Cursore orizzontale: traccia `rail` arrotondata, tratto fino al pollice in `accent`
+/// (attenuato senza fuoco), pollice tondo `fg` (accent col mouse sopra o col fuoco) e anello
+/// di fuoco attorno al pollice. `frac` (0..=1) è la posizione lungo la traccia.
+pub fn slider(d: &mut Draw, t: &Theme, rail: Rect, frac: f32, hover: bool, focused: bool) {
+    let o = style::tones(t);
+    let f = if frac.is_finite() { frac.clamp(0.0, 1.0) } else { 0.0 };
+    let rad = rail.h / 2.0;
+    d.fill_round(rail.x, rail.y, rail.w, rail.h, rad, hex(o.border_strong));
+    let tx = rail.x + rail.w * f;
+    let (fill, knob) = if focused {
+        (t.accent, t.accent)
+    } else if hover {
+        (mix(t.accent, o.border_strong, 0.5), t.accent)
+    } else {
+        (mix(t.accent, o.border_strong, 0.4), t.fg)
+    };
+    if tx > rail.x {
+        d.fill_round(rail.x, rail.y, tx - rail.x, rail.h, rad, hex(fill));
+    }
+    let r = 5.5;
+    let cy = rail.y + rail.h / 2.0;
+    let thumb = Rect::new(tx - r, cy - r, 2.0 * r, 2.0 * r);
+    if focused {
+        let g = style::focus_ring(thumb);
+        d.outline_round(g.x, g.y, g.w, g.h, r + style::FOCUS_RING_W, hex(t.accent), style::FOCUS_RING_W);
+    }
+    d.fill_round(thumb.x, thumb.y, thumb.w, thumb.h, r, hex(knob));
+}
+
 /// Etichetta di sezione: 11 DIP Semibold maiuscola (dopo la traduzione).
 #[allow(clippy::too_many_arguments)]
 pub fn section_label(d: &mut Draw, text: &str, x: f32, y: f32, w: f32, h: f32, c: Color) -> f32 {
