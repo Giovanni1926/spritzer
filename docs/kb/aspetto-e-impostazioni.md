@@ -8,7 +8,7 @@
   della categoria e dell'impostazione e guarda anche la descrizione della categoria e il testo di
   aiuto delle impostazioni (es. «scorrimento» trova Scrollback), evidenziando le parole trovate
   nel nome e nell'aiuto:
-  - Aspetto: tema, font, lingua;
+  - Aspetto: tema dell'app, tema del terminale, tema dell'editor, font, lingua;
   - Dimensioni del testo: le quattro grandezze (sotto);
   - Editor: codifica predefinita dei file;
   - Suoni: agente finito, agente in attesa, solo se la finestra non ha il focus;
@@ -94,14 +94,29 @@ Tasti, ordine dei campi e testi sono quelli di sempre.
 
 ## Temi
 
-53 temi divisi in «Scuri» e «Chiari» (fra questi Darcula, in stile IntelliJ), scelti da un menu
-con anteprima; Esc ripristina quello di prima.
+53 temi divisi in «Scuri» e «Chiari» (fra questi Darcula, in stile IntelliJ). In
+Impostazioni › Aspetto ci sono tre righe: «Tema dell'app», «Tema del terminale» e «Tema
+dell'editor».
+
+- Ogni riga apre un menu con tutto il catalogo diviso in sezioni «Scuri» e «Chiari»,
+  indipendentemente dalla luminosità del tema dell'app; i menu lunghi scorrono con rotella o
+  frecce e i titoli dei gruppi non si scelgono.
+- Nei menu di terminale ed editor, in cima c'è «Segui il tema dell'app»: la chiave resta vuota
+  e il tema eredita quello dell'app. Cambiando il tema dell'app si aggiornano anche terminale
+  ed editor che lo seguono (quelli con un tema esplicito restano i loro).
+- Muovendosi su una voce l'anteprima si applica subito a ciò che quel tema controlla: per
+  «Tema dell'app» l'interfaccia (insieme a barra del titolo, menu e finestre) e i temi
+  terminale ed editor che seguono l'app; per «Tema del terminale» i terminali aperti; per
+  «Tema dell'editor» l'editor aperto. Esc o l'uscita dal menu senza scelta ripristina il tema
+  di prima.
+- Scegliere un tema scrive in `%APPDATA%\spritzer\config.toml` la chiave corrispondente
+  (`theme`, `terminal_theme` o `editor_theme`) col nome del tema; «Segui il tema dell'app»
+  lascia vuota la chiave di terminale o editor.
 
 In `config.toml` il tema dell'app si sceglie con `theme` (un nome sconosciuto ricade sul
-predefinito, Catppuccin Mocha). Due chiavi facoltative permettono di dare un tema diverso a
-terminale ed editor: `terminal_theme = ""` e `editor_theme = ""`. Vuote seguono il tema
-dell'app; un nome sconosciuto o rimosso dal catalogo equivale a vuoto e segue anch'esso il tema
-dell'app. Senza queste chiavi (configurazioni esistenti) tutto resta come prima.
+predefinito, Catppuccin Mocha). Le chiavi `terminal_theme` e `editor_theme` vuote seguono il
+tema dell'app; un nome sconosciuto o rimosso dal catalogo equivale a vuoto e segue anch'esso il
+tema dell'app. Senza queste chiavi (configurazioni esistenti) tutto resta come prima.
 
 Il tema del terminale vale per lo sfondo, il testo, il cursore, la selezione e i 16 colori ANSI
 dei pane; intestazioni dei pane, tab, barre, bordi, stato degli agenti e tutto il resto della
@@ -115,8 +130,7 @@ delle sessioni SQL) viene dalla palette di sintassi del tema scelto per l'editor
 se `editor_theme` è vuoto o sconosciuto la sintassi segue il tema dell'app. Sfondo, testo, numeri
 di riga, selezione, bordi e il resto dell'interfaccia restano sempre del tema dell'app: cambiando
 `editor_theme` cambiano solo i colori dei token, mentre testo normale e grassetto del Markdown
-restano del colore del testo del tema dell'app. Per provare un tema editor diverso si modifica
-`editor_theme` in `config.toml` e si riavvia Spritzer.
+restano del colore del testo del tema dell'app.
 
 La barra del titolo (disegnata da Spritzer, vedi
 [workspace.md](workspace.md#barra-del-titolo-e-tab-dei-terminali)) segue il tema, e su Windows 11
