@@ -37,8 +37,10 @@ prende tutto lo spazio e torna alla larghezza di prima quando ne riappare uno.
   nei file, filtro dei risultati SQL, `$env`, launcher, rinomina nell'albero). Senza focus
   l'editor mostra il cursore attenuato e fisso. Il cursore sta sempre sotto menu, popup e pannelli.
 - `Ctrl+S` salva; chiudendo un file modificato si sceglie salva, scarta o annulla.
-- Zoom del contenuto con `Ctrl+=`/`Ctrl+-`/`Ctrl+0` quando il pannello ha la tastiera: cambia solo
-  il testo dei file, non l'interfaccia né i terminali; salvato come «Testo dell'editor» (50–300%).
+- Zoom del contenuto con `Ctrl+=`/`Ctrl+-`/`Ctrl+0` quando il pannello ha la tastiera: per testo,
+  anteprima e diff cambia solo il testo dei file, non l'interfaccia né i terminali; salvato come
+  «Testo dell'editor» (50–300%). Un'immagine aperta ha invece lo zoom proprio del visualizzatore
+  (vedi [Immagini](#immagini)).
 - Rotella orizzontale e inclinazione della rotella scorrono di lato; le scrollbar si trascinano e
   un click sulla traccia scorre di una pagina.
 - `Ctrl+click` sui nomi nei file di codice: vedi [ricerca.md](ricerca.md).
@@ -95,8 +97,15 @@ tocca: messaggio con riga e motivo.
 
 ## Immagini
 
-PNG, JPEG, GIF, WebP, BMP, ICO, SVG… aperte dall'albero: adattamento all'area, zoom, scorrimento,
-✕ per chiudere.
+- PNG, JPEG, GIF, WebP, BMP, ICO, SVG… aperte dall'albero: all'apertura l'immagine è adattata
+  all'area (mai ingrandita oltre il 100%).
+- Zoom proprio del visualizzatore, reale in percentuale: 100% = un pixel dell'immagine per pixel
+  DIP, da 10% a 800%. `Ctrl+=`/`Ctrl+-` cambiano lo zoom di un'immagine alla volta e `Ctrl+0` la
+  riadatta all'area; editor, anteprima e terminali non cambiano. La percentuale si legge nella
+  barra di stato del visualizzatore.
+- Scorrimento con la rotella (Shift per l'orizzontale), frecce, Pagina su/giù, Home/Fine e con le
+  scrollbar; l'immagine resta centrata finché sta tutta nell'area.
+- `Esc` toglie la tastiera al pannello, ✕ chiude la tab.
 
 ## Diff
 

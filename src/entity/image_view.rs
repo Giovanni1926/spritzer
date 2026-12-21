@@ -1,0 +1,451 @@
+//! Regole pure del visualizzatore di immagini: scala di adattamento all'area, zoom reale in
+//! percentuale (100% = un pixel dell'immagine per pixel DIP, intervallo 10%–800%), limiti di
+//! scorrimento, riquadro visibile, minimappa e conversione punto della minimappa → scorrimento.
+
+use crate::entity::geom::Rect;
+
+/// Zoom minimo (10%) e massimo (800%) del visualizzatore.
+pub const MIN_ZOOM: f32 = 0.10;
+pub const MAX_ZOOM: f32 = 8.0;
+/// Fattore di uno scatto di zoom (`Ctrl+=` / `Ctrl+-`).
+pub const ZOOM_STEP: f32 = 1.25;
+
+/// Limita lo zoom all'intervallo 10%–800%; un valore non finito torna a 100%.
+pub fn clamp_zoom(zoom: f32) -> f32 {
+    if zoom.is_finite() { zoom.clamp(MIN_ZOOM, MAX_ZOOM) } else { 1.0 }
+}
+
+/// Zoom che adatta un'immagine di `img_w`×`img_h` pixel naturali dentro l'area, lasciando
+/// `margin` DIP attorno; non ingrandisce oltre il 100%. Immagine o area non valide → 100%.
+/// Il risultato resta nell'intervallo 10%–800%: un'immagine enorme si ferma al 10%.
+pub fn fit_zoom(img_w: f32, img_h: f32, area_w: f32, area_h: f32, margin: f32) -> f32 {
+    if !(img_w > 0.0 && img_h > 0.0 && area_w > 0.0 && area_h > 0.0) {
+        return 1.0;
+    }
+    let m = if margin.is_finite() { margin.max(0.0) } else { 0.0 };
+    let aw = area_w - 2.0 * m;
+    let ah = area_h - 2.0 * m;
+    // Area più stretta del doppio margine: il margine si annulla invece di lasciare zero spazio.
+    let aw = if aw > 0.0 { aw } else { area_w };
+    let ah = if ah > 0.0 { ah } else { area_h };
+    clamp_zoom((aw / img_w).min(ah / img_h).min(1.0))
+}
+
+/// Limita uno scorrimento fra 0 e `max` (anche con `max` negativo o valori non finiti).
+pub fn clamp_scroll(value: f32, max: f32) -> f32 {
+    let hi = if max.is_finite() { max.max(0.0) } else { 0.0 };
+    if value.is_finite() { value.clamp(0.0, hi) } else if value > 0.0 { hi } else { 0.0 }
+}
+
+/// Geometria dell'immagine a uno zoom dentro l'area visibile.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Metrics {
+    /// Dimensione a schermo dell'immagine (pixel naturali × zoom), in DIP.
+    pub width: f32,
+    pub height: f32,
+    /// Scorrimento massimo nelle due direzioni (0 se l'immagine sta tutta nell'area).
+    pub max_scroll_x: f32,
+    pub max_scroll_y: f32,
+}
+
+impl Metrics {
+    /// Geometria di un'immagine di `img_w`×`img_h` pixel naturali a `zoom` (limitato a
+    /// 10%–800%) in un'area `view_w`×`view_h`. Pixel naturali non validi → geometria vuota.
+    pub fn new(img_w: f32, img_h: f32, zoom: f32, view_w: f32, view_h: f32) -> Self {
+        let z = clamp_zoom(zoom);
+        let (width, height) = if img_w > 0.0 && img_h > 0.0 && img_w.is_finite() && img_h.is_finite() {
+            (img_w * z, img_h * z)
+        } else {
+            (0.0, 0.0)
+        };
+        let vw = view_w.max(0.0);
+        let vh = view_h.max(0.0);
+        Self { width, height, max_scroll_x: (width - vw).max(0.0), max_scroll_y: (height - vh).max(0.0) }
+    }
+
+    /// Origine dell'immagine nell'area (rispetto all'angolo in alto a sinistra): centrata lungo
+    /// l'asse in cui sta tutta nell'area, altrimenti spostata da `scroll` (limitato ai massimi).
+    pub fn origin(&self, view_w: f32, view_h: f32, scroll_x: f32, scroll_y: f32) -> (f32, f32) {
+        let vw = view_w.max(0.0);
+        let vh = view_h.max(0.0);
+        let x = if self.width <= vw {
+            (vw - self.width) / 2.0
+        } else {
+            -clamp_scroll(scroll_x, self.max_scroll_x)
+        };
+        let y = if self.height <= vh {
+            (vh - self.height) / 2.0
+        } else {
+            -clamp_scroll(scroll_y, self.max_scroll_y)
+        };
+        (x, y)
+    }
+
+    /// Parte dell'immagine che sta nell'area visibile, in DIP e in coordinate dell'immagine a
+    /// schermo (0..`width`, 0..`height`). Se l'immagine sta tutta nell'area è l'immagine intera.
+    pub fn visible_in_image(&self, view_w: f32, view_h: f32, scroll_x: f32, scroll_y: f32) -> Rect {
+        let vw = view_w.max(0.0);
+        let vh = view_h.max(0.0);
+        if self.width <= 0.0 || self.height <= 0.0 {
+            return Rect::new(0.0, 0.0, 0.0, 0.0);
+        }
+        let (w, x) = if self.width > vw {
+            (vw, clamp_scroll(scroll_x, self.max_scroll_x))
+        } else {
+            (self.width, 0.0)
+        };
+        let (h, y) = if self.height > vh {
+            (vh, clamp_scroll(scroll_y, self.max_scroll_y))
+        } else {
+            (self.height, 0.0)
+        };
+        Rect::new(x, y, w.min(self.width), h.min(self.height))
+    }
+
+    /// Riquadro della vista dentro la minimappa, in frazioni della mappa (0..=1): la mappa
+    /// mostra tutta l'immagine, il riquadro la parte che sta nell'area.
+    pub fn minimap_rect(&self, view_w: f32, view_h: f32, scroll_x: f32, scroll_y: f32) -> Rect {
+        if self.width <= 0.0 || self.height <= 0.0 {
+            return Rect::new(0.0, 0.0, 0.0, 0.0);
+        }
+        let v = self.visible_in_image(view_w, view_h, scroll_x, scroll_y);
+        Rect::new(v.x / self.width, v.y / self.height, (v.w / self.width).clamp(0.0, 1.0), (v.h / self.height).clamp(0.0, 1.0))
+    }
+
+    /// Scorrimento che centra l'area visibile sul punto `(fx, fy)` dell'immagine, in frazioni
+    /// della minimappa (0..=1), limitato ai limiti di scorrimento.
+    pub fn scroll_for_fraction(&self, fx: f32, fy: f32, view_w: f32, view_h: f32) -> (f32, f32) {
+        let fx = if fx.is_finite() { fx.clamp(0.0, 1.0) } else { 0.0 };
+        let fy = if fy.is_finite() { fy.clamp(0.0, 1.0) } else { 0.0 };
+        let sx = (fx * self.width - view_w.max(0.0) / 2.0).clamp(0.0, self.max_scroll_x);
+        let sy = (fy * self.height - view_h.max(0.0) / 2.0).clamp(0.0, self.max_scroll_y);
+        (sx, sy)
+    }
+}
+
+/// Scorrimento che centra l'area visibile sul punto `(fx, fy)` della minimappa, in frazioni
+/// (0..=1) dell'immagine. Scorciatoia su [`Metrics::scroll_for_fraction`].
+pub fn scroll_for_minimap(fx: f32, fy: f32, img_w: f32, img_h: f32, zoom: f32, view_w: f32, view_h: f32) -> (f32, f32) {
+    Metrics::new(img_w, img_h, zoom, view_w, view_h).scroll_for_fraction(fx, fy, view_w, view_h)
+}
+
+/// Scorrimento per un punto `(x, y)` in coordinate della finestra sulla minimappa `map`.
+pub fn scroll_for_minimap_at(map: Rect, x: f32, y: f32, img_w: f32, img_h: f32, zoom: f32, view_w: f32, view_h: f32) -> (f32, f32) {
+    if map.w <= 0.0 || map.h <= 0.0 {
+        return (0.0, 0.0);
+    }
+    scroll_for_minimap((x - map.x) / map.w, (y - map.y) / map.h, img_w, img_h, zoom, view_w, view_h)
+}
+
+/// Stato del visualizzatore di immagini: zoom reale in percentuale (10%–800%), scorrimento e
+/// modalità «adattato all'area», attiva all'apertura e dopo `Ctrl+0` finché l'utente non cambia
+/// lo zoom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct State {
+    zoom: f32,
+    scroll_x: f32,
+    scroll_y: f32,
+    fit: bool,
+    /// Ultime dimensioni (immagine, area) per cui è stato calcolato l'adattamento.
+    fit_image: (f32, f32),
+    fit_area: (f32, f32),
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl State {
+    pub fn new() -> Self {
+        Self { zoom: 1.0, scroll_x: 0.0, scroll_y: 0.0, fit: true, fit_image: (0.0, 0.0), fit_area: (0.0, 0.0) }
+    }
+
+    /// Zoom corrente (1 = 100%).
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    /// Scorrimento corrente in DIP lungo l'immagine a schermo.
+    pub fn scroll(&self) -> (f32, f32) {
+        (self.scroll_x, self.scroll_y)
+    }
+
+    /// True se lo stato segue l'adattamento all'area (apertura o `Ctrl+0`).
+    pub fn is_fit(&self) -> bool {
+        self.fit
+    }
+
+    /// Imposta lo scorrimento grezzo; va limitato con [`State::clamp`] o al disegno.
+    pub fn set_scroll(&mut self, x: f32, y: f32) {
+        self.scroll_x = x;
+        self.scroll_y = y;
+    }
+
+    /// Limita lo scorrimento ai massimi della geometria `m`.
+    pub fn clamp(&mut self, m: &Metrics) {
+        self.scroll_x = clamp_scroll(self.scroll_x, m.max_scroll_x);
+        self.scroll_y = clamp_scroll(self.scroll_y, m.max_scroll_y);
+    }
+
+    /// Aggiunge uno scorrimento, limitato subito ai massimi della geometria `m`.
+    pub fn scroll_by(&mut self, dx: f32, dy: f32, m: &Metrics) {
+        let (dx, dy) = if dx.is_finite() && dy.is_finite() { (dx, dy) } else { (0.0, 0.0) };
+        self.scroll_x = clamp_scroll(self.scroll_x + dx, m.max_scroll_x);
+        self.scroll_y = clamp_scroll(self.scroll_y + dy, m.max_scroll_y);
+    }
+
+    /// Torna all'adattamento all'area (`Ctrl+0`): scorrimento in cima e zoom ricalcolato da
+    /// [`State::sync_fit`] quando immagine e area sono note.
+    pub fn request_fit(&mut self) {
+        self.fit = true;
+        self.fit_image = (0.0, 0.0);
+        self.fit_area = (0.0, 0.0);
+        self.scroll_x = 0.0;
+        self.scroll_y = 0.0;
+    }
+
+    /// Se lo stato è in adattamento e immagine o area sono cambiate dall'ultimo calcolo, aggiorna
+    /// lo zoom con [`fit_zoom`]. True se ha ricalcolato lo zoom.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_fit(&mut self, img_w: f32, img_h: f32, area_w: f32, area_h: f32, margin: f32) -> bool {
+        if !self.fit || !(img_w > 0.0 && img_h > 0.0 && area_w > 0.0 && area_h > 0.0) {
+            return false;
+        }
+        if self.fit_image == (img_w, img_h) && self.fit_area == (area_w, area_h) {
+            return false;
+        }
+        self.fit_image = (img_w, img_h);
+        self.fit_area = (area_w, area_h);
+        self.zoom = fit_zoom(img_w, img_h, area_w, area_h, margin);
+        true
+    }
+
+    /// Fissa uno zoom esplicito (limitato a 10%–800%) ed esce dall'adattamento.
+    pub fn set_zoom(&mut self, zoom: f32) -> f32 {
+        self.zoom = clamp_zoom(zoom);
+        self.fit = false;
+        self.fit_image = (0.0, 0.0);
+        self.fit_area = (0.0, 0.0);
+        self.zoom
+    }
+
+    /// Uno scatto di zoom in avanti (`Ctrl+=`).
+    pub fn zoom_in(&mut self) -> f32 {
+        self.set_zoom(self.zoom * ZOOM_STEP)
+    }
+
+    /// Uno scatto di zoom indietro (`Ctrl+-`).
+    pub fn zoom_out(&mut self) -> f32 {
+        self.set_zoom(self.zoom / ZOOM_STEP)
+    }
+
+    /// Cambia lo zoom di `factor` mantenendo fermo il punto `(px, py)` (coordinate relative
+    /// all'area visibile) dell'immagine sotto di esso: per `Ctrl+rotella` e gesti di zoom.
+    #[allow(clippy::too_many_arguments)]
+    pub fn zoom_at(&mut self, factor: f32, px: f32, py: f32, img_w: f32, img_h: f32, area_w: f32, area_h: f32) -> f32 {
+        if !(img_w > 0.0 && img_h > 0.0 && area_w > 0.0 && area_h > 0.0) || !factor.is_finite() || factor <= 0.0 {
+            return self.zoom;
+        }
+        let old = Metrics::new(img_w, img_h, self.zoom, area_w, area_h);
+        let (ox, oy) = old.origin(area_w, area_h, self.scroll_x, self.scroll_y);
+        let fx = if old.width > 0.0 { (px - ox) / old.width } else { 0.0 };
+        let fy = if old.height > 0.0 { (py - oy) / old.height } else { 0.0 };
+        let zoom = self.set_zoom(self.zoom * factor);
+        let new = Metrics::new(img_w, img_h, zoom, area_w, area_h);
+        self.scroll_x = clamp_scroll(fx * new.width - px, new.max_scroll_x);
+        self.scroll_y = clamp_scroll(fy * new.height - py, new.max_scroll_y);
+        zoom
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_limitato_tra_10_e_800_percento() {
+        assert_eq!(clamp_zoom(0.01), MIN_ZOOM);
+        assert_eq!(clamp_zoom(99.0), MAX_ZOOM);
+        assert_eq!(clamp_zoom(1.0), 1.0);
+        assert_eq!(clamp_zoom(f32::NAN), 1.0);
+    }
+
+    #[test]
+    fn scala_di_adattamento() {
+        // Immagine 800×600 in area 400×300: adatta a 400/800 = 0.5 con margine 0.
+        assert!((fit_zoom(800.0, 600.0, 400.0, 300.0, 0.0) - 0.5).abs() < 1e-4);
+        // Il margine toglie 2*margine all'area disponibile.
+        assert!((fit_zoom(800.0, 600.0, 448.0, 348.0, 24.0) - 0.5).abs() < 1e-4);
+        // Un'immagine piccola non viene ingrandita oltre il 100%.
+        assert_eq!(fit_zoom(100.0, 50.0, 400.0, 300.0, 24.0), 1.0);
+        // Area non valida o immagine vuota: 100%.
+        assert_eq!(fit_zoom(800.0, 600.0, 0.0, 300.0, 24.0), 1.0);
+        assert_eq!(fit_zoom(0.0, 600.0, 400.0, 300.0, 24.0), 1.0);
+        // Immagine enorme: non scende sotto il 10%.
+        assert_eq!(fit_zoom(100000.0, 100000.0, 400.0, 300.0, 24.0), MIN_ZOOM);
+    }
+
+    #[test]
+    fn zoom_reale_un_pixel_per_dip_al_100_percento() {
+        let m = Metrics::new(200.0, 100.0, 1.0, 400.0, 300.0);
+        assert_eq!((m.width, m.height), (200.0, 100.0));
+        // 200% = il doppio, non dipende da un fattore di adattamento.
+        let m2 = Metrics::new(200.0, 100.0, 2.0, 400.0, 300.0);
+        assert_eq!((m2.width, m2.height), (400.0, 200.0));
+        // Fuori intervallo: limitato a 800% / 10%.
+        let max = Metrics::new(100.0, 100.0, 100.0, 50.0, 50.0);
+        assert_eq!((max.width, max.height), (800.0, 800.0));
+        let min = Metrics::new(100.0, 100.0, 0.001, 50.0, 50.0);
+        assert!((min.width - 10.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn limiti_di_scorrimento_e_centratura() {
+        let m = Metrics::new(1000.0, 500.0, 1.0, 400.0, 300.0);
+        assert_eq!((m.max_scroll_x, m.max_scroll_y), (600.0, 200.0));
+        // Più grande dell'area: origine = -scorrimento, limitato.
+        assert_eq!(m.origin(400.0, 300.0, 0.0, 0.0), (0.0, 0.0));
+        assert_eq!(m.origin(400.0, 300.0, 100.0, 50.0), (-100.0, -50.0));
+        assert_eq!(m.origin(400.0, 300.0, 999.0, 999.0), (-600.0, -200.0));
+        assert_eq!(m.origin(400.0, 300.0, -50.0, -50.0), (0.0, 0.0));
+        // Più piccola dell'area: centrata e nessuno scorrimento.
+        let s = Metrics::new(100.0, 50.0, 1.0, 400.0, 300.0);
+        assert_eq!((s.max_scroll_x, s.max_scroll_y), (0.0, 0.0));
+        assert_eq!(s.origin(400.0, 300.0, 100.0, 100.0), (150.0, 125.0));
+        // Un asse dentro l'area e uno no.
+        let mix = Metrics::new(100.0, 500.0, 1.0, 400.0, 300.0);
+        assert_eq!(mix.origin(400.0, 300.0, 99.0, 50.0), (150.0, -50.0));
+    }
+
+    #[test]
+    fn riquadro_visibile() {
+        let m = Metrics::new(1000.0, 500.0, 1.0, 400.0, 300.0);
+        assert_eq!(m.visible_in_image(400.0, 300.0, 0.0, 0.0), Rect::new(0.0, 0.0, 400.0, 300.0));
+        assert_eq!(m.visible_in_image(400.0, 300.0, 250.0, 50.0), Rect::new(250.0, 50.0, 400.0, 300.0));
+        // Oltre il fondo si limita all'ultima porzione.
+        assert_eq!(m.visible_in_image(400.0, 300.0, 9999.0, 9999.0), Rect::new(600.0, 200.0, 400.0, 300.0));
+        // Immagine tutta dentro: intera e ancorata a zero.
+        let s = Metrics::new(100.0, 50.0, 1.0, 400.0, 300.0);
+        assert_eq!(s.visible_in_image(400.0, 300.0, 50.0, 50.0), Rect::new(0.0, 0.0, 100.0, 50.0));
+    }
+
+    #[test]
+    fn riquadro_della_minimappa() {
+        // Tutta l'immagine visibile: riquadro intero.
+        let s = Metrics::new(100.0, 50.0, 1.0, 400.0, 300.0);
+        assert_eq!(s.minimap_rect(400.0, 300.0, 0.0, 0.0), Rect::new(0.0, 0.0, 1.0, 1.0));
+        // A zoom 200% (immagine 2000×1000) in area 400×300: 400/2000 = 0.2 in larghezza,
+        // 300/1000 = 0.3 in altezza.
+        let z = Metrics::new(1000.0, 500.0, 2.0, 400.0, 300.0);
+        let r = z.minimap_rect(400.0, 300.0, 0.0, 0.0);
+        assert!((r.x - 0.0).abs() < 1e-4 && (r.w - 0.2).abs() < 1e-4);
+        assert!((r.y - 0.0).abs() < 1e-4 && (r.h - 0.3).abs() < 1e-4);
+        let r2 = z.minimap_rect(400.0, 300.0, 1000.0, 500.0);
+        assert!((r2.x - 0.5).abs() < 1e-4 && (r2.y - 0.5).abs() < 1e-4);
+        // Geometria vuota: nessun riquadro.
+        assert_eq!(Metrics::default().minimap_rect(400.0, 300.0, 0.0, 0.0), Rect::new(0.0, 0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn punto_della_minimappa_diventa_scorrimento() {
+        // 1000×500 a 100% in area 400×300 (max 600, 200).
+        let m = Metrics::new(1000.0, 500.0, 1.0, 400.0, 300.0);
+        // Al centro della mappa: scorrimento 500-200=300, 250-150=100.
+        let (sx, sy) = m.scroll_for_fraction(0.5, 0.5, 400.0, 300.0);
+        assert!((sx - 300.0).abs() < 1e-4 && (sy - 100.0).abs() < 1e-4);
+        // Angoli: limitato a inizio/fine.
+        assert_eq!(m.scroll_for_fraction(0.0, 0.0, 400.0, 300.0), (0.0, 0.0));
+        assert_eq!(m.scroll_for_fraction(1.0, 1.0, 400.0, 300.0), (600.0, 200.0));
+        // Fuori 0..1: limitato.
+        assert_eq!(m.scroll_for_fraction(-2.0, 3.0, 400.0, 300.0), (0.0, 200.0));
+        // Immagine che sta tutta nell'area: nessuno scorrimento.
+        let s = Metrics::new(100.0, 50.0, 1.0, 400.0, 300.0);
+        assert_eq!(s.scroll_for_fraction(0.8, 0.9, 400.0, 300.0), (0.0, 0.0));
+        // Stessa cosa dalla funzione pubblica e dal punto sulla mappa.
+        assert_eq!(scroll_for_minimap(0.5, 0.5, 1000.0, 500.0, 1.0, 400.0, 300.0), (300.0, 100.0));
+        let map = Rect::new(10.0, 20.0, 200.0, 100.0);
+        let (mx, my) = scroll_for_minimap_at(map, 110.0, 70.0, 1000.0, 500.0, 1.0, 400.0, 300.0);
+        assert!((mx - 300.0).abs() < 1e-4 && (my - 100.0).abs() < 1e-4);
+        // Mappa degenere: nessuno scorrimento.
+        assert_eq!(scroll_for_minimap_at(Rect::new(0.0, 0.0, 0.0, 10.0), 5.0, 5.0, 1000.0, 500.0, 1.0, 400.0, 300.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn stato_adattato_all_apertura_e_dopo_ctrl_zero() {
+        let mut st = State::new();
+        assert!(st.is_fit());
+        assert_eq!(st.zoom(), 1.0);
+        // Finché immagine e area non sono note non cambia nulla.
+        assert!(!st.sync_fit(0.0, 0.0, 400.0, 300.0, 24.0));
+        // Primo calcolo: adattata all'area (448 riduce a 400 → 0.5).
+        assert!(st.sync_fit(800.0, 600.0, 448.0, 348.0, 24.0));
+        assert!((st.zoom() - 0.5).abs() < 1e-4);
+        // Stesse dimensioni: nessun ricalcolo.
+        assert!(!st.sync_fit(800.0, 600.0, 448.0, 348.0, 24.0));
+        // Area cambiata: si riadatta.
+        assert!(st.sync_fit(800.0, 600.0, 204.0, 104.0, 24.0));
+        assert_eq!(st.zoom(), MIN_ZOOM);
+        // Zoom esplicito: esce dall'adattamento, anche se l'area cambia.
+        st.set_zoom(2.0);
+        assert!(!st.is_fit());
+        assert!(!st.sync_fit(800.0, 600.0, 4000.0, 3000.0, 24.0));
+        assert_eq!(st.zoom(), 2.0);
+        // Ctrl+0: riadatta e azzera lo scorrimento.
+        st.set_scroll(50.0, 80.0);
+        st.request_fit();
+        assert!(st.is_fit());
+        assert_eq!(st.scroll(), (0.0, 0.0));
+        assert!(st.sync_fit(800.0, 600.0, 448.0, 348.0, 24.0));
+        assert!((st.zoom() - 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn scatti_di_zoom_limitati() {
+        let mut st = State::new();
+        st.set_zoom(1.0);
+        assert!((st.zoom_in() - ZOOM_STEP).abs() < 1e-5);
+        assert!((st.zoom_out() - 1.0).abs() < 1e-5);
+        st.set_zoom(MAX_ZOOM);
+        assert_eq!(st.zoom_in(), MAX_ZOOM);
+        st.set_zoom(MIN_ZOOM);
+        assert_eq!(st.zoom_out(), MIN_ZOOM);
+    }
+
+    #[test]
+    fn scorrimento_limitato_dal_modello() {
+        let m = Metrics::new(1000.0, 500.0, 1.0, 400.0, 300.0);
+        let mut st = State::new();
+        st.set_zoom(1.0);
+        st.scroll_by(5000.0, 5000.0, &m);
+        assert_eq!(st.scroll(), (600.0, 200.0));
+        st.scroll_by(-10000.0, -10000.0, &m);
+        assert_eq!(st.scroll(), (0.0, 0.0));
+        st.set_scroll(f32::MAX, f32::MIN);
+        st.clamp(&m);
+        assert_eq!(st.scroll(), (600.0, 0.0));
+        // Immagine dentro l'area: non ci si sposta.
+        let fits = Metrics::new(100.0, 50.0, 1.0, 400.0, 300.0);
+        st.scroll_by(100.0, 100.0, &fits);
+        assert_eq!(st.scroll(), (0.0, 0.0));
+    }
+
+    #[test]
+    fn zoom_attorno_a_un_punto() {
+        let mut st = State::new();
+        st.set_zoom(1.0);
+        // Immagine 800×600 in area 400×300, in cima a sinistra.
+        // Il punto (100, 50) è al 12.5% × 50% dell'immagine; a 200% deve restare lì.
+        let z = st.zoom_at(2.0, 100.0, 50.0, 800.0, 600.0, 400.0, 300.0);
+        assert!((z - 2.0).abs() < 1e-5);
+        let (sx, sy) = st.scroll();
+        assert!((sx - 100.0).abs() < 1e-3 && (sy - 50.0).abs() < 1e-3);
+        assert!(!st.is_fit());
+        // Il punto dell'immagine era (100, 50) a schermo: dopo lo zoom cade ancora a (100, 50).
+        let m = Metrics::new(800.0, 600.0, st.zoom(), 400.0, 300.0);
+        let (ox, oy) = m.origin(400.0, 300.0, sx, sy);
+        assert!((ox + 0.125 * m.width - 100.0).abs() < 1e-3);
+        assert!((oy + (50.0 / 600.0) * m.height - 50.0).abs() < 1e-3);
+    }
+}

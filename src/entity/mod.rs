@@ -22,6 +22,7 @@ pub mod geom;
 pub mod guide;
 pub mod http_file;
 pub mod i18n;
+pub mod image_view;
 pub mod index;
 pub mod integrations;
 pub mod keymap;

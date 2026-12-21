@@ -517,6 +517,7 @@ static EN: &[(&str, &str)] = &[
     ("Occorrenza successiva (F3)", "Next match (F3)"),
     ("Chiudi la ricerca (Esc)", "Close search (Esc)"),
     ("Chiudi l'immagine", "Close the image"),
+    ("zoom {}%", "zoom {}%"),
     ("Chiudi il diff", "Close the diff"),
     ("Aggiorna l'albero dei file", "Refresh the file tree"),
     ("Espandi tutte le cartelle", "Expand all folders"),
