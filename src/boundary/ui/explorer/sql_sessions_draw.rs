@@ -620,7 +620,7 @@ fn filter_field(d: &mut Draw, t: &Theme, f: Rect, text: &str, placeholder: &str,
         let tw = d.r.ui_text_width(text);
         d.ui_text(text, f.x + 7.0, ty, (f.w - 7.0 - right).max(0.0), f.h, hex(t.fg));
         if active && crate::boundary::ui::blink::show(true) {
-            d.fill((f.x + 7.0 + tw).min(f.x + f.w - 6.0), f.y + 4.0, 1.5, (f.h - 8.0).max(0.0), hex(t.cursor));
+            d.fill((f.x + 7.0 + tw).min(f.x + f.w - 6.0), f.y + 4.0, 1.5, (f.h - 8.0).max(0.0), hex(t.terminal.cursor));
         }
     }
     d.pop_clip();

@@ -1433,8 +1433,8 @@ pub fn breakdown(agent: Agent, s: &Snapshot) -> Vec<Segment> {
 
 fn seg_color(t: &Theme, k: SegKind) -> crate::entity::geom::Color {
     match k {
-        SegKind::System => hex(t.ansi[4]),
-        SegKind::Memory => hex(t.ansi[5]),
+        SegKind::System => hex(t.terminal.ansi[4]),
+        SegKind::Memory => hex(t.terminal.ansi[5]),
         SegKind::Messages => hex(t.accent),
         SegKind::Free => hex(t.surface),
         SegKind::Buffer => hex(t.muted),

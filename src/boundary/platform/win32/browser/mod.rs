@@ -261,7 +261,7 @@ fn theme_json(t: &Theme) -> Value {
         "bg": css(t.bg), "fg": css(t.fg), "base": css(t.base), "mantle": css(t.mantle),
         "surface": css(t.surface), "muted": css(t.muted), "accent": css(t.accent),
         "ok": css(t.ok), "warn": css(t.warn), "err": css(t.err),
-        "info": css(t.ansi[4]), "magenta": css(t.ansi[5]),
+        "info": css(t.terminal.ansi[4]), "magenta": css(t.terminal.ansi[5]),
         "dark": is_dark(t.bg),
         "lang": crate::entity::i18n::lang().id(),
     })

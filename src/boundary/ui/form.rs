@@ -1373,7 +1373,7 @@ fn draw_field(d: &mut Draw, t: &Theme, f: &Field, st: &FormState, lay: &Layout, 
             }
             d.text(text, x0, ty, 4000.0, 20.0, hex(t.fg), Font::Ui);
             let cx = x0 + d.r.ui_text_width(&text[..e.line.caret]);
-            if crate::boundary::ui::blink::show(true) { d.fill(cx - 0.5, b.y + 5.0, 1.5, b.h - 10.0, hex(t.cursor)); }
+            if crate::boundary::ui::blink::show(true) { d.fill(cx - 0.5, b.y + 5.0, 1.5, b.h - 10.0, hex(t.terminal.cursor)); }
         } else {
             let shown = f.display.as_deref().unwrap_or(&f.value);
             if shown.is_empty() {

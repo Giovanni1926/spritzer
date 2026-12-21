@@ -825,8 +825,8 @@ impl PaneState {
 }
 
 pub(super) fn apply_theme_to(vt: &mut VtPane, t: &Theme) {
-    let ansi: [RgbColor; 16] = std::array::from_fn(|i| to_rgb(t.ansi[i]));
-    vt.apply_theme(to_rgb(t.fg), to_rgb(t.bg), to_rgb(t.cursor), &ansi);
+    let ansi: [RgbColor; 16] = std::array::from_fn(|i| to_rgb(t.terminal.ansi[i]));
+    vt.apply_theme(to_rgb(t.terminal.fg), to_rgb(t.terminal.bg), to_rgb(t.terminal.cursor), &ansi);
     vt.set_selection_color(to_rgb(t.selection()));
 }
 

@@ -262,8 +262,8 @@ impl Popup {
                 CandKind::Column => ("c", t.muted),
                 CandKind::Table(k) => (k.badge(), object_color(k, t)),
                 CandKind::Schema => ("S", t.warn),
-                CandKind::Keyword => ("K", t.ansi[5]),
-                CandKind::Function => ("fx", t.ansi[6]),
+                CandKind::Keyword => ("K", t.terminal.ansi[5]),
+                CandKind::Function => ("fx", t.terminal.ansi[6]),
             };
             let lw = d.r.etext_width(letter);
             d.etext(letter, x + 6.0 + (es(12.0) - lw) / 2.0, ry + es(2.0), es(14.0), row_h(), hex(color));

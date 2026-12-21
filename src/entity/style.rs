@@ -219,8 +219,8 @@ impl TabLook {
     /// Colore del testo della tab.
     pub fn text(self, t: &Theme, o: &Tones) -> u32 {
         match self {
-            Self::Active | Self::Hover => t.fg,
-            Self::Shown => t.muted,
+            Self::Active | Self::Hover => t.ui.fg,
+            Self::Shown => t.ui.muted,
             Self::Background => o.disabled,
         }
     }
@@ -616,28 +616,29 @@ pub struct Tones {
 }
 
 impl Tones {
-    /// Toni del tema `t` (formule della sezione 1 dello studio).
+    /// Toni del tema `t` (formule della sezione 1 dello studio), letti dalla sola parte UI.
     pub fn of(t: &Theme) -> Self {
-        let d = t.is_dark();
-        let raised = if d { mix(t.bg, t.fg, raised_k(t)) } else { mix(t.bg, 0xffffff, RAISED_K_LIGHT) };
-        let hover = |under: u32| mix(under, t.fg, if d { 0.08 } else { 0.07 });
+        let ui = &t.ui;
+        let d = ui.is_dark();
+        let raised = if d { mix(ui.bg, ui.fg, raised_k(t)) } else { mix(ui.bg, 0xffffff, RAISED_K_LIGHT) };
+        let hover = |under: u32| mix(under, ui.fg, if d { 0.08 } else { 0.07 });
         Self {
             dark: d,
-            canvas: t.base,
-            chrome: t.mantle,
-            pane: t.bg,
+            canvas: ui.base,
+            chrome: ui.mantle,
+            pane: ui.bg,
             raised,
-            selected: t.surface,
-            hover_chrome: hover(t.mantle),
-            hover_pane: hover(t.bg),
+            selected: ui.surface,
+            hover_chrome: hover(ui.mantle),
+            hover_pane: hover(ui.bg),
             hover_raised: hover(raised),
-            border: mix(t.bg, t.fg, if d { 0.12 } else { 0.16 }),
-            border_strong: mix(t.bg, t.fg, if d { 0.22 } else { 0.26 }),
-            accent_soft: mix(t.bg, t.accent, if d { 0.22 } else { 0.16 }),
-            disabled: mix(t.muted, t.bg, 0.4),
-            section: mix(t.muted, t.fg, SECTION_FG_K),
-            on_accent: if contrast(t.base, t.accent) >= contrast(0xffffff, t.accent) { t.base } else { 0xffffff },
-            veil: t.base,
+            border: mix(ui.bg, ui.fg, if d { 0.12 } else { 0.16 }),
+            border_strong: mix(ui.bg, ui.fg, if d { 0.22 } else { 0.26 }),
+            accent_soft: mix(ui.bg, ui.accent, if d { 0.22 } else { 0.16 }),
+            disabled: mix(ui.muted, ui.bg, 0.4),
+            section: mix(ui.muted, ui.fg, SECTION_FG_K),
+            on_accent: if contrast(ui.base, ui.accent) >= contrast(0xffffff, ui.accent) { ui.base } else { 0xffffff },
+            veil: ui.base,
             veil_alpha: if d { VEIL_DARK } else { VEIL_LIGHT },
             shadow_k: if d { 1.0 } else { SHADOW_LIGHT_K },
             shadow: 0x000000,
@@ -655,11 +656,12 @@ impl Tones {
 /// Quota di `fg` in `raised` per un tema scuro: 0,06, ridotta a passi di 0,01 finché `fg` su
 /// `raised` non ha contrasto ≥ [`MIN_FG_RAISED`] (Solarized Dark scende a 0,04).
 fn raised_k(t: &Theme) -> f32 {
+    let ui = &t.ui;
     let top = (RAISED_K_DARK * 100.0).round() as u32;
     (1..=top)
         .rev()
         .map(|k| k as f32 / 100.0)
-        .find(|&k| contrast(t.fg, mix(t.bg, t.fg, k)) >= MIN_FG_RAISED)
+        .find(|&k| contrast(ui.fg, mix(ui.bg, ui.fg, k)) >= MIN_FG_RAISED)
         .unwrap_or(0.0)
 }
 
@@ -695,12 +697,13 @@ mod tests {
     fn contrast_thresholds_on_all_themes() {
         assert_eq!(THEMES.len(), 43);
         for t in THEMES {
+            let ui = &t.ui;
             let o = Tones::of(t);
-            check(t.name, "fg/raised", contrast(t.fg, o.raised), MIN_FG_RAISED);
-            check(t.name, "muted/raised", contrast(t.muted, o.raised), MIN_MUTED_RAISED);
-            check(t.name, "border/bg", contrast(o.border, t.bg), MIN_BORDER_BG);
+            check(t.name, "fg/raised", contrast(ui.fg, o.raised), MIN_FG_RAISED);
+            check(t.name, "muted/raised", contrast(ui.muted, o.raised), MIN_MUTED_RAISED);
+            check(t.name, "border/bg", contrast(o.border, ui.bg), MIN_BORDER_BG);
             check(t.name, "borderStrong/raised", contrast(o.border_strong, o.raised), MIN_BORDER_STRONG_RAISED);
-            check(t.name, "hoverChrome/mantle", contrast(o.hover_chrome, t.mantle), MIN_HOVER_CHROME);
+            check(t.name, "hoverChrome/mantle", contrast(o.hover_chrome, ui.mantle), MIN_HOVER_CHROME);
             check(t.name, "hoverRaised/raised", contrast(o.hover_raised, o.raised), MIN_HOVER_RAISED);
         }
     }
@@ -711,6 +714,7 @@ mod tests {
     #[test]
     fn levels_are_distinguishable() {
         for t in THEMES {
+            let ui = &t.ui;
             let o = Tones::of(t);
             check(t.name, "chrome/pane", contrast(o.chrome, o.pane), MIN_CHROME_PANE);
             check(t.name, "canvas/pane", contrast(o.canvas, o.pane), MIN_CANVAS_PANE);
@@ -720,7 +724,7 @@ mod tests {
             check(t.name, "hoverPane/pane", contrast(o.hover_pane, o.pane), MIN_HOVER_PANE);
             let edge = contrast(o.chrome, o.pane).max(contrast(o.border, o.chrome));
             check(t.name, "bordo colonna", edge, MIN_COLUMN_EDGE);
-            assert!(contrast(o.border_strong, t.bg) > contrast(o.border, t.bg), "{}: borderStrong non più marcato di border", t.name);
+            assert!(contrast(o.border_strong, ui.bg) > contrast(o.border, ui.bg), "{}: borderStrong non più marcato di border", t.name);
             if o.dark {
                 assert!(luminance(o.raised) > luminance(o.pane), "{}: raised non più chiaro di pane", t.name);
                 assert!(luminance(o.hover_chrome) > luminance(o.chrome), "{}", t.name);
@@ -736,12 +740,13 @@ mod tests {
     #[test]
     fn raised_k_reduced_for_solarized_dark() {
         let t = by_name("Solarized Dark");
-        assert!(contrast(t.fg, mix(t.bg, t.fg, 0.06)) < MIN_FG_RAISED);
-        assert!(contrast(t.fg, mix(t.bg, t.fg, 0.05)) < MIN_FG_RAISED);
+        let ui = &t.ui;
+        assert!(contrast(ui.fg, mix(ui.bg, ui.fg, 0.06)) < MIN_FG_RAISED);
+        assert!(contrast(ui.fg, mix(ui.bg, ui.fg, 0.05)) < MIN_FG_RAISED);
         assert_eq!(raised_k(t), 0.04);
         let o = Tones::of(t);
-        assert_eq!(o.raised, mix(t.bg, t.fg, 0.04));
-        let c = contrast(t.fg, o.raised);
+        assert_eq!(o.raised, mix(ui.bg, ui.fg, 0.04));
+        let c = contrast(ui.fg, o.raised);
         assert!((4.5..4.6).contains(&c), "{c}");
         // Un tema con molto contrasto tiene k pieno.
         assert_eq!(raised_k(by_name("Catppuccin Mocha")), 0.06);
@@ -751,23 +756,25 @@ mod tests {
     #[test]
     fn formulas_match_study() {
         let m = by_name("Catppuccin Mocha");
+        let ui = &m.ui;
         let o = Tones::of(m);
         assert!(o.dark);
-        assert_eq!((o.canvas, o.chrome, o.pane, o.selected), (m.base, m.mantle, m.bg, m.surface));
-        assert_eq!(o.raised, mix(m.bg, m.fg, 0.06));
-        assert_eq!(o.hover_chrome, mix(m.mantle, m.fg, 0.08));
-        assert_eq!(o.border, mix(m.bg, m.fg, 0.12));
-        assert_eq!(o.border_strong, mix(m.bg, m.fg, 0.22));
-        assert_eq!(o.accent_soft, mix(m.bg, m.accent, 0.22));
-        assert_eq!(o.disabled, mix(m.muted, m.bg, 0.4));
-        assert_eq!((o.veil, o.veil_alpha, o.shadow_k), (m.base, VEIL_DARK, 1.0));
+        assert_eq!((o.canvas, o.chrome, o.pane, o.selected), (ui.base, ui.mantle, ui.bg, ui.surface));
+        assert_eq!(o.raised, mix(ui.bg, ui.fg, 0.06));
+        assert_eq!(o.hover_chrome, mix(ui.mantle, ui.fg, 0.08));
+        assert_eq!(o.border, mix(ui.bg, ui.fg, 0.12));
+        assert_eq!(o.border_strong, mix(ui.bg, ui.fg, 0.22));
+        assert_eq!(o.accent_soft, mix(ui.bg, ui.accent, 0.22));
+        assert_eq!(o.disabled, mix(ui.muted, ui.bg, 0.4));
+        assert_eq!((o.veil, o.veil_alpha, o.shadow_k), (ui.base, VEIL_DARK, 1.0));
         let l = by_name("Catppuccin Latte");
+        let ui = &l.ui;
         let o = Tones::of(l);
         assert!(!o.dark);
-        assert_eq!(o.raised, mix(l.bg, 0xffffff, 0.7));
-        assert_eq!(o.hover_pane, mix(l.bg, l.fg, 0.07));
-        assert_eq!(o.border, mix(l.bg, l.fg, 0.16));
-        assert_eq!(o.border_strong, mix(l.bg, l.fg, 0.26));
+        assert_eq!(o.raised, mix(ui.bg, 0xffffff, 0.7));
+        assert_eq!(o.hover_pane, mix(ui.bg, ui.fg, 0.07));
+        assert_eq!(o.border, mix(ui.bg, ui.fg, 0.16));
+        assert_eq!(o.border_strong, mix(ui.bg, ui.fg, 0.26));
         assert_eq!((o.veil_alpha, o.shadow_k), (VEIL_LIGHT, SHADOW_LIGHT_K));
         assert!((o.shadow_alpha(&SHADOW_POPUP[0]) - 0.12).abs() < 1e-6);
     }
@@ -776,10 +783,11 @@ mod tests {
     #[test]
     fn on_accent_picks_best_contrast() {
         for t in THEMES {
+            let ui = &t.ui;
             let o = Tones::of(t);
-            assert!(o.on_accent == t.base || o.on_accent == 0xffffff, "{}", t.name);
-            let other = if o.on_accent == t.base { 0xffffff } else { t.base };
-            assert!(contrast(o.on_accent, t.accent) >= contrast(other, t.accent), "{}", t.name);
+            assert!(o.on_accent == ui.base || o.on_accent == 0xffffff, "{}", t.name);
+            let other = if o.on_accent == ui.base { 0xffffff } else { ui.base };
+            assert!(contrast(o.on_accent, ui.accent) >= contrast(other, ui.accent), "{}", t.name);
         }
     }
 
@@ -866,9 +874,10 @@ mod tests {
     #[test]
     fn section_labels_have_more_contrast() {
         for t in THEMES {
+            let ui = &t.ui;
             let o = Tones::of(t);
-            assert!(contrast(o.section, o.chrome) > contrast(t.muted, o.chrome), "{}", t.name);
-            assert_ne!(o.section, t.fg, "{}", t.name);
+            assert!(contrast(o.section, o.chrome) > contrast(ui.muted, o.chrome), "{}", t.name);
+            assert_ne!(o.section, ui.fg, "{}", t.name);
         }
     }
 
@@ -927,7 +936,10 @@ mod tests {
         let t = by_name("Catppuccin Mocha");
         let o = Tones::of(t);
         assert_eq!((Active.fill(&o), Hover.fill(&o), Shown.fill(&o), Background.fill(&o)), (Some(o.selected), Some(o.hover_chrome), None, None));
-        assert_eq!((Active.text(t, &o), Hover.text(t, &o), Shown.text(t, &o), Background.text(t, &o)), (t.fg, t.fg, t.muted, o.disabled));
+        assert_eq!(
+            (Active.text(t, &o), Hover.text(t, &o), Shown.text(t, &o), Background.text(t, &o)),
+            (t.ui.fg, t.ui.fg, t.ui.muted, o.disabled)
+        );
     }
 
     /// Raggi, ombre e velo per tipo di superficie (sezione 5 dello studio).

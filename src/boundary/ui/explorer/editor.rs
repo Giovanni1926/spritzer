@@ -1607,7 +1607,7 @@ impl Editor {
             }
         }
         if let Some((msg, err)) = &self.note {
-            d.ui_text(msg, s.x + 12.0, s.y + 3.0, s.w * 0.6, s.h, hex(if *err { t.ansi[1] } else { t.accent }));
+            d.ui_text(msg, s.x + 12.0, s.y + 3.0, s.w * 0.6, s.h, hex(if *err { t.terminal.ansi[1] } else { t.accent }));
         } else if self.editing() {
             d.ui_text(&left, s.x + 12.0, s.y + 3.0, s.w / 2.0, s.h, hex(t.muted));
         }
@@ -1755,7 +1755,7 @@ impl Editor {
             if x >= x_text - 1.0 {
                 // Con il focus lampeggia (src/boundary/ui/blink.rs); senza resta attenuato e fisso.
                 if crate::boundary::ui::blink::show(focused) {
-                    let c = if focused { hex(t.cursor) } else { hex(t.muted).with_alpha(0.6) };
+                    let c = if focused { hex(t.terminal.cursor) } else { hex(t.muted).with_alpha(0.6) };
                     d.fill(x - 0.5, y + 2.0, 2.0, lh - 4.0, c);
                 }
             }
