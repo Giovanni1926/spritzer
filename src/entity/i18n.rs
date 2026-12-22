@@ -625,6 +625,16 @@ static EN: &[(&str, &str)] = &[
     ("«{}» è stato modificato: riaprendolo con {} le modifiche si perdono.\n\nContinuare?", "“{}” has been modified: reopening it with {} discards the changes.\n\nContinue?"),
     ("Codifica del file: riapri o salva con un'altra codifica", "File encoding: reopen or save with another encoding"),
     ("Salvataggio non riuscito:\n{}", "Save failed:\n{}"),
+    // Finestra del prompt: avviso sui file citati non salvati.
+    ("Salva e invia", "Save and send"),
+    (
+        "{} ha modifiche non salvate: l'agente leggerà la versione su disco.",
+        "{} has unsaved changes: the agent will read the version on disk.",
+    ),
+    (
+        "{} hanno modifiche non salvate: l'agente leggerà la versione su disco.",
+        "{} have unsaved changes: the agent will read the version on disk.",
+    ),
     // Impostazioni.
     ("Impostazioni", "Settings"),
     ("Tema", "Theme"),
