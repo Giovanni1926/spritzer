@@ -14,6 +14,7 @@ pub mod draft;
 pub mod emit;
 pub mod estimate;
 pub mod file;
+pub mod fix;
 pub mod glossary;
 pub mod history;
 pub mod impact;
