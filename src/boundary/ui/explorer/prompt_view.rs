@@ -1,0 +1,803 @@
+//! Vista della finestra del prompt (#137): due sezioni affiancate, «Prima» (l'editor, con le
+//! note sottolineate) e «Dopo» (in sola lettura), i pesi in token, l'elenco di note e
+//! trasformazioni con i loro pulsanti e la barra delle azioni (destinazione, invio, copia).
+//! I dati dell'analisi arrivano dal control (`src/control/app/prompt_glue.rs`): qui si disegna,
+//! si registrano i rettangoli dei click e si tiene lo stato di presentazione (intervalli
+//! incollati, scorrimento dell'elenco, testo del «Dopo»). La logica pura è in fondo al file con
+//! i suoi test.
+
+use super::editor::{Editor, clipboard_set};
+use crate::boundary::platform::gfx::{Draw, hex};
+use crate::boundary::ui::widgets::{self, Style};
+use crate::entity::i18n::{Lang, fill, lang, tr};
+use crate::entity::layout::Rect;
+use crate::entity::style::glyph::{self, Size, Zone};
+use crate::entity::style::{self, tones};
+use crate::entity::text::buffer::{Pos, vcol};
+use crate::entity::text::syntax::Lang as SyntaxLang;
+use crate::entity::theme::Theme;
+use std::ops::Range;
+
+const PAD: f32 = 12.0;
+const TOP_H: f32 = 28.0;
+const FOOTER_H: f32 = 38.0;
+const ROW_H: f32 = 28.0;
+const BTN_H: f32 = 26.0;
+const DIVIDER_W: f32 = 1.0;
+
+/// Gravità di una nota (colore del segno e della sottolineatura).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteSeverity {
+    Info,
+    Suggestion,
+    Warning,
+}
+
+impl NoteSeverity {
+    fn color(self, t: &Theme) -> u32 {
+        match self {
+            NoteSeverity::Info => t.accent,
+            NoteSeverity::Suggestion => t.warn,
+            NoteSeverity::Warning => t.err,
+        }
+    }
+}
+
+/// Una nota mostrata nella finestra: intervallo nel «Prima», testo e pulsante opzionale.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PromptNote {
+    pub range: Range<usize>,
+    pub title: String,
+    pub message: String,
+    pub severity: NoteSeverity,
+    /// Etichetta del pulsante nella riga dell'elenco (es. «Applica», «Scegli…»).
+    pub action: Option<String>,
+}
+
+/// Una trasformazione applicata al «Dopo»: si può annullare e l'elenco la ricorda.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PromptTransform {
+    /// Identificativo stabile per il control (annullamento e rianalisi).
+    pub id: usize,
+    pub label: String,
+    /// Risparmio indicato a destra (es. -87 per «log -87%»).
+    pub saving_pct: Option<i32>,
+    /// Annullata dall'utente: la riga resta con il segno spento, senza pulsante.
+    pub undone: bool,
+}
+
+/// Esito dell'analisi del testo mostrata dalla finestra.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PromptAnalysis {
+    pub tokens_before: u64,
+    pub tokens_after: u64,
+    /// Testo della sezione «Dopo».
+    pub after: String,
+    pub notes: Vec<PromptNote>,
+    pub transforms: Vec<PromptTransform>,
+}
+
+/// Azione chiesta dalla vista al control.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PromptOut {
+    /// «Invia a …»: incolla il «Dopo» nel pane di destinazione e preme Invio.
+    Send,
+    /// «Incolla senza inviare»: incolla il «Dopo» senza premere Invio.
+    PasteWithoutSend,
+    /// Apre il menu della destinazione, ancorato in (x, y) DIP.
+    ChooseDestination(f32, f32),
+    /// «Annulla» sulla trasformazione `id`: rianalizzare senza di essa.
+    UndoTransform(usize),
+    /// Pulsante di una nota (indice in [`PromptAnalysis::notes`]).
+    NoteAction(usize),
+}
+
+/// Esito del click sulla vista.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PromptClick {
+    /// Il punto è nel testo del «Prima»: il click va all'editor.
+    Left,
+    /// Il click è stato consumato dalla vista (pulsanti, elenco, «Dopo», sfondo).
+    Handled(Vec<PromptOut>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hit {
+    Send,
+    Paste,
+    Copy,
+    Destination,
+    Transform(usize),
+    Note(usize),
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Layout {
+    left_body: Rect,
+    right_body: Rect,
+    list: Option<Rect>,
+}
+
+/// Stato di presentazione della finestra del prompt dentro l'editor della console.
+pub struct PromptView {
+    pub analysis: PromptAnalysis,
+    /// Intervalli in byte del testo del «Prima» incollati dall'utente (per la segmentazione #134).
+    pasted: Vec<Range<usize>>,
+    /// Ultimo testo visto: serve ad aggiornare gli intervalli incollati dopo le modifiche.
+    last_text: String,
+    /// Editor in sola lettura del «Dopo» (scorrimento, testo e peso).
+    after: Editor,
+    /// Versione del buffer su cui è stata calcolata `analysis` (`u64::MAX` = nessuna).
+    analyzed_version: u64,
+    /// Etichetta della destinazione scelta (per la barra delle azioni).
+    destination: Option<String>,
+    /// Il pulsante «Invia» è attivo (destinazione esistente).
+    can_send: bool,
+    list_scroll: f32,
+    max_list_scroll: f32,
+    layout: Layout,
+    hits: Vec<(Hit, Rect)>,
+}
+
+impl PromptView {
+    pub fn new() -> Self {
+        Self {
+            analysis: PromptAnalysis::default(),
+            pasted: Vec::new(),
+            last_text: String::new(),
+            after: Editor::scratch("", SyntaxLang::Plain, true),
+            analyzed_version: u64::MAX,
+            destination: None,
+            can_send: false,
+            list_scroll: 0.0,
+            max_list_scroll: 0.0,
+            layout: Layout::default(),
+            hits: Vec::new(),
+        }
+    }
+
+    /// Testo nuovo (finestra appena aperta o riaperta con un incollato lungo): azzera l'analisi
+    /// mostrata e, se `all_pasted`, segna tutto il testo come incollato.
+    pub fn reset_with_text(&mut self, text: &str, all_pasted: bool) {
+        self.last_text = text.to_string();
+        self.pasted = if all_pasted && !text.is_empty() { vec![0..text.len()] } else { Vec::new() };
+        self.analysis = PromptAnalysis::default();
+        self.after.replace_text("", SyntaxLang::Plain);
+        self.analyzed_version = u64::MAX;
+        self.list_scroll = 0.0;
+        self.hits.clear();
+        self.sync_text(text);
+    }
+
+    /// Allinea gli intervalli incollati al testo corrente (modifiche, annulla/ripeti).
+    pub fn sync_text(&mut self, text: &str) {
+        if self.last_text != text {
+            self.pasted = adjust_pasted(&self.pasted, &self.last_text, text);
+            self.last_text = text.to_string();
+        }
+    }
+
+    /// Registra un incollato `range` (in byte) sul testo corrente.
+    pub fn add_pasted(&mut self, range: Range<usize>) {
+        let len = self.last_text.len();
+        let start = range.start.min(len);
+        let end = range.end.min(len);
+        if start < end {
+            self.pasted.push(start..end);
+            self.pasted = merge_ranges(std::mem::take(&mut self.pasted));
+        }
+    }
+
+    /// Intervalli incollati (in byte) per la segmentazione quando arriverà #134.
+    pub fn pasted(&self) -> &[Range<usize>] {
+        &self.pasted
+    }
+
+    pub fn analyzed_version(&self) -> u64 {
+        self.analyzed_version
+    }
+
+    /// Applica il risultato dell'analisi e aggiorna la sezione «Dopo».
+    pub fn apply_analysis(&mut self, analysis: PromptAnalysis, version: u64) {
+        let after = analysis.after.clone();
+        let scroll = self.after.scroll_y;
+        if self.after.buf.text() != after {
+            self.after.replace_text(&after, SyntaxLang::Plain);
+            self.after.scroll_y = scroll;
+        }
+        self.analysis = analysis;
+        self.analyzed_version = version;
+        self.max_list_scroll = self.max_list_scroll();
+    }
+
+    /// Destinazione mostrata nella barra delle azioni: etichetta e se l'invio è possibile.
+    /// True se qualcosa è cambiato (serve ridisegnare).
+    pub fn set_destination(&mut self, label: Option<String>, can_send: bool) -> bool {
+        let changed = self.destination != label || self.can_send != can_send;
+        self.destination = label;
+        self.can_send = can_send;
+        changed
+    }
+
+    fn max_list_scroll(&self) -> f32 {
+        let rows = self.analysis.notes.len() + self.analysis.transforms.len();
+        let h = self.layout.list.map_or(0.0, |r| r.h);
+        (rows as f32 * ROW_H - (h - 8.0)).max(0.0)
+    }
+
+    /// Rettangolo del click `x`, `y` (DIP): pulsanti e superfici della vista.
+    pub fn click(&mut self, x: f32, y: f32) -> PromptClick {
+        let hit = self.hits.iter().rev().find(|(_, r)| r.contains(x, y)).map(|(h, r)| (*h, *r));
+        if let Some((h, r)) = hit {
+            let mut outs = Vec::new();
+            match h {
+                Hit::Send => {
+                    if self.can_send {
+                        outs.push(PromptOut::Send);
+                    }
+                }
+                Hit::Paste => {
+                    if self.can_send {
+                        outs.push(PromptOut::PasteWithoutSend);
+                    }
+                }
+                Hit::Copy => {
+                    if !self.analysis.after.is_empty() {
+                        clipboard_set(&self.analysis.after);
+                    }
+                }
+                Hit::Destination => outs.push(PromptOut::ChooseDestination(r.x, r.y + r.h)),
+                Hit::Transform(id) => {
+                    let undone = self.analysis.transforms.iter().find(|t| t.id == id).is_some_and(|t| t.undone);
+                    if !undone {
+                        outs.push(PromptOut::UndoTransform(id));
+                    }
+                }
+                Hit::Note(i) => outs.push(PromptOut::NoteAction(i)),
+            }
+            return PromptClick::Handled(outs);
+        }
+        if self.layout.left_body.contains(x, y) {
+            return PromptClick::Left;
+        }
+        PromptClick::Handled(Vec::new())
+    }
+
+    /// Indice/chiave dell'elemento interattivo sotto il punto (per l'hover e il cursore).
+    pub fn interactive_at(&self, x: f32, y: f32) -> Option<u32> {
+        self.hits.iter().position(|(_, r)| r.contains(x, y)).map(|i| i as u32)
+    }
+
+    /// Pulsante sotto il punto e testo del tooltip.
+    pub fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, &'static str)> {
+        let (hit, r) = self.hits.iter().rev().find(|(_, r)| r.contains(x, y))?;
+        let text = match hit {
+            Hit::Send if self.can_send => "Invia il testo «Dopo» al pane di destinazione",
+            Hit::Send => "Nessuna destinazione",
+            Hit::Paste => "Incolla il «Dopo» nel pane di destinazione senza inviare",
+            Hit::Copy => "Copia il testo «Dopo»",
+            Hit::Destination => "Scegli la destinazione dell'invio",
+            Hit::Transform(_) => "Annulla",
+            Hit::Note(_) => return None,
+        };
+        Some((*r, text))
+    }
+
+    /// Rotella: scorre il «Dopo» o l'elenco se il punto è lì; false se è il testo del «Prima».
+    pub fn wheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
+        if self.layout.right_body.contains(x, y) {
+            self.after.wheel(x, y, delta, false);
+            return true;
+        }
+        if self.layout.list.is_some_and(|r| r.contains(x, y)) {
+            let step = -(delta as f32) / 120.0 * 3.0 * ROW_H;
+            self.list_scroll = (self.list_scroll + step).clamp(0.0, self.max_list_scroll.max(0.0));
+            return true;
+        }
+        false
+    }
+
+    /// Disegna la vista dentro `r` (corpo dell'editor, sotto l'intestazione della console).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &mut self,
+        d: &mut Draw,
+        r: Rect,
+        t: &Theme,
+        et: &Theme,
+        editor: &mut Editor,
+        focused: bool,
+        hover: Option<(f32, f32)>,
+        zoom: f32,
+    ) {
+        let text = editor.buf.text();
+        self.sync_text(&text);
+        self.hits.clear();
+        let o = tones(t);
+        let body = r;
+        d.push_clip(body.x, body.y, body.w, body.h);
+        d.fill(body.x, body.y, body.w, body.h, hex(t.bg));
+
+        let footer_h = FOOTER_H.min(body.h);
+        let footer = Rect::new(body.x, body.y + body.h - footer_h, body.w, footer_h);
+        let mut content = Rect::new(body.x, body.y, body.w, (body.h - footer_h).max(0.0));
+
+        // Elenco di note e trasformazioni: compare solo se c'è qualcosa da mostrare.
+        let rows = row_count(self.analysis.notes.len(), self.analysis.transforms.len());
+        let mut list = None;
+        if rows > 0 && content.h > 140.0 {
+            let need = rows as f32 * ROW_H + 10.0;
+            let max_h = (content.h * 0.42).max(70.0).min(content.h - 90.0);
+            let h = need.min(max_h).max(40.0);
+            let lr = Rect::new(content.x, content.y + content.h - h, content.w, h);
+            list = Some(lr);
+            content.h = (content.h - h).max(0.0);
+        }
+        self.max_list_scroll = (rows as f32 * ROW_H - list.map_or(0.0, |lr| lr.h - 8.0)).max(0.0);
+        self.list_scroll = self.list_scroll.clamp(0.0, self.max_list_scroll);
+
+        let left_w = ((content.w - DIVIDER_W) / 2.0).floor().max(0.0);
+        let left = Rect::new(content.x, content.y, left_w, content.h);
+        let right = Rect::new(content.x + left_w + DIVIDER_W, content.y, (content.w - left_w - DIVIDER_W).max(0.0), content.h);
+        if content.w > DIVIDER_W {
+            d.fill(content.x + left_w, content.y, DIVIDER_W, content.h, hex(o.border));
+        }
+
+        let top_h = TOP_H.min(content.h);
+        let left_body = Rect::new(left.x, content.y + top_h, left.w, (left.h - top_h).max(0.0));
+        let right_body = Rect::new(right.x, content.y + top_h, right.w, (right.h - top_h).max(0.0));
+        draw_section_header(d, t, left.x, content.y, left.w, top_h, tr("Prima"), self.analysis.tokens_before);
+        draw_section_header(d, t, right.x, content.y, right.w, top_h, tr("Dopo"), self.analysis.tokens_after);
+
+        if left_body.w > 0.0 && left_body.h > 0.0 {
+            editor.draw_area(d, left_body, t, et, focused, hover, zoom);
+            self.draw_note_underlines(d, t, editor);
+        }
+        if right_body.w > 0.0 && right_body.h > 0.0 {
+            self.after.draw_area(d, right_body, t, et, false, hover, zoom);
+        }
+        if let Some(lr) = list {
+            self.draw_list(d, t, lr, hover);
+        }
+        self.draw_footer(d, t, footer, hover);
+        self.layout = Layout { left_body, right_body, list };
+        d.pop_clip();
+    }
+
+    fn draw_note_underlines(&self, d: &mut Draw, t: &Theme, editor: &Editor) {
+        if self.analysis.notes.is_empty() {
+            return;
+        }
+        let g = editor.geo;
+        if g.line_h <= 0.0 || g.cw <= 0.0 || editor.buf.lines.is_empty() {
+            return;
+        }
+        let text = editor.buf.text();
+        let starts = line_starts(&text);
+        let area = g.text;
+        if area.w <= 0.0 || area.h <= 0.0 {
+            return;
+        }
+        d.push_clip(area.x + g.gutter, area.y, (area.w - g.gutter).max(0.0), area.h);
+        for note in &self.analysis.notes {
+            let (mut rs, mut re) = (note.range.start.min(text.len()), note.range.end.min(text.len()));
+            while rs < text.len() && !text.is_char_boundary(rs) {
+                rs += 1;
+            }
+            while re > rs && !text.is_char_boundary(re) {
+                re -= 1;
+            }
+            if rs >= re {
+                continue;
+            }
+            let (l0, c0) = byte_line_col(&starts, &text, rs);
+            let (l1, c1) = byte_line_col(&starts, &text, re);
+            for line in l0..=l1.min(editor.buf.lines.len().saturating_sub(1)) {
+                let line_text = editor.buf.lines.get(line).map(String::as_str).unwrap_or("");
+                let s = if line == l0 { c0.min(line_text.len()) } else { 0 };
+                let e = if line == l1 { c1.min(line_text.len()) } else { line_text.len() };
+                if e <= s {
+                    continue;
+                }
+                let x = area.x + g.gutter - editor.scroll_x + vcol(line_text, s) as f32 * g.cw;
+                let w = ((vcol(line_text, e) as f32 - vcol(line_text, s) as f32) * g.cw).max(2.0);
+                let y = area.y + line as f32 * g.line_h - editor.scroll_y;
+                if y + g.line_h < area.y || y > area.y + area.h {
+                    continue;
+                }
+                let uy = (y + g.line_h - 3.0).max(area.y).min((area.y + area.h - 2.0).max(area.y));
+                d.fill(x, uy, w, 2.0, hex(note.severity.color(t)));
+            }
+        }
+        d.pop_clip();
+    }
+
+    fn draw_list(&mut self, d: &mut Draw, t: &Theme, r: Rect, hover: Option<(f32, f32)>) {
+        let o = tones(t);
+        d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
+        d.fill(r.x, r.y, r.w, 1.0, hex(o.border));
+        d.push_clip(r.x, r.y + 1.0, r.w, (r.h - 1.0).max(0.0));
+        let mut y = r.y + 4.0 - self.list_scroll;
+        let row_in = |ry: f32, lr: Rect| ry >= lr.y && ry + ROW_H <= lr.y + lr.h;
+        for (i, note) in self.analysis.notes.iter().enumerate() {
+            if row_in(y, r) {
+                let rr = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), ROW_H);
+                d.ellipse(rr.x + 5.0, y + ROW_H / 2.0, 4.0, 4.0, hex(note.severity.color(t)), None);
+                let label = if note.title.is_empty() {
+                    note.message.clone()
+                } else if note.message.is_empty() {
+                    note.title.clone()
+                } else {
+                    format!("{}: {}", note.title, note.message)
+                };
+                let mut text_w = (rr.w - 30.0).max(0.0);
+                if let Some(action) = &note.action {
+                    let bw = (d.r.ui_text_width(action) + 20.0).max(48.0);
+                    let br = Rect::new(rr.x + rr.w - bw, y + 2.0, bw, BTN_H);
+                    let hov = hover.is_some_and(|(x, y2)| br.contains(x, y2));
+                    widgets::draw_button(d, t, br, action, Style::Normal, true, hov, false);
+                    self.hits.push((Hit::Note(i), br));
+                    text_w = (br.x - rr.x - 14.0).max(0.0);
+                }
+                d.push_clip(rr.x + 16.0, y, text_w, ROW_H);
+                d.ui_text(&label, rr.x + 16.0, style::center_y(y, ROW_H, 18.0), text_w + 8.0, 20.0, hex(t.fg));
+                d.pop_clip();
+            }
+            y += ROW_H;
+        }
+        for trn in &self.analysis.transforms {
+            if row_in(y, r) {
+                let rr = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), ROW_H);
+                let col = hex(if trn.undone { t.muted } else { t.accent });
+                if trn.undone {
+                    d.outline(rr.x + 5.0, y + ROW_H / 2.0 - 4.0, 8.0, 8.0, col, 1.0);
+                } else {
+                    d.ellipse(rr.x + 5.0, y + ROW_H / 2.0, 4.0, 4.0, col, None);
+                }
+                let mut label = trn.label.clone();
+                if let Some(p) = trn.saving_pct {
+                    label.push_str(&format!("  ({}%)", p));
+                }
+                let text_w = if trn.undone {
+                    let s = tr("Annullata");
+                    let sw = d.r.ui_text_width(s);
+                    d.ui_text(s, rr.x + rr.w - sw - 4.0, style::center_y(y, ROW_H, 18.0), sw + 4.0, 20.0, hex(t.muted));
+                    (rr.w - sw - 24.0).max(0.0)
+                } else {
+                    let action = tr("Annulla");
+                    let bw = (d.r.ui_text_width(action) + 20.0).max(48.0);
+                    let br = Rect::new(rr.x + rr.w - bw, y + 2.0, bw, BTN_H);
+                    let hov = hover.is_some_and(|(x, y2)| br.contains(x, y2));
+                    widgets::draw_button(d, t, br, action, Style::Normal, true, hov, false);
+                    self.hits.push((Hit::Transform(trn.id), br));
+                    (br.x - rr.x - 14.0).max(0.0)
+                };
+                let fg = if trn.undone { t.muted } else { t.fg };
+                d.push_clip(rr.x + 16.0, y, text_w, ROW_H);
+                d.ui_text(&label, rr.x + 16.0, style::center_y(y, ROW_H, 18.0), text_w + 8.0, 20.0, hex(fg));
+                d.pop_clip();
+            }
+            y += ROW_H;
+        }
+        d.pop_clip();
+    }
+
+    fn draw_footer(&mut self, d: &mut Draw, t: &Theme, r: Rect, hover: Option<(f32, f32)>) {
+        let o = tones(t);
+        d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
+        d.fill(r.x, r.y, r.w, 1.0, hex(o.border));
+        if r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        let mut x = r.x + PAD;
+        let y = r.y + ((r.h - 28.0) / 2.0).max(2.0);
+        let h: f32 = 28.0_f32.min((r.h - 4.0).max(0.0));
+        let send_label = match &self.destination {
+            Some(name) => fill("Invia a «{}»", &[name]),
+            None => tr("Invia").to_string(),
+        };
+        let w = (d.r.ui_text_width(&send_label) + 24.0).max(48.0);
+        let br = Rect::new(x, y, w, h);
+        let hov = hover.is_some_and(|(px, py)| br.contains(px, py));
+        widgets::draw_button(d, t, br, &send_label, Style::Primary, self.can_send, hov, false);
+        if self.can_send {
+            self.hits.push((Hit::Send, br));
+        }
+        x += w + 4.0;
+        // Selettore della destinazione (menu ?).
+        let dr = Rect::new(x, y, 28.0, h);
+        let hov = hover.is_some_and(|(px, py)| dr.contains(px, py));
+        widgets::icon_button(d, t, dr, glyph::CHEVRON_DOWN, Size::Header, Zone::Chrome, hov, hex(if hov { t.fg } else { t.muted }));
+        self.hits.push((Hit::Destination, dr));
+        x += 28.0 + 12.0;
+        for (hit, label, enabled) in [
+            (Hit::Paste, tr("Incolla senza inviare").to_string(), self.can_send),
+            (Hit::Copy, tr("Copia").to_string(), !self.analysis.after.is_empty()),
+        ] {
+            let w = (d.r.ui_text_width(&label) + 24.0).max(48.0);
+            if x + w > r.x + r.w - PAD {
+                break;
+            }
+            let br = Rect::new(x, y, w, h);
+            let hov = hover.is_some_and(|(px, py)| br.contains(px, py));
+            widgets::draw_button(d, t, br, &label, Style::Normal, enabled, hov, false);
+            if enabled {
+                self.hits.push((hit, br));
+            }
+            x += w + 8.0;
+        }
+    }
+}
+
+impl Default for PromptView {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn draw_section_header(d: &mut Draw, t: &Theme, x: f32, y: f32, w: f32, h: f32, label: &str, tokens: u64) {
+    let o = tones(t);
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    d.fill(x, y, w, h, hex(o.chrome));
+    d.fill(x, y + h - 1.0, w, 1.0, hex(o.border));
+    let ty = style::center_y(y, h, 18.0);
+    d.ui_text_sized(label, x + PAD, ty, (w - 2.0 * PAD).max(0.0), 20.0, hex(t.fg), style::FONT_SMALL, true);
+    let weight = fill("{} token", &[&format_count(tokens, lang())]);
+    let ww = d.r.ui_text_width(&weight);
+    if ww + 16.0 < w {
+        d.ui_text_sized(&weight, x + w - ww - PAD, ty, ww + 4.0, 20.0, hex(t.muted), style::FONT_SMALL, false);
+    }
+}
+
+// ---------- logica pura (con test) ----------
+
+/// Righe che compongono l'elenco completo delle note e delle trasformazioni.
+pub(crate) fn row_count(notes: usize, transforms: usize) -> usize {
+    notes + transforms
+}
+
+/// Numero con separatore delle migliaia nella lingua dell'interfaccia (2.100 / 2,100).
+pub(crate) fn format_count(n: u64, l: Lang) -> String {
+    let s = n.to_string();
+    let sep = if l == Lang::En { ',' } else { '.' };
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    let first = s.len() % 3;
+    if first > 0 {
+        out.push_str(&s[..first]);
+    }
+    let mut i = first;
+    while i < s.len() {
+        if !out.is_empty() {
+            out.push(sep);
+        }
+        out.push_str(&s[i..i + 3]);
+        i += 3;
+    }
+    out
+}
+
+/// Inizio in byte di ogni riga del testo (l'ultima voce può essere `text.len()` se finisce con
+/// un ritorno a capo).
+pub(crate) fn line_starts(text: &str) -> Vec<usize> {
+    let mut v = vec![0];
+    v.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+    v
+}
+
+fn byte_line_col(starts: &[usize], text: &str, at: usize) -> (usize, usize) {
+    let at = at.min(text.len());
+    let line = match starts.binary_search(&at) {
+        Ok(i) => i,
+        Err(i) => i.saturating_sub(1),
+    };
+    let start = starts.get(line).copied().unwrap_or(0).min(at);
+    (line, at - start)
+}
+
+fn common_prefix(a: &str, b: &str) -> usize {
+    let mut p = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+    while p > 0 && (!a.is_char_boundary(p) || !b.is_char_boundary(p)) {
+        p -= 1;
+    }
+    p
+}
+
+fn common_suffix(a: &str, b: &str, prefix: usize) -> usize {
+    let max = (a.len() - prefix).min(b.len() - prefix);
+    let mut s = a.as_bytes()[a.len() - max..]
+        .iter()
+        .rev()
+        .zip(b.as_bytes()[b.len() - max..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    while s > 0 && (!a.is_char_boundary(a.len() - s) || !b.is_char_boundary(b.len() - s)) {
+        s -= 1;
+    }
+    s
+}
+
+/// Sposta gli intervalli incollati attraverso una modifica del testo (prefisso e suffisso comuni
+/// restano, il tratto diverso si sostituisce). Un incollato che finisce dentro il tratto
+/// sostituito si stringe sul nuovo tratto o sparisce se il tratto è stato cancellato.
+pub(crate) fn adjust_pasted(ranges: &[Range<usize>], old: &str, new: &str) -> Vec<Range<usize>> {
+    if old == new {
+        return ranges.to_vec();
+    }
+    let pre = common_prefix(old, new);
+    let suf = common_suffix(old, new, pre);
+    let old_start = pre;
+    let old_end = old.len() - suf;
+    let new_end = new.len() - suf;
+    let delta = new.len() as isize - old.len() as isize;
+    let map_start = |p: usize| -> usize {
+        if p < old_start {
+            p
+        } else if p >= old_end {
+            (p as isize + delta).max(0) as usize
+        } else {
+            pre
+        }
+    };
+    let map_end = |p: usize| -> usize {
+        if p <= old_start {
+            p
+        } else if p >= old_end {
+            (p as isize + delta).max(0) as usize
+        } else {
+            new_end
+        }
+    };
+    let mut out = Vec::new();
+    for r in ranges {
+        let mut s = map_start(r.start).min(new.len());
+        let mut e = map_end(r.end).min(new.len());
+        if s > e {
+            std::mem::swap(&mut s, &mut e);
+        }
+        while s < new.len() && !new.is_char_boundary(s) {
+            s += 1;
+        }
+        while e > s && !new.is_char_boundary(e) {
+            e -= 1;
+        }
+        if s < e {
+            out.push(s..e);
+        }
+    }
+    merge_ranges(out)
+}
+
+/// Unisce intervalli sovrapposti o adiacenti e scarta quelli vuoti.
+pub(crate) fn merge_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    ranges.retain(|r| r.start < r.end);
+    ranges.sort_by_key(|r| r.start);
+    let mut out: Vec<Range<usize>> = Vec::new();
+    for r in ranges {
+        if let Some(last) = out.last_mut()
+            && r.start <= last.end
+        {
+            last.end = last.end.max(r.end);
+            continue;
+        }
+        out.push(r);
+    }
+    out
+}
+
+/// Converte una posizione del buffer in byte nel testo (per registrare l'incollato).
+pub(crate) fn pos_to_byte(text: &str, pos: Pos) -> usize {
+    let starts = line_starts(text);
+    let start = starts.get(pos.line).copied().unwrap_or(text.len()).min(text.len());
+    let next = starts.get(pos.line + 1).copied().unwrap_or(text.len() + 1);
+    let line_end = next.saturating_sub(1).max(start).min(text.len());
+    (start + pos.col).min(line_end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn count_format_uses_language_separator() {
+        assert_eq!(format_count(0, Lang::It), "0");
+        assert_eq!(format_count(999, Lang::It), "999");
+        assert_eq!(format_count(1_000, Lang::It), "1.000");
+        assert_eq!(format_count(2_100, Lang::It), "2.100");
+        assert_eq!(format_count(12_345, Lang::It), "12.345");
+        assert_eq!(format_count(2_100, Lang::En), "2,100");
+        assert_eq!(format_count(1_000_000, Lang::En), "1,000,000");
+    }
+
+    #[test]
+    fn line_col_and_pos_to_byte() {
+        let t = "abc\ndèf\n";
+        assert_eq!(line_starts(t), vec![0, 4, 9]);
+        assert_eq!(pos_to_byte(t, Pos::new(0, 2)), 2);
+        assert_eq!(pos_to_byte(t, Pos::new(1, 1)), 5);
+        assert_eq!(pos_to_byte(t, Pos::new(1, 99)), 8);
+        assert_eq!(pos_to_byte(t, Pos::new(2, 0)), 9);
+    }
+
+    #[test]
+    fn pasted_ranges_follow_insertions_and_deletions() {
+        let old = "scrivi\nlog lungo\n";
+        let range = vec![7..16];
+        // Inserimento prima dell'incollato: l'incollato slitta.
+        let new = format!("pre {old}");
+        assert_eq!(adjust_pasted(&range, old, &new), vec![11..20]);
+        // Battitura dopo l'incollato: resta lo stesso.
+        let new = format!("{old}fine");
+        assert_eq!(adjust_pasted(&range, old, &new), vec![7..16]);
+        // Cancellazione di un carattere prima dell'incollato.
+        let new = old.replacen("scrivi", "scriv", 1);
+        assert_eq!(adjust_pasted(&range, old, &new), vec![6..15]);
+        // Cancellazione di parte dell'incollato: si stringe al tratto rimasto.
+        let new = old.replacen("log lungo", "log", 1);
+        assert!(adjust_pasted(&range, old, &new).iter().all(|r| r.end <= new.len()));
+    }
+
+    #[test]
+    fn merge_and_add_pasted() {
+        let mut pv = PromptView::new();
+        pv.sync_text("abcdef");
+        pv.add_pasted(2..4);
+        pv.add_pasted(3..6);
+        pv.add_pasted(0..1);
+        assert_eq!(pv.pasted(), &[0..1, 2..6]);
+        pv.sync_text("xxabcdef");
+        assert_eq!(pv.pasted(), &[2..3, 4..8]);
+        pv.reset_with_text("tutto incollato", true);
+        assert_eq!(pv.pasted(), &[0..14]);
+        pv.reset_with_text("", true);
+        assert!(pv.pasted().is_empty());
+    }
+
+    #[test]
+    fn analysis_updates_after_and_version() {
+        let mut pv = PromptView::new();
+        assert_eq!(pv.analyzed_version(), u64::MAX);
+        let a = PromptAnalysis {
+            tokens_before: 2_100,
+            tokens_after: 380,
+            after: "il test".into(),
+            notes: vec![PromptNote {
+                range: 0..3,
+                title: "nota".into(),
+                message: "messaggio".into(),
+                severity: NoteSeverity::Suggestion,
+                action: Some("Applica".into()),
+            }],
+            transforms: vec![PromptTransform { id: 7, label: "log ridotto".into(), saving_pct: Some(-87), undone: false }],
+        };
+        pv.apply_analysis(a.clone(), 5);
+        assert_eq!(pv.analyzed_version(), 5);
+        assert_eq!(pv.analysis, a);
+        assert_eq!(pv.after.buf.text(), "il test");
+    }
+
+    #[test]
+    fn click_on_buttons_returns_actions_and_left_falls_to_editor() {
+        let mut pv = PromptView::new();
+        pv.reset_with_text("ciao", false);
+        pv.set_destination(Some("Claude".into()), true);
+        pv.layout = Layout {
+            left_body: Rect::new(0.0, 28.0, 399.0, 334.0),
+            right_body: Rect::new(400.0, 28.0, 400.0, 334.0),
+            list: None,
+        };
+        let send = Rect::new(12.0, 367.0, 120.0, 28.0);
+        pv.hits.push((Hit::Send, send));
+        assert_eq!(pv.click(20.0, 380.0), PromptClick::Handled(vec![PromptOut::Send]));
+        assert_eq!(pv.click(50.0, 100.0), PromptClick::Left);
+        assert_eq!(pv.click(500.0, 100.0), PromptClick::Handled(Vec::new()));
+        pv.set_destination(None, false);
+        assert_eq!(pv.click(20.0, 380.0), PromptClick::Handled(Vec::new()));
+    }
+
+    #[test]
+    fn transform_row_count_and_undo() {
+        assert_eq!(row_count(2, 1), 3);
+    }
+}

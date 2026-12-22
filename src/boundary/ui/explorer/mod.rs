@@ -24,6 +24,7 @@ mod file_ops;
 pub mod git_section;
 mod image;
 mod preview;
+mod prompt_view;
 pub mod sessions_section;
 mod sql_panel;
 mod sql_complete;
@@ -35,6 +36,7 @@ pub mod symbol_popup;
 mod search_hooks;
 mod symbol_link;
 pub use symbol_link::SymbolClick;
+pub use prompt_view::{NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 
 use crate::entity::doc_tabs::{DocSet, TabKey, Tabs};
 use crate::entity::file_tree as tree;
@@ -317,6 +319,16 @@ pub struct Columns {
     pub free_w: Option<f32>,
 }
 
+/// Fotografia della finestra del prompt per l'analisi del control (#137).
+pub struct PromptSnapshot {
+    pub console: crate::entity::console::Console,
+    pub version: u64,
+    pub text: String,
+    pub pasted: Vec<std::ops::Range<usize>>,
+    pub analyzed_version: u64,
+    pub after: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
     None,
@@ -511,6 +523,8 @@ pub struct Explorer {
     /// finché l'app è aperta, si riprendono dal menu «Strumenti» o tornando al workspace in cui
     /// erano aperte.
     consoles: Vec<Editor>,
+    /// Azioni chieste dalla vista della finestra del prompt (#137), da far eseguire ad `App`.
+    prompt_out: Vec<prompt_view::PromptOut>,
     /// Tab dei documenti del pannello: ordine e quella a vista. Il documento a vista sta in
     /// `editor`/`image`/`diff`, gli altri in `parked`.
     tabs: Tabs,
@@ -598,6 +612,7 @@ impl Explorer {
             ctrl_link: None,
             sym_link: None,
             consoles: Vec::new(),
+            prompt_out: Vec::new(),
             console_numbers: Default::default(),
             tabs: Tabs::default(),
             parked: Vec::new(),
@@ -2395,6 +2410,11 @@ impl Explorer {
             return k;
         }
         if let (Some(e), Some(r)) = (&self.editor, self.editor_rect()) {
+            if r.contains(x, y)
+                && let Some(k) = e.prompt.as_deref().and_then(|p| p.interactive_at(x, y))
+            {
+                return 900_000 + k;
+            }
             if let Some(p) = e.sql.as_deref()
                 && (p.contains(x, y) || p.over_divider(x, y))
             {
@@ -2483,6 +2503,9 @@ impl Explorer {
             return Some(CursorKind::SizeNS);
         }
         if let (Some(e), Some(r)) = (&self.editor, self.editor_rect()) && r.contains(x, y) {
+            if e.prompt.as_deref().is_some_and(|p| p.interactive_at(x, y).is_some()) {
+                return Some(CursorKind::Hand);
+            }
             if let Some(p) = e.sql.as_deref()
                 && p.contains(x, y)
             {
@@ -2566,6 +2589,9 @@ impl Explorer {
         }
         if let Some(r) = self.editor_rect().filter(|r| r.contains(x, y)) {
             if let Some(e) = &self.editor {
+                if let Some((rect, text)) = e.prompt.as_deref().and_then(|p| p.tooltip_at(x, y)) {
+                    return Some((rect, tr(text).into()));
+                }
                 if let Some((rect, text)) = e.sql.as_deref().and_then(|p| p.tooltip_at(x, y)) {
                     return Some((rect, tr(text).into()));
                 }
@@ -2812,6 +2838,15 @@ impl Explorer {
             return true;
         }
         self.focus = true;
+        if e.prompt.is_some() {
+            let mut pv = e.prompt.take().unwrap();
+            let click = pv.click(x, y);
+            e.prompt = Some(pv);
+            if let prompt_view::PromptClick::Handled(outs) = click {
+                self.prompt_out.extend(outs);
+                return true;
+            }
+        }
         if let Some((form, buf)) = e.form_parts() {
             let out = form.mouse_down(x, y, mods().shift, buf, ui);
             self.form_out(out);
@@ -3134,6 +3169,9 @@ impl Explorer {
                 return;
             }
             if let Some(e) = &mut self.editor {
+                if e.is_prompt_console() && e.prompt_wheel(x, y, delta) {
+                    return;
+                }
                 if e.sql.as_deref_mut().is_some_and(|p| p.wheel(x, y, delta, shift)) {
                     return;
                 }
@@ -3408,6 +3446,10 @@ impl Explorer {
     /// Chiude la tab a vista (salva/scarta/annulla se modificata; per le console Salva come
     /// file/Scarta/Annulla) e mostra la vicina.
     fn close(&mut self) {
+        if self.editor.as_ref().is_some_and(|e| e.is_prompt_console()) {
+            self.park_prompt_console();
+            return;
+        }
         if self.editor.as_ref().is_some_and(|e| e.console.is_some()) {
             if !self.close_console() {
                 return;
@@ -3426,6 +3468,9 @@ impl Explorer {
 
     fn save(&mut self) {
         let Some(e) = &mut self.editor else { return };
+        if e.is_prompt_console() {
+            return;
+        }
         if e.console.is_some() {
             self.save_console();
             return;
@@ -3525,6 +3570,7 @@ impl Explorer {
             ConsoleKind::Rest => api_form::template(false),
             ConsoleKind::Soap => api_form::template(true),
             ConsoleKind::Sql => "",
+            ConsoleKind::Prompt => "",
         };
         let mut e = Editor::console(c, &dir, text);
         e.root = Some(dir).filter(|r| !r.as_os_str().is_empty());
@@ -3585,6 +3631,222 @@ impl Explorer {
         let Some(i) = self.consoles.iter().position(|e| e.console == Some(c)) else { return };
         let e = self.consoles.remove(i);
         self.push_tab(Doc::Editor(Box::new(e)));
+    }
+
+    // ---------- finestra del prompt (#137) ----------
+
+    /// Console del tipo `kind` già aperta o messa via (la finestra del prompt è unica).
+    pub fn find_console_kind(&self, kind: crate::entity::console::ConsoleKind) -> Option<crate::entity::console::Console> {
+        let is = |e: &Editor| e.console.is_some_and(|c| c.kind == kind);
+        if let Some(e) = self.editor.as_ref().filter(|e| is(e)) {
+            return e.console;
+        }
+        if let Some(c) = self.parked.iter().find_map(|p| match &p.doc {
+            Doc::Editor(e) if is(e) => e.console,
+            _ => None,
+        }) {
+            return Some(c);
+        }
+        if let Some(c) = self.consoles.iter().find(|e| is(e)).and_then(|e| e.console) {
+            return Some(c);
+        }
+        if let Some(g) = &self.other {
+            if let Some(e) = g.editor.as_ref().filter(|e| is(e)) {
+                return e.console;
+            }
+            if let Some(c) = g.parked.iter().find_map(|p| match &p.doc {
+                Doc::Editor(e) if is(e) => e.console,
+                _ => None,
+            }) {
+                return Some(c);
+            }
+        }
+        for f in &self.floats {
+            if let Some(e) = f.group.editor.as_ref().filter(|e| is(e)) {
+                return e.console;
+            }
+            if let Some(c) = f.group.parked.iter().find_map(|p| match &p.doc {
+                Doc::Editor(e) if is(e) => e.console,
+                _ => None,
+            }) {
+                return Some(c);
+            }
+        }
+        None
+    }
+
+    /// Esegue `f` sull'editor della console `c` (anche in una tab messa via o in una finestra
+    /// staccata). `None` se la console non esiste.
+    fn with_console_mut<R>(&mut self, c: crate::entity::console::Console, f: impl FnOnce(&mut Editor) -> R) -> Option<R> {
+        if let Some(e) = self.editor.as_mut().filter(|e| e.console == Some(c)) {
+            return Some(f(e));
+        }
+        for p in &mut self.parked {
+            if let Doc::Editor(e) = &mut p.doc
+                && e.console == Some(c)
+            {
+                return Some(f(e));
+            }
+        }
+        for e in &mut self.consoles {
+            if e.console == Some(c) {
+                return Some(f(e));
+            }
+        }
+        if let Some(g) = self.other.as_deref_mut() {
+            if let Some(e) = g.editor.as_mut().filter(|e| e.console == Some(c)) {
+                return Some(f(e));
+            }
+            for p in &mut g.parked {
+                if let Doc::Editor(e) = &mut p.doc
+                    && e.console == Some(c)
+                {
+                    return Some(f(e));
+                }
+            }
+        }
+        for fl in &mut self.floats {
+            if let Some(e) = fl.group.editor.as_mut().filter(|e| e.console == Some(c)) {
+                return Some(f(e));
+            }
+            for p in &mut fl.group.parked {
+                if let Doc::Editor(e) = &mut p.doc
+                    && e.console == Some(c)
+                {
+                    return Some(f(e));
+                }
+            }
+        }
+        None
+    }
+
+    /// Applica `f` a ogni editor della finestra del prompt (normalmente uno solo) in tutte le
+    /// collocazioni: tab attiva, parcheggiata, altro gruppo, console messe via e finestre staccate.
+    fn each_prompt_editor_mut(&mut self, mut f: impl FnMut(&mut Editor)) {
+        let mut run = |e: &mut Editor| {
+            if e.prompt.is_some() {
+                f(e);
+            }
+        };
+        if let Some(e) = self.editor.as_mut() {
+            run(e);
+        }
+        for p in &mut self.parked {
+            if let Doc::Editor(e) = &mut p.doc {
+                run(e);
+            }
+        }
+        for e in &mut self.consoles {
+            run(e);
+        }
+        if let Some(g) = self.other.as_deref_mut() {
+            if let Some(e) = g.editor.as_mut() {
+                run(e);
+            }
+            for p in &mut g.parked {
+                if let Doc::Editor(e) = &mut p.doc {
+                    run(e);
+                }
+            }
+        }
+        for fl in &mut self.floats {
+            if let Some(e) = fl.group.editor.as_mut() {
+                run(e);
+            }
+            for p in &mut fl.group.parked {
+                if let Doc::Editor(e) = &mut p.doc {
+                    run(e);
+                }
+            }
+        }
+    }
+
+    /// Fotografia del testo della finestra del prompt e degli intervalli incollati, per
+    /// l'analisi del control (debounce in `control/app/prompt_glue.rs`).
+    pub fn prompt_snapshot(&mut self) -> Option<PromptSnapshot> {
+        let c = self.find_console_kind(crate::entity::console::ConsoleKind::Prompt)?;
+        self.with_console_mut(c, |e| {
+            let text = e.buf.text();
+            let version = e.buf.version;
+            let p = e.prompt.as_deref_mut()?;
+            p.sync_text(&text);
+            Some(PromptSnapshot {
+                console: c,
+                version,
+                text,
+                pasted: p.pasted().to_vec(),
+                analyzed_version: p.analyzed_version(),
+                after: p.analysis.after.clone(),
+            })
+        })
+        .flatten()
+    }
+
+    /// Applica l'analisi alla finestra del prompt `c` (solo se esiste ancora).
+    pub fn set_prompt_analysis(&mut self, c: crate::entity::console::Console, analysis: PromptAnalysis, version: u64) -> bool {
+        self.with_console_mut(c, |e| {
+            if let Some(p) = e.prompt.as_deref_mut() {
+                p.apply_analysis(analysis, version);
+                true
+            } else {
+                false
+            }
+        })
+        .unwrap_or(false)
+    }
+
+    /// Sostituisce il testo della finestra del prompt `c` (es. incollato lungo #139) e azzera
+    /// l'analisi; `all_pasted` segna l'intero testo come incollato per la segmentazione.
+    pub fn set_prompt_text(&mut self, c: crate::entity::console::Console, text: &str, all_pasted: bool) -> bool {
+        self.with_console_mut(c, |e| {
+            if e.prompt.is_none() {
+                return false;
+            }
+            e.replace_text(text, crate::entity::text::syntax::Lang::Plain);
+            e.find = None;
+            e.note = None;
+            if let Some(p) = e.prompt.as_deref_mut() {
+                p.reset_with_text(text, all_pasted);
+            }
+            true
+        })
+        .unwrap_or(false)
+    }
+
+    /// Etichetta della destinazione e possibilità di inviare nella vista del prompt.
+    /// True se qualche vista è cambiata.
+    pub fn set_prompt_destination(&mut self, label: Option<String>, can_send: bool) -> bool {
+        let mut changed = false;
+        self.each_prompt_editor_mut(|e| {
+            if let Some(p) = e.prompt.as_deref_mut() {
+                changed |= p.set_destination(label.clone(), can_send);
+            }
+        });
+        changed
+    }
+
+    /// Azioni chieste della finestra del prompt dall'ultimo evento.
+    pub fn take_prompt_out(&mut self) -> Vec<prompt_view::PromptOut> {
+        std::mem::take(&mut self.prompt_out)
+    }
+
+    /// Chiude la console della finestra del prompt mettendola via: il testo resta in memoria
+    /// fino alla chiusura dell'app e si ritrova riaprendo la finestra (I-05.9).
+    fn park_prompt_console(&mut self) {
+        self.rekey();
+        let Some(Doc::Editor(mut e)) = self.take_active() else { return };
+        e.park();
+        self.consoles.push(*e);
+        if let Some(i) = self.tabs.active() {
+            self.tabs.close(i);
+        }
+        self.show_tab_active();
+        self.normalize_split();
+        self.blur();
+        if self.editor_open() {
+            self.focus = true;
+        }
+        self.drag = Drag::None;
     }
 
     /// Prima di uscire dall'app: salva o scarta i file modificati delle tab e, se ci sono console
@@ -4044,6 +4306,42 @@ mod tests {
         ex.show_console(ex.console_list()[0].0);
         assert!(ex.editor.as_ref().is_some_and(|e| e.console.is_some()));
         assert!(ex.consoles.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finestra_del_prompt_si_chiude_e_si_riprende() {
+        use crate::entity::console::ConsoleKind;
+        let dir = std::env::temp_dir().join(format!("spritzer-expl-prompt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.open_console(ConsoleKind::Prompt);
+        let c = ex.find_console_kind(ConsoleKind::Prompt).expect("console del prompt");
+        assert_eq!(c.title(), crate::entity::i18n::tr("Finestra del prompt"));
+        assert!(ex.can_detach());
+        let e = ex.editor.as_mut().unwrap();
+        assert!(e.is_prompt_console() && e.prompt.is_some());
+        e.buf.insert("ciao prompt", crate::entity::text::buffer::Kind::Other);
+        let version = e.buf.version;
+        assert!(ex.set_prompt_destination(Some("Claude".into()), true));
+        assert!(!ex.set_prompt_destination(Some("Claude".into()), true));
+        let analysis = PromptAnalysis { tokens_before: 3, tokens_after: 3, after: "ciao prompt".into(), ..Default::default() };
+        assert!(ex.set_prompt_analysis(c, analysis, version));
+        // Chiusura senza inviare: la console resta in memoria e riaprendola c'è ancora il testo.
+        ex.close();
+        assert!(ex.editor.is_none());
+        let list = ex.console_list();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].0.kind, ConsoleKind::Prompt);
+        ex.show_console(list[0].0);
+        let e = ex.editor.as_ref().unwrap();
+        assert_eq!(e.buf.text(), "ciao prompt");
+        assert_eq!(e.prompt.as_ref().unwrap().analysis.after, "ciao prompt");
+        // Sostituzione del testo (incollato lungo) segna tutto come incollato.
+        assert!(ex.set_prompt_text(c, "blocco", true));
+        let p = ex.editor.as_ref().unwrap().prompt.as_ref().unwrap();
+        assert_eq!(p.pasted(), &[0..6]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

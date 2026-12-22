@@ -30,7 +30,8 @@ impl App {
         let tab = &self.tabs[self.active];
         let deck_ok = tab.deck.is_none() && tab.parked.iter().any(|p| self.panes.contains_key(p));
         let page = page_names(tab, |p| self.pane_name(p));
-        let menu = header::menu(deck_ok, pane, &page, tab.layout.zoomed);
+        let prompt_ok = self.panes.get(&pane).is_some_and(|p| p.app().is_some() || p.state.is_some());
+        let menu = header::menu(deck_ok, pane, &page, tab.layout.zoomed, prompt_ok);
         self.open_menu(menu, MenuCtx::Header(pane), x, y);
     }
 
@@ -79,6 +80,7 @@ impl App {
                 Some(MenuCmd::Background) => self.background_pane(self.tabs[self.active].layout.focus),
                 Some(MenuCmd::ShowDeck) => self.open_deck(),
                 Some(MenuCmd::Close) => self.close_focused(),
+                Some(MenuCmd::PromptWindow) => self.open_prompt_window(super::prompt_glue::PromptOpen::Pane(pane)),
                 None => {}
             },
             MenuCtx::TabItem(pane) => {
@@ -115,6 +117,11 @@ impl App {
                 }
             }
             MenuCtx::Tools => self.tools_menu_action(id),
+            MenuCtx::PromptDest(panes) => {
+                if let Some(id) = (id as usize).checked_sub(1).and_then(|i| panes.get(i)).copied() {
+                    self.choose_prompt_destination(id);
+                }
+            }
             MenuCtx::Explorer(target) => self.explorer.menu_action(&target, id, self.theme),
             MenuCtx::Session(s) => self.session_menu_action(&s, id),
             MenuCtx::SessionGroup(name) => self.session_group_menu_action(&name, id),
@@ -191,6 +198,8 @@ pub(super) enum MenuCtx {
     Explorer(explorer::ContextTarget),
     /// Menu «Strumenti» (chiave inglese) della barra delle tab.
     Tools,
+    /// Scelta della destinazione della finestra del prompt (menu delle destinazioni).
+    PromptDest(Vec<PaneId>),
     /// Menu di una sessione della sezione SESSIONI.
     Session(crate::boundary::system::sessions::SessionInfo),
     /// Menu dell'intestazione di un gruppo dell'utente nella sezione SESSIONI (nome).
@@ -237,7 +246,7 @@ mod tests {
     fn swap_choice_moves_chosen_pane_in_the_menu_pane_spot() {
         let tab = three_pane_tab();
         let page = page_names(&tab, |p| format!("term{}", p.0));
-        let menu = header::menu(true, PaneId(2), &page, tab.layout.zoomed);
+        let menu = header::menu(true, PaneId(2), &page, tab.layout.zoomed, false);
         let sub = menu.items.iter().find(|i| !i.submenu.is_empty()).unwrap();
         assert_eq!(sub.submenu.len(), 2, "se stesso e i terminali in background esclusi");
         let chosen = sub.submenu.iter().find(|i| i.label.contains("term3")).unwrap().id;

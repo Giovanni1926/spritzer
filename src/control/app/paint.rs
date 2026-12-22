@@ -345,6 +345,8 @@ impl App {
         }
         // Subagent: pane con Claude Code da osservare (src/control/app/subagent_glue.rs).
         self.sync_subagents();
+        // Finestra del prompt: etichetta della destinazione (src/control/app/prompt_glue.rs).
+        self.prompt_sync_view();
         settings_view
     }
 

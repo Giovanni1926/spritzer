@@ -13,6 +13,7 @@ use crate::entity::text::buffer::{Buffer, Kind as EditKind, Pos, TAB, char_cols,
 use super::api_form::ApiForm;
 use super::sql_panel::{self, SqlPanel};
 use super::preview::{Follow, Preview};
+use super::prompt_view::PromptView;
 use crate::entity::text::search::{MAX_MATCHES, Opts, Searcher};
 use crate::entity::text::syntax::{self, Lang, State};
 use crate::entity::text::encoding::{self, Encoding};
@@ -205,6 +206,8 @@ pub struct Editor {
     readonly: bool,
     /// Vista Modulo dei file `.http` (creata al primo disegno).
     pub form: Option<Box<ApiForm>>,
+    /// Vista finestra del prompt (#137).
+    pub prompt: Option<Box<PromptView>>,
     /// Cartella radice dell'albero (fin dove cercare `http-client.env.json`).
     pub root: Option<PathBuf>,
     /// Barra SQL e risultati dei file `.sql`.
@@ -319,6 +322,7 @@ impl Editor {
             high: None,
             readonly: false,
             form: None,
+            prompt: None,
             root: None,
             sql: (lang == Lang::Sql).then(|| Box::new(SqlPanel::new(path))),
             note: None,
@@ -341,6 +345,9 @@ impl Editor {
         e.sql = (lang == Lang::Sql).then(|| Box::new(SqlPanel::console(&path)));
         e.path = path;
         e.console = Some(c);
+        if c.kind == crate::entity::console::ConsoleKind::Prompt {
+            e.prompt = Some(Box::new(PromptView::new()));
+        }
         e
     }
 
@@ -463,6 +470,7 @@ impl Editor {
             high: None,
             readonly,
             form: None,
+            prompt: None,
             root: None,
             sql: None,
             note: None,
@@ -485,6 +493,39 @@ impl Editor {
 
     pub fn is_http(&self) -> bool {
         self.lang == Lang::Http
+    }
+
+    /// Console momentanea della finestra del prompt (#137).
+    pub fn is_prompt_console(&self) -> bool {
+        self.console.is_some_and(|c| c.kind == crate::entity::console::ConsoleKind::Prompt)
+    }
+
+    /// Rotella nel «Dopo» o nell'elenco della finestra del prompt; false se va all'editor.
+    pub fn prompt_wheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
+        let Some(mut pv) = self.prompt.take() else { return false };
+        let handled = pv.wheel(x, y, delta);
+        self.prompt = Some(pv);
+        handled
+    }
+
+    /// Incolla nella finestra del prompt registrando l'intervallo incollato (per #134).
+    fn paste_prompt_text(&mut self, text: &str) {
+        let old = self.buf.text();
+        if let Some(p) = self.prompt.as_deref_mut() {
+            p.sync_text(&old);
+        }
+        let (a, b) = self.buf.sel();
+        let start = super::prompt_view::pos_to_byte(&old, a);
+        let old_end = super::prompt_view::pos_to_byte(&old, b);
+        self.buf.insert(text, EditKind::Other);
+        let new_text = self.buf.text();
+        let suffix = old.len().saturating_sub(old_end);
+        let inserted = new_text.len().saturating_sub(start + suffix);
+        if let Some(p) = self.prompt.as_deref_mut() {
+            p.sync_text(&new_text);
+            p.add_pasted(start..start + inserted);
+        }
+        self.ensure_visible();
     }
 
     /// Modulo e buffer insieme (il Modulo legge e riscrive il buffer).
@@ -583,6 +624,9 @@ impl Editor {
 
     /// La barra di ricerca si vede: sul testo quando lo si modifica, sull'anteprima quando c'è.
     fn find_shown(&self, f: &Find) -> bool {
+        if self.is_prompt_console() {
+            return false;
+        }
         if f.preview { matches!(self.mode, Mode::Preview | Mode::Split) } else { self.editing() }
     }
 
@@ -631,7 +675,9 @@ impl Editor {
             right -= gap;
         };
         add(Btn::Close, 26.0, "✕", 4.0);
-        add(Btn::Save, 52.0, "Salva", 10.0);
+        if !self.is_prompt_console() {
+            add(Btn::Save, 52.0, "Salva", 10.0);
+        }
         if self.is_markdown() {
             add(Btn::Mode(Mode::Preview), 74.0, "Anteprima", 0.0);
             if header.w >= SPLIT_MIN_W {
@@ -1060,6 +1106,12 @@ impl Editor {
             p.scroll_by(dy);
             return KeyOut::Done;
         }
+        if self.prompt.is_some() && ((ctrl && !shift && vk == 0x56) || (shift && !ctrl && vk == 0x2D)) {
+            if let Some(t) = clipboard_get() {
+                self.paste_prompt_text(&t);
+            }
+            return KeyOut::Done;
+        }
         let b = &mut self.buf;
         let cur = b.cursor;
         let page = ((self.geo.text.h - BAR) / self.geo.line_h.max(1.0)).floor().max(1.0) as isize;
@@ -1277,6 +1329,15 @@ impl Editor {
             self.geo.text = zero();
             self.geo.preview = zero();
             self.geo.find = zero();
+            self.draw_header(d, header, t, focused, hover);
+            self.draw_status(d, status, t);
+            d.pop_clip();
+            return;
+        }
+        if self.is_prompt_console() {
+            let mut pv = self.prompt.take().unwrap_or_else(|| Box::new(PromptView::new()));
+            pv.draw(d, body, t, et, self, focused, hover, zoom);
+            self.prompt = Some(pv);
             self.draw_header(d, header, t, focused, hover);
             self.draw_status(d, status, t);
             d.pop_clip();
@@ -1876,6 +1937,21 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_paste_records_pasted_range() {
+        let c = crate::entity::console::Console { kind: crate::entity::console::ConsoleKind::Prompt, n: 1 };
+        let mut e = Editor::console(c, std::path::Path::new(r"C:\ws"), "");
+        assert!(e.is_prompt_console());
+        e.paste_prompt_text("riga uno\nriga due");
+        assert_eq!(e.buf.text(), "riga uno\nriga due");
+        assert_eq!(e.prompt.as_ref().unwrap().pasted(), &[0..17]);
+        e.buf.cursor = Pos::new(0, 0);
+        e.buf.anchor = Pos::new(0, 0);
+        e.paste_prompt_text("pre ");
+        assert_eq!(e.buf.text(), "pre riga uno\nriga due");
+        assert_eq!(e.prompt.as_ref().unwrap().pasted(), &[0..21]);
+    }
 
     #[test]
     fn reveal_block_selects_across_lines() {

@@ -457,6 +457,22 @@ static EN: &[(&str, &str)] = &[
     ("Scarta", "Discard"),
     ("«{}» è stata modificata e non è un file.\n\nSalvarla come file prima di chiuderla?", "“{}” has been modified and is not a file.\n\nSave it as a file before closing?"),
     ("Salva la console come file", "Save the console as a file"),
+    // Finestra del prompt (#137, src/boundary/ui/explorer/prompt_view.rs, src/control/app/prompt_glue.rs).
+    ("Finestra del prompt", "Prompt window"),
+    ("Prima", "Before"),
+    ("Dopo", "After"),
+    ("{} token", "{} tokens"),
+    ("Invia a «{}»", "Send to \"{}\""),
+    ("Incolla senza inviare", "Paste without sending"),
+    ("Scegli la destinazione", "Choose destination"),
+    ("Scegli la destinazione dell'invio", "Choose the send destination"),
+    ("Copia il testo «Dopo»", "Copy the \"After\" text"),
+    ("Invia il testo «Dopo» al pane di destinazione", "Send the \"After\" text to the destination pane"),
+    ("Incolla il «Dopo» nel pane di destinazione senza inviare", "Paste the \"After\" text into the destination pane without sending"),
+    ("Annullata", "Undone"),
+    ("Nessun agente in questa tab", "No agent in this tab"),
+    ("Nessuna destinazione", "No destination"),
+    ("Destinazione: {}", "Destination: {}"),
     ("Copia errore", "Copy error"),
     ("Copia l'errore negli appunti (Ctrl+C)", "Copy the error to the clipboard (Ctrl+C)"),
     ("Apri un workspace: la richiesta si crea nella cartella radice dell'albero.", "Open a workspace: the request is created in the tree root folder."),
@@ -1960,6 +1976,19 @@ mod tests {
         assert_eq!(Lang::from_id("EN"), Lang::En);
         assert_eq!(Lang::from_id(""), Lang::It);
         assert_eq!((Lang::It.label(), Lang::En.label()), ("Italiano", "English"));
+    }
+
+    #[test]
+    fn prompt_window_is_translated_in_english() {
+        assert_eq!(t(Lang::It, "Finestra del prompt"), "Finestra del prompt");
+        assert_eq!(t(Lang::En, "Finestra del prompt"), "Prompt window");
+        assert_eq!(t(Lang::En, "Prima"), "Before");
+        assert_eq!(t(Lang::En, "Dopo"), "After");
+        assert_eq!(fill_lang(Lang::En, "{} token", &["2,100"]), "2,100 tokens");
+        assert_eq!(fill_lang(Lang::En, "Invia a «{}»", &["claude"]), "Send to \"claude\"");
+        assert_eq!(t(Lang::En, "Incolla senza inviare"), "Paste without sending");
+        assert_eq!(t(Lang::En, "Scegli la destinazione"), "Choose destination");
+        assert_eq!(t(Lang::En, "Annullata"), "Undone");
     }
 
     #[test]
