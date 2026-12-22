@@ -43,7 +43,7 @@ impl PreviewCache {
 }
 
 /// Testo di un file entro [`MAX_BYTES`]; `None` se manca, è binario o più grande.
-fn read_text(path: &Path) -> Option<String> {
+pub(super) fn read_text(path: &Path) -> Option<String> {
     let mut bytes = Vec::new();
     let file = std::fs::File::open(path).ok()?;
     file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;

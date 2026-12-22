@@ -48,6 +48,12 @@
   «Scegli» (il pulsante nell'elenco apre il menu dei candidati), un refuso diventa «Forse …» con «Usa». «Questo file» è
   l'ultimo file mostrato nell'editor, «l'errore» l'ultimo comando fallito nel pane di destinazione o
   negli altri pane della stessa cartella, «ieri» i commit del giorno prima che toccano i file citati.
+  Un simbolo diventa l'intervallo dal suo commento di documentazione alla fine della definizione;
+  una sezione Markdown citata («la sezione Misure di ARCHITETTURA.md», `file.md#ancora`) dal titolo
+  alla riga prima del titolo successivo di livello uguale o superiore. Resta `file:riga` (o il solo
+  file) se il file è cambiato rispetto all'indice, supera 1 MB, è in un linguaggio senza graffe né
+  rientri Python, è una procedura o funzione SQL, o mentre lo si sta ancora leggendo. La scheda
+  del collegamento mostra lo stesso intervallo.
   Un nome incollato dentro una riga, o una frase breve incollata da sola, vale come scritto a mano;
   il resto del materiale incollato non si risolve, ma aiuta a scegliere fra più candidati. I risultati probabili dalla descrizione a parole (etichette,
   traduzioni, titoli della documentazione, storico) entrano nel «Dopo» solo con un click. Le tabelle
