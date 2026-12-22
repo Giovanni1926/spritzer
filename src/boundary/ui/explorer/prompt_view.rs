@@ -629,7 +629,6 @@ impl PromptView {
         }
         if self.stats.contains(x, y) {
             return PromptClick::Handled(Vec::new());
-            return PromptClick::Handled(Vec::new());
         }
         if self.layout.left_body.contains(x, y) {
             return PromptClick::Left;

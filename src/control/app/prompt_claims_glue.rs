@@ -639,6 +639,7 @@ pub(super) fn claim_notes(text: &str, checks: &[ClaimCheck], lang: Lang) -> Vec<
                     message: check.notes.join(" "),
                     severity: NoteSeverity::Suggestion,
                     action: None,
+                    secondary_action: None,
                     choices: Vec::new(),
                     files: Vec::new(),
                 };
@@ -665,6 +666,7 @@ pub(super) fn claim_notes(text: &str, checks: &[ClaimCheck], lang: Lang) -> Vec<
                     message,
                     severity: NoteSeverity::Warning,
                     action: ref_action.as_ref().map(|_| t(lang, claims::ADD_CORRECTION).to_string()),
+                    secondary_action: None,
                     choices: Vec::new(),
                     files: Vec::new(),
                 };
