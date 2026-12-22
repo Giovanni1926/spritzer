@@ -63,8 +63,11 @@ pub struct Console {
 }
 
 impl Console {
-    /// Titolo mostrato: «Console REST 1».
+    /// Titolo mostrato: «Console REST 1», tranne la finestra del prompt che ha il suo nome.
     pub fn title(&self) -> String {
+        if self.kind == ConsoleKind::Prompt {
+            return crate::entity::i18n::tr("Finestra del prompt").to_string();
+        }
         format!("Console {} {}", self.kind.label(), self.n)
     }
 

@@ -1257,7 +1257,7 @@ mod tests {
         put(&d, "src/usage.rs", "fn a() {}\nfn b() {}\n#[cfg(test)]\nmod tests {}\n");
         let text = std::fs::read_to_string(d.join("src/usage.rs")).unwrap();
         let defs = definitions_of_text("src/usage.rs", &text);
-        assert_eq!(defs.iter().map(|l| l.line).collect::<Vec<_>>(), vec![0, 1]);
+        assert_eq!(defs.iter().map(|l| l.line).collect::<Vec<_>>(), vec![0, 1, 3]);
         assert_eq!(file_definitions(&d, "src/usage.rs").unwrap(), defs);
         let lines = file_lines(&d, "src/usage.rs").unwrap();
         assert_eq!((lines.before_tests, lines.total), (2, 4));

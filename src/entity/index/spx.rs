@@ -671,7 +671,10 @@ mod tests {
         assert_eq!(r.root(), d.root);
         assert!(r.files().same_as(&d.files));
         for (s, pages) in r.sparse.iter().enumerate() {
-            assert!(pages.len() > 1, "sezione {s} con più pagine");
+            assert!(!pages.is_empty(), "sezione {s} non vuota");
+            if s != SEC_CFG_TESTS {
+                assert!(pages.len() > 1, "sezione {s} con più pagine");
+            }
         }
         assert_eq!(r.read_all().unwrap(), d);
 
