@@ -16,7 +16,8 @@ use crate::entity::drop_paths;
 use crate::entity::layout::{PaneId, Rect};
 use crate::entity::theme::Theme;
 use crate::entity::upload::{Item, Status, Summary};
-use std::path::PathBuf;
+use crate::entity::prompt::attachments::{Attachments, Candidate, Lines};
+use std::path::{Path, PathBuf};
 
 /// Larghezza della sezione dei caricamenti nella barra di stato.
 const UPLOAD_W: f32 = 300.0;
@@ -195,6 +196,61 @@ impl App {
         }
         lines.join("\n")
     }
+}
+
+/// Candidati per gli allegati della finestra del prompt (#182) dai file, cartelle o selezione
+/// dell'albero trascinati: i percorsi dentro `base` (cartella del workspace) diventano relativi
+/// con `/`, gli altri restano come sono. Un file inesistente resta un candidato mancante; un
+/// contenuto binario viene riconosciuto da [`Candidate::from_bytes`]. `lines` vale solo per un
+/// file singolo selezionato nell'editor (`file:inizio-fine`).
+#[allow(dead_code)]
+pub(super) fn attachment_candidates(paths: &[PathBuf], base: &Path, lines: Option<Lines>) -> Vec<Candidate> {
+    paths.iter().map(|p| candidate_for_path(p, base, lines)).collect()
+}
+
+fn candidate_for_path(path: &Path, base: &Path, lines: Option<Lines>) -> Candidate {
+    let display = relative_path(path, base);
+    let Ok(meta) = std::fs::metadata(path) else {
+        return Candidate::missing(display);
+    };
+    if meta.is_dir() {
+        return Candidate::folder(display);
+    }
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let c = Candidate::from_bytes(display, &bytes);
+            if let Some(lines) = lines { c.with_lines(lines) } else { c }
+        }
+        Err(_) => Candidate::missing(display),
+    }
+}
+
+/// Aggiunge agli allegati della finestra del prompt i percorsi trascinati nell'area «Prima»;
+/// `include_content` è vero tenendo `Ctrl`. Restituisce gli indici delle voci aggiunte (le note
+/// dei rifiuti restano in [`Attachments::notes`]). Da chiamare dal gestore del rilascio nella
+/// finestra del prompt quando esisterà (#137): qui sta la parte indipendente di drag/drop.
+#[allow(dead_code)]
+pub(super) fn add_attachment_paths(
+    attachments: &mut Attachments,
+    paths: &[PathBuf],
+    base: &Path,
+    lines: Option<Lines>,
+    include_content: bool,
+) -> Vec<usize> {
+    attachment_candidates(paths, base, lines)
+        .into_iter()
+        .filter_map(|c| attachments.add(c, include_content))
+        .collect()
+}
+
+fn relative_path(path: &Path, base: &Path) -> String {
+    if let Ok(rel) = path.strip_prefix(base) {
+        let s = rel.to_string_lossy().replace('\\', "/");
+        if !s.is_empty() {
+            return s;
+        }
+    }
+    path.to_string_lossy().replace('\\', "/")
 }
 
 /// Nome della voce trascinata dall'albero, accanto al mouse.

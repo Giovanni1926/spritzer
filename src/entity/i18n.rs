@@ -1969,6 +1969,11 @@ static EN: &[(&str, &str)] = &[
     // Coda dei prompt per pane (src/entity/prompt/queue.rs, src/control/app/prompt_queue_glue.rs).
     ("coda del prompt svuotata: {} messaggi non inviati", "prompt queue cleared: {} unsent messages"),
     ("coda del prompt fermata: l'agente è uscito ({} messaggi in attesa)", "prompt queue stopped: the agent exited ({} messages waiting)"),
+    // Finestra del prompt: allegati e riferimenti dal workspace (src/entity/prompt/attachments.rs).
+    ("{} non esiste: non aggiunto agli allegati", "{} does not exist: not added to attachments"),
+    ("{} è binario: non aggiunto agli allegati", "{} is binary: not added to attachments"),
+    ("massimo {} allegati: {} non aggiunto", "at most {} attachments: {} not added"),
+    ("contenuto di {}", "content of {}"),
 ];
 
 #[cfg(test)]

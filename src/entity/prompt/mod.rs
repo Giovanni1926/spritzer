@@ -3,6 +3,7 @@
 //! Qui solo il dominio puro (niente file system, niente thread): le funzioni ricevono il testo e
 //! i fatti del workspace attraverso un'interfaccia fornita dal chiamante.
 
+pub mod attachments;
 pub mod claims;
 pub mod compress;
 pub mod constraints;
