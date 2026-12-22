@@ -2000,6 +2000,12 @@ static EN: &[(&str, &str)] = &[
     // Finestra del prompt: suggerimento di una sessione nuova (src/entity/prompt/session.rs).
     ("Sessione nuova: {}", "New session: {}"),
     ("Il prompt non tocca i file di questa sessione e il contesto è grande: conviene una sessione nuova. Scrivi `{}` nel pane (Spritzer non scrive niente) e poi invia il prompt.", "The prompt does not touch this session's files and the context is large: a new session is better. Type `{}` in the pane (Spritzer writes nothing) and then send the prompt."),
+    // Finestra del prompt: note dallo storico (src/control/app/prompt_history_glue.rs).
+    ("Testo ripetuto in {} prompt", "Text repeated in {} prompts"),
+    ("«{}» compare in {} prompt.", "«{}» appears in {} prompts."),
+    ("Transcript cancellato per le sessioni {}.", "Transcript deleted for sessions {}."),
+    ("Un passaggio compare in {} prompt delle sessioni {}; i transcript sono stati cancellati e il testo non c'è più.", "A passage appears in {} prompts of sessions {}; the transcripts were deleted and the text is gone."),
+    ("Conviene farne un comando slash o una regola nei file di istruzioni (CLAUDE.md, AGENTS.md).", "Consider turning it into a slash command or a rule in the instruction files (CLAUDE.md, AGENTS.md)."),
     // Finestra del prompt: invio sicuro e copia (src/entity/prompt/mod.rs).
     ("Invia a {} ▾", "Send to {} ▾"),
     ("«{}» sta lavorando: il messaggio finirà in coda e partirà dopo la conferma.", "“{}” is working: the message will be queued and sent after confirmation."),

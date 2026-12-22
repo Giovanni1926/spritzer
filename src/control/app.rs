@@ -51,6 +51,7 @@ mod prompt_preview_glue;
 mod prompt_refs_glue;
 mod prompt_secrets_glue;
 mod prompt_session_glue;
+mod prompt_history_glue;
 mod selection;
 mod search;
 mod sessions_glue;
