@@ -84,11 +84,14 @@
   `config.toml`); sotto il campo ci sono «Ignora» per workspace, «Aggiungi al dizionario» e le
   segnalazioni di doppie maiuscole, spazio prima della punteggiatura e apostrofo errato. Codice in
   backtick e percorsi sono esenti; l'italiano o l'inglese segue la lingua dell'interfaccia.
-- Il suggerimento di una sessione nuova compare se i file a cui porta il prompt non toccano quelli
-  letti o modificati dalla sessione di destinazione e il contesto supera 100.000 token (soglia
-  configurabile), oppure con la cache scaduta anche sotto la soglia, e indica il comando
-  dell'agente (`/clear` in Claude Code, `/new` in Codex e opencode, quello previsto per Copilot
-  CLI). Spritzer non scrive niente nel pane; dopo il comando la finestra segue la sessione nuova.
+- La nota «Sessione nuova», in cima all'elenco, compare quando i file a cui porta il prompt
+  (riferimenti risolti, candidati di «Scegli», percorsi citati nell'incollato) non toccano quelli
+  letti o modificati dalla sessione di destinazione e il contesto supera 100.000 token
+  (`prompt_new_session_tokens` in `config.toml`). Indica il comando dell'agente: `/clear` in Claude
+  Code, `/new` in Codex, opencode e Copilot CLI. Spritzer non scrive niente nel pane; dato il
+  comando la finestra segue la sessione nuova e la nota sparisce. Non compare se il prompt non
+  porta a nessun file, mentre si cercano le definizioni dei simboli citati o finché della sessione
+  non si conosce la dimensione del contesto.
 - La finestra mostra quanto manca alla scadenza della cache della destinazione (un'ora per Claude
   Code; per gli altri solo se documentata). Vicino alla compattazione automatica compare una nota
   di passaggio (file modificati, comandi con esito, commit) con «Copia».

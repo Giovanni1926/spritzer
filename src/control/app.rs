@@ -48,6 +48,7 @@ mod prompt_cost_glue;
 mod prompt_draft_glue;
 mod prompt_queue_glue;
 mod prompt_refs_glue;
+mod prompt_session_glue;
 mod selection;
 mod search;
 mod sessions_glue;
@@ -439,7 +440,10 @@ impl App {
                 self.refresh_subagents();
                 self.invalidate();
             }
-            Wake::SessionFacts => self.invalidate(),
+            Wake::SessionFacts => {
+                self.prompt_session_changed();
+                self.invalidate();
+            }
             // Immagine o diagramma dell'anteprima Markdown pronto: si ridisegna (e reimpagina).
             Wake::Assets => self.invalidate(),
             Wake::Api => {

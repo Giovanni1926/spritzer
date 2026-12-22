@@ -1998,6 +1998,7 @@ static EN: &[(&str, &str)] = &[
     ("«{}» non esiste più: rinominato in «{}» nel commit {}.", "«{}» no longer exists: renamed to «{}» in commit {}."),
     ("«{}» non esiste più: cancellato nel commit {}.", "«{}» no longer exists: deleted in commit {}."),
     // Finestra del prompt: suggerimento di una sessione nuova (src/entity/prompt/session.rs).
+    ("Sessione nuova: {}", "New session: {}"),
     ("Il prompt non tocca i file di questa sessione e il contesto è grande: conviene una sessione nuova. Scrivi `{}` nel pane (Spritzer non scrive niente) e poi invia il prompt.", "The prompt does not touch this session's files and the context is large: a new session is better. Type `{}` in the pane (Spritzer writes nothing) and then send the prompt."),
     // Finestra del prompt: invio sicuro e copia (src/entity/prompt/mod.rs).
     ("Invia a {} ▾", "Send to {} ▾"),

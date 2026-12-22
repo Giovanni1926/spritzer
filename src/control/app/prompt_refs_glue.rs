@@ -86,6 +86,11 @@ impl RefsState {
         news
     }
 
+    /// Qualche definizione è ancora in ricerca.
+    pub(super) fn searching(&self) -> bool {
+        self.symbols.values().any(|s| matches!(s, Symbol::Searching(..)))
+    }
+
     /// `true` una volta sola quando i commit di ieri sono arrivati.
     pub(super) fn take_yesterday_news(&mut self) -> bool {
         let ready = self.yesterday.as_ref().is_some_and(|(_, c)| c.lock().unwrap_or_else(|e| e.into_inner()).is_some());
@@ -121,6 +126,8 @@ pub(super) struct Found {
     pub notes: Vec<(PromptNote, RefAction)>,
     /// Tratti del testo già risolti: lì la nota «riferimenti non risolti» non serve.
     pub resolved: Vec<Range<usize>>,
+    /// File a cui porta il testo scritto a mano, candidati compresi (sessione nuova, #144).
+    pub files: Vec<String>,
 }
 
 impl App {
@@ -193,6 +200,12 @@ impl App {
             for r in &r.references {
                 if let Reference::File { path, .. } = r {
                     cited.push(path.clone());
+                    out.files.push(path.clone());
+                }
+            }
+            for n in &r.notes {
+                if let Note::Choose { candidates, .. } = n {
+                    out.files.extend(candidates.iter().filter_map(|c| c.file.clone()));
                 }
             }
             if !r.references.is_empty() {
@@ -228,6 +241,10 @@ impl App {
                 continue;
             }
             out.resolved.push(d.start..d.end);
+            out.files.extend(r.references.iter().filter_map(|r| match r {
+                Reference::File { path, .. } => Some(path.clone()),
+                _ => None,
+            }));
             if !done.contains(&d.kind) {
                 done.push(d.kind);
                 out.references.push(emit::Reference::quote(&text[d.start..d.end], labels(&r.references)));
