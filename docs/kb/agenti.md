@@ -88,9 +88,13 @@ contenuto l'agente chiede le ultime righe con lo strumento MCP `terminal_tail` d
 Per ogni pane in cui gira un agente, Spritzer sa che cosa la sessione conosce già: i file e gli
 intervalli di righe letti (con lo strumento Read o da un comando di shell come `sed -n`, `cat`,
 `Get-Content`, `head`), i file modificati, le compattazioni del contesto, il contesto attuale in
-token e l'ora dell'ultima risposta. I dati si leggono in background dal transcript, solo le righe
-nuove, senza rallentare l'app, in sola lettura; oggi per Claude Code e GitHub Copilot CLI.
+token e l'ora dell'ultima risposta. I dati si leggono in background dal transcript o dal rollout,
+solo le righe nuove, senza rallentare l'app, in sola lettura; oggi per Claude Code, Codex e
+GitHub Copilot CLI.
 
+- Codex: i fatti vengono dai rollout in `%USERPROFILE%\.codex\sessions\` (o `CODEX_HOME`), con i
+  comandi di shell, le patch `apply_patch` come file modificati, il contesto dagli eventi
+  `token_count` e la compattazione se il formato la registra.
 - GitHub Copilot CLI: i fatti vengono da `events.jsonl` della sessione
   (`COPILOT_HOME\session-state\<id>\events.jsonl`), dagli strumenti `view`, `edit`, `create`,
   `apply_patch`, `str_replace_editor`, `bash` e `powershell`; il contesto viene dall'ultimo
