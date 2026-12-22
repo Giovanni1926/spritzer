@@ -2,20 +2,24 @@
 //! del workspace (#186).
 //!
 //! I dati del consumo sono quelli della barra, che segue il pane con il focus: se la destinazione
-//! è un altro pane non c'è stima, e senza stima non c'è blocco. Con un abbonamento il rapporto fra
-//! percentuale del limite di 5 ore e token si ricava dalle variazioni osservate mentre Spritzer è
-//! aperto, quindi la stima compare dopo la prima variazione.
+//! è un altro pane non c'è stima, e senza stima non c'è blocco. Con un abbonamento Claude il
+//! rapporto fra percentuale del limite di 5 ore e token si ricava subito dai transcript della
+//! finestra in corso (letti in un thread) e si affina con le variazioni osservate dal vivo; lo
+//! storico resta su disco. Senza stima la barra ne scrive il motivo.
 
 use super::App;
 use crate::boundary::platform::window::PromptColors;
-use crate::boundary::system::usage;
+use crate::boundary::system::{prompt_quota, usage};
+use crate::control::input::Wake;
 use crate::entity::i18n::{Lang, fill, lang, tr};
 use crate::entity::layout::PaneId;
 use crate::entity::prompt::budget::{BudgetCheck, PromptBudget};
 use crate::entity::prompt::estimate::{
-    ApiRates, Cost, Currency, DEFAULT_CACHE_READ_RATIO, PromptLoad, QuotaHistory, QuotaSample, Tariff, estimate, opencode_currency,
+    ApiRates, Cost, Currency, DEFAULT_CACHE_READ_RATIO, PromptLoad, QuotaSample, Tariff, estimate, opencode_currency,
 };
+use crate::entity::prompt::window_quota::{NoEstimate, Plan, RatioStore, check_source, missing_ratio, window_sample, window_start};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 /// Lettura del limite di 5 ore da cui si misura la prossima variazione.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,11 +30,20 @@ struct Reading {
     weight: f64,
 }
 
+/// Finestra letta dai transcript: reset e percentuale consumata (bit di `f64`).
+type ScanKey = (i64, u64);
+
 #[derive(Default)]
 pub(super) struct CostState {
     last: Option<Reading>,
-    claude: QuotaHistory,
-    codex: QuotaHistory,
+    /// Storico del rapporto, letto dal disco al primo consumo arrivato.
+    store: Option<RatioStore>,
+    cache: Arc<Mutex<prompt_quota::Cache>>,
+    /// Risultato del thread di lettura.
+    scanned: Arc<Mutex<Option<(ScanKey, f64)>>>,
+    /// Ultima lettura chiesta, e se è ancora in corso.
+    requested: Option<ScanKey>,
+    scanning: bool,
     /// Speso stimato per pane, con i token della sessione all'ultima lettura (se calano la
     /// sessione è nuova e il contatore riparte).
     budgets: HashMap<PaneId, (PromptBudget, u64)>,
@@ -39,6 +52,8 @@ pub(super) struct CostState {
 impl App {
     /// Consumo aggiornato: impara il rapporto percentuale/token e azzera lo speso a sessione nuova.
     pub(super) fn prompt_usage_changed(&mut self) {
+        self.prompt_quota_load();
+        self.prompt_quota_arrived();
         let Some(target) = self.usage_target() else { return };
         let Some(snap) = self.usage.snapshot() else { return };
         let pane = self.tabs[self.active].layout.focus;
@@ -48,49 +63,123 @@ impl App {
             }
             *total = snap.total();
         }
-        let history = match target.agent {
-            usage::Agent::Claude => &mut self.prompt.cost.claude,
-            usage::Agent::Codex => &mut self.prompt.cost.codex,
+        let plan = match target.agent {
+            usage::Agent::Claude => Plan::Claude,
+            usage::Agent::Codex => Plan::Codex,
             _ => return,
         };
         let Some(limit) = &snap.primary else { return };
         let now = Reading { pane, percent: limit.used_percent, weight: weight(&snap) };
-        if let Some(sample) = observe(&mut self.prompt.cost.last, now) {
-            history.push(sample);
+        if let Some(sample) = observe(&mut self.prompt.cost.last, now)
+            && let Some(store) = &mut self.prompt.cost.store
+        {
+            store.push_live(plan, sample);
+            save(store);
+        }
+        if plan == Plan::Claude
+            && self.config.claude_plan_effective() != "api"
+            && let Some(resets_at) = limit.resets_at
+        {
+            self.prompt_quota_scan(resets_at, limit.used_percent);
+        }
+    }
+
+    fn prompt_quota_load(&mut self) {
+        if self.prompt.cost.store.is_none() {
+            self.prompt.cost.store = Some(prompt_quota::store_path().map(|p| prompt_quota::load_from(&p)).unwrap_or_default());
+        }
+    }
+
+    /// Token della finestra arrivati dal thread: diventano il campione di partenza.
+    fn prompt_quota_arrived(&mut self) {
+        let done = self.prompt.cost.scanned.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let Some(((_, percent), weight)) = done else { return };
+        self.prompt.cost.scanning = false;
+        if let Some(sample) = window_sample(weight, f64::from_bits(percent))
+            && let Some(store) = &mut self.prompt.cost.store
+        {
+            store.claude_window = Some(sample);
+            save(store);
+        }
+    }
+
+    /// Legge in un thread i transcript della finestra, una volta per ogni percentuale nuova.
+    fn prompt_quota_scan(&mut self, resets_at: i64, percent: f64) {
+        let key = (resets_at, percent.to_bits());
+        if self.prompt.cost.scanning || self.prompt.cost.requested == Some(key) || percent <= 0.0 {
+            return;
+        }
+        let Some(start) = window_start(resets_at, usage::unix_now()) else { return };
+        let Some(projects) = usage::claude_projects_dir() else { return };
+        let (cache, out, waker) = (self.prompt.cost.cache.clone(), self.prompt.cost.scanned.clone(), self.win.waker());
+        let spawned = std::thread::Builder::new().name("prompt-quota".into()).spawn(move || {
+            let weight = prompt_quota::scan_window(&projects, start, &mut cache.lock().unwrap_or_else(|e| e.into_inner()));
+            *out.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, weight));
+            waker.wake(Wake::Usage);
+        });
+        if spawned.is_ok() {
+            self.prompt.cost.requested = Some(key);
+            self.prompt.cost.scanning = true;
         }
     }
 
     /// Costo di un prompt di `tokens` token verso la destinazione; `None` se non si può stimare.
     pub(super) fn prompt_cost(&self, tokens: u64) -> Option<Cost> {
+        self.prompt_estimate(tokens)?.ok()
+    }
+
+    /// Stima o motivo per cui manca; `None` senza destinazione o senza testo.
+    fn prompt_estimate(&self, tokens: u64) -> Option<Result<Cost, NoEstimate>> {
         let dest = self.prompt.destination?;
-        if self.tabs.get(self.active)?.layout.focus != dest || tokens == 0 {
+        if tokens == 0 {
             return None;
         }
-        let agent = self.usage_target()?.agent;
-        let snap = self.usage.snapshot()?;
-        let api = || usage::claude_price(&snap.model).map(|p| Tariff::Api { rates: ApiRates::new(p.input, p.cache_read) });
-        let quota = |h: &QuotaHistory| {
-            h.estimate().map(|ratio| Tariff::Subscription { cache_read_ratio: cache_ratio(&snap.model), ratio })
+        Some(self.prompt_estimate_for(dest, tokens))
+    }
+
+    fn prompt_estimate_for(&self, dest: PaneId, tokens: u64) -> Result<Cost, NoEstimate> {
+        let focused = self.tabs.get(self.active).is_some_and(|t| t.layout.focus == dest);
+        let agent = focused.then(|| self.usage_target()).flatten().map(|t| t.agent);
+        let snap = self.usage.snapshot();
+        check_source(self.config.usage_bar, focused, agent.is_some(), snap.is_some())?;
+        let (Some(agent), Some(snap)) = (agent, snap) else { return Err(NoEstimate::UsageNotRead) };
+        let api = || {
+            usage::claude_price(&snap.model)
+                .map(|p| Tariff::Api { rates: ApiRates::new(p.input, p.cache_read) })
+                .ok_or(NoEstimate::UnknownPrice)
+        };
+        let quota = |plan: Plan| {
+            match self.prompt.cost.store.as_ref().and_then(|s| s.estimate(plan)) {
+                Some(ratio) => Ok(Tariff::Subscription { cache_read_ratio: prompt_quota::cache_ratio(&snap.model), ratio }),
+                None => {
+                    let limit = snap.primary.as_ref().map(|l| (l.used_percent, l.resets_at));
+                    Err(missing_ratio(plan, limit, usage::unix_now(), self.prompt.cost.scanning))
+                }
+            }
         };
         let tariff = match agent {
             usage::Agent::Claude if self.config.claude_plan_effective() == "api" => api(),
-            usage::Agent::Claude => quota(&self.prompt.cost.claude),
-            usage::Agent::Codex if self.config.codex_plan == "api" => None,
-            usage::Agent::Codex => quota(&self.prompt.cost.codex),
-            usage::Agent::Copilot => Some(Tariff::Premium { multiplier: 1.0 }),
+            usage::Agent::Claude => quota(Plan::Claude),
+            usage::Agent::Codex if self.config.codex_plan == "api" => Err(NoEstimate::ApiKey),
+            usage::Agent::Codex => quota(Plan::Codex),
+            usage::Agent::Copilot => Ok(Tariff::Premium { multiplier: 1.0 }),
             usage::Agent::OpenCode => match opencode_currency(&snap.model) {
                 Currency::ProviderTokens(provider) => {
-                    Some(Tariff::ProviderTokens { provider, cache_read_ratio: DEFAULT_CACHE_READ_RATIO })
+                    Ok(Tariff::ProviderTokens { provider, cache_read_ratio: DEFAULT_CACHE_READ_RATIO })
                 }
                 _ => api(),
             },
         }?;
-        estimate(&PromptLoad::new(tokens, snap.context_tokens), &tariff)
+        estimate(&PromptLoad::new(tokens, snap.context_tokens), &tariff).ok_or(NoEstimate::UnknownPrice)
     }
 
-    /// Testo del costo per la barra delle azioni, con lo speso della sessione se c'è un limite.
+    /// Testo del costo per la barra delle azioni (o il motivo per cui manca), con lo speso della
+    /// sessione se c'è un limite.
     pub(super) fn prompt_cost_label(&self, tokens: u64) -> Option<String> {
-        let cost = self.prompt_cost(tokens)?;
+        let cost = match self.prompt_estimate(tokens)? {
+            Ok(cost) => cost,
+            Err(why) => return Some(tr(why.text()).to_string()),
+        };
         let mut s = cost_text(&cost, lang());
         if cost.currency == Currency::FiveHourPercent
             && let Some(used) = self.usage.snapshot().and_then(|s| s.primary.map(|l| l.used_percent))
@@ -152,14 +241,16 @@ fn observe(last: &mut Option<Reading>, now: Reading) -> Option<QuotaSample> {
     (now.weight > prev.weight).then(|| QuotaSample::new(now.weight - prev.weight, now.percent - prev.percent))
 }
 
-fn cache_ratio(model: &str) -> f64 {
-    usage::claude_price(model).map_or(DEFAULT_CACHE_READ_RATIO, |p| ApiRates::new(p.input, p.cache_read).cache_read_ratio())
+/// Token della sessione in equivalenti di input, come quelli letti dai transcript.
+fn weight(s: &usage::Snapshot) -> f64 {
+    prompt_quota::weight(&s.model, s.input, s.cache_write, 0, s.cache_read, s.output)
 }
 
-/// Token della sessione in equivalenti di input, con i rapporti di prezzo del listino.
-fn weight(s: &usage::Snapshot) -> f64 {
-    let output = usage::claude_price(&s.model).filter(|p| p.input > 0.0).map_or(5.0, |p| p.output / p.input);
-    s.input as f64 + s.cache_write as f64 * 1.25 + s.cache_read as f64 * cache_ratio(&s.model) + s.output as f64 * output
+fn save(store: &RatioStore) {
+    if let Some(path) = prompt_quota::store_path() {
+        // Senza disco lo storico vale solo per questo avvio.
+        let _ = prompt_quota::save_to(&path, store);
+    }
 }
 
 /// Numero con al massimo tre cifre decimali, senza zeri in coda.

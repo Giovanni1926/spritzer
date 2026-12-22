@@ -147,9 +147,16 @@
 - Il costo stimato del prompt comprende la rilettura del contesto dalla cache: percentuale del
   limite di 5 ore con un abbonamento Claude Code o Codex, dollari con una chiave API, richieste
   premium per Copilot CLI, secondo il provider per opencode. Sta a destra nella barra delle azioni.
-  Con un abbonamento la stima compare dopo la prima variazione della percentuale osservata mentre
-  Spritzer è aperto, accanto alla percentuale già consumata; non c'è stima per Codex con chiave API
-  né quando il focus è su un pane diverso dalla destinazione, perché il consumo segue il focus.
+  Con un abbonamento Claude Code la stima compare subito, accanto alla percentuale già consumata:
+  si ricava dai transcript della finestra di 5 ore in corso e si affina con le variazioni della
+  percentuale osservate mentre Spritzer è aperto. Con Codex serve la prima variazione. Lo storico
+  resta fra un avvio e l'altro in `%LOCALAPPDATA%\spritzer\quota-ratio.json`.
+- Se la stima non c'è, al suo posto è scritto il motivo, per esempio destinazione senza focus (il
+  consumo segue il focus), limite di 5 ore non letto, barra del consumo spenta, finestra appena
+  iniziata, chiave API con Codex.
+- Limite noto: il consumo fatto fuori da Claude Code su questo computer (altri client, web, altri
+  computer) alza la percentuale senza comparire nei transcript, quindi la stima può risultare più
+  alta del vero.
 - I limiti di costo per workspace (costo massimo per prompt e per sessione, nella moneta
   dell'agente) stanno in `layout.json`. Quando il costo stimato supera il limite la finestra avvisa
   e blocca l'invio, salvo «Invia comunque» confermato; la barra del costo di sessione si aggiorna

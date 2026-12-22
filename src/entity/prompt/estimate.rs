@@ -147,7 +147,7 @@ impl ApiRates {
 
 /// Una coppia dello storico: token consumati fra due letture della percentuale del limite e
 /// variazione della percentuale fra le stesse due letture.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct QuotaSample {
     /// Token consumati (in equivalenti di input) fra due letture del limite.
     pub tokens: f64,

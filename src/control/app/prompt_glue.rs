@@ -276,6 +276,8 @@ impl App {
                 }
             } else {
                 self.prompt.pending_version = None;
+                // Il focus può essere cambiato: la barra scrive la stima o il motivo per cui manca.
+                self.prompt_refresh();
             }
         }
     }
