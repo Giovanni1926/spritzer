@@ -27,6 +27,7 @@ mod preview;
 mod prompt_attach;
 mod prompt_card;
 mod prompt_file;
+mod prompt_destination;
 mod prompt_multi;
 mod prompt_queue;
 mod prompt_library;
@@ -45,6 +46,7 @@ mod unsaved;
 pub use symbol_link::SymbolClick;
 pub use prompt_view::{FileLink, FIXED_TRANSFORM, LintRef, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 pub use prompt_view::FileTag as PromptFileTag;
+pub use prompt_destination::BarShown;
 pub use prompt_multi::{MultiAction, MultiLine, MultiRow, MultiShown};
 pub use prompt_queue::{QueueAction, QueueShown};
 pub use prompt_library::LibraryOp;
@@ -3958,6 +3960,17 @@ impl Explorer {
 
     /// Etichetta della destinazione e possibilità di inviare nella vista del prompt.
     /// True se qualche vista è cambiata.
+    /// Barra della destinazione (#184); true se è cambiata.
+    pub fn set_prompt_bar(&mut self, shown: Option<BarShown>) -> bool {
+        let mut changed = false;
+        self.each_prompt_editor_mut(|e| {
+            if let Some(p) = e.prompt.as_deref_mut() {
+                changed |= p.bar.set(shown.clone());
+            }
+        });
+        changed
+    }
+
     pub fn set_prompt_destination(&mut self, label: Option<String>, can_send: bool) -> bool {
         let mut changed = false;
         self.each_prompt_editor_mut(|e| {

@@ -39,6 +39,15 @@ const IDLE: Duration = Duration::from_secs(5);
 struct State {
     targets: HashMap<u64, Target>,
     snaps: HashMap<u64, SessionFacts>,
+    identities: HashMap<u64, Identity>,
+}
+
+/// Modello e identificativo della sessione di un pane (#184): vuoti se non noti. Il modello si
+/// conosce solo con Claude Code.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Identity {
+    pub model: String,
+    pub session: String,
 }
 
 struct Hub {
@@ -70,6 +79,7 @@ pub fn watch(pane_id: u64, target: Target) {
     if s.targets.get(&pane_id) != Some(&target) {
         s.targets.insert(pane_id, target);
         s.snaps.remove(&pane_id);
+        s.identities.remove(&pane_id);
         hub().cv.notify_all();
     }
 }
@@ -78,6 +88,7 @@ pub fn unwatch(pane_id: u64) {
     let mut s = lock();
     s.targets.remove(&pane_id);
     s.snaps.remove(&pane_id);
+    s.identities.remove(&pane_id);
     hub().cv.notify_all();
 }
 
@@ -90,6 +101,32 @@ pub fn snapshot(pane_id: u64) -> Option<SessionFacts> {
 /// Ora dell'ultima risposta del pane, senza copiare tutti i fatti.
 pub fn last_response_at(pane_id: u64) -> Option<i64> {
     lock().snaps.get(&pane_id)?.last_response_at
+}
+
+/// Modello e sessione del pane, dalla memoria del thread di lettura.
+pub fn identity(pane_id: u64) -> Identity {
+    lock().identities.get(&pane_id).cloned().unwrap_or_default()
+}
+
+/// Token di contesto del pane, senza copiare tutti i fatti.
+pub fn context_tokens(pane_id: u64) -> Option<u64> {
+    lock().snaps.get(&pane_id)?.context_tokens
+}
+
+/// Identificativo della sessione dal percorso del transcript: nome del file (Claude Code),
+/// uuid in coda al rollout (Codex), cartella di `events.jsonl` (Copilot).
+fn session_id(agent: Agent, path: &std::path::Path) -> String {
+    let part = match agent {
+        Agent::Copilot => path.parent().and_then(|p| p.file_name()),
+        _ => path.file_stem(),
+    };
+    let name = part.and_then(|n| n.to_str()).unwrap_or_default();
+    match agent {
+        Agent::Codex if name.starts_with("rollout-") => {
+            name.len().checked_sub(36).and_then(|i| name.get(i..)).unwrap_or(name).to_string()
+        }
+        _ => name.to_string(),
+    }
 }
 
 fn resolve_claude(target: &Target) -> Option<PathBuf> {
@@ -220,6 +257,16 @@ impl PaneReader {
         }
     }
 
+    fn identity(&self) -> Identity {
+        let Some(agent) = self.agent else { return Identity::default() };
+        let session = match agent {
+            Agent::OpenCode => self.opencode_session.clone().unwrap_or_default(),
+            _ => self.path.as_deref().map(|p| session_id(agent, p)).unwrap_or_default(),
+        };
+        let model = if agent == Agent::Claude { self.claude.model().to_string() } else { String::new() };
+        Identity { model, session }
+    }
+
     fn facts(&self) -> SessionFacts {
         match self.agent {
             Some(Agent::Codex) => self.codex.facts().clone(),
@@ -264,6 +311,11 @@ fn worker(waker: Waker) {
                 if !s.targets.contains_key(&id) {
                     continue;
                 }
+                let identity = readers.get(&id).map(PaneReader::identity).unwrap_or_default();
+                if s.identities.get(&id) != Some(&identity) {
+                    woke |= s.identities.contains_key(&id) || identity != Identity::default();
+                    s.identities.insert(id, identity);
+                }
                 // I fatti si copiano solo quando cambiano (o quando il pane non ne ha ancora):
                 // una sessione lunga ha migliaia di letture e il giro è ogni secondo.
                 if !changed && s.snaps.contains_key(&id) {
@@ -295,3 +347,19 @@ fn worker(waker: Waker) {
 
 pub(crate) mod reply;
 pub use reply::{read_transcript, reply_agent, ReplyReader};
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn session_id_comes_from_the_transcript_path() {
+        let id = "0199f3a2-7b1c-7d40-9a11-2f3c4d5e6f70";
+        assert_eq!(session_id(Agent::Claude, Path::new(&format!("p/{id}.jsonl"))), id);
+        let rollout = format!("p/rollout-2026-12-22T10-00-00-{id}.jsonl");
+        assert_eq!(session_id(Agent::Codex, Path::new(&rollout)), id);
+        assert_eq!(session_id(Agent::Codex, Path::new("p/rollout-abc.jsonl")), "rollout-abc");
+        assert_eq!(session_id(Agent::Copilot, Path::new("p/sess-1/events.jsonl")), "sess-1");
+    }
+}
