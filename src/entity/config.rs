@@ -14,6 +14,8 @@ use crate::entity::text::encoding::Encoding;
 pub const DEFAULT_EDITOR_FRAC: f32 = 0.45;
 /// Larghezza predefinita della colonna di sinistra (DIP).
 pub const DEFAULT_SIDEBAR_W: f32 = 230.0;
+/// Righe minime per proporre la finestra del prompt su un incolla lungo (predefinita).
+pub const DEFAULT_PASTE_PROPOSAL_LINES: usize = 20;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -52,6 +54,11 @@ pub struct Config {
     /// Cosa invia `Shift+Invio` nel terminale ([`ShiftEnter`]). Assente dal file se `auto`.
     #[serde(default, skip_serializing_if = "ShiftEnter::is_default")]
     pub shift_enter: ShiftEnter,
+    /// Proposta di aprire nella finestra del prompt un incolla lungo in un pane agente (#139).
+    #[serde(default = "yes")]
+    pub paste_proposal: bool,
+    /// Righe minime di un incolla in un pane agente perché scatti la proposta (#139).
+    pub paste_proposal_lines: usize,
     /// Barra del consumo (Claude Code / Codex) sopra la barra di stato.
     #[serde(default = "yes")]
     pub usage_bar: bool,
@@ -225,6 +232,8 @@ impl Default for Config {
             sound_only_unfocused: false,
             scrollback: 5000,
             shift_enter: ShiftEnter::Auto,
+            paste_proposal: true,
+            paste_proposal_lines: DEFAULT_PASTE_PROPOSAL_LINES,
             usage_bar: true,
             update_check: true,
             hints: true,
@@ -277,7 +286,20 @@ pub fn path() -> Option<PathBuf> {
     Some(PathBuf::from(base).join("spritzer").join("config.toml"))
 }
 
+/// Numero di righe di un testo incollato (un a capo finale non aggiunge una riga).
+pub fn paste_line_count(text: &str) -> usize {
+    text.lines().count()
+}
+
 impl Config {
+    /// Vero se un incolla in `is_agent` deve chiedere prima di inviarlo: proposta attiva,
+    /// pane agente e almeno `paste_proposal_lines` righe (minimo 1).
+    pub fn proposes_paste(&self, is_agent: bool, text: &str) -> bool {
+        is_agent
+            && self.paste_proposal
+            && paste_line_count(text) >= self.paste_proposal_lines.max(1)
+    }
+
     /// «Mostra di nuovo i suggerimenti»: svuota l'elenco dei suggerimenti già visti.
     pub fn reset_hints_seen(&mut self) {
         self.hints_seen.clear();
@@ -553,5 +575,38 @@ mod tests {
         assert!(!toml::to_string(&Config::default()).unwrap().contains("shift_enter"));
         let s = toml::to_string(&c).unwrap();
         assert_eq!(toml::from_str::<Config>(&s).unwrap(), c);
+    }
+
+    #[test]
+    fn paste_proposal_threshold_and_toggle() {
+        let c = Config::default();
+        assert!(c.paste_proposal);
+        assert_eq!(c.paste_proposal_lines, DEFAULT_PASTE_PROPOSAL_LINES);
+        let lines = |n: usize| vec!["riga"; n].join("\n");
+        // Soglia predefinita: 19 righe no, 20 sì, solo nei pane agente.
+        assert!(!c.proposes_paste(true, &lines(19)));
+        assert!(c.proposes_paste(true, &lines(20)));
+        assert!(c.proposes_paste(true, &lines(200)));
+        assert!(!c.proposes_paste(false, &lines(200)));
+        // Proposta spenta.
+        let off: Config = toml::from_str("paste_proposal = false\n").unwrap();
+        assert!(!off.paste_proposal);
+        assert!(!off.proposes_paste(true, &lines(20)));
+        // Soglia personalizzata e minore di 1 = ogni incolla non vuoto.
+        let custom: Config = toml::from_str("paste_proposal_lines = 5\n").unwrap();
+        assert!(custom.proposes_paste(true, &lines(5)));
+        assert!(!custom.proposes_paste(true, &lines(4)));
+        let zero: Config = toml::from_str("paste_proposal_lines = 0\n").unwrap();
+        assert!(zero.proposes_paste(true, "una riga"));
+        assert!(!zero.proposes_paste(true, ""));
+        // CRLF e a capo finale non contano righe in più.
+        assert_eq!(paste_line_count("a\r\nb\r\n"), 2);
+        assert!(!c.proposes_paste(true, &"a\r\n".repeat(19)));
+        assert!(c.proposes_paste(true, &"a\r\n".repeat(20)));
+        // Roundtrip nel file.
+        let s = toml::to_string_pretty(&Config::default()).unwrap();
+        assert!(s.contains("paste_proposal = true"));
+        assert!(s.contains("paste_proposal_lines = 20"));
+        assert_eq!(toml::from_str::<Config>(&s).unwrap(), Config::default());
     }
 }

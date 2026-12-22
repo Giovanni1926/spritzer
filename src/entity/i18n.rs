@@ -537,6 +537,11 @@ static EN: &[(&str, &str)] = &[
     ("Errori di console e rete", "Console and network errors"),
     ("Chiudi il browser", "Close the browser"),
     ("Chiudi il pannello degli errori", "Close the error panel"),
+    // Proposta all'incolla lungo in un pane agente (#139, src/control/app/paste_glue.rs).
+    ("Apri nella finestra", "Open in window"),
+    ("Incolla com'è", "Paste as is"),
+    ("Incolla lungo ({} righe):", "Long paste ({} lines):"),
+    ("la finestra del prompt non è ancora disponibile", "the prompt window is not available yet"),
     // Pannello errori del browser.
     ("Nessun errore di console o di rete catturato.", "No console or network errors captured."),
     ("↑↓ scorri · Esc chiudi · Invio inoltra all'agente", "↑↓ scroll · Esc closes · Enter sends to the agent"),
@@ -1960,6 +1965,15 @@ mod tests {
         assert_eq!(Lang::from_id("EN"), Lang::En);
         assert_eq!(Lang::from_id(""), Lang::It);
         assert_eq!((Lang::It.label(), Lang::En.label()), ("Italiano", "English"));
+    }
+
+    #[test]
+    fn paste_proposal_is_translated_in_english() {
+        assert_eq!(t(Lang::En, "Apri nella finestra"), "Open in window");
+        assert_eq!(t(Lang::En, "Incolla com'è"), "Paste as is");
+        assert_eq!(fill_lang(Lang::En, "Incolla lungo ({} righe):", &["20"]), "Long paste (20 lines):");
+        assert_eq!(t(Lang::En, "la finestra del prompt non è ancora disponibile"), "the prompt window is not available yet");
+        assert_eq!(t(Lang::It, "Apri nella finestra"), "Apri nella finestra");
     }
 
     #[test]

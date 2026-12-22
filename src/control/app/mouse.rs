@@ -275,8 +275,12 @@ impl App {
         }
     }
 
-    /// Indicatori della barra di stato: aggiornamento, indici, coda degli invii.
+    /// Indicatori della barra di stato: proposta all'incolla lungo, aggiornamento, indici, coda
+    /// degli invii.
     fn left_down_badge(&mut self, x: f32, y: f32) -> bool {
+        if self.settings.is_none() && self.paste_proposal_click(x, y) {
+            return true;
+        }
         if self.settings.is_none() && self.update_badge().is_some_and(|(r, _)| r.contains(x, y)) {
             self.update_click();
             return true;
@@ -903,7 +907,8 @@ impl App {
             return CursorKind::Hand;
         }
         if self.settings.is_none()
-            && (self.update_badge().is_some_and(|(r, _)| r.contains(x, y))
+            && (self.paste_proposal_hit(x, y)
+                || self.update_badge().is_some_and(|(r, _)| r.contains(x, y))
                 || self.upload_rect().is_some_and(|(r, s)| (s.finished || x >= r.x + r.w - drop_glue::CLEAR_W) && r.contains(x, y))
                 || self.index_badge_hit(x, y))
         {
