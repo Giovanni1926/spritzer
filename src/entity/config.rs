@@ -73,6 +73,10 @@ pub struct Config {
     pub hints_seen: Vec<String>,
     /// Riga di comando della shell. Vuota = `pwsh.exe` se è nel PATH, altrimenti `powershell.exe`.
     pub shell_command: String,
+    /// Marcature OSC 133 nelle shell avviate (comando, output e codice di uscita). Vale per le
+    /// shell nuove; si spegne dalle impostazioni.
+    #[serde(default = "yes")]
+    pub shell_integration: bool,
     /// Comando per le shell "Claude Code" (riga eseguita con cmd /c: vanno bene gli shim npm).
     pub claude_command: String,
     /// Comando per le shell "Codex".
@@ -239,6 +243,7 @@ impl Default for Config {
             hints: true,
             hints_seen: Vec::new(),
             shell_command: String::new(),
+            shell_integration: true,
             claude_command: "claude".into(),
             codex_command: "codex".into(),
             opencode_command: "opencode".into(),
@@ -365,7 +370,7 @@ mod tests {
     #[test]
     fn defaults_work_without_configuring() {
         let c = Config::default();
-        assert!(c.explorer && c.usage_bar && c.hints && c.update_check);
+        assert!(c.explorer && c.usage_bar && c.hints && c.update_check && c.shell_integration);
         assert!(c.shell_command.is_empty(), "vuota = pwsh o powershell trovati da soli");
         assert_eq!((c.claude_command.as_str(), c.codex_command.as_str()), ("claude", "codex"));
         assert_eq!((c.opencode_command.as_str(), c.copilot_command.as_str()), ("opencode", "copilot"));

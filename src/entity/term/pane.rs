@@ -5,9 +5,9 @@
 
 use libghostty_vt::error::Error as VtError;
 use libghostty_vt::render::{CellIterator, CursorVisualStyle, Dirty, RowIterator};
-use libghostty_vt::screen::{CellWide, GridRef, TrackedGridRef};
+use libghostty_vt::screen::{CellSemanticContent, CellWide, GridRef, TrackedGridRef};
 use super::copy::{self, Motion};
-use super::osc::{OscScanner, Report};
+use super::osc::{OscScanner, PromptMarker, Report};
 use libghostty_vt::fmt::Format;
 use libghostty_vt::selection::gesture::{Autoscroll, AutoscrollTickEvent, DragEvent, Gesture, Geometry, PressEvent, ReleaseEvent};
 use libghostty_vt::selection::{FormatOptions, Selection};
@@ -66,6 +66,26 @@ pub struct LinkHit {
     pub kind: LinkKind,
 }
 
+/// Comando eseguito in un pane, con le righe del suo output e il codice di uscita (OSC 133).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PaneCommand {
+    pub command: String,
+    pub output: Vec<String>,
+    /// Codice di uscita dalla marcatura D; `None` senza marcature o senza codice.
+    pub exit_code: Option<i32>,
+}
+
+/// Oltre questo numero di comandi registrati si scartano i più vecchi.
+const MAX_COMMANDS: usize = 500;
+
+/// Testo di una riga del terminale diviso per tipo di cella (OSC 133).
+#[derive(Default)]
+struct RowSem {
+    input: String,
+    output: String,
+    prompt: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CursorInfo {
     pub x: u16,
@@ -118,6 +138,12 @@ pub struct VtPane {
     copy: Option<CopyState>,
     /// Cursore del copy mode nel viewport, se visibile.
     pub copy_cursor: Option<(u16, u16)>,
+    /// Comandi terminati con OSC 133, dal più vecchio.
+    commands: Vec<PaneCommand>,
+    /// È arrivata la marcatura C e il comando non è ancora terminato (D).
+    command_running: bool,
+    /// Il pane ha ricevuto almeno una marcatura OSC 133: niente ripiego sulla riga del prompt.
+    saw_osc133: bool,
 }
 
 /// Stato del copy mode. I riferimenti sono "tracciati": seguono il contenuto quando
@@ -190,6 +216,9 @@ impl VtPane {
             sel_color: RgbColor { r: 0x45, g: 0x47, b: 0x5a },
             copy: None,
             copy_cursor: None,
+            commands: Vec::new(),
+            command_running: false,
+            saw_osc133: false,
         })
     }
 
@@ -240,6 +269,26 @@ impl VtPane {
         let split = buf.len() - keep;
         self.term.vt_write(&buf[..split]);
         self.pending_tail = buf[split..].to_vec();
+        for r in &reports {
+            if let Report::PromptMarker(m) = r {
+                self.saw_osc133 = true;
+                match m {
+                    PromptMarker::CommandExecuted => self.command_running = true,
+                    PromptMarker::CommandFinished(code) => {
+                        if self.command_running
+                            && let Some((command, output)) = self.last_semantic_command()
+                        {
+                            self.commands.push(PaneCommand { command, output, exit_code: *code });
+                            if self.commands.len() > MAX_COMMANDS {
+                                self.commands.remove(0);
+                            }
+                        }
+                        self.command_running = false;
+                    }
+                    PromptMarker::PromptStart | PromptMarker::CommandStart => {}
+                }
+            }
+        }
 
         let res = FeedResult {
             replies: std::mem::take(&mut *self.replies.borrow_mut()),
@@ -317,6 +366,102 @@ impl VtPane {
             line.truncate(line.trim_end().len());
             out.push(line);
         }
+        out
+    }
+
+    /// Elenco dei comandi eseguiti nel pane, dal più vecchio. Con le marcature OSC 133
+    /// comprende testo, righe di output e codice di uscita; senza marcature (integrazione spenta
+    /// o shell non riconosciuta) ricava i comandi dalle righe del prompt `PS …>`, senza codice.
+    pub fn commands(&self) -> Vec<PaneCommand> {
+        if self.saw_osc133 {
+            self.commands.clone()
+        } else {
+            self.fallback_commands()
+        }
+    }
+
+    /// Ultimo comando con OSC 133: cerca l'ultima riga con celle di input (marcate B..C) e
+    /// l'output nelle righe successive (celle Output, fermandosi al prompt nuovo). Si parte dal
+    /// fondo dello schermo, così le righe lette sono solo quelle dell'ultimo comando e non tutto
+    /// lo scrollback.
+    fn last_semantic_command(&self) -> Option<(String, Vec<String>)> {
+        let total = self.term.total_rows().unwrap_or(self.rows as usize);
+        let end = (0..total).rev().find(|&y| !self.semantic_row(y as u32).input.trim().is_empty())?;
+        let mut start = end;
+        while start > 0 && !self.semantic_row(start as u32 - 1).input.trim().is_empty() {
+            start -= 1;
+        }
+        let command = (start..=end)
+            .map(|y| self.semantic_row(y as u32).input.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if command.is_empty() {
+            return None;
+        }
+        let mut output = Vec::new();
+        for y in end + 1..total {
+            let row = self.semantic_row(y as u32);
+            // Il prompt della riga dopo (già arrivato nello stesso blocco della D) chiude l'output.
+            if row.prompt && (!row.input.trim().is_empty() || row.output.trim().is_empty()) {
+                break;
+            }
+            if !row.input.trim().is_empty() {
+                break;
+            }
+            output.push(row.output.trim_end().to_string());
+        }
+        while output.last().is_some_and(|l| l.is_empty()) {
+            output.pop();
+        }
+        Some((command, output))
+    }
+
+    /// Testo di una riga dello schermo diviso per tipo di cella (OSC 133).
+    fn semantic_row(&self, y: u32) -> RowSem {
+        let mut row = RowSem::default();
+        for x in 0..self.cols {
+            let Ok(gref) = self.term.grid_ref(Point::Screen(PointCoordinate { x, y })) else { break };
+            let Ok(cell) = gref.cell() else { break };
+            if matches!(cell.wide(), Ok(CellWide::SpacerTail | CellWide::SpacerHead)) {
+                continue;
+            }
+            let c = cell.codepoint().ok().and_then(char::from_u32).filter(|c| *c != '\0').unwrap_or(' ');
+            match cell.semantic_content().unwrap_or(CellSemanticContent::Output) {
+                CellSemanticContent::Input => row.input.push(c),
+                CellSemanticContent::Prompt => row.prompt = true,
+                CellSemanticContent::Output => row.output.push(c),
+            }
+        }
+        row
+    }
+
+    /// Ripiego senza marcature: comandi dalla riga del prompt PowerShell (`PS C:\…> comando`) e
+    /// output nelle righe fino al prompt successivo, senza codice di uscita.
+    fn fallback_commands(&self) -> Vec<PaneCommand> {
+        let mut out = Vec::new();
+        let mut current: Option<PaneCommand> = None;
+        let flush = |c: Option<PaneCommand>, out: &mut Vec<PaneCommand>| {
+            if let Some(mut c) = c {
+                while c.output.last().is_some_and(|l| l.is_empty()) {
+                    c.output.pop();
+                }
+                if !c.command.is_empty() {
+                    out.push(c);
+                }
+            }
+        };
+        for line in self.screen_rows() {
+            if let Some(cmd) = ps_prompt_command(&line) {
+                flush(current.take(), &mut out);
+                if !cmd.is_empty() {
+                    current = Some(PaneCommand { command: cmd.to_string(), output: Vec::new(), exit_code: None });
+                }
+            } else if let Some(c) = current.as_mut() {
+                c.output.push(line);
+            }
+        }
+        flush(current, &mut out);
         out
     }
 
@@ -1101,6 +1246,17 @@ impl SpanBuilder {
     }
 }
 
+/// Riga del prompt PowerShell predefinito (`PS C:\percorso> comando`): restituisce il testo
+/// dopo `>` (vuoto se il prompt non ha ancora un comando). `None` se la riga non è un prompt.
+fn ps_prompt_command(line: &str) -> Option<&str> {
+    let s = line.trim_start();
+    if !s.starts_with("PS ") {
+        return None;
+    }
+    let gt = s.find('>')?;
+    Some(s[gt + 1..].trim())
+}
+
 /// ConPTY chiede `CSI ?9001 h/l` (win32-input-mode). Li rimuoviamo e inviamo VT standard,
 /// che ConPTY accetta comunque. Restituisce quanti byte finali vanno trattenuti
 /// perché potrebbero essere l'inizio di una sequenza spezzata.
@@ -1210,6 +1366,45 @@ mod tests {
         assert!(r.title_changed);
         assert_eq!(p.title, "hello");
         assert_eq!(r.reports, [Report::Cwd("C:\\work".into())]);
+    }
+
+    #[test]
+    fn records_commands_with_output_and_exit_code() {
+        let mut p = VtPane::new(40, 8, 100).unwrap();
+        p.feed(b"\x1b]133;A\x07PS C:\\x> \x1b]133;B\x07cargo test sql::\r\n\x1b]133;C\x07running 0 tests\r\nerror: test failed\r\n\x1b]133;D;101\x07");
+        p.feed(b"\x1b]133;A\x07PS C:\\x> \x1b]133;B\x07git status\r\n\x1b]133;C\x07clean\r\n\x1b]133;D;0\x07");
+        let cmds = p.commands();
+        assert_eq!(cmds.len(), 2, "{cmds:?}");
+        assert_eq!(cmds[0].command, "cargo test sql::");
+        assert_eq!(cmds[0].output, ["running 0 tests", "error: test failed"]);
+        assert_eq!(cmds[0].exit_code, Some(101));
+        assert_eq!(cmds[1].command, "git status");
+        assert_eq!(cmds[1].output, ["clean"]);
+        assert_eq!(cmds[1].exit_code, Some(0));
+    }
+
+    #[test]
+    fn command_without_c_marker_is_not_recorded() {
+        let mut p = VtPane::new(40, 4, 0).unwrap();
+        p.feed(b"\x1b]133;A\x07PS C:\\x> \x1b]133;B\x07echo hi\r\n\x1b]133;D;0\x07");
+        assert!(p.commands().is_empty());
+    }
+
+    #[test]
+    fn without_markers_commands_fall_back_to_prompt_rows() {
+        let mut p = VtPane::new(40, 8, 100).unwrap();
+        p.feed(b"PS C:\\work> git status\r\nclean\r\nPS C:\\work> Get-Item nonesiste\r\nboom\r\nPS C:\\work> ");
+        let cmds = p.commands();
+        assert_eq!(cmds.len(), 2, "{cmds:?}");
+        assert_eq!(cmds[0].command, "git status");
+        assert_eq!(cmds[0].output, ["clean"]);
+        assert_eq!(cmds[0].exit_code, None);
+        assert_eq!(cmds[1].command, "Get-Item nonesiste");
+        assert_eq!(cmds[1].output, ["boom"]);
+        assert_eq!(cmds[1].exit_code, None);
+        assert_eq!(ps_prompt_command("PS C:\\work> echo hi"), Some("echo hi"));
+        assert_eq!(ps_prompt_command("PS C:\\work>"), Some(""));
+        assert_eq!(ps_prompt_command("output random> x"), None);
     }
 
     #[test]

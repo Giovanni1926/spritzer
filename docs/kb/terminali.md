@@ -21,6 +21,22 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
 - Un programma che esce con un errore entro 5 s dall'avvio (es. `claude` installato male) lascia
   nel pane il codice di uscita e le ultime righe scritte, invece di sparire.
 
+## Marcature dei comandi
+
+- Le shell avviate da Spritzer (PowerShell 7, Windows PowerShell e Git Bash) mandano le marcature
+  OSC 133: il pane sa quali comandi sono stati eseguiti, quali righe sono il loro output e con
+  che codice di uscita sono finiti (un cmdlet PowerShell fallito vale 1, un comando esterno dà il
+  suo codice). Le altre shell (WSL, SSH, Linux sandbox, agenti) no.
+- L'aspetto del prompt non cambia: le marcature sono invisibili. Se il prompt manda già le proprie
+  marcature (oh-my-posh) si usano quelle, senza doppioni.
+- Per Git Bash lo script dell'integrazione è in `%LOCALAPPDATA%\spritzer\shell-integration.bash`
+  e la shell parte con `--init-file` al posto di `--login` (i profili di sistema e utente li legge
+  lo script).
+- Senza marcature (integrazione spenta o shell non riconosciuta) i comandi si riconoscono dalla
+  riga `PS C:\…>`, senza codice di uscita.
+- Si spegne in Generali › Terminali e finestre › «Marcature dei comandi (OSC 133)»
+  (`shell_integration` in `config.toml`, attiva di default); vale per le shell nuove.
+
 ## Pane
 
 - Split verticale e orizzontale; il pane nuovo parte nella cartella del pane attivo.
