@@ -55,6 +55,17 @@ comprimibili. Si aggiorna ogni 5 s quando è aperta.
 - Tooltip sul titolo: titolo intero (e originale se rinominata), agente, ultima attività.
 - Rinomina e gruppi si salvano in `%APPDATA%\spritzer\sessions.json`.
 
+## Fatti della sessione
+
+Per la finestra del prompt Spritzer legge, in sola lettura, ciò che la sessione di destinazione
+ha già letto e modificato: file e intervalli di righe, file modificati, comandi di shell che
+leggono file, compattazioni, contesto e ora dell'ultima risposta.
+
+- In GitHub Copilot CLI i fatti vengono da `events.jsonl` della sessione
+  (`COPILOT_HOME\session-state\<id>\events.jsonl`): strumenti `view`, `edit`, `create`,
+  `apply_patch`, `str_replace_editor`, `bash` e `powershell`, con il contesto dall'ultimo
+  `session.usage_record`. Il file non viene modificato.
+
 ## Variabili d'ambiente («$env»)
 
 Variabili passate solo ai pane degli agenti (anche quelli ripresi), mai alle shell né alla Linux
