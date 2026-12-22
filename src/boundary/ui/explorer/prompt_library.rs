@@ -130,6 +130,21 @@ impl LibraryView {
         self.open
     }
 
+    /// Apre la scheda «Libreria» (#204): se era chiusa chiede l'elenco del workspace.
+    pub(super) fn activate(&mut self) -> Option<PromptOut> {
+        self.focus = true;
+        if self.open {
+            return None;
+        }
+        self.open = true;
+        Some(PromptOut::Library(LibraryOp::Open))
+    }
+
+    /// Toglie il fuoco alla libreria senza chiuderla (es. vista temporanea aperta sopra).
+    pub(super) fn blur(&mut self) {
+        self.focus = false;
+    }
+
     pub(super) fn has_focus(&self) -> bool {
         self.open && self.focus
     }

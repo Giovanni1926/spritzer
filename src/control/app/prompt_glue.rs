@@ -370,13 +370,66 @@ impl App {
         true
     }
 
-    /// Apre il menu «⋯» dell'intestazione del «Prima» con le azioni che non stanno come pulsanti.
+    /// Apre il menu «⋯» della barra delle azioni con i pulsanti che non ci sono stati e le voci
+    /// fisse (Incolla senza inviare, Inserisci i consigli come checklist, Confronta
+    /// destinazioni, Statistiche).
     fn open_prompt_header_menu(&mut self, actions: Vec<HeaderAction>, x: f32, y: f32) {
-        let items: Vec<MenuItem> = actions.into_iter().map(|a| MenuItem::new(a.menu_id(), a.label())).collect();
+        let mut overflow: Vec<HeaderAction> = Vec::new();
+        let mut fixed: Vec<HeaderAction> = Vec::new();
+        for a in actions {
+            if a.is_fixed_menu() {
+                if !fixed.contains(&a) {
+                    fixed.push(a);
+                }
+            } else if !overflow.contains(&a) {
+                overflow.push(a);
+            }
+        }
+        let mut items: Vec<MenuItem> = Vec::new();
+        for a in overflow {
+            items.push(self.prompt_menu_item(a));
+        }
+        if !items.is_empty() && !fixed.is_empty() {
+            items.push(MenuItem::separator());
+        }
+        for a in fixed {
+            if a == HeaderAction::CompareDestinations && !items.is_empty() && !items.last().is_some_and(|it| it.separator) {
+                items.push(MenuItem::separator());
+            }
+            items.push(self.prompt_menu_item(a));
+        }
         if items.is_empty() {
             return;
         }
         self.open_menu(Menu { items }, MenuCtx::PromptActions, x, y);
+    }
+
+    /// Voce del menu «⋯» per l'azione `a`, spenta quando in questo momento non ha effetto.
+    fn prompt_menu_item(&mut self, a: HeaderAction) -> MenuItem {
+        let mut item = MenuItem::new(a.menu_id(), a.label());
+        if a == HeaderAction::Copy
+            && let Some(key) = self.keymap.shortcut(crate::entity::keymap::Action::PromptCopy)
+        {
+            item = item.shortcut(&key);
+        }
+        if a == HeaderAction::SaveFile {
+            item = item.shortcut("Ctrl+S");
+        }
+        let enabled = match a {
+            HeaderAction::PasteWithoutSend => self.prompt.destination.is_some() && !self.prompt.multi.selecting(),
+            HeaderAction::CompareDestinations => self.prompt_compare_available(),
+            HeaderAction::Copy => self.explorer.prompt_snapshot().is_some_and(|s| !s.after.is_empty()),
+            HeaderAction::DiscardDraft => self.explorer.prompt_snapshot().is_some_and(|s| !s.text.trim().is_empty()),
+            HeaderAction::SaveFile | HeaderAction::CloseFile => self.prompt.file.is_some(),
+            HeaderAction::SplitSteps
+            | HeaderAction::Library
+            | HeaderAction::Stats
+            | HeaderAction::InsertChecklist => true,
+        };
+        if !enabled {
+            item = item.disabled();
+        }
+        item
     }
 
     /// Apre il menu delle destinazioni (pane agente della tab con il loro stato), dalla barra e
@@ -463,6 +516,7 @@ impl App {
                 PromptOut::MuteRule(rule) => self.prompt_lint_mute(rule),
                 PromptOut::Multi(action) => self.prompt_multi_action(action),
                 PromptOut::Compare(action) => self.prompt_compare_action(action),
+                PromptOut::OpenCompare => self.prompt_compare_open(),
                 PromptOut::Microplan(action) => self.prompt_microplan_action(action),
                 PromptOut::HeaderMenu(actions, x, y) => self.open_prompt_header_menu(actions, x, y),
                 PromptOut::Stats(action) => self.prompt_stats_action(action),

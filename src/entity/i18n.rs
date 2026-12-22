@@ -2458,6 +2458,20 @@ static EN: &[(&str, &str)] = &[
     ("Ripristina predefiniti", "Restore defaults"),
     ("Esc chiude", "Esc closes"),
     ("serve un numero non negativo o vuoto", "a non-negative number or empty is required"),
+    // Finestra del prompt: testo largo e pannello a schede (#204).
+    ("Scrivi", "Write"),
+    ("Revisione", "Review"),
+    ("{} da decidere", "{} to decide"),
+    ("Pronto", "Ready"),
+    ("Inserisci i consigli come checklist", "Insert suggestions as checklist"),
+    ("Quello che riceve l'agente", "What the agent receives"),
+    ("Le modifiche fatte da Spritzer si annullano una per una.", "Changes made by Spritzer can be undone one by one."),
+    ("Affianca", "Pin beside"),
+    ("Sgancia", "Unpin"),
+    ("Porta alla prima cosa da decidere", "Go to the first item to decide"),
+    ("Tutto pronto da inviare", "Everything is ready to send"),
+    ("Fissa il «Dopo» come terza colonna", "Pin “After” as a third column"),
+    ("Riporta il «Dopo» a scheda", "Unpin “After” back to a tab"),
 ];
 
 #[cfg(test)]
