@@ -4,6 +4,23 @@ Il menu «Strumenti» della finestra del prompt raccoglie le analisi sul testo d
 all'agente. La finestra non ha una scorciatoia: si apre dal menu Strumenti, dal menu
 dell'intestazione del pane agente e dalla proposta all'incolla lungo.
 
+## Scadenza della cache e nota di passaggio
+
+La finestra mostra quanto manca alla scadenza della cache della sessione di destinazione:
+
+- per Claude Code la cache dura un'ora dall'ultima risposta: prima della scadenza dice quanti
+  minuti mancano, dopo dice da quanto è scaduta;
+- per gli altri agenti (Codex, opencode, GitHub Copilot CLI) non compare nessun timer, perché la
+  durata della cache non è documentata.
+
+Il suggerimento «Invia in una sessione nuova» compare quando il prompt non tocca nessuno dei file
+della sessione e il contesto è già grande (almeno 100.000 token). Con la cache scaduta compare
+anche sotto quella soglia, perché il contesto verrebbe comunque riscritto.
+
+Vicino alla compattazione automatica la finestra propone una nota di passaggio da mandare in una
+sessione nuova, con il pulsante «Copia». La nota elenca i file modificati, i comandi con il loro
+esito (per esempio `cargo test sql::` uscito con 101 e poi con 0) e i commit della sessione.
+
 ## Percorsi rinominati o cancellati
 
 Quando il prompt cita un percorso che non esiste più nel workspace, la finestra guarda la
