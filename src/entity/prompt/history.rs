@@ -245,6 +245,18 @@ pub fn repeated_passages(records: &[PromptRecord]) -> Vec<RepeatedPassage> {
             text = Some(t[w[a].start..w[b].end].trim().to_string());
             break;
         }
+        if text.is_none() {
+            // Senza testo si raggruppano le impronte ripetute negli stessi prompt: è un solo
+            // passaggio, non una nota per ogni impronta.
+            let same = by_hash[&h].clone();
+            let mut grouped: Vec<u64> = by_hash
+                .iter()
+                .filter(|(_, s)| **s == same)
+                .map(|(&k, _)| k)
+                .collect();
+            grouped.sort_unstable();
+            run_hashes = grouped;
+        }
         covered.insert(h);
         for rh in &run_hashes {
             if hot(*rh) {
@@ -656,7 +668,7 @@ mod tests {
         let records = vec![
             rec("s1", Some("sistema il pannello del consumo"), &["src/usage.rs"]),
             rec("s2", Some("il pannello consumo non si aggiorna"), &["src/usage.rs", "src/ui.rs"]),
-            rec("s3", Some("pannello una volta sola"), &["src/other.rs"]),
+            rec("s3", Some("pannello una volta sola"), &["src/ui.rs", "src/other.rs"]),
         ];
         let co = cooccurrences(&records);
         assert!(co.iter().any(|c| c.word == "pannello" && c.file == "src/usage.rs" && c.prompts == 2));
