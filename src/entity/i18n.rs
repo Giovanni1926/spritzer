@@ -1974,6 +1974,10 @@ static EN: &[(&str, &str)] = &[
     ("{} è binario: non aggiunto agli allegati", "{} is binary: not added to attachments"),
     ("massimo {} allegati: {} non aggiunto", "at most {} attachments: {} not added"),
     ("contenuto di {}", "content of {}"),
+    // Finestra del prompt: anteprima dell'ultima risposta dell'agente (src/entity/prompt/reply.rs).
+    ("in corso", "in progress"),
+    ("pronta", "ready"),
+    ("Usa come nuovo Prima", "Use as new Before"),
 ];
 
 #[cfg(test)]
