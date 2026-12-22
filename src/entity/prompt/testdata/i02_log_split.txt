@@ -1,0 +1,28 @@
+running 39 tests
+test boundary::system::sql::tests::cancel_stops_a_long_query_if_text_driver_installed ... ok
+test boundary::system::sql::tests::failed_connection_reports_scrubbed_error ... ok
+test entity::sql::tests::split_plsql_units ... FAILED
+
+failures:
+
+---- entity::sql::tests::split_plsql_units stdout ----
+
+thread 'entity::sql::tests::split_plsql_units' panicked at src\entity\sql.rs:2014:9:
+assertion `left == right` failed
+  left: 3
+ right: 2
+stack backtrace:
+   0: std::panicking::begin_panic_handler
+             at /rustc/abc/library\std\src\panicking.rs:697
+   4: spritzer::entity::sql::tests::split_plsql_units
+             at .\src\entity\sql.rs:2014
+   5: spritzer::entity::sql::tests::split_plsql_units::closure$0
+             at .\src\entity\sql.rs:1985
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+failures:
+    entity::sql::tests::split_plsql_units
+
+test result: FAILED. 38 passed; 1 failed; 0 ignored; 0 measured; 1202 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `--lib`

@@ -37,6 +37,9 @@ impl CodexReader {
             && !line.contains("turn_context")
             && !line.contains("compacted")
             && !line.contains("compaction")
+            && !line.contains("token_count")
+            && !line.contains("function_call")
+            && !line.contains("custom_tool_call")
             && !(self.cwd.is_none() && line.contains("cwd"))
         {
             return;

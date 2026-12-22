@@ -118,6 +118,14 @@ fn parse_head(head: &str) -> String {
     }
 }
 
+/// Branch corrente della cartella; `None` se non e' un repository o la testa e' staccata.
+/// Serve alla finestra del prompt per capire se il branch e' condiviso.
+pub fn current_branch(dir: &Path) -> Option<String> {
+    let r = repo(dir)?;
+    let label = head_label(&r.git_dir)?;
+    if label.starts_with('(') { None } else { Some(label) }
+}
+
 // ---------- git status --porcelain=v2 ----------
 
 /// Tipo di modifica di un file.
@@ -359,6 +367,53 @@ fn text_diff(dir: &Path, old: &str, new: &str) -> Result<String, String> {
     let _ = std::fs::remove_file(&a);
     let _ = std::fs::remove_file(&b);
     res
+}
+
+// ---------- percorsi rinominati o cancellati ----------
+
+use crate::entity::prompt::HistoryEntry;
+
+/// Interpreta l'output di `git log -M --diff-filter=RD --name-status --format=%h`.
+///
+/// Ogni riga senza tab apre un commit (`%h`); le righe con tab sono voci `--name-status`:
+/// `R100<TAB>vecchio<TAB>nuovo` diventa una rinomina, `D<TAB>percorso` una cancellazione.
+/// Le altre voci (se compaiono) si ignorano.
+pub fn parse_history(raw: &str) -> Vec<HistoryEntry> {
+    let mut out = Vec::new();
+    let mut commit = String::new();
+    for line in raw.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() {
+            continue;
+        }
+        if !line.contains('\t') {
+            commit = line.trim().to_string();
+            continue;
+        }
+        let mut f = line.split('\t');
+        let Some(status) = f.next().map(str::trim) else { continue };
+        let Some(from) = f.next() else { continue };
+        if status.starts_with('R') {
+            if let Some(to) = f.next() {
+                out.push(HistoryEntry { from: from.to_string(), to: Some(to.to_string()), commit: commit.clone() });
+            }
+        } else if status == "D" {
+            out.push(HistoryEntry { from: from.to_string(), to: None, commit: commit.clone() });
+        }
+    }
+    out
+}
+
+/// Ultimi `n` commit che rinominano (con rilevamento `-M`) o cancellano file, con il commit.
+/// Senza git, fuori da un repository o senza commit restituisce errore: chi chiama tratta
+/// l'errore come «nessun risultato» e lascia la sola nota di file non trovato.
+pub fn renames(dir: &Path, n: usize) -> Result<Vec<HistoryEntry>, String> {
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    let count = format!("-{n}");
+    let out = git(dir, &["log", "-M", "--diff-filter=RD", "--name-status", "--format=%h", &count, "--"])?;
+    Ok(parse_history(&String::from_utf8_lossy(&out)))
 }
 
 // ---------- worktree ----------
@@ -864,6 +919,81 @@ worktree C:/tmp/staccato\nHEAD 3333333333\ndetached\nprunable gitdir file points
         // Codifica ricordata per il file: vince sulla predefinita (qui UTF-8, che darebbe U+FFFD).
         let d = file_diff(&base.join("w.txt"), Encoding::Utf8, Some(w1252)).unwrap();
         assert!(d.contains(" caf\u{e8}\n") && !d.contains('\u{fffd}'), "{d}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parse_history_renames_and_deletes() {
+        let raw = "abc1234\nR100\tsrc/vecchio.rs\tsrc/nuovo.rs\nD\tsrc/tolto.rs\n\n\
+def5678\nM\tsrc/altro.rs\nR087\tvecchio nome.md\tnuovo nome.md\n";
+        let h = parse_history(raw);
+        assert_eq!(
+            h,
+            [
+                HistoryEntry { from: "src/vecchio.rs".into(), to: Some("src/nuovo.rs".into()), commit: "abc1234".into() },
+                HistoryEntry { from: "src/tolto.rs".into(), to: None, commit: "abc1234".into() },
+                HistoryEntry { from: "vecchio nome.md".into(), to: Some("nuovo nome.md".into()), commit: "def5678".into() },
+            ]
+        );
+        assert!(parse_history("").is_empty());
+        assert!(parse_history("abc1234\nM\tx.rs\nA\ty.rs\n").is_empty());
+    }
+
+    #[test]
+    fn renames_with_real_git() {
+        if !git_available() {
+            eprintln!("git non disponibile: test saltato");
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("spritzer-git-renames-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let run = |args: &[&str]| git(&base, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.email", "test@example.invalid"]);
+        run(&["config", "user.name", "test"]);
+        run(&["config", "commit.gpgsign", "false"]);
+        run(&["config", "core.autocrlf", "false"]);
+        // Repository senza commit: nessuna cronologia, quindi errore dopo il fallimento di git log.
+        assert!(renames(&base, 5).is_err());
+        let line = "contenuto di prova\n".repeat(20);
+        std::fs::create_dir_all(base.join("src")).unwrap();
+        std::fs::write(base.join("src/vecchio.rs"), &line).unwrap();
+        std::fs::write(base.join("src/tolto.rs"), &line).unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-q", "-m", "primo"]);
+        run(&["mv", "src/vecchio.rs", "src/nuovo.rs"]);
+        run(&["commit", "-q", "-m", "rinomina"]);
+        let rename_commit = String::from_utf8_lossy(&git(&base, &["rev-parse", "--short", "HEAD"]).unwrap()).trim().to_string();
+        std::fs::remove_file(base.join("src/tolto.rs")).unwrap();
+        run(&["commit", "-q", "-am", "cancella"]);
+        let delete_commit = String::from_utf8_lossy(&git(&base, &["rev-parse", "--short", "HEAD"]).unwrap()).trim().to_string();
+
+        let all = renames(&base, 10).unwrap();
+        assert!(
+            all.contains(&HistoryEntry { from: "src/vecchio.rs".into(), to: Some("src/nuovo.rs".into()), commit: rename_commit.clone() }),
+            "{all:?}"
+        );
+        assert!(
+            all.contains(&HistoryEntry { from: "src/tolto.rs".into(), to: None, commit: delete_commit.clone() }),
+            "{all:?}"
+        );
+        // La nota dell'Entity arriva dal nome citato.
+        let note = crate::entity::prompt::note("src\\vecchio.rs", &all).unwrap();
+        assert!(note.contains("src/nuovo.rs") && note.contains(&rename_commit), "{note}");
+        let note = crate::entity::prompt::note("src/tolto.rs", &all).unwrap();
+        assert!(note.contains(&delete_commit), "{note}");
+        assert_eq!(crate::entity::prompt::note("src/mai.rs", &all), None);
+        // Limite sul numero di commit più recenti.
+        let last = renames(&base, 1).unwrap();
+        assert!(!last.is_empty() && last.iter().all(|e| e.commit == delete_commit), "{last:?}");
+        assert!(renames(&base, 0).unwrap().is_empty());
+        // Cartella fuori da un repository: errore, nessun panico.
+        let plain = base.join("non-repo");
+        std::fs::create_dir_all(&plain).unwrap();
+        if repo(&plain).is_none() {
+            assert!(renames(&plain, 5).is_err());
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 }

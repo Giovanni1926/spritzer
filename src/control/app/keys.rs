@@ -1,7 +1,9 @@
 //! Tastiera: tasti e caratteri smistati a chi ha il focus (popup, impostazioni, editor, prefisso
 //! `Ctrl+B`, terminale), azioni della keymap, input e incolla verso il pane con il focus.
 
+use super::paste_glue::{Choice, PendingPaste};
 use super::{App, MenuCtx, PaneIo, search};
+use super::copy_provenance::{self, Origin};
 use crate::boundary::platform::{browser, clipboard};
 use crate::boundary::ui::header::RenameKey;
 use crate::control::input::{Mods, Reply};
@@ -71,6 +73,9 @@ impl App {
             return true;
         }
         if self.key_drags(vk) {
+            return true;
+        }
+        if self.key_paste_proposal(vk) {
             return true;
         }
         let Mods { ctrl, alt, shift, meta } = self.mods;
@@ -253,11 +258,12 @@ impl App {
             self.invalidate();
             return Some(true);
         }
-        // Pannello errori browser: Esc chiude, Invio inoltra, frecce scorrono.
+        // Pannello errori browser: Esc chiude, Invio inoltra, Ctrl+C copia, frecce scorrono.
         if self.browser_errors.is_open() {
             match vk {
                 0x1B => self.browser_errors.close(),
                 0x0D => self.forward_errors(),
+                0x43 if self.mods.ctrl => self.copy_browser_errors(),
                 _ => self.browser_errors.key(vk),
             }
             self.eat_char();
@@ -772,7 +778,19 @@ impl App {
     }
 
     /// Incolla `text` nel pane con focus, con bracketed paste se il programma lo richiede.
+    /// In un pane agente e con un numero di righe sufficiente, prima propone nella barra di
+    /// stato di aprire il blocco nella finestra del prompt (I-07, #139).
     pub(super) fn paste_text(&mut self, text: &str) {
+        if self.config.proposes_paste(self.focused().is_some_and(|p| p.app().is_some()), text) {
+            self.paste_proposal = Some(PendingPaste { text: text.to_string() });
+            self.invalidate();
+            return;
+        }
+        self.paste_text_direct(text);
+    }
+
+    /// Incolla `text` senza proposta, come prima di I-07.
+    fn paste_text_direct(&mut self, text: &str) {
         let text = text.replace("\r\n", "\r").replace('\n', "\r");
         let bracketed = self.focused().is_some_and(|p| p.vt.terminal().mode(Mode::BRACKETED_PASTE).unwrap_or(false));
         let mut bytes = Vec::with_capacity(text.len() + 12);
@@ -784,6 +802,39 @@ impl App {
             bytes.extend_from_slice(b"\x1b[201~");
         }
         self.send_input(&bytes);
+    }
+
+    /// Proposta all'incolla lungo: tasti modifica da soli (Ctrl, Shift, Alt, Win, Bloc Maiusc) non
+    /// decidono; Esc incolla com'è e consuma il tasto; qualunque altro tasto incolla com'è e poi
+    /// prosegue normalmente.
+    fn key_paste_proposal(&mut self, vk: u16) -> bool {
+        if self.paste_proposal.is_none() || is_modifier(vk) {
+            return false;
+        }
+        self.resolve_paste_proposal(Choice::PasteAsIs);
+        if vk == crate::entity::keys::VK_ESCAPE {
+            self.eat_char();
+            return true;
+        }
+        false
+    }
+
+    /// Esegue la scelta della proposta all'incolla lungo.
+    pub(super) fn resolve_paste_proposal(&mut self, choice: Choice) {
+        let Some(pending) = self.paste_proposal.take() else { return };
+        match choice {
+            Choice::PasteAsIs => self.paste_text_direct(&pending.text),
+            Choice::OpenInWindow => self.open_pasted_text_in_prompt_window(pending.text),
+        }
+        self.invalidate();
+    }
+
+    /// Aggancio alla finestra del prompt (I-05, #137): apre `text` come bozza nella finestra,
+    /// con destinazione il pane con il focus. Finché la finestra non esiste, lo segnala nella
+    /// barra di stato senza incollare il testo nel terminale.
+    fn open_pasted_text_in_prompt_window(&mut self, _text: String) {
+        self.status_msg = crate::entity::i18n::tr("la finestra del prompt non è ancora disponibile").to_string();
+        self.invalidate();
     }
 
     /// Inoltra le note del browser di debug all'agente della shell attiva.
@@ -807,6 +858,22 @@ impl App {
         }
         let text = errors.join("\r\n");
         self.paste_text(&text);
+    }
+
+    /// Copia gli errori di console e rete del browser negli appunti, con l'indirizzo della
+    /// pagina come origine nel registro delle copie.
+    pub(super) fn copy_browser_errors(&mut self) {
+        let errors = browser::console_errors();
+        if errors.is_empty() {
+            self.status_msg = "nessun errore".to_string();
+            self.invalidate();
+            return;
+        }
+        let text = errors.join("\r\n");
+        copy_provenance::record(&text, Origin::BrowserError { page: browser::current_url() });
+        clipboard::set_text(&text);
+        self.status_msg = "errori copiati".to_string();
+        self.invalidate();
     }
 
     /// Apre il browser interno sull'URL negli appunti.
@@ -840,4 +907,10 @@ impl App {
             p.vt.refresh();
         }
     }
+}
+
+/// Tasti modifica da soli (Shift, Ctrl, Alt, Win, Bloc Maiusc): non scelgono nella proposta
+/// all'incolla lungo.
+fn is_modifier(vk: u16) -> bool {
+    matches!(vk, 0x10 | 0x11 | 0x12 | 0x14 | 0x5B | 0x5C | 0xA0 | 0xA1 | 0xA2 | 0xA3 | 0xA4 | 0xA5)
 }
