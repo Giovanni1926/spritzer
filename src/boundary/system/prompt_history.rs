@@ -414,9 +414,6 @@ mod tests {
         let root = temp_dir("subagents");
         let projects = root.join("projects");
         let dir = projects.join("C--work-proj");
-        for s in ["a1", "a2", "a3"] {
-            write_transcript(&dir.join(format!("{s}.jsonl")), &[user(&format!("brief {PHRASE}"))]);
-        }
         // Lo stesso passaggio in tre brief di subagent: file sotto `<sessione>/subagents/`.
         for s in ["x1", "x2", "x3"] {
             write_transcript(
