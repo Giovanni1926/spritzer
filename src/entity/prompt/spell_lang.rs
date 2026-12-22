@@ -98,6 +98,7 @@ pub fn known_slip(lower: &str) -> Option<&'static str> {
         ("quantita", "quantità"),
         ("sara", "sarà"),
         ("sicche", "sicché"),
+        ("sopratutto", "soprattutto"),
         ("tropo", "troppo"),
         ("tuti", "tutti"),
         ("tuto", "tutto"),

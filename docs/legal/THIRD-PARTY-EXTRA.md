@@ -190,6 +190,19 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
+### Dizionario italiano (GPL-3.0)
+
+Il dizionario Hunspell italiano del controllo ortografico (`assets/spell/it.aff.gz` e `it.dic.gz`)
+è `it_IT` di [LibreOffice/dictionaries](https://github.com/LibreOffice/dictionaries), commit
+`b871dff9e73eefc187b2c979803c619ceccaed3a`, senza modifiche, incluso nell'eseguibile come dati
+compressi. Copyright (C) 2001-2022 Gianluca Turconi, Davide Prina, Andrea Pescetti, LibreItalia -
+Marina Latini e altri; GNU General Public License versione 3, senza alcuna garanzia. È un file di
+dati separato, aggregato a Spritzer: non ne cambia la licenza.
+
+Avvisi, autori e testo completo della licenza: `licenses/dictionary-it/`. I file `.aff` e `.dic`
+sono il sorgente stesso del dizionario: stanno in `assets/spell/` del repository e nell'archivio dei
+sorgenti di ogni release (`gzip -d` per leggerli).
+
 ### Dizionario inglese (SCOWL)
 
 Il dizionario Hunspell inglese del controllo ortografico (`assets/spell/`, da `dictionary-en` 4.0.0

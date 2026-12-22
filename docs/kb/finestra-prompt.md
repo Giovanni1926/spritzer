@@ -233,10 +233,9 @@
   percorsi e materiale incollato sono esenti.
 - L'ortografia riconosce la lingua frase per frase: un prompt può mescolare italiano e inglese, e
   una parola è giusta se esiste in una delle due lingue. L'inglese (grafia americana e britannica)
-  usa un dizionario incluso in Spritzer; l'italiano usa il correttore di Windows, che c'è quando in
-  Windows è installata la lingua italiana (Impostazioni → Data/ora e lingua → Lingua e area
-  geografica → Aggiungi una lingua). Senza, nelle frasi italiane restano solo le regole: accenti
-  comuni (`perche'`, `cosi`, `pò`), apostrofi, punteggiatura, doppie maiuscole.
+  e l'italiano usano dizionari inclusi in Spritzer: non serve avere la lingua installata in
+  Windows e il risultato è lo stesso su ogni computer. L'italiano riconosce coniugazioni, clitici
+  (`aggiornarlo`, `mostrami`) ed elisioni (`dell'utente`).
   Non si segnalano sigle (`API`, `IDs`), identificatori (`statusLine`), nomi con la maiuscola a
   metà frase, termini tecnici e verbi del mestiere coniugati (`committato`, `mergiarlo`). Le note
   arrivano una frazione di secondo dopo le altre, perché i dizionari lavorano in sottofondo. Limite:

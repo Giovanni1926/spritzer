@@ -1,8 +1,8 @@
 //! Controllo ortografico e grammaticale del testo della finestra del prompt (Prima).
 //!
 //! Regole pure, senza UI né motori: se una parola esiste e quali forme le somigliano lo dice un
-//! [`Lexicon`] dato da chi chiama (correttore di Windows per l'italiano, dizionario Hunspell per
-//! l'inglese, in `boundary::system::spell`). Qui si decide cosa controllare, in che lingua e in
+//! [`Lexicon`] dato da chi chiama (dizionari Hunspell italiano e
+//! inglese, in `boundary::system::spell`). Qui si decide cosa controllare, in che lingua e in
 //! che ordine proporre le forme.
 //!
 //! - La lingua si riconosce frase per frase ([`super::spell_lang`]); una parola è buona se esiste

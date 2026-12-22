@@ -26,6 +26,14 @@ license text, is in THIRD-PARTY-NOTICES.md. In short:
       license, mostly GPL-2.0, MIT and BSD).
   These GPL programs are separate works aggregated with Spritzer; they do
   not change the license of Spritzer's own code.
+- The Italian Hunspell dictionary of the spell checker, from
+  LibreOffice/dictionaries (it_IT), Copyright (C) 2001-2022 Gianluca Turconi,
+  Davide Prina, Andrea Pescetti, LibreItalia - Marina Latini and others,
+  licensed under the GNU GPL version 3 (licenses/dictionary-it/), embedded
+  as compressed data. It is a separate data file aggregated with Spritzer and
+  does not change the license of Spritzer's own code. It is unmodified: the
+  .aff and .dic files are their own source code, available in assets/spell/
+  of the Spritzer repository and in the source archive of every release.
 
 Spritzer uses, but does not redistribute, Microsoft components that are part
 of Windows or installed separately: Microsoft Edge WebView2 Runtime,
