@@ -1934,6 +1934,8 @@ static EN: &[(&str, &str)] = &[
     ("soluzione", "solution"),
     ("nessuna nota con id `{}`: usa browser_notes per l'elenco", "no note with id `{}`: use browser_notes for the list"),
     ("Nota `{}` ({}) segnata come risolta su {}.", "Note `{}` ({}) marked as resolved on {}."),
+    ("«{}» non esiste più: rinominato in «{}» nel commit {}.", "«{}» no longer exists: renamed to «{}» in commit {}."),
+    ("«{}» non esiste più: cancellato nel commit {}.", "«{}» no longer exists: deleted in commit {}."),
 ];
 
 #[cfg(test)]
