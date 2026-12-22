@@ -12,7 +12,9 @@ use crate::boundary::ui::explorer::PromptFileTag;
 use crate::entity::console::Console;
 use crate::entity::i18n::{fill, tr};
 use crate::entity::prompt::file::{PromptFile, is_prompt_path};
-use crate::entity::prompt::file_sync::{Action, is_dirty, reconcile, save_conflicts};
+use crate::entity::prompt::file_sync::{
+    Action, is_dirty, reconcile, recovery_copy, same_draft, save_conflicts, worth_recovering,
+};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -36,9 +38,12 @@ pub(super) struct FileLink {
     recovery: bool,
 }
 
+/// Inizio delle chiavi delle copie di recupero, fra quelle delle bozze.
+pub(super) const RECOVERY_PREFIX: &str = "prompt-file:";
+
 /// Chiave della copia di recupero di un file.
 pub(super) fn recovery_key(path: &Path) -> String {
-    format!("prompt-file:{}", path.display())
+    format!("{RECOVERY_PREFIX}{}", path.display())
 }
 
 fn file_name(path: &Path) -> String {
@@ -94,7 +99,8 @@ impl App {
             }
         };
         let Some(snap) = self.explorer.prompt_snapshot() else { return };
-        if self.prompt.file.is_some() {
+        let unbound = self.prompt.file.is_none();
+        if !unbound {
             if !self.prompt_file_release() {
                 return;
             }
@@ -103,6 +109,10 @@ impl App {
         }
         // La bozza senza file va sul disco prima che la chiave diventi quella del file.
         self.prompt_draft_flush();
+        // Passando da un file all'altro resta il testo di quando non c'era nessun file.
+        if unbound {
+            self.prompt.before_file = Some(snap.text.clone()).filter(|t| !t.trim().is_empty());
+        }
         let disk = file.text().to_string();
         self.prompt.file = Some(FileLink {
             path: path.to_path_buf(),
@@ -118,7 +128,13 @@ impl App {
         self.prompt.undone.clear();
         self.prompt.pending_version = None;
         self.explorer.set_prompt_text(snap.console, &disk, false);
-        let recovered = prompt_drafts::load_draft(&recovery_key(path), 0).filter(|d| *d != disk);
+        let known = self.prompt_known_secrets();
+        let copy = prompt_drafts::load_draft(&recovery_key(path), 0);
+        // Un segreto diventato noto dopo la scrittura della copia non resta sul disco.
+        if copy.as_deref().is_some_and(|c| recovery_copy(c, &known).is_none()) {
+            let _ = prompt_drafts::delete_draft(&recovery_key(path), 0);
+        }
+        let recovered = copy.filter(|c| worth_recovering(c, &disk, &known));
         if let Some(text) = recovered
             && self.explorer.edit_prompt_text(snap.console, &text)
         {
@@ -134,20 +150,21 @@ impl App {
         self.prompt_file_show();
     }
 
-    /// Il testo senza file resta come bozza della destinazione. Se non si può (salvataggio non
-    /// riuscito, o la destinazione ha già un'altra bozza) chiede prima di sostituirlo. False = non
-    /// aprire il file.
+    /// Il testo senza file resta in memoria per «Chiudi file» e come bozza della destinazione,
+    /// con i segreti noti oscurati. Se la bozza non si può aggiornare (salvataggio non riuscito,
+    /// o la destinazione ne ha già un'altra) chiede prima di aprire. False = non aprire il file.
     fn prompt_file_keep_draft(&mut self, text: &str) -> bool {
         self.prompt_draft_flush();
         let root = self.tabs.get(self.active).map(|t| t.cwd.clone()).unwrap_or_default();
         let dest = self.prompt.destination.map_or(0, |d| d.0);
-        let free = prompt_drafts::load_draft(&root, dest).is_none_or(|d| d == text);
-        if free && prompt_drafts::save_draft(&root, dest, text).is_ok() {
+        let known = self.prompt_known_secrets();
+        let free = prompt_drafts::load_draft(&root, dest).is_none_or(|d| same_draft(&d, text, &known));
+        if free && prompt_drafts::save_draft(&root, dest, &known.obscure(text).text).is_ok() {
             self.status_msg = tr("il testo che c'era resta come bozza: «Chiudi file» lo riporta").to_string();
             return true;
         }
         let colors = self.prompt_file_colors();
-        let ask = tr("Il testo «Prima» non si può conservare come bozza: aprendo il file si perde.");
+        let ask = tr("Il testo «Prima» non si può salvare come bozza: resta solo fino alla chiusura di Spritzer («Chiudi file» lo riporta).");
         self.win.confirm(tr("Aprire il file?"), ask, tr("Apri"), colors)
     }
 
@@ -199,8 +216,14 @@ impl App {
         if !self.prompt_file_release() {
             return;
         }
-        let draft = self.prompt_draft_restore().unwrap_or_default();
-        self.explorer.set_prompt_text(snap.console, &draft, false);
+        // Il testo di prima torna identico dalla memoria; senza, la bozza della destinazione.
+        let text = match self.prompt.before_file.take() {
+            Some(t) => t,
+            None => self.prompt_draft_restore().unwrap_or_default(),
+        };
+        self.explorer.set_prompt_text(snap.console, &text, false);
+        // La chiave torna quella senza file: il testo ripreso non è una modifica.
+        self.prompt_draft_track(&text);
         self.prompt.undone.clear();
         self.prompt.pending_version = None;
         self.prompt_analyze_now();

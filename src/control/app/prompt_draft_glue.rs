@@ -2,10 +2,12 @@
 //! Modello in `entity/prompt/draft.rs`, file in `boundary/system/prompt_drafts.rs`.
 
 use super::App;
+use super::prompt_file_glue::RECOVERY_PREFIX;
 use crate::boundary::platform::window::PromptColors;
 use crate::boundary::system::prompt_drafts;
 use crate::entity::i18n::{fill, tr};
 use crate::entity::prompt::draft::{DEBOUNCE, Destination};
+use crate::entity::prompt::file_sync::recovery_copy;
 
 /// Timer della scrittura della bozza dopo una pausa.
 pub(super) const DRAFT_TIMER: usize = 0x5055;
@@ -59,8 +61,17 @@ impl App {
     pub(super) fn prompt_draft_flush(&mut self) {
         let Some(p) = self.prompt.draft.pending.take() else { return };
         self.win.kill_timer(DRAFT_TIMER);
-        let text = if p.text.trim().is_empty() { "" } else { p.text.as_str() };
-        if let Err(e) = prompt_drafts::save_draft(&p.root, p.dest, text) {
+        // Sul disco i segreti noti vanno con il loro nome al posto del valore. La copia di recupero
+        // di un file (#176) invece non si scrive: ripresa, porterebbe l'etichetta nel file.
+        let text = if p.text.trim().is_empty() {
+            String::new()
+        } else if p.root.starts_with(RECOVERY_PREFIX) {
+            // Testo vuoto: la copia precedente si cancella.
+            recovery_copy(&p.text, &self.prompt_known_secrets()).unwrap_or_default().to_string()
+        } else {
+            self.prompt_known_secrets().obscure(&p.text).text
+        };
+        if let Err(e) = prompt_drafts::save_draft(&p.root, p.dest, &text) {
             self.status_msg = fill("bozza del prompt non salvata: {}", &[&e.to_string()]);
             self.invalidate();
         }

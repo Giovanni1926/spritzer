@@ -27,10 +27,21 @@
   (o cliccando sulla sua guida); anche la barra verticale si trascina. «Prima» e «Dopo» scorrono
   separatamente, e quando il «Dopo» si ricalcola resta dov'era, entro la nuova lunghezza del testo.
 - Il testo si può ridurre per tipo di blocco (riduzioni reversibili), copiare o incollare; «Dopo»
-  tiene il materiale ridotto e i riferimenti risolti. Il materiale copiato dentro Spritzer ricorda
-  la provenienza (pane e comando, file e righe, connessione e query, richiesta e stato, pagina):
-  un blocco dell'editor diventa `file:riga-riga`, e se il testo è cambiato si classifica dalla
-  forma. Il codice incollato va nel «Dopo» fra tag `<codice>`; elenchi Markdown (anche su più
+  tiene il materiale ridotto e i riferimenti risolti.
+- Un testo copiato dentro Spritzer e incollato nella finestra (`Ctrl+V`, `Maiusc+Ins` o «Apri in
+  Prompt Cleaner») non passa dal classificatore e porta la sua provenienza:
+  - selezione di un terminale: `<log comando="…" uscita="…">` (l'uscita solo con le marcature OSC 133;
+    senza comando riconosciuto, il nome del pane);
+  - copia dall'editor di un file: il blocco diventa `percorso:riga-riga`, relativo al workspace, con
+    «Annulla» per rimettere il codice (`<codice origine="…">`);
+  - celle della griglia SQL: `<griglia connessione="…" query="…">`;
+  - risposta di un file `.http`: `<json richiesta="…" stato="…">` (`<log>` se non è JSON);
+  - errori del browser copiati dal pannello `Ctrl+B E`: `<errore pagina="…">`.
+
+  Vale solo per un incollato a righe intere e identico alla copia (i fine riga non contano): se è
+  stato cambiato, o sta in mezzo a una frase, si classifica dalla forma. I segreti negli attributi
+  sono oscurati. Il registro sta in memoria (le ultime 32 copie) e si perde alla chiusura.
+- Il codice incollato va nel «Dopo» fra tag `<codice>`; elenchi Markdown (anche su più
   righe) e citazioni restano testo, e i simboli fra backtick non fanno sembrare codice una frase.
 - I riferimenti (percorsi, simboli, tabelle SQL, deittici come «questo file» o «l'errore»)
   risolvono in `file:riga` o `file:inizio-fine`; se un nome ha più candidati nasce una nota
@@ -41,15 +52,25 @@
   il resto del materiale incollato non si risolve, ma aiuta a scegliere fra più candidati. I risultati probabili dalla descrizione a parole (etichette,
   traduzioni, titoli della documentazione, storico) entrano nel «Dopo» solo con un click. Le tabelle
   SQL citate portano colonne, percorso tra chiavi esterne, dialetto e permesso della connessione;
-  tabelle o percorsi scomparsi danno una nota, con il nome nuovo e il commit quando git lo sa.
+  le tabelle scomparse danno una nota. Un percorso citato che non è nel workspace né su disco viene cercato
+  negli ultimi 500 commit con rinomine o cancellazioni: la nota «File rinominato» dice il nome nuovo
+  e il commit (con «Usa», se il file nuovo c'è), «File cancellato» il commit che l'ha tolto. Senza
+  git o senza risultati resta la nota del nome più vicino («Forse …») o, per un percorso con cartella
+  ed estensione, «File non trovato». Il percorso va citato intero: un nome senza cartella si trova
+  nella cronologia solo se stava nella cartella del workspace.
 - L'indice momentaneo dei termini ricorda per sessione dove portano i termini già risolti, li
   completa nel «Prima» e segnala lo stesso termine che ora punta altrove.
 - I file citati con modifiche non salvate danno una nota con «Salva e invia». I segreti noti
-  (variabili `$env` segrete, password e stringhe di connessione SQL) si oscurano per valore con il
-  nome al posto del valore; i dati personali riconosciuti (IBAN, carte, codice fiscale) si
-  oscurano allo stesso modo, e le frasi rivolte al modello vengono racchiuse come dato con una
-  nota. Materiale tagliato (JSON, fence, SQL non chiusi) e link locali irraggiungibili danno una
-  nota.
+  (variabili `$env` segrete in uso e password salvate delle connessioni SQL, con la stringa di
+  connessione completa) si oscurano sempre per valore, anche se deboli, con il nome al posto del
+  valore (`‹DB_PASSWORD›`): in «Dopo», in ciò che si copia o si invia, nelle note e nella bozza
+  salvata, anche se il valore è spezzato da colori del terminale o scritto con gli escape del JSON.
+  L'elenco delle trasformazioni ne riporta i nomi, senza «Annulla»; il «Prima» resta com'è fino
+  alla chiusura di Spritzer, e «Salva» di un file `.prompt.md` scrive il «Prima» così com'è. Una
+  password chiesta e non salvata non è nota.
+  I dati personali riconosciuti (IBAN, carte, codice fiscale) si oscurano allo stesso modo, e le
+  frasi rivolte al modello vengono racchiuse come dato con una nota. Materiale tagliato (JSON,
+  fence, SQL non chiusi) e link locali irraggiungibili danno una nota.
 - Le note del lint hanno gravità secondo il punto della sessione (primo prompt o successivo,
   compattazione recente, agente di destinazione); le risposte brevi a una domanda dell'agente non
   ricevono note. Le regole si spengono dalla loro nota per il workspace e si riaccendono dalle
@@ -79,11 +100,14 @@
   `config.toml`); sotto il campo ci sono «Ignora» per workspace, «Aggiungi al dizionario» e le
   segnalazioni di doppie maiuscole, spazio prima della punteggiatura e apostrofo errato. Codice in
   backtick e percorsi sono esenti; l'italiano o l'inglese segue la lingua dell'interfaccia.
-- Il suggerimento di una sessione nuova compare se i file a cui porta il prompt non toccano quelli
-  letti o modificati dalla sessione di destinazione e il contesto supera 100.000 token (soglia
-  configurabile), oppure con la cache scaduta anche sotto la soglia, e indica il comando
-  dell'agente (`/clear` in Claude Code, `/new` in Codex e opencode, quello previsto per Copilot
-  CLI). Spritzer non scrive niente nel pane; dopo il comando la finestra segue la sessione nuova.
+- La nota «Sessione nuova», in cima all'elenco, compare quando i file a cui porta il prompt
+  (riferimenti risolti, candidati di «Scegli», percorsi citati nell'incollato) non toccano quelli
+  letti o modificati dalla sessione di destinazione e il contesto supera 100.000 token
+  (`prompt_new_session_tokens` in `config.toml`). Indica il comando dell'agente: `/clear` in Claude
+  Code, `/new` in Codex, opencode e Copilot CLI. Spritzer non scrive niente nel pane; dato il
+  comando la finestra segue la sessione nuova e la nota sparisce. Non compare se il prompt non
+  porta a nessun file, mentre si cercano le definizioni dei simboli citati o finché della sessione
+  non si conosce la dimensione del contesto.
 - La finestra mostra quanto manca alla scadenza della cache della destinazione (un'ora per Claude
   Code; per gli altri solo se documentata). Vicino alla compattazione automatica compare una nota
   di passaggio (file modificati, comandi con esito, commit) con «Copia».
@@ -105,11 +129,12 @@
   nella finestra se questa non ne ha di sue; `Ctrl+Z` torna indietro. Se sono cambiati entrambi,
   l'intestazione lo segnala e «Salva» chiede se sovrascrivere il file, ricaricarlo o annullare. Un
   file cancellato si ricrea salvando.
-- «Chiudi file» torna alla finestra senza file, con la sua bozza. Il testo che c'era quando si apre
-  un file resta nella bozza. Con modifiche non salvate, «Chiudi file», l'apertura di un altro file
-  e l'uscita da Spritzer chiedono Salva, Scarta o Annulla; chiudere solo la finestra le tiene in
-  memoria, senza toccare il file. Le modifiche non salvate hanno anche una copia di recupero, che
-  dopo un crash ritorna riaprendo il file.
+- «Chiudi file» torna alla finestra senza file, con il testo che c'era prima di aprirlo, identico
+  finché Spritzer resta aperto; nella bozza su disco i segreti noti sono oscurati. Con modifiche non
+  salvate, «Chiudi file», l'apertura di un altro file e l'uscita da Spritzer chiedono Salva, Scarta
+  o Annulla; chiudere solo la finestra le tiene in memoria, senza toccare il file. Le modifiche non
+  salvate hanno anche una copia di recupero, che dopo un crash ritorna riaprendo il file; non si
+  scrive se il testo contiene un segreto noto (password SQL, variabile segreta).
 - Un file non UTF-8 si apre solo nell'editor. Senza file la finestra parte vuota.
 - La bozza del testo «Prima» si salva automaticamente per workspace e destinazione con una breve
   pausa dopo l'ultima modifica e si ripropone alla riapertura, anche dopo un riavvio o un crash. Dopo

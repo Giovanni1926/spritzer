@@ -5,21 +5,27 @@
 //! La vista e il testo del «Prima» stanno in `crate::boundary::ui::explorer::prompt_view`; qui
 //! sta l'orchestrazione. Il «Dopo» e le riduzioni vengono da `entity::prompt::pipeline`, le note
 //! dal lint (#148) con «Applica» per le correzioni meccaniche (#189). Riferimenti risolti in
-//! `prompt_refs_glue.rs`, bozza in `prompt_draft_glue.rs`, costo e limiti in `prompt_cost_glue.rs`.
+//! `prompt_refs_glue.rs`, bozza in `prompt_draft_glue.rs`, costo e limiti in `prompt_cost_glue.rs`,
+//! suggerimento di una sessione nuova in `prompt_session_glue.rs`.
 
+use super::copy_provenance;
 use super::prompt_cost_glue::CostState;
 use super::prompt_draft_glue::DraftState;
 use super::prompt_refs_glue::{Found, RefAction, RefsState};
+use super::prompt_secrets_glue::mask_notes;
+use super::prompt_session_glue::SessionNoteState;
 use super::{App, MenuCtx};
 use crate::boundary::system::{index, session_facts};
-use crate::boundary::ui::explorer::{NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
+use crate::boundary::ui::explorer::{FIXED_TRANSFORM, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 use crate::boundary::platform::window::PromptColors;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::console::{Console, ConsoleKind};
-use crate::entity::i18n::{lang, tr};
+use crate::entity::i18n::{fill, lang, tr};
 use crate::entity::layout::PaneId;
+use crate::entity::prompt::known::Known;
 use crate::entity::prompt::{emit, fix, lint, pipeline};
 use crate::entity::prompt::queue::Reject;
+use crate::entity::prompt::secret::KnownSecrets;
 use crate::entity::prompt::send::{SendCheck, Target, check_send};
 use crate::entity::term::prompt as term_prompt;
 use libghostty_vt::terminal::Mode;
@@ -63,6 +69,9 @@ pub(super) struct PromptState {
     pub(super) cost: CostState,
     /// File `.prompt.md` collegato (#176).
     pub(super) file: Option<super::prompt_file_glue::FileLink>,
+    /// Testo che c'era quando si è collegato il file, tenuto in memoria per «Chiudi file».
+    pub(super) before_file: Option<String>,
+    pub(super) session: SessionNoteState,
 }
 
 /// Cosa fa il pulsante di una nota.
@@ -324,10 +333,20 @@ impl App {
             return;
         };
         let files = self.prompt_workspace_files();
-        let material = pipeline::material(&snap.text, &snap.pasted);
+        let root = self.tabs.get(self.active).map(|t| std::path::PathBuf::from(&t.cwd)).unwrap_or_default();
+        let known = copy_provenance::known_blocks(&snap.text, &snap.pasted, &snap.copies, &root);
+        let material = pipeline::material_known(&snap.text, &snap.pasted, &known);
         let found = self.prompt_references(&snap.text, &material, &files);
-        let (mut analysis, actions) =
-            analyze_prompt(&snap.text, &snap.pasted, &self.prompt.undone, &files, &self.prompt_lint_context(), found);
+        let session_note = self.prompt_session_analyzed(&snap.text, &material, &files, &found);
+        // I valori dei segreti vivono solo per la durata di questa analisi.
+        let secrets = if snap.text.is_empty() { KnownSecrets::new() } else { self.prompt_known_secrets() };
+        let (mut analysis, mut actions) =
+            analyze_prompt(&snap.text, &snap.pasted, &known, &self.prompt.undone, &files, &self.prompt_lint_context(), found, &secrets);
+        if let Some(note) = session_note {
+            // In cima: decide dove mandare tutto il resto.
+            analysis.notes.insert(0, note);
+            actions.insert(0, NoteDo::Nothing);
+        }
         analysis.cost = self.prompt_cost_label(analysis.tokens_after);
         self.prompt.actions = actions;
         self.prompt.tokens_after = analysis.tokens_after;
@@ -338,9 +357,9 @@ impl App {
         self.dock_invalidate();
     }
 
-    /// Dati arrivati dai thread (consumo, commit di ieri): il «Dopo» si rifà se può cambiare.
+    /// Dati arrivati dai thread (consumo, commit di ieri, rinomine): il «Dopo» si rifà se può cambiare.
     pub(super) fn prompt_refresh(&mut self) {
-        let waiting = self.prompt.refs.take_yesterday_news();
+        let waiting = self.prompt.refs.take_yesterday_news() | self.prompt.refs.take_history_news();
         if waiting || self.prompt_cost_label(self.prompt.tokens_after) != self.prompt.cost_label {
             self.prompt_analyze_now();
         }
@@ -538,16 +557,18 @@ fn prompt_lint(text: &str, pasted: &[std::ops::Range<usize>], ctx: &lint::Contex
 fn analyze_prompt(
     text: &str,
     pasted: &[std::ops::Range<usize>],
+    known: &[Known],
     undone: &[usize],
     files: &[String],
     ctx: &lint::Context,
     found: Found,
+    secrets: &KnownSecrets,
 ) -> (PromptAnalysis, Vec<NoteDo>) {
     let refs: &[emit::Reference] = &found.references;
-    let out = pipeline::run(text, pasted, undone, files, refs);
+    let out = pipeline::run_known(text, pasted, known, undone, files, refs, secrets);
     let mut notes = Vec::new();
     let mut actions = Vec::new();
-    let lint_notes = if text.trim().is_empty() { Vec::new() } else { prompt_lint(text, &pipeline::material(text, pasted), ctx) };
+    let lint_notes = if text.trim().is_empty() { Vec::new() } else { prompt_lint(text, &pipeline::material_known(text, pasted, known), ctx) };
     for n in lint_notes {
         let resolved = found.resolved.iter().any(|r| r.start < n.range.end && n.range.start < r.end);
         if n.rule == lint::RuleId::RiferimentiNonRisolti && resolved {
@@ -572,16 +593,23 @@ fn analyze_prompt(
         notes.push(n);
         actions.push(NoteDo::Reference(a));
     }
+    mask_notes(&mut notes, secrets);
+    let mut transforms: Vec<PromptTransform> = Vec::new();
+    if !out.obscured.is_empty() {
+        let label = fill("segreti noti oscurati: {}", &[&out.obscured.join(", ")]);
+        transforms.push(PromptTransform { id: FIXED_TRANSFORM, label, saving_pct: None, undone: false });
+    }
+    transforms.extend(
+        out.reductions
+            .into_iter()
+            .map(|r| PromptTransform { id: r.id, label: tr(r.step.label()).to_string(), saving_pct: r.saving_pct, undone: r.undone }),
+    );
     let analysis = PromptAnalysis {
         tokens_before: out.tokens_before,
         tokens_after: out.tokens_after,
         after: out.after,
         notes,
-        transforms: out
-            .reductions
-            .into_iter()
-            .map(|r| PromptTransform { id: r.id, label: tr(r.step.label()).to_string(), saving_pct: r.saving_pct, undone: r.undone })
-            .collect(),
+        transforms,
         cost: None,
     };
     (analysis, actions)
@@ -602,7 +630,7 @@ mod tests {
 
     #[test]
     fn empty_prompt_has_no_tokens_or_notes() {
-        let a = analyze_prompt("", &[], &[], &[], &lint::Context::new(), Found::default()).0;
+        let a = analyze_prompt("", &[], &[], &[], &[], &lint::Context::new(), Found::default(), &KnownSecrets::new()).0;
         assert_eq!(a.tokens_before, 0);
         assert_eq!(a.tokens_after, 0);
         assert!(a.after.is_empty());
@@ -614,8 +642,8 @@ mod tests {
     fn notes_come_from_written_text_only() {
         let text = "sistema tutto SUBITO\nERROR: ASSOLUTAMENTE FALLITO";
         let ctx = lint::Context::new();
-        let all = analyze_prompt(text, &[], &[], &[], &ctx, Found::default()).0;
-        let written = analyze_prompt(text, &[21..text.len()], &[], &[], &ctx, Found::default()).0;
+        let all = analyze_prompt(text, &[], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new()).0;
+        let written = analyze_prompt(text, &[21..text.len()], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new()).0;
         assert!(!written.notes.is_empty());
         assert!(written.notes.iter().all(|n| n.range.end <= 21), "{:?}", written.notes);
         assert!(all.notes.len() >= written.notes.len());
@@ -625,7 +653,7 @@ mod tests {
     #[test]
     fn mechanical_rules_offer_apply() {
         let ctx = lint::Context::new();
-        let (a, actions) = analyze_prompt("Se possibile aggiungi un test in src/a.rs", &[], &[], &[], &ctx, Found::default());
+        let (a, actions) = analyze_prompt("Se possibile aggiungi un test in src/a.rs", &[], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new());
         let i = a.notes.iter().position(|n| n.action.as_deref() == Some("Applica")).expect("una nota con Applica");
         assert_eq!(a.notes.len(), actions.len());
         assert!(matches!(actions[i], NoteDo::Fix(_)));
@@ -655,14 +683,27 @@ mod tests {
         let ctx = lint::Context { first_prompt: true, ..lint::Context::new() };
         let text = "sistemalo";
         let has = |a: &PromptAnalysis| a.notes.iter().any(|n| n.title == lint::RuleId::RiferimentiNonRisolti.title(ctx.lang));
-        assert!(has(&analyze_prompt(text, &[], &[], &[], &ctx, Found::default()).0));
+        assert!(has(&analyze_prompt(text, &[], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new()).0));
         let found = Found {
             references: vec![emit::Reference::quote("sistemalo", "src/a.rs")],
             notes: Vec::new(),
             resolved: vec![0..9],
+            files: Vec::new(),
         };
-        let (a, _) = analyze_prompt(text, &[], &[], &[], &ctx, found);
+        let (a, _) = analyze_prompt(text, &[], &[], &[], &[], &ctx, found, &KnownSecrets::new());
         assert!(!has(&a));
         assert!(a.after.contains("src/a.rs"), "{}", a.after);
+    }
+
+    #[test]
+    fn known_secrets_are_listed_by_name_without_undo() {
+        let mut secrets = KnownSecrets::new();
+        secrets.push("DB_PASSWORD", "estate2024");
+        let text = "password=estate2024";
+        let a = analyze_prompt(text, &[0..text.len()], &[], &[], &[], &lint::Context::new(), Found::default(), &secrets).0;
+        assert!(a.after.contains("password=‹DB_PASSWORD›"), "{}", a.after);
+        assert_eq!(a.transforms[0].id, FIXED_TRANSFORM);
+        assert!(a.transforms[0].label.ends_with("DB_PASSWORD"));
+        assert!(!format!("{a:?}").contains("estate2024"));
     }
 }

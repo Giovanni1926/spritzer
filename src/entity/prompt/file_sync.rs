@@ -4,6 +4,8 @@
 //! `base` è l'ultimo testo su cui finestra e sorgente erano d'accordo; la sorgente è il buffer
 //! dell'editor se ha modifiche non salvate, altrimenti il file sul disco.
 
+use super::secret::KnownSecrets;
+
 /// Cosa fare quando si confrontano finestra e sorgente.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -45,9 +47,56 @@ pub fn save_conflicts(base: &str, window: &str, source: &str, seen: Option<&str>
     source_changed || disk_changed
 }
 
+/// Cosa si può scrivere su disco come copia di recupero del testo della finestra: il testo com'è,
+/// oppure niente se contiene un segreto noto. Oscurarlo non va: ripresa e salvata, la copia
+/// scriverebbe nel file l'etichetta `‹nome›` al posto del valore.
+pub fn recovery_copy<'a>(text: &'a str, known: &KnownSecrets) -> Option<&'a str> {
+    (!known.obscure(text).changed()).then_some(text)
+}
+
+/// La copia di recupero `copy` ha modifiche da riprendere: non è il file, neanche oscurato.
+pub fn worth_recovering(copy: &str, disk: &str, known: &KnownSecrets) -> bool {
+    copy != disk && copy != known.obscure(disk).text
+}
+
+/// La bozza su disco `stored` è quella di `text`: uguale, o uguale al testo oscurato.
+pub fn same_draft(stored: &str, text: &str, known: &KnownSecrets) -> bool {
+    stored == text || stored == known.obscure(text).text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn known() -> KnownSecrets {
+        let mut k = KnownSecrets::new();
+        k.push("DB_PASSWORD", "estate2024");
+        k
+    }
+
+    #[test]
+    fn un_testo_con_un_segreto_non_ha_copia_di_recupero() {
+        assert_eq!(recovery_copy("password estate2024", &known()), None);
+        assert_eq!(recovery_copy("niente da nascondere", &known()), Some("niente da nascondere"));
+        // Un'etichetta scritta dall'utente resta com'è.
+        assert_eq!(recovery_copy("usa ‹DB_PASSWORD›", &known()), Some("usa ‹DB_PASSWORD›"));
+    }
+
+    #[test]
+    fn la_copia_uguale_al_disco_oscurato_si_ignora() {
+        let disk = "password estate2024";
+        assert!(!worth_recovering(disk, disk, &known()));
+        assert!(!worth_recovering("password ‹DB_PASSWORD›", disk, &known()));
+        assert!(worth_recovering("password ‹DB_PASSWORD› e altro", disk, &known()));
+        assert!(worth_recovering("altro", disk, &known()));
+    }
+
+    #[test]
+    fn la_bozza_oscurata_e_quella_del_testo() {
+        assert!(same_draft("a estate2024", "a estate2024", &known()));
+        assert!(same_draft("a ‹DB_PASSWORD›", "a estate2024", &known()));
+        assert!(!same_draft("altra bozza", "a estate2024", &known()));
+    }
 
     #[test]
     fn la_sorgente_ferma_non_tocca_la_finestra() {
