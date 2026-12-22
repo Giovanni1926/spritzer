@@ -184,6 +184,11 @@ pub fn run(arg: Option<&str>) {
     if let Some(out) = response_with_context(event, respond(event, &v), extra) {
         println!("{out}");
     }
+    if event == "SessionEnd" {
+        if let Some(dir) = controls_dir() {
+            clear_controls_in(&dir, &v);
+        }
+    }
     let Some(sig) = signal(event, &v) else { return };
     if let (Some(hwnd), Some(pane)) = (env(ENV_HWND), env(ENV_PANE)) {
         send(hwnd as isize, pane as u32, sig);
@@ -605,6 +610,11 @@ pub struct PromptControls {
     pub session_id: String,
     /// Registrati da un prompt mandato dalla finestra: solo questi possono bloccare o rifiutare.
     pub window: bool,
+    /// Primo `UserPromptSubmit` della finestra ancora atteso (`Some(true)` all'invio dalla
+    /// finestra, `Some(false)` dopo il `UserPromptSubmit` del turno): permette di distinguere
+    /// un prompt successivo scritto direttamente nel pane anche se il turno precedente è stato
+    /// interrotto prima dello `Stop`.
+    pub pending: Option<bool>,
     /// Comando di verifica dichiarato nel prompt (da controllare allo `Stop`).
     pub verify: Option<String>,
     /// File consentiti per `Edit`/`Write` (perimetro dichiarato nel prompt).
@@ -707,6 +717,7 @@ impl PromptControls {
             .or_else(|| obj.get("from_window"))
             .and_then(Value::as_bool)
             .unwrap_or_else(|| obj.get("origin").and_then(Value::as_str) == Some("window"));
+        let pending = obj.get("pending").and_then(Value::as_bool);
         let verify = obj
             .get("verify")
             .or_else(|| obj.get("verification"))
@@ -724,7 +735,111 @@ impl PromptControls {
                 push_context(x, None, &mut context);
             }
         }
-        Ok(Self { session_id, window, verify, scope, context })
+        Ok(Self { session_id, window, pending, verify, scope, context })
+    }
+}
+
+fn remove_if_exists(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+fn read_controls_object(path: &Path, session: &str) -> Option<serde_json::Map<String, Value>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let Value::Object(obj) = serde_json::from_str::<Value>(&text).ok()? else {
+        return None;
+    };
+    let file_session = obj
+        .get("session_id")
+        .or_else(|| obj.get("session"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    if file_session.is_empty() || file_session == session {
+        Some(obj)
+    } else {
+        None
+    }
+}
+
+/// Scrive atomicamente il perimetro dichiarato dalla finestra per `session_id`, preservando gli
+/// eventuali altri campi del file (es. `verify` o `context`) e azzerando `scope` quando è vuoto.
+pub fn sync_controls_scope(dir: &Path, session_id: &str, scope: &[String]) -> std::io::Result<()> {
+    let session = session_id.trim();
+    if session.is_empty() {
+        return Ok(());
+    }
+    let path = controls_file(dir, session);
+    let mut obj = read_controls_object(&path, session).unwrap_or_default();
+    for alias in ["session", "from_window", "origin", "perimeter"] {
+        obj.remove(alias);
+    }
+    obj.insert("session_id".into(), json!(session));
+    obj.insert("window".into(), json!(true));
+    obj.insert("pending".into(), json!(true));
+    obj.insert("scope".into(), json!(scope));
+    let body = serde_json::to_string(&Value::Object(obj)).map_err(std::io::Error::other)?;
+    crate::boundary::cli::statusline::write_atomic(&path, body.as_bytes())
+}
+
+/// Rimuove il file dei controlli e lo stato dello `Stop` di `session_id` in `dir`.
+pub fn clear_controls_file(dir: &Path, session_id: &str) -> std::io::Result<()> {
+    let session = session_id.trim();
+    if session.is_empty() {
+        return Ok(());
+    }
+    remove_if_exists(&controls_file(dir, session))?;
+    remove_if_exists(&stop_state_file(dir, session))
+}
+
+/// Rimuove i file dei controlli della sessione in `dir` alla fine della sessione (`SessionEnd`).
+pub fn clear_controls_in(dir: &Path, v: &Value) {
+    let Some(session) = v["session_id"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let _ = clear_controls_file(dir, session);
+}
+
+fn set_controls_pending_false(controls_path: &Path, session: &str, log: &dyn Fn(&str)) {
+    let Some(mut obj) = read_controls_object(controls_path, session) else { return };
+    obj.insert("pending".into(), json!(false));
+    if let Ok(body) = serde_json::to_string(&Value::Object(obj))
+        && let Err(e) = crate::boundary::cli::statusline::write_atomic(controls_path, body.as_bytes())
+    {
+        log(&format!("file dei controlli {}: {e}", controls_path.display()));
+    }
+}
+
+fn clear_turn_controls(controls_path: &Path, session: &str, log: &dyn Fn(&str)) {
+    if let Some(dir) = controls_path.parent() {
+        let _ = remove_if_exists(&stop_state_file(dir, session));
+    }
+    let Some(mut obj) = read_controls_object(controls_path, session) else {
+        let _ = remove_if_exists(controls_path);
+        return;
+    };
+    let has_context = serde_json::to_string(&Value::Object(obj.clone()))
+        .ok()
+        .and_then(|s| PromptControls::parse(&s).ok())
+        .is_some_and(|c| !c.context.is_empty());
+    if !has_context {
+        let _ = remove_if_exists(controls_path);
+        return;
+    }
+    for k in ["from_window", "origin", "perimeter", "verify", "verification", "verify_command"] {
+        obj.remove(k);
+    }
+    obj.insert("session_id".into(), json!(session));
+    obj.insert("window".into(), json!(false));
+    obj.insert("pending".into(), json!(false));
+    obj.insert("scope".into(), json!([]));
+    if let Ok(body) = serde_json::to_string(&Value::Object(obj))
+        && let Err(e) = crate::boundary::cli::statusline::write_atomic(controls_path, body.as_bytes())
+    {
+        log(&format!("file dei controlli {}: {e}", controls_path.display()));
     }
 }
 
@@ -817,6 +932,14 @@ fn normalize_path(cwd: &str, raw: &str) -> String {
 fn path_in_scope(cwd: &str, path: &str, scope: &[String]) -> bool {
     let file = normalize_path(cwd, path);
     scope.iter().any(|raw| {
+        let trimmed = raw.trim().trim_matches('"').trim_matches('\'');
+        if !trimmed.is_empty()
+            && !trimmed.contains(['/', '\\'])
+            && !matches!(trimmed, "." | "..")
+            && file.rsplit('/').next().is_some_and(|name| name.eq_ignore_ascii_case(trimmed))
+        {
+            return true;
+        }
         let entry = normalize_path(cwd, raw);
         let entry = entry.trim_end_matches('/');
         if entry.is_empty() {
@@ -950,7 +1073,32 @@ fn response_with(event: &str, v: &Value, controls_path: &Path, log: &dyn Fn(&str
     if session.is_empty() {
         return None;
     }
-    let controls = load_controls(controls_path, session, log)?;
+    if event == "UserPromptSubmit"
+        && v["prompt"].as_str().is_some_and(|p| p.trim().eq_ignore_ascii_case("/clear"))
+    {
+        let _ = remove_if_exists(controls_path);
+        if let Some(dir) = controls_path.parent() {
+            let _ = remove_if_exists(&stop_state_file(dir, session));
+        }
+        return None;
+    }
+    let mut controls = load_controls(controls_path, session, log)?;
+    if event == "UserPromptSubmit" {
+        match controls.pending {
+            Some(true) => {
+                controls.pending = Some(false);
+                set_controls_pending_false(controls_path, session, log);
+            }
+            Some(false) => {
+                controls.window = false;
+                controls.scope.clear();
+                controls.verify = None;
+                controls.pending = Some(false);
+                clear_turn_controls(controls_path, session, log);
+            }
+            None => {}
+        }
+    }
     let tool = v["tool_name"].as_str().unwrap_or_default();
     let context = joined_context(&controls, event, tool);
     if event == "Stop" && controls.window {
@@ -982,6 +1130,9 @@ fn response_with(event: &str, v: &Value, controls_path: &Path, log: &dyn Fn(&str
                 }
             }
         }
+    }
+    if event == "Stop" && controls.pending.is_some() {
+        clear_turn_controls(controls_path, session, log);
     }
     if event == "PreToolUse" && controls.window && matches!(tool, "Edit" | "Write") && !controls.scope.is_empty() {
         if let Some(path) = v["tool_input"]["file_path"].as_str().map(str::trim).filter(|p| !p.is_empty()) {
@@ -1887,6 +2038,97 @@ mod tests {
         let j: Value = serde_json::from_str(&out).unwrap();
         assert!(j["hookSpecificOutput"].get("permissionDecision").is_none());
         assert_eq!(j["hookSpecificOutput"]["additionalContext"], "solo informativo");
+
+        // Cartella con `/` finale e nome di file senza cartella.
+        sync_controls_scope(&d, "S2", &["src/entity/".into()]).unwrap();
+        let p2 = controls_file(&d, "S2");
+        let tool2 = |name: &str, path: &str| json!({
+            "session_id": "S2",
+            "hook_event_name": "PreToolUse",
+            "tool_name": name,
+            "cwd": "C:\\proj",
+            "tool_input": { "file_path": path }
+        });
+        assert_eq!(response_with("PreToolUse", &tool2("Edit", "src/entity/sql.rs"), &p2, &none), None);
+        assert!(response_with("PreToolUse", &tool2("Write", "src/boundary/sql.rs"), &p2, &none).is_some());
+        sync_controls_scope(&d, "S2", &["sql.rs".into()]).unwrap();
+        assert_eq!(response_with("PreToolUse", &tool2("Edit", "src/entity/sql.rs"), &p2, &none), None);
+        assert!(response_with("PreToolUse", &tool2("Edit", "src/entity/other.rs"), &p2, &none).is_some());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn scope_lifecycle_sync_direct_prompt_stop_clear_and_session_end() {
+        let d = tmp_dir("controls-lifecycle");
+        let none = |_: &str| {};
+        let p = controls_file(&d, "S");
+        let submit = |prompt: &str| json!({
+            "session_id": "S",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": prompt
+        });
+        let tool = |name: &str, path: &str| json!({
+            "session_id": "S",
+            "hook_event_name": "PreToolUse",
+            "tool_name": name,
+            "cwd": "C:\\proj",
+            "tool_input": { "file_path": path }
+        });
+        let stop = json!({ "session_id": "S", "hook_event_name": "Stop" });
+
+        // 1. Prompt dalla finestra con perimetro + altri campi preesistenti (es. verify di #160):
+        //    preserva `verify` e `context`, rifiuta Edit/Write fuori perimetro, poi Stop pulisce.
+        write_controls(&d, "S", r#"{"session_id":"S","verify":"cargo test","perimeter":["old.rs"],"context":"nota"}"#);
+        sync_controls_scope(&d, "S", &["src/entity/sql.rs".into()]).unwrap();
+        let saved = PromptControls::parse(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert!(saved.window);
+        assert_eq!(saved.pending, Some(true));
+        assert_eq!(saved.verify.as_deref(), Some("cargo test"));
+        assert_eq!(saved.scope, ["src/entity/sql.rs"]);
+        assert_eq!(saved.context.len(), 1);
+
+        // Il UserPromptSubmit di questo turno della finestra consuma `pending` senza azzerare scope.
+        let out = response_with("UserPromptSubmit", &submit("modifica solo src/entity/sql.rs"), &p, &none).unwrap();
+        assert!(out.contains("nota"));
+        assert_eq!(response_with("PreToolUse", &tool("Edit", "src/entity/sql.rs"), &p, &none), None);
+        assert!(response_with("PreToolUse", &tool("Write", "src/boundary/system/sql.rs"), &p, &none).is_some());
+
+        // Turno successivo scritto DIRETTAMENTE nel pane (anche se lo Stop del turno prima
+        // non era arrivato per interruzione): azzera il perimetro della finestra e non blocca.
+        let out = response_with("UserPromptSubmit", &submit("ora modifica altro"), &p, &none).unwrap();
+        assert!(out.contains("nota"));
+        assert_eq!(response_with("PreToolUse", &tool("Write", "src/boundary/system/sql.rs"), &p, &none), None);
+
+        // 2. Nuovo prompt dalla finestra con perimetro, poi Stop normale: pulisce tutto (nessun context).
+        let _ = std::fs::remove_file(&p);
+        sync_controls_scope(&d, "S", &["src/entity/sql.rs".into()]).unwrap();
+        assert_eq!(response_with("UserPromptSubmit", &submit("solo sql.rs"), &p, &none), None);
+        assert!(response_with("PreToolUse", &tool("Edit", "src/other.rs"), &p, &none).is_some());
+        assert_eq!(response_with("Stop", &stop, &p, &none), None);
+        assert!(!p.exists());
+        assert_eq!(response_with("PreToolUse", &tool("Edit", "src/other.rs"), &p, &none), None);
+
+        // 3. Nuovo prompt dalla finestra SENZA perimetro dopo uno con perimetro: azzera `scope`.
+        sync_controls_scope(&d, "S", &["src/entity/sql.rs".into()]).unwrap();
+        sync_controls_scope(&d, "S", &[]).unwrap();
+        let saved = PromptControls::parse(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert!(saved.scope.is_empty());
+        assert_eq!(response_with("PreToolUse", &tool("Edit", "src/other.rs"), &p, &none), None);
+
+        // 4. `/clear` scritto nel pane rimuove file dei controlli e stato dello Stop.
+        sync_controls_scope(&d, "S", &["src/entity/sql.rs".into()]).unwrap();
+        write_blocks(&stop_state_file(&d, "S"), "S", 2, &none);
+        assert_eq!(response_with("UserPromptSubmit", &submit(" /clear "), &p, &none), None);
+        assert!(!p.exists());
+        assert!(!stop_state_file(&d, "S").exists());
+
+        // 5. `SessionEnd` rimuove file dei controlli e stato dello Stop.
+        sync_controls_scope(&d, "S", &["src/entity/sql.rs".into()]).unwrap();
+        write_blocks(&stop_state_file(&d, "S"), "S", 1, &none);
+        clear_controls_in(&d, &json!({ "hook_event_name": "SessionEnd", "session_id": "S" }));
+        assert!(!p.exists());
+        assert!(!stop_state_file(&d, "S").exists());
+
         let _ = std::fs::remove_dir_all(d);
     }
 }

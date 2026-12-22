@@ -449,6 +449,7 @@ impl App {
         // dei termini della sessione sparisce anche dal file dell'hook (#172).
         self.prompt_queue_on_panes_closed(&[id]);
         self.prompt_terms_forget(id);
+        self.prompt_controls_forget(id);
         self.names.remove(&id);
         if self.rename.as_ref().is_some_and(|r| r.id == id) {
             self.rename = None;
@@ -720,6 +721,7 @@ impl App {
             // Sessione finita: la coda dei prompt del pane si ferma.
             self.prompt_queue_stop(id);
             self.prompt_terms_forget(id);
+            self.prompt_controls_forget(id);
         }
     }
 

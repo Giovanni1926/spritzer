@@ -48,6 +48,10 @@ impl App {
             self.prompt_queue_stop(pane);
         }
         let pushed = self.prompt_queues.queues.push(pane, text);
+        if let Ok(id) = pushed {
+            let scope = self.prompt_task_scope().to_vec();
+            self.prompt_controls_queue_push(pane, id, &scope);
+        }
         self.status_msg = match pushed {
             Ok(_) => tr("prompt in coda: parte alla fine del turno"),
             Err(Reject::Empty) => return false,
@@ -75,6 +79,7 @@ impl App {
             }
             QueueAction::Remove(id) => {
                 self.prompt_queues.queues.remove(pane, id);
+                self.prompt_controls_queue_drop(pane, id);
             }
             QueueAction::SendNow(id) => self.prompt_queue_send_now(pane, id),
             QueueAction::Resume => self.prompt_queue_resume(pane),
@@ -97,13 +102,15 @@ impl App {
             return;
         }
         if let Ok(entry) = self.prompt_queues.queues.send_now(pane, id) {
-            self.prompt_queue_write(pane, &entry.text);
+            self.prompt_queue_write(pane, entry.id, &entry.text);
         }
     }
 
     /// Scrive una voce già tolta dalla coda. Le altre aspettano la fine del turno che comincia ora.
-    fn prompt_queue_write(&mut self, pane: PaneId, text: &str) {
+    fn prompt_queue_write(&mut self, pane: PaneId, id: u64, text: &str) {
         self.prompt_queues.due.remove(&pane);
+        let scope = self.prompt_controls_queue_take(pane, id);
+        self.prompt_controls_on_send(pane, text, &scope);
         self.paste_to_pane(pane, text, true);
         // L'agente sta per cambiare i file: al prossimo prompt le righe si ricercano.
         self.prompt.refs.forget_results();
@@ -131,7 +138,7 @@ impl App {
             match queue::auto_step(check, self.prompt_queue_same_agent(pane), state) {
                 AutoStep::Send => {
                     if let Some(entry) = self.prompt_queues.queues.turn_end(pane) {
-                        self.prompt_queue_write(pane, &entry.text);
+                        self.prompt_queue_write(pane, entry.id, &entry.text);
                     }
                 }
                 AutoStep::Retry => {
@@ -197,6 +204,7 @@ impl App {
 
     /// Terminali chiusi: le loro code si svuotano e, se avevano voci, lo si dice nella barra di stato.
     pub(super) fn prompt_queue_on_panes_closed(&mut self, panes: &[PaneId]) {
+        self.prompt_controls_queue_clear(panes);
         let mut lost = 0;
         for pane in panes {
             self.prompt_queues.due.remove(pane);

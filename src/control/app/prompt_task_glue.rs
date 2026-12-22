@@ -112,7 +112,6 @@ impl App {
     }
 
     /// Perimetro dichiarato nel prompt corrente, esposto per i controlli dell'hook (#161).
-    #[allow(dead_code)]
     pub(super) fn prompt_task_scope(&self) -> &[String] {
         &self.prompt.task.scope
     }

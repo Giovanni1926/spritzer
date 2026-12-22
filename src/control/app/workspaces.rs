@@ -315,6 +315,7 @@ impl App {
         // Un avviso solo per le code dei prompt di tutti i terminali.
         self.prompt_queue_on_panes_closed(&ids);
         for id in ids {
+            self.prompt_controls_forget(id);
             self.names.remove(&id);
             if self.rename.as_ref().is_some_and(|r| r.id == id) {
                 self.rename = None;

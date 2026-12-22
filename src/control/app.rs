@@ -45,6 +45,7 @@ mod launch_glue;
 mod links;
 mod pane_drag;
 mod prompt_attach_glue;
+mod prompt_controls_glue;
 mod prompt_cost_glue;
 mod prompt_describe_glue;
 mod prompt_draft_glue;
@@ -630,6 +631,7 @@ impl App {
         if self.confirm_close() && self.prompt_file_confirm_quit() && self.explorer.confirm_quit() {
             self.prompt_draft_flush();
             self.prompt_terms_shutdown();
+            self.prompt_controls_shutdown();
             // Chiudere la finestra termina shell e agenti; il layout resta in layout.json.
             self.save();
             crate::boundary::system::sql::sessions::close_all();
