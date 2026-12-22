@@ -31,6 +31,7 @@ pub mod layout;
 pub mod onboarding;
 pub mod prompt;
 pub mod prompt_cache;
+pub mod prompt_glossary;
 pub mod prompt_unsaved;
 pub mod sandbox;
 pub mod session_groups;
