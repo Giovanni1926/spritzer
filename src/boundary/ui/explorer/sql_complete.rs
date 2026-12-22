@@ -20,7 +20,7 @@ use crate::entity::sql::{Script, split, statement_at};
 use crate::boundary::ui::icons::object_color;
 use crate::entity::sql_assist::{Clause, clause_at, ghost, used_words};
 use crate::entity::sql_catalog::{CandKind, Candidate, Catalog, Hints, TableRef, Wanted, context, suggest, table_refs};
-use crate::entity::text::buffer::{Kind as EditKind, Pos, vcol};
+use crate::entity::text::buffer::{Kind as EditKind, Pos};
 use crate::entity::theme::Theme;
 
 /// Righe mostrate al massimo.
@@ -289,8 +289,9 @@ impl Popup {
         }
         let left = g.text.x + g.gutter;
         let right = g.text.x + g.text.w;
-        let x = left - e.scroll_x + vcol(line, c.col) as f32 * g.cw;
-        let y = g.text.y + c.line as f32 * g.line_h - e.scroll_y;
+        let (row, col) = e.screen_pos(c);
+        let x = left - e.scroll_x + col as f32 * g.cw;
+        let y = g.text.y + row as f32 * g.line_h - e.scroll_y;
         if x < left || x >= right || y + g.line_h <= g.text.y || y >= g.text.y + g.text.h {
             return;
         }
@@ -310,8 +311,9 @@ impl Popup {
         if g.line_h <= 0.0 || self.start > line.len() || !line.is_char_boundary(self.start) {
             return;
         }
-        let ax = g.text.x + g.gutter - e.scroll_x + vcol(line, self.start) as f32 * g.cw;
-        let ay = g.text.y + self.line as f32 * g.line_h - e.scroll_y;
+        let (row, xcol) = e.screen_pos(Pos::new(self.line, self.start));
+        let ax = g.text.x + g.gutter - e.scroll_x + xcol as f32 * g.cw;
+        let ay = g.text.y + row as f32 * g.line_h - e.scroll_y;
         if !g.text.contains(ax.max(g.text.x), ay) {
             return;
         }

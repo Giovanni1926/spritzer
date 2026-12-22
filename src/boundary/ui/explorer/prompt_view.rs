@@ -363,12 +363,14 @@ pub struct PromptView {
 
 impl PromptView {
     pub fn new() -> Self {
+        let mut after = Editor::scratch("", SyntaxLang::Plain, true);
+        after.enable_wrap();
         Self {
             analysis: PromptAnalysis::default(),
             pasted: Vec::new(),
             copies: Vec::new(),
             last_text: String::new(),
-            after: Editor::scratch("", SyntaxLang::Plain, true),
+            after,
             analyzed_version: u64::MAX,
             destination: None,
             can_send: false,
@@ -1023,22 +1025,30 @@ impl PromptView {
                 if e <= s {
                     continue;
                 }
-                let x = area.x + g.gutter - editor.scroll_x + vcol(line_text, s) as f32 * g.cw;
-                let w = ((vcol(line_text, e) as f32 - vcol(line_text, s) as f32) * g.cw).max(2.0);
-                let y = area.y + line as f32 * g.line_h - editor.scroll_y;
-                if y + g.line_h < area.y || y > area.y + area.h {
-                    continue;
-                }
-                let uy = (y + g.line_h - 3.0).max(area.y).min((area.y + area.h - 2.0).max(area.y));
-                match color {
-                    Some(c) => d.fill(x, uy, w, 2.0, hex(c)),
-                    None => d.fill(x, uy + 1.0, w, 1.0, hex(t.muted).with_alpha(0.6)),
-                }
-                // Solo la parte a vista risponde al mouse.
-                let (x0, x1) = (x.max(area.x + g.gutter), (x + w).min(area.x + area.w));
-                let (y0, y1) = (y.max(area.y), (y + g.line_h).min(area.y + area.h));
-                if x1 > x0 && y1 > y0 {
-                    self.note_words.push((i, Rect::new(x0, y0, x1 - x0, y1 - y0)));
+                for (row, seg) in editor.screen_segments(line) {
+                    let a = s.max(seg.start);
+                    let b = e.min(seg.end);
+                    if b <= a {
+                        continue;
+                    }
+                    let v0 = vcol(line_text, seg.start);
+                    let x = area.x + g.gutter - editor.scroll_x + vcol(line_text, a).saturating_sub(v0) as f32 * g.cw;
+                    let w = ((vcol(line_text, b) as f32 - vcol(line_text, a) as f32) * g.cw).max(2.0);
+                    let y = area.y + row as f32 * g.line_h - editor.scroll_y;
+                    if y + g.line_h < area.y || y > area.y + area.h {
+                        continue;
+                    }
+                    let uy = (y + g.line_h - 3.0).max(area.y).min((area.y + area.h - 2.0).max(area.y));
+                    match color {
+                        Some(c) => d.fill(x, uy, w, 2.0, hex(c)),
+                        None => d.fill(x, uy + 1.0, w, 1.0, hex(t.muted).with_alpha(0.6)),
+                    }
+                    // Solo la parte a vista risponde al mouse.
+                    let (x0, x1) = (x.max(area.x + g.gutter), (x + w).min(area.x + area.w));
+                    let (y0, y1) = (y.max(area.y), (y + g.line_h).min(area.y + area.h));
+                    if x1 > x0 && y1 > y0 {
+                        self.note_words.push((i, Rect::new(x0, y0, x1 - x0, y1 - y0)));
+                    }
                 }
             }
         }
@@ -1628,15 +1638,24 @@ mod tests {
     }
 
     #[test]
-    fn shift_wheel_on_after_scrolls_only_horizontally() {
+    fn after_wraps_long_lines_without_horizontal_scroll() {
+        let pv = scrollable_after();
+        assert!(pv.after.wraps());
+        assert_eq!(pv.after.geo.max_x, 0.0);
+        assert!(pv.after.geo.hbar.is_none());
+        // 200 colonne su 33 per riga = 7 righe di schermo per ognuna delle 100 righe.
+        assert_eq!(pv.after.geo.max_y, 700.0 * 20.0 - 200.0 + 60.0);
+    }
+
+    #[test]
+    fn shift_wheel_on_after_does_not_scroll_horizontally() {
         let mut pv = scrollable_after();
         assert!(pv.wheel(500.0, 100.0, -120, true));
-        assert!(pv.after.scroll_x > 0.0);
-        assert_eq!(pv.after.scroll_y, 0.0);
-        for _ in 0..200 {
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, 0.0));
+        for _ in 0..20 {
             pv.wheel(500.0, 100.0, -120, true);
         }
-        assert_eq!(pv.after.scroll_x, pv.after.geo.max_x);
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, 0.0));
     }
 
     #[test]
@@ -1659,21 +1678,20 @@ mod tests {
     #[test]
     fn after_scrollbars_drag_and_jump() {
         let mut pv = scrollable_after();
-        // Barra orizzontale: pressione sul pollice e trascinamento fino in fondo e ritorno.
-        let PromptClick::After(h) = pv.click(465.0, 222.0) else { panic!("barra orizzontale") };
-        pv.drag(h, 2000.0, 222.0);
-        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (pv.after.geo.max_x, 0.0));
-        pv.drag(h, 0.0, 222.0);
-        assert_eq!(pv.after.scroll_x, 0.0);
-        // Barra verticale.
+        // Nessuna barra orizzontale: il «Dopo» va a capo.
+        assert!(pv.after.geo.hbar.is_none());
+        assert_eq!(pv.after.geo.max_x, 0.0);
+        // Barra verticale: pressione sul pollice e trascinamento fino in fondo e ritorno.
         let PromptClick::After(v) = pv.click(795.0, 30.0) else { panic!("barra verticale") };
         pv.drag(v, 795.0, 2000.0);
         assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, pv.after.geo.max_y));
+        pv.drag(v, 795.0, 0.0);
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, 0.0));
         // Click sulla guida, lontano dal pollice: salta lì.
-        pv.after.scroll_y = 0.0;
         assert!(matches!(pv.click(795.0, 150.0), PromptClick::After(_)));
         assert!(pv.after.scroll_y > 0.0);
-        // Il testo del «Dopo» (sola lettura) non risponde al click.
+        // Né la barra in basso né il testo del «Dopo» (sola lettura) rispondono al click.
+        assert_eq!(pv.click(500.0, 222.0), PromptClick::Handled(Vec::new()));
         assert_eq!(pv.click(500.0, 100.0), PromptClick::Handled(Vec::new()));
     }
 
@@ -1683,10 +1701,10 @@ mod tests {
         (pv.after.scroll_x, pv.after.scroll_y) = (500.0, 300.0);
         let analysis = |after: String| PromptAnalysis { after, ..Default::default() };
         pv.apply_analysis(analysis(long_text(101, 200)), 2);
-        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (500.0, 300.0));
-        pv.apply_analysis(analysis(long_text(20, 60)), 3);
-        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (pv.after.geo.max_x, pv.after.geo.max_y));
-        assert!(pv.after.scroll_x < 500.0 && pv.after.scroll_y < 300.0);
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, 300.0), "il verticale resta, l'orizzontale no");
+        pv.apply_analysis(analysis(long_text(8, 40)), 3);
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, pv.after.geo.max_y));
+        assert!(pv.after.scroll_y < 300.0);
         pv.apply_analysis(analysis("corto".into()), 4);
         assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, 0.0));
     }
