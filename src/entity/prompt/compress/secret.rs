@@ -21,8 +21,8 @@ pub fn compress(text: &str) -> super::Compressed {
         match redact_line(content) {
             Some(redacted) => {
                 let after = format!("{redacted}{ending}");
+                rec.push(Kind::Secret, line.to_string(), after.clone(), &out);
                 out.push_str(&after);
-                rec.push(Kind::Secret, line.to_string(), after);
             }
             None => out.push_str(line),
         }
@@ -43,6 +43,9 @@ fn redact_line(content: &str) -> Option<String> {
             }
             let token = &content[start..i];
             if is_high_entropy(token) {
+                while i < bytes.len() && bytes[i] == b'=' {
+                    i += 1;
+                }
                 out.push_str(REDACTED);
                 changed = true;
             } else {
@@ -58,7 +61,7 @@ fn redact_line(content: &str) -> Option<String> {
 }
 
 fn is_token_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'_' | b'-')
+    b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'_' | b'-')
 }
 
 /// Vero se la stringa sembra un segreto o un dato opaco ad alta entropia.

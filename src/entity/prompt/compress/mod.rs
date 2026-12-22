@@ -7,8 +7,6 @@
 //! Tutto è puro: nessuna dipendenza da sistema, interfaccia o indice del workspace (per `trace`
 //! l'elenco dei file del workspace arriva come parametro).
 
-use std::collections::HashMap;
-
 pub mod ansi;
 pub mod drain;
 pub mod grid;
@@ -52,8 +50,8 @@ impl Kind {
 
 /// Una riduzione reversibile: il frammento originale (`before`) e quello ridotto (`after`).
 ///
-/// `nth` è l'indice a base zero fra i frammenti ridotti identici prodotti dallo stesso modulo,
-/// per annullare l'occorrenza giusta quando lo stesso testo compare più volte.
+/// `nth` è l'indice a base zero dell'occorrenza di `after` nel testo ridotto, per annullare
+/// l'occorrenza giusta quando lo stesso testo compare più volte.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     pub kind: Kind,
@@ -120,20 +118,29 @@ impl Compressed {
     }
 }
 
-/// Costruttore interno delle voci, che attribuisce a ogni frammento ridotto ripetuto il suo `nth`.
+/// Costruttore interno delle voci, che attribuisce a ogni frammento ridotto l'indice della sua
+/// occorrenza nel testo ridotto prodotto finora.
 pub(crate) struct Recorder {
     changes: Vec<Change>,
-    seen: HashMap<String, usize>,
 }
 
 impl Recorder {
     pub(crate) fn new() -> Self {
-        Self { changes: Vec::new(), seen: HashMap::new() }
+        Self { changes: Vec::new() }
     }
 
-    pub(crate) fn push(&mut self, kind: Kind, before: String, after: String) {
-        let nth = *self.seen.get(&after).unwrap_or(&0);
-        self.seen.insert(after.clone(), nth + 1);
+    pub(crate) fn push(
+        &mut self,
+        kind: Kind,
+        before: String,
+        after: String,
+        output_so_far: &str,
+    ) {
+        let nth = if after.is_empty() {
+            0
+        } else {
+            output_so_far.matches(&after).count()
+        };
         self.changes.push(Change { kind, before, after, nth });
     }
 

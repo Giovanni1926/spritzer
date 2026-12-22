@@ -368,7 +368,7 @@ mod tests {
         assert!(s.prompt_spell_word_ignored("cargo"));
         assert!(!s.set_prompt_spell_word_ignored("CARGO", true));
         assert!(!s.set_prompt_spell_word_ignored("   ", true));
-        assert!(!s.set_prompt_spell_word_ignored("cargo", false));
+        assert!(s.set_prompt_spell_word_ignored("cargo", false));
         assert!(s.spell_ignored.is_empty());
         assert!(s.set_prompt_spell_word_ignored("sccache", true));
         assert_eq!(s.spell_ignored, BTreeSet::from(["sccache".to_string()]));

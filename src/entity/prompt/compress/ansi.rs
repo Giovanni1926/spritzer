@@ -18,8 +18,8 @@ pub fn compress(text: &str) -> super::Compressed {
             out.push_str(line);
             continue;
         }
+        rec.push(Kind::Ansi, line.to_string(), after.clone(), &out);
         out.push_str(&after);
-        rec.push(Kind::Ansi, line.to_string(), after);
     }
     rec.finish(out)
 }

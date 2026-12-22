@@ -364,7 +364,9 @@ static RULES: [RuleDef; 12] = [
             r"(?i)\b(?:sistema|sistemare|sistemi|sistemiamo|migliora|migliorare|migliori|miglioriamo|ottimizza|ottimizzare|ottimizzi|dai\s+un['’]occhiata|date\s+un['’]occhiata|fix|improve|optimize|optimise|look\s+at|sort\s+out)\b",
         ],
         filters: &[
-            r"(?i)(?:`[^`]+`|\b[\w./\\-]+\.(?:rs|ts|tsx|js|jsx|py|md|json|toml|ps1|cs|java|go|c|h|cpp|sql|yaml|yml|html|css|txt)\b|\b\w+::\w+|\b[a-z][a-z0-9]*_[a-z0-9_]+\b|\b[a-z]+[A-Z][A-Za-z0-9]*\b)",
+            r"(?i)(?:`[^`]+`|\b[\w./\\-]+\.(?:rs|ts|tsx|js|jsx|py|md|json|toml|ps1|cs|java|go|c|h|cpp|sql|yaml|yml|html|css|txt)\b|\b\w+::\w+)",
+            r"\b[a-z][a-z0-9]*_[a-z0-9_]+\b",
+            r"\b[a-z]+[A-Z][A-Za-z0-9]*\b",
         ],
         filter: Filter::SentenceWithout,
         first: Severity::High,
@@ -549,15 +551,27 @@ fn in_ranges(pos: usize, ranges: &[(usize, usize)]) -> bool {
 
 /// Estremi (byte) della frase che contiene l'intervallo `start..end`.
 fn sentence_bounds(text: &str, start: usize, end: usize) -> (usize, usize) {
-    let is_break = |c: char| matches!(c, '.' | '!' | '?' | '\n');
-    let before = match text[..start].rfind(is_break) {
-        Some(i) => i + text[i..].chars().next().map(char::len_utf8).unwrap_or(1),
-        None => 0,
+    let is_break_at = |i: usize| {
+        let ch = text[i..].chars().next().unwrap_or('\n');
+        match ch {
+            '\n' | '!' | '?' => true,
+            // Un punto chiude la frase se è a fine testo o seguito da spazio: dentro un nome
+            // di file (`sql.rs`) o un numero (`0.3`) non chiude nulla.
+            '.' => text[i + 1..].chars().next().is_none_or(char::is_whitespace),
+            _ => false,
+        }
     };
-    let after = match text[end..].find(is_break) {
-        Some(i) => end + i,
-        None => text.len(),
-    };
+    let before = text[..start]
+        .char_indices()
+        .rev()
+        .find(|&(i, _)| is_break_at(i))
+        .map(|(i, c)| i + c.len_utf8())
+        .unwrap_or(0);
+    let after = text[end..]
+        .char_indices()
+        .find(|&(i, _)| is_break_at(end + i))
+        .map(|(i, _)| end + i)
+        .unwrap_or(text.len());
     (before, after)
 }
 

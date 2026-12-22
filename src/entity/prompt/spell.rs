@@ -994,7 +994,7 @@ mod tests {
         assert_eq!(it().check("perche' non c'è"), vec![Note {
             kind: NoteKind::Apostrophe,
             start: 0,
-            end: 8,
+            end: 7,
             text: "perche'".to_string(),
             suggestions: vec!["perché".to_string()],
         }]);

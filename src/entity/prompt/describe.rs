@@ -288,6 +288,9 @@ fn take_after(prompt: &str, ws: &[Word<'_>], from: usize) -> String {
         return String::new();
     }
     let first = ws[from];
+    if is_stop(&first.text.to_lowercase()) {
+        return String::new();
+    }
     let mut end = first.end;
     let mut count = 1;
     for pair in ws[from..].windows(2) {
@@ -589,7 +592,8 @@ fn parse_rust_i18n(path: &str, text: &str, out: &mut Vec<TableEntry>) {
         if t.starts_with("//") || !t.starts_with("(\"") {
             continue;
         }
-        let Some((a, rest)) = take_rust_string(t) else { continue };
+        let Some(after_paren) = t.strip_prefix('(') else { continue };
+        let Some((a, rest)) = take_rust_string(after_paren) else { continue };
         let rest = rest.trim_start();
         let Some(rest) = rest.strip_prefix(',') else { continue };
         let rest = rest.trim_start();

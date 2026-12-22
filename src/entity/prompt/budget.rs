@@ -297,7 +297,8 @@ mod tests {
         assert_eq!(b.submit(Some(0.4), false), Ok(()));
         assert_eq!(b.submit(Some(0.3), false), Ok(()));
         assert_eq!(b.spent(), 0.7);
-        assert_eq!(b.session_remaining(), Some(0.3));
+        let remaining = b.session_remaining().unwrap();
+        assert!((remaining - 0.3).abs() < EPS, "resto inatteso: {remaining}");
         b.reset_session();
         assert_eq!(b.spent(), 0.0);
         assert_eq!(b.session_remaining(), Some(1.0));

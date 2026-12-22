@@ -16,7 +16,7 @@ use std::sync::LazyLock;
 
 /// Estensioni riconosciute come nomi di file (senza il punto), dalla più lunga alla più corta
 /// dove una è prefisso di un'altra.
-const EXTENSIONS: &str = "markdown|sqlite3|sqlite|jsonc|properties|gradle|svelte|python|yaml|toml|lock|txt|json|yml|sql|tsx|ts|jsx|js|mjs|cjs|css|scss|sass|less|html|htm|xml|svg|py|pyw|go|java|kt|kts|scala|rb|php|swift|cpp|cxx|cc|hpp|hh|c|h|cs|fs|vb|ps1|psm1|psd1|sh|bash|zsh|fish|bat|cmd|cfg|ini|conf|env|log|http|rest|vue|zig|nix|lua|dart|spx|webp|png|jpg|jpeg|gif|ico|bmp|pdf|docx|doc|xlsx|xls|pptx|wav|mp3|mp4|wasm|dll|exe|lib|db";
+const EXTENSIONS: &str = "markdown|sqlite3|sqlite|jsonc|properties|gradle|svelte|python|yaml|toml|lock|txt|json|yml|sql|tsx|ts|jsx|js|mjs|cjs|css|scss|sass|less|html|htm|xml|svg|py|pyw|go|java|kt|kts|scala|rb|php|swift|cpp|cxx|cc|hpp|hh|c|h|cs|fs|vb|ps1|psm1|psd1|sh|bash|zsh|fish|bat|cmd|cfg|ini|conf|env|log|http|rest|vue|zig|nix|lua|dart|spx|webp|png|jpg|jpeg|gif|ico|bmp|pdf|docx|doc|xlsx|xls|pptx|wav|mp3|mp4|wasm|dll|exe|lib|db|rs";
 
 static RE_URL: LazyLock<Regex> =
     LazyLock::new(|| RegexBuilder::new(r#"https?://[^\s<>"'`]+"#).case_insensitive(true).build().unwrap());
