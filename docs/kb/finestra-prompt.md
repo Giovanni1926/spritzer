@@ -388,6 +388,11 @@
   arrivano in sottofondo e l'analisi si aggiorna quando sono pronti. Finché un dato manca
   l'affermazione resta non verificabile, invece di essere smentita; lo stesso vale per i file
   finché l'indice del workspace non è pronto.
+- I file creati, cancellati o rinominati nel workspace attivo (per esempio da un agente) contano
+  entro un paio di secondi: le note sui file citati («Quale file intendi?», «Nome non trovato», «File non
+  trovato», «Affermazione smentita») si ricalcolano da sole. I file ignorati da git restano fuori. Una
+  cartella nuova o spostata si rilegge per intero, e in un progetto molto grande richiede qualche
+  secondo in più.
 - Un'affermazione confermata non dà note; fa eccezione un file oltre il limite di righe del
   progetto (`.spritzer/constraints.json`), con una nota sulle righe prima dei test e sul limite
   (se la stessa nota compare già dai vincoli, non viene ripetuta). Le affermazioni non
@@ -398,6 +403,9 @@
   La correzione resta finché l'affermazione corrisponde ancora al testo ed è smentita; se il dato
   cambia viene aggiornata, se l'affermazione risulta confermata o il testo cambia sparisce.
   Nel «Dopo» i segreti noti restano oscurati anche nelle correzioni.
+- Un file citato che manca ha una nota sola: quella dei riferimenti se propone un nome o dice il
+  commit («Nome non trovato», «File rinominato», «File cancellato»), altrimenti la smentita con
+  «Aggiungi la correzione».
 
 ## Prompt come file e bozze
 

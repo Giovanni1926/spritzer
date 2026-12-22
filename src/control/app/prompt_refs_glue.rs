@@ -760,6 +760,11 @@ fn not_found_note(path: &str, range: Range<usize>) -> (PromptNote, RefAction) {
     (note, RefAction::Nothing)
 }
 
+/// La nota dice solo che il file manca, senza un nome da proporre né un commit.
+pub(super) fn says_only_missing(note: &PromptNote) -> bool {
+    note.family == Family::FileRiferimento && note.title == tr("File non trovato")
+}
+
 /// Percorso relativo alla radice con `/`; `None` se il file è fuori dal workspace.
 pub(super) fn relative(root: &Path, file: &Path) -> Option<String> {
     let norm = |p: &Path| p.to_string_lossy().replace('\\', "/");

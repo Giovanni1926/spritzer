@@ -725,7 +725,7 @@ impl App {
             actions.push(NoteDo::Nothing);
         }
         let limit_title = tr("File oltre il limite");
-        for ClaimNote { note, correction, confirmed } in claim_notes {
+        for ClaimNote { note, correction, confirmed, .. } in claim_notes {
             let duplicate = confirmed
                 && analysis.notes.iter().any(|n| {
                     n.title == limit_title && n.range.start < note.range.end && note.range.start < n.range.end
@@ -913,9 +913,10 @@ impl App {
 
     /// File del workspace attivo (relativi alla radice), per riconoscere i frame del progetto
     /// negli stack trace; vuoto finché l'indice non è pronto.
-    fn prompt_workspace_files(&self) -> Vec<String> {
-        let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
-        self.idx.registry.snapshot(std::path::Path::new(&tab.cwd)).map(|s| index::workspace_files(&s)).unwrap_or_default()
+    fn prompt_workspace_files(&mut self) -> Vec<String> {
+        let snap = self.tabs.get(self.active).and_then(|tab| self.idx.registry.snapshot(std::path::Path::new(&tab.cwd)));
+        self.prompt.claims.note_files(snap.as_deref());
+        snap.map(|s| index::workspace_files(&s)).unwrap_or_default()
     }
 
     /// Pulsante di una nota, nell'elenco o nella scheda sul testo: correzione nel «Prima» (si annulla

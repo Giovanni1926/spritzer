@@ -9,7 +9,7 @@
 use crate::boundary::system::fswatch::Changes;
 use crate::entity::file_tree::HIDDEN;
 use crate::entity::index::facts;
-use crate::entity::index::{FileFacts, FileId, FileList, MAX_FILE_BYTES};
+use crate::entity::index::{FileFacts, FileId, FileList, MAX_FILE_BYTES, OnDisk};
 use crate::entity::text::syntax::Lang;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -40,11 +40,24 @@ fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// File della base sotto la cartella `dir` (relativa, senza `/` finale): posizione e percorso.
-fn under<'a>(base: &'a FileList, dir: &str) -> impl Iterator<Item = (usize, &'a str)> {
-    let prefix = format!("{dir}/");
-    let start = base.partition_point(|p| p < prefix.as_str());
-    (start..base.len()).map(move |i| (i, base.path(i))).take_while(move |(_, p)| p.starts_with(&prefix))
+/// Percorso di un cambiamento relativo a `root` (`/`) e cosa c'è adesso sul disco. `None` fuori da
+/// `root` e nelle cartelle mai mostrate (`.git`, `target`, `node_modules`).
+fn seen(root: &Path, abs: &Path) -> Option<(String, OnDisk)> {
+    let rel = abs.strip_prefix(root).ok()?;
+    let comps: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    if comps.is_empty() || comps.iter().any(|c| HIDDEN.contains(&c.as_str())) {
+        return None;
+    }
+    Some((comps.join("/"), on_disk(abs)))
+}
+
+/// Cosa c'è sul disco a un percorso.
+pub fn on_disk(abs: &Path) -> OnDisk {
+    match fs::metadata(abs) {
+        Ok(md) if md.is_dir() => OnDisk::Dir,
+        Ok(_) => OnDisk::File,
+        Err(_) => OnDisk::Gone,
+    }
 }
 
 impl DirtyOverlay {
@@ -104,8 +117,9 @@ impl DirtyOverlay {
 
     /// Cambiamenti di `fswatch` (percorsi assoluti sotto `root`; `overflow` = riconcilia tutto).
     /// Usa l'orologio di sistema per l'ultimo cambiamento; vedi [`Self::on_changes_at`].
-    pub fn on_changes(&mut self, root: &Path, base: &FileList, changes: &Changes) {
-        self.on_changes_at(root, base, changes, now_secs());
+    /// Restituisce ogni percorso relativo con ciò che c'era sul disco.
+    pub fn on_changes(&mut self, root: &Path, base: &FileList, changes: &Changes) -> Vec<(String, OnDisk)> {
+        self.on_changes_at(root, base, changes, now_secs())
     }
 
     /// Come `on_changes` con l'istante (secondi Unix) deciso dal chiamante, per i test.
@@ -115,42 +129,42 @@ impl DirtyOverlay {
     /// prefisso cancellati. Cartella esistente (creata o destinazione di una rinomina): i file di
     /// base sotto il prefisso diventano `pending`, ma i file nuovi al suo interno qui non si
     /// vedono: si imposta `needs_full_reconcile` e il registro fa un `reconcile` completo.
-    pub fn on_changes_at(&mut self, root: &Path, base: &FileList, changes: &Changes, now_secs: u64) {
+    pub fn on_changes_at(
+        &mut self,
+        root: &Path,
+        base: &FileList,
+        changes: &Changes,
+        now_secs: u64,
+    ) -> Vec<(String, OnDisk)> {
         if changes.overflow {
             self.needs_full_reconcile = true;
             self.last_change_secs = now_secs;
         }
-        for abs in &changes.paths {
-            let Ok(rel) = abs.strip_prefix(root) else { continue };
-            let comps: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-            if comps.is_empty() || comps.iter().any(|c| HIDDEN.contains(&c.as_str())) {
-                continue;
-            }
-            let rel = comps.join("/");
+        let all: Vec<(String, OnDisk)> = changes.paths.iter().filter_map(|abs| seen(root, abs)).collect();
+        for (rel, disk) in &all {
             self.last_change_secs = now_secs;
-            match fs::metadata(abs) {
-                Ok(md) if md.is_dir() => {
+            match disk {
+                OnDisk::Dir => {
                     self.needs_full_reconcile = true;
-                    for (i, p) in under(base, &rel) {
+                    for (i, p) in base.under(rel) {
                         self.stale.insert(i as FileId);
                         self.mark_pending(p);
                     }
                 }
-                Ok(_) => {
-                    if let Some(i) = base.find(&rel) {
+                OnDisk::File => {
+                    if let Some(i) = base.find(rel) {
                         self.stale.insert(i as FileId);
                     }
-                    self.mark_pending(&rel);
+                    self.mark_pending(rel);
                 }
-                Err(_) => {
-                    if let Some(i) = base.find(&rel) {
-                        self.mark_deleted(i as FileId, &rel);
+                OnDisk::Gone => {
+                    if let Some(i) = base.find(rel) {
+                        self.mark_deleted(i as FileId, rel);
                     } else {
-                        self.forget(&rel);
+                        self.forget(rel);
                     }
-                    let gone: Vec<(usize, String)> = under(base, &rel).map(|(i, p)| (i, p.to_string())).collect();
-                    for (i, p) in gone {
-                        self.mark_deleted(i as FileId, &p);
+                    for (i, p) in base.under(rel) {
+                        self.mark_deleted(i as FileId, p);
                     }
                     let prefix = format!("{rel}/");
                     self.pending.retain(|p| !p.starts_with(&prefix));
@@ -158,6 +172,7 @@ impl DirtyOverlay {
                 }
             }
         }
+        all
     }
 
     /// Ricalcola fino a `limit` file di `pending` leggendoli da `root`; restituisce quanti ne ha
