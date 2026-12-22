@@ -12,7 +12,8 @@
 //! tiene l'indice momentaneo dei termini di una sessione di destinazione; `task` riconosce il
 //! tipo di compito e le caselle mancanti; `material` controlla il materiale incollato;
 //! `line_range` calcola gli intervalli di righe di simboli e sezioni Markdown; `estimate` calcola
-//! il costo di un prompt nella moneta dell'agente di destinazione.
+//! il costo di un prompt nella moneta dell'agente di destinazione; `verify` propone la verifica
+//! mancante dal terminale o dal progetto.
 
 pub mod constraints;
 pub mod estimate;
@@ -25,6 +26,7 @@ pub mod secret;
 pub mod segment;
 pub mod session;
 pub mod task;
+pub mod verify;
 
 pub use estimate::{
     estimate, estimate_quota, premium_cost, provider_tokens_cost, quota_cost, usd_cost, Agent,
