@@ -146,9 +146,10 @@ pub(super) struct PromptTermsState {
     writer: Option<GlossaryWriter>,
 }
 
-/// Chiave della scelta: i nomi di codice come sono scritti, i termini a parole normalizzati.
+/// Chiave della scelta: il termine normalizzato come nell'indice, così la scelta vale anche
+/// riscritto con un altro articolo, al plurale o con maiuscole diverse.
 fn choice_key(mention: &str) -> String {
-    if mention.contains(' ') { normalize(mention) } else { mention.to_string() }
+    normalize(mention)
 }
 
 /// Un termine o una destinazione con un segreto noto non entrano nell'indice.
@@ -427,11 +428,11 @@ impl PromptTermsState {
         };
         if !has_secret(secrets, [mention, destination.text()]) {
             self.glossary.choose(&key, mention, destination);
+            self.choices.insert((key, choice_key(mention)), (root.to_string(), c));
             if let Some(p) = pane {
                 self.sync_pane_file(p);
             }
         }
-        self.choices.insert((key, choice_key(mention)), (root.to_string(), c));
     }
 
     fn choice(&self, key: &str, mention: &str, root: &str) -> Option<&Candidate> {
@@ -510,7 +511,14 @@ impl PromptTermsState {
             self.pending.push((term, destination, state));
         }
 
-        let mut terms: Vec<String> = self.glossary.entries(key).map(|e| e.term.clone()).filter(|t| t.contains(' ')).collect();
+        // I termini confermati valgono anche a una parola sola (scelti in «Scegli»); i probabili
+        // entrano solo se sono gruppi nominali o etichette fra virgolette.
+        let mut terms: Vec<String> = self
+            .glossary
+            .entries(key)
+            .filter(|e| e.state == Confidence::Confirmed || e.term.contains(' '))
+            .map(|e| e.term.clone())
+            .collect();
         terms.dedup();
         // Le etichette fra virgolette di una sola parola valgono solo se citate fra virgolette.
         terms.extend(extract_terms(text).into_iter().filter(|t| t.kind == TermKind::Quoted).map(|t| t.text));
@@ -819,6 +827,115 @@ mod tests {
         if let Some(w) = &s.writer {
             w.flush();
         }
+    }
+
+    #[test]
+    fn a_choice_in_scegli_is_reused_for_variants_and_offered_in_completion() {
+        let root = workspace("scegli-varianti", &["src/usage.rs"]);
+        let root_str = root.to_string_lossy().to_string();
+        let mut s = PromptTermsState::default();
+        s.observe(PANE, Some(Some("a".into())));
+        s.choose(
+            Some(PANE),
+            "il pannello del consumo",
+            &root_str,
+            Candidate::file("src/usage.rs"),
+            &KnownSecrets::new(),
+        );
+        let key = s.key(Some(PANE));
+        // La scelta vale con articoli, maiuscole, plurale e preposizione articolata diversa.
+        for variant in [
+            "pannello del consumo",
+            "I Pannelli del Consumo",
+            "i pannelli dei consumi",
+        ] {
+            assert!(s.choice(&key, variant, &root_str).is_some(), "scelta persa per {variant}");
+        }
+        // Il termine confermato compare nel completamento del «Prima».
+        assert_eq!(
+            s.hints(&key),
+            [("pannello del consumo".to_string(), "src/usage.rs".to_string())]
+        );
+        assert_eq!(s.glossary.complete(&key, "pann")[0].term, "pannello del consumo");
+
+        // Riaperto al plurale non chiede di nuovo «Scegli»: entra nel «Dopo» da solo.
+        let out = analyze(&mut s, &root, "I pannelli dei consumi non si aggiornano");
+        assert!(
+            out.references
+                .iter()
+                .any(|r| *r == emit::Reference::code("pannelli dei consumi", "src/usage.rs")),
+            "riferimenti: {:?}",
+            out.references
+        );
+        assert!(out.notes.is_empty(), "nessuna nota «Scegli» ({} note)", out.notes.len());
+
+        // Anche un termine di una sola parola resta scelto e si completa (prima la chiave della
+        // scelta era grezza e per «le griglie» / «la griglia» non combaciava).
+        s.choose(
+            Some(PANE),
+            "la griglia",
+            &root_str,
+            Candidate::file("src/usage.rs"),
+            &KnownSecrets::new(),
+        );
+        assert!(s.choice(&key, "le griglie", &root_str).is_some());
+        assert_eq!(s.glossary.complete(&key, "gri")[0].term, "griglia");
+        let out = analyze(&mut s, &root, "le griglie non si aggiornano");
+        assert!(
+            out.references
+                .iter()
+                .any(|r| *r == emit::Reference::code("griglie", "src/usage.rs")),
+            "riferimenti: {:?}",
+            out.references
+        );
+        assert!(out.notes.is_empty(), "nessuna nota «Scegli» ({} note)", out.notes.len());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn clear_new_session_and_secrets_drop_choices_and_completion() {
+        let root = workspace("scegli-vita", &["src/usage.rs"]);
+        let root_str = root.to_string_lossy().to_string();
+        let mut s = PromptTermsState::default();
+        s.observe(PANE, Some(Some("sess-a".into())));
+        s.choose(
+            Some(PANE),
+            "la griglia",
+            &root_str,
+            Candidate::file("src/usage.rs"),
+            &KnownSecrets::new(),
+        );
+        let key = s.key(Some(PANE));
+        assert!(!s.hints(&key).is_empty());
+        assert!(!s.glossary.complete(&key, "gri").is_empty());
+
+        // `/clear` svuota scelta e completamento della sessione.
+        s.sent(PANE, "/clear", &KnownSecrets::new());
+        let key = s.key(Some(PANE));
+        assert!(s.hints(&key).is_empty());
+        assert!(s.choice(&key, "griglia", &root_str).is_none());
+        assert!(s.glossary.complete(&key, "gri").is_empty());
+
+        // Sessione nuova: niente termini ereditati.
+        s.observe(PANE, Some(Some("sess-b".into())));
+        let key = s.key(Some(PANE));
+        assert!(s.hints(&key).is_empty());
+        assert!(s.choice(&key, "griglia", &root_str).is_none());
+
+        // Un segreto noto non entra né nell'indice né fra le scelte da riusare.
+        let mut secrets = KnownSecrets::new();
+        secrets.push("TOKEN", "estate_2024_xyz");
+        s.choose(
+            Some(PANE),
+            "estate_2024_xyz",
+            &root_str,
+            Candidate::file("src/usage.rs"),
+            &secrets,
+        );
+        assert!(s.hints(&key).is_empty());
+        assert!(s.choice(&key, "estate_2024_xyz", &root_str).is_none());
+        assert!(s.glossary.complete(&key, "est").is_empty());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
