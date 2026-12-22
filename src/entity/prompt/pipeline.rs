@@ -115,11 +115,8 @@ pub fn run_known(
     refs: &[emit::Reference],
     secrets: &KnownSecrets,
 ) -> Output {
-    let mut out = Output::default();
     // Il peso del «Prima» è quello del testo scritto, non di quello oscurato.
-    for (range, parts) in groups(text, pasted, known, undone) {
-        out.tokens_before += estimate(&text[range], text_kind(parts[0].kind));
-    }
+    let mut out = Output { tokens_before: tokens_before(text, pasted, known, undone), ..Output::default() };
     // I blocchi noti si spostano con gli incollati: stesso oscuramento, stessi intervalli.
     let all: Vec<Range<usize>> = pasted.iter().cloned().chain(known.iter().map(|k| k.range.clone())).collect();
     let (masked, mut moved) = secrets.mask_pasted(text, &all);
@@ -192,6 +189,14 @@ pub fn run_known(
     let extra: String = out.after.chars().skip(chars).collect();
     out.tokens_after = weight + estimate(&extra, TextKind::Prose);
     out
+}
+
+/// Peso in token del «Prima», per tipo di blocco.
+pub fn tokens_before(text: &str, pasted: &[Range<usize>], known: &[Known], undone: &[usize]) -> u64 {
+    groups(text, pasted, known, undone)
+        .into_iter()
+        .map(|(range, parts)| estimate(&text[range], text_kind(parts[0].kind)))
+        .sum()
 }
 
 /// Voce «codice sostituito da file e righe»: true se la sostituzione è attiva.

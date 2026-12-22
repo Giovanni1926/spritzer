@@ -13,6 +13,7 @@
 //! - Gli intervalli sono estremi a metà esclusi, in byte del testo passato.
 
 use crate::entity::i18n::Lang;
+use std::ops::Range;
 
 /// Variabile nota del prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -201,6 +202,71 @@ pub fn resolve(text: &str, ctx: &Context) -> Vec<Resolved> {
             }
         })
         .collect()
+}
+
+/// Come [`resolve`], senza le occorrenze che toccano i tratti `skip` (materiale incollato: un
+/// template Jinja o Vue resta com'è). I tratti sono anche invisibili al riconoscimento del codice,
+/// così un backtick spaiato in un log non nasconde le variabili scritte a mano.
+pub fn resolve_outside(text: &str, ctx: &Context, skip: &[Range<usize>]) -> Vec<Resolved> {
+    let mut bytes = text.as_bytes().to_vec();
+    for range in skip {
+        let end = range.end.min(bytes.len());
+        for b in &mut bytes[range.start.min(end)..end] {
+            if *b != b'\n' && *b != b'\r' {
+                *b = b'.';
+            }
+        }
+    }
+    // Un tratto a metà di un carattere lascerebbe byte non validi: in quel caso niente maschera.
+    match String::from_utf8(bytes) {
+        Ok(visible) => resolve(&visible, ctx),
+        Err(_) => resolve(text, ctx),
+    }
+}
+
+/// Testo con i valori al posto delle variabili e gli intervalli spostati di conseguenza.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Substitution {
+    pub text: String,
+    /// Tratti incollati, senza i valori inseriti (che valgono come scritti a mano).
+    pub pasted: Vec<Range<usize>>,
+    /// Tratti che non contengono variabili, uno per ciascuno di quelli ricevuti.
+    pub fixed: Vec<Range<usize>>,
+}
+
+/// Sostituisce in un solo passaggio le variabili risolte di `items` (ordinate, di [`resolve`] sullo
+/// stesso testo): un valore che contiene `{{…}}` non si espande di nuovo.
+pub fn substitute(text: &str, items: &[Resolved], pasted: &[Range<usize>], fixed: &[Range<usize>]) -> Substitution {
+    let done: Vec<(&Resolved, &str)> = items.iter().filter_map(|i| Some((i, i.value.as_deref()?))).collect();
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for (item, value) in &done {
+        out.push_str(&text[last..item.start]);
+        out.push_str(value);
+        last = item.end;
+    }
+    out.push_str(&text[last..]);
+    // Posizione nel testo nuovo di `at`, che non cade dentro una variabile sostituita.
+    let shift = |at: usize| {
+        done.iter()
+            .take_while(|(i, _)| i.end <= at)
+            .fold(at, |p, (i, value)| p + value.len() - (i.end - i.start))
+    };
+    let mut kept = Vec::new();
+    for range in pasted {
+        let mut from = range.start;
+        for (item, _) in done.iter().filter(|(i, _)| i.start < range.end && range.start < i.end) {
+            if from < item.start {
+                kept.push(shift(from)..shift(item.start));
+            }
+            from = item.end;
+        }
+        if from < range.end {
+            kept.push(shift(from)..shift(range.end));
+        }
+    }
+    let fixed = fixed.iter().map(|r| shift(r.start)..shift(r.end)).collect();
+    Substitution { text: out, pasted: kept, fixed }
 }
 
 /// Espande le variabili fuori dal codice. Una variabile sconosciuta o senza valore resta com'è
@@ -616,6 +682,39 @@ mod tests {
         assert_eq!(ex.notes.len(), 1);
         let note = &ex.notes[0];
         assert_eq!(&unknown[note.start..note.end], "{{pippo}}");
+    }
+
+    #[test]
+    fn pasted_material_is_not_resolved_and_does_not_hide_written_variables() {
+        let text = "log ` spaiato {{date}}\n{{file}} e `x`";
+        let pasted = [0.."log ` spaiato {{date}}".len()];
+        let got = resolve_outside(text, &ctx(), &pasted);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].name, "file");
+        assert_eq!(&text[got[0].start..got[0].end], "{{file}}");
+    }
+
+    #[test]
+    fn substitution_moves_pasted_and_fixed_ranges() {
+        let text = "{{date}} A {{branch}} B";
+        let c = Context::new().with(Variable::Date, "2026-12-22").with(Variable::Branch, "m");
+        let items = resolve(text, &c);
+        let at = |s: &str| {
+            let i = text.find(s).unwrap();
+            i..i + s.len()
+        };
+        let s = substitute(text, &items, &[at("A {{branch}} B")], &[at("B")]);
+        assert_eq!(s.text, "2026-12-22 A m B");
+        let parts: Vec<&str> = s.pasted.iter().map(|r| &s.text[r.clone()]).collect();
+        assert_eq!(parts, ["A ", " B"]);
+        assert_eq!(&s.text[s.fixed[0].clone()], "B");
+    }
+
+    #[test]
+    fn substituted_values_are_not_expanded_again() {
+        let c = Context::new().with(Variable::Selection, "{{file}} {{date}}").with(Variable::File, "x");
+        let items = resolve("{{selection}}", &c);
+        assert_eq!(substitute("{{selection}}", &items, &[], &[]).text, "{{file}} {{date}}");
     }
 
     #[test]

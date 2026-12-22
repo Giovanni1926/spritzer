@@ -136,11 +136,15 @@
   inserirlo nel «Prima». I segnaposto `{{nome}}` si compilano in un piccolo modulo prima
   dell'inserimento e restano evidenziati; gli snippet si possono modificare ed eliminare. La
   libreria è separata per workspace e sta in `%LOCALAPPDATA%\spritzer\prompt-snippets\`.
-- Le variabili dinamiche si espandono nel «Dopo»: `{{file}}` (documento attivo), `{{selection}}`
-  (testo selezionato nell'editor), `{{branch}}`, `{{cwd}}` (cartella della destinazione) e
-  `{{date}}`. Nel «Prima» restano evidenziate e un elenco mostra i valori risolti; una variabile
-  sconosciuta o senza valore produce una nota e resta invariata nel testo. Le variabili dentro i
-  blocchi di codice non si espandono.
+- Le variabili dinamiche si espandono nel «Dopo»: `{{file}}` (l'ultimo file mostrato nell'editor,
+  relativo al workspace), `{{selection}}` (il testo selezionato in quel file, anche su più righe),
+  `{{branch}}` e `{{cwd}}` (branch e cartella del pane di destinazione: senza destinazione non
+  hanno valore) e `{{date}}` (oggi, `AAAA-MM-GG`). Nel «Prima» restano scritte così e sono
+  sottolineate; l'elenco delle note ne mostra il valore (i segreti noti oscurati, i testi lunghi
+  abbreviati) e il «Dopo» si aggiorna se cambia la selezione, il file o il branch. Una variabile
+  sconosciuta o senza valore produce una nota e resta invariata. Non si espandono nei blocchi di
+  codice, nel codice fra backtick e nel materiale incollato (per esempio un template), e un valore
+  che contiene `{{…}}` non si espande di nuovo.
 
 ## Allegati
 

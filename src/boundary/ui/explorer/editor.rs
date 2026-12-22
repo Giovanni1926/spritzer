@@ -663,6 +663,14 @@ impl Editor {
         self.is_markdown() && (self.mode == Mode::Preview || (self.mode == Mode::Split && self.preview_focus))
     }
 
+    /// Testo selezionato, nell'anteprima se è lì la tastiera; vuoto senza selezione.
+    pub(super) fn selection_text(&self) -> String {
+        if self.preview_active() {
+            return self.preview.as_ref().map(Preview::selected_text).unwrap_or_default();
+        }
+        self.buf.selected_text()
+    }
+
     // ---------- geometria ----------
 
     /// Rettangoli di intestazione, ricerca, corpo e barra di stato dentro `r`.
