@@ -29,6 +29,7 @@ pub mod line_range;
 pub mod lint;
 pub mod material;
 pub mod resolve;
+pub mod risk;
 pub mod secret;
 pub mod segment;
 pub mod session;
