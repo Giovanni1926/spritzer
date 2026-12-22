@@ -100,6 +100,8 @@ pub(super) struct PromptState {
     pub(super) task: super::prompt_task_glue::PromptTaskState,
     /// Controlli dell'hook scritti per la sessione di destinazione (#161).
     pub(super) controls: super::prompt_controls_glue::PromptControlsState,
+    /// Conflitti fra prompt e file di istruzioni (#173).
+    pub(super) conflicts: super::prompt_conflicts_glue::PromptConflictsState,
     /// Allegati (#182).
     pub(super) attach: PromptAttachState,
     /// Libreria dei prompt (#178).
@@ -493,6 +495,7 @@ impl App {
         self.prompt.lint_context = None;
         let has_verify_note = analysis.rules.iter().any(|r| r.rule == lint::RuleId::VerificaAssente);
         let mut task_notes = self.prompt_task_notes(&snap.text, &lint_ctx, has_verify_note);
+        let conflict_notes = self.prompt_conflicts_notes(&snap.text, &material, &lint_ctx, &secrets);
         self.prompt.lint_context = Some(session);
         mask_notes(&mut task_notes, &secrets);
         for note in task_notes {
@@ -531,6 +534,11 @@ impl App {
             analysis.notes.push(note);
             actions.push(NoteDo::Nothing);
         }
+        // Conflitti informativi con i file di istruzioni (#173): per ultima.
+        for note in conflict_notes {
+            analysis.notes.push(note);
+            actions.push(NoteDo::Nothing);
+        }
         analysis.cost = self.prompt_cost_label(analysis.tokens_after);
         self.prompt.actions = actions;
         self.prompt.tokens_after = analysis.tokens_after;
@@ -555,6 +563,7 @@ impl App {
             | self.prompt_task_arrived()
             | self.prompt_constraints_arrived()
             | self.prompt_material_arrived()
+            | self.prompt_conflicts_arrived()
             | self.prompt_instructions_news();
         self.prompt_vars_watch();
         if waiting || self.prompt_cost_label(self.prompt.tokens_after) != self.prompt.cost_label {

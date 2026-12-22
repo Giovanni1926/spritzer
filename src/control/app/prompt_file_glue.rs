@@ -397,6 +397,9 @@ impl App {
         f.recovery = false;
         self.explorer.prompt_file_editor_saved(&path, &snap.text, false);
         self.explorer.prompt_mark_saved(snap.console);
+        if crate::entity::prompt::instructions::is_instruction_path(&path) {
+            self.prompt_conflicts_invalidate();
+        }
         self.prompt_draft_sent(&snap.text);
         self.status_msg = fill("salvato in «{}»", &[&file_name(&path)]);
         self.prompt_file_show();

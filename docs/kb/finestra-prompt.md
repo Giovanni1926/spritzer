@@ -181,6 +181,20 @@
   aggiunte a un file già oltre la soglia di righe, oppure una nuova dipendenza con un budget
   dichiarato), sottolineando la parola o il file nel «Prima», e segnala se il file dei vincoli non
   è valido. Senza `.spritzer/constraints.json` restano i controlli generici senza errori.
+- Quando il testo scritto nel «Prima» chiede di mettere o non mettere qualcosa in una posizione in
+  contrasto con i file di istruzioni attivi del workspace (`CLAUDE.md`, `CLAUDE.local.md`,
+  `.claude/CLAUDE.md`, `.claude/rules/*.md`, `AGENTS.md`, `GEMINI.md`,
+  `.github/copilot-instructions.md`) o dell'utente (`~/.claude/CLAUDE.md`,
+  `~/.claude/rules/*.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`), compare in fondo
+  all'elenco una nota informativa («Conflitto con le istruzioni») che cita il file, la regola e la
+  frase del prompt. Non blocca mai «Invia» (un prompt può voler cambiare una regola), ignora i
+  blocchi incollati, non gira quando è aperto un file di istruzioni, segue la lingua
+  dell'interfaccia e si spegne insieme a «Contraddizioni e ripetizioni» nelle impostazioni del
+  workspace.
+- Verifica assente, affermazioni sul progetto verificate (confermata, smentita, non verificabile),
+  file di istruzioni con sezioni pesanti o riferimenti rotti, chi usa i simboli cambiati e i test
+  coinvolti, stima del compito dallo storico e proposta di dividere richieste indipendenti in
+  workspace su worktree completano le note.
 - Il mouse fermo su una parola sottolineata apre una scheda attaccata alla parola, con titolo e
   motivo della nota e il suo pulsante («Applica», «Usa»); un click sulla parola la apre subito e
   sposta anche il cursore. Per «Scegli» la scheda elenca i candidati, ognuno con «Usa». Più note

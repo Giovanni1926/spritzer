@@ -2316,6 +2316,12 @@ static EN: &[(&str, &str)] = &[
     ("{} dati personali oscurati", "{} personal data items masked"),
     ("Il link a {} richiede il login: l'agente non potrà leggerlo.", "The link to {} requires login: the agent will not be able to read it."),
     ("Il link a {} (porta {}) non risponde.", "The link to {} (port {}) is not responding."),
+    // Conflitti fra prompt e file di istruzioni (#173, I-38).
+    ("Conflitto con le istruzioni", "Conflict with instructions"),
+    (
+        "Possibile conflitto con {}: «{}»; il prompt chiede «{}».",
+        "Possible conflict with {}: “{}”; the prompt asks “{}”.",
+    ),
 ];
 
 #[cfg(test)]
