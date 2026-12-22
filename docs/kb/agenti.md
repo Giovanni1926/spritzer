@@ -52,6 +52,9 @@ comprimibili. Si aggiorna ogni 5 s quando è aperta.
 - Gruppi con nome: crea, sposta, togli dal gruppo, rinomina, elimina; comprimibili.
 - Eliminazione con conferma: cancella il transcript (o la sessione nel database di opencode, o la
   cartella di stato di Copilot); rifiutata se la sessione è attiva o aperta in un terminale.
+- Per le sessioni opencode Spritzer legge in sola lettura anche i messaggi e le chiamate agli
+  strumenti (file letti e modificati, compattazioni, contesto e ora dell'ultima risposta) dal
+  database locale, sia nel formato attuale sia in quello precedente delle sessioni più vecchie.
 - Tooltip sul titolo: titolo intero (e originale se rinominata), agente, ultima attività.
 - Rinomina e gruppi si salvano in `%APPDATA%\spritzer\sessions.json`.
 

@@ -51,6 +51,36 @@ cartella né di riprenderne una. Si vuole, sotto l'albero dei file:
   `codex resume <SESSION_ID>`, `codex fork <SESSION_ID>`.
 - Non installato su questa macchina: la lettura è coperta da test con rollout finti.
 
+### opencode: messaggi e fatti della sessione (#143)
+
+Per i fatti della sessione destinazione (`entity/prompt/session.rs`) opencode si legge in sola
+lettura da `<XDG_DATA_HOME | %USERPROFILE%\.local\share>\opencode\opencode.db`, lo stesso
+database da cui [`sessions.rs`](../../src/boundary/system/sessions.rs) legge `session_v2`.
+Formato ricavato dal database reale (schemi Drizzle di opencode; non documentato dai produttori):
+
+- Formato attuale: `session_message(id, session_id, type, seq, time_created, time_updated, data)`
+  e `session_part(message_id, session_id, ordinal, type, call_id, time_created, time_updated, data)`.
+  `session_message.type` vale `user`, `assistant`, `compaction` (anche `idle`, `system`,
+  `synthetic`, `model-switched`...). `seq` cresce per sessione. I messaggi `assistant` hanno
+  `data.tokens = { input, output, reasoning, cache: { read, write } }` (contesto = somma di
+  input, output, reasoning, cache.read e cache.write) e `data.time.completed` in millisecondi
+  (anche `time.created`); i tempi sono millisecondi Unix. La compattazione è un messaggio
+  `type = "compaction"` con `data.time.created`, `reason`, `summary`; il formato non registra i
+  token prima/dopo (`before_tokens`/`after_tokens` restano vuoti). `session_part.type` è `tool`,
+  `reasoning` o `text`; per `tool`, `data.name` è `read`, `edit`, `write`, `shell`, `grep`, ... e
+  `data.state` ha `status` (`pending`/`running`/`completed`/`error`), `input` (`path` per read,
+  edit e write; `offset`/`limit` per read; `command` e `workdir` per shell), `output`, `metadata`.
+- Formato precedente (sessioni più vecchie, ancora in `session_v2`): `message(id, session_id,
+  time_created, time_updated, data)` con `data.role` (`user`/`assistant`), `data.tokens` nella
+  stessa forma e `part(id, message_id, session_id, time_created, time_updated, data)`. Le parti
+  `data.type = "tool"` hanno `data.tool` (stessi nomi, `bash` invece di `shell`) e `data.state.input`
+  usa `filePath` invece di `path`; la compattazione è una parte `data.type = "compaction"`.
+- Le sessioni con almeno una riga in `session_message` si leggono dal formato attuale; le altre
+  dal formato precedente. Il lettore è incrementale: rilegge l'ultimo `seq` (le parti possono
+  arrivare dopo il messaggio), deduplica le chiamate per `call_id` e le compattazioni per id, e
+  scarta le chiamate `error` o ancora `pending`/`running`; i file letti da shell passano dal
+  parser comune (`sed -n`, `cat`, `Get-Content`, `head`).
+
 ### Altri agenti
 
 `~/.copilot` (GitHub Copilot CLI) e simili: fuori scope. Il modulo ha un `Agent` per sorgente e
