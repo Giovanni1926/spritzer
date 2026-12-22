@@ -561,16 +561,25 @@ mod tests {
         assert!(undone.after[off_range].starts_with("<log"));
         let redone = run(&text, &[question.len() + 2..text.len()], &[], &files(), &[], &KnownSecrets::new());
         assert_eq!(redone.reductions.iter().find(|r| r.id == log_red.id).unwrap().range, Some(range.clone()));
-        // Nuova analisi con un altro blocco di materiale incollato prima: nel «Dopo» il
-        // materiale sta in cima e nell'ordine del testo, quindi il log si sposta e la sua
-        // posizione lo segue.
-        let other = "running 2 tests\ntest a ... ok\ntest b ... FAILED\nerror: test failed\n";
-        let moved_text = format!("{other}\n\n{log}");
-        let moved = run(&moved_text, &[0..moved_text.len()], &[], &files(), &[], &KnownSecrets::new());
-        let moved_range = moved.reductions.iter().find(|r| r.id == log_red.id).unwrap().range.clone().unwrap();
+        // Nuova analisi con un blocco JSON noto prima del log: nel «Dopo» il materiale sta in
+        // cima e nell'ordine del testo, quindi il log resta lo stesso blocco (stesso id) ma la
+        // sua posizione si sposta.
+        let json = "{\"riga\": 1}";
+        let moved_text = format!("{json}\n\n{log}");
+        let k = known_block(&moved_text, json, KnownKind::Json, None, Default::default());
+        let head = json.len() + 2;
+        let pasted = [k.range.clone(), head..moved_text.len()];
+        let moved = run_known(&moved_text, &pasted, &[k], &[], &files(), &[], &KnownSecrets::new());
+        let moved_red = moved
+            .reductions
+            .iter()
+            .find(|r| r.id == log_red.id)
+            .expect("stessa riduzione del log nella nuova analisi");
+        let moved_range = moved_red.range.clone().expect("posizione del log spostato");
         assert_ne!(moved_range, range);
         assert!(moved_range.start > range.start, "{:?} > {:?}", moved_range, range);
         assert!(moved.after[moved_range.clone()].starts_with("<log"));
+        assert!(moved.after[moved_range.clone()].ends_with("</log>"));
         assert!(moved.after[moved_range.clone()].contains("split_plsql_units"));
         assert_eq!(moved_range.start, moved.after.rfind("<log").unwrap());
     }

@@ -469,7 +469,8 @@ mod tests {
         // Il blocco parte dopo l'intestazione dell'allegato e contiene il log compresso.
         assert_eq!(&a.after[..range.start], "Controlla.\n\n--- log.txt ---\n");
         assert!(a.after[range.clone()].starts_with("[x24] test"), "{:?}", &a.after[range.clone()]);
-        assert!(a.after[range.end..].starts_with("\n--- fine log.txt ---"), "{:?}", &a.after[range.end..]);
+        // Il range include il contenuto ridotto; subito dopo c'è la chiusura del blocco allegato.
+        assert!(a.after[range.end..].starts_with("--- fine log.txt ---"), "{:?}", &a.after[range.end..]);
         assert!(!trn.undone);
         let id = trn.id;
         // Annullata: resta con la sua posizione e il testo torna intero.
