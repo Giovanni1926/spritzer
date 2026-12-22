@@ -273,6 +273,9 @@ static EN: &[(&str, &str)] = &[
     ("ESC+Invio (a capo negli agenti)", "ESC+Enter (new line in agents)"),
     ("Solo LF", "LF only"),
     ("CR (come Invio)", "CR (same as Enter)"),
+    ("Marcature dei comandi (OSC 133)", "Command marks (OSC 133)"),
+    ("Marcature comandi", "Command marks"),
+    ("comando, output e codice di uscita dei comandi eseguiti; vale per le nuove shell", "command, output and exit code of the commands run; applies to new shells"),
     ("Comando della shell", "Shell command"),
     ("pwsh.exe se nel PATH, altrimenti powershell.exe", "pwsh.exe if on PATH, otherwise powershell.exe"),
     ("riga di comando della shell; vuoto = pwsh.exe se c'è, altrimenti powershell.exe", "shell command line; empty = pwsh.exe if present, otherwise powershell.exe"),
@@ -537,6 +540,11 @@ static EN: &[(&str, &str)] = &[
     ("Errori di console e rete", "Console and network errors"),
     ("Chiudi il browser", "Close the browser"),
     ("Chiudi il pannello degli errori", "Close the error panel"),
+    // Proposta all'incolla lungo in un pane agente (#139, src/control/app/paste_glue.rs).
+    ("Apri nella finestra", "Open in window"),
+    ("Incolla com'è", "Paste as is"),
+    ("Incolla lungo ({} righe):", "Long paste ({} lines):"),
+    ("la finestra del prompt non è ancora disponibile", "the prompt window is not available yet"),
     // Pannello errori del browser.
     ("Nessun errore di console o di rete catturato.", "No console or network errors captured."),
     ("↑↓ scorri · Esc chiudi · Invio inoltra all'agente", "↑↓ scroll · Esc closes · Enter sends to the agent"),
@@ -617,6 +625,16 @@ static EN: &[(&str, &str)] = &[
     ("«{}» è stato modificato: riaprendolo con {} le modifiche si perdono.\n\nContinuare?", "“{}” has been modified: reopening it with {} discards the changes.\n\nContinue?"),
     ("Codifica del file: riapri o salva con un'altra codifica", "File encoding: reopen or save with another encoding"),
     ("Salvataggio non riuscito:\n{}", "Save failed:\n{}"),
+    // Finestra del prompt: avviso sui file citati non salvati.
+    ("Salva e invia", "Save and send"),
+    (
+        "{} ha modifiche non salvate: l'agente leggerà la versione su disco.",
+        "{} has unsaved changes: the agent will read the version on disk.",
+    ),
+    (
+        "{} hanno modifiche non salvate: l'agente leggerà la versione su disco.",
+        "{} have unsaved changes: the agent will read the version on disk.",
+    ),
     // Impostazioni.
     ("Impostazioni", "Settings"),
     ("Tema", "Theme"),
@@ -1929,6 +1947,10 @@ static EN: &[(&str, &str)] = &[
     ("soluzione", "solution"),
     ("nessuna nota con id `{}`: usa browser_notes per l'elenco", "no note with id `{}`: use browser_notes for the list"),
     ("Nota `{}` ({}) segnata come risolta su {}.", "Note `{}` ({}) marked as resolved on {}."),
+    ("«{}» non esiste più: rinominato in «{}» nel commit {}.", "«{}» no longer exists: renamed to «{}» in commit {}."),
+    ("«{}» non esiste più: cancellato nel commit {}.", "«{}» no longer exists: deleted in commit {}."),
+    // Finestra del prompt: suggerimento di una sessione nuova (src/entity/prompt/session.rs).
+    ("Il prompt non tocca i file di questa sessione e il contesto è grande: conviene una sessione nuova. Scrivi `{}` nel pane (Spritzer non scrive niente) e poi invia il prompt.", "The prompt does not touch this session's files and the context is large: a new session is better. Type `{}` in the pane (Spritzer writes nothing) and then send the prompt."),
 ];
 
 #[cfg(test)]
@@ -1960,6 +1982,15 @@ mod tests {
         assert_eq!(Lang::from_id("EN"), Lang::En);
         assert_eq!(Lang::from_id(""), Lang::It);
         assert_eq!((Lang::It.label(), Lang::En.label()), ("Italiano", "English"));
+    }
+
+    #[test]
+    fn paste_proposal_is_translated_in_english() {
+        assert_eq!(t(Lang::En, "Apri nella finestra"), "Open in window");
+        assert_eq!(t(Lang::En, "Incolla com'è"), "Paste as is");
+        assert_eq!(fill_lang(Lang::En, "Incolla lungo ({} righe):", &["20"]), "Long paste (20 lines):");
+        assert_eq!(t(Lang::En, "la finestra del prompt non è ancora disponibile"), "the prompt window is not available yet");
+        assert_eq!(t(Lang::It, "Apri nella finestra"), "Apri nella finestra");
     }
 
     #[test]

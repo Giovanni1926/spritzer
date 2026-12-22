@@ -3,6 +3,8 @@
 //! (src/entity/term/pane.rs), la logica pura dei movimenti in src/entity/term/copy.rs.
 
 use super::{App, GAP};
+use super::copy_provenance::{self, Origin};
+use super::panes::PaneState;
 use crate::entity::layout::{PaneId, Rect};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::term::copy::Motion;
@@ -194,14 +196,27 @@ impl App {
         }
     }
 
-    /// Copia la selezione del pane con focus negli appunti. False se non c'è selezione; se gli
-    /// appunti sono occupati da un'altra applicazione lo dice nella barra di stato e risponde
-    /// comunque true (la selezione c'era: `Ctrl+C` non deve diventare un'interruzione).
+    /// Origine di una copia dal pane `p`: nome del pane, più comando e uscita quando le
+    /// marcature OSC 133 li forniscono (qui non ci sono ancora, restano `None`).
+    fn terminal_copy_origin(p: &PaneState) -> Origin {
+        let pane = p
+            .program
+            .label()
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .or_else(|| (!p.vt.title.is_empty()).then(|| p.vt.title.clone()))
+            .unwrap_or_else(|| "terminale".to_string());
+        Origin::Terminal { pane, command: None, exit_code: None }
+    }
+
     pub(super) fn copy_selection(&mut self) -> bool {
         let Some(text) = self.focused().and_then(|p| p.vt.selection_text()) else { return false };
+        let origin = self.focused().map(Self::terminal_copy_origin);
         if !clipboard::set_text(&text) {
             self.status_msg = crate::entity::i18n::tr("appunti occupati da un'altra applicazione: copia non riuscita").to_string();
             self.invalidate();
+        } else if let Some(origin) = origin {
+            copy_provenance::record(&text, origin);
         }
         true
     }
@@ -223,8 +238,10 @@ impl App {
             return true;
         }
         let Some(id) = self.text_pane_at(x, y) else { return false };
-        if let Some(text) = self.panes.get(&id).and_then(|p| p.vt.selection_text()) {
+        let copied = self.panes.get(&id).and_then(|p| p.vt.selection_text().map(|text| (text, Self::terminal_copy_origin(p))));
+        if let Some((text, origin)) = copied {
             if clipboard::set_text(&text) {
+                copy_provenance::record(&text, origin);
                 if let Some(p) = self.panes.get_mut(&id) {
                     p.vt.clear_selection();
                     p.vt.refresh();
