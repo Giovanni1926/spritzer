@@ -341,6 +341,8 @@ enum Drag {
     Resize { x0: f32, w0: f32 },
     /// Pollice di una scrollbar dell'editor: verticale?, scarto dal bordo del pollice.
     Thumb { v: bool, off: f32 },
+    /// Barra di scorrimento del «Dopo» nella finestra del prompt.
+    PromptAfter(editor::TextDrag),
     /// Trascinamento dentro il Modulo dell'API explorer (lo gestisce `api_form`).
     Form,
     /// Divisore o selezione nel pannello risultati SQL (lo gestisce `sql_panel`).
@@ -2418,6 +2420,9 @@ impl Explorer {
             {
                 return 900_000 + k;
             }
+            if let Some(k) = e.prompt.as_deref().and_then(|p| p.bar_hover_key(x, y)) {
+                return 910_000 + k;
+            }
             if let Some(p) = e.sql.as_deref()
                 && (p.contains(x, y) || p.over_divider(x, y))
             {
@@ -2845,9 +2850,17 @@ impl Explorer {
             let mut pv = e.prompt.take().unwrap();
             let click = pv.click(x, y);
             e.prompt = Some(pv);
-            if let prompt_view::PromptClick::Handled(outs) = click {
-                self.prompt_out.extend(outs);
-                return true;
+            match click {
+                prompt_view::PromptClick::Left => {}
+                prompt_view::PromptClick::Handled(outs) => {
+                    self.prompt_out.extend(outs);
+                    return true;
+                }
+                prompt_view::PromptClick::After(drag) => {
+                    self.drag = Drag::PromptAfter(drag);
+                    self.capture();
+                    return true;
+                }
             }
         }
         if let Some((form, buf)) = e.form_parts() {
@@ -2957,6 +2970,10 @@ impl Explorer {
             Drag::Thumb { v, off } => {
                 let e = self.editor.as_mut()?;
                 e.drag_thumb(v, if v { y - off } else { x - off });
+                Some(false)
+            }
+            Drag::PromptAfter(drag) => {
+                self.editor.as_mut()?.prompt.as_deref_mut()?.drag(drag, x, y);
                 Some(false)
             }
             Drag::Form => {
@@ -3172,7 +3189,7 @@ impl Explorer {
                 return;
             }
             if let Some(e) = &mut self.editor {
-                if e.is_prompt_console() && e.prompt_wheel(x, y, delta) {
+                if e.is_prompt_console() && e.prompt_wheel(x, y, delta, shift) {
                     return;
                 }
                 if e.sql.as_deref_mut().is_some_and(|p| p.wheel(x, y, delta, shift)) {
