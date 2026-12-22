@@ -170,9 +170,12 @@
   file dell'hook. La scelta fatta in «Scegli» (o con «Usa») non si richiede più in quella
   sessione, anche se il termine viene riscritto con altri articoli o preposizioni, al plurale o
   con maiuscole diverse, e vale anche per un termine di una parola sola. Un
-  termine a parole si insegna scrivendolo con la destinazione fra parentesi («il pannello del
-  consumo (`src/boundary/system/usage.rs`)») e inviando: dai prompt successivi porta lì nel «Dopo»
-  senza domande, anche con altri articoli. Scrivendo le prime tre lettere di un termine noto nel
+  termine a parole, anche di una parola sola, si insegna scrivendolo con la destinazione fra
+  parentesi («il pannello del consumo (`src/boundary/system/usage.rs`)» o «il contatore
+  (`src/boundary/system/usage.rs`)») e inviando: dai prompt successivi porta lì nel «Dopo»
+  senza domande, anche con altri articoli; verbi e riempitivi della richiesta intorno al termine
+  («Guarda il contatore (…)», «e rispondi solo ok») non diventano termini. Scrivendo le prime tre
+  lettere di un termine noto nel
   «Prima» compare l'elenco di completamento (`Tab` accetta, `Invio` solo dopo aver scelto con le
   frecce, `Esc` chiude); l'elenco si aggiorna anche se il termine arriva nell'indice mentre il
   prefisso è già scritto. Se il termine portava a un file che non c'è più, o ora porta altrove, lo
