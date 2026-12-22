@@ -16,7 +16,7 @@ use serde_json::Value;
 /// Strumenti che fanno una domanda all'utente (scelte, approvazione del piano).
 pub const QUESTION_TOOLS: &str = "AskUserQuestion|ExitPlanMode";
 /// Strumenti ascoltati in `PreToolUse`: domande, modifica dei file (perimetro) e shell (build).
-pub const PRETOOLUSE_TOOLS: &str = "AskUserQuestion|ExitPlanMode|Edit|Write|Bash|PowerShell";
+pub const PRETOOLUSE_TOOLS: &str = "AskUserQuestion|ExitPlanMode|Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell";
 /// Eventi hook di Claude Code collegati dal bridge `spritzer hook` e loro `matcher`
 /// (`None` = evento senza matcher, tutti gli strumenti).
 pub const HOOK_EVENTS: [(&str, Option<&str>); 7] = [
@@ -393,7 +393,7 @@ mod tests {
     fn hook_events_cover_edit_write_and_bash() {
         let matcher = |event: &str| HOOK_EVENTS.iter().find(|(e, _)| *e == event).and_then(|(_, m)| *m);
         let pre = matcher("PreToolUse").unwrap();
-        for tool in ["AskUserQuestion", "ExitPlanMode", "Edit", "Write", "Bash"] {
+        for tool in ["AskUserQuestion", "ExitPlanMode", "Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"] {
             assert!(pre.split('|').any(|t| t == tool), "PreToolUse senza {tool}: {pre}");
         }
         assert_eq!(matcher("PostToolUse"), Some(QUESTION_TOOLS));

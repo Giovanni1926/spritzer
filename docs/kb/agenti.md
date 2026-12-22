@@ -34,13 +34,13 @@ della registrazione non lo vedono. La riga di contesto arriva anche senza il ser
 
 - Gli hook si collegano e si tolgono da «Integrazioni» (riga «Hook» di Claude Code); il
   collegamento vale per le sessioni di Claude Code avviate da ora. Oltre allo stato dell'agente,
-  con gli hook collegati Spritzer ascolta anche le modifiche di file (`Edit`, `Write`) e i comandi
+  con gli hook collegati Spritzer ascolta anche le modifiche di file (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) e i comandi
   shell (`Bash` e `PowerShell`) prima che partano; ricollegare aggiorna gli eventi ascoltati.
 - Quando un prompt parte da Prompt Cleaner, Spritzer registra per quella sessione i
   controlli dichiarati nel prompt (in `%LOCALAPPDATA%\spritzer\controls\`, un file per sessione):
   la verifica («finché `cargo test` passa») e il perimetro («solo `src/…`»).
   - Allo `Stop` l'agente non si ferma se la verifica non è stata eseguita con uscita 0 dopo
-    l'ultima modifica di file (`Edit` o `Write`), con `Bash` o `PowerShell`: riceve il motivo (non
+    l'ultima modifica di file (`Edit`, `Write`, `MultiEdit` o `NotebookEdit`), con `Bash` o `PowerShell`: riceve il motivo (non
     eseguita dopo l'ultima modifica, oppure uscita con il codice N) e continua.
   - Conta solo il comando eseguito davvero: da solo o dopo `cd x &&`, `VAR=x`, `;` o un a capo,
     anche seguito da `&& altro`. Citato in un argomento (`echo "cargo test"`) non conta.
@@ -51,7 +51,7 @@ della registrazione non lo vedono. La riga di contesto arriva anche senza il ser
   - Dopo otto blocchi consecutivi dello `Stop` la verifica si lascia perdere e il nono `Stop`
     passa, così l'agente non resta in un giro a vuoto; la finestra segnala nella barra di stato
     che la verifica non è riuscita.
-  - Le modifiche (`Edit` e `Write`) fuori dal perimetro dichiarato nel prompt (es. «solo
+  - Le modifiche (`Edit`, `Write`, `MultiEdit` e `NotebookEdit`) fuori dal perimetro dichiarato nel prompt (es. «solo
     `src/entity/sql.rs`» o una cartella come `src/entity/`) vengono rifiutate con il motivo.
     Limite noto: le modifiche fatte con comandi shell non sono controllate dal perimetro.
   - Perimetro e verifica valgono anche con l'invio a più destinazioni e per i prompt in coda

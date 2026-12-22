@@ -1194,6 +1194,15 @@ fn normalize_path(cwd: &str, raw: &str) -> String {
     parts.join("/")
 }
 
+/// Per gli strumenti che modificano un file, il campo di `tool_input` con il suo percorso.
+fn edited_path_key(tool: &str) -> Option<&'static str> {
+    match tool {
+        "Edit" | "Write" | "MultiEdit" => Some("file_path"),
+        "NotebookEdit" => Some("notebook_path"),
+        _ => None,
+    }
+}
+
 fn path_in_scope(cwd: &str, path: &str, scope: &[String]) -> bool {
     let file = normalize_path(cwd, path);
     scope.iter().any(|raw| {
@@ -1342,7 +1351,7 @@ fn scan_transcript(data: &[u8]) -> Transcript {
             match it["type"].as_str() {
                 Some("tool_use") => {
                     let name = it["name"].as_str().unwrap_or_default();
-                    if name == "Edit" || name == "Write" {
+                    if edited_path_key(name).is_some() {
                         t.last_edit = Some(idx);
                     }
                     if is_shell_tool(name) {
@@ -1519,8 +1528,9 @@ fn response_with_notice(
     if event == "Stop" && controls.pending.is_some() {
         clear_turn_controls(controls_path, session, log);
     }
-    if event == "PreToolUse" && controls.window && matches!(tool, "Edit" | "Write") && !controls.scope.is_empty() {
-        if let Some(path) = v["tool_input"]["file_path"].as_str().map(str::trim).filter(|p| !p.is_empty()) {
+    if event == "PreToolUse" && controls.window && !controls.scope.is_empty() {
+        let path = edited_path_key(tool).and_then(|key| v["tool_input"][key].as_str());
+        if let Some(path) = path.map(str::trim).filter(|p| !p.is_empty()) {
             let cwd = v["cwd"].as_str().unwrap_or_default();
             if !path_in_scope(cwd, path, &controls.scope) {
                 let reason = format!(
@@ -1785,7 +1795,7 @@ mod tests {
         assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "~/.claude/notify.sh");
         assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], integrations::PRETOOLUSE_TOOLS);
         let matcher = v["hooks"]["PreToolUse"][0]["matcher"].as_str().unwrap();
-        for tool in ["Edit", "Write", "Bash", "PowerShell", "AskUserQuestion", "ExitPlanMode"] {
+        for tool in ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "PowerShell", "AskUserQuestion", "ExitPlanMode"] {
             assert!(matcher.split('|').any(|t| t == tool), "{tool} in {matcher}");
         }
         assert_eq!(v["hooks"]["PostToolUse"][0]["matcher"], QUESTION_TOOLS);
@@ -2133,6 +2143,66 @@ mod tests {
         assert_eq!(pre.len(), 1, "il vecchio gruppo è stato sostituito");
         assert_eq!(pre[0]["matcher"], integrations::PRETOOLUSE_TOOLS);
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn link_without_multiedit_matcher_is_updated_by_relink() {
+        let d = tmp_dir("relink-multiedit");
+        let p = d.join("settings.json");
+        link(&p, "C:/spritzer.exe hook").unwrap();
+        let old = std::fs::read_to_string(&p)
+            .unwrap()
+            .replace(integrations::PRETOOLUSE_TOOLS, "AskUserQuestion|ExitPlanMode|Edit|Write|Bash|PowerShell");
+        std::fs::write(&p, old).unwrap();
+        assert_eq!(link_state(&p), LinkState::NotLinked);
+        link(&p, "C:/spritzer.exe hook").unwrap();
+        assert_eq!(link_state(&p), LinkState::Linked);
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), 1);
+        assert_eq!(pre[0]["matcher"], integrations::PRETOOLUSE_TOOLS);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn pre_tool_use_scope_covers_multiedit_and_notebookedit() {
+        let d = tmp_dir("controls-scope-multi");
+        let body = json!({ "session_id": "S", "window": true, "scope": ["src/entity"] }).to_string();
+        let p = write_controls(&d, "S", &body);
+        let none = |_: &str| {};
+        let tool = |name: &str, input: Value| json!({
+            "session_id": "S",
+            "hook_event_name": "PreToolUse",
+            "tool_name": name,
+            "cwd": "C:\\proj",
+            "tool_input": input
+        });
+        for (name, key) in [("MultiEdit", "file_path"), ("NotebookEdit", "notebook_path")] {
+            let inside = tool(name, json!({ key: "src/entity/a.ipynb" }));
+            assert_eq!(response_with("PreToolUse", &inside, &p, &none), None, "{name}");
+            let outside = tool(name, json!({ key: "src/boundary/a.ipynb" }));
+            let out = response_with("PreToolUse", &outside, &p, &none).expect("rifiuto");
+            let j: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(j["hookSpecificOutput"]["permissionDecision"], "deny", "{name}");
+            assert_eq!(
+                j["hookSpecificOutput"]["permissionDecisionReason"],
+                "Modifica fuori dal perimetro dichiarato nel prompt: src/boundary/a.ipynb non è fra i file consentiti (src/entity).",
+            );
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn multiedit_and_notebookedit_require_a_new_verification() {
+        for tool in ["MultiEdit", "NotebookEdit"] {
+            let data = [
+                tool_use_line("b1", "Bash", json!({ "command": "cargo test" })),
+                tool_result_line("b1", "Exit code 0", false),
+                tool_use_line("e1", tool, json!({})),
+            ]
+            .join("\n");
+            assert!(check_transcript(data.as_bytes(), "cargo test").is_err(), "{tool}");
+        }
     }
 
     fn write_controls(d: &Path, session: &str, body: &str) -> PathBuf {
