@@ -794,7 +794,7 @@ mod tests {
     fn threshold_is_inclusive() {
         let log: String = (0..30).map(|i| format!("evento numero {i} ricevuto   \n")).collect();
         let grid: String = std::iter::once("id\tnome\n".to_string()).chain((0..30).map(|i| format!("{i}\tvoce\n"))).collect();
-        let json = "[ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 ]".to_string();
+        let json = format!("[ {} ]", (1..=40).map(|i| i.to_string()).collect::<Vec<_>>().join(", "));
         for (text, kind, compact) in [
             (log.clone(), KnownKind::Log, whitespace::log(&log).text),
             (grid.clone(), KnownKind::Grid, whitespace::grid(&grid).text),
@@ -821,10 +821,27 @@ mod tests {
 
     #[test]
     fn attachments_follow_the_threshold() {
-        let json = "{\n  \"righe\": [1, 2, 3, 4]\n}\n";
-        let out = reduce_attached(json, &[], &[], &KnownSecrets::new(), DEFAULT);
-        assert_eq!(out.after, "{\"righe\":[1,2,3,4]}\n");
+        let values = (1..=30).map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+        let json = format!("{{\n  \"righe\": [{values}]\n}}\n");
+        let out = reduce_attached(&json, &[], &[], &KnownSecrets::new(), DEFAULT);
+        assert_eq!(out.after, format!("{{\"righe\":[{values}]}}\n"));
         assert!(!omitted(&out));
-        assert!(omitted(&reduce_attached(json, &[], &[], &KnownSecrets::new(), ALWAYS)));
+        assert!(omitted(&reduce_attached(&json, &[], &[], &KnownSecrets::new(), ALWAYS)));
+    }
+
+    #[test]
+    fn reduced_json_keeps_secrets_masked_in_examples_and_counts() {
+        let token = "q8X2mN7vR4tY9pL3wK6zB1cF5hJ0dS2gA8eU4iO7";
+        let mut secrets = KnownSecrets::new();
+        secrets.push("DB_PASSWORD", "estate2024");
+        let item = format!(r#"{{"chiave":"{token}","password":"estate2024","stato":"ok"}}"#);
+        let json = format!("[{}]", vec![item; 20].join(","));
+        let k = known_block(&json, &json, KnownKind::Json, None, Default::default());
+        let pasted = [k.range.clone()];
+        let o = run_known(&json, &pasted, &[k], &[], &[], &[], &secrets, ALWAYS);
+        assert!(o.after.contains("20 della stessa forma"), "{}", o.after);
+        assert!(o.after.contains("\"chiave\":\"<segreto> ×20\""), "{}", o.after);
+        assert!(o.after.contains("‹DB_PASSWORD› ×20"), "{}", o.after);
+        assert!(!o.after.contains(token) && !o.after.contains("estate2024"), "{}", o.after);
     }
 }

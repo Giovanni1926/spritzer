@@ -120,6 +120,14 @@
   per ogni allegato. «Annulla» sulla compattazione riporta il testo originale byte per byte senza
   far partire riduzioni. Colori del terminale, segreti, dati personali, istruzioni sospette e stack
   trace si trattano a ogni dimensione.
+- «JSON ridotto alla forma» raggruppa gli elementi di un array per forma (nomi e tipi dei campi,
+  anche annidati): di ogni forma restano il primo elemento (`…esempio`), quanti sono (`…elementi`:
+  «200 della stessa forma» se la forma è una sola, altrimenti «1 di 200») e, per i campi semplici
+  con pochi valori diversi (fino a 5), i conteggi (`…conteggi`, per esempio `ok ×199, errore ×1`).
+  Le liste di valori semplici restano intere fino a 20; oltre, i primi 3, quanti sono e, se sono
+  numeri, minimo e massimo. Con più di 10 forme restano le 10 più frequenti e il numero delle altre.
+  Chiavi, stringhe e numeri sono scritti come nell'originale; un array che così peserebbe di più
+  resta intero.
 - Un testo copiato dentro Spritzer e incollato nella finestra (`Ctrl+V`, `Maiusc+Ins` o «Apri in
   Prompt Cleaner») non passa dal classificatore e porta la sua provenienza:
   - selezione di un terminale: `<log comando="…" uscita="…">` (l'uscita solo con le marcature OSC 133;
