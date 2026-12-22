@@ -188,9 +188,17 @@
   rapporti caratteri/token per modello, passaggi ripetuti, errori di lint più comuni e
   co-occorrenze; si filtra per periodo (7 giorni, 30 giorni, tutti) e per agente e si aggiorna
   all'arrivo di nuovi transcript. Senza storico la scheda è vuota; a schermo vanno solo dati
-  aggregati. Lo storico conserva su disco solo le impronte in `%LOCALAPPDATA%\spritzer\` e rilegge il
-  testo dai transcript quando una nota lo mostra; note sui passaggi ripetuti (almeno tre prompt)
-  propongono un comando slash o una regola nei file di istruzioni.
+  aggregati.
+- Un testo scritto in almeno tre prompt del workspace dà la nota «Testo ripetuto in N prompt», in
+  fondo all'elenco (al massimo tre): cita il passaggio e propone di farne un comando slash o una
+  regola nei file di istruzioni. Se il passaggio è anche nel «Prima» è sottolineato e la sua nota
+  viene prima delle altre. Contano solo i prompt scritti a mano nelle sessioni di Claude Code
+  avviate dalla cartella del workspace (non skill, riassunti, brief dei subagent; gli altri agenti
+  e le sessioni di sottocartelle o worktree non si leggono). La lettura avviene in sottofondo
+  all'apertura e mentre si scrive, al massimo ogni 30 secondi. Su disco ci sono solo le impronte,
+  in `%LOCALAPPDATA%\spritzer\prompt-history.json`: il testo si rilegge dai transcript; se un
+  transcript è stato cancellato la nota indica le sessioni, e senza nessun transcript non cita
+  niente. I segreti noti compaiono con il nome al posto del valore.
 
 ## Impostazioni e scorciatoie
 

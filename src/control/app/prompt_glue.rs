@@ -6,10 +6,12 @@
 //! sta l'orchestrazione. Il «Dopo» e le riduzioni vengono da `entity::prompt::pipeline`, le note
 //! dal lint (#148) con «Applica» per le correzioni meccaniche (#189). Riferimenti risolti in
 //! `prompt_refs_glue.rs`, bozza in `prompt_draft_glue.rs`, costo e limiti in `prompt_cost_glue.rs`,
-//! suggerimento di una sessione nuova in `prompt_session_glue.rs`.
+//! suggerimento di una sessione nuova in `prompt_session_glue.rs`, note dallo storico dei prompt in
+//! `prompt_history_glue.rs`.
 
 use super::prompt_cost_glue::CostState;
 use super::prompt_draft_glue::DraftState;
+use super::prompt_history_glue::HistoryState;
 use super::prompt_refs_glue::{Found, RefAction, RefsState};
 use super::prompt_secrets_glue::mask_notes;
 use super::prompt_session_glue::SessionNoteState;
@@ -64,6 +66,7 @@ pub(super) struct PromptState {
     pub(super) draft: DraftState,
     pub(super) cost: CostState,
     pub(super) session: SessionNoteState,
+    pub(super) past: HistoryState,
 }
 
 /// Cosa fa il pulsante di una nota.
@@ -315,6 +318,12 @@ impl App {
             analysis.notes.insert(0, note);
             actions.insert(0, NoteDo::Nothing);
         }
+        // In fondo: riguarda le abitudini più che questo prompt.
+        self.prompt_past_scan();
+        for note in self.prompt_past_notes(&snap.text) {
+            analysis.notes.push(note);
+            actions.push(NoteDo::Nothing);
+        }
         analysis.cost = self.prompt_cost_label(analysis.tokens_after);
         self.prompt.actions = actions;
         self.prompt.tokens_after = analysis.tokens_after;
@@ -325,9 +334,9 @@ impl App {
         self.dock_invalidate();
     }
 
-    /// Dati arrivati dai thread (consumo, commit di ieri, rinomine): il «Dopo» si rifà se può cambiare.
+    /// Dati arrivati dai thread (consumo, commit di ieri, rinomine, storico dei prompt): il «Dopo» si rifà se può cambiare.
     pub(super) fn prompt_refresh(&mut self) {
-        let waiting = self.prompt.refs.take_yesterday_news() | self.prompt.refs.take_history_news();
+        let waiting = self.prompt.refs.take_yesterday_news() | self.prompt.refs.take_history_news() | self.prompt_past_arrived();
         if waiting || self.prompt_cost_label(self.prompt.tokens_after) != self.prompt.cost_label {
             self.prompt_analyze_now();
         }
