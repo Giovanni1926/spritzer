@@ -89,3 +89,14 @@ sandbox.
   (o l'ultima della cartella se l'id non si trova). «Riavvia tutti» nel popover salta gli agenti al
   lavoro e dice quanti; l'icona ⟳ arancione nell'intestazione riavvia un solo pane (conferma se
   sta lavorando).
+
+## Avvisi prima delle build (hook di Claude Code)
+
+- Con gli hook di Claude Code collegati (`~/.claude/settings.json`), prima di `cargo build` e
+  `cargo run` l'agente riceve un avviso se l'eseguibile di destinazione è aperto (in esecuzione):
+  dice quale file è aperto e che la build fallirebbe con «Accesso negato» (os error 5). Il comando
+  non viene bloccato.
+- Vale per i progetti Rust: l'eseguibile si ricava da `CARGO_TARGET_DIR`, `--target-dir` o
+  `target`, dal nome del pacchetto in `Cargo.toml` (o da `--bin`) e dal profilo (`--release`,
+  `-r`, `--profile`). `cargo check` e gli altri comandi che non scrivono l'eseguibile non danno
+  avvisi; con l'eseguibile chiuso non arriva nessun messaggio.

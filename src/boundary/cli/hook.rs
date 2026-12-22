@@ -21,12 +21,16 @@
 //! Il collegamento è esplicito (riga "Collega Claude Code (hook)" nelle impostazioni), come
 //! per la statusLine: backup di `settings.json`, voci aggiunte accanto a quelle dell'utente e
 //! tolte allo scollegamento senza toccare il resto.
+//!
+//! `PreToolUse` su `Bash` aggiunge un avviso non bloccante (`additionalContext`) quando il
+//! comando è `cargo build`/`cargo run` e l'eseguibile di destinazione è aperto: la build
+//! fallirebbe con «Accesso negato» (os error 5).
 
 use crate::boundary::cli::statusline::{backup, claude_settings_path, exe_command, read_settings, write_settings, LinkState};
 use crate::entity::term::prompt::Signal;
 use serde_json::{Value, json};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use crate::boundary::platform::os;
 
@@ -41,7 +45,7 @@ const MAX_STDIN: u64 = 4 << 20;
 const EVENTS: [(&str, Option<&str>); 7] = [
     ("PermissionRequest", None),
     ("Notification", None),
-    ("PreToolUse", Some(QUESTION_TOOLS)),
+    ("PreToolUse", Some(PRETOOLUSE_TOOLS)),
     ("PostToolUse", Some(QUESTION_TOOLS)),
     ("UserPromptSubmit", None),
     ("Stop", None),
@@ -49,6 +53,8 @@ const EVENTS: [(&str, Option<&str>); 7] = [
 ];
 /// Strumenti che fanno una domanda all'utente (scelte, approvazione del piano).
 const QUESTION_TOOLS: &str = "AskUserQuestion|ExitPlanMode";
+/// Strumenti per cui il bridge riceve `PreToolUse`: domande e Bash (avviso prima della build).
+const PRETOOLUSE_TOOLS: &str = "AskUserQuestion|ExitPlanMode|Bash";
 
 impl Signal {
     pub fn as_str(self) -> &'static str {
@@ -117,6 +123,12 @@ pub fn run(arg: Option<&str>) {
     // Ogni evento porta `transcript_path`: lega la sessione al pane per la barra del contesto.
     crate::boundary::cli::statusline::record_pane_session(&v);
     let event = v["hook_event_name"].as_str().or(arg).unwrap_or_default();
+    if event == "PreToolUse" && v["tool_name"].as_str() == Some("Bash") {
+        if let Some(context) = build_context(&v) {
+            println!("{}", build_context_output(&context));
+        }
+        return;
+    }
     let Some(sig) = signal(event, &v) else { return };
     let env = |k| std::env::var(k).ok().and_then(|s| s.trim().parse::<u64>().ok());
     if let (Some(hwnd), Some(pane)) = (env(ENV_HWND), env(ENV_PANE)) {
@@ -126,6 +138,217 @@ pub fn run(arg: Option<&str>) {
 
 fn send(window: isize, pane: u32, sig: Signal) -> bool {
     os::send_to_window(window, encode(pane, sig).as_bytes())
+}
+
+// ---------- avviso prima di una build con l'eseguibile aperto ----------
+
+/// Dati di un comando `cargo build`/`cargo run` che scrive l'eseguibile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BuildCommand {
+    release: bool,
+    manifest_path: Option<PathBuf>,
+    target_dir: Option<PathBuf>,
+    bin: Option<String>,
+}
+
+/// Divide un comando Bash in segmenti (separatori `&&`, `||`, `;`, `|`, a capo) con i token
+/// senza virgolette.
+fn shell_segments(command: &str) -> Vec<Vec<String>> {
+    let mut segments = vec![Vec::new()];
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            } else {
+                cur.push(c);
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            ' ' | '\t' => {
+                if !cur.is_empty() {
+                    segments.last_mut().unwrap().push(std::mem::take(&mut cur));
+                }
+            }
+            ';' | '|' | '&' | '\n' | '\r' => {
+                if !cur.is_empty() {
+                    segments.last_mut().unwrap().push(std::mem::take(&mut cur));
+                }
+                if !segments.last().unwrap().is_empty() {
+                    segments.push(Vec::new());
+                }
+                if matches!(c, '&' | '|') && chars.peek() == Some(&c) {
+                    chars.next();
+                }
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        segments.last_mut().unwrap().push(cur);
+    }
+    segments.retain(|s| !s.is_empty());
+    segments
+}
+
+fn is_cargo_token(tok: &str) -> bool {
+    let name = tok.rsplit(['/', '\\']).next().unwrap_or(tok).to_ascii_lowercase();
+    name == "cargo" || name == "cargo.exe"
+}
+
+fn is_env_assignment(tok: &str) -> bool {
+    let Some((name, _)) = tok.split_once('=') else { return false };
+    !name.is_empty() && !tok.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Riconosce un comando che esegue `cargo build` o `cargo run` (non `cargo check`).
+fn parse_cargo_build(command: &str) -> Option<BuildCommand> {
+    for seg in shell_segments(command) {
+        let mut tokens = seg.iter().skip_while(|t| is_env_assignment(t)).peekable();
+        if !tokens.peek().is_some_and(|t| is_cargo_token(t)) {
+            continue;
+        }
+        tokens.next();
+        let sub = loop {
+            let Some(t) = tokens.next() else { break None };
+            if t.starts_with('-') || t.starts_with('+') {
+                if matches!(t.as_str(), "--color" | "--config" | "-Z") {
+                    tokens.next();
+                }
+                continue;
+            }
+            break Some(t.as_str());
+        };
+        if !matches!(sub, Some("build" | "run")) {
+            continue;
+        }
+        let mut b = BuildCommand { release: false, manifest_path: None, target_dir: None, bin: None };
+        while let Some(a) = tokens.next() {
+            match a.as_str() {
+                "--release" | "-r" => b.release = true,
+                "--manifest-path" => b.manifest_path = tokens.next().map(PathBuf::from),
+                "--target-dir" => b.target_dir = tokens.next().map(PathBuf::from),
+                "--bin" => b.bin = tokens.next().cloned(),
+                "--profile" => {
+                    if tokens.next().map(String::as_str) == Some("release") {
+                        b.release = true;
+                    }
+                }
+                s if s.starts_with("--manifest-path=") => b.manifest_path = Some(PathBuf::from(&s["--manifest-path=".len()..])),
+                s if s.starts_with("--target-dir=") => b.target_dir = Some(PathBuf::from(&s["--target-dir=".len()..])),
+                s if s.starts_with("--bin=") => b.bin = Some(s["--bin=".len()..].to_string()),
+                s if s.starts_with("--profile=") => b.release = &s["--profile=".len()..] == "release",
+                _ => {}
+            }
+        }
+        return Some(b);
+    }
+    None
+}
+
+fn find_manifest_dir(cwd: &Path) -> Option<PathBuf> {
+    let mut dir = Some(cwd);
+    while let Some(d) = dir {
+        if d.join("Cargo.toml").is_file() {
+            return Some(d.to_path_buf());
+        }
+        dir = d.parent();
+    }
+    None
+}
+
+/// Nome del pacchetto dal `Cargo.toml` (sezione `[package]`).
+fn manifest_package_name(manifest: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(manifest).ok()?;
+    let mut in_package = false;
+    for line in text.lines() {
+        let l = line.trim();
+        if l.starts_with('[') {
+            in_package = l == "[package]";
+            continue;
+        }
+        if !in_package {
+            continue;
+        }
+        if let Some(rest) = l.strip_prefix("name") {
+            let rest = rest.trim_start();
+            if let Some(v) = rest.strip_prefix('=') {
+                let v = v.trim();
+                let start = v.find('"')?;
+                let after = &v[start + 1..];
+                let end = after.find('"')?;
+                if end > 0 {
+                    return Some(after[..end].to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Eseguibile di destinazione di una build Rust: `<target>/<profilo>/<nome><suffisso>`.
+fn resolve_product(build: &BuildCommand, cwd: &Path, env_target: Option<&str>) -> Option<PathBuf> {
+    let manifest = match &build.manifest_path {
+        Some(p) if p.is_absolute() => p.clone(),
+        Some(p) => cwd.join(p),
+        None => find_manifest_dir(cwd)?.join("Cargo.toml"),
+    };
+    let pkg_dir = manifest.parent()?;
+    let name = build.bin.clone().or_else(|| manifest_package_name(&manifest))?;
+    let target_dir = match &build.target_dir {
+        Some(t) if t.is_absolute() => t.clone(),
+        Some(t) => cwd.join(t),
+        None => match env_target.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(t) => {
+                let p = PathBuf::from(t);
+                if p.is_absolute() { p } else { cwd.join(p) }
+            }
+            None => pkg_dir.join("target"),
+        },
+    };
+    let profile = if build.release { "release" } else { "debug" };
+    Some(target_dir.join(profile).join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+}
+
+/// Testo di avviso se il comando `Bash` è una build Rust e l'eseguibile di destinazione è
+/// aperto. `None` se non c'è nulla da segnalare.
+pub fn build_context(v: &Value) -> Option<String> {
+    let env_target = std::env::var("CARGO_TARGET_DIR").ok();
+    build_context_with(v, env_target.as_deref(), &os::is_file_locked)
+}
+
+/// Logica di [`build_context`] con `CARGO_TARGET_DIR` e il controllo del lock iniettabili
+/// (nei test l'ambiente si fissa e non serve aprire un file di sistema senza condivisione).
+fn build_context_with(v: &Value, env_target: Option<&str>, locked: &dyn Fn(&Path) -> bool) -> Option<String> {
+    let command = v["tool_input"]["command"].as_str()?;
+    let build = parse_cargo_build(command)?;
+    let cwd = v["cwd"]
+        .as_str()
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| std::env::current_dir().ok())?;
+    let exe = resolve_product(&build, &cwd, env_target)?;
+    if !locked(&exe) {
+        return None;
+    }
+    Some(format!(
+        "L'eseguibile {} è aperto (in esecuzione): la build fallirà con «Accesso negato» (os error 5). Chiudilo prima di compilare.",
+        exe.display()
+    ))
+}
+
+fn build_context_output(context: &str) -> String {
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "additionalContext": context
+        }
+    })
+    .to_string()
 }
 
 // ---------- collegamento in settings.json ----------
@@ -315,6 +538,122 @@ mod tests {
     }
 
     #[test]
+    fn cargo_build_command_detection() {
+        assert!(parse_cargo_build("cargo build").is_some());
+        assert!(parse_cargo_build("cargo run").is_some());
+        assert!(parse_cargo_build("cd sub && cargo +nightly build --release").is_some_and(|b| b.release));
+        assert!(parse_cargo_build("FOO=1 cargo build -r --bin other").is_some_and(|b| b.release && b.bin.as_deref() == Some("other")));
+        assert!(parse_cargo_build("cargo build --manifest-path \"a b/Cargo.toml\" --target-dir out").is_some());
+        assert!(parse_cargo_build("cargo check").is_none());
+        assert!(parse_cargo_build("cargo test").is_none());
+        assert!(parse_cargo_build("cargo clippy --all-targets").is_none());
+        assert!(parse_cargo_build("echo cargo build").is_none());
+        assert!(parse_cargo_build("cargo --version").is_none());
+    }
+
+    #[test]
+    fn build_product_path_resolution() {
+        let d = tmp_dir("buildpath");
+        std::fs::write(d.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let parse = |c: &str| parse_cargo_build(c).unwrap();
+        let p = resolve_product(&parse("cargo build"), &d, None).unwrap();
+        assert_eq!(p, d.join("target").join("debug").join(format!("demo{suffix}")));
+        let p = resolve_product(&parse("cargo run --release"), &d, None).unwrap();
+        assert_eq!(p, d.join("target").join("release").join(format!("demo{suffix}")));
+        let p = resolve_product(&parse("cargo build"), &d, Some("out")).unwrap();
+        assert_eq!(p, d.join("out").join("debug").join(format!("demo{suffix}")));
+        let p = resolve_product(&parse("cargo build --bin tool"), &d, Some("C:/tmp/t")).unwrap();
+        assert_eq!(p, PathBuf::from("C:/tmp/t").join("debug").join(format!("tool{suffix}")));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn build_context_only_for_locked_target() {
+        let d = tmp_dir("buildctx");
+        std::fs::write(d.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
+        let exe = d.join("target").join("debug").join(format!("demo{}", std::env::consts::EXE_SUFFIX));
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"x").unwrap();
+        let v = json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "cwd": d,
+            "tool_input": { "command": "cargo build" }
+        });
+        let none = |_: &Path| false;
+        assert_eq!(build_context_with(&v, None, &none), None, "eseguibile chiuso");
+        let seen = std::cell::RefCell::new(Vec::new());
+        let all = |p: &Path| {
+            seen.borrow_mut().push(p.to_path_buf());
+            true
+        };
+        let msg = build_context_with(&v, None, &all).expect("avviso con eseguibile aperto");
+        assert_eq!(seen.borrow().as_slice(), &[exe.clone()]);
+        assert!(msg.contains(&exe.display().to_string()));
+        assert!(msg.contains("Accesso negato"));
+        // Con `CARGO_TARGET_DIR`: l'eseguibile è nell'altra cartella.
+        let seen_env = std::cell::RefCell::new(Vec::new());
+        let capture_env = |p: &Path| {
+            seen_env.borrow_mut().push(p.to_path_buf());
+            true
+        };
+        assert!(build_context_with(&v, Some("out"), &capture_env).is_some());
+        assert_eq!(
+            seen_env.borrow().as_slice(),
+            &[d.join("out").join("debug").join(format!("demo{}", std::env::consts::EXE_SUFFIX))]
+        );
+        let v_run = json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "cwd": d,
+            "tool_input": { "command": "cargo run" }
+        });
+        assert!(build_context_with(&v_run, None, &all).is_some());
+        let v_release = json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "cwd": d,
+            "tool_input": { "command": "cargo build --release --bin other" }
+        });
+        let last = std::cell::RefCell::new(PathBuf::new());
+        let capture = |p: &Path| {
+            *last.borrow_mut() = p.to_path_buf();
+            true
+        };
+        assert!(build_context_with(&v_release, None, &capture).is_some());
+        assert_eq!(*last.borrow(), d.join("target").join("release").join(format!("other{}", std::env::consts::EXE_SUFFIX)));
+        let out: Value = serde_json::from_str(&build_context_output(&msg)).unwrap();
+        assert_eq!(out["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+        assert_eq!(out["hookSpecificOutput"]["additionalContext"], msg);
+        assert!(out.get("decision").is_none());
+        assert!(out["hookSpecificOutput"].get("permissionDecision").is_none());
+        // Comandi che non scrivono l'eseguibile: nessun avviso, anche se il file è bloccato.
+        for cmd in ["cargo check", "cargo test", "ls -la", "git status"] {
+            let v_other = json!({
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "cwd": d,
+                "tool_input": { "command": cmd }
+            });
+            assert_eq!(build_context_with(&v_other, None, &all), None, "{cmd}");
+        }
+        // Senza comando o fuori da un progetto Rust: nessun avviso.
+        let v_empty = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": d, "tool_input": {} });
+        assert_eq!(build_context_with(&v_empty, None, &all), None);
+        let no_manifest = tmp_dir("buildctx-nocargo");
+        let v_outside = json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "cwd": no_manifest,
+            "tool_input": { "command": "cargo build" }
+        });
+        assert_eq!(build_context_with(&v_outside, None, &all), None);
+        let _ = std::fs::remove_dir_all(no_manifest);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
     fn link_and_unlink_keep_user_hooks() {
         let d = tmp_dir("link");
         let p = d.join("settings.json");
@@ -332,7 +671,7 @@ mod tests {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(v["hooks"]["Stop"].as_array().unwrap().len(), 2);
         assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "~/.claude/notify.sh");
-        assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], QUESTION_TOOLS);
+        assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], PRETOOLUSE_TOOLS);
         assert!(v["hooks"]["PermissionRequest"][0].get("matcher").is_none());
         assert_eq!(v["hooks"]["Notification"][0]["hooks"][0]["type"], "command");
         // Ricollegare non duplica.
