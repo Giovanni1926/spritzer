@@ -74,7 +74,6 @@ pub struct Config {
     #[serde(default = "yes")]
     pub paste_proposal: bool,
     /// Righe minime di un incolla in un pane agente perché scatti la proposta (#139).
-    pub paste_proposal_lines: usize,
     #[serde(default = "default_paste_proposal_lines")]
     pub paste_proposal_lines: usize,
     /// Mostra nella finestra del prompt quanto manca alla scadenza della cache (#145).
@@ -87,7 +86,7 @@ pub struct Config {
     /// Allegati massimi ammessi nella finestra del prompt (#182). Predefinito 10.
     #[serde(default = "default_prompt_max_attachments")]
     pub prompt_max_attachments: usize,
-    /// Controllo ortografico e grammaticale nel campo «Prima» della finestra del prompt (#188).
+    /// Controllo ortografico nel pannello della finestra del prompt (#191); di default attivo.
     #[serde(default = "yes")]
     pub prompt_spell_check: bool,
     /// Barra del consumo (Claude Code / Codex) sopra la barra di stato.
@@ -170,11 +169,6 @@ pub struct Config {
     /// segreti vi stanno cifrati: `load`/`save` li decifrano/cifrano con la cifratura registrata.
     #[serde(default, skip_serializing_if = "AgentEnv::is_default")]
     pub agent_env: AgentEnv,
-    /// Soglia di contesto (token) oltre la quale la finestra del prompt suggerisce una sessione
-    /// nuova se il prompt non tocca i file della sessione di destinazione (vedi
-    /// `src/entity/prompt/session.rs`); predefinita 100.000.
-    #[serde(default = "default_prompt_new_session_tokens")]
-    pub prompt_new_session_tokens: u64,
     /// Template agenti per il launcher (`Ctrl+B Spazio`): sezioni `[[templates]]` con `name`,
     /// `command` (eseguito con cmd /c) e `cwd` facoltativa. Ultimo campo: in TOML le tabelle
     /// vanno dopo i valori semplici.
@@ -310,7 +304,6 @@ impl Default for Config {
             ssh: SshConfig::default(),
             sql: SqlConfig::default(),
             agent_env: AgentEnv::default(),
-            prompt_new_session_tokens: default_prompt_new_session_tokens(),
             templates: Vec::new(),
         }
     }
@@ -325,17 +318,15 @@ fn default_language() -> String {
 }
 
 fn default_prompt_new_session_tokens() -> u64 {
-    crate::entity::prompt::session::DEFAULT_NEW_SESSION_TOKENS
+    DEFAULT_PROMPT_NEW_SESSION_TOKENS
 }
 
 fn default_max_parallel_agents() -> usize {
     DEFAULT_MAX_PARALLEL_AGENTS
-fn default_paste_proposal_lines() -> usize {
-    DEFAULT_PASTE_PROPOSAL_LINES
 }
 
-fn default_prompt_new_session_tokens() -> u64 {
-    DEFAULT_PROMPT_NEW_SESSION_TOKENS
+fn default_paste_proposal_lines() -> usize {
+    DEFAULT_PASTE_PROPOSAL_LINES
 }
 
 fn default_prompt_max_attachments() -> usize {
@@ -379,15 +370,6 @@ impl Config {
     /// Limite effettivo di agenti paralleli per la divisione del lavoro (almeno 1).
     pub fn parallel_agent_limit(&self) -> usize {
         self.max_parallel_agents.max(1)
-    /// Numero di righe di un testo incollato (un a capo finale non aggiunge una riga).
-    pub fn paste_line_count(text: &str) -> usize {
-        text.lines().count()
-    }
-
-    /// Vero se un incolla in `is_agent` deve chiedere prima di inviarlo: proposta attiva,
-    /// pane agente e almeno `paste_proposal_lines` righe (minimo 1).
-    pub fn proposes_paste(&self, is_agent: bool, text: &str) -> bool {
-        is_agent && self.paste_proposal && Self::paste_line_count(text) >= self.effective_paste_proposal_lines()
     }
 
     /// Soglia effettiva per il suggerimento di una sessione nuova (minimo 1 token).
@@ -444,16 +426,19 @@ impl Config {
         changed
     }
 
-    /// Interruttore del controllo ortografico della finestra del prompt; true se cambiato.
+    /// Interruttore del controllo ortografico della finestra del prompt (aggiorna anche la
+    /// chiave `spell_check` del controllo ortografico di `prompt::spell`); true se cambiato.
     pub fn set_prompt_spell_check(&mut self, on: bool) -> bool {
-        let changed = self.prompt_spell_check != on;
+        let changed = self.prompt_spell_check != on || self.spell_check != on;
         self.prompt_spell_check = on;
+        self.spell_check = on;
         changed
     }
 
     /// «Ripristina predefiniti» delle sole impostazioni della finestra del prompt in
     /// `config.toml`: soglie, timer della cache, proposta all'incolla, allegati e ortografia.
-    /// Gli altri valori (tema, lingua, shell, …) restano. true se è cambiato qualcosa.
+    /// Gli altri valori (tema, lingua, shell, dizionario personale, …) restano. true se è
+    /// cambiato qualcosa.
     pub fn reset_prompt_defaults(&mut self) -> bool {
         let d = Self::default();
         let changed = self.paste_proposal != d.paste_proposal
@@ -461,13 +446,15 @@ impl Config {
             || self.prompt_cache_timer != d.prompt_cache_timer
             || self.prompt_new_session_tokens != d.prompt_new_session_tokens
             || self.prompt_max_attachments != d.prompt_max_attachments
-            || self.prompt_spell_check != d.prompt_spell_check;
+            || self.prompt_spell_check != d.prompt_spell_check
+            || self.spell_check != d.spell_check;
         self.paste_proposal = d.paste_proposal;
         self.paste_proposal_lines = d.paste_proposal_lines;
         self.prompt_cache_timer = d.prompt_cache_timer;
         self.prompt_new_session_tokens = d.prompt_new_session_tokens;
         self.prompt_max_attachments = d.prompt_max_attachments;
         self.prompt_spell_check = d.prompt_spell_check;
+        self.spell_check = d.spell_check;
         changed
     }
 
@@ -782,6 +769,55 @@ mod tests {
         let c = Config::default();
         assert!(c.paste_proposal);
         assert_eq!(c.paste_proposal_lines, DEFAULT_PASTE_PROPOSAL_LINES);
+        let lines = |n: usize| vec!["riga"; n].join("\n");
+        // Soglia predefinita: 19 righe no, 20 sì, solo nei pane agente.
+        assert!(!c.proposes_paste(true, &lines(19)));
+        assert!(c.proposes_paste(true, &lines(20)));
+        assert!(c.proposes_paste(true, &lines(200)));
+        assert!(!c.proposes_paste(false, &lines(200)));
+        // Proposta spenta.
+        let off: Config = toml::from_str("paste_proposal = false\n").unwrap();
+        assert!(!off.paste_proposal);
+        assert!(!off.proposes_paste(true, &lines(20)));
+        // Soglia personalizzata e minore di 1 = ogni incolla non vuoto.
+        let custom: Config = toml::from_str("paste_proposal_lines = 5\n").unwrap();
+        assert!(custom.proposes_paste(true, &lines(5)));
+        assert!(!custom.proposes_paste(true, &lines(4)));
+        let zero: Config = toml::from_str("paste_proposal_lines = 0\n").unwrap();
+        assert!(zero.proposes_paste(true, "una riga"));
+        assert!(!zero.proposes_paste(true, ""));
+        // CRLF e a capo finale non contano righe in più.
+        assert_eq!(paste_line_count("a\r\nb\r\n"), 2);
+        assert!(!c.proposes_paste(true, &"a\r\n".repeat(19)));
+        assert!(c.proposes_paste(true, &"a\r\n".repeat(20)));
+        // Roundtrip nel file.
+        let s = toml::to_string_pretty(&Config::default()).unwrap();
+        assert!(s.contains("paste_proposal = true"));
+        assert!(s.contains("paste_proposal_lines = 20"));
+        assert_eq!(toml::from_str::<Config>(&s).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn max_parallel_agents_default_roundtrip_e_limite() {
+        assert_eq!(DEFAULT_MAX_PARALLEL_AGENTS, 4);
+        assert_eq!(Config::default().max_parallel_agents, 4);
+        // File esistenti senza la chiave: si parte da 4.
+        let old: Config = toml::from_str("font_size = 12.0\n").unwrap();
+        assert_eq!(old.max_parallel_agents, 4);
+        assert_eq!(old.parallel_agent_limit(), 4);
+        // Valore scelto: scritto e riletto uguale.
+        let custom: Config = toml::from_str("max_parallel_agents = 2\n").unwrap();
+        assert_eq!(custom.max_parallel_agents, 2);
+        assert_eq!(custom.parallel_agent_limit(), 2);
+        let s = toml::to_string_pretty(&custom).unwrap();
+        assert!(s.contains("max_parallel_agents = 2"));
+        assert_eq!(toml::from_str::<Config>(&s).unwrap(), custom);
+        // Zero o valori assurdi non azzerano la divisione: resta almeno un agente.
+        let zero: Config = toml::from_str("max_parallel_agents = 0\n").unwrap();
+        assert_eq!(zero.parallel_agent_limit(), 1);
+    }
+
+    #[test]
     fn prompt_window_defaults_and_toml_roundtrip() {
         let c = Config::default();
         assert!(c.paste_proposal);
@@ -790,23 +826,31 @@ mod tests {
         assert_eq!(c.prompt_new_session_tokens, DEFAULT_PROMPT_NEW_SESSION_TOKENS);
         assert_eq!(c.prompt_max_attachments, DEFAULT_PROMPT_MAX_ATTACHMENTS);
         assert!(c.prompt_spell_check);
+        assert!(c.spell_check);
+        assert!(c.spell_dictionary.is_empty());
+        assert_eq!(c.max_parallel_agents, DEFAULT_MAX_PARALLEL_AGENTS);
         assert_eq!(c.effective_prompt_new_session_tokens(), 100_000);
         assert_eq!(c.effective_paste_proposal_lines(), 20);
         assert_eq!(c.effective_prompt_max_attachments(), 10);
-        // Un config.toml senza queste chiavi (configurazioni esistenti) le predefinite.
+        // Un config.toml senza queste chiavi (configurazioni esistenti) usa le predefinite.
         let empty: Config = toml::from_str("theme = \"Dracula\"\n").unwrap();
         assert_eq!(empty.theme, "Dracula");
         assert!(empty.paste_proposal && empty.prompt_cache_timer && empty.prompt_spell_check);
+        assert!(empty.spell_check);
         assert_eq!(empty.paste_proposal_lines, 20);
         assert_eq!(empty.prompt_new_session_tokens, 100_000);
         assert_eq!(empty.prompt_max_attachments, 10);
         // Scritte a mano nel file e rilette nel roundtrip.
         let custom: Config = toml::from_str(
             "paste_proposal = false\npaste_proposal_lines = 5\nprompt_cache_timer = false\n\
-             prompt_new_session_tokens = 60000\nprompt_max_attachments = 4\nprompt_spell_check = false\n",
+             prompt_new_session_tokens = 60000\nprompt_max_attachments = 4\nprompt_spell_check = false\n\
+             spell_check = false\nspell_dictionary = [\"spritzer\"]\nmax_parallel_agents = 3\n",
         )
         .unwrap();
         assert!(!custom.paste_proposal && !custom.prompt_cache_timer && !custom.prompt_spell_check);
+        assert!(!custom.spell_check);
+        assert_eq!(custom.spell_dictionary, vec!["spritzer".to_string()]);
+        assert_eq!(custom.max_parallel_agents, 3);
         assert_eq!(custom.paste_proposal_lines, 5);
         assert_eq!(custom.prompt_new_session_tokens, 60_000);
         assert_eq!(custom.prompt_max_attachments, 4);
@@ -818,6 +862,9 @@ mod tests {
             "prompt_new_session_tokens = 60000",
             "prompt_max_attachments = 4",
             "prompt_spell_check = false",
+            "spell_check = false",
+            "spell_dictionary = [\"spritzer\"]",
+            "max_parallel_agents = 3",
         ] {
             assert!(s.contains(key), "manca {key} in {s}");
         }
@@ -859,6 +906,9 @@ mod tests {
         assert!(!c.set_paste_proposal(false));
         assert!(c.set_prompt_spell_check(false));
         assert!(!c.set_prompt_spell_check(false));
+        assert!(!c.prompt_spell_check && !c.spell_check);
+        assert!(c.set_prompt_spell_check(true));
+        assert!(c.prompt_spell_check && c.spell_check);
         // Il file con un valore fuori intervallo si riporta nell'intervallo effettivo.
         let huge: Config = toml::from_str("prompt_max_attachments = 999\n").unwrap();
         assert_eq!(huge.effective_prompt_max_attachments(), PROMPT_MAX_ATTACHMENTS_LIMIT);
@@ -866,66 +916,14 @@ mod tests {
     }
 
     #[test]
-    fn paste_proposal_threshold_and_toggle() {
-        let c = Config::default();
-        let lines = |n: usize| vec!["riga"; n].join("\n");
-        // Soglia predefinita: 19 righe no, 20 sì, solo nei pane agente.
-        assert!(!c.proposes_paste(true, &lines(19)));
-        assert!(c.proposes_paste(true, &lines(20)));
-        assert!(c.proposes_paste(true, &lines(200)));
-        assert!(!c.proposes_paste(false, &lines(200)));
-        // Proposta spenta.
-        let off: Config = toml::from_str("paste_proposal = false\n").unwrap();
-        assert!(!off.paste_proposal);
-        assert!(!off.proposes_paste(true, &lines(20)));
-        // Soglia personalizzata e minore di 1 = ogni incolla non vuoto.
-        let off: Config = toml::from_str("paste_proposal = false\n").unwrap();
-        assert!(!off.proposes_paste(true, &lines(20)));
-        let custom: Config = toml::from_str("paste_proposal_lines = 5\n").unwrap();
-        assert!(custom.proposes_paste(true, &lines(5)));
-        assert!(!custom.proposes_paste(true, &lines(4)));
-        let zero: Config = toml::from_str("paste_proposal_lines = 0\n").unwrap();
-        assert!(zero.proposes_paste(true, "una riga"));
-        assert!(!zero.proposes_paste(true, ""));
-        // CRLF e a capo finale non contano righe in più.
-        assert_eq!(paste_line_count("a\r\nb\r\n"), 2);
-        assert!(!c.proposes_paste(true, &"a\r\n".repeat(19)));
-        assert!(c.proposes_paste(true, &"a\r\n".repeat(20)));
-        // Roundtrip nel file.
-        let s = toml::to_string_pretty(&Config::default()).unwrap();
-        assert!(s.contains("paste_proposal = true"));
-        assert!(s.contains("paste_proposal_lines = 20"));
-        assert_eq!(toml::from_str::<Config>(&s).unwrap(), Config::default());
-    }
-
-    #[test]
-    fn max_parallel_agents_default_roundtrip_e_limite() {
-        assert_eq!(DEFAULT_MAX_PARALLEL_AGENTS, 4);
-        assert_eq!(Config::default().max_parallel_agents, 4);
-        // File esistenti senza la chiave: si parte da 4.
-        let old: Config = toml::from_str("font_size = 12.0\n").unwrap();
-        assert_eq!(old.max_parallel_agents, 4);
-        assert_eq!(old.parallel_agent_limit(), 4);
-        // Valore scelto: scritto e riletto uguale.
-        let custom: Config = toml::from_str("max_parallel_agents = 2\n").unwrap();
-        assert_eq!(custom.max_parallel_agents, 2);
-        assert_eq!(custom.parallel_agent_limit(), 2);
-        let s = toml::to_string_pretty(&custom).unwrap();
-        assert!(s.contains("max_parallel_agents = 2"));
-        assert_eq!(toml::from_str::<Config>(&s).unwrap(), custom);
-        // Zero o valori assurdi non azzerano la divisione: resta almeno un agente.
-        let zero: Config = toml::from_str("max_parallel_agents = 0\n").unwrap();
-        assert_eq!(zero.parallel_agent_limit(), 1);
-        assert_eq!(Config::paste_line_count("a\r\nb\r\n"), 2);
-        assert_eq!(Config::paste_line_count(""), 0);
-        assert!(!c.proposes_paste(true, &"a\r\n".repeat(19)));
-        assert!(c.proposes_paste(true, &"a\r\n".repeat(20)));
-    }
-
-    #[test]
     fn prompt_preview_follows_changes_and_reset_defaults() {
         use crate::entity::workspace_settings::{PromptWindowSettings, WorkspaceSettings};
-        let mut c = Config { theme: "Dracula".into(), language: "en".into(), ..Default::default() };
+        let mut c = Config {
+            theme: "Dracula".into(),
+            language: "en".into(),
+            spell_dictionary: vec!["spritzer".into()],
+            ..Default::default()
+        };
         let mut ws = WorkspaceSettings::default();
         let initial = PromptWindowSettings::from_parts(&c, &ws);
         assert_eq!(initial.new_session_tokens, 100_000);
@@ -959,19 +957,20 @@ mod tests {
         assert_ne!(after, initial);
         assert_eq!(after, PromptWindowSettings::from_parts(&c, &ws));
         // «Ripristina predefiniti»: config e workspace tornano ai valori di partenza, il resto
-        // (tema, lingua, codifica) resta.
+        // (tema, lingua, dizionario personale, codifica) resta.
         ws.encoding = Some("utf-16le".into());
         assert!(c.reset_prompt_window_defaults(&mut ws));
         assert!(!c.reset_prompt_window_defaults(&mut ws));
         assert_eq!(PromptWindowSettings::from_parts(&c, &ws), initial);
         assert_eq!((c.theme.as_str(), c.language.as_str()), ("Dracula", "en"));
+        assert_eq!(c.spell_dictionary, vec!["spritzer".to_string()]);
         assert_eq!(ws.encoding.as_deref(), Some("utf-16le"));
         // Solo config: reset non tocca workspace; solo workspace: reset non tocca config.
         assert!(ws.set_prompt_spell_word_ignored("x", true));
         assert!(c.set_prompt_spell_check(false));
         assert!(c.reset_prompt_defaults());
         assert!(!c.reset_prompt_defaults());
-        assert!(c.prompt_spell_check);
+        assert!(c.prompt_spell_check && c.spell_check);
         assert!(ws.prompt_spell_word_ignored("x"), "config non tocca il workspace");
         assert!(ws.reset_prompt_defaults());
         assert!(!ws.prompt_spell_word_ignored("x"));
