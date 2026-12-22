@@ -635,6 +635,14 @@ static EN: &[(&str, &str)] = &[
         "{} hanno modifiche non salvate: l'agente leggerà la versione su disco.",
         "{} have unsaved changes: the agent will read the version on disk.",
     ),
+    // Finestra del prompt: invio a più destinazioni con «Dopo» separati (#181).
+    ("pronto", "ready"),
+    ("dialogo aperto", "dialog open"),
+    ("agente uscito", "agent exited"),
+    ("«{}»: dialogo aperto, invio saltato", "“{}”: dialog open, send skipped"),
+    ("«{}»: l'agente è uscito, invio saltato", "“{}”: the agent has exited, send skipped"),
+    ("«{}»: invio non riuscito ({})", "“{}”: send failed ({})"),
+    ("«{}»: invio annullato", "“{}”: send cancelled"),
     // Impostazioni.
     ("Impostazioni", "Settings"),
     ("Tema", "Theme"),
