@@ -54,6 +54,7 @@ mod prompt_secrets_glue;
 mod prompt_session_glue;
 mod prompt_unsaved_glue;
 mod prompt_history_glue;
+mod prompt_keys_glue;
 mod prompt_vars_glue;
 mod selection;
 mod search;

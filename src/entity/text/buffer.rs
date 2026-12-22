@@ -374,6 +374,11 @@ impl Buffer {
         self.edit(a, b, text, kind);
     }
 
+    /// C'è una modifica da annullare.
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
     pub fn undo(&mut self) -> bool {
         let Some(e) = self.undo.pop() else { return false };
         let end = end_of(e.start, &e.inserted);

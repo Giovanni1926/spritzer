@@ -337,6 +337,8 @@ pub(super) struct Card {
     /// Parola su cui la scheda è stata chiusa di proposito: non si riapre finché il mouse non esce.
     muted: Option<Spot>,
     last: Option<(f32, f32)>,
+    /// Nota di cui aprire la scheda al prossimo disegno (navigazione da tastiera, #192).
+    request: Option<usize>,
 }
 
 impl Card {
@@ -357,6 +359,23 @@ impl Card {
             focus: None,
             previews: Vec::new(),
         });
+    }
+
+    /// Chiude la scheda e chiede di aprire quella della nota `i` al prossimo disegno.
+    pub(super) fn request(&mut self, i: usize) {
+        self.open = None;
+        self.pending = None;
+        self.request = Some(i);
+    }
+
+    /// Apre la scheda chiesta, se la parola della sua nota è a vista.
+    pub(super) fn open_requested(&mut self, words: &[(usize, Rect)]) {
+        let Some(i) = self.request.take() else { return };
+        let Some((_, r)) = words.iter().find(|(k, _)| *k == i) else { return };
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        if let Some(spot) = spot_at(words, x, y) {
+            self.show(spot, x);
+        }
     }
 
     pub(super) fn contains(&self, x: f32, y: f32) -> bool {

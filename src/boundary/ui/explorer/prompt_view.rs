@@ -21,6 +21,8 @@ use crate::entity::text::syntax::Lang as SyntaxLang;
 use crate::entity::theme::Theme;
 use std::ops::Range;
 
+mod keys;
+
 const PAD: f32 = 12.0;
 const TOP_H: f32 = 28.0;
 const FOOTER_H: f32 = 38.0;
@@ -204,6 +206,8 @@ pub struct PromptView {
     /// Parole sottolineate dell'ultimo disegno, con la loro nota: aprono la scheda.
     pub(super) note_words: Vec<(usize, Rect)>,
     pub(super) card: Card,
+    /// Nota scelta con la tastiera (indice in [`PromptAnalysis::notes`]), evidenziata nell'elenco.
+    note_cursor: Option<usize>,
 }
 
 impl PromptView {
@@ -225,6 +229,7 @@ impl PromptView {
             note_tips: Vec::new(),
             note_words: Vec::new(),
             card: Card::default(),
+            note_cursor: None,
         }
     }
 
@@ -240,6 +245,7 @@ impl PromptView {
         self.list_scroll = 0.0;
         self.hits.clear();
         self.note_words.clear();
+        self.note_cursor = None;
         self.card.leave();
         self.sync_text(text);
     }
@@ -304,6 +310,7 @@ impl PromptView {
             self.after.clamp_scroll();
         }
         self.card_rebind(&analysis);
+        self.keep_note_cursor(&analysis);
         self.analysis = analysis;
         self.analyzed_version = version;
         self.max_list_scroll = self.max_list_scroll();
@@ -510,6 +517,7 @@ impl PromptView {
         }
         self.draw_footer(d, t, footer, hover);
         self.layout = Layout { left_body, right_body, list };
+        self.card.open_requested(&self.note_words);
         self.card.follow(&self.note_words);
         d.pop_clip();
     }
@@ -586,6 +594,9 @@ impl PromptView {
         for (i, note) in self.analysis.notes.iter().enumerate() {
             if row_in(y, r) {
                 let rr = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), ROW_H);
+                if self.note_cursor == Some(i) {
+                    d.fill_round(rr.x - 4.0, y + 1.0, rr.w + 8.0, ROW_H - 2.0, 4.0, hex(t.accent).with_alpha(0.16));
+                }
                 d.ellipse(rr.x + 5.0, y + ROW_H / 2.0, 4.0, 4.0, hex(note.severity.color(t)), None);
                 let label = if note.title.is_empty() {
                     note.message.clone()
