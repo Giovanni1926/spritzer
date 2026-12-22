@@ -579,6 +579,35 @@ fn has_blank_line(s: &str) -> bool {
     s.lines().skip(1).any(|l| l.trim().is_empty())
 }
 
+static LIST_ITEM_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:[-*+]|\d{1,3}[.)])\s+").expect("regex elenco valida"));
+
+/// Byte in cui comincia un'unità di richieste: ogni voce di elenco (numerato, `-`, `*`, `- [ ]`)
+/// e la prima riga non rientrata dopo una voce. Le righe rientrate continuano la voce.
+fn list_boundaries(text: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut in_item = false;
+    for (start, _, line) in line_spans(text) {
+        if LIST_ITEM_RE.is_match(line) {
+            out.push(start);
+            in_item = true;
+        } else if in_item && !line.trim().is_empty() && !line.starts_with([' ', '\t']) {
+            out.push(start);
+            in_item = false;
+        }
+    }
+    out
+}
+
+/// «controlla che …», «verifica con …»: è il criterio di riuscita, non un'altra richiesta.
+fn is_check_clause(text: &str, start: usize, end: usize) -> bool {
+    let verb = text[start..end].to_lowercase();
+    if !matches!(verb.as_str(), "controlla" | "verifica" | "check") {
+        return false;
+    }
+    let next = text[end..].split_whitespace().next().unwrap_or_default().to_lowercase();
+    matches!(next.as_str(), "che" | "con" | "that" | "with")
+}
+
 fn line_spans(text: &str) -> Vec<(usize, usize, &str)> {
     let mut out = Vec::new();
     let mut offset = 0usize;
@@ -868,7 +897,7 @@ pub fn lint(text: &str, ctx: &Context) -> Vec<Note> {
                 let mut all: Vec<(usize, usize)> = Vec::new();
                 for re in &cr.patterns {
                     for m in re.find_iter(text) {
-                        if in_ranges(m.start(), &code) {
+                        if in_ranges(m.start(), &code) || is_check_clause(text, m.start(), m.end()) {
                             continue;
                         }
                         all.push((m.start(), m.end()));
@@ -877,10 +906,11 @@ pub fn lint(text: &str, ctx: &Context) -> Vec<Note> {
                 all.sort();
                 all.dedup();
                 let sev = severity_for(def, ctx);
+                let boundaries = list_boundaries(text);
                 let mut cluster: Vec<(usize, usize)> = Vec::new();
                 for m in all {
                     if let Some(last) = cluster.last() {
-                        if has_blank_line(&text[last.1..m.0]) {
+                        if has_blank_line(&text[last.1..m.0]) || boundaries.iter().any(|&b| last.0 < b && b <= m.0) {
                             if cluster.len() >= def.min_group {
                                 hits.push((cluster[0].0, cluster[cluster.len() - 1].1, sev));
                             }
@@ -1155,6 +1185,32 @@ mod tests {
         assert_eq!(&same[n.range.clone()], "aggiungi il file, correggi il test e aggiorna");
         let split = "aggiungi il file\n\ncorreggi il test\n\naggiorna il doc";
         assert!(!rules(split, &ctx).contains(&RuleId::RichiesteSparse));
+    }
+
+    #[test]
+    fn requests_already_in_a_list_are_not_sparse() {
+        let ctx = first_ctx();
+        let sparse = |t: &str| rules(t, &ctx).contains(&RuleId::RichiesteSparse);
+        let numbered = "1. Correggi src/cart.ts: il totale deve includere lo sconto.\n2. Aggiorna src/orders.ts con la nuova firma.\n3. Aggiungi un test in tests/cart.test.ts e controlla che npm test passi.";
+        assert!(!sparse(numbered));
+        assert!(!sparse("- aggiungi il file\n- correggi il test\n- aggiorna il doc"));
+        assert!(!sparse("* aggiungi il file\r\n* correggi il test\r\n* aggiorna il doc"));
+        assert!(!sparse("- [ ] aggiungi il file\n- [x] correggi il test\n- [ ] aggiorna il doc"));
+        assert!(!sparse("1) aggiungi il file\n  e correggi il test\n2) aggiorna il doc\n  poi scrivi la nota"));
+        assert!(!sparse("Fai queste cose:\n- correggi il test\n- aggiorna il doc\nPoi scrivi una nota."));
+    }
+
+    #[test]
+    fn sparse_requests_inside_one_item_or_prose_are_still_flagged() {
+        let ctx = first_ctx();
+        let item = "- leggi il file\n- aggiungi il file, correggi il test e aggiorna il doc";
+        let notes = lint(item, &ctx);
+        let n = notes.iter().find(|n| n.rule == RuleId::RichiesteSparse).unwrap();
+        assert_eq!(&item[n.range.clone()], "aggiungi il file, correggi il test e aggiorna");
+        let prose = "Correggi il totale, aggiorna la firma, aggiungi un test e controlla che passi.";
+        assert!(rules(prose, &ctx).contains(&RuleId::RichiesteSparse));
+        let continued = "1. aggiungi il file\n   correggi il test\n   aggiorna il doc";
+        assert!(rules(continued, &ctx).contains(&RuleId::RichiesteSparse));
     }
 
     #[test]

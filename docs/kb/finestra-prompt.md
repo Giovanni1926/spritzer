@@ -213,6 +213,9 @@
   risposta. Senza fatti della sessione (nessuna destinazione riconosciuta) conta solo il testo;
   un agente il cui transcript non si trova, per esempio in SSH, risulta al primo prompt. Le note
   si aggiornano da sole quando arriva una risposta.
+- «Richieste sparse nella prosa» conta le richieste per paragrafo; in un elenco (numerato, `-`,
+  `*`, `- [ ]`) ogni voce si conta per sé. «controlla/verifica che …» (o «con …») è il criterio di
+  riuscita, non un'altra richiesta.
 - «Spegni regola», nel menu «⋯» della nota aperta e sulla scheda di una nota del lint (mouse o
   click sulla parola sottolineata), spegne la regola nel workspace; si riaccende dalle
   impostazioni del workspace, voce «Note del prompt». La scelta si salva in `layout.json`. «Operazione rischiosa senza vincoli» dà una sola nota per
