@@ -14,6 +14,7 @@ use crate::control::input::{Wake, Waker};
 use crate::entity::i18n::{Lang, fill_lang, t};
 use crate::entity::prompt::known::Known;
 use crate::entity::prompt::material::{self, Checked, Kind, LinkResult, LocalLink};
+use crate::entity::prompt::review::Family;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
@@ -203,7 +204,13 @@ fn translate_login(lang: Lang, msg: &str) -> String {
     fill_lang(lang, "Il link a {} richiede il login: l'agente non potrà leggerlo.", &[url])
 }
 
-fn push_unique_note(out: &mut Vec<PromptNote>, title: String, message: String, severity: NoteSeverity) {
+fn push_unique_note(
+    out: &mut Vec<PromptNote>,
+    family: Family,
+    title: String,
+    message: String,
+    severity: NoteSeverity,
+) {
     if out.iter().any(|n| n.title == title && n.message == message) {
         return;
     }
@@ -212,6 +219,7 @@ fn push_unique_note(out: &mut Vec<PromptNote>, title: String, message: String, s
         title,
         message,
         severity,
+        family,
         action: None,
         secondary_action: None,
         choices: Vec::new(),
@@ -241,12 +249,14 @@ pub(super) fn analyze(
             match n.kind {
                 Kind::PersonalData => push_unique_note(
                     &mut notes,
+                    Family::DatiPersonali,
                     t(lang, "Dati personali oscurati").to_string(),
                     translate_personal(lang, &n.message),
                     NoteSeverity::Info,
                 ),
                 Kind::Injection => push_unique_note(
                     &mut notes,
+                    Family::IstruzioniMateriale,
                     t(lang, "Istruzioni nel materiale").to_string(),
                     t(
                         lang,
@@ -264,6 +274,7 @@ pub(super) fn analyze(
                     }
                     push_unique_note(
                         &mut notes,
+                        Family::MaterialeTagliato,
                         t(lang, "Materiale tagliato").to_string(),
                         translate_truncated(lang, &n.message),
                         NoteSeverity::Warning,
@@ -278,6 +289,7 @@ pub(super) fn analyze(
     if let Some(msg) = material::written_truncation_note(text) {
         push_unique_note(
             &mut notes,
+            Family::MaterialeTagliato,
             t(lang, "Materiale tagliato").to_string(),
             translate_truncated(lang, msg),
             NoteSeverity::Warning,
@@ -290,6 +302,7 @@ pub(super) fn analyze(
         if n.kind == Kind::Login {
             push_unique_note(
                 &mut notes,
+                Family::Link,
                 t(lang, "Link con login").to_string(),
                 translate_login(lang, &n.message),
                 NoteSeverity::Suggestion,
@@ -300,6 +313,7 @@ pub(super) fn analyze(
         if !r.open {
             push_unique_note(
                 &mut notes,
+                Family::Link,
                 t(lang, "Link locale non raggiungibile").to_string(),
                 fill_lang(lang, "Il link a {} (porta {}) non risponde.", &[&r.url, &r.port.to_string()]),
                 NoteSeverity::Warning,

@@ -18,6 +18,7 @@ use crate::entity::prompt_cache::{self, CacheStatus, PassageFacts};
 use crate::entity::agent_env::Target;
 use crate::entity::i18n::{Lang, fill, lang, tr};
 use crate::entity::prompt::resolve::{self, MentionKind, Note, Reference};
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::session::{NewSessionNote, SessionFacts, expired_note_for_lang, note_for_lang};
 use std::ops::Range;
 
@@ -59,6 +60,7 @@ impl App {
             title: fill("Sessione nuova: {}", &[n.command]),
             message: n.text,
             severity: NoteSeverity::Suggestion,
+            family: Family::SessioneNuova,
             action: None,
             secondary_action: None,
             choices: Vec::new(),
@@ -162,6 +164,7 @@ impl App {
                 &[&counts[0], &counts[1], &counts[2]],
             ),
             severity: NoteSeverity::Suggestion,
+            family: Family::NotaPassaggio,
             action: Some(tr("Copia").to_string()),
             secondary_action: None,
             choices: Vec::new(),

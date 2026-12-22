@@ -18,6 +18,7 @@ use crate::entity::index::{IndexState, Origin, SearchOpts};
 use crate::entity::prompt::instructions::{
     self as rules, DiffOp, Facts, ReferenceKind, Section, SectionDiffKind,
 };
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::secret::KnownSecrets;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -68,6 +69,7 @@ struct Item {
     title: String,
     message: String,
     severity: Level,
+    family: Family,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,8 +180,15 @@ fn is_example(line: &str, section: &str) -> bool {
         || section.starts_with("example")
 }
 
-fn item(line: usize, find: Option<String>, title: &str, message: String, severity: Level) -> Item {
-    Item { line, find, title: title.to_string(), message, severity }
+fn item(
+    line: usize,
+    find: Option<String>,
+    title: &str,
+    message: String,
+    severity: Level,
+    family: Family,
+) -> Item {
+    Item { line, find, title: title.to_string(), message, severity, family }
 }
 
 fn section_name(title: &str, l: Lang) -> String {
@@ -261,7 +270,7 @@ fn copy_items(name: &str, text: &str, sections: &[Section], other: &str, other_t
             SectionDiffKind::Changed { .. } => Level::Suggestion,
             _ => Level::Warning,
         };
-        out.push(item(line, None, title, message, severity));
+        out.push(item(line, None, title, message, severity, Family::CopiaIstruzioni));
     }
     out
 }
@@ -272,18 +281,25 @@ fn check(path: &Path, root: &Path, text: &str, files: Option<&[String]>, weights
     let sections = rules::split_sections(text);
     let mut out = Checked::default();
     let total: u64 = sections.iter().map(|s| s.tokens).sum();
-    out.weights.push(item(0, None, t(l, "Peso"), fill_lang(l, "tutto il file: circa {} token", &[&total.to_string()]), Level::Info));
+    out.weights.push(item(
+        0,
+        None,
+        t(l, "Peso"),
+        fill_lang(l, "tutto il file: circa {} token", &[&total.to_string()]),
+        Level::Info,
+        Family::PesoIstruzioni,
+    ));
     for s in &sections {
         let share = (s.tokens * 100).checked_div(total).unwrap_or(0);
         let message = fill_lang(l, "«{}»: {} token ({}%)", &[&section_name(&s.title, l), &s.tokens.to_string(), &share.to_string()]);
-        out.weights.push(item(s.line, None, t(l, "Peso"), message, Level::Info));
+        out.weights.push(item(s.line, None, t(l, "Peso"), message, Level::Info, Family::PesoIstruzioni));
     }
     let in_user_dir = user.is_some_and(|u| relative(&u.join(".claude"), path).is_some());
     let Some(rel) = relative(root, path).filter(|_| !in_user_dir) else { return out };
 
     if files.is_none() {
         let message = t(l, "l'indice non è ancora pronto: file e simboli citati non sono controllati").to_string();
-        out.problems.push(item(0, None, t(l, "Riferimenti"), message, Level::Info));
+        out.problems.push(item(0, None, t(l, "Riferimenti"), message, Level::Info, Family::RiferimentiIstruzioni));
     }
     for other in rules::copy_paths(&rel) {
         if let Some(other_text) = read_instruction_file(&root.join(&other)) {
@@ -301,7 +317,14 @@ fn check(path: &Path, root: &Path, text: &str, files: Option<&[String]>, weights
         match d.kind {
             ReferenceKind::File => {
                 let message = fill_lang(l, "«{}» non esiste nel workspace: aggiorna o togli il riferimento", &[&d.name]);
-                out.problems.push(item(d.line, Some(d.text.clone()), t(l, "Riferimento morto"), message, Level::Warning));
+                out.problems.push(item(
+                    d.line,
+                    Some(d.text.clone()),
+                    t(l, "Riferimento morto"),
+                    message,
+                    Level::Warning,
+                    Family::FileRiferimento,
+                ));
             }
             ReferenceKind::Symbol => out.symbols.push((d.line, d.text.clone(), d.name.clone())),
         }
@@ -317,13 +340,27 @@ fn check(path: &Path, root: &Path, text: &str, files: Option<&[String]>, weights
             "{} pesa circa {} token: indica la sezione (`{}#titolo`) invece del file intero",
             &[&big.path, &big.tokens.to_string(), &big.path],
         );
-        out.problems.push(item(big.line, Some(big.path.clone()), t(l, "File grande"), message, Level::Suggestion));
+        out.problems.push(item(
+            big.line,
+            Some(big.path.clone()),
+            t(l, "File grande"),
+            message,
+            Level::Suggestion,
+            Family::FileGrande,
+        ));
     }
     let claude = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| matches!(n, "CLAUDE.md" | "CLAUDE.local.md"));
     if claude {
         for r in &report.rule_suggestions {
             let message = fill_lang(l, "«{}» riguarda solo alcuni file: spostala in `{}` con `paths: {}`", &[&r.section, &r.target, &r.paths]);
-            out.problems.push(item(r.line, None, t(l, "Regola a percorsi"), message, Level::Suggestion));
+            out.problems.push(item(
+                r.line,
+                None,
+                t(l, "Regola a percorsi"),
+                message,
+                Level::Suggestion,
+                Family::RegolaPercorsi,
+            ));
         }
     }
     out
@@ -353,7 +390,14 @@ fn to_analysis(text: &str, checked: Option<&Checked>, missing: &dyn Fn(&str) -> 
         items.extend(c.problems.iter().cloned());
         for (line, written, name) in c.symbols.iter().filter(|(_, _, n)| missing(n)) {
             let message = fill_lang(l, "`{}` non si trova nel codice: aggiorna o togli il riferimento", &[name]);
-            items.push(item(*line, Some(written.clone()), t(l, "Riferimento morto"), message, Level::Warning));
+            items.push(item(
+                *line,
+                Some(written.clone()),
+                t(l, "Riferimento morto"),
+                message,
+                Level::Warning,
+                Family::FileRiferimento,
+            ));
         }
         items.extend(c.weights.iter().cloned());
     }
@@ -368,6 +412,7 @@ fn to_analysis(text: &str, checked: Option<&Checked>, missing: &dyn Fn(&str) -> 
                 Level::Suggestion => NoteSeverity::Suggestion,
                 Level::Warning => NoteSeverity::Warning,
             },
+            family: i.family,
             action: None,
             secondary_action: None,
             choices: Vec::new(),
@@ -650,6 +695,43 @@ mod tests {
         );
         assert!(!all.iter().any(|m| m.contains(".claude/rules")), "{all:?}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn notes_carry_instruction_families_grouped_by_severity() {
+        let mut checked = Checked::default();
+        checked.problems.push(item(
+            0,
+            None,
+            t(Lang::It, "Copia diversa"),
+            "manca una sezione".into(),
+            Level::Warning,
+            Family::CopiaIstruzioni,
+        ));
+        checked.problems.push(item(
+            1,
+            None,
+            t(Lang::It, "File grande"),
+            "pesa troppo".into(),
+            Level::Suggestion,
+            Family::FileGrande,
+        ));
+        checked.weights.push(item(
+            0,
+            None,
+            t(Lang::It, "Peso"),
+            "tutto il file: circa 10 token".into(),
+            Level::Info,
+            Family::PesoIstruzioni,
+        ));
+        let analysis = to_analysis("x\ny\n", Some(&checked), &|_| false, &KnownSecrets::new(), Lang::It);
+        use crate::entity::prompt::review::Group;
+        assert_eq!(analysis.notes[0].family, Family::CopiaIstruzioni);
+        assert_eq!(analysis.notes[0].review_meta().group(), Group::Decide);
+        assert_eq!(analysis.notes[1].family, Family::FileGrande);
+        assert_eq!(analysis.notes[1].review_meta().group(), Group::Advice);
+        assert_eq!(analysis.notes[2].family, Family::PesoIstruzioni);
+        assert_eq!(analysis.notes[2].review_meta().group(), Group::Info);
     }
 
     #[test]

@@ -24,6 +24,7 @@ use crate::entity::i18n::{Lang, fill, lang, tr};
 use crate::entity::layout::{PaneId, Rect};
 use crate::entity::prompt::lint::RuleId;
 use crate::entity::prompt::preview::CodeSpot;
+use crate::entity::prompt::review::{self, Family};
 use crate::entity::style::glyph::{self, Size, Zone};
 use crate::entity::style::{self, tones};
 use crate::entity::text::buffer::{Pos, vcol};
@@ -96,6 +97,8 @@ pub struct PromptNote {
     pub title: String,
     pub message: String,
     pub severity: NoteSeverity,
+    /// Famiglia stabile scelta da chi produce la nota (#202): da qui gruppo e priorità.
+    pub family: Family,
     /// Etichetta del pulsante nella riga dell'elenco (es. «Applica», «Scegli…»).
     pub action: Option<String>,
     /// Secondo pulsante accanto al primo nella riga dell'elenco e nella scheda (es. «Aggiungi
@@ -106,6 +109,18 @@ pub struct PromptNote {
     /// Collegamenti al file per la scheda (#197): uno per candidato di `choices` (`None` per le
     /// tabelle), altrimenti al più uno.
     pub files: Vec<Option<FileLink>>,
+}
+
+impl PromptNote {
+    /// Metadati per il riordino e la presentazione delle note (`entity::prompt::review`).
+    pub fn review_meta(&self) -> review::Meta {
+        let severity = match self.severity {
+            NoteSeverity::Info => review::Severity::Info,
+            NoteSeverity::Suggestion => review::Severity::Suggestion,
+            NoteSeverity::Warning => review::Severity::Warning,
+        };
+        review::Meta::new(self.family, severity, self.range.clone())
+    }
 }
 
 /// Collegamento a un file citato: l'etichetta si mostra (e si oscura), il punto serve ad aprirlo.
@@ -1632,6 +1647,7 @@ mod tests {
                 title: "nota".into(),
                 message: "messaggio".into(),
                 severity: NoteSeverity::Suggestion,
+                family: Family::VerbiVaghi,
                 action: Some("Applica".into()),
                 secondary_action: None,
                 choices: Vec::new(),
@@ -1764,6 +1780,7 @@ mod tests {
             title: title.into(),
             message: message.into(),
             severity: NoteSeverity::Warning,
+            family: Family::VerbiVaghi,
             action: None,
             secondary_action: None,
             choices: Vec::new(),

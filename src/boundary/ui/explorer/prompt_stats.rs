@@ -426,7 +426,7 @@ mod tests {
         assert!(joined.contains("token medi"), "{joined}");
         assert!(joined.contains("claude-sonnet"), "{joined}");
         assert!(joined.contains("Passaggio #7: in 3 prompt (2 impronte)"), "{joined}");
-        assert!(joined.contains("Verifica assente: 3 prompt"), "{joined}");
+        assert!(joined.contains("Manca la verifica: 3 prompt"), "{joined}");
         assert!(joined.contains("«pannello» → src/a.rs: 3 prompt"), "{joined}");
         assert!(rows.iter().any(|r| r.heading && r.text == "Riepilogo"));
         assert!(rows.iter().any(|r| r.heading && r.text == "Co-occorrenze"));

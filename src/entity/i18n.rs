@@ -2094,6 +2094,9 @@ static EN: &[(&str, &str)] = &[
     ("«{}» mostra un dialogo (permesso, domanda o approvazione del piano): rispondi e riprova.", "“{}” is showing a dialog (permission, question or plan approval): answer it and try again."),
     // Coda dei prompt per pane (src/entity/prompt/queue.rs, src/control/app/prompt_queue_glue.rs).
     ("Scegli", "Choose"),
+    ("Quale file intendi?", "Which file do you mean?"),
+    ("Nome non trovato", "Name not found"),
+    ("Manca la verifica", "Missing verification"),
     ("Usa", "Use"),
     ("«{}» si trova in {} punti", "“{}” is in {} places"),
     // Indice dei termini della sessione (src/control/app/prompt_terms_glue.rs).

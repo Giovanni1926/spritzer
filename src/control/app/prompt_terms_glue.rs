@@ -28,6 +28,7 @@ use crate::entity::prompt::glossary::{
     is_clear_command, normalize,
 };
 use crate::entity::prompt::resolve::{Candidate, CandidateKind, Mention, MentionKind, Note, Reference};
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::secret::KnownSecrets;
 use crate::entity::prompt_glossary;
 use std::collections::{BTreeSet, HashMap};
@@ -222,6 +223,7 @@ fn elsewhere_note(range: Range<usize>, message: String) -> PromptNote {
         title: tr("Porta altrove").to_string(),
         message,
         severity: NoteSeverity::Warning,
+        family: Family::TermineAltrove,
         action: None,
         secondary_action: None,
         choices: Vec::new(),

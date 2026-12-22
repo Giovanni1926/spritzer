@@ -10,6 +10,7 @@ use super::App;
 use crate::boundary::ui::explorer::{NoteSeverity, PromptNote};
 use crate::entity::config::Config;
 use crate::entity::i18n::{Lang, fill, lang, tr};
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::spell::{self, NoteKind, Spell};
 use crate::entity::workspace_settings::WorkspaceSettings;
 
@@ -34,16 +35,30 @@ fn suggestions_line(suggestions: &[String]) -> Option<String> {
 }
 
 fn convert(note: spell::Note) -> PromptNote {
-    let (title, message, action, secondary_action) = match note.kind {
+    let (family, title, message, action, secondary_action) = match note.kind {
         NoteKind::UnknownWord => (
+            Family::ParolaSconosciuta,
             tr("Parola sconosciuta").to_string(),
             suggestions_line(&note.suggestions).unwrap_or_else(|| note.text.clone()),
             Some(tr("Ignora").to_string()),
             Some(tr("Aggiungi al dizionario").to_string()),
         ),
-        NoteKind::DoubleCapital => (tr("Doppie maiuscole").to_string(), String::new(), None, None),
-        NoteKind::SpaceBeforePunctuation => (tr("Spazio prima della punteggiatura").to_string(), String::new(), None, None),
+        NoteKind::DoubleCapital => (
+            Family::DoppieMaiuscole,
+            tr("Doppie maiuscole").to_string(),
+            String::new(),
+            None,
+            None,
+        ),
+        NoteKind::SpaceBeforePunctuation => (
+            Family::SpazioPunteggiatura,
+            tr("Spazio prima della punteggiatura").to_string(),
+            String::new(),
+            None,
+            None,
+        ),
         NoteKind::Apostrophe => (
+            Family::Apostrofo,
             tr("Apostrofo errato").to_string(),
             suggestions_line(&note.suggestions).unwrap_or_default(),
             None,
@@ -55,6 +70,7 @@ fn convert(note: spell::Note) -> PromptNote {
         title,
         message,
         severity: NoteSeverity::Suggestion,
+        family,
         action,
         secondary_action,
         choices: Vec::new(),

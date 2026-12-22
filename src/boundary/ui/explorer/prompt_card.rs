@@ -893,6 +893,7 @@ mod tests {
             title: title.into(),
             message: "motivo".into(),
             severity: NoteSeverity::Suggestion,
+            family: crate::entity::prompt::review::Family::FileRiferimento,
             action: action.map(String::from),
             secondary_action: None,
             choices: choices.iter().map(|s| s.to_string()).collect(),

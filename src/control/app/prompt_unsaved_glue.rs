@@ -9,6 +9,7 @@ use super::prompt_refs_glue::Found;
 use crate::boundary::ui::explorer::{NoteSeverity, PromptNote};
 use crate::entity::i18n::tr;
 use crate::entity::prompt_unsaved::{cited_modified, unsaved_note};
+use crate::entity::prompt::review::Family;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -49,6 +50,7 @@ impl App {
             title: String::new(),
             message: note.message,
             severity: NoteSeverity::Warning,
+            family: Family::FileNonSalvato,
             action: Some(note.action.to_string()),
             secondary_action: None,
             choices: Vec::new(),
@@ -125,6 +127,7 @@ mod tests {
             title: String::new(),
             message: String::new(),
             severity: NoteSeverity::Info,
+            family: Family::Menzione,
             action: None,
             secondary_action: None,
             choices: Vec::new(),
