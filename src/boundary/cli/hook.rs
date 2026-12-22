@@ -2,7 +2,7 @@
 //! aspetta una tua risposta (stato `blocked`), lavora o ha finito, senza OSC 7501.
 //!
 //! Claude Code esegue i comandi hook come processi figli e passa su stdin un JSON con
-//! `hook_event_name` (più `notification_type`, `tool_name`, ...). Fonte:
+//! `hook_event_name` (pi├╣ `notification_type`, `tool_name`, ...). Fonte:
 //! <https://code.claude.com/docs/en/hooks> (consultata il 2026-12-11). Lo stdout di un hook non
 //! arriva al terminale, quindi serve un canale verso la finestra:
 //! - spritzer mette nell'ambiente di ogni pane `SPRITZER_HWND` (la finestra) e `SPRITZER_PANE`
@@ -18,15 +18,27 @@
 //! Senza spritzer (variabili assenti, finestra chiusa) il comando legge stdin, non stampa
 //! nulla ed esce con 0: Claude Code non se ne accorge.
 //!
-//! Il collegamento è esplicito (riga "Collega Claude Code (hook)" nelle impostazioni), come
+//! Il collegamento ├¿ esplicito (riga "Collega Claude Code (hook)" nelle impostazioni), come
 //! per la statusLine: backup di `settings.json`, voci aggiunte accanto a quelle dell'utente e
 //! tolte allo scollegamento senza toccare il resto.
+//!
+//! Controlli della finestra per sessione (#159): la finestra scrive
+//! `%LOCALAPPDATA%\spritzer\controls\<session_id>.json` quando manda un prompt; l'hook lo legge
+//! e risponde con il JSON di Claude Code. Campi: `session_id`, `window` (controlli registrati da
+//! un prompt mandato dalla finestra: solo questi possono bloccare o rifiutare), `verify` (comando
+//! da verificare allo `Stop`), `scope` (file consentiti per Edit/Write) e `context` (voci
+//! `{event, tool, text}`, testo o mappa eventoÔåÆtesto). Senza file, con il file di un'altra
+//! sessione o con un file rovinato l'hook fa come prima (nessuno stdout, codice 0); l'errore del
+//! file rovinato va in `%LOCALAPPDATA%\spritzer\hook.log`. Il transcript si legge dalla coda
+//! (ultimi 4 MB) per restare sotto il timeout di 10 s.
 
 use crate::boundary::cli::statusline::{backup, claude_settings_path, exe_command, read_settings, write_settings, LinkState};
+use crate::entity::integrations::{self, HOOK_EVENTS, QUESTION_TOOLS};
 use crate::entity::term::prompt::Signal;
 use serde_json::{Value, json};
-use std::io::Read;
-use std::path::Path;
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use crate::boundary::platform::os;
 
@@ -34,21 +46,12 @@ pub const SUBCOMMAND: &str = "hook";
 pub const ENV_HWND: &str = "SPRITZER_HWND";
 pub const ENV_PANE: &str = "SPRITZER_PANE";
 /// Oltre questa dimensione lo stdin del hook si scarta (i JSON degli hook sono piccoli, ma
-/// `tool_input` può contenere un file intero).
+/// `tool_input` pu├▓ contenere un file intero).
 const MAX_STDIN: u64 = 4 << 20;
 
-/// Eventi collegati e loro `matcher` (`None` = tutti, o evento senza matcher).
-const EVENTS: [(&str, Option<&str>); 7] = [
-    ("PermissionRequest", None),
-    ("Notification", None),
-    ("PreToolUse", Some(QUESTION_TOOLS)),
-    ("PostToolUse", Some(QUESTION_TOOLS)),
-    ("UserPromptSubmit", None),
-    ("Stop", None),
-    ("SessionEnd", None),
-];
-/// Strumenti che fanno una domanda all'utente (scelte, approvazione del piano).
-const QUESTION_TOOLS: &str = "AskUserQuestion|ExitPlanMode";
+/// Eventi collegati e loro `matcher` (`None` = tutti, o evento senza matcher): la tabella
+/// sta nel modello delle integrazioni (`entity::integrations::HOOK_EVENTS`).
+const EVENTS: [(&str, Option<&str>); 7] = HOOK_EVENTS;
 
 impl Signal {
     pub fn as_str(self) -> &'static str {
@@ -117,6 +120,36 @@ pub fn run(arg: Option<&str>) {
     // Ogni evento porta `transcript_path`: lega la sessione al pane per la barra del contesto.
     crate::boundary::cli::statusline::record_pane_session(&v);
     let event = v["hook_event_name"].as_str().or(arg).unwrap_or_default();
+    if event == "PreToolUse" && v["tool_name"].as_str() == Some("Bash") {
+        let build = build_context(&v);
+        if let Some(mut out) = respond(event, &v) {
+            if let Some(context) = build {
+                if let Ok(mut parsed) = serde_json::from_str::<Value>(&out) {
+                    let existing = parsed["hookSpecificOutput"]["additionalContext"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string();
+                    let joined = if existing.is_empty() {
+                        context
+                    } else {
+                        format!("{context}\n\n{existing}")
+                    };
+                    parsed["hookSpecificOutput"]["additionalContext"] = json!(joined);
+                    if parsed["hookSpecificOutput"]["hookEventName"].is_null() {
+                        parsed["hookSpecificOutput"]["hookEventName"] = json!("PreToolUse");
+                    }
+                    out = parsed.to_string();
+                }
+            }
+            println!("{out}");
+        } else if let Some(context) = build {
+            println!("{}", build_context_output(&context));
+        }
+        return;
+    }
+    if let Some(out) = respond(event, &v) {
+        println!("{out}");
+    }
     let Some(sig) = signal(event, &v) else { return };
     let env = |k| std::env::var(k).ok().and_then(|s| s.trim().parse::<u64>().ok());
     if let (Some(hwnd), Some(pane)) = (env(ENV_HWND), env(ENV_PANE)) {
@@ -128,6 +161,651 @@ fn send(window: isize, pane: u32, sig: Signal) -> bool {
     os::send_to_window(window, encode(pane, sig).as_bytes())
 }
 
+// ---------- avviso prima di una build con l'eseguibile aperto ----------
+
+/// Dati di un comando `cargo build`/`cargo run` che scrive l'eseguibile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BuildCommand {
+    release: bool,
+    manifest_path: Option<PathBuf>,
+    target_dir: Option<PathBuf>,
+    bin: Option<String>,
+}
+
+/// Divide un comando Bash in segmenti (separatori `&&`, `||`, `;`, `|`, a capo) con i token
+/// senza virgolette.
+fn shell_segments(command: &str) -> Vec<Vec<String>> {
+    let mut segments = vec![Vec::new()];
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            } else {
+                cur.push(c);
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            ' ' | '\t' => {
+                if !cur.is_empty() {
+                    segments.last_mut().unwrap().push(std::mem::take(&mut cur));
+                }
+            }
+            ';' | '|' | '&' | '\n' | '\r' => {
+                if !cur.is_empty() {
+                    segments.last_mut().unwrap().push(std::mem::take(&mut cur));
+                }
+                if !segments.last().unwrap().is_empty() {
+                    segments.push(Vec::new());
+                }
+                if matches!(c, '&' | '|') && chars.peek() == Some(&c) {
+                    chars.next();
+                }
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        segments.last_mut().unwrap().push(cur);
+    }
+    segments.retain(|s| !s.is_empty());
+    segments
+}
+
+fn is_cargo_token(tok: &str) -> bool {
+    let name = tok.rsplit(['/', '\\']).next().unwrap_or(tok).to_ascii_lowercase();
+    name == "cargo" || name == "cargo.exe"
+}
+
+fn is_env_assignment(tok: &str) -> bool {
+    let Some((name, _)) = tok.split_once('=') else { return false };
+    !name.is_empty() && !tok.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Riconosce un comando che esegue `cargo build` o `cargo run` (non `cargo check`).
+fn parse_cargo_build(command: &str) -> Option<BuildCommand> {
+    for seg in shell_segments(command) {
+        let mut tokens = seg.iter().skip_while(|t| is_env_assignment(t)).peekable();
+        if !tokens.peek().is_some_and(|t| is_cargo_token(t)) {
+            continue;
+        }
+        tokens.next();
+        let sub = loop {
+            let Some(t) = tokens.next() else { break None };
+            if t.starts_with('-') || t.starts_with('+') {
+                if matches!(t.as_str(), "--color" | "--config" | "-Z") {
+                    tokens.next();
+                }
+                continue;
+            }
+            break Some(t.as_str());
+        };
+        if !matches!(sub, Some("build" | "run")) {
+            continue;
+        }
+        let mut b = BuildCommand { release: false, manifest_path: None, target_dir: None, bin: None };
+        while let Some(a) = tokens.next() {
+            match a.as_str() {
+                "--release" | "-r" => b.release = true,
+                "--manifest-path" => b.manifest_path = tokens.next().map(PathBuf::from),
+                "--target-dir" => b.target_dir = tokens.next().map(PathBuf::from),
+                "--bin" => b.bin = tokens.next().cloned(),
+                "--profile" => {
+                    if tokens.next().map(String::as_str) == Some("release") {
+                        b.release = true;
+                    }
+                }
+                s if s.starts_with("--manifest-path=") => b.manifest_path = Some(PathBuf::from(&s["--manifest-path=".len()..])),
+                s if s.starts_with("--target-dir=") => b.target_dir = Some(PathBuf::from(&s["--target-dir=".len()..])),
+                s if s.starts_with("--bin=") => b.bin = Some(s["--bin=".len()..].to_string()),
+                s if s.starts_with("--profile=") => b.release = &s["--profile=".len()..] == "release",
+                _ => {}
+            }
+        }
+        return Some(b);
+    }
+    None
+}
+
+fn find_manifest_dir(cwd: &Path) -> Option<PathBuf> {
+    let mut dir = Some(cwd);
+    while let Some(d) = dir {
+        if d.join("Cargo.toml").is_file() {
+            return Some(d.to_path_buf());
+        }
+        dir = d.parent();
+    }
+    None
+}
+
+/// Nome del pacchetto dal `Cargo.toml` (sezione `[package]`).
+fn manifest_package_name(manifest: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(manifest).ok()?;
+    let mut in_package = false;
+    for line in text.lines() {
+        let l = line.trim();
+        if l.starts_with('[') {
+            in_package = l == "[package]";
+            continue;
+        }
+        if !in_package {
+            continue;
+        }
+        if let Some(rest) = l.strip_prefix("name") {
+            let rest = rest.trim_start();
+            if let Some(v) = rest.strip_prefix('=') {
+                let v = v.trim();
+                let start = v.find('"')?;
+                let after = &v[start + 1..];
+                let end = after.find('"')?;
+                if end > 0 {
+                    return Some(after[..end].to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Eseguibile di destinazione di una build Rust: `<target>/<profilo>/<nome><suffisso>`.
+fn resolve_product(build: &BuildCommand, cwd: &Path, env_target: Option<&str>) -> Option<PathBuf> {
+    let manifest = match &build.manifest_path {
+        Some(p) if p.is_absolute() => p.clone(),
+        Some(p) => cwd.join(p),
+        None => find_manifest_dir(cwd)?.join("Cargo.toml"),
+    };
+    let pkg_dir = manifest.parent()?;
+    let name = build.bin.clone().or_else(|| manifest_package_name(&manifest))?;
+    let target_dir = match &build.target_dir {
+        Some(t) if t.is_absolute() => t.clone(),
+        Some(t) => cwd.join(t),
+        None => match env_target.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(t) => {
+                let p = PathBuf::from(t);
+                if p.is_absolute() { p } else { cwd.join(p) }
+            }
+            None => pkg_dir.join("target"),
+        },
+    };
+    let profile = if build.release { "release" } else { "debug" };
+    Some(target_dir.join(profile).join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+}
+
+/// Testo di avviso se il comando `Bash` ├¿ una build Rust e l'eseguibile di destinazione ├¿
+/// aperto. `None` se non c'├¿ nulla da segnalare.
+pub fn build_context(v: &Value) -> Option<String> {
+    let env_target = std::env::var("CARGO_TARGET_DIR").ok();
+    build_context_with(v, env_target.as_deref(), &os::is_file_locked)
+}
+
+/// Logica di [`build_context`] con `CARGO_TARGET_DIR` e il controllo del lock iniettabili
+/// (nei test l'ambiente si fissa e non serve aprire un file di sistema senza condivisione).
+fn build_context_with(v: &Value, env_target: Option<&str>, locked: &dyn Fn(&Path) -> bool) -> Option<String> {
+    let command = v["tool_input"]["command"].as_str()?;
+    let build = parse_cargo_build(command)?;
+    let cwd = v["cwd"]
+        .as_str()
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| std::env::current_dir().ok())?;
+    let exe = resolve_product(&build, &cwd, env_target)?;
+    if !locked(&exe) {
+        return None;
+    }
+    Some(format!(
+        "L'eseguibile {} ├¿ aperto (in esecuzione): la build fallir├á con ┬½Accesso negato┬╗ (os error 5). Chiudilo prima di compilare.",
+        exe.display()
+    ))
+}
+
+fn build_context_output(context: &str) -> String {
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "additionalContext": context
+        }
+    })
+    .to_string()
+}
+// ---------- controlli della finestra per sessione ----------
+
+/// Quanti byte dalla coda del transcript si leggono al massimo: l'hook ha un timeout di 10 s e
+/// i transcript possono essere decine di MB.
+const TRANSCRIPT_TAIL: u64 = 4 << 20;
+
+/// Cartella dei file dei controlli per sessione (`%LOCALAPPDATA%\spritzer\controls`).
+pub fn controls_dir() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("spritzer").join("controls"))
+}
+
+/// Nome di file sicuro per un `session_id` (stessa regola di `statusline::session_file`).
+fn session_stem(session_id: &str) -> String {
+    let s: String = session_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(100).collect();
+    if s.is_empty() { "unknown".into() } else { s }
+}
+
+/// File dei controlli della sessione dentro `dir`.
+pub fn controls_file(dir: &Path, session_id: &str) -> PathBuf {
+    dir.join(format!("{}.json", session_stem(session_id)))
+}
+
+/// File di log degli errori dell'hook (`%LOCALAPPDATA%\spritzer\hook.log`).
+pub fn log_path() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("spritzer").join("hook.log"))
+}
+
+fn log_error(msg: &str) {
+    let Some(path) = log_path() else { return };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{ts} hook: {msg}");
+    }
+}
+
+/// Una voce di contesto aggiunto (`additionalContext`) per un evento e, se serve, uno strumento.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ContextEntry {
+    pub event: Option<String>,
+    pub tool: Option<String>,
+    pub text: String,
+}
+
+/// Contenuto del file dei controlli di una sessione.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PromptControls {
+    pub session_id: String,
+    /// Registrati da un prompt mandato dalla finestra: solo questi possono bloccare o rifiutare.
+    pub window: bool,
+    /// Comando di verifica dichiarato nel prompt (da controllare allo `Stop`).
+    pub verify: Option<String>,
+    /// File consentiti per `Edit`/`Write` (perimetro dichiarato nel prompt).
+    pub scope: Vec<String>,
+    /// Contesto da aggiungere agli eventi (al massimo `additionalContext` se non `window`).
+    pub context: Vec<ContextEntry>,
+}
+
+fn verify_command(v: &Value) -> Option<String> {
+    let text = match v {
+        Value::String(s) => s.as_str(),
+        Value::Object(o) => o.get("command").or_else(|| o.get("cmd")).and_then(Value::as_str)?,
+        _ => return None,
+    };
+    let t = text.trim();
+    (!t.is_empty()).then(|| t.to_string())
+}
+
+fn push_scope(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) => {
+            let t = s.trim();
+            if !t.is_empty() {
+                out.push(t.to_string());
+            }
+        }
+        Value::Array(a) => {
+            for x in a {
+                push_scope(x, out);
+            }
+        }
+        Value::Object(o) => {
+            for k in ["files", "paths", "include"] {
+                if let Some(x) = o.get(k) {
+                    push_scope(x, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn push_context(v: &Value, inherited_event: Option<&str>, out: &mut Vec<ContextEntry>) {
+    match v {
+        Value::String(s) => {
+            let t = s.trim();
+            if !t.is_empty() {
+                out.push(ContextEntry { event: inherited_event.map(str::to_string), tool: None, text: t.to_string() });
+            }
+        }
+        Value::Array(a) => {
+            for x in a {
+                push_context(x, inherited_event, out);
+            }
+        }
+        Value::Object(o) => {
+            let text = o.get("text").or_else(|| o.get("context")).or_else(|| o.get("message")).and_then(Value::as_str);
+            if let Some(text) = text {
+                let text = text.trim();
+                if text.is_empty() {
+                    return;
+                }
+                let event: Vec<Option<String>> = match o.get("event").or_else(|| o.get("evento")) {
+                    Some(Value::Array(a)) => a.iter().map(|x| x.as_str().map(str::to_string)).collect(),
+                    Some(Value::String(s)) => vec![Some(s.clone())],
+                    _ => vec![inherited_event.map(str::to_string)],
+                };
+                let tool = match o.get("tool").or_else(|| o.get("tools")) {
+                    Some(Value::Array(a)) => Some(a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("|")),
+                    Some(Value::String(s)) => Some(s.clone()),
+                    _ => None,
+                };
+                for e in event {
+                    out.push(ContextEntry { event: e, tool: tool.clone(), text: text.to_string() });
+                }
+            } else {
+                // Mappa evento ÔåÆ testo.
+                for (k, x) in o {
+                    push_context(x, Some(k), out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+impl PromptControls {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let v: Value = serde_json::from_str(text).map_err(|e| format!("non ├¿ JSON: {e}"))?;
+        let Some(obj) = v.as_object() else { return Err("il file non ├¿ un oggetto JSON".into()) };
+        let session_id = obj
+            .get("session_id")
+            .or_else(|| obj.get("session"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let window = obj
+            .get("window")
+            .or_else(|| obj.get("from_window"))
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| obj.get("origin").and_then(Value::as_str) == Some("window"));
+        let verify = obj
+            .get("verify")
+            .or_else(|| obj.get("verification"))
+            .and_then(verify_command)
+            .or_else(|| obj.get("verify_command").and_then(verify_command));
+        let mut scope = Vec::new();
+        for k in ["scope", "perimeter"] {
+            if let Some(x) = obj.get(k) {
+                push_scope(x, &mut scope);
+            }
+        }
+        let mut context = Vec::new();
+        for k in ["context", "additionalContext", "additional_context"] {
+            if let Some(x) = obj.get(k) {
+                push_context(x, None, &mut context);
+            }
+        }
+        Ok(Self { session_id, window, verify, scope, context })
+    }
+}
+
+fn load_controls(path: &Path, session: &str, log: &dyn Fn(&str)) -> Option<PromptControls> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            log(&format!("file dei controlli {}: {e}", path.display()));
+            return None;
+        }
+    };
+    match PromptControls::parse(&text) {
+        Ok(c) if c.session_id.is_empty() || c.session_id == session => Some(c),
+        // File di un'altra sessione: come se non ci fosse.
+        Ok(_) => None,
+        Err(e) => {
+            log(&format!("file dei controlli {}: {e}", path.display()));
+            None
+        }
+    }
+}
+
+fn context_matches(e: &ContextEntry, event: &str, tool: &str) -> bool {
+    let event_ok = e.event.as_deref().is_none_or(|ev| ev == "*" || ev.eq_ignore_ascii_case(event));
+    let tool_ok = match e.tool.as_deref() {
+        None => true,
+        Some(t) => !tool.is_empty() && t.split('|').any(|x| x.trim().eq_ignore_ascii_case(tool)),
+    };
+    event_ok && tool_ok
+}
+
+fn joined_context(controls: &PromptControls, event: &str, tool: &str) -> String {
+    controls
+        .context
+        .iter()
+        .filter(|e| context_matches(e, event, tool))
+        .map(|e| e.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn content_text(c: &Value) -> String {
+    match c {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    }
+}
+
+fn parse_exit_code(text: &str) -> Option<i32> {
+    let lower = text.to_ascii_lowercase();
+    for needle in ["exit code ", "exit status ", "codice di uscita "] {
+        if let Some(pos) = lower.find(needle) {
+            let rest = lower[pos + needle.len()..].trim_start();
+            let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '-')).unwrap_or(rest.len());
+            if let Ok(n) = rest[..end].parse::<i32>() {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
+fn normalize_path(cwd: &str, raw: &str) -> String {
+    let raw = raw.trim().trim_matches('"').trim_matches('\'');
+    let p = raw.replace('\\', "/");
+    let p = p.strip_prefix("./").unwrap_or(&p).to_string();
+    let is_abs = p.starts_with('/') || (p.len() >= 2 && p.as_bytes()[1] == b':');
+    let full = if is_abs {
+        p
+    } else {
+        let c = cwd.trim().replace('\\', "/");
+        let c = c.trim_end_matches('/');
+        if c.is_empty() { p } else { format!("{c}/{p}") }
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in full.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s),
+        }
+    }
+    parts.join("/")
+}
+
+fn path_in_scope(cwd: &str, path: &str, scope: &[String]) -> bool {
+    let file = normalize_path(cwd, path);
+    scope.iter().any(|raw| {
+        let entry = normalize_path(cwd, raw);
+        let entry = entry.trim_end_matches('/');
+        if entry.is_empty() {
+            return false;
+        }
+        file.eq_ignore_ascii_case(entry)
+            || (file.get(..entry.len()).is_some_and(|h| h.eq_ignore_ascii_case(entry))
+                && file.as_bytes().get(entry.len()) == Some(&b'/'))
+    })
+}
+
+/// Legge gli ultimi `max` byte di un file; se parte a met├á riga scarta la riga parziale.
+fn read_tail(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    let mut buf = Vec::new();
+    if len > max {
+        f.seek(SeekFrom::Start(len - max))?;
+        f.read_to_end(&mut buf)?;
+        if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+            buf.drain(..=pos);
+        }
+    } else {
+        f.read_to_end(&mut buf)?;
+    }
+    Ok(buf)
+}
+
+fn command_matches(cmd: &str, verify: &str) -> bool {
+    let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    norm(cmd).contains(&norm(verify))
+}
+
+#[derive(Default)]
+struct Transcript {
+    last_edit: Option<usize>,
+    bash: Vec<(usize, String, String)>,
+    results: HashMap<String, (bool, Option<i32>)>,
+}
+
+fn scan_transcript(data: &[u8]) -> Transcript {
+    let mut t = Transcript::default();
+    for (idx, raw) in data.split(|&b| b == b'\n').enumerate() {
+        let line = raw.strip_suffix(b"\r").unwrap_or(raw);
+        if !line.windows(9).any(|w| w == b"tool_use\"") && !line.windows(12).any(|w| w == b"tool_result\"") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(line) else { continue };
+        let Some(items) = v["message"]["content"].as_array() else { continue };
+        for it in items {
+            match it["type"].as_str() {
+                Some("tool_use") => {
+                    let name = it["name"].as_str().unwrap_or_default();
+                    if name == "Edit" || name == "Write" {
+                        t.last_edit = Some(idx);
+                    }
+                    if name == "Bash" {
+                        let id = it["id"].as_str().unwrap_or_default().to_string();
+                        let cmd = it["input"]["command"].as_str().unwrap_or_default().to_string();
+                        t.bash.push((idx, id, cmd));
+                    }
+                }
+                Some("tool_result") => {
+                    let id = it["tool_use_id"].as_str().unwrap_or_default().to_string();
+                    let is_error = it["is_error"].as_bool().unwrap_or(false);
+                    let code = parse_exit_code(&content_text(&it["content"]));
+                    let ok = !is_error && code.is_none_or(|n| n == 0);
+                    t.results.insert(id, (ok, code));
+                }
+                _ => {}
+            }
+        }
+    }
+    t
+}
+
+fn check_transcript(data: &[u8], verify: &str) -> Result<(), String> {
+    let t = scan_transcript(data);
+    let after = t.last_edit.map_or(0, |i| i + 1);
+    let attempt = t.bash.iter().rev().find(|(idx, _, cmd)| *idx >= after && command_matches(cmd, verify));
+    let Some((_, id, _)) = attempt else {
+        return Err(format!(
+            "La verifica ┬½{verify}┬╗ non ├¿ stata eseguita dopo l'ultima modifica: eseguila e aspetta che passi prima di fermarti."
+        ));
+    };
+    let Some((ok, code)) = t.results.get(id) else {
+        return Err(format!(
+            "La verifica ┬½{verify}┬╗ non ├¿ stata eseguita dopo l'ultima modifica (nessun esito): eseguila e aspetta che passi prima di fermarti."
+        ));
+    };
+    if *ok {
+        Ok(())
+    } else if let Some(n) = code {
+        Err(format!("La verifica ┬½{verify}┬╗ ├¿ uscita con codice {n}: correggi e rieseguila prima di fermarti."))
+    } else {
+        Err(format!("La verifica ┬½{verify}┬╗ non ├¿ passata: correggi e rieseguila prima di fermarti."))
+    }
+}
+
+fn verify_stop(v: &Value, verify: &str) -> Result<(), String> {
+    let path = v["transcript_path"].as_str().unwrap_or_default().trim();
+    if path.is_empty() {
+        return Err(format!(
+            "La verifica ┬½{verify}┬╗ non ├¿ stata eseguita dopo l'ultima modifica (transcript mancante)."
+        ));
+    }
+    let data = read_tail(Path::new(path), TRANSCRIPT_TAIL).map_err(|e| {
+        format!("La verifica ┬½{verify}┬╗ non ├¿ stata eseguita dopo l'ultima modifica (transcript non leggibile: {e}).")
+    })?;
+    check_transcript(&data, verify)
+}
+
+fn response_with(event: &str, v: &Value, controls_path: &Path, log: &dyn Fn(&str)) -> Option<String> {
+    let session = v["session_id"].as_str().unwrap_or_default().trim();
+    if session.is_empty() {
+        return None;
+    }
+    let controls = load_controls(controls_path, session, log)?;
+    let tool = v["tool_name"].as_str().unwrap_or_default();
+    let context = joined_context(&controls, event, tool);
+    if event == "Stop" && controls.window {
+        if let Some(cmd) = controls.verify.as_deref() {
+            if let Err(reason) = verify_stop(v, cmd) {
+                return Some(json!({ "decision": "block", "reason": reason }).to_string());
+            }
+        }
+    }
+    if event == "PreToolUse" && controls.window && matches!(tool, "Edit" | "Write") && !controls.scope.is_empty() {
+        if let Some(path) = v["tool_input"]["file_path"].as_str().map(str::trim).filter(|p| !p.is_empty()) {
+            let cwd = v["cwd"].as_str().unwrap_or_default();
+            if !path_in_scope(cwd, path, &controls.scope) {
+                let reason = format!(
+                    "Modifica fuori dal perimetro dichiarato nel prompt: {path} non ├¿ fra i file consentiti ({}).",
+                    controls.scope.join(", ")
+                );
+                let mut out = json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": reason
+                    }
+                });
+                if !context.is_empty() {
+                    out["hookSpecificOutput"]["additionalContext"] = json!(context);
+                }
+                return Some(out.to_string());
+            }
+        }
+    }
+    if context.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "hookSpecificOutput": {
+            "hookEventName": event,
+            "additionalContext": context
+        }
+    }).to_string())
+}
+
+/// Risposta JSON da stampare su stdout per l'evento, se c'├¿; `None` = nessun output (come oggi).
+pub fn respond(event: &str, v: &Value) -> Option<String> {
+    let session = v["session_id"].as_str().unwrap_or_default().trim();
+    if session.is_empty() {
+        return None;
+    }
+    let dir = controls_dir()?;
+    let path = controls_file(&dir, session);
+    response_with(event, v, &path, &log_error)
+}
+
 // ---------- collegamento in settings.json ----------
 
 fn is_hook_command(cmd: &str) -> bool {
@@ -136,15 +814,13 @@ fn is_hook_command(cmd: &str) -> bool {
 }
 
 /// Gruppi `{matcher, hooks: [...]}` di un evento che contengono il bridge.
-fn has_bridge(groups: &Value) -> bool {
-    groups.as_array().is_some_and(|gs| {
-        gs.iter().any(|g| g["hooks"].as_array().is_some_and(|hs| hs.iter().any(|h| h["command"].as_str().is_some_and(is_hook_command))))
-    })
+fn has_bridge(groups: &Value, matcher: Option<&str>) -> bool {
+    integrations::hook_group_matches(groups, matcher, &is_hook_command)
 }
 
 pub fn link_state(path: &Path) -> LinkState {
     match read_settings(path) {
-        Ok(v) if EVENTS.iter().all(|(e, _)| has_bridge(&v["hooks"][*e])) => LinkState::Linked,
+        Ok(v) if EVENTS.iter().all(|(e, m)| has_bridge(&v["hooks"][*e], *m)) => LinkState::Linked,
         Ok(_) => LinkState::NotLinked,
         Err(e) => LinkState::Invalid(e),
     }
@@ -179,7 +855,7 @@ fn strip_bridge(v: &mut Value) -> bool {
 pub fn link(path: &Path, command: &str) -> Result<(), String> {
     let mut v = read_settings(path)?;
     if !v["hooks"].is_null() && !v["hooks"].is_object() {
-        return Err(crate::entity::i18n::tr("settings.json: \"hooks\" non è un oggetto").into());
+        return Err(crate::entity::i18n::tr("settings.json: \"hooks\" non ├¿ un oggetto").into());
     }
     backup(path).map_err(|e| crate::entity::i18n::fill("backup di settings.json: {}", &[&e.to_string()]))?;
     strip_bridge(&mut v);
@@ -216,11 +892,11 @@ pub fn unlink(path: &Path) -> Result<(), String> {
 
 // ---------- riga delle impostazioni ----------
 
-/// Tempo entro cui va ripetuto ←/→ per confermare.
+/// Tempo entro cui va ripetuto ÔåÉ/ÔåÆ per confermare.
 const CONFIRM: Duration = Duration::from_secs(8);
 
 pub fn row_value(pending: Option<Instant>) -> String {
-    let Some(path) = claude_settings_path() else { return "—".into() };
+    let Some(path) = claude_settings_path() else { return "ÔÇö".into() };
     let armed = pending.is_some_and(|t| t.elapsed() < CONFIRM);
     match (link_state(&path), armed) {
         (LinkState::Linked, true) => "Premi di nuovo per scollegare".into(),
@@ -231,13 +907,13 @@ pub fn row_value(pending: Option<Instant>) -> String {
     }
 }
 
-/// ←/→ sulla riga: il primo tocco arma la conferma, il secondo collega o scollega.
+/// ÔåÉ/ÔåÆ sulla riga: il primo tocco arma la conferma, il secondo collega o scollega.
 /// Restituisce il messaggio per la barra di stato.
 pub fn toggle(pending: &mut Option<Instant>) -> String {
     let Some(path) = claude_settings_path() else { return "USERPROFILE non impostato".into() };
     if !pending.is_some_and(|t| t.elapsed() < CONFIRM) {
         *pending = Some(Instant::now());
-        return crate::entity::i18n::fill("Premi di nuovo ←/→ per confermare la modifica di {}", &[&path.display().to_string()]);
+        return crate::entity::i18n::fill("Premi di nuovo ÔåÉ/ÔåÆ per confermare la modifica di {}", &[&path.display().to_string()]);
     }
     *pending = None;
     match link_state(&path) {
@@ -332,7 +1008,12 @@ mod tests {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(v["hooks"]["Stop"].as_array().unwrap().len(), 2);
         assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "~/.claude/notify.sh");
-        assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], QUESTION_TOOLS);
+        assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], integrations::PRETOOLUSE_TOOLS);
+        let matcher = v["hooks"]["PreToolUse"][0]["matcher"].as_str().unwrap();
+        for tool in ["Edit", "Write", "Bash", "AskUserQuestion", "ExitPlanMode"] {
+            assert!(matcher.split('|').any(|t| t == tool), "{tool} in {matcher}");
+        }
+        assert_eq!(v["hooks"]["PostToolUse"][0]["matcher"], QUESTION_TOOLS);
         assert!(v["hooks"]["PermissionRequest"][0].get("matcher").is_none());
         assert_eq!(v["hooks"]["Notification"][0]["hooks"][0]["type"], "command");
         // Ricollegare non duplica.
@@ -358,6 +1039,326 @@ mod tests {
         std::fs::write(&p, r#"{"hooks": 3}"#).unwrap();
         assert!(link(&p, "C:/spritzer.exe hook").is_err());
         assert_eq!(std::fs::read_to_string(&p).unwrap(), r#"{"hooks": 3}"#);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn old_link_without_new_matcher_is_not_linked_and_relink_updates_it() {
+        let d = tmp_dir("relink");
+        let p = d.join("settings.json");
+        // Collegamento vecchio: PreToolUse solo su AskUserQuestion|ExitPlanMode.
+        let old = r#"{
+  "hooks": {
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "C:/spritzer.exe hook", "timeout": 10 }] }],
+    "Notification": [{ "hooks": [{ "type": "command", "command": "C:/spritzer.exe hook", "timeout": 10 }] }],
+    "PreToolUse": [{ "matcher": "AskUserQuestion|ExitPlanMode", "hooks": [{ "type": "command", "command": "C:/spritzer.exe hook", "timeout": 10 }] }],
+    "PostToolUse": [{ "matcher": "AskUserQuestion|ExitPlanMode", "hooks": [{ "type": "command", "command": "C:/spritzer.exe hook", "timeout": 10 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "C:/spritzer.exe hook", "timeout": 10 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "C:/spritzer.exe hook", "timeout": 10 }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "C:/spritzer.exe hook", "timeout": 10 }] }]
+  }
+}"#;
+        std::fs::write(&p, old).unwrap();
+        assert_eq!(link_state(&p), LinkState::NotLinked);
+        link(&p, "C:/spritzer.exe hook").unwrap();
+        assert_eq!(link_state(&p), LinkState::Linked);
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), 1, "il vecchio gruppo ├¿ stato sostituito");
+        assert_eq!(pre[0]["matcher"], integrations::PRETOOLUSE_TOOLS);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    fn write_controls(d: &Path, session: &str, body: &str) -> PathBuf {
+        let p = controls_file(d, session);
+        std::fs::create_dir_all(d).unwrap();
+        std::fs::write(&p, body).unwrap();
+        p
+    }
+
+    fn event_v(session: &str, event: &str) -> Value {
+        json!({ "session_id": session, "hook_event_name": event })
+    }
+
+    #[test]
+    fn controls_path_sanitized_and_parsed() {
+        let d = tmp_dir("controls-path");
+        assert_eq!(
+            controls_file(&d, "../../evil:id").file_name().unwrap().to_str().unwrap(),
+            "evilid.json"
+        );
+        let c = PromptControls::parse(
+            r#"{
+              "session_id": "S",
+              "window": true,
+              "verify": { "command": "cargo test sql::" },
+              "scope": ["src/entity/sql.rs", { "files": ["src/entity/other.rs"] }],
+              "context": [
+                { "event": "PreToolUse", "tool": "Bash", "text": "nota bash" },
+                "nota per tutti",
+                { "UserPromptSubmit": "nota prompt" }
+              ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(c.session_id, "S");
+        assert!(c.window);
+        assert_eq!(c.verify.as_deref(), Some("cargo test sql::"));
+        assert_eq!(c.scope, ["src/entity/sql.rs", "src/entity/other.rs"]);
+        assert_eq!(c.context.len(), 3);
+        assert_eq!(c.context[0].event.as_deref(), Some("PreToolUse"));
+        assert_eq!(c.context[0].tool.as_deref(), Some("Bash"));
+        assert_eq!(c.context[1].event, None);
+        assert_eq!(c.context[2].event.as_deref(), Some("UserPromptSubmit"));
+        assert_eq!(c.context[2].text, "nota prompt");
+        // Alias del formato.
+        let c = PromptControls::parse(r#"{"session":"X","from_window":true,"verification":"cargo test","perimeter":"src/a.rs","additionalContext":"ciao"}"#).unwrap();
+        assert_eq!(c.session_id, "X");
+        assert!(c.window);
+        assert_eq!(c.verify.as_deref(), Some("cargo test"));
+        assert_eq!(c.scope, ["src/a.rs"]);
+        assert_eq!(c.context[0].text, "ciao");
+        // Non JSON, array, campi opzionali.
+        assert!(PromptControls::parse("{rotto").is_err());
+        assert!(PromptControls::parse("[]").is_err());
+        let c = PromptControls::parse("{}").unwrap();
+        assert!(!c.window && c.verify.is_none() && c.scope.is_empty() && c.context.is_empty());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn missing_other_session_and_corrupt_controls() {
+        let d = tmp_dir("controls-missing");
+        let log = std::cell::RefCell::new(Vec::<String>::new());
+        let capture = |m: &str| log.borrow_mut().push(m.to_string());
+        let p = controls_file(&d, "S");
+        // Nessun file: come oggi, nessun log.
+        assert_eq!(response_with("Stop", &event_v("S", "Stop"), &p, &capture), None);
+        assert!(log.borrow().is_empty());
+        // File di un'altra sessione (contenuto dichiara S, evento di ALTRA): come oggi, nessun log.
+        let p = write_controls(&d, "S", r#"{"session_id":"S","context":"x"}"#);
+        assert_eq!(response_with("Stop", &event_v("ALTRA", "Stop"), &p, &capture), None);
+        assert!(log.borrow().is_empty());
+        // File rovinato: come oggi, errore nel log.
+        let p = write_controls(&d, "S", "{non json");
+        assert_eq!(response_with("Stop", &event_v("S", "Stop"), &p, &capture), None);
+        assert_eq!(log.borrow().len(), 1);
+        assert!(log.borrow()[0].contains("JSON"), "{:?}", log.borrow());
+        // File per la sessione ma di un'altra (mismatch del campo): come oggi, senza log.
+        log.borrow_mut().clear();
+        let p = write_controls(&d, "ALTRA", r#"{"session_id":"S","window":true,"verify":"cargo test"}"#);
+        assert_eq!(response_with("Stop", &event_v("ALTRA", "Stop"), &p, &capture), None);
+        assert!(log.borrow().is_empty());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn response_for_every_event() {
+        let d = tmp_dir("controls-events");
+        let events = ["PermissionRequest", "Notification", "PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SessionEnd"];
+        let ctx: Vec<Value> = events.iter().map(|e| json!({ "event": e, "text": format!("ctx {e}") })).collect();
+        let body = json!({ "session_id": "S", "window": true, "context": ctx }).to_string();
+        let p = write_controls(&d, "S", &body);
+        let none = |_: &str| panic!("nessun errore atteso nel log");
+        for e in events {
+            let v = event_v("S", e);
+            let out = response_with(e, &v, &p, &none).unwrap_or_else(|| panic!("nessuna risposta per {e}"));
+            let j: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(j["hookSpecificOutput"]["hookEventName"], e);
+            assert_eq!(j["hookSpecificOutput"]["additionalContext"], format!("ctx {e}"));
+            assert!(j["hookSpecificOutput"].get("permissionDecision").is_none());
+            assert!(j.get("decision").is_none());
+        }
+        // Contesto filtrato per strumento.
+        let body = json!({
+            "session_id": "S",
+            "context": [
+                { "event": "PreToolUse", "tool": "Bash", "text": "solo Bash" },
+                { "event": "PreToolUse", "tool": "Edit|Write", "text": "solo Edit" }
+            ]
+        })
+        .to_string();
+        let p = write_controls(&d, "S", &body);
+        let edit = json!({ "session_id": "S", "hook_event_name": "PreToolUse", "tool_name": "Edit" });
+        let bash = json!({ "session_id": "S", "hook_event_name": "PreToolUse", "tool_name": "Bash" });
+        let post = json!({ "session_id": "S", "hook_event_name": "PostToolUse", "tool_name": "Bash" });
+        let out = response_with("PreToolUse", &edit, &p, &none).unwrap();
+        assert!(out.contains("solo Edit") && !out.contains("solo Bash"));
+        let out = response_with("PreToolUse", &bash, &p, &none).unwrap();
+        assert!(out.contains("solo Bash") && !out.contains("solo Edit"));
+        assert_eq!(response_with("PostToolUse", &post, &p, &none), None);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    fn tool_use_line(id: &str, name: &str, input: Value) -> String {
+        json!({
+            "type": "assistant",
+            "message": { "role": "assistant", "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] }
+        })
+        .to_string()
+    }
+
+    fn tool_result_line(id: &str, content: &str, is_error: bool) -> String {
+        json!({
+            "type": "user",
+            "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": id, "content": content, "is_error": is_error }] }
+        })
+        .to_string()
+    }
+
+    fn write_transcript(d: &Path, lines: &[String]) -> PathBuf {
+        let t = d.join("transcript.jsonl");
+        std::fs::write(&t, lines.join("\n") + "\n").unwrap();
+        t
+    }
+
+    #[test]
+    fn stop_verification_after_last_edit() {
+        let d = tmp_dir("controls-stop");
+        let body = json!({ "session_id": "S", "window": true, "verify": "cargo test sql::" }).to_string();
+        let p = write_controls(&d, "S", &body);
+        let none = |_: &str| {};
+        let stop = |t: &Path| json!({ "session_id": "S", "hook_event_name": "Stop", "transcript_path": t });
+        // 1. Nessun comando di verifica dopo l'ultima modifica.
+        let t = write_transcript(&d, &[
+            tool_use_line("b1", "Bash", json!({ "command": "cargo test sql::" })),
+            tool_result_line("b1", "ok", false),
+            tool_use_line("e1", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
+        ]);
+        let out = response_with("Stop", &stop(&t), &p, &none).expect("blocco");
+        let j: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(j["decision"], "block");
+        assert!(j["reason"].as_str().unwrap().contains("non ├¿ stata eseguita dopo l'ultima modifica"), "{j}");
+        // 2. Verifica eseguita dopo l'Edit ma uscita con 101.
+        let t = write_transcript(&d, &[
+            tool_use_line("e1", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
+            tool_use_line("b2", "Bash", json!({ "command": "cargo test sql:: -- --nocapture" })),
+            tool_result_line("b2", "Exit code 101\nfailed", true),
+        ]);
+        let out = response_with("Stop", &stop(&t), &p, &none).expect("blocco");
+        let j: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(j["decision"], "block");
+        let reason = j["reason"].as_str().unwrap();
+        assert!(reason.contains("uscita") && reason.contains("101"), "{reason}");
+        // 3. Verifica eseguita dopo l'Edit e uscita con 0: lo Stop passa (nessuno stdout).
+        let t = write_transcript(&d, &[
+            tool_use_line("e1", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
+            tool_use_line("b3", "Bash", json!({ "command": "cargo test sql::" })),
+            tool_result_line("b3", "Exit code 0\ntest result: ok", false),
+        ]);
+        assert_eq!(response_with("Stop", &stop(&t), &p, &none), None);
+        let t = write_transcript(&d, &[
+            tool_use_line("e2", "Write", json!({ "file_path": "src/entity/x.rs" })),
+            tool_use_line("b4", "Bash", json!({ "command": "cargo test sql::" })),
+            tool_result_line("b4", "test result: ok", false),
+        ]);
+        assert_eq!(response_with("Stop", &stop(&t), &p, &none), None);
+        // 4. Altro comando Bash: non conta.
+        let t = write_transcript(&d, &[
+            tool_use_line("e3", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
+            tool_use_line("b5", "Bash", json!({ "command": "cargo check" })),
+            tool_result_line("b5", "ok", false),
+        ]);
+        assert!(response_with("Stop", &stop(&t), &p, &none).is_some());
+        // 5. Controlli non dalla finestra (prompt scritto nel pane): lo Stop non blocca.
+        let p_other = write_controls(&d, "S2", r#"{"session_id":"S2","verify":"cargo test sql::"}"#);
+        let v = json!({ "session_id": "S2", "hook_event_name": "Stop", "transcript_path": t });
+        assert_eq!(response_with("Stop", &v, &p_other, &none), None);
+        // 6. Transcript mancante: blocca con il motivo.
+        let v = stop(&d.join("manca.jsonl"));
+        let out = response_with("Stop", &v, &p, &none).expect("blocco");
+        assert!(out.contains("non ├¿ stata eseguita dopo l'ultima modifica"));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn transcript_read_from_tail_50mb() {
+        let d = tmp_dir("controls-50mb");
+        let body = json!({ "session_id": "S", "window": true, "verify": "cargo test sql::" }).to_string();
+        let p = write_controls(&d, "S", &body);
+        let t = d.join("big.jsonl");
+        let tail = format!(
+            "\n{}\n{}\n{}\n{}\n",
+            tool_use_line("b1", "Bash", json!({ "command": "cargo test sql::" })),
+            tool_result_line("b1", "ok", false),
+            tool_use_line("e1", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
+            // Ultima riga parziale vuota; l'Edit dopo la verifica la invalida.
+            tool_use_line("x", "Read", json!({ "file_path": "a" }))
+        );
+        let total = 50 * 1024 * 1024usize;
+        let prefix = (total - tail.len()) as u64;
+        {
+            use std::io::Write as _;
+            let mut f = std::fs::File::create(&t).unwrap();
+            f.set_len(prefix).unwrap();
+            f.seek(SeekFrom::Start(prefix)).unwrap();
+            f.write_all(tail.as_bytes()).unwrap();
+        }
+        assert_eq!(std::fs::metadata(&t).unwrap().len(), total as u64);
+        let v = json!({ "session_id": "S", "hook_event_name": "Stop", "transcript_path": t });
+        let start = Instant::now();
+        let out = response_with("Stop", &v, &p, &|_| {}).expect("blocco");
+        assert!(out.contains("non ├¿ stata eseguita dopo l'ultima modifica"), "{out}");
+        assert!(start.elapsed() < Duration::from_secs(3), "lettura dalla coda troppo lenta: {:?}", start.elapsed());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn pre_tool_use_scope_denies_only_from_window() {
+        let d = tmp_dir("controls-scope");
+        let body = json!({ "session_id": "S", "window": true, "scope": ["src/entity/sql.rs"] }).to_string();
+        let p = write_controls(&d, "S", &body);
+        let none = |_: &str| {};
+        let tool = |name: &str, path: &str| json!({
+            "session_id": "S",
+            "hook_event_name": "PreToolUse",
+            "tool_name": name,
+            "cwd": "C:\\proj",
+            "tool_input": { "file_path": path }
+        });
+        // Dentro il perimetro (anche percorso relativo o con separatori misti): permesso.
+        assert_eq!(response_with("PreToolUse", &tool("Edit", "C:\\proj\\src\\entity\\sql.rs"), &p, &none), None);
+        assert_eq!(response_with("PreToolUse", &tool("Write", "src/entity/sql.rs"), &p, &none), None);
+        // Fuori dal perimetro: rifiuto con il motivo.
+        for (name, path) in [
+            ("Edit", "C:\\proj\\src\\boundary\\system\\sql.rs"),
+            ("Write", "src/entity/other.rs"),
+            ("Edit", "..\\entity\\sql.rs"),
+        ] {
+            let out = response_with("PreToolUse", &tool(name, path), &p, &none).expect("rifiuto");
+            let j: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(j["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+            assert_eq!(j["hookSpecificOutput"]["permissionDecision"], "deny");
+            let reason = j["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
+            assert!(reason.contains("perimetro") && reason.contains(path), "{reason}");
+            assert!(j.get("decision").is_none());
+        }
+        // Bash non ├¿ controllato dal perimetro.
+        let bash = json!({
+            "session_id": "S",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "cwd": "C:\\proj",
+            "tool_input": { "command": "mv src/x.rs src/entity/sql.rs" }
+        });
+        assert_eq!(response_with("PreToolUse", &bash, &p, &none), None);
+        // Perimetro di una cartella.
+        let body = json!({ "session_id": "S", "window": true, "scope": ["src/entity"] }).to_string();
+        let p = write_controls(&d, "S", &body);
+        assert_eq!(response_with("PreToolUse", &tool("Write", "src/entity/sql.rs"), &p, &none), None);
+        assert!(response_with("PreToolUse", &tool("Write", "src/entity2/sql.rs"), &p, &none).is_some());
+        // Controlli non dalla finestra: niente rifiuto, al massimo contesto.
+        let body = json!({
+            "session_id": "S",
+            "scope": ["src/entity/sql.rs"],
+            "context": "solo informativo"
+        })
+        .to_string();
+        let p = write_controls(&d, "S", &body);
+        let out = response_with("PreToolUse", &tool("Edit", "src/entity/other.rs"), &p, &none).unwrap();
+        let j: Value = serde_json::from_str(&out).unwrap();
+        assert!(j["hookSpecificOutput"].get("permissionDecision").is_none());
+        assert_eq!(j["hookSpecificOutput"]["additionalContext"], "solo informativo");
         let _ = std::fs::remove_dir_all(d);
     }
 }

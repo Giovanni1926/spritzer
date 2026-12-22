@@ -1,0 +1,10 @@
+{
+  "id": 134,
+  "titolo": "Segmentazione",
+  "blocchi": [
+    {"tipo": "prosa", "testo": "ciao"},
+    {"tipo": "log", "testo": "errore"},
+    {"tipo": "codice", "testo": "fn main() {}"}
+  ],
+  "note": null
+}

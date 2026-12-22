@@ -12,7 +12,7 @@ use super::ime::Composition;
 use super::links::LinkHover;
 use super::symbol_glue::SymbolUi;
 use super::text_finder_glue::TextFinderUi;
-use super::{App, GAP, PaneState, SETTINGS_PAGE_WORKSPACE, STATUS_H, TAB_H, WS_BTN_W, anim_glue, browser_panel, conn_editor, drop_glue, finder_hooks, pane_drag, index_glue, index_queue_glue, search, selection, ssh_upload, titlebar, update_glue};
+use super::{App, GAP, PaneState, SETTINGS_PAGE_WORKSPACE, STATUS_H, TAB_H, WS_BTN_W, anim_glue, browser_panel, conn_editor, drop_glue, finder_hooks, pane_drag, index_glue, index_queue_glue, paste_glue, search, selection, ssh_upload, titlebar, update_glue};
 use super::anim_glue::Overlay;
 use crate::boundary::platform::browser;
 use crate::boundary::platform::gfx::{Draw, hex, rgb};
@@ -89,6 +89,8 @@ struct PanesView {
 struct StatusView {
     client_h: f32,
     status: String,
+    /// Proposta all'incolla lungo in un pane agente (#139): al posto del testo di stato.
+    paste: Option<paste_glue::View>,
     update_badge: Option<(Rect, String)>,
     index_badge: Option<index_glue::IndexBadge>,
     queue_view: Option<(Rect, crate::entity::upload::Summary)>,
@@ -227,6 +229,7 @@ impl App {
         let left = self.left_column_view();
         let agents = self.agents_view(self.pane_slot(), client_w);
         let status = self.status_line();
+        let paste = self.paste_proposal_view();
         let left_edge_hi = if self.left_drag || self.left_edge_hover { self.left_edge() } else { None };
         // Il browser di debug mostra dove andrà il testo di "Invia all'agente".
         browser::set_agent_target(&self.pane_name(self.tabs[self.active].layout.focus));
@@ -235,6 +238,7 @@ impl App {
         let status = StatusView {
             client_h,
             status,
+            paste,
             update_badge: self.update_badge(),
             index_badge: self.index_badge(),
             queue_view: self.upload_rect(),
@@ -345,6 +349,8 @@ impl App {
         }
         // Subagent: pane con Claude Code da osservare (src/control/app/subagent_glue.rs).
         self.sync_subagents();
+        // Fatti della sessione di destinazione: pane con un agente da osservare (src/control/app/session_facts_glue.rs).
+        self.sync_session_facts();
         settings_view
     }
 
@@ -713,7 +719,11 @@ fn draw_status_bar(d: &mut Draw, t: &Theme, v: &StatusView, dragging: Option<(&[
     // Livello `chrome` con il filo `border` sopra, verso l'area dei pane.
     d.fill(0.0, y, 10000.0, STATUS_H, hex(o.chrome));
     d.fill(0.0, y, 10000.0, 1.0, hex(o.border));
-    d.ui_text(&v.status, style::STATUS_PAD_X, style::text_top(y, STATUS_H), 10000.0, STATUS_H, hex(t.fg));
+    if let Some(p) = &v.paste {
+        paste_glue::draw(d, t, p, v.client_h);
+    } else {
+        d.ui_text(&v.status, style::STATUS_PAD_X, style::text_top(y, STATUS_H), 10000.0, STATUS_H, hex(t.fg));
+    }
     update_glue::draw(d, t, &v.update_badge);
     index_glue::draw(d, t, &v.index_badge);
     drop_glue::draw(d, t, &v.queue_view);

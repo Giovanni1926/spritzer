@@ -50,6 +50,8 @@ pub enum Wake {
     Pty,
     /// Dati nuovi della barra o del pannello consumo.
     Usage,
+    /// Fatti nuovi della sessione di destinazione (transcript degli agenti).
+    SessionFacts,
     /// Risultati nuovi del thread git.
     Git,
     /// Rimozioni di worktree in attesa da elaborare.

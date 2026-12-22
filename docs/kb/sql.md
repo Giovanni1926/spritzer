@@ -26,6 +26,9 @@ Server, PostgreSQL, MySQL/MariaDB, Oracle, Snowflake, Databricks, SQLite e ODBC 
 - «Prova connessione» con esito visibile, «Salva password» / «Dimentica la password»: le
   password stanno nella Gestione credenziali di Windows, o si chiedono e restano solo in memoria;
   mai in `config.toml`. Anche autenticazione integrata.
+- La password salvata e la stringa di connessione completa che la contiene (con `PWD={…}`) si
+  oscurano con il nome della connessione (es. `‹prova›`) nel testo analizzato dalla finestra del
+  prompt, anche se deboli; i valori restano solo in memoria durante l'analisi.
 - Sola lettura e colore della connessione: le istruzioni che modificano chiedono conferma sulle
   connessioni in sola lettura o colorate («produzione»).
 - Anteprima della stringa di connessione (senza password). In evidenza vicino ai pulsanti c'è il

@@ -237,11 +237,9 @@ impl AgentEnv {
         (1..).map(|i| if i == 1 { base.to_string() } else { format!("{base} {i}") }).find(|n| self.profile(n).is_none()).unwrap_or_default()
     }
 
-    /// Variabili `(nome, valore)` da aggiungere all'ambiente di `agent`, in ordine: solo quelle
-    /// attive, decifrate e con bersaglio giusto; il profilo attivo vince sulle comuni; i valori di
-    /// spritzer vincono su quelli di sistema. `system_env` cerca una variabile di sistema (es.
-    /// [`process_env`]). I nomi si confrontano senza badare alle maiuscole.
-    pub fn resolve(&self, agent: Target, system_env: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    /// Variabili che vincono per `agent` (attive, decifrate, col bersaglio giusto, il profilo
+    /// attivo sulle comuni), in ordine.
+    fn picked_for(&self, agent: Target) -> Vec<&EnvVar> {
         let mut picked: Vec<&EnvVar> = Vec::new();
         let layers = std::iter::once(&self.vars).chain(self.active_profile().map(|p| &p.vars));
         for v in layers.flatten() {
@@ -253,12 +251,41 @@ impl AgentEnv {
                 None => picked.push(v),
             }
         }
+        picked
+    }
+
+    /// Variabili `(nome, valore)` da aggiungere all'ambiente di `agent`, in ordine: solo quelle
+    /// attive, decifrate e con bersaglio giusto; il profilo attivo vince sulle comuni; i valori di
+    /// spritzer vincono su quelli di sistema. `system_env` cerca una variabile di sistema (es.
+    /// [`process_env`]). I nomi si confrontano senza badare alle maiuscole.
+    pub fn resolve(&self, agent: Target, system_env: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = Vec::new();
-        for v in picked {
+        for v in self.picked_for(agent) {
             let value = expand(&v.value, &|n| {
                 out.iter().find(|(k, _)| same_name(k, n)).map(|(_, x)| x.clone()).or_else(|| system_env(n))
             });
             out.push((v.name.clone(), value));
+        }
+        out
+    }
+
+    /// Valori dei segreti noti (`secret`, attivi, non rotti, non vuoti) con il nome della variabile
+    /// come etichetta: si considerano le variabili in uso per tutti gli agenti (profilo attivo
+    /// compreso, `${}` espanso) e si tolgono i duplicati per nome/valore. Da passare
+    /// all'oscuramento (`entity::prompt::secret`); i valori restano solo in memoria.
+    pub fn secret_values(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for agent in Target::AGENTS {
+            let mut resolved: Vec<(String, String)> = Vec::new();
+            for v in self.picked_for(agent) {
+                let value = expand(&v.value, &|n| {
+                    resolved.iter().find(|(k, _)| same_name(k, n)).map(|(_, x)| x.clone()).or_else(|| process_env(n))
+                });
+                if v.secret && !value.is_empty() && !out.iter().any(|(k, x)| same_name(k, &v.name) && *x == value) {
+                    out.push((v.name.clone(), value.clone()));
+                }
+                resolved.push((v.name.clone(), value));
+            }
         }
         out
     }
@@ -841,6 +868,35 @@ mod tests {
         let mut l = vec![EnvVar { broken: true, secret: true, ..EnvVar::new("K", "") }];
         assert_eq!(merge_by_name(&mut l, &[("k".into(), "v".into()), ("k".into(), "w".into())]), (0, 2));
         assert_eq!((l[0].value.as_str(), l[0].broken), ("w", false));
+    }
+
+    #[test]
+    fn secret_values_only_effective_enabled_secrets() {
+        let mut e = AgentEnv::default();
+        e.vars = vec![
+            EnvVar { secret: true, ..var("DB_PASSWORD", "estate2024", Target::All) },
+            EnvVar { enabled: false, secret: true, ..var("DISABLED_SECRET", "dis", Target::All) },
+            EnvVar { broken: true, secret: true, ..var("BROKEN_SECRET", "brk", Target::All) },
+            EnvVar { secret: false, ..var("PLAIN", "plain", Target::All) },
+            EnvVar { secret: true, ..var("EMPTY_SECRET", "", Target::All) },
+        ];
+        e.profiles = vec![Profile {
+            name: "dev".into(),
+            vars: vec![
+                EnvVar { secret: true, ..var("db_password", "profilo123", Target::All) },
+                EnvVar { secret: true, ..var("TOKEN", "abc${DB_PASSWORD}", Target::Codex) },
+                EnvVar { secret: true, ..var("PROFILE_ONLY", "", Target::All) },
+            ],
+        }];
+        e.active = Some("dev".into());
+        let vals = e.secret_values();
+        assert!(vals.contains(&("db_password".into(), "profilo123".into())));
+        assert!(vals.contains(&("TOKEN".into(), "abcprofilo123".into())));
+        assert!(!vals.iter().any(|(n, v)| n.eq_ignore_ascii_case("DB_PASSWORD") && v == "estate2024"));
+        assert!(!vals.iter().any(|(n, _)| {
+            ["PLAIN", "DISABLED_SECRET", "BROKEN_SECRET", "EMPTY_SECRET", "PROFILE_ONLY"].contains(&n.as_str())
+        }));
+        assert_eq!(vals.iter().filter(|(n, _)| n == "db_password").count(), 1);
     }
 
     #[test]

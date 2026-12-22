@@ -726,6 +726,11 @@ pub fn console_errors() -> Vec<String> {
     CONSOLE_ERRORS.lock().unwrap().clone()
 }
 
+/// Indirizzo della pagina corrente del browser (vuoto se nessuna).
+pub fn current_url() -> String {
+    CURRENT_URL.lock().unwrap().clone()
+}
+
 /// Pulsante della barra del browser sotto il mouse, per il tooltip. Quando cambia il browser
 /// sveglia l'app (`set_notify`).
 pub fn hovered_tool() -> Option<ToolTip> {

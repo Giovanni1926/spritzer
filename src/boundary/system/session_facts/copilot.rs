@@ -8,11 +8,10 @@
 //! file, le modifiche e i comandi di shell alimentano il modello comune in
 //! `entity::prompt::session`; il contesto viene da `session.usage_record`.
 
-use crate::boundary::system::usage::{copilot_sessions_dir, parse_rfc3339, same_dir};
+use crate::boundary::system::usage::parse_rfc3339;
 use crate::entity::prompt::session::{LineRange, SessionFacts, normalize_path, shell_reads};
 use serde_json::Value;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
 
 /// Accumula i fatti di una sessione GitHub Copilot CLI dalle righe del suo `events.jsonl`.
 #[derive(Clone, Debug, Default)]
@@ -362,48 +361,6 @@ fn event_time(v: &Value) -> Option<i64> {
         .or_else(|| ts.as_f64().map(|f| f as i64))
 }
 
-/// `events.jsonl` della sessione di GitHub Copilot CLI più recente della cartella `cwd`.
-pub fn find_copilot_events(cwd: &str) -> Option<PathBuf> {
-    find_copilot_events_in(&copilot_sessions_dir()?, cwd)
-}
-
-/// `events.jsonl` di GitHub Copilot CLI più recente della cartella `cwd` dentro `root`
-/// (`session-state`), ordinati per ora di modifica.
-pub fn find_copilot_events_in(root: &Path, cwd: &str) -> Option<PathBuf> {
-    let mut files: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(root)
-        .ok()?
-        .flatten()
-        .map(|e| e.path().join("events.jsonl"))
-        .filter_map(|p| Some((std::fs::metadata(&p).and_then(|m| m.modified()).ok()?, p)))
-        .collect();
-    files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    for (_, p) in files.into_iter().take(60) {
-        if copilot_events_cwd(&p).as_deref().is_some_and(|c| same_dir(c, cwd)) {
-            return Some(p);
-        }
-    }
-    None
-}
-
-/// Cwd della sessione dalla testa di `events.jsonl` (prime righe, evento `session.start`).
-fn copilot_events_cwd(p: &Path) -> Option<String> {
-    use std::io::Read;
-    let mut f = std::fs::File::open(p).ok()?;
-    let mut buf = vec![0u8; 64 * 1024];
-    let n = f.read(&mut buf).ok()?;
-    for line in buf[..n].split(|b| *b == b'\n').take(5) {
-        let Ok(l) = std::str::from_utf8(line) else { continue };
-        let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
-        let ty = v["type"].as_str().or_else(|| v["event"].as_str()).unwrap_or_default();
-        if ty.eq_ignore_ascii_case("session.start") {
-            if let Some(c) = find_str(&v["data"], &["cwd", "workingdirectory", "workdir"]) {
-                return Some(c.to_string());
-            }
-        }
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -571,21 +528,5 @@ mod tests {
         assert_eq!(f.modified, ["a.rs"]);
         assert_eq!(f.context_tokens, None);
         assert_eq!(f.last_response_at, parse_rfc3339("2026-12-22T10:00:02Z"));
-    }
-
-    #[test]
-    fn finds_latest_copilot_events_for_cwd() {
-        let root = std::env::temp_dir().join(format!("spritzer-session-facts-copilot-find-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let mine = root.join("sess-a");
-        let other = root.join("sess-b");
-        std::fs::create_dir_all(&mine).unwrap();
-        std::fs::create_dir_all(&other).unwrap();
-        let start = |cwd: &str| format!(r#"{{"type":"session.start","data":{{"context":{{"cwd":"{}"}}}}}}"#, cwd.replace('\\', "\\\\"));
-        std::fs::write(mine.join("events.jsonl"), start(CWD)).unwrap();
-        std::fs::write(other.join("events.jsonl"), start(r"C:\altro")).unwrap();
-        assert_eq!(find_copilot_events_in(&root, r"c:/work/app/"), Some(mine.join("events.jsonl")));
-        assert_eq!(find_copilot_events_in(&root, r"C:\manca"), None);
-        let _ = std::fs::remove_dir_all(&root);
     }
 }
