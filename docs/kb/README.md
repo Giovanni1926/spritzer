@@ -5,7 +5,7 @@ dati. Non spiega il codice (struttura, livelli e scelte tecniche sono in
 [ARCHITETTURA.md](../ARCHITETTURA.md)) e non tiene lo stato delle feature (Todo, In progress, In
 review, Done: stato nativo delle issue GitHub).
 
-Ultimo aggiornamento: 2026-12-21
+Ultimo aggiornamento: 2026-12-22
 
 ## Aree
 
@@ -17,6 +17,7 @@ Ultimo aggiornamento: 2026-12-21
 | [agenti.md](agenti.md) | stato degli agenti, colonna AGENTI, subagent, notifiche, launcher, sessioni, variabili d'ambiente `$env` |
 | [consumo.md](consumo.md) | pannello consumo, barra del consumo, piani e limiti, ripartizione del contesto |
 | [explorer.md](explorer.md) | albero dei file, operazioni sui file, trascinamento, appunti, git e worktree |
+| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, allegati e riferimenti dal workspace |
 | [editor.md](editor.md) | editor, tab dei file, vista divisa, finestre staccate, codifiche, formattazione, anteprima Markdown, immagini, diff |
 | [ricerca.md](ricerca.md) | indice del workspace, Cerca file (doppio Shift), Cerca nei file, `Ctrl+click` su definizioni e usage, `Ctrl+F` |
 | [sql.md](sql.md) | connessioni, driver, fogli `.sql`, risultati, explorer del database, sessioni del server, CLI |

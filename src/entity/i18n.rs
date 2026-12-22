@@ -1929,6 +1929,11 @@ static EN: &[(&str, &str)] = &[
     ("soluzione", "solution"),
     ("nessuna nota con id `{}`: usa browser_notes per l'elenco", "no note with id `{}`: use browser_notes for the list"),
     ("Nota `{}` ({}) segnata come risolta su {}.", "Note `{}` ({}) marked as resolved on {}."),
+    // Finestra del prompt: allegati e riferimenti dal workspace (src/entity/prompt/attachments.rs).
+    ("{} non esiste: non aggiunto agli allegati", "{} does not exist: not added to attachments"),
+    ("{} è binario: non aggiunto agli allegati", "{} is binary: not added to attachments"),
+    ("massimo {} allegati: {} non aggiunto", "at most {} attachments: {} not added"),
+    ("contenuto di {}", "content of {}"),
 ];
 
 #[cfg(test)]
