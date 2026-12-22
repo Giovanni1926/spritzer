@@ -1,7 +1,7 @@
 //! Avvio di spritzer: `run` (finestra, configurazione, thread, ciclo dei messaggi), primo avvio dei
 //! pane, thread dell'host e cartelle della sandbox.
 
-use super::{App, ICON_SCALE_MAX, ICON_SCALE_MIN, anim_glue, browser_panel, general_settings, git_glue, index_glue, sql_settings, ssh_settings, ssh_upload, subagent_glue, tooltip, ws_settings};
+use super::{App, ICON_SCALE_MAX, ICON_SCALE_MIN, anim_glue, browser_panel, general_settings, git_glue, index_glue, prompt_queue_glue, sql_settings, ssh_settings, ssh_upload, subagent_glue, tooltip, ws_settings};
 use crate::boundary::platform::browser;
 use crate::boundary::platform::gfx::Renderer;
 use crate::boundary::platform::pty::Job;
@@ -68,6 +68,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             title_hover: None,
             ws_picker_map: Vec::new(),
             panes: HashMap::new(),
+            prompt_queues: prompt_queue_glue::QueueState::default(),
             next_id: 1,
             prefix: false,
             mods: Mods::default(),

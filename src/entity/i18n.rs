@@ -1929,6 +1929,9 @@ static EN: &[(&str, &str)] = &[
     ("soluzione", "solution"),
     ("nessuna nota con id `{}`: usa browser_notes per l'elenco", "no note with id `{}`: use browser_notes for the list"),
     ("Nota `{}` ({}) segnata come risolta su {}.", "Note `{}` ({}) marked as resolved on {}."),
+    // Coda dei prompt per pane (src/entity/prompt/queue.rs, src/control/app/prompt_queue_glue.rs).
+    ("coda del prompt svuotata: {} messaggi non inviati", "prompt queue cleared: {} unsent messages"),
+    ("coda del prompt fermata: l'agente è uscito ({} messaggi in attesa)", "prompt queue stopped: the agent exited ({} messages waiting)"),
 ];
 
 #[cfg(test)]

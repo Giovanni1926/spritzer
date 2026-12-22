@@ -12,6 +12,7 @@ use crate::control::pty::Event as PtyEvent;
 use crate::control::workspace::{self, Program};
 use crate::entity::layout::{self, Axis, Layout, PaneId};
 use crate::entity::onboarding::HintEvent;
+use crate::entity::prompt::queue as prompt_queue;
 use crate::entity::term::osc::Report;
 use crate::entity::term::pane::VtPane;
 use crate::entity::term::prompt::{self, Infer};
@@ -440,6 +441,8 @@ impl App {
     }
 
     pub(super) fn remove_pane(&mut self, id: PaneId) {
+        // Chiusura del pane: la coda dei prompt si svuota avvisando se aveva voci.
+        self.prompt_queue_on_pane_closed(id);
         self.names.remove(&id);
         if self.rename.as_ref().is_some_and(|r| r.id == id) {
             self.rename = None;
@@ -698,12 +701,17 @@ impl App {
         let id = PaneId(pane);
         let Some(p) = self.panes.get_mut(&id) else { return };
         p.hooked = true;
-        if p.reported {
-            return; // il programma invia già OSC 7501
+        let reported = p.reported;
+        if !reported {
+            // Il programma invia già OSC 7501.
+            if let Some(st) = p.infer.on_hook(sig, p.state.as_deref()) {
+                self.set_state(id, st.map(str::to_string));
+                self.invalidate();
+            }
         }
-        if let Some(st) = p.infer.on_hook(sig, p.state.as_deref()) {
-            self.set_state(id, st.map(str::to_string));
-            self.invalidate();
+        if sig == prompt::Signal::Clear {
+            // Sessione finita: la coda dei prompt del pane si ferma.
+            self.prompt_queue_stop(id);
         }
     }
 
@@ -714,7 +722,10 @@ impl App {
         if pane.state == new_state {
             return;
         }
+        let previous = pane.state.clone();
         pane.state = new_state;
+        let ended = prompt_queue::turn_ended(previous.as_deref(), pane.state.as_deref());
+        let gone = previous.is_some() && pane.state.is_none();
         let watching = id == focus && self.win.is_foreground();
         let audible = !(self.config.sound_only_unfocused && watching);
         match pane.state.as_deref() {
@@ -727,6 +738,13 @@ impl App {
             }
             Some("done") if audible => sound::play(&self.config.sound_done),
             _ => {}
+        }
+        // Fine turno: parte la voce in testa alla coda del pane. Nessuno stato (agente
+        // uscito o sessione azzerata): la coda si ferma.
+        if ended {
+            self.prompt_queue_turn_end(id);
+        } else if gone {
+            self.prompt_queue_stop(id);
         }
     }
 
