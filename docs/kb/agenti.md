@@ -49,11 +49,12 @@ contenuto l'agente chiede le ultime righe con lo strumento MCP `terminal_tail` d
   rifiutare: i prompt scritti direttamente nel pane non li registrano, quindi per loro lo `Stop`
   non blocca mai.
 - Con gli hook collegati, quando scrivi nel pane un prompt che contiene un termine confermato
-  nell'indice della sessione, Claude Code riceve anche il termine con la sua destinazione (file,
-  simbolo, etichetta o tabella); i termini solo probabili non vengono aggiunti. L'indice è per
-  sessione, in `%LOCALAPPDATA%\spritzer\glossary\<id-sessione>.json`, e si svuota con `/clear` o
-  alla fine della sessione. Se ci sono anche controlli della finestra, i due testi si aggiungono
-  insieme in `additionalContext`.
+  nell'indice della sessione (anche con articoli diversi o al plurale), Claude Code riceve anche
+  il termine con la sua destinazione (file, simbolo, etichetta o tabella) in `additionalContext`; i
+  termini solo probabili non vengono aggiunti. L'indice è per sessione, in
+  `%LOCALAPPDATA%\spritzer\glossary\<id-sessione>.json`, e si svuota con `/clear`, alla fine della
+  sessione o chiudendo il pane o Spritzer. Se ci sono anche controlli della finestra o comandi dei
+  terminali, i testi si aggiungono insieme in `additionalContext`.
 - Senza controlli per la sessione (nessun file, file di un'altra sessione o file non regolare)
   l'hook si comporta come prima e non scrive nulla; un file rovinato viene segnalato nel log
   `%LOCALAPPDATA%\spritzer\hook.log`.

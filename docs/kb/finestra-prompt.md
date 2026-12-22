@@ -74,8 +74,11 @@
   più (a parità una aperta, poi la prima in elenco) e una nota lo dice. Si guarda lo schema
   predefinito; oltre 80 tabelle il percorso si cerca solo fra quelle citate e non si dice che
   manca, e con un elenco di tabelle incompleto non si dice che una tabella non esiste.
-- L'indice momentaneo dei termini vale per la sessione dell'agente di destinazione e sta solo in
-  memoria. La scelta fatta in «Scegli» (o con «Usa») non si richiede più in quella sessione. Un
+- L'indice momentaneo dei termini vale per la sessione dell'agente di destinazione: sta in memoria
+  e, per i termini confermati, viene scritto per l'hook di Claude Code (vedi [agenti.md](agenti.md))
+  così vale anche nei prompt scritti direttamente nel pane; i termini probabili non entrano nel
+  file dell'hook. La scelta fatta in «Scegli» (o con «Usa») non si richiede più in quella
+  sessione. Un
   termine a parole si insegna scrivendolo con la destinazione fra parentesi («il pannello del
   consumo (`src/boundary/system/usage.rs`)») e inviando: dai prompt successivi porta lì nel «Dopo»
   senza domande, anche con altri articoli. Scrivendo le prime tre lettere di un termine noto nel
