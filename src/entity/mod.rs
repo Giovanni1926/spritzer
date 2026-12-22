@@ -1,6 +1,6 @@
 //! **Entity**: il dominio di spritzer, indipendente dalla piattaforma.
 //!
-//! Qui vivono i dati e le regole che non dipendono da come vengono mostrati né da dove
+//! Qui vivono i dati e le regole che non dipendono da come vengono mostrati n├® da dove
 //! girano: albero degli split, temi, configurazione, keymap, stato VT dei terminali
 //! (libghostty-vt, portabile), buffer di testo ed evidenziazione, albero dei file.
 //!

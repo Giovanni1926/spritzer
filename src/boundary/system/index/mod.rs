@@ -37,8 +37,13 @@ use crate::boundary::platform::os::set_low_priority;
 use crate::boundary::system::fswatch::Changes;
 use crate::control::input::{Wake, Waker};
 use crate::entity::index::lifecycle::{self, Action, Input, Policy, Turn};
-use crate::entity::index::{spx, FileEntry, FileFacts, FileId, FileList, Hit, IndexState, SearchOpts, SymbolKind, UnsavedDoc};
+use crate::entity::index::{
+    spx, symbols as index_symbols, FileEntry, FileFacts, FileId, FileList, Hit, IndexState, Origin,
+    SearchOpts, SymbolKind, UnsavedDoc, CTX_DEF, MAX_FILE_BYTES,
+};
+use crate::entity::prompt::claims::{FileLines, Location};
 use crate::entity::prompt::resolve::Candidate;
+use crate::entity::text::syntax::Lang;
 use overlay::DirtyOverlay;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -532,6 +537,74 @@ impl IndexRegistry {
         self.tx = None;
         self.pool = None;
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fatti per le affermazioni verificabili del prompt (I-30)
+// ---------------------------------------------------------------------------------------------
+
+/// Percorso relativo normalizzato con `/`, senza `./` iniziale.
+fn rel_file(p: &str) -> String {
+    let p = p.replace('\\', "/");
+    let p = p.strip_prefix("./").unwrap_or(&p);
+    p.trim_end_matches('/').to_string()
+}
+
+/// Percorsi relativi dei file noti allo snapshot dell'indice, per le affermazioni sull'esistenza.
+pub fn workspace_files(snap: &Snapshot) -> Vec<String> {
+    snap.files.iter().map(|f| rel_file(f.path)).collect()
+}
+
+/// Posizioni dei risultati di una ricerca di simboli (`SymbolQuery::Definitions` o `Usages`).
+pub fn locations(found: &[Found]) -> Vec<Location> {
+    let mut out: Vec<Location> = found
+        .iter()
+        .map(|f| Location {
+            file: match &f.hit.origin {
+                Origin::Disk(rel) => rel_file(rel),
+                Origin::Unsaved(path) => rel_file(&path.to_string_lossy()),
+            },
+            line: f.hit.line,
+            col: f.hit.start,
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Definizioni di tutti i simboli di un testo, per delimitare il corpo del chiamante nelle
+/// affermazioni sulle relazioni.
+pub fn definitions_of_text(file: &str, text: &str) -> Vec<Location> {
+    let lang = Lang::from_path(Path::new(file));
+    let mut out: Vec<Location> = index_symbols::extract(lang, text)
+        .into_iter()
+        .filter(|t| t.ctx & CTX_DEF != 0 && t.kind.is_some())
+        .map(|t| Location { file: rel_file(file), line: t.line, col: t.col })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Definizioni di tutti i simboli di un file del workspace, lette dal disco.
+pub fn file_definitions(root: &Path, rel: &str) -> Option<Vec<Location>> {
+    let bytes = std::fs::read(root.join(rel)).ok()?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    Some(definitions_of_text(rel, &text))
+}
+
+/// Righe di un file del workspace (prima dei test e totali), per le affermazioni sulla quantità.
+pub fn file_lines(root: &Path, rel: &str) -> Option<FileLines> {
+    let bytes = std::fs::read(root.join(rel)).ok()?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    Some(FileLines::of_text(&text))
 }
 
 impl Drop for IndexRegistry {
@@ -1174,6 +1247,39 @@ mod tests {
     }
 
     /// Aspetta che la cartella sia pronta, senza lavori né caricamenti in corso.
+    /// Fatti per le affermazioni verificabili del prompt: definizioni nel testo, righe del file e
+    /// conversione dei risultati di ricerca in posizioni.
+    #[test]
+    fn fatti_per_affermazioni() {
+        let d = temp_dir("claims");
+        put(&d, "src/usage.rs", "fn a() {}\nfn b() {}\n#[cfg(test)]\nmod tests {}\n");
+        let text = std::fs::read_to_string(d.join("src/usage.rs")).unwrap();
+        let defs = definitions_of_text("src/usage.rs", &text);
+        assert_eq!(defs.iter().map(|l| l.line).collect::<Vec<_>>(), vec![0, 1]);
+        assert_eq!(file_definitions(&d, "src/usage.rs").unwrap(), defs);
+        let lines = file_lines(&d, "src/usage.rs").unwrap();
+        assert_eq!((lines.before_tests, lines.total), (2, 4));
+        let snap = Snapshot {
+            files: Arc::new(FileList::from(vec![FileEntry { path: "src/usage.rs".into(), mtime: 0, size: 1, lang: Lang::Rust }])),
+            ..Snapshot::default()
+        };
+        assert_eq!(workspace_files(&snap), ["src/usage.rs"]);
+        let f = Found {
+            hit: Hit {
+                origin: Origin::Disk("src\\usage.rs".into()),
+                line: 0,
+                start: 3,
+                end: 4,
+                line_text: "fn a() {}".into(),
+                line_offset: 0,
+                block_end: None,
+            },
+            def: Some(SymbolKind::Fn),
+        };
+        assert_eq!(locations(&[f]), vec![Location { file: "src/usage.rs".into(), line: 0, col: 3 }]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     fn wait_settled(reg: &IndexRegistry, root: &Path) -> Arc<Published> {
         let t = Instant::now();
         loop {

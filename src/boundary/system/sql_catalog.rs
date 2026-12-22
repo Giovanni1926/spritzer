@@ -20,6 +20,7 @@
 use super::{CANCEL_GRACE, Cmd, WAKER, WORKERS, ensure_worker, lock, trace};
 use crate::control::input::Wake;
 use crate::entity::i18n::{fill, tr};
+use crate::entity::prompt::claims::TableFacts;
 use crate::entity::sql::{Engine, scrub_secrets};
 use crate::entity::sql_catalog::{Answer, Branch, Catalog, Obj, ObjKind, PAGE, Page, Schemas, object_kinds};
 use crate::entity::sql_objects::{DefQuery, PageQuery, definition_queries, join_source, name_matches, page_sql};
@@ -532,6 +533,35 @@ pub fn describe_table(r: &Reader, schema: Option<&str>, table: &str) -> Result<T
     match r.branch(Branch::TableInfo { schema, table: table.to_string() })? {
         Answer::Info(i) => Ok(*i),
         _ => Err("risposta inattesa".into()),
+    }
+}
+
+/// Fatti sulla tabella per le affermazioni verificate del prompt (I-30): colonne e esistenza.
+/// `None` se la lettura delle colonne è fallita (l'affermazione resta non verificabile).
+pub fn table_facts_of(info: &TableInfo) -> Option<TableFacts> {
+    let cols = info.columns.as_ref().ok()?;
+    Some(TableFacts {
+        exists: !cols.is_empty(),
+        columns: cols.iter().map(|c| c.name.clone()).collect(),
+    })
+}
+
+/// Fatti sulla tabella `schema.table` della connessione `name` se la sua struttura è già in cache.
+pub fn cached_table_facts(name: &str, schema: &str, table: &str) -> Option<TableFacts> {
+    let info = table_info(name, schema, table)?.ok()?;
+    table_facts_of(&info)
+}
+
+/// Fatti sulla tabella `[schema.]table` letti in modo sincrono fuori dal thread dell'app (CLI,
+/// MCP): `exists` falso se il database non elenca colonne per quella tabella.
+pub fn read_table_facts(r: &Reader, schema: Option<&str>, table: &str) -> Result<TableFacts, String> {
+    let info = describe_table(r, schema, table)?;
+    match info.columns {
+        Ok(cols) => Ok(TableFacts {
+            exists: !cols.is_empty(),
+            columns: cols.into_iter().map(|c| c.name).collect(),
+        }),
+        Err(e) => Err(e),
     }
 }
 
@@ -1121,6 +1151,50 @@ mod tests {
     use super::*;
     use crate::entity::sql_catalog::{Load, More};
     use std::sync::mpsc::{Receiver, channel};
+
+    fn col(name: &str) -> crate::entity::sql_table_info::ColumnInfo {
+        crate::entity::sql_table_info::ColumnInfo { name: name.into(), ..Default::default() }
+    }
+
+    fn ti(columns: Result<Vec<crate::entity::sql_table_info::ColumnInfo>, String>) -> TableInfo {
+        TableInfo {
+            schema: "main".into(),
+            table: "ordini".into(),
+            columns,
+            constraints: Ok(Vec::new()),
+            indexes: Ok(Vec::new()),
+            triggers: Some(Ok(Vec::new())),
+        }
+    }
+
+    #[test]
+    fn table_facts_for_claims() {
+        let facts = table_facts_of(&ti(Ok(vec![col("id"), col("cliente")]))).unwrap();
+        assert!(facts.exists);
+        assert_eq!(facts.columns, ["id", "cliente"]);
+        let facts = table_facts_of(&ti(Ok(Vec::new()))).unwrap();
+        assert!(!facts.exists && facts.columns.is_empty());
+        assert!(table_facts_of(&ti(Err("negato".into()))).is_none());
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn read_table_facts_sqlite() {
+        let dir = std::env::temp_dir().join(format!("spritzer-sqlcat-claims-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("prova.db");
+        rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE ordini(id INTEGER PRIMARY KEY, cliente TEXT);").unwrap();
+        let cs = format!("{}{}", crate::entity::sql_catalog::SQLITE_SCHEME, file.display());
+        let r = Reader::open("claims-test", cs, Duration::from_secs(30)).unwrap();
+        let f = read_table_facts(&r, None, "ordini").unwrap();
+        assert!(f.exists);
+        assert_eq!(f.columns, ["id", "cliente"]);
+        let missing = read_table_facts(&r, None, "inesistente").unwrap();
+        assert!(!missing.exists && missing.columns.is_empty());
+        drop(r);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn column_type_labels() {

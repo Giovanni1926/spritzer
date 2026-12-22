@@ -68,6 +68,7 @@ girano.
 | `soap` | SOAP 1.1/1.2 dagli header, busta di un'operazione, lettura del WSDL (roxmltree) |
 | `onboarding` | modello dei suggerimenti una tantum: eventi, id stabili, `next_hint`, visti e attivi |
 | `integrations` | modello dei controlli di integrazione con gli agenti (`Check`, `State`, `Fix`, `evaluate`) |
+| `prompt` | finestra del prompt: estrazione delle affermazioni verificabili sul progetto (`claims`), esito confermato/smentito/non verificabile con correzione proposta per le smentite; i fatti (indice, git, catalogo SQL, ultimo comando) li raccoglie il boundary |
 
 **Control** (`src/control`): i casi d'uso.
 
