@@ -387,11 +387,20 @@
 
 ## Impostazioni e scorciatoie
 
-- Il pannello impostazioni nella finestra (ingranaggio) raccoglie le soglie: sessione nuova, cache,
-  incolla lungo, regole del lint spente, limiti di costo, allegati e ortografia. Le modifiche si
-  applicano subito all'anteprima, «Ripristina predefiniti» rimette i valori iniziali, Esc chiude.
-  I valori stanno in `layout.json` del workspace o in `config.toml` secondo la chiave (vedi
-  [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md)).
+- Il pannello impostazioni nella finestra si apre dall'ingranaggio nell'intestazione del «Prima»
+  (accanto a «Libreria») e scorre con la rotella o con le frecce della tastiera. Raccolte in
+  sezioni: soglia della sessione nuova (`prompt_new_session_tokens`), timer della cache
+  (`prompt_cache_timer`), proposta e righe minime dell'incolla lungo (`paste_proposal`,
+  `paste_proposal_lines`), regole del lint accese o spente in questo workspace
+  (`prompt_lint_disabled`), limiti di costo per prompt e per sessione (`budget.max_prompt`,
+  `budget.max_session`), allegati massimi (`prompt_max_attachments`), controllo ortografico
+  (`prompt_spell_check`, insieme a `spell_check`) e parole ignorate in questo workspace
+  (`spell_ignored`). Nei campi numerici e di costo `Invio` conferma (vuoto nei costi = nessun
+  limite); un valore fuori intervallo viene riportato ai limiti (minimo 1, allegati fra 1 e 50).
+  Ogni modifica si applica subito all'anteprima e si salva nella chiave giusta, in `config.toml` o
+  nel `layout.json` del workspace; «Ripristina predefiniti» rimette le sole impostazioni della
+  finestra ai valori iniziali. Esc, la «✕» o un click fuori dal pannello lo chiudono (vedi
+  [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md) per le chiavi).
 - Una scorciatoia globale apre la finestra dalla tab corrente: non ha tasti di default e si sceglie
   in `config.toml` (`[keys.bindings]`, azione `prompt-window`); con i tasti appare anche nel menu
   «Strumenti».

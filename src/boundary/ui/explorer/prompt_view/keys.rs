@@ -83,7 +83,10 @@ impl Explorer {
             && self.focus_editor()
             && self.image.is_none()
             && self.diff.is_none()
-            && self.editor.as_ref().is_some_and(|e| e.is_prompt_console() && !e.prompt.as_deref().is_some_and(|p| p.library.has_focus()))
+            && self.editor.as_ref().is_some_and(|e| {
+                e.is_prompt_console()
+                    && !e.prompt.as_deref().is_some_and(|p| p.library.has_focus() || p.settings.is_open())
+            })
     }
 
     /// C'è ancora qualcosa da annullare nella scrittura del «Prima».

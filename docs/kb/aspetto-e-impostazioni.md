@@ -46,9 +46,11 @@
 - Le impostazioni si salvano in `%APPDATA%\spritzer\config.toml`.
 - Le impostazioni del singolo workspace sono a parte (vedi [workspace.md](workspace.md)); il
   pannello del workspace ha il titolo per esteso, senza lo spazio riservato alle schede.
-- Prompt Cleaner ha un pannello impostazioni (ingranaggio) con le soglie e gli
-  interruttori della finestra; si chiude con Esc. Le chiavi globali stanno in `config.toml`, quelle
-  del singolo workspace in `layout.json`:
+- Prompt Cleaner ha un pannello impostazioni dedicato, aperto dall'ingranaggio nell'intestazione
+  del «Prima»: raccoglie le soglie e gli interruttori della finestra in sezioni, con la rotella o
+  `Tab`/frecce per scorrere, `Invio` o `Spazio` per attivare un interruttore e `Invio` per
+  modificare un numero. Si chiude con Esc, con la «✕» o cliccando fuori dal pannello. Le chiavi
+  globali stanno in `config.toml`, quelle del singolo workspace in `layout.json`:
   - `prompt_new_session_tokens` (predefinito 100.000): contesto minimo in token perché compaia il
     suggerimento di una sessione nuova; minimo 1;
   - `prompt_cache_timer` (predefinito attivo): mostra quanto manca alla scadenza della cache
@@ -56,11 +58,12 @@
   - `paste_proposal` (predefinito attivo) e `paste_proposal_lines` (predefinito 20, minimo 1):
     proposta di aprire in Prompt Cleaner un incolla lungo in un pane agente;
   - `prompt_max_attachments` (predefinito 10, fra 1 e 50): allegati massimi nella finestra;
-  - `prompt_spell_check` (predefinito attivo): controllo ortografico nel campo «Prima»;
-  - per workspace in `layout.json`: `prompt_lint_disabled` (regole del lint spente),
-    `prompt_max_cost_prompt` e `prompt_max_cost_session` (limiti di costo nella moneta
-    dell'agente; assenti = nessun limite), `prompt_spell_ignored` (parole ignorate
-    dall'ortografia).
+  - `prompt_spell_check` (predefinito attivo, insieme a `spell_check`): controllo ortografico
+    nel campo «Prima»;
+  - per workspace in `layout.json`: `prompt_lint_disabled` (regole del lint spente: nel pannello
+    gli interruttori sono accesi per le regole attive), `budget.max_prompt` e `budget.max_session`
+    (limiti di costo nella moneta dell'agente; assenti = nessun limite), `spell_ignored` (parole
+    ignorate dall'ortografia; nel pannello compaiono come interruttori accesi da spegnere).
   Ogni modifica si applica subito all'anteprima; «Ripristina predefiniti» rimette tutte le
   impostazioni della finestra ai valori di partenza, senza toccare tema, lingua, codifica e le
   altre impostazioni. Un `config.toml` o `layout.json` senza queste chiavi usa i predefiniti; una

@@ -259,7 +259,7 @@ impl App {
         let can_send = label.is_some();
         let changed = self.explorer.set_prompt_destination(label, can_send) | self.prompt_queue_sync() | self.prompt_multi_sync();
         // Dopo la scelta a più destinazioni, che la barra riassume.
-        let changed = changed | self.prompt_destination_bar_sync();
+        let changed = changed | self.prompt_destination_bar_sync() | self.prompt_settings_sync();
         if changed && invalidate {
             self.invalidate();
             self.dock_invalidate();
@@ -374,6 +374,7 @@ impl App {
                 PromptOut::Library(op) => self.prompt_library(op),
                 PromptOut::MuteRule(rule) => self.prompt_lint_mute(rule),
                 PromptOut::Multi(action) => self.prompt_multi_action(action),
+                PromptOut::Settings(op) => self.prompt_settings_op(op),
             }
         }
         self.prompt_library_sync();
