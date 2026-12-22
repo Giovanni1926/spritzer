@@ -793,7 +793,7 @@ mod tests {
     #[test]
     fn threshold_is_inclusive() {
         let log: String = (0..30).map(|i| format!("evento numero {i} ricevuto   \n")).collect();
-        let grid: String = std::iter::once("id\tnome\n".to_string()).chain((0..30).map(|i| format!("{i}\tvoce\n"))).collect();
+        let grid: String = std::iter::once("id\tnome\n".to_string()).chain((0..60).map(|i| format!("{i}\tvoce\n"))).collect();
         let json = "[ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 ]".to_string();
         for (text, kind, compact) in [
             (log.clone(), KnownKind::Log, whitespace::log(&log).text),
@@ -817,6 +817,32 @@ mod tests {
         let key = "sk-ant-api03-Zx9Qw7Er5Ty3Ui1Op8As6Df4Gh2Jk0Lz";
         let o = whole(&format!("\x1b[31mchiave {key}\x1b[0m"), KnownKind::Log, &[], DEFAULT);
         assert!(!o.after.contains(key) && !o.after.contains('\x1b'), "{}", o.after);
+    }
+
+    #[test]
+    fn grid_statistics_never_show_secrets_or_personal_data() {
+        let key = "sk-ant-api03-Zx9Qw7Er5Ty3Ui1Op8As6Df4Gh2Jk0Lz";
+        let iban = "IT60X0542811101000000123456";
+        let password = "cavallo-batteria";
+        let mut secrets = KnownSecrets::new();
+        secrets.push("DB_PASSWORD", password);
+        // I valori stanno solo oltre le prime righe: possono uscire solo dalle statistiche.
+        let mut grid = String::from("id\tchiave\tconto\tnota\n");
+        for i in 0..60 {
+            if i < grid::MAX_ROWS {
+                grid.push_str(&format!("{i}\tnessuna\tnessuno\tniente\n"));
+            } else {
+                grid.push_str(&format!("{i}\t{key}\t{iban}\t{password}\n"));
+            }
+        }
+        let k = known_block(&grid, &grid, KnownKind::Grid, None, Default::default());
+        let pasted = [k.range.clone()];
+        let o = run_known(&grid, &pasted, &[k], &[], &[], &[], &secrets, ALWAYS);
+        assert!(o.after.contains("Statistiche su tutte le righe:"), "{}", o.after);
+        assert!(o.after.contains("chiave: <segreto> ×55, nessuna ×5"), "{}", o.after);
+        for value in [key, iban, password] {
+            assert!(!o.after.contains(value), "{}", o.after);
+        }
     }
 
     #[test]

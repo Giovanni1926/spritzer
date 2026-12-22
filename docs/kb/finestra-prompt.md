@@ -122,6 +122,13 @@
   per ogni allegato. «Annulla» sulla compattazione riporta il testo originale byte per byte senza
   far partire riduzioni. Colori del terminale, segreti, dati personali, istruzioni sospette e stack
   trace si trattano a ogni dimensione.
+- La griglia ridotta (tabella ASCII, Markdown o TSV) tiene l'intestazione, le prime 5 righe, il
+  conteggio delle righe totali e omesse e, per ogni colonna, le statistiche su tutte le righe: fino
+  a 5 valori diversi i conteggi di ognuno (`stato: OK ×40, KO ×2`), altrimenti il numero dei
+  distinti, con minimo e massimo se la colonna è tutta di numeri (punto decimale) o di date ISO; in
+  coda il numero dei null (celle vuote, `NULL`, `(null)`), se ce ne sono. I valori sono quelli già
+  oscurati: segreti diversi contano come un solo `<segreto>`. Se il risultato non pesa meno
+  dell'originale la griglia resta intera; una TSV con righe di lunghezza diversa non si riduce.
 - Un testo copiato dentro Spritzer e incollato nella finestra (`Ctrl+V`, `Maiusc+Ins` o «Apri in
   Prompt Cleaner») non passa dal classificatore e porta la sua provenienza:
   - selezione di un terminale: `<log comando="…" uscita="…">` (l'uscita solo con le marcature OSC 133;
