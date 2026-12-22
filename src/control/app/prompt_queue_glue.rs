@@ -40,7 +40,7 @@ pub(super) struct QueueState {
 impl App {
     /// Il prompt `text` entra nella coda del pane, il cui agente sta lavorando. Falso se la coda non
     /// lo prende: il motivo va nella barra di stato e il testo resta nella finestra.
-    pub(super) fn prompt_queue_accept(&mut self, pane: PaneId, text: &str) -> bool {
+    pub(super) fn prompt_queue_accept(&mut self, pane: PaneId, text: &str, verify: Option<&str>) -> bool {
         let app = self.panes.get(&pane).and_then(|p| p.app()).map(str::to_string);
         if self.prompt_queues.queues.queue(pane).is_none_or(|q| q.is_empty()) {
             self.prompt_queues.agents.insert(pane, app);
@@ -50,7 +50,7 @@ impl App {
         let pushed = self.prompt_queues.queues.push(pane, text);
         if let Ok(id) = pushed {
             let scope = self.prompt_task_scope().to_vec();
-            self.prompt_controls_queue_push(pane, id, &scope);
+            self.prompt_controls_queue_push(pane, id, &scope, verify);
         }
         self.status_msg = match pushed {
             Ok(_) => tr("prompt in coda: parte alla fine del turno"),
@@ -109,8 +109,8 @@ impl App {
     /// Scrive una voce già tolta dalla coda. Le altre aspettano la fine del turno che comincia ora.
     fn prompt_queue_write(&mut self, pane: PaneId, id: u64, text: &str) {
         self.prompt_queues.due.remove(&pane);
-        let scope = self.prompt_controls_queue_take(pane, id);
-        self.prompt_controls_on_send(pane, text, &scope);
+        let controls = self.prompt_controls_queue_take(pane, id);
+        self.prompt_controls_on_send(pane, text, &controls.scope, controls.verify.as_deref());
         self.paste_to_pane(pane, text, true);
         // L'agente sta per cambiare i file: al prossimo prompt le righe si ricercano.
         self.prompt.refs.forget_results();

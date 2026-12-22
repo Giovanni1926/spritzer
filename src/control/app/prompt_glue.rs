@@ -632,14 +632,15 @@ impl App {
             check = now;
         }
         let notice = check.notice(lang(), &self.pane_name(dest));
+        let verify = super::prompt_controls_glue::declared_verification(&before);
         let mut sent = false;
         match check {
             SendCheck::Refused(_) => self.status_msg = notice.unwrap_or_default(),
-            SendCheck::ConfirmQueued if enter => sent = self.prompt_queue_accept(dest, &text),
+            SendCheck::ConfirmQueued if enter => sent = self.prompt_queue_accept(dest, &text, verify.as_deref()),
             SendCheck::Ready | SendCheck::ConfirmQueued => {
                 if enter {
                     let scope = self.prompt_task_scope().to_vec();
-                    self.prompt_controls_on_send(dest, &before, &scope);
+                    self.prompt_controls_on_send(dest, &before, &scope, verify.as_deref());
                 }
                 self.paste_to_pane(dest, &text, enter);
                 sent = enter;

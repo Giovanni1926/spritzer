@@ -753,8 +753,12 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
             if let Some(data) = unsafe { super::os::read_launch(lp) } {
                 Event::Launch(String::from_utf8_lossy(data).into_owned())
             } else {
-                let (pane, sig) = crate::boundary::cli::hook::decode(unsafe { super::os::read_copydata(lp) }?)?;
-                Event::Hook { pane, sig }
+                use crate::boundary::cli::hook::Incoming;
+                let (pane, message) = crate::boundary::cli::hook::decode(unsafe { super::os::read_copydata(lp) }?)?;
+                match message {
+                    Incoming::State(sig) => Event::Hook { pane, sig },
+                    Incoming::Notice(notice) => Event::HookNotice { pane, notice },
+                }
             }
         }
         WM_SIZE => Event::Resize { w: (lp.0 & 0xffff) as u32, h: ((lp.0 >> 16) & 0xffff) as u32 },

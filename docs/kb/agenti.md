@@ -40,16 +40,17 @@ contenuto l'agente chiede le ultime righe con lo strumento MCP `terminal_tail` d
     l'ultima modifica di file (`Edit` o `Write`): riceve il motivo (non eseguita dopo l'ultima
     modifica, oppure uscita con il codice N) e continua.
   - Dopo otto blocchi consecutivi dello `Stop` la verifica si lascia perdere e il nono `Stop`
-    passa, così l'agente non resta in un giro a vuoto; la finestra segnala che la verifica non è
-    riuscita.
+    passa, così l'agente non resta in un giro a vuoto; la finestra segnala nella barra di stato
+    che la verifica non è riuscita.
   - Le modifiche (`Edit` e `Write`) fuori dal perimetro dichiarato nel prompt (es. «solo
     `src/entity/sql.rs`» o una cartella come `src/entity/`) vengono rifiutate con il motivo.
     Limite noto: le modifiche fatte con comandi shell non sono controllate dal perimetro.
-  - Il perimetro vale anche con l'invio a più destinazioni e per i prompt in coda (applicato
-    quando il prompt parte); un prompt successivo della finestra senza perimetro azzera quello
-    precedente, e i prompt scritti direttamente nel pane non bloccano e azzerano il perimetro del
-    turno precedente. Chiudendo il pane, la sessione (`/clear` o fine sessione) o Spritzer, i
-    controlli della sessione vengono rimossi.
+  - Perimetro e verifica valgono anche con l'invio a più destinazioni e per i prompt in coda
+    (applicati quando il prompt parte, ognuno con i controlli della propria voce); un prompt
+    successivo della finestra senza perimetro o senza verifica azzera quello precedente, e i prompt
+    scritti direttamente nel pane non bloccano e azzerano i controlli del turno precedente.
+    Chiudendo il pane, la sessione (`/clear` o fine sessione) o Spritzer, i controlli della
+    sessione vengono rimossi.
 - Il resto del contesto registrato viene aggiunto come `additionalContext`, senza bloccare né
   rifiutare. Solo i controlli registrati da un prompt mandato dalla finestra possono bloccare o
   rifiutare: i prompt scritti direttamente nel pane non li registrano, quindi per loro `PreToolUse`

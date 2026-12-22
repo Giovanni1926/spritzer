@@ -2174,6 +2174,7 @@ static EN: &[(&str, &str)] = &[
     ("codice sostituito da file e righe", "code replaced by file and lines"),
     ("segreti noti oscurati: {}", "known secrets masked: {}"),
     ("prompt in coda: parte alla fine del turno", "prompt queued: it will be sent when the turn ends"),
+    ("verifica non riuscita in «{}»: l'agente si è fermato dopo otto blocchi", "verification failed in “{}”: the agent stopped after eight blocks"),
     ("branch ancora in lettura: riprova", "still reading the branch: try again"),
     ("coda del prompt piena: il messaggio non è partito", "prompt queue full: the message was not sent"),
     ("coda del prompt svuotata: {} messaggi non inviati", "prompt queue cleared: {} unsent messages"),

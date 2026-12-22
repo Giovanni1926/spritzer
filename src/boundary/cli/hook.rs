@@ -110,15 +110,53 @@ pub fn signal(event: &str, v: &Value) -> Option<Signal> {
     }
 }
 
+/// Avviso dell'hook alla finestra che non cambia lo stato dell'agente.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// Dopo otto blocchi dello `Stop` la verifica si e' lasciata perdere (#160).
+    VerifyFailed,
+}
+
+impl Notice {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Notice::VerifyFailed => "verify-failed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "verify-failed" => Some(Notice::VerifyFailed),
+            _ => None,
+        }
+    }
+}
+
+/// Messaggio da `spritzer.exe hook` alla finestra.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Incoming {
+    State(Signal),
+    Notice(Notice),
+}
+
 /// Testo del messaggio verso la finestra: `<pane> <stato>`.
 pub fn encode(pane: u32, sig: Signal) -> String {
     format!("{pane} {}", sig.as_str())
 }
 
-pub fn decode(data: &[u8]) -> Option<(u32, Signal)> {
+/// Testo dell'avviso verso la finestra: `<pane> <avviso>`.
+pub fn encode_notice(pane: u32, notice: Notice) -> String {
+    format!("{pane} {}", notice.as_str())
+}
+
+pub fn decode(data: &[u8]) -> Option<(u32, Incoming)> {
     let s = std::str::from_utf8(data).ok()?;
-    let (pane, sig) = s.trim().split_once(' ')?;
-    Some((pane.parse().ok()?, Signal::parse(sig)?))
+    let (pane, kind) = s.trim().split_once(' ')?;
+    let pane = pane.parse().ok()?;
+    if let Some(notice) = Notice::parse(kind) {
+        return Some((pane, Incoming::Notice(notice)));
+    }
+    Some((pane, Incoming::State(Signal::parse(kind)?)))
 }
 
 // ---------- sottocomando `spritzer.exe hook [evento]` ----------
@@ -181,7 +219,8 @@ pub fn run(arg: Option<&str>) {
             clear_glossary_in(&dir, &v);
         }
     }
-    if let Some(out) = response_with_context(event, respond(event, &v), extra) {
+    let (response, verify_failed) = respond_with_notice(event, &v);
+    if let Some(out) = response_with_context(event, response, extra) {
         println!("{out}");
     }
     if event == "SessionEnd" {
@@ -189,9 +228,13 @@ pub fn run(arg: Option<&str>) {
             clear_controls_in(&dir, &v);
         }
     }
-    let Some(sig) = signal(event, &v) else { return };
     if let (Some(hwnd), Some(pane)) = (env(ENV_HWND), env(ENV_PANE)) {
-        send(hwnd as isize, pane as u32, sig);
+        if verify_failed {
+            send_notice(hwnd as isize, pane as u32, Notice::VerifyFailed);
+        }
+        if let Some(sig) = signal(event, &v) {
+            send(hwnd as isize, pane as u32, sig);
+        }
     }
 }
 
@@ -258,6 +301,10 @@ fn response_with_context(event: &str, response: Option<String>, extra: Option<St
 
 fn send(window: isize, pane: u32, sig: Signal) -> bool {
     os::send_to_window(window, encode(pane, sig).as_bytes())
+}
+
+fn send_notice(window: isize, pane: u32, notice: Notice) -> bool {
+    os::send_to_window(window, encode_notice(pane, notice).as_bytes())
 }
 
 // ---------- indice dei termini (#172) ----------
@@ -765,9 +812,21 @@ fn read_controls_object(path: &Path, session: &str) -> Option<serde_json::Map<St
     }
 }
 
-/// Scrive atomicamente il perimetro dichiarato dalla finestra per `session_id`, preservando gli
-/// eventuali altri campi del file (es. `verify` o `context`) e azzerando `scope` quando è vuoto.
-pub fn sync_controls_scope(dir: &Path, session_id: &str, scope: &[String]) -> std::io::Result<()> {
+/// Cosa fare del campo `verify` del file dei controlli quando la finestra invia un prompt.
+#[derive(Clone, Copy)]
+enum VerifyUpdate<'a> {
+    /// Lascia com'è (usato dal solo perimetro, #161).
+    Preserve,
+    /// Imposta il comando declarato oppure lo azzera se il prompt non ne dichiara uno (#160).
+    Set(Option<&'a str>),
+}
+
+fn sync_controls_fields(
+    dir: &Path,
+    session_id: &str,
+    scope: &[String],
+    verify: VerifyUpdate<'_>,
+) -> std::io::Result<()> {
     let session = session_id.trim();
     if session.is_empty() {
         return Ok(());
@@ -781,8 +840,34 @@ pub fn sync_controls_scope(dir: &Path, session_id: &str, scope: &[String]) -> st
     obj.insert("window".into(), json!(true));
     obj.insert("pending".into(), json!(true));
     obj.insert("scope".into(), json!(scope));
+    if let VerifyUpdate::Set(command) = verify {
+        for k in ["verify", "verification", "verify_command"] {
+            obj.remove(k);
+        }
+        if let Some(cmd) = command.map(str::trim).filter(|s| !s.is_empty()) {
+            obj.insert("verify".into(), json!(cmd));
+        }
+    }
     let body = serde_json::to_string(&Value::Object(obj)).map_err(std::io::Error::other)?;
     crate::boundary::cli::statusline::write_atomic(&path, body.as_bytes())
+}
+
+/// Scrive atomicamente il perimetro dichiarato dalla finestra per `session_id`, preservando gli
+/// eventuali altri campi del file (es. `verify` o `context`) e azzerando `scope` quando è vuoto.
+pub fn sync_controls_scope(dir: &Path, session_id: &str, scope: &[String]) -> std::io::Result<()> {
+    sync_controls_fields(dir, session_id, scope, VerifyUpdate::Preserve)
+}
+
+/// Scrive atomicamente i controlli di un prompt inviato dalla finestra per `session_id`:
+/// perimetro e comando di verifica (`verify`), azzerando la verifica quando il prompt non ne
+/// dichiara una e preservando gli altri campi (es. `context`).
+pub fn sync_controls(
+    dir: &Path,
+    session_id: &str,
+    scope: &[String],
+    verify: Option<&str>,
+) -> std::io::Result<()> {
+    sync_controls_fields(dir, session_id, scope, VerifyUpdate::Set(verify))
 }
 
 /// Rimuove il file dei controlli e lo stato dello `Stop` di `session_id` in `dir`.
@@ -1068,10 +1153,17 @@ fn write_blocks(path: &Path, session: &str, blocks: u32, log: &dyn Fn(&str)) {
     }
 }
 
-fn response_with(event: &str, v: &Value, controls_path: &Path, log: &dyn Fn(&str)) -> Option<String> {
+/// Risposta per un evento e, se quel `Stop` ha lasciato perdere la verifica dopo il limite di
+/// blocchi, il segnale da mandare alla finestra (#160).
+fn response_with_notice(
+    event: &str,
+    v: &Value,
+    controls_path: &Path,
+    log: &dyn Fn(&str),
+) -> (Option<String>, bool) {
     let session = v["session_id"].as_str().unwrap_or_default().trim();
     if session.is_empty() {
-        return None;
+        return (None, false);
     }
     if event == "UserPromptSubmit"
         && v["prompt"].as_str().is_some_and(|p| p.trim().eq_ignore_ascii_case("/clear"))
@@ -1080,9 +1172,11 @@ fn response_with(event: &str, v: &Value, controls_path: &Path, log: &dyn Fn(&str
         if let Some(dir) = controls_path.parent() {
             let _ = remove_if_exists(&stop_state_file(dir, session));
         }
-        return None;
+        return (None, false);
     }
-    let mut controls = load_controls(controls_path, session, log)?;
+    let Some(mut controls) = load_controls(controls_path, session, log) else {
+        return (None, false);
+    };
     if event == "UserPromptSubmit" {
         match controls.pending {
             Some(true) => {
@@ -1121,11 +1215,12 @@ fn response_with(event: &str, v: &Value, controls_path: &Path, log: &dyn Fn(&str
                             let _ = std::fs::remove_file(p);
                         }
                         log(&format!("verifica «{cmd}» non superata dopo {MAX_STOP_BLOCKS} blocchi: lo Stop passa"));
+                        return (None, true);
                     } else {
                         if let Some(p) = &state {
                             write_blocks(p, session, blocks + 1, log);
                         }
-                        return Some(json!({ "decision": "block", "reason": reason }).to_string());
+                        return (Some(json!({ "decision": "block", "reason": reason }).to_string()), false);
                     }
                 }
             }
@@ -1152,30 +1247,39 @@ fn response_with(event: &str, v: &Value, controls_path: &Path, log: &dyn Fn(&str
                 if !context.is_empty() {
                     out["hookSpecificOutput"]["additionalContext"] = json!(context);
                 }
-                return Some(out.to_string());
+                return (Some(out.to_string()), false);
             }
         }
     }
     if context.is_empty() {
-        return None;
+        return (None, false);
     }
-    Some(json!({
+    (Some(json!({
         "hookSpecificOutput": {
             "hookEventName": event,
             "additionalContext": context
         }
-    }).to_string())
+    }).to_string()), false)
+}
+
+#[cfg(test)]
+fn response_with(event: &str, v: &Value, controls_path: &Path, log: &dyn Fn(&str)) -> Option<String> {
+    response_with_notice(event, v, controls_path, log).0
 }
 
 /// Risposta JSON da stampare su stdout per l'evento, se c'è; `None` = nessun output (come oggi).
 pub fn respond(event: &str, v: &Value) -> Option<String> {
+    respond_with_notice(event, v).0
+}
+
+fn respond_with_notice(event: &str, v: &Value) -> (Option<String>, bool) {
     let session = v["session_id"].as_str().unwrap_or_default().trim();
     if session.is_empty() {
-        return None;
+        return (None, false);
     }
-    let dir = controls_dir()?;
+    let Some(dir) = controls_dir() else { return (None, false) };
     let path = controls_file(&dir, session);
-    response_with(event, v, &path, &log_error)
+    response_with_notice(event, v, &path, &log_error)
 }
 
 // ---------- collegamento in settings.json ----------
@@ -1345,13 +1449,18 @@ mod tests {
     #[test]
     fn message_roundtrip() {
         for s in [Signal::Blocked, Signal::Working, Signal::Done, Signal::Clear] {
-            assert_eq!(decode(encode(42, s).as_bytes()), Some((42, s)));
+            assert_eq!(decode(encode(42, s).as_bytes()), Some((42, Incoming::State(s))));
         }
+        assert_eq!(
+            decode(encode_notice(42, Notice::VerifyFailed).as_bytes()),
+            Some((42, Incoming::Notice(Notice::VerifyFailed)))
+        );
         assert_eq!(decode(b"x blocked"), None);
         assert_eq!(decode(b"3 nope"), None);
         assert_eq!(decode(b"\xff"), None);
         // Nessuna finestra con quell'handle: invio rifiutato senza errori.
         assert!(!send(0x7fff_fff0, 1, Signal::Done));
+        assert!(!send_notice(0x7fff_fff0, 1, Notice::VerifyFailed));
     }
 
     #[test]
@@ -1926,8 +2035,10 @@ mod tests {
             assert!(out.contains("\"block\""), "{out}");
             assert_eq!(read_blocks(&state, "S"), n);
         }
-        // Nono Stop: passa e azzera lo stato.
-        assert_eq!(response_with("Stop", &stop(&t, true), &p, &none), None);
+        // Nono Stop: passa, azzera lo stato e chiede alla finestra di segnalare l'esito.
+        let (out, failed) = response_with_notice("Stop", &stop(&t, true), &p, &none);
+        assert_eq!(out, None);
+        assert!(failed, "la finestra deve segnalare che la verifica non è riuscita");
         assert!(!state.exists());
         // Un nuovo ciclo riparte da zero.
         assert!(response_with("Stop", &stop(&t, false), &p, &none).is_some());
@@ -2054,6 +2165,26 @@ mod tests {
         sync_controls_scope(&d, "S2", &["sql.rs".into()]).unwrap();
         assert_eq!(response_with("PreToolUse", &tool2("Edit", "src/entity/sql.rs"), &p2, &none), None);
         assert!(response_with("PreToolUse", &tool2("Edit", "src/entity/other.rs"), &p2, &none).is_some());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn sync_controls_sets_and_clears_verify_preserving_other_fields() {
+        let d = tmp_dir("controls-verify");
+        let p = write_controls(&d, "S", r#"{"session_id":"S","context":"nota","verify":"vecchio"}"#);
+        sync_controls(&d, "S", &["src/a.rs".into()], Some("cargo test sql::")).unwrap();
+        let parsed = PromptControls::parse(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert!(parsed.window);
+        assert_eq!(parsed.pending, Some(true));
+        assert_eq!(parsed.verify.as_deref(), Some("cargo test sql::"));
+        assert_eq!(parsed.scope, ["src/a.rs"]);
+        assert_eq!(parsed.context.len(), 1);
+        // Un prompt dalla finestra senza verifica azzera `verify` (anche alias) e lascia il resto.
+        sync_controls(&d, "S", &[], None).unwrap();
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert!(raw.get("verify").is_none() && raw.get("verification").is_none() && raw.get("verify_command").is_none());
+        assert_eq!(raw["context"], "nota");
+        assert_eq!(raw["scope"], json!([]));
         let _ = std::fs::remove_dir_all(d);
     }
 
