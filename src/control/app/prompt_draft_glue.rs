@@ -55,8 +55,9 @@ impl App {
     pub(super) fn prompt_draft_flush(&mut self) {
         let Some(p) = self.prompt.draft.pending.take() else { return };
         self.win.kill_timer(DRAFT_TIMER);
-        let text = if p.text.trim().is_empty() { "" } else { p.text.as_str() };
-        if let Err(e) = prompt_drafts::save_draft(&p.root, p.dest, text) {
+        // Sul disco i segreti noti vanno con il loro nome al posto del valore.
+        let text = if p.text.trim().is_empty() { String::new() } else { self.prompt_known_secrets().obscure(&p.text).text };
+        if let Err(e) = prompt_drafts::save_draft(&p.root, p.dest, &text) {
             self.status_msg = fill("bozza del prompt non salvata: {}", &[&e.to_string()]);
             self.invalidate();
         }

@@ -37,7 +37,7 @@ pub mod symbol_popup;
 mod search_hooks;
 mod symbol_link;
 pub use symbol_link::SymbolClick;
-pub use prompt_view::{NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
+pub use prompt_view::{FIXED_TRANSFORM, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 
 use crate::entity::doc_tabs::{DocSet, TabKey, Tabs};
 use crate::entity::file_tree as tree;

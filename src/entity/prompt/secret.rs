@@ -4,11 +4,14 @@
 //! Un segreto noto si sostituisce sempre, anche se debole, con il nome al posto del valore
 //! (`‹DB_PASSWORD›`, `‹prova›`). I valori stanno solo in memoria e solo durante l'analisi:
 //! `Debug` li nasconde e il risultato ([`Masked`]) riporta solo i nomi oscurati, mai i valori.
-//! Da passare alla compressione/pipeline della finestra del prompt quando esisterà.
+//! La pipeline della finestra del prompt maschera il testo prima di ogni riduzione
+//! ([`KnownSecrets::mask_pasted`]): un colore ANSI o un `\r` in mezzo al valore, o la forma
+//! con gli escape del JSON, non lo fanno passare.
 
 use crate::entity::agent_env::AgentEnv;
 use crate::entity::sql::SqlConnection;
 use std::fmt;
+use std::ops::Range;
 
 /// Delimitatori dell'etichetta che sostituisce il valore.
 pub const OPEN: char = '‹';
@@ -111,33 +114,125 @@ impl KnownSecrets {
     }
 
     /// Oscura nel testo ogni occorrenza esatta dei valori noti con `‹nome›`, scegliendo la
-    /// corrispondenza più lunga all'inizio di ogni posizione. Il testo non viene riscritto due
-    /// volte, quindi le etichette appena inserite non vengono toccate; il confronto è esatto
-    /// (sensibile alle maiuscole). Ritorna il testo e i nomi distinti oscurati, in ordine.
+    /// corrispondenza più lunga all'inizio di ogni posizione. Il confronto è esatto (sensibile
+    /// alle maiuscole) ma salta sequenze ANSI e `\r`; vale anche per la forma JSON del valore.
+    /// Le etichette già presenti non vengono toccate, quindi oscurare due volte non cambia
+    /// nulla. Ritorna il testo e i nomi distinti oscurati, in ordine.
     pub fn obscure(&self, text: &str) -> Masked {
-        let mut order: Vec<&Secret> = self.secrets.iter().filter(|s| !s.value().is_empty()).collect();
-        order.sort_by(|a, b| b.value().len().cmp(&a.value().len()));
-        let bytes = text.as_bytes();
-        let mut out = String::with_capacity(text.len());
-        let mut names: Vec<String> = Vec::new();
-        let mut i = 0;
-        while i < text.len() {
-            if let Some(s) = order.iter().find(|s| bytes[i..].starts_with(s.value().as_bytes())) {
-                out.push(OPEN);
-                out.push_str(s.name());
-                out.push(CLOSE);
-                if !names.iter().any(|n| n == s.name()) {
-                    names.push(s.name().to_string());
+        let (spans, names) = self.spans(text);
+        Masked { text: replace(text, &spans), names }
+    }
+
+    /// Come [`KnownSecrets::obscure`], spostando gli intervalli incollati (byte) sul testo
+    /// oscurato: un estremo caduto dentro un valore si allarga all'etichetta intera.
+    pub fn mask_pasted(&self, text: &str, pasted: &[Range<usize>]) -> (Masked, Vec<Range<usize>>) {
+        let (spans, names) = self.spans(text);
+        let map = |p: usize, end: bool| {
+            let mut delta = 0isize;
+            for (r, label) in &spans {
+                if p <= r.start {
+                    break;
                 }
-                i += s.value().len();
-            } else {
-                let ch = text[i..].chars().next().unwrap_or(' ');
-                out.push(ch);
-                i += ch.len_utf8();
+                if p < r.end {
+                    let start = (r.start as isize + delta) as usize;
+                    return if end { start + label.len() } else { start };
+                }
+                delta += label.len() as isize - r.len() as isize;
+            }
+            (p as isize + delta) as usize
+        };
+        let pasted = pasted.iter().map(|r| map(r.start, false)..map(r.end, true)).collect();
+        (Masked { text: replace(text, &spans), names }, pasted)
+    }
+
+    /// Tratti di `text` da sostituire, in ordine, ciascuno con la sua etichetta, e i nomi.
+    fn spans(&self, text: &str) -> (Vec<(Range<usize>, String)>, Vec<String>) {
+        let (mut spans, mut names) = (Vec::new(), Vec::<String>::new());
+        if self.secrets.is_empty() {
+            return (spans, names);
+        }
+        // Forme da cercare: il valore e, se diverso, come compare dentro una stringa JSON.
+        let mut forms: Vec<(Vec<u8>, &str)> = Vec::new();
+        for s in &self.secrets {
+            let plain = s.value().replace('\r', "");
+            let json = serde_json::to_string(&plain).ok().map(|j| j[1..j.len() - 1].to_string());
+            for form in [Some(plain), json].into_iter().flatten() {
+                if !form.is_empty() && !forms.iter().any(|(f, n)| f == form.as_bytes() && *n == s.name()) {
+                    forms.push((form.into_bytes(), s.name()));
+                }
             }
         }
-        Masked { text: out, names }
+        forms.sort_by_key(|(f, _)| std::cmp::Reverse(f.len()));
+        let labels: Vec<String> = self.secrets.iter().map(|s| format!("{OPEN}{}{CLOSE}", s.name())).collect();
+        let (visible, at) = visible_bytes(text);
+        let mut i = 0;
+        while i < visible.len() {
+            let rest = &visible[i..];
+            if let Some(l) = labels.iter().find(|l| rest.starts_with(l.as_bytes())) {
+                i += l.len();
+            } else if let Some((form, name)) = forms.iter().find(|(f, _)| rest.starts_with(f)) {
+                let last = at[i + form.len() - 1];
+                spans.push((at[i]..last + 1, format!("{OPEN}{name}{CLOSE}")));
+                if !names.iter().any(|n| n == name) {
+                    names.push((*name).to_string());
+                }
+                i += form.len();
+            } else {
+                i += 1;
+            }
+        }
+        (spans, names)
     }
+}
+
+/// Byte del testo senza sequenze di escape ANSI e `\r`, con la posizione originale di ciascuno.
+fn visible_bytes(text: &str) -> (Vec<u8>, Vec<usize>) {
+    let b = text.as_bytes();
+    let (mut out, mut at) = (Vec::with_capacity(b.len()), Vec::with_capacity(b.len()));
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\r' => i += 1,
+            0x1b => match b.get(i + 1) {
+                // CSI: fino al byte finale.
+                Some(b'[') => {
+                    i += 2;
+                    while i < b.len() && !(0x40..=0x7e).contains(&b[i]) {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                // OSC: fino a BEL o ESC \.
+                Some(b']') => {
+                    i += 2;
+                    while i < b.len() && b[i] != 0x07 && b[i] != 0x1b {
+                        i += 1;
+                    }
+                    i += if b.get(i) == Some(&0x1b) { 2 } else { 1 };
+                }
+                Some(b'(' | b')') => i += 3,
+                _ => i += 1,
+            },
+            c => {
+                out.push(c);
+                at.push(i);
+                i += 1;
+            }
+        }
+    }
+    (out, at)
+}
+
+fn replace(text: &str, spans: &[(Range<usize>, String)]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for (r, label) in spans {
+        out.push_str(&text[from..r.start]);
+        out.push_str(label);
+        from = r.end;
+    }
+    out.push_str(&text[from..]);
+    out
 }
 
 /// Testo oscurato e nomi dei segreti che sono comparsi (mai i valori).
@@ -298,5 +393,38 @@ mod tests {
         let mut known = KnownSecrets::new();
         known.add_agent_env(&env);
         assert_eq!(known.obscure("vecchia nuova").text, "‹DB_PASSWORD› ‹db_password›");
+    }
+
+    #[test]
+    fn value_split_by_ansi_or_crlf_is_still_obscured() {
+        let s = secrets(&[("PWD", "finta-pass"), ("PEM", "riga1\r\nriga2")]);
+        let m = obscure("a \x1b[31mfinta\x1b[0m-pa\x1b]0;t\x07ss\x1b[0m b", &s);
+        assert_eq!(m.text, "a \x1b[31m‹PWD›\x1b[0m b");
+        assert_eq!(obscure("x riga1\nriga2 y", &s).text, "x ‹PEM› y");
+        assert_eq!(obscure("x riga1\r\nriga2 y", &s).text, "x ‹PEM› y");
+    }
+
+    #[test]
+    fn json_escaped_form_is_obscured() {
+        let s = secrets(&[("PWD", "fin\"ta\\x")]);
+        assert_eq!(obscure(r#"{"p":"fin\"ta\\x"}"#, &s).text, r#"{"p":"‹PWD›"}"#);
+    }
+
+    #[test]
+    fn obscuring_twice_changes_nothing_even_with_values_inside_labels() {
+        let s = secrets(&[("PW", "P")]);
+        let once = obscure("P e basta", &s);
+        assert_eq!(once.text, "‹PW› e basta");
+        assert_eq!(obscure(&once.text, &s), Masked { text: once.text.clone(), names: vec![] });
+    }
+
+    #[test]
+    fn pasted_ranges_follow_the_labels() {
+        let s = secrets(&[("NOME_LUNGO", "ab")]);
+        let text = "x ab y ab z";
+        let (m, p) = s.mask_pasted(text, &[0..1, 3..6, 7..text.len()]);
+        assert_eq!(m.text, "x ‹NOME_LUNGO› y ‹NOME_LUNGO› z");
+        let parts: Vec<&str> = p.iter().map(|r| &m.text[r.clone()]).collect();
+        assert_eq!(parts, ["x", "‹NOME_LUNGO› y", "‹NOME_LUNGO› z"]);
     }
 }

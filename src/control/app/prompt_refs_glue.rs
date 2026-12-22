@@ -114,7 +114,7 @@ impl RefAction {
     pub(super) fn choice(&self, k: usize) -> Option<RefAction> {
         match self {
             RefAction::Choose(mention, candidates) => Some(RefAction::Use(mention.clone(), candidates.get(k)?.clone())),
-            RefAction::Use(..) => None,
+            RefAction::Use(..) | RefAction::Nothing => None,
         }
     }
 }

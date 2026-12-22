@@ -48,6 +48,7 @@ mod prompt_cost_glue;
 mod prompt_draft_glue;
 mod prompt_queue_glue;
 mod prompt_refs_glue;
+mod prompt_secrets_glue;
 mod prompt_session_glue;
 mod selection;
 mod search;
