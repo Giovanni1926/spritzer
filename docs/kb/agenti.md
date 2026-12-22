@@ -19,6 +19,15 @@ consumo vedi [consumo.md](consumo.md).
   scelti nelle impostazioni con ascolto di prova; si possono limitare a quando la finestra non ha
   il focus.
 
+## Hook di Claude Code
+
+- Gli hook collegano lo stato di Claude Code a Spritzer (stato, attesa input, fine sessione).
+- Con gli hook collegati, quando scrivi nel pane un prompt che contiene un termine confermato
+  nell'indice della sessione, Claude Code riceve anche il termine con la sua destinazione (file,
+  simbolo, etichetta o tabella); i termini solo probabili non vengono aggiunti.
+- L'indice è per sessione, in `%LOCALAPPDATA%\spritzer\glossary\<id-sessione>.json`, e si svuota
+  con `/clear` o alla fine della sessione.
+
 ## Colonna Agenti
 
 - Colonna di destra con gli agenti dei terminali (e sotto la sezione git); il suo pulsante la

@@ -15,6 +15,11 @@
 //! handle standard e, se Claude Code lo avvia con `windowsHide`, senza console; l'eventuale
 //! sequenza si mescolerebbe comunque con il ridisegno di Ink.
 //!
+//! Su `UserPromptSubmit` l'hook fa anche da ponte per l'indice momentaneo dei termini
+//! (#172): se il prompt cita termini confermati nel file della sessione
+//! (`%LOCALAPPDATA%\spritzer\glossary\<session_id>.json`), stampa su stdout il JSON con
+//! `hookSpecificOutput.additionalContext`; i termini probabili non si usano mai.
+//!
 //! Senza spritzer (variabili assenti, finestra chiusa) il comando legge stdin, non stampa
 //! nulla ed esce con 0: Claude Code non se ne accorge.
 //!
@@ -23,10 +28,11 @@
 //! tolte allo scollegamento senza toccare il resto.
 
 use crate::boundary::cli::statusline::{backup, claude_settings_path, exe_command, read_settings, write_settings, LinkState};
+use crate::entity::prompt_glossary::{Glossary, context_text, match_prompt};
 use crate::entity::term::prompt::Signal;
 use serde_json::{Value, json};
-use std::io::Read;
-use std::path::Path;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use crate::boundary::platform::os;
 
@@ -117,6 +123,16 @@ pub fn run(arg: Option<&str>) {
     // Ogni evento porta `transcript_path`: lega la sessione al pane per la barra del contesto.
     crate::boundary::cli::statusline::record_pane_session(&v);
     let event = v["hook_event_name"].as_str().or(arg).unwrap_or_default();
+    // Indice momentaneo dei termini (#172): se il prompt cita termini confermati della
+    // sessione, l'hook aggiunge termine e destinazione come `additionalContext`.
+    if event == "UserPromptSubmit"
+        && let Some(ctx) = prompt_context(&v)
+    {
+        let out = context_output(&ctx);
+        let mut so = std::io::stdout().lock();
+        let _ = writeln!(so, "{out}");
+        let _ = so.flush();
+    }
     let Some(sig) = signal(event, &v) else { return };
     let env = |k| std::env::var(k).ok().and_then(|s| s.trim().parse::<u64>().ok());
     if let (Some(hwnd), Some(pane)) = (env(ENV_HWND), env(ENV_PANE)) {
@@ -126,6 +142,50 @@ pub fn run(arg: Option<&str>) {
 
 fn send(window: isize, pane: u32, sig: Signal) -> bool {
     os::send_to_window(window, encode(pane, sig).as_bytes())
+}
+
+// ---------- indice dei termini (#172) ----------
+
+/// `%LOCALAPPDATA%\spritzer\glossary`: un JSON per sessione di Claude Code. Lo scrive
+/// `prompt_glue.rs` (#171) e lo legge l'hook `UserPromptSubmit`.
+pub fn glossary_dir() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("spritzer").join("glossary"))
+}
+
+/// File dell'indice per `session_id` (stessa pulizia dei nomi della statusLine).
+pub fn glossary_file(dir: &Path, session_id: &str) -> PathBuf {
+    crate::boundary::cli::statusline::session_file(dir, session_id)
+}
+
+/// Testo `additionalContext` per un prompt dato il contenuto del file dell'indice.
+pub fn context_from_glossary(text: &str, prompt: &str) -> Option<String> {
+    let glossary = Glossary::from_json(text)?;
+    let matches = match_prompt(prompt, &glossary);
+    context_text(&matches)
+}
+
+/// Contesto per un evento `UserPromptSubmit`: legge l'indice della sessione indicata da
+/// `session_id` nel JSON dell'hook. File assente o illeggibile: nessun contesto.
+pub fn prompt_context(v: &Value) -> Option<String> {
+    let prompt = v["prompt"].as_str()?;
+    let session = v["session_id"].as_str()?.trim();
+    if session.is_empty() {
+        return None;
+    }
+    let path = glossary_file(&glossary_dir()?, session);
+    let text = std::fs::read_to_string(path).ok()?;
+    context_from_glossary(&text, prompt)
+}
+
+/// JSON di risposta dell'hook con `additionalContext` (formato stderr/stdout degli hook di
+/// Claude Code per `UserPromptSubmit`).
+pub fn context_output(context: &str) -> Value {
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": context,
+        }
+    })
 }
 
 // ---------- collegamento in settings.json ----------
@@ -344,6 +404,42 @@ mod tests {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(v, serde_json::from_str::<Value>(original).unwrap());
         assert_eq!(link_state(&p), LinkState::NotLinked);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn glossary_context_only_confirmed_terms() {
+        let index = r#"{
+            "version": 1,
+            "terms": [
+                { "term": "pannello del consumo", "status": "confirmed",
+                  "destinations": [{"kind":"file","target":"src/boundary/system/usage.rs"}] },
+                { "term": "consumo", "status": "probable",
+                  "destinations": [{"kind":"file","target":"src/boundary/ui/usage_panel.rs"}] }
+            ]
+        }"#;
+        let ctx = context_from_glossary(index, "sistema il pannello del consumo").unwrap();
+        assert!(ctx.contains("pannello del consumo"));
+        assert!(ctx.contains("src/boundary/system/usage.rs"));
+        // Il probabile non entra anche se menzionato.
+        assert!(!ctx.contains("usage_panel.rs"));
+        // Prompt senza termini confermati: nessun contesto.
+        assert_eq!(context_from_glossary(index, "aggiungi un test"), None);
+        assert_eq!(context_from_glossary(index, "parla del consumo"), None);
+        // Indice assente o rotto: nessun contesto, nessun errore.
+        assert_eq!(context_from_glossary("", "pannello del consumo"), None);
+    }
+
+    #[test]
+    fn glossary_output_and_session_file() {
+        let out = context_output("termine accanto al file");
+        assert_eq!(out["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit");
+        assert_eq!(out["hookSpecificOutput"]["additionalContext"], "termine accanto al file");
+
+        let d = tmp_dir("glossary");
+        let p = glossary_file(&d, "abc-123/../x");
+        assert_eq!(p.file_name().unwrap().to_str().unwrap(), "abc-123x.json");
+        assert_eq!(glossary_file(&d, "").file_name().unwrap().to_str().unwrap(), "unknown.json");
         let _ = std::fs::remove_dir_all(d);
     }
 
