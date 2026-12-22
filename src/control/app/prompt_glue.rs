@@ -1043,6 +1043,7 @@ mod tests {
             message: "motivo".into(),
             severity: NoteSeverity::Suggestion,
             action: None,
+            secondary_action: None,
             choices: Vec::new(),
         };
         let other = PromptNote { title: "Altra nota".into(), range: 8..14, ..lint_note.clone() };

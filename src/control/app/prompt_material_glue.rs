@@ -213,6 +213,7 @@ fn push_unique_note(out: &mut Vec<PromptNote>, title: String, message: String, s
         message,
         severity,
         action: None,
+        secondary_action: None,
         choices: Vec::new(),
         files: Vec::new(),
     });

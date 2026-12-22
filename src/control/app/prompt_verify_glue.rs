@@ -229,6 +229,7 @@ pub(super) fn refine(
         message,
         severity,
         action: apply,
+        secondary_action: None,
         choices: Vec::new(),
         files: Vec::new(),
     });
