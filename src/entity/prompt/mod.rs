@@ -6,6 +6,7 @@
 pub mod attachments;
 pub mod budget;
 pub mod claims;
+pub mod compare;
 pub mod compress;
 pub mod constraints;
 pub mod describe;
