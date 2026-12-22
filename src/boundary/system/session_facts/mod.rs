@@ -87,6 +87,11 @@ pub fn snapshot(pane_id: u64) -> Option<SessionFacts> {
     lock().snaps.get(&pane_id).cloned()
 }
 
+/// Ora dell'ultima risposta del pane, senza copiare tutti i fatti.
+pub fn last_response_at(pane_id: u64) -> Option<i64> {
+    lock().snaps.get(&pane_id)?.last_response_at
+}
+
 fn resolve_claude(target: &Target) -> Option<PathBuf> {
     match target.pid.and_then(session_transcript) {
         Some(PaneSession::Transcript(p)) => Some(p),
@@ -220,7 +225,14 @@ impl PaneReader {
             Some(Agent::Codex) => self.codex.facts().clone(),
             Some(Agent::Copilot) => self.copilot.facts().clone(),
             Some(Agent::OpenCode) => self.opencode.facts().clone(),
-            _ => self.claude.facts().clone(),
+            _ => {
+                let mut facts = self.claude.facts().clone();
+                if facts.context_tokens.is_some() {
+                    let session = self.path.as_deref().and_then(|p| p.file_stem()).and_then(|n| n.to_str());
+                    facts.autocompact_window = super::usage::claude_autocompact_window(self.claude.model(), session.unwrap_or_default());
+                }
+                facts
+            }
         }
     }
 }

@@ -55,6 +55,7 @@ use crate::boundary::ui::menu::{Menu, MenuItem};
 use diff::DiffView;
 use api_form::{Out as FormOut, Ui};
 use editor::{Btn, Editor, KeyOut, Mode};
+pub use editor::clipboard_set;
 use git_section::GitView;
 use sessions_section::{Hit as SessionHit, SessionsView};
 use crate::boundary::system::sessions::SessionInfo;
@@ -3942,6 +3943,17 @@ impl Explorer {
         self.each_prompt_editor_mut(|e| {
             if let Some(p) = e.prompt.as_deref_mut() {
                 changed |= p.set_destination(label.clone(), can_send);
+            }
+        });
+        changed
+    }
+
+    /// Scadenza della cache nella vista del prompt (testo, scaduta). True se è cambiata.
+    pub fn set_prompt_cache(&mut self, label: Option<(String, bool)>) -> bool {
+        let mut changed = false;
+        self.each_prompt_editor_mut(|e| {
+            if let Some(p) = e.prompt.as_deref_mut() {
+                changed |= p.set_cache(label.clone());
             }
         });
         changed

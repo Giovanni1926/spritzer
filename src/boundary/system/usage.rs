@@ -630,6 +630,20 @@ fn configured_autocompact() -> Option<u64> {
     v["autoCompactWindow"].as_u64()
 }
 
+/// Finestra di autocompact della sessione `session_id`: dalla statusLine, dalle impostazioni
+/// dell'utente, altrimenti la finestra del modello (400k per quelli da 1M).
+pub(crate) fn claude_autocompact_window(model: &str, session_id: &str) -> Option<u64> {
+    let from_statusline = || {
+        let dir = crate::boundary::cli::statusline::cc_dir()?;
+        let bytes = std::fs::read(crate::boundary::cli::statusline::session_file(&dir, session_id)).ok()?;
+        StatusLine::parse(&serde_json::from_slice::<Value>(&bytes).ok()?).autocompact_window()
+    };
+    from_statusline().or_else(configured_autocompact).or_else(|| {
+        let window = claude_price(model).map_or(200_000, |p| p.context);
+        Some(if window >= 1_000_000 { 400_000 } else { window })
+    })
+}
+
 /// File di memoria che Claude Code carica per `cwd`: CLAUDE.md utente, CLAUDE.md /
 /// CLAUDE.local.md / .claude/CLAUDE.md del cwd e delle cartelle superiori, MEMORY.md
 /// dell'auto-memory del progetto.

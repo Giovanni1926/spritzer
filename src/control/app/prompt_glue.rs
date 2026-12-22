@@ -22,7 +22,7 @@ use super::prompt_unsaved_glue::UnsavedState;
 use super::prompt_vars_glue::{self, PromptValues, PromptVarsState};
 use super::{App, MenuCtx};
 use crate::boundary::system::{index, session_facts};
-use crate::boundary::ui::explorer::{FIXED_TRANSFORM, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
+use crate::boundary::ui::explorer::{clipboard_set, FIXED_TRANSFORM, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 use crate::boundary::platform::window::PromptColors;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::console::{Console, ConsoleKind};
@@ -93,6 +93,8 @@ enum NoteDo {
     Reference(RefAction),
     /// «Salva e invia» sui file citati non salvati (#153).
     SaveAndSend,
+    /// «Copia» della nota di passaggio (testo già oscurato).
+    Copy(String),
 }
 
 impl App {
@@ -215,6 +217,7 @@ impl App {
             self.invalidate();
             self.dock_invalidate();
         }
+        self.prompt_cache_refresh(invalidate);
         changed
     }
 
@@ -368,6 +371,10 @@ impl App {
             &secrets,
             &values,
         );
+        if let Some((note, text)) = self.prompt_passage_analyzed() {
+            analysis.notes.insert(0, note);
+            actions.insert(0, NoteDo::Copy(text));
+        }
         if let Some(note) = unsaved_note {
             analysis.notes.insert(0, note);
             actions.insert(0, NoteDo::SaveAndSend);
@@ -446,6 +453,11 @@ impl App {
             }
             Some(NoteDo::Reference(a)) => self.prompt_ref_action(a, x, y),
             Some(NoteDo::SaveAndSend) => self.prompt_save_and_send(),
+            Some(NoteDo::Copy(text)) => {
+                clipboard_set(&text);
+                self.status_msg = tr("nota di passaggio copiata").to_string();
+                self.invalidate();
+            }
             Some(NoteDo::Nothing) | None => {}
         }
     }

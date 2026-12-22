@@ -6,23 +6,32 @@
 //! dall'ultimo messaggio `assistant` del thread principale.
 
 use super::super::usage::parse_rfc3339;
-use crate::entity::prompt::session::{Compaction, LineRange, SessionFacts, normalize_path, shell_reads};
+use crate::entity::prompt::session::{Compaction, LineRange, SessionFacts, commit_facts, normalize_path, shell_reads};
 use serde_json::Value;
+use std::collections::HashMap;
 
 /// Accumula i fatti di una sessione Claude Code dalle righe del suo transcript.
 #[derive(Clone, Debug, Default)]
 pub struct ClaudeReader {
     facts: SessionFacts,
     cwd: Option<String>,
+    /// Comandi di shell senza risultato: id dello strumento → (comando, in background).
+    pending: HashMap<String, (String, bool)>,
+    /// Modello dell'ultima risposta.
+    model: String,
 }
 
 impl ClaudeReader {
     pub fn new(cwd: Option<String>) -> Self {
-        Self { facts: SessionFacts::default(), cwd }
+        Self { facts: SessionFacts::default(), cwd, ..Self::default() }
     }
 
     pub fn facts(&self) -> &SessionFacts {
         &self.facts
+    }
+
+    pub fn model(&self) -> &str {
+        &self.model
     }
 
     /// Riga del transcript (JSONL). Le righe che non servono vengono scartate senza parse.
@@ -48,7 +57,36 @@ impl ClaudeReader {
                 });
             }
             "assistant" => self.feed_assistant(&v),
+            "user" => self.feed_results(&v),
             _ => {}
+        }
+    }
+
+    /// Risultati degli strumenti: esito dei comandi di shell e commit nella loro uscita.
+    fn feed_results(&mut self, v: &Value) {
+        let Some(items) = v["message"]["content"].as_array() else { return };
+        for it in items {
+            if it["type"] != "tool_result" {
+                continue;
+            }
+            let Some((command, background)) = it["tool_use_id"].as_str().and_then(|id| self.pending.remove(id)) else { continue };
+            let output = match it["content"].as_array() {
+                Some(blocks) => blocks.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n"),
+                None => it["content"].as_str().unwrap_or_default().to_string(),
+            };
+            let exit = if it["is_error"].as_bool() == Some(true) {
+                // Rifiutato dall'utente: il comando non è partito.
+                if output.contains("doesn't want to proceed") {
+                    continue;
+                }
+                output.strip_prefix("Exit code ").and_then(|r| r.split_whitespace().next()?.parse().ok())
+            } else {
+                (!background).then_some(0)
+            };
+            for c in commit_facts(&command, &output) {
+                self.facts.record_commit(c);
+            }
+            self.facts.record_command(&command, exit);
         }
     }
 
@@ -82,8 +120,12 @@ impl ClaudeReader {
                             self.facts.record_modified(normalize_path(self.cwd.as_deref(), raw));
                         }
                     }
-                    "Bash" => {
+                    "Bash" | "PowerShell" => {
                         let cmd = inp["command"].as_str().unwrap_or_default();
+                        if let Some(id) = it["id"].as_str().filter(|_| !cmd.is_empty()) {
+                            let background = inp["run_in_background"].as_bool() == Some(true);
+                            self.pending.insert(id.to_string(), (cmd.to_string(), background));
+                        }
                         for r in shell_reads(cmd) {
                             let path = normalize_path(self.cwd.as_deref(), &r.path);
                             self.facts.record_read(path, r.lines);
@@ -96,6 +138,9 @@ impl ClaudeReader {
         let model = v["message"]["model"].as_str().unwrap_or_default();
         if model.starts_with('<') {
             return;
+        }
+        if !model.is_empty() {
+            self.model = model.to_string();
         }
         if let Some(u) = v["message"]["usage"].as_object() {
             let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
@@ -184,6 +229,29 @@ mod tests {
         assert_eq!((c.before_tokens, c.after_tokens), (Some(100_000), Some(12_000)));
         assert_eq!(f.context_tokens, Some(5 + 200 + 90_000 + 120));
         assert_eq!(f.last_response_at, parse_rfc3339("2026-12-22T10:05:00.000Z"));
+    }
+
+    #[test]
+    fn commands_get_their_outcome_and_commits() {
+        let mut r = ClaudeReader::new(Some(CWD.into()));
+        let run = |r: &mut ClaudeReader, id: &str, input: &str, result: &str| {
+            r.feed_line(&format!(
+                r#"{{"type":"assistant","message":{{"model":"claude-opus-5-5","content":[{{"type":"tool_use","id":"{id}","name":"Bash","input":{input}}}]}}}}"#
+            ));
+            r.feed_line(&format!(
+                r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"{id}",{result}}}]}}}}"#
+            ));
+        };
+        run(&mut r, "a", r#"{"command":"cargo test sql::"}"#, r#""content":"Exit code 101\npanicked","is_error":true"#);
+        run(&mut r, "b", r#"{"command":"cargo test sql::"}"#, r#""content":"ok""#);
+        run(&mut r, "c", r#"{"command":"git commit -m x"}"#, r#""content":[{"type":"text","text":"[main 1a2b3c4] Fix"}]"#);
+        run(&mut r, "d", r#"{"command":"npm start","run_in_background":true}"#, r#""content":"running""#);
+        run(&mut r, "e", r#"{"command":"cargo build"}"#, r#""content":"The user doesn't want to proceed","is_error":true"#);
+        let got: Vec<_> = r.facts().commands.iter().map(|c| (c.command.as_str(), c.exit_code)).collect();
+        assert_eq!(got, [("cargo test sql::", Some(101)), ("cargo test sql::", Some(0)), ("git commit -m x", Some(0)), ("npm start", None)]);
+        assert_eq!(r.facts().commits.len(), 1);
+        assert_eq!(r.facts().commits[0].hash, "1a2b3c4");
+        assert_eq!(r.model(), "claude-opus-5-5");
     }
 
     #[test]
