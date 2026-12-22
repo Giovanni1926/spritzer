@@ -385,6 +385,29 @@
   transcript è stato cancellato la nota indica le sessioni, e senza nessun transcript non cita
   niente. I segreti noti compaiono con il nome al posto del valore.
 
+## Raggio d'azione e divisione del lavoro
+
+Prima dell'invio, mentre scrivi, per i simboli citati nel prompt (`paste_text`, `IndexRegistry`…)
+la finestra mostra chi li usa e quali test li coprono; i dati arrivano in sottofondo dall'indice
+del workspace senza fermare la scrittura:
+
+- i chiamanti sono raggruppati per file con il nome della funzione che li contiene (per esempio
+  `paste`, `forward_notes` e `forward_errors` in `keys.rs`, `drop_on_pane` in `drop_glue.rs` e
+  `on_browser_wake` in `app.rs`); un uso è considerato di test se sta in un file di test per
+  percorso (`tests/`, nomi `*_test.*` o `*.spec.*`) oppure dopo la riga `#[cfg(test)]` del file;
+- se nessun test usa il simbolo, la nota lo dice («nessun test usa …»).
+
+La dimensione del compito (file, aree dell'app, richieste attese) viene stimata dallo storico dei
+prompt simili; se lo storico non è disponibile la stima non compare e il resto delle note resta
+uguale.
+
+Se il prompt contiene richieste indipendenti che toccano file disgiunti (separate da frasi, punti
+e virgola, elenchi o «e»/«and» davanti a un altro comando), la nota propone di dividerle in
+workspace su worktree git (i workspace si creano dal menu `▾`); una richiesta di cui non si
+riconosce il file non conta. Il numero massimo di agenti paralleli si imposta con
+`max_parallel_agents` in `%APPDATA%\spritzer\config.toml` (predefinito 4). Se due richieste
+toccano lo stesso file la proposta di divisione non compare.
+
 ## Impostazioni e scorciatoie
 
 - Il pannello impostazioni nella finestra (ingranaggio) raccoglie le soglie: sessione nuova, cache,

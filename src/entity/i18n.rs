@@ -107,6 +107,10 @@ static EN: &[(&str, &str)] = &[
     // Tipo di compito e caselle mancanti (src/control/app/prompt_task_glue.rs).
     ("Compito ({})", "Task ({})"),
     ("Compito", "Task"),
+    // Raggio d'azione e divisione del lavoro (src/control/app/prompt_impact_glue.rs).
+    ("Raggio d'azione", "Blast radius"),
+    ("Dimensione del compito", "Task size"),
+    ("Divisione del lavoro", "Work split"),
     // Suggerimenti (src/control/app/hints_glue.rs).
     ("Lo stato di Claude non arriva. Clicca qui per controllare l'integrazione.", "Claude's status is not coming through. Click here to check the integration."),
     ("Guida", "Guide"),

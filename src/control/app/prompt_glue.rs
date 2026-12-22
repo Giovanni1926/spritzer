@@ -113,6 +113,8 @@ pub(super) struct PromptState {
     pub(super) describe: super::prompt_describe_glue::DescribeState,
     /// Vincoli del progetto in `.spritzer/constraints.json` (#167).
     pub(super) constraints: super::prompt_constraints_glue::ConstraintsState,
+    /// Raggio d'azione e divisione del lavoro (#168).
+    pub(super) impact: super::prompt_impact_glue::ImpactState,
 }
 
 /// Esito di [`App::prompt_send_to`].
@@ -192,6 +194,7 @@ impl App {
         }
         self.prompt.refs.forget_results();
         self.prompt.describe.forget();
+        self.prompt_impact_forget();
         self.prompt_analyze_now();
         self.prompt_sync_view_inner(true);
         self.relayout();
@@ -431,7 +434,8 @@ impl App {
             return;
         }
         let files = self.prompt_workspace_files();
-        let root = self.tabs.get(self.active).map(|t| std::path::PathBuf::from(&t.cwd)).unwrap_or_default();
+        let root_cwd = self.tabs.get(self.active).map(|t| t.cwd.clone()).unwrap_or_default();
+        let root = std::path::PathBuf::from(&root_cwd);
         let known = copy_provenance::known_blocks(&snap.text, &snap.pasted, &snap.copies, &root);
         let material = pipeline::material_known(&snap.text, &snap.pasted, &known);
         let mut found = self.prompt_references(&snap.text, &material, &files);
@@ -443,6 +447,7 @@ impl App {
         self.prompt_sql_references(&snap.text, &material, &secrets, &mut found);
         let values = self.prompt_vars_values(&snap.text);
         found.risk = self.prompt_risk_facts(&snap.text);
+        let impact_notes = self.prompt_impact_notes(&root_cwd, &snap.text, &material, &found);
         let session = self.prompt_session_context();
         let lint_ctx = session.lint(lang(), self.prompt_lint_disabled());
         let (mut analysis, mut actions) = analyze_prompt(
@@ -467,6 +472,12 @@ impl App {
         let mut constraint_notes = self.prompt_constraints_notes(&snap.text, &material, &files);
         mask_notes(&mut constraint_notes, &secrets);
         for note in constraint_notes {
+            analysis.notes.push(note);
+            actions.push(NoteDo::Nothing);
+        }
+        let mut impact_notes = impact_notes;
+        mask_notes(&mut impact_notes, &secrets);
+        for note in impact_notes {
             analysis.notes.push(note);
             actions.push(NoteDo::Nothing);
         }
@@ -512,6 +523,7 @@ impl App {
             | self.prompt_risk_arrived()
             | self.prompt_task_arrived()
             | self.prompt_constraints_arrived()
+            | self.prompt_impact_poll()
             | self.prompt_instructions_news();
         self.prompt_vars_watch();
         if waiting || self.prompt_cost_label(self.prompt.tokens_after) != self.prompt.cost_label {
@@ -603,6 +615,7 @@ impl App {
             // L'agente sta per cambiare i file: al prossimo prompt le righe si ricercano.
             self.prompt.refs.forget_results();
             self.prompt.describe.forget();
+            self.prompt_impact_forget();
         }
         self.prompt_sync_view_inner(true);
         self.invalidate();

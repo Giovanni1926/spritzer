@@ -245,6 +245,7 @@ impl App {
             }
             // Gli agenti stanno per cambiare i file: al prossimo prompt le righe si ricercano.
             self.prompt.refs.forget_results();
+            self.prompt_impact_forget();
         }
         self.prompt.multi.report = report_lines(&report);
         self.status_msg =
