@@ -48,6 +48,7 @@ mod tests {
             message: "«estate2024» non esiste".into(),
             severity: NoteSeverity::Info,
             action: Some("estate2024".into()),
+            secondary_action: None,
             choices: vec!["estate2024.rs:1".into()],
             files: Vec::new(),
         }];
@@ -67,6 +68,7 @@ mod tests {
             message: String::new(),
             severity: NoteSeverity::Info,
             action: None,
+            secondary_action: None,
             choices: Vec::new(),
             files: vec![Some(FileLink { label: "estate2024.rs".into(), spot: spot.clone() })],
         }];

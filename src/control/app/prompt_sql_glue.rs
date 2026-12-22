@@ -140,7 +140,7 @@ fn join_names(names: &[String], lang: Lang) -> String {
 }
 
 fn note(range: Range<usize>, title: &str, message: String, severity: NoteSeverity) -> PromptNote {
-    PromptNote { range, title: title.to_string(), message, severity, action: None, choices: Vec::new(), files: Vec::new() }
+    PromptNote { range, title: title.to_string(), message, severity, action: None, secondary_action: None, choices: Vec::new(), files: Vec::new() }
 }
 
 /// Riferimenti e note per `written` ([`written_only`]); `sources` in ordine di preferenza.

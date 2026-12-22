@@ -158,6 +158,7 @@ mod tests {
             message: "motivo".into(),
             severity: NoteSeverity::Info,
             action: None,
+            secondary_action: None,
             choices: Vec::new(),
             files: Vec::new(),
         }

@@ -134,6 +134,8 @@ enum NoteDo {
     SaveAndSend,
     /// «Copia» della nota di passaggio (testo già oscurato).
     Copy(String),
+    /// «Ignora» su una parola sconosciuta, solo in questo workspace (#188).
+    SpellIgnore(String),
 }
 
 impl App {
@@ -360,6 +362,14 @@ impl App {
                     self.prompt_analyze_now();
                 }
                 PromptOut::NoteAction(i, x, y) => self.prompt_note_action(i, None, x, y),
+                PromptOut::SpellAdd(word) => {
+                    let fresh = self.explorer.prompt_snapshot().is_some_and(|s| s.version == s.analyzed_version);
+                    if fresh {
+                        self.prompt_spell_add(&word);
+                    } else {
+                        self.prompt_analyze_now();
+                    }
+                }
                 PromptOut::NoteChoice(i, k) => self.prompt_note_action(i, Some(k), 0.0, 0.0),
                 PromptOut::DiscardDraft => self.prompt_draft_discard(),
                 PromptOut::OpenFile(spot) => self.prompt_open_spot(&spot),
@@ -456,6 +466,20 @@ impl App {
             &secrets,
             &values,
         );
+        // Controllo ortografico e grammaticale del «Prima» (#188).
+        let workspace = self.tabs.get(self.active).map(|t| t.settings.clone()).unwrap_or_default();
+        let mut spell_notes = super::prompt_spell_glue::notes(&self.config, &workspace, &snap.text);
+        mask_notes(&mut spell_notes, &secrets);
+        for note in spell_notes {
+            let action = if note.action.is_some() {
+                let word = snap.text.get(note.range.clone()).unwrap_or_default().to_string();
+                NoteDo::SpellIgnore(word)
+            } else {
+                NoteDo::Nothing
+            };
+            analysis.notes.push(note);
+            actions.push(action);
+        }
         self.prompt.lint_context = None;
         let mut task_notes = self.prompt_task_notes(&snap.text, &lint_ctx);
         self.prompt.lint_context = Some(session);
@@ -550,6 +574,7 @@ impl App {
                 self.status_msg = tr("nota di passaggio copiata").to_string();
                 self.invalidate();
             }
+            Some(NoteDo::SpellIgnore(word)) => self.prompt_spell_ignore(&word),
             Some(NoteDo::Nothing) | None => {}
         }
     }
@@ -745,6 +770,7 @@ fn analyze_prompt(
         rules.push(LintRef { range: n.range.clone(), title: n.title, rule: n.rule });
         notes.push(PromptNote {
             action: suggestion.as_ref().map(|_| fix::apply_label(ctx.lang).to_string()),
+            secondary_action: None,
             choices: Vec::new(),
             files: Vec::new(),
             range: n.range,

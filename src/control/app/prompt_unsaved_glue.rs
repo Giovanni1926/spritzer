@@ -50,6 +50,7 @@ impl App {
             message: note.message,
             severity: NoteSeverity::Warning,
             action: Some(note.action.to_string()),
+            secondary_action: None,
             choices: Vec::new(),
             files: Vec::new(),
         })
@@ -125,6 +126,7 @@ mod tests {
             message: String::new(),
             severity: NoteSeverity::Info,
             action: None,
+            secondary_action: None,
             choices: Vec::new(),
             files: vec![Some(FileLink { label: path.to_string(), spot })],
         }

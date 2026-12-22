@@ -613,6 +613,7 @@ pub(super) fn mention_note(range: Range<usize>, link: FileLink) -> PromptNote {
         message: String::new(),
         severity: NoteSeverity::Info,
         action: None,
+        secondary_action: None,
         choices: Vec::new(),
         files: vec![Some(link)],
     }
@@ -627,6 +628,7 @@ pub(super) fn note(n: Note, range: Range<usize>) -> (PromptNote, RefAction) {
                 message: fill("«{}» si trova in {} punti", &[&mention, &candidates.len().to_string()]),
                 severity: NoteSeverity::Suggestion,
                 action: Some(tr("Scegli").to_string()),
+                secondary_action: None,
                 choices: candidates.iter().map(Candidate::label).collect(),
                 files: candidates.iter().map(link).collect(),
             },
@@ -639,6 +641,7 @@ pub(super) fn note(n: Note, range: Range<usize>) -> (PromptNote, RefAction) {
                 message: fill("«{}» non esiste nel workspace", &[&mention]),
                 severity: NoteSeverity::Suggestion,
                 action: Some(tr("Usa").to_string()),
+                secondary_action: None,
                 choices: Vec::new(),
                 files: vec![link(&suggestion)],
             },
@@ -721,6 +724,7 @@ fn gone_note(
         message: fate.note(path),
         severity: NoteSeverity::Suggestion,
         action,
+        secondary_action: None,
         choices: Vec::new(),
     };
     let action = target.map_or(RefAction::Nothing, |p| RefAction::Use(path.to_string(), Candidate::file(p)));
@@ -735,6 +739,7 @@ fn not_found_note(path: &str, range: Range<usize>) -> (PromptNote, RefAction) {
         message: fill("«{}» non esiste nel workspace", &[path]),
         severity: NoteSeverity::Suggestion,
         action: None,
+        secondary_action: None,
         choices: Vec::new(),
     };
     (note, RefAction::Nothing)
