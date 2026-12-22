@@ -18,6 +18,7 @@ Ultimo aggiornamento: 2026-12-22
 | [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, lint con gravit├ö├Â┬úÔö£├é├ö├Â┬úÔö£├®├ö├Â┬╝Ôö£ÔòæÔö£├ÂÔö£├éÔö¼├║├ö├Â┬úÔö¼├¡ secondo il contesto, regole spente per workspace, tipo di compito, caselle mancanti, consegna su branch condiviso, perimetro dei refactor, storico dei prompt, sessione nuova, cache e nota di passaggio, percorsi rinominati o cancellati, vincoli del progetto in `.spritzer/constraints.json`, controllo dei file di istruzioni, indice momentaneo dei termini, materiale incollato, conflitti fra prompt e istruzioni |
 | [consumo.md](consumo.md) | pannello consumo, barra del consumo, piani e limiti, ripartizione del contesto |
 | [explorer.md](explorer.md) | albero dei file, operazioni sui file, trascinamento, appunti, git e worktree |
+| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, allegati e riferimenti dal workspace |
 | [editor.md](editor.md) | editor, tab dei file, vista divisa, finestre staccate, codifiche, formattazione, anteprima Markdown, immagini, diff |
 | [finestra-prompt.md](finestra-prompt.md) | file `.prompt.md` del workspace e finestra del prompt (Prima, Dopo, note) |
 | [ricerca.md](ricerca.md) | indice del workspace, Cerca file (doppio Shift), Cerca nei file, `Ctrl+click` su definizioni e usage, `Ctrl+F` |
