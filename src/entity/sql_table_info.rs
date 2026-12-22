@@ -975,7 +975,8 @@ impl TableCatalog {
             if after_table {
                 after_table = false;
                 if !STOPWORDS.contains(&low.as_str()) && low.chars().any(|c| c.is_alphabetic()) {
-                    merge_mention(&mut mentions, tok.clone(), Vec::new());
+                    let name = self.lookup_token(tok).map_or_else(|| tok.clone(), |id| self.mention_name(&id));
+                    merge_mention(&mut mentions, name, Vec::new());
                     continue;
                 }
             }
@@ -1022,6 +1023,57 @@ impl TableCatalog {
             }
         }
         mentions
+    }
+
+    /// Come [`mentions`](Self::mentions), con la posizione di ogni citazione. Una tabella che si
+    /// chiama come una parola comune (`user`, `order`, `file`) conta solo se è scritta come
+    /// tabella: dopo «tabella»/«table» (o `FROM`, `JOIN`, `INTO`, `UPDATE` maiuscoli), seguita da
+    /// «table», fra apici o backtick, con lo schema o con una sua colonna (`user.email`).
+    pub fn cited(&self, prompt: &str) -> Vec<CitedTable> {
+        let words = words(prompt);
+        let mut out = Vec::new();
+        for mention in self.mentions(prompt) {
+            let (schema, name) = split_qualified(&mention.table);
+            let known = self.find(schema.as_deref(), &name).map(|t| t.id.key());
+            let mut first: Option<std::ops::Range<usize>> = None;
+            let mut explicit: Option<std::ops::Range<usize>> = None;
+            for (i, &(at, word)) in words.iter().enumerate() {
+                let same = |w: &str| match &known {
+                    Some(key) => self.lookup_token(w).is_some_and(|id| id.key() == *key),
+                    None => w.eq_ignore_ascii_case(&mention.table),
+                };
+                let whole = same(word);
+                let column = !whole
+                    && word.rsplit_once('.').is_some_and(|(table, column)| {
+                        same(table)
+                            && self
+                                .find(schema.as_deref(), &name)
+                                .is_some_and(|t| t.columns.iter().any(|c| c.name.eq_ignore_ascii_case(column)))
+                    });
+                if !whole && !column && !word.rsplit_once('.').is_some_and(|(table, _)| same(table)) {
+                    continue;
+                }
+                let span = at..at + word.len();
+                first.get_or_insert_with(|| span.clone());
+                let before = i.checked_sub(1).map(|k| words[k].1).unwrap_or_default();
+                let after = words.get(i + 1).map(|w| w.1).unwrap_or_default();
+                let marked = matches!(before.to_ascii_lowercase().as_str(), "tabella" | "tabelle" | "table" | "tables")
+                    || matches!(before, "FROM" | "JOIN" | "INTO" | "UPDATE")
+                    || matches!(after.to_ascii_lowercase().as_str(), "table" | "tables")
+                    || prompt[..at].ends_with(['`', '"', '['])
+                    || (whole && word.contains('.'))
+                    || column;
+                if marked {
+                    explicit.get_or_insert(span);
+                }
+            }
+            let common = COMMON_WORDS.contains(&name.to_ascii_lowercase().as_str());
+            let span = if common { explicit } else { explicit.or(first) };
+            if let Some(span) = span {
+                out.push(CitedTable { mention, span });
+            }
+        }
+        out
     }
 
     fn mention_name(&self, id: &TableId) -> String {
@@ -1404,7 +1456,52 @@ const STOPWORDS: &[&str] = &[
     "allo", "alla", "ai", "agli", "alle", "da", "dal", "dallo", "dalla", "dai", "dagli", "dalle", "in", "nel", "nello", "nella",
     "nei", "negli", "nelle", "su", "sul", "sullo", "sulla", "sui", "sugli", "sulle", "per", "con", "tra", "fra", "e", "ed", "o",
     "od", "che", "non", "esiste", "inesistente", "manca", "sono", "è", "the", "a", "an", "of", "to", "in", "on", "and", "or",
+    // «una tabella nuova», «la tabella HTML»: non sono nomi.
+    "nuova", "nuovo", "nuove", "temporanea", "vuota", "esistente", "chiamata", "html", "markdown", "new", "temporary", "temp",
+    "empty", "called", "named", "with", "for", "that", "which", "where", "from", "is", "are", "or",
 ];
+
+/// Parole comuni che in un prompt quasi mai nominano una tabella anche se ce n'è una con quel
+/// nome: valgono solo se scritte come tabella (vedi [`TableCatalog::cited`]).
+const COMMON_WORDS: &[&str] = &[
+    "user", "users", "order", "orders", "file", "files", "log", "logs", "type", "types", "name", "names", "data", "dati",
+    "value", "values", "key", "keys", "group", "groups", "table", "test", "tests", "error", "errors", "errore", "errori",
+    "event", "events", "message", "messages", "code", "page", "item", "items", "list", "config", "settings", "status", "state",
+    "date", "time", "text", "number", "session", "sessions", "task", "tasks", "project", "option", "options", "version",
+    "path", "line", "lines", "link", "links", "check", "result", "results", "field", "row", "column", "role", "roles",
+    "token", "tokens", "action", "change", "changes", "model", "view", "query", "index", "report", "job", "jobs", "nome",
+    "tipo", "valore",
+];
+
+/// Parola del testo con i suoi byte.
+fn words(text: &str) -> Vec<(usize, &str)> {
+    let is_word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '.');
+    let mut out = Vec::new();
+    let mut start = None;
+    for (i, c) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
+        match (is_word(c), start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                let raw = &text[s..i];
+                let lead = raw.len() - raw.trim_start_matches('.').len();
+                let word = raw.trim_matches('.');
+                if !word.is_empty() {
+                    out.push((s + lead, word));
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Tabella citata nel testo, con i byte della parola che la nomina.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CitedTable {
+    pub mention: SqlMention,
+    pub span: std::ops::Range<usize>,
+}
 
 fn is_i_vowel(c: char) -> bool {
     matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u')
@@ -1872,6 +1969,30 @@ mod tests {
         let refs = bare.prompt_refs_from_text("il prodotto dei clienti", &sqlite_ro());
         assert_eq!(refs.tables.len(), 2);
         assert_no_path(&refs);
+    }
+
+    #[test]
+    fn cited_tables_carry_the_position_of_the_word() {
+        let c = sample_catalog();
+        let text = "quanti clienti hanno comprato il prodotto Caffè?";
+        let got: Vec<&str> = c.cited(text).iter().map(|t| &text[t.span.clone()]).collect();
+        assert_eq!(got, ["clienti", "prodotto"]);
+    }
+
+    #[test]
+    fn common_words_need_to_be_written_as_tables() {
+        let c = TableCatalog::new(
+            "main",
+            vec![ct("main", "user", &["id", "email"], vec![]), ct("main", "file", &["id"], vec![]), ct("main", "clienti", &["id"], vec![])],
+        );
+        assert!(c.cited("leggi il file e avvisa lo user").is_empty());
+        for text in ["la tabella user", "the user table", "`user`", "SELECT * FROM user", "main.user", "user.email"] {
+            assert_eq!(c.cited(text).len(), 1, "{text}");
+        }
+        let got = c.cited("i clienti nel file");
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].mention.table, "main.clienti");
+        assert!(c.cited("crea una tabella nuova").is_empty());
     }
 
     #[test]

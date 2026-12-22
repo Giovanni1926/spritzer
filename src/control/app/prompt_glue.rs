@@ -5,7 +5,7 @@
 //! La vista e il testo del «Prima» stanno in `crate::boundary::ui::explorer::prompt_view`; qui
 //! sta l'orchestrazione. Il «Dopo» e le riduzioni vengono da `entity::prompt::pipeline`, le note
 //! dal lint (#148) con «Applica» per le correzioni meccaniche (#189). Riferimenti risolti in
-//! `prompt_refs_glue.rs`, bozza in `prompt_draft_glue.rs`, costo e limiti in `prompt_cost_glue.rs`,
+//! `prompt_refs_glue.rs`, tabelle SQL citate in `prompt_sql_glue.rs`, bozza in `prompt_draft_glue.rs`, costo e limiti in `prompt_cost_glue.rs`,
 //! suggerimento di una sessione nuova in `prompt_session_glue.rs`, note dallo storico dei prompt in
 //! `prompt_history_glue.rs`, variabili `{{…}}` in `prompt_vars_glue.rs`, file citati non salvati in
 //! `prompt_unsaved_glue.rs`.
@@ -18,6 +18,7 @@ use super::prompt_history_glue::HistoryState;
 use super::prompt_preview_glue::PreviewCache;
 use super::prompt_refs_glue::{Found, RefAction, RefsState};
 use super::prompt_secrets_glue::mask_notes;
+use super::prompt_sql_glue::PromptSqlState;
 use super::prompt_session_glue::SessionNoteState;
 use super::prompt_unsaved_glue::UnsavedState;
 use super::prompt_vars_glue::{self, PromptValues, PromptVarsState};
@@ -81,6 +82,8 @@ pub(super) struct PromptState {
     pub(super) previews: PreviewCache,
     pub(super) past: HistoryState,
     pub(super) vars: PromptVarsState,
+    /// Tabelle SQL citate (#156).
+    pub(super) sql: PromptSqlState,
     /// Allegati (#182).
     pub(super) attach: PromptAttachState,
 }
@@ -359,12 +362,13 @@ impl App {
         let root = self.tabs.get(self.active).map(|t| std::path::PathBuf::from(&t.cwd)).unwrap_or_default();
         let known = copy_provenance::known_blocks(&snap.text, &snap.pasted, &snap.copies, &root);
         let material = pipeline::material_known(&snap.text, &snap.pasted, &known);
-        let found = self.prompt_references(&snap.text, &material, &files);
+        let mut found = self.prompt_references(&snap.text, &material, &files);
         let session_note = self.prompt_session_analyzed(&snap.text, &material, &files, &found);
         let unsaved_note = self.prompt_unsaved_analyzed(&found);
         // I valori dei segreti vivono solo per la durata di questa analisi.
         let empty = snap.text.is_empty() && self.prompt.attach.list.is_empty();
         let secrets = if empty { KnownSecrets::new() } else { self.prompt_known_secrets() };
+        self.prompt_sql_references(&snap.text, &material, &secrets, &mut found);
         let values = self.prompt_vars_values(&snap.text);
         let (mut analysis, mut actions) = analyze_prompt(
             &snap.text,
