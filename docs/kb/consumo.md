@@ -30,3 +30,15 @@ il pane non esegue un agente. Si mostra o nasconde dalle impostazioni.
 ## Ripartizione del contesto
 
 Come `/context` di Claude Code: system prompt, tool, MCP, memoria, messaggi e spazio libero.
+
+## Budget di costo del prompt
+
+- Limiti per workspace, nella moneta dell'agente, salvati in `layout.json` (`budget.max_prompt` e
+  `budget.max_session` del workspace): costo massimo di un singolo prompt e di una sessione.
+- Prima dell'invio il costo stimato del prompt si confronta con i limiti (per la sessione si
+  somma a quanto già speso): sotto i limiti si invia, sopra si avvisa e si blocca salvo
+  «Invia comunque» confermato. Uguale al limite passa.
+- Senza stima disponibile non si blocca nulla. Il contatore della sessione si aggiorna dopo ogni
+  invio riuscito e torna a zero con una nuova sessione.
+- Non c'è ancora un'impostazione nell'interfaccia per questi limiti: si modificano in
+  `layout.json`.
