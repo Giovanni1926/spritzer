@@ -524,6 +524,12 @@ impl App {
         self.prompt_terms_choose(&mention, c);
         self.prompt_analyze_now();
     }
+
+    /// Dimentica la scelta fra candidati per `mention` (per «Ripristina»): la nota «Quale file
+    /// intendi?» torna a comparire e la scelta si riapre.
+    pub(super) fn prompt_ref_forget_choice(&mut self, mention: &str) {
+        self.prompt_terms_forget_choice(mention);
+    }
 }
 
 fn labels(refs: &[Reference]) -> String {

@@ -13,6 +13,7 @@
 //! fra destinazioni in `prompt_compare_glue.rs`.
 
 use super::copy_provenance;
+use super::prompt_applied_glue::{AppliedKind, AppliedNote, NoteMenuAction, applied_matches_note, common_prefix_len};
 use super::prompt_attach_glue::{self, PromptAttachState};
 use super::prompt_claims_glue::{ClaimNote, CorrectionRef};
 use super::prompt_compare_glue::{COMPARE_MENU_ID, CompareState};
@@ -26,6 +27,7 @@ use super::prompt_preview_glue::PreviewCache;
 use super::prompt_risk_glue;
 use super::prompt_verify_glue;
 use super::prompt_refs_glue::{Found, RefAction, RefsState};
+use crate::entity::prompt::resolve::Candidate;
 use super::prompt_secrets_glue::mask_notes;
 use super::prompt_sql_glue::PromptSqlState;
 use super::prompt_session_glue::SessionNoteState;
@@ -83,10 +85,14 @@ pub(super) struct PromptState {
     pub(super) undone: Vec<usize>,
     /// Pulsanti delle note mostrate, nello stesso ordine.
     actions: Vec<NoteDo>,
-    /// Lista di controllo «fatto/ignorato» delle note del lint (#190).
+    /// Note ignorate del prompt corrente e ricordo del workspace per quelle del lint (#190, #208).
     pub(super) checklist: NotesChecklist,
-    /// Nota della checklist per ogni nota di `analysis.notes` (`None` se non è del lint).
+    /// Nota della checklist per ogni nota di `analysis.notes` (`None` per le note applicate).
     checklist_notes: Vec<Option<ChecklistNote>>,
+    /// Per ogni nota della checklist: se il suo ignoramento si ricorda nel workspace (solo lint).
+    checklist_remember: Vec<bool>,
+    /// Note applicate (correzioni, scelte, correzioni aggiunte) da mostrare in «Fatte e ignorate».
+    applied: Vec<AppliedNote>,
     /// Token del «Dopo» mostrato e testo del costo: se il costo cambia si ridisegna.
     pub(super) tokens_after: u64,
     pub(super) cost_label: Option<String>,
@@ -173,8 +179,6 @@ pub(super) enum NoteDo {
     SaveAndSend,
     /// «Copia» della nota di passaggio (testo già oscurato).
     Copy(String),
-    /// «Ignora» su una parola sconosciuta, solo in questo workspace (#188).
-    SpellIgnore(String),
     /// «Aggiungi la correzione» di un'affermazione smentita.
     ClaimCorrection(CorrectionRef),
     /// «Dividi in workspace…»: apre il menu della proposta di divisione del lavoro (#168).
@@ -422,10 +426,8 @@ impl App {
             HeaderAction::Copy => self.explorer.prompt_snapshot().is_some_and(|s| !s.after.is_empty()),
             HeaderAction::DiscardDraft => self.explorer.prompt_snapshot().is_some_and(|s| !s.text.trim().is_empty()),
             HeaderAction::SaveFile | HeaderAction::CloseFile => self.prompt.file.is_some(),
-            HeaderAction::SplitSteps
-            | HeaderAction::Library
-            | HeaderAction::Stats
-            | HeaderAction::InsertChecklist => true,
+            HeaderAction::InsertChecklist => self.explorer.prompt_has_open_notes(),
+            HeaderAction::SplitSteps | HeaderAction::Library | HeaderAction::Stats => true,
         };
         if !enabled {
             item = item.disabled();
@@ -514,7 +516,9 @@ impl App {
                     }
                 }
                 PromptOut::NoteChoice(i, k) => self.prompt_note_action(i, Some(k), 0.0, 0.0),
+                PromptOut::NoteMenu(i, x, y) => self.prompt_note_menu(i, x, y),
                 PromptOut::ToggleNoteCheck(i) => self.prompt_checklist_toggle(i),
+                PromptOut::RestoreApplied(i, x, y) => self.prompt_restore_applied(i, x, y),
                 PromptOut::InsertChecklist => self.prompt_checklist_insert(),
                 PromptOut::DiscardDraft => self.prompt_draft_discard(),
                 PromptOut::OpenFile(spot) => self.prompt_open_spot(&spot),
@@ -633,14 +637,8 @@ impl App {
         let mut spell_notes = super::prompt_spell_glue::notes(&self.config, &workspace, &snap.text);
         mask_notes(&mut spell_notes, &secrets);
         for note in spell_notes {
-            let action = if note.action.is_some() {
-                let word = snap.text.get(note.range.clone()).unwrap_or_default().to_string();
-                NoteDo::SpellIgnore(word)
-            } else {
-                NoteDo::Nothing
-            };
             analysis.notes.push(note);
-            actions.push(action);
+            actions.push(NoteDo::Nothing);
         }
         let material_lang = lint_ctx.lang;
         self.prompt.lint_context = None;
@@ -821,22 +819,64 @@ impl App {
         }
         match pick_action(&self.prompt.actions, i, choice, fresh) {
             Some(NoteDo::Fix(s)) => {
+                let mut before = snap.text.get(s.range.clone()).unwrap_or_default().to_string();
+                let mut after = s.replacement.clone();
+                let mut range = s.range.start..s.range.start + after.len();
+                // Una cancellazione non lascia testo da confrontare: si ancora a un carattere
+                // vicino, così «Ripristina» sparisce se anche quello cambia.
+                if after.is_empty() && !snap.text.is_empty() {
+                    if range.end < snap.text.len() {
+                        let end = range.end + snap.text[range.end..].chars().next().map_or(0, char::len_utf8);
+                        let neighbor = snap.text[range.end..end].to_string();
+                        before.push_str(&neighbor);
+                        after = neighbor;
+                        range.end = end;
+                    } else if range.start > 0 {
+                        let prev = snap.text[..range.start].chars().next_back().unwrap_or(' ');
+                        let start = range.start - prev.len_utf8();
+                        let neighbor = snap.text[start..range.start].to_string();
+                        before = format!("{neighbor}{before}");
+                        after = neighbor;
+                        range.start = start;
+                    }
+                }
+                let note = self.explorer.prompt_note(i);
                 let mut text = snap.text;
                 text.replace_range(s.range, &s.replacement);
                 if self.explorer.edit_prompt_text(snap.console, &text) {
+                    if let Some(mut n) = note {
+                        n.range = range.clone();
+                        self.prompt_record_applied_text(n, range, before, after);
+                    }
                     self.explorer.prompt_review_mark_advance(snap.console, i);
                     self.prompt_analyze_now();
                 }
             }
             Some(NoteDo::Verify(command)) => {
                 let next = apply_verify_proposal(&snap.text, &command, lang());
+                let prefix = common_prefix_len(&snap.text, &next);
+                let range = prefix..next.len();
+                let before = snap.text[prefix..].to_string();
+                let after = next[prefix..].to_string();
+                let note = self.explorer.prompt_note(i);
                 if self.explorer.edit_prompt_text(snap.console, &next) {
+                    if let Some(mut n) = note {
+                        n.range = range.clone();
+                        self.prompt_record_applied_text(n, range, before, after);
+                    }
                     self.explorer.prompt_review_mark_advance(snap.console, i);
                     self.prompt_analyze_now();
                 }
             }
             Some(NoteDo::Reference(a)) => {
-                if matches!(a, RefAction::Use(..)) {
+                if let RefAction::Use(mention, c) = &a {
+                    let candidates = match self.prompt.actions.get(i) {
+                        Some(NoteDo::Reference(RefAction::Choose(_, all))) => all.clone(),
+                        _ => vec![c.clone()],
+                    };
+                    if let Some(note) = self.explorer.prompt_note(i) {
+                        self.prompt_record_applied_choice(note, mention.clone(), candidates);
+                    }
                     self.explorer.prompt_review_mark_advance(snap.console, i);
                 }
                 self.prompt_ref_action(a, x, y, Some(i));
@@ -847,8 +887,10 @@ impl App {
                 self.status_msg = tr("nota di passaggio copiata").to_string();
                 self.invalidate();
             }
-            Some(NoteDo::SpellIgnore(word)) => self.prompt_spell_ignore(&word),
             Some(NoteDo::ClaimCorrection(c)) => {
+                if let Some(note) = self.explorer.prompt_note(i) {
+                    self.prompt_record_applied_correction(note, c.clone());
+                }
                 self.prompt.claims.add_correction(c);
                 self.prompt_analyze_now();
             }
@@ -857,29 +899,179 @@ impl App {
         }
     }
 
-    /// Mette nella vista e nello stato le caselle «fatto/ignorato» delle note del lint: il ricordo
-    /// del workspace si rilegge dalle sue impostazioni, poi si riapplica alle note equivalenti.
+    /// Aggiunge (o sostituisce) una nota applicata che ha modificato il testo intervallo
+    /// `range` (che ora contiene `after`, prima conteneva `before`).
+    fn prompt_record_applied_text(
+        &mut self,
+        note: PromptNote,
+        range: std::ops::Range<usize>,
+        before: String,
+        after: String,
+    ) {
+        self.prompt.applied.retain(|a| !matches!(&a.kind, AppliedKind::Text { range: r, .. } if *r == range));
+        self.prompt.applied.push(AppliedNote { note, kind: AppliedKind::Text { range, before, after } });
+    }
+
+    /// Aggiunge una nota applicata per una scelta fra candidati.
+    pub(super) fn prompt_record_applied_choice(&mut self, note: PromptNote, mention: String, candidates: Vec<Candidate>) {
+        self.prompt.applied.retain(|a| {
+            !matches!(&a.kind, AppliedKind::Choice { mention: m, .. } if *m == mention && a.note.range == note.range)
+        });
+        self.prompt.applied.push(AppliedNote { note, kind: AppliedKind::Choice { mention, candidates } });
+    }
+
+    /// Aggiunge una nota applicata per «Aggiungi la correzione».
+    fn prompt_record_applied_correction(&mut self, note: PromptNote, correction: CorrectionRef) {
+        self.prompt
+            .applied
+            .retain(|a| !matches!(&a.kind, AppliedKind::Correction(c) if c.range == correction.range && c.text == correction.text));
+        self.prompt.applied.push(AppliedNote { note, kind: AppliedKind::Correction(correction) });
+    }
+
+    /// Apre il menu «⋯» della nota aperta `i` («Spegni regola», «Aggiungi al dizionario»).
+    pub(super) fn prompt_note_menu(&mut self, i: usize, x: f32, y: f32) {
+        let Some(note) = self.explorer.prompt_note(i) else { return };
+        let mut actions = Vec::new();
+        if let Some(rule) = self.explorer.prompt_note_rule(i) {
+            actions.push(NoteMenuAction::MuteRule(rule));
+        }
+        if note.family == Family::ParolaSconosciuta
+            && note.secondary_action.is_some()
+            && let Some(snap) = self.explorer.prompt_snapshot()
+        {
+            let word = snap.text.get(note.range.clone()).unwrap_or_default().to_string();
+            if !word.is_empty() {
+                actions.push(NoteMenuAction::SpellAdd(word));
+            }
+        }
+        if actions.is_empty() {
+            return;
+        }
+        let items: Vec<MenuItem> = actions
+            .iter()
+            .enumerate()
+            .map(|(k, a)| {
+                let label = match a {
+                    NoteMenuAction::MuteRule(_) => tr("Spegni regola"),
+                    NoteMenuAction::SpellAdd(_) => tr("Aggiungi al dizionario"),
+                };
+                MenuItem::new(k as u32 + 1, label)
+            })
+            .collect();
+        self.open_menu(Menu { items }, MenuCtx::PromptNote(actions), x, y);
+    }
+
+    /// «Ripristina» di una nota applicata: toglie la correzione dal testo, dimentica la scelta (e
+    /// riapre il menu dei candidati) o toglie la correzione aggiunta.
+    pub(super) fn prompt_restore_applied(&mut self, i: usize, x: f32, y: f32) {
+        if let Some(snap) = self.explorer.prompt_snapshot()
+            && snap.version != snap.analyzed_version
+        {
+            self.prompt_analyze_now();
+        }
+        let Some(note) = self.explorer.prompt_note(i) else { return };
+        let Some(pos) = self.prompt.applied.iter().position(|a| applied_matches_note(a, &note)) else { return };
+        let AppliedNote { note: original, kind } = self.prompt.applied.remove(pos);
+        match kind {
+            AppliedKind::Text { range, before, .. } => {
+                let Some(snap) = self.explorer.prompt_snapshot() else { return };
+                let mut text = snap.text;
+                if text.get(range.clone()).is_none() {
+                    return;
+                }
+                text.replace_range(range, &before);
+                if self.explorer.edit_prompt_text(snap.console, &text) {
+                    self.prompt_analyze_now();
+                }
+            }
+            AppliedKind::Choice { mention, candidates } => {
+                self.prompt_ref_forget_choice(&mention);
+                self.prompt_analyze_now();
+                if candidates.len() > 1 {
+                    let idx = self
+                        .explorer
+                        .prompt_notes()
+                        .iter()
+                        .position(|n| n.range == original.range && n.title == original.title);
+                    if let Some(idx) = idx {
+                        self.prompt_ref_action(RefAction::Choose(mention, candidates), x, y, Some(idx));
+                    }
+                }
+            }
+            AppliedKind::Correction(c) => {
+                self.prompt.claims.remove_correction(&c);
+                self.prompt_analyze_now();
+            }
+        }
+        self.invalidate();
+        self.dock_invalidate();
+    }
+
+    /// Mette nella vista e nello stato «Ignora»/«Ripristina» di ogni nota: applica i ricordi del
+    /// workspace alle note del lint, lascia solo per il prompt corrente le altre note e aggiunge
+    /// in coda le note applicate ancora valide.
     fn prompt_checklist_apply(&mut self, analysis: &mut PromptAnalysis, text: &str) {
         let remembered = self.tabs.get(self.active).map(|t| t.settings.prompt_notes_ignored.clone()).unwrap_or_default();
         self.prompt.checklist.set_remembered(remembered);
+        // Una correzione nel testo resta ripristinabile solo finché il testo scritto è identico.
+        self.prompt.applied.retain(|a| match &a.kind {
+            AppliedKind::Text { range, after, .. } => text.get(range.clone()) == Some(after.as_str()),
+            _ => true,
+        });
         let entries = checklist_entries(analysis, text);
-        let notes: Vec<ChecklistNote> = entries.iter().map(|(_, n)| n.clone()).collect();
-        self.prompt.checklist.sync(&notes);
-        let mut checks = vec![NoteCheck::None; analysis.notes.len()];
-        self.prompt.checklist_notes = vec![None; analysis.notes.len()];
-        for (i, note) in entries {
-            if let Some(slot) = self.prompt.checklist_notes.get_mut(i) {
+        let lint_notes: Vec<ChecklistNote> =
+            entries.iter().filter(|(_, _, remember)| *remember).map(|(_, n, _)| n.clone()).collect();
+        self.prompt.checklist.sync(&lint_notes);
+        let len = analysis.notes.len();
+        let mut checks = vec![NoteCheck::Unchecked; len];
+        let mut notes = vec![None; len];
+        let mut remember = vec![false; len];
+        for (i, note, rem) in entries {
+            if let Some(slot) = notes.get_mut(i) {
                 *slot = Some(note.clone());
             }
+            if let Some(slot) = remember.get_mut(i) {
+                *slot = rem;
+            }
             if let Some(slot) = checks.get_mut(i) {
-                *slot = if self.prompt.checklist.is_checked(&note) { NoteCheck::Checked } else { NoteCheck::Unchecked };
+                *slot = if self.prompt.checklist.is_ignored(&note) { NoteCheck::Checked } else { NoteCheck::Unchecked };
+            }
+        }
+        let mut used = vec![false; len];
+        for applied in self.prompt.applied.clone() {
+            if let Some(pos) =
+                (0..analysis.notes.len()).find(|&j| !used[j] && applied_matches_note(&applied, &analysis.notes[j]))
+            {
+                used[pos] = true;
+                checks[pos] = NoteCheck::Applied;
+                notes[pos] = None;
+                remember[pos] = false;
+                if let Some(n) = analysis.notes.get_mut(pos) {
+                    n.action = None;
+                    n.secondary_action = None;
+                    n.choices.clear();
+                }
+            } else {
+                let mut n = applied.note.clone();
+                if let AppliedKind::Text { range, .. } = &applied.kind {
+                    n.range = range.clone();
+                }
+                n.action = None;
+                n.secondary_action = None;
+                n.choices.clear();
+                analysis.notes.push(n);
+                checks.push(NoteCheck::Applied);
+                notes.push(None);
+                remember.push(false);
             }
         }
         analysis.checks = checks;
+        self.prompt.checklist_notes = notes;
+        self.prompt.checklist_remember = remember;
     }
 
-    /// Casella «fatto/ignorato» della nota `i`: aggiorna la spunta, la ricorda (o la dimentica)
-    /// nelle impostazioni del workspace e ridisegna le note.
+    /// «Ignora»/«Ripristina» della nota `i`: aggiorna lo stato, ricorda (o dimentica) la nota del
+    /// lint nelle impostazioni del workspace e ridisegna le note.
     pub(super) fn prompt_checklist_toggle(&mut self, i: usize) {
         if let Some(snap) = self.explorer.prompt_snapshot()
             && snap.version != snap.analyzed_version
@@ -887,17 +1079,34 @@ impl App {
             self.prompt_analyze_now();
         }
         let Some(note) = self.prompt.checklist_notes.get(i).and_then(|n| n.clone()) else { return };
-        let checked = self.prompt.checklist.toggle(&note);
-        let changed = self.tabs.get_mut(self.active).is_some_and(|t| t.settings.set_prompt_note_ignored(note.key(), checked));
+        let remember = self.prompt.checklist_remember.get(i).copied().unwrap_or(false);
+        let ignoring = !self.prompt.checklist.is_ignored(&note);
+        let mut changed = false;
+        if ignoring {
+            self.prompt.checklist.ignore(&note, remember);
+            if remember {
+                changed = self.tabs.get_mut(self.active).is_some_and(|t| t.settings.set_prompt_note_ignored(note.key(), true));
+            }
+        } else {
+            self.prompt.checklist.restore(&note, remember);
+            if remember {
+                changed = self.tabs.get_mut(self.active).is_some_and(|t| t.settings.set_prompt_note_ignored(note.key(), false));
+            }
+        }
         if changed {
             self.save();
+        }
+        if ignoring
+            && let Some(snap) = self.explorer.prompt_snapshot()
+        {
+            self.explorer.prompt_review_mark_advance(snap.console, i);
         }
         self.prompt_analyze_now();
         self.invalidate();
         self.dock_invalidate();
     }
 
-    /// «Inserisci come checklist nel testo»: aggiunge al «Prima» i punti non spuntati come elenco
+    /// «Inserisci come checklist nel testo»: aggiunge al «Prima» le note ancora aperte come elenco
     /// Markdown `- [ ]`, in un solo passo di annulla, e rifà l'analisi.
     pub(super) fn prompt_checklist_insert(&mut self) {
         if let Some(snap) = self.explorer.prompt_snapshot()
@@ -965,8 +1174,9 @@ impl App {
             if self.prompt.file.is_none() {
                 self.prompt_draft_sent(&before);
             }
-            // Nuovo invio: cadono le spunte del prompt corrente, il ricordo del workspace resta.
+            // Nuovo invio: cadono le note ignorate del prompt corrente, il ricordo del workspace resta.
             self.prompt.checklist.reset_for_new_send();
+            self.prompt.applied.clear();
             self.prompt_analyze_now();
             // L'agente sta per cambiare i file: al prossimo prompt le righe si ricercano.
             self.prompt.refs.forget_results();
@@ -1138,20 +1348,27 @@ pub(super) fn apply_verify_proposal(text: &str, command: &str, lang: crate::enti
     crate::entity::prompt::verify::with_apply(text, command, lang)
 }
 
-/// Dati della lista di controllo per le note del lint: per ogni indice di `analysis.notes` che
-/// viene dal lint, la regola stabile e l'estratto segnalato nel testo (#190).
-fn checklist_entries(analysis: &PromptAnalysis, text: &str) -> Vec<(usize, ChecklistNote)> {
+/// Dati della lista di controllo per ogni nota di `analysis.notes`: la regola stabile (del lint,
+/// se c'è), l'estratto segnalato nel testo e se il ricordo nel workspace vale (solo lint, #208).
+fn checklist_entries(analysis: &PromptAnalysis, text: &str) -> Vec<(usize, ChecklistNote, bool)> {
     (0..analysis.notes.len())
         .filter_map(|i| {
             let note = analysis.notes.get(i)?;
-            let rule = analysis.rules.iter().find(|r| r.range == note.range && r.title == note.title)?.rule;
+            if analysis.note_check(i).is_applied() {
+                return None;
+            }
+            let lint = analysis.rules.iter().find(|r| r.range == note.range && r.title == note.title);
+            let (rule, remember) = match lint {
+                Some(r) => (r.rule.id().to_string(), true),
+                None => (format!("{:?}", note.family), false),
+            };
             let (start, end) = (note.range.start.min(text.len()), note.range.end.min(text.len()));
             let excerpt = if start < end && text.is_char_boundary(start) && text.is_char_boundary(end) {
                 &text[start..end]
             } else {
                 ""
             };
-            Some((i, ChecklistNote::new(rule.id(), note.title.clone(), excerpt)))
+            Some((i, ChecklistNote::new(rule, note.title.clone(), excerpt), remember))
         })
         .collect()
 }
@@ -1365,10 +1582,46 @@ mod tests {
             ..Default::default()
         };
         let entries = checklist_entries(&analysis, text);
-        assert_eq!(entries.len(), 1);
+        assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].0, 0);
         assert_eq!(entries[0].1.key(), crate::entity::prompt::notes_checklist::NoteKey::new("enfasi", "sistema"));
         assert_eq!(entries[0].1.checklist_item(), "Verbi vaghi: «sistema»");
+        assert!(entries[0].2, "la nota del lint si ricorda nel workspace");
+        // La nota non del lint entra nella checklist ma si ignora solo per il prompt corrente.
+        assert_eq!(entries[1].0, 1);
+        assert_eq!(entries[1].1.checklist_item(), "Altra nota: «SUBITO»");
+        assert!(!entries[1].2);
+    }
+
+    #[test]
+    fn applied_text_matches_only_while_the_written_text_is_identical() {
+        let note = PromptNote {
+            files: Vec::new(),
+            range: 0..6,
+            title: "Enfasi".into(),
+            message: "motivo".into(),
+            severity: NoteSeverity::Suggestion,
+            family: Family::Enfasi,
+            action: None,
+            secondary_action: None,
+            choices: Vec::new(),
+        };
+        let applied = AppliedNote {
+            note: note.clone(),
+            kind: AppliedKind::Text { range: 0..6, before: "SUBITO".into(), after: "subito".into() },
+        };
+        let mut shown = note.clone();
+        shown.range = 0..6;
+        assert!(applied_matches_note(&applied, &shown));
+        shown.range = 1..7;
+        assert!(!applied_matches_note(&applied, &shown));
+    }
+
+    #[test]
+    fn common_prefix_stays_on_char_boundaries() {
+        assert_eq!(common_prefix_len("caffè", "caffè\nverifica"), "caffè".len());
+        assert_eq!(common_prefix_len("ciao", "ciao mondo"), 4);
+        assert_eq!(common_prefix_len("abc", "xbc"), 0);
     }
 
     #[test]

@@ -2487,6 +2487,9 @@ static EN: &[(&str, &str)] = &[
     ("Mostra un altro", "Show one more"),
     ("Mostra altri {}", "Show {} more"),
     ("Ripristina", "Restore"),
+    ("Ripristina la nota", "Restore the note"),
+    ("Ignora la nota", "Ignore the note"),
+    ("Aggiunge al testo le note ancora aperte", "Adds the open notes to the text"),
     ("(tolto)", "(removed)"),
 ];
 

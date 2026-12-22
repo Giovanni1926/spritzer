@@ -855,6 +855,13 @@ impl Glossary {
         }
     }
 
+    /// Dimentica il termine `term` nella sessione (per annullare una scelta).
+    pub fn forget_term(&mut self, session: &str, term: &str) {
+        if let Some(sess) = self.sessions.get_mut(session) {
+            sess.terms.remove(&normalize(term));
+        }
+    }
+
     /// Svuota la sessione (per `/clear` o perché la sessione è finita).
     pub fn clear_session(&mut self, session: &str) {
         self.sessions.remove(session);

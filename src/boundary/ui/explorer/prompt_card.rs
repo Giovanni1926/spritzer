@@ -759,6 +759,28 @@ impl Explorer {
         self.editor.as_mut()?.prompt.as_deref_mut()
     }
 
+    /// Copia della nota `i` dell'analisi mostrata (per azioni e «Ripristina»).
+    pub fn prompt_note(&mut self, i: usize) -> Option<PromptNote> {
+        self.prompt_view_mut()?.analysis.notes.get(i).cloned()
+    }
+
+    /// Copia delle note dell'analisi mostrata.
+    pub fn prompt_notes(&mut self) -> Vec<PromptNote> {
+        self.prompt_view_mut().map(|p| p.analysis.notes.clone()).unwrap_or_default()
+    }
+
+    /// Regola del lint di una nota mostrata, per il menu «⋯» della nota.
+    pub fn prompt_note_rule(&mut self, i: usize) -> Option<RuleId> {
+        let p = self.prompt_view_mut()?;
+        let note = p.analysis.notes.get(i)?;
+        lint_rule(&p.analysis, note)
+    }
+
+    /// Ci sono note ancora aperte (per abilitare «Inserisci i consigli come checklist»).
+    pub fn prompt_has_open_notes(&mut self) -> bool {
+        self.prompt_view_mut().is_some_and(|p| p.analysis.remaining_checks() > 0)
+    }
+
     fn prompt_card(&self) -> Option<&Card> {
         Some(&self.editor.as_ref()?.prompt.as_deref()?.card)
     }

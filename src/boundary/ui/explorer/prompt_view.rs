@@ -65,27 +65,49 @@ impl NoteSeverity {
     }
 }
 
-/// Stato della casella «fatto/ignorato» di una nota del lint (#190).
+/// Stato di una nota rispetto a «Ignora» / «Ripristina» (#190, #208).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NoteCheck {
-    /// La nota non è del lint e non ha la casella.
+    /// Nota aperta (anche note senza stato esplicito, trattate come aperte).
     #[default]
     None,
-    /// Nota del lint ancora da rivedere.
+    /// Nota ancora da rivedere.
     Unchecked,
-    /// Nota del lint segnata come fatta o ignorata: resta in grigio fuori dal conteggio.
+    /// Nota ignorata: perde il segno, esce dal conteggio e sta in «Fatte e ignorate».
     Checked,
+    /// Nota applicata (correzione o scelta): sta in «Fatte e ignorate» con «Ripristina».
+    Applied,
 }
 
 impl NoteCheck {
-    /// La nota ha la casella «fatto/ignorato».
-    pub fn is_checkable(self) -> bool {
-        !matches!(self, NoteCheck::None)
+    /// La nota è ignorata dall'utente.
+    pub fn is_ignored(self) -> bool {
+        matches!(self, NoteCheck::Checked)
     }
 
-    /// La casella è spuntata.
+    /// La nota è stata applicata (correzione o scelta).
+    pub fn is_applied(self) -> bool {
+        matches!(self, NoteCheck::Applied)
+    }
+
+    /// La nota è chiusa in «Fatte e ignorate» (ignorata o applicata).
+    pub fn is_done(self) -> bool {
+        matches!(self, NoteCheck::Checked | NoteCheck::Applied)
+    }
+
+    /// La nota è ancora aperta.
+    pub fn is_open(self) -> bool {
+        !self.is_done()
+    }
+
+    /// Ogni nota ha «Ignora» (o «Ripristina»).
+    pub fn is_checkable(self) -> bool {
+        true
+    }
+
+    /// Alias storico di [`is_done`](Self::is_done).
     pub fn is_checked(self) -> bool {
-        matches!(self, NoteCheck::Checked)
+        self.is_done()
     }
 }
 
@@ -160,38 +182,37 @@ pub struct PromptAnalysis {
     pub cost: Option<String>,
     /// Note di `notes` che vengono dal lint: la loro scheda offre «Spegni regola».
     pub rules: Vec<LintRef>,
-    /// Stato della casella «fatto/ignorato» di ogni nota di `notes`, nello stesso ordine;
-    /// `NoteCheck::None` per le note che non vengono dal lint (#190).
+    /// Stato di «Ignora» / «Ripristina» di ogni nota di `notes`, nello stesso ordine (#190, #208).
     pub checks: Vec<NoteCheck>,
 }
 
 impl PromptAnalysis {
-    /// Stato della casella della nota `i`; `None` se la nota non ha una casella.
+    /// Stato della nota `i`; una nota senza stato esplicito è aperta.
     pub fn note_check(&self, i: usize) -> NoteCheck {
         self.checks.get(i).copied().unwrap_or_default()
     }
 
-    /// La nota `i` è del lint e ha la casella «fatto/ignorato».
+    /// Ogni nota ha «Ignora» (o «Ripristina»).
     pub fn has_checks(&self) -> bool {
-        self.checks.iter().any(|c| c.is_checkable())
+        !self.notes.is_empty()
     }
 
-    /// Note del lint non ancora spuntate: le spuntate restano visibili ma fuori dal conteggio.
+    /// Note ancora aperte (non ignorate e non applicate).
     pub fn remaining_checks(&self) -> usize {
-        self.checks.iter().filter(|c| **c == NoteCheck::Unchecked).count()
+        (0..self.notes.len()).filter(|&i| self.note_check(i).is_open()).count()
     }
 
-    /// Note del lint segnate come fatte o ignorate.
+    /// Note chiuse in «Fatte e ignorate» (ignorate o applicate).
     pub fn checked_checks(&self) -> usize {
-        self.checks.iter().filter(|c| c.is_checked()).count()
+        (0..self.notes.len()).filter(|&i| self.note_check(i).is_done()).count()
     }
 
-    /// Cose da decidere ancora aperte (gruppo «Da decidere» escluso ciò che è già spuntato).
+    /// Cose da decidere ancora aperte (gruppo «Da decidere» escluso ciò che è già chiuso).
     pub fn decide_count(&self) -> usize {
         self.notes
             .iter()
             .enumerate()
-            .filter(|(i, n)| n.review_meta().group() == Group::Decide && !self.note_check(*i).is_checked())
+            .filter(|(i, n)| n.review_meta().group() == Group::Decide && !self.note_check(*i).is_done())
             .count()
     }
 
@@ -200,7 +221,7 @@ impl PromptAnalysis {
         self.notes
             .iter()
             .enumerate()
-            .find(|(i, n)| n.review_meta().group() == Group::Decide && !self.note_check(*i).is_checked())
+            .find(|(i, n)| n.review_meta().group() == Group::Decide && !self.note_check(*i).is_done())
             .map(|(i, _)| i)
     }
 
@@ -257,9 +278,14 @@ pub enum PromptOut {
     CloseFile,
     /// «Spegni regola» sulla scheda di una nota del lint.
     MuteRule(RuleId),
-    /// Casella «fatto/ignorato» della nota `i` (indice in [`PromptAnalysis::notes`]).
+    /// Menu «⋯» della nota aperta `i`, ancorato in (x, y) DIP: «Spegni regola» e, per
+    /// l'ortografia, «Aggiungi al dizionario».
+    NoteMenu(usize, f32, f32),
+    /// «Ignora»/«Ripristina» della nota `i` (indice in [`PromptAnalysis::notes`]).
     ToggleNoteCheck(usize),
-    /// «Inserisci come checklist nel testo»: aggiunge al «Prima» i punti non spuntati.
+    /// «Ripristina» di una nota applicata `i`, con l'angolo per riaprire un'eventuale scelta.
+    RestoreApplied(usize, f32, f32),
+    /// «Inserisci come checklist nel testo»: aggiunge al «Prima» i punti ancora aperti.
     InsertChecklist,
     /// «×» su un allegato (#182).
     RemoveAttachment(usize),
@@ -332,9 +358,8 @@ enum Hit {
     /// Click sulla riga (o sul nome) di una modifica: porta al suo blocco nel «Dopo».
     TransformBlock(usize),
     Note(usize),
-    NoteSecondary(usize),
+    NoteMenu(usize),
     NoteCheck(usize),
-    InsertChecklist,
     Attachment(usize),
     AttachNotes,
     Library(LibHit),
@@ -794,13 +819,14 @@ impl PromptView {
                     }
                 }
                 Hit::Note(i) => outs.push(PromptOut::NoteAction(i, r.x, r.y + r.h)),
-                Hit::NoteSecondary(i) => {
-                    if let Some(word) = self.note_word(i) {
-                        outs.push(PromptOut::SpellAdd(word));
+                Hit::NoteMenu(i) => outs.push(PromptOut::NoteMenu(i, r.x, r.y + r.h)),
+                Hit::NoteCheck(i) => {
+                    if self.analysis.note_check(i).is_applied() {
+                        outs.push(PromptOut::RestoreApplied(i, r.x, r.y + r.h));
+                    } else {
+                        outs.push(PromptOut::ToggleNoteCheck(i));
                     }
                 }
-                Hit::NoteCheck(i) => outs.push(PromptOut::ToggleNoteCheck(i)),
-                Hit::InsertChecklist => outs.push(PromptOut::InsertChecklist),
                 Hit::Discard => outs.push(PromptOut::DiscardDraft),
                 Hit::SaveFile => outs.push(PromptOut::SaveFile),
                 Hit::CloseFile => outs.push(PromptOut::CloseFile),
@@ -961,15 +987,15 @@ impl PromptView {
             Hit::TransformBlock(_) => "Porta al blocco",
             Hit::Attachment(_) => "Rimuovi l'allegato",
             Hit::AttachNotes => "Chiudi le note",
-            Hit::NoteCheck(_) => "Segna come fatto o ignorato",
-            Hit::InsertChecklist => "Aggiunge al testo i punti non spuntati",
+            Hit::NoteCheck(i) if self.analysis.note_check(*i).is_done() => "Ripristina la nota",
+            Hit::NoteCheck(_) => "Ignora la nota",
             Hit::Library(LibHit::Toggle) => "Salva e riusa i prompt di questo workspace",
             Hit::SplitSteps => "Trasforma l'elenco numerato del «Dopo» in una sequenza di micro-prompt",
             Hit::ActionMenu => "Altre azioni del prompt",
             Hit::Stats(StatsHit::Toggle) => "Statistiche dei prompt scritti a mano",
             Hit::Settings => "Impostazioni della finestra del prompt",
             Hit::Note(_)
-            | Hit::NoteSecondary(_)
+            | Hit::NoteMenu(_)
             | Hit::Library(_)
             | Hit::Stats(_)
             | Hit::Tab(_)
@@ -1668,18 +1694,26 @@ mod tests {
     }
 
     #[test]
-    fn checklist_counts_only_unchecked_lint_notes() {
+    fn checklist_counts_open_and_done_notes_and_applied_are_done() {
         let a = PromptAnalysis {
-            checks: vec![NoteCheck::Unchecked, NoteCheck::Checked, NoteCheck::None, NoteCheck::Unchecked],
+            notes: vec![
+                decide_note("a", 0),
+                decide_note("b", 4),
+                decide_note("c", 8),
+                decide_note("d", 12),
+            ],
+            checks: vec![NoteCheck::Unchecked, NoteCheck::Checked, NoteCheck::Applied, NoteCheck::None],
             ..Default::default()
         };
         assert!(a.has_checks());
-        assert_eq!(a.remaining_checks(), 2);
-        assert_eq!(a.checked_checks(), 1);
+        assert_eq!(a.remaining_checks(), 2, "Unchecked e None sono aperte");
+        assert_eq!(a.checked_checks(), 2, "ignorata e applicata sono chiuse");
         assert_eq!(a.note_check(1), NoteCheck::Checked);
-        assert!(a.note_check(1).is_checked());
-        assert_eq!(a.note_check(2), NoteCheck::None);
+        assert!(a.note_check(1).is_done() && a.note_check(1).is_ignored());
+        assert_eq!(a.note_check(2), NoteCheck::Applied);
+        assert!(a.note_check(2).is_applied() && a.note_check(2).is_done());
         assert_eq!(a.note_check(99), NoteCheck::None);
+        assert!(a.note_check(99).is_open());
         let empty = PromptAnalysis::default();
         assert!(!empty.has_checks());
         assert_eq!(empty.remaining_checks(), 0);
@@ -1689,11 +1723,24 @@ mod tests {
     #[test]
     fn checklist_checkbox_and_insert_return_actions() {
         let mut pv = PromptView::new();
-        pv.hits.push((Hit::NoteCheck(2), Rect::new(0.0, 0.0, 20.0, 20.0)));
-        pv.hits.push((Hit::InsertChecklist, Rect::new(30.0, 0.0, 100.0, 20.0)));
-        assert_eq!(pv.click(5.0, 5.0), PromptClick::Handled(vec![PromptOut::ToggleNoteCheck(2)]));
-        assert_eq!(pv.click(35.0, 5.0), PromptClick::Handled(vec![PromptOut::InsertChecklist]));
+        pv.analysis.notes = vec![decide_note("a", 0), decide_note("b", 4), decide_note("c", 8)];
+        pv.analysis.checks = vec![NoteCheck::Unchecked, NoteCheck::Unchecked, NoteCheck::Applied];
+        pv.hits.push((Hit::NoteCheck(0), Rect::new(0.0, 0.0, 20.0, 20.0)));
+        assert_eq!(pv.click(5.0, 5.0), PromptClick::Handled(vec![PromptOut::ToggleNoteCheck(0)]));
+        pv.hits.push((Hit::NoteCheck(2), Rect::new(0.0, 40.0, 20.0, 20.0)));
+        assert_eq!(pv.click(5.0, 45.0), PromptClick::Handled(vec![PromptOut::RestoreApplied(2, 0.0, 60.0)]));
+        assert_eq!(pv.header_action(HeaderAction::InsertChecklist), vec![PromptOut::InsertChecklist]);
         assert!(pv.tooltip_at(5.0, 5.0).is_some());
+    }
+
+    #[test]
+    fn note_menu_hit_returns_note_menu_action() {
+        let mut pv = PromptView::new();
+        pv.hits.push((Hit::NoteMenu(1), Rect::new(0.0, 0.0, 28.0, 24.0)));
+        assert_eq!(
+            pv.click(10.0, 10.0),
+            PromptClick::Handled(vec![PromptOut::NoteMenu(1, 0.0, 24.0)])
+        );
     }
 
     fn decide_note(title: &str, start: usize) -> PromptNote {
@@ -1927,8 +1974,12 @@ mod tests {
         v.set_file(Some(FileTag { name: "a.prompt.md".into(), dirty: true, conflict: false }));
         assert_eq!(v.header_action(HeaderAction::SaveFile), vec![PromptOut::SaveFile]);
         assert_eq!(v.header_action(HeaderAction::CloseFile), vec![PromptOut::CloseFile]);
+        v.analysis.notes = vec![decide_note("a", 0)];
         v.analysis.checks = vec![NoteCheck::Unchecked];
         assert_eq!(v.header_action(HeaderAction::InsertChecklist), vec![PromptOut::InsertChecklist]);
+        // Tutte ignorate: la voce non fa niente.
+        v.analysis.checks = vec![NoteCheck::Checked];
+        assert_eq!(v.header_action(HeaderAction::InsertChecklist), Vec::<PromptOut>::new());
     }
 
     #[test]

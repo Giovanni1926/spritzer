@@ -1,5 +1,6 @@
 //! Segni delle note nel «Prima» del Prompt Cleaner (#205): forma e colore per gruppo, contorno
-//! della nota aperta, simboli nel margine sinistro e blocchi incollati.
+//! della nota aperta, simboli nel margine sinistro e blocchi incollati. Le note ignorate o
+//! applicate perdono il segno (#208).
 //!
 //! I colori vengono da [`crate::entity::style::MarkTone`], già corretti per il contrasto.
 //! Qui si calcolano i pezzi di schermo (anche a cavallo di più righe per il testo andato a capo)
@@ -93,7 +94,7 @@ pub(super) fn note_marks(view: &PromptView) -> Vec<(usize, MarkKind)> {
         .iter()
         .enumerate()
         .filter_map(|(i, n)| {
-            let ignored = view.analysis.note_check(i).is_checked();
+            let ignored = view.analysis.note_check(i).is_done();
             let sev = match n.severity {
                 super::NoteSeverity::Info => Severity::Info,
                 super::NoteSeverity::Suggestion => Severity::Suggestion,
