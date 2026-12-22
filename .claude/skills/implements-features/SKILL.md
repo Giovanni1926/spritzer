@@ -103,8 +103,10 @@ OpenCode e Claude Opus in Claude Code; quello di una easy/medium sempre il subag
      sovraccarica.
      I branch si staccano da `main`: un branch per issue (`feature/<numero>-<nome>`), così ogni
      issue si può mergiare su `main` da sola quando la review passa. Se usi worktree separati,
-     creali da `main` in `..\spritzer-worktree\<nome>` (fuori dal repo), con un `CARGO_TARGET_DIR`
-     diverso per ognuno, e riporta i file a fine riga LF.
+     creali da `main` in `..\spritzer-worktree\<nome>` (fuori dal repo), e riporta i file
+     a fine riga LF. Prima lancia una volta `.\scripts\build-base.ps1` (base comune delle
+     dipendenze); ogni agente carica `. .\dev.ps1` dal proprio worktree prima di usare cargo, che
+     gli dà una `CARGO_TARGET_DIR` sua copiata dalla base e 3 job.
    - **Sequenziale**: feature che toccano gli stessi file o dipendono l'una dall'altra → una alla
      volta (sempre con il subagente della difficoltà, mai implementando direttamente nel contesto
      principale).

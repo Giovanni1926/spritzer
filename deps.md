@@ -84,5 +84,6 @@ serve il Visual C++ Redistributable. Richiede Windows 10 1809+ (ConPTY) con Dire
 .\scripts\package.ps1  # asset di una release in dist\ (test, build, avvisi, zip, SHA256SUMS.txt)
 .\run.ps1          # build release + avvio
 .\run.ps1 -Debug   # build debug + avvio
+.\scripts\build-base.ps1  # base comune delle dipendenze, copiata nei worktree nuovi
 . .\dev.ps1        # solo ambiente (PATH, Zig, CARGO_TARGET_DIR=C:\dev\target\<worktree>, fuori da OneDrive)
 ```
