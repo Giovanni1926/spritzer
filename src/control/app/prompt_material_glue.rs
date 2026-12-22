@@ -357,7 +357,7 @@ mod tests {
     use std::net::TcpListener;
 
     fn after_with_undone(text: &str, pasted: &[Range<usize>], undone: &[usize]) -> pipeline::Output {
-        pipeline::run(text, pasted, undone, &[], &[], &KnownSecrets::new())
+        pipeline::run(text, pasted, undone, &[], &[], &KnownSecrets::new(), 0)
     }
 
     #[test]

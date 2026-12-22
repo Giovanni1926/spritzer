@@ -685,6 +685,7 @@ impl App {
             found,
             &secrets,
             &values,
+            self.config.prompt_reduce_min_tokens,
         );
         // Controllo ortografico e grammaticale del «Prima» (#188).
         let mut spell_notes = self.prompt_spell_notes(&snap.text, &material);
@@ -742,7 +743,8 @@ impl App {
             analysis.notes.push(note);
             actions.push(item.split.map_or(NoteDo::Nothing, NoteDo::Split));
         }
-        prompt_attach_glue::append(&mut analysis, &self.prompt.attach.list, &self.prompt.undone, &files, &secrets);
+        let min_tokens = self.config.prompt_reduce_min_tokens;
+        prompt_attach_glue::append(&mut analysis, &self.prompt.attach.list, &self.prompt.undone, &files, &secrets, min_tokens);
         if let Some((note, text)) = self.prompt_passage_analyzed() {
             analysis.notes.insert(0, note);
             actions.insert(0, NoteDo::Copy(text));
@@ -1504,11 +1506,12 @@ pub(super) fn analyze_prompt(
     found: Found,
     secrets: &KnownSecrets,
     values: &PromptValues,
+    min_tokens: u64,
 ) -> (PromptAnalysis, Vec<NoteDo>) {
     let refs: &[emit::Reference] = &found.references;
     let material = pipeline::material_known(text, pasted, known);
     let applied = prompt_vars_glue::apply(text, pasted, known, &material, values, ctx.lang, secrets);
-    let out = pipeline::run_known(&applied.text, &applied.pasted, &applied.known, undone, files, refs, secrets);
+    let out = pipeline::run_known(&applied.text, &applied.pasted, &applied.known, undone, files, refs, secrets, min_tokens);
     // Il «Prima» pesa quanto il testo scritto, con le variabili ancora da espandere.
     let tokens_before = pipeline::tokens_before(text, pasted, known, undone);
     let mut actions: Vec<NoteDo> = applied.notes.iter().map(|_| NoteDo::Nothing).collect();
@@ -1613,7 +1616,7 @@ mod tests {
 
     #[test]
     fn empty_prompt_has_no_tokens_or_notes() {
-        let a = analyze_prompt("", &[], &[], &[], &[], &lint::Context::new(), Found::default(), &KnownSecrets::new(), &PromptValues::default()).0;
+        let a = analyze_prompt("", &[], &[], &[], &[], &lint::Context::new(), Found::default(), &KnownSecrets::new(), &PromptValues::default(), 0).0;
         assert_eq!(a.tokens_before, 0);
         assert_eq!(a.tokens_after, 0);
         assert!(a.after.is_empty());
@@ -1625,8 +1628,8 @@ mod tests {
     fn notes_come_from_written_text_only() {
         let text = "sistema tutto SUBITO\nERROR: ASSOLUTAMENTE FALLITO";
         let ctx = lint::Context::new();
-        let all = analyze_prompt(text, &[], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new(), &PromptValues::default()).0;
-        let written = analyze_prompt(text, &[21..text.len()], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new(), &PromptValues::default()).0;
+        let all = analyze_prompt(text, &[], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new(), &PromptValues::default(), 0).0;
+        let written = analyze_prompt(text, &[21..text.len()], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new(), &PromptValues::default(), 0).0;
         assert!(!written.notes.is_empty());
         assert!(written.notes.iter().all(|n| n.range.end <= 21), "{:?}", written.notes);
         assert!(all.notes.len() >= written.notes.len());
@@ -1636,7 +1639,7 @@ mod tests {
     #[test]
     fn mechanical_rules_offer_apply() {
         let ctx = lint::Context::new();
-        let (a, actions) = analyze_prompt("Se possibile aggiungi un test in src/a.rs", &[], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new(), &PromptValues::default());
+        let (a, actions) = analyze_prompt("Se possibile aggiungi un test in src/a.rs", &[], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new(), &PromptValues::default(), 0);
         let i = a.notes.iter().position(|n| n.action.as_deref() == Some("Applica")).expect("una nota con Applica");
         assert_eq!(a.notes.len(), actions.len());
         assert!(matches!(actions[i], NoteDo::Fix(_)));
@@ -1709,7 +1712,7 @@ mod tests {
         let ctx = lint::Context { first_prompt: true, ..lint::Context::new() };
         let text = "sistemalo";
         let has = |a: &PromptAnalysis| a.notes.iter().any(|n| n.title == lint::RuleId::RiferimentiNonRisolti.title(ctx.lang));
-        assert!(has(&analyze_prompt(text, &[], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new(), &PromptValues::default()).0));
+        assert!(has(&analyze_prompt(text, &[], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new(), &PromptValues::default(), 0).0));
         let found = Found {
             mentions: Vec::new(),
             references: vec![emit::Reference::quote("sistemalo", "src/a.rs")],
@@ -1719,7 +1722,7 @@ mod tests {
             risk: Default::default(),
             verify: None,
         };
-        let (a, _) = analyze_prompt(text, &[], &[], &[], &[], &ctx, found, &KnownSecrets::new(), &PromptValues::default());
+        let (a, _) = analyze_prompt(text, &[], &[], &[], &[], &ctx, found, &KnownSecrets::new(), &PromptValues::default(), 0);
         assert!(!has(&a));
         assert!(a.after.contains("src/a.rs"), "{}", a.after);
     }
@@ -1833,7 +1836,7 @@ mod tests {
         let mut secrets = KnownSecrets::new();
         secrets.push("DB_PASSWORD", "estate2024");
         let text = "password=estate2024";
-        let a = analyze_prompt(text, &[0..text.len()], &[], &[], &[], &lint::Context::new(), Found::default(), &secrets, &PromptValues::default()).0;
+        let a = analyze_prompt(text, &[0..text.len()], &[], &[], &[], &lint::Context::new(), Found::default(), &secrets, &PromptValues::default(), 0).0;
         assert!(a.after.contains("password=‹DB_PASSWORD›"), "{}", a.after);
         assert_eq!(a.transforms[0].id, FIXED_TRANSFORM);
         assert!(a.transforms[0].label.ends_with("DB_PASSWORD"));
@@ -1855,6 +1858,7 @@ mod tests {
                 Found::default(),
                 &KnownSecrets::new(),
                 &PromptValues::default(),
+                0,
             )
         };
         let (analysis, actions) = run();

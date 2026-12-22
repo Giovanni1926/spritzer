@@ -1,6 +1,6 @@
 //! Riduzioni reversibili del materiale incollato, per tipo di blocco (I-03).
 //!
-//! Ogni modulo (`ansi`, `drain`, `trace`, `json`, `grid`, `secret`) trasforma il testo del suo
+//! Ogni modulo (`ansi`, `whitespace`, `drain`, `trace`, `json`, `grid`, `secret`) trasforma il testo del suo
 //! tipo e restituisce il testo ridotto più l'elenco delle trasformazioni reversibili
 //! ([`Change`]): annullando una voce, il frammento originale torna byte per byte.
 //!
@@ -13,12 +13,15 @@ pub mod grid;
 pub mod json;
 pub mod secret;
 pub mod trace;
+pub mod whitespace;
 
 /// Tipo di riduzione, per mostrare le voci e annullarle una alla volta.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// Sequenze di escape ANSI tolte da una riga.
     Ansi,
+    /// Spazi e righe vuote che non portano dati tolti da log, JSON e griglie.
+    Whitespace,
     /// Numeri, id o percorsi mascherati in una riga di log.
     DrainMask,
     /// Righe uguali di un log raggruppate in `[xN] modello`.
@@ -38,6 +41,7 @@ impl Kind {
     pub fn id(self) -> &'static str {
         match self {
             Kind::Ansi => "ansi",
+            Kind::Whitespace => "whitespace",
             Kind::DrainMask => "drain-mask",
             Kind::DrainGroup => "drain-group",
             Kind::Trace => "trace",

@@ -21,7 +21,7 @@ pub fn compress(text: &str) -> Compressed {
     if !changed {
         return Compressed::unchanged(text);
     }
-    let Ok(out) = serde_json::to_string_pretty(&reduced) else {
+    let Ok(out) = serde_json::to_string(&reduced) else {
         return Compressed::unchanged(text);
     };
     if out == text {

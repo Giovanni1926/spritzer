@@ -2189,6 +2189,7 @@ static EN: &[(&str, &str)] = &[
     ("1 richiesta premium per il moltiplicatore del modello", "1 premium request times the model multiplier"),
     ("circa {} token di input", "about {} input tokens"),
     ("colori del terminale tolti", "terminal colors removed"),
+    ("spazi superflui tolti", "extra whitespace removed"),
     ("log raggruppato", "log grouped"),
     ("stack trace ridotto", "stack trace reduced"),
     ("JSON ridotto alla forma", "JSON reduced to its shape"),
@@ -2437,6 +2438,12 @@ static EN: &[(&str, &str)] = &[
     (
         "Sopra questa soglia, con file nuovi, suggerisce una sessione nuova",
         "Above this threshold, with new files, suggests a new session",
+    ),
+    ("Riduzioni", "Reductions"),
+    ("Soglia minima (token)", "Minimum size (tokens)"),
+    (
+        "Fino a qui log, JSON e griglie restano interi; 0 riduce sempre",
+        "Up to this size logs, JSON and grids stay whole; 0 always reduces",
     ),
     ("Mostra la scadenza della cache", "Show cache expiry"),
     ("Incolla lungo", "Long paste"),
