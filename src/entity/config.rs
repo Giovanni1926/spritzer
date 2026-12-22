@@ -14,6 +14,14 @@ use crate::entity::text::encoding::Encoding;
 pub const DEFAULT_EDITOR_FRAC: f32 = 0.45;
 /// Larghezza predefinita della colonna di sinistra (DIP).
 pub const DEFAULT_SIDEBAR_W: f32 = 230.0;
+/// Righe minime per proporre la finestra del prompt su un incolla lungo (predefinita).
+pub const DEFAULT_PASTE_PROPOSAL_LINES: usize = 20;
+/// Contesto minimo (token) perché la finestra del prompt suggerisca una sessione nuova.
+pub const DEFAULT_PROMPT_NEW_SESSION_TOKENS: u64 = 100_000;
+/// Allegati massimi predefiniti nella finestra del prompt.
+pub const DEFAULT_PROMPT_MAX_ATTACHMENTS: usize = 10;
+/// Tetto degli allegati impostabile dalla finestra del prompt.
+pub const PROMPT_MAX_ATTACHMENTS_LIMIT: usize = 50;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -52,6 +60,25 @@ pub struct Config {
     /// Cosa invia `Shift+Invio` nel terminale ([`ShiftEnter`]). Assente dal file se `auto`.
     #[serde(default, skip_serializing_if = "ShiftEnter::is_default")]
     pub shift_enter: ShiftEnter,
+    /// Proposta di aprire nella finestra del prompt un incolla lungo in un pane agente (#139).
+    #[serde(default = "yes")]
+    pub paste_proposal: bool,
+    /// Righe minime di un incolla in un pane agente perché scatti la proposta (#139).
+    #[serde(default = "default_paste_proposal_lines")]
+    pub paste_proposal_lines: usize,
+    /// Mostra nella finestra del prompt quanto manca alla scadenza della cache (#145).
+    #[serde(default = "yes")]
+    pub prompt_cache_timer: bool,
+    /// Contesto minimo (token) perché la finestra del prompt suggerisca una sessione nuova
+    /// (#144). Predefinito 100.000.
+    #[serde(default = "default_prompt_new_session_tokens")]
+    pub prompt_new_session_tokens: u64,
+    /// Allegati massimi ammessi nella finestra del prompt (#182). Predefinito 10.
+    #[serde(default = "default_prompt_max_attachments")]
+    pub prompt_max_attachments: usize,
+    /// Controllo ortografico e grammaticale nel campo «Prima» della finestra del prompt (#188).
+    #[serde(default = "yes")]
+    pub prompt_spell_check: bool,
     /// Barra del consumo (Claude Code / Codex) sopra la barra di stato.
     #[serde(default = "yes")]
     pub usage_bar: bool,
@@ -225,6 +252,12 @@ impl Default for Config {
             sound_only_unfocused: false,
             scrollback: 5000,
             shift_enter: ShiftEnter::Auto,
+            paste_proposal: true,
+            paste_proposal_lines: DEFAULT_PASTE_PROPOSAL_LINES,
+            prompt_cache_timer: true,
+            prompt_new_session_tokens: DEFAULT_PROMPT_NEW_SESSION_TOKENS,
+            prompt_max_attachments: DEFAULT_PROMPT_MAX_ATTACHMENTS,
+            prompt_spell_check: true,
             usage_bar: true,
             update_check: true,
             hints: true,
@@ -262,6 +295,18 @@ fn default_language() -> String {
     "it".into()
 }
 
+fn default_paste_proposal_lines() -> usize {
+    DEFAULT_PASTE_PROPOSAL_LINES
+}
+
+fn default_prompt_new_session_tokens() -> u64 {
+    DEFAULT_PROMPT_NEW_SESSION_TOKENS
+}
+
+fn default_prompt_max_attachments() -> usize {
+    DEFAULT_PROMPT_MAX_ATTACHMENTS
+}
+
 /// Nome di tema opzionale: un nome sconosciuto (o rimosso) equivale a vuoto,
 /// cioè il tema segue quello dell'app.
 fn deserialize_optional_theme<'de, D>(deserializer: D) -> Result<String, D::Error>
@@ -281,6 +326,118 @@ impl Config {
     /// «Mostra di nuovo i suggerimenti»: svuota l'elenco dei suggerimenti già visti.
     pub fn reset_hints_seen(&mut self) {
         self.hints_seen.clear();
+    }
+
+    /// Numero di righe di un testo incollato (un a capo finale non aggiunge una riga).
+    pub fn paste_line_count(text: &str) -> usize {
+        text.lines().count()
+    }
+
+    /// Vero se un incolla in `is_agent` deve chiedere prima di inviarlo: proposta attiva,
+    /// pane agente e almeno `paste_proposal_lines` righe (minimo 1).
+    pub fn proposes_paste(&self, is_agent: bool, text: &str) -> bool {
+        is_agent && self.paste_proposal && Self::paste_line_count(text) >= self.effective_paste_proposal_lines()
+    }
+
+    /// Soglia effettiva per il suggerimento di una sessione nuova (minimo 1 token).
+    pub fn effective_prompt_new_session_tokens(&self) -> u64 {
+        self.prompt_new_session_tokens.max(1)
+    }
+
+    /// Imposta la soglia di contesto per la sessione nuova; true se è cambiato qualcosa.
+    pub fn set_prompt_new_session_tokens(&mut self, tokens: u64) -> bool {
+        let tokens = tokens.max(1);
+        let changed = self.prompt_new_session_tokens != tokens;
+        self.prompt_new_session_tokens = tokens;
+        changed
+    }
+
+    /// Interruttore del timer della cache nella finestra del prompt; true se cambiato.
+    pub fn set_prompt_cache_timer(&mut self, on: bool) -> bool {
+        let changed = self.prompt_cache_timer != on;
+        self.prompt_cache_timer = on;
+        changed
+    }
+
+    /// Interruttore della proposta all'incolla lungo; true se cambiato.
+    pub fn set_paste_proposal(&mut self, on: bool) -> bool {
+        let changed = self.paste_proposal != on;
+        self.paste_proposal = on;
+        changed
+    }
+
+    /// Righe minime effettive per la proposta all'incolla lungo (minimo 1).
+    pub fn effective_paste_proposal_lines(&self) -> usize {
+        self.paste_proposal_lines.max(1)
+    }
+
+    /// Imposta le righe minime della proposta all'incolla lungo; true se cambiato.
+    pub fn set_paste_proposal_lines(&mut self, lines: usize) -> bool {
+        let lines = lines.max(1);
+        let changed = self.paste_proposal_lines != lines;
+        self.paste_proposal_lines = lines;
+        changed
+    }
+
+    /// Allegati massimi effettivi della finestra del prompt (fra 1 e il tetto).
+    pub fn effective_prompt_max_attachments(&self) -> usize {
+        self.prompt_max_attachments.clamp(1, PROMPT_MAX_ATTACHMENTS_LIMIT)
+    }
+
+    /// Imposta gli allegati massimi della finestra del prompt, riportandoli nell'intervallo
+    /// ammesso; true se cambiato.
+    pub fn set_prompt_max_attachments(&mut self, max: usize) -> bool {
+        let max = max.clamp(1, PROMPT_MAX_ATTACHMENTS_LIMIT);
+        let changed = self.prompt_max_attachments != max;
+        self.prompt_max_attachments = max;
+        changed
+    }
+
+    /// Interruttore del controllo ortografico della finestra del prompt; true se cambiato.
+    pub fn set_prompt_spell_check(&mut self, on: bool) -> bool {
+        let changed = self.prompt_spell_check != on;
+        self.prompt_spell_check = on;
+        changed
+    }
+
+    /// «Ripristina predefiniti» delle sole impostazioni della finestra del prompt in
+    /// `config.toml`: soglie, timer della cache, proposta all'incolla, allegati e ortografia.
+    /// Gli altri valori (tema, lingua, shell, …) restano. true se è cambiato qualcosa.
+    pub fn reset_prompt_defaults(&mut self) -> bool {
+        let d = Self::default();
+        let changed = self.paste_proposal != d.paste_proposal
+            || self.paste_proposal_lines != d.paste_proposal_lines
+            || self.prompt_cache_timer != d.prompt_cache_timer
+            || self.prompt_new_session_tokens != d.prompt_new_session_tokens
+            || self.prompt_max_attachments != d.prompt_max_attachments
+            || self.prompt_spell_check != d.prompt_spell_check;
+        self.paste_proposal = d.paste_proposal;
+        self.paste_proposal_lines = d.paste_proposal_lines;
+        self.prompt_cache_timer = d.prompt_cache_timer;
+        self.prompt_new_session_tokens = d.prompt_new_session_tokens;
+        self.prompt_max_attachments = d.prompt_max_attachments;
+        self.prompt_spell_check = d.prompt_spell_check;
+        changed
+    }
+
+    /// Fotografia effettiva delle impostazioni della finestra del prompt (config + workspace).
+    pub fn prompt_window_settings(
+        &self,
+        workspace: &crate::entity::workspace_settings::WorkspaceSettings,
+    ) -> crate::entity::workspace_settings::PromptWindowSettings {
+        crate::entity::workspace_settings::PromptWindowSettings::from_parts(self, workspace)
+    }
+
+    /// «Ripristina predefiniti» del pannello della finestra del prompt: riporta ai predefiniti sia
+    /// le chiavi in `config.toml` sia quelle del workspace in `layout.json`. true se è cambiato
+    /// qualcosa.
+    pub fn reset_prompt_window_defaults(
+        &mut self,
+        workspace: &mut crate::entity::workspace_settings::WorkspaceSettings,
+    ) -> bool {
+        let config_changed = self.reset_prompt_defaults();
+        let workspace_changed = workspace.reset_prompt_defaults();
+        config_changed || workspace_changed
     }
 
     /// Piano Claude in uso: la scelta manuale se non vuota, altrimenti quello rilevato, altrimenti "".
@@ -553,5 +710,168 @@ mod tests {
         assert!(!toml::to_string(&Config::default()).unwrap().contains("shift_enter"));
         let s = toml::to_string(&c).unwrap();
         assert_eq!(toml::from_str::<Config>(&s).unwrap(), c);
+    }
+
+    #[test]
+    fn prompt_window_defaults_and_toml_roundtrip() {
+        let c = Config::default();
+        assert!(c.paste_proposal);
+        assert_eq!(c.paste_proposal_lines, DEFAULT_PASTE_PROPOSAL_LINES);
+        assert!(c.prompt_cache_timer);
+        assert_eq!(c.prompt_new_session_tokens, DEFAULT_PROMPT_NEW_SESSION_TOKENS);
+        assert_eq!(c.prompt_max_attachments, DEFAULT_PROMPT_MAX_ATTACHMENTS);
+        assert!(c.prompt_spell_check);
+        assert_eq!(c.effective_prompt_new_session_tokens(), 100_000);
+        assert_eq!(c.effective_paste_proposal_lines(), 20);
+        assert_eq!(c.effective_prompt_max_attachments(), 10);
+        // Un config.toml senza queste chiavi (configurazioni esistenti) le predefinite.
+        let empty: Config = toml::from_str("theme = \"Dracula\"\n").unwrap();
+        assert_eq!(empty.theme, "Dracula");
+        assert!(empty.paste_proposal && empty.prompt_cache_timer && empty.prompt_spell_check);
+        assert_eq!(empty.paste_proposal_lines, 20);
+        assert_eq!(empty.prompt_new_session_tokens, 100_000);
+        assert_eq!(empty.prompt_max_attachments, 10);
+        // Scritte a mano nel file e rilette nel roundtrip.
+        let custom: Config = toml::from_str(
+            "paste_proposal = false\npaste_proposal_lines = 5\nprompt_cache_timer = false\n\
+             prompt_new_session_tokens = 60000\nprompt_max_attachments = 4\nprompt_spell_check = false\n",
+        )
+        .unwrap();
+        assert!(!custom.paste_proposal && !custom.prompt_cache_timer && !custom.prompt_spell_check);
+        assert_eq!(custom.paste_proposal_lines, 5);
+        assert_eq!(custom.prompt_new_session_tokens, 60_000);
+        assert_eq!(custom.prompt_max_attachments, 4);
+        let s = toml::to_string_pretty(&custom).unwrap();
+        for key in [
+            "paste_proposal = false",
+            "paste_proposal_lines = 5",
+            "prompt_cache_timer = false",
+            "prompt_new_session_tokens = 60000",
+            "prompt_max_attachments = 4",
+            "prompt_spell_check = false",
+        ] {
+            assert!(s.contains(key), "manca {key} in {s}");
+        }
+        assert_eq!(toml::from_str::<Config>(&s).unwrap(), custom);
+    }
+
+    #[test]
+    fn prompt_window_setters_clamp_and_report_changes() {
+        let mut c = Config::default();
+        assert!(!c.set_prompt_new_session_tokens(100_000));
+        assert!(c.set_prompt_new_session_tokens(60_000));
+        assert_eq!(c.effective_prompt_new_session_tokens(), 60_000);
+        // Sotto il minimo (1 token): 0 diventa 1; un file con 0 si legge come 1 effettivo.
+        assert!(c.set_prompt_new_session_tokens(0));
+        assert_eq!(c.prompt_new_session_tokens, 1);
+        assert!(!c.set_prompt_new_session_tokens(0));
+        let zero: Config = toml::from_str("prompt_new_session_tokens = 0\npaste_proposal_lines = 0\nprompt_max_attachments = 0\n").unwrap();
+        assert_eq!(zero.effective_prompt_new_session_tokens(), 1);
+        assert_eq!(zero.effective_paste_proposal_lines(), 1);
+        assert_eq!(zero.effective_prompt_max_attachments(), 1);
+        // Righe della proposta: minimo 1.
+        assert!(!c.set_paste_proposal_lines(20));
+        assert!(c.set_paste_proposal_lines(8));
+        assert!(!c.set_paste_proposal_lines(8));
+        assert!(c.set_paste_proposal_lines(0));
+        assert_eq!(c.effective_paste_proposal_lines(), 1);
+        // Allegati: fra 1 e il tetto.
+        assert!(!c.set_prompt_max_attachments(10));
+        assert!(c.set_prompt_max_attachments(25));
+        assert_eq!(c.prompt_max_attachments, 25);
+        assert!(c.set_prompt_max_attachments(usize::MAX));
+        assert_eq!(c.prompt_max_attachments, PROMPT_MAX_ATTACHMENTS_LIMIT);
+        assert!(c.set_prompt_max_attachments(0));
+        assert_eq!(c.effective_prompt_max_attachments(), 1);
+        // Interruttori: cambiamento solo se il valore cambia davvero.
+        assert!(c.set_prompt_cache_timer(false));
+        assert!(!c.set_prompt_cache_timer(false));
+        assert!(c.set_paste_proposal(false));
+        assert!(!c.set_paste_proposal(false));
+        assert!(c.set_prompt_spell_check(false));
+        assert!(!c.set_prompt_spell_check(false));
+        // Il file con un valore fuori intervallo si riporta nell'intervallo effettivo.
+        let huge: Config = toml::from_str("prompt_max_attachments = 999\n").unwrap();
+        assert_eq!(huge.effective_prompt_max_attachments(), PROMPT_MAX_ATTACHMENTS_LIMIT);
+        assert_eq!(huge.prompt_max_attachments, 999, "il file letto non si modifica da solo");
+    }
+
+    #[test]
+    fn paste_proposal_threshold_and_toggle() {
+        let c = Config::default();
+        let lines = |n: usize| vec!["riga"; n].join("\n");
+        // Soglia predefinita: 19 righe no, 20 sì, solo nei pane agente.
+        assert!(!c.proposes_paste(true, &lines(19)));
+        assert!(c.proposes_paste(true, &lines(20)));
+        assert!(c.proposes_paste(true, &lines(200)));
+        assert!(!c.proposes_paste(false, &lines(200)));
+        let off: Config = toml::from_str("paste_proposal = false\n").unwrap();
+        assert!(!off.proposes_paste(true, &lines(20)));
+        let custom: Config = toml::from_str("paste_proposal_lines = 5\n").unwrap();
+        assert!(custom.proposes_paste(true, &lines(5)));
+        assert!(!custom.proposes_paste(true, &lines(4)));
+        let zero: Config = toml::from_str("paste_proposal_lines = 0\n").unwrap();
+        assert!(zero.proposes_paste(true, "una riga"));
+        assert!(!zero.proposes_paste(true, ""));
+        assert_eq!(Config::paste_line_count("a\r\nb\r\n"), 2);
+        assert_eq!(Config::paste_line_count(""), 0);
+        assert!(!c.proposes_paste(true, &"a\r\n".repeat(19)));
+        assert!(c.proposes_paste(true, &"a\r\n".repeat(20)));
+    }
+
+    #[test]
+    fn prompt_preview_follows_changes_and_reset_defaults() {
+        use crate::entity::workspace_settings::{PromptWindowSettings, WorkspaceSettings};
+        let mut c = Config { theme: "Dracula".into(), language: "en".into(), ..Default::default() };
+        let mut ws = WorkspaceSettings::default();
+        let initial = PromptWindowSettings::from_parts(&c, &ws);
+        assert_eq!(initial.new_session_tokens, 100_000);
+        assert_eq!(initial.paste_proposal_lines, 20);
+        assert_eq!(initial.max_attachments, 10);
+        assert!(initial.cache_timer && initial.paste_proposal && initial.spell_check);
+        assert_eq!((initial.max_cost_prompt, initial.max_cost_session), (None, None));
+        assert!(initial.lint_rule_enabled("verbi_vaghi"));
+        // Cambiamenti a config e workspace si riflettono subito nella fotografia da cui
+        // l'anteprima si ricalcola.
+        assert!(c.set_prompt_new_session_tokens(40_000));
+        assert!(c.set_prompt_cache_timer(false));
+        assert!(c.set_paste_proposal_lines(30));
+        assert!(c.set_prompt_max_attachments(3));
+        assert!(c.set_prompt_spell_check(false));
+        assert!(ws.set_prompt_lint_rule_disabled("verbi_vaghi", true));
+        assert!(ws.set_prompt_max_cost_prompt(Some(0.75)));
+        assert!(ws.set_prompt_max_cost_session(Some(5.0)));
+        assert!(ws.set_prompt_spell_word_ignored("Sccache", true));
+        let after = c.prompt_window_settings(&ws);
+        assert_eq!(after.new_session_tokens, 40_000);
+        assert!(!after.cache_timer && !after.spell_check);
+        assert_eq!(after.paste_proposal_lines, 30);
+        assert_eq!(after.max_attachments, 3);
+        assert!(!after.lint_rule_enabled("verbi_vaghi"));
+        assert!(after.lint_rule_enabled("enfasi"));
+        assert_eq!(after.max_cost_prompt, Some(0.75));
+        assert_eq!(after.max_cost_session, Some(5.0));
+        assert!(after.spell_word_ignored("sccache"));
+        assert!(!after.spell_word_ignored("cargo"));
+        assert_ne!(after, initial);
+        assert_eq!(after, PromptWindowSettings::from_parts(&c, &ws));
+        // «Ripristina predefiniti»: config e workspace tornano ai valori di partenza, il resto
+        // (tema, lingua, codifica) resta.
+        ws.encoding = Some("utf-16le".into());
+        assert!(c.reset_prompt_window_defaults(&mut ws));
+        assert!(!c.reset_prompt_window_defaults(&mut ws));
+        assert_eq!(PromptWindowSettings::from_parts(&c, &ws), initial);
+        assert_eq!((c.theme.as_str(), c.language.as_str()), ("Dracula", "en"));
+        assert_eq!(ws.encoding.as_deref(), Some("utf-16le"));
+        // Solo config: reset non tocca workspace; solo workspace: reset non tocca config.
+        assert!(ws.set_prompt_spell_word_ignored("x", true));
+        assert!(c.set_prompt_spell_check(false));
+        assert!(c.reset_prompt_defaults());
+        assert!(!c.reset_prompt_defaults());
+        assert!(c.prompt_spell_check);
+        assert!(ws.prompt_spell_word_ignored("x"), "config non tocca il workspace");
+        assert!(ws.reset_prompt_defaults());
+        assert!(!ws.prompt_spell_word_ignored("x"));
+        assert_eq!(ws.encoding.as_deref(), Some("utf-16le"));
     }
 }
