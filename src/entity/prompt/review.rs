@@ -1009,7 +1009,8 @@ mod tests {
         // Cursore oltre la fine o dentro un carattere multibyte: resta nel testo.
         assert_eq!(current_sentence(text, text.len() + 10), 0..text.len());
         let utf8 = "Perché sì";
-        let mid = utf8.find('è').unwrap() + 1;
+        let mid = utf8.find('é').unwrap() + 1;
+        assert!(!utf8.is_char_boundary(mid), "il cursore deve stare dentro il carattere multibyte");
         assert_eq!(current_sentence(utf8, mid), 0..utf8.len());
         assert_eq!(current_sentence("", 0), 0..0);
     }
