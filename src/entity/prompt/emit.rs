@@ -18,6 +18,8 @@ pub enum Kind {
     Json,
     Grid,
     Diff,
+    /// Errore del browser di debug (provenienza nota).
+    Error,
 }
 
 impl Kind {
@@ -31,6 +33,7 @@ impl Kind {
             Kind::Json => Some("json"),
             Kind::Grid => Some("griglia"),
             Kind::Diff => Some("diff"),
+            Kind::Error => Some("errore"),
         }
     }
 }
@@ -42,13 +45,15 @@ pub struct Provenance {
     pub command: Option<String>,
     pub exit_code: Option<i32>,
     pub origin: Option<String>,
+    /// Altri attributi della copia (connessione, query, richiesta, stato, pagina).
+    pub extra: Vec<(&'static str, String)>,
 }
 
 impl Provenance {
     /// Una provenienza senza attributi noti si comporta come assente: il tag resta senza
     /// attributi.
     pub fn is_empty(&self) -> bool {
-        self.command.is_none() && self.exit_code.is_none() && self.origin.is_none()
+        self.command.is_none() && self.exit_code.is_none() && self.origin.is_none() && self.extra.is_empty()
     }
 }
 
@@ -191,6 +196,9 @@ fn render_attributes(provenance: Option<&Provenance>) -> String {
         out.push_str(&escape_attribute(origin));
         out.push('"');
     }
+    for (name, value) in &prov.extra {
+        out.push_str(&format!(" {name}=\"{}\"", escape_attribute(value)));
+    }
     out
 }
 
@@ -253,6 +261,7 @@ test result: FAILED. 38 passed; 1 failed; 0 ignored; 0 measured; 1202 filtered o
                     command: Some("cargo test sql::".into()),
                     exit_code: Some(101),
                     origin: None,
+                    extra: Vec::new(),
                 }),
             ),
         ];
@@ -352,6 +361,7 @@ test result: FAILED. 38 passed; 1 failed; 0 ignored; 0 measured; 1202 filtered o
             command: Some("echo \"ciao\" & <x>".into()),
             exit_code: Some(0),
             origin: Some("pane".into()),
+            extra: Vec::new(),
         };
         let blocks = vec![
             Block::material(Kind::Code, "fn main() {}", Some(prov)),

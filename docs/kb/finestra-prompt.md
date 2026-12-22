@@ -27,10 +27,21 @@
   (o cliccando sulla sua guida); anche la barra verticale si trascina. «Prima» e «Dopo» scorrono
   separatamente, e quando il «Dopo» si ricalcola resta dov'era, entro la nuova lunghezza del testo.
 - Il testo si può ridurre per tipo di blocco (riduzioni reversibili), copiare o incollare; «Dopo»
-  tiene il materiale ridotto e i riferimenti risolti. Il materiale copiato dentro Spritzer ricorda
-  la provenienza (pane e comando, file e righe, connessione e query, richiesta e stato, pagina):
-  un blocco dell'editor diventa `file:riga-riga`, e se il testo è cambiato si classifica dalla
-  forma. Il codice incollato va nel «Dopo» fra tag `<codice>`; elenchi Markdown (anche su più
+  tiene il materiale ridotto e i riferimenti risolti.
+- Un testo copiato dentro Spritzer e incollato nella finestra (`Ctrl+V`, `Maiusc+Ins` o «Apri in
+  Prompt Cleaner») non passa dal classificatore e porta la sua provenienza:
+  - selezione di un terminale: `<log comando="…" uscita="…">` (l'uscita solo con le marcature OSC 133;
+    senza comando riconosciuto, il nome del pane);
+  - copia dall'editor di un file: il blocco diventa `percorso:riga-riga`, relativo al workspace, con
+    «Annulla» per rimettere il codice (`<codice origine="…">`);
+  - celle della griglia SQL: `<griglia connessione="…" query="…">`;
+  - risposta di un file `.http`: `<json richiesta="…" stato="…">` (`<log>` se non è JSON);
+  - errori del browser copiati dal pannello `Ctrl+B E`: `<errore pagina="…">`.
+
+  Vale solo per un incollato a righe intere e identico alla copia (i fine riga non contano): se è
+  stato cambiato, o sta in mezzo a una frase, si classifica dalla forma. I segreti negli attributi
+  sono oscurati. Il registro sta in memoria (le ultime 32 copie) e si perde alla chiusura.
+- Il codice incollato va nel «Dopo» fra tag `<codice>`; elenchi Markdown (anche su più
   righe) e citazioni restano testo, e i simboli fra backtick non fanno sembrare codice una frase.
 - I riferimenti (percorsi, simboli, tabelle SQL, deittici come «questo file» o «l'errore»)
   risolvono in `file:riga` o `file:inizio-fine`; se un nome ha più candidati nasce una nota

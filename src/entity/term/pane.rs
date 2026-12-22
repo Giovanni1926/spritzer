@@ -75,6 +75,21 @@ pub struct PaneCommand {
     pub exit_code: Option<i32>,
 }
 
+/// Il comando più recente che contiene il testo `selection` nel suo output (o la cui riga e il
+/// cui output stanno nella selezione). Spazi e a capo non contano: la selezione riunisce le righe
+/// andate a capo da sole.
+pub fn command_of_selection<'a>(commands: &'a [PaneCommand], selection: &str) -> Option<&'a PaneCommand> {
+    let squeeze = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let selection = squeeze(selection);
+    if selection.is_empty() {
+        return None;
+    }
+    commands.iter().rev().find(|c| {
+        let output = squeeze(&c.output.concat());
+        !output.is_empty() && (output.contains(&selection) || (selection.contains(&output) && selection.contains(&squeeze(&c.command))))
+    })
+}
+
 /// Oltre questo numero di comandi registrati si scartano i più vecchi.
 const MAX_COMMANDS: usize = 500;
 
@@ -1381,6 +1396,22 @@ mod tests {
         assert_eq!(cmds[1].command, "git status");
         assert_eq!(cmds[1].output, ["clean"]);
         assert_eq!(cmds[1].exit_code, Some(0));
+    }
+
+    #[test]
+    fn selection_finds_the_command_that_printed_it() {
+        let cmd = |command: &str, output: &[&str], exit: i32| PaneCommand {
+            command: command.into(),
+            output: output.iter().map(|s| s.to_string()).collect(),
+            exit_code: Some(exit),
+        };
+        let commands = [cmd("cargo test sql::", &["running 0 tests", "error: test failed"], 101), cmd("git status", &["clean"], 0)];
+        let found = |s: &str| command_of_selection(&commands, s).map(|c| c.command.as_str());
+        assert_eq!(found("running 0 tests\r\nerror: test"), Some("cargo test sql::"));
+        assert_eq!(found("PS C:\\x> git status\r\nclean"), Some("git status"));
+        assert_eq!(found("non stampato"), None);
+        assert_eq!(found("  \r\n"), None);
+        assert_eq!(command_of_selection(&[cmd("cd ..", &[], 0)], "cd .."), None);
     }
 
     #[test]
