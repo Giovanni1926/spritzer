@@ -15,13 +15,15 @@
 //! il costo di un prompt nella moneta dell'agente di destinazione; `verify` propone la verifica
 //! mancante dal terminale o dal progetto; `lint` controlla il prompt con regole deterministiche e
 //! gravità secondo il punto della sessione; `resolve` estrae e risolve i riferimenti del prompt;
-//! `describe` propone i file probabili dalla descrizione a parole.
+//! `describe` propone i file probabili dalla descrizione a parole; `instruction_conflicts`
+//! segnala i conflitti fra il prompt e i file di istruzioni.
 
 pub mod constraints;
 pub mod describe;
 pub mod estimate;
 pub mod glossary;
 pub mod history;
+pub mod instruction_conflicts;
 pub mod instructions;
 pub mod line_range;
 pub mod lint;
