@@ -84,9 +84,10 @@ Remove-Item $crates
 # --- Zip ---------------------------------------------------------------------------------------
 $name = "spritzer-$version-x86_64-pc-windows-msvc"
 $stage = Join-Path $dist $name
-New-Item -ItemType Directory -Path $stage, (Join-Path $stage 'licenses\unkernel') | Out-Null
+New-Item -ItemType Directory -Path $stage, (Join-Path $stage 'licenses\unkernel'), (Join-Path $stage 'licenses\dictionary-it') | Out-Null
 Copy-Item $exe, $sqlExe, LICENSE, NOTICE, THIRD-PARTY-NOTICES.md, uninstall.ps1 -Destination $stage
 Copy-Item assets\unkernel\LICENSE, assets\unkernel\LICENSE-MIT, assets\unkernel\THIRD-PARTY.md -Destination (Join-Path $stage 'licenses\unkernel')
+Copy-Item assets\spell\README_it_IT.txt, assets\spell\AUTHORS_it_IT.txt -Destination (Join-Path $stage 'licenses\dictionary-it')
 $zip = Join-Path $dist "$name.zip"
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
 Remove-Item $stage -Recurse -Force
