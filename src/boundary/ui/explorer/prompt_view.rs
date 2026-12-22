@@ -26,7 +26,7 @@ use crate::entity::prompt::lint::RuleId;
 use crate::entity::prompt::preview::CodeSpot;
 use crate::entity::prompt::review::{self, Family, Group};
 use crate::entity::style::tones;
-use crate::entity::text::buffer::{Pos, vcol};
+use crate::entity::text::buffer::Pos;
 use crate::entity::text::syntax::Lang as SyntaxLang;
 use crate::entity::theme::Theme;
 use std::ops::Range;
@@ -35,6 +35,7 @@ pub(super) mod layout;
 mod actions;
 mod keys;
 mod tabs;
+mod marks;
 
 pub use actions::HeaderAction;
 use layout::Tab;
@@ -1070,6 +1071,8 @@ impl PromptView {
             left_body = Rect::new(col.x, col.y, col.w, (col.h - attach_h).max(0.0));
             let attach_rect = Rect::new(col.x, left_body.y + left_body.h, col.w, attach_h);
             if left_body.w > 0.0 && left_body.h > 0.0 {
+                let (gutter_marks, show_numbers, pasted) = marks::decor_for_editor(self, t, editor.buf.text().as_str());
+                editor.set_prompt_decor(gutter_marks, show_numbers, pasted.lines, pasted.captions);
                 editor.draw_area(
                     d,
                     left_body,
@@ -1080,7 +1083,7 @@ impl PromptView {
                     zoom,
                 );
                 super::prompt_library::draw_unfilled(d, t, editor, &self.pasted);
-                self.draw_note_underlines(d, t, editor);
+                marks::draw_marks(self, d, t, editor);
             }
             for (item, ar) in self.attach.draw(d, t, attach_rect, hover) {
                 self.hits.push((item.map_or(Hit::AttachNotes, Hit::Attachment), ar));
@@ -1154,78 +1157,6 @@ impl PromptView {
         d.pop_clip();
     }
 
-    fn draw_note_underlines(&mut self, d: &mut Draw, t: &Theme, editor: &Editor) {
-        if self.analysis.notes.is_empty() && self.analysis.mentions.is_empty() {
-            return;
-        }
-        let g = editor.geo;
-        if g.line_h <= 0.0 || g.cw <= 0.0 || editor.buf.lines.is_empty() {
-            return;
-        }
-        let text = editor.buf.text();
-        let starts = line_starts(&text);
-        let area = g.text;
-        if area.w <= 0.0 || area.h <= 0.0 {
-            return;
-        }
-        d.push_clip(area.x + g.gutter, area.y, (area.w - g.gutter).max(0.0), area.h);
-        let notes = self.analysis.notes.iter().enumerate().map(|(i, n)| {
-            let color = if self.analysis.note_check(i).is_checked() { t.muted } else { n.severity.color(t) };
-            (n, Some(color))
-        });
-        let mentions = self.analysis.mentions.iter().map(|n| (n, None));
-        // Le menzioni per prime: le note si disegnano sopra.
-        let count = self.analysis.notes.len();
-        let marks = mentions.enumerate().map(|(k, m)| (count + k, m)).chain(notes.enumerate());
-        for (i, (note, color)) in marks {
-            let (mut rs, mut re) = (note.range.start.min(text.len()), note.range.end.min(text.len()));
-            while rs < text.len() && !text.is_char_boundary(rs) {
-                rs += 1;
-            }
-            while re > rs && !text.is_char_boundary(re) {
-                re -= 1;
-            }
-            if rs >= re {
-                continue;
-            }
-            let (l0, c0) = byte_line_col(&starts, &text, rs);
-            let (l1, c1) = byte_line_col(&starts, &text, re);
-            for line in l0..=l1.min(editor.buf.lines.len().saturating_sub(1)) {
-                let line_text = editor.buf.lines.get(line).map(String::as_str).unwrap_or("");
-                let s = if line == l0 { c0.min(line_text.len()) } else { 0 };
-                let e = if line == l1 { c1.min(line_text.len()) } else { line_text.len() };
-                if e <= s {
-                    continue;
-                }
-                for (row, seg) in editor.screen_segments(line) {
-                    let a = s.max(seg.start);
-                    let b = e.min(seg.end);
-                    if b <= a {
-                        continue;
-                    }
-                    let v0 = vcol(line_text, seg.start);
-                    let x = area.x + g.gutter - editor.scroll_x + vcol(line_text, a).saturating_sub(v0) as f32 * g.cw;
-                    let w = ((vcol(line_text, b) as f32 - vcol(line_text, a) as f32) * g.cw).max(2.0);
-                    let y = area.y + row as f32 * g.line_h - editor.scroll_y;
-                    if y + g.line_h < area.y || y > area.y + area.h {
-                        continue;
-                    }
-                    let uy = (y + g.line_h - 3.0).max(area.y).min((area.y + area.h - 2.0).max(area.y));
-                    match color {
-                        Some(c) => d.fill(x, uy, w, 2.0, hex(c)),
-                        None => d.fill(x, uy + 1.0, w, 1.0, hex(t.muted).with_alpha(0.6)),
-                    }
-                    // Solo la parte a vista risponde al mouse.
-                    let (x0, x1) = (x.max(area.x + g.gutter), (x + w).min(area.x + area.w));
-                    let (y0, y1) = (y.max(area.y), (y + g.line_h).min(area.y + area.h));
-                    if x1 > x0 && y1 > y0 {
-                        self.note_words.push((i, Rect::new(x0, y0, x1 - x0, y1 - y0)));
-                    }
-                }
-            }
-        }
-        d.pop_clip();
-    }
 }
 
 #[cfg(test)]

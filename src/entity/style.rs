@@ -670,6 +670,151 @@ pub fn tones(t: &Theme) -> Tones {
     Tones::of(t)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Segni delle note del Prompt Cleaner (#205)
+// ---------------------------------------------------------------------------------------------
+
+/// Contrasto minimo del segno (riga, puntini, onda, contorno) contro lo sfondo.
+pub const MIN_MARK_CONTRAST: f64 = 3.0;
+/// Contrasto minimo del testo sopra il fondo del segno «Da decidere».
+pub const MIN_DECIDE_TEXT_CONTRAST: f64 = 4.5;
+/// Percentuale massima del colore del segno nel fondo di «Da decidere».
+pub const DECIDE_FILL_PCT: u32 = 17;
+
+/// Segno sul testo di una nota, scelto dal gruppo della famiglia.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkKind {
+    /// «Da decidere»: fondo e riga piena `warn` (o `err` per il rischio).
+    Decide { risk: bool },
+    /// «Consigli»: riga a puntini blu.
+    Advice,
+    /// «Ortografia»: onda `err`.
+    Spelling,
+    /// Riferimento già risolto: puntini tenui.
+    Mention,
+    /// Variabile o segnaposto: pillola `accentSoft`.
+    Variable,
+    /// Nota aperta: contorno `accent`.
+    Outline,
+    /// Ignorata o informazione: nessun segno.
+    None,
+}
+
+impl MarkKind {
+    /// Segno di una nota dalla famiglia, gravità e stato di ignorata.
+    pub fn for_note(family: crate::entity::prompt::review::Family, severity: crate::entity::prompt::review::Severity, ignored: bool) -> Self {
+        use crate::entity::prompt::review::{Family, Group};
+        if ignored {
+            return MarkKind::None;
+        }
+        let group = family.group(severity);
+        match group {
+            Group::Info => MarkKind::None,
+            Group::Decide if matches!(family, Family::OperazioneRischiosa) => MarkKind::Decide { risk: true },
+            Group::Decide if matches!(family, Family::Variabile) => MarkKind::Variable,
+            Group::Decide => MarkKind::Decide { risk: false },
+            Group::Advice => MarkKind::Advice,
+            Group::Spelling => MarkKind::Spelling,
+        }
+    }
+}
+
+/// Corregge `color` verso `fg` a passi di 0,05 finché il contrasto con `bg` arriva a `min`.
+pub fn ensure_contrast(color: u32, fg: u32, bg: u32, min: f64) -> u32 {
+    if contrast(color, bg) >= min {
+        return color;
+    }
+    for step in 1..=20 {
+        let c = mix(color, fg, step as f32 * 0.05);
+        if contrast(c, bg) >= min {
+            return c;
+        }
+    }
+    fg
+}
+
+/// Fondo del segno «Da decidere»: `mark` al massimo al 17% su `bg`, ridotto a passi di 0,01
+/// finché il testo `fg` resta almeno a 4,5:1; se non basta il fondo sparisce.
+pub fn decide_fill(bg: u32, mark: u32, fg: u32) -> u32 {
+    for pct in (0..=DECIDE_FILL_PCT).rev() {
+        let fill = mix(bg, mark, pct as f32 / 100.0);
+        if contrast(fg, fill) >= MIN_DECIDE_TEXT_CONTRAST {
+            return fill;
+        }
+    }
+    bg
+}
+
+/// Colori dei segni delle note per un tema, già corretti per il contrasto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MarkTone {
+    /// Fondo e riga di «Da decidere».
+    pub decide: u32,
+    pub decide_fill: u32,
+    /// Fondo e riga del rischio.
+    pub risk: u32,
+    pub risk_fill: u32,
+    /// Puntini di «Consigli» (blu ANSI del tema).
+    pub advice: u32,
+    /// Onda di «Ortografia».
+    pub spelling: u32,
+    /// Puntini dei riferimenti risolti.
+    pub mention: u32,
+    /// Contorno della nota aperta.
+    pub outline: u32,
+    /// Pillola delle variabili.
+    pub variable_fill: u32,
+}
+
+impl MarkTone {
+    /// Toni dei segni del tema `t`.
+    pub fn of(t: &Theme) -> Self {
+        let bg = t.ui.bg;
+        let fg = t.ui.fg;
+        let decide = ensure_contrast(t.ui.warn, fg, bg, MIN_MARK_CONTRAST);
+        let risk = ensure_contrast(t.ui.err, fg, bg, MIN_MARK_CONTRAST);
+        let advice = ensure_contrast(t.terminal.ansi[4], fg, bg, MIN_MARK_CONTRAST);
+        let spelling = ensure_contrast(t.ui.err, fg, bg, MIN_MARK_CONTRAST);
+        let mention = ensure_contrast(t.ui.muted, fg, bg, MIN_MARK_CONTRAST);
+        let outline = ensure_contrast(t.ui.accent, fg, bg, MIN_MARK_CONTRAST);
+        let variable_fill = tones(t).accent_soft;
+        Self {
+            decide,
+            decide_fill: decide_fill(bg, decide, fg),
+            risk,
+            risk_fill: decide_fill(bg, risk, fg),
+            advice,
+            spelling,
+            mention,
+            outline,
+            variable_fill,
+        }
+    }
+
+    /// Colore del segno `kind` (riga, puntini, onda o contorno); `None` se non ha segno.
+    pub fn color(self, kind: MarkKind) -> Option<u32> {
+        match kind {
+            MarkKind::Decide { risk: false } => Some(self.decide),
+            MarkKind::Decide { risk: true } => Some(self.risk),
+            MarkKind::Advice => Some(self.advice),
+            MarkKind::Spelling => Some(self.spelling),
+            MarkKind::Mention => Some(self.mention),
+            MarkKind::Outline => Some(self.outline),
+            MarkKind::Variable | MarkKind::None => None,
+        }
+    }
+
+    /// Fondo del segno `kind` (solo «Da decidere» e variabile); `None` per gli altri.
+    pub fn fill(self, kind: MarkKind) -> Option<u32> {
+        match kind {
+            MarkKind::Decide { risk: false } => Some(self.decide_fill),
+            MarkKind::Decide { risk: true } => Some(self.risk_fill),
+            MarkKind::Variable => Some(self.variable_fill),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -808,6 +953,57 @@ mod tests {
         }
         assert_eq!(state_label(Some("blocked")), Some("in attesa"));
         assert_eq!(state_label(Some("working")), Some("al lavoro"));
+    }
+
+    /// I colori dei segni arrivano a 3:1 su tutti i temi e il fondo di «Da decidere» lascia il
+    /// testo a 4,5:1. Senza correzione fallirebbero Ayu Light, Darcula, Cobalt2 e altri.
+    #[test]
+    fn note_mark_contrast_on_all_themes() {
+        for t in THEMES {
+            let ui = &t.ui;
+            let m = MarkTone::of(t);
+            for (what, c) in [
+                ("decide", m.decide),
+                ("risk", m.risk),
+                ("advice", m.advice),
+                ("spelling", m.spelling),
+                ("mention", m.mention),
+                ("outline", m.outline),
+            ] {
+                check(t.name, what, contrast(c, ui.bg), MIN_MARK_CONTRAST);
+            }
+            check(t.name, "decide fill/fg", contrast(ui.fg, m.decide_fill), MIN_DECIDE_TEXT_CONTRAST);
+            check(t.name, "risk fill/fg", contrast(ui.fg, m.risk_fill), MIN_DECIDE_TEXT_CONTRAST);
+            assert_eq!(MarkTone::of(t), m);
+        }
+        // I colori grezzi non bastavano in più temi: Ayu Light per warn/err, Darcula e Cobalt2.
+        let ayu = by_name("Ayu Light");
+        assert!(contrast(ayu.ui.warn, ayu.ui.bg) < MIN_MARK_CONTRAST);
+        assert!(contrast(MarkTone::of(ayu).decide, ayu.ui.bg) >= MIN_MARK_CONTRAST);
+        let darcula = by_name("Darcula");
+        assert!(contrast(darcula.ui.err, darcula.ui.bg) < MIN_MARK_CONTRAST);
+        let cobalt = by_name("Cobalt2");
+        assert!(contrast(cobalt.terminal.ansi[4], cobalt.ui.bg) < MIN_MARK_CONTRAST);
+        // Tokyo Night Day: il fondo al 17% porterebbe il testo sotto 4,5, quindi si attenua.
+        let day = by_name("Tokyo Night Day");
+        assert!(contrast(day.ui.fg, mix(day.ui.bg, day.ui.warn, DECIDE_FILL_PCT as f32 / 100.0)) < MIN_DECIDE_TEXT_CONTRAST);
+        assert!(contrast(day.ui.fg, MarkTone::of(day).decide_fill) >= MIN_DECIDE_TEXT_CONTRAST);
+    }
+
+    #[test]
+    fn mark_kind_follows_group_and_ignores_info_and_ignored() {
+        use crate::entity::prompt::review::{Family, Severity};
+        use MarkKind::*;
+        assert_eq!(MarkKind::for_note(Family::FileRiferimento, Severity::Warning, false), Decide { risk: false });
+        assert_eq!(MarkKind::for_note(Family::OperazioneRischiosa, Severity::Warning, false), Decide { risk: true });
+        assert_eq!(MarkKind::for_note(Family::OperazioneRischiosa, Severity::Suggestion, false), Advice);
+        assert_eq!(MarkKind::for_note(Family::Variabile, Severity::Suggestion, false), Variable);
+        assert_eq!(MarkKind::for_note(Family::VerbiVaghi, Severity::Suggestion, false), Advice);
+        assert_eq!(MarkKind::for_note(Family::ParolaSconosciuta, Severity::Suggestion, false), Spelling);
+        assert_eq!(MarkKind::for_note(Family::Menzione, Severity::Info, false), Mention);
+        assert_eq!(MarkKind::for_note(Family::VerbiVaghi, Severity::Suggestion, true), None);
+        assert_eq!(MarkKind::for_note(Family::Variabile, Severity::Info, false), None);
+        assert_eq!(MarkKind::for_note(Family::ConnessioneUsata, Severity::Info, false), None);
     }
 
     #[test]
