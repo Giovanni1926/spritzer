@@ -383,8 +383,8 @@ mod tests {
         assert!(s.prompt_lint_disabled.is_empty());
         assert!(s.spell_ignored.is_empty());
         assert_eq!(s.budget, BudgetLimits::default());
-        assert_eq!(s.prompt_max_cost_prompt, None);
-        assert_eq!(s.prompt_max_cost_session, None);
+        assert_eq!(s.prompt_max_cost_prompt(), None);
+        assert_eq!(s.prompt_max_cost_session(), None);
         assert_eq!(s.encoding.as_deref(), Some("utf-16le"));
         assert_eq!(s.file_encodings.len(), 1);
         assert!(!s.is_empty());
