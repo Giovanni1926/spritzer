@@ -24,6 +24,7 @@ use crate::boundary::ui::tooltip::wrap;
 use crate::boundary::ui::widgets::{self, Style};
 use crate::entity::i18n::tr;
 use crate::entity::layout::Rect;
+use crate::entity::prompt::lint::RuleId;
 use crate::entity::prompt::preview::{CodeLines, CodeSpot, LINES};
 use crate::entity::style;
 use crate::entity::text::syntax;
@@ -60,6 +61,8 @@ pub(super) enum CardHit {
     Choice(usize, usize),
     /// Nome del file `.1` ([`PromptNote::files`]) della nota `.0`.
     Open(usize, usize),
+    /// «Spegni regola» sulla nota del lint.
+    Mute(usize),
 }
 
 /// Parola sottolineata sotto il punto e note che la riguardano.
@@ -224,7 +227,7 @@ fn button_rect(row: &Row, r: Rect) -> Option<(CardHit, Rect)> {
 }
 
 /// Righe per le note `ids`, larghe al più `max_w`; `measure(testo, grassetto)` dà la larghezza.
-fn compose(notes: &[PromptNote], ids: &[usize], max_w: f32, measure: &dyn Fn(&str, bool) -> f32) -> Content {
+fn compose(notes: &[PromptNote], ids: &[usize], mutable: &[usize], max_w: f32, measure: &dyn Fn(&str, bool) -> f32) -> Content {
     let mut c = Content::default();
     let text_w = (max_w - INDENT).max(20.0);
     let button_w = |label: &str| (measure(label, false) + 20.0).max(48.0);
@@ -268,6 +271,11 @@ fn compose(notes: &[PromptNote], ids: &[usize], max_w: f32, measure: &dyn Fn(&st
         } else if let Some(label) = &n.action {
             let w = button_w(label);
             c.push(BTN_ROW_H, INDENT + w, Row::Button { hit: CardHit::Action(i), label: label.clone(), w });
+        }
+        if mutable.contains(&i) {
+            let label = tr("Spegni regola").to_string();
+            let w = button_w(&label);
+            c.push(BTN_ROW_H, INDENT + w, Row::Button { hit: CardHit::Mute(i), label, w });
         }
     }
     c.w = c.w.min(max_w);
@@ -492,7 +500,7 @@ impl Card {
             o.spot = moved(&o.spot)?;
             // I pulsanti disegnati portano gli indici di prima.
             o.hits.retain_mut(|(h, _)| {
-                let (CardHit::Action(i) | CardHit::Choice(i, _) | CardHit::Open(i, _)) = h;
+                let (CardHit::Action(i) | CardHit::Choice(i, _) | CardHit::Open(i, _) | CardHit::Mute(i)) = h;
                 match map.get(*i).copied().flatten() {
                     Some(n) => {
                         *i = n;
@@ -538,7 +546,7 @@ impl Card {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw(&mut self, d: &mut Draw, t: &Theme, et: &Theme, notes: &[PromptNote], bounds: Rect, hover: Option<(f32, f32)>) {
+    fn draw(&mut self, d: &mut Draw, t: &Theme, et: &Theme, notes: &[PromptNote], mutable: &[usize], bounds: Rect, hover: Option<(f32, f32)>) {
         let Some(o) = &mut self.open else { return };
         let size = style::FONT_BODY;
         let foot = foot(notes, &o.spot.notes, o.focus);
@@ -547,7 +555,7 @@ impl Card {
         let code = foot.as_ref().map_or(0, |f| code_rows(f, preview));
         let limit = if code > 0 { CODE_W } else { MAX_W };
         let max_w = (limit.min(bounds.w - 2.0 * EDGE) - 2.0 * PAD).max(20.0);
-        let c = compose(notes, &o.spot.notes, max_w, &|s, bold| d.r.ui_text_width_as(s, size, bold));
+        let c = compose(notes, &o.spot.notes, mutable, max_w, &|s, bold| d.r.ui_text_width_as(s, size, bold));
         if c.rows.is_empty() && foot.is_none() {
             self.open = None;
             return;
@@ -705,12 +713,26 @@ impl PromptView {
         match hit {
             CardHit::Action(i) => PromptOut::NoteAction(i, x, y),
             CardHit::Choice(i, k) => PromptOut::NoteChoice(i, k),
+            CardHit::Mute(i) => match card_notes(&self.analysis).get(i).and_then(|n| lint_rule(&self.analysis, n)) {
+                Some(rule) => PromptOut::MuteRule(rule),
+                None => PromptOut::NoteAction(usize::MAX, x, y),
+            },
             CardHit::Open(i, k) => {
                 let link = card_notes(&self.analysis).get(i).and_then(|n| n.files.get(k).cloned().flatten());
                 PromptOut::OpenFile(link.map_or_else(|| CodeSpot { path: String::new(), line: None, col: 0, name: String::new() }, |l| l.spot))
             }
         }
     }
+}
+
+/// Regola del lint da cui viene la nota, se è del lint.
+fn lint_rule(a: &PromptAnalysis, note: &PromptNote) -> Option<RuleId> {
+    a.rules.iter().find(|r| r.range == note.range && r.title == note.title).map(|r| r.rule)
+}
+
+/// Indici, fra le note della scheda, di quelle con «Spegni regola».
+fn mutable_notes(a: &PromptAnalysis, notes: &[PromptNote]) -> Vec<usize> {
+    (0..notes.len()).filter(|&i| lint_rule(a, &notes[i]).is_some()).collect()
 }
 
 /// Le note della scheda: quelle dell'elenco e poi le menzioni risolte.
@@ -838,7 +860,9 @@ impl Explorer {
         if let Some(p) = self.prompt_view_mut()
             && p.card.open.is_some()
         {
-            p.card.draw(d, t, et, &card_notes(&p.analysis), bounds, hover);
+            let notes = card_notes(&p.analysis);
+            let mutable = mutable_notes(&p.analysis, &notes);
+            p.card.draw(d, t, et, &notes, &mutable, bounds, hover);
         }
     }
 }
@@ -874,7 +898,7 @@ mod tests {
     /// Come dopo un disegno: riquadro e pulsanti della scheda aperta.
     fn lay(card: &mut Card, notes: &[PromptNote], bounds: Rect) -> Rect {
         let o = card.open.as_mut().expect("scheda aperta");
-        let c = compose(notes, &o.spot.notes, 400.0, &m);
+        let c = compose(notes, &o.spot.notes, &[], 400.0, &m);
         let r = place(o.spot.anchor, o.at_x, (c.w + 2.0 * PAD, c.h + 2.0 * PAD), bounds);
         let body = Rect::new(r.x + PAD, r.y + PAD, r.w - 2.0 * PAD, r.h - 2.0 * PAD);
         o.rect = Some(r);
@@ -1023,7 +1047,7 @@ mod tests {
     #[test]
     fn same_word_notes_share_the_card_with_their_buttons() {
         let notes = [note("Enfasi", Some("Applica"), &[]), note("Vago", None, &[]), note("Vago", None, &[]), note("Forse «x»", Some("Usa"), &[])];
-        let c = compose(&notes, &[0, 1, 2, 3], 400.0, &m);
+        let c = compose(&notes, &[0, 1, 2, 3], &[], 400.0, &m);
         let titles: Vec<&str> = c.rows.iter().filter_map(|(_, _, r)| if let Row::Title { text, .. } = r { Some(text.as_str()) } else { None }).collect();
         assert_eq!(titles, ["Enfasi", "Vago", "Forse «x»"]);
         let hits: Vec<CardHit> = c.hits(Rect::new(0.0, 0.0, 400.0, c.h), 0.0).into_iter().map(|(h, _)| h).collect();
@@ -1061,7 +1085,7 @@ mod tests {
         lay(&mut c, &notes, B);
         assert_eq!(c.preview_wanted(&notes).unwrap().path, "a.rs");
         let o = c.open.as_mut().unwrap();
-        o.choice_rows = compose(&notes, &[0], 400.0, &m).choice_rows(o.rect.unwrap(), 0.0);
+        o.choice_rows = compose(&notes, &[0], &[], 400.0, &m).choice_rows(o.rect.unwrap(), 0.0);
         let second = o.choice_rows[1].1;
         assert!(c.pointer(&words, second.x + 2.0, second.y + 2.0).redraw);
         assert!(!c.pointer(&words, second.x + 3.0, second.y + 2.0).redraw);
@@ -1075,12 +1099,12 @@ mod tests {
     #[test]
     fn candidates_and_mentions_open_their_file() {
         let notes = [choose()];
-        let hits: Vec<CardHit> = compose(&notes, &[0], 400.0, &m).hits(Rect::new(0.0, 0.0, 400.0, 500.0), 0.0).into_iter().map(|(h, _)| h).collect();
+        let hits: Vec<CardHit> = compose(&notes, &[0], &[], 400.0, &m).hits(Rect::new(0.0, 0.0, 400.0, 500.0), 0.0).into_iter().map(|(h, _)| h).collect();
         assert_eq!(hits, [CardHit::Choice(0, 0), CardHit::Open(0, 0), CardHit::Choice(0, 1), CardHit::Open(0, 1)]);
         // Menzione risolta: nessuna riga, solo il file in fondo, con il codice a misura.
         let mention = PromptNote { message: String::new(), files: vec![link("git.rs", 206)], ..note("", None, &[]) };
         let notes = [mention];
-        assert!(compose(&notes, &[0], 400.0, &m).rows.is_empty());
+        assert!(compose(&notes, &[0], &[], 400.0, &m).rows.is_empty());
         let f = foot(&notes, &[0], None).unwrap();
         assert_eq!((f.hit, f.fixed, code_rows(&f, None)), (CardHit::Open(0, 0), false, 0));
         assert!(foot(&[note("Enfasi", None, &[])], &[0], None).is_none());
@@ -1210,5 +1234,24 @@ mod tests {
         let v = ex.prompt_view_mut().unwrap();
         v.card.pointer(&v.note_words, 110.0, 105.0);
         assert!(ex.prompt_card_due(false));
+    }
+
+    #[test]
+    fn lint_notes_offer_to_turn_off_their_rule() {
+        let n = note("Enfasi", Some("Applica"), &[]);
+        let mut a = PromptAnalysis { notes: vec![note("Altro", None, &[]), n.clone()], ..PromptAnalysis::default() };
+        a.rules.push(crate::boundary::ui::explorer::LintRef { range: n.range.clone(), title: "Enfasi", rule: RuleId::Enfasi });
+        let notes = card_notes(&a);
+        assert_eq!(mutable_notes(&a, &notes), [1]);
+        let m = |s: &str, _: bool| s.len() as f32 * 7.0;
+        let hits = |ids: &[usize]| -> Vec<CardHit> {
+            compose(&notes, ids, &mutable_notes(&a, &notes), 400.0, &m)
+                .hits(Rect::new(0.0, 0.0, 400.0, 500.0), 0.0)
+                .into_iter()
+                .map(|(h, _)| h)
+                .collect()
+        };
+        assert_eq!(hits(&[1]), [CardHit::Action(1), CardHit::Mute(1)]);
+        assert!(hits(&[0]).is_empty());
     }
 }

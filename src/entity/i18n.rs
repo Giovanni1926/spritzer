@@ -2134,6 +2134,14 @@ static EN: &[(&str, &str)] = &[
     ("in corso", "in progress"),
     ("pronta", "ready"),
     ("Usa come nuovo Prima", "Use as new Before"),
+    // Regole del lint del prompt (#148): scheda della nota e impostazioni del workspace.
+    ("Spegni regola", "Turn off rule"),
+    ("Note del prompt", "Prompt notes"),
+    ("Regole del lint di Prompt Cleaner in questo workspace", "Prompt Cleaner lint rules in this workspace"),
+    (
+        "Regola «{}» spenta in questo workspace: si riaccende dalle sue impostazioni",
+        "Rule “{}” turned off in this workspace: turn it back on in its settings",
+    ),
 ];
 
 #[cfg(test)]

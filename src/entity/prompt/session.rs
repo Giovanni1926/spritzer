@@ -85,6 +85,8 @@ pub struct SessionFacts {
     pub commits: Vec<CommitFact>,
     /// Finestra di autocompact della sessione, se nota (solo Claude Code).
     pub autocompact_window: Option<u64>,
+    /// Coda del testo dell'ultima risposta dell'agente, solo in memoria (solo Claude Code).
+    pub last_reply: Option<String>,
 }
 
 impl SessionFacts {
@@ -96,6 +98,7 @@ impl SessionFacts {
             && self.last_response_at.is_none()
             && self.commands.is_empty()
             && self.commits.is_empty()
+            && self.last_reply.is_none()
     }
 
     /// Registra un comando eseguito. Le righe diventano comandi separati da `;` (con un
