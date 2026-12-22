@@ -48,12 +48,12 @@ fn note_title(kind: Option<TaskKind>, lang: Lang) -> String {
     }
 }
 
-fn notes_from_analysis(analysis: &Analysis, lang: Lang, disabled: &[String]) -> Vec<PromptNote> {
+pub(super) fn filter_notes(analysis: &Analysis, lang: Lang, disabled: &[String], skip_verification: bool) -> Vec<PromptNote> {
     let title = note_title(analysis.kind, lang);
     analysis
         .notes
         .iter()
-        .filter(|n| !is_disabled(n, disabled))
+        .filter(|n| !is_disabled(n, disabled) && !(skip_verification && n.rule() == "verification"))
         .map(|n| PromptNote {
             range: 0..0,
             title: title.clone(),
@@ -64,6 +64,10 @@ fn notes_from_analysis(analysis: &Analysis, lang: Lang, disabled: &[String]) -> 
             files: Vec::new(),
         })
         .collect()
+}
+
+fn notes_from_analysis(analysis: &Analysis, lang: Lang, disabled: &[String]) -> Vec<PromptNote> {
+    filter_notes(analysis, lang, disabled, false)
 }
 
 /// Analizza il tipo di compito di `text` sul `branch` corrente e produce le note nella lingua
@@ -89,8 +93,9 @@ pub(super) fn analyze(text: &str, branch: Option<&str>, ctx: &lint::Context) -> 
 
 impl App {
     /// Note del tipo di compito per `text`, aggiornando il perimetro dichiarato e avviando la
-    /// lettura del branch della destinazione se serve.
-    pub(super) fn prompt_task_notes(&mut self, text: &str, ctx: &lint::Context) -> Vec<PromptNote> {
+    /// lettura del branch della destinazione se serve. Con `skip_verification` evita il doppione
+    /// quando c'e' gia' la nota «Verifica assente».
+    pub(super) fn prompt_task_notes(&mut self, text: &str, ctx: &lint::Context, skip_verification: bool) -> Vec<PromptNote> {
         self.prompt.task.seen = None;
         if text.trim().is_empty() {
             self.prompt.task.scope.clear();
@@ -100,8 +105,13 @@ impl App {
         let branch = self.prompt_task_branch(text);
         let out = analyze(text, branch.as_deref(), ctx);
         self.prompt.task.scope = out.analysis.scope.clone();
+        let notes = if skip_verification {
+            filter_notes(&out.analysis, ctx.lang, &ctx.disabled, true)
+        } else {
+            out.notes
+        };
         self.prompt.task.analysis = Some(out.analysis);
-        out.notes
+        notes
     }
 
     /// Azzera lo stato del compito quando si analizza un file di istruzioni o un testo vuoto.

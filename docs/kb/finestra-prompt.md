@@ -156,7 +156,17 @@
   perimetro dichiarato («solo `file`», «limita a …») resta disponibile anche all'hook. Le note
   seguono la lingua dell'interfaccia e rispettano le regole spente del workspace (spegnere
   «Verifica assente» spegne anche «Manca: verifica.»).
-- Verifica assente, affermazioni sul progetto verificate (confermata, smentita, non verificabile),
+- Quando il prompt non dice come verificare il lavoro (e non è una semplice domanda né una risposta
+  breve, e la regola «Verifica assente» non è spenta nel workspace), la nota «Verifica assente»
+  propone un comando con «Applica», che aggiunge in coda al «Prima» `correggi finché \`<comando>\`
+  passa` (in inglese `fix until \`<command>\` passes`, annullabile con `Ctrl+Z`) e non duplica la
+  voce «Manca: verifica.» del tipo di compito. Il comando proposto è l'ultimo fallito (uscita
+  diversa da 0 via marcature OSC 133) in una shell del workspace nella stessa cartella; in
+  mancanza, il primo candidato del progetto: `cargo test` se c'è `Cargo.toml`, lo script `test` di
+  `package.json` (`npm test`), gli altri script con `test` o `check` nel nome (`npm run <nome>`) o
+  i comandi citati in `CLAUDE.md` o `AGENTS.md`. Senza nessun candidato disponibile resta solo la
+  nota senza «Applica».
+- Affermazioni sul progetto verificate (confermata, smentita, non verificabile),
   conflitti informativi con i file di istruzioni, file di istruzioni con sezioni pesanti o
   riferimenti rotti, chi usa i simboli cambiati e i test coinvolti, stima del compito dallo storico
   e proposta di dividere richieste indipendenti in workspace su worktree completano le note.

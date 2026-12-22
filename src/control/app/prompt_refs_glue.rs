@@ -179,6 +179,8 @@ pub(super) struct Found {
     pub files: Vec<String>,
     /// Permessi veri per la nota «operazione rischiosa» (#155).
     pub risk: super::prompt_risk_glue::RiskFacts,
+    /// Proposta di verifica dal terminale o dal progetto (#150).
+    pub verify: Option<crate::entity::prompt::verify::Proposal>,
 }
 
 impl App {
