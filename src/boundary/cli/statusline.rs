@@ -54,6 +54,9 @@ pub struct StatusLine {
     pub five_hour: Option<Limit>,
     pub seven_day: Option<Limit>,
     pub spend: Option<Spend>,
+    /// `rate_limits` grezzo della statusLine (oggetto JSON, null se assente): conserva anche
+    /// finestre che il bridge non interpreta.
+    pub rate_limits: Value,
 }
 
 impl StatusLine {
@@ -86,7 +89,13 @@ impl StatusLine {
             five_hour: limit(&rl["five_hour"], 300),
             seven_day: limit(&rl["seven_day"], 10_080),
             spend,
+            rate_limits: if rl.is_object() { rl.clone() } else { Value::Null },
         }
+    }
+
+    /// Percentuale usata del limite di 5 ore, se la statusLine l'ha riportata.
+    pub fn five_hour_percent(&self) -> Option<f64> {
+        self.five_hour.as_ref().map(|l| l.used_percent)
     }
 
     pub fn has_limits(&self) -> bool {
@@ -501,6 +510,9 @@ mod tests {
         assert_eq!(s.seven_day.as_ref().unwrap().window_minutes, Some(10_080));
         let sp = s.spend.clone().unwrap();
         assert_eq!((sp.used_usd, sp.limit_usd, sp.period.as_deref()), (Some(314.12), Some(500.0), Some("monthly")));
+        assert_eq!(s.five_hour_percent(), Some(23.5));
+        assert_eq!(s.rate_limits["five_hour"]["used_percentage"], json!(23.5));
+        assert_eq!(s.rate_limits["spend_limit"]["limit_usd"], json!(500));
         // 36700 / 9,175% = 400k
         assert_eq!(s.autocompact_window(), Some(400_000));
         assert!(s.has_limits());
@@ -508,6 +520,8 @@ mod tests {
         let api = StatusLine::parse(&serde_json::from_str(r#"{"session_id":"x","context_window":{"used_percentage":null,"current_usage":null}}"#).unwrap());
         assert!(!api.has_limits());
         assert_eq!(api.autocompact_window(), None);
+        assert_eq!(api.five_hour_percent(), None);
+        assert!(api.rate_limits.is_null(), "senza rate_limits il grezzo resta null");
         assert_eq!(default_line(&v), "Opus · ctx 9% · 5h 24% · sett. 41% · spesa 63%\n");
     }
 

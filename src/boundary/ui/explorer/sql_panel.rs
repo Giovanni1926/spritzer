@@ -23,6 +23,7 @@ mod viewer;
 mod draw;
 
 use crate::boundary::platform::clipboard;
+use crate::control::app::copy_provenance::{self as provenance, Origin as CopyOrigin};
 use crate::boundary::platform::gfx::Draw;
 use crate::boundary::system::sql::{self as runner, Ev};
 use crate::boundary::ui::form::{EditKey, LineEdit};
@@ -803,7 +804,7 @@ impl SqlPanel {
             M_OPEN_LOG => open_log(),
             M_COPY_VALUE => {
                 if let Some(v) = self.cur_value() {
-                    clipboard::set_text(v.as_deref().unwrap_or(""));
+                    self.clipboard_copy(v.as_deref().unwrap_or(""));
                 }
             }
             M_VIEWER => self.toggle_viewer(),
@@ -820,7 +821,7 @@ impl SqlPanel {
             _ if (M_COPY_AS..M_COPY_AS + FORMATS.len() as u32).contains(&id) => {
                 let f = FORMATS[(id - M_COPY_AS) as usize];
                 if let Some(text) = self.export_text(f, true) {
-                    clipboard::set_text(&text);
+                    self.clipboard_copy(&text);
                 }
             }
             _ if (M_SAVE_AS..M_SAVE_AS + FORMATS.len() as u32).contains(&id) => {
@@ -1197,7 +1198,8 @@ impl SqlPanel {
         if let Some(&(_, k, b)) = self.msg_btns.iter().find(|(r, _, _)| r.contains(x, y)) {
             match b {
                 MsgBtn::Copy => {
-                    clipboard::set_text(&self.msgs[k].text.replace('\n', "\r\n"));
+                    let text = self.msgs[k].text.replace('\n', "\r\n");
+                    self.clipboard_copy(&text);
                 }
                 MsgBtn::Goto => {
                     if let Some((a, z, _)) = &self.msgs[k].at {
@@ -1713,6 +1715,24 @@ impl SqlPanel {
         Some(Out::None)
     }
 
+    /// Origine di una copia dal pannello: connessione scelta e istruzione del risultato.
+    fn copy_origin(&self) -> CopyOrigin {
+        let connection = self.conn.clone().unwrap_or_default();
+        let query = self
+            .current()
+            .and_then(|t| self.stmts.get(t.stmt))
+            .or_else(|| self.stmts.first())
+            .cloned()
+            .unwrap_or_default();
+        CopyOrigin::SqlGrid { connection, query }
+    }
+
+    /// Copia `text` negli appunti registrando l'origine nel registro delle copie.
+    pub(super) fn clipboard_copy(&self, text: &str) {
+        provenance::record(text, self.copy_origin());
+        clipboard::set_text(text);
+    }
+
     /// Copia la selezione (o, senza selezione, il risultato intero) in TSV — in modalità testo la
     /// tabella di testo; nei Messaggi le righe selezionate (o tutte). L'intestazione con `header`
     /// o se sono selezionate colonne intere.
@@ -1724,12 +1744,12 @@ impl SqlPanel {
                 Some((a, b)) => lines[a.min(b)..=a.max(b).min(lines.len().saturating_sub(1))].iter().map(|l| l.1).collect(),
                 None => lines.iter().map(|l| l.1).collect(),
             };
-            clipboard::set_text(&text.join("\r\n"));
+            self.clipboard_copy(&text.join("\r\n"));
             return;
         };
         if t.mode == TabMode::Text {
             if let Some(text) = self.export_text(Format::Text, false) {
-                clipboard::set_text(&text);
+                self.clipboard_copy(&text);
             }
             return;
         }
@@ -1741,7 +1761,7 @@ impl SqlPanel {
             }
             None => (0..n, 0..m, true),
         };
-        clipboard::set_text(&sv::export(Format::Tsv, &t.rs, &t.view.rows(rows), cols, head, ""));
+        self.clipboard_copy(&sv::export(Format::Tsv, &t.rs, &t.view.rows(rows), cols, head, ""));
     }
 
     fn clamp_scroll(&mut self) {

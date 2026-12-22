@@ -1,0 +1,37 @@
+{
+  "max_lines": {
+    "limit": 1500,
+    "until_test_module": true
+  },
+  "forbidden_imports": [
+    {
+      "name": "entity -> control/boundary",
+      "folder": "src/entity",
+      "pattern": "crate::(control|boundary)",
+      "message": "src/entity non può usare control o boundary"
+    },
+    {
+      "name": "entity -> sistema",
+      "folder": "src/entity",
+      "pattern": "windows::|webview2_com|webview2_windows|std::os::windows|platform::win32",
+      "message": "src/entity non può usare le API di sistema"
+    },
+    {
+      "name": "control -> sistema",
+      "folder": "src/control",
+      "pattern": "windows::|webview2_com|webview2_windows|std::os::windows|platform::win32",
+      "message": "src/control non può usare le API di sistema"
+    },
+    {
+      "name": "boundary fuori da platform -> sistema",
+      "folder": "src/boundary",
+      "except": ["src/boundary/platform"],
+      "pattern": "windows::|webview2_com|webview2_windows|std::os::windows|platform::win32",
+      "message": "boundary fuori da platform non può usare le API di sistema"
+    }
+  ],
+  "budget": {
+    "binary_kb": 50,
+    "note": "±50 KB sul binario release (#105)"
+  }
+}

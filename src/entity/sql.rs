@@ -837,6 +837,23 @@ impl SqlConnection {
         self.auth == Auth::Password && !self.user.trim().is_empty() && self.sqlite_file().is_none()
     }
 
+    /// Valori segreti noti di questa connessione, con il nome della connessione come etichetta:
+    /// la password (se c'è) e, quando la connessione la richiede, la stringa di connessione
+    /// completa che la contiene (come in [`SqlConnection::connection_string`] più
+    /// [`password_attr`]). Solo in memoria, per l'oscuramento (`entity::prompt::secret`).
+    pub fn secret_values(&self, password: Option<&str>) -> Vec<(String, String)> {
+        let Some(pwd) = password.filter(|p| !p.is_empty()) else { return Vec::new() };
+        let label = if self.name.trim().is_empty() { "SQL".to_string() } else { self.name.clone() };
+        let mut out = vec![(label.clone(), pwd.to_string())];
+        if self.needs_password() {
+            let cs = self.connection_string();
+            if !cs.is_empty() {
+                out.push((label, format!("{cs};{}", password_attr(pwd))));
+            }
+        }
+        out
+    }
+
     /// Argomenti della CLI del motore per «Apri nel terminale» (eseguibile per primo), senza
     /// password: la CLI la chiede nel terminale. `None` se il motore non ha una CLI nota.
     pub fn cli_args(&self) -> Option<Vec<String>> {

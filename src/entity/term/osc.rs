@@ -17,6 +17,22 @@
 //! - `OSC 7502 ; nonce ; ... ST`: risposte del caricamento file su SSH (src/entity/ssh_upload.rs),
 //!   stampate dalla shell remota; il payload dopo `7502;` si passa intero. libghostty-vt le
 //!   ignora, quindi non compaiono sullo schermo.
+//! - `OSC 133 ; A|B|C|D[;codice] ST`: marcature della shell integration (prompt, input, esecuzione,
+//!   fine comando con codice di uscita). libghostty-vt usa A/B/C per marcare le celle; lo scanner
+//!   riporta le marcature per registrare il codice di uscita della D.
+
+/// Marcatura OSC 133 (shell integration).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptMarker {
+    /// `A`: inizio del prompt.
+    PromptStart,
+    /// `B`: fine del prompt, inizio dell'input dell'utente.
+    CommandStart,
+    /// `C`: comando accettato, inizia l'output.
+    CommandExecuted,
+    /// `D[;codice]`: comando terminato, con il codice di uscita se presente.
+    CommandFinished(Option<i32>),
+}
 
 /// Informazione estratta da una sequenza OSC.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +43,8 @@ pub enum Report {
     Clipboard(String),
     /// Risposta del caricamento SSH: tutto ciò che segue `7502;`.
     Upload(String),
+    /// Marcatura OSC 133 della shell integration.
+    PromptMarker(PromptMarker),
 }
 
 /// Oltre questa lunghezza una OSC viene scartata.
@@ -119,6 +137,22 @@ fn parse(payload: &[u8]) -> Option<Report> {
         "7501" => parse_status(rest),
         "52" => parse_clipboard(rest),
         "7502" => Some(Report::Upload(rest.to_string())),
+        "133" => parse_prompt_marker(rest).map(Report::PromptMarker),
+        _ => None,
+    }
+}
+
+/// `A`, `B`, `C` o `D[;codice][;altri parametri]`.
+fn parse_prompt_marker(rest: &str) -> Option<PromptMarker> {
+    let mut parts = rest.split(';');
+    match parts.next()? {
+        "A" => Some(PromptMarker::PromptStart),
+        "B" => Some(PromptMarker::CommandStart),
+        "C" => Some(PromptMarker::CommandExecuted),
+        "D" => {
+            let code = parts.next().and_then(|v| v.trim().parse::<i32>().ok());
+            Some(PromptMarker::CommandFinished(code))
+        }
         _ => None,
     }
 }
@@ -284,5 +318,31 @@ mod tests {
         assert_eq!(percent_decode("/C:/a%2Bb%C3%A8").as_deref(), Some("/C:/a+bè"));
         assert_eq!(percent_decode("/x%"), Some("/x%".into()));
         assert_eq!(percent_decode("/x%zz"), Some("/x%zz".into()));
+    }
+
+    #[test]
+    fn osc133_prompt_markers_and_exit_code() {
+        assert_eq!(
+            scan(&[b"\x1b]133;A\x07\x1b]133;B\x1b\\\x1b]133;C\x07\x1b]133;D;101\x1b\\"]),
+            [
+                Report::PromptMarker(PromptMarker::PromptStart),
+                Report::PromptMarker(PromptMarker::CommandStart),
+                Report::PromptMarker(PromptMarker::CommandExecuted),
+                Report::PromptMarker(PromptMarker::CommandFinished(Some(101))),
+            ]
+        );
+        // D senza codice, con parametri in coda o codice non numerico.
+        assert_eq!(scan(&[b"\x1b]133;D\x07"]), [Report::PromptMarker(PromptMarker::CommandFinished(None))]);
+        assert_eq!(
+            scan(&[b"\x1b]133;D;0;aid=abc\x07"]),
+            [Report::PromptMarker(PromptMarker::CommandFinished(Some(0)))]
+        );
+        assert_eq!(scan(&[b"\x1b]133;D;boh\x07"]), [Report::PromptMarker(PromptMarker::CommandFinished(None))]);
+        // Marcatura sconosciuta o spezzata fra due letture.
+        assert_eq!(scan(&[b"\x1b]133;P;k=1\x07"]), []);
+        assert_eq!(
+            scan(&[b"\x1b]133;D", b";7\x07"]),
+            [Report::PromptMarker(PromptMarker::CommandFinished(Some(7)))]
+        );
     }
 }
