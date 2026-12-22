@@ -29,6 +29,14 @@ pub struct Config {
     /// Lingua dell'interfaccia: `it` (predefinita) o `en` (vedi src/entity/i18n.rs).
     #[serde(default = "default_language")]
     pub language: String,
+    /// Controllo ortografico e grammaticale nella finestra del prompt
+    /// (src/entity/prompt/spell.rs); di default attivo.
+    #[serde(default = "yes")]
+    pub spell_check: bool,
+    /// Parole aggiunte al dizionario del controllo ortografico (in minuscolo); assente dal
+    /// file se vuoto.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spell_dictionary: Vec<String>,
     pub font_family: String,
     /// Testo dei terminali, in punti.
     pub font_size: f32,
@@ -214,6 +222,8 @@ impl Default for Config {
             terminal_theme: String::new(),
             editor_theme: String::new(),
             language: default_language(),
+            spell_check: true,
+            spell_dictionary: Vec::new(),
             font_family: "Cascadia Mono".into(),
             font_size: 11.0,
             editor_zoom: 1.0,

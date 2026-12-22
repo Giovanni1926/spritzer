@@ -4,7 +4,7 @@
 
 use crate::entity::text::encoding::Encoding;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -16,12 +16,15 @@ pub struct WorkspaceSettings {
     /// se fuori) → nome della codifica.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub file_encodings: BTreeMap<String, String>,
+    /// Parole ignorate dal controllo ortografico di questo workspace (in minuscolo).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub spell_ignored: BTreeSet<String>,
 }
 
 impl WorkspaceSettings {
     /// Nessuna impostazione propria.
     pub fn is_empty(&self) -> bool {
-        self.encoding.is_none() && self.file_encodings.is_empty()
+        self.encoding.is_none() && self.file_encodings.is_empty() && self.spell_ignored.is_empty()
     }
 
     /// Codifica predefinita del workspace, se impostata e conosciuta.
@@ -103,6 +106,7 @@ mod tests {
         let s = WorkspaceSettings {
             encoding: Some(enc.name().to_string()),
             file_encodings: BTreeMap::from([("src/a.txt".to_string(), "windows-1252".to_string())]),
+            spell_ignored: BTreeSet::from(["qwerty".to_string()]),
         };
         let back: WorkspaceSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
