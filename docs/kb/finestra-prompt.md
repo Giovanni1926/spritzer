@@ -25,8 +25,17 @@
 
 ## Prima e Dopo
 
-- «Prima» è l'editor del testo, con gli intervalli incollati registrati, le note sottolineate e
-  l'elenco delle note con i loro pulsanti. «Dopo» è in sola lettura, si ricalcola dopo una breve
+- «Prima» è l'editor del testo, con gli intervalli incollati registrati, le note segnate e
+  l'elenco delle note con i loro pulsanti. Ogni gruppo di note ha una forma e un colore: «Da
+  decidere» ha fondo tenue al 17% e riga piena (`warn`, `err` per il rischio), «Consigli» puntini
+  blu, «Ortografia» onda (`err`), i riferimenti già risolti puntini tenui, le variabili una
+  pillola `accentSoft` e la nota aperta un contorno `accent`; le note ignorate e le informazioni
+  non hanno segno. I colori si correggono verso il testo perché il segno resti leggibile su ogni
+  tema e il fondo si attenua finché il testo resta leggibile. Nel margine sinistro compare un solo
+  simbolo per riga, quello della nota più importante fra «Da decidere» e «Consigli» (avviso o
+  lampadina); i numeri di riga compaiono solo quando la finestra ha un file `.prompt.md` collegato.
+  I blocchi incollati hanno un fondo appena diverso, una riga verticale e, quando la provenienza è
+  nota, una didascalia che la riporta. «Dopo» è in sola lettura, si ricalcola dopo una breve
   pausa e mostra il peso in token delle due versioni e l'elenco delle trasformazioni, ognuna con
   «Annulla».
 - Nel «Prima» e nel «Dopo» le righe vanno a capo automaticamente alla larghezza della sezione: si
@@ -213,7 +222,7 @@
   in evidenza. Il click sul nome apre il file nell'editor a quella riga con il nome selezionato, e il
   Prompt Cleaner resta nella sua tab con il testo com'era. Con «Scegli» l'anteprima segue il
   candidato sotto il mouse, e il click sul percorso di un candidato lo apre. Le menzioni già risolte
-  (percorsi, simboli, «questo file») hanno nel «Prima» una sottolineatura tenue e la stessa scheda,
+  (percorsi, simboli, «questo file») hanno nel «Prima» puntini tenui e la stessa scheda,
   ma non stanno nell'elenco delle note. Un percorso senza riga mostra le prime righe. Di un file
   cancellato, binario, vuoto o oltre 1 MB c'è solo il nome; se la riga non esiste più si vedono le
   ultime del file. I segreti noti sono oscurati anche nel nome e nel codice. Le tabelle SQL non hanno
@@ -226,7 +235,7 @@
   «Prima»; `Ctrl+Z` annulla l'ultima applicazione. Le regole senza correzione non mostrano il
   pulsante.
 - Ogni nota del lint ha una casella «fatto/ignorato» nell'elenco: le note spuntate restano
-  visibili in grigio (anche la sottolineatura nel «Prima») ma escono dal conteggio «Note da rivedere»
+  visibili in grigio (anche il segno nel «Prima») ma escono dal conteggio «Note da rivedere»
   in cima all'elenco. L'ignoramento si ricorda per workspace in `layout.json` per una nota
   equivalente (stessa regola e stesso estratto segnalato, senza badare a maiuscole e spaziature) e
   si ritrova nei prompt successivi; togliere la spunta lo dimentica anche nel workspace. «Inserisci
@@ -234,7 +243,7 @@
   `- [ ]` (in un solo passo di annulla) ed è spento quando non resta niente da inserire; a ogni
   nuovo invio le spunte del prompt corrente cadono, mentre il ricordo del workspace resta. Anche
   «Ripristina predefiniti» delle impostazioni del prompt dimentica le note ignorate.
-- Nel «Prima» le parole sconosciute sono sottolineate (attivo di default; si spegne con
+- Nel «Prima» le parole sconosciute sono segnate con l'onda dell'ortografia (attivo di default; si spegne con
   `spell_check` o `prompt_spell_check` in `config.toml`) e la nota propone le forme vicine; sotto
   il campo l'elenco ha «Ignora» (ricordato per workspace in `layout.json`) e «Aggiungi al
   dizionario» (dizionario personale in `config.toml`, `spell_dictionary`, valido per tutti i
@@ -364,7 +373,7 @@
   relativo al workspace), `{{selection}}` (il testo selezionato in quel file, anche su più righe),
   `{{branch}}` e `{{cwd}}` (branch e cartella del pane di destinazione: senza destinazione non
   hanno valore) e `{{date}}` (oggi, `AAAA-MM-GG`). Nel «Prima» restano scritte così e sono
-  sottolineate; l'elenco delle note ne mostra il valore (i segreti noti oscurati, i testi lunghi
+  con la pillola delle variabili; l'elenco delle note ne mostra il valore (i segreti noti oscurati, i testi lunghi
   abbreviati) e il «Dopo» si aggiorna se cambia la selezione, il file o il branch. Una variabile
   sconosciuta o senza valore produce una nota e resta invariata. Non si espandono nei blocchi di
   codice, nel codice fra backtick e nel materiale incollato (per esempio un template), e un valore

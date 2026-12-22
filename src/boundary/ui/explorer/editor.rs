@@ -24,7 +24,8 @@ use crate::boundary::platform::clipboard;
 use crate::control::app::copy_provenance::{self as provenance, Origin};
 use crate::boundary::ui::scrollbar::Bar;
 use crate::boundary::platform::gfx::{Draw, hex};
-use crate::entity::theme::Theme;
+use crate::entity::style::glyph::Size as GlyphSize;
+use crate::entity::theme::{Theme, mix};
 use crate::entity::workdoc::{ViewState, clamp_pos};
 use std::path::{Path, PathBuf};
 
@@ -166,6 +167,15 @@ pub struct Geo {
     pub enc: Rect,
 }
 
+/// Simbolo della nota più importante di una riga nel margine sinistro (#205).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MarginMark {
+    /// Riga di testo (0-based).
+    pub line: usize,
+    pub glyph: char,
+    pub color: u32,
+}
+
 /// Rettangolo vuoto.
 pub fn zero() -> Rect {
     Rect::new(0.0, 0.0, 0.0, 0.0)
@@ -235,6 +245,14 @@ pub struct Editor {
     wrap_map: Wrap,
     /// Larghezza in colonne dell'ultimo calcolo della mappa (0 = mai calcolata).
     wrap_cols: usize,
+    /// Simboli delle note nel margine sinistro (solo finestra del prompt, #205).
+    gutter_marks: Vec<MarginMark>,
+    /// Numeri di riga nel margine: spenti nel «Prima» senza file collegato, accesi altrove.
+    show_numbers: bool,
+    /// Righe di testo dentro un blocco incollato: fondo lievemente diverso e riga verticale.
+    pasted_lines: Vec<usize>,
+    /// Didascalie di provenienza dei blocchi incollati, sulla prima riga di ognuno.
+    pasted_captions: Vec<(usize, String)>,
 }
 
 /// Byte del file, entro il limite di dimensione.
@@ -375,6 +393,10 @@ impl Editor {
             wrap: false,
             wrap_map: Wrap::new(),
             wrap_cols: 0,
+            gutter_marks: Vec::new(),
+            show_numbers: true,
+            pasted_lines: Vec::new(),
+            pasted_captions: Vec::new(),
         })
     }
 
@@ -531,7 +553,44 @@ impl Editor {
             wrap: false,
             wrap_map: Wrap::new(),
             wrap_cols: 0,
+            gutter_marks: Vec::new(),
+            show_numbers: true,
+            pasted_lines: Vec::new(),
+            pasted_captions: Vec::new(),
         }
+    }
+
+    /// Imposta i simboli del margine, se mostrare i numeri di riga e i blocchi incollati del
+    /// «Prima» (#205). Gli altri editor non la chiamano e restano con numeri e niente decorazioni.
+    pub(super) fn set_prompt_decor(
+        &mut self,
+        mut marks: Vec<MarginMark>,
+        show_numbers: bool,
+        mut pasted_lines: Vec<usize>,
+        captions: Vec<(usize, String)>,
+    ) {
+        marks.sort_by_key(|m| m.line);
+        pasted_lines.sort_unstable();
+        pasted_lines.dedup();
+        self.gutter_marks = marks;
+        self.show_numbers = show_numbers;
+        self.pasted_lines = pasted_lines;
+        self.pasted_captions = captions;
+    }
+
+    #[cfg(test)]
+    pub(super) fn shows_line_numbers(&self) -> bool {
+        self.show_numbers
+    }
+
+    #[cfg(test)]
+    pub(super) fn margin_marks(&self) -> &[MarginMark] {
+        &self.gutter_marks
+    }
+
+    #[cfg(test)]
+    pub(super) fn pasted_decor(&self) -> (&[usize], &[(usize, String)]) {
+        (&self.pasted_lines, &self.pasted_captions)
     }
 
     /// Accende il a capo automatico (solo «Prima» e «Dopo» del Prompt Cleaner).
@@ -1977,6 +2036,7 @@ impl Editor {
         let query = self.find.as_ref().filter(|f| !f.preview).and_then(|f| f.searcher.as_ref());
         let mut runs_line = usize::MAX;
         let mut runs: Vec<syntax::Span> = Vec::new();
+        let decor = crate::entity::style::tones(t);
 
         for row in first..last {
             let y = area.y + row as f32 * lh - self.scroll_y;
@@ -1995,6 +2055,12 @@ impl Editor {
                 Segment { start: 0, end: line.len(), cols: 0 }
             };
             let base = if self.wrap { vcol(line, seg.start) } else { 0 };
+            // Blocco incollato: fondo appena diverso e riga verticale nel margine.
+            let is_pasted = self.pasted_lines.binary_search(&i).is_ok();
+            if is_pasted {
+                d.fill(area.x, y, area.w, lh, hex(mix(t.bg, t.fg, 0.04)));
+                d.fill(x_text - 2.0, y, 2.0, lh, hex(decor.border_strong));
+            }
             if i == cur.line && !has_sel {
                 d.fill(area.x, y, area.w, lh, hex(t.surface).with_alpha(if focused { 0.55 } else { 0.3 }));
             }
@@ -2078,12 +2144,40 @@ impl Editor {
                 flush(d, &mut chunk, chunk_col);
             }
             d.pop_clip();
-            // Numero di riga (solo sulla prima riga di schermo della riga di testo).
+            // Didascalia della provenienza del blocco incollato, sulla sua prima riga.
+            if is_pasted && seg_idx == 0
+                && let Some((_, caption)) = self.pasted_captions.iter().find(|(line, _)| *line == i)
+            {
+                let room = (text_w - 8.0).max(40.0);
+                let cw_cap = (d.r.ui_text_width(caption) + 12.0).min(room);
+                let cx = area.x + area.w - BAR - cw_cap - 2.0;
+                let cy = y + 2.0;
+                let ch_h = (lh - 4.0).max(14.0);
+                d.fill_round(cx, cy, cw_cap, ch_h, 3.0, hex(mix(t.bg, t.fg, 0.10)));
+                d.push_clip(cx, cy, cw_cap, ch_h);
+                d.ui_text_sized(caption, cx + 5.0, cy, cw_cap - 8.0, ch_h, hex(t.muted), crate::entity::style::FONT_SMALL, false);
+                d.pop_clip();
+            }
+            // Margine: simbolo della nota più importante della riga e, se c'è un file
+            // collegato (o in un editor normale), il numero di riga. Solo sulla prima riga di
+            // schermo della riga di testo.
             if seg_idx == 0 {
-                let num = (i + 1).to_string();
-                let nx = area.x + gutter - 16.0 - num.len() as f32 * cw;
-                let nc = if i == cur.line { hex(t.fg) } else { hex(t.muted).with_alpha(0.75) };
-                d.text_pt(&num, nx, y + ty, num.len() as f32 * cw + cw, ch, nc, pt, false, false);
+                if let Ok(k) = self.gutter_marks.binary_search_by_key(&i, |m| m.line) {
+                    let m = self.gutter_marks[k];
+                    let size = GlyphSize::Column.dip();
+                    let gx = if self.show_numbers {
+                        area.x + 1.0
+                    } else {
+                        area.x + ((gutter - 20.0) / 2.0).max(0.0)
+                    };
+                    d.glyph(m.glyph, gx, y, 20.0, lh, size, hex(m.color));
+                }
+                if self.show_numbers {
+                    let num = (i + 1).to_string();
+                    let nx = area.x + gutter - 16.0 - num.len() as f32 * cw;
+                    let nc = if i == cur.line { hex(t.fg) } else { hex(t.muted).with_alpha(0.75) };
+                    d.text_pt(&num, nx, y + ty, num.len() as f32 * cw + cw, ch, nc, pt, false, false);
+                }
             }
         }
         // Cursore.
@@ -2593,6 +2687,34 @@ mod tests {
         let (_, _, max_x, max_y) = plain.scroll_limits(Rect::new(0.0, 0.0, 90.0, 60.0), 10.0, 20.0);
         assert!(max_x > 0.0);
         assert_eq!(max_y, 20.0);
+    }
+
+    /// Gli editor normali tengono numeri e niente decorazioni; il «Prima» riceve i simboli del
+    /// margine, i numeri solo con il file collegato e i blocchi incollati (#205).
+    #[test]
+    fn prompt_decor_sets_margin_pasted_and_numbers() {
+        let mut e = Editor::scratch("uno\ndue", Lang::Plain, false);
+        assert!(e.shows_line_numbers());
+        assert!(e.margin_marks().is_empty());
+        assert!(e.pasted_decor().0.is_empty());
+        let marks = vec![
+            MarginMark { line: 1, glyph: '\u{E82F}', color: 0x112233 },
+            MarginMark { line: 0, glyph: '\u{E7BA}', color: 0x445566 },
+        ];
+        e.set_prompt_decor(marks, false, vec![1, 1], vec![(1, "Incollato da “pwsh”".into())]);
+        assert!(!e.shows_line_numbers());
+        assert_eq!(e.margin_marks().iter().map(|m| m.line).collect::<Vec<_>>(), vec![0, 1]);
+        assert_eq!(e.pasted_decor().0, &[1]);
+        assert_eq!(e.pasted_decor().1.len(), 1);
+        // Con un file collegato i numeri tornano.
+        e.set_prompt_decor(Vec::new(), true, Vec::new(), Vec::new());
+        assert!(e.shows_line_numbers());
+        assert!(e.margin_marks().is_empty());
+        // Un editor normale non cambia: numeri accesi, nessun segno né blocco.
+        let normal = Editor::scratch("ciao", Lang::Plain, false);
+        assert!(normal.shows_line_numbers());
+        assert!(normal.margin_marks().is_empty());
+        assert!(normal.pasted_decor().1.is_empty());
     }
 }
 

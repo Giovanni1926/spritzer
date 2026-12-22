@@ -762,6 +762,7 @@ pub(super) fn draw_unfilled(d: &mut Draw, t: &Theme, editor: &Editor, pasted: &[
     if !text.contains("{{") {
         return;
     }
+    let fill = crate::entity::style::MarkTone::of(t).variable_fill;
     d.push_clip(g.text.x + g.gutter, g.text.y, (g.text.w - g.gutter).max(0.0), g.text.h);
     for range in snippets::unfilled(&text) {
         if pasted.iter().any(|p| p.start < range.end && range.start < p.end) {
@@ -785,7 +786,8 @@ pub(super) fn draw_unfilled(d: &mut Draw, t: &Theme, editor: &Editor, pasted: &[
             let v0 = vcol(line_text, seg.start);
             let x = g.text.x + g.gutter - editor.scroll_x + vcol(line_text, a).saturating_sub(v0) as f32 * g.cw;
             let w = (vcol(line_text, b) - vcol(line_text, a)) as f32 * g.cw;
-            d.fill(x, y, w, g.line_h, hex(t.warn).with_alpha(0.22));
+            // Variabile: pillola `accentSoft` (#205).
+            d.fill_round(x - 1.0, y + 2.0, w + 2.0, (g.line_h - 4.0).max(4.0), 3.0, hex(fill));
         }
     }
     d.pop_clip();

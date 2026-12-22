@@ -396,6 +396,11 @@ impl Card {
         self.open.as_ref().and_then(|o| o.rect).is_some_and(|r| r.contains(x, y))
     }
 
+    /// Indici delle note della scheda aperta (#205: contorno `accent` sulla nota aperta).
+    pub(super) fn open_indices(&self) -> &[usize] {
+        self.open.as_ref().map_or(&[], |o| o.spot.notes.as_slice())
+    }
+
     fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
         self.open.as_ref()?.hits.iter().position(|(_, r)| r.contains(x, y))
     }
