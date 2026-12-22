@@ -226,6 +226,8 @@ pub struct PromptView {
     pub(super) queue: QueuePanel,
     /// Nota scelta con la tastiera (indice in [`PromptAnalysis::notes`]), evidenziata nell'elenco.
     note_cursor: Option<usize>,
+    /// Termini della sessione di destinazione da completare nel «Prima»: termine e destinazione.
+    terms: Vec<(String, String)>,
 }
 
 impl PromptView {
@@ -251,6 +253,7 @@ impl PromptView {
             attach: AttachView::default(),
             queue: QueuePanel::default(),
             note_cursor: None,
+            terms: Vec::new(),
         }
     }
 
@@ -305,6 +308,17 @@ impl PromptView {
         if self.copies.len() > provenance::MAX_ENTRIES {
             self.copies.remove(0);
         }
+    }
+
+    /// Termini proposti dal completamento; true se l'elenco è cambiato.
+    pub fn set_terms(&mut self, terms: Vec<(String, String)>) -> bool {
+        let changed = self.terms != terms;
+        self.terms = terms;
+        changed
+    }
+
+    pub fn terms(&self) -> &[(String, String)] {
+        &self.terms
     }
 
     /// Testi incollati di provenienza nota.
