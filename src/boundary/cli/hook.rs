@@ -32,8 +32,10 @@
 //! file rovinato va in `%LOCALAPPDATA%\spritzer\hook.log`. Il transcript si legge dalla coda
 //! (ultimi 4 MB) per restare sotto il timeout di 10 s.
 
+use crate::boundary::cli::mcp;
 use crate::boundary::cli::statusline::{backup, claude_settings_path, exe_command, read_settings, write_settings, LinkState};
 use crate::entity::integrations::{self, HOOK_EVENTS, QUESTION_TOOLS};
+use crate::entity::term::commands::{CommandSummary, format_context};
 use crate::entity::term::prompt::Signal;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -147,13 +149,79 @@ pub fn run(arg: Option<&str>) {
         }
         return;
     }
-    if let Some(out) = respond(event, &v) {
+    let env = |k| std::env::var(k).ok().and_then(|s| s.trim().parse::<u64>().ok());
+    let extra = if event == "UserPromptSubmit" {
+        env(ENV_PANE).and_then(|pane| prompt_context(pane as u32))
+    } else {
+        None
+    };
+    if let Some(out) = response_with_context(event, respond(event, &v), extra) {
         println!("{out}");
     }
     let Some(sig) = signal(event, &v) else { return };
-    let env = |k| std::env::var(k).ok().and_then(|s| s.trim().parse::<u64>().ok());
     if let (Some(hwnd), Some(pane)) = (env(ENV_HWND), env(ENV_PANE)) {
         send(hwnd as isize, pane as u32, sig);
+    }
+}
+
+/// Contesto sui comandi finiti nei terminali del workspace dall'ultimo turno, come testo da
+/// unire all'`additionalContext` della risposta.
+/// `None` se l'app non risponde, se il canale locale non c'è o se non c'è nessun comando.
+fn prompt_context(pane: u32) -> Option<String> {
+    let wait = Duration::from_millis(800);
+    let reply = mcp::query_local("terminal_commands", &json!({ "pane": pane }), wait)?;
+    let summaries = parse_commands(&reply);
+    let ctx = format_context(&summaries);
+    (!ctx.is_empty()).then_some(ctx)
+}
+
+/// Estrae i riepiloghi dalla risposta del canale locale (`{content: [{type:"text", text:"[...]"}]}`).
+fn parse_commands(reply: &Value) -> Vec<CommandSummary> {
+    if reply.get("isError").and_then(Value::as_bool) == Some(true) {
+        return Vec::new();
+    }
+    reply
+        .pointer("/content/0/text")
+        .and_then(Value::as_str)
+        .and_then(|text| serde_json::from_str::<Vec<CommandSummary>>(text).ok())
+        .unwrap_or_default()
+}
+
+/// Unisce il nostro `additionalContext` (testo, una riga per comando) con la risposta di
+/// `respond`/build, che può già avere il suo `additionalContext` o un altro campo (es. `decision`).
+/// Se non c'è né risposta né contesto non stampa nulla.
+fn response_with_context(event: &str, response: Option<String>, extra: Option<String>) -> Option<String> {
+    let extra = extra.filter(|s| !s.is_empty());
+    match (response, extra) {
+        (None, None) => None,
+        (Some(out), None) => Some(out),
+        (None, Some(extra)) => Some(
+            json!({
+                "hookSpecificOutput": {
+                    "hookEventName": event,
+                    "additionalContext": extra,
+                }
+            })
+            .to_string(),
+        ),
+        (Some(out), Some(extra)) => {
+            if let Ok(mut parsed) = serde_json::from_str::<Value>(&out) {
+                if let Some(hook) = parsed.get_mut("hookSpecificOutput").and_then(Value::as_object_mut) {
+                    let existing = hook
+                        .get("additionalContext")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    let joined = if existing.is_empty() { extra } else { format!("{extra}\n\n{existing}") };
+                    hook.insert("additionalContext".to_string(), json!(joined));
+                    if !hook.contains_key("hookEventName") {
+                        hook.insert("hookEventName".to_string(), json!(event));
+                    }
+                    return Some(parsed.to_string());
+                }
+            }
+            Some(out)
+        }
     }
 }
 
@@ -1087,6 +1155,79 @@ mod tests {
         assert!(link(&p, "C:/spritzer.exe hook").is_err());
         assert_eq!(std::fs::read_to_string(&p).unwrap(), r#"{"hooks": 3}"#);
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn prompt_context_extracts_summaries_without_content() {
+        let cmds = json!([
+            { "pane": 3, "command": "cargo test sql::", "exit": 101, "lines": 57 },
+            { "pane": 1, "command": "git status", "exit": 0, "lines": 2 }
+        ]);
+        let reply = json!({
+            "content": [{ "type": "text", "text": cmds.to_string() }],
+            "isError": false
+        });
+        let summaries = parse_commands(&reply);
+        assert_eq!(summaries.len(), 2);
+        assert_eq!(summaries[0].pane, 3);
+        assert_eq!(summaries[0].exit, Some(101));
+        assert_eq!(summaries[0].lines, 57);
+
+        let ctx = format_context(&summaries);
+        let out = response_with_context("UserPromptSubmit", None, Some(ctx.clone())).unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit");
+        assert_eq!(
+            v["hookSpecificOutput"]["additionalContext"].as_str().unwrap(),
+            "pane 3: cargo test sql:: (uscita 101, 57 righe)\npane 1: git status (uscita 0, 2 righe)"
+        );
+        assert!(!ctx.contains("running 0 tests"));
+        // Nessun comando: niente riga e niente JSON.
+        assert!(response_with_context("UserPromptSubmit", None, None).is_none());
+        // Risposta d'errore o non JSON: nessun comando.
+        assert!(parse_commands(&json!({ "content": [{ "type": "text", "text": "errore" }], "isError": true })).is_empty());
+        assert!(parse_commands(&json!({ "content": [{ "type": "text", "text": "non json" }] })).is_empty());
+        assert!(parse_commands(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn response_with_context_combines_with_respond_and_build() {
+        let our_ctx = "pane 3: cargo test sql:: (uscita 101, 57 righe)".to_string();
+        let respond = Some(
+            json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "UserPromptSubmit",
+                    "additionalContext": "contesto della finestra"
+                }
+            })
+            .to_string(),
+        );
+        let out = response_with_context("UserPromptSubmit", respond, Some(our_ctx.clone())).unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            v["hookSpecificOutput"]["additionalContext"],
+            format!("{our_ctx}\n\ncontesto della finestra")
+        );
+        // Solo risposta di respond (senza nostri comandi): resta identica.
+        let only = response_with_context("UserPromptSubmit", Some(r#"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"solo"}}"#.into()), None).unwrap();
+        assert_eq!(only, r#"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"solo"}}"#);
+        // Risposta di respond con additionalContext vuoto: mette il nostro.
+        let empty = response_with_context(
+            "UserPromptSubmit",
+            Some(r#"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit"}}"#.into()),
+            Some(our_ctx.clone()),
+        )
+        .unwrap();
+        let v: Value = serde_json::from_str(&empty).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["additionalContext"], our_ctx);
+        // Risposta con altri campi (es. decision): non si perde nulla.
+        let other = response_with_context(
+            "Stop",
+            Some(r#"{"decision":"block","reason":"no"}"#.into()),
+            Some("extra".into()),
+        )
+        .unwrap();
+        assert_eq!(other, r#"{"decision":"block","reason":"no"}"#);
     }
 
     #[test]
