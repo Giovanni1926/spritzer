@@ -28,7 +28,7 @@ pub enum Kind {
     DrainGroup,
     /// Frame di stack trace fuori dal workspace riassunti.
     Trace,
-    /// JSON ridotto alla forma con un esempio per array.
+    /// JSON ridotto alla forma con un esempio per forma degli elementi.
     Json,
     /// Griglia ridotta a intestazione, prime righe e conteggio.
     Grid,
