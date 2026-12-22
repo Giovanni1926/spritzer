@@ -617,6 +617,14 @@ static EN: &[(&str, &str)] = &[
     ("«{}» è stato modificato: riaprendolo con {} le modifiche si perdono.\n\nContinuare?", "“{}” has been modified: reopening it with {} discards the changes.\n\nContinue?"),
     ("Codifica del file: riapri o salva con un'altra codifica", "File encoding: reopen or save with another encoding"),
     ("Salvataggio non riuscito:\n{}", "Save failed:\n{}"),
+    // Finestra del prompt: invio a più destinazioni con «Dopo» separati (#181).
+    ("pronto", "ready"),
+    ("dialogo aperto", "dialog open"),
+    ("agente uscito", "agent exited"),
+    ("«{}»: dialogo aperto, invio saltato", "“{}”: dialog open, send skipped"),
+    ("«{}»: l'agente è uscito, invio saltato", "“{}”: the agent has exited, send skipped"),
+    ("«{}»: invio non riuscito ({})", "“{}”: send failed ({})"),
+    ("«{}»: invio annullato", "“{}”: send cancelled"),
     // Impostazioni.
     ("Impostazioni", "Settings"),
     ("Tema", "Theme"),
