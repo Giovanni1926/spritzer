@@ -84,6 +84,9 @@ sandbox.
   sistema; `${VAR}` nel valore espande quella esistente (es. `PATH=C:\tools;${PATH}`).
 - I segreti si salvano in `config.toml` cifrati con DPAPI; se non si decifrano (altro utente o
   altra macchina) restano in elenco disattivati e segnalati.
+- Il valore esatto di ogni variabile segreta attiva (anche debole o breve) si oscura sempre con il
+  nome al posto del valore (es. `‹DB_PASSWORD›`) nel testo analizzato dalla finestra del prompt; il
+  valore resta solo in memoria durante l'analisi e non viene mai scritto in file o elenchi.
 - Su Windows l'ambiente di un processo avviato non si cambia: un agente partito con variabili
   diverse è «da riavviare». Il riavvio lo riapre nello stesso pane riprendendo la sua sessione
   (o l'ultima della cartella se l'id non si trova). «Riavvia tutti» nel popover salta gli agenti al
