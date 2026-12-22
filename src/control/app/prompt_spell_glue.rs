@@ -29,9 +29,6 @@ pub(super) struct SpellingState {
     speller: Speller,
     /// Materiale incollato dell'ultima analisi: «Correggi tutte» non lo tocca.
     material: Vec<Range<usize>>,
-    /// Versione del testo analizzata per ultima senza trattenere note (#210): se le risposte dei
-    /// dizionari arrivano su quella, le note escono subito.
-    pub(super) released: Option<u64>,
 }
 
 /// Segnalazioni per `text` secondo accensione, dizionario personale e parole ignorate del
@@ -119,8 +116,7 @@ impl App {
         if !self.prompt.spelling.speller.take_news() {
             return;
         }
-        let Some(snap) = self.explorer.prompt_snapshot() else { return };
-        self.prompt_analyze_inner(self.prompt.spelling.released == Some(snap.version));
+        self.prompt_analyze_data();
     }
 
     /// «Ignora» su una parola sconosciuta: la si ignora solo in questo workspace e si salva

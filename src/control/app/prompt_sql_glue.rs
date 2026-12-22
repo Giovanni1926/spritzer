@@ -355,7 +355,7 @@ impl App {
     pub(super) fn prompt_sql_arrived(&mut self) {
         let claims = self.prompt.claims.take_sql_waiting();
         if (self.prompt.sql.waiting || claims) && self.explorer.prompt_snapshot().is_some() {
-            self.prompt_analyze_now();
+            self.prompt_analyze_data();
         }
     }
 }

@@ -747,7 +747,7 @@ impl App {
     pub(super) fn prompt_terms_forget(&mut self, pane: PaneId) {
         self.prompt.terms.forget(pane);
         if self.explorer.prompt_snapshot().is_some() && self.prompt.destination == Some(pane) {
-            self.prompt_analyze_now();
+            self.prompt_analyze_data();
         }
     }
 

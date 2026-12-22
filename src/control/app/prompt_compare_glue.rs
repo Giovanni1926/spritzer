@@ -30,7 +30,7 @@ pub(super) struct CompareState {
     /// Radice del workspace a cui appartiene il confronto: cambiando workspace si chiude.
     root: String,
     /// Vero mentre si stanno ricalcolando le destinazioni, per non riaprire il ciclo da
-    /// `prompt_analyze_now`.
+    /// `prompt_analyze_data`.
     rebuilding: bool,
 }
 
@@ -182,13 +182,15 @@ impl App {
         let previous = self.prompt.destination;
         let root = self.tabs.get(self.active).map(|t| t.cwd.clone()).unwrap_or_default();
         self.prompt.compare.rebuilding = true;
+        // Le analisi per destinazione servono solo al «Dopo»: non toccano le note trattenute.
+        let hold = self.prompt.hold.clone();
         let mut costs = Vec::new();
         let cmp = compare(&prima, &destinations, current.as_deref(), |_prima, dest| {
             let Some(pane) = pane_id_of(dest) else {
                 return Err(UnavailableReason::Other(tr("destinazione non valida").to_string()));
             };
             self.prompt.destination = Some(pane);
-            self.prompt_analyze_now();
+            self.prompt_analyze_data();
             let Some(snap) = self.explorer.prompt_snapshot() else {
                 return Err(UnavailableReason::Other(
                     tr("testo non disponibile").to_string(),
@@ -200,7 +202,9 @@ impl App {
             Ok(Emitted::with_tokens(snap.after, tokens))
         });
         self.prompt.destination = previous;
-        self.prompt_analyze_now();
+        self.prompt.hold = hold;
+        // Il confronto si rifà anche per dati arrivati: la vista torna senza rilasciare le note.
+        self.prompt_analyze_data();
         self.prompt.compare.rebuilding = false;
         self.prompt.compare.costs = costs;
         self.prompt.compare.root = root;

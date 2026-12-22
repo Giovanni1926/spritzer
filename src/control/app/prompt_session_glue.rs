@@ -73,14 +73,14 @@ impl App {
         self.prompt_microplan_session_changed();
         // `/clear` nel pane: la sessione nuova non eredita i termini (#171).
         if self.prompt_terms_sync() && self.explorer.prompt_snapshot().is_some() {
-            self.prompt_analyze_now();
+            self.prompt_analyze_data();
         }
         if self.explorer.prompt_snapshot().is_some()
             && (self.prompt_session_suggestion() != self.prompt.session.shown
                 || self.prompt_passage_facts() != self.prompt.session.passage
                 || self.prompt_lint_outdated())
         {
-            self.prompt_analyze_now();
+            self.prompt_analyze_data();
         }
         self.prompt_cache_refresh(true);
         // Modello, sessione e contesto della barra vengono dagli stessi dati.
@@ -136,7 +136,7 @@ impl App {
         self.prompt.session.cache_timer = None;
         // Alla scadenza cambia il suggerimento: si rifà l'analisi solo in quel caso.
         if self.explorer.prompt_snapshot().is_some() && self.prompt_session_suggestion() != self.prompt.session.shown {
-            self.prompt_analyze_now();
+            self.prompt_analyze_data();
         }
         self.prompt_cache_refresh(true);
     }

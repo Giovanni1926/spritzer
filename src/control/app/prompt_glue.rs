@@ -84,7 +84,7 @@ pub(super) struct PromptState {
     /// Versione del testo per cui è armato il timer di analisi.
     pub(super) pending_version: Option<u64>,
     /// Note a vista e note trattenute sulla frase in corso (#210).
-    hold: review::HoldState,
+    pub(super) hold: review::HoldState,
     /// Lunghezza totale degli intervalli incollati all'ultima analisi (#210).
     pasted_len: usize,
     /// Trasformazioni annullate dall'utente (id), passate alla prossima rianalisi.
@@ -494,7 +494,7 @@ impl App {
         {
             self.prompt.destination = None;
             if self.explorer.prompt_snapshot().is_some() {
-                self.prompt_analyze_now();
+                self.prompt_analyze_data();
             }
         }
         self.prompt_sync_view_inner(true);
@@ -588,6 +588,7 @@ impl App {
                     self.win.set_timer(ANALYSIS_TIMER, DEBOUNCE_MS);
                     self.prompt.pending_version = Some(snap.version);
                     // La pausa di due secondi delle note trattenute riparte dall'ultima modifica.
+                    self.prompt.hold.edited(snap.version, std::time::Instant::now());
                     self.win.kill_timer(HOLD_TIMER);
                 }
             } else {
@@ -617,13 +618,22 @@ impl App {
     }
 
     /// Calcola subito l'analisi della finestra del prompt e la scrive nella vista, mostrando
-    /// tutte le note (apertura, invio, pesi, incollato nuovo, dati arrivati).
+    /// tutte le note. Solo per i gesti espliciti (apertura, invio, pesi, azione su una nota,
+    /// cambio destinazione): per i dati arrivati c'è [`Self::prompt_analyze_data`].
     pub(super) fn prompt_analyze_now(&mut self) {
         self.prompt_analyze_inner(true);
     }
 
-    /// Analisi della finestra: con `force_release` falso (dopo una modifica) le note nuove sulla
-    /// frase in corso restano in attesa; «Dopo», pesi e invio sono sempre immediati (#210).
+    /// Analisi rifatta per un dato arrivato in sottofondo (indice, sessione, claims, git,
+    /// dizionari…): «Dopo», pesi, conteggi e note a vista si aggiornano, le note trattenute sulla
+    /// frase in corso continuano ad aspettare la loro pausa (#210).
+    pub(super) fn prompt_analyze_data(&mut self) {
+        self.prompt_analyze_inner(false);
+    }
+
+    /// Analisi della finestra: con `force_release` falso (dopo una modifica o per un dato arrivato)
+    /// le note nuove sulla frase in corso restano in attesa; «Dopo», pesi e invio sono sempre
+    /// immediati (#210).
     pub(super) fn prompt_analyze_inner(&mut self, force_release: bool) {
         self.win.kill_timer(HOLD_TIMER);
         let Some(snap) = self.explorer.prompt_snapshot() else {
@@ -631,9 +641,9 @@ impl App {
             self.prompt.hold.clear();
             return;
         };
-        let (release, pasted_len) = review::release_for_analysis(force_release, self.prompt.pasted_len, &snap.pasted);
+        let (forced, pasted_len) = review::release_for_analysis(force_release, self.prompt.pasted_len, &snap.pasted);
         self.prompt.pasted_len = pasted_len;
-        self.prompt.spelling.released = release.then_some(snap.version);
+        let release = self.prompt.hold.release_for(snap.version, forced, std::time::Instant::now());
         self.prompt_attach_check();
         self.prompt_terms_begin();
         // Un file di istruzioni collegato ha le sue note, non quelle di un prompt (#158).
@@ -814,7 +824,7 @@ impl App {
             })
             .collect();
         let hold = self.prompt.hold.apply(&candidates, text, cursor, release);
-        match self.prompt.hold.timer_delay() {
+        match self.prompt.hold.timer_delay(std::time::Instant::now()) {
             Some(ms) => self.win.set_timer(HOLD_TIMER, ms),
             None => self.win.kill_timer(HOLD_TIMER),
         }
@@ -856,7 +866,7 @@ impl App {
             | self.prompt_instructions_news();
         self.prompt_vars_watch();
         if waiting || self.prompt_cost_label(self.prompt.tokens_after) != self.prompt.cost_label {
-            self.prompt_analyze_now();
+            self.prompt_analyze_data();
         }
     }
 
@@ -1875,11 +1885,11 @@ mod tests {
         // Dopo una modifica la nota nuova sulla frase in corso aspetta.
         let held = hold.apply(std::slice::from_ref(&candidate), text, 5, false);
         assert_eq!(held.held, vec![0]);
-        assert_eq!(hold.timer_delay(), Some(review::HOLD_MS));
+        assert_eq!(hold.timer_delay(std::time::Instant::now()), Some(review::HOLD_MS));
         // Invio e pesi forzano la visualizzazione immediata: la nota c'è e i pesi sono gli stessi.
         let released = hold.apply(std::slice::from_ref(&candidate), text, 5, true);
         assert_eq!(released.shown, vec![0]);
-        assert_eq!(hold.timer_delay(), None);
+        assert_eq!(hold.timer_delay(std::time::Instant::now()), None);
         let (after, _) = run();
         assert_eq!(after.tokens_before, analysis.tokens_before);
         assert_eq!(after.tokens_after, analysis.tokens_after);

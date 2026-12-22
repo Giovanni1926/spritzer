@@ -71,7 +71,9 @@
   aperta, i gruppi né lo scorrimento. Mentre scrivi, le note nuove che toccano la frase in corso
   (dall'ultimo `.`, `!`, `?` o a capo prima del cursore fino al successivo; i punti in percorsi
   come `sql.rs`, versioni e abbreviazioni come `es.` non contano) aspettano: compaiono quando il
-  cursore esce dalla frase o dopo 2 secondi senza scrivere. Aspettano insieme il segno nel
+  cursore esce dalla frase o dopo 2 secondi senza scrivere (i dati che arrivano in sottofondo,
+  come indice, sessione, git o dizionari, aggiornano la finestra ma non le fanno uscire prima,
+  né rinviano l'uscita). Aspettano insieme il segno nel
   «Prima», la riga nel pannello e il conteggio «N da decidere». Le note già a vista restano
   finché il loro testo non cambia; un click o le frecce, senza modifiche, non nascondono niente.
   Un incollato nuovo si vede subito, e la scheda «Dopo», i pesi e l'invio non aspettano mai: prima
