@@ -1,0 +1,63 @@
+<!doctype html>
+<!-- Mockup cliccabile dei template del Prompt Cleaner: si scrive il nome, Tab lo apre e le sue sezioni si compilano sotto il testo.
+     ?tema=mocha|latte|darcula, ?esempio=vuoto|lista|nome|studio|due|dopo|frase, ?foto=1. Non è codice dell'app. -->
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Mockup · Template del Prompt Cleaner</title>
+<script src="temi.js"></script>
+<script src="stile.js"></script>
+<link rel="stylesheet" href="mockup.css">
+<link rel="stylesheet" href="prompt-cleaner.css">
+<style>
+.testo { cursor: text; }
+.foglietto { overflow: clip; position: relative; margin: 0 22px 0 34px; }
+/* lo specchio dà l'altezza e disegna il suggerimento dopo un titolo ancora vuoto; la textarea sta sopra */
+.specchio, #prima { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 0; border: 0; letter-spacing: normal; }
+.specchio { color: transparent; min-height: var(--riga); pointer-events: none; }
+.specchio i { font-style: normal; color: var(--muted); }
+.specchio i.taglia { position: absolute; white-space: nowrap; }
+#prima { position: absolute; inset: 0; width: 100%; height: 100%; resize: none; overflow: hidden; background: none; color: var(--fg); caret-color: var(--accent); outline: 0; user-select: text; }
+#tips { margin-top: 14px; }
+.tip { display: flex; width: calc(100% - 22px); margin-left: 22px; padding: 3px 8px 3px 0; border-radius: 4px; color: var(--muted); font: inherit; }
+.tip .seg2 { width: 12px; flex: none; }
+.tip .nome2 { flex: none; width: 210px; }
+#tips.elenco { position: static; width: fit-content; margin: 4px 0 0 34px; padding: 4px; }
+.elenco .tip { width: 100%; margin: 0; padding-right: 16px; }
+.elenco .tip .seg2 { width: 8px; }
+.elenco .tip .nome2 { width: 120px; }
+.tip:hover { background: var(--hover-pane); }
+.tip.qui { background: var(--hover-pane); box-shadow: inset 2px 0 0 var(--accent); }
+.tip.qui .nome2 { color: var(--fg); }
+.aiuto { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 10px 22px 0 34px; font: 12px/18px var(--ui); color: var(--muted); }
+.aiuto button:hover { color: var(--fg); }
+.aiuto select { font: inherit; color: var(--fg); background: var(--raised); border: 1px solid var(--border-strong); border-radius: 4px; height: 24px; padding: 0 4px; }
+kbd { font: 11px/16px var(--ui); color: var(--fg); border: 1px solid var(--border-strong); border-radius: 3px; padding: 0 5px; margin-right: 5px; }
+:is(button, select):focus-visible { outline: 1.5px solid var(--accent); outline-offset: 1px; }
+.nota2 { display: flex; gap: 8px; align-items: center; min-height: 32px; padding: 0 8px; }
+.dopo:empty::before { content: 'Ancora vuoto'; color: var(--muted); }
+</style>
+</head>
+<body>
+<div id="app"><div class="finestra">
+  <div class="titolo"><div class="app" style="width:200px"><span class="nome">Spritzer</span></div><div class="tabs"><div class="tab attiva"><span class="dot idle"></span><span class="lbl">acme-shop</span></div></div><span class="spazio"></span></div>
+  <div class="colonna sx col-ag"><div class="sezione"><span class="etichetta">Agenti</span></div><div class="agente sel"><span class="dot idle"></span><span class="t">claude · spritzer</span><span class="s">fermo · develop</span></div></div>
+  <div class="centro"><div class="pc">
+    <div class="cima"><span class="dest"><span class="dot idle"></span><b>claude · spritzer</b><span class="muted">opus · develop</span></span></div>
+    <div class="due">
+      <div class="scrivi"><div class="testo">
+        <div class="foglietto"><div class="specchio" aria-hidden="true"></div><textarea id="prima" spellcheck="false" aria-label="Prompt" aria-describedby="aiuto"></textarea></div>
+        <div id="tips"></div>
+        <div class="aiuto" id="aiuto"></div>
+      </div></div>
+      <div class="lato"><div class="schede"><span class="sch on">Dopo</span></div><div class="corpo" id="pannello"></div></div>
+    </div>
+    <div class="azioni"><span class="invia"><span>Invia a claude · spritzer</span></span><span class="sp"></span><span class="muted" id="peso"></span></div>
+  </div></div>
+  <div class="stato-barra"><span class="fg">acme-shop</span><span>develop</span></div>
+</div></div>
+<nav id="scelta" aria-label="Opzioni del mockup"></nav>
+<script src="prompt-tip.js"></script>
+</body>
+</html>
