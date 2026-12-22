@@ -446,6 +446,149 @@ pub fn propose(
     project_candidates(facts).into_iter().next()
 }
 
+/// Estrae il comando di verifica dichiarato nel prompt, se presente e riconoscibile come comando
+/// eseguibile (usato dai controlli dell'hook `Stop` di #160).
+///
+/// Restituisce `None` se il prompt non dichiara una verifica ([`has_verification`] e' falso) o se
+/// la verifica e' scritta solo a parole senza un comando preciso.
+pub fn declared_command(prompt: &str) -> Option<String> {
+    if !has_verification(prompt) {
+        return None;
+    }
+    // 1. Clausola esplicita «finche' <comando> passa» / «until <command> passes» (anche con
+    // backtick come quella inserita da «Applica»).
+    if let Some(cmd) = command_in_until_clause(prompt) {
+        return Some(cmd);
+    }
+    // 2. Code span fra backtick che contiene un comando eseguibile (preferendo quelli di verifica).
+    let backtick_cmds: Vec<String> = inline_code_spans(prompt)
+        .into_iter()
+        .filter_map(normalize_command)
+        .collect();
+    if let Some(cmd) = backtick_cmds.iter().find(|c| looks_like_verification(c)) {
+        return Some(cmd.clone());
+    }
+    if let Some(cmd) = backtick_cmds.first() {
+        return Some(cmd.clone());
+    }
+    // 3. Comando non racchiuso fra backtick dopo verbi o parole chiave di verifica.
+    extract_unquoted_command(prompt)
+}
+
+/// Comando fra «finche'/until» e «passa/passes», con o senza backtick.
+fn command_in_until_clause(prompt: &str) -> Option<String> {
+    let lower = prompt.to_lowercase();
+    for marker in ["finché", "finche", "until"] {
+        let mut search_from = 0;
+        while let Some(rel) = lower[search_from..].find(marker) {
+            let start = search_from + rel;
+            let after_idx = start + marker.len();
+            search_from = after_idx;
+            if !is_word_boundary_before(&lower, start)
+                || !is_word_boundary_after(&lower, after_idx)
+            {
+                continue;
+            }
+            let slice = &prompt[after_idx..];
+            let slice_lower = &lower[after_idx..];
+            let end_rel = ["passano", "passino", "passing", "passes", "passa", "pass"]
+                .iter()
+                .filter_map(|kw| find_whole_word(slice_lower, kw))
+                .min();
+            let Some(end_rel) = end_rel else { continue };
+            let between = &slice[..end_rel];
+            for span in inline_code_spans(between) {
+                if let Some(cmd) = normalize_command(span) {
+                    return Some(cmd);
+                }
+            }
+            let plain = between.trim().trim_matches('`').trim();
+            if let Some(cmd) = normalize_command(plain) {
+                return Some(cmd);
+            }
+        }
+    }
+    None
+}
+
+/// Estrae un comando non racchiuso fra backtick (es. `verifica con cargo test`,
+/// `esegui scripts/check-layers.ps1`).
+fn extract_unquoted_command(prompt: &str) -> Option<String> {
+    // Togliamo il contenuto fra backtick cosi' eventuali nomi di file o frammenti non interferiscono.
+    let mut candidates: Vec<String> = Vec::new();
+    for line in prompt.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let mut i = 0;
+        while i < words.len() {
+            let clean = trim_token_edges(words[i]);
+            if clean.contains('`') || !looks_like_command(clean) {
+                i += 1;
+                continue;
+            }
+            let mut parts = vec![clean];
+            let mut j = i + 1;
+            while j < words.len() {
+                let raw = words[j];
+                let stripped = trim_token_edges(raw);
+                if stripped.is_empty() || stripped.contains('`') {
+                    break;
+                }
+                let lower = stripped.to_lowercase();
+                if matches!(
+                    lower.as_str(),
+                    "dopo" | "prima" | "per" | "e" | "ed" | "and" | "then" | "before" | "after"
+                        | "passa" | "passano" | "passino" | "pass" | "passes" | "passing"
+                        | "deve" | "devono" | "dovrebbe" | "dovrebbero" | "should" | "must"
+                        | "che" | "that" | "senza" | "con" | "with"
+                ) {
+                    break;
+                }
+                parts.push(stripped);
+                j += 1;
+                if raw.ends_with(['.', ',', ';', ':', '!', '?', ')']) {
+                    break;
+                }
+            }
+            let joined = parts.join(" ");
+            if looks_like_command(&joined) {
+                candidates.push(joined);
+            }
+            i = j;
+        }
+    }
+    candidates
+        .iter()
+        .find(|c| looks_like_verification(c))
+        .or_else(|| candidates.first())
+        .cloned()
+}
+
+fn trim_token_edges(s: &str) -> &str {
+    s.trim_matches(|c: char| matches!(c, ',' | ';' | ':' | '!' | '?' | ')' | '(' | '"' | '\'' | '«' | '»' | '“' | '”'))
+        .trim_end_matches('.')
+}
+
+fn is_word_boundary_before(s: &str, idx: usize) -> bool {
+    s[..idx].chars().next_back().is_none_or(|c| !c.is_alphanumeric())
+}
+
+fn is_word_boundary_after(s: &str, idx: usize) -> bool {
+    s[idx..].chars().next().is_none_or(|c| !c.is_alphanumeric())
+}
+
+fn find_whole_word(haystack: &str, word: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(rel) = haystack[from..].find(word) {
+        let idx = from + rel;
+        let end = idx + word.len();
+        if is_word_boundary_before(haystack, idx) && is_word_boundary_after(haystack, end) {
+            return Some(idx);
+        }
+        from = end;
+    }
+    None
+}
+
 /// Script di `package.json` che possono verificare il lavoro: `test` come `npm test`, gli altri
 /// con `test` o `check` nel nome come `npm run <nome>`.
 fn package_scripts(json: &str) -> Vec<Proposal> {
@@ -874,5 +1017,35 @@ cargo test --all-targets
             "correggi split, non gestisce i blocchi PL/SQL\ncorreggi finché `cargo test sql::` passa"
         );
         assert_eq!(with_apply("  ", "npm test", Lang::It), "correggi finché `npm test` passa");
+    }
+
+    #[test]
+    fn declared_command_extracts_verification_commands_only() {
+        assert_eq!(
+            declared_command("correggi split, non gestisce i blocchi PL/SQL\ncorreggi finché `cargo test sql::` passa").as_deref(),
+            Some("cargo test sql::")
+        );
+        assert_eq!(
+            declared_command("fix until `npm run test:unit` passes").as_deref(),
+            Some("npm run test:unit")
+        );
+        assert_eq!(declared_command("verifica con cargo test").as_deref(), Some("cargo test"));
+        assert_eq!(
+            declared_command("esegui `cargo test` dopo la modifica").as_deref(),
+            Some("cargo test")
+        );
+        assert_eq!(
+            declared_command("esegui scripts/check-layers.ps1").as_deref(),
+            Some("scripts/check-layers.ps1")
+        );
+        assert_eq!(
+            declared_command("correggi `split` in `src/entity/sql.rs` e verifica con `cargo test sql::`").as_deref(),
+            Some("cargo test sql::")
+        );
+        assert_eq!(declared_command("correggi split finche cargo test passa").as_deref(), Some("cargo test"));
+        assert_eq!(declared_command("verifica che i test passino"), None);
+        assert_eq!(declared_command("run the tests before finishing"), None);
+        assert_eq!(declared_command("cargo test fallisce su sql::"), None);
+        assert_eq!(declared_command(""), None);
     }
 }

@@ -2285,6 +2285,11 @@ static EN: &[(&str, &str)] = &[
     ("forse: {}", "maybe: {}"),
     ("Parola «{}» ignorata in questo workspace", "Word «{}» ignored in this workspace"),
     ("Parola «{}» aggiunta al dizionario", "Word «{}» added to the dictionary"),
+    // Proposta di verifica dal terminale o dal progetto (src/control/app/prompt_verify_glue.rs).
+    ("Proposta: `{}` (ultimo comando fallito nel terminale).", "Suggestion: `{}` (last failed command in terminal)."),
+    ("Proposta: `{}` (da Cargo.toml).", "Suggestion: `{}` (from Cargo.toml)."),
+    ("Proposta: `{}` (da package.json).", "Suggestion: `{}` (from package.json)."),
+    ("Proposta: `{}` (dalle istruzioni del progetto).", "Suggestion: `{}` (from project instructions)."),
 ];
 
 #[cfg(test)]

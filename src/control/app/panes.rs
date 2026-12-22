@@ -13,7 +13,7 @@ use crate::control::workspace::{self, Program};
 use crate::entity::layout::{self, Axis, Layout, PaneId};
 use crate::entity::onboarding::HintEvent;
 use crate::entity::prompt::queue as prompt_queue;
-use crate::entity::term::osc::Report;
+use crate::entity::term::osc::{PromptMarker, Report};
 use crate::entity::term::pane::VtPane;
 use crate::entity::term::prompt::{self, Infer};
 use crate::entity::theme::Theme;
@@ -450,6 +450,7 @@ impl App {
         self.prompt_queue_on_panes_closed(&[id]);
         self.prompt_terms_forget(id);
         self.prompt_controls_forget(id);
+        self.prompt_verify_forget_pane(id);
         self.names.remove(&id);
         if self.rename.as_ref().is_some_and(|r| r.id == id) {
             self.rename = None;
@@ -563,6 +564,7 @@ impl App {
         let mut title_dirty = false;
         let mut save = false;
         let mut prompt_due = false;
+        let mut command_finished = false;
         let mut start_error = None;
         for (key, ev) in self.inbox.drain() {
             let id = PaneId(key);
@@ -583,7 +585,15 @@ impl App {
                                 save = true;
                             }
                             // Le marcature OSC 133 le registra il VtPane (commands()).
-                            Report::Cwd(_) | Report::Upload(_) | Report::PromptMarker(_) => {}
+                            Report::Cwd(_) | Report::Upload(_) => {}
+                            Report::PromptMarker(m) => {
+                                if matches!(m, PromptMarker::CommandFinished(_)) {
+                                    self.prompt.verify.seq = self.prompt.verify.seq.saturating_add(1);
+                                    let seq = self.prompt.verify.seq;
+                                    self.prompt.verify.pane_seq.insert(id, seq);
+                                    command_finished = true;
+                                }
+                            }
                             Report::Status { state, app } => {
                                 p.reported = true;
                                 p.reported_app = app;
@@ -642,6 +652,9 @@ impl App {
         }
         if prompt_due {
             self.arm_prompt_timer();
+        }
+        if command_finished && self.explorer.prompt_snapshot().is_some() {
+            self.prompt_analyze_now();
         }
         self.upload_tick();
         self.update_ime_pos();

@@ -21,6 +21,7 @@ use super::prompt_lint_glue::SessionContext;
 use super::prompt_multi_glue::{MULTI_MENU_ID, MultiState};
 use super::prompt_preview_glue::PreviewCache;
 use super::prompt_risk_glue;
+use super::prompt_verify_glue;
 use super::prompt_refs_glue::{Found, RefAction, RefsState};
 use super::prompt_secrets_glue::mask_notes;
 use super::prompt_sql_glue::PromptSqlState;
@@ -93,6 +94,8 @@ pub(super) struct PromptState {
     /// Indice dei termini per sessione (#171).
     pub(super) terms: PromptTermsState,
     pub(super) risk: super::prompt_risk_glue::PromptRiskState,
+    /// Proposta di verifica dal terminale o dal progetto (#150).
+    pub(super) verify: super::prompt_verify_glue::PromptVerifyState,
     /// Tipo di compito e perimetro dichiarato (#164).
     pub(super) task: super::prompt_task_glue::PromptTaskState,
     /// Controlli dell'hook scritti per la sessione di destinazione (#161).
@@ -125,10 +128,12 @@ pub(super) enum SendStep {
 
 /// Cosa fa il pulsante di una nota.
 #[derive(Clone)]
-enum NoteDo {
+pub(super) enum NoteDo {
     Nothing,
     /// Correzione meccanica del lint.
     Fix(fix::Suggestion),
+    /// Aggiunge la frase di verifica proposta («Verifica assente», #150).
+    Verify(String),
     Reference(RefAction),
     /// «Salva e invia» sui file citati non salvati (#153).
     SaveAndSend,
@@ -430,6 +435,7 @@ impl App {
         // Un file di istruzioni collegato ha le sue note, non quelle di un prompt (#158).
         if let Some(mut analysis) = self.prompt_instructions_analysis(&snap.text) {
             self.prompt_task_clear();
+            self.prompt_verify_clear();
             analysis.cost = self.prompt_cost_label(analysis.tokens_after);
             self.prompt.actions = analysis.notes.iter().map(|_| NoteDo::Nothing).collect();
             self.prompt.tokens_after = analysis.tokens_after;
@@ -455,6 +461,7 @@ impl App {
         found.risk = self.prompt_risk_facts(&snap.text);
         let session = self.prompt_session_context();
         let lint_ctx = session.lint(lang(), self.prompt_lint_disabled());
+        found.verify = self.prompt_verify_propose(&snap.text, &material, &lint_ctx);
         let (mut analysis, mut actions) = analyze_prompt(
             &snap.text,
             &snap.pasted,
@@ -481,7 +488,8 @@ impl App {
             actions.push(action);
         }
         self.prompt.lint_context = None;
-        let mut task_notes = self.prompt_task_notes(&snap.text, &lint_ctx);
+        let has_verify_note = analysis.rules.iter().any(|r| r.rule == lint::RuleId::VerificaAssente);
+        let mut task_notes = self.prompt_task_notes(&snap.text, &lint_ctx, has_verify_note);
         self.prompt.lint_context = Some(session);
         mask_notes(&mut task_notes, &secrets);
         for note in task_notes {
@@ -534,6 +542,7 @@ impl App {
             | self.prompt_past_arrived()
             | self.prompt_attach_arrived()
             | self.prompt_risk_arrived()
+            | self.prompt_verify_arrived()
             | self.prompt_task_arrived()
             | self.prompt_constraints_arrived()
             | self.prompt_instructions_news();
@@ -564,6 +573,12 @@ impl App {
                 let mut text = snap.text;
                 text.replace_range(s.range, &s.replacement);
                 if self.explorer.edit_prompt_text(snap.console, &text) {
+                    self.prompt_analyze_now();
+                }
+            }
+            Some(NoteDo::Verify(command)) => {
+                let next = apply_verify_proposal(&snap.text, &command, lang());
+                if self.explorer.edit_prompt_text(snap.console, &next) {
                     self.prompt_analyze_now();
                 }
             }
@@ -737,9 +752,13 @@ fn prompt_lint(text: &str, pasted: &[std::ops::Range<usize>], ctx: &lint::Contex
     notes
 }
 
+pub(super) fn apply_verify_proposal(text: &str, command: &str, lang: crate::entity::i18n::Lang) -> String {
+    crate::entity::prompt::verify::with_apply(text, command, lang)
+}
+
 /// Analisi del testo della finestra del prompt: «Dopo», pesi e riduzioni dalla pipeline, note dal
 /// lint e dai riferimenti, con l'azione di ogni nota nello stesso ordine.
-fn analyze_prompt(
+pub(super) fn analyze_prompt(
     text: &str,
     pasted: &[std::ops::Range<usize>],
     known: &[Known],
@@ -784,6 +803,7 @@ fn analyze_prompt(
         });
         actions.push(suggestion.map_or(NoteDo::Nothing, NoteDo::Fix));
     }
+    prompt_verify_glue::refine(&mut notes, &mut actions, &mut rules, text, &material, found.verify.as_ref(), ctx);
     for (n, a) in found.notes {
         notes.push(n);
         actions.push(NoteDo::Reference(a));
@@ -890,6 +910,7 @@ mod tests {
             resolved: vec![0..9],
             files: Vec::new(),
             risk: Default::default(),
+            verify: None,
         };
         let (a, _) = analyze_prompt(text, &[], &[], &[], &[], &ctx, found, &KnownSecrets::new(), &PromptValues::default());
         assert!(!has(&a));
