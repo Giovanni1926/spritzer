@@ -99,6 +99,30 @@ pub enum PromptOut {
     NoteChoice(usize, usize),
     /// «Scarta bozza».
     DiscardDraft,
+    /// Un `.prompt.md` aperto dall'albero o da Cerca file (#176).
+    OpenFile(std::path::PathBuf),
+    /// «Salva» (`Ctrl+S`): il «Prima» va nel file collegato.
+    SaveFile,
+    /// «Chiudi file»: la finestra torna senza file.
+    CloseFile,
+}
+
+/// File `.prompt.md` collegato alla finestra, mostrato nell'intestazione del «Prima».
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileTag {
+    pub name: String,
+    /// La finestra ha testo non ancora nel file.
+    pub dirty: bool,
+    /// Il file è cambiato mentre la finestra aveva modifiche.
+    pub conflict: bool,
+}
+
+impl FileTag {
+    fn header(&self) -> String {
+        let mark = if self.dirty { " ●" } else { "" };
+        let label = fill("Prima · {}", &[&format!("{}{mark}", self.name)]);
+        if self.conflict { format!("{label} · {}", tr("cambiato anche nel file")) } else { label }
+    }
 }
 
 /// Esito del click sulla vista.
@@ -118,6 +142,8 @@ enum Hit {
     Paste,
     Copy,
     Discard,
+    SaveFile,
+    CloseFile,
     Destination,
     Transform(usize),
     Note(usize),
@@ -145,6 +171,8 @@ pub struct PromptView {
     destination: Option<String>,
     /// Il pulsante «Invia» è attivo (destinazione esistente).
     can_send: bool,
+    /// File `.prompt.md` collegato (#176).
+    file: Option<FileTag>,
     list_scroll: f32,
     max_list_scroll: f32,
     layout: Layout,
@@ -167,6 +195,7 @@ impl PromptView {
             analyzed_version: u64::MAX,
             destination: None,
             can_send: false,
+            file: None,
             list_scroll: 0.0,
             max_list_scroll: 0.0,
             layout: Layout::default(),
@@ -245,6 +274,13 @@ impl PromptView {
         changed
     }
 
+    /// File collegato; true se è cambiato qualcosa (serve ridisegnare).
+    pub fn set_file(&mut self, tag: Option<FileTag>) -> bool {
+        let changed = self.file != tag;
+        self.file = tag;
+        changed
+    }
+
     fn max_list_scroll(&self) -> f32 {
         let rows = self.analysis.notes.len() + self.analysis.transforms.len();
         let h = self.layout.list.map_or(0.0, |r| r.h);
@@ -281,6 +317,8 @@ impl PromptView {
                 }
                 Hit::Note(i) => outs.push(PromptOut::NoteAction(i, r.x, r.y + r.h)),
                 Hit::Discard => outs.push(PromptOut::DiscardDraft),
+                Hit::SaveFile => outs.push(PromptOut::SaveFile),
+                Hit::CloseFile => outs.push(PromptOut::CloseFile),
             }
             return PromptClick::Handled(outs);
         }
@@ -324,6 +362,8 @@ impl PromptView {
             Hit::Copy => "Copia il testo «Dopo»",
             Hit::Discard => "Svuota il «Prima» e cancella la bozza salvata",
             Hit::Destination => "Scegli la destinazione dell'invio",
+            Hit::SaveFile => "Scrivi il «Prima» nel file (Ctrl+S)",
+            Hit::CloseFile => "Torna alla finestra senza file",
             Hit::Transform(_) => "Annulla",
             Hit::Note(_) => return None,
         };
@@ -410,7 +450,8 @@ impl PromptView {
         let top_h = TOP_H.min(content.h);
         let left_body = Rect::new(left.x, content.y + top_h, left.w, (left.h - top_h).max(0.0));
         let right_body = Rect::new(right.x, content.y + top_h, right.w, (right.h - top_h).max(0.0));
-        draw_section_header(d, t, left.x, content.y, left.w, top_h, tr("Prima"), self.analysis.tokens_before);
+        let before = self.file.as_ref().map_or_else(|| tr("Prima").to_string(), FileTag::header);
+        draw_section_header(d, t, left.x, content.y, left.w, top_h, &before, self.analysis.tokens_before);
         draw_section_header(d, t, right.x, content.y, right.w, top_h, tr("Dopo"), self.analysis.tokens_after);
 
         if left_body.w > 0.0 && left_body.h > 0.0 {
@@ -582,11 +623,18 @@ impl PromptView {
         widgets::icon_button(d, t, dr, glyph::CHEVRON_DOWN, Size::Header, Zone::Chrome, hov, hex(if hov { t.fg } else { t.muted }));
         self.hits.push((Hit::Destination, dr));
         x += 28.0 + 12.0;
-        for (hit, label, enabled) in [
-            (Hit::Paste, tr("Incolla senza inviare").to_string(), self.can_send),
-            (Hit::Copy, tr("Copia").to_string(), !self.analysis.after.is_empty()),
-            (Hit::Discard, tr("Scarta bozza").to_string(), !self.last_text.trim().is_empty()),
-        ] {
+        // Con un file collegato «Salva» e «Chiudi file» prendono il posto di «Scarta bozza».
+        let mut buttons = Vec::new();
+        if let Some(f) = &self.file {
+            buttons.push((Hit::SaveFile, tr("Salva").to_string(), f.dirty));
+            buttons.push((Hit::CloseFile, tr("Chiudi file").to_string(), true));
+        }
+        buttons.push((Hit::Paste, tr("Incolla senza inviare").to_string(), self.can_send));
+        buttons.push((Hit::Copy, tr("Copia").to_string(), !self.analysis.after.is_empty()));
+        if self.file.is_none() {
+            buttons.push((Hit::Discard, tr("Scarta bozza").to_string(), !self.last_text.trim().is_empty()));
+        }
+        for (hit, label, enabled) in buttons {
             let w = (d.r.ui_text_width(&label) + 24.0).max(48.0);
             if x + w > r.x + r.w - PAD {
                 break;
@@ -998,6 +1046,25 @@ mod tests {
         // La parola sottolineata non ha tooltip: apre la scheda.
         v.note_words = std::mem::take(&mut v.note_tips);
         assert!(v.tooltip_at(20.0, 15.0).is_none());
+    }
+
+    #[test]
+    fn file_header_marks_unsaved_and_conflict() {
+        let mut tag = FileTag { name: "a.prompt.md".into(), dirty: false, conflict: false };
+        assert!(tag.header().ends_with("a.prompt.md"));
+        tag.dirty = true;
+        assert!(tag.header().ends_with("a.prompt.md ●"));
+        tag.conflict = true;
+        assert!(tag.header().contains("a.prompt.md ● · "));
+    }
+
+    #[test]
+    fn set_file_reports_changes() {
+        let mut v = PromptView::new();
+        let tag = FileTag { name: "a.prompt.md".into(), dirty: true, conflict: false };
+        assert!(v.set_file(Some(tag.clone())));
+        assert!(!v.set_file(Some(tag)));
+        assert!(v.set_file(None));
     }
 
     #[test]

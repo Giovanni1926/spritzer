@@ -38,6 +38,8 @@ pub(super) enum PromptOpen {
     Pane(PaneId),
     /// Incollato lungo (#139): testo già nel «Prima» e pane di partenza.
     Text { text: String, pane: Option<PaneId> },
+    /// Un `.prompt.md` aperto dall'albero o da Cerca file (#176).
+    File(std::path::PathBuf),
 }
 
 /// Stato della finestra del prompt tenuto dal control.
@@ -48,9 +50,9 @@ pub(super) struct PromptState {
     /// Ultimo pane agente che ha avuto il focus in ogni workspace/tab (indice di `App::tabs`).
     last_agent: Vec<Option<PaneId>>,
     /// Versione del testo per cui è armato il timer di analisi.
-    pending_version: Option<u64>,
+    pub(super) pending_version: Option<u64>,
     /// Trasformazioni annullate dall'utente (id), passate alla prossima rianalisi.
-    undone: Vec<usize>,
+    pub(super) undone: Vec<usize>,
     /// Pulsanti delle note mostrate, nello stesso ordine.
     actions: Vec<NoteDo>,
     /// Token del «Dopo» mostrato e testo del costo: se il costo cambia si ridisegna.
@@ -59,6 +61,8 @@ pub(super) struct PromptState {
     pub(super) refs: RefsState,
     pub(super) draft: DraftState,
     pub(super) cost: CostState,
+    /// File `.prompt.md` collegato (#176).
+    pub(super) file: Option<super::prompt_file_glue::FileLink>,
 }
 
 /// Cosa fa il pulsante di una nota.
@@ -74,8 +78,15 @@ impl App {
     /// Apre la finestra del prompt o riporta davanti quella già esistente, impostandone la
     /// destinazione (I-05, #137).
     pub(super) fn open_prompt_window(&mut self, how: PromptOpen) {
+        // Il file da collegare: quello aperto, o il `.prompt.md` a vista quando la finestra non ne
+        // ha già uno.
+        let file = match &how {
+            PromptOpen::File(path) => Some(path.clone()),
+            PromptOpen::Tools | PromptOpen::Pane(_) => self.prompt_file_shown(),
+            PromptOpen::Text { .. } => None,
+        };
         let (dest, initial) = match how {
-            PromptOpen::Tools => (self.tools_prompt_destination(), None),
+            PromptOpen::Tools | PromptOpen::File(_) => (self.tools_prompt_destination(), None),
             PromptOpen::Pane(pane) => (Some(pane), None),
             PromptOpen::Text { text, pane } => (pane.or_else(|| self.current_agent_focus()), Some(text)),
         };
@@ -94,8 +105,10 @@ impl App {
                 self.explorer.find_console_kind(ConsoleKind::Prompt).unwrap_or(Console { kind: ConsoleKind::Prompt, n: 1 })
             }
         };
-        // Finestra vuota: torna la bozza di questa destinazione.
-        if self.explorer.prompt_snapshot().is_some_and(|s| s.text.trim().is_empty())
+        // Finestra vuota: torna la bozza di questa destinazione (non quando si apre un file).
+        if file.is_none()
+            && self.prompt.file.is_none()
+            && self.explorer.prompt_snapshot().is_some_and(|s| s.text.trim().is_empty())
             && let Some(draft) = self.prompt_draft_restore()
         {
             self.explorer.set_prompt_text(c, &draft, false);
@@ -103,6 +116,9 @@ impl App {
         // Punto di partenza della bozza: ciò che si aggiunge da qui in poi è una modifica.
         if let Some(snap) = self.explorer.prompt_snapshot() {
             self.prompt_draft_track(&snap.text);
+        }
+        if let Some(path) = file {
+            self.prompt_file_bind(&path);
         }
         if let Some(text) = initial {
             self.explorer.append_prompt_pasted(c, &text);
@@ -194,7 +210,10 @@ impl App {
         }
         let old = self.prompt.destination.map_or(0, |d| d.0);
         self.prompt.destination = Some(id);
-        if let Some(snap) = self.explorer.prompt_snapshot() {
+        // Con un file collegato la bozza è la copia del file e non segue la destinazione.
+        if self.prompt.file.is_none()
+            && let Some(snap) = self.explorer.prompt_snapshot()
+        {
             self.prompt_draft_move(old, &snap.text);
         }
         // Il contesto delle note dipende dalla destinazione.
@@ -261,9 +280,15 @@ impl App {
                 PromptOut::NoteAction(i, x, y) => self.prompt_note_action(i, None, x, y),
                 PromptOut::NoteChoice(i, k) => self.prompt_note_action(i, Some(k), 0.0, 0.0),
                 PromptOut::DiscardDraft => self.prompt_draft_discard(),
+                PromptOut::OpenFile(path) => self.open_prompt_window(PromptOpen::File(path)),
+                PromptOut::SaveFile => {
+                    self.prompt_file_save();
+                }
+                PromptOut::CloseFile => self.prompt_file_close(),
             }
         }
         self.prompt_card_wait();
+        self.prompt_file_sync();
         let snap = self.explorer.prompt_snapshot();
         if snap.is_none() {
             // Finestra chiusa durante la pausa: la bozza non deve perdere le ultime parole.
@@ -271,6 +296,7 @@ impl App {
         }
         if let Some(snap) = snap {
             self.prompt_draft_track(&snap.text);
+            self.prompt_file_after_track(snap.console, &snap.text);
             if snap.version != snap.analyzed_version {
                 if self.prompt.pending_version != Some(snap.version) {
                     self.win.set_timer(ANALYSIS_TIMER, DEBOUNCE_MS);
@@ -443,7 +469,10 @@ impl App {
         }
         if sent {
             self.prompt_budget_record(dest, cost.as_ref());
-            self.prompt_draft_sent(&before);
+            // Con un file collegato le modifiche non salvate restano da recuperare.
+            if self.prompt.file.is_none() {
+                self.prompt_draft_sent(&before);
+            }
             // L'agente sta per cambiare i file: al prossimo prompt le righe si ricercano.
             self.prompt.refs.forget_results();
         }

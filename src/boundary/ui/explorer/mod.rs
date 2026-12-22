@@ -25,6 +25,7 @@ pub mod git_section;
 mod image;
 mod preview;
 mod prompt_card;
+mod prompt_file;
 mod prompt_view;
 pub mod sessions_section;
 mod sql_panel;
@@ -37,6 +38,7 @@ pub mod symbol_popup;
 mod search_hooks;
 mod symbol_link;
 pub use symbol_link::SymbolClick;
+pub use prompt_view::FileTag as PromptFileTag;
 pub use prompt_view::{NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 
 use crate::entity::doc_tabs::{DocSet, TabKey, Tabs};
@@ -681,6 +683,7 @@ impl Explorer {
     /// come il transcript di un subagent. Il pannello va reso visibile da chi chiama.
     pub fn open_file(&mut self, path: &Path) {
         self.open(path);
+        self.request_prompt_window(path);
     }
 
     /// Espande l'albero fino a `path` (una cartella o un file) e lo seleziona. Il pannello va
@@ -2148,6 +2151,7 @@ impl Explorer {
                 }
                 if !c.folder {
                     self.open(&path);
+                    self.request_prompt_window(&path);
                 }
             }
             Err(err) => {
@@ -3513,6 +3517,8 @@ impl Explorer {
     fn save(&mut self) {
         let Some(e) = &mut self.editor else { return };
         if e.is_prompt_console() {
+            // Con un `.prompt.md` collegato il control scrive il «Prima» nel file (#176).
+            self.prompt_out.push(prompt_view::PromptOut::SaveFile);
             return;
         }
         if e.console.is_some() {
@@ -4219,6 +4225,12 @@ impl Explorer {
             let x = c.x + 10.0 + e.depth as f32 * es(14.0);
             if e.dir {
                 crate::boundary::ui::widgets::tree_arrow(d, Rect::new(x, y, es(14.0), row_h()), e.expanded, es(glyph::Size::Arrow.dip()), hex(t.muted));
+            }
+            // I prompt `.prompt.md` hanno il loro segno al posto della freccia delle cartelle (#176).
+            if !e.dir && crate::entity::prompt::file::is_prompt_path(&e.path) {
+                use crate::boundary::ui::icons::{DocGlyph, doc_glyph, doc_glyph_color};
+                let s = es(12.0);
+                doc_glyph(d, DocGlyph::Prompt, x + (es(14.0) - s) / 2.0, y + (row_h() - s) / 2.0, s, hex(doc_glyph_color(DocGlyph::Prompt, t)));
             }
             let mut name_color = if e.dir { hex(t.fg) } else { hex(t.fg).with_alpha(0.85) };
             // Marcatori git (lettera o pallino a destra) e colore del nome.

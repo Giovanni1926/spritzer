@@ -29,6 +29,10 @@ pub(super) struct DraftState {
 impl App {
     /// Chiave della bozza: cartella del workspace e pane di destinazione (0 = nessuno).
     fn prompt_draft_key(&self) -> (String, Destination) {
+        // Con un file collegato (#176) la bozza è la copia di recupero di quel file.
+        if let Some(path) = self.prompt_file_path() {
+            return (super::prompt_file_glue::recovery_key(path), 0);
+        }
         let root = self.tabs.get(self.active).map(|t| t.cwd.clone()).unwrap_or_default();
         (root, self.prompt.destination.map_or(0, |d| d.0))
     }

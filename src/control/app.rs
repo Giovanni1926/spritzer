@@ -46,6 +46,7 @@ mod links;
 mod pane_drag;
 mod prompt_cost_glue;
 mod prompt_draft_glue;
+mod prompt_file_glue;
 mod prompt_queue_glue;
 mod prompt_refs_glue;
 mod selection;
@@ -491,6 +492,7 @@ impl App {
             FS_TIMER => {
                 self.win.kill_timer(FS_TIMER);
                 self.index_fs_tick();
+                self.prompt_file_recheck();
                 if self.explorer.inline_busy() {
                     // Riga di creazione/rinomina aperta: si riprova più tardi.
                     self.win.set_timer(FS_TIMER, FS_DELAY_MS * 2);
@@ -602,7 +604,7 @@ impl App {
 
     /// Chiusura della finestra: conferma se un agente lavora o ci sono file da salvare.
     fn on_close(&mut self) -> Reply {
-        if self.confirm_close() && self.explorer.confirm_quit() {
+        if self.confirm_close() && self.prompt_file_confirm_quit() && self.explorer.confirm_quit() {
             self.prompt_draft_flush();
             // Chiudere la finestra termina shell e agenti; il layout resta in layout.json.
             self.save();

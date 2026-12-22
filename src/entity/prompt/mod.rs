@@ -15,6 +15,7 @@ pub mod draft;
 pub mod emit;
 pub mod estimate;
 pub mod file;
+pub mod file_sync;
 pub mod fix;
 pub mod glossary;
 pub mod history;
