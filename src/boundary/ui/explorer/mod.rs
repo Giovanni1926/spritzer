@@ -3854,6 +3854,26 @@ impl Explorer {
         (e.console.is_none() && !e.path.as_os_str().is_empty()).then_some(e.path.as_path())
     }
 
+    /// Selezione del documento aperto su `path` (vuota senza selezione), a vista o in una tab
+    /// messa via; `None` se il file non è aperto. Per `{{file}}` e `{{selection}}` del prompt.
+    pub fn document_selection(&self, path: &Path) -> Option<String> {
+        fn parked(list: &[Parked]) -> impl Iterator<Item = &Editor> {
+            list.iter().filter_map(|p| match &p.doc {
+                Doc::Editor(e) => Some(&**e),
+                _ => None,
+            })
+        }
+        let other = self.other.iter().flat_map(|g| g.editor.iter().chain(parked(&g.parked)));
+        let floats = self.floats.iter().flat_map(|f| f.group.editor.iter().chain(parked(&f.group.parked)));
+        self.editor
+            .iter()
+            .chain(parked(&self.parked))
+            .chain(other)
+            .chain(floats)
+            .find(|e| e.console.is_none() && e.path.as_path() == path)
+            .map(Editor::selection_text)
+    }
+
     /// Aggiunge `text` in fondo al «Prima» della finestra `c`, segnato come incollato, senza
     /// toccare ciò che c'è già (incolla lungo #139).
     pub fn append_prompt_pasted(&mut self, c: crate::entity::console::Console, text: &str) -> bool {

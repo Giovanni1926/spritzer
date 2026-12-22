@@ -55,7 +55,7 @@ type SharedHistory = Arc<Mutex<Option<Arc<History>>>>;
 pub(super) struct RefsState {
     root: String,
     /// Ultimo file mostrato nell'editor: «questo file» (la finestra stessa prende il suo posto).
-    last_file: Option<PathBuf>,
+    pub(super) last_file: Option<PathBuf>,
     symbols: HashMap<String, Symbol>,
     /// Commit di ieri, con la data per cui sono stati letti.
     yesterday: Option<(String, Commits)>,
@@ -590,7 +590,7 @@ fn not_found_note(path: &str, range: Range<usize>) -> (PromptNote, RefAction) {
 }
 
 /// Percorso relativo alla radice con `/`; `None` se il file è fuori dal workspace.
-fn relative(root: &Path, file: &Path) -> Option<String> {
+pub(super) fn relative(root: &Path, file: &Path) -> Option<String> {
     let norm = |p: &Path| p.to_string_lossy().replace('\\', "/");
     let (root, file) = (norm(root), norm(file));
     let root = root.trim_end_matches('/');

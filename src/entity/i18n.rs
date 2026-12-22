@@ -2076,6 +2076,7 @@ static EN: &[(&str, &str)] = &[
     ("segreti noti oscurati: {}", "known secrets masked: {}"),
     ("Metti in coda", "Queue"),
     ("prompt in coda: parte alla fine del turno", "prompt queued: it will be sent when the turn ends"),
+    ("branch ancora in lettura: riprova", "still reading the branch: try again"),
     ("coda del prompt piena: il messaggio non è partito", "prompt queue full: the message was not sent"),
     ("coda del prompt svuotata: {} messaggi non inviati", "prompt queue cleared: {} unsent messages"),
     ("coda del prompt fermata: l'agente è uscito ({} messaggi in attesa)", "prompt queue stopped: the agent exited ({} messages waiting)"),
