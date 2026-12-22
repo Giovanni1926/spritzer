@@ -116,6 +116,8 @@ pub(super) struct PromptState {
     pub(super) describe: super::prompt_describe_glue::DescribeState,
     /// Vincoli del progetto in `.spritzer/constraints.json` (#167).
     pub(super) constraints: super::prompt_constraints_glue::ConstraintsState,
+    /// Controllo del materiale incollato e sonde sulle porte locali (#169).
+    pub(super) material: super::prompt_material_glue::PromptMaterialState,
 }
 
 /// Esito di [`App::prompt_send_to`].
@@ -487,6 +489,7 @@ impl App {
             analysis.notes.push(note);
             actions.push(action);
         }
+        let material_lang = lint_ctx.lang;
         self.prompt.lint_context = None;
         let has_verify_note = analysis.rules.iter().any(|r| r.rule == lint::RuleId::VerificaAssente);
         let mut task_notes = self.prompt_task_notes(&snap.text, &lint_ctx, has_verify_note);
@@ -499,6 +502,12 @@ impl App {
         let mut constraint_notes = self.prompt_constraints_notes(&snap.text, &material, &files);
         mask_notes(&mut constraint_notes, &secrets);
         for note in constraint_notes {
+            analysis.notes.push(note);
+            actions.push(NoteDo::Nothing);
+        }
+        let mut material_notes = self.prompt_material_notes(&snap.text, &snap.pasted, &known, material_lang);
+        mask_notes(&mut material_notes, &secrets);
+        for note in material_notes {
             analysis.notes.push(note);
             actions.push(NoteDo::Nothing);
         }
@@ -545,6 +554,7 @@ impl App {
             | self.prompt_verify_arrived()
             | self.prompt_task_arrived()
             | self.prompt_constraints_arrived()
+            | self.prompt_material_arrived()
             | self.prompt_instructions_news();
         self.prompt_vars_watch();
         if waiting || self.prompt_cost_label(self.prompt.tokens_after) != self.prompt.cost_label {

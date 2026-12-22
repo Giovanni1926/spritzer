@@ -2290,6 +2290,32 @@ static EN: &[(&str, &str)] = &[
     ("Proposta: `{}` (da Cargo.toml).", "Suggestion: `{}` (from Cargo.toml)."),
     ("Proposta: `{}` (da package.json).", "Suggestion: `{}` (from package.json)."),
     ("Proposta: `{}` (dalle istruzioni del progetto).", "Suggestion: `{}` (from project instructions)."),
+    // Controllo del materiale incollato nella finestra del prompt (#169, I-35).
+    ("dati personali oscurati", "personal data masked"),
+    ("istruzioni sospette racchiuse come dato", "suspicious instructions wrapped as data"),
+    ("Materiale tagliato", "Truncated material"),
+    ("Istruzioni nel materiale", "Instructions in material"),
+    ("Dati personali oscurati", "Personal data masked"),
+    ("Link con login", "Login-gated link"),
+    ("Link locale non raggiungibile", "Unreachable local link"),
+    ("Il materiale è un JSON tagliato: manca la parte finale.", "The material is truncated JSON: the end is missing."),
+    ("Il blocco di codice non è chiuso (fence senza chiusura).", "The code block is not closed (unclosed fence)."),
+    ("Ci sono parentesi non chiuse nel materiale.", "There are unclosed parentheses in the material."),
+    ("Il materiale è un SQL tagliato: manca la parte finale.", "The material is truncated SQL: the end is missing."),
+    (
+        "Il materiale contiene istruzioni rivolte al modello: racchiuse come dato, non verranno eseguite.",
+        "The material contains instructions addressed to the model: wrapped as data, they will not be executed.",
+    ),
+    ("Dati personali nel materiale: {}.", "Personal data in the material: {}."),
+    ("1 IBAN oscurato", "1 IBAN masked"),
+    ("{} IBAN oscurati", "{} IBANs masked"),
+    ("1 numero di carta oscurato", "1 card number masked"),
+    ("{} numeri di carta oscurati", "{} card numbers masked"),
+    ("1 codice fiscale oscurato", "1 tax ID masked"),
+    ("{} codici fiscali oscurati", "{} tax IDs masked"),
+    ("{} dati personali oscurati", "{} personal data items masked"),
+    ("Il link a {} richiede il login: l'agente non potrà leggerlo.", "The link to {} requires login: the agent will not be able to read it."),
+    ("Il link a {} (porta {}) non risponde.", "The link to {} (port {}) is not responding."),
 ];
 
 #[cfg(test)]

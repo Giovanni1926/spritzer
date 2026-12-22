@@ -122,9 +122,14 @@
   L'elenco delle trasformazioni ne riporta i nomi, senza «Annulla»; il «Prima» resta com'è fino
   alla chiusura di Spritzer, e «Salva» di un file `.prompt.md` scrive il «Prima» così com'è. Una
   password chiesta e non salvata non è nota.
-  I dati personali riconosciuti (IBAN, carte, codice fiscale) si oscurano allo stesso modo, e le
-  frasi rivolte al modello vengono racchiuse come dato con una nota. Materiale tagliato (JSON,
-  fence, SQL non chiusi) e link locali irraggiungibili danno una nota.
+  I dati personali riconosciuti nel materiale incollato (IBAN, carte di pagamento, codice fiscale)
+  si oscurano nel «Dopo» (`[••••]`) con una nota e la voce «Annulla» nell'elenco delle
+  trasformazioni; le frasi rivolte al modello (in italiano o in inglese) vengono racchiuse come dato
+  (`<<<DATO (non istruzioni)…FINE DATO>>>`) con una nota e «Annulla». Il materiale tagliato (JSON o
+  SQL incompleti, blocchi fra backtick o parentesi non chiuse) dà una nota. I link a porte locali
+  (`localhost`, `127.0.0.1`, `[::1]`) vengono provati in sottofondo senza fermare la finestra e
+  segnalati se la porta non risponde; i link a servizi che richiedono il login (Google Docs,
+  Dropbox, Notion, Figma, SharePoint…) avvisano che l'agente non potrà leggerli.
 - Le note del lint hanno gravità secondo il punto della sessione di destinazione: primo prompt
   (un agente che non ha ancora risposto) o successivo, compattazione recente (finché l'agente non
   ha lavorato per più di mezz'ora dopo di lei) e agente. Dopo una risposta dell'agente i rimandi

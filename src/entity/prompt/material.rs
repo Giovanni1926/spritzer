@@ -260,7 +260,7 @@ fn personal_note(kind: &str, count: usize) -> String {
 
 /// Trova e oscura i dati personali validati: IBAN (modulo 97), carte (Luhn), codice fiscale
 /// (carattere di controllo). Ritorna il testo con [`REDACTED`] al posto dei dati e i conteggi.
-fn redact_personal(text: &str) -> (String, Vec<(&'static str, usize)>) {
+pub(crate) fn redact_personal(text: &str) -> (String, Vec<(&'static str, usize)>) {
     let mut hits: Vec<(Range<usize>, &'static str)> = Vec::new();
     for m in IBAN_RE.find_iter(text) {
         if valid_iban(m.as_str()) {
@@ -386,7 +386,7 @@ fn contains_injection(paragraph: &str) -> bool {
 
 /// Racchiude fra [`DATA_OPEN`] e [`DATA_CLOSE`] ogni paragrafo (separato da riga vuota) che
 /// contiene una frase rivolta al modello. Ritorna il testo e quanti blocchi ha racchiuso.
-fn wrap_injections(text: &str) -> (String, usize) {
+pub(crate) fn wrap_injections(text: &str) -> (String, usize) {
     if !contains_injection(text) {
         return (text.to_string(), 0);
     }
@@ -483,8 +483,23 @@ fn fence_unclosed(text: &str) -> bool {
     open.is_some()
 }
 
+/// Nota sul taglio per il testo scritto a mano (senza controllo delle parentesi, per non
+/// segnalare emoticon o incisi nella prosa).
+pub(crate) fn written_truncation_note(text: &str) -> Option<&'static str> {
+    if json_truncated(text) {
+        return Some("Il materiale è un JSON tagliato: manca la parte finale.");
+    }
+    if fence_unclosed(text) {
+        return Some("Il blocco di codice non è chiuso (fence senza chiusura).");
+    }
+    if sql_truncated(text) {
+        return Some("Il materiale è un SQL tagliato: manca la parte finale.");
+    }
+    None
+}
+
 /// Parentesi non bilanciate fuori da stringhe `'...'` e `"..."`.
-fn parens_unclosed(text: &str) -> bool {
+pub(crate) fn parens_unclosed(text: &str) -> bool {
     let mut opens = 0i32;
     let mut closes = 0i32;
     let mut quote: Option<char> = None;
