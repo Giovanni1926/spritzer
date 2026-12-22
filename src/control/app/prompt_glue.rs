@@ -13,6 +13,7 @@
 
 use super::copy_provenance;
 use super::prompt_attach_glue::{self, PromptAttachState};
+use super::prompt_claims_glue::{ClaimNote, CorrectionRef};
 use super::prompt_cost_glue::CostState;
 use super::prompt_destination_glue::DestinationState;
 use super::prompt_draft_glue::DraftState;
@@ -113,6 +114,8 @@ pub(super) struct PromptState {
     pub(super) describe: super::prompt_describe_glue::DescribeState,
     /// Vincoli del progetto in `.spritzer/constraints.json` (#167).
     pub(super) constraints: super::prompt_constraints_glue::ConstraintsState,
+    /// Affermazioni sul progetto verificate (#165).
+    pub(super) claims: super::prompt_claims_glue::ClaimsState,
 }
 
 /// Esito di [`App::prompt_send_to`].
@@ -134,6 +137,8 @@ enum NoteDo {
     SaveAndSend,
     /// «Copia» della nota di passaggio (testo già oscurato).
     Copy(String),
+    /// «Aggiungi la correzione» di un'affermazione smentita.
+    ClaimCorrection(CorrectionRef),
 }
 
 impl App {
@@ -192,6 +197,7 @@ impl App {
         }
         self.prompt.refs.forget_results();
         self.prompt.describe.forget();
+        self.prompt.claims.forget_results();
         self.prompt_analyze_now();
         self.prompt_sync_view_inner(true);
         self.relayout();
@@ -420,6 +426,7 @@ impl App {
         // Un file di istruzioni collegato ha le sue note, non quelle di un prompt (#158).
         if let Some(mut analysis) = self.prompt_instructions_analysis(&snap.text) {
             self.prompt_task_clear();
+            self.prompt.claims.disarm();
             analysis.cost = self.prompt_cost_label(analysis.tokens_after);
             self.prompt.actions = analysis.notes.iter().map(|_| NoteDo::Nothing).collect();
             self.prompt.tokens_after = analysis.tokens_after;
@@ -431,7 +438,8 @@ impl App {
             return;
         }
         let files = self.prompt_workspace_files();
-        let root = self.tabs.get(self.active).map(|t| std::path::PathBuf::from(&t.cwd)).unwrap_or_default();
+        let root_str = self.tabs.get(self.active).map(|t| t.cwd.clone()).unwrap_or_default();
+        let root = std::path::PathBuf::from(&root_str);
         let known = copy_provenance::known_blocks(&snap.text, &snap.pasted, &snap.copies, &root);
         let material = pipeline::material_known(&snap.text, &snap.pasted, &known);
         let mut found = self.prompt_references(&snap.text, &material, &files);
@@ -441,6 +449,7 @@ impl App {
         let empty = snap.text.is_empty() && self.prompt.attach.list.is_empty();
         let secrets = if empty { KnownSecrets::new() } else { self.prompt_known_secrets() };
         self.prompt_sql_references(&snap.text, &material, &secrets, &mut found);
+        let claim_notes = self.prompt_claims_analyzed(&root_str, &snap.text, &material, &mut found, &secrets);
         let values = self.prompt_vars_values(&snap.text);
         found.risk = self.prompt_risk_facts(&snap.text);
         let session = self.prompt_session_context();
@@ -469,6 +478,18 @@ impl App {
         for note in constraint_notes {
             analysis.notes.push(note);
             actions.push(NoteDo::Nothing);
+        }
+        let limit_title = tr("File oltre il limite");
+        for ClaimNote { note, correction, confirmed } in claim_notes {
+            let duplicate = confirmed
+                && analysis.notes.iter().any(|n| {
+                    n.title == limit_title && n.range.start < note.range.end && note.range.start < n.range.end
+                });
+            if duplicate {
+                continue;
+            }
+            analysis.notes.push(note);
+            actions.push(correction.map_or(NoteDo::Nothing, NoteDo::ClaimCorrection));
         }
         prompt_attach_glue::append(&mut analysis, &self.prompt.attach.list, &self.prompt.undone, &files, &secrets);
         if let Some((note, text)) = self.prompt_passage_analyzed() {
@@ -512,6 +533,7 @@ impl App {
             | self.prompt_risk_arrived()
             | self.prompt_task_arrived()
             | self.prompt_constraints_arrived()
+            | self.prompt_claims_arrived()
             | self.prompt_instructions_news();
         self.prompt_vars_watch();
         if waiting || self.prompt_cost_label(self.prompt.tokens_after) != self.prompt.cost_label {
@@ -549,6 +571,10 @@ impl App {
                 clipboard_set(&text);
                 self.status_msg = tr("nota di passaggio copiata").to_string();
                 self.invalidate();
+            }
+            Some(NoteDo::ClaimCorrection(c)) => {
+                self.prompt.claims.add_correction(c);
+                self.prompt_analyze_now();
             }
             Some(NoteDo::Nothing) | None => {}
         }
@@ -603,6 +629,7 @@ impl App {
             // L'agente sta per cambiare i file: al prossimo prompt le righe si ricercano.
             self.prompt.refs.forget_results();
             self.prompt.describe.forget();
+            self.prompt.claims.forget_results();
         }
         self.prompt_sync_view_inner(true);
         self.invalidate();

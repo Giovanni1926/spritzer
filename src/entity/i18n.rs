@@ -2274,6 +2274,11 @@ static EN: &[(&str, &str)] = &[
         "boundary fuori da platform non può usare le API di sistema",
         "boundary outside platform cannot use system APIs",
     ),
+    // Affermazioni sul progetto verificate (src/control/app/prompt_claims_glue.rs, #165).
+    ("Aggiungi la correzione", "Add correction"),
+    ("Affermazione confermata", "Confirmed statement"),
+    ("Affermazione smentita", "Refuted statement"),
+    ("Correzione: {}.", "Correction: {}."),
 ];
 
 #[cfg(test)]
