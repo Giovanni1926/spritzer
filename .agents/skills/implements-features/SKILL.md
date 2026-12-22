@@ -47,8 +47,8 @@ se manca (es. feature create prima), assegnala tu in base a Dove e Come con
 
 | Difficoltà | OpenCode | Claude Code |
 |---|---|---|
-| easy, medium | `feature-impl-flash` — DeepSeek V4.1 Flash 1214 low reasoning (`deepseek/deepseek-flash#low`) | `feature-impl-sonnet` — Claude Sonnet (`sonnet`) |
-| hard | `feature-impl-flash-max` — DeepSeek V4.1 Flash 1214 max reasoning (`deepseek/deepseek-flash#max`) | `feature-impl-opus` — Claude Opus (`opus`) |
+| easy, medium | `feature-impl-flash` — DeepSeek V4.1 Flash gratuito di OpenCode, low reasoning (`opencode/deepseek-v4.1-flash-free#low`) | `feature-impl-sonnet` — Claude Sonnet (`sonnet`) |
+| hard | `feature-impl-flash-max` — DeepSeek V4.1 Flash gratuito di OpenCode, max reasoning (`opencode/deepseek-v4.1-flash-free#max`) | `feature-impl-opus` — Claude Opus (`opus`) |
 | very hard | `feature-impl-opus` — Claude Opus (`claude-agent/opus`) | `feature-impl-opus` — Claude Opus (`opus`) |
 
 La scelta del modello è orizzontale: la mappa difficoltà → subagente è qui (skill condivisa,
