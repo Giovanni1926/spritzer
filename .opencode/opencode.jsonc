@@ -7,14 +7,14 @@
       "model": "claude-agent/opus"
     },
     "feature-impl-flash": {
-      "description": "Subagente che implementa una feature easy/medium con DeepSeek Flash (low reasoning)",
+      "description": "Subagente che implementa una feature easy/medium con DeepSeek Flash gratuito di OpenCode (low reasoning)",
       "mode": "subagent",
-      "model": "deepseek/deepseek-flash#low"
+      "model": "opencode/deepseek-v4.1-flash-free#low"
     },
     "feature-impl-flash-max": {
-      "description": "Subagente che implementa una feature hard con DeepSeek Flash (max reasoning)",
+      "description": "Subagente che implementa una feature hard con DeepSeek Flash gratuito di OpenCode (max reasoning)",
       "mode": "subagent",
-      "model": "deepseek/deepseek-flash#max"
+      "model": "opencode/deepseek-v4.1-flash-free#max"
     },
     "feature-impl-opus": {
       "description": "Subagente che implementa una feature very hard con Claude Opus",
@@ -32,6 +32,10 @@
     "implementa-feature": {
       "description": "Implementa le feature di Spritzer pianificate su GitHub (skill implements-features)",
       "template": "Carica la skill `implements-features` con il tool `skill` e seguila per questa richiesta: $ARGUMENTS"
+    },
+    "implementa-feature-swarms": {
+      "description": "Implementa le feature di Spritzer in modalità veloce: i subagenti scrivono i test unitari, eseguiti solo al merge su develop (skill implements-features-swarms)",
+      "template": "Carica la skill `implements-features-swarms` con il tool `skill` e seguila per questa richiesta: $ARGUMENTS"
     },
     "recensisci-feature": {
       "description": "Recensisce in interfaccia le feature di Spritzer in stato In review (skill review-features)",
