@@ -80,6 +80,8 @@ pub enum Wake {
     Search,
     /// Esito dei controlli dello stato delle integrazioni (src/boundary/system/integrations.rs).
     Integrations,
+    /// Risposte nuove dei dizionari del controllo ortografico (src/boundary/system/spell.rs).
+    Spelling,
 }
 
 /// Maniglia `Send` con cui un thread qualsiasi sveglia il thread UI. Quella vuota

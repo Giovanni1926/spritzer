@@ -70,6 +70,7 @@ fn wake_code(w: Wake) -> usize {
         Wake::Search => 14,
         Wake::Integrations => 15,
         Wake::SessionFacts => 16,
+        Wake::Spelling => 17,
     }
 }
 
@@ -92,6 +93,7 @@ fn wake_from(code: usize) -> Option<Wake> {
         14 => Wake::Search,
         15 => Wake::Integrations,
         16 => Wake::SessionFacts,
+        17 => Wake::Spelling,
         _ => return None,
     })
 }

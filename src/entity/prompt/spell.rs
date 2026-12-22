@@ -1,18 +1,22 @@
 //! Controllo ortografico e grammaticale del testo della finestra del prompt (Prima).
 //!
-//! Regole pure, senza UI: parole sconosciute secondo dizionari compatti italiano/inglese
-//! ([`super::words_it`], [`super::words_en`]) con la distanza di modifica per i suggerimenti,
-//! più tre regole comuni: doppie maiuscole dentro una parola mista, spazio prima della
-//! punteggiatura e apostrofo errato (spaziato, o al posto dell'accento in coda di parola).
+//! Regole pure, senza UI né motori: se una parola esiste e quali forme le somigliano lo dice un
+//! [`Lexicon`] dato da chi chiama (correttore di Windows per l'italiano, dizionario Hunspell per
+//! l'inglese, in `boundary::system::spell`). Qui si decide cosa controllare, in che lingua e in
+//! che ordine proporre le forme.
 //!
-//! Sono esenti le note su codice fra backtick (anche blocchi con più backtick) e su percorsi,
-//! URL e identificatori con cifre o `_`. Le parole si confrontano in minuscolo; per ogni
-//! workspace si possono ignorare parole ([`WorkspaceSettings::spell_ignored`]), il dizionario
-//! personale e l'accensione stanno in `config.toml` (`spell_check`, `spell_dictionary`).
+//! - La lingua si riconosce frase per frase ([`super::spell_lang`]); una parola è buona se esiste
+//!   in italiano o in inglese, nel vocabolario tecnico o nel dizionario personale.
+//! - Non si segnalano sigle, identificatori (`statusLine`), nomi con la maiuscola a metà frase,
+//!   verbi del mestiere coniugati (`committato`), codice fra backtick, percorsi, URL e parole con
+//!   cifre o `_`.
+//! - Oltre alle parole sconosciute: accenti dimenticati o sbagliati, doppie maiuscole, spazio prima
+//!   della punteggiatura e apostrofi errati.
 //!
-//! I dizionari sono di proposito compatti (circa 1000 parole italiane e 800 inglesi): coprono
-//! il lessico comune del prompt ma non sono un dizionario completo, quindi una parola rara può
-//! essere segnalata e si aggiunge al dizionario o si ignora nel workspace.
+//! Il lessico può non sapere ancora qualcosa ([`Verdict::Pending`]): quella parola non dà note e
+//! il controllo si rifà quando la risposta arriva. Le parole ignorate stanno nel workspace
+//! ([`WorkspaceSettings::spell_ignored`]), il dizionario personale e l'accensione in
+//! `config.toml` (`spell_check`, `spell_dictionary`).
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -21,15 +25,40 @@ use crate::entity::config::Config;
 use crate::entity::i18n::Lang;
 use crate::entity::workspace_settings::WorkspaceSettings;
 
+use super::spell_lang::{self as rules, Casing};
+use super::spell_rank;
 use super::words_en::WORDS as WORDS_EN;
 use super::words_it::WORDS as WORDS_IT;
+use super::words_tech::WORDS as WORDS_TECH;
 
 /// Numero massimo di suggerimenti restituiti per una parola sconosciuta.
 pub const MAX_SUGGESTIONS: usize = 3;
 /// Lunghezza minima (in lettere) di una parola controllata: le parole di 1-2 lettere si saltano.
 pub const MIN_WORD_CHARS: usize = 3;
-/// Limite del dizionario compatto per lingua (test): oltre questa soglia il file non è più compatto.
-pub const MAX_DICTIONARY_WORDS: usize = 1200;
+/// Costo oltre il quale le forme della lingua della frase non convincono e si guarda anche l'altra.
+const FAR_FORM: f32 = 0.9;
+/// Svantaggio delle forme dell'altra lingua.
+const FOREIGN: f32 = 0.35;
+
+/// Cosa dice il lessico di una parola in una lingua.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Known,
+    Unknown,
+    /// Non ancora saputo: la risposta arriva dopo.
+    Pending,
+    /// Per questa lingua non c'è un motore.
+    Missing,
+}
+
+/// Dizionari delle lingue. Le chiamate non devono bloccare: quello che non si sa ancora è
+/// `Pending` (o `None`) e chi fornisce il lessico lo cerca in sottofondo.
+pub trait Lexicon {
+    /// Se la parola, in minuscolo, esiste nella lingua.
+    fn verdict(&self, word: &str, lang: Lang) -> Verdict;
+    /// Forme vicine alla parola, dalla più probabile per il motore; `None` se non ancora pronte.
+    fn forms(&self, word: &str, lang: Lang) -> Option<Vec<String>>;
+}
 
 /// Tipo di segnalazione su un intervallo del testo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -61,7 +90,8 @@ impl Note {
     }
 }
 
-/// Controllore ortografico per una lingua e le parole personalizzate/ignorate di un workspace.
+/// Controllore ortografico con le parole personalizzate e ignorate di un workspace. `lang` è la
+/// lingua delle frasi in cui non se ne riconosce una (di solito quella dell'interfaccia).
 #[derive(Clone, Debug)]
 pub struct Spell {
     lang: Lang,
@@ -170,14 +200,16 @@ impl Spell {
         true
     }
 
-    /// Controlla `text` e restituisce le segnalazioni ordinate per posizione.
-    pub fn check(&self, text: &str) -> Vec<Note> {
+    /// Controlla `text` e restituisce le segnalazioni ordinate per posizione. `skip` sono gli
+    /// intervalli da non guardare (materiale incollato).
+    pub fn check(&self, text: &str, skip: &[Range<usize>], lexicon: &dyn Lexicon) -> Vec<Note> {
         if !self.enabled || text.is_empty() {
             return Vec::new();
         }
-        let exempt = exempt_ranges(text);
+        let mut exempt = exempt_ranges(text);
+        exempt.extend(skip.iter().cloned());
         let mut notes = Vec::new();
-        self.scan_words(text, &exempt, &mut notes);
+        self.scan_words(text, &exempt, lexicon, &mut notes);
         self.scan_punctuation(text, &exempt, &mut notes);
         self.scan_apostrophe_spacing(text, &exempt, &mut notes);
         notes.sort_by_key(|n| (n.start, n.end, note_order(n.kind)));
@@ -185,183 +217,210 @@ impl Spell {
         notes
     }
 
-    /// Suggerimenti per una parola sconosciuta: parole del dizionario della lingua e personali
-    /// vicine per distanza di modifica (1 per parole fino a 4 lettere, 2 altrimenti).
-    pub fn suggest(&self, word: &str) -> Vec<String> {
-        let w = normalize_word(word);
-        if w.is_empty() || self.is_known_token(&w) {
-            return Vec::new();
-        }
-        let max = if w.chars().count() <= 4 { 1 } else { 2 };
-        let mut best: Vec<(usize, &str)> = Vec::new();
-        let candidates = dictionary(self.lang)
-            .iter()
-            .copied()
-            .chain(self.custom.iter().map(String::as_str));
-        for cand in candidates {
-            if cand == w || self.ignored.contains(cand) {
-                continue;
+    /// Forme proposte per una parola sconosciuta in una frase in `lang`, dalla più probabile, con
+    /// le maiuscole di quella scritta. `None` se il lessico non le ha ancora.
+    fn suggest(&self, typed: &str, lang: Lang, lexicon: &dyn Lexicon) -> Option<Vec<String>> {
+        let lower = normalize_word(typed);
+        let mut forms = lexicon.forms(&lower, lang)?;
+        let near = |forms: &mut Vec<String>, more: Vec<String>| {
+            for f in more {
+                if !forms.contains(&f) {
+                    forms.push(f);
+                }
             }
-            if let Some(d) = edit_distance(&w, cand, max) {
-                best.push((d, cand));
+        };
+        near(&mut forms, spell_rank::near(&lower, spell_rank::common(lang)));
+        near(&mut forms, spell_rank::near(&lower, WORDS_TECH));
+        near(&mut forms, spell_rank::near(&lower, self.custom.iter().map(String::as_str)));
+        let mut ranked = spell_rank::rank(&lower, &forms);
+        if ranked.first().is_none_or(|(cost, _)| *cost > FAR_FORM) {
+            // Parola dell'altra lingua dentro la frase (`il brwoser`).
+            let other = if lang == Lang::It { Lang::En } else { Lang::It };
+            let mut more = lexicon.forms(&lower, other)?;
+            near(&mut more, spell_rank::near(&lower, spell_rank::common(other)));
+            ranked.extend(spell_rank::rank(&lower, &more).into_iter().map(|(cost, f)| (cost + FOREIGN, f)));
+            ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        let mut out: Vec<String> = Vec::new();
+        for (_, form) in ranked {
+            let form = rules::match_case(&form, typed);
+            if out.len() < MAX_SUGGESTIONS && !out.contains(&form) && !self.ignored.contains(&form) {
+                out.push(form);
             }
         }
-        best.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
-        best.into_iter().take(MAX_SUGGESTIONS).map(|(_, s)| s.to_string()).collect()
+        Some(out)
     }
 
     fn is_in_base(&self, word: &str) -> bool {
-        dictionary(self.lang).binary_search(&word).is_ok()
+        is_listed(word) && rules::known_slip(word).is_none() && rules::wrong_accent(word).is_none()
     }
 
+    /// Parola buona senza chiedere al lessico: personale, ignorata, comune o del mestiere.
     fn is_known_plain(&self, word: &str) -> bool {
-        word.is_empty()
-            || self.custom.contains(word)
-            || self.ignored.contains(word)
-            || self.is_in_base(word)
+        self.custom.contains(word) || self.ignored.contains(word) || is_listed(word) || rules::is_conjugated_jargon(word)
     }
 
-    fn is_known_token(&self, lower: &str) -> bool {
-        if !lower.contains('\'') {
-            return self.is_known_plain(lower);
+    /// Verdetto su una parola senza apostrofi, in minuscolo: basta che esista in una lingua.
+    fn verdict(&self, word: &str, lang: Lang, lexicon: &dyn Lexicon) -> Verdict {
+        if self.is_known_plain(word) {
+            return Verdict::Known;
         }
-        if self.is_known_plain(lower) {
-            return true;
-        }
-        if self.lang == Lang::En {
-            if let Some(base) = en_contraction_base(lower) {
-                return base.chars().count() < MIN_WORD_CHARS || self.is_known_plain(base);
+        let known = |w: &str| {
+            let (it, en) = (lexicon.verdict(w, Lang::It), lexicon.verdict(w, Lang::En));
+            if it == Verdict::Known || en == Verdict::Known {
+                return Verdict::Known;
             }
-        }
-        let parts: Vec<&str> = lower.split('\'').filter(|p| !p.is_empty()).collect();
-        if parts.is_empty() {
-            return true;
-        }
-        if self.lang == Lang::It && is_it_elided(parts[0]) && parts.len() > 1 {
-            return parts[1..]
-                .iter()
-                .all(|p| p.chars().count() < MIN_WORD_CHARS || self.is_known_plain(p));
-        }
-        parts.iter().all(|p| p.chars().count() < MIN_WORD_CHARS || self.is_known_plain(p))
-    }
-
-    fn scan_words(&self, text: &str, exempt: &[Range<usize>], notes: &mut Vec<Note>) {
-        let mut pos = 0;
-        while pos < text.len() {
-            if let Some(r) = exempt.iter().find(|r| r.start <= pos && pos < r.end) {
-                pos = r.end;
-                continue;
+            if it == Verdict::Pending || en == Verdict::Pending {
+                return Verdict::Pending;
             }
-            let ch = text[pos..].chars().next().unwrap();
-            if !(ch.is_alphabetic() || is_apostrophe(ch)) {
-                pos += ch.len_utf8();
-                continue;
-            }
-            let start = pos;
-            while pos < text.len() {
-                if exempt.iter().any(|r| r.start <= pos && pos < r.end) {
-                    break;
-                }
-                let c = text[pos..].chars().next().unwrap();
-                if c.is_alphabetic() || is_apostrophe(c) {
-                    pos += c.len_utf8();
-                } else {
-                    break;
-                }
-            }
-            let raw = &text[start..pos];
-            self.check_token(text, raw, start, notes);
+            // Senza il motore della lingua della frase non si può dire che la parola è sbagliata.
+            if lang == Lang::It { it } else { en }
+        };
+        match known(word) {
+            Verdict::Unknown => match rules::compound_rest(word) {
+                Some(rest) if self.is_known_plain(rest) => Verdict::Known,
+                Some(rest) => known(rest),
+                None => Verdict::Unknown,
+            },
+            v => v,
         }
     }
 
-    fn check_token(&self, _text: &str, raw: &str, start: usize, notes: &mut Vec<Note>) {
-        let lead = raw
-            .char_indices()
-            .find(|(_, c)| !is_apostrophe(*c))
-            .map(|(i, _)| i)
-            .unwrap_or(raw.len());
+    fn scan_words(&self, text: &str, exempt: &[Range<usize>], lexicon: &dyn Lexicon, notes: &mut Vec<Note>) {
+        let words = words(text, exempt);
+        let mut lang = self.lang;
+        let mut from = 0;
+        while from < words.len() {
+            let mut to = from + 1;
+            while to < words.len() && !rules::ends_sentence(&text[words[to - 1].end..words[to].start]) {
+                to += 1;
+            }
+            let weights = words[from..to].iter().flat_map(|w| rules::apostrophe_parts(&text[w.clone()])).map(|(_, part)| {
+                let w = part.to_lowercase();
+                let known = |l| w.chars().count() >= MIN_WORD_CHARS && lexicon.verdict(&w, l) == Verdict::Known;
+                rules::language_weight(&w, known(Lang::It), known(Lang::En))
+            });
+            lang = rules::sentence_language(weights, lang);
+            for i in from..to {
+                let starts = i == 0 || rules::allows_capital(&text[words[i - 1].end..words[i].start]);
+                self.check_word(&text[words[i].clone()], words[i].start, starts, lang, lexicon, notes);
+            }
+            from = to;
+        }
+    }
+
+    /// Controlla una parola (con gli eventuali apostrofi attorno). `starts`: la maiuscola iniziale
+    /// è dovuta alla posizione, non a un nome proprio.
+    fn check_word(&self, raw: &str, start: usize, starts: bool, lang: Lang, lexicon: &dyn Lexicon, notes: &mut Vec<Note>) {
+        let lead = raw.len() - raw.trim_start_matches(is_apostrophe).len();
         let trail = raw.trim_end_matches(is_apostrophe).len();
         if lead >= trail {
             return;
         }
-        let w_start = start + lead;
-        let w_end = start + trail;
         let token = &raw[lead..trail];
         let lower = normalize_word(raw);
-        let lower_key = lower.trim_matches('\'');
-        if self.ignored.contains(&lower)
-            || self.ignored.contains(lower_key)
-            || self.custom.contains(&lower)
-            || self.custom.contains(lower_key)
-        {
+        let key = lower.trim_matches('\'');
+        if [lower.as_str(), key].iter().any(|w| self.ignored.contains(*w) || self.custom.contains(*w)) {
             return;
         }
+        let mut push = |kind, range: Range<usize>, suggestions| {
+            let (s, e) = (range.start, range.end);
+            notes.push(Note { kind, start: start + s, end: start + e, text: raw[s..e].to_string(), suggestions });
+        };
 
-        // Doppie maiuscole in una parola mista (le parole tutte maiuscole sono acronimi).
-        let letters: Vec<char> = token.chars().filter(|c| c.is_alphabetic()).collect();
-        let has_lower = letters.iter().any(|c| c.is_lowercase());
-        let has_upper = letters.iter().any(|c| c.is_uppercase());
-        let double_cap = has_lower
-            && has_upper
-            && letters
-                .windows(2)
-                .any(|w| w[0].is_uppercase() && w[1].is_uppercase());
-        if double_cap {
-            notes.push(Note {
-                kind: NoteKind::DoubleCapital,
-                start: w_start,
-                end: w_end,
-                text: token.to_string(),
-                suggestions: vec![fix_double_capital(token)],
-            });
+        // Con l'elisione conta la parola dopo l'apostrofo (`dell'API`).
+        let core = rules::apostrophe_parts(token).into_iter().map(|(_, p)| p).max_by_key(|p| p.len()).unwrap_or(token);
+        match rules::casing(core) {
+            Casing::Acronym | Casing::Identifier => return,
+            // `PARola` è un errore, `ConPTY` un nome: dipende da se la parola esiste.
+            Casing::DoubleCapital => {
+                if !rules::is_technical(key) && self.verdict(key, lang, lexicon) == Verdict::Known {
+                    push(NoteKind::DoubleCapital, lead..trail, vec![fix_double_capital(token)]);
+                }
+                return;
+            }
+            Casing::Plain => {}
         }
 
+        let italian = lang == Lang::It;
         // Apostrofo errato: forma nota (`qual'è`) o apostrofo in coda al posto dell'accento
-        // (`perche'`, `piu'`, `e'`). Solo in italiano.
-        let mut apostrophe_flagged = false;
-        if self.lang == Lang::It && lower.contains('\'') {
+        // (`perche'`, `sara'`).
+        if italian && lower.contains('\'') {
             if let Some(fix) = it_wrong_apostrophe(&lower) {
-                notes.push(Note {
-                    kind: NoteKind::Apostrophe,
-                    start: start + lead,
-                    end: start + raw.len(),
-                    text: raw.to_string(),
-                    suggestions: vec![fix.to_string()],
-                });
-                apostrophe_flagged = true;
-            } else if raw.chars().last().is_some_and(is_apostrophe) {
-                let base = lower.trim_end_matches('\'');
+                return push(NoteKind::Apostrophe, lead..raw.len(), vec![rules::match_case(fix, token)]);
+            }
+            let base = lower.trim_end_matches('\'').trim_start_matches('\'');
+            // Le virgolette semplici (`'casa'`) non sono accenti.
+            if trail < raw.len() && lead == 0 && !base.contains('\'') {
                 if let Some(fix) = it_accented_word(base) {
-                    notes.push(Note {
-                        kind: NoteKind::Apostrophe,
-                        start: start + lead,
-                        end: start + raw.len(),
-                        text: raw.to_string(),
-                        suggestions: vec![fix.to_string()],
-                    });
-                    apostrophe_flagged = true;
+                    return push(NoteKind::Apostrophe, lead..raw.len(), vec![rules::match_case(fix, token)]);
+                }
+                if let Some(fix) = rules::accent_for_apostrophe(base)
+                    && (rules::known_slip(base).is_some()
+                        || (self.verdict(base, lang, lexicon) != Verdict::Known
+                            && lexicon.verdict(&fix, Lang::It) == Verdict::Known))
+                {
+                    return push(NoteKind::Apostrophe, lead..raw.len(), vec![rules::match_case(&fix, token)]);
                 }
             }
         }
+        let slip = if italian { rules::wrong_accent(key).or_else(|| rules::known_slip(key)) } else { rules::english_slip(key) };
+        if let Some(fix) = slip {
+            return push(NoteKind::UnknownWord, lead..trail, vec![rules::match_case(fix, token)]);
+        }
 
-        if double_cap || apostrophe_flagged {
-            return;
+        // Nome proprio: la sola iniziale maiuscola a metà frase (non una parola gridata).
+        let named = |part: &str| {
+            let mut chars = part.chars();
+            !starts && chars.next().is_some_and(char::is_uppercase) && chars.any(char::is_lowercase)
+        };
+        let letters = |part: &str| part.chars().filter(|c| c.is_alphabetic()).count();
+        let mut parts = rules::apostrophe_parts(token);
+        let mut whole: Option<Range<usize>> = None;
+        if parts.len() > 1 {
+            // Contrazioni e possessivi inglesi (`don't`, `it's`): si controlla solo la base.
+            if !is_it_elided(&parts[0].1.to_lowercase()) || !italian {
+                if en_contraction_base(key).is_some() || lexicon.verdict(key, Lang::En) == Verdict::Known {
+                    return;
+                }
+                if parts.last().is_some_and(|(_, p)| matches!(p.to_lowercase().as_str(), "s" | "ll" | "re" | "ve" | "d" | "m" | "t")) {
+                    parts.pop();
+                }
+            } else {
+                // `un'altro`: tutte e due le parti esistono, insieme no.
+                if parts.len() == 2
+                    && parts[0].1.eq_ignore_ascii_case("un")
+                    && lexicon.verdict(key, Lang::It) == Verdict::Unknown
+                    && lexicon.verdict(&parts[1].1.to_lowercase(), Lang::It) == Verdict::Known
+                    && lexicon.verdict(&parts[1].1.to_lowercase(), Lang::En) == Verdict::Unknown
+                {
+                    let split = format!("un {}", parts[1].1);
+                    if lexicon.forms(key, Lang::It).is_some_and(|f| f.first().is_some_and(|f| f.eq_ignore_ascii_case(&split))) {
+                        push(NoteKind::Apostrophe, lead..trail, vec![rules::match_case(&split, token)]);
+                    }
+                    return;
+                }
+                whole = Some(0..parts[0].0.end + 1);
+                parts.remove(0);
+            }
         }
-        let letter_count = token.chars().filter(|c| c.is_alphabetic()).count();
-        if letter_count < MIN_WORD_CHARS {
-            return;
+        for (range, part) in parts {
+            if letters(part) < MIN_WORD_CHARS || named(part) {
+                continue;
+            }
+            if self.verdict(&part.to_lowercase(), lang, lexicon) != Verdict::Unknown {
+                continue;
+            }
+            let Some(mut forms) = self.suggest(part, lang, lexicon) else { continue };
+            // Con l'elisione la nota copre tutta la parola: `l'acqau` → `l'acqua`.
+            let mut at = lead + range.start..lead + range.end;
+            if let Some(prefix) = &whole {
+                let prefix = token.get(prefix.clone()).unwrap_or_default();
+                forms.iter_mut().for_each(|f| f.insert_str(0, prefix));
+                at.start = lead;
+            }
+            return push(NoteKind::UnknownWord, at, forms);
         }
-        if self.ignored.contains(&lower) || self.is_known_token(&lower) {
-            return;
-        }
-        let suggestions = self.suggest(token);
-        notes.push(Note {
-            kind: NoteKind::UnknownWord,
-            start: w_start,
-            end: w_end,
-            text: token.to_string(),
-            suggestions,
-        });
     }
 
     fn scan_punctuation(&self, text: &str, exempt: &[Range<usize>], notes: &mut Vec<Note>) {
@@ -484,11 +543,28 @@ fn note_order(kind: NoteKind) -> u8 {
     }
 }
 
-fn dictionary(lang: Lang) -> &'static [&'static str] {
-    match lang {
-        Lang::It => WORDS_IT,
-        Lang::En => WORDS_EN,
+/// Vero se la parola è fra quelle comuni di una lingua o nel vocabolario tecnico.
+fn is_listed(word: &str) -> bool {
+    [WORDS_IT, WORDS_EN, WORDS_TECH].iter().any(|list| list.binary_search(&word).is_ok())
+}
+
+/// Intervalli delle parole di `text` fuori da `exempt`: lettere e apostrofi.
+fn words(text: &str, exempt: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = Vec::new();
+    let mut open: Option<usize> = None;
+    for (i, c) in text.char_indices() {
+        let inside = (c.is_alphabetic() || is_apostrophe(c)) && !exempt_at(i, exempt);
+        match (inside, open) {
+            (true, None) => open = Some(i),
+            (false, Some(start)) => {
+                out.push(start..i);
+                open = None;
+            }
+            _ => {}
+        }
     }
+    out.extend(open.map(|start| start..text.len()));
+    out
 }
 
 fn normalize_words(words: impl IntoIterator<Item = String>) -> BTreeSet<String> {
@@ -592,7 +668,7 @@ fn is_it_elided(prefix: &str) -> bool {
             | "dell" | "dall" | "nell" | "sull" | "all" | "coll" | "pell"
             | "quest" | "quell" | "bell" | "sant" | "grand" | "anch" | "gl"
             | "senz" | "tutt" | "nessun" | "qualcun" | "alcun" | "ciascun"
-            | "quant" | "tant" | "mezz" | "buon" | "ch"
+            | "quant" | "tant" | "mezz" | "buon" | "ch" | "dov" | "cos" | "com" | "quand" | "neanch" | "nient"
     )
 }
 
@@ -623,6 +699,11 @@ fn it_wrong_apostrophe(lower: &str) -> Option<&'static str> {
     Some(match lower {
         "qual'è" | "qual'e" | "qual'e'" => "qual è",
         "qual'era" => "qual era",
+        "un'altro" => "un altro",
+        "c'e" | "c'e'" => "c'è",
+        "cos'e" | "cos'e'" => "cos'è",
+        "dov'e" | "dov'e'" => "dov'è",
+        "com'e" | "com'e'" => "com'è",
         "qual'erano" => "qual erano",
         _ => return None,
     })
@@ -657,50 +738,6 @@ fn en_contraction_base(lower: &str) -> Option<&str> {
         "oughtn" => "ought",
         _ => return None,
     })
-}
-
-/// Distanza di modifica (Levenshtein con trasposizione di caratteri adiacenti), `None` se
-/// supera `max` o se la differenza di lunghezza già la supera.
-pub fn edit_distance(a: &str, b: &str, max: usize) -> Option<usize> {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let (m, n) = (a.len(), b.len());
-    if m.abs_diff(n) > max {
-        return None;
-    }
-    if m == 0 {
-        return (n <= max).then_some(n);
-    }
-    if n == 0 {
-        return (m <= max).then_some(m);
-    }
-    let width = n + 1;
-    let mut dp = vec![0usize; (m + 1) * width];
-    for i in 0..=m {
-        dp[i * width] = i;
-    }
-    for j in 0..=n {
-        dp[j] = j;
-    }
-    for i in 1..=m {
-        let mut row_min = usize::MAX;
-        for j in 1..=n {
-            let cost = usize::from(a[i - 1] != b[j - 1]);
-            let mut v = (dp[(i - 1) * width + j] + 1)
-                .min(dp[i * width + j - 1] + 1)
-                .min(dp[(i - 1) * width + j - 1] + cost);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                v = v.min(dp[(i - 2) * width + j - 2] + 1);
-            }
-            dp[i * width + j] = v;
-            row_min = row_min.min(v);
-        }
-        if row_min > max {
-            return None;
-        }
-    }
-    let d = dp[m * width + n];
-    (d <= max).then_some(d)
 }
 
 /// Intervalli di testo esenti dalle note: codice fra backtick (chiuso o fino a fine testo se
@@ -765,7 +802,8 @@ fn exempt_ranges(text: &str) -> Vec<Range<usize>> {
         let chunk = &text[start..end];
         let lead = chunk.len() - chunk.trim_start_matches(|c| !is_path_char(c)).len();
         let rest = &chunk[lead..];
-        let len = rest.trim_end_matches(|c| !is_path_char(c)).len();
+        // La punteggiatura in coda (`utils.ts:`) non fa parte del percorso.
+        let len = rest.trim_end_matches(|c| !is_path_char(c) || matches!(c, ':' | '.')).len();
         if len == 0 {
             continue;
         }
@@ -818,16 +856,87 @@ fn exempt_at(pos: usize, spans: &[Range<usize>]) -> bool {
     spans.iter().any(|s| s.start <= pos && pos < s.end)
 }
 
+/// Lessico finto dei test: parole date, risposte immediate.
 #[cfg(test)]
-mod tests {
+pub(crate) mod fake {
     use super::*;
 
-    fn it() -> Spell {
-        Spell::new(Lang::It, true, Vec::new(), Vec::new())
+    pub struct Words {
+        pub it: Vec<&'static str>,
+        pub en: Vec<&'static str>,
+        /// Verdetto delle parole che non ci sono (`Unknown`, `Pending`).
+        pub otherwise: Verdict,
+        /// Senza motore italiano.
+        pub no_italian: bool,
     }
 
-    fn en() -> Spell {
-        Spell::new(Lang::En, true, Vec::new(), Vec::new())
+    impl Words {
+        pub fn new(it: &[&'static str], en: &[&'static str]) -> Self {
+            Self { it: it.to_vec(), en: en.to_vec(), otherwise: Verdict::Unknown, no_italian: false }
+        }
+
+        fn list(&self, lang: Lang) -> impl Iterator<Item = &'static str> {
+            let (own, base) = if lang == Lang::It { (&self.it, WORDS_IT) } else { (&self.en, WORDS_EN) };
+            own.iter().copied().chain(base.iter().copied()).collect::<Vec<_>>().into_iter()
+        }
+    }
+
+    impl Lexicon for Words {
+        fn verdict(&self, word: &str, lang: Lang) -> Verdict {
+            if lang == Lang::It && self.no_italian {
+                Verdict::Missing
+            } else if self.list(lang).any(|w| w == word) {
+                Verdict::Known
+            } else {
+                self.otherwise
+            }
+        }
+
+        fn forms(&self, word: &str, lang: Lang) -> Option<Vec<String>> {
+            if self.otherwise == Verdict::Pending {
+                return None;
+            }
+            let near = |w: &&str| spell_rank::typing_distance(word, w) <= 1.3;
+            Some(self.list(lang).filter(near).map(str::to_string).collect())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fake::Words;
+    use super::*;
+
+    /// Un controllore con il lessico finto, per scrivere `it().check(testo)`.
+    struct With(Spell, Words);
+
+    impl With {
+        fn check(&self, text: &str) -> Vec<Note> {
+            self.0.check(text, &[], &self.1)
+        }
+
+        fn first(&self, text: &str) -> Vec<(String, String)> {
+            self.check(text).into_iter().map(|n| (n.text, n.suggestions.into_iter().next().unwrap_or_default())).collect()
+        }
+    }
+
+    fn lexicon() -> Words {
+        Words::new(
+            &["carrello", "aggiorna", "mostra", "messaggio", "risposta", "correggi", "sarà", "bontà", "sara", "pero", "rosso", "apri"],
+            &["basket", "browser", "received", "message", "wrong", "parser", "update", "don't"],
+        )
+    }
+
+    fn it() -> With {
+        With(Spell::new(Lang::It, true, Vec::new(), Vec::new()), lexicon())
+    }
+
+    fn en() -> With {
+        With(Spell::new(Lang::En, true, Vec::new(), Vec::new()), lexicon())
+    }
+
+    fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
     }
 
     fn kinds(notes: &[Note]) -> Vec<NoteKind> {
@@ -838,7 +947,6 @@ mod tests {
     fn dictionaries_are_compact_sorted_and_lowercase() {
         for (lang, words) in [(Lang::It, WORDS_IT), (Lang::En, WORDS_EN)] {
             assert!(!words.is_empty());
-            assert!(words.len() <= MAX_DICTIONARY_WORDS, "{:?}: {} parole", lang, words.len());
             for w in words {
                 assert_eq!(*w, w.to_lowercase(), "parola {:?} non in minuscolo", w);
                 assert!(w.chars().all(|c| c.is_alphabetic()), "parola non alfabetica: {:?}", w);
@@ -864,43 +972,10 @@ mod tests {
     }
 
     #[test]
-    fn unknown_words_are_flagged_in_the_right_language() {
-        let notes = it().check("Questa qesta frase ha un errore");
-        let unknown: Vec<_> = notes.iter().filter(|n| n.kind == NoteKind::UnknownWord).collect();
-        assert_eq!(unknown.len(), 1);
-        assert_eq!(unknown[0].text, "qesta");
-        assert!(!unknown[0].suggestions.is_empty());
-        assert!(unknown[0].suggestions.contains(&"questa".to_string()), "{:?}", unknown[0].suggestions);
-
-        // Una parola inglese in un testo italiano è sconosciuta, e viceversa.
-        let notes = it().check("the house");
-        assert_eq!(kinds(&notes), vec![NoteKind::UnknownWord, NoteKind::UnknownWord]);
-        let notes = en().check("casa");
-        assert_eq!(kinds(&notes), vec![NoteKind::UnknownWord]);
-        assert!(notes[0].suggestions.contains(&"case".to_string()) || !notes[0].suggestions.is_empty());
-    }
-
-    #[test]
     fn short_and_accented_single_words_do_not_noise() {
         assert_eq!(it().check("e è a un di da"), Vec::new());
         assert_eq!(en().check("a I in on to"), Vec::new());
         assert_eq!(it().check("perché più città così già può è"), Vec::new());
-    }
-
-    #[test]
-    fn suggestions_use_edit_distance_and_transposition() {
-        assert_eq!(it().suggest("caza").first().map(String::as_str), Some("casa"));
-        assert_eq!(it().suggest("acsa").first().map(String::as_str), Some("casa"));
-        assert_eq!(en().suggest("helo").first().map(String::as_str), Some("hello"));
-        assert_eq!(en().suggest("wrod").first().map(String::as_str), Some("word"));
-        assert!(it().suggest("casa").is_empty(), "una parola esatta non si suggerisce");
-        assert!(edit_distance("casa", "casa", 0) == Some(0));
-        assert_eq!(edit_distance("casa", "casa", 0), Some(0));
-        assert_eq!(edit_distance("casa", "caza", 1), Some(1));
-        assert_eq!(edit_distance("casa", "acsa", 1), Some(1));
-        assert_eq!(edit_distance("casa", "cane", 2), Some(2));
-        assert_eq!(edit_distance("casa", "cane", 1), None);
-        assert_eq!(edit_distance("casa", "casa!", 1), Some(1));
     }
 
     #[test]
@@ -954,7 +1029,7 @@ mod tests {
 
     #[test]
     fn code_in_backticks_and_paths_are_exempt() {
-        let text = "Controlla `fn main() { let qwzx = 1; }` e ``a `b` c`` in src/entity/prompt/spell.rs, Cargo.toml, https://example.com/x e C:\\dev\\x.rs, sha256sum e prompt_view.rs";
+        let text = "Controlla `fn main() { let qwzx = 1; }` e ``a `b` c`` in src/entity/prompt/spell.rs, Cargo.toml: qwzx.ts. https://example.com/x e C:\\dev\\x.rs, sha256sum e prompt_view.rs";
         assert_eq!(it().check(text), Vec::new(), "{:?}", it().check(text));
         assert_eq!(it().check("`qwerty` e `due ``backtick`` qui`"), Vec::new());
         // Codice in backtick non chiuso: esente fino a fine testo.
@@ -978,15 +1053,15 @@ mod tests {
         assert!(spell.ignore("Qwzx", &mut workspace));
         assert!(!spell.ignore("qwzx", &mut workspace));
         assert!(workspace.spell_ignored.contains("qwzx"));
-        assert_eq!(spell.check("qwzx qwzy"), vec![Note {
+        assert_eq!(spell.check("qwzx qwzy", &[], &lexicon()), vec![Note {
             kind: NoteKind::UnknownWord,
             start: 5,
             end: 9,
             text: "qwzy".to_string(),
-            suggestions: spell.suggest("qwzy"),
+            suggestions: Vec::new(),
         }]);
         let another = Spell::from_config(&config, &WorkspaceSettings::default());
-        assert_eq!(another.check("qwzx").len(), 1, "ignorata solo nel suo workspace");
+        assert_eq!(another.check("qwzx", &[], &lexicon()).len(), 1, "ignorata solo nel suo workspace");
         // Persistenza del workspace.
         let json = serde_json::to_string(&workspace).unwrap();
         let back: WorkspaceSettings = serde_json::from_str(&json).unwrap();
@@ -997,9 +1072,9 @@ mod tests {
         assert!(spell.add_to_dictionary("Qwzy", &mut config, &mut workspace));
         assert!(!spell.add_to_dictionary("qwzy", &mut config, &mut workspace));
         assert_eq!(config.spell_dictionary, vec!["qwzy".to_string()]);
-        assert_eq!(spell.check("qwzx qwzy"), Vec::new());
+        assert_eq!(spell.check("qwzx qwzy", &[], &lexicon()), Vec::new());
         let another = Spell::from_config(&config, &WorkspaceSettings::default());
-        assert_eq!(another.check("qwzy"), Vec::new());
+        assert_eq!(another.check("qwzy", &[], &lexicon()), Vec::new());
         // Una parola già nel dizionario incorporato non si aggiunge.
         assert!(!spell.add_to_dictionary("casa", &mut config, &mut workspace));
 
@@ -1022,11 +1097,11 @@ mod tests {
         assert!(config.spell_check);
         assert!(config.spell_dictionary.is_empty());
         let mut spell = Spell::from_config(&config, &workspace);
-        assert!(!spell.check("qwerty , perche'").is_empty());
+        assert!(!spell.check("qwerty , perche'", &[], &lexicon()).is_empty());
 
         assert!(spell.set_enabled(false, &mut config));
         assert!(!spell.is_enabled());
-        assert_eq!(spell.check("qwerty , perche'"), Vec::new());
+        assert_eq!(spell.check("qwerty , perche'", &[], &lexicon()), Vec::new());
         let toml = toml::to_string_pretty(&config).unwrap();
         assert!(toml.contains("spell_check = false"));
         let back: Config = toml::from_str(&toml).unwrap();
@@ -1042,7 +1117,7 @@ mod tests {
     fn custom_dictionary_words_are_known_everywhere() {
         let config = Config { spell_dictionary: vec!["Spritzer".into(), "qwerty".into()], ..Default::default() };
         let spell = Spell::from_config(&config, &WorkspaceSettings::default());
-        assert_eq!(spell.check("qwerty Spritzer"), Vec::new());
+        assert_eq!(spell.check("qwerty Spritzer", &[], &lexicon()), Vec::new());
         assert_eq!(spell.custom_words().collect::<Vec<_>>(), vec!["qwerty", "spritzer"]);
     }
 
@@ -1068,7 +1143,7 @@ mod tests {
     #[test]
     fn ignore_of_known_word_is_refused() {
         let mut workspace = WorkspaceSettings::default();
-        let mut spell = it();
+        let mut spell = it().0;
         assert!(!spell.ignore("casa", &mut workspace));
         assert!(workspace.spell_ignored.is_empty());
         assert!(!spell.ignore("   ", &mut workspace));
@@ -1157,5 +1232,68 @@ mod tests {
         assert_eq!(apply_edits(text, vec![(0..9, "X".into())]), None);
         assert_eq!(apply_edits(text, vec![(0..1, "a".into())]), None);
         assert_eq!(apply_edits("è abc", vec![(0..2, "e".into()), (3..4, "d".into())]), Some("e dbc".into()));
+    }
+
+    #[test]
+    fn a_mixed_prompt_is_checked_in_both_languages() {
+        // La lingua viene dalle parole di ogni frase, non da quella dell'interfaccia.
+        for spell in [it(), en()] {
+            let text = "Correggi il carello e aggiorna la rispsta. The recieved mesage is wrong.";
+            assert_eq!(
+                spell.first(text),
+                pairs(&[("carello", "carrello"), ("rispsta", "risposta"), ("recieved", "received"), ("mesage", "message")])
+            );
+        }
+        assert_eq!(en().first("the word dosent update"), pairs(&[("dosent", "doesn't")]));
+        // Una parola dell'altra lingua è buona; se è sbagliata si propone lo stesso.
+        assert_eq!(it().check("apri il browser e mostra il basket"), Vec::new());
+        assert_eq!(it().first("apri il brwoser della finestra"), pairs(&[("brwoser", "browser")]));
+    }
+
+    #[test]
+    fn missing_answers_or_engines_give_no_unknown_words() {
+        let mut waiting = it();
+        waiting.1.otherwise = Verdict::Pending;
+        assert_eq!(waiting.check("la rispsta del server"), Vec::new());
+        // Senza motore italiano le frasi italiane tengono solo le regole, quelle inglesi tutto.
+        let mut english_only = it();
+        english_only.1.no_italian = true;
+        assert_eq!(english_only.first("la rispsta e' del server"), pairs(&[("e'", "è")]));
+        assert_eq!(english_only.first("the recieved word"), pairs(&[("recieved", "received")]));
+    }
+
+    #[test]
+    fn names_acronyms_identifiers_and_jargon_are_not_errors() {
+        let text = "Apri Zorblax con ConPTY, statusLine, le APIs, dell'IME e il CDN: ho committato il worktree, è multiriga.";
+        assert_eq!(kinds(&it().check(text)), Vec::new(), "{:?}", it().check(text));
+        // A inizio frase la maiuscola non dice niente: la parola si controlla.
+        assert_eq!(it().first("Rispsta del server"), pairs(&[("Rispsta", "Risposta")]));
+        assert_eq!(it().first("la RISPSTA del server"), pairs(&[("RISPSTA", "RISPOSTA")]));
+    }
+
+    #[test]
+    fn forgotten_and_wrong_accents_are_corrected_only_in_italian() {
+        assert_eq!(
+            it().first("cosi il pulsante sara rosso, perchè un pò di colore si può"),
+            pairs(&[("cosi", "così"), ("sara", "sarà"), ("perchè", "perché"), ("pò", "po'")])
+        );
+        assert_eq!(it().first("la finestra sara' rosso e bonta'"), pairs(&[("sara'", "sarà"), ("bonta'", "bontà")]));
+        assert_eq!(en().check("the word sara is not pero"), Vec::new());
+    }
+
+    #[test]
+    fn elisions_are_checked_on_the_word_after_the_apostrophe() {
+        assert_eq!(it().first("mostra l'acqau della casa"), pairs(&[("l'acqau", "l'acqua")]));
+        assert_eq!(it().check("mostra l'hover e dell’update della casa"), Vec::new());
+        assert_eq!(it().first("un'altro colore"), pairs(&[("un'altro", "un altro")]));
+        assert_eq!(en().first("the parser's mesage doesn't update"), pairs(&[("mesage", "message")]));
+    }
+
+    #[test]
+    fn skipped_ranges_are_left_alone() {
+        let text = "la rispsta\nrispsta , fine";
+        let found = it().0.check(text, &[11..text.len()], &it().1);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].range(), 3..10);
     }
 }

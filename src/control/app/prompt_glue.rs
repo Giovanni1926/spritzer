@@ -155,6 +155,8 @@ pub(super) struct PromptState {
     pub(super) claims: super::prompt_claims_glue::ClaimsState,
     /// Raggio d'azione e divisione del lavoro (#168).
     pub(super) impact: super::prompt_impact_glue::ImpactState,
+    /// Dizionari del controllo ortografico (#188).
+    pub(super) spelling: super::prompt_spell_glue::SpellingState,
 }
 
 /// Stato della scheda «Statistiche» della finestra del prompt.
@@ -622,7 +624,7 @@ impl App {
 
     /// Analisi della finestra: con `force_release` falso (dopo una modifica) le note nuove sulla
     /// frase in corso restano in attesa; «Dopo», pesi e invio sono sempre immediati (#210).
-    fn prompt_analyze_inner(&mut self, force_release: bool) {
+    pub(super) fn prompt_analyze_inner(&mut self, force_release: bool) {
         self.win.kill_timer(HOLD_TIMER);
         let Some(snap) = self.explorer.prompt_snapshot() else {
             self.prompt.pending_version = None;
@@ -631,6 +633,7 @@ impl App {
         };
         let (release, pasted_len) = review::release_for_analysis(force_release, self.prompt.pasted_len, &snap.pasted);
         self.prompt.pasted_len = pasted_len;
+        self.prompt.spelling.released = release.then_some(snap.version);
         self.prompt_attach_check();
         self.prompt_terms_begin();
         // Un file di istruzioni collegato ha le sue note, non quelle di un prompt (#158).
@@ -684,8 +687,7 @@ impl App {
             &values,
         );
         // Controllo ortografico e grammaticale del «Prima» (#188).
-        let workspace = self.tabs.get(self.active).map(|t| t.settings.clone()).unwrap_or_default();
-        let mut spell_notes = super::prompt_spell_glue::notes(&self.config, &workspace, &snap.text);
+        let mut spell_notes = self.prompt_spell_notes(&snap.text, &material);
         mask_notes(&mut spell_notes, &secrets);
         for note in spell_notes {
             let word = snap.text.get(note.range.clone()).unwrap_or_default().to_string();
@@ -1691,7 +1693,8 @@ mod tests {
         // Un solo testo sostituito in un colpo (quello che fa `edit_prompt_text` con «Correggi
         // tutte») resta un solo passo di annulla nel buffer.
         let before = "è caza e perche' PARola l' acqua ,";
-        let notes = spell::Spell::new(crate::entity::i18n::Lang::It, true, Vec::new(), Vec::new()).check(before);
+        let lexicon = spell::fake::Words::new(&[], &[]);
+        let notes = spell::Spell::new(crate::entity::i18n::Lang::It, true, Vec::new(), Vec::new()).check(before, &[], &lexicon);
         let after = spell::apply_first_suggestions(before, &notes).expect("correzioni");
         assert_eq!(after, "è casa e perché Parola l'acqua,");
         let mut buf = crate::entity::text::buffer::Buffer::new(before);

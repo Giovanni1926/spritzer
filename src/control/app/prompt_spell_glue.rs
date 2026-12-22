@@ -7,18 +7,36 @@
 //! dizionario personale (`config.toml`). «Correggi tutte» calcola in un solo passo la prima
 //! forma proposta per ogni segnalazione che ne ha una (#209). L'ignoramento generale delle note
 //! segue #208; le parole già ignorate (`spell_ignored`) restano rispettate.
+//!
+//! I dizionari (`boundary::system::spell`) rispondono in sottofondo: l'analisi usa quello che è
+//! già in memoria e si rifà quando arrivano le risposte. Il materiale incollato non si controlla.
+
+use std::ops::Range;
 
 use super::App;
+use crate::boundary::system::spell::Speller;
 use crate::boundary::ui::explorer::{NoteSeverity, PromptNote};
 use crate::entity::config::Config;
 use crate::entity::i18n::{Lang, fill, lang, tr};
+use crate::control::input::Wake;
 use crate::entity::prompt::review::Family;
-use crate::entity::prompt::spell::{self, NoteKind, Spell};
+use crate::entity::prompt::spell::{self, Lexicon, NoteKind, Spell};
 use crate::entity::workspace_settings::WorkspaceSettings;
 
-/// Note ortografiche per `text` secondo lingua dell'interfaccia, accensione, dizionario
-/// personale e parole ignorate del workspace.
-pub(super) fn notes(config: &Config, workspace: &WorkspaceSettings, text: &str) -> Vec<PromptNote> {
+/// Stato del controllo ortografico della finestra.
+#[derive(Default)]
+pub(super) struct SpellingState {
+    speller: Speller,
+    /// Materiale incollato dell'ultima analisi: «Correggi tutte» non lo tocca.
+    material: Vec<Range<usize>>,
+    /// Versione del testo analizzata per ultima senza trattenere note (#210): se le risposte dei
+    /// dizionari arrivano su quella, le note escono subito.
+    pub(super) released: Option<u64>,
+}
+
+/// Segnalazioni per `text` secondo accensione, dizionario personale e parole ignorate del
+/// workspace; la lingua dell'interfaccia vale solo per le frasi in cui non se ne riconosce una.
+fn found(config: &Config, workspace: &WorkspaceSettings, text: &str, skip: &[Range<usize>], lexicon: &dyn Lexicon) -> Vec<spell::Note> {
     if text.trim().is_empty() {
         return Vec::new();
     }
@@ -29,7 +47,7 @@ pub(super) fn notes(config: &Config, workspace: &WorkspaceSettings, text: &str) 
         config.spell_dictionary.iter().cloned(),
         workspace.spell_ignored.iter().cloned(),
     );
-    spell.check(text).into_iter().map(convert).collect()
+    spell.check(text, skip, lexicon)
 }
 
 fn suggestions_line(suggestions: &[String]) -> Option<String> {
@@ -72,27 +90,39 @@ fn convert(note: spell::Note) -> PromptNote {
     }
 }
 
-/// Sostituzioni di «Correggi tutte»: la prima forma proposta per ogni segnalazione che ne ha
-/// una, calcolate sul testo corrente.
-pub(super) fn fix_all_edits(config: &Config, workspace: &WorkspaceSettings, text: &str) -> Vec<(std::ops::Range<usize>, String)> {
-    if text.trim().is_empty() {
-        return Vec::new();
-    }
-    let enabled = config.prompt_spell_check && config.spell_check;
-    let spell = Spell::new(
-        Lang::from_id(&config.language),
-        enabled,
-        config.spell_dictionary.iter().cloned(),
-        workspace.spell_ignored.iter().cloned(),
-    );
-    spell
-        .check(text)
-        .into_iter()
-        .filter_map(|n| n.suggestions.first().map(|s| (n.range(), s.clone())))
-        .collect()
+/// Sostituzioni di «Correggi tutte»: la prima forma proposta per ogni segnalazione che ne ha una.
+fn fix_all_edits(found: Vec<spell::Note>) -> Vec<(Range<usize>, String)> {
+    found.into_iter().filter_map(|n| n.suggestions.first().map(|s| (n.range(), s.clone()))).collect()
 }
 
 impl App {
+    /// Note ortografiche di `text`, saltando il materiale incollato. Quello che i dizionari non
+    /// sanno ancora si chiede in sottofondo ([`Self::prompt_spell_arrived`]).
+    pub(super) fn prompt_spell_notes(&mut self, text: &str, material: &[Range<usize>]) -> Vec<PromptNote> {
+        self.prompt.spelling.material = material.to_vec();
+        self.prompt_spell_found(text).into_iter().map(convert).collect()
+    }
+
+    fn prompt_spell_found(&mut self, text: &str) -> Vec<spell::Note> {
+        let none = WorkspaceSettings::default();
+        let workspace = self.tabs.get(self.active).map_or(&none, |t| &t.settings);
+        let state = &mut self.prompt.spelling;
+        let notes = found(&self.config, workspace, text, &state.material, &state.speller);
+        let waker = self.win.waker();
+        state.speller.flush(move || waker.wake(Wake::Spelling));
+        notes
+    }
+
+    /// Risposte arrivate dai dizionari: si rifà l'analisi. Le note sulla frase che si sta
+    /// scrivendo aspettano come le altre (#210).
+    pub(super) fn prompt_spell_arrived(&mut self) {
+        if !self.prompt.spelling.speller.take_news() {
+            return;
+        }
+        let Some(snap) = self.explorer.prompt_snapshot() else { return };
+        self.prompt_analyze_inner(self.prompt.spelling.released == Some(snap.version));
+    }
+
     /// «Ignora» su una parola sconosciuta: la si ignora solo in questo workspace e si salva
     /// `layout.json`.
     pub(super) fn prompt_spell_ignore(&mut self, word: &str) {
@@ -114,7 +144,7 @@ impl App {
         &mut self,
         console: crate::entity::console::Console,
         i: usize,
-        range: std::ops::Range<usize>,
+        range: Range<usize>,
         replacement: String,
     ) {
         let Some(snap) = self.explorer.prompt_snapshot() else { return };
@@ -162,8 +192,7 @@ impl App {
             self.prompt_analyze_now();
             return;
         }
-        let workspace = self.tabs.get(self.active).map(|t| t.settings.clone()).unwrap_or_default();
-        let edits = fix_all_edits(&self.config, &workspace, &snap.text);
+        let edits = fix_all_edits(self.prompt_spell_found(&snap.text));
         let Some(next) = spell::apply_edits(&snap.text, edits) else { return };
         if self.explorer.edit_prompt_text(snap.console, &next) {
             self.prompt_analyze_now();
@@ -196,6 +225,19 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::prompt::spell::fake::Words;
+
+    fn words() -> Words {
+        Words::new(&["carrello", "carrelli"], &["basket"])
+    }
+
+    fn notes(config: &Config, workspace: &WorkspaceSettings, text: &str) -> Vec<PromptNote> {
+        found(config, workspace, text, &[], &words()).into_iter().map(convert).collect()
+    }
+
+    fn edits(config: &Config, workspace: &WorkspaceSettings, text: &str) -> Vec<(Range<usize>, String)> {
+        fix_all_edits(found(config, workspace, text, &[], &words()))
+    }
 
     fn titles(notes: &[PromptNote]) -> Vec<(String, Option<String>, Option<String>)> {
         notes
@@ -233,19 +275,19 @@ mod tests {
         let config = Config::default();
         let ws = WorkspaceSettings::default();
         let text = "Città: caza e perche' PARola l' acqua , `caza , perche'` src/entity/caza.rs";
-        let edits = fix_all_edits(&config, &ws, text);
-        let fixed = spell::apply_edits(text, edits).expect("correzioni");
+        let fixes = edits(&config, &ws, text);
+        let fixed = spell::apply_edits(text, fixes).expect("correzioni");
         assert_eq!(fixed, "Città: casa e perché Parola l'acqua, `caza , perche'` src/entity/caza.rs");
         let en = Config { language: "en".into(), ..Default::default() };
         let en_text = "helo wrod";
-        let en_edits = fix_all_edits(&en, &ws, en_text);
-        assert_eq!(spell::apply_edits(en_text, en_edits).as_deref(), Some("hello word"));
+        let en_fixes = edits(&en, &ws, en_text);
+        assert_eq!(spell::apply_edits(en_text, en_fixes).as_deref(), Some("hello word"));
         // Una parola senza forma vicina non entra nelle sostituzioni e resta com'è.
         let lone = "qqqqqq";
-        assert!(spell::apply_edits(lone, fix_all_edits(&config, &ws, lone)).is_none());
+        assert!(spell::apply_edits(lone, edits(&config, &ws, lone)).is_none());
         // Controllo spento: nessuna correzione.
         let off = Config { spell_check: false, ..Default::default() };
-        assert!(fix_all_edits(&off, &ws, "caza").is_empty());
+        assert!(edits(&off, &ws, "caza").is_empty());
     }
 
     #[test]
@@ -256,8 +298,8 @@ mod tests {
         let found = notes(&config, &ws, text);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].choices.first().map(String::as_str), Some("casa"));
-        let edits = fix_all_edits(&config, &ws, text);
-        assert_eq!(spell::apply_edits(text, edits).as_deref(), Some("casa e casa"));
+        let fixes = edits(&config, &ws, text);
+        assert_eq!(spell::apply_edits(text, fixes).as_deref(), Some("casa e casa"));
     }
 
     #[test]
@@ -280,5 +322,15 @@ mod tests {
         assert!(notes(&config, &ignored, "qwzx").is_empty());
         // Codice fra backtick e percorsi non danno note.
         assert!(notes(&config, &ws, "vedi `qwzx , perche'` e src/entity/prompt/spell.rs").is_empty());
+    }
+
+    #[test]
+    fn pasted_material_is_not_checked_nor_corrected() {
+        let text = "Il carello non va\n{\"mesage\": 1}";
+        let pasted = 18..text.len();
+        let found = found(&Config::default(), &WorkspaceSettings::default(), text, std::slice::from_ref(&pasted), &words());
+        assert_eq!(found.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["carello"]);
+        let fixed = spell::apply_edits(text, fix_all_edits(found)).expect("correzioni");
+        assert_eq!(fixed, "Il carrello non va\n{\"mesage\": 1}");
     }
 }
