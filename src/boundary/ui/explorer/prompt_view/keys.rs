@@ -75,14 +75,15 @@ impl PromptView {
 
 impl Explorer {
     /// La tastiera è della finestra del prompt (pannello attivo, anche in una finestra
-    /// staccata dentro [`Explorer::with_floating`]): solo qui valgono i suoi tasti.
+    /// staccata dentro [`Explorer::with_floating`]): solo qui valgono i suoi tasti,
+    /// tranne mentre si scrive nel pannello «Libreria» (#178).
     pub fn prompt_focused(&self) -> bool {
         self.renaming.is_none()
             && self.creating.is_none()
             && self.focus_editor()
             && self.image.is_none()
             && self.diff.is_none()
-            && self.editor.as_ref().is_some_and(|e| e.is_prompt_console())
+            && self.editor.as_ref().is_some_and(|e| e.is_prompt_console() && !e.prompt.as_deref().is_some_and(|p| p.library.has_focus()))
     }
 
     /// C'è ancora qualcosa da annullare nella scrittura del «Prima».

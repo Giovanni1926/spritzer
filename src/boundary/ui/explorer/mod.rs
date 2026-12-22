@@ -28,6 +28,7 @@ mod prompt_attach;
 mod prompt_card;
 mod prompt_file;
 mod prompt_queue;
+mod prompt_library;
 mod prompt_view;
 pub mod sessions_section;
 mod sql_panel;
@@ -44,6 +45,7 @@ pub use symbol_link::SymbolClick;
 pub use prompt_view::{FileLink, FIXED_TRANSFORM, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 pub use prompt_view::FileTag as PromptFileTag;
 pub use prompt_queue::{QueueAction, QueueShown};
+pub use prompt_library::LibraryOp;
 
 use crate::entity::doc_tabs::{DocSet, TabKey, Tabs};
 use crate::entity::file_tree as tree;
@@ -3351,9 +3353,15 @@ impl Explorer {
                     return Some(true);
                 }
             }
-            match e.form_parts() {
-                Some((form, buf)) => form.key(vk, m.ctrl, m.shift, m.alt, buf),
-                None => e.key(vk, m.ctrl, m.shift, m.alt),
+            // Libreria dei prompt con il fuoco: i tasti vanno ai suoi campi.
+            if let Some((out, ops)) = e.prompt_library_key(vk, m.ctrl, m.shift, m.alt) {
+                self.prompt_out.extend(ops);
+                out
+            } else {
+                match e.form_parts() {
+                    Some((form, buf)) => form.key(vk, m.ctrl, m.shift, m.alt, buf),
+                    None => e.key(vk, m.ctrl, m.shift, m.alt),
+                }
             }
         };
         match out {
@@ -3438,6 +3446,9 @@ impl Explorer {
             return true;
         }
         if let Some(e) = &mut self.editor {
+            if e.prompt_library_char(unit) {
+                return true;
+            }
             if let Some(p) = e.sql.as_deref_mut()
                 && p.grid_focus
             {

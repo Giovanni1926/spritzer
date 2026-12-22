@@ -10,6 +10,7 @@ use super::editor::{Editor, TextDrag, clipboard_set};
 use super::prompt_attach::AttachView;
 use super::prompt_card::Card;
 use super::prompt_queue::{QueueAction, QueuePanel};
+use super::prompt_library::{LibHit, LibraryOp, LibraryView};
 use crate::control::app::copy_provenance::{self as provenance, Origin};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::widgets::{self, Style};
@@ -134,6 +135,8 @@ pub enum PromptOut {
     DismissAttachNotes,
     /// Pannello della coda di un pane (`prompt_queue.rs`).
     Queue(PaneId, QueueAction),
+    /// Libreria dei prompt riutilizzabili (#178).
+    Library(LibraryOp),
 }
 
 /// File `.prompt.md` collegato alla finestra, mostrato nell'intestazione del «Prima».
@@ -178,6 +181,7 @@ enum Hit {
     Note(usize),
     Attachment(usize),
     AttachNotes,
+    Library(LibHit),
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -226,6 +230,8 @@ pub struct PromptView {
     pub(super) queue: QueuePanel,
     /// Nota scelta con la tastiera (indice in [`PromptAnalysis::notes`]), evidenziata nell'elenco.
     note_cursor: Option<usize>,
+    /// Pannello «Libreria» al posto del «Dopo» (#178).
+    pub(super) library: LibraryView,
 }
 
 impl PromptView {
@@ -251,6 +257,7 @@ impl PromptView {
             attach: AttachView::default(),
             queue: QueuePanel::default(),
             note_cursor: None,
+            library: LibraryView::default(),
         }
     }
 
@@ -372,6 +379,8 @@ impl PromptView {
             return PromptClick::Handled(outs);
         }
         let hit = self.hits.iter().rev().find(|(_, r)| r.contains(x, y)).map(|(h, r)| (*h, *r));
+        // Un click fuori dal pannello riporta la tastiera al «Prima».
+        self.library.click_at(x, y);
         if let Some((h, r)) = hit {
             let mut outs = Vec::new();
             match h {
@@ -403,11 +412,15 @@ impl PromptView {
                 Hit::CloseFile => outs.push(PromptOut::CloseFile),
                 Hit::Attachment(i) => outs.push(PromptOut::RemoveAttachment(i)),
                 Hit::AttachNotes => outs.push(PromptOut::DismissAttachNotes),
+                Hit::Library(h) => outs.extend(self.library.hit(h)),
             }
             return PromptClick::Handled(outs);
         }
         if self.layout.left_body.contains(x, y) {
             return PromptClick::Left;
+        }
+        if self.library.contains(x, y) {
+            return self.library.text_press(x, y).map_or_else(|| PromptClick::Handled(Vec::new()), PromptClick::After);
         }
         // Del «Dopo» (sola lettura) rispondono solo le barre di scorrimento.
         if self.layout.right_body.contains(x, y)
@@ -421,7 +434,9 @@ impl PromptView {
 
     /// Trascinamento di una barra del «Dopo» iniziato con [`PromptClick::After`].
     pub fn drag(&mut self, drag: TextDrag, x: f32, y: f32) {
-        self.after.text_mouse_drag(drag, x, y);
+        if !self.library.drag(drag, x, y) {
+            self.after.text_mouse_drag(drag, x, y);
+        }
     }
 
     /// Pollice del «Dopo» sotto il mouse (per ridisegnare l'evidenziazione).
@@ -454,7 +469,8 @@ impl PromptView {
             Hit::Transform(_) => "Annulla",
             Hit::Attachment(_) => "Rimuovi l'allegato",
             Hit::AttachNotes => "Chiudi le note",
-            Hit::Note(_) => return None,
+            Hit::Library(LibHit::Toggle) => "Salva e riusa i prompt di questo workspace",
+            Hit::Note(_) | Hit::Library(_) => return None,
         };
         Some((*r, tr(text).to_string()))
     }
@@ -481,7 +497,7 @@ impl PromptView {
     /// Rotella: scorre il «Dopo» o l'elenco se il punto è lì; false se è il testo del «Prima».
     /// `horizontal` (`Shift+rotella`, touchpad) vale per il «Dopo».
     pub fn wheel(&mut self, x: f32, y: f32, delta: i32, horizontal: bool) -> bool {
-        if self.attach.wheel(x, y, delta) || self.queue.wheel(x, y, delta) {
+        if self.attach.wheel(x, y, delta) || self.queue.wheel(x, y, delta) || self.library.wheel(x, y, delta, horizontal) {
             return true;
         }
         if self.layout.right_body.contains(x, y) {
@@ -556,9 +572,25 @@ impl PromptView {
         let attach_rect = Rect::new(left.x, left_body.y + left_body.h, left.w, attach_h);
         let right_body = Rect::new(right.x, content.y + top_h, right.w, (right.h - top_h).max(0.0));
         let before = self.file.as_ref().map_or_else(|| tr("Prima").to_string(), FileTag::header);
+        // Con la libreria aperta il suo pannello prende il posto del «Dopo».
+        let library_open = self.library.is_open();
+        let right_body = if library_open { Rect::default() } else { right_body };
         draw_section_header(d, t, left.x, content.y, left.w, top_h, &before, self.analysis.tokens_before);
-        draw_section_header(d, t, right.x, content.y, right.w, top_h, tr("Dopo"), self.analysis.tokens_after);
-        if let Some((text, expired)) = &self.cache {
+        let used = d.r.ui_text_width(&before) + PAD + 16.0;
+        let weight = fill("{} token", &[&format_count(self.analysis.tokens_before, lang())]);
+        let label = tr("Libreria");
+        let bw = d.r.ui_text_width(label) + 20.0;
+        let bx = left.x + left.w - PAD - d.r.ui_text_width(&weight) - 12.0 - bw;
+        if bx >= left.x + used.min(left.w) && top_h >= TOP_H {
+            let br = Rect::new(bx, content.y + 2.0, bw, top_h - 5.0);
+            let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
+            widgets::draw_button(d, t, br, label, Style::Normal, true, hov, library_open);
+            self.hits.push((Hit::Library(LibHit::Toggle), br));
+        }
+        if !library_open {
+            draw_section_header(d, t, right.x, content.y, right.w, top_h, tr("Dopo"), self.analysis.tokens_after);
+        }
+        if let Some((text, expired)) = self.cache.as_ref().filter(|_| !library_open) {
             // Fra il titolo e il peso, tagliata se non c'è posto.
             let x = right.x + PAD + d.r.ui_text_width(tr("Dopo")) + 16.0;
             let weight = fill("{} token", &[&format_count(self.analysis.tokens_after, lang())]);
@@ -573,7 +605,8 @@ impl PromptView {
         }
 
         if left_body.w > 0.0 && left_body.h > 0.0 {
-            editor.draw_area(d, left_body, t, et, focused, hover, zoom);
+            editor.draw_area(d, left_body, t, et, focused && !self.library.has_focus(), hover, zoom);
+            super::prompt_library::draw_unfilled(d, t, editor, &self.pasted);
             self.draw_note_underlines(d, t, editor);
         }
         if right_body.w > 0.0 && right_body.h > 0.0 {
@@ -581,6 +614,10 @@ impl PromptView {
         }
         for (item, r) in self.attach.draw(d, t, attach_rect, hover) {
             self.hits.push((item.map_or(Hit::AttachNotes, Hit::Attachment), r));
+        }
+        let panel = Rect::new(right.x, content.y, right.w, right.h);
+        for (hit, r) in self.library.draw(d, t, et, panel, focused, hover, zoom) {
+            self.hits.push((Hit::Library(hit), r));
         }
         if let Some(lr) = list {
             self.draw_list(d, t, lr, hover);
