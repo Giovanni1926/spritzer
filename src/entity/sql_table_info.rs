@@ -975,7 +975,10 @@ impl TableCatalog {
             if after_table {
                 after_table = false;
                 if !STOPWORDS.contains(&low.as_str()) && low.chars().any(|c| c.is_alphabetic()) {
-                    let name = self.lookup_token(tok).map_or_else(|| tok.clone(), |id| self.mention_name(&id));
+                    // Scritto come nome di tabella: vale solo il nome esatto, non il singolare o
+                    // il plurale («la tabella fatture» con la sola `fattura` non esiste).
+                    let (schema, table) = split_qualified(tok);
+                    let name = self.find(schema.as_deref(), &table).map_or_else(|| tok.clone(), |t| self.mention_name(&t.id));
                     merge_mention(&mut mentions, name, Vec::new());
                     continue;
                 }
@@ -1380,16 +1383,17 @@ impl ConnectionHint {
         self.engine.profile().label
     }
 
-    /// L'agente può modificare i dati (da CLI e MCP): non in sola lettura e scritture abilitate.
+    /// L'agente può modificare i dati. Da CLI e MCP decide solo `cli_writes`: `read_only` chiede
+    /// conferma nell'app, non ferma l'agente.
     pub fn writes(&self) -> bool {
-        !self.read_only && self.cli_writes
+        self.cli_writes
     }
 
     pub fn permission(&self) -> &'static str {
-        if self.read_only {
-            "sola lettura"
-        } else if self.cli_writes {
+        if self.cli_writes {
             "scrittura consentita"
+        } else if self.read_only {
+            "sola lettura"
         } else {
             "scrittura non consentita da CLI e MCP"
         }
@@ -1917,6 +1921,10 @@ mod tests {
         let hint = ConnectionHint::from_connection(&c);
         assert_eq!((hint.dialect(), hint.permission(), hint.writes()), ("PostgreSQL", "scrittura consentita", true));
         c.read_only = true;
+        let hint = ConnectionHint::from_connection(&c);
+        // `read_only` con le modifiche consentite dalla CLI: l'agente può scrivere.
+        assert_eq!((hint.permission(), hint.writes()), ("scrittura consentita", true));
+        c.cli_writes = false;
         let hint = ConnectionHint::from_connection(&c);
         assert_eq!((hint.permission(), hint.writes()), ("sola lettura", false));
         assert_eq!(ConnectionHint::from_connection(&SqlConnection { engine: "sqlserver".into(), read_only: true, ..Default::default() }).dialect(), "SQL Server");
