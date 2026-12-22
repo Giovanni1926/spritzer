@@ -64,6 +64,7 @@ mod ws_settings;
 mod startup;
 mod paste_glue;
 mod paint;
+mod prompt_glue;
 mod keys;
 mod mouse;
 mod panes;
@@ -224,6 +225,8 @@ struct App {
     fonts: Vec<String>,
     /// Explorer a destra, editor di file e anteprima Markdown (src/boundary/ui/explorer).
     explorer: crate::boundary::ui::explorer::Explorer,
+    /// Finestra del prompt (#137): destinazione, debounce e trasformazioni annullate.
+    prompt: prompt_glue::PromptState,
     /// Divisore fra pane in trascinamento (con il mouse catturato).
     divider_drag: Option<crate::entity::layout::Divider>,
     /// Intestazione di un terminale premuta o trascinata su un altro per scambiarli
@@ -346,6 +349,7 @@ impl App {
     fn handle_ev(&mut self, ev: Event) -> Reply {
         // Eventi delle finestre con un documento staccato (src/control/app/dock_glue.rs).
         if let Some(r) = self.dock_route(&ev) {
+            self.prompt_after_event();
             return r;
         }
         // Eventi che possono cambiare i documenti staccati: si ridisegnano anche quelli.
@@ -361,6 +365,7 @@ impl App {
         );
         let reply = self.handle_main(ev);
         self.dock_sync();
+        self.prompt_after_event();
         if touch_docs {
             self.dock_invalidate();
         }
@@ -513,6 +518,7 @@ impl App {
             tooltip::TIP_TIMER => self.tooltip_timer(),
             file_finder_glue::TEXT_TIMER => self.ff_text_timer(),
             anim_glue::ANIM_TIMER => self.anim_tick(),
+            prompt_glue::ANALYSIS_TIMER => self.prompt_timer(),
             _ => return Reply::Default,
         }
         Reply::Handled

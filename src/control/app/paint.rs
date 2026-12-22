@@ -351,6 +351,8 @@ impl App {
         self.sync_subagents();
         // Fatti della sessione di destinazione: pane con un agente da osservare (src/control/app/session_facts_glue.rs).
         self.sync_session_facts();
+        // Finestra del prompt: etichetta della destinazione (src/control/app/prompt_glue.rs).
+        self.prompt_sync_view();
         settings_view
     }
 
