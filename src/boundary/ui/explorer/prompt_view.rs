@@ -459,8 +459,16 @@ pub struct PromptView {
     body: Rect,
     /// Termini della sessione di destinazione da completare nel «Prima»: termine e destinazione.
     terms: Vec<(String, String)>,
-    /// Scheda attiva del pannello a schede (#204).
+    /// Scheda attiva del pannello a schede (#204). Si parte da «Scrivi»: in una colonna mostra il
+    /// testo, in largo (dove il testo si vede sempre) vale «Revisione».
     tab: Tab,
+    /// L'ultimo gesto è stato scrivere (o cliccare) nel «Prima» e non scegliere una scheda: se la
+    /// finestra si stringe si resta sul testo.
+    writing: bool,
+    /// L'ultimo disegno era in una colonna sola.
+    narrow: bool,
+    /// Scheda lasciata per «Scrivi» quando la finestra si è stretta: torna quando si allarga.
+    wide_tab: Option<Tab>,
     /// Il «Dopo» affiancato come terza colonna (scelta ricordata; vale da 1200 DIP).
     after_pinned: bool,
     /// Scheda a cui tornare chiudendo una vista temporanea.
@@ -504,7 +512,10 @@ impl PromptView {
             settings: PromptSettingsView::default(),
             body: Rect::default(),
             terms: Vec::new(),
-            tab: Tab::Revisione,
+            tab: Tab::Scrivi,
+            writing: false,
+            narrow: false,
+            wide_tab: None,
             after_pinned: false,
             temp_return: None,
             menu_overflow: Vec::new(),
@@ -659,8 +670,47 @@ impl PromptView {
         }
     }
 
-    /// Porta alla scheda `tab`, chiudendo o aprendo la libreria secondo il caso.
+    /// Scelta dell'utente: porta alla scheda `tab`, che resta anche se la finestra si stringe.
     fn select_tab(&mut self, tab: Tab, outs: &mut Vec<PromptOut>) {
+        self.writing = false;
+        self.wide_tab = None;
+        self.show_tab(tab, outs);
+    }
+
+    /// Il testo del «Prima» ha appena preso un tasto o un click.
+    pub(super) fn mark_writing(&mut self) {
+        self.writing = true;
+    }
+
+    /// La libreria è a vista: nella sua scheda, senza una vista temporanea sopra.
+    fn library_visible(&self) -> bool {
+        self.tab == Tab::Libreria && self.library.is_open() && !self.temp_open()
+    }
+
+    /// Passaggio fra una colonna e testo più pannello. Stringendosi mentre si scrive si va su
+    /// «Scrivi», perché il testo non sparisca; riallargandosi torna la scheda di prima. Una scheda
+    /// scelta dall'utente resta.
+    fn fit_width(&mut self, narrow: bool) {
+        if narrow == self.narrow {
+            return;
+        }
+        self.narrow = narrow;
+        if narrow {
+            if self.writing && self.tab != Tab::Scrivi {
+                self.wide_tab = Some(self.tab);
+                self.tab = Tab::Scrivi;
+            }
+        } else if let Some(tab) = self.wide_tab.take() {
+            self.tab = tab;
+        }
+        // Chiudendo una vista temporanea si torna alla scheda giusta per la larghezza di adesso.
+        if self.temp_return.is_some() {
+            self.temp_return = Some(self.tab);
+        }
+    }
+
+    /// Porta alla scheda `tab`, chiudendo o aprendo la libreria secondo il caso.
+    fn show_tab(&mut self, tab: Tab, outs: &mut Vec<PromptOut>) {
         if tab != Tab::Libreria && self.library.is_open() {
             self.library.close();
         }
@@ -689,8 +739,8 @@ impl PromptView {
 
     /// Chiude la vista temporanea e torna alla scheda di prima.
     fn leave_temporary(&mut self, outs: &mut Vec<PromptOut>) {
-        let tab = self.temp_return.take().unwrap_or(Tab::Revisione);
-        self.select_tab(tab, outs);
+        let tab = self.temp_return.take().unwrap_or(self.tab);
+        self.show_tab(tab, outs);
     }
 
     /// Scelta ricordata di affiancare il «Dopo» (da `config.toml`); true se cambiata.
@@ -790,7 +840,7 @@ impl PromptView {
         }
         let hit = self.hits.iter().rev().find(|(_, r)| r.contains(x, y)).map(|(h, r)| (*h, *r));
         // Un click fuori dalla libreria le toglie il fuoco; la tastiera torna al «Prima».
-        let lib_visible = self.tab == Tab::Libreria && self.library.is_open() && !self.temp_open();
+        let lib_visible = self.library_visible();
         if lib_visible {
             self.library.click_at(x, y);
         } else {
@@ -866,7 +916,7 @@ impl PromptView {
                             outs.push(out);
                         }
                         if !self.library.is_open() {
-                            self.select_tab(Tab::Revisione, &mut outs);
+                            self.show_tab(Tab::Scrivi, &mut outs);
                         }
                     }
                 }
@@ -923,6 +973,7 @@ impl PromptView {
             return PromptClick::Handled(Vec::new());
         }
         if self.layout.left_body.contains(x, y) {
+            self.mark_writing();
             return PromptClick::Left;
         }
         if self.microplan.is_open() && self.microplan.contains(x, y) {
@@ -1077,7 +1128,7 @@ impl PromptView {
             || self.multi.wheel(x, y, delta)
             || self.compare.wheel(x, y, delta)
             || self.microplan.wheel(x, y, delta, horizontal)
-            || self.library.wheel(x, y, delta, horizontal)
+            || (self.library_visible() && self.library.wheel(x, y, delta, horizontal))
             || self.stats.wheel(x, y, delta)
         {
             return true;
@@ -1149,8 +1200,9 @@ impl PromptView {
 
         let temp = self.temp_open();
         if !temp && self.tab == Tab::Libreria && !self.library.is_open() {
-            self.tab = Tab::Revisione;
+            self.tab = Tab::Scrivi;
         }
+        self.fit_width(layout::is_narrow(content.w));
         let plan = layout::plan(content, self.tab, temp, self.after_pinned);
         self.review_visible = layout::review_visible(&plan);
         if !self.review_visible {
@@ -1829,7 +1881,7 @@ mod tests {
     #[test]
     fn clicking_tabs_switches_view_and_opens_or_closes_the_library() {
         let mut v = PromptView::new();
-        assert_eq!(v.tab, Tab::Revisione);
+        assert_eq!(v.tab, Tab::Scrivi);
         v.hits.push((Hit::Tab(Tab::Dopo), Rect::new(0.0, 0.0, 60.0, 26.0)));
         assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(Vec::new()));
         assert_eq!(v.tab, Tab::Dopo);
@@ -1841,6 +1893,87 @@ mod tests {
         assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(Vec::new()));
         assert_eq!(v.tab, Tab::Revisione);
         assert!(!v.library.is_open());
+    }
+
+    /// Scheda a vista a larghezza `w`, dopo il passaggio di larghezza che fa il disegno.
+    fn shown_tab(v: &mut PromptView, w: f32) -> Tab {
+        v.fit_width(layout::is_narrow(w));
+        layout::plan(Rect::new(0.0, 0.0, w, 600.0), v.tab, v.temp_open(), v.after_pinned).active
+    }
+
+    fn pick(v: &mut PromptView, tab: Tab) {
+        v.hits = vec![(Hit::Tab(tab), Rect::new(0.0, 0.0, 60.0, 26.0))];
+        assert!(matches!(v.click(10.0, 10.0), PromptClick::Handled(_)));
+    }
+
+    #[test]
+    fn a_narrow_window_starts_from_write_and_a_wide_one_from_review() {
+        assert_eq!(shown_tab(&mut PromptView::new(), 719.0), Tab::Scrivi);
+        let mut v = PromptView::new();
+        assert_eq!(shown_tab(&mut v, 720.0), Tab::Revisione);
+        assert_eq!(shown_tab(&mut v, 719.0), Tab::Scrivi, "senza una scelta si vede il testo");
+        assert_eq!(shown_tab(&mut v, 720.0), Tab::Revisione);
+    }
+
+    #[test]
+    fn narrowing_while_writing_shows_the_text_and_widening_restores_the_tab() {
+        for tab in [Tab::Revisione, Tab::Dopo, Tab::Libreria] {
+            let mut v = PromptView::new();
+            shown_tab(&mut v, 900.0);
+            pick(&mut v, tab);
+            v.mark_writing();
+            assert_eq!(shown_tab(&mut v, 600.0), Tab::Scrivi, "{tab:?}");
+            assert!(!v.library_visible());
+            // Altri disegni alla stessa larghezza non cambiano niente.
+            assert_eq!(shown_tab(&mut v, 610.0), Tab::Scrivi);
+            assert_eq!(shown_tab(&mut v, 900.0), tab);
+            assert_eq!(v.library_visible(), tab == Tab::Libreria);
+        }
+    }
+
+    #[test]
+    fn a_tab_chosen_by_the_user_stays_when_the_window_narrows() {
+        let mut v = PromptView::new();
+        shown_tab(&mut v, 900.0);
+        v.mark_writing();
+        pick(&mut v, Tab::Revisione);
+        assert_eq!(shown_tab(&mut v, 600.0), Tab::Revisione);
+        // In stretto la scelta vale anche dopo aver scritto, e allargando non torna quella vecchia.
+        pick(&mut v, Tab::Scrivi);
+        v.mark_writing();
+        pick(&mut v, Tab::Dopo);
+        assert_eq!(shown_tab(&mut v, 650.0), Tab::Dopo);
+        assert_eq!(shown_tab(&mut v, 900.0), Tab::Dopo);
+        v.mark_writing();
+        assert_eq!(shown_tab(&mut v, 600.0), Tab::Scrivi);
+        pick(&mut v, Tab::Revisione);
+        assert_eq!(shown_tab(&mut v, 900.0), Tab::Revisione, "la scelta in stretto vince su «Dopo»");
+    }
+
+    #[test]
+    fn a_click_in_the_text_counts_as_writing_and_a_temporary_view_returns_to_it() {
+        let mut v = PromptView::new();
+        shown_tab(&mut v, 900.0);
+        pick(&mut v, Tab::Dopo);
+        v.layout.left_body = Rect::new(0.0, 100.0, 300.0, 300.0);
+        assert_eq!(v.click(50.0, 200.0), PromptClick::Left);
+        v.temp_return = Some(Tab::Dopo);
+        assert_eq!(shown_tab(&mut v, 600.0), Tab::Scrivi);
+        v.leave_temporary(&mut Vec::new());
+        assert_eq!(v.tab, Tab::Scrivi);
+        assert_eq!(shown_tab(&mut v, 900.0), Tab::Dopo);
+    }
+
+    #[test]
+    fn closing_the_library_goes_back_to_the_text_when_narrow() {
+        let mut v = PromptView::new();
+        shown_tab(&mut v, 600.0);
+        pick(&mut v, Tab::Libreria);
+        assert_eq!(shown_tab(&mut v, 600.0), Tab::Libreria);
+        v.hits = vec![(Hit::Library(LibHit::Close), Rect::new(0.0, 0.0, 20.0, 20.0))];
+        v.click(5.0, 5.0);
+        assert_eq!(shown_tab(&mut v, 600.0), Tab::Scrivi);
+        assert_eq!(shown_tab(&mut v, 900.0), Tab::Revisione);
     }
 
     #[test]

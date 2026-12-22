@@ -176,12 +176,17 @@ fn sheet(area: Rect, temporary: bool) -> (Option<Rect>, Rect) {
     }
 }
 
+/// Una colonna sola: sotto 720 DIP di larghezza.
+pub(super) fn is_narrow(w: f32) -> bool {
+    w < NARROW_W
+}
+
 /// Dispone il corpo in `r`. `pinned` è la scelta ricordata di affiancare il «Dopo»: vale solo da
 /// 1200 DIP e in largo; sotto 1200 la scheda «Dopo» torna al suo posto.
 pub(super) fn plan(r: Rect, tab: Tab, temporary: bool, pinned: bool) -> Plan {
     let w = r.w.max(0.0);
     let h = r.h.max(0.0);
-    let narrow = w < NARROW_W;
+    let narrow = is_narrow(w);
     let can_pin = !narrow && w >= SIDE_W;
     let pinned = pinned && can_pin;
     let active = effective_tab(tab, narrow, pinned);

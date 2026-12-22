@@ -3466,7 +3466,7 @@ impl Explorer {
             } else {
                 match e.form_parts() {
                     Some((form, buf)) => form.key(vk, m.ctrl, m.shift, m.alt, buf),
-                    None => e.key(vk, m.ctrl, m.shift, m.alt),
+                    None => e.prompt_typing(|e| e.key(vk, m.ctrl, m.shift, m.alt)),
                 }
             }
         };
@@ -3569,7 +3569,7 @@ impl Explorer {
             }
             match e.form_parts() {
                 Some((form, _)) => form.char_unit(unit),
-                None => e.char_unit(unit),
+                None => e.prompt_typing(|e| e.char_unit(unit)),
             }
         }
         self.completion_after_char(unit);
