@@ -28,14 +28,18 @@ consumo vedi [consumo.md](consumo.md).
 - Quando un prompt parte dalla finestra del prompt, Spritzer registra per quella sessione i
   controlli dichiarati nel prompt (in `%LOCALAPPDATA%\spritzer\controls\`, un file per sessione):
   la verifica («finché `cargo test` passa») e il perimetro («solo `src/…`»).
-  - Allo `Stop` l'agente non si ferma se la verifica non è stata eseguita con successo dopo
-    l'ultima modifica di file: riceve il motivo (non eseguita dopo l'ultima modifica, oppure
-    uscita con il codice N) e continua.
+  - Allo `Stop` l'agente non si ferma se la verifica non è stata eseguita con uscita 0 dopo
+    l'ultima modifica di file (`Edit` o `Write`): riceve il motivo (non eseguita dopo l'ultima
+    modifica, oppure uscita con il codice N) e continua.
+  - Dopo otto blocchi consecutivi dello `Stop` la verifica si lascia perdere e il nono `Stop`
+    passa, così l'agente non resta in un giro a vuoto; la finestra segnala che la verifica non è
+    riuscita.
   - Le modifiche fuori dal perimetro vengono rifiutate con il motivo; quelle fatte con la shell
     non sono controllate.
 - Il resto del contesto registrato viene aggiunto come `additionalContext`, senza bloccare né
   rifiutare. Solo i controlli registrati da un prompt mandato dalla finestra possono bloccare o
-  rifiutare.
+  rifiutare: i prompt scritti direttamente nel pane non li registrano, quindi per loro lo `Stop`
+  non blocca mai.
 - Senza controlli per la sessione (nessun file, file di un'altra sessione o file non regolare)
   l'hook si comporta come prima e non scrive nulla; un file rovinato viene segnalato nel log
   `%LOCALAPPDATA%\spritzer\hook.log`.

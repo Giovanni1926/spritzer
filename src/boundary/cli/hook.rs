@@ -393,6 +393,14 @@ pub fn controls_file(dir: &Path, session_id: &str) -> PathBuf {
     dir.join(format!("{}.json", session_stem(session_id)))
 }
 
+/// Dopo tanti blocchi consecutivi dello `Stop` la verifica si lascia perdere e lo `Stop` passa.
+pub const MAX_STOP_BLOCKS: u32 = 8;
+
+/// File del conteggio dei blocchi consecutivi dello `Stop` per la sessione.
+pub fn stop_state_file(dir: &Path, session_id: &str) -> PathBuf {
+    dir.join(format!("{}.stop.json", session_stem(session_id)))
+}
+
 /// File di log degli errori dell'hook (`%LOCALAPPDATA%\spritzer\hook.log`).
 pub fn log_path() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("spritzer").join("hook.log"))
@@ -747,6 +755,22 @@ fn verify_stop(v: &Value, verify: &str) -> Result<(), String> {
     check_transcript(&data, verify)
 }
 
+fn read_blocks(path: &Path, session: &str) -> u32 {
+    let Ok(text) = std::fs::read_to_string(path) else { return 0 };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else { return 0 };
+    if v["session_id"].as_str().is_some_and(|s| s != session) {
+        return 0;
+    }
+    v["blocks"].as_u64().unwrap_or(0).min(u64::from(u32::MAX)) as u32
+}
+
+fn write_blocks(path: &Path, session: &str, blocks: u32, log: &dyn Fn(&str)) {
+    let body = json!({ "session_id": session, "blocks": blocks }).to_string();
+    if let Err(e) = crate::boundary::cli::statusline::write_atomic(path, body.as_bytes()) {
+        log(&format!("stato Stop {}: {e}", path.display()));
+    }
+}
+
 fn response_with(event: &str, v: &Value, controls_path: &Path, log: &dyn Fn(&str)) -> Option<String> {
     let session = v["session_id"].as_str().unwrap_or_default().trim();
     if session.is_empty() {
@@ -757,8 +781,31 @@ fn response_with(event: &str, v: &Value, controls_path: &Path, log: &dyn Fn(&str
     let context = joined_context(&controls, event, tool);
     if event == "Stop" && controls.window {
         if let Some(cmd) = controls.verify.as_deref() {
-            if let Err(reason) = verify_stop(v, cmd) {
-                return Some(json!({ "decision": "block", "reason": reason }).to_string());
+            let state = controls_path.parent().map(|d| stop_state_file(d, session));
+            match verify_stop(v, cmd) {
+                Ok(()) => {
+                    if let Some(p) = &state {
+                        if p.is_file() {
+                            let _ = std::fs::remove_file(p);
+                        }
+                    }
+                }
+                Err(reason) => {
+                    let active = v["stop_hook_active"].as_bool().unwrap_or(false);
+                    // Un nuovo ciclo di Stop (senza `stop_hook_active`) parte da zero blocchi.
+                    let blocks = if active { state.as_deref().map_or(0, |p| read_blocks(p, session)) } else { 0 };
+                    if blocks >= MAX_STOP_BLOCKS {
+                        if let Some(p) = &state {
+                            let _ = std::fs::remove_file(p);
+                        }
+                        log(&format!("verifica «{cmd}» non superata dopo {MAX_STOP_BLOCKS} blocchi: lo Stop passa"));
+                    } else {
+                        if let Some(p) = &state {
+                            write_blocks(p, session, blocks + 1, log);
+                        }
+                        return Some(json!({ "decision": "block", "reason": reason }).to_string());
+                    }
+                }
             }
         }
     }
@@ -1268,6 +1315,55 @@ mod tests {
         let v = stop(&d.join("manca.jsonl"));
         let out = response_with("Stop", &v, &p, &none).expect("blocco");
         assert!(out.contains("non ├¿ stata eseguita dopo l'ultima modifica"));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn stop_passes_after_eight_blocks_and_resets_on_success() {
+        let d = tmp_dir("controls-blocks");
+        let body = json!({ "session_id": "S", "window": true, "verify": "cargo test sql::" }).to_string();
+        let p = write_controls(&d, "S", &body);
+        let none = |_: &str| {};
+        let t = write_transcript(&d, &[
+            tool_use_line("e1", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
+        ]);
+        let stop = |t: &Path, active: bool| json!({
+            "session_id": "S",
+            "hook_event_name": "Stop",
+            "transcript_path": t,
+            "stop_hook_active": active
+        });
+        let state = stop_state_file(&d, "S");
+        // Primo Stop senza stop_hook_active: blocca e conta 1.
+        assert!(response_with("Stop", &stop(&t, false), &p, &none).is_some());
+        assert_eq!(read_blocks(&state, "S"), 1);
+        // Altri sette blocchi con stop_hook_active.
+        for n in 2..=MAX_STOP_BLOCKS {
+            let out = response_with("Stop", &stop(&t, true), &p, &none).unwrap_or_else(|| panic!("blocco {n} atteso"));
+            assert!(out.contains("\"block\""), "{out}");
+            assert_eq!(read_blocks(&state, "S"), n);
+        }
+        // Nono Stop: passa e azzera lo stato.
+        assert_eq!(response_with("Stop", &stop(&t, true), &p, &none), None);
+        assert!(!state.exists());
+        // Un nuovo ciclo riparte da zero.
+        assert!(response_with("Stop", &stop(&t, false), &p, &none).is_some());
+        assert_eq!(read_blocks(&state, "S"), 1);
+        // Una verifica riuscita azzera il conteggio.
+        let ok = write_transcript(&d, &[
+            tool_use_line("e1", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
+            tool_use_line("b1", "Bash", json!({ "command": "cargo test sql::" })),
+            tool_result_line("b1", "Exit code 0", false),
+        ]);
+        assert_eq!(response_with("Stop", &stop(&ok, true), &p, &none), None);
+        assert!(!state.exists());
+        // Un Stop senza stop_hook_active ignora un conteggio rimasto da prima.
+        let fail = write_transcript(&d, &[
+            tool_use_line("e1", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
+        ]);
+        write_blocks(&state, "S", MAX_STOP_BLOCKS, &none);
+        assert!(response_with("Stop", &stop(&fail, false), &p, &none).is_some());
+        assert_eq!(read_blocks(&state, "S"), 1);
         let _ = std::fs::remove_dir_all(d);
     }
 
