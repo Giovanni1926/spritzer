@@ -45,6 +45,7 @@ mod launch_glue;
 mod links;
 mod pane_drag;
 mod prompt_attach_glue;
+mod prompt_constraints_glue;
 mod prompt_controls_glue;
 mod prompt_cost_glue;
 mod prompt_describe_glue;
@@ -515,6 +516,7 @@ impl App {
                 self.win.kill_timer(FS_TIMER);
                 self.index_fs_tick();
                 self.prompt_file_recheck();
+                self.prompt_constraints_invalidate();
                 if self.explorer.inline_busy() {
                     // Riga di creazione/rinomina aperta: si riprova più tardi.
                     self.win.set_timer(FS_TIMER, FS_DELAY_MS * 2);
