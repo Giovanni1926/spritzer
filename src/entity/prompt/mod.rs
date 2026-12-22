@@ -10,12 +10,13 @@
 //! co-occorrenze, correzioni); `constraints` applica le regole del progetto in
 //! `.spritzer/constraints.json`; `secret` oscura i segreti noti per valore esatto; `glossary`
 //! tiene l'indice momentaneo dei termini di una sessione di destinazione; `task` riconosce il
-//! tipo di compito e le caselle mancanti.
+//! tipo di compito e le caselle mancanti; `material` controlla il materiale incollato.
 
 pub mod constraints;
 pub mod glossary;
 pub mod history;
 pub mod instructions;
+pub mod material;
 pub mod secret;
 pub mod segment;
 pub mod session;
