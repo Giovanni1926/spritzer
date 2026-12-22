@@ -628,6 +628,7 @@ impl App {
     fn on_close(&mut self) -> Reply {
         if self.confirm_close() && self.prompt_file_confirm_quit() && self.explorer.confirm_quit() {
             self.prompt_draft_flush();
+            self.prompt_terms_shutdown();
             // Chiudere la finestra termina shell e agenti; il layout resta in layout.json.
             self.save();
             crate::boundary::system::sql::sessions::close_all();

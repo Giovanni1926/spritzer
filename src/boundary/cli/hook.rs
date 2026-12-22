@@ -176,6 +176,11 @@ pub fn run(arg: Option<&str>) {
             });
         }
     }
+    if event == "SessionEnd" {
+        if let Some(dir) = glossary_dir() {
+            clear_glossary_in(&dir, &v);
+        }
+    }
     if let Some(out) = response_with_context(event, respond(event, &v), extra) {
         println!("{out}");
     }
@@ -253,14 +258,40 @@ fn send(window: isize, pane: u32, sig: Signal) -> bool {
 // ---------- indice dei termini (#172) ----------
 
 /// `%LOCALAPPDATA%\spritzer\glossary`: un JSON per sessione di Claude Code. Lo scrive
-/// `prompt_glue.rs` (#171) e lo legge l'hook `UserPromptSubmit`.
+/// `prompt_terms_glue.rs` (#171, #172) e lo legge l'hook `UserPromptSubmit`.
 pub fn glossary_dir() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("spritzer").join("glossary"))
+    let base = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty())?;
+    Some(PathBuf::from(base).join("spritzer").join("glossary"))
 }
 
 /// File dell'indice per `session_id` (stessa pulizia dei nomi della statusLine).
 pub fn glossary_file(dir: &Path, session_id: &str) -> PathBuf {
     crate::boundary::cli::statusline::session_file(dir, session_id)
+}
+
+/// Scrive atomicamente (se `Some`) o rimuove (se `None`) il file dell'indice di `session_id`.
+pub fn sync_glossary_file(dir: &Path, session_id: &str, json: Option<&str>) -> std::io::Result<()> {
+    let session = session_id.trim();
+    if session.is_empty() {
+        return Ok(());
+    }
+    let path = glossary_file(dir, session);
+    match json {
+        Some(text) => crate::boundary::cli::statusline::write_atomic(&path, text.as_bytes()),
+        None => match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        },
+    }
+}
+
+/// Rimuove il file dell'indice della sessione in `dir` quando la sessione termina (`SessionEnd`).
+pub fn clear_glossary_in(dir: &Path, v: &Value) {
+    let Some(session) = v["session_id"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let _ = sync_glossary_file(dir, session, None);
 }
 
 /// Testo `additionalContext` per un prompt dato il contenuto del file dell'indice.
@@ -270,17 +301,26 @@ pub fn context_from_glossary(text: &str, prompt: &str) -> Option<String> {
     context_text(&matches)
 }
 
-/// Contesto per un evento `UserPromptSubmit`: legge l'indice della sessione indicata da
-/// `session_id` nel JSON dell'hook. File assente o illeggibile: nessun contesto.
-pub fn prompt_context(v: &Value) -> Option<String> {
+/// Contesto per un evento `UserPromptSubmit` leggendo l'indice in `dir`. File assente,
+/// illeggibile o comando `/clear`: nessun contesto.
+pub fn prompt_context_in(dir: &Path, v: &Value) -> Option<String> {
     let prompt = v["prompt"].as_str()?;
+    if prompt.trim().eq_ignore_ascii_case("/clear") {
+        return None;
+    }
     let session = v["session_id"].as_str()?.trim();
     if session.is_empty() {
         return None;
     }
-    let path = glossary_file(&glossary_dir()?, session);
+    let path = glossary_file(dir, session);
     let text = std::fs::read_to_string(path).ok()?;
     context_from_glossary(&text, prompt)
+}
+
+/// Contesto per un evento `UserPromptSubmit`: legge l'indice della sessione indicata da
+/// `session_id` nel JSON dell'hook. File assente o illeggibile: nessun contesto.
+pub fn prompt_context(v: &Value) -> Option<String> {
+    prompt_context_in(&glossary_dir()?, v)
 }
 
 /// JSON di risposta dell'hook con `additionalContext` (formato stderr/stdout degli hook di
@@ -1358,6 +1398,39 @@ mod tests {
         let p = glossary_file(&d, "abc-123/../x");
         assert_eq!(p.file_name().unwrap().to_str().unwrap(), "abc-123x.json");
         assert_eq!(glossary_file(&d, "").file_name().unwrap().to_str().unwrap(), "unknown.json");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn glossary_file_sync_and_session_end_cleanup() {
+        let d = tmp_dir("glossary-sync");
+        let body = r#"{"version":1,"terms":[{"term":"pannello del consumo","destinations":[{"kind":"file","target":"src/boundary/system/usage.rs"}],"count":1,"status":"confirmed"}]}"#;
+        sync_glossary_file(&d, "sess-1", Some(body)).unwrap();
+        let submit = json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "sess-1",
+            "prompt": "sistema il pannello del consumo"
+        });
+        let ctx = prompt_context_in(&d, &submit).expect("contesto presente");
+        assert!(ctx.contains("pannello del consumo"));
+        assert!(ctx.contains("src/boundary/system/usage.rs"));
+
+        // `/clear` scritto direttamente come prompt non restituisce contesto.
+        let clear_prompt = json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "sess-1",
+            "prompt": " /clear "
+        });
+        assert_eq!(prompt_context_in(&d, &clear_prompt), None);
+
+        // SessionEnd rimuove il file della sessione.
+        clear_glossary_in(&d, &json!({ "hook_event_name": "SessionEnd", "session_id": "sess-1" }));
+        assert!(!glossary_file(&d, "sess-1").exists());
+        assert_eq!(prompt_context_in(&d, &submit), None);
+
+        // Sessione vuota ignorata, rimozione idempotente.
+        sync_glossary_file(&d, "  ", Some(body)).unwrap();
+        sync_glossary_file(&d, "sess-1", None).unwrap();
         let _ = std::fs::remove_dir_all(d);
     }
 

@@ -5,14 +5,18 @@
 //!
 //! La sessione è il pane di destinazione con l'identificativo della sessione dell'agente
 //! (`session_facts`, letto da un thread): `/clear`, la fine della sessione e la chiusura del pane
-//! la svuotano. L'indice sta solo in memoria.
+//! la svuotano. I termini confermati vengono scritti in un file JSON per sessione
+//! (`%LOCALAPPDATA%\spritzer\glossary\<session_id>.json`) su un thread dedicato per l'hook
+//! `UserPromptSubmit` (#172); i termini probabili non vengono mai scritti nel file.
 //!
 //! Un termine nuovo a parole entra quando lo scrivi con la sua destinazione fra parentesi
 //! («il pannello del consumo (`usage.rs`)»); i simboli e le tabelle entrano con la risoluzione
-//! (probabili) e con «Scegli» (confermati). Solo i confermati cambiano il «Dopo».
+//! (probabili) e con «Scegli» (confermati). Solo i confermati cambiano il «Dopo» e arrivano
+//! all'hook.
 
 use super::App;
 use super::prompt_refs_glue::{Found, link, mention_note, note};
+use crate::boundary::cli::hook;
 use crate::boundary::system::session_facts;
 use crate::boundary::ui::explorer::{NoteSeverity, PromptNote};
 use crate::entity::console::{Console, ConsoleKind};
@@ -20,16 +24,107 @@ use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::PaneId;
 use crate::entity::prompt::emit;
 use crate::entity::prompt::glossary::{
-    self, Confidence, Destination, Glossary, Lookup, Origin, TermKind, extract_terms, is_clear_command, normalize,
+    self, Confidence, Destination, DestinationKind, Glossary, Lookup, Origin, TermKind, extract_terms,
+    is_clear_command, normalize,
 };
 use crate::entity::prompt::resolve::{Candidate, CandidateKind, Mention, MentionKind, Note, Reference};
 use crate::entity::prompt::secret::KnownSecrets;
-use std::collections::HashMap;
+use crate::entity::prompt_glossary;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
 
 /// Parole al massimo di un'occorrenza di un termine nel testo, articoli compresi.
 const MAX_TERM_WORDS: usize = 8;
+
+enum SyncTask {
+    Write { dir: PathBuf, session_id: String, json: Option<String> },
+    Flush(mpsc::Sender<()>),
+}
+
+struct GlossaryWriter {
+    tx: mpsc::Sender<SyncTask>,
+}
+
+impl GlossaryWriter {
+    fn spawn() -> Option<Self> {
+        let (tx, rx) = mpsc::channel::<SyncTask>();
+        std::thread::Builder::new()
+            .name("prompt-glossary-sync".into())
+            .spawn(move || {
+                while let Ok(task) = rx.recv() {
+                    match task {
+                        SyncTask::Write { dir, session_id, json } => {
+                            let _ = hook::sync_glossary_file(&dir, &session_id, json.as_deref());
+                        }
+                        SyncTask::Flush(done) => {
+                            let _ = done.send(());
+                        }
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self { tx })
+    }
+
+    fn send(&self, dir: PathBuf, session_id: String, json: Option<String>) {
+        let _ = self.tx.send(SyncTask::Write { dir, session_id, json });
+    }
+
+    fn flush(&self) {
+        let (done_tx, done_rx) = mpsc::channel();
+        if self.tx.send(SyncTask::Flush(done_tx)).is_ok() {
+            let _ = done_rx.recv_timeout(Duration::from_millis(500));
+        }
+    }
+}
+
+fn map_dest_kind(kind: DestinationKind) -> prompt_glossary::DestKind {
+    match kind {
+        DestinationKind::File => prompt_glossary::DestKind::File,
+        DestinationKind::Symbol => prompt_glossary::DestKind::Symbol,
+        DestinationKind::Label => prompt_glossary::DestKind::Label,
+        DestinationKind::Table => prompt_glossary::DestKind::Table,
+    }
+}
+
+fn map_origin(origin: Origin) -> &'static str {
+    match origin {
+        Origin::Resolution => "resolution",
+        Origin::Choice => "choice",
+        Origin::WorkingSet => "working_set",
+    }
+}
+
+/// Esporta i soli termini confermati delle chiavi indicate nel formato letto dall'hook.
+/// I termini probabili non vengono mai inclusi.
+fn export_confirmed(glossary: &Glossary, session_keys: &[String]) -> prompt_glossary::Glossary {
+    let mut terms = Vec::new();
+    let mut seen = Vec::new();
+    for key in session_keys {
+        for entry in glossary.confirmed(key) {
+            let norm = prompt_glossary::normalize(&entry.term);
+            let target = entry.destination.text().trim();
+            if norm.is_empty() || target.is_empty() || seen.contains(&norm) {
+                continue;
+            }
+            seen.push(norm);
+            terms.push(prompt_glossary::GlossaryEntry {
+                term: entry.term.clone(),
+                destinations: vec![prompt_glossary::Destination {
+                    kind: map_dest_kind(entry.destination.kind()),
+                    target: target.to_string(),
+                }],
+                count: entry.count,
+                origin: Some(map_origin(entry.origin).to_string()),
+                status: prompt_glossary::Status::Confirmed,
+            });
+        }
+    }
+    prompt_glossary::Glossary { version: prompt_glossary::FILE_VERSION, terms }
+}
 
 #[derive(Default)]
 pub(super) struct PromptTermsState {
@@ -43,6 +138,12 @@ pub(super) struct PromptTermsState {
     pending: Vec<(String, Destination, Confidence)>,
     /// Destinazioni uniche delle menzioni dell'ultima analisi, con il tratto nel testo.
     targets: Vec<(Range<usize>, Destination)>,
+    /// Cartella su disco per i file JSON dell'hook (`None` nei test solo in memoria).
+    glossary_dir: Option<PathBuf>,
+    /// Ultimo JSON inviato per `session_id`: evita riscritture uguali.
+    synced_json: HashMap<String, String>,
+    /// Scrittore asincrono per non bloccare la UI.
+    writer: Option<GlossaryWriter>,
 }
 
 /// Chiave della scelta: i nomi di codice come sono scritti, i termini a parole normalizzati.
@@ -141,6 +242,103 @@ fn push_note(out: &mut Found, range: Range<usize>, message: String) {
 }
 
 impl PromptTermsState {
+    pub(super) fn set_glossary_dir(&mut self, dir: Option<PathBuf>) {
+        self.glossary_dir = dir;
+    }
+
+    fn enqueue_write(&mut self, session_id: &str, json: Option<String>) {
+        let Some(dir) = self.glossary_dir.clone() else { return };
+        if self.writer.is_none() {
+            self.writer = GlossaryWriter::spawn();
+        }
+        if let Some(w) = &self.writer {
+            w.send(dir, session_id.to_string(), json);
+        } else {
+            let _ = hook::sync_glossary_file(&dir, session_id, json.as_deref());
+        }
+    }
+
+    fn dispatch_sync(&mut self, session_id: &str, json: Option<String>) {
+        if self.glossary_dir.is_none() {
+            return;
+        }
+        let sid = session_id.trim();
+        if sid.is_empty() {
+            return;
+        }
+        let changed = match &json {
+            Some(body) => self.synced_json.get(sid) != Some(body),
+            None => self.synced_json.contains_key(sid),
+        };
+        if !changed {
+            return;
+        }
+        match &json {
+            Some(body) => {
+                self.synced_json.insert(sid.to_string(), body.clone());
+            }
+            None => {
+                self.synced_json.remove(sid);
+            }
+        }
+        self.enqueue_write(sid, json);
+    }
+
+    fn force_remove_session_file(&mut self, session_id: &str) {
+        if self.glossary_dir.is_none() {
+            return;
+        }
+        let sid = session_id.trim();
+        if sid.is_empty() {
+            return;
+        }
+        self.synced_json.remove(sid);
+        self.enqueue_write(sid, None);
+    }
+
+    fn sync_session_file(&mut self, session_id: &str) {
+        if self.glossary_dir.is_none() {
+            return;
+        }
+        let sid = session_id.trim();
+        if sid.is_empty() {
+            return;
+        }
+        let mut panes: Vec<PaneId> = self
+            .sessions
+            .iter()
+            .filter_map(|(p, s)| s.as_deref().map(str::trim).filter(|s| *s == sid).map(|_| *p))
+            .collect();
+        panes.sort_by_key(|p| p.0);
+        let keys: Vec<String> = panes.iter().map(|p| self.key(Some(*p))).collect();
+        let exported = export_confirmed(&self.glossary, &keys);
+        let json = if exported.terms.is_empty() { None } else { Some(exported.to_json()) };
+        self.dispatch_sync(sid, json);
+    }
+
+    fn sync_pane_file(&mut self, pane: PaneId) {
+        let Some(sid) = self.sessions.get(&pane).and_then(Option::as_deref).map(str::to_string) else {
+            return;
+        };
+        self.sync_session_file(&sid);
+    }
+
+    fn remove_session_file_if_unused(&mut self, session_id: &str) {
+        let sid = session_id.trim();
+        if sid.is_empty() {
+            return;
+        }
+        let still_used = self
+            .sessions
+            .values()
+            .any(|s| s.as_deref().map(str::trim) == Some(sid));
+        if still_used {
+            self.sync_session_file(sid);
+        } else {
+            self.force_remove_session_file(sid);
+        }
+    }
+
     /// Chiave della sessione del pane: senza destinazione o senza transcript resta a sé.
     pub(super) fn key(&self, pane: Option<PaneId>) -> String {
         let session = pane.and_then(|p| self.sessions.get(&p)).and_then(Option::as_deref).unwrap_or_default();
@@ -159,7 +357,7 @@ impl PromptTermsState {
         if old.is_some() {
             self.drop_key(&from);
         }
-        self.sessions.insert(pane, new);
+        self.sessions.insert(pane, new.clone());
         if old.is_none() {
             let to = self.key(Some(pane));
             self.glossary.rename_session(&from, &to);
@@ -169,6 +367,11 @@ impl PromptTermsState {
                     self.choices.insert((to.clone(), k.1), v);
                 }
             }
+            if let Some(sid) = new {
+                self.sync_session_file(&sid);
+            }
+        } else if let Some(old_sid) = old {
+            self.remove_session_file_if_unused(&old_sid);
         }
         true
     }
@@ -182,7 +385,33 @@ impl PromptTermsState {
     fn forget(&mut self, pane: PaneId) {
         let key = self.key(Some(pane));
         self.drop_key(&key);
-        self.sessions.remove(&pane);
+        if let Some(sid) = self.sessions.remove(&pane).flatten() {
+            self.remove_session_file_if_unused(&sid);
+        }
+    }
+
+    /// Svuota tutte le sessioni e rimuove i rispettivi file dall'indice su disco.
+    fn clear_all_and_flush(&mut self) {
+        let sids: BTreeSet<String> = self
+            .sessions
+            .values()
+            .flatten()
+            .chain(self.synced_json.keys())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        self.glossary.clear_all();
+        self.choices.clear();
+        self.sessions.clear();
+        self.pending.clear();
+        self.targets.clear();
+        self.synced_json.clear();
+        for sid in sids {
+            self.enqueue_write(&sid, None);
+        }
+        if let Some(w) = &self.writer {
+            w.flush();
+        }
     }
 
     fn choose(&mut self, pane: Option<PaneId>, mention: &str, root: &str, c: Candidate, secrets: &KnownSecrets) {
@@ -197,6 +426,9 @@ impl PromptTermsState {
         };
         if !has_secret(secrets, [mention, destination.text()]) {
             self.glossary.choose(&key, mention, destination);
+            if let Some(p) = pane {
+                self.sync_pane_file(p);
+            }
         }
         self.choices.insert((key, choice_key(mention)), (root.to_string(), c));
     }
@@ -222,6 +454,7 @@ impl PromptTermsState {
             }
             self.glossary.record(&key, &term, destination, Origin::Resolution, state);
         }
+        self.sync_pane_file(pane);
     }
 
     /// Termini della sessione da completare: prima i confermati, poi i più ricorrenti.
@@ -357,6 +590,11 @@ impl App {
         if self.explorer.prompt_snapshot().is_some() && self.prompt.destination == Some(pane) {
             self.prompt_analyze_now();
         }
+    }
+
+    /// Chiusura dell'app: svuota gli indici e rimuove i file di sessione prima di uscire.
+    pub(super) fn prompt_terms_shutdown(&mut self) {
+        self.prompt.terms.clear_all_and_flush();
     }
 
     /// Inizio di un'analisi.
@@ -557,5 +795,124 @@ mod tests {
         assert_eq!(&text[r], "Pannelli del consumo");
         assert_eq!(find_term(text, "pannello del consumo", &[0..text.len()]), None);
         assert_eq!(apposed_term("vedi la griglia (x.rs)", &(17..21)), None);
+    }
+
+    fn flush(s: &PromptTermsState) {
+        if let Some(w) = &s.writer {
+            w.flush();
+        }
+    }
+
+    #[test]
+    fn hook_file_syncs_only_confirmed_terms_and_clears_on_slash_clear() {
+        let root = workspace("hook-sync", &["src/usage.rs", "src/other.rs"]);
+        let glossary_dir = root.join("glossary");
+        let mut s = PromptTermsState::default();
+        s.set_glossary_dir(Some(glossary_dir.clone()));
+
+        // Prima che la sessione abbia un id non scrive niente, ma conserva la scelta confermata.
+        s.choose(
+            Some(PANE),
+            "pannello del consumo",
+            &root.to_string_lossy(),
+            Candidate::file("src/usage.rs"),
+            &KnownSecrets::new(),
+        );
+        flush(&s);
+        assert!(!glossary_dir.exists());
+
+        // Appena arriva la session_id scrive il file nel formato esatto atteso dall'hook.
+        assert!(s.observe(PANE, Some(Some("sess-1".into()))));
+        flush(&s);
+        let file = hook::glossary_file(&glossary_dir, "sess-1");
+        assert!(file.is_file());
+        let text = std::fs::read_to_string(&file).unwrap();
+        let parsed = prompt_glossary::Glossary::from_json(&text).expect("formato JSON valido per l'hook");
+        assert_eq!(parsed.version, prompt_glossary::FILE_VERSION);
+        assert_eq!(parsed.terms.len(), 1);
+        assert_eq!(parsed.terms[0].term, "pannello del consumo");
+        assert_eq!(parsed.terms[0].status, prompt_glossary::Status::Confirmed);
+        assert_eq!(parsed.terms[0].destinations[0].target, "src/usage.rs");
+
+        // Verifica end-to-end con `hook::prompt_context_in` (caso I-37.5, anche con plurali/articoli).
+        let hook_in = serde_json::json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "sess-1",
+            "prompt": "sistema i pannelli del consumo"
+        });
+        let ctx = hook::prompt_context_in(&glossary_dir, &hook_in).expect("contesto dall'hook");
+        assert!(ctx.contains("pannello del consumo"));
+        assert!(ctx.contains("src/usage.rs"));
+
+        // Aggiunta di un termine solo probabile e di una nota "porta altrove" (probabile):
+        // i termini probabili non entrano MAI nel file dell'hook.
+        s.pending.push(("griglia".into(), Destination::File("src/other.rs".into()), Confidence::Probable));
+        s.pending.push(("pannello del consumo".into(), Destination::File("src/other.rs".into()), Confidence::Probable));
+        s.sent(PANE, "il pannello del consumo e la griglia", &KnownSecrets::new());
+        flush(&s);
+        let parsed = prompt_glossary::Glossary::from_json(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(parsed.terms.len(), 1);
+        assert_eq!(parsed.terms[0].destinations[0].target, "src/usage.rs");
+        let hook_prob = serde_json::json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "sess-1",
+            "prompt": "controlla la griglia"
+        });
+        assert_eq!(hook::prompt_context_in(&glossary_dir, &hook_prob), None);
+
+        // `/clear` rimuove il file della sessione.
+        s.sent(PANE, "/clear", &KnownSecrets::new());
+        flush(&s);
+        assert!(!file.exists());
+        assert_eq!(hook::prompt_context_in(&glossary_dir, &hook_in), None);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn hook_file_removes_on_session_switch_forget_and_shutdown() {
+        let root = workspace("hook-lifecycle", &["src/usage.rs"]);
+        let glossary_dir = root.join("glossary");
+        let mut s = PromptTermsState::default();
+        s.set_glossary_dir(Some(glossary_dir.clone()));
+
+        // Solo probabili: nessun file viene creato.
+        s.observe(PANE, Some(Some("sess-prob".into())));
+        s.pending.push(("simbolo".into(), Destination::Symbol("usage::draw".into()), Confidence::Probable));
+        s.sent(PANE, "usa simbolo", &KnownSecrets::new());
+        flush(&s);
+        assert!(!hook::glossary_file(&glossary_dir, "sess-prob").exists());
+
+        // Termine insegnato fra parentesi e confermato all'invio -> crea il file.
+        s.observe(PANE, Some(Some("sess-a".into())));
+        send(&mut s, &root, TEACH);
+        flush(&s);
+        let file_a = hook::glossary_file(&glossary_dir, "sess-a");
+        assert!(file_a.is_file());
+
+        // Cambio sessione (es. `/clear` nel pane rilevato da session_facts) -> elimina `sess-a.json`.
+        assert!(s.observe(PANE, Some(Some("sess-b".into()))));
+        flush(&s);
+        assert!(!file_a.exists());
+
+        // Nuovo termine confermato in `sess-b`, poi `forget` (SessionEnd / chiusura pane) -> elimina `sess-b.json`.
+        send(&mut s, &root, TEACH);
+        flush(&s);
+        let file_b = hook::glossary_file(&glossary_dir, "sess-b");
+        assert!(file_b.is_file());
+        s.forget(PANE);
+        flush(&s);
+        assert!(!file_b.exists());
+
+        // `clear_all_and_flush` alla chiusura dell'app rimuove i file di tutte le sessioni attive.
+        s.observe(PANE, Some(Some("sess-c".into())));
+        send(&mut s, &root, TEACH);
+        flush(&s);
+        let file_c = hook::glossary_file(&glossary_dir, "sess-c");
+        assert!(file_c.is_file());
+        s.clear_all_and_flush();
+        assert!(!file_c.exists());
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }
