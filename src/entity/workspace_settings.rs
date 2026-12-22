@@ -2,11 +2,12 @@
 //! (niente file nella cartella del progetto). I campi vuoti non si scrivono, e un `layout.json`
 //! senza impostazioni si legge con i valori predefiniti.
 
+use crate::entity::prompt::budget::BudgetLimits;
 use crate::entity::text::encoding::Encoding;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WorkspaceSettings {
     /// Codifica predefinita dei file (nome di [`Encoding::name`]); `None` = quella globale.
@@ -16,15 +17,23 @@ pub struct WorkspaceSettings {
     /// se fuori) → nome della codifica.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub file_encodings: BTreeMap<String, String>,
+<<<<<<< HEAD
     /// Regole del lint del prompt spente in questo workspace: identificatori stabili delle regole
     /// (`entity::prompt::lint::RuleId::id`). Si riaccendono dalle impostazioni del workspace.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub prompt_lint_disabled: BTreeSet<String>,
+=======
+    /// Limiti di costo per prompt e per sessione (nella moneta dell'agente); vuoti = nessun
+    /// limite.
+    #[serde(skip_serializing_if = "BudgetLimits::is_empty")]
+    pub budget: BudgetLimits,
+>>>>>>> feature/186-budget
 }
 
 impl WorkspaceSettings {
     /// Nessuna impostazione propria.
     pub fn is_empty(&self) -> bool {
+<<<<<<< HEAD
         self.encoding.is_none() && self.file_encodings.is_empty() && self.prompt_lint_disabled.is_empty()
     }
 
@@ -41,6 +50,9 @@ impl WorkspaceSettings {
         } else {
             self.prompt_lint_disabled.remove(id)
         }
+=======
+        self.encoding.is_none() && self.file_encodings.is_empty() && self.budget.is_empty()
+>>>>>>> feature/186-budget
     }
 
     /// Codifica predefinita del workspace, se impostata e conosciuta.
@@ -122,11 +134,35 @@ mod tests {
         let s = WorkspaceSettings {
             encoding: Some(enc.name().to_string()),
             file_encodings: BTreeMap::from([("src/a.txt".to_string(), "windows-1252".to_string())]),
+<<<<<<< HEAD
             ..WorkspaceSettings::default()
+=======
+            ..Default::default()
+>>>>>>> feature/186-budget
         };
         let back: WorkspaceSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
         assert_eq!(back.default_encoding(), Some(enc));
+    }
+
+    #[test]
+    fn budget_is_persisted_in_layout_and_empty_is_omitted() {
+        let mut s = WorkspaceSettings {
+            budget: crate::entity::prompt::budget::BudgetLimits { max_prompt: Some(0.5), max_session: None },
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&s).unwrap();
+        assert_eq!(json, r#"{"budget":{"max_prompt":0.5}}"#);
+        assert!(!s.is_empty());
+        let back: WorkspaceSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, s);
+        s.budget.max_session = Some(5.0);
+        let json = serde_json::to_string(&s).unwrap();
+        let back: WorkspaceSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.budget.max_session, Some(5.0));
+        s.budget = Default::default();
+        assert!(s.is_empty());
+        assert_eq!(serde_json::to_string(&s).unwrap(), "{}");
     }
 
     #[test]

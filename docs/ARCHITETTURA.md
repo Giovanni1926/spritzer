@@ -67,6 +67,7 @@ girano.
 | `http_file` | file `.http`/`.rest` dell'API explorer: lettura e scrittura canonica, query, autenticazione, variabili e ambienti, formattazione JSON/XML |
 | `soap` | SOAP 1.1/1.2 dagli header, busta di un'operazione, lettura del WSDL (roxmltree) |
 | `onboarding` | modello dei suggerimenti una tantum: eventi, id stabili, `next_hint`, visti e attivi |
+| `prompt` | finestra del prompt: budget di costo per prompt e per sessione (`budget`: limiti per workspace, confronto con la stima, avviso/blocco con «Invia comunque», contatore di sessione che riparte a nuova sessione, nessun blocco senza stima) |
 | `integrations` | modello dei controlli di integrazione con gli agenti (`Check`, `State`, `Fix`, `evaluate`) |
 | `prompt` | finestra del prompt: estrazione delle affermazioni verificabili sul progetto (`claims`), esito confermato/smentito/non verificabile con correzione proposta per le smentite (i fatti li raccoglie il boundary), controlli dell'invio a un pane (agente con bracketed paste attivo, niente dialogo a schermo, avviso di coda se al lavoro) ed etichette dei pulsanti; bozze del testo «Prima» della finestra (per workspace e destinazione, limite 200 KB, debounce della scrittura) |
 
