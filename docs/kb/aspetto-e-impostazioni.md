@@ -259,3 +259,6 @@ Prefisso `Ctrl+B`, stile tmux:
 
 Senza prefisso: `Ctrl+Shift+F` cerca nel terminale, doppio `Shift` cerca file, `Ctrl+Alt+F` cerca
 nei file, `Ctrl+Shift+L` formatta, `Ctrl+W`/`Ctrl+Tab` per le tab dei file, `Ctrl+\` apri a lato.
+La finestra del prompt non ha una scorciatoia globale di default: si sceglie con l'azione
+`prompt-window` (per esempio `"Ctrl+Alt+P" = "prompt-window"`); i conflitti con tasti già presi
+sono segnalati (vedi [finestra-prompt.md](finestra-prompt.md)).
