@@ -54,6 +54,8 @@ pub enum PromptSetting {
     MaxCostSession,
     /// `prompt_max_attachments` in `config.toml`.
     MaxAttachments,
+    /// `max_parallel_agents` in `config.toml` (divisione del lavoro, #168).
+    MaxParallelAgents,
     /// `prompt_spell_check` (e `spell_check`) in `config.toml`.
     SpellCheck,
     /// Parola ignorata dal controllo ortografico in questo workspace (`spell_ignored`).
@@ -216,6 +218,15 @@ fn build_rows(s: &PromptWindowSettings) -> Vec<Row> {
             help: "Fra 1 e 50",
         },
     });
+    section(&mut v, "Divisione del lavoro");
+    v.push(Row {
+        kind: RowKind::Text {
+            label: "Agenti paralleli massimi",
+            key: PromptSetting::MaxParallelAgents,
+            placeholder: "",
+            help: "Minimo 1; predefinito 4",
+        },
+    });
     section(&mut v, "Ortografia");
     v.push(toggle(tr("Controllo ortografico nel «Prima»").to_string(), PromptSetting::SpellCheck));
     if s.spell_ignored.is_empty() {
@@ -240,6 +251,7 @@ fn value_of(s: &PromptWindowSettings, key: &PromptSetting) -> String {
         PromptSetting::MaxCostPrompt => s.max_cost_prompt.map(|v| format_number(v, lang())).unwrap_or_default(),
         PromptSetting::MaxCostSession => s.max_cost_session.map(|v| format_number(v, lang())).unwrap_or_default(),
         PromptSetting::MaxAttachments => s.max_attachments.to_string(),
+        PromptSetting::MaxParallelAgents => s.max_parallel_agents.to_string(),
         PromptSetting::SpellCheck => bool_value(s.spell_check),
         PromptSetting::SpellIgnored(word) => bool_value(s.spell_word_ignored(word)),
     }
@@ -270,6 +282,10 @@ fn validate_value(key: &PromptSetting, raw: &str) -> Result<String, String> {
         PromptSetting::MaxAttachments => {
             let n = parse_count(raw)?;
             Ok(n.clamp(1, PROMPT_MAX_ATTACHMENTS_LIMIT as u64).to_string())
+        }
+        PromptSetting::MaxParallelAgents => {
+            let n = parse_count(raw)?;
+            Ok(n.max(1).to_string())
         }
         PromptSetting::MaxCostPrompt | PromptSetting::MaxCostSession => {
             let v = parse_cost(raw)?;
@@ -876,6 +892,7 @@ mod tests {
         config.set_prompt_cache_timer(false);
         config.set_paste_proposal_lines(15);
         config.set_prompt_max_attachments(7);
+        config.set_max_parallel_agents(3);
         config.set_prompt_spell_check(false);
         ws.set_prompt_lint_rule_disabled("verbi_vaghi", true);
         ws.set_prompt_max_cost_prompt(Some(0.75));
@@ -907,6 +924,7 @@ mod tests {
             PromptSetting::PasteProposal,
             PromptSetting::PasteProposalLines,
             PromptSetting::MaxAttachments,
+            PromptSetting::MaxParallelAgents,
             PromptSetting::SpellCheck,
             PromptSetting::MaxCostPrompt,
             PromptSetting::MaxCostSession,
@@ -922,6 +940,7 @@ mod tests {
         assert_eq!(value_of(&s, &PromptSetting::PasteProposal), "1");
         assert_eq!(value_of(&s, &PromptSetting::PasteProposalLines), "15");
         assert_eq!(value_of(&s, &PromptSetting::MaxAttachments), "7");
+        assert_eq!(value_of(&s, &PromptSetting::MaxParallelAgents), "3");
         assert_eq!(value_of(&s, &PromptSetting::SpellCheck), "0");
         assert_eq!(value_of(&s, &PromptSetting::LintRule(RuleId::VerbiVaghi)), "0");
         assert_eq!(value_of(&s, &PromptSetting::LintRule(RuleId::Enfasi)), "1");
@@ -936,6 +955,9 @@ mod tests {
         assert_eq!(validate_value(&PromptSetting::NewSessionTokens, "0"), Ok("1".into()));
         assert_eq!(validate_value(&PromptSetting::PasteProposalLines, " 8 "), Ok("8".into()));
         assert_eq!(validate_value(&PromptSetting::MaxAttachments, "999"), Ok("50".into()));
+        assert_eq!(validate_value(&PromptSetting::MaxParallelAgents, "0"), Ok("1".into()));
+        assert_eq!(validate_value(&PromptSetting::MaxParallelAgents, " 6 "), Ok("6".into()));
+        assert!(validate_value(&PromptSetting::MaxParallelAgents, "tre").is_err());
         assert!(validate_value(&PromptSetting::NewSessionTokens, "abc").is_err());
         assert_eq!(validate_value(&PromptSetting::MaxCostPrompt, "1,25"), Ok("1.25".into()));
         assert_eq!(validate_value(&PromptSetting::MaxCostPrompt, "  "), Ok(String::new()));

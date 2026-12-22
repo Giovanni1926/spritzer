@@ -206,6 +206,8 @@ pub struct PromptWindowSettings {
     pub paste_proposal_lines: usize,
     /// Allegati massimi ammessi nella finestra (`prompt_max_attachments`).
     pub max_attachments: usize,
+    /// Numero massimo di agenti paralleli della divisione del lavoro (`max_parallel_agents`).
+    pub max_parallel_agents: usize,
     /// Controllo ortografico attivo nel campo «Prima» (`prompt_spell_check` e `spell_check`).
     pub spell_check: bool,
     /// Regole del lint del prompt spente in questo workspace.
@@ -228,6 +230,7 @@ impl PromptWindowSettings {
             paste_proposal: config.paste_proposal,
             paste_proposal_lines: config.effective_paste_proposal_lines(),
             max_attachments: config.effective_prompt_max_attachments(),
+            max_parallel_agents: config.parallel_agent_limit(),
             spell_check: config.prompt_spell_check && config.spell_check,
             lint_disabled: workspace.prompt_lint_disabled.clone(),
             max_cost_prompt: workspace.budget.prompt_limit(),

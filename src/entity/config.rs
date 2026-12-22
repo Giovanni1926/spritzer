@@ -426,6 +426,15 @@ impl Config {
         changed
     }
 
+    /// Imposta il numero massimo di agenti paralleli della divisione del lavoro
+    /// (`max_parallel_agents`), almeno 1; true se cambiato.
+    pub fn set_max_parallel_agents(&mut self, max: usize) -> bool {
+        let max = max.max(1);
+        let changed = self.max_parallel_agents != max;
+        self.max_parallel_agents = max;
+        changed
+    }
+
     /// Interruttore del controllo ortografico della finestra del prompt (aggiorna anche la
     /// chiave `spell_check` del controllo ortografico di `prompt::spell`); true se cambiato.
     pub fn set_prompt_spell_check(&mut self, on: bool) -> bool {
@@ -436,9 +445,9 @@ impl Config {
     }
 
     /// «Ripristina predefiniti» delle sole impostazioni della finestra del prompt in
-    /// `config.toml`: soglie, timer della cache, proposta all'incolla, allegati e ortografia.
-    /// Gli altri valori (tema, lingua, shell, dizionario personale, …) restano. true se è
-    /// cambiato qualcosa.
+    /// `config.toml`: soglie, timer della cache, proposta all'incolla, allegati, ortografia e
+    /// agenti paralleli della divisione del lavoro. Gli altri valori (tema, lingua, shell,
+    /// dizionario personale, …) restano. true se è cambiato qualcosa.
     pub fn reset_prompt_defaults(&mut self) -> bool {
         let d = Self::default();
         let changed = self.paste_proposal != d.paste_proposal
@@ -446,6 +455,7 @@ impl Config {
             || self.prompt_cache_timer != d.prompt_cache_timer
             || self.prompt_new_session_tokens != d.prompt_new_session_tokens
             || self.prompt_max_attachments != d.prompt_max_attachments
+            || self.max_parallel_agents != d.max_parallel_agents
             || self.prompt_spell_check != d.prompt_spell_check
             || self.spell_check != d.spell_check;
         self.paste_proposal = d.paste_proposal;
@@ -453,6 +463,7 @@ impl Config {
         self.prompt_cache_timer = d.prompt_cache_timer;
         self.prompt_new_session_tokens = d.prompt_new_session_tokens;
         self.prompt_max_attachments = d.prompt_max_attachments;
+        self.max_parallel_agents = d.max_parallel_agents;
         self.prompt_spell_check = d.prompt_spell_check;
         self.spell_check = d.spell_check;
         changed
@@ -913,6 +924,14 @@ mod tests {
         let huge: Config = toml::from_str("prompt_max_attachments = 999\n").unwrap();
         assert_eq!(huge.effective_prompt_max_attachments(), PROMPT_MAX_ATTACHMENTS_LIMIT);
         assert_eq!(huge.prompt_max_attachments, 999, "il file letto non si modifica da solo");
+        // Agenti paralleli della divisione del lavoro: minimo 1.
+        assert!(!c.set_max_parallel_agents(DEFAULT_MAX_PARALLEL_AGENTS));
+        assert!(c.set_max_parallel_agents(2));
+        assert_eq!(c.parallel_agent_limit(), 2);
+        assert!(!c.set_max_parallel_agents(2));
+        assert!(c.set_max_parallel_agents(0));
+        assert_eq!(c.max_parallel_agents, 1);
+        assert_eq!(c.parallel_agent_limit(), 1);
     }
 
     #[test]
@@ -929,6 +948,7 @@ mod tests {
         assert_eq!(initial.new_session_tokens, 100_000);
         assert_eq!(initial.paste_proposal_lines, 20);
         assert_eq!(initial.max_attachments, 10);
+        assert_eq!(initial.max_parallel_agents, 4);
         assert!(initial.cache_timer && initial.paste_proposal && initial.spell_check);
         assert_eq!((initial.max_cost_prompt, initial.max_cost_session), (None, None));
         assert!(initial.lint_rule_enabled("verbi_vaghi"));
@@ -938,6 +958,7 @@ mod tests {
         assert!(c.set_prompt_cache_timer(false));
         assert!(c.set_paste_proposal_lines(30));
         assert!(c.set_prompt_max_attachments(3));
+        assert!(c.set_max_parallel_agents(2));
         assert!(c.set_prompt_spell_check(false));
         assert!(ws.set_prompt_lint_rule_disabled("verbi_vaghi", true));
         assert!(ws.set_prompt_max_cost_prompt(Some(0.75)));
@@ -948,6 +969,7 @@ mod tests {
         assert!(!after.cache_timer && !after.spell_check);
         assert_eq!(after.paste_proposal_lines, 30);
         assert_eq!(after.max_attachments, 3);
+        assert_eq!(after.max_parallel_agents, 2);
         assert!(!after.lint_rule_enabled("verbi_vaghi"));
         assert!(after.lint_rule_enabled("enfasi"));
         assert_eq!(after.max_cost_prompt, Some(0.75));

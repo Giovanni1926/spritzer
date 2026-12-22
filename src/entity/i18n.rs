@@ -117,6 +117,10 @@ static EN: &[(&str, &str)] = &[
     ("Raggio d'azione", "Blast radius"),
     ("Dimensione del compito", "Task size"),
     ("Divisione del lavoro", "Work split"),
+    ("Dividi in workspace…", "Split into workspaces…"),
+    ("Dividi il lavoro in workspace su worktree", "Split the work into workspaces on git worktrees"),
+    ("Agenti paralleli massimi", "Maximum parallel agents"),
+    ("Minimo 1; predefinito 4", "At least 1; default 4"),
     // Suggerimenti (src/control/app/hints_glue.rs).
     ("Lo stato di Claude non arriva. Clicca qui per controllare l'integrazione.", "Claude's status is not coming through. Click here to check the integration."),
     ("Guida", "Guide"),
