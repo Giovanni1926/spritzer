@@ -585,9 +585,13 @@ impl PromptView {
         }
         if let Some(cost) = &self.analysis.cost {
             let w = d.r.ui_text_width(cost);
-            let left = r.x + r.w - PAD - w;
-            if left > x {
+            // In una finestra stretta il testo si taglia invece di sparire.
+            let left = (r.x + r.w - PAD - w).max(x);
+            let room = r.x + r.w - PAD - left;
+            if room >= 40.0 {
+                d.push_clip(left, r.y, room, r.h);
                 d.ui_text(cost, left, style::center_y(r.y, r.h, 18.0), w + 4.0, 20.0, hex(t.muted));
+                d.pop_clip();
             }
         }
     }

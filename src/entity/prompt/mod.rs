@@ -42,6 +42,7 @@ pub mod stats;
 pub mod task;
 pub mod variables;
 pub mod verify;
+pub mod window_quota;
 pub mod words_en;
 pub mod words_it;
 

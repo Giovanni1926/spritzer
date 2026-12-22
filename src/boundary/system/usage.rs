@@ -493,7 +493,7 @@ impl ClaudeTracker {
             Some(PaneSession::Pending) => {
                 self.tail = None;
                 self.session = ClaudeSession::default();
-                return None;
+                return self.account_limits(cwd);
             }
             None => pane_session.and_then(crate::boundary::cli::statusline::pane_transcript).or_else(|| claude_transcript(cwd))?,
         };
@@ -522,6 +522,15 @@ impl ClaudeTracker {
             apply_statusline(&mut s, own.as_ref().map(|(t, sl)| (sl, *t)), newest.as_ref().map(|(t, sl)| (sl, *t)), now);
         }
         Some(s)
+    }
+
+    /// Sessione senza transcript: solo i limiti, che sono dell'account e non di una sessione.
+    fn account_limits(&mut self, cwd: &str) -> Option<Snapshot> {
+        let dir = crate::boundary::cli::statusline::cc_dir()?;
+        let (_, newest) = self.read_cc(&dir, "", cwd);
+        let mut s = Snapshot::default();
+        apply_statusline(&mut s, None, newest.as_ref().map(|(t, sl)| (sl, *t)), unix_now());
+        (s.primary.is_some() || s.secondary.is_some() || s.spend.is_some()).then_some(s)
     }
 
     /// JSON della sessione (per session_id, o per cwd se il nome non coincide) e JSON più
