@@ -778,10 +778,6 @@ mod tests {
     }
 
     #[test]
-    fn paste_proposal_threshold_and_toggle() {
-        let c = Config::default();
-        assert!(c.paste_proposal);
-        assert_eq!(c.paste_proposal_lines, DEFAULT_PASTE_PROPOSAL_LINES);
     fn prompt_window_defaults_and_toml_roundtrip() {
         let c = Config::default();
         assert!(c.paste_proposal);
@@ -869,17 +865,17 @@ mod tests {
     fn paste_proposal_threshold_and_toggle() {
         let c = Config::default();
         let lines = |n: usize| vec!["riga"; n].join("\n");
+        let c = Config::default();
+        let lines = |n: usize| vec!["riga"; n].join("\n");
         // Soglia predefinita: 19 righe no, 20 sì, solo nei pane agente.
         assert!(!c.proposes_paste(true, &lines(19)));
         assert!(c.proposes_paste(true, &lines(20)));
         assert!(c.proposes_paste(true, &lines(200)));
         assert!(!c.proposes_paste(false, &lines(200)));
         // Proposta spenta.
-        let off: Config = toml::from_str("paste_proposal = false\n").unwrap();
         assert!(!off.paste_proposal);
         assert!(!off.proposes_paste(true, &lines(20)));
         // Soglia personalizzata e minore di 1 = ogni incolla non vuoto.
-        let off: Config = toml::from_str("paste_proposal = false\n").unwrap();
         assert!(!off.proposes_paste(true, &lines(20)));
         let custom: Config = toml::from_str("paste_proposal_lines = 5\n").unwrap();
         assert!(custom.proposes_paste(true, &lines(5)));
