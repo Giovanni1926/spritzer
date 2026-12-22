@@ -2008,6 +2008,12 @@ static EN: &[(&str, &str)] = &[
     ("«{}» mostra un dialogo (permesso, domanda o approvazione del piano): rispondi e riprova.", "“{}” is showing a dialog (permission, question or plan approval): answer it and try again."),
     // Coda dei prompt per pane (src/entity/prompt/queue.rs, src/control/app/prompt_queue_glue.rs).
     ("Mettere il prompt in coda?", "Queue the prompt?"),
+    ("colori del terminale tolti", "terminal colors removed"),
+    ("log raggruppato", "log grouped"),
+    ("stack trace ridotto", "stack trace reduced"),
+    ("JSON ridotto alla forma", "JSON reduced to its shape"),
+    ("griglia ridotta", "grid reduced"),
+    ("segreti oscurati", "secrets masked"),
     ("Metti in coda", "Queue"),
     ("prompt in coda: parte alla fine del turno", "prompt queued: it will be sent when the turn ends"),
     ("coda del prompt piena: il messaggio non è partito", "prompt queue full: the message was not sent"),

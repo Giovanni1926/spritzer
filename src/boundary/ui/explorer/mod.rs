@@ -3797,6 +3797,23 @@ impl Explorer {
         .unwrap_or(false)
     }
 
+    /// Cambia il «Prima» della finestra del prompt `c` in un solo passo di annulla (`Ctrl+Z`),
+    /// tenendo gli intervalli incollati: correzione meccanica di una nota (#189).
+    pub fn edit_prompt_text(&mut self, c: crate::entity::console::Console, text: &str) -> bool {
+        self.with_console_mut(c, |e| {
+            if e.prompt.is_none() {
+                return false;
+            }
+            e.buf.set_text(text);
+            let text = e.buf.text();
+            if let Some(p) = e.prompt.as_deref_mut() {
+                p.sync_text(&text);
+            }
+            true
+        })
+        .unwrap_or(false)
+    }
+
     /// Sostituisce il testo della finestra del prompt `c` (es. incollato lungo #139) e azzera
     /// l'analisi; `all_pasted` segna l'intero testo come incollato per la segmentazione.
     pub fn set_prompt_text(&mut self, c: crate::entity::console::Console, text: &str, all_pasted: bool) -> bool {

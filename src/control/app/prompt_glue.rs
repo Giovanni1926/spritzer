@@ -3,18 +3,19 @@
 //! e copia.
 //!
 //! La vista e il testo del «Prima» stanno in `crate::boundary::ui::explorer::prompt_view`; qui
-//! sta l'orchestrazione. La pipeline di analisi (segmentazione #134, riduzioni #135, emissione
-//! #136, risoluzione #146, lint #148) non è ancora su `main`: questo modulo lascia il punto di
-//! innesto in [`analyze_prompt`] e nel percorso di rianalisi, mentre pesi, editor, «Dopo» in
-//! sola lettura, note con pulsanti, trasformazioni con «Annulla» e destinazione funzionano già.
+//! sta l'orchestrazione. Il «Dopo» e le riduzioni vengono da `entity::prompt::pipeline`, le note
+//! dal lint (#148) con «Applica» per le correzioni meccaniche (#189). Da collegare: riferimenti
+//! risolti (#146), materiale, istruzioni, affermazioni e gli altri moduli di `entity::prompt`.
 
 use super::{App, MenuCtx};
-use crate::boundary::ui::explorer::{PromptAnalysis, PromptOut};
+use crate::boundary::system::{index, session_facts};
+use crate::boundary::ui::explorer::{NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 use crate::boundary::platform::window::PromptColors;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::console::{Console, ConsoleKind};
 use crate::entity::i18n::{lang, tr};
 use crate::entity::layout::PaneId;
+use crate::entity::prompt::{fix, lint, pipeline};
 use crate::entity::prompt::queue::Reject;
 use crate::entity::prompt::send::{SendCheck, Target, check_send};
 use crate::entity::term::prompt as term_prompt;
@@ -162,6 +163,8 @@ impl App {
             return;
         }
         self.prompt.destination = Some(id);
+        // Il contesto delle note dipende dalla destinazione.
+        self.prompt_analyze_now();
         self.prompt_sync_view_inner(true);
         self.invalidate();
         self.dock_invalidate();
@@ -220,10 +223,7 @@ impl App {
                     }
                     self.prompt_analyze_now();
                 }
-                PromptOut::NoteAction(_i) => {
-                    // Innesto per le azioni delle note (Applica verifica, Scegli, Salva e invia…):
-                    // arriveranno con #146, #148, #150 quando i moduli saranno su develop.
-                }
+                PromptOut::NoteAction(i) => self.prompt_apply_note(i),
             }
         }
         if let Some(snap) = self.explorer.prompt_snapshot() {
@@ -251,11 +251,58 @@ impl App {
             self.prompt.pending_version = None;
             return;
         };
-        let analysis = analyze_prompt(&snap.text, &snap.pasted, &self.prompt.undone);
+        let analysis = {
+            let files = if snap.pasted.is_empty() { Vec::new() } else { self.prompt_workspace_files() };
+            let ctx = self.prompt_lint_context();
+            analyze_prompt(&snap.text, &snap.pasted, &self.prompt.undone, &files, &ctx)
+        };
         self.explorer.set_prompt_analysis(snap.console, analysis, snap.version);
         self.prompt.pending_version = None;
         self.invalidate();
         self.dock_invalidate();
+    }
+
+    /// File del workspace attivo (relativi alla radice), per riconoscere i frame del progetto
+    /// negli stack trace; vuoto finché l'indice non è pronto.
+    fn prompt_workspace_files(&self) -> Vec<String> {
+        let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
+        self.idx.registry.snapshot(std::path::Path::new(&tab.cwd)).map(|s| index::workspace_files(&s)).unwrap_or_default()
+    }
+
+    /// Punto della sessione di destinazione per la gravità delle note (#148).
+    fn prompt_lint_context(&self) -> lint::Context<'_> {
+        let dest = self.prompt.destination;
+        let facts = dest.and_then(|id| session_facts::snapshot(u64::from(id.0)));
+        lint::Context {
+            // Nessuna risposta ancora letta dal transcript: è il primo prompt della sessione.
+            first_prompt: facts.as_ref().is_some_and(|f| f.last_response_at.is_none()),
+            agent: dest.and_then(|id| self.panes.get(&id)).and_then(|p| p.app()),
+            lang: lang(),
+            disabled: self
+                .tabs
+                .get(self.active)
+                .map(|t| t.settings.prompt_lint_disabled.iter().cloned().collect())
+                .unwrap_or_default(),
+            ..lint::Context::default()
+        }
+    }
+
+    /// «Applica» su una nota: la correzione meccanica entra nel «Prima» (si annulla con Ctrl+Z).
+    fn prompt_apply_note(&mut self, i: usize) {
+        // Le note valgono per il testo analizzato: dopo una modifica si ricalcolano prima.
+        let Some(snap) = self.explorer.prompt_snapshot() else { return };
+        if snap.version != snap.analyzed_version {
+            self.prompt_analyze_now();
+            return;
+        }
+        let ctx = self.prompt_lint_context();
+        let Some(note) = prompt_lint(&snap.text, &snap.pasted, &ctx).into_iter().nth(i) else { return };
+        let Some(s) = fix::suggest(note.rule.id(), &snap.text, note.range, ctx.lang) else { return };
+        let mut text = snap.text.clone();
+        text.replace_range(s.range, &s.replacement);
+        if self.explorer.edit_prompt_text(snap.console, &text) {
+            self.prompt_analyze_now();
+        }
     }
 
     /// Stato del pane di destinazione per il controllo d'invio (#138). Lo schermo si rilegge qui:
@@ -281,6 +328,8 @@ impl App {
             self.prompt_sync_view_inner(true);
             return;
         }
+        // Il ricalcolo aspetta una pausa nella scrittura: qui serve il «Dopo» del testo di adesso.
+        self.prompt_analyze_now();
         let Some(snap) = self.explorer.prompt_snapshot() else { return };
         let text = snap.after;
         if text.is_empty() {
@@ -354,34 +403,49 @@ pub(super) fn pick_tools_destination(current_agent: Option<PaneId>, last_agent: 
     current_agent.or(last_agent)
 }
 
-/// Analisi del testo della finestra del prompt.
-///
-/// Punto di innesto della pipeline quando i moduli prerequisito arriveranno su develop:
-/// 1. segmentazione `#134` (`entity::prompt::segment::segment(text, pasted)`) in blocchi con
-///    origine e tipo;
-/// 2. riduzioni `#135` per tipo di blocco, con l'elenco delle trasformazioni reversibili
-///    (`undo` escluse da `undone`) e il testo ridotto;
-/// 3. emissione `#136` del «Dopo» (tag, domanda dopo il materiale, riferimenti in coda);
-/// 4. risoluzione `#146` e lint `#148` per le note con intervallo, gravità e pulsante;
-/// 5. pesi in token con la stima di `usage::estimate_tokens` (già calibrata da #133, che la
-///    sostituisce con `entity::tokens::estimate`).
-///
-/// Finché i moduli non sono su questo branch, il «Dopo» coincide con il «Prima», senza note né
-/// trasformazioni: la finestra mostra comunque le due sezioni, i pesi, l'editor e i pulsanti.
-pub(super) fn analyze_prompt(text: &str, _pasted: &[std::ops::Range<usize>], _undone: &[usize]) -> PromptAnalysis {
-    let after = text.to_string();
-    PromptAnalysis {
-        tokens_before: estimate_prompt_tokens(text),
-        tokens_after: estimate_prompt_tokens(&after),
-        after,
-        notes: Vec::new(),
-        transforms: Vec::new(),
-    }
+/// Note del lint sul testo scritto a mano: maiuscole e verbi dentro un log incollato non sono
+/// parole dell'utente.
+fn prompt_lint(text: &str, pasted: &[std::ops::Range<usize>], ctx: &lint::Context) -> Vec<lint::Note> {
+    let mut notes = lint::lint(text, ctx);
+    notes.retain(|n| !pasted.iter().any(|p| p.start < n.range.end.max(n.range.start + 1) && n.range.start < p.end));
+    notes
 }
 
-/// Peso in token del testo (via `usage::estimate_tokens`, che con #133 diventa calibrato).
-pub(super) fn estimate_prompt_tokens(text: &str) -> u64 {
-    crate::boundary::system::usage::estimate_tokens(text.chars().count() as u64)
+/// Analisi del testo della finestra del prompt: «Dopo», pesi e riduzioni dalla pipeline, note dal
+/// lint. L'indice di una nota è lo stesso di [`prompt_lint`] (vedi `prompt_apply_note`).
+pub(super) fn analyze_prompt(
+    text: &str,
+    pasted: &[std::ops::Range<usize>],
+    undone: &[usize],
+    files: &[String],
+    ctx: &lint::Context,
+) -> PromptAnalysis {
+    let out = pipeline::run(text, pasted, undone, files);
+    let notes = if text.trim().is_empty() { Vec::new() } else { prompt_lint(text, pasted, ctx) };
+    PromptAnalysis {
+        tokens_before: out.tokens_before,
+        tokens_after: out.tokens_after,
+        after: out.after,
+        notes: notes
+            .into_iter()
+            .map(|n| PromptNote {
+                action: fix::suggest(n.rule.id(), text, n.range.clone(), ctx.lang).map(|_| fix::apply_label(ctx.lang).to_string()),
+                range: n.range,
+                title: n.title.to_string(),
+                message: n.message,
+                severity: match n.severity {
+                    lint::Severity::Low => NoteSeverity::Info,
+                    lint::Severity::Medium => NoteSeverity::Suggestion,
+                    lint::Severity::High => NoteSeverity::Warning,
+                },
+            })
+            .collect(),
+        transforms: out
+            .reductions
+            .into_iter()
+            .map(|r| PromptTransform { id: r.id, label: tr(r.step.label()).to_string(), saving_pct: r.saving_pct, undone: r.undone })
+            .collect(),
+    }
 }
 
 #[cfg(test)]
@@ -397,7 +461,7 @@ mod tests {
 
     #[test]
     fn empty_prompt_has_no_tokens_or_notes() {
-        let a = analyze_prompt("", &[], &[]);
+        let a = analyze_prompt("", &[], &[], &[], &lint::Context::new());
         assert_eq!(a.tokens_before, 0);
         assert_eq!(a.tokens_after, 0);
         assert!(a.after.is_empty());
@@ -406,12 +470,21 @@ mod tests {
     }
 
     #[test]
-    fn placeholder_analysis_keeps_text_and_weights() {
-        let text = "il test di split non passa più";
-        let a = analyze_prompt(text, &[0..text.len()], &[]);
-        assert_eq!(a.after, text);
-        assert_eq!(a.tokens_before, estimate_prompt_tokens(text));
-        assert_eq!(a.tokens_after, a.tokens_before);
-        assert!(a.tokens_before > 0);
+    fn notes_come_from_written_text_only() {
+        let text = "sistema tutto SUBITO\nERROR: ASSOLUTAMENTE FALLITO";
+        let ctx = lint::Context::new();
+        let all = analyze_prompt(text, &[], &[], &[], &ctx);
+        let written = analyze_prompt(text, &[21..text.len()], &[], &[], &ctx);
+        assert!(!written.notes.is_empty());
+        assert!(written.notes.iter().all(|n| n.range.end <= 21), "{:?}", written.notes);
+        assert!(all.notes.len() >= written.notes.len());
+        assert!(written.tokens_before > 0);
+    }
+
+    #[test]
+    fn mechanical_rules_offer_apply() {
+        let ctx = lint::Context::new();
+        let a = analyze_prompt("Se possibile aggiungi un test in src/a.rs", &[], &[], &[], &ctx);
+        assert!(a.notes.iter().any(|n| n.action.as_deref() == Some("Applica")), "{:?}", a.notes);
     }
 }
