@@ -575,8 +575,11 @@ fn sentence_bounds(text: &str, start: usize, end: usize) -> (usize, usize) {
     (before, after)
 }
 
+/// C'è una riga vuota intera dentro `s`: il primo e l'ultimo pezzo sono parti di riga (il rientro
+/// davanti a una parola non è una riga vuota).
 fn has_blank_line(s: &str) -> bool {
-    s.lines().skip(1).any(|l| l.trim().is_empty())
+    let mut lines = s.split('\n').skip(1).peekable();
+    std::iter::from_fn(|| lines.next().filter(|_| lines.peek().is_some())).any(|l| l.trim().is_empty())
 }
 
 static LIST_ITEM_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:[-*+]|\d{1,3}[.)])\s+").expect("regex elenco valida"));
@@ -1211,6 +1214,17 @@ mod tests {
         assert!(rules(prose, &ctx).contains(&RuleId::RichiesteSparse));
         let continued = "1. aggiungi il file\n   correggi il test\n   aggiorna il doc";
         assert!(rules(continued, &ctx).contains(&RuleId::RichiesteSparse));
+    }
+
+    #[test]
+    fn indentation_is_not_a_blank_line() {
+        assert!(!has_blank_line("il file\n   "));
+        assert!(!has_blank_line("il file\r\n\t"));
+        assert!(has_blank_line("il file\n\n   "));
+        assert!(has_blank_line("il file\r\n  \r\n"));
+        let ctx = first_ctx();
+        assert!(rules("aggiungi il file\n  correggi il test\n  aggiorna il doc", &ctx).contains(&RuleId::RichiesteSparse));
+        assert!(!rules("aggiungi il file\n  \n  correggi il test\n\n  aggiorna il doc", &ctx).contains(&RuleId::RichiesteSparse));
     }
 
     #[test]
