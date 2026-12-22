@@ -88,7 +88,7 @@ impl App {
 
     /// Collega la finestra (già aperta) a `path`.
     pub(super) fn prompt_file_bind(&mut self, path: &Path) {
-        if self.prompt_file_path() == Some(path) {
+        if self.prompt_file_path() == Some(path) || self.prompt_instructions_too_big(path) {
             return;
         }
         let file = match PromptFile::read(path) {

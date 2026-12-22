@@ -121,6 +121,8 @@ const TAB_SIDE_ID: u32 = 0x7AB1_0000;
 const TAB_CLOSE_ID: u32 = 0x7AB2_0000;
 /// «Stacca in una finestra» nel menu della tab, più l'indice.
 const TAB_DETACH_ID: u32 = 0x7AB3_0000;
+/// «Controlla in Prompt Cleaner» nel menu della tab di un file di istruzioni, più l'indice.
+const TAB_CHECK_ID: u32 = 0x7AB4_0000;
 
 /// Documento di una tab non a vista: lo stato resta intero (testo, annulla, vista, Modulo,
 /// pannello SQL e risultati); dell'editor si liberano solo le cache ([`Editor::park`]).
@@ -443,6 +445,11 @@ pub fn context_menu(target: &ContextTarget) -> Menu {
     items.push(if crate::boundary::platform::clipboard::has_files() { paste } else { paste.disabled() });
     if matches!(target, ContextTarget::Row { .. }) {
         items.push(MenuItem::new(10, "Copia come percorso"));
+        if let ContextTarget::Row { path, dir: false } = target
+            && crate::entity::prompt::instructions::is_instruction_path(path)
+        {
+            items.push(MenuItem::new(11, "Controlla in Prompt Cleaner"));
+        }
         items.push(MenuItem::separator());
         items.push(MenuItem::new(3, "Rinomina…"));
         items.push(MenuItem::new(4, "Elimina"));
@@ -872,6 +879,13 @@ impl Explorer {
         if let Some(i) = id.checked_sub(TAB_DETACH_ID).map(|i| i as usize).filter(|i| *i < self.tabs.len()) {
             self.activate_tab(i);
             self.detach_req = true;
+            return;
+        }
+        if let Some(i) = id.checked_sub(TAB_CHECK_ID).map(|i| i as usize).filter(|i| *i < self.tabs.len()) {
+            self.activate_tab(i);
+            if let Some(p) = self.shown_file().map(Path::to_path_buf) {
+                self.check_instructions(p);
+            }
             return;
         }
         // Menu «» N» della barra delle tab.
@@ -1952,7 +1966,10 @@ impl Explorer {
         let side = if self.other.is_none() && self.tabs.len() < 2 { side.disabled() } else { side };
         let detach = MenuItem::new(TAB_DETACH_ID + i as u32, "Stacca in una finestra");
         let detach = if self.tab_detachable(i) { detach } else { detach.disabled() };
-        let items = vec![side, detach, MenuItem::separator(), MenuItem::new(TAB_CLOSE_ID + i as u32, "Chiudi").shortcut("Ctrl+W")];
+        let mut items = vec![side, detach, MenuItem::separator(), MenuItem::new(TAB_CLOSE_ID + i as u32, "Chiudi").shortcut("Ctrl+W")];
+        if self.tab_is_instructions(i) {
+            items.insert(2, MenuItem::new(TAB_CHECK_ID + i as u32, "Controlla in Prompt Cleaner"));
+        }
         Some((Menu { items }, x, y))
     }
 
@@ -2106,6 +2123,11 @@ impl Explorer {
                 }
             }
             7..=10 => self.clipboard_menu_action(target, id),
+            11 => {
+                if let Some(p) = path {
+                    self.check_instructions(p);
+                }
+            }
             _ => {}
         }
     }

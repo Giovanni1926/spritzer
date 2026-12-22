@@ -185,7 +185,19 @@
   all'apertura. Con il file già a vista nell'editor basta aprire Prompt Cleaner dal menu «Strumenti»
   o dal pane, se la finestra non ha già un altro file. L'intestazione del «Prima» mostra il nome del
   file, con ● quando ci sono modifiche non salvate.
-- `Ctrl+S` o «Salva» scrive nel file solo il testo «Prima», con la codifica UTF-8, il BOM e il fine
+- Un file di istruzioni (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, memorie, Markdown di skill, regole,
+  agenti e comandi) si apre in Prompt Cleaner con «Controlla in Prompt Cleaner», nel menu (tasto
+  destro) del file nell'albero o della sua tab nell'editor. Si collega come un `.prompt.md` (si
+  scrive solo con «Salva»; Spritzer non modifica mai il file da sé), ma il «Dopo» è il testo stesso,
+  con i segreti noti oscurati, e le note sono quelle del controllo: il peso in token di tutto il
+  file e di ogni sezione; le differenze con la copia (`CLAUDE.md`/`AGENTS.md`, skill in
+  `.claude/skills` e `.agents/skills`) sezione per sezione; i file e le funzioni citate che non
+  esistono; i documenti citati oltre i 10.000 token; per `CLAUDE.md`, le sezioni che riguardano un
+  solo tipo di file, da spostare in `.claude/rules/`. File e funzioni si controllano solo con
+  l'indice pronto e nel dubbio non sono segnalati (esempi, segnaposto, percorsi fuori dal
+  workspace, nomi senza cartella). Per un file fuori dal workspace, per esempio in `~/.claude`,
+  ci sono solo i pesi. Limite: 200 KB.
+- `Ctrl+S` o «Salva» scrive nel file solo il testo «Prima", con la codifica UTF-8, il BOM e il fine
   riga del file. Le modifiche fatte nell'editor (anche non ancora salvate) o sul disco compaiono
   nella finestra se questa non ne ha di sue; `Ctrl+Z` torna indietro. Se sono cambiati entrambi,
   l'intestazione lo segnala e «Salva» chiede se sovrascrivere il file, ricaricarlo o annullare. Un

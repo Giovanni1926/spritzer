@@ -325,7 +325,7 @@ fn line_candidates(line: &str) -> Vec<Candidate> {
     }
     for m in path_regex().find_iter(line) {
         let start = m.start();
-        if line[..start].ends_with("//") || line[..start].ends_with("//www.") {
+        if line[..start].ends_with("//") || line[..start].ends_with("//www.") || is_path_tail(&line[..start]) {
             continue;
         }
         let raw = m.as_str();
@@ -334,6 +334,13 @@ fn line_candidates(line: &str) -> Vec<Candidate> {
         }
     }
     out
+}
+
+/// Ciò che precede è la parte che rende il match un pezzo di un percorso con segnaposto, di un
+/// glob o di un percorso assoluto o fuori dal workspace (`<nome>.md`, `*.rs`, `~/.claude/x.json`,
+/// `%APPDATA%\x.json`): non è un riferimento controllabile.
+fn is_path_tail(before: &str) -> bool {
+    before.ends_with(['>', '}', '<', '\\', '*', '/', '$', '%', '~'])
 }
 
 /// Contenuti delle sequenze fra backtick in linea, con la stessa lunghezza di backtick in
@@ -588,6 +595,47 @@ fn slugify(title: &str) -> String {
     }
     let out = out.trim_matches('-').to_string();
     if out.is_empty() { "sezione".to_string() } else { out }
+}
+
+// ---------- quali file sono istruzioni ----------
+
+/// Il file è un file di istruzioni che un agente carica: CLAUDE.md, AGENTS.md, GEMINI.md, le
+/// istruzioni di Copilot, le memorie e il Markdown di skill, regole, agenti e comandi.
+pub fn is_instruction_path(path: &std::path::Path) -> bool {
+    let parts: Vec<String> =
+        path.components().map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase()).collect();
+    let Some((name, dirs)) = parts.split_last() else { return false };
+    if !name.ends_with(".md") || name.ends_with(".prompt.md") {
+        return false;
+    }
+    if matches!(
+        name.as_str(),
+        "claude.md" | "claude.local.md" | "agents.md" | "gemini.md" | "copilot-instructions.md" | "memory.md" | "skill.md"
+    ) {
+        return true;
+    }
+    dirs.windows(2).any(|w| {
+        matches!(w[0].as_str(), ".claude" | ".agents")
+            && matches!(w[1].as_str(), "skills" | "rules" | "agents" | "commands" | "memory" | "projects")
+    })
+}
+
+/// Percorsi (relativi al workspace, con `/`) delle copie che il file `rel` può avere.
+pub fn copy_paths(rel: &str) -> Vec<String> {
+    let (dir, name) = rel.rsplit_once('/').map_or(("", rel), |(d, n)| (d, n));
+    let join = |n: &str| if dir.is_empty() { n.to_string() } else { format!("{dir}/{n}") };
+    let mut out = Vec::new();
+    match name {
+        "CLAUDE.md" => out.push(join("AGENTS.md")),
+        "AGENTS.md" => out.push(join("CLAUDE.md")),
+        _ => {}
+    }
+    for (from, to) in [(".claude/skills/", ".agents/skills/"), (".agents/skills/", ".claude/skills/")] {
+        if let Some(rest) = rel.strip_prefix(from) {
+            out.push(format!("{to}{rest}"));
+        }
+    }
+    out
 }
 
 // ---------- copie divergenti ----------
@@ -970,6 +1018,27 @@ mod tests {
             }
             other => panic!("atteso diff nella Documentazione, trovato {other:?}"),
         }
+    }
+
+    #[test]
+    fn placeholders_globs_and_outside_paths_are_not_references() {
+        let text = "`<nome>.prompt.md`, `*.prompt.md`, `~/.claude/settings.json`, `%APPDATA%\\x\\a.json`, `feature/<n>` e C:/dev/x.rs\n";
+        assert!(analyze(text, &Fake::new()).dead_refs.is_empty());
+    }
+
+    #[test]
+    fn recognizes_instruction_files_and_their_copies() {
+        use std::path::Path;
+        for p in ["CLAUDE.md", "a/AGENTS.md", r"C:\u\.claude\projects\x\memory\nota.md", ".claude/skills/x/ref.md", "s/SKILL.md"] {
+            assert!(is_instruction_path(Path::new(p)), "{p}");
+        }
+        for p in ["README.md", "docs/a.md", "CLAUDE.txt", ".claude/commands/x.prompt.md", ".claude/worktrees/w/README.md", ""] {
+            assert!(!is_instruction_path(Path::new(p)), "{p}");
+        }
+        assert_eq!(copy_paths("CLAUDE.md"), ["AGENTS.md"]);
+        assert_eq!(copy_paths("sub/AGENTS.md"), ["sub/CLAUDE.md"]);
+        assert_eq!(copy_paths(".claude/skills/a/SKILL.md"), [".agents/skills/a/SKILL.md"]);
+        assert!(copy_paths("docs/a.md").is_empty());
     }
 
     #[test]

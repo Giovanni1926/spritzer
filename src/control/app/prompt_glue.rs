@@ -100,6 +100,8 @@ pub(super) struct PromptState {
     pub(super) lint_context: Option<SessionContext>,
     /// Più destinazioni (#181).
     pub(super) multi: MultiState,
+    /// Controllo del file di istruzioni collegato (#158).
+    pub(super) instructions: super::prompt_instructions_glue::PromptInstructionsState,
 }
 
 /// Esito di [`App::prompt_send_to`].
@@ -394,6 +396,18 @@ impl App {
         };
         self.prompt_attach_check();
         self.prompt_terms_begin();
+        // Un file di istruzioni collegato ha le sue note, non quelle di un prompt (#158).
+        if let Some(mut analysis) = self.prompt_instructions_analysis(&snap.text) {
+            analysis.cost = self.prompt_cost_label(analysis.tokens_after);
+            self.prompt.actions = analysis.notes.iter().map(|_| NoteDo::Nothing).collect();
+            self.prompt.tokens_after = analysis.tokens_after;
+            self.prompt.cost_label = analysis.cost.clone();
+            self.explorer.set_prompt_analysis(snap.console, analysis, snap.version);
+            self.prompt.pending_version = None;
+            self.invalidate();
+            self.dock_invalidate();
+            return;
+        }
         let files = self.prompt_workspace_files();
         let root = self.tabs.get(self.active).map(|t| std::path::PathBuf::from(&t.cwd)).unwrap_or_default();
         let known = copy_provenance::known_blocks(&snap.text, &snap.pasted, &snap.copies, &root);
@@ -459,7 +473,8 @@ impl App {
             | self.prompt.refs.take_texts_news()
             | self.prompt_past_arrived()
             | self.prompt_attach_arrived()
-            | self.prompt_risk_arrived();
+            | self.prompt_risk_arrived()
+            | self.prompt_instructions_news();
         self.prompt_vars_watch();
         if waiting || self.prompt_cost_label(self.prompt.tokens_after) != self.prompt.cost_label {
             self.prompt_analyze_now();
