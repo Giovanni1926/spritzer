@@ -1929,6 +1929,10 @@ static EN: &[(&str, &str)] = &[
     ("soluzione", "solution"),
     ("nessuna nota con id `{}`: usa browser_notes per l'elenco", "no note with id `{}`: use browser_notes for the list"),
     ("Nota `{}` ({}) segnata come risolta su {}.", "Note `{}` ({}) marked as resolved on {}."),
+    // Finestra del prompt: anteprima dell'ultima risposta dell'agente (src/entity/prompt/reply.rs).
+    ("in corso", "in progress"),
+    ("pronta", "ready"),
+    ("Usa come nuovo Prima", "Use as new Before"),
 ];
 
 #[cfg(test)]
