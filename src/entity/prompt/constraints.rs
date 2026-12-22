@@ -330,7 +330,7 @@ mod tests {
 
     fn files() -> Vec<FileFacts> {
         vec![
-            FileFacts { path: "src/entity/sql.rs".into(), lines: 1663 },
+            FileFacts { path: "src/entity/sql.rs".into(), lines: 900 },
             FileFacts { path: "src/boundary/system/usage.rs".into(), lines: 1817 },
             FileFacts { path: "src/boundary/system/sql.rs".into(), lines: 900 },
             FileFacts { path: "src/boundary/platform/win32/mod.rs".into(), lines: 120 },
@@ -433,7 +433,11 @@ mod tests {
         // `sql.rs` esiste anche in entity e boundary: il nome senza cartella non basta a dire che
         // sia in entity, ma `usage.rs` è univoco e sta in boundary/system.
         let prompt = format!("in `usage.rs` usa {SYS}::Win32");
-        let usage = check_prompt(&c, &prompt, &files());
+        // Nel test isolato `usage.rs` resta sotto il limite di righe: interessa solo la regola
+        // sugli import vietati.
+        let mut under_limit = files();
+        under_limit.iter_mut().find(|f| f.path.ends_with("/usage.rs")).unwrap().lines = 900;
+        let usage = check_prompt(&c, &prompt, &under_limit);
         assert_eq!(usage.len(), 1);
         assert_eq!(usage[0].kind, ConstraintKind::ForbiddenImport {
             folder: "src/boundary".into(),
