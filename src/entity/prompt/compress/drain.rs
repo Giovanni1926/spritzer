@@ -30,6 +30,10 @@ static HEX_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(?:0x)?[0-9a-fA-F]{8,}\b").expect("regex id esadecimale"));
 static FRAME_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*\d+:\s").expect("regex frame rust"));
+/// Livello di log d'errore dentro una riga (es. `2026-12-22T10:00:08Z ERROR worker ...`).
+static LOG_ERROR_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:ERROR|FATAL|CRITICAL)\b").expect("regex livello errore")
+});
 
 /// Riduce il log: maschera le parti variabili e raggruppa le righe con lo stesso modello.
 pub fn compress(text: &str) -> super::Compressed {
@@ -139,6 +143,7 @@ pub fn is_protected(content: &str) -> bool {
         || t.starts_with("File \"")
         || t.contains("Exception")
         || t.starts_with("Caused by:")
+        || LOG_ERROR_RE.is_match(t)
         || FRAME_RE.is_match(t)
 }
 
@@ -177,6 +182,24 @@ mod tests {
         let c = compress(input);
         assert_eq!(c.text, input);
         assert!(!c.changed());
+    }
+
+    #[test]
+    fn keeps_log_error_lines_intact() {
+        let error_line =
+            "2026-12-22T10:00:08Z ERROR worker 24 failed job 1008: connection refused (os error 10061)\n";
+        let c = compress(error_line);
+        assert_eq!(c.text, error_line);
+        assert!(!c.changed());
+
+        let input = "2026-12-22T10:00:01Z INFO worker 1 started job 1001\n2026-12-22T10:00:02Z INFO worker 2 started job 1002\n2026-12-22T10:00:08Z ERROR worker 24 failed job 1008: connection refused (os error 10061)\n";
+        let c = compress(input);
+        assert_eq!(
+            c.text,
+            "[x2] <N>-<N>-<N>T<N>:<N>:<N>Z INFO worker <N> started job <N>\n2026-12-22T10:00:08Z ERROR worker 24 failed job 1008: connection refused (os error 10061)\n"
+        );
+        assert!(c.text.contains(error_line.trim_end()));
+        assert_eq!(c.undo_all().as_deref(), Some(input));
     }
 
     #[test]
