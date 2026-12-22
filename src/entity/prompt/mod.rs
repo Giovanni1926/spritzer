@@ -7,7 +7,8 @@
 //! di destinazione; `history` ricava dalla cronologia git il nome nuovo o il commit di
 //! cancellazione di un percorso scomparso; `constraints` applica le regole del progetto in
 //! `.spritzer/constraints.json`; `secret` oscura i segreti noti per valore esatto; `glossary`
-//! tiene l'indice momentaneo dei termini di una sessione di destinazione.
+//! tiene l'indice momentaneo dei termini di una sessione di destinazione; `task` riconosce il
+//! tipo di compito e le caselle mancanti.
 
 pub mod constraints;
 pub mod glossary;
@@ -16,6 +17,11 @@ pub mod instructions;
 pub mod secret;
 pub mod segment;
 pub mod session;
+pub mod task;
 
 pub use history::{fate_of, note, Fate, HistoryEntry};
 pub use segment::{segment, Block, BlockKind, Origin};
+pub use task::{
+    analyze, classify, declared_scope, detect_delivery, in_scope, is_shared_branch, Analysis,
+    CheckBox, Delivery, Detector, MissingBox, Note, NoteKind, TaskKind,
+};

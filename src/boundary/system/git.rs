@@ -118,6 +118,14 @@ fn parse_head(head: &str) -> String {
     }
 }
 
+/// Branch corrente della cartella; `None` se non e' un repository o la testa e' staccata.
+/// Serve alla finestra del prompt per capire se il branch e' condiviso.
+pub fn current_branch(dir: &Path) -> Option<String> {
+    let r = repo(dir)?;
+    let label = head_label(&r.git_dir)?;
+    if label.starts_with('(') { None } else { Some(label) }
+}
+
 // ---------- git status --porcelain=v2 ----------
 
 /// Tipo di modifica di un file.
