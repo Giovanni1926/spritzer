@@ -12,7 +12,11 @@
 //! dal chiamante.
 
 use crate::entity::i18n::Lang;
+use crate::entity::index::{CTX_DEF, SymbolKind, symbols};
+use crate::entity::prompt::history::PromptRecord;
+use crate::entity::text::syntax::Lang as SyntaxLang;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
 
 /// Percorso normalizzato per confronti e chiavi: `/`, senza `./` iniziale né `/` finale, minuscolo.
 pub fn norm_path(path: &str) -> String {
@@ -57,6 +61,324 @@ pub fn area_of(path: &str) -> String {
         return format!("src/{}", parts[1]);
     }
     parts.first().copied().unwrap_or("").to_string()
+}
+
+/// Nome della funzione o del metodo che contiene la riga `line` (0-based) di `source` letto come
+/// file `path`. Serve a mostrare i chiamanti per nome; `None` se nessuna definizione la precede.
+pub fn caller_at(path: &str, source: &str, line: u32) -> Option<String> {
+    let lang = SyntaxLang::from_path(std::path::Path::new(path));
+    let mut best: Option<(u32, u32, String)> = None;
+    for token in symbols::extract(lang, source) {
+        if token.ctx & CTX_DEF == 0 || token.line > line {
+            continue;
+        }
+        if !matches!(token.kind, Some(SymbolKind::Fn | SymbolKind::Method | SymbolKind::Sql)) {
+            continue;
+        }
+        let key = (token.line, token.col);
+        if best.as_ref().is_none_or(|(l, c, _)| key >= (*l, *c)) {
+            best = Some((token.line, token.col, token.name));
+        }
+    }
+    best.map(|(_, _, name)| name)
+}
+
+/// Una richiesta del prompt, come intervallo di byte nel testo originale.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestSpan {
+    pub label: String,
+    pub range: Range<usize>,
+}
+
+/// Divide il testo scritto in richieste (frasi, righe, elenchi e congiunzioni fra due richieste
+/// imperative), ignorando il materiale incollato.
+pub fn request_spans(text: &str, pasted: &[Range<usize>]) -> Vec<RequestSpan> {
+    let masked = masked_text(text, pasted);
+    let protected = protected_ranges(&masked);
+    let bytes = masked.as_bytes();
+    let mut raw: Vec<Range<usize>> = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if !masked.is_char_boundary(i) {
+            i += 1;
+            continue;
+        }
+        let c = masked[i..].chars().next().unwrap_or('\0');
+        let mut split = false;
+        if c == '\n' || c == ';' || c == '!' || c == '?' {
+            split = true;
+        } else if c == '.' {
+            let next = masked[i + c.len_utf8()..].chars().next();
+            let list_marker = masked[start..i].trim().chars().all(|ch| ch.is_ascii_digit())
+                && !masked[start..i].trim().is_empty();
+            split = next.is_none_or(|n| n.is_whitespace()) && !list_marker;
+        }
+        if split && !protected.iter().any(|p| p.contains(&i)) {
+            if start < i {
+                raw.push(start..i);
+            }
+            start = i + c.len_utf8();
+        }
+        i += c.len_utf8();
+    }
+    if start < masked.len() {
+        raw.push(start..masked.len());
+    }
+    let mut out = Vec::new();
+    for range in raw {
+        let trimmed = trim_piece(&masked, range);
+        if trimmed.is_empty() {
+            continue;
+        }
+        split_conjunctions(&masked, trimmed, &protected, text, &mut out);
+    }
+    out
+}
+
+fn masked_text(text: &str, pasted: &[Range<usize>]) -> String {
+    if pasted.is_empty() {
+        return text.to_string();
+    }
+    let mut bytes = text.as_bytes().to_vec();
+    for r in pasted {
+        let s = r.start.min(bytes.len());
+        let e = r.end.min(bytes.len());
+        if s < e {
+            for b in &mut bytes[s..e] {
+                *b = b' ';
+            }
+        }
+    }
+    String::from_utf8(bytes).unwrap_or_else(|_| text.to_string())
+}
+
+/// Intervalli di block code e codice in linea: dentro non si spezzano le richieste.
+fn protected_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut fences: Vec<Range<usize>> = Vec::new();
+    let mut offset = 0usize;
+    let mut fence = false;
+    for line in text.split_inclusive('\n') {
+        let start = offset;
+        let end = offset + line.len();
+        offset = end;
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            fence = !fence;
+            fences.push(start..end);
+        } else if fence {
+            fences.push(start..end);
+        }
+    }
+    let in_fence = |i: usize| fences.iter().any(|r| r.contains(&i));
+    let mut out = fences.clone();
+    let mut i = 0usize;
+    while i < text.len() {
+        if !text.is_char_boundary(i) {
+            i += 1;
+            continue;
+        }
+        if !in_fence(i) && text.as_bytes()[i] == b'`' {
+            if let Some(rel) = text[i + 1..].find('`') {
+                let end = i + 1 + rel + 1;
+                out.push(i..end);
+                i = end;
+                continue;
+            }
+        }
+        let c = text[i..].chars().next().unwrap_or('\0');
+        i += c.len_utf8();
+    }
+    out
+}
+
+fn trim_piece(text: &str, range: Range<usize>) -> Range<usize> {
+    let mut r = range;
+    loop {
+        let slice = &text[r.clone()];
+        let lead = slice.len() - slice.trim_start().len();
+        let trail = slice.trim_end().len();
+        r.start += lead;
+        r.end = r.start + trail;
+        if r.start >= r.end {
+            return r;
+        }
+        let s = &text[r.clone()];
+        if let Some(rest) = strip_list_marker(s) {
+            let removed = s.len() - rest.len();
+            r.start += removed;
+            continue;
+        }
+        let s = &text[r.clone()];
+        let trimmed = s.trim_end_matches([',', ';', ':', ' ']);
+        let removed = s.len() - trimmed.len();
+        r.end -= removed;
+        break;
+    }
+    r
+}
+
+fn strip_list_marker(s: &str) -> Option<&str> {
+    let first = s.chars().next()?;
+    if matches!(first, '-' | '*' | '•') {
+        let rest = &s[first.len_utf8()..];
+        if rest.starts_with(' ') || rest.starts_with('\t') {
+            return Some(rest.trim_start());
+        }
+    }
+    let mut digits_end = 0usize;
+    for (i, c) in s.char_indices() {
+        if c.is_ascii_digit() {
+            digits_end = i + c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if digits_end > 0 {
+        let rest = &s[digits_end..];
+        if let Some(after) = rest.strip_prefix('.').or_else(|| rest.strip_prefix(')'))
+            && (after.starts_with(' ') || after.starts_with('\t'))
+        {
+            return Some(after.trim_start());
+        }
+    }
+    None
+}
+
+fn split_conjunctions(
+    masked: &str,
+    range: Range<usize>,
+    protected: &[Range<usize>],
+    original: &str,
+    out: &mut Vec<RequestSpan>,
+) {
+    let tokens = word_tokens(masked, &range, protected);
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    for (idx, (ws, we, word)) in tokens.iter().enumerate() {
+        if !matches!(word.as_str(), "e" | "ed" | "and" | "oppure") || idx == 0 || idx + 1 >= tokens.len() {
+            continue;
+        }
+        let mut next = idx + 1;
+        if matches!(tokens[next].2.as_str(), "poi" | "then") {
+            next += 1;
+            if next >= tokens.len() {
+                continue;
+            }
+        }
+        if !is_request_verb(&tokens[next].2) {
+            continue;
+        }
+        cuts.push((*ws, *we));
+    }
+    let mut piece_start = range.start;
+    let mut pieces: Vec<Range<usize>> = Vec::new();
+    for (cut_start, cut_end) in cuts {
+        if cut_start > piece_start {
+            pieces.push(piece_start..cut_start);
+        }
+        piece_start = cut_end;
+    }
+    if piece_start < range.end {
+        pieces.push(piece_start..range.end);
+    }
+    for piece in pieces {
+        let trimmed = trim_piece(masked, piece);
+        if trimmed.is_empty() {
+            continue;
+        }
+        let label = original
+            .get(trimmed.clone())
+            .unwrap_or("")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !label.is_empty() {
+            out.push(RequestSpan { label, range: trimmed });
+        }
+    }
+}
+
+fn word_tokens(text: &str, range: &Range<usize>, protected: &[Range<usize>]) -> Vec<(usize, usize, String)> {
+    let mut out = Vec::new();
+    let slice = &text[range.clone()];
+    let mut i = 0usize;
+    while i < slice.len() {
+        let c = slice[i..].chars().next().unwrap_or('\0');
+        if c.is_alphanumeric() || c == '_' {
+            let st = i;
+            i += c.len_utf8();
+            while i < slice.len() {
+                let n = slice[i..].chars().next().unwrap_or('\0');
+                if n.is_alphanumeric() || n == '_' {
+                    i += n.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            let abs = range.start + st;
+            let abs_end = range.start + i;
+            if !protected.iter().any(|p| p.start < abs_end && abs < p.end) {
+                out.push((abs, abs_end, slice[st..i].to_lowercase()));
+            }
+        } else {
+            i += c.len_utf8();
+        }
+    }
+    out
+}
+
+fn is_request_verb(word: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "corregg", "cambi", "aggiung", "modific", "sistem", "rinomin", "rimuov", "togli", "crea",
+        "crei", "spost", "aggiorn", "controll", "verific", "scriv", "legg", "fai", "mostr",
+        "nascond", "apri", "chiudi", "esegu", "testa", "inserisci", "elimin", "pulisci", "pulis",
+        "fix", "chang", "add", "updat", "remov", "renam", "mov", "creat", "check", "run", "mak",
+        "edit", "writ", "read", "replac", "delet", "insert", "show", "hide", "open", "clos",
+        "test", "split", "merge",
+    ];
+    PREFIXES.iter().any(|p| word.starts_with(p))
+}
+
+/// Statistiche medie dei compiti nello storico (prompt che citano almeno un file), preferendo i
+/// casi che condividono file con `cited_files`. `None` se lo storico non ha compiti con file.
+pub fn size_history(records: &[PromptRecord], cited_files: &[String]) -> Option<SizeHistory> {
+    let cited: BTreeSet<String> = cited_files.iter().map(|f| norm_path(f)).filter(|f| !f.is_empty()).collect();
+    let mut all: Vec<(f32, f32, f32)> = Vec::new();
+    let mut similar: Vec<(f32, f32, f32)> = Vec::new();
+    for record in records {
+        let files: BTreeSet<String> = record
+            .files
+            .iter()
+            .map(|f| norm_path(f))
+            .filter(|f| !f.is_empty())
+            .collect();
+        if files.is_empty() {
+            continue;
+        }
+        let areas: BTreeSet<String> = files.iter().map(|f| area_of(f)).filter(|a| !a.is_empty()).collect();
+        let requests = record
+            .text
+            .as_deref()
+            .map(|t| request_spans(t, &[]).len())
+            .filter(|n| *n > 0)
+            .unwrap_or(1) as f32;
+        let sample = (files.len() as f32, areas.len() as f32, requests);
+        if !cited.is_empty() && files.iter().any(|f| cited.contains(f)) {
+            similar.push(sample);
+        }
+        all.push(sample);
+    }
+    let chosen = if !similar.is_empty() { similar } else { all };
+    if chosen.is_empty() {
+        return None;
+    }
+    let n = chosen.len() as f32;
+    Some(SizeHistory {
+        samples: chosen.len(),
+        avg_files: chosen.iter().map(|s| s.0).sum::<f32>() / n,
+        avg_areas: chosen.iter().map(|s| s.1).sum::<f32>() / n,
+        avg_requests: chosen.iter().map(|s| s.2).sum::<f32>() / n,
+    })
 }
 
 /// Un uso di un simbolo citato, come arriva da `SymbolQuery::Usages`.
@@ -606,5 +928,63 @@ mod tests {
         let notes = analysis.notes(Lang::It);
         assert_eq!(notes.len(), 3, "{notes:?}");
         assert!(notes[0].contains("split") && notes[1].contains("Stima") && notes[2].contains("worktree"), "{notes:?}");
+    }
+
+    #[test]
+    fn chiamante_dalla_funzione_che_contiene_la_riga() {
+        let src = "fn paste() {\n    self.paste_text(\"x\");\n}\nfn forward_notes() {\n    self.paste_text(&notes);\n}\n";
+        assert_eq!(caller_at("src/a.rs", src, 1).as_deref(), Some("paste"));
+        assert_eq!(caller_at("src/a.rs", src, 4).as_deref(), Some("forward_notes"));
+        assert_eq!(caller_at("src/a.rs", "", 4), None);
+    }
+
+    #[test]
+    fn richieste_divise_per_frasi_congiunzioni_ed_elenchi() {
+        let text = "correggi split in sql.rs e cambia il colore della barra del consumo";
+        let spans = request_spans(text, &[]);
+        assert_eq!(spans.len(), 2, "{spans:?}");
+        assert_eq!(&text[spans[0].range.clone()], "correggi split in sql.rs");
+        assert_eq!(&text[spans[1].range.clone()], "cambia il colore della barra del consumo");
+
+        let list = "1. aggiungi un test in a.rs\n2. aggiorna docs/b.md";
+        let spans = request_spans(list, &[]);
+        assert_eq!(spans.len(), 2, "{spans:?}");
+        assert!(spans[0].label.starts_with("aggiungi"));
+        assert!(spans[1].label.starts_with("aggiorna"));
+
+        // Non si spezza dentro il codice in linea e il materiale incollato non conta.
+        let code = "usa `foo e cambia` in a.rs e aggiorna b.rs";
+        let spans = request_spans(code, &[]);
+        assert_eq!(spans.len(), 2, "{spans:?}");
+        assert!(spans[0].label.contains("foo e cambia"), "{:?}", spans[0]);
+        let pasted_start = code.find(" in a.rs").unwrap();
+        let pasted = [pasted_start..code.len()];
+        let spans = request_spans(code, &pasted);
+        assert_eq!(spans.len(), 1, "{spans:?}");
+        assert!(spans[0].label.contains("usa"));
+    }
+
+    #[test]
+    fn storico_stima_dimensione_solo_con_compiti_nello_storico() {
+        assert_eq!(size_history(&[], &[]), None);
+        let rec = |files: &[&str], text: Option<&str>| PromptRecord {
+            files: files.iter().map(|f| (*f).to_string()).collect(),
+            text: text.map(str::to_string),
+            ..Default::default()
+        };
+        let records = [
+            rec(&["src/entity/sql.rs"], Some("correggi split in sql.rs e cambia il ritorno")),
+            rec(&["src/a.rs", "src/b.rs"], Some("cambia a.rs e aggiorna b.rs")),
+            rec(&[], Some("ciao")),
+        ];
+        let all = size_history(&records, &[]).unwrap();
+        assert_eq!(all.samples, 2);
+        assert!((all.avg_files - 1.5).abs() < 1e-6);
+        assert!(all.avg_requests >= 1.0);
+        let similar = size_history(&records, &["src/entity/sql.rs".to_string()]).unwrap();
+        assert_eq!(similar.samples, 1);
+        assert!((similar.avg_files - 1.0).abs() < 1e-6);
+        assert!((similar.avg_areas - 1.0).abs() < 1e-6);
+        assert!((similar.avg_requests - 2.0).abs() < 1e-6);
     }
 }

@@ -142,6 +142,8 @@ pub(super) struct PromptState {
     pub(super) microplan: super::prompt_microplan_glue::MicroPlanState,
     /// Affermazioni sul progetto verificate (#165).
     pub(super) claims: super::prompt_claims_glue::ClaimsState,
+    /// Raggio d'azione e divisione del lavoro (#168).
+    pub(super) impact: super::prompt_impact_glue::ImpactState,
 }
 
 /// Stato della scheda «Statistiche» della finestra del prompt.
@@ -236,6 +238,7 @@ impl App {
         self.prompt.refs.forget_results();
         self.prompt.describe.forget();
         self.prompt.claims.forget_results();
+        self.prompt_impact_forget();
         self.prompt_analyze_now();
         self.prompt_sync_view_inner(true);
         if self.prompt.stats.open {
@@ -529,6 +532,7 @@ impl App {
         let claim_notes = self.prompt_claims_analyzed(&root_str, &snap.text, &material, &mut found, &secrets);
         let values = self.prompt_vars_values(&snap.text);
         found.risk = self.prompt_risk_facts(&snap.text);
+        let impact_notes = self.prompt_impact_notes(&root_str, &snap.text, &material, &found);
         let session = self.prompt_session_context();
         let lint_ctx = session.lint(lang(), self.prompt_lint_disabled());
         found.verify = self.prompt_verify_propose(&snap.text, &material, &lint_ctx);
@@ -592,6 +596,12 @@ impl App {
             analysis.notes.push(note);
             actions.push(correction.map_or(NoteDo::Nothing, NoteDo::ClaimCorrection));
         }
+        let mut impact_notes = impact_notes;
+        mask_notes(&mut impact_notes, &secrets);
+        for note in impact_notes {
+            analysis.notes.push(note);
+            actions.push(NoteDo::Nothing);
+        }
         prompt_attach_glue::append(&mut analysis, &self.prompt.attach.list, &self.prompt.undone, &files, &secrets);
         if let Some((note, text)) = self.prompt_passage_analyzed() {
             analysis.notes.insert(0, note);
@@ -649,6 +659,7 @@ impl App {
             | self.prompt_material_arrived()
             | self.prompt_conflicts_arrived()
             | self.prompt_claims_arrived()
+            | self.prompt_impact_poll()
             | self.prompt_instructions_news();
         self.prompt_vars_watch();
         if waiting || self.prompt_cost_label(self.prompt.tokens_after) != self.prompt.cost_label {
@@ -871,6 +882,7 @@ impl App {
             self.prompt.describe.forget();
             self.prompt_reply_activate();
             self.prompt.claims.forget_results();
+            self.prompt_impact_forget();
         }
         self.prompt_sync_view_inner(true);
         self.invalidate();

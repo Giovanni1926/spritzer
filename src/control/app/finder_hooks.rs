@@ -135,7 +135,10 @@ impl App {
                 self.ff_search_wake();
                 self.tf_search_wake();
                 self.sym_search_wake();
-                if self.prompt_refs_arrived() | self.prompt_claims_arrived() {
+                let refs = self.prompt_refs_arrived();
+                let claims = self.prompt_claims_arrived();
+                let impact = self.prompt_impact_poll();
+                if refs || claims || impact {
                     self.prompt_analyze_now();
                 }
             }

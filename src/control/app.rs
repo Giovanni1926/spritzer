@@ -54,6 +54,7 @@ mod prompt_cost_glue;
 mod prompt_describe_glue;
 mod prompt_draft_glue;
 mod prompt_file_glue;
+mod prompt_impact_glue;
 mod prompt_microplan_glue;
 mod prompt_multi_glue;
 mod prompt_queue_glue;

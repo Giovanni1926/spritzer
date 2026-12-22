@@ -249,6 +249,7 @@ impl App {
             self.prompt_reply_activate();
             // Nuovo invio: cadono le spunte del prompt corrente, il ricordo del workspace resta.
             self.prompt.checklist.reset_for_new_send();
+            self.prompt_impact_forget();
         }
         self.prompt.multi.report = report_lines(&report);
         self.status_msg =
