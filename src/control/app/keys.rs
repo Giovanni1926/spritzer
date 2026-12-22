@@ -3,6 +3,7 @@
 
 use super::paste_glue::{Choice, PendingPaste};
 use super::{App, MenuCtx, PaneIo, search};
+use super::copy_provenance::{self, Origin};
 use crate::boundary::platform::{browser, clipboard};
 use crate::boundary::ui::header::RenameKey;
 use crate::control::input::{Mods, Reply};
@@ -257,11 +258,12 @@ impl App {
             self.invalidate();
             return Some(true);
         }
-        // Pannello errori browser: Esc chiude, Invio inoltra, frecce scorrono.
+        // Pannello errori browser: Esc chiude, Invio inoltra, Ctrl+C copia, frecce scorrono.
         if self.browser_errors.is_open() {
             match vk {
                 0x1B => self.browser_errors.close(),
                 0x0D => self.forward_errors(),
+                0x43 if self.mods.ctrl => self.copy_browser_errors(),
                 _ => self.browser_errors.key(vk),
             }
             self.eat_char();
@@ -856,6 +858,22 @@ impl App {
         }
         let text = errors.join("\r\n");
         self.paste_text(&text);
+    }
+
+    /// Copia gli errori di console e rete del browser negli appunti, con l'indirizzo della
+    /// pagina come origine nel registro delle copie.
+    pub(super) fn copy_browser_errors(&mut self) {
+        let errors = browser::console_errors();
+        if errors.is_empty() {
+            self.status_msg = "nessun errore".to_string();
+            self.invalidate();
+            return;
+        }
+        let text = errors.join("\r\n");
+        copy_provenance::record(&text, Origin::BrowserError { page: browser::current_url() });
+        clipboard::set_text(&text);
+        self.status_msg = "errori copiati".to_string();
+        self.invalidate();
     }
 
     /// Apre il browser interno sull'URL negli appunti.

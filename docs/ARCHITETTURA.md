@@ -158,6 +158,7 @@ l'input e gli altri non lo vedono. Ogni gestore restituisce se ha consumato (`bo
 | Primo avvio e aiuti | `welcome_glue` (schermata di primo avvio), `shortcuts_glue` (foglio delle scorciatoie), `start_failure_glue` (messaggio di avvio non riuscito) |
 | Barra del titolo | `titlebar` (tab dei terminali con «» N», «+» e menu, pulsanti dell'app, click, tooltip, hover, zone del titolo pubblicate alla finestra, disegno della barra e dei controlli della finestra con `ui/titlebar`) |
 | Altro | `browser_panel` (errori del browser di debug), `launch_glue` (avvio da riga di comando), `update_glue` (avviso di aggiornamento), `tooltip` |
+| Copie | `copy_provenance` (registro delle copie fatte dentro Spritzer: origine e impronta SHA-256, numero massimo di voci; base per la provenienza dei blocchi della finestra del prompt) |
 
 **Logica pura spostata in entity** (con test): codifica dei tasti per il terminale
 (`entity/keys`: `special_key`, `win32_ctrl_seq`), messaggio di avvio non riuscito

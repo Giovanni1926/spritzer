@@ -27,6 +27,7 @@ use std::time::Duration;
 
 mod browser_panel;
 mod anim_glue;
+pub(crate) mod copy_provenance;
 mod drop_glue;
 mod conn_editor;
 mod env_glue;
