@@ -2243,6 +2243,12 @@ static EN: &[(&str, &str)] = &[
     ("storico", "history"),
     ("«{}» si trova in {} punti ({})", "“{}” is in {} places ({})"),
     ("«{}» potrebbe riferirsi a {} ({})", "“{}” might refer to {} ({})"),
+    // Conflitti fra prompt e file di istruzioni (#173, I-38).
+    ("Conflitto con le istruzioni", "Conflict with instructions"),
+    (
+        "Possibile conflitto con {}: «{}»; il prompt chiede «{}».",
+        "Possible conflict with {}: “{}”; the prompt asks “{}”.",
+    ),
 ];
 
 #[cfg(test)]

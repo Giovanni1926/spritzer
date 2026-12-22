@@ -628,6 +628,24 @@ pub fn is_instruction_path(path: &std::path::Path) -> bool {
     })
 }
 
+/// File di istruzioni attivi alla radice del workspace (oltre alle regole in `.claude/rules/`).
+pub const ACTIVE_WORKSPACE_INSTRUCTION_FILES: &[&str] = &[
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+    ".claude/CLAUDE.md",
+    "AGENTS.md",
+    "AGENTS.local.md",
+    "AGENTS.override.md",
+    "GEMINI.md",
+    ".github/copilot-instructions.md",
+];
+
+/// Il nome di un file dentro `.claude/rules/` è una regola attiva (Markdown, non `.prompt.md`).
+pub fn is_active_rule_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".md") && !lower.ends_with(".prompt.md")
+}
+
 /// Percorsi (relativi al workspace, con `/`) delle copie che il file `rel` può avere.
 pub fn copy_paths(rel: &str) -> Vec<String> {
     let (dir, name) = rel.rsplit_once('/').map_or(("", rel), |(d, n)| (d, n));
@@ -1050,6 +1068,16 @@ mod tests {
         assert_eq!(copy_paths("sub/AGENTS.md"), ["sub/CLAUDE.md"]);
         assert_eq!(copy_paths(".claude/skills/a/SKILL.md"), [".agents/skills/a/SKILL.md"]);
         assert!(copy_paths("docs/a.md").is_empty());
+    }
+
+    #[test]
+    fn active_rule_file_accepts_markdown_and_rejects_prompt_files() {
+        assert!(is_active_rule_file("rust.md"));
+        assert!(is_active_rule_file("STYLE.MD"));
+        assert!(!is_active_rule_file("x.prompt.md"));
+        assert!(!is_active_rule_file("notes.txt"));
+        assert!(ACTIVE_WORKSPACE_INSTRUCTION_FILES.contains(&"CLAUDE.md"));
+        assert!(ACTIVE_WORKSPACE_INSTRUCTION_FILES.contains(&"AGENTS.md"));
     }
 
     #[test]
