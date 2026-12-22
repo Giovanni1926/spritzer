@@ -561,14 +561,18 @@ mod tests {
         assert!(undone.after[off_range].starts_with("<log"));
         let redone = run(&text, &[question.len() + 2..text.len()], &[], &files(), &[], &KnownSecrets::new());
         assert_eq!(redone.reductions.iter().find(|r| r.id == log_red.id).unwrap().range, Some(range.clone()));
-        // Nuova analisi con una frase in più davanti: il blocco si sposta e la posizione lo segue.
-        let moved_text = format!("altra frase\n\n{question}\n\n{log}");
-        let start = moved_text.find(&log).unwrap();
-        let moved = run(&moved_text, &[start..moved_text.len()], &[], &files(), &[], &KnownSecrets::new());
+        // Nuova analisi con un altro blocco di materiale incollato prima: nel «Dopo» il
+        // materiale sta in cima e nell'ordine del testo, quindi il log si sposta e la sua
+        // posizione lo segue.
+        let other = "running 2 tests\ntest a ... ok\ntest b ... FAILED\nerror: test failed\n";
+        let moved_text = format!("{other}\n\n{log}");
+        let moved = run(&moved_text, &[0..moved_text.len()], &[], &files(), &[], &KnownSecrets::new());
         let moved_range = moved.reductions.iter().find(|r| r.id == log_red.id).unwrap().range.clone().unwrap();
         assert_ne!(moved_range, range);
+        assert!(moved_range.start > range.start, "{:?} > {:?}", moved_range, range);
         assert!(moved.after[moved_range.clone()].starts_with("<log"));
-        assert_eq!(moved_range.start, moved.after.find("<log").unwrap());
+        assert!(moved.after[moved_range.clone()].contains("split_plsql_units"));
+        assert_eq!(moved_range.start, moved.after.rfind("<log").unwrap());
     }
 
     #[test]
