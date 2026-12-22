@@ -763,11 +763,26 @@ fn keyword_end_positions(hay: &str, kw: &str) -> Vec<usize> {
 
 fn clause_after(text: &str, start: usize) -> &str {
     let mut end = text.len();
+    let mut in_tick = false;
     for (i, c) in text[start..].char_indices() {
         let abs = start + i;
+        if c == '`' {
+            in_tick = !in_tick;
+            continue;
+        }
+        if in_tick {
+            continue;
+        }
         if matches!(c, '\n' | ';' | '?' | '!') {
             end = abs;
             break;
+        }
+        if c == ':' {
+            let next = text[abs + c.len_utf8()..].chars().next();
+            if next.is_none_or(char::is_whitespace) {
+                end = abs;
+                break;
+            }
         }
         if c == '.' {
             let next = text[abs + c.len_utf8()..].chars().next();
@@ -778,6 +793,23 @@ fn clause_after(text: &str, start: usize) -> &str {
         }
     }
     &text[start..end]
+}
+
+/// Un tratto fra backtick e' un percorso e non un comando: se ha spazi deve comunque sembrare
+/// un percorso (la prima parola ha separatori o un'estensione, nessun argomento con `-`).
+fn tick_span_is_path(span: &str) -> bool {
+    let trimmed = span.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let words: Vec<&str> = trimmed.split_whitespace().collect();
+    if words.len() <= 1 {
+        return is_path_like(&clean_token(trimmed));
+    }
+    if words.iter().any(|w| w.starts_with('-')) {
+        return false;
+    }
+    is_path_like(&clean_token(words[0])) && is_path_like(&clean_token(trimmed))
 }
 
 fn extract_paths(text: &str) -> Vec<String> {
@@ -793,25 +825,39 @@ fn extract_paths(text: &str) -> Vec<String> {
         }
     };
 
-    // Prima i tratti fra backtick, cosi' i percorsi con spazi restano interi.
-    let mut in_tick = false;
-    let mut tick_start = 0usize;
-    for (i, c) in text.char_indices() {
-        if c == '`' {
-            if in_tick {
-                push(&text[tick_start..i]);
+    // Prima i tratti fra backtick, cosi' i percorsi con spazi restano interi. I comandi fra
+    // backtick (es. `cargo test --manifest-path Cargo.toml`) non sono file del perimetro e il
+    // loro contenuto non viene scandito come parole.
+    let mut rest = String::with_capacity(text.len());
+    let mut last = 0usize;
+    let mut i = 0usize;
+    while i < text.len() {
+        if text.as_bytes()[i] == b'`' {
+            rest.push_str(&text[last..i]);
+            let after = i + 1;
+            if let Some(rel) = text[after..].find('`') {
+                let span = &text[after..after + rel];
+                if tick_span_is_path(span) {
+                    push(span);
+                }
+                rest.push(' ');
+                i = after + rel + 1;
             } else {
-                tick_start = i + 1;
+                let span = &text[after..];
+                if tick_span_is_path(span) {
+                    push(span);
+                }
+                rest.push(' ');
+                i = text.len();
             }
-            in_tick = !in_tick;
+            last = i;
+        } else {
+            i += 1;
         }
     }
-    if in_tick {
-        push(&text[tick_start..]);
-    }
+    rest.push_str(&text[last..]);
 
-    let cleaned = text.replace('`', " ");
-    for raw in cleaned.split_whitespace() {
+    for raw in rest.split_whitespace() {
         push(raw);
     }
     out
@@ -1064,6 +1110,23 @@ mod tests {
         assert!(declared_scope("manca solo la verifica").is_empty());
         assert_eq!(
             declared_scope("modifica solo `src/a.rs`. poi altro a.rs"),
+            vec!["src/a.rs"]
+        );
+        assert_eq!(
+            declared_scope("modifica solo `src/my file.rs`"),
+            vec!["src/my file.rs"]
+        );
+    }
+
+    #[test]
+    fn declared_scope_ignores_verify_command_and_manifest() {
+        let prompt = "Solo `target/e2e/proj/src/calc.rs`: correggi la somma finché `cargo test --manifest-path target/e2e/proj/Cargo.toml` passa";
+        assert_eq!(
+            declared_scope(prompt),
+            vec!["target/e2e/proj/src/calc.rs"]
+        );
+        assert_eq!(
+            declared_scope("Solo `src/a.rs`: esegui cargo test --manifest-path Cargo.toml"),
             vec!["src/a.rs"]
         );
     }

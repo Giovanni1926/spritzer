@@ -26,6 +26,7 @@ use crate::entity::i18n::tr;
 use crate::entity::layout::Rect;
 use crate::entity::prompt::lint::RuleId;
 use crate::entity::prompt::preview::{CodeLines, CodeSpot, LINES};
+use crate::entity::prompt::review::Family;
 use crate::entity::style;
 use crate::entity::text::syntax;
 use crate::entity::theme::Theme;
@@ -47,8 +48,8 @@ const MAX_W: f32 = 440.0;
 /// Larghezza massima di una scheda con l'anteprima del codice.
 const CODE_W: f32 = 580.0;
 const CODE_PT: f32 = 9.0;
-const CODE_LH: f32 = 15.0;
-const CODE_PAD: f32 = 4.0;
+pub(super) const CODE_LH: f32 = 15.0;
+pub(super) const CODE_PAD: f32 = 4.0;
 /// Sotto questa altezza la scheda non si stringe più: piuttosto copre la parola.
 const MIN_H: f32 = 72.0;
 
@@ -70,8 +71,8 @@ pub(super) enum CardHit {
 /// Parola sottolineata sotto il punto e note che la riguardano.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Spot {
-    anchor: Rect,
-    notes: Vec<usize>,
+    pub(super) anchor: Rect,
+    pub(super) notes: Vec<usize>,
 }
 
 /// Note sotto il punto; la parola è il tratto più stretto, se una nota ne copre un'altra.
@@ -130,6 +131,8 @@ enum Row {
     Title { text: String, dot: Option<NoteSeverity> },
     Text(String),
     Button { hit: CardHit, label: String, w: f32 },
+    /// Forma proposta per una nota ortografica: la prima è in evidenza.
+    Suggestion { hit: CardHit, label: String, w: f32, primary: bool },
     /// Candidato con «Usa» a destra; con un file l'etichetta, larga `link`, lo apre.
     Choice { hit: CardHit, label: String, button: String, w: f32, link: Option<f32> },
     /// Filo fra due note.
@@ -222,7 +225,9 @@ fn foot_height(rows: usize, rule: bool) -> f32 {
 fn button_rect(row: &Row, r: Rect) -> Option<(CardHit, Rect)> {
     let y = r.y + (r.h - BTN_H) / 2.0;
     match row {
-        Row::Button { hit, w, .. } => Some((*hit, Rect::new(r.x + INDENT, y, *w, BTN_H))),
+        Row::Button { hit, w, .. } | Row::Suggestion { hit, w, .. } => {
+            Some((*hit, Rect::new(r.x + INDENT, y, *w, BTN_H)))
+        }
         Row::Choice { hit, w, .. } => Some((*hit, Rect::new(r.x + r.w - w, y, *w, BTN_H))),
         _ => None,
     }
@@ -260,7 +265,16 @@ fn compose(notes: &[PromptNote], ids: &[usize], mutable: &[usize], max_w: f32, m
                 c.push(LINE_H, w, row);
             }
         }
-        if !n.choices.is_empty() {
+        if is_spelling(n.family) {
+            for (k, label) in n.choices.iter().enumerate() {
+                let w = button_w(label);
+                c.push(
+                    BTN_ROW_H,
+                    INDENT + w,
+                    Row::Suggestion { hit: CardHit::Choice(i, k), label: label.clone(), w, primary: k == 0 },
+                );
+            }
+        } else if !n.choices.is_empty() {
             let button = tr("Usa").to_string();
             let w = button_w(&button);
             for (k, label) in n.choices.iter().enumerate() {
@@ -270,7 +284,13 @@ fn compose(notes: &[PromptNote], ids: &[usize], mutable: &[usize], max_w: f32, m
                 let row_w = INDENT + label_w + 10.0 + w;
                 c.push(CHOICE_H, row_w, Row::Choice { hit: CardHit::Choice(i, k), label, button: button.clone(), w, link });
             }
-        } else if let Some(label) = &n.action {
+        }
+        // Le note ortografiche hanno forme proposte + «Ignora»; per le altre note con candidati
+        // il pulsante «Scegli»/«Usa» non si aggiunge (resta solo il pulsante dell'azione se non
+        // ci sono candidati).
+        if (is_spelling(n.family) || n.choices.is_empty())
+            && let Some(label) = &n.action
+        {
             let w = button_w(label);
             c.push(BTN_ROW_H, INDENT + w, Row::Button { hit: CardHit::Action(i), label: label.clone(), w });
         }
@@ -288,8 +308,16 @@ fn compose(notes: &[PromptNote], ids: &[usize], mutable: &[usize], max_w: f32, m
     c
 }
 
+/// Nota del gruppo «Ortografia»: le sue `choices` sono le forme proposte, non file candidati.
+fn is_spelling(family: Family) -> bool {
+    matches!(
+        family,
+        Family::ParolaSconosciuta | Family::DoppieMaiuscole | Family::SpazioPunteggiatura | Family::Apostrofo
+    )
+}
+
 /// Accorcia dall'inizio: di un percorso contano la fine e la riga.
-fn elide_start(text: &str, max_w: f32, measure: &dyn Fn(&str) -> f32) -> String {
+pub(super) fn elide_start(text: &str, max_w: f32, measure: &dyn Fn(&str) -> f32) -> String {
     if measure(text) <= max_w {
         return text.to_string();
     }
@@ -394,6 +422,11 @@ impl Card {
 
     pub(super) fn contains(&self, x: f32, y: f32) -> bool {
         self.open.as_ref().and_then(|o| o.rect).is_some_and(|r| r.contains(x, y))
+    }
+
+    /// Indici delle note della scheda aperta (#205: contorno `accent` sulla nota aperta).
+    pub(super) fn open_indices(&self) -> &[usize] {
+        self.open.as_ref().map_or(&[], |o| o.spot.notes.as_slice())
     }
 
     fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
@@ -600,10 +633,10 @@ impl Card {
                 continue;
             }
             let (tx, tw) = (line.x + INDENT, (line.w - INDENT).max(0.0) + 8.0);
-            let button = |d: &mut Draw, label: &str| {
+            let button_style = |d: &mut Draw, label: &str, style: Style| {
                 if let Some((_, br)) = button_rect(row, line) {
                     let hov = hover.is_some_and(|(hx, hy)| body.contains(hx, hy) && br.contains(hx, hy));
-                    widgets::draw_button(d, t, br, label, Style::Normal, true, hov, false);
+                    widgets::draw_button(d, t, br, label, style, true, hov, false);
                 }
             };
             match row {
@@ -614,7 +647,11 @@ impl Card {
                     d.ui_text_as(text, tx, line.y, tw, LINE_H + 2.0, fg, size, true);
                 }
                 Row::Text(text) => d.ui_text_as(text, tx, line.y, tw, LINE_H + 2.0, hex(t.muted), size, false),
-                Row::Button { label, .. } => button(d, label),
+                Row::Button { label, .. } => button_style(d, label, Style::Normal),
+                Row::Suggestion { label, primary, .. } => {
+                    let style = if *primary { Style::Primary } else { Style::Normal };
+                    button_style(d, label, style);
+                }
                 Row::Choice { label, button: b, link, .. } => {
                     let ty = style::center_y(line.y, line.h, LINE_H);
                     let color = if link.is_some() { hex(t.accent) } else { fg };
@@ -626,7 +663,7 @@ impl Card {
                     {
                         d.fill(line.x + 2.0, line.y + 6.0, 3.0, line.h - 12.0, hex(t.accent));
                     }
-                    button(d, b);
+                    button_style(d, b, Style::Normal);
                 }
                 Row::Rule => d.fill(line.x, line.y + RULE_H / 2.0, line.w, 1.0, hex(tones.border)),
             }
@@ -660,7 +697,7 @@ impl Card {
 }
 
 /// Righe di codice con i colori dell'editor, la riga trovata in evidenza e senza il rientro comune.
-fn draw_code(d: &mut Draw, t: &Theme, et: &Theme, area: Rect, p: &CodeLines) {
+pub(super) fn draw_code(d: &mut Draw, t: &Theme, et: &Theme, area: Rect, p: &CodeLines) {
     let (adv, _) = d.r.mono_metrics_pt(CODE_PT);
     let lines = code_lines_from(p.lang, &p.lines.join("\n"), p.state);
     let indent = p
@@ -708,6 +745,45 @@ fn note_map(old: &[PromptNote], new: &[PromptNote]) -> Vec<Option<usize>> {
 }
 
 impl PromptView {
+    /// Parole che aprono la scheda sospesa: con «Revisione» a vista restano solo i riferimenti
+    /// gia risolti (#197), che non stanno nel pannello.
+    pub(super) fn card_words(&self) -> Vec<(usize, Rect)> {
+        if self.review_visible {
+            let panel = self.analysis.notes.len();
+            self.note_words.iter().filter(|(i, _)| *i >= panel).copied().collect()
+        } else {
+            self.note_words.clone()
+        }
+    }
+
+    pub(super) fn card_press_at(&mut self, x: f32, y: f32) {
+        let words = self.card_words();
+        self.card.press(&words, x, y);
+    }
+
+    pub(super) fn card_pointer_at(&mut self, x: f32, y: f32) -> Moved {
+        let words = self.card_words();
+        self.card.pointer(&words, x, y)
+    }
+
+    pub(super) fn card_due_at(&mut self) -> bool {
+        let words = self.card_words();
+        self.card.due(&words)
+    }
+
+    /// Una scheda sospesa di una nota del pannello sparisce quando «Revisione» torna a vista;
+    /// i riferimenti risolti tengono la loro scheda.
+    pub(super) fn hide_panel_card(&mut self) {
+        if !self.review_visible {
+            return;
+        }
+        let panel = self.analysis.notes.len();
+        let ids = self.card.open_indices();
+        if !ids.is_empty() && ids.iter().all(|&i| i < panel) {
+            self.card.leave();
+        }
+    }
+
     /// Prima di sostituire le note con `new`: scheda e parole passano agli indici nuovi.
     pub(super) fn card_rebind(&mut self, new: &PromptAnalysis) {
         let map = note_map(&card_notes(&self.analysis), &card_notes(new));
@@ -733,7 +809,7 @@ impl PromptView {
 }
 
 /// Regola del lint da cui viene la nota, se è del lint.
-fn lint_rule(a: &PromptAnalysis, note: &PromptNote) -> Option<RuleId> {
+pub(super) fn lint_rule(a: &PromptAnalysis, note: &PromptNote) -> Option<RuleId> {
     a.rules.iter().find(|r| r.range == note.range && r.title == note.title).map(|r| r.rule)
 }
 
@@ -752,6 +828,28 @@ fn card_notes(a: &PromptAnalysis) -> Vec<PromptNote> {
 impl Explorer {
     fn prompt_view_mut(&mut self) -> Option<&mut PromptView> {
         self.editor.as_mut()?.prompt.as_deref_mut()
+    }
+
+    /// Copia della nota `i` dell'analisi mostrata (per azioni e «Ripristina»).
+    pub fn prompt_note(&mut self, i: usize) -> Option<PromptNote> {
+        self.prompt_view_mut()?.analysis.notes.get(i).cloned()
+    }
+
+    /// Copia delle note dell'analisi mostrata.
+    pub fn prompt_notes(&mut self) -> Vec<PromptNote> {
+        self.prompt_view_mut().map(|p| p.analysis.notes.clone()).unwrap_or_default()
+    }
+
+    /// Regola del lint di una nota mostrata, per il menu «⋯» della nota.
+    pub fn prompt_note_rule(&mut self, i: usize) -> Option<RuleId> {
+        let p = self.prompt_view_mut()?;
+        let note = p.analysis.notes.get(i)?;
+        lint_rule(&p.analysis, note)
+    }
+
+    /// Ci sono note ancora aperte (per abilitare «Inserisci i consigli come checklist»).
+    pub fn prompt_has_open_notes(&mut self) -> bool {
+        self.prompt_view_mut().is_some_and(|p| p.analysis.remaining_checks() > 0)
     }
 
     fn prompt_card(&self) -> Option<&Card> {
@@ -775,7 +873,7 @@ impl Explorer {
     /// Click arrivato al testo del «Prima»: su una parola sottolineata apre subito la scheda.
     pub(super) fn prompt_card_press(&mut self, x: f32, y: f32) {
         if let Some(p) = self.prompt_view_mut() {
-            p.card.press(&p.note_words, x, y);
+            p.card_press_at(x, y);
         }
     }
 
@@ -808,11 +906,16 @@ impl Explorer {
         let mine = self.own(x, y) && !self.in_other(x, y);
         let Some(p) = self.prompt_view_mut() else { return false };
         if !mine {
-            return p.card.leave();
+            let closed = p.card.leave();
+            let hover = p.clear_link_hover();
+            return closed || hover;
         }
-        let m = p.card.pointer(&p.note_words, x, y);
-        self.prompt_card_arm |= m.arm;
-        m.closed || m.redraw
+        let m = p.card_pointer_at(x, y);
+        let hover = p.update_link_hover(x, y);
+        let arm = m.arm;
+        let changed = m.closed || m.redraw || hover;
+        self.prompt_card_arm |= arm;
+        changed
     }
 
     fn prompt_views_mut(&mut self) -> impl Iterator<Item = &mut PromptView> {
@@ -822,19 +925,30 @@ impl Explorer {
 
     /// Il file di cui una scheda aperta aspetta l'anteprima, qui o in una finestra staccata.
     pub fn take_prompt_preview_request(&mut self) -> Option<CodeSpot> {
-        self.prompt_views_mut().find_map(|p| p.card.open.is_some().then(|| p.card.preview_wanted(&card_notes(&p.analysis)))?)
+        self.prompt_views_mut().find_map(|p| {
+            if p.card.open.is_some()
+                && let Some(spot) = p.card.preview_wanted(&card_notes(&p.analysis))
+            {
+                return Some(spot);
+            }
+            p.review.preview_wanted(&p.analysis)
+        })
     }
 
     /// Righe lette per `spot` (`None`: file che non si mostra), per le schede aperte.
     pub fn set_prompt_preview(&mut self, spot: &CodeSpot, lines: Option<CodeLines>) {
         for p in self.prompt_views_mut() {
             p.card.set_preview(spot, &lines);
+            p.review.set_preview(spot, &lines);
         }
     }
 
     /// Chiude la scheda del documento a vista (mouse uscito, focus perso). `true` se era aperta.
     pub(super) fn prompt_card_leave(&mut self) -> bool {
-        self.prompt_view_mut().is_some_and(|p| p.card.leave())
+        let Some(p) = self.prompt_view_mut() else { return false };
+        let closed = p.card.leave();
+        let hover = p.clear_link_hover();
+        closed || hover
     }
 
     /// Il mouse si è mosso su una parola sottolineata: l'`App` fa (ri)partire l'attesa.
@@ -850,11 +964,11 @@ impl Explorer {
         if covered {
             self.prompt_card_leave();
         } else if let Some(p) = self.prompt_view_mut() {
-            any |= p.card.due(&p.note_words);
+            any |= p.card_due_at();
         }
         for fl in &mut self.floats {
             if let Some(p) = fl.group.editor.as_mut().and_then(|e| e.prompt.as_deref_mut()) {
-                any |= p.card.due(&p.note_words);
+                any |= p.card_due_at();
             }
         }
         any
@@ -893,6 +1007,7 @@ mod tests {
             title: title.into(),
             message: "motivo".into(),
             severity: NoteSeverity::Suggestion,
+            family: crate::entity::prompt::review::Family::FileRiferimento,
             action: action.map(String::from),
             secondary_action: None,
             choices: choices.iter().map(|s| s.to_string()).collect(),
@@ -1245,6 +1360,38 @@ mod tests {
     }
 
     #[test]
+    fn spelling_notes_show_proposed_forms_then_ignore_and_dictionary() {
+        let mut n = note("Parola sconosciuta", Some("Ignora"), &["questa", "gesta"]);
+        n.family = Family::ParolaSconosciuta;
+        n.secondary_action = Some("Aggiungi al dizionario".into());
+        let notes = [n];
+        let c = compose(&notes, &[0], &[], 400.0, &m);
+        let suggests: Vec<(&str, bool)> = c
+            .rows
+            .iter()
+            .filter_map(|(_, _, r)| match r {
+                Row::Suggestion { label, primary, .. } => Some((label.as_str(), *primary)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(suggests, [("questa", true), ("gesta", false)]);
+        let hits: Vec<CardHit> = c
+            .hits(Rect::new(0.0, 0.0, 400.0, c.h), 0.0)
+            .into_iter()
+            .map(|(h, _)| h)
+            .collect();
+        assert_eq!(
+            hits,
+            [
+                CardHit::Choice(0, 0),
+                CardHit::Choice(0, 1),
+                CardHit::Action(0),
+                CardHit::SecondaryAction(0)
+            ]
+        );
+    }
+
+    #[test]
     fn lint_notes_offer_to_turn_off_their_rule() {
         let n = note("Enfasi", Some("Applica"), &[]);
         let mut a = PromptAnalysis { notes: vec![note("Altro", None, &[]), n.clone()], ..PromptAnalysis::default() };
@@ -1261,5 +1408,54 @@ mod tests {
         };
         assert_eq!(hits(&[1]), [CardHit::Action(1), CardHit::Mute(1)]);
         assert!(hits(&[0]).is_empty());
+    }
+
+    #[test]
+    fn suspended_card_only_outside_review_but_mentions_always_keep_it() {
+        // Scheda «Dopo» o «Libreria», vista temporanea o finestra stretta: la scheda sospesa c'è.
+        let mut pv = view(vec![note("Enfasi", Some("Applica"), &[])]);
+        pv.review_visible = false;
+        pv.card_pointer_at(110.0, 105.0);
+        assert!(pv.card_due_at());
+        assert!(pv.card.open.is_some());
+        let mut pv = view(vec![note("Enfasi", Some("Applica"), &[])]);
+        pv.review_visible = false;
+        pv.card_press_at(110.0, 105.0);
+        assert!(pv.card.open.is_some());
+        // Con «Revisione» a vista il mouse e il click su una parola del pannello non aprono la scheda.
+        let mut pv = view(vec![note("Enfasi", Some("Applica"), &[])]);
+        pv.review_visible = true;
+        pv.card_pointer_at(110.0, 105.0);
+        assert!(!pv.card_due_at());
+        pv.card_press_at(110.0, 105.0);
+        assert!(pv.card.open.is_none());
+        // I riferimenti già risolti non sono nel pannello: tengono sempre la scheda col codice.
+        let mention = PromptNote { message: String::new(), files: vec![link("git.rs", 206)], ..note("", None, &[]) };
+        let mut pv = view(vec![note("Enfasi", Some("Applica"), &[])]);
+        pv.analysis.mentions = vec![mention];
+        pv.note_words.push((1, Rect::new(200.0, 100.0, 60.0, 18.0)));
+        pv.review_visible = true;
+        assert_eq!(pv.card_words().len(), 1);
+        assert_eq!(pv.card_words()[0].0, 1);
+        pv.card_press_at(210.0, 105.0);
+        assert_eq!(pv.card.open_indices(), &[1usize][..]);
+        pv.card_pointer_at(110.0, 105.0);
+        assert!(!pv.card_due_at());
+        // Passando a «Revisione» sparisce la scheda di una nota del pannello, resta quella del riferimento.
+        let mut pv = view(vec![note("Enfasi", Some("Applica"), &[])]);
+        pv.review_visible = false;
+        pv.card_press_at(110.0, 105.0);
+        assert!(pv.card.open.is_some());
+        pv.review_visible = true;
+        pv.hide_panel_card();
+        assert!(pv.card.open.is_none());
+        let mention = PromptNote { message: String::new(), files: vec![link("git.rs", 206)], ..note("", None, &[]) };
+        let mut pv = view(vec![note("Enfasi", Some("Applica"), &[])]);
+        pv.analysis.mentions = vec![mention];
+        pv.note_words.push((1, Rect::new(200.0, 100.0, 60.0, 18.0)));
+        pv.review_visible = true;
+        pv.card_press_at(210.0, 105.0);
+        pv.hide_panel_card();
+        assert!(pv.card.open.is_some());
     }
 }

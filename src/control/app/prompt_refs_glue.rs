@@ -21,6 +21,7 @@ use crate::entity::i18n::{fill, tr};
 use crate::entity::prompt::line_range::{self, LineRange, Section};
 use crate::entity::prompt::{Fate, HistoryEntry, emit, fate_of};
 use crate::entity::prompt::preview::CodeSpot;
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::resolve::{
     self, Candidate, CandidateKind, Commit, DeicticContext, DeicticKind, Mention, MentionKind, Note, PaneError, Reference,
     Resolution,
@@ -507,13 +508,14 @@ impl App {
     }
 
     /// Pulsante di una nota sui riferimenti: applica il nome proposto o apre il menu dei candidati.
-    pub(super) fn prompt_ref_action(&mut self, action: RefAction, x: f32, y: f32) {
+    /// `note` è l'indice della nota nella vista, per aprire la successiva dopo la scelta.
+    pub(super) fn prompt_ref_action(&mut self, action: RefAction, x: f32, y: f32, note: Option<usize>) {
         match action {
             RefAction::Use(mention, c) => self.prompt_choose_reference(mention, c),
             RefAction::Nothing => {}
             RefAction::Choose(mention, candidates) => {
                 let items = candidates.iter().enumerate().map(|(i, c)| MenuItem::new(i as u32 + 1, &c.label())).collect();
-                self.open_menu(Menu { items }, MenuCtx::PromptRef(mention, candidates), x, y);
+                self.open_menu(Menu { items }, MenuCtx::PromptRef(mention, candidates, note), x, y);
             }
         }
     }
@@ -521,6 +523,12 @@ impl App {
     pub(super) fn prompt_choose_reference(&mut self, mention: String, c: Candidate) {
         self.prompt_terms_choose(&mention, c);
         self.prompt_analyze_now();
+    }
+
+    /// Dimentica la scelta fra candidati per `mention` (per «Ripristina»): la nota «Quale file
+    /// intendi?» torna a comparire e la scelta si riapre.
+    pub(super) fn prompt_ref_forget_choice(&mut self, mention: &str) {
+        self.prompt_terms_forget_choice(mention);
     }
 }
 
@@ -614,6 +622,7 @@ pub(super) fn mention_note(range: Range<usize>, link: FileLink) -> PromptNote {
         title: String::new(),
         message: String::new(),
         severity: NoteSeverity::Info,
+        family: Family::Menzione,
         action: None,
         secondary_action: None,
         choices: Vec::new(),
@@ -626,9 +635,10 @@ pub(super) fn note(n: Note, range: Range<usize>) -> (PromptNote, RefAction) {
         Note::Choose { mention, candidates } => (
             PromptNote {
                 range,
-                title: tr("Scegli").to_string(),
+                title: tr("Quale file intendi?").to_string(),
                 message: fill("«{}» si trova in {} punti", &[&mention, &candidates.len().to_string()]),
                 severity: NoteSeverity::Suggestion,
+                family: Family::FileRiferimento,
                 action: Some(tr("Scegli").to_string()),
                 secondary_action: None,
                 choices: candidates.iter().map(Candidate::label).collect(),
@@ -639,9 +649,10 @@ pub(super) fn note(n: Note, range: Range<usize>) -> (PromptNote, RefAction) {
         Note::Forse { mention, suggestion } => (
             PromptNote {
                 range,
-                title: fill("Forse «{}»", &[&suggestion.label()]),
+                title: tr("Nome non trovato").to_string(),
                 message: fill("«{}» non esiste nel workspace", &[&mention]),
                 severity: NoteSeverity::Suggestion,
+                family: Family::FileRiferimento,
                 action: Some(tr("Usa").to_string()),
                 secondary_action: None,
                 choices: Vec::new(),
@@ -725,6 +736,7 @@ fn gone_note(
         title: title.to_string(),
         message: fate.note(path),
         severity: NoteSeverity::Suggestion,
+        family: Family::FileRiferimento,
         action,
         secondary_action: None,
         choices: Vec::new(),
@@ -740,11 +752,17 @@ fn not_found_note(path: &str, range: Range<usize>) -> (PromptNote, RefAction) {
         title: tr("File non trovato").to_string(),
         message: fill("«{}» non esiste nel workspace", &[path]),
         severity: NoteSeverity::Suggestion,
+        family: Family::FileRiferimento,
         action: None,
         secondary_action: None,
         choices: Vec::new(),
     };
     (note, RefAction::Nothing)
+}
+
+/// La nota dice solo che il file manca, senza un nome da proporre né un commit.
+pub(super) fn says_only_missing(note: &PromptNote) -> bool {
+    note.family == Family::FileRiferimento && note.title == tr("File non trovato")
 }
 
 /// Percorso relativo alla radice con `/`; `None` se il file è fuori dal workspace.

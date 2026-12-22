@@ -34,6 +34,12 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
   lo script).
 - Senza marcature (integrazione spenta o shell non riconosciuta) i comandi si riconoscono dalla
   riga `PS C:\…>`, senza codice di uscita.
+- Le righe andate a capo solo per la larghezza del pane valgono come una sola, nel comando e
+  nell'output (anche nel conteggio delle righe); gli a capo veri restano. Il prompt non fa parte
+  del comando, nemmeno dopo aver ridimensionato il pane.
+- Ogni comando finito con le marcature viene anche registrato per il suo workspace: alimenta il
+  contesto dei prompt e lo strumento MCP `terminal_tail` (vedi
+  [agenti.md](agenti.md#contesto-dei-prompt-comandi-dei-terminali)).
 - Si spegne in Generali › Terminali e finestre › «Marcature dei comandi (OSC 133)»
   (`shell_integration` in `config.toml`, attiva di default); vale per le shell nuove.
 

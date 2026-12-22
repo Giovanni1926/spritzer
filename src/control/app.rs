@@ -44,6 +44,7 @@ mod ime;
 mod launch_glue;
 mod links;
 mod pane_drag;
+mod prompt_applied_glue;
 mod prompt_attach_glue;
 mod prompt_claims_glue;
 mod prompt_compare_glue;
@@ -60,7 +61,6 @@ mod prompt_multi_glue;
 mod prompt_queue_glue;
 mod prompt_preview_glue;
 mod prompt_refs_glue;
-mod prompt_reply_glue;
 mod prompt_risk_glue;
 mod prompt_secrets_glue;
 mod prompt_sql_glue;
@@ -563,6 +563,7 @@ impl App {
             file_finder_glue::TEXT_TIMER => self.ff_text_timer(),
             anim_glue::ANIM_TIMER => self.anim_tick(),
             prompt_glue::ANALYSIS_TIMER => self.prompt_timer(),
+            prompt_glue::HOLD_TIMER => self.prompt_hold_timer(),
             prompt_session_glue::CACHE_TIMER => self.prompt_cache_tick(),
             prompt_queue_glue::QUEUE_TIMER => self.prompt_queue_tick(),
             prompt_microplan_glue::MICROPLAN_TIMER => self.prompt_microplan_tick(),

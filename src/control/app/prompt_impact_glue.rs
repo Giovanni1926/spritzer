@@ -4,16 +4,21 @@
 //! con `SymbolQuery::Usages` (in background), si legge in un thread il file di ogni uso per
 //! ricavare il nome del chiamante con `impact::caller_at`, si raccolgono i file a cui porta ogni
 //! richiesta scrivendo i riferimenti già risolti e le proposte della descrizione a parole e si
-//! compongono le note con la stima dallo storico dei prompt (`prompt_history_glue`).
+//! compongono le note con la stima dallo storico dei prompt (`prompt_history_glue`). Il pulsante
+//! della nota «Divisione del lavoro» apre il menu con i workspace proposti su worktree; ogni
+//! voce chiede il branch già suggerito e crea il worktree con lo stesso flusso del menu `▾`.
 
-use super::App;
+use super::{App, MenuCtx};
 use super::prompt_refs_glue::Found;
 use crate::boundary::system::index::{SearchHandle, SymbolQuery, SymbolRequest};
 use crate::boundary::ui::explorer::{NoteSeverity, PromptNote};
+use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::control::input::Wake;
 use crate::entity::i18n::{Lang, lang, t};
 use crate::entity::index::Origin;
-use crate::entity::prompt::impact::{self, CitedSymbol, ImpactAnalysis, Request, Usage};
+use crate::entity::prompt::impact::{self, CitedSymbol, ImpactAnalysis, Request, SplitPlan, SplitWorkspace, Usage};
+use crate::entity::prompt::local_names::LocalNames;
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::resolve::{self, MentionKind};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -50,8 +55,17 @@ impl ImpactState {
     }
 }
 
+/// Dove l'indice ha trovato il nome: percorso relativo, riga e byte nella riga (0-based).
+type UsageSpot = (String, u32, u32);
+
 /// Un riferimento del testo a uno o più file: intervallo nel «Prima» e percorsi normalizzati.
 type FileAnchor = (Range<usize>, Vec<String>);
+
+/// Nota del raggio d'azione, con la proposta di divisione quando la nota la offre.
+pub(super) struct ImpactItem {
+    pub note: PromptNote,
+    pub split: Option<SplitPlan>,
+}
 
 impl App {
     /// Dimentica usi e chiamanti (apertura finestra, invio, cambio workspace): al prossimo
@@ -66,7 +80,7 @@ impl App {
         let waker = self.win.waker();
         let mut changed = false;
         let mut cfg_updates: Vec<(String, Option<u32>)> = Vec::new();
-        let mut jobs: Vec<(String, String, Vec<(String, u32)>, Arc<Mutex<Option<CitedSymbol>>>)> = Vec::new();
+        let mut jobs: Vec<(String, String, Vec<UsageSpot>, Arc<Mutex<Option<CitedSymbol>>>)> = Vec::new();
         {
             let state = &mut self.prompt.impact;
             let (root, symbols) = (state.root.clone(), &mut state.symbols);
@@ -78,11 +92,11 @@ impl App {
                         pending.extend(batch.found);
                         if batch.done {
                             let found = std::mem::take(pending);
-                            let mut locations: Vec<(String, u32)> = Vec::new();
+                            let mut locations: Vec<UsageSpot> = Vec::new();
                             for f in &found {
                                 let file = origin_rel(&f.hit.origin);
                                 cfg_updates.push((impact::norm_path(&file), f.cfg_test_line));
-                                locations.push((file, f.hit.line));
+                                locations.push((file, f.hit.line, f.hit.start));
                             }
                             if locations.is_empty() {
                                 next = Some(ImpactSymbol::Done(CitedSymbol { name: name.clone(), usages: Vec::new() }));
@@ -142,7 +156,7 @@ impl App {
         text: &str,
         pasted: &[Range<usize>],
         found: &Found,
-    ) -> Vec<PromptNote> {
+    ) -> Vec<ImpactItem> {
         if root.is_empty() || text.trim().is_empty() {
             return Vec::new();
         }
@@ -199,6 +213,20 @@ impl App {
         );
         note_items(&analysis, lang())
     }
+
+    /// Apre il menu che propone la divisione del lavoro: una voce per ogni workspace del piano,
+    /// ancorata al pulsante della nota. La scelta arriva con `MenuCtx::PromptSplit`.
+    pub(super) fn prompt_split_menu(&mut self, plan: SplitPlan, x: f32, y: f32) {
+        let items = split_menu_items(&plan, lang());
+        self.open_menu(Menu { items }, MenuCtx::PromptSplit(plan, (x, y)), x, y);
+    }
+
+    /// Crea il workspace in un worktree per la proposta scelta nel menu: riusa il flusso del menu
+    /// `▾` (branch suggerito, modificabile, poi scelta del programma).
+    pub(super) fn prompt_split_create(&mut self, index: usize, workspace: &SplitWorkspace, at: (f32, f32)) {
+        let branch = workspace.branch_hint(index);
+        self.new_worktree_suggested(&branch, at);
+    }
 }
 
 /// Percorso relativo di un risultato dell'indice, con `/` (senza minuscole, per leggere il file).
@@ -209,22 +237,28 @@ fn origin_rel(origin: &Origin) -> String {
     }
 }
 
-/// Legge i file toccati dagli usi e associa a ogni uso il nome del chiamante che lo contiene.
-fn cited_from_usages(root: &str, name: &str, locations: &[(String, u32)]) -> CitedSymbol {
-    let mut by_file: BTreeMap<String, Vec<u32>> = BTreeMap::new();
-    for (file, line) in locations {
-        by_file.entry(file.clone()).or_default().push(*line);
+/// Legge i file toccati dagli usi e associa a ogni uso il nome del chiamante che lo contiene. I
+/// parametri e le variabili locali con lo stesso nome non sono usi del simbolo (`LocalNames`).
+fn cited_from_usages(root: &str, name: &str, locations: &[UsageSpot]) -> CitedSymbol {
+    let mut by_file: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
+    for (file, line, col) in locations {
+        by_file.entry(file.clone()).or_default().push((*line, *col));
     }
     let mut usages = Vec::new();
-    for (file, mut lines) in by_file {
-        lines.sort_unstable();
-        lines.dedup();
+    for (file, mut spots) in by_file {
         let full = Path::new(root).join(file.replace('/', std::path::MAIN_SEPARATOR_STR));
         let source = std::fs::metadata(&full)
             .ok()
             .filter(|m| m.is_file() && m.len() <= MAX_SOURCE_BYTES)
             .and_then(|_| std::fs::read(&full).ok())
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        if let Some(text) = &source {
+            let locals = LocalNames::of(&file, text, name);
+            spots.retain(|(line, col)| !locals.hides(*line, *col));
+        }
+        let mut lines: Vec<u32> = spots.into_iter().map(|(line, _)| line).collect();
+        lines.sort_unstable();
+        lines.dedup();
         for line in lines {
             let caller = source.as_deref().and_then(|text| impact::caller_at(&file, text, line));
             usages.push(Usage::new(&file, line, caller.as_deref()));
@@ -323,45 +357,69 @@ fn cited_symbol_names(text: &str, pasted: &[Range<usize>]) -> Vec<String> {
 }
 
 /// Trasforma l'analisi pura nelle note della finestra, con titoli tradotti e gravità informativa.
-fn note_items(analysis: &ImpactAnalysis, lang: Lang) -> Vec<PromptNote> {
+fn note_items(analysis: &ImpactAnalysis, lang: Lang) -> Vec<ImpactItem> {
     let mut out = Vec::new();
     for sym in &analysis.symbols {
-        out.push(PromptNote {
-            range: 0..0,
-            title: t(lang, "Raggio d'azione").to_string(),
-            message: sym.note(lang),
-            severity: NoteSeverity::Info,
-            action: None,
-            secondary_action: None,
-            choices: Vec::new(),
-            files: Vec::new(),
+        out.push(ImpactItem {
+            note: PromptNote {
+                range: 0..0,
+                title: t(lang, "Raggio d'azione").to_string(),
+                message: sym.note(lang),
+                severity: NoteSeverity::Info,
+                family: Family::RaggioAzione,
+                action: None,
+                secondary_action: None,
+                choices: Vec::new(),
+                files: Vec::new(),
+            },
+            split: None,
         });
     }
     if let Some(estimate) = &analysis.estimate {
-        out.push(PromptNote {
-            range: 0..0,
-            title: t(lang, "Dimensione del compito").to_string(),
-            message: impact::size_note(estimate, lang),
-            severity: NoteSeverity::Info,
-            action: None,
-            secondary_action: None,
-            choices: Vec::new(),
-            files: Vec::new(),
+        out.push(ImpactItem {
+            note: PromptNote {
+                range: 0..0,
+                title: t(lang, "Dimensione del compito").to_string(),
+                message: impact::size_note(estimate, lang),
+                severity: NoteSeverity::Info,
+                family: Family::StimaCompito,
+                action: None,
+                secondary_action: None,
+                choices: Vec::new(),
+                files: Vec::new(),
+            },
+            split: None,
         });
     }
     if let Some(split) = &analysis.split {
-        out.push(PromptNote {
-            range: 0..0,
-            title: t(lang, "Divisione del lavoro").to_string(),
-            message: split.note(lang),
-            severity: NoteSeverity::Info,
-            action: None,
-            secondary_action: None,
-            choices: Vec::new(),
-            files: Vec::new(),
+        out.push(ImpactItem {
+            note: PromptNote {
+                range: 0..0,
+                title: t(lang, "Divisione del lavoro").to_string(),
+                message: split.note(lang),
+                severity: NoteSeverity::Info,
+                family: Family::DivisioneLavoro,
+                action: Some(t(lang, "Dividi in workspace…").to_string()),
+                secondary_action: None,
+                choices: Vec::new(),
+                files: Vec::new(),
+            },
+            split: Some(split.clone()),
         });
     }
     out
+}
+
+/// Voci del menu della divisione del lavoro: un'intestazione e una voce per ogni workspace
+/// proposto (id = indice + 1), con i file toccati come scorciatoia.
+fn split_menu_items(plan: &SplitPlan, lang: Lang) -> Vec<MenuItem> {
+    let mut items = vec![MenuItem::header(t(lang, "Dividi il lavoro in workspace su worktree"))];
+    for (i, workspace) in plan.workspaces.iter().enumerate() {
+        let item = MenuItem::new(i as u32 + 1, &workspace.menu_label(i, lang));
+        let files = workspace.files_label();
+        items.push(if files.is_empty() { item } else { item.shortcut(&files) });
+    }
+    items
 }
 
 #[cfg(test)]
@@ -377,6 +435,7 @@ mod tests {
             title: String::new(),
             message: String::new(),
             severity: NoteSeverity::Info,
+            family: Family::RaggioAzione,
             action: None,
             secondary_action: None,
             choices: Vec::new(),
@@ -435,6 +494,39 @@ mod tests {
     }
 
     #[test]
+    fn un_parametro_omonimo_non_e_un_chiamante() {
+        let root = std::env::temp_dir().join(format!("spritzer-raggio-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let files = [
+            (
+                "src/cart.ts",
+                "export function subtotal(items: Item[]): number { return 0; }\n\
+                 export function applyDiscount(discount: Discount, subtotal: number): number {\n  return subtotal * discount.rate;\n}\n\
+                 export function total(items: Item[]) {\n  return subtotal(items);\n}\n\
+                 export function each(carts: Item[][]) {\n  return carts.map(subtotal);\n}\n",
+            ),
+            ("tests/cart.test.ts", "import { subtotal } from '../src/cart';\ntest('x', () => {\n  expect(subtotal([])).toBe(0);\n});\n"),
+        ];
+        let mut spots: Vec<UsageSpot> = Vec::new();
+        for (file, text) in files {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            // Come l'indice: ogni occorrenza nel codice, definizione esclusa.
+            for (n, line) in text.lines().enumerate() {
+                let cols = line.match_indices("subtotal").filter(|_| !line.contains("function subtotal"));
+                spots.extend(cols.map(|(col, _)| (file.to_string(), n as u32, col as u32)));
+            }
+        }
+        let cited = cited_from_usages(&root.to_string_lossy(), "subtotal", &spots);
+        let impact = impact::symbol_impact(&cited, &HashMap::new());
+        let callers: Vec<&str> = impact.callers.iter().filter_map(|c| c.caller.as_deref()).collect();
+        assert_eq!(callers, ["total", "each"], "non applyDiscount");
+        assert_eq!(impact.tests.iter().map(|t| t.line).collect::<Vec<_>>(), [0, 2], "import e chiamata nel test");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn note_hanno_i_titoli_e_la_lingua() {
         let symbols = [CitedSymbol {
             name: "paste_text".into(),
@@ -443,11 +535,59 @@ mod tests {
         let analysis = impact::analyze(&symbols, &HashMap::new(), None, &[], 4);
         let it = note_items(&analysis, Lang::It);
         assert_eq!(it.len(), 1);
-        assert_eq!(it[0].title, "Raggio d'azione");
-        assert!(it[0].message.contains("paste_text") && it[0].message.contains("nessun test"));
+        assert_eq!(it[0].note.title, "Raggio d'azione");
+        assert!(it[0].note.message.contains("paste_text") && it[0].note.message.contains("nessun test"));
+        assert!(it[0].note.action.is_none() && it[0].split.is_none());
         let en = note_items(&analysis, Lang::En);
-        assert_eq!(en[0].title, "Blast radius");
-        assert!(en[0].message.contains("callers"));
+        assert_eq!(en[0].note.title, "Blast radius");
+        assert!(en[0].note.message.contains("callers"));
+    }
+
+    #[test]
+    fn divisione_proposta_con_pulsante_e_voci_di_menu() {
+        let reqs = [
+            Request { label: "correggi split in sql.rs".into(), files: vec!["src/entity/sql.rs".into()] },
+            Request {
+                label: "cambia il colore della barra del consumo".into(),
+                files: vec!["src/boundary/ui/usage_panel.rs".into()],
+            },
+        ];
+        let analysis = impact::analyze(&[], &HashMap::new(), None, &reqs, 4);
+        let items = note_items(&analysis, Lang::It);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].note.title, "Divisione del lavoro");
+        assert_eq!(items[0].note.action.as_deref(), Some("Dividi in workspace…"));
+        let plan = items[0].split.clone().expect("proposta di divisione");
+        assert_eq!(plan.workspaces.len(), 2);
+        let menu = split_menu_items(&plan, Lang::It);
+        assert_eq!(menu.len(), 3);
+        assert!(menu[0].header && menu[0].label.contains("worktree"));
+        assert_eq!(menu[1].id, 1);
+        assert!(menu[1].label.contains("correggi split in sql.rs"), "{}", menu[1].label);
+        assert!(menu[1].shortcut.contains("src/entity/sql.rs"), "{}", menu[1].shortcut);
+        assert_eq!(menu[2].id, 2);
+        assert!(menu[2].label.contains("barra del consumo"), "{}", menu[2].label);
+        assert!(menu[2].shortcut.contains("src/boundary/ui/usage_panel.rs"), "{}", menu[2].shortcut);
+        let en = split_menu_items(&plan, Lang::En);
+        assert!(en[0].label.to_lowercase().contains("git worktrees"), "{}", en[0].label);
+        // Il pulsante della nota compare solo quando c'è una proposta di divisione.
+        let only_symbols = note_items(&impact::analyze(&[], &HashMap::new(), None, &[], 4), Lang::It);
+        assert!(only_symbols.is_empty());
+    }
+
+    #[test]
+    fn menu_di_divisione_rispetta_il_limite_di_agenti_paralleli() {
+        let reqs: Vec<Request> =
+            (0..6).map(|i| Request { label: format!("cambia r{i}"), files: vec![format!("src/f{i}.rs")] }).collect();
+        let analysis = impact::analyze(&[], &HashMap::new(), None, &reqs, 2);
+        let plan = analysis.split.expect("proposta");
+        assert_eq!(plan.workspaces.len(), 2);
+        assert!(plan.capped);
+        let menu = split_menu_items(&plan, Lang::It);
+        assert_eq!(menu.len(), 3, "intestazione e due workspace");
+        let items: Vec<&MenuItem> = menu.iter().filter(|i| !i.header).collect();
+        assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), vec![1, 2]);
+        assert!(items.iter().all(|i| !i.shortcut.is_empty()));
     }
 
     #[test]

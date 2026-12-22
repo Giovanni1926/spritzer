@@ -1,18 +1,11 @@
-//! Anteprima dell'ultima risposta dell'agente nella finestra del prompt (#185).
+//! Ultima risposta testuale dell'agente dal transcript (#185).
 //!
-//! Tutto qui è puro: niente disco, niente thread, niente UI. Il modulo:
-//! - estrae l'ultima risposta testuale dalle righe JSONL del transcript (formato di Claude Code);
-//! - ne tiene lo stato: «in corso» mentre l'agente sta lavorando, «pronta» quando c'è una
-//!   risposta testuale finale;
-//! - espone le azioni della finestra: «Copia» e «Usa come nuovo Prima»;
-//! - restituisce nessuna anteprima se l'agente non ha un lettore del transcript o se i fatti
-//!   mancano;
-//! - non salva niente su disco: il testo resta solo in memoria finché la finestra è aperta.
-//!
-//! La lettura del file del transcript e il cablaggio al thread UI stanno nel boundary
-//! (`src/boundary/system/session_facts/reply.rs`) e nel control (`prompt_glue.rs`).
+//! Tutto qui è puro: niente disco, niente thread, niente UI. Il modulo estrae l'ultima risposta
+//! testuale dalle righe JSONL del transcript (formato di Claude Code) e ne tiene lo stato: «in
+//! corso» mentre l'agente sta lavorando, «pronta» quando c'è una risposta testuale finale.
+//! Serve al lint (per riconoscere le risposte brevi a una domanda) e ai fatti di sessione; la
+//! lettura del file del transcript sta nel boundary (`src/boundary/system/session_facts/`).
 
-use crate::entity::i18n;
 use serde_json::Value;
 
 /// Agente di destinazione del prompt, come lo conosce l'anteprima.
@@ -28,8 +21,8 @@ pub enum ReplyAgent {
 
 impl ReplyAgent {
     /// Vero se per l'agente esiste un lettore dell'ultima risposta testuale del transcript.
-    /// Per ora il formato letto è quello di Claude Code; gli altri agenti non mostrano
-    /// un'anteprima finché non arriva il loro lettore.
+    /// Per ora il formato letto è quello di Claude Code; gli altri agenti non hanno lettore
+    /// finché non arriva il loro.
     pub fn has_reply_reader(self) -> bool {
         matches!(self, ReplyAgent::Claude)
     }
@@ -45,16 +38,6 @@ pub enum ReplyState {
     Ready,
 }
 
-impl ReplyState {
-    /// Etichetta mostrata nella finestra: «in corso» o «pronta».
-    pub fn label(self) -> &'static str {
-        match self {
-            ReplyState::InProgress => i18n::tr("in corso"),
-            ReplyState::Ready => i18n::tr("pronta"),
-        }
-    }
-}
-
 /// Fatti dell'ultima risposta testuale di una sessione, letti dal transcript.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReplyFacts {
@@ -62,83 +45,6 @@ pub struct ReplyFacts {
     pub text: String,
     /// Stato dell'ultimo turno dell'agente.
     pub state: ReplyState,
-}
-
-impl ReplyFacts {
-    pub fn is_ready(&self) -> bool {
-        self.state == ReplyState::Ready
-    }
-}
-
-/// Azione della finestra sull'anteprima dell'ultima risposta.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReplyAction {
-    /// Copia il testo della risposta negli appunti.
-    Copy,
-    /// Porta la risposta nella sezione «Prima» come nuovo prompt.
-    UseAsNewDraft,
-}
-
-impl ReplyAction {
-    pub const ALL: [ReplyAction; 2] = [ReplyAction::Copy, ReplyAction::UseAsNewDraft];
-
-    /// Etichetta del pulsante nella finestra.
-    pub fn label(self) -> &'static str {
-        match self {
-            ReplyAction::Copy => i18n::tr("Copia"),
-            ReplyAction::UseAsNewDraft => i18n::tr("Usa come nuovo Prima"),
-        }
-    }
-
-    /// Vero se il pulsante è attivo per questa anteprima.
-    pub fn enabled(self, preview: &ReplyPreview) -> bool {
-        match self {
-            ReplyAction::Copy => preview.copy_text().is_some(),
-            ReplyAction::UseAsNewDraft => preview.use_as_new_draft().is_some(),
-        }
-    }
-}
-
-/// Anteprima pronta da mostrare: testo dell'ultima risposta e stato.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReplyPreview {
-    pub text: String,
-    pub state: ReplyState,
-}
-
-impl ReplyPreview {
-    pub fn from_facts(facts: &ReplyFacts) -> Self {
-        Self { text: facts.text.clone(), state: facts.state }
-    }
-
-    pub fn is_in_progress(&self) -> bool {
-        self.state == ReplyState::InProgress
-    }
-
-    pub fn is_ready(&self) -> bool {
-        self.state == ReplyState::Ready
-    }
-
-    /// Testo da copiare negli appunti: solo quando la risposta è pronta e non vuota.
-    pub fn copy_text(&self) -> Option<&str> {
-        (self.is_ready() && !self.text.trim().is_empty()).then_some(self.text.as_str())
-    }
-
-    /// Testo da mettere nella sezione «Prima» come nuovo prompt: solo quando pronta e non vuota.
-    pub fn use_as_new_draft(&self) -> Option<String> {
-        self.copy_text().map(str::to_string)
-    }
-}
-
-/// Anteprima dell'ultima risposta per l'agente di destinazione, se l'agente ha un lettore e i
-/// fatti ci sono; agente assente/senza lettore o nessun fatto → nessuna anteprima.
-pub fn preview(agent: Option<ReplyAgent>, facts: Option<&ReplyFacts>) -> Option<ReplyPreview> {
-    let agent = agent?;
-    if !agent.has_reply_reader() {
-        return None;
-    }
-    let facts = facts?;
-    Some(ReplyPreview::from_facts(facts))
 }
 
 /// Estrae l'ultima risposta testuale dalle righe JSONL del transcript di Claude Code e ne
@@ -329,10 +235,6 @@ mod tests {
         let f = e.facts().unwrap();
         assert_eq!(f.state, ReplyState::Ready);
         assert_eq!(f.text, "Fatto: ho corretto `split` e i test passano.");
-        let p = ReplyPreview::from_facts(&f);
-        assert!(p.is_ready());
-        assert_eq!(p.copy_text(), Some("Fatto: ho corretto `split` e i test passano."));
-        assert_eq!(p.use_as_new_draft().as_deref(), Some("Fatto: ho corretto `split` e i test passano."));
     }
 
     #[test]
@@ -348,12 +250,6 @@ mod tests {
             r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#,
         );
         assert_eq!(e.facts().unwrap().state, ReplyState::InProgress);
-        let p = ReplyPreview::from_facts(&e.facts().unwrap());
-        assert!(p.is_in_progress());
-        assert_eq!(p.copy_text(), None);
-        assert_eq!(p.use_as_new_draft(), None);
-        assert!(!ReplyAction::Copy.enabled(&p));
-        assert!(!ReplyAction::UseAsNewDraft.enabled(&p));
     }
 
     #[test]
@@ -427,29 +323,11 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_or_missing_agent_and_facts_give_no_preview() {
-        let facts = ReplyFacts { text: "ok".into(), state: ReplyState::Ready };
-        assert_eq!(preview(None, Some(&facts)), None, "agente assente");
-        assert_eq!(preview(Some(ReplyAgent::Other), Some(&facts)), None, "agente senza lettore");
-        assert_eq!(preview(Some(ReplyAgent::Codex), Some(&facts)), None, "Codex senza lettore in questa feature");
-        assert_eq!(preview(Some(ReplyAgent::Claude), None), None, "fatti mancanti");
-        assert_eq!(preview(Some(ReplyAgent::Claude), Some(&facts)), Some(ReplyPreview { text: "ok".into(), state: ReplyState::Ready }));
-    }
-
-    #[test]
-    fn actions_labels_and_replies() {
-        assert_eq!(ReplyState::InProgress.label(), "in corso");
-        assert_eq!(ReplyState::Ready.label(), "pronta");
-        assert_eq!(ReplyAction::Copy.label(), "Copia");
-        assert_eq!(ReplyAction::UseAsNewDraft.label(), "Usa come nuovo Prima");
-        let ready = ReplyPreview { text: "fatto".into(), state: ReplyState::Ready };
-        assert!(ReplyAction::Copy.enabled(&ready));
-        assert!(ReplyAction::UseAsNewDraft.enabled(&ready));
-        assert_eq!(ready.copy_text(), Some("fatto"));
-        assert_eq!(ready.use_as_new_draft().as_deref(), Some("fatto"));
-        let empty = ReplyPreview { text: "  ".into(), state: ReplyState::Ready };
-        assert_eq!(empty.copy_text(), None);
-        assert_eq!(empty.use_as_new_draft(), None);
+    fn supported_agents_have_a_reply_reader_others_do_not() {
+        assert!(ReplyAgent::Claude.has_reply_reader());
+        for agent in [ReplyAgent::Codex, ReplyAgent::OpenCode, ReplyAgent::Copilot, ReplyAgent::Other] {
+            assert!(!agent.has_reply_reader(), "agente senza lettore: {agent:?}");
+        }
     }
 
     #[test]

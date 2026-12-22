@@ -18,6 +18,7 @@ use crate::entity::prompt_cache::{self, CacheStatus, PassageFacts};
 use crate::entity::agent_env::Target;
 use crate::entity::i18n::{Lang, fill, lang, tr};
 use crate::entity::prompt::resolve::{self, MentionKind, Note, Reference};
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::session::{NewSessionNote, SessionFacts, expired_note_for_lang, note_for_lang};
 use std::ops::Range;
 
@@ -59,6 +60,7 @@ impl App {
             title: fill("Sessione nuova: {}", &[n.command]),
             message: n.text,
             severity: NoteSeverity::Suggestion,
+            family: Family::SessioneNuova,
             action: None,
             secondary_action: None,
             choices: Vec::new(),
@@ -71,14 +73,14 @@ impl App {
         self.prompt_microplan_session_changed();
         // `/clear` nel pane: la sessione nuova non eredita i termini (#171).
         if self.prompt_terms_sync() && self.explorer.prompt_snapshot().is_some() {
-            self.prompt_analyze_now();
+            self.prompt_analyze_data();
         }
         if self.explorer.prompt_snapshot().is_some()
             && (self.prompt_session_suggestion() != self.prompt.session.shown
                 || self.prompt_passage_facts() != self.prompt.session.passage
                 || self.prompt_lint_outdated())
         {
-            self.prompt_analyze_now();
+            self.prompt_analyze_data();
         }
         self.prompt_cache_refresh(true);
         // Modello, sessione e contesto della barra vengono dagli stessi dati.
@@ -134,7 +136,7 @@ impl App {
         self.prompt.session.cache_timer = None;
         // Alla scadenza cambia il suggerimento: si rifà l'analisi solo in quel caso.
         if self.explorer.prompt_snapshot().is_some() && self.prompt_session_suggestion() != self.prompt.session.shown {
-            self.prompt_analyze_now();
+            self.prompt_analyze_data();
         }
         self.prompt_cache_refresh(true);
     }
@@ -162,6 +164,7 @@ impl App {
                 &[&counts[0], &counts[1], &counts[2]],
             ),
             severity: NoteSeverity::Suggestion,
+            family: Family::NotaPassaggio,
             action: Some(tr("Copia").to_string()),
             secondary_action: None,
             choices: Vec::new(),

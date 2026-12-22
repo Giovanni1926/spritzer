@@ -28,6 +28,7 @@ use crate::entity::prompt::glossary::{
     is_clear_command, normalize,
 };
 use crate::entity::prompt::resolve::{Candidate, CandidateKind, Mention, MentionKind, Note, Reference};
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::secret::KnownSecrets;
 use crate::entity::prompt_glossary;
 use std::collections::{BTreeSet, HashMap};
@@ -146,9 +147,10 @@ pub(super) struct PromptTermsState {
     writer: Option<GlossaryWriter>,
 }
 
-/// Chiave della scelta: i nomi di codice come sono scritti, i termini a parole normalizzati.
+/// Chiave della scelta: il termine normalizzato come nell'indice, così la scelta vale anche
+/// riscritto con un altro articolo, al plurale o con maiuscole diverse.
 fn choice_key(mention: &str) -> String {
-    if mention.contains(' ') { normalize(mention) } else { mention.to_string() }
+    normalize(mention)
 }
 
 /// Un termine o una destinazione con un segreto noto non entrano nell'indice.
@@ -202,17 +204,144 @@ fn find_term(text: &str, term: &str, pasted: &[Range<usize>]) -> Option<Range<us
     None
 }
 
-/// Il gruppo nominale subito prima della parentesi che contiene `target` («termine (`x.rs`)»).
+/// Articoli e preposizioni semplici che cominciano un termine.
+fn is_term_article(word: &str) -> bool {
+    matches!(
+        word,
+        "il" | "lo" | "la" | "i" | "gli" | "le" | "l" | "un" | "uno" | "una" | "the" | "a" | "an"
+    )
+}
+
+/// Preposizioni che collegano le parole di un termine («pannello del consumo»).
+fn is_term_connector(word: &str) -> bool {
+    matches!(
+        word,
+        "di" | "del" | "dello" | "della" | "dei" | "degli" | "delle" | "d"
+            | "da" | "dal" | "dallo" | "dalla" | "dai" | "dagli" | "dalle"
+            | "a" | "al" | "allo" | "alla" | "ai" | "agli" | "alle"
+            | "in" | "nel" | "nello" | "nella" | "nei" | "negli" | "nelle"
+            | "con" | "col" | "coi" | "su" | "sul" | "sullo" | "sulla" | "sui" | "sugli" | "sulle"
+            | "per" | "tra" | "fra" | "of" | "on" | "for" | "with" | "to"
+    )
+}
+
+/// Verbi, avverbi e riempitivi che non fanno parte di un termine: prima della parentesi c'è
+/// spesso una richiesta («Guarda il contatore (…)», «Rispondi solo (…)»).
+fn is_term_boundary(word: &str) -> bool {
+    matches!(
+        word,
+        "guarda" | "vedi" | "controlla" | "sistema" | "correggi" | "modifica" | "apri"
+            | "leggi" | "mostra" | "scrivi" | "aggiungi" | "togli" | "rimuovi" | "rinomina"
+            | "cerca" | "trova" | "spiega" | "dimmi" | "rispondi" | "verifica" | "esegui"
+            | "crea" | "aggiorna" | "cambia" | "usa" | "metti" | "fai" | "aggiusta"
+            | "pulisci" | "ricorda" | "considera" | "vai" | "parla" | "solo" | "solamente"
+            | "soltanto" | "anche" | "poi" | "ora" | "qui" | "qua" | "adesso" | "subito"
+            | "bene" | "ok" | "okay" | "grazie" | "come" | "dove" | "quando" | "cosa" | "chi"
+            | "che" | "non" | "no" | "sì" | "si" | "ci" | "mi" | "ti" | "vi" | "e" | "ed"
+            | "o" | "od" | "ma" | "quindi" | "allora" | "così" | "questo" | "questa" | "questi"
+            | "queste" | "quello" | "quella" | "quelli" | "quelle" | "mio" | "mia" | "tuo"
+            | "tua" | "suo" | "sua" | "tutto" | "tutti" | "tutta" | "tutte" | "molto" | "poco"
+            | "più" | "può" | "puo" | "deve" | "devono" | "sono" | "sei" | "siamo" | "essere"
+            | "avere" | "ha" | "ho" | "hai" | "fanno" | "fa" | "fare" | "viene" | "vengono"
+            | "sta" | "stanno" | "look" | "at" | "read" | "check" | "fix" | "update" | "open"
+            | "see" | "show" | "add" | "remove" | "rename" | "search" | "find" | "explain"
+            | "reply" | "answer" | "verify" | "run" | "create" | "change" | "use" | "put"
+            | "make" | "please" | "only" | "just" | "now" | "then" | "also" | "thanks"
+            | "thank" | "you" | "this" | "that" | "these" | "those" | "it" | "is" | "are"
+            | "be" | "not" | "yes" | "and" | "or" | "from" | "by" | "what" | "where" | "when"
+            | "how" | "who" | "which" | "does" | "do" | "did" | "can" | "could" | "should"
+            | "would" | "will" | "must" | "have" | "has" | "had" | "i" | "we" | "they" | "he"
+            | "she" | "my" | "our" | "your" | "its" | "their" | "all" | "some" | "very" | "more"
+            | "less"
+    )
+}
+
+fn is_term_word(word: &str) -> bool {
+    word.chars().any(char::is_alphabetic)
+        && word.chars().count() >= 2
+        && !is_term_article(word)
+        && !is_term_connector(word)
+        && !is_term_boundary(word)
+}
+
+struct TermWord {
+    text: String,
+    lower: String,
+    start: usize,
+    end: usize,
+}
+
+fn term_words(segment: &str) -> Vec<TermWord> {
+    let mut words = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut end = 0;
+    for (i, c) in segment.char_indices().chain([(segment.len(), ' ')]) {
+        if c.is_alphanumeric() {
+            if start.is_none() {
+                start = Some(i);
+            }
+            end = i + c.len_utf8();
+        } else if let Some(s) = start.take() {
+            let text = &segment[s..end];
+            words.push(TermWord {
+                text: text.to_string(),
+                lower: text.to_lowercase(),
+                start: s,
+                end,
+            });
+        }
+    }
+    words
+}
+
+/// Il termine subito prima della parentesi che contiene `target`: un gruppo nominale
+/// («pannello del consumo (…)») o anche una parola sola («il contatore (…)»), ignorando verbi e
+/// riempitivi della richiesta («Guarda il contatore (…)» dà «contatore»). `None` se prima della
+/// parentesi non c'è un termine (per esempio «Rispondi solo (…)»).
 fn apposed_term(text: &str, target: &Range<usize>) -> Option<(String, Range<usize>)> {
-    let quoting = |c: char| c == ' ' || c == '`';
+    let quoting = |c: char| matches!(c, ' ' | '`' | '"' | '\'');
     if !text.get(target.end..)?.trim_start_matches(quoting).starts_with(')') {
         return None;
     }
     let before = text.get(..target.start)?.trim_end_matches(quoting).strip_suffix('(')?.trim_end();
-    let line = before.rsplit('\n').next()?;
-    let term = extract_terms(line).into_iter().rfind(|t| t.kind == glossary::TermKind::NounGroup)?;
-    let start = before.len().checked_sub(term.text.len())?;
-    (before.get(start..) == Some(term.text.as_str())).then(|| (term.text, start..before.len()))
+    // Solo l'ultima frase/segmento prima della parentesi: più termini o percorsi nello stesso
+    // prompt non si mescolano («… (a.rs) e il pannello del consumo (b.rs)»).
+    let seg_start = before
+        .char_indices()
+        .rev()
+        .find(|(_, c)| matches!(c, '\n' | '.' | '!' | '?' | ';' | ':' | ',' | ')' | '('))
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    let segment = &before[seg_start..];
+    let words = term_words(segment);
+    let last = words.last()?;
+    if !is_term_word(&last.lower) {
+        return None;
+    }
+    let mut start_idx = words.len() - 1;
+    let mut i = start_idx;
+    while i > 0 {
+        let prev = &words[i - 1];
+        if is_term_article(&prev.lower) {
+            break;
+        }
+        if is_term_connector(&prev.lower) {
+            if i >= 2 && is_term_word(&words[i - 2].lower) {
+                i -= 2;
+                start_idx = i;
+                continue;
+            }
+            break;
+        }
+        if !is_term_word(&prev.lower) || words.len() - (i - 1) > MAX_TERM_WORDS {
+            break;
+        }
+        i -= 1;
+        start_idx = i;
+    }
+    let start = seg_start + words[start_idx].start;
+    let end = seg_start + last.end;
+    let term: String = words[start_idx..].iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+    (!term.is_empty()).then_some((term, start..end))
 }
 
 fn elsewhere_note(range: Range<usize>, message: String) -> PromptNote {
@@ -221,6 +350,7 @@ fn elsewhere_note(range: Range<usize>, message: String) -> PromptNote {
         title: tr("Porta altrove").to_string(),
         message,
         severity: NoteSeverity::Warning,
+        family: Family::TermineAltrove,
         action: None,
         secondary_action: None,
         choices: Vec::new(),
@@ -427,15 +557,30 @@ impl PromptTermsState {
         };
         if !has_secret(secrets, [mention, destination.text()]) {
             self.glossary.choose(&key, mention, destination);
+            self.choices.insert((key, choice_key(mention)), (root.to_string(), c));
             if let Some(p) = pane {
                 self.sync_pane_file(p);
             }
         }
-        self.choices.insert((key, choice_key(mention)), (root.to_string(), c));
     }
 
     fn choice(&self, key: &str, mention: &str, root: &str) -> Option<&Candidate> {
         self.choices.get(&(key.to_string(), choice_key(mention))).filter(|(r, _)| r == root).map(|(_, c)| c)
+    }
+
+    /// Dimentica la scelta fatta in «Scegli» per `mention` nella sessione del pane, così la nota
+    /// riapre la scelta (usato da «Ripristina»).
+    pub(super) fn forget_choice(&mut self, pane: Option<PaneId>, mention: &str, root: &str) {
+        let key = self.key(pane);
+        let ck = (key.clone(), choice_key(mention));
+        if !self.choices.get(&ck).is_some_and(|(r, _)| r == root) {
+            return;
+        }
+        self.choices.remove(&ck);
+        self.glossary.forget_term(&key, mention);
+        if let Some(p) = pane {
+            self.sync_pane_file(p);
+        }
     }
 
     /// Prompt inviato: `/clear` svuota, altrimenti entrano i collegamenti dell'analisi.
@@ -510,7 +655,14 @@ impl PromptTermsState {
             self.pending.push((term, destination, state));
         }
 
-        let mut terms: Vec<String> = self.glossary.entries(key).map(|e| e.term.clone()).filter(|t| t.contains(' ')).collect();
+        // I termini confermati valgono anche a una parola sola (scelti in «Scegli»); i probabili
+        // entrano solo se sono gruppi nominali o etichette fra virgolette.
+        let mut terms: Vec<String> = self
+            .glossary
+            .entries(key)
+            .filter(|e| e.state == Confidence::Confirmed || e.term.contains(' '))
+            .map(|e| e.term.clone())
+            .collect();
         terms.dedup();
         // Le etichette fra virgolette di una sola parola valgono solo se citate fra virgolette.
         terms.extend(extract_terms(text).into_iter().filter(|t| t.kind == TermKind::Quoted).map(|t| t.text));
@@ -595,7 +747,7 @@ impl App {
     pub(super) fn prompt_terms_forget(&mut self, pane: PaneId) {
         self.prompt.terms.forget(pane);
         if self.explorer.prompt_snapshot().is_some() && self.prompt.destination == Some(pane) {
-            self.prompt_analyze_now();
+            self.prompt_analyze_data();
         }
     }
 
@@ -658,6 +810,12 @@ impl App {
         self.prompt.terms.choose(self.prompt.destination, mention, &root, c, &secrets);
     }
 
+    /// Dimentica la scelta fatta per `mention` nella sessione di destinazione.
+    pub(super) fn prompt_terms_forget_choice(&mut self, mention: &str) {
+        let root = self.prompt.refs.root().to_string();
+        self.prompt.terms.forget_choice(self.prompt.destination, mention, &root);
+    }
+
     /// Il prompt `text` è partito verso la destinazione.
     pub(super) fn prompt_terms_sent(&mut self, text: &str) {
         let Some(dest) = self.prompt.destination else { return };
@@ -692,23 +850,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("src")).unwrap();
         for f in files {
-            std::fs::write(dir.join(f), "x").unwrap();
+            let path = dir.join(f);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::write(path, "x").unwrap();
         }
         dir
     }
 
-    fn analyze(s: &mut PromptTermsState, root: &Path, text: &str) -> Found {
+    fn analyze_files(s: &mut PromptTermsState, root: &Path, text: &str, files: &[String]) -> Found {
         let mut out = Found::default();
         let key = s.key(Some(PANE));
         s.pending.clear();
         s.targets.clear();
-        let files: Vec<String> = ["src/usage.rs", "src/other.rs"].iter().filter(|f| root.join(f).exists()).map(|f| f.to_string()).collect();
         for m in resolve::extract(text).mentions.iter().filter(|m| m.kind == MentionKind::Path) {
-            let r = resolve::resolve_file(m, &files, "");
+            let r = resolve::resolve_file(m, files, "");
             s.resolved(&key, m, &r.references, &mut out);
         }
         s.apply(&key, &root.to_string_lossy(), text, &[], &mut out);
         out
+    }
+
+    fn analyze(s: &mut PromptTermsState, root: &Path, text: &str) -> Found {
+        let files: Vec<String> = ["src/usage.rs", "src/other.rs"].iter().filter(|f| root.join(f).exists()).map(|f| f.to_string()).collect();
+        analyze_files(s, root, text, &files)
     }
 
     fn send(s: &mut PromptTermsState, root: &Path, text: &str) {
@@ -812,13 +978,201 @@ mod tests {
         let r = find_term(text, "pannello del consumo", &[]).unwrap();
         assert_eq!(&text[r], "Pannelli del consumo");
         assert_eq!(find_term(text, "pannello del consumo", &[0..text.len()]), None);
-        assert_eq!(apposed_term("vedi la griglia (x.rs)", &(17..21)), None);
+        assert_eq!(
+            apposed_term("vedi la griglia (x.rs)", &(17..21)),
+            Some(("griglia".to_string(), 8..15))
+        );
+    }
+
+    #[test]
+    fn apposed_term_accepts_single_words_and_groups_but_not_commands() {
+        let text = "Guarda il contatore (src/boundary/system/usage.rs) e rispondi solo ok";
+        let start = text.find("src/").unwrap();
+        let target = start..(start + "src/boundary/system/usage.rs".len());
+        let (term, range) = apposed_term(text, &target).expect("termine accanto al percorso");
+        assert_eq!(term, "contatore");
+        assert_eq!(&text[range], "contatore");
+
+        // Gruppo nominale con articolo, anche su più termini/percorsi nello stesso prompt.
+        let text = "Guarda il contatore (src/a.rs) e il pannello del consumo (`src/b.rs`)";
+        let a = text.find("src/a.rs").unwrap();
+        assert_eq!(
+            apposed_term(text, &(a..a + "src/a.rs".len())).map(|(t, _)| t),
+            Some("contatore".to_string())
+        );
+        let b = text.find("src/b.rs").unwrap();
+        assert_eq!(
+            apposed_term(text, &(b..b + "src/b.rs".len())).map(|(t, _)| t),
+            Some("pannello del consumo".to_string())
+        );
+
+        // Inglese: articolo e aggettivo fanno parte del termine, il verbo iniziale no.
+        let text = "update the usage counter (`src/usage.rs`)";
+        let start = text.find("src/usage.rs").unwrap();
+        assert_eq!(
+            apposed_term(text, &(start..start + "src/usage.rs".len())).map(|(t, _)| t),
+            Some("usage counter".to_string())
+        );
+
+        // Verbi e riempitivi da soli non sono un termine.
+        let text = "Rispondi solo (x.rs)";
+        let start = text.find("x.rs").unwrap();
+        assert_eq!(apposed_term(text, &(start..start + 4)), None);
+        assert_eq!(apposed_term("ok (x.rs)", &(4..8)), None);
+    }
+
+    #[test]
+    fn apposed_term_teaches_the_named_word_and_not_the_command() {
+        let path = "src/boundary/system/usage.rs";
+        let root = workspace("contatore", &[path]);
+        let glossary_dir = root.join("glossary");
+        let mut s = PromptTermsState::default();
+        s.set_glossary_dir(Some(glossary_dir.clone()));
+        s.observe(PANE, Some(Some("sess-172".into())));
+
+        let text = "Guarda il contatore (src/boundary/system/usage.rs) e rispondi solo ok";
+        let files = vec![path.to_string()];
+        let out = analyze_files(&mut s, &root, text, &files);
+        assert!(out.references.is_empty());
+        s.sent(PANE, text, &KnownSecrets::new());
+        flush(&s);
+
+        let key = s.key(Some(PANE));
+        assert_eq!(s.hints(&key), [("contatore".to_string(), path.to_string())]);
+        let terms: Vec<String> = s.glossary.entries(&key).map(|e| e.term.clone()).collect();
+        assert_eq!(terms, ["contatore"], "niente «Guarda» né «Rispondi solo»");
+
+        let file = hook::glossary_file(&glossary_dir, "sess-172");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let parsed = prompt_glossary::Glossary::from_json(&text).expect("file dell'hook valido");
+        assert_eq!(parsed.terms.len(), 1);
+        assert_eq!(parsed.terms[0].term, "contatore");
+        assert_eq!(parsed.terms[0].status, prompt_glossary::Status::Confirmed);
+        assert_eq!(parsed.terms[0].destinations[0].target, path);
+
+        let hook_in = serde_json::json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "sess-172",
+            "prompt": "guarda il contatore e dimmi se è sbagliato"
+        });
+        let ctx = hook::prompt_context_in(&glossary_dir, &hook_in).expect("contesto dall'hook");
+        assert!(ctx.contains("contatore") && ctx.contains(path), "{ctx}");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     fn flush(s: &PromptTermsState) {
         if let Some(w) = &s.writer {
             w.flush();
         }
+    }
+
+    #[test]
+    fn a_choice_in_scegli_is_reused_for_variants_and_offered_in_completion() {
+        let root = workspace("scegli-varianti", &["src/usage.rs"]);
+        let root_str = root.to_string_lossy().to_string();
+        let mut s = PromptTermsState::default();
+        s.observe(PANE, Some(Some("a".into())));
+        s.choose(
+            Some(PANE),
+            "il pannello del consumo",
+            &root_str,
+            Candidate::file("src/usage.rs"),
+            &KnownSecrets::new(),
+        );
+        let key = s.key(Some(PANE));
+        // La scelta vale con articoli, maiuscole, plurale e preposizione articolata diversa.
+        for variant in [
+            "pannello del consumo",
+            "I Pannelli del Consumo",
+            "i pannelli dei consumi",
+        ] {
+            assert!(s.choice(&key, variant, &root_str).is_some(), "scelta persa per {variant}");
+        }
+        // Il termine confermato compare nel completamento del «Prima».
+        assert_eq!(
+            s.hints(&key),
+            [("pannello del consumo".to_string(), "src/usage.rs".to_string())]
+        );
+        assert_eq!(s.glossary.complete(&key, "pann")[0].term, "pannello del consumo");
+
+        // Riaperto al plurale non chiede di nuovo «Scegli»: entra nel «Dopo» da solo.
+        let out = analyze(&mut s, &root, "I pannelli dei consumi non si aggiornano");
+        assert!(
+            out.references
+                .iter()
+                .any(|r| *r == emit::Reference::code("pannelli dei consumi", "src/usage.rs")),
+            "riferimenti: {:?}",
+            out.references
+        );
+        assert!(out.notes.is_empty(), "nessuna nota «Scegli» ({} note)", out.notes.len());
+
+        // Anche un termine di una sola parola resta scelto e si completa (prima la chiave della
+        // scelta era grezza e per «le griglie» / «la griglia» non combaciava).
+        s.choose(
+            Some(PANE),
+            "la griglia",
+            &root_str,
+            Candidate::file("src/usage.rs"),
+            &KnownSecrets::new(),
+        );
+        assert!(s.choice(&key, "le griglie", &root_str).is_some());
+        assert_eq!(s.glossary.complete(&key, "gri")[0].term, "griglia");
+        let out = analyze(&mut s, &root, "le griglie non si aggiornano");
+        assert!(
+            out.references
+                .iter()
+                .any(|r| *r == emit::Reference::code("griglie", "src/usage.rs")),
+            "riferimenti: {:?}",
+            out.references
+        );
+        assert!(out.notes.is_empty(), "nessuna nota «Scegli» ({} note)", out.notes.len());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn clear_new_session_and_secrets_drop_choices_and_completion() {
+        let root = workspace("scegli-vita", &["src/usage.rs"]);
+        let root_str = root.to_string_lossy().to_string();
+        let mut s = PromptTermsState::default();
+        s.observe(PANE, Some(Some("sess-a".into())));
+        s.choose(
+            Some(PANE),
+            "la griglia",
+            &root_str,
+            Candidate::file("src/usage.rs"),
+            &KnownSecrets::new(),
+        );
+        let key = s.key(Some(PANE));
+        assert!(!s.hints(&key).is_empty());
+        assert!(!s.glossary.complete(&key, "gri").is_empty());
+
+        // `/clear` svuota scelta e completamento della sessione.
+        s.sent(PANE, "/clear", &KnownSecrets::new());
+        let key = s.key(Some(PANE));
+        assert!(s.hints(&key).is_empty());
+        assert!(s.choice(&key, "griglia", &root_str).is_none());
+        assert!(s.glossary.complete(&key, "gri").is_empty());
+
+        // Sessione nuova: niente termini ereditati.
+        s.observe(PANE, Some(Some("sess-b".into())));
+        let key = s.key(Some(PANE));
+        assert!(s.hints(&key).is_empty());
+        assert!(s.choice(&key, "griglia", &root_str).is_none());
+
+        // Un segreto noto non entra né nell'indice né fra le scelte da riusare.
+        let mut secrets = KnownSecrets::new();
+        secrets.push("TOKEN", "estate_2024_xyz");
+        s.choose(
+            Some(PANE),
+            "estate_2024_xyz",
+            &root_str,
+            Candidate::file("src/usage.rs"),
+            &secrets,
+        );
+        assert!(s.hints(&key).is_empty());
+        assert!(s.choice(&key, "estate_2024_xyz", &root_str).is_none());
+        assert!(s.glossary.complete(&key, "est").is_empty());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -930,6 +1284,53 @@ mod tests {
         assert!(file_c.is_file());
         s.clear_all_and_flush();
         assert!(!file_c.exists());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn slash_clear_in_pane_clears_probable_terms_and_hook_file() {
+        let root = workspace("hook-clear-pane", &["src/usage.rs", "src/other.rs"]);
+        let glossary_dir = root.join("glossary");
+        let root_str = root.to_string_lossy().to_string();
+        let mut s = PromptTermsState::default();
+        s.set_glossary_dir(Some(glossary_dir.clone()));
+        s.observe(PANE, Some(Some("sess-pane".into())));
+
+        // Un termine confermato (finisce nel file dell'hook) e uno probabile (resta in memoria).
+        s.choose(
+            Some(PANE),
+            "pannello del consumo",
+            &root_str,
+            Candidate::file("src/usage.rs"),
+            &KnownSecrets::new(),
+        );
+        s.pending.push(("griglia".into(), Destination::File("src/other.rs".into()), Confidence::Probable));
+        s.sent(PANE, "il pannello del consumo e la griglia", &KnownSecrets::new());
+        flush(&s);
+        let file = hook::glossary_file(&glossary_dir, "sess-pane");
+        assert!(file.is_file());
+        let key = s.key(Some(PANE));
+        assert_eq!(s.glossary.entries(&key).count(), 2);
+        assert!(s.hints(&key).iter().any(|(t, _)| t == "pannello del consumo"));
+
+        // `/clear` scritto direttamente nel pane: l'hook `UserPromptSubmit` rimuove il file
+        // dell'indice e manda `Clear` alla finestra, che dimentica anche i termini probabili.
+        let hook_event = serde_json::json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "sess-pane",
+            "prompt": " /clear "
+        });
+        assert_eq!(hook::signal("UserPromptSubmit", &hook_event), Some(crate::entity::term::prompt::Signal::Clear));
+        assert_eq!(hook::prompt_context_in(&glossary_dir, &hook_event), None);
+        assert!(!file.exists());
+        s.forget(PANE);
+        flush(&s);
+        let key = s.key(Some(PANE));
+        assert!(s.hints(&key).is_empty());
+        assert_eq!(s.glossary.entries(&key).count(), 0);
+        let after = analyze(&mut s, &root, "sistema la griglia e il pannello del consumo");
+        assert!(after.references.is_empty() && after.notes.is_empty(), "{:?}", after.notes.len());
 
         let _ = std::fs::remove_dir_all(root);
     }

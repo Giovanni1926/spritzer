@@ -1,6 +1,6 @@
 //! Riduzioni reversibili del materiale incollato, per tipo di blocco (I-03).
 //!
-//! Ogni modulo (`ansi`, `drain`, `trace`, `json`, `grid`, `secret`) trasforma il testo del suo
+//! Ogni modulo (`ansi`, `whitespace`, `drain`, `trace`, `json`, `grid`, `secret`) trasforma il testo del suo
 //! tipo e restituisce il testo ridotto più l'elenco delle trasformazioni reversibili
 //! ([`Change`]): annullando una voce, il frammento originale torna byte per byte.
 //!
@@ -13,19 +13,20 @@ pub mod grid;
 pub mod json;
 pub mod secret;
 pub mod trace;
+pub mod whitespace;
 
 /// Tipo di riduzione, per mostrare le voci e annullarle una alla volta.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// Sequenze di escape ANSI tolte da una riga.
     Ansi,
-    /// Numeri, id o percorsi mascherati in una riga di log.
-    DrainMask,
-    /// Righe uguali di un log raggruppate in `[xN] modello`.
+    /// Spazi e righe vuote che non portano dati tolti da log, JSON e griglie.
+    Whitespace,
+    /// Righe di un log che cambiano solo nei valori, raggruppate in `[xN] …`.
     DrainGroup,
     /// Frame di stack trace fuori dal workspace riassunti.
     Trace,
-    /// JSON ridotto alla forma con un esempio per array.
+    /// JSON ridotto alla forma con un esempio per forma degli elementi.
     Json,
     /// Griglia ridotta a intestazione, prime righe e conteggio.
     Grid,
@@ -38,7 +39,7 @@ impl Kind {
     pub fn id(self) -> &'static str {
         match self {
             Kind::Ansi => "ansi",
-            Kind::DrainMask => "drain-mask",
+            Kind::Whitespace => "whitespace",
             Kind::DrainGroup => "drain-group",
             Kind::Trace => "trace",
             Kind::Json => "json",
@@ -214,7 +215,7 @@ mod tests {
         assert!(after / before <= 0.25);
 
         // Le 38 righe ok sono diventate un solo modello.
-        assert_eq!(traced.text.matches("[x38] test <NOME> ... ok").count(), 1);
+        assert_eq!(traced.text.matches("[x38] test {38 valori diversi} ... ok").count(), 1);
         assert_eq!(traced.text.matches(" ... ok").count(), 1);
         // Restano intere FAILED, il panic con left/right e il riepilogo.
         assert!(traced.text.contains("test entity::sql::tests::split_plsql_units ... FAILED"));
@@ -269,9 +270,9 @@ mod tests {
             .collect();
         assert_eq!(restored_ok.matches("... ok").count(), 38);
         assert_eq!(restored_ok, original_ok);
-        // Le altre riduzioni restano (stack trace ridotto e mascheramento del conteggio).
+        // Le altre riduzioni restano (stack trace ridotto) e le righe uniche sono intere.
         assert!(restored.contains("frame del workspace:"));
         assert!(restored.contains("6 frame di std e core omessi"));
-        assert!(restored.contains("running <N> tests"));
+        assert!(restored.contains("running 39 tests"));
     }
 }

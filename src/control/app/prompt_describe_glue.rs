@@ -18,6 +18,7 @@ use crate::entity::prompt::describe::{HistoryEntry, Proposal, Provenance};
 use crate::entity::prompt::emit;
 use crate::entity::prompt::glossary::{TermKind, extract_terms, normalize};
 use crate::entity::prompt::resolve::{Candidate, CandidateKind};
+use crate::entity::prompt::review::Family;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -283,9 +284,10 @@ pub(super) fn apply_proposals(
             let c = candidates.into_iter().next().unwrap();
             let note = PromptNote {
                 range,
-                title: fill("Forse «{}»", &[&c.label()]),
+                title: tr("Nome non trovato").to_string(),
                 message: fill("«{}» potrebbe riferirsi a {} ({})", &[&mention, &c.label(), &origin_text]),
                 severity: NoteSeverity::Suggestion,
+                family: Family::FileProbabile,
                 action: Some(tr("Usa").to_string()),
                 secondary_action: None,
                 choices: Vec::new(),
@@ -295,12 +297,13 @@ pub(super) fn apply_proposals(
         } else {
             let note = PromptNote {
                 range,
-                title: tr("Scegli").to_string(),
+                title: tr("Quale file intendi?").to_string(),
                 message: fill(
                     "«{}» si trova in {} punti ({})",
                     &[&mention, &candidates.len().to_string(), &origin_text],
                 ),
                 severity: NoteSeverity::Suggestion,
+                family: Family::FileProbabile,
                 action: Some(tr("Scegli").to_string()),
                 secondary_action: None,
                 choices: candidates.iter().map(Candidate::label).collect(),
@@ -586,7 +589,7 @@ mod tests {
         assert!(out.references.is_empty());
         assert_eq!(out.notes.len(), 1);
         let (note, action) = &out.notes[0];
-        assert_eq!(note.title, "Forse «src/boundary/system/usage.rs»");
+        assert_eq!(note.title, "Nome non trovato");
         assert!(matches!(action, RefAction::Use(_, c) if c.label() == "src/boundary/system/usage.rs"));
     }
 

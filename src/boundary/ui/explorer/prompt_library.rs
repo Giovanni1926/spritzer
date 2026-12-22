@@ -4,6 +4,7 @@
 //! qui si disegna, si raccolgono tasti e click e si chiedono le operazioni con [`LibraryOp`].
 
 use super::editor::{Editor, KeyOut, TextDrag};
+use super::prompt_view::layout::clip_areas;
 use super::prompt_view::{PromptOut, pos_to_byte};
 use super::Explorer;
 use crate::boundary::platform::gfx::{Draw, hex};
@@ -12,14 +13,13 @@ use crate::boundary::ui::widgets::{self, FieldLook, Style};
 use crate::entity::console::Console;
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::Rect;
-use crate::entity::prompt::snippets::{self, SnippetLibrary};
+use crate::entity::prompt::snippets::SnippetLibrary;
 use crate::entity::style::glyph::Zone;
 use crate::entity::style::{self, tones};
-use crate::entity::text::buffer::{Kind as EditKind, vcol};
+use crate::entity::text::buffer::Kind as EditKind;
 use crate::entity::text::syntax::Lang as SyntaxLang;
 use crate::entity::theme::Theme;
 use std::collections::BTreeMap;
-use std::ops::Range;
 
 const PAD: f32 = 12.0;
 const HEAD_H: f32 = 28.0;
@@ -128,6 +128,21 @@ impl Default for LibraryView {
 impl LibraryView {
     pub(super) fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Apre la scheda «Libreria» (#204): se era chiusa chiede l'elenco del workspace.
+    pub(super) fn activate(&mut self) -> Option<PromptOut> {
+        self.focus = true;
+        if self.open {
+            return None;
+        }
+        self.open = true;
+        Some(PromptOut::Library(LibraryOp::Open))
+    }
+
+    /// Toglie il fuoco alla libreria senza chiuderla (es. vista temporanea aperta sopra).
+    pub(super) fn blur(&mut self) {
+        self.focus = false;
     }
 
     pub(super) fn has_focus(&self) -> bool {
@@ -662,6 +677,7 @@ impl LibraryView {
         }
         self.caret = caret;
         d.pop_clip();
+        clip_areas(&mut hits, 0, r);
         hits
     }
 }
@@ -750,37 +766,6 @@ fn form_buttons(d: &mut Draw, t: &Theme, x: f32, y: f32, ok: &str, hover: Option
         hits.push((hit, br));
         x += br.w + GAP;
     }
-}
-
-/// Evidenzia nel «Prima» i segnaposto ancora da compilare, fuori dal materiale incollato.
-pub(super) fn draw_unfilled(d: &mut Draw, t: &Theme, editor: &Editor, pasted: &[Range<usize>]) {
-    let g = editor.geo;
-    if g.line_h <= 0.0 || g.cw <= 0.0 || g.text.w <= 0.0 {
-        return;
-    }
-    let text = editor.buf.text();
-    if !text.contains("{{") {
-        return;
-    }
-    d.push_clip(g.text.x + g.gutter, g.text.y, (g.text.w - g.gutter).max(0.0), g.text.h);
-    for range in snippets::unfilled(&text) {
-        if pasted.iter().any(|p| p.start < range.end && range.start < p.end) {
-            continue;
-        }
-        let line = text[..range.start].matches('\n').count();
-        let start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
-        let Some(line_text) = editor.buf.lines.get(line) else { continue };
-        // Un segnaposto a cavallo di due righe si evidenzia sulla prima.
-        let (s, e) = ((range.start - start).min(line_text.len()), (range.end - start).min(line_text.len()));
-        let y = g.text.y + line as f32 * g.line_h - editor.scroll_y;
-        if y + g.line_h < g.text.y || y > g.text.y + g.text.h {
-            continue;
-        }
-        let x = g.text.x + g.gutter - editor.scroll_x + vcol(line_text, s) as f32 * g.cw;
-        let w = (vcol(line_text, e) - vcol(line_text, s)) as f32 * g.cw;
-        d.fill(x, y, w, g.line_h, hex(t.warn).with_alpha(0.22));
-    }
-    d.pop_clip();
 }
 
 /// Il testo da inserire fra `before` e `after`, andando a capo se sono attaccati ad altro testo.

@@ -284,9 +284,15 @@ impl Attachments {
 
     /// Copia in cui ogni contenuto incluso passa da `f` (oscuramento e riduzioni).
     pub fn map_content(&self, mut f: impl FnMut(&str) -> String) -> Self {
+        self.map_content_indexed(|_, content| f(content))
+    }
+
+    /// Come [`Self::map_content`], passando anche l'indice della voce (per la posizione delle
+    /// riduzioni nel «Dopo», #207).
+    pub fn map_content_indexed(&self, mut f: impl FnMut(usize, &str) -> String) -> Self {
         let mut out = self.clone();
-        for item in &mut out.items {
-            item.content = item.content.as_deref().map(&mut f);
+        for (i, item) in out.items.iter_mut().enumerate() {
+            item.content = item.content.as_deref().map(|content| f(i, content));
         }
         out
     }

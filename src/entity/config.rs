@@ -20,6 +20,8 @@ pub const DEFAULT_PASTE_PROPOSAL_LINES: usize = 20;
 pub const DEFAULT_MAX_PARALLEL_AGENTS: usize = 4;
 /// Contesto minimo (token) perché la finestra del prompt suggerisca una sessione nuova.
 pub const DEFAULT_PROMPT_NEW_SESSION_TOKENS: u64 = 100_000;
+/// Soglia predefinita sotto la quale il materiale incollato non perde dati (#214).
+pub const DEFAULT_PROMPT_REDUCE_MIN_TOKENS: u64 = 1_000;
 /// Allegati massimi predefiniti nella finestra del prompt.
 pub const DEFAULT_PROMPT_MAX_ATTACHMENTS: usize = 10;
 /// Tetto degli allegati impostabile dalla finestra del prompt.
@@ -83,12 +85,20 @@ pub struct Config {
     /// (#144). Predefinito 100.000.
     #[serde(default = "default_prompt_new_session_tokens")]
     pub prompt_new_session_tokens: u64,
+    /// Fino a quanti token (per blocco, dopo la compattazione) log, JSON e griglie incollati nella
+    /// finestra del prompt restano interi (#214). Predefinito 1.000; 0 riduce sempre.
+    #[serde(default = "default_prompt_reduce_min_tokens")]
+    pub prompt_reduce_min_tokens: u64,
     /// Allegati massimi ammessi nella finestra del prompt (#182). Predefinito 10.
     #[serde(default = "default_prompt_max_attachments")]
     pub prompt_max_attachments: usize,
     /// Controllo ortografico nel pannello della finestra del prompt (#191); di default attivo.
     #[serde(default = "yes")]
     pub prompt_spell_check: bool,
+    /// Il «Dopo» della finestra del prompt affiancato come terza colonna (#207). Vale da 1200
+    /// DIP; sotto quella larghezza torna una scheda senza perdere la scelta.
+    #[serde(default)]
+    pub prompt_after_pinned: bool,
     /// Barra del consumo (Claude Code / Codex) sopra la barra di stato.
     #[serde(default = "yes")]
     pub usage_bar: bool,
@@ -276,8 +286,10 @@ impl Default for Config {
             paste_proposal_lines: DEFAULT_PASTE_PROPOSAL_LINES,
             prompt_cache_timer: true,
             prompt_new_session_tokens: DEFAULT_PROMPT_NEW_SESSION_TOKENS,
+            prompt_reduce_min_tokens: DEFAULT_PROMPT_REDUCE_MIN_TOKENS,
             prompt_max_attachments: DEFAULT_PROMPT_MAX_ATTACHMENTS,
             prompt_spell_check: true,
+            prompt_after_pinned: false,
             usage_bar: true,
             update_check: true,
             hints: true,
@@ -319,6 +331,10 @@ fn default_language() -> String {
 
 fn default_prompt_new_session_tokens() -> u64 {
     DEFAULT_PROMPT_NEW_SESSION_TOKENS
+}
+
+fn default_prompt_reduce_min_tokens() -> u64 {
+    DEFAULT_PROMPT_REDUCE_MIN_TOKENS
 }
 
 fn default_max_parallel_agents() -> usize {
@@ -385,6 +401,13 @@ impl Config {
         changed
     }
 
+    /// Imposta la soglia minima delle riduzioni; true se è cambiato qualcosa.
+    pub fn set_prompt_reduce_min_tokens(&mut self, tokens: u64) -> bool {
+        let changed = self.prompt_reduce_min_tokens != tokens;
+        self.prompt_reduce_min_tokens = tokens;
+        changed
+    }
+
     /// Interruttore del timer della cache nella finestra del prompt; true se cambiato.
     pub fn set_prompt_cache_timer(&mut self, on: bool) -> bool {
         let changed = self.prompt_cache_timer != on;
@@ -426,6 +449,15 @@ impl Config {
         changed
     }
 
+    /// Imposta il numero massimo di agenti paralleli della divisione del lavoro
+    /// (`max_parallel_agents`), almeno 1; true se cambiato.
+    pub fn set_max_parallel_agents(&mut self, max: usize) -> bool {
+        let max = max.max(1);
+        let changed = self.max_parallel_agents != max;
+        self.max_parallel_agents = max;
+        changed
+    }
+
     /// Interruttore del controllo ortografico della finestra del prompt (aggiorna anche la
     /// chiave `spell_check` del controllo ortografico di `prompt::spell`); true se cambiato.
     pub fn set_prompt_spell_check(&mut self, on: bool) -> bool {
@@ -435,25 +467,39 @@ impl Config {
         changed
     }
 
+    /// Scelta di affiancare il «Dopo» come terza colonna (`prompt_after_pinned`); true se
+    /// cambiata.
+    pub fn set_prompt_after_pinned(&mut self, on: bool) -> bool {
+        let changed = self.prompt_after_pinned != on;
+        self.prompt_after_pinned = on;
+        changed
+    }
+
     /// «Ripristina predefiniti» delle sole impostazioni della finestra del prompt in
-    /// `config.toml`: soglie, timer della cache, proposta all'incolla, allegati e ortografia.
-    /// Gli altri valori (tema, lingua, shell, dizionario personale, …) restano. true se è
-    /// cambiato qualcosa.
+    /// `config.toml`: soglie, timer della cache, proposta all'incolla, allegati, ortografia e
+    /// agenti paralleli della divisione del lavoro. Gli altri valori (tema, lingua, shell,
+    /// dizionario personale, …) restano. true se è cambiato qualcosa.
     pub fn reset_prompt_defaults(&mut self) -> bool {
         let d = Self::default();
         let changed = self.paste_proposal != d.paste_proposal
             || self.paste_proposal_lines != d.paste_proposal_lines
             || self.prompt_cache_timer != d.prompt_cache_timer
             || self.prompt_new_session_tokens != d.prompt_new_session_tokens
+            || self.prompt_reduce_min_tokens != d.prompt_reduce_min_tokens
             || self.prompt_max_attachments != d.prompt_max_attachments
+            || self.max_parallel_agents != d.max_parallel_agents
             || self.prompt_spell_check != d.prompt_spell_check
+            || self.prompt_after_pinned != d.prompt_after_pinned
             || self.spell_check != d.spell_check;
         self.paste_proposal = d.paste_proposal;
         self.paste_proposal_lines = d.paste_proposal_lines;
         self.prompt_cache_timer = d.prompt_cache_timer;
         self.prompt_new_session_tokens = d.prompt_new_session_tokens;
+        self.prompt_reduce_min_tokens = d.prompt_reduce_min_tokens;
         self.prompt_max_attachments = d.prompt_max_attachments;
+        self.max_parallel_agents = d.max_parallel_agents;
         self.prompt_spell_check = d.prompt_spell_check;
+        self.prompt_after_pinned = d.prompt_after_pinned;
         self.spell_check = d.spell_check;
         changed
     }
@@ -872,6 +918,44 @@ mod tests {
     }
 
     #[test]
+    fn prompt_reduce_min_tokens_default_roundtrip_and_reset() {
+        assert_eq!(Config::default().prompt_reduce_min_tokens, 1_000);
+        assert_eq!(toml::from_str::<Config>("").unwrap().prompt_reduce_min_tokens, 1_000);
+        let parsed: Config = toml::from_str("prompt_reduce_min_tokens = 250\n").unwrap();
+        assert_eq!(parsed.prompt_reduce_min_tokens, 250);
+        assert!(toml::to_string_pretty(&parsed).unwrap().contains("prompt_reduce_min_tokens = 250"));
+        let mut c = Config::default();
+        assert!(!c.set_prompt_reduce_min_tokens(1_000));
+        assert!(c.set_prompt_reduce_min_tokens(0));
+        assert_eq!(c.prompt_reduce_min_tokens, 0);
+        assert!(c.reset_prompt_defaults());
+        assert_eq!(c.prompt_reduce_min_tokens, 1_000);
+    }
+
+    #[test]
+    fn prompt_after_pinned_is_saved_and_read_back() {
+        let c = Config::default();
+        assert!(!c.prompt_after_pinned);
+        // Assente dal file: spento; scritto a mano: rispettato e conservato.
+        assert!(!toml::from_str::<Config>("").unwrap().prompt_after_pinned);
+        let parsed: Config = toml::from_str("prompt_after_pinned = true\n").unwrap();
+        assert!(parsed.prompt_after_pinned);
+        let s = toml::to_string_pretty(&parsed).unwrap();
+        assert!(s.contains("prompt_after_pinned = true"), "{s}");
+        assert!(toml::from_str::<Config>(&s).unwrap().prompt_after_pinned);
+        // Il metodo riporta se è cambiato qualcosa.
+        let mut c = Config::default();
+        assert!(c.set_prompt_after_pinned(true));
+        assert!(!c.set_prompt_after_pinned(true));
+        assert!(c.set_prompt_after_pinned(false));
+        assert!(!c.prompt_after_pinned);
+        // Ripristino predefiniti: torna spento.
+        assert!(c.set_prompt_after_pinned(true));
+        assert!(c.reset_prompt_defaults());
+        assert!(!c.prompt_after_pinned);
+    }
+
+    #[test]
     fn prompt_window_setters_clamp_and_report_changes() {
         let mut c = Config::default();
         assert!(!c.set_prompt_new_session_tokens(100_000));
@@ -913,6 +997,14 @@ mod tests {
         let huge: Config = toml::from_str("prompt_max_attachments = 999\n").unwrap();
         assert_eq!(huge.effective_prompt_max_attachments(), PROMPT_MAX_ATTACHMENTS_LIMIT);
         assert_eq!(huge.prompt_max_attachments, 999, "il file letto non si modifica da solo");
+        // Agenti paralleli della divisione del lavoro: minimo 1.
+        assert!(!c.set_max_parallel_agents(DEFAULT_MAX_PARALLEL_AGENTS));
+        assert!(c.set_max_parallel_agents(2));
+        assert_eq!(c.parallel_agent_limit(), 2);
+        assert!(!c.set_max_parallel_agents(2));
+        assert!(c.set_max_parallel_agents(0));
+        assert_eq!(c.max_parallel_agents, 1);
+        assert_eq!(c.parallel_agent_limit(), 1);
     }
 
     #[test]
@@ -929,6 +1021,7 @@ mod tests {
         assert_eq!(initial.new_session_tokens, 100_000);
         assert_eq!(initial.paste_proposal_lines, 20);
         assert_eq!(initial.max_attachments, 10);
+        assert_eq!(initial.max_parallel_agents, 4);
         assert!(initial.cache_timer && initial.paste_proposal && initial.spell_check);
         assert_eq!((initial.max_cost_prompt, initial.max_cost_session), (None, None));
         assert!(initial.lint_rule_enabled("verbi_vaghi"));
@@ -938,6 +1031,7 @@ mod tests {
         assert!(c.set_prompt_cache_timer(false));
         assert!(c.set_paste_proposal_lines(30));
         assert!(c.set_prompt_max_attachments(3));
+        assert!(c.set_max_parallel_agents(2));
         assert!(c.set_prompt_spell_check(false));
         assert!(ws.set_prompt_lint_rule_disabled("verbi_vaghi", true));
         assert!(ws.set_prompt_max_cost_prompt(Some(0.75)));
@@ -948,6 +1042,7 @@ mod tests {
         assert!(!after.cache_timer && !after.spell_check);
         assert_eq!(after.paste_proposal_lines, 30);
         assert_eq!(after.max_attachments, 3);
+        assert_eq!(after.max_parallel_agents, 2);
         assert!(!after.lint_rule_enabled("verbi_vaghi"));
         assert!(after.lint_rule_enabled("enfasi"));
         assert_eq!(after.max_cost_prompt, Some(0.75));

@@ -15,6 +15,7 @@ use crate::entity::i18n::{Lang, fill_lang};
 use crate::entity::layout::PaneId;
 use crate::entity::prompt::fix;
 use crate::entity::prompt::lint::{self, RuleId};
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::task::{self, TaskKind};
 use crate::entity::prompt::verify::{self, ProjectFacts, Proposal, ShellCommand, Source};
 use crate::entity::term::pane::PaneCommand;
@@ -216,6 +217,7 @@ pub(super) fn refine(
             notes[note_idx].title = title.to_string();
             notes[note_idx].message = message;
             notes[note_idx].action = apply;
+            notes[note_idx].family = Family::VerificaAssente;
             actions[note_idx] = action;
             rules[rule_idx].title = title;
             return;
@@ -228,6 +230,7 @@ pub(super) fn refine(
         title: title.to_string(),
         message,
         severity,
+        family: Family::VerificaAssente,
         action: apply,
         secondary_action: None,
         choices: Vec::new(),
@@ -422,6 +425,7 @@ mod tests {
             found,
             &KnownSecrets::new(),
             &PromptValues::default(),
+            0,
         )
     }
 
@@ -444,14 +448,14 @@ mod tests {
         let idx = analysis
             .notes
             .iter()
-            .position(|n| n.title == "Verifica assente")
+            .position(|n| n.title == "Manca la verifica")
             .expect("nota Verifica assente");
         assert_eq!(analysis.notes[idx].action.as_deref(), Some("Applica"));
         assert!(analysis.notes[idx].message.contains("cargo test sql::"));
         assert!(matches!(actions[idx], NoteDo::Verify(ref c) if c == "cargo test sql::"));
         assert!(analysis.rules.iter().any(|r| r.rule == RuleId::VerificaAssente && r.range == analysis.notes[idx].range));
         // Una sola nota Verifica assente (nessun duplicato).
-        assert_eq!(analysis.notes.iter().filter(|n| n.title == "Verifica assente").count(), 1);
+        assert_eq!(analysis.notes.iter().filter(|n| n.title == "Manca la verifica").count(), 1);
 
         // Applica: aggiunge la frase di verifica al Prima e la rianalisi non mostra piu' la nota.
         let applied = apply_verify_proposal(text, match &actions[idx] { NoteDo::Verify(c) => c, _ => unreachable!() }, Lang::It);
@@ -461,7 +465,7 @@ mod tests {
         );
         assert_eq!(declared_verification(&applied, &[]).as_deref(), Some("cargo test sql::"));
         let (after_apply, _) = run_full(&applied, "C:\\proj\\spritzer", &panes, &facts, &ctx);
-        assert!(!after_apply.notes.iter().any(|n| n.title == "Verifica assente"));
+        assert!(!after_apply.notes.iter().any(|n| n.title == "Manca la verifica"));
     }
 
     #[test]
@@ -476,7 +480,7 @@ mod tests {
             pane(1, "C:\\proj\\spritzer", vec![cmd("cargo test", Some(0)), cmd("cargo check", None)], 1),
         ];
         let (analysis, actions) = run_full(text, "C:\\proj\\spritzer", &panes, &facts, &lint::Context::new());
-        let idx = analysis.notes.iter().position(|n| n.title == "Verifica assente").unwrap();
+        let idx = analysis.notes.iter().position(|n| n.title == "Manca la verifica").unwrap();
         assert_eq!(analysis.notes[idx].action.as_deref(), Some("Applica"));
         assert!(analysis.notes[idx].message.contains("cargo test"));
         assert!(matches!(actions[idx], NoteDo::Verify(ref c) if c == "cargo test"));
@@ -490,7 +494,7 @@ mod tests {
             ..Default::default()
         };
         let (a, actions) = run_full(text, "C:\\web", &[], &web, &lint::Context::new());
-        let idx = a.notes.iter().position(|n| n.title == "Verifica assente").unwrap();
+        let idx = a.notes.iter().position(|n| n.title == "Manca la verifica").unwrap();
         assert!(matches!(actions[idx], NoteDo::Verify(ref c) if c == "npm test"));
 
         // Senza `test` ripiega sullo script `check`.
@@ -523,7 +527,7 @@ mod tests {
         ] {
             let (a, _) = run_full(prompt, "C:\\proj", &panes, &facts, &lint::Context::new());
             assert!(
-                !a.notes.iter().any(|n| n.title == "Verifica assente" || n.title == "Missing verification"),
+                !a.notes.iter().any(|n| n.title == "Manca la verifica" || n.title == "Missing verification"),
                 "nota inattesa per {prompt:?}: {:?}",
                 a.notes
             );
@@ -535,12 +539,12 @@ mod tests {
             ..lint::Context::new()
         };
         let (a, _) = run_full("correggi split, non gestisce i blocchi PL/SQL", "C:\\proj", &panes, &facts, &muted);
-        assert!(!a.notes.iter().any(|n| n.title == "Verifica assente"));
+        assert!(!a.notes.iter().any(|n| n.title == "Manca la verifica"));
 
         // Risposta breve a una domanda dell'agente: nessuna nota.
         let short = lint::Context { answering_question: true, ..lint::Context::new() };
         let (a, _) = run_full("correggi quello", "C:\\proj", &panes, &facts, &short);
-        assert!(!a.notes.iter().any(|n| n.title == "Verifica assente"));
+        assert!(!a.notes.iter().any(|n| n.title == "Manca la verifica"));
     }
 
     #[test]

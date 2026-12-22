@@ -40,6 +40,8 @@ const MAX_PANEL_H: f32 = 680.0;
 pub enum PromptSetting {
     /// `prompt_new_session_tokens` in `config.toml`.
     NewSessionTokens,
+    /// `prompt_reduce_min_tokens` in `config.toml`.
+    ReduceMinTokens,
     /// `prompt_cache_timer` in `config.toml`.
     CacheTimer,
     /// `paste_proposal` in `config.toml`.
@@ -54,6 +56,8 @@ pub enum PromptSetting {
     MaxCostSession,
     /// `prompt_max_attachments` in `config.toml`.
     MaxAttachments,
+    /// `max_parallel_agents` in `config.toml` (divisione del lavoro, #168).
+    MaxParallelAgents,
     /// `prompt_spell_check` (e `spell_check`) in `config.toml`.
     SpellCheck,
     /// Parola ignorata dal controllo ortografico in questo workspace (`spell_ignored`).
@@ -177,6 +181,15 @@ fn build_rows(s: &PromptWindowSettings) -> Vec<Row> {
             help: "Sopra questa soglia, con file nuovi, suggerisce una sessione nuova",
         },
     });
+    section(&mut v, "Riduzioni");
+    v.push(Row {
+        kind: RowKind::Text {
+            label: "Soglia minima (token)",
+            key: PromptSetting::ReduceMinTokens,
+            placeholder: "",
+            help: "Fino a qui log, JSON e griglie restano interi; 0 riduce sempre",
+        },
+    });
     section(&mut v, "Cache");
     v.push(toggle(tr("Mostra la scadenza della cache").to_string(), PromptSetting::CacheTimer));
     section(&mut v, "Incolla lungo");
@@ -216,6 +229,15 @@ fn build_rows(s: &PromptWindowSettings) -> Vec<Row> {
             help: "Fra 1 e 50",
         },
     });
+    section(&mut v, "Divisione del lavoro");
+    v.push(Row {
+        kind: RowKind::Text {
+            label: "Agenti paralleli massimi",
+            key: PromptSetting::MaxParallelAgents,
+            placeholder: "",
+            help: "Minimo 1; predefinito 4",
+        },
+    });
     section(&mut v, "Ortografia");
     v.push(toggle(tr("Controllo ortografico nel «Prima»").to_string(), PromptSetting::SpellCheck));
     if s.spell_ignored.is_empty() {
@@ -233,6 +255,7 @@ fn build_rows(s: &PromptWindowSettings) -> Vec<Row> {
 fn value_of(s: &PromptWindowSettings, key: &PromptSetting) -> String {
     match key {
         PromptSetting::NewSessionTokens => s.new_session_tokens.to_string(),
+        PromptSetting::ReduceMinTokens => s.reduce_min_tokens.to_string(),
         PromptSetting::CacheTimer => bool_value(s.cache_timer),
         PromptSetting::PasteProposal => bool_value(s.paste_proposal),
         PromptSetting::PasteProposalLines => s.paste_proposal_lines.to_string(),
@@ -240,6 +263,7 @@ fn value_of(s: &PromptWindowSettings, key: &PromptSetting) -> String {
         PromptSetting::MaxCostPrompt => s.max_cost_prompt.map(|v| format_number(v, lang())).unwrap_or_default(),
         PromptSetting::MaxCostSession => s.max_cost_session.map(|v| format_number(v, lang())).unwrap_or_default(),
         PromptSetting::MaxAttachments => s.max_attachments.to_string(),
+        PromptSetting::MaxParallelAgents => s.max_parallel_agents.to_string(),
         PromptSetting::SpellCheck => bool_value(s.spell_check),
         PromptSetting::SpellIgnored(word) => bool_value(s.spell_word_ignored(word)),
     }
@@ -263,6 +287,7 @@ fn validate_value(key: &PromptSetting, raw: &str) -> Result<String, String> {
             let n = parse_count(raw)?;
             Ok(n.max(1).to_string())
         }
+        PromptSetting::ReduceMinTokens => Ok(parse_count(raw)?.to_string()),
         PromptSetting::PasteProposalLines => {
             let n = parse_count(raw)?;
             Ok(n.max(1).to_string())
@@ -270,6 +295,10 @@ fn validate_value(key: &PromptSetting, raw: &str) -> Result<String, String> {
         PromptSetting::MaxAttachments => {
             let n = parse_count(raw)?;
             Ok(n.clamp(1, PROMPT_MAX_ATTACHMENTS_LIMIT as u64).to_string())
+        }
+        PromptSetting::MaxParallelAgents => {
+            let n = parse_count(raw)?;
+            Ok(n.max(1).to_string())
         }
         PromptSetting::MaxCostPrompt | PromptSetting::MaxCostSession => {
             let v = parse_cost(raw)?;
@@ -318,7 +347,8 @@ fn reset_rect(panel: Rect) -> Rect {
     Rect::new(panel.x + PAD, panel.y + panel.h - FOOTER_H + (FOOTER_H - BTN_H) / 2.0, RESET_W, BTN_H)
 }
 
-fn intersect(a: Rect, b: Rect) -> Option<Rect> {
+/// La parte comune a due rettangoli, `None` se è vuota.
+pub(super) fn intersect(a: Rect, b: Rect) -> Option<Rect> {
     let x = a.x.max(b.x);
     let y = a.y.max(b.y);
     let right = (a.x + a.w).min(b.x + b.w);
@@ -873,9 +903,11 @@ mod tests {
         let mut config = Config::default();
         let mut ws = WorkspaceSettings::default();
         config.set_prompt_new_session_tokens(42_000);
+        config.set_prompt_reduce_min_tokens(250);
         config.set_prompt_cache_timer(false);
         config.set_paste_proposal_lines(15);
         config.set_prompt_max_attachments(7);
+        config.set_max_parallel_agents(3);
         config.set_prompt_spell_check(false);
         ws.set_prompt_lint_rule_disabled("verbi_vaghi", true);
         ws.set_prompt_max_cost_prompt(Some(0.75));
@@ -903,10 +935,12 @@ mod tests {
         let keys = field_keys_of(&rows);
         for key in [
             PromptSetting::NewSessionTokens,
+            PromptSetting::ReduceMinTokens,
             PromptSetting::CacheTimer,
             PromptSetting::PasteProposal,
             PromptSetting::PasteProposalLines,
             PromptSetting::MaxAttachments,
+            PromptSetting::MaxParallelAgents,
             PromptSetting::SpellCheck,
             PromptSetting::MaxCostPrompt,
             PromptSetting::MaxCostSession,
@@ -918,10 +952,12 @@ mod tests {
             assert!(keys.contains(&PromptSetting::LintRule(rule)), "manca {rule:?}");
         }
         assert_eq!(value_of(&s, &PromptSetting::NewSessionTokens), "42000");
+        assert_eq!(value_of(&s, &PromptSetting::ReduceMinTokens), "250");
         assert_eq!(value_of(&s, &PromptSetting::CacheTimer), "0");
         assert_eq!(value_of(&s, &PromptSetting::PasteProposal), "1");
         assert_eq!(value_of(&s, &PromptSetting::PasteProposalLines), "15");
         assert_eq!(value_of(&s, &PromptSetting::MaxAttachments), "7");
+        assert_eq!(value_of(&s, &PromptSetting::MaxParallelAgents), "3");
         assert_eq!(value_of(&s, &PromptSetting::SpellCheck), "0");
         assert_eq!(value_of(&s, &PromptSetting::LintRule(RuleId::VerbiVaghi)), "0");
         assert_eq!(value_of(&s, &PromptSetting::LintRule(RuleId::Enfasi)), "1");
@@ -936,7 +972,12 @@ mod tests {
         assert_eq!(validate_value(&PromptSetting::NewSessionTokens, "0"), Ok("1".into()));
         assert_eq!(validate_value(&PromptSetting::PasteProposalLines, " 8 "), Ok("8".into()));
         assert_eq!(validate_value(&PromptSetting::MaxAttachments, "999"), Ok("50".into()));
+        assert_eq!(validate_value(&PromptSetting::MaxParallelAgents, "0"), Ok("1".into()));
+        assert_eq!(validate_value(&PromptSetting::MaxParallelAgents, " 6 "), Ok("6".into()));
+        assert!(validate_value(&PromptSetting::MaxParallelAgents, "tre").is_err());
         assert!(validate_value(&PromptSetting::NewSessionTokens, "abc").is_err());
+        assert_eq!(validate_value(&PromptSetting::ReduceMinTokens, "0"), Ok("0".into()));
+        assert!(validate_value(&PromptSetting::ReduceMinTokens, "abc").is_err());
         assert_eq!(validate_value(&PromptSetting::MaxCostPrompt, "1,25"), Ok("1.25".into()));
         assert_eq!(validate_value(&PromptSetting::MaxCostPrompt, "  "), Ok(String::new()));
         assert!(validate_value(&PromptSetting::MaxCostSession, "-1").is_err());

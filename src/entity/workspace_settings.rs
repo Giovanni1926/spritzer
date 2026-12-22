@@ -198,6 +198,8 @@ fn spell_key(word: &str) -> String {
 pub struct PromptWindowSettings {
     /// Contesto minimo (token) per suggerire una sessione nuova (`prompt_new_session_tokens`).
     pub new_session_tokens: u64,
+    /// Soglia sotto la quale il materiale incollato resta intero (`prompt_reduce_min_tokens`).
+    pub reduce_min_tokens: u64,
     /// Mostra il tempo mancante alla scadenza della cache (`prompt_cache_timer`).
     pub cache_timer: bool,
     /// Proponi la finestra all'incolla lungo in un pane agente (`paste_proposal`).
@@ -206,6 +208,8 @@ pub struct PromptWindowSettings {
     pub paste_proposal_lines: usize,
     /// Allegati massimi ammessi nella finestra (`prompt_max_attachments`).
     pub max_attachments: usize,
+    /// Numero massimo di agenti paralleli della divisione del lavoro (`max_parallel_agents`).
+    pub max_parallel_agents: usize,
     /// Controllo ortografico attivo nel campo «Prima» (`prompt_spell_check` e `spell_check`).
     pub spell_check: bool,
     /// Regole del lint del prompt spente in questo workspace.
@@ -224,10 +228,12 @@ impl PromptWindowSettings {
     pub fn from_parts(config: &Config, workspace: &WorkspaceSettings) -> Self {
         Self {
             new_session_tokens: config.effective_prompt_new_session_tokens(),
+            reduce_min_tokens: config.prompt_reduce_min_tokens,
             cache_timer: config.prompt_cache_timer,
             paste_proposal: config.paste_proposal,
             paste_proposal_lines: config.effective_paste_proposal_lines(),
             max_attachments: config.effective_prompt_max_attachments(),
+            max_parallel_agents: config.parallel_agent_limit(),
             spell_check: config.prompt_spell_check && config.spell_check,
             lint_disabled: workspace.prompt_lint_disabled.clone(),
             max_cost_prompt: workspace.budget.prompt_limit(),

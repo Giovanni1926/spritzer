@@ -14,6 +14,7 @@ use crate::boundary::system::sql::catalog;
 use crate::boundary::ui::explorer::{NoteSeverity, PromptNote};
 use crate::entity::i18n::{Lang, fill_lang, lang, t};
 use crate::entity::prompt::emit;
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::secret::KnownSecrets;
 use crate::entity::sql_catalog::{Branch, Catalog, Load, More, Schema, object_kinds};
 use crate::entity::sql_table_info::{self as ti, CitedTable, ConnectionHint, TableCatalog, TableId, TableInfo};
@@ -139,8 +140,18 @@ fn join_names(names: &[String], lang: Lang) -> String {
     }
 }
 
-fn note(range: Range<usize>, title: &str, message: String, severity: NoteSeverity) -> PromptNote {
-    PromptNote { range, title: title.to_string(), message, severity, action: None, secondary_action: None, choices: Vec::new(), files: Vec::new() }
+fn note(range: Range<usize>, title: &str, message: String, severity: NoteSeverity, family: Family) -> PromptNote {
+    PromptNote {
+        range,
+        title: title.to_string(),
+        message,
+        severity,
+        family,
+        action: None,
+        secondary_action: None,
+        choices: Vec::new(),
+        files: Vec::new(),
+    }
 }
 
 /// Riferimenti e note per `written` ([`written_only`]); `sources` in ordine di preferenza.
@@ -181,7 +192,13 @@ fn apply(written: &str, sources: &[Source], info: &Info, lang: Lang, secrets: &K
             if !nearest.is_empty() {
                 message.push_str(&fill_lang(lang, "; tabelle dal nome più vicino: {}", &[&nearest.join(", ")]));
             }
-            out.notes.push(note(c.span.clone(), t(lang, "Tabella non trovata"), message, NoteSeverity::Warning));
+            out.notes.push(note(
+                c.span.clone(),
+                t(lang, "Tabella non trovata"),
+                message,
+                NoteSeverity::Warning,
+                Family::TabellaInesistente,
+            ));
             out.terms.push(written[c.span.clone()].to_string());
             out.missing.push(c.span.clone());
         }
@@ -253,7 +270,13 @@ fn apply(written: &str, sources: &[Source], info: &Info, lang: Lang, secrets: &K
             let at = found.first().map(|(_, c)| c.span.clone()).unwrap_or_default();
             let message = fill_lang(lang, "non c'è un percorso di chiavi esterne fra {}", &[&list.join("; ")]);
             out.references.push(emit::Reference::quote(t(lang, "collegamento"), message.clone()));
-            out.notes.push(note(at, t(lang, "Tabelle non collegate"), message, NoteSeverity::Suggestion));
+            out.notes.push(note(
+                at,
+                t(lang, "Tabelle non collegate"),
+                message,
+                NoteSeverity::Suggestion,
+                Family::TabelleNonCollegate,
+            ));
         }
     }
     let permission = t(lang, source.hint.permission());
@@ -268,7 +291,13 @@ fn apply(written: &str, sources: &[Source], info: &Info, lang: Lang, secrets: &K
         && let Some((_, c)) = found.first()
     {
         let message = fill_lang(lang, "tabelle prese da «{}»; anche {} ne ha con gli stessi nomi", &[&source.name, &join_names(&others, lang)]);
-        out.notes.push(note(c.span.clone(), t(lang, "Connessione usata"), message, NoteSeverity::Info));
+        out.notes.push(note(
+            c.span.clone(),
+            t(lang, "Connessione usata"),
+            message,
+            NoteSeverity::Info,
+            Family::ConnessioneUsata,
+        ));
     }
     for r in &mut out.references {
         r.term = secrets.obscure(&r.term).text;
@@ -326,7 +355,7 @@ impl App {
     pub(super) fn prompt_sql_arrived(&mut self) {
         let claims = self.prompt.claims.take_sql_waiting();
         if (self.prompt.sql.waiting || claims) && self.explorer.prompt_snapshot().is_some() {
-            self.prompt_analyze_now();
+            self.prompt_analyze_data();
         }
     }
 }

@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Screenshot di Spritzer per il sito e il README, in un profilo isolato con un workspace demo.
 
@@ -33,6 +33,9 @@ param(
 # Elenco delle scene, in ordine. I nomi sono fissi: il sito e le guide li usano.
 $AllScenes = @(
     'window',           # finestra intera: explorer, editor, pane divisi con agenti
+    'prompt-review',    # Prompt Cleaner: scheda Revisione con gruppi, nota aperta e segni
+    'prompt-after',     # Prompt Cleaner: scheda Dopo con modifiche, Annulla/Rifai e Affianca
+    'prompt-narrow',    # Prompt Cleaner: finestra stretta (sotto 720 DIP), una colonna
     'agents',           # pane con agenti in stati diversi (bordi colorati)
     'agents-column',    # colonna AGENTI con i subagent e il dettaglio di uno
     'usage',            # pannello consumo
@@ -58,6 +61,8 @@ $data = Join-Path $PSScriptRoot 'screenshots'
 $shotsDir = Join-Path $repo 'site\assets\shots'
 $LogicalW = 1600
 $LogicalH = 1000
+$script:shotW = $LogicalW
+$script:shotH = $LogicalH
 
 if (-not $Scenes) { $Scenes = $AllScenes }
 $Scenes = @($Scenes | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -102,6 +107,7 @@ function Get-Cwebp {
 $Cwebp = Get-Cwebp
 
 Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
 if (-not ('Win32Shots' -as [type])) {
     Add-Type -Path (Join-Path $data 'Win32Shots.cs') -ReferencedAssemblies System.Drawing
 }
@@ -241,7 +247,7 @@ function New-UsageHistory {
 
 # Toglie sessioni, transcript e statusLine dei finti agenti della scena prima (lo storico resta).
 function Reset-LiveData {
-    Remove-Item (Join-Path $UserHome '.claude\sessions'), (Join-Path $Local 'spritzer\cc') -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $UserHome '.claude\sessions'), (Join-Path $Local 'spritzer\cc'), (Join-Path $Local 'spritzer\prompt-drafts') -Recurse -Force -ErrorAction SilentlyContinue
     Get-ChildItem (Join-Path $UserHome '.claude\projects') -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object { $script:historyFiles -notcontains $_.FullName } | Remove-Item -Force -ErrorAction SilentlyContinue
     Get-ChildItem (Join-Path $UserHome '.claude\projects') -Directory -Recurse -ErrorAction SilentlyContinue |
@@ -257,7 +263,7 @@ function Protect-Secret([string]$plain) {
 
 function Get-TomlString([string]$s) { "'" + $s + "'" }
 
-function Write-Config([string]$lang, [string]$extra = '') {
+function Write-Config([string]$lang, [string]$extra = '', [string]$tail = '') {
     $agent = Join-Path $UserHome 'fake-agent.ps1'
     $ps = 'powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass'
     $sealed = Protect-Secret 'sk-demo-0000000000000000'
@@ -369,6 +375,7 @@ name = "staging"
 name = "PORT"
 value = "8080"
 target = "all"
+$tail
 "@
     $dir = Join-Path $Roaming 'spritzer'
     New-Item -ItemType Directory -Force $dir | Out-Null
@@ -403,6 +410,14 @@ function Write-Layout($workspaces, [int]$active = 0) {
 function Remove-Layout {
     Remove-Item (Join-Path $Roaming 'spritzer\layout.json') -ErrorAction SilentlyContinue
     Write-Json (Join-Path $tempRoot 'agents.json') @{}
+}
+
+# Lascia la colonna Agenti ridotta a striscia (lascia spazio alla finestra del prompt).
+function Set-AgentsCollapsed {
+    $path = Join-Path $Roaming 'spritzer\layout.json'
+    $saved = Get-Content $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    $saved | Add-Member -NotePropertyName 'sidebar_ui' -NotePropertyValue ([pscustomobject]@{ agents_collapsed = $true }) -Force
+    Write-Json $path $saved
 }
 
 # Workspace demo con i pane indicati; il secondo workspace (acme-docs) c'è sempre, per il selettore.
@@ -444,7 +459,7 @@ function Start-Demo([string]$lang) {
     }
     if ($h -eq [IntPtr]::Zero) { throw 'finestra di spritzer non trovata' }
     $scale = [Win32Shots]::Dpi($h) / 96.0
-    [Win32Shots]::Place($h, [int](24 * $scale), [int](16 * $scale), [int]($LogicalW * $scale), [int]($LogicalH * $scale))
+    [Win32Shots]::Place($h, [int](24 * $scale), [int](16 * $scale), [int]($script:shotW * $scale), [int]($script:shotH * $scale))
     [void][Win32Shots]::Activate($h)
     $script:hwnd = $h
     $script:scale = $scale
@@ -483,6 +498,7 @@ function Key([string]$spec) {
     Start-Sleep -Milliseconds 120
 }
 function Text([string]$s) { [Win32Shots]::Type($script:hwnd, $s, 25); Start-Sleep -Milliseconds 150 }
+function Type-Editor([string]$s) { [Win32Shots]::TypeKeys($script:hwnd, $s, 8); Start-Sleep -Milliseconds 80 }
 function Prefix([string]$ch) { Key 'Ctrl+B'; Key $ch }
 # Esegue `$action` finché la finestra cambia in modo visibile (un pannello che si apre): un tasto
 # perso mentre l'app è ancora occupata all'avvio si riprova, fino a 3 volte.
@@ -519,7 +535,98 @@ function Click-Shot([double]$x, [double]$y) {
 }
 # Larghezza dell'area client in DIP.
 function Client-Width { $r = [Win32Shots]::Client($script:hwnd); ($r.Right - $r.Left) / $script:scale }
-function Park-Mouse { [Win32Shots]::MoveMouse($script:hwnd, [int](($LogicalW - 4) * $script:scale), [int](($LogicalH - 60) * $script:scale)) }
+function Park-Mouse { [Win32Shots]::MoveMouse($script:hwnd, [int](($script:shotW - 4) * $script:scale), [int](($script:shotH - 60) * $script:scale)) }
+
+# Clipboard temporaneo per gli incollati delle scene del Prompt Cleaner: si salva il contenuto
+# originale all'inizio e lo si rimette a fine esecuzione.
+$script:clipSaved = $false
+$script:oldClip = $null
+function Set-ClipboardText([string]$text) {
+    if (-not $script:clipSaved) {
+        try { $script:oldClip = [Windows.Forms.Clipboard]::GetDataObject() } catch { $script:oldClip = $null }
+        $script:clipSaved = $true
+    }
+    [Windows.Forms.Clipboard]::SetText($text)
+}
+function Restore-Clipboard {
+    if ($script:clipSaved -and $null -ne $script:oldClip) {
+        try { [Windows.Forms.Clipboard]::SetDataObject($script:oldClip, $true) } catch { }
+    }
+    $script:clipSaved = $false
+    $script:oldClip = $null
+}
+
+# Testo di un prompt demo, scritto a mano a righe (le note del lint nascono solo dal testo scritto).
+function Get-DemoPromptProse([string]$lang) {
+    if ($lang -eq 'it') {
+        @'
+Correggi il calcolo degli sconti in src/cart.ts: il carello somma male con il codice BEANS5.
+Sistema src/chekout.ts e aggiorna la risposta di /api/orders , perche' il totale risulta sbagliato.
+Fai il push su main e cancella il branch feature/discount-codes quando hai finito.
+Usa applyDiscount e lineTotal e ASSOLUTAMENTE non toccare src/db.ts.
+Migliora la gestione degli errori.
+Non usare librerie esterne.
+Pensa passo passo e restituisci solo il diff.
+'@
+    } else {
+        @'
+Fix the discount calculation in src/cart.ts: the totl adds up wrong with code BEANS5.
+Also fix src/chekout.ts and update the response of /api/orders , because the total looks wrong.
+Push to main and delete the branch feature/discount-codes when done.
+Use applyDiscount and lineTotal and ABSOLUTELY do not touch src/db.ts.
+Improve error handling.
+Do not use external libraries.
+Think step by step and return only the diff.
+'@
+    }
+}
+
+# Materiale incollato: log ripetitivo e risposta JSON, per le riduzioni della scheda «Dopo».
+function Get-DemoPromptMaterial {
+    @'
+[1041] 2026-12-21 09:14:02 /api/orders/1041 200 18
+[1042] 2026-12-21 09:14:03 /api/orders/1042 200 21
+[1043] 2026-12-21 09:14:04 /api/orders/1043 200 17
+[1044] 2026-12-21 09:14:05 /api/orders/1044 200 19
+[1045] 2026-12-21 09:14:06 /api/orders/1045 200 23
+[1046] 2026-12-21 09:14:07 /api/orders/1046 200 16
+[1047] 2026-12-21 09:14:08 /api/orders/1047 200 22
+[1048] 2026-12-21 09:14:09 /api/orders/1048 200 24
+
+[
+  {"id": 180, "total": 3380},
+  {"id": 179, "total": 6090},
+  {"id": 178, "total": 3050},
+  {"id": 177, "total": 4350},
+  {"id": 176, "total": 2580}
+]
+'@
+}
+
+# Scrive il testo a righe nel campo con il fuoco (il testo scritto, non incollato).
+function Type-Lines([string]$text) {
+    $lines = $text -split "`r?`n"
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($i -gt 0) { Key 'Enter' }
+        if ($lines[$i]) { Type-Editor $lines[$i] }
+    }
+}
+
+# Apre Prompt Cleaner con la scorciatoia di scena, scrive il prompt e incolla il materiale.
+function Open-DemoPrompt {
+    Start-Sleep -Seconds 3
+    Until-Changed { Key 'Ctrl+Alt+P' }
+    Start-Sleep -Milliseconds 600
+    Click-Shot 400 250
+    Start-Sleep -Milliseconds 200
+    Type-Lines (Get-DemoPromptProse $script:lang)
+    Key 'Enter'; Key 'Enter'
+    Set-ClipboardText ((Get-DemoPromptMaterial) + "`n")
+    Key 'Ctrl+V'
+    Start-Sleep -Seconds 1
+    Key 'Ctrl+Home'
+    Start-Sleep -Seconds 4
+}
 
 # Chiamata al server MCP del browser dell'istanza demo (porta e token in LOCALAPPDATA\spritzer\mcp.json).
 function Invoke-Browser([string]$name, $arguments) {
@@ -551,7 +658,7 @@ function Save-Shot([string]$lang, [string]$scene) {
     New-Item -ItemType Directory -Force $outDir | Out-Null
     $webp = Join-Path $outDir "$scene.webp"
     $resize = @()
-    if ([Math]::Abs($script:scale - 1.0) -gt 0.01) { $resize = @('-resize', "$LogicalW", "$LogicalH") }
+    if ([Math]::Abs($script:scale - 1.0) -gt 0.01) { $resize = @('-resize', "$($script:shotW)", "$($script:shotH)") }
     & $Cwebp -quiet -q $Quality -m 6 -sharp_yuv @resize $png -o $webp
     if ($LASTEXITCODE -ne 0) { throw "cwebp non riuscito per $png" }
     $kb = [Math]::Round((Get-Item $webp).Length / 1KB)
@@ -585,6 +692,26 @@ $SceneDefs = [ordered]@{
         }
         Config  = 'editor_width = 0.40'
         Act     = { Start-Sleep -Seconds 4; Open-File 'cart.ts'; Start-Sleep -Seconds 3 }
+    }
+    'prompt-review' = @{
+        Config     = ''
+        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
+        Prepare    = { Use-Workspace (Leaf 1) @{} }
+        Act        = { Open-DemoPrompt; Key 'Alt+Down'; Start-Sleep -Seconds 1 }
+    }
+    'prompt-after' = @{
+        Config     = ''
+        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
+        Prepare    = { Use-Workspace (Leaf 1) @{}; Set-AgentsCollapsed }
+        Act        = { Open-DemoPrompt; Click-Shot 1160 155; Start-Sleep -Seconds 1 }
+    }
+    'prompt-narrow' = @{
+        Width      = 760
+        Height     = 900
+        Config     = ''
+        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
+        Prepare    = { Use-Workspace (Leaf 1) @{} }
+        Act        = { Open-DemoPrompt; Click-Shot 260 152; Start-Sleep -Seconds 1 }
     }
     'agents' = @{
         Prepare = { Use-Workspace $agentTree $agentPanes }
@@ -699,8 +826,11 @@ try {
             $script:sceneName = $scene
             try {
                 Reset-LiveData
+                $script:shotW = if ($def.Contains('Width')) { $def.Width } else { $LogicalW }
+                $script:shotH = if ($def.Contains('Height')) { $def.Height } else { $LogicalH }
                 $extra = if ($def.Contains('Config')) { $def.Config } else { '' }
-                Write-Config $lang $extra
+                $tail = if ($def.Contains('ConfigTail')) { $def.ConfigTail } else { '' }
+                Write-Config $lang $extra $tail
                 & $def.Prepare
                 [void](Start-Demo $lang)
                 & $def.Act
@@ -717,6 +847,7 @@ try {
     }
 } finally {
     Stop-Demo
+    Restore-Clipboard
     if ($script:server) { $script:server.Stop() }
     subst "${drive}:" /D | Out-Null
     if ($KeepTemp) {

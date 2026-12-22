@@ -117,6 +117,10 @@ static EN: &[(&str, &str)] = &[
     ("Raggio d'azione", "Blast radius"),
     ("Dimensione del compito", "Task size"),
     ("Divisione del lavoro", "Work split"),
+    ("Dividi in workspace…", "Split into workspaces…"),
+    ("Dividi il lavoro in workspace su worktree", "Split the work into workspaces on git worktrees"),
+    ("Agenti paralleli massimi", "Maximum parallel agents"),
+    ("Minimo 1; predefinito 4", "At least 1; default 4"),
     // Suggerimenti (src/control/app/hints_glue.rs).
     ("Lo stato di Claude non arriva. Clicca qui per controllare l'integrazione.", "Claude's status is not coming through. Click here to check the integration."),
     ("Guida", "Guide"),
@@ -2090,6 +2094,9 @@ static EN: &[(&str, &str)] = &[
     ("«{}» mostra un dialogo (permesso, domanda o approvazione del piano): rispondi e riprova.", "“{}” is showing a dialog (permission, question or plan approval): answer it and try again."),
     // Coda dei prompt per pane (src/entity/prompt/queue.rs, src/control/app/prompt_queue_glue.rs).
     ("Scegli", "Choose"),
+    ("Quale file intendi?", "Which file do you mean?"),
+    ("Nome non trovato", "Name not found"),
+    ("Manca la verifica", "Missing verification"),
     ("Usa", "Use"),
     ("«{}» si trova in {} punti", "“{}” is in {} places"),
     // Indice dei termini della sessione (src/control/app/prompt_terms_glue.rs).
@@ -2182,6 +2189,7 @@ static EN: &[(&str, &str)] = &[
     ("1 richiesta premium per il moltiplicatore del modello", "1 premium request times the model multiplier"),
     ("circa {} token di input", "about {} input tokens"),
     ("colori del terminale tolti", "terminal colors removed"),
+    ("spazi superflui tolti", "extra whitespace removed"),
     ("log raggruppato", "log grouped"),
     ("stack trace ridotto", "stack trace reduced"),
     ("JSON ridotto alla forma", "JSON reduced to its shape"),
@@ -2222,14 +2230,6 @@ static EN: &[(&str, &str)] = &[
     ("altre note: {}", "more notes: {}"),
     ("Rimuovi l'allegato", "Remove the attachment"),
     ("Chiudi le note", "Dismiss the notes"),
-    // Finestra del prompt: anteprima dell'ultima risposta dell'agente (src/entity/prompt/reply.rs).
-    ("in corso", "in progress"),
-    ("pronta", "ready"),
-    ("Usa come nuovo Prima", "Use as new Before"),
-    ("Ultima risposta", "Last reply"),
-    ("Copia l'ultima risposta dell'agente", "Copy the agent's last reply"),
-    ("Porta l'ultima risposta nel «Prima» come nuovo prompt", "Put the last reply into Before as a new prompt"),
-    ("risposta copiata", "reply copied"),
     // Finestra del prompt: libreria dei prompt riutilizzabili (#178).
     ("Libreria", "Library"),
     // Finestra del prompt: scheda «Statistiche» (#193).
@@ -2281,6 +2281,7 @@ static EN: &[(&str, &str)] = &[
     ("workspace cambiato: la libreria è stata ricaricata", "workspace changed: the library has been reloaded"),
     // Finestra del prompt: piano a micro-prompt con conferma (#187).
     ("Dividi in passi", "Split into steps"),
+    ("Altre azioni del prompt", "Other prompt actions"),
     ("Trasforma l'elenco numerato del «Dopo» in una sequenza di micro-prompt", "Turns the numbered list in “After” into a sequence of micro-prompts"),
     ("Il testo del passo è vuoto.", "The step text is empty."),
     ("Piano a passi ({})", "Step plan ({})"),
@@ -2380,6 +2381,7 @@ static EN: &[(&str, &str)] = &[
     // Finestra del prompt: controllo ortografico e grammaticale (#188).
     ("Parola sconosciuta", "Unknown word"),
     ("Ignora", "Ignore"),
+    ("Correggi tutte", "Fix all"),
     ("Aggiungi al dizionario", "Add to dictionary"),
     ("Doppie maiuscole", "Double capitals"),
     ("Spazio prima della punteggiatura", "Space before punctuation"),
@@ -2437,6 +2439,12 @@ static EN: &[(&str, &str)] = &[
         "Sopra questa soglia, con file nuovi, suggerisce una sessione nuova",
         "Above this threshold, with new files, suggests a new session",
     ),
+    ("Riduzioni", "Reductions"),
+    ("Soglia minima (token)", "Minimum size (tokens)"),
+    (
+        "Fino a qui log, JSON e griglie restano interi; 0 riduce sempre",
+        "Up to this size logs, JSON and grids stay whole; 0 always reduces",
+    ),
     ("Mostra la scadenza della cache", "Show cache expiry"),
     ("Incolla lungo", "Long paste"),
     ("Proponi la finestra per un incolla lungo", "Offer the window for long pastes"),
@@ -2458,6 +2466,40 @@ static EN: &[(&str, &str)] = &[
     ("Ripristina predefiniti", "Restore defaults"),
     ("Esc chiude", "Esc closes"),
     ("serve un numero non negativo o vuoto", "a non-negative number or empty is required"),
+    // Finestra del prompt: testo largo e pannello a schede (#204).
+    ("Scrivi", "Write"),
+    ("Revisione", "Review"),
+    ("{} da decidere", "{} to decide"),
+    ("Pronto", "Ready"),
+    ("Inserisci i consigli come checklist", "Insert suggestions as checklist"),
+    ("Quello che riceve l'agente", "What the agent receives"),
+    ("Le modifiche fatte da Spritzer si annullano una per una.", "Changes made by Spritzer can be undone one by one."),
+    ("Affianca", "Pin beside"),
+    ("Sgancia", "Unpin"),
+    ("Rifai", "Redo"),
+    ("Porta al blocco", "Go to block"),
+    ("Porta alla prima cosa da decidere", "Go to the first item to decide"),
+    ("Tutto pronto da inviare", "Everything is ready to send"),
+    ("Fissa il «Dopo» come terza colonna", "Pin “After” as a third column"),
+    ("Riporta il «Dopo» a scheda", "Unpin “After” back to a tab"),
+    // Finestra del prompt: scheda «Revisione» con una nota aperta alla volta (#206).
+    ("Da decidere", "To decide"),
+    ("Consigli", "Suggestions"),
+    ("Fatte e ignorate", "Done and ignored"),
+    ("{} cosa da decidere prima di inviare", "{} thing to decide before sending"),
+    ("{} cose da decidere prima di inviare", "{} things to decide before sending"),
+    ("Il resto sono consigli: puoi inviare anche così.", "The rest are suggestions: you can send it as is too."),
+    ("Pronto da inviare", "Ready to send"),
+    ("Resta {} consiglio, se vuoi.", "{} suggestion left, if you want."),
+    ("Restano {} consigli, se vuoi.", "{} suggestions left, if you want."),
+    ("Niente da sistemare.", "Nothing to fix."),
+    ("Mostra un altro", "Show one more"),
+    ("Mostra altri {}", "Show {} more"),
+    ("Ripristina", "Restore"),
+    ("Ripristina la nota", "Restore the note"),
+    ("Ignora la nota", "Ignore the note"),
+    ("Aggiunge al testo le note ancora aperte", "Adds the open notes to the text"),
+    ("(tolto)", "(removed)"),
 ];
 
 #[cfg(test)]

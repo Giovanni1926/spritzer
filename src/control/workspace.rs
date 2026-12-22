@@ -14,9 +14,19 @@ use crate::entity::geom::Color;
 use crate::entity::style::glyph::{self, Size, Zone};
 use crate::entity::subagent::{SubStatus, Subagent};
 
+/// Chiave effimera di un workspace per legare i pane ai comandi dei terminali (#163).
+fn new_tab_key() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    format!("ws-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
 /// Un workspace: una tab con il suo layout di pane e la sua cartella.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Tab {
+    /// Chiave stabile del workspace in questa sessione (non si salva: si rigenera al riavvio).
+    #[serde(skip_serializing, skip_deserializing, default = "new_tab_key")]
+    pub key: String,
     pub name: String,
     pub layout: Layout,
     /// Cartella del workspace: le nuove shell aperte con `+` partono da qui.
@@ -45,7 +55,7 @@ pub struct Tab {
 
 impl Tab {
     pub fn new(name: String, layout: Layout, cwd: String) -> Self {
-        Self { name, layout, cwd, worktree: None, parked: Vec::new(), deck: None, docs: Default::default(), settings: Default::default() }
+        Self { key: new_tab_key(), name, layout, cwd, worktree: None, parked: Vec::new(), deck: None, docs: Default::default(), settings: Default::default() }
     }
 
     /// Ricorda le tab dei documenti aperte (insieme vuoto = nessuna).

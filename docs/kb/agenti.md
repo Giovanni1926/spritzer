@@ -25,24 +25,33 @@ Con gli hook di Claude Code collegati, a ogni prompt scritto in un pane arriva a
 riga per ogni comando finito nei terminali del workspace dall'ultimo turno: pane, comando,
 codice di uscita e numero di righe, senza il contenuto dell'output. Se tra due prompt non è
 finito nessun comando, o se Spritzer non è aperto, non si aggiunge niente. Per leggere il
-contenuto l'agente chiede le ultime righe con lo strumento MCP `terminal_tail` del pane.
+contenuto l'agente chiede le ultime righe con lo strumento MCP `terminal_tail` del pane; lo
+strumento compare nella sessione dell'agente solo se il server MCP di Spritzer è registrato
+(`spritzer mcp install`, vedi [browser.md](browser.md#server-mcp)) e le sessioni avviate prima
+della registrazione non lo vedono. La riga di contesto arriva anche senza il server MCP.
 
 ## Hook di Claude Code
 
 - Gli hook si collegano e si tolgono da «Integrazioni» (riga «Hook» di Claude Code); il
   collegamento vale per le sessioni di Claude Code avviate da ora. Oltre allo stato dell'agente,
-  con gli hook collegati Spritzer ascolta anche le modifiche di file (`Edit`, `Write`) e i comandi
-  shell (`Bash`) prima che partano; ricollegare aggiorna gli eventi ascoltati.
+  con gli hook collegati Spritzer ascolta anche le modifiche di file (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) e i comandi
+  shell (`Bash` e `PowerShell`) prima che partano; ricollegare aggiorna gli eventi ascoltati.
 - Quando un prompt parte da Prompt Cleaner, Spritzer registra per quella sessione i
   controlli dichiarati nel prompt (in `%LOCALAPPDATA%\spritzer\controls\`, un file per sessione):
   la verifica («finché `cargo test` passa») e il perimetro («solo `src/…`»).
   - Allo `Stop` l'agente non si ferma se la verifica non è stata eseguita con uscita 0 dopo
-    l'ultima modifica di file (`Edit` o `Write`): riceve il motivo (non eseguita dopo l'ultima
-    modifica, oppure uscita con il codice N) e continua.
+    l'ultima modifica di file (`Edit`, `Write`, `MultiEdit` o `NotebookEdit`), con `Bash` o `PowerShell`: riceve il motivo (non
+    eseguita dopo l'ultima modifica, oppure uscita con il codice N) e continua.
+  - Conta solo il comando eseguito davvero: da solo o dopo `cd x &&`, `VAR=x`, `;` o un a capo,
+    anche seguito da `&& altro`. Citato in un argomento (`echo "cargo test"`) non conta.
+  - L'uscita deve essere quella della verifica: in una pipe (`cargo test 2>&1 | tail -n 40`),
+    seguita da `;`, `||`, `&` o da un altro comando a capo (`cargo test; echo fine`), oppure
+    lanciata in background, non vale, e l'agente riceve il motivo con l'invito a rilanciarla da
+    sola.
   - Dopo otto blocchi consecutivi dello `Stop` la verifica si lascia perdere e il nono `Stop`
     passa, così l'agente non resta in un giro a vuoto; la finestra segnala nella barra di stato
     che la verifica non è riuscita.
-  - Le modifiche (`Edit` e `Write`) fuori dal perimetro dichiarato nel prompt (es. «solo
+  - Le modifiche (`Edit`, `Write`, `MultiEdit` e `NotebookEdit`) fuori dal perimetro dichiarato nel prompt (es. «solo
     `src/entity/sql.rs`» o una cartella come `src/entity/`) vengono rifiutate con il motivo.
     Limite noto: le modifiche fatte con comandi shell non sono controllate dal perimetro.
   - Perimetro e verifica valgono anche con l'invio a più destinazioni e per i prompt in coda
@@ -59,7 +68,8 @@ contenuto l'agente chiede le ultime righe con lo strumento MCP `terminal_tail` d
   nell'indice della sessione (anche con articoli diversi o al plurale), Claude Code riceve anche
   il termine con la sua destinazione (file, simbolo, etichetta o tabella) in `additionalContext`; i
   termini solo probabili non vengono aggiunti. L'indice è per sessione, in
-  `%LOCALAPPDATA%\spritzer\glossary\<id-sessione>.json`, e si svuota con `/clear`, alla fine della
+  `%LOCALAPPDATA%\spritzer\glossary\<id-sessione>.json`, e si svuota con `/clear` (anche scritto
+  nel pane: l'hook cancella il file e la finestra dimentica i termini probabili), alla fine della
   sessione o chiudendo il pane o Spritzer. Se ci sono anche controlli della finestra o comandi dei
   terminali, i testi si aggiungono insieme in `additionalContext`.
 - Senza controlli per la sessione (nessun file, file di un'altra sessione o file non regolare)
@@ -174,13 +184,16 @@ sandbox.
 ## Avvisi prima delle build (hook di Claude Code)
 
 - Con gli hook di Claude Code collegati (`~/.claude/settings.json`), prima di `cargo build` e
-  `cargo run` l'agente riceve un avviso se l'eseguibile di destinazione è aperto (in esecuzione):
-  dice quale file è aperto e che la build fallirebbe con «Accesso negato» (os error 5). Il comando
-  non viene bloccato.
+  `cargo run` (anche `cargo b` e `cargo r`, con `Bash` o `PowerShell`) l'agente riceve un avviso
+  se l'eseguibile di destinazione è aperto (in esecuzione): dice quale file è aperto e che la
+  build fallirebbe con «Accesso negato» (os error 5). Il comando non viene bloccato.
+- `cargo test` (o `cargo t`) avvisa solo se riscrive l'eseguibile, cioè se il pacchetto ha test
+  d'integrazione (`tests/*.rs`) e il comando non si limita a `--lib`, `--bin`, `--bins`,
+  `--example`, `--examples` o `--doc`.
 - Vale per i progetti Rust: l'eseguibile si ricava da `CARGO_TARGET_DIR`, `--target-dir` o
   `target`, dal nome del pacchetto in `Cargo.toml` (o da `--bin`) e dal profilo (`--release`,
-  `-r`, `--profile`). `cargo check` e gli altri comandi che non scrivono l'eseguibile non danno
-  avvisi; con l'eseguibile chiuso non arriva nessun messaggio.
+  `-r`, `--profile`). `cargo check`, `cargo clippy` e gli altri comandi che non scrivono
+  l'eseguibile non danno avvisi; con l'eseguibile chiuso non arriva nessun messaggio.
 
 ## Materiale incollato (controlli)
 

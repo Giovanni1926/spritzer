@@ -18,7 +18,7 @@ use std::collections::HashSet;
 pub const RULE_ID: &str = "missing-verification";
 
 /// Titolo della nota in italiano (e' anche la chiave del dizionario i18n).
-pub const TITLE_IT: &str = "Verifica assente";
+pub const TITLE_IT: &str = "Manca la verifica";
 
 /// Titolo della nota in inglese.
 pub const TITLE_EN: &str = "Missing verification";
@@ -1005,7 +1005,7 @@ cargo test --all-targets
 
     #[test]
     fn apply_sentence_and_title() {
-        assert_eq!(note_title(Lang::It), "Verifica assente");
+        assert_eq!(note_title(Lang::It), "Manca la verifica");
         assert_eq!(note_title(Lang::En), "Missing verification");
         assert_eq!(
             apply_sentence("cargo test sql::", Lang::It),

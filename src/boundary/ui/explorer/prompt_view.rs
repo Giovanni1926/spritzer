@@ -1,12 +1,12 @@
-//! Vista della finestra del prompt (#137): due sezioni affiancate, «Prima» (l'editor, con le
-//! note sottolineate) e «Dopo» (in sola lettura), i pesi in token, l'elenco di note e
-//! trasformazioni con i loro pulsanti e la barra delle azioni (destinazione, invio, copia).
-//! I dati dell'analisi arrivano dal control (`src/control/app/prompt_glue.rs`): qui si disegna,
-//! si registrano i rettangoli dei click e si tiene lo stato di presentazione (intervalli
-//! incollati, scorrimento dell'elenco, testo del «Dopo»). La logica pura è in fondo al file con
-//! i suoi test.
+//! Vista della finestra del prompt (#137, #204): testo largo a sinistra (58%) e pannello a
+//! schede a destra (Revisione, Dopo, Libreria) fra 330 e 520 DIP; sotto 720 DIP una colonna
+//! sola con la scheda «Scrivi»; da 1200 DIP il «Dopo» si affianca come terza colonna. In cima
+//! una barra da 34 DIP (destinazione, cache, file collegato, ingranaggio), in fondo la barra
+//! delle azioni da 44 DIP. I dati dell'analisi arrivano dal control: qui si disegna, si
+//! registrano i rettangoli dei click e si tiene lo stato di presentazione (schede, intervalli
+//! incollati, scorrimento, testo del «Dopo»). La logica pura è nei moduli figli `layout`,
+//! `actions`, `tabs`, `review_panel`, `keys` e `marks`, con i loro test.
 
-use super::Explorer;
 use super::editor::{Editor, TextDrag, clipboard_set};
 use super::prompt_attach::AttachView;
 use super::prompt_card::Card;
@@ -20,33 +20,30 @@ use super::prompt_stats::{StatsAction, StatsHit, StatsPanel};
 use super::prompt_settings::{PromptSettingsView, SettingsOp};
 use crate::control::app::copy_provenance::{self as provenance, Origin};
 use crate::boundary::platform::gfx::{Draw, hex};
-use crate::boundary::ui::widgets::{self, Style};
-use crate::entity::i18n::{Lang, fill, lang, tr};
+use crate::entity::i18n::{Lang, tr};
 use crate::entity::layout::{PaneId, Rect};
 use crate::entity::prompt::lint::RuleId;
 use crate::entity::prompt::preview::CodeSpot;
-use crate::entity::prompt::reply::{ReplyAction, ReplyPreview};
-use crate::entity::style::glyph::{self, Size, Zone};
-use crate::entity::style::{self, tones};
-use crate::entity::text::buffer::{Pos, vcol};
+use crate::entity::prompt::review::{self, Family, Group};
+use crate::entity::style::tones;
+use crate::entity::text::buffer::Pos;
 use crate::entity::text::syntax::Lang as SyntaxLang;
 use crate::entity::theme::Theme;
 use std::ops::Range;
 
+pub(super) mod layout;
+mod actions;
+mod after_panel;
 mod keys;
+mod tabs;
+mod marks;
+mod review_panel;
+
+pub use actions::HeaderAction;
+use layout::Tab;
+use review_panel::{PanelGroup, ReviewPanel};
 
 const PAD: f32 = 12.0;
-const TOP_H: f32 = 28.0;
-const FOOTER_H: f32 = 38.0;
-const ROW_H: f32 = 28.0;
-const BTN_H: f32 = 26.0;
-const LIST_TOOLBAR_H: f32 = 30.0;
-const DIVIDER_W: f32 = 1.0;
-/// Anteprima dell'ultima risposta dell'agente (#185): altezza, soglia e righe del testo.
-const REPLY_H: f32 = 132.0;
-const REPLY_KEEP: f32 = 170.0;
-const REPLY_HEAD_H: f32 = 28.0;
-const REPLY_LINE_H: f32 = 18.0;
 /// Id di una trasformazione che non si annulla (segreti noti): la riga non ha pulsante.
 pub const FIXED_TRANSFORM: usize = usize::MAX;
 
@@ -68,27 +65,49 @@ impl NoteSeverity {
     }
 }
 
-/// Stato della casella «fatto/ignorato» di una nota del lint (#190).
+/// Stato di una nota rispetto a «Ignora» / «Ripristina» (#190, #208).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NoteCheck {
-    /// La nota non è del lint e non ha la casella.
+    /// Nota aperta (anche note senza stato esplicito, trattate come aperte).
     #[default]
     None,
-    /// Nota del lint ancora da rivedere.
+    /// Nota ancora da rivedere.
     Unchecked,
-    /// Nota del lint segnata come fatta o ignorata: resta in grigio fuori dal conteggio.
+    /// Nota ignorata: perde il segno, esce dal conteggio e sta in «Fatte e ignorate».
     Checked,
+    /// Nota applicata (correzione o scelta): sta in «Fatte e ignorate» con «Ripristina».
+    Applied,
 }
 
 impl NoteCheck {
-    /// La nota ha la casella «fatto/ignorato».
-    pub fn is_checkable(self) -> bool {
-        !matches!(self, NoteCheck::None)
+    /// La nota è ignorata dall'utente.
+    pub fn is_ignored(self) -> bool {
+        matches!(self, NoteCheck::Checked)
     }
 
-    /// La casella è spuntata.
+    /// La nota è stata applicata (correzione o scelta).
+    pub fn is_applied(self) -> bool {
+        matches!(self, NoteCheck::Applied)
+    }
+
+    /// La nota è chiusa in «Fatte e ignorate» (ignorata o applicata).
+    pub fn is_done(self) -> bool {
+        matches!(self, NoteCheck::Checked | NoteCheck::Applied)
+    }
+
+    /// La nota è ancora aperta.
+    pub fn is_open(self) -> bool {
+        !self.is_done()
+    }
+
+    /// Ogni nota ha «Ignora» (o «Ripristina»).
+    pub fn is_checkable(self) -> bool {
+        true
+    }
+
+    /// Alias storico di [`is_done`](Self::is_done).
     pub fn is_checked(self) -> bool {
-        matches!(self, NoteCheck::Checked)
+        self.is_done()
     }
 }
 
@@ -99,6 +118,8 @@ pub struct PromptNote {
     pub title: String,
     pub message: String,
     pub severity: NoteSeverity,
+    /// Famiglia stabile scelta da chi produce la nota (#202): da qui gruppo e priorità.
+    pub family: Family,
     /// Etichetta del pulsante nella riga dell'elenco (es. «Applica», «Scegli…»).
     pub action: Option<String>,
     /// Secondo pulsante accanto al primo nella riga dell'elenco e nella scheda (es. «Aggiungi
@@ -111,6 +132,18 @@ pub struct PromptNote {
     pub files: Vec<Option<FileLink>>,
 }
 
+impl PromptNote {
+    /// Metadati per il riordino e la presentazione delle note (`entity::prompt::review`).
+    pub fn review_meta(&self) -> review::Meta {
+        let severity = match self.severity {
+            NoteSeverity::Info => review::Severity::Info,
+            NoteSeverity::Suggestion => review::Severity::Suggestion,
+            NoteSeverity::Warning => review::Severity::Warning,
+        };
+        review::Meta::new(self.family, severity, self.range.clone())
+    }
+}
+
 /// Collegamento a un file citato: l'etichetta si mostra (e si oscura), il punto serve ad aprirlo.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileLink {
@@ -118,7 +151,7 @@ pub struct FileLink {
     pub spot: CodeSpot,
 }
 
-/// Una trasformazione applicata al «Dopo»: si può annullare e l'elenco la ricorda.
+/// Una trasformazione applicata al «Dopo»: si può annullare e rifare, e la scheda la ricorda.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PromptTransform {
     /// Identificativo stabile per il control (annullamento e rianalisi).
@@ -126,8 +159,11 @@ pub struct PromptTransform {
     pub label: String,
     /// Risparmio indicato a destra (es. -87 per «log -87%»).
     pub saving_pct: Option<i32>,
-    /// Annullata dall'utente: la riga resta con il segno spento, senza pulsante.
+    /// Annullata dall'utente: la riga resta in grigio con «Rifai».
     pub undone: bool,
+    /// Posizione del blocco ridotto nel testo «Dopo» (byte): il click sulla modifica porta lì,
+    /// e il blocco prende riga verticale e nome. `None` se non individuabile.
+    pub block: Option<Range<usize>>,
 }
 
 /// Esito dell'analisi del testo mostrata dalla finestra.
@@ -146,30 +182,57 @@ pub struct PromptAnalysis {
     pub cost: Option<String>,
     /// Note di `notes` che vengono dal lint: la loro scheda offre «Spegni regola».
     pub rules: Vec<LintRef>,
-    /// Stato della casella «fatto/ignorato» di ogni nota di `notes`, nello stesso ordine;
-    /// `NoteCheck::None` per le note che non vengono dal lint (#190).
+    /// Stato di «Ignora» / «Ripristina» di ogni nota di `notes`, nello stesso ordine (#190, #208).
     pub checks: Vec<NoteCheck>,
 }
 
 impl PromptAnalysis {
-    /// Stato della casella della nota `i`; `None` se la nota non ha una casella.
+    /// Stato della nota `i`; una nota senza stato esplicito è aperta.
     pub fn note_check(&self, i: usize) -> NoteCheck {
         self.checks.get(i).copied().unwrap_or_default()
     }
 
-    /// La nota `i` è del lint e ha la casella «fatto/ignorato».
+    /// Ogni nota ha «Ignora» (o «Ripristina»).
     pub fn has_checks(&self) -> bool {
-        self.checks.iter().any(|c| c.is_checkable())
+        !self.notes.is_empty()
     }
 
-    /// Note del lint non ancora spuntate: le spuntate restano visibili ma fuori dal conteggio.
+    /// Note ancora aperte (non ignorate e non applicate).
     pub fn remaining_checks(&self) -> usize {
-        self.checks.iter().filter(|c| **c == NoteCheck::Unchecked).count()
+        (0..self.notes.len()).filter(|&i| self.note_check(i).is_open()).count()
     }
 
-    /// Note del lint segnate come fatte o ignorate.
+    /// Note chiuse in «Fatte e ignorate» (ignorate o applicate).
     pub fn checked_checks(&self) -> usize {
-        self.checks.iter().filter(|c| c.is_checked()).count()
+        (0..self.notes.len()).filter(|&i| self.note_check(i).is_done()).count()
+    }
+
+    /// Cose da decidere ancora aperte (gruppo «Da decidere» escluso ciò che è già chiuso).
+    pub fn decide_count(&self) -> usize {
+        self.notes
+            .iter()
+            .enumerate()
+            .filter(|(i, n)| n.review_meta().group() == Group::Decide && !self.note_check(*i).is_done())
+            .count()
+    }
+
+    /// Indice della prima cosa da decidere ancora aperta, nell'ordine del pannello.
+    pub fn first_decide(&self) -> Option<usize> {
+        self.notes
+            .iter()
+            .enumerate()
+            .find(|(i, n)| n.review_meta().group() == Group::Decide && !self.note_check(*i).is_done())
+            .map(|(i, _)| i)
+    }
+
+    /// Risparmio in percentuale dei token del «Dopo» rispetto al «Prima», arrotondato.
+    pub fn saving_pct(&self) -> Option<i32> {
+        let (before, after) = (self.tokens_before, self.tokens_after);
+        if before == 0 || after >= before {
+            return None;
+        }
+        let pct = (((before - after) as u128 * 100 + before as u128 / 2) / before as u128) as i32;
+        (pct > 0).then_some(pct)
     }
 }
 
@@ -193,10 +256,19 @@ pub enum PromptOut {
     ChooseDestination(f32, f32),
     /// «Annulla» sulla trasformazione `id`: rianalizzare senza di essa.
     UndoTransform(usize),
+    /// «Rifai» sulla trasformazione annullata `id`: rianalizzare con essa di nuovo.
+    RedoTransform(usize),
+    /// «Affianca»/«Sgancia»: ricordare in `config.toml` il «Dopo» come terza colonna.
+    AfterPinned(bool),
     /// Pulsante di una nota (indice in [`PromptAnalysis::notes`]) e angolo per un menu, in DIP.
     NoteAction(usize, f32, f32),
     /// Secondo pulsante di una nota, con la parola da aggiungere al dizionario.
     SpellAdd(String),
+    /// Forma proposta `.1` ([`PromptNote::choices`]) per le note ortografiche `.0` della riga:
+    /// applica la scelta a tutte le occorrenze ripetute della stessa parola.
+    SpellFix { notes: Vec<usize>, choice: usize },
+    /// «Correggi tutte» nel titolo del gruppo «Ortografia»: prima forma a ogni parola che ne ha.
+    SpellFixAll,
     /// «Usa» sul candidato `.1` ([`PromptNote::choices`]) della nota `.0`, dalla scheda sul testo.
     NoteChoice(usize, usize),
     /// «Scarta bozza».
@@ -211,9 +283,14 @@ pub enum PromptOut {
     CloseFile,
     /// «Spegni regola» sulla scheda di una nota del lint.
     MuteRule(RuleId),
-    /// Casella «fatto/ignorato» della nota `i` (indice in [`PromptAnalysis::notes`]).
+    /// Menu «⋯» della nota aperta `i`, ancorato in (x, y) DIP: «Spegni regola» e, per
+    /// l'ortografia, «Aggiungi al dizionario».
+    NoteMenu(usize, f32, f32),
+    /// «Ignora»/«Ripristina» della nota `i` (indice in [`PromptAnalysis::notes`]).
     ToggleNoteCheck(usize),
-    /// «Inserisci come checklist nel testo»: aggiunge al «Prima» i punti non spuntati.
+    /// «Ripristina» di una nota applicata `i`, con l'angolo per riaprire un'eventuale scelta.
+    RestoreApplied(usize, f32, f32),
+    /// «Inserisci come checklist nel testo»: aggiunge al «Prima» i punti ancora aperti.
     InsertChecklist,
     /// «×» su un allegato (#182).
     RemoveAttachment(usize),
@@ -225,19 +302,22 @@ pub enum PromptOut {
     Library(LibraryOp),
     /// Pannello delle più destinazioni (`prompt_multi.rs`).
     Multi(MultiAction),
-    /// Azione sull'anteprima dell'ultima risposta dell'agente (#185).
-    Reply(ReplyAction),
     /// Pannello del confronto fra destinazioni (`prompt_compare.rs`).
     Compare(CompareAction),
+    /// Apre il confronto fra destinazioni (voce del menu «⋯»).
+    OpenCompare,
     /// Piano a micro-prompt (`prompt_microplan.rs`, #187).
     Microplan(MicroAction),
+    /// Menu «⋯» della barra delle azioni (pulsanti che non ci stanno e voci fisse) e angolo di
+    /// apertura in DIP.
+    HeaderMenu(Vec<HeaderAction>, f32, f32),
     /// Scheda «Statistiche» (#193).
     Stats(StatsAction),
     /// Pannello impostazioni della finestra (#191).
     Settings(SettingsOp),
 }
 
-/// File `.prompt.md` collegato alla finestra, mostrato nell'intestazione del «Prima».
+/// File `.prompt.md` collegato alla finestra, mostrato nella barra in cima.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileTag {
     pub name: String,
@@ -248,9 +328,10 @@ pub struct FileTag {
 }
 
 impl FileTag {
-    fn header(&self) -> String {
+    /// Nome del file con ● se ci sono modifiche non salvate e l'avviso di conflitto.
+    pub fn bar_label(&self) -> String {
         let mark = if self.dirty { " ●" } else { "" };
-        let label = fill("Prima · {}", &[&format!("{}{mark}", self.name)]);
+        let label = format!("{}{mark}", self.name);
         if self.conflict { format!("{label} · {}", tr("cambiato anche nel file")) } else { label }
     }
 }
@@ -269,25 +350,45 @@ pub enum PromptClick {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hit {
     Send,
-    Paste,
     Copy,
     Discard,
     SaveFile,
     CloseFile,
     Destination,
     Bar,
+    Status,
+    AfterPin,
+    Tab(Tab),
     Transform(usize),
+    /// Click sulla riga (o sul nome) di una modifica: porta al suo blocco nel «Dopo».
+    TransformBlock(usize),
     Note(usize),
-    NoteSecondary(usize),
+    NoteMenu(usize),
+    /// «Aggiungi al dizionario» sulla riga ortografica della nota `.0`.
+    SpellAdd(usize),
     NoteCheck(usize),
-    InsertChecklist,
     Attachment(usize),
     AttachNotes,
     Library(LibHit),
-    Reply(ReplyAction),
     SplitSteps,
+    /// Menu «⋯» della barra delle azioni.
+    ActionMenu,
     Stats(StatsHit),
     Settings,
+    /// Gruppo della scheda «Revisione» (apre o chiude).
+    ReviewGroup(PanelGroup),
+    /// Riga di una nota chiusa: apre (o chiude) la nota.
+    ReviewOpen(usize),
+    /// «Mostra altri N» dei consigli.
+    ReviewMore,
+    /// «Usa» sul candidato `.1` della nota `.0` nella nota aperta.
+    NoteChoice(usize, usize),
+    /// Nome del file `.1` ([`PromptNote::files`]) della nota aperta `.0`.
+    NoteFile(usize, usize),
+    /// Forma proposta `.1` della nota ortografica `.0` (tutte le occorrenze della riga).
+    SpellFix(usize, usize),
+    /// «Correggi tutte» nel titolo del gruppo «Ortografia».
+    ReviewFixAll,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -318,10 +419,14 @@ pub struct PromptView {
     can_send: bool,
     /// File `.prompt.md` collegato (#176).
     file: Option<FileTag>,
-    /// Scadenza della cache della destinazione (testo, scaduta), accanto a «Dopo».
+    /// Scadenza della cache della destinazione (testo, scaduta), nella barra in cima.
     cache: Option<(String, bool)>,
-    list_scroll: f32,
-    max_list_scroll: f32,
+    /// Scheda «Revisione»: nota aperta, gruppi, «Mostra altri» e scorrimento.
+    pub(super) review: ReviewPanel,
+    /// La scheda Revisione e a vista nell'ultimo disegno (parola e nota collegate).
+    pub(super) review_visible: bool,
+    /// Nota di cui portare il cursore sulla parola dopo un click sulla riga del pannello.
+    text_jump: Option<usize>,
     layout: Layout,
     hits: Vec<(Hit, Rect)>,
     /// Righe dell'elenco che spiegano una nota (indice in [`PromptAnalysis::notes`]) con un
@@ -338,15 +443,15 @@ pub struct PromptView {
     pub(super) multi: MultiPanel,
     /// Confronto del «Dopo» fra destinazioni (#194).
     pub(super) compare: ComparePanel,
-    /// Barra della destinazione sopra «Prima» e «Dopo» (#184).
+    /// Barra della destinazione in cima (#184).
     pub(super) bar: DestinationPanel,
     /// Nota scelta con la tastiera (indice in [`PromptAnalysis::notes`]), evidenziata nell'elenco.
     note_cursor: Option<usize>,
-    /// Pannello «Libreria» al posto del «Dopo» (#178).
+    /// Pannello «Libreria» nella scheda omonima (#178).
     pub(super) library: LibraryView,
-    /// Pannello «Piano a passi» al posto del «Dopo» (#187).
+    /// Pannello «Piano a passi» come vista temporanea (#187).
     pub(super) microplan: MicroPlanView,
-    /// Scheda «Statistiche» al posto del «Dopo» (#193).
+    /// Scheda «Statistiche» come vista temporanea (#193).
     pub(super) stats: StatsPanel,
     /// Pannello impostazioni della finestra (#191).
     pub(super) settings: PromptSettingsView,
@@ -354,28 +459,42 @@ pub struct PromptView {
     body: Rect,
     /// Termini della sessione di destinazione da completare nel «Prima»: termine e destinazione.
     terms: Vec<(String, String)>,
-    /// Anteprima dell'ultima risposta dell'agente (#185), mostrata dopo un invio.
-    reply: Option<ReplyPreview>,
-    reply_rect: Rect,
-    reply_scroll: f32,
-    reply_max_scroll: f32,
+    /// Scheda attiva del pannello a schede (#204). Si parte da «Scrivi»: in una colonna mostra il
+    /// testo, in largo (dove il testo si vede sempre) vale «Revisione».
+    tab: Tab,
+    /// L'ultimo gesto è stato scrivere (o cliccare) nel «Prima» e non scegliere una scheda: se la
+    /// finestra si stringe si resta sul testo.
+    writing: bool,
+    /// L'ultimo disegno era in una colonna sola.
+    narrow: bool,
+    /// Scheda lasciata per «Scrivi» quando la finestra si è stretta: torna quando si allarga.
+    wide_tab: Option<Tab>,
+    /// Il «Dopo» affiancato come terza colonna (scelta ricordata; vale da 1200 DIP).
+    after_pinned: bool,
+    /// Scheda a cui tornare chiudendo una vista temporanea.
+    temp_return: Option<Tab>,
+    /// Pulsanti della barra finiti nel menu «⋯» nell'ultimo disegno.
+    menu_overflow: Vec<HeaderAction>,
 }
 
 impl PromptView {
     pub fn new() -> Self {
+        let mut after = Editor::scratch("", SyntaxLang::Plain, true);
+        after.enable_wrap();
         Self {
             analysis: PromptAnalysis::default(),
             pasted: Vec::new(),
             copies: Vec::new(),
             last_text: String::new(),
-            after: Editor::scratch("", SyntaxLang::Plain, true),
+            after,
             analyzed_version: u64::MAX,
             destination: None,
             can_send: false,
             file: None,
             cache: None,
-            list_scroll: 0.0,
-            max_list_scroll: 0.0,
+            review: ReviewPanel::default(),
+            review_visible: false,
+            text_jump: None,
             layout: Layout::default(),
             hits: Vec::new(),
             note_tips: Vec::new(),
@@ -393,10 +512,13 @@ impl PromptView {
             settings: PromptSettingsView::default(),
             body: Rect::default(),
             terms: Vec::new(),
-            reply: None,
-            reply_rect: Rect::default(),
-            reply_scroll: 0.0,
-            reply_max_scroll: 0.0,
+            tab: Tab::Scrivi,
+            writing: false,
+            narrow: false,
+            wide_tab: None,
+            after_pinned: false,
+            temp_return: None,
+            menu_overflow: Vec::new(),
         }
     }
 
@@ -415,7 +537,9 @@ impl PromptView {
         self.analysis = PromptAnalysis::default();
         self.after.replace_text("", SyntaxLang::Plain);
         self.analyzed_version = u64::MAX;
-        self.list_scroll = 0.0;
+        self.review.reset();
+        self.review_visible = false;
+        self.text_jump = None;
         self.hits.clear();
         self.note_words.clear();
         self.note_cursor = None;
@@ -497,7 +621,6 @@ impl PromptView {
         self.keep_note_cursor(&analysis);
         self.analysis = analysis;
         self.analyzed_version = version;
-        self.max_list_scroll = self.max_list_scroll();
     }
 
     /// Destinazione mostrata nella barra delle azioni: etichetta e se l'invio è possibile.
@@ -523,47 +646,175 @@ impl PromptView {
         changed
     }
 
-    /// Anteprima dell'ultima risposta dell'agente; true se è cambiata (serve ridisegnare).
-    pub fn set_reply(&mut self, preview: Option<ReplyPreview>) -> bool {
-        if self.reply == preview {
-            return false;
-        }
-        if self.reply.as_ref().map(|p| p.text.as_str()) != preview.as_ref().map(|p| p.text.as_str()) {
-            self.reply_scroll = 0.0;
-        }
-        self.reply = preview;
-        true
-    }
-
-    /// Altezza dell'anteprima con `avail` disponibili; sotto [`REPLY_KEEP`] si toglie.
-    fn reply_height(&self, avail: f32) -> f32 {
-        if self.reply.is_some() && avail >= REPLY_KEEP { REPLY_H } else { 0.0 }
-    }
-
-    /// Rotella sull'anteprima: scorre il testo della risposta.
-    fn reply_wheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
-        if !self.reply_rect.contains(x, y) || self.reply.is_none() {
-            return false;
-        }
-        self.reply_scroll = (self.reply_scroll - delta as f32 / 120.0 * 3.0 * REPLY_LINE_H).clamp(0.0, self.reply_max_scroll);
-        true
-    }
-
     /// «Invia» attivo: con più destinazioni basta averne scelta una.
     fn sendable(&self) -> bool {
         self.multi.chosen().map_or(self.can_send, |n| n > 0)
     }
 
-    /// Altezza della barra della lista di controllo sopra le note (#190).
-    fn list_toolbar_h(&self) -> f32 {
-        if self.analysis.has_checks() { LIST_TOOLBAR_H } else { 0.0 }
+    /// Una vista temporanea (Statistiche, Confronto, Piano a passi) è aperta.
+    fn temp_open(&self) -> bool {
+        self.stats.is_open() || self.compare.is_open() || self.microplan.is_open()
     }
 
-    fn max_list_scroll(&self) -> f32 {
-        let rows = self.analysis.notes.len() + self.analysis.transforms.len();
-        let toolbar = self.list_toolbar_h();
-        let h = self.layout.list.map_or(0.0, |r| (r.h - toolbar).max(0.0));
-        (rows as f32 * ROW_H - (h - 8.0)).max(0.0)
+    /// Registra la scheda da cui è partita una vista temporanea: chiudendola si torna lì.
+    fn sync_temporary(&mut self) {
+        if self.temp_open() {
+            if self.temp_return.is_none() {
+                self.temp_return = Some(self.tab);
+                if self.library.has_focus() {
+                    self.library.blur();
+                }
+            }
+        } else if self.temp_return.is_some() {
+            self.temp_return = None;
+        }
+    }
+
+    /// Scelta dell'utente: porta alla scheda `tab`, che resta anche se la finestra si stringe.
+    fn select_tab(&mut self, tab: Tab, outs: &mut Vec<PromptOut>) {
+        self.writing = false;
+        self.wide_tab = None;
+        self.show_tab(tab, outs);
+    }
+
+    /// Il testo del «Prima» ha appena preso un tasto o un click.
+    pub(super) fn mark_writing(&mut self) {
+        self.writing = true;
+    }
+
+    /// La libreria è a vista: nella sua scheda, senza una vista temporanea sopra.
+    fn library_visible(&self) -> bool {
+        self.tab == Tab::Libreria && self.library.is_open() && !self.temp_open()
+    }
+
+    /// Passaggio fra una colonna e testo più pannello. Stringendosi mentre si scrive si va su
+    /// «Scrivi», perché il testo non sparisca; riallargandosi torna la scheda di prima. Una scheda
+    /// scelta dall'utente resta.
+    fn fit_width(&mut self, narrow: bool) {
+        if narrow == self.narrow {
+            return;
+        }
+        self.narrow = narrow;
+        if narrow {
+            if self.writing && self.tab != Tab::Scrivi {
+                self.wide_tab = Some(self.tab);
+                self.tab = Tab::Scrivi;
+            }
+        } else if let Some(tab) = self.wide_tab.take() {
+            self.tab = tab;
+        }
+        // Chiudendo una vista temporanea si torna alla scheda giusta per la larghezza di adesso.
+        if self.temp_return.is_some() {
+            self.temp_return = Some(self.tab);
+        }
+    }
+
+    /// Porta alla scheda `tab`, chiudendo o aprendo la libreria secondo il caso.
+    fn show_tab(&mut self, tab: Tab, outs: &mut Vec<PromptOut>) {
+        if tab != Tab::Libreria && self.library.is_open() {
+            self.library.close();
+        }
+        self.tab = tab;
+        if tab == Tab::Libreria && !self.library.is_open()
+            && let Some(out) = self.library.activate()
+        {
+            outs.push(out);
+        }
+    }
+
+    /// Chiude le viste temporanee scoperte (es. cliccando una scheda o l'etichetta di stato).
+    fn close_temporary_views(&mut self, outs: &mut Vec<PromptOut>) {
+        if self.stats.is_open() {
+            outs.extend(self.stats.hit(StatsHit::Close));
+        }
+        if self.compare.is_open() {
+            outs.push(PromptOut::Compare(CompareAction::Close));
+            self.compare.set(None);
+        }
+        if self.microplan.is_open() {
+            outs.push(PromptOut::Microplan(MicroAction::Close));
+            self.microplan.set(None);
+        }
+    }
+
+    /// Chiude la vista temporanea e torna alla scheda di prima.
+    fn leave_temporary(&mut self, outs: &mut Vec<PromptOut>) {
+        let tab = self.temp_return.take().unwrap_or(self.tab);
+        self.show_tab(tab, outs);
+    }
+
+    /// Scelta ricordata di affiancare il «Dopo» (da `config.toml`); true se cambiata.
+    pub fn set_after_pinned(&mut self, pinned: bool) -> bool {
+        let changed = self.after_pinned != pinned;
+        self.after_pinned = pinned;
+        changed
+    }
+
+    /// «Affianca» fissa il «Dopo» come terza colonna (la scheda sparisce); «Sgancia» lo
+    /// riporta a scheda. La scelta va salvata in `config.toml` dal control.
+    fn toggle_after_pinned(&mut self, outs: &mut Vec<PromptOut>) {
+        if self.after_pinned {
+            self.after_pinned = false;
+            self.select_tab(Tab::Dopo, outs);
+        } else {
+            self.after_pinned = true;
+            if self.tab == Tab::Dopo {
+                self.select_tab(Tab::Revisione, outs);
+            }
+        }
+        outs.push(PromptOut::AfterPinned(self.after_pinned));
+    }
+
+    /// Esegue l'azione di un pulsante della barra o del menu «⋯».
+    pub(super) fn header_action(&mut self, action: HeaderAction) -> Vec<PromptOut> {
+        let mut outs = Vec::new();
+        match action {
+            HeaderAction::SplitSteps => outs.push(PromptOut::Microplan(MicroAction::Split)),
+            HeaderAction::Library => {
+                self.sync_temporary();
+                if self.temp_open() {
+                    self.close_temporary_views(&mut outs);
+                    self.temp_return = None;
+                }
+                self.select_tab(Tab::Libreria, &mut outs);
+            }
+            HeaderAction::Stats => {
+                self.sync_temporary();
+                outs.extend(self.stats.hit(StatsHit::Toggle));
+            }
+            HeaderAction::PasteWithoutSend => {
+                if self.can_send && self.multi.chosen().is_none() {
+                    outs.push(PromptOut::PasteWithoutSend);
+                }
+            }
+            HeaderAction::InsertChecklist => {
+                if self.analysis.remaining_checks() > 0 {
+                    outs.push(PromptOut::InsertChecklist);
+                }
+            }
+            HeaderAction::CompareDestinations => outs.push(PromptOut::OpenCompare),
+            HeaderAction::Copy => {
+                if !self.analysis.after.is_empty() {
+                    clipboard_set(&self.analysis.after);
+                }
+            }
+            HeaderAction::DiscardDraft => {
+                if !self.last_text.trim().is_empty() {
+                    outs.push(PromptOut::DiscardDraft);
+                }
+            }
+            HeaderAction::SaveFile => {
+                if self.file.is_some() {
+                    outs.push(PromptOut::SaveFile);
+                }
+            }
+            HeaderAction::CloseFile => {
+                if self.file.is_some() {
+                    outs.push(PromptOut::CloseFile);
+                }
+            }
+        }
+        outs
     }
 
     /// Rettangolo del click `x`, `y` (DIP): pulsanti e superfici della vista.
@@ -571,15 +822,30 @@ impl PromptView {
         if self.settings.is_open() {
             return PromptClick::Handled(self.settings.click(x, y));
         }
-        if let Some(outs) = self.queue.click(x, y).or_else(|| self.multi.click(x, y)).or_else(|| self.compare.click(x, y)) {
+        self.sync_temporary();
+        if let Some(outs) = self.queue.click(x, y).or_else(|| self.multi.click(x, y)) {
             return PromptClick::Handled(outs);
         }
-        if let Some(outs) = self.microplan.click(x, y) {
+        if let Some(mut outs) = self.compare.click(x, y) {
+            if outs.iter().any(|o| matches!(o, PromptOut::Compare(CompareAction::Close))) {
+                self.leave_temporary(&mut outs);
+            }
+            return PromptClick::Handled(outs);
+        }
+        if let Some(mut outs) = self.microplan.click(x, y) {
+            if outs.iter().any(|o| matches!(o, PromptOut::Microplan(MicroAction::Close))) {
+                self.leave_temporary(&mut outs);
+            }
             return PromptClick::Handled(outs);
         }
         let hit = self.hits.iter().rev().find(|(_, r)| r.contains(x, y)).map(|(h, r)| (*h, *r));
-        // Un click fuori dal pannello riporta la tastiera al «Prima».
-        self.library.click_at(x, y);
+        // Un click fuori dalla libreria le toglie il fuoco; la tastiera torna al «Prima».
+        let lib_visible = self.library_visible();
+        if lib_visible {
+            self.library.click_at(x, y);
+        } else {
+            self.library.blur();
+        }
         self.microplan.click_at(x, y);
         if let Some((h, r)) = hit {
             let mut outs = Vec::new();
@@ -589,71 +855,131 @@ impl PromptView {
                         outs.push(PromptOut::Send);
                     }
                 }
-                Hit::Paste => {
-                    if self.can_send && self.multi.chosen().is_none() {
-                        outs.push(PromptOut::PasteWithoutSend);
-                    }
-                }
                 Hit::Copy => {
                     if !self.analysis.after.is_empty() {
                         clipboard_set(&self.analysis.after);
                     }
                 }
                 Hit::Destination | Hit::Bar => outs.push(PromptOut::ChooseDestination(r.x, r.y + r.h)),
+                Hit::Status => self.go_first_decide(&mut outs),
+                Hit::AfterPin => self.toggle_after_pinned(&mut outs),
+                Hit::Tab(tab) => {
+                    if self.temp_open() {
+                        self.close_temporary_views(&mut outs);
+                        self.temp_return = None;
+                    }
+                    self.select_tab(tab, &mut outs);
+                }
                 Hit::Transform(id) => {
-                    let undone = self.analysis.transforms.iter().find(|t| t.id == id).is_some_and(|t| t.undone);
-                    if !undone {
-                        outs.push(PromptOut::UndoTransform(id));
+                    if let Some(trn) = self.analysis.transforms.iter().find(|t| t.id == id)
+                        && trn.id != FIXED_TRANSFORM
+                    {
+                        if trn.undone {
+                            outs.push(PromptOut::RedoTransform(id));
+                        } else {
+                            outs.push(PromptOut::UndoTransform(id));
+                        }
+                    }
+                }
+                Hit::TransformBlock(id) => {
+                    let range = self.analysis.transforms.iter().find(|t| t.id == id).and_then(|t| t.block.clone());
+                    if let Some(range) = range {
+                        after_panel::reveal_block(self, &range);
                     }
                 }
                 Hit::Note(i) => outs.push(PromptOut::NoteAction(i, r.x, r.y + r.h)),
-                Hit::NoteSecondary(i) => {
-                    if let Some(word) = self.note_word(i) {
+                Hit::NoteMenu(i) => outs.push(PromptOut::NoteMenu(i, r.x, r.y + r.h)),
+                Hit::SpellAdd(i) => {
+                    if let Some(word) = self.note_word(i)
+                        && !word.is_empty()
+                    {
                         outs.push(PromptOut::SpellAdd(word));
                     }
                 }
-                Hit::NoteCheck(i) => outs.push(PromptOut::ToggleNoteCheck(i)),
-                Hit::InsertChecklist => outs.push(PromptOut::InsertChecklist),
+                Hit::NoteCheck(i) => {
+                    if self.analysis.note_check(i).is_applied() {
+                        outs.push(PromptOut::RestoreApplied(i, r.x, r.y + r.h));
+                    } else {
+                        outs.push(PromptOut::ToggleNoteCheck(i));
+                    }
+                }
                 Hit::Discard => outs.push(PromptOut::DiscardDraft),
                 Hit::SaveFile => outs.push(PromptOut::SaveFile),
                 Hit::CloseFile => outs.push(PromptOut::CloseFile),
                 Hit::Attachment(i) => outs.push(PromptOut::RemoveAttachment(i)),
                 Hit::AttachNotes => outs.push(PromptOut::DismissAttachNotes),
                 Hit::Library(h) => {
-                    if h == LibHit::Toggle && !self.library.is_open() && self.stats.is_open() {
-                        self.stats.set(None);
-                        outs.push(PromptOut::Stats(StatsAction::Close));
+                    if h == LibHit::Toggle {
+                        outs.extend(self.header_action(HeaderAction::Library));
+                    } else {
+                        if let Some(out) = self.library.hit(h) {
+                            outs.push(out);
+                        }
+                        if !self.library.is_open() {
+                            self.show_tab(Tab::Scrivi, &mut outs);
+                        }
                     }
-                    outs.extend(self.library.hit(h));
                 }
                 Hit::Stats(h) => {
-                    if matches!(h, StatsHit::Toggle) && !self.stats.is_open() && self.library.is_open() {
-                        self.library.close();
+                    if matches!(h, StatsHit::Toggle) {
+                        outs.extend(self.header_action(HeaderAction::Stats));
+                    } else {
+                        let is_close = matches!(h, StatsHit::Close);
+                        outs.extend(self.stats.hit(h));
+                        if is_close {
+                            self.leave_temporary(&mut outs);
+                        }
                     }
-                    outs.extend(self.stats.hit(h));
                 }
-                Hit::Reply(action) => outs.push(PromptOut::Reply(action)),
-                Hit::SplitSteps => outs.push(PromptOut::Microplan(MicroAction::Split)),
+                Hit::SplitSteps => outs.extend(self.header_action(HeaderAction::SplitSteps)),
+                Hit::ActionMenu => {
+                    let entries = self.menu_entries();
+                    outs.push(PromptOut::HeaderMenu(entries, r.x, r.y));
+                }
                 Hit::Settings => {
                     self.open_settings(self.body);
                     outs.push(PromptOut::Settings(SettingsOp::Open));
                 }
+                Hit::ReviewGroup(group) => self.toggle_review_group(group),
+                Hit::ReviewOpen(i) => {
+                    self.open_review_row(i);
+                    self.text_jump = Some(self.review.open().unwrap_or(i));
+                }
+                Hit::ReviewMore => self.review.show_all_advice(),
+                Hit::SpellFix(i, k) => {
+                    let notes = review_panel::spelling_members(&self.analysis, i, &self.last_text);
+                    if !notes.is_empty() {
+                        outs.push(PromptOut::SpellFix { notes, choice: k });
+                    }
+                }
+                Hit::ReviewFixAll => outs.push(PromptOut::SpellFixAll),
+                Hit::NoteChoice(i, k) => outs.push(PromptOut::NoteChoice(i, k)),
+                Hit::NoteFile(i, k) => {
+                    if let Some(spot) = self
+                        .analysis
+                        .notes
+                        .get(i)
+                        .and_then(|n| n.files.get(k))
+                        .and_then(|f| f.as_ref())
+                        .map(|l| l.spot.clone())
+                    {
+                        outs.push(PromptOut::OpenFile(spot));
+                    }
+                }
             }
             return PromptClick::Handled(outs);
-        }
-        if self.reply_rect.contains(x, y) {
-            return PromptClick::Handled(Vec::new());
         }
         if self.stats.contains(x, y) {
             return PromptClick::Handled(Vec::new());
         }
         if self.layout.left_body.contains(x, y) {
+            self.mark_writing();
             return PromptClick::Left;
         }
         if self.microplan.is_open() && self.microplan.contains(x, y) {
             return self.microplan.text_press(x, y).map_or_else(|| PromptClick::Handled(Vec::new()), PromptClick::After);
         }
-        if self.library.contains(x, y) {
+        if lib_visible && self.library.contains(x, y) {
             return self.library.text_press(x, y).map_or_else(|| PromptClick::Handled(Vec::new()), PromptClick::After);
         }
         // Del «Dopo» (sola lettura) rispondono solo le barre di scorrimento.
@@ -675,6 +1001,9 @@ impl PromptView {
 
     /// Pollice del «Dopo» sotto il mouse (per ridisegnare l'evidenziazione).
     pub fn bar_hover_key(&self, x: f32, y: f32) -> Option<u32> {
+        if self.layout.right_body.w <= 0.0 || !self.layout.right_body.contains(x, y) {
+            return None;
+        }
         let g = self.after.geo;
         [g.vbar, g.hbar].iter().position(|b| b.is_some_and(|b| b.near_thumb(x, y))).map(|i| i as u32)
     }
@@ -712,31 +1041,59 @@ impl PromptView {
         }
         let Some((hit, r)) = self.hits.iter().rev().find(|(_, r)| r.contains(x, y)) else { return self.note_tip_at(x, y) };
         if *hit == Hit::Bar {
-            return Some((*r, self.bar.tooltip()));
+            let mut lines = self.bar.tooltip();
+            if let Some((cache, _)) = &self.cache {
+                lines.push_str(&format!("\n{cache}"));
+            }
+            if let Some(file) = &self.file {
+                lines.push_str(&format!("\n{}", file.bar_label()));
+            }
+            return Some((*r, lines));
         }
         let text = match hit {
             Hit::Bar => "Scegli la destinazione dell'invio",
             Hit::Send if self.multi.chosen().is_some() => "Invia a ogni destinazione scelta il suo «Dopo»",
             Hit::Send if self.can_send => "Invia il testo «Dopo» al pane di destinazione",
             Hit::Send => "Nessuna destinazione",
-            Hit::Paste => "Incolla il «Dopo» nel pane di destinazione senza inviare",
             Hit::Copy => "Copia il testo «Dopo»",
             Hit::Discard => "Svuota il «Prima» e cancella la bozza salvata",
             Hit::Destination => "Scegli la destinazione dell'invio",
+            Hit::Status if self.analysis.decide_count() > 0 => "Porta alla prima cosa da decidere",
+            Hit::Status => "Tutto pronto da inviare",
+            Hit::AfterPin if self.after_pinned => "Riporta il «Dopo» a scheda",
+            Hit::AfterPin => "Fissa il «Dopo» come terza colonna",
             Hit::SaveFile => "Scrivi il «Prima» nel file (Ctrl+S)",
             Hit::CloseFile => "Torna alla finestra senza file",
+            Hit::Transform(id) if *id == FIXED_TRANSFORM => return None,
+            Hit::Transform(id)
+                if self.analysis.transforms.iter().find(|t| t.id == *id).is_some_and(|t| t.undone) =>
+            {
+                "Rifai"
+            }
             Hit::Transform(_) => "Annulla",
+            Hit::TransformBlock(_) => "Porta al blocco",
             Hit::Attachment(_) => "Rimuovi l'allegato",
             Hit::AttachNotes => "Chiudi le note",
-            Hit::NoteCheck(_) => "Segna come fatto o ignorato",
-            Hit::InsertChecklist => "Aggiunge al testo i punti non spuntati",
+            Hit::NoteCheck(i) if self.analysis.note_check(*i).is_done() => "Ripristina la nota",
+            Hit::NoteCheck(_) => "Ignora la nota",
+            Hit::SpellAdd(_) => "Aggiungi al dizionario",
             Hit::Library(LibHit::Toggle) => "Salva e riusa i prompt di questo workspace",
-            Hit::Reply(ReplyAction::Copy) => "Copia l'ultima risposta dell'agente",
-            Hit::Reply(ReplyAction::UseAsNewDraft) => "Porta l'ultima risposta nel «Prima» come nuovo prompt",
             Hit::SplitSteps => "Trasforma l'elenco numerato del «Dopo» in una sequenza di micro-prompt",
+            Hit::ActionMenu => "Altre azioni del prompt",
             Hit::Stats(StatsHit::Toggle) => "Statistiche dei prompt scritti a mano",
             Hit::Settings => "Impostazioni della finestra del prompt",
-            Hit::Note(_) | Hit::NoteSecondary(_) | Hit::Library(_) | Hit::Stats(_) => return None,
+            Hit::Note(_)
+            | Hit::NoteMenu(_)
+            | Hit::Library(_)
+            | Hit::Stats(_)
+            | Hit::Tab(_)
+            | Hit::ReviewGroup(_)
+            | Hit::ReviewOpen(_)
+            | Hit::ReviewMore
+            | Hit::ReviewFixAll
+            | Hit::SpellFix(_, _)
+            | Hit::NoteChoice(_, _)
+            | Hit::NoteFile(_, _) => return None,
         };
         Some((*r, tr(text).to_string()))
     }
@@ -771,9 +1128,8 @@ impl PromptView {
             || self.multi.wheel(x, y, delta)
             || self.compare.wheel(x, y, delta)
             || self.microplan.wheel(x, y, delta, horizontal)
-            || self.library.wheel(x, y, delta, horizontal)
+            || (self.library_visible() && self.library.wheel(x, y, delta, horizontal))
             || self.stats.wheel(x, y, delta)
-            || self.reply_wheel(x, y, delta)
         {
             return true;
         }
@@ -782,8 +1138,8 @@ impl PromptView {
             return true;
         }
         if self.layout.list.is_some_and(|r| r.contains(x, y)) {
-            let step = -(delta as f32) / 120.0 * 3.0 * ROW_H;
-            self.list_scroll = (self.list_scroll + step).clamp(0.0, self.max_list_scroll.max(0.0));
+            let step = -(delta as f32) / 120.0 * 3.0 * review_panel::NOTE_ROW_H;
+            self.review_scroll_by(step);
             return true;
         }
         false
@@ -804,6 +1160,7 @@ impl PromptView {
     ) {
         let text = editor.buf.text();
         self.sync_text(&text);
+        self.sync_temporary();
         self.hits.clear();
         self.note_tips.clear();
         self.note_words.clear();
@@ -814,485 +1171,168 @@ impl PromptView {
         d.push_clip(body.x, body.y, body.w, body.h);
         d.fill(body.x, body.y, body.w, body.h, hex(t.bg));
 
-        let footer_h = FOOTER_H.min(body.h);
-        let footer = Rect::new(body.x, body.y + body.h - footer_h, body.w, footer_h);
-        let mut content = Rect::new(body.x, body.y, body.w, (body.h - footer_h).max(0.0));
+        let frame = layout::frame(body);
+        let actions_rect = frame.actions;
+        let mut content = Rect::new(body.x, body.y, body.w, frame.main.h.max(0.0));
 
-        // Coda del pane, attaccata alla barra delle azioni.
+        // Coda del pane e più destinazioni, sopra la barra delle azioni.
         let queue_h = self.queue.height(content.h);
         content.h -= queue_h;
         self.queue.draw(d, t, Rect::new(content.x, content.y + content.h, content.w, queue_h), hover);
-
         let multi_h = self.multi.height(content.h);
         content.h -= multi_h;
         self.multi.draw(d, t, Rect::new(content.x, content.y + content.h, content.w, multi_h), hover);
 
-        // Anteprima dell'ultima risposta dell'agente, sopra i pannelli in basso.
-        let reply_h = self.reply_height(content.h);
-        content.h -= reply_h;
-        let reply_rect = Rect::new(content.x, content.y + content.h, content.w, reply_h);
-        self.draw_reply(d, t, reply_rect, hover);
-
-        // Barra della destinazione, in cima.
-        let bar_h = self.bar.height(content.h);
-        if let Some(r) = self.bar.draw(d, t, Rect::new(content.x, content.y, content.w, bar_h), hover) {
-            self.hits.push((Hit::Bar, r));
-        }
-        content.y += bar_h;
-        content.h -= bar_h;
-
-        // Elenco di note e trasformazioni: compare solo se c'è qualcosa da mostrare.
-        let rows = row_count(self.analysis.notes.len(), self.analysis.transforms.len());
-        let toolbar_h = self.list_toolbar_h();
-        let mut list = None;
-        if rows > 0 && content.h > 140.0 {
-            let need = toolbar_h + rows as f32 * ROW_H + 10.0;
-            let max_h = (content.h * 0.42).max(70.0).min(content.h - 90.0);
-            let h = need.min(max_h).max(40.0);
-            let lr = Rect::new(content.x, content.y + content.h - h, content.w, h);
-            list = Some(lr);
-            content.h = (content.h - h).max(0.0);
-        }
-        self.max_list_scroll = (rows as f32 * ROW_H - list.map_or(0.0, |lr| (lr.h - toolbar_h - 8.0).max(0.0))).max(0.0);
-        self.list_scroll = self.list_scroll.clamp(0.0, self.max_list_scroll);
-
-        let left_w = ((content.w - DIVIDER_W) / 2.0).floor().max(0.0);
-        let left = Rect::new(content.x, content.y, left_w, content.h);
-        let right = Rect::new(content.x + left_w + DIVIDER_W, content.y, (content.w - left_w - DIVIDER_W).max(0.0), content.h);
-        if content.w > DIVIDER_W {
-            d.fill(content.x + left_w, content.y, DIVIDER_W, content.h, hex(o.border));
-        }
-
-        let top_h = TOP_H.min(content.h);
-        let mut left_body = Rect::new(left.x, content.y + top_h, left.w, (left.h - top_h).max(0.0));
-        let attach_h = self.attach.height(left_body.h);
-        left_body.h -= attach_h;
-        let attach_rect = Rect::new(left.x, left_body.y + left_body.h, left.w, attach_h);
-        let right_body = Rect::new(right.x, content.y + top_h, right.w, (right.h - top_h).max(0.0));
-        let before = self.file.as_ref().map_or_else(|| tr("Prima").to_string(), FileTag::header);
-        // Con il piano a passi, il confronto, la libreria o le statistiche aperti il loro pannello prende il posto del «Dopo».
-        let microplan_open = self.microplan.is_open();
-        let compare_open = self.compare.is_open();
-        let stats_open = self.stats.is_open();
-        let library_open = self.library.is_open() && !microplan_open && !compare_open && !stats_open;
-        let right_body = if library_open || compare_open || microplan_open || stats_open { Rect::default() } else { right_body };
-        let gear_w = 28.0;
-        let gear_reserve = if top_h >= TOP_H && left.w > 140.0 { gear_w } else { 0.0 };
-        draw_section_header(d, t, left.x, content.y, left.w, top_h, &before, self.analysis.tokens_before, gear_reserve);
-        let used = d.r.ui_text_width(&before) + PAD + 16.0;
-        let weight = fill("{} token", &[&format_count(self.analysis.tokens_before, lang())]);
-        let mut right_edge = left.x + left.w - PAD - gear_reserve - d.r.ui_text_width(&weight) - 12.0;
-        if !microplan_open {
-            let label = tr("Libreria");
-            let bw = d.r.ui_text_width(label) + 20.0;
-            let bx = right_edge - bw;
-            let lib_fits = bx >= left.x + used.min(left.w) && top_h >= TOP_H;
-            if lib_fits {
-                let br = Rect::new(bx, content.y + 2.0, bw, top_h - 5.0);
-                let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
-                widgets::draw_button(d, t, br, label, Style::Normal, true, hov, library_open);
-                self.hits.push((Hit::Library(LibHit::Toggle), br));
-                right_edge = bx - 8.0;
+        // Barra in cima: destinazione, cache, file collegato e ingranaggio.
+        let top_h = self.bar.height(content.h);
+        if top_h > 0.0 {
+            let bar_rect = Rect::new(content.x, content.y, content.w, top_h);
+            let bar_hits = self.bar.draw(d, t, bar_rect, hover, self.cache.as_ref(), self.file.as_ref());
+            if let Some(r) = bar_hits.pick {
+                self.hits.push((Hit::Bar, r));
             }
-            let slabel = tr("Statistiche");
-            let sw = d.r.ui_text_width(slabel) + 20.0;
-            let sx = right_edge - sw;
-            if lib_fits && sx >= left.x + used.min(left.w) && top_h >= TOP_H {
-                let br = Rect::new(sx, content.y + 2.0, sw, top_h - 5.0);
-                let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
-                widgets::draw_button(d, t, br, slabel, Style::Normal, true, hov, stats_open);
-                self.hits.push((Hit::Stats(StatsHit::Toggle), br));
-                right_edge = sx - 6.0;
-            }
-            let label = tr("Dividi in passi");
-            let bw = d.r.ui_text_width(label) + 20.0;
-            let bx = right_edge - bw;
-            if bx >= left.x + used.min(left.w) && top_h >= TOP_H {
-                let br = Rect::new(bx, content.y + 2.0, bw, top_h - 5.0);
-                let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
-                widgets::draw_button(d, t, br, label, Style::Normal, true, hov, false);
-                self.hits.push((Hit::SplitSteps, br));
+            if let Some(r) = bar_hits.gear {
+                self.hits.push((Hit::Settings, r));
             }
         }
-        if gear_reserve > 0.0 {
-            let gr = Rect::new(left.x + left.w - PAD - 24.0, content.y + 2.0, 24.0, top_h - 5.0);
-            let hov = hover.is_some_and(|(x, y)| gr.contains(x, y));
-            widgets::icon_button(d, t, gr, glyph::SETTINGS, Size::Header, Zone::Chrome, hov, hex(if hov { t.fg } else { t.muted }));
-            self.hits.push((Hit::Settings, gr));
+        content.y += top_h;
+        content.h = (content.h - top_h).max(0.0);
+
+        let temp = self.temp_open();
+        if !temp && self.tab == Tab::Libreria && !self.library.is_open() {
+            self.tab = Tab::Scrivi;
         }
-        if !library_open && !compare_open && !microplan_open && !stats_open {
-            draw_section_header(d, t, right.x, content.y, right.w, top_h, tr("Dopo"), self.analysis.tokens_after, 0.0);
+        self.fit_width(layout::is_narrow(content.w));
+        let plan = layout::plan(content, self.tab, temp, self.after_pinned);
+        self.review_visible = layout::review_visible(&plan);
+        if !self.review_visible {
+            self.review.set_hover_note(None);
         }
-        if let Some((text, expired)) = self.cache.as_ref().filter(|_| !library_open && !compare_open && !microplan_open && !stats_open) {
-            // Fra il titolo e il peso, tagliata se non c'è posto.
-            let x = right.x + PAD + d.r.ui_text_width(tr("Dopo")) + 16.0;
-            let weight = fill("{} token", &[&format_count(self.analysis.tokens_after, lang())]);
-            let room = right.x + right.w - PAD - d.r.ui_text_width(&weight) - 12.0 - x;
-            if room >= 40.0 {
-                let color = hex(if *expired { t.warn } else { t.muted });
-                d.push_clip(x, content.y, room, top_h);
-                let ty = style::center_y(content.y, top_h, 18.0);
-                d.ui_text_sized(text, x, ty, room + 8.0, 20.0, color, style::FONT_SMALL, false);
-                d.pop_clip();
+        self.hide_panel_card();
+
+        // Fondo del pannello (chrome) e fili verticali.
+        let panel_needed = plan.panel.w > 0.0 && plan.panel.h > 0.0 && !(plan.narrow && plan.active == Tab::Scrivi && !temp);
+        if panel_needed {
+            d.fill(plan.panel.x, plan.panel.y, plan.panel.w, plan.panel.h, hex(o.chrome));
+        }
+        if plan.pinned {
+            if let Some(after) = plan.after {
+                d.fill((after.x - 1.0).max(body.x), after.y, after.w + 1.0, after.h, hex(o.chrome));
+            }
+        }
+        if let Some(bx) = plan.panel_border {
+            d.fill(bx, plan.panel.y, 1.0, plan.panel.h, hex(o.border));
+        }
+        if let Some(bx) = plan.after_border
+            && let Some(after) = plan.after
+        {
+            d.fill(bx, after.y, 1.0, after.h, hex(o.border));
+        }
+        if let Some(tabs_rect) = plan.tabs {
+            let tab_hits = tabs::draw_tabs(self, d, t, &plan, tabs_rect, hover);
+            self.hits.extend(tab_hits);
+        }
+
+        let mut left_body = Rect::default();
+        let mut right_body = Rect::default();
+        let mut list_rect = None;
+        if let Some(col) = plan.text {
+            let attach_h = self.attach.height(col.h);
+            left_body = Rect::new(col.x, col.y, col.w, (col.h - attach_h).max(0.0));
+            let attach_rect = Rect::new(col.x, left_body.y + left_body.h, col.w, attach_h);
+            if left_body.w > 0.0 && left_body.h > 0.0 {
+                let (gutter_marks, show_numbers, pasted) = marks::decor_for_editor(self, t, editor.buf.text().as_str());
+                editor.set_prompt_decor(gutter_marks, show_numbers, pasted.lines, pasted.captions);
+                // Prima passata: i fondi stanno sotto il testo, li disegna l'editor.
+                editor.set_underlays(marks::underlays(self, t, editor.buf.text().as_str()));
+                editor.draw_area(
+                    d,
+                    left_body,
+                    t,
+                    et,
+                    focused && !self.library.has_focus() && !self.microplan.has_focus(),
+                    hover,
+                    zoom,
+                );
+                marks::draw_marks(self, d, t, editor);
+            }
+            for (item, ar) in self.attach.draw(d, t, attach_rect, hover) {
+                self.hits.push((item.map_or(Hit::AttachNotes, Hit::Attachment), ar));
             }
         }
 
-        if left_body.w > 0.0 && left_body.h > 0.0 {
-            editor.draw_area(d, left_body, t, et, focused && !self.library.has_focus() && !self.microplan.has_focus(), hover, zoom);
-            super::prompt_library::draw_unfilled(d, t, editor, &self.pasted);
-            self.draw_note_underlines(d, t, editor);
-        }
-        if right_body.w > 0.0 && right_body.h > 0.0 {
-            self.after.draw_area(d, right_body, t, et, false, hover, zoom);
-        }
-        for (item, r) in self.attach.draw(d, t, attach_rect, hover) {
-            self.hits.push((item.map_or(Hit::AttachNotes, Hit::Attachment), r));
-        }
-        let panel = Rect::new(right.x, content.y, right.w, right.h);
-        if microplan_open {
-            self.microplan.draw(d, t, et, panel, hover, zoom);
-        } else if library_open {
-            for (hit, r) in self.library.draw(d, t, et, panel, focused, hover, zoom) {
-                self.hits.push((Hit::Library(hit), r));
+        if temp {
+            let panel_body = plan.body;
+            if self.microplan.is_open() {
+                self.microplan.draw(d, t, et, panel_body, hover, zoom);
+            } else if self.stats.is_open() {
+                for (hit, hr) in self.stats.draw(d, t, panel_body, hover) {
+                    self.hits.push((Hit::Stats(hit), hr));
+                }
+            } else if self.compare.is_open() {
+                self.compare.draw(d, t, panel_body, hover);
+            }
+        } else {
+            match plan.active {
+                Tab::Scrivi => {}
+                Tab::Revisione => {
+                    list_rect = Some(plan.body);
+                    review_panel::draw(self, d, t, et, plan.body, hover);
+                }
+                Tab::Dopo => {
+                    if !plan.pinned
+                        && let Some(after_rect) = plan.after
+                    {
+                        right_body = after_panel::draw(
+                            self,
+                            d,
+                            t,
+                            et,
+                            after_rect,
+                            plan.can_pin,
+                            plan.pinned,
+                            hover,
+                            zoom,
+                        );
+                    }
+                }
+                Tab::Libreria => {
+                    for (hit, hr) in self.library.draw(d, t, et, plan.body, focused, hover, zoom) {
+                        self.hits.push((Hit::Library(hit), hr));
+                    }
+                }
             }
         }
-        if compare_open {
-            self.compare.draw(d, t, panel, hover);
+        // Terza colonna del «Dopo» affiancato (resta anche con una vista temporanea).
+        if plan.pinned
+            && let Some(after_rect) = plan.after
+        {
+            right_body = after_panel::draw(
+                self,
+                d,
+                t,
+                et,
+                after_rect,
+                plan.can_pin,
+                plan.pinned,
+                hover,
+                zoom,
+            );
         }
-        if stats_open {
-            for (hit, r) in self.stats.draw(d, t, panel, hover) {
-                self.hits.push((Hit::Stats(hit), r));
-            }
-        }
-        if let Some(lr) = list {
-            self.draw_list(d, t, lr, hover);
-        }
-        self.draw_footer(d, t, footer, hover);
-        self.layout = Layout { left_body, right_body, list, drop: left };
+        self.draw_actions(d, t, actions_rect, hover);
+        self.layout = Layout { left_body, right_body, list: list_rect, drop: plan.drop };
         if self.settings.is_open() {
             self.note_words.clear();
             self.note_tips.clear();
             self.settings.draw(d, t, body, hover);
         } else {
-            self.card.open_requested(&self.note_words);
-            self.card.follow(&self.note_words);
+            let words = self.card_words();
+            self.card.open_requested(&words);
+            self.card.follow(&words);
         }
         d.pop_clip();
     }
 
-    fn draw_note_underlines(&mut self, d: &mut Draw, t: &Theme, editor: &Editor) {
-        if self.analysis.notes.is_empty() && self.analysis.mentions.is_empty() {
-            return;
-        }
-        let g = editor.geo;
-        if g.line_h <= 0.0 || g.cw <= 0.0 || editor.buf.lines.is_empty() {
-            return;
-        }
-        let text = editor.buf.text();
-        let starts = line_starts(&text);
-        let area = g.text;
-        if area.w <= 0.0 || area.h <= 0.0 {
-            return;
-        }
-        d.push_clip(area.x + g.gutter, area.y, (area.w - g.gutter).max(0.0), area.h);
-        let notes = self.analysis.notes.iter().enumerate().map(|(i, n)| {
-            let color = if self.analysis.note_check(i).is_checked() { t.muted } else { n.severity.color(t) };
-            (n, Some(color))
-        });
-        let mentions = self.analysis.mentions.iter().map(|n| (n, None));
-        // Le menzioni per prime: le note si disegnano sopra.
-        let count = self.analysis.notes.len();
-        let marks = mentions.enumerate().map(|(k, m)| (count + k, m)).chain(notes.enumerate());
-        for (i, (note, color)) in marks {
-            let (mut rs, mut re) = (note.range.start.min(text.len()), note.range.end.min(text.len()));
-            while rs < text.len() && !text.is_char_boundary(rs) {
-                rs += 1;
-            }
-            while re > rs && !text.is_char_boundary(re) {
-                re -= 1;
-            }
-            if rs >= re {
-                continue;
-            }
-            let (l0, c0) = byte_line_col(&starts, &text, rs);
-            let (l1, c1) = byte_line_col(&starts, &text, re);
-            for line in l0..=l1.min(editor.buf.lines.len().saturating_sub(1)) {
-                let line_text = editor.buf.lines.get(line).map(String::as_str).unwrap_or("");
-                let s = if line == l0 { c0.min(line_text.len()) } else { 0 };
-                let e = if line == l1 { c1.min(line_text.len()) } else { line_text.len() };
-                if e <= s {
-                    continue;
-                }
-                let x = area.x + g.gutter - editor.scroll_x + vcol(line_text, s) as f32 * g.cw;
-                let w = ((vcol(line_text, e) as f32 - vcol(line_text, s) as f32) * g.cw).max(2.0);
-                let y = area.y + line as f32 * g.line_h - editor.scroll_y;
-                if y + g.line_h < area.y || y > area.y + area.h {
-                    continue;
-                }
-                let uy = (y + g.line_h - 3.0).max(area.y).min((area.y + area.h - 2.0).max(area.y));
-                match color {
-                    Some(c) => d.fill(x, uy, w, 2.0, hex(c)),
-                    None => d.fill(x, uy + 1.0, w, 1.0, hex(t.muted).with_alpha(0.6)),
-                }
-                // Solo la parte a vista risponde al mouse.
-                let (x0, x1) = (x.max(area.x + g.gutter), (x + w).min(area.x + area.w));
-                let (y0, y1) = (y.max(area.y), (y + g.line_h).min(area.y + area.h));
-                if x1 > x0 && y1 > y0 {
-                    self.note_words.push((i, Rect::new(x0, y0, x1 - x0, y1 - y0)));
-                }
-            }
-        }
-        d.pop_clip();
-    }
-
-    fn draw_list(&mut self, d: &mut Draw, t: &Theme, r: Rect, hover: Option<(f32, f32)>) {
-        let o = tones(t);
-        d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
-        d.fill(r.x, r.y, r.w, 1.0, hex(o.border));
-        let toolbar_h = self.list_toolbar_h();
-        if toolbar_h > 0.0 && r.h > toolbar_h + 1.0 {
-            let tr_rect = Rect::new(r.x + PAD, r.y + 3.0, (r.w - 2.0 * PAD).max(0.0), toolbar_h - 5.0);
-            let remaining = self.analysis.remaining_checks();
-            let label = fill("Note da rivedere: {}", &[&remaining.to_string()]);
-            let button = tr("Inserisci come checklist nel testo");
-            let bw = (d.r.ui_text_width(button) + 24.0).max(48.0).min(tr_rect.w.max(0.0));
-            let bh = BTN_H.min(tr_rect.h.max(0.0));
-            let br = Rect::new(tr_rect.x + tr_rect.w - bw, tr_rect.y + ((tr_rect.h - bh) / 2.0).max(0.0), bw, bh);
-            let enabled = remaining > 0;
-            let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
-            widgets::draw_button(d, t, br, button, Style::Normal, enabled, hov, false);
-            if enabled {
-                self.hits.push((Hit::InsertChecklist, br));
-            }
-            let cw = (br.x - tr_rect.x - 8.0).max(0.0);
-            if cw > 10.0 {
-                d.push_clip(tr_rect.x, tr_rect.y, cw, tr_rect.h);
-                d.ui_text(&label, tr_rect.x, style::center_y(tr_rect.y, tr_rect.h, 18.0), cw + 4.0, 20.0, hex(t.muted));
-                d.pop_clip();
-            }
-        }
-        let body = Rect::new(r.x, r.y + toolbar_h, r.w, (r.h - toolbar_h).max(0.0));
-        d.push_clip(body.x, body.y, body.w, body.h);
-        let mut y = body.y + 4.0 - self.list_scroll;
-        let row_in = |ry: f32, lr: Rect| ry >= lr.y && ry + ROW_H <= lr.y + lr.h;
-        for (i, note) in self.analysis.notes.iter().enumerate() {
-            if row_in(y, body) {
-                let rr = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), ROW_H);
-                if self.note_cursor == Some(i) {
-                    d.fill_round(rr.x - 4.0, y + 1.0, rr.w + 8.0, ROW_H - 2.0, 4.0, hex(t.accent).with_alpha(0.16));
-                }
-                let check = self.analysis.note_check(i);
-                let checked = check.is_checked();
-                let text_x = if check.is_checkable() {
-                    let box_r = Rect::new(rr.x, y + (ROW_H - 14.0) / 2.0, 14.0, 14.0);
-                    let hit_r = Rect::new(rr.x - 3.0, y + 2.0, 20.0, ROW_H - 4.0);
-                    let hov = hover.is_some_and(|(x, y2)| hit_r.contains(x, y2));
-                    draw_check_box(d, t, box_r, checked, hov);
-                    self.hits.push((Hit::NoteCheck(i), hit_r));
-                    rr.x + 22.0
-                } else {
-                    d.ellipse(rr.x + 5.0, y + ROW_H / 2.0, 4.0, 4.0, hex(note.severity.color(t)), None);
-                    rr.x + 16.0
-                };
-                let label = if note.title.is_empty() {
-                    note.message.clone()
-                } else if note.message.is_empty() {
-                    note.title.clone()
-                } else {
-                    format!("{}: {}", note.title, note.message)
-                };
-                let mut right = rr.x + rr.w;
-                if let Some(action) = &note.secondary_action {
-                    let bw = (d.r.ui_text_width(action) + 20.0).max(48.0);
-                    let br = Rect::new(right - bw, y + 2.0, bw, BTN_H);
-                    let hov = hover.is_some_and(|(x, y2)| br.contains(x, y2));
-                    widgets::draw_button(d, t, br, action, Style::Normal, true, hov, false);
-                    self.hits.push((Hit::NoteSecondary(i), br));
-                    right = br.x - 6.0;
-                }
-                if let Some(action) = &note.action {
-                    let bw = (d.r.ui_text_width(action) + 20.0).max(48.0);
-                    let br = Rect::new(right - bw, y + 2.0, bw, BTN_H);
-                    let hov = hover.is_some_and(|(x, y2)| br.contains(x, y2));
-                    widgets::draw_button(d, t, br, action, Style::Normal, true, hov, false);
-                    self.hits.push((Hit::Note(i), br));
-                    right = br.x - 6.0;
-                }
-                let text_w = (right - text_x - 6.0).max(0.0);
-                let fg = if checked { t.muted } else { t.fg };
-                d.push_clip(text_x, y, text_w, ROW_H);
-                d.ui_text(&label, text_x, style::center_y(y, ROW_H, 18.0), text_w + 4.0, 20.0, hex(fg));
-                d.pop_clip();
-                self.note_tips.push((i, Rect::new(rr.x, y, (text_x - rr.x) + text_w, ROW_H)));
-            }
-            y += ROW_H;
-        }
-        for trn in &self.analysis.transforms {
-            if row_in(y, body) {
-                let rr = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), ROW_H);
-                let col = hex(if trn.undone { t.muted } else { t.accent });
-                if trn.undone {
-                    d.outline(rr.x + 5.0, y + ROW_H / 2.0 - 4.0, 8.0, 8.0, col, 1.0);
-                } else {
-                    d.ellipse(rr.x + 5.0, y + ROW_H / 2.0, 4.0, 4.0, col, None);
-                }
-                let mut label = trn.label.clone();
-                if let Some(p) = trn.saving_pct {
-                    label.push_str(&format!("  ({}%)", p));
-                }
-                let text_w = if trn.undone {
-                    let s = tr("Annullata");
-                    let sw = d.r.ui_text_width(s);
-                    d.ui_text(s, rr.x + rr.w - sw - 4.0, style::center_y(y, ROW_H, 18.0), sw + 4.0, 20.0, hex(t.muted));
-                    (rr.w - sw - 24.0).max(0.0)
-                } else if trn.id == FIXED_TRANSFORM {
-                    (rr.w - 20.0).max(0.0)
-                } else {
-                    let action = tr("Annulla");
-                    let bw = (d.r.ui_text_width(action) + 20.0).max(48.0);
-                    let br = Rect::new(rr.x + rr.w - bw, y + 2.0, bw, BTN_H);
-                    let hov = hover.is_some_and(|(x, y2)| br.contains(x, y2));
-                    widgets::draw_button(d, t, br, action, Style::Normal, true, hov, false);
-                    self.hits.push((Hit::Transform(trn.id), br));
-                    (br.x - rr.x - 14.0).max(0.0)
-                };
-                let fg = if trn.undone { t.muted } else { t.fg };
-                d.push_clip(rr.x + 16.0, y, text_w, ROW_H);
-                d.ui_text(&label, rr.x + 16.0, style::center_y(y, ROW_H, 18.0), text_w + 8.0, 20.0, hex(fg));
-                d.pop_clip();
-            }
-            y += ROW_H;
-        }
-        d.pop_clip();
-    }
-
-    /// Anteprima dell'ultima risposta: intestazione con stato e pulsanti, testo scorrevole.
-    fn draw_reply(&mut self, d: &mut Draw, t: &Theme, r: Rect, hover: Option<(f32, f32)>) {
-        self.reply_rect = r;
-        if r.h <= 0.0 || r.w <= 0.0 {
-            return;
-        }
-        let Some(preview) = self.reply.as_ref() else { return };
-        let o = tones(t);
-        d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
-        d.fill(r.x, r.y, r.w, 1.0, hex(o.border));
-        d.push_clip(r.x, r.y + 1.0, r.w, (r.h - 1.0).max(0.0));
-        let head_h = REPLY_HEAD_H.min(r.h);
-        let btn_h = BTN_H.min((r.h - 4.0).max(0.0));
-        let mut bx_right = r.x + r.w - PAD;
-        let mut buttons = Vec::new();
-        for action in ReplyAction::ALL.iter().rev() {
-            let label = action.label();
-            let w = (d.r.ui_text_width(label) + 24.0).max(48.0);
-            let br = Rect::new(bx_right - w, r.y + ((head_h - btn_h) / 2.0).max(0.0), w, btn_h);
-            buttons.push((*action, br));
-            bx_right -= w + 6.0;
-        }
-        let room = (bx_right - r.x - PAD - 8.0).max(0.0);
-        let ty = style::center_y(r.y, head_h, 18.0);
-        let title = tr("Ultima risposta");
-        let title_w = d.r.ui_text_width_sized(title, style::FONT_SMALL, true);
-        d.push_clip(r.x + PAD, r.y, room, head_h);
-        d.ui_text_sized(title, r.x + PAD, ty, (title_w + 4.0).min(room), 20.0, hex(t.fg), style::FONT_SMALL, true);
-        let status = preview.state.label();
-        let sx = r.x + PAD + title_w + 10.0;
-        if room > title_w + 10.0 {
-            let color = if preview.is_ready() { t.accent } else { t.warn };
-            d.ui_text_sized(status, sx, ty, (r.x + PAD + room - sx).max(0.0), 20.0, hex(color), style::FONT_SMALL, false);
-        }
-        d.pop_clip();
-        let body = Rect::new(r.x + PAD, r.y + head_h, (r.w - 2.0 * PAD).max(0.0), (r.h - head_h).max(0.0));
-        let lines = reply_lines(&preview.text);
-        self.reply_max_scroll = (lines.len() as f32 * REPLY_LINE_H - body.h).max(0.0);
-        self.reply_scroll = self.reply_scroll.clamp(0.0, self.reply_max_scroll);
-        if body.w > 0.0 && body.h > 0.0 {
-            d.push_clip(body.x, body.y, body.w, body.h);
-            for (i, line) in lines.iter().enumerate() {
-                let y = body.y + i as f32 * REPLY_LINE_H - self.reply_scroll;
-                if y + REPLY_LINE_H < body.y || y > body.y + body.h {
-                    continue;
-                }
-                d.ui_text_sized(line, body.x, y, body.w, REPLY_LINE_H, hex(t.fg), style::FONT_SMALL, false);
-            }
-            d.pop_clip();
-        }
-        for (action, br) in buttons {
-            let enabled = action.enabled(preview);
-            let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
-            widgets::draw_button(d, t, br, action.label(), Style::Normal, enabled, hov, false);
-            if enabled {
-                self.hits.push((Hit::Reply(action), br));
-            }
-        }
-        d.pop_clip();
-    }
-
-    fn draw_footer(&mut self, d: &mut Draw, t: &Theme, r: Rect, hover: Option<(f32, f32)>) {
-        let o = tones(t);
-        d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
-        d.fill(r.x, r.y, r.w, 1.0, hex(o.border));
-        if r.w <= 0.0 || r.h <= 0.0 {
-            return;
-        }
-        let mut x = r.x + PAD;
-        let y = r.y + ((r.h - 28.0) / 2.0).max(2.0);
-        let h: f32 = 28.0_f32.min((r.h - 4.0).max(0.0));
-        let multi = self.multi.chosen();
-        let send_label = match (multi, &self.destination) {
-            (Some(n), _) => fill("Invia alle destinazioni scelte ({})", &[&n.to_string()]),
-            (None, Some(name)) => fill("Invia a «{}»", &[name]),
-            (None, None) => tr("Invia").to_string(),
-        };
-        let w = (d.r.ui_text_width(&send_label) + 24.0).max(48.0);
-        let br = Rect::new(x, y, w, h);
-        let hov = hover.is_some_and(|(px, py)| br.contains(px, py));
-        widgets::draw_button(d, t, br, &send_label, Style::Primary, self.sendable(), hov, false);
-        if self.sendable() {
-            self.hits.push((Hit::Send, br));
-        }
-        x += w + 4.0;
-        // Selettore della destinazione (menu ?).
-        let dr = Rect::new(x, y, 28.0, h);
-        let hov = hover.is_some_and(|(px, py)| dr.contains(px, py));
-        widgets::icon_button(d, t, dr, glyph::CHEVRON_DOWN, Size::Header, Zone::Chrome, hov, hex(if hov { t.fg } else { t.muted }));
-        self.hits.push((Hit::Destination, dr));
-        x += 28.0 + 12.0;
-        // Con un file collegato «Salva» e «Chiudi file» prendono il posto di «Scarta bozza».
-        let mut buttons = Vec::new();
-        if let Some(f) = &self.file {
-            buttons.push((Hit::SaveFile, tr("Salva").to_string(), f.dirty));
-            buttons.push((Hit::CloseFile, tr("Chiudi file").to_string(), true));
-        }
-        buttons.push((Hit::Paste, tr("Incolla senza inviare").to_string(), self.can_send && multi.is_none()));
-        buttons.push((Hit::Copy, tr("Copia").to_string(), !self.analysis.after.is_empty()));
-        if self.file.is_none() {
-            buttons.push((Hit::Discard, tr("Scarta bozza").to_string(), !self.last_text.trim().is_empty()));
-        }
-        for (hit, label, enabled) in buttons {
-            let w = (d.r.ui_text_width(&label) + 24.0).max(48.0);
-            if x + w > r.x + r.w - PAD {
-                break;
-            }
-            let br = Rect::new(x, y, w, h);
-            let hov = hover.is_some_and(|(px, py)| br.contains(px, py));
-            widgets::draw_button(d, t, br, &label, Style::Normal, enabled, hov, false);
-            if enabled {
-                self.hits.push((hit, br));
-            }
-            x += w + 8.0;
-        }
-        if let Some(cost) = &self.analysis.cost {
-            let w = d.r.ui_text_width(cost);
-            // In una finestra stretta il testo si taglia invece di sparire.
-            let left = (r.x + r.w - PAD - w).max(x);
-            let room = r.x + r.w - PAD - left;
-            if room >= 40.0 {
-                d.push_clip(left, r.y, room, r.h);
-                d.ui_text(cost, left, style::center_y(r.y, r.h, 18.0), w + 4.0, 20.0, hex(t.muted));
-                d.pop_clip();
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1309,59 +1349,12 @@ impl Default for PromptView {
     }
 }
 
-impl Explorer {
-    /// Anteprima dell'ultima risposta nella finestra del prompt; true se qualche vista è cambiata.
-    pub fn set_prompt_reply(&mut self, preview: Option<ReplyPreview>) -> bool {
-        let mut changed = false;
-        self.each_prompt_editor_mut(|e| {
-            if let Some(p) = e.prompt.as_deref_mut() {
-                changed |= p.set_reply(preview.clone());
-            }
-        });
-        changed
-    }
-}
-
-/// Righe dell'anteprima della risposta: il testo vuoto non mostra righe.
-fn reply_lines(text: &str) -> Vec<&str> {
-    text.lines().collect()
-}
-
-/// Casella «fatto/ignorato» alta 14 DIP: vuota con il filo, spuntata piena d'accento (#190).
-fn draw_check_box(d: &mut Draw, t: &Theme, r: Rect, checked: bool, hover: bool) {
-    let o = tones(t);
-    if checked {
-        d.fill_round(r.x, r.y, r.w, r.h, 3.0, hex(t.accent));
-        widgets::icon(d, glyph::CHECK_MARK, r, Size::Header, hex(o.on_accent));
-    } else {
-        if hover {
-            d.fill_round(r.x, r.y, r.w, r.h, 3.0, hex(o.hover_chrome));
-        }
-        d.outline_round(r.x, r.y, r.w, r.h, 3.0, hex(if hover { t.fg } else { o.border_strong }), 1.0);
-    }
-}
-
-fn draw_section_header(d: &mut Draw, t: &Theme, x: f32, y: f32, w: f32, h: f32, label: &str, tokens: u64, reserve_right: f32) {
-    let o = tones(t);
-    if w <= 0.0 || h <= 0.0 {
-        return;
-    }
-    d.fill(x, y, w, h, hex(o.chrome));
-    d.fill(x, y + h - 1.0, w, 1.0, hex(o.border));
-    let ty = style::center_y(y, h, 18.0);
-    d.ui_text_sized(label, x + PAD, ty, (w - 2.0 * PAD - reserve_right).max(0.0), 20.0, hex(t.fg), style::FONT_SMALL, true);
-    let weight = fill("{} token", &[&format_count(tokens, lang())]);
-    let ww = d.r.ui_text_width(&weight);
-    if ww + 16.0 + reserve_right < w {
-        d.ui_text_sized(&weight, x + w - reserve_right - PAD - ww, ty, ww + 4.0, 20.0, hex(t.muted), style::FONT_SMALL, false);
-    }
-}
-
 // ---------- logica pura (con test) ----------
 
-/// Righe che compongono l'elenco completo delle note e delle trasformazioni.
-pub(crate) fn row_count(notes: usize, transforms: usize) -> usize {
-    notes + transforms
+/// Righe che compongono l'elenco della scheda «Revisione»: le trasformazioni stanno nella
+/// scheda «Dopo» (#207).
+pub(crate) fn row_count(notes: usize) -> usize {
+    notes
 }
 
 /// Numero con separatore delle migliaia nella lingua dell'interfaccia (2.100 / 2,100).
@@ -1392,7 +1385,7 @@ pub(crate) fn line_starts(text: &str) -> Vec<usize> {
     v
 }
 
-fn byte_line_col(starts: &[usize], text: &str, at: usize) -> (usize, usize) {
+pub(crate) fn byte_line_col(starts: &[usize], text: &str, at: usize) -> (usize, usize) {
     let at = at.min(text.len());
     let line = match starts.binary_search(&at) {
         Ok(i) => i,
@@ -1505,7 +1498,7 @@ pub(crate) fn pos_to_byte(text: &str, pos: Pos) -> usize {
 mod tests {
     use super::*;
     use crate::boundary::ui::scrollbar::Bar;
-    use crate::entity::prompt::reply::ReplyState;
+    use crate::entity::prompt::stats::{StatsFilter, aggregate, Period};
 
     #[test]
     fn count_format_uses_language_separator() {
@@ -1588,11 +1581,18 @@ mod tests {
                 title: "nota".into(),
                 message: "messaggio".into(),
                 severity: NoteSeverity::Suggestion,
+                family: Family::VerbiVaghi,
                 action: Some("Applica".into()),
                 secondary_action: None,
                 choices: Vec::new(),
             }],
-            transforms: vec![PromptTransform { id: 7, label: "log ridotto".into(), saving_pct: Some(-87), undone: false }],
+            transforms: vec![PromptTransform {
+                id: 7,
+                label: "log ridotto".into(),
+                saving_pct: Some(-87),
+                undone: false,
+                block: None,
+            }],
             cost: None,
             rules: Vec::new(),
             checks: Vec::new(),
@@ -1607,10 +1607,10 @@ mod tests {
     fn scrollable_after() -> PromptView {
         let mut pv = PromptView::new();
         pv.layout = Layout {
-            left_body: Rect::new(0.0, 28.0, 399.0, 200.0),
-            right_body: Rect::new(400.0, 28.0, 400.0, 200.0),
+            left_body: Rect::new(0.0, 34.0, 399.0, 200.0),
+            right_body: Rect::new(400.0, 34.0, 400.0, 200.0),
             list: None,
-            drop: Rect::new(0.0, 0.0, 399.0, 228.0),
+            drop: Rect::new(0.0, 34.0, 399.0, 200.0),
         };
         pv.after.geo.text = pv.layout.right_body;
         pv.after.geo.gutter = 60.0;
@@ -1618,8 +1618,8 @@ mod tests {
         pv.after.geo.cw = 10.0;
         pv.apply_analysis(PromptAnalysis { after: long_text(100, 200), ..Default::default() }, 1);
         let g = pv.after.geo;
-        pv.after.geo.vbar = Bar::new(true, Rect::new(790.0, 28.0, 10.0, 200.0), 200.0, g.max_y, 0.0);
-        pv.after.geo.hbar = Bar::new(false, Rect::new(460.0, 218.0, 330.0, 10.0), 330.0, g.max_x, 0.0);
+        pv.after.geo.vbar = Bar::new(true, Rect::new(790.0, 34.0, 10.0, 200.0), 200.0, g.max_y, 0.0);
+        pv.after.geo.hbar = Bar::new(false, Rect::new(460.0, 224.0, 330.0, 10.0), 330.0, g.max_x, 0.0);
         pv
     }
 
@@ -1628,15 +1628,24 @@ mod tests {
     }
 
     #[test]
-    fn shift_wheel_on_after_scrolls_only_horizontally() {
+    fn after_wraps_long_lines_without_horizontal_scroll() {
+        let pv = scrollable_after();
+        assert!(pv.after.wraps());
+        assert_eq!(pv.after.geo.max_x, 0.0);
+        assert!(pv.after.geo.hbar.is_none());
+        // 200 colonne su 33 per riga = 7 righe di schermo per ognuna delle 100 righe.
+        assert_eq!(pv.after.geo.max_y, 700.0 * 20.0 - 200.0 + 60.0);
+    }
+
+    #[test]
+    fn shift_wheel_on_after_does_not_scroll_horizontally() {
         let mut pv = scrollable_after();
         assert!(pv.wheel(500.0, 100.0, -120, true));
-        assert!(pv.after.scroll_x > 0.0);
-        assert_eq!(pv.after.scroll_y, 0.0);
-        for _ in 0..200 {
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, 0.0));
+        for _ in 0..20 {
             pv.wheel(500.0, 100.0, -120, true);
         }
-        assert_eq!(pv.after.scroll_x, pv.after.geo.max_x);
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, 0.0));
     }
 
     #[test]
@@ -1659,21 +1668,20 @@ mod tests {
     #[test]
     fn after_scrollbars_drag_and_jump() {
         let mut pv = scrollable_after();
-        // Barra orizzontale: pressione sul pollice e trascinamento fino in fondo e ritorno.
-        let PromptClick::After(h) = pv.click(465.0, 222.0) else { panic!("barra orizzontale") };
-        pv.drag(h, 2000.0, 222.0);
-        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (pv.after.geo.max_x, 0.0));
-        pv.drag(h, 0.0, 222.0);
-        assert_eq!(pv.after.scroll_x, 0.0);
-        // Barra verticale.
-        let PromptClick::After(v) = pv.click(795.0, 30.0) else { panic!("barra verticale") };
+        // Nessuna barra orizzontale: il «Dopo» va a capo.
+        assert!(pv.after.geo.hbar.is_none());
+        assert_eq!(pv.after.geo.max_x, 0.0);
+        // Barra verticale: pressione sul pollice e trascinamento fino in fondo e ritorno.
+        let PromptClick::After(v) = pv.click(795.0, 36.0) else { panic!("barra verticale") };
         pv.drag(v, 795.0, 2000.0);
         assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, pv.after.geo.max_y));
+        pv.drag(v, 795.0, 0.0);
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, 0.0));
         // Click sulla guida, lontano dal pollice: salta lì.
-        pv.after.scroll_y = 0.0;
         assert!(matches!(pv.click(795.0, 150.0), PromptClick::After(_)));
         assert!(pv.after.scroll_y > 0.0);
-        // Il testo del «Dopo» (sola lettura) non risponde al click.
+        // Né la barra in basso né il testo del «Dopo» (sola lettura) rispondono al click.
+        assert_eq!(pv.click(500.0, 222.0), PromptClick::Handled(Vec::new()));
         assert_eq!(pv.click(500.0, 100.0), PromptClick::Handled(Vec::new()));
     }
 
@@ -1683,12 +1691,35 @@ mod tests {
         (pv.after.scroll_x, pv.after.scroll_y) = (500.0, 300.0);
         let analysis = |after: String| PromptAnalysis { after, ..Default::default() };
         pv.apply_analysis(analysis(long_text(101, 200)), 2);
-        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (500.0, 300.0));
-        pv.apply_analysis(analysis(long_text(20, 60)), 3);
-        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (pv.after.geo.max_x, pv.after.geo.max_y));
-        assert!(pv.after.scroll_x < 500.0 && pv.after.scroll_y < 300.0);
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, 300.0), "il verticale resta, l'orizzontale no");
+        pv.apply_analysis(analysis(long_text(8, 40)), 3);
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, pv.after.geo.max_y));
+        assert!(pv.after.scroll_y < 300.0);
         pv.apply_analysis(analysis("corto".into()), 4);
         assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn after_scroll_survives_new_analysis_and_affianca_toggle() {
+        let mut pv = scrollable_after();
+        pv.after.scroll_y = 120.0;
+        pv.after.clamp_scroll();
+        let before = pv.after.scroll_y;
+        assert!(pv.set_after_pinned(true));
+        assert_eq!(pv.after.scroll_y, before, "cambiare disposizione non perde lo scorrimento");
+        let analysis = PromptAnalysis {
+            after: long_text(100, 200),
+            transforms: vec![PromptTransform {
+                id: 1,
+                label: "log".into(),
+                saving_pct: Some(-87),
+                undone: false,
+                block: Some(0..600),
+            }],
+            ..Default::default()
+        };
+        pv.apply_analysis(analysis, 2);
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, before), "la rianalisi conserva lo scorrimento");
     }
 
     #[test]
@@ -1697,10 +1728,10 @@ mod tests {
         pv.reset_with_text("ciao", false);
         pv.set_destination(Some("Claude".into()), true);
         pv.layout = Layout {
-            left_body: Rect::new(0.0, 28.0, 399.0, 334.0),
-            right_body: Rect::new(400.0, 28.0, 400.0, 334.0),
+            left_body: Rect::new(0.0, 34.0, 399.0, 334.0),
+            right_body: Rect::new(400.0, 34.0, 400.0, 334.0),
             list: None,
-            drop: Rect::new(0.0, 0.0, 399.0, 362.0),
+            drop: Rect::new(0.0, 34.0, 399.0, 334.0),
         };
         let send = Rect::new(12.0, 367.0, 120.0, 28.0);
         pv.hits.push((Hit::Send, send));
@@ -1712,30 +1743,6 @@ mod tests {
     }
 
     #[test]
-    fn reply_preview_has_height_scroll_and_actions() {
-        let mut pv = PromptView::new();
-        let progress = ReplyPreview { text: String::new(), state: ReplyState::InProgress };
-        assert!(pv.set_reply(Some(progress.clone())));
-        assert!(!pv.set_reply(Some(progress)));
-        assert_eq!(pv.reply_height(REPLY_KEEP - 1.0), 0.0);
-        assert_eq!(pv.reply_height(REPLY_KEEP), REPLY_H);
-        let ready = ReplyPreview { text: "Fatto\nsu due righe".into(), state: ReplyState::Ready };
-        assert!(pv.set_reply(Some(ready)));
-        assert_eq!(reply_lines(""), Vec::<&str>::new());
-        assert_eq!(reply_lines("a\r\nb"), ["a", "b"]);
-        pv.reply_rect = Rect::new(0.0, 300.0, 400.0, REPLY_H);
-        pv.reply_max_scroll = 3.0 * REPLY_LINE_H;
-        assert!(pv.reply_wheel(10.0, 310.0, -120));
-        assert!(pv.reply_scroll > 0.0);
-        assert!(!pv.reply_wheel(500.0, 310.0, -120));
-        pv.hits.push((Hit::Reply(ReplyAction::Copy), Rect::new(10.0, 302.0, 60.0, 24.0)));
-        assert_eq!(pv.click(20.0, 310.0), PromptClick::Handled(vec![PromptOut::Reply(ReplyAction::Copy)]));
-        assert_eq!(pv.click(200.0, 350.0), PromptClick::Handled(Vec::new()));
-        assert!(pv.set_reply(None));
-        assert!(!pv.set_reply(None));
-    }
-
-    #[test]
     fn hovering_a_list_row_explains_its_notes() {
         let mut v = PromptView::new();
         let note = |title: &str, message: &str| PromptNote {
@@ -1744,6 +1751,7 @@ mod tests {
             title: title.into(),
             message: message.into(),
             severity: NoteSeverity::Warning,
+            family: Family::VerbiVaghi,
             action: None,
             secondary_action: None,
             choices: Vec::new(),
@@ -1760,13 +1768,13 @@ mod tests {
     }
 
     #[test]
-    fn file_header_marks_unsaved_and_conflict() {
+    fn file_tag_marks_unsaved_and_conflict_in_the_top_bar() {
         let mut tag = FileTag { name: "a.prompt.md".into(), dirty: false, conflict: false };
-        assert!(tag.header().ends_with("a.prompt.md"));
+        assert!(tag.bar_label().ends_with("a.prompt.md"));
         tag.dirty = true;
-        assert!(tag.header().ends_with("a.prompt.md ●"));
+        assert!(tag.bar_label().ends_with("a.prompt.md ●"));
         tag.conflict = true;
-        assert!(tag.header().contains("a.prompt.md ● · "));
+        assert!(tag.bar_label().contains("a.prompt.md ● · "));
     }
 
     #[test]
@@ -1779,23 +1787,31 @@ mod tests {
     }
 
     #[test]
-    fn transform_row_count_and_undo() {
-        assert_eq!(row_count(2, 1), 3);
+    fn review_list_counts_only_notes() {
+        assert_eq!(row_count(2), 2);
     }
 
     #[test]
-    fn checklist_counts_only_unchecked_lint_notes() {
+    fn checklist_counts_open_and_done_notes_and_applied_are_done() {
         let a = PromptAnalysis {
-            checks: vec![NoteCheck::Unchecked, NoteCheck::Checked, NoteCheck::None, NoteCheck::Unchecked],
+            notes: vec![
+                decide_note("a", 0),
+                decide_note("b", 4),
+                decide_note("c", 8),
+                decide_note("d", 12),
+            ],
+            checks: vec![NoteCheck::Unchecked, NoteCheck::Checked, NoteCheck::Applied, NoteCheck::None],
             ..Default::default()
         };
         assert!(a.has_checks());
-        assert_eq!(a.remaining_checks(), 2);
-        assert_eq!(a.checked_checks(), 1);
+        assert_eq!(a.remaining_checks(), 2, "Unchecked e None sono aperte");
+        assert_eq!(a.checked_checks(), 2, "ignorata e applicata sono chiuse");
         assert_eq!(a.note_check(1), NoteCheck::Checked);
-        assert!(a.note_check(1).is_checked());
-        assert_eq!(a.note_check(2), NoteCheck::None);
+        assert!(a.note_check(1).is_done() && a.note_check(1).is_ignored());
+        assert_eq!(a.note_check(2), NoteCheck::Applied);
+        assert!(a.note_check(2).is_applied() && a.note_check(2).is_done());
         assert_eq!(a.note_check(99), NoteCheck::None);
+        assert!(a.note_check(99).is_open());
         let empty = PromptAnalysis::default();
         assert!(!empty.has_checks());
         assert_eq!(empty.remaining_checks(), 0);
@@ -1805,11 +1821,353 @@ mod tests {
     #[test]
     fn checklist_checkbox_and_insert_return_actions() {
         let mut pv = PromptView::new();
-        pv.hits.push((Hit::NoteCheck(2), Rect::new(0.0, 0.0, 20.0, 20.0)));
-        pv.hits.push((Hit::InsertChecklist, Rect::new(30.0, 0.0, 100.0, 20.0)));
-        assert_eq!(pv.click(5.0, 5.0), PromptClick::Handled(vec![PromptOut::ToggleNoteCheck(2)]));
-        assert_eq!(pv.click(35.0, 5.0), PromptClick::Handled(vec![PromptOut::InsertChecklist]));
+        pv.analysis.notes = vec![decide_note("a", 0), decide_note("b", 4), decide_note("c", 8)];
+        pv.analysis.checks = vec![NoteCheck::Unchecked, NoteCheck::Unchecked, NoteCheck::Applied];
+        pv.hits.push((Hit::NoteCheck(0), Rect::new(0.0, 0.0, 20.0, 20.0)));
+        assert_eq!(pv.click(5.0, 5.0), PromptClick::Handled(vec![PromptOut::ToggleNoteCheck(0)]));
+        pv.hits.push((Hit::NoteCheck(2), Rect::new(0.0, 40.0, 20.0, 20.0)));
+        assert_eq!(pv.click(5.0, 45.0), PromptClick::Handled(vec![PromptOut::RestoreApplied(2, 0.0, 60.0)]));
+        assert_eq!(pv.header_action(HeaderAction::InsertChecklist), vec![PromptOut::InsertChecklist]);
         assert!(pv.tooltip_at(5.0, 5.0).is_some());
+    }
+
+    #[test]
+    fn note_menu_hit_returns_note_menu_action() {
+        let mut pv = PromptView::new();
+        pv.hits.push((Hit::NoteMenu(1), Rect::new(0.0, 0.0, 28.0, 24.0)));
+        assert_eq!(
+            pv.click(10.0, 10.0),
+            PromptClick::Handled(vec![PromptOut::NoteMenu(1, 0.0, 24.0)])
+        );
+    }
+
+    fn decide_note(title: &str, start: usize) -> PromptNote {
+        PromptNote {
+            range: start..start + 2,
+            title: title.into(),
+            message: "motivo".into(),
+            severity: NoteSeverity::Warning,
+            family: Family::FileRiferimento,
+            action: None,
+            secondary_action: None,
+            choices: Vec::new(),
+            files: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn decide_count_and_first_skip_checked_notes_and_saving_is_rounded() {
+        let a = PromptAnalysis {
+            tokens_before: 2_140,
+            tokens_after: 410,
+            notes: vec![
+                decide_note("Scegli", 0),
+                PromptNote {
+                    family: Family::VerbiVaghi,
+                    severity: NoteSeverity::Suggestion,
+                    ..decide_note("Verbo vago", 4)
+                },
+                decide_note("File non salvato", 9),
+            ],
+            checks: vec![NoteCheck::Checked, NoteCheck::None, NoteCheck::None],
+            ..Default::default()
+        };
+        assert_eq!(a.decide_count(), 1);
+        assert_eq!(a.first_decide(), Some(2));
+        assert_eq!(a.saving_pct(), Some(81));
+        assert_eq!(PromptAnalysis::default().saving_pct(), None);
+        assert_eq!(PromptAnalysis { tokens_before: 100, tokens_after: 100, ..Default::default() }.saving_pct(), None);
+    }
+
+    #[test]
+    fn clicking_tabs_switches_view_and_opens_or_closes_the_library() {
+        let mut v = PromptView::new();
+        assert_eq!(v.tab, Tab::Scrivi);
+        v.hits.push((Hit::Tab(Tab::Dopo), Rect::new(0.0, 0.0, 60.0, 26.0)));
+        assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(Vec::new()));
+        assert_eq!(v.tab, Tab::Dopo);
+        v.hits.push((Hit::Tab(Tab::Libreria), Rect::new(70.0, 0.0, 70.0, 26.0)));
+        assert_eq!(v.click(80.0, 10.0), PromptClick::Handled(vec![PromptOut::Library(LibraryOp::Open)]));
+        assert_eq!(v.tab, Tab::Libreria);
+        assert!(v.library.is_open());
+        v.hits.push((Hit::Tab(Tab::Revisione), Rect::new(0.0, 0.0, 60.0, 26.0)));
+        assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(Vec::new()));
+        assert_eq!(v.tab, Tab::Revisione);
+        assert!(!v.library.is_open());
+    }
+
+    /// Scheda a vista a larghezza `w`, dopo il passaggio di larghezza che fa il disegno.
+    fn shown_tab(v: &mut PromptView, w: f32) -> Tab {
+        v.fit_width(layout::is_narrow(w));
+        layout::plan(Rect::new(0.0, 0.0, w, 600.0), v.tab, v.temp_open(), v.after_pinned).active
+    }
+
+    fn pick(v: &mut PromptView, tab: Tab) {
+        v.hits = vec![(Hit::Tab(tab), Rect::new(0.0, 0.0, 60.0, 26.0))];
+        assert!(matches!(v.click(10.0, 10.0), PromptClick::Handled(_)));
+    }
+
+    #[test]
+    fn a_narrow_window_starts_from_write_and_a_wide_one_from_review() {
+        assert_eq!(shown_tab(&mut PromptView::new(), 719.0), Tab::Scrivi);
+        let mut v = PromptView::new();
+        assert_eq!(shown_tab(&mut v, 720.0), Tab::Revisione);
+        assert_eq!(shown_tab(&mut v, 719.0), Tab::Scrivi, "senza una scelta si vede il testo");
+        assert_eq!(shown_tab(&mut v, 720.0), Tab::Revisione);
+    }
+
+    #[test]
+    fn narrowing_while_writing_shows_the_text_and_widening_restores_the_tab() {
+        for tab in [Tab::Revisione, Tab::Dopo, Tab::Libreria] {
+            let mut v = PromptView::new();
+            shown_tab(&mut v, 900.0);
+            pick(&mut v, tab);
+            v.mark_writing();
+            assert_eq!(shown_tab(&mut v, 600.0), Tab::Scrivi, "{tab:?}");
+            assert!(!v.library_visible());
+            // Altri disegni alla stessa larghezza non cambiano niente.
+            assert_eq!(shown_tab(&mut v, 610.0), Tab::Scrivi);
+            assert_eq!(shown_tab(&mut v, 900.0), tab);
+            assert_eq!(v.library_visible(), tab == Tab::Libreria);
+        }
+    }
+
+    #[test]
+    fn a_tab_chosen_by_the_user_stays_when_the_window_narrows() {
+        let mut v = PromptView::new();
+        shown_tab(&mut v, 900.0);
+        v.mark_writing();
+        pick(&mut v, Tab::Revisione);
+        assert_eq!(shown_tab(&mut v, 600.0), Tab::Revisione);
+        // In stretto la scelta vale anche dopo aver scritto, e allargando non torna quella vecchia.
+        pick(&mut v, Tab::Scrivi);
+        v.mark_writing();
+        pick(&mut v, Tab::Dopo);
+        assert_eq!(shown_tab(&mut v, 650.0), Tab::Dopo);
+        assert_eq!(shown_tab(&mut v, 900.0), Tab::Dopo);
+        v.mark_writing();
+        assert_eq!(shown_tab(&mut v, 600.0), Tab::Scrivi);
+        pick(&mut v, Tab::Revisione);
+        assert_eq!(shown_tab(&mut v, 900.0), Tab::Revisione, "la scelta in stretto vince su «Dopo»");
+    }
+
+    #[test]
+    fn a_click_in_the_text_counts_as_writing_and_a_temporary_view_returns_to_it() {
+        let mut v = PromptView::new();
+        shown_tab(&mut v, 900.0);
+        pick(&mut v, Tab::Dopo);
+        v.layout.left_body = Rect::new(0.0, 100.0, 300.0, 300.0);
+        assert_eq!(v.click(50.0, 200.0), PromptClick::Left);
+        v.temp_return = Some(Tab::Dopo);
+        assert_eq!(shown_tab(&mut v, 600.0), Tab::Scrivi);
+        v.leave_temporary(&mut Vec::new());
+        assert_eq!(v.tab, Tab::Scrivi);
+        assert_eq!(shown_tab(&mut v, 900.0), Tab::Dopo);
+    }
+
+    #[test]
+    fn closing_the_library_goes_back_to_the_text_when_narrow() {
+        let mut v = PromptView::new();
+        shown_tab(&mut v, 600.0);
+        pick(&mut v, Tab::Libreria);
+        assert_eq!(shown_tab(&mut v, 600.0), Tab::Libreria);
+        v.hits = vec![(Hit::Library(LibHit::Close), Rect::new(0.0, 0.0, 20.0, 20.0))];
+        v.click(5.0, 5.0);
+        assert_eq!(shown_tab(&mut v, 600.0), Tab::Scrivi);
+        assert_eq!(shown_tab(&mut v, 900.0), Tab::Revisione);
+    }
+
+    #[test]
+    fn temporary_views_return_to_the_previous_tab() {
+        let mut v = PromptView::new();
+        v.tab = Tab::Dopo;
+        let shown = crate::boundary::ui::explorer::prompt_stats::StatsShown {
+            stats: aggregate(&[], &StatsFilter::default(), 0),
+            period: Period::All,
+            agent: None,
+            agents: Vec::new(),
+            has_history: false,
+        };
+        assert!(v.stats.set(Some(shown)));
+        v.sync_temporary();
+        assert_eq!(v.temp_return, Some(Tab::Dopo));
+        v.hits.push((Hit::Stats(StatsHit::Close), Rect::new(0.0, 0.0, 20.0, 20.0)));
+        assert_eq!(v.click(5.0, 5.0), PromptClick::Handled(vec![PromptOut::Stats(StatsAction::Close)]));
+        assert_eq!(v.tab, Tab::Dopo);
+        assert!(v.temp_return.is_none());
+        // Anche chiudendo da una scheda diversa (es. Libreria) si torna lì.
+        v.tab = Tab::Libreria;
+        v.select_tab(Tab::Dopo, &mut Vec::new());
+        v.temp_return = Some(Tab::Libreria);
+        let mut outs = Vec::new();
+        v.leave_temporary(&mut outs);
+        assert_eq!(v.tab, Tab::Libreria);
+        assert_eq!(outs, vec![PromptOut::Library(LibraryOp::Open)]);
+    }
+
+    #[test]
+    fn clicking_a_tab_while_a_temporary_view_is_open_closes_it() {
+        let mut v = PromptView::new();
+        v.tab = Tab::Dopo;
+        let shown = crate::boundary::ui::explorer::prompt_stats::StatsShown {
+            stats: aggregate(&[], &StatsFilter::default(), 0),
+            period: Period::All,
+            agent: None,
+            agents: Vec::new(),
+            has_history: false,
+        };
+        v.stats.set(Some(shown));
+        v.sync_temporary();
+        v.hits.push((Hit::Tab(Tab::Revisione), Rect::new(0.0, 0.0, 60.0, 26.0)));
+        let PromptClick::Handled(outs) = v.click(10.0, 10.0) else { panic!("click") };
+        assert!(outs.iter().any(|o| matches!(o, PromptOut::Stats(StatsAction::Close))));
+        assert_eq!(v.tab, Tab::Revisione);
+        assert!(!v.stats.is_open());
+    }
+
+    #[test]
+    fn affianca_pins_after_and_sgancia_returns_it_to_a_tab() {
+        let mut v = PromptView::new();
+        v.tab = Tab::Dopo;
+        v.hits.push((Hit::AfterPin, Rect::new(0.0, 0.0, 60.0, 24.0)));
+        assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(vec![PromptOut::AfterPinned(true)]));
+        assert!(v.after_pinned);
+        assert_eq!(v.tab, Tab::Revisione);
+        v.hits.push((Hit::AfterPin, Rect::new(0.0, 0.0, 60.0, 24.0)));
+        assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(vec![PromptOut::AfterPinned(false)]));
+        assert!(!v.after_pinned);
+        assert_eq!(v.tab, Tab::Dopo);
+        // La scelta ricordata arriva da config.toml e non sposta la scheda a vista.
+        assert!(v.set_after_pinned(true));
+        assert!(v.after_pinned);
+        assert!(!v.set_after_pinned(true));
+    }
+
+    #[test]
+    fn clicking_a_transform_undoes_redoes_and_secrets_do_nothing() {
+        let mut v = PromptView::new();
+        let trn = |id: usize, undone: bool| PromptTransform {
+            id,
+            label: "log".into(),
+            saving_pct: Some(-87),
+            undone,
+            block: None,
+        };
+        v.analysis.transforms = vec![trn(1, false), trn(2, true), trn(FIXED_TRANSFORM, false)];
+        v.hits.push((Hit::Transform(1), Rect::new(0.0, 0.0, 60.0, 24.0)));
+        assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(vec![PromptOut::UndoTransform(1)]));
+        v.hits.push((Hit::Transform(2), Rect::new(0.0, 0.0, 60.0, 24.0)));
+        assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(vec![PromptOut::RedoTransform(2)]));
+        v.hits.push((Hit::Transform(FIXED_TRANSFORM), Rect::new(0.0, 0.0, 60.0, 24.0)));
+        assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(Vec::new()));
+        assert!(v.tooltip_at(10.0, 10.0).is_none(), "i segreti non hanno pulsante né suggerimento");
+    }
+
+    #[test]
+    fn clicking_a_transform_block_follows_the_block_after_a_new_analysis() {
+        let mut v = PromptView::new();
+        let long = long_text(100, 20);
+        let line_20 = long.match_indices('\n').nth(19).map_or(long.len(), |(i, _)| i + 1);
+        let line_70 = long.match_indices('\n').nth(69).map_or(long.len(), |(i, _)| i + 1);
+        v.layout = Layout {
+            left_body: Rect::new(0.0, 34.0, 399.0, 200.0),
+            right_body: Rect::new(400.0, 34.0, 400.0, 200.0),
+            list: None,
+            drop: Rect::new(0.0, 34.0, 399.0, 200.0),
+        };
+        v.after.geo.text = v.layout.right_body;
+        v.after.geo.gutter = 60.0;
+        v.after.geo.line_h = 20.0;
+        v.after.geo.cw = 10.0;
+        let analysis = |start: usize| PromptAnalysis {
+            after: long.clone(),
+            transforms: vec![PromptTransform {
+                id: 7,
+                label: "log".into(),
+                saving_pct: Some(-87),
+                undone: false,
+                block: Some(start..long.len()),
+            }],
+            ..Default::default()
+        };
+        v.apply_analysis(analysis(line_20), 1);
+        v.hits.push((Hit::TransformBlock(7), Rect::new(400.0, 40.0, 200.0, 24.0)));
+        assert_eq!(v.click(420.0, 50.0), PromptClick::Handled(Vec::new()));
+        let first = v.after.scroll_y;
+        assert!(first > 0.0, "prima posizione del blocco");
+        v.apply_analysis(analysis(line_70), 2);
+        v.hits.push((Hit::TransformBlock(7), Rect::new(400.0, 40.0, 200.0, 24.0)));
+        assert_eq!(v.click(420.0, 50.0), PromptClick::Handled(Vec::new()));
+        assert!(v.after.scroll_y > first, "la nuova analisi sposta il blocco e il click lo segue");
+    }
+
+    #[test]
+    fn status_pill_takes_to_the_first_thing_to_decide() {
+        let mut v = PromptView::new();
+        v.tab = Tab::Dopo;
+        v.analysis.notes = vec![decide_note("Scegli", 0), decide_note("File non salvato", 8)];
+        assert_eq!(v.analysis.decide_count(), 2);
+        assert_eq!(v.status_label(), "2 da decidere");
+        v.hits.push((Hit::Status, Rect::new(0.0, 0.0, 80.0, 24.0)));
+        assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(Vec::new()));
+        assert_eq!(v.tab, Tab::Revisione);
+        assert_eq!(v.note_cursor, Some(0));
+        let tooltip = v.tooltip_at(10.0, 10.0).expect("tooltip").1;
+        assert!(tooltip.contains("prima cosa da decidere"), "{tooltip}");
+        v.analysis.notes.clear();
+        assert_eq!(v.status_label(), "Pronto");
+    }
+
+    #[test]
+    fn more_menu_offers_overflow_buttons_and_the_fixed_actions() {
+        let mut v = PromptView::new();
+        v.menu_overflow = vec![HeaderAction::SplitSteps, HeaderAction::DiscardDraft];
+        v.hits.push((Hit::ActionMenu, Rect::new(100.0, 500.0, 28.0, 28.0)));
+        let PromptClick::Handled(outs) = v.click(110.0, 510.0) else { panic!("click") };
+        let PromptOut::HeaderMenu(entries, x, y) = &outs[0] else { panic!("menu") };
+        assert_eq!((*x, *y), (100.0, 500.0));
+        assert_eq!(entries[0], HeaderAction::SplitSteps);
+        assert!(entries.contains(&HeaderAction::DiscardDraft));
+        for fixed in HeaderAction::FIXED_MENU {
+            assert!(entries.contains(&fixed), "manca {fixed:?}");
+        }
+        assert_eq!(v.menu_entries(), entries.to_vec());
+    }
+
+    #[test]
+    fn menu_ids_and_actions_map_to_the_expected_outputs() {
+        for a in HeaderAction::ALL {
+            assert_eq!(HeaderAction::from_menu_id(a.menu_id()), Some(a));
+        }
+        assert_eq!(HeaderAction::from_menu_id(999), None);
+        let mut v = PromptView::new();
+        assert_eq!(v.header_action(HeaderAction::SplitSteps), vec![PromptOut::Microplan(MicroAction::Split)]);
+        assert_eq!(v.header_action(HeaderAction::Library), vec![PromptOut::Library(LibraryOp::Open)]);
+        assert_eq!(v.tab, Tab::Libreria);
+        assert_eq!(v.header_action(HeaderAction::Stats), vec![PromptOut::Stats(StatsAction::Open)]);
+        v.set_destination(Some("Claude".into()), true);
+        assert_eq!(v.header_action(HeaderAction::PasteWithoutSend), vec![PromptOut::PasteWithoutSend]);
+        assert_eq!(v.header_action(HeaderAction::CompareDestinations), vec![PromptOut::OpenCompare]);
+        v.reset_with_text("ciao", false);
+        assert_eq!(v.header_action(HeaderAction::DiscardDraft), vec![PromptOut::DiscardDraft]);
+        v.set_file(Some(FileTag { name: "a.prompt.md".into(), dirty: true, conflict: false }));
+        assert_eq!(v.header_action(HeaderAction::SaveFile), vec![PromptOut::SaveFile]);
+        assert_eq!(v.header_action(HeaderAction::CloseFile), vec![PromptOut::CloseFile]);
+        v.analysis.notes = vec![decide_note("a", 0)];
+        v.analysis.checks = vec![NoteCheck::Unchecked];
+        assert_eq!(v.header_action(HeaderAction::InsertChecklist), vec![PromptOut::InsertChecklist]);
+        // Tutte ignorate: la voce non fa niente.
+        v.analysis.checks = vec![NoteCheck::Checked];
+        assert_eq!(v.header_action(HeaderAction::InsertChecklist), Vec::<PromptOut>::new());
+    }
+
+    #[test]
+    fn header_actions_without_state_do_nothing() {
+        let mut v = PromptView::new();
+        assert_eq!(v.header_action(HeaderAction::PasteWithoutSend), Vec::<PromptOut>::new());
+        assert_eq!(v.header_action(HeaderAction::DiscardDraft), Vec::<PromptOut>::new());
+        assert_eq!(v.header_action(HeaderAction::InsertChecklist), Vec::<PromptOut>::new());
+        assert_eq!(v.header_action(HeaderAction::Copy), Vec::<PromptOut>::new());
     }
 
     #[test]
@@ -1819,11 +2177,14 @@ mod tests {
             (crate::entity::prompt::destination::Field::Agent, "Claude Code".into()),
             (crate::entity::prompt::destination::Field::Model, "claude-opus-5-5".into()),
         ])));
-        let bar_rect = Rect::new(0.0, 0.0, 600.0, 24.0);
+        pv.set_cache(Some(("cache: scade fra 20 min".into(), false)));
+        pv.set_file(Some(FileTag { name: "a.prompt.md".into(), dirty: true, conflict: false }));
+        let bar_rect = Rect::new(0.0, 0.0, 600.0, 34.0);
         pv.hits.push((Hit::Bar, bar_rect));
-        assert_eq!(pv.click(20.0, 12.0), PromptClick::Handled(vec![PromptOut::ChooseDestination(0.0, 24.0)]));
+        assert_eq!(pv.click(20.0, 12.0), PromptClick::Handled(vec![PromptOut::ChooseDestination(0.0, 34.0)]));
         let (tip_rect, tip) = pv.tooltip_at(20.0, 12.0).expect("tooltip della barra");
         assert_eq!(tip_rect, bar_rect);
         assert!(tip.contains("Claude Code") && tip.contains("claude-opus-5-5"), "{tip}");
+        assert!(tip.contains("cache: scade fra 20 min") && tip.contains("a.prompt.md ●"), "{tip}");
     }
 }

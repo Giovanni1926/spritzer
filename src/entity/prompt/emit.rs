@@ -129,14 +129,26 @@ pub fn emit(
     transformations: &[Transformation],
     references: &[Reference],
 ) -> String {
-    let mut material = Vec::new();
-    let mut prose = Vec::new();
+    emit_with_ranges(blocks, transformations, references).0
+}
+
+/// Come [`emit`], ma restituisce anche l'intervallo (byte) di ogni blocco nel testo emesso:
+/// `ranges[i]` è il tratto del blocco `i`, `None` se il blocco non è stato emesso (prosa
+/// vuota). Serve alla scheda «Dopo» per portare una riduzione al suo blocco (#207).
+pub fn emit_with_ranges(
+    blocks: &[Block],
+    transformations: &[Transformation],
+    references: &[Reference],
+) -> (String, Vec<Option<std::ops::Range<usize>>>) {
+    let mut material: Vec<(usize, String)> = Vec::new();
+    let mut prose: Vec<(usize, String)> = Vec::new();
+    let mut ranges: Vec<Option<std::ops::Range<usize>>> = vec![None; blocks.len()];
 
     for (index, block) in blocks.iter().enumerate() {
         if block.kind == Kind::Prose {
             let trimmed = trim_newlines(&block.text);
             if !trimmed.is_empty() {
-                prose.push(trimmed);
+                prose.push((index, trimmed.to_string()));
             }
             continue;
         }
@@ -149,24 +161,37 @@ pub fn emit(
         let content = trim_newlines(text);
         let tag = block.kind.tag().unwrap_or("log");
         let attrs = render_attributes(block.provenance.as_ref());
-        material.push(format!("<{tag}{attrs}>\n{content}\n</{tag}>"));
+        material.push((index, format!("<{tag}{attrs}>\n{content}\n</{tag}>")));
     }
 
-    let mut sections = Vec::new();
+    let mut out = String::new();
+    let mut add_section = |items: Vec<(usize, String)>, out: &mut String| {
+        for (k, (index, text)) in items.into_iter().enumerate() {
+            if k > 0 {
+                out.push_str("\n\n");
+            }
+            let start = out.len();
+            out.push_str(&text);
+            ranges[index] = Some(start..out.len());
+        }
+    };
     if !material.is_empty() {
-        sections.push(material.join("\n\n"));
+        add_section(material, &mut out);
     }
     if !prose.is_empty() {
-        sections.push(prose.join("\n\n"));
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        add_section(prose, &mut out);
     }
     let references_line = render_references(references);
     if !references_line.is_empty() {
-        sections.push(references_line);
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(&references_line);
     }
-    if sections.is_empty() {
-        return String::new();
-    }
-    sections.join("\n\n")
+    (out, ranges)
 }
 
 fn trim_newlines(text: &str) -> &str {

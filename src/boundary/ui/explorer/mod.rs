@@ -48,7 +48,7 @@ mod search_hooks;
 mod symbol_link;
 mod unsaved;
 pub use symbol_link::SymbolClick;
-pub use prompt_view::{FileLink, FIXED_TRANSFORM, LintRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
+pub use prompt_view::{FileLink, FIXED_TRANSFORM, HeaderAction, LintRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 pub use prompt_view::FileTag as PromptFileTag;
 pub use prompt_destination::BarShown;
 pub use prompt_compare::{CompareAction, CompareColumn, CompareShown};
@@ -351,6 +351,8 @@ pub struct PromptSnapshot {
     pub console: crate::entity::console::Console,
     pub version: u64,
     pub text: String,
+    /// Posizione del cursore nel testo (byte), per la frase in corso (#210).
+    pub cursor: usize,
     pub pasted: Vec<std::ops::Range<usize>>,
     /// Testi incollati copiati dentro Spritzer, con la loro origine.
     pub copies: Vec<(String, crate::control::app::copy_provenance::Origin)>,
@@ -594,12 +596,60 @@ pub struct Explorer {
     float_ops: Vec<FloatOp>,
 }
 
+/// Porta il cursore dell'editor all'inizio del tratto `range` (testo in byte) e lo rende
+/// visibile: il click sulla nota del pannello porta il «Prima» alla parola.
+fn move_editor_to_range(e: &mut Editor, range: std::ops::Range<usize>) {
+    let text = e.buf.text();
+    let mut at = range.start.min(text.len());
+    while at > 0 && !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    let (line, col) = prompt_view::byte_line_col(&prompt_view::line_starts(&text), &text, at);
+    e.buf.move_to(crate::entity::text::buffer::Pos::new(line, col), false);
+    e.ensure_visible();
+}
+
 /// Messaggio modale sulla finestra principale, nei colori del tema (`Cancel` se non c'è ancora
 /// una finestra).
 fn message(win: Option<Window>, t: &'static Theme, text: &str, kind: MessageKind) -> Answer {
     let Some(win) = win else { return Answer::Cancel };
     let colors = PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err };
     win.message(text, kind, colors)
+}
+
+/// Sposta l'offset in byte `at` di `old` nella versione `new` cambiata solo in un tratto fra il
+/// prefisso e il suffisso comuni (per tenere fermo il cursore di una correzione meccanica).
+pub(super) fn remap_offset(old: &str, new: &str, at: usize) -> usize {
+    if old == new {
+        return at.min(new.len());
+    }
+    let mut pre = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
+    while pre > 0 && (!old.is_char_boundary(pre) || !new.is_char_boundary(pre)) {
+        pre -= 1;
+    }
+    if at <= pre {
+        return at.min(new.len());
+    }
+    let max_suf = (old.len() - pre).min(new.len() - pre);
+    let mut suf = old.as_bytes()[old.len() - max_suf..]
+        .iter()
+        .rev()
+        .zip(new.as_bytes()[new.len() - max_suf..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while suf > 0 && (!old.is_char_boundary(old.len() - suf) || !new.is_char_boundary(new.len() - suf)) {
+        suf -= 1;
+    }
+    let old_end = old.len() - suf;
+    let mut out = if at >= old_end {
+        (new.len() - (old.len() - at)).min(new.len())
+    } else {
+        pre
+    };
+    while out > 0 && !new.is_char_boundary(out) {
+        out -= 1;
+    }
+    out
 }
 
 impl Explorer {
@@ -2573,6 +2623,9 @@ impl Explorer {
             if e.button_at(r, x, y).is_some() || e.over_encoding(x, y) {
                 return Some(CursorKind::Hand);
             }
+            if e.prompt.as_deref().is_some_and(|p| p.pointer_is_linked_word(x, y)) {
+                return Some(CursorKind::Hand);
+            }
             if self.ctrl_link_cursor(x, y) {
                 return Some(CursorKind::Hand);
             }
@@ -2905,7 +2958,19 @@ impl Explorer {
         if e.prompt.is_some() {
             let mut pv = e.prompt.take().unwrap();
             let click = pv.click(x, y);
+            let word_jump = if matches!(click, prompt_view::PromptClick::Left) { pv.click_link_word(x, y) } else { None };
+            let panel_jump = pv.take_text_jump_range();
             e.prompt = Some(pv);
+            if let Some(range) = panel_jump {
+                move_editor_to_range(e, range);
+            }
+            if let Some(range) = word_jump {
+                move_editor_to_range(e, range);
+                if let Some(p) = e.prompt.as_deref_mut() {
+                    p.card_press_at(x, y);
+                }
+                return true;
+            }
             match click {
                 prompt_view::PromptClick::Left => {}
                 prompt_view::PromptClick::Handled(outs) => {
@@ -3401,7 +3466,7 @@ impl Explorer {
             } else {
                 match e.form_parts() {
                     Some((form, buf)) => form.key(vk, m.ctrl, m.shift, m.alt, buf),
-                    None => e.key(vk, m.ctrl, m.shift, m.alt),
+                    None => e.prompt_typing(|e| e.key(vk, m.ctrl, m.shift, m.alt)),
                 }
             }
         };
@@ -3504,7 +3569,7 @@ impl Explorer {
             }
             match e.form_parts() {
                 Some((form, _)) => form.char_unit(unit),
-                None => e.char_unit(unit),
+                None => e.prompt_typing(|e| e.char_unit(unit)),
             }
         }
         self.completion_after_char(unit);
@@ -3897,12 +3962,14 @@ impl Explorer {
         self.with_console_mut(c, |e| {
             let text = e.buf.text();
             let version = e.buf.version;
+            let cursor = prompt_view::pos_to_byte(&text, e.buf.cursor);
             let p = e.prompt.as_deref_mut()?;
             p.sync_text(&text);
             Some(PromptSnapshot {
                 console: c,
                 version,
                 text,
+                cursor,
                 pasted: p.pasted().to_vec(),
                 copies: p.copies().to_vec(),
                 analyzed_version: p.analyzed_version(),
@@ -3913,11 +3980,16 @@ impl Explorer {
     }
 
     /// Termini da completare nel «Prima» della finestra `c`. Con un elenco diverso la lista
-    /// aperta si chiude: le voci potrebbero essere di un'altra sessione.
+    /// aperta si ricalcola subito (le voci potrebbero essere di un'altra sessione, o essere
+    /// arrivate mentre si scriveva il prefisso).
     pub fn set_prompt_terms(&mut self, c: crate::entity::console::Console, terms: Vec<(String, String)>) {
         let changed = self.with_console_mut(c, |e| e.prompt.as_deref_mut().is_some_and(|p| p.set_terms(terms)));
         if changed == Some(true) {
-            self.close_completion();
+            if self.editor.as_ref().is_some_and(|e| e.prompt.is_some()) {
+                self.refresh_completion();
+            } else {
+                self.close_completion();
+            }
         }
     }
 
@@ -3932,6 +4004,17 @@ impl Explorer {
             }
         })
         .unwrap_or(false)
+    }
+
+    /// Esegue un'azione dell'intestazione del «Prima» (pulsante o menu «⋯»): gli effetti tornano
+    /// in [`PromptOut`] come per un click sulla vista.
+    pub fn prompt_header_action(&mut self, action: HeaderAction) {
+        let Some(c) = self.find_console_kind(crate::entity::console::ConsoleKind::Prompt) else { return };
+        let outs = self
+            .with_console_mut(c, |e| e.prompt.as_deref_mut().map(|p| p.header_action(action)))
+            .flatten()
+            .unwrap_or_default();
+        self.prompt_out.extend(outs);
     }
 
     /// File a vista nell'editor (non una console): «questo file» nel prompt.
@@ -3990,13 +4073,32 @@ impl Explorer {
     }
 
     /// Cambia il «Prima» della finestra del prompt `c` in un solo passo di annulla (`Ctrl+Z`),
-    /// tenendo gli intervalli incollati: correzione meccanica di una nota (#189).
+    /// tenendo gli intervalli incollati e il cursore dov'era (spostato solo se la modifica lo
+    /// precede): correzione meccanica di una nota (#189, #206).
     pub fn edit_prompt_text(&mut self, c: crate::entity::console::Console, text: &str) -> bool {
         self.with_console_mut(c, |e| {
             if e.prompt.is_none() {
                 return false;
             }
-            e.buf.set_text(text);
+            let new = text.replace("\r\n", "\n").replace('\r', "\n");
+            let old = e.buf.text();
+            if old != new {
+                let cursor = e.buf.cursor;
+                let lines = e.buf.lines.len();
+                let last_line = cursor.line.min(lines.saturating_sub(1));
+                let old_offset = old
+                    .split('\n')
+                    .take(last_line)
+                    .map(|l| l.len() + 1)
+                    .sum::<usize>()
+                    .saturating_add(cursor.col.min(e.buf.lines.get(last_line).map_or(0, String::len)));
+                let new_offset = remap_offset(&old, &new, old_offset);
+                e.buf.set_text(&new);
+                let head = &new[..new_offset.min(new.len())];
+                let line = head.matches('\n').count();
+                let col = new_offset.min(new.len()) - head.rfind('\n').map_or(0, |i| i + 1);
+                e.buf.move_to(crate::entity::text::buffer::Pos::new(line, col), false);
+            }
             let text = e.buf.text();
             if let Some(p) = e.prompt.as_deref_mut() {
                 p.sync_text(&text);
@@ -4042,6 +4144,18 @@ impl Explorer {
         self.each_prompt_editor_mut(|e| {
             if let Some(p) = e.prompt.as_deref_mut() {
                 changed |= p.set_destination(label.clone(), can_send);
+            }
+        });
+        changed
+    }
+
+    /// Scelta ricordata di affiancare il «Dopo» come terza colonna (`config.toml`, #207); true
+    /// se qualche vista è cambiata.
+    pub fn set_prompt_after_pinned(&mut self, pinned: bool) -> bool {
+        let mut changed = false;
+        self.each_prompt_editor_mut(|e| {
+            if let Some(p) = e.prompt.as_deref_mut() {
+                changed |= p.set_after_pinned(pinned);
             }
         });
         changed
@@ -4598,6 +4712,44 @@ mod tests {
         assert!(ex.set_prompt_text(c, "blocco", true));
         let p = ex.editor.as_ref().unwrap().prompt.as_ref().unwrap();
         assert_eq!(p.pasted(), &[0..6]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prompt_terms_open_completion_in_prima_and_refresh_when_they_change() {
+        use crate::entity::console::ConsoleKind;
+        let dir = std::env::temp_dir().join(format!("spritzer-expl-termini-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.visible = true;
+        ex.open_console(ConsoleKind::Prompt);
+        let c = ex.find_console_kind(ConsoleKind::Prompt).expect("console del prompt");
+        ex.focus = true;
+        let terms = vec![("pannello del consumo".to_string(), "src/usage.rs".to_string())];
+
+        // Senza termini, scrivere il prefisso non apre niente.
+        for ch in "pann".chars() {
+            assert!(ex.char_unit(ch as u16));
+        }
+        assert!(ex.complete.is_none());
+
+        // I termini arrivano mentre il prefisso è già nel «Prima»: la lista compare subito.
+        ex.set_prompt_terms(c, terms.clone());
+        assert_eq!(ex.editor.as_ref().unwrap().prompt.as_ref().unwrap().terms(), terms.as_slice());
+        assert!(ex.complete.is_some(), "completamento dei termini nel «Prima»");
+
+        // Sessione svuotata (`/clear`): la lista si chiude e non si riapre col vecchio elenco.
+        ex.set_prompt_terms(c, Vec::new());
+        assert!(ex.complete.is_none());
+
+        // Con i termini già presenti, la lista si apre digitando le prime tre lettere.
+        assert!(ex.set_prompt_text(c, "", false));
+        ex.set_prompt_terms(c, terms);
+        for ch in "pan".chars() {
+            assert!(ex.char_unit(ch as u16));
+        }
+        assert!(ex.complete.is_some(), "completamento dopo tre lettere");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

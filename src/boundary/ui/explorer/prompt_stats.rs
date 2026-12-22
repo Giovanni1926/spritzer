@@ -4,6 +4,7 @@
 //! disegna, si raccolgono click e rotella e si scrivono le righe con i soli dati aggregati.
 //! Nessun testo di un prompt arriva qui né viene disegnato.
 
+use super::prompt_view::layout::clip_areas;
 use super::prompt_view::{PromptOut, format_count};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::widgets::{self, Style};
@@ -365,6 +366,7 @@ impl StatsPanel {
             d.pop_clip();
         }
         d.pop_clip();
+        clip_areas(&mut hits, 0, r);
         hits
     }
 }
@@ -426,7 +428,7 @@ mod tests {
         assert!(joined.contains("token medi"), "{joined}");
         assert!(joined.contains("claude-sonnet"), "{joined}");
         assert!(joined.contains("Passaggio #7: in 3 prompt (2 impronte)"), "{joined}");
-        assert!(joined.contains("Verifica assente: 3 prompt"), "{joined}");
+        assert!(joined.contains("Manca la verifica: 3 prompt"), "{joined}");
         assert!(joined.contains("«pannello» → src/a.rs: 3 prompt"), "{joined}");
         assert!(rows.iter().any(|r| r.heading && r.text == "Riepilogo"));
         assert!(rows.iter().any(|r| r.heading && r.text == "Co-occorrenze"));

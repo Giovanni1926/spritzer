@@ -35,6 +35,10 @@ pub(super) fn apply_prompt_setting(
             Ok(n) => (config.set_prompt_new_session_tokens(n), false),
             Err(_) => (false, false),
         },
+        PromptSetting::ReduceMinTokens => match value.trim().parse::<u64>() {
+            Ok(n) => (config.set_prompt_reduce_min_tokens(n), false),
+            Err(_) => (false, false),
+        },
         PromptSetting::CacheTimer => (config.set_prompt_cache_timer(value == "1"), false),
         PromptSetting::PasteProposal => (config.set_paste_proposal(value == "1"), false),
         PromptSetting::PasteProposalLines => match value.trim().parse::<usize>() {
@@ -43,6 +47,10 @@ pub(super) fn apply_prompt_setting(
         },
         PromptSetting::MaxAttachments => match value.trim().parse::<usize>() {
             Ok(n) => (config.set_prompt_max_attachments(n), false),
+            Err(_) => (false, false),
+        },
+        PromptSetting::MaxParallelAgents => match value.trim().parse::<usize>() {
+            Ok(n) => (config.set_max_parallel_agents(n), false),
             Err(_) => (false, false),
         },
         PromptSetting::SpellCheck => (config.set_prompt_spell_check(value == "1"), false),
@@ -138,6 +146,9 @@ mod tests {
 
         assert_eq!(set(&mut c, &mut w, PromptSetting::NewSessionTokens, "42000"), (true, false));
         assert_eq!(c.prompt_new_session_tokens, 42_000);
+        assert_eq!(set(&mut c, &mut w, PromptSetting::ReduceMinTokens, "250"), (true, false));
+        assert_eq!(c.prompt_reduce_min_tokens, 250);
+        assert_eq!(set(&mut c, &mut w, PromptSetting::ReduceMinTokens, "x"), (false, false));
         assert_eq!(set(&mut c, &mut w, PromptSetting::CacheTimer, "0"), (true, false));
         assert!(!c.prompt_cache_timer);
         assert_eq!(set(&mut c, &mut w, PromptSetting::PasteProposal, "0"), (true, false));
@@ -146,6 +157,13 @@ mod tests {
         assert_eq!(c.paste_proposal_lines, 8);
         assert_eq!(set(&mut c, &mut w, PromptSetting::MaxAttachments, "25"), (true, false));
         assert_eq!(c.prompt_max_attachments, 25);
+        assert_eq!(set(&mut c, &mut w, PromptSetting::MaxParallelAgents, "3"), (true, false));
+        assert_eq!(c.max_parallel_agents, 3);
+        assert_eq!(c.parallel_agent_limit(), 3);
+        assert_eq!(set(&mut c, &mut w, PromptSetting::MaxParallelAgents, "0"), (true, false));
+        assert_eq!(c.max_parallel_agents, 1);
+        assert_eq!(set(&mut c, &mut w, PromptSetting::MaxParallelAgents, "4"), (true, false));
+        assert_eq!(c.max_parallel_agents, 4);
         assert_eq!(set(&mut c, &mut w, PromptSetting::SpellCheck, "0"), (true, false));
         assert!(!c.prompt_spell_check && !c.spell_check);
         assert_eq!(set(&mut c, &mut w, PromptSetting::MaxAttachments, "999"), (true, false));
@@ -164,10 +182,12 @@ mod tests {
         let toml = toml::to_string_pretty(&c).unwrap();
         for key in [
             "prompt_new_session_tokens = 42000",
+            "prompt_reduce_min_tokens = 250",
             "prompt_cache_timer = false",
             "paste_proposal = false",
             "paste_proposal_lines = 8",
             "prompt_max_attachments = 50",
+            "max_parallel_agents = 4",
             "prompt_spell_check = false",
             "spell_check = false",
         ] {
@@ -187,8 +207,11 @@ mod tests {
 
         // Un valore non valido non cambia niente.
         assert_eq!(set(&mut c, &mut w, PromptSetting::NewSessionTokens, "x"), (false, false));
+        assert_eq!(set(&mut c, &mut w, PromptSetting::MaxParallelAgents, "x"), (false, false));
         assert_eq!(set(&mut c, &mut w, PromptSetting::MaxCostSession, "-2"), (false, false));
         assert_eq!(c.prompt_new_session_tokens, 42_000);
+        assert_eq!(set(&mut c, &mut w, PromptSetting::MaxParallelAgents, "5"), (true, false));
+        assert_eq!(c.max_parallel_agents, 5);
 
         // «Ripristina predefiniti»: soglie e workspace tornano ai valori iniziali, la codifica e il
         // resto di config.toml restano.
@@ -198,7 +221,9 @@ mod tests {
         assert_eq!(c.prompt_new_session_tokens, config.prompt_new_session_tokens);
         assert!(c.prompt_cache_timer && c.paste_proposal && c.prompt_spell_check && c.spell_check);
         assert_eq!(c.paste_proposal_lines, config.paste_proposal_lines);
+        assert_eq!(c.prompt_reduce_min_tokens, config.prompt_reduce_min_tokens);
         assert_eq!(c.prompt_max_attachments, config.prompt_max_attachments);
+        assert_eq!(c.max_parallel_agents, config.max_parallel_agents);
         assert_eq!(c.theme, "Dracula");
         assert!(w.prompt_lint_disabled.is_empty() && w.spell_ignored.is_empty());
         assert_eq!(w.prompt_max_cost_prompt(), None);

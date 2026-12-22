@@ -128,6 +128,8 @@ pub(super) struct MicroPlanView {
     /// I tasti vanno al campo in modifica (solo in [`Mode::Edit`]).
     focus: bool,
     rect: Rect,
+    /// «×» della vista temporanea, in cima a destra.
+    close: Rect,
     /// Area dell'elenco dei passi (per il ritaglio del disegno).
     list_area: Rect,
     /// Righe visibili dell'elenco: indice del passo e rettangolo.
@@ -330,14 +332,15 @@ impl MicroPlanView {
     /// Click nel pannello. `None` se il punto è altrove o se è nel testo in modifica (lo prende
     /// [`MicroPlanView::text_press`]); `Some` consuma il click della finestra.
     pub(super) fn click(&mut self, x: f32, y: f32) -> Option<Vec<PromptOut>> {
-        if !self.is_open() {
+        // Fuori dal riquadro non risponde niente, neanche un pulsante che non ci sta per intero.
+        if !self.contains(x, y) {
             return None;
+        }
+        if self.close.w > 0.0 && self.close.contains(x, y) {
+            return Some(vec![PromptOut::Microplan(MicroAction::Close)]);
         }
         if let Some(c) = self.controls.iter().rev().find(|c| c.enabled && c.rect.contains(x, y)).cloned() {
             return Some(self.hit(c.hit).into_iter().collect());
-        }
-        if !self.rect.contains(x, y) {
-            return None;
         }
         if matches!(self.mode, Mode::Edit { .. }) && self.text_rect.contains(x, y) {
             return None;
@@ -347,16 +350,22 @@ impl MicroPlanView {
 
     /// Chiave del controllo sotto il punto, distinta da quelle degli altri pulsanti della finestra.
     pub(super) fn hover_key(&self, x: f32, y: f32) -> Option<u32> {
-        if !self.is_open() {
+        if !self.contains(x, y) {
             return None;
+        }
+        if self.close.w > 0.0 && self.close.contains(x, y) {
+            return Some(7_900);
         }
         self.controls.iter().enumerate().rev().find(|(_, c)| c.enabled && c.rect.contains(x, y)).map(|(i, _)| 7_000 + i as u32)
     }
 
     /// Descrizione del controllo sotto il punto.
     pub(super) fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, String)> {
-        if !self.is_open() {
+        if !self.contains(x, y) {
             return None;
+        }
+        if self.close.w > 0.0 && self.close.contains(x, y) {
+            return Some((self.close, tr("Chiudi il pannello del piano a passi").to_string()));
         }
         let c = self.controls.iter().rev().find(|c| c.enabled && c.rect.contains(x, y))?;
         let text = match c.hit {
@@ -393,6 +402,7 @@ impl MicroPlanView {
     /// disegno).
     fn arrange(&mut self, r: Rect, measure: &dyn Fn(&str) -> f32) {
         self.rect = r;
+        self.close = Rect::default();
         self.controls.clear();
         self.list.clear();
         self.list_area = Rect::default();
@@ -401,6 +411,7 @@ impl MicroPlanView {
         if r.w <= 0.0 || r.h <= 0.0 {
             return;
         }
+        self.close = Rect::new(r.x + r.w - PAD - 22.0, r.y + 2.0, 22.0, HEAD_H - 4.0);
         let x = r.x + PAD;
         let w = (r.w - 2.0 * PAD).max(0.0);
         let footer_y = r.y + r.h - PAD - BTN_H;
@@ -482,9 +493,11 @@ impl MicroPlanView {
         d.fill(r.x, r.y, r.w, HEAD_H, hex(o.chrome));
         d.fill(r.x, r.y + HEAD_H - 1.0, r.w, 1.0, hex(o.border));
         let title = self.title(&shown);
-        d.push_clip(r.x, r.y, (r.w - 2.0 * PAD).max(0.0), HEAD_H);
+        d.push_clip(r.x, r.y, (r.w - 2.0 * PAD - 24.0).max(0.0), HEAD_H);
         d.ui_text_sized(&title, r.x + PAD, style::center_y(r.y, HEAD_H, 18.0), r.w, 20.0, hex(t.fg), style::FONT_SMALL, true);
         d.pop_clip();
+        let close_hov = hover.is_some_and(|(x, y)| self.close.contains(x, y));
+        widgets::close_glyph(d, t, self.close, Zone::Chrome, close_hov);
         let mut caret = None;
         if matches!(self.mode, Mode::Edit { .. }) {
             let area = self.text_rect;
@@ -867,6 +880,19 @@ mod tests {
         let (_, rr) = v.list[0];
         assert_eq!(v.click(rr.x + 2.0, rr.y + rr.h / 2.0), Some(Vec::new()));
         assert_eq!(v.click(900.0, 900.0), None);
+    }
+
+    #[test]
+    fn controls_outside_the_panel_do_not_answer() {
+        let mut v = MicroPlanView::default();
+        v.set(Some(shown(MicroPhase::Preview)));
+        // Riquadro troppo basso: «Modifica» del contesto finisce oltre il bordo in basso.
+        let r = Rect::new(0.0, 0.0, 400.0, HEAD_H + GAP + 14.0);
+        v.arrange(r, &|s| s.len() as f32 * 7.0);
+        let out = v.controls.iter().map(|c| c.rect).find(|c| c.y + c.h > r.h).expect("un pulsante oltre il bordo");
+        let (x, y) = (out.x + 2.0, r.h + 1.0);
+        assert!(out.contains(x, y));
+        assert!(v.click(x, y).is_none() && v.hover_key(x, y).is_none() && v.tooltip_at(x, y).is_none());
     }
 
     #[test]

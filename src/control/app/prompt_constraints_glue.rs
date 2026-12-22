@@ -13,6 +13,7 @@ use crate::entity::i18n::{Lang, fill_lang, lang, t, t_str};
 use crate::entity::prompt::constraints::{
     self as rules, Budget, ConstraintKind, ConstraintNote, FileFacts, ProjectConstraints,
 };
+use crate::entity::prompt::review::Family;
 use regex_lite::Regex;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -286,6 +287,7 @@ pub(super) fn evaluate_notes(
                 title: t(lang, "Vincoli del progetto").to_string(),
                 message: err.clone(),
                 severity: NoteSeverity::Warning,
+                family: Family::VincoliNonValidi,
                 action: None,
                 secondary_action: None,
                 choices: Vec::new(),
@@ -311,23 +313,23 @@ fn to_prompt_note(
     until_tests: bool,
     lang: Lang,
 ) -> PromptNote {
-    let (range, title, message, severity) = match &note.kind {
+    let (range, title, message, severity, family) = match &note.kind {
         ConstraintKind::ForbiddenImport { folder, pattern } => {
             let range = forbidden_range(masked, pattern);
             let title = t(lang, "Vincolo del progetto").to_string();
             let message = format_forbidden_message(folder, pattern, &note.message, masked, lang);
-            (range, title, message, NoteSeverity::Warning)
+            (range, title, message, NoteSeverity::Warning, Family::VincoloProgetto)
         }
         ConstraintKind::MaxLines { file, lines, limit } => {
             let range = mention_range(masked, file);
             let title = t(lang, "File oltre il limite").to_string();
             let message = format_max_lines_message(file, *lines, *limit, until_tests, &note.message, lang);
-            (range, title, message, NoteSeverity::Suggestion)
+            (range, title, message, NoteSeverity::Suggestion, Family::VincoloProgetto)
         }
         ConstraintKind::Budget => {
             let title = t(lang, "Budget del progetto").to_string();
             let message = format_budget_message(&c.budget, &note.message, lang);
-            (0..0, title, message, NoteSeverity::Suggestion)
+            (0..0, title, message, NoteSeverity::Suggestion, Family::BudgetProgetto)
         }
     };
     PromptNote {
@@ -335,6 +337,7 @@ fn to_prompt_note(
         title,
         message,
         severity,
+        family,
         action: None,
         secondary_action: None,
         choices: Vec::new(),

@@ -13,28 +13,138 @@
   il testo, che resta anche come bozza dopo il riavvio.
 - «Apri in Prompt Cleaner» dopo un incolla lungo aggiunge il testo in fondo al «Prima», segnato come
   incollato, senza toccare quello che c'è già.
-- La barra in cima alla finestra mostra i campi noti della destinazione: agente, stato, modello
-  (disponibile per Claude Code), sessione, cartella di lavoro e token di contesto (campi assenti e
+- In cima una sola barra da 34 DIP mostra i campi noti della destinazione (agente, stato, modello
+  disponibile per Claude Code, sessione, cartella di lavoro e token di contesto; campi assenti e
   stato a riposo si omettono; in poco spazio si accorcia la cartella e cadono prima i campi meno
-  utili, mentre il tooltip li mostra tutti per intero; sotto una certa altezza la barra si nasconde
-  per lasciare posto al testo). Un click apre l'elenco dei pane agente della tab corrente per
-  cambiare destinazione e ricalcola «Dopo», note, cache e costo; la scelta fatta a mano si ricorda
-  solo in memoria per le finestre aperte dopo nello stesso workspace. Durante la scelta a più
-  destinazioni la barra ne indica il conteggio. Senza pane agente nella tab compare un avviso e la
-  scelta sulla barra resta disabilitata.
+  utili, mentre il tooltip li mostra tutti per intero), la scadenza della cache della destinazione
+  (vale per Claude Code, «cache: scade fra 20 min» e poi «cache scaduta da 10 min»; si spegne con
+  `prompt_cache_timer`), il nome del file `.prompt.md` o di istruzioni collegato con ● quando ha
+  modifiche non salvate (e l'avviso se è cambiato anche nel file) e l'ingranaggio delle
+  impostazioni della finestra. Un click sulla destinazione apre l'elenco dei pane agente della tab
+  corrente per cambiare destinazione e ricalcola «Dopo», note, cache e costo; la scelta fatta a
+  mano si ricorda solo in memoria per le finestre aperte dopo nello stesso workspace. Durante la
+  scelta a più destinazioni la barra ne indica il conteggio. Senza pane agente nella tab compare un
+  avviso e la scelta sulla barra resta disabilitata. Sotto una certa altezza la barra si nasconde
+  per lasciare posto al testo.
+- Il corpo della finestra, sopra la barra delle azioni, ha il testo a sinistra (58% della
+  larghezza, senza intestazione) e a destra un pannello largo fra 330 e 520 DIP con le schede
+  «Revisione», «Dopo» e «Libreria». Sotto 720 DIP la finestra è una colonna sola con la scheda
+  «Scrivi» davanti alle altre; cliccando «Scrivi» si vede l'editor, le altre schede il pannello.
+  A finestra stretta si parte da «Scrivi». Se la finestra si stringe mentre scrivi (l'ultima cosa
+  fatta è un tasto o un click nel «Prima») si passa a «Scrivi» e, riallargandola, torna la scheda
+  di prima; se invece l'ultima cosa fatta è la scelta di una scheda, resta quella. Chiudendo la
+  libreria a finestra stretta si torna a «Scrivi».
+  Da 1200 DIP nella scheda «Dopo» c'è «Affianca», che fissa il «Dopo» come terza colonna e diventa
+  «Sgancia» (la scheda «Dopo» sparisce); la scelta si salva in `config.toml` (`prompt_after_pinned`)
+  e vale alle aperture successive, e sotto 1200 il «Dopo» torna una scheda senza perdere la
+  scelta. La larghezza è quella dell'area della finestra, anche in una finestra staccata o in un
+  pannello diviso. Statistiche, Confronto e Piano a passi si aprono come viste temporanee del
+  pannello, con titolo e «×» che riportano alla scheda di prima; cliccare un'altra scheda le chiude.
+  In una finestra staccata o in un pannello diviso valgono le stesse schede, barre e tasti.
 
 ## Prima e Dopo
 
-- «Prima» è l'editor del testo, con gli intervalli incollati registrati, le note sottolineate e
-  l'elenco delle note con i loro pulsanti. «Dopo» è in sola lettura, si ricalcola dopo una breve
-  pausa e mostra il peso in token delle due versioni e l'elenco delle trasformazioni, ognuna con
-  «Annulla».
-- Nel «Dopo» le righe non vanno a capo: quelle più larghe della sezione si scorrono con
-  `Maiusc+rotella`, con la rotella orizzontale o il touchpad, oppure trascinando la barra in basso
-  (o cliccando sulla sua guida); anche la barra verticale si trascina. «Prima» e «Dopo» scorrono
-  separatamente, e quando il «Dopo» si ricalcola resta dov'era, entro la nuova lunghezza del testo.
+- «Prima» è l'editor del testo, con gli intervalli incollati registrati e le note segnate. Ogni
+  gruppo di note ha una forma e un colore: «Da
+  decidere» ha fondo tenue al 17% e riga piena (`warn`, `err` per il rischio), «Consigli» puntini
+  blu, «Ortografia» onda (`err`), i riferimenti già risolti puntini tenui, le variabili una
+  pillola `accentSoft` e la nota aperta un contorno `accent`; le note ignorate e le informazioni
+  non hanno segno. I fondi stanno sotto il testo, che resta
+  sempre leggibile; righe, puntini, onde e contorni stanno sopra. I colori si correggono verso il testo perché il segno resti leggibile su ogni
+  tema e il fondo si attenua finché il testo resta leggibile. Nel margine sinistro compare un solo
+  simbolo per riga, quello della nota più importante fra «Da decidere» e «Consigli» (avviso o
+  lampadina); i numeri di riga compaiono solo quando la finestra ha un file `.prompt.md` collegato.
+  I blocchi incollati hanno un fondo appena diverso, una riga verticale e, quando la provenienza è
+  nota, una didascalia che la riporta.
+  La scheda «Revisione» mostra in cima una frase di riepilogo («4 cose da decidere prima di
+  inviare» e «Il resto sono consigli: puoi inviare anche così», oppure «Pronto da inviare») e sotto
+  i gruppi richiudibili con il numero: «Da decidere» e «Consigli» aperti (al massimo cinque
+  consigli, poi «Mostra altri N»), «Ortografia», «Informazioni» e «Fatte e ignorate» chiusi; un
+  gruppo vuoto non si disegna. Le note chiuse sono righe da 32 DIP con simbolo, titolo ed estratto
+  del testo, e il loro pulsante compare al passaggio del mouse; una sola nota alla volta è aperta,
+  con il motivo su più righe, la correzione «prima → dopo», i candidati con nome del file, cartella
+  e «Usa», l'anteprima del codice del file collegato (#197), i pulsanti e il menu «⋯» della nota
+  («Spegni regola», «Aggiungi al dizionario»). Dopo «Applica» o «Usa»
+  si apre la nota successiva, prima fra le cose da decidere e poi fra i consigli, senza spostare il
+  cursore nel testo. Più consigli della stessa famiglia sono una riga sola con il numero
+  («Verbo vago ×3») e aprirla passa dall'uno all'altro. Una nuova analisi non cambia la nota
+  aperta, i gruppi né lo scorrimento. Mentre scrivi, le note nuove che toccano la frase in corso
+  (dall'ultimo `.`, `!`, `?` o a capo prima del cursore fino al successivo; i punti in percorsi
+  come `sql.rs`, versioni e abbreviazioni come `es.` non contano) aspettano: compaiono quando il
+  cursore esce dalla frase o dopo 2 secondi senza scrivere (i dati che arrivano in sottofondo,
+  come indice, sessione, git o dizionari, aggiornano la finestra ma non le fanno uscire prima,
+  né rinviano l'uscita). Aspettano insieme il segno nel
+  «Prima», la riga nel pannello e il conteggio «N da decidere». Le note già a vista restano
+  finché il loro testo non cambia; un click o le frecce, senza modifiche, non nascondono niente.
+  Un incollato nuovo si vede subito, e la scheda «Dopo», i pesi e l'invio non aspettano mai: prima
+  di inviare tutte le note sono a posto. Con «Revisione» a vista parola e nota sono collegate: il
+  mouse su una parola del «Prima» illumina la sua nota nel pannello e il mouse su una nota illumina
+  la parola nel testo; il click sulla parola mette il cursore sulla parola e apre la nota, apre il
+  gruppo se è chiuso e scorre il pannello fino a lei, mentre il click sulla nota porta il testo
+  alla parola. Con più note sulla stessa parola si apre prima la più importante e i click successivi
+  passano alle altre. La scheda sospesa sulla parola compare solo quando «Revisione» non è a vista
+  (scheda «Dopo» o «Libreria», vista temporanea, finestra stretta); i riferimenti già risolti, che
+  non stanno nel pannello, tengono sempre la loro scheda con l'anteprima del codice. La scheda «Dopo» è in sola lettura, si ricalcola dopo una
+  breve pausa; in cima ha «Quello che riceve l'agente» con «Affianca»/«Sgancia» da 1200 DIP. Sotto
+  la fascia, in cima alla scheda, stanno le modifiche fatte da Spritzer, una per riga con il
+  risparmio e «Annulla»; una modifica annullata resta in grigio con «Rifai», che la rimette; i
+  segreti oscurati hanno un lucchetto e nessun pulsante. Sotto c'è il testo che riceve l'agente,
+  con una riga verticale e il nome della modifica sui blocchi ridotti (con il risparmio); il click
+  su una modifica porta al suo blocco, e la posizione si aggiorna a ogni nuova analisi. `Ctrl+Z`,
+  finita la scrittura da annullare nel «Prima», continua ad annullare l'ultima trasformazione. Il
+  peso in token prima e dopo, il risparmio e il costo stanno a destra nella barra delle azioni;
+  accanto alla scheda «Dopo» compare il risparmio in percentuale.
+- Nel «Prima» e nel «Dopo» le righe vanno a capo automaticamente alla larghezza della sezione: si
+  va a capo sull'ultimo spazio che ci sta, a metà parola solo se la parola è più larga della riga.
+  Gli a capo aggiunti sono solo a schermo: non finiscono mai nel testo copiato, inviato o salvato.
+  `Su`/`Giù` e `Inizio`/`Fine` seguono la riga di schermo (conservando la colonna); le
+  sottolineature delle note, il completamento dei termini e la finestra dell'IME seguono il testo
+  andato a capo. Non c'è scorrimento orizzontale: «Prima» e «Dopo» scorrono separatamente in
+  verticale con la rotella e la barra verticale (che si trascina o si clicca sulla guida), e quando
+  il «Dopo» si ricalcola resta dov'era, entro la nuova lunghezza del testo.
 - Il testo si può ridurre per tipo di blocco (riduzioni reversibili), copiare o incollare; «Dopo»
-  tiene il materiale ridotto e i riferimenti risolti.
+  tiene il materiale ridotto e i riferimenti risolti. La barra delle azioni in fondo è alta 44
+  DIP: «Invia a …» con il menu della destinazione, l'etichetta «N da decidere» o «Pronto» (il click
+  porta alla prima cosa da decidere e l'invio non si blocca mai per le note), Copia, Dividi in
+  passi, Scarta bozza (con un file collegato «Salva» e «Chiudi file» prendono il posto di «Scarta
+  bozza») e il menu «⋯» con Incolla senza inviare, Inserisci i consigli come checklist, Confronta
+  destinazioni e Statistiche; i pulsanti che non ci stanno passano nel menu «⋯», dall'ultimo. A
+  destra ci sono i token prima e dopo (`prima → dopo token`), il risparmio in percentuale e il
+  costo.
+- Log, JSON e griglie incollati passano prima da una compattazione che non perde dati (voce «spazi
+  superflui tolti»): il JSON va su una riga senza spazi, con stringhe, numeri, chiavi e ordine
+  identici; nei log spariscono gli spazi a fine riga e le righe vuote ripetute, mentre rientri,
+  spazi interni e a capo restano; nelle griglie le righe con tabulazioni restano intere. Un JSON non
+  valido resta com'era.
+- Le riduzioni che omettono dati (log raggruppato, JSON ridotto alla forma, griglia ridotta) partono
+  solo se il blocco, già compattato, supera la soglia minima (1.000 token, `prompt_reduce_min_tokens`;
+  si cambia nelle impostazioni della finestra, 0 riduce sempre). La soglia vale per ogni blocco e
+  per ogni allegato. «Annulla» sulla compattazione riporta il testo originale byte per byte senza
+  far partire riduzioni. Colori del terminale, segreti, dati personali, istruzioni sospette e stack
+  trace si trattano a ogni dimensione.
+- La griglia ridotta (tabella ASCII, Markdown o TSV) tiene l'intestazione, le prime 5 righe, il
+  conteggio delle righe totali e omesse e, per ogni colonna, le statistiche su tutte le righe: fino
+  a 5 valori diversi i conteggi di ognuno (`stato: OK ×40, KO ×2`), altrimenti il numero dei
+  distinti, con minimo e massimo se la colonna è tutta di numeri (punto decimale) o di date ISO; in
+  coda il numero dei null (celle vuote, `NULL`, `(null)`), se ce ne sono. I valori sono quelli già
+  oscurati: segreti diversi contano come un solo `<segreto>`. Se il risultato non pesa meno
+  dell'originale la griglia resta intera; una TSV con righe di lunghezza diversa non si riduce.
+- «JSON ridotto alla forma» raggruppa gli elementi di un array per forma (nomi e tipi dei campi,
+  anche annidati): di ogni forma restano il primo elemento (`…esempio`), quanti sono (`…elementi`:
+  «200 della stessa forma» se la forma è una sola, altrimenti «1 di 200») e, per i campi semplici
+  con pochi valori diversi (fino a 5), i conteggi (`…conteggi`, per esempio `ok ×199, errore ×1`).
+  Le liste di valori semplici restano intere fino a 20; oltre, i primi 3, quanti sono e, se sono
+  numeri, minimo e massimo. Con più di 10 forme restano le 10 più frequenti e il numero delle altre.
+  Chiavi, stringhe e numeri sono scritti come nell'originale; un array che così peserebbe di più
+  resta intero.
+- «log raggruppato»: le righe che differiscono solo per numeri, id, indirizzi, percorsi, orari o
+  nome di un test diventano una voce `[xN] …` al posto della prima, con scritto ciò che è uguale in
+  tutte. Di ciò che cambia si vedono fino a 5 valori con il conteggio (`{200 ×3, 500 ×1}`), oltre il
+  minimo e il massimo (`{11–8012}`) o, se non sono numeri, quanti sono (`{38 valori diversi}`);
+  degli orari il primo e l'ultimo. Restano intere le righe uniche, gli avvisi e gli errori (warn,
+  warning, error, fatal, critical), le righe con una posizione `file:riga`, il codice citato dal
+  compilatore e i frame di stack; avvisi, errori e posizioni identici e isolati si contano. Le cifre
+  dentro un nome (`i32`, `utf8`) restano. Se la voce non è più corta delle righe, restano le righe.
 - Un testo copiato dentro Spritzer e incollato nella finestra (`Ctrl+V`, `Maiusc+Ins` o «Apri in
   Prompt Cleaner») non passa dal classificatore e porta la sua provenienza:
   - selezione di un terminale: `<log comando="…" uscita="…">` (l'uscita solo con le marcature OSC 133;
@@ -51,8 +161,9 @@
 - Il codice incollato va nel «Dopo» fra tag `<codice>`; elenchi Markdown (anche su più
   righe) e citazioni restano testo, e i simboli fra backtick non fanno sembrare codice una frase.
 - I riferimenti (percorsi, simboli, tabelle SQL, deittici come «questo file» o «l'errore»)
-  risolvono in `file:riga` o `file:inizio-fine`; se un nome ha più candidati nasce una nota
-  «Scegli» (il pulsante nell'elenco apre il menu dei candidati), un refuso diventa «Forse …» con «Usa». «Questo file» è
+  risolvono in `file:riga` o `file:inizio-fine`; se un nome ha più candidati nasce la nota
+  «Quale file intendi?» (il pulsante «Scegli» nell'elenco apre il menu dei candidati), un refuso
+  diventa «Nome non trovato» con «Usa». «Questo file» è
   l'ultimo file mostrato nell'editor, «l'errore» l'ultimo comando fallito nel pane di destinazione o
   negli altri pane della stessa cartella, «ieri» i commit del giorno prima che toccano i file citati.
   Un simbolo diventa l'intervallo dal suo commento di documentazione alla fine della definizione;
@@ -75,7 +186,7 @@
   sessione poi ricorda. Un percorso citato che non è nel workspace né su disco viene cercato
   negli ultimi 500 commit con rinomine o cancellazioni: la nota «File rinominato» dice il nome nuovo
   e il commit (con «Usa», se il file nuovo c'è), «File cancellato» il commit che l'ha tolto. Senza
-  git o senza risultati resta la nota del nome più vicino («Forse …») o, per un percorso con cartella
+  git o senza risultati resta la nota «Nome non trovato» (con il nome più vicino) o, per un percorso con cartella
   ed estensione, «File non trovato». Il percorso va citato intero: un nome senza cartella si trova
   nella cronologia solo se stava nella cartella del workspace.
 - Le tabelle SQL nominate nel testo scritto (anche al singolare: «prodotto» per `prodotti`) vanno
@@ -98,12 +209,17 @@
   e, per i termini confermati, viene scritto per l'hook di Claude Code (vedi [agenti.md](agenti.md))
   così vale anche nei prompt scritti direttamente nel pane; i termini probabili non entrano nel
   file dell'hook. La scelta fatta in «Scegli» (o con «Usa») non si richiede più in quella
-  sessione. Un
-  termine a parole si insegna scrivendolo con la destinazione fra parentesi («il pannello del
-  consumo (`src/boundary/system/usage.rs`)») e inviando: dai prompt successivi porta lì nel «Dopo»
-  senza domande, anche con altri articoli. Scrivendo le prime tre lettere di un termine noto nel
+  sessione, anche se il termine viene riscritto con altri articoli o preposizioni, al plurale o
+  con maiuscole diverse, e vale anche per un termine di una parola sola. Un
+  termine a parole, anche di una parola sola, si insegna scrivendolo con la destinazione fra
+  parentesi («il pannello del consumo (`src/boundary/system/usage.rs`)» o «il contatore
+  (`src/boundary/system/usage.rs`)») e inviando: dai prompt successivi porta lì nel «Dopo»
+  senza domande, anche con altri articoli; verbi e riempitivi della richiesta intorno al termine
+  («Guarda il contatore (…)», «e rispondi solo ok») non diventano termini. Scrivendo le prime tre
+  lettere di un termine noto nel
   «Prima» compare l'elenco di completamento (`Tab` accetta, `Invio` solo dopo aver scelto con le
-  frecce, `Esc` chiude). Se il termine portava a un file che non c'è più, o ora porta altrove, lo
+  frecce, `Esc` chiude); l'elenco si aggiorna anche se il termine arriva nell'indice mentre il
+  prefisso è già scritto. Se il termine portava a un file che non c'è più, o ora porta altrove, lo
   dice la nota «Porta altrove» e la vecchia destinazione non si riusa. `/clear` (nel pane o inviato
   dalla finestra), la fine della sessione e la chiusura dell'agente svuotano l'indice; i valori dei
   segreti noti non vi entrano. Le descrizioni a parole di un termine nuovo non propongono da sole
@@ -119,9 +235,9 @@
   connessione completa) si oscurano sempre per valore, anche se deboli, con il nome al posto del
   valore (`‹DB_PASSWORD›`): in «Dopo», in ciò che si copia o si invia, nelle note e nella bozza
   salvata, anche se il valore è spezzato da colori del terminale o scritto con gli escape del JSON.
-  L'elenco delle trasformazioni ne riporta i nomi, senza «Annulla»; il «Prima» resta com'è fino
-  alla chiusura di Spritzer, e «Salva» di un file `.prompt.md` scrive il «Prima» così com'è. Una
-  password chiesta e non salvata non è nota.
+  Le trasformazioni della scheda «Dopo» ne riportano i nomi con il lucchetto, senza pulsante; il
+  «Prima» resta com'è fino alla chiusura di Spritzer, e «Salva» di un file `.prompt.md` scrive il
+  «Prima» così com'è. Una password chiesta e non salvata non è nota.
   I dati personali riconosciuti nel materiale incollato (IBAN, carte di pagamento, codice fiscale)
   si oscurano nel «Dopo» (`[••••]`) con una nota e la voce «Annulla» nell'elenco delle
   trasformazioni; le frasi rivolte al modello (in italiano o in inglese) vengono racchiuse come dato
@@ -138,9 +254,12 @@
   risposta. Senza fatti della sessione (nessuna destinazione riconosciuta) conta solo il testo;
   un agente il cui transcript non si trova, per esempio in SSH, risulta al primo prompt. Le note
   si aggiornano da sole quando arriva una risposta.
-- «Spegni regola», sulla scheda di una nota del lint (mouse o click sulla parola sottolineata),
-  spegne la regola nel workspace; si riaccende dalle impostazioni del workspace, voce «Note del
-  prompt». La scelta si salva in `layout.json`. «Operazione rischiosa senza vincoli» dà una sola nota per
+- «Richieste sparse nella prosa» conta le richieste per paragrafo; in un elenco (numerato, `-`,
+  `*`, `- [ ]`) ogni voce si conta per sé. «controlla/verifica che …» (o «con …») è il criterio di
+  riuscita, non un'altra richiesta.
+- «Spegni regola», nel menu «⋯» della nota aperta e sulla scheda di una nota del lint (mouse o
+  click sulla parola sottolineata), spegne la regola nel workspace; si riaccende dalle
+  impostazioni del workspace, voce «Note del prompt». La scelta si salva in `layout.json`. «Operazione rischiosa senza vincoli» dà una sola nota per
   operazione, con la gravità secondo quello che l'agente può fare. Per le scritture SQL (anche
   «cancella», «elimina», «aggiorna» su tabelle o righe) conta la connessione nominata, altrimenti
   quella con le tabelle citate, e fra più possibili la più rischiosa: alta se l'agente può scrivere
@@ -160,9 +279,9 @@
   senza perimetro indicato chiede se la modifica resta in un file o tocca anche i chiamanti; il
   perimetro dichiarato («solo `file`», «limita a …») resta disponibile anche all'hook. Le note
   seguono la lingua dell'interfaccia e rispettano le regole spente del workspace (spegnere
-  «Verifica assente» spegne anche «Manca: verifica.»).
+  «Manca la verifica» spegne anche «Manca: verifica.»).
 - Quando il prompt non dice come verificare il lavoro (e non è una semplice domanda né una risposta
-  breve, e la regola «Verifica assente» non è spenta nel workspace), la nota «Verifica assente»
+  breve, e la regola «Manca la verifica» non è spenta nel workspace), la nota «Manca la verifica»
   propone un comando con «Applica», che aggiunge in coda al «Prima» `correggi finché \`<comando>\`
   passa` (in inglese `fix until \`<command>\` passes`, annullabile con `Ctrl+Z`) e non duplica la
   voce «Manca: verifica.» del tipo di compito. Il comando proposto è l'ultimo fallito (uscita
@@ -191,7 +310,7 @@
   blocchi incollati, non gira quando è aperto un file di istruzioni, segue la lingua
   dell'interfaccia e si spegne insieme a «Contraddizioni e ripetizioni» nelle impostazioni del
   workspace.
-- Verifica assente, affermazioni sul progetto verificate (confermata, smentita, non verificabile),
+- Manca la verifica, affermazioni sul progetto verificate (confermata, smentita, non verificabile),
   file di istruzioni con sezioni pesanti o riferimenti rotti, chi usa i simboli cambiati e i test
   coinvolti, stima del compito dallo storico e proposta di dividere richieste indipendenti in
   workspace su worktree completano le note.
@@ -206,31 +325,51 @@
   in evidenza. Il click sul nome apre il file nell'editor a quella riga con il nome selezionato, e il
   Prompt Cleaner resta nella sua tab con il testo com'era. Con «Scegli» l'anteprima segue il
   candidato sotto il mouse, e il click sul percorso di un candidato lo apre. Le menzioni già risolte
-  (percorsi, simboli, «questo file») hanno nel «Prima» una sottolineatura tenue e la stessa scheda,
+  (percorsi, simboli, «questo file») hanno nel «Prima» puntini tenui e la stessa scheda,
   ma non stanno nell'elenco delle note. Un percorso senza riga mostra le prime righe. Di un file
   cancellato, binario, vuoto o oltre 1 MB c'è solo il nome; se la riga non esiste più si vedono le
   ultime del file. I segreti noti sono oscurati anche nel nome e nel codice. Le tabelle SQL non hanno
   collegamento. L'anteprima legge il file salvato su disco, non le modifiche ancora da salvare.
-- L'elenco delle note in basso resta: il mouse sopra una riga mostra titolo e motivo per intero.
-- Per le regole con correzione meccanica la nota ha «Applica», che sostituisce l'intervallo nel
-  «Prima»; `Ctrl+Z` annulla l'ultima applicazione. Le regole senza correzione non mostrano il
-  pulsante.
-- Ogni nota del lint ha una casella «fatto/ignorato» nell'elenco: le note spuntate restano
-  visibili in grigio (anche la sottolineatura nel «Prima») ma escono dal conteggio «Note da rivedere»
-  in cima all'elenco. L'ignoramento si ricorda per workspace in `layout.json` per una nota
-  equivalente (stessa regola e stesso estratto segnalato, senza badare a maiuscole e spaziature) e
-  si ritrova nei prompt successivi; togliere la spunta lo dimentica anche nel workspace. «Inserisci
-  come checklist nel testo» aggiunge al «Prima» i soli punti non spuntati come elenco Markdown
-  `- [ ]` (in un solo passo di annulla) ed è spento quando non resta niente da inserire; a ogni
-  nuovo invio le spunte del prompt corrente cadono, mentre il ricordo del workspace resta. Anche
-  «Ripristina predefiniti» delle impostazioni del prompt dimentica le note ignorate.
-- Nel «Prima» le parole sconosciute sono sottolineate (attivo di default; si spegne con
-  `spell_check` o `prompt_spell_check` in `config.toml`) e la nota propone le forme vicine; sotto
-  il campo l'elenco ha «Ignora» (ricordato per workspace in `layout.json`) e «Aggiungi al
-  dizionario» (dizionario personale in `config.toml`, `spell_dictionary`, valido per tutti i
-  workspace). Le stesse note segnalano doppie maiuscole, spazio prima della punteggiatura e
-  apostrofo errato (spaziato o al posto dell'accento). Codice in backtick,
-  percorsi e materiale incollato sono esenti.
+- Nella scheda «Revisione» i gruppi sono nell'ordine Da decidere, Consigli (prima «Manca la
+  verifica»), Ortografia, Informazioni e Fatte e ignorate, dentro il gruppo per tipo di nota e poi
+  posizione nel testo; il numero accanto a «Revisione» conta le cose da decidere. I titoli dicono
+  cosa fare o cosa manca («Quale file intendi?», «Nome non trovato», «Manca la verifica»). Un
+  consiglio che cade dentro una cosa da decidere sulla stessa parola resta nascosto finché quella
+  non è risolta.
+- Per le regole con correzione meccanica la nota aperta ha «Applica», che sostituisce l'intervallo
+  nel «Prima»; `Ctrl+Z` annulla l'ultima applicazione. Le regole senza correzione non mostrano il
+  pulsante. I candidati di «Scegli» hanno «Usa»; il click sul nome apre il file alla riga trovata,
+  come nella scheda sulla parola.
+- Ogni nota ha «Ignora» nella nota aperta (al posto della vecchia casella «fatto/ignorato»):
+  la nota ignorata perde il segno nel «Prima», esce dal conteggio e passa nel gruppo chiuso
+  «Fatte e ignorate» con «Ripristina». Per le note del lint il ricordo per workspace resta quello
+  di `layout.json` (`prompt_notes_ignored`, stesse chiavi: stessa regola e stesso estratto
+  segnalato, senza badare a maiuscole e spaziature) e si ritrova nei prompt successivi;
+  «Ripristina» lo dimentica anche nel workspace. Le altre note (per esempio un file non salvato o
+  un riferimento) si ignorano solo per il prompt corrente. Le note applicate («Applica», «Usa» o
+  una scelta fra candidati) hanno «Ripristina» in «Fatte e ignorate»: per una correzione nel testo
+  resta solo finché il testo scritto dalla correzione è identico (altrimenti sparisce), per una
+  scelta fra candidati riapre il menu dei candidati, per «Aggiungi la correzione» la toglie.
+  Nel menu «⋯» della nota aperta ci sono «Spegni regola» (per le note del lint) e «Aggiungi al
+  dizionario» (per una parola sconosciuta). «Inserisci i consigli come checklist», nel menu «⋯»
+  della barra delle azioni, aggiunge al «Prima» i soli punti ancora aperti (non ignorati né
+  applicati) come elenco Markdown `- [ ]` (in un solo passo di annulla) ed è spento quando non
+  resta niente da inserire; a ogni nuovo invio le note ignorate e applicate del prompt corrente
+  cadono, mentre il ricordo del workspace resta. Anche «Ripristina predefiniti» delle impostazioni
+  del prompt dimentica le note ignorate.
+- Nel «Prima» le parole sconosciute, le doppie maiuscole, lo spazio prima della punteggiatura e
+  l'apostrofo errato (spaziato o al posto dell'accento) sono segnati con l'onda dell'ortografia
+  (attivo di default; si spegne con `spell_check` o `prompt_spell_check` in `config.toml`). Nel
+  gruppo «Ortografia» ogni parola è una riga sola: la parola, la freccia, le forme proposte come
+  pulsanti (la prima in evidenza), «Ignora» e «Aggiungi al dizionario» (icona del dizionario,
+  `spell_dictionary` in `config.toml`, valido per tutti i workspace); «Ignora» si ricorda per
+  workspace in `layout.json` (`spell_ignored`). Cliccare una forma la applica al «Prima»
+  (annullabile con `Ctrl+Z`); anche la scheda sulla parola mostra le stesse forme, «Ignora» e il
+  dizionario. «Correggi tutte», nel titolo del gruppo, applica la prima forma proposta a ogni
+  parola che ne ha una in un solo passo di `Ctrl+Z`, lasciando le altre com'erano; senza una forma
+  vicina restano solo «Ignora» e il dizionario. La stessa parola ripetuta è una riga sola con il
+  numero, e applicarne una forma corregge tutte le sue occorrenze. Codice in backtick, percorsi
+  e materiale incollato sono esenti.
 - L'ortografia riconosce la lingua frase per frase: un prompt può mescolare italiano e inglese, e
   una parola è giusta se esiste in una delle due lingue. L'inglese (grafia americana e britannica)
   e l'italiano usano dizionari inclusi in Spritzer: non serve avere la lingua installata in
@@ -240,7 +379,7 @@
   metà frase, termini tecnici e verbi del mestiere coniugati (`committato`, `mergiarlo`). Le note
   arrivano una frazione di secondo dopo le altre, perché i dizionari lavorano in sottofondo. Limite:
   uno scambio fra due parole che esistono («e» per «è», «a» per «ha») non si vede.
-- La nota «Sessione nuova», in cima all'elenco, compare quando i file a cui porta il prompt
+- La nota «Sessione nuova», fra i consigli, compare quando i file a cui porta il prompt
   (riferimenti risolti, candidati di «Scegli», percorsi citati nell'incollato) non toccano quelli
   letti o modificati dalla sessione di destinazione e il contesto supera 100.000 token
   (`prompt_new_session_tokens` in `config.toml`). Indica il comando dell'agente: `/clear` in Claude
@@ -248,7 +387,7 @@
   comando la finestra segue la sessione nuova e la nota sparisce. Non compare se il prompt non
   porta a nessun file, mentre si cercano le definizioni dei simboli citati o finché della sessione
   non si conosce la dimensione del contesto.
-- Accanto a «Dopo» la finestra mostra quanto manca alla scadenza della cache della destinazione
+- Nella barra in cima la finestra mostra quanto manca alla scadenza della cache della destinazione
   («cache: scade fra 20 min», poi «cache scaduta da 10 min»). Vale solo per Claude Code (un'ora
   dall'ultima risposta): per gli altri agenti la durata non è nota e non compare niente; si spegne
   con `prompt_cache_timer`. Con la cache scaduta la nota «Sessione nuova» compare anche sotto la
@@ -258,8 +397,9 @@
   che leggono o cercano soltanto) e commit fatti dalla sessione, con i segreti noti oscurati. La
   nota si incolla a mano in una sessione nuova.
 - La verifica e il perimetro dichiarati nel prompt sono usati dall'hook di Spritzer: lo `Stop`
-  aspetta che il comando di verifica sia stato eseguito con uscita 0 dopo l'ultima modifica (dopo
-  otto blocchi passa e la finestra segnala che la verifica non è riuscita) e `PreToolUse` rifiuta le
+  aspetta che il comando di verifica sia stato eseguito con uscita 0 dopo l'ultima modifica, con
+  `Bash` o `PowerShell`, e senza pipe (in una pipe l'uscita sarebbe quella dell'ultimo comando)
+  (dopo otto blocchi passa e la finestra segnala che la verifica non è riuscita) e `PreToolUse` rifiuta le
   modifiche (`Edit` e `Write`) fuori dal perimetro (anche con invio a più destinazioni o dalla
   coda). Il comando di verifica si riconosce fra backtick (`cargo test sql::`) o dopo frasi come
   «finché … passa», «verifica con …», «esegui …»; se il testo non dichiara una verifica o non nomina
@@ -291,6 +431,11 @@
   arrivano in sottofondo e l'analisi si aggiorna quando sono pronti. Finché un dato manca
   l'affermazione resta non verificabile, invece di essere smentita; lo stesso vale per i file
   finché l'indice del workspace non è pronto.
+- I file creati, cancellati o rinominati nel workspace attivo (per esempio da un agente) contano
+  entro un paio di secondi: le note sui file citati («Quale file intendi?», «Nome non trovato», «File non
+  trovato», «Affermazione smentita») si ricalcolano da sole. I file ignorati da git restano fuori. Una
+  cartella nuova o spostata si rilegge per intero, e in un progetto molto grande richiede qualche
+  secondo in più.
 - Un'affermazione confermata non dà note; fa eccezione un file oltre il limite di righe del
   progetto (`.spritzer/constraints.json`), con una nota sulle righe prima dei test e sul limite
   (se la stessa nota compare già dai vincoli, non viene ripetuta). Le affermazioni non
@@ -301,14 +446,17 @@
   La correzione resta finché l'affermazione corrisponde ancora al testo ed è smentita; se il dato
   cambia viene aggiornata, se l'affermazione risulta confermata o il testo cambia sparisce.
   Nel «Dopo» i segreti noti restano oscurati anche nelle correzioni.
+- Un file citato che manca ha una nota sola: quella dei riferimenti se propone un nome o dice il
+  commit («Nome non trovato», «File rinominato», «File cancellato»), altrimenti la smentita con
+  «Aggiungi la correzione».
 
 ## Prompt come file e bozze
 
 - Un file `.prompt.md` del workspace aperto dall'albero, con «Cerca file» o da un link si apre
   nell'editor e, sopra, in Prompt Cleaner con «Prima», «Dopo» e note; il «Dopo» si rigenera
   all'apertura. Con il file già a vista nell'editor basta aprire Prompt Cleaner dal menu «Strumenti»
-  o dal pane, se la finestra non ha già un altro file. L'intestazione del «Prima» mostra il nome del
-  file, con ● quando ci sono modifiche non salvate.
+  o dal pane, se la finestra non ha già un altro file. La barra in cima mostra il nome del file,
+  con ● quando ci sono modifiche non salvate.
 - Un file di istruzioni (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, memorie, Markdown di skill, regole,
   agenti e comandi) si apre in Prompt Cleaner con «Controlla in Prompt Cleaner», nel menu (tasto
   destro) del file nell'albero o della sua tab nell'editor. Si collega come un `.prompt.md` (si
@@ -324,7 +472,7 @@
 - `Ctrl+S` o «Salva» scrive nel file solo il testo «Prima», con la codifica UTF-8, il BOM e il fine
   riga del file. Le modifiche fatte nell'editor (anche non ancora salvate) o sul disco compaiono
   nella finestra se questa non ne ha di sue; `Ctrl+Z` torna indietro. Se sono cambiati entrambi,
-  l'intestazione lo segnala e «Salva» chiede se sovrascrivere il file, ricaricarlo o annullare. Un
+  la barra in cima lo segnala e «Salva» chiede se sovrascrivere il file, ricaricarlo o annullare. Un
   file cancellato si ricrea salvando.
 - «Chiudi file» torna alla finestra senza file, con il testo che c'era prima di aprirlo, identico
   finché Spritzer resta aperto; nella bozza su disco i segreti noti sono oscurati. Con modifiche non
@@ -341,13 +489,13 @@
 
 ## Libreria e variabili
 
-- Il pulsante «Libreria», nell'intestazione del «Prima», apre al posto del «Dopo» un pannello con
-  i prompt salvati del workspace (se la finestra è troppo stretta il pulsante non compare). «Salva il
+- La scheda «Libreria» del pannello a destra mostra i prompt salvati del workspace (in una
+  finestra sotto 720 DIP è una scheda della colonna sola). «Salva il
   testo corrente» chiede un nome (un nome già usato, senza contare maiuscole e minuscole, è
   rifiutato). La ricerca guarda nome e testo; click su una riga, o `↑`/`↓` e `Invio`, inserisce
   il prompt nel «Prima», al cursore, senza cancellare niente (l'eventuale selezione resta) e con un
   solo `Ctrl+Z` per annullare. Ogni riga ha «Modifica» (nome e testo; `Ctrl+S` salva) ed «Elimina»,
-  con conferma. `Esc` torna all'elenco o chiude il pannello.
+  con conferma. `Esc` torna all'elenco o chiude la libreria e riporta a «Revisione».
 - Se il prompt ha segnaposto `{{nome}}` un piccolo modulo li chiede prima di inserirlo (`Invio`
   passa al campo successivo, sull'ultimo inserisce). Un campo vuoto lascia il segnaposto, che resta
   evidenziato nel «Prima». Le variabili dinamiche qui sotto non si chiedono: restano scritte e si
@@ -360,7 +508,7 @@
   relativo al workspace), `{{selection}}` (il testo selezionato in quel file, anche su più righe),
   `{{branch}}` e `{{cwd}}` (branch e cartella del pane di destinazione: senza destinazione non
   hanno valore) e `{{date}}` (oggi, `AAAA-MM-GG`). Nel «Prima» restano scritte così e sono
-  sottolineate; l'elenco delle note ne mostra il valore (i segreti noti oscurati, i testi lunghi
+  con la pillola delle variabili; l'elenco delle note ne mostra il valore (i segreti noti oscurati, i testi lunghi
   abbreviati) e il «Dopo» si aggiorna se cambia la selezione, il file o il branch. Una variabile
   sconosciuta o senza valore produce una nota e resta invariata. Non si espandono nei blocchi di
   codice, nel codice fra backtick e nel materiale incollato (per esempio un template), e un valore
@@ -423,19 +571,21 @@
   parte niente. «Annulla», la scelta di una destinazione singola o il cambio di workspace tornano
   alla vista normale senza inviare.
 - «Confronta destinazioni», in fondo al menu della destinazione (o della barra in cima alla
-  finestra), affianca il «Dopo» che i diversi agenti abilitati della tab riceverebbero dallo stesso
-  «Prima» e dalle stesse regole, con il contesto, la cache e il costo propri di ciascuna
-  destinazione. Una colonna per destinazione mostra etichetta, token e costo; le righe che
-  differiscono fra le colonne sono evidenziate. Un click su una colonna sceglie quella
-  destinazione (quella scelta resta segnata con un pallino), un agente non disponibile compare con
-  il motivo (per esempio agente uscito o dialogo aperto) e non si può scegliere. «Chiudi» chiude il
-  confronto e torna alla vista singola con la destinazione scelta.
-- «Dividi in passi», nell'intestazione del «Prima» accanto a «Libreria» (se c'è posto), trasforma
-  il «Dopo» con un elenco numerato (`1.`, `2.`, … oppure `1)`, `2)`, …) in una sequenza di
-  micro-prompt. Il testo prima e dopo l'elenco diventa il contesto comune e viene anteposto a ogni
+  finestra) e nel menu «⋯» della barra delle azioni, affianca il «Dopo» che i diversi agenti
+  abilitati della tab riceverebbero dallo stesso «Prima» e dalle stesse regole, con il contesto, la
+  cache e il costo propri di ciascuna destinazione. Una colonna per destinazione mostra etichetta,
+  token e costo; le righe che differiscono fra le colonne sono evidenziate. Un click su una colonna
+  sceglie quella destinazione (quella scelta resta segnata con un pallino), un agente non
+  disponibile compare con il motivo (per esempio agente uscito o dialogo aperto) e non si può
+  scegliere. La «×» chiude il confronto e torna alla scheda di prima con la destinazione scelta.
+- «Dividi in passi», nella barra delle azioni (o nel menu «⋯» quando non c'è posto), trasforma il
+  «Dopo» con un elenco numerato (`1.`, `2.`, … oppure `1)`, `2)`, …) in una sequenza di
+  micro-prompt. Il testo prima e
+  dopo l'elenco diventa il contesto comune e viene anteposto a ogni
   passo; le voci con righe di continuazione restano un solo passo. Senza elenco numerato la barra
   di stato lo dice e non succede altro.
-  Al posto del «Dopo» compare il pannello del piano: nell'anteprima si modifica il contesto comune e
+  Al posto del «Dopo» compare il piano come vista temporanea del pannello, con titolo e «×» che
+  riportano alla scheda di prima: nell'anteprima si modifica il contesto comune e
   il testo di ogni passo (multiriga), si riordinano i passi con le frecce su e giù e si tolgono le
   modifiche; «Avvia…» chiede conferma («Conferma e invia» o «Indietro»), e senza una destinazione
   scelta la conferma resta spenta. Alla conferma parte il primo passo; ogni passo reinvia il
@@ -447,15 +597,6 @@
   errore. A piano completato, annullato o in errore si chiude il pannello con «Chiudi». Il testo
   del «Prima» non viene modificato dal piano; i passi vengono dal «Dopo» di quel momento (segreti
   già oscurati, variabili espanse, allegati in coda).
-- Dopo l'invio di un prompt (anche in coda o a più destinazioni), sotto «Prima» e «Dopo» compare
-  l'anteprima dell'ultima risposta testuale dell'agente di destinazione, presa dai fatti di
-  sessione letti dal suo transcript. L'intestazione mostra lo stato: «in corso» finché l'agente
-  lavora al turno o usa strumenti (i pulsanti restano spenti), «pronta» quando la risposta
-  testuale è disponibile. Con la risposta pronta il testo si scorre con la rotella; «Copia» lo
-  mette negli appunti e «Usa come nuovo Prima» lo porta nella sezione «Prima» come nuovo prompt.
-  L'anteprima resta finché la finestra non si chiude e non viene salvata su disco. Un agente senza
-  lettore del transcript (per ora solo Claude Code ce l'ha) o un transcript mancante non mostrano
-  nessuna anteprima.
 
 ## Budget, costo e statistiche
 
@@ -476,9 +617,9 @@
   dell'agente) stanno in `layout.json`. Quando il costo stimato supera il limite la finestra avvisa
   e blocca l'invio, salvo «Invia comunque» confermato; la barra del costo di sessione si aggiorna
   dopo ogni invio e si azzera con una nuova sessione; senza stima disponibile non c'è blocco.
-- Il pulsante «Statistiche», nell'intestazione del «Prima» accanto a «Libreria», apre al posto del
-  «Dopo» la scheda delle statistiche dei prompt scritti a mano del workspace (la libreria e le
-  statistiche non stanno aperte insieme; la `×` chiude la scheda). Mostra prompt scritti a mano,
+- «Statistiche», nel menu «⋯» della barra delle azioni, apre come vista temporanea del pannello la
+  scheda delle statistiche dei prompt scritti a mano del workspace, con titolo e «×» che tornano
+  alla scheda di prima. Mostra prompt scritti a mano,
   lunghezza media, token e costo per agente, rapporti caratteri/token per modello, passaggi
   ripetuti (solo il numero del passaggio, non il testo), errori di lint più comuni e
   co-occorrenze; si filtra per periodo (7 giorni, 30 giorni, tutti) e per agente e si aggiorna
@@ -505,6 +646,9 @@ del workspace senza fermare la scrittura:
   `paste`, `forward_notes` e `forward_errors` in `keys.rs`, `drop_on_pane` in `drop_glue.rs` e
   `on_browser_wake` in `app.rs`); un uso è considerato di test se sta in un file di test per
   percorso (`tests/`, nomi `*_test.*` o `*.spec.*`) oppure dopo la riga `#[cfg(test)]` del file;
+- un parametro o una variabile locale con lo stesso nome del simbolo non conta come uso (un parametro
+  `subtotal` non è una chiamata a `subtotal`), e nemmeno la chiave di un oggetto; contano le chiamate,
+  gli import e la funzione passata come valore. Nel dubbio l'uso resta nell'elenco;
 - se nessun test usa il simbolo, la nota lo dice («nessun test usa …»).
 
 La dimensione del compito (file, aree dell'app, richieste attese) viene stimata dallo storico dei
@@ -513,23 +657,30 @@ uguale.
 
 Se il prompt contiene richieste indipendenti che toccano file disgiunti (separate da frasi, punti
 e virgola, elenchi o «e»/«and» davanti a un altro comando), la nota propone di dividerle in
-workspace su worktree git (i workspace si creano dal menu `▾`); una richiesta di cui non si
-riconosce il file non conta. Il numero massimo di agenti paralleli si imposta con
-`max_parallel_agents` in `%APPDATA%\spritzer\config.toml` (predefinito 4). Se due richieste
-toccano lo stesso file la proposta di divisione non compare.
+workspace su worktree git e ha il pulsante «Dividi in workspace…», che apre il menu dei workspace
+proposti (uno per gruppo di richieste, con i file toccati accanto). Scegliendo una voce si crea il
+worktree con lo stesso flusso del menu `▾` (il branch è già suggerito come `split/<numero>-…` e
+resta modificabile, poi si sceglie il programma del workspace); oltre il limite di agenti paralleli
+le richieste vengono raggruppate, quindi nel menu compaiono al massimo tanti workspace quanti il
+limite. Una richiesta di cui non si riconosce il file non conta. Il numero massimo di agenti
+paralleli si imposta con «Agenti paralleli massimi» nel pannello impostazioni della finestra
+(`max_parallel_agents` in `%APPDATA%\spritzer\config.toml`, predefinito 4, minimo 1). Se due
+richieste toccano lo stesso file la proposta di divisione non compare.
 
 ## Impostazioni e scorciatoie
 
-- Il pannello impostazioni nella finestra si apre dall'ingranaggio nell'intestazione del «Prima»
-  (accanto a «Libreria») e scorre con la rotella o con le frecce della tastiera. Raccolte in
-  sezioni: soglia della sessione nuova (`prompt_new_session_tokens`), timer della cache
+- Il pannello impostazioni nella finestra si apre dall'ingranaggio nella barra in cima e scorre
+  con la rotella o con le frecce della tastiera. Raccolte in
+  sezioni: soglia della sessione nuova (`prompt_new_session_tokens`), soglia minima delle riduzioni
+  (`prompt_reduce_min_tokens`), timer della cache
   (`prompt_cache_timer`), proposta e righe minime dell'incolla lungo (`paste_proposal`,
   `paste_proposal_lines`), regole del lint accese o spente in questo workspace
   (`prompt_lint_disabled`), limiti di costo per prompt e per sessione (`budget.max_prompt`,
-  `budget.max_session`), allegati massimi (`prompt_max_attachments`), controllo ortografico
-  (`prompt_spell_check`, insieme a `spell_check`) e parole ignorate in questo workspace
-  (`spell_ignored`). Nei campi numerici e di costo `Invio` conferma (vuoto nei costi = nessun
-  limite); un valore fuori intervallo viene riportato ai limiti (minimo 1, allegati fra 1 e 50).
+  `budget.max_session`), allegati massimi (`prompt_max_attachments`), agenti paralleli massimi
+  della divisione del lavoro (`max_parallel_agents`), controllo ortografico (`prompt_spell_check`,
+  insieme a `spell_check`) e parole ignorate in questo workspace (`spell_ignored`). Nei campi
+  numerici e di costo `Invio` conferma (vuoto nei costi = nessun limite); un valore fuori
+  intervallo viene riportato ai limiti (minimo 1, allegati fra 1 e 50).
   Ogni modifica si applica subito all'anteprima e si salva nella chiave giusta, in `config.toml` o
   nel `layout.json` del workspace; «Ripristina predefiniti» rimette le sole impostazioni della
   finestra ai valori iniziali. Esc, la «✕» o un click fuori dal pannello lo chiudono (vedi
@@ -545,10 +696,12 @@ toccano lo stesso file la proposta di divisione non compare.
   | `Ctrl+Maiusc+Invio` | aggiunge gli appunti in fondo al «Prima», come incollati, e invia subito senza fermarsi sul «Dopo», con gli stessi controlli e lo stesso oscuramento dei segreti di «Invia» |
   | `Ctrl+Maiusc+C` | copia il «Dopo», come «Copia» |
   | `Ctrl+Z` | annulla la scrittura nel «Prima», come negli altri editor; finita quella, annulla l'ultima trasformazione ancora attiva |
-  | `Alt+Su` / `Alt+Giù` | nota precedente o successiva: il cursore va sulla parola, la riga dell'elenco si evidenzia e si apre la sua scheda |
-  | `Alt+Invio` | applica la nota corrente (con più candidati apre il menu) |
+  | `Alt+Su` / `Alt+Giù` | nota precedente o successiva nell'ordine del pannello (saltando i consigli coperti e le note ignorate): si apre il suo gruppo e la nota, il cursore va sulla parola e si apre la sua scheda |
+  | `Alt+Invio` | applica la nota aperta corrente (con più candidati apre il menu); dopo «Applica» o «Usa» si apre la successiva |
 
-  `Ctrl+S` («Salva» del file) ed `Esc` (chiude la scheda) restano com'erano. Si cambiano con le
+  `Ctrl+S` («Salva» del file) ed `Esc` (chiude la scheda) restano com'erano. Le stesse
+  scorciatoie valgono con la nuova disposizione (barra delle azioni, schede, vista temporanea),
+  anche nella finestra staccata e nel pannello diviso. Si cambiano con le
   azioni `prompt-send`, `prompt-paste-send`, `prompt-copy`, `prompt-undo`, `prompt-prev-note`,
   `prompt-next-note`, `prompt-apply-note`: il tasto nuovo sostituisce quello di default e vale
   solo nella finestra.

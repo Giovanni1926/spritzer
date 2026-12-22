@@ -1,10 +1,12 @@
 //! Tasti della finestra del prompt (#192), lato vista: quando la finestra ha la tastiera,
-//! navigazione delle note (cursore nel «Prima», riga evidenziata nell'elenco, scheda) e il
-//! pulsante sotto il mouse per i suggerimenti con la scorciatoia. I tasti li smista il control
-//! (`src/control/app/prompt_keys_glue.rs`).
+//! navigazione delle note nell'ordine del pannello «Revisione» (cursore nel «Prima», nota
+//! aperta, gruppo riaperto) e il pulsante sotto il mouse per i suggerimenti con la scorciatoia.
+//! I tasti li smista il control (`src/control/app/prompt_keys_glue.rs`).
 
-use super::{Hit, PromptAnalysis, PromptTransform, PromptView, ROW_H, byte_line_col, line_starts};
+use super::review_panel::{next_note_after, review_order};
+use super::{Hit, PromptAnalysis, PromptNote, PromptTransform, PromptView, byte_line_col, line_starts};
 use crate::boundary::ui::explorer::Explorer;
+use crate::boundary::ui::explorer::editor::Editor;
 use crate::entity::console::Console;
 use crate::entity::keymap::Action;
 use crate::entity::text::buffer::Pos;
@@ -23,42 +25,102 @@ fn step(current: Option<usize>, len: usize, forward: bool) -> Option<usize> {
     })
 }
 
-/// Scorrimento dell'elenco, alto `h`, con cui la riga `i` si vede tutta.
-fn scroll_to_row(scroll: f32, i: usize, h: f32) -> f32 {
-    let top = i as f32 * ROW_H;
-    let view = (h - 8.0).max(ROW_H);
-    if top < scroll {
-        top
-    } else if top + ROW_H > scroll + view {
-        top + ROW_H - view
-    } else {
-        scroll
+/// Dove finisce ogni nota vecchia in `new`: prima le note identiche, poi quelle con la stessa
+/// famiglia, titolo e motivo (il testo si è spostato) scegliendo la posizione più vicina.
+fn note_map_for_review(old: &[PromptNote], new: &[PromptNote]) -> Vec<Option<usize>> {
+    let mut used = vec![false; new.len()];
+    let mut map = vec![None; old.len()];
+    for (oi, old_note) in old.iter().enumerate() {
+        if let Some(ni) = (0..new.len()).find(|&i| !used[i] && new[i] == *old_note) {
+            used[ni] = true;
+            map[oi] = Some(ni);
+        }
     }
+    for (oi, old_note) in old.iter().enumerate() {
+        if map[oi].is_some() {
+            continue;
+        }
+        let nearest = (0..new.len())
+            .filter(|&i| {
+                !used[i]
+                    && new[i].family == old_note.family
+                    && new[i].title == old_note.title
+                    && new[i].message == old_note.message
+            })
+            .min_by_key(|&i| new[i].range.start.abs_diff(old_note.range.start));
+        if let Some(ni) = nearest {
+            used[ni] = true;
+            map[oi] = Some(ni);
+        }
+    }
+    // Ultimo tentativo: la stessa famiglia e lo stesso titolo, per una nota il cui motivo è stato
+    // aggiornato da dati arrivati in sottofondo.
+    for (oi, old_note) in old.iter().enumerate() {
+        if map[oi].is_some() {
+            continue;
+        }
+        let nearest = (0..new.len())
+            .filter(|&i| !used[i] && new[i].family == old_note.family && new[i].title == old_note.title)
+            .min_by_key(|&i| new[i].range.start.abs_diff(old_note.range.start));
+        if let Some(ni) = nearest {
+            used[ni] = true;
+            map[oi] = Some(ni);
+        }
+    }
+    map
 }
 
 impl PromptView {
-    /// Prima di sostituire le note con quelle di `new`: la nota corrente segue la sua (identica,
-    /// o con lo stesso titolo e motivo se il testo si è spostato).
+    /// Prima di sostituire le note con quelle di `new`: la nota aperta e il cursore seguono la
+    /// loro nota; una nota appena risolta lascia il posto alla successiva nell'ordine del pannello.
+    /// Gruppi e scorrimento restano com'erano.
     pub(super) fn keep_note_cursor(&mut self, new: &PromptAnalysis) {
-        self.note_cursor = self.note_cursor.and_then(|i| {
-            let old = self.analysis.notes.get(i)?;
-            new.notes
-                .iter()
-                .position(|n| n == old)
-                .or_else(|| new.notes.iter().position(|n| n.title == old.title && n.message == old.message))
-        });
+        let map = note_map_for_review(&self.analysis.notes, &new.notes);
+        let old_open = self.review.open();
+        let old_cursor = self.note_cursor;
+        let pending = self.review.take_pending_after();
+        if let Some(anchor) = pending {
+            match next_note_after(new, &anchor) {
+                Some(i) => {
+                    self.set_review_open_from(Some(i), new);
+                    self.review.request_reveal(i);
+                }
+                None => self.set_review_open_from(None, new),
+            }
+            return;
+        }
+        let mapped_cursor = old_cursor.and_then(|i| map.get(i).copied().flatten());
+        let mapped_open = old_open.and_then(|i| map.get(i).copied().flatten());
+        if let Some(i) = mapped_open {
+            // Una nuova analisi non cambia nota aperta, gruppi né scorrimento: nessun gruppo
+            // viene riaperto qui.
+            self.review.set_open(Some(i));
+            self.note_cursor = Some(i);
+        } else if old_open.is_some() {
+            self.review.set_open(None);
+            self.note_cursor = None;
+        } else {
+            self.note_cursor = mapped_cursor;
+        }
     }
 
-    /// Sposta la nota corrente; l'elenco scorre fino alla sua riga e la scheda si apre al
-    /// prossimo disegno, quando la parola è a vista.
+    /// Sposta la nota corrente nell'ordine del pannello (saltando i consigli coperti e le note
+    /// ignorate); apre il suo gruppo e la porta a vista.
     fn step_note(&mut self, forward: bool) -> Option<usize> {
-        let i = step(self.note_cursor, self.analysis.notes.len(), forward)?;
-        self.note_cursor = Some(i);
-        if let Some(list) = self.layout.list {
-            self.list_scroll = scroll_to_row(self.list_scroll, i, list.h);
-        }
-        self.card.request(i);
+        let order = review_order(&self.analysis);
+        let current = self.note_cursor.and_then(|i| order.iter().position(|&x| x == i));
+        let pos = step(current, order.len(), forward)?;
+        let i = order[pos];
+        self.reveal_note(i);
         Some(i)
+    }
+
+    /// Seleziona la nota `i`, apre il suo gruppo, la porta a vista nel pannello e chiede la
+    /// scheda sulla parola.
+    pub(super) fn reveal_note(&mut self, i: usize) {
+        self.set_review_open(Some(i));
+        self.review.request_reveal(i);
+        self.card.request(i);
     }
 
     /// Azione di cui il pulsante (o la riga di nota) sotto il punto ha la scorciatoia.
@@ -70,6 +132,22 @@ impl PromptView {
             Some(_) => None,
             None => self.note_tips.iter().any(|(_, r)| r.contains(x, y)).then_some(Action::PromptNextNote),
         }
+    }
+}
+
+impl Editor {
+    /// Passa un tasto al testo: se il «Prima» cambia, l'ultimo gesto è scrivere (stringendo la
+    /// finestra si resta sul testo). Vale per ogni editor, senza effetti fuori dalla finestra del
+    /// prompt.
+    pub(in crate::boundary::ui::explorer) fn prompt_typing<R>(&mut self, key: impl FnOnce(&mut Editor) -> R) -> R {
+        let before = self.buf.version;
+        let out = key(self);
+        if self.buf.version != before
+            && let Some(p) = self.prompt.as_deref_mut()
+        {
+            p.mark_writing();
+        }
+        out
     }
 }
 
@@ -101,8 +179,8 @@ impl Explorer {
             .unwrap_or_default()
     }
 
-    /// Passa alla nota successiva o precedente: il cursore del «Prima» va sulla sua parola.
-    /// `false` se non ci sono note.
+    /// Passa alla nota successiva o precedente nell'ordine del pannello: il cursore del «Prima»
+    /// va sulla sua parola. `false` se non ci sono note.
     pub fn prompt_step_note(&mut self, c: Console, forward: bool) -> bool {
         self.with_console_mut(c, |e| {
             let text = e.buf.text();
@@ -122,6 +200,16 @@ impl Explorer {
             true
         })
         .unwrap_or(false)
+    }
+
+    /// Segna che la nota `i` è stata risolta: la prossima analisi apre la successiva nell'ordine
+    /// del pannello.
+    pub fn prompt_review_mark_advance(&mut self, c: Console, i: usize) {
+        let _ = self.with_console_mut(c, |e| {
+            if let Some(p) = e.prompt.as_deref_mut() {
+                p.mark_review_advance(i);
+            }
+        });
     }
 
     /// Nota corrente, se ha un'azione, e il punto in cui aprire il suo eventuale menu.
@@ -150,21 +238,36 @@ impl Explorer {
 
 #[cfg(test)]
 mod tests {
+    use super::super::review_panel::PanelGroup;
     use super::super::{NoteSeverity, PromptNote};
     use super::*;
+    use crate::entity::console::ConsoleKind;
     use crate::entity::layout::Rect;
+    use crate::entity::prompt::review::Family;
 
-    fn note(title: &str, start: usize) -> PromptNote {
+    fn note(title: &str, family: Family, severity: NoteSeverity, start: usize) -> PromptNote {
         PromptNote {
             range: start..start + 2,
             title: title.into(),
             message: "motivo".into(),
-            severity: NoteSeverity::Info,
+            severity,
+            family,
             action: None,
             secondary_action: None,
             choices: Vec::new(),
             files: Vec::new(),
         }
+    }
+
+    #[test]
+    fn only_keys_that_change_the_text_count_as_writing() {
+        let mut e = Editor::console(Console { kind: ConsoleKind::Prompt, n: 1 }, std::path::Path::new(r"C:\ws"), "");
+        let writing = |e: &Editor| e.prompt.as_deref().expect("finestra del prompt").writing;
+        e.prompt_typing(|e| e.key(0x27, false, false, false));
+        assert!(!writing(&e), "una freccia non è scrittura");
+        e.prompt_typing(|e| e.char_unit(u16::from(b'a')));
+        assert_eq!(e.buf.text(), "a");
+        assert!(writing(&e));
     }
 
     #[test]
@@ -179,24 +282,67 @@ mod tests {
     }
 
     #[test]
-    fn list_scrolls_only_as_needed() {
-        let h = 3.0 * ROW_H + 8.0;
-        assert_eq!(scroll_to_row(0.0, 2, h), 0.0);
-        assert_eq!(scroll_to_row(0.0, 4, h), 2.0 * ROW_H);
-        assert_eq!(scroll_to_row(2.0 * ROW_H, 1, h), ROW_H);
-    }
-
-    #[test]
     fn current_note_follows_the_new_analysis() {
         let mut p = PromptView::new();
-        p.analysis.notes = vec![note("a", 0), note("b", 5)];
+        p.analysis.notes = vec![
+            note("a", Family::Enfasi, NoteSeverity::Suggestion, 0),
+            note("b", Family::Enfasi, NoteSeverity::Suggestion, 5),
+        ];
         assert_eq!(p.step_note(true), Some(0));
         assert_eq!(p.step_note(true), Some(1));
         // Testo spostato e una nota nuova in cima: la corrente resta «b».
-        p.apply_analysis(PromptAnalysis { notes: vec![note("c", 0), note("a", 3), note("b", 8)], ..Default::default() }, 1);
+        p.apply_analysis(
+            PromptAnalysis {
+                notes: vec![
+                    note("c", Family::Enfasi, NoteSeverity::Suggestion, 0),
+                    note("a", Family::Enfasi, NoteSeverity::Suggestion, 3),
+                    note("b", Family::Enfasi, NoteSeverity::Suggestion, 8),
+                ],
+                ..Default::default()
+            },
+            1,
+        );
         assert_eq!(p.note_cursor, Some(2));
-        p.apply_analysis(PromptAnalysis { notes: vec![note("a", 3)], ..Default::default() }, 2);
+        assert_eq!(p.review_open_index(), Some(2));
+        p.apply_analysis(PromptAnalysis { notes: vec![note("a", Family::Enfasi, NoteSeverity::Suggestion, 3)], ..Default::default() }, 2);
         assert_eq!(p.note_cursor, None);
+        assert_eq!(p.review_open_index(), None);
+    }
+
+    #[test]
+    fn keyboard_follows_the_panel_order_and_opens_closed_groups() {
+        let mut p = PromptView::new();
+        p.analysis.notes = vec![
+            note("ortografia", Family::ParolaSconosciuta, NoteSeverity::Suggestion, 0),
+            note("consiglio", Family::VerbiVaghi, NoteSeverity::Suggestion, 10),
+            note("decidere", Family::FileRiferimento, NoteSeverity::Warning, 20),
+            note("informazione", Family::Variabile, NoteSeverity::Info, 30),
+        ];
+        assert!(!p.review.is_group_open(PanelGroup::Spelling));
+        // Primo Alt+Giù: prima cosa da decidere.
+        assert_eq!(p.step_note(true), Some(2));
+        assert_eq!(p.review_open_index(), Some(2));
+        // Poi i consigli.
+        assert_eq!(p.step_note(true), Some(1));
+        // Poi Ortografia, che si apre da sola.
+        assert_eq!(p.step_note(true), Some(0));
+        assert!(p.review.is_group_open(PanelGroup::Spelling));
+        // Infine Informazioni, e a capo si torna alla prima cosa da decidere.
+        assert_eq!(p.step_note(true), Some(3));
+        assert_eq!(p.step_note(true), Some(2));
+        assert_eq!(p.step_note(false), Some(3));
+    }
+
+    #[test]
+    fn keyboard_skips_ignored_notes() {
+        let mut p = PromptView::new();
+        p.analysis.notes = vec![
+            note("ignorata", Family::FileRiferimento, NoteSeverity::Warning, 0),
+            note("aperta", Family::FileNonSalvato, NoteSeverity::Warning, 10),
+        ];
+        p.analysis.checks = vec![crate::boundary::ui::explorer::NoteCheck::Checked, crate::boundary::ui::explorer::NoteCheck::None];
+        assert_eq!(p.step_note(true), Some(1));
+        assert_eq!(p.step_note(true), Some(1));
     }
 
     #[test]
@@ -208,5 +354,50 @@ mod tests {
         assert_eq!(p.hit_action(25.0, 5.0), Some(Action::PromptCopy));
         assert_eq!(p.hit_action(50.0, 45.0), Some(Action::PromptNextNote));
         assert_eq!(p.hit_action(50.0, 90.0), None);
+    }
+
+    #[test]
+    fn current_note_is_the_open_one_and_has_its_action_for_alt_enter() {
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.open_console(ConsoleKind::Prompt);
+        let c = ex.find_console_kind(ConsoleKind::Prompt).unwrap();
+        let mut n = note("Quale file intendi?", Family::FileRiferimento, NoteSeverity::Warning, 0);
+        n.action = Some("Applica".into());
+        ex.set_prompt_analysis(c, PromptAnalysis { notes: vec![n], ..Default::default() }, 0);
+        assert!(ex.prompt_step_note(c, true));
+        let (i, can, _) = ex.prompt_current_note(c).expect("nota corrente");
+        assert_eq!(i, 0);
+        assert!(can, "Alt+Invio può applicarla");
+        // Una nota senza azione né candidati non si applica.
+        ex.set_prompt_analysis(
+            c,
+            PromptAnalysis { notes: vec![note("Informativa", Family::Variabile, NoteSeverity::Info, 0)], ..Default::default() },
+            1,
+        );
+        assert!(ex.prompt_step_note(c, true));
+        assert!(!ex.prompt_current_note(c).unwrap().1);
+    }
+
+    #[test]
+    fn cursor_offsets_follow_a_change_elsewhere() {
+        let old = "sistema il file";
+        let new = "correggi il file";
+        assert_eq!(super::super::super::remap_offset(old, new, 0), 0);
+        assert_eq!(super::super::super::remap_offset(old, new, 10), 11);
+        assert_eq!(super::super::super::remap_offset(old, new, old.len()), new.len());
+        let appended = format!("{old} altro");
+        assert_eq!(super::super::super::remap_offset(old, &appended, old.len() - 4), old.len() - 4);
+        assert_eq!(super::super::super::remap_offset("ciao mondo", "ciao bel mondo", 10), "ciao bel mondo".len());
+    }
+
+    #[test]
+    fn note_map_matches_identical_notes_then_moved_ones() {
+        let a = note("a", Family::Enfasi, NoteSeverity::Suggestion, 0);
+        let b = note("b", Family::Enfasi, NoteSeverity::Suggestion, 5);
+        let map = note_map_for_review(&[a.clone(), b.clone()], &[note("c", Family::Enfasi, NoteSeverity::Suggestion, 0), b.clone(), a.clone()]);
+        assert_eq!(map, vec![Some(2), Some(1)]);
+        // Stessa nota spostata nel testo.
+        let moved = note("a", Family::Enfasi, NoteSeverity::Suggestion, 20);
+        assert_eq!(note_map_for_review(&[a], &[moved]), vec![Some(0)]);
     }
 }

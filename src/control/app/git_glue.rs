@@ -80,6 +80,17 @@ impl App {
     /// "Nuovo workspace in un worktree…": nome del branch, `git worktree add` nella cartella
     /// `<repo>.worktrees\<branch>` accanto al repository, poi scelta del programma.
     pub(super) fn new_worktree(&mut self, at: (f32, f32)) {
+        self.new_worktree_with("", at);
+    }
+
+    /// Come [`Self::new_worktree`], con il nome del branch già proposto nel dialogo (la divisione
+    /// del lavoro della finestra del prompt, #168): il branch resta modificabile prima di creare
+    /// il worktree.
+    pub(super) fn new_worktree_suggested(&mut self, initial_branch: &str, at: (f32, f32)) {
+        self.new_worktree_with(initial_branch, at);
+    }
+
+    fn new_worktree_with(&mut self, initial_branch: &str, at: (f32, f32)) {
         let cwd = self.tabs[self.active].cwd.clone();
         let Some(repo) = git::repo(Path::new(&cwd)) else {
             self.status_msg = "la cartella del workspace non è un repository git".into();
@@ -91,7 +102,7 @@ impl App {
             "Branch del nuovo worktree di {}",
             &[&main.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()],
         );
-        let Some(branch) = self.win.prompt("Nuovo worktree", &label, "", colors) else { return };
+        let Some(branch) = self.win.prompt("Nuovo worktree", &label, initial_branch, colors) else { return };
         let path = git::default_worktree_path(&main, &branch);
         if let Err(e) = git::worktree_add(&main, &path, &branch) {
             self.win.message(&crate::entity::i18n::fill("Impossibile creare il worktree:\n\n{}", &[&e]), MessageKind::Warning, colors);

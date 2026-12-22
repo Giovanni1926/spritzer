@@ -17,10 +17,10 @@ use crate::boundary::platform::os::no_console;
 use crate::entity::file_tree::HIDDEN;
 use crate::entity::index::FileEntry;
 use crate::entity::text::syntax::Lang;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -47,6 +47,40 @@ pub fn discover(root: &Path, cancel: &AtomicBool, on_batch: &mut dyn FnMut(&[Fil
         on_batch(&out[sent..]);
     }
     out.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
+    out
+}
+
+/// Percorsi per ogni chiamata a git in [`known`]: la riga di comando di Windows ha un limite.
+const KNOWN_CHUNK: usize = 100;
+
+/// Quali dei file `rels` (relativi, con `/`) troverebbe una scoperta fatta adesso: esistono con
+/// quel nome esatto, non stanno in una cartella nascosta e git non li ignora. Costa la lettura
+/// delle loro cartelle e un `git ls-files` limitato a quei percorsi, non la visita del progetto.
+pub fn known(root: &Path, rels: &[String]) -> Vec<String> {
+    let mut dirs: HashMap<&str, HashMap<String, fs::Metadata>> = HashMap::new();
+    let mut found: Vec<&String> = Vec::new();
+    for rel in rels.iter().filter(|r| !in_hidden(r)) {
+        let (dir, name) = rel.rsplit_once('/').unwrap_or(("", rel.as_str()));
+        if dirs.entry(dir).or_insert_with(|| dir_files(&root.join(dir))).contains_key(name) {
+            found.push(rel);
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    for chunk in found.chunks(KNOWN_CHUNK) {
+        let mut args = vec!["--literal-pathspecs"];
+        args.extend(LS_FILES);
+        args.push("--");
+        args.extend(chunk.iter().map(|r| r.as_str()));
+        match git(root, &args) {
+            Some(o) => {
+                let listed: HashSet<String> =
+                    o.stdout.split(|&b| b == 0).map(|raw| String::from_utf8_lossy(raw).replace('\\', "/")).collect();
+                out.extend(chunk.iter().filter(|r| listed.contains(r.as_str())).map(|r| r.to_string()));
+            }
+            // Senza repository (o senza git) la scoperta li prenderebbe tutti.
+            None => out.extend(chunk.iter().map(|r| r.to_string())),
+        }
+    }
     out
 }
 
@@ -87,6 +121,24 @@ fn dir_files(dir: &Path) -> HashMap<String, fs::Metadata> {
     out
 }
 
+/// Argomenti con cui git elenca i file del progetto, tracciati e nuovi, senza gli ignorati.
+const LS_FILES: [&str; 6] = ["--no-optional-locks", "ls-files", "--cached", "--others", "--exclude-standard", "-z"];
+
+/// Esegue git in `root`; `None` se fallisce o manca.
+fn git(root: &Path, args: &[&str]) -> Option<Output> {
+    no_console(&mut Command::new("git"))
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+}
+
 /// Elenca con git. `false` se `root` non è in un repository (o git non c'è): si passa alla
 /// visita. `true` se git ha risposto (anche se annullato a metà).
 ///
@@ -94,24 +146,11 @@ fn dir_files(dir: &Path) -> HashMap<String, fs::Metadata> {
 /// sottocartella del repository. I file elencati ma assenti (cancellati e ancora nell'indice di
 /// git), le cartelle e i submodule non diventano voci.
 fn git_files(root: &Path, cancel: &AtomicBool, f: &mut dyn FnMut(FileEntry)) -> bool {
-    let git = |args: &[&str]| {
-        no_console(&mut Command::new("git"))
-            .arg("-C")
-            .arg(root)
-            .args(args)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-    };
-    match git(&["rev-parse", "--is-inside-work-tree"]) {
+    match git(root, &["rev-parse", "--is-inside-work-tree"]) {
         Some(o) if String::from_utf8_lossy(&o.stdout).trim() == "true" => {}
         _ => return false,
     }
-    let Some(o) = git(&["--no-optional-locks", "ls-files", "--cached", "--others", "--exclude-standard", "-z"]) else {
+    let Some(o) = git(root, &LS_FILES) else {
         return false;
     };
     // Una lettura per cartella, ricordata: i file di una cartella non sono sempre contigui
@@ -215,6 +254,17 @@ mod tests {
     }
 
     #[test]
+    fn known_without_git_takes_files_outside_hidden_dirs() {
+        let d = temp_dir("known");
+        put(&d, "a/[x].md", "x");
+        put(&d, "node_modules/p/i.js", "1");
+        let ask: Vec<String> = ["a/[x].md", "a", "node_modules/p/i.js", "manca.md"].map(String::from).to_vec();
+        assert_eq!(known(&d, &ask), ["a/[x].md"]);
+        assert!(known(&d, &[]).is_empty());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn cancel_stops_early() {
         let d = temp_dir("cancel");
         put(&d, "a.txt", "1");
@@ -268,9 +318,15 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let v = discover(&d, &cancel, &mut |_| {});
         assert_eq!(paths(&v), [".gitignore", "README.md", "nuovo.txt", "src/main.rs"]);
+        // Gli stessi criteri per singoli file, senza rifare la scoperta.
+        let ask: Vec<String> = ["nuovo.txt", "ignorato.txt", "build/out.o", "src/gone.rs", "src/main.rs", "Nuovo.txt", "mai.rs"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(known(&d, &ask), ["nuovo.txt", "src/main.rs"]);
         // Sottocartella del repo: percorsi relativi alla sottocartella.
         let v = discover(&d.join("src"), &cancel, &mut |_| {});
         assert_eq!(paths(&v), ["main.rs"]);
+        assert_eq!(known(&d.join("src"), &["main.rs".to_string()]), ["main.rs"]);
         let _ = fs::remove_dir_all(&d);
     }
 }

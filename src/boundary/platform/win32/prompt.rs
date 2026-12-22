@@ -178,6 +178,8 @@ pub fn prompt(owner: HWND, title: &str, label: &str, initial: &str, colors: Colo
 
         let _ = EnableWindow(owner, false);
         let _ = ShowWindow(hwnd, SW_SHOW);
+        // La finestra è attiva e in primo piano: la X della barra del titolo si evidenzia.
+        let _ = SetForegroundWindow(hwnd);
         let _ = SetFocus(Some(edit));
 
         let mut msg = MSG::default();
