@@ -180,14 +180,14 @@ fn load(full: PathBuf, display: String, include: bool, lines: Option<Lines>) -> 
 
 /// Aggiunge al «Dopo» riferimenti e blocchi: i contenuti passano da segreti noti e riduzioni, e
 /// il peso e l'elenco delle trasformazioni ne tengono conto.
-pub(super) fn append(analysis: &mut PromptAnalysis, list: &Attachments, undone: &[usize], files: &[String], secrets: &KnownSecrets) {
+pub(super) fn append(analysis: &mut PromptAnalysis, list: &Attachments, undone: &[usize], files: &[String], secrets: &KnownSecrets, min_tokens: u64) {
     if list.is_empty() {
         return;
     }
     let mut obscured: Vec<String> = Vec::new();
     let mut by_item: Vec<(usize, Vec<pipeline::Reduction>)> = Vec::new();
     let reduced = list.map_content_indexed(|i, content| {
-        let out = pipeline::reduce_attached(content, undone, files, secrets);
+        let out = pipeline::reduce_attached(content, undone, files, secrets, min_tokens);
         obscured.extend(out.obscured);
         by_item.push((i, out.reductions));
         out.after
@@ -444,7 +444,7 @@ mod tests {
         list.add(Candidate::file("conf.txt", "password=estate2024"), true);
         list.add(Candidate::folder("src"), false);
         let mut a = PromptAnalysis { after: "Controlla.".into(), ..PromptAnalysis::default() };
-        append(&mut a, &list, &[], &[], &secrets);
+        append(&mut a, &list, &[], &[], &secrets, 0);
         assert!(a.after.starts_with("Controlla.\n\n--- conf.txt ---\n"), "{}", a.after);
         assert!(a.after.ends_with("src/"), "{}", a.after);
         assert!(!a.after.contains("estate2024"), "{}", a.after);
@@ -459,7 +459,7 @@ mod tests {
         let mut list = Attachments::new();
         list.add(Candidate::file("log.txt", content), true);
         let mut a = PromptAnalysis { after: "Controlla.".into(), ..PromptAnalysis::default() };
-        append(&mut a, &list, &[], &[], &KnownSecrets::new());
+        append(&mut a, &list, &[], &[], &KnownSecrets::new(), 0);
         let trn = a
             .transforms
             .iter()
@@ -475,13 +475,13 @@ mod tests {
         let id = trn.id;
         // Annullata: resta con la sua posizione e il testo torna intero.
         let mut b = PromptAnalysis { after: "Controlla.".into(), ..PromptAnalysis::default() };
-        append(&mut b, &list, &[id], &[], &KnownSecrets::new());
+        append(&mut b, &list, &[id], &[], &KnownSecrets::new(), 0);
         let off = b.transforms.iter().find(|t| t.id == id).unwrap();
         assert!(off.undone);
         assert!(off.block.is_some());
         // Rifatta: di nuovo attiva e segnata.
         let mut c = PromptAnalysis { after: "Controlla.".into(), ..PromptAnalysis::default() };
-        append(&mut c, &list, &[], &[], &KnownSecrets::new());
+        append(&mut c, &list, &[], &[], &KnownSecrets::new(), 0);
         let again = c.transforms.iter().find(|t| t.id == id).unwrap();
         assert!(!again.undone && again.block.is_some());
     }
@@ -489,7 +489,7 @@ mod tests {
     #[test]
     fn without_attachments_the_analysis_is_untouched() {
         let mut a = PromptAnalysis { after: "x".into(), ..PromptAnalysis::default() };
-        append(&mut a, &Attachments::new(), &[], &[], &KnownSecrets::new());
+        append(&mut a, &Attachments::new(), &[], &[], &KnownSecrets::new(), 0);
         assert_eq!(a, PromptAnalysis { after: "x".into(), ..PromptAnalysis::default() });
     }
 }

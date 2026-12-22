@@ -425,6 +425,7 @@ mod tests {
             found,
             &KnownSecrets::new(),
             &PromptValues::default(),
+            0,
         )
     }
 

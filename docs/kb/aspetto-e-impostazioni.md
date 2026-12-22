@@ -53,6 +53,8 @@
   globali stanno in `config.toml`, quelle del singolo workspace in `layout.json`:
   - `prompt_new_session_tokens` (predefinito 100.000): contesto minimo in token perché compaia il
     suggerimento di una sessione nuova; minimo 1;
+  - `prompt_reduce_min_tokens` (predefinito 1.000): fino a questa dimensione, per blocco, log, JSON
+    e griglie incollati restano interi; 0 riduce sempre;
   - `prompt_cache_timer` (predefinito attivo): mostra quanto manca alla scadenza della cache
     della destinazione;
   - `paste_proposal` (predefinito attivo) e `paste_proposal_lines` (predefinito 20, minimo 1):

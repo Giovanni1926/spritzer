@@ -40,6 +40,8 @@ const MAX_PANEL_H: f32 = 680.0;
 pub enum PromptSetting {
     /// `prompt_new_session_tokens` in `config.toml`.
     NewSessionTokens,
+    /// `prompt_reduce_min_tokens` in `config.toml`.
+    ReduceMinTokens,
     /// `prompt_cache_timer` in `config.toml`.
     CacheTimer,
     /// `paste_proposal` in `config.toml`.
@@ -179,6 +181,15 @@ fn build_rows(s: &PromptWindowSettings) -> Vec<Row> {
             help: "Sopra questa soglia, con file nuovi, suggerisce una sessione nuova",
         },
     });
+    section(&mut v, "Riduzioni");
+    v.push(Row {
+        kind: RowKind::Text {
+            label: "Soglia minima (token)",
+            key: PromptSetting::ReduceMinTokens,
+            placeholder: "",
+            help: "Fino a qui log, JSON e griglie restano interi; 0 riduce sempre",
+        },
+    });
     section(&mut v, "Cache");
     v.push(toggle(tr("Mostra la scadenza della cache").to_string(), PromptSetting::CacheTimer));
     section(&mut v, "Incolla lungo");
@@ -244,6 +255,7 @@ fn build_rows(s: &PromptWindowSettings) -> Vec<Row> {
 fn value_of(s: &PromptWindowSettings, key: &PromptSetting) -> String {
     match key {
         PromptSetting::NewSessionTokens => s.new_session_tokens.to_string(),
+        PromptSetting::ReduceMinTokens => s.reduce_min_tokens.to_string(),
         PromptSetting::CacheTimer => bool_value(s.cache_timer),
         PromptSetting::PasteProposal => bool_value(s.paste_proposal),
         PromptSetting::PasteProposalLines => s.paste_proposal_lines.to_string(),
@@ -275,6 +287,7 @@ fn validate_value(key: &PromptSetting, raw: &str) -> Result<String, String> {
             let n = parse_count(raw)?;
             Ok(n.max(1).to_string())
         }
+        PromptSetting::ReduceMinTokens => Ok(parse_count(raw)?.to_string()),
         PromptSetting::PasteProposalLines => {
             let n = parse_count(raw)?;
             Ok(n.max(1).to_string())
@@ -889,6 +902,7 @@ mod tests {
         let mut config = Config::default();
         let mut ws = WorkspaceSettings::default();
         config.set_prompt_new_session_tokens(42_000);
+        config.set_prompt_reduce_min_tokens(250);
         config.set_prompt_cache_timer(false);
         config.set_paste_proposal_lines(15);
         config.set_prompt_max_attachments(7);
@@ -920,6 +934,7 @@ mod tests {
         let keys = field_keys_of(&rows);
         for key in [
             PromptSetting::NewSessionTokens,
+            PromptSetting::ReduceMinTokens,
             PromptSetting::CacheTimer,
             PromptSetting::PasteProposal,
             PromptSetting::PasteProposalLines,
@@ -936,6 +951,7 @@ mod tests {
             assert!(keys.contains(&PromptSetting::LintRule(rule)), "manca {rule:?}");
         }
         assert_eq!(value_of(&s, &PromptSetting::NewSessionTokens), "42000");
+        assert_eq!(value_of(&s, &PromptSetting::ReduceMinTokens), "250");
         assert_eq!(value_of(&s, &PromptSetting::CacheTimer), "0");
         assert_eq!(value_of(&s, &PromptSetting::PasteProposal), "1");
         assert_eq!(value_of(&s, &PromptSetting::PasteProposalLines), "15");
@@ -959,6 +975,8 @@ mod tests {
         assert_eq!(validate_value(&PromptSetting::MaxParallelAgents, " 6 "), Ok("6".into()));
         assert!(validate_value(&PromptSetting::MaxParallelAgents, "tre").is_err());
         assert!(validate_value(&PromptSetting::NewSessionTokens, "abc").is_err());
+        assert_eq!(validate_value(&PromptSetting::ReduceMinTokens, "0"), Ok("0".into()));
+        assert!(validate_value(&PromptSetting::ReduceMinTokens, "abc").is_err());
         assert_eq!(validate_value(&PromptSetting::MaxCostPrompt, "1,25"), Ok("1.25".into()));
         assert_eq!(validate_value(&PromptSetting::MaxCostPrompt, "  "), Ok(String::new()));
         assert!(validate_value(&PromptSetting::MaxCostSession, "-1").is_err());

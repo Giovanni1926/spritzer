@@ -35,6 +35,10 @@ pub(super) fn apply_prompt_setting(
             Ok(n) => (config.set_prompt_new_session_tokens(n), false),
             Err(_) => (false, false),
         },
+        PromptSetting::ReduceMinTokens => match value.trim().parse::<u64>() {
+            Ok(n) => (config.set_prompt_reduce_min_tokens(n), false),
+            Err(_) => (false, false),
+        },
         PromptSetting::CacheTimer => (config.set_prompt_cache_timer(value == "1"), false),
         PromptSetting::PasteProposal => (config.set_paste_proposal(value == "1"), false),
         PromptSetting::PasteProposalLines => match value.trim().parse::<usize>() {
@@ -142,6 +146,9 @@ mod tests {
 
         assert_eq!(set(&mut c, &mut w, PromptSetting::NewSessionTokens, "42000"), (true, false));
         assert_eq!(c.prompt_new_session_tokens, 42_000);
+        assert_eq!(set(&mut c, &mut w, PromptSetting::ReduceMinTokens, "250"), (true, false));
+        assert_eq!(c.prompt_reduce_min_tokens, 250);
+        assert_eq!(set(&mut c, &mut w, PromptSetting::ReduceMinTokens, "x"), (false, false));
         assert_eq!(set(&mut c, &mut w, PromptSetting::CacheTimer, "0"), (true, false));
         assert!(!c.prompt_cache_timer);
         assert_eq!(set(&mut c, &mut w, PromptSetting::PasteProposal, "0"), (true, false));
@@ -175,6 +182,7 @@ mod tests {
         let toml = toml::to_string_pretty(&c).unwrap();
         for key in [
             "prompt_new_session_tokens = 42000",
+            "prompt_reduce_min_tokens = 250",
             "prompt_cache_timer = false",
             "paste_proposal = false",
             "paste_proposal_lines = 8",
@@ -213,6 +221,7 @@ mod tests {
         assert_eq!(c.prompt_new_session_tokens, config.prompt_new_session_tokens);
         assert!(c.prompt_cache_timer && c.paste_proposal && c.prompt_spell_check && c.spell_check);
         assert_eq!(c.paste_proposal_lines, config.paste_proposal_lines);
+        assert_eq!(c.prompt_reduce_min_tokens, config.prompt_reduce_min_tokens);
         assert_eq!(c.prompt_max_attachments, config.prompt_max_attachments);
         assert_eq!(c.max_parallel_agents, config.max_parallel_agents);
         assert_eq!(c.theme, "Dracula");

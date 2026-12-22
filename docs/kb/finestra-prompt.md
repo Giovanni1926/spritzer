@@ -104,6 +104,17 @@
   destinazioni e Statistiche; i pulsanti che non ci stanno passano nel menu «⋯», dall'ultimo. A
   destra ci sono i token prima e dopo (`prima → dopo token`), il risparmio in percentuale e il
   costo.
+- Log, JSON e griglie incollati passano prima da una compattazione che non perde dati (voce «spazi
+  superflui tolti»): il JSON va su una riga senza spazi, con stringhe, numeri, chiavi e ordine
+  identici; nei log spariscono gli spazi a fine riga e le righe vuote ripetute, mentre rientri,
+  spazi interni e a capo restano; nelle griglie le righe con tabulazioni restano intere. Un JSON non
+  valido resta com'era.
+- Le riduzioni che omettono dati (log raggruppato, JSON ridotto alla forma, griglia ridotta) partono
+  solo se il blocco, già compattato, supera la soglia minima (1.000 token, `prompt_reduce_min_tokens`;
+  si cambia nelle impostazioni della finestra, 0 riduce sempre). La soglia vale per ogni blocco e
+  per ogni allegato. «Annulla» sulla compattazione riporta il testo originale byte per byte senza
+  far partire riduzioni. Colori del terminale, segreti, dati personali, istruzioni sospette e stack
+  trace si trattano a ogni dimensione.
 - Un testo copiato dentro Spritzer e incollato nella finestra (`Ctrl+V`, `Maiusc+Ins` o «Apri in
   Prompt Cleaner») non passa dal classificatore e porta la sua provenienza:
   - selezione di un terminale: `<log comando="…" uscita="…">` (l'uscita solo con le marcature OSC 133;
@@ -617,7 +628,8 @@ richieste toccano lo stesso file la proposta di divisione non compare.
 
 - Il pannello impostazioni nella finestra si apre dall'ingranaggio nella barra in cima e scorre
   con la rotella o con le frecce della tastiera. Raccolte in
-  sezioni: soglia della sessione nuova (`prompt_new_session_tokens`), timer della cache
+  sezioni: soglia della sessione nuova (`prompt_new_session_tokens`), soglia minima delle riduzioni
+  (`prompt_reduce_min_tokens`), timer della cache
   (`prompt_cache_timer`), proposta e righe minime dell'incolla lungo (`paste_proposal`,
   `paste_proposal_lines`), regole del lint accese o spente in questo workspace
   (`prompt_lint_disabled`), limiti di costo per prompt e per sessione (`budget.max_prompt`,

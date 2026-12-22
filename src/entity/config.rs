@@ -20,6 +20,8 @@ pub const DEFAULT_PASTE_PROPOSAL_LINES: usize = 20;
 pub const DEFAULT_MAX_PARALLEL_AGENTS: usize = 4;
 /// Contesto minimo (token) perché la finestra del prompt suggerisca una sessione nuova.
 pub const DEFAULT_PROMPT_NEW_SESSION_TOKENS: u64 = 100_000;
+/// Soglia predefinita sotto la quale il materiale incollato non perde dati (#214).
+pub const DEFAULT_PROMPT_REDUCE_MIN_TOKENS: u64 = 1_000;
 /// Allegati massimi predefiniti nella finestra del prompt.
 pub const DEFAULT_PROMPT_MAX_ATTACHMENTS: usize = 10;
 /// Tetto degli allegati impostabile dalla finestra del prompt.
@@ -83,6 +85,10 @@ pub struct Config {
     /// (#144). Predefinito 100.000.
     #[serde(default = "default_prompt_new_session_tokens")]
     pub prompt_new_session_tokens: u64,
+    /// Fino a quanti token (per blocco, dopo la compattazione) log, JSON e griglie incollati nella
+    /// finestra del prompt restano interi (#214). Predefinito 1.000; 0 riduce sempre.
+    #[serde(default = "default_prompt_reduce_min_tokens")]
+    pub prompt_reduce_min_tokens: u64,
     /// Allegati massimi ammessi nella finestra del prompt (#182). Predefinito 10.
     #[serde(default = "default_prompt_max_attachments")]
     pub prompt_max_attachments: usize,
@@ -280,6 +286,7 @@ impl Default for Config {
             paste_proposal_lines: DEFAULT_PASTE_PROPOSAL_LINES,
             prompt_cache_timer: true,
             prompt_new_session_tokens: DEFAULT_PROMPT_NEW_SESSION_TOKENS,
+            prompt_reduce_min_tokens: DEFAULT_PROMPT_REDUCE_MIN_TOKENS,
             prompt_max_attachments: DEFAULT_PROMPT_MAX_ATTACHMENTS,
             prompt_spell_check: true,
             prompt_after_pinned: false,
@@ -324,6 +331,10 @@ fn default_language() -> String {
 
 fn default_prompt_new_session_tokens() -> u64 {
     DEFAULT_PROMPT_NEW_SESSION_TOKENS
+}
+
+fn default_prompt_reduce_min_tokens() -> u64 {
+    DEFAULT_PROMPT_REDUCE_MIN_TOKENS
 }
 
 fn default_max_parallel_agents() -> usize {
@@ -387,6 +398,13 @@ impl Config {
         let tokens = tokens.max(1);
         let changed = self.prompt_new_session_tokens != tokens;
         self.prompt_new_session_tokens = tokens;
+        changed
+    }
+
+    /// Imposta la soglia minima delle riduzioni; true se è cambiato qualcosa.
+    pub fn set_prompt_reduce_min_tokens(&mut self, tokens: u64) -> bool {
+        let changed = self.prompt_reduce_min_tokens != tokens;
+        self.prompt_reduce_min_tokens = tokens;
         changed
     }
 
@@ -467,6 +485,7 @@ impl Config {
             || self.paste_proposal_lines != d.paste_proposal_lines
             || self.prompt_cache_timer != d.prompt_cache_timer
             || self.prompt_new_session_tokens != d.prompt_new_session_tokens
+            || self.prompt_reduce_min_tokens != d.prompt_reduce_min_tokens
             || self.prompt_max_attachments != d.prompt_max_attachments
             || self.max_parallel_agents != d.max_parallel_agents
             || self.prompt_spell_check != d.prompt_spell_check
@@ -476,6 +495,7 @@ impl Config {
         self.paste_proposal_lines = d.paste_proposal_lines;
         self.prompt_cache_timer = d.prompt_cache_timer;
         self.prompt_new_session_tokens = d.prompt_new_session_tokens;
+        self.prompt_reduce_min_tokens = d.prompt_reduce_min_tokens;
         self.prompt_max_attachments = d.prompt_max_attachments;
         self.max_parallel_agents = d.max_parallel_agents;
         self.prompt_spell_check = d.prompt_spell_check;
@@ -895,6 +915,21 @@ mod tests {
             assert!(s.contains(key), "manca {key} in {s}");
         }
         assert_eq!(toml::from_str::<Config>(&s).unwrap(), custom);
+    }
+
+    #[test]
+    fn prompt_reduce_min_tokens_default_roundtrip_and_reset() {
+        assert_eq!(Config::default().prompt_reduce_min_tokens, 1_000);
+        assert_eq!(toml::from_str::<Config>("").unwrap().prompt_reduce_min_tokens, 1_000);
+        let parsed: Config = toml::from_str("prompt_reduce_min_tokens = 250\n").unwrap();
+        assert_eq!(parsed.prompt_reduce_min_tokens, 250);
+        assert!(toml::to_string_pretty(&parsed).unwrap().contains("prompt_reduce_min_tokens = 250"));
+        let mut c = Config::default();
+        assert!(!c.set_prompt_reduce_min_tokens(1_000));
+        assert!(c.set_prompt_reduce_min_tokens(0));
+        assert_eq!(c.prompt_reduce_min_tokens, 0);
+        assert!(c.reset_prompt_defaults());
+        assert_eq!(c.prompt_reduce_min_tokens, 1_000);
     }
 
     #[test]
