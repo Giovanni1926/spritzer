@@ -22,6 +22,7 @@ pub mod instructions;
 pub mod line_range;
 pub mod lint;
 pub mod material;
+pub mod microplan;
 pub mod multi;
 pub mod queue;
 pub mod reply;
