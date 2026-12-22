@@ -1,0 +1,624 @@
+//! Storico dei prompt di Claude Code: lettura dei transcript, archivio delle impronte in
+//! `%LOCALAPPDATA%\spritzer\prompt-history.json` e ricostruzione del testo dai transcript.
+//!
+//! Su disco finiscono solo impronte di winnowing e metadati ([`PromptRecord`] con `text` saltato
+//! in serializzazione): il testo di un prompt si rilegge dal transcript quando una nota lo deve
+//! mostrare. Se il transcript è stato cancellato il record resta e la nota lo segnala fra le
+//! sessioni senza testo.
+//!
+//! Il filtro dei prompt scritti a mano segue lo studio di I-36: record `user` del transcript
+//! principale (non sidechain, non meta, non riassunto di compattazione), con testo non vuoto e
+//! non iniettato (niente `<...>`, skill, riassunti); i brief dei subagent stanno in
+//! `<sessione>/subagents/*.jsonl` e non vengono letti. Le regole pure (winnowing, passaggi
+//! ripetuti, rapporti, co-occorrenze, correzioni) stanno in `src/entity/prompt/history.rs`.
+//!
+//! I lettori dei fatti di sessione per gli altri agenti (Codex, opencode, Copilot CLI) non
+//! esistono ancora in questo ramo: qui si legge Claude Code con lo stesso formato di
+//! `src/boundary/system/sessions.rs`.
+
+use crate::entity::prompt::history::{
+    file_mentions, is_correction, is_interruption, report, CorrectionLabel, HistoryReport,
+    PromptRecord, TokenSample,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// Versione del file delle impronte.
+const STORE_VERSION: u32 = 1;
+
+/// File delle impronte dei prompt.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Scan {
+    #[serde(default)]
+    pub records: Vec<PromptRecord>,
+    #[serde(default)]
+    pub samples: Vec<TokenSample>,
+}
+
+impl Scan {
+    fn extend(&mut self, other: Scan) {
+        self.records.extend(other.records);
+        self.samples.extend(other.samples);
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Store {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    records: Vec<PromptRecord>,
+    #[serde(default)]
+    samples: Vec<TokenSample>,
+}
+
+/// File delle impronte in `%LOCALAPPDATA%\spritzer\prompt-history.json`.
+pub fn store_path() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("spritzer").join("prompt-history.json"))
+}
+
+/// Cartella del progetto di Claude Code per `cwd` (anche con il nome troncato).
+pub fn project_dir(projects: &Path, cwd: &str) -> Option<PathBuf> {
+    let name = crate::boundary::system::usage::encode_project_dir(cwd);
+    let dir = projects.join(&name);
+    if dir.is_dir() {
+        return Some(dir);
+    }
+    if name.len() <= 200 {
+        return None;
+    }
+    let prefix: String = name.chars().take(200).collect();
+    std::fs::read_dir(projects).ok()?.flatten().map(|e| e.path()).find(|p| {
+        p.is_dir() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&prefix))
+    })
+}
+
+/// Testo di un prompt scritto a mano in un record `user` di Claude Code.
+///
+/// Scarta messaggi iniettati (`<...>`), skill, riassunti di compattazione, interruzioni, record
+/// laterali, meta e i messaggi con soli risultati di strumenti.
+fn handwritten_text(v: &Value) -> Option<&str> {
+    if v["type"].as_str() != Some("user") {
+        return None;
+    }
+    if v["isSidechain"].as_bool() == Some(true)
+        || v["isMeta"].as_bool() == Some(true)
+        || v["isCompactSummary"].as_bool() == Some(true)
+    {
+        return None;
+    }
+    let s = match &v["message"]["content"] {
+        Value::String(s) => s.as_str(),
+        Value::Array(items) => items
+            .iter()
+            .find_map(|b| (b["type"].as_str() == Some("text")).then(|| b["text"].as_str()).flatten())?,
+        _ => return None,
+    };
+    let t = s.trim();
+    if t.is_empty()
+        || t.starts_with('<')
+        || t.starts_with("Base directory for this skill")
+        || t.starts_with("This session is being continued")
+        || is_interruption(t)
+    {
+        return None;
+    }
+    Some(t)
+}
+
+/// Testo di una interruzione dell'utente in un record `user`.
+fn interrupted(v: &Value) -> bool {
+    if v["type"].as_str() != Some("user") || v["isSidechain"].as_bool() == Some(true) {
+        return false;
+    }
+    let s = match &v["message"]["content"] {
+        Value::String(s) => s.as_str(),
+        Value::Array(items) => items
+            .iter()
+            .find_map(|b| (b["type"].as_str() == Some("text")).then(|| b["text"].as_str()).flatten())
+            .unwrap_or(""),
+        _ => return false,
+    };
+    is_interruption(s)
+}
+
+/// Caratteri e modello di un messaggio `assistant` (solo testo, non sidechain).
+fn assistant_sample(v: &Value) -> Option<(&str, u64, u64, Option<&str>)> {
+    if v["type"].as_str() != Some("assistant") || v["isSidechain"].as_bool() == Some(true) {
+        return None;
+    }
+    let model = v["message"]["model"].as_str().filter(|m| !m.is_empty())?;
+    let tokens = v["message"]["usage"]["output_tokens"].as_u64().filter(|t| *t > 0)?;
+    let chars: u64 = match &v["message"]["content"] {
+        Value::String(s) => s.chars().count() as u64,
+        Value::Array(items) => items
+            .iter()
+            .filter(|b| b["type"].as_str() == Some("text"))
+            .filter_map(|b| b["text"].as_str())
+            .map(|t| t.chars().count() as u64)
+            .sum(),
+        _ => 0,
+    };
+    if chars == 0 {
+        return None;
+    }
+    let id = v["message"]["id"].as_str();
+    Some((model, chars, tokens, id))
+}
+
+/// Legge un transcript di Claude Code (`.jsonl`): prompt scritti a mano con impronte e
+/// etichette di correzione/interruzione, più i campioni caratteri/token per modello.
+pub fn scan_file(path: &Path, workspace: &str) -> Scan {
+    let Ok(bytes) = std::fs::read(path) else { return Scan::default() };
+    let text = String::from_utf8_lossy(&bytes);
+    let transcript = path.to_string_lossy().into_owned();
+    let session = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
+    let mut records: Vec<PromptRecord> = Vec::new();
+    let mut samples = Vec::new();
+    let mut seen_messages: HashSet<String> = HashSet::new();
+    // Indice del prompt in attesa del prompt successivo (o dell'interruzione) per l'etichetta.
+    let mut pending: Option<usize> = None;
+    for (n, line) in text.lines().enumerate() {
+        let Ok(v) = serde_json::from_str::<Value>(line.trim_end_matches('\r')) else { continue };
+        if let Some(t) = handwritten_text(&v) {
+            if let Some(prev) = pending {
+                if records[prev].label == CorrectionLabel::None && is_correction(t) {
+                    records[prev].label = CorrectionLabel::Correction;
+                }
+            }
+            let first = records.is_empty();
+            let rec = PromptRecord {
+                workspace: workspace.to_string(),
+                session: session.clone(),
+                agent: "claude".to_string(),
+                transcript: transcript.clone(),
+                line: (n + 1) as u32,
+                first,
+                chars: t.chars().count() as u32,
+                model: String::new(),
+                files: file_mentions(t),
+                fingerprints: crate::entity::prompt::history::fingerprints(t),
+                label: CorrectionLabel::None,
+                text: Some(t.to_string()),
+            };
+            records.push(rec);
+            pending = Some(records.len() - 1);
+            continue;
+        }
+        if interrupted(&v) {
+            if let Some(prev) = pending {
+                records[prev].label = CorrectionLabel::Interruption;
+            }
+            pending = None;
+            continue;
+        }
+        if let Some((model, chars, tokens, id)) = assistant_sample(&v) {
+            if let Some(idx) = pending {
+                if records[idx].model.is_empty() {
+                    records[idx].model = model.to_string();
+                }
+            }
+            let fresh = id.is_none_or(|id| seen_messages.insert(id.to_string()));
+            if fresh {
+                samples.push(TokenSample { model: model.to_string(), chars, tokens });
+            }
+        }
+    }
+    Scan { records, samples }
+}
+
+/// Legge tutti i transcript principali (`*.jsonl`, non le sottocartelle dei subagent) di una
+/// cartella di progetto di Claude Code.
+pub fn scan_dir(dir: &Path, workspace: &str) -> Scan {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Scan::default() };
+    let mut files: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "jsonl"))
+        .collect();
+    files.sort();
+    let mut out = Scan::default();
+    for p in files {
+        out.extend(scan_file(&p, workspace));
+    }
+    out
+}
+
+/// Legge i transcript del workspace `cwd` sotto `projects` (cartella `projects` di Claude Code).
+pub fn scan_projects(projects: &Path, cwd: &str) -> Scan {
+    match project_dir(projects, cwd) {
+        Some(dir) => scan_dir(&dir, cwd),
+        None => Scan::default(),
+    }
+}
+
+/// Salva le impronte su disco. Il testo dei prompt non viene mai scritto (`text` è saltato in
+/// serializzazione).
+pub fn save_store(path: &Path, scan: &Scan) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let store = Store {
+        version: STORE_VERSION,
+        records: scan.records.clone(),
+        samples: scan.samples.clone(),
+    };
+    let bytes = serde_json::to_vec(&store).map_err(io::Error::other)?;
+    std::fs::write(path, bytes)
+}
+
+/// Legge il file delle impronte (senza testo: va ricostruito con [`hydrate`]).
+pub fn load_store(path: &Path) -> io::Result<Scan> {
+    let bytes = std::fs::read(path)?;
+    let store: Store = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    Ok(Scan { records: store.records, samples: store.samples })
+}
+
+/// Rilegge il testo dei prompt dai transcript.
+///
+/// I record con `text` già presente restano come sono. Per gli altri si rilegge il transcript
+/// indicato (`transcript`) e si abbinano i prompt scritti a mano per numero di riga. Se il file
+/// non esiste più (o il prompt non c'è più) `text` resta `None`: lo storico lo segnala fra le
+/// sessioni senza testo.
+pub fn hydrate(records: &mut [PromptRecord]) {
+    let mut texts: HashMap<PathBuf, HashMap<u32, String>> = HashMap::new();
+    for r in records.iter() {
+        if r.text.is_some() || r.transcript.is_empty() || texts.contains_key(Path::new(&r.transcript)) {
+            continue;
+        }
+        let path = PathBuf::from(&r.transcript);
+        let Some(scan) = file_texts(&path) else { continue };
+        texts.insert(path, scan);
+    }
+    for r in records.iter_mut() {
+        if r.text.is_some() {
+            continue;
+        }
+        if let Some(map) = texts.get(Path::new(&r.transcript)) {
+            r.text = map.get(&r.line).cloned();
+        }
+    }
+}
+
+/// Testi dei prompt scritti a mano di un transcript, indicizzati per riga (1-based).
+fn file_texts(path: &Path) -> Option<HashMap<u32, String>> {
+    let bytes = std::fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut map = HashMap::new();
+    for (n, line) in text.lines().enumerate() {
+        let Ok(v) = serde_json::from_str::<Value>(line.trim_end_matches('\r')) else { continue };
+        if let Some(t) = handwritten_text(&v) {
+            map.insert((n + 1) as u32, t.to_string());
+        }
+    }
+    Some(map)
+}
+
+/// Riepilogo dallo storico già letto (testo ricostruito dove serve).
+pub fn build_report(records: &[PromptRecord], samples: &[TokenSample]) -> HistoryReport {
+    report(records, samples)
+}
+
+/// Rilegge i transcript del workspace, aggiorna il file delle impronte e restituisce il riepilogo
+/// con il testo ricostruito dai transcript ancora presenti.
+pub fn refresh(projects: &Path, cwd: &str, store: &Path) -> io::Result<HistoryReport> {
+    let scan = scan_projects(projects, cwd);
+    save_store(store, &scan)?;
+    let mut loaded = load_store(store)?;
+    hydrate(&mut loaded.records);
+    Ok(build_report(&loaded.records, &loaded.samples))
+}
+
+/// Come [`refresh`], con le cartelle e il file predefiniti dell'utente in uso.
+pub fn history_for_workspace(cwd: &str) -> HistoryReport {
+    let (Some(projects), Some(store)) =
+        (crate::boundary::system::usage::claude_projects_dir(), store_path())
+    else {
+        return HistoryReport::default();
+    };
+    refresh(&projects, cwd, &store).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::prompt::history::{fingerprints, repeated_passages};
+    use serde_json::json;
+
+    const PHRASE: &str = "rispondi in italiano e prima di finire esegui cargo test";
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("spritzer-prompt-history-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn user(text: &str) -> String {
+        json!({
+            "type": "user",
+            "isSidechain": false,
+            "message": { "role": "user", "content": text }
+        })
+        .to_string()
+    }
+
+    fn write_transcript(path: &Path, lines: &[String]) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, lines.join("\n") + "\n").unwrap();
+    }
+
+    fn assistant(id: &str, model: &str, text: &str, out_tokens: u64) -> String {
+        json!({
+            "type": "assistant",
+            "isSidechain": false,
+            "message": {
+                "id": id,
+                "model": model,
+                "content": [{ "type": "text", "text": text }],
+                "usage": { "output_tokens": out_tokens }
+            }
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn repeated_passage_read_from_three_transcripts() {
+        let root = temp_dir("repeated");
+        let projects = root.join("projects");
+        let dir = projects.join("C--work-proj");
+        for s in ["s1", "s2", "s3"] {
+            write_transcript(&dir.join(format!("{s}.jsonl")), &[user(&format!("uno {PHRASE}"))]);
+        }
+        let store = root.join("spritzer").join("prompt-history.json");
+        let report = refresh(&projects, r"C:\work\proj", &store).unwrap();
+        assert_eq!(report.total_prompts, 3);
+        assert_eq!(report.first_prompts, 3);
+        assert_eq!(report.repeated.len(), 1);
+        assert_eq!(report.repeated[0].prompts, 3);
+        assert_eq!(report.repeated[0].sessions, vec!["s1", "s2", "s3"]);
+        assert!(report.repeated[0].text.as_deref().unwrap().contains("cargo test"));
+        assert!(report.repeated[0].missing_sessions.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deleted_transcript_is_reported_without_text() {
+        let root = temp_dir("deleted");
+        let projects = root.join("projects");
+        let dir = projects.join("C--work-proj");
+        for s in ["s1", "s2", "s3"] {
+            write_transcript(&dir.join(format!("{s}.jsonl")), &[user(&format!("uno {PHRASE}"))]);
+        }
+        let store = root.join("spritzer").join("prompt-history.json");
+        let first = refresh(&projects, r"C:\work\proj", &store).unwrap();
+        assert!(first.repeated[0].missing_sessions.is_empty());
+        std::fs::remove_file(dir.join("s2.jsonl")).unwrap();
+        let mut loaded = load_store(&store).unwrap();
+        hydrate(&mut loaded.records);
+        let report = build_report(&loaded.records, &loaded.samples);
+        assert_eq!(report.total_prompts, 3, "il record resta anche senza transcript");
+        assert_eq!(report.repeated[0].prompts, 3);
+        assert_eq!(report.repeated[0].missing_sessions, vec!["s2"]);
+        assert!(report.repeated[0].text.is_some(), "gli altri transcript hanno ancora il testo");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn subagent_briefs_and_injected_prompts_are_ignored() {
+        let root = temp_dir("subagents");
+        let projects = root.join("projects");
+        let dir = projects.join("C--work-proj");
+        for s in ["a1", "a2", "a3"] {
+            write_transcript(&dir.join(format!("{s}.jsonl")), &[user(&format!("brief {PHRASE}"))]);
+        }
+        // Lo stesso passaggio in tre brief di subagent: file sotto `<sessione>/subagents/`.
+        for s in ["x1", "x2", "x3"] {
+            write_transcript(
+                &dir.join("main").join("subagents").join(format!("agent-{s}.jsonl")),
+                &[user(&format!("brief {PHRASE}"))],
+            );
+        }
+        // Transcript principale con un brief sidechain: non è un prompt scritto a mano.
+        let side = json!({
+            "type": "user",
+            "isSidechain": true,
+            "message": { "role": "user", "content": format!("brief {PHRASE}") }
+        })
+        .to_string();
+        write_transcript(&dir.join("main.jsonl"), &[side]);
+        let scan = scan_dir(&dir, r"C:\work\proj");
+        assert!(scan.records.is_empty());
+        assert!(repeated_passages(&scan.records).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn filters_skill_summary_meta_and_tool_results() {
+        let root = temp_dir("filters");
+        let dir = root.join("proj");
+        let meta = json!({
+            "type": "user",
+            "isMeta": true,
+            "message": { "role": "user", "content": "testo meta" }
+        })
+        .to_string();
+        let summary = json!({
+            "type": "user",
+            "isCompactSummary": true,
+            "message": { "role": "user", "content": "riassunto" }
+        })
+        .to_string();
+        let continued = user("This session is being continued from a previous conversation");
+        let tool = json!({
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "ok" }]
+            }
+        })
+        .to_string();
+        let lines = vec![
+            user("<command-name>/clear</command-name>"),
+            user("Base directory for this skill: C:\\x\\skill"),
+            meta,
+            summary,
+            continued,
+            tool,
+            user("primo prompt scritto a mano"),
+        ];
+        write_transcript(&dir.join("s1.jsonl"), &lines);
+        let scan = scan_dir(&dir, "ws");
+        assert_eq!(scan.records.len(), 1);
+        assert_eq!(scan.records[0].text.as_deref(), Some("primo prompt scritto a mano"));
+        assert_eq!(scan.records[0].line, 7);
+        assert!(scan.records[0].first);
+        assert!(scan.records[0].files.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_fingerprints_are_written_to_disk() {
+        let root = temp_dir("disk");
+        let projects = root.join("projects");
+        let dir = projects.join("C--work-proj");
+        for s in ["s1", "s2", "s3"] {
+            write_transcript(&dir.join(format!("{s}.jsonl")), &[user(&format!("uno {PHRASE}"))]);
+        }
+        let store_dir = root.join("localappdata").join("spritzer");
+        let store = store_dir.join("prompt-history.json");
+        refresh(&projects, r"C:\work\proj", &store).unwrap();
+        for e in std::fs::read_dir(&store_dir).unwrap().flatten() {
+            let text = String::from_utf8_lossy(&std::fs::read(e.path()).unwrap()).to_string();
+            assert!(!text.contains("italiano"), "testo del prompt trovato su disco");
+            assert!(!text.contains("cargo"), "testo del prompt trovato su disco");
+        }
+        let loaded = load_store(&store).unwrap();
+        assert_eq!(loaded.records.len(), 3);
+        assert!(loaded.records.iter().all(|r| r.text.is_none()));
+        assert_eq!(loaded.records[0].fingerprints, fingerprints(&format!("uno {PHRASE}")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn corrections_labeled_from_next_prompt_and_interruption() {
+        let root = temp_dir("corrections");
+        let dir = root.join("proj");
+        write_transcript(
+            &dir.join("s1.jsonl"),
+            &[
+                user("sistema il pannello del consumo"),
+                user("no, correggi il test del pannello"),
+                user("[Request interrupted by user]"),
+                user("aggiungi un altro test"),
+            ],
+        );
+        let scan = scan_dir(&dir, "ws");
+        assert_eq!(scan.records.len(), 3);
+        assert_eq!(scan.records[0].label, CorrectionLabel::Correction);
+        assert_eq!(scan.records[1].label, CorrectionLabel::Interruption);
+        assert_eq!(scan.records[2].label, CorrectionLabel::None);
+        assert!(scan.records[0].first);
+        assert!(!scan.records[1].first);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn model_ratios_from_assistant_usage() {
+        let root = temp_dir("ratios");
+        let dir = root.join("proj");
+        write_transcript(
+            &dir.join("s1.jsonl"),
+            &[
+                user("primo prompt"),
+                assistant("m1", "claude-x", "dieci caraa", 5),
+                assistant("m1", "claude-x", "duplicato", 5),
+                assistant("m2", "claude-x", "altri dieci", 5),
+                assistant("m3", "claude-y", "venti caratteri!!", 4),
+                assistant("m4", "claude-x", "", 0),
+            ],
+        );
+        let scan = scan_dir(&dir, "ws");
+        let report = build_report(&scan.records, &scan.samples);
+        assert_eq!(report.ratios.len(), 2);
+        assert_eq!(report.ratios[0].model, "claude-x");
+        assert_eq!(report.ratios[0].samples, 2);
+        assert_eq!(report.ratios[1].model, "claude-y");
+        assert_eq!(report.ratios[1].samples, 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn asks_for_files_and_words_in_prompts() {
+        let root = temp_dir("cooccurrence");
+        let dir = root.join("proj");
+        write_transcript(
+            &dir.join("s1.jsonl"),
+            &[user("sistema il pannello in src/usage.rs")],
+        );
+        write_transcript(
+            &dir.join("s2.jsonl"),
+            &[user("il pannello non si aggiorna in src/usage.rs")],
+        );
+        let scan = scan_dir(&dir, "ws");
+        assert_eq!(scan.records[0].files, vec!["src/usage.rs"]);
+        let report = build_report(&scan.records, &scan.samples);
+        assert!(report.cooccurrences.iter().any(|c| c.word == "pannello"
+            && c.file == "src/usage.rs"
+            && c.prompts == 2));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prompt_model_is_attributed_from_the_answer() {
+        let root = temp_dir("model");
+        let dir = root.join("proj");
+        write_transcript(
+            &dir.join("s1.jsonl"),
+            &[user("primo prompt"), assistant("m1", "claude-x", "risposta", 3)],
+        );
+        let scan = scan_dir(&dir, "ws");
+        assert_eq!(scan.records[0].model, "claude-x");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Caso 5 di I-36: sui transcript dello studio (fino al 19 dicembre 2026) devono risultare
+    /// 188 prompt scritti a mano in 42 sessioni (42 primi prompt). Si esegue a mano, perché
+    /// dipende dai transcript presenti sulla macchina:
+    /// `cargo test --lib study_transcripts -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "legge i transcript reali dell'utente"]
+    fn study_transcripts_count_188_handwritten_prompts_in_42_sessions() {
+        let cwd = r"C:\Users\giova\Desktop\giuan-repos\spritzer";
+        let Some(projects) = crate::boundary::system::usage::claude_projects_dir() else { return };
+        let Some(dir) = project_dir(&projects, cwd) else {
+            eprintln!("cartella dei transcript dello studio non trovata");
+            return;
+        };
+        // 2026-12-20T00:00:00Z: i transcript successivi sono di dopo lo studio.
+        let cutoff = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_797_724_800);
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "jsonl"))
+            .filter(|p| std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| t < cutoff))
+            .collect();
+        files.sort();
+        let mut total = 0;
+        let mut sessions = 0;
+        for p in files {
+            let scan = scan_file(&p, cwd);
+            total += scan.records.len();
+            if scan.records.iter().any(|r| r.first) {
+                sessions += 1;
+            }
+        }
+        assert_eq!((total, sessions), (188, 42));
+    }
+}
