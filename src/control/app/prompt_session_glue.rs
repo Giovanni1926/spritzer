@@ -37,6 +37,7 @@ impl App {
         let shown = self.prompt_session_suggestion();
         self.prompt.session.shown = shown.clone();
         shown.map(|n| PromptNote {
+            files: Vec::new(),
             range: 0..0,
             title: fill("Sessione nuova: {}", &[n.command]),
             message: n.text,

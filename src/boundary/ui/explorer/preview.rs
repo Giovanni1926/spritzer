@@ -265,7 +265,11 @@ pub fn flatten(inl: &[Inline]) -> (String, Vec<TextRun>, Vec<(u32, u32)>, Vec<(u
 
 /// Righe di un blocco di codice evidenziate, con i tab espansi.
 pub fn code_lines(lang: Lang, text: &str) -> Vec<Vec<(String, Tok)>> {
-    let mut st = State::Normal;
+    code_lines_from(lang, text, State::Normal)
+}
+
+/// Come [`code_lines`] per un pezzo di file, con lo stato dell'evidenziatore alla sua prima riga.
+pub fn code_lines_from(lang: Lang, text: &str, mut st: State) -> Vec<Vec<(String, Tok)>> {
     text.split('\n')
         .map(|line| {
             let (spans, next) = syntax::highlight(lang, line, st);

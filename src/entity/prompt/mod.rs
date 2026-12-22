@@ -28,6 +28,7 @@ pub mod microplan;
 pub mod multi;
 pub mod notes_checklist;
 pub mod pipeline;
+pub mod preview;
 pub mod queue;
 pub mod reply;
 pub mod resolve;

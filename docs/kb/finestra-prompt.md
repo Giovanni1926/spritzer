@@ -89,6 +89,16 @@
   sulla stessa parola stanno nella stessa scheda, e se il contenuto è lungo la rotella lo scorre.
   La scheda si chiude uscendo con il mouse, scrivendo, scorrendo il testo, cliccando fuori o con
   `Esc`. Funziona anche nella finestra staccata.
+- Quando la nota porta a un file, in fondo alla scheda ci sono il nome con la riga (un collegamento)
+  e qualche riga di codice prima e dopo l'occorrenza, con i colori della sintassi e la riga trovata
+  in evidenza. Il click sul nome apre il file nell'editor a quella riga con il nome selezionato, e il
+  Prompt Cleaner resta nella sua tab con il testo com'era. Con «Scegli» l'anteprima segue il
+  candidato sotto il mouse, e il click sul percorso di un candidato lo apre. Le menzioni già risolte
+  (percorsi, simboli, «questo file») hanno nel «Prima» una sottolineatura tenue e la stessa scheda,
+  ma non stanno nell'elenco delle note. Un percorso senza riga mostra le prime righe. Di un file
+  cancellato, binario, vuoto o oltre 1 MB c'è solo il nome; se la riga non esiste più si vedono le
+  ultime del file. I segreti noti sono oscurati anche nel nome e nel codice. Le tabelle SQL non hanno
+  collegamento. L'anteprima legge il file salvato su disco, non le modifiche ancora da salvare.
 - L'elenco delle note in basso resta: il mouse sopra una riga mostra titolo e motivo per intero.
 - Per le regole con correzione meccanica la nota ha «Applica», che sostituisce l'intervallo nel
   «Prima»; `Ctrl+Z` annulla l'ultima applicazione. Le regole senza correzione non mostrano il

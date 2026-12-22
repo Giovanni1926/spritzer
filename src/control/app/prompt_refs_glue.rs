@@ -10,11 +10,12 @@ use crate::boundary::platform::os;
 use crate::boundary::system::index::{SearchHandle, SymbolQuery, SymbolRequest};
 use crate::boundary::system::git;
 use crate::boundary::system::sql::catalog as sql_catalog;
-use crate::boundary::ui::explorer::{NoteSeverity, PromptNote};
+use crate::boundary::ui::explorer::{FileLink, NoteSeverity, PromptNote};
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::control::input::Wake;
 use crate::entity::i18n::{fill, tr};
 use crate::entity::prompt::{Fate, HistoryEntry, emit, fate_of};
+use crate::entity::prompt::preview::CodeSpot;
 use crate::entity::prompt::resolve::{
     self, Candidate, Commit, DeicticContext, DeicticKind, MentionKind, Note, PaneError, Reference, Resolution,
 };
@@ -70,6 +71,11 @@ pub(super) struct RefsState {
 
 impl RefsState {
     /// Dimentica i risultati (le righe cambiano mentre l'agente lavora), non le scelte.
+    /// Radice del workspace dell'ultima analisi.
+    pub(super) fn root(&self) -> &str {
+        &self.root
+    }
+
     pub(super) fn forget_results(&mut self) {
         self.symbols.clear();
         self.yesterday = None;
@@ -124,6 +130,9 @@ impl RefAction {
 pub(super) struct Found {
     pub references: Vec<emit::Reference>,
     pub notes: Vec<(PromptNote, RefAction)>,
+    /// Menzioni già risolte verso un file: nel «Prima» hanno la sottolineatura tenue e la scheda
+    /// con l'anteprima, ma non stanno nell'elenco delle note (#197).
+    pub mentions: Vec<PromptNote>,
     /// Tratti del testo già risolti: lì la nota «riferimenti non risolti» non serve.
     pub resolved: Vec<Range<usize>>,
     /// File a cui porta il testo scritto a mano, candidati compresi (sessione nuova, #144).
@@ -154,6 +163,7 @@ impl App {
         let mut out = Found::default();
         let mut cited: Vec<String> = Vec::new();
         let mut seen: Vec<&str> = Vec::new();
+        let mut linked: HashMap<&str, FileLink> = HashMap::new();
         for m in x.mentions.iter().filter(|m| written(m.start, m.end)) {
             if seen.contains(&m.text.as_str()) {
                 continue;
@@ -211,12 +221,23 @@ impl App {
             if !r.references.is_empty() {
                 out.resolved.push(m.start..m.end);
             }
+            let chosen = self.prompt.refs.chosen.get(&m.text);
+            if let Some(l) = chosen.and_then(link).or_else(|| r.references.iter().find_map(|r| reference_link(r, leaf(m.kind, &m.text)))) {
+                linked.insert(m.text.as_str(), l);
+            }
             // Un percorso già scritto per intero non ha niente da aggiungere.
             let target = labels(&r.references);
             if !target.is_empty() && target != m.text {
                 out.references.push(emit::Reference::code(&m.text, target));
             }
             out.notes.extend(r.notes.into_iter().map(|n| note(n, m.start..m.end)));
+        }
+
+        // Ogni occorrenza scritta a mano di una menzione risolta ha il suo collegamento.
+        for m in x.mentions.iter().filter(|m| written(m.start, m.end)) {
+            if let Some(l) = linked.get(m.text.as_str()) {
+                out.mentions.push(mention_note(m.start..m.end, at_cited_line(l, text, m.start, m.end)));
+            }
         }
 
         let deictics: Vec<_> = x.deictics.iter().filter(|d| written(d.start, d.end)).collect();
@@ -241,6 +262,9 @@ impl App {
                 continue;
             }
             out.resolved.push(d.start..d.end);
+            if let Some(l) = r.references.iter().find_map(|r| reference_link(r, "")) {
+                out.mentions.push(mention_note(d.start..d.end, l));
+            }
             out.files.extend(r.references.iter().filter_map(|r| match r {
                 Reference::File { path, .. } => Some(path.clone()),
                 _ => None,
@@ -388,6 +412,61 @@ fn labels(refs: &[Reference]) -> String {
     refs.iter().map(Reference::label).collect::<Vec<_>>().join(", ")
 }
 
+fn file_link(path: &str, line: Option<u32>, col: u32, name: &str) -> FileLink {
+    let spot = CodeSpot { path: path.to_string(), line, col, name: name.to_string() };
+    let label = match line {
+        Some(l) => format!("{path}:{}", l.saturating_add(1)),
+        None => path.to_string(),
+    };
+    FileLink { label, spot }
+}
+
+/// Collegamento di un candidato; le tabelle non hanno file.
+fn link(c: &Candidate) -> Option<FileLink> {
+    Some(file_link(c.file.as_deref()?, c.line, c.col, &c.name))
+}
+
+fn reference_link(r: &Reference, name: &str) -> Option<FileLink> {
+    match r {
+        Reference::File { path, line, col } => Some(file_link(path, *line, col.unwrap_or(0), name)),
+        _ => None,
+    }
+}
+
+/// Il nome da selezionare per una menzione: l'ultima parte di un simbolo; un percorso non ne ha.
+fn leaf(kind: MentionKind, text: &str) -> &str {
+    match kind {
+        MentionKind::Symbol => text.rsplit(['.', ':']).next().unwrap_or(text),
+        _ => "",
+    }
+}
+
+/// Un percorso scritto con `:riga` porta a quella riga (la risoluzione la toglie).
+fn at_cited_line(link: &FileLink, text: &str, start: usize, end: usize) -> FileLink {
+    if link.spot.line.is_some() {
+        return link.clone();
+    }
+    let digits = |s: &str| s.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<u32>().ok();
+    let inside = text.get(start..end).and_then(|s| s.rsplit_once(':')).and_then(|(_, n)| digits(n));
+    let after = text.get(end..).and_then(|s| s.strip_prefix(':')).and_then(digits);
+    match inside.or(after) {
+        Some(n) if n > 0 => file_link(&link.spot.path, Some(n - 1), 0, ""),
+        _ => link.clone(),
+    }
+}
+
+fn mention_note(range: Range<usize>, link: FileLink) -> PromptNote {
+    PromptNote {
+        range,
+        title: String::new(),
+        message: String::new(),
+        severity: NoteSeverity::Info,
+        action: None,
+        choices: Vec::new(),
+        files: vec![Some(link)],
+    }
+}
+
 fn note(n: Note, range: Range<usize>) -> (PromptNote, RefAction) {
     match n {
         Note::Choose { mention, candidates } => (
@@ -398,6 +477,7 @@ fn note(n: Note, range: Range<usize>) -> (PromptNote, RefAction) {
                 severity: NoteSeverity::Suggestion,
                 action: Some(tr("Scegli").to_string()),
                 choices: candidates.iter().map(Candidate::label).collect(),
+                files: candidates.iter().map(link).collect(),
             },
             RefAction::Choose(mention, candidates),
         ),
@@ -409,6 +489,7 @@ fn note(n: Note, range: Range<usize>) -> (PromptNote, RefAction) {
                 severity: NoteSeverity::Suggestion,
                 action: Some(tr("Usa").to_string()),
                 choices: Vec::new(),
+                files: vec![link(&suggestion)],
             },
             RefAction::Use(mention, suggestion),
         ),
@@ -481,8 +562,10 @@ fn gone_note(
         Fate::Deleted { .. } => (tr("File cancellato"), None),
     };
     let action = target.is_some().then(|| tr("Usa").to_string());
+    let files = target.iter().map(|p| link(&Candidate::file(p.clone()))).collect();
     let note = PromptNote {
         range,
+        files,
         title: title.to_string(),
         message: fate.note(path),
         severity: NoteSeverity::Suggestion,
@@ -496,6 +579,7 @@ fn gone_note(
 fn not_found_note(path: &str, range: Range<usize>) -> (PromptNote, RefAction) {
     let note = PromptNote {
         range,
+        files: Vec::new(),
         title: tr("File non trovato").to_string(),
         message: fill("«{}» non esiste nel workspace", &[path]),
         severity: NoteSeverity::Suggestion,
@@ -538,6 +622,30 @@ mod tests {
         assert!(matches!(action.choice(1), Some(RefAction::Use(_, c)) if c == candidates[1]));
         let (n, action) = note(Note::Forse { mention: "drw".into(), suggestion: file("a.rs") }, 0..3);
         assert!(n.choices.is_empty() && action.choice(0).is_none());
+    }
+
+    #[test]
+    fn notes_carry_the_position_of_each_candidate() {
+        let c = Candidate::symbol("draw", "b.rs", 4, 7, crate::entity::index::SymbolKind::Fn);
+        let table = Candidate::table(None, "ordini", crate::entity::sql_catalog::ObjKind::Table);
+        let (n, _) = note(Note::Choose { mention: "draw".into(), candidates: vec![c.clone(), table.clone()] }, 0..4);
+        let first = n.files[0].as_ref().unwrap();
+        assert_eq!((first.label.as_str(), first.spot.line, first.spot.col, first.spot.name.as_str()), ("b.rs:5", Some(4), 7, "draw"));
+        assert!(n.files[1].is_none());
+        let (n, _) = note(Note::Forse { mention: "ordni".into(), suggestion: table }, 0..5);
+        assert_eq!(n.files, [None]);
+    }
+
+    #[test]
+    fn a_cited_line_moves_the_link_there() {
+        let l = link(&Candidate::file("src/a.rs")).unwrap();
+        let line = |text: &str, end: usize| at_cited_line(&l, text, 0, end).spot.line;
+        assert_eq!(line("a.rs:12 rotto", 4), Some(11));
+        assert_eq!(line("a.rs:12", 7), Some(11));
+        assert_eq!(line("a.rs: rotto", 4), None);
+        assert_eq!(line("a.rs:0", 4), None);
+        assert_eq!(leaf(MentionKind::Symbol, "sql::parse_status"), "parse_status");
+        assert_eq!(leaf(MentionKind::Path, "a.rs"), "");
     }
 
     #[test]
