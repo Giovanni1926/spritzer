@@ -54,6 +54,11 @@ comprimibili. Si aggiorna ogni 5 s quando è aperta.
   cartella di stato di Copilot); rifiutata se la sessione è attiva o aperta in un terminale.
 - Tooltip sul titolo: titolo intero (e originale se rinominata), agente, ultima attività.
 - Rinomina e gruppi si salvano in `%APPDATA%\spritzer\sessions.json`.
+- Nella finestra del prompt, se il prompt porta a file che la sessione di destinazione non ha
+  letto né modificato e il contesto supera `prompt_new_session_tokens` token in `config.toml`
+  (100.000 di default), una nota dice che conviene una sessione nuova e indica il comando
+  dell'agente (`/clear` in Claude Code, `/new` in Codex, opencode e GitHub Copilot CLI). Spritzer
+  non scrive nel pane: il comando lo dai tu. Nessuna nota se il prompt non porta a nessun file.
 
 ## Variabili d'ambiente («$env»)
 

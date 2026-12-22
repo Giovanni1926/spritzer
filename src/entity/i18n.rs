@@ -1929,6 +1929,8 @@ static EN: &[(&str, &str)] = &[
     ("soluzione", "solution"),
     ("nessuna nota con id `{}`: usa browser_notes per l'elenco", "no note with id `{}`: use browser_notes for the list"),
     ("Nota `{}` ({}) segnata come risolta su {}.", "Note `{}` ({}) marked as resolved on {}."),
+    // Finestra del prompt: suggerimento di una sessione nuova (src/entity/prompt/session.rs).
+    ("Il prompt non tocca i file di questa sessione e il contesto è grande: conviene una sessione nuova. Scrivi `{}` nel pane (Spritzer non scrive niente) e poi invia il prompt.", "The prompt does not touch this session's files and the context is large: a new session is better. Type `{}` in the pane (Spritzer writes nothing) and then send the prompt."),
 ];
 
 #[cfg(test)]
