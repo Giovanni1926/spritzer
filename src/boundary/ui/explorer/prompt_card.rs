@@ -71,8 +71,8 @@ pub(super) enum CardHit {
 /// Parola sottolineata sotto il punto e note che la riguardano.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Spot {
-    anchor: Rect,
-    notes: Vec<usize>,
+    pub(super) anchor: Rect,
+    pub(super) notes: Vec<usize>,
 }
 
 /// Note sotto il punto; la parola è il tratto più stretto, se una nota ne copre un'altra.
@@ -740,6 +740,45 @@ fn note_map(old: &[PromptNote], new: &[PromptNote]) -> Vec<Option<usize>> {
 }
 
 impl PromptView {
+    /// Parole che aprono la scheda sospesa: con «Revisione» a vista restano solo i riferimenti
+    /// gia risolti (#197), che non stanno nel pannello.
+    pub(super) fn card_words(&self) -> Vec<(usize, Rect)> {
+        if self.review_visible {
+            let panel = self.analysis.notes.len();
+            self.note_words.iter().filter(|(i, _)| *i >= panel).copied().collect()
+        } else {
+            self.note_words.clone()
+        }
+    }
+
+    pub(super) fn card_press_at(&mut self, x: f32, y: f32) {
+        let words = self.card_words();
+        self.card.press(&words, x, y);
+    }
+
+    pub(super) fn card_pointer_at(&mut self, x: f32, y: f32) -> Moved {
+        let words = self.card_words();
+        self.card.pointer(&words, x, y)
+    }
+
+    pub(super) fn card_due_at(&mut self) -> bool {
+        let words = self.card_words();
+        self.card.due(&words)
+    }
+
+    /// Una scheda sospesa di una nota del pannello sparisce quando «Revisione» torna a vista;
+    /// i riferimenti risolti tengono la loro scheda.
+    pub(super) fn hide_panel_card(&mut self) {
+        if !self.review_visible {
+            return;
+        }
+        let panel = self.analysis.notes.len();
+        let ids = self.card.open_indices();
+        if !ids.is_empty() && ids.iter().all(|&i| i < panel) {
+            self.card.leave();
+        }
+    }
+
     /// Prima di sostituire le note con `new`: scheda e parole passano agli indici nuovi.
     pub(super) fn card_rebind(&mut self, new: &PromptAnalysis) {
         let map = note_map(&card_notes(&self.analysis), &card_notes(new));
@@ -829,7 +868,7 @@ impl Explorer {
     /// Click arrivato al testo del «Prima»: su una parola sottolineata apre subito la scheda.
     pub(super) fn prompt_card_press(&mut self, x: f32, y: f32) {
         if let Some(p) = self.prompt_view_mut() {
-            p.card.press(&p.note_words, x, y);
+            p.card_press_at(x, y);
         }
     }
 
@@ -862,11 +901,16 @@ impl Explorer {
         let mine = self.own(x, y) && !self.in_other(x, y);
         let Some(p) = self.prompt_view_mut() else { return false };
         if !mine {
-            return p.card.leave();
+            let closed = p.card.leave();
+            let hover = p.clear_link_hover();
+            return closed || hover;
         }
-        let m = p.card.pointer(&p.note_words, x, y);
-        self.prompt_card_arm |= m.arm;
-        m.closed || m.redraw
+        let m = p.card_pointer_at(x, y);
+        let hover = p.update_link_hover(x, y);
+        let arm = m.arm;
+        let changed = m.closed || m.redraw || hover;
+        self.prompt_card_arm |= arm;
+        changed
     }
 
     fn prompt_views_mut(&mut self) -> impl Iterator<Item = &mut PromptView> {
@@ -896,7 +940,10 @@ impl Explorer {
 
     /// Chiude la scheda del documento a vista (mouse uscito, focus perso). `true` se era aperta.
     pub(super) fn prompt_card_leave(&mut self) -> bool {
-        self.prompt_view_mut().is_some_and(|p| p.card.leave())
+        let Some(p) = self.prompt_view_mut() else { return false };
+        let closed = p.card.leave();
+        let hover = p.clear_link_hover();
+        closed || hover
     }
 
     /// Il mouse si è mosso su una parola sottolineata: l'`App` fa (ri)partire l'attesa.
@@ -912,11 +959,11 @@ impl Explorer {
         if covered {
             self.prompt_card_leave();
         } else if let Some(p) = self.prompt_view_mut() {
-            any |= p.card.due(&p.note_words);
+            any |= p.card_due_at();
         }
         for fl in &mut self.floats {
             if let Some(p) = fl.group.editor.as_mut().and_then(|e| e.prompt.as_deref_mut()) {
-                any |= p.card.due(&p.note_words);
+                any |= p.card_due_at();
             }
         }
         any
@@ -1356,5 +1403,54 @@ mod tests {
         };
         assert_eq!(hits(&[1]), [CardHit::Action(1), CardHit::Mute(1)]);
         assert!(hits(&[0]).is_empty());
+    }
+
+    #[test]
+    fn suspended_card_only_outside_review_but_mentions_always_keep_it() {
+        // Scheda «Dopo» o «Libreria», vista temporanea o finestra stretta: la scheda sospesa c'è.
+        let mut pv = view(vec![note("Enfasi", Some("Applica"), &[])]);
+        pv.review_visible = false;
+        pv.card_pointer_at(110.0, 105.0);
+        assert!(pv.card_due_at());
+        assert!(pv.card.open.is_some());
+        let mut pv = view(vec![note("Enfasi", Some("Applica"), &[])]);
+        pv.review_visible = false;
+        pv.card_press_at(110.0, 105.0);
+        assert!(pv.card.open.is_some());
+        // Con «Revisione» a vista il mouse e il click su una parola del pannello non aprono la scheda.
+        let mut pv = view(vec![note("Enfasi", Some("Applica"), &[])]);
+        pv.review_visible = true;
+        pv.card_pointer_at(110.0, 105.0);
+        assert!(!pv.card_due_at());
+        pv.card_press_at(110.0, 105.0);
+        assert!(pv.card.open.is_none());
+        // I riferimenti già risolti non sono nel pannello: tengono sempre la scheda col codice.
+        let mention = PromptNote { message: String::new(), files: vec![link("git.rs", 206)], ..note("", None, &[]) };
+        let mut pv = view(vec![note("Enfasi", Some("Applica"), &[])]);
+        pv.analysis.mentions = vec![mention];
+        pv.note_words.push((1, Rect::new(200.0, 100.0, 60.0, 18.0)));
+        pv.review_visible = true;
+        assert_eq!(pv.card_words().len(), 1);
+        assert_eq!(pv.card_words()[0].0, 1);
+        pv.card_press_at(210.0, 105.0);
+        assert_eq!(pv.card.open_indices(), &[1usize][..]);
+        pv.card_pointer_at(110.0, 105.0);
+        assert!(!pv.card_due_at());
+        // Passando a «Revisione» sparisce la scheda di una nota del pannello, resta quella del riferimento.
+        let mut pv = view(vec![note("Enfasi", Some("Applica"), &[])]);
+        pv.review_visible = false;
+        pv.card_press_at(110.0, 105.0);
+        assert!(pv.card.open.is_some());
+        pv.review_visible = true;
+        pv.hide_panel_card();
+        assert!(pv.card.open.is_none());
+        let mention = PromptNote { message: String::new(), files: vec![link("git.rs", 206)], ..note("", None, &[]) };
+        let mut pv = view(vec![note("Enfasi", Some("Applica"), &[])]);
+        pv.analysis.mentions = vec![mention];
+        pv.note_words.push((1, Rect::new(200.0, 100.0, 60.0, 18.0)));
+        pv.review_visible = true;
+        pv.card_press_at(210.0, 105.0);
+        pv.hide_panel_card();
+        assert!(pv.card.open.is_some());
     }
 }

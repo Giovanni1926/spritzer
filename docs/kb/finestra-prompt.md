@@ -70,7 +70,14 @@
   «Prima», la riga nel pannello e il conteggio «N da decidere». Le note già a vista restano
   finché il loro testo non cambia; un click o le frecce, senza modifiche, non nascondono niente.
   Un incollato nuovo si vede subito, e la scheda «Dopo», i pesi e l'invio non aspettano mai: prima
-  di inviare tutte le note sono a posto. La scheda «Dopo» è in sola lettura, si ricalcola dopo una
+  di inviare tutte le note sono a posto. Con «Revisione» a vista parola e nota sono collegate: il
+  mouse su una parola del «Prima» illumina la sua nota nel pannello e il mouse su una nota illumina
+  la parola nel testo; il click sulla parola mette il cursore sulla parola e apre la nota, apre il
+  gruppo se è chiuso e scorre il pannello fino a lei, mentre il click sulla nota porta il testo
+  alla parola. Con più note sulla stessa parola si apre prima la più importante e i click successivi
+  passano alle altre. La scheda sospesa sulla parola compare solo quando «Revisione» non è a vista
+  (scheda «Dopo» o «Libreria», vista temporanea, finestra stretta); i riferimenti già risolti, che
+  non stanno nel pannello, tengono sempre la loro scheda con l'anteprima del codice. La scheda «Dopo» è in sola lettura, si ricalcola dopo una
   breve pausa; in cima ha «Quello che riceve l'agente» con «Affianca»/«Sgancia» da 1200 DIP. Sotto
   la fascia, in cima alla scheda, stanno le modifiche fatte da Spritzer, una per riga con il
   risparmio e «Annulla»; una modifica annullata resta in grigio con «Rifai», che la rimette; i

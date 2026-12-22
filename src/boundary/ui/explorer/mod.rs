@@ -596,6 +596,19 @@ pub struct Explorer {
     float_ops: Vec<FloatOp>,
 }
 
+/// Porta il cursore dell'editor all'inizio del tratto `range` (testo in byte) e lo rende
+/// visibile: il click sulla nota del pannello porta il «Prima» alla parola.
+fn move_editor_to_range(e: &mut Editor, range: std::ops::Range<usize>) {
+    let text = e.buf.text();
+    let mut at = range.start.min(text.len());
+    while at > 0 && !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    let (line, col) = prompt_view::byte_line_col(&prompt_view::line_starts(&text), &text, at);
+    e.buf.move_to(crate::entity::text::buffer::Pos::new(line, col), false);
+    e.ensure_visible();
+}
+
 /// Messaggio modale sulla finestra principale, nei colori del tema (`Cancel` se non c'è ancora
 /// una finestra).
 fn message(win: Option<Window>, t: &'static Theme, text: &str, kind: MessageKind) -> Answer {
@@ -2610,6 +2623,9 @@ impl Explorer {
             if e.button_at(r, x, y).is_some() || e.over_encoding(x, y) {
                 return Some(CursorKind::Hand);
             }
+            if e.prompt.as_deref().is_some_and(|p| p.pointer_is_linked_word(x, y)) {
+                return Some(CursorKind::Hand);
+            }
             if self.ctrl_link_cursor(x, y) {
                 return Some(CursorKind::Hand);
             }
@@ -2942,7 +2958,19 @@ impl Explorer {
         if e.prompt.is_some() {
             let mut pv = e.prompt.take().unwrap();
             let click = pv.click(x, y);
+            let word_jump = if matches!(click, prompt_view::PromptClick::Left) { pv.click_link_word(x, y) } else { None };
+            let panel_jump = pv.take_text_jump_range();
             e.prompt = Some(pv);
+            if let Some(range) = panel_jump {
+                move_editor_to_range(e, range);
+            }
+            if let Some(range) = word_jump {
+                move_editor_to_range(e, range);
+                if let Some(p) = e.prompt.as_deref_mut() {
+                    p.card_press_at(x, y);
+                }
+                return true;
+            }
             match click {
                 prompt_view::PromptClick::Left => {}
                 prompt_view::PromptClick::Handled(outs) => {

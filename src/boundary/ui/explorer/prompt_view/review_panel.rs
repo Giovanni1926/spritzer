@@ -111,6 +111,10 @@ pub(crate) struct ReviewPanel {
     pending_after: Option<Meta>,
     /// Nota da portare a vista al prossimo disegno.
     pending_reveal: Option<usize>,
+    /// Nota illuminata dal collegamento parola ↔ nota nell'ultimo movimento del mouse.
+    hover_note: Option<usize>,
+    /// Riquadri delle note del pannello nell'ultimo disegno (per l'hover dal pannello).
+    hover_rects: Vec<(usize, Rect)>,
 }
 
 impl Default for ReviewPanel {
@@ -125,6 +129,8 @@ impl Default for ReviewPanel {
             previews: Vec::new(),
             pending_after: None,
             pending_reveal: None,
+            hover_note: None,
+            hover_rects: Vec::new(),
         }
     }
 }
@@ -181,6 +187,29 @@ impl ReviewPanel {
 
     pub(super) fn request_reveal(&mut self, note: usize) {
         self.pending_reveal = Some(note);
+    }
+
+    #[cfg(test)]
+    fn reveal_pending(&self) -> Option<usize> {
+        self.pending_reveal
+    }
+
+    pub(super) fn hover_note(&self) -> Option<usize> {
+        self.hover_note
+    }
+
+    pub(super) fn set_hover_note(&mut self, note: Option<usize>) -> bool {
+        let changed = self.hover_note != note;
+        self.hover_note = note;
+        changed
+    }
+
+    pub(super) fn note_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.hover_rects.iter().find(|(_, r)| r.contains(x, y)).map(|(i, _)| *i)
+    }
+
+    fn record_hover_rect(&mut self, note: usize, rect: Rect) {
+        self.hover_rects.push((note, rect));
     }
 
     fn preview(&self, spot: &CodeSpot) -> Option<&CodeLines> {
@@ -989,6 +1018,7 @@ pub(super) fn draw(pv: &mut PromptView, d: &mut Draw, t: &Theme, et: &Theme, r: 
         };
         pv.review.scroll = want.clamp(0.0, max_scroll);
     }
+    pv.review.hover_rects.clear();
     d.push_clip(r.x, r.y, r.w, r.h);
     let scroll = pv.review.scroll;
     for entry in &layout.entries {
@@ -1086,7 +1116,10 @@ fn draw_closed(
 ) {
     let rect = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), NOTE_ROW_H);
     let hov = hover.is_some_and(|(x, hy)| rect.contains(x, hy));
-    d.fill_hover(hov, rect.x, rect.y, rect.w, rect.h, style::RADIUS_CONTROL, hex(tones(t).hover_chrome));
+    let linked = pv.review.hover_note().is_some_and(|h| h == note || members.contains(&h));
+    let bg = if linked { tones(t).selected } else { tones(t).hover_chrome };
+    d.fill_hover(hov || linked, rect.x, rect.y, rect.w, rect.h, style::RADIUS_CONTROL, hex(bg));
+    pv.review.record_hover_rect(note, rect);
     // La riga apre la nota; il pulsante rapido, registrato dopo, vince quando il mouse � sopra.
     pv.hits.push((Hit::ReviewOpen(note), rect));
     let Some(n) = pv.analysis.notes.get(note) else { return };
@@ -1163,7 +1196,7 @@ fn draw_spelling(
         let bh = hover.is_some_and(|(x, hy)| br.contains(x, hy));
         widgets::draw_button(d, t, br, "", Style::Normal, true, bh, false);
         widgets::icon(d, glyph::ADD, Rect::new(br.x + 6.0, br.y, 12.0, br.h), Size::Column, hex(if bh { t.fg } else { t.muted }));
-        pv.hits.push((Hit::NoteSecondary(row.first), br));
+        pv.hits.push((Hit::SpellAdd(row.first), br));
         right = br.x - 4.0;
     }
     if let Some(label) = &note.action {
@@ -1248,8 +1281,10 @@ fn draw_open(
 ) {
     let o = tones(t);
     let card = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), open.height);
+    let linked = pv.review.hover_note().is_some_and(|h| h == open.note || open.members.contains(&h));
     d.fill_round(card.x, card.y, card.w, card.h, 6.0, hex(o.raised));
-    d.outline_round(card.x, card.y, card.w, card.h, 6.0, hex(o.border_strong), 1.0);
+    d.outline_round(card.x, card.y, card.w, card.h, 6.0, hex(if linked { t.accent } else { o.border_strong }), if linked { 1.5 } else { 1.0 });
+    pv.review.record_hover_rect(open.note, card);
     d.fill_round(card.x + 1.0, card.y + 6.0, 3.0, (card.h - 12.0).max(0.0), 1.5, hex(t.accent));
     let Some(note) = pv.analysis.notes.get(open.note) else { return };
     let st = note_style(t, note);
@@ -1448,6 +1483,56 @@ impl PromptView {
 
     pub(super) fn review_scroll_by(&mut self, delta: f32) {
         self.review.scroll_by(delta);
+    }
+
+    /// Note del pannello sotto la parola nel «Prima», dalla piu importante.
+    fn word_notes_at(&self, x: f32, y: f32) -> Vec<usize> {
+        let Some(spot) = super::super::prompt_card::spot_at(&self.note_words, x, y) else { return Vec::new() };
+        let panel = self.analysis.notes.len();
+        let mut notes: Vec<usize> = spot.notes.into_iter().filter(|&i| i < panel).collect();
+        notes.sort_by(|&a, &b| review::compare(&self.analysis.notes[a].review_meta(), &self.analysis.notes[b].review_meta()));
+        notes
+    }
+
+    /// Il punto del «Prima» e la parola di una nota del pannello (cursore a manina).
+    pub(crate) fn pointer_is_linked_word(&self, x: f32, y: f32) -> bool {
+        self.review_visible && !self.word_notes_at(x, y).is_empty()
+    }
+
+    /// Aggiorna la nota illuminata dal collegamento parola ↔ nota; true se e cambiata.
+    pub(crate) fn update_link_hover(&mut self, x: f32, y: f32) -> bool {
+        let linked = if self.review_visible && !self.card.contains(x, y) {
+            self.word_notes_at(x, y).into_iter().next().or_else(|| self.review.note_at(x, y))
+        } else {
+            None
+        };
+        self.review.set_hover_note(linked)
+    }
+
+    pub(crate) fn clear_link_hover(&mut self) -> bool {
+        self.review.set_hover_note(None)
+    }
+
+    /// Click su una parola con «Revisione» a vista: apre la nota piu importante fra quelle
+    /// sulla parola; ai click successivi passa alle altre. Restituisce l'intervallo della parola.
+    pub(crate) fn click_link_word(&mut self, x: f32, y: f32) -> Option<std::ops::Range<usize>> {
+        if !self.review_visible {
+            return None;
+        }
+        let notes = self.word_notes_at(x, y);
+        let target = match self.review.open().and_then(|cur| notes.iter().position(|&n| n == cur)) {
+            Some(pos) => notes[(pos + 1) % notes.len()],
+            None => *notes.first()?,
+        };
+        self.set_review_open(Some(target));
+        self.review.request_reveal(target);
+        self.review.set_hover_note(Some(target));
+        self.analysis.notes.get(target).map(|n| n.range.clone())
+    }
+
+    pub(crate) fn take_text_jump_range(&mut self) -> Option<std::ops::Range<usize>> {
+        let i = self.text_jump.take()?;
+        self.analysis.notes.get(i).map(|n| n.range.clone())
     }
 }
 
@@ -1925,7 +2010,7 @@ mod tests {
         pv.last_text = text(40);
         let layout = build(&pv, 400.0);
         let done = layout.entries.iter().find_map(|e| match &e.kind {
-            EntryKind::Group { group: PanelGroup::Done, count, open } => Some((*count, *open)),
+            EntryKind::Group { group: PanelGroup::Done, count, open, .. } => Some((*count, *open)),
             _ => None,
         });
         assert_eq!(done, Some((2, false)), "chiuso all'apertura");
@@ -2008,5 +2093,91 @@ mod tests {
         );
         pv.hits.push((Hit::ReviewFixAll, Rect::new(0.0, 40.0, 80.0, 22.0)));
         assert_eq!(pv.click(10.0, 50.0), PromptClick::Handled(vec![PromptOut::SpellFixAll]));
+    }
+
+    fn word_rect(x: f32, y: f32) -> Rect {
+        Rect::new(x, y, 60.0, 18.0)
+    }
+
+    #[test]
+    fn hover_links_word_and_note_both_ways() {
+        let mut pv = PromptView::new();
+        pv.analysis = analysis_with(vec![
+            note("Quale file intendi?", Family::FileRiferimento, NoteSeverity::Warning, 0),
+            note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 20),
+        ]);
+        pv.last_text = text(40);
+        pv.review_visible = true;
+        pv.note_words = vec![(0, word_rect(10.0, 10.0)), (1, word_rect(100.0, 10.0))];
+        pv.review.hover_rects.push((1, Rect::new(300.0, 50.0, 200.0, 32.0)));
+        // Mouse sulla parola: si illumina la sua nota nel pannello e la parola nel testo.
+        assert!(pv.update_link_hover(20.0, 15.0));
+        assert_eq!(pv.review.hover_note(), Some(0));
+        assert_eq!(super::super::marks::hover_word_range(&pv), Some(0..5));
+        // Mouse sulla nota: si illumina la sua parola nel testo.
+        assert!(pv.update_link_hover(350.0, 60.0));
+        assert_eq!(pv.review.hover_note(), Some(1));
+        assert_eq!(super::super::marks::hover_word_range(&pv), Some(20..25));
+        // Fuori da parole e note niente collegamento; senza Revisione a vista nemmeno sulla parola.
+        assert!(pv.update_link_hover(500.0, 500.0));
+        assert_eq!(pv.review.hover_note(), None);
+        pv.review_visible = false;
+        assert!(!pv.update_link_hover(20.0, 15.0));
+        assert_eq!(pv.review.hover_note(), None);
+    }
+
+    #[test]
+    fn click_on_a_word_opens_the_most_important_note_and_cycles_the_others() {
+        let mut pv = PromptView::new();
+        pv.analysis = analysis_with(vec![
+            note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 0),
+            note("Quale file intendi?", Family::FileRiferimento, NoteSeverity::Warning, 0),
+            note("Parola sconosciuta", Family::ParolaSconosciuta, NoteSeverity::Suggestion, 10),
+        ]);
+        pv.last_text = text(40);
+        pv.review_visible = true;
+        let shared = word_rect(10.0, 10.0);
+        pv.note_words = vec![(0, shared), (1, shared), (2, word_rect(100.0, 10.0))];
+        // Prima la cosa da decidere, poi il consiglio sulla stessa parola, poi di nuovo la prima.
+        assert_eq!(pv.click_link_word(20.0, 15.0), Some(0..5));
+        assert_eq!(pv.review_open_index(), Some(1));
+        assert_eq!(pv.note_cursor, Some(1));
+        assert_eq!(pv.review.reveal_pending(), Some(1));
+        assert_eq!(pv.click_link_word(20.0, 15.0), Some(0..5));
+        assert_eq!(pv.review_open_index(), Some(0));
+        assert_eq!(pv.click_link_word(20.0, 15.0), Some(0..5));
+        assert_eq!(pv.review_open_index(), Some(1));
+        // Un gruppo chiuso (Ortografia) si apre da solo e la nota chiede di essere portata a vista.
+        assert!(!pv.review.is_group_open(PanelGroup::Spelling));
+        assert_eq!(pv.click_link_word(110.0, 15.0), Some(10..15));
+        assert!(pv.review.is_group_open(PanelGroup::Spelling));
+        assert_eq!(pv.review_open_index(), Some(2));
+        assert_eq!(pv.review.reveal_pending(), Some(2));
+        // Senza Revisione a vista il click sulla parola non apre il pannello.
+        pv.review_visible = false;
+        pv.set_review_open(None);
+        assert!(pv.click_link_word(20.0, 15.0).is_none());
+        assert_eq!(pv.review_open_index(), None);
+    }
+
+    #[test]
+    fn click_on_a_note_asks_the_text_to_move_to_its_word() {
+        let mut pv = PromptView::new();
+        pv.analysis = analysis_with(vec![
+            note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 10),
+            note("Quale file intendi?", Family::FileRiferimento, NoteSeverity::Warning, 30),
+        ]);
+        pv.last_text = text(60);
+        pv.review_visible = true;
+        pv.hits.push((Hit::ReviewOpen(1), Rect::new(0.0, 0.0, 100.0, 32.0)));
+        assert_eq!(pv.click(10.0, 10.0), PromptClick::Handled(Vec::new()));
+        assert_eq!(pv.review_open_index(), Some(1));
+        assert_eq!(pv.note_cursor, Some(1));
+        assert_eq!(pv.take_text_jump_range(), Some(30..35));
+        // Ricliccare la stessa nota la richiude, ma il testo va comunque alla sua parola.
+        pv.hits.push((Hit::ReviewOpen(1), Rect::new(0.0, 0.0, 100.0, 32.0)));
+        assert_eq!(pv.click(10.0, 10.0), PromptClick::Handled(Vec::new()));
+        assert_eq!(pv.review_open_index(), None);
+        assert_eq!(pv.take_text_jump_range(), Some(30..35));
     }
 }
