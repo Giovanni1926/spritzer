@@ -20,7 +20,7 @@ const HEADER_H: f32 = style::PANEL_TITLE_H;
 const SEARCH_H: f32 = 12.0 + style::INPUT_H + 8.0;
 const FOOTER_H: f32 = style::PANEL_FOOTER_H;
 const AREA_H: f32 = 30.0;
-const ROW_H: f32 = 26.0;
+const ROW_H: f32 = 34.0;
 const CLOSE_W: f32 = 30.0;
 
 /// Esito di un evento sul foglio delle scorciatoie.
@@ -216,9 +216,20 @@ impl Sheet {
                         // alternative di «Ridimensiona» non vanno troncate.
                         let kw = d.r.ui_text_width(&keys).min(body.w * 0.8);
                         let lw = (body.w - kw - 16.0).max(40.0);
-                        d.ui_text(&row.label, body.x + 4.0, y + 5.0, lw, ROW_H, hex(t.fg));
+                        d.ui_text(&row.label, body.x + 4.0, y + 3.0, lw, 18.0, hex(t.fg));
                         let kx = body.x + body.w - kw;
-                        d.ui_text(&keys, kx, y + 5.0, kw + 2.0, ROW_H, hex(t.muted));
+                        d.ui_text(&keys, kx, y + 3.0, kw + 2.0, 18.0, hex(t.muted));
+                        // Descrizione estesa e, se c'è, il conflitto con editor o terminale.
+                        if let Some(conflict) = &row.conflict {
+                            let detail = if row.description.is_empty() {
+                                conflict.clone()
+                            } else {
+                                format!("{} · {}", row.description, conflict)
+                            };
+                            d.ui_text(&detail, body.x + 4.0, y + 18.0, body.w - 8.0, 14.0, hex(t.warn));
+                        } else if !row.description.is_empty() {
+                            d.ui_text(&row.description, body.x + 4.0, y + 18.0, body.w - 8.0, 14.0, hex(t.muted));
+                        }
                     }
                     y += ROW_H;
                 }
@@ -279,6 +290,15 @@ mod tests {
             s.char(c);
         }
         assert_eq!(s.visible().iter().map(|r| r.action).collect::<Vec<_>>(), vec![Action::ShowShortcuts]);
+
+        // Le voci della finestra del prompt sono nel foglio e si cercano per nome.
+        s.char('\u{7f}');
+        for c in "annulla".chars() {
+            s.char(c);
+        }
+        let vis = s.visible();
+        assert!(vis.iter().any(|r| r.action == Action::PromptUndo));
+        assert!(vis.iter().any(|r| r.area == Area::Prompt));
 
         s.char('\u{7f}');
         for c in "zzzz".chars() {

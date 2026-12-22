@@ -287,10 +287,13 @@ impl App {
             self.invalidate();
             return true;
         }
-        // Foglio delle scorciatoie (F1 o la scorciatoia diretta configurata): anche con l'editor
-        // attivo, che altrimenti scarterebbe i tasti non suoi (l'F1 tra questi).
-        if !self.prefix && self.keymap.direct(chord) == Some(Action::ShowShortcuts) {
-            self.run_action(Action::ShowShortcuts);
+        // Foglio delle scorciatoie (F1 o la scorciatoia diretta configurata) e finestra del
+        // prompt (scorciatoia globale configurabile): anche con l'editor attivo, che altrimenti
+        // scarterebbe i tasti non suoi (l'F1 tra questi).
+        if !self.prefix
+            && let Some(a @ (Action::ShowShortcuts | Action::PromptWindow)) = self.keymap.direct(chord)
+        {
+            self.run_action(a);
             self.eat_char();
             self.invalidate();
             return true;
@@ -480,9 +483,23 @@ impl App {
             | A::FindFile
             | A::FindInFiles
             | A::OpenToSide
-            | A::ShowShortcuts => self.window_action(a),
+            | A::ShowShortcuts
+            | A::PromptWindow
+            | A::PromptSend
+            | A::PromptPasteAndSend
+            | A::PromptCopy
+            | A::PromptUndo
+            | A::PromptPrevNote
+            | A::PromptNextNote
+            | A::PromptApplyNote => self.window_action(a),
         }
     }
+
+    /// Azioni della finestra del prompt (#137/#192). Le azioni locali (`prompt-send`,
+    /// `prompt-copy`, ...) arrivano qui solo dalla finestra stessa, non dalla keymap globale.
+    /// Da collegare a `prompt_glue.rs` quando la finestra del prompt esiste su questo branch;
+    /// la scorciatoia globale è già riconosciuta e consumata anche con l'editor attivo.
+    fn prompt_action(&mut self, _a: Action) {}
 
     /// Azioni sui pane: split, focus, ridimensionamento, zoom, chiusura, scambio, copia e
     /// incolla, ricerca, grandezza del font, scrollback.
@@ -665,6 +682,14 @@ impl App {
                 self.relayout();
             }
             Action::ShowShortcuts => self.open_shortcuts(),
+            Action::PromptWindow
+            | Action::PromptSend
+            | Action::PromptPasteAndSend
+            | Action::PromptCopy
+            | Action::PromptUndo
+            | Action::PromptPrevNote
+            | Action::PromptNextNote
+            | Action::PromptApplyNote => self.prompt_action(a),
             _ => {}
         }
     }

@@ -79,6 +79,23 @@ pub enum Action {
     OpenToSide,
     /// Apre il foglio delle scorciatoie (Ctrl+B ?, F1).
     ShowShortcuts,
+    /// Apre la finestra del prompt dalla tab corrente (scorciatoia globale configurabile,
+    /// nessuna di default).
+    PromptWindow,
+    /// Finestra del prompt: invia il testo del Prima (Ctrl+Invio).
+    PromptSend,
+    /// Finestra del prompt: incolla e invia senza anteprima (Ctrl+Shift+Invio).
+    PromptPasteAndSend,
+    /// Finestra del prompt: copia il testo del Prima (Ctrl+Shift+C).
+    PromptCopy,
+    /// Finestra del prompt: annulla l'ultima trasformazione (Ctrl+Z).
+    PromptUndo,
+    /// Finestra del prompt: nota precedente (Alt+Su).
+    PromptPrevNote,
+    /// Finestra del prompt: nota successiva (Alt+Giù).
+    PromptNextNote,
+    /// Finestra del prompt: applica la nota corrente (Alt+Invio).
+    PromptApplyNote,
 }
 
 const NAMES: &[(&str, Action)] = &[
@@ -130,6 +147,14 @@ const NAMES: &[(&str, Action)] = &[
     ("find-in-files", Action::FindInFiles),
     ("open-to-side", Action::OpenToSide),
     ("show-shortcuts", Action::ShowShortcuts),
+    ("prompt-window", Action::PromptWindow),
+    ("prompt-send", Action::PromptSend),
+    ("prompt-paste-send", Action::PromptPasteAndSend),
+    ("prompt-copy", Action::PromptCopy),
+    ("prompt-undo", Action::PromptUndo),
+    ("prompt-prev-note", Action::PromptPrevNote),
+    ("prompt-next-note", Action::PromptNextNote),
+    ("prompt-apply-note", Action::PromptApplyNote),
 ];
 
 impl Action {
@@ -152,6 +177,26 @@ impl Action {
         }
         NAMES.iter().find(|(n, _)| *n == s).map(|(_, a)| *a)
     }
+
+    /// Azione globale che apre la finestra del prompt.
+    pub fn is_prompt_window(self) -> bool {
+        matches!(self, Action::PromptWindow)
+    }
+
+    /// Azione che vale solo con la finestra del prompt in primo piano (non è una scorciatoia
+    /// globale e non va cercata nella tabella diretta).
+    pub fn is_prompt_local(self) -> bool {
+        matches!(
+            self,
+            Action::PromptSend
+                | Action::PromptPasteAndSend
+                | Action::PromptCopy
+                | Action::PromptUndo
+                | Action::PromptPrevNote
+                | Action::PromptNextNote
+                | Action::PromptApplyNote
+        )
+    }
 }
 
 /// Area del foglio delle scorciatoie.
@@ -162,10 +207,11 @@ pub enum Area {
     Explorer,
     Search,
     Agents,
+    Prompt,
 }
 
 impl Area {
-    pub const ALL: [Area; 5] = [Area::Pane, Area::Tabs, Area::Explorer, Area::Search, Area::Agents];
+    pub const ALL: [Area; 6] = [Area::Pane, Area::Tabs, Area::Explorer, Area::Search, Area::Agents, Area::Prompt];
 
     pub fn label(self) -> &'static str {
         let tr = crate::entity::i18n::tr;
@@ -175,15 +221,17 @@ impl Area {
             Area::Explorer => tr("Explorer ed editor"),
             Area::Search => tr("Ricerca"),
             Area::Agents => tr("Agenti"),
+            Area::Prompt => tr("Finestra del prompt"),
         }
     }
 }
 
-/// Voce dell'elenco delle azioni: azione, nome mostrato e area.
+/// Voce dell'elenco delle azioni: azione, nome mostrato, descrizione e area.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActionInfo {
     pub action: Action,
     pub label: String,
+    pub description: String,
     pub area: Area,
 }
 
@@ -241,6 +289,32 @@ pub fn action_label(a: Action) -> String {
         FindInFiles => tr("Cerca nei file").into(),
         OpenToSide => tr("Apri a lato").into(),
         ShowShortcuts => tr("Foglio delle scorciatoie").into(),
+        PromptWindow => tr("Apri la finestra del prompt").into(),
+        PromptSend => tr("Invia il prompt").into(),
+        PromptPasteAndSend => tr("Incolla e invia senza anteprima").into(),
+        PromptCopy => tr("Copia il testo del Prima").into(),
+        PromptUndo => tr("Annulla l'ultima trasformazione").into(),
+        PromptPrevNote => tr("Nota precedente").into(),
+        PromptNextNote => tr("Nota successiva").into(),
+        PromptApplyNote => tr("Applica la nota corrente").into(),
+    }
+}
+
+/// Descrizione estesa di un'azione (per il foglio delle scorciatoie e i tooltip); vuota per le
+/// azioni che non ne hanno una.
+pub fn action_description(a: Action) -> String {
+    use Action::*;
+    let tr = crate::entity::i18n::tr;
+    match a {
+        PromptWindow => tr("Apre la finestra del prompt dalla tab corrente; di default non ha tasti").into(),
+        PromptSend => tr("Invia alla destinazione il testo del Prima").into(),
+        PromptPasteAndSend => tr("Incolla il testo del Prima e lo invia senza anteprima").into(),
+        PromptCopy => tr("Copia negli appunti il testo del Prima").into(),
+        PromptUndo => tr("Annulla l'ultima trasformazione applicata al Prima").into(),
+        PromptPrevNote => tr("Passa alla nota precedente").into(),
+        PromptNextNote => tr("Passa alla nota successiva").into(),
+        PromptApplyNote => tr("Applica al Prima la nota corrente").into(),
+        _ => String::new(),
     }
 }
 
@@ -255,6 +329,7 @@ pub fn action_area(a: Action) -> Area {
         Explorer | FormatDocument | CloseFileTab | NextFileTab | PrevFileTab | OpenToSide => Area::Explorer,
         Search | FindFile | FindInFiles => Area::Search,
         Usage | BrowserForwardNotes | BrowserErrors | BrowserOpenClipboard | BrowserAnnotate => Area::Agents,
+        PromptWindow | PromptSend | PromptPasteAndSend | PromptCopy | PromptUndo | PromptPrevNote | PromptNextNote | PromptApplyNote => Area::Prompt,
     }
 }
 
@@ -319,17 +394,31 @@ pub fn action_catalog() -> Vec<ActionInfo> {
         FontReset,
         ScrollPageUp,
         ScrollPageDown,
+        PromptWindow,
+        PromptSend,
+        PromptPasteAndSend,
+        PromptCopy,
+        PromptUndo,
+        PromptPrevNote,
+        PromptNextNote,
+        PromptApplyNote,
     ];
-    ORDER.iter().map(|&action| ActionInfo { action, label: action_label(action), area: action_area(action) }).collect()
+    ORDER
+        .iter()
+        .map(|&action| ActionInfo { action, label: action_label(action), description: action_description(action), area: action_area(action) })
+        .collect()
 }
 
-/// Riga del foglio delle scorciatoie: azione, area e tasti attivi (con il prefix configurato).
+/// Riga del foglio delle scorciatoie: azione, area, tasti attivi (con il prefix configurato),
+/// descrizione e conflitto con tasti già presi da editor o terminale.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShortcutRow {
     pub action: Action,
     pub label: String,
     pub area: Area,
     pub keys: Vec<String>,
+    pub description: String,
+    pub conflict: Option<String>,
 }
 
 /// Accordo di tasti: virtual-key + modificatori.
@@ -484,6 +573,93 @@ pub fn label(b: &Binding) -> String {
 
 type Table = Vec<(Binding, Action)>;
 
+/// Chi già usa un tasto: l'app (un'altra scorciatoia globale), l'editor o il terminale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyOwner {
+    App,
+    Editor,
+    Terminal,
+}
+
+impl KeyOwner {
+    pub fn label(self) -> String {
+        let tr = crate::entity::i18n::tr;
+        match self {
+            KeyOwner::App => tr("un'altra scorciatoia dell'app").into(),
+            KeyOwner::Editor => tr("l'editor").into(),
+            KeyOwner::Terminal => tr("il terminale").into(),
+        }
+    }
+}
+
+/// Conflitto di una scorciatoia della finestra del prompt o della sua scorciatoia globale con
+/// un tasto già preso da app, editor o terminale.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyConflict {
+    pub action: Action,
+    pub key: String,
+    pub owner: KeyOwner,
+    /// Per `KeyOwner::App`: nome dell'azione che già usa il tasto.
+    pub detail: String,
+}
+
+impl KeyConflict {
+    pub fn message(&self) -> String {
+        let owner = match self.owner {
+            KeyOwner::App => crate::entity::i18n::fill("un'altra scorciatoia dell'app ({})", &[&self.detail]),
+            KeyOwner::Editor | KeyOwner::Terminal => self.owner.label(),
+        };
+        crate::entity::i18n::fill("{} in conflitto con {}", &[&self.key, &owner])
+    }
+}
+
+/// Tasti che l'editor o il terminale usano di base (fuori dalla keymap dell'app): se una
+/// scorciatoia della finestra del prompt ne prende uno, va segnalato. Le combinazioni sono
+/// quelle classiche dell'editor e della shell (annulla, copia, incolla, navigazione).
+pub fn reserved_owner(c: Chord) -> Option<KeyOwner> {
+    use crate::entity::keys::{VK_DOWN, VK_UP};
+    let is =
+        |ctrl: bool, alt: bool, shift: bool, vk: u16| c.ctrl == ctrl && c.alt == alt && c.shift == shift && !c.win && c.vk == vk;
+    let letter = |ch: char| ch.to_ascii_uppercase() as u16;
+    // Terminale: Ctrl+C/Z/A/E/K/L/R/U/W/D e Ctrl+Shift+C/V.
+    let terminal = [
+        (true, false, false, letter('C')),
+        (true, false, false, letter('Z')),
+        (true, false, false, letter('A')),
+        (true, false, false, letter('E')),
+        (true, false, false, letter('K')),
+        (true, false, false, letter('L')),
+        (true, false, false, letter('R')),
+        (true, false, false, letter('U')),
+        (true, false, false, letter('W')),
+        (true, false, false, letter('D')),
+        (true, false, true, letter('C')),
+        (true, false, true, letter('V')),
+    ];
+    if terminal.into_iter().any(|(ctrl, alt, shift, vk)| is(ctrl, alt, shift, vk)) {
+        return Some(KeyOwner::Terminal);
+    }
+    // Editor: annulla/rifai, taglia/copia/incolla, salva, cerca, seleziona tutto, sposta riga.
+    let editor = [
+        (true, false, false, letter('Z')),
+        (true, false, false, letter('Y')),
+        (true, false, true, letter('Z')),
+        (true, false, false, letter('C')),
+        (true, false, false, letter('X')),
+        (true, false, false, letter('V')),
+        (true, false, false, letter('A')),
+        (true, false, false, letter('S')),
+        (true, false, false, letter('F')),
+        (true, false, false, letter('H')),
+        (false, true, false, VK_UP),
+        (false, true, false, VK_DOWN),
+    ];
+    if editor.into_iter().any(|(ctrl, alt, shift, vk)| is(ctrl, alt, shift, vk)) {
+        return Some(KeyOwner::Editor);
+    }
+    None
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Keymap {
     pub prefix: Chord,
@@ -491,6 +667,8 @@ pub struct Keymap {
     prefix_table: Table,
     /// Scorciatoie senza prefix (solo accordi).
     direct: Table,
+    /// Scorciatoie locali della finestra del prompt (valgono solo con la finestra aperta).
+    window_table: Table,
 }
 
 fn set(t: &mut Table, b: Binding, a: Option<Action>) {
@@ -570,7 +748,18 @@ impl Keymap {
             (Binding::Chord(Chord::new(false, false, true, VK_PGDN)), ScrollPageDown),
             (Binding::Chord(Chord::new(false, false, false, crate::entity::keys::VK_F1)), ShowShortcuts),
         ];
-        Keymap { prefix, prefix_table: p, direct: d }
+        // Scorciatoie locali della finestra del prompt: non stanno in `direct` perché valgono
+        // solo con la finestra in primo piano (non rubano i tasti a editor e terminale).
+        let w: Table = vec![
+            (Binding::Chord(Chord::new(true, false, false, crate::entity::keys::VK_RETURN)), PromptSend),
+            (Binding::Chord(Chord::new(true, false, true, crate::entity::keys::VK_RETURN)), PromptPasteAndSend),
+            (Binding::Chord(Chord::new(true, false, true, b'C' as u16)), PromptCopy),
+            (Binding::Chord(Chord::new(true, false, false, b'Z' as u16)), PromptUndo),
+            (Binding::Chord(Chord::new(false, true, false, VK_UP)), PromptPrevNote),
+            (Binding::Chord(Chord::new(false, true, false, VK_DOWN)), PromptNextNote),
+            (Binding::Chord(Chord::new(false, true, false, crate::entity::keys::VK_RETURN)), PromptApplyNote),
+        ];
+        Keymap { prefix, prefix_table: p, direct: d, window_table: w }
     }
 
     /// Default + override da `[keys]`. Le voci non valide sono ignorate e descritte nel secondo
@@ -594,12 +783,87 @@ impl Keymap {
         }
         for (k, v) in &cfg.bindings {
             match Self::entry(k, v) {
-                Ok((Binding::Chord(c), a)) => set(&mut km.direct, Binding::Chord(c), a),
+                Ok((Binding::Chord(c), a)) => {
+                    if a == Some(Action::PromptWindow) {
+                        km.warn_prompt_window_config(k, c, &mut errs);
+                    }
+                    set(&mut km.direct, Binding::Chord(c), a);
+                }
                 Ok(_) => errs.push(crate::entity::i18n::fill("keys.bindings \"{}\": serve un modificatore (es. Ctrl+{})", &[k, k])),
                 Err(e) => errs.push(crate::entity::i18n::fill("keys.bindings: {}", &[&e])),
             }
         }
         (km, errs)
+    }
+
+    /// Segnala i conflitti della scorciatoia globale della finestra del prompt con i tasti già
+    /// presi da app, editor o terminale (la scorciatoia resta attiva: è solo un avviso).
+    fn warn_prompt_window_config(&self, key: &str, c: Chord, errs: &mut Vec<String>) {
+        if let Some((_, other)) = self.direct.iter().find(|(b, _)| *b == Binding::Chord(c)) {
+            errs.push(crate::entity::i18n::fill(
+                "keys.bindings \"{}\": prompt-window usa un tasto già preso da \"{}\"",
+                &[key, &action_label(*other)],
+            ));
+        }
+        if c == self.prefix {
+            errs.push(crate::entity::i18n::fill("keys.bindings \"{}\": prompt-window usa lo stesso tasto del prefix", &[key]));
+        }
+        if let Some(owner) = reserved_owner(c) {
+            errs.push(crate::entity::i18n::fill(
+                "keys.bindings \"{}\": prompt-window in conflitto con {}",
+                &[key, &owner.label()],
+            ));
+        }
+    }
+
+    /// Azione locale della finestra del prompt per l'accordo premuto (solo con la finestra
+    /// aperta e in primo piano).
+    pub fn prompt_window(&self, c: Chord) -> Option<Action> {
+        self.window_table.iter().find(|(b, _)| *b == Binding::Chord(c)).map(|(_, a)| *a)
+    }
+
+    /// Tasto locale (accordo) di un'azione della finestra del prompt.
+    pub fn prompt_window_chord(&self, a: Action) -> Option<Chord> {
+        self.window_table.iter().find(|(_, x)| *x == a).and_then(|(b, _)| match b {
+            Binding::Chord(c) => Some(*c),
+            _ => None,
+        })
+    }
+
+    /// Conflitti delle scorciatoie del prompt: quelle locali della finestra e la scorciatoia
+    /// globale che apre la finestra (`prompt-window`) con i tasti già presi da app, editor o
+    /// terminale.
+    pub fn prompt_conflicts(&self) -> Vec<KeyConflict> {
+        fn check(out: &mut Vec<KeyConflict>, direct: &Table, action: Action, b: &Binding) {
+            let Binding::Chord(c) = b else { return };
+            let key = label(b);
+            if let Some((_, other)) = direct.iter().find(|(d, x)| *d == Binding::Chord(*c) && *x != action) {
+                out.push(KeyConflict { action, key: key.clone(), owner: KeyOwner::App, detail: action_label(*other) });
+            }
+            if let Some(owner) = reserved_owner(*c) {
+                out.push(KeyConflict { action, key, owner, detail: String::new() });
+            }
+        }
+        let mut out = Vec::new();
+        for (b, a) in &self.window_table {
+            check(&mut out, &self.direct, *a, b);
+        }
+        for (b, a) in &self.direct {
+            if *a == Action::PromptWindow {
+                check(&mut out, &self.direct, Action::PromptWindow, b);
+                if let Binding::Chord(c) = b
+                    && *c == self.prefix
+                {
+                    out.push(KeyConflict {
+                        action: Action::PromptWindow,
+                        key: label(b),
+                        owner: KeyOwner::App,
+                        detail: crate::entity::i18n::tr("prefix").into(),
+                    });
+                }
+            }
+        }
+        out
     }
 
     fn entry(k: &str, v: &str) -> Result<(Binding, Option<Action>), String> {
@@ -682,16 +946,21 @@ impl Keymap {
     }
 
     /// Scorciatoia leggibile di un'azione (per i tooltip): quella diretta se c'è (`Ctrl+,`),
-    /// altrimenti prefix + tasto (`Ctrl+B e`); `None` se l'azione non ha tasti.
+    /// altrimenti prefix + tasto (`Ctrl+B e`), infine il tasto locale della finestra del prompt
+    /// (`Ctrl+Invio`); `None` se l'azione non ha tasti.
     pub fn shortcut(&self, a: Action) -> Option<String> {
         if let Some((b, _)) = self.direct.iter().find(|(_, x)| *x == a) {
             return Some(label(b));
         }
-        self.first_label(a).map(|k| format!("{} {k}", label(&Binding::Chord(self.prefix))))
+        if let Some(k) = self.first_label(a) {
+            return Some(format!("{} {k}", label(&Binding::Chord(self.prefix))));
+        }
+        self.window_table.iter().find(|(_, x)| *x == a).map(|(b, _)| label(b))
     }
 
-    /// Tasti attivi di un'azione: `Ctrl+B e` per il prefix (con il prefix configurato) e
-    /// `Ctrl+,` per le scorciatoie dirette; vuoto se non ha tasti.
+    /// Tasti attivi di un'azione: `Ctrl+B e` per il prefix (con il prefix configurato),
+    /// `Ctrl+,` per le scorciatoie dirette e `Ctrl+Invio` per quelle locali della finestra del
+    /// prompt; vuoto se non ha tasti.
     pub fn bindings_for(&self, a: Action) -> Vec<String> {
         let mut v = Vec::new();
         let p = label(&Binding::Chord(self.prefix));
@@ -705,17 +974,39 @@ impl Keymap {
                 v.push(label(b));
             }
         }
+        if self.window_table.iter().all(|(_, x)| *x != a) {
+            return v;
+        }
+        for (b, x) in &self.window_table {
+            if *x == a {
+                v.push(label(b));
+            }
+        }
         v
     }
 
-    /// Tutte le azioni con almeno un tasto attivo, con nome, area e tasti: è il contenuto del
-    /// foglio delle scorciatoie (le azioni senza tasti o tolti da `config.toml` non compaiono).
+    /// Tutte le azioni con almeno un tasto attivo, con nome, area, descrizione, tasti e
+    /// eventuale conflitto: è il contenuto del foglio delle scorciatoie (le azioni senza tasti o
+    /// tolti da `config.toml` non compaiono).
     pub fn shortcut_rows(&self) -> Vec<ShortcutRow> {
+        let conflicts = self.prompt_conflicts();
         action_catalog()
             .into_iter()
             .filter_map(|info| {
                 let keys = self.bindings_for(info.action);
-                (!keys.is_empty()).then(|| ShortcutRow { action: info.action, label: info.label, area: info.area, keys })
+                if keys.is_empty() {
+                    return None;
+                }
+                let msgs: Vec<String> = conflicts.iter().filter(|c| c.action == info.action).map(KeyConflict::message).collect();
+                let conflict = (!msgs.is_empty()).then(|| msgs.join(" · "));
+                Some(ShortcutRow {
+                    action: info.action,
+                    label: info.label,
+                    area: info.area,
+                    keys,
+                    description: info.description,
+                    conflict,
+                })
             })
             .collect()
     }
@@ -951,6 +1242,97 @@ mod tests {
         // Con `?` e F1 tolti l'azione senza tasti sparisce dal foglio.
         let (k3, _) = Keymap::from_config(&cfg(None, &[("?", "none")], &[("F1", "none")]));
         assert!(k3.shortcut_rows().iter().all(|r| r.action != Action::ShowShortcuts));
+    }
+
+    /// Scorciatoie locali della finestra del prompt: presenti nella tabella della finestra,
+    /// assenti dalla tabella globale (editor e terminale restano padroni dei loro tasti) e
+    /// elencate nel foglio con nome, descrizione e conflitti.
+    #[test]
+    fn prompt_window_shortcuts_and_sheet_entries() {
+        let k = Keymap::default();
+        assert_eq!(k.prompt_window(chord("Ctrl+Enter")), Some(Action::PromptSend));
+        assert_eq!(k.prompt_window(chord("Ctrl+Shift+Enter")), Some(Action::PromptPasteAndSend));
+        assert_eq!(k.prompt_window(chord("Ctrl+Shift+C")), Some(Action::PromptCopy));
+        assert_eq!(k.prompt_window(chord("Ctrl+Z")), Some(Action::PromptUndo));
+        assert_eq!(k.prompt_window(chord("Alt+Up")), Some(Action::PromptPrevNote));
+        assert_eq!(k.prompt_window(chord("Alt+Down")), Some(Action::PromptNextNote));
+        assert_eq!(k.prompt_window(chord("Alt+Enter")), Some(Action::PromptApplyNote));
+        assert_eq!(k.prompt_window(chord("Ctrl+P")), None);
+        // Le locali non sono scorciatoie globali: il globale resta com'era.
+        assert_eq!(k.direct(chord("Ctrl+Enter")), None);
+        assert_eq!(k.direct(chord("Ctrl+Shift+C")), Some(Action::CopySelection));
+        assert_eq!(k.direct(chord("Alt+Up")), None);
+        assert_eq!(k.direct(chord("Ctrl+Z")), None);
+        // La scorciatoia globale della finestra non ha tasti di default.
+        assert_eq!(k.bindings_for(Action::PromptWindow), Vec::<String>::new());
+        assert_eq!(k.shortcut(Action::PromptWindow), None);
+        assert!(k.shortcut_rows().iter().all(|r| r.action != Action::PromptWindow));
+
+        let rows = k.shortcut_rows();
+        let row = |a: Action| rows.iter().find(|r| r.action == a).cloned().unwrap();
+        let send = row(Action::PromptSend);
+        assert_eq!(send.area, Area::Prompt);
+        assert_eq!(send.keys, vec!["Ctrl+Enter".to_string()]);
+        assert_eq!(send.description, "Invia alla destinazione il testo del Prima");
+        assert_eq!(send.conflict, None);
+        let copy = row(Action::PromptCopy);
+        assert_eq!(copy.keys, vec!["Ctrl+Shift+C".to_string()]);
+        assert!(copy.conflict.as_deref().unwrap().contains("Ctrl+Shift+C"));
+        assert!(copy.conflict.as_deref().unwrap().contains("conflitto"));
+        let prev = row(Action::PromptPrevNote);
+        assert!(prev.conflict.is_some(), "Alt+Su è già dell'editor");
+        let apply = row(Action::PromptApplyNote);
+        assert_eq!(apply.conflict, None);
+        // Tooltip e foglio usano gli stessi tasti.
+        assert_eq!(k.shortcut(Action::PromptCopy).as_deref(), Some("Ctrl+Shift+C"));
+        assert_eq!(k.prompt_window_chord(Action::PromptSend), Some(chord("Ctrl+Enter")));
+
+        assert_eq!(Action::from_name("prompt-window"), Some(Action::PromptWindow));
+        assert!(Action::PromptWindow.is_prompt_window());
+        assert!(!Action::PromptWindow.is_prompt_local());
+        assert!(Action::PromptSend.is_prompt_local());
+        assert!(!Action::PromptSend.is_prompt_window());
+        assert_eq!(action_area(Action::PromptSend), Area::Prompt);
+        assert_eq!(action_label(Action::PromptWindow), "Apri la finestra del prompt");
+    }
+
+    /// La scorciatoia globale `prompt-window` si configura in `config.toml` come le altre
+    /// scorciatoie dirette; i conflitti con app, prefix, editor e terminale sono segnalati.
+    #[test]
+    fn prompt_window_global_shortcut_and_conflicts() {
+        let (k, errs) = Keymap::from_config(&cfg(None, &[], &[("Ctrl+Alt+P", "prompt-window")]));
+        assert!(errs.is_empty(), "{errs:?}");
+        assert_eq!(k.direct(chord("Ctrl+Alt+P")), Some(Action::PromptWindow));
+        assert_eq!(k.shortcut(Action::PromptWindow).as_deref(), Some("Ctrl+Alt+P"));
+        let row = k.shortcut_rows().into_iter().find(|r| r.action == Action::PromptWindow).unwrap();
+        assert_eq!(row.area, Area::Prompt);
+        assert_eq!(row.keys, vec!["Ctrl+Alt+P".to_string()]);
+        assert!(row.description.contains("finestra del prompt"));
+        assert_eq!(row.conflict, None);
+
+        // Ctrl+C: già nella keymap (Copia o interrompi) e nel terminale.
+        let (k, errs) = Keymap::from_config(&cfg(None, &[], &[("Ctrl+C", "prompt-window")]));
+        assert_eq!(errs.len(), 2, "{errs:?}");
+        assert!(errs.iter().any(|e| e.contains("Copia o interrompi")), "{errs:?}");
+        assert!(errs.iter().any(|e| e.contains("terminale")), "{errs:?}");
+        assert_eq!(k.direct(chord("Ctrl+C")), Some(Action::PromptWindow));
+        let conflicts = k.prompt_conflicts();
+        let c = conflicts.iter().find(|c| c.action == Action::PromptWindow).unwrap();
+        assert!(c.message().contains("Ctrl+C"));
+
+        // Ctrl+Z: nessuna azione globale ma lo usa l'editor/il terminale.
+        let (_, errs) = Keymap::from_config(&cfg(None, &[], &[("Ctrl+Z", "prompt-window")]));
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs.iter().any(|e| e.contains("conflitto")), "{errs:?}");
+
+        // Ctrl+B è il prefix.
+        let (_, errs) = Keymap::from_config(&cfg(None, &[], &[("Ctrl+B", "prompt-window")]));
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs.iter().any(|e| e.contains("prefix")), "{errs:?}");
+
+        // Togliere la scorciatoia non lascia avvisi.
+        let (_, errs) = Keymap::from_config(&cfg(None, &[], &[("Ctrl+C", "none")]));
+        assert!(errs.is_empty(), "{errs:?}");
     }
 
     #[test]

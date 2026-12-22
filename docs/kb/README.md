@@ -30,6 +30,7 @@ Ultimo aggiornamento: 2026-12-22
 | [browser.md](browser.md) | browser di debug, annotazioni sulla pagina, errori, server MCP |
 | [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, coda di invio |
 | [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md) | pannello impostazioni, temi, lingue, grandezze, popup e modali, tooltip, tasti |
+| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt: apertura, scorciatoie della finestra, foglio F1 e conflitti |
 | [installazione.md](installazione.md) | installazione, disinstallazione, aggiornamenti, file e cartelle dei dati |
 | [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, percorsi rinominati o cancellati, vincoli del progetto in `.spritzer/constraints.json`, controllo dei file di istruzioni, indice momentaneo dei termini, file probabili dalla descrizione, lint, tipo di compito, storico, sessione nuova, cache e nota di passaggio, materiale incollato, rischio secondo i permessi veri |
 
