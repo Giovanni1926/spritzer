@@ -13,6 +13,7 @@ pub mod persist;
 pub mod programs;
 pub mod session_groups;
 pub mod sessions;
+pub mod snippets;
 pub mod sql;
 pub mod ssh;
 pub mod subagents;
