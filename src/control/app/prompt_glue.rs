@@ -31,12 +31,13 @@ use super::prompt_unsaved_glue::UnsavedState;
 use super::prompt_vars_glue::{self, PromptValues, PromptVarsState};
 use super::{App, MenuCtx};
 use crate::boundary::system::index;
-use crate::boundary::ui::explorer::{clipboard_set, FIXED_TRANSFORM, LintRef, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
+use crate::boundary::ui::explorer::{clipboard_set, FIXED_TRANSFORM, LintRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::console::{Console, ConsoleKind};
 use crate::entity::i18n::{fill, lang, tr};
 use crate::entity::layout::PaneId;
 use crate::entity::prompt::known::Known;
+use crate::entity::prompt::notes_checklist::{Note as ChecklistNote, NotesChecklist};
 use crate::entity::prompt::{emit, fix, lint, pipeline};
 use crate::entity::prompt::secret::KnownSecrets;
 use crate::entity::prompt::send::{SendCheck, Target, check_send};
@@ -74,6 +75,10 @@ pub(super) struct PromptState {
     pub(super) undone: Vec<usize>,
     /// Pulsanti delle note mostrate, nello stesso ordine.
     actions: Vec<NoteDo>,
+    /// Lista di controllo «fatto/ignorato» delle note del lint (#190).
+    pub(super) checklist: NotesChecklist,
+    /// Nota della checklist per ogni nota di `analysis.notes` (`None` se non è del lint).
+    checklist_notes: Vec<Option<ChecklistNote>>,
     /// Token del «Dopo» mostrato e testo del costo: se il costo cambia si ridisegna.
     pub(super) tokens_after: u64,
     cost_label: Option<String>,
@@ -382,6 +387,8 @@ impl App {
                     }
                 }
                 PromptOut::NoteChoice(i, k) => self.prompt_note_action(i, Some(k), 0.0, 0.0),
+                PromptOut::ToggleNoteCheck(i) => self.prompt_checklist_toggle(i),
+                PromptOut::InsertChecklist => self.prompt_checklist_insert(),
                 PromptOut::DiscardDraft => self.prompt_draft_discard(),
                 PromptOut::OpenFile(spot) => self.prompt_open_spot(&spot),
                 PromptOut::OpenPromptFile(path) => self.open_prompt_window(PromptOpen::File(path)),
@@ -445,6 +452,7 @@ impl App {
             self.prompt_verify_clear();
             analysis.cost = self.prompt_cost_label(analysis.tokens_after);
             self.prompt.actions = analysis.notes.iter().map(|_| NoteDo::Nothing).collect();
+            self.prompt_checklist_apply(&mut analysis, &snap.text);
             self.prompt.tokens_after = analysis.tokens_after;
             self.prompt.cost_label = analysis.cost.clone();
             self.explorer.set_prompt_analysis(snap.console, analysis, snap.version);
@@ -542,6 +550,7 @@ impl App {
             analysis.notes.push(note);
             actions.push(NoteDo::Nothing);
         }
+        self.prompt_checklist_apply(&mut analysis, &snap.text);
         analysis.cost = self.prompt_cost_label(analysis.tokens_after);
         self.prompt.actions = actions;
         self.prompt.tokens_after = analysis.tokens_after;
@@ -616,6 +625,68 @@ impl App {
         }
     }
 
+    /// Mette nella vista e nello stato le caselle «fatto/ignorato» delle note del lint: il ricordo
+    /// del workspace si rilegge dalle sue impostazioni, poi si riapplica alle note equivalenti.
+    fn prompt_checklist_apply(&mut self, analysis: &mut PromptAnalysis, text: &str) {
+        let remembered = self.tabs.get(self.active).map(|t| t.settings.prompt_notes_ignored.clone()).unwrap_or_default();
+        self.prompt.checklist.set_remembered(remembered);
+        let entries = checklist_entries(analysis, text);
+        let notes: Vec<ChecklistNote> = entries.iter().map(|(_, n)| n.clone()).collect();
+        self.prompt.checklist.sync(&notes);
+        let mut checks = vec![NoteCheck::None; analysis.notes.len()];
+        self.prompt.checklist_notes = vec![None; analysis.notes.len()];
+        for (i, note) in entries {
+            if let Some(slot) = self.prompt.checklist_notes.get_mut(i) {
+                *slot = Some(note.clone());
+            }
+            if let Some(slot) = checks.get_mut(i) {
+                *slot = if self.prompt.checklist.is_checked(&note) { NoteCheck::Checked } else { NoteCheck::Unchecked };
+            }
+        }
+        analysis.checks = checks;
+    }
+
+    /// Casella «fatto/ignorato» della nota `i`: aggiorna la spunta, la ricorda (o la dimentica)
+    /// nelle impostazioni del workspace e ridisegna le note.
+    pub(super) fn prompt_checklist_toggle(&mut self, i: usize) {
+        if let Some(snap) = self.explorer.prompt_snapshot()
+            && snap.version != snap.analyzed_version
+        {
+            self.prompt_analyze_now();
+        }
+        let Some(note) = self.prompt.checklist_notes.get(i).and_then(|n| n.clone()) else { return };
+        let checked = self.prompt.checklist.toggle(&note);
+        let changed = self.tabs.get_mut(self.active).is_some_and(|t| t.settings.set_prompt_note_ignored(note.key(), checked));
+        if changed {
+            self.save();
+        }
+        self.prompt_analyze_now();
+        self.invalidate();
+        self.dock_invalidate();
+    }
+
+    /// «Inserisci come checklist nel testo»: aggiunge al «Prima» i punti non spuntati come elenco
+    /// Markdown `- [ ]`, in un solo passo di annulla, e rifà l'analisi.
+    pub(super) fn prompt_checklist_insert(&mut self) {
+        if let Some(snap) = self.explorer.prompt_snapshot()
+            && snap.version != snap.analyzed_version
+        {
+            self.prompt_analyze_now();
+        }
+        let Some(snap) = self.explorer.prompt_snapshot() else { return };
+        let notes: Vec<ChecklistNote> = self.prompt.checklist_notes.iter().flatten().cloned().collect();
+        let console = snap.console;
+        let mut text = snap.text;
+        if !self.prompt.checklist.insert_checklist(&mut text, &notes) {
+            return;
+        }
+        if self.explorer.edit_prompt_text(console, &text) {
+            self.prompt_analyze_now();
+            self.invalidate();
+            self.dock_invalidate();
+        }
+    }
+
     /// Stato del pane di destinazione per il controllo d'invio (#138). Lo schermo si rilegge qui:
     /// un dialogo appena comparso può non essere ancora nello stato del pane.
     pub(super) fn prompt_target(&self, id: PaneId) -> Option<Target> {
@@ -662,6 +733,9 @@ impl App {
             if self.prompt.file.is_none() {
                 self.prompt_draft_sent(&before);
             }
+            // Nuovo invio: cadono le spunte del prompt corrente, il ricordo del workspace resta.
+            self.prompt.checklist.reset_for_new_send();
+            self.prompt_analyze_now();
             // L'agente sta per cambiare i file: al prossimo prompt le righe si ricercano.
             self.prompt.refs.forget_results();
             self.prompt.describe.forget();
@@ -779,6 +853,24 @@ pub(super) fn apply_verify_proposal(text: &str, command: &str, lang: crate::enti
     crate::entity::prompt::verify::with_apply(text, command, lang)
 }
 
+/// Dati della lista di controllo per le note del lint: per ogni indice di `analysis.notes` che
+/// viene dal lint, la regola stabile e l'estratto segnalato nel testo (#190).
+fn checklist_entries(analysis: &PromptAnalysis, text: &str) -> Vec<(usize, ChecklistNote)> {
+    (0..analysis.notes.len())
+        .filter_map(|i| {
+            let note = analysis.notes.get(i)?;
+            let rule = analysis.rules.iter().find(|r| r.range == note.range && r.title == note.title)?.rule;
+            let (start, end) = (note.range.start.min(text.len()), note.range.end.min(text.len()));
+            let excerpt = if start < end && text.is_char_boundary(start) && text.is_char_boundary(end) {
+                &text[start..end]
+            } else {
+                ""
+            };
+            Some((i, ChecklistNote::new(rule.id(), note.title.clone(), excerpt)))
+        })
+        .collect()
+}
+
 /// Analisi del testo della finestra del prompt: «Dopo», pesi e riduzioni dalla pipeline, note dal
 /// lint e dai riferimenti, con l'azione di ogni nota nello stesso ordine.
 pub(super) fn analyze_prompt(
@@ -853,6 +945,7 @@ pub(super) fn analyze_prompt(
         transforms,
         cost: None,
         rules,
+        checks: Vec::new(),
     };
     (analysis, actions)
 }
@@ -938,6 +1031,31 @@ mod tests {
         let (a, _) = analyze_prompt(text, &[], &[], &[], &[], &ctx, found, &KnownSecrets::new(), &PromptValues::default());
         assert!(!has(&a));
         assert!(a.after.contains("src/a.rs"), "{}", a.after);
+    }
+
+    #[test]
+    fn checklist_entries_use_lint_rule_and_excerpt() {
+        let text = "sistema SUBITO";
+        let lint_note = PromptNote {
+            files: Vec::new(),
+            range: 0..7,
+            title: "Verbi vaghi".into(),
+            message: "motivo".into(),
+            severity: NoteSeverity::Suggestion,
+            action: None,
+            choices: Vec::new(),
+        };
+        let other = PromptNote { title: "Altra nota".into(), range: 8..14, ..lint_note.clone() };
+        let analysis = PromptAnalysis {
+            notes: vec![lint_note, other],
+            rules: vec![LintRef { range: 0..7, title: "Verbi vaghi", rule: lint::RuleId::Enfasi }],
+            ..Default::default()
+        };
+        let entries = checklist_entries(&analysis, text);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, 0);
+        assert_eq!(entries[0].1.key(), crate::entity::prompt::notes_checklist::NoteKey::new("enfasi", "sistema"));
+        assert_eq!(entries[0].1.checklist_item(), "Verbi vaghi: «sistema»");
     }
 
     #[test]

@@ -246,6 +246,8 @@ impl App {
             // Gli agenti stanno per cambiare i file: al prossimo prompt le righe si ricercano.
             self.prompt.refs.forget_results();
             self.prompt_reply_activate();
+            // Nuovo invio: cadono le spunte del prompt corrente, il ricordo del workspace resta.
+            self.prompt.checklist.reset_for_new_send();
         }
         self.prompt.multi.report = report_lines(&report);
         self.status_msg =

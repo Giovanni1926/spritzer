@@ -215,9 +215,15 @@
 - Per le regole con correzione meccanica la nota ha «Applica», che sostituisce l'intervallo nel
   «Prima»; `Ctrl+Z` annulla l'ultima applicazione. Le regole senza correzione non mostrano il
   pulsante.
-- Ogni nota ha una casella «fatto/ignorato»: le spuntate restano visibili in grigio fuori dal
-  conteggio e l'ignoramento si ricorda per workspace; «Inserisci come checklist nel testo» aggiunge
-  i punti non spuntati al «Prima»; si azzera a nuovo invio.
+- Ogni nota del lint ha una casella «fatto/ignorato» nell'elenco: le note spuntate restano
+  visibili in grigio (anche la sottolineatura nel «Prima») ma escono dal conteggio «Note da rivedere»
+  in cima all'elenco. L'ignoramento si ricorda per workspace in `layout.json` per una nota
+  equivalente (stessa regola e stesso estratto segnalato, senza badare a maiuscole e spaziature) e
+  si ritrova nei prompt successivi; togliere la spunta lo dimentica anche nel workspace. «Inserisci
+  come checklist nel testo» aggiunge al «Prima» i soli punti non spuntati come elenco Markdown
+  `- [ ]` (in un solo passo di annulla) ed è spento quando non resta niente da inserire; a ogni
+  nuovo invio le spunte del prompt corrente cadono, mentre il ricordo del workspace resta. Anche
+  «Ripristina predefiniti» delle impostazioni del prompt dimentica le note ignorate.
 - Nel «Prima» le parole sconosciute sono sottolineate (attivo di default; si spegne con
   `spell_check` o `prompt_spell_check` in `config.toml`) e la nota propone le forme vicine; sotto
   il campo l'elenco ha «Ignora» (ricordato per workspace in `layout.json`) e «Aggiungi al

@@ -4,6 +4,7 @@
 
 use crate::entity::config::Config;
 use crate::entity::prompt::budget::BudgetLimits;
+use crate::entity::prompt::notes_checklist::NoteKey;
 use crate::entity::text::encoding::Encoding;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -29,6 +30,10 @@ pub struct WorkspaceSettings {
     /// Parole ignorate dal controllo ortografico di questo workspace (in minuscolo).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub spell_ignored: BTreeSet<String>,
+    /// Note del lint del prompt segnate come fatte/ignorate in questo workspace (#190): chiave
+    /// normalizzata (regola ed estratto) di ciascuna nota.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub prompt_notes_ignored: BTreeSet<NoteKey>,
 }
 
 impl WorkspaceSettings {
@@ -39,6 +44,7 @@ impl WorkspaceSettings {
             && self.prompt_lint_disabled.is_empty()
             && self.budget.is_empty()
             && self.spell_ignored.is_empty()
+            && self.prompt_notes_ignored.is_empty()
     }
 
     /// La regola del lint del prompt è spenta in questo workspace.
@@ -108,16 +114,34 @@ impl WorkspaceSettings {
         }
     }
 
+    /// La nota del lint `key` è segnata come fatta/ignorata in questo workspace.
+    pub fn prompt_note_ignored(&self, key: &NoteKey) -> bool {
+        self.prompt_notes_ignored.contains(key)
+    }
+
+    /// Segna (`true`) o toglie (`false`) la nota del lint `key` fra quelle fatte/ignorate in questo
+    /// workspace; true se è cambiato qualcosa.
+    pub fn set_prompt_note_ignored(&mut self, key: NoteKey, ignored: bool) -> bool {
+        if ignored {
+            self.prompt_notes_ignored.insert(key)
+        } else {
+            self.prompt_notes_ignored.remove(&key)
+        }
+    }
+
     /// «Ripristina predefiniti» per le impostazioni della finestra del prompt: riaccende tutte le
-    /// regole del lint, toglie i limiti di costo e dimentica le parole ignorate. Codifica e
-    /// codifiche per file del workspace restano. true se è cambiato qualcosa.
+    /// regole del lint, toglie i limiti di costo, dimentica le parole ignorate e le note segnate
+    /// fatte/ignorate. Codifica e codifiche per file del workspace restano. true se è cambiato
+    /// qualcosa.
     pub fn reset_prompt_defaults(&mut self) -> bool {
         let changed = !self.prompt_lint_disabled.is_empty()
             || !self.budget.is_empty()
-            || !self.spell_ignored.is_empty();
+            || !self.spell_ignored.is_empty()
+            || !self.prompt_notes_ignored.is_empty();
         self.prompt_lint_disabled.clear();
         self.budget = BudgetLimits::default();
         self.spell_ignored.clear();
+        self.prompt_notes_ignored.clear();
         changed
     }
 
@@ -378,16 +402,41 @@ mod tests {
         s.set_prompt_lint_rule_disabled("enfasi", true);
         s.set_prompt_max_cost_prompt(Some(2.0));
         s.set_prompt_max_cost_session(Some(10.0));
+        s.set_prompt_note_ignored(NoteKey::new("enfasi", "SUBITO"), true);
         assert!(s.reset_prompt_defaults());
         assert!(!s.reset_prompt_defaults());
         assert!(s.prompt_lint_disabled.is_empty());
         assert!(s.spell_ignored.is_empty());
+        assert!(s.prompt_notes_ignored.is_empty());
         assert_eq!(s.budget, BudgetLimits::default());
         assert_eq!(s.prompt_max_cost_prompt(), None);
         assert_eq!(s.prompt_max_cost_session(), None);
         assert_eq!(s.encoding.as_deref(), Some("utf-16le"));
         assert_eq!(s.file_encodings.len(), 1);
         assert!(!s.is_empty());
+    }
+
+    #[test]
+    fn prompt_notes_ignored_persist_per_workspace_and_by_equivalent_key() {
+        let key = NoteKey::new("verbi_vaghi", "  Sistema   il bug ");
+        let same = NoteKey::new("VERBI_VAGHI", "sistema il bug");
+        let mut s = WorkspaceSettings::default();
+        assert!(!s.prompt_note_ignored(&key));
+        assert!(s.set_prompt_note_ignored(key.clone(), true));
+        assert!(!s.set_prompt_note_ignored(key.clone(), true));
+        assert!(s.prompt_note_ignored(&same));
+        assert!(!s.is_empty());
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains("prompt_notes_ignored"), "{json}");
+        let back: WorkspaceSettings = serde_json::from_str(&json).unwrap();
+        assert!(back.prompt_note_ignored(&same));
+        // Un altro workspace non ha la nota ignorata.
+        assert!(!WorkspaceSettings::default().prompt_note_ignored(&key));
+        // Togliere la spunta dimentica la nota e lascia il workspace vuoto.
+        assert!(s.set_prompt_note_ignored(same, false));
+        assert!(!s.set_prompt_note_ignored(key.clone(), false));
+        assert!(s.is_empty());
+        assert_eq!(serde_json::to_string(&s).unwrap(), "{}");
     }
 
     #[test]

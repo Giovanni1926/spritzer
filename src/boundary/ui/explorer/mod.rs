@@ -44,7 +44,7 @@ mod search_hooks;
 mod symbol_link;
 mod unsaved;
 pub use symbol_link::SymbolClick;
-pub use prompt_view::{FileLink, FIXED_TRANSFORM, LintRef, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
+pub use prompt_view::{FileLink, FIXED_TRANSFORM, LintRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 pub use prompt_view::FileTag as PromptFileTag;
 pub use prompt_destination::BarShown;
 pub use prompt_multi::{MultiAction, MultiLine, MultiRow, MultiShown};
