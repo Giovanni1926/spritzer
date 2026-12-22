@@ -176,6 +176,36 @@ pub struct MarginMark {
     pub color: u32,
 }
 
+/// Fondo sotto il testo di una riga (segni del Prompt Cleaner, #205).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Underlay {
+    /// Riga di testo (0-based).
+    pub line: usize,
+    /// Intervallo di byte dentro la riga.
+    pub start: usize,
+    pub end: usize,
+    pub fill: FillStyle,
+}
+
+/// Aspetto di un [`Underlay`]: colore, opacità, sporgenza ai lati e rientro sopra e sotto.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FillStyle {
+    pub color: u32,
+    pub alpha: f32,
+    pub pad_x: f32,
+    pub inset_y: f32,
+}
+
+impl Underlay {
+    /// Colonne di schermo coperte nel segmento (riga andata a capo) che parte dalla colonna
+    /// `base`; `None` se il segmento non è toccato.
+    fn cells(&self, line: &str, seg: Segment, base: usize) -> Option<(usize, usize)> {
+        let a = self.start.max(seg.start);
+        let b = self.end.min(seg.end);
+        (b > a).then(|| (vcol(line, a).saturating_sub(base), vcol(line, b).saturating_sub(base)))
+    }
+}
+
 /// Rettangolo vuoto.
 pub fn zero() -> Rect {
     Rect::new(0.0, 0.0, 0.0, 0.0)
@@ -253,6 +283,8 @@ pub struct Editor {
     pasted_lines: Vec<usize>,
     /// Didascalie di provenienza dei blocchi incollati, sulla prima riga di ognuno.
     pasted_captions: Vec<(usize, String)>,
+    /// Fondi da disegnare sotto il testo, ordinati per riga (#205).
+    underlays: Vec<Underlay>,
 }
 
 /// Byte del file, entro il limite di dimensione.
@@ -397,6 +429,7 @@ impl Editor {
             show_numbers: true,
             pasted_lines: Vec::new(),
             pasted_captions: Vec::new(),
+            underlays: Vec::new(),
         })
     }
 
@@ -557,6 +590,7 @@ impl Editor {
             show_numbers: true,
             pasted_lines: Vec::new(),
             pasted_captions: Vec::new(),
+            underlays: Vec::new(),
         }
     }
 
@@ -576,6 +610,12 @@ impl Editor {
         self.show_numbers = show_numbers;
         self.pasted_lines = pasted_lines;
         self.pasted_captions = captions;
+    }
+
+    /// Fondi sotto il testo; a parità di riga resta l'ordine dato (il primo sta più in basso).
+    pub(super) fn set_underlays(&mut self, mut underlays: Vec<Underlay>) {
+        underlays.sort_by_key(|u| u.line);
+        self.underlays = underlays;
     }
 
     #[cfg(test)]
@@ -2087,6 +2127,16 @@ impl Editor {
                 d.fill(area.x, y, area.w, lh, hex(t.surface).with_alpha(if focused { 0.55 } else { 0.3 }));
             }
             d.push_clip(x_text, area.y, (area.w - gutter).max(0.0), area.h);
+            // Fondi delle note: sopra gli sfondi di riga, sotto ricerca, selezione e testo.
+            let first_under = self.underlays.partition_point(|u| u.line < i);
+            for u in self.underlays[first_under..].iter().take_while(|u| u.line == i) {
+                if let Some((c0, c1)) = u.cells(line, seg, base) {
+                    let f = u.fill;
+                    let w = (c1.saturating_sub(c0) as f32 * cw).max(2.0);
+                    let h = (lh - 2.0 * f.inset_y).max(2.0);
+                    d.fill_round(tx0 + c0 as f32 * cw - f.pad_x, y + f.inset_y, w + 2.0 * f.pad_x, h, 3.0, hex(f.color).with_alpha(f.alpha));
+                }
+            }
             if let Some(q) = query {
                 for (h0, h1) in self.buf.line_hits(i, q) {
                     let a = h0.max(seg.start);
@@ -2713,6 +2763,30 @@ mod tests {
 
     /// Gli editor normali tengono numeri e niente decorazioni; il «Prima» riceve i simboli del
     /// margine, i numeri solo con il file collegato e i blocchi incollati (#205).
+    #[test]
+    fn underlay_cells_follow_wrapped_segments_and_tabs() {
+        let fill = FillStyle { color: 0, alpha: 1.0, pad_x: 0.0, inset_y: 1.0 };
+        let u = Underlay { line: 0, start: 2, end: 6, fill };
+        let line = "abcdefgh";
+        let first = Segment { start: 0, end: 4, cols: 4 };
+        let second = Segment { start: 4, end: 8, cols: 4 };
+        assert_eq!(u.cells(line, first, 0), Some((2, 4)));
+        assert_eq!(u.cells(line, second, 4), Some((0, 2)));
+        assert_eq!(u.cells(line, Segment { start: 6, end: 8, cols: 2 }, 6), None);
+        // Il tab conta per le sue colonne.
+        let tabbed = Underlay { start: 1, end: 2, ..u };
+        let seg = Segment { start: 0, end: 3, cols: 0 };
+        assert_eq!(tabbed.cells("\tab", seg, 0), Some((TAB, TAB + 1)));
+    }
+
+    #[test]
+    fn underlays_are_grouped_by_line_keeping_their_order() {
+        let mut e = Editor::scratch("uno\ndue", crate::entity::text::syntax::Lang::Plain, false);
+        let u = |line, color| Underlay { line, start: 0, end: 3, fill: FillStyle { color, alpha: 1.0, pad_x: 0.0, inset_y: 0.0 } };
+        e.set_underlays(vec![u(1, 1), u(0, 2), u(1, 3)]);
+        assert_eq!(e.underlays.iter().map(|u| (u.line, u.fill.color)).collect::<Vec<_>>(), vec![(0, 2), (1, 1), (1, 3)]);
+    }
+
     #[test]
     fn prompt_decor_sets_margin_pasted_and_numbers() {
         let mut e = Editor::scratch("uno\ndue", Lang::Plain, false);
