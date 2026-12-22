@@ -345,6 +345,8 @@ impl App {
         }
         // Subagent: pane con Claude Code da osservare (src/control/app/subagent_glue.rs).
         self.sync_subagents();
+        // Fatti della sessione di destinazione: pane con un agente da osservare (src/control/app/session_facts_glue.rs).
+        self.sync_session_facts();
         settings_view
     }
 

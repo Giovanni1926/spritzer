@@ -63,12 +63,17 @@ use crate::entity::theme::Theme;
 use serde_json::Value;
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::control::input::{Wake, Waker};
+
+pub use super::session_facts::transcript::encode_project_dir;
+pub(crate) use super::session_facts::tail::Tail;
+pub(crate) use super::session_facts::transcript::{
+    PaneSession, claude_home, claude_projects_dir, claude_transcript, codex_sessions_dir, copilot_home, copilot_sessions_dir, mtime,
+    opencode_db_path, same_dir, session_transcript, subdirs_desc,
+};
 
 /// Messaggio con cui il thread di lettura chiede alla finestra di ridisegnare la barra.
 /// Altezza della striscia (DIP), sopra la barra di stato.
@@ -364,90 +369,6 @@ impl ClaudeSession {
     }
 }
 
-/// Nome della cartella di progetto di Claude Code per un cwd.
-pub fn encode_project_dir(cwd: &str) -> String {
-    cwd.trim_end_matches(['\\', '/']).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
-}
-
-/// Cartella di Claude Code: `CLAUDE_CONFIG_DIR` o `%USERPROFILE%\.claude`.
-pub(crate) fn claude_home() -> Option<PathBuf> {
-    if let Some(d) = std::env::var_os("CLAUDE_CONFIG_DIR") {
-        return Some(PathBuf::from(d));
-    }
-    Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".claude"))
-}
-
-pub(crate) fn claude_projects_dir() -> Option<PathBuf> {
-    Some(claude_home()?.join("projects"))
-}
-
-pub(crate) fn claude_transcript(cwd: &str) -> Option<PathBuf> {
-    let root = claude_projects_dir()?;
-    let name = encode_project_dir(cwd);
-    let mut dir = root.join(&name);
-    if !dir.is_dir() {
-        // Percorsi molto lunghi: Claude Code tronca il nome e aggiunge un suffisso.
-        let prefix: String = name.chars().take(200).collect();
-        dir = std::fs::read_dir(&root)
-            .ok()?
-            .flatten()
-            .map(|e| e.path())
-            .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.len() > name.len().min(200) && n.starts_with(&prefix)))?;
-    }
-    newest(std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jsonl")))
-}
-
-/// Sessione di Claude Code trovata fra i processi di un pane.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum PaneSession {
-    /// Transcript della sessione.
-    Transcript(PathBuf),
-    /// Sessione appena aperta: il transcript non esiste ancora (niente dati da mostrare, e non
-    /// quelli di un'altra sessione della stessa cartella).
-    Pending,
-}
-
-/// Sessione di Claude Code che gira nel processo `root` o in un suo discendente. Claude Code
-/// scrive `<CLAUDE_CONFIG_DIR>\sessions\<pid>.json` con `sessionId` e `cwd` della sessione
-/// corrente (aggiornati anche dopo `/clear` e `/resume`). Il formato non è documentato: se il
-/// file manca o cambia si passa al legame di hook/statusLine e poi al transcript più recente.
-pub(crate) fn session_transcript(root: u32) -> Option<PaneSession> {
-    let home = claude_home()?;
-    let projects = home.join("projects");
-    let sessions = home.join("sessions");
-    crate::boundary::platform::os::process_tree(root).into_iter().find_map(|pid| {
-        let bytes = std::fs::read(sessions.join(format!("{pid}.json"))).ok()?;
-        let v: Value = serde_json::from_slice(&bytes).ok()?;
-        if v["pid"].as_u64().is_some_and(|p| p != u64::from(pid)) {
-            return None;
-        }
-        let id = v["sessionId"].as_str()?;
-        Some(transcript_by_id(&projects, id, v["cwd"].as_str().unwrap_or_default()).map_or(PaneSession::Pending, PaneSession::Transcript))
-    })
-}
-
-/// `<projects>\<cwd codificato>\<id>.jsonl`, altrimenti lo stesso file in un'altra cartella di
-/// progetto (cwd cambiato o nome troncato). None se l'id non è valido o il file non c'è.
-fn transcript_by_id(projects: &Path, id: &str, cwd: &str) -> Option<PathBuf> {
-    if id.is_empty() || id.len() > 100 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return None;
-    }
-    let file = format!("{id}.jsonl");
-    let direct = projects.join(encode_project_dir(cwd)).join(&file);
-    if direct.is_file() {
-        return Some(direct);
-    }
-    std::fs::read_dir(projects).ok()?.flatten().map(|e| e.path().join(&file)).find(|p| p.is_file())
-}
-
-pub(crate) fn mtime(p: &Path) -> Option<SystemTime> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok()
-}
-
-fn newest(paths: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
-    paths.filter_map(|p| Some((mtime(&p)?, p))).max_by_key(|(t, _)| *t).map(|(_, p)| p)
-}
-
 // ---------- Codex: rollout ----------
 
 /// Stato accumulato di una sessione Codex (un file rollout).
@@ -546,104 +467,6 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
         t -= if sign == '+' { off } else { -off };
     }
     Some(t)
-}
-
-pub(crate) fn codex_sessions_dir() -> Option<PathBuf> {
-    if let Some(d) = std::env::var_os("CODEX_HOME") {
-        return Some(PathBuf::from(d).join("sessions"));
-    }
-    Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex").join("sessions"))
-}
-
-/// Database locale di opencode (`XDG_DATA_HOME\opencode\opencode.db`, altrimenti
-/// `%USERPROFILE%\.local\share\opencode\opencode.db`).
-pub(crate) fn opencode_db_path() -> Option<PathBuf> {
-    if let Some(d) = std::env::var_os("XDG_DATA_HOME") {
-        return Some(PathBuf::from(d).join("opencode").join("opencode.db"));
-    }
-    Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".local").join("share").join("opencode").join("opencode.db"))
-}
-
-/// Cartella di stato delle sessioni di GitHub Copilot CLI (`COPILOT_HOME` o `%USERPROFILE%\.copilot`).
-pub(crate) fn copilot_home() -> Option<PathBuf> {
-    if let Some(d) = std::env::var_os("COPILOT_HOME") {
-        return Some(PathBuf::from(d));
-    }
-    Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".copilot"))
-}
-
-pub(crate) fn copilot_sessions_dir() -> Option<PathBuf> {
-    Some(copilot_home()?.join("session-state"))
-}
-
-pub(crate) fn same_dir(a: &str, b: &str) -> bool {
-    let norm = |s: &str| s.trim_start_matches(r"\\?\").replace('/', "\\").trim_end_matches('\\').to_lowercase();
-    norm(a) == norm(b)
-}
-
-/// Sottocartelle ordinate per nome decrescente (anni, mesi, giorni).
-pub(crate) fn subdirs_desc(p: &Path) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(p).map(|r| r.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
-    v.sort_by(|a, b| b.cmp(a));
-    v
-}
-
-/// Legge solo la prima riga (session_meta) per conoscere il cwd di un rollout.
-fn rollout_cwd(p: &Path) -> Option<String> {
-    let mut f = File::open(p).ok()?;
-    let mut buf = vec![0u8; 64 * 1024];
-    let n = f.read(&mut buf).ok()?;
-    let line = buf[..n].split(|b| *b == b'\n').next()?;
-    let mut s = CodexSession::default();
-    s.feed_line(std::str::from_utf8(line).ok()?);
-    s.cwd
-}
-
-// ---------- lettura incrementale ----------
-
-/// Un file JSONL letto dall'ultimo offset, riga per riga.
-pub(crate) struct Tail {
-    path: PathBuf,
-    offset: u64,
-    pending: Vec<u8>,
-}
-
-impl Tail {
-    pub(crate) fn new(path: PathBuf) -> Self {
-        Self { path, offset: 0, pending: Vec::new() }
-    }
-
-    /// Passa a `feed` le righe complete aggiunte dall'ultima volta. `None` se il file è
-    /// stato troncato (va riletto da capo); `Some(false)` se non c'era niente di nuovo.
-    pub(crate) fn read_new(&mut self, mut feed: impl FnMut(&str)) -> Option<bool> {
-        let len = std::fs::metadata(&self.path).ok()?.len();
-        if len < self.offset {
-            return None;
-        }
-        if len == self.offset {
-            return Some(false);
-        }
-        let mut f = File::open(&self.path).ok()?;
-        f.seek(SeekFrom::Start(self.offset)).ok()?;
-        let mut chunk = vec![0u8; 256 * 1024];
-        loop {
-            let n = f.read(&mut chunk).ok()?;
-            if n == 0 {
-                break;
-            }
-            self.offset += n as u64;
-            self.pending.extend_from_slice(&chunk[..n]);
-            let mut start = 0;
-            while let Some(i) = self.pending[start..].iter().position(|b| *b == b'\n') {
-                if let Ok(line) = std::str::from_utf8(&self.pending[start..start + i]) {
-                    feed(line.trim_end_matches('\r'));
-                }
-                start += i + 1;
-            }
-            self.pending.drain(..start);
-        }
-        Some(true)
-    }
 }
 
 #[derive(Default)]
@@ -901,33 +724,7 @@ fn opencode_snapshot(_cwd: &str, _db: &Path) -> Option<Snapshot> {
 
 impl CodexTracker {
     fn find(&mut self, cwd: &str) -> Option<PathBuf> {
-        let root = codex_sessions_dir()?;
-        // Ultimi 7 giorni con sessioni: anni → mesi → giorni, dal più recente.
-        let mut days = Vec::new();
-        'outer: for y in subdirs_desc(&root) {
-            for m in subdirs_desc(&y) {
-                for d in subdirs_desc(&m) {
-                    days.push(d);
-                    if days.len() >= 7 {
-                        break 'outer;
-                    }
-                }
-            }
-        }
-        let mut files: Vec<(SystemTime, PathBuf)> = days
-            .iter()
-            .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()))
-            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl")))
-            .filter_map(|p| Some((mtime(&p)?, p)))
-            .collect();
-        files.sort_by_key(|f| std::cmp::Reverse(f.0));
-        for (_, p) in files {
-            let c = self.cwd_cache.entry(p.clone()).or_insert_with(|| rollout_cwd(&p));
-            if c.as_deref().is_some_and(|c| same_dir(c, cwd)) {
-                return Some(p);
-            }
-        }
-        None
+        super::session_facts::transcript::find_codex_rollout(cwd, &mut self.cwd_cache)
     }
 
     fn poll(&mut self, cwd: &str) -> Option<Snapshot> {
@@ -1016,20 +813,6 @@ impl CopilotSession {
     }
 }
 
-/// Prima riga (`session.start`) di un `events.jsonl`: il cwd della sessione.
-fn copilot_cwd(p: &Path) -> Option<String> {
-    let mut f = File::open(p).ok()?;
-    let mut buf = vec![0u8; 64 * 1024];
-    let n = f.read(&mut buf).ok()?;
-    let mut s = CopilotSession::default();
-    for line in buf[..n].split(|b| *b == b'\n').take(5) {
-        if let Ok(l) = std::str::from_utf8(line) {
-            s.feed_line(l);
-        }
-    }
-    s.cwd
-}
-
 #[derive(Default)]
 struct CopilotTracker {
     tail: Option<Tail>,
@@ -1039,20 +822,7 @@ struct CopilotTracker {
 
 impl CopilotTracker {
     fn find_in(&mut self, root: &Path, cwd: &str) -> Option<PathBuf> {
-        let mut files: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(root)
-            .ok()?
-            .flatten()
-            .map(|e| e.path().join("events.jsonl"))
-            .filter_map(|p| Some((mtime(&p)?, p)))
-            .collect();
-        files.sort_by_key(|f| std::cmp::Reverse(f.0));
-        for (_, p) in files.into_iter().take(60) {
-            let c = self.cwd_cache.entry(p.clone()).or_insert_with(|| copilot_cwd(&p));
-            if c.as_deref().is_some_and(|c| same_dir(c, cwd)) {
-                return Some(p);
-            }
-        }
-        None
+        super::session_facts::transcript::find_copilot_events_in(root, cwd, &mut self.cwd_cache)
     }
 
     fn poll(&mut self, cwd: &str) -> Option<Snapshot> {
@@ -1834,32 +1604,6 @@ mod tests {
     }
 
     #[test]
-    fn encodes_project_dir() {
-        assert_eq!(encode_project_dir(r"C:\Users\mario.rossi\My Docs - X\app_1"), "C--Users-mario-rossi-My-Docs---X-app-1");
-        assert_eq!(encode_project_dir(r"D:\work\"), "D--work");
-    }
-
-    #[test]
-    fn finds_transcript_by_session_id() {
-        let root = std::env::temp_dir().join(format!("spritzer-usage-byid-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let cwd = r"C:\work\app";
-        let own = root.join(encode_project_dir(cwd));
-        let other = root.join("C--elsewhere");
-        std::fs::create_dir_all(&own).unwrap();
-        std::fs::create_dir_all(&other).unwrap();
-        std::fs::write(own.join("aaa-1.jsonl"), "").unwrap();
-        std::fs::write(own.join("bbb-2.jsonl"), "").unwrap(); // più recente, ma di un'altra sessione
-        std::fs::write(other.join("ccc-3.jsonl"), "").unwrap();
-        assert_eq!(transcript_by_id(&root, "aaa-1", cwd), Some(own.join("aaa-1.jsonl")));
-        assert_eq!(transcript_by_id(&root, "ccc-3", cwd), Some(other.join("ccc-3.jsonl")), "cwd cambiato: si cerca nelle altre cartelle");
-        assert_eq!(transcript_by_id(&root, "zzz", cwd), None, "transcript non ancora creato");
-        assert_eq!(transcript_by_id(&root, r"..\aaa-1", cwd), None);
-        assert_eq!(transcript_by_id(&root, "", cwd), None);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn claude_sums_and_dedupes() {
         let mut s = ClaudeSession::default();
         let lines = [
@@ -2104,26 +1848,5 @@ mod tests {
         assert_eq!(files.len(), 3);
         assert_eq!(estimate_tokens(9), 5);
         let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn tail_reads_incrementally() {
-        let dir = std::env::temp_dir().join(format!("spritzer-usage-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("t.jsonl");
-        std::fs::write(&p, "a\nb\npar").unwrap();
-        let mut t = Tail::new(p.clone());
-        let mut got = Vec::new();
-        assert_eq!(t.read_new(|l| got.push(l.to_string())), Some(true));
-        assert_eq!(got, ["a", "b"]);
-        use std::io::Write;
-        std::fs::OpenOptions::new().append(true).open(&p).unwrap().write_all(b"tial\n").unwrap();
-        got.clear();
-        t.read_new(|l| got.push(l.to_string()));
-        assert_eq!(got, ["partial"]);
-        assert_eq!(t.read_new(|_| {}), Some(false));
-        std::fs::write(&p, "x\n").unwrap();
-        assert_eq!(t.read_new(|_| {}), None);
-        let _ = std::fs::remove_dir_all(dir);
     }
 }
