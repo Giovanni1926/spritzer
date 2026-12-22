@@ -388,10 +388,23 @@
   destinazione (quella scelta resta segnata con un pallino), un agente non disponibile compare con
   il motivo (per esempio agente uscito o dialogo aperto) e non si può scegliere. «Chiudi» chiude il
   confronto e torna alla vista singola con la destinazione scelta.
-- «Dividi in passi» trasforma un prompt con elenco numerato in una sequenza di micro-prompt, con
-  anteprima per modifica e riordino; l'invio del primo chiede conferma e attende la fine del turno
-  (o la risposta) dell'agente prima del successivo, con timeout e «Continua». Ogni passo reinvia il
-  contesto necessario; l'operazione si annulla a fine o su errore.
+- «Dividi in passi», nell'intestazione del «Prima» accanto a «Libreria» (se c'è posto), trasforma
+  il «Dopo» con un elenco numerato (`1.`, `2.`, … oppure `1)`, `2)`, …) in una sequenza di
+  micro-prompt. Il testo prima e dopo l'elenco diventa il contesto comune e viene anteposto a ogni
+  passo; le voci con righe di continuazione restano un solo passo. Senza elenco numerato la barra
+  di stato lo dice e non succede altro.
+  Al posto del «Dopo» compare il pannello del piano: nell'anteprima si modifica il contesto comune e
+  il testo di ogni passo (multiriga), si riordinano i passi con le frecce su e giù e si tolgono le
+  modifiche; «Avvia…» chiede conferma («Conferma e invia» o «Indietro»), e senza una destinazione
+  scelta la conferma resta spenta. Alla conferma parte il primo passo; ogni passo reinvia il
+  contesto comune e il piano aspetta la fine del turno dell'agente (stato finito/fermo, segnale
+  `done` dell'hook o una risposta nuova nei fatti di sessione) prima di mandare il successivo. Se
+  un passo supera 120 secondi il pannello mostra «Continua» (manda il successivo) e «Annulla».
+  «Annulla» ferma il piano in qualunque fase; uscita dell'agente, fine sessione, chiusura del pane
+  o invio rifiutato (dialogo aperto, bracketed paste assente, agente al lavoro) lo fermano con un
+  errore. A piano completato, annullato o in errore si chiude il pannello con «Chiudi». Il testo
+  del «Prima» non viene modificato dal piano; i passi vengono dal «Dopo» di quel momento (segreti
+  già oscurati, variabili espanse, allegati in coda).
 - Dopo l'invio di un prompt (anche in coda o a più destinazioni), sotto «Prima» e «Dopo» compare
   l'anteprima dell'ultima risposta testuale dell'agente di destinazione, presa dai fatti di
   sessione letti dal suo transcript. L'intestazione mostra lo stato: «in corso» finché l'agente

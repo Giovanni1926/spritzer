@@ -53,6 +53,7 @@ mod prompt_cost_glue;
 mod prompt_describe_glue;
 mod prompt_draft_glue;
 mod prompt_file_glue;
+mod prompt_microplan_glue;
 mod prompt_multi_glue;
 mod prompt_queue_glue;
 mod prompt_preview_glue;
@@ -560,6 +561,7 @@ impl App {
             prompt_glue::ANALYSIS_TIMER => self.prompt_timer(),
             prompt_session_glue::CACHE_TIMER => self.prompt_cache_tick(),
             prompt_queue_glue::QUEUE_TIMER => self.prompt_queue_tick(),
+            prompt_microplan_glue::MICROPLAN_TIMER => self.prompt_microplan_tick(),
             prompt_draft_glue::DRAFT_TIMER => self.prompt_draft_flush(),
             _ => return Reply::Default,
         }
