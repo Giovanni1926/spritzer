@@ -95,6 +95,8 @@ pub(super) struct PromptState {
     pub(super) risk: super::prompt_risk_glue::PromptRiskState,
     /// Tipo di compito e perimetro dichiarato (#164).
     pub(super) task: super::prompt_task_glue::PromptTaskState,
+    /// Controlli dell'hook scritti per la sessione di destinazione (#161).
+    pub(super) controls: super::prompt_controls_glue::PromptControlsState,
     /// Allegati (#182).
     pub(super) attach: PromptAttachState,
     /// Libreria dei prompt (#178).
@@ -626,6 +628,10 @@ impl App {
             SendCheck::Refused(_) => self.status_msg = notice.unwrap_or_default(),
             SendCheck::ConfirmQueued if enter => sent = self.prompt_queue_accept(dest, &text),
             SendCheck::Ready | SendCheck::ConfirmQueued => {
+                if enter {
+                    let scope = self.prompt_task_scope().to_vec();
+                    self.prompt_controls_on_send(dest, &before, &scope);
+                }
                 self.paste_to_pane(dest, &text, enter);
                 sent = enter;
             }

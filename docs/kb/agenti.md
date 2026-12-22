@@ -42,12 +42,18 @@ contenuto l'agente chiede le ultime righe con lo strumento MCP `terminal_tail` d
   - Dopo otto blocchi consecutivi dello `Stop` la verifica si lascia perdere e il nono `Stop`
     passa, così l'agente non resta in un giro a vuoto; la finestra segnala che la verifica non è
     riuscita.
-  - Le modifiche fuori dal perimetro vengono rifiutate con il motivo; quelle fatte con la shell
-    non sono controllate.
+  - Le modifiche (`Edit` e `Write`) fuori dal perimetro dichiarato nel prompt (es. «solo
+    `src/entity/sql.rs`» o una cartella come `src/entity/`) vengono rifiutate con il motivo.
+    Limite noto: le modifiche fatte con comandi shell non sono controllate dal perimetro.
+  - Il perimetro vale anche con l'invio a più destinazioni e per i prompt in coda (applicato
+    quando il prompt parte); un prompt successivo della finestra senza perimetro azzera quello
+    precedente, e i prompt scritti direttamente nel pane non bloccano e azzerano il perimetro del
+    turno precedente. Chiudendo il pane, la sessione (`/clear` o fine sessione) o Spritzer, i
+    controlli della sessione vengono rimossi.
 - Il resto del contesto registrato viene aggiunto come `additionalContext`, senza bloccare né
   rifiutare. Solo i controlli registrati da un prompt mandato dalla finestra possono bloccare o
-  rifiutare: i prompt scritti direttamente nel pane non li registrano, quindi per loro lo `Stop`
-  non blocca mai.
+  rifiutare: i prompt scritti direttamente nel pane non li registrano, quindi per loro `PreToolUse`
+  sul perimetro e lo `Stop` di verifica non bloccano mai.
 - Con gli hook collegati, quando scrivi nel pane un prompt che contiene un termine confermato
   nell'indice della sessione (anche con articoli diversi o al plurale), Claude Code riceve anche
   il termine con la sua destinazione (file, simbolo, etichetta o tabella) in `additionalContext`; i

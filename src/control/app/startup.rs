@@ -157,6 +157,8 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
         crate::boundary::system::session_facts::init(waker.clone());
         // Indice momentaneo dei termini per l'hook UserPromptSubmit (#172).
         app.prompt.terms.set_glossary_dir(crate::boundary::cli::hook::glossary_dir());
+        // Controlli per sessione dell'hook della finestra del prompt (#161).
+        app.prompt.controls.set_controls_dir(crate::boundary::cli::hook::controls_dir());
         // Controlli dello stato delle integrazioni (categoria «Integrazioni», #31).
         crate::boundary::system::integrations::init(waker.clone());
         browser::set_notify(Box::new(move || waker.wake(Wake::Browser)));

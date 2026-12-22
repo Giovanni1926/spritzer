@@ -207,8 +207,10 @@
 - La verifica e il perimetro dichiarati nel prompt sono usati dall'hook di Spritzer: lo `Stop`
   aspetta che il comando di verifica sia stato eseguito con uscita 0 dopo l'ultima modifica (dopo
   otto blocchi passa e la finestra segnala che la verifica non è riuscita) e `PreToolUse` rifiuta le
-  modifiche fuori dal perimetro, tranne quelle fatte con la shell. I dettagli sono in
-  [agenti.md](agenti.md).
+  modifiche (`Edit` e `Write`) fuori dal perimetro (anche con invio a più destinazioni o dalla
+  coda). Un nuovo prompt dalla finestra senza perimetro o un prompt scritto direttamente nel pane
+  azzera il perimetro precedente; limite noto: le modifiche fatte con comandi shell non sono
+  controllate. I dettagli sono in [agenti.md](agenti.md).
 
 ## Prompt come file e bozze
 
