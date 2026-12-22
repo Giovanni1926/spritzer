@@ -332,6 +332,7 @@ fn note_items(analysis: &ImpactAnalysis, lang: Lang) -> Vec<PromptNote> {
             message: sym.note(lang),
             severity: NoteSeverity::Info,
             action: None,
+            secondary_action: None,
             choices: Vec::new(),
             files: Vec::new(),
         });
@@ -343,6 +344,7 @@ fn note_items(analysis: &ImpactAnalysis, lang: Lang) -> Vec<PromptNote> {
             message: impact::size_note(estimate, lang),
             severity: NoteSeverity::Info,
             action: None,
+            secondary_action: None,
             choices: Vec::new(),
             files: Vec::new(),
         });
@@ -354,6 +356,7 @@ fn note_items(analysis: &ImpactAnalysis, lang: Lang) -> Vec<PromptNote> {
             message: split.note(lang),
             severity: NoteSeverity::Info,
             action: None,
+            secondary_action: None,
             choices: Vec::new(),
             files: Vec::new(),
         });
@@ -375,6 +378,7 @@ mod tests {
             message: String::new(),
             severity: NoteSeverity::Info,
             action: None,
+            secondary_action: None,
             choices: Vec::new(),
             files: files
                 .iter()
