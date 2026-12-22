@@ -9,6 +9,7 @@
 use super::editor::{Editor, TextDrag, clipboard_set};
 use super::prompt_attach::AttachView;
 use super::prompt_card::Card;
+use super::prompt_destination::DestinationPanel;
 use super::prompt_multi::{MultiAction, MultiPanel};
 use super::prompt_queue::{QueueAction, QueuePanel};
 use super::prompt_library::{LibHit, LibraryOp, LibraryView};
@@ -194,6 +195,7 @@ enum Hit {
     SaveFile,
     CloseFile,
     Destination,
+    Bar,
     Transform(usize),
     Note(usize),
     Attachment(usize),
@@ -247,6 +249,8 @@ pub struct PromptView {
     pub(super) queue: QueuePanel,
     /// Più destinazioni: scelta ed esito (#181).
     pub(super) multi: MultiPanel,
+    /// Barra della destinazione sopra «Prima» e «Dopo» (#184).
+    pub(super) bar: DestinationPanel,
     /// Nota scelta con la tastiera (indice in [`PromptAnalysis::notes`]), evidenziata nell'elenco.
     note_cursor: Option<usize>,
     /// Pannello «Libreria» al posto del «Dopo» (#178).
@@ -278,6 +282,7 @@ impl PromptView {
             attach: AttachView::default(),
             queue: QueuePanel::default(),
             multi: MultiPanel::default(),
+            bar: DestinationPanel::default(),
             note_cursor: None,
             library: LibraryView::default(),
             terms: Vec::new(),
@@ -438,7 +443,7 @@ impl PromptView {
                         clipboard_set(&self.analysis.after);
                     }
                 }
-                Hit::Destination => outs.push(PromptOut::ChooseDestination(r.x, r.y + r.h)),
+                Hit::Destination | Hit::Bar => outs.push(PromptOut::ChooseDestination(r.x, r.y + r.h)),
                 Hit::Transform(id) => {
                     let undone = self.analysis.transforms.iter().find(|t| t.id == id).is_some_and(|t| t.undone);
                     if !undone {
@@ -499,7 +504,11 @@ impl PromptView {
             return self.multi.tooltip_at(x, y);
         }
         let Some((hit, r)) = self.hits.iter().rev().find(|(_, r)| r.contains(x, y)) else { return self.note_tip_at(x, y) };
+        if *hit == Hit::Bar {
+            return Some((*r, self.bar.tooltip()));
+        }
         let text = match hit {
+            Hit::Bar => "Scegli la destinazione dell'invio",
             Hit::Send if self.multi.chosen().is_some() => "Invia a ogni destinazione scelta il suo «Dopo»",
             Hit::Send if self.can_send => "Invia il testo «Dopo» al pane di destinazione",
             Hit::Send => "Nessuna destinazione",
@@ -590,6 +599,14 @@ impl PromptView {
         let multi_h = self.multi.height(content.h);
         content.h -= multi_h;
         self.multi.draw(d, t, Rect::new(content.x, content.y + content.h, content.w, multi_h), hover);
+
+        // Barra della destinazione, in cima.
+        let bar_h = self.bar.height(content.h);
+        if let Some(r) = self.bar.draw(d, t, Rect::new(content.x, content.y, content.w, bar_h), hover) {
+            self.hits.push((Hit::Bar, r));
+        }
+        content.y += bar_h;
+        content.h -= bar_h;
 
         // Elenco di note e trasformazioni: compare solo se c'è qualcosa da mostrare.
         let rows = row_count(self.analysis.notes.len(), self.analysis.transforms.len());
@@ -1308,5 +1325,20 @@ mod tests {
     #[test]
     fn transform_row_count_and_undo() {
         assert_eq!(row_count(2, 1), 3);
+    }
+
+    #[test]
+    fn destination_bar_click_and_tooltip() {
+        let mut pv = PromptView::new();
+        pv.bar.set(Some(super::super::BarShown::Destination(vec![
+            (crate::entity::prompt::destination::Field::Agent, "Claude Code".into()),
+            (crate::entity::prompt::destination::Field::Model, "claude-opus-5-5".into()),
+        ])));
+        let bar_rect = Rect::new(0.0, 0.0, 600.0, 24.0);
+        pv.hits.push((Hit::Bar, bar_rect));
+        assert_eq!(pv.click(20.0, 12.0), PromptClick::Handled(vec![PromptOut::ChooseDestination(0.0, 24.0)]));
+        let (tip_rect, tip) = pv.tooltip_at(20.0, 12.0).expect("tooltip della barra");
+        assert_eq!(tip_rect, bar_rect);
+        assert!(tip.contains("Claude Code") && tip.contains("claude-opus-5-5"), "{tip}");
     }
 }

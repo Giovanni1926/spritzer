@@ -78,6 +78,11 @@ impl App {
             self.prompt_analyze_now();
         }
         self.prompt_cache_refresh(true);
+        // Modello, sessione e contesto della barra vengono dagli stessi dati.
+        if self.prompt_destination_bar_sync() {
+            self.invalidate();
+            self.dock_invalidate();
+        }
     }
 
     fn prompt_dest_agent(&self) -> Option<(PaneId, Target)> {

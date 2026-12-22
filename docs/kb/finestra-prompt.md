@@ -5,16 +5,23 @@
 - Si apre dal menu «Strumenti», dal menu dell'intestazione di un pane agente (destinazione quel
   pane) o dalla proposta che compare quando incolli 20 righe o più in un pane agente
   («Apri in Prompt Cleaner» o «Incolla com'è»; la soglia e la proposta si regolano nelle impostazioni,
-  vedi [terminali.md](terminali.md)). Da «Strumenti» la destinazione è l'ultimo pane agente con il
-  focus nella tab corrente, altrimenti nessuna.
+  vedi [terminali.md](terminali.md)). Da «Strumenti» o aprendo un file `.prompt.md` la destinazione
+  è l'ultima scelta a mano nello stesso workspace (se quel pane ha ancora lo stesso agente),
+  altrimenti l'ultimo pane agente con il focus nella tab corrente; se la destinazione ricordata non
+  si riconosce più, la barra chiede di sceglierne una dall'elenco invece di indovinare.
 - Si stacca in una finestra separata («Stacca in una finestra») e si chiude senza inviare tenendo
   il testo, che resta anche come bozza dopo il riavvio.
 - «Apri in Prompt Cleaner» dopo un incolla lungo aggiunge il testo in fondo al «Prima», segnato come
   incollato, senza toccare quello che c'è già.
-- L'intestazione mostra agente, stato, modello, sessione, cartella di lavoro e token di contesto
-  della destinazione; un click apre l'elenco dei pane agente della tab per cambiare destinazione e
-  ricalcola «Dopo», note, cache e costo. Se la destinazione non è più disponibile compare un
-  avviso e la scelta resta disabilitata; l'ultima destinazione scelta si ricorda alla riapertura.
+- La barra in cima alla finestra mostra i campi noti della destinazione: agente, stato, modello
+  (disponibile per Claude Code), sessione, cartella di lavoro e token di contesto (campi assenti e
+  stato a riposo si omettono; in poco spazio si accorcia la cartella e cadono prima i campi meno
+  utili, mentre il tooltip li mostra tutti per intero; sotto una certa altezza la barra si nasconde
+  per lasciare posto al testo). Un click apre l'elenco dei pane agente della tab corrente per
+  cambiare destinazione e ricalcola «Dopo», note, cache e costo; la scelta fatta a mano si ricorda
+  solo in memoria per le finestre aperte dopo nello stesso workspace. Durante la scelta a più
+  destinazioni la barra ne indica il conteggio. Senza pane agente nella tab compare un avviso e la
+  scelta sulla barra resta disabilitata.
 
 ## Prima e Dopo
 
@@ -269,8 +276,8 @@
 
 ## Invio, coda e più destinazioni
 
-- «Invia a ‹agente› ▾» elenca gli agenti della colonna AGENTI con il loro stato; «Incolla senza
-  inviare» e «Copia» fanno il resto. Un testo su più righe arriva come un solo messaggio. Prima di
+- La freccia accanto a «Invia a ‹agente›» (come la barra in cima) elenca i pane agente della tab
+  corrente con il loro stato; «Incolla senza inviare» e «Copia» fanno il resto. Un testo su più righe arriva come un solo messaggio. Prima di
   inviare la destinazione deve essere un pane agente con il bracketed paste attivo (se l'agente è
   uscito il pane è tornato alla shell e la finestra lo spiega) e sullo schermo non deve esserci un
   dialogo (permesso, domanda all'utente, approvazione del piano: si riprova quando si chiude).

@@ -9,11 +9,12 @@
 //! suggerimento di una sessione nuova in `prompt_session_glue.rs`, note dallo storico dei prompt in
 //! `prompt_history_glue.rs`, variabili `{{…}}` in `prompt_vars_glue.rs`, file citati non salvati in
 //! `prompt_unsaved_glue.rs`, libreria dei prompt in `prompt_library_glue.rs`, invio a più destinazioni in
-//! `prompt_multi_glue.rs`.
+//! `prompt_multi_glue.rs`, barra della destinazione in `prompt_destination_glue.rs`.
 
 use super::copy_provenance;
 use super::prompt_attach_glue::{self, PromptAttachState};
 use super::prompt_cost_glue::CostState;
+use super::prompt_destination_glue::DestinationState;
 use super::prompt_draft_glue::DraftState;
 use super::prompt_history_glue::HistoryState;
 use super::prompt_lint_glue::SessionContext;
@@ -102,6 +103,8 @@ pub(super) struct PromptState {
     pub(super) multi: MultiState,
     /// Controllo del file di istruzioni collegato (#158).
     pub(super) instructions: super::prompt_instructions_glue::PromptInstructionsState,
+    /// Destinazione scelta a mano, ricordata fra una finestra e l'altra (#184).
+    pub(super) bar: DestinationState,
 }
 
 /// Esito di [`App::prompt_send_to`].
@@ -138,7 +141,7 @@ impl App {
         };
         let how_pane = matches!(how, PromptOpen::Pane(_));
         let (dest, initial) = match how {
-            PromptOpen::Tools | PromptOpen::File(_) => (self.tools_prompt_destination(), None),
+            PromptOpen::Tools | PromptOpen::File(_) => (self.prompt_opening_destination(), None),
             PromptOpen::Pane(pane) => (Some(pane), None),
             PromptOpen::Text { text, pane } => (pane.or_else(|| self.current_agent_focus()), Some(text)),
         };
@@ -193,7 +196,7 @@ impl App {
         self.open_prompt_window(PromptOpen::Text { text: text.to_string(), pane });
     }
 
-    fn is_agent_pane(&self, id: PaneId) -> bool {
+    pub(super) fn is_agent_pane(&self, id: PaneId) -> bool {
         self.panes.get(&id).is_some_and(|p| p.app().is_some() || p.state.is_some())
     }
 
@@ -204,7 +207,7 @@ impl App {
 
     /// Destinazione dell'apertura dal menu «Strumenti»: l'ultimo pane agente con il focus nella
     /// tab corrente, altrimenti nessuna (I-05.8).
-    fn tools_prompt_destination(&self) -> Option<PaneId> {
+    pub(super) fn tools_prompt_destination(&self) -> Option<PaneId> {
         let current = self.current_agent_focus();
         let last = self
             .prompt
@@ -246,6 +249,8 @@ impl App {
         let label = self.prompt_destination_label();
         let can_send = label.is_some();
         let changed = self.explorer.set_prompt_destination(label, can_send) | self.prompt_queue_sync() | self.prompt_multi_sync();
+        // Dopo la scelta a più destinazioni, che la barra riassume.
+        let changed = changed | self.prompt_destination_bar_sync();
         if changed && invalidate {
             self.invalidate();
             self.dock_invalidate();
@@ -260,47 +265,49 @@ impl App {
         self.prompt_sync_view_inner(false);
     }
 
-    /// Scelta della destinazione dal menu del pulsante `?`.
+    /// Scelta della destinazione dal menu della barra o della freccia accanto a «Invia».
     pub(super) fn choose_prompt_destination(&mut self, id: PaneId) {
         if !self.is_agent_pane(id) {
             return;
         }
+        let was_multi = self.prompt.multi.selecting();
         self.prompt_multi_cancel();
+        let changed = self.prompt.destination != Some(id);
+        self.prompt_destination_remember(id);
+        if !changed && !was_multi {
+            return;
+        }
         let old = self.prompt.destination.map_or(0, |d| d.0);
         self.prompt.destination = Some(id);
         // Con un file collegato la bozza è la copia del file e non segue la destinazione.
-        if self.prompt.file.is_none()
+        if changed
+            && self.prompt.file.is_none()
             && let Some(snap) = self.explorer.prompt_snapshot()
         {
             self.prompt_draft_move(old, &snap.text);
         }
-        // Il contesto delle note dipende dalla destinazione.
-        self.prompt_analyze_now();
+        // Il contesto delle note, «Dopo», cache e costo dipendono dalla destinazione.
+        if changed {
+            self.prompt_analyze_now();
+        }
         self.prompt_sync_view_inner(true);
         self.invalidate();
         self.dock_invalidate();
     }
 
-    /// Apre il menu delle destinazioni (agenti della colonna AGENTI con il loro stato).
+    /// Apre il menu delle destinazioni (pane agente della tab con il loro stato), dalla barra e
+    /// dalla freccia accanto a «Invia».
     fn open_prompt_destination_menu(&mut self, x: f32, y: f32) {
-        let entries = self.sidebar_entries();
         let mut panes = Vec::new();
         let mut items: Vec<MenuItem> = Vec::new();
-        for (_, id) in entries {
-            let Some(p) = self.panes.get(&id) else { continue };
-            if p.app().is_none() && p.state.is_none() {
-                continue;
-            }
-            let name = self.pane_name(id);
-            let label = match p.state.as_deref() {
-                Some(s) if !s.is_empty() => format!("{name} - {s}"),
-                _ => name,
-            };
-            panes.push(id);
+        for d in self.prompt_destinations() {
+            let name = self.pane_name(d.pane);
+            let label = super::prompt_destination_glue::destination_menu_label(&name, &d);
+            panes.push(d.pane);
             items.push(MenuItem::new(panes.len() as u32, &label));
         }
         if items.is_empty() {
-            items.push(MenuItem::new(1, "Nessun agente in questa tab").disabled());
+            items.push(MenuItem::new(1, tr("Nessun agente in questa tab")).disabled());
         }
         if self.prompt_multi_available() {
             items.push(MenuItem::new(MULTI_MENU_ID, tr("Più destinazioni…")));
@@ -314,9 +321,14 @@ impl App {
         self.prompt_note_focus();
         self.prompt_note_file();
         if let Some(id) = self.prompt.destination
-            && !self.panes.contains_key(&id)
+            && (!self.panes.contains_key(&id)
+                || !self.tabs.get(self.active).is_some_and(|t| t.contains(id))
+                || !self.is_agent_pane(id))
         {
             self.prompt.destination = None;
+            if self.explorer.prompt_snapshot().is_some() {
+                self.prompt_analyze_now();
+            }
         }
         self.prompt_sync_view_inner(true);
         for out in self.explorer.take_prompt_out() {

@@ -42,6 +42,11 @@ impl MultiState {
     pub(super) fn selecting(&self) -> bool {
         self.selection.is_multi()
     }
+
+    /// Quante destinazioni sono spuntate, mentre se ne scelgono più d'una.
+    pub(super) fn chosen_count(&self) -> Option<usize> {
+        self.selecting().then(|| self.selection.selected().len())
+    }
 }
 
 /// Elenco aggiornato: i candidati noti tengono il posto (quelli spariti risultano usciti, così
