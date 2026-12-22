@@ -64,8 +64,8 @@ se manca (es. feature create prima), assegnala tu in base a Dove e Come con
 
 | Difficoltà | OpenCode | Claude Code |
 |---|---|---|
-| easy, medium | `feature-impl-flash` — DeepSeek V4.1 Flash gratuito di OpenCode, low reasoning (`opencode/deepseek-v4.1-flash-free#low`) | `feature-impl-sonnet` — Claude Sonnet (`sonnet`) |
-| hard | `feature-impl-flash-max` — DeepSeek V4.1 Flash gratuito di OpenCode, max reasoning (`opencode/deepseek-v4.1-flash-free#max`) | `feature-impl-opus` — Claude Opus (`opus`) |
+| easy, medium | `feature-impl-flash` — DeepSeek V4.1 Flash di OpenCode Go, low reasoning (`opencode-go/deepseek-v4.1-flash#low`) | `feature-impl-sonnet` — Claude Sonnet (`sonnet`) |
+| hard | `feature-impl-flash-max` — DeepSeek V4.1 Flash di OpenCode Go, max reasoning (`opencode-go/deepseek-v4.1-flash#max`) | `feature-impl-opus` — Claude Opus (`opus`) |
 | very hard | `feature-impl-opus` — Claude Opus (`claude-agent/opus`) | `feature-impl-opus` — Claude Opus (`opus`) |
 
 Le definizioni dei subagenti stanno nella configurazione di ciascuno strumento:
