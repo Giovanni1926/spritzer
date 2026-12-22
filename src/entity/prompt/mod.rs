@@ -33,6 +33,7 @@ pub mod resolve;
 pub mod risk;
 pub mod secret;
 pub mod segment;
+pub mod send;
 pub mod session;
 pub mod snippets;
 pub mod spell;

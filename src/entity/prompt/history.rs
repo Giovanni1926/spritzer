@@ -1,8 +1,8 @@
-//! Percorsi citati nel prompt che non esistono pi├╣: nome nuovo o commit di cancellazione.
+//! Percorsi citati nel prompt che non esistono più: nome nuovo o commit di cancellazione.
 //!
-//! La parte git sta nel Boundary (`src/boundary/system/git.rs`): [`HistoryEntry`] ├¿ la voce
-//! che arriva dalla cronologia, dalla pi├╣ recente. Qui si cerca il percorso sparito e si
-//! compone la nota; senza voci (o senza git) non c'├¿ nota e resta quella di file non trovato.
+//! La parte git sta nel Boundary (`src/boundary/system/git.rs`): [`HistoryEntry`] è la voce
+//! che arriva dalla cronologia, dalla più recente. Qui si cerca il percorso sparito e si
+//! compone la nota; senza voci (o senza git) non c'è nota e resta quella di file non trovato.
 
 use crate::entity::i18n;
 
@@ -17,7 +17,7 @@ pub struct HistoryEntry {
     pub commit: String,
 }
 
-/// Destino di un percorso che non esiste pi├╣.
+/// Destino di un percorso che non esiste più.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fate {
     /// Rinominato in `to` nel commit `commit`.
@@ -31,10 +31,10 @@ impl Fate {
     pub fn note(&self, from: &str) -> String {
         match self {
             Fate::Renamed { to, commit } => {
-                i18n::fill("┬½{}┬╗ non esiste pi├╣: rinominato in ┬½{}┬╗ nel commit {}.", &[from, to, commit])
+                i18n::fill("«{}» non esiste più: rinominato in «{}» nel commit {}.", &[from, to, commit])
             }
             Fate::Deleted { commit } => {
-                i18n::fill("┬½{}┬╗ non esiste pi├╣: cancellato nel commit {}.", &[from, commit])
+                i18n::fill("«{}» non esiste più: cancellato nel commit {}.", &[from, commit])
             }
         }
     }
@@ -47,7 +47,7 @@ fn norm(p: &str) -> String {
     p.trim_end_matches('/').to_lowercase()
 }
 
-/// Destino del percorso `path` fra le voci della cronologia (dalla pi├╣ recente).
+/// Destino del percorso `path` fra le voci della cronologia (dalla più recente).
 /// La prima voce che lo nomina come percorso di partenza vince.
 pub fn fate_of(path: &str, entries: &[HistoryEntry]) -> Option<Fate> {
     let want = norm(path);
@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn paths_are_compared_normalized_and_newest_wins() {
-        // Lo stesso nome pu├▓ essere stato rinominato, ricreato e rinominato di nuovo.
+        // Lo stesso nome può essere stato rinominato, ricreato e rinominato di nuovo.
         let entries = [
             renamed("src/a.rs", "src/c.rs", "2222222"),
             renamed("src/a.rs", "src/b.rs", "1111111"),
@@ -143,7 +143,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub const WINNOW_K: usize = 5;
 /// Finestre consecutive fra cui si sceglie l'impronta minima.
 pub const WINNOW_W: usize = 4;
-/// Numero minimo di prompt distinti perch├® un passaggio diventi una nota.
+/// Numero minimo di prompt distinti perché un passaggio diventi una nota.
 pub const MIN_REPEAT_PROMPTS: usize = 3;
 /// Soglia minima di casi di correzione/interruzione per usare le etichette.
 pub const MIN_CORRECTION_CASES: usize = 30;
@@ -162,7 +162,7 @@ pub enum CorrectionLabel {
 /// Un prompt scritto a mano come lo vede lo storico.
 ///
 /// `text` non viene mai serializzato: si rilegge dal transcript quando una nota lo mostra.
-/// Se il transcript ├¿ stato cancellato `text` resta `None` ma le impronte bastano ancora a
+/// Se il transcript è stato cancellato `text` resta `None` ma le impronte bastano ancora a
 /// riconoscere il passaggio ripetuto.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PromptRecord {
@@ -201,7 +201,7 @@ pub struct RepeatedPassage {
     pub prompts: usize,
     /// Sessioni dei prompt che lo contengono.
     pub sessions: Vec<String>,
-    /// Sessioni di cui il transcript non ├¿ pi├╣ disponibile (testo non mostrato).
+    /// Sessioni di cui il transcript non è più disponibile (testo non mostrato).
     pub missing_sessions: Vec<String>,
     /// Testo letto dal transcript, se almeno uno dei transcript lo contiene ancora.
     pub text: Option<String>,
@@ -227,7 +227,7 @@ pub struct ModelRatio {
     pub chars_per_token: f64,
 }
 
-/// Una coppia parola/file che compare insieme in pi├╣ prompt.
+/// Una coppia parola/file che compare insieme in più prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cooccurrence {
     pub word: String,
@@ -243,7 +243,7 @@ pub struct CorrectionStats {
     pub interruptions: usize,
 }
 
-/// Tutto quello che lo storico pu├▓ dire sui prompt di un workspace.
+/// Tutto quello che lo storico può dire sui prompt di un workspace.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HistoryReport {
     pub total_prompts: usize,
@@ -444,7 +444,7 @@ pub fn is_correction(text: &str) -> bool {
         "no.",
         "no\n",
         "non ",
-        "non ├¿",
+        "non è",
         "non va",
         "non funziona",
         "non mi",
@@ -523,8 +523,8 @@ const STOPWORDS: &[&str] = &[
     "sulla", "sulle", "sui", "sugli", "nel", "nella", "nelle", "nei", "negli", "nello", "gli",
     "una", "uno", "un'", "sono", "come", "anche", "questo", "questa", "questi", "queste", "quello",
     "quella", "quelli", "quelle", "tutto", "tutti", "tutte", "dopo", "prima", "senza", "molto",
-    "poco", "pi├╣", "meno", "gi├á", "ancora", "quando", "dove", "cosa", "chi", "cui", "non", "ma",
-    "poi", "cos├¼", "essere", "avere", "fare", "dire", "andare", "vedere", "the", "and", "for",
+    "poco", "più", "meno", "già", "ancora", "quando", "dove", "cosa", "chi", "cui", "non", "ma",
+    "poi", "così", "essere", "avere", "fare", "dire", "andare", "vedere", "the", "and", "for",
     "with", "that", "this", "these", "those", "from", "into", "your", "you", "are", "was", "were",
     "have", "has", "had", "not", "but", "can", "will", "all", "any", "one", "two", "use", "using",
     "please", "make", "sure",

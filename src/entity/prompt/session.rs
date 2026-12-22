@@ -62,7 +62,7 @@ pub struct Compaction {
     pub after_tokens: Option<u64>,
 }
 
-/// Cosa la sessione di destinazione ha gi├á letto e modificato, con il contesto e l'ora
+/// Cosa la sessione di destinazione ha già letto e modificato, con il contesto e l'ora
 /// dell'ultima risposta.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionFacts {
@@ -169,7 +169,7 @@ pub struct ShellRead {
 }
 
 /// Riconosce le letture di file in una riga di comando di shell (`sed -n 'a,bp'`, `cat`,
-/// `Get-Content`, `head`, anche in pi├╣ comandi separati da `;`, `&&`, `||` o `|`). Funzione
+/// `Get-Content`, `head`, anche in più comandi separati da `;`, `&&`, `||` o `|`). Funzione
 /// pura: non esegue niente e non tocca il disco.
 pub fn shell_reads(command: &str) -> Vec<ShellRead> {
     let mut out = Vec::new();
@@ -332,7 +332,7 @@ fn tokenize(s: &str) -> Vec<String> {
     out
 }
 
-/// Token di redirezione (`>`, `2>/dev/null`, `>>file`, ...): non ├¿ un file letto.
+/// Token di redirezione (`>`, `2>/dev/null`, `>>file`, ...): non è un file letto.
 fn skip_redirect(args: &[String], i: &mut usize) -> bool {
     let t = &args[*i];
     let bare = matches!(t.as_str(), ">" | ">>" | "<" | "2>" | "2>>" | "&>" | "&>>" | "1>" | "1>>");
@@ -696,18 +696,18 @@ mod tests {
 pub mod new_session {
 //! Regola pura del suggerimento di una sessione nuova (I-09).
 //!
-//! Se il prompt porta a file che la sessione di destinazione non ha letto n├¿ modificato e il
+//! Se il prompt porta a file che la sessione di destinazione non ha letto nè modificato e il
 //! contesto supera la soglia, conviene ripartire da una sessione nuova: la finestra mostra una
 //! nota con il comando dell'agente, ma Spritzer non scrive niente nel pane.
 //!
-//! - Nessuna nota se il prompt non porta a nessun file (non si pu├▓ dire che il compito sia
+//! - Nessuna nota se il prompt non porta a nessun file (non si può dire che il compito sia
 //!   scollegato).
-//! - Nessuna nota se c'├¿ sovrapposizione fra i file del prompt e quelli della sessione.
-//! - La soglia predefinita ├¿ [`DEFAULT_NEW_SESSION_TOKENS`] (100.000 token), modificabile in
+//! - Nessuna nota se c'è sovrapposizione fra i file del prompt e quelli della sessione.
+//! - La soglia predefinita è [`DEFAULT_NEW_SESSION_TOKENS`] (100.000 token), modificabile in
 //!   `config.toml` (`prompt_new_session_tokens`).
 //! - I percorsi si confrontano ignorando separatori `/` e `\`, il `./` iniziale e le maiuscole.
 //! - Comandi verificati: `/clear` in Claude Code, `/new` in Codex, opencode e GitHub Copilot CLI
-//!   (documentazione ufficiale della CLI: ┬½starting a new session with `/new`┬╗).
+//!   (documentazione ufficiale della CLI: «starting a new session with `/new`»).
 
 use std::collections::HashSet;
 
@@ -717,7 +717,7 @@ use crate::entity::i18n::{self, Lang};
 /// Soglia predefinita del contesto, in token, oltre la quale si suggerisce una sessione nuova.
 pub const DEFAULT_NEW_SESSION_TOKENS: u64 = 100_000;
 
-/// Testo della nota (italiano: chiave del dizionario di `i18n`). `{}` ├¿ il comando.
+/// Testo della nota (italiano: chiave del dizionario di `i18n`). `{}` è il comando.
 pub const NEW_SESSION_NOTE: &str = "Il prompt non tocca i file di questa sessione e il contesto è grande: conviene una sessione nuova. Scrivi `{}` nel pane (Spritzer non scrive niente) e poi invia il prompt.";
 
 /// Suggerimento pronto da mostrare nella finestra: comando da dare all'agente e testo localizzato.
@@ -725,7 +725,7 @@ pub const NEW_SESSION_NOTE: &str = "Il prompt non tocca i file di questa session
 pub struct NewSessionNote {
     /// Comando dell'agente (es. `/clear` o `/new`).
     pub command: &'static str,
-    /// Testo della nota nella lingua richiesta, comando gi├á inserito.
+    /// Testo della nota nella lingua richiesta, comando già inserito.
     pub text: String,
 }
 
@@ -746,7 +746,7 @@ where
     paths.into_iter().map(|p| normalize_path(p.as_ref())).filter(|p| !p.is_empty()).collect()
 }
 
-/// Vero se almeno un file del prompt ├¿ fra i file letti o modificati dalla sessione.
+/// Vero se almeno un file del prompt è fra i file letti o modificati dalla sessione.
 pub fn shares_files<P: AsRef<str>, S: AsRef<str>>(prompt_files: &[P], session_files: &[S]) -> bool {
     let session = normalized_set(session_files.iter());
     if session.is_empty() {
@@ -756,7 +756,7 @@ pub fn shares_files<P: AsRef<str>, S: AsRef<str>>(prompt_files: &[P], session_fi
 }
 
 /// Comando che apre una sessione nuova nell'agente di destinazione.
-/// `None` se il bersaglio non ├¿ un singolo agente (`Target::All`).
+/// `None` se il bersaglio non è un singolo agente (`Target::All`).
 pub fn new_session_command(agent: Target) -> Option<&'static str> {
     match agent {
         Target::Claude => Some("/clear"),
@@ -767,7 +767,7 @@ pub fn new_session_command(agent: Target) -> Option<&'static str> {
 
 /// Regola pura in una lingua esplicita.
 ///
-/// Restituisce la nota se il prompt porta ad almeno un file, nessuno di quei file ├¿ toccato
+/// Restituisce la nota se il prompt porta ad almeno un file, nessuno di quei file è toccato
 /// dalla sessione, il contesto supera la soglia e l'agente ha un comando per la sessione nuova.
 pub fn note_for_lang<P: AsRef<str>, S: AsRef<str>>(
     lang: Lang,
@@ -926,7 +926,7 @@ mod tests {
                 Target::Claude,
             )
         };
-        // 100.000 esatti non supera la soglia; 100.001 s├¼.
+        // 100.000 esatti non supera la soglia; 100.001 sì.
         assert!(at(100_000, DEFAULT_NEW_SESSION_TOKENS).is_none());
         assert!(at(100_001, DEFAULT_NEW_SESSION_TOKENS).is_some());
         // Soglia presa dalla configurazione.

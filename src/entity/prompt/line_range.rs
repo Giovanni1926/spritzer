@@ -1,8 +1,8 @@
 //! Intervalli di righe dei riferimenti (caso I-16): un simbolo o una sezione Markdown citati
-//! diventano `file:inizio-fine`, cos├¼ l'agente legge solo quel pezzo.
+//! diventano `file:inizio-fine`, così l'agente legge solo quel pezzo.
 //!
 //! Tutte le funzioni sono pure: ricevono il testo del file (e la riga della definizione, come la
-//! d├á l'indice, o il titolo della sezione) e restituiscono righe 1-based, estremi inclusi, come
+//! dà l'indice, o il titolo della sezione) e restituiscono righe 1-based, estremi inclusi, come
 //! le mostra l'editor.
 
 use crate::entity::text::markdown::{self, Block, Node};
@@ -32,11 +32,11 @@ pub fn pointer(path: &str, range: LineRange) -> String {
 }
 
 /// Intervallo di un simbolo: dal suo commento di documentazione alla fine della definizione.
-/// `def_line` ├¿ la riga 0-based della definizione (come `Def::line` dell'indice).
+/// `def_line` è la riga 0-based della definizione (come `Def::line` dell'indice).
 ///
 /// La fine si trova contando le parentesi graffe dalla riga della definizione (un'istruzione
-/// senza corpo termina al `;`); se non c'├¿ un corpo a graffe (es. Python) si va fino all'ultima
-/// riga rientrata, quindi all'ultima riga del file se il simbolo ├¿ l'ultimo.
+/// senza corpo termina al `;`); se non c'è un corpo a graffe (es. Python) si va fino all'ultima
+/// riga rientrata, quindi all'ultima riga del file se il simbolo è l'ultimo.
 pub fn symbol_range(src: &str, def_line: usize) -> Option<LineRange> {
     let lines: Vec<&str> = src.lines().map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
     if def_line >= lines.len() {
@@ -50,7 +50,7 @@ pub fn symbol_range(src: &str, def_line: usize) -> Option<LineRange> {
     })
 }
 
-/// Come [`symbol_range`], ma gi├á formattato in `path:inizio-fine`.
+/// Come [`symbol_range`], ma già formattato in `path:inizio-fine`.
 pub fn symbol_pointer(path: &str, src: &str, def_line: usize) -> Option<String> {
     symbol_range(src, def_line).map(|r| pointer(path, r))
 }
@@ -198,7 +198,7 @@ fn definition_end(lines: &[&str], def_line: usize) -> usize {
         }
     }
 
-    // Senza corpo a graffe n├® `;` (Python, Ruby...): finisce prima della riga successiva con
+    // Senza corpo a graffe né `;` (Python, Ruby...): finisce prima della riga successiva con
     // rientro uguale o minore, altrimenti all'ultima riga del file.
     let base = indent(lines[def_line]);
     let mut end = lines.len() - 1;
@@ -217,7 +217,7 @@ fn definition_end(lines: &[&str], def_line: usize) -> usize {
     end
 }
 
-/// Fine di un letterale fra apici singoli a partire da `k` (indice del primo `'`), se lo ├¿:
+/// Fine di un letterale fra apici singoli a partire da `k` (indice del primo `'`), se lo è:
 /// carattere (`'x'`, `'\n'`) o stringa breve fra apici; `None` per le lifetime Rust (`'a`).
 fn single_quoted_end(chars: &[char], k: usize) -> Option<usize> {
     let after = *chars.get(k + 1)?;
@@ -260,7 +260,7 @@ struct Heading {
 }
 
 /// Intervallo di una sezione Markdown: dal titolo alla riga prima del titolo successivo di
-/// livello uguale o superiore (all'ultima riga del file se non ce n'├¿). `heading` pu├▓ essere
+/// livello uguale o superiore (all'ultima riga del file se non ce n'è). `heading` può essere
 /// il testo del titolo o la sua ancora (`#come-qui`), senza distinzione di maiuscole.
 pub fn markdown_section_range(src: &str, heading: &str) -> Option<LineRange> {
     let mut headings = Vec::new();
@@ -283,7 +283,7 @@ pub fn markdown_section_range(src: &str, heading: &str) -> Option<LineRange> {
     Some(LineRange { start, end: end.max(start) })
 }
 
-/// Come [`markdown_section_range`], ma gi├á formattato in `path:inizio-fine`.
+/// Come [`markdown_section_range`], ma già formattato in `path:inizio-fine`.
 pub fn markdown_section_pointer(path: &str, src: &str, heading: &str) -> Option<String> {
     markdown_section_range(src, heading).map(|r| pointer(path, r))
 }

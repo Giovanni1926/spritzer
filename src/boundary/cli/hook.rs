@@ -2,7 +2,7 @@
 //! aspetta una tua risposta (stato `blocked`), lavora o ha finito, senza OSC 7501.
 //!
 //! Claude Code esegue i comandi hook come processi figli e passa su stdin un JSON con
-//! `hook_event_name` (pi├╣ `notification_type`, `tool_name`, ...). Fonte:
+//! `hook_event_name` (più `notification_type`, `tool_name`, ...). Fonte:
 //! <https://code.claude.com/docs/en/hooks> (consultata il 2026-12-11). Lo stdout di un hook non
 //! arriva al terminale, quindi serve un canale verso la finestra:
 //! - spritzer mette nell'ambiente di ogni pane `SPRITZER_HWND` (la finestra) e `SPRITZER_PANE`
@@ -15,6 +15,10 @@
 //! handle standard e, se Claude Code lo avvia con `windowsHide`, senza console; l'eventuale
 //! sequenza si mescolerebbe comunque con il ridisegno di Ink.
 //!
+//! `PreToolUse` su `Bash` aggiunge un avviso non bloccante (`additionalContext`) quando il
+//! comando è `cargo build`/`cargo run` e l'eseguibile di destinazione è aperto: la build
+//! fallirebbe con «Accesso negato» (os error 5).
+//!
 //! Su `UserPromptSubmit` l'hook fa anche da ponte per l'indice momentaneo dei termini
 //! (#172): se il prompt cita termini confermati nel file della sessione
 //! (`%LOCALAPPDATA%\spritzer\glossary\<session_id>.json`), stampa su stdout il JSON con
@@ -23,7 +27,7 @@
 //! Senza spritzer (variabili assenti, finestra chiusa) il comando legge stdin, non stampa
 //! nulla ed esce con 0: Claude Code non se ne accorge.
 //!
-//! Il collegamento ├¿ esplicito (riga "Collega Claude Code (hook)" nelle impostazioni), come
+//! Il collegamento è esplicito (riga "Collega Claude Code (hook)" nelle impostazioni), come
 //! per la statusLine: backup di `settings.json`, voci aggiunte accanto a quelle dell'utente e
 //! tolte allo scollegamento senza toccare il resto.
 //!
@@ -32,7 +36,7 @@
 //! e risponde con il JSON di Claude Code. Campi: `session_id`, `window` (controlli registrati da
 //! un prompt mandato dalla finestra: solo questi possono bloccare o rifiutare), `verify` (comando
 //! da verificare allo `Stop`), `scope` (file consentiti per Edit/Write) e `context` (voci
-//! `{event, tool, text}`, testo o mappa eventoÔåÆtesto). Senza file, con il file di un'altra
+//! `{event, tool, text}`, testo o mappa evento→testo). Senza file, con il file di un'altra
 //! sessione o con un file rovinato l'hook fa come prima (nessuno stdout, codice 0); l'errore del
 //! file rovinato va in `%LOCALAPPDATA%\spritzer\hook.log`. Il transcript si legge dalla coda
 //! (ultimi 4 MB) per restare sotto il timeout di 10 s.
@@ -54,7 +58,7 @@ pub const SUBCOMMAND: &str = "hook";
 pub const ENV_HWND: &str = "SPRITZER_HWND";
 pub const ENV_PANE: &str = "SPRITZER_PANE";
 /// Oltre questa dimensione lo stdin del hook si scarta (i JSON degli hook sono piccoli, ma
-/// `tool_input` pu├▓ contenere un file intero).
+/// `tool_input` può contenere un file intero).
 const MAX_STDIN: u64 = 4 << 20;
 
 /// Eventi collegati e loro `matcher` (`None` = tutti, o evento senza matcher): la tabella
@@ -464,8 +468,8 @@ fn resolve_product(build: &BuildCommand, cwd: &Path, env_target: Option<&str>) -
     Some(target_dir.join(profile).join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
 }
 
-/// Testo di avviso se il comando `Bash` ├¿ una build Rust e l'eseguibile di destinazione ├¿
-/// aperto. `None` se non c'├¿ nulla da segnalare.
+/// Testo di avviso se il comando `Bash` è una build Rust e l'eseguibile di destinazione è
+/// aperto. `None` se non c'è nulla da segnalare.
 pub fn build_context(v: &Value) -> Option<String> {
     let env_target = std::env::var("CARGO_TARGET_DIR").ok();
     build_context_with(v, env_target.as_deref(), &os::is_file_locked)
@@ -486,7 +490,7 @@ fn build_context_with(v: &Value, env_target: Option<&str>, locked: &dyn Fn(&Path
         return None;
     }
     Some(format!(
-        "L'eseguibile {} ├¿ aperto (in esecuzione): la build fallir├á con ┬½Accesso negato┬╗ (os error 5). Chiudilo prima di compilare.",
+        "L'eseguibile {} è aperto (in esecuzione): la build fallirà con «Accesso negato» (os error 5). Chiudilo prima di compilare.",
         exe.display()
     ))
 }
@@ -500,6 +504,7 @@ fn build_context_output(context: &str) -> String {
     })
     .to_string()
 }
+
 // ---------- controlli della finestra per sessione ----------
 
 /// Quanti byte dalla coda del transcript si leggono al massimo: l'hook ha un timeout di 10 s e
@@ -636,7 +641,7 @@ fn push_context(v: &Value, inherited_event: Option<&str>, out: &mut Vec<ContextE
                     out.push(ContextEntry { event: e, tool: tool.clone(), text: text.to_string() });
                 }
             } else {
-                // Mappa evento ÔåÆ testo.
+                // Mappa evento → testo.
                 for (k, x) in o {
                     push_context(x, Some(k), out);
                 }
@@ -648,8 +653,8 @@ fn push_context(v: &Value, inherited_event: Option<&str>, out: &mut Vec<ContextE
 
 impl PromptControls {
     pub fn parse(text: &str) -> Result<Self, String> {
-        let v: Value = serde_json::from_str(text).map_err(|e| format!("non ├¿ JSON: {e}"))?;
-        let Some(obj) = v.as_object() else { return Err("il file non ├¿ un oggetto JSON".into()) };
+        let v: Value = serde_json::from_str(text).map_err(|e| format!("non è JSON: {e}"))?;
+        let Some(obj) = v.as_object() else { return Err("il file non è un oggetto JSON".into()) };
         let session_id = obj
             .get("session_id")
             .or_else(|| obj.get("session"))
@@ -783,7 +788,7 @@ fn path_in_scope(cwd: &str, path: &str, scope: &[String]) -> bool {
     })
 }
 
-/// Legge gli ultimi `max` byte di un file; se parte a met├á riga scarta la riga parziale.
+/// Legge gli ultimi `max` byte di un file; se parte a metà riga scarta la riga parziale.
 fn read_tail(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
     let mut f = std::fs::File::open(path)?;
     let len = f.metadata()?.len();
@@ -854,20 +859,20 @@ fn check_transcript(data: &[u8], verify: &str) -> Result<(), String> {
     let attempt = t.bash.iter().rev().find(|(idx, _, cmd)| *idx >= after && command_matches(cmd, verify));
     let Some((_, id, _)) = attempt else {
         return Err(format!(
-            "La verifica ┬½{verify}┬╗ non ├¿ stata eseguita dopo l'ultima modifica: eseguila e aspetta che passi prima di fermarti."
+            "La verifica «{verify}» non è stata eseguita dopo l'ultima modifica: eseguila e aspetta che passi prima di fermarti."
         ));
     };
     let Some((ok, code)) = t.results.get(id) else {
         return Err(format!(
-            "La verifica ┬½{verify}┬╗ non ├¿ stata eseguita dopo l'ultima modifica (nessun esito): eseguila e aspetta che passi prima di fermarti."
+            "La verifica «{verify}» non è stata eseguita dopo l'ultima modifica (nessun esito): eseguila e aspetta che passi prima di fermarti."
         ));
     };
     if *ok {
         Ok(())
     } else if let Some(n) = code {
-        Err(format!("La verifica ┬½{verify}┬╗ ├¿ uscita con codice {n}: correggi e rieseguila prima di fermarti."))
+        Err(format!("La verifica «{verify}» è uscita con codice {n}: correggi e rieseguila prima di fermarti."))
     } else {
-        Err(format!("La verifica ┬½{verify}┬╗ non ├¿ passata: correggi e rieseguila prima di fermarti."))
+        Err(format!("La verifica «{verify}» non è passata: correggi e rieseguila prima di fermarti."))
     }
 }
 
@@ -875,11 +880,11 @@ fn verify_stop(v: &Value, verify: &str) -> Result<(), String> {
     let path = v["transcript_path"].as_str().unwrap_or_default().trim();
     if path.is_empty() {
         return Err(format!(
-            "La verifica ┬½{verify}┬╗ non ├¿ stata eseguita dopo l'ultima modifica (transcript mancante)."
+            "La verifica «{verify}» non è stata eseguita dopo l'ultima modifica (transcript mancante)."
         ));
     }
     let data = read_tail(Path::new(path), TRANSCRIPT_TAIL).map_err(|e| {
-        format!("La verifica ┬½{verify}┬╗ non ├¿ stata eseguita dopo l'ultima modifica (transcript non leggibile: {e}).")
+        format!("La verifica «{verify}» non è stata eseguita dopo l'ultima modifica (transcript non leggibile: {e}).")
     })?;
     check_transcript(&data, verify)
 }
@@ -943,7 +948,7 @@ fn response_with(event: &str, v: &Value, controls_path: &Path, log: &dyn Fn(&str
             let cwd = v["cwd"].as_str().unwrap_or_default();
             if !path_in_scope(cwd, path, &controls.scope) {
                 let reason = format!(
-                    "Modifica fuori dal perimetro dichiarato nel prompt: {path} non ├¿ fra i file consentiti ({}).",
+                    "Modifica fuori dal perimetro dichiarato nel prompt: {path} non è fra i file consentiti ({}).",
                     controls.scope.join(", ")
                 );
                 let mut out = json!({
@@ -971,7 +976,7 @@ fn response_with(event: &str, v: &Value, controls_path: &Path, log: &dyn Fn(&str
     }).to_string())
 }
 
-/// Risposta JSON da stampare su stdout per l'evento, se c'├¿; `None` = nessun output (come oggi).
+/// Risposta JSON da stampare su stdout per l'evento, se c'è; `None` = nessun output (come oggi).
 pub fn respond(event: &str, v: &Value) -> Option<String> {
     let session = v["session_id"].as_str().unwrap_or_default().trim();
     if session.is_empty() {
@@ -1031,7 +1036,7 @@ fn strip_bridge(v: &mut Value) -> bool {
 pub fn link(path: &Path, command: &str) -> Result<(), String> {
     let mut v = read_settings(path)?;
     if !v["hooks"].is_null() && !v["hooks"].is_object() {
-        return Err(crate::entity::i18n::tr("settings.json: \"hooks\" non ├¿ un oggetto").into());
+        return Err(crate::entity::i18n::tr("settings.json: \"hooks\" non è un oggetto").into());
     }
     backup(path).map_err(|e| crate::entity::i18n::fill("backup di settings.json: {}", &[&e.to_string()]))?;
     strip_bridge(&mut v);
@@ -1068,11 +1073,11 @@ pub fn unlink(path: &Path) -> Result<(), String> {
 
 // ---------- riga delle impostazioni ----------
 
-/// Tempo entro cui va ripetuto ÔåÉ/ÔåÆ per confermare.
+/// Tempo entro cui va ripetuto ←/→ per confermare.
 const CONFIRM: Duration = Duration::from_secs(8);
 
 pub fn row_value(pending: Option<Instant>) -> String {
-    let Some(path) = claude_settings_path() else { return "ÔÇö".into() };
+    let Some(path) = claude_settings_path() else { return "—".into() };
     let armed = pending.is_some_and(|t| t.elapsed() < CONFIRM);
     match (link_state(&path), armed) {
         (LinkState::Linked, true) => "Premi di nuovo per scollegare".into(),
@@ -1083,13 +1088,13 @@ pub fn row_value(pending: Option<Instant>) -> String {
     }
 }
 
-/// ÔåÉ/ÔåÆ sulla riga: il primo tocco arma la conferma, il secondo collega o scollega.
+/// ←/→ sulla riga: il primo tocco arma la conferma, il secondo collega o scollega.
 /// Restituisce il messaggio per la barra di stato.
 pub fn toggle(pending: &mut Option<Instant>) -> String {
     let Some(path) = claude_settings_path() else { return "USERPROFILE non impostato".into() };
     if !pending.is_some_and(|t| t.elapsed() < CONFIRM) {
         *pending = Some(Instant::now());
-        return crate::entity::i18n::fill("Premi di nuovo ÔåÉ/ÔåÆ per confermare la modifica di {}", &[&path.display().to_string()]);
+        return crate::entity::i18n::fill("Premi di nuovo ←/→ per confermare la modifica di {}", &[&path.display().to_string()]);
     }
     *pending = None;
     match link_state(&path) {
@@ -1201,6 +1206,122 @@ mod tests {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(v, serde_json::from_str::<Value>(original).unwrap());
         assert_eq!(link_state(&p), LinkState::NotLinked);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn cargo_build_command_detection() {
+        assert!(parse_cargo_build("cargo build").is_some());
+        assert!(parse_cargo_build("cargo run").is_some());
+        assert!(parse_cargo_build("cd sub && cargo +nightly build --release").is_some_and(|b| b.release));
+        assert!(parse_cargo_build("FOO=1 cargo build -r --bin other").is_some_and(|b| b.release && b.bin.as_deref() == Some("other")));
+        assert!(parse_cargo_build("cargo build --manifest-path \"a b/Cargo.toml\" --target-dir out").is_some());
+        assert!(parse_cargo_build("cargo check").is_none());
+        assert!(parse_cargo_build("cargo test").is_none());
+        assert!(parse_cargo_build("cargo clippy --all-targets").is_none());
+        assert!(parse_cargo_build("echo cargo build").is_none());
+        assert!(parse_cargo_build("cargo --version").is_none());
+    }
+
+    #[test]
+    fn build_product_path_resolution() {
+        let d = tmp_dir("buildpath");
+        std::fs::write(d.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let parse = |c: &str| parse_cargo_build(c).unwrap();
+        let p = resolve_product(&parse("cargo build"), &d, None).unwrap();
+        assert_eq!(p, d.join("target").join("debug").join(format!("demo{suffix}")));
+        let p = resolve_product(&parse("cargo run --release"), &d, None).unwrap();
+        assert_eq!(p, d.join("target").join("release").join(format!("demo{suffix}")));
+        let p = resolve_product(&parse("cargo build"), &d, Some("out")).unwrap();
+        assert_eq!(p, d.join("out").join("debug").join(format!("demo{suffix}")));
+        let p = resolve_product(&parse("cargo build --bin tool"), &d, Some("C:/tmp/t")).unwrap();
+        assert_eq!(p, PathBuf::from("C:/tmp/t").join("debug").join(format!("tool{suffix}")));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn build_context_only_for_locked_target() {
+        let d = tmp_dir("buildctx");
+        std::fs::write(d.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
+        let exe = d.join("target").join("debug").join(format!("demo{}", std::env::consts::EXE_SUFFIX));
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"x").unwrap();
+        let v = json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "cwd": d,
+            "tool_input": { "command": "cargo build" }
+        });
+        let none = |_: &Path| false;
+        assert_eq!(build_context_with(&v, None, &none), None, "eseguibile chiuso");
+        let seen = std::cell::RefCell::new(Vec::new());
+        let all = |p: &Path| {
+            seen.borrow_mut().push(p.to_path_buf());
+            true
+        };
+        let msg = build_context_with(&v, None, &all).expect("avviso con eseguibile aperto");
+        assert_eq!(seen.borrow().as_slice(), &[exe.clone()]);
+        assert!(msg.contains(&exe.display().to_string()));
+        assert!(msg.contains("Accesso negato"));
+        // Con `CARGO_TARGET_DIR`: l'eseguibile è nell'altra cartella.
+        let seen_env = std::cell::RefCell::new(Vec::new());
+        let capture_env = |p: &Path| {
+            seen_env.borrow_mut().push(p.to_path_buf());
+            true
+        };
+        assert!(build_context_with(&v, Some("out"), &capture_env).is_some());
+        assert_eq!(
+            seen_env.borrow().as_slice(),
+            &[d.join("out").join("debug").join(format!("demo{}", std::env::consts::EXE_SUFFIX))]
+        );
+        let v_run = json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "cwd": d,
+            "tool_input": { "command": "cargo run" }
+        });
+        assert!(build_context_with(&v_run, None, &all).is_some());
+        let v_release = json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "cwd": d,
+            "tool_input": { "command": "cargo build --release --bin other" }
+        });
+        let last = std::cell::RefCell::new(PathBuf::new());
+        let capture = |p: &Path| {
+            *last.borrow_mut() = p.to_path_buf();
+            true
+        };
+        assert!(build_context_with(&v_release, None, &capture).is_some());
+        assert_eq!(*last.borrow(), d.join("target").join("release").join(format!("other{}", std::env::consts::EXE_SUFFIX)));
+        let out: Value = serde_json::from_str(&build_context_output(&msg)).unwrap();
+        assert_eq!(out["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+        assert_eq!(out["hookSpecificOutput"]["additionalContext"], msg);
+        assert!(out.get("decision").is_none());
+        assert!(out["hookSpecificOutput"].get("permissionDecision").is_none());
+        // Comandi che non scrivono l'eseguibile: nessun avviso, anche se il file è bloccato.
+        for cmd in ["cargo check", "cargo test", "ls -la", "git status"] {
+            let v_other = json!({
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "cwd": d,
+                "tool_input": { "command": cmd }
+            });
+            assert_eq!(build_context_with(&v_other, None, &all), None, "{cmd}");
+        }
+        // Senza comando o fuori da un progetto Rust: nessun avviso.
+        let v_empty = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": d, "tool_input": {} });
+        assert_eq!(build_context_with(&v_empty, None, &all), None);
+        let no_manifest = tmp_dir("buildctx-nocargo");
+        let v_outside = json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "cwd": no_manifest,
+            "tool_input": { "command": "cargo build" }
+        });
+        assert_eq!(build_context_with(&v_outside, None, &all), None);
+        let _ = std::fs::remove_dir_all(no_manifest);
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -1349,7 +1470,7 @@ mod tests {
         assert_eq!(link_state(&p), LinkState::Linked);
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 1, "il vecchio gruppo ├¿ stato sostituito");
+        assert_eq!(pre.len(), 1, "il vecchio gruppo è stato sostituito");
         assert_eq!(pre[0]["matcher"], integrations::PRETOOLUSE_TOOLS);
         let _ = std::fs::remove_dir_all(d);
     }
@@ -1513,7 +1634,7 @@ mod tests {
         let out = response_with("Stop", &stop(&t), &p, &none).expect("blocco");
         let j: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(j["decision"], "block");
-        assert!(j["reason"].as_str().unwrap().contains("non ├¿ stata eseguita dopo l'ultima modifica"), "{j}");
+        assert!(j["reason"].as_str().unwrap().contains("non è stata eseguita dopo l'ultima modifica"), "{j}");
         // 2. Verifica eseguita dopo l'Edit ma uscita con 101.
         let t = write_transcript(&d, &[
             tool_use_line("e1", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
@@ -1552,7 +1673,7 @@ mod tests {
         // 6. Transcript mancante: blocca con il motivo.
         let v = stop(&d.join("manca.jsonl"));
         let out = response_with("Stop", &v, &p, &none).expect("blocco");
-        assert!(out.contains("non ├¿ stata eseguita dopo l'ultima modifica"));
+        assert!(out.contains("non è stata eseguita dopo l'ultima modifica"));
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -1632,7 +1753,7 @@ mod tests {
         let v = json!({ "session_id": "S", "hook_event_name": "Stop", "transcript_path": t });
         let start = Instant::now();
         let out = response_with("Stop", &v, &p, &|_| {}).expect("blocco");
-        assert!(out.contains("non ├¿ stata eseguita dopo l'ultima modifica"), "{out}");
+        assert!(out.contains("non è stata eseguita dopo l'ultima modifica"), "{out}");
         assert!(start.elapsed() < Duration::from_secs(3), "lettura dalla coda troppo lenta: {:?}", start.elapsed());
         let _ = std::fs::remove_dir_all(d);
     }
@@ -1667,7 +1788,7 @@ mod tests {
             assert!(reason.contains("perimetro") && reason.contains(path), "{reason}");
             assert!(j.get("decision").is_none());
         }
-        // Bash non ├¿ controllato dal perimetro.
+        // Bash non è controllato dal perimetro.
         let bash = json!({
             "session_id": "S",
             "hook_event_name": "PreToolUse",
