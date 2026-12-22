@@ -37,6 +37,7 @@ mod sql_table_popup;
 pub mod symbol_popup;
 mod search_hooks;
 mod symbol_link;
+mod unsaved;
 pub use symbol_link::SymbolClick;
 pub use prompt_view::{FileLink, FIXED_TRANSFORM, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 pub use prompt_view::FileTag as PromptFileTag;

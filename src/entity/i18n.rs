@@ -675,6 +675,16 @@ static EN: &[(&str, &str)] = &[
         "{} hanno modifiche non salvate: l'agente leggerà la versione su disco.",
         "{} have unsaved changes: the agent will read the version on disk.",
     ),
+    (
+        "«{}» è cambiato sul disco: non salvato e non inviato. Con Ctrl+S nell'editor lo sovrascrivi, poi invia.",
+        "“{}” changed on disk: not saved and not sent. Ctrl+S in the editor overwrites it, then send.",
+    ),
+    (
+        "«{}» è aperto in due editor con modifiche diverse: salvalo dall'editor, poi invia.",
+        "“{}” is open in two editors with different changes: save it from the editor, then send.",
+    ),
+    ("«{}» non salvato e non inviato: {}", "“{}” not saved and not sent: {}"),
+    ("scegli la destinazione: nessun file salvato e niente inviato", "choose the destination: no file saved and nothing sent"),
     // Finestra del prompt: invio a più destinazioni con «Dopo» separati (#181).
     ("pronto", "ready"),
     ("dialogo aperto", "dialog open"),
