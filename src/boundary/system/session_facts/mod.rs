@@ -4,12 +4,13 @@
 //! Un thread di background legge in modo incrementale (per offset, solo righe complete) il
 //! transcript di ciascun pane osservato e sveglia la UI con `Wake::SessionFacts` quando i dati
 //! cambiano. I formati stanno in un file per agente: `claude.rs` (Claude Code), `codex.rs`
-//! (Codex) e `copilot.rs` (GitHub Copilot CLI); opencode aggiunge il suo lettore sullo stesso
-//! modello comune in `entity::prompt::session`.
+//! (Codex), `copilot.rs` (GitHub Copilot CLI) e `opencode.rs` (opencode, letto dal database
+//! SQLite); tutti usano lo stesso modello comune in `entity::prompt::session`.
 
 mod claude;
 mod codex;
 pub(crate) mod copilot;
+pub(crate) mod opencode;
 pub(crate) mod tail;
 pub(crate) mod transcript;
 
@@ -21,12 +22,14 @@ use crate::entity::prompt::session::SessionFacts;
 use claude::ClaudeReader;
 use codex::CodexReader;
 use copilot::CopilotReader;
+use opencode::OpencodeReader;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 use transcript::{
-    PaneSession, claude_transcript, copilot_sessions_dir, find_codex_rollout, find_copilot_events_in, session_transcript,
+    PaneSession, claude_transcript, copilot_sessions_dir, find_codex_rollout, find_copilot_events_in,
+    opencode_db_path, session_transcript,
 };
 
 const BUSY: Duration = Duration::from_secs(1);
@@ -112,6 +115,9 @@ struct PaneReader {
     codex_cache: HashMap<PathBuf, Option<String>>,
     copilot: CopilotReader,
     copilot_cwd_cache: HashMap<PathBuf, Option<String>>,
+    opencode: OpencodeReader,
+    opencode_db: Option<PathBuf>,
+    opencode_session: Option<String>,
 }
 
 impl PaneReader {
@@ -123,6 +129,9 @@ impl PaneReader {
         self.codex = CodexReader::new(Some(target.cwd.clone()));
         self.codex_cache.clear();
         self.copilot = CopilotReader::new(Some(target.cwd.clone()));
+        self.opencode = OpencodeReader::new(Some(target.cwd.clone()));
+        self.opencode_db = None;
+        self.opencode_session = None;
     }
 
     /// Legge il nuovo; restituisce `(cambiato, occupato)`.
@@ -130,6 +139,29 @@ impl PaneReader {
         if self.target.as_ref() != Some(target) {
             self.target = Some(target.clone());
             self.reset(target);
+        }
+        if target.agent == Agent::OpenCode {
+            let db = opencode_db_path();
+            let session = db.as_deref().and_then(|db| opencode::latest_session(db, &target.cwd));
+            let changed = match (db, session) {
+                (Some(db), Some(sid)) => {
+                    let switched = self.opencode_session.as_deref() != Some(sid.as_str())
+                        || self.opencode_db.as_deref() != Some(db.as_path());
+                    if switched {
+                        self.opencode = OpencodeReader::new(Some(target.cwd.clone()));
+                        self.opencode_db = Some(db.clone());
+                        self.opencode_session = Some(sid.clone());
+                    }
+                    self.opencode.poll(&db, &sid) || switched
+                }
+                _ => {
+                    let had = self.opencode_session.take().is_some();
+                    self.opencode_db = None;
+                    self.opencode = OpencodeReader::new(Some(target.cwd.clone()));
+                    had
+                }
+            };
+            return (changed, false);
         }
         let path = match target.agent {
             Agent::Claude => resolve_claude(target),
@@ -184,6 +216,7 @@ impl PaneReader {
         match self.agent {
             Some(Agent::Codex) => self.codex.facts().clone(),
             Some(Agent::Copilot) => self.copilot.facts().clone(),
+            Some(Agent::OpenCode) => self.opencode.facts().clone(),
             _ => self.claude.facts().clone(),
         }
     }
