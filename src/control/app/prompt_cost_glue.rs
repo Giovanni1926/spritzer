@@ -197,11 +197,38 @@ impl App {
 
     /// Controllo dei limiti prima dell'invio: sopra un limite chiede «Invia comunque».
     pub(super) fn prompt_budget_allows(&mut self, dest: PaneId, cost: Option<&Cost>) -> bool {
-        let Some(limits) = self.tabs.get(self.active).map(|t| t.settings.budget) else { return true };
+        match self.prompt_budget_alert(dest, cost) {
+            Some(lines) => self.prompt_budget_confirm(&lines),
+            None => true,
+        }
+    }
+
+    /// Più destinazioni (#181): una sola domanda, con ogni destinazione sopra il limite e il
+    /// totale stimato dell'invio.
+    pub(super) fn prompt_budget_allows_all(&mut self, costs: &[(PaneId, Option<Cost>)]) -> bool {
+        let mut lines = Vec::new();
+        for (dest, cost) in costs {
+            if let Some(alert) = self.prompt_budget_alert(*dest, cost.as_ref()) {
+                lines.push(format!("«{}»", self.pane_name(*dest)));
+                lines.extend(alert);
+            }
+        }
+        if lines.is_empty() {
+            return true;
+        }
+        if let Some(total) = total_cost(costs.iter().filter_map(|(_, c)| c.as_ref())) {
+            lines.push(fill("Costo totale stimato: {}.", &[&cost_text(&total, lang())]));
+        }
+        self.prompt_budget_confirm(&lines)
+    }
+
+    /// Le righe dell'avviso, se il prompt supera un limite del workspace.
+    fn prompt_budget_alert(&mut self, dest: PaneId, cost: Option<&Cost>) -> Option<Vec<String>> {
+        let limits = self.tabs.get(self.active).map(|t| t.settings.budget)?;
         let total = self.usage.snapshot().map_or(0, |s| s.total());
         let (budget, _) = self.prompt.cost.budgets.entry(dest).or_insert_with(|| (PromptBudget::new(limits), total));
         budget.set_limits(limits);
-        let BudgetCheck::Block(alert) = budget.check(cost.map(|c| c.amount)) else { return true };
+        let BudgetCheck::Block(alert) = budget.check(cost.map(|c| c.amount)) else { return None };
         let l = lang();
         let mut lines = vec![fill("Costo stimato: {}.", &[&cost.map(|c| cost_text(c, l)).unwrap_or_default()])];
         if let Some(max) = alert.prompt_limit {
@@ -210,6 +237,10 @@ impl App {
         if let Some(max) = alert.session_limit {
             lines.push(fill("Con {} già spesi supera il limite per sessione ({}).", &[&number(alert.spent, l), &number(max, l)]));
         }
+        Some(lines)
+    }
+
+    fn prompt_budget_confirm(&mut self, lines: &[String]) -> bool {
         let t = self.theme;
         let colors = PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err };
         self.win.confirm(tr("Limite di costo superato"), &lines.join("\n"), tr("Invia comunque"), colors)
@@ -221,6 +252,21 @@ impl App {
             b.record(c.amount);
         }
     }
+}
+
+/// Somma delle stime, se sono tutte nella stessa moneta.
+fn total_cost<'a>(costs: impl Iterator<Item = &'a Cost>) -> Option<Cost> {
+    let mut costs = costs.cloned();
+    let mut total = costs.next()?;
+    for c in costs {
+        if c.currency != total.currency {
+            return None;
+        }
+        total.low += c.low;
+        total.high += c.high;
+        total.amount += c.amount;
+    }
+    Some(total)
 }
 
 /// Variazione fra la lettura precedente e `now`. Un altro pane, una sessione nuova o il reset del
@@ -294,6 +340,16 @@ mod tests {
         assert_eq!(observe(&mut last, at(2, 5.0, 9000.0)), None, "altro pane");
         assert_eq!(observe(&mut last, at(2, 6.0, 100.0)), None, "sessione nuova");
         assert_eq!(observe(&mut last, at(2, 8.0, 1100.0)), Some(QuotaSample::new(1000.0, 2.0)));
+    }
+
+    #[test]
+    fn total_adds_only_the_same_currency() {
+        let usd = |a: f64| Cost { currency: Currency::Usd, low: a, high: a, amount: a };
+        let premium = Cost { currency: Currency::PremiumRequests, low: 1.0, high: 1.0, amount: 1.0 };
+        let (a, b) = (usd(1.0), usd(2.0));
+        assert_eq!(total_cost([&a, &b].into_iter()), Some(usd(3.0)));
+        assert_eq!(total_cost([&a, &premium].into_iter()), None);
+        assert_eq!(total_cost([].into_iter()), None);
     }
 
     #[test]

@@ -74,14 +74,14 @@ impl App {
         let console = snap.console;
         match a {
             Action::PromptSend => {
-                if self.prompt.destination.is_some() {
+                if self.prompt_has_destination() {
                     self.prompt_send(true);
                 } else {
                     self.status_msg = tr("Nessuna destinazione").to_string();
                 }
             }
             Action::PromptPasteAndSend => {
-                if self.prompt.destination.is_none() {
+                if !self.prompt_has_destination() {
                     self.status_msg = tr("Nessuna destinazione").to_string();
                 } else {
                     // Gli appunti vanno in fondo al «Prima» come incollati e partono con i

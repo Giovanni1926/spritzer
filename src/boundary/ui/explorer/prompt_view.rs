@@ -9,6 +9,7 @@
 use super::editor::{Editor, TextDrag, clipboard_set};
 use super::prompt_attach::AttachView;
 use super::prompt_card::Card;
+use super::prompt_multi::{MultiAction, MultiPanel};
 use super::prompt_queue::{QueueAction, QueuePanel};
 use crate::control::app::copy_provenance::{self as provenance, Origin};
 use crate::boundary::platform::gfx::{Draw, hex};
@@ -134,6 +135,8 @@ pub enum PromptOut {
     DismissAttachNotes,
     /// Pannello della coda di un pane (`prompt_queue.rs`).
     Queue(PaneId, QueueAction),
+    /// Pannello delle più destinazioni (`prompt_multi.rs`).
+    Multi(MultiAction),
 }
 
 /// File `.prompt.md` collegato alla finestra, mostrato nell'intestazione del «Prima».
@@ -224,6 +227,8 @@ pub struct PromptView {
     pub(super) attach: AttachView,
     /// Prompt in coda, sopra la barra delle azioni (#180).
     pub(super) queue: QueuePanel,
+    /// Più destinazioni: scelta ed esito (#181).
+    pub(super) multi: MultiPanel,
     /// Nota scelta con la tastiera (indice in [`PromptAnalysis::notes`]), evidenziata nell'elenco.
     note_cursor: Option<usize>,
 }
@@ -250,6 +255,7 @@ impl PromptView {
             card: Card::default(),
             attach: AttachView::default(),
             queue: QueuePanel::default(),
+            multi: MultiPanel::default(),
             note_cursor: None,
         }
     }
@@ -360,6 +366,11 @@ impl PromptView {
         changed
     }
 
+    /// «Invia» attivo: con più destinazioni basta averne scelta una.
+    fn sendable(&self) -> bool {
+        self.multi.chosen().map_or(self.can_send, |n| n > 0)
+    }
+
     fn max_list_scroll(&self) -> f32 {
         let rows = self.analysis.notes.len() + self.analysis.transforms.len();
         let h = self.layout.list.map_or(0.0, |r| r.h);
@@ -368,7 +379,7 @@ impl PromptView {
 
     /// Rettangolo del click `x`, `y` (DIP): pulsanti e superfici della vista.
     pub fn click(&mut self, x: f32, y: f32) -> PromptClick {
-        if let Some(outs) = self.queue.click(x, y) {
+        if let Some(outs) = self.queue.click(x, y).or_else(|| self.multi.click(x, y)) {
             return PromptClick::Handled(outs);
         }
         let hit = self.hits.iter().rev().find(|(_, r)| r.contains(x, y)).map(|(h, r)| (*h, *r));
@@ -376,12 +387,12 @@ impl PromptView {
             let mut outs = Vec::new();
             match h {
                 Hit::Send => {
-                    if self.can_send {
+                    if self.sendable() {
                         outs.push(PromptOut::Send);
                     }
                 }
                 Hit::Paste => {
-                    if self.can_send {
+                    if self.can_send && self.multi.chosen().is_none() {
                         outs.push(PromptOut::PasteWithoutSend);
                     }
                 }
@@ -432,7 +443,7 @@ impl PromptView {
 
     /// Indice/chiave dell'elemento interattivo sotto il punto (per l'hover e il cursore).
     pub fn interactive_at(&self, x: f32, y: f32) -> Option<u32> {
-        self.queue.hover_key(x, y).or_else(|| self.hits.iter().position(|(_, r)| r.contains(x, y)).map(|i| i as u32))
+        self.queue.hover_key(x, y).or_else(|| self.multi.hover_key(x, y)).or_else(|| self.hits.iter().position(|(_, r)| r.contains(x, y)).map(|i| i as u32))
     }
 
     /// Tooltip (tradotto) sotto il punto: descrizione di un pulsante, oppure titolo e motivo della
@@ -441,8 +452,12 @@ impl PromptView {
         if self.queue.contains(x, y) {
             return self.queue.tooltip_at(x, y);
         }
+        if self.multi.contains(x, y) {
+            return self.multi.tooltip_at(x, y);
+        }
         let Some((hit, r)) = self.hits.iter().rev().find(|(_, r)| r.contains(x, y)) else { return self.note_tip_at(x, y) };
         let text = match hit {
+            Hit::Send if self.multi.chosen().is_some() => "Invia a ogni destinazione scelta il suo «Dopo»",
             Hit::Send if self.can_send => "Invia il testo «Dopo» al pane di destinazione",
             Hit::Send => "Nessuna destinazione",
             Hit::Paste => "Incolla il «Dopo» nel pane di destinazione senza inviare",
@@ -481,7 +496,7 @@ impl PromptView {
     /// Rotella: scorre il «Dopo» o l'elenco se il punto è lì; false se è il testo del «Prima».
     /// `horizontal` (`Shift+rotella`, touchpad) vale per il «Dopo».
     pub fn wheel(&mut self, x: f32, y: f32, delta: i32, horizontal: bool) -> bool {
-        if self.attach.wheel(x, y, delta) || self.queue.wheel(x, y, delta) {
+        if self.attach.wheel(x, y, delta) || self.queue.wheel(x, y, delta) || self.multi.wheel(x, y, delta) {
             return true;
         }
         if self.layout.right_body.contains(x, y) {
@@ -527,6 +542,10 @@ impl PromptView {
         let queue_h = self.queue.height(content.h);
         content.h -= queue_h;
         self.queue.draw(d, t, Rect::new(content.x, content.y + content.h, content.w, queue_h), hover);
+
+        let multi_h = self.multi.height(content.h);
+        content.h -= multi_h;
+        self.multi.draw(d, t, Rect::new(content.x, content.y + content.h, content.w, multi_h), hover);
 
         // Elenco di note e trasformazioni: compare solo se c'è qualcosa da mostrare.
         let rows = row_count(self.analysis.notes.len(), self.analysis.transforms.len());
@@ -740,15 +759,17 @@ impl PromptView {
         let mut x = r.x + PAD;
         let y = r.y + ((r.h - 28.0) / 2.0).max(2.0);
         let h: f32 = 28.0_f32.min((r.h - 4.0).max(0.0));
-        let send_label = match &self.destination {
-            Some(name) => fill("Invia a «{}»", &[name]),
-            None => tr("Invia").to_string(),
+        let multi = self.multi.chosen();
+        let send_label = match (multi, &self.destination) {
+            (Some(n), _) => fill("Invia alle destinazioni scelte ({})", &[&n.to_string()]),
+            (None, Some(name)) => fill("Invia a «{}»", &[name]),
+            (None, None) => tr("Invia").to_string(),
         };
         let w = (d.r.ui_text_width(&send_label) + 24.0).max(48.0);
         let br = Rect::new(x, y, w, h);
         let hov = hover.is_some_and(|(px, py)| br.contains(px, py));
-        widgets::draw_button(d, t, br, &send_label, Style::Primary, self.can_send, hov, false);
-        if self.can_send {
+        widgets::draw_button(d, t, br, &send_label, Style::Primary, self.sendable(), hov, false);
+        if self.sendable() {
             self.hits.push((Hit::Send, br));
         }
         x += w + 4.0;
@@ -764,7 +785,7 @@ impl PromptView {
             buttons.push((Hit::SaveFile, tr("Salva").to_string(), f.dirty));
             buttons.push((Hit::CloseFile, tr("Chiudi file").to_string(), true));
         }
-        buttons.push((Hit::Paste, tr("Incolla senza inviare").to_string(), self.can_send));
+        buttons.push((Hit::Paste, tr("Incolla senza inviare").to_string(), self.can_send && multi.is_none()));
         buttons.push((Hit::Copy, tr("Copia").to_string(), !self.analysis.after.is_empty()));
         if self.file.is_none() {
             buttons.push((Hit::Discard, tr("Scarta bozza").to_string(), !self.last_text.trim().is_empty()));
