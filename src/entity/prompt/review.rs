@@ -476,6 +476,278 @@ pub fn step_visible(metas: &[Meta], from: Option<usize>, forward: bool) -> Optio
     }
 }
 
+/// Quanto aspettano le note nuove sulla frase in corso senza scrivere (ms).
+pub const HOLD_MS: u32 = 2000;
+
+/// Caratteri che chiudono una frase.
+fn is_terminator(c: char) -> bool {
+    matches!(c, '.' | '!' | '?' | '\n' | '\r')
+}
+
+/// Abbreviazioni comuni che finiscono con il punto: il punto non chiude la frase.
+fn is_abbreviation(word: &str) -> bool {
+    let w = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '.');
+    if w.is_empty() {
+        return false;
+    }
+    // Iniziale singola: «G. Rossi», «v. 3».
+    if w.chars().count() == 1 && w.chars().all(|c| c.is_alphabetic()) {
+        return true;
+    }
+    matches!(
+        w.to_lowercase().as_str(),
+        "es" | "ecc"
+            | "sig"
+            | "sigg"
+            | "dott"
+            | "ing"
+            | "prof"
+            | "avv"
+            | "art"
+            | "vol"
+            | "pag"
+            | "pagg"
+            | "fig"
+            | "tab"
+            | "cfr"
+            | "vs"
+            | "etc"
+            | "e.g"
+            | "i.e"
+            | "n"
+            | "num"
+            | "tel"
+            | "ca"
+            | "min"
+            | "max"
+            | "al"
+            | "circ"
+            | "sez"
+            | "cap"
+            | "par"
+            | "ord"
+            | "ed"
+            | "ediz"
+            | "trad"
+            | "sec"
+            | "sen"
+            | "on"
+    )
+}
+
+/// Vero se il punto in `i` chiude davvero una frase: no dentro percorsi, versioni, numeri,
+/// ellissi o abbreviazioni come `es.` e `sig.`.
+fn is_sentence_dot(text: &str, i: usize) -> bool {
+    let after = text[i + 1..].chars().next();
+    if after.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '-' | '/' | '\\' | '@' | ':')) {
+        return false;
+    }
+    if text[..i].chars().next_back() == Some('.') {
+        return false;
+    }
+    let start = text[..i]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| !c.is_whitespace() && !matches!(c, '(' | '[' | '"' | '\'' | '«' | '“'))
+        .map(|(j, _)| j)
+        .last()
+        .unwrap_or(i);
+    !is_abbreviation(&text[start..i])
+}
+
+/// Vero se il carattere in `i` separa due frasi.
+fn is_sentence_boundary(text: &str, i: usize, c: char) -> bool {
+    match c {
+        '.' => is_sentence_dot(text, i),
+        '!' | '?' | '\n' => true,
+        // In CRLF il confine è il \n, non il \r.
+        '\r' => text[i + 1..].chars().next() != Some('\n'),
+        _ => false,
+    }
+}
+
+/// Frase in corso che contiene il cursore (byte): dall'ultimo `.`, `!`, `?` o a capo prima
+/// del cursore fino al successivo (o alla fine del testo). Punti in percorsi (`sql.rs`),
+/// versioni, ellissi e abbreviazioni non chiudono la frase. L'intervallo include il
+/// terminatore finale quando c'è.
+pub fn current_sentence(text: &str, cursor: usize) -> Range<usize> {
+    let mut cursor = cursor.min(text.len());
+    while cursor > 0 && !text.is_char_boundary(cursor) {
+        cursor -= 1;
+    }
+    let mut start = 0;
+    let mut end = text.len();
+    for (i, c) in text.char_indices() {
+        if !is_terminator(c) || !is_sentence_boundary(text, i, c) {
+            continue;
+        }
+        let after = i + c.len_utf8();
+        if after <= cursor {
+            start = after;
+        } else {
+            end = after;
+            break;
+        }
+    }
+    // Gli spazi subito dopo il terminatore non fanno parte della frase nuova.
+    while start < cursor {
+        match text[start..].chars().next() {
+            Some(c @ (' ' | '\t')) => start += c.len_utf8(),
+            _ => break,
+        }
+    }
+    start..end
+}
+
+/// Vero se l'intervallo della nota tocca la frase in corso. Una nota senza intervallo (un
+/// avviso puntuale) tocca la frase se il suo punto ci sta dentro.
+pub fn touches_sentence(range: &Range<usize>, sentence: &Range<usize>) -> bool {
+    if sentence.start == sentence.end {
+        return range.start <= sentence.start && sentence.start <= range.end;
+    }
+    if range.start == range.end {
+        return sentence.start <= range.start && range.start <= sentence.end;
+    }
+    range.start < sentence.end && sentence.start < range.end
+}
+
+/// Chiave stabile di una nota a vista: famiglia, gravità, titolo e testo segnalato. Una nota
+/// con la stessa chiave resta a vista anche dopo una modifica; se il testo cambia è nuova.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteKey {
+    pub family: Family,
+    pub severity: Severity,
+    pub title: String,
+    pub excerpt: String,
+}
+
+impl NoteKey {
+    pub fn new(family: Family, severity: Severity, title: impl Into<String>, excerpt: impl Into<String>) -> Self {
+        Self { family, severity, title: title.into(), excerpt: excerpt.into() }
+    }
+}
+
+/// Nota candidata al trattenimento: intervallo nel testo e chiave stabile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Candidate {
+    pub range: Range<usize>,
+    pub key: NoteKey,
+}
+
+impl Candidate {
+    pub fn new(range: Range<usize>, key: NoteKey) -> Self {
+        Self { range, key }
+    }
+}
+
+/// Esito del trattenimento: indici delle note da mostrare subito e di quelle in attesa.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Hold {
+    pub shown: Vec<usize>,
+    pub held: Vec<usize>,
+}
+
+/// Decide quali note mostrare: con `release` tutte; altrimenti una nota nuova che tocca la
+/// frase in corso aspetta, mentre una già a vista (stessa chiave) resta e una fuori dalla
+/// frase si vede subito.
+pub fn hold_on_sentence(
+    candidates: &[Candidate],
+    sentence: &Range<usize>,
+    visible: &[NoteKey],
+    release: bool,
+) -> Hold {
+    let mut shown = Vec::new();
+    let mut held = Vec::new();
+    for (i, candidate) in candidates.iter().enumerate() {
+        if release || !touches_sentence(&candidate.range, sentence) || visible.contains(&candidate.key) {
+            shown.push(i);
+        } else {
+            held.push(i);
+        }
+    }
+    Hold { shown, held }
+}
+
+/// Note trattenute sulla frase in corso: la frase che le tocca e le loro chiavi.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pending {
+    pub sentence: Range<usize>,
+    pub keys: Vec<NoteKey>,
+}
+
+impl Pending {
+    pub fn new(sentence: Range<usize>, keys: Vec<NoteKey>) -> Self {
+        Self { sentence, keys }
+    }
+
+    /// Vero se c'è almeno una nota in attesa.
+    pub fn waiting(&self) -> bool {
+        !self.keys.is_empty()
+    }
+
+    /// Vero se il cursore è uscito dalla frase in attesa (testo invariato).
+    pub fn left(&self, text: &str, cursor: usize) -> bool {
+        self.waiting() && current_sentence(text, cursor) != self.sentence
+    }
+}
+
+/// Ritardo del timer di attesa: spento se non c'è nessuna nota in attesa.
+pub fn hold_timer_delay(pending: Option<&Pending>) -> Option<u32> {
+    pending.filter(|p| p.waiting()).map(|_| HOLD_MS)
+}
+
+/// Lunghezza totale degli intervalli incollati.
+pub fn pasted_len(ranges: &[Range<usize>]) -> usize {
+    ranges.iter().map(Range::len).sum()
+}
+
+/// Decide se l'analisi mostra subito tutte le note: quando è chiesto (`force`, per invio, pesi,
+/// apertura) o quando c'è un incollato nuovo (la lunghezza degli intervalli incollati cresce).
+/// Restituisce anche la nuova lunghezza da ricordare.
+pub fn release_for_analysis(force: bool, pasted_before: usize, pasted: &[Range<usize>]) -> (bool, usize) {
+    let total = pasted_len(pasted);
+    (force || total > pasted_before, total)
+}
+
+/// Stato delle note a vista e di quelle trattenute sulla frase in corso.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HoldState {
+    pub visible: Vec<NoteKey>,
+    pub pending: Option<Pending>,
+}
+
+impl HoldState {
+    /// Applica il trattenimento alle note candidate e aggiorna lo stato: le note a vista sono
+    /// quelle mostrate in questo giro, quelle in attesa sono le nuove sulla frase in corso.
+    pub fn apply(&mut self, candidates: &[Candidate], text: &str, cursor: usize, release: bool) -> Hold {
+        let sentence = current_sentence(text, cursor);
+        let hold = hold_on_sentence(candidates, &sentence, &self.visible, release);
+        let keys_of = |indices: &[usize]| -> Vec<NoteKey> {
+            indices.iter().filter_map(|&i| candidates.get(i).map(|c| c.key.clone())).collect()
+        };
+        self.visible = keys_of(&hold.shown);
+        let pending_keys = keys_of(&hold.held);
+        self.pending = if pending_keys.is_empty() { None } else { Some(Pending::new(sentence, pending_keys)) };
+        hold
+    }
+
+    /// Ritardo del timer di attesa da armare, se c'è una nota in attesa.
+    pub fn timer_delay(&self) -> Option<u32> {
+        hold_timer_delay(self.pending.as_ref())
+    }
+
+    /// Vero se il cursore è uscito dalla frase delle note in attesa.
+    pub fn left(&self, text: &str, cursor: usize) -> bool {
+        self.pending.as_ref().is_some_and(|p| p.left(text, cursor))
+    }
+
+    /// Azzera note a vista e note in attesa (apertura della finestra, file nuovo).
+    pub fn clear(&mut self) {
+        self.visible.clear();
+        self.pending = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -743,5 +1015,162 @@ mod tests {
         assert_eq!(step_visible(&metas, Some(1), true), Some(0));
         assert_eq!(step_visible(&metas, Some(0), true), Some(1));
         assert_eq!(step_visible(&metas, Some(0), false), Some(1));
+    }
+
+    #[test]
+    fn current_sentence_starts_ends_and_clamps_the_cursor() {
+        let text = "Fai una cosa";
+        assert_eq!(current_sentence(text, 0), 0..text.len());
+        assert_eq!(current_sentence(text, text.len()), 0..text.len());
+        assert_eq!(current_sentence(text, 5), 0..text.len());
+        // Cursore oltre la fine o dentro un carattere multibyte: resta nel testo.
+        assert_eq!(current_sentence(text, text.len() + 10), 0..text.len());
+        let utf8 = "Perché sì";
+        let mid = utf8.find('è').unwrap() + 1;
+        assert_eq!(current_sentence(utf8, mid), 0..utf8.len());
+        assert_eq!(current_sentence("", 0), 0..0);
+    }
+
+    #[test]
+    fn current_sentence_follows_newlines_and_punctuation() {
+        let text = "prima riga\nseconda riga";
+        assert_eq!(current_sentence(text, 3), 0..11);
+        assert_eq!(current_sentence(text, 12), 11..text.len());
+        // Dopo un a capo il cursore è nella riga nuova.
+        assert_eq!(current_sentence(text, 11), 11..text.len());
+
+        let text = "Uno. Due! Tre? Quattro";
+        assert_eq!(current_sentence(text, 0), 0..4);
+        assert_eq!(current_sentence(text, 6), 5..9);
+        assert_eq!(current_sentence(text, 11), 10..14);
+        assert_eq!(current_sentence(text, text.len()), 15..text.len());
+    }
+
+    #[test]
+    fn dots_in_paths_versions_and_abbreviations_do_not_end_the_sentence() {
+        let text = "Vedi sql.rs e apri es. il file. Poi chiudi subito";
+        let first = current_sentence(text, 8);
+        assert_eq!(&text[first.clone()], "Vedi sql.rs e apri es. il file.");
+        assert!(first.end < text.len());
+        let second = current_sentence(text, text.len());
+        assert_eq!(text[second.clone()].trim(), "Poi chiudi subito");
+        assert!(second.start >= first.end);
+
+        // Abbreviazioni, iniziali, versioni ed ellissi non chiudono la frase.
+        for text in [
+            "Vedi sig. Rossi domani.",
+            "Versione 1.2 pronta.",
+            "Aspetta... forse oggi.",
+            "Come dice G. Bianchi, va bene.",
+            "Fai ecc. e poi dimmi.",
+        ] {
+            assert_eq!(current_sentence(text, 3), 0..text.len(), "{text}");
+        }
+    }
+
+    #[test]
+    fn new_note_on_current_sentence_waits_and_existing_note_stays() {
+        let existing = Candidate::new(
+            0..8,
+            NoteKey::new(Family::VerbiVaghi, Severity::Suggestion, "Verbo vago", "Correggi"),
+        );
+        let fresh = Candidate::new(
+            9..15,
+            NoteKey::new(Family::ParolaSconosciuta, Severity::Suggestion, "Parola sconosciuta", "questo"),
+        );
+        let first = "Correggi questo errore";
+        let mut state = HoldState::default();
+        // Apertura o invio: la nota già presente si vede subito e resta a vista.
+        let shown = state.apply(&[existing.clone()], first, first.len(), true);
+        assert_eq!(shown.shown, vec![0]);
+        assert!(shown.held.is_empty());
+        assert_eq!(state.timer_delay(), None);
+
+        // Nuova modifica nella stessa frase: la nuova aspetta, quella già a vista resta.
+        let edited = "Correggi questo errore grave";
+        let held = state.apply(&[existing.clone(), fresh.clone()], edited, edited.len(), false);
+        assert_eq!(held.shown, vec![0]);
+        assert_eq!(held.held, vec![1]);
+        let pending = state.pending.as_ref().expect("nota in attesa");
+        assert!(pending.waiting());
+        assert_eq!(pending.keys.len(), 1);
+        assert_eq!(pending.keys[0].title, "Parola sconosciuta");
+        assert_eq!(state.timer_delay(), Some(HOLD_MS));
+
+        // Il click o le frecce dentro la frase non fanno uscire e non nascondono niente.
+        assert!(!state.left(edited, 10));
+        assert_eq!(state.apply(&[existing.clone(), fresh.clone()], edited, 10, false).held, vec![1]);
+
+        // Uscire dalla frase (senza modifiche) sblocca le note in attesa.
+        let moved = "Correggi questo errore grave\nAltra frase";
+        assert!(state.left(moved, moved.len()));
+        // Timer scaduto o invio: tutte le note tornano a vista.
+        let released = state.apply(&[existing, fresh], edited, edited.len(), true);
+        assert_eq!(released.shown, vec![0, 1]);
+        assert!(released.held.is_empty());
+        assert_eq!(state.pending, None);
+        assert_eq!(state.timer_delay(), None);
+    }
+
+    #[test]
+    fn note_outside_current_sentence_is_shown_at_once_and_text_change_makes_it_new() {
+        let text = "Prima frase. Seconda frase";
+        let outside = Candidate::new(
+            13..19,
+            NoteKey::new(Family::VerbiVaghi, Severity::Suggestion, "Verbo vago", "Seconda"),
+        );
+        let inside = Candidate::new(
+            0..5,
+            NoteKey::new(Family::Enfasi, Severity::Suggestion, "Enfasi", "Prima"),
+        );
+        let mut state = HoldState::default();
+        // Cursore nella prima frase: la nota della seconda si vede subito, quella in corso aspetta.
+        let hold = state.apply(&[inside.clone(), outside.clone()], text, 2, false);
+        assert_eq!(hold.shown, vec![1]);
+        assert_eq!(hold.held, vec![0]);
+
+        // Una nota a vista diventa nuova quando cambia il testo segnalato.
+        let changed = Candidate::new(
+            0..5,
+            NoteKey::new(Family::Enfasi, Severity::Suggestion, "Enfasi", "PRIMA"),
+        );
+        let mut visible_state = HoldState::default();
+        visible_state.apply(&[inside], text, text.len(), true);
+        assert_eq!(visible_state.timer_delay(), None);
+        let again = visible_state.apply(&[changed], text, 2, false);
+        assert!(again.shown.is_empty());
+        assert_eq!(again.held, vec![0]);
+        assert_eq!(visible_state.timer_delay(), Some(HOLD_MS));
+    }
+
+    #[test]
+    fn timer_only_runs_when_a_note_is_waiting() {
+        let key = NoteKey::new(Family::Enfasi, Severity::Suggestion, "Enfasi", "testo");
+        assert_eq!(hold_timer_delay(None), None);
+        assert_eq!(hold_timer_delay(Some(&Pending::new(0..5, Vec::new()))), None);
+        assert_eq!(hold_timer_delay(Some(&Pending::new(0..5, vec![key]))), Some(HOLD_MS));
+
+        let mut state = HoldState::default();
+        assert_eq!(state.timer_delay(), None);
+        let candidate = Candidate::new(0..5, NoteKey::new(Family::Enfasi, Severity::Suggestion, "Enfasi", "testo"));
+        state.apply(&[candidate], "testo", 5, false);
+        assert_eq!(state.timer_delay(), Some(HOLD_MS));
+        state.apply(&[], "testo", 5, false);
+        assert_eq!(state.timer_delay(), None);
+        assert_eq!(state.pending, None);
+    }
+
+    #[test]
+    fn a_new_paste_shows_notes_immediately() {
+        let pasted = [0..500];
+        let (release, total) = release_for_analysis(false, 0, &pasted);
+        assert!(release, "un incollato nuovo non aspetta");
+        assert_eq!(total, 500);
+        // La scrittura successiva non è un incollato nuovo.
+        let (release, total) = release_for_analysis(false, total, &pasted);
+        assert!(!release);
+        assert_eq!(total, 500);
+        // L'invio o l'apertura forzano sempre la visualizzazione immediata.
+        assert!(release_for_analysis(true, 500, &pasted).0);
     }
 }

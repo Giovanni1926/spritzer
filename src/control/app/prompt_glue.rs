@@ -58,6 +58,8 @@ use libghostty_vt::terminal::Mode;
 pub(super) const ANALYSIS_TIMER: usize = 0x5054;
 /// Pausa prima di rifare l'analisi (ms).
 pub(super) const DEBOUNCE_MS: u32 = 120;
+/// Timer dell'attesa delle note nuove sulla frase in corso (#210).
+pub(super) const HOLD_TIMER: usize = 0x5057;
 
 /// Da dove si è aperta la finestra del prompt.
 #[allow(dead_code)]
@@ -81,6 +83,10 @@ pub(super) struct PromptState {
     last_agent: Vec<Option<PaneId>>,
     /// Versione del testo per cui è armato il timer di analisi.
     pub(super) pending_version: Option<u64>,
+    /// Note a vista e note trattenute sulla frase in corso (#210).
+    hold: review::HoldState,
+    /// Lunghezza totale degli intervalli incollati all'ultima analisi (#210).
+    pasted_len: usize,
     /// Trasformazioni annullate dall'utente (id), passate alla prossima rianalisi.
     pub(super) undone: Vec<usize>,
     /// Pulsanti delle note mostrate, nello stesso ordine.
@@ -222,6 +228,8 @@ impl App {
         }
         self.prompt.destination = dest;
         self.prompt.pending_version = None;
+        self.prompt.hold.clear();
+        self.win.kill_timer(HOLD_TIMER);
         if !self.explorer.visible {
             self.toggle_explorer();
         }
@@ -567,6 +575,8 @@ impl App {
             // Finestra chiusa durante la pausa: la bozza non deve perdere le ultime parole.
             self.prompt_compare_cancel();
             self.prompt_draft_flush();
+            self.prompt.hold.clear();
+            self.win.kill_timer(HOLD_TIMER);
         }
         if let Some(snap) = snap {
             self.prompt_draft_track(&snap.text);
@@ -575,11 +585,18 @@ impl App {
                 if self.prompt.pending_version != Some(snap.version) {
                     self.win.set_timer(ANALYSIS_TIMER, DEBOUNCE_MS);
                     self.prompt.pending_version = Some(snap.version);
+                    // La pausa di due secondi delle note trattenute riparte dall'ultima modifica.
+                    self.win.kill_timer(HOLD_TIMER);
                 }
             } else {
                 self.prompt.pending_version = None;
-                // Il focus può essere cambiato: la barra scrive la stima o il motivo per cui manca.
-                self.prompt_refresh();
+                // Il cursore è uscito dalla frase in attesa: le note compaiono subito.
+                if self.prompt.hold.left(&snap.text, snap.cursor) {
+                    self.prompt_analyze_now();
+                } else {
+                    // Il focus può essere cambiato: la barra scrive la stima o il motivo per cui manca.
+                    self.prompt_refresh();
+                }
             }
         }
     }
@@ -588,15 +605,32 @@ impl App {
     pub(super) fn prompt_timer(&mut self) {
         self.win.kill_timer(ANALYSIS_TIMER);
         self.prompt.pending_version = None;
+        self.prompt_analyze_inner(false);
+    }
+
+    /// Timer delle note trattenute scaduto: la pausa senza scrivere è finita, le note compaiono.
+    pub(super) fn prompt_hold_timer(&mut self) {
+        self.win.kill_timer(HOLD_TIMER);
         self.prompt_analyze_now();
     }
 
-    /// Calcola subito l'analisi della finestra del prompt e la scrive nella vista.
+    /// Calcola subito l'analisi della finestra del prompt e la scrive nella vista, mostrando
+    /// tutte le note (apertura, invio, pesi, incollato nuovo, dati arrivati).
     pub(super) fn prompt_analyze_now(&mut self) {
+        self.prompt_analyze_inner(true);
+    }
+
+    /// Analisi della finestra: con `force_release` falso (dopo una modifica) le note nuove sulla
+    /// frase in corso restano in attesa; «Dopo», pesi e invio sono sempre immediati (#210).
+    fn prompt_analyze_inner(&mut self, force_release: bool) {
+        self.win.kill_timer(HOLD_TIMER);
         let Some(snap) = self.explorer.prompt_snapshot() else {
             self.prompt.pending_version = None;
+            self.prompt.hold.clear();
             return;
         };
+        let (release, pasted_len) = review::release_for_analysis(force_release, self.prompt.pasted_len, &snap.pasted);
+        self.prompt.pasted_len = pasted_len;
         self.prompt_attach_check();
         self.prompt_terms_begin();
         // Un file di istruzioni collegato ha le sue note, non quelle di un prompt (#158).
@@ -606,6 +640,7 @@ impl App {
             self.prompt.claims.disarm();
             analysis.cost = self.prompt_cost_label(analysis.tokens_after);
             let mut actions = vec![NoteDo::Nothing; analysis.notes.len()];
+            self.prompt_hold_notes(&mut analysis.notes, &mut actions, &snap.text, snap.cursor, release);
             reorder_notes(&mut analysis.notes, &mut actions);
             self.prompt.actions = actions;
             self.prompt_checklist_apply(&mut analysis, &snap.text);
@@ -730,6 +765,9 @@ impl App {
             analysis.notes.push(note);
             actions.push(NoteDo::Nothing);
         }
+        // Note nuove sulla frase in corso: restano in attesa finché il cursore non esce o passano
+        // due secondi senza scrivere (#210).
+        self.prompt_hold_notes(&mut analysis.notes, &mut actions, &snap.text, snap.cursor, release);
         // Elenco di oggi: nuovo ordine di gruppo, famiglia e posizione nel testo (#202).
         reorder_notes(&mut analysis.notes, &mut actions);
         self.prompt_checklist_apply(&mut analysis, &snap.text);
@@ -744,6 +782,52 @@ impl App {
         self.prompt_compare_refresh();
         self.invalidate();
         self.dock_invalidate();
+    }
+
+    /// Toglie dalle note mostrate quelle nuove sulla frase in corso (se `release` falso),
+    /// insieme alle loro azioni: segno, riga del pannello e «N da decidere» aspettano insieme.
+    /// Aggiorna lo stato e arma il timer di attesa solo se c'è almeno una nota trattenuta (#210).
+    fn prompt_hold_notes(
+        &mut self,
+        notes: &mut Vec<PromptNote>,
+        actions: &mut Vec<NoteDo>,
+        text: &str,
+        cursor: usize,
+        release: bool,
+    ) {
+        if notes.len() != actions.len() {
+            return;
+        }
+        let candidates: Vec<review::Candidate> = notes
+            .iter()
+            .map(|n| {
+                let meta = n.review_meta();
+                let excerpt = text.get(meta.range.clone()).unwrap_or_default().to_string();
+                review::Candidate::new(
+                    meta.range,
+                    review::NoteKey::new(meta.family, meta.severity, n.title.clone(), excerpt),
+                )
+            })
+            .collect();
+        let hold = self.prompt.hold.apply(&candidates, text, cursor, release);
+        match self.prompt.hold.timer_delay() {
+            Some(ms) => self.win.set_timer(HOLD_TIMER, ms),
+            None => self.win.kill_timer(HOLD_TIMER),
+        }
+        let mut keep = vec![false; notes.len()];
+        for &i in &hold.shown {
+            if let Some(slot) = keep.get_mut(i) {
+                *slot = true;
+            }
+        }
+        let old_notes = std::mem::take(notes);
+        let old_actions = std::mem::take(actions);
+        for (i, (note, action)) in old_notes.into_iter().zip(old_actions).enumerate() {
+            if keep.get(i).copied().unwrap_or(false) {
+                notes.push(note);
+                actions.push(action);
+            }
+        }
     }
 
     /// Dati arrivati dai thread (consumo, commit di ieri, rinomine, storico dei prompt): il «Dopo» si rifà se può cambiare.
@@ -1802,5 +1886,46 @@ mod tests {
         assert_eq!(a.transforms[0].id, FIXED_TRANSFORM);
         assert!(a.transforms[0].label.ends_with("DB_PASSWORD"));
         assert!(!format!("{a:?}").contains("estate2024"));
+    }
+
+    #[test]
+    fn weights_and_send_are_immediate_even_with_held_notes() {
+        let text = "Se possibile aggiungi un test in src/a.rs";
+        let ctx = lint::Context::new();
+        let run = || {
+            analyze_prompt(
+                text,
+                &[],
+                &[],
+                &[],
+                &[],
+                &ctx,
+                Found::default(),
+                &KnownSecrets::new(),
+                &PromptValues::default(),
+            )
+        };
+        let (analysis, actions) = run();
+        assert_eq!(analysis.notes.len(), actions.len());
+        assert!(analysis.tokens_before > 0);
+        let note = analysis.notes.iter().find(|n| n.range.start < n.range.end).expect("una nota con intervallo");
+        let meta = note.review_meta();
+        let excerpt = text[meta.range.clone()].to_string();
+        let candidate = review::Candidate::new(
+            meta.range,
+            review::NoteKey::new(meta.family, meta.severity, note.title.clone(), excerpt),
+        );
+        let mut hold = review::HoldState::default();
+        // Dopo una modifica la nota nuova sulla frase in corso aspetta.
+        let held = hold.apply(std::slice::from_ref(&candidate), text, 5, false);
+        assert_eq!(held.held, vec![0]);
+        assert_eq!(hold.timer_delay(), Some(review::HOLD_MS));
+        // Invio e pesi forzano la visualizzazione immediata: la nota c'è e i pesi sono gli stessi.
+        let released = hold.apply(std::slice::from_ref(&candidate), text, 5, true);
+        assert_eq!(released.shown, vec![0]);
+        assert_eq!(hold.timer_delay(), None);
+        let (after, _) = run();
+        assert_eq!(after.tokens_before, analysis.tokens_before);
+        assert_eq!(after.tokens_after, analysis.tokens_after);
     }
 }

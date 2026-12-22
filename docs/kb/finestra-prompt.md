@@ -63,7 +63,14 @@
   si apre la nota successiva, prima fra le cose da decidere e poi fra i consigli, senza spostare il
   cursore nel testo. Più consigli della stessa famiglia sono una riga sola con il numero
   («Verbo vago ×3») e aprirla passa dall'uno all'altro. Una nuova analisi non cambia la nota
-  aperta, i gruppi né lo scorrimento. La scheda «Dopo» è in sola lettura, si ricalcola dopo una
+  aperta, i gruppi né lo scorrimento. Mentre scrivi, le note nuove che toccano la frase in corso
+  (dall'ultimo `.`, `!`, `?` o a capo prima del cursore fino al successivo; i punti in percorsi
+  come `sql.rs`, versioni e abbreviazioni come `es.` non contano) aspettano: compaiono quando il
+  cursore esce dalla frase o dopo 2 secondi senza scrivere. Aspettano insieme il segno nel
+  «Prima», la riga nel pannello e il conteggio «N da decidere». Le note già a vista restano
+  finché il loro testo non cambia; un click o le frecce, senza modifiche, non nascondono niente.
+  Un incollato nuovo si vede subito, e la scheda «Dopo», i pesi e l'invio non aspettano mai: prima
+  di inviare tutte le note sono a posto. La scheda «Dopo» è in sola lettura, si ricalcola dopo una
   breve pausa; in cima ha «Quello che riceve l'agente» con «Affianca»/«Sgancia» da 1200 DIP. Sotto
   la fascia, in cima alla scheda, stanno le modifiche fatte da Spritzer, una per riga con il
   risparmio e «Annulla»; una modifica annullata resta in grigio con «Rifai», che la rimette; i
