@@ -4,7 +4,7 @@
 
 use crate::entity::text::encoding::Encoding;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -16,12 +16,31 @@ pub struct WorkspaceSettings {
     /// se fuori) → nome della codifica.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub file_encodings: BTreeMap<String, String>,
+    /// Regole del lint del prompt spente in questo workspace: identificatori stabili delle regole
+    /// (`entity::prompt::lint::RuleId::id`). Si riaccendono dalle impostazioni del workspace.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub prompt_lint_disabled: BTreeSet<String>,
 }
 
 impl WorkspaceSettings {
     /// Nessuna impostazione propria.
     pub fn is_empty(&self) -> bool {
-        self.encoding.is_none() && self.file_encodings.is_empty()
+        self.encoding.is_none() && self.file_encodings.is_empty() && self.prompt_lint_disabled.is_empty()
+    }
+
+    /// La regola del lint del prompt è spenta in questo workspace.
+    pub fn prompt_lint_rule_disabled(&self, id: &str) -> bool {
+        self.prompt_lint_disabled.contains(id)
+    }
+
+    /// Spegne (`true`) o riaccende (`false`) la regola del lint del prompt `id`; true se è
+    /// cambiato qualcosa.
+    pub fn set_prompt_lint_rule_disabled(&mut self, id: &str, disabled: bool) -> bool {
+        if disabled {
+            self.prompt_lint_disabled.insert(id.to_string())
+        } else {
+            self.prompt_lint_disabled.remove(id)
+        }
     }
 
     /// Codifica predefinita del workspace, se impostata e conosciuta.
@@ -103,6 +122,7 @@ mod tests {
         let s = WorkspaceSettings {
             encoding: Some(enc.name().to_string()),
             file_encodings: BTreeMap::from([("src/a.txt".to_string(), "windows-1252".to_string())]),
+            ..WorkspaceSettings::default()
         };
         let back: WorkspaceSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
@@ -127,6 +147,29 @@ mod tests {
         assert_eq!(file_key("c:/WS/prog/", "C:\\ws\\prog\\b.txt"), "b.txt");
         assert_eq!(file_key("C:\\ws\\prog", "C:\\ws\\progetto\\b.txt"), "C:/ws/progetto/b.txt");
         assert_eq!(file_key("C:\\ws\\prog", "D:\\x.txt"), "D:/x.txt");
+    }
+
+    #[test]
+    fn prompt_lint_rules_turn_off_and_on_per_workspace() {
+        let mut s = WorkspaceSettings::default();
+        assert!(s.is_empty());
+        assert!(!s.prompt_lint_rule_disabled("riferimenti_non_risolti"));
+        assert!(s.set_prompt_lint_rule_disabled("riferimenti_non_risolti", true));
+        assert!(!s.set_prompt_lint_rule_disabled("riferimenti_non_risolti", true));
+        assert!(s.prompt_lint_rule_disabled("riferimenti_non_risolti"));
+        assert!(!s.is_empty());
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains("\"prompt_lint_disabled\":[\"riferimenti_non_risolti\"]"), "{json}");
+        let back: WorkspaceSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, s);
+        // Un altro workspace non ha la regola spenta.
+        assert!(!WorkspaceSettings::default().prompt_lint_rule_disabled("riferimenti_non_risolti"));
+        // Un layout.json senza il campo si legge con l'insieme vuoto.
+        let old: WorkspaceSettings = serde_json::from_str("{\"encoding\":\"utf-16le\"}").unwrap();
+        assert!(old.prompt_lint_disabled.is_empty());
+        assert!(s.set_prompt_lint_rule_disabled("riferimenti_non_risolti", false));
+        assert!(!s.set_prompt_lint_rule_disabled("riferimenti_non_risolti", false));
+        assert!(s.is_empty());
     }
 
     #[test]
