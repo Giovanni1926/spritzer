@@ -410,48 +410,215 @@ fn is_shell_tool(tool: &str) -> bool {
     matches!(tool, "Bash" | "PowerShell")
 }
 
-/// Divide un comando di shell in segmenti (separatori `&&`, `||`, `;`, `|`, a capo) con i token
-/// senza virgolette.
-fn shell_segments(command: &str) -> Vec<Vec<String>> {
-    let mut segments = vec![Vec::new()];
-    let mut cur = String::new();
-    let mut quote: Option<char> = None;
-    let mut chars = command.chars().peekable();
-    while let Some(c) = chars.next() {
-        if let Some(q) = quote {
-            if c == q {
-                quote = None;
-            } else {
-                cur.push(c);
+// ---------- lettura dei comandi di shell ----------
+
+/// Operatore fra un comando e il successivo. `Seq` è `;` o un a capo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sep {
+    And,
+    Or,
+    Seq,
+    Pipe,
+    Background,
+}
+
+/// Un comando semplice: parole senza virgolette e operatori che lo precedono e lo seguono.
+#[derive(Debug, Default)]
+struct Segment {
+    words: Vec<String>,
+    before: Option<Sep>,
+    after: Option<Sep>,
+}
+
+#[derive(Default)]
+struct ShellReader {
+    segments: Vec<Segment>,
+    words: Vec<String>,
+    word: String,
+    /// Vero se la parola in corso esiste, anche se vuota (`""`).
+    open: bool,
+}
+
+impl ShellReader {
+    fn push(&mut self, c: char) {
+        self.word.push(c);
+        self.open = true;
+    }
+
+    fn end_word(&mut self) {
+        if std::mem::take(&mut self.open) {
+            self.words.push(std::mem::take(&mut self.word));
+        }
+    }
+
+    fn end_segment(&mut self, sep: Sep) {
+        self.end_word();
+        if !self.words.is_empty() {
+            let before = self.segments.last().and_then(|s| s.after);
+            self.segments.push(Segment { words: std::mem::take(&mut self.words), before, after: Some(sep) });
+        } else if sep != Sep::Seq {
+            // `)` seguito da un operatore, o a capo prima di un operatore: vale l'operatore.
+            if let Some(last) = self.segments.last_mut() {
+                last.after = Some(sep);
             }
-            continue;
+        }
+    }
+
+    fn finish(mut self) -> Vec<Segment> {
+        self.end_word();
+        if !self.words.is_empty() {
+            let before = self.segments.last().and_then(|s| s.after);
+            self.segments.push(Segment { words: self.words, before, after: None });
+        }
+        self.segments
+    }
+}
+
+/// Legge un comando di `Bash` o, con `powershell`, di `PowerShell`: separa i comandi semplici
+/// tenendo conto di virgolette, escape, commenti, heredoc e redirezioni. Il testo fra virgolette
+/// o in un heredoc non diventa mai un comando.
+fn shell_segments(command: &str, powershell: bool) -> Vec<Segment> {
+    let chars: Vec<char> = command.chars().collect();
+    let at = |i: usize| chars.get(i).copied();
+    let escape = if powershell { '`' } else { '\\' };
+    let mut r = ShellReader::default();
+    let mut heredocs: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        i += 1;
+        // Escape. In Bash `\` davanti a un carattere qualsiasi resta com'è: sono percorsi Windows.
+        if c == escape {
+            match at(i) {
+                Some('\r' | '\n') => {
+                    i += if at(i) == Some('\r') && at(i + 1) == Some('\n') { 2 } else { 1 };
+                    continue;
+                }
+                Some(n) if powershell || matches!(n, '"' | '\'' | '\\' | ';' | '&' | '|' | ' ' | '#') => {
+                    r.push(n);
+                    i += 1;
+                    continue;
+                }
+                _ => {}
+            }
         }
         match c {
-            '"' | '\'' => quote = Some(c),
-            ' ' | '\t' => {
-                if !cur.is_empty() {
-                    segments.last_mut().unwrap().push(std::mem::take(&mut cur));
+            // Here-string di PowerShell: il corpo è testo.
+            '@' if powershell && matches!(at(i), Some('"' | '\'')) && matches!(at(i + 1), Some('\r' | '\n')) => {
+                let q = chars[i];
+                i += 1;
+                while i < chars.len() && !(chars[i] == '\n' && at(i + 1) == Some(q) && at(i + 2) == Some('@')) {
+                    i += 1;
+                }
+                i += 3;
+                r.open = true;
+            }
+            '"' | '\'' => {
+                r.open = true;
+                while let Some(n) = at(i) {
+                    i += 1;
+                    if n == c {
+                        break;
+                    }
+                    if c == '"' && n == escape && at(i).is_some_and(|x| powershell || matches!(x, '"' | '\\' | '$' | '`')) {
+                        r.push(chars[i]);
+                        i += 1;
+                        continue;
+                    }
+                    r.push(n);
                 }
             }
-            ';' | '|' | '&' | '\n' | '\r' => {
-                if !cur.is_empty() {
-                    segments.last_mut().unwrap().push(std::mem::take(&mut cur));
-                }
-                if !segments.last().unwrap().is_empty() {
-                    segments.push(Vec::new());
-                }
-                if matches!(c, '&' | '|') && chars.peek() == Some(&c) {
-                    chars.next();
+            '#' if !r.open => {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
                 }
             }
-            _ => cur.push(c),
+            ' ' | '\t' | '\r' => r.end_word(),
+            '\n' => {
+                r.end_segment(Sep::Seq);
+                for delimiter in heredocs.drain(..) {
+                    while i < chars.len() {
+                        let end = chars[i..].iter().position(|&x| x == '\n').map_or(chars.len(), |p| i + p);
+                        let line: String = chars[i..end].iter().collect();
+                        i = end + 1;
+                        if line.trim() == delimiter {
+                            break;
+                        }
+                    }
+                }
+            }
+            ';' => r.end_segment(Sep::Seq),
+            '|' if at(i) == Some('|') => {
+                i += 1;
+                r.end_segment(Sep::Or);
+            }
+            '|' => {
+                if at(i) == Some('&') {
+                    i += 1;
+                }
+                r.end_segment(Sep::Pipe);
+            }
+            '&' if at(i) == Some('&') => {
+                i += 1;
+                r.end_segment(Sep::And);
+            }
+            // `2>&1` e `&>file` sono redirezioni; `& programma` è l'operatore di chiamata.
+            '&' if r.word.ends_with(['>', '<']) || at(i) == Some('>') => r.push(c),
+            '&' if !r.open && r.words.is_empty() => {}
+            '&' => r.end_segment(Sep::Background),
+            '<' if !powershell && at(i) == Some('<') && at(i + 1) != Some('<') && !r.word.ends_with('<') => {
+                r.end_word();
+                i += 1;
+                if at(i) == Some('-') {
+                    i += 1;
+                }
+                while matches!(at(i), Some(' ' | '\t')) {
+                    i += 1;
+                }
+                let mut delimiter = String::new();
+                while let Some(n) = at(i).filter(|n| !n.is_whitespace() && !matches!(n, ';' | '&' | '|' | '<' | '>' | ')')) {
+                    if !matches!(n, '"' | '\'' | '\\') {
+                        delimiter.push(n);
+                    }
+                    i += 1;
+                }
+                if !delimiter.is_empty() {
+                    heredocs.push(delimiter);
+                }
+            }
+            '>' | '<' => {
+                if !r.word.chars().all(|x| x.is_ascii_digit() || matches!(x, '>' | '<' | '&')) {
+                    r.end_word();
+                }
+                r.push(c);
+            }
+            // Raggruppamenti: `(cargo test)`, `{ cargo test }`.
+            '(' | '{' if !r.open => {}
+            ')' | '}' => r.end_word(),
+            _ => r.push(c),
         }
     }
-    if !cur.is_empty() {
-        segments.last_mut().unwrap().push(cur);
+    r.finish()
+}
+
+/// Parole del comando senza i prefissi che non ne cambiano l'esito: `VAR=x`, `env`, `time`,
+/// `nice`, `timeout N`.
+fn command_words(words: &[String]) -> &[String] {
+    let mut rest = words;
+    while let Some(first) = rest.first() {
+        if is_env_assignment(first) || matches!(first.as_str(), "env" | "time" | "nice") {
+            rest = &rest[1..];
+        } else if first == "timeout" {
+            rest = &rest[1..];
+            while rest.first().is_some_and(|w| w.starts_with('-')) {
+                rest = &rest[1..];
+            }
+            rest = rest.get(1..).unwrap_or_default();
+        } else {
+            break;
+        }
     }
-    segments.retain(|s| !s.is_empty());
-    segments
+    rest
 }
 
 fn is_cargo_token(tok: &str) -> bool {
@@ -466,8 +633,8 @@ fn is_env_assignment(tok: &str) -> bool {
 
 /// Riconosce un comando che esegue `cargo build` o `cargo run` (non `cargo check`).
 fn parse_cargo_build(command: &str) -> Option<BuildCommand> {
-    for seg in shell_segments(command) {
-        let mut tokens = seg.iter().skip_while(|t| is_env_assignment(t)).peekable();
+    for seg in shell_segments(command, false) {
+        let mut tokens = command_words(&seg.words).iter().peekable();
         if !tokens.peek().is_some_and(|t| is_cargo_token(t)) {
             continue;
         }
@@ -1066,42 +1233,100 @@ fn read_tail(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
     Ok(buf)
 }
 
-fn command_matches(cmd: &str, verify: &str) -> bool {
-    let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-    norm(cmd).contains(&norm(verify))
+/// Come è stata eseguita la verifica dentro un comando di shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verification {
+    /// L'uscita 0 del comando intero garantisce che la verifica è passata.
+    Reliable,
+    /// L'uscita è quella di una pipe.
+    Piped,
+    /// `;`, `||`, `&` o un a capo nascondono l'uscita, o la verifica può non essere partita.
+    Masked,
 }
 
-/// True se il comando contiene una pipe fuori dalle virgolette (`|` o `||`): l'uscita del
-/// comando sarebbe quella dell'ultimo comando della pipe, non della verifica.
-fn is_piped(command: &str) -> bool {
-    let mut quote: Option<char> = None;
-    let mut chars = command.chars();
-    while let Some(c) = chars.next() {
-        if let Some(q) = quote {
-            if c == '\\' && q == '"' {
-                chars.next();
-            } else if c == q {
-                quote = None;
-            }
+fn same_word(cmd: &str, verify: &str, program: bool) -> bool {
+    let norm = |s: &str| s.replace('\\', "/").to_lowercase();
+    let (mut c, mut v) = (norm(cmd), norm(verify));
+    if program && !v.contains('/') {
+        // `cargo.exe` e il percorso completo di `cargo` sono `cargo`.
+        let name = |s: &str| {
+            let base = s.rsplit('/').next().unwrap_or(s);
+            base.strip_suffix(".exe").unwrap_or(base).to_string()
+        };
+        (c, v) = (name(&c), name(&v));
+    }
+    c == v
+}
+
+/// Cerca la verifica in posizione di comando (non fra virgolette né fra gli argomenti di un
+/// altro programma) e dice se il codice di uscita è affidabile. `None`: non è stata eseguita.
+fn verification_in(command: &str, verify: &str, powershell: bool) -> Option<Verification> {
+    let wanted = shell_segments(verify, powershell);
+    let run = shell_segments(command, powershell);
+    if wanted.is_empty() || run.len() < wanted.len() {
+        return None;
+    }
+    let mut found = None;
+    for start in 0..=run.len() - wanted.len() {
+        let matches = wanted.iter().enumerate().all(|(k, w)| {
+            let seg = &run[start + k];
+            let words = command_words(&seg.words);
+            let expected = command_words(&w.words);
+            !expected.is_empty()
+                && words.len() >= expected.len()
+                && expected.iter().enumerate().all(|(n, e)| same_word(&words[n], e, n == 0))
+                && (k + 1 == wanted.len() || seg.after == w.after)
+        });
+        if !matches {
             continue;
         }
-        match c {
-            '"' | '\'' => quote = Some(c),
-            '\\' => {
-                chars.next();
+        let end = start + wanted.len() - 1;
+        let tail = &run[end..];
+        let masked_by = tail.iter().enumerate().find_map(|(k, seg)| {
+            let last = k + 1 == tail.len();
+            match seg.after {
+                Some(Sep::Pipe) => Some(Verification::Piped),
+                Some(Sep::Background) => Some(Verification::Masked),
+                Some(Sep::Or | Sep::Seq) if !last => Some(Verification::Masked),
+                _ => None,
             }
-            '|' => return true,
-            _ => {}
-        }
+        });
+        // Dopo `||` la verifica parte solo se il comando precedente è fallito.
+        let outcome = match masked_by {
+            Some(m) => m,
+            None if run[start].before == Some(Sep::Or) => Verification::Masked,
+            None => return Some(Verification::Reliable),
+        };
+        found = Some(outcome);
     }
-    false
+    found
+}
+
+/// Vero se il risultato di uno strumento di shell dice solo che il comando è andato in background.
+fn is_background_result(text: &str) -> bool {
+    let first = text.trim_start().lines().next().unwrap_or_default();
+    first.starts_with("Command ") && first.contains("background") && first.contains(" ID")
 }
 
 #[derive(Default)]
 struct Transcript {
     last_edit: Option<usize>,
-    commands: Vec<(usize, String, String)>,
-    results: HashMap<String, (bool, Option<i32>)>,
+    commands: Vec<ShellCommand>,
+    results: HashMap<String, ShellResult>,
+}
+
+struct ShellCommand {
+    line: usize,
+    id: String,
+    command: String,
+    powershell: bool,
+    background: bool,
+}
+
+struct ShellResult {
+    ok: bool,
+    code: Option<i32>,
+    background: bool,
 }
 
 fn scan_transcript(data: &[u8]) -> Transcript {
@@ -1120,18 +1345,23 @@ fn scan_transcript(data: &[u8]) -> Transcript {
                     if name == "Edit" || name == "Write" {
                         t.last_edit = Some(idx);
                     }
-                    if name == "Bash" || name == "PowerShell" {
-                        let id = it["id"].as_str().unwrap_or_default().to_string();
-                        let cmd = it["input"]["command"].as_str().unwrap_or_default().to_string();
-                        t.commands.push((idx, id, cmd));
+                    if is_shell_tool(name) {
+                        t.commands.push(ShellCommand {
+                            line: idx,
+                            id: it["id"].as_str().unwrap_or_default().to_string(),
+                            command: it["input"]["command"].as_str().unwrap_or_default().to_string(),
+                            powershell: name == "PowerShell",
+                            background: it["input"]["run_in_background"].as_bool().unwrap_or(false),
+                        });
                     }
                 }
                 Some("tool_result") => {
                     let id = it["tool_use_id"].as_str().unwrap_or_default().to_string();
                     let is_error = it["is_error"].as_bool().unwrap_or(false);
-                    let code = parse_exit_code(&content_text(&it["content"]));
+                    let text = content_text(&it["content"]);
+                    let code = parse_exit_code(&text);
                     let ok = !is_error && code.is_none_or(|n| n == 0);
-                    t.results.insert(id, (ok, code));
+                    t.results.insert(id, ShellResult { ok, code, background: is_background_result(&text) });
                 }
                 _ => {}
             }
@@ -1143,25 +1373,41 @@ fn scan_transcript(data: &[u8]) -> Transcript {
 fn check_transcript(data: &[u8], verify: &str) -> Result<(), String> {
     let t = scan_transcript(data);
     let after = t.last_edit.map_or(0, |i| i + 1);
-    let attempt = t.commands.iter().rev().find(|(idx, _, cmd)| *idx >= after && command_matches(cmd, verify));
-    let Some((_, id, cmd)) = attempt else {
+    let attempt = t.commands.iter().rev().filter(|c| c.line >= after).find_map(|c| {
+        verification_in(&c.command, verify, c.powershell).map(|outcome| (c, outcome))
+    });
+    let Some((command, outcome)) = attempt else {
         return Err(format!(
             "La verifica «{verify}» non è stata eseguita dopo l'ultima modifica: eseguila e aspetta che passi prima di fermarti."
         ));
     };
-    if is_piped(cmd) {
+    match outcome {
+        Verification::Piped => {
+            return Err(format!(
+                "La verifica «{verify}» è stata eseguita in una pipe: l'uscita è quella dell'ultimo comando della pipe, non della verifica. Rilancia il comando da solo, senza pipe, e aspetta che passi prima di fermarti."
+            ));
+        }
+        Verification::Masked => {
+            return Err(format!(
+                "La verifica «{verify}» è stata eseguita insieme ad altri comandi che ne nascondono il codice di uscita (`;`, `||`, `&` o un a capo): rilancia il comando da solo e aspetta che passi prima di fermarti."
+            ));
+        }
+        Verification::Reliable => {}
+    }
+    let result = t.results.get(&command.id);
+    if command.background || result.is_some_and(|r| r.background) {
         return Err(format!(
-            "La verifica «{verify}» è stata eseguita in una pipe: l'uscita è quella dell'ultimo comando della pipe, non della verifica. Eseguila senza pipe e aspetta che passi prima di fermarti."
+            "La verifica «{verify}» è stata lanciata in background e non ha un esito: rilancia il comando da solo, in primo piano, e aspetta che passi prima di fermarti."
         ));
     }
-    let Some((ok, code)) = t.results.get(id) else {
+    let Some(result) = result else {
         return Err(format!(
             "La verifica «{verify}» non è stata eseguita dopo l'ultima modifica (nessun esito): eseguila e aspetta che passi prima di fermarti."
         ));
     };
-    if *ok {
+    if result.ok {
         Ok(())
-    } else if let Some(n) = code {
+    } else if let Some(n) = result.code {
         Err(format!("La verifica «{verify}» è uscita con codice {n}: correggi e rieseguila prima di fermarti."))
     } else {
         Err(format!("La verifica «{verify}» non è passata: correggi e rieseguila prima di fermarti."))
@@ -2092,15 +2338,115 @@ mod tests {
     }
 
     #[test]
-    fn pipe_detection_ignores_quoted_bars() {
-        assert!(!is_piped("cargo test sql::"));
-        assert!(!is_piped("cargo test sql:: 2>&1"));
-        assert!(!is_piped(r#"grep "a|b" src/entity/sql.rs"#));
-        assert!(!is_piped("grep 'a|b' src/entity/sql.rs"));
-        assert!(is_piped("cargo test sql:: 2>&1 | tail -n 40"));
-        assert!(is_piped("cargo test sql:: | Select-Object -Last 40"));
-        assert!(is_piped("cargo test sql:: || true"));
-        assert!(is_piped("cd sub && cargo test sql:: | tail"));
+    fn verification_only_in_command_position_with_reliable_exit() {
+        use Verification::{Masked, Piped, Reliable};
+        let bash = |cmd: &str| verification_in(cmd, "cargo test", false);
+        for cmd in [
+            "cargo test",
+            "cargo test sql:: -- --nocapture",
+            "cd sub && cargo test",
+            "cd sub; cargo test",
+            "echo via\ncargo test\n",
+            "RUST_LOG=debug cargo test",
+            "cd x && RUST_BACKTRACE=1 timeout 600 cargo test 2>&1",
+            "cargo test > out.log 2>&1",
+            "cargo test &> out.log",
+            "cargo test && echo ok",
+            "cargo test;",
+            "(cd sub && cargo test)",
+            "cargo test # poi; echo",
+            "~/.cargo/bin/cargo.exe test",
+            "cargo \\\n  test",
+            "ls | wc -l; cargo test",
+        ] {
+            assert_eq!(bash(cmd), Some(Reliable), "{cmd}");
+        }
+        for cmd in [
+            "cargo test 2>&1 | tail -n 40",
+            "cargo test |& tail",
+            "cd sub && cargo test | tail",
+            "cargo test && echo ok | cat",
+        ] {
+            assert_eq!(bash(cmd), Some(Piped), "{cmd}");
+        }
+        for cmd in [
+            "cargo test; echo fine",
+            "cargo test\necho fine",
+            "cargo test || true",
+            "cargo test && echo ok || echo no",
+            "cargo test && echo ok; echo fine",
+            "cargo test &",
+            "cargo test & echo avviato",
+            "true || cargo test",
+            "(cargo test) || true",
+        ] {
+            assert_eq!(bash(cmd), Some(Masked), "{cmd}");
+        }
+        for cmd in [
+            "echo \"cargo test\"",
+            "echo cargo test",
+            "echo 'x && cargo test'",
+            "echo \"a \\\" ; cargo test\"",
+            "git commit -m \"fix; cargo test\"",
+            "grep -rn \"cargo test\" docs",
+            "ls # ; cargo test",
+            "cat <<'EOF'\ncargo test\nEOF",
+            "echo $(cargo test)",
+            "! cargo test",
+            "cargo check",
+            "cargo testx",
+        ] {
+            assert_eq!(bash(cmd), None, "{cmd}");
+        }
+        let ps = |cmd: &str| verification_in(cmd, "cargo test", true);
+        assert_eq!(ps("cd \"C:\\proj\\\"; cargo test"), Some(Reliable));
+        assert_eq!(ps("$env:RUST_LOG='x'; & \"C:\\bin\\cargo.exe\" test"), Some(Reliable));
+        assert_eq!(ps("cargo test; Write-Host fine"), Some(Masked));
+        assert_eq!(ps("cargo test 2>&1 | Select-Object -Last 40"), Some(Piped));
+        assert_eq!(ps("Write-Output @'\ncargo test\n'@"), None);
+        assert_eq!(ps("Write-Output \"`\"; cargo test\""), None);
+        // Una verifica fatta di più comandi va eseguita intera.
+        let both = "cargo build && cargo test";
+        assert_eq!(verification_in("cd x && cargo build && cargo test", both, false), Some(Reliable));
+        assert_eq!(verification_in("cargo test", both, false), None);
+        assert_eq!(verification_in("cargo build; cargo test", both, false), None);
+    }
+
+    #[test]
+    fn stop_blocks_masked_background_and_quoted_verification() {
+        let d = tmp_dir("controls-stop-masked");
+        let body = json!({ "session_id": "S", "window": true, "verify": "cargo test" }).to_string();
+        let p = write_controls(&d, "S", &body);
+        let none = |_: &str| {};
+        let run = |input: Value, result: &str| {
+            let t = write_transcript(&d, &[
+                tool_use_line("e1", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
+                tool_use_line("b1", "Bash", input),
+                tool_result_line("b1", result, false),
+            ]);
+            let stop = json!({ "session_id": "S", "hook_event_name": "Stop", "transcript_path": t });
+            response_with("Stop", &stop, &p, &none)
+        };
+        let reason = |out: Option<String>| {
+            let j: Value = serde_json::from_str(&out.expect("blocco")).unwrap();
+            assert_eq!(j["decision"], "block");
+            j["reason"].as_str().unwrap().to_string()
+        };
+        // Uscita 0 data dall'echo, con i test falliti.
+        let r = reason(run(json!({ "command": "cargo test; echo fine" }), "test result: FAILED\nfine"));
+        assert!(r.contains("rilancia il comando da solo"), "{r}");
+        // In background: nessun esito, sia dal parametro sia dal testo del risultato.
+        let started = "Command running in background with ID: b1x. Output is being written to: C:\\x.log";
+        let r = reason(run(json!({ "command": "cargo test", "run_in_background": true }), started));
+        assert!(r.contains("background"), "{r}");
+        let r = reason(run(json!({ "command": "cargo test" }), started));
+        assert!(r.contains("background"), "{r}");
+        // Solo citato.
+        let r = reason(run(json!({ "command": "echo \"cargo test\"" }), "cargo test"));
+        assert!(r.contains("non è stata eseguita"), "{r}");
+        // Verde come prima.
+        assert_eq!(run(json!({ "command": "cargo test && echo ok" }), "test result: ok\nok"), None);
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

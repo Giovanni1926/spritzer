@@ -41,10 +41,13 @@ della registrazione non lo vedono. La riga di contesto arriva anche senza il ser
   la verifica («finché `cargo test` passa») e il perimetro («solo `src/…`»).
   - Allo `Stop` l'agente non si ferma se la verifica non è stata eseguita con uscita 0 dopo
     l'ultima modifica di file (`Edit` o `Write`), con `Bash` o `PowerShell`: riceve il motivo (non
-    eseguita dopo l'ultima modifica, oppure uscita con il codice N) e continua. Un comando in una
-    pipe (per esempio `cargo test 2>&1 | tail -n 40`) non vale come verifica, perché l'uscita
-    sarebbe quella dell'ultimo comando della pipe: l'agente riceve il motivo e deve rieseguirlo
-    senza pipe.
+    eseguita dopo l'ultima modifica, oppure uscita con il codice N) e continua.
+  - Conta solo il comando eseguito davvero: da solo o dopo `cd x &&`, `VAR=x`, `;` o un a capo,
+    anche seguito da `&& altro`. Citato in un argomento (`echo "cargo test"`) non conta.
+  - L'uscita deve essere quella della verifica: in una pipe (`cargo test 2>&1 | tail -n 40`),
+    seguita da `;`, `||`, `&` o da un altro comando a capo (`cargo test; echo fine`), oppure
+    lanciata in background, non vale, e l'agente riceve il motivo con l'invito a rilanciarla da
+    sola.
   - Dopo otto blocchi consecutivi dello `Stop` la verifica si lascia perdere e il nono `Stop`
     passa, così l'agente non resta in un giro a vuoto; la finestra segnala nella barra di stato
     che la verifica non è riuscita.
