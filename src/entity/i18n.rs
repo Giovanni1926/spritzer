@@ -104,6 +104,12 @@ static EN: &[(&str, &str)] = &[
     ("Rischio alto: «{}» sul branch condiviso «{}» riscrive la cronologia per tutti. Lavora su un branch nuovo o in un worktree e non riscrivere main, master o develop.", "High risk: “{}” on the shared branch “{}” rewrites history for everyone. Work on a new branch or in a worktree and do not rewrite main, master or develop."),
     ("Rischio alto: «{}» riscrive la cronologia e il branch non è noto. Salva il commit corrente e indica il branch di destinazione prima di procedere.", "High risk: “{}” rewrites history and the branch is unknown. Save the current commit and name the target branch before proceeding."),
     ("Rischio medio: «{}» riscrive la cronologia. Salva il commit corrente e indica il branch di destinazione prima di procedere.", "Medium risk: “{}” rewrites history. Save the current commit and name the target branch before proceeding."),
+    // Lista di controllo delle note (src/boundary/ui/explorer/prompt_view.rs, #190).
+    ("Fatto/ignorato", "Done/ignored"),
+    ("Segna come fatto o ignorato", "Mark as done or ignored"),
+    ("Note da rivedere: {}", "Notes to review: {}"),
+    ("Inserisci come checklist nel testo", "Insert as checklist in the text"),
+    ("Aggiunge al testo i punti non spuntati", "Adds the unchecked points to the text"),
     // Tipo di compito e caselle mancanti (src/control/app/prompt_task_glue.rs).
     ("Compito ({})", "Task ({})"),
     ("Compito", "Task"),

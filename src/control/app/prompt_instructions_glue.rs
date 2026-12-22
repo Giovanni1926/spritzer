@@ -389,6 +389,7 @@ fn to_analysis(text: &str, checked: Option<&Checked>, missing: &dyn Fn(&str) -> 
         mentions: Vec::new(),
         transforms,
         rules: Vec::new(),
+        checks: Vec::new(),
         cost: None,
     }
 }

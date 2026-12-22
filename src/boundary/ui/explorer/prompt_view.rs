@@ -34,6 +34,7 @@ const TOP_H: f32 = 28.0;
 const FOOTER_H: f32 = 38.0;
 const ROW_H: f32 = 28.0;
 const BTN_H: f32 = 26.0;
+const LIST_TOOLBAR_H: f32 = 30.0;
 const DIVIDER_W: f32 = 1.0;
 /// Id di una trasformazione che non si annulla (segreti noti): la riga non ha pulsante.
 pub const FIXED_TRANSFORM: usize = usize::MAX;
@@ -53,6 +54,30 @@ impl NoteSeverity {
             NoteSeverity::Suggestion => t.warn,
             NoteSeverity::Warning => t.err,
         }
+    }
+}
+
+/// Stato della casella «fatto/ignorato» di una nota del lint (#190).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NoteCheck {
+    /// La nota non è del lint e non ha la casella.
+    #[default]
+    None,
+    /// Nota del lint ancora da rivedere.
+    Unchecked,
+    /// Nota del lint segnata come fatta o ignorata: resta in grigio fuori dal conteggio.
+    Checked,
+}
+
+impl NoteCheck {
+    /// La nota ha la casella «fatto/ignorato».
+    pub fn is_checkable(self) -> bool {
+        !matches!(self, NoteCheck::None)
+    }
+
+    /// La casella è spuntata.
+    pub fn is_checked(self) -> bool {
+        matches!(self, NoteCheck::Checked)
     }
 }
 
@@ -107,6 +132,31 @@ pub struct PromptAnalysis {
     pub cost: Option<String>,
     /// Note di `notes` che vengono dal lint: la loro scheda offre «Spegni regola».
     pub rules: Vec<LintRef>,
+    /// Stato della casella «fatto/ignorato» di ogni nota di `notes`, nello stesso ordine;
+    /// `NoteCheck::None` per le note che non vengono dal lint (#190).
+    pub checks: Vec<NoteCheck>,
+}
+
+impl PromptAnalysis {
+    /// Stato della casella della nota `i`; `None` se la nota non ha una casella.
+    pub fn note_check(&self, i: usize) -> NoteCheck {
+        self.checks.get(i).copied().unwrap_or_default()
+    }
+
+    /// La nota `i` è del lint e ha la casella «fatto/ignorato».
+    pub fn has_checks(&self) -> bool {
+        self.checks.iter().any(|c| c.is_checkable())
+    }
+
+    /// Note del lint non ancora spuntate: le spuntate restano visibili ma fuori dal conteggio.
+    pub fn remaining_checks(&self) -> usize {
+        self.checks.iter().filter(|c| **c == NoteCheck::Unchecked).count()
+    }
+
+    /// Note del lint segnate come fatte o ignorate.
+    pub fn checked_checks(&self) -> usize {
+        self.checks.iter().filter(|c| c.is_checked()).count()
+    }
 }
 
 /// Regola del lint di una nota, riconosciuta da intervallo e titolo: gli indici cambiano quando
@@ -145,6 +195,10 @@ pub enum PromptOut {
     CloseFile,
     /// «Spegni regola» sulla scheda di una nota del lint.
     MuteRule(RuleId),
+    /// Casella «fatto/ignorato» della nota `i` (indice in [`PromptAnalysis::notes`]).
+    ToggleNoteCheck(usize),
+    /// «Inserisci come checklist nel testo»: aggiunge al «Prima» i punti non spuntati.
+    InsertChecklist,
     /// «×» su un allegato (#182).
     RemoveAttachment(usize),
     /// «×» sulle note degli allegati.
@@ -198,6 +252,8 @@ enum Hit {
     Bar,
     Transform(usize),
     Note(usize),
+    NoteCheck(usize),
+    InsertChecklist,
     Attachment(usize),
     AttachNotes,
     Library(LibHit),
@@ -411,9 +467,15 @@ impl PromptView {
         self.multi.chosen().map_or(self.can_send, |n| n > 0)
     }
 
+    /// Altezza della barra della lista di controllo sopra le note (#190).
+    fn list_toolbar_h(&self) -> f32 {
+        if self.analysis.has_checks() { LIST_TOOLBAR_H } else { 0.0 }
+    }
+
     fn max_list_scroll(&self) -> f32 {
         let rows = self.analysis.notes.len() + self.analysis.transforms.len();
-        let h = self.layout.list.map_or(0.0, |r| r.h);
+        let toolbar = self.list_toolbar_h();
+        let h = self.layout.list.map_or(0.0, |r| (r.h - toolbar).max(0.0));
         (rows as f32 * ROW_H - (h - 8.0)).max(0.0)
     }
 
@@ -451,6 +513,8 @@ impl PromptView {
                     }
                 }
                 Hit::Note(i) => outs.push(PromptOut::NoteAction(i, r.x, r.y + r.h)),
+                Hit::NoteCheck(i) => outs.push(PromptOut::ToggleNoteCheck(i)),
+                Hit::InsertChecklist => outs.push(PromptOut::InsertChecklist),
                 Hit::Discard => outs.push(PromptOut::DiscardDraft),
                 Hit::SaveFile => outs.push(PromptOut::SaveFile),
                 Hit::CloseFile => outs.push(PromptOut::CloseFile),
@@ -521,6 +585,8 @@ impl PromptView {
             Hit::Transform(_) => "Annulla",
             Hit::Attachment(_) => "Rimuovi l'allegato",
             Hit::AttachNotes => "Chiudi le note",
+            Hit::NoteCheck(_) => "Segna come fatto o ignorato",
+            Hit::InsertChecklist => "Aggiunge al testo i punti non spuntati",
             Hit::Library(LibHit::Toggle) => "Salva e riusa i prompt di questo workspace",
             Hit::Note(_) | Hit::Library(_) => return None,
         };
@@ -610,16 +676,17 @@ impl PromptView {
 
         // Elenco di note e trasformazioni: compare solo se c'è qualcosa da mostrare.
         let rows = row_count(self.analysis.notes.len(), self.analysis.transforms.len());
+        let toolbar_h = self.list_toolbar_h();
         let mut list = None;
         if rows > 0 && content.h > 140.0 {
-            let need = rows as f32 * ROW_H + 10.0;
+            let need = toolbar_h + rows as f32 * ROW_H + 10.0;
             let max_h = (content.h * 0.42).max(70.0).min(content.h - 90.0);
             let h = need.min(max_h).max(40.0);
             let lr = Rect::new(content.x, content.y + content.h - h, content.w, h);
             list = Some(lr);
             content.h = (content.h - h).max(0.0);
         }
-        self.max_list_scroll = (rows as f32 * ROW_H - list.map_or(0.0, |lr| lr.h - 8.0)).max(0.0);
+        self.max_list_scroll = (rows as f32 * ROW_H - list.map_or(0.0, |lr| (lr.h - toolbar_h - 8.0).max(0.0))).max(0.0);
         self.list_scroll = self.list_scroll.clamp(0.0, self.max_list_scroll);
 
         let left_w = ((content.w - DIVIDER_W) / 2.0).floor().max(0.0);
@@ -708,7 +775,10 @@ impl PromptView {
             return;
         }
         d.push_clip(area.x + g.gutter, area.y, (area.w - g.gutter).max(0.0), area.h);
-        let notes = self.analysis.notes.iter().map(|n| (n, Some(n.severity.color(t))));
+        let notes = self.analysis.notes.iter().enumerate().map(|(i, n)| {
+            let color = if self.analysis.note_check(i).is_checked() { t.muted } else { n.severity.color(t) };
+            (n, Some(color))
+        });
         let mentions = self.analysis.mentions.iter().map(|n| (n, None));
         // Le menzioni per prime: le note si disegnano sopra.
         let count = self.analysis.notes.len();
@@ -759,16 +829,51 @@ impl PromptView {
         let o = tones(t);
         d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
         d.fill(r.x, r.y, r.w, 1.0, hex(o.border));
-        d.push_clip(r.x, r.y + 1.0, r.w, (r.h - 1.0).max(0.0));
-        let mut y = r.y + 4.0 - self.list_scroll;
+        let toolbar_h = self.list_toolbar_h();
+        if toolbar_h > 0.0 && r.h > toolbar_h + 1.0 {
+            let tr_rect = Rect::new(r.x + PAD, r.y + 3.0, (r.w - 2.0 * PAD).max(0.0), toolbar_h - 5.0);
+            let remaining = self.analysis.remaining_checks();
+            let label = fill("Note da rivedere: {}", &[&remaining.to_string()]);
+            let button = tr("Inserisci come checklist nel testo");
+            let bw = (d.r.ui_text_width(button) + 24.0).max(48.0).min(tr_rect.w.max(0.0));
+            let bh = BTN_H.min(tr_rect.h.max(0.0));
+            let br = Rect::new(tr_rect.x + tr_rect.w - bw, tr_rect.y + ((tr_rect.h - bh) / 2.0).max(0.0), bw, bh);
+            let enabled = remaining > 0;
+            let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
+            widgets::draw_button(d, t, br, button, Style::Normal, enabled, hov, false);
+            if enabled {
+                self.hits.push((Hit::InsertChecklist, br));
+            }
+            let cw = (br.x - tr_rect.x - 8.0).max(0.0);
+            if cw > 10.0 {
+                d.push_clip(tr_rect.x, tr_rect.y, cw, tr_rect.h);
+                d.ui_text(&label, tr_rect.x, style::center_y(tr_rect.y, tr_rect.h, 18.0), cw + 4.0, 20.0, hex(t.muted));
+                d.pop_clip();
+            }
+        }
+        let body = Rect::new(r.x, r.y + toolbar_h, r.w, (r.h - toolbar_h).max(0.0));
+        d.push_clip(body.x, body.y, body.w, body.h);
+        let mut y = body.y + 4.0 - self.list_scroll;
         let row_in = |ry: f32, lr: Rect| ry >= lr.y && ry + ROW_H <= lr.y + lr.h;
         for (i, note) in self.analysis.notes.iter().enumerate() {
-            if row_in(y, r) {
+            if row_in(y, body) {
                 let rr = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), ROW_H);
                 if self.note_cursor == Some(i) {
                     d.fill_round(rr.x - 4.0, y + 1.0, rr.w + 8.0, ROW_H - 2.0, 4.0, hex(t.accent).with_alpha(0.16));
                 }
-                d.ellipse(rr.x + 5.0, y + ROW_H / 2.0, 4.0, 4.0, hex(note.severity.color(t)), None);
+                let check = self.analysis.note_check(i);
+                let checked = check.is_checked();
+                let text_x = if check.is_checkable() {
+                    let box_r = Rect::new(rr.x, y + (ROW_H - 14.0) / 2.0, 14.0, 14.0);
+                    let hit_r = Rect::new(rr.x - 3.0, y + 2.0, 20.0, ROW_H - 4.0);
+                    let hov = hover.is_some_and(|(x, y2)| hit_r.contains(x, y2));
+                    draw_check_box(d, t, box_r, checked, hov);
+                    self.hits.push((Hit::NoteCheck(i), hit_r));
+                    rr.x + 22.0
+                } else {
+                    d.ellipse(rr.x + 5.0, y + ROW_H / 2.0, 4.0, 4.0, hex(note.severity.color(t)), None);
+                    rr.x + 16.0
+                };
                 let label = if note.title.is_empty() {
                     note.message.clone()
                 } else if note.message.is_empty() {
@@ -776,24 +881,25 @@ impl PromptView {
                 } else {
                     format!("{}: {}", note.title, note.message)
                 };
-                let mut text_w = (rr.w - 30.0).max(0.0);
+                let mut text_w = (rr.x + rr.w - text_x - 8.0).max(0.0);
                 if let Some(action) = &note.action {
                     let bw = (d.r.ui_text_width(action) + 20.0).max(48.0);
                     let br = Rect::new(rr.x + rr.w - bw, y + 2.0, bw, BTN_H);
                     let hov = hover.is_some_and(|(x, y2)| br.contains(x, y2));
                     widgets::draw_button(d, t, br, action, Style::Normal, true, hov, false);
                     self.hits.push((Hit::Note(i), br));
-                    text_w = (br.x - rr.x - 14.0).max(0.0);
+                    text_w = (br.x - text_x - 6.0).max(0.0);
                 }
-                d.push_clip(rr.x + 16.0, y, text_w, ROW_H);
-                d.ui_text(&label, rr.x + 16.0, style::center_y(y, ROW_H, 18.0), text_w + 8.0, 20.0, hex(t.fg));
+                let fg = if checked { t.muted } else { t.fg };
+                d.push_clip(text_x, y, text_w, ROW_H);
+                d.ui_text(&label, text_x, style::center_y(y, ROW_H, 18.0), text_w + 4.0, 20.0, hex(fg));
                 d.pop_clip();
-                self.note_tips.push((i, Rect::new(rr.x, y, text_w + 16.0, ROW_H)));
+                self.note_tips.push((i, Rect::new(rr.x, y, (text_x - rr.x) + text_w, ROW_H)));
             }
             y += ROW_H;
         }
         for trn in &self.analysis.transforms {
-            if row_in(y, r) {
+            if row_in(y, body) {
                 let rr = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), ROW_H);
                 let col = hex(if trn.undone { t.muted } else { t.accent });
                 if trn.undone {
@@ -910,6 +1016,20 @@ impl PromptView {
 impl Default for PromptView {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Casella «fatto/ignorato» alta 14 DIP: vuota con il filo, spuntata piena d'accento (#190).
+fn draw_check_box(d: &mut Draw, t: &Theme, r: Rect, checked: bool, hover: bool) {
+    let o = tones(t);
+    if checked {
+        d.fill_round(r.x, r.y, r.w, r.h, 3.0, hex(t.accent));
+        widgets::icon(d, glyph::CHECK_MARK, r, Size::Header, hex(o.on_accent));
+    } else {
+        if hover {
+            d.fill_round(r.x, r.y, r.w, r.h, 3.0, hex(o.hover_chrome));
+        }
+        d.outline_round(r.x, r.y, r.w, r.h, 3.0, hex(if hover { t.fg } else { o.border_strong }), 1.0);
     }
 }
 
@@ -1165,6 +1285,7 @@ mod tests {
             transforms: vec![PromptTransform { id: 7, label: "log ridotto".into(), saving_pct: Some(-87), undone: false }],
             cost: None,
             rules: Vec::new(),
+            checks: Vec::new(),
         };
         pv.apply_analysis(a.clone(), 5);
         assert_eq!(pv.analyzed_version(), 5);
@@ -1325,6 +1446,35 @@ mod tests {
     #[test]
     fn transform_row_count_and_undo() {
         assert_eq!(row_count(2, 1), 3);
+    }
+
+    #[test]
+    fn checklist_counts_only_unchecked_lint_notes() {
+        let a = PromptAnalysis {
+            checks: vec![NoteCheck::Unchecked, NoteCheck::Checked, NoteCheck::None, NoteCheck::Unchecked],
+            ..Default::default()
+        };
+        assert!(a.has_checks());
+        assert_eq!(a.remaining_checks(), 2);
+        assert_eq!(a.checked_checks(), 1);
+        assert_eq!(a.note_check(1), NoteCheck::Checked);
+        assert!(a.note_check(1).is_checked());
+        assert_eq!(a.note_check(2), NoteCheck::None);
+        assert_eq!(a.note_check(99), NoteCheck::None);
+        let empty = PromptAnalysis::default();
+        assert!(!empty.has_checks());
+        assert_eq!(empty.remaining_checks(), 0);
+        assert_eq!(empty.checked_checks(), 0);
+    }
+
+    #[test]
+    fn checklist_checkbox_and_insert_return_actions() {
+        let mut pv = PromptView::new();
+        pv.hits.push((Hit::NoteCheck(2), Rect::new(0.0, 0.0, 20.0, 20.0)));
+        pv.hits.push((Hit::InsertChecklist, Rect::new(30.0, 0.0, 100.0, 20.0)));
+        assert_eq!(pv.click(5.0, 5.0), PromptClick::Handled(vec![PromptOut::ToggleNoteCheck(2)]));
+        assert_eq!(pv.click(35.0, 5.0), PromptClick::Handled(vec![PromptOut::InsertChecklist]));
+        assert!(pv.tooltip_at(5.0, 5.0).is_some());
     }
 
     #[test]

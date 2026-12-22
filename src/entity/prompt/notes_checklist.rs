@@ -10,13 +10,14 @@
 //! alle note equivalenti dei prompt successivi. Il chiamante conserva [`NotesChecklist::remembered`]
 //! nelle impostazioni del workspace e lo ripristina con [`NotesChecklist::with_remembered`].
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 /// Identità stabile di una nota per il ricordo nel workspace.
 ///
 /// Regola ed estratto sono normalizzati (minuscole, spazi compattati), così due note equivalenti
 /// prodotte da intervalli diversi o con spaziature e maiuscole differenti hanno la stessa chiave.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct NoteKey {
     pub rule: String,
     pub excerpt: String,
