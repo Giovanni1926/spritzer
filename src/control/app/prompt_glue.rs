@@ -258,10 +258,12 @@ impl App {
                     }
                     self.prompt_analyze_now();
                 }
-                PromptOut::NoteAction(i, x, y) => self.prompt_note_action(i, x, y),
+                PromptOut::NoteAction(i, x, y) => self.prompt_note_action(i, None, x, y),
+                PromptOut::NoteChoice(i, k) => self.prompt_note_action(i, Some(k), 0.0, 0.0),
                 PromptOut::DiscardDraft => self.prompt_draft_discard(),
             }
         }
+        self.prompt_card_wait();
         let snap = self.explorer.prompt_snapshot();
         if snap.is_none() {
             // Finestra chiusa durante la pausa: la bozza non deve perdere le ultime parole.
@@ -341,15 +343,16 @@ impl App {
         }
     }
 
-    /// Pulsante di una nota: correzione nel «Prima» (si annulla con Ctrl+Z) o riferimento.
-    fn prompt_note_action(&mut self, i: usize, x: f32, y: f32) {
+    /// Pulsante di una nota, nell'elenco o nella scheda sul testo: correzione nel «Prima» (si annulla
+    /// con Ctrl+Z) o riferimento; `choice` è il candidato scelto nella scheda.
+    fn prompt_note_action(&mut self, i: usize, choice: Option<usize>, x: f32, y: f32) {
         // Le note valgono per il testo analizzato: dopo una modifica si ricalcolano prima.
         let Some(snap) = self.explorer.prompt_snapshot() else { return };
-        if snap.version != snap.analyzed_version {
+        let fresh = snap.version == snap.analyzed_version;
+        if !fresh {
             self.prompt_analyze_now();
-            return;
         }
-        match self.prompt.actions.get(i).cloned() {
+        match pick_action(&self.prompt.actions, i, choice, fresh) {
             Some(NoteDo::Fix(s)) => {
                 let mut text = snap.text;
                 text.replace_range(s.range, &s.replacement);
@@ -474,6 +477,17 @@ impl App {
     }
 }
 
+/// Azione del pulsante della nota `i`, o del suo candidato `choice`; nessuna se il testo è cambiato
+/// dopo l'analisi (`fresh` falso): indici e intervalli sarebbero di un altro testo.
+fn pick_action(actions: &[NoteDo], i: usize, choice: Option<usize>, fresh: bool) -> Option<NoteDo> {
+    let action = actions.get(i).filter(|_| fresh)?;
+    match (action, choice) {
+        (a, None) => Some(a.clone()),
+        (NoteDo::Reference(r), Some(k)) => r.choice(k).map(NoteDo::Reference),
+        (_, Some(_)) => None,
+    }
+}
+
 /// Regola pura della destinazione da «Strumenti»: il pane agente con il focus vince; senza,
 /// l'ultimo pane agente che l'ha avuto nella tab, se esiste ancora.
 pub(super) fn pick_tools_destination(current_agent: Option<PaneId>, last_agent: Option<PaneId>) -> Option<PaneId> {
@@ -511,6 +525,7 @@ fn analyze_prompt(
         let suggestion = fix::suggest(n.rule.id(), text, n.range.clone(), ctx.lang);
         notes.push(PromptNote {
             action: suggestion.as_ref().map(|_| fix::apply_label(ctx.lang).to_string()),
+            choices: Vec::new(),
             range: n.range,
             title: n.title.to_string(),
             message: n.message,
@@ -544,6 +559,8 @@ fn analyze_prompt(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::prompt::resolve::Candidate;
+    use crate::entity::index::SymbolKind;
 
     #[test]
     fn tools_destination_prefers_focused_agent_then_last() {
@@ -581,6 +598,25 @@ mod tests {
         let i = a.notes.iter().position(|n| n.action.as_deref() == Some("Applica")).expect("una nota con Applica");
         assert_eq!(a.notes.len(), actions.len());
         assert!(matches!(actions[i], NoteDo::Fix(_)));
+    }
+
+    #[test]
+    fn a_candidate_button_uses_that_candidate() {
+        let file = |f: &str| Candidate::symbol("draw", f, 1, 0, SymbolKind::Fn);
+        let choose = RefAction::Choose("draw".into(), vec![file("a.rs"), file("b.rs"), file("c.rs")]);
+        let actions = [NoteDo::Nothing, NoteDo::Reference(choose)];
+        let used = |i, k, fresh| match pick_action(&actions, i, Some(k), fresh) {
+            Some(NoteDo::Reference(RefAction::Use(mention, c))) => Some((mention, c)),
+            _ => None,
+        };
+        assert_eq!(used(1, 1, true), Some(("draw".to_string(), file("b.rs"))));
+        assert_eq!(used(1, 2, true), Some(("draw".to_string(), file("c.rs"))));
+        assert_eq!(used(1, 3, true), None);
+        assert_eq!(used(0, 0, true), None);
+        // Testo cambiato dopo l'analisi: non si applica niente.
+        assert_eq!(used(1, 1, false), None);
+        assert!(pick_action(&actions, 1, None, false).is_none());
+        assert!(matches!(pick_action(&actions, 1, None, true), Some(NoteDo::Reference(RefAction::Choose(..)))));
     }
 
     #[test]

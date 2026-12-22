@@ -29,7 +29,7 @@
   forma.
 - I riferimenti (percorsi, simboli, tabelle SQL, deittici come «questo file» o «l'errore»)
   risolvono in `file:riga` o `file:inizio-fine`; se un nome ha più candidati nasce una nota
-  «Scegli» (il pulsante apre l'elenco), un refuso diventa «Forse …» con «Usa». «Questo file» è
+  «Scegli» (il pulsante nell'elenco apre il menu dei candidati), un refuso diventa «Forse …» con «Usa». «Questo file» è
   l'ultimo file mostrato nell'editor, «l'errore» l'ultimo comando fallito nel pane di destinazione o
   negli altri pane della stessa cartella, «ieri» i commit del giorno prima che toccano i file citati.
   Un nome incollato dentro una riga, o una frase breve incollata da sola, vale come scritto a mano;
@@ -57,8 +57,13 @@
   conflitti informativi con i file di istruzioni, file di istruzioni con sezioni pesanti o
   riferimenti rotti, chi usa i simboli cambiati e i test coinvolti, stima del compito dallo storico
   e proposta di dividere richieste indipendenti in workspace su worktree completano le note.
-- Il mouse sopra una parola sottolineata, o sopra la riga della nota nell'elenco, mostra titolo e
-  motivo per intero.
+- Il mouse fermo su una parola sottolineata apre una scheda attaccata alla parola, con titolo e
+  motivo della nota e il suo pulsante («Applica», «Usa»); un click sulla parola la apre subito e
+  sposta anche il cursore. Per «Scegli» la scheda elenca i candidati, ognuno con «Usa». Più note
+  sulla stessa parola stanno nella stessa scheda, e se il contenuto è lungo la rotella lo scorre.
+  La scheda si chiude uscendo con il mouse, scrivendo, scorrendo il testo, cliccando fuori o con
+  `Esc`. Funziona anche nella finestra staccata.
+- L'elenco delle note in basso resta: il mouse sopra una riga mostra titolo e motivo per intero.
 - Per le regole con correzione meccanica la nota ha «Applica», che sostituisce l'intervallo nel
   «Prima»; `Ctrl+Z` annulla l'ultima applicazione. Le regole senza correzione non mostrano il
   pulsante.

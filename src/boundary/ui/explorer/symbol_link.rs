@@ -55,7 +55,7 @@ impl Explorer {
 
     /// Identificatore sotto il punto (dalla memoria se il mouse è ancora sulla stessa parola).
     fn symbol_link_at(&mut self, x: f32, y: f32) -> Option<SymbolLink> {
-        if !self.editor_rect().is_some_and(|r| r.contains(x, y)) || self.table_popup_cursor(x, y).is_some() {
+        if !self.editor_rect().is_some_and(|r| r.contains(x, y)) || self.table_popup_cursor(x, y).is_some() || self.prompt_card_over(x, y) {
             return None;
         }
         let e = self.editor.as_mut()?;

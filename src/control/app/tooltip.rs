@@ -5,6 +5,9 @@
 //! stessi rettangoli dei click; quello della barra del browser di debug (finestra figlia, che
 //! riceve lei il mouse) lo pubblica il browser ([`browser::hovered_tool`]). Sopra il browser il
 //! tooltip è un ritaglio come i menu (`sync_browser_cutouts`).
+//!
+//! Con la stessa attesa si apre la scheda delle note del Prompt Cleaner sulla parola sottolineata
+//! sotto il mouse (src/boundary/ui/explorer/prompt_card.rs), anche nelle finestre staccate.
 
 use super::{App, GAP, TAB_H, WS_BTN_W, workspace};
 use crate::boundary::ui::header::{self, HeaderBtn};
@@ -15,6 +18,8 @@ use crate::entity::layout::Rect;
 
 /// Id del timer di comparsa.
 pub(super) const TIP_TIMER: usize = 0x5717;
+/// Id del timer della scheda delle note del prompt.
+pub(super) const CARD_TIMER: usize = 0x5718;
 /// Attesa con il mouse fermo sul pulsante prima della comparsa.
 const TIP_DELAY_MS: u32 = 500;
 
@@ -35,6 +40,39 @@ pub(super) struct Tip {
 }
 
 impl App {
+    /// Il punto è di un menu, di un pannello aperto o di un trascinamento, non di ciò che sta sotto.
+    fn pointer_taken(&self, x: f32, y: f32) -> bool {
+        let overlay = self.menu.is_some()
+            || self.launcher.is_some()
+            || self.ws_picker.is_some()
+            || self.settings.is_some()
+            || self.usage_panel.is_open()
+            || self.env.open
+            || self.browser_errors.is_open()
+            || self.subs.panel.is_open()
+            || self.iq_rect().is_some_and(|r| r.contains(x, y));
+        let dragging = self.selecting.is_some() || self.mouse_forward.is_some() || self.divider_drag.is_some() || self.browser_drag || self.left_drag;
+        overlay || dragging
+    }
+
+    /// Dopo ogni evento: con il mouse in movimento su una parola sottolineata riparte l'attesa.
+    pub(super) fn prompt_card_wait(&mut self) {
+        if self.explorer.take_prompt_card_arm() {
+            self.win.set_timer(CARD_TIMER, TIP_DELAY_MS);
+        }
+    }
+
+    /// Scaduta l'attesa: apre la scheda delle note sulla parola sotto il mouse.
+    pub(super) fn prompt_card_timer(&mut self) {
+        self.win.kill_timer(CARD_TIMER);
+        let (x, y) = self.tip.last;
+        let covered = self.finders_open() || self.pointer_taken(x, y);
+        if self.explorer.prompt_card_due(covered) {
+            self.invalidate();
+            self.dock_invalidate();
+        }
+    }
+
     /// Pulsante sotto il punto (DIP) e testo (tradotto) del suo tooltip. `None` fuori dai
     /// pulsanti, con un menu o un pannello aperto e durante i trascinamenti.
     fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, String)> {
@@ -64,17 +102,7 @@ impl App {
                 return Some((h, crate::entity::i18n::tr("Guida").to_string()));
             }
         }
-        let overlay = self.menu.is_some()
-            || self.launcher.is_some()
-            || self.ws_picker.is_some()
-            || self.settings.is_some()
-            || self.usage_panel.is_open()
-            || self.env.open
-            || self.browser_errors.is_open()
-            || self.subs.panel.is_open()
-            || self.iq_rect().is_some_and(|r| r.contains(x, y));
-        let dragging = self.selecting.is_some() || self.mouse_forward.is_some() || self.divider_drag.is_some() || self.browser_drag || self.left_drag;
-        if overlay || dragging {
+        if self.pointer_taken(x, y) {
             return None;
         }
         let tr = crate::entity::i18n::tr;

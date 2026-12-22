@@ -260,6 +260,7 @@ impl Explorer {
     /// ricrea finché non torna il focus.
     pub fn window_focus_lost(&mut self) {
         self.window_focus = false;
+        self.prompt_card_leave();
         if self.caret {
             if let Some(w) = self.win {
                 self.caret = w.set_caret(None, true);
