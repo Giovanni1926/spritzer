@@ -668,14 +668,21 @@ impl App {
         let Some((t, _)) = self.panes.get(&id).and_then(|p| p.env_fp) else { return false };
         let program = self.env_resume_program(id, t);
         let cwd = self.panes.get(&id).map(|p| p.cwd.clone()).unwrap_or_default();
+        let ws_key = self.tabs.iter().find(|tab| tab.contains(id)).map(|tab| tab.key.clone());
         // Il drop termina il processo; gli eventi già in coda del vecchio processo (uscita
         // compresa) si scartano qui, prima che lo stesso id torni in uso.
         self.panes.remove(&id);
+        crate::boundary::cli::mcp::terminal_unbind_pane(id.0);
         // L'agente riparte con lo stesso id di pane: i prompt in coda li riprende l'utente.
         self.prompt_queue_stop(id);
         self.drain_inbox();
         match self.spawn_pane(id, &cwd, program) {
-            Ok(()) => true,
+            Ok(()) => {
+                if let Some(key) = ws_key {
+                    crate::boundary::cli::mcp::terminal_bind_pane(id.0, &key);
+                }
+                true
+            }
             Err(e) => {
                 self.status_msg = fill("riavvio: {}", &[&e]);
                 self.remove_pane(id);

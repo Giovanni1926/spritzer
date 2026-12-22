@@ -70,7 +70,12 @@ risoluzione delle note. Mouse e tastiera sono input reali (DevTools Protocol).
   indirizzo visitato nella sessione dell'app (o su `about:blank` se non ce n'è uno), aspettano il
   caricamento e poi eseguono. Le pagine d'errore interne non sostituiscono l'ultimo indirizzo;
   un'apertura con URL o un link `Ctrl`+click vanno direttamente all'URL richiesto.
-- `spritzer mcp install` registra il server anche in opencode e GitHub Copilot CLI.
+- `spritzer mcp install` registra il server per Claude Code, Codex, opencode e GitHub Copilot
+  CLI; la checklist delle impostazioni mostra la riga del server MCP ma non ha un pulsante, e le
+  sessioni degli agenti già avviate continuano a non vedere gli strumenti finché non se ne apre
+  una nuova.
 - Fra gli strumenti c'è `terminal_tail(pane, righe)`: legge le ultime righe dell'output
   dell'ultimo comando finito in un terminale di Spritzer (predefinite 80, al massimo 2000).
-  Serve a leggere il contenuto dei comandi riassunti nel contesto dei prompt dell'agente.
+  Serve a leggere il contenuto dei comandi riassunti nel contesto dei prompt dell'agente
+  ([agenti.md](agenti.md#contesto-dei-prompt-comandi-dei-terminali)): senza il server MCP
+  registrato l'agente riceve lo stesso il riassunto dagli hook, ma non ha `terminal_tail`.

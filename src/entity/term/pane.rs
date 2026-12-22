@@ -180,6 +180,8 @@ pub struct FeedResult {
     pub title_changed: bool,
     /// Cartella corrente (OSC 7 / 9;9) e stato agente (OSC 7501) trovati nell'output.
     pub reports: Vec<Report>,
+    /// Comandi terminati in questo `feed` (OSC 133 D dopo C), da pubblicare all'app (#163).
+    pub finished_commands: Vec<PaneCommand>,
 }
 
 impl VtPane {
@@ -281,6 +283,7 @@ impl VtPane {
     pub fn feed(&mut self, data: &[u8]) -> FeedResult {
         let mut reports = Vec::new();
         self.osc.feed(data, &mut reports);
+        let mut finished_commands = Vec::new();
         let mut buf = std::mem::take(&mut self.pending_tail);
         buf.extend_from_slice(data);
         let keep = strip_win32_input_mode(&mut buf);
@@ -299,7 +302,9 @@ impl VtPane {
                         if self.command_running
                             && let Some((command, output)) = self.last_semantic_command()
                         {
-                            self.commands.push(PaneCommand { command, output, exit_code: *code });
+                            let cmd = PaneCommand { command, output, exit_code: *code };
+                            self.commands.push(cmd.clone());
+                            finished_commands.push(cmd);
                             if self.commands.len() > MAX_COMMANDS {
                                 self.commands.remove(0);
                             }
@@ -316,6 +321,7 @@ impl VtPane {
             replies: std::mem::take(&mut *self.replies.borrow_mut()),
             title_changed: self.title_changed.replace(false),
             reports,
+            finished_commands,
         };
         if res.title_changed {
             self.title = self.term.title().unwrap_or_default().to_string();
@@ -1442,10 +1448,26 @@ mod tests {
     }
 
     #[test]
+    fn finished_command_is_reported_in_feed_result_for_the_app() {
+        let mut p = VtPane::new(40, 8, 100).unwrap();
+        let r = p.feed(
+            b"\x1b]133;A\x07PS C:\\x> \x1b]133;B\x07cargo test sql::\r\n\x1b]133;C\x07running 0 tests\r\nerror: test failed\r\n\x1b]133;D;101\x07",
+        );
+        assert_eq!(r.finished_commands.len(), 1);
+        assert_eq!(r.finished_commands[0].command, "cargo test sql::");
+        assert_eq!(r.finished_commands[0].exit_code, Some(101));
+        assert_eq!(r.finished_commands[0].output, ["running 0 tests", "error: test failed"]);
+        // Una D senza C non annuncia un comando nuovo.
+        let again = p.feed(b"\x1b]133;D;0\x07");
+        assert!(again.finished_commands.is_empty());
+    }
+
+    #[test]
     fn command_without_c_marker_is_not_recorded() {
         let mut p = VtPane::new(40, 4, 0).unwrap();
-        p.feed(b"\x1b]133;A\x07PS C:\\x> \x1b]133;B\x07echo hi\r\n\x1b]133;D;0\x07");
+        let r = p.feed(b"\x1b]133;A\x07PS C:\\x> \x1b]133;B\x07echo hi\r\n\x1b]133;D;0\x07");
         assert!(p.commands().is_empty());
+        assert!(r.finished_commands.is_empty());
     }
 
     #[test]

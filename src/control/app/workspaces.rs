@@ -207,12 +207,14 @@ impl App {
         }
         let mut restored = Vec::new();
         for mut tab in saved.tabs {
+            let ws_key = tab.key.clone();
             for id in tab.all_panes() {
                 // Foglia senza terminale salvato: workspace vuoto (o segnaposto), nessun processo.
                 let Some(pane) = saved.panes.get(&id.0.to_string()).cloned() else { continue };
                 let cwd = [pane.cwd.as_str(), tab.cwd.as_str()].into_iter().find(|c| usable(c)).unwrap_or(&home).to_string();
-                if let Err(e) = self.spawn_pane(id, &cwd, pane.program) {
-                    self.status_msg = crate::entity::i18n::fill("riapertura: {}", &[&e]);
+                match self.spawn_pane(id, &cwd, pane.program) {
+                    Ok(()) => crate::boundary::cli::mcp::terminal_bind_pane(id.0, &ws_key),
+                    Err(e) => self.status_msg = crate::entity::i18n::fill("riapertura: {}", &[&e]),
                 }
             }
             // Via i terminali non ripartiti; il workspace resta se è vero, anche senza terminali.
@@ -317,6 +319,7 @@ impl App {
         self.prompt_microplan_on_panes_closed(&ids);
         for id in ids {
             self.prompt_controls_forget(id);
+            crate::boundary::cli::mcp::terminal_unbind_pane(id.0);
             self.names.remove(&id);
             if self.rename.as_ref().is_some_and(|r| r.id == id) {
                 self.rename = None;
@@ -361,6 +364,10 @@ impl App {
                 let names: Vec<&str> = self.tabs.iter().map(|t| t.name.as_str()).collect();
                 let name = workspace::default_name(&cwd, &names);
                 self.tabs.push(Tab::new(name, Layout::new(id), cwd));
+                if self.panes.contains_key(&id) {
+                    let key = self.tabs.last().map(|t| t.key.clone()).unwrap_or_default();
+                    crate::boundary::cli::mcp::terminal_bind_pane(id.0, &key);
+                }
                 self.switch_tab(self.tabs.len() - 1);
                 self.reveal_workspace_tree();
                 self.save();

@@ -155,6 +155,8 @@ impl App {
         let target = self.tabs[self.active].layout.focus;
         match self.spawn_pane(id, &cwd, Program::Shell) {
             Ok(()) => {
+                let key = self.tabs[self.active].key.clone();
+                crate::boundary::cli::mcp::terminal_bind_pane(id.0, &key);
                 self.place_new_pane(target, axis, id);
                 self.relayout();
                 self.save();
@@ -452,6 +454,7 @@ impl App {
         self.prompt_terms_forget(id);
         self.prompt_controls_forget(id);
         self.prompt_verify_forget_pane(id);
+        crate::boundary::cli::mcp::terminal_unbind_pane(id.0);
         self.names.remove(&id);
         if self.rename.as_ref().is_some_and(|r| r.id == id) {
             self.rename = None;
@@ -503,6 +506,8 @@ impl App {
         let is_agent = program.app().is_some();
         match self.spawn_pane(id, &cwd, program) {
             Ok(()) => {
+                let key = self.tabs[self.active].key.clone();
+                crate::boundary::cli::mcp::terminal_bind_pane(id.0, &key);
                 self.place_new_pane(target, axis, id);
                 if self.tabs[self.active].name.is_empty() {
                     let names: Vec<String> = self.tabs.iter().map(|t| t.name.clone()).collect();
@@ -577,6 +582,15 @@ impl App {
                     let res = p.vt.feed(&data);
                     // Risposte alle interrogazioni del programma (DA, colori, dimensioni...).
                     p.write(&res.replies);
+                    // Comandi terminati (OSC 133): alimentano il contesto dei prompt e terminal_tail (#163).
+                    for cmd in &res.finished_commands {
+                        crate::boundary::cli::mcp::terminal_command_finished(
+                            id.0,
+                            &cmd.command,
+                            cmd.exit_code,
+                            cmd.output.clone(),
+                        );
+                    }
                     let mut new_state = None;
                     let now = std::time::Instant::now();
                     for r in res.reports {

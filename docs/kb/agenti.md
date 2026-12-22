@@ -25,7 +25,10 @@ Con gli hook di Claude Code collegati, a ogni prompt scritto in un pane arriva a
 riga per ogni comando finito nei terminali del workspace dall'ultimo turno: pane, comando,
 codice di uscita e numero di righe, senza il contenuto dell'output. Se tra due prompt non è
 finito nessun comando, o se Spritzer non è aperto, non si aggiunge niente. Per leggere il
-contenuto l'agente chiede le ultime righe con lo strumento MCP `terminal_tail` del pane.
+contenuto l'agente chiede le ultime righe con lo strumento MCP `terminal_tail` del pane; lo
+strumento compare nella sessione dell'agente solo se il server MCP di Spritzer è registrato
+(`spritzer mcp install`, vedi [browser.md](browser.md#server-mcp)) e le sessioni avviate prima
+della registrazione non lo vedono. La riga di contesto arriva anche senza il server MCP.
 
 ## Hook di Claude Code
 
