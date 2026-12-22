@@ -103,9 +103,16 @@
   si aggiornano da sole quando arriva una risposta.
 - «Spegni regola», sulla scheda di una nota del lint (mouse o click sulla parola sottolineata),
   spegne la regola nel workspace; si riaccende dalle impostazioni del workspace, voce «Note del
-  prompt». La scelta si salva in `layout.json`. «Operazione rischiosa senza vincoli» sale di
-  gravità su branch principale o di integrazione e con connessioni scrivibili, e diventa
-  informativa con una connessione in sola lettura.
+  prompt». La scelta si salva in `layout.json`. «Operazione rischiosa senza vincoli» dà una sola nota per
+  operazione, con la gravità secondo quello che l'agente può fare. Per le scritture SQL (anche
+  «cancella», «elimina», «aggiorna» su tabelle o righe) conta la connessione nominata, altrimenti
+  quella con le tabelle citate, e fra più possibili la più rischiosa: alta se l'agente può scrivere
+  («Consenti modifiche dalla CLI e da MCP», anche su una connessione segnata in sola lettura),
+  media se non può, informativa se è in sola lettura e le modifiche dall'agente sono spente. Per
+  rebase, push e reset conta il branch della cartella di destinazione: alta su `main`, `master` e
+  `develop`, media altrove. Finché branch o connessione non sono noti (workspace senza connessioni,
+  cartella fuori da un repository, testa staccata) resta alta. La nota mostra solo il nome della
+  connessione e del branch.
 - Il tipo di compito (bug, feature, refactor, domanda, revisione, documentazione) determina le
   caselle mancanti da segnalare, la consegna su branch condivisi e il perimetro nei refactor.
   Verifica assente, affermazioni sul progetto verificate (confermata, smentita, non verificabile),

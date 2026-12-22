@@ -17,6 +17,7 @@ use super::prompt_draft_glue::DraftState;
 use super::prompt_history_glue::HistoryState;
 use super::prompt_lint_glue::SessionContext;
 use super::prompt_preview_glue::PreviewCache;
+use super::prompt_risk_glue;
 use super::prompt_refs_glue::{Found, RefAction, RefsState};
 use super::prompt_secrets_glue::mask_notes;
 use super::prompt_sql_glue::PromptSqlState;
@@ -85,6 +86,7 @@ pub(super) struct PromptState {
     pub(super) vars: PromptVarsState,
     /// Tabelle SQL citate (#156).
     pub(super) sql: PromptSqlState,
+    pub(super) risk: super::prompt_risk_glue::PromptRiskState,
     /// Allegati (#182).
     pub(super) attach: PromptAttachState,
     /// Libreria dei prompt (#178).
@@ -378,6 +380,7 @@ impl App {
         let secrets = if empty { KnownSecrets::new() } else { self.prompt_known_secrets() };
         self.prompt_sql_references(&snap.text, &material, &secrets, &mut found);
         let values = self.prompt_vars_values(&snap.text);
+        found.risk = self.prompt_risk_facts(&snap.text);
         let session = self.prompt_session_context();
         let (mut analysis, mut actions) = analyze_prompt(
             &snap.text,
@@ -428,7 +431,8 @@ impl App {
             | self.prompt.refs.take_history_news()
             | self.prompt.refs.take_texts_news()
             | self.prompt_past_arrived()
-            | self.prompt_attach_arrived();
+            | self.prompt_attach_arrived()
+            | self.prompt_risk_arrived();
         self.prompt_vars_watch();
         if waiting || self.prompt_cost_label(self.prompt.tokens_after) != self.prompt.cost_label {
             self.prompt_analyze_now();
@@ -618,7 +622,8 @@ fn analyze_prompt(
     let tokens_before = pipeline::tokens_before(text, pasted, known, undone);
     let mut actions: Vec<NoteDo> = applied.notes.iter().map(|_| NoteDo::Nothing).collect();
     let mut notes = applied.notes;
-    let lint_notes = if text.trim().is_empty() { Vec::new() } else { prompt_lint(text, &material, ctx) };
+    let mut lint_notes = if text.trim().is_empty() { Vec::new() } else { prompt_lint(text, &material, ctx) };
+    prompt_risk_glue::refine(&mut lint_notes, text, &material, &found.risk, ctx);
     let mut rules = Vec::new();
     for n in lint_notes {
         let resolved = found.resolved.iter().any(|r| r.start < n.range.end && n.range.start < r.end);
@@ -747,6 +752,7 @@ mod tests {
             notes: Vec::new(),
             resolved: vec![0..9],
             files: Vec::new(),
+            risk: Default::default(),
         };
         let (a, _) = analyze_prompt(text, &[], &[], &[], &[], &ctx, found, &KnownSecrets::new(), &PromptValues::default());
         assert!(!has(&a));

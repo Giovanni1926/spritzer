@@ -183,7 +183,7 @@ impl App {
     }
 
     /// Ultimo branch letto per `cwd`, avviando la lettura se manca o è vecchio.
-    fn prompt_vars_branch(&mut self, cwd: &str) -> Option<Option<String>> {
+    pub(super) fn prompt_vars_branch(&mut self, cwd: &str) -> Option<Option<String>> {
         if self.prompt.vars.branch.as_ref().is_none_or(|(c, _)| c != cwd) {
             self.prompt.vars.branch = Some((cwd.to_string(), Arc::default()));
         }

@@ -30,6 +30,9 @@ const BATCH: usize = 4;
 pub(super) struct PromptSqlState {
     /// Qualcosa è in lettura: al prossimo risultato SQL il «Dopo» si rifà.
     waiting: bool,
+    /// Connessioni che hanno le tabelle citate, solo se si sono guardati i cataloghi interi di
+    /// tutte (#155); vuoto se non si sa.
+    pub(super) holders: Vec<String>,
 }
 
 /// Una connessione con il catalogo in memoria.
@@ -52,6 +55,8 @@ struct Outcome {
     missing: Vec<Range<usize>>,
     /// Rami del catalogo da leggere, per connessione.
     need: Vec<(String, Branch)>,
+    /// Vedi [`PromptSqlState::holders`], limitato a `sources`.
+    holders: Vec<String>,
 }
 
 /// Il testo senza il materiale incollato, gli indirizzi, i percorsi, i nomi di file e le variabili
@@ -153,6 +158,9 @@ fn apply(written: &str, sources: &[Source], info: &Info, lang: Lang, secrets: &K
     // conoscono tutte le tabelle, per dire quale non c'è.
     let score = |i: usize| known(&names[i], &cited[i]).0.len();
     let complete = |i: usize| main_schema(&sources[i].catalog).is_some_and(list_complete);
+    if (0..sources.len()).all(|i| complete(i) && sources[i].catalog.schemas.len() == 1) {
+        out.holders = (0..sources.len()).filter(|&i| score(i) > 0).map(|i| sources[i].name.clone()).collect();
+    }
     let best = (0..sources.len()).filter(|&i| score(i) > 0).max_by_key(|&i| (score(i), std::cmp::Reverse(i)));
     let Some(chosen) = best.or_else(|| (0..sources.len()).find(|&i| complete(i) && !cited[i].is_empty())) else { return out };
     let source = &sources[chosen];
@@ -274,6 +282,7 @@ impl App {
     /// generici alle stesse parole.
     pub(super) fn prompt_sql_references(&mut self, text: &str, material: &[Range<usize>], secrets: &KnownSecrets, found: &mut Found) {
         self.prompt.sql.waiting = false;
+        self.prompt.sql.holders.clear();
         let written = written_only(text, material);
         if !written.chars().any(char::is_alphabetic) {
             return;
@@ -296,6 +305,9 @@ impl App {
         sources.sort_by_key(|(open, _)| !*open);
         let sources: Vec<Source> = sources.into_iter().map(|(_, s)| s).collect();
         let out = apply(&written, &sources, &catalog::table_info, lang(), secrets);
+        if sources.len() == self.config.sql.connections.len() {
+            self.prompt.sql.holders = out.holders;
+        }
         for (name, branch) in out.need {
             if runner::is_open(&name) {
                 catalog::request_branch(&name, None, branch);

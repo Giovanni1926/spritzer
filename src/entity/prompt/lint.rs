@@ -739,6 +739,28 @@ fn deictic_severity(ctx: &Context) -> Option<Severity> {
     Some(Severity::Medium)
 }
 
+/// Il testo con le frasi in cui «operazione rischiosa» tace (hanno un perimetro o una verifica) e
+/// il codice Markdown sostituiti da spazi: i byte restano quelli del testo scritto. Serve alla
+/// valutazione del rischio sui permessi veri (#155), che vale solo dove varrebbe la regola.
+pub fn risk_scope(text: &str) -> String {
+    let filters = COMPILED.iter().find(|r| r.def.id == RuleId::OperazioneRischiosa).map(|r| &r.filters);
+    let mut hidden = code_ranges(text);
+    let mut pos = 0;
+    while pos < text.len() {
+        let (_, end) = sentence_bounds(text, pos, pos);
+        if filters.is_some_and(|f| f.iter().any(|f| f.is_match(&text[pos..end]))) {
+            hidden.push((pos, end));
+        }
+        pos = end + text[end..].chars().next().map_or(1, char::len_utf8);
+    }
+    text.char_indices()
+        .flat_map(|(i, c)| {
+            let gone = c != '\n' && in_ranges(i, &hidden);
+            std::iter::repeat_n(if gone { ' ' } else { c }, if gone { c.len_utf8() } else { 1 })
+        })
+        .collect()
+}
+
 /// Esegue il lint del prompt: tutte le note, ordinate per posizione nel testo.
 pub fn lint(text: &str, ctx: &Context) -> Vec<Note> {
     if ctx.answering_question && is_short_answer(text) {

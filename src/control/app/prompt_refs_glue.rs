@@ -179,6 +179,8 @@ pub(super) struct Found {
     pub resolved: Vec<Range<usize>>,
     /// File a cui porta il testo scritto a mano, candidati compresi (sessione nuova, #144).
     pub files: Vec<String>,
+    /// Permessi veri per la nota «operazione rischiosa» (#155).
+    pub risk: super::prompt_risk_glue::RiskFacts,
 }
 
 impl App {
