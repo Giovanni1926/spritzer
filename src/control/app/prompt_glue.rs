@@ -413,6 +413,7 @@ impl App {
     pub(super) fn prompt_refresh(&mut self) {
         let waiting = self.prompt.refs.take_yesterday_news()
             | self.prompt.refs.take_history_news()
+            | self.prompt.refs.take_texts_news()
             | self.prompt_past_arrived()
             | self.prompt_attach_arrived();
         self.prompt_vars_watch();

@@ -4,7 +4,11 @@
 //!
 //! I file si cercano nell'elenco dell'indice; le definizioni, i commit di ieri e la cronologia delle
 //! rinomine (#166) arrivano da thread: finché non ci sono, il «Dopo» esce senza.
+//!
+//! Un simbolo e una sezione Markdown citata diventano `file:inizio-fine` (#151): il file si legge
+//! in un thread e finché non c'è il riferimento resta `file:riga` (o il solo file).
 
+use super::prompt_preview_glue::read_text;
 use super::{App, MenuCtx};
 use crate::boundary::platform::os;
 use crate::boundary::system::index::{SearchHandle, SymbolQuery, SymbolRequest};
@@ -14,15 +18,18 @@ use crate::boundary::ui::explorer::{FileLink, NoteSeverity, PromptNote};
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::control::input::Wake;
 use crate::entity::i18n::{fill, tr};
+use crate::entity::prompt::line_range::{self, LineRange, Section};
 use crate::entity::prompt::{Fate, HistoryEntry, emit, fate_of};
 use crate::entity::prompt::preview::CodeSpot;
 use crate::entity::prompt::resolve::{
-    self, Candidate, Commit, DeicticContext, DeicticKind, MentionKind, Note, PaneError, Reference, Resolution,
+    self, Candidate, CandidateKind, Commit, DeicticContext, DeicticKind, Mention, MentionKind, Note, PaneError, Reference,
+    Resolution,
 };
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 /// Simboli cercati al massimo per un prompt: oltre, il testo è materiale e non una richiesta.
 const MAX_SYMBOLS: usize = 20;
@@ -50,6 +57,26 @@ struct History {
 
 type SharedHistory = Arc<Mutex<Option<Arc<History>>>>;
 
+/// File letti al massimo per gli intervalli di righe di un prompt.
+const MAX_TEXTS: usize = 20;
+
+/// Testo di un file citato; `text` è `None` se non si può leggere (binario, troppo grande).
+#[derive(Default)]
+struct FileText {
+    text: Option<String>,
+    /// Sezioni di un file Markdown.
+    sections: Vec<Section>,
+}
+
+/// Lettura di un file citato, avviata in un thread.
+struct TextSlot {
+    /// Data e dimensione del file quando è partita: se cambiano si rilegge.
+    stamp: (Option<SystemTime>, u64),
+    data: Arc<Mutex<Option<Arc<FileText>>>>,
+    /// Il risultato è già stato segnalato alla finestra.
+    shown: bool,
+}
+
 /// Ricerche e scelte della finestra per il workspace `root`.
 #[derive(Default)]
 pub(super) struct RefsState {
@@ -67,6 +94,8 @@ pub(super) struct RefsState {
     history_shown: bool,
     /// Bersaglio scelto dall'utente per una menzione.
     chosen: HashMap<String, Candidate>,
+    /// File letti per gli intervalli di righe, per percorso relativo.
+    texts: HashMap<String, TextSlot>,
 }
 
 impl RefsState {
@@ -82,6 +111,19 @@ impl RefsState {
         self.yesterday_shown = false;
         self.history = None;
         self.history_shown = false;
+        self.texts.clear();
+    }
+
+    /// `true` una volta sola per ogni file letto da un thread.
+    pub(super) fn take_texts_news(&mut self) -> bool {
+        let mut news = false;
+        for slot in self.texts.values_mut().filter(|s| !s.shown) {
+            if slot.data.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+                slot.shown = true;
+                news = true;
+            }
+        }
+        news
     }
 
     /// `true` una volta sola quando la cronologia delle rinomine è arrivata.
@@ -169,7 +211,10 @@ impl App {
                 continue;
             }
             seen.push(&m.text);
+            // Definizioni fra cui è stato preso il riferimento, per l'intervallo di righe.
+            let mut defs: Vec<Candidate> = Vec::new();
             let r = if let Some(c) = self.prompt.refs.chosen.get(&m.text) {
+                defs.push(c.clone());
                 Resolution { references: vec![c.reference()], notes: Vec::new() }
             } else {
                 match m.kind {
@@ -192,7 +237,11 @@ impl App {
                         }
                     }
                     MentionKind::Symbol => match self.prompt_symbol(&root, &m.text) {
-                        Some((exact, near)) => resolve::resolve_candidates(m, &exact, &near, &evidence),
+                        Some((exact, near)) => {
+                            let r = resolve::resolve_candidates(m, &exact, &near, &evidence);
+                            defs = exact;
+                            r
+                        }
                         None => continue,
                     },
                     MentionKind::Table => self
@@ -221,12 +270,17 @@ impl App {
             if !r.references.is_empty() {
                 out.resolved.push(m.start..m.end);
             }
+            let ranges: Vec<Option<LineRange>> =
+                r.references.iter().map(|x| self.prompt_line_range(&root, text, m, x, &defs)).collect();
             let chosen = self.prompt.refs.chosen.get(&m.text);
-            if let Some(l) = chosen.and_then(link).or_else(|| r.references.iter().find_map(|r| reference_link(r, leaf(m.kind, &m.text)))) {
+            if let Some(mut l) = chosen.and_then(link).or_else(|| r.references.iter().find_map(|r| reference_link(r, leaf(m.kind, &m.text)))) {
+                if let Some(Some(range)) = ranges.first() {
+                    ranged_link(&mut l, m.kind, *range);
+                }
                 linked.insert(m.text.as_str(), l);
             }
             // Un percorso già scritto per intero non ha niente da aggiungere.
-            let target = labels(&r.references);
+            let target = ranged_labels(&r.references, &ranges);
             if !target.is_empty() && target != m.text {
                 out.references.push(emit::Reference::code(&m.text, target));
             }
@@ -275,6 +329,60 @@ impl App {
             }
         }
         out
+    }
+
+    /// Intervallo di righe del riferimento `r` della menzione `m`; `None` se non ne ha, se il file
+    /// non è ancora letto (la lettura parte qui) o se è cambiato rispetto all'indice.
+    fn prompt_line_range(
+        &mut self,
+        root: &str,
+        text: &str,
+        m: &Mention,
+        r: &Reference,
+        defs: &[Candidate],
+    ) -> Option<LineRange> {
+        let Reference::File { path, line, .. } = r else { return None };
+        match m.kind {
+            MentionKind::Symbol => {
+                let line = (*line)? as usize;
+                let (col, name, kind) = defs.iter().find_map(|c| match c.kind {
+                    CandidateKind::Symbol(kind) if c.reference() == *r => Some((c.col as usize, c.name.as_str(), kind)),
+                    _ => None,
+                })?;
+                let file = self.prompt_file_text(root, path)?;
+                line_range::definition_range(path, file.text.as_deref()?, line, col, name, kind)
+            }
+            MentionKind::Path if line.is_none() && is_markdown(path) && may_cite_section(text, m) => {
+                let file = self.prompt_file_text(root, path)?;
+                line_range::cited_section(text, m.start, m.end, &file.sections).map(|s| s.range)
+            }
+            _ => None,
+        }
+    }
+
+    /// Testo di un file citato; `None` finché il thread che lo legge non ha finito.
+    fn prompt_file_text(&mut self, root: &str, path: &str) -> Option<Arc<FileText>> {
+        let full = Path::new(root).join(path);
+        // Solo i metadati sul thread UI: il contenuto si legge a parte.
+        let meta = std::fs::metadata(&full).ok().filter(|m| m.is_file())?;
+        let stamp = (meta.modified().ok(), meta.len());
+        if let Some(slot) = self.prompt.refs.texts.get(path)
+            && slot.stamp == stamp
+        {
+            return slot.data.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        }
+        if self.prompt.refs.texts.len() >= MAX_TEXTS && !self.prompt.refs.texts.contains_key(path) {
+            return None;
+        }
+        let data: Arc<Mutex<Option<Arc<FileText>>>> = Arc::default();
+        self.prompt.refs.texts.insert(path.to_string(), TextSlot { stamp, data: data.clone(), shown: false });
+        let (waker, markdown) = (self.win.waker(), is_markdown(path));
+        let _ = std::thread::Builder::new().name("prompt-righe".into()).spawn(move || {
+            let found = read_file_text(&full, markdown);
+            *data.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(found));
+            waker.wake(Wake::Usage);
+        });
+        None
     }
 
     /// Definizioni di `name` e del nome più vicino; `None` finché la ricerca (avviata qui) non è finita.
@@ -410,6 +518,43 @@ impl App {
 
 fn labels(refs: &[Reference]) -> String {
     refs.iter().map(Reference::label).collect::<Vec<_>>().join(", ")
+}
+
+fn read_file_text(path: &Path, markdown: bool) -> FileText {
+    let text = read_text(path);
+    let sections = text.as_deref().filter(|_| markdown).map(line_range::markdown_sections).unwrap_or_default();
+    FileText { text, sections }
+}
+
+fn is_markdown(path: &str) -> bool {
+    Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+}
+
+/// La menzione può citare una sezione: c'è `#` subito dopo o la riga nomina una sezione. Evita di
+/// leggere i file citati per intero.
+fn may_cite_section(text: &str, m: &Mention) -> bool {
+    let line = text[..m.start].rsplit('\n').next().unwrap_or_default().to_lowercase()
+        + &text[m.start..].split('\n').next().unwrap_or_default().to_lowercase();
+    text[m.end..].starts_with('#') || ["sezione", "section", "paragrafo", "capitolo"].iter().any(|w| line.contains(w))
+}
+
+/// Testo per il «Dopo»: con un intervallo `file:inizio-fine`, altrimenti l'etichetta solita.
+fn ranged_labels(refs: &[Reference], ranges: &[Option<LineRange>]) -> String {
+    let label = |(r, range): (&Reference, &Option<LineRange>)| match (r, range) {
+        (Reference::File { path, .. }, Some(range)) => line_range::pointer(path, *range),
+        _ => r.label(),
+    };
+    refs.iter().zip(ranges).map(label).collect::<Vec<_>>().join(", ")
+}
+
+/// Il collegamento mostra l'intervallo; una sezione porta anche al suo titolo (un simbolo resta
+/// sulla riga della definizione, con il nome da selezionare).
+fn ranged_link(link: &mut FileLink, kind: MentionKind, range: LineRange) {
+    link.label = line_range::pointer(&link.spot.path, range);
+    if kind == MentionKind::Path {
+        link.spot.line = Some(range.start - 1);
+        link.spot.name = String::new();
+    }
 }
 
 fn file_link(path: &str, line: Option<u32>, col: u32, name: &str) -> FileLink {
@@ -612,6 +757,42 @@ fn error_line(output: &[String]) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_range_reaches_the_target_and_the_link() {
+        let symbol = Candidate::symbol("split", "src/a.rs", 4, 7, crate::entity::index::SymbolKind::Fn).reference();
+        let file = Candidate::file("docs/x.md").reference();
+        let range = LineRange { start: 3, end: 12 };
+        let refs = [symbol.clone(), file.clone()];
+        assert_eq!(ranged_labels(&refs, &[Some(range), None]), "src/a.rs:3-12, docs/x.md");
+        assert_eq!(ranged_labels(&[symbol.clone()], &[None]), "src/a.rs:5");
+
+        let mut link = reference_link(&symbol, "split").unwrap();
+        ranged_link(&mut link, MentionKind::Symbol, range);
+        assert_eq!((link.label.as_str(), link.spot.path.as_str(), link.spot.line), ("src/a.rs:3-12", "src/a.rs", Some(4)));
+        let mut link = reference_link(&file, "").unwrap();
+        ranged_link(&mut link, MentionKind::Path, range);
+        assert_eq!((link.label.as_str(), link.spot.line), ("docs/x.md:3-12", Some(2)));
+    }
+
+    #[test]
+    fn only_a_line_naming_a_section_reads_the_document() {
+        let cites = |text: &str| may_cite_section(text, &resolve::extract(text).mentions[0]);
+        assert!(cites("la sezione Misure di x.md"));
+        assert!(cites("x.md#misure"));
+        assert!(!cites("sistema x.md\nnella sezione giusta"));
+        assert!(is_markdown("docs/a.MD") && !is_markdown("a.rs"));
+    }
+
+    #[test]
+    fn file_text_brings_the_sections_of_markdown_only() {
+        let path = std::env::temp_dir().join(format!("spritzer-prompt-righe-{}.md", std::process::id()));
+        std::fs::write(&path, "# A\n\n## B\n").unwrap();
+        assert_eq!(read_file_text(&path, true).sections.len(), 2);
+        assert!(read_file_text(&path, false).sections.is_empty());
+        let _ = std::fs::remove_file(&path);
+        assert!(read_file_text(&path, true).text.is_none());
+    }
 
     #[test]
     fn choose_note_lists_its_candidates_in_order() {
