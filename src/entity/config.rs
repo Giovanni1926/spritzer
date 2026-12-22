@@ -135,6 +135,11 @@ pub struct Config {
     /// segreti vi stanno cifrati: `load`/`save` li decifrano/cifrano con la cifratura registrata.
     #[serde(default, skip_serializing_if = "AgentEnv::is_default")]
     pub agent_env: AgentEnv,
+    /// Soglia di contesto (token) oltre la quale la finestra del prompt suggerisce una sessione
+    /// nuova se il prompt non tocca i file della sessione di destinazione (vedi
+    /// `src/entity/prompt/session.rs`); predefinita 100.000.
+    #[serde(default = "default_prompt_new_session_tokens")]
+    pub prompt_new_session_tokens: u64,
     /// Template agenti per il launcher (`Ctrl+B Spazio`): sezioni `[[templates]]` con `name`,
     /// `command` (eseguito con cmd /c) e `cwd` facoltativa. Ultimo campo: in TOML le tabelle
     /// vanno dopo i valori semplici.
@@ -263,6 +268,7 @@ impl Default for Config {
             ssh: SshConfig::default(),
             sql: SqlConfig::default(),
             agent_env: AgentEnv::default(),
+            prompt_new_session_tokens: default_prompt_new_session_tokens(),
             templates: Vec::new(),
         }
     }
@@ -274,6 +280,10 @@ fn yes() -> bool {
 
 fn default_language() -> String {
     "it".into()
+}
+
+fn default_prompt_new_session_tokens() -> u64 {
+    crate::entity::prompt::session::DEFAULT_NEW_SESSION_TOKENS
 }
 
 /// Nome di tema opzionale: un nome sconosciuto (o rimosso) equivale a vuoto,
@@ -566,6 +576,20 @@ mod tests {
             crate::entity::theme::resolve_themes(&cased).terminal.name,
             "Nord"
         );
+    }
+
+    #[test]
+    fn soglia_sessione_nuova_in_config() {
+        let c = Config::default();
+        assert_eq!(c.prompt_new_session_tokens, 100_000);
+        // Assente dal file: valore predefinito.
+        assert_eq!(toml::from_str::<Config>("").unwrap().prompt_new_session_tokens, 100_000);
+        // Scritta a mano: rispettata e conservata nel roundtrip.
+        let parsed: Config = toml::from_str("prompt_new_session_tokens = 60000\n").unwrap();
+        assert_eq!(parsed.prompt_new_session_tokens, 60_000);
+        let s = toml::to_string_pretty(&parsed).unwrap();
+        assert!(s.contains("prompt_new_session_tokens = 60000"));
+        assert_eq!(toml::from_str::<Config>(&s).unwrap().prompt_new_session_tokens, 60_000);
     }
 
     #[test]
