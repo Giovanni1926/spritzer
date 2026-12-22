@@ -32,7 +32,7 @@ web locali e farle controllare agli agenti.
 
 Errori di console e di rete della pagina (esclusi i 404 di `favicon.ico`): pannello errori nella
 barra del browser e pannello `Ctrl+B E` in Spritzer; Invio li inoltra all'agente della shell
-attiva.
+attiva. Nel pannello `Ctrl+B E`, `Ctrl+C` copia gli errori negli appunti con l'indirizzo della pagina.
 
 ## Annotazioni
 

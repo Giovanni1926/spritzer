@@ -104,6 +104,10 @@ impl App {
     /// Avvia `program` in una ConPTY nella cartella `cwd` (o nella home se non esiste più).
     pub(super) fn spawn_pane(&mut self, id: PaneId, cwd: &str, program: Program) -> std::result::Result<(), String> {
         let cwd = if std::path::Path::new(cwd).is_dir() { cwd.to_string() } else { workspace::home() };
+        // Lo script bash dell'integrazione OSC 133 va su disco prima di avviare la shell.
+        if program == Program::GitBash && self.config.shell_integration {
+            let _ = crate::boundary::system::programs::ensure_bash_integration();
+        }
         let command_line = program.command_line(&self.config, &cwd);
         let (cols, rows) = INITIAL_SIZE;
         // Per il bridge degli hook di Claude Code (src/boundary/cli/hook.rs): finestra e pane di destinazione.
@@ -572,7 +576,8 @@ impl App {
                                 p.cwd = cwd;
                                 save = true;
                             }
-                            Report::Cwd(_) | Report::Upload(_) => {}
+                            // Le marcature OSC 133 le registra il VtPane (commands()).
+                            Report::Cwd(_) | Report::Upload(_) | Report::PromptMarker(_) => {}
                             Report::Status { state, app } => {
                                 p.reported = true;
                                 p.reported_app = app;
