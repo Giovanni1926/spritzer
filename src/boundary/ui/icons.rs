@@ -328,6 +328,8 @@ pub enum DocGlyph {
     Diff,
     /// Console momentanea (REST, SOAP o SQL): nessun file.
     Console,
+    /// Prompt `.prompt.md` del workspace.
+    Prompt,
 }
 
 /// Colore del segno di un tipo di documento, dal tema.
@@ -339,6 +341,7 @@ pub fn doc_glyph_color(g: DocGlyph, t: &Theme) -> u32 {
         DocGlyph::Image => t.ok,
         DocGlyph::Diff => t.err,
         DocGlyph::Console => t.accent,
+        DocGlyph::Prompt => t.accent,
     }
 }
 
@@ -385,6 +388,11 @@ pub fn doc_glyph(d: &mut Draw, g: DocGlyph, x: f32, y: f32, s: f32, c: Color) {
                     d.polyline(&[p(0.3, 0.5), p(0.7, 0.5)], c, Some(w));
                     d.polyline(&[p(0.5, 0.32), p(0.5, 0.68)], c, Some(w));
                     d.polyline(&[p(0.3, 0.82), p(0.7, 0.82)], c, Some(w));
+                }
+                DocGlyph::Prompt => {
+                    // Prompt del terminale: `>_` dentro il foglio.
+                    d.polyline(&[p(0.3, 0.46), p(0.44, 0.6), p(0.3, 0.74)], c, Some(w));
+                    d.polyline(&[p(0.5, 0.74), p(0.72, 0.74)], c, Some(w));
                 }
                 _ => {
                     for fy in [0.44, 0.6, 0.76] {

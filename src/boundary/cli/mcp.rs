@@ -13,16 +13,24 @@
 //! Se spritzer non è aperto, `spritzer.exe mcp` lo avvia e riprova per qualche secondo.
 //! `spritzer.exe mcp install` registra il server per Claude Code e Codex.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::entity::term::commands::{CommandLog, CommandRecord};
+
 pub const SUBCOMMAND: &str = "mcp";
 
 const DEFAULT_PROTOCOL: &str = "2025-06-18";
+/// Righe dell'output restituite da `terminal_tail` senza `righe`.
+const DEFAULT_TAIL_ROWS: u64 = 80;
+/// Tetto per `terminal_tail` (una richiesta non deve leggere un output intero).
+const MAX_TAIL_ROWS: u64 = 2000;
 
 const INSTRUCTIONS: &str = "Questo server comanda il browser di debug di spritzer (WebView2, motore di Edge) \
 nella finestra dell'utente. Serve per aprire, ispezionare e provare interfacce web locali (server di \
@@ -31,7 +39,10 @@ Usalo: dopo aver cambiato un'interfaccia web, per verificare il risultato (brows
 browser_click, browser_type, browser_screenshot, browser_console); quando l'utente parla del browser, \
 della pagina o delle sue note (browser_notes). Dopo aver sistemato una nota chiama browser_resolve_note \
 con il suo id e una frase che spiega la soluzione: la nota sparisce dalla pagina e l'utente legge la spiegazione. \
-Gli elementi si indicano con un riferimento [eN] dell'ultima browser_snapshot, un selettore CSS o il testo visibile.";
+Gli elementi si indicano con un riferimento [eN] dell'ultima browser_snapshot, un selettore CSS o il testo visibile. \
+Per i terminali di spritzer usa terminal_tail(pane, righe) per leggere le ultime righe dell'output dell'ultimo \
+comando finito in un pane: i comandi terminati fra due prompt (pane, comando, uscita, numero di righe) sono \
+già elencati nel contesto dei prompt mandati dal pane.";
 
 // ---------- lato agente: `spritzer.exe mcp` ----------
 
@@ -114,16 +125,26 @@ fn endpoint_path() -> PathBuf {
 
 /// Una chiamata all'app aperta; `None` se non risponde.
 fn try_forward(name: &str, args: &Value) -> Option<Value> {
+    // Gli strumenti più lenti (navigazione, attese) restano sotto i 90 s.
+    request_local(name, args, Duration::from_secs(2), Duration::from_secs(120))
+}
+
+/// Chiamata rapida all'app aperta, senza avviarla e senza aspettare a lungo: per gli hook, che
+/// devono restare veloci e silenziosi. `None` se l'app non risponde.
+pub(crate) fn query_local(name: &str, args: &Value, wait: Duration) -> Option<Value> {
+    request_local(name, args, wait, wait)
+}
+
+fn request_local(name: &str, args: &Value, connect_wait: Duration, read_wait: Duration) -> Option<Value> {
     let ep: Value = serde_json::from_str(&std::fs::read_to_string(endpoint_path()).ok()?).ok()?;
     let port = ep.get("port")?.as_u64()? as u16;
     let token = ep.get("token")?.as_str()?.to_string();
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+    let mut stream = TcpStream::connect_timeout(&addr, connect_wait).ok()?;
     let req = json!({ "token": token, "name": name, "arguments": args });
     writeln!(stream, "{req}").ok()?;
     stream.flush().ok()?;
-    // Gli strumenti più lenti (navigazione, attese) restano sotto i 90 s.
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(120)));
+    let _ = stream.set_read_timeout(Some(read_wait));
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).ok()?;
     serde_json::from_str(&line).ok()
@@ -314,12 +335,88 @@ fn call(name: &str, args: &Value) -> Value {
         "browser_console" => a::console(args),
         "browser_notes" => a::notes(args),
         "browser_resolve_note" => a::resolve(args),
+        // Chiamata interna del hook `UserPromptSubmit` (non è fra gli strumenti MCP esposti).
+        "terminal_commands" => terminal_commands(args),
+        "terminal_tail" => terminal_tail(args),
         other => Err(format!("strumento sconosciuto: {other}")),
     };
     match r {
         Ok(content) => json!({ "content": content, "isError": false }),
         Err(e) => tool_error(e),
     }
+}
+
+// ---------- comandi dei pane per hook e `terminal_tail` ----------
+
+/// Stato condiviso fra il thread UI (che pubblica i comandi dei pane) e il ponte locale.
+/// I comandi sono divisi per workspace; ogni pane è legato al workspace che lo contiene.
+#[derive(Default)]
+struct TerminalState {
+    pane_workspace: HashMap<u32, String>,
+    logs: HashMap<String, CommandLog>,
+}
+
+fn terminal_state() -> &'static Mutex<TerminalState> {
+    static STATE: OnceLock<Mutex<TerminalState>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(TerminalState::default()))
+}
+
+fn lock_terminal() -> std::sync::MutexGuard<'static, TerminalState> {
+    terminal_state().lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Lega un pane al suo workspace (chiave stabile, es. il percorso della cartella o l'id della
+/// tab): le richieste arrivano con il pane agente e così si leggono solo i terminali del suo
+/// workspace. Da chiamare alla creazione del pane; `terminal_unbind_pane` alla chiusura.
+pub fn terminal_bind_pane(pane: u32, workspace: &str) {
+    lock_terminal().pane_workspace.insert(pane, workspace.to_string());
+}
+
+/// Toglie il legame del pane chiuso.
+pub fn terminal_unbind_pane(pane: u32) {
+    lock_terminal().pane_workspace.remove(&pane);
+}
+
+/// Pubblica un comando terminato in un pane (dall'integrazione OSC 133 dei terminali).
+pub fn terminal_command_finished(pane: u32, command: &str, exit: Option<i32>, output: Vec<String>) {
+    let mut st = lock_terminal();
+    let ws = st.pane_workspace.get(&pane).cloned().unwrap_or_default();
+    st.logs.entry(ws).or_default().record(CommandRecord { pane, command: command.to_string(), exit, output });
+}
+
+/// Riepiloghi dei comandi finiti nel workspace del pane agente dall'ultimo prompt di quel pane.
+fn terminal_commands(args: &Value) -> Result<Vec<Value>, String> {
+    let agent = args.get("pane").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let summaries = {
+        let mut st = lock_terminal();
+        let ws = st.pane_workspace.get(&agent).cloned().unwrap_or_default();
+        st.logs.entry(ws).or_default().since_last_turn(agent)
+    };
+    let text = serde_json::to_string(&summaries).map_err(|e| e.to_string())?;
+    Ok(vec![json!({ "type": "text", "text": text })])
+}
+
+/// Parametri di `terminal_tail(pane, righe)`.
+fn tail_params(args: &Value) -> Result<(u32, usize), String> {
+    let pane = args
+        .get("pane")
+        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+        .ok_or_else(|| "terminale_tail: manca il numero del pane".to_string())? as u32;
+    let rows = args.get("righe").and_then(Value::as_u64).unwrap_or(DEFAULT_TAIL_ROWS).clamp(1, MAX_TAIL_ROWS);
+    Ok((pane, rows as usize))
+}
+
+fn terminal_tail(args: &Value) -> Result<Vec<Value>, String> {
+    let (pane, rows) = tail_params(args)?;
+    let lines = {
+        let st = lock_terminal();
+        let ws = st.pane_workspace.get(&pane).cloned().unwrap_or_default();
+        st.logs.get(&ws).and_then(|log| log.tail(pane, rows))
+    };
+    let Some(lines) = lines else {
+        return Err(format!("nessun comando finito registrato nel pane {pane}"));
+    };
+    Ok(vec![json!({ "type": "text", "text": lines.join("\n") })])
 }
 
 const TARGET_HELP: &str = "Elemento: riferimento [eN] dell'ultima browser_snapshot (es. \"e3\"), un selettore CSS (es. \"#login button[type=submit]\") o il testo visibile (es. \"Salva\").";
@@ -403,6 +500,13 @@ fn tools() -> Value {
                 "solution": { "type": "string", "description": "Una o due frasi per l'utente: cosa hai cambiato e dove (file)." }
             }),
             &["id", "solution"]),
+        tool("terminal_tail",
+            "Restituisce le ultime righe dell'output dell'ultimo comando finito in un terminale di spritzer. Usalo quando il contesto del prompt cita un comando finito (pane, comando, uscita, numero di righe) e ti serve il contenuto per capire cosa è successo. I comandi finiti fra due prompt sono già riassunti nel contesto del prompt, senza contenuto.",
+            json!({
+                "pane": { "type": "integer", "description": "Numero del pane del terminale (quello indicato nel contesto)." },
+                "righe": { "type": "integer", "description": "Quante righe finali dell'output leggere (1–2000).", "default": DEFAULT_TAIL_ROWS, "minimum": 1, "maximum": MAX_TAIL_ROWS }
+            }),
+            &["pane"]),
     ])
 }
 
@@ -442,5 +546,21 @@ mod tests {
         assert_eq!(r["id"], "x");
         let r = handle_message(&json!({ "jsonrpc": "2.0", "id": 4, "method": "ping" })).unwrap();
         assert!(r["result"].is_object());
+    }
+
+    #[test]
+    fn terminal_tail_tool_and_parameters() {
+        let list = tools();
+        let tail = list.as_array().unwrap().iter().find(|t| t["name"] == "terminal_tail").unwrap();
+        assert_eq!(tail["inputSchema"]["properties"]["pane"]["type"], "integer");
+        assert_eq!(tail["inputSchema"]["properties"]["righe"]["type"], "integer");
+        assert_eq!(tail["inputSchema"]["required"], json!(["pane"]));
+        assert!(tail["description"].as_str().unwrap().contains("terminale"));
+        assert_eq!(tail_params(&json!({ "pane": 3 })), Ok((3, DEFAULT_TAIL_ROWS as usize)));
+        assert_eq!(tail_params(&json!({ "pane": "4", "righe": 57 })), Ok((4, 57)));
+        assert_eq!(tail_params(&json!({ "pane": 1, "righe": 0 })), Ok((1, 1)));
+        assert_eq!(tail_params(&json!({ "pane": 1, "righe": 99999 })), Ok((1, MAX_TAIL_ROWS as usize)));
+        assert!(tail_params(&json!({})).is_err());
+        assert!(tail_params(&json!({ "pane": "boh" })).is_err());
     }
 }

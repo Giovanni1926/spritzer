@@ -14,10 +14,11 @@
   - Suoni: agente finito, agente in attesa, solo se la finestra non ha il focus;
   - Agenti e consumo: barra del consumo, piani Claude e Codex;
   - Integrazioni: la checklist del collegamento con gli agenti (sotto);
-  - Terminali e finestre: quanti terminali affiancati nella pagina; in fondo la sezione
-    «Avanzate», chiusa di default (un click la apre o chiude; lo stato resta finché l'app è
-    aperta), con Scrollback, Shift+Invio, comando della shell e comandi degli agenti. Una ricerca
-    che trova un'impostazione avanzata apre la sezione da sola;
+  - Terminali e finestre: quanti terminali affiancati nella pagina, marcature dei comandi
+    (OSC 133, Sì/No; vedi [terminali.md](terminali.md#marcature-dei-comandi)); in fondo la
+    sezione «Avanzate», chiusa di default (un click la apre o chiude; lo stato resta finché
+    l'app è aperta), con Scrollback, Shift+Invio, comando della shell e comandi degli agenti.
+    Una ricerca che trova un'impostazione avanzata apre la sezione da sola;
   - Link e browser: dove si aprono i link;
   - Sistema: controllo degli aggiornamenti; «Suggerimenti» (Sì/No) accende o spegne i riquadri
     dei suggerimenti (spegnerlo chiude anche quello aperto); «Mostra di nuovo i suggerimenti»

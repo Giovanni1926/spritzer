@@ -17,6 +17,8 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use crate::control::input::{Wake, Waker};
+use crate::entity::prompt::claims::{CommitInfo, GitFacts};
+use crate::entity::prompt::resolve::Commit as ResolveCommit;
 use crate::entity::text::encoding::{Encoding, decode_with};
 
 /// Intervallo fra due controlli.
@@ -101,6 +103,20 @@ pub fn repo(dir: &Path) -> Option<Repo> {
     (root.is_absolute() && git_dir.is_absolute()).then_some(Repo { root, git_dir, common_dir })
 }
 
+/// Nome del branch corrente della cartella, letto dal file `HEAD` (nessun processo `git status`):
+/// `None` fuori da un repository, con la testa staccata, se `git` manca o se `HEAD` non cita un
+/// branch.
+pub fn branch(dir: &Path) -> Option<String> {
+    let r = repo(dir)?;
+    let head = std::fs::read_to_string(r.git_dir.join("HEAD")).ok()?;
+    parse_branch(&head)
+}
+
+fn parse_branch(head: &str) -> Option<String> {
+    let r = head.trim().strip_prefix("ref:")?.trim();
+    Some(r.strip_prefix("refs/heads/").unwrap_or(r).to_string())
+}
+
 /// Branch corrente letto dal file `HEAD` (nessun processo). Testa staccata: `(abc1234)`.
 pub fn head_label(git_dir: &Path) -> Option<String> {
     let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
@@ -116,6 +132,14 @@ fn parse_head(head: &str) -> String {
         }
         None => format!("({})", &head[..head.len().min(7)]),
     }
+}
+
+/// Branch corrente della cartella; `None` se non e' un repository o la testa e' staccata.
+/// Serve alla finestra del prompt per capire se il branch e' condiviso.
+pub fn current_branch(dir: &Path) -> Option<String> {
+    let r = repo(dir)?;
+    let label = head_label(&r.git_dir)?;
+    if label.starts_with('(') { None } else { Some(label) }
 }
 
 // ---------- git status --porcelain=v2 ----------
@@ -266,6 +290,116 @@ pub fn is_clean(dir: &Path) -> Result<bool, String> {
     git(dir, &["status", "--porcelain=v2", "-z"]).map(|o| parse_status(&o).changes.is_empty())
 }
 
+/// Commit del giorno `date` (`YYYY-MM-DD`, data locale di git) con i file toccati uno per uno
+/// (`/` come separatore). `--name-only` mostra i percorsi relativi alla radice del repository.
+pub fn commits_on_day(dir: &Path, date: &str) -> Result<Vec<ResolveCommit>, String> {
+    if !valid_day(date) {
+        return Err(crate::entity::i18n::fill("data non valida: {}", &[date]));
+    }
+    let out = git(
+        dir,
+        &[
+            "-c",
+            "core.quotepath=false",
+            "log",
+            &format!("--since={date} 00:00:00"),
+            &format!("--until={date} 23:59:59"),
+            "--date=short",
+            "--format=%x1e%H%x1f%ad%x1f%s",
+            "--name-only",
+            "--no-renames",
+        ],
+    )?;
+    Ok(parse_commits(&String::from_utf8_lossy(&out)))
+}
+
+/// `YYYY-MM-DD` con mesi e giorni nell'intervallo.
+fn valid_day(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    if !b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit()) {
+        return false;
+    }
+    let num = |a: usize, z: usize| s[a..z].parse::<u32>().ok();
+    matches!((num(0, 4), num(5, 7), num(8, 10)), (Some(_), Some(m), Some(d)) if (1..=12).contains(&m) && (1..=31).contains(&d))
+}
+
+/// Interpreta l'output di `git log --format=%x1e%H%x1f%ad%x1f%s --name-only`.
+fn parse_commits(raw: &str) -> Vec<ResolveCommit> {
+    let mut out = Vec::new();
+    for rec in raw.split('\x1e') {
+        let rec = rec.trim_matches('\n');
+        if rec.is_empty() {
+            continue;
+        }
+        let mut lines = rec.lines();
+        let Some(head) = lines.next() else { continue };
+        let mut parts = head.splitn(3, '\x1f');
+        let (Some(hash), Some(date), Some(subject)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        let files = lines
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(|l| l.replace('\\', "/"))
+            .collect();
+        out.push(ResolveCommit {
+            hash: hash.trim().to_string(),
+            date: date.trim().to_string(),
+            subject: subject.trim().to_string(),
+            files,
+        });
+    }
+    out
+}
+
+// ---------- git log e fatti per le affermazioni (I-30) ----------
+
+/// Una voce di `git log`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Commit {
+    /// Hash abbreviato.
+    pub hash: String,
+    /// Titolo del commit (`%s`).
+    pub title: String,
+    /// Secondi Unix del commit (`%ct`).
+    pub time: i64,
+}
+
+/// Interpreta l'output di `git log --format=%h%x1f%s%x1f%ct`.
+pub fn parse_log(raw: &[u8]) -> Vec<Commit> {
+    String::from_utf8_lossy(raw)
+        .lines()
+        .filter_map(|line| {
+            let mut it = line.splitn(3, '\x1f');
+            let hash = it.next()?.trim();
+            let title = it.next()?.trim();
+            let time = it.next()?.trim().parse::<i64>().ok()?;
+            (!hash.is_empty()).then(|| Commit { hash: hash.to_string(), title: title.to_string(), time })
+        })
+        .collect()
+}
+
+/// Ultimi `n` commit del repository che contiene `dir`, dal più recente.
+pub fn log(dir: &Path, n: usize) -> Result<Vec<Commit>, String> {
+    let n = n.max(1).to_string();
+    let out = git(dir, &["log", "-n", &n, "--format=%h%x1f%s%x1f%ct"])?;
+    Ok(parse_log(&out))
+}
+
+/// Fatti git per le affermazioni sul lavoro già fatto: modifiche non committate, commit corrente
+/// e ultimo commit da `git log`.
+pub fn claim_facts(dir: &Path) -> Result<GitFacts, String> {
+    let st = status(dir)?;
+    let head = (st.oid != "(initial)" && !st.oid.is_empty()).then(|| st.oid[..st.oid.len().min(7)].to_string());
+    let last_commit = if head.is_some() {
+        log(dir, 1)?.into_iter().next().map(|c| CommitInfo { hash: c.hash, title: c.title })
+    } else {
+        None
+    };
+    Ok(GitFacts { changes: st.changes.into_iter().map(|c| c.path).collect(), head, last_commit })
+}
+
 /// Diff unificato di un file rispetto a HEAD (modifiche in stage e fuori), per la vista diff.
 /// Per i file non tracciati restituisce l'intero contenuto come righe aggiunte.
 ///
@@ -359,6 +493,53 @@ fn text_diff(dir: &Path, old: &str, new: &str) -> Result<String, String> {
     let _ = std::fs::remove_file(&a);
     let _ = std::fs::remove_file(&b);
     res
+}
+
+// ---------- percorsi rinominati o cancellati ----------
+
+use crate::entity::prompt::HistoryEntry;
+
+/// Interpreta l'output di `git log -M --diff-filter=RD --name-status --format=%h`.
+///
+/// Ogni riga senza tab apre un commit (`%h`); le righe con tab sono voci `--name-status`:
+/// `R100<TAB>vecchio<TAB>nuovo` diventa una rinomina, `D<TAB>percorso` una cancellazione.
+/// Le altre voci (se compaiono) si ignorano.
+pub fn parse_history(raw: &str) -> Vec<HistoryEntry> {
+    let mut out = Vec::new();
+    let mut commit = String::new();
+    for line in raw.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() {
+            continue;
+        }
+        if !line.contains('\t') {
+            commit = line.trim().to_string();
+            continue;
+        }
+        let mut f = line.split('\t');
+        let Some(status) = f.next().map(str::trim) else { continue };
+        let Some(from) = f.next() else { continue };
+        if status.starts_with('R') {
+            if let Some(to) = f.next() {
+                out.push(HistoryEntry { from: from.to_string(), to: Some(to.to_string()), commit: commit.clone() });
+            }
+        } else if status == "D" {
+            out.push(HistoryEntry { from: from.to_string(), to: None, commit: commit.clone() });
+        }
+    }
+    out
+}
+
+/// Ultimi `n` commit che rinominano (con rilevamento `-M`) o cancellano file, con il commit.
+/// Senza git, fuori da un repository o senza commit restituisce errore: chi chiama tratta
+/// l'errore come «nessun risultato» e lascia la sola nota di file non trovato.
+pub fn renames(dir: &Path, n: usize) -> Result<Vec<HistoryEntry>, String> {
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    let count = format!("-{n}");
+    let out = git(dir, &["log", "-M", "--diff-filter=RD", "--name-status", "--format=%h", &count, "--"])?;
+    Ok(parse_history(&String::from_utf8_lossy(&out)))
 }
 
 // ---------- worktree ----------
@@ -689,10 +870,31 @@ u UU N... 100644 100644 100644 100644 h1 h2 h3 conflitto.rs\0\
     }
 
     #[test]
+    fn log_porcelain() {
+        let raw = b"abc1234\x1fprimo commit\x1f1700000000\n\
+\x1f\x1f0\n\
+def5678\x1fsecondo\x1fnon-numero\n\
+cafebabe\x1ftitolo con spazi\x1f42\n";
+        let c = parse_log(raw);
+        assert_eq!(
+            c,
+            [
+                Commit { hash: "abc1234".into(), title: "primo commit".into(), time: 1_700_000_000 },
+                Commit { hash: "cafebabe".into(), title: "titolo con spazi".into(), time: 42 },
+            ]
+        );
+        assert!(parse_log(b"").is_empty());
+    }
+
+    #[test]
     fn head_file() {
         assert_eq!(parse_head("ref: refs/heads/main\n"), "main");
         assert_eq!(parse_head("ref: refs/heads/feat/a\r\n"), "feat/a");
         assert_eq!(parse_head("0123456789abcdef\n"), "(0123456)");
+        assert_eq!(parse_branch("ref: refs/heads/main\n").as_deref(), Some("main"));
+        assert_eq!(parse_branch("ref: refs/heads/feat/a\r\n").as_deref(), Some("feat/a"));
+        assert_eq!(parse_branch("0123456789abcdef\n"), None);
+        assert_eq!(parse_branch("ref: refs/tags/v1\n").as_deref(), Some("refs/tags/v1"));
     }
 
     #[test]
@@ -764,7 +966,17 @@ worktree C:/tmp/staccato\nHEAD 3333333333\ndetached\nprunable gitdir file points
         let r = repo(&main).expect("repository");
         assert!(!r.is_linked());
         assert_eq!(head_label(&r.git_dir).as_deref(), Some("main"));
+        assert_eq!(branch(&main).as_deref(), Some("main"));
         assert!(is_clean(&main).unwrap());
+
+        // git log e fatti per le affermazioni sul lavoro già fatto.
+        let commits = log(&main, 5).unwrap();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].title, "primo");
+        assert!(commits[0].hash.len() >= 7 && commits[0].time > 0);
+        let facts = claim_facts(&main).unwrap();
+        assert!(facts.changes.is_empty() && facts.head.is_some());
+        assert_eq!(facts.last_commit.as_ref().map(|c| c.title.as_str()), Some("primo"));
 
         // File toccati.
         std::fs::write(main.join("a.txt"), "due\n").unwrap();
@@ -773,6 +985,7 @@ worktree C:/tmp/staccato\nHEAD 3333333333\ndetached\nprunable gitdir file points
         assert_eq!(st.branch.as_deref(), Some("main"));
         let kinds: Vec<(&str, Kind)> = st.changes.iter().map(|c| (c.path.as_str(), c.kind)).collect();
         assert_eq!(kinds, [("a.txt", Kind::Modified), ("b.txt", Kind::Untracked)]);
+        assert_eq!(claim_facts(&main).unwrap().changes, ["a.txt", "b.txt"]);
 
         // Cartella non tracciata: i file annidati compaiono uno per uno, l'ignorato no.
         std::fs::write(main.join(".gitignore"), "*.log\nbuild/\n").unwrap();
@@ -799,6 +1012,7 @@ worktree C:/tmp/staccato\nHEAD 3333333333\ndetached\nprunable gitdir file points
         assert!(wr.is_linked());
         assert_eq!(path_key(&wr.main_root()), path_key(&r.root));
         assert_eq!(head_label(&wr.git_dir).as_deref(), Some("feat/prova"));
+        assert_eq!(branch(&wt).as_deref(), Some("feat/prova"));
         let list = worktrees(&main).unwrap();
         assert_eq!(list.len(), 2);
         assert_eq!(path_key(&list[1].path), path_key(&wt));
@@ -865,5 +1079,97 @@ worktree C:/tmp/staccato\nHEAD 3333333333\ndetached\nprunable gitdir file points
         let d = file_diff(&base.join("w.txt"), Encoding::Utf8, Some(w1252)).unwrap();
         assert!(d.contains(" caf\u{e8}\n") && !d.contains('\u{fffd}'), "{d}");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parse_history_renames_and_deletes() {
+        let raw = "abc1234\nR100\tsrc/vecchio.rs\tsrc/nuovo.rs\nD\tsrc/tolto.rs\n\n\
+def5678\nM\tsrc/altro.rs\nR087\tvecchio nome.md\tnuovo nome.md\n";
+        let h = parse_history(raw);
+        assert_eq!(
+            h,
+            [
+                HistoryEntry { from: "src/vecchio.rs".into(), to: Some("src/nuovo.rs".into()), commit: "abc1234".into() },
+                HistoryEntry { from: "src/tolto.rs".into(), to: None, commit: "abc1234".into() },
+                HistoryEntry { from: "vecchio nome.md".into(), to: Some("nuovo nome.md".into()), commit: "def5678".into() },
+            ]
+        );
+        assert!(parse_history("").is_empty());
+        assert!(parse_history("abc1234\nM\tx.rs\nA\ty.rs\n").is_empty());
+    }
+
+    #[test]
+    fn renames_with_real_git() {
+        if !git_available() {
+            eprintln!("git non disponibile: test saltato");
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("spritzer-git-renames-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let run = |args: &[&str]| git(&base, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.email", "test@example.invalid"]);
+        run(&["config", "user.name", "test"]);
+        run(&["config", "commit.gpgsign", "false"]);
+        run(&["config", "core.autocrlf", "false"]);
+        // Repository senza commit: nessuna cronologia, quindi errore dopo il fallimento di git log.
+        assert!(renames(&base, 5).is_err());
+        let line = "contenuto di prova\n".repeat(20);
+        std::fs::create_dir_all(base.join("src")).unwrap();
+        std::fs::write(base.join("src/vecchio.rs"), &line).unwrap();
+        std::fs::write(base.join("src/tolto.rs"), &line).unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-q", "-m", "primo"]);
+        run(&["mv", "src/vecchio.rs", "src/nuovo.rs"]);
+        run(&["commit", "-q", "-m", "rinomina"]);
+        let rename_commit = String::from_utf8_lossy(&git(&base, &["rev-parse", "--short", "HEAD"]).unwrap()).trim().to_string();
+        std::fs::remove_file(base.join("src/tolto.rs")).unwrap();
+        run(&["commit", "-q", "-am", "cancella"]);
+        let delete_commit = String::from_utf8_lossy(&git(&base, &["rev-parse", "--short", "HEAD"]).unwrap()).trim().to_string();
+
+        let all = renames(&base, 10).unwrap();
+        assert!(
+            all.contains(&HistoryEntry { from: "src/vecchio.rs".into(), to: Some("src/nuovo.rs".into()), commit: rename_commit.clone() }),
+            "{all:?}"
+        );
+        assert!(
+            all.contains(&HistoryEntry { from: "src/tolto.rs".into(), to: None, commit: delete_commit.clone() }),
+            "{all:?}"
+        );
+        // La nota dell'Entity arriva dal nome citato.
+        let note = crate::entity::prompt::note("src\\vecchio.rs", &all).unwrap();
+        assert!(note.contains("src/nuovo.rs") && note.contains(&rename_commit), "{note}");
+        let note = crate::entity::prompt::note("src/tolto.rs", &all).unwrap();
+        assert!(note.contains(&delete_commit), "{note}");
+        assert_eq!(crate::entity::prompt::note("src/mai.rs", &all), None);
+        // Limite sul numero di commit più recenti.
+        let last = renames(&base, 1).unwrap();
+        assert!(!last.is_empty() && last.iter().all(|e| e.commit == delete_commit), "{last:?}");
+        assert!(renames(&base, 0).unwrap().is_empty());
+        // Cartella fuori da un repository: errore, nessun panico.
+        let plain = base.join("non-repo");
+        std::fs::create_dir_all(&plain).unwrap();
+        if repo(&plain).is_none() {
+            assert!(renames(&plain, 5).is_err());
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn commits_del_giorno_parse() {
+        let raw = "\x1eabc123\x1f2026-12-21\x1fprimo commit\n\na.txt\nsrc\\lib.rs\n\
+                   \x1edef456\x1f2026-12-21\x1fsecondo\n\nsrc/lib.rs\n";
+        let got = parse_commits(raw);
+        assert_eq!(got.len(), 2);
+        assert_eq!((got[0].hash.as_str(), got[0].date.as_str(), got[0].subject.as_str()), ("abc123", "2026-12-21", "primo commit"));
+        assert_eq!(got[0].files, ["a.txt", "src/lib.rs"]);
+        assert_eq!(got[1].subject, "secondo");
+        assert_eq!(got[1].files, ["src/lib.rs"]);
+        assert!(parse_commits("").is_empty());
+        assert!(valid_day("2026-12-21"));
+        assert!(!valid_day("2026-13-01"));
+        assert!(!valid_day("2026-12-32"));
+        assert!(!valid_day("21/12/2026"));
     }
 }

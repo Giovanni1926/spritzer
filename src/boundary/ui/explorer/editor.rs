@@ -19,6 +19,7 @@ use crate::entity::text::encoding::{self, Encoding};
 use crate::entity::index::symbols;
 use crate::entity::layout::Rect;
 use crate::boundary::platform::clipboard;
+use crate::control::app::copy_provenance::{self as provenance, Origin};
 use crate::boundary::ui::scrollbar::Bar;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::theme::Theme;
@@ -282,6 +283,23 @@ pub fn clipboard_set(text: &str) {
     clipboard::set_text(&text.replace('\n', "\r\n"));
 }
 
+/// Intervallo di righe 1-based compreso coperto dalla selezione del buffer.
+fn selection_lines(buf: &Buffer) -> (usize, usize) {
+    let (a, b) = buf.sel();
+    let start = a.line + 1;
+    let end = if b.col == 0 && b.line > a.line { b.line } else { b.line + 1 };
+    (start, end.max(start))
+}
+
+/// Copia dall'editor con l'origine `file:riga-riga` nel registro delle copie (solo per i file
+/// veri, non per i buffer di servizio del Modulo).
+fn editor_clipboard_set(text: &str, path: &Path, start_line: usize, end_line: usize) {
+    if !path.as_os_str().is_empty() {
+        provenance::record(text, Origin::Editor { path: path.to_string_lossy().into_owned(), start_line, end_line });
+    }
+    clipboard_set(text);
+}
+
 impl Editor {
     /// Apre `path`; `default` è la codifica dei file senza BOM che non sono UTF-8 valido.
     #[cfg(test)]
@@ -302,6 +320,7 @@ impl Editor {
             unit: indent_unit(&text),
             buf: Buffer::new(&text),
             mode: match lang {
+                _ if crate::entity::prompt::file::is_prompt_path(path) => Mode::Edit,
                 Lang::Markdown => Mode::Preview,
                 Lang::Http => Mode::Form,
                 _ => Mode::Edit,
@@ -510,6 +529,12 @@ impl Editor {
 
     pub fn is_markdown(&self) -> bool {
         self.lang == Lang::Markdown
+    }
+
+    /// File `.prompt.md` del workspace: si apre in modifica (il testo è il «Prima» del prompt) e
+    /// ha il segno dedicato sulla tab.
+    pub fn is_prompt(&self) -> bool {
+        self.console.is_none() && crate::entity::prompt::file::is_prompt_path(&self.path)
     }
 
     pub fn save(&mut self) -> Result<(), String> {
@@ -788,10 +813,13 @@ impl Editor {
 
     fn copy(&self) {
         if self.buf.has_sel() {
-            clipboard_set(&self.buf.selected_text());
+            let text = self.buf.selected_text();
+            let (start, end) = selection_lines(&self.buf);
+            editor_clipboard_set(&text, &self.path, start, end);
         } else {
             // Senza selezione copia la riga intera.
-            clipboard_set(&format!("{}\n", self.buf.lines[self.buf.cursor.line]));
+            let line = self.buf.cursor.line;
+            editor_clipboard_set(&format!("{}\n", self.buf.lines[line]), &self.path, line + 1, line + 1);
         }
     }
 
@@ -1122,7 +1150,9 @@ impl Editor {
                     return KeyOut::Done;
                 }
                 if shift {
-                    clipboard_set(&b.selected_text());
+                    let text = b.selected_text();
+                    let (start, end) = selection_lines(b);
+                    editor_clipboard_set(&text, &self.path, start, end);
                 }
                 b.delete(ctrl);
             }
@@ -1164,12 +1194,14 @@ impl Editor {
             }
             0x58 if ctrl => {
                 if b.has_sel() {
-                    clipboard_set(&b.selected_text());
+                    let text = b.selected_text();
+                    let (start, end) = selection_lines(b);
+                    editor_clipboard_set(&text, &self.path, start, end);
                     b.insert("", EditKind::Other);
                 } else {
                     // Taglia la riga intera.
                     let line = cur.line;
-                    clipboard_set(&format!("{}\n", b.lines[line]));
+                    editor_clipboard_set(&format!("{}\n", b.lines[line]), &self.path, line + 1, line + 1);
                     let (s, e) = if line + 1 < b.lines.len() {
                         (Pos::new(line, 0), Pos::new(line + 1, 0))
                     } else if line > 0 {
@@ -1963,6 +1995,32 @@ mod tests {
     }
 
     #[test]
+    fn prompt_file_opens_in_edit_and_roundtrips() {
+        let dir = std::env::temp_dir().join(format!("spritzer-ed-prompt-{}", std::process::id()));
+        let sub = dir.join("spazi e à");
+        std::fs::create_dir_all(&sub).unwrap();
+        let p = sub.join("mio prompt.prompt.md");
+        let raw = "\u{feff}# Tìtolo\r\n\r\nTesto con accénti e 😀\r\n";
+        std::fs::write(&p, raw.as_bytes()).unwrap();
+        let mut e = Editor::open(&p, Encoding::fallback_default()).unwrap();
+        assert!(e.is_prompt());
+        assert!(e.is_markdown());
+        assert_eq!(e.mode, Mode::Edit);
+        assert_eq!(e.buf.text(), "# Tìtolo\n\nTesto con accénti e 😀\n");
+        e.buf.move_to(Pos::new(3, 0), false);
+        e.buf.insert("nuova riga ", EditKind::Type);
+        e.save().unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "\u{feff}# Tìtolo\r\n\r\nTesto con accénti e 😀\r\nnuova riga ");
+        // Un file `.md` normale resta in anteprima.
+        let md = sub.join("note.md");
+        std::fs::write(&md, "# note\n").unwrap();
+        let e = Editor::open(&md, Encoding::fallback_default()).unwrap();
+        assert!(!e.is_prompt());
+        assert_eq!(e.mode, Mode::Preview);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn load_rejects_binary_and_keeps_bom() {
         let d = Encoding::fallback_default();
         let dir = std::env::temp_dir().join(format!("spritzer-ed-{}", std::process::id()));
@@ -2106,5 +2164,23 @@ mod tests {
         assert_eq!(e.key(0x1B, false, false, false), KeyOut::Done, "toglie la selezione");
         assert_eq!(e.key(0x1B, false, false, false), KeyOut::Blur);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod provenance_tests {
+    use super::*;
+
+    #[test]
+    fn selection_lines_cover_selected_rows() {
+        let mut b = Buffer::new("uno\ndue\ntre\nquattro\n");
+        b.anchor = Pos::new(1, 0);
+        b.cursor = Pos::new(3, 2);
+        assert_eq!(selection_lines(&b), (2, 4));
+        b.cursor = Pos::new(2, 0);
+        assert_eq!(selection_lines(&b), (2, 2));
+        b.anchor = Pos::new(0, 1);
+        b.cursor = Pos::new(1, 3);
+        assert_eq!(selection_lines(&b), (1, 2));
     }
 }

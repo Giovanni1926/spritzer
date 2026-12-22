@@ -62,6 +62,7 @@ pub(super) enum Setting {
     EditorEncoding,
     Scrollback,
     ShiftEnter,
+    ShellIntegration,
     ShellCommand,
     ClaudeCommand,
     CodexCommand,
@@ -73,7 +74,7 @@ pub(super) enum Setting {
 
 use Setting as S;
 
-const ALL: [Setting; 33] = [
+const ALL: [Setting; 34] = [
     S::Theme,
     S::TerminalTheme,
     S::EditorTheme,
@@ -100,6 +101,7 @@ const ALL: [Setting; 33] = [
     S::EditorEncoding,
     S::Scrollback,
     S::ShiftEnter,
+    S::ShellIntegration,
     S::ShellCommand,
     S::ClaudeCommand,
     S::CodexCommand,
@@ -151,6 +153,7 @@ impl Setting {
             S::EditorEncoding => "Codifica predefinita dei file",
             S::Scrollback => "Scrollback",
             S::ShiftEnter => "Shift+Invio",
+            S::ShellIntegration => "Marcature dei comandi (OSC 133)",
             S::ShellCommand => "Comando della shell",
             S::ClaudeCommand => "Comando di Claude Code",
             S::CodexCommand => "Comando di Codex",
@@ -163,7 +166,10 @@ impl Setting {
 
     /// Interruttore Sì/No (gli altri sono scelte: menu con Invio o click, ←→ per scorrere).
     fn toggle(self) -> bool {
-        matches!(self, S::SoundOnlyUnfocused | S::UsageBar | S::UpdateCheck | S::SbNetwork | S::SbWritable | S::Hints)
+        matches!(
+            self,
+            S::SoundOnlyUnfocused | S::UsageBar | S::UpdateCheck | S::SbNetwork | S::SbWritable | S::Hints | S::ShellIntegration
+        )
     }
 
     /// Riga che sceglie un tema (app, terminale o editor): menu con anteprima e ripristino.
@@ -234,7 +240,7 @@ const GENERAL: [Category; 9] = [
         name: "Terminali e finestre",
         icon: "\u{E8A9}",
         about: "Terminali affiancati, storico e comandi di shell e agenti",
-        settings: &[S::MaxPanes],
+        settings: &[S::MaxPanes, S::ShellIntegration],
         advanced: &TERMINAL_ADVANCED,
     },
     Category { name: "Link e browser", icon: "\u{E774}", about: "Dove si aprono i link cliccati nei terminali", settings: &[S::LinkRouting], advanced: &[] },
@@ -420,6 +426,7 @@ impl App {
             S::SbMount if self.config.sandbox.mount == MountMode::Folder => tr("la cartella fissa è mount_dir in [sandbox] di config.toml").to_string(),
             S::Scrollback => tr("righe di storico del terminale (scorrimento); vale per i nuovi terminali").to_string(),
             S::ShiftEnter => tr("cosa invia Shift+Invio nel terminale; si applica subito").to_string(),
+            S::ShellIntegration => tr("comando, output e codice di uscita dei comandi eseguiti; vale per le nuove shell").to_string(),
             S::ShellCommand => tr("riga di comando della shell; vuoto = pwsh.exe se c'è, altrimenti powershell.exe").to_string(),
             S::ClaudeCommand | S::CodexCommand | S::OpenCodeCommand | S::CopilotCommand => tr("riga di comando dell'agente (con cmd /c)").to_string(),
             _ => String::new(),
@@ -453,6 +460,7 @@ impl App {
                 S::UsageBar => self.config.usage_bar,
                 S::UpdateCheck => self.config.update_check,
                 S::Hints => self.config.hints,
+                S::ShellIntegration => self.config.shell_integration,
                 S::SbNetwork => self.config.sandbox.network,
                 _ => self.config.sandbox.writable,
             };
@@ -662,6 +670,7 @@ impl App {
             S::UsageBar if on != self.config.usage_bar => return self.general_cycle(id, 1),
             S::UpdateCheck if on != self.config.update_check => return self.general_cycle(id, 1),
             S::Hints if on != self.config.hints => return self.general_cycle(id, 1),
+            S::ShellIntegration if on != self.config.shell_integration => return self.general_cycle(id, 1),
             S::SbNetwork if on != self.config.sandbox.network => return self.general_cycle(id, 1),
             S::SbWritable if on != self.config.sandbox.writable => return self.general_cycle(id, 1),
             _ => return,
@@ -757,6 +766,7 @@ impl App {
                     self.close_hint(false);
                 }
             }
+            S::ShellIntegration => self.config.shell_integration = !self.config.shell_integration,
             S::HintsReset => {
                 self.config.reset_hints_seen();
                 self.status_msg = tr("i suggerimenti già visti ricompariranno").to_string();
@@ -1156,6 +1166,7 @@ fn short_label(s: Setting) -> &'static str {
         S::EditorEncoding => "Codifica",
         S::Scrollback => "Scrollback",
         S::ShiftEnter => "Shift+Invio",
+        S::ShellIntegration => "Marcature comandi",
         S::ShellCommand => "Comando shell",
         S::ClaudeCommand => "Comando Claude",
         S::CodexCommand => "Comando Codex",
@@ -1216,6 +1227,14 @@ mod tests {
         assert!(!S::HintsReset.toggle());
         assert_eq!(S::Hints.label(), "Suggerimenti");
         assert_eq!(S::HintsReset.label(), "Mostra di nuovo i suggerimenti");
+    }
+
+    #[test]
+    fn shell_integration_setting_is_in_terminals_category_and_toggles() {
+        let cat = GENERAL.iter().find(|c| c.name == "Terminali e finestre").unwrap();
+        assert!(cat.settings.contains(&S::ShellIntegration));
+        assert!(S::ShellIntegration.toggle());
+        assert_eq!(S::ShellIntegration.label(), "Marcature dei comandi (OSC 133)");
     }
 
     #[test]

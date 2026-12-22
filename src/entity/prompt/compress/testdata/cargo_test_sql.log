@@ -1,0 +1,75 @@
+running 39 tests
+test boundary::system::sql::tests::cancel_stops_a_long_query_if_text_driver_installed ... ok
+test boundary::system::sql::tests::failed_connection_reports_scrubbed_error ... ok
+test boundary::system::sql::tests::split_plsql_units_keeps_comments_and_strings ... ok
+test boundary::system::sql::tests::split_respects_nested_begin_end_blocks ... ok
+test boundary::system::sql::tests::split_handles_dollar_quoted_bodies ... ok
+test boundary::system::sql::tests::split_handles_oracle_slash_terminator ... ok
+test boundary::system::sql::tests::split_handles_sqlplus_prompt_lines ... ok
+test boundary::system::sql::tests::split_preserves_blank_lines_between_units ... ok
+test boundary::system::sql::tests::split_returns_single_unit_without_terminator ... ok
+test boundary::system::sql::tests::split_ignores_semicolon_inside_string ... ok
+test boundary::system::sql::tests::split_ignores_semicolon_inside_comment ... ok
+test boundary::system::sql::tests::split_ignores_semicolon_inside_dollar_quote ... ok
+test boundary::system::sql::tests::split_handles_create_or_replace_procedure ... ok
+test boundary::system::sql::tests::split_handles_create_or_replace_function ... ok
+test boundary::system::sql::tests::split_handles_create_or_replace_package ... ok
+test boundary::system::sql::tests::split_handles_package_body_with_inner_procedures ... ok
+test boundary::system::sql::tests::split_handles_declare_block_with_exceptions ... ok
+test boundary::system::sql::tests::split_handles_anonymous_block_terminator ... ok
+test boundary::system::sql::tests::split_handles_trigger_with_compound_body ... ok
+test boundary::system::sql::tests::split_handles_nested_case_expressions ... ok
+test boundary::system::sql::tests::split_handles_nested_loops_and_ifs ... ok
+test boundary::system::sql::tests::split_handles_merge_statement_with_semicolon ... ok
+test boundary::system::sql::tests::split_handles_with_clause_query ... ok
+test boundary::system::sql::tests::split_handles_select_for_update ... ok
+test boundary::system::sql::tests::split_handles_grant_and_revoke_lines ... ok
+test boundary::system::sql::tests::split_handles_alter_session_lines ... ok
+test boundary::system::sql::tests::split_handles_comment_only_units ... ok
+test boundary::system::sql::tests::split_handles_mixed_case_keywords ... ok
+test boundary::system::sql::tests::split_handles_crlf_line_endings ... ok
+test boundary::system::sql::tests::split_handles_trailing_whitespace ... ok
+test boundary::system::sql::tests::split_handles_leading_bom_on_first_line ... ok
+test boundary::system::sql::tests::split_handles_long_bind_lists ... ok
+test boundary::system::sql::tests::split_handles_quoted_identifiers ... ok
+test boundary::system::sql::tests::split_handles_unicode_literals ... ok
+test boundary::system::sql::tests::split_handles_escaped_quotes ... ok
+test boundary::system::sql::tests::split_handles_q_quote_delimiters ... ok
+test boundary::system::sql::tests::split_handles_nested_q_quotes ... ok
+test boundary::system::sql::tests::split_handles_end_of_input_without_newline ... ok
+test entity::sql::tests::split_plsql_units ... FAILED
+
+failures:
+
+---- entity::sql::tests::split_plsql_units stdout ----
+
+thread 'entity::sql::tests::split_plsql_units' panicked at src\entity\sql.rs:2014:9:
+assertion `left == right` failed
+  left: 3
+ right: 2
+stack backtrace:
+   0: std::panicking::begin_panic_handler
+             at /rustc/abc123/library\std\src\panicking.rs:697
+   1: core::panicking::panic_fmt
+             at /rustc/abc123/library\core\src\panicking.rs:80
+   2: core::result::unwrap_failed
+             at /rustc/abc123/library\core\src\result.rs:1791
+   3: core::option::Option::unwrap
+             at /rustc/abc123/library\core\src\option.rs:1004
+   4: spritzer::entity::sql::tests::split_plsql_units
+             at .\src\entity\sql.rs:2014
+   5: spritzer::entity::sql::tests::split_plsql_units::closure$0
+             at .\src\entity\sql.rs:1985
+   6: core::ops::function::FnOnce::call_once
+             at /rustc/abc123/library\core\src\ops\function.rs:250
+   7: alloc::vec::Vec::push
+             at /rustc/abc123/library\alloc\src\vec\mod.rs:1480
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    entity::sql::tests::split_plsql_units
+
+test result: FAILED. 38 passed; 1 failed; 0 ignored; 0 measured; 1202 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `--lib`

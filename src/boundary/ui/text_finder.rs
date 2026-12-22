@@ -131,6 +131,9 @@ fn name_and_dir(o: &Origin) -> (String, String) {
 }
 
 fn glyph_for(name: &str) -> DocGlyph {
+    if crate::entity::prompt::file::is_prompt_path(std::path::Path::new(name)) {
+        return DocGlyph::Prompt;
+    }
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
     match ext.as_str() {
         "md" | "markdown" => DocGlyph::Markdown,
@@ -652,6 +655,7 @@ mod tests {
         Found {
             hit: Hit { origin: Origin::Disk(path.into()), line, start, end, line_text: text.into(), line_offset: 0, block_end: None },
             def: None,
+            cfg_test_line: None,
         }
     }
 
@@ -683,6 +687,7 @@ mod tests {
         f.push(batch(vec![Found {
             hit: Hit { origin: Origin::Unsaved(PathBuf::from("src/a.rs")), line: 0, start: 0, end: 1, line_text: "x".into(), line_offset: 0, block_end: None },
             def: None,
+            cfg_test_line: None,
         }]));
         assert_eq!(f.groups.len(), 4);
         let (text, err) = f.status_line();

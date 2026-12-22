@@ -25,6 +25,7 @@ use super::editor::{self, Editor, KeyOut, TextDrag};
 use crate::boundary::platform::window::{Answer, MessageKind, PromptColors, Window};
 use crate::boundary::ui::header::CursorKind;
 use crate::boundary::system::api_client;
+use crate::control::app::copy_provenance::{self as provenance, Origin};
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::http_file::{self as hf, Auth, BodyKind, Envs, HttpFile, Request};
 use crate::entity::i18n::{fill, tr};
@@ -793,15 +794,35 @@ impl ApiForm {
         }
     }
 
+    /// Origine della risposta copiata: metà e URL della richiesta, stato HTTP se c'è.
+    fn response_origin(&self) -> Origin {
+        let request = self
+            .req()
+            .map(|r| format!("{} {}", r.method.trim(), r.url.trim()).trim().to_string())
+            .unwrap_or_default();
+        let status = match &self.net {
+            Net::Done(r) => u16::try_from(r.status).ok(),
+            _ => None,
+        };
+        Origin::HttpResponse { request, status }
+    }
+
+    /// Copia `text` della risposta registrando l'origine nel registro delle copie.
+    fn copy_response_text(&self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        provenance::record(text, self.response_origin());
+        editor::clipboard_set(text);
+    }
+
     fn copy_response(&self) {
         // Errore di rete (o di preparazione): si copia sempre per intero.
         let text = match &self.net {
             Net::Failed(e) => e.clone(),
             _ => self.resp.buf.text(),
         };
-        if !text.is_empty() {
-            editor::clipboard_set(&text);
-        }
+        self.copy_response_text(&text);
     }
 
     fn save_response(&mut self, ui: Ui) -> Out {
@@ -1185,6 +1206,12 @@ impl ApiForm {
                 }
                 o => o,
             },
+            // Ctrl+C con una selezione nella risposta: copia la selezione.
+            Focus::Resp if ctrl && matches!(vk, 0x43 | 0x2D) && self.resp.buf.has_sel() => {
+                let text = self.resp.buf.selected_text();
+                self.copy_response_text(&text);
+                KeyOut::Done
+            }
             // Ctrl+C senza selezione davanti a un errore: copia l'errore intero.
             Focus::Resp if ctrl && vk == 0x43 && matches!(self.net, Net::Failed(_)) && self.resp.buf.selected_text().is_empty() => {
                 self.copy_response();

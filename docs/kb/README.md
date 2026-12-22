@@ -1,4 +1,4 @@
-# Knowledge base funzionale di Spritzer
+﻿# Knowledge base funzionale di Spritzer
 
 Cosa fa Spritzer oggi, visto da chi lo usa: funzioni, comandi, tasti, menu e dove finiscono i
 dati. Non spiega il codice (struttura, livelli e scelte tecniche sono in
@@ -15,17 +15,22 @@ Ultimo aggiornamento: 2026-12-22
 | [workspace.md](workspace.md) | workspace, tab dei terminali, terminali in background, persistenza, impostazioni del workspace, avvio da riga di comando |
 | [onboarding.md](onboarding.md) | schermata di primo avvio, foglio delle scorciatoie, avvio fallito di un agente, sito web |
 | [agenti.md](agenti.md) | stato degli agenti, colonna AGENTI, subagent, notifiche, launcher, sessioni, variabili d'ambiente `$env` |
-| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, screenshot di una regione dello schermo |
+| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, lint con gravità secondo il contesto, regole spente per workspace, tipo di compito, caselle mancanti, consegna su branch condiviso, perimetro dei refactor, storico dei prompt, sessione nuova, cache e nota di passaggio, percorsi rinominati o cancellati, vincoli del progetto in `.spritzer/constraints.json`, controllo dei file di istruzioni, indice momentaneo dei termini, materiale incollato, conflitti fra prompt e istruzioni |
 | [consumo.md](consumo.md) | pannello consumo, barra del consumo, piani e limiti, ripartizione del contesto |
 | [explorer.md](explorer.md) | albero dei file, operazioni sui file, trascinamento, appunti, git e worktree |
+| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, allegati, riferimenti dal workspace e screenshot di una regione dello schermo |
 | [editor.md](editor.md) | editor, tab dei file, vista divisa, finestre staccate, codifiche, formattazione, anteprima Markdown, immagini, diff |
+| [finestra-prompt.md](finestra-prompt.md) | file `.prompt.md` del workspace e finestra del prompt (Prima, Dopo, note) |
 | [ricerca.md](ricerca.md) | indice del workspace, Cerca file (doppio Shift), Cerca nei file, `Ctrl+click` su definizioni e usage, `Ctrl+F` |
 | [sql.md](sql.md) | connessioni, driver, fogli `.sql`, risultati, explorer del database, sessioni del server, CLI |
 | [api.md](api.md) | richieste REST e SOAP in file `.http`, console momentanee, menu Strumenti |
+| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, bozze salvate |
 | [ssh.md](ssh.md) | connessioni SSH, caricamento dei file nelle sessioni, importa ed esporta connessioni |
 | [browser.md](browser.md) | browser di debug, annotazioni sulla pagina, errori, server MCP |
+| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, coda di invio |
 | [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md) | pannello impostazioni, temi, lingue, grandezze, popup e modali, tooltip, tasti |
 | [installazione.md](installazione.md) | installazione, disinstallazione, aggiornamenti, file e cartelle dei dati |
+| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, percorsi rinominati o cancellati, vincoli del progetto in `.spritzer/constraints.json`, controllo dei file di istruzioni, indice momentaneo dei termini, file probabili dalla descrizione, lint, tipo di compito, storico, sessione nuova, cache e nota di passaggio, materiale incollato, rischio secondo i permessi veri |
 
 ## Come si aggiorna
 

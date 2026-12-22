@@ -1,0 +1,15 @@
+<log comando="cargo test sql::" uscita="101">
+[x38] test <NOME> ... ok
+test entity::sql::tests::split_plsql_units ... FAILED
+thread 'entity::sql::tests::split_plsql_units' panicked at src\entity\sql.rs:2014:9:
+assertion `left == right` failed
+  left: 3
+ right: 2
+frame del workspace: 4 spritzer::entity::sql::tests::split_plsql_units (.\src\entity\sql.rs:2014),
+5 la sua closure (.\src\entity\sql.rs:1985); 6 frame di std e core omessi
+test result: FAILED. 38 passed; 1 failed; 0 ignored; 0 measured; 1202 filtered out
+</log>
+
+il test di split non passa più dopo le modifiche di ieri, sistemalo
+
+Riferimenti: `split` → src/entity/sql.rs:1446; `split_plsql_units` → src/entity/sql.rs:1985; "le modifiche di ieri" → i commit del giorno prima che toccano src/entity/sql.rs.

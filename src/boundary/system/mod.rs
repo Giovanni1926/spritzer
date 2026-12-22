@@ -3,16 +3,22 @@
 
 pub mod api_client;
 pub mod claude_plan;
+pub mod constraints;
 pub mod file_ops;
 pub mod fswatch;
 pub mod git;
 pub mod index;
 pub mod integrations;
+pub mod material;
 pub mod md_assets;
 pub mod persist;
 pub mod programs;
+pub mod prompt_drafts;
+pub mod prompt_history;
+pub mod session_facts;
 pub mod session_groups;
 pub mod sessions;
+pub mod snippets;
 pub mod sql;
 pub mod ssh;
 pub mod subagents;

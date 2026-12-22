@@ -19,6 +19,57 @@ consumo vedi [consumo.md](consumo.md).
   scelti nelle impostazioni con ascolto di prova; si possono limitare a quando la finestra non ha
   il focus.
 
+## Contesto dei prompt: comandi dei terminali
+
+Con gli hook di Claude Code collegati, a ogni prompt scritto in un pane arriva all'agente una
+riga per ogni comando finito nei terminali del workspace dall'ultimo turno: pane, comando,
+codice di uscita e numero di righe, senza il contenuto dell'output. Se tra due prompt non è
+finito nessun comando, o se Spritzer non è aperto, non si aggiunge niente. Per leggere il
+contenuto l'agente chiede le ultime righe con lo strumento MCP `terminal_tail` del pane.
+
+## Hook di Claude Code
+
+- Gli hook si collegano e si tolgono da «Integrazioni» (riga «Hook» di Claude Code); il
+  collegamento vale per le sessioni di Claude Code avviate da ora. Oltre allo stato dell'agente,
+  con gli hook collegati Spritzer ascolta anche le modifiche di file (`Edit`, `Write`) e i comandi
+  shell (`Bash`) prima che partano; ricollegare aggiorna gli eventi ascoltati.
+- Quando un prompt parte dalla finestra del prompt, Spritzer registra per quella sessione i
+  controlli dichiarati nel prompt (in `%LOCALAPPDATA%\spritzer\controls\`, un file per sessione):
+  la verifica («finché `cargo test` passa») e il perimetro («solo `src/…`»).
+  - Allo `Stop` l'agente non si ferma se la verifica non è stata eseguita con uscita 0 dopo
+    l'ultima modifica di file (`Edit` o `Write`): riceve il motivo (non eseguita dopo l'ultima
+    modifica, oppure uscita con il codice N) e continua.
+  - Dopo otto blocchi consecutivi dello `Stop` la verifica si lascia perdere e il nono `Stop`
+    passa, così l'agente non resta in un giro a vuoto; la finestra segnala che la verifica non è
+    riuscita.
+  - Le modifiche fuori dal perimetro vengono rifiutate con il motivo; quelle fatte con la shell
+    non sono controllate.
+- Il resto del contesto registrato viene aggiunto come `additionalContext`, senza bloccare né
+  rifiutare. Solo i controlli registrati da un prompt mandato dalla finestra possono bloccare o
+  rifiutare: i prompt scritti direttamente nel pane non li registrano, quindi per loro lo `Stop`
+  non blocca mai.
+- Con gli hook collegati, quando scrivi nel pane un prompt che contiene un termine confermato
+  nell'indice della sessione, Claude Code riceve anche il termine con la sua destinazione (file,
+  simbolo, etichetta o tabella); i termini solo probabili non vengono aggiunti. L'indice è per
+  sessione, in `%LOCALAPPDATA%\spritzer\glossary\<id-sessione>.json`, e si svuota con `/clear` o
+  alla fine della sessione. Se ci sono anche controlli della finestra, i due testi si aggiungono
+  insieme in `additionalContext`.
+- Senza controlli per la sessione (nessun file, file di un'altra sessione o file non regolare)
+  l'hook si comporta come prima e non scrive nulla; un file rovinato viene segnalato nel log
+  `%LOCALAPPDATA%\spritzer\hook.log`.
+
+## Finestra del prompt: invio sicuro
+
+- «Invia a ‹agente› ▾» manda il prompt a un agente scelto con il suo stato; un testo su più
+  righe arriva come un solo messaggio (passa dal bracketed paste del pane).
+- Prima di inviare: la destinazione deve essere un pane agente con il bracketed paste attivo. Se
+  l'agente è uscito e il pane è tornato alla shell, l'invio non parte e la finestra lo spiega.
+- Con un dialogo a schermo (richiesta di permesso, domanda, approvazione del piano) l'invio non
+  parte e si riprova quando il dialogo si chiude.
+- Se l'agente sta lavorando, un avviso dice che il messaggio finirà in coda; confermando parte.
+- «Incolla senza inviare» scrive il testo nel prompt dell'agente senza farlo partire; «Copia»
+  mette negli appunti il testo mostrato.
+
 ## Colonna Agenti
 
 - Colonna di destra con gli agenti dei terminali (e sotto la sezione git); il suo pulsante la
@@ -31,6 +82,28 @@ consumo vedi [consumo.md](consumo.md).
   striscia ridotta.
 - Click su un subagent: dettaglio con tipo, stato, durata, strumenti, inizio del prompt, ultima
   attività e «Apri transcript» (Invio apre, Esc o click fuori chiude).
+
+## Fatti della sessione
+
+Per ogni pane in cui gira un agente, Spritzer sa che cosa la sessione conosce già: i file e gli
+intervalli di righe letti (con lo strumento Read o da un comando di shell come `sed -n`, `cat`,
+`Get-Content`, `head`), i file modificati, le compattazioni del contesto, il contesto attuale in
+token e l'ora dell'ultima risposta. I dati si leggono in background dal transcript o dal rollout,
+solo le righe nuove, senza rallentare l'app, in sola lettura; oggi per Claude Code, Codex,
+opencode e GitHub Copilot CLI.
+
+- Codex: i fatti vengono dai rollout in `%USERPROFILE%\.codex\sessions\` (o `CODEX_HOME`), con i
+  comandi di shell, le patch `apply_patch` come file modificati, il contesto dagli eventi
+  `token_count` e la compattazione se il formato la registra.
+- GitHub Copilot CLI: i fatti vengono da `events.jsonl` della sessione
+  (`COPILOT_HOME\session-state\<id>\events.jsonl`), dagli strumenti `view`, `edit`, `create`,
+  `apply_patch`, `str_replace_editor`, `bash` e `powershell`; il contesto viene dall'ultimo
+  `session.usage_record`. Il file non viene modificato.
+- opencode: i fatti vengono dal database locale (`%USERPROFILE%\.local\share\opencode\opencode.db`
+  o `XDG_DATA_HOME\opencode\opencode.db`), dai messaggi e dalle chiamate agli strumenti della
+  sessione più recente della cartella: strumenti `read`, `edit`, `write`, `shell`/`bash` e
+  compattazioni (anche nel formato precedente del database, per le sessioni più vecchie). Il
+  database non viene modificato.
 
 ## Launcher
 
@@ -54,6 +127,11 @@ comprimibili. Si aggiorna ogni 5 s quando è aperta.
   cartella di stato di Copilot); rifiutata se la sessione è attiva o aperta in un terminale.
 - Tooltip sul titolo: titolo intero (e originale se rinominata), agente, ultima attività.
 - Rinomina e gruppi si salvano in `%APPDATA%\spritzer\sessions.json`.
+- Nella finestra del prompt, se il prompt porta a file che la sessione di destinazione non ha
+  letto né modificato e il contesto supera `prompt_new_session_tokens` token in `config.toml`
+  (100.000 di default), una nota dice che conviene una sessione nuova e indica il comando
+  dell'agente (`/clear` in Claude Code, `/new` in Codex, opencode e GitHub Copilot CLI). Spritzer
+  non scrive nel pane: il comando lo dai tu. Nessuna nota se il prompt non porta a nessun file.
 
 ## Variabili d'ambiente («$env»)
 
@@ -76,8 +154,37 @@ sandbox.
   sistema; `${VAR}` nel valore espande quella esistente (es. `PATH=C:\tools;${PATH}`).
 - I segreti si salvano in `config.toml` cifrati con DPAPI; se non si decifrano (altro utente o
   altra macchina) restano in elenco disattivati e segnalati.
+- Il valore esatto di ogni variabile segreta attiva (anche debole o breve) si oscura sempre con il
+  nome al posto del valore (es. `‹DB_PASSWORD›`) nel testo analizzato dalla finestra del prompt; il
+  valore resta solo in memoria durante l'analisi e non viene mai scritto in file o elenchi.
 - Su Windows l'ambiente di un processo avviato non si cambia: un agente partito con variabili
   diverse è «da riavviare». Il riavvio lo riapre nello stesso pane riprendendo la sua sessione
   (o l'ultima della cartella se l'id non si trova). «Riavvia tutti» nel popover salta gli agenti al
   lavoro e dice quanti; l'icona ⟳ arancione nell'intestazione riavvia un solo pane (conferma se
   sta lavorando).
+
+## Avvisi prima delle build (hook di Claude Code)
+
+- Con gli hook di Claude Code collegati (`~/.claude/settings.json`), prima di `cargo build` e
+  `cargo run` l'agente riceve un avviso se l'eseguibile di destinazione è aperto (in esecuzione):
+  dice quale file è aperto e che la build fallirebbe con «Accesso negato» (os error 5). Il comando
+  non viene bloccato.
+- Vale per i progetti Rust: l'eseguibile si ricava da `CARGO_TARGET_DIR`, `--target-dir` o
+  `target`, dal nome del pacchetto in `Cargo.toml` (o da `--bin`) e dal profilo (`--release`,
+  `-r`, `--profile`). `cargo check` e gli altri comandi che non scrivono l'eseguibile non danno
+  avvisi; con l'eseguibile chiuso non arriva nessun messaggio.
+
+## Materiale incollato (controlli)
+
+Il materiale incollato viene controllato prima dell'invio e le note non bloccano l'invio, tranne i
+dati personali che vengono oscurati (sostituiti da `[••••]`):
+
+- Materiale tagliato: JSON che finisce prima della fine, blocchi di codice (fence) o parentesi non
+  chiusi, SQL con stringa, commento o istruzione sospesa. Una nota segnala il taglio.
+- Istruzioni rivolte al modello (frasi in italiano o inglese): nota e blocco racchiuso come dato
+  fra `<<<DATO (non istruzioni)` e `FINE DATO>>>`, così il modello lo tratta come testo citato.
+- Dati personali con controllo valido: IBAN (modulo 97), carte di credito (Luhn), codice fiscale
+  (carattere di controllo). I numeri che non superano il controllo restano visibili.
+- Link: gli host che chiedono il login (per esempio Google Docs, Drive, Notion, SharePoint)
+  producono una nota; i link locali (`localhost`, `127.0.0.1`, `[::1]`) con una porta esplicita
+  vengono provati in un thread e, se la porta non risponde, producono una nota.
