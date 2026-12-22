@@ -197,6 +197,7 @@ impl App {
         if self.prompt.refs.root != root {
             let last_file = self.prompt.refs.last_file.take();
             self.prompt.refs = RefsState { root: root.clone(), last_file, ..RefsState::default() };
+            self.prompt.describe.forget();
         }
         let written = |s: usize, e: usize| !pasted.iter().any(|p| p.start < e && s < p.end);
         let evidence: String = pasted.iter().filter_map(|r| text.get(r.clone())).collect::<Vec<_>>().join("\n");
@@ -297,6 +298,7 @@ impl App {
         }
 
         self.prompt_terms_apply(&root, text, pasted, &mut out);
+        self.prompt_describe_apply(&root, text, pasted, files, &mut cited, &mut out);
 
         let deictics: Vec<_> = x.deictics.iter().filter(|d| written(d.start, d.end)).collect();
         if deictics.is_empty() {
@@ -499,7 +501,7 @@ impl App {
         for name in missing {
             self.prompt_search_symbol(&root, &name, SymbolQuery::Nearest);
         }
-        any
+        any | self.prompt_describe_arrived()
     }
 
     /// Pulsante di una nota sui riferimenti: applica il nome proposto o apre il menu dei candidati.

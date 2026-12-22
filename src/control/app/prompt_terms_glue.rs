@@ -288,6 +288,9 @@ impl PromptTermsState {
             }
             seen.push(norm);
             let Some(range) = find_term(text, &term, pasted) else { continue };
+            if out.resolved.iter().any(|r| r.start < range.end && range.start < r.end) {
+                continue;
+            }
             let written = text[range.clone()].to_string();
             match self.glossary.lookup(key, &term) {
                 Lookup::One { destination, state: Confidence::Confirmed, .. } => {
@@ -295,14 +298,17 @@ impl PromptTermsState {
                         push_note(out, range, gone(&term, destination.text()));
                         continue;
                     }
+                    let chosen = self.choice(key, &term, root).cloned();
                     out.resolved.push(range.clone());
+                    let target = chosen.as_ref().map_or_else(|| destination.text().to_string(), Candidate::label);
                     if let Destination::File(path) = &destination {
                         out.files.push(path.clone());
-                        if let Some(l) = link(&Candidate::file(path.as_str())) {
+                        let l = chosen.as_ref().and_then(link).or_else(|| link(&Candidate::file(path.as_str())));
+                        if let Some(l) = l {
                             out.mentions.push(mention_note(range, l));
                         }
                     }
-                    out.references.push(emit::Reference::code(written, destination.text()));
+                    out.references.push(emit::Reference::code(written, target));
                 }
                 Lookup::Many(list) => {
                     let candidates: Vec<Candidate> = list
@@ -394,6 +400,17 @@ impl App {
     pub(super) fn prompt_terms_apply(&mut self, root: &str, text: &str, pasted: &[Range<usize>], out: &mut Found) {
         let key = self.prompt.terms.key(self.prompt.destination);
         self.prompt.terms.apply(&key, root, text, pasted, out);
+    }
+
+    /// Scelta già fatta in questa sessione per un termine a parole (per esempio da `describe`),
+    /// se il file esiste ancora.
+    pub(super) fn prompt_terms_choice_by_name(&self, root: &str, name: &str) -> Option<Candidate> {
+        let key = self.prompt.terms.key(self.prompt.destination);
+        let c = self.prompt.terms.choice(&key, name, root)?.clone();
+        match &c.file {
+            Some(file) if !Path::new(root).join(file).exists() => None,
+            _ => Some(c),
+        }
     }
 
     pub(super) fn prompt_terms_choose(&mut self, mention: &str, c: Candidate) {
