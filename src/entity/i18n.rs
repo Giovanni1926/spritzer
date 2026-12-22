@@ -2007,6 +2007,10 @@ static EN: &[(&str, &str)] = &[
     ("«{}» non ha il bracketed paste attivo: il messaggio non è partito.", "“{}” does not have bracketed paste enabled: the message was not sent."),
     ("«{}» mostra un dialogo (permesso, domanda o approvazione del piano): rispondi e riprova.", "“{}” is showing a dialog (permission, question or plan approval): answer it and try again."),
     // Coda dei prompt per pane (src/entity/prompt/queue.rs, src/control/app/prompt_queue_glue.rs).
+    ("Mettere il prompt in coda?", "Queue the prompt?"),
+    ("Metti in coda", "Queue"),
+    ("prompt in coda: parte alla fine del turno", "prompt queued: it will be sent when the turn ends"),
+    ("coda del prompt piena: il messaggio non è partito", "prompt queue full: the message was not sent"),
     ("coda del prompt svuotata: {} messaggi non inviati", "prompt queue cleared: {} unsent messages"),
     ("coda del prompt fermata: l'agente è uscito ({} messaggi in attesa)", "prompt queue stopped: the agent exited ({} messages waiting)"),
     // Finestra del prompt: allegati e riferimenti dal workspace (src/entity/prompt/attachments.rs).

@@ -10,9 +10,14 @@
 
 use super::{App, MenuCtx};
 use crate::boundary::ui::explorer::{PromptAnalysis, PromptOut};
+use crate::boundary::platform::window::PromptColors;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::console::{Console, ConsoleKind};
+use crate::entity::i18n::{lang, tr};
 use crate::entity::layout::PaneId;
+use crate::entity::prompt::queue::Reject;
+use crate::entity::prompt::send::{SendCheck, Target, check_send};
+use crate::entity::term::prompt as term_prompt;
 use libghostty_vt::terminal::Mode;
 
 /// Timer del ricalcolo del «Dopo» dopo una pausa nella scrittura.
@@ -253,8 +258,22 @@ impl App {
         self.dock_invalidate();
     }
 
-    /// Incolla il «Dopo» nel pane di destinazione, con Invio se `enter` (I-06 aggiungerà i tre
-    /// controlli: bracketed paste, dialoghi aperti, agente al lavoro).
+    /// Stato del pane di destinazione per il controllo d'invio (#138). Lo schermo si rilegge qui:
+    /// un dialogo appena comparso può non essere ancora nello stato del pane.
+    fn prompt_target(&self, id: PaneId) -> Option<Target> {
+        let p = self.panes.get(&id)?;
+        Some(Target {
+            agent: self.is_agent_pane(id),
+            bracketed_paste: p.vt.terminal().mode(Mode::BRACKETED_PASTE).unwrap_or(false),
+            dialog: p.state.as_deref() == Some("blocked")
+                || term_prompt::awaiting_input(&p.vt.bottom_text(term_prompt::SCAN_ROWS)),
+            working: p.state.as_deref() == Some("working"),
+        })
+    }
+
+    /// Incolla il «Dopo» nel pane di destinazione, con Invio se `enter`, dopo i controlli di
+    /// #138. Con l'agente al lavoro l'invio chiede conferma e mette il prompt nella coda del
+    /// pane (#180); se la destinazione non può riceverlo il motivo va nella barra di stato.
     fn prompt_send(&mut self, enter: bool) {
         let Some(dest) = self.prompt.destination else { return };
         if !self.panes.contains_key(&dest) {
@@ -267,7 +286,36 @@ impl App {
         if text.is_empty() {
             return;
         }
-        self.paste_to_pane(dest, &text, enter);
+        let Some(target) = self.prompt_target(dest) else { return };
+        let check = check_send(target);
+        let notice = check.notice(lang(), &self.pane_name(dest));
+        match check {
+            SendCheck::Refused(_) => self.status_msg = notice.unwrap_or_default(),
+            SendCheck::ConfirmQueued if enter => {
+                let t = self.theme;
+                let colors = PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err };
+                if !self.win.confirm(tr("Mettere il prompt in coda?"), &notice.unwrap_or_default(), tr("Metti in coda"), colors) {
+                    return;
+                }
+                // Durante la domanda il turno può essere finito: la coda parte solo alla fine di
+                // un turno, quindi si ricontrolla e in quel caso si manda subito.
+                match self.prompt_target(dest).map(check_send) {
+                    Some(SendCheck::Ready) => self.paste_to_pane(dest, &text, true),
+                    Some(SendCheck::ConfirmQueued) => {
+                        // La coda può essere ferma da quando l'agente precedente è uscito.
+                        self.prompt_queue_resume(dest);
+                        self.status_msg = match self.enqueue_prompt(dest, &text) {
+                            Ok(_) => tr("prompt in coda: parte alla fine del turno").to_string(),
+                            Err(Reject::Empty) => return,
+                            Err(Reject::Full | Reject::Stopped) => tr("coda del prompt piena: il messaggio non è partito").to_string(),
+                        };
+                    }
+                    Some(refused) => self.status_msg = refused.notice(lang(), &self.pane_name(dest)).unwrap_or_default(),
+                    None => return,
+                }
+            }
+            SendCheck::Ready | SendCheck::ConfirmQueued => self.paste_to_pane(dest, &text, enter),
+        }
         self.prompt_sync_view_inner(true);
         self.invalidate();
     }
