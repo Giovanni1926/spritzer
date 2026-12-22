@@ -9,16 +9,24 @@
 //! documento, quindi click, rotella, cursore e tooltip chiedono prima a lei.
 //!
 //! Per mostrare altro sotto il titolo basta una riga nuova in [`Row`] con altezza e disegno.
+//!
+//! Le note che citano un file (#197) hanno in fondo, fuori dallo scorrimento, il nome del file
+//! (collegamento) e le righe di codice attorno all'occorrenza ([`Foot`]). Con più candidati
+//! l'anteprima segue la riga sotto il mouse; le righe le legge il control su richiesta
+//! ([`Explorer::take_prompt_preview_request`]).
 
 use super::Explorer;
-use super::prompt_view::{NoteSeverity, PromptNote, PromptOut, PromptView};
+use super::preview::code_lines_from;
+use super::prompt_view::{FileLink, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptView};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::header::CursorKind;
 use crate::boundary::ui::tooltip::wrap;
 use crate::boundary::ui::widgets::{self, Style};
 use crate::entity::i18n::tr;
 use crate::entity::layout::Rect;
+use crate::entity::prompt::preview::{CodeLines, CodeSpot, LINES};
 use crate::entity::style;
+use crate::entity::text::syntax;
 use crate::entity::theme::Theme;
 
 const PAD: f32 = 12.0;
@@ -35,6 +43,11 @@ const GAP: f32 = 2.0;
 const EDGE: f32 = 8.0;
 const MIN_W: f32 = 200.0;
 const MAX_W: f32 = 440.0;
+/// Larghezza massima di una scheda con l'anteprima del codice.
+const CODE_W: f32 = 580.0;
+const CODE_PT: f32 = 9.0;
+const CODE_LH: f32 = 15.0;
+const CODE_PAD: f32 = 4.0;
 /// Sotto questa altezza la scheda non si stringe più: piuttosto copre la parola.
 const MIN_H: f32 = 72.0;
 
@@ -45,6 +58,8 @@ pub(super) enum CardHit {
     Action(usize),
     /// «Usa» sul candidato `.1` della nota `.0`.
     Choice(usize, usize),
+    /// Nome del file `.1` ([`PromptNote::files`]) della nota `.0`.
+    Open(usize, usize),
 }
 
 /// Parola sottolineata sotto il punto e note che la riguardano.
@@ -110,8 +125,8 @@ enum Row {
     Title { text: String, dot: Option<NoteSeverity> },
     Text(String),
     Button { hit: CardHit, label: String, w: f32 },
-    /// Candidato con «Usa» a destra.
-    Choice { hit: CardHit, label: String, button: String, w: f32 },
+    /// Candidato con «Usa» a destra; con un file l'etichetta, larga `link`, lo apre.
+    Choice { hit: CardHit, label: String, button: String, w: f32, link: Option<f32> },
     /// Filo fra due note.
     Rule,
 }
@@ -131,17 +146,71 @@ impl Content {
         self.w = self.w.max(w);
     }
 
-    /// Pulsanti a vista nel corpo `body` con il contenuto scorso di `scroll`.
+    /// Pulsanti e collegamenti a vista nel corpo `body` con il contenuto scorso di `scroll`.
     fn hits(&self, body: Rect, scroll: f32) -> Vec<(CardHit, Rect)> {
         self.rows
             .iter()
+            .flat_map(|(y, h, row)| {
+                let line = Rect::new(body.x, body.y + y - scroll, body.w, *h);
+                [button_rect(row, line), link_rect(row, line)].into_iter().flatten()
+            })
+            .filter_map(|(hit, r)| Some((hit, clip_to(r, body)?)))
+            .collect()
+    }
+
+    /// Righe dei candidati a vista: con il mouse sopra, l'anteprima è la loro.
+    fn choice_rows(&self, body: Rect, scroll: f32) -> Vec<((usize, usize), Rect)> {
+        self.rows
+            .iter()
             .filter_map(|(y, h, row)| {
-                let (hit, r) = button_rect(row, Rect::new(body.x, body.y + y - scroll, body.w, *h))?;
-                let (y0, y1) = (r.y.max(body.y), (r.y + r.h).min(body.y + body.h));
-                (y1 > y0).then(|| (hit, Rect::new(r.x, y0, r.w, y1 - y0)))
+                let Row::Choice { hit: CardHit::Choice(i, k), .. } = row else { return None };
+                Some(((*i, *k), clip_to(Rect::new(body.x, body.y + y - scroll, body.w, *h), body)?))
             })
             .collect()
     }
+}
+
+/// La parte di `r` dentro l'altezza di `body`.
+fn clip_to(r: Rect, body: Rect) -> Option<Rect> {
+    let (y0, y1) = (r.y.max(body.y), (r.y + r.h).min(body.y + body.h));
+    (y1 > y0).then(|| Rect::new(r.x, y0, r.w, y1 - y0))
+}
+
+/// Etichetta cliccabile di un candidato con un file.
+fn link_rect(row: &Row, r: Rect) -> Option<(CardHit, Rect)> {
+    let Row::Choice { hit: CardHit::Choice(i, k), link: Some(w), .. } = row else { return None };
+    Some((CardHit::Open(*i, *k), Rect::new(r.x + INDENT, r.y + (r.h - BTN_H) / 2.0, *w, BTN_H)))
+}
+
+/// File di cui la scheda mostra il nome e l'anteprima.
+#[derive(Clone, Debug, PartialEq)]
+struct Foot<'a> {
+    hit: CardHit,
+    link: &'a FileLink,
+    /// Ci sono candidati: lo spazio del codice è fisso, così le righe non si spostano sotto il mouse.
+    fixed: bool,
+}
+
+/// Il file della scheda per le note `ids`: quello del candidato sotto il mouse (`focus`), o il primo.
+fn foot<'a>(notes: &'a [PromptNote], ids: &[usize], focus: Option<(usize, usize)>) -> Option<Foot<'a>> {
+    let at = |i: usize, k: usize| Some((i, k, notes.get(i)?.files.get(k)?.as_ref()?));
+    let (i, k, link) = focus
+        .filter(|(i, _)| ids.contains(i))
+        .and_then(|(i, k)| at(i, k))
+        .or_else(|| ids.iter().find_map(|&i| (0..notes.get(i)?.files.len()).find_map(|k| at(i, k))))?;
+    let fixed = ids.iter().filter_map(|&i| notes.get(i)).any(|n| !n.choices.is_empty() && n.files.iter().any(Option::is_some));
+    Some(Foot { hit: CardHit::Open(i, k), link, fixed })
+}
+
+/// Righe di codice sotto il nome: `preview` è `None` finché non arriva e se il file non si mostra.
+fn code_rows(foot: &Foot, preview: Option<&CodeLines>) -> usize {
+    if foot.fixed { LINES } else { preview.map_or(0, |p| p.lines.len()) }
+}
+
+/// Altezza del nome e del codice, col filo sopra se la scheda ha altre righe.
+fn foot_height(rows: usize, rule: bool) -> f32 {
+    let code = if rows == 0 { 0.0 } else { rows as f32 * CODE_LH + 2.0 * CODE_PAD };
+    (if rule { RULE_H } else { 0.0 }) + LINE_H + 2.0 + code
 }
 
 /// Pulsante della riga che occupa `r`.
@@ -166,6 +235,10 @@ fn compose(notes: &[PromptNote], ids: &[usize], max_w: f32, measure: &dyn Fn(&st
         if n.action.is_none() && seen.iter().any(|s| s.title == n.title && s.message == n.message) {
             continue;
         }
+        // Una menzione risolta ha solo il file, in fondo alla scheda.
+        if n.title.is_empty() && n.message.is_empty() && n.action.is_none() && n.choices.is_empty() {
+            continue;
+        }
         if !seen.is_empty() {
             c.push(RULE_H, 0.0, Row::Rule);
         }
@@ -187,8 +260,10 @@ fn compose(notes: &[PromptNote], ids: &[usize], max_w: f32, measure: &dyn Fn(&st
             let w = button_w(&button);
             for (k, label) in n.choices.iter().enumerate() {
                 let label = elide_start(label, (text_w - w - 10.0).max(20.0), &|s| measure(s, false));
-                let row_w = INDENT + measure(&label, false) + 10.0 + w;
-                c.push(CHOICE_H, row_w, Row::Choice { hit: CardHit::Choice(i, k), label, button: button.clone(), w });
+                let label_w = measure(&label, false);
+                let link = n.files.get(k).is_some_and(Option::is_some).then_some(label_w);
+                let row_w = INDENT + label_w + 10.0 + w;
+                c.push(CHOICE_H, row_w, Row::Choice { hit: CardHit::Choice(i, k), label, button: button.clone(), w, link });
             }
         } else if let Some(label) = &n.action {
             let w = button_w(label);
@@ -222,6 +297,17 @@ struct Open {
     hits: Vec<(CardHit, Rect)>,
     scroll: f32,
     max_scroll: f32,
+    /// Righe dei candidati dell'ultimo disegno e candidato sotto il mouse.
+    choice_rows: Vec<((usize, usize), Rect)>,
+    focus: Option<(usize, usize)>,
+    /// Anteprime arrivate; `None` = file che non si mostra.
+    previews: Vec<(CodeSpot, Option<CodeLines>)>,
+}
+
+impl Open {
+    fn preview(&self, spot: &CodeSpot) -> Option<&CodeLines> {
+        self.previews.iter().find(|(s, _)| s == spot)?.1.as_ref()
+    }
 }
 
 /// Effetto di un movimento del mouse.
@@ -229,6 +315,8 @@ struct Open {
 pub(super) struct Moved {
     /// La scheda si è chiusa: serve ridisegnare.
     pub closed: bool,
+    /// Il mouse è su un altro candidato: cambia l'anteprima.
+    pub redraw: bool,
     /// Il mouse è su una parola: (ri)parte l'attesa prima di aprire.
     pub arm: bool,
 }
@@ -258,7 +346,17 @@ impl Card {
         if self.open.as_ref().is_some_and(|o| o.spot == spot) {
             return;
         }
-        self.open = Some(Open { spot, at_x, rect: None, hits: Vec::new(), scroll: 0.0, max_scroll: 0.0 });
+        self.open = Some(Open {
+            spot,
+            at_x,
+            rect: None,
+            hits: Vec::new(),
+            scroll: 0.0,
+            max_scroll: 0.0,
+            choice_rows: Vec::new(),
+            focus: None,
+            previews: Vec::new(),
+        });
     }
 
     pub(super) fn contains(&self, x: f32, y: f32) -> bool {
@@ -275,7 +373,13 @@ impl Card {
         let crossing = |o: &Open| o.rect.and_then(|r| corridor(o.spot.anchor, r)).is_some_and(|c| c.contains(x, y));
         if self.contains(x, y) || self.open.as_ref().is_some_and(crossing) {
             self.pending = None;
-            return Moved::default();
+            let mut redraw = false;
+            if let Some(o) = &mut self.open
+                && let Some((at, _)) = o.choice_rows.iter().find(|(_, r)| r.contains(x, y))
+            {
+                redraw = o.focus.replace(*at) != Some(*at);
+            }
+            return Moved { redraw, ..Moved::default() };
         }
         let spot = spot_at(words, x, y);
         if self.muted != spot {
@@ -296,7 +400,7 @@ impl Card {
         let next = spot.filter(|_| self.muted.is_none());
         let arm = next.is_some() && (moved || next != self.pending);
         self.pending = next;
-        Moved { closed, arm }
+        Moved { closed, redraw: false, arm }
     }
 
     /// Finita la pausa: apre la scheda se il mouse è ancora sulla parola. `true` = ridisegnare.
@@ -369,7 +473,7 @@ impl Card {
             o.spot = moved(&o.spot)?;
             // I pulsanti disegnati portano gli indici di prima.
             o.hits.retain_mut(|(h, _)| {
-                let (CardHit::Action(i) | CardHit::Choice(i, _)) = h;
+                let (CardHit::Action(i) | CardHit::Choice(i, _) | CardHit::Open(i, _)) = h;
                 match map.get(*i).copied().flatten() {
                     Some(n) => {
                         *i = n;
@@ -378,6 +482,8 @@ impl Card {
                     None => false,
                 }
             });
+            o.focus = o.focus.and_then(|(i, k)| Some((map.get(i).copied().flatten()?, k)));
+            o.choice_rows.clear();
             Some(o)
         });
     }
@@ -397,21 +503,60 @@ impl Card {
         }
     }
 
-    fn draw(&mut self, d: &mut Draw, t: &Theme, notes: &[PromptNote], bounds: Rect, hover: Option<(f32, f32)>) {
+    /// Il file di cui la scheda aperta aspetta l'anteprima.
+    fn preview_wanted(&self, notes: &[PromptNote]) -> Option<CodeSpot> {
+        let o = self.open.as_ref()?;
+        let spot = &foot(notes, &o.spot.notes, o.focus)?.link.spot;
+        (!o.previews.iter().any(|(s, _)| s == spot)).then(|| spot.clone())
+    }
+
+    fn set_preview(&mut self, spot: &CodeSpot, lines: &Option<CodeLines>) {
+        if let Some(o) = &mut self.open
+            && !o.previews.iter().any(|(s, _)| s == spot)
+        {
+            o.previews.push((spot.clone(), lines.clone()));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw(&mut self, d: &mut Draw, t: &Theme, et: &Theme, notes: &[PromptNote], bounds: Rect, hover: Option<(f32, f32)>) {
         let Some(o) = &mut self.open else { return };
         let size = style::FONT_BODY;
-        let max_w = (MAX_W.min(bounds.w - 2.0 * EDGE) - 2.0 * PAD).max(20.0);
+        let foot = foot(notes, &o.spot.notes, o.focus);
+        let preview = foot.as_ref().and_then(|f| o.preview(&f.link.spot)).cloned();
+        let preview = preview.as_ref();
+        let code = foot.as_ref().map_or(0, |f| code_rows(f, preview));
+        let limit = if code > 0 { CODE_W } else { MAX_W };
+        let max_w = (limit.min(bounds.w - 2.0 * EDGE) - 2.0 * PAD).max(20.0);
         let c = compose(notes, &o.spot.notes, max_w, &|s, bold| d.r.ui_text_width_as(s, size, bold));
-        if c.rows.is_empty() {
+        if c.rows.is_empty() && foot.is_none() {
             self.open = None;
             return;
         }
-        let r = place(o.spot.anchor, o.at_x, ((c.w + 2.0 * PAD).max(MIN_W), c.h + 2.0 * PAD), bounds);
-        let body = Rect::new(r.x + PAD, r.y + PAD, (r.w - 2.0 * PAD).max(0.0), (r.h - 2.0 * PAD).max(0.0));
+        let name = foot.as_ref().map(|f| elide_start(&f.link.label, max_w - INDENT, &|s| d.r.ui_text_width_as(s, size, false)));
+        let name_w = name.as_deref().map_or(0.0, |n| d.r.ui_text_width_as(n, size, false));
+        // Con il codice la scheda è larga il massimo: non cambia passando fra i candidati.
+        let w = if code > 0 { max_w } else { c.w.max(name_w + INDENT).min(max_w) };
+        let rule = !c.rows.is_empty();
+        let below = if foot.is_some() { foot_height(code, rule) } else { 0.0 };
+        let r = place(o.spot.anchor, o.at_x, ((w + 2.0 * PAD).max(MIN_W), c.h + below + 2.0 * PAD), bounds);
+        let inner = Rect::new(r.x + PAD, r.y + PAD, (r.w - 2.0 * PAD).max(0.0), (r.h - 2.0 * PAD).max(0.0));
+        // Se manca posto scorrono le righe, ma almeno un candidato resta a vista.
+        let body = Rect::new(inner.x, inner.y, inner.w, (inner.h - below).max(c.h.min(CHOICE_H)).min(inner.h));
         o.rect = Some(r);
         o.max_scroll = (c.h - body.h).max(0.0);
         o.scroll = o.scroll.clamp(0.0, o.max_scroll);
         o.hits = c.hits(body, o.scroll);
+        o.choice_rows = c.choice_rows(body, o.scroll);
+        // Nome del file e codice, sotto le righe.
+        let under = Rect::new(inner.x, body.y + body.h, inner.w, (inner.y + inner.h - body.y - body.h).max(0.0));
+        let top = under.y + if rule { RULE_H } else { 0.0 };
+        let name_rect = Rect::new(inner.x + INDENT, top, name_w.min((inner.w - INDENT).max(0.0)), LINE_H + 2.0);
+        if let Some(f) = &foot
+            && let Some(hit) = clip_to(name_rect, under)
+        {
+            o.hits.push((f.hit, hit));
+        }
         widgets::surface(d, t, r, style::Surface::Popup);
         let tones = style::tones(t);
         let fg = hex(t.fg);
@@ -437,20 +582,84 @@ impl Card {
                 }
                 Row::Text(text) => d.ui_text_as(text, tx, line.y, tw, LINE_H + 2.0, hex(t.muted), size, false),
                 Row::Button { label, .. } => button(d, label),
-                Row::Choice { label, button: b, .. } => {
-                    d.ui_text_as(label, tx, style::center_y(line.y, line.h, LINE_H), tw, LINE_H + 2.0, fg, size, false);
+                Row::Choice { label, button: b, link, .. } => {
+                    let ty = style::center_y(line.y, line.h, LINE_H);
+                    let color = if link.is_some() { hex(t.accent) } else { fg };
+                    d.ui_text_as(label, tx, ty, tw, LINE_H + 2.0, color, size, false);
+                    // Il candidato dell'anteprima.
+                    if let (Some(f), Some((CardHit::Open(i, k), _))) = (&foot, link_rect(row, line))
+                        && f.hit == CardHit::Open(i, k)
+                        && f.fixed
+                    {
+                        d.fill(line.x + 2.0, line.y + 6.0, 3.0, line.h - 12.0, hex(t.accent));
+                    }
                     button(d, b);
                 }
                 Row::Rule => d.fill(line.x, line.y + RULE_H / 2.0, line.w, 1.0, hex(tones.border)),
             }
         }
         d.pop_clip();
+        if let Some(name) = &name {
+            d.push_clip(under.x, under.y, under.w, under.h);
+            if rule {
+                d.fill(under.x, under.y + RULE_H / 2.0, under.w, 1.0, hex(tones.border));
+            }
+            let over = hover.is_some_and(|(hx, hy)| name_rect.contains(hx, hy));
+            d.ui_text_as(name, name_rect.x, name_rect.y, name_rect.w + 8.0, LINE_H + 2.0, hex(t.accent), size, false);
+            if over {
+                d.fill(name_rect.x, name_rect.y + LINE_H, name_rect.w, 1.0, hex(t.accent));
+            }
+            if code > 0 {
+                let area = Rect::new(under.x, name_rect.y + LINE_H + 2.0, under.w, code as f32 * CODE_LH + 2.0 * CODE_PAD);
+                d.fill_round(area.x, area.y, area.w, area.h, 4.0, hex(tones.canvas));
+                if let Some(p) = preview {
+                    draw_code(d, t, et, area, p);
+                }
+            }
+            d.pop_clip();
+        }
         if o.max_scroll > 0.0 && body.h > 0.0 {
             let th = (body.h * body.h / c.h).max(18.0).min(body.h);
             let ty = body.y + (body.h - th) * o.scroll / o.max_scroll;
             d.fill_round(r.x + r.w - 7.0, ty, 4.0, th, 2.0, hex(tones.border_strong));
         }
     }
+}
+
+/// Righe di codice con i colori dell'editor, la riga trovata in evidenza e senza il rientro comune.
+fn draw_code(d: &mut Draw, t: &Theme, et: &Theme, area: Rect, p: &CodeLines) {
+    let (adv, _) = d.r.mono_metrics_pt(CODE_PT);
+    let lines = code_lines_from(p.lang, &p.lines.join("\n"), p.state);
+    let indent = p
+        .lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>())
+        .min()
+        .unwrap_or(0);
+    d.push_clip(area.x, area.y, area.w, area.h);
+    for (k, runs) in lines.iter().enumerate() {
+        let y = area.y + CODE_PAD + k as f32 * CODE_LH;
+        if p.hit == Some(k) {
+            d.fill(area.x, y, area.w, CODE_LH, hex(t.accent).with_alpha(0.22));
+            d.fill(area.x, y, 2.0, CODE_LH, hex(t.accent));
+        }
+        let mut col = 0usize;
+        for (s, tok) in runs {
+            // Il rientro comune sono solo spazi: si saltano senza disegnarli.
+            let skip = indent.saturating_sub(col).min(s.chars().take_while(|c| *c == ' ').count());
+            let x = area.x + 8.0 + (col + skip).saturating_sub(indent) as f32 * adv;
+            let rest = &s[skip..];
+            let cols = s.chars().count();
+            if !rest.trim().is_empty() && x < area.x + area.w {
+                let (bold, italic) = syntax::style(*tok);
+                let color = hex(syntax::palette_color(&et.syntax, t.fg, *tok));
+                d.text_pt(rest, x, y, (cols + 2) as f32 * adv * 2.0, CODE_LH, color, CODE_PT, bold, italic);
+            }
+            col += cols;
+        }
+    }
+    d.pop_clip();
 }
 
 /// Dove finisce ogni nota di `old` in `new`: solo le note rimaste identiche.
@@ -467,8 +676,8 @@ fn note_map(old: &[PromptNote], new: &[PromptNote]) -> Vec<Option<usize>> {
 
 impl PromptView {
     /// Prima di sostituire le note con `new`: scheda e parole passano agli indici nuovi.
-    pub(super) fn card_rebind(&mut self, new: &[PromptNote]) {
-        let map = note_map(&self.analysis.notes, new);
+    pub(super) fn card_rebind(&mut self, new: &PromptAnalysis) {
+        let map = note_map(&card_notes(&self.analysis), &card_notes(new));
         self.card.rebind(&map);
         self.note_words = self.note_words.iter().filter_map(|(i, r)| Some((map.get(*i).copied().flatten()?, *r))).collect();
     }
@@ -477,8 +686,17 @@ impl PromptView {
         match hit {
             CardHit::Action(i) => PromptOut::NoteAction(i, x, y),
             CardHit::Choice(i, k) => PromptOut::NoteChoice(i, k),
+            CardHit::Open(i, k) => {
+                let link = card_notes(&self.analysis).get(i).and_then(|n| n.files.get(k).cloned().flatten());
+                PromptOut::OpenFile(link.map_or_else(|| CodeSpot { path: String::new(), line: None, col: 0, name: String::new() }, |l| l.spot))
+            }
         }
     }
+}
+
+/// Le note della scheda: quelle dell'elenco e poi le menzioni risolte.
+fn card_notes(a: &PromptAnalysis) -> Vec<PromptNote> {
+    [a.notes.as_slice(), a.mentions.as_slice()].concat()
 }
 
 // ---------- agganci dell'explorer ----------
@@ -546,7 +764,24 @@ impl Explorer {
         }
         let m = p.card.pointer(&p.note_words, x, y);
         self.prompt_card_arm |= m.arm;
-        m.closed
+        m.closed || m.redraw
+    }
+
+    fn prompt_views_mut(&mut self) -> impl Iterator<Item = &mut PromptView> {
+        let floats = self.floats.iter_mut().filter_map(|fl| fl.group.editor.as_mut()?.prompt.as_deref_mut());
+        self.editor.as_mut().and_then(|e| e.prompt.as_deref_mut()).into_iter().chain(floats)
+    }
+
+    /// Il file di cui una scheda aperta aspetta l'anteprima, qui o in una finestra staccata.
+    pub fn take_prompt_preview_request(&mut self) -> Option<CodeSpot> {
+        self.prompt_views_mut().find_map(|p| p.card.open.is_some().then(|| p.card.preview_wanted(&card_notes(&p.analysis)))?)
+    }
+
+    /// Righe lette per `spot` (`None`: file che non si mostra), per le schede aperte.
+    pub fn set_prompt_preview(&mut self, spot: &CodeSpot, lines: Option<CodeLines>) {
+        for p in self.prompt_views_mut() {
+            p.card.set_preview(spot, &lines);
+        }
     }
 
     /// Chiude la scheda del documento a vista (mouse uscito, focus perso). `true` se era aperta.
@@ -578,11 +813,13 @@ impl Explorer {
     }
 
     /// Disegna la scheda sopra il documento, sempre dentro la sua area.
-    pub(super) fn draw_prompt_card(&mut self, d: &mut Draw, t: &Theme) {
+    pub(super) fn draw_prompt_card(&mut self, d: &mut Draw, t: &Theme, et: &Theme) {
         let Some(bounds) = self.editor_rect() else { return };
         let hover = self.hover;
-        if let Some(p) = self.prompt_view_mut() {
-            p.card.draw(d, t, &p.analysis.notes, bounds, hover);
+        if let Some(p) = self.prompt_view_mut()
+            && p.card.open.is_some()
+        {
+            p.card.draw(d, t, et, &card_notes(&p.analysis), bounds, hover);
         }
     }
 }
@@ -601,6 +838,7 @@ mod tests {
 
     fn note(title: &str, action: Option<&str>, choices: &[&str]) -> PromptNote {
         PromptNote {
+            files: Vec::new(),
             range: 0..3,
             title: title.into(),
             message: "motivo".into(),
@@ -686,7 +924,7 @@ mod tests {
         let mut c = Card::default();
         assert_eq!(c.pointer(&words, 10.0, 10.0), Moved::default());
         assert!(!c.due(&words));
-        assert_eq!(c.pointer(&words, 110.0, 105.0), Moved { closed: false, arm: true });
+        assert_eq!(c.pointer(&words, 110.0, 105.0), Moved { arm: true, ..Moved::default() });
         assert!(c.open.is_none());
         // Un movimento fa ripartire l'attesa, un evento senza spostamento no.
         assert!(c.pointer(&words, 112.0, 105.0).arm);
@@ -784,6 +1022,70 @@ mod tests {
             let (x, y) = center(&c, CardHit::Choice(1, k));
             assert_eq!(c.click(x, y), CardClick::Inside(Some(CardHit::Choice(1, k))));
         }
+    }
+
+    fn link(path: &str, line: u32) -> Option<FileLink> {
+        let spot = CodeSpot { path: path.into(), line: Some(line), col: 0, name: "draw".into() };
+        Some(FileLink { label: format!("{path}:{}", line + 1), spot })
+    }
+
+    fn choose() -> PromptNote {
+        PromptNote { files: vec![link("a.rs", 0), link("b.rs", 1)], ..note("Scegli", Some("Scegli"), &["a.rs:1", "b.rs:2"]) }
+    }
+
+    #[test]
+    fn the_preview_follows_the_row_under_the_mouse() {
+        let words = [(0, word())];
+        let notes = [choose()];
+        let mut c = Card::default();
+        c.press(&words, 110.0, 105.0);
+        lay(&mut c, &notes, B);
+        assert_eq!(c.preview_wanted(&notes).unwrap().path, "a.rs");
+        let o = c.open.as_mut().unwrap();
+        o.choice_rows = compose(&notes, &[0], 400.0, &m).choice_rows(o.rect.unwrap(), 0.0);
+        let second = o.choice_rows[1].1;
+        assert!(c.pointer(&words, second.x + 2.0, second.y + 2.0).redraw);
+        assert!(!c.pointer(&words, second.x + 3.0, second.y + 2.0).redraw);
+        assert_eq!(c.preview_wanted(&notes).unwrap().path, "b.rs");
+        // Arrivata (anche vuota) non si chiede più.
+        let spot = c.preview_wanted(&notes).unwrap();
+        c.set_preview(&spot, &None);
+        assert!(c.preview_wanted(&notes).is_none());
+    }
+
+    #[test]
+    fn candidates_and_mentions_open_their_file() {
+        let notes = [choose()];
+        let hits: Vec<CardHit> = compose(&notes, &[0], 400.0, &m).hits(Rect::new(0.0, 0.0, 400.0, 500.0), 0.0).into_iter().map(|(h, _)| h).collect();
+        assert_eq!(hits, [CardHit::Choice(0, 0), CardHit::Open(0, 0), CardHit::Choice(0, 1), CardHit::Open(0, 1)]);
+        // Menzione risolta: nessuna riga, solo il file in fondo, con il codice a misura.
+        let mention = PromptNote { message: String::new(), files: vec![link("git.rs", 206)], ..note("", None, &[]) };
+        let notes = [mention];
+        assert!(compose(&notes, &[0], 400.0, &m).rows.is_empty());
+        let f = foot(&notes, &[0], None).unwrap();
+        assert_eq!((f.hit, f.fixed, code_rows(&f, None)), (CardHit::Open(0, 0), false, 0));
+        assert!(foot(&[note("Enfasi", None, &[])], &[0], None).is_none());
+        let n = [choose()];
+        assert_eq!(code_rows(&foot(&n, &[0], None).unwrap(), None), LINES);
+    }
+
+    #[test]
+    fn click_on_a_file_name_asks_to_open_it() {
+        use crate::entity::console::ConsoleKind;
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.open_console(ConsoleKind::Prompt);
+        let v = ex.prompt_view_mut().unwrap();
+        *v = view(Vec::new());
+        v.analysis.mentions = vec![PromptNote { message: String::new(), files: vec![link("git.rs", 206)], ..note("", None, &[]) }];
+        v.note_words = vec![(0, word())];
+        v.card.press(&v.note_words, 110.0, 105.0);
+        let spot = ex.take_prompt_preview_request().unwrap();
+        assert_eq!(spot.path, "git.rs");
+        ex.set_prompt_preview(&spot, None);
+        assert!(ex.take_prompt_preview_request().is_none());
+        let v = ex.prompt_view_mut().unwrap();
+        let out = v.card_out(0.0, 0.0, CardHit::Open(0, 0));
+        assert_eq!(out, PromptOut::OpenFile(spot));
     }
 
     #[test]

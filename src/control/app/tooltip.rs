@@ -68,6 +68,7 @@ impl App {
         let (x, y) = self.tip.last;
         let covered = self.finders_open() || self.pointer_taken(x, y);
         if self.explorer.prompt_card_due(covered) {
+            self.prompt_card_previews();
             self.invalidate();
             self.dock_invalidate();
         }

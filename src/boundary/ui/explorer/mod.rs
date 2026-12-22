@@ -37,7 +37,7 @@ pub mod symbol_popup;
 mod search_hooks;
 mod symbol_link;
 pub use symbol_link::SymbolClick;
-pub use prompt_view::{FIXED_TRANSFORM, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
+pub use prompt_view::{FileLink, FIXED_TRANSFORM, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 
 use crate::entity::doc_tabs::{DocSet, TabKey, Tabs};
 use crate::entity::file_tree as tree;
@@ -4050,7 +4050,7 @@ impl Explorer {
             if self.in_float {
                 self.draw_completion(d, t);
                 self.draw_table_popup(d, t);
-                self.draw_prompt_card(d, t);
+                self.draw_prompt_card(d, t, et);
                 self.update_caret();
                 return;
             }
@@ -4075,7 +4075,7 @@ impl Explorer {
         }
         self.draw_completion(d, t);
         self.draw_table_popup(d, t);
-        self.draw_prompt_card(d, t);
+        self.draw_prompt_card(d, t, et);
         self.update_caret();
     }
 

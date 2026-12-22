@@ -12,6 +12,7 @@ use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::widgets::{self, Style};
 use crate::entity::i18n::{Lang, fill, lang, tr};
 use crate::entity::layout::Rect;
+use crate::entity::prompt::preview::CodeSpot;
 use crate::entity::style::glyph::{self, Size, Zone};
 use crate::entity::style::{self, tones};
 use crate::entity::text::buffer::{Pos, vcol};
@@ -57,6 +58,16 @@ pub struct PromptNote {
     pub action: Option<String>,
     /// Candidati fra cui scegliere: nella scheda sul testo ognuno ha il suo «Usa».
     pub choices: Vec<String>,
+    /// Collegamenti al file per la scheda (#197): uno per candidato di `choices` (`None` per le
+    /// tabelle), altrimenti al più uno.
+    pub files: Vec<Option<FileLink>>,
+}
+
+/// Collegamento a un file citato: l'etichetta si mostra (e si oscura), il punto serve ad aprirlo.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileLink {
+    pub label: String,
+    pub spot: CodeSpot,
 }
 
 /// Una trasformazione applicata al «Dopo»: si può annullare e l'elenco la ricorda.
@@ -79,6 +90,9 @@ pub struct PromptAnalysis {
     /// Testo della sezione «Dopo».
     pub after: String,
     pub notes: Vec<PromptNote>,
+    /// Menzioni già risolte verso un file (#197): sottolineatura tenue e scheda, fuori dall'elenco.
+    /// Nella scheda e in `note_words` hanno gli indici dopo quelli di `notes`.
+    pub mentions: Vec<PromptNote>,
     pub transforms: Vec<PromptTransform>,
     /// Costo stimato dell'invio, a destra nella barra delle azioni; `None` senza stima.
     pub cost: Option<String>,
@@ -101,6 +115,8 @@ pub enum PromptOut {
     NoteChoice(usize, usize),
     /// «Scarta bozza».
     DiscardDraft,
+    /// Click sul nome di un file nella scheda.
+    OpenFile(CodeSpot),
 }
 
 /// Esito del click sulla vista.
@@ -232,7 +248,7 @@ impl PromptView {
             (self.after.scroll_x, self.after.scroll_y) = scroll;
             self.after.clamp_scroll();
         }
-        self.card_rebind(&analysis.notes);
+        self.card_rebind(&analysis);
         self.analysis = analysis;
         self.analyzed_version = version;
         self.max_list_scroll = self.max_list_scroll();
@@ -432,7 +448,7 @@ impl PromptView {
     }
 
     fn draw_note_underlines(&mut self, d: &mut Draw, t: &Theme, editor: &Editor) {
-        if self.analysis.notes.is_empty() {
+        if self.analysis.notes.is_empty() && self.analysis.mentions.is_empty() {
             return;
         }
         let g = editor.geo;
@@ -446,7 +462,12 @@ impl PromptView {
             return;
         }
         d.push_clip(area.x + g.gutter, area.y, (area.w - g.gutter).max(0.0), area.h);
-        for (i, note) in self.analysis.notes.iter().enumerate() {
+        let notes = self.analysis.notes.iter().map(|n| (n, Some(n.severity.color(t))));
+        let mentions = self.analysis.mentions.iter().map(|n| (n, None));
+        // Le menzioni per prime: le note si disegnano sopra.
+        let count = self.analysis.notes.len();
+        let marks = mentions.enumerate().map(|(k, m)| (count + k, m)).chain(notes.enumerate());
+        for (i, (note, color)) in marks {
             let (mut rs, mut re) = (note.range.start.min(text.len()), note.range.end.min(text.len()));
             while rs < text.len() && !text.is_char_boundary(rs) {
                 rs += 1;
@@ -473,7 +494,10 @@ impl PromptView {
                     continue;
                 }
                 let uy = (y + g.line_h - 3.0).max(area.y).min((area.y + area.h - 2.0).max(area.y));
-                d.fill(x, uy, w, 2.0, hex(note.severity.color(t)));
+                match color {
+                    Some(c) => d.fill(x, uy, w, 2.0, hex(c)),
+                    None => d.fill(x, uy + 1.0, w, 1.0, hex(t.muted).with_alpha(0.6)),
+                }
                 // Solo la parte a vista risponde al mouse.
                 let (x0, x1) = (x.max(area.x + g.gutter), (x + w).min(area.x + area.w));
                 let (y0, y1) = (y.max(area.y), (y + g.line_h).min(area.y + area.h));
@@ -856,10 +880,12 @@ mod tests {
         let mut pv = PromptView::new();
         assert_eq!(pv.analyzed_version(), u64::MAX);
         let a = PromptAnalysis {
+            mentions: Vec::new(),
             tokens_before: 2_100,
             tokens_after: 380,
             after: "il test".into(),
             notes: vec![PromptNote {
+                files: Vec::new(),
                 range: 0..3,
                 title: "nota".into(),
                 message: "messaggio".into(),
@@ -986,6 +1012,7 @@ mod tests {
     fn hovering_a_list_row_explains_its_notes() {
         let mut v = PromptView::new();
         let note = |title: &str, message: &str| PromptNote {
+            files: Vec::new(),
             range: 0..3,
             title: title.into(),
             message: message.into(),

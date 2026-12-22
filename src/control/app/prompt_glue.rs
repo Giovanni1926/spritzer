@@ -10,6 +10,7 @@
 
 use super::prompt_cost_glue::CostState;
 use super::prompt_draft_glue::DraftState;
+use super::prompt_preview_glue::PreviewCache;
 use super::prompt_refs_glue::{Found, RefAction, RefsState};
 use super::prompt_secrets_glue::mask_notes;
 use super::prompt_session_glue::SessionNoteState;
@@ -64,6 +65,7 @@ pub(super) struct PromptState {
     pub(super) draft: DraftState,
     pub(super) cost: CostState,
     pub(super) session: SessionNoteState,
+    pub(super) previews: PreviewCache,
 }
 
 /// Cosa fa il pulsante di una nota.
@@ -266,9 +268,11 @@ impl App {
                 PromptOut::NoteAction(i, x, y) => self.prompt_note_action(i, None, x, y),
                 PromptOut::NoteChoice(i, k) => self.prompt_note_action(i, Some(k), 0.0, 0.0),
                 PromptOut::DiscardDraft => self.prompt_draft_discard(),
+                PromptOut::OpenFile(spot) => self.prompt_open_spot(&spot),
             }
         }
         self.prompt_card_wait();
+        self.prompt_card_previews();
         let snap = self.explorer.prompt_snapshot();
         if snap.is_none() {
             // Finestra chiusa durante la pausa: la bozza non deve perdere le ultime parole.
@@ -542,6 +546,7 @@ fn analyze_prompt(
         notes.push(PromptNote {
             action: suggestion.as_ref().map(|_| fix::apply_label(ctx.lang).to_string()),
             choices: Vec::new(),
+            files: Vec::new(),
             range: n.range,
             title: n.title.to_string(),
             message: n.message,
@@ -558,6 +563,8 @@ fn analyze_prompt(
         actions.push(NoteDo::Reference(a));
     }
     mask_notes(&mut notes, secrets);
+    let mut mentions = found.mentions;
+    mask_notes(&mut mentions, secrets);
     let mut transforms: Vec<PromptTransform> = Vec::new();
     if !out.obscured.is_empty() {
         let label = fill("segreti noti oscurati: {}", &[&out.obscured.join(", ")]);
@@ -573,6 +580,7 @@ fn analyze_prompt(
         tokens_after: out.tokens_after,
         after: out.after,
         notes,
+        mentions,
         transforms,
         cost: None,
     };
@@ -649,6 +657,7 @@ mod tests {
         let has = |a: &PromptAnalysis| a.notes.iter().any(|n| n.title == lint::RuleId::RiferimentiNonRisolti.title(ctx.lang));
         assert!(has(&analyze_prompt(text, &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new()).0));
         let found = Found {
+            mentions: Vec::new(),
             references: vec![emit::Reference::quote("sistemalo", "src/a.rs")],
             notes: Vec::new(),
             resolved: vec![0..9],
