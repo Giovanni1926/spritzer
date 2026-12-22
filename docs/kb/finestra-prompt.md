@@ -39,8 +39,8 @@
 
 ## Prima e Dopo
 
-- «Prima» è l'editor del testo, con gli intervalli incollati registrati, le note segnate e
-  l'elenco delle note con i loro pulsanti. Ogni gruppo di note ha una forma e un colore: «Da
+- «Prima» è l'editor del testo, con gli intervalli incollati registrati e le note segnate. Ogni
+  gruppo di note ha una forma e un colore: «Da
   decidere» ha fondo tenue al 17% e riga piena (`warn`, `err` per il rischio), «Consigli» puntini
   blu, «Ortografia» onda (`err`), i riferimenti già risolti puntini tenui, le variabili una
   pillola `accentSoft` e la nota aperta un contorno `accent`; le note ignorate e le informazioni
@@ -50,14 +50,21 @@
   lampadina); i numeri di riga compaiono solo quando la finestra ha un file `.prompt.md` collegato.
   I blocchi incollati hanno un fondo appena diverso, una riga verticale e, quando la provenienza è
   nota, una didascalia che la riporta.
-  La scheda «Revisione» ospita l'elenco di oggi (note e trasformazioni) con tutta l'altezza del
-  pannello: la barra di controllo «Note da rivedere: N» con «Inserisci come checklist nel testo»
-  quando ci sono note del lint, le righe delle note con i loro pulsanti e caselle fatto/ignorato,
-  e le trasformazioni con «Annulla»; la fascia in basso della finestra non c'è più. La scheda
-  «Dopo» è in sola lettura, si ricalcola dopo una breve pausa; in cima ha «Quello che riceve
-  l'agente» con «Affianca»/«Sgancia» da 1200 DIP. Il peso in token prima e dopo, il risparmio e il
-  costo stanno a destra nella barra delle azioni; accanto alla scheda «Dopo» compare il risparmio
-  in percentuale.
+  La scheda «Revisione» mostra in cima una frase di riepilogo («4 cose da decidere prima di
+  inviare» e «Il resto sono consigli: puoi inviare anche così», oppure «Pronto da inviare») e sotto
+  i gruppi richiudibili con il numero: «Da decidere» e «Consigli» aperti (al massimo cinque
+  consigli, poi «Mostra altri N»), «Ortografia», «Informazioni» e «Fatte e ignorate» chiusi; un
+  gruppo vuoto non si disegna. Le note chiuse sono righe da 32 DIP con simbolo, titolo ed estratto
+  del testo, e il loro pulsante compare al passaggio del mouse; una sola nota alla volta è aperta,
+  con il motivo su più righe, la correzione «prima → dopo», i candidati con nome del file, cartella
+  e «Usa», l'anteprima del codice del file collegato (#197) e i pulsanti. Dopo «Applica» o «Usa»
+  si apre la nota successiva, prima fra le cose da decidere e poi fra i consigli, senza spostare il
+  cursore nel testo. Più consigli della stessa famiglia sono una riga sola con il numero
+  («Verbo vago ×3») e aprirla passa dall'uno all'altro. Una nuova analisi non cambia la nota
+  aperta, i gruppi né lo scorrimento. La scheda «Dopo» è in sola lettura, si ricalcola dopo una
+  breve pausa; in cima ha «Quello che riceve l'agente» con «Affianca»/«Sgancia» da 1200 DIP. Il
+  peso in token prima e dopo, il risparmio e il costo stanno a destra nella barra delle azioni;
+  accanto alla scheda «Dopo» compare il risparmio in percentuale.
 - Nel «Prima» e nel «Dopo» le righe vanno a capo automaticamente alla larghezza della sezione: si
   va a capo sull'ultimo spazio che ci sta, a metà parola solo se la parola è più larga della riga.
   Gli a capo aggiunti sono solo a schermo: non finiscono mai nel testo copiato, inviato o salvato.
@@ -254,23 +261,25 @@
   cancellato, binario, vuoto o oltre 1 MB c'è solo il nome; se la riga non esiste più si vedono le
   ultime del file. I segreti noti sono oscurati anche nel nome e nel codice. Le tabelle SQL non hanno
   collegamento. L'anteprima legge il file salvato su disco, non le modifiche ancora da salvare.
-- Nella scheda «Revisione» l'elenco delle note ha tutta l'altezza del pannello: il mouse sopra una
-  riga mostra titolo e motivo per intero. Le note sono ordinate per gruppo — Da decidere, Consigli
-  (prima «Manca la verifica»), Ortografia, Informazioni — e dentro il gruppo per tipo di nota e poi
+- Nella scheda «Revisione» i gruppi sono nell'ordine Da decidere, Consigli (prima «Manca la
+  verifica»), Ortografia, Informazioni e Fatte e ignorate, dentro il gruppo per tipo di nota e poi
   posizione nel testo; il numero accanto a «Revisione» conta le cose da decidere. I titoli dicono
-  cosa fare o cosa manca («Quale file intendi?», «Nome non trovato», «Manca la verifica»).
-- Per le regole con correzione meccanica la nota ha «Applica», che sostituisce l'intervallo nel
-  «Prima»; `Ctrl+Z` annulla l'ultima applicazione. Le regole senza correzione non mostrano il
-  pulsante.
-- Ogni nota del lint ha una casella «fatto/ignorato» nell'elenco: le note spuntate restano
-  visibili in grigio (anche il segno nel «Prima») ma escono dal conteggio «Note da rivedere»
-  in cima all'elenco. L'ignoramento si ricorda per workspace in `layout.json` per una nota
-  equivalente (stessa regola e stesso estratto segnalato, senza badare a maiuscole e spaziature) e
-  si ritrova nei prompt successivi; togliere la spunta lo dimentica anche nel workspace. «Inserisci
-  come checklist nel testo» aggiunge al «Prima» i soli punti non spuntati come elenco Markdown
+  cosa fare o cosa manca («Quale file intendi?», «Nome non trovato», «Manca la verifica»). Un
+  consiglio che cade dentro una cosa da decidere sulla stessa parola resta nascosto finché quella
+  non è risolta.
+- Per le regole con correzione meccanica la nota aperta ha «Applica», che sostituisce l'intervallo
+  nel «Prima»; `Ctrl+Z` annulla l'ultima applicazione. Le regole senza correzione non mostrano il
+  pulsante. I candidati di «Scegli» hanno «Usa»; il click sul nome apre il file alla riga trovata,
+  come nella scheda sulla parola.
+- Le note del lint si ignorano dalla nota aperta con «Ignora»: perdono il segno nel «Prima»,
+  escono dal conteggio e passano nel gruppo chiuso «Fatte e ignorate» con «Ripristina». Il ricordo
+  per workspace resta quello di `layout.json` per una nota equivalente (stessa regola e stesso
+  estratto segnalato, senza badare a maiuscole e spaziature) e si ritrova nei prompt successivi;
+  «Ripristina» lo dimentica anche nel workspace. «Inserisci i consigli come checklist», nel menu
+  «⋯» della barra delle azioni, aggiunge al «Prima» i soli punti non ignorati come elenco Markdown
   `- [ ]` (in un solo passo di annulla) ed è spento quando non resta niente da inserire; a ogni
-  nuovo invio le spunte del prompt corrente cadono, mentre il ricordo del workspace resta. Anche
-  «Ripristina predefiniti» delle impostazioni del prompt dimentica le note ignorate.
+  nuovo invio le note ignorate del prompt corrente tornano aperte, mentre il ricordo del workspace
+  resta. Anche «Ripristina predefiniti» delle impostazioni del prompt dimentica le note ignorate.
 - Nel «Prima» le parole sconosciute sono segnate con l'onda dell'ortografia (attivo di default; si spegne con
   `spell_check` o `prompt_spell_check` in `config.toml`) e la nota propone le forme vicine; sotto
   il campo l'elenco ha «Ignora» (ricordato per workspace in `layout.json`) e «Aggiungi al
@@ -279,7 +288,7 @@
   apostrofo errato (spaziato o al posto dell'accento). I dizionari sono compatti: una parola rara
   può essere segnalata. Codice in backtick e percorsi sono esenti; l'italiano o l'inglese segue la
   lingua dell'interfaccia.
-- La nota «Sessione nuova», in cima all'elenco, compare quando i file a cui porta il prompt
+- La nota «Sessione nuova», fra i consigli, compare quando i file a cui porta il prompt
   (riferimenti risolti, candidati di «Scegli», percorsi citati nell'incollato) non toccano quelli
   letti o modificati dalla sessione di destinazione e il contesto supera 100.000 token
   (`prompt_new_session_tokens` in `config.toml`). Indica il comando dell'agente: `/clear` in Claude
@@ -584,8 +593,8 @@ richieste toccano lo stesso file la proposta di divisione non compare.
   | `Ctrl+Maiusc+Invio` | aggiunge gli appunti in fondo al «Prima», come incollati, e invia subito senza fermarsi sul «Dopo», con gli stessi controlli e lo stesso oscuramento dei segreti di «Invia» |
   | `Ctrl+Maiusc+C` | copia il «Dopo», come «Copia» |
   | `Ctrl+Z` | annulla la scrittura nel «Prima», come negli altri editor; finita quella, annulla l'ultima trasformazione ancora attiva |
-  | `Alt+Su` / `Alt+Giù` | nota precedente o successiva: il cursore va sulla parola, la riga dell'elenco si evidenzia e si apre la sua scheda |
-  | `Alt+Invio` | applica la nota corrente (con più candidati apre il menu) |
+  | `Alt+Su` / `Alt+Giù` | nota precedente o successiva nell'ordine del pannello (saltando i consigli coperti e le note ignorate): si apre il suo gruppo e la nota, il cursore va sulla parola e si apre la sua scheda |
+  | `Alt+Invio` | applica la nota aperta corrente (con più candidati apre il menu); dopo «Applica» o «Usa» si apre la successiva |
 
   `Ctrl+S` («Salva» del file) ed `Esc` (chiude la scheda) restano com'erano. Le stesse
   scorciatoie valgono con la nuova disposizione (barra delle azioni, schede, vista temporanea),

@@ -1,0 +1,1604 @@
+//! Scheda «Revisione» del Prompt Cleaner (#206): frase di riepilogo, gruppi richiudibili
+//! (Da decidere, Consigli, Ortografia, Informazioni, Fatte e ignorate) e una sola nota aperta
+//! alla volta.
+//!
+//! La disposizione è calcolata da [`build_layout`], pura e provabile con una misura finta: ogni
+//! voce ha la sua altezza (la riga di una nota chiusa è da 32 DIP) e le zone dei click nascono
+//! dal disegno. Lo stato di presentazione ([`ReviewPanel`]: nota aperta, gruppi, «Mostra altri»,
+//! scorrimento, anteprime) resta lo stesso quando arriva una nuova analisi.
+
+use super::super::prompt_card::{self, CODE_LH, CODE_PAD};
+use super::{FileLink, Hit, PAD, PromptAnalysis, PromptNote, PromptView};
+use crate::boundary::platform::gfx::{Draw, hex};
+use crate::boundary::ui::tooltip::wrap;
+use crate::boundary::ui::widgets::{self, Style};
+use crate::entity::i18n::{fill, lang, tr};
+use crate::entity::layout::Rect;
+use crate::entity::prompt::preview::{CodeLines, CodeSpot, LINES};
+use crate::entity::prompt::review::{self, Family, Group, MAX_ADVICE, Meta};
+use crate::entity::style::glyph::{self, Size};
+use crate::entity::style::{self, MarkTone, tones};
+use crate::entity::theme::Theme;
+use std::cmp::Ordering;
+
+/// Altezza della riga di una nota chiusa (simbolo, titolo ed estratto).
+pub(super) const NOTE_ROW_H: f32 = 32.0;
+/// Altezza di una voce di gruppo (freccia, titolo, numero).
+pub(super) const GROUP_H: f32 = 28.0;
+/// Spazio sopra ogni gruppo.
+pub(super) const GROUP_GAP: f32 = 8.0;
+/// Altezza della riga «Mostra altri N».
+pub(super) const MORE_H: f32 = 28.0;
+/// Altezza dello spazio fra una nota chiusa e l'altra.
+const ROW_GAP: f32 = 2.0;
+/// Margine sotto la scheda della nota aperta.
+const CARD_GAP: f32 = 8.0;
+/// Margine del contenuto del pannello.
+const TOP_PAD: f32 = 4.0;
+const BOTTOM_PAD: f32 = 16.0;
+/// Rientro del corpo della nota aperta (simbolo e intestazione a sinistra).
+const CARD_INDENT: f32 = 32.0;
+const CARD_RIGHT_PAD: f32 = 12.0;
+const OPEN_HEAD_H: f32 = 36.0;
+const BODY_LINE_H: f32 = 18.0;
+const PROP_H: f32 = 28.0;
+const CHOICE_H: f32 = 38.0;
+const CHOICE_GAP: f32 = 2.0;
+const FILE_LINK_H: f32 = 20.0;
+const OPEN_BTN_H: f32 = 26.0;
+const BTN_GAP: f32 = 6.0;
+const SECTION_GAP: f32 = 8.0;
+const SUMMARY_TOP: f32 = 6.0;
+const SUMMARY_BOTTOM: f32 = 12.0;
+const SUMMARY_TITLE_LINE: f32 = 20.0;
+const SUMMARY_SUB_LINE: f32 = 18.0;
+const ICON_W: f32 = 16.0;
+const CARD_PAD_X: f32 = 8.0;
+
+/// Gruppi richiudibili del pannello, nell'ordine in cui compaiono.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PanelGroup {
+    Decide,
+    Advice,
+    Spelling,
+    Info,
+    Done,
+}
+
+impl PanelGroup {
+    fn index(self) -> usize {
+        match self {
+            PanelGroup::Decide => 0,
+            PanelGroup::Advice => 1,
+            PanelGroup::Spelling => 2,
+            PanelGroup::Info => 3,
+            PanelGroup::Done => 4,
+        }
+    }
+
+    pub(super) fn from_group(group: Group) -> Self {
+        match group {
+            Group::Decide => PanelGroup::Decide,
+            Group::Advice => PanelGroup::Advice,
+            Group::Spelling => PanelGroup::Spelling,
+            Group::Info => PanelGroup::Info,
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            PanelGroup::Decide => Group::Decide.label(lang()),
+            PanelGroup::Advice => Group::Advice.label(lang()),
+            PanelGroup::Spelling => Group::Spelling.label(lang()),
+            PanelGroup::Info => Group::Info.label(lang()),
+            PanelGroup::Done => tr("Fatte e ignorate"),
+        }
+    }
+}
+
+/// Stato di presentazione della scheda «Revisione» (resta fra un'analisi e l'altra).
+pub(crate) struct ReviewPanel {
+    open: Option<usize>,
+    open_groups: [bool; 5],
+    show_all_advice: bool,
+    scroll: f32,
+    max_scroll: f32,
+    /// Candidato della nota aperta sotto il mouse, per l'anteprima del codice.
+    preview_focus: Option<(usize, usize)>,
+    previews: Vec<(CodeSpot, Option<CodeLines>)>,
+    /// Nota appena risolta dal pulsante: la prossima analisi apre quella successiva.
+    pending_after: Option<Meta>,
+    /// Nota da portare a vista al prossimo disegno.
+    pending_reveal: Option<usize>,
+}
+
+impl Default for ReviewPanel {
+    fn default() -> Self {
+        Self {
+            open: None,
+            open_groups: [true, true, false, false, false],
+            show_all_advice: false,
+            scroll: 0.0,
+            max_scroll: 0.0,
+            preview_focus: None,
+            previews: Vec::new(),
+            pending_after: None,
+            pending_reveal: None,
+        }
+    }
+}
+
+impl ReviewPanel {
+    pub(super) fn open(&self) -> Option<usize> {
+        self.open
+    }
+
+    pub(super) fn set_open(&mut self, open: Option<usize>) {
+        if self.open != open {
+            self.preview_focus = None;
+        }
+        self.open = open;
+    }
+
+    pub(super) fn is_group_open(&self, group: PanelGroup) -> bool {
+        self.open_groups[group.index()]
+    }
+
+    pub(super) fn toggle_group(&mut self, group: PanelGroup) {
+        let slot = &mut self.open_groups[group.index()];
+        *slot = !*slot;
+    }
+
+    pub(super) fn ensure_group(&mut self, group: PanelGroup) {
+        self.open_groups[group.index()] = true;
+    }
+
+    pub(super) fn show_all_advice(&mut self) {
+        self.show_all_advice = true;
+    }
+
+    pub(super) fn showing_all_advice(&self) -> bool {
+        self.show_all_advice
+    }
+
+    #[cfg(test)]
+    pub(super) fn scroll(&self) -> f32 {
+        self.scroll
+    }
+
+    pub(super) fn scroll_by(&mut self, delta: f32) {
+        self.scroll = (self.scroll + delta).clamp(0.0, self.max_scroll.max(0.0));
+    }
+
+    pub(super) fn mark_advance(&mut self, meta: Meta) {
+        self.pending_after = Some(meta);
+    }
+
+    pub(super) fn take_pending_after(&mut self) -> Option<Meta> {
+        self.pending_after.take()
+    }
+
+    pub(super) fn request_reveal(&mut self, note: usize) {
+        self.pending_reveal = Some(note);
+    }
+
+    fn preview(&self, spot: &CodeSpot) -> Option<&CodeLines> {
+        self.previews.iter().find(|(s, _)| s == spot)?.1.as_ref()
+    }
+
+    /// File di cui la nota aperta aspetta l'anteprima, se non è ancora arrivata.
+    pub(crate) fn preview_wanted(&self, analysis: &PromptAnalysis) -> Option<CodeSpot> {
+        let note = analysis.notes.get(self.open?)?;
+        let k = self.focus_file_index(note)?;
+        let spot = note.files.get(k)?.as_ref()?.spot.clone();
+        (!self.previews.iter().any(|(s, _)| *s == spot)).then_some(spot)
+    }
+
+    pub(crate) fn set_preview(&mut self, spot: &CodeSpot, lines: &Option<CodeLines>) {
+        if !self.previews.iter().any(|(s, _)| s == spot) {
+            self.previews.push((spot.clone(), lines.clone()));
+        }
+    }
+
+    fn focus_file_index(&self, note: &PromptNote) -> Option<usize> {
+        if note.choices.is_empty() {
+            return (!note.files.is_empty()).then_some(0);
+        }
+        if let Some((_, k)) = self.preview_focus
+            && note.files.get(k).is_some_and(Option::is_some)
+        {
+            return Some(k);
+        }
+        (0..note.choices.len()).find(|&k| note.files.get(k).is_some_and(Option::is_some))
+    }
+
+    pub(super) fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// Voce del pannello dopo la disposizione.
+#[derive(Clone, Debug, PartialEq)]
+struct Entry {
+    /// Inizio rispetto all'inizio del contenuto (compresi i margini).
+    y: f32,
+    /// Altezza cliccabile della voce.
+    h: f32,
+    kind: EntryKind,
+}
+
+impl Entry {
+    fn contains_note(&self, note: usize) -> bool {
+        match &self.kind {
+            EntryKind::Closed { note: i, members, .. } => *i == note || members.contains(&note),
+            EntryKind::Open(open) => open.note == note || open.members.contains(&note),
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum EntryKind {
+    Summary {
+        title_lines: Vec<String>,
+        subtitle_lines: Vec<String>,
+    },
+    Group {
+        group: PanelGroup,
+        count: usize,
+        open: bool,
+    },
+    Closed {
+        note: usize,
+        members: Vec<usize>,
+        title: String,
+        count: usize,
+        excerpt: String,
+    },
+    Open(OpenLayout),
+    More {
+        hidden: usize,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct PanelLayout {
+    entries: Vec<Entry>,
+    content_h: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenButton {
+    Action,
+    Secondary,
+    Toggle,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ButtonLayout {
+    kind: OpenButton,
+    label: String,
+    x: f32,
+    row: usize,
+    w: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ChoiceLayout {
+    k: usize,
+    name: String,
+    detail: String,
+    link: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct OpenLayout {
+    note: usize,
+    members: Vec<usize>,
+    title: String,
+    message_lines: Vec<String>,
+    correction: Option<(String, String)>,
+    choices: Vec<ChoiceLayout>,
+    file_link: Option<String>,
+    preview_k: Option<usize>,
+    buttons: Vec<ButtonLayout>,
+    preview_h: f32,
+    buttons_rows: usize,
+    height: f32,
+}
+
+/// Riordino per lo scorrimento a vista: la nota chiusa o aperta che la contiene.
+fn entry_for_note(layout: &PanelLayout, note: usize) -> Option<&Entry> {
+    layout.entries.iter().find(|e| e.contains_note(note))
+}
+
+/// Dispone la scheda «Revisione» nella larghezza `width` (DIP del pannello). `measure(testo,
+/// grandezza, semibold)` dà la larghezza del testo: nei test è finta, nel disegno è quella vera.
+fn build_layout(
+    analysis: &PromptAnalysis,
+    state: &ReviewPanel,
+    text: &str,
+    width: f32,
+    measure: &dyn Fn(&str, f32, bool) -> f32,
+) -> PanelLayout {
+    let inner_w = (width - 2.0 * PAD).max(0.0);
+    let mut entries = Vec::new();
+    let mut y = TOP_PAD;
+    let (title, subtitle) = summary_text(analysis);
+    let title_lines = wrap(&title, (inner_w - 4.0).max(20.0), &|s| measure(s, style::FONT_TITLE, true));
+    let subtitle_lines = subtitle
+        .as_deref()
+        .map(|s| wrap(s, (inner_w - 4.0).max(20.0), &|s| measure(s, style::FONT_BODY, false)))
+        .unwrap_or_default();
+    let summary_h = summary_height(&title_lines, &subtitle_lines);
+    entries.push(Entry {
+        y,
+        h: summary_h,
+        kind: EntryKind::Summary { title_lines, subtitle_lines },
+    });
+    y += summary_h;
+
+    let mut original = Vec::new();
+    let mut metas = Vec::new();
+    for (i, note) in analysis.notes.iter().enumerate() {
+        if analysis.note_check(i).is_checked() {
+            continue;
+        }
+        original.push(i);
+        metas.push(note.review_meta());
+    }
+    let arrangement = review::arrange(&metas);
+    let rows: Vec<(PanelGroup, Vec<usize>)> = arrangement
+        .rows
+        .iter()
+        .map(|row| {
+            let members = row.indices.iter().map(|&p| original[p]).collect();
+            (PanelGroup::from_group(row.group), members)
+        })
+        .collect();
+
+    for group in [PanelGroup::Decide, PanelGroup::Advice, PanelGroup::Spelling, PanelGroup::Info] {
+        let group_rows: Vec<&Vec<usize>> = rows
+            .iter()
+            .filter(|(g, _)| *g == group)
+            .map(|(_, members)| members)
+            .collect();
+        if group_rows.is_empty() {
+            continue;
+        }
+        let count: usize = group_rows.iter().map(|m| m.len()).sum();
+        let open = state.is_group_open(group);
+        y += GROUP_GAP;
+        entries.push(Entry {
+            y,
+            h: GROUP_H,
+            kind: EntryKind::Group { group, count, open },
+        });
+        y += GROUP_H;
+        if !open {
+            continue;
+        }
+        let mut shown = vec![true; group_rows.len()];
+        if group == PanelGroup::Advice && !state.showing_all_advice() {
+            for slot in shown.iter_mut().skip(MAX_ADVICE) {
+                *slot = false;
+            }
+            if let Some(current) = state.open()
+                && let Some(k) = group_rows.iter().position(|members| members.contains(&current))
+            {
+                shown[k] = true;
+            }
+        }
+        let hidden = shown.iter().filter(|s| !**s).count();
+        for (k, members) in group_rows.iter().enumerate() {
+            if !shown[k] {
+                continue;
+            }
+            push_row_entry(
+                &mut entries,
+                &mut y,
+                analysis,
+                state,
+                text,
+                inner_w,
+                members,
+                measure,
+            );
+        }
+        if group == PanelGroup::Advice && hidden > 0 && !state.showing_all_advice() {
+            entries.push(Entry {
+                y,
+                h: MORE_H,
+                kind: EntryKind::More { hidden },
+            });
+            y += MORE_H + ROW_GAP;
+        }
+    }
+
+    let checked: Vec<usize> = (0..analysis.notes.len()).filter(|&i| analysis.note_check(i).is_checked()).collect();
+    if !checked.is_empty() {
+        let open = state.is_group_open(PanelGroup::Done);
+        y += GROUP_GAP;
+        entries.push(Entry {
+            y,
+            h: GROUP_H,
+            kind: EntryKind::Group { group: PanelGroup::Done, count: checked.len(), open },
+        });
+        y += GROUP_H;
+        if open {
+            for i in checked {
+                let members = vec![i];
+                push_row_entry(&mut entries, &mut y, analysis, state, text, inner_w, &members, measure);
+            }
+        }
+    }
+
+    let content_h = y + BOTTOM_PAD;
+    PanelLayout { entries, content_h }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_row_entry(
+    entries: &mut Vec<Entry>,
+    y: &mut f32,
+    analysis: &PromptAnalysis,
+    state: &ReviewPanel,
+    text: &str,
+    inner_w: f32,
+    members: &[usize],
+    measure: &dyn Fn(&str, f32, bool) -> f32,
+) {
+    if let Some(current) = state.open()
+        && members.contains(&current)
+    {
+        let open = build_open(analysis, state, text, current, members, inner_w, measure);
+        let h = open.height;
+        entries.push(Entry {
+            y: *y,
+            h,
+            kind: EntryKind::Open(open),
+        });
+        *y += h + CARD_GAP;
+        return;
+    }
+    let Some(&first) = members.first() else { return };
+    let Some(note) = analysis.notes.get(first) else { return };
+    let mut title = note_title(note);
+    if members.len() > 1 {
+        title = format!("{title} ×{}", members.len());
+    }
+    let excerpt = excerpt(note, text);
+    entries.push(Entry {
+        y: *y,
+        h: NOTE_ROW_H,
+        kind: EntryKind::Closed {
+            note: first,
+            members: members.to_vec(),
+            title,
+            count: members.len(),
+            excerpt,
+        },
+    });
+    *y += NOTE_ROW_H + ROW_GAP;
+}
+
+fn summary_text(analysis: &PromptAnalysis) -> (String, Option<String>) {
+    let decide = analysis.decide_count();
+    let others = analysis
+        .notes
+        .iter()
+        .enumerate()
+        .filter(|(i, n)| {
+            !analysis.note_check(*i).is_checked()
+                && matches!(n.review_meta().group(), Group::Advice | Group::Spelling)
+        })
+        .count();
+    if decide > 0 {
+        let title = if decide == 1 {
+            fill("{} cosa da decidere prima di inviare", &[&decide.to_string()])
+        } else {
+            fill("{} cose da decidere prima di inviare", &[&decide.to_string()])
+        };
+        let subtitle = (others > 0).then(|| tr("Il resto sono consigli: puoi inviare anche così.").to_string());
+        (title, subtitle)
+    } else {
+        let title = tr("Pronto da inviare").to_string();
+        let subtitle = if others > 0 {
+            Some(fill("Restano {} consigli, se vuoi.", &[&others.to_string()]))
+        } else {
+            Some(tr("Niente da sistemare.").to_string())
+        };
+        (title, subtitle)
+    }
+}
+
+fn summary_height(title_lines: &[String], subtitle_lines: &[String]) -> f32 {
+    let title = title_lines.len().max(1) as f32 * SUMMARY_TITLE_LINE;
+    let sub = subtitle_lines.len() as f32 * SUMMARY_SUB_LINE;
+    SUMMARY_TOP + title + sub + SUMMARY_BOTTOM
+}
+
+fn note_title(note: &PromptNote) -> String {
+    if !note.title.trim().is_empty() {
+        return note.title.clone();
+    }
+    note.message.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string()
+}
+
+fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn excerpt(note: &PromptNote, text: &str) -> String {
+    text.get(note.range.clone()).map(one_line).unwrap_or_default()
+}
+
+fn file_parts(link: &FileLink) -> (String, String) {
+    let path = link.spot.path.replace('\\', "/");
+    let file = path.rsplit('/').next().unwrap_or(&path);
+    let name = match link.spot.line {
+        Some(line) => format!("{file}:{}", line.saturating_add(1)),
+        None => file.to_string(),
+    };
+    let folder = path.rsplit_once('/').map(|(dir, _)| dir.to_string()).unwrap_or_default();
+    let detail = match (folder.is_empty(), link.spot.name.is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => link.spot.name.clone(),
+        (false, true) => folder,
+        (false, false) => format!("{folder} · {}", link.spot.name),
+    };
+    (name, detail)
+}
+
+fn suggestion_name(link: &FileLink) -> String {
+    if !link.spot.name.is_empty() {
+        return link.spot.name.clone();
+    }
+    file_parts(link).0
+}
+
+/// Correzione «prima → dopo»: il tratto nel testo e il suo rimpiazzo quando la nota lo conosce
+/// (regola meccanica del lint, oppure il nome proposto da una nota «Usa»).
+fn correction_for(analysis: &PromptAnalysis, note: &PromptNote, text: &str) -> Option<(String, String)> {
+    let before = one_line(text.get(note.range.clone())?);
+    if before.is_empty() {
+        return None;
+    }
+    let after = if let Some(rule) = prompt_card::lint_rule(analysis, note) {
+        let suggestion = crate::entity::prompt::fix::suggest(rule.id(), text, note.range.clone(), lang())?;
+        suggestion.replacement
+    } else if note.choices.is_empty() && note.action.as_deref() == Some(tr("Usa")) {
+        let link = note.files.first().and_then(Option::as_ref)?;
+        suggestion_name(link)
+    } else {
+        return None;
+    };
+    let after = one_line(&after);
+    (after != before).then_some((before, after))
+}
+
+fn layout_buttons(analysis: &PromptAnalysis, note: &PromptNote, index: usize, max_w: f32, measure: &dyn Fn(&str, f32, bool) -> f32) -> (Vec<ButtonLayout>, usize) {
+    let mut specs: Vec<(OpenButton, String)> = Vec::new();
+    let checked = analysis.note_check(index).is_checked();
+    if !checked
+        && note.choices.is_empty()
+        && let Some(action) = &note.action
+    {
+        specs.push((OpenButton::Action, action.clone()));
+    }
+    if !checked
+        && let Some(secondary) = &note.secondary_action
+    {
+        specs.push((OpenButton::Secondary, secondary.clone()));
+    }
+    if analysis.note_check(index).is_checkable() {
+        let label = if checked {
+            tr("Ripristina").to_string()
+        } else {
+            tr("Ignora").to_string()
+        };
+        specs.push((OpenButton::Toggle, label));
+    }
+    let mut out = Vec::new();
+    let mut row = 0usize;
+    let mut x = 0.0f32;
+    for (kind, label) in specs {
+        let w = (measure(&label, style::FONT_BODY, false) + 20.0).max(48.0).min(max_w.max(20.0));
+        if x > 0.0 && x + w > max_w {
+            row += 1;
+            x = 0.0;
+        }
+        out.push(ButtonLayout { kind, label, x, row, w });
+        x += w + BTN_GAP;
+    }
+    let rows = out.last().map_or(0, |b| b.row + 1);
+    (out, rows)
+}
+
+fn build_open(
+    analysis: &PromptAnalysis,
+    state: &ReviewPanel,
+    text: &str,
+    note: usize,
+    members: &[usize],
+    card_w: f32,
+    measure: &dyn Fn(&str, f32, bool) -> f32,
+) -> OpenLayout {
+    let Some(n) = analysis.notes.get(note) else {
+        return OpenLayout {
+            note,
+            members: members.to_vec(),
+            title: String::new(),
+            message_lines: Vec::new(),
+            correction: None,
+            choices: Vec::new(),
+            file_link: None,
+            preview_k: None,
+            buttons: Vec::new(),
+            preview_h: 0.0,
+            buttons_rows: 0,
+            height: OPEN_HEAD_H,
+        };
+    };
+    let body_w = (card_w - CARD_INDENT - CARD_RIGHT_PAD).max(20.0);
+    let mut title = note_title(n);
+    if members.len() > 1 {
+        title = format!("{title} ×{}", members.len());
+    }
+    let message_lines = if n.message.trim().is_empty() {
+        Vec::new()
+    } else {
+        wrap(&n.message, body_w, &|s| measure(s, style::FONT_BODY, false))
+    };
+    let correction = correction_for(analysis, n, text);
+    let mut choices = Vec::new();
+    if !n.choices.is_empty() {
+        let new_w = (measure(tr("Usa"), style::FONT_BODY, false) + 20.0).max(48.0);
+        let max_name = (body_w - new_w - 12.0).max(20.0);
+        for k in 0..n.choices.len() {
+            let (name, detail, link) = match n.files.get(k).and_then(Option::as_ref) {
+                Some(link) => {
+                    let (name, detail) = file_parts(link);
+                    (elide(&name, max_name, &|s| measure(s, style::FONT_BODY, false)), detail, true)
+                }
+                None => (
+                    elide(&n.choices[k], max_name, &|s| measure(s, style::FONT_BODY, false)),
+                    String::new(),
+                    false,
+                ),
+            };
+            choices.push(ChoiceLayout { k, name, detail, link });
+        }
+    }
+    let file_link = if n.choices.is_empty() {
+        n.files
+            .first()
+            .and_then(Option::as_ref)
+            .map(|link| elide(&link.label, body_w, &|s| measure(s, style::FONT_BODY, false)))
+    } else {
+        None
+    };
+    let preview_k = state.focus_file_index(n);
+    let preview_h = if preview_k.is_some() {
+        LINES as f32 * CODE_LH + 2.0 * CODE_PAD
+    } else {
+        0.0
+    };
+    let (buttons, buttons_rows) = layout_buttons(analysis, n, note, body_w, measure);
+    let mut height = OPEN_HEAD_H;
+    if !message_lines.is_empty() {
+        height += message_lines.len() as f32 * BODY_LINE_H + SECTION_GAP;
+    }
+    if correction.is_some() {
+        height += PROP_H + SECTION_GAP;
+    }
+    if !choices.is_empty() {
+        height += choices.len() as f32 * (CHOICE_H + CHOICE_GAP);
+    }
+    if file_link.is_some() {
+        height += FILE_LINK_H + 4.0;
+    }
+    if preview_k.is_some() {
+        height += preview_h + SECTION_GAP;
+    }
+    if buttons_rows > 0 {
+        height += buttons_rows as f32 * OPEN_BTN_H + buttons_rows.saturating_sub(1) as f32 * BTN_GAP + SECTION_GAP;
+    }
+    height += 10.0;
+    OpenLayout {
+        note,
+        members: members.to_vec(),
+        title,
+        message_lines,
+        correction,
+        choices,
+        file_link,
+        preview_k,
+        buttons,
+        preview_h,
+        buttons_rows,
+        height,
+    }
+}
+
+fn elide(text: &str, max_w: f32, measure: &dyn Fn(&str) -> f32) -> String {
+    if measure(text) <= max_w {
+        return text.to_string();
+    }
+    let mut out = text.to_string();
+    while out.chars().count() > 1 && measure(&out) > max_w {
+        let mut chars: Vec<char> = out.chars().collect();
+        chars.pop();
+        out = chars.into_iter().collect();
+    }
+    out
+}
+
+/// Ordine delle note del pannello (non ignorate, senza i consigli coperti e nell'ordine delle
+/// righe unite), per `Alt+Su`, `Alt+Giù` e l'avanzamento dopo «Applica»/«Usa».
+pub(super) fn review_order(analysis: &PromptAnalysis) -> Vec<usize> {
+    let mut original = Vec::new();
+    let mut metas = Vec::new();
+    for (i, note) in analysis.notes.iter().enumerate() {
+        if analysis.note_check(i).is_checked() {
+            continue;
+        }
+        original.push(i);
+        metas.push(note.review_meta());
+    }
+    let arrangement = review::arrange(&metas);
+    arrangement
+        .rows
+        .iter()
+        .flat_map(|r| r.indices.iter().map(|&p| original[p]))
+        .collect()
+}
+
+/// Prima nota dell'ordine del pannello che viene dopo `anchor` (uscita da «Applica»/«Usa»).
+pub(super) fn next_note_after(analysis: &PromptAnalysis, anchor: &Meta) -> Option<usize> {
+    let mut original = Vec::new();
+    let mut metas = Vec::new();
+    for (i, note) in analysis.notes.iter().enumerate() {
+        if analysis.note_check(i).is_checked() {
+            continue;
+        }
+        original.push(i);
+        metas.push(note.review_meta());
+    }
+    let arrangement = review::arrange(&metas);
+    arrangement
+        .rows
+        .iter()
+        .flat_map(|r| r.indices.iter().copied())
+        .find(|&pos| review::compare(&metas[pos], anchor) == Ordering::Greater)
+        .map(|pos| original[pos])
+}
+
+/// Righe della stessa famiglia unite in una sola riga (per «Verbo vago ×3»); vuoto se la nota
+/// non sta in una riga.
+pub(super) fn row_members(analysis: &PromptAnalysis, note: usize) -> Vec<usize> {
+    if analysis.notes.get(note).is_none() {
+        return Vec::new();
+    }
+    let metas: Vec<Meta> = analysis.notes.iter().map(PromptNote::review_meta).collect();
+    let arrangement = review::arrange(&metas);
+    arrangement
+        .rows
+        .iter()
+        .find(|r| r.indices.contains(&note))
+        .map(|r| r.indices.clone())
+        .unwrap_or_default()
+}
+
+struct RowStyle {
+    glyph: char,
+    color: u32,
+}
+
+fn note_style(t: &Theme, note: &PromptNote) -> RowStyle {
+    let meta = note.review_meta();
+    let tone = MarkTone::of(t);
+    match meta.group() {
+        Group::Decide => {
+            let risk = matches!(note.family, Family::OperazioneRischiosa);
+            RowStyle {
+                glyph: glyph::WARNING,
+                color: if risk { tone.risk } else { tone.decide },
+            }
+        }
+        Group::Advice => RowStyle { glyph: glyph::LIGHTBULB, color: tone.advice },
+        Group::Spelling => RowStyle { glyph: glyph::FONT, color: tone.spelling },
+        Group::Info => RowStyle { glyph: glyph::INFO, color: t.muted },
+    }
+}
+
+/// Disegna la scheda «Revisione» in `r` e registra le zone cliccabili.
+pub(super) fn draw(pv: &mut PromptView, d: &mut Draw, t: &Theme, et: &Theme, r: Rect, hover: Option<(f32, f32)>) {
+    let o = tones(t);
+    d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
+    d.fill(r.x, r.y, r.w, 1.0, hex(o.border));
+    if r.w <= 0.0 || r.h <= 0.0 {
+        return;
+    }
+    let measure = |s: &str, size: f32, bold: bool| d.r.ui_text_width_as(s, size, bold);
+    let layout = build_layout(&pv.analysis, &pv.review, &pv.last_text, r.w, &measure);
+    let max_scroll = (layout.content_h - r.h).max(0.0);
+    pv.review.max_scroll = max_scroll;
+    pv.review.scroll = pv.review.scroll.clamp(0.0, max_scroll);
+    if let Some(target) = pv.review.pending_reveal.take()
+        && let Some(entry) = entry_for_note(&layout, target)
+    {
+        let top = entry.y;
+        let bottom = entry.y + entry.h;
+        let cur = pv.review.scroll;
+        let want = if top < cur {
+            top
+        } else if bottom > cur + r.h {
+            bottom - r.h
+        } else {
+            cur
+        };
+        pv.review.scroll = want.clamp(0.0, max_scroll);
+    }
+    d.push_clip(r.x, r.y, r.w, r.h);
+    let scroll = pv.review.scroll;
+    for entry in &layout.entries {
+        let y = r.y + entry.y - scroll;
+        if y + entry.h <= r.y || y >= r.y + r.h {
+            continue;
+        }
+        match &entry.kind {
+            EntryKind::Summary { title_lines, subtitle_lines } => draw_summary(d, t, r, y, title_lines, subtitle_lines),
+            EntryKind::Group { group, count, open } => draw_group(pv, d, t, r, y, *group, *count, *open, hover),
+            EntryKind::Closed { note, members, title, excerpt, .. } => {
+                draw_closed(pv, d, t, r, y, *note, members, title, excerpt, hover)
+            }
+            EntryKind::Open(open) => draw_open(pv, d, t, et, r, y, open, hover),
+            EntryKind::More { hidden } => draw_more(pv, d, t, r, y, *hidden, hover),
+        }
+    }
+    if max_scroll > 0.0 {
+        let th = (r.h * r.h / layout.content_h.max(r.h)).max(18.0).min(r.h);
+        let ty = r.y + (r.h - th) * scroll / max_scroll;
+        d.fill_round(r.x + r.w - 7.0, ty, 4.0, th, 2.0, hex(o.border_strong));
+    }
+    d.pop_clip();
+}
+
+fn draw_summary(d: &mut Draw, t: &Theme, r: Rect, y: f32, title_lines: &[String], subtitle_lines: &[String]) {
+    let x = r.x + PAD + 2.0;
+    let w = (r.w - 2.0 * PAD - 4.0).max(0.0);
+    let mut ly = y + SUMMARY_TOP;
+    for line in title_lines {
+        d.ui_text_sized(line, x, ly, w + 4.0, SUMMARY_TITLE_LINE, hex(t.fg), style::FONT_TITLE, true);
+        ly += SUMMARY_TITLE_LINE;
+    }
+    for line in subtitle_lines {
+        d.ui_text_sized(line, x, ly, w + 4.0, SUMMARY_SUB_LINE, hex(t.muted), style::FONT_BODY, false);
+        ly += SUMMARY_SUB_LINE;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_group(
+    pv: &mut PromptView,
+    d: &mut Draw,
+    t: &Theme,
+    r: Rect,
+    y: f32,
+    group: PanelGroup,
+    count: usize,
+    open: bool,
+    hover: Option<(f32, f32)>,
+) {
+    let rect = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), GROUP_H);
+    let hov = hover.is_some_and(|(x, hy)| rect.contains(x, hy));
+    d.fill_hover(hov, rect.x, rect.y, rect.w, rect.h, style::RADIUS_CONTROL, hex(tones(t).hover_chrome));
+    let fg = if hov { t.fg } else { t.muted };
+    let arrow = Rect::new(rect.x + 8.0, rect.y, 10.0, rect.h);
+    widgets::tree_arrow(d, arrow, open, 8.0, hex(fg));
+    let label = group.label();
+    let lx = rect.x + 26.0;
+    d.ui_text_sized(label, lx, style::center_y(rect.y, rect.h, 18.0), rect.w - 30.0, 20.0, hex(fg), style::FONT_BODY, false);
+    let lw = d.r.ui_text_width_as(label, style::FONT_BODY, false);
+    let cx = (lx + lw + 8.0).min(rect.x + rect.w);
+    d.ui_text_sized(&count.to_string(), cx, style::center_y(rect.y, rect.h, 18.0), rect.w - (cx - rect.x), 20.0, hex(t.muted), style::FONT_SMALL, false);
+    pv.hits.push((Hit::ReviewGroup(group), rect));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_closed(
+    pv: &mut PromptView,
+    d: &mut Draw,
+    t: &Theme,
+    r: Rect,
+    y: f32,
+    note: usize,
+    members: &[usize],
+    title: &str,
+    excerpt: &str,
+    hover: Option<(f32, f32)>,
+) {
+    let rect = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), NOTE_ROW_H);
+    let hov = hover.is_some_and(|(x, hy)| rect.contains(x, hy));
+    d.fill_hover(hov, rect.x, rect.y, rect.w, rect.h, style::RADIUS_CONTROL, hex(tones(t).hover_chrome));
+    // La riga apre la nota; il pulsante rapido, registrato dopo, vince quando il mouse � sopra.
+    pv.hits.push((Hit::ReviewOpen(note), rect));
+    let Some(n) = pv.analysis.notes.get(note) else { return };
+    let checked = pv.analysis.note_check(note).is_checked();
+    let st = note_style(t, n);
+    let icon_rect = Rect::new(rect.x + CARD_PAD_X, rect.y, ICON_W, rect.h);
+    widgets::icon(d, st.glyph, icon_rect, Size::Header, hex(st.color));
+    let text_x = icon_rect.x + ICON_W + 8.0;
+    let mut right = rect.x + rect.w - 8.0;
+    if let Some(action) = quick_action(pv, note, checked)
+        && hov
+    {
+        let bw = (d.r.ui_text_width(&action) + 20.0).max(48.0).min((rect.w * 0.5).max(48.0));
+        let br = Rect::new(right - bw, rect.y + (NOTE_ROW_H - 22.0) / 2.0, bw, 22.0);
+        let bh = hover.is_some_and(|(x, hy)| br.contains(x, hy));
+        widgets::draw_button(d, t, br, &action, Style::Normal, true, bh, false);
+        if checked {
+            pv.hits.push((Hit::NoteCheck(note), br));
+        } else {
+            pv.hits.push((Hit::Note(note), br));
+        }
+        right = br.x - 6.0;
+    }
+    let title_w = d.r.ui_text_width_as(title, style::FONT_BODY, false).min((right - text_x).max(0.0));
+    let fg = if checked { t.muted } else { t.fg };
+    d.push_clip(text_x, rect.y, (right - text_x).max(0.0), rect.h);
+    d.ui_text_sized(title, text_x, style::center_y(rect.y, rect.h, 18.0), title_w + 4.0, 20.0, hex(fg), style::FONT_BODY, false);
+    let ex_x = text_x + title_w + 8.0;
+    if ex_x < right && !excerpt.is_empty() {
+        d.ui_text_sized(excerpt, ex_x, style::center_y(rect.y, rect.h, 18.0), (right - ex_x).max(0.0), 20.0, hex(t.muted), style::FONT_BODY, false);
+    }
+    d.pop_clip();
+    for &i in members.iter().take(1) {
+        pv.note_tips.push((i, Rect::new(text_x, rect.y, (right - text_x).max(0.0), rect.h)));
+    }
+}
+
+fn quick_action(pv: &PromptView, note: usize, checked: bool) -> Option<String> {
+    let n = pv.analysis.notes.get(note)?;
+    if pv.analysis.note_check(note).is_checkable() && checked {
+        return Some(tr("Ripristina").to_string());
+    }
+    if pv.analysis.note_check(note).is_checked() || !n.choices.is_empty() {
+        return None;
+    }
+    n.action.clone()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_more(pv: &mut PromptView, d: &mut Draw, t: &Theme, r: Rect, y: f32, hidden: usize, hover: Option<(f32, f32)>) {
+    let rect = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), MORE_H);
+    let hov = hover.is_some_and(|(x, hy)| rect.contains(x, hy));
+    d.fill_hover(hov, rect.x, rect.y, rect.w, rect.h, style::RADIUS_CONTROL, hex(tones(t).hover_chrome));
+    let label = if hidden == 1 {
+        tr("Mostra un altro").to_string()
+    } else {
+        fill("Mostra altri {}", &[&hidden.to_string()])
+    };
+    let fg = if hov { t.fg } else { t.muted };
+    d.ui_text_sized(&label, rect.x + CARD_INDENT, style::center_y(rect.y, rect.h, 18.0), (rect.w - CARD_INDENT - 4.0).max(0.0), 20.0, hex(fg), style::FONT_BODY, false);
+    pv.hits.push((Hit::ReviewMore, rect));
+    let _ = pv;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_open(
+    pv: &mut PromptView,
+    d: &mut Draw,
+    t: &Theme,
+    et: &Theme,
+    r: Rect,
+    y: f32,
+    open: &OpenLayout,
+    hover: Option<(f32, f32)>,
+) {
+    let o = tones(t);
+    let card = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), open.height);
+    d.fill_round(card.x, card.y, card.w, card.h, 6.0, hex(o.raised));
+    d.outline_round(card.x, card.y, card.w, card.h, 6.0, hex(o.border_strong), 1.0);
+    d.fill_round(card.x + 1.0, card.y + 6.0, 3.0, (card.h - 12.0).max(0.0), 1.5, hex(t.accent));
+    let Some(note) = pv.analysis.notes.get(open.note) else { return };
+    let st = note_style(t, note);
+    let files = note.files.clone();
+    let head = Rect::new(card.x, card.y, card.w, OPEN_HEAD_H);
+    let icon_rect = Rect::new(card.x + 12.0, card.y, ICON_W, OPEN_HEAD_H);
+    widgets::icon(d, st.glyph, icon_rect, Size::Header, hex(st.color));
+    let title_x = icon_rect.x + ICON_W + 8.0;
+    d.push_clip(title_x, card.y, (card.x + card.w - title_x - 8.0).max(0.0), OPEN_HEAD_H);
+    d.ui_text_sized(&open.title, title_x, style::center_y(card.y, OPEN_HEAD_H, 18.0), (card.x + card.w - title_x).max(0.0), 20.0, hex(t.fg), style::FONT_BODY, true);
+    d.pop_clip();
+    pv.hits.push((Hit::ReviewOpen(open.note), head));
+
+    let body_x = card.x + CARD_INDENT;
+    let body_w = (card.w - CARD_INDENT - CARD_RIGHT_PAD).max(20.0);
+    let mut cy = card.y + OPEN_HEAD_H;
+    for line in &open.message_lines {
+        d.ui_text_sized(line, body_x, cy, body_w + 4.0, BODY_LINE_H, hex(t.fg), style::FONT_BODY, false);
+        cy += BODY_LINE_H;
+    }
+    if !open.message_lines.is_empty() {
+        cy += SECTION_GAP;
+    }
+    if let Some((before, after)) = &open.correction {
+        let box_r = Rect::new(body_x, cy, body_w, PROP_H);
+        d.fill_round(box_r.x, box_r.y, box_r.w, box_r.h, style::RADIUS_CONTROL, hex(t.bg));
+        d.outline_round(box_r.x, box_r.y, box_r.w, box_r.h, style::RADIUS_CONTROL, hex(o.border), 1.0);
+        d.push_clip(box_r.x + CARD_PAD_X, box_r.y, (box_r.w - 2.0 * CARD_PAD_X).max(0.0), box_r.h);
+        let ty = style::center_y(box_r.y, box_r.h, 18.0);
+        let mut x = box_r.x + CARD_PAD_X;
+        d.ui_text_sized(before, x, ty, body_w, 20.0, hex(t.err), style::FONT_BODY, false);
+        x += d.r.ui_text_width_as(before, style::FONT_BODY, false);
+        let arrow = " → ";
+        d.ui_text_sized(arrow, x, ty, 24.0, 20.0, hex(t.muted), style::FONT_BODY, false);
+        x += d.r.ui_text_width_as(arrow, style::FONT_BODY, false);
+        if after.is_empty() {
+            let removed = tr("(tolto)");
+            d.ui_text_sized(removed, x, ty, 80.0, 20.0, hex(t.muted), style::FONT_BODY, false);
+        } else {
+            d.ui_text_sized(after, x, ty, (box_r.x + box_r.w - x).max(0.0), 20.0, hex(t.ok), style::FONT_BODY, false);
+        }
+        d.pop_clip();
+        cy += PROP_H + SECTION_GAP;
+    }
+    let usa = tr("Usa");
+    let usa_w = (d.r.ui_text_width_as(usa, style::FONT_BODY, false) + 20.0).max(48.0);
+    for choice in &open.choices {
+        let row = Rect::new(body_x, cy, body_w, CHOICE_H);
+        let row_hov = hover.is_some_and(|(x, hy)| row.contains(x, hy));
+        d.fill_hover(row_hov, row.x, row.y, row.w, row.h, style::RADIUS_CONTROL, hex(o.hover_raised));
+        let btn = Rect::new(row.x + row.w - usa_w, row.y + (CHOICE_H - 24.0) / 2.0, usa_w, 24.0);
+        let btn_hov = hover.is_some_and(|(x, hy)| btn.contains(x, hy));
+        let text_w = (btn.x - row.x - 8.0).max(0.0);
+        let name_color = if choice.link { t.accent } else { t.fg };
+        if choice.detail.is_empty() {
+            d.ui_text_sized(&choice.name, row.x, style::center_y(row.y, row.h, 18.0), text_w + 4.0, 20.0, hex(name_color), style::FONT_BODY, false);
+        } else {
+            d.ui_text_sized(&choice.name, row.x, row.y + 4.0, text_w + 4.0, 18.0, hex(name_color), style::FONT_BODY, false);
+            d.ui_text_sized(&choice.detail, row.x, row.y + 20.0, text_w + 4.0, 16.0, hex(t.muted), style::FONT_SMALL, false);
+        }
+        widgets::draw_button(d, t, btn, usa, Style::Normal, true, btn_hov, false);
+        pv.hits.push((Hit::NoteChoice(open.note, choice.k), btn));
+        if choice.link {
+            pv.hits.push((Hit::NoteFile(open.note, choice.k), Rect::new(row.x, row.y, text_w, row.h)));
+        }
+        if row_hov {
+            pv.review.preview_focus = Some((open.note, choice.k));
+        }
+        cy += CHOICE_H + CHOICE_GAP;
+    }
+    if let Some(label) = &open.file_link {
+        let row = Rect::new(body_x, cy, body_w, FILE_LINK_H);
+        let link = files.first().and_then(Option::as_ref);
+        let hov = hover.is_some_and(|(x, hy)| row.contains(x, hy));
+        d.ui_text_sized(label, row.x, style::center_y(row.y, row.h, 18.0), row.w + 4.0, 20.0, hex(t.accent), style::FONT_BODY, false);
+        if hov {
+            d.fill(row.x, row.y + row.h - 2.0, d.r.ui_text_width_as(label, style::FONT_BODY, false), 1.0, hex(t.accent));
+        }
+        if link.is_some() {
+            pv.hits.push((Hit::NoteFile(open.note, 0), row));
+        }
+        cy += FILE_LINK_H + 4.0;
+    }
+    if let Some(k) = open.preview_k
+        && let Some(link) = files.get(k).and_then(Option::as_ref)
+    {
+        let area = Rect::new(body_x, cy, body_w, open.preview_h);
+        d.fill_round(area.x, area.y, area.w, area.h, 4.0, hex(o.canvas));
+        if let Some(p) = pv.review.preview(&link.spot).cloned() {
+            prompt_card::draw_code(d, t, et, area, &p);
+        }
+        cy += open.preview_h + SECTION_GAP;
+    }
+    for button in &open.buttons {
+        let br = Rect::new(
+            body_x + button.x,
+            cy + button.row as f32 * (OPEN_BTN_H + BTN_GAP),
+            button.w,
+            OPEN_BTN_H,
+        );
+        let hov = hover.is_some_and(|(x, hy)| br.contains(x, hy));
+        let kind = match button.kind {
+            OpenButton::Action => Style::Primary,
+            OpenButton::Secondary | OpenButton::Toggle => Style::Normal,
+        };
+        widgets::draw_button(d, t, br, &button.label, kind, true, hov, false);
+        let hit = match button.kind {
+            OpenButton::Action => Hit::Note(open.note),
+            OpenButton::Secondary => Hit::NoteSecondary(open.note),
+            OpenButton::Toggle => Hit::NoteCheck(open.note),
+        };
+        pv.hits.push((hit, br));
+    }
+}
+
+// ---------- azioni della vista sulla scheda ----------
+
+impl PromptView {
+    /// Click su una riga di nota: apre la nota; riclic sulla stessa la chiude; su una riga unita
+    /// passa all'esemplare successivo della stessa famiglia.
+    pub(super) fn open_review_row(&mut self, note: usize) {
+        if self.analysis.note_check(note).is_checked() {
+            if self.review.open() == Some(note) {
+                self.set_review_open(None);
+            } else {
+                self.set_review_open(Some(note));
+            }
+            return;
+        }
+        if let Some(current) = self.review.open() {
+            let members = row_members(&self.analysis, current);
+            if members.len() > 1 && members.contains(&note) {
+                let pos = members.iter().position(|&i| i == current).unwrap_or(0);
+                let next = members[(pos + 1) % members.len()];
+                self.set_review_open(Some(next));
+                return;
+            }
+            if current == note {
+                self.set_review_open(None);
+                return;
+            }
+        }
+        self.set_review_open(Some(note));
+    }
+
+    /// Apre (o chiude) la nota `note` nella scheda «Revisione», tenendo cursor e gruppo allineati.
+    pub(super) fn set_review_open(&mut self, note: Option<usize>) {
+        let group = note.and_then(|i| {
+            let n = self.analysis.notes.get(i)?;
+            Some(if self.analysis.note_check(i).is_checked() {
+                PanelGroup::Done
+            } else {
+                PanelGroup::from_group(n.review_meta().group())
+            })
+        });
+        self.review.set_open(note);
+        self.note_cursor = note;
+        if let Some(group) = group {
+            self.review.ensure_group(group);
+        }
+    }
+
+    /// Come [`Self::set_review_open`] ma guarda `analysis`, quella che sta per sostituire le note
+    /// correnti (usato durante una nuova analisi).
+    pub(super) fn set_review_open_from(&mut self, note: Option<usize>, analysis: &PromptAnalysis) {
+        let group = note.and_then(|i| {
+            let n = analysis.notes.get(i)?;
+            Some(if analysis.note_check(i).is_checked() {
+                PanelGroup::Done
+            } else {
+                PanelGroup::from_group(n.review_meta().group())
+            })
+        });
+        self.review.set_open(note);
+        self.note_cursor = note;
+        if let Some(group) = group {
+            self.review.ensure_group(group);
+        }
+    }
+
+    pub(super) fn toggle_review_group(&mut self, group: PanelGroup) {
+        self.review.toggle_group(group);
+    }
+
+    /// Segna che la nota `i` è stata appena risolta: alla prossima analisi si apre la successiva
+    /// nell'ordine del pannello.
+    pub(super) fn mark_review_advance(&mut self, i: usize) {
+        if let Some(meta) = self.analysis.notes.get(i).map(PromptNote::review_meta) {
+            self.review.mark_advance(meta);
+        }
+    }
+
+    pub(super) fn review_open_index(&self) -> Option<usize> {
+        self.review.open()
+    }
+
+    pub(super) fn review_scroll_by(&mut self, delta: f32) {
+        self.review.scroll_by(delta);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boundary::ui::explorer::prompt_view::{LintRef, NoteSeverity, PromptClick, PromptOut, PromptTransform};
+    use crate::entity::prompt::lint::RuleId;
+
+    fn measure(s: &str, _size: f32, _bold: bool) -> f32 {
+        s.chars().count() as f32 * 8.0
+    }
+
+    fn note(title: &str, family: Family, severity: NoteSeverity, start: usize) -> PromptNote {
+        PromptNote {
+            range: start..start + 5,
+            title: title.into(),
+            message: "motivo della nota".into(),
+            severity,
+            family,
+            action: None,
+            secondary_action: None,
+            choices: Vec::new(),
+            files: Vec::new(),
+        }
+    }
+
+    fn analysis_with(notes: Vec<PromptNote>) -> PromptAnalysis {
+        PromptAnalysis {
+            notes,
+            transforms: Vec::<PromptTransform>::new(),
+            ..Default::default()
+        }
+    }
+
+    fn build(pv: &PromptView, width: f32) -> PanelLayout {
+        build_layout(&pv.analysis, &pv.review, &pv.last_text, width, &measure)
+    }
+
+    fn text(n: usize) -> String {
+        (0..n).map(|i| format!("parola{i:02} ")).collect()
+    }
+
+    #[test]
+    fn summary_groups_and_closed_row_height() {
+        let notes = vec![
+            note("Quale file intendi?", Family::FileRiferimento, NoteSeverity::Warning, 0),
+            note("File non salvato", Family::FileNonSalvato, NoteSeverity::Warning, 20),
+            note("Manca la verifica", Family::VerificaAssente, NoteSeverity::Suggestion, 40),
+            note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 50),
+            note("Verbo vago", Family::VerbiVaghi, NoteSeverity::Suggestion, 60),
+            note("Forma della risposta", Family::FormaRisposta, NoteSeverity::Suggestion, 70),
+            note("Negazioni", Family::Negazioni, NoteSeverity::Suggestion, 80),
+            note("Richieste sparse", Family::RichiesteSparse, NoteSeverity::Suggestion, 90),
+            note("Materiale non delimitato", Family::MaterialeNonDelimitato, NoteSeverity::Suggestion, 100),
+            note("Formule a vuoto", Family::FormuleAVuoto, NoteSeverity::Suggestion, 110),
+            note("Parola sconosciuta", Family::ParolaSconosciuta, NoteSeverity::Suggestion, 120),
+            note("{{branch}}", Family::Variabile, NoteSeverity::Info, 130),
+        ];
+        let mut pv = PromptView::new();
+        pv.analysis = analysis_with(notes);
+        pv.last_text = text(200);
+        let layout = build(&pv, 400.0);
+        let EntryKind::Summary { title_lines, .. } = &layout.entries[0].kind else {
+            panic!("riepilogo in cima");
+        };
+        assert_eq!(title_lines.join(" "), "2 cose da decidere prima di inviare");
+        let groups: Vec<(PanelGroup, usize, bool)> = layout
+            .entries
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntryKind::Group { group, count, open } => Some((*group, *count, *open)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            groups,
+            vec![
+                (PanelGroup::Decide, 2, true),
+                (PanelGroup::Advice, 8, true),
+                (PanelGroup::Spelling, 1, false),
+                (PanelGroup::Info, 1, false),
+            ]
+        );
+        // Righe chiuse da 32 DIP; Ortografia e Informazioni chiusi non mostrano righe.
+        let closed: Vec<&Entry> = layout
+            .entries
+            .iter()
+            .filter(|e| matches!(e.kind, EntryKind::Closed { .. }))
+            .collect();
+        assert_eq!(closed.len(), 2 + 5, "2 da decidere e i primi 5 consigli");
+        assert!(closed.iter().all(|e| e.h == NOTE_ROW_H && e.h == 32.0));
+        // «Mostra altri 3» per i tre consigli oltre il quinto.
+        assert!(layout.entries.iter().any(|e| matches!(e.kind, EntryKind::More { hidden: 3 })));
+        // Un gruppo vuoto non si disegna.
+        let mut only_advice = PromptView::new();
+        only_advice.analysis = analysis_with(vec![note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 0)]);
+        let layout = build(&only_advice, 400.0);
+        let groups: Vec<PanelGroup> = layout
+            .entries
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntryKind::Group { group, .. } => Some(*group),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(groups, vec![PanelGroup::Advice]);
+    }
+
+    #[test]
+    fn summary_when_ready_and_advice_count() {
+        let mut pv = PromptView::new();
+        pv.analysis = analysis_with(vec![note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 0)]);
+        let (title, sub) = summary_text(&pv.analysis);
+        assert_eq!(title, "Pronto da inviare");
+        assert_eq!(sub.as_deref(), Some("Restano 1 consigli, se vuoi."));
+        pv.analysis.notes.clear();
+        let (title, sub) = summary_text(&pv.analysis);
+        assert_eq!(title, "Pronto da inviare");
+        assert_eq!(sub.as_deref(), Some("Niente da sistemare."));
+    }
+
+    #[test]
+    fn click_on_a_closed_row_and_its_quick_button_are_distinct_hits() {
+        // La riga chiude/ apre la nota; il pulsante rapido, registrato dopo nel disegno, vince
+        // sopra il suo rettangolo. Qui si verifica l'ordine dei rettangoli con due hit finti.
+        let mut pv = PromptView::new();
+        pv.analysis = analysis_with(vec![note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 0)]);
+        let r = Rect::new(0.0, 0.0, 200.0, 32.0);
+        pv.hits.push((Hit::ReviewOpen(0), r));
+        pv.hits.push((Hit::Note(0), Rect::new(140.0, 5.0, 48.0, 22.0)));
+        assert_eq!(pv.click(160.0, 10.0), PromptClick::Handled(vec![PromptOut::NoteAction(0, 140.0, 27.0)]));
+        assert_eq!(pv.click(20.0, 10.0), PromptClick::Handled(Vec::new()));
+        assert_eq!(pv.review_open_index(), Some(0));
+    }
+
+    #[test]
+    fn only_one_note_is_open_and_its_height_has_all_sections() {
+        let mut notes = vec![
+            note("Quale file intendi?", Family::FileRiferimento, NoteSeverity::Warning, 0),
+            note("Quale file intendi?", Family::FileRiferimento, NoteSeverity::Warning, 20),
+        ];
+        notes[0].choices = vec!["a.rs:1".into(), "b.rs:2".into()];
+        notes[0].files = vec![
+            Some(FileLink {
+                label: "src/a.rs:1".into(),
+                spot: CodeSpot { path: "src/a.rs".into(), line: Some(0), col: 0, name: "draw".into() },
+            }),
+            Some(FileLink {
+                label: "src/b.rs:2".into(),
+                spot: CodeSpot { path: "src/b.rs".into(), line: Some(1), col: 0, name: "draw".into() },
+            }),
+        ];
+        let mut pv = PromptView::new();
+        pv.analysis = analysis_with(notes);
+        pv.last_text = text(40);
+        let closed = build(&pv, 400.0);
+        let closed_h = closed
+            .entries
+            .iter()
+            .find(|e| matches!(e.kind, EntryKind::Closed { .. }))
+            .unwrap()
+            .h;
+        assert_eq!(closed_h, 32.0);
+        pv.set_review_open(Some(0));
+        let open = build(&pv, 400.0);
+        let opens: Vec<&OpenLayout> = open
+            .entries
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntryKind::Open(o) => Some(o),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(opens.len(), 1, "una sola nota aperta");
+        assert_eq!(opens[0].note, 0);
+        assert!(opens[0].height > 32.0 + 38.0, "motivo, candidati e anteprima");
+        assert_eq!(opens[0].choices.len(), 2);
+        assert_eq!(opens[0].choices[0].name, "a.rs:1");
+        assert!(opens[0].choices[0].detail.contains("src"));
+        assert!(opens[0].choices[0].detail.contains("draw"));
+        assert!(opens[0].preview_k.is_some());
+        // La seconda nota resta chiusa.
+        assert!(open.entries.iter().any(|e| matches!(&e.kind, EntryKind::Closed { note: 1, .. })));
+        // Aprire la seconda chiude la prima.
+        pv.set_review_open(Some(1));
+        let open = build(&pv, 400.0);
+        let opens: Vec<&OpenLayout> = open
+            .entries
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntryKind::Open(o) => Some(o),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(opens.len(), 1);
+        assert_eq!(opens[0].note, 1);
+    }
+
+    #[test]
+    fn correction_is_before_arrow_after_for_mechanical_lint_notes() {
+        let mut pv = PromptView::new();
+        let mut n = note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 0);
+        n.range = 0..5;
+        pv.analysis = PromptAnalysis {
+            notes: vec![n],
+            rules: vec![LintRef { range: 0..5, title: "Enfasi", rule: RuleId::Enfasi }],
+            ..Default::default()
+        };
+        pv.last_text = "ASSOLUTAMENTE fatto".into();
+        let correction = correction_for(&pv.analysis, &pv.analysis.notes[0], &pv.last_text).unwrap();
+        assert_eq!(correction.0, "ASSOL");
+        assert_eq!(correction.1, "assol");
+    }
+
+    #[test]
+    fn merged_advice_rows_show_the_count_and_cycle_between_members() {
+        let mut pv = PromptView::new();
+        pv.analysis = analysis_with(vec![
+            note("Verbo vago", Family::VerbiVaghi, NoteSeverity::Suggestion, 0),
+            note("Verbo vago", Family::VerbiVaghi, NoteSeverity::Suggestion, 10),
+            note("Verbo vago", Family::VerbiVaghi, NoteSeverity::Suggestion, 20),
+        ]);
+        pv.last_text = text(40);
+        let layout = build(&pv, 400.0);
+        let EntryKind::Closed { title, count, note: first, .. } = layout
+            .entries
+            .iter()
+            .find(|e| matches!(e.kind, EntryKind::Closed { .. }))
+            .map(|e| &e.kind)
+            .unwrap()
+        else {
+            panic!("riga unita");
+        };
+        assert_eq!(title, "Verbo vago ×3");
+        assert_eq!(*count, 3);
+        assert_eq!(*first, 0);
+        // Clic sulla riga unita: primo esemplare, poi il successivo a ogni click.
+        pv.open_review_row(0);
+        assert_eq!(pv.review_open_index(), Some(0));
+        pv.open_review_row(0);
+        assert_eq!(pv.review_open_index(), Some(1));
+        pv.open_review_row(0);
+        assert_eq!(pv.review_open_index(), Some(2));
+        pv.open_review_row(0);
+        assert_eq!(pv.review_open_index(), Some(0));
+        // Con una sola nota, ricliccare chiude.
+        let mut single = PromptView::new();
+        single.analysis = analysis_with(vec![note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 0)]);
+        single.open_review_row(0);
+        assert_eq!(single.review_open_index(), Some(0));
+        single.open_review_row(0);
+        assert_eq!(single.review_open_index(), None);
+    }
+
+    #[test]
+    fn clicks_toggle_groups_show_more_and_open_rows() {
+        let mut pv = PromptView::new();
+        let families = [
+            Family::VerificaAssente,
+            Family::Enfasi,
+            Family::Negazioni,
+            Family::VerbiVaghi,
+            Family::RichiesteSparse,
+            Family::FormaRisposta,
+            Family::MaterialeNonDelimitato,
+        ];
+        let notes: Vec<PromptNote> = families
+            .iter()
+            .enumerate()
+            .map(|(i, family)| note(&format!("Consiglio {i}"), *family, NoteSeverity::Suggestion, i * 10))
+            .collect();
+        pv.analysis = analysis_with(notes);
+        pv.last_text = text(200);
+        let r = Rect::new(0.0, 0.0, 100.0, 32.0);
+        pv.hits.push((Hit::ReviewGroup(PanelGroup::Spelling), r));
+        assert_eq!(pv.click(10.0, 10.0), PromptClick::Handled(Vec::new()));
+        assert!(pv.review.is_group_open(PanelGroup::Spelling));
+        pv.hits.push((Hit::ReviewMore, Rect::new(0.0, 40.0, 100.0, 28.0)));
+        assert_eq!(pv.click(10.0, 50.0), PromptClick::Handled(Vec::new()));
+        assert!(pv.review.showing_all_advice());
+        pv.hits.push((Hit::ReviewOpen(2), Rect::new(0.0, 80.0, 100.0, 32.0)));
+        assert_eq!(pv.click(10.0, 90.0), PromptClick::Handled(Vec::new()));
+        assert_eq!(pv.review_open_index(), Some(2));
+        assert_eq!(pv.note_cursor, Some(2));
+        pv.hits.push((Hit::ReviewOpen(4), Rect::new(0.0, 120.0, 100.0, 32.0)));
+        assert_eq!(pv.click(10.0, 130.0), PromptClick::Handled(Vec::new()));
+        assert_eq!(pv.review_open_index(), Some(4));
+        // I pulsanti della nota aperta tornano come azioni.
+        pv.hits.push((Hit::Note(4), Rect::new(0.0, 160.0, 60.0, 26.0)));
+        let PromptClick::Handled(outs) = pv.click(10.0, 170.0) else { panic!("click") };
+        assert_eq!(outs, vec![PromptOut::NoteAction(4, 0.0, 186.0)]);
+        pv.hits.push((Hit::NoteChoice(4, 1), Rect::new(80.0, 160.0, 48.0, 24.0)));
+        assert_eq!(pv.click(90.0, 170.0), PromptClick::Handled(vec![PromptOut::NoteChoice(4, 1)]));
+    }
+
+    #[test]
+    fn new_analysis_keeps_open_note_groups_and_scroll() {
+        let mut pv = PromptView::new();
+        let a = note("Quale file intendi?", Family::FileRiferimento, NoteSeverity::Warning, 0);
+        let b = note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 10);
+        let info = note("{{branch}}", Family::Variabile, NoteSeverity::Info, 20);
+        pv.analysis = analysis_with(vec![a.clone(), b.clone(), info.clone()]);
+        pv.set_review_open(Some(1));
+        pv.review.toggle_group(PanelGroup::Advice);
+        pv.review.toggle_group(PanelGroup::Info);
+        pv.review.show_all_advice();
+        pv.review.scroll = 42.0;
+        let c = note("File non salvato", Family::FileNonSalvato, NoteSeverity::Warning, 30);
+        pv.apply_analysis(PromptAnalysis {
+            notes: vec![c, a.clone(), b.clone(), info],
+            ..Default::default()
+        }, 2);
+        assert_eq!(pv.review_open_index(), Some(2), "la nota aperta segue il nuovo indice");
+        assert_eq!(pv.note_cursor, Some(2));
+        assert!(!pv.review.is_group_open(PanelGroup::Advice), "un gruppo chiuso resta chiuso");
+        assert!(pv.review.is_group_open(PanelGroup::Info));
+        assert!(pv.review.showing_all_advice());
+        assert_eq!(pv.review.scroll(), 42.0);
+    }
+
+    #[test]
+    fn after_apply_or_use_the_next_note_opens_across_groups_and_stops_at_the_end() {
+        let d1 = note("Quale file intendi?", Family::FileRiferimento, NoteSeverity::Warning, 0);
+        let d2 = note("File non salvato", Family::FileNonSalvato, NoteSeverity::Warning, 10);
+        let adv = note("Manca la verifica", Family::VerificaAssente, NoteSeverity::Suggestion, 0);
+        let mut pv = PromptView::new();
+        pv.analysis = analysis_with(vec![d1.clone(), d2.clone(), adv.clone()]);
+        // Applico d1: la successiva è d2, ancora fra le cose da decidere.
+        pv.set_review_open(Some(0));
+        pv.mark_review_advance(0);
+        pv.apply_analysis(PromptAnalysis { notes: vec![d2.clone(), adv.clone()], ..Default::default() }, 2);
+        assert_eq!(pv.review_open_index(), Some(0));
+        assert_eq!(pv.analysis.notes[0].title, "File non salvato");
+        // Fine gruppo «Da decidere» → primo «Consigli».
+        pv.mark_review_advance(0);
+        pv.apply_analysis(PromptAnalysis { notes: vec![adv.clone()], ..Default::default() }, 3);
+        assert_eq!(pv.review_open_index(), Some(0));
+        assert_eq!(pv.analysis.notes[0].title, "Manca la verifica");
+        // Fine elenco: nessuna nota aperta.
+        pv.mark_review_advance(0);
+        pv.apply_analysis(PromptAnalysis::default(), 4);
+        assert_eq!(pv.review_open_index(), None);
+        assert_eq!(pv.note_cursor, None);
+    }
+
+    #[test]
+    fn hidden_advice_is_skipped_in_the_panel_order_and_unmasked_after_the_decision() {
+        let mut decision = note("Quale file intendi?", Family::FileRiferimento, NoteSeverity::Warning, 0);
+        decision.range = 0..10;
+        let mut inside = note("Verbo vago", Family::VerbiVaghi, NoteSeverity::Suggestion, 2);
+        inside.range = 2..6;
+        let outside = note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 20);
+        let mut pv = PromptView::new();
+        pv.analysis = analysis_with(vec![decision.clone(), inside.clone(), outside.clone()]);
+        assert_eq!(review_order(&pv.analysis), vec![0, 2], "il consiglio coperto non sta nell'ordine");
+        pv.mark_review_advance(0);
+        pv.apply_analysis(PromptAnalysis { notes: vec![inside, outside], ..Default::default() }, 2);
+        assert_eq!(pv.review_open_index(), Some(0), "smascherato, il consiglio è il successivo");
+    }
+
+    #[test]
+    fn shifted_text_keeps_the_open_note_and_its_action_index() {
+        let mut pv = PromptView::new();
+        let mut a = note("Quale file intendi?", Family::FileRiferimento, NoteSeverity::Warning, 0);
+        a.action = Some("Applica".into());
+        let b = note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 10);
+        pv.analysis = analysis_with(vec![a.clone(), b.clone()]);
+        pv.set_review_open(Some(0));
+        // Una nota nuova in cima e il testo spostato: la nota aperta resta la stessa.
+        let mut moved = a;
+        moved.range = 20..25;
+        let mut moved_b = b;
+        moved_b.range = 30..35;
+        let c = note("File non salvato", Family::FileNonSalvato, NoteSeverity::Warning, 0);
+        pv.apply_analysis(analysis_with(vec![c, moved, moved_b]), 2);
+        let open = pv.review_open_index().expect("nota aperta");
+        assert_eq!(pv.analysis.notes[open].title, "Quale file intendi?");
+        // L'azione colpisce quell'indice, non il vecchio 0 (ora «File non salvato»).
+        pv.hits.push((Hit::Note(open), Rect::new(0.0, 0.0, 60.0, 26.0)));
+        assert_eq!(
+            pv.click(10.0, 10.0),
+            PromptClick::Handled(vec![PromptOut::NoteAction(open, 0.0, 26.0)])
+        );
+    }
+
+    #[test]
+    fn preview_is_requested_for_the_open_file_once() {
+        let mut pv = PromptView::new();
+        let mut n = note("Quale file intendi?", Family::FileRiferimento, NoteSeverity::Warning, 0);
+        n.files = vec![Some(FileLink {
+            label: "src/a.rs:1".into(),
+            spot: CodeSpot { path: "src/a.rs".into(), line: Some(0), col: 0, name: "draw".into() },
+        })];
+        pv.analysis = analysis_with(vec![n]);
+        assert!(pv.review.preview_wanted(&pv.analysis).is_none());
+        pv.set_review_open(Some(0));
+        let spot = pv.review.preview_wanted(&pv.analysis).unwrap();
+        assert_eq!(spot.path, "src/a.rs");
+        pv.review.set_preview(&spot, &None);
+        assert!(pv.review.preview_wanted(&pv.analysis).is_none());
+    }
+}

@@ -508,13 +508,14 @@ impl App {
     }
 
     /// Pulsante di una nota sui riferimenti: applica il nome proposto o apre il menu dei candidati.
-    pub(super) fn prompt_ref_action(&mut self, action: RefAction, x: f32, y: f32) {
+    /// `note` è l'indice della nota nella vista, per aprire la successiva dopo la scelta.
+    pub(super) fn prompt_ref_action(&mut self, action: RefAction, x: f32, y: f32, note: Option<usize>) {
         match action {
             RefAction::Use(mention, c) => self.prompt_choose_reference(mention, c),
             RefAction::Nothing => {}
             RefAction::Choose(mention, candidates) => {
                 let items = candidates.iter().enumerate().map(|(i, c)| MenuItem::new(i as u32 + 1, &c.label())).collect();
-                self.open_menu(Menu { items }, MenuCtx::PromptRef(mention, candidates), x, y);
+                self.open_menu(Menu { items }, MenuCtx::PromptRef(mention, candidates, note), x, y);
             }
         }
     }

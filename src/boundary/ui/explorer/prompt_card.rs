@@ -47,8 +47,8 @@ const MAX_W: f32 = 440.0;
 /// Larghezza massima di una scheda con l'anteprima del codice.
 const CODE_W: f32 = 580.0;
 const CODE_PT: f32 = 9.0;
-const CODE_LH: f32 = 15.0;
-const CODE_PAD: f32 = 4.0;
+pub(super) const CODE_LH: f32 = 15.0;
+pub(super) const CODE_PAD: f32 = 4.0;
 /// Sotto questa altezza la scheda non si stringe più: piuttosto copre la parola.
 const MIN_H: f32 = 72.0;
 
@@ -289,7 +289,7 @@ fn compose(notes: &[PromptNote], ids: &[usize], mutable: &[usize], max_w: f32, m
 }
 
 /// Accorcia dall'inizio: di un percorso contano la fine e la riga.
-fn elide_start(text: &str, max_w: f32, measure: &dyn Fn(&str) -> f32) -> String {
+pub(super) fn elide_start(text: &str, max_w: f32, measure: &dyn Fn(&str) -> f32) -> String {
     if measure(text) <= max_w {
         return text.to_string();
     }
@@ -665,7 +665,7 @@ impl Card {
 }
 
 /// Righe di codice con i colori dell'editor, la riga trovata in evidenza e senza il rientro comune.
-fn draw_code(d: &mut Draw, t: &Theme, et: &Theme, area: Rect, p: &CodeLines) {
+pub(super) fn draw_code(d: &mut Draw, t: &Theme, et: &Theme, area: Rect, p: &CodeLines) {
     let (adv, _) = d.r.mono_metrics_pt(CODE_PT);
     let lines = code_lines_from(p.lang, &p.lines.join("\n"), p.state);
     let indent = p
@@ -738,7 +738,7 @@ impl PromptView {
 }
 
 /// Regola del lint da cui viene la nota, se è del lint.
-fn lint_rule(a: &PromptAnalysis, note: &PromptNote) -> Option<RuleId> {
+pub(super) fn lint_rule(a: &PromptAnalysis, note: &PromptNote) -> Option<RuleId> {
     a.rules.iter().find(|r| r.range == note.range && r.title == note.title).map(|r| r.rule)
 }
 
@@ -827,13 +827,21 @@ impl Explorer {
 
     /// Il file di cui una scheda aperta aspetta l'anteprima, qui o in una finestra staccata.
     pub fn take_prompt_preview_request(&mut self) -> Option<CodeSpot> {
-        self.prompt_views_mut().find_map(|p| p.card.open.is_some().then(|| p.card.preview_wanted(&card_notes(&p.analysis)))?)
+        self.prompt_views_mut().find_map(|p| {
+            if p.card.open.is_some()
+                && let Some(spot) = p.card.preview_wanted(&card_notes(&p.analysis))
+            {
+                return Some(spot);
+            }
+            p.review.preview_wanted(&p.analysis)
+        })
     }
 
     /// Righe lette per `spot` (`None`: file che non si mostra), per le schede aperte.
     pub fn set_prompt_preview(&mut self, spot: &CodeSpot, lines: Option<CodeLines>) {
         for p in self.prompt_views_mut() {
             p.card.set_preview(spot, &lines);
+            p.review.set_preview(spot, &lines);
         }
     }
 
