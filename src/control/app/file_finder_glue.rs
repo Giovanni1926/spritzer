@@ -742,7 +742,7 @@ mod tests {
 
     fn found(origin: crate::entity::index::Origin, line: u32, text: &str, start: u32) -> Found {
         let hit = crate::entity::index::Hit { origin, line, start, end: start + 3, line_text: text.into(), line_offset: 0, block_end: None };
-        Found { hit, def: None }
+        Found { hit, def: None, cfg_test_line: None }
     }
 
     #[test]

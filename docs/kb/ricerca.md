@@ -44,3 +44,21 @@ disco, in tutte le ricerche e nel `Ctrl+click`.
 `Ctrl+click` nell'editor su un nome, nei file di linguaggi noti: salta alla definizione o mostra il
 popup degli usage (esclusi commenti e stringhe). Nell'editor SQL il `Ctrl+click` su una tabella fa
 altro (vedi [sql.md](sql.md#editor-sql)).
+
+## Riferimenti nel prompt
+
+Nella finestra del prompt i nomi scritti nella richiesta diventano riferimenti del «Dopo»:
+
+- I nomi fra backtick, i percorsi (anche con `:riga`), i nomi di simbolo in `snake_case` o
+  `CamelCase` e le tabelle del catalogo SQL si cercano nell'indice e nel catalogo; un simbolo con
+  una sola definizione diventa `file:riga`.
+- Un nome con più definizioni mostra una nota «Scegli» con i candidati. Se il materiale incollato
+  nomina uno solo di quei file (per esempio il percorso o il modulo `entity::sql`), quella
+  definizione si sceglie senza domanda.
+- Un nome senza corrispondenze esatte ma con uno vicino mostra una nota «Forse `nome`» con la
+  posizione del simbolo più simile; un nome di tabella inesistente fa lo stesso fra le tabelle
+  lette del catalogo.
+- «questo file» punta al documento attivo nell'editor; «l'errore» all'ultimo errore del pane di
+  destinazione o, se non c'è, delle shell nella stessa cartella; «ieri» ai commit del giorno prima
+  che toccano i file citati nel prompt.
+- I riferimenti e le note valgono per il workspace aperto e non modificano i file.

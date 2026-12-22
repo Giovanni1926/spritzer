@@ -961,7 +961,7 @@ mod tests {
             .find(|n| matches!(n, Note::RefactorScope))
             .expect("nota sul perimetro");
         assert_eq!(note.kind(), NoteKind::Scope);
-        let msg = note.text(Lang::It);
+        let msg = note.text(Lang::It).to_lowercase();
         assert!(msg.contains("perimetro"));
         assert!(msg.contains("chi lo chiama"));
     }

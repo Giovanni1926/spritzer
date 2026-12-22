@@ -1,6 +1,6 @@
 //! **Entity**: il dominio di spritzer, indipendente dalla piattaforma.
 //!
-//! Qui vivono i dati e le regole che non dipendono da come vengono mostrati né da dove
+//! Qui vivono i dati e le regole che non dipendono da come vengono mostrati nÔö£┬« da dove
 //! girano: albero degli split, temi, configurazione, keymap, stato VT dei terminali
 //! (libghostty-vt, portabile), buffer di testo ed evidenziazione, albero dei file.
 //!
@@ -31,6 +31,7 @@ pub mod layout;
 pub mod onboarding;
 pub mod prompt;
 pub mod prompt_cache;
+pub mod prompt_glossary;
 pub mod prompt_unsaved;
 pub mod sandbox;
 pub mod session_groups;

@@ -18,9 +18,10 @@
 //! del driver (`SQLColumns`, `SQLPrimaryKeys`, `SQLForeignKeys`, `SQLStatistics`), senza trigger.
 
 use crate::entity::i18n::tr;
-use crate::entity::sql::{Engine, TokKind, lex};
-use crate::entity::sql_catalog::quote_ident;
+use crate::entity::sql::{Engine, SqlConnection, TokKind, lex};
+use crate::entity::sql_catalog::{CatColumn, Catalog, quote_ident, unquote};
 use crate::entity::sql_oracle::column_type;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 
 /// Righe in testo di una query.
@@ -793,6 +794,738 @@ pub fn info_lines(info: &TableInfo) -> Vec<InfoLine> {
     out
 }
 
+// ---------- riferimenti del prompt: tabelle, colonne, percorso fra chiavi esterne (#156) ----------
+
+/// Identità di una tabella del catalogo SQL: schema e nome come li dà il database.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TableId {
+    pub schema: String,
+    pub table: String,
+}
+
+impl TableId {
+    pub fn new(schema: impl Into<String>, table: impl Into<String>) -> TableId {
+        TableId { schema: schema.into(), table: table.into() }
+    }
+
+    fn key(&self) -> (String, String) {
+        (self.schema.to_ascii_lowercase(), self.table.to_ascii_lowercase())
+    }
+
+    /// Nome da mostrare: senza schema se è quello predefinito (o vuoto), altrimenti `schema.tabella`.
+    pub fn label(&self, default_schema: &str) -> String {
+        if self.schema.is_empty() || self.schema.eq_ignore_ascii_case(default_schema) {
+            self.table.clone()
+        } else {
+            format!("{}.{}", self.schema, self.table)
+        }
+    }
+}
+
+/// Chiave esterna di una tabella: colonne della tabella che puntano a colonne di un'altra.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForeignKey {
+    pub columns: Vec<String>,
+    pub ref_schema: String,
+    pub ref_table: String,
+    pub ref_columns: Vec<String>,
+}
+
+/// Una tabella del catalogo della connessione per i riferimenti del prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogTable {
+    pub id: TableId,
+    pub columns: Vec<CatColumn>,
+    pub foreign_keys: Vec<ForeignKey>,
+}
+
+fn foreign_keys_of(info: &TableInfo) -> Vec<ForeignKey> {
+    let Ok(cons) = &info.constraints else { return Vec::new() };
+    cons.iter()
+        .filter(|c| c.kind == ConsKind::Foreign && !c.ref_table.is_empty() && !c.columns.is_empty())
+        .map(|c| ForeignKey {
+            columns: c.columns.clone(),
+            ref_schema: if c.ref_schema.is_empty() { info.schema.clone() } else { c.ref_schema.clone() },
+            ref_table: c.ref_table.clone(),
+            ref_columns: c.ref_columns.clone(),
+        })
+        .collect()
+}
+
+/// Catalogo delle tabelle di una connessione per i riferimenti del prompt: nomi, colonne e
+/// chiavi esterne. Si costruisce dal catalogo dell'explorer ([`Catalog`]) e dalle strutture
+/// lette ([`TableInfo`]); le tabelle senza struttura hanno solo le colonne (nessun percorso).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TableCatalog {
+    pub default_schema: String,
+    pub tables: Vec<CatalogTable>,
+}
+
+impl TableCatalog {
+    pub fn new(default_schema: impl Into<String>, tables: Vec<CatalogTable>) -> TableCatalog {
+        TableCatalog { default_schema: default_schema.into(), tables }
+    }
+
+    /// Dal catalogo della connessione e dalle strutture delle tabelle (che portano le chiavi
+    /// esterne). Le tabelle solo nelle strutture si aggiungono; le colonne si prendono dal
+    /// catalogo se lette, altrimenti dalla struttura.
+    pub fn from_catalog(catalog: &Catalog, infos: &[TableInfo]) -> TableCatalog {
+        let info_for = |schema: &str, table: &str| {
+            infos.iter().find(|i| {
+                i.table.eq_ignore_ascii_case(table) && (i.schema.is_empty() || i.schema.eq_ignore_ascii_case(schema))
+            })
+        };
+        let mut tables = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for s in &catalog.schemas {
+            let mut objs: Vec<&crate::entity::sql_catalog::Obj> = Vec::new();
+            for f in &s.folders {
+                if f.kind.has_columns()
+                    && let Some(items) = f.items.ready()
+                {
+                    objs.extend(items.iter());
+                }
+            }
+            for l in &s.lookups {
+                if let Some(page) = l.found.ready() {
+                    objs.extend(page.rows.iter().filter(|o| o.kind.has_columns()));
+                }
+            }
+            for o in objs {
+                if !seen.insert((s.name.to_ascii_lowercase(), o.name.to_ascii_lowercase())) {
+                    continue;
+                }
+                let id = TableId::new(&s.name, &o.name);
+                let info = info_for(&s.name, &o.name);
+                let mut columns: Vec<CatColumn> = s.columns_of(&o.name).ready().cloned().unwrap_or_default();
+                if columns.is_empty()
+                    && let Some(i) = info
+                    && let Ok(cols) = &i.columns
+                {
+                    columns = cols.iter().map(|c| CatColumn { name: c.name.clone(), type_name: c.type_name.clone() }).collect();
+                }
+                let foreign_keys = info.map(foreign_keys_of).unwrap_or_default();
+                tables.push(CatalogTable { id, columns, foreign_keys });
+            }
+        }
+        for info in infos {
+            let k = (info.schema.to_ascii_lowercase(), info.table.to_ascii_lowercase());
+            if !seen.insert(k) {
+                continue;
+            }
+            let columns = info
+                .columns
+                .as_ref()
+                .map(|cols| cols.iter().map(|c| CatColumn { name: c.name.clone(), type_name: c.type_name.clone() }).collect())
+                .unwrap_or_default();
+            tables.push(CatalogTable { id: TableId::new(&info.schema, &info.table), columns, foreign_keys: foreign_keys_of(info) });
+        }
+        TableCatalog { default_schema: catalog.default_schema.clone(), tables }
+    }
+
+    /// Tabella per nome (senza distinguere maiuscole), nello schema indicato se c'è.
+    pub fn find(&self, schema: Option<&str>, name: &str) -> Option<&CatalogTable> {
+        let name = name.trim();
+        let schema = schema.map(str::trim).filter(|s| !s.is_empty());
+        self.tables.iter().find(|t| {
+            t.id.table.eq_ignore_ascii_case(name)
+                && schema.is_none_or(|s| t.id.schema.eq_ignore_ascii_case(s))
+        })
+    }
+
+    /// Tabelle dal nome più vicino a `name` (distanza di modifica entro metà del nome, al più
+    /// `limit`), dalla più vicina.
+    pub fn nearest(&self, name: &str, limit: usize) -> Vec<TableId> {
+        let query = unquote(name.trim()).to_ascii_lowercase();
+        if query.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let cutoff = ((query.chars().count() + 1) / 2).max(2);
+        let mut scored: Vec<(usize, String, String, TableId)> = self
+            .tables
+            .iter()
+            .filter_map(|t| {
+                let cand = t.id.table.to_ascii_lowercase();
+                let d = edit_distance(&query, &cand);
+                (d <= cutoff).then(|| (d, cand, t.id.schema.to_ascii_lowercase(), t.id.clone()))
+            })
+            .collect();
+        scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
+        scored.into_iter().take(limit).map(|(_, _, _, id)| id).collect()
+    }
+
+    /// Grafo delle chiavi esterne fra le tabelle del catalogo (non orientato per i percorsi).
+    pub fn graph(&self) -> ForeignKeyGraph {
+        ForeignKeyGraph::from_tables(&self.tables)
+    }
+
+    /// Tabelle e colonne citate in un testo libero: i nomi di tabelle note che compaiono come
+    /// parole (anche al singolare o al plurale), i nomi qualificati `schema.tabella`, e il nome
+    /// dopo «tabella»/«table» anche se non esiste.
+    pub fn mentions(&self, prompt: &str) -> Vec<SqlMention> {
+        let tokens = prompt_tokens(prompt);
+        let mut mentions: Vec<SqlMention> = Vec::new();
+        let mut after_table = false;
+        for tok in &tokens {
+            let low = tok.to_ascii_lowercase();
+            if matches!(low.as_str(), "tabella" | "tabelle" | "table" | "tables") {
+                after_table = true;
+                continue;
+            }
+            if after_table {
+                after_table = false;
+                if !STOPWORDS.contains(&low.as_str()) && low.chars().any(|c| c.is_alphabetic()) {
+                    merge_mention(&mut mentions, tok.clone(), Vec::new());
+                    continue;
+                }
+            }
+            if let Some(id) = self.lookup_token(tok) {
+                merge_mention(&mut mentions, self.mention_name(&id), Vec::new());
+            } else if let Some((prefix, _col)) = tok.rsplit_once('.')
+                && let Some(id) = self.lookup_token(prefix)
+            {
+                merge_mention(&mut mentions, self.mention_name(&id), Vec::new());
+            }
+        }
+        // Colonne citate: token uguali a nomi di colonne delle tabelle già citate, o
+        // `tabella.colonna` (che aggiunge anche la tabella se non era già presente).
+        for tok in &tokens {
+            let low = tok.to_ascii_lowercase();
+            if matches!(low.as_str(), "tabella" | "tabelle" | "table" | "tables") {
+                continue;
+            }
+            if let Some((table_part, col_part)) = tok.rsplit_once('.') {
+                let col = unquote(col_part);
+                let Some(id) = self.lookup_token(table_part) else { continue };
+                let Some(table) = self.find(Some(&id.schema), &id.table) else { continue };
+                let Some(col) = table.columns.iter().find(|c| c.name.eq_ignore_ascii_case(&col)).map(|c| c.name.clone()) else {
+                    continue;
+                };
+                let name = self.mention_name(&id);
+                if let Some(m) = mentions.iter_mut().find(|m| m.table.eq_ignore_ascii_case(&name)) {
+                    if !m.columns.iter().any(|x| x.eq_ignore_ascii_case(&col)) {
+                        m.columns.push(col);
+                    }
+                } else {
+                    mentions.push(SqlMention { table: name, columns: vec![col] });
+                }
+            } else {
+                for m in mentions.iter_mut() {
+                    let (schema, name) = split_qualified(&m.table);
+                    let Some(table) = self.find(schema.as_deref(), &name) else { continue };
+                    if let Some(col) = table.columns.iter().find(|c| c.name.eq_ignore_ascii_case(&low)).map(|c| c.name.clone())
+                        && !m.columns.iter().any(|x| x.eq_ignore_ascii_case(&col))
+                    {
+                        m.columns.push(col);
+                    }
+                }
+            }
+        }
+        mentions
+    }
+
+    fn mention_name(&self, id: &TableId) -> String {
+        if id.schema.is_empty() { id.table.clone() } else { format!("{}.{}", id.schema, id.table) }
+    }
+
+    fn lookup_token(&self, tok: &str) -> Option<TableId> {
+        let tok = tok.trim().trim_matches('.');
+        if tok.is_empty() {
+            return None;
+        }
+        let (schema, name) = split_qualified(tok);
+        if let Some(t) = self.find(schema.as_deref(), &name) {
+            return Some(t.id.clone());
+        }
+        if schema.is_some() {
+            return None;
+        }
+        // Singolare/plurale fatto cadere la vocale finale (`prodotto` → `prodotti`).
+        let token = name.to_ascii_lowercase();
+        if token.chars().count() < 4 || !token.chars().last().is_some_and(is_i_vowel) {
+            return None;
+        }
+        let stem = &token[..token.len() - 1];
+        let mut found: Vec<TableId> = self
+            .tables
+            .iter()
+            .filter(|t| {
+                let cand = t.id.table.to_ascii_lowercase();
+                cand.chars().count() >= 4 && cand.chars().last().is_some_and(is_i_vowel) && &cand[..cand.len() - 1] == stem
+            })
+            .map(|t| t.id.clone())
+            .collect();
+        found.sort();
+        found.dedup();
+        (found.len() == 1).then(|| found.remove(0))
+    }
+
+    /// Riferimenti SQL per le tabelle e colonne citate: tabella risolta, colonne citate, passi
+    /// di join del percorso più breve fra le coppie di tabelle citate, dialetto e permesso di
+    /// scrittura della connessione; note per tabelle inesistenti (con i nomi vicini) e coppie
+    /// senza percorso.
+    pub fn prompt_refs(&self, mentions: &[SqlMention], connection: &ConnectionHint) -> PromptSqlRefs {
+        let graph = self.graph();
+        let mut tables: Vec<PromptTable> = Vec::new();
+        let mut ids: Vec<TableId> = Vec::new();
+        let mut notes: Vec<PromptNote> = Vec::new();
+        for m in mentions {
+            let text = m.table.trim();
+            if text.is_empty() {
+                continue;
+            }
+            let (schema, name) = split_qualified(text);
+            match self.find(schema.as_deref(), &name) {
+                Some(t) => {
+                    let key = t.id.key();
+                    let cols = match_columns(&t.columns, &m.columns);
+                    if let Some(pos) = ids.iter().position(|id| id.key() == key) {
+                        let pt = &mut tables[pos];
+                        for c in cols {
+                            if !pt.columns.iter().any(|x| x.eq_ignore_ascii_case(&c)) {
+                                pt.columns.push(c);
+                            }
+                        }
+                    } else {
+                        ids.push(t.id.clone());
+                        tables.push(PromptTable { id: t.id.clone(), columns: cols });
+                    }
+                }
+                None => {
+                    if !notes.iter().any(|n| matches!(n, PromptNote::TableNotFound { table, .. } if table.eq_ignore_ascii_case(text))) {
+                        notes.push(PromptNote::TableNotFound {
+                            table: text.to_string(),
+                            nearest: self.nearest(&name, 3),
+                        });
+                    }
+                }
+            }
+        }
+        let mut joins: Vec<JoinStep> = Vec::new();
+        for i in 0..ids.len() {
+            for j in (i + 1)..ids.len() {
+                match graph.shortest_path(&ids[i], &ids[j]) {
+                    Some(path) => {
+                        for step in path {
+                            if !joins.iter().any(|s| same_join(s, &step)) {
+                                joins.push(step);
+                            }
+                        }
+                    }
+                    None => notes.push(PromptNote::NoPath { from: ids[i].clone(), to: ids[j].clone() }),
+                }
+            }
+        }
+        PromptSqlRefs {
+            connection: *connection,
+            default_schema: self.default_schema.clone(),
+            tables,
+            joins,
+            notes,
+        }
+    }
+
+    /// Come [`prompt_refs`](Self::prompt_refs) partendo direttamente dal testo del prompt.
+    pub fn prompt_refs_from_text(&self, prompt: &str, connection: &ConnectionHint) -> PromptSqlRefs {
+        self.prompt_refs(&self.mentions(prompt), connection)
+    }
+}
+
+/// Una tabella o colonna citata nel prompt, prima della risoluzione nel catalogo.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SqlMention {
+    pub table: String,
+    pub columns: Vec<String>,
+}
+
+/// Riferimento risolto di una tabella citata: le colonne nominate nel prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptTable {
+    pub id: TableId,
+    /// Colonne citate nel prompt (vuoto se nessuna).
+    pub columns: Vec<String>,
+}
+
+/// Una chiave esterna vista come unione fra due tabelle (per il percorso più breve).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinStep {
+    pub from: TableId,
+    pub from_columns: Vec<String>,
+    pub to: TableId,
+    pub to_columns: Vec<String>,
+}
+
+impl JoinStep {
+    /// Condizione di join fra le due tabelle, orientata lungo il percorso: `clienti.id =
+    /// ordini.cliente_id`; con più colonne unite da ` AND `.
+    pub fn condition(&self, default_schema: &str) -> String {
+        let a = self.from.label(default_schema);
+        let b = self.to.label(default_schema);
+        self.from_columns
+            .iter()
+            .zip(self.to_columns.iter())
+            .map(|(x, y)| format!("{a}.{x} = {b}.{y}"))
+            .collect::<Vec<_>>()
+            .join(" AND ")
+    }
+}
+
+fn same_join(a: &JoinStep, b: &JoinStep) -> bool {
+    let cols = |x: &[String], y: &[String]| x.len() == y.len() && x.iter().zip(y).all(|(a, b)| a.eq_ignore_ascii_case(b));
+    (a.from.key() == b.from.key() && a.to.key() == b.to.key() && cols(&a.from_columns, &b.from_columns) && cols(&a.to_columns, &b.to_columns))
+        || (a.from.key() == b.to.key() && a.to.key() == b.from.key() && cols(&a.from_columns, &b.to_columns) && cols(&a.to_columns, &b.from_columns))
+}
+
+/// Grafo delle chiavi esterne fra tabelle, non orientato per la ricerca del percorso più breve.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ForeignKeyGraph {
+    nodes: Vec<TableId>,
+    edges: Vec<GraphEdge>,
+    adj: Vec<Vec<Adj>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GraphEdge {
+    from: usize,
+    to: usize,
+    /// Coppie `(colonna della tabella che possiede la chiave, colonna a cui punta)`.
+    pairs: Vec<(String, String)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Adj {
+    to: usize,
+    edge: usize,
+    forward: bool,
+}
+
+impl ForeignKeyGraph {
+    pub fn from_tables(tables: &[CatalogTable]) -> ForeignKeyGraph {
+        let mut nodes: Vec<TableId> = Vec::new();
+        let mut index: HashMap<(String, String), usize> = HashMap::new();
+        let add = |id: &TableId, nodes: &mut Vec<TableId>, index: &mut HashMap<(String, String), usize>| -> usize {
+            let k = id.key();
+            if let Some(&i) = index.get(&k) {
+                return i;
+            }
+            let i = nodes.len();
+            nodes.push(id.clone());
+            index.insert(k, i);
+            i
+        };
+        for t in tables {
+            add(&t.id, &mut nodes, &mut index);
+        }
+        let mut edges: Vec<GraphEdge> = Vec::new();
+        for t in tables {
+            let from = add(&t.id, &mut nodes, &mut index);
+            for fk in &t.foreign_keys {
+                if fk.ref_table.trim().is_empty() || fk.columns.is_empty() || fk.ref_columns.is_empty() {
+                    continue;
+                }
+                let ref_schema = if fk.ref_schema.trim().is_empty() { t.id.schema.clone() } else { fk.ref_schema.clone() };
+                let target = TableId::new(ref_schema, fk.ref_table.trim());
+                let to = add(&target, &mut nodes, &mut index);
+                let pairs: Vec<(String, String)> = fk
+                    .columns
+                    .iter()
+                    .zip(fk.ref_columns.iter())
+                    .map(|(a, b)| (a.clone(), b.clone()))
+                    .collect();
+                if !pairs.is_empty() && !edges.iter().any(|e| e.from == from && e.to == to && e.pairs == pairs) {
+                    edges.push(GraphEdge { from, to, pairs });
+                }
+            }
+        }
+        let mut adj: Vec<Vec<Adj>> = vec![Vec::new(); nodes.len()];
+        for (i, e) in edges.iter().enumerate() {
+            adj[e.from].push(Adj { to: e.to, edge: i, forward: true });
+            if e.from != e.to {
+                adj[e.to].push(Adj { to: e.from, edge: i, forward: false });
+            }
+        }
+        ForeignKeyGraph { nodes, edges, adj }
+    }
+
+    /// Tabelle del grafo (anche quelle raggiunte solo da una chiave esterna).
+    pub fn tables(&self) -> &[TableId] {
+        &self.nodes
+    }
+
+    fn index_of(&self, id: &TableId) -> Option<usize> {
+        let k = id.key();
+        self.nodes.iter().position(|n| n.key() == k)
+    }
+
+    /// Percorso più breve (in ampiezza) fra due tabelle seguendo le chiavi esterne anche al
+    /// contrario; ogni passo dà la condizione di join orientata dalla prima alla seconda.
+    /// `None` se non sono collegate; vuoto se sono la stessa tabella.
+    pub fn shortest_path(&self, from: &TableId, to: &TableId) -> Option<Vec<JoinStep>> {
+        let a = self.index_of(from)?;
+        let b = self.index_of(to)?;
+        if a == b {
+            return Some(Vec::new());
+        }
+        let mut prev: Vec<Option<(usize, usize, bool)>> = vec![None; self.nodes.len()];
+        let mut seen = vec![false; self.nodes.len()];
+        let mut queue = VecDeque::from([a]);
+        seen[a] = true;
+        while let Some(u) = queue.pop_front() {
+            for adj in &self.adj[u] {
+                if seen[adj.to] {
+                    continue;
+                }
+                seen[adj.to] = true;
+                prev[adj.to] = Some((u, adj.edge, adj.forward));
+                if adj.to == b {
+                    queue.clear();
+                    break;
+                }
+                queue.push_back(adj.to);
+            }
+        }
+        if !seen[b] {
+            return None;
+        }
+        let mut steps = Vec::new();
+        let mut cur = b;
+        while cur != a {
+            let (p, ei, forward) = prev[cur]?;
+            let e = &self.edges[ei];
+            let (from_node, to_node, from_cols, to_cols) = if forward {
+                (e.from, e.to, e.pairs.iter().map(|(f, _)| f.clone()).collect(), e.pairs.iter().map(|(_, t)| t.clone()).collect())
+            } else {
+                (e.to, e.from, e.pairs.iter().map(|(_, t)| t.clone()).collect(), e.pairs.iter().map(|(f, _)| f.clone()).collect())
+            };
+            steps.push(JoinStep {
+                from: self.nodes[from_node].clone(),
+                from_columns: from_cols,
+                to: self.nodes[to_node].clone(),
+                to_columns: to_cols,
+            });
+            cur = p;
+        }
+        steps.reverse();
+        Some(steps)
+    }
+}
+
+/// Dialetto e permesso di scrittura della connessione per i riferimenti del prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConnectionHint {
+    pub engine: Engine,
+    pub read_only: bool,
+    pub cli_writes: bool,
+}
+
+impl ConnectionHint {
+    pub fn from_connection(c: &SqlConnection) -> ConnectionHint {
+        ConnectionHint { engine: c.engine(), read_only: c.read_only, cli_writes: c.cli_writes }
+    }
+
+    /// Dialetto SQL del motore (es. `SQLite`, `PostgreSQL`).
+    pub fn dialect(&self) -> &'static str {
+        self.engine.profile().label
+    }
+
+    /// L'agente può modificare i dati (da CLI e MCP): non in sola lettura e scritture abilitate.
+    pub fn writes(&self) -> bool {
+        !self.read_only && self.cli_writes
+    }
+
+    pub fn permission(&self) -> &'static str {
+        if self.read_only {
+            "sola lettura"
+        } else if self.cli_writes {
+            "scrittura consentita"
+        } else {
+            "scrittura non consentita da CLI e MCP"
+        }
+    }
+}
+
+/// Una nota dei riferimenti del prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PromptNote {
+    /// Tabella citata che non è nel catalogo, con le tabelle dal nome più vicino.
+    TableNotFound { table: String, nearest: Vec<TableId> },
+    /// Due tabelle citate non collegate da un percorso di chiavi esterne.
+    NoPath { from: TableId, to: TableId },
+}
+
+impl PromptNote {
+    pub fn text(&self, default_schema: &str) -> String {
+        match self {
+            PromptNote::TableNotFound { table, nearest } => {
+                let mut s = format!("tabella non trovata: {table}");
+                if !nearest.is_empty() {
+                    let names: Vec<String> = nearest.iter().map(|t| t.label(default_schema)).collect();
+                    s.push_str(&format!("; tabelle dal nome più vicino: {}", names.join(", ")));
+                }
+                s
+            }
+            PromptNote::NoPath { from, to } => {
+                format!("non c'è un percorso fra le tabelle citate: {} e {}", from.label(default_schema), to.label(default_schema))
+            }
+        }
+    }
+}
+
+/// Esito dei riferimenti SQL del prompt per una connessione.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptSqlRefs {
+    pub connection: ConnectionHint,
+    pub default_schema: String,
+    pub tables: Vec<PromptTable>,
+    pub joins: Vec<JoinStep>,
+    pub notes: Vec<PromptNote>,
+}
+
+impl PromptSqlRefs {
+    pub fn dialect(&self) -> &'static str {
+        self.connection.dialect()
+    }
+
+    pub fn permission(&self) -> &'static str {
+        self.connection.permission()
+    }
+
+    pub fn conditions(&self) -> Vec<String> {
+        self.joins.iter().map(|j| j.condition(&self.default_schema)).collect()
+    }
+
+    pub fn note_texts(&self) -> Vec<String> {
+        self.notes.iter().map(|n| n.text(&self.default_schema)).collect()
+    }
+}
+
+const STOPWORDS: &[&str] = &[
+    "il", "lo", "la", "i", "gli", "le", "un", "uno", "una", "di", "del", "dello", "della", "dei", "degli", "delle", "a", "al",
+    "allo", "alla", "ai", "agli", "alle", "da", "dal", "dallo", "dalla", "dai", "dagli", "dalle", "in", "nel", "nello", "nella",
+    "nei", "negli", "nelle", "su", "sul", "sullo", "sulla", "sui", "sugli", "sulle", "per", "con", "tra", "fra", "e", "ed", "o",
+    "od", "che", "non", "esiste", "inesistente", "manca", "sono", "è", "the", "a", "an", "of", "to", "in", "on", "and", "or",
+];
+
+fn is_i_vowel(c: char) -> bool {
+    matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u')
+}
+
+/// Parole del testo separando punteggiatura e virgolette; i punti interni restano (nomi
+/// qualificati `schema.tabella`).
+fn prompt_tokens(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '`' | '"' => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+                let mut q = String::new();
+                for n in chars.by_ref() {
+                    if n == c {
+                        break;
+                    }
+                    q.push(n);
+                }
+                let q = q.trim();
+                if !q.is_empty() {
+                    out.push(q.to_string());
+                }
+            }
+            '[' => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+                let mut q = String::new();
+                let mut closed = false;
+                while let Some(n) = chars.next() {
+                    if n == ']' {
+                        closed = true;
+                        break;
+                    }
+                    q.push(n);
+                }
+                if closed && !q.trim().is_empty() {
+                    out.push(q.trim().to_string());
+                }
+            }
+            c if c.is_alphanumeric() || c == '_' || c == '$' || c == '.' => cur.push(c),
+            _ => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out.into_iter()
+        .map(|t| t.trim_matches('.').to_string())
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+fn split_qualified(name: &str) -> (Option<String>, String) {
+    let name = name.trim();
+    match name.rsplit_once('.') {
+        Some((s, t)) if !s.trim().is_empty() && !t.trim().is_empty() => (Some(unquote(s.trim())), unquote(t.trim())),
+        _ => (None, unquote(name)),
+    }
+}
+
+fn merge_mention(mentions: &mut Vec<SqlMention>, table: String, columns: Vec<String>) {
+    if let Some(m) = mentions.iter_mut().find(|m| m.table.eq_ignore_ascii_case(&table)) {
+        for c in columns {
+            if !m.columns.iter().any(|x| x.eq_ignore_ascii_case(&c)) {
+                m.columns.push(c);
+            }
+        }
+    } else {
+        mentions.push(SqlMention { table, columns });
+    }
+}
+
+fn match_columns(columns: &[CatColumn], cited: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for c in cited {
+        let c = unquote(c.rsplit('.').next().unwrap_or(c).trim());
+        if c.is_empty() {
+            continue;
+        }
+        let canonical = if columns.is_empty() {
+            Some(c)
+        } else {
+            columns.iter().find(|col| col.name.eq_ignore_ascii_case(&c)).map(|col| col.name.clone())
+        };
+        if let Some(col) = canonical
+            && !out.iter().any(|x: &String| x.eq_ignore_ascii_case(&col))
+        {
+            out.push(col);
+        }
+    }
+    out
+}
+
+/// Distanza di modifica (Levenshtein) fra due stringhe, senza distinguere maiuscole.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.to_ascii_lowercase().chars().collect();
+    let b: Vec<char> = b.to_ascii_lowercase().chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        cur[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            cur[j + 1] = (prev[j + 1] + 1).min(cur[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -913,5 +1646,243 @@ mod tests {
         let none = TableInfo { columns: Ok(Vec::new()), constraints: Ok(Vec::new()), indexes: Ok(Vec::new()), triggers: Some(Ok(Vec::new())), ..info };
         let l = info_lines(&none);
         assert_eq!((l.len(), l[0].kind), (1, LineKind::Note));
+    }
+
+    fn fk(cols: &[&str], table: &str, ref_cols: &[&str]) -> ForeignKey {
+        ForeignKey {
+            columns: cols.iter().map(|s| s.to_string()).collect(),
+            ref_schema: String::new(),
+            ref_table: table.into(),
+            ref_columns: ref_cols.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    fn ct(schema: &str, name: &str, cols: &[&str], fks: Vec<ForeignKey>) -> CatalogTable {
+        CatalogTable {
+            id: TableId::new(schema, name),
+            columns: cols.iter().map(|c| CatColumn { name: (*c).into(), type_name: "text".into() }).collect(),
+            foreign_keys: fks,
+        }
+    }
+
+    fn sample_catalog() -> TableCatalog {
+        TableCatalog::new(
+            "main",
+            vec![
+                ct("main", "clienti", &["id", "nome", "email", "citta"], vec![]),
+                ct("main", "ordini", &["id", "cliente_id", "data", "totale"], vec![fk(&["cliente_id"], "clienti", &["id"])]),
+                ct(
+                    "main",
+                    "righe_ordine",
+                    &["id", "ordine_id", "prodotto_id", "quantita"],
+                    vec![fk(&["ordine_id"], "ordini", &["id"]), fk(&["prodotto_id"], "prodotti", &["id"])],
+                ),
+                ct("main", "prodotti", &["id", "nome", "prezzo", "categoria"], vec![]),
+                ct("main", "fattura", &["id", "cliente_id", "totale"], vec![fk(&["cliente_id"], "clienti", &["id"])]),
+                ct("main", "note", &["id", "testo"], vec![]),
+            ],
+        )
+    }
+
+    fn sqlite_ro() -> ConnectionHint {
+        let c = SqlConnection { engine: "sqlite".into(), read_only: true, ..Default::default() };
+        ConnectionHint::from_connection(&c)
+    }
+
+    fn assert_no_path(refs: &PromptSqlRefs) {
+        assert!(refs.notes.iter().any(|n| matches!(n, PromptNote::NoPath { .. })), "{:?}", refs.notes);
+    }
+
+    #[test]
+    fn foreign_key_graph_finds_shortest_paths_in_both_directions() {
+        let cat = sample_catalog();
+        let g = cat.graph();
+        let id = |n: &str| TableId::new("main", n);
+        let path = g.shortest_path(&id("clienti"), &id("prodotti")).unwrap();
+        let conds: Vec<String> = path.iter().map(|s| s.condition("main")).collect();
+        assert_eq!(
+            conds,
+            [
+                "clienti.id = ordini.cliente_id",
+                "ordini.id = righe_ordine.ordine_id",
+                "righe_ordine.prodotto_id = prodotti.id",
+            ]
+        );
+        // Al contrario i passi si invertono ma restano join valide.
+        let back = g.shortest_path(&id("prodotti"), &id("clienti")).unwrap();
+        let back: Vec<String> = back.iter().map(|s| s.condition("main")).collect();
+        assert_eq!(
+            back,
+            [
+                "prodotti.id = righe_ordine.prodotto_id",
+                "righe_ordine.ordine_id = ordini.id",
+                "ordini.cliente_id = clienti.id",
+            ]
+        );
+        assert_eq!(g.shortest_path(&id("clienti"), &id("clienti")), Some(Vec::new()));
+        assert_eq!(g.shortest_path(&id("clienti"), &id("note")), None);
+        assert_eq!(g.shortest_path(&id("clienti"), &TableId::new("main", "assente")), None);
+        // Chiave esterna composta e schema diverso nel nome mostrato.
+        let composite = TableCatalog::new(
+            "app",
+            vec![
+                ct("hr", "a", &["p", "q"], vec![]),
+                CatalogTable {
+                    id: TableId::new("hr", "b"),
+                    columns: vec![CatColumn { name: "x".into(), type_name: "int".into() }, CatColumn { name: "y".into(), type_name: "int".into() }],
+                    foreign_keys: vec![ForeignKey {
+                        columns: vec!["x".into(), "y".into()],
+                        ref_schema: "hr".into(),
+                        ref_table: "a".into(),
+                        ref_columns: vec!["p".into(), "q".into()],
+                    }],
+                },
+            ],
+        );
+        let p = composite.graph().shortest_path(&TableId::new("hr", "b"), &TableId::new("hr", "a")).unwrap();
+        assert_eq!(p[0].condition("app"), "hr.b.x = hr.a.p AND hr.b.y = hr.a.q");
+    }
+
+    #[test]
+    fn prompt_refs_case_i21_sqlite_read_only_with_path() {
+        let refs = sample_catalog().prompt_refs_from_text(
+            "quanti clienti hanno comprato il prodotto Caffè nel 2026?",
+            &sqlite_ro(),
+        );
+        assert_eq!((refs.dialect(), refs.permission(), refs.connection.writes()), ("SQLite", "sola lettura", false));
+        assert_eq!(refs.tables.iter().map(|t| t.id.table.as_str()).collect::<Vec<_>>(), ["clienti", "prodotti"]);
+        assert_eq!(
+            refs.conditions(),
+            [
+                "clienti.id = ordini.cliente_id",
+                "ordini.id = righe_ordine.ordine_id",
+                "righe_ordine.prodotto_id = prodotti.id",
+            ]
+        );
+        assert!(refs.notes.is_empty());
+    }
+
+    #[test]
+    fn prompt_refs_missing_table_notes_nearest_and_no_path() {
+        let cat = sample_catalog();
+        let refs = cat.prompt_refs_from_text("la tabella fatture non esiste", &sqlite_ro());
+        assert_eq!(refs.tables.len(), 0);
+        assert_eq!(refs.notes.len(), 1);
+        match &refs.notes[0] {
+            PromptNote::TableNotFound { table, nearest } => {
+                assert_eq!(table, "fatture");
+                assert!(nearest.iter().any(|t| t.table == "fattura"), "{nearest:?}");
+            }
+            n => panic!("nota inattesa: {n:?}"),
+        }
+        let text = refs.note_texts()[0].clone();
+        assert!(text.contains("tabella non trovata") && text.contains("fattura"), "{text}");
+
+        let refs = cat.prompt_refs_from_text("le tabelle clienti e note", &sqlite_ro());
+        assert_eq!(refs.tables.iter().map(|t| t.id.table.as_str()).collect::<Vec<_>>(), ["clienti", "note"]);
+        assert!(refs.joins.is_empty());
+        assert_no_path(&refs);
+        assert!(refs.note_texts()[0].contains("non c'è un percorso fra le tabelle citate"), "{:?}", refs.note_texts());
+
+        // Una tabella assente non impedisce il percorso fra quelle trovate.
+        let refs = cat.prompt_refs(
+            &[
+                SqlMention { table: "clienti".into(), columns: vec![] },
+                SqlMention { table: "fatture".into(), columns: vec![] },
+                SqlMention { table: "prodotti".into(), columns: vec![] },
+            ],
+            &sqlite_ro(),
+        );
+        assert_eq!(refs.conditions().len(), 3);
+        assert_eq!(refs.notes.len(), 1);
+        assert!(matches!(&refs.notes[0], PromptNote::TableNotFound { table, .. } if table == "fatture"));
+    }
+
+    #[test]
+    fn prompt_refs_cited_columns_and_connection_permissions() {
+        let cat = sample_catalog();
+        let refs = cat.prompt_refs_from_text("il prodotto Caffè dei clienti con email, main.clienti.citta", &sqlite_ro());
+        let clienti = refs.tables.iter().find(|t| t.id.table == "clienti").unwrap();
+        let prodotti = refs.tables.iter().find(|t| t.id.table == "prodotti").unwrap();
+        assert_eq!(clienti.columns, ["email", "citta"]);
+        assert_eq!(prodotti.columns, Vec::<String>::new());
+        // Colonne inesistenti o non citate non si inventano.
+        let refs = cat.prompt_refs(
+            &[SqlMention { table: "clienti".into(), columns: vec!["EMAIL".into(), "boh".into()] }],
+            &sqlite_ro(),
+        );
+        assert_eq!(refs.tables[0].columns, ["email"]);
+
+        let mut c = SqlConnection { engine: "postgres".into(), read_only: false, cli_writes: false, ..Default::default() };
+        let hint = ConnectionHint::from_connection(&c);
+        assert_eq!((hint.dialect(), hint.permission(), hint.writes()), ("PostgreSQL", "scrittura non consentita da CLI e MCP", false));
+        c.cli_writes = true;
+        let hint = ConnectionHint::from_connection(&c);
+        assert_eq!((hint.dialect(), hint.permission(), hint.writes()), ("PostgreSQL", "scrittura consentita", true));
+        c.read_only = true;
+        let hint = ConnectionHint::from_connection(&c);
+        assert_eq!((hint.permission(), hint.writes()), ("sola lettura", false));
+        assert_eq!(ConnectionHint::from_connection(&SqlConnection { engine: "sqlserver".into(), read_only: true, ..Default::default() }).dialect(), "SQL Server");
+        assert_eq!(ConnectionHint::from_connection(&SqlConnection { engine: "oracle".into(), read_only: true, ..Default::default() }).dialect(), "Oracle");
+    }
+
+    #[test]
+    fn table_catalog_from_sql_catalog_uses_columns_and_table_infos() {
+        use crate::entity::sql_catalog::{Answer, Branch, Catalog, Obj, ObjKind, Page, Schemas};
+        let sample = sample_catalog();
+        let mut catalog = Catalog::new(Schemas { names: vec!["main".into()], default: "main".into(), engine: Engine::Sqlite });
+        let b = Branch::first("main", ObjKind::Table, "");
+        catalog.set_loading(&b);
+        catalog.apply(&b, Answer::Page(Page { rows: sample.tables.iter().map(|t| Obj::new(t.id.table.clone(), ObjKind::Table)).collect(), more: false }));
+        for t in &sample.tables {
+            catalog.set_columns("main", &t.id.table, t.columns.iter().map(|c| (c.name.clone(), c.type_name.clone())).collect());
+        }
+        let infos: Vec<TableInfo> = sample
+            .tables
+            .iter()
+            .map(|t| TableInfo {
+                schema: t.id.schema.clone(),
+                table: t.id.table.clone(),
+                columns: Ok(t.columns.iter().map(|c| ColumnInfo { name: c.name.clone(), type_name: c.type_name.clone(), nullable: None, default: None, pk: false }).collect()),
+                constraints: Ok(t
+                    .foreign_keys
+                    .iter()
+                    .map(|f| Constraint {
+                        name: String::new(),
+                        kind: ConsKind::Foreign,
+                        columns: f.columns.clone(),
+                        ref_schema: f.ref_schema.clone(),
+                        ref_table: f.ref_table.clone(),
+                        ref_columns: f.ref_columns.clone(),
+                        condition: String::new(),
+                    })
+                    .collect()),
+                indexes: Ok(Vec::new()),
+                triggers: None,
+            })
+            .collect();
+        let built = TableCatalog::from_catalog(&catalog, &infos);
+        assert_eq!(built.find(None, "CLIENTI").map(|t| t.id.table.as_str()), Some("clienti"));
+        assert_eq!(built.tables.len(), sample.tables.len());
+        let refs = built.prompt_refs_from_text("il prodotto dei clienti", &sqlite_ro());
+        assert_eq!(refs.conditions().len(), 3);
+        assert!(refs.notes.is_empty());
+        // Senza strutture le tabelle restano ma non hanno percorsi: nota.
+        let bare = TableCatalog::from_catalog(&catalog, &[]);
+        let refs = bare.prompt_refs_from_text("il prodotto dei clienti", &sqlite_ro());
+        assert_eq!(refs.tables.len(), 2);
+        assert_no_path(&refs);
+    }
+
+    #[test]
+    fn nearest_uses_edit_distance_with_cutoff_and_limit() {
+        let cat = sample_catalog();
+        let nearest = cat.nearest("prodott", 3);
+        assert_eq!(nearest.iter().map(|t| t.table.as_str()).collect::<Vec<_>>(), ["prodotti"]);
+        let nearest = cat.nearest("fatture", 3);
+        assert_eq!(nearest.iter().map(|t| t.table.as_str()).collect::<Vec<_>>(), ["fattura"]);
+        assert!(cat.nearest("zzzzzzzz", 3).is_empty());
+        assert_eq!(cat.nearest("", 3), Vec::<TableId>::new());
+        assert!(cat.nearest("clienti", 0).is_empty());
     }
 }

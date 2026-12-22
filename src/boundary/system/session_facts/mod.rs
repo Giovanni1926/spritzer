@@ -3,12 +3,13 @@
 //!
 //! Un thread di background legge in modo incrementale (per offset, solo righe complete) il
 //! transcript di ciascun pane osservato e sveglia la UI con `Wake::SessionFacts` quando i dati
-//! cambiano. I formati stanno in un file per agente: `claude.rs` (Claude Code) e `codex.rs`
-//! (Codex); GitHub Copilot CLI e opencode aggiungono i loro lettori sullo stesso modello comune
-//! in `entity::prompt::session`.
+//! cambiano. I formati stanno in un file per agente: `claude.rs` (Claude Code), `codex.rs`
+//! (Codex) e `copilot.rs` (GitHub Copilot CLI); opencode aggiunge il suo lettore sullo stesso
+//! modello comune in `entity::prompt::session`.
 
 mod claude;
 mod codex;
+pub(crate) mod copilot;
 pub(crate) mod tail;
 pub(crate) mod transcript;
 
@@ -19,11 +20,14 @@ use crate::control::input::{Wake, Waker};
 use crate::entity::prompt::session::SessionFacts;
 use claude::ClaudeReader;
 use codex::CodexReader;
+use copilot::CopilotReader;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
-use transcript::{PaneSession, claude_transcript, find_codex_rollout, session_transcript};
+use transcript::{
+    PaneSession, claude_transcript, copilot_sessions_dir, find_codex_rollout, find_copilot_events_in, session_transcript,
+};
 
 const BUSY: Duration = Duration::from_secs(1);
 const IDLE: Duration = Duration::from_secs(5);
@@ -92,23 +96,33 @@ fn resolve_claude(target: &Target) -> Option<PathBuf> {
     }
 }
 
+fn resolve_copilot(target: &Target, cache: &mut HashMap<PathBuf, Option<String>>) -> Option<PathBuf> {
+    let root = copilot_sessions_dir()?;
+    find_copilot_events_in(&root, &target.cwd, cache)
+}
+
 #[derive(Default)]
 struct PaneReader {
     target: Option<Target>,
+    agent: Option<Agent>,
     path: Option<PathBuf>,
     tail: Option<Tail>,
     claude: ClaudeReader,
     codex: CodexReader,
     codex_cache: HashMap<PathBuf, Option<String>>,
+    copilot: CopilotReader,
+    copilot_cwd_cache: HashMap<PathBuf, Option<String>>,
 }
 
 impl PaneReader {
     fn reset(&mut self, target: &Target) {
+        self.agent = Some(target.agent);
         self.path = None;
         self.tail = None;
         self.claude = ClaudeReader::new(Some(target.cwd.clone()));
         self.codex = CodexReader::new(Some(target.cwd.clone()));
         self.codex_cache.clear();
+        self.copilot = CopilotReader::new(Some(target.cwd.clone()));
     }
 
     /// Legge il nuovo; restituisce `(cambiato, occupato)`.
@@ -120,12 +134,15 @@ impl PaneReader {
         let path = match target.agent {
             Agent::Claude => resolve_claude(target),
             Agent::Codex => find_codex_rollout(&target.cwd, &mut self.codex_cache),
+            Agent::Copilot => resolve_copilot(target, &mut self.copilot_cwd_cache),
             _ => None,
         };
         if self.path != path {
             self.path = path;
+            self.agent = Some(target.agent);
             self.claude = ClaudeReader::new(Some(target.cwd.clone()));
             self.codex = CodexReader::new(Some(target.cwd.clone()));
+            self.copilot = CopilotReader::new(Some(target.cwd.clone()));
             self.tail = None;
             if self.path.is_none() {
                 return (true, false);
@@ -137,15 +154,13 @@ impl PaneReader {
             }
         }
         let Some(tail) = self.tail.as_mut() else { return (false, false) };
-        let claude = &mut self.claude;
-        let codex = &mut self.codex;
-        let codex_agent = target.agent == Agent::Codex;
-        match tail.read_new(|l| {
-            if codex_agent {
-                codex.feed_line(l);
-            } else {
-                claude.feed_line(l);
-            }
+        let agent = target.agent;
+        let (claude, codex, copilot) = (&mut self.claude, &mut self.codex, &mut self.copilot);
+        match tail.read_new(|l| match agent {
+            Agent::Claude => claude.feed_line(l),
+            Agent::Codex => codex.feed_line(l),
+            Agent::Copilot => copilot.feed_line(l),
+            _ => {}
         }) {
             Some(changed) => (changed, changed),
             None => {
@@ -153,6 +168,7 @@ impl PaneReader {
                 self.tail = None;
                 self.claude = ClaudeReader::new(Some(target.cwd.clone()));
                 self.codex = CodexReader::new(Some(target.cwd.clone()));
+                self.copilot = CopilotReader::new(Some(target.cwd.clone()));
                 if exists {
                     // Troncato: si riparte da capo al giro dopo.
                     (true, true)
@@ -165,8 +181,9 @@ impl PaneReader {
     }
 
     fn facts(&self) -> SessionFacts {
-        match self.target.as_ref().map(|t| t.agent) {
+        match self.agent {
             Some(Agent::Codex) => self.codex.facts().clone(),
+            Some(Agent::Copilot) => self.copilot.facts().clone(),
             _ => self.claude.facts().clone(),
         }
     }

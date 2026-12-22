@@ -15,6 +15,11 @@
 //! handle standard e, se Claude Code lo avvia con `windowsHide`, senza console; l'eventuale
 //! sequenza si mescolerebbe comunque con il ridisegno di Ink.
 //!
+//! Su `UserPromptSubmit` l'hook fa anche da ponte per l'indice momentaneo dei termini
+//! (#172): se il prompt cita termini confermati nel file della sessione
+//! (`%LOCALAPPDATA%\spritzer\glossary\<session_id>.json`), stampa su stdout il JSON con
+//! `hookSpecificOutput.additionalContext`; i termini probabili non si usano mai.
+//!
 //! Senza spritzer (variabili assenti, finestra chiusa) il comando legge stdin, non stampa
 //! nulla ed esce con 0: Claude Code non se ne accorge.
 //!
@@ -32,8 +37,11 @@
 //! file rovinato va in `%LOCALAPPDATA%\spritzer\hook.log`. Il transcript si legge dalla coda
 //! (ultimi 4 MB) per restare sotto il timeout di 10 s.
 
+use crate::boundary::cli::mcp;
 use crate::boundary::cli::statusline::{backup, claude_settings_path, exe_command, read_settings, write_settings, LinkState};
 use crate::entity::integrations::{self, HOOK_EVENTS, QUESTION_TOOLS};
+use crate::entity::prompt_glossary::{Glossary, context_text, match_prompt};
+use crate::entity::term::commands::{CommandSummary, format_context};
 use crate::entity::term::prompt::Signal;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -147,18 +155,139 @@ pub fn run(arg: Option<&str>) {
         }
         return;
     }
-    if let Some(out) = respond(event, &v) {
+    let env = |k| std::env::var(k).ok().and_then(|s| s.trim().parse::<u64>().ok());
+    let mut extra = if event == "UserPromptSubmit" {
+        env(ENV_PANE).and_then(|pane| terminal_context(pane as u32))
+    } else {
+        None
+    };
+    // Indice momentaneo dei termini (#172): se il prompt cita termini confermati della
+    // sessione, l'hook aggiunge termine e destinazione come `additionalContext`, insieme
+    // all'eventuale contesto dei comandi dei terminali (#163) e a quello della finestra (#159).
+    if event == "UserPromptSubmit" {
+        if let Some(glossary) = prompt_context(&v) {
+            extra = Some(match extra {
+                Some(prev) => format!("{glossary}\n\n{prev}"),
+                None => glossary,
+            });
+        }
+    }
+    if let Some(out) = response_with_context(event, respond(event, &v), extra) {
         println!("{out}");
     }
     let Some(sig) = signal(event, &v) else { return };
-    let env = |k| std::env::var(k).ok().and_then(|s| s.trim().parse::<u64>().ok());
     if let (Some(hwnd), Some(pane)) = (env(ENV_HWND), env(ENV_PANE)) {
         send(hwnd as isize, pane as u32, sig);
     }
 }
 
+/// Contesto sui comandi finiti nei terminali del workspace dall'ultimo turno, come testo da
+/// unire all'`additionalContext` della risposta.
+/// `None` se l'app non risponde, se il canale locale non c'è o se non c'è nessun comando.
+fn terminal_context(pane: u32) -> Option<String> {
+    let wait = Duration::from_millis(800);
+    let reply = mcp::query_local("terminal_commands", &json!({ "pane": pane }), wait)?;
+    let summaries = parse_commands(&reply);
+    let ctx = format_context(&summaries);
+    (!ctx.is_empty()).then_some(ctx)
+}
+
+/// Estrae i riepiloghi dalla risposta del canale locale (`{content: [{type:"text", text:"[...]"}]}`).
+fn parse_commands(reply: &Value) -> Vec<CommandSummary> {
+    if reply.get("isError").and_then(Value::as_bool) == Some(true) {
+        return Vec::new();
+    }
+    reply
+        .pointer("/content/0/text")
+        .and_then(Value::as_str)
+        .and_then(|text| serde_json::from_str::<Vec<CommandSummary>>(text).ok())
+        .unwrap_or_default()
+}
+
+/// Unisce il nostro `additionalContext` (testo, una riga per comando) con la risposta di
+/// `respond`/build, che può già avere il suo `additionalContext` o un altro campo (es. `decision`).
+/// Se non c'è né risposta né contesto non stampa nulla.
+fn response_with_context(event: &str, response: Option<String>, extra: Option<String>) -> Option<String> {
+    let extra = extra.filter(|s| !s.is_empty());
+    match (response, extra) {
+        (None, None) => None,
+        (Some(out), None) => Some(out),
+        (None, Some(extra)) => Some(
+            json!({
+                "hookSpecificOutput": {
+                    "hookEventName": event,
+                    "additionalContext": extra,
+                }
+            })
+            .to_string(),
+        ),
+        (Some(out), Some(extra)) => {
+            if let Ok(mut parsed) = serde_json::from_str::<Value>(&out) {
+                if let Some(hook) = parsed.get_mut("hookSpecificOutput").and_then(Value::as_object_mut) {
+                    let existing = hook
+                        .get("additionalContext")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    let joined = if existing.is_empty() { extra } else { format!("{extra}\n\n{existing}") };
+                    hook.insert("additionalContext".to_string(), json!(joined));
+                    if !hook.contains_key("hookEventName") {
+                        hook.insert("hookEventName".to_string(), json!(event));
+                    }
+                    return Some(parsed.to_string());
+                }
+            }
+            Some(out)
+        }
+    }
+}
+
 fn send(window: isize, pane: u32, sig: Signal) -> bool {
     os::send_to_window(window, encode(pane, sig).as_bytes())
+}
+
+// ---------- indice dei termini (#172) ----------
+
+/// `%LOCALAPPDATA%\spritzer\glossary`: un JSON per sessione di Claude Code. Lo scrive
+/// `prompt_glue.rs` (#171) e lo legge l'hook `UserPromptSubmit`.
+pub fn glossary_dir() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("spritzer").join("glossary"))
+}
+
+/// File dell'indice per `session_id` (stessa pulizia dei nomi della statusLine).
+pub fn glossary_file(dir: &Path, session_id: &str) -> PathBuf {
+    crate::boundary::cli::statusline::session_file(dir, session_id)
+}
+
+/// Testo `additionalContext` per un prompt dato il contenuto del file dell'indice.
+pub fn context_from_glossary(text: &str, prompt: &str) -> Option<String> {
+    let glossary = Glossary::from_json(text)?;
+    let matches = match_prompt(prompt, &glossary);
+    context_text(&matches)
+}
+
+/// Contesto per un evento `UserPromptSubmit`: legge l'indice della sessione indicata da
+/// `session_id` nel JSON dell'hook. File assente o illeggibile: nessun contesto.
+pub fn prompt_context(v: &Value) -> Option<String> {
+    let prompt = v["prompt"].as_str()?;
+    let session = v["session_id"].as_str()?.trim();
+    if session.is_empty() {
+        return None;
+    }
+    let path = glossary_file(&glossary_dir()?, session);
+    let text = std::fs::read_to_string(path).ok()?;
+    context_from_glossary(&text, prompt)
+}
+
+/// JSON di risposta dell'hook con `additionalContext` (formato stderr/stdout degli hook di
+/// Claude Code per `UserPromptSubmit`).
+pub fn context_output(context: &str) -> Value {
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": context,
+        }
+    })
 }
 
 // ---------- avviso prima di una build con l'eseguibile aperto ----------
@@ -391,6 +520,14 @@ fn session_stem(session_id: &str) -> String {
 /// File dei controlli della sessione dentro `dir`.
 pub fn controls_file(dir: &Path, session_id: &str) -> PathBuf {
     dir.join(format!("{}.json", session_stem(session_id)))
+}
+
+/// Dopo tanti blocchi consecutivi dello `Stop` la verifica si lascia perdere e lo `Stop` passa.
+pub const MAX_STOP_BLOCKS: u32 = 8;
+
+/// File del conteggio dei blocchi consecutivi dello `Stop` per la sessione.
+pub fn stop_state_file(dir: &Path, session_id: &str) -> PathBuf {
+    dir.join(format!("{}.stop.json", session_stem(session_id)))
 }
 
 /// File di log degli errori dell'hook (`%LOCALAPPDATA%\spritzer\hook.log`).
@@ -747,6 +884,22 @@ fn verify_stop(v: &Value, verify: &str) -> Result<(), String> {
     check_transcript(&data, verify)
 }
 
+fn read_blocks(path: &Path, session: &str) -> u32 {
+    let Ok(text) = std::fs::read_to_string(path) else { return 0 };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else { return 0 };
+    if v["session_id"].as_str().is_some_and(|s| s != session) {
+        return 0;
+    }
+    v["blocks"].as_u64().unwrap_or(0).min(u64::from(u32::MAX)) as u32
+}
+
+fn write_blocks(path: &Path, session: &str, blocks: u32, log: &dyn Fn(&str)) {
+    let body = json!({ "session_id": session, "blocks": blocks }).to_string();
+    if let Err(e) = crate::boundary::cli::statusline::write_atomic(path, body.as_bytes()) {
+        log(&format!("stato Stop {}: {e}", path.display()));
+    }
+}
+
 fn response_with(event: &str, v: &Value, controls_path: &Path, log: &dyn Fn(&str)) -> Option<String> {
     let session = v["session_id"].as_str().unwrap_or_default().trim();
     if session.is_empty() {
@@ -757,8 +910,31 @@ fn response_with(event: &str, v: &Value, controls_path: &Path, log: &dyn Fn(&str
     let context = joined_context(&controls, event, tool);
     if event == "Stop" && controls.window {
         if let Some(cmd) = controls.verify.as_deref() {
-            if let Err(reason) = verify_stop(v, cmd) {
-                return Some(json!({ "decision": "block", "reason": reason }).to_string());
+            let state = controls_path.parent().map(|d| stop_state_file(d, session));
+            match verify_stop(v, cmd) {
+                Ok(()) => {
+                    if let Some(p) = &state {
+                        if p.is_file() {
+                            let _ = std::fs::remove_file(p);
+                        }
+                    }
+                }
+                Err(reason) => {
+                    let active = v["stop_hook_active"].as_bool().unwrap_or(false);
+                    // Un nuovo ciclo di Stop (senza `stop_hook_active`) parte da zero blocchi.
+                    let blocks = if active { state.as_deref().map_or(0, |p| read_blocks(p, session)) } else { 0 };
+                    if blocks >= MAX_STOP_BLOCKS {
+                        if let Some(p) = &state {
+                            let _ = std::fs::remove_file(p);
+                        }
+                        log(&format!("verifica «{cmd}» non superata dopo {MAX_STOP_BLOCKS} blocchi: lo Stop passa"));
+                    } else {
+                        if let Some(p) = &state {
+                            write_blocks(p, session, blocks + 1, log);
+                        }
+                        return Some(json!({ "decision": "block", "reason": reason }).to_string());
+                    }
+                }
             }
         }
     }
@@ -1029,6 +1205,42 @@ mod tests {
     }
 
     #[test]
+    fn glossary_context_only_confirmed_terms() {
+        let index = r#"{
+            "version": 1,
+            "terms": [
+                { "term": "pannello del consumo", "status": "confirmed",
+                  "destinations": [{"kind":"file","target":"src/boundary/system/usage.rs"}] },
+                { "term": "consumo", "status": "probable",
+                  "destinations": [{"kind":"file","target":"src/boundary/ui/usage_panel.rs"}] }
+            ]
+        }"#;
+        let ctx = context_from_glossary(index, "sistema il pannello del consumo").unwrap();
+        assert!(ctx.contains("pannello del consumo"));
+        assert!(ctx.contains("src/boundary/system/usage.rs"));
+        // Il probabile non entra anche se menzionato.
+        assert!(!ctx.contains("usage_panel.rs"));
+        // Prompt senza termini confermati: nessun contesto.
+        assert_eq!(context_from_glossary(index, "aggiungi un test"), None);
+        assert_eq!(context_from_glossary(index, "parla del consumo"), None);
+        // Indice assente o rotto: nessun contesto, nessun errore.
+        assert_eq!(context_from_glossary("", "pannello del consumo"), None);
+    }
+
+    #[test]
+    fn glossary_output_and_session_file() {
+        let out = context_output("termine accanto al file");
+        assert_eq!(out["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit");
+        assert_eq!(out["hookSpecificOutput"]["additionalContext"], "termine accanto al file");
+
+        let d = tmp_dir("glossary");
+        let p = glossary_file(&d, "abc-123/../x");
+        assert_eq!(p.file_name().unwrap().to_str().unwrap(), "abc-123x.json");
+        assert_eq!(glossary_file(&d, "").file_name().unwrap().to_str().unwrap(), "unknown.json");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
     fn link_without_hooks_and_invalid() {
         let d = tmp_dir("link2");
         let p = d.join("settings.json");
@@ -1040,6 +1252,79 @@ mod tests {
         assert!(link(&p, "C:/spritzer.exe hook").is_err());
         assert_eq!(std::fs::read_to_string(&p).unwrap(), r#"{"hooks": 3}"#);
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn prompt_context_extracts_summaries_without_content() {
+        let cmds = json!([
+            { "pane": 3, "command": "cargo test sql::", "exit": 101, "lines": 57 },
+            { "pane": 1, "command": "git status", "exit": 0, "lines": 2 }
+        ]);
+        let reply = json!({
+            "content": [{ "type": "text", "text": cmds.to_string() }],
+            "isError": false
+        });
+        let summaries = parse_commands(&reply);
+        assert_eq!(summaries.len(), 2);
+        assert_eq!(summaries[0].pane, 3);
+        assert_eq!(summaries[0].exit, Some(101));
+        assert_eq!(summaries[0].lines, 57);
+
+        let ctx = format_context(&summaries);
+        let out = response_with_context("UserPromptSubmit", None, Some(ctx.clone())).unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit");
+        assert_eq!(
+            v["hookSpecificOutput"]["additionalContext"].as_str().unwrap(),
+            "pane 3: cargo test sql:: (uscita 101, 57 righe)\npane 1: git status (uscita 0, 2 righe)"
+        );
+        assert!(!ctx.contains("running 0 tests"));
+        // Nessun comando: niente riga e niente JSON.
+        assert!(response_with_context("UserPromptSubmit", None, None).is_none());
+        // Risposta d'errore o non JSON: nessun comando.
+        assert!(parse_commands(&json!({ "content": [{ "type": "text", "text": "errore" }], "isError": true })).is_empty());
+        assert!(parse_commands(&json!({ "content": [{ "type": "text", "text": "non json" }] })).is_empty());
+        assert!(parse_commands(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn response_with_context_combines_with_respond_and_build() {
+        let our_ctx = "pane 3: cargo test sql:: (uscita 101, 57 righe)".to_string();
+        let respond = Some(
+            json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "UserPromptSubmit",
+                    "additionalContext": "contesto della finestra"
+                }
+            })
+            .to_string(),
+        );
+        let out = response_with_context("UserPromptSubmit", respond, Some(our_ctx.clone())).unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            v["hookSpecificOutput"]["additionalContext"],
+            format!("{our_ctx}\n\ncontesto della finestra")
+        );
+        // Solo risposta di respond (senza nostri comandi): resta identica.
+        let only = response_with_context("UserPromptSubmit", Some(r#"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"solo"}}"#.into()), None).unwrap();
+        assert_eq!(only, r#"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"solo"}}"#);
+        // Risposta di respond con additionalContext vuoto: mette il nostro.
+        let empty = response_with_context(
+            "UserPromptSubmit",
+            Some(r#"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit"}}"#.into()),
+            Some(our_ctx.clone()),
+        )
+        .unwrap();
+        let v: Value = serde_json::from_str(&empty).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["additionalContext"], our_ctx);
+        // Risposta con altri campi (es. decision): non si perde nulla.
+        let other = response_with_context(
+            "Stop",
+            Some(r#"{"decision":"block","reason":"no"}"#.into()),
+            Some("extra".into()),
+        )
+        .unwrap();
+        assert_eq!(other, r#"{"decision":"block","reason":"no"}"#);
     }
 
     #[test]
@@ -1268,6 +1553,55 @@ mod tests {
         let v = stop(&d.join("manca.jsonl"));
         let out = response_with("Stop", &v, &p, &none).expect("blocco");
         assert!(out.contains("non ├¿ stata eseguita dopo l'ultima modifica"));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn stop_passes_after_eight_blocks_and_resets_on_success() {
+        let d = tmp_dir("controls-blocks");
+        let body = json!({ "session_id": "S", "window": true, "verify": "cargo test sql::" }).to_string();
+        let p = write_controls(&d, "S", &body);
+        let none = |_: &str| {};
+        let t = write_transcript(&d, &[
+            tool_use_line("e1", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
+        ]);
+        let stop = |t: &Path, active: bool| json!({
+            "session_id": "S",
+            "hook_event_name": "Stop",
+            "transcript_path": t,
+            "stop_hook_active": active
+        });
+        let state = stop_state_file(&d, "S");
+        // Primo Stop senza stop_hook_active: blocca e conta 1.
+        assert!(response_with("Stop", &stop(&t, false), &p, &none).is_some());
+        assert_eq!(read_blocks(&state, "S"), 1);
+        // Altri sette blocchi con stop_hook_active.
+        for n in 2..=MAX_STOP_BLOCKS {
+            let out = response_with("Stop", &stop(&t, true), &p, &none).unwrap_or_else(|| panic!("blocco {n} atteso"));
+            assert!(out.contains("\"block\""), "{out}");
+            assert_eq!(read_blocks(&state, "S"), n);
+        }
+        // Nono Stop: passa e azzera lo stato.
+        assert_eq!(response_with("Stop", &stop(&t, true), &p, &none), None);
+        assert!(!state.exists());
+        // Un nuovo ciclo riparte da zero.
+        assert!(response_with("Stop", &stop(&t, false), &p, &none).is_some());
+        assert_eq!(read_blocks(&state, "S"), 1);
+        // Una verifica riuscita azzera il conteggio.
+        let ok = write_transcript(&d, &[
+            tool_use_line("e1", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
+            tool_use_line("b1", "Bash", json!({ "command": "cargo test sql::" })),
+            tool_result_line("b1", "Exit code 0", false),
+        ]);
+        assert_eq!(response_with("Stop", &stop(&ok, true), &p, &none), None);
+        assert!(!state.exists());
+        // Un Stop senza stop_hook_active ignora un conteggio rimasto da prima.
+        let fail = write_transcript(&d, &[
+            tool_use_line("e1", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
+        ]);
+        write_blocks(&state, "S", MAX_STOP_BLOCKS, &none);
+        assert!(response_with("Stop", &stop(&fail, false), &p, &none).is_some());
+        assert_eq!(read_blocks(&state, "S"), 1);
         let _ = std::fs::remove_dir_all(d);
     }
 

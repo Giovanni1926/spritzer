@@ -19,6 +19,14 @@ consumo vedi [consumo.md](consumo.md).
   scelti nelle impostazioni con ascolto di prova; si possono limitare a quando la finestra non ha
   il focus.
 
+## Contesto dei prompt: comandi dei terminali
+
+Con gli hook di Claude Code collegati, a ogni prompt scritto in un pane arriva all'agente una
+riga per ogni comando finito nei terminali del workspace dall'ultimo turno: pane, comando,
+codice di uscita e numero di righe, senza il contenuto dell'output. Se tra due prompt non è
+finito nessun comando, o se Spritzer non è aperto, non si aggiunge niente. Per leggere il
+contenuto l'agente chiede le ultime righe con lo strumento MCP `terminal_tail` del pane.
+
 ## Hook di Claude Code
 
 - Gli hook si collegano e si tolgono da «Integrazioni» (riga «Hook» di Claude Code); il
@@ -28,14 +36,24 @@ consumo vedi [consumo.md](consumo.md).
 - Quando un prompt parte dalla finestra del prompt, Spritzer registra per quella sessione i
   controlli dichiarati nel prompt (in `%LOCALAPPDATA%\spritzer\controls\`, un file per sessione):
   la verifica («finché `cargo test` passa») e il perimetro («solo `src/…`»).
-  - Allo `Stop` l'agente non si ferma se la verifica non è stata eseguita con successo dopo
-    l'ultima modifica di file: riceve il motivo (non eseguita dopo l'ultima modifica, oppure
-    uscita con il codice N) e continua.
+  - Allo `Stop` l'agente non si ferma se la verifica non è stata eseguita con uscita 0 dopo
+    l'ultima modifica di file (`Edit` o `Write`): riceve il motivo (non eseguita dopo l'ultima
+    modifica, oppure uscita con il codice N) e continua.
+  - Dopo otto blocchi consecutivi dello `Stop` la verifica si lascia perdere e il nono `Stop`
+    passa, così l'agente non resta in un giro a vuoto; la finestra segnala che la verifica non è
+    riuscita.
   - Le modifiche fuori dal perimetro vengono rifiutate con il motivo; quelle fatte con la shell
     non sono controllate.
 - Il resto del contesto registrato viene aggiunto come `additionalContext`, senza bloccare né
   rifiutare. Solo i controlli registrati da un prompt mandato dalla finestra possono bloccare o
-  rifiutare.
+  rifiutare: i prompt scritti direttamente nel pane non li registrano, quindi per loro lo `Stop`
+  non blocca mai.
+- Con gli hook collegati, quando scrivi nel pane un prompt che contiene un termine confermato
+  nell'indice della sessione, Claude Code riceve anche il termine con la sua destinazione (file,
+  simbolo, etichetta o tabella); i termini solo probabili non vengono aggiunti. L'indice è per
+  sessione, in `%LOCALAPPDATA%\spritzer\glossary\<id-sessione>.json`, e si svuota con `/clear` o
+  alla fine della sessione. Se ci sono anche controlli della finestra, i due testi si aggiungono
+  insieme in `additionalContext`.
 - Senza controlli per la sessione (nessun file, file di un'altra sessione o file non regolare)
   l'hook si comporta come prima e non scrive nulla; un file rovinato viene segnalato nel log
   `%LOCALAPPDATA%\spritzer\hook.log`.
@@ -58,11 +76,17 @@ consumo vedi [consumo.md](consumo.md).
 Per ogni pane in cui gira un agente, Spritzer sa che cosa la sessione conosce già: i file e gli
 intervalli di righe letti (con lo strumento Read o da un comando di shell come `sed -n`, `cat`,
 `Get-Content`, `head`), i file modificati, le compattazioni del contesto, il contesto attuale in
-token e l'ora dell'ultima risposta. I dati si leggono in background dal transcript o dal rollout
-dell'agente, solo le righe nuove, senza rallentare l'app. Oggi vale per Claude Code e Codex: per
-Codex valgono i rollout in `%USERPROFILE%\.codex\sessions\` (o `CODEX_HOME`), con i comandi di
-shell, le patch `apply_patch` come file modificati, il contesto dagli eventi `token_count` e la
-compattazione se il formato la registra.
+token e l'ora dell'ultima risposta. I dati si leggono in background dal transcript o dal rollout,
+solo le righe nuove, senza rallentare l'app, in sola lettura; oggi per Claude Code, Codex e
+GitHub Copilot CLI.
+
+- Codex: i fatti vengono dai rollout in `%USERPROFILE%\.codex\sessions\` (o `CODEX_HOME`), con i
+  comandi di shell, le patch `apply_patch` come file modificati, il contesto dagli eventi
+  `token_count` e la compattazione se il formato la registra.
+- GitHub Copilot CLI: i fatti vengono da `events.jsonl` della sessione
+  (`COPILOT_HOME\session-state\<id>\events.jsonl`), dagli strumenti `view`, `edit`, `create`,
+  `apply_patch`, `str_replace_editor`, `bash` e `powershell`; il contesto viene dall'ultimo
+  `session.usage_record`. Il file non viene modificato.
 
 ## Launcher
 
