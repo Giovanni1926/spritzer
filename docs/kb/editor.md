@@ -44,6 +44,9 @@ prende tutto lo spazio e torna alla larghezza di prima quando ne riappare uno.
   nei file, filtro dei risultati SQL, `$env`, launcher, rinomina nell'albero). Senza focus
   l'editor mostra il cursore attenuato e fisso. Il cursore sta sempre sotto menu, popup e pannelli.
 - `Ctrl+S` salva; chiudendo un file modificato si sceglie salva, scarta o annulla.
+- Se la finestra del prompt cita un file con modifiche non salvate nell'editor, avvisa che l'agente
+  leggerà la versione su disco e offre «Salva e invia», che salva e poi invia; i file non citati
+  non danno avvisi.
 - Zoom del contenuto con `Ctrl+=`/`Ctrl+-`/`Ctrl+0` quando il pannello ha la tastiera: per testo,
   anteprima e diff cambia solo il testo dei file, non l'interfaccia né i terminali; salvato come
   «Testo dell'editor» (50–300%). Un'immagine aperta ha invece lo zoom proprio del visualizzatore
