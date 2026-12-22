@@ -75,6 +75,16 @@ pub(super) enum RefAction {
     Use(String, Candidate),
 }
 
+impl RefAction {
+    /// Azione di «Usa» sul candidato `k` di una scelta.
+    pub(super) fn choice(&self, k: usize) -> Option<RefAction> {
+        match self {
+            RefAction::Choose(mention, candidates) => Some(RefAction::Use(mention.clone(), candidates.get(k)?.clone())),
+            RefAction::Use(..) => None,
+        }
+    }
+}
+
 /// Riferimenti trovati in un testo.
 #[derive(Default)]
 pub(super) struct Found {
@@ -306,6 +316,7 @@ fn note(n: Note, range: Range<usize>) -> (PromptNote, RefAction) {
                 message: fill("«{}» si trova in {} punti", &[&mention, &candidates.len().to_string()]),
                 severity: NoteSeverity::Suggestion,
                 action: Some(tr("Scegli").to_string()),
+                choices: candidates.iter().map(Candidate::label).collect(),
             },
             RefAction::Choose(mention, candidates),
         ),
@@ -316,6 +327,7 @@ fn note(n: Note, range: Range<usize>) -> (PromptNote, RefAction) {
                 message: fill("«{}» non esiste nel workspace", &[&mention]),
                 severity: NoteSeverity::Suggestion,
                 action: Some(tr("Usa").to_string()),
+                choices: Vec::new(),
             },
             RefAction::Use(mention, suggestion),
         ),
@@ -345,6 +357,17 @@ fn error_line(output: &[String]) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn choose_note_lists_its_candidates_in_order() {
+        let file = |f: &str| Candidate::symbol("draw", f, 4, 0, crate::entity::index::SymbolKind::Fn);
+        let candidates = vec![file("b.rs"), file("a.rs")];
+        let (n, action) = note(Note::Choose { mention: "draw".into(), candidates: candidates.clone() }, 0..4);
+        assert_eq!(n.choices, ["b.rs:5", "a.rs:5"]);
+        assert!(matches!(action.choice(1), Some(RefAction::Use(_, c)) if c == candidates[1]));
+        let (n, action) = note(Note::Forse { mention: "drw".into(), suggestion: file("a.rs") }, 0..3);
+        assert!(n.choices.is_empty() && action.choice(0).is_none());
+    }
 
     #[test]
     fn relative_ignores_separators_and_case() {

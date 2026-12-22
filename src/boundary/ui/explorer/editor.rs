@@ -464,6 +464,9 @@ impl Editor {
         self.preview_version = u64::MAX;
         self.states = Vec::new();
         self.max_cols = (u64::MAX, 0);
+        if let Some(p) = self.prompt.as_deref_mut() {
+            p.card.leave();
+        }
     }
 
     /// Area di testo senza file (corpo e risposta del Modulo dell'API explorer).
