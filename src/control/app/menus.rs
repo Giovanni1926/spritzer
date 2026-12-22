@@ -118,7 +118,9 @@ impl App {
             }
             MenuCtx::Tools => self.tools_menu_action(id),
             MenuCtx::PromptDest(panes) => {
-                if let Some(id) = (id as usize).checked_sub(1).and_then(|i| panes.get(i)).copied() {
+                if id == super::prompt_multi_glue::MULTI_MENU_ID {
+                    self.prompt_multi_open();
+                } else if let Some(id) = (id as usize).checked_sub(1).and_then(|i| panes.get(i)).copied() {
                     self.choose_prompt_destination(id);
                 }
             }

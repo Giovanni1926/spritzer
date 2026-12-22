@@ -65,7 +65,7 @@ impl App {
     /// «Salva e invia»: salva i file citati e poi invia con i controlli di «Invia». Se uno è in
     /// conflitto col disco o non si salva non si invia niente e il motivo va nella barra di stato.
     pub(super) fn prompt_save_and_send(&mut self) {
-        if self.prompt.destination.is_none() {
+        if !self.prompt_has_destination() {
             self.status_msg = tr("scegli la destinazione: nessun file salvato e niente inviato").to_string();
             return;
         }

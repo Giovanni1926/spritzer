@@ -8,7 +8,8 @@
 //! `prompt_refs_glue.rs`, tabelle SQL citate in `prompt_sql_glue.rs`, bozza in `prompt_draft_glue.rs`, costo e limiti in `prompt_cost_glue.rs`,
 //! suggerimento di una sessione nuova in `prompt_session_glue.rs`, note dallo storico dei prompt in
 //! `prompt_history_glue.rs`, variabili `{{…}}` in `prompt_vars_glue.rs`, file citati non salvati in
-//! `prompt_unsaved_glue.rs`, libreria dei prompt in `prompt_library_glue.rs`.
+//! `prompt_unsaved_glue.rs`, libreria dei prompt in `prompt_library_glue.rs`, invio a più destinazioni in
+//! `prompt_multi_glue.rs`.
 
 use super::copy_provenance;
 use super::prompt_attach_glue::{self, PromptAttachState};
@@ -16,6 +17,7 @@ use super::prompt_cost_glue::CostState;
 use super::prompt_draft_glue::DraftState;
 use super::prompt_history_glue::HistoryState;
 use super::prompt_lint_glue::SessionContext;
+use super::prompt_multi_glue::{MULTI_MENU_ID, MultiState};
 use super::prompt_preview_glue::PreviewCache;
 use super::prompt_refs_glue::{Found, RefAction, RefsState};
 use super::prompt_secrets_glue::mask_notes;
@@ -69,7 +71,7 @@ pub(super) struct PromptState {
     /// Pulsanti delle note mostrate, nello stesso ordine.
     actions: Vec<NoteDo>,
     /// Token del «Dopo» mostrato e testo del costo: se il costo cambia si ridisegna.
-    tokens_after: u64,
+    pub(super) tokens_after: u64,
     cost_label: Option<String>,
     pub(super) refs: RefsState,
     pub(super) draft: DraftState,
@@ -91,6 +93,16 @@ pub(super) struct PromptState {
     pub(super) library: super::prompt_library_glue::PromptLibraryState,
     /// Punto della sessione usato per la gravità delle note mostrate (#148).
     pub(super) lint_context: Option<SessionContext>,
+    /// Più destinazioni (#181).
+    pub(super) multi: MultiState,
+}
+
+/// Esito di [`App::prompt_send_to`].
+pub(super) enum SendStep {
+    /// Fermato prima dell'invio (dato ancora in lettura, testo vuoto, pane sparito, costo rifiutato).
+    Stopped,
+    /// I controlli sono passati o l'invio è stato rifiutato; `before` è il testo «Prima».
+    Done { sent: bool, before: String },
 }
 
 /// Cosa fa il pulsante di una nota.
@@ -117,11 +129,16 @@ impl App {
             PromptOpen::Tools | PromptOpen::Pane(_) => self.prompt_file_shown(),
             PromptOpen::Text { .. } => None,
         };
+        let how_pane = matches!(how, PromptOpen::Pane(_));
         let (dest, initial) = match how {
             PromptOpen::Tools | PromptOpen::File(_) => (self.tools_prompt_destination(), None),
             PromptOpen::Pane(pane) => (Some(pane), None),
             PromptOpen::Text { text, pane } => (pane.or_else(|| self.current_agent_focus()), Some(text)),
         };
+        // «Invia a» di un pane sceglie quella destinazione.
+        if how_pane {
+            self.prompt_multi_cancel();
+        }
         self.prompt.destination = dest;
         self.prompt.pending_version = None;
         if !self.explorer.visible {
@@ -221,7 +238,7 @@ impl App {
     fn prompt_sync_view_inner(&mut self, invalidate: bool) -> bool {
         let label = self.prompt_destination_label();
         let can_send = label.is_some();
-        let changed = self.explorer.set_prompt_destination(label, can_send) | self.prompt_queue_sync();
+        let changed = self.explorer.set_prompt_destination(label, can_send) | self.prompt_queue_sync() | self.prompt_multi_sync();
         if changed && invalidate {
             self.invalidate();
             self.dock_invalidate();
@@ -241,6 +258,7 @@ impl App {
         if !self.is_agent_pane(id) {
             return;
         }
+        self.prompt_multi_cancel();
         let old = self.prompt.destination.map_or(0, |d| d.0);
         self.prompt.destination = Some(id);
         // Con un file collegato la bozza è la copia del file e non segue la destinazione.
@@ -277,6 +295,9 @@ impl App {
         if items.is_empty() {
             items.push(MenuItem::new(1, "Nessun agente in questa tab").disabled());
         }
+        if self.prompt_multi_available() {
+            items.push(MenuItem::new(MULTI_MENU_ID, tr("Più destinazioni…")));
+        }
         self.open_menu(Menu { items }, MenuCtx::PromptDest(panes), x, y);
     }
 
@@ -294,7 +315,7 @@ impl App {
         for out in self.explorer.take_prompt_out() {
             match out {
                 PromptOut::Send => {
-                    if self.prompt.destination.is_some() {
+                    if self.prompt_has_destination() {
                         self.prompt_send(true);
                     }
                 }
@@ -324,6 +345,7 @@ impl App {
                 PromptOut::Queue(pane, action) => self.prompt_queue_action(pane, action),
                 PromptOut::Library(op) => self.prompt_library(op),
                 PromptOut::MuteRule(rule) => self.prompt_lint_mute(rule),
+                PromptOut::Multi(action) => self.prompt_multi_action(action),
             }
         }
         self.prompt_library_sync();
@@ -485,7 +507,7 @@ impl App {
 
     /// Controllo d'invio adesso. Se il turno è appena finito e una voce della coda sta per partire,
     /// il prompt nuovo va dopo di lei.
-    fn prompt_send_check(&self, id: PaneId) -> Option<SendCheck> {
+    pub(super) fn prompt_send_check(&self, id: PaneId) -> Option<SendCheck> {
         let check = check_send(self.prompt_target(id)?);
         let after = check == SendCheck::Ready && self.prompt_queue_leaving(id);
         Some(if after { SendCheck::ConfirmQueued } else { check })
@@ -495,30 +517,55 @@ impl App {
     /// #138. Con l'agente al lavoro l'invio mette il prompt nella coda del pane (#180); se la
     /// destinazione non può riceverlo il motivo va nella barra di stato.
     pub(super) fn prompt_send(&mut self, enter: bool) {
+        if self.prompt.multi.selecting() {
+            // Con più destinazioni (#181) si invia soltanto.
+            if enter {
+                self.prompt_multi_send();
+            }
+            return;
+        }
         let Some(dest) = self.prompt.destination else { return };
         if !self.panes.contains_key(&dest) {
             self.prompt.destination = None;
             self.prompt_sync_view_inner(true);
             return;
         }
+        // Un esito di più destinazioni ancora mostrato non riguarda questo invio.
+        self.prompt_multi_cancel();
+        let SendStep::Done { sent, before } = self.prompt_send_to(dest, enter, true) else { return };
+        if sent {
+            // Con un file collegato le modifiche non salvate restano da recuperare.
+            if self.prompt.file.is_none() {
+                self.prompt_draft_sent(&before);
+            }
+            // L'agente sta per cambiare i file: al prossimo prompt le righe si ricercano.
+            self.prompt.refs.forget_results();
+        }
+        self.prompt_sync_view_inner(true);
+        self.invalidate();
+    }
+
+    /// I controlli e la scrittura per una destinazione, che deve essere quella della finestra: il
+    /// «Dopo» si calcola con il suo contesto. `ask_budget` falso se il costo è già stato approvato.
+    pub(super) fn prompt_send_to(&mut self, dest: PaneId, enter: bool, ask_budget: bool) -> SendStep {
         // Il ricalcolo aspetta una pausa nella scrittura: qui serve il «Dopo» del testo di adesso.
         self.prompt_analyze_now();
         if self.prompt_vars_block_send() || self.prompt_attach_block_send() {
-            return;
+            return SendStep::Stopped;
         }
-        let Some(snap) = self.explorer.prompt_snapshot() else { return };
+        let Some(snap) = self.explorer.prompt_snapshot() else { return SendStep::Stopped };
         let (before, text) = (snap.text, snap.after);
         if text.is_empty() {
-            return;
+            return SendStep::Stopped;
         }
-        let Some(mut check) = self.prompt_send_check(dest) else { return };
+        let Some(mut check) = self.prompt_send_check(dest) else { return SendStep::Stopped };
         let cost = self.prompt_cost(self.prompt.tokens_after);
-        if enter && !matches!(check, SendCheck::Refused(_)) && !self.prompt_budget_allows(dest, cost.as_ref()) {
-            return;
+        if enter && ask_budget && !matches!(check, SendCheck::Refused(_)) && !self.prompt_budget_allows(dest, cost.as_ref()) {
+            return SendStep::Stopped;
         }
         // Durante la domanda sul costo il turno può essere finito o un dialogo comparso.
         if enter {
-            let Some(now) = self.prompt_send_check(dest) else { return };
+            let Some(now) = self.prompt_send_check(dest) else { return SendStep::Stopped };
             check = now;
         }
         let notice = check.notice(lang(), &self.pane_name(dest));
@@ -533,15 +580,13 @@ impl App {
         }
         if sent {
             self.prompt_budget_record(dest, cost.as_ref());
-            // Con un file collegato le modifiche non salvate restano da recuperare.
-            if self.prompt.file.is_none() {
-                self.prompt_draft_sent(&before);
-            }
-            // L'agente sta per cambiare i file: al prossimo prompt le righe si ricercano.
-            self.prompt.refs.forget_results();
         }
-        self.prompt_sync_view_inner(true);
-        self.invalidate();
+        SendStep::Done { sent, before }
+    }
+
+    /// C'è qualcosa a cui inviare: la destinazione singola o la scelta a più destinazioni.
+    pub(super) fn prompt_has_destination(&self) -> bool {
+        self.prompt.destination.is_some() || self.prompt.multi.selecting()
     }
 
     /// Scrive `text` nel pane `id` (bracketed paste se attivo, escape colori rimossi) e preme

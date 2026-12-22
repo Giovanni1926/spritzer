@@ -48,6 +48,7 @@ mod prompt_attach_glue;
 mod prompt_cost_glue;
 mod prompt_draft_glue;
 mod prompt_file_glue;
+mod prompt_multi_glue;
 mod prompt_queue_glue;
 mod prompt_preview_glue;
 mod prompt_refs_glue;

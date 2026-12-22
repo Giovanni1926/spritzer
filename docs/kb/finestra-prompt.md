@@ -258,10 +258,18 @@
   voci restano: «Riprendi» le manda all'agente che c'è in quel momento nel pane. Finché è ferma non
   accetta altri prompt. Chiudendo il terminale o il workspace la coda si svuota e la barra di stato
   dice quanti prompt non sono partiti; si perde anche chiudendo Spritzer.
-- Si possono scegliere più pane agente attivi nella tab corrente (con il loro stato): il «Dopo» di
-  ciascuna destinazione si ricalcola con il proprio contesto (fatti, cache, costo) e l'invio è
-  sequenziale con esito per destinazione. Una destinazione non valida (dialogo aperto, agente
-  uscito) si salta con una nota; a fine invio la finestra torna alla destinazione singola.
+- «Più destinazioni…», in fondo al menu della destinazione, apre sopra la barra delle azioni
+  l'elenco dei pane agente della tab corrente con il loro stato (pronto, al lavoro, dialogo aperto,
+  agente uscito); quello che era la destinazione parte già selezionato. Il pulsante diventa «Invia
+  alle destinazioni scelte (N)», spento senza scelte; «Incolla senza inviare» non è disponibile.
+  Ogni destinazione riceve il «Dopo» calcolato con il proprio contesto (fatti di sessione, costo,
+  `{{cwd}}` e `{{branch}}`, «l'errore»), una dopo l'altra e con i controlli dell'invio singolo: chi
+  sta lavorando lo ha in coda, chi ha un dialogo aperto o è uscito si salta. Poi il pannello mostra
+  l'esito di ognuna («Chiudi» lo toglie) e la finestra torna alla destinazione di prima. Se un
+  branch o un allegato è ancora in lettura non parte niente e la scelta resta. Se qualche invio
+  supera un limite di costo la domanda è una sola, prima di tutti gli invii; rispondendo di no non
+  parte niente. «Annulla», la scelta di una destinazione singola o il cambio di workspace tornano
+  alla vista normale senza inviare.
 - «Confronta destinazioni» affianca il «Dopo» che i diversi agenti abilitati riceverebbero (stesso
   «Prima», regole, contesto, cache, costo per destinazione) ed evidenzia le differenze; da lì si
   sceglie la destinazione, un agente non disponibile compare con il motivo e chiudendo si torna

@@ -27,6 +27,7 @@ mod preview;
 mod prompt_attach;
 mod prompt_card;
 mod prompt_file;
+mod prompt_multi;
 mod prompt_queue;
 mod prompt_library;
 mod prompt_view;
@@ -44,6 +45,7 @@ mod unsaved;
 pub use symbol_link::SymbolClick;
 pub use prompt_view::{FileLink, FIXED_TRANSFORM, LintRef, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 pub use prompt_view::FileTag as PromptFileTag;
+pub use prompt_multi::{MultiAction, MultiLine, MultiRow, MultiShown};
 pub use prompt_queue::{QueueAction, QueueShown};
 pub use prompt_library::LibraryOp;
 

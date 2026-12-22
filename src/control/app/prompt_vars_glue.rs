@@ -17,6 +17,7 @@ use crate::entity::prompt::known::Known;
 use crate::entity::prompt::resolve::yesterday_date;
 use crate::entity::prompt::secret::KnownSecrets;
 use crate::entity::prompt::variables::{self, Context, NoteKind, Variable};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -45,8 +46,8 @@ struct BranchSlot {
 
 #[derive(Default)]
 pub(super) struct PromptVarsState {
-    /// Cartella della destinazione e branch letto per lei.
-    branch: Option<(String, Arc<Mutex<BranchSlot>>)>,
+    /// Branch letto per cartella: con più destinazioni (#181) ognuna ha la sua.
+    branches: HashMap<String, Arc<Mutex<BranchSlot>>>,
     /// Valori dell'ultima analisi; `None` se il testo non aveva variabili.
     seen: Option<PromptValues>,
     /// Valori per cui è già armato il ricalcolo.
@@ -183,11 +184,8 @@ impl App {
     }
 
     /// Ultimo branch letto per `cwd`, avviando la lettura se manca o è vecchio.
-    fn prompt_vars_branch(&mut self, cwd: &str) -> Option<Option<String>> {
-        if self.prompt.vars.branch.as_ref().is_none_or(|(c, _)| c != cwd) {
-            self.prompt.vars.branch = Some((cwd.to_string(), Arc::default()));
-        }
-        let slot = self.prompt.vars.branch.as_ref()?.1.clone();
+    pub(super) fn prompt_vars_branch(&mut self, cwd: &str) -> Option<Option<String>> {
+        let slot = self.prompt.vars.branches.entry(cwd.to_string()).or_default().clone();
         let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
         if !s.loading && s.read_at.is_none_or(|at| at.elapsed() >= BRANCH_TTL) {
             s.loading = true;
