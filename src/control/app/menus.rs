@@ -120,6 +120,8 @@ impl App {
             MenuCtx::PromptDest(panes) => {
                 if id == super::prompt_multi_glue::MULTI_MENU_ID {
                     self.prompt_multi_open();
+                } else if id == super::prompt_compare_glue::COMPARE_MENU_ID {
+                    self.prompt_compare_open();
                 } else if let Some(id) = (id as usize).checked_sub(1).and_then(|i| panes.get(i)).copied() {
                     self.choose_prompt_destination(id);
                 }

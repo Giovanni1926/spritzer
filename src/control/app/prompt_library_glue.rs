@@ -107,6 +107,7 @@ impl App {
     /// Operazione chiesta dal pannello.
     pub(super) fn prompt_library(&mut self, op: LibraryOp) {
         if op == LibraryOp::Open {
+            self.prompt_compare_cancel();
             self.prompt_library_reload();
         } else if self.prompt.library.root != self.prompt_library_root() {
             // Il nome scelto è di un'altra libreria: non si tocca niente.

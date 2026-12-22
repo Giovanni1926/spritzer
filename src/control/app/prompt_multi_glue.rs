@@ -116,6 +116,7 @@ impl App {
 
     /// «Più destinazioni…» dal menu della destinazione.
     pub(super) fn prompt_multi_open(&mut self) {
+        self.prompt_compare_cancel();
         let candidates = self.prompt_multi_candidates();
         let destination = self.prompt.destination;
         let multi = &mut self.prompt.multi;

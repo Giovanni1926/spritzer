@@ -45,6 +45,7 @@ mod launch_glue;
 mod links;
 mod pane_drag;
 mod prompt_attach_glue;
+mod prompt_compare_glue;
 mod prompt_conflicts_glue;
 mod prompt_constraints_glue;
 mod prompt_controls_glue;
