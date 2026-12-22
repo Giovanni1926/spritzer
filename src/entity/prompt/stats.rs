@@ -456,7 +456,7 @@ mod tests {
 
     #[test]
     fn agent_filter_combines_with_period() {
-        let now = 10 * 86_400;
+        let now = 40 * 86_400;
         let recent_claude = entry("claude", "m", now - 10, 10);
         let old_claude = entry("claude", "m", now - PERIOD_30_DAYS_SECS - 10, 20);
         let recent_codex = entry("codex", "g", now - 10, 30);
