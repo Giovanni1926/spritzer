@@ -3853,6 +3853,15 @@ impl Explorer {
         .flatten()
     }
 
+    /// Termini da completare nel «Prima» della finestra `c`. Con un elenco diverso la lista
+    /// aperta si chiude: le voci potrebbero essere di un'altra sessione.
+    pub fn set_prompt_terms(&mut self, c: crate::entity::console::Console, terms: Vec<(String, String)>) {
+        let changed = self.with_console_mut(c, |e| e.prompt.as_deref_mut().is_some_and(|p| p.set_terms(terms)));
+        if changed == Some(true) {
+            self.close_completion();
+        }
+    }
+
     /// Applica l'analisi alla finestra del prompt `c` (solo se esiste ancora).
     pub fn set_prompt_analysis(&mut self, c: crate::entity::console::Console, analysis: PromptAnalysis, version: u64) -> bool {
         self.with_console_mut(c, |e| {

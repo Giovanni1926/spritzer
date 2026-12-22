@@ -60,6 +60,7 @@ mod prompt_history_glue;
 mod prompt_keys_glue;
 mod prompt_library_glue;
 mod prompt_vars_glue;
+mod prompt_terms_glue;
 mod selection;
 mod search;
 mod sessions_glue;

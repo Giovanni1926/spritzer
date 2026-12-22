@@ -251,6 +251,8 @@ pub struct PromptView {
     note_cursor: Option<usize>,
     /// Pannello «Libreria» al posto del «Dopo» (#178).
     pub(super) library: LibraryView,
+    /// Termini della sessione di destinazione da completare nel «Prima»: termine e destinazione.
+    terms: Vec<(String, String)>,
 }
 
 impl PromptView {
@@ -278,6 +280,7 @@ impl PromptView {
             multi: MultiPanel::default(),
             note_cursor: None,
             library: LibraryView::default(),
+            terms: Vec::new(),
         }
     }
 
@@ -332,6 +335,17 @@ impl PromptView {
         if self.copies.len() > provenance::MAX_ENTRIES {
             self.copies.remove(0);
         }
+    }
+
+    /// Termini proposti dal completamento; true se l'elenco è cambiato.
+    pub fn set_terms(&mut self, terms: Vec<(String, String)>) -> bool {
+        let changed = self.terms != terms;
+        self.terms = terms;
+        changed
+    }
+
+    pub fn terms(&self) -> &[(String, String)] {
+        &self.terms
     }
 
     /// Testi incollati di provenienza nota.

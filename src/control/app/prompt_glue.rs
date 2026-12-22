@@ -23,6 +23,7 @@ use super::prompt_refs_glue::{Found, RefAction, RefsState};
 use super::prompt_secrets_glue::mask_notes;
 use super::prompt_sql_glue::PromptSqlState;
 use super::prompt_session_glue::SessionNoteState;
+use super::prompt_terms_glue::PromptTermsState;
 use super::prompt_unsaved_glue::UnsavedState;
 use super::prompt_vars_glue::{self, PromptValues, PromptVarsState};
 use super::{App, MenuCtx};
@@ -87,6 +88,8 @@ pub(super) struct PromptState {
     pub(super) vars: PromptVarsState,
     /// Tabelle SQL citate (#156).
     pub(super) sql: PromptSqlState,
+    /// Indice dei termini per sessione (#171).
+    pub(super) terms: PromptTermsState,
     /// Allegati (#182).
     pub(super) attach: PromptAttachState,
     /// Libreria dei prompt (#178).
@@ -388,6 +391,7 @@ impl App {
             return;
         };
         self.prompt_attach_check();
+        self.prompt_terms_begin();
         let files = self.prompt_workspace_files();
         let root = self.tabs.get(self.active).map(|t| std::path::PathBuf::from(&t.cwd)).unwrap_or_default();
         let known = copy_provenance::known_blocks(&snap.text, &snap.pasted, &snap.copies, &root);
@@ -438,6 +442,7 @@ impl App {
         self.prompt.tokens_after = analysis.tokens_after;
         self.prompt.cost_label = analysis.cost.clone();
         self.explorer.set_prompt_analysis(snap.console, analysis, snap.version);
+        self.prompt_terms_show(snap.console);
         self.prompt_attach_sync();
         self.prompt.pending_version = None;
         self.invalidate();
@@ -580,6 +585,8 @@ impl App {
         }
         if sent {
             self.prompt_budget_record(dest, cost.as_ref());
+            // Per ogni destinazione: i termini sono della sua sessione (#171).
+            self.prompt_terms_sent(&before);
         }
         SendStep::Done { sent, before }
     }

@@ -74,8 +74,17 @@
   più (a parità una aperta, poi la prima in elenco) e una nota lo dice. Si guarda lo schema
   predefinito; oltre 80 tabelle il percorso si cerca solo fra quelle citate e non si dice che
   manca, e con un elenco di tabelle incompleto non si dice che una tabella non esiste.
-- L'indice momentaneo dei termini ricorda per sessione dove portano i termini già risolti, li
-  completa nel «Prima» e segnala lo stesso termine che ora punta altrove.
+- L'indice momentaneo dei termini vale per la sessione dell'agente di destinazione e sta solo in
+  memoria. La scelta fatta in «Scegli» (o con «Usa») non si richiede più in quella sessione. Un
+  termine a parole si insegna scrivendolo con la destinazione fra parentesi («il pannello del
+  consumo (`src/boundary/system/usage.rs`)») e inviando: dai prompt successivi porta lì nel «Dopo»
+  senza domande, anche con altri articoli. Scrivendo le prime tre lettere di un termine noto nel
+  «Prima» compare l'elenco di completamento (`Tab` accetta, `Invio` solo dopo aver scelto con le
+  frecce, `Esc` chiude). Se il termine portava a un file che non c'è più, o ora porta altrove, lo
+  dice la nota «Porta altrove» e la vecchia destinazione non si riusa. `/clear` (nel pane o inviato
+  dalla finestra), la fine della sessione e la chiusura dell'agente svuotano l'indice; i valori dei
+  segreti noti non vi entrano. Le descrizioni a parole di un termine nuovo non propongono da sole
+  una «Scegli».
 - I file citati con modifiche non salvate nell'editor (anche in una finestra staccata) danno una
   nota con «Salva e invia», sulla menzione e nell'elenco: salva solo quei file e poi invia con gli
   stessi controlli di «Invia». Non invia niente, e dice il motivo nella barra di stato, se non c'è

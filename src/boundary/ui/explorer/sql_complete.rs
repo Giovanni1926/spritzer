@@ -65,6 +65,47 @@ pub fn clause_before(e: &Editor, c: Pos, script: Script) -> Clause {
     clause_at(&text[a..pos])
 }
 
+/// Caratteri scritti al minimo perché si proponga un termine.
+const TERM_MIN: usize = 3;
+/// Parole al massimo, prima del cursore, che possono essere l'inizio di un termine.
+const TERM_WORDS: usize = 6;
+
+/// Il tratto più lungo di `before` (da un inizio di parola fino al cursore) che è l'inizio di
+/// qualche termine non ancora scritto per intero: byte di partenza e indici dei termini.
+fn term_prefix(before: &str, terms: &[(String, String)]) -> Option<(usize, Vec<usize>)> {
+    if before.ends_with(char::is_whitespace) {
+        return None;
+    }
+    let mut prev = ' ';
+    let mut starts: Vec<usize> = Vec::new();
+    for (i, ch) in before.char_indices() {
+        if ch.is_alphanumeric() && !prev.is_alphanumeric() && prev != '_' {
+            starts.push(i);
+        }
+        prev = ch;
+    }
+    let from = starts.len().saturating_sub(TERM_WORDS);
+    for &start in &starts[from..] {
+        let typed = before[start..].to_lowercase();
+        if typed.chars().count() < TERM_MIN {
+            continue;
+        }
+        let hits: Vec<usize> = terms
+            .iter()
+            .enumerate()
+            .filter(|(_, (t, _))| {
+                let t = t.to_lowercase();
+                t.len() > typed.len() && t.starts_with(&typed)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if !hits.is_empty() {
+            return Some((start, hits));
+        }
+    }
+    None
+}
+
 /// Esito di un tasto con la lista aperta.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -124,6 +165,42 @@ impl Popup {
         }
         let at_end = line[c.col..].trim().is_empty();
         let mut p = Popup { items, sel: 0, top: 0, line: c.line, start: ctx.start, rect: Rect::new(0.0, 0.0, 0.0, 0.0), prefix: ctx.prefix, at_end, ghost: None, moved: false };
+        p.update_ghost();
+        Some(p)
+    }
+
+    /// Lista dei termini della sessione (#171) per lo scritto prima del cursore di `e`; le voci
+    /// sono `(termine, destinazione)` e si sostituisce il tratto che è inizio di un termine.
+    pub fn terms(e: &Editor, terms: &[(String, String)]) -> Option<Popup> {
+        if terms.is_empty() || !e.editing() || e.buf.has_sel() {
+            return None;
+        }
+        let c = e.buf.cursor;
+        let line = e.buf.lines.get(c.line)?;
+        let (before, after) = (line.get(..c.col)?, line.get(c.col..)?);
+        if after.starts_with(char::is_alphanumeric) {
+            return None;
+        }
+        let (start, hits) = term_prefix(before, terms)?;
+        let items = hits
+            .into_iter()
+            .map(|i| {
+                let (term, detail) = &terms[i];
+                Candidate { text: term.clone(), label: term.clone(), detail: detail.clone(), kind: CandKind::Term }
+            })
+            .collect();
+        let mut p = Popup {
+            items,
+            sel: 0,
+            top: 0,
+            line: c.line,
+            start,
+            rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+            prefix: before[start..].to_string(),
+            at_end: after.trim().is_empty(),
+            ghost: None,
+            moved: false,
+        };
         p.update_ghost();
         Some(p)
     }
@@ -264,6 +341,7 @@ impl Popup {
                 CandKind::Schema => ("S", t.warn),
                 CandKind::Keyword => ("K", t.terminal.ansi[5]),
                 CandKind::Function => ("fx", t.terminal.ansi[6]),
+                CandKind::Term => ("T", t.accent),
             };
             let lw = d.r.etext_width(letter);
             d.etext(letter, x + 6.0 + (es(12.0) - lw) / 2.0, ry + es(2.0), es(14.0), row_h(), hex(color));
@@ -348,6 +426,27 @@ mod tests {
         assert_eq!((new.items.len(), new.items[0].label.as_str()), (old.items.len() + 1, "codice"));
         assert_eq!(new.items[new.sel].label, "conti");
         assert!(new.moved);
+    }
+
+    #[test]
+    fn term_list_opens_on_a_prefix_and_leaves_keys_alone() {
+        let terms = vec![("pannello del consumo".to_string(), "src/usage.rs".to_string())];
+        assert_eq!(term_prefix("nel pann", &terms), Some((4, vec![0])));
+        assert_eq!(term_prefix("il pannello del c", &terms), Some((3, vec![0])));
+        assert_eq!(term_prefix("pa", &terms), None);
+        assert_eq!(term_prefix("pannello ", &terms), None);
+        assert_eq!(term_prefix("pannello del consumo", &terms), None);
+        assert_eq!(term_prefix("cons", &terms), None);
+        let mut e = at_end("nel pann");
+        let mut p = Popup::terms(&e, &terms).expect("lista");
+        assert_eq!(p.ghost.as_deref(), Some("ello del consumo"));
+        // Invio senza frecce va all'editor, Tab accetta, Esc chiude.
+        assert_eq!(p.key(0x0D), Key::Dismiss);
+        assert_eq!(p.key(0x1B), Key::Close);
+        assert_eq!(p.key(0x09), Key::Accept);
+        p.accept(&mut e);
+        assert_eq!(e.buf.text(), "nel pannello del consumo");
+        assert!(Popup::terms(&at_end("pann"), &[]).is_none());
     }
 
     fn at_end(text: &str) -> Editor {

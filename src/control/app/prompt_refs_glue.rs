@@ -92,8 +92,6 @@ pub(super) struct RefsState {
     history: Option<SharedHistory>,
     /// La cronologia letta dal thread è già nel «Dopo».
     history_shown: bool,
-    /// Bersaglio scelto dall'utente per una menzione.
-    chosen: HashMap<String, Candidate>,
     /// File letti per gli intervalli di righe, per percorso relativo.
     texts: HashMap<String, TextSlot>,
 }
@@ -213,7 +211,9 @@ impl App {
             seen.push(&m.text);
             // Definizioni fra cui è stato preso il riferimento, per l'intervallo di righe.
             let mut defs: Vec<Candidate> = Vec::new();
-            let r = if let Some(c) = self.prompt.refs.chosen.get(&m.text) {
+            // La scelta fatta in «Scegli» vale per la sessione di destinazione (#171).
+            let chosen = self.prompt_terms_choice(&root, m, &mut out);
+            let r = if let Some(c) = &chosen {
                 defs.push(c.clone());
                 Resolution { references: vec![c.reference()], notes: Vec::new() }
             } else {
@@ -272,8 +272,8 @@ impl App {
             }
             let ranges: Vec<Option<LineRange>> =
                 r.references.iter().map(|x| self.prompt_line_range(&root, text, m, x, &defs)).collect();
-            let chosen = self.prompt.refs.chosen.get(&m.text);
-            if let Some(mut l) = chosen.and_then(link).or_else(|| r.references.iter().find_map(|r| reference_link(r, leaf(m.kind, &m.text)))) {
+            self.prompt_terms_resolved(m, &r.references, &mut out);
+            if let Some(mut l) = chosen.as_ref().and_then(link).or_else(|| r.references.iter().find_map(|r| reference_link(r, leaf(m.kind, &m.text)))) {
                 if let Some(Some(range)) = ranges.first() {
                     ranged_link(&mut l, m.kind, *range);
                 }
@@ -293,6 +293,8 @@ impl App {
                 out.mentions.push(mention_note(m.start..m.end, at_cited_line(l, text, m.start, m.end)));
             }
         }
+
+        self.prompt_terms_apply(&root, text, pasted, &mut out);
 
         let deictics: Vec<_> = x.deictics.iter().filter(|d| written(d.start, d.end)).collect();
         if deictics.is_empty() {
@@ -386,7 +388,7 @@ impl App {
     }
 
     /// Definizioni di `name` e del nome più vicino; `None` finché la ricerca (avviata qui) non è finita.
-    fn prompt_symbol(&mut self, root: &str, name: &str) -> Option<(Vec<Candidate>, Vec<Candidate>)> {
+    pub(super) fn prompt_symbol(&mut self, root: &str, name: &str) -> Option<(Vec<Candidate>, Vec<Candidate>)> {
         if let Some(s) = self.prompt.refs.symbols.get(name) {
             return match s {
                 Symbol::Done { exact, near } => Some((exact.clone(), near.clone())),
@@ -511,7 +513,7 @@ impl App {
     }
 
     pub(super) fn prompt_choose_reference(&mut self, mention: String, c: Candidate) {
-        self.prompt.refs.chosen.insert(mention, c);
+        self.prompt_terms_choose(&mention, c);
         self.prompt_analyze_now();
     }
 }
@@ -567,7 +569,7 @@ fn file_link(path: &str, line: Option<u32>, col: u32, name: &str) -> FileLink {
 }
 
 /// Collegamento di un candidato; le tabelle non hanno file.
-fn link(c: &Candidate) -> Option<FileLink> {
+pub(super) fn link(c: &Candidate) -> Option<FileLink> {
     Some(file_link(c.file.as_deref()?, c.line, c.col, &c.name))
 }
 
@@ -600,7 +602,7 @@ fn at_cited_line(link: &FileLink, text: &str, start: usize, end: usize) -> FileL
     }
 }
 
-fn mention_note(range: Range<usize>, link: FileLink) -> PromptNote {
+pub(super) fn mention_note(range: Range<usize>, link: FileLink) -> PromptNote {
     PromptNote {
         range,
         title: String::new(),
@@ -612,7 +614,7 @@ fn mention_note(range: Range<usize>, link: FileLink) -> PromptNote {
     }
 }
 
-fn note(n: Note, range: Range<usize>) -> (PromptNote, RefAction) {
+pub(super) fn note(n: Note, range: Range<usize>) -> (PromptNote, RefAction) {
     match n {
         Note::Choose { mention, candidates } => (
             PromptNote {

@@ -717,6 +717,7 @@ impl App {
         if sig == prompt::Signal::Clear {
             // Sessione finita: la coda dei prompt del pane si ferma.
             self.prompt_queue_stop(id);
+            self.prompt_terms_forget(id);
         }
     }
 

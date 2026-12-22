@@ -2052,6 +2052,10 @@ static EN: &[(&str, &str)] = &[
     ("Scegli", "Choose"),
     ("Usa", "Use"),
     ("«{}» si trova in {} punti", "“{}” is in {} places"),
+    // Indice dei termini della sessione (src/control/app/prompt_terms_glue.rs).
+    ("Porta altrove", "Points elsewhere"),
+    ("«{}» in questa sessione portava a {}, che non c'è più", "“{}” used to point to {} in this session, which is gone"),
+    ("«{}» in questa sessione portava a {}, ora a {}", "“{}” used to point to {} in this session, now to {}"),
     ("Forse «{}»", "Maybe “{}”"),
     ("«{}» non esiste nel workspace", "“{}” does not exist in the workspace"),
     ("«{}» non esiste nella connessione «{}»", "“{}” does not exist in connection “{}”"),

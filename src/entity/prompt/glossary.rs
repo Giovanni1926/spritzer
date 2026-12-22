@@ -847,6 +847,13 @@ impl Glossary {
         matches.into_iter().map(|(_, _, item)| item).collect()
     }
 
+    /// Sposta le voci di `from` sotto `to` (la sessione ha preso il suo identificativo).
+    pub fn rename_session(&mut self, from: &str, to: &str) {
+        if let Some(session) = self.sessions.remove(from) {
+            self.sessions.insert(to.to_string(), session);
+        }
+    }
+
     /// Svuota la sessione (per `/clear` o perché la sessione è finita).
     pub fn clear_session(&mut self, session: &str) {
         self.sessions.remove(session);

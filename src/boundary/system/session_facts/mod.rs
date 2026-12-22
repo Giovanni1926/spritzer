@@ -39,6 +39,9 @@ const IDLE: Duration = Duration::from_secs(5);
 struct State {
     targets: HashMap<u64, Target>,
     snaps: HashMap<u64, SessionFacts>,
+    /// Id della sessione letta per ogni pane (#171): `None` = l'agente è in una sessione nuova
+    /// senza transcript; chiave assente = non ancora letta.
+    sessions: HashMap<u64, Option<String>>,
 }
 
 struct Hub {
@@ -78,6 +81,7 @@ pub fn unwatch(pane_id: u64) {
     let mut s = lock();
     s.targets.remove(&pane_id);
     s.snaps.remove(&pane_id);
+    s.sessions.remove(&pane_id);
     hub().cv.notify_all();
 }
 
@@ -85,6 +89,12 @@ pub fn unwatch(pane_id: u64) {
 /// ancora dati).
 pub fn snapshot(pane_id: u64) -> Option<SessionFacts> {
     lock().snaps.get(&pane_id).cloned()
+}
+
+/// Id della sessione in corso nel pane (`/clear` ne apre una nuova): `None` se non ancora letto,
+/// `Some(None)` se la sessione non ha ancora un transcript.
+pub fn session_id(pane_id: u64) -> Option<Option<String>> {
+    lock().sessions.get(&pane_id).cloned()
 }
 
 /// Ora dell'ultima risposta del pane, senza copiare tutti i fatti.
@@ -220,6 +230,19 @@ impl PaneReader {
         }
     }
 
+    /// Id della sessione che si sta leggendo (nome del transcript; per Copilot la cartella).
+    fn session_id(&self) -> Option<String> {
+        if self.agent == Some(Agent::OpenCode) {
+            return self.opencode_session.clone();
+        }
+        let path = self.path.as_deref()?;
+        let name = match self.agent {
+            Some(Agent::Copilot) => path.parent()?.file_name()?,
+            _ => path.file_stem()?,
+        };
+        Some(name.to_str()?.to_string())
+    }
+
     fn facts(&self) -> SessionFacts {
         match self.agent {
             Some(Agent::Codex) => self.codex.facts().clone(),
@@ -266,6 +289,11 @@ fn worker(waker: Waker) {
                 }
                 // I fatti si copiano solo quando cambiano (o quando il pane non ne ha ancora):
                 // una sessione lunga ha migliaia di letture e il giro è ogni secondo.
+                let session = readers.get(&id).and_then(PaneReader::session_id);
+                if s.sessions.get(&id) != Some(&session) {
+                    s.sessions.insert(id, session);
+                    woke = true;
+                }
                 if !changed && s.snaps.contains_key(&id) {
                     continue;
                 }
