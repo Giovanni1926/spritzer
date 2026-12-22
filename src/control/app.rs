@@ -63,6 +63,7 @@ mod paint;
 mod keys;
 mod mouse;
 mod panes;
+mod prompt_destination;
 mod workspaces;
 mod geometry;
 mod menus;
