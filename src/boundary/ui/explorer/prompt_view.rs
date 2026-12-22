@@ -948,6 +948,7 @@ impl PromptView {
             Hit::AfterPin => "Fissa il «Dopo» come terza colonna",
             Hit::SaveFile => "Scrivi il «Prima» nel file (Ctrl+S)",
             Hit::CloseFile => "Torna alla finestra senza file",
+            Hit::Transform(id) if *id == FIXED_TRANSFORM => return None,
             Hit::Transform(id)
                 if self.analysis.transforms.iter().find(|t| t.id == *id).is_some_and(|t| t.undone) =>
             {
