@@ -369,6 +369,7 @@ fn to_analysis(text: &str, checked: Option<&Checked>, missing: &dyn Fn(&str) -> 
                 Level::Warning => NoteSeverity::Warning,
             },
             action: None,
+            secondary_action: None,
             choices: Vec::new(),
             files: Vec::new(),
         })

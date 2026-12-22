@@ -57,6 +57,8 @@ const MIN_H: f32 = 72.0;
 pub(super) enum CardHit {
     /// Pulsante della nota («Applica», «Usa»).
     Action(usize),
+    /// Secondo pulsante della nota («Aggiungi al dizionario»).
+    SecondaryAction(usize),
     /// «Usa» sul candidato `.1` della nota `.0`.
     Choice(usize, usize),
     /// Nome del file `.1` ([`PromptNote::files`]) della nota `.0`.
@@ -271,6 +273,10 @@ fn compose(notes: &[PromptNote], ids: &[usize], mutable: &[usize], max_w: f32, m
         } else if let Some(label) = &n.action {
             let w = button_w(label);
             c.push(BTN_ROW_H, INDENT + w, Row::Button { hit: CardHit::Action(i), label: label.clone(), w });
+        }
+        if let Some(label) = &n.secondary_action {
+            let w = button_w(label);
+            c.push(BTN_ROW_H, INDENT + w, Row::Button { hit: CardHit::SecondaryAction(i), label: label.clone(), w });
         }
         if mutable.contains(&i) {
             let label = tr("Spegni regola").to_string();
@@ -500,7 +506,7 @@ impl Card {
             o.spot = moved(&o.spot)?;
             // I pulsanti disegnati portano gli indici di prima.
             o.hits.retain_mut(|(h, _)| {
-                let (CardHit::Action(i) | CardHit::Choice(i, _) | CardHit::Open(i, _) | CardHit::Mute(i)) = h;
+                let (CardHit::Action(i) | CardHit::SecondaryAction(i) | CardHit::Choice(i, _) | CardHit::Open(i, _) | CardHit::Mute(i)) = h;
                 match map.get(*i).copied().flatten() {
                     Some(n) => {
                         *i = n;
@@ -712,6 +718,7 @@ impl PromptView {
     fn card_out(&self, x: f32, y: f32, hit: CardHit) -> PromptOut {
         match hit {
             CardHit::Action(i) => PromptOut::NoteAction(i, x, y),
+            CardHit::SecondaryAction(i) => PromptOut::SpellAdd(self.note_word(i).unwrap_or_default()),
             CardHit::Choice(i, k) => PromptOut::NoteChoice(i, k),
             CardHit::Mute(i) => match card_notes(&self.analysis).get(i).and_then(|n| lint_rule(&self.analysis, n)) {
                 Some(rule) => PromptOut::MuteRule(rule),
@@ -887,6 +894,7 @@ mod tests {
             message: "motivo".into(),
             severity: NoteSeverity::Suggestion,
             action: action.map(String::from),
+            secondary_action: None,
             choices: choices.iter().map(|s| s.to_string()).collect(),
         }
     }

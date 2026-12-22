@@ -60,6 +60,7 @@ impl App {
             message: n.text,
             severity: NoteSeverity::Suggestion,
             action: None,
+            secondary_action: None,
             choices: Vec::new(),
         })
     }
@@ -160,6 +161,7 @@ impl App {
             ),
             severity: NoteSeverity::Suggestion,
             action: Some(tr("Copia").to_string()),
+            secondary_action: None,
             choices: Vec::new(),
         };
         Some((note, text))

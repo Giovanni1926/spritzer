@@ -222,6 +222,7 @@ fn elsewhere_note(range: Range<usize>, message: String) -> PromptNote {
         message,
         severity: NoteSeverity::Warning,
         action: None,
+        secondary_action: None,
         choices: Vec::new(),
         files: Vec::new(),
     }

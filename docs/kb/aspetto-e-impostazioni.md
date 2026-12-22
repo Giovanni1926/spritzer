@@ -56,10 +56,12 @@
   - `paste_proposal` (predefinito attivo) e `paste_proposal_lines` (predefinito 20, minimo 1):
     proposta di aprire in Prompt Cleaner un incolla lungo in un pane agente;
   - `prompt_max_attachments` (predefinito 10, fra 1 e 50): allegati massimi nella finestra;
-  - `prompt_spell_check` (predefinito attivo): controllo ortografico nel campo «Prima»;
+  - `prompt_spell_check` e `spell_check` (predefiniti attivi): controllo ortografico nel campo
+    «Prima» (basta uno dei due spento); `spell_dictionary` elenca le parole aggiunte al
+    dizionario personale;
   - per workspace in `layout.json`: `prompt_lint_disabled` (regole del lint spente),
     `prompt_max_cost_prompt` e `prompt_max_cost_session` (limiti di costo nella moneta
-    dell'agente; assenti = nessun limite), `prompt_spell_ignored` (parole ignorate
+    dell'agente; assenti = nessun limite), `spell_ignored` (parole ignorate
     dall'ortografia).
   Ogni modifica si applica subito all'anteprima; «Ripristina predefiniti» rimette tutte le
   impostazioni della finestra ai valori di partenza, senza toccare tema, lingua, codifica e le

@@ -273,6 +273,7 @@ pub(super) fn evaluate_notes(
                 message: err.clone(),
                 severity: NoteSeverity::Warning,
                 action: None,
+                secondary_action: None,
                 choices: Vec::new(),
                 files: Vec::new(),
             }];
@@ -321,6 +322,7 @@ fn to_prompt_note(
         message,
         severity,
         action: None,
+        secondary_action: None,
         choices: Vec::new(),
         files: Vec::new(),
     }

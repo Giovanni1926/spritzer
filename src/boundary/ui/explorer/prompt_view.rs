@@ -65,6 +65,9 @@ pub struct PromptNote {
     pub severity: NoteSeverity,
     /// Etichetta del pulsante nella riga dell'elenco (es. «Applica», «Scegli…»).
     pub action: Option<String>,
+    /// Secondo pulsante accanto al primo nella riga dell'elenco e nella scheda (es. «Aggiungi
+    /// al dizionario» accanto a «Ignora» per una parola sconosciuta).
+    pub secondary_action: Option<String>,
     /// Candidati fra cui scegliere: nella scheda sul testo ognuno ha il suo «Usa».
     pub choices: Vec<String>,
     /// Collegamenti al file per la scheda (#197): uno per candidato di `choices` (`None` per le
@@ -131,6 +134,8 @@ pub enum PromptOut {
     UndoTransform(usize),
     /// Pulsante di una nota (indice in [`PromptAnalysis::notes`]) e angolo per un menu, in DIP.
     NoteAction(usize, f32, f32),
+    /// Secondo pulsante di una nota, con la parola da aggiungere al dizionario.
+    SpellAdd(String),
     /// «Usa» sul candidato `.1` ([`PromptNote::choices`]) della nota `.0`, dalla scheda sul testo.
     NoteChoice(usize, usize),
     /// «Scarta bozza».
@@ -198,6 +203,7 @@ enum Hit {
     Bar,
     Transform(usize),
     Note(usize),
+    NoteSecondary(usize),
     Attachment(usize),
     AttachNotes,
     Library(LibHit),
@@ -287,6 +293,12 @@ impl PromptView {
             library: LibraryView::default(),
             terms: Vec::new(),
         }
+    }
+
+    /// Testo della nota `i` nel «Prima» (la parola da aggiungere al dizionario).
+    pub(super) fn note_word(&self, i: usize) -> Option<String> {
+        let n = self.analysis.notes.get(i)?;
+        self.last_text.get(n.range.clone()).map(str::to_string)
     }
 
     /// Testo nuovo (finestra appena aperta o riaperta con un incollato lungo): azzera l'analisi
@@ -451,6 +463,11 @@ impl PromptView {
                     }
                 }
                 Hit::Note(i) => outs.push(PromptOut::NoteAction(i, r.x, r.y + r.h)),
+                Hit::NoteSecondary(i) => {
+                    if let Some(word) = self.note_word(i) {
+                        outs.push(PromptOut::SpellAdd(word));
+                    }
+                }
                 Hit::Discard => outs.push(PromptOut::DiscardDraft),
                 Hit::SaveFile => outs.push(PromptOut::SaveFile),
                 Hit::CloseFile => outs.push(PromptOut::CloseFile),
@@ -522,7 +539,7 @@ impl PromptView {
             Hit::Attachment(_) => "Rimuovi l'allegato",
             Hit::AttachNotes => "Chiudi le note",
             Hit::Library(LibHit::Toggle) => "Salva e riusa i prompt di questo workspace",
-            Hit::Note(_) | Hit::Library(_) => return None,
+            Hit::Note(_) | Hit::NoteSecondary(_) | Hit::Library(_) => return None,
         };
         Some((*r, tr(text).to_string()))
     }
@@ -776,15 +793,24 @@ impl PromptView {
                 } else {
                     format!("{}: {}", note.title, note.message)
                 };
-                let mut text_w = (rr.w - 30.0).max(0.0);
+                let mut right = rr.x + rr.w;
+                if let Some(action) = &note.secondary_action {
+                    let bw = (d.r.ui_text_width(action) + 20.0).max(48.0);
+                    let br = Rect::new(right - bw, y + 2.0, bw, BTN_H);
+                    let hov = hover.is_some_and(|(x, y2)| br.contains(x, y2));
+                    widgets::draw_button(d, t, br, action, Style::Normal, true, hov, false);
+                    self.hits.push((Hit::NoteSecondary(i), br));
+                    right = br.x - 6.0;
+                }
                 if let Some(action) = &note.action {
                     let bw = (d.r.ui_text_width(action) + 20.0).max(48.0);
-                    let br = Rect::new(rr.x + rr.w - bw, y + 2.0, bw, BTN_H);
+                    let br = Rect::new(right - bw, y + 2.0, bw, BTN_H);
                     let hov = hover.is_some_and(|(x, y2)| br.contains(x, y2));
                     widgets::draw_button(d, t, br, action, Style::Normal, true, hov, false);
                     self.hits.push((Hit::Note(i), br));
-                    text_w = (br.x - rr.x - 14.0).max(0.0);
+                    right = br.x - 6.0;
                 }
+                let text_w = (right - rr.x - 14.0).max(0.0);
                 d.push_clip(rr.x + 16.0, y, text_w, ROW_H);
                 d.ui_text(&label, rr.x + 16.0, style::center_y(y, ROW_H, 18.0), text_w + 8.0, 20.0, hex(t.fg));
                 d.pop_clip();
@@ -1160,6 +1186,7 @@ mod tests {
                 message: "messaggio".into(),
                 severity: NoteSeverity::Suggestion,
                 action: Some("Applica".into()),
+                secondary_action: None,
                 choices: Vec::new(),
             }],
             transforms: vec![PromptTransform { id: 7, label: "log ridotto".into(), saving_pct: Some(-87), undone: false }],
@@ -1290,6 +1317,7 @@ mod tests {
             message: message.into(),
             severity: NoteSeverity::Warning,
             action: None,
+            secondary_action: None,
             choices: Vec::new(),
         };
         v.analysis.notes = vec![note("Verbo vago", "Nomina il file."), note("Enfasi", "Scrivi piano.")];

@@ -287,6 +287,7 @@ pub(super) fn apply_proposals(
                 message: fill("«{}» potrebbe riferirsi a {} ({})", &[&mention, &c.label(), &origin_text]),
                 severity: NoteSeverity::Suggestion,
                 action: Some(tr("Usa").to_string()),
+                secondary_action: None,
                 choices: Vec::new(),
                 files: vec![link(&c)],
             };
@@ -301,6 +302,7 @@ pub(super) fn apply_proposals(
                 ),
                 severity: NoteSeverity::Suggestion,
                 action: Some(tr("Scegli").to_string()),
+                secondary_action: None,
                 choices: candidates.iter().map(Candidate::label).collect(),
                 files: candidates.iter().map(link).collect(),
             };

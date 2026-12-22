@@ -189,10 +189,14 @@
 - Ogni nota ha una casella «fatto/ignorato»: le spuntate restano visibili in grigio fuori dal
   conteggio e l'ignoramento si ricorda per workspace; «Inserisci come checklist nel testo» aggiunge
   i punti non spuntati al «Prima»; si azzera a nuovo invio.
-- Nel «Prima» le parole sconosciute sono sottolineate (attivo di default, spegnibile in
-  `config.toml`); sotto il campo ci sono «Ignora» per workspace, «Aggiungi al dizionario» e le
-  segnalazioni di doppie maiuscole, spazio prima della punteggiatura e apostrofo errato. Codice in
-  backtick e percorsi sono esenti; l'italiano o l'inglese segue la lingua dell'interfaccia.
+- Nel «Prima» le parole sconosciute sono sottolineate (attivo di default; si spegne con
+  `spell_check` o `prompt_spell_check` in `config.toml`) e la nota propone le forme vicine; sotto
+  il campo l'elenco ha «Ignora» (ricordato per workspace in `layout.json`) e «Aggiungi al
+  dizionario» (dizionario personale in `config.toml`, `spell_dictionary`, valido per tutti i
+  workspace). Le stesse note segnalano doppie maiuscole, spazio prima della punteggiatura e
+  apostrofo errato (spaziato o al posto dell'accento). I dizionari sono compatti: una parola rara
+  può essere segnalata. Codice in backtick e percorsi sono esenti; l'italiano o l'inglese segue la
+  lingua dell'interfaccia.
 - La nota «Sessione nuova», in cima all'elenco, compare quando i file a cui porta il prompt
   (riferimenti risolti, candidati di «Scegli», percorsi citati nell'incollato) non toccano quelli
   letti o modificati dalla sessione di destinazione e il contesto supera 100.000 token

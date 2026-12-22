@@ -2274,6 +2274,16 @@ static EN: &[(&str, &str)] = &[
         "boundary fuori da platform non può usare le API di sistema",
         "boundary outside platform cannot use system APIs",
     ),
+    // Finestra del prompt: controllo ortografico e grammaticale (#188).
+    ("Parola sconosciuta", "Unknown word"),
+    ("Ignora", "Ignore"),
+    ("Aggiungi al dizionario", "Add to dictionary"),
+    ("Doppie maiuscole", "Double capitals"),
+    ("Spazio prima della punteggiatura", "Space before punctuation"),
+    ("Apostrofo errato", "Wrong apostrophe"),
+    ("forse: {}", "maybe: {}"),
+    ("Parola «{}» ignorata in questo workspace", "Word «{}» ignored in this workspace"),
+    ("Parola «{}» aggiunta al dizionario", "Word «{}» added to the dictionary"),
 ];
 
 #[cfg(test)]

@@ -92,6 +92,7 @@ pub(super) fn apply(
                 message,
                 severity,
                 action: None,
+                secondary_action: None,
                 choices: Vec::new(),
                 files: Vec::new(),
             })

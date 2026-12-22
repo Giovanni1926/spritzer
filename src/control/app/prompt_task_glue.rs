@@ -60,6 +60,7 @@ fn notes_from_analysis(analysis: &Analysis, lang: Lang, disabled: &[String]) -> 
             message: n.text(lang),
             severity: note_severity(n),
             action: None,
+            secondary_action: None,
             choices: Vec::new(),
             files: Vec::new(),
         })

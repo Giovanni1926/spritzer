@@ -163,6 +163,7 @@ fn note(range: Range<usize>, p: &RepeatedPassage, quote: Option<String>) -> Prom
         message: format!("{message} {advice}"),
         severity: NoteSeverity::Info,
         action: None,
+        secondary_action: None,
         choices: Vec::new(),
         files: Vec::new(),
     }
