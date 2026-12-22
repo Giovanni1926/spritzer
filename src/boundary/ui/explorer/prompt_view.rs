@@ -6,7 +6,6 @@
 //! incollati, scorrimento dell'elenco, testo del «Dopo»). La logica pura è in fondo al file con
 //! i suoi test.
 
-use super::Explorer;
 use super::editor::{Editor, TextDrag, clipboard_set};
 use super::prompt_attach::AttachView;
 use super::prompt_card::Card;
@@ -25,7 +24,6 @@ use crate::entity::i18n::{Lang, fill, lang, tr};
 use crate::entity::layout::{PaneId, Rect};
 use crate::entity::prompt::lint::RuleId;
 use crate::entity::prompt::preview::CodeSpot;
-use crate::entity::prompt::reply::{ReplyAction, ReplyPreview};
 use crate::entity::style::glyph::{self, Size, Zone};
 use crate::entity::style::{self, tones};
 use crate::entity::text::buffer::{Pos, vcol};
@@ -42,11 +40,6 @@ const ROW_H: f32 = 28.0;
 const BTN_H: f32 = 26.0;
 const LIST_TOOLBAR_H: f32 = 30.0;
 const DIVIDER_W: f32 = 1.0;
-/// Anteprima dell'ultima risposta dell'agente (#185): altezza, soglia e righe del testo.
-const REPLY_H: f32 = 132.0;
-const REPLY_KEEP: f32 = 170.0;
-const REPLY_HEAD_H: f32 = 28.0;
-const REPLY_LINE_H: f32 = 18.0;
 /// Id di una trasformazione che non si annulla (segreti noti): la riga non ha pulsante.
 pub const FIXED_TRANSFORM: usize = usize::MAX;
 
@@ -225,8 +218,6 @@ pub enum PromptOut {
     Library(LibraryOp),
     /// Pannello delle più destinazioni (`prompt_multi.rs`).
     Multi(MultiAction),
-    /// Azione sull'anteprima dell'ultima risposta dell'agente (#185).
-    Reply(ReplyAction),
     /// Pannello del confronto fra destinazioni (`prompt_compare.rs`).
     Compare(CompareAction),
     /// Piano a micro-prompt (`prompt_microplan.rs`, #187).
@@ -284,7 +275,6 @@ enum Hit {
     Attachment(usize),
     AttachNotes,
     Library(LibHit),
-    Reply(ReplyAction),
     SplitSteps,
     Stats(StatsHit),
     Settings,
@@ -354,11 +344,6 @@ pub struct PromptView {
     body: Rect,
     /// Termini della sessione di destinazione da completare nel «Prima»: termine e destinazione.
     terms: Vec<(String, String)>,
-    /// Anteprima dell'ultima risposta dell'agente (#185), mostrata dopo un invio.
-    reply: Option<ReplyPreview>,
-    reply_rect: Rect,
-    reply_scroll: f32,
-    reply_max_scroll: f32,
 }
 
 impl PromptView {
@@ -393,10 +378,6 @@ impl PromptView {
             settings: PromptSettingsView::default(),
             body: Rect::default(),
             terms: Vec::new(),
-            reply: None,
-            reply_rect: Rect::default(),
-            reply_scroll: 0.0,
-            reply_max_scroll: 0.0,
         }
     }
 
@@ -523,32 +504,6 @@ impl PromptView {
         changed
     }
 
-    /// Anteprima dell'ultima risposta dell'agente; true se è cambiata (serve ridisegnare).
-    pub fn set_reply(&mut self, preview: Option<ReplyPreview>) -> bool {
-        if self.reply == preview {
-            return false;
-        }
-        if self.reply.as_ref().map(|p| p.text.as_str()) != preview.as_ref().map(|p| p.text.as_str()) {
-            self.reply_scroll = 0.0;
-        }
-        self.reply = preview;
-        true
-    }
-
-    /// Altezza dell'anteprima con `avail` disponibili; sotto [`REPLY_KEEP`] si toglie.
-    fn reply_height(&self, avail: f32) -> f32 {
-        if self.reply.is_some() && avail >= REPLY_KEEP { REPLY_H } else { 0.0 }
-    }
-
-    /// Rotella sull'anteprima: scorre il testo della risposta.
-    fn reply_wheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
-        if !self.reply_rect.contains(x, y) || self.reply.is_none() {
-            return false;
-        }
-        self.reply_scroll = (self.reply_scroll - delta as f32 / 120.0 * 3.0 * REPLY_LINE_H).clamp(0.0, self.reply_max_scroll);
-        true
-    }
-
     /// «Invia» attivo: con più destinazioni basta averne scelta una.
     fn sendable(&self) -> bool {
         self.multi.chosen().map_or(self.can_send, |n| n > 0)
@@ -632,7 +587,6 @@ impl PromptView {
                     }
                     outs.extend(self.stats.hit(h));
                 }
-                Hit::Reply(action) => outs.push(PromptOut::Reply(action)),
                 Hit::SplitSteps => outs.push(PromptOut::Microplan(MicroAction::Split)),
                 Hit::Settings => {
                     self.open_settings(self.body);
@@ -640,9 +594,6 @@ impl PromptView {
                 }
             }
             return PromptClick::Handled(outs);
-        }
-        if self.reply_rect.contains(x, y) {
-            return PromptClick::Handled(Vec::new());
         }
         if self.stats.contains(x, y) {
             return PromptClick::Handled(Vec::new());
@@ -731,8 +682,6 @@ impl PromptView {
             Hit::NoteCheck(_) => "Segna come fatto o ignorato",
             Hit::InsertChecklist => "Aggiunge al testo i punti non spuntati",
             Hit::Library(LibHit::Toggle) => "Salva e riusa i prompt di questo workspace",
-            Hit::Reply(ReplyAction::Copy) => "Copia l'ultima risposta dell'agente",
-            Hit::Reply(ReplyAction::UseAsNewDraft) => "Porta l'ultima risposta nel «Prima» come nuovo prompt",
             Hit::SplitSteps => "Trasforma l'elenco numerato del «Dopo» in una sequenza di micro-prompt",
             Hit::Stats(StatsHit::Toggle) => "Statistiche dei prompt scritti a mano",
             Hit::Settings => "Impostazioni della finestra del prompt",
@@ -773,7 +722,6 @@ impl PromptView {
             || self.microplan.wheel(x, y, delta, horizontal)
             || self.library.wheel(x, y, delta, horizontal)
             || self.stats.wheel(x, y, delta)
-            || self.reply_wheel(x, y, delta)
         {
             return true;
         }
@@ -826,12 +774,6 @@ impl PromptView {
         let multi_h = self.multi.height(content.h);
         content.h -= multi_h;
         self.multi.draw(d, t, Rect::new(content.x, content.y + content.h, content.w, multi_h), hover);
-
-        // Anteprima dell'ultima risposta dell'agente, sopra i pannelli in basso.
-        let reply_h = self.reply_height(content.h);
-        content.h -= reply_h;
-        let reply_rect = Rect::new(content.x, content.y + content.h, content.w, reply_h);
-        self.draw_reply(d, t, reply_rect, hover);
 
         // Barra della destinazione, in cima.
         let bar_h = self.bar.height(content.h);
@@ -1166,67 +1108,6 @@ impl PromptView {
         d.pop_clip();
     }
 
-    /// Anteprima dell'ultima risposta: intestazione con stato e pulsanti, testo scorrevole.
-    fn draw_reply(&mut self, d: &mut Draw, t: &Theme, r: Rect, hover: Option<(f32, f32)>) {
-        self.reply_rect = r;
-        if r.h <= 0.0 || r.w <= 0.0 {
-            return;
-        }
-        let Some(preview) = self.reply.as_ref() else { return };
-        let o = tones(t);
-        d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
-        d.fill(r.x, r.y, r.w, 1.0, hex(o.border));
-        d.push_clip(r.x, r.y + 1.0, r.w, (r.h - 1.0).max(0.0));
-        let head_h = REPLY_HEAD_H.min(r.h);
-        let btn_h = BTN_H.min((r.h - 4.0).max(0.0));
-        let mut bx_right = r.x + r.w - PAD;
-        let mut buttons = Vec::new();
-        for action in ReplyAction::ALL.iter().rev() {
-            let label = action.label();
-            let w = (d.r.ui_text_width(label) + 24.0).max(48.0);
-            let br = Rect::new(bx_right - w, r.y + ((head_h - btn_h) / 2.0).max(0.0), w, btn_h);
-            buttons.push((*action, br));
-            bx_right -= w + 6.0;
-        }
-        let room = (bx_right - r.x - PAD - 8.0).max(0.0);
-        let ty = style::center_y(r.y, head_h, 18.0);
-        let title = tr("Ultima risposta");
-        let title_w = d.r.ui_text_width_sized(title, style::FONT_SMALL, true);
-        d.push_clip(r.x + PAD, r.y, room, head_h);
-        d.ui_text_sized(title, r.x + PAD, ty, (title_w + 4.0).min(room), 20.0, hex(t.fg), style::FONT_SMALL, true);
-        let status = preview.state.label();
-        let sx = r.x + PAD + title_w + 10.0;
-        if room > title_w + 10.0 {
-            let color = if preview.is_ready() { t.accent } else { t.warn };
-            d.ui_text_sized(status, sx, ty, (r.x + PAD + room - sx).max(0.0), 20.0, hex(color), style::FONT_SMALL, false);
-        }
-        d.pop_clip();
-        let body = Rect::new(r.x + PAD, r.y + head_h, (r.w - 2.0 * PAD).max(0.0), (r.h - head_h).max(0.0));
-        let lines = reply_lines(&preview.text);
-        self.reply_max_scroll = (lines.len() as f32 * REPLY_LINE_H - body.h).max(0.0);
-        self.reply_scroll = self.reply_scroll.clamp(0.0, self.reply_max_scroll);
-        if body.w > 0.0 && body.h > 0.0 {
-            d.push_clip(body.x, body.y, body.w, body.h);
-            for (i, line) in lines.iter().enumerate() {
-                let y = body.y + i as f32 * REPLY_LINE_H - self.reply_scroll;
-                if y + REPLY_LINE_H < body.y || y > body.y + body.h {
-                    continue;
-                }
-                d.ui_text_sized(line, body.x, y, body.w, REPLY_LINE_H, hex(t.fg), style::FONT_SMALL, false);
-            }
-            d.pop_clip();
-        }
-        for (action, br) in buttons {
-            let enabled = action.enabled(preview);
-            let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
-            widgets::draw_button(d, t, br, action.label(), Style::Normal, enabled, hov, false);
-            if enabled {
-                self.hits.push((Hit::Reply(action), br));
-            }
-        }
-        d.pop_clip();
-    }
-
     fn draw_footer(&mut self, d: &mut Draw, t: &Theme, r: Rect, hover: Option<(f32, f32)>) {
         let o = tones(t);
         d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
@@ -1307,24 +1188,6 @@ impl Default for PromptView {
     fn default() -> Self {
         Self::new()
     }
-}
-
-impl Explorer {
-    /// Anteprima dell'ultima risposta nella finestra del prompt; true se qualche vista è cambiata.
-    pub fn set_prompt_reply(&mut self, preview: Option<ReplyPreview>) -> bool {
-        let mut changed = false;
-        self.each_prompt_editor_mut(|e| {
-            if let Some(p) = e.prompt.as_deref_mut() {
-                changed |= p.set_reply(preview.clone());
-            }
-        });
-        changed
-    }
-}
-
-/// Righe dell'anteprima della risposta: il testo vuoto non mostra righe.
-fn reply_lines(text: &str) -> Vec<&str> {
-    text.lines().collect()
 }
 
 /// Casella «fatto/ignorato» alta 14 DIP: vuota con il filo, spuntata piena d'accento (#190).
@@ -1505,7 +1368,6 @@ pub(crate) fn pos_to_byte(text: &str, pos: Pos) -> usize {
 mod tests {
     use super::*;
     use crate::boundary::ui::scrollbar::Bar;
-    use crate::entity::prompt::reply::ReplyState;
 
     #[test]
     fn count_format_uses_language_separator() {
@@ -1709,30 +1571,6 @@ mod tests {
         assert_eq!(pv.click(500.0, 100.0), PromptClick::Handled(Vec::new()));
         pv.set_destination(None, false);
         assert_eq!(pv.click(20.0, 380.0), PromptClick::Handled(Vec::new()));
-    }
-
-    #[test]
-    fn reply_preview_has_height_scroll_and_actions() {
-        let mut pv = PromptView::new();
-        let progress = ReplyPreview { text: String::new(), state: ReplyState::InProgress };
-        assert!(pv.set_reply(Some(progress.clone())));
-        assert!(!pv.set_reply(Some(progress)));
-        assert_eq!(pv.reply_height(REPLY_KEEP - 1.0), 0.0);
-        assert_eq!(pv.reply_height(REPLY_KEEP), REPLY_H);
-        let ready = ReplyPreview { text: "Fatto\nsu due righe".into(), state: ReplyState::Ready };
-        assert!(pv.set_reply(Some(ready)));
-        assert_eq!(reply_lines(""), Vec::<&str>::new());
-        assert_eq!(reply_lines("a\r\nb"), ["a", "b"]);
-        pv.reply_rect = Rect::new(0.0, 300.0, 400.0, REPLY_H);
-        pv.reply_max_scroll = 3.0 * REPLY_LINE_H;
-        assert!(pv.reply_wheel(10.0, 310.0, -120));
-        assert!(pv.reply_scroll > 0.0);
-        assert!(!pv.reply_wheel(500.0, 310.0, -120));
-        pv.hits.push((Hit::Reply(ReplyAction::Copy), Rect::new(10.0, 302.0, 60.0, 24.0)));
-        assert_eq!(pv.click(20.0, 310.0), PromptClick::Handled(vec![PromptOut::Reply(ReplyAction::Copy)]));
-        assert_eq!(pv.click(200.0, 350.0), PromptClick::Handled(Vec::new()));
-        assert!(pv.set_reply(None));
-        assert!(!pv.set_reply(None));
     }
 
     #[test]
