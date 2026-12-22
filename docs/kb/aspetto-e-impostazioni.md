@@ -46,6 +46,26 @@
 - Le impostazioni si salvano in `%APPDATA%\spritzer\config.toml`.
 - Le impostazioni del singolo workspace sono a parte (vedi [workspace.md](workspace.md)); il
   pannello del workspace ha il titolo per esteso, senza lo spazio riservato alle schede.
+- La finestra del prompt ha un pannello impostazioni (ingranaggio) con le soglie e gli
+  interruttori della finestra; si chiude con Esc. Le chiavi globali stanno in `config.toml`, quelle
+  del singolo workspace in `layout.json`:
+  - `prompt_new_session_tokens` (predefinito 100.000): contesto minimo in token perché compaia il
+    suggerimento di una sessione nuova; minimo 1;
+  - `prompt_cache_timer` (predefinito attivo): mostra quanto manca alla scadenza della cache
+    della destinazione;
+  - `paste_proposal` (predefinito attivo) e `paste_proposal_lines` (predefinito 20, minimo 1):
+    proposta di aprire nella finestra del prompt un incolla lungo in un pane agente;
+  - `prompt_max_attachments` (predefinito 10, fra 1 e 50): allegati massimi nella finestra;
+  - `prompt_spell_check` (predefinito attivo): controllo ortografico nel campo «Prima»;
+  - per workspace in `layout.json`: `prompt_lint_disabled` (regole del lint spente),
+    `prompt_max_cost_prompt` e `prompt_max_cost_session` (limiti di costo nella moneta
+    dell'agente; assenti = nessun limite), `prompt_spell_ignored` (parole ignorate
+    dall'ortografia).
+  Ogni modifica si applica subito all'anteprima; «Ripristina predefiniti» rimette tutte le
+  impostazioni della finestra ai valori di partenza, senza toccare tema, lingua, codifica e le
+  altre impostazioni. Un `config.toml` o `layout.json` senza queste chiavi usa i predefiniti; una
+  chiave fuori intervallo viene riportata nell'intervallo effettivo (un limite di costo negativo,
+  nullo o non finito equivale a nessun limite).
 - In tutte le schede del pannello (Generali, Linux sandbox, SSH, SQL e impostazioni del workspace)
   i controlli cliccabili si evidenziano sotto il mouse e mostrano il cursore a manina: schede a
   pillola, «✕», «?» Guida, pulsanti, interruttori, campi e elenchi a discesa, righe degli elenchi.

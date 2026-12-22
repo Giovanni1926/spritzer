@@ -2,7 +2,11 @@
 //! (niente file nella cartella del progetto). I campi vuoti non si scrivono, e un `layout.json`
 //! senza impostazioni si legge con i valori predefiniti.
 
+<<<<<<< HEAD
 use crate::entity::prompt::budget::BudgetLimits;
+=======
+use crate::entity::config::Config;
+>>>>>>> feature/191-impostazioni-finestra
 use crate::entity::text::encoding::Encoding;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -17,6 +21,7 @@ pub struct WorkspaceSettings {
     /// se fuori) → nome della codifica.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub file_encodings: BTreeMap<String, String>,
+<<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
     /// Regole del lint del prompt spente in questo workspace: identificatori stabili delle regole
@@ -34,6 +39,23 @@ pub struct WorkspaceSettings {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub spell_ignored: BTreeSet<String>,
 >>>>>>> feature/188-ortografia
+=======
+    /// Regole del lint del prompt spente in questo workspace: identificatori stabili delle regole
+    /// (`verifica_assente`, `verbi_vaghi`, …). Si riaccendono dalle impostazioni del workspace.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub prompt_lint_disabled: BTreeSet<String>,
+    /// Costo massimo (nella moneta dell'agente di destinazione) di un singolo prompt; `None` =
+    /// nessun limite.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_max_cost_prompt: Option<f64>,
+    /// Costo massimo (nella moneta dell'agente di destinazione) per una sessione del prompt;
+    /// `None` = nessun limite.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_max_cost_session: Option<f64>,
+    /// Parole ignorate dal controllo ortografico in questo workspace (minuscole).
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub prompt_spell_ignored: BTreeSet<String>,
+>>>>>>> feature/191-impostazioni-finestra
 }
 
 impl WorkspaceSettings {
@@ -41,7 +63,16 @@ impl WorkspaceSettings {
     pub fn is_empty(&self) -> bool {
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
         self.encoding.is_none() && self.file_encodings.is_empty() && self.prompt_lint_disabled.is_empty()
+=======
+        self.encoding.is_none()
+            && self.file_encodings.is_empty()
+            && self.prompt_lint_disabled.is_empty()
+            && self.prompt_max_cost_prompt.is_none()
+            && self.prompt_max_cost_session.is_none()
+            && self.prompt_spell_ignored.is_empty()
+>>>>>>> feature/191-impostazioni-finestra
     }
 
     /// La regola del lint del prompt è spenta in questo workspace.
@@ -50,19 +81,94 @@ impl WorkspaceSettings {
     }
 
     /// Spegne (`true`) o riaccende (`false`) la regola del lint del prompt `id`; true se è
+<<<<<<< HEAD
     /// cambiato qualcosa.
     pub fn set_prompt_lint_rule_disabled(&mut self, id: &str, disabled: bool) -> bool {
+=======
+    /// cambiato qualcosa. Un id vuoto non fa nulla.
+    pub fn set_prompt_lint_rule_disabled(&mut self, id: &str, disabled: bool) -> bool {
+        if id.is_empty() {
+            return false;
+        }
+>>>>>>> feature/191-impostazioni-finestra
         if disabled {
             self.prompt_lint_disabled.insert(id.to_string())
         } else {
             self.prompt_lint_disabled.remove(id)
         }
+<<<<<<< HEAD
 =======
         self.encoding.is_none() && self.file_encodings.is_empty() && self.budget.is_empty()
 >>>>>>> feature/186-budget
 =======
         self.encoding.is_none() && self.file_encodings.is_empty() && self.spell_ignored.is_empty()
 >>>>>>> feature/188-ortografia
+=======
+    }
+
+    /// Limite di costo per prompt, se impostato a un valore finito e positivo.
+    pub fn prompt_max_cost_prompt(&self) -> Option<f64> {
+        valid_cost(self.prompt_max_cost_prompt)
+    }
+
+    /// Imposta (`Some`) o toglie (`None`) il limite di costo per prompt; un valore non finito o
+    /// non positivo toglie il limite. true se è cambiato qualcosa.
+    pub fn set_prompt_max_cost_prompt(&mut self, limit: Option<f64>) -> bool {
+        let limit = valid_cost(limit);
+        let changed = self.prompt_max_cost_prompt != limit;
+        self.prompt_max_cost_prompt = limit;
+        changed
+    }
+
+    /// Limite di costo per sessione, se impostato a un valore finito e positivo.
+    pub fn prompt_max_cost_session(&self) -> Option<f64> {
+        valid_cost(self.prompt_max_cost_session)
+    }
+
+    /// Imposta (`Some`) o toglie (`None`) il limite di costo per sessione; un valore non finito o
+    /// non positivo toglie il limite. true se è cambiato qualcosa.
+    pub fn set_prompt_max_cost_session(&mut self, limit: Option<f64>) -> bool {
+        let limit = valid_cost(limit);
+        let changed = self.prompt_max_cost_session != limit;
+        self.prompt_max_cost_session = limit;
+        changed
+    }
+
+    /// La parola è ignorata dal controllo ortografico in questo workspace.
+    pub fn prompt_spell_word_ignored(&self, word: &str) -> bool {
+        let key = spell_key(word);
+        !key.is_empty() && self.prompt_spell_ignored.contains(&key)
+    }
+
+    /// Ignora (`true`) o smette di ignorare (`false`) `word` nel controllo ortografico di questo
+    /// workspace; true se è cambiato qualcosa. La parola si normalizza in minuscolo, senza spazi
+    /// ai lati; una parola vuota non si aggiunge.
+    pub fn set_prompt_spell_word_ignored(&mut self, word: &str, ignored: bool) -> bool {
+        let key = spell_key(word);
+        if key.is_empty() {
+            return false;
+        }
+        if ignored {
+            self.prompt_spell_ignored.insert(key)
+        } else {
+            self.prompt_spell_ignored.remove(&key)
+        }
+    }
+
+    /// «Ripristina predefiniti» per le impostazioni della finestra del prompt: riaccende tutte le
+    /// regole del lint, toglie i limiti di costo e dimentica le parole ignorate. Codifica e
+    /// codifiche per file del workspace restano. true se è cambiato qualcosa.
+    pub fn reset_prompt_defaults(&mut self) -> bool {
+        let changed = !self.prompt_lint_disabled.is_empty()
+            || self.prompt_max_cost_prompt.is_some()
+            || self.prompt_max_cost_session.is_some()
+            || !self.prompt_spell_ignored.is_empty();
+        self.prompt_lint_disabled.clear();
+        self.prompt_max_cost_prompt = None;
+        self.prompt_max_cost_session = None;
+        self.prompt_spell_ignored.clear();
+        changed
+>>>>>>> feature/191-impostazioni-finestra
     }
 
     /// Codifica predefinita del workspace, se impostata e conosciuta.
@@ -96,6 +202,75 @@ impl WorkspaceSettings {
                 Some((norm_path(&abs), enc))
             })
             .collect()
+    }
+}
+
+/// Un limite di costo vale solo se è un numero finito positivo; tutto il resto equivale a
+/// nessun limite.
+fn valid_cost(limit: Option<f64>) -> Option<f64> {
+    limit.filter(|v| v.is_finite() && *v > 0.0)
+}
+
+/// Chiave confrontabile di una parola ignorata dal controllo ortografico.
+fn spell_key(word: &str) -> String {
+    word.trim().to_lowercase()
+}
+
+/// Impostazioni effettive della finestra del prompt: unisce le chiavi di `config.toml` (soglie
+/// globali e interruttori) con quelle del workspace in `layout.json` (regole del lint spente,
+/// limiti di costo, parole ignorate). È la fotografia da cui la finestra ricalcola subito
+/// l'anteprima: dopo ogni modifica si rilegge con [`PromptWindowSettings::from_parts`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct PromptWindowSettings {
+    /// Contesto minimo (token) per suggerire una sessione nuova (`prompt_new_session_tokens`).
+    pub new_session_tokens: u64,
+    /// Mostra il tempo mancante alla scadenza della cache (`prompt_cache_timer`).
+    pub cache_timer: bool,
+    /// Proponi la finestra all'incolla lungo in un pane agente (`paste_proposal`).
+    pub paste_proposal: bool,
+    /// Righe minime dell'incolla perché scatti la proposta (`paste_proposal_lines`).
+    pub paste_proposal_lines: usize,
+    /// Allegati massimi ammessi nella finestra (`prompt_max_attachments`).
+    pub max_attachments: usize,
+    /// Controllo ortografico attivo nel campo «Prima» (`prompt_spell_check`).
+    pub spell_check: bool,
+    /// Regole del lint del prompt spente in questo workspace.
+    pub lint_disabled: BTreeSet<String>,
+    /// Limite di costo per prompt in questo workspace (`None` = nessun limite).
+    pub max_cost_prompt: Option<f64>,
+    /// Limite di costo per sessione in questo workspace (`None` = nessun limite).
+    pub max_cost_session: Option<f64>,
+    /// Parole ignorate dal controllo ortografico in questo workspace.
+    pub spell_ignored: BTreeSet<String>,
+}
+
+impl PromptWindowSettings {
+    /// Fotografia effettiva delle impostazioni della finestra del prompt, con i valori fuori
+    /// intervallo riportati ai limiti usati dagli stessi metodi di modifica.
+    pub fn from_parts(config: &Config, workspace: &WorkspaceSettings) -> Self {
+        Self {
+            new_session_tokens: config.effective_prompt_new_session_tokens(),
+            cache_timer: config.prompt_cache_timer,
+            paste_proposal: config.paste_proposal,
+            paste_proposal_lines: config.effective_paste_proposal_lines(),
+            max_attachments: config.effective_prompt_max_attachments(),
+            spell_check: config.prompt_spell_check,
+            lint_disabled: workspace.prompt_lint_disabled.clone(),
+            max_cost_prompt: workspace.prompt_max_cost_prompt(),
+            max_cost_session: workspace.prompt_max_cost_session(),
+            spell_ignored: workspace.prompt_spell_ignored.clone(),
+        }
+    }
+
+    /// La regola del lint `id` è attiva in questo workspace.
+    pub fn lint_rule_enabled(&self, id: &str) -> bool {
+        !self.lint_disabled.contains(id)
+    }
+
+    /// La parola è ignorata dal controllo ortografico in questo workspace.
+    pub fn spell_word_ignored(&self, word: &str) -> bool {
+        let key = spell_key(word);
+        !key.is_empty() && self.spell_ignored.contains(&key)
     }
 }
 
@@ -146,6 +321,7 @@ mod tests {
             file_encodings: BTreeMap::from([("src/a.txt".to_string(), "windows-1252".to_string())]),
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
             ..WorkspaceSettings::default()
 =======
             ..Default::default()
@@ -153,6 +329,9 @@ mod tests {
 =======
             spell_ignored: BTreeSet::from(["qwerty".to_string()]),
 >>>>>>> feature/188-ortografia
+=======
+            ..WorkspaceSettings::default()
+>>>>>>> feature/191-impostazioni-finestra
         };
         let back: WorkspaceSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
@@ -160,6 +339,7 @@ mod tests {
     }
 
     #[test]
+<<<<<<< HEAD
     fn budget_is_persisted_in_layout_and_empty_is_omitted() {
         let mut s = WorkspaceSettings {
             budget: crate::entity::prompt::budget::BudgetLimits { max_prompt: Some(0.5), max_session: None },
@@ -177,6 +357,95 @@ mod tests {
         s.budget = Default::default();
         assert!(s.is_empty());
         assert_eq!(serde_json::to_string(&s).unwrap(), "{}");
+=======
+    fn prompt_lint_rules_turn_off_and_on_per_workspace() {
+        let mut s = WorkspaceSettings::default();
+        assert!(s.is_empty());
+        assert!(!s.prompt_lint_rule_disabled("verbi_vaghi"));
+        assert!(s.set_prompt_lint_rule_disabled("verbi_vaghi", true));
+        assert!(!s.set_prompt_lint_rule_disabled("verbi_vaghi", true));
+        assert!(s.prompt_lint_rule_disabled("verbi_vaghi"));
+        assert!(!s.is_empty());
+        // Un id vuoto non entra né compare.
+        assert!(!s.set_prompt_lint_rule_disabled("", true));
+        assert!(!s.set_prompt_lint_rule_disabled("", false));
+        assert_eq!(s.prompt_lint_disabled, BTreeSet::from(["verbi_vaghi".to_string()]));
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains("\"prompt_lint_disabled\":[\"verbi_vaghi\"]"), "{json}");
+        let back: WorkspaceSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, s);
+        // Un altro workspace non ha la regola spenta.
+        assert!(!WorkspaceSettings::default().prompt_lint_rule_disabled("verbi_vaghi"));
+        // Un layout.json senza il campo si legge con l'insieme vuoto.
+        let old: WorkspaceSettings = serde_json::from_str("{\"encoding\":\"utf-16le\"}").unwrap();
+        assert!(old.prompt_lint_disabled.is_empty());
+        assert!(s.set_prompt_lint_rule_disabled("verbi_vaghi", false));
+        assert!(!s.set_prompt_lint_rule_disabled("verbi_vaghi", false));
+        assert!(s.is_empty());
+    }
+
+    #[test]
+    fn prompt_cost_limits_validate_and_reset() {
+        let mut s = WorkspaceSettings::default();
+        assert_eq!(s.prompt_max_cost_prompt(), None);
+        assert_eq!(s.prompt_max_cost_session(), None);
+        assert!(s.set_prompt_max_cost_prompt(Some(0.5)));
+        assert!(!s.set_prompt_max_cost_prompt(Some(0.5)));
+        assert_eq!(s.prompt_max_cost_prompt, Some(0.5));
+        assert!(s.set_prompt_max_cost_session(Some(120.0)));
+        assert_eq!(s.prompt_max_cost_session(), Some(120.0));
+        // Valori nulli, negativi, infiniti o NaN tolgono il limite.
+        for bad in [Some(0.0), Some(-1.0), Some(f64::INFINITY), Some(f64::NAN), None] {
+            let mut t = s.clone();
+            assert!(t.set_prompt_max_cost_prompt(bad));
+            assert_eq!(t.prompt_max_cost_prompt, None, "{bad:?}");
+            assert_eq!(t.prompt_max_cost_prompt(), None);
+            assert!(!t.set_prompt_max_cost_prompt(bad));
+        }
+        // Scritto a mano nel layout.json con un valore non valido: nessun limite.
+        let negative: WorkspaceSettings = serde_json::from_str("{\"prompt_max_cost_session\":-3}").unwrap();
+        assert_eq!(negative.prompt_max_cost_session(), None);
+        assert!(!negative.is_empty());
+        // Roundtrip JSON con tutti i campi della finestra del prompt.
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains("\"prompt_max_cost_prompt\":0.5"), "{json}");
+        assert!(json.contains("\"prompt_max_cost_session\":120.0"), "{json}");
+        let back: WorkspaceSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, s);
+        // Un layout.json vecchio senza chiavi: nessun limite e si può riscrivere vuoto.
+        let old: WorkspaceSettings = serde_json::from_str("{}").unwrap();
+        assert!(old.is_empty());
+        assert_eq!(serde_json::to_string(&old).unwrap(), "{}");
+    }
+
+    #[test]
+    fn prompt_spell_words_ignored_and_reset_keeps_encoding() {
+        let mut s = WorkspaceSettings::default();
+        assert!(!s.prompt_spell_word_ignored("Cargo"));
+        assert!(s.set_prompt_spell_word_ignored("  Cargo ", true));
+        assert!(s.prompt_spell_word_ignored("cargo"));
+        assert!(!s.set_prompt_spell_word_ignored("CARGO", true));
+        assert!(!s.set_prompt_spell_word_ignored("   ", true));
+        assert!(!s.set_prompt_spell_word_ignored("cargo", false));
+        assert!(s.prompt_spell_ignored.is_empty());
+        assert!(s.set_prompt_spell_word_ignored("sccache", true));
+        assert_eq!(s.prompt_spell_ignored, BTreeSet::from(["sccache".to_string()]));
+        // Reset predefiniti: toglie le impostazioni del prompt ma tiene codifica e regole ecc.
+        s.encoding = Some("utf-16le".into());
+        s.file_encodings.insert("a.txt".into(), "utf-8".into());
+        s.set_prompt_lint_rule_disabled("enfasi", true);
+        s.set_prompt_max_cost_prompt(Some(2.0));
+        s.set_prompt_max_cost_session(Some(10.0));
+        assert!(s.reset_prompt_defaults());
+        assert!(!s.reset_prompt_defaults());
+        assert!(s.prompt_lint_disabled.is_empty());
+        assert!(s.prompt_spell_ignored.is_empty());
+        assert_eq!(s.prompt_max_cost_prompt, None);
+        assert_eq!(s.prompt_max_cost_session, None);
+        assert_eq!(s.encoding.as_deref(), Some("utf-16le"));
+        assert_eq!(s.file_encodings.len(), 1);
+        assert!(!s.is_empty());
+>>>>>>> feature/191-impostazioni-finestra
     }
 
     #[test]
