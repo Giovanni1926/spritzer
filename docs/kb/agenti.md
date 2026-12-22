@@ -184,13 +184,16 @@ sandbox.
 ## Avvisi prima delle build (hook di Claude Code)
 
 - Con gli hook di Claude Code collegati (`~/.claude/settings.json`), prima di `cargo build` e
-  `cargo run` (anche con lo strumento `PowerShell`) l'agente riceve un avviso se l'eseguibile di
-  destinazione è aperto (in esecuzione): dice quale file è aperto e che la build fallirebbe con
-  «Accesso negato» (os error 5). Il comando non viene bloccato.
+  `cargo run` (anche `cargo b` e `cargo r`, con `Bash` o `PowerShell`) l'agente riceve un avviso
+  se l'eseguibile di destinazione è aperto (in esecuzione): dice quale file è aperto e che la
+  build fallirebbe con «Accesso negato» (os error 5). Il comando non viene bloccato.
+- `cargo test` (o `cargo t`) avvisa solo se riscrive l'eseguibile, cioè se il pacchetto ha test
+  d'integrazione (`tests/*.rs`) e il comando non si limita a `--lib`, `--bin`, `--bins`,
+  `--example`, `--examples` o `--doc`.
 - Vale per i progetti Rust: l'eseguibile si ricava da `CARGO_TARGET_DIR`, `--target-dir` o
   `target`, dal nome del pacchetto in `Cargo.toml` (o da `--bin`) e dal profilo (`--release`,
-  `-r`, `--profile`). `cargo check` e gli altri comandi che non scrivono l'eseguibile non danno
-  avvisi; con l'eseguibile chiuso non arriva nessun messaggio.
+  `-r`, `--profile`). `cargo check`, `cargo clippy` e gli altri comandi che non scrivono
+  l'eseguibile non danno avvisi; con l'eseguibile chiuso non arriva nessun messaggio.
 
 ## Materiale incollato (controlli)
 

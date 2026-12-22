@@ -395,13 +395,15 @@ pub fn context_output(context: &str) -> Value {
 
 // ---------- avviso prima di una build con l'eseguibile aperto ----------
 
-/// Dati di un comando `cargo build`/`cargo run` che scrive l'eseguibile.
+/// Dati di un comando `cargo build`/`run`/`test` che può scrivere l'eseguibile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct BuildCommand {
     release: bool,
     manifest_path: Option<PathBuf>,
     target_dir: Option<PathBuf>,
     bin: Option<String>,
+    /// `cargo test`: l'eseguibile si riscrive solo se ci sono test d'integrazione.
+    needs_integration_tests: bool,
 }
 
 /// Vero se lo strumento di Claude Code esegue un comando di shell: `Bash` o, su Windows,
@@ -631,49 +633,100 @@ fn is_env_assignment(tok: &str) -> bool {
     !name.is_empty() && !tok.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Riconosce un comando che esegue `cargo build` o `cargo run` (non `cargo check`).
-fn parse_cargo_build(command: &str) -> Option<BuildCommand> {
-    for seg in shell_segments(command, false) {
-        let mut tokens = command_words(&seg.words).iter().peekable();
-        if !tokens.peek().is_some_and(|t| is_cargo_token(t)) {
-            continue;
-        }
-        tokens.next();
-        let sub = loop {
-            let Some(t) = tokens.next() else { break None };
-            if t.starts_with('-') || t.starts_with('+') {
-                if matches!(t.as_str(), "--color" | "--config" | "-Z") {
-                    tokens.next();
-                }
-                continue;
-            }
-            break Some(t.as_str());
-        };
-        if !matches!(sub, Some("build" | "run")) {
-            continue;
-        }
-        let mut b = BuildCommand { release: false, manifest_path: None, target_dir: None, bin: None };
-        while let Some(a) = tokens.next() {
-            match a.as_str() {
-                "--release" | "-r" => b.release = true,
-                "--manifest-path" => b.manifest_path = tokens.next().map(PathBuf::from),
-                "--target-dir" => b.target_dir = tokens.next().map(PathBuf::from),
-                "--bin" => b.bin = tokens.next().cloned(),
-                "--profile" => {
-                    if tokens.next().map(String::as_str) == Some("release") {
-                        b.release = true;
-                    }
-                }
-                s if s.starts_with("--manifest-path=") => b.manifest_path = Some(PathBuf::from(&s["--manifest-path=".len()..])),
-                s if s.starts_with("--target-dir=") => b.target_dir = Some(PathBuf::from(&s["--target-dir=".len()..])),
-                s if s.starts_with("--bin=") => b.bin = Some(s["--bin=".len()..].to_string()),
-                s if s.starts_with("--profile=") => b.release = &s["--profile=".len()..] == "release",
-                _ => {}
-            }
-        }
-        return Some(b);
+/// I comandi `cargo build`/`run`/`test` (anche con gli alias `b`, `r`, `t`) che possono
+/// scrivere l'eseguibile. Non `check` né `clippy`, e non `cargo test` limitato a libreria, bin,
+/// esempi o doctest: compila solo in `deps/`.
+fn parse_cargo_builds(command: &str, powershell: bool) -> Vec<BuildCommand> {
+    shell_segments(command, powershell).iter().filter_map(|seg| parse_cargo_segment(&seg.words)).collect()
+}
+
+fn parse_cargo_segment(words: &[String]) -> Option<BuildCommand> {
+    let mut tokens = command_words(words).iter();
+    if !tokens.next().is_some_and(|t| is_cargo_token(t)) {
+        return None;
     }
-    None
+    let sub = loop {
+        let t = tokens.next()?;
+        if t.starts_with('-') || t.starts_with('+') {
+            if matches!(t.as_str(), "--color" | "--config" | "-Z") {
+                tokens.next();
+            }
+            continue;
+        }
+        break t.as_str();
+    };
+    let test = match sub {
+        "build" | "b" | "run" | "r" => false,
+        "test" | "t" => true,
+        _ => return None,
+    };
+    let mut b = BuildCommand {
+        release: false,
+        manifest_path: None,
+        target_dir: None,
+        bin: None,
+        needs_integration_tests: test,
+    };
+    // Selezione dei target di `cargo test`.
+    let (mut narrowed, mut integration) = (false, false);
+    while let Some(a) = tokens.next() {
+        match a.as_str() {
+            // Il resto è del programma o dei test.
+            "--" => break,
+            "--release" | "-r" => b.release = true,
+            "--manifest-path" => b.manifest_path = tokens.next().map(PathBuf::from),
+            "--target-dir" => b.target_dir = tokens.next().map(PathBuf::from),
+            "--bin" => {
+                narrowed = true;
+                b.bin = tokens.next().cloned();
+            }
+            "--lib" | "--bins" | "--examples" | "--doc" => narrowed = true,
+            "--example" => {
+                narrowed = true;
+                tokens.next();
+            }
+            "--tests" | "--all-targets" => integration = true,
+            "--test" => {
+                integration = true;
+                tokens.next();
+            }
+            "--profile" => {
+                if tokens.next().map(String::as_str) == Some("release") {
+                    b.release = true;
+                }
+            }
+            s if s.starts_with("--manifest-path=") => b.manifest_path = Some(PathBuf::from(&s["--manifest-path=".len()..])),
+            s if s.starts_with("--target-dir=") => b.target_dir = Some(PathBuf::from(&s["--target-dir=".len()..])),
+            s if s.starts_with("--bin=") => {
+                narrowed = true;
+                b.bin = Some(s["--bin=".len()..].to_string());
+            }
+            s if s.starts_with("--example=") => narrowed = true,
+            s if s.starts_with("--test=") => integration = true,
+            s if s.starts_with("--profile=") => b.release = &s["--profile=".len()..] == "release",
+            _ => {}
+        }
+    }
+    if test && narrowed && !integration {
+        return None;
+    }
+    Some(b)
+}
+
+/// Vero se il pacchetto ha test d'integrazione: cargo, per eseguirli, ricostruisce i bin.
+fn has_integration_tests(manifest: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(manifest) else { return false };
+    let lines = || text.lines().map(|l| l.split('#').next().unwrap_or_default().replace(' ', ""));
+    if lines().any(|l| l == "[[test]]") {
+        return true;
+    }
+    if lines().any(|l| l == "autotests=false") {
+        return false;
+    }
+    let Some(entries) = manifest.parent().and_then(|d| std::fs::read_dir(d.join("tests")).ok()) else { return false };
+    entries.flatten().map(|e| e.path()).any(|p| {
+        (p.is_file() && p.extension().is_some_and(|x| x == "rs")) || p.join("main.rs").is_file()
+    })
 }
 
 fn find_manifest_dir(cwd: &Path) -> Option<PathBuf> {
@@ -716,13 +769,17 @@ fn manifest_package_name(manifest: &Path) -> Option<String> {
     None
 }
 
-/// Eseguibile di destinazione di una build Rust: `<target>/<profilo>/<nome><suffisso>`.
-fn resolve_product(build: &BuildCommand, cwd: &Path, env_target: Option<&str>) -> Option<PathBuf> {
-    let manifest = match &build.manifest_path {
+fn build_manifest(build: &BuildCommand, cwd: &Path) -> Option<PathBuf> {
+    Some(match &build.manifest_path {
         Some(p) if p.is_absolute() => p.clone(),
         Some(p) => cwd.join(p),
         None => find_manifest_dir(cwd)?.join("Cargo.toml"),
-    };
+    })
+}
+
+/// Eseguibile di destinazione di una build Rust: `<target>/<profilo>/<nome><suffisso>`.
+fn resolve_product(build: &BuildCommand, cwd: &Path, env_target: Option<&str>) -> Option<PathBuf> {
+    let manifest = build_manifest(build, cwd)?;
     let pkg_dir = manifest.parent()?;
     let name = build.bin.clone().or_else(|| manifest_package_name(&manifest))?;
     let target_dir = match &build.target_dir {
@@ -751,16 +808,18 @@ pub fn build_context(v: &Value) -> Option<String> {
 /// (nei test l'ambiente si fissa e non serve aprire un file di sistema senza condivisione).
 fn build_context_with(v: &Value, env_target: Option<&str>, locked: &dyn Fn(&Path) -> bool) -> Option<String> {
     let command = v["tool_input"]["command"].as_str()?;
-    let build = parse_cargo_build(command)?;
+    let builds = parse_cargo_builds(command, v["tool_name"].as_str() == Some("PowerShell"));
     let cwd = v["cwd"]
         .as_str()
         .map(PathBuf::from)
         .filter(|p| !p.as_os_str().is_empty())
         .or_else(|| std::env::current_dir().ok())?;
-    let exe = resolve_product(&build, &cwd, env_target)?;
-    if !locked(&exe) {
-        return None;
-    }
+    let exe = builds.iter().find_map(|build| {
+        if build.needs_integration_tests && !build_manifest(build, &cwd).is_some_and(|m| has_integration_tests(&m)) {
+            return None;
+        }
+        resolve_product(build, &cwd, env_target).filter(|exe| locked(exe))
+    })?;
     Some(format!(
         "L'eseguibile {} è aperto (in esecuzione): la build fallirà con «Accesso negato» (os error 5). Chiudilo prima di compilare.",
         exe.display()
@@ -1822,6 +1881,66 @@ mod tests {
         assert!(!is_shell_tool(""));
     }
 
+    fn parse_cargo_build(command: &str) -> Option<BuildCommand> {
+        parse_cargo_builds(command, false).into_iter().next()
+    }
+
+    #[test]
+    fn cargo_aliases_and_test_selection() {
+        for cmd in ["cargo b", "cargo r", "cargo +nightly b --release", "cargo --color never r"] {
+            assert!(parse_cargo_build(cmd).is_some_and(|b| !b.needs_integration_tests), "{cmd}");
+        }
+        for cmd in ["cargo test", "cargo t", "cargo test sql:: -- --lib", "cargo test --test cli", "cargo test --lib --tests"] {
+            assert!(parse_cargo_build(cmd).is_some_and(|b| b.needs_integration_tests), "{cmd}");
+        }
+        for cmd in [
+            "cargo c",
+            "cargo check",
+            "cargo clippy",
+            "cargo test --lib",
+            "cargo t --bins",
+            "cargo test --bin spritzer",
+            "cargo test --doc",
+            "cargo test --example demo",
+            "echo \"cargo b\"",
+        ] {
+            assert!(parse_cargo_build(cmd).is_none(), "{cmd}");
+        }
+        // Gli argomenti dopo `--` non sono di cargo.
+        assert!(parse_cargo_build("cargo run -- --release").is_some_and(|b| !b.release));
+        // Un `cargo test` senza effetti non nasconde la build che segue.
+        assert_eq!(parse_cargo_builds("cargo test && cargo build", false).len(), 2);
+    }
+
+    #[test]
+    fn build_context_for_aliases_and_tests() {
+        let d = tmp_dir("build-alias");
+        std::fs::write(d.join("Cargo.toml"), "[package]\nname = \"app\"\n").unwrap();
+        let exe = d.join("target").join("debug").join(format!("app{}", std::env::consts::EXE_SUFFIX));
+        let locked = |p: &Path| p == exe;
+        let warns = |cmd: &str| {
+            let v = json!({ "tool_name": "Bash", "cwd": d, "tool_input": { "command": cmd } });
+            build_context_with(&v, None, &locked).is_some()
+        };
+        assert!(warns("cargo b"));
+        assert!(warns("cargo r"));
+        // Solo test unitari: `target/debug/app` non viene riscritto.
+        assert!(!warns("cargo test"));
+        assert!(warns("cargo test && cargo build"));
+        std::fs::create_dir_all(d.join("tests")).unwrap();
+        std::fs::write(d.join("tests").join("prova.sql"), "").unwrap();
+        assert!(!warns("cargo test"));
+        std::fs::write(d.join("tests").join("cli.rs"), "").unwrap();
+        assert!(warns("cargo test"));
+        assert!(warns("cargo t"));
+        assert!(!warns("cargo test --lib"));
+        // Il profilo release non tocca l'eseguibile debug aperto.
+        for cmd in ["cargo b --release", "cargo test --release", "cargo check", "cargo c", "cargo clippy"] {
+            assert!(!warns(cmd), "{cmd}");
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
     #[test]
     fn cargo_build_command_detection() {
         assert!(parse_cargo_build("cargo build").is_some());
@@ -1830,7 +1949,7 @@ mod tests {
         assert!(parse_cargo_build("FOO=1 cargo build -r --bin other").is_some_and(|b| b.release && b.bin.as_deref() == Some("other")));
         assert!(parse_cargo_build("cargo build --manifest-path \"a b/Cargo.toml\" --target-dir out").is_some());
         assert!(parse_cargo_build("cargo check").is_none());
-        assert!(parse_cargo_build("cargo test").is_none());
+        assert!(parse_cargo_build("cargo test --lib").is_none());
         assert!(parse_cargo_build("cargo clippy --all-targets").is_none());
         assert!(parse_cargo_build("echo cargo build").is_none());
         assert!(parse_cargo_build("cargo --version").is_none());
