@@ -129,11 +129,23 @@
 
 ## Prompt come file e bozze
 
-- Un file `.prompt.md` nel workspace si apre in Prompt Cleaner con «Prima», «Dopo» e note
-  (vedi [editor.md](editor.md)); «Salva» in finestra (`Ctrl+S`) scrive nel file solo il testo
-  «Prima», e le modifiche fatte nel file in editor si riflettono nella finestra. Senza file la
-  finestra parte vuota; «Dopo» si rigenera all'apertura. Chiudere la finestra senza salvare non
-  tocca il file.
+- Un file `.prompt.md` del workspace aperto dall'albero, con «Cerca file» o da un link si apre
+  nell'editor e, sopra, in Prompt Cleaner con «Prima», «Dopo» e note; il «Dopo» si rigenera
+  all'apertura. Con il file già a vista nell'editor basta aprire Prompt Cleaner dal menu «Strumenti»
+  o dal pane, se la finestra non ha già un altro file. L'intestazione del «Prima» mostra il nome del
+  file, con ● quando ci sono modifiche non salvate.
+- `Ctrl+S` o «Salva» scrive nel file solo il testo «Prima», con la codifica UTF-8, il BOM e il fine
+  riga del file. Le modifiche fatte nell'editor (anche non ancora salvate) o sul disco compaiono
+  nella finestra se questa non ne ha di sue; `Ctrl+Z` torna indietro. Se sono cambiati entrambi,
+  l'intestazione lo segnala e «Salva» chiede se sovrascrivere il file, ricaricarlo o annullare. Un
+  file cancellato si ricrea salvando.
+- «Chiudi file» torna alla finestra senza file, con il testo che c'era prima di aprirlo, identico
+  finché Spritzer resta aperto; nella bozza su disco i segreti noti sono oscurati. Con modifiche non
+  salvate, «Chiudi file», l'apertura di un altro file e l'uscita da Spritzer chiedono Salva, Scarta
+  o Annulla; chiudere solo la finestra le tiene in memoria, senza toccare il file. Le modifiche non
+  salvate hanno anche una copia di recupero, che dopo un crash ritorna riaprendo il file; non si
+  scrive se il testo contiene un segreto noto (password SQL, variabile segreta).
+- Un file non UTF-8 si apre solo nell'editor. Senza file la finestra parte vuota.
 - La bozza del testo «Prima» si salva automaticamente per workspace e destinazione con una breve
   pausa dopo l'ultima modifica e si ripropone alla riapertura, anche dopo un riavvio o un crash. Dopo
   un invio riuscito la bozza si cancella; «Scarta bozza» chiede conferma, svuota il «Prima» e si
