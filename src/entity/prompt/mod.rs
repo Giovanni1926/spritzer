@@ -4,6 +4,7 @@
 //! i fatti del workspace attraverso un'interfaccia fornita dal chiamante.
 
 pub mod claims;
+pub mod compress;
 pub mod constraints;
 pub mod describe;
 pub mod emit;
