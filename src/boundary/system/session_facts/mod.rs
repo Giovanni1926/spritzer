@@ -3,11 +3,12 @@
 //!
 //! Un thread di background legge in modo incrementale (per offset, solo righe complete) il
 //! transcript di ciascun pane osservato e sveglia la UI con `Wake::SessionFacts` quando i dati
-//! cambiano. I formati stanno in un file per agente: per ora `claude.rs` (Claude Code); Codex,
-//! GitHub Copilot CLI e opencode aggiungono i loro lettori sullo stesso modello comune in
-//! `entity::prompt::session`.
+//! cambiano. I formati stanno in un file per agente: `claude.rs` (Claude Code) e `copilot.rs`
+//! (GitHub Copilot CLI); Codex e opencode aggiungono i loro lettori sullo stesso modello comune
+//! in `entity::prompt::session`.
 
 mod claude;
+pub(crate) mod copilot;
 pub(crate) mod tail;
 pub(crate) mod transcript;
 
@@ -17,11 +18,12 @@ use super::usage::{Agent, Target};
 use crate::control::input::{Wake, Waker};
 use crate::entity::prompt::session::SessionFacts;
 use claude::ClaudeReader;
+use copilot::CopilotReader;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
-use transcript::{PaneSession, claude_transcript, session_transcript};
+use transcript::{PaneSession, claude_transcript, copilot_sessions_dir, find_copilot_events_in, session_transcript};
 
 const BUSY: Duration = Duration::from_secs(1);
 const IDLE: Duration = Duration::from_secs(5);
@@ -90,19 +92,29 @@ fn resolve_claude(target: &Target) -> Option<PathBuf> {
     }
 }
 
+fn resolve_copilot(target: &Target, cache: &mut HashMap<PathBuf, Option<String>>) -> Option<PathBuf> {
+    let root = copilot_sessions_dir()?;
+    find_copilot_events_in(&root, &target.cwd, cache)
+}
+
 #[derive(Default)]
 struct PaneReader {
     target: Option<Target>,
+    agent: Option<Agent>,
     path: Option<PathBuf>,
     tail: Option<Tail>,
     claude: ClaudeReader,
+    copilot: CopilotReader,
+    copilot_cwd_cache: HashMap<PathBuf, Option<String>>,
 }
 
 impl PaneReader {
     fn reset(&mut self, target: &Target) {
+        self.agent = Some(target.agent);
         self.path = None;
         self.tail = None;
         self.claude = ClaudeReader::new(Some(target.cwd.clone()));
+        self.copilot = CopilotReader::new(Some(target.cwd.clone()));
     }
 
     /// Legge il nuovo; restituisce `(cambiato, occupato)`.
@@ -111,10 +123,16 @@ impl PaneReader {
             self.target = Some(target.clone());
             self.reset(target);
         }
-        let path = if target.agent == Agent::Claude { resolve_claude(target) } else { None };
+        let path = match target.agent {
+            Agent::Claude => resolve_claude(target),
+            Agent::Copilot => resolve_copilot(target, &mut self.copilot_cwd_cache),
+            _ => None,
+        };
         if self.path != path {
             self.path = path;
+            self.agent = Some(target.agent);
             self.claude = ClaudeReader::new(Some(target.cwd.clone()));
+            self.copilot = CopilotReader::new(Some(target.cwd.clone()));
             self.tail = None;
             if self.path.is_none() {
                 return (true, false);
@@ -126,13 +144,19 @@ impl PaneReader {
             }
         }
         let Some(tail) = self.tail.as_mut() else { return (false, false) };
-        let claude = &mut self.claude;
-        match tail.read_new(|l| claude.feed_line(l)) {
+        let agent = target.agent;
+        let (claude, copilot) = (&mut self.claude, &mut self.copilot);
+        match tail.read_new(|l| match agent {
+            Agent::Claude => claude.feed_line(l),
+            Agent::Copilot => copilot.feed_line(l),
+            _ => {}
+        }) {
             Some(changed) => (changed, changed),
             None => {
                 let exists = self.path.as_ref().is_some_and(|p| p.is_file());
                 self.tail = None;
                 self.claude = ClaudeReader::new(Some(target.cwd.clone()));
+                self.copilot = CopilotReader::new(Some(target.cwd.clone()));
                 if exists {
                     // Troncato: si riparte da capo al giro dopo.
                     (true, true)
@@ -145,7 +169,10 @@ impl PaneReader {
     }
 
     fn facts(&self) -> SessionFacts {
-        self.claude.facts().clone()
+        match self.agent {
+            Some(Agent::Copilot) => self.copilot.facts().clone(),
+            _ => self.claude.facts().clone(),
+        }
     }
 }
 

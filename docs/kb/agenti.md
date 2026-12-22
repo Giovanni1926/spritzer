@@ -77,7 +77,12 @@ Per ogni pane in cui gira un agente, Spritzer sa che cosa la sessione conosce gi
 intervalli di righe letti (con lo strumento Read o da un comando di shell come `sed -n`, `cat`,
 `Get-Content`, `head`), i file modificati, le compattazioni del contesto, il contesto attuale in
 token e l'ora dell'ultima risposta. I dati si leggono in background dal transcript, solo le righe
-nuove, senza rallentare l'app; oggi solo per Claude Code.
+nuove, senza rallentare l'app, in sola lettura; oggi per Claude Code e GitHub Copilot CLI.
+
+- GitHub Copilot CLI: i fatti vengono da `events.jsonl` della sessione
+  (`COPILOT_HOME\session-state\<id>\events.jsonl`), dagli strumenti `view`, `edit`, `create`,
+  `apply_patch`, `str_replace_editor`, `bash` e `powershell`; il contesto viene dall'ultimo
+  `session.usage_record`. Il file non viene modificato.
 
 ## Launcher
 

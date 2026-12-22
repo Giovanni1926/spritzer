@@ -718,7 +718,7 @@ use crate::entity::i18n::{self, Lang};
 pub const DEFAULT_NEW_SESSION_TOKENS: u64 = 100_000;
 
 /// Testo della nota (italiano: chiave del dizionario di `i18n`). `{}` ├¿ il comando.
-pub const NEW_SESSION_NOTE: &str = "Il prompt non tocca i file di questa sessione e il contesto ├¿ grande: conviene una sessione nuova. Scrivi `{}` nel pane (Spritzer non scrive niente) e poi invia il prompt.";
+pub const NEW_SESSION_NOTE: &str = "Il prompt non tocca i file di questa sessione e il contesto è grande: conviene una sessione nuova. Scrivi `{}` nel pane (Spritzer non scrive niente) e poi invia il prompt.";
 
 /// Suggerimento pronto da mostrare nella finestra: comando da dare all'agente e testo localizzato.
 #[derive(Clone, Debug, PartialEq, Eq)]
