@@ -5,7 +5,7 @@ dati. Non spiega il codice (struttura, livelli e scelte tecniche sono in
 [ARCHITETTURA.md](../ARCHITETTURA.md)) e non tiene lo stato delle feature (Todo, In progress, In
 review, Done: stato nativo delle issue GitHub).
 
-Ultimo aggiornamento: 2026-12-21
+Ultimo aggiornamento: 2026-12-22
 
 ## Aree
 
@@ -14,6 +14,7 @@ Ultimo aggiornamento: 2026-12-21
 | [terminali.md](terminali.md) | pane stile tmux, programmi avviabili, selezione e copia, mouse, IME, link, file trascinati, Linux sandbox |
 | [workspace.md](workspace.md) | workspace, tab dei terminali, terminali in background, persistenza, impostazioni del workspace, avvio da riga di comando |
 | [onboarding.md](onboarding.md) | schermata di primo avvio, foglio delle scorciatoie, avvio fallito di un agente, sito web |
+| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, confronto del Dopo fra destinazioni |
 | [agenti.md](agenti.md) | stato degli agenti, colonna AGENTI, subagent, notifiche, launcher, sessioni, variabili d'ambiente `$env` |
 | [consumo.md](consumo.md) | pannello consumo, barra del consumo, piani e limiti, ripartizione del contesto |
 | [explorer.md](explorer.md) | albero dei file, operazioni sui file, trascinamento, appunti, git e worktree |
