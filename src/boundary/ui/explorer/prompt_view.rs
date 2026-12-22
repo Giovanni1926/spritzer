@@ -364,9 +364,9 @@ enum Hit {
     TransformBlock(usize),
     Note(usize),
     NoteMenu(usize),
-    NoteCheck(usize),
-    /// Aggiunge la parola della nota ortografica `.0` al dizionario personale.
+    /// «Aggiungi al dizionario» sulla riga ortografica della nota `.0`.
     SpellAdd(usize),
+    NoteCheck(usize),
     Attachment(usize),
     AttachNotes,
     Library(LibHit),
@@ -839,19 +839,18 @@ impl PromptView {
                 }
                 Hit::Note(i) => outs.push(PromptOut::NoteAction(i, r.x, r.y + r.h)),
                 Hit::NoteMenu(i) => outs.push(PromptOut::NoteMenu(i, r.x, r.y + r.h)),
+                Hit::SpellAdd(i) => {
+                    if let Some(word) = self.note_word(i)
+                        && !word.is_empty()
+                    {
+                        outs.push(PromptOut::SpellAdd(word));
+                    }
+                }
                 Hit::NoteCheck(i) => {
                     if self.analysis.note_check(i).is_applied() {
                         outs.push(PromptOut::RestoreApplied(i, r.x, r.y + r.h));
                     } else {
                         outs.push(PromptOut::ToggleNoteCheck(i));
-                    }
-                }
-                Hit::SpellAdd(i) => {
-                    if let Some(note) = self.analysis.notes.get(i)
-                        && let Some(word) = self.last_text.get(note.range.clone())
-                        && !word.is_empty()
-                    {
-                        outs.push(PromptOut::SpellAdd(word.to_string()));
                     }
                 }
                 Hit::Discard => outs.push(PromptOut::DiscardDraft),

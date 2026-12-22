@@ -285,7 +285,12 @@ fn compose(notes: &[PromptNote], ids: &[usize], mutable: &[usize], max_w: f32, m
                 c.push(CHOICE_H, row_w, Row::Choice { hit: CardHit::Choice(i, k), label, button: button.clone(), w, link });
             }
         }
-        if let Some(label) = &n.action {
+        // Le note ortografiche hanno forme proposte + «Ignora»; per le altre note con candidati
+        // il pulsante «Scegli»/«Usa» non si aggiunge (resta solo il pulsante dell'azione se non
+        // ci sono candidati).
+        if (is_spelling(n.family) || n.choices.is_empty())
+            && let Some(label) = &n.action
+        {
             let w = button_w(label);
             c.push(BTN_ROW_H, INDENT + w, Row::Button { hit: CardHit::Action(i), label: label.clone(), w });
         }

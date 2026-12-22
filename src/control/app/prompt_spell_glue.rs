@@ -108,6 +108,70 @@ impl App {
         self.dock_invalidate();
     }
 
+    /// Applica una correzione ortografica singola (dalla scheda o dal tasto) in un passo di
+    /// annulla, poi apre la nota successiva.
+    pub(super) fn prompt_spell_replace(
+        &mut self,
+        console: crate::entity::console::Console,
+        i: usize,
+        range: std::ops::Range<usize>,
+        replacement: String,
+    ) {
+        let Some(snap) = self.explorer.prompt_snapshot() else { return };
+        let Some(next) = spell::apply_edits(&snap.text, vec![(range, replacement)]) else { return };
+        if self.explorer.edit_prompt_text(console, &next) {
+            self.explorer.prompt_review_mark_advance(console, i);
+            self.prompt_analyze_now();
+            self.invalidate();
+            self.dock_invalidate();
+        }
+    }
+
+    /// Applica la forma scelta alle note ortografiche `indices` (tutte le ripetizioni di una
+    /// riga) in un solo passo di annulla.
+    pub(super) fn prompt_spell_fix(&mut self, indices: &[usize], choice: usize) {
+        let Some(snap) = self.explorer.prompt_snapshot() else { return };
+        if snap.version != snap.analyzed_version {
+            self.prompt_analyze_now();
+            return;
+        }
+        let mut edits = Vec::new();
+        for &i in indices {
+            if let Some(super::prompt_glue::NoteDo::Spell { range, suggestions, .. }) = self.prompt.actions.get(i)
+                && let Some(rep) = suggestions.get(choice)
+            {
+                edits.push((range.clone(), rep.clone()));
+            }
+        }
+        let Some(next) = spell::apply_edits(&snap.text, edits) else { return };
+        if self.explorer.edit_prompt_text(snap.console, &next) {
+            if let Some(&first) = indices.first() {
+                self.explorer.prompt_review_mark_advance(snap.console, first);
+            }
+            self.prompt_analyze_now();
+            self.invalidate();
+            self.dock_invalidate();
+        }
+    }
+
+    /// «Correggi tutte»: applica la prima forma proposta a ogni nota ortografica che ne ha una,
+    /// in un solo passo di `Ctrl+Z`; le altre restano.
+    pub(super) fn prompt_spell_fix_all(&mut self) {
+        let Some(snap) = self.explorer.prompt_snapshot() else { return };
+        if snap.version != snap.analyzed_version {
+            self.prompt_analyze_now();
+            return;
+        }
+        let workspace = self.tabs.get(self.active).map(|t| t.settings.clone()).unwrap_or_default();
+        let edits = fix_all_edits(&self.config, &workspace, &snap.text);
+        let Some(next) = spell::apply_edits(&snap.text, edits) else { return };
+        if self.explorer.edit_prompt_text(snap.console, &next) {
+            self.prompt_analyze_now();
+            self.invalidate();
+            self.dock_invalidate();
+        }
+    }
+
     /// «Aggiungi al dizionario»: la parola va nel dizionario personale in `config.toml` e vale
     /// per tutti i workspace.
     pub(super) fn prompt_spell_add(&mut self, word: &str) {

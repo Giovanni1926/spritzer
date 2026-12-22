@@ -1981,13 +1981,25 @@ mod tests {
         pv.last_text = text(40);
         let a = &pv.analysis;
         assert!(has_note_menu(a, &a.notes[0]));
-        pv.set_review_open(Some(0));
+        // Con #209 la nota ortografica è una riga del gruppo «Ortografia»: il dizionario è il
+        // pulsante della riga, non una voce della nota aperta.
+        pv.review.ensure_group(PanelGroup::Spelling);
         let layout = build(&pv, 400.0);
-        let open = layout.entries.iter().find_map(|e| match &e.kind {
-            EntryKind::Open(o) => Some(o),
-            _ => None,
-        }).unwrap();
-        assert!(open.buttons.iter().any(|b| b.kind == OpenButton::Menu));
+        let row = layout
+            .entries
+            .iter()
+            .find_map(|e| match &e.kind {
+                EntryKind::Spelling(row) => Some(row),
+                _ => None,
+            })
+            .expect("riga ortografica");
+        assert_eq!(row.first, 0);
+        pv.hits.push((Hit::SpellAdd(0), Rect::new(0.0, 0.0, 24.0, 22.0)));
+        let PromptClick::Handled(outs) = pv.click(10.0, 10.0) else { panic!("click sul dizionario") };
+        assert!(
+            matches!(outs.as_slice(), [PromptOut::SpellAdd(word)] if word == "parol"),
+            "{outs:?}"
+        );
         // Una nota normale non ha il menu.
         let plain = note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 0);
         let mut pv = PromptView::new();
@@ -2004,7 +2016,11 @@ mod tests {
         let mut pv = PromptView::new();
         pv.analysis = PromptAnalysis {
             notes: vec![ignored, applied, open],
-            checks: vec![crate::boundary::ui::explorer::NoteCheck::Checked, crate::boundary::ui::explorer::NoteCheck::Applied, crate::boundary::ui::explorer::NoteCheck::Unchecked],
+            checks: vec![
+                crate::boundary::ui::explorer::NoteCheck::Checked,
+                crate::boundary::ui::explorer::NoteCheck::Applied,
+                crate::boundary::ui::explorer::NoteCheck::Unchecked,
+            ],
             ..Default::default()
         };
         pv.last_text = text(40);

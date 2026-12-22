@@ -1151,8 +1151,8 @@ mod tests {
         let text = "abc";
         assert_eq!(
             apply_edits(text, vec![(0..2, "X".into()), (1..3, "Y".into())]),
-            Some("abY".into()),
-            "l'intervallo che si sovrappone a quello già applicato si salta"
+            Some("aY".into()),
+            "si applica l'intervallo più a destra e si salta quello che si sovrappone"
         );
         assert_eq!(apply_edits(text, vec![(0..9, "X".into())]), None);
         assert_eq!(apply_edits(text, vec![(0..1, "a".into())]), None);
