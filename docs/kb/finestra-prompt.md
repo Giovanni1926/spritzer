@@ -1,0 +1,71 @@
+# Finestra del prompt
+
+Il menu «Strumenti» della finestra del prompt raccoglie le analisi sul testo da mandare
+all'agente. La finestra non ha una scorciatoia: si apre dal menu Strumenti, dal menu
+dell'intestazione del pane agente e dalla proposta all'incolla lungo.
+
+## Percorsi rinominati o cancellati
+
+Quando il prompt cita un percorso che non esiste più nel workspace, la finestra guarda la
+cronologia recente del repository (con il rilevamento delle rinomine) e aggiunge una nota:
+
+- se il file è stato rinominato, la nota dice il nome nuovo e il commit che l'ha rinominato;
+- se è stato cancellato, la nota dice il commit che l'ha cancellato.
+
+Senza git, fuori da un repository o se il percorso non compare nella cronologia recente resta la
+sola nota di file non trovato. I percorsi si confrontano relativi alla radice del repository,
+scritti con `/` o `\`.
+
+## Vincoli del progetto
+
+Un progetto può dichiarare le proprie regole in `.spritzer/constraints.json`, nella radice del
+workspace. Il file è versionato con il repository e lo leggono sia Spritzer sia
+`scripts/check-layers.ps1`: le regole stanno in un solo posto.
+
+- `max_lines`: righe massime per file (`limit`), contate fino al blocco `#[cfg(test)]` se
+  `until_test_module` è vero. Se un prompt chiede di modificare un file oltre il limite (es.
+  «aggiungi a `usage.rs`»), Spritzer lo segnala con il conteggio e la soglia.
+- `forbidden_imports`: per ogni regola, una cartella (`folder`), un'espressione regolare da
+  cercare nel prompt (`pattern`), eventuali sottocartelle escluse (`except`) e il testo della nota
+  (`message`). Un prompt che, citando un file di quella cartella, chiede codice che corrisponde
+  al `pattern` (es. `windows::` dentro `src/entity`) riceve la nota della regola.
+- `budget`: il budget di leggerezza del progetto (`binary_kb`, `memory_mb`, `note`); un prompt che
+  chiede di aggiungere una dipendenza o una libreria riceve una nota con il budget.
+
+Senza `.spritzer/constraints.json` non ci sono note del progetto: restano i controlli generici.
+I nomi di file senza cartella (es. `usage.rs`) si risolvono con i file del workspace.
+
+## Controllo dei file di istruzioni
+
+Quando si apre un file di istruzioni (`CLAUDE.md`, `AGENTS.md`, una skill o la memoria), la
+finestra mostra:
+
+- il peso di ogni sezione in token stimati e il totale del file;
+- il confronto fra due copie (per esempio `CLAUDE.md` e `AGENTS.md`): se il file è identico lo
+  dice, altrimenti mostra sezione per sezione quali mancano da una parte e quali sono cambiate,
+  con il diff per righe;
+- i riferimenti a file o simboli che non esistono nel workspace;
+- i rimandi a file grandi letti interi: oltre 10.000 token stimati il file si segnala e si
+  propone di indicare la sezione invece del file intero;
+- le sezioni che riguardano una sola estensione di file (per esempio solo `.rs`), con la
+  proposta di spostarle in `.claude/rules/` con un filtro `paths:`.
+
+In questo repository il controllo segnala che `AGENTS.md` non ha la sezione «Implementazione con
+subagenti» presente in `CLAUDE.md` e che nella sezione Documentazione ha in più la nota su
+sccache.
+
+## Indice momentaneo dei termini
+
+Per la durata di una sessione di destinazione la finestra ricorda a che cosa si riferiscono i
+termini del prompt come li scrivi: un percorso di file, un simbolo, un'etichetta
+dell'interfaccia o una tabella. I termini si riconoscono senza badare a maiuscole, articoli e
+singolare o plurale («il pannello del consumo» e «i pannelli del consumo» sono lo stesso
+termine).
+
+- Se un termine può riferirsi a più destinazioni la finestra chiede di sceglierne una (in
+  «Scegli»); una volta scelta, nella stessa sessione la domanda non si ripete.
+- Nella sezione «Prima» i termini già noti si completano mentre scrivi il prefisso.
+- Se un termine già noto compare in un'altra destinazione, per esempio dopo una rinomina, una
+  nota lo segnala senza sostituire la scelta fatta.
+- L'indice vale solo per la sessione: si svuota con `/clear` o alla fine della sessione. Non
+  viene salvato su disco.
