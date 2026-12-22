@@ -3855,6 +3855,20 @@ impl Explorer {
         }
     }
 
+    /// Vero se la finestra del prompt è aperta in una tab (a vista o messa via, anche in una
+    /// finestra staccata), non se è stata chiusa fra le console messe via.
+    pub fn prompt_window_open(&self) -> bool {
+        let is = |e: &Editor| e.console.is_some_and(|c| c.kind == crate::entity::console::ConsoleKind::Prompt);
+        let group_has = |g: &Group| {
+            g.editor.as_ref().is_some_and(is)
+                || g.parked.iter().any(|p| matches!(&p.doc, Doc::Editor(e) if is(e)))
+        };
+        self.editor.as_ref().is_some_and(is)
+            || self.parked.iter().any(|p| matches!(&p.doc, Doc::Editor(e) if is(e)))
+            || self.other.as_ref().is_some_and(|g| group_has(g))
+            || self.floats.iter().any(|f| group_has(&f.group))
+    }
+
     /// Fotografia del testo della finestra del prompt e degli intervalli incollati, per
     /// l'analisi del control (debounce in `control/app/prompt_glue.rs`).
     pub fn prompt_snapshot(&mut self) -> Option<PromptSnapshot> {

@@ -55,6 +55,7 @@ mod prompt_multi_glue;
 mod prompt_queue_glue;
 mod prompt_preview_glue;
 mod prompt_refs_glue;
+mod prompt_reply_glue;
 mod prompt_risk_glue;
 mod prompt_secrets_glue;
 mod prompt_sql_glue;

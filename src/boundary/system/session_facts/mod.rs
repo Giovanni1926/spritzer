@@ -18,6 +18,7 @@ pub(crate) use tail::Tail;
 
 use super::usage::{Agent, Target};
 use crate::control::input::{Wake, Waker};
+use crate::entity::prompt::reply::ReplyFacts;
 use crate::entity::prompt::session::SessionFacts;
 use claude::ClaudeReader;
 use codex::CodexReader;
@@ -43,6 +44,8 @@ struct State {
     /// senza transcript; chiave assente = non ancora letta.
     sessions: HashMap<u64, Option<String>>,
     identities: HashMap<u64, Identity>,
+    /// Ultima risposta testuale dell'agente (solo Claude Code), per la finestra del prompt (#185).
+    replies: HashMap<u64, ReplyFacts>,
 }
 
 /// Modello e identificativo della sessione di un pane (#184): vuoti se non noti. Il modello si
@@ -84,6 +87,7 @@ pub fn watch(pane_id: u64, target: Target) {
         s.snaps.remove(&pane_id);
         s.sessions.remove(&pane_id);
         s.identities.remove(&pane_id);
+        s.replies.remove(&pane_id);
         hub().cv.notify_all();
     }
 }
@@ -94,6 +98,7 @@ pub fn unwatch(pane_id: u64) {
     s.snaps.remove(&pane_id);
     s.sessions.remove(&pane_id);
     s.identities.remove(&pane_id);
+    s.replies.remove(&pane_id);
     hub().cv.notify_all();
 }
 
@@ -117,6 +122,12 @@ pub fn last_response_at(pane_id: u64) -> Option<i64> {
 /// Modello e sessione del pane, dalla memoria del thread di lettura.
 pub fn identity(pane_id: u64) -> Identity {
     lock().identities.get(&pane_id).cloned().unwrap_or_default()
+}
+
+/// Ultima risposta testuale del pane con il suo stato, se l'agente ha un lettore e i fatti ci
+/// sono: `None` per agenti non supportati, transcript mancante o sessione ancora vuota (#185).
+pub fn reply_facts(pane_id: u64) -> Option<ReplyFacts> {
+    lock().replies.get(&pane_id).cloned()
 }
 
 /// Token di contesto del pane, senza copiare tutti i fatti.
@@ -306,6 +317,14 @@ impl PaneReader {
             }
         }
     }
+
+    /// Ultima risposta testuale, solo per l'agente che ha un lettore del transcript (#185).
+    fn reply_facts(&self) -> Option<ReplyFacts> {
+        match self.agent {
+            Some(Agent::Claude) => self.claude.reply_facts(),
+            _ => None,
+        }
+    }
 }
 
 fn worker(waker: Waker) {
@@ -346,6 +365,22 @@ fn worker(waker: Waker) {
                 if s.sessions.get(&id) != Some(&session) {
                     s.sessions.insert(id, session);
                     woke = true;
+                }
+                // La risposta può cambiare anche senza cambi nei fatti (nuovo turno senza testo
+                // ancora): la si rilegge quando il transcript è cresciuto.
+                if changed || !s.replies.contains_key(&id) {
+                    let reply = readers.get(&id).and_then(PaneReader::reply_facts);
+                    if reply.as_ref() != s.replies.get(&id) {
+                        match reply {
+                            Some(r) => {
+                                s.replies.insert(id, r);
+                            }
+                            None => {
+                                s.replies.remove(&id);
+                            }
+                        }
+                        woke = true;
+                    }
                 }
                 if !changed && s.snaps.contains_key(&id) {
                     continue;
