@@ -5,11 +5,13 @@
 //! La vista e il testo del «Prima» stanno in `crate::boundary::ui::explorer::prompt_view`; qui
 //! sta l'orchestrazione. Il «Dopo» e le riduzioni vengono da `entity::prompt::pipeline`, le note
 //! dal lint (#148) con «Applica» per le correzioni meccaniche (#189). Riferimenti risolti in
-//! `prompt_refs_glue.rs`, bozza in `prompt_draft_glue.rs`, costo e limiti in `prompt_cost_glue.rs`.
+//! `prompt_refs_glue.rs`, bozza in `prompt_draft_glue.rs`, costo e limiti in `prompt_cost_glue.rs`,
+//! suggerimento di una sessione nuova in `prompt_session_glue.rs`.
 
 use super::prompt_cost_glue::CostState;
 use super::prompt_draft_glue::DraftState;
 use super::prompt_refs_glue::{Found, RefAction, RefsState};
+use super::prompt_session_glue::SessionNoteState;
 use super::{App, MenuCtx};
 use crate::boundary::system::{index, session_facts};
 use crate::boundary::ui::explorer::{NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
@@ -59,6 +61,7 @@ pub(super) struct PromptState {
     pub(super) refs: RefsState,
     pub(super) draft: DraftState,
     pub(super) cost: CostState,
+    pub(super) session: SessionNoteState,
 }
 
 /// Cosa fa il pulsante di una nota.
@@ -296,8 +299,14 @@ impl App {
         let files = self.prompt_workspace_files();
         let material = pipeline::material(&snap.text, &snap.pasted);
         let found = self.prompt_references(&snap.text, &material, &files);
-        let (mut analysis, actions) =
+        let session_note = self.prompt_session_analyzed(&snap.text, &material, &files, &found);
+        let (mut analysis, mut actions) =
             analyze_prompt(&snap.text, &snap.pasted, &self.prompt.undone, &files, &self.prompt_lint_context(), found);
+        if let Some(note) = session_note {
+            // In cima: decide dove mandare tutto il resto.
+            analysis.notes.insert(0, note);
+            actions.insert(0, NoteDo::Nothing);
+        }
         analysis.cost = self.prompt_cost_label(analysis.tokens_after);
         self.prompt.actions = actions;
         self.prompt.tokens_after = analysis.tokens_after;
@@ -593,6 +602,7 @@ mod tests {
             references: vec![emit::Reference::quote("sistemalo", "src/a.rs")],
             notes: Vec::new(),
             resolved: vec![0..9],
+            files: Vec::new(),
         };
         let (a, _) = analyze_prompt(text, &[], &[], &[], &ctx, found);
         assert!(!has(&a));

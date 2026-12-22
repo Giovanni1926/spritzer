@@ -169,7 +169,10 @@ impl PaneReader {
             Agent::Copilot => resolve_copilot(target, &mut self.copilot_cwd_cache),
             _ => None,
         };
-        if self.path != path {
+        // Sessione cambiata (`/clear`, `/new`): i fatti vanno ripubblicati anche se il file nuovo
+        // è ancora vuoto, altrimenti resterebbero quelli di prima.
+        let switched = self.path != path;
+        if switched {
             self.path = path;
             self.agent = Some(target.agent);
             self.claude = ClaudeReader::new(Some(target.cwd.clone()));
@@ -194,7 +197,7 @@ impl PaneReader {
             Agent::Copilot => copilot.feed_line(l),
             _ => {}
         }) {
-            Some(changed) => (changed, changed),
+            Some(changed) => (changed || switched, changed),
             None => {
                 let exists = self.path.as_ref().is_some_and(|p| p.is_file());
                 self.tail = None;
