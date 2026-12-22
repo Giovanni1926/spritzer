@@ -24,6 +24,7 @@ pub mod instruction_conflicts;
 pub mod instructions;
 pub mod line_range;
 pub mod lint;
+pub mod local_names;
 pub mod material;
 pub mod microplan;
 pub mod multi;

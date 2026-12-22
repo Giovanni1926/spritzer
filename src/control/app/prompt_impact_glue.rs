@@ -17,6 +17,7 @@ use crate::control::input::Wake;
 use crate::entity::i18n::{Lang, lang, t};
 use crate::entity::index::Origin;
 use crate::entity::prompt::impact::{self, CitedSymbol, ImpactAnalysis, Request, SplitPlan, SplitWorkspace, Usage};
+use crate::entity::prompt::local_names::LocalNames;
 use crate::entity::prompt::review::Family;
 use crate::entity::prompt::resolve::{self, MentionKind};
 use std::collections::{BTreeMap, HashMap};
@@ -54,6 +55,9 @@ impl ImpactState {
     }
 }
 
+/// Dove l'indice ha trovato il nome: percorso relativo, riga e byte nella riga (0-based).
+type UsageSpot = (String, u32, u32);
+
 /// Un riferimento del testo a uno o più file: intervallo nel «Prima» e percorsi normalizzati.
 type FileAnchor = (Range<usize>, Vec<String>);
 
@@ -76,7 +80,7 @@ impl App {
         let waker = self.win.waker();
         let mut changed = false;
         let mut cfg_updates: Vec<(String, Option<u32>)> = Vec::new();
-        let mut jobs: Vec<(String, String, Vec<(String, u32)>, Arc<Mutex<Option<CitedSymbol>>>)> = Vec::new();
+        let mut jobs: Vec<(String, String, Vec<UsageSpot>, Arc<Mutex<Option<CitedSymbol>>>)> = Vec::new();
         {
             let state = &mut self.prompt.impact;
             let (root, symbols) = (state.root.clone(), &mut state.symbols);
@@ -88,11 +92,11 @@ impl App {
                         pending.extend(batch.found);
                         if batch.done {
                             let found = std::mem::take(pending);
-                            let mut locations: Vec<(String, u32)> = Vec::new();
+                            let mut locations: Vec<UsageSpot> = Vec::new();
                             for f in &found {
                                 let file = origin_rel(&f.hit.origin);
                                 cfg_updates.push((impact::norm_path(&file), f.cfg_test_line));
-                                locations.push((file, f.hit.line));
+                                locations.push((file, f.hit.line, f.hit.start));
                             }
                             if locations.is_empty() {
                                 next = Some(ImpactSymbol::Done(CitedSymbol { name: name.clone(), usages: Vec::new() }));
@@ -233,22 +237,28 @@ fn origin_rel(origin: &Origin) -> String {
     }
 }
 
-/// Legge i file toccati dagli usi e associa a ogni uso il nome del chiamante che lo contiene.
-fn cited_from_usages(root: &str, name: &str, locations: &[(String, u32)]) -> CitedSymbol {
-    let mut by_file: BTreeMap<String, Vec<u32>> = BTreeMap::new();
-    for (file, line) in locations {
-        by_file.entry(file.clone()).or_default().push(*line);
+/// Legge i file toccati dagli usi e associa a ogni uso il nome del chiamante che lo contiene. I
+/// parametri e le variabili locali con lo stesso nome non sono usi del simbolo (`LocalNames`).
+fn cited_from_usages(root: &str, name: &str, locations: &[UsageSpot]) -> CitedSymbol {
+    let mut by_file: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
+    for (file, line, col) in locations {
+        by_file.entry(file.clone()).or_default().push((*line, *col));
     }
     let mut usages = Vec::new();
-    for (file, mut lines) in by_file {
-        lines.sort_unstable();
-        lines.dedup();
+    for (file, mut spots) in by_file {
         let full = Path::new(root).join(file.replace('/', std::path::MAIN_SEPARATOR_STR));
         let source = std::fs::metadata(&full)
             .ok()
             .filter(|m| m.is_file() && m.len() <= MAX_SOURCE_BYTES)
             .and_then(|_| std::fs::read(&full).ok())
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        if let Some(text) = &source {
+            let locals = LocalNames::of(&file, text, name);
+            spots.retain(|(line, col)| !locals.hides(*line, *col));
+        }
+        let mut lines: Vec<u32> = spots.into_iter().map(|(line, _)| line).collect();
+        lines.sort_unstable();
+        lines.dedup();
         for line in lines {
             let caller = source.as_deref().and_then(|text| impact::caller_at(&file, text, line));
             usages.push(Usage::new(&file, line, caller.as_deref()));
@@ -481,6 +491,39 @@ mod tests {
         assert_eq!(anchors[0].1, vec!["src/a.rs"]);
         assert_eq!(anchors[1].1, vec!["src/b.rs", "src/a.rs"]);
         assert_eq!(cited_files(&found, &anchors), vec!["src/a.rs", "src/b.rs"]);
+    }
+
+    #[test]
+    fn un_parametro_omonimo_non_e_un_chiamante() {
+        let root = std::env::temp_dir().join(format!("spritzer-raggio-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let files = [
+            (
+                "src/cart.ts",
+                "export function subtotal(items: Item[]): number { return 0; }\n\
+                 export function applyDiscount(discount: Discount, subtotal: number): number {\n  return subtotal * discount.rate;\n}\n\
+                 export function total(items: Item[]) {\n  return subtotal(items);\n}\n\
+                 export function each(carts: Item[][]) {\n  return carts.map(subtotal);\n}\n",
+            ),
+            ("tests/cart.test.ts", "import { subtotal } from '../src/cart';\ntest('x', () => {\n  expect(subtotal([])).toBe(0);\n});\n"),
+        ];
+        let mut spots: Vec<UsageSpot> = Vec::new();
+        for (file, text) in files {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            // Come l'indice: ogni occorrenza nel codice, definizione esclusa.
+            for (n, line) in text.lines().enumerate() {
+                let cols = line.match_indices("subtotal").filter(|_| !line.contains("function subtotal"));
+                spots.extend(cols.map(|(col, _)| (file.to_string(), n as u32, col as u32)));
+            }
+        }
+        let cited = cited_from_usages(&root.to_string_lossy(), "subtotal", &spots);
+        let impact = impact::symbol_impact(&cited, &HashMap::new());
+        let callers: Vec<&str> = impact.callers.iter().filter_map(|c| c.caller.as_deref()).collect();
+        assert_eq!(callers, ["total", "each"], "non applyDiscount");
+        assert_eq!(impact.tests.iter().map(|t| t.line).collect::<Vec<_>>(), [0, 2], "import e chiamata nel test");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

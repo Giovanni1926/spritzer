@@ -7,8 +7,8 @@
 //! progetto. Le smentite hanno «Aggiungi la correzione»: il dato vero entra fra i riferimenti.
 
 use super::App;
-use super::prompt_refs_glue::Found;
-use crate::boundary::system::index::{self, IndexRegistry, SearchHandle, SymbolQuery, SymbolRequest};
+use super::prompt_refs_glue::{Found, RefAction, says_only_missing};
+use crate::boundary::system::index::{self, FilesMark, IndexRegistry, SearchHandle, Snapshot, SymbolQuery, SymbolRequest};
 use crate::boundary::system::sql as runner;
 use crate::boundary::system::sql::catalog as sql_catalog;
 use crate::boundary::system::git;
@@ -98,6 +98,8 @@ pub(super) struct ClaimNote {
     pub correction: Option<CorrectionRef>,
     /// Nota di una conferma (dimensione oltre il limite), da non duplicare con i vincoli.
     pub confirmed: bool,
+    /// File citato che non c'è, da non duplicare con le note dei riferimenti.
+    pub missing: Option<String>,
 }
 
 /// Stato delle verifiche delle affermazioni della finestra.
@@ -110,8 +112,10 @@ pub(super) struct ClaimsState {
     corrections: Vec<CorrectionRef>,
     /// Una richiesta di struttura di tabella è in corso (`Wake::Sql` rifà l'analisi).
     sql_waiting: bool,
-    /// Numero di file dello snapshot quando l'indice era pronto.
-    index_sig: Option<usize>,
+    /// Elenco dei file usato dall'ultima analisi; `None` se l'indice non era pronto.
+    files_mark: Option<FilesMark>,
+    /// L'ultima analisi cita file (affermazioni o riferimenti): si rifà se l'elenco cambia.
+    cites_files: bool,
     /// L'ultima analisi aveva affermazioni da verificare.
     active: bool,
     /// Ultimo comando visto dall'analisi, per accorgersi quando ne finisce un altro.
@@ -125,6 +129,11 @@ impl ClaimsState {
         self.files.clear();
         self.git = None;
         self.sql_waiting = false;
+    }
+
+    /// Ricorda l'elenco dei file su cui si basa l'analisi che comincia.
+    pub(super) fn note_files(&mut self, snap: Option<&Snapshot>) {
+        self.files_mark = files_mark(snap);
     }
 
     pub(super) fn add_correction(&mut self, c: CorrectionRef) {
@@ -145,6 +154,7 @@ impl ClaimsState {
     /// Ferma le verifiche quando la finestra mostra un file di istruzioni.
     pub(super) fn disarm(&mut self) {
         self.active = false;
+        self.cites_files = false;
         self.last_command_seen = None;
     }
 }
@@ -164,7 +174,8 @@ impl App {
             return Vec::new();
         }
         if self.prompt.claims.root != root {
-            self.prompt.claims = ClaimsState { root: root.to_string(), ..ClaimsState::default() };
+            let files_mark = self.prompt.claims.files_mark.take();
+            self.prompt.claims = ClaimsState { root: root.to_string(), files_mark, ..ClaimsState::default() };
         }
         let written = mask_material(text, material);
         let claims = claims::extract(&written);
@@ -173,7 +184,8 @@ impl App {
         let root_path = Path::new(root);
         let snap = self.idx.registry.snapshot(root_path);
         let ready = snap.as_ref().is_some_and(|s| !s.state.is_dumb() && !s.loading);
-        self.prompt.claims.index_sig = if ready { snap.as_ref().map(|s| s.files.len()) } else { None };
+        self.prompt.claims.cites_files = self.prompt.claims.active
+            || !(found.notes.is_empty() && found.mentions.is_empty() && found.files.is_empty());
 
         let need_unsaved = claims.iter().any(|c| {
             matches!(
@@ -300,6 +312,7 @@ impl App {
         }
 
         let mut notes = claim_notes(text, &checks, crate::entity::i18n::lang());
+        drop_twin_notes(text, &mut found.notes, &mut notes);
         for cn in &mut notes {
             cn.note.message = secrets.obscure(&cn.note.message).text;
         }
@@ -347,20 +360,18 @@ impl App {
         news
     }
 
-    /// L'indice del workspace attivo è diventato pronto (o il suo elenco è cambiato): l'analisi
-    /// delle affermazioni va rifatta.
+    /// L'indice del workspace attivo è diventato pronto, o un file è stato creato, cancellato o
+    /// rinominato: l'analisi di un testo che cita file va rifatta. Se ne sta già per partire una (pausa
+    /// nella scrittura) ci pensa quella.
     pub(super) fn prompt_claims_index_news(&mut self) -> bool {
-        if self.explorer.prompt_snapshot().is_none() || !self.prompt.claims.active {
+        if !self.prompt.claims.cites_files || self.prompt.pending_version.is_some() || self.explorer.prompt_snapshot().is_none() {
             return false;
         }
         let Some(cwd) = self.tabs.get(self.active).map(|t| t.cwd.clone()) else { return false };
         if cwd.is_empty() || self.prompt.claims.root != cwd {
             return false;
         }
-        let snap = self.idx.registry.snapshot(Path::new(&cwd));
-        let ready = snap.as_ref().is_some_and(|s| !s.state.is_dumb() && !s.loading);
-        let sig = if ready { snap.as_ref().map(|s| s.files.len()) } else { None };
-        self.prompt.claims.index_sig != sig
+        self.prompt.claims.files_mark != files_mark(self.idx.registry.snapshot(Path::new(&cwd)).as_deref())
     }
 
     fn prompt_constraints_max_lines(&mut self, root: &str) -> Option<u32> {
@@ -484,6 +495,11 @@ impl App {
         }
         (out, waiting)
     }
+}
+
+/// Segno dell'elenco dei file, con l'indice pronto.
+fn files_mark(snap: Option<&Snapshot>) -> Option<FilesMark> {
+    snap.filter(|s| !s.state.is_dumb() && !s.loading).map(Snapshot::files_mark)
 }
 
 struct ClaimSqlSource {
@@ -650,7 +666,7 @@ pub(super) fn claim_notes(text: &str, checks: &[ClaimCheck], lang: Lang) -> Vec<
                     choices: Vec::new(),
                     files: Vec::new(),
                 };
-                out.push(ClaimNote { note, correction: None, confirmed: true });
+                out.push(ClaimNote { note, correction: None, confirmed: true, missing: None });
             }
             Verdict::Denied => {
                 let base = check.notes.join(" ");
@@ -658,10 +674,12 @@ pub(super) fn claim_notes(text: &str, checks: &[ClaimCheck], lang: Lang) -> Vec<
                 let message = match correction {
                     Some(c) if base.is_empty() => c.text.clone(),
                     Some(c) if !base.contains(c.text.as_str()) => {
-                        format!("{} {}", base, fill_lang(lang, "Correzione: {}.", &[c.text.as_str()]))
+                        let text = c.text.trim_end().trim_end_matches('.');
+                        format!("{} {}", sentence(&base), fill_lang(lang, "Correzione: {}.", &[text]))
                     }
                     _ => base,
                 };
+                let missing = check.missing_file().map(str::to_string);
                 let ref_action = correction.map(|c| CorrectionRef {
                     range: check.claim.span.clone(),
                     term: text.get(check.claim.span.clone()).unwrap_or_default().to_string(),
@@ -678,11 +696,50 @@ pub(super) fn claim_notes(text: &str, checks: &[ClaimCheck], lang: Lang) -> Vec<
                     choices: Vec::new(),
                     files: Vec::new(),
                 };
-                out.push(ClaimNote { note, correction: ref_action, confirmed: false });
+                out.push(ClaimNote { note, correction: ref_action, confirmed: false, missing });
             }
         }
     }
     out
+}
+
+/// La frase chiusa da un punto, se non finisce già con un segno.
+fn sentence(text: &str) -> String {
+    let text = text.trim_end();
+    if text.is_empty() || text.ends_with(['.', '!', '?', '…', ':']) { text.to_string() } else { format!("{text}.") }
+}
+
+/// Lo stesso file mancante, nello stesso punto del testo, ha una nota sola: resta quella dei
+/// riferimenti se dice qualcosa in più (nome vicino, rinomina, commit), altrimenti la smentita, che
+/// ha la correzione.
+fn drop_twin_notes(text: &str, refs: &mut Vec<(PromptNote, RefAction)>, claims: &mut Vec<ClaimNote>) {
+    claims.retain(|c| {
+        let Some(missing) = &c.missing else { return true };
+        let twin = refs.iter().position(|(n, _)| {
+            n.family == Family::FileRiferimento
+                && n.range.start < c.note.range.end
+                && c.note.range.start < n.range.end
+                && text.get(n.range.clone()).is_some_and(|m| path_key(without_line(m)) == path_key(missing))
+        });
+        let Some(i) = twin else { return true };
+        let plain = says_only_missing(&refs[i].0);
+        if plain {
+            refs.remove(i);
+        }
+        plain
+    });
+}
+
+/// Il percorso senza `:riga` o `:riga:colonna`.
+fn without_line(path: &str) -> &str {
+    let mut p = path.trim().trim_matches('`');
+    while let Some((head, n)) = p.rsplit_once(':')
+        && !n.is_empty()
+        && n.bytes().all(|b| b.is_ascii_digit())
+    {
+        p = head;
+    }
+    p
 }
 
 /// Ultimo comando con codice di uscita, con l'ultima riga non vuota dell'output.
@@ -777,6 +834,87 @@ mod tests {
         assert_eq!(notes.len(), 1);
         assert!(notes[0].note.message.contains("manca.rs"));
         assert!(notes[0].correction.is_some());
+    }
+
+    fn denied(text: &str, lang: Lang) -> Vec<ClaimNote> {
+        let mut facts = Facts::default();
+        facts.file_list = Some(vec!["src/usage.rs".into()]);
+        let checks: Vec<ClaimCheck> = extract(text).iter().map(|c| claims::verify(c, &facts)).collect();
+        claim_notes(text, &checks, lang)
+    }
+
+    #[test]
+    fn message_and_correction_are_two_sentences() {
+        let text = "aggiungi a `utils.ts` una funzione";
+        assert_eq!(
+            denied(text, Lang::It)[0].note.message,
+            "il file `utils.ts` non è nel progetto. Correzione: nessun file `utils.ts` nel progetto."
+        );
+        assert_eq!(
+            denied(text, Lang::En)[0].note.message,
+            "il file `utils.ts` non è nel progetto. Correction: nessun file `utils.ts` nel progetto."
+        );
+        assert_eq!(sentence("già chiusa."), "già chiusa.");
+        assert_eq!(sentence("aperta "), "aperta.");
+        assert_eq!(sentence(""), "");
+    }
+
+    fn ref_note(title: &str, range: Range<usize>) -> (PromptNote, RefAction) {
+        let note = PromptNote {
+            range,
+            title: title.into(),
+            message: String::new(),
+            severity: NoteSeverity::Suggestion,
+            family: Family::FileRiferimento,
+            action: None,
+            secondary_action: None,
+            choices: Vec::new(),
+            files: Vec::new(),
+        };
+        (note, RefAction::Nothing)
+    }
+
+    #[test]
+    fn one_note_for_the_same_missing_file() {
+        use crate::entity::i18n::tr;
+        let text = "aggiungi a `src/utils.ts` una funzione e guarda `src/altro.ts`";
+        let at = |m: &str| text.find(m).unwrap()..text.find(m).unwrap() + m.len();
+        // Solo «File non trovato»: resta la smentita, con il suo pulsante.
+        let mut refs = vec![ref_note(tr("File non trovato"), at("src/utils.ts"))];
+        let mut notes = denied(text, Lang::It);
+        assert_eq!(notes.len(), 2);
+        drop_twin_notes(text, &mut refs, &mut notes);
+        assert!(refs.is_empty());
+        assert_eq!(notes.len(), 2);
+        assert!(notes[0].correction.is_some());
+        // Un nome da proporre, una rinomina o un commit dicono di più: resta il riferimento.
+        for title in ["Nome non trovato", "File rinominato", "File cancellato"] {
+            let mut refs = vec![ref_note(tr(title), at("src/utils.ts"))];
+            let mut notes = denied(text, Lang::It);
+            drop_twin_notes(text, &mut refs, &mut notes);
+            assert_eq!(refs.len(), 1, "{title}");
+            assert_eq!(notes.len(), 1, "{title}");
+            assert_eq!(notes[0].missing.as_deref(), Some("src/altro.ts"), "l'altro file resta segnalato");
+        }
+        // Un altro bersaglio che si sovrappone, per esempio una descrizione a parole: restano entrambe.
+        let mut refs = vec![ref_note(tr("Nome non trovato"), 0..text.len())];
+        let mut notes = denied(text, Lang::It);
+        drop_twin_notes(text, &mut refs, &mut notes);
+        assert_eq!((refs.len(), notes.len()), (1, 2));
+        assert_eq!(without_line("`src/a.ts:12:3`"), "src/a.ts");
+        assert_eq!(without_line("src/a.ts"), "src/a.ts");
+    }
+
+    #[test]
+    fn files_mark_needs_a_ready_index() {
+        use crate::entity::index::IndexState;
+        let ready = Snapshot { state: IndexState::Ready, ..Snapshot::default() };
+        assert!(files_mark(Some(&ready)).is_some() && files_mark(Some(&ready)) == files_mark(Some(&ready)));
+        assert!(files_mark(Some(&Snapshot { loading: true, ..ready.clone() })).is_none());
+        assert!(files_mark(Some(&Snapshot::default())).is_none() && files_mark(None).is_none());
+        // Un cambiamento dell'elenco che non ne cambia il numero di file si vede lo stesso.
+        let renamed = Snapshot { change: Default::default(), ..ready.clone() };
+        assert!(files_mark(Some(&ready)) != files_mark(Some(&renamed)));
     }
 
     #[test]

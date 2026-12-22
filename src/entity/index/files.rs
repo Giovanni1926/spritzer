@@ -107,6 +107,14 @@ impl FileList {
         lo
     }
 
+    /// File sotto la cartella `dir` (relativa, senza `/` finale) in un elenco ordinato: posizione
+    /// e percorso.
+    pub fn under(&self, dir: &str) -> impl Iterator<Item = (usize, &str)> {
+        let prefix = format!("{dir}/");
+        let start = self.partition_point(|p| p < prefix.as_str());
+        (start..self.len()).map(move |i| (i, self.path(i))).take_while(move |(_, p)| p.starts_with(&prefix))
+    }
+
     /// Stesso contenuto di `entries`, voce per voce?
     pub fn same_as(&self, entries: &[FileEntry]) -> bool {
         self.len() == entries.len() && self.iter().zip(entries).all(|(a, b)| a == b.view())

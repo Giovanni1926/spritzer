@@ -409,6 +409,11 @@
   arrivano in sottofondo e l'analisi si aggiorna quando sono pronti. Finché un dato manca
   l'affermazione resta non verificabile, invece di essere smentita; lo stesso vale per i file
   finché l'indice del workspace non è pronto.
+- I file creati, cancellati o rinominati nel workspace attivo (per esempio da un agente) contano
+  entro un paio di secondi: le note sui file citati («Quale file intendi?», «Nome non trovato», «File non
+  trovato», «Affermazione smentita») si ricalcolano da sole. I file ignorati da git restano fuori. Una
+  cartella nuova o spostata si rilegge per intero, e in un progetto molto grande richiede qualche
+  secondo in più.
 - Un'affermazione confermata non dà note; fa eccezione un file oltre il limite di righe del
   progetto (`.spritzer/constraints.json`), con una nota sulle righe prima dei test e sul limite
   (se la stessa nota compare già dai vincoli, non viene ripetuta). Le affermazioni non
@@ -419,6 +424,9 @@
   La correzione resta finché l'affermazione corrisponde ancora al testo ed è smentita; se il dato
   cambia viene aggiornata, se l'affermazione risulta confermata o il testo cambia sparisce.
   Nel «Dopo» i segreti noti restano oscurati anche nelle correzioni.
+- Un file citato che manca ha una nota sola: quella dei riferimenti se propone un nome o dice il
+  commit («Nome non trovato», «File rinominato», «File cancellato»), altrimenti la smentita con
+  «Aggiungi la correzione».
 
 ## Prompt come file e bozze
 
@@ -616,6 +624,9 @@ del workspace senza fermare la scrittura:
   `paste`, `forward_notes` e `forward_errors` in `keys.rs`, `drop_on_pane` in `drop_glue.rs` e
   `on_browser_wake` in `app.rs`); un uso è considerato di test se sta in un file di test per
   percorso (`tests/`, nomi `*_test.*` o `*.spec.*`) oppure dopo la riga `#[cfg(test)]` del file;
+- un parametro o una variabile locale con lo stesso nome del simbolo non conta come uso (un parametro
+  `subtotal` non è una chiamata a `subtotal`), e nemmeno la chiave di un oggetto; contano le chiamate,
+  gli import e la funzione passata come valore. Nel dubbio l'uso resta nell'elenco;
 - se nessun test usa il simbolo, la nota lo dice («nessun test usa …»).
 
 La dimensione del compito (file, aree dell'app, richieste attese) viene stimata dallo storico dei
