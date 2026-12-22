@@ -2209,7 +2209,7 @@ mod tests {
 
         // 1. Prompt dalla finestra con perimetro + altri campi preesistenti (es. verify di #160):
         //    preserva `verify` e `context`, rifiuta Edit/Write fuori perimetro, poi Stop pulisce.
-        write_controls(&d, "S", r#"{"session_id":"S","verify":"cargo test","perimeter":["old.rs"],"context":"nota"}"#);
+        write_controls(&d, "S", r#"{"session_id":"S","verify":"cargo test","perimeter":["old.rs"],"context":[{"event":"UserPromptSubmit","text":"nota"}]}"#);
         sync_controls_scope(&d, "S", &["src/entity/sql.rs".into()]).unwrap();
         let saved = PromptControls::parse(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert!(saved.window);
