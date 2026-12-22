@@ -373,7 +373,8 @@ fn valid_cf(s: &str) -> bool {
         };
         sum += add;
     }
-    b[15] == disp[(sum % 26) as usize]
+    let target = b'A' + (sum % 26) as u8;
+    b[15] == target
 }
 
 // ---------- istruzioni rivolte al modello ----------

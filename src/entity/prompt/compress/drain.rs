@@ -21,11 +21,11 @@ static UUID_RE: LazyLock<Regex> = LazyLock::new(|| {
 static IP_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(?:\d{1,3}\.){3}\d{1,3}\b").expect("regex IP"));
 static PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:[A-Za-z]:)?(?:\.[\\/])?(?:[A-Za-z0-9_.-]+[\\/])+[A-Za-z0-9_.-]+")
+    Regex::new(r"(?:(?:[A-Za-z]:)?[\\/]|\.{1,2}[\\/])?(?:[A-Za-z0-9_.-]+[\\/])+[A-Za-z0-9_.-]+")
         .expect("regex percorso")
 });
 static NUM_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b\d+\b").expect("regex numero"));
+    LazyLock::new(|| Regex::new(r"\d+").expect("regex numero"));
 static HEX_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(?:0x)?[0-9a-fA-F]{8,}\b").expect("regex id esadecimale"));
 static FRAME_RE: LazyLock<Regex> =
@@ -78,15 +78,15 @@ pub fn compress(text: &str) -> super::Compressed {
                         before.push_str(infos[p].raw);
                     }
                     let after = format!("[x{}] {}{}", positions.len(), template, info.ending);
+                    rec.push(Kind::DrainGroup, before, after.clone(), &out);
                     out.push_str(&after);
-                    rec.push(Kind::DrainGroup, before, after);
                     continue;
                 }
             }
             let after = format!("{template}{}", info.ending);
             if template != info.content {
+                rec.push(Kind::DrainMask, info.raw.to_string(), after.clone(), &out);
                 out.push_str(&after);
-                rec.push(Kind::DrainMask, info.raw.to_string(), after);
             } else {
                 out.push_str(info.raw);
             }
@@ -108,8 +108,8 @@ pub fn template_of(content: &str) -> String {
     s = UUID_RE.replace_all(&s, "<ID>").into_owned();
     s = IP_RE.replace_all(&s, "<IP>").into_owned();
     s = PATH_RE.replace_all(&s, "<PERCORSO>").into_owned();
-    s = NUM_RE.replace_all(&s, "<N>").into_owned();
     s = HEX_RE.replace_all(&s, "<ID>").into_owned();
+    s = NUM_RE.replace_all(&s, "<N>").into_owned();
     s
 }
 

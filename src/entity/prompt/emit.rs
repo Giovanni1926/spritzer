@@ -269,7 +269,8 @@ test result: FAILED. 38 passed; 1 failed; 0 ignored; 0 measured; 1202 filtered o
             ),
         ];
         let out = emit(&blocks, &transformations, &references);
-        assert_eq!(out, I04_DOPO);
+        let expected = I04_DOPO.replace("\r\n", "\n");
+        assert_eq!(out, expected);
         assert_eq!(out, emit(&blocks, &transformations, &references));
     }
 

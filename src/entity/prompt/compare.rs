@@ -488,8 +488,8 @@ mod tests {
     #[test]
     fn same_dopo_has_no_highlights() {
         let destinations = vec![dest("claude"), dest("codex")];
-        let cmp = compare("sistema", &destinations, None, |_, d| {
-            Ok(Emitted::new(format!("uguale per {}", d.id)))
+        let cmp = compare("sistema", &destinations, None, |_, _| {
+            Ok(Emitted::new("uguale per tutte"))
         });
         assert!(!cmp.has_differences());
         for d in cmp.destinations() {

@@ -467,7 +467,10 @@ mod tests {
         let c = Context::new().with(Variable::File, "a.rs");
         let text = "Guarda {{file}} e {{selection}}.";
         let ex = expand(text, &c);
-        assert_eq!(ex.text, text, "la variabile senza valore resta invariata");
+        assert_eq!(
+            ex.text, "Guarda a.rs e {{selection}}.",
+            "la variabile senza valore resta invariata"
+        );
         assert_eq!(ex.notes.len(), 1);
         assert_eq!(ex.notes[0].start, "Guarda {{file}} e ".len());
         assert_eq!(ex.notes[0].end, "Guarda {{file}} e {{selection}}".len());
