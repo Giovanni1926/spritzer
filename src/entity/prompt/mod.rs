@@ -32,9 +32,12 @@ pub mod secret;
 pub mod segment;
 pub mod session;
 pub mod snippets;
+pub mod spell;
 pub mod task;
 pub mod variables;
 pub mod verify;
+pub mod words_en;
+pub mod words_it;
 
 pub use estimate::{
     estimate, estimate_quota, premium_cost, provider_tokens_cost, quota_cost, usd_cost, Agent,

@@ -18,6 +18,7 @@ pub struct WorkspaceSettings {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub file_encodings: BTreeMap<String, String>,
 <<<<<<< HEAD
+<<<<<<< HEAD
     /// Regole del lint del prompt spente in questo workspace: identificatori stabili delle regole
     /// (`entity::prompt::lint::RuleId::id`). Si riaccendono dalle impostazioni del workspace.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
@@ -28,11 +29,17 @@ pub struct WorkspaceSettings {
     #[serde(skip_serializing_if = "BudgetLimits::is_empty")]
     pub budget: BudgetLimits,
 >>>>>>> feature/186-budget
+=======
+    /// Parole ignorate dal controllo ortografico di questo workspace (in minuscolo).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub spell_ignored: BTreeSet<String>,
+>>>>>>> feature/188-ortografia
 }
 
 impl WorkspaceSettings {
     /// Nessuna impostazione propria.
     pub fn is_empty(&self) -> bool {
+<<<<<<< HEAD
 <<<<<<< HEAD
         self.encoding.is_none() && self.file_encodings.is_empty() && self.prompt_lint_disabled.is_empty()
     }
@@ -53,6 +60,9 @@ impl WorkspaceSettings {
 =======
         self.encoding.is_none() && self.file_encodings.is_empty() && self.budget.is_empty()
 >>>>>>> feature/186-budget
+=======
+        self.encoding.is_none() && self.file_encodings.is_empty() && self.spell_ignored.is_empty()
+>>>>>>> feature/188-ortografia
     }
 
     /// Codifica predefinita del workspace, se impostata e conosciuta.
@@ -135,10 +145,14 @@ mod tests {
             encoding: Some(enc.name().to_string()),
             file_encodings: BTreeMap::from([("src/a.txt".to_string(), "windows-1252".to_string())]),
 <<<<<<< HEAD
+<<<<<<< HEAD
             ..WorkspaceSettings::default()
 =======
             ..Default::default()
 >>>>>>> feature/186-budget
+=======
+            spell_ignored: BTreeSet::from(["qwerty".to_string()]),
+>>>>>>> feature/188-ortografia
         };
         let back: WorkspaceSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
