@@ -103,6 +103,20 @@ pub fn repo(dir: &Path) -> Option<Repo> {
     (root.is_absolute() && git_dir.is_absolute()).then_some(Repo { root, git_dir, common_dir })
 }
 
+/// Nome del branch corrente della cartella, letto dal file `HEAD` (nessun processo `git status`):
+/// `None` fuori da un repository, con la testa staccata, se `git` manca o se `HEAD` non cita un
+/// branch.
+pub fn branch(dir: &Path) -> Option<String> {
+    let r = repo(dir)?;
+    let head = std::fs::read_to_string(r.git_dir.join("HEAD")).ok()?;
+    parse_branch(&head)
+}
+
+fn parse_branch(head: &str) -> Option<String> {
+    let r = head.trim().strip_prefix("ref:")?.trim();
+    Some(r.strip_prefix("refs/heads/").unwrap_or(r).to_string())
+}
+
 /// Branch corrente letto dal file `HEAD` (nessun processo). Testa staccata: `(abc1234)`.
 pub fn head_label(git_dir: &Path) -> Option<String> {
     let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
@@ -877,6 +891,10 @@ cafebabe\x1ftitolo con spazi\x1f42\n";
         assert_eq!(parse_head("ref: refs/heads/main\n"), "main");
         assert_eq!(parse_head("ref: refs/heads/feat/a\r\n"), "feat/a");
         assert_eq!(parse_head("0123456789abcdef\n"), "(0123456)");
+        assert_eq!(parse_branch("ref: refs/heads/main\n").as_deref(), Some("main"));
+        assert_eq!(parse_branch("ref: refs/heads/feat/a\r\n").as_deref(), Some("feat/a"));
+        assert_eq!(parse_branch("0123456789abcdef\n"), None);
+        assert_eq!(parse_branch("ref: refs/tags/v1\n").as_deref(), Some("refs/tags/v1"));
     }
 
     #[test]
@@ -948,6 +966,7 @@ worktree C:/tmp/staccato\nHEAD 3333333333\ndetached\nprunable gitdir file points
         let r = repo(&main).expect("repository");
         assert!(!r.is_linked());
         assert_eq!(head_label(&r.git_dir).as_deref(), Some("main"));
+        assert_eq!(branch(&main).as_deref(), Some("main"));
         assert!(is_clean(&main).unwrap());
 
         // git log e fatti per le affermazioni sul lavoro già fatto.
@@ -993,6 +1012,7 @@ worktree C:/tmp/staccato\nHEAD 3333333333\ndetached\nprunable gitdir file points
         assert!(wr.is_linked());
         assert_eq!(path_key(&wr.main_root()), path_key(&r.root));
         assert_eq!(head_label(&wr.git_dir).as_deref(), Some("feat/prova"));
+        assert_eq!(branch(&wt).as_deref(), Some("feat/prova"));
         let list = worktrees(&main).unwrap();
         assert_eq!(list.len(), 2);
         assert_eq!(path_key(&list[1].path), path_key(&wt));

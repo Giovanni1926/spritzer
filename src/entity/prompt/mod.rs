@@ -26,6 +26,7 @@ pub mod segment;
 pub mod session;
 pub mod snippets;
 pub mod task;
+pub mod variables;
 pub mod verify;
 
 pub use estimate::{
