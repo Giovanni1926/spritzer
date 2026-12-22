@@ -488,7 +488,9 @@ fn is_snake_ident(s: &str) -> bool {
 }
 
 /// Proposte di spostamento in `.claude/rules/` per le sezioni che parlano di una sola estensione
-/// di file (o di una sola cartella di primo livello).
+/// di file (o di una sola cartella di primo livello). Un singolo riferimento a un file specifico,
+/// senza un'estensione generale (es. `.rs`), non basta: di solito è un rimando a un documento o a
+/// una configurazione di contesto generale.
 pub fn rule_suggestions(sections: &[Section]) -> Vec<RuleSuggestion> {
     let mut out = Vec::new();
     for sec in sections {
@@ -497,6 +499,8 @@ pub fn rule_suggestions(sections: &[Section]) -> Vec<RuleSuggestion> {
         }
         let mut exts: Vec<String> = Vec::new();
         let mut dirs: Vec<String> = Vec::new();
+        let mut paths: Vec<String> = Vec::new();
+        let mut explicit_ext = false;
         let mut fence: Option<(u8, usize)> = None;
         for line in sec.text.lines() {
             if let Some((ch, n)) = fence {
@@ -514,6 +518,9 @@ pub fn rule_suggestions(sections: &[Section]) -> Vec<RuleSuggestion> {
             }
             for path in line_paths(line) {
                 if let Some(ext) = extension_of(&path) {
+                    if !paths.contains(&path) {
+                        paths.push(path.clone());
+                    }
                     if !exts.contains(&ext) {
                         exts.push(ext);
                     }
@@ -531,13 +538,14 @@ pub fn rule_suggestions(sections: &[Section]) -> Vec<RuleSuggestion> {
                     !e.is_empty() && e.len() <= 8 && e.bytes().all(|b| b.is_ascii_alphanumeric())
                 }) {
                     let ext = ext.to_ascii_lowercase();
+                    explicit_ext = true;
                     if !exts.contains(&ext) {
                         exts.push(ext);
                     }
                 }
             }
         }
-        if exts.len() != 1 {
+        if exts.len() != 1 || (!explicit_ext && paths.len() < 2) {
             continue;
         }
         let ext = &exts[0];
@@ -940,7 +948,7 @@ mod tests {
 
     #[test]
     fn proposes_rules_for_single_extension_sections() {
-        let md = "## Solo Rust\nUsa i file `src/a.rs` e `src/b.rs`.\n## Solo estensione\nRiguarda `.rs`.\n## Misto\n`src/a.rs` e `docs/x.md`.\n## Generale\nNiente percorsi qui.\n";
+        let md = "## Solo Rust\nUsa i file `src/a.rs` e `src/b.rs`.\n## Solo estensione\nRiguarda `.rs`.\n## Contesto\nLeggi sempre docs/ARCHITETTURA.md e vedi docs/ARCHITETTURA.md.\n## Misto\n`src/a.rs` e `docs/x.md`.\n## Generale\nNiente percorsi qui.\n";
         let secs = split_sections(md);
         let rules = rule_suggestions(&secs);
         assert_eq!(rules.len(), 2);
@@ -950,6 +958,9 @@ mod tests {
         assert_eq!(rules[1].section, "Solo estensione");
         assert_eq!(rules[1].paths, "src/**/*.rs");
         assert_eq!(rules[1].target, ".claude/rules/solo-estensione.md");
+        // Sul vero CLAUDE.md del repository nessuna sezione deve generare proposte spurie.
+        let repo_rules = rule_suggestions(&split_sections(include_str!("../../../CLAUDE.md")));
+        assert!(repo_rules.is_empty(), "proposte inattese su CLAUDE.md: {repo_rules:?}");
     }
 
     #[test]

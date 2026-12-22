@@ -630,6 +630,27 @@ mod tests {
     }
 
     #[test]
+    fn repository_claude_md_flags_missing_subagents_section_in_agents_md() {
+        let root = temp("repo-reale");
+        let claude = include_str!("../../../CLAUDE.md");
+        let agents = include_str!("../../../AGENTS.md");
+        put(&root, "CLAUDE.md", claude);
+        put(&root, "AGENTS.md", agents);
+        let c = run(&root, "CLAUDE.md", claude, Some(&[]));
+        let all = messages(&c);
+        assert!(
+            all.iter().any(|m| m.contains("AGENTS.md non ha la sezione «Implementazione con subagenti»")),
+            "{all:?}"
+        );
+        assert!(
+            all.iter().any(|m| m.contains("«Documentazione» diverge da AGENTS.md") && m.contains("sccache")),
+            "{all:?}"
+        );
+        assert!(!all.iter().any(|m| m.contains(".claude/rules")), "{all:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn reading_is_bounded() {
         let root = temp("limite");
         put(&root, "CLAUDE.md", "\u{feff}a\r\nb");

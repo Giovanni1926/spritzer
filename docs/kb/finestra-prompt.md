@@ -201,7 +201,7 @@
   l'indice pronto e nel dubbio non sono segnalati (esempi, segnaposto, percorsi fuori dal
   workspace, nomi senza cartella). Per un file fuori dal workspace, per esempio in `~/.claude`,
   ci sono solo i pesi. Limite: 200 KB.
-- `Ctrl+S` o «Salva» scrive nel file solo il testo «Prima", con la codifica UTF-8, il BOM e il fine
+- `Ctrl+S` o «Salva» scrive nel file solo il testo «Prima», con la codifica UTF-8, il BOM e il fine
   riga del file. Le modifiche fatte nell'editor (anche non ancora salvate) o sul disco compaiono
   nella finestra se questa non ne ha di sue; `Ctrl+Z` torna indietro. Se sono cambiati entrambi,
   l'intestazione lo segnala e «Salva» chiede se sovrascrivere il file, ricaricarlo o annullare. Un
