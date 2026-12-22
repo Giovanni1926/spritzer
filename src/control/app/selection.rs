@@ -4,6 +4,7 @@
 
 use super::{App, GAP};
 use super::copy_provenance::{self, Origin};
+use crate::entity::term::pane::command_of_selection;
 use super::panes::PaneState;
 use crate::entity::layout::{PaneId, Rect};
 use crate::boundary::platform::gfx::{Draw, hex};
@@ -196,9 +197,9 @@ impl App {
         }
     }
 
-    /// Origine di una copia dal pane `p`: nome del pane, più comando e uscita quando le
-    /// marcature OSC 133 li forniscono (qui non ci sono ancora, restano `None`).
-    fn terminal_copy_origin(p: &PaneState) -> Origin {
+    /// Origine di una copia dal pane `p`: nome del pane, più il comando che ha stampato `text`
+    /// (dalle marcature OSC 133, o dalla riga del prompt senza codice di uscita).
+    fn terminal_copy_origin(p: &PaneState, text: &str) -> Origin {
         let pane = p
             .program
             .label()
@@ -206,12 +207,14 @@ impl App {
             .map(str::to_string)
             .or_else(|| (!p.vt.title.is_empty()).then(|| p.vt.title.clone()))
             .unwrap_or_else(|| "terminale".to_string());
-        Origin::Terminal { pane, command: None, exit_code: None }
+        let commands = p.vt.commands();
+        let found = command_of_selection(&commands, text);
+        Origin::Terminal { pane, command: found.map(|c| c.command.clone()), exit_code: found.and_then(|c| c.exit_code) }
     }
 
     pub(super) fn copy_selection(&mut self) -> bool {
         let Some(text) = self.focused().and_then(|p| p.vt.selection_text()) else { return false };
-        let origin = self.focused().map(Self::terminal_copy_origin);
+        let origin = self.focused().map(|p| Self::terminal_copy_origin(p, &text));
         if !clipboard::set_text(&text) {
             self.status_msg = crate::entity::i18n::tr("appunti occupati da un'altra applicazione: copia non riuscita").to_string();
             self.invalidate();
@@ -249,7 +252,10 @@ impl App {
             return true;
         }
         let Some(id) = self.text_pane_at(x, y) else { return false };
-        let copied = self.panes.get(&id).and_then(|p| p.vt.selection_text().map(|text| (text, Self::terminal_copy_origin(p))));
+        let copied = self.panes.get(&id).and_then(|p| p.vt.selection_text().map(|text| {
+            let origin = Self::terminal_copy_origin(p, &text);
+            (text, origin)
+        }));
         if let Some((text, origin)) = copied {
             if clipboard::set_text(&text) {
                 copy_provenance::record(&text, origin);

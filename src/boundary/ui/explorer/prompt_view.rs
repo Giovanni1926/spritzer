@@ -8,6 +8,7 @@
 
 use super::editor::{Editor, TextDrag, clipboard_set};
 use super::prompt_card::Card;
+use crate::control::app::copy_provenance::{self as provenance, Origin};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::widgets::{self, Style};
 use crate::entity::i18n::{Lang, fill, lang, tr};
@@ -137,6 +138,8 @@ pub struct PromptView {
     pub analysis: PromptAnalysis,
     /// Intervalli in byte del testo del «Prima» incollati dall'utente (per la segmentazione #134).
     pasted: Vec<Range<usize>>,
+    /// Incollati che coincidono con una copia fatta dentro Spritzer: testo e origine (I-17).
+    copies: Vec<(String, Origin)>,
     /// Ultimo testo visto: serve ad aggiornare gli intervalli incollati dopo le modifiche.
     last_text: String,
     /// Editor in sola lettura del «Dopo» (scorrimento, testo e peso).
@@ -164,6 +167,7 @@ impl PromptView {
         Self {
             analysis: PromptAnalysis::default(),
             pasted: Vec::new(),
+            copies: Vec::new(),
             last_text: String::new(),
             after: Editor::scratch("", SyntaxLang::Plain, true),
             analyzed_version: u64::MAX,
@@ -184,6 +188,7 @@ impl PromptView {
     pub fn reset_with_text(&mut self, text: &str, all_pasted: bool) {
         self.last_text = text.to_string();
         self.pasted = if all_pasted && !text.is_empty() { vec![0..text.len()] } else { Vec::new() };
+        self.copies.clear();
         self.analysis = PromptAnalysis::default();
         self.after.replace_text("", SyntaxLang::Plain);
         self.analyzed_version = u64::MAX;
@@ -209,9 +214,30 @@ impl PromptView {
         let start = range.start.min(len);
         let end = range.end.min(len);
         if start < end {
+            // La provenienza si cerca adesso: il registro tiene solo le ultime copie.
+            if let Some(slice) = self.last_text.get(start..end)
+                && let Some(entry) = provenance::lookup(slice)
+            {
+                let text = slice.trim_matches(['\n', '\r']).to_string();
+                self.add_copy(text, entry.origin);
+            }
             self.pasted.push(start..end);
             self.pasted = merge_ranges(std::mem::take(&mut self.pasted));
         }
+    }
+
+    /// Ricorda l'origine di un testo incollato; lo stesso testo tiene l'ultima.
+    fn add_copy(&mut self, text: String, origin: Origin) {
+        self.copies.retain(|(t, _)| *t != text);
+        self.copies.push((text, origin));
+        if self.copies.len() > provenance::MAX_ENTRIES {
+            self.copies.remove(0);
+        }
+    }
+
+    /// Testi incollati di provenienza nota.
+    pub fn copies(&self) -> &[(String, Origin)] {
+        &self.copies
     }
 
     /// Intervalli incollati (in byte) per la segmentazione quando arriverà #134.
@@ -833,6 +859,17 @@ mod tests {
         // Cancellazione di parte dell'incollato: si stringe al tratto rimasto.
         let new = old.replacen("log lungo", "log", 1);
         assert!(adjust_pasted(&range, old, &new).iter().all(|r| r.end <= new.len()));
+    }
+
+    #[test]
+    fn copies_keep_the_last_origin_and_reset_clears_them() {
+        let mut pv = PromptView::new();
+        let origin = |page: &str| Origin::BrowserError { page: page.into() };
+        pv.add_copy("x".into(), origin("a"));
+        pv.add_copy("x".into(), origin("b"));
+        assert_eq!(pv.copies(), [("x".to_string(), origin("b"))]);
+        pv.reset_with_text("", false);
+        assert!(pv.copies().is_empty());
     }
 
     #[test]

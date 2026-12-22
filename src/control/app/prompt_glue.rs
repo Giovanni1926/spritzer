@@ -8,6 +8,7 @@
 //! `prompt_refs_glue.rs`, bozza in `prompt_draft_glue.rs`, costo e limiti in `prompt_cost_glue.rs`,
 //! suggerimento di una sessione nuova in `prompt_session_glue.rs`.
 
+use super::copy_provenance;
 use super::prompt_cost_glue::CostState;
 use super::prompt_draft_glue::DraftState;
 use super::prompt_refs_glue::{Found, RefAction, RefsState};
@@ -21,6 +22,7 @@ use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::console::{Console, ConsoleKind};
 use crate::entity::i18n::{fill, lang, tr};
 use crate::entity::layout::PaneId;
+use crate::entity::prompt::known::Known;
 use crate::entity::prompt::{emit, fix, lint, pipeline};
 use crate::entity::prompt::queue::Reject;
 use crate::entity::prompt::secret::KnownSecrets;
@@ -303,13 +305,15 @@ impl App {
             return;
         };
         let files = self.prompt_workspace_files();
-        let material = pipeline::material(&snap.text, &snap.pasted);
+        let root = self.tabs.get(self.active).map(|t| std::path::PathBuf::from(&t.cwd)).unwrap_or_default();
+        let known = copy_provenance::known_blocks(&snap.text, &snap.pasted, &snap.copies, &root);
+        let material = pipeline::material_known(&snap.text, &snap.pasted, &known);
         let found = self.prompt_references(&snap.text, &material, &files);
         let session_note = self.prompt_session_analyzed(&snap.text, &material, &files, &found);
         // I valori dei segreti vivono solo per la durata di questa analisi.
         let secrets = if snap.text.is_empty() { KnownSecrets::new() } else { self.prompt_known_secrets() };
         let (mut analysis, mut actions) =
-            analyze_prompt(&snap.text, &snap.pasted, &self.prompt.undone, &files, &self.prompt_lint_context(), found, &secrets);
+            analyze_prompt(&snap.text, &snap.pasted, &known, &self.prompt.undone, &files, &self.prompt_lint_context(), found, &secrets);
         if let Some(note) = session_note {
             // In cima: decide dove mandare tutto il resto.
             analysis.notes.insert(0, note);
@@ -522,6 +526,7 @@ fn prompt_lint(text: &str, pasted: &[std::ops::Range<usize>], ctx: &lint::Contex
 fn analyze_prompt(
     text: &str,
     pasted: &[std::ops::Range<usize>],
+    known: &[Known],
     undone: &[usize],
     files: &[String],
     ctx: &lint::Context,
@@ -529,10 +534,10 @@ fn analyze_prompt(
     secrets: &KnownSecrets,
 ) -> (PromptAnalysis, Vec<NoteDo>) {
     let refs: &[emit::Reference] = &found.references;
-    let out = pipeline::run(text, pasted, undone, files, refs, secrets);
+    let out = pipeline::run_known(text, pasted, known, undone, files, refs, secrets);
     let mut notes = Vec::new();
     let mut actions = Vec::new();
-    let lint_notes = if text.trim().is_empty() { Vec::new() } else { prompt_lint(text, &pipeline::material(text, pasted), ctx) };
+    let lint_notes = if text.trim().is_empty() { Vec::new() } else { prompt_lint(text, &pipeline::material_known(text, pasted, known), ctx) };
     for n in lint_notes {
         let resolved = found.resolved.iter().any(|r| r.start < n.range.end && n.range.start < r.end);
         if n.rule == lint::RuleId::RiferimentiNonRisolti && resolved {
@@ -594,7 +599,7 @@ mod tests {
 
     #[test]
     fn empty_prompt_has_no_tokens_or_notes() {
-        let a = analyze_prompt("", &[], &[], &[], &lint::Context::new(), Found::default(), &KnownSecrets::new()).0;
+        let a = analyze_prompt("", &[], &[], &[], &[], &lint::Context::new(), Found::default(), &KnownSecrets::new()).0;
         assert_eq!(a.tokens_before, 0);
         assert_eq!(a.tokens_after, 0);
         assert!(a.after.is_empty());
@@ -606,8 +611,8 @@ mod tests {
     fn notes_come_from_written_text_only() {
         let text = "sistema tutto SUBITO\nERROR: ASSOLUTAMENTE FALLITO";
         let ctx = lint::Context::new();
-        let all = analyze_prompt(text, &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new()).0;
-        let written = analyze_prompt(text, &[21..text.len()], &[], &[], &ctx, Found::default(), &KnownSecrets::new()).0;
+        let all = analyze_prompt(text, &[], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new()).0;
+        let written = analyze_prompt(text, &[21..text.len()], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new()).0;
         assert!(!written.notes.is_empty());
         assert!(written.notes.iter().all(|n| n.range.end <= 21), "{:?}", written.notes);
         assert!(all.notes.len() >= written.notes.len());
@@ -617,7 +622,7 @@ mod tests {
     #[test]
     fn mechanical_rules_offer_apply() {
         let ctx = lint::Context::new();
-        let (a, actions) = analyze_prompt("Se possibile aggiungi un test in src/a.rs", &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new());
+        let (a, actions) = analyze_prompt("Se possibile aggiungi un test in src/a.rs", &[], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new());
         let i = a.notes.iter().position(|n| n.action.as_deref() == Some("Applica")).expect("una nota con Applica");
         assert_eq!(a.notes.len(), actions.len());
         assert!(matches!(actions[i], NoteDo::Fix(_)));
@@ -647,14 +652,14 @@ mod tests {
         let ctx = lint::Context { first_prompt: true, ..lint::Context::new() };
         let text = "sistemalo";
         let has = |a: &PromptAnalysis| a.notes.iter().any(|n| n.title == lint::RuleId::RiferimentiNonRisolti.title(ctx.lang));
-        assert!(has(&analyze_prompt(text, &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new()).0));
+        assert!(has(&analyze_prompt(text, &[], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new()).0));
         let found = Found {
             references: vec![emit::Reference::quote("sistemalo", "src/a.rs")],
             notes: Vec::new(),
             resolved: vec![0..9],
             files: Vec::new(),
         };
-        let (a, _) = analyze_prompt(text, &[], &[], &[], &ctx, found, &KnownSecrets::new());
+        let (a, _) = analyze_prompt(text, &[], &[], &[], &[], &ctx, found, &KnownSecrets::new());
         assert!(!has(&a));
         assert!(a.after.contains("src/a.rs"), "{}", a.after);
     }
@@ -664,7 +669,7 @@ mod tests {
         let mut secrets = KnownSecrets::new();
         secrets.push("DB_PASSWORD", "estate2024");
         let text = "password=estate2024";
-        let a = analyze_prompt(text, &[0..text.len()], &[], &[], &lint::Context::new(), Found::default(), &secrets).0;
+        let a = analyze_prompt(text, &[0..text.len()], &[], &[], &[], &lint::Context::new(), Found::default(), &secrets).0;
         assert!(a.after.contains("password=‹DB_PASSWORD›"), "{}", a.after);
         assert_eq!(a.transforms[0].id, FIXED_TRANSFORM);
         assert!(a.transforms[0].label.ends_with("DB_PASSWORD"));

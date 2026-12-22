@@ -2050,6 +2050,7 @@ static EN: &[(&str, &str)] = &[
     ("JSON ridotto alla forma", "JSON reduced to its shape"),
     ("griglia ridotta", "grid reduced"),
     ("segreti oscurati", "secrets masked"),
+    ("codice sostituito da file e righe", "code replaced by file and lines"),
     ("segreti noti oscurati: {}", "known secrets masked: {}"),
     ("Metti in coda", "Queue"),
     ("prompt in coda: parte alla fine del turno", "prompt queued: it will be sent when the turn ends"),

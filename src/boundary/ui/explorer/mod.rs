@@ -329,6 +329,8 @@ pub struct PromptSnapshot {
     pub version: u64,
     pub text: String,
     pub pasted: Vec<std::ops::Range<usize>>,
+    /// Testi incollati copiati dentro Spritzer, con la loro origine.
+    pub copies: Vec<(String, crate::control::app::copy_provenance::Origin)>,
     pub analyzed_version: u64,
     pub after: String,
 }
@@ -3819,6 +3821,7 @@ impl Explorer {
                 version,
                 text,
                 pasted: p.pasted().to_vec(),
+                copies: p.copies().to_vec(),
                 analyzed_version: p.analyzed_version(),
                 after: p.analysis.after.clone(),
             })

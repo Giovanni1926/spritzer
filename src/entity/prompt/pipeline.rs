@@ -8,6 +8,7 @@
 
 use super::compress::{self, Compressed, ansi, drain, grid, json, secret, trace};
 use super::emit;
+use super::known::{Known, KnownKind, segment_known};
 use super::secret::KnownSecrets;
 use super::segment::{BlockKind, Origin, segment};
 use crate::entity::tokens::{TextKind, estimate};
@@ -23,6 +24,8 @@ pub enum Step {
     Json,
     Grid,
     Secret,
+    /// Codice copiato dall'editor, sostituito dal suo `file:riga-riga` (I-17).
+    Reference,
 }
 
 impl Step {
@@ -35,6 +38,7 @@ impl Step {
             Step::Json => "JSON ridotto alla forma",
             Step::Grid => "griglia ridotta",
             Step::Secret => "segreti oscurati",
+            Step::Reference => "codice sostituito da file e righe",
         }
     }
 
@@ -49,6 +53,8 @@ impl Step {
             Step::Json => json::compress(text),
             Step::Grid => grid::compress(text),
             Step::Secret => secret::compress(text),
+            // Si applica con il riferimento del blocco, non sul solo testo.
+            Step::Reference => Compressed::unchanged(text),
         }
     }
 }
@@ -78,6 +84,8 @@ struct Part {
     range: Range<usize>,
     pasted: bool,
     kind: BlockKind,
+    /// Indice del blocco di provenienza nota.
+    known: Option<usize>,
 }
 
 /// Calcola il «Dopo» di `text`. `pasted` sono gli intervalli (byte) incollati, `undone` gli id
@@ -92,14 +100,46 @@ pub fn run(
     refs: &[emit::Reference],
     secrets: &KnownSecrets,
 ) -> Output {
+    run_known(text, pasted, &[], undone, files, refs, secrets)
+}
+
+/// Come [`run`], con i blocchi di provenienza nota (`known`, ordinati e non sovrapposti, sul
+/// testo non oscurato): tipo e attributi vengono da lì, senza classificatore, e il codice
+/// dell'editor diventa il suo riferimento.
+pub fn run_known(
+    text: &str,
+    pasted: &[Range<usize>],
+    known: &[Known],
+    undone: &[usize],
+    files: &[String],
+    refs: &[emit::Reference],
+    secrets: &KnownSecrets,
+) -> Output {
     let mut out = Output::default();
     // Il peso del «Prima» è quello del testo scritto, non di quello oscurato.
-    for (range, parts) in groups(text, pasted) {
+    for (range, parts) in groups(text, pasted, known, undone) {
         out.tokens_before += estimate(&text[range], text_kind(parts[0].kind));
     }
-    let (masked, moved) = secrets.mask_pasted(text, pasted);
+    // I blocchi noti si spostano con gli incollati: stesso oscuramento, stessi intervalli.
+    let all: Vec<Range<usize>> = pasted.iter().cloned().chain(known.iter().map(|k| k.range.clone())).collect();
+    let (masked, mut moved) = secrets.mask_pasted(text, &all);
+    let moved_known = moved.split_off(pasted.len());
     out.obscured = masked.names;
     let (text, pasted) = (masked.text.as_str(), moved.as_slice());
+    let mut end = 0;
+    let known: Vec<Known> = known
+        .iter()
+        .zip(moved_known)
+        .filter_map(|(k, range)| {
+            // Un segreto a cavallo di due blocchi li fa toccare: il secondo perde la provenienza.
+            if range.start < end {
+                return None;
+            }
+            end = range.end;
+            Some(k.masked(range, secrets))
+        })
+        .collect();
+    let known = known.as_slice();
     let refs: Vec<emit::Reference> = refs
         .iter()
         .map(|r| emit::Reference { term: secrets.obscure(&r.term).text, target: secrets.obscure(&r.target).text, quoted: r.quoted })
@@ -107,12 +147,19 @@ pub fn run(
     let mut blocks: Vec<emit::Block> = Vec::new();
     let mut weight = 0;
     let mut chars = 0;
-    for (_, parts) in groups(text, pasted) {
+    for (_, parts) in groups(text, pasted, known, undone) {
         let kind = parts[0].kind;
+        // Un blocco noto che non è prosa sta sempre da solo nel suo gruppo.
+        let certain = parts[0].known.filter(|_| kind != BlockKind::Prose).map(|i| &known[i]);
         let mut body = String::new();
         for p in &parts {
             let source = &text[p.range.clone()];
-            if p.pasted {
+            if let Some(reference) = p.known.and_then(|i| known[i].reference.as_deref())
+                && p.kind == BlockKind::Prose
+                && replaced_by_reference(source, reference, undone, &mut out.reductions)
+            {
+                body.push_str(reference);
+            } else if p.pasted {
                 body.push_str(&reduce(source, kind, undone, files, secrets, &mut out.reductions));
             } else {
                 body.push_str(source);
@@ -124,15 +171,66 @@ pub fn run(
         }
         weight += estimate(body, text_kind(kind));
         chars += body.chars().count();
-        blocks.push(match emit_kind(kind) {
-            emit::Kind::Prose => emit::Block::prose(body),
-            k => emit::Block::material(k, body, None),
+        // Riferimento annullato: il codice torna, con il file da cui viene.
+        if let [part] = parts.as_slice()
+            && let Some(k) = part.known.map(|i| &known[i]).filter(|k| k.kind == KnownKind::Code)
+            && out.reductions.iter().any(|r| r.id == reduction_id(Step::Reference, &text[part.range.clone()]) && r.undone)
+        {
+            blocks.push(emit::Block::material(emit::Kind::Code, body, Some(k.provenance.clone())));
+            continue;
+        }
+        blocks.push(match certain {
+            Some(k) => emit::Block::material(known_emit_kind(k.kind, body), body, Some(k.provenance.clone())),
+            None => match emit_kind(kind) {
+                emit::Kind::Prose => emit::Block::prose(body),
+                k => emit::Block::material(k, body, None),
+            },
         });
     }
     out.after = emit::emit(&blocks, &[], &refs);
     // Tag e righe vuote aggiunti dall'emissione.
     let extra: String = out.after.chars().skip(chars).collect();
     out.tokens_after = weight + estimate(&extra, TextKind::Prose);
+    out
+}
+
+/// Voce «codice sostituito da file e righe»: true se la sostituzione è attiva.
+fn replaced_by_reference(source: &str, reference: &str, undone: &[usize], out: &mut Vec<Reduction>) -> bool {
+    let id = reduction_id(Step::Reference, source);
+    let off = undone.contains(&id);
+    let (before, after) = (estimate(source, TextKind::Code), estimate(reference, TextKind::Prose));
+    let saving_pct = (after < before).then(|| -(((before - after) * 100 / before.max(1)) as i32)).filter(|p| *p != 0);
+    if !out.iter().any(|r| r.id == id) {
+        out.push(Reduction { id, step: Step::Reference, saving_pct, undone: off });
+    }
+    !off
+}
+
+fn known_emit_kind(kind: KnownKind, body: &str) -> emit::Kind {
+    match kind {
+        KnownKind::Log => emit::Kind::Log,
+        KnownKind::Code => emit::Kind::Code,
+        KnownKind::Grid => emit::Kind::Grid,
+        // Un errore di rete o una pagina HTML non sono JSON.
+        KnownKind::Json if body.trim_start().starts_with(['{', '[']) => emit::Kind::Json,
+        KnownKind::Json => emit::Kind::Log,
+        KnownKind::Error => emit::Kind::Error,
+    }
+}
+
+/// Come [`material`], con i blocchi noti che occupano righe intere: sono materiale anche se
+/// brevi.
+pub fn material_known(text: &str, pasted: &[Range<usize>], known: &[Known]) -> Vec<Range<usize>> {
+    let mut all = material(text, pasted);
+    all.extend(known.iter().map(|k| k.range.clone()));
+    all.sort_by_key(|r| r.start);
+    let mut out: Vec<Range<usize>> = Vec::new();
+    for r in all {
+        match out.last_mut() {
+            Some(last) if r.start < last.end => last.end = last.end.max(r.end),
+            _ => out.push(r),
+        }
+    }
     out
 }
 
@@ -167,16 +265,39 @@ pub fn material(text: &str, pasted: &[Range<usize>]) -> Vec<Range<usize>> {
 /// Blocchi da emettere: i tratti di prosa vicini si uniscono (una parola incollata a metà frase
 /// non spezza la frase), il codice scritto a mano e il materiale incollato dentro una riga
 /// valgono come prosa.
-fn groups(text: &str, pasted: &[Range<usize>]) -> Vec<(Range<usize>, Vec<Part>)> {
+fn groups(
+    text: &str,
+    pasted: &[Range<usize>],
+    known: &[Known],
+    undone: &[usize],
+) -> Vec<(Range<usize>, Vec<Part>)> {
+    // Il codice il cui riferimento è annullato torna materiale: non si unisce alle frasi.
+    let separate = |p: &Part| {
+        p.known.is_some_and(|i| known[i].kind == KnownKind::Code)
+            && undone.contains(&reduction_id(Step::Reference, &text[p.range.clone()]))
+    };
     let mut out: Vec<(Range<usize>, Vec<Part>)> = Vec::new();
-    for b in segment(text, pasted) {
+    for (b, index) in segment_known(text, pasted, known) {
         let pasted = b.origin == Origin::Pasted;
         let at_line_start = text[..b.range.start].is_empty() || text[..b.range.start].ends_with('\n');
         let at_line_end = b.text(text).ends_with('\n') || matches!(text[b.range.end..].chars().next(), None | Some('\n' | '\r'));
-        let kind = if pasted && at_line_start && at_line_end { b.kind } else { BlockKind::Prose };
-        let part = Part { range: b.range.clone(), pasted, kind };
+        let classified = match index.map(|i| known[i].kind) {
+            // Il codice dell'editor diventa il riferimento, che sta fra le frasi.
+            Some(KnownKind::Code) => BlockKind::Prose,
+            Some(KnownKind::Grid) => BlockKind::Grid,
+            Some(KnownKind::Json) => BlockKind::Json,
+            Some(KnownKind::Log | KnownKind::Error) => BlockKind::Log,
+            None => b.kind,
+        };
+        let kind = if pasted && at_line_start && at_line_end { classified } else { BlockKind::Prose };
+        let known = index.filter(|_| pasted && at_line_start && at_line_end);
+        let part = Part { range: b.range.clone(), pasted, kind, known };
         match out.last_mut() {
-            Some((r, parts)) if kind == BlockKind::Prose && parts[0].kind == BlockKind::Prose => {
+            Some((r, parts))
+                if kind == BlockKind::Prose
+                    && parts[0].kind == BlockKind::Prose
+                    && !separate(&part)
+                    && !parts.iter().any(separate) => {
                 r.end = b.range.end;
                 parts.push(part);
             }
@@ -258,6 +379,70 @@ mod tests {
 
     fn files() -> Vec<String> {
         vec!["src/entity/sql.rs".to_string()]
+    }
+
+    fn known_block(text: &str, part: &str, kind: KnownKind, reference: Option<&str>, p: emit::Provenance) -> Known {
+        let at = text.find(part).unwrap();
+        Known::new(at..at + part.len(), kind, reference.map(str::to_string), p)
+    }
+
+    #[test]
+    fn known_log_gets_command_and_exit_without_classifier() {
+        // Una riga che il classificatore chiamerebbe prosa.
+        let out = "tutto fermo qui";
+        let text = format!("sistemalo\n\n{out}");
+        let p = emit::Provenance { command: Some("cargo test sql::".into()), exit_code: Some(101), ..Default::default() };
+        let k = known_block(&text, out, KnownKind::Log, None, p);
+        let pasted = [k.range.clone()];
+        let o = run_known(&text, &pasted, &[k], &[], &[], &[], &KnownSecrets::new());
+        assert_eq!(o.after, "<log comando=\"cargo test sql::\" uscita=\"101\">\ntutto fermo qui\n</log>\n\nsistemalo");
+    }
+
+    #[test]
+    fn editor_code_becomes_a_reference_and_undo_brings_it_back() {
+        let code = "fn a() {\n    b();\n}";
+        let text = format!("guarda\n\n{code}\n\nperche si ferma?");
+        let p = emit::Provenance { origin: Some("src/a.rs:1-3".into()), ..Default::default() };
+        let k = known_block(&text, code, KnownKind::Code, Some("src/a.rs:1-3"), p);
+        let pasted = [k.range.clone()];
+        let o = run_known(&text, &pasted, std::slice::from_ref(&k), &[], &[], &[], &KnownSecrets::new());
+        assert_eq!(o.after, "guarda\n\nsrc/a.rs:1-3\n\nperche si ferma?");
+        let id = o.reductions.iter().find(|r| r.step == Step::Reference).expect("voce del riferimento").id;
+        let o = run_known(&text, &pasted, &[k], &[id], &[], &[], &KnownSecrets::new());
+        assert!(o.after.starts_with("<codice origine=\"src/a.rs:1-3\">\nfn a() {"), "{}", o.after);
+        assert!(o.after.ends_with("guarda\n\nperche si ferma?"), "{}", o.after);
+    }
+
+    #[test]
+    fn known_grid_response_and_browser_error_get_tag_and_attributes() {
+        let cases = [
+            (KnownKind::Grid, "1\ta", "connessione", "griglia"),
+            (KnownKind::Json, "{\"a\":1}", "richiesta", "json"),
+            (KnownKind::Json, "connessione rifiutata", "richiesta", "log"),
+            (KnownKind::Error, "TypeError: x", "pagina", "errore"),
+        ];
+        for (kind, body, name, tag) in cases {
+            let p = emit::Provenance { extra: vec![(name, "v".into())], ..Default::default() };
+            let k = known_block(body, body, kind, None, p);
+            let pasted = [k.range.clone()];
+            let o = run_known(body, &pasted, &[k], &[], &[], &[], &KnownSecrets::new());
+            assert!(o.after.starts_with(&format!("<{tag} {name}=\"v\">")), "{}", o.after);
+        }
+    }
+
+    #[test]
+    fn known_block_in_the_middle_of_a_line_stays_prose() {
+        let text = "guarda split qui";
+        let k = known_block(text, "split", KnownKind::Code, Some("src/a.rs:1-1"), Default::default());
+        let pasted = [k.range.clone()];
+        assert_eq!(run_known(text, &pasted, &[k], &[], &[], &[], &KnownSecrets::new()).after, text);
+    }
+
+    #[test]
+    fn known_blocks_are_material_even_when_short() {
+        let text = "uno\ndue";
+        let k = known_block(text, text, KnownKind::Code, None, Default::default());
+        assert_eq!(material_known(text, std::slice::from_ref(&k.range), &[k.clone()]), [0..text.len()]);
     }
 
     #[test]
@@ -370,4 +555,35 @@ mod tests {
             assert!(o.after.contains("‹DB_PASSWORD›"));
         }
     }
+
+    #[test]
+    fn secrets_before_and_inside_known_blocks_never_reach_the_output() {
+        // Un segreto più lungo del suo nome prima dei blocchi: gli intervalli si spostano.
+        let mut secrets = known();
+        secrets.push("T", "valore-molto-lungo-da-oscurare");
+        let log = "login estate2024 rifiutato\nfine";
+        let code = "let pw = \"estate2024\";\nlet x = 1;";
+        let text = format!("uso valore-molto-lungo-da-oscurare\n\n{log}\n\n{code}\n\nperche?");
+        let long = format!("{}estate2024", "a ".repeat(95));
+        let command = emit::Provenance { command: Some(long), exit_code: Some(1), ..Default::default() };
+        let origin = emit::Provenance { origin: Some("estate2024/a.rs:1-2".into()), ..Default::default() };
+        let blocks = [
+            known_block(&text, log, KnownKind::Log, None, command),
+            known_block(&text, code, KnownKind::Code, Some("estate2024/a.rs:1-2"), origin),
+        ];
+        let pasted: Vec<_> = blocks.iter().map(|k| k.range.clone()).collect();
+        let first = run_known(&text, &pasted, &blocks, &[], &[], &[], &secrets);
+        assert!(first.after.starts_with("<log comando=\""), "{}", first.after);
+        assert!(first.after.contains("uscita=\"1\">\nlogin ‹DB_PASSWORD› rifiutato\nfine\n</log>"), "{}", first.after);
+        assert!(first.after.contains("\n\n‹DB_PASSWORD›/a.rs:1-2\n\nperche?"), "{}", first.after);
+        let undone: Vec<usize> = first.reductions.iter().map(|r| r.id).collect();
+        let second = run_known(&text, &pasted, &blocks, &undone, &[], &[], &secrets);
+        assert!(second.after.contains("<codice origine=\"‹DB_PASSWORD›/a.rs:1-2\">\nlet pw = \"‹DB_PASSWORD›\";"), "{}", second.after);
+        for o in [first, second] {
+            let all = format!("{o:?}");
+            assert!(!all.contains("estate"), "{all}");
+            assert!(!all.contains("valore-molto"), "{all}");
+        }
+    }
+
 }
