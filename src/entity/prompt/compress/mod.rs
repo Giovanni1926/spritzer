@@ -22,9 +22,7 @@ pub enum Kind {
     Ansi,
     /// Spazi e righe vuote che non portano dati tolti da log, JSON e griglie.
     Whitespace,
-    /// Numeri, id o percorsi mascherati in una riga di log.
-    DrainMask,
-    /// Righe uguali di un log raggruppate in `[xN] modello`.
+    /// Righe di un log che cambiano solo nei valori, raggruppate in `[xN] …`.
     DrainGroup,
     /// Frame di stack trace fuori dal workspace riassunti.
     Trace,
@@ -42,7 +40,6 @@ impl Kind {
         match self {
             Kind::Ansi => "ansi",
             Kind::Whitespace => "whitespace",
-            Kind::DrainMask => "drain-mask",
             Kind::DrainGroup => "drain-group",
             Kind::Trace => "trace",
             Kind::Json => "json",
@@ -218,7 +215,7 @@ mod tests {
         assert!(after / before <= 0.25);
 
         // Le 38 righe ok sono diventate un solo modello.
-        assert_eq!(traced.text.matches("[x38] test <NOME> ... ok").count(), 1);
+        assert_eq!(traced.text.matches("[x38] test {38 valori diversi} ... ok").count(), 1);
         assert_eq!(traced.text.matches(" ... ok").count(), 1);
         // Restano intere FAILED, il panic con left/right e il riepilogo.
         assert!(traced.text.contains("test entity::sql::tests::split_plsql_units ... FAILED"));
@@ -273,9 +270,9 @@ mod tests {
             .collect();
         assert_eq!(restored_ok.matches("... ok").count(), 38);
         assert_eq!(restored_ok, original_ok);
-        // Le altre riduzioni restano (stack trace ridotto e mascheramento del conteggio).
+        // Le altre riduzioni restano (stack trace ridotto) e le righe uniche sono intere.
         assert!(restored.contains("frame del workspace:"));
         assert!(restored.contains("6 frame di std e core omessi"));
-        assert!(restored.contains("running <N> tests"));
+        assert!(restored.contains("running 39 tests"));
     }
 }
