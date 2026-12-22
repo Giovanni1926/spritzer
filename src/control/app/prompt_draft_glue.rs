@@ -119,6 +119,7 @@ impl App {
             return;
         }
         if self.explorer.edit_prompt_text(snap.console, "") {
+            self.prompt.attach.clear();
             self.prompt_draft_sent("");
             self.prompt_analyze_now();
         }

@@ -11,6 +11,7 @@
 //! `prompt_unsaved_glue.rs`.
 
 use super::copy_provenance;
+use super::prompt_attach_glue::{self, PromptAttachState};
 use super::prompt_cost_glue::CostState;
 use super::prompt_draft_glue::DraftState;
 use super::prompt_history_glue::HistoryState;
@@ -82,6 +83,8 @@ pub(super) struct PromptState {
     pub(super) previews: PreviewCache,
     pub(super) past: HistoryState,
     pub(super) vars: PromptVarsState,
+    /// Allegati (#182).
+    pub(super) attach: PromptAttachState,
 }
 
 /// Cosa fa il pulsante di una nota.
@@ -310,6 +313,8 @@ impl App {
                     self.prompt_file_save();
                 }
                 PromptOut::CloseFile => self.prompt_file_close(),
+                PromptOut::RemoveAttachment(i) => self.prompt_attach_remove(i),
+                PromptOut::DismissAttachNotes => self.prompt_attach_dismiss(),
             }
         }
         self.prompt_card_wait();
@@ -350,6 +355,7 @@ impl App {
             self.prompt.pending_version = None;
             return;
         };
+        self.prompt_attach_check();
         let files = self.prompt_workspace_files();
         let root = self.tabs.get(self.active).map(|t| std::path::PathBuf::from(&t.cwd)).unwrap_or_default();
         let known = copy_provenance::known_blocks(&snap.text, &snap.pasted, &snap.copies, &root);
@@ -358,7 +364,8 @@ impl App {
         let session_note = self.prompt_session_analyzed(&snap.text, &material, &files, &found);
         let unsaved_note = self.prompt_unsaved_analyzed(&found);
         // I valori dei segreti vivono solo per la durata di questa analisi.
-        let secrets = if snap.text.is_empty() { KnownSecrets::new() } else { self.prompt_known_secrets() };
+        let empty = snap.text.is_empty() && self.prompt.attach.list.is_empty();
+        let secrets = if empty { KnownSecrets::new() } else { self.prompt_known_secrets() };
         let values = self.prompt_vars_values(&snap.text);
         let (mut analysis, mut actions) = analyze_prompt(
             &snap.text,
@@ -371,6 +378,7 @@ impl App {
             &secrets,
             &values,
         );
+        prompt_attach_glue::append(&mut analysis, &self.prompt.attach.list, &self.prompt.undone, &files, &secrets);
         if let Some((note, text)) = self.prompt_passage_analyzed() {
             analysis.notes.insert(0, note);
             actions.insert(0, NoteDo::Copy(text));
@@ -395,6 +403,7 @@ impl App {
         self.prompt.tokens_after = analysis.tokens_after;
         self.prompt.cost_label = analysis.cost.clone();
         self.explorer.set_prompt_analysis(snap.console, analysis, snap.version);
+        self.prompt_attach_sync();
         self.prompt.pending_version = None;
         self.invalidate();
         self.dock_invalidate();
@@ -402,7 +411,10 @@ impl App {
 
     /// Dati arrivati dai thread (consumo, commit di ieri, rinomine, storico dei prompt): il «Dopo» si rifà se può cambiare.
     pub(super) fn prompt_refresh(&mut self) {
-        let waiting = self.prompt.refs.take_yesterday_news() | self.prompt.refs.take_history_news() | self.prompt_past_arrived();
+        let waiting = self.prompt.refs.take_yesterday_news()
+            | self.prompt.refs.take_history_news()
+            | self.prompt_past_arrived()
+            | self.prompt_attach_arrived();
         self.prompt_vars_watch();
         if waiting || self.prompt_cost_label(self.prompt.tokens_after) != self.prompt.cost_label {
             self.prompt_analyze_now();
@@ -487,7 +499,7 @@ impl App {
         }
         // Il ricalcolo aspetta una pausa nella scrittura: qui serve il «Dopo» del testo di adesso.
         self.prompt_analyze_now();
-        if self.prompt_vars_block_send() {
+        if self.prompt_vars_block_send() || self.prompt_attach_block_send() {
             return;
         }
         let Some(snap) = self.explorer.prompt_snapshot() else { return };

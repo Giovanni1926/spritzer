@@ -6,7 +6,8 @@
 //!   colori `entity::geom::Color`), `Font`, `TextLayout`/`TextRun`.
 //! - [`window`]: `run` (ciclo eventi → `control::input::Handler`), `Window` (ridisegno,
 //!   timer, cattura del mouse, titolo, IME, dialoghi; finestre secondarie con
-//!   `Window::create_secondary`/`destroy`), `event_window` (finestra dell'evento in gestione), `mods`.
+//!   `Window::create_secondary`/`destroy`), `event_window` (finestra dell'evento in gestione), `mods`,
+//!   `ctrl_held` (`Ctrl` fisico, per i rilasci da altre applicazioni).
 //!   Docking col mouse: `Window::begin_move_drag` (la finestra segue il mouse col tasto premuto,
 //!   come trascinata per la barra del titolo), `move_client_to`, `set_opacity`,
 //!   `screen_to_client_dip`/`client_dip_to_screen`, `cursor_screen_pos`; lo spostamento di una

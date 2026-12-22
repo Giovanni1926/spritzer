@@ -340,6 +340,13 @@ impl App {
                 repaint = false;
                 Reply::Handled
             }
+            Event::DropFiles { x, y, paths } => {
+                let (x, y) = dip(x, y);
+                if self.explorer.with_floating(i, |ex| ex.prompt_drop_zone(x, y)) == Some(true) {
+                    self.prompt_attach_paths(paths);
+                }
+                Reply::Handled
+            }
             // IME (l'editor ha il caret di sistema: composizione dell'IME), DPI (stesso DPI
             // della principale), caratteri con Alt: comportamento predefinito.
             _ => {
