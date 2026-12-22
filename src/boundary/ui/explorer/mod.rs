@@ -24,6 +24,7 @@ mod file_ops;
 pub mod git_section;
 mod image;
 mod preview;
+mod prompt_card;
 mod prompt_view;
 pub mod sessions_section;
 mod sql_panel;
@@ -36,7 +37,7 @@ pub mod symbol_popup;
 mod search_hooks;
 mod symbol_link;
 pub use symbol_link::SymbolClick;
-pub use prompt_view::{NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
+pub use prompt_view::{FIXED_TRANSFORM, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 
 use crate::entity::doc_tabs::{DocSet, TabKey, Tabs};
 use crate::entity::file_tree as tree;
@@ -532,6 +533,8 @@ pub struct Explorer {
     consoles: Vec<Editor>,
     /// Azioni chieste dalla vista della finestra del prompt (#137), da far eseguire ad `App`.
     prompt_out: Vec<prompt_view::PromptOut>,
+    /// Il mouse si è mosso su una parola sottolineata del prompt (`prompt_card.rs`).
+    prompt_card_arm: bool,
     /// Tab dei documenti del pannello: ordine e quella a vista. Il documento a vista sta in
     /// `editor`/`image`/`diff`, gli altri in `parked`.
     tabs: Tabs,
@@ -620,6 +623,7 @@ impl Explorer {
             sym_link: None,
             consoles: Vec::new(),
             prompt_out: Vec::new(),
+            prompt_card_arm: false,
             console_numbers: Default::default(),
             tabs: Tabs::default(),
             parked: Vec::new(),
@@ -2376,7 +2380,7 @@ impl Explorer {
         if !self.visible || !self.own(x, y) {
             return 0;
         }
-        if let Some(k) = self.table_popup_hover_key(x, y) {
+        if let Some(k) = self.table_popup_hover_key(x, y).or_else(|| self.prompt_card_hover_key(x, y)) {
             return k;
         }
         if let Some(i) = self.row_at(x, y) {
@@ -2498,7 +2502,7 @@ impl Explorer {
         if !self.own(x, y) && !matches!(self.drag, Drag::Schema | Drag::SqlSessions) {
             return None;
         }
-        if let Some(c) = self.table_popup_cursor(x, y) {
+        if let Some(c) = self.table_popup_cursor(x, y).or_else(|| self.prompt_card_cursor(x, y)) {
             return Some(c);
         }
         if let Some(h) = self.strip_hit(x, y) {
@@ -2568,7 +2572,8 @@ impl Explorer {
             return None;
         }
         let tr = crate::entity::i18n::tr;
-        if self.in_other(x, y) {
+        // La scheda delle note copre i pulsanti che ha sotto.
+        if self.in_other(x, y) || self.prompt_card_over(x, y) {
             return None;
         }
         if let Some(h) = self.strip_hit(x, y) {
@@ -2668,6 +2673,10 @@ impl Explorer {
         }
         // Popup della struttura di una tabella: dentro è suo, fuori si chiude.
         if self.table_popup_click(x, y) {
+            return true;
+        }
+        // Scheda delle note del prompt: come sopra.
+        if self.prompt_card_click(x, y) {
             return true;
         }
         // Un click sulla riga in linea la mantiene; fuori dalla riga la annulla (Invio conferma).
@@ -2912,6 +2921,7 @@ impl Explorer {
         let p = e.pos_at(x, y);
         e.buf.goal = None;
         e.buf.move_to(p, mods().shift);
+        self.prompt_card_press(x, y);
         self.drag = Drag::Select;
         self.capture();
         true
@@ -2924,6 +2934,10 @@ impl Explorer {
         }
         if self.table_popup_over(x, y) {
             return true;
+        }
+        // Due click rapidi sulla scheda delle note: il secondo vale come il primo.
+        if self.prompt_card_over(x, y) {
+            return self.prompt_card_click(x, y);
         }
         if self.in_other(x, y) {
             self.focus_other();
@@ -2967,6 +2981,12 @@ impl Explorer {
                 let p = e.pos_at(x, y);
                 e.buf.move_to(p, true);
                 e.ensure_visible();
+                // Selezionando, la scheda aperta dalla pressione coprirebbe il testo.
+                if e.buf.has_sel()
+                    && let Some(p) = e.prompt.as_deref_mut()
+                {
+                    p.card.close();
+                }
                 Some(false)
             }
             Drag::Thumb { v, off } => {
@@ -3061,8 +3081,9 @@ impl Explorer {
             Drag::None => {
                 // Con Ctrl premuto la parola sotto il mouse può diventare un link.
                 let link = self.ctrl_link_update();
+                let card = self.prompt_card_move(x, y);
                 let k = self.hover_key_at(x, y);
-                if k == self.hover_key && !link {
+                if k == self.hover_key && !link && !card {
                     return None;
                 }
                 self.hover_key = k;
@@ -3075,7 +3096,7 @@ impl Explorer {
     pub fn mouse_leave(&mut self) -> bool {
         self.hover = None;
         let link = self.ctrl_link.take().is_some_and(|l| l.target.is_some());
-        (std::mem::replace(&mut self.hover_key, 0) != 0) | link
+        (std::mem::replace(&mut self.hover_key, 0) != 0) | link | self.prompt_card_leave()
     }
 
     /// Fine trascinamento. `Some(true)` = larghezza cambiata o file aperto (salvare la config e
@@ -3115,7 +3136,7 @@ impl Explorer {
         if self.wheel_other(x, y, delta, true) {
             return true;
         }
-        if self.table_popup_wheel(x, y, delta, true) {
+        if self.table_popup_wheel(x, y, delta, true) || self.prompt_card_wheel(x, y, 0) {
             return true;
         }
         if self.editor_rect().is_some_and(|r| r.contains(x, y)) {
@@ -3130,7 +3151,7 @@ impl Explorer {
         if !self.visible || !self.own(x, y) {
             return false;
         }
-        if self.table_popup_wheel(x, y, delta, mods().shift) {
+        if self.table_popup_wheel(x, y, delta, mods().shift) || self.prompt_card_wheel(x, y, delta) {
             return true;
         }
         if self.wheel_other(x, y, delta, mods().shift) {
@@ -3287,6 +3308,9 @@ impl Explorer {
         }
         // Popup della struttura di una tabella: Esc, Ctrl+C, scorrimento, Indietro.
         if let Some(r) = self.table_popup_key(vk) {
+            return Some(r);
+        }
+        if let Some(r) = self.prompt_card_key(vk) {
             return Some(r);
         }
         let m = mods();
@@ -4029,6 +4053,7 @@ impl Explorer {
             if self.in_float {
                 self.draw_completion(d, t);
                 self.draw_table_popup(d, t);
+                self.draw_prompt_card(d, t);
                 self.update_caret();
                 return;
             }
@@ -4053,6 +4078,7 @@ impl Explorer {
         }
         self.draw_completion(d, t);
         self.draw_table_popup(d, t);
+        self.draw_prompt_card(d, t);
         self.update_caret();
     }
 
@@ -4060,8 +4086,12 @@ impl Explorer {
     /// explorer del database) o di quello scambiato al suo posto per disegnarlo (senza).
     fn draw_group(&mut self, d: &mut Draw, t: &'static Theme, et: &'static Theme, active: bool) {
         let (Some(er), Some(panel)) = (self.editor_rect(), self.panel_rect()) else { return };
-        let hover = self.hover;
+        // Sotto la scheda delle note del prompt i pulsanti non si evidenziano.
+        let hover = self.hover.filter(|(x, y)| !self.prompt_card_over(*x, *y));
         let focused = active && self.focus;
+        if !active {
+            self.prompt_card_leave();
+        }
         if let Some(e) = &mut self.editor {
             e.draw(d, er, t, et, focused, hover, self.zoom);
             if let Some((bar, results, _)) = e.sql_rects(er)

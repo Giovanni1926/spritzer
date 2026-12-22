@@ -1998,6 +1998,7 @@ static EN: &[(&str, &str)] = &[
     ("«{}» non esiste più: rinominato in «{}» nel commit {}.", "«{}» no longer exists: renamed to «{}» in commit {}."),
     ("«{}» non esiste più: cancellato nel commit {}.", "«{}» no longer exists: deleted in commit {}."),
     // Finestra del prompt: suggerimento di una sessione nuova (src/entity/prompt/session.rs).
+    ("Sessione nuova: {}", "New session: {}"),
     ("Il prompt non tocca i file di questa sessione e il contesto è grande: conviene una sessione nuova. Scrivi `{}` nel pane (Spritzer non scrive niente) e poi invia il prompt.", "The prompt does not touch this session's files and the context is large: a new session is better. Type `{}` in the pane (Spritzer writes nothing) and then send the prompt."),
     // Finestra del prompt: invio sicuro e copia (src/entity/prompt/mod.rs).
     ("Invia a {} ▾", "Send to {} ▾"),
@@ -2012,6 +2013,9 @@ static EN: &[(&str, &str)] = &[
     ("«{}» si trova in {} punti", "“{}” is in {} places"),
     ("Forse «{}»", "Maybe “{}”"),
     ("«{}» non esiste nel workspace", "“{}” does not exist in the workspace"),
+    ("File rinominato", "Renamed file"),
+    ("File cancellato", "Deleted file"),
+    ("File non trovato", "File not found"),
     ("`{}` uscito con {}: {}", "`{}` exited with {}: {}"),
     ("Scarta bozza", "Discard draft"),
     ("Scartare la bozza?", "Discard the draft?"),
@@ -2047,6 +2051,7 @@ static EN: &[(&str, &str)] = &[
     ("griglia ridotta", "grid reduced"),
     ("segreti oscurati", "secrets masked"),
     ("codice sostituito da file e righe", "code replaced by file and lines"),
+    ("segreti noti oscurati: {}", "known secrets masked: {}"),
     ("Metti in coda", "Queue"),
     ("prompt in coda: parte alla fine del turno", "prompt queued: it will be sent when the turn ends"),
     ("coda del prompt piena: il messaggio non è partito", "prompt queue full: the message was not sent"),

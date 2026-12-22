@@ -45,22 +45,32 @@
   righe) e citazioni restano testo, e i simboli fra backtick non fanno sembrare codice una frase.
 - I riferimenti (percorsi, simboli, tabelle SQL, deittici come «questo file» o «l'errore»)
   risolvono in `file:riga` o `file:inizio-fine`; se un nome ha più candidati nasce una nota
-  «Scegli» (il pulsante apre l'elenco), un refuso diventa «Forse …» con «Usa». «Questo file» è
+  «Scegli» (il pulsante nell'elenco apre il menu dei candidati), un refuso diventa «Forse …» con «Usa». «Questo file» è
   l'ultimo file mostrato nell'editor, «l'errore» l'ultimo comando fallito nel pane di destinazione o
   negli altri pane della stessa cartella, «ieri» i commit del giorno prima che toccano i file citati.
   Un nome incollato dentro una riga, o una frase breve incollata da sola, vale come scritto a mano;
   il resto del materiale incollato non si risolve, ma aiuta a scegliere fra più candidati. I risultati probabili dalla descrizione a parole (etichette,
   traduzioni, titoli della documentazione, storico) entrano nel «Dopo» solo con un click. Le tabelle
   SQL citate portano colonne, percorso tra chiavi esterne, dialetto e permesso della connessione;
-  tabelle o percorsi scomparsi danno una nota, con il nome nuovo e il commit quando git lo sa.
+  le tabelle scomparse danno una nota. Un percorso citato che non è nel workspace né su disco viene cercato
+  negli ultimi 500 commit con rinomine o cancellazioni: la nota «File rinominato» dice il nome nuovo
+  e il commit (con «Usa», se il file nuovo c'è), «File cancellato» il commit che l'ha tolto. Senza
+  git o senza risultati resta la nota del nome più vicino («Forse …») o, per un percorso con cartella
+  ed estensione, «File non trovato». Il percorso va citato intero: un nome senza cartella si trova
+  nella cronologia solo se stava nella cartella del workspace.
 - L'indice momentaneo dei termini ricorda per sessione dove portano i termini già risolti, li
   completa nel «Prima» e segnala lo stesso termine che ora punta altrove.
 - I file citati con modifiche non salvate danno una nota con «Salva e invia». I segreti noti
-  (variabili `$env` segrete, password e stringhe di connessione SQL) si oscurano per valore con il
-  nome al posto del valore; i dati personali riconosciuti (IBAN, carte, codice fiscale) si
-  oscurano allo stesso modo, e le frasi rivolte al modello vengono racchiuse come dato con una
-  nota. Materiale tagliato (JSON, fence, SQL non chiusi) e link locali irraggiungibili danno una
-  nota.
+  (variabili `$env` segrete in uso e password salvate delle connessioni SQL, con la stringa di
+  connessione completa) si oscurano sempre per valore, anche se deboli, con il nome al posto del
+  valore (`‹DB_PASSWORD›`): in «Dopo», in ciò che si copia o si invia, nelle note e nella bozza
+  salvata, anche se il valore è spezzato da colori del terminale o scritto con gli escape del JSON.
+  L'elenco delle trasformazioni ne riporta i nomi, senza «Annulla»; il «Prima» resta com'è fino
+  alla chiusura di Spritzer, e «Salva» di un file `.prompt.md` scrive il «Prima» così com'è. Una
+  password chiesta e non salvata non è nota.
+  I dati personali riconosciuti (IBAN, carte, codice fiscale) si oscurano allo stesso modo, e le
+  frasi rivolte al modello vengono racchiuse come dato con una nota. Materiale tagliato (JSON,
+  fence, SQL non chiusi) e link locali irraggiungibili danno una nota.
 - Le note del lint hanno gravità secondo il punto della sessione (primo prompt o successivo,
   compattazione recente, agente di destinazione); le risposte brevi a una domanda dell'agente non
   ricevono note. Le regole si spengono dalla loro nota per il workspace e si riaccendono dalle
@@ -73,8 +83,13 @@
   conflitti informativi con i file di istruzioni, file di istruzioni con sezioni pesanti o
   riferimenti rotti, chi usa i simboli cambiati e i test coinvolti, stima del compito dallo storico
   e proposta di dividere richieste indipendenti in workspace su worktree completano le note.
-- Il mouse sopra una parola sottolineata, o sopra la riga della nota nell'elenco, mostra titolo e
-  motivo per intero.
+- Il mouse fermo su una parola sottolineata apre una scheda attaccata alla parola, con titolo e
+  motivo della nota e il suo pulsante («Applica», «Usa»); un click sulla parola la apre subito e
+  sposta anche il cursore. Per «Scegli» la scheda elenca i candidati, ognuno con «Usa». Più note
+  sulla stessa parola stanno nella stessa scheda, e se il contenuto è lungo la rotella lo scorre.
+  La scheda si chiude uscendo con il mouse, scrivendo, scorrendo il testo, cliccando fuori o con
+  `Esc`. Funziona anche nella finestra staccata.
+- L'elenco delle note in basso resta: il mouse sopra una riga mostra titolo e motivo per intero.
 - Per le regole con correzione meccanica la nota ha «Applica», che sostituisce l'intervallo nel
   «Prima»; `Ctrl+Z` annulla l'ultima applicazione. Le regole senza correzione non mostrano il
   pulsante.
@@ -85,11 +100,14 @@
   `config.toml`); sotto il campo ci sono «Ignora» per workspace, «Aggiungi al dizionario» e le
   segnalazioni di doppie maiuscole, spazio prima della punteggiatura e apostrofo errato. Codice in
   backtick e percorsi sono esenti; l'italiano o l'inglese segue la lingua dell'interfaccia.
-- Il suggerimento di una sessione nuova compare se i file a cui porta il prompt non toccano quelli
-  letti o modificati dalla sessione di destinazione e il contesto supera 100.000 token (soglia
-  configurabile), oppure con la cache scaduta anche sotto la soglia, e indica il comando
-  dell'agente (`/clear` in Claude Code, `/new` in Codex e opencode, quello previsto per Copilot
-  CLI). Spritzer non scrive niente nel pane; dopo il comando la finestra segue la sessione nuova.
+- La nota «Sessione nuova», in cima all'elenco, compare quando i file a cui porta il prompt
+  (riferimenti risolti, candidati di «Scegli», percorsi citati nell'incollato) non toccano quelli
+  letti o modificati dalla sessione di destinazione e il contesto supera 100.000 token
+  (`prompt_new_session_tokens` in `config.toml`). Indica il comando dell'agente: `/clear` in Claude
+  Code, `/new` in Codex, opencode e Copilot CLI. Spritzer non scrive niente nel pane; dato il
+  comando la finestra segue la sessione nuova e la nota sparisce. Non compare se il prompt non
+  porta a nessun file, mentre si cercano le definizioni dei simboli citati o finché della sessione
+  non si conosce la dimensione del contesto.
 - La finestra mostra quanto manca alla scadenza della cache della destinazione (un'ora per Claude
   Code; per gli altri solo se documentata). Vicino alla compattazione automatica compare una nota
   di passaggio (file modificati, comandi con esito, commit) con «Copia».

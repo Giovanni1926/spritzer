@@ -4,6 +4,7 @@
 
 use super::compress::secret;
 use super::emit;
+use super::secret::KnownSecrets;
 use super::segment::{Block, BlockKind, Origin, segment};
 use std::ops::Range;
 
@@ -36,19 +37,28 @@ pub struct Known {
 }
 
 impl Known {
-    /// Gli attributi vanno nel prompt: segreti oscurati e valori lunghi troncati.
-    pub fn new(range: Range<usize>, kind: KnownKind, reference: Option<String>, mut provenance: emit::Provenance) -> Self {
+    pub fn new(range: Range<usize>, kind: KnownKind, reference: Option<String>, provenance: emit::Provenance) -> Self {
+        Known { range, kind, reference, provenance }
+    }
+
+    /// Il blocco spostato in `range` con attributi e riferimento pronti per il prompt: prima i
+    /// segreti noti per valore, poi quelli riconosciuti dalla forma, e solo dopo il troncamento
+    /// (che altrimenti lascerebbe un pezzo di valore non più riconoscibile).
+    pub fn masked(&self, range: Range<usize>, secrets: &KnownSecrets) -> Known {
         let clean = |s: &mut String| {
-            let masked = secret::compress(s).text;
+            let masked = secret::compress(&secrets.obscure(s).text).text;
             *s = match masked.char_indices().nth(MAX_ATTRIBUTE_CHARS) {
                 Some((at, _)) => format!("{}…", &masked[..at]),
                 None => masked,
             };
         };
+        let mut provenance = self.provenance.clone();
         provenance.command.iter_mut().for_each(clean);
         provenance.origin.iter_mut().for_each(clean);
         provenance.extra.iter_mut().for_each(|(_, v)| clean(v));
-        Known { range, kind, reference, provenance }
+        let mut reference = self.reference.clone();
+        reference.iter_mut().for_each(clean);
+        Known { range, kind: self.kind, reference, provenance }
     }
 }
 
@@ -130,7 +140,7 @@ mod tests {
             extra: vec![("query", "x".repeat(400))],
             ..emit::Provenance::default()
         };
-        let k = Known::new(0..1, KnownKind::Grid, None, p);
+        let k = Known::new(0..1, KnownKind::Grid, None, p).masked(0..1, &KnownSecrets::new());
         assert!(!k.provenance.command.unwrap().contains(key));
         assert_eq!(k.provenance.extra[0].1.chars().count(), MAX_ATTRIBUTE_CHARS + 1);
     }

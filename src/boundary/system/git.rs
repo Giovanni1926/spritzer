@@ -538,8 +538,18 @@ pub fn renames(dir: &Path, n: usize) -> Result<Vec<HistoryEntry>, String> {
         return Ok(Vec::new());
     }
     let count = format!("-{n}");
-    let out = git(dir, &["log", "-M", "--diff-filter=RD", "--name-status", "--format=%h", &count, "--"])?;
+    let out = git(
+        dir,
+        &["-c", "core.quotepath=false", "log", "-M", "--diff-filter=RD", "--name-status", "--format=%h", &count, "--"],
+    )?;
     Ok(parse_history(&String::from_utf8_lossy(&out)))
+}
+
+/// Cartella `dir` rispetto alla radice del repository (`src/`, vuota sulla radice): i percorsi di
+/// [`renames`] partono da lì.
+pub fn prefix(dir: &Path) -> Result<String, String> {
+    let out = git(dir, &["-c", "core.quotepath=false", "rev-parse", "--show-prefix"])?;
+    Ok(String::from_utf8_lossy(&out).trim().to_string())
 }
 
 // ---------- worktree ----------

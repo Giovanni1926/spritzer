@@ -48,6 +48,8 @@ mod prompt_cost_glue;
 mod prompt_draft_glue;
 mod prompt_queue_glue;
 mod prompt_refs_glue;
+mod prompt_secrets_glue;
+mod prompt_session_glue;
 mod selection;
 mod search;
 mod sessions_glue;
@@ -439,7 +441,10 @@ impl App {
                 self.refresh_subagents();
                 self.invalidate();
             }
-            Wake::SessionFacts => self.invalidate(),
+            Wake::SessionFacts => {
+                self.prompt_session_changed();
+                self.invalidate();
+            }
             // Immagine o diagramma dell'anteprima Markdown pronto: si ridisegna (e reimpagina).
             Wake::Assets => self.invalidate(),
             Wake::Api => {
@@ -521,6 +526,7 @@ impl App {
             ssh_upload::TICK_TIMER => self.upload_tick(),
             selection::SEL_TIMER => self.selection_tick(),
             tooltip::TIP_TIMER => self.tooltip_timer(),
+            tooltip::CARD_TIMER => self.prompt_card_timer(),
             file_finder_glue::TEXT_TIMER => self.ff_text_timer(),
             anim_glue::ANIM_TIMER => self.anim_tick(),
             prompt_glue::ANALYSIS_TIMER => self.prompt_timer(),

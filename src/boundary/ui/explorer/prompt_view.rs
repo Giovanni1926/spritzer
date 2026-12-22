@@ -7,6 +7,7 @@
 //! i suoi test.
 
 use super::editor::{Editor, TextDrag, clipboard_set};
+use super::prompt_card::Card;
 use crate::control::app::copy_provenance::{self as provenance, Origin};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::widgets::{self, Style};
@@ -25,6 +26,8 @@ const FOOTER_H: f32 = 38.0;
 const ROW_H: f32 = 28.0;
 const BTN_H: f32 = 26.0;
 const DIVIDER_W: f32 = 1.0;
+/// Id di una trasformazione che non si annulla (segreti noti): la riga non ha pulsante.
+pub const FIXED_TRANSFORM: usize = usize::MAX;
 
 /// Gravità di una nota (colore del segno e della sottolineatura).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,7 +38,7 @@ pub enum NoteSeverity {
 }
 
 impl NoteSeverity {
-    fn color(self, t: &Theme) -> u32 {
+    pub(super) fn color(self, t: &Theme) -> u32 {
         match self {
             NoteSeverity::Info => t.accent,
             NoteSeverity::Suggestion => t.warn,
@@ -53,6 +56,8 @@ pub struct PromptNote {
     pub severity: NoteSeverity,
     /// Etichetta del pulsante nella riga dell'elenco (es. «Applica», «Scegli…»).
     pub action: Option<String>,
+    /// Candidati fra cui scegliere: nella scheda sul testo ognuno ha il suo «Usa».
+    pub choices: Vec<String>,
 }
 
 /// Una trasformazione applicata al «Dopo»: si può annullare e l'elenco la ricorda.
@@ -93,6 +98,8 @@ pub enum PromptOut {
     UndoTransform(usize),
     /// Pulsante di una nota (indice in [`PromptAnalysis::notes`]) e angolo per un menu, in DIP.
     NoteAction(usize, f32, f32),
+    /// «Usa» sul candidato `.1` ([`PromptNote::choices`]) della nota `.0`, dalla scheda sul testo.
+    NoteChoice(usize, usize),
     /// «Scarta bozza».
     DiscardDraft,
 }
@@ -147,9 +154,12 @@ pub struct PromptView {
     max_list_scroll: f32,
     layout: Layout,
     hits: Vec<(Hit, Rect)>,
-    /// Zone che spiegano una nota (indice in [`PromptAnalysis::notes`]): parole sottolineate e righe
-    /// dell'elenco, dell'ultimo disegno.
+    /// Righe dell'elenco che spiegano una nota (indice in [`PromptAnalysis::notes`]) con un
+    /// tooltip, dell'ultimo disegno.
     note_tips: Vec<(usize, Rect)>,
+    /// Parole sottolineate dell'ultimo disegno, con la loro nota: aprono la scheda.
+    pub(super) note_words: Vec<(usize, Rect)>,
+    pub(super) card: Card,
 }
 
 impl PromptView {
@@ -168,6 +178,8 @@ impl PromptView {
             layout: Layout::default(),
             hits: Vec::new(),
             note_tips: Vec::new(),
+            note_words: Vec::new(),
+            card: Card::default(),
         }
     }
 
@@ -182,6 +194,8 @@ impl PromptView {
         self.analyzed_version = u64::MAX;
         self.list_scroll = 0.0;
         self.hits.clear();
+        self.note_words.clear();
+        self.card.leave();
         self.sync_text(text);
     }
 
@@ -190,6 +204,7 @@ impl PromptView {
         if self.last_text != text {
             self.pasted = adjust_pasted(&self.pasted, &self.last_text, text);
             self.last_text = text.to_string();
+            self.card.close();
         }
     }
 
@@ -243,6 +258,7 @@ impl PromptView {
             (self.after.scroll_x, self.after.scroll_y) = scroll;
             self.after.clamp_scroll();
         }
+        self.card_rebind(&analysis.notes);
         self.analysis = analysis;
         self.analyzed_version = version;
         self.max_list_scroll = self.max_list_scroll();
@@ -325,8 +341,8 @@ impl PromptView {
         self.hits.iter().position(|(_, r)| r.contains(x, y)).map(|i| i as u32)
     }
 
-    /// Tooltip (tradotto) sotto il punto: descrizione di un pulsante, oppure titolo e motivo delle
-    /// note sulla parola sottolineata o sulla riga dell'elenco.
+    /// Tooltip (tradotto) sotto il punto: descrizione di un pulsante, oppure titolo e motivo della
+    /// nota sulla riga dell'elenco. Le parole sottolineate aprono la scheda (`prompt_card.rs`).
     pub fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, String)> {
         let Some((hit, r)) = self.hits.iter().rev().find(|(_, r)| r.contains(x, y)) else { return self.note_tip_at(x, y) };
         let text = match hit {
@@ -388,6 +404,7 @@ impl PromptView {
         self.sync_text(&text);
         self.hits.clear();
         self.note_tips.clear();
+        self.note_words.clear();
         let o = tones(t);
         let body = r;
         d.push_clip(body.x, body.y, body.w, body.h);
@@ -436,6 +453,7 @@ impl PromptView {
         }
         self.draw_footer(d, t, footer, hover);
         self.layout = Layout { left_body, right_body, list };
+        self.card.follow(&self.note_words);
         d.pop_clip();
     }
 
@@ -486,7 +504,7 @@ impl PromptView {
                 let (x0, x1) = (x.max(area.x + g.gutter), (x + w).min(area.x + area.w));
                 let (y0, y1) = (y.max(area.y), (y + g.line_h).min(area.y + area.h));
                 if x1 > x0 && y1 > y0 {
-                    self.note_tips.push((i, Rect::new(x0, y0, x1 - x0, y1 - y0)));
+                    self.note_words.push((i, Rect::new(x0, y0, x1 - x0, y1 - y0)));
                 }
             }
         }
@@ -545,6 +563,8 @@ impl PromptView {
                     let sw = d.r.ui_text_width(s);
                     d.ui_text(s, rr.x + rr.w - sw - 4.0, style::center_y(y, ROW_H, 18.0), sw + 4.0, 20.0, hex(t.muted));
                     (rr.w - sw - 24.0).max(0.0)
+                } else if trn.id == FIXED_TRANSFORM {
+                    (rr.w - 20.0).max(0.0)
                 } else {
                     let action = tr("Annulla");
                     let bw = (d.r.ui_text_width(action) + 20.0).max(48.0);
@@ -620,6 +640,14 @@ impl PromptView {
                 d.pop_clip();
             }
         }
+    }
+}
+
+#[cfg(test)]
+impl PromptView {
+    /// Pulsante di una riduzione disegnato sotto `r`.
+    pub(super) fn cover_for_test(&mut self, r: Rect) {
+        self.hits.push((Hit::Transform(1), r));
     }
 }
 
@@ -874,6 +902,7 @@ mod tests {
                 message: "messaggio".into(),
                 severity: NoteSeverity::Suggestion,
                 action: Some("Applica".into()),
+                choices: Vec::new(),
             }],
             transforms: vec![PromptTransform { id: 7, label: "log ridotto".into(), saving_pct: Some(-87), undone: false }],
             cost: None,
@@ -991,7 +1020,7 @@ mod tests {
     }
 
     #[test]
-    fn hovering_an_underlined_word_explains_its_notes() {
+    fn hovering_a_list_row_explains_its_notes() {
         let mut v = PromptView::new();
         let note = |title: &str, message: &str| PromptNote {
             range: 0..3,
@@ -999,6 +1028,7 @@ mod tests {
             message: message.into(),
             severity: NoteSeverity::Warning,
             action: None,
+            choices: Vec::new(),
         };
         v.analysis.notes = vec![note("Verbo vago", "Nomina il file."), note("Enfasi", "Scrivi piano.")];
         let r = Rect::new(10.0, 10.0, 40.0, 18.0);
@@ -1006,6 +1036,9 @@ mod tests {
         let (at, text) = v.tooltip_at(20.0, 15.0).expect("motivo della nota");
         assert_eq!((at.x, text.as_str()), (10.0, "Verbo vago\nNomina il file.\n\nEnfasi\nScrivi piano."));
         assert!(v.tooltip_at(200.0, 15.0).is_none());
+        // La parola sottolineata non ha tooltip: apre la scheda.
+        v.note_words = std::mem::take(&mut v.note_tips);
+        assert!(v.tooltip_at(20.0, 15.0).is_none());
     }
 
     #[test]
