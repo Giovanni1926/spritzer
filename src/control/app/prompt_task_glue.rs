@@ -252,6 +252,13 @@ mod tests {
     }
 
     #[test]
+    fn scope_does_not_include_verify_command_or_manifest() {
+        let prompt = "Solo `target/e2e/proj/src/calc.rs`: correggi la somma finché `cargo test --manifest-path target/e2e/proj/Cargo.toml` passa";
+        let out = analyze(prompt, Some("feature/161"), &ctx(Lang::It));
+        assert_eq!(out.analysis.scope, vec!["target/e2e/proj/src/calc.rs"]);
+    }
+
+    #[test]
     fn empty_prompt_produces_no_notes_or_scope() {
         let out = analyze("   \n ", Some("main"), &ctx(Lang::It));
         assert!(out.notes.is_empty());
