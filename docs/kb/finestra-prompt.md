@@ -45,7 +45,8 @@
   decidere» ha fondo tenue al 17% e riga piena (`warn`, `err` per il rischio), «Consigli» puntini
   blu, «Ortografia» onda (`err`), i riferimenti già risolti puntini tenui, le variabili una
   pillola `accentSoft` e la nota aperta un contorno `accent`; le note ignorate e le informazioni
-  non hanno segno. I colori si correggono verso il testo perché il segno resti leggibile su ogni
+  non hanno segno. I fondi stanno sotto il testo, che resta
+  sempre leggibile; righe, puntini, onde e contorni stanno sopra. I colori si correggono verso il testo perché il segno resti leggibile su ogni
   tema e il fondo si attenua finché il testo resta leggibile. Nel margine sinistro compare un solo
   simbolo per riga, quello della nota più importante fra «Da decidere» e «Consigli» (avviso o
   lampadina); i numeri di riga compaiono solo quando la finestra ha un file `.prompt.md` collegato.
