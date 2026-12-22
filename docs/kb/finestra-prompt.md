@@ -56,14 +56,24 @@
   del collegamento mostra lo stesso intervallo.
   Un nome incollato dentro una riga, o una frase breve incollata da sola, vale come scritto a mano;
   il resto del materiale incollato non si risolve, ma aiuta a scegliere fra più candidati. I risultati probabili dalla descrizione a parole (etichette,
-  traduzioni, titoli della documentazione, storico) entrano nel «Dopo» solo con un click. Le tabelle
-  SQL citate portano colonne, percorso tra chiavi esterne, dialetto e permesso della connessione;
-  le tabelle scomparse danno una nota. Un percorso citato che non è nel workspace né su disco viene cercato
+  traduzioni, titoli della documentazione, storico) entrano nel «Dopo» solo con un click. Un percorso citato che non è nel workspace né su disco viene cercato
   negli ultimi 500 commit con rinomine o cancellazioni: la nota «File rinominato» dice il nome nuovo
   e il commit (con «Usa», se il file nuovo c'è), «File cancellato» il commit che l'ha tolto. Senza
   git o senza risultati resta la nota del nome più vicino («Forse …») o, per un percorso con cartella
   ed estensione, «File non trovato». Il percorso va citato intero: un nome senza cartella si trova
   nella cronologia solo se stava nella cartella del workspace.
+- Le tabelle SQL nominate nel testo scritto (anche al singolare: «prodotto» per `prodotti`) vanno
+  in coda al «Dopo» con le colonne citate, il percorso più breve fra le chiavi esterne
+  (`clienti.id = ordini.cliente_id, …`), il dialetto e il permesso (sola lettura o scrittura) della
+  connessione. Tabelle senza percorso e «la tabella X» inesistente (con i nomi più vicini) danno una
+  nota. Un nome che è una parola comune (`user`, `order`, `file`, `log`…) conta solo se scritto come
+  tabella: «la tabella user», «user table», `` `user` ``, `user.email`, `FROM user`. Il materiale
+  incollato, i percorsi e i nomi di file non contano. Si usano solo le connessioni già aperte o con
+  il catalogo già in memoria: nessuna connessione parte dalla finestra e nessuna password viene
+  chiesta; si leggono solo metadati. Se più connessioni hanno le tabelle, vale quella che ne ha di
+  più (a parità una aperta, poi la prima in elenco) e una nota lo dice. Si guarda lo schema
+  predefinito; oltre 80 tabelle il percorso si cerca solo fra quelle citate e non si dice che
+  manca, e con un elenco di tabelle incompleto non si dice che una tabella non esiste.
 - L'indice momentaneo dei termini ricorda per sessione dove portano i termini già risolti, li
   completa nel «Prima» e segnala lo stesso termine che ora punta altrove.
 - I file citati con modifiche non salvate nell'editor (anche in una finestra staccata) danno una

@@ -52,6 +52,7 @@ mod prompt_queue_glue;
 mod prompt_preview_glue;
 mod prompt_refs_glue;
 mod prompt_secrets_glue;
+mod prompt_sql_glue;
 mod prompt_session_glue;
 mod prompt_unsaved_glue;
 mod prompt_history_glue;
@@ -462,6 +463,7 @@ impl App {
             Wake::Sql => {
                 self.explorer.on_sql_results();
                 self.sql_tests_arrived();
+                self.prompt_sql_arrived();
                 self.invalidate();
             }
             Wake::Files => {
