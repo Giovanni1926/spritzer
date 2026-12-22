@@ -19,6 +19,22 @@ consumo vedi [consumo.md](consumo.md).
   scelti nelle impostazioni con ascolto di prova; si possono limitare a quando la finestra non ha
   il focus.
 
+## Hook di Claude Code
+
+- Gli hook si collegano e si tolgono dalla riga «Collega Claude Code (hook)» delle impostazioni; il
+  collegamento vale per le sessioni di Claude Code avviate da ora.
+- Quando un prompt parte dalla finestra del prompt e dichiara una verifica («finché
+  `cargo test sql::` passa»), Spritzer la registra per quella sessione in
+  `%LOCALAPPDATA%\spritzer\controls\`. Allo `Stop` l'agente non si ferma se la verifica non è stata
+  eseguita con uscita 0 dopo l'ultima modifica di file (`Edit` o `Write`): riceve il motivo (non
+  eseguita dopo l'ultima modifica, oppure uscita con il codice N) e continua.
+- Dopo otto blocchi consecutivi dello `Stop` la verifica si lascia perdere e il nono `Stop` passa,
+  così l'agente non resta in un giro a vuoto; la finestra segnala che la verifica non è riuscita.
+- I prompt scritti direttamente nel pane non registrano controlli della finestra: per loro lo
+  `Stop` non blocca mai. Senza file dei controlli, con il file di un'altra sessione o con un file
+  rovinato l'hook si comporta come prima; un file rovinato viene segnalato in
+  `%LOCALAPPDATA%\spritzer\hook.log`.
+
 ## Colonna Agenti
 
 - Colonna di destra con gli agenti dei terminali (e sotto la sezione git); il suo pulsante la
