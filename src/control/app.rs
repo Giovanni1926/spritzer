@@ -538,6 +538,7 @@ impl App {
             anim_glue::ANIM_TIMER => self.anim_tick(),
             prompt_glue::ANALYSIS_TIMER => self.prompt_timer(),
             prompt_session_glue::CACHE_TIMER => self.prompt_cache_tick(),
+            prompt_queue_glue::QUEUE_TIMER => self.prompt_queue_tick(),
             prompt_draft_glue::DRAFT_TIMER => self.prompt_draft_flush(),
             _ => return Reply::Default,
         }

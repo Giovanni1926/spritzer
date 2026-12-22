@@ -671,6 +671,8 @@ impl App {
         // Il drop termina il processo; gli eventi già in coda del vecchio processo (uscita
         // compresa) si scartano qui, prima che lo stesso id torni in uso.
         self.panes.remove(&id);
+        // L'agente riparte con lo stesso id di pane: i prompt in coda li riprende l'utente.
+        self.prompt_queue_stop(id);
         self.drain_inbox();
         match self.spawn_pane(id, &cwd, program) {
             Ok(()) => true,

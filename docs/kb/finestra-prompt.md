@@ -208,10 +208,22 @@
   inviare la destinazione deve essere un pane agente con il bracketed paste attivo (se l'agente è
   uscito il pane è tornato alla shell e la finestra lo spiega) e sullo schermo non deve esserci un
   dialogo (permesso, domanda all'utente, approvazione del piano: si riprova quando si chiude).
-- Se l'agente sta lavorando, un prompt inviato entra nella coda di quel pane con stato «in coda»
-  (in quel caso l'avviso «finirà in coda» non compare più); alla fine del turno parte il
-  successivo. Il pannello della coda permette di riordinare, rimuovere e «invia ora». Alla chiusura
-  del pane la coda si svuota avvisando; se l'agente esce, la coda si ferma.
+- Se l'agente sta lavorando, un prompt inviato entra nella coda di quel pane, senza domande: la barra
+  di stato lo dice e sopra la barra delle azioni compare il pannello «In coda per ‹pane›». In coda
+  va il «Dopo» di quel momento: segreti già oscurati, variabili già sostituite; le modifiche fatte
+  poi nella finestra non lo toccano.
+- Alla fine di ogni turno parte una voce, la prima, dopo circa un secondo e solo se l'invio a mano
+  sarebbe possibile: con un dialogo aperto aspetta che si chiuda, se l'agente ha ripreso a lavorare
+  aspetta il turno dopo. Un turno finito in errore non fa partire niente. La coda va avanti anche con
+  la finestra chiusa e tiene al massimo 20 prompt per pane.
+- Nel pannello ogni voce ha le frecce per spostarla, «Invia ora» (scrive subito, anche con l'agente
+  al lavoro) e la `×` per toglierla; passandoci sopra si legge il testo. Si vedono quattro righe,
+  poi si scorre con la rotella. Il pannello mostra la coda della destinazione; se è vuota, quella di
+  un altro pane che ha prompt in attesa.
+- Se l'agente esce o la sessione finisce (anche con `/clear`) la coda si ferma con un avviso e le
+  voci restano: «Riprendi» le manda all'agente che c'è in quel momento nel pane. Finché è ferma non
+  accetta altri prompt. Chiudendo il terminale o il workspace la coda si svuota e la barra di stato
+  dice quanti prompt non sono partiti; si perde anche chiudendo Spritzer.
 - Si possono scegliere più pane agente attivi nella tab corrente (con il loro stato): il «Dopo» di
   ciascuna destinazione si ricalcola con il proprio contesto (fatti, cache, costo) e l'invio è
   sequenziale con esito per destinazione. Una destinazione non valida (dialogo aperto, agente
