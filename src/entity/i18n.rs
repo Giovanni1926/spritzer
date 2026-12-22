@@ -2287,9 +2287,6 @@ static EN: &[(&str, &str)] = &[
     ("Piano a passi: passo {} di {}", "Step plan: step {} of {}"),
     ("Conferma il piano a passi", "Confirm the step plan"),
     ("Conferma e invia", "Confirm and send"),
-    ("Modifica", "Edit"),
-    ("Salva", "Save"),
-    ("Annulla", "Cancel"),
     ("Piano a passi completato", "Step plan completed"),
     ("Piano a passi annullato", "Step plan cancelled"),
     ("Piano a passi: errore al passo {}", "Step plan: error at step {}"),
@@ -2337,7 +2334,6 @@ static EN: &[(&str, &str)] = &[
     ("piano a passi fermato: {}", "step plan stopped: {}"),
     ("destinazione non disponibile", "destination not available"),
     ("passo {} di {}: tempo scaduto, premi «Continua»", "step {} of {}: timed out, press “Continue”"),
-    ("l'agente è uscito o la sessione è finita", "the agent exited or the session ended"),
     ("il pane di destinazione è stato chiuso", "the destination pane was closed"),
     // Regole del lint del prompt (#148): scheda della nota e impostazioni del workspace.
     ("Spegni regola", "Turn off rule"),
