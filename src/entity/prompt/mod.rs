@@ -14,9 +14,11 @@
 //! `line_range` calcola gli intervalli di righe di simboli e sezioni Markdown; `estimate` calcola
 //! il costo di un prompt nella moneta dell'agente di destinazione; `verify` propone la verifica
 //! mancante dal terminale o dal progetto; `lint` controlla il prompt con regole deterministiche e
-//! gravità secondo il punto della sessione; `resolve` estrae e risolve i riferimenti del prompt.
+//! gravità secondo il punto della sessione; `resolve` estrae e risolve i riferimenti del prompt;
+//! `describe` propone i file probabili dalla descrizione a parole.
 
 pub mod constraints;
+pub mod describe;
 pub mod estimate;
 pub mod glossary;
 pub mod history;
