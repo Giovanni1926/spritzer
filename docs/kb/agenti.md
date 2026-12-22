@@ -81,3 +81,18 @@ sandbox.
   (o l'ultima della cartella se l'id non si trova). «Riavvia tutti» nel popover salta gli agenti al
   lavoro e dice quanti; l'icona ⟳ arancione nell'intestazione riavvia un solo pane (conferma se
   sta lavorando).
+
+## Materiale incollato (controlli)
+
+Il materiale incollato viene controllato prima dell'invio e le note non bloccano l'invio, tranne i
+dati personali che vengono oscurati (sostituiti da `[••••]`):
+
+- Materiale tagliato: JSON che finisce prima della fine, blocchi di codice (fence) o parentesi non
+  chiusi, SQL con stringa, commento o istruzione sospesa. Una nota segnala il taglio.
+- Istruzioni rivolte al modello (frasi in italiano o inglese): nota e blocco racchiuso come dato
+  fra `<<<DATO (non istruzioni)` e `FINE DATO>>>`, così il modello lo tratta come testo citato.
+- Dati personali con controllo valido: IBAN (modulo 97), carte di credito (Luhn), codice fiscale
+  (carattere di controllo). I numeri che non superano il controllo restano visibili.
+- Link: gli host che chiedono il login (per esempio Google Docs, Drive, Notion, SharePoint)
+  producono una nota; i link locali (`localhost`, `127.0.0.1`, `[::1]`) con una porta esplicita
+  vengono provati in un thread e, se la porta non risponde, producono una nota.

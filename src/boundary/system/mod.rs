@@ -8,6 +8,7 @@ pub mod fswatch;
 pub mod git;
 pub mod index;
 pub mod integrations;
+pub mod material;
 pub mod md_assets;
 pub mod persist;
 pub mod programs;
