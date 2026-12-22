@@ -16,7 +16,7 @@ use std::sync::LazyLock;
 
 /// Estensioni riconosciute come nomi di file (senza il punto), dalla più lunga alla più corta
 /// dove una è prefisso di un'altra.
-const EXTENSIONS: &str = "markdown|sqlite3|sqlite|jsonc|properties|gradle|svelte|python|yaml|toml|lock|txt|json|yml|sql|tsx|ts|jsx|js|mjs|cjs|css|scss|sass|less|html|htm|xml|svg|py|pyw|go|java|kt|kts|scala|rb|php|swift|cpp|cxx|cc|hpp|hh|c|h|cs|fs|vb|ps1|psm1|psd1|sh|bash|zsh|fish|bat|cmd|cfg|ini|conf|env|log|http|rest|vue|zig|nix|lua|dart|spx|webp|png|jpg|jpeg|gif|ico|bmp|pdf|docx|doc|xlsx|xls|pptx|wav|mp3|mp4|wasm|dll|exe|lib|db|rs";
+const EXTENSIONS: &str = "markdown|md|sqlite3|sqlite|jsonc|properties|gradle|svelte|python|yaml|toml|lock|txt|json|yml|sql|tsx|ts|jsx|js|mjs|cjs|css|scss|sass|less|html|htm|xml|svg|py|pyw|go|java|kt|kts|scala|rb|php|swift|cpp|cxx|cc|hpp|hh|c|h|cs|fs|vb|ps1|psm1|psd1|sh|bash|zsh|fish|bat|cmd|cfg|ini|conf|env|log|http|rest|vue|zig|nix|lua|dart|spx|webp|png|jpg|jpeg|gif|ico|bmp|pdf|docx|doc|xlsx|xls|pptx|wav|mp3|mp4|wasm|dll|exe|lib|db|rs";
 
 static RE_URL: LazyLock<Regex> =
     LazyLock::new(|| RegexBuilder::new(r#"https?://[^\s<>"'`]+"#).case_insensitive(true).build().unwrap());
@@ -157,7 +157,13 @@ pub fn extract(text: &str) -> Extraction {
             {
                 let content_end = content_start + rel;
                 let full_end = content_end + 1;
-                if let Some((s, e)) = trimmed_span(text, content_start, content_end) {
+                if let Some((s, mut e)) = trimmed_span(text, content_start, content_end) {
+                    // `file.md#ancora`: la menzione è il file, l'ancora sceglie la sezione (#151).
+                    if let Some((file, _)) = text[s..e].split_once('#')
+                        && is_markdown_path(file)
+                    {
+                        e = s + file.len();
+                    }
                     let raw = &text[s..e];
                     let kind = classify_token(raw);
                     mentions.push(Mention {
@@ -419,6 +425,11 @@ fn strip_line_suffix(s: &str) -> &str {
 fn has_known_ext(s: &str) -> bool {
     let name = s.rsplit(['/', '\\']).next().unwrap_or(s);
     RE_FILE_NAME.find(name).is_some_and(|m| m.start() == 0 && m.end() == name.len())
+}
+
+fn is_markdown_path(s: &str) -> bool {
+    let low = s.to_ascii_lowercase();
+    !s.chars().any(char::is_whitespace) && (low.ends_with(".md") || low.ends_with(".markdown"))
 }
 
 fn looks_like_path(s: &str) -> bool {
@@ -1137,6 +1148,23 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markdown_files_are_paths_with_or_without_anchor() {
+        for (text, want) in [
+            ("la sezione Misure di ARCHITETTURA.md.", "ARCHITETTURA.md"),
+            ("leggi ARCHITETTURA.md#misure", "ARCHITETTURA.md"),
+            ("leggi docs/ARCHITETTURA.md#misure", "docs/ARCHITETTURA.md"),
+            ("leggi `docs/ARCHITETTURA.md#misure`", "docs/ARCHITETTURA.md"),
+            ("leggi `README.md`", "README.md"),
+        ] {
+            let m = extract(text).mentions;
+            assert_eq!(m.len(), 1, "{text}: {m:?}");
+            assert_eq!((m[0].text.as_str(), m[0].kind, &text[m[0].start..m[0].end]), (want, MentionKind::Path, want), "{text}");
+        }
+        // URL con ancora e numero di issue non sono file.
+        assert!(extract("vedi https://a.it/x.md#misure e la issue #151").mentions.is_empty());
+    }
     use crate::entity::sql_catalog::{Answer, Branch, ObjKind, Page, Schemas};
 
     fn m(text: &str) -> Mention {
