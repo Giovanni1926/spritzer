@@ -448,6 +448,7 @@ impl App {
         // Chiusura del pane: la coda dei prompt si svuota avvisando se aveva voci, e l'indice
         // dei termini della sessione sparisce anche dal file dell'hook (#172).
         self.prompt_queue_on_panes_closed(&[id]);
+        self.prompt_microplan_on_panes_closed(&[id]);
         self.prompt_terms_forget(id);
         self.prompt_controls_forget(id);
         self.names.remove(&id);
@@ -709,19 +710,38 @@ impl App {
         let id = PaneId(pane);
         let Some(p) = self.panes.get_mut(&id) else { return };
         p.hooked = true;
+        let before = p.state.clone();
         let reported = p.reported;
+        let agent = p.app().is_some();
+        let mut turn_end_via_state = false;
         if !reported {
             // Il programma invia già OSC 7501.
-            if let Some(st) = p.infer.on_hook(sig, p.state.as_deref()) {
-                self.set_state(id, st.map(str::to_string));
+            let next = self
+                .panes
+                .get_mut(&id)
+                .and_then(|p| p.infer.on_hook(sig, p.state.as_deref()))
+                .map(|st| st.map(str::to_string));
+            if let Some(st) = next {
+                if sig == prompt::Signal::Done {
+                    turn_end_via_state =
+                        prompt_queue::passage(before.as_deref(), st.as_deref(), agent) == prompt_queue::Passage::TurnEnd;
+                }
+                self.set_state(id, st);
                 self.invalidate();
             }
+        }
+        if sig == prompt::Signal::Done && !turn_end_via_state {
+            // Il passaggio di stato non ha chiuso il turno (agente che non invia OSC 7501 o
+            // stato già a riposo): lo dice l'hook, con la guardia contro il segnale doppio.
+            let already_idle = matches!(before.as_deref(), Some("done" | "idle"));
+            self.prompt_microplan_hook_done(id, already_idle);
         }
         if sig == prompt::Signal::Clear {
             // Sessione finita: la coda dei prompt del pane si ferma.
             self.prompt_queue_stop(id);
             self.prompt_terms_forget(id);
             self.prompt_controls_forget(id);
+            self.prompt_microplan_pane_gone(id);
         }
     }
 
@@ -734,6 +754,7 @@ impl App {
         }
         let previous = pane.state.clone();
         pane.state = new_state;
+        let working = pane.state.as_deref() == Some("working");
         let passage = prompt_queue::passage(previous.as_deref(), pane.state.as_deref(), pane.app().is_some());
         let watching = id == focus && self.win.is_foreground();
         let audible = !(self.config.sound_only_unfocused && watching);
@@ -748,9 +769,18 @@ impl App {
             Some("done") if audible => sound::play(&self.config.sound_done),
             _ => {}
         }
+        if working {
+            self.prompt_microplan_saw_working(id);
+        }
         match passage {
-            prompt_queue::Passage::TurnEnd => self.prompt_queue_turn_end(id),
-            prompt_queue::Passage::Gone => self.prompt_queue_stop(id),
+            prompt_queue::Passage::TurnEnd => {
+                self.prompt_queue_turn_end(id);
+                self.prompt_microplan_turn_end(id);
+            }
+            prompt_queue::Passage::Gone => {
+                self.prompt_queue_stop(id);
+                self.prompt_microplan_pane_gone(id);
+            }
             prompt_queue::Passage::None => {}
         }
     }

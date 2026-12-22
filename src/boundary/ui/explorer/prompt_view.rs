@@ -10,6 +10,7 @@ use super::editor::{Editor, TextDrag, clipboard_set};
 use super::prompt_attach::AttachView;
 use super::prompt_card::Card;
 use super::prompt_destination::DestinationPanel;
+use super::prompt_microplan::{MicroAction, MicroPlanView};
 use super::prompt_multi::{MultiAction, MultiPanel};
 use super::prompt_queue::{QueueAction, QueuePanel};
 use super::prompt_library::{LibHit, LibraryOp, LibraryView};
@@ -155,6 +156,8 @@ pub enum PromptOut {
     Library(LibraryOp),
     /// Pannello delle più destinazioni (`prompt_multi.rs`).
     Multi(MultiAction),
+    /// Piano a micro-prompt (`prompt_microplan.rs`, #187).
+    Microplan(MicroAction),
 }
 
 /// File `.prompt.md` collegato alla finestra, mostrato nell'intestazione del «Prima».
@@ -201,6 +204,7 @@ enum Hit {
     Attachment(usize),
     AttachNotes,
     Library(LibHit),
+    SplitSteps,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -255,6 +259,8 @@ pub struct PromptView {
     note_cursor: Option<usize>,
     /// Pannello «Libreria» al posto del «Dopo» (#178).
     pub(super) library: LibraryView,
+    /// Pannello «Piano a passi» al posto del «Dopo» (#187).
+    pub(super) microplan: MicroPlanView,
     /// Termini della sessione di destinazione da completare nel «Prima»: termine e destinazione.
     terms: Vec<(String, String)>,
 }
@@ -285,6 +291,7 @@ impl PromptView {
             bar: DestinationPanel::default(),
             note_cursor: None,
             library: LibraryView::default(),
+            microplan: MicroPlanView::default(),
             terms: Vec::new(),
         }
     }
@@ -422,9 +429,13 @@ impl PromptView {
         if let Some(outs) = self.queue.click(x, y).or_else(|| self.multi.click(x, y)) {
             return PromptClick::Handled(outs);
         }
+        if let Some(outs) = self.microplan.click(x, y) {
+            return PromptClick::Handled(outs);
+        }
         let hit = self.hits.iter().rev().find(|(_, r)| r.contains(x, y)).map(|(h, r)| (*h, *r));
         // Un click fuori dal pannello riporta la tastiera al «Prima».
         self.library.click_at(x, y);
+        self.microplan.click_at(x, y);
         if let Some((h, r)) = hit {
             let mut outs = Vec::new();
             match h {
@@ -457,11 +468,15 @@ impl PromptView {
                 Hit::Attachment(i) => outs.push(PromptOut::RemoveAttachment(i)),
                 Hit::AttachNotes => outs.push(PromptOut::DismissAttachNotes),
                 Hit::Library(h) => outs.extend(self.library.hit(h)),
+                Hit::SplitSteps => outs.push(PromptOut::Microplan(MicroAction::Split)),
             }
             return PromptClick::Handled(outs);
         }
         if self.layout.left_body.contains(x, y) {
             return PromptClick::Left;
+        }
+        if self.microplan.is_open() && self.microplan.contains(x, y) {
+            return self.microplan.text_press(x, y).map_or_else(|| PromptClick::Handled(Vec::new()), PromptClick::After);
         }
         if self.library.contains(x, y) {
             return self.library.text_press(x, y).map_or_else(|| PromptClick::Handled(Vec::new()), PromptClick::After);
@@ -478,7 +493,7 @@ impl PromptView {
 
     /// Trascinamento di una barra del «Dopo» iniziato con [`PromptClick::After`].
     pub fn drag(&mut self, drag: TextDrag, x: f32, y: f32) {
-        if !self.library.drag(drag, x, y) {
+        if !self.microplan.drag(drag, x, y) && !self.library.drag(drag, x, y) {
             self.after.text_mouse_drag(drag, x, y);
         }
     }
@@ -491,7 +506,11 @@ impl PromptView {
 
     /// Indice/chiave dell'elemento interattivo sotto il punto (per l'hover e il cursore).
     pub fn interactive_at(&self, x: f32, y: f32) -> Option<u32> {
-        self.queue.hover_key(x, y).or_else(|| self.multi.hover_key(x, y)).or_else(|| self.hits.iter().position(|(_, r)| r.contains(x, y)).map(|i| i as u32))
+        self.queue
+            .hover_key(x, y)
+            .or_else(|| self.multi.hover_key(x, y))
+            .or_else(|| self.microplan.hover_key(x, y))
+            .or_else(|| self.hits.iter().position(|(_, r)| r.contains(x, y)).map(|i| i as u32))
     }
 
     /// Tooltip (tradotto) sotto il punto: descrizione di un pulsante, oppure titolo e motivo della
@@ -502,6 +521,9 @@ impl PromptView {
         }
         if self.multi.contains(x, y) {
             return self.multi.tooltip_at(x, y);
+        }
+        if let Some(tip) = self.microplan.tooltip_at(x, y) {
+            return Some(tip);
         }
         let Some((hit, r)) = self.hits.iter().rev().find(|(_, r)| r.contains(x, y)) else { return self.note_tip_at(x, y) };
         if *hit == Hit::Bar {
@@ -522,6 +544,7 @@ impl PromptView {
             Hit::Attachment(_) => "Rimuovi l'allegato",
             Hit::AttachNotes => "Chiudi le note",
             Hit::Library(LibHit::Toggle) => "Salva e riusa i prompt di questo workspace",
+            Hit::SplitSteps => "Trasforma l'elenco numerato del «Dopo» in una sequenza di micro-prompt",
             Hit::Note(_) | Hit::Library(_) => return None,
         };
         Some((*r, tr(text).to_string()))
@@ -549,7 +572,12 @@ impl PromptView {
     /// Rotella: scorre il «Dopo» o l'elenco se il punto è lì; false se è il testo del «Prima».
     /// `horizontal` (`Shift+rotella`, touchpad) vale per il «Dopo».
     pub fn wheel(&mut self, x: f32, y: f32, delta: i32, horizontal: bool) -> bool {
-        if self.attach.wheel(x, y, delta) || self.queue.wheel(x, y, delta) || self.multi.wheel(x, y, delta) || self.library.wheel(x, y, delta, horizontal) {
+        if self.attach.wheel(x, y, delta)
+            || self.queue.wheel(x, y, delta)
+            || self.multi.wheel(x, y, delta)
+            || self.microplan.wheel(x, y, delta, horizontal)
+            || self.library.wheel(x, y, delta, horizontal)
+        {
             return true;
         }
         if self.layout.right_body.contains(x, y) {
@@ -636,25 +664,39 @@ impl PromptView {
         let attach_rect = Rect::new(left.x, left_body.y + left_body.h, left.w, attach_h);
         let right_body = Rect::new(right.x, content.y + top_h, right.w, (right.h - top_h).max(0.0));
         let before = self.file.as_ref().map_or_else(|| tr("Prima").to_string(), FileTag::header);
-        // Con la libreria aperta il suo pannello prende il posto del «Dopo».
-        let library_open = self.library.is_open();
-        let right_body = if library_open { Rect::default() } else { right_body };
+        // Con il piano a passi o la libreria aperti il loro pannello prende il posto del «Dopo».
+        let microplan_open = self.microplan.is_open();
+        let library_open = self.library.is_open() && !microplan_open;
+        let right_body = if library_open || microplan_open { Rect::default() } else { right_body };
         draw_section_header(d, t, left.x, content.y, left.w, top_h, &before, self.analysis.tokens_before);
         let used = d.r.ui_text_width(&before) + PAD + 16.0;
         let weight = fill("{} token", &[&format_count(self.analysis.tokens_before, lang())]);
-        let label = tr("Libreria");
-        let bw = d.r.ui_text_width(label) + 20.0;
-        let bx = left.x + left.w - PAD - d.r.ui_text_width(&weight) - 12.0 - bw;
-        if bx >= left.x + used.min(left.w) && top_h >= TOP_H {
-            let br = Rect::new(bx, content.y + 2.0, bw, top_h - 5.0);
-            let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
-            widgets::draw_button(d, t, br, label, Style::Normal, true, hov, library_open);
-            self.hits.push((Hit::Library(LibHit::Toggle), br));
+        let mut right_edge = left.x + left.w - PAD - d.r.ui_text_width(&weight) - 12.0;
+        if !microplan_open {
+            let label = tr("Libreria");
+            let bw = d.r.ui_text_width(label) + 20.0;
+            let bx = right_edge - bw;
+            if bx >= left.x + used.min(left.w) && top_h >= TOP_H {
+                let br = Rect::new(bx, content.y + 2.0, bw, top_h - 5.0);
+                let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
+                widgets::draw_button(d, t, br, label, Style::Normal, true, hov, library_open);
+                self.hits.push((Hit::Library(LibHit::Toggle), br));
+                right_edge = bx - 6.0;
+            }
+            let label = tr("Dividi in passi");
+            let bw = d.r.ui_text_width(label) + 20.0;
+            let bx = right_edge - bw;
+            if bx >= left.x + used.min(left.w) && top_h >= TOP_H {
+                let br = Rect::new(bx, content.y + 2.0, bw, top_h - 5.0);
+                let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
+                widgets::draw_button(d, t, br, label, Style::Normal, true, hov, false);
+                self.hits.push((Hit::SplitSteps, br));
+            }
         }
-        if !library_open {
+        if !library_open && !microplan_open {
             draw_section_header(d, t, right.x, content.y, right.w, top_h, tr("Dopo"), self.analysis.tokens_after);
         }
-        if let Some((text, expired)) = self.cache.as_ref().filter(|_| !library_open) {
+        if let Some((text, expired)) = self.cache.as_ref().filter(|_| !library_open && !microplan_open) {
             // Fra il titolo e il peso, tagliata se non c'è posto.
             let x = right.x + PAD + d.r.ui_text_width(tr("Dopo")) + 16.0;
             let weight = fill("{} token", &[&format_count(self.analysis.tokens_after, lang())]);
@@ -669,7 +711,7 @@ impl PromptView {
         }
 
         if left_body.w > 0.0 && left_body.h > 0.0 {
-            editor.draw_area(d, left_body, t, et, focused && !self.library.has_focus(), hover, zoom);
+            editor.draw_area(d, left_body, t, et, focused && !self.library.has_focus() && !self.microplan.has_focus(), hover, zoom);
             super::prompt_library::draw_unfilled(d, t, editor, &self.pasted);
             self.draw_note_underlines(d, t, editor);
         }
@@ -680,8 +722,12 @@ impl PromptView {
             self.hits.push((item.map_or(Hit::AttachNotes, Hit::Attachment), r));
         }
         let panel = Rect::new(right.x, content.y, right.w, right.h);
-        for (hit, r) in self.library.draw(d, t, et, panel, focused, hover, zoom) {
-            self.hits.push((Hit::Library(hit), r));
+        if microplan_open {
+            self.microplan.draw(d, t, et, panel, hover, zoom);
+        } else if library_open {
+            for (hit, r) in self.library.draw(d, t, et, panel, focused, hover, zoom) {
+                self.hits.push((Hit::Library(hit), r));
+            }
         }
         if let Some(lr) = list {
             self.draw_list(d, t, lr, hover);

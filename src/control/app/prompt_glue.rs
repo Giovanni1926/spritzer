@@ -113,6 +113,8 @@ pub(super) struct PromptState {
     pub(super) describe: super::prompt_describe_glue::DescribeState,
     /// Vincoli del progetto in `.spritzer/constraints.json` (#167).
     pub(super) constraints: super::prompt_constraints_glue::ConstraintsState,
+    /// Piano a micro-prompt con conferma (#187).
+    pub(super) microplan: super::prompt_microplan_glue::MicroPlanState,
 }
 
 /// Esito di [`App::prompt_send_to`].
@@ -245,7 +247,7 @@ impl App {
     }
 
     /// Etichetta della destinazione scelta, se il pane esiste ancora.
-    fn prompt_destination_label(&self) -> Option<String> {
+    pub(super) fn prompt_destination_label(&self) -> Option<String> {
         let id = self.prompt.destination?;
         if !self.panes.contains_key(&id) {
             return None;
@@ -257,7 +259,10 @@ impl App {
     fn prompt_sync_view_inner(&mut self, invalidate: bool) -> bool {
         let label = self.prompt_destination_label();
         let can_send = label.is_some();
-        let changed = self.explorer.set_prompt_destination(label, can_send) | self.prompt_queue_sync() | self.prompt_multi_sync();
+        let changed = self.explorer.set_prompt_destination(label, can_send)
+            | self.prompt_queue_sync()
+            | self.prompt_multi_sync()
+            | self.prompt_microplan_sync();
         // Dopo la scelta a più destinazioni, che la barra riassume.
         let changed = changed | self.prompt_destination_bar_sync();
         if changed && invalidate {
@@ -374,6 +379,7 @@ impl App {
                 PromptOut::Library(op) => self.prompt_library(op),
                 PromptOut::MuteRule(rule) => self.prompt_lint_mute(rule),
                 PromptOut::Multi(action) => self.prompt_multi_action(action),
+                PromptOut::Microplan(action) => self.prompt_microplan_action(action),
             }
         }
         self.prompt_library_sync();

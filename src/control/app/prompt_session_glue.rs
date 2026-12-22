@@ -66,6 +66,8 @@ impl App {
 
     /// Fatti della sessione cambiati (risposta nuova, `/clear` nel pane).
     pub(super) fn prompt_session_changed(&mut self) {
+        // Risposta nuova dell'agente: un piano a passi in attesa può mandare il passo successivo.
+        self.prompt_microplan_session_changed();
         // `/clear` nel pane: la sessione nuova non eredita i termini (#171).
         if self.prompt_terms_sync() && self.explorer.prompt_snapshot().is_some() {
             self.prompt_analyze_now();
