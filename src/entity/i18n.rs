@@ -57,7 +57,11 @@ pub fn t(l: Lang, it: &'static str) -> &'static str {
 /// Traduzione di un testo qualsiasi: traduce solo le stringhe esatte del dizionario
 /// (i nomi di file, i titoli dei terminali e gli errori di sistema passano invariati).
 pub fn tr_str(s: &str) -> &str {
-    if lang() == Lang::It { return s; }
+    t_str(lang(), s)
+}
+
+pub fn t_str(l: Lang, s: &str) -> &str {
+    if l == Lang::It { return s; }
     en().get(s).copied().unwrap_or(s)
 }
 
@@ -2243,6 +2247,33 @@ static EN: &[(&str, &str)] = &[
     ("storico", "history"),
     ("«{}» si trova in {} punti ({})", "“{}” is in {} places ({})"),
     ("«{}» potrebbe riferirsi a {} ({})", "“{}” might refer to {} ({})"),
+    // Vincoli del progetto (.spritzer/constraints.json, #167).
+    ("Vincolo del progetto", "Project constraint"),
+    ("Vincoli del progetto", "Project constraints"),
+    ("File oltre il limite", "File over line limit"),
+    ("Budget del progetto", "Project budget"),
+    ("{} non può usare «{}»", "{} cannot use “{}”"),
+    (
+        "{} ha {} righe prima dei test contro il limite di {} del file dei vincoli",
+        "{} has {} lines before tests against the limit of {} in the constraints file",
+    ),
+    (
+        "{} ha {} righe contro il limite di {} del file dei vincoli",
+        "{} has {} lines against the limit of {} in the constraints file",
+    ),
+    (
+        "il progetto ha un budget di {}: valuta il peso della dipendenza richiesta",
+        "the project has a budget of {}: evaluate the weight of the requested dependency",
+    ),
+    ("±{} KB di binario", "±{} KB binary"),
+    ("±{} MB di RAM", "±{} MB RAM"),
+    ("src/entity non può usare control o boundary", "src/entity cannot use control or boundary"),
+    ("src/entity non può usare le API di sistema", "src/entity cannot use system APIs"),
+    ("src/control non può usare le API di sistema", "src/control cannot use system APIs"),
+    (
+        "boundary fuori da platform non può usare le API di sistema",
+        "boundary outside platform cannot use system APIs",
+    ),
 ];
 
 #[cfg(test)]

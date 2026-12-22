@@ -226,9 +226,10 @@ script) e verifica le regole 1 e 2 (codice di uscita 1 se una è violata). Elenc
 avviso che non cambia il codice di uscita, i file `.rs` di `src/` oltre il limite di righe del
 file (contate fino al blocco `#[cfg(test)]`): sono i candidati da dividere in moduli. Lo stesso
 file lo legge Spritzer (`boundary::system::constraints`, con le regole in
-`entity::prompt::constraints`) per avvisare, prima dell'invio di un prompt, quando la richiesta
-contraffà un vincolo del progetto; senza `.spritzer/constraints.json` restano i controlli
-generici.
+`entity::prompt::constraints` e cache asincrona per workspace in
+`control::app::prompt_constraints_glue`) per avvisare, prima dell'invio di un prompt, quando la
+richiesta contraffà un vincolo del progetto; senza `.spritzer/constraints.json` restano i
+controlli generici.
 
 `boundary` e `control` comunicano nei due sensi, come prevede il modello ECB: l'adattatore della
 finestra consegna gli eventi a un `control::input::Handler` (l'`App`), e l'`App` usa i servizi

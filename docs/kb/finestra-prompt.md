@@ -160,6 +160,12 @@
   conflitti informativi con i file di istruzioni, file di istruzioni con sezioni pesanti o
   riferimenti rotti, chi usa i simboli cambiati e i test coinvolti, stima del compito dallo storico
   e proposta di dividere richieste indipendenti in workspace su worktree completano le note.
+- Se il workspace ha `.spritzer/constraints.json`, Prompt Cleaner ne legge in sottofondo righe
+  massime per file, importazioni vietate per cartella e budget di leggerezza: avvisa quando il
+  testo scritto chiede qualcosa contro le regole (per esempio codice di sistema in `src/entity` o
+  aggiunte a un file già oltre la soglia di righe, oppure una nuova dipendenza con un budget
+  dichiarato), sottolineando la parola o il file nel «Prima», e segnala se il file dei vincoli non
+  è valido. Senza `.spritzer/constraints.json` restano i controlli generici senza errori.
 - Il mouse fermo su una parola sottolineata apre una scheda attaccata alla parola, con titolo e
   motivo della nota e il suo pulsante («Applica», «Usa»); un click sulla parola la apre subito e
   sposta anche il cursore. Per «Scegli» la scheda elenca i candidati, ognuno con «Usa». Più note

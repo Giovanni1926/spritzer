@@ -109,6 +109,8 @@ pub(super) struct PromptState {
     pub(super) bar: DestinationState,
     /// Risoluzione dalla descrizione a parole ai file probabili (#147).
     pub(super) describe: super::prompt_describe_glue::DescribeState,
+    /// Vincoli del progetto in `.spritzer/constraints.json` (#167).
+    pub(super) constraints: super::prompt_constraints_glue::ConstraintsState,
 }
 
 /// Esito di [`App::prompt_send_to`].
@@ -460,6 +462,12 @@ impl App {
             analysis.notes.push(note);
             actions.push(NoteDo::Nothing);
         }
+        let mut constraint_notes = self.prompt_constraints_notes(&snap.text, &material, &files);
+        mask_notes(&mut constraint_notes, &secrets);
+        for note in constraint_notes {
+            analysis.notes.push(note);
+            actions.push(NoteDo::Nothing);
+        }
         prompt_attach_glue::append(&mut analysis, &self.prompt.attach.list, &self.prompt.undone, &files, &secrets);
         if let Some((note, text)) = self.prompt_passage_analyzed() {
             analysis.notes.insert(0, note);
@@ -501,6 +509,7 @@ impl App {
             | self.prompt_attach_arrived()
             | self.prompt_risk_arrived()
             | self.prompt_task_arrived()
+            | self.prompt_constraints_arrived()
             | self.prompt_instructions_news();
         self.prompt_vars_watch();
         if waiting || self.prompt_cost_label(self.prompt.tokens_after) != self.prompt.cost_label {
