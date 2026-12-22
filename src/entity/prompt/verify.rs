@@ -190,6 +190,191 @@ pub fn has_verification(prompt: &str) -> bool {
     OUTCOMES.iter().any(|seq| contains_seq(&toks, seq))
 }
 
+/// Comando di verifica dichiarato nel prompt, se c'e' ed e' riconoscibile: e' quello che la
+/// finestra registra nel file dei controlli per l'hook `Stop` (#160).
+///
+/// Ordine: un comando fra backtick (`cargo test sql::`), poi il comando che segue una frase di
+/// verifica («finche ...», «verifica con ...», «esegui ...»), infine il primo comando noto del
+/// testo quando il prompt dichiara comunque una verifica. `None` se il prompt non dichiara una
+/// verifica o non nomina un comando eseguibile.
+pub fn declared_verification(prompt: &str) -> Option<String> {
+    if !has_verification(prompt) {
+        return None;
+    }
+    if let Some(command) = verification_from_code(prompt) {
+        return Some(command);
+    }
+    if let Some(command) = verification_from_trigger(prompt) {
+        return Some(command);
+    }
+    command_from_prompt(prompt)
+}
+
+const VERIFY_TRIGGERS: &[&str] = &[
+    "finche",
+    "finché",
+    "finche'",
+    "until",
+    "verifica con",
+    "verificare con",
+    "verifica tramite",
+    "verificare tramite",
+    "verifica usando",
+    "verificare usando",
+    "verifica che",
+    "verificare che",
+    "verifica se",
+    "controlla che",
+    "controllare che",
+    "check that",
+    "verify with",
+    "verify that",
+    "ensure",
+    "assicurati che",
+    "assicurarsi che",
+    "make sure",
+    "esegui",
+    "eseguire",
+    "eseguo",
+    "lancia",
+    "lanciare",
+    "lancio",
+    "run",
+    "execute",
+    "prova",
+    "provare",
+];
+
+const COMMAND_STOP_WORDS: &[&str] = &[
+    "passa", "passano", "passino", "passa'", "pass", "passes", "passing", "passi", "passare",
+    "deve", "devono", "dovrebbe", "dovrebbero", "should", "must", "correggi", "correggere",
+    "e", "and", "poi", "then", "prima", "before", "dopo", "after", "senza", "without", "che",
+    "that", "per", "to",
+];
+
+fn trim_command_token(raw: &str) -> &str {
+    raw.trim_matches(|c: char| matches!(c, '`' | '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | '!' | '?' | '.'))
+}
+
+fn verification_from_code(text: &str) -> Option<String> {
+    let mut candidates: Vec<String> = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('`') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('`') else { break };
+        let span = after[..end].trim();
+        if looks_like_command(span) {
+            candidates.push(span.to_string());
+        }
+        rest = &after[end + 1..];
+    }
+    candidates
+        .iter()
+        .find(|c| looks_like_verification(c))
+        .cloned()
+        .or_else(|| candidates.into_iter().next())
+}
+
+/// Un comando noto che comincia subito dopo `start` (salta spazi, backtick e virgolette).
+/// Si ferma a fine riga, a punteggiatura di clausola o alle parole che chiudono la frase.
+fn command_at(text: &str, start: usize) -> Option<String> {
+    let mut rest = text.get(start..)?.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '`' | '"' | '\''));
+    let mut out: Vec<String> = Vec::new();
+    while !rest.is_empty() {
+        if rest.starts_with('\n') || rest.starts_with('\r') {
+            break;
+        }
+        let end = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '!' | '?' | '(' | ')' | '[' | ']' | '{' | '}'))
+            .unwrap_or(rest.len());
+        let raw = &rest[..end];
+        let delim = rest[end..].chars().next();
+        let token = trim_command_token(raw);
+        if !token.is_empty() {
+            let lower = token.to_lowercase();
+            if out.is_empty() {
+                if !command_runner(token) {
+                    return None;
+                }
+                out.push(token.to_string());
+            } else {
+                if COMMAND_STOP_WORDS.contains(&lower.as_str()) {
+                    break;
+                }
+                out.push(token.to_string());
+                if out.len() >= 12 {
+                    break;
+                }
+            }
+            if raw.ends_with('.') {
+                break;
+            }
+        }
+        match delim {
+            Some(c) if c == '\n' || c == '\r' => break,
+            Some(c) if c.is_whitespace() => {
+                let after = &rest[end..];
+                let skip = after.len() - after.trim_start_matches(|c: char| c.is_whitespace() && c != '\n' && c != '\r').len();
+                if skip == 0 {
+                    break;
+                }
+                rest = &after[skip..];
+            }
+            Some(c) if matches!(c, ',' | ';' | '!' | '?' | '(' | ')' | '[' | ']' | '{' | '}') => break,
+            Some(c) => rest = &rest[end + c.len_utf8()..],
+            None => break,
+        }
+    }
+    (!out.is_empty()).then(|| out.join(" "))
+}
+
+/// Comando noto dopo una frase che introduce una verifica («finche cargo test passa»).
+fn verification_from_trigger(text: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    let mut hits: Vec<(usize, usize)> = Vec::new();
+    for trigger in VERIFY_TRIGGERS {
+        let mut from = 0;
+        while let Some(rel) = lower[from..].find(trigger) {
+            let start = from + rel;
+            let end = start + trigger.len();
+            let before = lower[..start].chars().next_back();
+            let after = lower[end..].chars().next();
+            let whole = |c: Option<char>| c.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+            if whole(before) && whole(after) && text.is_char_boundary(start) && text.is_char_boundary(end) {
+                hits.push((start, end));
+            }
+            from = start + trigger.len();
+        }
+    }
+    hits.sort_unstable();
+    hits.dedup();
+    for (_, end) in hits {
+        if let Some(command) = command_at(text, end) {
+            return Some(command);
+        }
+    }
+    None
+}
+
+/// Primo comando noto nel testo (per «cargo test deve passare» senza frase introduttiva).
+fn command_from_prompt(text: &str) -> Option<String> {
+    let mut offset = 0;
+    for raw in text.split_whitespace() {
+        let start = text[offset..].find(raw).map(|i| offset + i).unwrap_or(offset);
+        offset = start + raw.len();
+        let word = trim_command_token(raw.trim_matches('`'));
+        if word.is_empty() {
+            continue;
+        }
+        if command_runner(word) {
+            if let Some(command) = command_at(text, start) {
+                return Some(command);
+            }
+        }
+    }
+    None
+}
+
 /// Ultimo comando fallito in una shell della cartella `folder`.
 ///
 /// Si confrontano le cartelle normalizzate (`/` come separatore, senza `/` finale, senza badare
@@ -358,25 +543,14 @@ fn normalize_command(line: &str) -> Option<String> {
     }
 }
 
-/// `true` se il testo comincia con un comando che si puo' eseguire in una shell (runner noti o
-/// uno script `.ps1`/`.sh`/`.bat`/`.cmd`).
-fn looks_like_command(s: &str) -> bool {
+/// `true` se il token e' un runner noto o uno script locale `.ps1`/`.sh`/`.bat`/`.cmd`.
+fn command_runner(token: &str) -> bool {
     const RUNNERS: &[&str] = &[
         "cargo", "npm", "npx", "pnpm", "yarn", "bun", "node", "deno", "python", "python3", "py",
         "pytest", "go", "dotnet", "make", "just", "zig", "tsc", "vitest", "jest", "mocha",
         "playwright", "pwsh", "powershell", "bash", "sh", "cmd",
     ];
-    if s.is_empty() || s.len() > 160 || s.contains('\n') {
-        return false;
-    }
-    if s.starts_with('#') || s.starts_with("//") {
-        return false;
-    }
-    if s.contains("&&") || s.contains("||") || s.contains('|') || s.contains(';') {
-        return false;
-    }
-    let first = s.split_whitespace().next().unwrap_or("");
-    let lower = first.to_lowercase();
+    let lower = token.to_lowercase();
     let base = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
     let base = base.strip_suffix(".exe").unwrap_or(base);
     if RUNNERS.contains(&base) {
@@ -391,6 +565,22 @@ fn looks_like_command(s: &str) -> bool {
         || lower.starts_with("scripts/")
         || lower.starts_with("scripts\\");
     script && local
+}
+
+/// `true` se il testo comincia con un comando che si puo' eseguire in una shell (runner noti o
+/// uno script `.ps1`/`.sh`/`.bat`/`.cmd`).
+fn looks_like_command(s: &str) -> bool {
+    if s.is_empty() || s.len() > 160 || s.contains('\n') {
+        return false;
+    }
+    if s.starts_with('#') || s.starts_with("//") {
+        return false;
+    }
+    if s.contains("&&") || s.contains("||") || s.contains('|') || s.contains(';') {
+        return false;
+    }
+    let first = s.split_whitespace().next().unwrap_or("");
+    command_runner(first)
 }
 
 /// `true` se il comando sembra di verifica (test, check, lint, build, verifica, formato...).
@@ -625,6 +815,49 @@ cargo test --all-targets
         // Nessun comando disponibile: nessuna proposta.
         let empty = ProjectFacts::default();
         assert!(propose("correggi la bozza", "C:\\vuoto", &[], &empty).is_none());
+    }
+
+    #[test]
+    fn declared_verification_extracts_command_from_prompt() {
+        // Comando fra backtick (anche con argomenti).
+        assert_eq!(
+            declared_verification("correggi finché `cargo test sql::` passa"),
+            Some("cargo test sql::".into())
+        );
+        assert_eq!(
+            declared_verification("correggi il bug: `cargo test` deve passare"),
+            Some("cargo test".into())
+        );
+        assert_eq!(
+            declared_verification("esegui `cargo test` dopo la modifica"),
+            Some("cargo test".into())
+        );
+        // Senza backtick: comando dopo la frase di verifica.
+        assert_eq!(
+            declared_verification("correggi split finche cargo test passa"),
+            Some("cargo test".into())
+        );
+        assert_eq!(declared_verification("verifica con cargo test"), Some("cargo test".into()));
+        assert_eq!(
+            declared_verification("fix it until npm test passes"),
+            Some("npm test".into())
+        );
+        assert_eq!(
+            declared_verification("esegui scripts/check-layers.ps1"),
+            Some("scripts/check-layers.ps1".into())
+        );
+        assert_eq!(
+            declared_verification("cargo test deve passare"),
+            Some("cargo test".into())
+        );
+        // Verifica dichiarata senza un comando eseguibile: niente da registrare.
+        assert_eq!(declared_verification("run the tests before finishing"), None);
+        assert_eq!(declared_verification("assicurati che i test passino"), None);
+        // Nessuna verifica dichiarata: niente comando anche se il testo cita `cargo test`.
+        assert_eq!(declared_verification("cargo test fallisce su sql::"), None);
+        assert_eq!(declared_verification("aggiungi un test per la funzione"), None);
+        assert_eq!(declared_verification("correggi il salvataggio della bozza"), None);
+        assert_eq!(declared_verification(""), None);
     }
 
     #[test]

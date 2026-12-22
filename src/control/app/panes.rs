@@ -725,6 +725,21 @@ impl App {
         }
     }
 
+    /// Avviso da un hook che non cambia lo stato dell'agente (#160): per ora solo la verifica
+    /// non riuscita dopo otto blocchi dello `Stop`, segnalata nella barra di stato.
+    pub(super) fn on_hook_notice_for_pane(&mut self, pane: u32, notice: crate::boundary::cli::hook::Notice) {
+        match notice {
+            crate::boundary::cli::hook::Notice::VerifyFailed => {
+                let name = self.pane_name(PaneId(pane));
+                self.status_msg = crate::entity::i18n::fill(
+                    "verifica non riuscita in «{}»: l'agente si è fermato dopo otto blocchi",
+                    &[&name],
+                );
+                self.invalidate();
+            }
+        }
+    }
+
     /// Nuovo stato agente di un pane: suoni e flash della taskbar quando cambia.
     pub(super) fn set_state(&mut self, id: PaneId, new_state: Option<String>) {
         let focus = self.tabs[self.active].layout.focus;

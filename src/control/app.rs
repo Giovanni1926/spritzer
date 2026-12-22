@@ -418,6 +418,7 @@ impl App {
             Event::DropFiles { x, y, paths } => self.on_drop_files(x, y, paths),
             Event::Timer(id) => self.on_timer(id),
             Event::Hook { pane, sig } => self.on_hook_signal(pane, sig),
+            Event::HookNotice { pane, notice } => self.on_hook_notice(pane, notice),
             Event::Launch(json) => self.on_launch_request(&json),
             Event::Paint => self.on_paint(),
             Event::Resize { w, h } => self.on_resize(w, h),
@@ -569,6 +570,12 @@ impl App {
     /// Segnale da `spritzer.exe hook` per il pane `pane`.
     fn on_hook_signal(&mut self, pane: u32, sig: crate::entity::term::prompt::Signal) -> Reply {
         self.on_hook(pane, sig);
+        Reply::Handled
+    }
+
+    /// Avviso da `spritzer.exe hook` per il pane `pane` (es. verifica non riuscita allo `Stop`).
+    fn on_hook_notice(&mut self, pane: u32, notice: crate::boundary::cli::hook::Notice) -> Reply {
+        self.on_hook_notice_for_pane(pane, notice);
         Reply::Handled
     }
 
