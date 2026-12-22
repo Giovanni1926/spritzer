@@ -1958,6 +1958,9 @@ static EN: &[(&str, &str)] = &[
     ("«{}» non è più in esecuzione: il pane è tornato alla shell. Scegli un altro agente.", "“{}” is no longer running: the pane is back to the shell. Choose another agent."),
     ("«{}» non ha il bracketed paste attivo: il messaggio non è partito.", "“{}” does not have bracketed paste enabled: the message was not sent."),
     ("«{}» mostra un dialogo (permesso, domanda o approvazione del piano): rispondi e riprova.", "“{}” is showing a dialog (permission, question or plan approval): answer it and try again."),
+    // Coda dei prompt per pane (src/entity/prompt/queue.rs, src/control/app/prompt_queue_glue.rs).
+    ("coda del prompt svuotata: {} messaggi non inviati", "prompt queue cleared: {} unsent messages"),
+    ("coda del prompt fermata: l'agente è uscito ({} messaggi in attesa)", "prompt queue stopped: the agent exited ({} messages waiting)"),
 ];
 
 #[cfg(test)]

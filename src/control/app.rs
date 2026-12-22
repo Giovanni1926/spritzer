@@ -44,6 +44,7 @@ mod ime;
 mod launch_glue;
 mod links;
 mod pane_drag;
+mod prompt_queue_glue;
 mod selection;
 mod search;
 mod sessions_glue;
@@ -189,6 +190,8 @@ struct App {
     /// Mappa riga del popup → indice della tab (i segnaposto non compaiono).
     ws_picker_map: Vec<usize>,
     panes: HashMap<PaneId, PaneState>,
+    /// Code dei prompt in attesa di invio, una per pane (src/control/app/prompt_queue_glue.rs).
+    prompt_queues: prompt_queue_glue::QueueState,
     next_id: u32,
     prefix: bool,
     /// Modificatori dell'ultimo evento di tastiera o mouse.
