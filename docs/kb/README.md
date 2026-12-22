@@ -15,7 +15,7 @@ Ultimo aggiornamento: 2026-12-22
 | [workspace.md](workspace.md) | workspace, tab dei terminali, terminali in background, persistenza, impostazioni del workspace, avvio da riga di comando |
 | [onboarding.md](onboarding.md) | schermata di primo avvio, foglio delle scorciatoie, avvio fallito di un agente, sito web |
 | [agenti.md](agenti.md) | stato degli agenti, colonna AGENTI, subagent, notifiche, launcher, sessioni, variabili d'ambiente `$env` |
-| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, lint con gravit├ö├Â┬úÔö£├¡ secondo il contesto, regole spente per workspace, tipo di compito, caselle mancanti, consegna su branch condiviso, perimetro dei refactor, storico dei prompt, sessione nuova, cache e nota di passaggio, percorsi rinominati o cancellati, vincoli del progetto in `.spritzer/constraints.json`, controllo dei file di istruzioni, indice momentaneo dei termini, materiale incollato, conflitti fra prompt e istruzioni |
+| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, lint con gravitÔö£├ÂÔö£├éÔö¼├║├ö├Â┬úÔö£┬í secondo il contesto, regole spente per workspace, tipo di compito, caselle mancanti, consegna su branch condiviso, perimetro dei refactor, storico dei prompt, sessione nuova, cache e nota di passaggio, percorsi rinominati o cancellati, vincoli del progetto in `.spritzer/constraints.json`, controllo dei file di istruzioni, indice momentaneo dei termini, materiale incollato, conflitti fra prompt e istruzioni |
 | [consumo.md](consumo.md) | pannello consumo, barra del consumo, piani e limiti, ripartizione del contesto |
 | [explorer.md](explorer.md) | albero dei file, operazioni sui file, trascinamento, appunti, git e worktree |
 | [editor.md](editor.md) | editor, tab dei file, vista divisa, finestre staccate, codifiche, formattazione, anteprima Markdown, immagini, diff |
@@ -38,7 +38,7 @@ Ultimo aggiornamento: 2026-12-22
 - Si descrive il comportamento attuale, non la storia: una funzione cambiata si riscrive, una
   tolta si cancella. Date, branch e motivi delle scelte vanno in `ARCHITETTURA.md`.
 - Per ogni funzione: cosa fa, come la si raggiunge (tasto, menu, pulsante), i limiti che l'utente
-  nota e, se salva qualcosa, dove (`config.toml`, `layout.json`Ôö£├ÂÔö£├ºÔö¼┬¼).
+  nota e, se salva qualcosa, dove (`config.toml`, `layout.json`├ö├Â┬úÔö£├é├ö├Â┬úÔö£┬║├ö├Â┬╝Ôö¼┬╝).
 - Niente dettagli di implementazione (moduli, tipi, crate), salvo i nomi di file e chiavi che
   l'utente vede o modifica.
 - Aggiorna la data in cima a questo file.

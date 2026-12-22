@@ -24,6 +24,7 @@ pub mod risk;
 pub mod secret;
 pub mod segment;
 pub mod session;
+pub mod snippets;
 pub mod task;
 pub mod verify;
 

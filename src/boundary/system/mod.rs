@@ -18,6 +18,7 @@ pub mod prompt_history;
 pub mod session_facts;
 pub mod session_groups;
 pub mod sessions;
+pub mod snippets;
 pub mod sql;
 pub mod ssh;
 pub mod subagents;
