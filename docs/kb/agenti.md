@@ -19,6 +19,14 @@ consumo vedi [consumo.md](consumo.md).
   scelti nelle impostazioni con ascolto di prova; si possono limitare a quando la finestra non ha
   il focus.
 
+## Contesto dei prompt: comandi dei terminali
+
+Con gli hook di Claude Code collegati, a ogni prompt scritto in un pane arriva all'agente una
+riga per ogni comando finito nei terminali del workspace dall'ultimo turno: pane, comando,
+codice di uscita e numero di righe, senza il contenuto dell'output. Se tra due prompt non è
+finito nessun comando, o se Spritzer non è aperto, non si aggiunge niente. Per leggere il
+contenuto l'agente chiede le ultime righe con lo strumento MCP `terminal_tail` del pane.
+
 ## Colonna Agenti
 
 - Colonna di destra con gli agenti dei terminali (e sotto la sezione git); il suo pulsante la

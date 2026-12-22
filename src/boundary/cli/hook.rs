@@ -22,10 +22,12 @@
 //! per la statusLine: backup di `settings.json`, voci aggiunte accanto a quelle dell'utente e
 //! tolte allo scollegamento senza toccare il resto.
 
+use crate::boundary::cli::mcp;
 use crate::boundary::cli::statusline::{backup, claude_settings_path, exe_command, read_settings, write_settings, LinkState};
+use crate::entity::term::commands::{CommandSummary, format_context};
 use crate::entity::term::prompt::Signal;
 use serde_json::{Value, json};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use crate::boundary::platform::os;
@@ -122,6 +124,53 @@ pub fn run(arg: Option<&str>) {
     if let (Some(hwnd), Some(pane)) = (env(ENV_HWND), env(ENV_PANE)) {
         send(hwnd as isize, pane as u32, sig);
     }
+    if event == "UserPromptSubmit"
+        && let Some(pane) = env(ENV_PANE)
+        && let Some(out) = prompt_context(pane as u32)
+    {
+        // Claude Code legge il JSON da stdout: additionalContext finisce nel prompt dell'agente.
+        let mut stdout = std::io::stdout();
+        let _ = writeln!(stdout, "{out}");
+        let _ = stdout.flush();
+    }
+}
+
+/// Righe di contesto sui comandi finiti nei terminali del workspace dall'ultimo turno.
+/// `None` se l'app non risponde, se il canale locale non c'è o se non c'è nessun comando.
+fn prompt_context(pane: u32) -> Option<String> {
+    let wait = Duration::from_millis(800);
+    let reply = mcp::query_local("terminal_commands", &json!({ "pane": pane }), wait)?;
+    let summaries = parse_commands(&reply);
+    context_output(&summaries)
+}
+
+/// Estrae i riepiloghi dalla risposta del canale locale (`{content: [{type:"text", text:"[...]"}]}`).
+fn parse_commands(reply: &Value) -> Vec<CommandSummary> {
+    if reply.get("isError").and_then(Value::as_bool) == Some(true) {
+        return Vec::new();
+    }
+    reply
+        .pointer("/content/0/text")
+        .and_then(Value::as_str)
+        .and_then(|text| serde_json::from_str::<Vec<CommandSummary>>(text).ok())
+        .unwrap_or_default()
+}
+
+/// JSON per Claude Code con `additionalContext` (una riga per comando); `None` se vuoto.
+fn context_output(summaries: &[CommandSummary]) -> Option<String> {
+    let ctx = format_context(summaries);
+    if ctx.is_empty() {
+        return None;
+    }
+    Some(
+        json!({
+            "hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": ctx,
+            }
+        })
+        .to_string(),
+    )
 }
 
 fn send(window: isize, pane: u32, sig: Signal) -> bool {
@@ -359,5 +408,38 @@ mod tests {
         assert!(link(&p, "C:/spritzer.exe hook").is_err());
         assert_eq!(std::fs::read_to_string(&p).unwrap(), r#"{"hooks": 3}"#);
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn prompt_context_extracts_summaries_without_content() {
+        let cmds = json!([
+            { "pane": 3, "command": "cargo test sql::", "exit": 101, "lines": 57 },
+            { "pane": 1, "command": "git status", "exit": 0, "lines": 2 }
+        ]);
+        let reply = json!({
+            "content": [{ "type": "text", "text": cmds.to_string() }],
+            "isError": false
+        });
+        let summaries = parse_commands(&reply);
+        assert_eq!(summaries.len(), 2);
+        assert_eq!(summaries[0].pane, 3);
+        assert_eq!(summaries[0].exit, Some(101));
+        assert_eq!(summaries[0].lines, 57);
+
+        let out = context_output(&summaries).unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit");
+        let ctx = v["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+        assert_eq!(
+            ctx,
+            "pane 3: cargo test sql:: (uscita 101, 57 righe)\npane 1: git status (uscita 0, 2 righe)"
+        );
+        assert!(!ctx.contains("running 0 tests"));
+        // Nessun comando: niente riga e niente JSON.
+        assert!(context_output(&[]).is_none());
+        // Risposta d'errore o non JSON: nessun comando.
+        assert!(parse_commands(&json!({ "content": [{ "type": "text", "text": "errore" }], "isError": true })).is_empty());
+        assert!(parse_commands(&json!({ "content": [{ "type": "text", "text": "non json" }] })).is_empty());
+        assert!(parse_commands(&Value::Null).is_empty());
     }
 }
