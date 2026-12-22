@@ -7,14 +7,14 @@
       "model": "claude-agent/opus"
     },
     "feature-impl-flash": {
-      "description": "Subagente che implementa una feature easy/medium con DeepSeek Flash (low reasoning)",
+      "description": "Subagente che implementa una feature easy/medium con DeepSeek Flash gratuito di OpenCode (low reasoning)",
       "mode": "subagent",
-      "model": "deepseek/deepseek-flash#low"
+      "model": "opencode/deepseek-v4.1-flash-free#low"
     },
     "feature-impl-flash-max": {
-      "description": "Subagente che implementa una feature hard con DeepSeek Flash (max reasoning)",
+      "description": "Subagente che implementa una feature hard con DeepSeek Flash gratuito di OpenCode (max reasoning)",
       "mode": "subagent",
-      "model": "deepseek/deepseek-flash#max"
+      "model": "opencode/deepseek-v4.1-flash-free#max"
     },
     "feature-impl-opus": {
       "description": "Subagente che implementa una feature very hard con Claude Opus",
