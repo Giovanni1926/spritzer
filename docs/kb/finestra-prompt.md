@@ -58,16 +58,20 @@
   nella cronologia solo se stava nella cartella del workspace.
 - Le tabelle SQL nominate nel testo scritto (anche al singolare: «prodotto» per `prodotti`) vanno
   in coda al «Dopo» con le colonne citate, il percorso più breve fra le chiavi esterne
-  (`clienti.id = ordini.cliente_id, …`), il dialetto e il permesso (sola lettura o scrittura) della
-  connessione. Tabelle senza percorso e «la tabella X» inesistente (con i nomi più vicini) danno una
-  nota. Un nome che è una parola comune (`user`, `order`, `file`, `log`…) conta solo se scritto come
-  tabella: «la tabella user», «user table», `` `user` ``, `user.email`, `FROM user`. Il materiale
-  incollato, i percorsi e i nomi di file non contano. Si usano solo le connessioni già aperte o con
-  il catalogo già in memoria: nessuna connessione parte dalla finestra e nessuna password viene
-  chiesta; si leggono solo metadati. Se più connessioni hanno le tabelle, vale quella che ne ha di
-  più (a parità una aperta, poi la prima in elenco) e una nota lo dice. Si guarda lo schema
-  predefinito; oltre 80 tabelle il percorso si cerca solo fra quelle citate e non si dice che
-  manca, e con un elenco di tabelle incompleto non si dice che una tabella non esiste.
+  (`clienti.id = ordini.cliente_id, …`), il dialetto e il permesso della connessione, cioè quello
+  che può fare l'agente: «scrittura consentita» con «Consenti modifiche dalla CLI e da MCP» acceso
+  (anche se la connessione è in sola lettura), altrimenti «sola lettura» o «scrittura non
+  consentita da CLI e MCP». Tabelle senza percorso e «la tabella X» inesistente (con i nomi più
+  vicini) danno una nota. Dopo «tabella»/«table» il nome vale solo se è esatto: «la tabella
+  fatture», se c'è solo `fattura`, è inesistente e `fattura` è fra i nomi vicini. Un nome che è una
+  parola comune (`user`, `order`, `file`, `log`…) conta solo se scritto come tabella: «la tabella
+  user», «user table», `` `user` ``, `user.email`, `FROM user`. Il materiale incollato, i percorsi e
+  i nomi di file non contano. Si usano solo le connessioni già aperte o con il catalogo già in
+  memoria: nessuna connessione parte dalla finestra e nessuna password viene chiesta; si leggono
+  solo metadati. Se più connessioni hanno le tabelle, vale quella che ne ha di più (a parità una
+  aperta, poi la prima in elenco) e una nota lo dice. Si guarda lo schema predefinito; oltre 80
+  tabelle il percorso si cerca solo fra quelle citate e non si dice che manca, e con un elenco di
+  tabelle incompleto non si dice che una tabella non esiste.
 - L'indice momentaneo dei termini ricorda per sessione dove portano i termini già risolti, li
   completa nel «Prima» e segnala lo stesso termine che ora punta altrove.
 - I file citati con modifiche non salvate nell'editor (anche in una finestra staccata) danno una
