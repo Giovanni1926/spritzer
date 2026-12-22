@@ -13,7 +13,8 @@
 //! tipo di compito e le caselle mancanti; `material` controlla il materiale incollato;
 //! `line_range` calcola gli intervalli di righe di simboli e sezioni Markdown; `estimate` calcola
 //! il costo di un prompt nella moneta dell'agente di destinazione; `verify` propone la verifica
-//! mancante dal terminale o dal progetto.
+//! mancante dal terminale o dal progetto; `lint` controlla il prompt con regole deterministiche e
+//! gravità secondo il punto della sessione.
 
 pub mod constraints;
 pub mod estimate;
@@ -21,6 +22,7 @@ pub mod glossary;
 pub mod history;
 pub mod instructions;
 pub mod line_range;
+pub mod lint;
 pub mod material;
 pub mod secret;
 pub mod segment;
