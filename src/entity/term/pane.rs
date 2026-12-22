@@ -424,23 +424,27 @@ impl VtPane {
     fn last_semantic_command(&self) -> Option<(String, Vec<String>)> {
         let total = self.term.total_rows().unwrap_or(self.rows as usize) as u32;
         let mut first = total;
-        let (input, after) = loop {
+        let (row, after) = loop {
             if first == 0 {
                 return None;
             }
             first = self.logical_start(first - 1);
             let (row, next) = self.logical_row(first, total);
             if !row.input.trim().is_empty() {
-                break (row.input, next);
+                break (row, next);
             }
         };
-        let mut lines = vec![input];
-        while first > 0 {
+        // Si risale fino alla riga del prompt, compresa: fra due comandi senza output non c'è
+        // nessuna riga senza input a separarli.
+        let mut prompted = row.prompt;
+        let mut lines = vec![row.input];
+        while !prompted && first > 0 {
             let start = self.logical_start(first - 1);
             let (row, _) = self.logical_row(start, total);
             if row.input.trim().is_empty() {
                 break;
             }
+            prompted = row.prompt;
             lines.insert(0, row.input);
             first = start;
         }
@@ -1611,6 +1615,52 @@ mod tests {
     fn output_exactly_as_wide_as_the_pane_does_not_join_the_next_line() {
         let cmd = run_marked(31, "x", &format!("{}\r\nsecondo", "a".repeat(31)));
         assert_eq!(cmd.output, ["a".repeat(31), "secondo".to_string()]);
+    }
+
+    #[test]
+    fn silent_commands_do_not_leak_into_the_next_one() {
+        // Ciò che manda lo script PowerShell: D e A col prompt, poi B; C all'Invio.
+        let prompt = "\x1b]133;D;0\x07\x1b]133;A;redraw=0\x07PS C:\\Users\\x\\acme-shop> \x1b]133;B\x07";
+        let silent = "\"$env:SPRITZER_PANE $env:SPRITZER_HWND\" | Set-Content ..\\pane.txt";
+        let noisy = "cmd /c \"echo uno& echo due& echo boom& exit 3\"";
+        for cols in [31, 200] {
+            let mut p = VtPane::new(cols, 10, 100).unwrap();
+            // Il prompt arriva (con la D del comando precedente) prima che l'utente scriva.
+            let mut run = |typed: &str, printed: &str| {
+                let finished = p.feed(prompt.as_bytes()).finished_commands;
+                p.feed(format!("{typed}\r\n\x1b]133;C\x07{printed}").as_bytes());
+                finished
+            };
+            assert!(run(silent, "").is_empty());
+            let first = run("cd ..", "");
+            assert_eq!(first[0].command, silent, "{cols} colonne");
+            assert!(first[0].output.is_empty());
+            let second = run(noisy, "uno\r\ndue\r\nboom\r\n");
+            assert_eq!(second[0].command, "cd ..", "{cols} colonne");
+            let third = p.feed(prompt.as_bytes()).finished_commands;
+            assert_eq!(third[0].command, noisy, "{cols} colonne");
+            assert_eq!(third[0].output, ["uno", "due", "boom"]);
+            // Due Invii a vuoto: nessuna C, nessun comando.
+            for _ in 0..2 {
+                assert!(p.feed(format!("\r\n{prompt}").as_bytes()).finished_commands.is_empty(), "{cols} colonne");
+            }
+            p.feed(b"cls2\r\n\x1b]133;C\x07");
+            let fourth = p.feed(prompt.as_bytes()).finished_commands;
+            assert_eq!(fourth[0].command, "cls2", "{cols} colonne, dopo un Invio a vuoto");
+        }
+    }
+
+    #[test]
+    fn multiline_command_after_a_silent_one_is_whole() {
+        for cols in [31, 200] {
+            let mut p = VtPane::new(cols, 10, 100).unwrap();
+            let prompt = "\x1b]133;A;redraw=0\x07PS C:\\Users\\x\\acme-shop> \x1b]133;B\x07";
+            p.feed(format!("{prompt}cd ..\r\n\x1b]133;C\x07\x1b]133;D;0\x07").as_bytes());
+            // La riga di continuazione di PSReadLine è scritta con la penna sull'input.
+            let r = p.feed(format!("{prompt}echo a |\r\n>> sort\r\n\x1b]133;C\x07a\r\n\x1b]133;D;0\x07").as_bytes());
+            assert_eq!(r.finished_commands[0].command, "echo a |\n>> sort", "{cols} colonne");
+            assert_eq!(r.finished_commands[0].output, ["a"]);
+        }
     }
 
     #[test]
