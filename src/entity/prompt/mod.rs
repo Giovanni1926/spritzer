@@ -35,6 +35,7 @@ pub mod segment;
 pub mod session;
 pub mod snippets;
 pub mod spell;
+pub mod stats;
 pub mod task;
 pub mod variables;
 pub mod verify;
