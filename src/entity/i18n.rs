@@ -2380,6 +2380,7 @@ static EN: &[(&str, &str)] = &[
     // Finestra del prompt: controllo ortografico e grammaticale (#188).
     ("Parola sconosciuta", "Unknown word"),
     ("Ignora", "Ignore"),
+    ("Correggi tutte", "Fix all"),
     ("Aggiungi al dizionario", "Add to dictionary"),
     ("Doppie maiuscole", "Double capitals"),
     ("Spazio prima della punteggiatura", "Space before punctuation"),

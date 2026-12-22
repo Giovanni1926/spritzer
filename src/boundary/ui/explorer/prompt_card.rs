@@ -26,6 +26,7 @@ use crate::entity::i18n::tr;
 use crate::entity::layout::Rect;
 use crate::entity::prompt::lint::RuleId;
 use crate::entity::prompt::preview::{CodeLines, CodeSpot, LINES};
+use crate::entity::prompt::review::Family;
 use crate::entity::style;
 use crate::entity::text::syntax;
 use crate::entity::theme::Theme;
@@ -130,6 +131,8 @@ enum Row {
     Title { text: String, dot: Option<NoteSeverity> },
     Text(String),
     Button { hit: CardHit, label: String, w: f32 },
+    /// Forma proposta per una nota ortografica: la prima è in evidenza.
+    Suggestion { hit: CardHit, label: String, w: f32, primary: bool },
     /// Candidato con «Usa» a destra; con un file l'etichetta, larga `link`, lo apre.
     Choice { hit: CardHit, label: String, button: String, w: f32, link: Option<f32> },
     /// Filo fra due note.
@@ -222,7 +225,9 @@ fn foot_height(rows: usize, rule: bool) -> f32 {
 fn button_rect(row: &Row, r: Rect) -> Option<(CardHit, Rect)> {
     let y = r.y + (r.h - BTN_H) / 2.0;
     match row {
-        Row::Button { hit, w, .. } => Some((*hit, Rect::new(r.x + INDENT, y, *w, BTN_H))),
+        Row::Button { hit, w, .. } | Row::Suggestion { hit, w, .. } => {
+            Some((*hit, Rect::new(r.x + INDENT, y, *w, BTN_H)))
+        }
         Row::Choice { hit, w, .. } => Some((*hit, Rect::new(r.x + r.w - w, y, *w, BTN_H))),
         _ => None,
     }
@@ -260,7 +265,16 @@ fn compose(notes: &[PromptNote], ids: &[usize], mutable: &[usize], max_w: f32, m
                 c.push(LINE_H, w, row);
             }
         }
-        if !n.choices.is_empty() {
+        if is_spelling(n.family) {
+            for (k, label) in n.choices.iter().enumerate() {
+                let w = button_w(label);
+                c.push(
+                    BTN_ROW_H,
+                    INDENT + w,
+                    Row::Suggestion { hit: CardHit::Choice(i, k), label: label.clone(), w, primary: k == 0 },
+                );
+            }
+        } else if !n.choices.is_empty() {
             let button = tr("Usa").to_string();
             let w = button_w(&button);
             for (k, label) in n.choices.iter().enumerate() {
@@ -270,7 +284,8 @@ fn compose(notes: &[PromptNote], ids: &[usize], mutable: &[usize], max_w: f32, m
                 let row_w = INDENT + label_w + 10.0 + w;
                 c.push(CHOICE_H, row_w, Row::Choice { hit: CardHit::Choice(i, k), label, button: button.clone(), w, link });
             }
-        } else if let Some(label) = &n.action {
+        }
+        if let Some(label) = &n.action {
             let w = button_w(label);
             c.push(BTN_ROW_H, INDENT + w, Row::Button { hit: CardHit::Action(i), label: label.clone(), w });
         }
@@ -286,6 +301,14 @@ fn compose(notes: &[PromptNote], ids: &[usize], mutable: &[usize], max_w: f32, m
     }
     c.w = c.w.min(max_w);
     c
+}
+
+/// Nota del gruppo «Ortografia»: le sue `choices` sono le forme proposte, non file candidati.
+fn is_spelling(family: Family) -> bool {
+    matches!(
+        family,
+        Family::ParolaSconosciuta | Family::DoppieMaiuscole | Family::SpazioPunteggiatura | Family::Apostrofo
+    )
 }
 
 /// Accorcia dall'inizio: di un percorso contano la fine e la riga.
@@ -605,10 +628,10 @@ impl Card {
                 continue;
             }
             let (tx, tw) = (line.x + INDENT, (line.w - INDENT).max(0.0) + 8.0);
-            let button = |d: &mut Draw, label: &str| {
+            let button_style = |d: &mut Draw, label: &str, style: Style| {
                 if let Some((_, br)) = button_rect(row, line) {
                     let hov = hover.is_some_and(|(hx, hy)| body.contains(hx, hy) && br.contains(hx, hy));
-                    widgets::draw_button(d, t, br, label, Style::Normal, true, hov, false);
+                    widgets::draw_button(d, t, br, label, style, true, hov, false);
                 }
             };
             match row {
@@ -619,7 +642,11 @@ impl Card {
                     d.ui_text_as(text, tx, line.y, tw, LINE_H + 2.0, fg, size, true);
                 }
                 Row::Text(text) => d.ui_text_as(text, tx, line.y, tw, LINE_H + 2.0, hex(t.muted), size, false),
-                Row::Button { label, .. } => button(d, label),
+                Row::Button { label, .. } => button_style(d, label, Style::Normal),
+                Row::Suggestion { label, primary, .. } => {
+                    let style = if *primary { Style::Primary } else { Style::Normal };
+                    button_style(d, label, style);
+                }
                 Row::Choice { label, button: b, link, .. } => {
                     let ty = style::center_y(line.y, line.h, LINE_H);
                     let color = if link.is_some() { hex(t.accent) } else { fg };
@@ -631,7 +658,7 @@ impl Card {
                     {
                         d.fill(line.x + 2.0, line.y + 6.0, 3.0, line.h - 12.0, hex(t.accent));
                     }
-                    button(d, b);
+                    button_style(d, b, Style::Normal);
                 }
                 Row::Rule => d.fill(line.x, line.y + RULE_H / 2.0, line.w, 1.0, hex(tones.border)),
             }
@@ -1256,6 +1283,38 @@ mod tests {
         let v = ex.prompt_view_mut().unwrap();
         v.card.pointer(&v.note_words, 110.0, 105.0);
         assert!(ex.prompt_card_due(false));
+    }
+
+    #[test]
+    fn spelling_notes_show_proposed_forms_then_ignore_and_dictionary() {
+        let mut n = note("Parola sconosciuta", Some("Ignora"), &["questa", "gesta"]);
+        n.family = Family::ParolaSconosciuta;
+        n.secondary_action = Some("Aggiungi al dizionario".into());
+        let notes = [n];
+        let c = compose(&notes, &[0], &[], 400.0, &m);
+        let suggests: Vec<(&str, bool)> = c
+            .rows
+            .iter()
+            .filter_map(|(_, _, r)| match r {
+                Row::Suggestion { label, primary, .. } => Some((label.as_str(), *primary)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(suggests, [("questa", true), ("gesta", false)]);
+        let hits: Vec<CardHit> = c
+            .hits(Rect::new(0.0, 0.0, 400.0, c.h), 0.0)
+            .into_iter()
+            .map(|(h, _)| h)
+            .collect();
+        assert_eq!(
+            hits,
+            [
+                CardHit::Choice(0, 0),
+                CardHit::Choice(0, 1),
+                CardHit::Action(0),
+                CardHit::SecondaryAction(0)
+            ]
+        );
     }
 
     #[test]

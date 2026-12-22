@@ -287,14 +287,20 @@
   `- [ ]` (in un solo passo di annulla) ed è spento quando non resta niente da inserire; a ogni
   nuovo invio le note ignorate del prompt corrente tornano aperte, mentre il ricordo del workspace
   resta. Anche «Ripristina predefiniti» delle impostazioni del prompt dimentica le note ignorate.
-- Nel «Prima» le parole sconosciute sono segnate con l'onda dell'ortografia (attivo di default; si spegne con
-  `spell_check` o `prompt_spell_check` in `config.toml`) e la nota propone le forme vicine; sotto
-  il campo l'elenco ha «Ignora» (ricordato per workspace in `layout.json`) e «Aggiungi al
-  dizionario» (dizionario personale in `config.toml`, `spell_dictionary`, valido per tutti i
-  workspace). Le stesse note segnalano doppie maiuscole, spazio prima della punteggiatura e
-  apostrofo errato (spaziato o al posto dell'accento). I dizionari sono compatti: una parola rara
-  può essere segnalata. Codice in backtick e percorsi sono esenti; l'italiano o l'inglese segue la
-  lingua dell'interfaccia.
+- Nel «Prima» le parole sconosciute, le doppie maiuscole, lo spazio prima della punteggiatura e
+  l'apostrofo errato (spaziato o al posto dell'accento) sono segnati con l'onda dell'ortografia
+  (attivo di default; si spegne con `spell_check` o `prompt_spell_check` in `config.toml`). Nel
+  gruppo «Ortografia» ogni parola è una riga sola: la parola, la freccia, le forme proposte come
+  pulsanti (la prima in evidenza), «Ignora» e «Aggiungi al dizionario» (icona del dizionario,
+  `spell_dictionary` in `config.toml`, valido per tutti i workspace); «Ignora» si ricorda per
+  workspace in `layout.json`. Cliccare una forma la applica al «Prima» (annullabile con `Ctrl+Z`);
+  anche la scheda sulla parola mostra le stesse forme, «Ignora» e il dizionario. «Correggi tutte»,
+  nel titolo del gruppo, applica la prima forma proposta a ogni parola che ne ha una in un solo
+  passo di `Ctrl+Z`, lasciando le altre com'erano; senza una forma vicina restano solo «Ignora» e
+  il dizionario. La stessa parola ripetuta è una riga sola con il numero, e applicarne una forma
+  corregge tutte le sue occorrenze. I dizionari sono compatti: una parola rara può essere
+  segnalata. Codice in backtick e percorsi sono esenti; l'italiano o l'inglese segue la lingua
+  dell'interfaccia.
 - La nota «Sessione nuova», fra i consigli, compare quando i file a cui porta il prompt
   (riferimenti risolti, candidati di «Scegli», percorsi citati nell'incollato) non toccano quelli
   letti o modificati dalla sessione di destinazione e il contesto supera 100.000 token

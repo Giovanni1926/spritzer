@@ -128,7 +128,7 @@ impl Spell {
     /// dalle segnalazioni. `false` se la parola è vuota o è già conosciuta/ignorata.
     pub fn ignore(&mut self, word: &str, workspace: &mut WorkspaceSettings) -> bool {
         let w = normalize_key(word);
-        if w.is_empty() || self.is_in_base(&w) || self.custom.contains(&w) {
+        if w.is_empty() || (!has_anomaly(word) && (self.is_in_base(&w) || self.custom.contains(&w))) {
             return false;
         }
         let added = workspace.spell_ignored.insert(w.clone());
@@ -157,7 +157,7 @@ impl Spell {
         workspace: &mut WorkspaceSettings,
     ) -> bool {
         let w = normalize_key(word);
-        if w.is_empty() || self.is_in_base(&w) || self.custom.contains(&w) {
+        if w.is_empty() || (!has_anomaly(word) && (self.is_in_base(&w) || self.custom.contains(&w))) {
             return false;
         }
         self.custom.insert(w.clone());
@@ -288,6 +288,14 @@ impl Spell {
         let w_end = start + trail;
         let token = &raw[lead..trail];
         let lower = normalize_word(raw);
+        let lower_key = lower.trim_matches('\'');
+        if self.ignored.contains(&lower)
+            || self.ignored.contains(lower_key)
+            || self.custom.contains(&lower)
+            || self.custom.contains(lower_key)
+        {
+            return;
+        }
 
         // Doppie maiuscole in una parola mista (le parole tutte maiuscole sono acronimi).
         let letters: Vec<char> = token.chars().filter(|c| c.is_alphabetic()).collect();
@@ -304,7 +312,7 @@ impl Spell {
                 start: w_start,
                 end: w_end,
                 text: token.to_string(),
-                suggestions: Vec::new(),
+                suggestions: vec![fix_double_capital(token)],
             });
         }
 
@@ -404,12 +412,13 @@ impl Spell {
             if exempt_at(chars[idx - 1].0, exempt) {
                 continue;
             }
+            let space_start = chars[k].0;
             notes.push(Note {
                 kind: NoteKind::SpaceBeforePunctuation,
-                start: pos,
+                start: space_start,
                 end: pos + ch.len_utf8(),
                 text: ch.to_string(),
-                suggestions: Vec::new(),
+                suggestions: vec![ch.to_string()],
             });
         }
     }
@@ -442,12 +451,24 @@ impl Spell {
                 && chars[idx - 1].1.is_alphabetic()
                 && is_it_elided(&prefix_before_space(idx - 1));
             if before_space || after_space {
+                let mut from = idx;
+                let mut to = idx;
+                if before_space {
+                    while from > 0 && is_horizontal_space(chars[from - 1].1) {
+                        from -= 1;
+                    }
+                }
+                if after_space {
+                    while to + 1 < chars.len() && is_horizontal_space(chars[to + 1].1) {
+                        to += 1;
+                    }
+                }
                 notes.push(Note {
                     kind: NoteKind::Apostrophe,
-                    start: pos,
-                    end: pos + ch.len_utf8(),
+                    start: chars[from].0,
+                    end: chars[to].0 + chars[to].1.len_utf8(),
                     text: ch.to_string(),
-                    suggestions: Vec::new(),
+                    suggestions: vec![ch.to_string()],
                 });
             }
         }
@@ -494,6 +515,73 @@ fn is_apostrophe(c: char) -> bool {
 
 fn is_horizontal_space(c: char) -> bool {
     c == ' ' || c == '\t' || c == '\u{a0}'
+}
+
+/// Parola con doppie maiuscole in una parola mista o con apostrofo: anche se la forma
+/// normalizzata è nel dizionario base, si può ignorare o aggiungere al dizionario personale.
+fn has_anomaly(word: &str) -> bool {
+    let letters: Vec<char> = word.chars().filter(|c| c.is_alphabetic()).collect();
+    let mixed = letters.iter().any(|c| c.is_lowercase()) && letters.iter().any(|c| c.is_uppercase());
+    let double_cap = mixed && letters.windows(2).any(|w| w[0].is_uppercase() && w[1].is_uppercase());
+    double_cap || word.contains('\'') || word.contains('’')
+}
+
+/// Correzione delle doppie maiuscole in una parola mista: si tiene la maiuscola o minuscola
+/// della prima lettera, il resto va in minuscolo (`PARola` → `Parola`, `pARola` → `parola`).
+fn fix_double_capital(token: &str) -> String {
+    let mut out = String::with_capacity(token.len());
+    let mut first = true;
+    for c in token.chars() {
+        if c.is_alphabetic() {
+            if first {
+                if c.is_uppercase() {
+                    out.extend(c.to_uppercase());
+                } else {
+                    out.extend(c.to_lowercase());
+                }
+                first = false;
+            } else {
+                out.extend(c.to_lowercase());
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Applica più sostituzioni al testo in un solo passo, dall'ultima alla prima perché gli
+/// intervalli originali restino validi (anche con UTF-8). Scarta intervalli non validi o
+/// sovrapposti e i rimpiazzi identici al testo; `None` se non cambia nulla.
+pub fn apply_edits(text: &str, mut edits: Vec<(Range<usize>, String)>) -> Option<String> {
+    edits.retain(|(r, _)| {
+        r.start < r.end
+            && r.end <= text.len()
+            && text.is_char_boundary(r.start)
+            && text.is_char_boundary(r.end)
+    });
+    edits.sort_by(|a, b| b.0.start.cmp(&a.0.start).then_with(|| b.0.end.cmp(&a.0.end)));
+    let mut out = text.to_string();
+    let mut floor = usize::MAX;
+    let mut changed = false;
+    for (range, replacement) in edits {
+        if range.end > floor || text.get(range.clone()) == Some(replacement.as_str()) {
+            continue;
+        }
+        out.replace_range(range.clone(), &replacement);
+        floor = range.start;
+        changed = true;
+    }
+    changed.then_some(out)
+}
+
+/// Applica la prima proposta a ogni segnalazione che ne ha una, in un solo passo di testo.
+pub fn apply_first_suggestions(text: &str, notes: &[Note]) -> Option<String> {
+    let edits = notes
+        .iter()
+        .filter_map(|n| n.suggestions.first().map(|s| (n.range(), s.clone())))
+        .collect();
+    apply_edits(text, edits)
 }
 
 /// Prefissi elisi italiani che si attaccano con l'apostrofo (`l'acqua`, `dell'utente`).
@@ -821,6 +909,8 @@ mod tests {
         assert_eq!(kinds(&notes), vec![NoteKind::DoubleCapital, NoteKind::DoubleCapital]);
         assert_eq!(notes[0].text, "PARola");
         assert_eq!(notes[1].text, "pARola");
+        assert_eq!(notes[0].suggestions, vec!["Parola".to_string()]);
+        assert_eq!(notes[1].suggestions, vec!["parola".to_string()]);
         // Acronimi tutti maiuscoli e camelCase normale non sono doppie maiuscole.
         assert!(!it().check("URL API Ciao Mondo").iter().any(|n| n.kind == NoteKind::DoubleCapital));
         assert!(!en().check("OpenCode YouTube WIFI").iter().any(|n| n.kind == NoteKind::DoubleCapital));
@@ -998,5 +1088,74 @@ mod tests {
             text: "perche'".to_string(),
             suggestions: vec!["perché".to_string()],
         }]);
+    }
+
+    #[test]
+    fn every_spelling_kind_offers_a_correction_and_all_apply_together() {
+        let text = "Città: caza e perche' PARola l' acqua , fine";
+        let notes = it().check(text);
+        for kind in [
+            NoteKind::UnknownWord,
+            NoteKind::DoubleCapital,
+            NoteKind::SpaceBeforePunctuation,
+            NoteKind::Apostrophe,
+        ] {
+            assert!(notes.iter().any(|n| n.kind == kind), "manca {kind:?}: {notes:?}");
+        }
+        assert!(notes.iter().all(|n| !n.suggestions.is_empty()), "{notes:?}");
+        // Gli intervalli delle correzioni restano sui confini UTF-8 e includono gli spazi tolti.
+        for n in &notes {
+            assert!(text.is_char_boundary(n.start) && text.is_char_boundary(n.end), "{n:?}");
+        }
+        let fixed = apply_first_suggestions(text, &notes).expect("correzioni");
+        assert_eq!(fixed, "Città: casa e perché Parola l'acqua, fine");
+    }
+
+    #[test]
+    fn repeated_words_and_utf8_offsets_are_all_corrected_in_one_pass() {
+        let text = "è caza, caza";
+        let notes = it().check(text);
+        let caza: Vec<_> = notes.iter().filter(|n| n.text == "caza").collect();
+        assert_eq!(caza.len(), 2, "{notes:?}");
+        for n in &caza {
+            assert_eq!(&text[n.range()], "caza");
+            assert_eq!(n.suggestions.first().map(String::as_str), Some("casa"));
+        }
+        let fixed = apply_first_suggestions(text, &notes).unwrap();
+        assert_eq!(fixed, "è casa, casa");
+    }
+
+    #[test]
+    fn backticks_and_paths_stay_intact_while_text_around_is_corrected() {
+        let text = "`caza , perche'` e src/entity/caza.rs, Cargo.toml, caza";
+        let notes = it().check(text);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert_eq!(notes[0].text, "caza");
+        let fixed = apply_first_suggestions(text, &notes).unwrap();
+        assert_eq!(fixed, "`caza , perche'` e src/entity/caza.rs, Cargo.toml, casa");
+    }
+
+    #[test]
+    fn english_words_are_corrected_and_words_without_suggestions_stay() {
+        let notes = en().check("helo wrod");
+        assert_eq!(notes.len(), 2);
+        assert_eq!(apply_first_suggestions("helo wrod", &notes).as_deref(), Some("hello word"));
+        let notes = en().check("qqqqqq");
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].suggestions.is_empty(), "{:?}", notes[0].suggestions);
+        assert_eq!(apply_first_suggestions("qqqqqq", &notes), None);
+    }
+
+    #[test]
+    fn overlapping_or_invalid_edits_are_skipped() {
+        let text = "abc";
+        assert_eq!(
+            apply_edits(text, vec![(0..2, "X".into()), (1..3, "Y".into())]),
+            Some("abY".into()),
+            "l'intervallo che si sovrappone a quello già applicato si salta"
+        );
+        assert_eq!(apply_edits(text, vec![(0..9, "X".into())]), None);
+        assert_eq!(apply_edits(text, vec![(0..1, "a".into())]), None);
+        assert_eq!(apply_edits("è abc", vec![(0..2, "e".into()), (3..4, "d".into())]), Some("e dbc".into()));
     }
 }
