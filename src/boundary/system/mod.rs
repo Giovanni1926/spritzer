@@ -12,6 +12,7 @@ pub mod integrations;
 pub mod md_assets;
 pub mod persist;
 pub mod programs;
+pub mod prompt_history;
 pub mod session_facts;
 pub mod session_groups;
 pub mod sessions;

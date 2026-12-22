@@ -1,8 +1,8 @@
-//! Percorsi citati nel prompt che non esistono più: nome nuovo o commit di cancellazione.
+//! Percorsi citati nel prompt che non esistono pi├╣: nome nuovo o commit di cancellazione.
 //!
-//! La parte git sta nel Boundary (`src/boundary/system/git.rs`): [`HistoryEntry`] è la voce
-//! che arriva dalla cronologia, dalla più recente. Qui si cerca il percorso sparito e si
-//! compone la nota; senza voci (o senza git) non c'è nota e resta quella di file non trovato.
+//! La parte git sta nel Boundary (`src/boundary/system/git.rs`): [`HistoryEntry`] ├¿ la voce
+//! che arriva dalla cronologia, dalla pi├╣ recente. Qui si cerca il percorso sparito e si
+//! compone la nota; senza voci (o senza git) non c'├¿ nota e resta quella di file non trovato.
 
 use crate::entity::i18n;
 
@@ -17,7 +17,7 @@ pub struct HistoryEntry {
     pub commit: String,
 }
 
-/// Destino di un percorso che non esiste più.
+/// Destino di un percorso che non esiste pi├╣.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fate {
     /// Rinominato in `to` nel commit `commit`.
@@ -31,10 +31,10 @@ impl Fate {
     pub fn note(&self, from: &str) -> String {
         match self {
             Fate::Renamed { to, commit } => {
-                i18n::fill("«{}» non esiste più: rinominato in «{}» nel commit {}.", &[from, to, commit])
+                i18n::fill("┬½{}┬╗ non esiste pi├╣: rinominato in ┬½{}┬╗ nel commit {}.", &[from, to, commit])
             }
             Fate::Deleted { commit } => {
-                i18n::fill("«{}» non esiste più: cancellato nel commit {}.", &[from, commit])
+                i18n::fill("┬½{}┬╗ non esiste pi├╣: cancellato nel commit {}.", &[from, commit])
             }
         }
     }
@@ -47,7 +47,7 @@ fn norm(p: &str) -> String {
     p.trim_end_matches('/').to_lowercase()
 }
 
-/// Destino del percorso `path` fra le voci della cronologia (dalla più recente).
+/// Destino del percorso `path` fra le voci della cronologia (dalla pi├╣ recente).
 /// La prima voce che lo nomina come percorso di partenza vince.
 pub fn fate_of(path: &str, entries: &[HistoryEntry]) -> Option<Fate> {
     let want = norm(path);
@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn paths_are_compared_normalized_and_newest_wins() {
-        // Lo stesso nome può essere stato rinominato, ricreato e rinominato di nuovo.
+        // Lo stesso nome pu├▓ essere stato rinominato, ricreato e rinominato di nuovo.
         let entries = [
             renamed("src/a.rs", "src/c.rs", "2222222"),
             renamed("src/a.rs", "src/b.rs", "1111111"),
@@ -125,5 +125,701 @@ mod tests {
         assert_eq!(fate_of("SRC/x.txt", &entries), Some(Fate::Deleted { commit: "3333333".into() }));
         let note = note("src\\X.TXT", &entries).unwrap();
         assert!(note.contains("src/X.TXT") && note.contains("3333333"), "{note}");
+    }
+}
+
+// ---- Storico dei prompt (#170) ----
+//
+// Il testo dei prompt non si salva: su disco vanno solo le impronte (e i riferimenti per
+// rileggere il transcript quando una nota deve mostrare un passaggio). I lettori dei transcript
+// stanno nel boundary (`src/boundary/system/prompt_history.rs`); qui restano le regole:
+// normalizzazione delle parole, winnowing, passaggi ripetuti in almeno tre prompt, rapporti
+// caratteri/token per modello, co-occorrenze parole/file e correzioni.
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+/// Parole (token) di una finestra di winnowing.
+pub const WINNOW_K: usize = 5;
+/// Finestre consecutive fra cui si sceglie l'impronta minima.
+pub const WINNOW_W: usize = 4;
+/// Numero minimo di prompt distinti perch├® un passaggio diventi una nota.
+pub const MIN_REPEAT_PROMPTS: usize = 3;
+/// Soglia minima di casi di correzione/interruzione per usare le etichette.
+pub const MIN_CORRECTION_CASES: usize = 30;
+/// Numero minimo di prompt in cui una coppia parola/file compare.
+pub const MIN_COOCCURRENCE: usize = 2;
+
+/// Etichetta di un prompt ricavata dal prompt successivo o dall'interruzione.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CorrectionLabel {
+    #[default]
+    None,
+    Correction,
+    Interruption,
+}
+
+/// Un prompt scritto a mano come lo vede lo storico.
+///
+/// `text` non viene mai serializzato: si rilegge dal transcript quando una nota lo mostra.
+/// Se il transcript ├¿ stato cancellato `text` resta `None` ma le impronte bastano ancora a
+/// riconoscere il passaggio ripetuto.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PromptRecord {
+    #[serde(default)]
+    pub workspace: String,
+    pub session: String,
+    pub agent: String,
+    pub transcript: String,
+    pub line: u32,
+    pub first: bool,
+    pub chars: u32,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub fingerprints: Vec<u64>,
+    #[serde(default)]
+    pub label: CorrectionLabel,
+    #[serde(skip)]
+    pub text: Option<String>,
+}
+
+/// Impronta selezionata dal winnowing con l'intervallo di byte nel testo originale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Winnowed {
+    pub hash: u64,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Un passaggio che compare in almeno tre prompt.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RepeatedPassage {
+    /// Numero di prompt distinti che lo contengono.
+    pub prompts: usize,
+    /// Sessioni dei prompt che lo contengono.
+    pub sessions: Vec<String>,
+    /// Sessioni di cui il transcript non ├¿ pi├╣ disponibile (testo non mostrato).
+    pub missing_sessions: Vec<String>,
+    /// Testo letto dal transcript, se almeno uno dei transcript lo contiene ancora.
+    pub text: Option<String>,
+    /// Impronte del passaggio.
+    pub hashes: Vec<u64>,
+}
+
+/// Un campione caratteri/token attribuito a un modello.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TokenSample {
+    pub model: String,
+    pub chars: u64,
+    pub tokens: u64,
+}
+
+/// Rapporto caratteri/token aggregato per modello.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelRatio {
+    pub model: String,
+    pub samples: usize,
+    pub chars: u64,
+    pub tokens: u64,
+    pub chars_per_token: f64,
+}
+
+/// Una coppia parola/file che compare insieme in pi├╣ prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cooccurrence {
+    pub word: String,
+    pub file: String,
+    pub prompts: usize,
+}
+
+/// Conteggio delle correzioni e delle interruzioni etichettate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CorrectionStats {
+    pub total: usize,
+    pub corrections: usize,
+    pub interruptions: usize,
+}
+
+/// Tutto quello che lo storico pu├▓ dire sui prompt di un workspace.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HistoryReport {
+    pub total_prompts: usize,
+    pub first_prompts: usize,
+    pub repeated: Vec<RepeatedPassage>,
+    pub ratios: Vec<ModelRatio>,
+    pub cooccurrences: Vec<Cooccurrence>,
+    pub corrections: CorrectionStats,
+    /// true solo oltre la soglia di casi: sotto non si fanno previsioni.
+    pub corrections_enabled: bool,
+}
+
+/// Parole minuscole con inizio e fine in byte nel testo originale.
+fn tokenize(text: &str) -> Vec<(usize, usize, String)> {
+    let mut out = Vec::new();
+    let mut start = None;
+    let mut buf = String::new();
+    for (i, ch) in text.char_indices() {
+        if ch.is_alphanumeric() || ch == '_' {
+            if start.is_none() {
+                start = Some(i);
+            }
+            for lc in ch.to_lowercase() {
+                buf.push(lc);
+            }
+        } else if let Some(s) = start.take() {
+            out.push((s, i, std::mem::take(&mut buf)));
+        }
+    }
+    if let Some(s) = start {
+        out.push((s, text.len(), buf));
+    }
+    out
+}
+
+fn hash_tokens(seq: &[(usize, usize, String)]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for (n, (_, _, word)) in seq.iter().enumerate() {
+        if n > 0 {
+            h ^= 0x1f;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        for b in word.bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    h
+}
+
+/// Winnowing sulle parole normalizzate (minuscole, senza punteggiatura ripetuta).
+/// Restituisce le impronte in ordine di testo con l'intervallo di byte originale.
+pub fn winnow(text: &str) -> Vec<Winnowed> {
+    let tokens = tokenize(text);
+    if tokens.len() < WINNOW_K {
+        return Vec::new();
+    }
+    let hashes: Vec<u64> = (0..=tokens.len() - WINNOW_K)
+        .map(|i| hash_tokens(&tokens[i..i + WINNOW_K]))
+        .collect();
+    let m = hashes.len();
+    let w = WINNOW_W.min(m);
+    let mut out: Vec<Winnowed> = Vec::new();
+    for window_start in 0..=m - w {
+        let mut best = window_start;
+        for j in window_start..window_start + w {
+            if hashes[j] <= hashes[best] {
+                best = j;
+            }
+        }
+        let hash = hashes[best];
+        if out.last().is_none_or(|x| x.hash != hash) {
+            out.push(Winnowed { hash, start: tokens[best].0, end: tokens[best + WINNOW_K - 1].1 });
+        }
+    }
+    out
+}
+
+/// Impronte ordinate e senza duplicati, da salvare su disco.
+pub fn fingerprints(text: &str) -> Vec<u64> {
+    let set: BTreeSet<u64> = winnow(text).into_iter().map(|w| w.hash).collect();
+    set.into_iter().collect()
+}
+
+/// Passaggi ripetuti in almeno [`MIN_REPEAT_PROMPTS`] prompt distinti.
+///
+/// Il testo viene preso dai record che lo hanno ancora; le sessioni con `text == None`
+/// finiscono in `missing_sessions` e restano comunque contate grazie alle impronte.
+pub fn repeated_passages(records: &[PromptRecord]) -> Vec<RepeatedPassage> {
+    let mut by_hash: HashMap<u64, BTreeSet<usize>> = HashMap::new();
+    for (i, r) in records.iter().enumerate() {
+        let mut seen = HashSet::new();
+        for &h in &r.fingerprints {
+            if seen.insert(h) {
+                by_hash.entry(h).or_default().insert(i);
+            }
+        }
+    }
+    let hot = |h: u64| by_hash.get(&h).is_some_and(|s| s.len() >= MIN_REPEAT_PROMPTS);
+    let mut order: Vec<(u64, usize)> = by_hash
+        .iter()
+        .filter(|(_, s)| s.len() >= MIN_REPEAT_PROMPTS)
+        .map(|(&h, s)| (h, s.len()))
+        .collect();
+    order.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+
+    let mut covered: HashSet<u64> = HashSet::new();
+    let mut out = Vec::new();
+    for (h, _) in order {
+        if covered.contains(&h) {
+            continue;
+        }
+        let participants: Vec<usize> = by_hash[&h].iter().copied().collect();
+        let mut text: Option<String> = None;
+        let mut run_hashes = vec![h];
+        for &i in &participants {
+            let Some(t) = records[i].text.as_deref() else { continue };
+            let w = winnow(t);
+            let Some(pos) = w.iter().position(|x| x.hash == h) else { continue };
+            let mut a = pos;
+            while a > 0 && hot(w[a - 1].hash) {
+                a -= 1;
+            }
+            let mut b = pos;
+            while b + 1 < w.len() && hot(w[b + 1].hash) {
+                b += 1;
+            }
+            run_hashes = w[a..=b].iter().map(|x| x.hash).collect();
+            text = Some(t[w[a].start..w[b].end].trim().to_string());
+            break;
+        }
+        covered.insert(h);
+        for rh in &run_hashes {
+            if hot(*rh) {
+                covered.insert(*rh);
+            }
+        }
+        let mut sessions = BTreeSet::new();
+        let mut missing = BTreeSet::new();
+        for &i in &participants {
+            let r = &records[i];
+            sessions.insert(r.session.clone());
+            if r.text.is_none() {
+                missing.insert(r.session.clone());
+            }
+        }
+        out.push(RepeatedPassage {
+            prompts: participants.len(),
+            sessions: sessions.into_iter().collect(),
+            missing_sessions: missing.into_iter().collect(),
+            text,
+            hashes: run_hashes,
+        });
+    }
+    out.sort_by(|a, b| b.prompts.cmp(&a.prompts).then(a.sessions.cmp(&b.sessions)));
+    out
+}
+
+/// Etichetta il prompt precedente guardando il prompt successivo o l'interruzione.
+pub fn label_previous(next_prompt: Option<&str>, interrupted: bool) -> CorrectionLabel {
+    if interrupted {
+        return CorrectionLabel::Interruption;
+    }
+    if next_prompt.is_some_and(is_correction) {
+        return CorrectionLabel::Correction;
+    }
+    CorrectionLabel::None
+}
+
+/// Riconosce l'inizio di un prompt di correzione (italiano e inglese).
+pub fn is_correction(text: &str) -> bool {
+    let lower = text.trim_start().to_lowercase();
+    let t = lower.trim_start_matches(|c: char| !c.is_alphanumeric());
+    if t.is_empty() {
+        return false;
+    }
+    if matches!(
+        t.trim_end_matches(['!', '?', '.', ',']),
+        "no" | "basta" | "stop" | "wait" | "annulla" | "fermati" | "wrong" | "actually" | "undo" | "cancel"
+    ) {
+        return true;
+    }
+    const PREFIXES: &[&str] = &[
+        "no ",
+        "no,",
+        "no.",
+        "no\n",
+        "non ",
+        "non ├¿",
+        "non va",
+        "non funziona",
+        "non mi",
+        "non ho detto",
+        "non intendevo",
+        "invece",
+        "correggi",
+        "corregga",
+        "sbagliato",
+        "hai sbagliato",
+        "intendevo",
+        "rifai",
+        "ritenta",
+        "aspetta",
+        "ti ho detto",
+        "fix ",
+        "fix:",
+        "wrong ",
+        "actually ",
+        "i meant",
+        "try again",
+        "undo ",
+    ];
+    PREFIXES.iter().any(|p| t.starts_with(p))
+}
+
+/// Un prompt interrotto dall'utente nel transcript.
+pub fn is_interruption(text: &str) -> bool {
+    let t = text.trim().to_lowercase();
+    t.starts_with("[request interrupted by user") || t.contains("request interrupted by user")
+}
+
+/// Conteggio delle etichette presenti nei record.
+pub fn correction_stats(records: &[PromptRecord]) -> CorrectionStats {
+    let mut s = CorrectionStats { total: records.len(), ..Default::default() };
+    for r in records {
+        match r.label {
+            CorrectionLabel::Correction => s.corrections += 1,
+            CorrectionLabel::Interruption => s.interruptions += 1,
+            CorrectionLabel::None => {}
+        }
+    }
+    s
+}
+
+/// Le correzioni si usano solo oltre la soglia di casi (almeno `threshold`).
+pub fn corrections_usable(stats: &CorrectionStats, threshold: usize) -> bool {
+    stats.corrections + stats.interruptions >= threshold
+}
+
+/// Aggrega i campioni caratteri/token per modello.
+pub fn model_ratios(samples: &[TokenSample]) -> Vec<ModelRatio> {
+    let mut agg: BTreeMap<String, (usize, u64, u64)> = BTreeMap::new();
+    for s in samples {
+        if s.tokens == 0 || s.chars == 0 || s.model.is_empty() {
+            continue;
+        }
+        let e = agg.entry(s.model.clone()).or_insert((0, 0, 0));
+        e.0 += 1;
+        e.1 += s.chars;
+        e.2 += s.tokens;
+    }
+    agg.into_iter()
+        .map(|(model, (n, chars, tokens))| ModelRatio {
+            model,
+            samples: n,
+            chars,
+            tokens,
+            chars_per_token: chars as f64 / tokens as f64,
+        })
+        .collect()
+}
+
+const STOPWORDS: &[&str] = &[
+    "che", "con", "del", "della", "delle", "dei", "degli", "dello", "per", "tra", "fra", "sul",
+    "sulla", "sulle", "sui", "sugli", "nel", "nella", "nelle", "nei", "negli", "nello", "gli",
+    "una", "uno", "un'", "sono", "come", "anche", "questo", "questa", "questi", "queste", "quello",
+    "quella", "quelli", "quelle", "tutto", "tutti", "tutte", "dopo", "prima", "senza", "molto",
+    "poco", "pi├╣", "meno", "gi├á", "ancora", "quando", "dove", "cosa", "chi", "cui", "non", "ma",
+    "poi", "cos├¼", "essere", "avere", "fare", "dire", "andare", "vedere", "the", "and", "for",
+    "with", "that", "this", "these", "those", "from", "into", "your", "you", "are", "was", "were",
+    "have", "has", "had", "not", "but", "can", "will", "all", "any", "one", "two", "use", "using",
+    "please", "make", "sure",
+];
+
+/// Parole significative di un prompt (minuscole, lunghe almeno 3, senza parole comuni).
+pub fn meaningful_words(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for (_, _, w) in tokenize(text) {
+        if w.chars().count() < 3 || STOPWORDS.contains(&w.as_str()) || w.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        if seen.insert(w.clone()) {
+            out.push(w);
+        }
+    }
+    out
+}
+
+/// Coppie parola/file che compaiono insieme in almeno [`MIN_COOCCURRENCE`] prompt.
+pub fn cooccurrences(records: &[PromptRecord]) -> Vec<Cooccurrence> {
+    let mut counts: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for r in records {
+        let Some(text) = r.text.as_deref() else { continue };
+        let words = meaningful_words(text);
+        if words.is_empty() || r.files.is_empty() {
+            continue;
+        }
+        let files: BTreeSet<&str> = r.files.iter().map(|s| s.as_str()).collect();
+        for w in words {
+            for f in &files {
+                *counts.entry((w.clone(), (*f).to_string())).or_insert(0) += 1;
+            }
+        }
+    }
+    let mut out: Vec<Cooccurrence> = counts
+        .into_iter()
+        .filter(|(_, n)| *n >= MIN_COOCCURRENCE)
+        .map(|((word, file), prompts)| Cooccurrence { word, file, prompts })
+        .collect();
+    out.sort_by(|a, b| b.prompts.cmp(&a.prompts).then(a.word.cmp(&b.word)).then(a.file.cmp(&b.file)));
+    out
+}
+
+/// Percorsi di file citati nel testo di un prompt.
+///
+/// Riconosce i percorsi con separatore (`src/entity/prompt/history.rs`, `docs\kb\README.md`) e i
+/// nomi di file con estensione alfabetica (`CLAUDE.md`, `config.toml`). Ignora URL e numeri
+/// decimali; i separatori `\` diventano `/` e i doppioni si tolgono.
+pub fn file_mentions(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for raw in text.split(|c: char| {
+        c.is_whitespace()
+            || matches!(c, '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | ',' | ';')
+    }) {
+        let w = raw.trim_matches(|c: char| matches!(c, ':' | '!' | '?' | '.' | ','));
+        if w.len() < 3 || w.len() > 300 {
+            continue;
+        }
+        if w.starts_with("http://") || w.starts_with("https://") {
+            continue;
+        }
+        let norm = w.replace('\\', "/");
+        let norm = match norm.split_once(':') {
+            Some((head, rest)) if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) => {
+                head.to_string()
+            }
+            _ => norm,
+        };
+        let has_sep = norm.contains('/');
+        let file = norm.rsplit('/').next().unwrap_or("");
+        let has_ext = file.rsplit_once('.').is_some_and(|(stem, ext)| {
+            stem.chars().count() >= 2
+                && (1..=6).contains(&ext.len())
+                && ext.chars().all(|c| c.is_ascii_alphabetic())
+        });
+        if !has_sep && !has_ext {
+            continue;
+        }
+        if has_sep && norm.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        if seen.insert(norm.clone()) {
+            out.push(norm);
+        }
+    }
+    out
+}
+
+/// Costruisce il riepilogo dello storico dai record e dai campioni.
+pub fn report(records: &[PromptRecord], samples: &[TokenSample]) -> HistoryReport {
+    let corrections = correction_stats(records);
+    HistoryReport {
+        total_prompts: records.len(),
+        first_prompts: records.iter().filter(|r| r.first).count(),
+        repeated: repeated_passages(records),
+        ratios: model_ratios(samples),
+        cooccurrences: cooccurrences(records),
+        corrections,
+        corrections_enabled: corrections_usable(&corrections, MIN_CORRECTION_CASES),
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    fn rec(session: &str, text: Option<&str>, files: &[&str]) -> PromptRecord {
+        let fingerprints = text.map(fingerprints).unwrap_or_default();
+        PromptRecord {
+            workspace: "ws".into(),
+            session: session.into(),
+            agent: "claude".into(),
+            transcript: format!("{session}.jsonl"),
+            line: 0,
+            first: false,
+            chars: text.map(|t| t.chars().count() as u32).unwrap_or(0),
+            model: String::new(),
+            files: files.iter().map(|s| (*s).to_string()).collect(),
+            fingerprints,
+            label: CorrectionLabel::None,
+            text: text.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn winnow_ignores_case_spacing_and_punctuation() {
+        let a = fingerprints("Rispondi in italiano, e prima di finire esegui cargo test.");
+        let b = fingerprints("rispondi   in ITALIANO e prima di finire esegui cargo test");
+        assert!(!a.is_empty());
+        assert_eq!(a, b);
+        let c = fingerprints("rispondi in italiano e alla fine esegui cargo test");
+        assert_ne!(a, c);
+    }
+
+    #[test]
+    fn short_prompt_has_no_fingerprints() {
+        assert!(fingerprints("ciao").is_empty());
+        assert!(winnow("due parole").is_empty());
+    }
+
+    #[test]
+    fn repeated_passage_in_three_prompts() {
+        let phrase = "rispondi in italiano e prima di finire esegui cargo test";
+        let prompts = [
+            rec("s1", Some(&format!("ciao, {phrase} please")), &[]),
+            rec("s2", Some(&format!("altra cosa: {phrase}")), &[]),
+            rec("s3", Some(&format!("{phrase}!")), &[]),
+        ];
+        let r = repeated_passages(&prompts);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].prompts, 3);
+        assert_eq!(r[0].sessions, vec!["s1", "s2", "s3"]);
+        assert!(r[0].missing_sessions.is_empty());
+        let text = r[0].text.as_deref().unwrap();
+        assert!(text.contains("rispondi in italiano"));
+        assert!(text.contains("cargo test"));
+    }
+
+    #[test]
+    fn repeated_passage_needs_three_prompts() {
+        let phrase = "rispondi in italiano e prima di finire esegui cargo test";
+        let prompts = [
+            rec("s1", Some(&format!("uno {phrase}")), &[]),
+            rec("s2", Some(&format!("due {phrase}")), &[]),
+        ];
+        assert!(repeated_passages(&prompts).is_empty());
+    }
+
+    #[test]
+    fn deleted_transcript_keeps_fingerprint_and_reports_missing_session() {
+        let phrase = "rispondi in italiano e prima di finire esegui cargo test";
+        let mut prompts = vec![
+            rec("s1", Some(&format!("uno {phrase}")), &[]),
+            rec("s2", Some(&format!("due {phrase}")), &[]),
+            rec("s3", Some(&format!("tre {phrase}")), &[]),
+        ];
+        prompts[0].text = None;
+        let r = repeated_passages(&prompts);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].prompts, 3);
+        assert_eq!(r[0].missing_sessions, vec!["s1"]);
+        assert!(r[0].text.as_deref().unwrap().contains("cargo test"));
+    }
+
+    #[test]
+    fn all_transcripts_deleted_still_reports_passage_without_text() {
+        let phrase = "rispondi in italiano e prima di finire esegui cargo test";
+        let mut prompts = vec![
+            rec("s1", Some(&format!("uno {phrase}")), &[]),
+            rec("s2", Some(&format!("due {phrase}")), &[]),
+            rec("s3", Some(&format!("tre {phrase}")), &[]),
+        ];
+        for p in &mut prompts {
+            p.text = None;
+        }
+        let r = repeated_passages(&prompts);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].text, None);
+        assert_eq!(r[0].missing_sessions.len(), 3);
+    }
+
+    #[test]
+    fn record_serialization_never_contains_prompt_text() {
+        let phrase = "rispondi in italiano e prima di finire esegui cargo test";
+        let r = rec("s1", Some(phrase), &[]);
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(!json.contains("italiano"));
+        assert!(!json.contains("cargo"));
+        let back: PromptRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.fingerprints, r.fingerprints);
+        assert_eq!(back.text, None);
+    }
+
+    #[test]
+    fn corrections_labeled_from_next_prompt_or_interruption() {
+        assert_eq!(label_previous(Some("no, correggi il test"), false), CorrectionLabel::Correction);
+        assert_eq!(label_previous(Some("invece usa il modulo nuovo"), false), CorrectionLabel::Correction);
+        assert_eq!(label_previous(Some("fix the import"), false), CorrectionLabel::Correction);
+        assert_eq!(label_previous(Some("aggiungi un test"), false), CorrectionLabel::None);
+        assert_eq!(label_previous(Some("aggiungi un test"), true), CorrectionLabel::Interruption);
+        assert!(is_interruption("[Request interrupted by user]"));
+        assert!(is_interruption("[Request interrupted by user for tool use]"));
+    }
+
+    #[test]
+    fn corrections_used_only_above_threshold() {
+        let mut records = Vec::new();
+        for i in 0..7 {
+            let mut r = rec(&format!("s{i}"), Some("prompt con abbastanza parole per contare"), &[]);
+            r.label = CorrectionLabel::Correction;
+            records.push(r);
+        }
+        for i in 0..9 {
+            let mut r = rec(&format!("t{i}"), Some("altro prompt con abbastanza parole"), &[]);
+            r.label = CorrectionLabel::Interruption;
+            records.push(r);
+        }
+        let stats = correction_stats(&records);
+        assert_eq!((stats.corrections, stats.interruptions), (7, 9));
+        assert!(!corrections_usable(&stats, MIN_CORRECTION_CASES));
+        let mut extra = records.clone();
+        for i in 0..20 {
+            let mut r = rec(&format!("u{i}"), Some("prompt con abbastanza parole"), &[]);
+            r.label = CorrectionLabel::Correction;
+            extra.push(r);
+        }
+        assert!(corrections_usable(&correction_stats(&extra), MIN_CORRECTION_CASES));
+    }
+
+    #[test]
+    fn char_token_ratios_per_model() {
+        let samples = vec![
+            TokenSample { model: "a".into(), chars: 210, tokens: 100 },
+            TokenSample { model: "a".into(), chars: 190, tokens: 100 },
+            TokenSample { model: "b".into(), chars: 300, tokens: 100 },
+            TokenSample { model: "a".into(), chars: 50, tokens: 0 },
+        ];
+        let ratios = model_ratios(&samples);
+        assert_eq!(ratios.len(), 2);
+        assert_eq!(ratios[0].model, "a");
+        assert_eq!((ratios[0].samples, ratios[0].chars, ratios[0].tokens), (2, 400, 200));
+        assert!((ratios[0].chars_per_token - 2.0).abs() < 1e-9);
+        assert!((ratios[1].chars_per_token - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn cooccurrences_between_words_and_files() {
+        let records = vec![
+            rec("s1", Some("sistema il pannello del consumo"), &["src/usage.rs"]),
+            rec("s2", Some("il pannello consumo non si aggiorna"), &["src/usage.rs", "src/ui.rs"]),
+            rec("s3", Some("pannello una volta sola"), &["src/other.rs"]),
+        ];
+        let co = cooccurrences(&records);
+        assert!(co.iter().any(|c| c.word == "pannello" && c.file == "src/usage.rs" && c.prompts == 2));
+        assert!(co.iter().any(|c| c.word == "pannello" && c.file == "src/ui.rs" && c.prompts == 2));
+        assert!(!co.iter().any(|c| c.file == "src/other.rs"));
+    }
+
+    #[test]
+    fn file_mentions_extracts_paths_and_filenames() {
+        let text = "Apri `src/entity/prompt/history.rs`, guarda CLAUDE.md e docs\\kb\\README.md.\n\
+                    Non contano https://example.com/a/b.rs, e.g. e i decimali 3.14; \
+                    due volte src/entity/prompt/history.rs.";
+        let files = file_mentions(text);
+        assert_eq!(
+            files,
+            vec![
+                "src/entity/prompt/history.rs".to_string(),
+                "CLAUDE.md".to_string(),
+                "docs/kb/README.md".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn report_counts_first_prompts_and_repetitions() {
+        let phrase = "rispondi in italiano e prima di finire esegui cargo test";
+        let mut a = rec("s1", Some(&format!("uno {phrase}")), &[]);
+        a.first = true;
+        let b = rec("s2", Some(&format!("due {phrase}")), &[]);
+        let c = rec("s3", Some(&format!("tre {phrase}")), &[]);
+        let r = report(&[a, b, c], &[]);
+        assert_eq!((r.total_prompts, r.first_prompts), (3, 1));
+        assert_eq!(r.repeated.len(), 1);
+        assert!(!r.corrections_enabled);
     }
 }
