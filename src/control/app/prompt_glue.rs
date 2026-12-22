@@ -7,7 +7,8 @@
 //! dal lint (#148) con «Applica» per le correzioni meccaniche (#189). Riferimenti risolti in
 //! `prompt_refs_glue.rs`, bozza in `prompt_draft_glue.rs`, costo e limiti in `prompt_cost_glue.rs`,
 //! suggerimento di una sessione nuova in `prompt_session_glue.rs`, note dallo storico dei prompt in
-//! `prompt_history_glue.rs`, variabili `{{…}}` in `prompt_vars_glue.rs`.
+//! `prompt_history_glue.rs`, variabili `{{…}}` in `prompt_vars_glue.rs`, file citati non salvati in
+//! `prompt_unsaved_glue.rs`.
 
 use super::copy_provenance;
 use super::prompt_cost_glue::CostState;
@@ -17,6 +18,7 @@ use super::prompt_preview_glue::PreviewCache;
 use super::prompt_refs_glue::{Found, RefAction, RefsState};
 use super::prompt_secrets_glue::mask_notes;
 use super::prompt_session_glue::SessionNoteState;
+use super::prompt_unsaved_glue::UnsavedState;
 use super::prompt_vars_glue::{self, PromptValues, PromptVarsState};
 use super::{App, MenuCtx};
 use crate::boundary::system::{index, session_facts};
@@ -76,6 +78,7 @@ pub(super) struct PromptState {
     /// Testo che c'era quando si è collegato il file, tenuto in memoria per «Chiudi file».
     pub(super) before_file: Option<String>,
     pub(super) session: SessionNoteState,
+    pub(super) unsaved: UnsavedState,
     pub(super) previews: PreviewCache,
     pub(super) past: HistoryState,
     pub(super) vars: PromptVarsState,
@@ -88,6 +91,8 @@ enum NoteDo {
     /// Correzione meccanica del lint.
     Fix(fix::Suggestion),
     Reference(RefAction),
+    /// «Salva e invia» sui file citati non salvati (#153).
+    SaveAndSend,
 }
 
 impl App {
@@ -307,6 +312,7 @@ impl App {
         self.prompt_card_wait();
         self.prompt_card_previews();
         self.prompt_file_sync();
+        self.prompt_unsaved_changed();
         let snap = self.explorer.prompt_snapshot();
         if snap.is_none() {
             // Finestra chiusa durante la pausa: la bozza non deve perdere le ultime parole.
@@ -347,6 +353,7 @@ impl App {
         let material = pipeline::material_known(&snap.text, &snap.pasted, &known);
         let found = self.prompt_references(&snap.text, &material, &files);
         let session_note = self.prompt_session_analyzed(&snap.text, &material, &files, &found);
+        let unsaved_note = self.prompt_unsaved_analyzed(&found);
         // I valori dei segreti vivono solo per la durata di questa analisi.
         let secrets = if snap.text.is_empty() { KnownSecrets::new() } else { self.prompt_known_secrets() };
         let values = self.prompt_vars_values(&snap.text);
@@ -361,6 +368,10 @@ impl App {
             &secrets,
             &values,
         );
+        if let Some(note) = unsaved_note {
+            analysis.notes.insert(0, note);
+            actions.insert(0, NoteDo::SaveAndSend);
+        }
         if let Some(note) = session_note {
             // In cima: decide dove mandare tutto il resto.
             analysis.notes.insert(0, note);
@@ -434,6 +445,7 @@ impl App {
                 }
             }
             Some(NoteDo::Reference(a)) => self.prompt_ref_action(a, x, y),
+            Some(NoteDo::SaveAndSend) => self.prompt_save_and_send(),
             Some(NoteDo::Nothing) | None => {}
         }
     }
@@ -454,7 +466,7 @@ impl App {
     /// Incolla il «Dopo» nel pane di destinazione, con Invio se `enter`, dopo i controlli di
     /// #138. Con l'agente al lavoro l'invio chiede conferma e mette il prompt nella coda del
     /// pane (#180); se la destinazione non può riceverlo il motivo va nella barra di stato.
-    fn prompt_send(&mut self, enter: bool) {
+    pub(super) fn prompt_send(&mut self, enter: bool) {
         let Some(dest) = self.prompt.destination else { return };
         if !self.panes.contains_key(&dest) {
             self.prompt.destination = None;

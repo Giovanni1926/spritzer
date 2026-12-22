@@ -41,6 +41,7 @@ impl Explorer {
             }
             e.buf.set_text(text);
             e.buf.mark_saved();
+            e.refresh_disk();
         });
     }
 
@@ -61,11 +62,15 @@ impl Explorer {
     }
 
     fn each_file_editor_mut(&mut self, path: &Path, mut f: impl FnMut(&mut Editor)) {
-        let mut run = |e: &mut Editor| {
+        self.each_disk_editor_mut(|e| {
             if e.file().is_some_and(|p| rules_same(p, path)) {
                 f(e);
             }
-        };
+        });
+    }
+
+    /// Ogni editor di documento in ogni collocazione: colonne, tab e finestre staccate.
+    pub(super) fn each_disk_editor_mut(&mut self, mut run: impl FnMut(&mut Editor)) {
         let groups = self.other.as_deref_mut().into_iter().chain(self.floats.iter_mut().map(|fl| &mut fl.group));
         for e in self.editor.iter_mut() {
             run(e);

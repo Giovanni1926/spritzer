@@ -60,7 +60,13 @@
   nella cronologia solo se stava nella cartella del workspace.
 - L'indice momentaneo dei termini ricorda per sessione dove portano i termini già risolti, li
   completa nel «Prima» e segnala lo stesso termine che ora punta altrove.
-- I file citati con modifiche non salvate danno una nota con «Salva e invia». I segreti noti
+- I file citati con modifiche non salvate nell'editor (anche in una finestra staccata) danno una
+  nota con «Salva e invia», sulla menzione e nell'elenco: salva solo quei file e poi invia con gli
+  stessi controlli di «Invia». Non invia niente, e dice il motivo nella barra di stato, se non c'è
+  una destinazione, se un file è cambiato o sparito sul disco (si sovrascrive con `Ctrl+S`
+  nell'editor), se è modificato in due editor o se il salvataggio non riesce. La nota sparisce
+  appena il file è salvato. Il `.prompt.md` collegato alla finestra non conta: ha il suo «Salva».
+- I segreti noti
   (variabili `$env` segrete in uso e password salvate delle connessioni SQL, con la stringa di
   connessione completa) si oscurano sempre per valore, anche se deboli, con il nome al posto del
   valore (`‹DB_PASSWORD›`): in «Dopo», in ciò che si copia o si invia, nelle note e nella bozza

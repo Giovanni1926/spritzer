@@ -184,6 +184,8 @@ pub struct Editor {
     pub lang: Lang,
     pub buf: Buffer,
     pub mode: Mode,
+    /// Impronta dei byte del file all'ultima lettura o scrittura ([`Editor::changed_on_disk`]).
+    disk: Option<u64>,
     preview: Option<Preview>,
     preview_version: u64,
     /// In modalità affiancata la tastiera va all'anteprima (ultimo click lì).
@@ -247,6 +249,18 @@ pub fn load_text(path: &Path, default: Encoding, forced: Option<Encoding>) -> Re
         .map_err(|_| crate::entity::i18n::tr("Il file sembra binario: non può essere aperto nell'editor.").to_string())?;
     let crlf = text.contains("\r\n");
     Ok((text, crlf, enc))
+}
+
+fn bytes_hash(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
+}
+
+/// Impronta del contenuto di `path`; `None` se non si legge.
+fn disk_hash(path: &Path) -> Option<u64> {
+    std::fs::read(path).ok().map(|b| bytes_hash(&b))
 }
 
 /// Testo dell'editor (fine riga qualsiasi) → testo da salvare con le fine riga originali.
@@ -316,6 +330,7 @@ impl Editor {
         let (text, crlf, encoding) = load_text(path, default, forced)?;
         let lang = Lang::from_path(path);
         Ok(Editor {
+            disk: disk_hash(path),
             path: path.to_path_buf(),
             crlf,
             encoding,
@@ -472,6 +487,7 @@ impl Editor {
     /// Area di testo senza file (corpo e risposta del Modulo dell'API explorer).
     pub fn scratch(text: &str, lang: Lang, readonly: bool) -> Editor {
         Editor {
+            disk: None,
             path: PathBuf::new(),
             crlf: false,
             encoding: Encoding::Utf8,
@@ -600,7 +616,18 @@ impl Editor {
         };
         write_atomic(&self.path, &bytes).map_err(|e| crate::entity::i18n::fill("Salvataggio non riuscito:\n{}", &[&e.to_string()]))?;
         self.buf.mark_saved();
+        self.disk = Some(bytes_hash(&bytes));
         Ok(())
+    }
+
+    /// Il file sul disco non è più quello letto o scritto da questo editor (cambiato o sparito).
+    pub fn changed_on_disk(&self) -> bool {
+        self.console.is_none() && self.disk.is_some() && disk_hash(&self.path) != self.disk
+    }
+
+    /// Il buffer è stato allineato al file da fuori: il disco di adesso è quello di riferimento.
+    pub fn refresh_disk(&mut self) {
+        self.disk = disk_hash(&self.path);
     }
 
     /// Il menu delle codifiche ha senso: file vero sul disco, modificabile.
@@ -632,6 +659,7 @@ impl Editor {
         let text = encoding::decode_as(&bytes, enc);
         let view = self.view_state();
         self.encoding = enc;
+        self.disk = Some(bytes_hash(&bytes));
         self.crlf = text.contains("\r\n");
         self.unit = indent_unit(&text);
         self.buf = Buffer::new(&text);
