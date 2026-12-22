@@ -9,10 +9,12 @@
 //! suggerimento di una sessione nuova in `prompt_session_glue.rs`, note dallo storico dei prompt in
 //! `prompt_history_glue.rs`, variabili `{{…}}` in `prompt_vars_glue.rs`, file citati non salvati in
 //! `prompt_unsaved_glue.rs`, libreria dei prompt in `prompt_library_glue.rs`, invio a più destinazioni in
-//! `prompt_multi_glue.rs`, barra della destinazione in `prompt_destination_glue.rs`.
+//! `prompt_multi_glue.rs`, barra della destinazione in `prompt_destination_glue.rs`, confronto
+//! fra destinazioni in `prompt_compare_glue.rs`.
 
 use super::copy_provenance;
 use super::prompt_attach_glue::{self, PromptAttachState};
+use super::prompt_compare_glue::{COMPARE_MENU_ID, CompareState};
 use super::prompt_cost_glue::CostState;
 use super::prompt_destination_glue::DestinationState;
 use super::prompt_draft_glue::DraftState;
@@ -75,7 +77,7 @@ pub(super) struct PromptState {
     actions: Vec<NoteDo>,
     /// Token del «Dopo» mostrato e testo del costo: se il costo cambia si ridisegna.
     pub(super) tokens_after: u64,
-    cost_label: Option<String>,
+    pub(super) cost_label: Option<String>,
     pub(super) refs: RefsState,
     pub(super) draft: DraftState,
     pub(super) cost: CostState,
@@ -105,6 +107,8 @@ pub(super) struct PromptState {
     pub(super) lint_context: Option<SessionContext>,
     /// Più destinazioni (#181).
     pub(super) multi: MultiState,
+    /// Confronto del «Dopo» fra destinazioni (#194).
+    pub(super) compare: CompareState,
     /// Controllo del file di istruzioni collegato (#158).
     pub(super) instructions: super::prompt_instructions_glue::PromptInstructionsState,
     /// Destinazione scelta a mano, ricordata fra una finestra e l'altra (#184).
@@ -190,6 +194,7 @@ impl App {
         if let Some(text) = initial {
             self.explorer.append_prompt_pasted(c, &text);
         }
+        self.prompt_compare_cancel();
         self.prompt.refs.forget_results();
         self.prompt.describe.forget();
         self.prompt_analyze_now();
@@ -254,12 +259,12 @@ impl App {
     }
 
     /// Allinea la barra delle azioni della vista alla destinazione corrente.
-    fn prompt_sync_view_inner(&mut self, invalidate: bool) -> bool {
+    pub(super) fn prompt_sync_view_inner(&mut self, invalidate: bool) -> bool {
         let label = self.prompt_destination_label();
         let can_send = label.is_some();
         let changed = self.explorer.set_prompt_destination(label, can_send) | self.prompt_queue_sync() | self.prompt_multi_sync();
         // Dopo la scelta a più destinazioni, che la barra riassume.
-        let changed = changed | self.prompt_destination_bar_sync();
+        let changed = changed | self.prompt_destination_bar_sync() | self.prompt_compare_sync();
         if changed && invalidate {
             self.invalidate();
             self.dock_invalidate();
@@ -280,28 +285,40 @@ impl App {
             return;
         }
         let was_multi = self.prompt.multi.selecting();
+        let had_compare = self.prompt.compare.open.is_some();
         self.prompt_multi_cancel();
+        self.prompt_compare_cancel();
+        let changed = self.prompt_apply_destination(id);
+        if !changed && !was_multi && !had_compare {
+            return;
+        }
+        self.prompt_sync_view_inner(true);
+        self.invalidate();
+        self.dock_invalidate();
+    }
+
+    /// Porta la finestra sul pane `id` (che deve essere un pane agente): ricorda la scelta, sposta
+    /// la bozza e rifà l'analisi se la destinazione è cambiata. True se è cambiata.
+    pub(super) fn prompt_apply_destination(&mut self, id: PaneId) -> bool {
+        if !self.is_agent_pane(id) {
+            return false;
+        }
         let changed = self.prompt.destination != Some(id);
         self.prompt_destination_remember(id);
-        if !changed && !was_multi {
-            return;
+        if !changed {
+            return false;
         }
         let old = self.prompt.destination.map_or(0, |d| d.0);
         self.prompt.destination = Some(id);
         // Con un file collegato la bozza è la copia del file e non segue la destinazione.
-        if changed
-            && self.prompt.file.is_none()
+        if self.prompt.file.is_none()
             && let Some(snap) = self.explorer.prompt_snapshot()
         {
             self.prompt_draft_move(old, &snap.text);
         }
         // Il contesto delle note, «Dopo», cache e costo dipendono dalla destinazione.
-        if changed {
-            self.prompt_analyze_now();
-        }
-        self.prompt_sync_view_inner(true);
-        self.invalidate();
-        self.dock_invalidate();
+        self.prompt_analyze_now();
+        true
     }
 
     /// Apre il menu delle destinazioni (pane agente della tab con il loro stato), dalla barra e
@@ -320,6 +337,9 @@ impl App {
         }
         if self.prompt_multi_available() {
             items.push(MenuItem::new(MULTI_MENU_ID, tr("Più destinazioni…")));
+        }
+        if self.prompt_compare_available() {
+            items.push(MenuItem::new(COMPARE_MENU_ID, tr("Confronta destinazioni")));
         }
         self.open_menu(Menu { items }, MenuCtx::PromptDest(panes), x, y);
     }
@@ -374,6 +394,7 @@ impl App {
                 PromptOut::Library(op) => self.prompt_library(op),
                 PromptOut::MuteRule(rule) => self.prompt_lint_mute(rule),
                 PromptOut::Multi(action) => self.prompt_multi_action(action),
+                PromptOut::Compare(action) => self.prompt_compare_action(action),
             }
         }
         self.prompt_library_sync();
@@ -384,6 +405,7 @@ impl App {
         let snap = self.explorer.prompt_snapshot();
         if snap.is_none() {
             // Finestra chiusa durante la pausa: la bozza non deve perdere le ultime parole.
+            self.prompt_compare_cancel();
             self.prompt_draft_flush();
         }
         if let Some(snap) = snap {
@@ -426,6 +448,7 @@ impl App {
             self.prompt.cost_label = analysis.cost.clone();
             self.explorer.set_prompt_analysis(snap.console, analysis, snap.version);
             self.prompt.pending_version = None;
+            self.prompt_compare_refresh();
             self.invalidate();
             self.dock_invalidate();
             return;
@@ -498,6 +521,7 @@ impl App {
         self.prompt_terms_show(snap.console);
         self.prompt_attach_sync();
         self.prompt.pending_version = None;
+        self.prompt_compare_refresh();
         self.invalidate();
         self.dock_invalidate();
     }

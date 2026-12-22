@@ -826,6 +826,11 @@ impl Editor {
 }
 
 impl Explorer {
+    /// Chiude il pannello della libreria nella finestra del prompt, se era aperto.
+    pub fn close_prompt_library(&mut self) {
+        self.each_library(|v| v.close());
+    }
+
     /// Il pannello della libreria è aperto nella finestra del prompt.
     pub fn prompt_library_open(&mut self) -> bool {
         let mut open = false;

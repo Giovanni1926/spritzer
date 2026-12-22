@@ -338,10 +338,14 @@
   supera un limite di costo la domanda è una sola, prima di tutti gli invii; rispondendo di no non
   parte niente. «Annulla», la scelta di una destinazione singola o il cambio di workspace tornano
   alla vista normale senza inviare.
-- «Confronta destinazioni» affianca il «Dopo» che i diversi agenti abilitati riceverebbero (stesso
-  «Prima», regole, contesto, cache, costo per destinazione) ed evidenzia le differenze; da lì si
-  sceglie la destinazione, un agente non disponibile compare con il motivo e chiudendo si torna
-  alla vista singola.
+- «Confronta destinazioni», in fondo al menu della destinazione (o della barra in cima alla
+  finestra), affianca il «Dopo» che i diversi agenti abilitati della tab riceverebbero dallo stesso
+  «Prima» e dalle stesse regole, con il contesto, la cache e il costo propri di ciascuna
+  destinazione. Una colonna per destinazione mostra etichetta, token e costo; le righe che
+  differiscono fra le colonne sono evidenziate. Un click su una colonna sceglie quella
+  destinazione (quella scelta resta segnata con un pallino), un agente non disponibile compare con
+  il motivo (per esempio agente uscito o dialogo aperto) e non si può scegliere. «Chiudi» chiude il
+  confronto e torna alla vista singola con la destinazione scelta.
 - «Dividi in passi» trasforma un prompt con elenco numerato in una sequenza di micro-prompt, con
   anteprima per modifica e riordino; l'invio del primo chiede conferma e attende la fine del turno
   (o la risposta) dell'agente prima del successivo, con timeout e «Continua». Ogni passo reinvia il

@@ -9,6 +9,7 @@
 use super::editor::{Editor, TextDrag, clipboard_set};
 use super::prompt_attach::AttachView;
 use super::prompt_card::Card;
+use super::prompt_compare::{CompareAction, ComparePanel};
 use super::prompt_destination::DestinationPanel;
 use super::prompt_multi::{MultiAction, MultiPanel};
 use super::prompt_queue::{QueueAction, QueuePanel};
@@ -155,6 +156,8 @@ pub enum PromptOut {
     Library(LibraryOp),
     /// Pannello delle più destinazioni (`prompt_multi.rs`).
     Multi(MultiAction),
+    /// Pannello del confronto fra destinazioni (`prompt_compare.rs`).
+    Compare(CompareAction),
 }
 
 /// File `.prompt.md` collegato alla finestra, mostrato nell'intestazione del «Prima».
@@ -249,6 +252,8 @@ pub struct PromptView {
     pub(super) queue: QueuePanel,
     /// Più destinazioni: scelta ed esito (#181).
     pub(super) multi: MultiPanel,
+    /// Confronto del «Dopo» fra destinazioni (#194).
+    pub(super) compare: ComparePanel,
     /// Barra della destinazione sopra «Prima» e «Dopo» (#184).
     pub(super) bar: DestinationPanel,
     /// Nota scelta con la tastiera (indice in [`PromptAnalysis::notes`]), evidenziata nell'elenco.
@@ -282,6 +287,7 @@ impl PromptView {
             attach: AttachView::default(),
             queue: QueuePanel::default(),
             multi: MultiPanel::default(),
+            compare: ComparePanel::default(),
             bar: DestinationPanel::default(),
             note_cursor: None,
             library: LibraryView::default(),
@@ -419,7 +425,7 @@ impl PromptView {
 
     /// Rettangolo del click `x`, `y` (DIP): pulsanti e superfici della vista.
     pub fn click(&mut self, x: f32, y: f32) -> PromptClick {
-        if let Some(outs) = self.queue.click(x, y).or_else(|| self.multi.click(x, y)) {
+        if let Some(outs) = self.queue.click(x, y).or_else(|| self.multi.click(x, y)).or_else(|| self.compare.click(x, y)) {
             return PromptClick::Handled(outs);
         }
         let hit = self.hits.iter().rev().find(|(_, r)| r.contains(x, y)).map(|(h, r)| (*h, *r));
@@ -491,7 +497,11 @@ impl PromptView {
 
     /// Indice/chiave dell'elemento interattivo sotto il punto (per l'hover e il cursore).
     pub fn interactive_at(&self, x: f32, y: f32) -> Option<u32> {
-        self.queue.hover_key(x, y).or_else(|| self.multi.hover_key(x, y)).or_else(|| self.hits.iter().position(|(_, r)| r.contains(x, y)).map(|i| i as u32))
+        self.queue
+            .hover_key(x, y)
+            .or_else(|| self.multi.hover_key(x, y))
+            .or_else(|| self.compare.hover_key(x, y))
+            .or_else(|| self.hits.iter().position(|(_, r)| r.contains(x, y)).map(|i| i as u32))
     }
 
     /// Tooltip (tradotto) sotto il punto: descrizione di un pulsante, oppure titolo e motivo della
@@ -502,6 +512,9 @@ impl PromptView {
         }
         if self.multi.contains(x, y) {
             return self.multi.tooltip_at(x, y);
+        }
+        if self.compare.contains(x, y) {
+            return self.compare.tooltip_at(x, y);
         }
         let Some((hit, r)) = self.hits.iter().rev().find(|(_, r)| r.contains(x, y)) else { return self.note_tip_at(x, y) };
         if *hit == Hit::Bar {
@@ -549,7 +562,12 @@ impl PromptView {
     /// Rotella: scorre il «Dopo» o l'elenco se il punto è lì; false se è il testo del «Prima».
     /// `horizontal` (`Shift+rotella`, touchpad) vale per il «Dopo».
     pub fn wheel(&mut self, x: f32, y: f32, delta: i32, horizontal: bool) -> bool {
-        if self.attach.wheel(x, y, delta) || self.queue.wheel(x, y, delta) || self.multi.wheel(x, y, delta) || self.library.wheel(x, y, delta, horizontal) {
+        if self.attach.wheel(x, y, delta)
+            || self.queue.wheel(x, y, delta)
+            || self.multi.wheel(x, y, delta)
+            || self.compare.wheel(x, y, delta)
+            || self.library.wheel(x, y, delta, horizontal)
+        {
             return true;
         }
         if self.layout.right_body.contains(x, y) {
@@ -636,9 +654,10 @@ impl PromptView {
         let attach_rect = Rect::new(left.x, left_body.y + left_body.h, left.w, attach_h);
         let right_body = Rect::new(right.x, content.y + top_h, right.w, (right.h - top_h).max(0.0));
         let before = self.file.as_ref().map_or_else(|| tr("Prima").to_string(), FileTag::header);
-        // Con la libreria aperta il suo pannello prende il posto del «Dopo».
+        // Con la libreria o il confronto aperti il loro pannello prende il posto del «Dopo».
         let library_open = self.library.is_open();
-        let right_body = if library_open { Rect::default() } else { right_body };
+        let compare_open = self.compare.is_open();
+        let right_body = if library_open || compare_open { Rect::default() } else { right_body };
         draw_section_header(d, t, left.x, content.y, left.w, top_h, &before, self.analysis.tokens_before);
         let used = d.r.ui_text_width(&before) + PAD + 16.0;
         let weight = fill("{} token", &[&format_count(self.analysis.tokens_before, lang())]);
@@ -651,10 +670,10 @@ impl PromptView {
             widgets::draw_button(d, t, br, label, Style::Normal, true, hov, library_open);
             self.hits.push((Hit::Library(LibHit::Toggle), br));
         }
-        if !library_open {
+        if !library_open && !compare_open {
             draw_section_header(d, t, right.x, content.y, right.w, top_h, tr("Dopo"), self.analysis.tokens_after);
         }
-        if let Some((text, expired)) = self.cache.as_ref().filter(|_| !library_open) {
+        if let Some((text, expired)) = self.cache.as_ref().filter(|_| !library_open && !compare_open) {
             // Fra il titolo e il peso, tagliata se non c'è posto.
             let x = right.x + PAD + d.r.ui_text_width(tr("Dopo")) + 16.0;
             let weight = fill("{} token", &[&format_count(self.analysis.tokens_after, lang())]);
@@ -682,6 +701,9 @@ impl PromptView {
         let panel = Rect::new(right.x, content.y, right.w, right.h);
         for (hit, r) in self.library.draw(d, t, et, panel, focused, hover, zoom) {
             self.hits.push((Hit::Library(hit), r));
+        }
+        if compare_open {
+            self.compare.draw(d, t, panel, hover);
         }
         if let Some(lr) = list {
             self.draw_list(d, t, lr, hover);
