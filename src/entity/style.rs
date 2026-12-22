@@ -707,6 +707,9 @@ impl MarkKind {
         if ignored {
             return MarkKind::None;
         }
+        if matches!(family, Family::Menzione) {
+            return MarkKind::Mention;
+        }
         let group = family.group(severity);
         match group {
             Group::Info => MarkKind::None,

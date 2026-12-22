@@ -376,7 +376,9 @@ mod tests {
     fn wrapped_editor(text: &str, cols: usize) -> Editor {
         let mut e = Editor::scratch(text, SyntaxLang::Plain, false);
         e.enable_wrap();
-        e.geo.text = Rect::new(0.0, 0.0, 20.0 + 10.0 + cols as f32 * 10.0, 400.0);
+        // `clamp_scroll` ricalcola la larghezza utile col margine vero (3 cifre e 30 DIP = 60),
+        // non con il `gutter` di comodo lasciato qui per le posizioni attese dal test.
+        e.geo.text = Rect::new(0.0, 0.0, 60.0 + 10.0 + cols as f32 * 10.0, 400.0);
         e.geo.gutter = 20.0;
         e.geo.line_h = 20.0;
         e.geo.cw = 10.0;
