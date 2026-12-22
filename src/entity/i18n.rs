@@ -88,6 +88,18 @@ fn en() -> &'static HashMap<&'static str, &'static str> {
 
 /// Traduzioni inglesi (chiave = testo italiano, valore = inglese). I testi composti usano `{}`.
 static EN: &[(&str, &str)] = &[
+    // Rischio secondo i permessi veri (src/control/app/prompt_risk_glue.rs).
+    ("Rischio alto: la connessione «{}» permette le scritture all'agente.", "High risk: connection “{}” lets the agent write."),
+    ("Rischio alto: operazione di scrittura senza vincoli.", "High risk: write operation without constraints."),
+    ("Rischio medio: operazione di scrittura senza vincoli sulla connessione «{}».", "Medium risk: write operation without constraints on connection “{}”."),
+    ("Operazione rischiosa, ma la connessione «{}» è in sola lettura: l'agente non potrà cancellare.", "Risky operation, but connection “{}” is read-only: the agent will not be able to delete."),
+    ("Operazione rischiosa, ma la connessione «{}» è in sola lettura: l'agente non potrà eseguire la scrittura.", "Risky operation, but connection “{}” is read-only: the agent will not be able to write."),
+    ("Come si riconoscono i duplicati? Esegui una SELECT di controllo prima della DELETE.", "How are duplicates identified? Run a check SELECT before the DELETE."),
+    ("Quali righe vuoi cambiare? Esegui una SELECT di controllo prima della UPDATE.", "Which rows do you want to change? Run a check SELECT before the UPDATE."),
+    ("Indica quali righe e con quale vincolo; esegui una SELECT di controllo prima di {}.", "Say which rows and under which constraint; run a check SELECT before {}."),
+    ("Rischio alto: «{}» sul branch condiviso «{}» riscrive la cronologia per tutti. Lavora su un branch nuovo o in un worktree e non riscrivere main, master o develop.", "High risk: “{}” on the shared branch “{}” rewrites history for everyone. Work on a new branch or in a worktree and do not rewrite main, master or develop."),
+    ("Rischio alto: «{}» riscrive la cronologia e il branch non è noto. Salva il commit corrente e indica il branch di destinazione prima di procedere.", "High risk: “{}” rewrites history and the branch is unknown. Save the current commit and name the target branch before proceeding."),
+    ("Rischio medio: «{}» riscrive la cronologia. Salva il commit corrente e indica il branch di destinazione prima di procedere.", "Medium risk: “{}” rewrites history. Save the current commit and name the target branch before proceeding."),
     // Suggerimenti (src/control/app/hints_glue.rs).
     ("Lo stato di Claude non arriva. Clicca qui per controllare l'integrazione.", "Claude's status is not coming through. Click here to check the integration."),
     ("Guida", "Guide"),
