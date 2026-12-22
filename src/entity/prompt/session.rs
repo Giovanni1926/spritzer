@@ -2,6 +2,8 @@
 //! (Claude Code, Codex, GitHub Copilot CLI, opencode) e parser puro dei comandi di shell che
 //! leggono file. I lettori dei formati stanno in `src/boundary/system/session_facts/`.
 
+use crate::entity::prompt_cache::{CommandOutcome, CommitFact};
+
 /// Intervallo di righe di un file, 1-based, estremi inclusi. `end` mancante vuol dire fino alla
 /// fine del file (o dall'inizio se `start` vale 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +64,10 @@ pub struct Compaction {
     pub after_tokens: Option<u64>,
 }
 
+/// Comandi e commit ricordati per sessione (i più recenti): la nota di passaggio resta corta.
+pub const MAX_SESSION_COMMANDS: usize = 30;
+pub const MAX_SESSION_COMMITS: usize = 30;
+
 /// Cosa la sessione di destinazione ha già letto e modificato, con il contesto e l'ora
 /// dell'ultima risposta.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -73,6 +79,12 @@ pub struct SessionFacts {
     pub context_tokens: Option<u64>,
     /// Ora dell'ultima risposta dell'agente, secondi Unix.
     pub last_response_at: Option<i64>,
+    /// Comandi di shell con il loro esito (solo Claude Code), esclusa la sola esplorazione.
+    pub commands: Vec<CommandOutcome>,
+    /// Commit fatti dai comandi della sessione (solo Claude Code).
+    pub commits: Vec<CommitFact>,
+    /// Finestra di autocompact della sessione, se nota (solo Claude Code).
+    pub autocompact_window: Option<u64>,
 }
 
 impl SessionFacts {
@@ -82,6 +94,33 @@ impl SessionFacts {
             && self.compactions.is_empty()
             && self.context_tokens.is_none()
             && self.last_response_at.is_none()
+            && self.commands.is_empty()
+            && self.commits.is_empty()
+    }
+
+    /// Registra un comando eseguito. Le righe diventano comandi separati da `;` (con un
+    /// heredoc resta la prima); la sola esplorazione (leggere, cercare, elencare) si scarta.
+    pub fn record_command(&mut self, command: &str, exit_code: Option<i32>) {
+        let lines = command.lines().map(str::trim).filter(|l| !l.is_empty());
+        let command = if command.contains("<<") {
+            lines.take(1).collect::<String>()
+        } else {
+            lines.collect::<Vec<_>>().join("; ")
+        };
+        if command.is_empty() || is_exploration(&command) {
+            return;
+        }
+        self.commands.push(CommandOutcome::new(command, exit_code));
+        if self.commands.len() > MAX_SESSION_COMMANDS {
+            self.commands.remove(0);
+        }
+    }
+
+    pub fn record_commit(&mut self, commit: CommitFact) {
+        self.commits.push(commit);
+        if self.commits.len() > MAX_SESSION_COMMITS {
+            self.commits.remove(0);
+        }
     }
 
     pub fn record_read(&mut self, path: impl Into<String>, lines: LineRange) {
@@ -119,6 +158,38 @@ impl SessionFacts {
         }
         v
     }
+}
+
+/// Programmi che leggono o cercano soltanto.
+const EXPLORATION: &[&str] = &[
+    "cat", "cd", "dir", "echo", "find", "get-childitem", "get-content", "grep", "head", "ls", "pwd", "rg",
+    "sed", "select-object", "select-string", "set-location", "sort", "tail", "type", "uniq", "wc", "which",
+];
+
+/// Vero se ogni parte del comando legge o cerca soltanto.
+fn is_exploration(command: &str) -> bool {
+    split_commands(command).iter().flat_map(|c| split_pipeline(c)).all(|part| {
+        part.split_whitespace()
+            .next()
+            .is_none_or(|w| EXPLORATION.iter().any(|e| w.eq_ignore_ascii_case(e)))
+    })
+}
+
+/// Commit annunciati da git nell'uscita di un comando (`[ramo abc1234] Messaggio`); niente se il
+/// comando non è un `git` che crea commit.
+pub fn commit_facts(command: &str, output: &str) -> Vec<CommitFact> {
+    if !command.contains("git ") || !["commit", "merge", "cherry-pick", "revert"].iter().any(|w| command.contains(w)) {
+        return Vec::new();
+    }
+    output
+        .lines()
+        .filter_map(|line| {
+            let (head, summary) = line.strip_prefix('[')?.split_once("] ")?;
+            let hash = head.split_whitespace().last()?;
+            let hex = hash.len() >= 7 && hash.chars().all(|c| c.is_ascii_hexdigit());
+            (hex && head.len() > hash.len()).then(|| CommitFact::new(hash, summary.trim()))
+        })
+        .collect()
 }
 
 /// Normalizza un percorso di transcript o di shell: separatori `/`, senza `./` davanti, e
@@ -607,6 +678,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn commands_keep_outcomes_and_skip_exploration() {
+        let mut f = SessionFacts::default();
+        f.record_command("cargo test sql::", Some(101));
+        f.record_command("cd src && grep -rn split . | head -5", Some(0));
+        f.record_command("cd app\ncargo test sql::", Some(0));
+        f.record_command("git commit -F - <<'EOF'\ntesto\nEOF", Some(0));
+        f.record_command("  ", None);
+        let got: Vec<_> = f.commands.iter().map(|c| (c.command.as_str(), c.exit_code)).collect();
+        assert_eq!(got, [
+            ("cargo test sql::", Some(101)),
+            ("cd app; cargo test sql::", Some(0)),
+            ("git commit -F - <<'EOF'", Some(0)),
+        ]);
+        assert!(!f.is_empty());
+        for n in 0..MAX_SESSION_COMMANDS + 5 {
+            f.record_command(&format!("cargo run {n}"), Some(0));
+        }
+        assert_eq!(f.commands.len(), MAX_SESSION_COMMANDS);
+    }
+
+    #[test]
+    fn commits_are_read_from_git_output() {
+        let out = "warning: x\n[feature/145-cache 1a2b3c4] Nota di passaggio\n 2 files changed\n[master (root-commit) abcdef0] Primo";
+        let got = commit_facts("git add -A && git commit -m x", out);
+        assert_eq!(got, [CommitFact::new("1a2b3c4", "Nota di passaggio"), CommitFact::new("abcdef0", "Primo")]);
+        assert!(commit_facts("cargo build", out).is_empty());
+        assert!(commit_facts("git log", out).is_empty());
+        assert!(commit_facts("git commit -m x", "[exited with code 1] no").is_empty());
+    }
+
+    #[test]
     fn line_range_basics() {
         let r = LineRange::from_offset_limit(Some(1440), Some(110));
         assert_eq!(r, LineRange { start: 1440, end: Some(1549) });
@@ -720,6 +822,21 @@ pub const DEFAULT_NEW_SESSION_TOKENS: u64 = 100_000;
 /// Testo della nota (italiano: chiave del dizionario di `i18n`). `{}` è il comando.
 pub const NEW_SESSION_NOTE: &str = "Il prompt non tocca i file di questa sessione e il contesto è grande: conviene una sessione nuova. Scrivi `{}` nel pane (Spritzer non scrive niente) e poi invia il prompt.";
 
+/// Testo della nota quando la cache è scaduta: vale anche sotto la soglia del contesto.
+pub const EXPIRED_CACHE_NOTE: &str = "Il prompt non tocca i file di questa sessione e la cache è scaduta: il contesto verrebbe comunque riscritto, conviene una sessione nuova. Scrivi `{}` nel pane (Spritzer non scrive niente) e poi invia il prompt.";
+
+/// Come [`note_for_lang`] con la cache scaduta: la soglia del contesto non conta.
+pub fn expired_note_for_lang<P: AsRef<str>, S: AsRef<str>>(
+    lang: Lang,
+    prompt_files: &[P],
+    session_files: &[S],
+    context_tokens: u64,
+    agent: Target,
+) -> Option<NewSessionNote> {
+    let note = note_for_lang(lang, prompt_files, session_files, context_tokens, 0, agent)?;
+    Some(NewSessionNote { text: i18n::fill_lang(lang, EXPIRED_CACHE_NOTE, &[note.command]), ..note })
+}
+
 /// Suggerimento pronto da mostrare nella finestra: comando da dare all'agente e testo localizzato.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewSessionNote {
@@ -803,6 +920,16 @@ pub fn new_session_note<P: AsRef<str>, S: AsRef<str>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expired_cache_note_ignores_the_threshold() {
+        let prompt = ["src/a.rs"];
+        let session = ["src/b.rs"];
+        let n = expired_note_for_lang(Lang::It, &prompt, &session, 10_000, Target::Claude).expect("nota");
+        assert_eq!(n.command, "/clear");
+        assert!(n.text.contains("cache è scaduta"));
+        assert!(expired_note_for_lang(Lang::It, &session, &session, 10_000, Target::Claude).is_none());
+    }
 
     fn files(paths: &[&str]) -> Vec<String> {
         paths.iter().map(|p| p.to_string()).collect()
@@ -999,6 +1126,6 @@ mod tests {
 }
 
 pub use new_session::{
-    new_session_command, new_session_note, note_for_lang, shares_files, NewSessionNote,
-    DEFAULT_NEW_SESSION_TOKENS, NEW_SESSION_NOTE,
+    expired_note_for_lang, new_session_command, new_session_note, note_for_lang, shares_files, NewSessionNote,
+    DEFAULT_NEW_SESSION_TOKENS, EXPIRED_CACHE_NOTE, NEW_SESSION_NOTE,
 };

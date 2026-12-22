@@ -20,7 +20,7 @@ use super::prompt_session_glue::SessionNoteState;
 use super::prompt_vars_glue::{self, PromptValues, PromptVarsState};
 use super::{App, MenuCtx};
 use crate::boundary::system::{index, session_facts};
-use crate::boundary::ui::explorer::{FIXED_TRANSFORM, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
+use crate::boundary::ui::explorer::{clipboard_set, FIXED_TRANSFORM, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 use crate::boundary::platform::window::PromptColors;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::console::{Console, ConsoleKind};
@@ -88,6 +88,8 @@ enum NoteDo {
     /// Correzione meccanica del lint.
     Fix(fix::Suggestion),
     Reference(RefAction),
+    /// «Copia» della nota di passaggio (testo già oscurato).
+    Copy(String),
 }
 
 impl App {
@@ -210,6 +212,7 @@ impl App {
             self.invalidate();
             self.dock_invalidate();
         }
+        self.prompt_cache_refresh(invalidate);
         changed
     }
 
@@ -361,6 +364,10 @@ impl App {
             &secrets,
             &values,
         );
+        if let Some((note, text)) = self.prompt_passage_analyzed() {
+            analysis.notes.insert(0, note);
+            actions.insert(0, NoteDo::Copy(text));
+        }
         if let Some(note) = session_note {
             // In cima: decide dove mandare tutto il resto.
             analysis.notes.insert(0, note);
@@ -434,6 +441,11 @@ impl App {
                 }
             }
             Some(NoteDo::Reference(a)) => self.prompt_ref_action(a, x, y),
+            Some(NoteDo::Copy(text)) => {
+                clipboard_set(&text);
+                self.status_msg = tr("nota di passaggio copiata").to_string();
+                self.invalidate();
+            }
             Some(NoteDo::Nothing) | None => {}
         }
     }

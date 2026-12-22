@@ -2000,6 +2000,14 @@ static EN: &[(&str, &str)] = &[
     // Finestra del prompt: suggerimento di una sessione nuova (src/entity/prompt/session.rs).
     ("Sessione nuova: {}", "New session: {}"),
     ("Il prompt non tocca i file di questa sessione e il contesto è grande: conviene una sessione nuova. Scrivi `{}` nel pane (Spritzer non scrive niente) e poi invia il prompt.", "The prompt does not touch this session's files and the context is large: a new session is better. Type `{}` in the pane (Spritzer writes nothing) and then send the prompt."),
+    // Finestra del prompt: scadenza della cache e nota di passaggio (#145).
+    ("Il prompt non tocca i file di questa sessione e la cache è scaduta: il contesto verrebbe comunque riscritto, conviene una sessione nuova. Scrivi `{}` nel pane (Spritzer non scrive niente) e poi invia il prompt.", "The prompt does not touch this session's files and the cache has expired: the context would be rewritten anyway, so a new session is better. Type `{}` in the pane (Spritzer writes nothing) and then send the prompt."),
+    ("cache: scade fra {} min", "cache: expires in {} min"),
+    ("cache appena scaduta", "cache just expired"),
+    ("cache scaduta da {} min", "cache expired {} min ago"),
+    ("Nota di passaggio", "Handoff note"),
+    ("Il contesto è vicino alla compattazione automatica: copia la nota (file: {}, comandi: {}, commit: {}) e incollala in una sessione nuova.", "The context is close to automatic compaction: copy the note (files: {}, commands: {}, commits: {}) and paste it into a new session."),
+    ("nota di passaggio copiata", "handoff note copied"),
     // Finestra del prompt: note dallo storico (src/control/app/prompt_history_glue.rs).
     ("Testo ripetuto in {} prompt", "Text repeated in {} prompts"),
     ("«{}» compare in {} prompt.", "«{}» appears in {} prompts."),

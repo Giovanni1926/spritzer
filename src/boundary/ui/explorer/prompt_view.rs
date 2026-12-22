@@ -194,6 +194,8 @@ pub struct PromptView {
     can_send: bool,
     /// File `.prompt.md` collegato (#176).
     file: Option<FileTag>,
+    /// Scadenza della cache della destinazione (testo, scaduta), accanto a «Dopo».
+    cache: Option<(String, bool)>,
     list_scroll: f32,
     max_list_scroll: f32,
     layout: Layout,
@@ -218,6 +220,7 @@ impl PromptView {
             destination: None,
             can_send: false,
             file: None,
+            cache: None,
             list_scroll: 0.0,
             max_list_scroll: 0.0,
             layout: Layout::default(),
@@ -322,6 +325,13 @@ impl PromptView {
     pub fn set_file(&mut self, tag: Option<FileTag>) -> bool {
         let changed = self.file != tag;
         self.file = tag;
+        changed
+    }
+
+    /// Scadenza della cache; true se è cambiata (serve ridisegnare).
+    pub fn set_cache(&mut self, cache: Option<(String, bool)>) -> bool {
+        let changed = self.cache != cache;
+        self.cache = cache;
         changed
     }
 
@@ -497,6 +507,19 @@ impl PromptView {
         let before = self.file.as_ref().map_or_else(|| tr("Prima").to_string(), FileTag::header);
         draw_section_header(d, t, left.x, content.y, left.w, top_h, &before, self.analysis.tokens_before);
         draw_section_header(d, t, right.x, content.y, right.w, top_h, tr("Dopo"), self.analysis.tokens_after);
+        if let Some((text, expired)) = &self.cache {
+            // Fra il titolo e il peso, tagliata se non c'è posto.
+            let x = right.x + PAD + d.r.ui_text_width(tr("Dopo")) + 16.0;
+            let weight = fill("{} token", &[&format_count(self.analysis.tokens_after, lang())]);
+            let room = right.x + right.w - PAD - d.r.ui_text_width(&weight) - 12.0 - x;
+            if room >= 40.0 {
+                let color = hex(if *expired { t.warn } else { t.muted });
+                d.push_clip(x, content.y, room, top_h);
+                let ty = style::center_y(content.y, top_h, 18.0);
+                d.ui_text_sized(text, x, ty, room + 8.0, 20.0, color, style::FONT_SMALL, false);
+                d.pop_clip();
+            }
+        }
 
         if left_body.w > 0.0 && left_body.h > 0.0 {
             editor.draw_area(d, left_body, t, et, focused, hover, zoom);

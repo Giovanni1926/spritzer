@@ -118,9 +118,15 @@
   comando la finestra segue la sessione nuova e la nota sparisce. Non compare se il prompt non
   porta a nessun file, mentre si cercano le definizioni dei simboli citati o finché della sessione
   non si conosce la dimensione del contesto.
-- La finestra mostra quanto manca alla scadenza della cache della destinazione (un'ora per Claude
-  Code; per gli altri solo se documentata). Vicino alla compattazione automatica compare una nota
-  di passaggio (file modificati, comandi con esito, commit) con «Copia».
+- Accanto a «Dopo» la finestra mostra quanto manca alla scadenza della cache della destinazione
+  («cache: scade fra 20 min», poi «cache scaduta da 10 min»). Vale solo per Claude Code (un'ora
+  dall'ultima risposta): per gli altri agenti la durata non è nota e non compare niente; si spegne
+  con `prompt_cache_timer`. Con la cache scaduta la nota «Sessione nuova» compare anche sotto la
+  soglia dei token.
+- Vicino alla compattazione automatica di Claude Code compare la «Nota di passaggio»: «Copia» porta
+  negli appunti file modificati, comandi con il codice di uscita (fino agli ultimi 30, senza quelli
+  che leggono o cercano soltanto) e commit fatti dalla sessione, con i segreti noti oscurati. La
+  nota si incolla a mano in una sessione nuova.
 - La verifica e il perimetro dichiarati nel prompt sono usati dall'hook di Spritzer: lo `Stop`
   aspetta che il comando di verifica sia stato eseguito con uscita 0 dopo l'ultima modifica (dopo
   otto blocchi passa e la finestra segnala che la verifica non è riuscita) e `PreToolUse` rifiuta le
