@@ -6,6 +6,7 @@
 use super::review_panel::{next_note_after, review_order};
 use super::{Hit, PromptAnalysis, PromptNote, PromptTransform, PromptView, byte_line_col, line_starts};
 use crate::boundary::ui::explorer::Explorer;
+use crate::boundary::ui::explorer::editor::Editor;
 use crate::entity::console::Console;
 use crate::entity::keymap::Action;
 use crate::entity::text::buffer::Pos;
@@ -134,6 +135,22 @@ impl PromptView {
     }
 }
 
+impl Editor {
+    /// Passa un tasto al testo: se il «Prima» cambia, l'ultimo gesto è scrivere (stringendo la
+    /// finestra si resta sul testo). Vale per ogni editor, senza effetti fuori dalla finestra del
+    /// prompt.
+    pub(in crate::boundary::ui::explorer) fn prompt_typing<R>(&mut self, key: impl FnOnce(&mut Editor) -> R) -> R {
+        let before = self.buf.version;
+        let out = key(self);
+        if self.buf.version != before
+            && let Some(p) = self.prompt.as_deref_mut()
+        {
+            p.mark_writing();
+        }
+        out
+    }
+}
+
 impl Explorer {
     /// La tastiera è della finestra del prompt (pannello attivo, anche in una finestra
     /// staccata dentro [`Explorer::with_floating`]): solo qui valgono i suoi tasti,
@@ -240,6 +257,17 @@ mod tests {
             choices: Vec::new(),
             files: Vec::new(),
         }
+    }
+
+    #[test]
+    fn only_keys_that_change_the_text_count_as_writing() {
+        let mut e = Editor::console(Console { kind: ConsoleKind::Prompt, n: 1 }, std::path::Path::new(r"C:\ws"), "");
+        let writing = |e: &Editor| e.prompt.as_deref().expect("finestra del prompt").writing;
+        e.prompt_typing(|e| e.key(0x27, false, false, false));
+        assert!(!writing(&e), "una freccia non è scrittura");
+        e.prompt_typing(|e| e.char_unit(u16::from(b'a')));
+        assert_eq!(e.buf.text(), "a");
+        assert!(writing(&e));
     }
 
     #[test]

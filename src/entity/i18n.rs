@@ -2483,6 +2483,7 @@ static EN: &[(&str, &str)] = &[
     ("{} cose da decidere prima di inviare", "{} things to decide before sending"),
     ("Il resto sono consigli: puoi inviare anche così.", "The rest are suggestions: you can send it as is too."),
     ("Pronto da inviare", "Ready to send"),
+    ("Resta {} consiglio, se vuoi.", "{} suggestion left, if you want."),
     ("Restano {} consigli, se vuoi.", "{} suggestions left, if you want."),
     ("Niente da sistemare.", "Nothing to fix."),
     ("Mostra un altro", "Show one more"),

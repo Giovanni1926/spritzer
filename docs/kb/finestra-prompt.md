@@ -30,6 +30,10 @@
   larghezza, senza intestazione) e a destra un pannello largo fra 330 e 520 DIP con le schede
   «Revisione», «Dopo» e «Libreria». Sotto 720 DIP la finestra è una colonna sola con la scheda
   «Scrivi» davanti alle altre; cliccando «Scrivi» si vede l'editor, le altre schede il pannello.
+  A finestra stretta si parte da «Scrivi». Se la finestra si stringe mentre scrivi (l'ultima cosa
+  fatta è un tasto o un click nel «Prima») si passa a «Scrivi» e, riallargandola, torna la scheda
+  di prima; se invece l'ultima cosa fatta è la scelta di una scheda, resta quella. Chiudendo la
+  libreria a finestra stretta si torna a «Scrivi».
   Da 1200 DIP nella scheda «Dopo» c'è «Affianca», che fissa il «Dopo» come terza colonna e diventa
   «Sgancia» (la scheda «Dopo» sparisce); la scelta si salva in `config.toml` (`prompt_after_pinned`)
   e vale alle aperture successive, e sotto 1200 il «Dopo» torna una scheda senza perdere la

@@ -332,7 +332,8 @@ impl MicroPlanView {
     /// Click nel pannello. `None` se il punto è altrove o se è nel testo in modifica (lo prende
     /// [`MicroPlanView::text_press`]); `Some` consuma il click della finestra.
     pub(super) fn click(&mut self, x: f32, y: f32) -> Option<Vec<PromptOut>> {
-        if !self.is_open() {
+        // Fuori dal riquadro non risponde niente, neanche un pulsante che non ci sta per intero.
+        if !self.contains(x, y) {
             return None;
         }
         if self.close.w > 0.0 && self.close.contains(x, y) {
@@ -340,9 +341,6 @@ impl MicroPlanView {
         }
         if let Some(c) = self.controls.iter().rev().find(|c| c.enabled && c.rect.contains(x, y)).cloned() {
             return Some(self.hit(c.hit).into_iter().collect());
-        }
-        if !self.rect.contains(x, y) {
-            return None;
         }
         if matches!(self.mode, Mode::Edit { .. }) && self.text_rect.contains(x, y) {
             return None;
@@ -352,7 +350,7 @@ impl MicroPlanView {
 
     /// Chiave del controllo sotto il punto, distinta da quelle degli altri pulsanti della finestra.
     pub(super) fn hover_key(&self, x: f32, y: f32) -> Option<u32> {
-        if !self.is_open() {
+        if !self.contains(x, y) {
             return None;
         }
         if self.close.w > 0.0 && self.close.contains(x, y) {
@@ -363,7 +361,7 @@ impl MicroPlanView {
 
     /// Descrizione del controllo sotto il punto.
     pub(super) fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, String)> {
-        if !self.is_open() {
+        if !self.contains(x, y) {
             return None;
         }
         if self.close.w > 0.0 && self.close.contains(x, y) {
@@ -882,6 +880,19 @@ mod tests {
         let (_, rr) = v.list[0];
         assert_eq!(v.click(rr.x + 2.0, rr.y + rr.h / 2.0), Some(Vec::new()));
         assert_eq!(v.click(900.0, 900.0), None);
+    }
+
+    #[test]
+    fn controls_outside_the_panel_do_not_answer() {
+        let mut v = MicroPlanView::default();
+        v.set(Some(shown(MicroPhase::Preview)));
+        // Riquadro troppo basso: «Modifica» del contesto finisce oltre il bordo in basso.
+        let r = Rect::new(0.0, 0.0, 400.0, HEAD_H + GAP + 14.0);
+        v.arrange(r, &|s| s.len() as f32 * 7.0);
+        let out = v.controls.iter().map(|c| c.rect).find(|c| c.y + c.h > r.h).expect("un pulsante oltre il bordo");
+        let (x, y) = (out.x + 2.0, r.h + 1.0);
+        assert!(out.contains(x, y));
+        assert!(v.click(x, y).is_none() && v.hover_key(x, y).is_none() && v.tooltip_at(x, y).is_none());
     }
 
     #[test]
