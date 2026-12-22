@@ -276,6 +276,13 @@ impl App {
     /// Editor attivo (src/boundary/ui/explorer): formattazione, tab dei documenti e tasti del
     /// file, tranne il prefix e le scorciatoie dell'app.
     fn key_editor(&mut self, vk: u16, chord: Chord) -> bool {
+        // Tasti della finestra del prompt (src/control/app/prompt_keys_glue.rs), solo con la
+        // tastiera lì: prima dell'editor e delle scorciatoie con gli stessi tasti.
+        if !self.prefix && !self.keymap.is_prefix(chord) && self.explorer.prompt_focused() && self.prompt_window_key(chord) {
+            self.eat_char();
+            self.invalidate();
+            return true;
+        }
         // Formattazione del documento nell'editor (`format-document`, Ctrl+Shift+L di default):
         // prima dell'editor, che altrimenti scarterebbe la scorciatoia tra i Ctrl sconosciuti.
         if !self.prefix
@@ -494,12 +501,6 @@ impl App {
             | A::PromptApplyNote => self.window_action(a),
         }
     }
-
-    /// Azioni della finestra del prompt (#137/#192). Le azioni locali (`prompt-send`,
-    /// `prompt-copy`, ...) arrivano qui solo dalla finestra stessa, non dalla keymap globale.
-    /// Da collegare a `prompt_glue.rs` quando la finestra del prompt esiste su questo branch;
-    /// la scorciatoia globale è già riconosciuta e consumata anche con l'editor attivo.
-    fn prompt_action(&mut self, _a: Action) {}
 
     /// Azioni sui pane: split, focus, ridimensionamento, zoom, chiusura, scambio, copia e
     /// incolla, ricerca, grandezza del font, scrollback.

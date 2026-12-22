@@ -447,7 +447,7 @@ impl App {
 
     /// Pulsante di una nota, nell'elenco o nella scheda sul testo: correzione nel «Prima» (si annulla
     /// con Ctrl+Z) o riferimento; `choice` è il candidato scelto nella scheda.
-    fn prompt_note_action(&mut self, i: usize, choice: Option<usize>, x: f32, y: f32) {
+    pub(super) fn prompt_note_action(&mut self, i: usize, choice: Option<usize>, x: f32, y: f32) {
         // Le note valgono per il testo analizzato: dopo una modifica si ricalcolano prima.
         let Some(snap) = self.explorer.prompt_snapshot() else { return };
         let fresh = snap.version == snap.analyzed_version;

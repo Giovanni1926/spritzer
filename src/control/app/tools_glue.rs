@@ -29,7 +29,7 @@ impl App {
             MenuItem::new(ID_SQL_SHEET, "Console SQL"),
             MenuItem::new(ID_SQL_CONNECTIONS, "Connessioni SQL…"),
             MenuItem::separator(),
-            MenuItem::new(ID_PROMPT, PROMPT_CLEANER).icon(Icon::Munaciello),
+            MenuItem::new(ID_PROMPT, PROMPT_CLEANER).icon(Icon::Munaciello).shortcut(&self.keymap.shortcut(Action::PromptWindow).unwrap_or_default()),
             MenuItem::new(ID_SHORTCUTS, "Scorciatoie").shortcut(&self.keymap.shortcut(Action::ShowShortcuts).unwrap_or_default()),
         ];
         let open = self.explorer.console_list();

@@ -129,7 +129,7 @@ impl App {
         }
         // Albero dei file, sessioni, editor, anteprima, API explorer, immagine e diff.
         if let Some((r, text)) = self.explorer.tooltip_at(x, y) {
-            return Some((r, text.to_string()));
+            return Some((r, self.prompt_tip(x, y, text.to_string())));
         }
         // Righe dell'albero con il nome tagliato dalla larghezza della colonna: il nome intero.
         if let Some(hit) = self.explorer.tree_tooltip_at(x, y, &|s| self.renderer.etext_width(s)) {

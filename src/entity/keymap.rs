@@ -292,7 +292,7 @@ pub fn action_label(a: Action) -> String {
         PromptWindow => tr("Apri Prompt Cleaner").into(),
         PromptSend => tr("Invia il prompt").into(),
         PromptPasteAndSend => tr("Incolla e invia senza anteprima").into(),
-        PromptCopy => tr("Copia il testo del Prima").into(),
+        PromptCopy => tr("Copia il testo «Dopo»").into(),
         PromptUndo => tr("Annulla l'ultima trasformazione").into(),
         PromptPrevNote => tr("Nota precedente").into(),
         PromptNextNote => tr("Nota successiva").into(),
@@ -307,10 +307,10 @@ pub fn action_description(a: Action) -> String {
     let tr = crate::entity::i18n::tr;
     match a {
         PromptWindow => tr("Apre Prompt Cleaner dalla tab corrente; di default non ha tasti").into(),
-        PromptSend => tr("Invia alla destinazione il testo del Prima").into(),
-        PromptPasteAndSend => tr("Incolla il testo del Prima e lo invia senza anteprima").into(),
-        PromptCopy => tr("Copia negli appunti il testo del Prima").into(),
-        PromptUndo => tr("Annulla l'ultima trasformazione applicata al Prima").into(),
+        PromptSend => tr("Invia alla destinazione il testo «Dopo»").into(),
+        PromptPasteAndSend => tr("Aggiunge gli appunti al «Prima» e invia subito, con i controlli di «Invia»").into(),
+        PromptCopy => tr("Copia negli appunti il «Dopo», come il pulsante «Copia»").into(),
+        PromptUndo => tr("Annulla la scrittura nel «Prima»; finita quella, l'ultima trasformazione").into(),
         PromptPrevNote => tr("Passa alla nota precedente").into(),
         PromptNextNote => tr("Passa alla nota successiva").into(),
         PromptApplyNote => tr("Applica al Prima la nota corrente").into(),
@@ -775,6 +775,8 @@ impl Keymap {
             }
         }
         let mut km = Self::with_prefix(prefix);
+        // Azioni della finestra del prompt già spostate da `config.toml`.
+        let mut moved: Vec<Action> = Vec::new();
         for (k, v) in &cfg.prefix_bindings {
             match Self::entry(k, v) {
                 Ok((b, a)) => set(&mut km.prefix_table, b, a),
@@ -783,6 +785,14 @@ impl Keymap {
         }
         for (k, v) in &cfg.bindings {
             match Self::entry(k, v) {
+                // Un tasto della finestra del prompt resta locale: sostituisce il suo default.
+                Ok((Binding::Chord(c), Some(a))) if a.is_prompt_local() => {
+                    if !moved.contains(&a) {
+                        km.window_table.retain(|(_, x)| *x != a);
+                        moved.push(a);
+                    }
+                    set(&mut km.window_table, Binding::Chord(c), Some(a));
+                }
                 Ok((Binding::Chord(c), a)) => {
                     if a == Some(Action::PromptWindow) {
                         km.warn_prompt_window_config(k, c, &mut errs);
@@ -1273,7 +1283,7 @@ mod tests {
         let send = row(Action::PromptSend);
         assert_eq!(send.area, Area::Prompt);
         assert_eq!(send.keys, vec!["Ctrl+Enter".to_string()]);
-        assert_eq!(send.description, "Invia alla destinazione il testo del Prima");
+        assert_eq!(send.description, "Invia alla destinazione il testo «Dopo»");
         assert_eq!(send.conflict, None);
         let copy = row(Action::PromptCopy);
         assert_eq!(copy.keys, vec!["Ctrl+Shift+C".to_string()]);
@@ -1294,6 +1304,19 @@ mod tests {
         assert!(!Action::PromptSend.is_prompt_window());
         assert_eq!(action_area(Action::PromptSend), Area::Prompt);
         assert_eq!(action_label(Action::PromptWindow), "Apri Prompt Cleaner");
+    }
+
+    /// Un tasto della finestra del prompt cambiato in `config.toml` sostituisce il default e resta
+    /// locale: non diventa una scorciatoia globale.
+    #[test]
+    fn prompt_window_keys_can_be_rebound() {
+        let (k, errs) = Keymap::from_config(&cfg(None, &[], &[("Ctrl+Alt+Enter", "prompt-send"), ("F9", "prompt-send")]));
+        assert!(errs.is_empty(), "{errs:?}");
+        assert_eq!(k.prompt_window(chord("Ctrl+Enter")), None);
+        assert_eq!(k.prompt_window(chord("Ctrl+Alt+Enter")), Some(Action::PromptSend));
+        assert_eq!(k.prompt_window(chord("F9")), Some(Action::PromptSend));
+        assert_eq!(k.direct(chord("F9")), None);
+        assert_eq!(k.prompt_window(chord("Alt+Up")), Some(Action::PromptPrevNote));
     }
 
     /// La scorciatoia globale `prompt-window` si configura in `config.toml` come le altre

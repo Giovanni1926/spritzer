@@ -282,9 +282,25 @@
   applicano subito all'anteprima, «Ripristina predefiniti» rimette i valori iniziali, Esc chiude.
   I valori stanno in `layout.json` del workspace o in `config.toml` secondo la chiave (vedi
   [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md)).
-- Una scorciatoia globale configurabile apre la finestra dalla tab corrente. Dentro: `Ctrl+Invio`
-  invia, `Ctrl+Maiusc+Invio` incolla e invia senza anteprima, `Ctrl+Maiusc+C` copia, `Ctrl+Z`
-  annulla l'ultima trasformazione, `Alt+Su`/`Alt+Giù` naviga le note, `Alt+Invio` applica la nota
-  corrente. Le scorciatoie compaiono nel foglio `F1` e nei tooltip; i conflitti con tasti già presi
-  da editor e terminale sono segnalati, e la scorciatoia non è attiva quando un altro pannello è in
-  primo piano.
+- Una scorciatoia globale apre la finestra dalla tab corrente: non ha tasti di default e si sceglie
+  in `config.toml` (`[keys.bindings]`, azione `prompt-window`); con i tasti appare anche nel menu
+  «Strumenti».
+- Con la tastiera nella finestra, anche staccata:
+
+  | Tasti | Azione |
+  |---|---|
+  | `Ctrl+Invio` | invia alla destinazione, come «Invia» |
+  | `Ctrl+Maiusc+Invio` | aggiunge gli appunti in fondo al «Prima», come incollati, e invia subito senza fermarsi sul «Dopo», con gli stessi controlli e lo stesso oscuramento dei segreti di «Invia» |
+  | `Ctrl+Maiusc+C` | copia il «Dopo», come «Copia» |
+  | `Ctrl+Z` | annulla la scrittura nel «Prima», come negli altri editor; finita quella, annulla l'ultima trasformazione ancora attiva |
+  | `Alt+Su` / `Alt+Giù` | nota precedente o successiva: il cursore va sulla parola, la riga dell'elenco si evidenzia e si apre la sua scheda |
+  | `Alt+Invio` | applica la nota corrente (con più candidati apre il menu) |
+
+  `Ctrl+S` («Salva» del file) ed `Esc` (chiude la scheda) restano com'erano. Si cambiano con le
+  azioni `prompt-send`, `prompt-paste-send`, `prompt-copy`, `prompt-undo`, `prompt-prev-note`,
+  `prompt-next-note`, `prompt-apply-note`: il tasto nuovo sostituisce quello di default e vale
+  solo nella finestra.
+- Fuori dalla finestra (terminale, editor, altri pannelli) questi tasti fanno quello che facevano.
+  Le scorciatoie compaiono nel foglio `F1` (con i conflitti con i tasti di editor, terminale e app)
+  e nei suggerimenti di «Invia», «Copia», «Annulla» e delle righe delle note. Nella finestra
+  staccata non ci sono suggerimenti né il foglio.

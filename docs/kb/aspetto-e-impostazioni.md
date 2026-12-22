@@ -282,4 +282,5 @@ Senza prefisso: `Ctrl+Shift+F` cerca nel terminale, doppio `Shift` cerca file, `
 nei file, `Ctrl+Shift+L` formatta, `Ctrl+W`/`Ctrl+Tab` per le tab dei file, `Ctrl+\` apri a lato.
 Prompt Cleaner non ha una scorciatoia globale di default: si sceglie con l'azione
 `prompt-window` (per esempio `"Ctrl+Alt+P" = "prompt-window"`); i conflitti con tasti già presi
-sono segnalati (vedi [finestra-prompt.md](finestra-prompt.md)).
+sono segnalati. I tasti che valgono solo dentro la finestra (`Ctrl+Invio`, `Alt+Su`/`Giù` e gli
+altri) sono in [finestra-prompt.md](finestra-prompt.md).
