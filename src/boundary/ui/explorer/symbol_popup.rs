@@ -378,6 +378,7 @@ mod tests {
         Found {
             hit: Hit { origin: Origin::Disk(rel.into()), line, start, end, line_text: text.into(), line_offset: 0, block_end: None },
             def: Some(SymbolKind::Fn),
+            cfg_test_line: None,
         }
     }
 

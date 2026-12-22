@@ -652,6 +652,7 @@ mod tests {
         Found {
             hit: Hit { origin: Origin::Disk(path.into()), line, start, end, line_text: text.into(), line_offset: 0, block_end: None },
             def: None,
+            cfg_test_line: None,
         }
     }
 
@@ -683,6 +684,7 @@ mod tests {
         f.push(batch(vec![Found {
             hit: Hit { origin: Origin::Unsaved(PathBuf::from("src/a.rs")), line: 0, start: 0, end: 1, line_text: "x".into(), line_offset: 0, block_end: None },
             def: None,
+            cfg_test_line: None,
         }]));
         assert_eq!(f.groups.len(), 4);
         let (text, err) = f.status_line();

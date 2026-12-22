@@ -9,6 +9,7 @@ pub mod describe;
 pub mod estimate;
 pub mod glossary;
 pub mod history;
+pub mod impact;
 pub mod instruction_conflicts;
 pub mod instructions;
 pub mod line_range;

@@ -119,6 +119,8 @@ pub struct SymbolRequest {
 pub struct Found {
     pub hit: Hit,
     pub def: Option<SymbolKind>,
+    /// Riga 0-based del primo `#[cfg(test)]` del file del risultato, se c'è (solo file Rust).
+    pub cfg_test_line: Option<u32>,
 }
 
 impl Found {
@@ -1275,6 +1277,7 @@ mod tests {
                 block_end: None,
             },
             def: Some(SymbolKind::Fn),
+            cfg_test_line: None,
         };
         assert_eq!(locations(&[f]), vec![Location { file: "src/usage.rs".into(), line: 0, col: 3 }]);
         let _ = std::fs::remove_dir_all(&d);

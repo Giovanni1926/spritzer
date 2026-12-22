@@ -455,18 +455,19 @@ impl Matcher {
         if limit == 0 {
             return out;
         }
+        let cfg_test = if lang == Lang::Rust { facts::cfg_test_line(text) } else { None };
         match self {
             Matcher::Text { searcher, pre } => {
                 if pre.as_ref().is_some_and(|p| !p.found_in(text)) {
                     return out;
                 }
                 if searcher.multiline() {
-                    return blocks(searcher, text, origin, limit);
+                    return blocks(searcher, text, origin, limit, cfg_test);
                 }
                 for (i, line) in text.split('\n').enumerate() {
                     let line = line.strip_suffix('\r').unwrap_or(line);
                     for (s, e) in searcher.find_in(line, limit - out.len()) {
-                        out.push(found(origin, i, line, s, e, None));
+                        out.push(found(origin, i, line, s, e, None, cfg_test));
                     }
                     if out.len() >= limit {
                         break;
@@ -488,7 +489,7 @@ impl Matcher {
                     let line = lines.get(t.line as usize).copied().unwrap_or("");
                     let s = (t.col as usize).min(line.len());
                     let e = (s + t.name.len()).min(line.len());
-                    out.push(found(origin, t.line as usize, line, s, e, if *defs { t.kind } else { None }));
+                    out.push(found(origin, t.line as usize, line, s, e, if *defs { t.kind } else { None }, cfg_test));
                     if out.len() >= limit {
                         break;
                     }
@@ -499,17 +500,26 @@ impl Matcher {
     }
 }
 
-fn found(origin: &Origin, line_no: usize, line: &str, s: usize, e: usize, def: Option<crate::entity::index::SymbolKind>) -> Found {
+fn found(
+    origin: &Origin,
+    line_no: usize,
+    line: &str,
+    s: usize,
+    e: usize,
+    def: Option<crate::entity::index::SymbolKind>,
+    cfg_test_line: Option<u32>,
+) -> Found {
     let (line_text, line_offset) = clip(line, s, e);
     Found {
         hit: Hit { origin: origin.clone(), line: line_no as u32, start: s as u32, end: e as u32, line_text, line_offset, block_end: None },
         def,
+        cfg_test_line,
     }
 }
 
 /// Blocchi su più righe in `text`: un `Found` per blocco con la prima riga (evidenziata fino
 /// alla fine) e la fine del blocco in `Hit::block_end`.
-fn blocks(searcher: &Searcher, text: &str, origin: &Origin, limit: usize) -> Vec<Found> {
+fn blocks(searcher: &Searcher, text: &str, origin: &Origin, limit: usize, cfg_test_line: Option<u32>) -> Vec<Found> {
     let mut out = Vec::new();
     let mut lines = text.split('\n').enumerate().peekable();
     for b in searcher.find_blocks(text, limit) {
@@ -519,7 +529,7 @@ fn blocks(searcher: &Searcher, text: &str, origin: &Origin, limit: usize) -> Vec
         let line = line.strip_suffix('\r').unwrap_or(line);
         let s = (b.start as usize).min(line.len());
         let e = if b.end_line == b.line { (b.end as usize).min(line.len()) } else { line.len() };
-        let mut f = found(origin, first, line, s, e.max(s), None);
+        let mut f = found(origin, first, line, s, e.max(s), None, cfg_test_line);
         if b.end_line != b.line {
             f.hit.block_end = Some((b.end_line, b.end));
         }
@@ -975,6 +985,35 @@ mod tests {
             assert!(t.elapsed() < Duration::from_secs(120), "indice mai pronto: {:?}", reg.state(root));
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn found_porta_la_riga_di_cfg_test_del_file() {
+        let d = temp_dir("cfgtest");
+        put(
+            &d,
+            "src/lib.rs",
+            b"fn target() {}\nfn main() { target(); }\n#[cfg(test)]\nmod tests {\n    fn t() { target(); }\n}\n",
+        );
+        put(&d, "other.rs", b"fn other() { target(); }\n");
+        let reg = IndexRegistry::with_dir(Waker::default(), None);
+        let req = SymbolRequest {
+            root: d.clone(),
+            name: "target".into(),
+            what: SymbolQuery::Usages,
+            unsaved: Vec::new(),
+            max_hits: 100,
+        };
+        let b = wait(&reg.symbols(req));
+        assert!(b.error.is_none() && b.done);
+        let at = |file: &str, line: u32| {
+            b.found.iter().find(|f| f.hit.origin == Origin::Disk(file.into()) && f.hit.line == line).unwrap()
+        };
+        assert_eq!(at("src/lib.rs", 1).cfg_test_line, Some(2));
+        assert_eq!(at("src/lib.rs", 4).cfg_test_line, Some(2));
+        assert_eq!(at("other.rs", 0).cfg_test_line, None);
+        assert_eq!(b.found.len(), 3);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

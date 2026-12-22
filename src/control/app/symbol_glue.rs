@@ -300,7 +300,7 @@ mod tests {
 
     fn found(origin: Origin, line: u32, start: u32) -> Found {
         let hit = Hit { origin, line, start, end: start + 3, line_text: String::new(), line_offset: 0, block_end: None };
-        Found { hit, def: None }
+        Found { hit, def: None, cfg_test_line: None }
     }
 
     fn disk(rel: &str, line: u32, start: u32) -> Found {
