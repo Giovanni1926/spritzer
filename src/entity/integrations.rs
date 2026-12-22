@@ -16,7 +16,7 @@ use serde_json::Value;
 /// Strumenti che fanno una domanda all'utente (scelte, approvazione del piano).
 pub const QUESTION_TOOLS: &str = "AskUserQuestion|ExitPlanMode";
 /// Strumenti ascoltati in `PreToolUse`: domande, modifica dei file (perimetro) e shell (build).
-pub const PRETOOLUSE_TOOLS: &str = "AskUserQuestion|ExitPlanMode|Edit|Write|Bash";
+pub const PRETOOLUSE_TOOLS: &str = "AskUserQuestion|ExitPlanMode|Edit|Write|Bash|PowerShell";
 /// Eventi hook di Claude Code collegati dal bridge `spritzer hook` e loro `matcher`
 /// (`None` = evento senza matcher, tutti gli strumenti).
 pub const HOOK_EVENTS: [(&str, Option<&str>); 7] = [

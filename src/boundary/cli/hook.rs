@@ -15,9 +15,9 @@
 //! handle standard e, se Claude Code lo avvia con `windowsHide`, senza console; l'eventuale
 //! sequenza si mescolerebbe comunque con il ridisegno di Ink.
 //!
-//! `PreToolUse` su `Bash` aggiunge un avviso non bloccante (`additionalContext`) quando il
-//! comando è `cargo build`/`cargo run` e l'eseguibile di destinazione è aperto: la build
-//! fallirebbe con «Accesso negato» (os error 5).
+//! `PreToolUse` su `Bash` e `PowerShell` aggiunge un avviso non bloccante (`additionalContext`)
+//! quando il comando è `cargo build`/`cargo run` e l'eseguibile di destinazione è aperto: la
+//! build fallirebbe con «Accesso negato» (os error 5).
 //!
 //! Su `UserPromptSubmit` l'hook fa anche da ponte per l'indice momentaneo dei termini
 //! (#172): se il prompt cita termini confermati nel file della sessione
@@ -170,7 +170,7 @@ pub fn run(arg: Option<&str>) {
     // Ogni evento porta `transcript_path`: lega la sessione al pane per la barra del contesto.
     crate::boundary::cli::statusline::record_pane_session(&v);
     let event = v["hook_event_name"].as_str().or(arg).unwrap_or_default();
-    if event == "PreToolUse" && v["tool_name"].as_str() == Some("Bash") {
+    if event == "PreToolUse" && is_shell_tool(v["tool_name"].as_str().unwrap_or_default()) {
         let build = build_context(&v);
         if let Some(mut out) = respond(event, &v) {
             if let Some(context) = build {
@@ -397,7 +397,13 @@ struct BuildCommand {
     bin: Option<String>,
 }
 
-/// Divide un comando Bash in segmenti (separatori `&&`, `||`, `;`, `|`, a capo) con i token
+/// Vero se lo strumento di Claude Code esegue un comando di shell: `Bash` o, su Windows,
+/// `PowerShell`.
+fn is_shell_tool(tool: &str) -> bool {
+    matches!(tool, "Bash" | "PowerShell")
+}
+
+/// Divide un comando di shell in segmenti (separatori `&&`, `||`, `;`, `|`, a capo) con i token
 /// senza virgolette.
 fn shell_segments(command: &str) -> Vec<Vec<String>> {
     let mut segments = vec![Vec::new()];
@@ -560,8 +566,8 @@ fn resolve_product(build: &BuildCommand, cwd: &Path, env_target: Option<&str>) -
     Some(target_dir.join(profile).join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
 }
 
-/// Testo di avviso se il comando `Bash` è una build Rust e l'eseguibile di destinazione è
-/// aperto. `None` se non c'è nulla da segnalare.
+/// Testo di avviso se il comando di shell (`Bash` o `PowerShell`) è una build Rust e
+/// l'eseguibile di destinazione è aperto. `None` se non c'è nulla da segnalare.
 pub fn build_context(v: &Value) -> Option<String> {
     let env_target = std::env::var("CARGO_TARGET_DIR").ok();
     build_context_with(v, env_target.as_deref(), &os::is_file_locked)
@@ -1522,7 +1528,7 @@ mod tests {
         assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "~/.claude/notify.sh");
         assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], integrations::PRETOOLUSE_TOOLS);
         let matcher = v["hooks"]["PreToolUse"][0]["matcher"].as_str().unwrap();
-        for tool in ["Edit", "Write", "Bash", "AskUserQuestion", "ExitPlanMode"] {
+        for tool in ["Edit", "Write", "Bash", "PowerShell", "AskUserQuestion", "ExitPlanMode"] {
             assert!(matcher.split('|').any(|t| t == tool), "{tool} in {matcher}");
         }
         assert_eq!(v["hooks"]["PostToolUse"][0]["matcher"], QUESTION_TOOLS);
@@ -1541,6 +1547,15 @@ mod tests {
     }
 
     #[test]
+    fn shell_tool_recognition_includes_powershell() {
+        assert!(is_shell_tool("Bash"));
+        assert!(is_shell_tool("PowerShell"));
+        assert!(!is_shell_tool("Edit"));
+        assert!(!is_shell_tool("Write"));
+        assert!(!is_shell_tool(""));
+    }
+
+    #[test]
     fn cargo_build_command_detection() {
         assert!(parse_cargo_build("cargo build").is_some());
         assert!(parse_cargo_build("cargo run").is_some());
@@ -1552,6 +1567,11 @@ mod tests {
         assert!(parse_cargo_build("cargo clippy --all-targets").is_none());
         assert!(parse_cargo_build("echo cargo build").is_none());
         assert!(parse_cargo_build("cargo --version").is_none());
+        // Comandi PowerShell: chiamata con &, virgolette e assegnazione $env.
+        assert!(parse_cargo_build("& 'C:\\tools\\cargo.exe' build").is_some());
+        assert!(parse_cargo_build("$env:RUSTFLAGS='-D warnings'; cargo.exe run --release")
+            .is_some_and(|b| b.release));
+        assert!(parse_cargo_build("Get-ChildItem; cargo check").is_none());
     }
 
     #[test]
@@ -1626,6 +1646,21 @@ mod tests {
         };
         assert!(build_context_with(&v_release, None, &capture).is_some());
         assert_eq!(*last.borrow(), d.join("target").join("release").join(format!("other{}", std::env::consts::EXE_SUFFIX)));
+        // Lo stesso avviso vale per i comandi lanciati con lo strumento PowerShell.
+        let v_ps = json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "PowerShell",
+            "cwd": d,
+            "tool_input": { "command": "cargo build --release --bin other" }
+        });
+        assert!(build_context_with(&v_ps, None, &all).is_some());
+        let v_ps_check = json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "PowerShell",
+            "cwd": d,
+            "tool_input": { "command": "cargo check" }
+        });
+        assert_eq!(build_context_with(&v_ps_check, None, &all), None);
         let out: Value = serde_json::from_str(&build_context_output(&msg)).unwrap();
         assert_eq!(out["hookSpecificOutput"]["hookEventName"], "PreToolUse");
         assert_eq!(out["hookSpecificOutput"]["additionalContext"], msg);

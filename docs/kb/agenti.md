@@ -32,7 +32,7 @@ contenuto l'agente chiede le ultime righe con lo strumento MCP `terminal_tail` d
 - Gli hook si collegano e si tolgono da «Integrazioni» (riga «Hook» di Claude Code); il
   collegamento vale per le sessioni di Claude Code avviate da ora. Oltre allo stato dell'agente,
   con gli hook collegati Spritzer ascolta anche le modifiche di file (`Edit`, `Write`) e i comandi
-  shell (`Bash`) prima che partano; ricollegare aggiorna gli eventi ascoltati.
+  shell (`Bash` e `PowerShell`) prima che partano; ricollegare aggiorna gli eventi ascoltati.
 - Quando un prompt parte da Prompt Cleaner, Spritzer registra per quella sessione i
   controlli dichiarati nel prompt (in `%LOCALAPPDATA%\spritzer\controls\`, un file per sessione):
   la verifica («finché `cargo test` passa») e il perimetro («solo `src/…`»).
@@ -177,9 +177,9 @@ sandbox.
 ## Avvisi prima delle build (hook di Claude Code)
 
 - Con gli hook di Claude Code collegati (`~/.claude/settings.json`), prima di `cargo build` e
-  `cargo run` l'agente riceve un avviso se l'eseguibile di destinazione è aperto (in esecuzione):
-  dice quale file è aperto e che la build fallirebbe con «Accesso negato» (os error 5). Il comando
-  non viene bloccato.
+  `cargo run` (anche con lo strumento `PowerShell`) l'agente riceve un avviso se l'eseguibile di
+  destinazione è aperto (in esecuzione): dice quale file è aperto e che la build fallirebbe con
+  «Accesso negato» (os error 5). Il comando non viene bloccato.
 - Vale per i progetti Rust: l'eseguibile si ricava da `CARGO_TARGET_DIR`, `--target-dir` o
   `target`, dal nome del pacchetto in `Cargo.toml` (o da `--bin`) e dal profilo (`--release`,
   `-r`, `--profile`). `cargo check` e gli altri comandi che non scrivono l'eseguibile non danno
