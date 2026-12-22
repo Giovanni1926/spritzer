@@ -319,6 +319,26 @@ mod tests {
     }
 
     #[test]
+    fn pinned_choice_returns_as_a_tab_below_1200_and_stays_pinned_above() {
+        // Scelta attiva: a 1200 il «Dopo» è terza colonna, a 1199 torna scheda senza perdere la
+        // scelta, a 1200 di nuovo terza colonna.
+        let w = |width: f32, tab: Tab| plan(Rect::new(0.0, 0.0, width, 700.0), tab, false, true);
+        let above = w(1200.0, Tab::Dopo);
+        assert!(above.pinned && above.can_pin);
+        assert_eq!(above.active, Tab::Revisione);
+        assert!(above.after.is_some() && !tabs_in_order(above.narrow, above.pinned).contains(&Tab::Dopo));
+        let below = w(1199.0, Tab::Dopo);
+        assert!(!below.pinned && !below.can_pin);
+        assert_eq!(below.active, Tab::Dopo);
+        assert!(below.after.is_some() && tabs_in_order(below.narrow, below.pinned).contains(&Tab::Dopo));
+        let back = w(1200.0, Tab::Dopo);
+        assert!(back.pinned && back.after.is_some());
+        // Sotto 1200 non c'è «Affianca», sopra sì.
+        assert!(!w(1199.0, Tab::Dopo).can_pin);
+        assert!(w(1200.0, Tab::Dopo).can_pin);
+    }
+
+    #[test]
     fn a_temporary_view_keeps_the_text_and_the_pinned_after() {
         let r = Rect::new(0.0, 0.0, 1300.0, 700.0);
         let p = plan(r, Tab::Revisione, true, false);

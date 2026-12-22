@@ -89,6 +89,10 @@ pub struct Config {
     /// Controllo ortografico nel pannello della finestra del prompt (#191); di default attivo.
     #[serde(default = "yes")]
     pub prompt_spell_check: bool,
+    /// Il «Dopo» della finestra del prompt affiancato come terza colonna (#207). Vale da 1200
+    /// DIP; sotto quella larghezza torna una scheda senza perdere la scelta.
+    #[serde(default)]
+    pub prompt_after_pinned: bool,
     /// Barra del consumo (Claude Code / Codex) sopra la barra di stato.
     #[serde(default = "yes")]
     pub usage_bar: bool,
@@ -278,6 +282,7 @@ impl Default for Config {
             prompt_new_session_tokens: DEFAULT_PROMPT_NEW_SESSION_TOKENS,
             prompt_max_attachments: DEFAULT_PROMPT_MAX_ATTACHMENTS,
             prompt_spell_check: true,
+            prompt_after_pinned: false,
             usage_bar: true,
             update_check: true,
             hints: true,
@@ -444,6 +449,14 @@ impl Config {
         changed
     }
 
+    /// Scelta di affiancare il «Dopo» come terza colonna (`prompt_after_pinned`); true se
+    /// cambiata.
+    pub fn set_prompt_after_pinned(&mut self, on: bool) -> bool {
+        let changed = self.prompt_after_pinned != on;
+        self.prompt_after_pinned = on;
+        changed
+    }
+
     /// «Ripristina predefiniti» delle sole impostazioni della finestra del prompt in
     /// `config.toml`: soglie, timer della cache, proposta all'incolla, allegati, ortografia e
     /// agenti paralleli della divisione del lavoro. Gli altri valori (tema, lingua, shell,
@@ -457,6 +470,7 @@ impl Config {
             || self.prompt_max_attachments != d.prompt_max_attachments
             || self.max_parallel_agents != d.max_parallel_agents
             || self.prompt_spell_check != d.prompt_spell_check
+            || self.prompt_after_pinned != d.prompt_after_pinned
             || self.spell_check != d.spell_check;
         self.paste_proposal = d.paste_proposal;
         self.paste_proposal_lines = d.paste_proposal_lines;
@@ -465,6 +479,7 @@ impl Config {
         self.prompt_max_attachments = d.prompt_max_attachments;
         self.max_parallel_agents = d.max_parallel_agents;
         self.prompt_spell_check = d.prompt_spell_check;
+        self.prompt_after_pinned = d.prompt_after_pinned;
         self.spell_check = d.spell_check;
         changed
     }
@@ -880,6 +895,29 @@ mod tests {
             assert!(s.contains(key), "manca {key} in {s}");
         }
         assert_eq!(toml::from_str::<Config>(&s).unwrap(), custom);
+    }
+
+    #[test]
+    fn prompt_after_pinned_is_saved_and_read_back() {
+        let c = Config::default();
+        assert!(!c.prompt_after_pinned);
+        // Assente dal file: spento; scritto a mano: rispettato e conservato.
+        assert!(!toml::from_str::<Config>("").unwrap().prompt_after_pinned);
+        let parsed: Config = toml::from_str("prompt_after_pinned = true\n").unwrap();
+        assert!(parsed.prompt_after_pinned);
+        let s = toml::to_string_pretty(&parsed).unwrap();
+        assert!(s.contains("prompt_after_pinned = true"), "{s}");
+        assert!(toml::from_str::<Config>(&s).unwrap().prompt_after_pinned);
+        // Il metodo riporta se è cambiato qualcosa.
+        let mut c = Config::default();
+        assert!(c.set_prompt_after_pinned(true));
+        assert!(!c.set_prompt_after_pinned(true));
+        assert!(c.set_prompt_after_pinned(false));
+        assert!(!c.prompt_after_pinned);
+        // Ripristino predefiniti: torna spento.
+        assert!(c.set_prompt_after_pinned(true));
+        assert!(c.reset_prompt_defaults());
+        assert!(!c.prompt_after_pinned);
     }
 
     #[test]

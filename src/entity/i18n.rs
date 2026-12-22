@@ -2468,6 +2468,8 @@ static EN: &[(&str, &str)] = &[
     ("Le modifiche fatte da Spritzer si annullano una per una.", "Changes made by Spritzer can be undone one by one."),
     ("Affianca", "Pin beside"),
     ("Sgancia", "Unpin"),
+    ("Rifai", "Redo"),
+    ("Porta al blocco", "Go to block"),
     ("Porta alla prima cosa da decidere", "Go to the first item to decide"),
     ("Tutto pronto da inviare", "Everything is ready to send"),
     ("Fissa il «Dopo» come terza colonna", "Pin “After” as a third column"),

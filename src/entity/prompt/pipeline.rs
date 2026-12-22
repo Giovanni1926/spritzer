@@ -82,6 +82,9 @@ pub struct Reduction {
     /// Variazione percentuale dei token del blocco (negativa); `None` se non fa risparmiare.
     pub saving_pct: Option<i32>,
     pub undone: bool,
+    /// Posizione del blocco ridotto nel testo «Dopo» (byte): serve alla scheda per portare la
+    /// voce al suo blocco e segnarlo. `None` se non c'è un blocco individuabile.
+    pub range: Option<Range<usize>>,
 }
 
 /// Il «Dopo» con le riduzioni e i pesi.
@@ -159,10 +162,12 @@ pub fn run_known(
     let mut blocks: Vec<emit::Block> = Vec::new();
     let mut weight = 0;
     let mut chars = 0;
+    let mut block_of_reduction: Vec<(usize, usize)> = Vec::new();
     for (_, parts) in groups(text, pasted, known, undone) {
         let kind = parts[0].kind;
         // Un blocco noto che non è prosa sta sempre da solo nel suo gruppo.
         let certain = parts[0].known.filter(|_| kind != BlockKind::Prose).map(|i| &known[i]);
+        let reductions_before = out.reductions.len();
         let mut body = String::new();
         for p in &parts {
             let source = &text[p.range.clone()];
@@ -183,23 +188,36 @@ pub fn run_known(
         }
         weight += estimate(body, text_kind(kind));
         chars += body.chars().count();
+        let block_index = blocks.len();
         // Riferimento annullato: il codice torna, con il file da cui viene.
         if let [part] = parts.as_slice()
             && let Some(k) = part.known.map(|i| &known[i]).filter(|k| k.kind == KnownKind::Code)
             && out.reductions.iter().any(|r| r.id == reduction_id(Step::Reference, &text[part.range.clone()]) && r.undone)
         {
             blocks.push(emit::Block::material(emit::Kind::Code, body, Some(k.provenance.clone())));
-            continue;
+        } else {
+            blocks.push(match certain {
+                Some(k) => emit::Block::material(known_emit_kind(k.kind, body), body, Some(k.provenance.clone())),
+                None => match emit_kind(kind) {
+                    emit::Kind::Prose => emit::Block::prose(body),
+                    k => emit::Block::material(k, body, None),
+                },
+            });
         }
-        blocks.push(match certain {
-            Some(k) => emit::Block::material(known_emit_kind(k.kind, body), body, Some(k.provenance.clone())),
-            None => match emit_kind(kind) {
-                emit::Kind::Prose => emit::Block::prose(body),
-                k => emit::Block::material(k, body, None),
-            },
-        });
+        for r in &out.reductions[reductions_before..] {
+            if !block_of_reduction.iter().any(|(id, _)| *id == r.id) {
+                block_of_reduction.push((r.id, block_index));
+            }
+        }
     }
-    out.after = emit::emit(&blocks, &[], &refs);
+    let (after, ranges) = emit::emit_with_ranges(&blocks, &[], &refs);
+    out.after = after;
+    // Posizione nel «Dopo» di ogni riduzione: il blocco emesso che l'ha prodotta.
+    for r in &mut out.reductions {
+        if let Some((_, block)) = block_of_reduction.iter().find(|(id, _)| *id == r.id) {
+            r.range = ranges.get(*block).cloned().flatten();
+        }
+    }
     // Tag e righe vuote aggiunti dall'emissione.
     let extra: String = out.after.chars().skip(chars).collect();
     out.tokens_after = weight + estimate(&extra, TextKind::Prose);
@@ -215,6 +233,10 @@ pub fn reduce_attached(content: &str, undone: &[usize], files: &[String], secret
     let kind = kinds.next().filter(|k| kinds.all(|other| other == *k)).unwrap_or(BlockKind::Prose);
     let mut out = Output { obscured: masked.names, ..Output::default() };
     out.after = reduce(&masked.text, kind, undone, files, secrets, &mut out.reductions);
+    let range = (!out.after.is_empty()).then(|| 0..out.after.len());
+    for r in &mut out.reductions {
+        r.range = range.clone();
+    }
     out
 }
 
@@ -233,7 +255,7 @@ fn replaced_by_reference(source: &str, reference: &str, undone: &[usize], out: &
     let (before, after) = (estimate(source, TextKind::Code), estimate(reference, TextKind::Prose));
     let saving_pct = (after < before).then(|| -(((before - after) * 100 / before.max(1)) as i32)).filter(|p| *p != 0);
     if !out.iter().any(|r| r.id == id) {
-        out.push(Reduction { id, step: Step::Reference, saving_pct, undone: off });
+        out.push(Reduction { id, step: Step::Reference, saving_pct, undone: off, range: None });
     }
     !off
 }
@@ -368,7 +390,7 @@ fn reduce(
         let saving_pct = (after < before).then(|| -(((before - after) * 100 / before.max(1)) as i32)).filter(|p| *p != 0);
         // Lo stesso testo incollato due volte ha un solo id: una sola voce nell'elenco.
         if !out.iter().any(|r| r.id == id) {
-            out.push(Reduction { id, step, saving_pct, undone: off });
+            out.push(Reduction { id, step, saving_pct, undone: off, range: None });
         }
         if !off {
             text = c.text;
@@ -518,6 +540,47 @@ mod tests {
         assert!(!again.reductions.is_empty());
         assert!(again.reductions.iter().all(|r| r.undone), "{:?}", again.reductions);
         assert_eq!(again.after.matches(" ... ok").count(), log.matches(" ... ok").count());
+    }
+
+    #[test]
+    fn reduction_points_to_its_block_and_follows_a_new_analysis() {
+        let log = LOG.replace("\r\n", "\n");
+        let question = "perché?";
+        let text = format!("{question}\n\n{log}");
+        let first = run(&text, &[question.len() + 2..text.len()], &[], &files(), &[], &KnownSecrets::new());
+        let log_red = first.reductions.iter().find(|r| r.step == Step::Log).expect("log ridotto");
+        let range = log_red.range.clone().expect("posizione del blocco");
+        assert!(first.after[range.clone()].starts_with("<log"), "{:?}", &first.after[range.clone()]);
+        assert!(first.after[range.clone()].ends_with("</log>"));
+        // Annullata resta al suo posto di blocco, e rifarla (togliendola da `undone`) la riporta.
+        let undone = run(&text, &[question.len() + 2..text.len()], &[log_red.id], &files(), &[], &KnownSecrets::new());
+        let off = undone.reductions.iter().find(|r| r.id == log_red.id).expect("voce annullata");
+        assert!(off.undone);
+        let off_range = off.range.clone().expect("blocco annullato");
+        assert_eq!(off_range.start, range.start);
+        assert!(undone.after[off_range].starts_with("<log"));
+        let redone = run(&text, &[question.len() + 2..text.len()], &[], &files(), &[], &KnownSecrets::new());
+        assert_eq!(redone.reductions.iter().find(|r| r.id == log_red.id).unwrap().range, Some(range.clone()));
+        // Nuova analisi con una frase in più davanti: il blocco si sposta e la posizione lo segue.
+        let moved_text = format!("altra frase\n\n{question}\n\n{log}");
+        let start = moved_text.find(&log).unwrap();
+        let moved = run(&moved_text, &[start..moved_text.len()], &[], &files(), &[], &KnownSecrets::new());
+        let moved_range = moved.reductions.iter().find(|r| r.id == log_red.id).unwrap().range.clone().unwrap();
+        assert_ne!(moved_range, range);
+        assert!(moved.after[moved_range.clone()].starts_with("<log"));
+        assert_eq!(moved_range.start, moved.after.find("<log").unwrap());
+    }
+
+    #[test]
+    fn attached_reduction_has_a_range_and_can_be_redone() {
+        let content = "test a ... ok\ntest b ... FAILED\nerror: test failed\n".repeat(8);
+        let out = reduce_attached(&content, &[], &files(), &KnownSecrets::new());
+        let log = out.reductions.iter().find(|r| r.step == Step::Log).expect("log ridotto");
+        assert_eq!(log.range, Some(0..out.after.len()));
+        let off = reduce_attached(&content, &[log.id], &files(), &KnownSecrets::new());
+        assert!(off.reductions.iter().any(|r| r.id == log.id && r.undone));
+        let again = reduce_attached(&content, &[], &files(), &KnownSecrets::new());
+        assert!(!again.reductions.iter().any(|r| r.undone));
     }
 
     #[test]

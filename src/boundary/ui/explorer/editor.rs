@@ -1025,6 +1025,28 @@ impl Editor {
         }
     }
 
+    /// Porta la riga `line` (0-based) in vista nel testo, a un terzo dall'alto (click su una
+    /// modifica della scheda «Dopo», #207). Con `wrap` usa la prima riga di schermo del blocco.
+    pub(super) fn scroll_to_line(&mut self, line: usize) {
+        let g = self.geo;
+        if g.line_h <= 0.0 || self.buf.lines.is_empty() {
+            return;
+        }
+        self.sync_wrap_from_geo();
+        let line = line.min(self.buf.lines.len() - 1);
+        let row = if self.wrap {
+            self.wrap_map.line_start_row(line)
+        } else {
+            line
+        };
+        let view_h = (g.text.h - BAR).max(g.line_h);
+        let target = row as f32 * g.line_h - view_h / 3.0;
+        self.scroll_y = target.clamp(0.0, g.max_y.max(0.0));
+        if self.wrap {
+            self.scroll_x = 0.0;
+        }
+    }
+
     /// Rotella sull'area del testo (o dell'anteprima se il punto è lì).
     pub fn wheel(&mut self, x: f32, y: f32, delta: i32, horizontal: bool) {
         if self.mode == Mode::Form {

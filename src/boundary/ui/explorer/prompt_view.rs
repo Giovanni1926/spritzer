@@ -33,6 +33,7 @@ use std::ops::Range;
 
 pub(super) mod layout;
 mod actions;
+mod after_panel;
 mod keys;
 mod tabs;
 mod marks;
@@ -129,7 +130,7 @@ pub struct FileLink {
     pub spot: CodeSpot,
 }
 
-/// Una trasformazione applicata al «Dopo»: si può annullare e l'elenco la ricorda.
+/// Una trasformazione applicata al «Dopo»: si può annullare e rifare, e la scheda la ricorda.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PromptTransform {
     /// Identificativo stabile per il control (annullamento e rianalisi).
@@ -137,8 +138,11 @@ pub struct PromptTransform {
     pub label: String,
     /// Risparmio indicato a destra (es. -87 per «log -87%»).
     pub saving_pct: Option<i32>,
-    /// Annullata dall'utente: la riga resta con il segno spento, senza pulsante.
+    /// Annullata dall'utente: la riga resta in grigio con «Rifai».
     pub undone: bool,
+    /// Posizione del blocco ridotto nel testo «Dopo» (byte): il click sulla modifica porta lì,
+    /// e il blocco prende riga verticale e nome. `None` se non individuabile.
+    pub block: Option<Range<usize>>,
 }
 
 /// Esito dell'analisi del testo mostrata dalla finestra.
@@ -232,6 +236,10 @@ pub enum PromptOut {
     ChooseDestination(f32, f32),
     /// «Annulla» sulla trasformazione `id`: rianalizzare senza di essa.
     UndoTransform(usize),
+    /// «Rifai» sulla trasformazione annullata `id`: rianalizzare con essa di nuovo.
+    RedoTransform(usize),
+    /// «Affianca»/«Sgancia»: ricordare in `config.toml` il «Dopo» come terza colonna.
+    AfterPinned(bool),
     /// Pulsante di una nota (indice in [`PromptAnalysis::notes`]) e angolo per un menu, in DIP.
     NoteAction(usize, f32, f32),
     /// Secondo pulsante di una nota, con la parola da aggiungere al dizionario.
@@ -322,6 +330,8 @@ enum Hit {
     AfterPin,
     Tab(Tab),
     Transform(usize),
+    /// Click sulla riga (o sul nome) di una modifica: porta al suo blocco nel «Dopo».
+    TransformBlock(usize),
     Note(usize),
     NoteSecondary(usize),
     NoteCheck(usize),
@@ -632,8 +642,15 @@ impl PromptView {
         self.select_tab(tab, outs);
     }
 
+    /// Scelta ricordata di affiancare il «Dopo» (da `config.toml`); true se cambiata.
+    pub fn set_after_pinned(&mut self, pinned: bool) -> bool {
+        let changed = self.after_pinned != pinned;
+        self.after_pinned = pinned;
+        changed
+    }
+
     /// «Affianca» fissa il «Dopo» come terza colonna (la scheda sparisce); «Sgancia» lo
-    /// riporta a scheda.
+    /// riporta a scheda. La scelta va salvata in `config.toml` dal control.
     fn toggle_after_pinned(&mut self, outs: &mut Vec<PromptOut>) {
         if self.after_pinned {
             self.after_pinned = false;
@@ -644,6 +661,7 @@ impl PromptView {
                 self.select_tab(Tab::Revisione, outs);
             }
         }
+        outs.push(PromptOut::AfterPinned(self.after_pinned));
     }
 
     /// Altezza della barra della lista di controllo sopra le note (#190).
@@ -652,14 +670,14 @@ impl PromptView {
     }
 
     fn max_list_scroll(&self) -> f32 {
-        let rows = self.analysis.notes.len() + self.analysis.transforms.len();
+        let rows = row_count(self.analysis.notes.len());
         let toolbar = self.list_toolbar_h();
         let h = self.layout.list.map_or(0.0, |r| (r.h - toolbar).max(0.0));
         (rows as f32 * ROW_H - (h - 8.0)).max(0.0)
     }
 
     fn update_list_metrics(&mut self, list: Option<Rect>) {
-        let rows = row_count(self.analysis.notes.len(), self.analysis.transforms.len());
+        let rows = row_count(self.analysis.notes.len());
         let toolbar = self.list_toolbar_h();
         let h = list.map_or(0.0, |r| (r.h - toolbar).max(0.0));
         self.max_list_scroll = (rows as f32 * ROW_H - (h - 8.0)).max(0.0);
@@ -772,9 +790,20 @@ impl PromptView {
                     self.select_tab(tab, &mut outs);
                 }
                 Hit::Transform(id) => {
-                    let undone = self.analysis.transforms.iter().find(|t| t.id == id).is_some_and(|t| t.undone);
-                    if !undone {
-                        outs.push(PromptOut::UndoTransform(id));
+                    if let Some(trn) = self.analysis.transforms.iter().find(|t| t.id == id)
+                        && trn.id != FIXED_TRANSFORM
+                    {
+                        if trn.undone {
+                            outs.push(PromptOut::RedoTransform(id));
+                        } else {
+                            outs.push(PromptOut::UndoTransform(id));
+                        }
+                    }
+                }
+                Hit::TransformBlock(id) => {
+                    let range = self.analysis.transforms.iter().find(|t| t.id == id).and_then(|t| t.block.clone());
+                    if let Some(range) = range {
+                        after_panel::reveal_block(self, &range);
                     }
                 }
                 Hit::Note(i) => outs.push(PromptOut::NoteAction(i, r.x, r.y + r.h)),
@@ -919,7 +948,13 @@ impl PromptView {
             Hit::AfterPin => "Fissa il «Dopo» come terza colonna",
             Hit::SaveFile => "Scrivi il «Prima» nel file (Ctrl+S)",
             Hit::CloseFile => "Torna alla finestra senza file",
+            Hit::Transform(id)
+                if self.analysis.transforms.iter().find(|t| t.id == *id).is_some_and(|t| t.undone) =>
+            {
+                "Rifai"
+            }
             Hit::Transform(_) => "Annulla",
+            Hit::TransformBlock(_) => "Porta al blocco",
             Hit::Attachment(_) => "Rimuovi l'allegato",
             Hit::AttachNotes => "Chiudi le note",
             Hit::NoteCheck(_) => "Segna come fatto o ignorato",
@@ -1113,14 +1148,17 @@ impl PromptView {
                     if !plan.pinned
                         && let Some(after_rect) = plan.after
                     {
-                        let (ed, btn) = tabs::draw_after_head(d, t, after_rect, plan.can_pin, plan.pinned, hover);
-                        if let Some(br) = btn {
-                            self.hits.push((Hit::AfterPin, br));
-                        }
-                        right_body = ed;
-                        if ed.w > 0.0 && ed.h > 0.0 {
-                            self.after.draw_area(d, ed, t, et, false, hover, zoom);
-                        }
+                        right_body = after_panel::draw(
+                            self,
+                            d,
+                            t,
+                            et,
+                            after_rect,
+                            plan.can_pin,
+                            plan.pinned,
+                            hover,
+                            zoom,
+                        );
                     }
                 }
                 Tab::Libreria => {
@@ -1134,14 +1172,17 @@ impl PromptView {
         if plan.pinned
             && let Some(after_rect) = plan.after
         {
-            let (ed, btn) = tabs::draw_after_head(d, t, after_rect, plan.can_pin, plan.pinned, hover);
-            if let Some(br) = btn {
-                self.hits.push((Hit::AfterPin, br));
-            }
-            right_body = ed;
-            if ed.w > 0.0 && ed.h > 0.0 {
-                self.after.draw_area(d, ed, t, et, false, hover, zoom);
-            }
+            right_body = after_panel::draw(
+                self,
+                d,
+                t,
+                et,
+                after_rect,
+                plan.can_pin,
+                plan.pinned,
+                hover,
+                zoom,
+            );
         }
         self.draw_actions(d, t, actions_rect, hover);
         self.layout = Layout { left_body, right_body, list: list_rect, drop: plan.drop };
@@ -1175,9 +1216,10 @@ impl Default for PromptView {
 
 // ---------- logica pura (con test) ----------
 
-/// Righe che compongono l'elenco completo delle note e delle trasformazioni.
-pub(crate) fn row_count(notes: usize, transforms: usize) -> usize {
-    notes + transforms
+/// Righe che compongono l'elenco della scheda «Revisione»: le trasformazioni stanno nella
+/// scheda «Dopo» (#207).
+pub(crate) fn row_count(notes: usize) -> usize {
+    notes
 }
 
 /// Numero con separatore delle migliaia nella lingua dell'interfaccia (2.100 / 2,100).
@@ -1409,7 +1451,13 @@ mod tests {
                 secondary_action: None,
                 choices: Vec::new(),
             }],
-            transforms: vec![PromptTransform { id: 7, label: "log ridotto".into(), saving_pct: Some(-87), undone: false }],
+            transforms: vec![PromptTransform {
+                id: 7,
+                label: "log ridotto".into(),
+                saving_pct: Some(-87),
+                undone: false,
+                block: None,
+            }],
             cost: None,
             rules: Vec::new(),
             checks: Vec::new(),
@@ -1517,6 +1565,29 @@ mod tests {
     }
 
     #[test]
+    fn after_scroll_survives_new_analysis_and_affianca_toggle() {
+        let mut pv = scrollable_after();
+        pv.after.scroll_y = 120.0;
+        pv.after.clamp_scroll();
+        let before = pv.after.scroll_y;
+        assert!(pv.set_after_pinned(true));
+        assert_eq!(pv.after.scroll_y, before, "cambiare disposizione non perde lo scorrimento");
+        let analysis = PromptAnalysis {
+            after: long_text(100, 200),
+            transforms: vec![PromptTransform {
+                id: 1,
+                label: "log".into(),
+                saving_pct: Some(-87),
+                undone: false,
+                block: Some(0..600),
+            }],
+            ..Default::default()
+        };
+        pv.apply_analysis(analysis, 2);
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, before), "la rianalisi conserva lo scorrimento");
+    }
+
+    #[test]
     fn click_on_buttons_returns_actions_and_left_falls_to_editor() {
         let mut pv = PromptView::new();
         pv.reset_with_text("ciao", false);
@@ -1581,8 +1652,8 @@ mod tests {
     }
 
     #[test]
-    fn transform_row_count_and_undo() {
-        assert_eq!(row_count(2, 1), 3);
+    fn review_list_counts_only_notes() {
+        assert_eq!(row_count(2), 2);
     }
 
     #[test]
@@ -1722,13 +1793,75 @@ mod tests {
         let mut v = PromptView::new();
         v.tab = Tab::Dopo;
         v.hits.push((Hit::AfterPin, Rect::new(0.0, 0.0, 60.0, 24.0)));
-        assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(Vec::new()));
+        assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(vec![PromptOut::AfterPinned(true)]));
         assert!(v.after_pinned);
         assert_eq!(v.tab, Tab::Revisione);
         v.hits.push((Hit::AfterPin, Rect::new(0.0, 0.0, 60.0, 24.0)));
-        assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(Vec::new()));
+        assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(vec![PromptOut::AfterPinned(false)]));
         assert!(!v.after_pinned);
         assert_eq!(v.tab, Tab::Dopo);
+        // La scelta ricordata arriva da config.toml e non sposta la scheda a vista.
+        assert!(v.set_after_pinned(true));
+        assert!(v.after_pinned);
+        assert!(!v.set_after_pinned(true));
+    }
+
+    #[test]
+    fn clicking_a_transform_undoes_redoes_and_secrets_do_nothing() {
+        let mut v = PromptView::new();
+        let trn = |id: usize, undone: bool| PromptTransform {
+            id,
+            label: "log".into(),
+            saving_pct: Some(-87),
+            undone,
+            block: None,
+        };
+        v.analysis.transforms = vec![trn(1, false), trn(2, true), trn(FIXED_TRANSFORM, false)];
+        v.hits.push((Hit::Transform(1), Rect::new(0.0, 0.0, 60.0, 24.0)));
+        assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(vec![PromptOut::UndoTransform(1)]));
+        v.hits.push((Hit::Transform(2), Rect::new(0.0, 0.0, 60.0, 24.0)));
+        assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(vec![PromptOut::RedoTransform(2)]));
+        v.hits.push((Hit::Transform(FIXED_TRANSFORM), Rect::new(0.0, 0.0, 60.0, 24.0)));
+        assert_eq!(v.click(10.0, 10.0), PromptClick::Handled(Vec::new()));
+        assert!(v.tooltip_at(10.0, 10.0).is_none(), "i segreti non hanno pulsante né suggerimento");
+    }
+
+    #[test]
+    fn clicking_a_transform_block_follows_the_block_after_a_new_analysis() {
+        let mut v = PromptView::new();
+        let long = long_text(100, 20);
+        let line_20 = long.match_indices('\n').nth(19).map_or(long.len(), |(i, _)| i + 1);
+        let line_70 = long.match_indices('\n').nth(69).map_or(long.len(), |(i, _)| i + 1);
+        v.layout = Layout {
+            left_body: Rect::new(0.0, 34.0, 399.0, 200.0),
+            right_body: Rect::new(400.0, 34.0, 400.0, 200.0),
+            list: None,
+            drop: Rect::new(0.0, 34.0, 399.0, 200.0),
+        };
+        v.after.geo.text = v.layout.right_body;
+        v.after.geo.gutter = 60.0;
+        v.after.geo.line_h = 20.0;
+        v.after.geo.cw = 10.0;
+        let analysis = |start: usize| PromptAnalysis {
+            after: long.clone(),
+            transforms: vec![PromptTransform {
+                id: 7,
+                label: "log".into(),
+                saving_pct: Some(-87),
+                undone: false,
+                block: Some(start..long.len()),
+            }],
+            ..Default::default()
+        };
+        v.apply_analysis(analysis(line_20), 1);
+        v.hits.push((Hit::TransformBlock(7), Rect::new(400.0, 40.0, 200.0, 24.0)));
+        assert_eq!(v.click(420.0, 50.0), PromptClick::Handled(Vec::new()));
+        let first = v.after.scroll_y;
+        assert!(first > 0.0, "prima posizione del blocco");
+        v.apply_analysis(analysis(line_70), 2);
+        v.hits.push((Hit::TransformBlock(7), Rect::new(400.0, 40.0, 200.0, 24.0)));
+        assert_eq!(v.click(420.0, 50.0), PromptClick::Handled(Vec::new()));
+        assert!(v.after.scroll_y > first, "la nuova analisi sposta il blocco e il click lo segue");
     }
 
     #[test]

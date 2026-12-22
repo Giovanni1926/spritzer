@@ -4063,6 +4063,18 @@ impl Explorer {
         changed
     }
 
+    /// Scelta ricordata di affiancare il «Dopo» come terza colonna (`config.toml`, #207); true
+    /// se qualche vista è cambiata.
+    pub fn set_prompt_after_pinned(&mut self, pinned: bool) -> bool {
+        let mut changed = false;
+        self.each_prompt_editor_mut(|e| {
+            if let Some(p) = e.prompt.as_deref_mut() {
+                changed |= p.set_after_pinned(pinned);
+            }
+        });
+        changed
+    }
+
     /// Scadenza della cache nella vista del prompt (testo, scaduta). True se è cambiata.
     pub fn set_prompt_cache(&mut self, label: Option<(String, bool)>) -> bool {
         let mut changed = false;

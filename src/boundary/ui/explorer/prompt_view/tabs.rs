@@ -288,42 +288,6 @@ pub(super) fn draw_list(pv: &mut PromptView, d: &mut Draw, t: &Theme, r: Rect, h
         }
         y += ROW_H;
     }
-    for trn in &pv.analysis.transforms {
-        if row_in(y, body) {
-            let rr = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), ROW_H);
-            let col = hex(if trn.undone { t.muted } else { t.accent });
-            if trn.undone {
-                d.outline(rr.x + 5.0, y + ROW_H / 2.0 - 4.0, 8.0, 8.0, col, 1.0);
-            } else {
-                d.ellipse(rr.x + 5.0, y + ROW_H / 2.0, 4.0, 4.0, col, None);
-            }
-            let mut label = trn.label.clone();
-            if let Some(p) = trn.saving_pct {
-                label.push_str(&format!("  ({}%)", p));
-            }
-            let text_w = if trn.undone {
-                let s = tr("Annullata");
-                let sw = d.r.ui_text_width(s);
-                d.ui_text(s, rr.x + rr.w - sw - 4.0, style::center_y(y, ROW_H, 18.0), sw + 4.0, 20.0, hex(t.muted));
-                (rr.w - sw - 24.0).max(0.0)
-            } else if trn.id == super::FIXED_TRANSFORM {
-                (rr.w - 20.0).max(0.0)
-            } else {
-                let action = tr("Annulla");
-                let bw = (d.r.ui_text_width(action) + 20.0).max(48.0);
-                let br = Rect::new(rr.x + rr.w - bw, y + 2.0, bw, BTN_H);
-                let hov = hover.is_some_and(|(x, y2)| br.contains(x, y2));
-                widgets::draw_button(d, t, br, action, Style::Normal, true, hov, false);
-                pv.hits.push((Hit::Transform(trn.id), br));
-                (br.x - rr.x - 14.0).max(0.0)
-            };
-            let fg = if trn.undone { t.muted } else { t.fg };
-            d.push_clip(rr.x + 16.0, y, text_w, ROW_H);
-            d.ui_text(&label, rr.x + 16.0, style::center_y(y, ROW_H, 18.0), text_w + 8.0, 20.0, hex(fg));
-            d.pop_clip();
-        }
-        y += ROW_H;
-    }
     d.pop_clip();
 }
 

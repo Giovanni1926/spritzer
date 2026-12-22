@@ -31,8 +31,9 @@
   «Revisione», «Dopo» e «Libreria». Sotto 720 DIP la finestra è una colonna sola con la scheda
   «Scrivi» davanti alle altre; cliccando «Scrivi» si vede l'editor, le altre schede il pannello.
   Da 1200 DIP nella scheda «Dopo» c'è «Affianca», che fissa il «Dopo» come terza colonna e diventa
-  «Sgancia» (la scheda «Dopo» sparisce); la scelta si ricorda, e sotto 1200 il «Dopo» torna una
-  scheda. La larghezza è quella dell'area della finestra, anche in una finestra staccata o in un
+  «Sgancia» (la scheda «Dopo» sparisce); la scelta si salva in `config.toml` (`prompt_after_pinned`)
+  e vale alle aperture successive, e sotto 1200 il «Dopo» torna una scheda senza perdere la
+  scelta. La larghezza è quella dell'area della finestra, anche in una finestra staccata o in un
   pannello diviso. Statistiche, Confronto e Piano a passi si aprono come viste temporanee del
   pannello, con titolo e «×» che riportano alla scheda di prima; cliccare un'altra scheda le chiude.
   In una finestra staccata o in un pannello diviso valgono le stesse schede, barre e tasti.
@@ -50,14 +51,19 @@
   lampadina); i numeri di riga compaiono solo quando la finestra ha un file `.prompt.md` collegato.
   I blocchi incollati hanno un fondo appena diverso, una riga verticale e, quando la provenienza è
   nota, una didascalia che la riporta.
-  La scheda «Revisione» ospita l'elenco di oggi (note e trasformazioni) con tutta l'altezza del
-  pannello: la barra di controllo «Note da rivedere: N» con «Inserisci come checklist nel testo»
-  quando ci sono note del lint, le righe delle note con i loro pulsanti e caselle fatto/ignorato,
-  e le trasformazioni con «Annulla»; la fascia in basso della finestra non c'è più. La scheda
-  «Dopo» è in sola lettura, si ricalcola dopo una breve pausa; in cima ha «Quello che riceve
-  l'agente» con «Affianca»/«Sgancia» da 1200 DIP. Il peso in token prima e dopo, il risparmio e il
-  costo stanno a destra nella barra delle azioni; accanto alla scheda «Dopo» compare il risparmio
-  in percentuale.
+  La scheda «Revisione» ospita l'elenco delle note con tutta l'altezza del pannello: la barra di
+  controllo «Note da rivedere: N» con «Inserisci come checklist nel testo» quando ci sono note del
+  lint, le righe delle note con i loro pulsanti e caselle fatto/ignorato; la fascia in basso della
+  finestra non c'è più. La scheda «Dopo» è in sola lettura, si ricalcola dopo una breve pausa; in
+  cima ha «Quello che riceve l'agente» con «Affianca»/«Sgancia» da 1200 DIP. Sotto la fascia, in
+  cima alla scheda, stanno le modifiche fatte da Spritzer, una per riga con il risparmio e
+  «Annulla»; una modifica annullata resta in grigio con «Rifai», che la rimette; i segreti oscurati
+  hanno un lucchetto e nessun pulsante. Sotto c'è il testo che riceve l'agente, con una riga
+  verticale e il nome della modifica sui blocchi ridotti (con il risparmio); il click su una
+  modifica porta al suo blocco, e la posizione si aggiorna a ogni nuova analisi. `Ctrl+Z`, finita
+  la scrittura da annullare nel «Prima», continua ad annullare l'ultima trasformazione. Il peso in
+  token prima e dopo, il risparmio e il costo stanno a destra nella barra delle azioni; accanto
+  alla scheda «Dopo» compare il risparmio in percentuale.
 - Nel «Prima» e nel «Dopo» le righe vanno a capo automaticamente alla larghezza della sezione: si
   va a capo sull'ultimo spazio che ci sta, a metà parola solo se la parola è più larga della riga.
   Gli a capo aggiunti sono solo a schermo: non finiscono mai nel testo copiato, inviato o salvato.
@@ -162,9 +168,9 @@
   connessione completa) si oscurano sempre per valore, anche se deboli, con il nome al posto del
   valore (`‹DB_PASSWORD›`): in «Dopo», in ciò che si copia o si invia, nelle note e nella bozza
   salvata, anche se il valore è spezzato da colori del terminale o scritto con gli escape del JSON.
-  L'elenco delle trasformazioni ne riporta i nomi, senza «Annulla»; il «Prima» resta com'è fino
-  alla chiusura di Spritzer, e «Salva» di un file `.prompt.md` scrive il «Prima» così com'è. Una
-  password chiesta e non salvata non è nota.
+  Le trasformazioni della scheda «Dopo» ne riportano i nomi con il lucchetto, senza pulsante; il
+  «Prima» resta com'è fino alla chiusura di Spritzer, e «Salva» di un file `.prompt.md` scrive il
+  «Prima» così com'è. Una password chiesta e non salvata non è nota.
   I dati personali riconosciuti nel materiale incollato (IBAN, carte di pagamento, codice fiscale)
   si oscurano nel «Dopo» (`[••••]`) con una nota e la voce «Annulla» nell'elenco delle
   trasformazioni; le frasi rivolte al modello (in italiano o in inglese) vengono racchiuse come dato
