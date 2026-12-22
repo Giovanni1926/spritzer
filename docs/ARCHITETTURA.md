@@ -309,6 +309,7 @@ La build completa richiede anche i "MSVC ARM64 build tools" di Visual Studio (li
 
 ### Ambiente di sviluppo
 - `. .\dev.ps1` imposta PATH (cargo, Zig 0.15.2) e `CARGO_TARGET_DIR=C:\dev\target\<nome-worktree>` (fuori da OneDrive, uno per worktree).
+- Build di più agenti in parallelo (2026-12-22): `scripts/build-base.ps1` compila le dipendenze una volta in `C:\dev\target\_base` e `dev.ps1` copia la base nella target di ogni worktree nuovo; sccache (`C:\dev\sccache`, 40 GB) copre il resto. Il crate `spritzer` usa la compilazione incrementale (`CARGO_INCREMENTAL` non impostata). Nei worktree secondari 3 job e priorità bassa, nel repository principale 8 job. La sola cache non bastava: `cargo check --all-targets` in un worktree nuovo 162 s, dalla base circa 32 s copia compresa; dopo una modifica da 18 s a 5 s grazie all'incrementale.
 - Le dipendenze Zig di libghostty sono nella cache di Zig (`%LOCALAPPDATA%\zig\p`); alcune sono state scaricate a mano in `C:\dev\zig-deps` e aggiunte con `zig fetch` perché la rete aziendale blocca il fetch di Zig.
 
 ## Piano e stato
