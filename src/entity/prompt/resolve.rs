@@ -725,14 +725,9 @@ pub fn resolve_candidates(mention: &Mention, exact: &[Candidate], near: &[Candid
         return Resolution::default();
     }
     let query = mention.text.rsplit('.').next().unwrap_or(&mention.text);
-    let query_l = query.to_lowercase();
-    let maxd = typo_threshold(query.chars().count());
     let mut best: Option<(usize, Candidate)> = None;
     for c in near {
-        let d = edit_distance(&query_l, &c.name.to_lowercase());
-        if d > maxd {
-            continue;
-        }
+        let Some(d) = typo_distance(query, &c.name) else { continue };
         let better = match &best {
             None => true,
             Some((bd, bc)) => d < *bd || (d == *bd && c < *bc),
@@ -850,6 +845,18 @@ fn dedup_sorted(mut v: Vec<Candidate>) -> Vec<Candidate> {
     v.dedup();
     v.sort_by(|a, b| a.label().cmp(&b.label()).then_with(|| a.name.cmp(&b.name)));
     v
+}
+
+/// Distanza fra un nome scritto e uno esistente, senza badare alle maiuscole; `None` oltre la
+/// soglia di refuso, che cresce con la lunghezza del nome.
+pub fn typo_distance(written: &str, name: &str) -> Option<usize> {
+    let (nw, nn) = (written.chars().count(), name.chars().count());
+    let max = typo_threshold(nw);
+    if nw.abs_diff(nn) > max {
+        return None;
+    }
+    let d = edit_distance(&written.to_lowercase(), &name.to_lowercase());
+    (d <= max).then_some(d)
 }
 
 fn typo_threshold(len: usize) -> usize {

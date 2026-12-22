@@ -8,7 +8,9 @@
   vedi [terminali.md](terminali.md)). Da «Strumenti» la destinazione è l'ultimo pane agente con il
   focus nella tab corrente, altrimenti nessuna.
 - Si stacca in una finestra separata («Stacca in una finestra») e si chiude senza inviare tenendo
-  il testo fino alla chiusura dell'app, salvo quando c'è una bozza salvata.
+  il testo, che resta anche come bozza dopo il riavvio.
+- «Apri nella finestra» dopo un incolla lungo aggiunge il testo in fondo al «Prima», segnato come
+  incollato, senza toccare quello che c'è già.
 - L'intestazione mostra agente, stato, modello, sessione, cartella di lavoro e token di contesto
   della destinazione; un click apre l'elenco dei pane agente della tab per cambiare destinazione e
   ricalcola «Dopo», note, cache e costo. Se la destinazione non è più disponibile compare un
@@ -27,7 +29,10 @@
   forma.
 - I riferimenti (percorsi, simboli, tabelle SQL, deittici come «questo file» o «l'errore»)
   risolvono in `file:riga` o `file:inizio-fine`; se un nome ha più candidati nasce una nota
-  «Scegli», un refuso diventa «Forse …». I risultati probabili dalla descrizione a parole (etichette,
+  «Scegli» (il pulsante apre l'elenco), un refuso diventa «Forse …» con «Usa». «Questo file» è
+  l'ultimo file mostrato nell'editor, «l'errore» l'ultimo comando fallito nel pane di destinazione o
+  negli altri pane della stessa cartella, «ieri» i commit del giorno prima che toccano i file citati.
+  Il materiale incollato non si risolve, ma aiuta a scegliere fra più candidati. I risultati probabili dalla descrizione a parole (etichette,
   traduzioni, titoli della documentazione, storico) entrano nel «Dopo» solo con un click. Le tabelle
   SQL citate portano colonne, percorso tra chiavi esterne, dialetto e permesso della connessione;
   tabelle o percorsi scomparsi danno una nota, con il nome nuovo e il commit quando git lo sa.
@@ -84,7 +89,8 @@
   tocca il file.
 - La bozza del testo «Prima» si salva automaticamente per workspace e destinazione con una breve
   pausa dopo l'ultima modifica e si ripropone alla riapertura, anche dopo un riavvio o un crash. Dopo
-  un invio riuscito la bozza si cancella; «Scarta bozza» chiede conferma. Il limite è di 200 KB.
+  un invio riuscito la bozza si cancella; «Scarta bozza» chiede conferma, svuota il «Prima» e si
+  annulla con `Ctrl+Z`. Cambiando destinazione la bozza segue il testo. Il limite è di 200 KB.
   Le bozze stanno in `%LOCALAPPDATA%\spritzer\prompt-drafts\`, un file per workspace.
 
 ## Libreria e variabili
@@ -137,7 +143,10 @@
 
 - Il costo stimato del prompt comprende la rilettura del contesto dalla cache: percentuale del
   limite di 5 ore con un abbonamento Claude Code o Codex, dollari con una chiave API, richieste
-  premium per Copilot CLI, secondo il provider per opencode.
+  premium per Copilot CLI, secondo il provider per opencode. Sta a destra nella barra delle azioni.
+  Con un abbonamento la stima compare dopo la prima variazione della percentuale osservata mentre
+  Spritzer è aperto, accanto alla percentuale già consumata; non c'è stima per Codex con chiave API
+  né quando il focus è su un pane diverso dalla destinazione, perché il consumo segue il focus.
 - I limiti di costo per workspace (costo massimo per prompt e per sessione, nella moneta
   dell'agente) stanno in `layout.json`. Quando il costo stimato supera il limite la finestra avvisa
   e blocca l'invio, salvo «Invia comunque» confermato; la barra del costo di sessione si aggiorna

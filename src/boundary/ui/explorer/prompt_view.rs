@@ -75,6 +75,8 @@ pub struct PromptAnalysis {
     pub after: String,
     pub notes: Vec<PromptNote>,
     pub transforms: Vec<PromptTransform>,
+    /// Costo stimato dell'invio, a destra nella barra delle azioni; `None` senza stima.
+    pub cost: Option<String>,
 }
 
 /// Azione chiesta dalla vista al control.
@@ -88,8 +90,10 @@ pub enum PromptOut {
     ChooseDestination(f32, f32),
     /// «Annulla» sulla trasformazione `id`: rianalizzare senza di essa.
     UndoTransform(usize),
-    /// Pulsante di una nota (indice in [`PromptAnalysis::notes`]).
-    NoteAction(usize),
+    /// Pulsante di una nota (indice in [`PromptAnalysis::notes`]) e angolo per un menu, in DIP.
+    NoteAction(usize, f32, f32),
+    /// «Scarta bozza».
+    DiscardDraft,
 }
 
 /// Esito del click sulla vista.
@@ -106,6 +110,7 @@ enum Hit {
     Send,
     Paste,
     Copy,
+    Discard,
     Destination,
     Transform(usize),
     Note(usize),
@@ -253,7 +258,8 @@ impl PromptView {
                         outs.push(PromptOut::UndoTransform(id));
                     }
                 }
-                Hit::Note(i) => outs.push(PromptOut::NoteAction(i)),
+                Hit::Note(i) => outs.push(PromptOut::NoteAction(i, r.x, r.y + r.h)),
+                Hit::Discard => outs.push(PromptOut::DiscardDraft),
             }
             return PromptClick::Handled(outs);
         }
@@ -276,6 +282,7 @@ impl PromptView {
             Hit::Send => "Nessuna destinazione",
             Hit::Paste => "Incolla il «Dopo» nel pane di destinazione senza inviare",
             Hit::Copy => "Copia il testo «Dopo»",
+            Hit::Discard => "Svuota il «Prima» e cancella la bozza salvata",
             Hit::Destination => "Scegli la destinazione dell'invio",
             Hit::Transform(_) => "Annulla",
             Hit::Note(_) => return None,
@@ -513,6 +520,7 @@ impl PromptView {
         for (hit, label, enabled) in [
             (Hit::Paste, tr("Incolla senza inviare").to_string(), self.can_send),
             (Hit::Copy, tr("Copia").to_string(), !self.analysis.after.is_empty()),
+            (Hit::Discard, tr("Scarta bozza").to_string(), !self.last_text.trim().is_empty()),
         ] {
             let w = (d.r.ui_text_width(&label) + 24.0).max(48.0);
             if x + w > r.x + r.w - PAD {
@@ -525,6 +533,13 @@ impl PromptView {
                 self.hits.push((hit, br));
             }
             x += w + 8.0;
+        }
+        if let Some(cost) = &self.analysis.cost {
+            let w = d.r.ui_text_width(cost);
+            let left = r.x + r.w - PAD - w;
+            if left > x {
+                d.ui_text(cost, left, style::center_y(r.y, r.h, 18.0), w + 4.0, 20.0, hex(t.muted));
+            }
         }
     }
 }
@@ -770,6 +785,7 @@ mod tests {
                 action: Some("Applica".into()),
             }],
             transforms: vec![PromptTransform { id: 7, label: "log ridotto".into(), saving_pct: Some(-87), undone: false }],
+            cost: None,
         };
         pv.apply_analysis(a.clone(), 5);
         assert_eq!(pv.analyzed_version(), 5);

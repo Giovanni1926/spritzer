@@ -44,7 +44,10 @@ mod ime;
 mod launch_glue;
 mod links;
 mod pane_drag;
+mod prompt_cost_glue;
+mod prompt_draft_glue;
 mod prompt_queue_glue;
+mod prompt_refs_glue;
 mod selection;
 mod search;
 mod sessions_glue;
@@ -431,6 +434,8 @@ impl App {
             Wake::Pty => self.drain_inbox(),
             Wake::Browser => self.on_browser_wake(),
             Wake::Usage => {
+                self.prompt_usage_changed();
+                self.prompt_refresh();
                 self.refresh_subagents();
                 self.invalidate();
             }
@@ -519,6 +524,7 @@ impl App {
             file_finder_glue::TEXT_TIMER => self.ff_text_timer(),
             anim_glue::ANIM_TIMER => self.anim_tick(),
             prompt_glue::ANALYSIS_TIMER => self.prompt_timer(),
+            prompt_draft_glue::DRAFT_TIMER => self.prompt_draft_flush(),
             _ => return Reply::Default,
         }
         Reply::Handled
@@ -596,6 +602,7 @@ impl App {
     /// Chiusura della finestra: conferma se un agente lavora o ci sono file da salvare.
     fn on_close(&mut self) -> Reply {
         if self.confirm_close() && self.explorer.confirm_quit() {
+            self.prompt_draft_flush();
             // Chiudere la finestra termina shell e agenti; il layout resta in layout.json.
             self.save();
             crate::boundary::system::sql::sessions::close_all();

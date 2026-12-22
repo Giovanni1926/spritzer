@@ -122,6 +122,11 @@ impl App {
                     self.choose_prompt_destination(id);
                 }
             }
+            MenuCtx::PromptRef(mention, candidates) => {
+                if let Some(c) = (id as usize).checked_sub(1).and_then(|i| candidates.get(i)) {
+                    self.prompt_choose_reference(mention, c.clone());
+                }
+            }
             MenuCtx::Explorer(target) => self.explorer.menu_action(&target, id, self.theme),
             MenuCtx::Session(s) => self.session_menu_action(&s, id),
             MenuCtx::SessionGroup(name) => self.session_group_menu_action(&name, id),
@@ -200,6 +205,8 @@ pub(super) enum MenuCtx {
     Tools,
     /// Scelta della destinazione della finestra del prompt (menu delle destinazioni).
     PromptDest(Vec<PaneId>),
+    /// Nota «Scegli» della finestra del prompt: menzione e possibili bersagli (id = indice + 1).
+    PromptRef(String, Vec<crate::entity::prompt::resolve::Candidate>),
     /// Menu di una sessione della sezione SESSIONI.
     Session(crate::boundary::system::sessions::SessionInfo),
     /// Menu dell'intestazione di un gruppo dell'utente nella sezione SESSIONI (nome).

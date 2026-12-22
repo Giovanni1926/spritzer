@@ -23,6 +23,7 @@ use super::{discover, store, Found, Progress, Published, SearchHandle, Slot, Sea
 use crate::boundary::platform::os::set_low_priority;
 use crate::control::input::{Wake, Waker};
 use crate::entity::index::plan::{self, Candidates, Lookup};
+use crate::entity::prompt::resolve::typo_distance;
 use crate::entity::index::spx::{SpxError, SpxReader};
 use crate::entity::index::{facts, symbols, FileId, Hit, Origin, SearchOpts, UnsavedDoc, CTX_CODE, CTX_DEF, MAX_FILE_BYTES};
 use crate::entity::text::search::Searcher;
@@ -665,13 +666,18 @@ pub(super) fn start_symbols(req: SymbolRequest, slot: Option<Arc<Slot>>, waker: 
         if ctx.cancel.load(Ordering::Relaxed) {
             return ctx.finish(None);
         }
-        let name = req.name.trim().to_string();
+        let mut name = req.name.trim().to_string();
         if !plan::is_identifier(&name) {
             return ctx.finish(None);
         }
-        let defs = req.what == SymbolQuery::Definitions;
-        let folded = name.to_lowercase();
+        let defs = req.what != SymbolQuery::Usages;
         let (mut cands, dumb) = gather(&req.root, pubd.as_deref(), &ctx.cancel, &mut |r| {
+            if req.what == SymbolQuery::Nearest
+                && let Some(near) = r.nearest_def(&|n| typo_distance(&name, n))?
+            {
+                name = near;
+            }
+            let folded = name.to_lowercase();
             let mut ids: Vec<FileId> = Vec::new();
             if defs {
                 ids.extend(r.defs(&name)?.iter().map(|d| d.file));
@@ -1069,6 +1075,10 @@ mod tests {
                 assert_eq!(keys(&a), keys(&b), "{q} {o:?}");
             }
         }
+        // Refuso: le definizioni del nome più vicino; nessuna se è troppo lontano.
+        let near = |name: &str| wait(&reg.symbols(SymbolRequest { root: d.clone(), name: name.into(), what: SymbolQuery::Nearest, unsaved: Vec::new(), max_hits: 100 }));
+        assert_eq!(keys(&near("mian")), vec![k("src/main.rs", 2, 3)]);
+        assert!(near("inesistente").found.is_empty());
         for (name, what) in [("foo", SymbolQuery::Definitions), ("foo", SymbolQuery::Usages), ("Foo", SymbolQuery::Usages), ("clienti", SymbolQuery::Definitions), ("bar", SymbolQuery::Definitions)] {
             let r = SymbolRequest { root: d.clone(), name: name.into(), what, unsaved: Vec::new(), max_hits: 100 };
             let a = wait(&reg.symbols(r.clone()));

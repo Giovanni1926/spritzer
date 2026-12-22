@@ -131,6 +131,9 @@ impl App {
                 self.ff_search_wake();
                 self.tf_search_wake();
                 self.sym_search_wake();
+                if self.prompt_refs_arrived() {
+                    self.prompt_analyze_now();
+                }
             }
             _ => return,
         }

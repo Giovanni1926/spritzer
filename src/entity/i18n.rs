@@ -585,7 +585,6 @@ static EN: &[(&str, &str)] = &[
     ("Apri nella finestra", "Open in window"),
     ("Incolla com'è", "Paste as is"),
     ("Incolla lungo ({} righe):", "Long paste ({} lines):"),
-    ("la finestra del prompt non è ancora disponibile", "the prompt window is not available yet"),
     // Pannello errori del browser.
     ("Nessun errore di console o di rete catturato.", "No console or network errors captured."),
     ("↑↓ scorri · Esc chiudi · Invio inoltra all'agente", "↑↓ scroll · Esc closes · Enter sends to the agent"),
@@ -2008,6 +2007,28 @@ static EN: &[(&str, &str)] = &[
     ("«{}» mostra un dialogo (permesso, domanda o approvazione del piano): rispondi e riprova.", "“{}” is showing a dialog (permission, question or plan approval): answer it and try again."),
     // Coda dei prompt per pane (src/entity/prompt/queue.rs, src/control/app/prompt_queue_glue.rs).
     ("Mettere il prompt in coda?", "Queue the prompt?"),
+    ("Scegli", "Choose"),
+    ("Usa", "Use"),
+    ("«{}» si trova in {} punti", "“{}” is in {} places"),
+    ("Forse «{}»", "Maybe “{}”"),
+    ("«{}» non esiste nel workspace", "“{}” does not exist in the workspace"),
+    ("`{}` uscito con {}: {}", "`{}` exited with {}: {}"),
+    ("Scarta bozza", "Discard draft"),
+    ("Scartare la bozza?", "Discard the draft?"),
+    ("Svuota il «Prima» e cancella la bozza salvata", "Clears “Before” and deletes the saved draft"),
+    ("Il testo «Prima» si svuota e la bozza salvata si cancella. Ctrl+Z nella finestra lo riprende.", "The “Before” text is cleared and the saved draft is deleted. Ctrl+Z in the window brings it back."),
+    ("bozza del prompt non salvata: {}", "prompt draft not saved: {}"),
+    ("sessione {} di {}", "session {} of {}"),
+    ("Costo stimato: {}.", "Estimated cost: {}."),
+    ("Supera il limite per prompt del workspace ({}).", "It exceeds the workspace limit per prompt ({})."),
+    ("Con {} già spesi supera il limite per sessione ({}).", "With {} already spent it exceeds the limit per session ({})."),
+    ("Limite di costo superato", "Cost limit exceeded"),
+    ("meno dello 0,1% del limite di 5 ore", "less than 0.1% of the 5-hour limit"),
+    ("{}-{}% del limite di 5 ore", "{}-{}% of the 5-hour limit"),
+    ("circa {} $", "about ${}"),
+    (" (consumato {}%)", " ({}% used)"),
+    ("1 richiesta premium per il moltiplicatore del modello", "1 premium request times the model multiplier"),
+    ("circa {} token di input", "about {} input tokens"),
     ("colori del terminale tolti", "terminal colors removed"),
     ("log raggruppato", "log grouped"),
     ("stack trace ridotto", "stack trace reduced"),
@@ -2066,7 +2087,6 @@ mod tests {
         assert_eq!(t(Lang::En, "Apri nella finestra"), "Open in window");
         assert_eq!(t(Lang::En, "Incolla com'è"), "Paste as is");
         assert_eq!(fill_lang(Lang::En, "Incolla lungo ({} righe):", &["20"]), "Long paste (20 lines):");
-        assert_eq!(t(Lang::En, "la finestra del prompt non è ancora disponibile"), "the prompt window is not available yet");
         assert_eq!(t(Lang::It, "Apri nella finestra"), "Apri nella finestra");
     }
 

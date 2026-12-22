@@ -860,12 +860,11 @@ impl App {
         self.invalidate();
     }
 
-    /// Aggancio alla finestra del prompt (I-05, #137): apre `text` come bozza nella finestra,
-    /// con destinazione il pane con il focus. Finché la finestra non esiste, lo segnala nella
-    /// barra di stato senza incollare il testo nel terminale.
-    fn open_pasted_text_in_prompt_window(&mut self, _text: String) {
-        self.status_msg = crate::entity::i18n::tr("la finestra del prompt non è ancora disponibile").to_string();
-        self.invalidate();
+    /// «Apri nella finestra»: `text` va in fondo al «Prima» della finestra del prompt, segnato come
+    /// incollato, con destinazione il pane con il focus (#137, #139).
+    fn open_pasted_text_in_prompt_window(&mut self, text: String) {
+        let pane = self.tabs[self.active].layout.focus;
+        self.open_prompt_window_with_text(&text, Some(pane));
     }
 
     /// Inoltra le note del browser di debug all'agente della shell attiva.

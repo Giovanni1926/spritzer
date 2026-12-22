@@ -141,7 +141,7 @@ impl SymbolPopup {
     fn title(&self) -> String {
         let n = self.found.len().to_string();
         match self.what {
-            SymbolQuery::Definitions => fill("Definizioni di {} ({})", &[&self.name, &n]),
+            SymbolQuery::Definitions | SymbolQuery::Nearest => fill("Definizioni di {} ({})", &[&self.name, &n]),
             SymbolQuery::Usages => fill("Usage di {} ({})", &[&self.name, &n]),
         }
     }

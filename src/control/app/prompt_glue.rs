@@ -4,9 +4,12 @@
 //!
 //! La vista e il testo del «Prima» stanno in `crate::boundary::ui::explorer::prompt_view`; qui
 //! sta l'orchestrazione. Il «Dopo» e le riduzioni vengono da `entity::prompt::pipeline`, le note
-//! dal lint (#148) con «Applica» per le correzioni meccaniche (#189). Da collegare: riferimenti
-//! risolti (#146), materiale, istruzioni, affermazioni e gli altri moduli di `entity::prompt`.
+//! dal lint (#148) con «Applica» per le correzioni meccaniche (#189). Riferimenti risolti in
+//! `prompt_refs_glue.rs`, bozza in `prompt_draft_glue.rs`, costo e limiti in `prompt_cost_glue.rs`.
 
+use super::prompt_cost_glue::CostState;
+use super::prompt_draft_glue::DraftState;
+use super::prompt_refs_glue::{Found, RefAction, RefsState};
 use super::{App, MenuCtx};
 use crate::boundary::system::{index, session_facts};
 use crate::boundary::ui::explorer::{NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
@@ -15,7 +18,7 @@ use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::console::{Console, ConsoleKind};
 use crate::entity::i18n::{lang, tr};
 use crate::entity::layout::PaneId;
-use crate::entity::prompt::{fix, lint, pipeline};
+use crate::entity::prompt::{emit, fix, lint, pipeline};
 use crate::entity::prompt::queue::Reject;
 use crate::entity::prompt::send::{SendCheck, Target, check_send};
 use crate::entity::term::prompt as term_prompt;
@@ -48,6 +51,23 @@ pub(super) struct PromptState {
     pending_version: Option<u64>,
     /// Trasformazioni annullate dall'utente (id), passate alla prossima rianalisi.
     undone: Vec<usize>,
+    /// Pulsanti delle note mostrate, nello stesso ordine.
+    actions: Vec<NoteDo>,
+    /// Token del «Dopo» mostrato e testo del costo: se il costo cambia si ridisegna.
+    tokens_after: u64,
+    cost_label: Option<String>,
+    pub(super) refs: RefsState,
+    pub(super) draft: DraftState,
+    pub(super) cost: CostState,
+}
+
+/// Cosa fa il pulsante di una nota.
+#[derive(Clone)]
+enum NoteDo {
+    Nothing,
+    /// Correzione meccanica del lint.
+    Fix(fix::Suggestion),
+    Reference(RefAction),
 }
 
 impl App {
@@ -74,9 +94,20 @@ impl App {
                 self.explorer.find_console_kind(ConsoleKind::Prompt).unwrap_or(Console { kind: ConsoleKind::Prompt, n: 1 })
             }
         };
-        if let Some(text) = initial {
-            self.explorer.set_prompt_text(c, &text, true);
+        // Finestra vuota: torna la bozza di questa destinazione.
+        if self.explorer.prompt_snapshot().is_some_and(|s| s.text.trim().is_empty())
+            && let Some(draft) = self.prompt_draft_restore()
+        {
+            self.explorer.set_prompt_text(c, &draft, false);
         }
+        // Punto di partenza della bozza: ciò che si aggiunge da qui in poi è una modifica.
+        if let Some(snap) = self.explorer.prompt_snapshot() {
+            self.prompt_draft_track(&snap.text);
+        }
+        if let Some(text) = initial {
+            self.explorer.append_prompt_pasted(c, &text);
+        }
+        self.prompt.refs.forget_results();
         self.prompt_analyze_now();
         self.prompt_sync_view_inner(true);
         self.relayout();
@@ -86,7 +117,6 @@ impl App {
 
     /// Aggancio per l'incollato lungo (#139): apre la finestra con `text` nel «Prima», segnato
     /// come incollato, e destinazione `pane` (o il pane agente con il focus).
-    #[allow(dead_code)]
     pub(super) fn open_prompt_window_with_text(&mut self, text: &str, pane: Option<PaneId>) {
         self.open_prompt_window(PromptOpen::Text { text: text.to_string(), pane });
     }
@@ -162,7 +192,11 @@ impl App {
         if !self.is_agent_pane(id) {
             return;
         }
+        let old = self.prompt.destination.map_or(0, |d| d.0);
         self.prompt.destination = Some(id);
+        if let Some(snap) = self.explorer.prompt_snapshot() {
+            self.prompt_draft_move(old, &snap.text);
+        }
         // Il contesto delle note dipende dalla destinazione.
         self.prompt_analyze_now();
         self.prompt_sync_view_inner(true);
@@ -198,6 +232,7 @@ impl App {
     /// il timer del ricalcolo se il testo è cambiato.
     pub(super) fn prompt_after_event(&mut self) {
         self.prompt_note_focus();
+        self.prompt_note_file();
         if let Some(id) = self.prompt.destination
             && !self.panes.contains_key(&id)
         {
@@ -223,10 +258,17 @@ impl App {
                     }
                     self.prompt_analyze_now();
                 }
-                PromptOut::NoteAction(i) => self.prompt_apply_note(i),
+                PromptOut::NoteAction(i, x, y) => self.prompt_note_action(i, x, y),
+                PromptOut::DiscardDraft => self.prompt_draft_discard(),
             }
         }
-        if let Some(snap) = self.explorer.prompt_snapshot() {
+        let snap = self.explorer.prompt_snapshot();
+        if snap.is_none() {
+            // Finestra chiusa durante la pausa: la bozza non deve perdere le ultime parole.
+            self.prompt_draft_flush();
+        }
+        if let Some(snap) = snap {
+            self.prompt_draft_track(&snap.text);
             if snap.version != snap.analyzed_version {
                 if self.prompt.pending_version != Some(snap.version) {
                     self.win.set_timer(ANALYSIS_TIMER, DEBOUNCE_MS);
@@ -251,15 +293,26 @@ impl App {
             self.prompt.pending_version = None;
             return;
         };
-        let analysis = {
-            let files = if snap.pasted.is_empty() { Vec::new() } else { self.prompt_workspace_files() };
-            let ctx = self.prompt_lint_context();
-            analyze_prompt(&snap.text, &snap.pasted, &self.prompt.undone, &files, &ctx)
-        };
+        let files = self.prompt_workspace_files();
+        let found = self.prompt_references(&snap.text, &snap.pasted, &files);
+        let (mut analysis, actions) =
+            analyze_prompt(&snap.text, &snap.pasted, &self.prompt.undone, &files, &self.prompt_lint_context(), found);
+        analysis.cost = self.prompt_cost_label(analysis.tokens_after);
+        self.prompt.actions = actions;
+        self.prompt.tokens_after = analysis.tokens_after;
+        self.prompt.cost_label = analysis.cost.clone();
         self.explorer.set_prompt_analysis(snap.console, analysis, snap.version);
         self.prompt.pending_version = None;
         self.invalidate();
         self.dock_invalidate();
+    }
+
+    /// Dati arrivati dai thread (consumo, commit di ieri): il «Dopo» si rifà se può cambiare.
+    pub(super) fn prompt_refresh(&mut self) {
+        let waiting = self.prompt.refs.take_yesterday_news();
+        if waiting || self.prompt_cost_label(self.prompt.tokens_after) != self.prompt.cost_label {
+            self.prompt_analyze_now();
+        }
     }
 
     /// File del workspace attivo (relativi alla radice), per riconoscere i frame del progetto
@@ -287,21 +340,24 @@ impl App {
         }
     }
 
-    /// «Applica» su una nota: la correzione meccanica entra nel «Prima» (si annulla con Ctrl+Z).
-    fn prompt_apply_note(&mut self, i: usize) {
+    /// Pulsante di una nota: correzione nel «Prima» (si annulla con Ctrl+Z) o riferimento.
+    fn prompt_note_action(&mut self, i: usize, x: f32, y: f32) {
         // Le note valgono per il testo analizzato: dopo una modifica si ricalcolano prima.
         let Some(snap) = self.explorer.prompt_snapshot() else { return };
         if snap.version != snap.analyzed_version {
             self.prompt_analyze_now();
             return;
         }
-        let ctx = self.prompt_lint_context();
-        let Some(note) = prompt_lint(&snap.text, &snap.pasted, &ctx).into_iter().nth(i) else { return };
-        let Some(s) = fix::suggest(note.rule.id(), &snap.text, note.range, ctx.lang) else { return };
-        let mut text = snap.text.clone();
-        text.replace_range(s.range, &s.replacement);
-        if self.explorer.edit_prompt_text(snap.console, &text) {
-            self.prompt_analyze_now();
+        match self.prompt.actions.get(i).cloned() {
+            Some(NoteDo::Fix(s)) => {
+                let mut text = snap.text;
+                text.replace_range(s.range, &s.replacement);
+                if self.explorer.edit_prompt_text(snap.console, &text) {
+                    self.prompt_analyze_now();
+                }
+            }
+            Some(NoteDo::Reference(a)) => self.prompt_ref_action(a, x, y),
+            Some(NoteDo::Nothing) | None => {}
         }
     }
 
@@ -331,13 +387,18 @@ impl App {
         // Il ricalcolo aspetta una pausa nella scrittura: qui serve il «Dopo» del testo di adesso.
         self.prompt_analyze_now();
         let Some(snap) = self.explorer.prompt_snapshot() else { return };
-        let text = snap.after;
+        let (before, text) = (snap.text, snap.after);
         if text.is_empty() {
             return;
         }
         let Some(target) = self.prompt_target(dest) else { return };
         let check = check_send(target);
         let notice = check.notice(lang(), &self.pane_name(dest));
+        let cost = self.prompt_cost(self.prompt.tokens_after);
+        if enter && !matches!(check, SendCheck::Refused(_)) && !self.prompt_budget_allows(dest, cost.as_ref()) {
+            return;
+        }
+        let mut sent = false;
         match check {
             SendCheck::Refused(_) => self.status_msg = notice.unwrap_or_default(),
             SendCheck::ConfirmQueued if enter => {
@@ -349,12 +410,18 @@ impl App {
                 // Durante la domanda il turno può essere finito: la coda parte solo alla fine di
                 // un turno, quindi si ricontrolla e in quel caso si manda subito.
                 match self.prompt_target(dest).map(check_send) {
-                    Some(SendCheck::Ready) => self.paste_to_pane(dest, &text, true),
+                    Some(SendCheck::Ready) => {
+                        self.paste_to_pane(dest, &text, true);
+                        sent = true;
+                    }
                     Some(SendCheck::ConfirmQueued) => {
                         // La coda può essere ferma da quando l'agente precedente è uscito.
                         self.prompt_queue_resume(dest);
                         self.status_msg = match self.enqueue_prompt(dest, &text) {
-                            Ok(_) => tr("prompt in coda: parte alla fine del turno").to_string(),
+                            Ok(_) => {
+                                sent = true;
+                                tr("prompt in coda: parte alla fine del turno").to_string()
+                            }
                             Err(Reject::Empty) => return,
                             Err(Reject::Full | Reject::Stopped) => tr("coda del prompt piena: il messaggio non è partito").to_string(),
                         };
@@ -363,7 +430,16 @@ impl App {
                     None => return,
                 }
             }
-            SendCheck::Ready | SendCheck::ConfirmQueued => self.paste_to_pane(dest, &text, enter),
+            SendCheck::Ready | SendCheck::ConfirmQueued => {
+                self.paste_to_pane(dest, &text, enter);
+                sent = enter;
+            }
+        }
+        if sent {
+            self.prompt_budget_record(dest, cost.as_ref());
+            self.prompt_draft_sent(&before);
+            // L'agente sta per cambiare i file: al prossimo prompt le righe si ricercano.
+            self.prompt.refs.forget_results();
         }
         self.prompt_sync_view_inner(true);
         self.invalidate();
@@ -412,40 +488,56 @@ fn prompt_lint(text: &str, pasted: &[std::ops::Range<usize>], ctx: &lint::Contex
 }
 
 /// Analisi del testo della finestra del prompt: «Dopo», pesi e riduzioni dalla pipeline, note dal
-/// lint. L'indice di una nota è lo stesso di [`prompt_lint`] (vedi `prompt_apply_note`).
-pub(super) fn analyze_prompt(
+/// lint e dai riferimenti, con l'azione di ogni nota nello stesso ordine.
+fn analyze_prompt(
     text: &str,
     pasted: &[std::ops::Range<usize>],
     undone: &[usize],
     files: &[String],
     ctx: &lint::Context,
-) -> PromptAnalysis {
-    let out = pipeline::run(text, pasted, undone, files);
-    let notes = if text.trim().is_empty() { Vec::new() } else { prompt_lint(text, pasted, ctx) };
-    PromptAnalysis {
+    found: Found,
+) -> (PromptAnalysis, Vec<NoteDo>) {
+    let refs: &[emit::Reference] = &found.references;
+    let out = pipeline::run(text, pasted, undone, files, refs);
+    let mut notes = Vec::new();
+    let mut actions = Vec::new();
+    let lint_notes = if text.trim().is_empty() { Vec::new() } else { prompt_lint(text, pasted, ctx) };
+    for n in lint_notes {
+        let resolved = found.resolved.iter().any(|r| r.start < n.range.end && n.range.start < r.end);
+        if n.rule == lint::RuleId::RiferimentiNonRisolti && resolved {
+            continue;
+        }
+        let suggestion = fix::suggest(n.rule.id(), text, n.range.clone(), ctx.lang);
+        notes.push(PromptNote {
+            action: suggestion.as_ref().map(|_| fix::apply_label(ctx.lang).to_string()),
+            range: n.range,
+            title: n.title.to_string(),
+            message: n.message,
+            severity: match n.severity {
+                lint::Severity::Low => NoteSeverity::Info,
+                lint::Severity::Medium => NoteSeverity::Suggestion,
+                lint::Severity::High => NoteSeverity::Warning,
+            },
+        });
+        actions.push(suggestion.map_or(NoteDo::Nothing, NoteDo::Fix));
+    }
+    for (n, a) in found.notes {
+        notes.push(n);
+        actions.push(NoteDo::Reference(a));
+    }
+    let analysis = PromptAnalysis {
         tokens_before: out.tokens_before,
         tokens_after: out.tokens_after,
         after: out.after,
-        notes: notes
-            .into_iter()
-            .map(|n| PromptNote {
-                action: fix::suggest(n.rule.id(), text, n.range.clone(), ctx.lang).map(|_| fix::apply_label(ctx.lang).to_string()),
-                range: n.range,
-                title: n.title.to_string(),
-                message: n.message,
-                severity: match n.severity {
-                    lint::Severity::Low => NoteSeverity::Info,
-                    lint::Severity::Medium => NoteSeverity::Suggestion,
-                    lint::Severity::High => NoteSeverity::Warning,
-                },
-            })
-            .collect(),
+        notes,
         transforms: out
             .reductions
             .into_iter()
             .map(|r| PromptTransform { id: r.id, label: tr(r.step.label()).to_string(), saving_pct: r.saving_pct, undone: r.undone })
             .collect(),
-    }
+        cost: None,
+    };
+    (analysis, actions)
 }
 
 #[cfg(test)]
@@ -461,7 +553,7 @@ mod tests {
 
     #[test]
     fn empty_prompt_has_no_tokens_or_notes() {
-        let a = analyze_prompt("", &[], &[], &[], &lint::Context::new());
+        let a = analyze_prompt("", &[], &[], &[], &lint::Context::new(), Found::default()).0;
         assert_eq!(a.tokens_before, 0);
         assert_eq!(a.tokens_after, 0);
         assert!(a.after.is_empty());
@@ -473,8 +565,8 @@ mod tests {
     fn notes_come_from_written_text_only() {
         let text = "sistema tutto SUBITO\nERROR: ASSOLUTAMENTE FALLITO";
         let ctx = lint::Context::new();
-        let all = analyze_prompt(text, &[], &[], &[], &ctx);
-        let written = analyze_prompt(text, &[21..text.len()], &[], &[], &ctx);
+        let all = analyze_prompt(text, &[], &[], &[], &ctx, Found::default()).0;
+        let written = analyze_prompt(text, &[21..text.len()], &[], &[], &ctx, Found::default()).0;
         assert!(!written.notes.is_empty());
         assert!(written.notes.iter().all(|n| n.range.end <= 21), "{:?}", written.notes);
         assert!(all.notes.len() >= written.notes.len());
@@ -484,7 +576,25 @@ mod tests {
     #[test]
     fn mechanical_rules_offer_apply() {
         let ctx = lint::Context::new();
-        let a = analyze_prompt("Se possibile aggiungi un test in src/a.rs", &[], &[], &[], &ctx);
-        assert!(a.notes.iter().any(|n| n.action.as_deref() == Some("Applica")), "{:?}", a.notes);
+        let (a, actions) = analyze_prompt("Se possibile aggiungi un test in src/a.rs", &[], &[], &[], &ctx, Found::default());
+        let i = a.notes.iter().position(|n| n.action.as_deref() == Some("Applica")).expect("una nota con Applica");
+        assert_eq!(a.notes.len(), actions.len());
+        assert!(matches!(actions[i], NoteDo::Fix(_)));
+    }
+
+    #[test]
+    fn resolved_references_reach_after_and_silence_the_note() {
+        let ctx = lint::Context { first_prompt: true, ..lint::Context::new() };
+        let text = "sistemalo";
+        let has = |a: &PromptAnalysis| a.notes.iter().any(|n| n.title == lint::RuleId::RiferimentiNonRisolti.title(ctx.lang));
+        assert!(has(&analyze_prompt(text, &[], &[], &[], &ctx, Found::default()).0));
+        let found = Found {
+            references: vec![emit::Reference::quote("sistemalo", "src/a.rs")],
+            notes: Vec::new(),
+            resolved: vec![0..9],
+        };
+        let (a, _) = analyze_prompt(text, &[], &[], &[], &ctx, found);
+        assert!(!has(&a));
+        assert!(a.after.contains("src/a.rs"), "{}", a.after);
     }
 }

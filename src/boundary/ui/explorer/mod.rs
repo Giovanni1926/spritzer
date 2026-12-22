@@ -3797,6 +3797,37 @@ impl Explorer {
         .unwrap_or(false)
     }
 
+    /// File a vista nell'editor (non una console): «questo file» nel prompt.
+    pub fn shown_file(&self) -> Option<&Path> {
+        let e = self.editor.as_ref()?;
+        (e.console.is_none() && !e.path.as_os_str().is_empty()).then_some(e.path.as_path())
+    }
+
+    /// Aggiunge `text` in fondo al «Prima» della finestra `c`, segnato come incollato, senza
+    /// toccare ciò che c'è già (incolla lungo #139).
+    pub fn append_prompt_pasted(&mut self, c: crate::entity::console::Console, text: &str) -> bool {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        self.with_console_mut(c, |e| {
+            if e.prompt.is_none() {
+                return false;
+            }
+            let mut all = e.buf.text();
+            all.truncate(all.trim_end().len());
+            if !all.is_empty() {
+                all.push_str("\n\n");
+            }
+            let start = all.len();
+            all.push_str(&text);
+            e.buf.set_text(&all);
+            if let Some(p) = e.prompt.as_deref_mut() {
+                p.sync_text(&all);
+                p.add_pasted(start..all.len());
+            }
+            true
+        })
+        .unwrap_or(false)
+    }
+
     /// Cambia il «Prima» della finestra del prompt `c` in un solo passo di annulla (`Ctrl+Z`),
     /// tenendo gli intervalli incollati: correzione meccanica di una nota (#189).
     pub fn edit_prompt_text(&mut self, c: crate::entity::console::Console, text: &str) -> bool {

@@ -78,8 +78,9 @@ struct Part {
 }
 
 /// Calcola il «Dopo» di `text`. `pasted` sono gli intervalli (byte) incollati, `undone` gli id
-/// delle riduzioni annullate, `files` i file del workspace relativi alla radice.
-pub fn run(text: &str, pasted: &[Range<usize>], undone: &[usize], files: &[String]) -> Output {
+/// delle riduzioni annullate, `files` i file del workspace relativi alla radice, `refs` i
+/// riferimenti risolti da mettere in coda.
+pub fn run(text: &str, pasted: &[Range<usize>], undone: &[usize], files: &[String], refs: &[emit::Reference]) -> Output {
     let mut out = Output::default();
     let mut blocks: Vec<emit::Block> = Vec::new();
     let mut weight = 0;
@@ -107,7 +108,7 @@ pub fn run(text: &str, pasted: &[Range<usize>], undone: &[usize], files: &[Strin
             k => emit::Block::material(k, body, None),
         });
     }
-    out.after = emit::emit(&blocks, &[], &[]);
+    out.after = emit::emit(&blocks, &[], refs);
     // Tag e righe vuote aggiunti dall'emissione.
     let extra: String = out.after.chars().skip(chars).collect();
     out.tokens_after = weight + estimate(&extra, TextKind::Prose);
@@ -204,18 +205,18 @@ mod tests {
     #[test]
     fn written_text_is_untouched() {
         for text in ["il test di split non passa più", "prima\n\n```rust\nfn a() {}\n```\n\ndopo"] {
-            let o = run(text, &[], &[], &files());
+            let o = run(text, &[], &[], &files(), &[]);
             assert_eq!(o.after, text);
             assert!(o.reductions.is_empty());
             assert_eq!(o.tokens_after, o.tokens_before);
         }
-        assert_eq!(run("", &[], &[], &[]), Output::default());
+        assert_eq!(run("", &[], &[], &[], &[]), Output::default());
     }
 
     #[test]
     fn pasted_word_does_not_split_the_sentence() {
         let text = "guarda fn main() {} e sistemalo";
-        let o = run(text, &[7..19], &[], &files());
+        let o = run(text, &[7..19], &[], &files(), &[]);
         assert_eq!(o.after, text);
     }
 
@@ -224,7 +225,7 @@ mod tests {
         let log = LOG.replace("\r\n", "\n");
         let question = "il test di split non passa più, sistemalo";
         let text = format!("{question}\n\n{log}");
-        let o = run(&text, &[question.len() + 2..text.len()], &[], &files());
+        let o = run(&text, &[question.len() + 2..text.len()], &[], &files(), &[]);
         assert!(o.after.ends_with(question), "{}", o.after);
         assert!(o.after.starts_with('<'));
         assert!(o.after.contains("split_plsql_units ... FAILED"));
@@ -235,10 +236,10 @@ mod tests {
     #[test]
     fn undo_survives_edits_elsewhere() {
         let log = LOG.replace("\r\n", "\n");
-        let first = run(&log, &[0..log.len()], &[], &files());
+        let first = run(&log, &[0..log.len()], &[], &files(), &[]);
         let undone: Vec<usize> = first.reductions.iter().map(|r| r.id).collect();
         let text = format!("altra frase\n\n{log}");
-        let again = run(&text, &[13..text.len()], &undone, &files());
+        let again = run(&text, &[13..text.len()], &undone, &files(), &[]);
         assert!(!again.reductions.is_empty());
         assert!(again.reductions.iter().all(|r| r.undone), "{:?}", again.reductions);
         assert_eq!(again.after.matches(" ... ok").count(), log.matches(" ... ok").count());
@@ -247,7 +248,7 @@ mod tests {
     #[test]
     fn without_workspace_files_traces_stay_whole() {
         let log = LOG.replace("\r\n", "\n");
-        let o = run(&log, &[0..log.len()], &[], &[]);
+        let o = run(&log, &[0..log.len()], &[], &[], &[]);
         assert!(o.reductions.iter().all(|r| r.step != Step::Trace));
     }
 
@@ -255,9 +256,9 @@ mod tests {
     fn secret_is_masked_even_inside_a_sentence() {
         let key = "sk-ant-api03-Zx9Qw7Er5Ty3Ui1Op8As6Df4Gh2Jk0Lz";
         let text = format!("usa {key} per provare");
-        let o = run(&text, &[4..4 + key.len()], &[], &[]);
+        let o = run(&text, &[4..4 + key.len()], &[], &[], &[]);
         assert!(!o.after.contains(key), "{}", o.after);
         let id = o.reductions[0].id;
-        assert!(run(&text, &[4..4 + key.len()], &[id], &[]).after.contains(key));
+        assert!(run(&text, &[4..4 + key.len()], &[id], &[], &[]).after.contains(key));
     }
 }

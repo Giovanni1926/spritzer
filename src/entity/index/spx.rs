@@ -484,6 +484,24 @@ impl<R: Read + Seek> SpxReader<R> {
             .unwrap_or_default())
     }
 
+    /// Nome definito con il punteggio più basso di `score` (`None` = non adatto); a parità il primo
+    /// in ordine alfabetico. Legge tutte le definizioni: solo da un thread di ricerca.
+    pub fn nearest_def(&mut self, score: &dyn Fn(&str) -> Option<usize>) -> Result<Option<String>, SpxError> {
+        let mut best: Option<(usize, String)> = None;
+        for i in 0..self.sparse[SEC_DEFS].len() {
+            let raw = self.read_page(SEC_DEFS, i)?;
+            for (k, _) in self.defs_page(&raw)? {
+                let name = utf8(k)?;
+                if let Some(d) = score(&name)
+                    && best.as_ref().is_none_or(|(b, _)| d < *b)
+                {
+                    best = Some((d, name));
+                }
+            }
+        }
+        Ok(best.map(|(_, name)| name))
+    }
+
     /// Posting list di un identificatore (già case-folded).
     pub fn ids(&mut self, folded: &str) -> Result<Vec<(FileId, u8)>, SpxError> {
         let Some(raw) = self.page_for(SEC_IDS, folded.as_bytes())? else { return Ok(Vec::new()) };

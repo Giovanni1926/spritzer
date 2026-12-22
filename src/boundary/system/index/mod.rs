@@ -101,6 +101,8 @@ pub struct SearchRequest {
 pub enum SymbolQuery {
     Definitions,
     Usages,
+    /// Definizioni del nome più vicino a quello scritto (refuso); serve l'indice pronto.
+    Nearest,
 }
 
 /// Richiesta di definizioni o usage di un identificatore.
