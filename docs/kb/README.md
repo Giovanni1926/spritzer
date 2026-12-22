@@ -5,7 +5,7 @@ dati. Non spiega il codice (struttura, livelli e scelte tecniche sono in
 [ARCHITETTURA.md](../ARCHITETTURA.md)) e non tiene lo stato delle feature (Todo, In progress, In
 review, Done: stato nativo delle issue GitHub).
 
-Ultimo aggiornamento: 2026-12-21
+Ultimo aggiornamento: 2026-12-22
 
 ## Aree
 
@@ -25,6 +25,7 @@ Ultimo aggiornamento: 2026-12-21
 | [browser.md](browser.md) | browser di debug, annotazioni sulla pagina, errori, server MCP |
 | [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md) | pannello impostazioni, temi, lingue, grandezze, popup e modali, tooltip, tasti |
 | [installazione.md](installazione.md) | installazione, disinstallazione, aggiornamenti, file e cartelle dei dati |
+| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, rischio secondo i permessi veri |
 
 ## Come si aggiorna
 
