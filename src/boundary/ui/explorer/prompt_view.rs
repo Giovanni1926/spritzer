@@ -387,6 +387,10 @@ pub struct PromptView {
     cache: Option<(String, bool)>,
     /// Scheda «Revisione»: nota aperta, gruppi, «Mostra altri» e scorrimento.
     pub(super) review: ReviewPanel,
+    /// La scheda Revisione e a vista nell'ultimo disegno (parola e nota collegate).
+    pub(super) review_visible: bool,
+    /// Nota di cui portare il cursore sulla parola dopo un click sulla riga del pannello.
+    text_jump: Option<usize>,
     layout: Layout,
     hits: Vec<(Hit, Rect)>,
     /// Righe dell'elenco che spiegano una nota (indice in [`PromptAnalysis::notes`]) con un
@@ -445,6 +449,8 @@ impl PromptView {
             file: None,
             cache: None,
             review: ReviewPanel::default(),
+            review_visible: false,
+            text_jump: None,
             layout: Layout::default(),
             hits: Vec::new(),
             note_tips: Vec::new(),
@@ -485,6 +491,8 @@ impl PromptView {
         self.after.replace_text("", SyntaxLang::Plain);
         self.analyzed_version = u64::MAX;
         self.review.reset();
+        self.review_visible = false;
+        self.text_jump = None;
         self.hits.clear();
         self.note_words.clear();
         self.note_cursor = None;
@@ -839,7 +847,10 @@ impl PromptView {
                     outs.push(PromptOut::Settings(SettingsOp::Open));
                 }
                 Hit::ReviewGroup(group) => self.toggle_review_group(group),
-                Hit::ReviewOpen(i) => self.open_review_row(i),
+                Hit::ReviewOpen(i) => {
+                    self.open_review_row(i);
+                    self.text_jump = Some(self.review.open().unwrap_or(i));
+                }
                 Hit::ReviewMore => self.review.show_all_advice(),
                 Hit::NoteChoice(i, k) => outs.push(PromptOut::NoteChoice(i, k)),
                 Hit::NoteFile(i, k) => {
@@ -1087,6 +1098,11 @@ impl PromptView {
             self.tab = Tab::Revisione;
         }
         let plan = layout::plan(content, self.tab, temp, self.after_pinned);
+        self.review_visible = layout::review_visible(&plan);
+        if !self.review_visible {
+            self.review.set_hover_note(None);
+        }
+        self.hide_panel_card();
 
         // Fondo del pannello (chrome) e fili verticali.
         let panel_needed = plan.panel.w > 0.0 && plan.panel.h > 0.0 && !(plan.narrow && plan.active == Tab::Scrivi && !temp);
@@ -1203,8 +1219,9 @@ impl PromptView {
             self.note_tips.clear();
             self.settings.draw(d, t, body, hover);
         } else {
-            self.card.open_requested(&self.note_words);
-            self.card.follow(&self.note_words);
+            let words = self.card_words();
+            self.card.open_requested(&words);
+            self.card.follow(&words);
         }
         d.pop_clip();
     }
@@ -1261,7 +1278,7 @@ pub(crate) fn line_starts(text: &str) -> Vec<usize> {
     v
 }
 
-fn byte_line_col(starts: &[usize], text: &str, at: usize) -> (usize, usize) {
+pub(crate) fn byte_line_col(starts: &[usize], text: &str, at: usize) -> (usize, usize) {
     let at = at.min(text.len());
     let line = match starts.binary_search(&at) {
         Ok(i) => i,

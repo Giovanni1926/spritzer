@@ -239,6 +239,14 @@ fn draw_wavy(d: &mut Draw, x: f32, y: f32, w: f32, color: u32) {
     d.polyline(&pts, hex(color), Some(1.0));
 }
 
+/// Intervallo della parola illuminata dal collegamento parola ↔ nota (mouse su una nota del
+/// pannello, o sulla parola di una nota).
+pub(super) fn hover_word_range(view: &PromptView) -> Option<Range<usize>> {
+    let i = view.review.hover_note()?;
+    let range = view.analysis.notes.get(i)?.range.clone();
+    (range.start < range.end).then_some(range)
+}
+
 /// Segni delle note e delle menzioni nel «Prima», con il contorno della nota aperta.
 pub(super) fn draw_marks(view: &mut PromptView, d: &mut Draw, t: &Theme, editor: &Editor) {
     if view.analysis.notes.is_empty() && view.analysis.mentions.is_empty() {
@@ -262,6 +270,12 @@ pub(super) fn draw_marks(view: &mut PromptView, d: &mut Draw, t: &Theme, editor:
         open.push(i);
     }
     d.push_clip(area.x + g.gutter, area.y, (area.w - g.gutter).max(0.0), area.h);
+    if let Some(range) = hover_word_range(view) {
+        for s in range_spans(editor, &text, &starts, &range) {
+            d.fill_round(s.x - 1.5, s.y + 1.0, s.w + 3.0, (s.h - 2.0).max(4.0), 3.0, hex(t.accent).with_alpha(0.14));
+            d.outline_round(s.x - 1.5, s.y + 1.0, s.w + 3.0, (s.h - 2.0).max(4.0), 3.0, hex(t.accent), 1.0);
+        }
+    }
 
     // Indici: prima le menzioni (dopo le note), poi le note.
     let count = view.analysis.notes.len();

@@ -126,6 +126,13 @@ pub(super) struct Plan {
     pub after_border: Option<f32>,
 }
 
+/// Vero se la scheda «Revisione» e a vista: la scheda sospesa sulla parola resta solo per i
+/// riferimenti risolti. Con una vista temporanea, la scheda «Dopo» o «Libreria» o in una
+/// finestra stretta (dove il testo si vede nella scheda «Scrivi») non e a vista.
+pub(super) fn review_visible(plan: &Plan) -> bool {
+    !plan.temporary && plan.active == Tab::Revisione
+}
+
 /// Scheda effettiva nel largo: «Scrivi» non esiste, e con il «Dopo» affiancato non esiste la sua
 /// scheda.
 fn effective_tab(tab: Tab, narrow: bool, pinned: bool) -> Tab {
@@ -375,5 +382,18 @@ mod tests {
         let p = plan(Rect::new(0.0, 0.0, 600.0, 600.0), Tab::Scrivi, false, false);
         assert!(p.narrow && p.text.is_some());
         assert_eq!(tabs_in_order(p.narrow, p.pinned)[0], Tab::Scrivi);
+    }
+
+    #[test]
+    fn review_is_visible_only_when_its_tab_is_showing() {
+        let wide = Rect::new(0.0, 0.0, 1000.0, 600.0);
+        assert!(review_visible(&plan(wide, Tab::Revisione, false, false)));
+        assert!(!review_visible(&plan(wide, Tab::Dopo, false, false)));
+        assert!(!review_visible(&plan(wide, Tab::Libreria, false, false)));
+        // Vista temporanea: la scheda sparisce, la scheda sospesa torna.
+        assert!(!review_visible(&plan(wide, Tab::Revisione, true, false)));
+        // Finestra staccata larga 800: testo e pannello, Revisione a vista; stretta: si scrive.
+        assert!(review_visible(&plan(Rect::new(0.0, 0.0, 800.0, 600.0), Tab::Revisione, false, false)));
+        assert!(!review_visible(&plan(Rect::new(0.0, 0.0, 600.0, 600.0), Tab::Scrivi, false, false)));
     }
 }

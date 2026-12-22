@@ -62,7 +62,14 @@
   si apre la nota successiva, prima fra le cose da decidere e poi fra i consigli, senza spostare il
   cursore nel testo. Più consigli della stessa famiglia sono una riga sola con il numero
   («Verbo vago ×3») e aprirla passa dall'uno all'altro. Una nuova analisi non cambia la nota
-  aperta, i gruppi né lo scorrimento. La scheda «Dopo» è in sola lettura, si ricalcola dopo una
+  aperta, i gruppi né lo scorrimento. Con «Revisione» a vista parola e nota sono collegate: il
+  mouse su una parola del «Prima» illumina la sua nota nel pannello e il mouse su una nota illumina
+  la parola nel testo; il click sulla parola mette il cursore sulla parola e apre la nota, apre il
+  gruppo se è chiuso e scorre il pannello fino a lei, mentre il click sulla nota porta il testo
+  alla parola. Con più note sulla stessa parola si apre prima la più importante e i click successivi
+  passano alle altre. La scheda sospesa sulla parola compare solo quando «Revisione» non è a vista
+  (scheda «Dopo» o «Libreria», vista temporanea, finestra stretta); i riferimenti già risolti, che
+  non stanno nel pannello, tengono sempre la loro scheda con l'anteprima del codice. La scheda «Dopo» è in sola lettura, si ricalcola dopo una
   breve pausa; in cima ha «Quello che riceve l'agente» con «Affianca»/«Sgancia» da 1200 DIP. Sotto
   la fascia, in cima alla scheda, stanno le modifiche fatte da Spritzer, una per riga con il
   risparmio e «Annulla»; una modifica annullata resta in grigio con «Rifai», che la rimette; i
