@@ -602,6 +602,41 @@ fn message(win: Option<Window>, t: &'static Theme, text: &str, kind: MessageKind
     win.message(text, kind, colors)
 }
 
+/// Sposta l'offset in byte `at` di `old` nella versione `new` cambiata solo in un tratto fra il
+/// prefisso e il suffisso comuni (per tenere fermo il cursore di una correzione meccanica).
+pub(super) fn remap_offset(old: &str, new: &str, at: usize) -> usize {
+    if old == new {
+        return at.min(new.len());
+    }
+    let mut pre = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
+    while pre > 0 && (!old.is_char_boundary(pre) || !new.is_char_boundary(pre)) {
+        pre -= 1;
+    }
+    if at <= pre {
+        return at.min(new.len());
+    }
+    let max_suf = (old.len() - pre).min(new.len() - pre);
+    let mut suf = old.as_bytes()[old.len() - max_suf..]
+        .iter()
+        .rev()
+        .zip(new.as_bytes()[new.len() - max_suf..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while suf > 0 && (!old.is_char_boundary(old.len() - suf) || !new.is_char_boundary(new.len() - suf)) {
+        suf -= 1;
+    }
+    let old_end = old.len() - suf;
+    let mut out = if at >= old_end {
+        (new.len() - (old.len() - at)).min(new.len())
+    } else {
+        pre
+    };
+    while out > 0 && !new.is_char_boundary(out) {
+        out -= 1;
+    }
+    out
+}
+
 impl Explorer {
     pub fn new(visible: bool, editor_frac: f32, theme: &'static Theme) -> Self {
         Self {
@@ -4006,13 +4041,32 @@ impl Explorer {
     }
 
     /// Cambia il «Prima» della finestra del prompt `c` in un solo passo di annulla (`Ctrl+Z`),
-    /// tenendo gli intervalli incollati: correzione meccanica di una nota (#189).
+    /// tenendo gli intervalli incollati e il cursore dov'era (spostato solo se la modifica lo
+    /// precede): correzione meccanica di una nota (#189, #206).
     pub fn edit_prompt_text(&mut self, c: crate::entity::console::Console, text: &str) -> bool {
         self.with_console_mut(c, |e| {
             if e.prompt.is_none() {
                 return false;
             }
-            e.buf.set_text(text);
+            let new = text.replace("\r\n", "\n").replace('\r', "\n");
+            let old = e.buf.text();
+            if old != new {
+                let cursor = e.buf.cursor;
+                let lines = e.buf.lines.len();
+                let last_line = cursor.line.min(lines.saturating_sub(1));
+                let old_offset = old
+                    .split('\n')
+                    .take(last_line)
+                    .map(|l| l.len() + 1)
+                    .sum::<usize>()
+                    .saturating_add(cursor.col.min(e.buf.lines.get(last_line).map_or(0, String::len)));
+                let new_offset = remap_offset(&old, &new, old_offset);
+                e.buf.set_text(&new);
+                let head = &new[..new_offset.min(new.len())];
+                let line = head.matches('\n').count();
+                let col = new_offset.min(new.len()) - head.rfind('\n').map_or(0, |i| i + 1);
+                e.buf.move_to(crate::entity::text::buffer::Pos::new(line, col), false);
+            }
             let text = e.buf.text();
             if let Some(p) = e.prompt.as_deref_mut() {
                 p.sync_text(&text);

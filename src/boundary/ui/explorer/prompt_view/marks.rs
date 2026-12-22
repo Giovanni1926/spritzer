@@ -255,7 +255,12 @@ pub(super) fn draw_marks(view: &mut PromptView, d: &mut Draw, t: &Theme, editor:
         return;
     }
     let tone = MarkTone::of(t);
-    let open: Vec<usize> = view.card.open_indices().to_vec();
+    let mut open: Vec<usize> = view.card.open_indices().to_vec();
+    if let Some(i) = view.review_open_index()
+        && !open.contains(&i)
+    {
+        open.push(i);
+    }
     d.push_clip(area.x + g.gutter, area.y, (area.w - g.gutter).max(0.0), area.h);
 
     // Indici: prima le menzioni (dopo le note), poi le note.

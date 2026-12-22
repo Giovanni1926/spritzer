@@ -810,16 +810,23 @@ impl App {
                 let mut text = snap.text;
                 text.replace_range(s.range, &s.replacement);
                 if self.explorer.edit_prompt_text(snap.console, &text) {
+                    self.explorer.prompt_review_mark_advance(snap.console, i);
                     self.prompt_analyze_now();
                 }
             }
             Some(NoteDo::Verify(command)) => {
                 let next = apply_verify_proposal(&snap.text, &command, lang());
                 if self.explorer.edit_prompt_text(snap.console, &next) {
+                    self.explorer.prompt_review_mark_advance(snap.console, i);
                     self.prompt_analyze_now();
                 }
             }
-            Some(NoteDo::Reference(a)) => self.prompt_ref_action(a, x, y),
+            Some(NoteDo::Reference(a)) => {
+                if matches!(a, RefAction::Use(..)) {
+                    self.explorer.prompt_review_mark_advance(snap.console, i);
+                }
+                self.prompt_ref_action(a, x, y, Some(i));
+            }
             Some(NoteDo::SaveAndSend) => self.prompt_save_and_send(),
             Some(NoteDo::Copy(text)) => {
                 clipboard_set(&text);

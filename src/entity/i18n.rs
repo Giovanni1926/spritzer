@@ -2472,6 +2472,20 @@ static EN: &[(&str, &str)] = &[
     ("Tutto pronto da inviare", "Everything is ready to send"),
     ("Fissa il «Dopo» come terza colonna", "Pin “After” as a third column"),
     ("Riporta il «Dopo» a scheda", "Unpin “After” back to a tab"),
+    // Finestra del prompt: scheda «Revisione» con una nota aperta alla volta (#206).
+    ("Da decidere", "To decide"),
+    ("Consigli", "Suggestions"),
+    ("Fatte e ignorate", "Done and ignored"),
+    ("{} cosa da decidere prima di inviare", "{} thing to decide before sending"),
+    ("{} cose da decidere prima di inviare", "{} things to decide before sending"),
+    ("Il resto sono consigli: puoi inviare anche così.", "The rest are suggestions: you can send it as is too."),
+    ("Pronto da inviare", "Ready to send"),
+    ("Restano {} consigli, se vuoi.", "{} suggestions left, if you want."),
+    ("Niente da sistemare.", "Nothing to fix."),
+    ("Mostra un altro", "Show one more"),
+    ("Mostra altri {}", "Show {} more"),
+    ("Ripristina", "Restore"),
+    ("(tolto)", "(removed)"),
 ];
 
 #[cfg(test)]

@@ -440,6 +440,18 @@ pub fn next_after(metas: &[Meta], resolved: usize) -> Option<usize> {
     sequence.get(pos + 1).copied()
 }
 
+/// Prima nota visibile dell'elenco che, nell'ordine del pannello, viene dopo la nota risolta
+/// `anchor` (che può non esserci più nell'elenco nuovo). A fine di un gruppo si passa al primo
+/// del gruppo successivo; a fine elenco `None`.
+pub fn next_after_meta(metas: &[Meta], anchor: &Meta) -> Option<usize> {
+    let arrangement = arrange(metas);
+    arrangement
+        .rows
+        .iter()
+        .flat_map(|r| r.indices.iter().copied())
+        .find(|&i| compare(&metas[i], anchor) == Ordering::Greater)
+}
+
 /// Indice della nota precedente visibile prima di `from`, a giro; per `Alt+Su`/`Alt+Giù`.
 pub fn step_visible(metas: &[Meta], from: Option<usize>, forward: bool) -> Option<usize> {
     let arrangement = arrange(metas);
@@ -669,6 +681,38 @@ mod tests {
             meta(Family::Enfasi, Severity::Suggestion, 6..9),
         ];
         assert_eq!(next_after(&metas, 0), Some(2));
+    }
+
+    #[test]
+    fn next_after_meta_follows_the_new_order_and_opens_unmasked_advice() {
+        let anchor = meta(Family::FileRiferimento, Severity::Warning, 0..5);
+        // Tolta la cosa da decidere, il consiglio prima nascosto è il successivo.
+        let metas = [
+            meta(Family::VerbiVaghi, Severity::Suggestion, 1..4),
+            meta(Family::Enfasi, Severity::Suggestion, 6..9),
+        ];
+        assert_eq!(next_after_meta(&metas, &anchor), Some(0));
+        let decide_first = meta(Family::FileRiferimento, Severity::Warning, 20..25);
+        let decide_last = meta(Family::FileNonSalvato, Severity::Warning, 30..34);
+        let advice_last = meta(Family::Enfasi, Severity::Suggestion, 6..9);
+        let all = [
+            meta(Family::VerbiVaghi, Severity::Suggestion, 1..4),
+            decide_first.clone(),
+            decide_last.clone(),
+            advice_last.clone(),
+        ];
+        // Dentro «Da decidere» passa alla cosa successiva.
+        assert_eq!(next_after_meta(&all, &decide_first), Some(2));
+        // Fine gruppo «Da decidere» → primo «Consigli».
+        assert_eq!(next_after_meta(&all, &decide_last), Some(0));
+        // Fine elenco: nessuna nota successiva.
+        assert_eq!(next_after_meta(&all, &advice_last), None);
+        // Ortografia e Informazioni vengono dopo i Consigli, come nel pannello.
+        let late = [
+            meta(Family::ParolaSconosciuta, Severity::Suggestion, 0..3),
+            meta(Family::FileRiferimento, Severity::Warning, 10..12),
+        ];
+        assert_eq!(next_after_meta(&late, &meta(Family::FileRiferimento, Severity::Warning, 10..12)), Some(0));
     }
 
     #[test]

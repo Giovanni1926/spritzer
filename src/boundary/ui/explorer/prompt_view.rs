@@ -5,7 +5,7 @@
 //! delle azioni da 44 DIP. I dati dell'analisi arrivano dal control: qui si disegna, si
 //! registrano i rettangoli dei click e si tiene lo stato di presentazione (schede, intervalli
 //! incollati, scorrimento, testo del «Dopo»). La logica pura è nei moduli figli `layout`,
-//! `actions` e `tabs`, con i loro test.
+//! `actions`, `tabs`, `review_panel`, `keys` e `marks`, con i loro test.
 
 use super::editor::{Editor, TextDrag, clipboard_set};
 use super::prompt_attach::AttachView;
@@ -36,14 +36,13 @@ mod actions;
 mod keys;
 mod tabs;
 mod marks;
+mod review_panel;
 
 pub use actions::HeaderAction;
 use layout::Tab;
+use review_panel::{PanelGroup, ReviewPanel};
 
 const PAD: f32 = 12.0;
-const ROW_H: f32 = 28.0;
-const BTN_H: f32 = 26.0;
-const LIST_TOOLBAR_H: f32 = 30.0;
 /// Id di una trasformazione che non si annulla (segreti noti): la riga non ha pulsante.
 pub const FIXED_TRANSFORM: usize = usize::MAX;
 
@@ -334,6 +333,16 @@ enum Hit {
     ActionMenu,
     Stats(StatsHit),
     Settings,
+    /// Gruppo della scheda «Revisione» (apre o chiude).
+    ReviewGroup(PanelGroup),
+    /// Riga di una nota chiusa: apre (o chiude) la nota.
+    ReviewOpen(usize),
+    /// «Mostra altri N» dei consigli.
+    ReviewMore,
+    /// «Usa» sul candidato `.1` della nota `.0` nella nota aperta.
+    NoteChoice(usize, usize),
+    /// Nome del file `.1` ([`PromptNote::files`]) della nota aperta `.0`.
+    NoteFile(usize, usize),
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -366,8 +375,8 @@ pub struct PromptView {
     file: Option<FileTag>,
     /// Scadenza della cache della destinazione (testo, scaduta), nella barra in cima.
     cache: Option<(String, bool)>,
-    list_scroll: f32,
-    max_list_scroll: f32,
+    /// Scheda «Revisione»: nota aperta, gruppi, «Mostra altri» e scorrimento.
+    pub(super) review: ReviewPanel,
     layout: Layout,
     hits: Vec<(Hit, Rect)>,
     /// Righe dell'elenco che spiegano una nota (indice in [`PromptAnalysis::notes`]) con un
@@ -425,8 +434,7 @@ impl PromptView {
             can_send: false,
             file: None,
             cache: None,
-            list_scroll: 0.0,
-            max_list_scroll: 0.0,
+            review: ReviewPanel::default(),
             layout: Layout::default(),
             hits: Vec::new(),
             note_tips: Vec::new(),
@@ -466,7 +474,7 @@ impl PromptView {
         self.analysis = PromptAnalysis::default();
         self.after.replace_text("", SyntaxLang::Plain);
         self.analyzed_version = u64::MAX;
-        self.list_scroll = 0.0;
+        self.review.reset();
         self.hits.clear();
         self.note_words.clear();
         self.note_cursor = None;
@@ -548,7 +556,6 @@ impl PromptView {
         self.keep_note_cursor(&analysis);
         self.analysis = analysis;
         self.analyzed_version = version;
-        self.max_list_scroll = self.max_list_scroll();
     }
 
     /// Destinazione mostrata nella barra delle azioni: etichetta e se l'invio è possibile.
@@ -644,26 +651,6 @@ impl PromptView {
                 self.select_tab(Tab::Revisione, outs);
             }
         }
-    }
-
-    /// Altezza della barra della lista di controllo sopra le note (#190).
-    fn list_toolbar_h(&self) -> f32 {
-        if self.analysis.has_checks() { LIST_TOOLBAR_H } else { 0.0 }
-    }
-
-    fn max_list_scroll(&self) -> f32 {
-        let rows = self.analysis.notes.len() + self.analysis.transforms.len();
-        let toolbar = self.list_toolbar_h();
-        let h = self.layout.list.map_or(0.0, |r| (r.h - toolbar).max(0.0));
-        (rows as f32 * ROW_H - (h - 8.0)).max(0.0)
-    }
-
-    fn update_list_metrics(&mut self, list: Option<Rect>) {
-        let rows = row_count(self.analysis.notes.len(), self.analysis.transforms.len());
-        let toolbar = self.list_toolbar_h();
-        let h = list.map_or(0.0, |r| (r.h - toolbar).max(0.0));
-        self.max_list_scroll = (rows as f32 * ROW_H - (h - 8.0)).max(0.0);
-        self.list_scroll = self.list_scroll.clamp(0.0, self.max_list_scroll);
     }
 
     /// Esegue l'azione di un pulsante della barra o del menu «⋯».
@@ -822,6 +809,22 @@ impl PromptView {
                     self.open_settings(self.body);
                     outs.push(PromptOut::Settings(SettingsOp::Open));
                 }
+                Hit::ReviewGroup(group) => self.toggle_review_group(group),
+                Hit::ReviewOpen(i) => self.open_review_row(i),
+                Hit::ReviewMore => self.review.show_all_advice(),
+                Hit::NoteChoice(i, k) => outs.push(PromptOut::NoteChoice(i, k)),
+                Hit::NoteFile(i, k) => {
+                    if let Some(spot) = self
+                        .analysis
+                        .notes
+                        .get(i)
+                        .and_then(|n| n.files.get(k))
+                        .and_then(|f| f.as_ref())
+                        .map(|l| l.spot.clone())
+                    {
+                        outs.push(PromptOut::OpenFile(spot));
+                    }
+                }
             }
             return PromptClick::Handled(outs);
         }
@@ -929,7 +932,16 @@ impl PromptView {
             Hit::ActionMenu => "Altre azioni del prompt",
             Hit::Stats(StatsHit::Toggle) => "Statistiche dei prompt scritti a mano",
             Hit::Settings => "Impostazioni della finestra del prompt",
-            Hit::Note(_) | Hit::NoteSecondary(_) | Hit::Library(_) | Hit::Stats(_) | Hit::Tab(_) => return None,
+            Hit::Note(_)
+            | Hit::NoteSecondary(_)
+            | Hit::Library(_)
+            | Hit::Stats(_)
+            | Hit::Tab(_)
+            | Hit::ReviewGroup(_)
+            | Hit::ReviewOpen(_)
+            | Hit::ReviewMore
+            | Hit::NoteChoice(_, _)
+            | Hit::NoteFile(_, _) => return None,
         };
         Some((*r, tr(text).to_string()))
     }
@@ -974,8 +986,8 @@ impl PromptView {
             return true;
         }
         if self.layout.list.is_some_and(|r| r.contains(x, y)) {
-            let step = -(delta as f32) / 120.0 * 3.0 * ROW_H;
-            self.list_scroll = (self.list_scroll + step).clamp(0.0, self.max_list_scroll.max(0.0));
+            let step = -(delta as f32) / 120.0 * 3.0 * review_panel::NOTE_ROW_H;
+            self.review_scroll_by(step);
             return true;
         }
         false
@@ -1106,8 +1118,7 @@ impl PromptView {
                 Tab::Scrivi => {}
                 Tab::Revisione => {
                     list_rect = Some(plan.body);
-                    self.update_list_metrics(list_rect);
-                    tabs::draw_list(self, d, t, plan.body, hover);
+                    review_panel::draw(self, d, t, et, plan.body, hover);
                 }
                 Tab::Dopo => {
                     if !plan.pinned
@@ -1145,7 +1156,6 @@ impl PromptView {
         }
         self.draw_actions(d, t, actions_rect, hover);
         self.layout = Layout { left_body, right_body, list: list_rect, drop: plan.drop };
-        self.update_list_metrics(list_rect);
         if self.settings.is_open() {
             self.note_words.clear();
             self.note_tips.clear();

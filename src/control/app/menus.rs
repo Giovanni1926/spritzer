@@ -131,8 +131,13 @@ impl App {
                     self.explorer.prompt_header_action(action);
                 }
             }
-            MenuCtx::PromptRef(mention, candidates) => {
+            MenuCtx::PromptRef(mention, candidates, note) => {
                 if let Some(c) = (id as usize).checked_sub(1).and_then(|i| candidates.get(i)) {
+                    if let Some(i) = note
+                        && let Some(snap) = self.explorer.prompt_snapshot()
+                    {
+                        self.explorer.prompt_review_mark_advance(snap.console, i);
+                    }
                     self.prompt_choose_reference(mention, c.clone());
                 }
             }
@@ -223,8 +228,9 @@ pub(super) enum MenuCtx {
     PromptDest(Vec<PaneId>),
     /// Menu «⋯» dell'intestazione del «Prima»: azione scelta in [`explorer::HeaderAction`].
     PromptActions,
-    /// Nota «Scegli» della finestra del prompt: menzione e possibili bersagli (id = indice + 1).
-    PromptRef(String, Vec<crate::entity::prompt::resolve::Candidate>),
+    /// Nota «Scegli» della finestra del prompt: menzione, possibili bersagli (id = indice + 1) e
+    /// indice della nota nella vista.
+    PromptRef(String, Vec<crate::entity::prompt::resolve::Candidate>, Option<usize>),
     /// Menu della proposta di divisione del lavoro della finestra del prompt: piano e angolo in
     /// cui aprire la scelta del programma del worktree (id = indice del workspace + 1).
     PromptSplit(crate::entity::prompt::impact::SplitPlan, (f32, f32)),

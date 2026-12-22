@@ -1,13 +1,13 @@
-//! Schede e contenuto del pannello della finestra del prompt (#204): la fascia delle schede
+//! Schede e testate del pannello della finestra del prompt (#204): la fascia delle schede
 //! (Revisione con il numero da decidere, Dopo con il risparmio, Libreria; «Scrivi» in una
-//! colonna sola), l'elenco di oggi nella scheda «Revisione» con tutta l'altezza e la fascia in
-//! cima al «Dopo» con «Affianca»/«Sgancia».
+//! colonna sola) e la fascia in cima al «Dopo» con «Affianca»/«Sgancia». Il contenuto della
+//! scheda «Revisione» sta in `review_panel.rs`.
 
 use super::layout::{Plan, Tab, AFTER_HEAD_H, TAB_H, TABS_H, tabs_in_order};
-use super::{BTN_H, Hit, PAD, PromptView, ROW_H};
+use super::{Hit, PAD, PromptView};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::widgets::{self, Style};
-use crate::entity::i18n::{fill, tr};
+use crate::entity::i18n::tr;
 use crate::entity::layout::Rect;
 use crate::entity::style::glyph::{self, Size};
 use crate::entity::style::{self, tones};
@@ -202,142 +202,6 @@ pub(super) fn draw_after_head(
     }
     d.pop_clip();
     (editor, button)
-}
-
-/// Elenco di oggi (note e trasformazioni) della scheda «Revisione», con tutta l'altezza del
-/// pannello: la barra di controllo delle caselle fatto/ignorato e i pulsanti delle note.
-pub(super) fn draw_list(pv: &mut PromptView, d: &mut Draw, t: &Theme, r: Rect, hover: Option<(f32, f32)>) {
-    let o = tones(t);
-    d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
-    d.fill(r.x, r.y, r.w, 1.0, hex(o.border));
-    let toolbar_h = pv.list_toolbar_h();
-    if toolbar_h > 0.0 && r.h > toolbar_h + 1.0 {
-        let tr_rect = Rect::new(r.x + PAD, r.y + 3.0, (r.w - 2.0 * PAD).max(0.0), toolbar_h - 5.0);
-        let remaining = pv.analysis.remaining_checks();
-        let label = fill("Note da rivedere: {}", &[&remaining.to_string()]);
-        let button = tr("Inserisci come checklist nel testo");
-        let bw = (d.r.ui_text_width(button) + 24.0).max(48.0).min(tr_rect.w.max(0.0));
-        let bh = BTN_H.min(tr_rect.h.max(0.0));
-        let br = Rect::new(tr_rect.x + tr_rect.w - bw, tr_rect.y + ((tr_rect.h - bh) / 2.0).max(0.0), bw, bh);
-        let enabled = remaining > 0;
-        let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
-        widgets::draw_button(d, t, br, button, Style::Normal, enabled, hov, false);
-        if enabled {
-            pv.hits.push((Hit::InsertChecklist, br));
-        }
-        let cw = (br.x - tr_rect.x - 8.0).max(0.0);
-        if cw > 10.0 {
-            d.push_clip(tr_rect.x, tr_rect.y, cw, tr_rect.h);
-            d.ui_text(&label, tr_rect.x, style::center_y(tr_rect.y, tr_rect.h, 18.0), cw + 4.0, 20.0, hex(t.muted));
-            d.pop_clip();
-        }
-    }
-    let body = Rect::new(r.x, r.y + toolbar_h, r.w, (r.h - toolbar_h).max(0.0));
-    d.push_clip(body.x, body.y, body.w, body.h);
-    let mut y = body.y + 4.0 - pv.list_scroll;
-    let row_in = |ry: f32, lr: Rect| ry >= lr.y && ry + ROW_H <= lr.y + lr.h;
-    for (i, note) in pv.analysis.notes.iter().enumerate() {
-        if row_in(y, body) {
-            let rr = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), ROW_H);
-            if pv.note_cursor == Some(i) {
-                d.fill_round(rr.x - 4.0, y + 1.0, rr.w + 8.0, ROW_H - 2.0, 4.0, hex(t.accent).with_alpha(0.16));
-            }
-            let check = pv.analysis.note_check(i);
-            let checked = check.is_checked();
-            let text_x = if check.is_checkable() {
-                let box_r = Rect::new(rr.x, y + (ROW_H - 14.0) / 2.0, 14.0, 14.0);
-                let hit_r = Rect::new(rr.x - 3.0, y + 2.0, 20.0, ROW_H - 4.0);
-                let hov = hover.is_some_and(|(x, y2)| hit_r.contains(x, y2));
-                draw_check_box(d, t, box_r, checked, hov);
-                pv.hits.push((Hit::NoteCheck(i), hit_r));
-                rr.x + 22.0
-            } else {
-                d.ellipse(rr.x + 5.0, y + ROW_H / 2.0, 4.0, 4.0, hex(note.severity.color(t)), None);
-                rr.x + 16.0
-            };
-            let label = if note.title.is_empty() {
-                note.message.clone()
-            } else if note.message.is_empty() {
-                note.title.clone()
-            } else {
-                format!("{}: {}", note.title, note.message)
-            };
-            let mut right = rr.x + rr.w;
-            if let Some(action) = &note.secondary_action {
-                let bw = (d.r.ui_text_width(action) + 20.0).max(48.0);
-                let br = Rect::new(right - bw, y + 2.0, bw, BTN_H);
-                let hov = hover.is_some_and(|(x, y2)| br.contains(x, y2));
-                widgets::draw_button(d, t, br, action, Style::Normal, true, hov, false);
-                pv.hits.push((Hit::NoteSecondary(i), br));
-                right = br.x - 6.0;
-            }
-            if let Some(action) = &note.action {
-                let bw = (d.r.ui_text_width(action) + 20.0).max(48.0);
-                let br = Rect::new(right - bw, y + 2.0, bw, BTN_H);
-                let hov = hover.is_some_and(|(x, y2)| br.contains(x, y2));
-                widgets::draw_button(d, t, br, action, Style::Normal, true, hov, false);
-                pv.hits.push((Hit::Note(i), br));
-                right = br.x - 6.0;
-            }
-            let text_w = (right - text_x - 6.0).max(0.0);
-            let fg = if checked { t.muted } else { t.fg };
-            d.push_clip(text_x, y, text_w, ROW_H);
-            d.ui_text(&label, text_x, style::center_y(y, ROW_H, 18.0), text_w + 4.0, 20.0, hex(fg));
-            d.pop_clip();
-            pv.note_tips.push((i, Rect::new(rr.x, y, (text_x - rr.x) + text_w, ROW_H)));
-        }
-        y += ROW_H;
-    }
-    for trn in &pv.analysis.transforms {
-        if row_in(y, body) {
-            let rr = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), ROW_H);
-            let col = hex(if trn.undone { t.muted } else { t.accent });
-            if trn.undone {
-                d.outline(rr.x + 5.0, y + ROW_H / 2.0 - 4.0, 8.0, 8.0, col, 1.0);
-            } else {
-                d.ellipse(rr.x + 5.0, y + ROW_H / 2.0, 4.0, 4.0, col, None);
-            }
-            let mut label = trn.label.clone();
-            if let Some(p) = trn.saving_pct {
-                label.push_str(&format!("  ({}%)", p));
-            }
-            let text_w = if trn.undone {
-                let s = tr("Annullata");
-                let sw = d.r.ui_text_width(s);
-                d.ui_text(s, rr.x + rr.w - sw - 4.0, style::center_y(y, ROW_H, 18.0), sw + 4.0, 20.0, hex(t.muted));
-                (rr.w - sw - 24.0).max(0.0)
-            } else if trn.id == super::FIXED_TRANSFORM {
-                (rr.w - 20.0).max(0.0)
-            } else {
-                let action = tr("Annulla");
-                let bw = (d.r.ui_text_width(action) + 20.0).max(48.0);
-                let br = Rect::new(rr.x + rr.w - bw, y + 2.0, bw, BTN_H);
-                let hov = hover.is_some_and(|(x, y2)| br.contains(x, y2));
-                widgets::draw_button(d, t, br, action, Style::Normal, true, hov, false);
-                pv.hits.push((Hit::Transform(trn.id), br));
-                (br.x - rr.x - 14.0).max(0.0)
-            };
-            let fg = if trn.undone { t.muted } else { t.fg };
-            d.push_clip(rr.x + 16.0, y, text_w, ROW_H);
-            d.ui_text(&label, rr.x + 16.0, style::center_y(y, ROW_H, 18.0), text_w + 8.0, 20.0, hex(fg));
-            d.pop_clip();
-        }
-        y += ROW_H;
-    }
-    d.pop_clip();
-}
-
-fn draw_check_box(d: &mut Draw, t: &Theme, r: Rect, checked: bool, hover: bool) {
-    let o = tones(t);
-    if checked {
-        d.fill_round(r.x, r.y, r.w, r.h, 3.0, hex(t.accent));
-        widgets::icon(d, glyph::CHECK_MARK, r, Size::Header, hex(o.on_accent));
-    } else {
-        if hover {
-            d.fill_round(r.x, r.y, r.w, r.h, 3.0, hex(o.hover_chrome));
-        }
-        d.outline_round(r.x, r.y, r.w, r.h, 3.0, hex(if hover { t.fg } else { o.border_strong }), 1.0);
-    }
 }
 
 #[cfg(test)]
