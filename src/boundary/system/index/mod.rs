@@ -38,6 +38,7 @@ use crate::boundary::system::fswatch::Changes;
 use crate::control::input::{Wake, Waker};
 use crate::entity::index::lifecycle::{self, Action, Input, Policy, Turn};
 use crate::entity::index::{spx, FileEntry, FileFacts, FileId, FileList, Hit, IndexState, SearchOpts, SymbolKind, UnsavedDoc};
+use crate::entity::prompt::resolve::Candidate;
 use overlay::DirtyOverlay;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -115,6 +116,13 @@ pub struct Found {
     pub def: Option<SymbolKind>,
 }
 
+impl Found {
+    /// Candidato per la risoluzione dei riferimenti nel prompt.
+    pub fn candidate(&self) -> Candidate {
+        Candidate::from_hit(&self.hit, self.def)
+    }
+}
+
 /// Lotto di risultati preso con [`SearchHandle::take`].
 #[derive(Clone, Debug, Default)]
 pub struct Batch {
@@ -128,6 +136,13 @@ pub struct Batch {
     pub dumb: bool,
     /// Errore della richiesta (regex non valida, cartella sparita).
     pub error: Option<String>,
+}
+
+impl Batch {
+    /// I risultati del lotto come candidati per la risoluzione dei riferimenti nel prompt.
+    pub fn candidates(&self) -> Vec<Candidate> {
+        self.found.iter().map(Found::candidate).collect()
+    }
 }
 
 #[derive(Default)]
