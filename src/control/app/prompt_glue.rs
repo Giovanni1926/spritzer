@@ -120,6 +120,8 @@ pub(super) struct PromptState {
     pub(super) constraints: super::prompt_constraints_glue::ConstraintsState,
     /// Controllo del materiale incollato e sonde sulle porte locali (#169).
     pub(super) material: super::prompt_material_glue::PromptMaterialState,
+    /// Anteprima dell'ultima risposta dell'agente (#185).
+    pub(super) reply: super::prompt_reply_glue::ReplyState,
 }
 
 /// Esito di [`App::prompt_send_to`].
@@ -270,7 +272,7 @@ impl App {
         let can_send = label.is_some();
         let changed = self.explorer.set_prompt_destination(label, can_send) | self.prompt_queue_sync() | self.prompt_multi_sync();
         // Dopo la scelta a più destinazioni, che la barra riassume.
-        let changed = changed | self.prompt_destination_bar_sync();
+        let changed = changed | self.prompt_destination_bar_sync() | self.prompt_reply_sync();
         if changed && invalidate {
             self.invalidate();
             self.dock_invalidate();
@@ -393,6 +395,7 @@ impl App {
                 PromptOut::Library(op) => self.prompt_library(op),
                 PromptOut::MuteRule(rule) => self.prompt_lint_mute(rule),
                 PromptOut::Multi(action) => self.prompt_multi_action(action),
+                PromptOut::Reply(action) => self.prompt_reply_action(action),
             }
         }
         self.prompt_library_sync();
@@ -662,6 +665,7 @@ impl App {
             // L'agente sta per cambiare i file: al prossimo prompt le righe si ricercano.
             self.prompt.refs.forget_results();
             self.prompt.describe.forget();
+            self.prompt_reply_activate();
         }
         self.prompt_sync_view_inner(true);
         self.invalidate();

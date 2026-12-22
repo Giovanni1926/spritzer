@@ -6,7 +6,7 @@
 //! dall'ultimo messaggio `assistant` del thread principale.
 
 use super::super::usage::parse_rfc3339;
-use crate::entity::prompt::reply::ReplyExtractor;
+use crate::entity::prompt::reply::{ReplyExtractor, ReplyFacts};
 use crate::entity::prompt::session::{Compaction, LineRange, SessionFacts, commit_facts, normalize_path, shell_reads};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -39,6 +39,11 @@ impl ClaudeReader {
 
     pub fn facts(&self) -> &SessionFacts {
         &self.facts
+    }
+
+    /// Ultima risposta testuale con il suo stato (in corso/pronta), per la finestra del prompt.
+    pub fn reply_facts(&self) -> Option<ReplyFacts> {
+        self.reply.facts()
     }
 
     /// Ultima risposta testuale. I risultati degli strumenti (righe grandi) non contano.
@@ -345,6 +350,23 @@ mod tests {
         assert_eq!(r.facts().last_reply.as_deref(), Some("Quale file?"));
         r.feed_line(r#"{"type":"user","message":{"role":"user","content":"main.rs"}}"#);
         assert_eq!(r.facts().last_reply, None);
+    }
+
+    #[test]
+    fn reply_facts_go_from_in_progress_to_ready() {
+        use crate::entity::prompt::reply::ReplyState;
+        let mut r = ClaudeReader::new(None);
+        assert_eq!(r.reply_facts(), None);
+        r.feed_line(r#"{"type":"user","message":{"role":"user","content":"ciao"}}"#);
+        let f = r.reply_facts().unwrap();
+        assert_eq!(f.state, ReplyState::InProgress);
+        assert_eq!(f.text, "");
+        r.feed_line(
+            r#"{"type":"assistant","message":{"id":"m1","model":"claude-x","content":[{"type":"text","text":"Ecco fatto."}],"stop_reason":"end_turn"}}"#,
+        );
+        let f = r.reply_facts().unwrap();
+        assert_eq!(f.state, ReplyState::Ready);
+        assert_eq!(f.text, "Ecco fatto.");
     }
 
     #[test]

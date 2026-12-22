@@ -2210,6 +2210,10 @@ static EN: &[(&str, &str)] = &[
     ("in corso", "in progress"),
     ("pronta", "ready"),
     ("Usa come nuovo Prima", "Use as new Before"),
+    ("Ultima risposta", "Last reply"),
+    ("Copia l'ultima risposta dell'agente", "Copy the agent's last reply"),
+    ("Porta l'ultima risposta nel «Prima» come nuovo prompt", "Put the last reply into Before as a new prompt"),
+    ("risposta copiata", "reply copied"),
     // Finestra del prompt: libreria dei prompt riutilizzabili (#178).
     ("Libreria", "Library"),
     ("Salva e riusa i prompt di questo workspace", "Save and reuse the prompts of this workspace"),
