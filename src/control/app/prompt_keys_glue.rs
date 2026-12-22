@@ -140,7 +140,7 @@ mod tests {
     use super::*;
 
     fn transform(id: usize, undone: bool) -> PromptTransform {
-        PromptTransform { id, label: String::new(), saving_pct: None, undone }
+        PromptTransform { id, label: String::new(), saving_pct: None, undone, block: None }
     }
 
     #[test]

@@ -309,6 +309,7 @@ impl App {
         let label = self.prompt_destination_label();
         let can_send = label.is_some();
         let changed = self.explorer.set_prompt_destination(label, can_send)
+            | self.explorer.set_prompt_after_pinned(self.config.prompt_after_pinned)
             | self.prompt_queue_sync()
             | self.prompt_multi_sync()
             | self.prompt_microplan_sync();
@@ -485,10 +486,23 @@ impl App {
                 }
                 PromptOut::ChooseDestination(x, y) => self.open_prompt_destination_menu(x, y),
                 PromptOut::UndoTransform(id) => {
-                    if !self.prompt.undone.contains(&id) {
-                        self.prompt.undone.push(id);
-                    }
+                    apply_undo(&mut self.prompt.undone, id);
                     self.prompt_analyze_now();
+                }
+                PromptOut::RedoTransform(id) => {
+                    apply_redo(&mut self.prompt.undone, id);
+                    self.prompt_analyze_now();
+                }
+                PromptOut::AfterPinned(pinned) => {
+                    if self.config.set_prompt_after_pinned(pinned)
+                        && let Err(e) = self.config.save()
+                    {
+                        self.status_msg = fill("salvataggio impostazioni: {}", &[&e.to_string()]);
+                    }
+                    // La scelta locale resta anche se il salvataggio non riesce.
+                    self.explorer.set_prompt_after_pinned(self.config.prompt_after_pinned);
+                    self.invalidate();
+                    self.dock_invalidate();
                 }
                 PromptOut::NoteAction(i, x, y) => self.prompt_note_action(i, None, x, y),
                 PromptOut::SpellAdd(word) => {
@@ -1092,6 +1106,20 @@ fn pick_action(actions: &[NoteDo], i: usize, choice: Option<usize>, fresh: bool)
     }
 }
 
+/// Annulla la trasformazione `id` (idempotente: una sola voce in `undone`).
+pub(super) fn apply_undo(undone: &mut Vec<usize>, id: usize) {
+    if id != FIXED_TRANSFORM && !undone.contains(&id) {
+        undone.push(id);
+    }
+}
+
+/// Rifà la trasformazione annullata `id`: la toglie da `undone`; true se c'era.
+pub(super) fn apply_redo(undone: &mut Vec<usize>, id: usize) -> bool {
+    let before = undone.len();
+    undone.retain(|other| *other != id);
+    undone.len() != before
+}
+
 /// Regola pura della destinazione da «Strumenti»: il pane agente con il focus vince; senza,
 /// l'ultimo pane agente che l'ha avuto nella tab, se esiste ancora.
 pub(super) fn pick_tools_destination(current_agent: Option<PaneId>, last_agent: Option<PaneId>) -> Option<PaneId> {
@@ -1187,12 +1215,18 @@ pub(super) fn analyze_prompt(
     let mut transforms: Vec<PromptTransform> = Vec::new();
     if !out.obscured.is_empty() {
         let label = fill("segreti noti oscurati: {}", &[&out.obscured.join(", ")]);
-        transforms.push(PromptTransform { id: FIXED_TRANSFORM, label, saving_pct: None, undone: false });
+        transforms.push(PromptTransform { id: FIXED_TRANSFORM, label, saving_pct: None, undone: false, block: None });
     }
     transforms.extend(
         out.reductions
             .into_iter()
-            .map(|r| PromptTransform { id: r.id, label: tr(r.step.label()).to_string(), saving_pct: r.saving_pct, undone: r.undone }),
+            .map(|r| PromptTransform {
+                id: r.id,
+                label: tr(r.step.label()).to_string(),
+                saving_pct: r.saving_pct,
+                undone: r.undone,
+                block: r.range,
+            }),
     );
     reorder_notes(&mut notes, &mut actions);
     let analysis = PromptAnalysis {
@@ -1214,6 +1248,24 @@ mod tests {
     use super::*;
     use crate::entity::prompt::resolve::Candidate;
     use crate::entity::index::SymbolKind;
+
+    #[test]
+    fn undo_and_redo_toggle_a_reduction_and_ignore_fixed_secrets() {
+        let mut undone = Vec::new();
+        apply_undo(&mut undone, FIXED_TRANSFORM);
+        assert!(undone.is_empty(), "i segreti non si annullano");
+        apply_undo(&mut undone, 7);
+        apply_undo(&mut undone, 7);
+        assert_eq!(undone, vec![7], "una sola voce per riduzione");
+        assert!(apply_redo(&mut undone, 7));
+        assert!(undone.is_empty());
+        assert!(!apply_redo(&mut undone, 7));
+        // La stessa riduzione annullata e rifatta non resta annullata in una rianalisi.
+        apply_undo(&mut undone, 9);
+        assert!(undone.contains(&9));
+        apply_redo(&mut undone, 9);
+        assert!(!undone.contains(&9));
+    }
 
     #[test]
     fn tools_destination_prefers_focused_agent_then_last() {

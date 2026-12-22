@@ -425,7 +425,7 @@ fn to_analysis(text: &str, checked: Option<&Checked>, missing: &dyn Fn(&str) -> 
         Vec::new()
     } else {
         let label = t(l, "segreti noti oscurati").to_string();
-        vec![PromptTransform { id: FIXED_TRANSFORM, label, saving_pct: None, undone: false }]
+        vec![PromptTransform { id: FIXED_TRANSFORM, label, saving_pct: None, undone: false, block: None }]
     };
     PromptAnalysis {
         tokens_before: tokens,
