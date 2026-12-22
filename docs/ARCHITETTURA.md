@@ -56,6 +56,7 @@ girano.
 | `term` | stato VT di un pane (libghostty-vt, portabile), scanner OSC, copy mode, riconoscimento dell'attesa input, messaggio di avvio non riuscito |
 | `text` | buffer dell'editor, evidenziazione sintattica, parser Markdown |
 | `tokens` | stima dei token per tipo di testo (codice, prosa, output, sconosciuto) e famiglia di modello, con rapporti caratteri/token calibrati sui transcript (#133): tabella ricalcolabile dallo storico, usata dal pannello consumo e dalla finestra del prompt |
+| `prompt` | finestra del prompt: segmentazione del testo in blocchi con origine (#134); costo di un prompt nella moneta dell'agente (#157): percentuale del limite di 5 ore con un abbonamento Claude Code o Codex, dollari con chiave API, richieste premium con Copilot CLI, dollari o token del provider con opencode, con la rilettura del contesto dalla cache e il rapporto percentuale/token stimato dallo storico con intervallo di previsione |
 | `file_tree` | albero dei file dell'explorer |
 | `ssh` | connessioni SSH salvate e gruppi, argomenti di `ssh` e `scp`, lettura di `~/.ssh/config` |
 | `update` | confronto delle versioni e lettura di `SHA256SUMS.txt` per l'avviso di aggiornamento |

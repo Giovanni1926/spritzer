@@ -173,6 +173,9 @@ pub struct Snapshot {
     pub cost_cc: Option<f64>,
     /// Istante (Unix) del JSON statusLine della sessione, se il bridge è attivo.
     pub statusline_at: Option<i64>,
+    /// Richieste fatturate della sessione: risposte uniche dell'agente; per Copilot CLI
+    /// corrisponde alle richieste premium (un `session.usage_record` per richiesta).
+    pub requests: u64,
 }
 
 impl Snapshot {
@@ -365,6 +368,7 @@ impl ClaudeSession {
         s.context_window = claude_price(&self.last_model).map_or(200_000, |p| p.context);
         s.base_tokens = self.base.unwrap_or(0);
         s.first_msg_tokens = estimate_tokens(self.first_msg_chars);
+        s.requests = self.by_id.len() as u64;
         s
     }
 }
@@ -400,6 +404,7 @@ impl CodexSession {
         let event_time = v["timestamp"].as_str().and_then(parse_rfc3339);
         let info = &p["info"];
         if info.is_object() {
+            self.snap.requests += 1;
             let total = field(info, "total_token_usage", "totalTokenUsage");
             let n = |o: &Value, a: &str, b: &str| field(o, a, b).as_u64().unwrap_or(0);
             let cached = n(total, "cached_input_tokens", "cachedInputTokens");
@@ -790,6 +795,7 @@ impl CopilotSession {
                 let n = |k: &str| u[k].as_u64().unwrap_or(0);
                 let (prompt, out, read, write) = (n("inputTokens"), n("outputTokens"), n("cacheReadTokens"), n("cacheWriteTokens"));
                 let s = &mut self.snap;
+                s.requests += 1;
                 // `inputTokens` comprende la cache: l'input "netto" è il resto.
                 s.input += prompt.saturating_sub(read + write);
                 s.output += out;
@@ -1621,6 +1627,7 @@ mod tests {
         let snap = s.snapshot();
         assert_eq!(snap.model, "claude-opus-5-5");
         assert_eq!((snap.input, snap.output, snap.cache_read, snap.cache_write), (30, 150, 1000, 1000));
+        assert_eq!(snap.requests, 2, "msg_1 e msg_2 deduplicati; <synthetic> ignorato");
         assert_eq!(snap.context_tokens, 20 + 1000 + 100);
         assert_eq!(snap.context_window, 1_000_000);
         // 30*4 + 150*20 + 1000*0.20 + 1000*4*2 = 120 + 3000 + 200 + 8000 = 11320 / 1e6
@@ -1653,6 +1660,7 @@ mod tests {
         assert_eq!((s.input, s.output, s.cache_read, s.cache_write), (100 + 500, 150, 1900, 500));
         assert_eq!((s.context_tokens, s.context_window), (2100, 200_000));
         assert_eq!(s.cost_usd, None);
+        assert_eq!(s.requests, 2, "u1 duplicato deduplicato, u2 seconda richiesta premium");
         assert!(tr.poll_in(&root, r"C:\Mai").is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1674,6 +1682,7 @@ mod tests {
         assert_eq!(snap.model, "gpt-5-codex");
         assert_eq!((snap.input, snap.cache_read, snap.output), (2000, 3000, 700));
         assert_eq!((snap.context_tokens, snap.context_window), (2800, 272000));
+        assert_eq!(snap.requests, 1, "solo il token_count con info");
         let p = snap.primary.unwrap();
         assert_eq!(p.window_minutes, Some(300));
         assert_eq!(p.resets_at, Some(parse_rfc3339("2026-01-02T03:05:00Z").unwrap() + 600));

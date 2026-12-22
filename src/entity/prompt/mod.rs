@@ -11,9 +11,11 @@
 //! `.spritzer/constraints.json`; `secret` oscura i segreti noti per valore esatto; `glossary`
 //! tiene l'indice momentaneo dei termini di una sessione di destinazione; `task` riconosce il
 //! tipo di compito e le caselle mancanti; `material` controlla il materiale incollato;
-//! `line_range` calcola gli intervalli di righe di simboli e sezioni Markdown.
+//! `line_range` calcola gli intervalli di righe di simboli e sezioni Markdown; `estimate` calcola
+//! il costo di un prompt nella moneta dell'agente di destinazione.
 
 pub mod constraints;
+pub mod estimate;
 pub mod glossary;
 pub mod history;
 pub mod instructions;
@@ -24,6 +26,10 @@ pub mod segment;
 pub mod session;
 pub mod task;
 
+pub use estimate::{
+    estimate, estimate_quota, premium_cost, provider_tokens_cost, quota_cost, usd_cost, Agent,
+    ApiRates, Cost, Currency, PromptLoad, QuotaHistory, QuotaRatio, QuotaSample, Tariff,
+};
 pub use history::{
     cooccurrences, correction_stats, corrections_usable, fate_of, file_mentions, fingerprints,
     label_previous, model_ratios, note, repeated_passages, report, winnow, Cooccurrence,
