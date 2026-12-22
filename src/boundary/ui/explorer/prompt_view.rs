@@ -16,6 +16,7 @@ use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::widgets::{self, Style};
 use crate::entity::i18n::{Lang, fill, lang, tr};
 use crate::entity::layout::{PaneId, Rect};
+use crate::entity::prompt::lint::RuleId;
 use crate::entity::prompt::preview::CodeSpot;
 use crate::entity::style::glyph::{self, Size, Zone};
 use crate::entity::style::{self, tones};
@@ -102,6 +103,17 @@ pub struct PromptAnalysis {
     pub transforms: Vec<PromptTransform>,
     /// Costo stimato dell'invio, a destra nella barra delle azioni; `None` senza stima.
     pub cost: Option<String>,
+    /// Note di `notes` che vengono dal lint: la loro scheda offre «Spegni regola».
+    pub rules: Vec<LintRef>,
+}
+
+/// Regola del lint di una nota, riconosciuta da intervallo e titolo: gli indici cambiano quando
+/// altre note si aggiungono davanti.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LintRef {
+    pub range: Range<usize>,
+    pub title: &'static str,
+    pub rule: RuleId,
 }
 
 /// Azione chiesta dalla vista al control.
@@ -129,6 +141,8 @@ pub enum PromptOut {
     SaveFile,
     /// «Chiudi file»: la finestra torna senza file.
     CloseFile,
+    /// «Spegni regola» sulla scheda di una nota del lint.
+    MuteRule(RuleId),
     /// «×» su un allegato (#182).
     RemoveAttachment(usize),
     /// «×» sulle note degli allegati.
@@ -1098,6 +1112,7 @@ mod tests {
             }],
             transforms: vec![PromptTransform { id: 7, label: "log ridotto".into(), saving_pct: Some(-87), undone: false }],
             cost: None,
+            rules: Vec::new(),
         };
         pv.apply_analysis(a.clone(), 5);
         assert_eq!(pv.analyzed_version(), 5);

@@ -74,6 +74,7 @@ mod titlebar;
 mod tooltip;
 mod update_glue;
 mod ws_settings;
+mod prompt_lint_glue;
 // Parti di `App` divise per argomento (mappa in docs/ARCHITETTURA.md).
 mod startup;
 mod paste_glue;

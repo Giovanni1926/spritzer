@@ -6,14 +6,25 @@
 //! dall'ultimo messaggio `assistant` del thread principale.
 
 use super::super::usage::parse_rfc3339;
+use crate::entity::prompt::reply::ReplyExtractor;
 use crate::entity::prompt::session::{Compaction, LineRange, SessionFacts, commit_facts, normalize_path, shell_reads};
 use serde_json::Value;
 use std::collections::HashMap;
+
+/// Caratteri dell'ultima risposta che si tengono: la domanda, se c'è, sta in fondo.
+const REPLY_CHARS: usize = 4_000;
+
+fn reply_tail(text: &str) -> String {
+    let text = text.trim();
+    let skip = text.chars().count().saturating_sub(REPLY_CHARS);
+    text.chars().skip(skip).collect()
+}
 
 /// Accumula i fatti di una sessione Claude Code dalle righe del suo transcript.
 #[derive(Clone, Debug, Default)]
 pub struct ClaudeReader {
     facts: SessionFacts,
+    reply: ReplyExtractor,
     cwd: Option<String>,
     /// Comandi di shell senza risultato: id dello strumento → (comando, in background).
     pending: HashMap<String, (String, bool)>,
@@ -30,12 +41,22 @@ impl ClaudeReader {
         &self.facts
     }
 
+    /// Ultima risposta testuale. I risultati degli strumenti (righe grandi) non contano.
+    fn feed_reply(&mut self, line: &str) {
+        if !line.contains("assistant") && (!line.contains(r#""user""#) || line.contains("tool_result")) {
+            return;
+        }
+        self.reply.feed_line(line);
+        self.facts.last_reply = self.reply.facts().map(|f| reply_tail(&f.text)).filter(|t| !t.is_empty());
+    }
+
     pub fn model(&self) -> &str {
         &self.model
     }
 
     /// Riga del transcript (JSONL). Le righe che non servono vengono scartate senza parse.
     pub fn feed_line(&mut self, line: &str) {
+        self.feed_reply(line);
         if !line.contains("assistant")
             && !line.contains("tool_use")
             && !line.contains("compact_boundary")
@@ -313,5 +334,24 @@ mod tests {
         assert_eq!(f.last_response_at, parse_rfc3339("2026-12-22T10:06:02.000Z"));
         assert_eq!(tail.read_new(|_| {}), Some(false));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keeps_the_last_reply_until_the_next_prompt() {
+        let mut r = ClaudeReader::new(None);
+        r.feed_line(r#"{"type":"user","message":{"role":"user","content":"ciao"}}"#);
+        assert_eq!(r.facts().last_reply, None);
+        r.feed_line(r#"{"type":"assistant","message":{"id":"m1","model":"claude-x","content":[{"type":"text","text":"Quale file?"}]}}"#);
+        assert_eq!(r.facts().last_reply.as_deref(), Some("Quale file?"));
+        r.feed_line(r#"{"type":"user","message":{"role":"user","content":"main.rs"}}"#);
+        assert_eq!(r.facts().last_reply, None);
+    }
+
+    #[test]
+    fn a_long_reply_keeps_its_end() {
+        let text = format!("{}fine?", "è".repeat(REPLY_CHARS));
+        let tail = reply_tail(&text);
+        assert_eq!(tail.chars().count(), REPLY_CHARS);
+        assert!(tail.ends_with("fine?"));
     }
 }

@@ -15,6 +15,7 @@ use super::prompt_attach_glue::{self, PromptAttachState};
 use super::prompt_cost_glue::CostState;
 use super::prompt_draft_glue::DraftState;
 use super::prompt_history_glue::HistoryState;
+use super::prompt_lint_glue::SessionContext;
 use super::prompt_preview_glue::PreviewCache;
 use super::prompt_refs_glue::{Found, RefAction, RefsState};
 use super::prompt_secrets_glue::mask_notes;
@@ -23,8 +24,8 @@ use super::prompt_session_glue::SessionNoteState;
 use super::prompt_unsaved_glue::UnsavedState;
 use super::prompt_vars_glue::{self, PromptValues, PromptVarsState};
 use super::{App, MenuCtx};
-use crate::boundary::system::{index, session_facts};
-use crate::boundary::ui::explorer::{clipboard_set, FIXED_TRANSFORM, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
+use crate::boundary::system::index;
+use crate::boundary::ui::explorer::{clipboard_set, FIXED_TRANSFORM, LintRef, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::console::{Console, ConsoleKind};
 use crate::entity::i18n::{fill, lang, tr};
@@ -88,6 +89,8 @@ pub(super) struct PromptState {
     pub(super) attach: PromptAttachState,
     /// Libreria dei prompt (#178).
     pub(super) library: super::prompt_library_glue::PromptLibraryState,
+    /// Punto della sessione usato per la gravità delle note mostrate (#148).
+    pub(super) lint_context: Option<SessionContext>,
 }
 
 /// Cosa fa il pulsante di una nota.
@@ -320,6 +323,7 @@ impl App {
                 PromptOut::DismissAttachNotes => self.prompt_attach_dismiss(),
                 PromptOut::Queue(pane, action) => self.prompt_queue_action(pane, action),
                 PromptOut::Library(op) => self.prompt_library(op),
+                PromptOut::MuteRule(rule) => self.prompt_lint_mute(rule),
             }
         }
         self.prompt_library_sync();
@@ -374,17 +378,19 @@ impl App {
         let secrets = if empty { KnownSecrets::new() } else { self.prompt_known_secrets() };
         self.prompt_sql_references(&snap.text, &material, &secrets, &mut found);
         let values = self.prompt_vars_values(&snap.text);
+        let session = self.prompt_session_context();
         let (mut analysis, mut actions) = analyze_prompt(
             &snap.text,
             &snap.pasted,
             &known,
             &self.prompt.undone,
             &files,
-            &self.prompt_lint_context(),
+            &session.lint(lang(), self.prompt_lint_disabled()),
             found,
             &secrets,
             &values,
         );
+        self.prompt.lint_context = Some(session);
         prompt_attach_glue::append(&mut analysis, &self.prompt.attach.list, &self.prompt.undone, &files, &secrets);
         if let Some((note, text)) = self.prompt_passage_analyzed() {
             analysis.notes.insert(0, note);
@@ -434,24 +440,6 @@ impl App {
     fn prompt_workspace_files(&self) -> Vec<String> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         self.idx.registry.snapshot(std::path::Path::new(&tab.cwd)).map(|s| index::workspace_files(&s)).unwrap_or_default()
-    }
-
-    /// Punto della sessione di destinazione per la gravità delle note (#148).
-    fn prompt_lint_context(&self) -> lint::Context<'_> {
-        let dest = self.prompt.destination;
-        let facts = dest.and_then(|id| session_facts::snapshot(u64::from(id.0)));
-        lint::Context {
-            // Nessuna risposta ancora letta dal transcript: è il primo prompt della sessione.
-            first_prompt: facts.as_ref().is_some_and(|f| f.last_response_at.is_none()),
-            agent: dest.and_then(|id| self.panes.get(&id)).and_then(|p| p.app()),
-            lang: lang(),
-            disabled: self
-                .tabs
-                .get(self.active)
-                .map(|t| t.settings.prompt_lint_disabled.iter().cloned().collect())
-                .unwrap_or_default(),
-            ..lint::Context::default()
-        }
     }
 
     /// Pulsante di una nota, nell'elenco o nella scheda sul testo: correzione nel «Prima» (si annulla
@@ -631,12 +619,14 @@ fn analyze_prompt(
     let mut actions: Vec<NoteDo> = applied.notes.iter().map(|_| NoteDo::Nothing).collect();
     let mut notes = applied.notes;
     let lint_notes = if text.trim().is_empty() { Vec::new() } else { prompt_lint(text, &material, ctx) };
+    let mut rules = Vec::new();
     for n in lint_notes {
         let resolved = found.resolved.iter().any(|r| r.start < n.range.end && n.range.start < r.end);
         if n.rule == lint::RuleId::RiferimentiNonRisolti && resolved {
             continue;
         }
         let suggestion = fix::suggest(n.rule.id(), text, n.range.clone(), ctx.lang);
+        rules.push(LintRef { range: n.range.clone(), title: n.title, rule: n.rule });
         notes.push(PromptNote {
             action: suggestion.as_ref().map(|_| fix::apply_label(ctx.lang).to_string()),
             choices: Vec::new(),
@@ -677,6 +667,7 @@ fn analyze_prompt(
         mentions,
         transforms,
         cost: None,
+        rules,
     };
     (analysis, actions)
 }

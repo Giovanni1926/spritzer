@@ -68,7 +68,8 @@ impl App {
     pub(super) fn prompt_session_changed(&mut self) {
         if self.explorer.prompt_snapshot().is_some()
             && (self.prompt_session_suggestion() != self.prompt.session.shown
-                || self.prompt_passage_facts() != self.prompt.session.passage)
+                || self.prompt_passage_facts() != self.prompt.session.passage
+                || self.prompt_lint_outdated())
         {
             self.prompt_analyze_now();
         }

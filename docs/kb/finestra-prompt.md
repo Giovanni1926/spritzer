@@ -93,12 +93,19 @@
   I dati personali riconosciuti (IBAN, carte, codice fiscale) si oscurano allo stesso modo, e le
   frasi rivolte al modello vengono racchiuse come dato con una nota. Materiale tagliato (JSON,
   fence, SQL non chiusi) e link locali irraggiungibili danno una nota.
-- Le note del lint hanno gravità secondo il punto della sessione (primo prompt o successivo,
-  compattazione recente, agente di destinazione); le risposte brevi a una domanda dell'agente non
-  ricevono note. Le regole si spengono dalla loro nota per il workspace e si riaccendono dalle
-  impostazioni. «Operazione rischiosa senza vincoli» sale di gravità su branch principale o di
-  integrazione e con connessioni scrivibili, e diventa informativa con una connessione in sola
-  lettura.
+- Le note del lint hanno gravità secondo il punto della sessione di destinazione: primo prompt
+  (un agente che non ha ancora risposto) o successivo, compattazione recente (finché l'agente non
+  ha lavorato per più di mezz'ora dopo di lei) e agente. Dopo una risposta dell'agente i rimandi
+  come «sistemalo» non sono segnalati. Le risposte brevi (fino a 80 caratteri) a una domanda non
+  ricevono note: la domanda si riconosce solo con Claude Code, dal «?» in fondo alla sua ultima
+  risposta. Senza fatti della sessione (nessuna destinazione riconosciuta) conta solo il testo;
+  un agente il cui transcript non si trova, per esempio in SSH, risulta al primo prompt. Le note
+  si aggiornano da sole quando arriva una risposta.
+- «Spegni regola», sulla scheda di una nota del lint (mouse o click sulla parola sottolineata),
+  spegne la regola nel workspace; si riaccende dalle impostazioni del workspace, voce «Note del
+  prompt». La scelta si salva in `layout.json`. «Operazione rischiosa senza vincoli» sale di
+  gravità su branch principale o di integrazione e con connessioni scrivibili, e diventa
+  informativa con una connessione in sola lettura.
 - Il tipo di compito (bug, feature, refactor, domanda, revisione, documentazione) determina le
   caselle mancanti da segnalare, la consegna su branch condivisi e il perimetro nei refactor.
   Verifica assente, affermazioni sul progetto verificate (confermata, smentita, non verificabile),
