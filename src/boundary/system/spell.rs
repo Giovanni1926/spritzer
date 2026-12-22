@@ -1,5 +1,6 @@
-//! Lessico del controllo ortografico: italiano dal correttore del sistema, inglese dal dizionario
-//! SCOWL incluso nell'eseguibile (`assets/spell/`) letto con `spellbook` (Hunspell in Rust).
+//! Lessico del controllo ortografico: i dizionari Hunspell italiano (LibreOffice) e inglese (SCOWL)
+//! inclusi nell'eseguibile (`assets/spell/`), letti con `spellbook` (Hunspell in Rust). Non dipende
+//! dalle lingue installate in Windows.
 //!
 //! I motori stanno in un thread loro e la finestra non aspetta mai: [`Speller`] risponde con
 //! quello che ha già in memoria, segna quello che manca e [`Speller::flush`] lo chiede al thread,
@@ -13,14 +14,13 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use crate::boundary::platform::spelling::SpellChecker;
 use crate::entity::i18n::Lang;
 use crate::entity::prompt::spell::{Lexicon, Verdict};
 
+const IT_AFF: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/spell/it.aff.gz"));
+const IT_DIC: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/spell/it.dic.gz"));
 const EN_AFF: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/spell/en.aff.gz"));
 const EN_DIC: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/spell/en.dic.gz"));
-/// Lingua chiesta al correttore del sistema.
-const ITALIAN: &str = "it-IT";
 /// Dopo questo tempo senza richieste i motori si liberano.
 const IDLE: Duration = Duration::from_secs(60);
 /// Ogni quanto si avvisa la finestra durante un lavoro lungo.
@@ -161,7 +161,7 @@ fn serve(rx: &Receiver<Vec<Ask>>, answers: &Mutex<Answers>, wake: &dyn Fn()) {
 
 /// I due motori; uno che manca non dà errori.
 struct Engines {
-    italian: Option<SpellChecker>,
+    italian: Option<spellbook::Dictionary>,
     english: Option<spellbook::Dictionary>,
 }
 
@@ -179,34 +179,30 @@ fn unpack(gz: &[u8]) -> Option<String> {
 
 impl Engines {
     fn load() -> Self {
-        let english = unpack(EN_AFF).zip(unpack(EN_DIC)).and_then(|(aff, dic)| spellbook::Dictionary::new(&aff, &dic).ok());
-        Self { italian: SpellChecker::open(ITALIAN), english }
+        let open = |aff, dic| unpack(aff).zip(unpack(dic)).and_then(|(aff, dic)| spellbook::Dictionary::new(&aff, &dic).ok());
+        Self { italian: open(IT_AFF, IT_DIC), english: open(EN_AFF, EN_DIC) }
     }
 
     fn verdicts(&self, word: &str) -> (Verdict, Verdict) {
         let name = capitalized(word);
-        let judge = |known: Option<bool>| match known {
-            Some(true) => Verdict::Known,
-            Some(false) => Verdict::Unknown,
+        let judge = |engine: &Option<spellbook::Dictionary>| match engine {
+            Some(e) if e.check(word) || e.check(&name) => Verdict::Known,
+            Some(_) => Verdict::Unknown,
             None => Verdict::Missing,
         };
-        (
-            judge(self.italian.as_ref().map(|e| e.knows(word))),
-            judge(self.english.as_ref().map(|e| e.check(word) || e.check(&name))),
-        )
+        (judge(&self.italian), judge(&self.english))
     }
 
     fn forms(&self, word: &str, lang: Lang) -> Vec<String> {
-        match lang {
-            Lang::It => self.italian.as_ref().map(|e| e.forms(word)).unwrap_or_default(),
-            Lang::En => {
-                let mut out = Vec::new();
-                if let Some(e) = &self.english {
-                    e.suggest(word, &mut out);
-                }
-                out
-            }
+        let engine = match lang {
+            Lang::It => &self.italian,
+            Lang::En => &self.english,
+        };
+        let mut out = Vec::new();
+        if let Some(e) = engine {
+            e.suggest(word, &mut out);
         }
+        out
     }
 }
 
@@ -255,13 +251,34 @@ mod tests {
     }
 
     #[test]
-    fn italian_errors_are_found_where_windows_has_italian() {
+    fn italian_errors_are_found_with_the_bundled_dictionary() {
         let mut speller = Speller::default();
         let found = settle(&mut speller, Lang::En, "Correggi il carello: mostra un messagio e aggiorna la risposta del server.");
-        if speller.verdict("carrello", Lang::It) == Verdict::Missing {
-            assert!(found.is_empty(), "senza il dizionario italiano non si segnala niente: {found:?}");
-        } else {
-            assert_eq!(found, [("carello".into(), Some("carrello".into())), ("messagio".into(), Some("messaggio".into()))]);
+        assert_eq!(found, [("carello".into(), Some("carrello".into())), ("messagio".into(), Some("messaggio".into()))]);
+        let found = settle(&mut Speller::default(), Lang::It, "Non so perchè la finestar resta aperta, sopratutto all'avvio.");
+        assert_eq!(
+            found,
+            [
+                ("perchè".into(), Some("perché".into())),
+                ("finestar".into(), Some("finestra".into())),
+                ("sopratutto".into(), Some("soprattutto".into())),
+            ]
+        );
+    }
+
+    #[test]
+    fn correct_italian_and_mixed_sentences_have_no_notes() {
+        for text in [
+            "Vorrei che aggiornassimo le schede: mostrami l'elenco, spiegamelo e poi chiudila.",
+            "Dovresti aggiornarlo, riavviarlo e controllarne l'uscita; se fallisce, rimuovilo.",
+            "Se la città è più grande, però, ci sarà un'altra priorità: verificane la qualità.",
+            "Nell'interfaccia dell'applicazione c'è quell'errore sull'icona, anch'io l'ho visto quest'anno.",
+            "Fai il commit sul branch corrente, poi the build must pass before the merge.",
+            "Il browser mostra un warning: please check the console and dimmi cosa dice.",
+        ] {
+            // Un `Speller` per testo: il thread avvisa il canale di chi lo ha avviato.
+            let found = settle(&mut Speller::default(), Lang::It, text);
+            assert!(found.is_empty(), "{text}: {found:?}");
         }
     }
 }

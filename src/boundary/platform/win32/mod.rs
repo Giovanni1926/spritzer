@@ -13,6 +13,5 @@ pub mod render;
 pub mod sandbox;
 pub mod secrets;
 pub mod sound;
-pub mod spelling;
 pub mod watch;
 pub mod window;
