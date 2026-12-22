@@ -136,6 +136,7 @@ mod tests {
 // normalizzazione delle parole, winnowing, passaggi ripetuti in almeno tre prompt, rapporti
 // caratteri/token per modello, co-occorrenze parole/file e correzioni.
 
+use super::stats::PromptEntry;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -182,6 +183,18 @@ pub struct PromptRecord {
     pub fingerprints: Vec<u64>,
     #[serde(default)]
     pub label: CorrectionLabel,
+    /// Momento del prompt in secondi Unix, se il transcript lo riporta.
+    #[serde(default)]
+    pub at_secs: u64,
+    /// Token stimati del testo del prompt per la famiglia del modello.
+    #[serde(default)]
+    pub tokens: u64,
+    /// Costo stimato del prompt in dollari, se il prezzo del modello è noto.
+    #[serde(default)]
+    pub cost_usd: f64,
+    /// Etichette stabili degli errori di lint del prompt (senza il testo).
+    #[serde(default)]
+    pub lint_errors: Vec<String>,
     #[serde(skip)]
     pub text: Option<String>,
 }
@@ -616,6 +629,28 @@ pub fn file_mentions(text: &str) -> Vec<String> {
     out
 }
 
+/// Converte i record dello storico in ingressi per le statistiche aggregate (#193).
+///
+/// Le parole si ricavano dal testo (che resta solo in memoria e non viene mai copiato negli
+/// aggregati); `text` non entra in [`PromptEntry`].
+pub fn stats_entries(records: &[PromptRecord]) -> Vec<PromptEntry> {
+    records
+        .iter()
+        .map(|r| PromptEntry {
+            agent: r.agent.clone(),
+            model: r.model.clone(),
+            at_secs: r.at_secs,
+            chars: r.chars,
+            tokens: r.tokens,
+            cost_usd: r.cost_usd,
+            lint_errors: r.lint_errors.clone(),
+            words: r.text.as_deref().map(meaningful_words).unwrap_or_default(),
+            files: r.files.clone(),
+            fingerprints: r.fingerprints.clone(),
+        })
+        .collect()
+}
+
 /// Costruisce il riepilogo dello storico dai record e dai campioni.
 pub fn report(records: &[PromptRecord], samples: &[TokenSample]) -> HistoryReport {
     let corrections = correction_stats(records);
@@ -648,6 +683,10 @@ mod history_tests {
             files: files.iter().map(|s| (*s).to_string()).collect(),
             fingerprints,
             label: CorrectionLabel::None,
+            at_secs: 0,
+            tokens: 0,
+            cost_usd: 0.0,
+            lint_errors: Vec::new(),
             text: text.map(str::to_string),
         }
     }
@@ -820,6 +859,31 @@ mod history_tests {
                 "docs/kb/README.md".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn stats_entries_carry_metrics_and_never_the_prompt_text() {
+        let mut r = rec("s1", Some("sistema il pannello in src/usage.rs"), &["src/usage.rs"]);
+        r.agent = "claude".into();
+        r.model = "claude-sonnet".into();
+        r.at_secs = 1234;
+        r.tokens = 42;
+        r.cost_usd = 0.01;
+        r.lint_errors = vec!["verifica_assente".into()];
+        let chars = r.chars;
+        let entries = stats_entries(&[r]);
+        assert_eq!(entries.len(), 1);
+        let e = &entries[0];
+        assert_eq!((e.agent.as_str(), e.model.as_str(), e.at_secs), ("claude", "claude-sonnet", 1234));
+        assert_eq!((e.chars, e.tokens), (chars, 42));
+        assert!((e.cost_usd - 0.01).abs() < 1e-12);
+        assert_eq!(e.lint_errors, vec!["verifica_assente".to_string()]);
+        assert!(e.words.iter().any(|w| w == "pannello"));
+        assert_eq!(e.files, vec!["src/usage.rs".to_string()]);
+        assert!(!e.words.iter().any(|w| w == "prompt"));
+        // `text` non è un campo di PromptEntry: niente testo del prompt negli aggregati.
+        let dump = format!("{e:?}");
+        assert!(!dump.contains("sistema il pannello in src/usage.rs"));
     }
 
     #[test]

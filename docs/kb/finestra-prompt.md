@@ -369,8 +369,11 @@
   dell'agente) stanno in `layout.json`. Quando il costo stimato supera il limite la finestra avvisa
   e blocca l'invio, salvo «Invia comunque» confermato; la barra del costo di sessione si aggiorna
   dopo ogni invio e si azzera con una nuova sessione; senza stima disponibile non c'è blocco.
-- La scheda «Statistiche» mostra prompt scritti a mano, lunghezza media, token e costo per agente,
-  rapporti caratteri/token per modello, passaggi ripetuti, errori di lint più comuni e
+- Il pulsante «Statistiche», nell'intestazione del «Prima» accanto a «Libreria», apre al posto del
+  «Dopo» la scheda delle statistiche dei prompt scritti a mano del workspace (la libreria e le
+  statistiche non stanno aperte insieme; la `×` chiude la scheda). Mostra prompt scritti a mano,
+  lunghezza media, token e costo per agente, rapporti caratteri/token per modello, passaggi
+  ripetuti (solo il numero del passaggio, non il testo), errori di lint più comuni e
   co-occorrenze; si filtra per periodo (7 giorni, 30 giorni, tutti) e per agente e si aggiorna
   all'arrivo di nuovi transcript. Senza storico la scheda è vuota; a schermo vanno solo dati
   aggregati.

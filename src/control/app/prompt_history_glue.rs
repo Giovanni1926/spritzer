@@ -9,7 +9,10 @@ use crate::boundary::system::{prompt_history, usage};
 use crate::boundary::ui::explorer::{NoteSeverity, PromptNote};
 use crate::control::input::Wake;
 use crate::entity::i18n::fill;
-use crate::entity::prompt::history::{HistoryReport, PromptRecord, RepeatedPassage, TokenSample, report, winnow};
+use crate::entity::prompt::history::{
+    HistoryReport, PromptRecord, RepeatedPassage, TokenSample, report, stats_entries, winnow,
+};
+use crate::entity::prompt::stats::PromptEntry;
 use crate::entity::prompt::secret::KnownSecrets;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
@@ -28,6 +31,8 @@ pub(super) struct HistoryData {
     pub(super) records: Vec<PromptRecord>,
     pub(super) samples: Vec<TokenSample>,
     pub(super) report: HistoryReport,
+    /// Ingressi aggregati per la scheda «Statistiche» (#193), senza il testo dei prompt.
+    pub(super) entries: Vec<PromptEntry>,
 }
 
 #[derive(Default)]
@@ -56,7 +61,8 @@ impl App {
         let spawned = std::thread::Builder::new().name("prompt-history".into()).spawn(move || {
             let (scan, _) = prompt_history::update(&mut cache.lock().unwrap_or_else(|e| e.into_inner()), &projects, &folder, &store);
             let report = report(&scan.records, &scan.samples);
-            let data = HistoryData { records: scan.records, samples: scan.samples, report };
+            let entries = stats_entries(&scan.records);
+            let data = HistoryData { records: scan.records, samples: scan.samples, report, entries };
             *out.lock().unwrap_or_else(|e| e.into_inner()) = Some((folder, data));
             waker.wake(Wake::Usage);
         });

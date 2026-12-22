@@ -13,6 +13,7 @@ use super::prompt_destination::DestinationPanel;
 use super::prompt_multi::{MultiAction, MultiPanel};
 use super::prompt_queue::{QueueAction, QueuePanel};
 use super::prompt_library::{LibHit, LibraryOp, LibraryView};
+use super::prompt_stats::{StatsAction, StatsHit, StatsPanel};
 use crate::control::app::copy_provenance::{self as provenance, Origin};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::widgets::{self, Style};
@@ -155,6 +156,8 @@ pub enum PromptOut {
     Library(LibraryOp),
     /// Pannello delle più destinazioni (`prompt_multi.rs`).
     Multi(MultiAction),
+    /// Scheda «Statistiche» (#193).
+    Stats(StatsAction),
 }
 
 /// File `.prompt.md` collegato alla finestra, mostrato nell'intestazione del «Prima».
@@ -201,6 +204,7 @@ enum Hit {
     Attachment(usize),
     AttachNotes,
     Library(LibHit),
+    Stats(StatsHit),
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -255,6 +259,8 @@ pub struct PromptView {
     note_cursor: Option<usize>,
     /// Pannello «Libreria» al posto del «Dopo» (#178).
     pub(super) library: LibraryView,
+    /// Scheda «Statistiche» al posto del «Dopo» (#193).
+    pub(super) stats: StatsPanel,
     /// Termini della sessione di destinazione da completare nel «Prima»: termine e destinazione.
     terms: Vec<(String, String)>,
 }
@@ -285,6 +291,7 @@ impl PromptView {
             bar: DestinationPanel::default(),
             note_cursor: None,
             library: LibraryView::default(),
+            stats: StatsPanel::default(),
             terms: Vec::new(),
         }
     }
@@ -456,9 +463,24 @@ impl PromptView {
                 Hit::CloseFile => outs.push(PromptOut::CloseFile),
                 Hit::Attachment(i) => outs.push(PromptOut::RemoveAttachment(i)),
                 Hit::AttachNotes => outs.push(PromptOut::DismissAttachNotes),
-                Hit::Library(h) => outs.extend(self.library.hit(h)),
+                Hit::Library(h) => {
+                    if h == LibHit::Toggle && !self.library.is_open() && self.stats.is_open() {
+                        self.stats.set(None);
+                        outs.push(PromptOut::Stats(StatsAction::Close));
+                    }
+                    outs.extend(self.library.hit(h));
+                }
+                Hit::Stats(h) => {
+                    if matches!(h, StatsHit::Toggle) && !self.stats.is_open() && self.library.is_open() {
+                        self.library.close();
+                    }
+                    outs.extend(self.stats.hit(h));
+                }
             }
             return PromptClick::Handled(outs);
+        }
+        if self.stats.contains(x, y) {
+            return PromptClick::Handled(Vec::new());
         }
         if self.layout.left_body.contains(x, y) {
             return PromptClick::Left;
@@ -522,7 +544,8 @@ impl PromptView {
             Hit::Attachment(_) => "Rimuovi l'allegato",
             Hit::AttachNotes => "Chiudi le note",
             Hit::Library(LibHit::Toggle) => "Salva e riusa i prompt di questo workspace",
-            Hit::Note(_) | Hit::Library(_) => return None,
+            Hit::Stats(StatsHit::Toggle) => "Statistiche dei prompt scritti a mano",
+            Hit::Note(_) | Hit::Library(_) | Hit::Stats(_) => return None,
         };
         Some((*r, tr(text).to_string()))
     }
@@ -549,7 +572,7 @@ impl PromptView {
     /// Rotella: scorre il «Dopo» o l'elenco se il punto è lì; false se è il testo del «Prima».
     /// `horizontal` (`Shift+rotella`, touchpad) vale per il «Dopo».
     pub fn wheel(&mut self, x: f32, y: f32, delta: i32, horizontal: bool) -> bool {
-        if self.attach.wheel(x, y, delta) || self.queue.wheel(x, y, delta) || self.multi.wheel(x, y, delta) || self.library.wheel(x, y, delta, horizontal) {
+        if self.attach.wheel(x, y, delta) || self.queue.wheel(x, y, delta) || self.multi.wheel(x, y, delta) || self.library.wheel(x, y, delta, horizontal) || self.stats.wheel(x, y, delta) {
             return true;
         }
         if self.layout.right_body.contains(x, y) {
@@ -636,9 +659,10 @@ impl PromptView {
         let attach_rect = Rect::new(left.x, left_body.y + left_body.h, left.w, attach_h);
         let right_body = Rect::new(right.x, content.y + top_h, right.w, (right.h - top_h).max(0.0));
         let before = self.file.as_ref().map_or_else(|| tr("Prima").to_string(), FileTag::header);
-        // Con la libreria aperta il suo pannello prende il posto del «Dopo».
+        // Con la libreria o le statistiche aperte il loro pannello prende il posto del «Dopo».
         let library_open = self.library.is_open();
-        let right_body = if library_open { Rect::default() } else { right_body };
+        let stats_open = self.stats.is_open();
+        let right_body = if library_open || stats_open { Rect::default() } else { right_body };
         draw_section_header(d, t, left.x, content.y, left.w, top_h, &before, self.analysis.tokens_before);
         let used = d.r.ui_text_width(&before) + PAD + 16.0;
         let weight = fill("{} token", &[&format_count(self.analysis.tokens_before, lang())]);
@@ -651,10 +675,19 @@ impl PromptView {
             widgets::draw_button(d, t, br, label, Style::Normal, true, hov, library_open);
             self.hits.push((Hit::Library(LibHit::Toggle), br));
         }
-        if !library_open {
+        let slabel = tr("Statistiche");
+        let sw = d.r.ui_text_width(slabel) + 20.0;
+        let sx = bx - 8.0 - sw;
+        if bx >= left.x + used.min(left.w) && sx >= left.x + used.min(left.w) && top_h >= TOP_H {
+            let br = Rect::new(sx, content.y + 2.0, sw, top_h - 5.0);
+            let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
+            widgets::draw_button(d, t, br, slabel, Style::Normal, true, hov, stats_open);
+            self.hits.push((Hit::Stats(StatsHit::Toggle), br));
+        }
+        if !library_open && !stats_open {
             draw_section_header(d, t, right.x, content.y, right.w, top_h, tr("Dopo"), self.analysis.tokens_after);
         }
-        if let Some((text, expired)) = self.cache.as_ref().filter(|_| !library_open) {
+        if let Some((text, expired)) = self.cache.as_ref().filter(|_| !library_open && !stats_open) {
             // Fra il titolo e il peso, tagliata se non c'è posto.
             let x = right.x + PAD + d.r.ui_text_width(tr("Dopo")) + 16.0;
             let weight = fill("{} token", &[&format_count(self.analysis.tokens_after, lang())]);
@@ -682,6 +715,11 @@ impl PromptView {
         let panel = Rect::new(right.x, content.y, right.w, right.h);
         for (hit, r) in self.library.draw(d, t, et, panel, focused, hover, zoom) {
             self.hits.push((Hit::Library(hit), r));
+        }
+        if stats_open {
+            for (hit, r) in self.stats.draw(d, t, panel, hover) {
+                self.hits.push((Hit::Stats(hit), r));
+            }
         }
         if let Some(lr) = list {
             self.draw_list(d, t, lr, hover);

@@ -147,7 +147,7 @@ impl LibraryView {
         self.focus = self.contains(x, y);
     }
 
-    fn close(&mut self) {
+    pub(super) fn close(&mut self) {
         self.open = false;
         self.focus = false;
         self.to_list();

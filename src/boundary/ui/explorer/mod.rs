@@ -31,6 +31,7 @@ mod prompt_destination;
 mod prompt_multi;
 mod prompt_queue;
 mod prompt_library;
+mod prompt_stats;
 mod prompt_view;
 pub mod sessions_section;
 mod sql_panel;
@@ -50,6 +51,7 @@ pub use prompt_destination::BarShown;
 pub use prompt_multi::{MultiAction, MultiLine, MultiRow, MultiShown};
 pub use prompt_queue::{QueueAction, QueueShown};
 pub use prompt_library::LibraryOp;
+pub use prompt_stats::{StatsAction, StatsShown};
 
 use crate::entity::doc_tabs::{DocSet, TabKey, Tabs};
 use crate::entity::file_tree as tree;
@@ -4026,6 +4028,17 @@ impl Explorer {
     /// Azioni chieste della finestra del prompt dall'ultimo evento.
     pub fn take_prompt_out(&mut self) -> Vec<prompt_view::PromptOut> {
         std::mem::take(&mut self.prompt_out)
+    }
+
+    /// Dati della scheda «Statistiche» nella finestra del prompt (#193).
+    pub fn set_prompt_stats(&mut self, shown: Option<StatsShown>) -> bool {
+        let mut changed = false;
+        self.each_prompt_editor_mut(|e| {
+            if let Some(p) = e.prompt.as_deref_mut() {
+                changed |= p.stats.set(shown.clone());
+            }
+        });
+        changed
     }
 
     /// Chiude la console della finestra del prompt mettendola via: il testo resta in memoria

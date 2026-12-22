@@ -29,8 +29,11 @@ use super::prompt_terms_glue::PromptTermsState;
 use super::prompt_unsaved_glue::UnsavedState;
 use super::prompt_vars_glue::{self, PromptValues, PromptVarsState};
 use super::{App, MenuCtx};
-use crate::boundary::system::index;
-use crate::boundary::ui::explorer::{clipboard_set, FIXED_TRANSFORM, LintRef, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
+use crate::boundary::system::{index, usage};
+use crate::boundary::ui::explorer::{
+    clipboard_set, FIXED_TRANSFORM, LintRef, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform,
+    StatsAction, StatsShown,
+};
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::console::{Console, ConsoleKind};
 use crate::entity::i18n::{fill, lang, tr};
@@ -39,6 +42,7 @@ use crate::entity::prompt::known::Known;
 use crate::entity::prompt::{emit, fix, lint, pipeline};
 use crate::entity::prompt::secret::KnownSecrets;
 use crate::entity::prompt::send::{SendCheck, Target, check_send};
+use crate::entity::prompt::stats::{StatsFilter, aggregate};
 use crate::entity::term::prompt as term_prompt;
 use libghostty_vt::terminal::Mode;
 
@@ -87,6 +91,8 @@ pub(super) struct PromptState {
     pub(super) unsaved: UnsavedState,
     pub(super) previews: PreviewCache,
     pub(super) past: HistoryState,
+    /// Scheda «Statistiche» (#193): filtro corrente e se è aperta.
+    pub(super) stats: StatsState,
     pub(super) vars: PromptVarsState,
     /// Tabelle SQL citate (#156).
     pub(super) sql: PromptSqlState,
@@ -113,6 +119,13 @@ pub(super) struct PromptState {
     pub(super) describe: super::prompt_describe_glue::DescribeState,
     /// Vincoli del progetto in `.spritzer/constraints.json` (#167).
     pub(super) constraints: super::prompt_constraints_glue::ConstraintsState,
+}
+
+/// Stato della scheda «Statistiche» della finestra del prompt.
+#[derive(Default)]
+pub(super) struct StatsState {
+    open: bool,
+    filter: StatsFilter,
 }
 
 /// Esito di [`App::prompt_send_to`].
@@ -194,6 +207,9 @@ impl App {
         self.prompt.describe.forget();
         self.prompt_analyze_now();
         self.prompt_sync_view_inner(true);
+        if self.prompt.stats.open {
+            self.prompt_stats_sync();
+        }
         self.relayout();
         self.invalidate();
         self.dock_invalidate();
@@ -374,6 +390,7 @@ impl App {
                 PromptOut::Library(op) => self.prompt_library(op),
                 PromptOut::MuteRule(rule) => self.prompt_lint_mute(rule),
                 PromptOut::Multi(action) => self.prompt_multi_action(action),
+                PromptOut::Stats(action) => self.prompt_stats_action(action),
             }
         }
         self.prompt_library_sync();
@@ -504,10 +521,14 @@ impl App {
 
     /// Dati arrivati dai thread (consumo, commit di ieri, rinomine, storico dei prompt): il «Dopo» si rifà se può cambiare.
     pub(super) fn prompt_refresh(&mut self) {
+        let past_changed = self.prompt_past_arrived();
+        if past_changed {
+            self.prompt_stats_sync();
+        }
         let waiting = self.prompt.refs.take_yesterday_news()
             | self.prompt.refs.take_history_news()
             | self.prompt.refs.take_texts_news()
-            | self.prompt_past_arrived()
+            | past_changed
             | self.prompt_attach_arrived()
             | self.prompt_risk_arrived()
             | self.prompt_task_arrived()
@@ -517,6 +538,59 @@ impl App {
         if waiting || self.prompt_cost_label(self.prompt.tokens_after) != self.prompt.cost_label {
             self.prompt_analyze_now();
         }
+    }
+
+    /// Azione della scheda «Statistiche»: apertura, chiusura o cambio di filtro.
+    pub(super) fn prompt_stats_action(&mut self, action: StatsAction) {
+        match action {
+            StatsAction::Open => {
+                self.prompt.stats.open = true;
+                self.prompt_past_scan();
+                self.prompt_stats_sync();
+            }
+            StatsAction::Close => {
+                self.prompt.stats.open = false;
+                self.explorer.set_prompt_stats(None);
+            }
+            StatsAction::SetPeriod(period) => {
+                self.prompt.stats.filter.period = period;
+                self.prompt_stats_sync();
+            }
+            StatsAction::SetAgent(agent) => {
+                self.prompt.stats.filter.agent = agent;
+                self.prompt_stats_sync();
+            }
+        }
+        self.invalidate();
+        self.dock_invalidate();
+    }
+
+    /// Ricalcola le statistiche dello storico corrente con il filtro scelto e le passa alla vista.
+    /// Senza storico la scheda resta vuota; a schermo vanno solo dati aggregati.
+    pub(super) fn prompt_stats_sync(&mut self) {
+        if !self.prompt.stats.open {
+            self.explorer.set_prompt_stats(None);
+            return;
+        }
+        let cwd = self.tabs.get(self.active).map(|t| t.cwd.clone());
+        let data = match (&cwd, &self.prompt.past.current) {
+            (Some(c), Some((cur, d))) if cur == c => Some(d.clone()),
+            _ => None,
+        };
+        let entries = data.as_ref().map(|d| d.entries.as_slice()).unwrap_or(&[]);
+        let now = usage::unix_now().max(0) as u64;
+        let filter = self.prompt.stats.filter.clone();
+        let stats = aggregate(entries, &filter, now);
+        let all = aggregate(entries, &StatsFilter::default(), now);
+        let agents = all.agents.into_iter().map(|a| a.agent).filter(|a| !a.is_empty()).collect();
+        let shown = StatsShown {
+            stats,
+            period: filter.period,
+            agent: filter.agent,
+            agents,
+            has_history: !entries.is_empty(),
+        };
+        self.explorer.set_prompt_stats(Some(shown));
     }
 
     /// File del workspace attivo (relativi alla radice), per riconoscere i frame del progetto
