@@ -81,3 +81,17 @@ sandbox.
   (o l'ultima della cartella se l'id non si trova). «Riavvia tutti» nel popover salta gli agenti al
   lavoro e dice quanti; l'icona ⟳ arancione nell'intestazione riavvia un solo pane (conferma se
   sta lavorando).
+
+## Perimetro delle modifiche (hook di Claude Code)
+
+- Con gli hook di Claude Code collegati, Spritzer ascolta prima che partano anche le modifiche di
+  file (`Edit`, `Write`). Ricollegare gli hook aggiorna gli eventi ascoltati.
+- Quando un prompt inviato dalla finestra dichiara un perimetro (per esempio «solo
+  `src/entity/sql.rs`», anche una cartella), Spritzer lo registra per quella sessione in
+  `%LOCALAPPDATA%\spritzer\controls\<session_id>.json`: le modifiche fuori dal perimetro vengono
+  rifiutate con il motivo.
+- Le modifiche fatte con la shell non sono controllate: il controllo copre solo `Edit` e
+  `Write`.
+- Solo il perimetro registrato da un prompt inviato dalla finestra può rifiutare. Senza file dei
+  controlli, con il file di un'altra sessione o con un file non leggibile l'hook non rifiuta
+  nulla; un file rovinato viene segnalato in `%LOCALAPPDATA%\spritzer\hook.log`.
