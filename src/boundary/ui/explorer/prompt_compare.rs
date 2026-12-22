@@ -11,9 +11,10 @@
 use super::Explorer;
 use super::prompt_view::{PromptOut, format_count};
 use crate::boundary::platform::gfx::{Draw, hex};
-use crate::boundary::ui::widgets::{self, Style};
+use crate::boundary::ui::widgets;
 use crate::entity::i18n::{fill, lang, tr};
 use crate::entity::layout::Rect;
+use crate::entity::style::glyph::Zone;
 use crate::entity::style::{self, tones};
 use crate::entity::theme::Theme;
 
@@ -189,8 +190,7 @@ impl ComparePanel {
     }
 
     pub(super) fn draw(&mut self, d: &mut Draw, t: &Theme, r: Rect, hover: Option<(f32, f32)>) {
-        let close_label = tr("Chiudi");
-        let close_w = (d.r.ui_text_width(close_label) + 20.0).max(48.0);
+        let close_w = 22.0;
         self.arrange(r, close_w);
         let Some(s) = self.shown.as_ref().filter(|_| r.w > 0.0 && r.h > 0.0) else { return };
         let o = tones(t);
@@ -206,7 +206,7 @@ impl ComparePanel {
         let ty = style::center_y(r.y, HEAD_H, 18.0);
         d.ui_text_sized(&title, r.x + PAD, ty, room, 20.0, hex(t.fg), style::FONT_SMALL, true);
         let hov = hover.is_some_and(|(x, y)| self.close.contains(x, y));
-        widgets::draw_button(d, t, self.close, close_label, Style::Normal, true, hov, false);
+        widgets::close_glyph(d, t, self.close, Zone::Chrome, hov);
         d.fill(r.x, r.y + HEAD_H, r.w, 1.0, hex(o.border));
 
         if s.columns.is_empty() {

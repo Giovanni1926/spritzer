@@ -13,22 +13,41 @@
   il testo, che resta anche come bozza dopo il riavvio.
 - «Apri in Prompt Cleaner» dopo un incolla lungo aggiunge il testo in fondo al «Prima», segnato come
   incollato, senza toccare quello che c'è già.
-- La barra in cima alla finestra mostra i campi noti della destinazione: agente, stato, modello
-  (disponibile per Claude Code), sessione, cartella di lavoro e token di contesto (campi assenti e
+- In cima una sola barra da 34 DIP mostra i campi noti della destinazione (agente, stato, modello
+  disponibile per Claude Code, sessione, cartella di lavoro e token di contesto; campi assenti e
   stato a riposo si omettono; in poco spazio si accorcia la cartella e cadono prima i campi meno
-  utili, mentre il tooltip li mostra tutti per intero; sotto una certa altezza la barra si nasconde
-  per lasciare posto al testo). Un click apre l'elenco dei pane agente della tab corrente per
-  cambiare destinazione e ricalcola «Dopo», note, cache e costo; la scelta fatta a mano si ricorda
-  solo in memoria per le finestre aperte dopo nello stesso workspace. Durante la scelta a più
-  destinazioni la barra ne indica il conteggio. Senza pane agente nella tab compare un avviso e la
-  scelta sulla barra resta disabilitata.
+  utili, mentre il tooltip li mostra tutti per intero), la scadenza della cache della destinazione
+  (vale per Claude Code, «cache: scade fra 20 min» e poi «cache scaduta da 10 min»; si spegne con
+  `prompt_cache_timer`), il nome del file `.prompt.md` o di istruzioni collegato con ● quando ha
+  modifiche non salvate (e l'avviso se è cambiato anche nel file) e l'ingranaggio delle
+  impostazioni della finestra. Un click sulla destinazione apre l'elenco dei pane agente della tab
+  corrente per cambiare destinazione e ricalcola «Dopo», note, cache e costo; la scelta fatta a
+  mano si ricorda solo in memoria per le finestre aperte dopo nello stesso workspace. Durante la
+  scelta a più destinazioni la barra ne indica il conteggio. Senza pane agente nella tab compare un
+  avviso e la scelta sulla barra resta disabilitata. Sotto una certa altezza la barra si nasconde
+  per lasciare posto al testo.
+- Il corpo della finestra, sopra la barra delle azioni, ha il testo a sinistra (58% della
+  larghezza, senza intestazione) e a destra un pannello largo fra 330 e 520 DIP con le schede
+  «Revisione», «Dopo» e «Libreria». Sotto 720 DIP la finestra è una colonna sola con la scheda
+  «Scrivi» davanti alle altre; cliccando «Scrivi» si vede l'editor, le altre schede il pannello.
+  Da 1200 DIP nella scheda «Dopo» c'è «Affianca», che fissa il «Dopo» come terza colonna e diventa
+  «Sgancia» (la scheda «Dopo» sparisce); la scelta si ricorda, e sotto 1200 il «Dopo» torna una
+  scheda. La larghezza è quella dell'area della finestra, anche in una finestra staccata o in un
+  pannello diviso. Statistiche, Confronto e Piano a passi si aprono come viste temporanee del
+  pannello, con titolo e «×» che riportano alla scheda di prima; cliccare un'altra scheda le chiude.
+  In una finestra staccata o in un pannello diviso valgono le stesse schede, barre e tasti.
 
 ## Prima e Dopo
 
-- «Prima» è l'editor del testo, con gli intervalli incollati registrati, le note sottolineate e
-  l'elenco delle note con i loro pulsanti. «Dopo» è in sola lettura, si ricalcola dopo una breve
-  pausa e mostra il peso in token delle due versioni e l'elenco delle trasformazioni, ognuna con
-  «Annulla».
+- «Prima» è l'editor del testo, con gli intervalli incollati registrati e le note sottolineate.
+  La scheda «Revisione» ospita l'elenco di oggi (note e trasformazioni) con tutta l'altezza del
+  pannello: la barra di controllo «Note da rivedere: N» con «Inserisci come checklist nel testo»
+  quando ci sono note del lint, le righe delle note con i loro pulsanti e caselle fatto/ignorato,
+  e le trasformazioni con «Annulla»; la fascia in basso della finestra non c'è più. La scheda
+  «Dopo» è in sola lettura, si ricalcola dopo una breve pausa; in cima ha «Quello che riceve
+  l'agente» con «Affianca»/«Sgancia» da 1200 DIP. Il peso in token prima e dopo, il risparmio e il
+  costo stanno a destra nella barra delle azioni; accanto alla scheda «Dopo» compare il risparmio
+  in percentuale.
 - Nel «Prima» e nel «Dopo» le righe vanno a capo automaticamente alla larghezza della sezione: si
   va a capo sull'ultimo spazio che ci sta, a metà parola solo se la parola è più larga della riga.
   Gli a capo aggiunti sono solo a schermo: non finiscono mai nel testo copiato, inviato o salvato.
@@ -38,7 +57,14 @@
   verticale con la rotella e la barra verticale (che si trascina o si clicca sulla guida), e quando
   il «Dopo» si ricalcola resta dov'era, entro la nuova lunghezza del testo.
 - Il testo si può ridurre per tipo di blocco (riduzioni reversibili), copiare o incollare; «Dopo»
-  tiene il materiale ridotto e i riferimenti risolti.
+  tiene il materiale ridotto e i riferimenti risolti. La barra delle azioni in fondo è alta 44
+  DIP: «Invia a …» con il menu della destinazione, l'etichetta «N da decidere» o «Pronto» (il click
+  porta alla prima cosa da decidere e l'invio non si blocca mai per le note), Copia, Dividi in
+  passi, Scarta bozza (con un file collegato «Salva» e «Chiudi file» prendono il posto di «Scarta
+  bozza») e il menu «⋯» con Incolla senza inviare, Inserisci i consigli come checklist, Confronta
+  destinazioni e Statistiche; i pulsanti che non ci stanno passano nel menu «⋯», dall'ultimo. A
+  destra ci sono i token prima e dopo (`prima → dopo token`), il risparmio in percentuale e il
+  costo.
 - Un testo copiato dentro Spritzer e incollato nella finestra (`Ctrl+V`, `Maiusc+Ins` o «Apri in
   Prompt Cleaner») non passa dal classificatore e porta la sua provenienza:
   - selezione di un terminale: `<log comando="…" uscita="…">` (l'uscita solo con le marcature OSC 133;
@@ -218,9 +244,10 @@
   cancellato, binario, vuoto o oltre 1 MB c'è solo il nome; se la riga non esiste più si vedono le
   ultime del file. I segreti noti sono oscurati anche nel nome e nel codice. Le tabelle SQL non hanno
   collegamento. L'anteprima legge il file salvato su disco, non le modifiche ancora da salvare.
-- L'elenco delle note in basso resta: il mouse sopra una riga mostra titolo e motivo per intero.
-  Le note sono ordinate per gruppo — Da decidere, Consigli (prima «Manca la verifica»), Ortografia,
-  Informazioni — e dentro il gruppo per tipo di nota e poi posizione nel testo. I titoli dicono
+- Nella scheda «Revisione» l'elenco delle note ha tutta l'altezza del pannello: il mouse sopra una
+  riga mostra titolo e motivo per intero. Le note sono ordinate per gruppo — Da decidere, Consigli
+  (prima «Manca la verifica»), Ortografia, Informazioni — e dentro il gruppo per tipo di nota e poi
+  posizione nel testo; il numero accanto a «Revisione» conta le cose da decidere. I titoli dicono
   cosa fare o cosa manca («Quale file intendi?», «Nome non trovato», «Manca la verifica»).
 - Per le regole con correzione meccanica la nota ha «Applica», che sostituisce l'intervallo nel
   «Prima»; `Ctrl+Z` annulla l'ultima applicazione. Le regole senza correzione non mostrano il
@@ -250,7 +277,7 @@
   comando la finestra segue la sessione nuova e la nota sparisce. Non compare se il prompt non
   porta a nessun file, mentre si cercano le definizioni dei simboli citati o finché della sessione
   non si conosce la dimensione del contesto.
-- Accanto a «Dopo» la finestra mostra quanto manca alla scadenza della cache della destinazione
+- Nella barra in cima la finestra mostra quanto manca alla scadenza della cache della destinazione
   («cache: scade fra 20 min», poi «cache scaduta da 10 min»). Vale solo per Claude Code (un'ora
   dall'ultima risposta): per gli altri agenti la durata non è nota e non compare niente; si spegne
   con `prompt_cache_timer`. Con la cache scaduta la nota «Sessione nuova» compare anche sotto la
@@ -310,8 +337,8 @@
 - Un file `.prompt.md` del workspace aperto dall'albero, con «Cerca file» o da un link si apre
   nell'editor e, sopra, in Prompt Cleaner con «Prima», «Dopo» e note; il «Dopo» si rigenera
   all'apertura. Con il file già a vista nell'editor basta aprire Prompt Cleaner dal menu «Strumenti»
-  o dal pane, se la finestra non ha già un altro file. L'intestazione del «Prima» mostra il nome del
-  file, con ● quando ci sono modifiche non salvate.
+  o dal pane, se la finestra non ha già un altro file. La barra in cima mostra il nome del file,
+  con ● quando ci sono modifiche non salvate.
 - Un file di istruzioni (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, memorie, Markdown di skill, regole,
   agenti e comandi) si apre in Prompt Cleaner con «Controlla in Prompt Cleaner», nel menu (tasto
   destro) del file nell'albero o della sua tab nell'editor. Si collega come un `.prompt.md` (si
@@ -327,7 +354,7 @@
 - `Ctrl+S` o «Salva» scrive nel file solo il testo «Prima», con la codifica UTF-8, il BOM e il fine
   riga del file. Le modifiche fatte nell'editor (anche non ancora salvate) o sul disco compaiono
   nella finestra se questa non ne ha di sue; `Ctrl+Z` torna indietro. Se sono cambiati entrambi,
-  l'intestazione lo segnala e «Salva» chiede se sovrascrivere il file, ricaricarlo o annullare. Un
+  la barra in cima lo segnala e «Salva» chiede se sovrascrivere il file, ricaricarlo o annullare. Un
   file cancellato si ricrea salvando.
 - «Chiudi file» torna alla finestra senza file, con il testo che c'era prima di aprirlo, identico
   finché Spritzer resta aperto; nella bozza su disco i segreti noti sono oscurati. Con modifiche non
@@ -344,14 +371,13 @@
 
 ## Libreria e variabili
 
-- Il pulsante «Libreria», nell'intestazione del «Prima», apre al posto del «Dopo» un pannello con
-  i prompt salvati del workspace (se la finestra è troppo stretta il pulsante passa nel menu «⋯»
-  dell'intestazione). «Salva il
+- La scheda «Libreria» del pannello a destra mostra i prompt salvati del workspace (in una
+  finestra sotto 720 DIP è una scheda della colonna sola). «Salva il
   testo corrente» chiede un nome (un nome già usato, senza contare maiuscole e minuscole, è
   rifiutato). La ricerca guarda nome e testo; click su una riga, o `↑`/`↓` e `Invio`, inserisce
   il prompt nel «Prima», al cursore, senza cancellare niente (l'eventuale selezione resta) e con un
   solo `Ctrl+Z` per annullare. Ogni riga ha «Modifica» (nome e testo; `Ctrl+S` salva) ed «Elimina»,
-  con conferma. `Esc` torna all'elenco o chiude il pannello.
+  con conferma. `Esc` torna all'elenco o chiude la libreria e riporta a «Revisione».
 - Se il prompt ha segnaposto `{{nome}}` un piccolo modulo li chiede prima di inserirlo (`Invio`
   passa al campo successivo, sull'ultimo inserisce). Un campo vuoto lascia il segnaposto, che resta
   evidenziato nel «Prima». Le variabili dinamiche qui sotto non si chiedono: restano scritte e si
@@ -427,21 +453,21 @@
   parte niente. «Annulla», la scelta di una destinazione singola o il cambio di workspace tornano
   alla vista normale senza inviare.
 - «Confronta destinazioni», in fondo al menu della destinazione (o della barra in cima alla
-  finestra), affianca il «Dopo» che i diversi agenti abilitati della tab riceverebbero dallo stesso
-  «Prima» e dalle stesse regole, con il contesto, la cache e il costo propri di ciascuna
-  destinazione. Una colonna per destinazione mostra etichetta, token e costo; le righe che
-  differiscono fra le colonne sono evidenziate. Un click su una colonna sceglie quella
-  destinazione (quella scelta resta segnata con un pallino), un agente non disponibile compare con
-  il motivo (per esempio agente uscito o dialogo aperto) e non si può scegliere. «Chiudi» chiude il
-  confronto e torna alla vista singola con la destinazione scelta.
-- «Dividi in passi», nell'intestazione del «Prima», trasforma il «Dopo» con un elenco numerato
-  (`1.`, `2.`, … oppure `1)`, `2)`, …) in una sequenza di micro-prompt. Ha la priorità su
-  «Statistiche» e «Libreria»; quando lo spazio non basta le azioni dell'intestazione passano nel
-  menu «⋯» (cedendo prima il peso in token), così resta sempre raggiungibile. Il testo prima e
+  finestra) e nel menu «⋯» della barra delle azioni, affianca il «Dopo» che i diversi agenti
+  abilitati della tab riceverebbero dallo stesso «Prima» e dalle stesse regole, con il contesto, la
+  cache e il costo propri di ciascuna destinazione. Una colonna per destinazione mostra etichetta,
+  token e costo; le righe che differiscono fra le colonne sono evidenziate. Un click su una colonna
+  sceglie quella destinazione (quella scelta resta segnata con un pallino), un agente non
+  disponibile compare con il motivo (per esempio agente uscito o dialogo aperto) e non si può
+  scegliere. La «×» chiude il confronto e torna alla scheda di prima con la destinazione scelta.
+- «Dividi in passi», nella barra delle azioni (o nel menu «⋯» quando non c'è posto), trasforma il
+  «Dopo» con un elenco numerato (`1.`, `2.`, … oppure `1)`, `2)`, …) in una sequenza di
+  micro-prompt. Il testo prima e
   dopo l'elenco diventa il contesto comune e viene anteposto a ogni
   passo; le voci con righe di continuazione restano un solo passo. Senza elenco numerato la barra
   di stato lo dice e non succede altro.
-  Al posto del «Dopo» compare il pannello del piano: nell'anteprima si modifica il contesto comune e
+  Al posto del «Dopo» compare il piano come vista temporanea del pannello, con titolo e «×» che
+  riportano alla scheda di prima: nell'anteprima si modifica il contesto comune e
   il testo di ogni passo (multiriga), si riordinano i passi con le frecce su e giù e si tolgono le
   modifiche; «Avvia…» chiede conferma («Conferma e invia» o «Indietro»), e senza una destinazione
   scelta la conferma resta spenta. Alla conferma parte il primo passo; ogni passo reinvia il
@@ -473,9 +499,9 @@
   dell'agente) stanno in `layout.json`. Quando il costo stimato supera il limite la finestra avvisa
   e blocca l'invio, salvo «Invia comunque» confermato; la barra del costo di sessione si aggiorna
   dopo ogni invio e si azzera con una nuova sessione; senza stima disponibile non c'è blocco.
-- Il pulsante «Statistiche», nell'intestazione del «Prima» accanto a «Libreria», apre al posto del
-  «Dopo» la scheda delle statistiche dei prompt scritti a mano del workspace (la libreria e le
-  statistiche non stanno aperte insieme; la `×` chiude la scheda). Mostra prompt scritti a mano,
+- «Statistiche», nel menu «⋯» della barra delle azioni, apre come vista temporanea del pannello la
+  scheda delle statistiche dei prompt scritti a mano del workspace, con titolo e «×» che tornano
+  alla scheda di prima. Mostra prompt scritti a mano,
   lunghezza media, token e costo per agente, rapporti caratteri/token per modello, passaggi
   ripetuti (solo il numero del passaggio, non il testo), errori di lint più comuni e
   co-occorrenze; si filtra per periodo (7 giorni, 30 giorni, tutti) e per agente e si aggiorna
@@ -522,8 +548,8 @@ richieste toccano lo stesso file la proposta di divisione non compare.
 
 ## Impostazioni e scorciatoie
 
-- Il pannello impostazioni nella finestra si apre dall'ingranaggio nell'intestazione del «Prima»
-  (accanto a «Libreria») e scorre con la rotella o con le frecce della tastiera. Raccolte in
+- Il pannello impostazioni nella finestra si apre dall'ingranaggio nella barra in cima e scorre
+  con la rotella o con le frecce della tastiera. Raccolte in
   sezioni: soglia della sessione nuova (`prompt_new_session_tokens`), timer della cache
   (`prompt_cache_timer`), proposta e righe minime dell'incolla lungo (`paste_proposal`,
   `paste_proposal_lines`), regole del lint accese o spente in questo workspace
@@ -551,7 +577,9 @@ richieste toccano lo stesso file la proposta di divisione non compare.
   | `Alt+Su` / `Alt+Giù` | nota precedente o successiva: il cursore va sulla parola, la riga dell'elenco si evidenzia e si apre la sua scheda |
   | `Alt+Invio` | applica la nota corrente (con più candidati apre il menu) |
 
-  `Ctrl+S` («Salva» del file) ed `Esc` (chiude la scheda) restano com'erano. Si cambiano con le
+  `Ctrl+S` («Salva» del file) ed `Esc` (chiude la scheda) restano com'erano. Le stesse
+  scorciatoie valgono con la nuova disposizione (barra delle azioni, schede, vista temporanea),
+  anche nella finestra staccata e nel pannello diviso. Si cambiano con le
   azioni `prompt-send`, `prompt-paste-send`, `prompt-copy`, `prompt-undo`, `prompt-prev-note`,
   `prompt-next-note`, `prompt-apply-note`: il tasto nuovo sostituisce quello di default e vale
   solo nella finestra.

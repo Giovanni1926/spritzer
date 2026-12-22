@@ -53,12 +53,21 @@ impl PromptView {
     /// prossimo disegno, quando la parola è a vista.
     fn step_note(&mut self, forward: bool) -> Option<usize> {
         let i = step(self.note_cursor, self.analysis.notes.len(), forward)?;
+        self.reveal_note(i);
+        Some(i)
+    }
+
+    /// Seleziona la nota `i`, porta l'elenco alla sua riga e chiede la scheda.
+    pub(super) fn reveal_note(&mut self, i: usize) {
         self.note_cursor = Some(i);
         if let Some(list) = self.layout.list {
-            self.list_scroll = scroll_to_row(self.list_scroll, i, list.h);
+            let toolbar = self.list_toolbar_h();
+            let h = (list.h - toolbar).max(super::ROW_H);
+            self.list_scroll = scroll_to_row(self.list_scroll, i, h);
+        } else {
+            self.list_scroll = 0.0;
         }
         self.card.request(i);
-        Some(i)
     }
 
     /// Azione di cui il pulsante (o la riga di nota) sotto il punto ha la scorciatoia.
