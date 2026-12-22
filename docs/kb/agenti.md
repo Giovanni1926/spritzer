@@ -58,6 +58,18 @@ contenuto l'agente chiede le ultime righe con lo strumento MCP `terminal_tail` d
   l'hook si comporta come prima e non scrive nulla; un file rovinato viene segnalato nel log
   `%LOCALAPPDATA%\spritzer\hook.log`.
 
+## Finestra del prompt: invio sicuro
+
+- «Invia a ‹agente› ▾» manda il prompt a un agente scelto con il suo stato; un testo su più
+  righe arriva come un solo messaggio (passa dal bracketed paste del pane).
+- Prima di inviare: la destinazione deve essere un pane agente con il bracketed paste attivo. Se
+  l'agente è uscito e il pane è tornato alla shell, l'invio non parte e la finestra lo spiega.
+- Con un dialogo a schermo (richiesta di permesso, domanda, approvazione del piano) l'invio non
+  parte e si riprova quando il dialogo si chiude.
+- Se l'agente sta lavorando, un avviso dice che il messaggio finirà in coda; confermando parte.
+- «Incolla senza inviare» scrive il testo nel prompt dell'agente senza farlo partire; «Copia»
+  mette negli appunti il testo mostrato.
+
 ## Colonna Agenti
 
 - Colonna di destra con gli agenti dei terminali (e sotto la sezione git); il suo pulsante la

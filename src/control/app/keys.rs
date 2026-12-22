@@ -9,7 +9,7 @@ use crate::boundary::ui::header::RenameKey;
 use crate::control::input::{Mods, Reply};
 use crate::entity::keymap::{Action, Chord};
 use crate::entity::keys;
-use crate::entity::layout::{Axis, Dir};
+use crate::entity::layout::{Axis, Dir, PaneId};
 use libghostty_vt::key;
 use libghostty_vt::terminal::Mode;
 
@@ -786,22 +786,25 @@ impl App {
             self.invalidate();
             return;
         }
-        self.paste_text_direct(text);
+        let pane = self.tabs[self.active].layout.focus;
+        self.paste_to(pane, text, false);
     }
 
-    /// Incolla `text` senza proposta, come prima di I-07.
-    fn paste_text_direct(&mut self, text: &str) {
-        let text = text.replace("\r\n", "\r").replace('\n', "\r");
-        let bracketed = self.focused().is_some_and(|p| p.vt.terminal().mode(Mode::BRACKETED_PASTE).unwrap_or(false));
-        let mut bytes = Vec::with_capacity(text.len() + 12);
-        if bracketed {
-            bytes.extend_from_slice(b"\x1b[200~");
+    /// Incolla `text` nel pane `pane`, anche se non ha il focus, con bracketed paste se il suo
+    /// terminale lo richiede. Con `send` il testo parte come un solo messaggio: il blocco resta
+    /// unito e un CR dopo la chiusura del bracketed paste lo invia, anche se ha molte righe.
+    pub(super) fn paste_to(&mut self, pane: PaneId, text: &str, send: bool) {
+        self.note_input();
+        let Some(p) = self.panes.get_mut(&pane) else { return };
+        let bracketed = p.vt.terminal().mode(Mode::BRACKETED_PASTE).unwrap_or(false);
+        let bytes = paste_bytes(text, bracketed, send);
+        p.vt.scroll_to_bottom();
+        // Scrivere toglie la selezione (come negli altri terminali).
+        p.vt.clear_selection();
+        p.write(&bytes);
+        if p.state.as_deref() == Some("blocked") {
+            p.infer.on_user_input();
         }
-        bytes.extend_from_slice(text.replace('\x1b', "").as_bytes());
-        if bracketed {
-            bytes.extend_from_slice(b"\x1b[201~");
-        }
-        self.send_input(&bytes);
     }
 
     /// Proposta all'incolla lungo: tasti modifica da soli (Ctrl, Shift, Alt, Win, Bloc Maiusc) non
@@ -823,7 +826,10 @@ impl App {
     pub(super) fn resolve_paste_proposal(&mut self, choice: Choice) {
         let Some(pending) = self.paste_proposal.take() else { return };
         match choice {
-            Choice::PasteAsIs => self.paste_text_direct(&pending.text),
+            Choice::PasteAsIs => {
+                let pane = self.tabs[self.active].layout.focus;
+                self.paste_to(pane, &pending.text, false);
+            }
             Choice::OpenInWindow => self.open_pasted_text_in_prompt_window(pending.text),
         }
         self.invalidate();
@@ -909,8 +915,61 @@ impl App {
     }
 }
 
-/// Tasti modifica da soli (Shift, Ctrl, Alt, Win, Bloc Maiusc): non scelgono nella proposta
-/// all'incolla lungo.
 fn is_modifier(vk: u16) -> bool {
     matches!(vk, 0x10 | 0x11 | 0x12 | 0x14 | 0x5B | 0x5C | 0xA0 | 0xA1 | 0xA2 | 0xA3 | 0xA4 | 0xA5)
+}
+
+/// Byte di un incolla per il terminale: righe normalizzate a CR, ESC tolti e, con bracketed
+/// paste, testo racchiuso fra i marcatori; con `send` un CR dopo il blocco lo invia come un
+/// solo messaggio (per un testo su più righe serve il bracketed paste: altrimenti ogni riga è
+/// un invio).
+fn paste_bytes(text: &str, bracketed: bool, send: bool) -> Vec<u8> {
+    let text = text.replace("\r\n", "\r").replace('\n', "\r");
+    let mut bytes = Vec::with_capacity(text.len() + 13);
+    if bracketed {
+        bytes.extend_from_slice(b"\x1b[200~");
+    }
+    bytes.extend_from_slice(text.replace('\x1b', "").as_bytes());
+    if bracketed {
+        bytes.extend_from_slice(b"\x1b[201~");
+    }
+    if send {
+        bytes.push(b'\r');
+    }
+    bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::paste_bytes;
+
+    #[test]
+    fn plain_paste_keeps_old_encoding() {
+        // Senza bracketed paste le righe diventano CR e non si aggiunge nulla.
+        assert_eq!(paste_bytes("a\nb", false, false), b"a\rb");
+        assert_eq!(paste_bytes("a\r\nb", false, false), b"a\rb");
+        assert_eq!(paste_bytes("a\nb", false, false), b"a\rb");
+        assert_eq!(paste_bytes("x", false, false), b"x");
+    }
+
+    #[test]
+    fn strips_esc_and_keeps_content() {
+        assert_eq!(paste_bytes("a\x1b[31mb", false, false), b"a[31mb");
+        assert_eq!(paste_bytes("prima\r\nseconda\nterza", false, false), b"prima\rseconda\rterza");
+    }
+
+    #[test]
+    fn bracketed_paste_wraps_multiline_as_one_block() {
+        assert_eq!(paste_bytes("a\nb", true, false), b"\x1b[200~a\rb\x1b[201~");
+    }
+
+    #[test]
+    fn send_adds_a_cr_after_the_block() {
+        // Un testo su più righe con bracketed paste: un solo blocco e un solo invio dopo.
+        assert_eq!(paste_bytes("riga 1\nriga 2\nriga 3", true, true), b"\x1b[200~riga 1\rriga 2\rriga 3\x1b[201~\r");
+        // Una sola riga: il CR è dopo la chiusura, non dentro il blocco.
+        assert_eq!(paste_bytes("ciao", true, true), b"\x1b[200~ciao\x1b[201~\r");
+        // Senza bracketed paste l'invio è in coda al testo.
+        assert_eq!(paste_bytes("ciao", false, true), b"ciao\r");
+    }
 }

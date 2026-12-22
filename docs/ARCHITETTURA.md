@@ -68,7 +68,7 @@ girano.
 | `soap` | SOAP 1.1/1.2 dagli header, busta di un'operazione, lettura del WSDL (roxmltree) |
 | `onboarding` | modello dei suggerimenti una tantum: eventi, id stabili, `next_hint`, visti e attivi |
 | `integrations` | modello dei controlli di integrazione con gli agenti (`Check`, `State`, `Fix`, `evaluate`) |
-| `prompt` | finestra del prompt: estrazione delle affermazioni verificabili sul progetto (`claims`), esito confermato/smentito/non verificabile con correzione proposta per le smentite; i fatti (indice, git, catalogo SQL, ultimo comando) li raccoglie il boundary |
+| `prompt` | finestra del prompt: estrazione delle affermazioni verificabili sul progetto (`claims`), esito confermato/smentito/non verificabile con correzione proposta per le smentite (i fatti li raccoglie il boundary), controlli dell'invio a un pane (agente con bracketed paste attivo, niente dialogo a schermo, avviso di coda se al lavoro) ed etichette dei pulsanti |
 
 **Control** (`src/control`): i casi d'uso.
 
@@ -120,7 +120,7 @@ src/control/
 |---|---|
 | `startup` | `run` (finestra e `App` iniziale), `start`, cartella montata (`sandbox_mount`) e thread (`host_threads`) per la sandbox |
 | `paint` | `paint`: prima prepara le viste di ogni zona (`*_view`, solo letture di `&self`, dopo le sincronizzazioni che cambiano stato in `paint_sync`), poi le disegna nel frame, una funzione `draw_*` per zona, nell'ordine: colonna di sinistra, colonna AGENTI, pane, suggerimento del pane vuoto, explorer ed editor, bordo della colonna di sinistra, barra di stato, barra del titolo (`titlebar::draw_title_bar`), pannelli, controlli della finestra (`titlebar::draw_caption`, sopra i pannelli), popup e menu sopra tutto. Prima del frame pubblica le zone del titolo alla finestra (`publish_title_zones`). Anche `agent_rows` e `status_line` |
-| `keys` | `on_key_down` come catena di gestori per chi ha il focus (sotto); `run_action` divisa per gruppo (`pane_action`, `font_action`, `workspace_action`, `window_action`) con una `match` esaustiva, così un'azione nuova non compila finché non ha un gruppo; `on_char`, `send_input`, `paste`/`paste_text`, inoltro di note ed errori del browser, ricerca nel terminale |
+| `keys` | `on_key_down` come catena di gestori per chi ha il focus (sotto); `run_action` divisa per gruppo (`pane_action`, `font_action`, `workspace_action`, `window_action`) con una `match` esaustiva, così un'azione nuova non compila finché non ha un gruppo; `on_char`, `send_input`, `paste`/`paste_text`, `paste_to` (incolla in un pane scelto, anche senza focus, con invio del testo come un solo messaggio), inoltro di note ed errori del browser, ricerca nel terminale |
 | `mouse` | pressione, rilascio, movimento, click, tasto destro e rotella divisi per zona colpita (sotto); cursore (`cursor_at`, `external_cursor_at`); trascinamento dei divisori e del bordo della colonna di sinistra |
 | `panes` | `PaneIo`, `PaneState`; avvio, split, chiusura, background e riquadro dei terminali in background, deck, `place_new_pane`, rinomina, `drain_inbox` (output dei processi), timer del prompt e stato «attende input» (`set_state`) |
 | `workspaces` | selettore e riga WORKSPACE, scelta, creazione, cambio e chiusura dei workspace, `restore` e `save` di `layout.json` |

@@ -1951,6 +1951,13 @@ static EN: &[(&str, &str)] = &[
     ("«{}» non esiste più: cancellato nel commit {}.", "«{}» no longer exists: deleted in commit {}."),
     // Finestra del prompt: suggerimento di una sessione nuova (src/entity/prompt/session.rs).
     ("Il prompt non tocca i file di questa sessione e il contesto è grande: conviene una sessione nuova. Scrivi `{}` nel pane (Spritzer non scrive niente) e poi invia il prompt.", "The prompt does not touch this session's files and the context is large: a new session is better. Type `{}` in the pane (Spritzer writes nothing) and then send the prompt."),
+    // Finestra del prompt: invio sicuro e copia (src/entity/prompt/mod.rs).
+    ("Invia a {} ▾", "Send to {} ▾"),
+    ("Incolla senza inviare", "Paste without sending"),
+    ("«{}» sta lavorando: il messaggio finirà in coda e partirà dopo la conferma.", "“{}” is working: the message will be queued and sent after confirmation."),
+    ("«{}» non è più in esecuzione: il pane è tornato alla shell. Scegli un altro agente.", "“{}” is no longer running: the pane is back to the shell. Choose another agent."),
+    ("«{}» non ha il bracketed paste attivo: il messaggio non è partito.", "“{}” does not have bracketed paste enabled: the message was not sent."),
+    ("«{}» mostra un dialogo (permesso, domanda o approvazione del piano): rispondi e riprova.", "“{}” is showing a dialog (permission, question or plan approval): answer it and try again."),
 ];
 
 #[cfg(test)]
