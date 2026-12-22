@@ -196,10 +196,10 @@ fn trim_piece(text: &str, range: Range<usize>) -> Range<usize> {
     let mut r = range;
     loop {
         let slice = &text[r.clone()];
+        let trimmed = slice.trim();
         let lead = slice.len() - slice.trim_start().len();
-        let trail = slice.trim_end().len();
         r.start += lead;
-        r.end = r.start + trail;
+        r.end = r.start + trimmed.len();
         if r.start >= r.end {
             return r;
         }
