@@ -100,6 +100,9 @@ static EN: &[(&str, &str)] = &[
     ("Rischio alto: «{}» sul branch condiviso «{}» riscrive la cronologia per tutti. Lavora su un branch nuovo o in un worktree e non riscrivere main, master o develop.", "High risk: “{}” on the shared branch “{}” rewrites history for everyone. Work on a new branch or in a worktree and do not rewrite main, master or develop."),
     ("Rischio alto: «{}» riscrive la cronologia e il branch non è noto. Salva il commit corrente e indica il branch di destinazione prima di procedere.", "High risk: “{}” rewrites history and the branch is unknown. Save the current commit and name the target branch before proceeding."),
     ("Rischio medio: «{}» riscrive la cronologia. Salva il commit corrente e indica il branch di destinazione prima di procedere.", "Medium risk: “{}” rewrites history. Save the current commit and name the target branch before proceeding."),
+    // Tipo di compito e caselle mancanti (src/control/app/prompt_task_glue.rs).
+    ("Compito ({})", "Task ({})"),
+    ("Compito", "Task"),
     // Suggerimenti (src/control/app/hints_glue.rs).
     ("Lo stato di Claude non arriva. Clicca qui per controllare l'integrazione.", "Claude's status is not coming through. Click here to check the integration."),
     ("Guida", "Guide"),

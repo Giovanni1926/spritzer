@@ -93,6 +93,8 @@ pub(super) struct PromptState {
     /// Indice dei termini per sessione (#171).
     pub(super) terms: PromptTermsState,
     pub(super) risk: super::prompt_risk_glue::PromptRiskState,
+    /// Tipo di compito e perimetro dichiarato (#164).
+    pub(super) task: super::prompt_task_glue::PromptTaskState,
     /// Allegati (#182).
     pub(super) attach: PromptAttachState,
     /// Libreria dei prompt (#178).
@@ -410,6 +412,7 @@ impl App {
         self.prompt_terms_begin();
         // Un file di istruzioni collegato ha le sue note, non quelle di un prompt (#158).
         if let Some(mut analysis) = self.prompt_instructions_analysis(&snap.text) {
+            self.prompt_task_clear();
             analysis.cost = self.prompt_cost_label(analysis.tokens_after);
             self.prompt.actions = analysis.notes.iter().map(|_| NoteDo::Nothing).collect();
             self.prompt.tokens_after = analysis.tokens_after;
@@ -434,18 +437,26 @@ impl App {
         let values = self.prompt_vars_values(&snap.text);
         found.risk = self.prompt_risk_facts(&snap.text);
         let session = self.prompt_session_context();
+        let lint_ctx = session.lint(lang(), self.prompt_lint_disabled());
         let (mut analysis, mut actions) = analyze_prompt(
             &snap.text,
             &snap.pasted,
             &known,
             &self.prompt.undone,
             &files,
-            &session.lint(lang(), self.prompt_lint_disabled()),
+            &lint_ctx,
             found,
             &secrets,
             &values,
         );
+        self.prompt.lint_context = None;
+        let mut task_notes = self.prompt_task_notes(&snap.text, &lint_ctx);
         self.prompt.lint_context = Some(session);
+        mask_notes(&mut task_notes, &secrets);
+        for note in task_notes {
+            analysis.notes.push(note);
+            actions.push(NoteDo::Nothing);
+        }
         prompt_attach_glue::append(&mut analysis, &self.prompt.attach.list, &self.prompt.undone, &files, &secrets);
         if let Some((note, text)) = self.prompt_passage_analyzed() {
             analysis.notes.insert(0, note);
@@ -486,6 +497,7 @@ impl App {
             | self.prompt_past_arrived()
             | self.prompt_attach_arrived()
             | self.prompt_risk_arrived()
+            | self.prompt_task_arrived()
             | self.prompt_instructions_news();
         self.prompt_vars_watch();
         if waiting || self.prompt_cost_label(self.prompt.tokens_after) != self.prompt.cost_label {
