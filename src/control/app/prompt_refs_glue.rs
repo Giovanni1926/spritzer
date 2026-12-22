@@ -21,6 +21,7 @@ use crate::entity::i18n::{fill, tr};
 use crate::entity::prompt::line_range::{self, LineRange, Section};
 use crate::entity::prompt::{Fate, HistoryEntry, emit, fate_of};
 use crate::entity::prompt::preview::CodeSpot;
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::resolve::{
     self, Candidate, CandidateKind, Commit, DeicticContext, DeicticKind, Mention, MentionKind, Note, PaneError, Reference,
     Resolution,
@@ -614,6 +615,7 @@ pub(super) fn mention_note(range: Range<usize>, link: FileLink) -> PromptNote {
         title: String::new(),
         message: String::new(),
         severity: NoteSeverity::Info,
+        family: Family::Menzione,
         action: None,
         secondary_action: None,
         choices: Vec::new(),
@@ -626,9 +628,10 @@ pub(super) fn note(n: Note, range: Range<usize>) -> (PromptNote, RefAction) {
         Note::Choose { mention, candidates } => (
             PromptNote {
                 range,
-                title: tr("Scegli").to_string(),
+                title: tr("Quale file intendi?").to_string(),
                 message: fill("«{}» si trova in {} punti", &[&mention, &candidates.len().to_string()]),
                 severity: NoteSeverity::Suggestion,
+                family: Family::FileRiferimento,
                 action: Some(tr("Scegli").to_string()),
                 secondary_action: None,
                 choices: candidates.iter().map(Candidate::label).collect(),
@@ -639,9 +642,10 @@ pub(super) fn note(n: Note, range: Range<usize>) -> (PromptNote, RefAction) {
         Note::Forse { mention, suggestion } => (
             PromptNote {
                 range,
-                title: fill("Forse «{}»", &[&suggestion.label()]),
+                title: tr("Nome non trovato").to_string(),
                 message: fill("«{}» non esiste nel workspace", &[&mention]),
                 severity: NoteSeverity::Suggestion,
+                family: Family::FileRiferimento,
                 action: Some(tr("Usa").to_string()),
                 secondary_action: None,
                 choices: Vec::new(),
@@ -725,6 +729,7 @@ fn gone_note(
         title: title.to_string(),
         message: fate.note(path),
         severity: NoteSeverity::Suggestion,
+        family: Family::FileRiferimento,
         action,
         secondary_action: None,
         choices: Vec::new(),
@@ -740,6 +745,7 @@ fn not_found_note(path: &str, range: Range<usize>) -> (PromptNote, RefAction) {
         title: tr("File non trovato").to_string(),
         message: fill("«{}» non esiste nel workspace", &[path]),
         severity: NoteSeverity::Suggestion,
+        family: Family::FileRiferimento,
         action: None,
         secondary_action: None,
         choices: Vec::new(),

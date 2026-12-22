@@ -14,6 +14,7 @@ use crate::control::input::Wake;
 use crate::entity::i18n::{Lang, lang, t};
 use crate::entity::index::Origin;
 use crate::entity::prompt::impact::{self, CitedSymbol, ImpactAnalysis, Request, Usage};
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::resolve::{self, MentionKind};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -331,6 +332,7 @@ fn note_items(analysis: &ImpactAnalysis, lang: Lang) -> Vec<PromptNote> {
             title: t(lang, "Raggio d'azione").to_string(),
             message: sym.note(lang),
             severity: NoteSeverity::Info,
+            family: Family::RaggioAzione,
             action: None,
             secondary_action: None,
             choices: Vec::new(),
@@ -343,6 +345,7 @@ fn note_items(analysis: &ImpactAnalysis, lang: Lang) -> Vec<PromptNote> {
             title: t(lang, "Dimensione del compito").to_string(),
             message: impact::size_note(estimate, lang),
             severity: NoteSeverity::Info,
+            family: Family::StimaCompito,
             action: None,
             secondary_action: None,
             choices: Vec::new(),
@@ -355,6 +358,7 @@ fn note_items(analysis: &ImpactAnalysis, lang: Lang) -> Vec<PromptNote> {
             title: t(lang, "Divisione del lavoro").to_string(),
             message: split.note(lang),
             severity: NoteSeverity::Info,
+            family: Family::DivisioneLavoro,
             action: None,
             secondary_action: None,
             choices: Vec::new(),
@@ -377,6 +381,7 @@ mod tests {
             title: String::new(),
             message: String::new(),
             severity: NoteSeverity::Info,
+            family: Family::RaggioAzione,
             action: None,
             secondary_action: None,
             choices: Vec::new(),

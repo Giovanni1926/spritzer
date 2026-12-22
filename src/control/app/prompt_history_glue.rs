@@ -12,6 +12,7 @@ use crate::entity::i18n::fill;
 use crate::entity::prompt::history::{
     HistoryReport, PromptRecord, RepeatedPassage, TokenSample, report, stats_entries, winnow,
 };
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::stats::PromptEntry;
 use crate::entity::prompt::secret::KnownSecrets;
 use std::ops::Range;
@@ -168,6 +169,7 @@ fn note(range: Range<usize>, p: &RepeatedPassage, quote: Option<String>) -> Prom
         title: fill("Testo ripetuto in {} prompt", &[&count]),
         message: format!("{message} {advice}"),
         severity: NoteSeverity::Info,
+        family: Family::TestoRipetuto,
         action: None,
         secondary_action: None,
         choices: Vec::new(),

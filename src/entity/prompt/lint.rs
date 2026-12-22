@@ -112,8 +112,8 @@ impl RuleId {
     pub fn title(self, lang: Lang) -> &'static str {
         match self {
             RuleId::VerificaAssente => match lang {
-                Lang::It => "Verifica assente",
-                Lang::En => "No verification",
+                Lang::It => "Manca la verifica",
+                Lang::En => "Missing verification",
             },
             RuleId::FormaRispostaAssente => match lang {
                 Lang::It => "Forma della risposta assente",

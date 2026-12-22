@@ -22,6 +22,7 @@ use crate::entity::prompt::claims::{
     TableFacts, Verdict,
 };
 use crate::entity::prompt::emit;
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::secret::KnownSecrets;
 use crate::entity::sql_catalog::{Branch, Catalog};
 use crate::entity::sql_table_info::TableCatalog;
@@ -638,6 +639,7 @@ pub(super) fn claim_notes(text: &str, checks: &[ClaimCheck], lang: Lang) -> Vec<
                     title: t(lang, "Affermazione confermata").to_string(),
                     message: check.notes.join(" "),
                     severity: NoteSeverity::Suggestion,
+                    family: Family::AffermazioneConfermata,
                     action: None,
                     secondary_action: None,
                     choices: Vec::new(),
@@ -665,6 +667,7 @@ pub(super) fn claim_notes(text: &str, checks: &[ClaimCheck], lang: Lang) -> Vec<
                     title: t(lang, "Affermazione smentita").to_string(),
                     message,
                     severity: NoteSeverity::Warning,
+                    family: Family::AffermazioneSmentita,
                     action: ref_action.as_ref().map(|_| t(lang, claims::ADD_CORRECTION).to_string()),
                     secondary_action: None,
                     choices: Vec::new(),

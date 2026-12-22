@@ -9,6 +9,7 @@ use super::App;
 use crate::boundary::ui::explorer::{NoteSeverity, PromptNote};
 use crate::entity::i18n::{Lang, fill_lang, t};
 use crate::entity::prompt::lint::{self, RuleId};
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::task::{self, Analysis, Note, TaskKind};
 
 /// Stato del tipo di compito e del perimetro nella finestra del prompt.
@@ -59,6 +60,11 @@ pub(super) fn filter_notes(analysis: &Analysis, lang: Lang, disabled: &[String],
             title: title.clone(),
             message: n.text(lang),
             severity: note_severity(n),
+            family: match n {
+                Note::Missing { .. } | Note::RefactorScope => Family::CaselleMancanti,
+                Note::QuestionAnswer => Family::RispostaDomanda,
+                Note::SharedBranchDelivery { .. } => Family::ConsegnaBranchCondiviso,
+            },
             action: None,
             secondary_action: None,
             choices: Vec::new(),

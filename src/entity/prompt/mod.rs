@@ -33,6 +33,7 @@ pub mod preview;
 pub mod queue;
 pub mod reply;
 pub mod resolve;
+pub mod review;
 pub mod risk;
 pub mod secret;
 pub mod segment;

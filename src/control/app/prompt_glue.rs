@@ -44,6 +44,7 @@ use crate::entity::i18n::{fill, lang, tr};
 use crate::entity::layout::PaneId;
 use crate::entity::prompt::known::Known;
 use crate::entity::prompt::notes_checklist::{Note as ChecklistNote, NotesChecklist};
+use crate::entity::prompt::review::{self, Family};
 use crate::entity::prompt::{emit, fix, lint, pipeline};
 use crate::entity::prompt::secret::KnownSecrets;
 use crate::entity::prompt::send::{SendCheck, Target, check_send};
@@ -507,7 +508,9 @@ impl App {
             self.prompt_verify_clear();
             self.prompt.claims.disarm();
             analysis.cost = self.prompt_cost_label(analysis.tokens_after);
-            self.prompt.actions = analysis.notes.iter().map(|_| NoteDo::Nothing).collect();
+            let mut actions = vec![NoteDo::Nothing; analysis.notes.len()];
+            reorder_notes(&mut analysis.notes, &mut actions);
+            self.prompt.actions = actions;
             self.prompt_checklist_apply(&mut analysis, &snap.text);
             self.prompt.tokens_after = analysis.tokens_after;
             self.prompt.cost_label = analysis.cost.clone();
@@ -628,6 +631,8 @@ impl App {
             analysis.notes.push(note);
             actions.push(NoteDo::Nothing);
         }
+        // Elenco di oggi: nuovo ordine di gruppo, famiglia e posizione nel testo (#202).
+        reorder_notes(&mut analysis.notes, &mut actions);
         self.prompt_checklist_apply(&mut analysis, &snap.text);
         analysis.cost = self.prompt_cost_label(analysis.tokens_after);
         self.prompt.actions = actions;
@@ -968,6 +973,44 @@ impl App {
     }
 }
 
+/// Riordina note e azioni nello stesso ordine (`entity::prompt::review`), così un click su una
+/// nota dell'elenco colpisce la sua azione anche dopo il riordino (#202).
+fn reorder_notes(notes: &mut Vec<PromptNote>, actions: &mut Vec<NoteDo>) {
+    if notes.len() != actions.len() {
+        return;
+    }
+    let metas: Vec<review::Meta> = notes.iter().map(PromptNote::review_meta).collect();
+    let order = review::order_indices(&metas);
+    let mut old_notes: Vec<Option<PromptNote>> = notes.drain(..).map(Some).collect();
+    let mut old_actions: Vec<Option<NoteDo>> = actions.drain(..).map(Some).collect();
+    for i in order {
+        if let Some(note) = old_notes.get_mut(i).and_then(Option::take) {
+            notes.push(note);
+            if let Some(action) = old_actions.get_mut(i).and_then(Option::take) {
+                actions.push(action);
+            }
+        }
+    }
+}
+
+/// Famiglia stabile di una nota del lint (#202).
+fn lint_family(rule: lint::RuleId) -> Family {
+    match rule {
+        lint::RuleId::VerificaAssente => Family::VerificaAssente,
+        lint::RuleId::FormaRispostaAssente => Family::FormaRisposta,
+        lint::RuleId::OperazioneRischiosa => Family::OperazioneRischiosa,
+        lint::RuleId::VerbiVaghi => Family::VerbiVaghi,
+        lint::RuleId::RiferimentiNonRisolti => Family::FileRiferimento,
+        lint::RuleId::Enfasi => Family::Enfasi,
+        lint::RuleId::RequisitiAttenuati => Family::RequisitiAttenuati,
+        lint::RuleId::Negazioni => Family::Negazioni,
+        lint::RuleId::RichiesteSparse => Family::RichiesteSparse,
+        lint::RuleId::MaterialeNonDelimitato => Family::MaterialeNonDelimitato,
+        lint::RuleId::ContraddizioniRipetizioni => Family::Contraddizioni,
+        lint::RuleId::FormuleAVuoto => Family::FormuleAVuoto,
+    }
+}
+
 /// Azione del pulsante della nota `i`, o del suo candidato `choice`; nessuna se il testo è cambiato
 /// dopo l'analisi (`fresh` falso): indici e intervalli sarebbero di un altro testo.
 fn pick_action(actions: &[NoteDo], i: usize, choice: Option<usize>, fresh: bool) -> Option<NoteDo> {
@@ -1059,6 +1102,7 @@ pub(super) fn analyze_prompt(
                 lint::Severity::Medium => NoteSeverity::Suggestion,
                 lint::Severity::High => NoteSeverity::Warning,
             },
+            family: lint_family(n.rule),
         });
         actions.push(suggestion.map_or(NoteDo::Nothing, NoteDo::Fix));
     }
@@ -1080,6 +1124,7 @@ pub(super) fn analyze_prompt(
             .into_iter()
             .map(|r| PromptTransform { id: r.id, label: tr(r.step.label()).to_string(), saving_pct: r.saving_pct, undone: r.undone }),
     );
+    reorder_notes(&mut notes, &mut actions);
     let analysis = PromptAnalysis {
         tokens_before,
         tokens_after: out.tokens_after,
@@ -1186,6 +1231,7 @@ mod tests {
             title: "Verbi vaghi".into(),
             message: "motivo".into(),
             severity: NoteSeverity::Suggestion,
+            family: Family::VerbiVaghi,
             action: None,
             secondary_action: None,
             choices: Vec::new(),
@@ -1201,6 +1247,47 @@ mod tests {
         assert_eq!(entries[0].0, 0);
         assert_eq!(entries[0].1.key(), crate::entity::prompt::notes_checklist::NoteKey::new("enfasi", "sistema"));
         assert_eq!(entries[0].1.checklist_item(), "Verbi vaghi: «sistema»");
+    }
+
+    #[test]
+    fn reorder_keeps_notes_and_actions_aligned() {
+        let make = |title: &str, family: Family, severity: NoteSeverity, range: std::ops::Range<usize>| PromptNote {
+            range,
+            title: title.into(),
+            message: "motivo".into(),
+            severity,
+            family,
+            action: None,
+            secondary_action: None,
+            choices: Vec::new(),
+            files: Vec::new(),
+        };
+        let mut notes = vec![
+            make("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 10..12),
+            make("Nome non trovato", Family::FileRiferimento, NoteSeverity::Suggestion, 0..3),
+            make("Verbi vaghi", Family::VerbiVaghi, NoteSeverity::Suggestion, 5..8),
+            make("Ortografia", Family::Apostrofo, NoteSeverity::Suggestion, 1..2),
+            make("Informazione", Family::Variabile, NoteSeverity::Info, 2..4),
+        ];
+        let mut actions = vec![
+            NoteDo::Copy("enfasi".into()),
+            NoteDo::Copy("riferimento".into()),
+            NoteDo::Copy("verbi".into()),
+            NoteDo::Copy("ortografia".into()),
+            NoteDo::Copy("variabile".into()),
+        ];
+        reorder_notes(&mut notes, &mut actions);
+        let titles: Vec<&str> = notes.iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["Nome non trovato", "Verbi vaghi", "Enfasi", "Ortografia", "Informazione"]
+        );
+        for (i, expected) in ["riferimento", "verbi", "enfasi", "ortografia", "variabile"].into_iter().enumerate() {
+            assert!(
+                matches!(pick_action(&actions, i, None, true), Some(NoteDo::Copy(ref s)) if s == expected),
+                "azione sbagliata per la nota {i}"
+            );
+        }
     }
 
     #[test]

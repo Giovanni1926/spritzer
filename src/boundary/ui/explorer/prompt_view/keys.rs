@@ -153,6 +153,7 @@ mod tests {
     use super::super::{NoteSeverity, PromptNote};
     use super::*;
     use crate::entity::layout::Rect;
+    use crate::entity::prompt::review::Family;
 
     fn note(title: &str, start: usize) -> PromptNote {
         PromptNote {
@@ -160,6 +161,7 @@ mod tests {
             title: title.into(),
             message: "motivo".into(),
             severity: NoteSeverity::Info,
+            family: Family::Enfasi,
             action: None,
             secondary_action: None,
             choices: Vec::new(),

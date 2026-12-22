@@ -51,8 +51,9 @@
 - Il codice incollato va nel «Dopo» fra tag `<codice>`; elenchi Markdown (anche su più
   righe) e citazioni restano testo, e i simboli fra backtick non fanno sembrare codice una frase.
 - I riferimenti (percorsi, simboli, tabelle SQL, deittici come «questo file» o «l'errore»)
-  risolvono in `file:riga` o `file:inizio-fine`; se un nome ha più candidati nasce una nota
-  «Scegli» (il pulsante nell'elenco apre il menu dei candidati), un refuso diventa «Forse …» con «Usa». «Questo file» è
+  risolvono in `file:riga` o `file:inizio-fine`; se un nome ha più candidati nasce la nota
+  «Quale file intendi?» (il pulsante «Scegli» nell'elenco apre il menu dei candidati), un refuso
+  diventa «Nome non trovato» con «Usa». «Questo file» è
   l'ultimo file mostrato nell'editor, «l'errore» l'ultimo comando fallito nel pane di destinazione o
   negli altri pane della stessa cartella, «ieri» i commit del giorno prima che toccano i file citati.
   Un simbolo diventa l'intervallo dal suo commento di documentazione alla fine della definizione;
@@ -75,7 +76,7 @@
   sessione poi ricorda. Un percorso citato che non è nel workspace né su disco viene cercato
   negli ultimi 500 commit con rinomine o cancellazioni: la nota «File rinominato» dice il nome nuovo
   e il commit (con «Usa», se il file nuovo c'è), «File cancellato» il commit che l'ha tolto. Senza
-  git o senza risultati resta la nota del nome più vicino («Forse …») o, per un percorso con cartella
+  git o senza risultati resta la nota «Nome non trovato» (con il nome più vicino) o, per un percorso con cartella
   ed estensione, «File non trovato». Il percorso va citato intero: un nome senza cartella si trova
   nella cronologia solo se stava nella cartella del workspace.
 - Le tabelle SQL nominate nel testo scritto (anche al singolare: «prodotto» per `prodotti`) vanno
@@ -160,9 +161,9 @@
   senza perimetro indicato chiede se la modifica resta in un file o tocca anche i chiamanti; il
   perimetro dichiarato («solo `file`», «limita a …») resta disponibile anche all'hook. Le note
   seguono la lingua dell'interfaccia e rispettano le regole spente del workspace (spegnere
-  «Verifica assente» spegne anche «Manca: verifica.»).
+  «Manca la verifica» spegne anche «Manca: verifica.»).
 - Quando il prompt non dice come verificare il lavoro (e non è una semplice domanda né una risposta
-  breve, e la regola «Verifica assente» non è spenta nel workspace), la nota «Verifica assente»
+  breve, e la regola «Manca la verifica» non è spenta nel workspace), la nota «Manca la verifica»
   propone un comando con «Applica», che aggiunge in coda al «Prima» `correggi finché \`<comando>\`
   passa` (in inglese `fix until \`<command>\` passes`, annullabile con `Ctrl+Z`) e non duplica la
   voce «Manca: verifica.» del tipo di compito. Il comando proposto è l'ultimo fallito (uscita
@@ -191,7 +192,7 @@
   blocchi incollati, non gira quando è aperto un file di istruzioni, segue la lingua
   dell'interfaccia e si spegne insieme a «Contraddizioni e ripetizioni» nelle impostazioni del
   workspace.
-- Verifica assente, affermazioni sul progetto verificate (confermata, smentita, non verificabile),
+- Manca la verifica, affermazioni sul progetto verificate (confermata, smentita, non verificabile),
   file di istruzioni con sezioni pesanti o riferimenti rotti, chi usa i simboli cambiati e i test
   coinvolti, stima del compito dallo storico e proposta di dividere richieste indipendenti in
   workspace su worktree completano le note.
@@ -212,6 +213,9 @@
   ultime del file. I segreti noti sono oscurati anche nel nome e nel codice. Le tabelle SQL non hanno
   collegamento. L'anteprima legge il file salvato su disco, non le modifiche ancora da salvare.
 - L'elenco delle note in basso resta: il mouse sopra una riga mostra titolo e motivo per intero.
+  Le note sono ordinate per gruppo — Da decidere, Consigli (prima «Manca la verifica»), Ortografia,
+  Informazioni — e dentro il gruppo per tipo di nota e poi posizione nel testo. I titoli dicono
+  cosa fare o cosa manca («Quale file intendi?», «Nome non trovato», «Manca la verifica»).
 - Per le regole con correzione meccanica la nota ha «Applica», che sostituisce l'intervallo nel
   «Prima»; `Ctrl+Z` annulla l'ultima applicazione. Le regole senza correzione non mostrano il
   pulsante.

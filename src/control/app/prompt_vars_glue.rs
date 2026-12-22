@@ -15,6 +15,7 @@ use crate::control::input::Wake;
 use crate::entity::i18n::{Lang, tr};
 use crate::entity::prompt::known::Known;
 use crate::entity::prompt::resolve::yesterday_date;
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::secret::KnownSecrets;
 use crate::entity::prompt::variables::{self, Context, NoteKind, Variable};
 use std::collections::HashMap;
@@ -91,6 +92,7 @@ pub(super) fn apply(
                 title: variables::token(&item.name),
                 message,
                 severity,
+                family: Family::Variabile,
                 action: None,
                 secondary_action: None,
                 choices: Vec::new(),

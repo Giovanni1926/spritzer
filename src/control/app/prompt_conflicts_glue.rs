@@ -20,6 +20,7 @@ use crate::entity::prompt::instructions::{
     ACTIVE_WORKSPACE_INSTRUCTION_FILES, is_active_rule_file,
 };
 use crate::entity::prompt::lint::{self, RuleId};
+use crate::entity::prompt::review::Family;
 use crate::entity::prompt::secret::KnownSecrets;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -120,6 +121,7 @@ pub(super) fn analyze(
             title: title.clone(),
             message: format_conflict(&c, ctx.lang),
             severity: NoteSeverity::Info,
+            family: Family::ConflittoIstruzioni,
             action: None,
             secondary_action: None,
             choices: Vec::new(),
