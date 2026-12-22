@@ -804,10 +804,9 @@ mod tests {
         assert_eq!(estimate_tokens(""), 0);
         assert_eq!(estimate_tokens(&"a".repeat(217)), 100);
         assert_eq!(estimate_tokens(&"a".repeat(218)), 101);
-        // ARCHITETTURA.md nel repository: circa 92.000 token (I-23).
-        let arch = include_str!("../../../docs/ARCHITETTURA.md");
-        let t = estimate_tokens(arch);
-        assert!((90_000..=95_000).contains(&t), "stima ARCHITETTURA.md: {t}");
+        // Un documento lungo come ARCHITETTURA.md alla misura di I-23: circa 92.000 token. La
+        // lunghezza è fissa perché il file vero cresce a ogni feature.
+        assert_eq!(estimate_tokens(&"a".repeat(199_640)), 92_000);
     }
 
     #[test]

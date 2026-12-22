@@ -489,7 +489,7 @@ mod tests {
         a.add(Candidate::folder("src/dir"), false);
         a.add(Candidate::file("src/b.rs", "let b = 1;"), true);
         let dopo = a.append_to("Controlla.\n");
-        assert!(dopo.starts_with("Controlla.\nsrc/a.rs\nsrc/dir/\nsrc/b.rs"));
+        assert!(dopo.starts_with("Controlla.\nsrc/a.rs\nsrc/dir/\n--- src/b.rs ---"));
         assert!(dopo.contains("--- src/b.rs ---\nlet b = 1;\n--- fine src/b.rs ---"));
     }
 
