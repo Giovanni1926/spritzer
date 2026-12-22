@@ -26,7 +26,8 @@
   tiene il materiale ridotto e i riferimenti risolti. Il materiale copiato dentro Spritzer ricorda
   la provenienza (pane e comando, file e righe, connessione e query, richiesta e stato, pagina):
   un blocco dell'editor diventa `file:riga-riga`, e se il testo è cambiato si classifica dalla
-  forma.
+  forma. Il codice incollato va nel «Dopo» fra tag `<codice>`; elenchi Markdown (anche su più
+  righe) e citazioni restano testo, e i simboli fra backtick non fanno sembrare codice una frase.
 - I riferimenti (percorsi, simboli, tabelle SQL, deittici come «questo file» o «l'errore»)
   risolvono in `file:riga` o `file:inizio-fine`; se un nome ha più candidati nasce una nota
   «Scegli» (il pulsante apre l'elenco), un refuso diventa «Forse …» con «Usa». «Questo file» è

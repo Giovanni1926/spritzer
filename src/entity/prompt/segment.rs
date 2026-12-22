@@ -396,13 +396,24 @@ fn classify_quota(
     let mut log = 0usize;
     let mut code = 0usize;
     let mut total = 0usize;
+    let markers = Markers::of(contents);
+    let starts_with_item = markers.is_list_item(contents[0].trim());
     for c in contents {
         let t = c.trim();
         if t.is_empty() {
             continue;
         }
         total += 1;
-        match classify_line(t) {
+        let mut class = classify_line(t);
+        // Elenchi e citazioni Markdown sono prosa anche se nominano dei simboli.
+        let continuation =
+            starts_with_item && c.starts_with([' ', '\t']) && !t.ends_with([';', '{']);
+        if class == LineClass::Code
+            && (continuation || markers.is_list_item(t) || is_quote_line(t))
+        {
+            class = LineClass::Prose;
+        }
+        match class {
             LineClass::Stack => stack += 1,
             LineClass::Log => log += 1,
             LineClass::Code => code += 1,
@@ -422,6 +433,83 @@ fn classify_quota(
     let s = base + lines[0].start;
     let e = base + lines[lines.len() - 1].end;
     push_local(local, s, e, kind);
+}
+
+/// Cosa indicano `-`, `+` e `*` a inizio riga in un paragrafo: voci di elenco, oppure righe di
+/// un diff senza intestazioni o di un commento a blocco.
+struct Markers {
+    diff: bool,
+    comment: bool,
+}
+
+impl Markers {
+    fn of(contents: &[&str]) -> Self {
+        let lines = || contents.iter().map(|c| c.trim());
+        let code_end = |t: &str| t.ends_with([';', '{', '}']);
+        // Un diff ha sia righe tolte sia aggiunte, e almeno una finisce come il codice.
+        let diff = lines().any(|t| t.starts_with("- "))
+            && lines().any(|t| t.starts_with("+ "))
+            && lines().any(|t| (t.starts_with("- ") || t.starts_with("+ ")) && code_end(t));
+        let comment = lines().any(|t| t.starts_with("/*") || t.ends_with("*/"));
+        Self { diff, comment }
+    }
+
+    fn is_list_item(&self, t: &str) -> bool {
+        if t.starts_with("- ") || t.starts_with("+ ") {
+            return !self.diff;
+        }
+        if t.starts_with("* ") {
+            return !self.comment;
+        }
+        let digits = t.bytes().take_while(|b| b.is_ascii_digit()).count();
+        digits > 0 && t[digits..].starts_with(". ")
+    }
+}
+
+/// Citazione Markdown. Un `> ` seguito da un comando o da un'istruzione è un prompt di shell.
+fn is_quote_line(t: &str) -> bool {
+    let Some(rest) = t.strip_prefix("> ") else {
+        return false;
+    };
+    let rest = without_inline_code(rest);
+    !(rest.ends_with([';', '{']) || rest.contains("&&") || rest.contains("||"))
+}
+
+/// La riga con ogni tratto fra backtick sostituito da `_`; un backtick spaiato resta com'è.
+fn without_inline_code(t: &str) -> String {
+    let mut out = String::with_capacity(t.len());
+    let mut rest = t;
+    while let Some(open) = rest.find('`') {
+        out.push_str(&rest[..open]);
+        let ticks = rest[open..].bytes().take_while(|&b| b == b'`').count();
+        let after = &rest[open + ticks..];
+        match closing_ticks(after, ticks) {
+            Some(end) => {
+                out.push('_');
+                rest = &after[end..];
+            }
+            None => {
+                out.push_str(&rest[open..open + ticks]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Fine del primo gruppo di esattamente `ticks` backtick in `s`.
+fn closing_ticks(s: &str, ticks: usize) -> Option<usize> {
+    let mut at = 0;
+    while let Some(pos) = s[at..].find('`') {
+        let start = at + pos;
+        let count = s[start..].bytes().take_while(|&b| b == b'`').count();
+        at = start + count;
+        if count == ticks {
+            return Some(at);
+        }
+    }
+    None
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -626,6 +714,9 @@ fn is_code_line(t: &str) -> bool {
     if t.is_empty() {
         return false;
     }
+    // I simboli citati fra backtick dentro una frase non fanno codice.
+    let t = without_inline_code(t);
+    let t = t.as_str();
     let first = t
         .split(|c: char| c.is_whitespace() || matches!(c, '(' | '{' | ':' | '!'))
         .next()
@@ -918,6 +1009,95 @@ mod tests {
         assert_covers(text, &blocks);
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].origin, Origin::Pasted);
+    }
+
+    fn pasted_kinds(text: &str) -> Vec<BlockKind> {
+        let blocks = segment(text, &[0..text.len()]);
+        assert_covers(text, &blocks);
+        kinds_in(&blocks, Origin::Pasted)
+    }
+
+    #[test]
+    fn pasted_list_with_backticks_and_symbols_is_prose() {
+        let text = "- usa `a::b` e `x -> y`\n- il tipo Foo::Bar resta\n* passa da A -> B\n+ se `if` && `for`\n";
+        assert_eq!(pasted_kinds(text), vec![BlockKind::Prose]);
+    }
+
+    #[test]
+    fn pasted_numbered_list_is_prose() {
+        let text = "1. apri `Cargo::new`\n2. cambia A -> B\n10. controlla x == y\n";
+        assert_eq!(pasted_kinds(text), vec![BlockKind::Prose]);
+    }
+
+    #[test]
+    fn pasted_multiline_list_item_is_prose() {
+        let text = "- la prima voce continua\n  con Foo::bar e poi\n  if serve -> si passa oltre\n  use quello che c'è\n";
+        assert_eq!(pasted_kinds(text), vec![BlockKind::Prose]);
+    }
+
+    #[test]
+    fn pasted_list_after_sentence_is_prose() {
+        let text = "Le regole sono queste:\n- niente `unwrap()` in `a::b`\n- il flusso è A -> B\n";
+        assert_eq!(pasted_kinds(text), vec![BlockKind::Prose]);
+    }
+
+    #[test]
+    fn pasted_list_then_blank_line_and_code_keeps_both_kinds() {
+        let text = "- chiama `run::all`\n- poi A -> B\n\nfn main() {\n    run::all();\n}\n";
+        assert_eq!(pasted_kinds(text), vec![BlockKind::Prose, BlockKind::Code]);
+    }
+
+    #[test]
+    fn pasted_documentation_section_of_claude_md_is_prose() {
+        let text = r"## Documentazione
+
+- [docs/ARCHITETTURA.md](docs/ARCHITETTURA.md) — struttura del progetto, architettura Entity-Boundary-Control, scelte architetturali e tecnologiche, piano, stato, storico decisioni
+- Issue GitHub con label `feature` — feature da fare e fatte (`Show-FeatureTree` in `scripts/features-gh.ps1`)
+- [features/FEATURES.md](features/FEATURES.md), [features/IMPLEMENTED-FEATURES.md](features/IMPLEMENTED-FEATURES.md) — archivio delle feature prima della migrazione su GitHub
+- [docs/kb/](docs/kb/README.md) — knowledge base funzionale: cosa fa l'app per area, come la vede l'utente (aggiornata a ogni feature implementata)
+- [docs/studi/](docs/studi/) — studi e approfondimenti
+- Ambiente di sviluppo: `. .\dev.ps1` (PATH, Zig 0.15.2, `CARGO_TARGET_DIR` fuori da OneDrive, uno per worktree; nei worktree nuovi copia la base `C:\dev\target\_base` e usa 3 job)
+- Prima di avviare agenti in parallelo: `.\scripts\build-base.ps1` (non fa nulla se la base è aggiornata). Non impostare `CARGO_INCREMENTAL`
+- Worktree temporanei di implementazione: `..\spritzer-worktree\<nome>` (fuori dal repo; pulizia con `scripts/cleanup-worktrees.ps1`)
+
+Gli studi e gli approfondimenti vanno in `docs/studi/`.
+";
+        assert_eq!(pasted_kinds(text), vec![BlockKind::Prose]);
+    }
+
+    #[test]
+    fn pasted_rust_function_stays_code() {
+        let text = "pub fn total(items: &[Item]) -> usize {\n    let mut sum = 0;\n    for item in items {\n        sum += item.size;\n    }\n    sum\n}\n";
+        assert_eq!(pasted_kinds(text), vec![BlockKind::Code]);
+    }
+
+    #[test]
+    fn pasted_quote_with_symbols_is_prose() {
+        let text = "> il modulo a::b chiama c -> d\n> e usa `x && y`\n";
+        assert_eq!(pasted_kinds(text), vec![BlockKind::Prose]);
+    }
+
+    #[test]
+    fn ambiguous_markers_in_real_code_stay_code() {
+        for text in [
+            "- let total = 1;\n+ let total = 2;\n",
+            "/**\n * a -> b\n * c::d\n */\n",
+            "> cargo build && cargo test\n> npm ci || exit 1\n",
+        ] {
+            assert_eq!(pasted_kinds(text), vec![BlockKind::Code], "{text}");
+        }
+    }
+
+    #[test]
+    fn indented_statements_under_a_list_item_stay_code() {
+        let text = "- esempio\n    let a = 1;\n    match a {\n    let b = 2;\n";
+        assert_eq!(pasted_kinds(text), vec![BlockKind::Code]);
+    }
+
+    #[test]
+    fn inline_code_is_removed_only_when_closed() {
+        assert_eq!(without_inline_code("usa `a::b` e ``c`d`` qui"), "usa _ e _ qui");
+        assert_eq!(without_inline_code("un ` spaiato a::b"), "un ` spaiato a::b");
     }
 
     #[test]
