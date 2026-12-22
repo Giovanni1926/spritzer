@@ -6,6 +6,9 @@
 
 use std::path::{Path, PathBuf};
 
+/// Nome della finestra del prompt nell'app, uguale in tutte le lingue.
+pub const PROMPT_CLEANER: &str = "Prompt Cleaner (SmallMonk)";
+
 /// Tipo di console.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ConsoleKind {
@@ -66,7 +69,7 @@ impl Console {
     /// Titolo mostrato: «Console REST 1», tranne la finestra del prompt che ha il suo nome.
     pub fn title(&self) -> String {
         if self.kind == ConsoleKind::Prompt {
-            return crate::entity::i18n::tr("Finestra del prompt").to_string();
+            return PROMPT_CLEANER.to_string();
         }
         format!("Console {} {}", self.kind.label(), self.n)
     }
@@ -169,7 +172,7 @@ mod tests {
         assert_eq!(c.suggested_name(), "console-rest-2.http");
         assert_eq!(b.suggested_name(), "console-sql-1.sql");
         assert_eq!(d.suggested_name(), "console-soap-1.http");
-        assert_eq!(e.title(), crate::entity::i18n::tr("Finestra del prompt"));
+        assert_eq!(e.title(), PROMPT_CLEANER);
         assert_eq!(e.suggested_name(), "console-prompt-1.txt");
         assert_eq!(e.kind.label(), "Prompt");
     }

@@ -89,8 +89,6 @@ struct PanesView {
 struct StatusView {
     client_h: f32,
     status: String,
-    /// Proposta all'incolla lungo in un pane agente (#139): al posto del testo di stato.
-    paste: Option<paste_glue::View>,
     update_badge: Option<(Rect, String)>,
     index_badge: Option<index_glue::IndexBadge>,
     queue_view: Option<(Rect, crate::entity::upload::Summary)>,
@@ -238,7 +236,6 @@ impl App {
         let status = StatusView {
             client_h,
             status,
-            paste,
             update_badge: self.update_badge(),
             index_badge: self.index_badge(),
             queue_view: self.upload_rect(),
@@ -306,6 +303,9 @@ impl App {
             // Bordo della colonna di sinistra sotto il mouse o trascinato.
             if let Some(r) = left_edge_hi {
                 d.fill(r.x + 2.0, r.y, 3.0, r.h, hex(t.accent));
+            }
+            if let Some(p) = &paste {
+                paste_glue::draw(d, t, p);
             }
             draw_status_bar(d, t, &status, explorer.dragging());
             titlebar::draw_title_bar(d, t, &title, panes);
@@ -721,11 +721,7 @@ fn draw_status_bar(d: &mut Draw, t: &Theme, v: &StatusView, dragging: Option<(&[
     // Livello `chrome` con il filo `border` sopra, verso l'area dei pane.
     d.fill(0.0, y, 10000.0, STATUS_H, hex(o.chrome));
     d.fill(0.0, y, 10000.0, 1.0, hex(o.border));
-    if let Some(p) = &v.paste {
-        paste_glue::draw(d, t, p, v.client_h);
-    } else {
-        d.ui_text(&v.status, style::STATUS_PAD_X, style::text_top(y, STATUS_H), 10000.0, STATUS_H, hex(t.fg));
-    }
+    d.ui_text(&v.status, style::STATUS_PAD_X, style::text_top(y, STATUS_H), 10000.0, STATUS_H, hex(t.fg));
     update_glue::draw(d, t, &v.update_badge);
     index_glue::draw(d, t, &v.index_badge);
     drop_glue::draw(d, t, &v.queue_view);

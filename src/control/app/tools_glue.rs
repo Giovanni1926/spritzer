@@ -5,7 +5,8 @@
 
 use super::{App, MenuCtx, SETTINGS_PAGE_SQL, TAB_H};
 use crate::boundary::ui::menu::{Menu, MenuItem};
-use crate::entity::console::ConsoleKind;
+use crate::boundary::ui::icons::Icon;
+use crate::entity::console::{ConsoleKind, PROMPT_CLEANER};
 use crate::entity::keymap::Action;
 
 const ID_REST: u32 = 1;
@@ -28,7 +29,7 @@ impl App {
             MenuItem::new(ID_SQL_SHEET, "Console SQL"),
             MenuItem::new(ID_SQL_CONNECTIONS, "Connessioni SQL…"),
             MenuItem::separator(),
-            MenuItem::new(ID_PROMPT, "Finestra del prompt"),
+            MenuItem::new(ID_PROMPT, PROMPT_CLEANER).icon(Icon::Munaciello),
             MenuItem::new(ID_SHORTCUTS, "Scorciatoie").shortcut(&self.keymap.shortcut(Action::ShowShortcuts).unwrap_or_default()),
         ];
         let open = self.explorer.console_list();

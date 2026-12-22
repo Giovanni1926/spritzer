@@ -47,7 +47,7 @@ altro (vedi [sql.md](sql.md#editor-sql)).
 
 ## Riferimenti nel prompt
 
-Nella finestra del prompt i nomi scritti nella richiesta diventano riferimenti del «Dopo»:
+In Prompt Cleaner i nomi scritti nella richiesta diventano riferimenti del «Dopo»:
 
 - I nomi fra backtick, i percorsi (anche con `:riga`), i nomi di simbolo in `snake_case` o
   `CamelCase` e le tabelle del catalogo SQL si cercano nell'indice e nel catalogo; un simbolo con

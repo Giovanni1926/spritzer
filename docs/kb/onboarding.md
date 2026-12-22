@@ -56,8 +56,8 @@ browser di debug il riquadro può restare coperto. Si spengono dalle impostazion
 
 `Ctrl+B ?` o `F1`, oppure Strumenti → Scorciatoie, apre un foglio a tutta finestra con le
 scorciatoie attive divise in Pane, Tab e workspace, Explorer ed editor, Ricerca, Agenti e
-Finestra del prompt. Le righe seguono i tasti configurati in `config.toml` (`[keys]` e prefisso),
-comprese quelle tolte; quelle della finestra del prompt hanno sotto una breve descrizione e, se
+Prompt Cleaner. Le righe seguono i tasti configurati in `config.toml` (`[keys]` e prefisso),
+comprese quelle tolte; quelle di Prompt Cleaner hanno sotto una breve descrizione e, se
 il tasto è già preso da editor o terminale, il conflitto; il
 campo in alto filtra per nome o tasto, `Esc` chiude e rotella, `PgSu`/`PgGiù`, frecce,
 `Home`/`Fine` scorrono. Il foglio ha l'aspetto degli altri pannelli: titolo con un filo sotto,

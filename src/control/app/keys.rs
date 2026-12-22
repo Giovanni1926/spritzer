@@ -803,11 +803,12 @@ impl App {
     }
 
     /// Incolla `text` nel pane con focus, con bracketed paste se il programma lo richiede.
-    /// In un pane agente e con un numero di righe sufficiente, prima propone nella barra di
-    /// stato di aprire il blocco nella finestra del prompt (I-07, #139).
+    /// In un pane agente e con un numero di righe sufficiente, prima propone in un
+    /// popup sul pane di aprire il blocco in Prompt Cleaner (I-07, #139).
     pub(super) fn paste_text(&mut self, text: &str) {
         if self.config.proposes_paste(self.focused().is_some_and(|p| p.app().is_some()), text) {
-            self.paste_proposal = Some(PendingPaste { text: text.to_string() });
+            let pane = self.tabs[self.active].layout.focus;
+            self.paste_proposal = Some(PendingPaste { pane, text: text.to_string() });
             self.invalidate();
             return;
         }
@@ -839,6 +840,11 @@ impl App {
         if self.paste_proposal.is_none() || is_modifier(vk) {
             return false;
         }
+        // Il pane non è più a vista (altra tab, zoom, chiuso): la proposta decade senza incollare.
+        if self.paste_proposal_view().is_none() {
+            self.paste_proposal = None;
+            return false;
+        }
         self.resolve_paste_proposal(Choice::PasteAsIs);
         if vk == crate::entity::keys::VK_ESCAPE {
             self.eat_char();
@@ -851,20 +857,10 @@ impl App {
     pub(super) fn resolve_paste_proposal(&mut self, choice: Choice) {
         let Some(pending) = self.paste_proposal.take() else { return };
         match choice {
-            Choice::PasteAsIs => {
-                let pane = self.tabs[self.active].layout.focus;
-                self.paste_to(pane, &pending.text, false);
-            }
-            Choice::OpenInWindow => self.open_pasted_text_in_prompt_window(pending.text),
+            Choice::PasteAsIs => self.paste_to(pending.pane, &pending.text, false),
+            Choice::OpenInWindow => self.open_prompt_window_with_text(&pending.text, Some(pending.pane)),
         }
         self.invalidate();
-    }
-
-    /// «Apri nella finestra»: `text` va in fondo al «Prima» della finestra del prompt, segnato come
-    /// incollato, con destinazione il pane con il focus (#137, #139).
-    fn open_pasted_text_in_prompt_window(&mut self, text: String) {
-        let pane = self.tabs[self.active].layout.focus;
-        self.open_prompt_window_with_text(&text, Some(pane));
     }
 
     /// Inoltra le note del browser di debug all'agente della shell attiva.

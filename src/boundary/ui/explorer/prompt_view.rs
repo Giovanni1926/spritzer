@@ -142,6 +142,9 @@ pub struct PromptView {
     max_list_scroll: f32,
     layout: Layout,
     hits: Vec<(Hit, Rect)>,
+    /// Zone che spiegano una nota (indice in [`PromptAnalysis::notes`]): parole sottolineate e righe
+    /// dell'elenco, dell'ultimo disegno.
+    note_tips: Vec<(usize, Rect)>,
 }
 
 impl PromptView {
@@ -158,6 +161,7 @@ impl PromptView {
             max_list_scroll: 0.0,
             layout: Layout::default(),
             hits: Vec::new(),
+            note_tips: Vec::new(),
         }
     }
 
@@ -274,9 +278,10 @@ impl PromptView {
         self.hits.iter().position(|(_, r)| r.contains(x, y)).map(|i| i as u32)
     }
 
-    /// Pulsante sotto il punto e testo del tooltip.
-    pub fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, &'static str)> {
-        let (hit, r) = self.hits.iter().rev().find(|(_, r)| r.contains(x, y))?;
+    /// Tooltip (tradotto) sotto il punto: descrizione di un pulsante, oppure titolo e motivo delle
+    /// note sulla parola sottolineata o sulla riga dell'elenco.
+    pub fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, String)> {
+        let Some((hit, r)) = self.hits.iter().rev().find(|(_, r)| r.contains(x, y)) else { return self.note_tip_at(x, y) };
         let text = match hit {
             Hit::Send if self.can_send => "Invia il testo «Dopo» al pane di destinazione",
             Hit::Send => "Nessuna destinazione",
@@ -287,7 +292,21 @@ impl PromptView {
             Hit::Transform(_) => "Annulla",
             Hit::Note(_) => return None,
         };
-        Some((*r, text))
+        Some((*r, tr(text).to_string()))
+    }
+
+    /// Titolo e motivo delle note sotto il punto (più d'una se si sovrappongono).
+    fn note_tip_at(&self, x: f32, y: f32) -> Option<(Rect, String)> {
+        let mut found = self.note_tips.iter().filter(|(_, r)| r.contains(x, y)).peekable();
+        let rect = found.peek()?.1;
+        let mut texts: Vec<String> = Vec::new();
+        for n in found.filter_map(|(i, _)| self.analysis.notes.get(*i)) {
+            let text = [n.title.as_str(), n.message.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+            if !texts.contains(&text) {
+                texts.push(text);
+            }
+        }
+        (!texts.is_empty()).then(|| (rect, texts.join("\n\n")))
     }
 
     /// Rotella: scorre il «Dopo» o l'elenco se il punto è lì; false se è il testo del «Prima».
@@ -320,6 +339,7 @@ impl PromptView {
         let text = editor.buf.text();
         self.sync_text(&text);
         self.hits.clear();
+        self.note_tips.clear();
         let o = tones(t);
         let body = r;
         d.push_clip(body.x, body.y, body.w, body.h);
@@ -371,7 +391,7 @@ impl PromptView {
         d.pop_clip();
     }
 
-    fn draw_note_underlines(&self, d: &mut Draw, t: &Theme, editor: &Editor) {
+    fn draw_note_underlines(&mut self, d: &mut Draw, t: &Theme, editor: &Editor) {
         if self.analysis.notes.is_empty() {
             return;
         }
@@ -386,7 +406,7 @@ impl PromptView {
             return;
         }
         d.push_clip(area.x + g.gutter, area.y, (area.w - g.gutter).max(0.0), area.h);
-        for note in &self.analysis.notes {
+        for (i, note) in self.analysis.notes.iter().enumerate() {
             let (mut rs, mut re) = (note.range.start.min(text.len()), note.range.end.min(text.len()));
             while rs < text.len() && !text.is_char_boundary(rs) {
                 rs += 1;
@@ -414,6 +434,12 @@ impl PromptView {
                 }
                 let uy = (y + g.line_h - 3.0).max(area.y).min((area.y + area.h - 2.0).max(area.y));
                 d.fill(x, uy, w, 2.0, hex(note.severity.color(t)));
+                // Solo la parte a vista risponde al mouse.
+                let (x0, x1) = (x.max(area.x + g.gutter), (x + w).min(area.x + area.w));
+                let (y0, y1) = (y.max(area.y), (y + g.line_h).min(area.y + area.h));
+                if x1 > x0 && y1 > y0 {
+                    self.note_tips.push((i, Rect::new(x0, y0, x1 - x0, y1 - y0)));
+                }
             }
         }
         d.pop_clip();
@@ -449,6 +475,7 @@ impl PromptView {
                 d.push_clip(rr.x + 16.0, y, text_w, ROW_H);
                 d.ui_text(&label, rr.x + 16.0, style::center_y(y, ROW_H, 18.0), text_w + 8.0, 20.0, hex(t.fg));
                 d.pop_clip();
+                self.note_tips.push((i, Rect::new(rr.x, y, text_w + 16.0, ROW_H)));
             }
             y += ROW_H;
         }
@@ -810,6 +837,24 @@ mod tests {
         assert_eq!(pv.click(500.0, 100.0), PromptClick::Handled(Vec::new()));
         pv.set_destination(None, false);
         assert_eq!(pv.click(20.0, 380.0), PromptClick::Handled(Vec::new()));
+    }
+
+    #[test]
+    fn hovering_an_underlined_word_explains_its_notes() {
+        let mut v = PromptView::new();
+        let note = |title: &str, message: &str| PromptNote {
+            range: 0..3,
+            title: title.into(),
+            message: message.into(),
+            severity: NoteSeverity::Warning,
+            action: None,
+        };
+        v.analysis.notes = vec![note("Verbo vago", "Nomina il file."), note("Enfasi", "Scrivi piano.")];
+        let r = Rect::new(10.0, 10.0, 40.0, 18.0);
+        v.note_tips = vec![(0, r), (1, r)];
+        let (at, text) = v.tooltip_at(20.0, 15.0).expect("motivo della nota");
+        assert_eq!((at.x, text.as_str()), (10.0, "Verbo vago\nNomina il file.\n\nEnfasi\nScrivi piano."));
+        assert!(v.tooltip_at(200.0, 15.0).is_none());
     }
 
     #[test]

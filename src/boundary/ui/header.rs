@@ -381,7 +381,7 @@ const MENU: [(MenuCmd, &str, &str); 11] = [
     (MenuCmd::Background, "Invia in background", ""),
     (MenuCmd::ShowDeck, "Mostra i terminali in background", ""),
     (MenuCmd::Close, "Chiudi", "Ctrl+B x"),
-    (MenuCmd::PromptWindow, "Finestra del prompt", ""),
+    (MenuCmd::PromptWindow, crate::entity::console::PROMPT_CLEANER, ""),
 ];
 
 /// Glifo di Segoe Fluent Icons della voce `cmd` del menu contestuale (studio, sezione 6).
@@ -432,7 +432,8 @@ pub fn menu(deck_ok: bool, pane: PaneId, page: &[(PaneId, String)], zoomed: bool
         if matches!(cmd, MenuCmd::Background | MenuCmd::Close) || (*cmd == MenuCmd::PromptWindow && prompt_ok) {
             items.push(MenuItem::separator());
         }
-        let it = MenuItem::new(i as u32 + 1, label).shortcut(shortcut).glyph(cmd_glyph(*cmd));
+        let it = MenuItem::new(i as u32 + 1, label).shortcut(shortcut);
+        let it = if *cmd == MenuCmd::PromptWindow { it.icon(super::icons::Icon::Munaciello) } else { it.glyph(cmd_glyph(*cmd)) };
         items.push(if *cmd == MenuCmd::ShowDeck && !deck_ok { it.disabled() } else { it });
         if *cmd == MenuCmd::Swap {
             let sub = MenuItem::sub("Scambia con…", std::mem::take(&mut swap_items)).glyph(cmd_glyph(*cmd));

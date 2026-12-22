@@ -221,7 +221,7 @@ impl Area {
             Area::Explorer => tr("Explorer ed editor"),
             Area::Search => tr("Ricerca"),
             Area::Agents => tr("Agenti"),
-            Area::Prompt => tr("Finestra del prompt"),
+            Area::Prompt => crate::entity::console::PROMPT_CLEANER,
         }
     }
 }
@@ -289,7 +289,7 @@ pub fn action_label(a: Action) -> String {
         FindInFiles => tr("Cerca nei file").into(),
         OpenToSide => tr("Apri a lato").into(),
         ShowShortcuts => tr("Foglio delle scorciatoie").into(),
-        PromptWindow => tr("Apri la finestra del prompt").into(),
+        PromptWindow => tr("Apri Prompt Cleaner").into(),
         PromptSend => tr("Invia il prompt").into(),
         PromptPasteAndSend => tr("Incolla e invia senza anteprima").into(),
         PromptCopy => tr("Copia il testo del Prima").into(),
@@ -306,7 +306,7 @@ pub fn action_description(a: Action) -> String {
     use Action::*;
     let tr = crate::entity::i18n::tr;
     match a {
-        PromptWindow => tr("Apre la finestra del prompt dalla tab corrente; di default non ha tasti").into(),
+        PromptWindow => tr("Apre Prompt Cleaner dalla tab corrente; di default non ha tasti").into(),
         PromptSend => tr("Invia alla destinazione il testo del Prima").into(),
         PromptPasteAndSend => tr("Incolla il testo del Prima e lo invia senza anteprima").into(),
         PromptCopy => tr("Copia negli appunti il testo del Prima").into(),
@@ -1293,7 +1293,7 @@ mod tests {
         assert!(Action::PromptSend.is_prompt_local());
         assert!(!Action::PromptSend.is_prompt_window());
         assert_eq!(action_area(Action::PromptSend), Area::Prompt);
-        assert_eq!(action_label(Action::PromptWindow), "Apri la finestra del prompt");
+        assert_eq!(action_label(Action::PromptWindow), "Apri Prompt Cleaner");
     }
 
     /// La scorciatoia globale `prompt-window` si configura in `config.toml` come le altre
@@ -1307,7 +1307,7 @@ mod tests {
         let row = k.shortcut_rows().into_iter().find(|r| r.action == Action::PromptWindow).unwrap();
         assert_eq!(row.area, Area::Prompt);
         assert_eq!(row.keys, vec!["Ctrl+Alt+P".to_string()]);
-        assert!(row.description.contains("finestra del prompt"));
+        assert!(row.description.contains("Prompt Cleaner"));
         assert_eq!(row.conflict, None);
 
         // Ctrl+C: già nella keymap (Copia o interrompi) e nel terminale.

@@ -3,7 +3,7 @@
 ## Menu Strumenti
 
 L'icona con la chiave inglese in alto a destra apre: nuova richiesta REST, nuova richiesta SOAP,
-nuovo foglio SQL (con la scelta della connessione), connessioni SQL, finestra del prompt.
+nuovo foglio SQL (con la scelta della connessione), connessioni SQL, Prompt Cleaner.
 
 ## File `.http`
 
@@ -49,7 +49,7 @@ delle richieste `.http` o del foglio SQL.
 - Chiudendo una console modificata: salva come file, scarta, annulla.
 - Restano aperte finché l'app è aperta, non fra un avvio e l'altro.
 
-## Finestra del prompt
+## Prompt Cleaner
 
 Dal menu Strumenti, dal menu dell'intestazione di un pane agente (con quel pane come
 destinazione) e dalla proposta all'incolla lungo. Nessuna scorciatoia.

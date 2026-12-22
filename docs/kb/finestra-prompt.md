@@ -1,15 +1,15 @@
-# Finestra del prompt
+# Prompt Cleaner (SmallMonk)
 
 ## Apertura e destinazione
 
 - Si apre dal menu «Strumenti», dal menu dell'intestazione di un pane agente (destinazione quel
   pane) o dalla proposta che compare quando incolli 20 righe o più in un pane agente
-  («Apri nella finestra» o «Incolla com'è»; la soglia e la proposta si regolano nelle impostazioni,
+  («Apri in Prompt Cleaner» o «Incolla com'è»; la soglia e la proposta si regolano nelle impostazioni,
   vedi [terminali.md](terminali.md)). Da «Strumenti» la destinazione è l'ultimo pane agente con il
   focus nella tab corrente, altrimenti nessuna.
 - Si stacca in una finestra separata («Stacca in una finestra») e si chiude senza inviare tenendo
   il testo, che resta anche come bozza dopo il riavvio.
-- «Apri nella finestra» dopo un incolla lungo aggiunge il testo in fondo al «Prima», segnato come
+- «Apri in Prompt Cleaner» dopo un incolla lungo aggiunge il testo in fondo al «Prima», segnato come
   incollato, senza toccare quello che c'è già.
 - L'intestazione mostra agente, stato, modello, sessione, cartella di lavoro e token di contesto
   della destinazione; un click apre l'elenco dei pane agente della tab per cambiare destinazione e
@@ -56,6 +56,8 @@
   conflitti informativi con i file di istruzioni, file di istruzioni con sezioni pesanti o
   riferimenti rotti, chi usa i simboli cambiati e i test coinvolti, stima del compito dallo storico
   e proposta di dividere richieste indipendenti in workspace su worktree completano le note.
+- Il mouse sopra una parola sottolineata, o sopra la riga della nota nell'elenco, mostra titolo e
+  motivo per intero.
 - Per le regole con correzione meccanica la nota ha «Applica», che sostituisce l'intervallo nel
   «Prima»; `Ctrl+Z` annulla l'ultima applicazione. Le regole senza correzione non mostrano il
   pulsante.
@@ -82,7 +84,7 @@
 
 ## Prompt come file e bozze
 
-- Un file `.prompt.md` nel workspace si apre nella finestra del prompt con «Prima», «Dopo» e note
+- Un file `.prompt.md` nel workspace si apre in Prompt Cleaner con «Prima», «Dopo» e note
   (vedi [editor.md](editor.md)); «Salva» in finestra (`Ctrl+S`) scrive nel file solo il testo
   «Prima», e le modifiche fatte nel file in editor si riflettono nella finestra. Senza file la
   finestra parte vuota; «Dopo» si rigenera all'apertura. Chiudere la finestra senza salvare non

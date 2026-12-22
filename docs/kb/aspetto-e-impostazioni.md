@@ -46,7 +46,7 @@
 - Le impostazioni si salvano in `%APPDATA%\spritzer\config.toml`.
 - Le impostazioni del singolo workspace sono a parte (vedi [workspace.md](workspace.md)); il
   pannello del workspace ha il titolo per esteso, senza lo spazio riservato alle schede.
-- La finestra del prompt ha un pannello impostazioni (ingranaggio) con le soglie e gli
+- Prompt Cleaner ha un pannello impostazioni (ingranaggio) con le soglie e gli
   interruttori della finestra; si chiude con Esc. Le chiavi globali stanno in `config.toml`, quelle
   del singolo workspace in `layout.json`:
   - `prompt_new_session_tokens` (predefinito 100.000): contesto minimo in token perché compaia il
@@ -54,7 +54,7 @@
   - `prompt_cache_timer` (predefinito attivo): mostra quanto manca alla scadenza della cache
     della destinazione;
   - `paste_proposal` (predefinito attivo) e `paste_proposal_lines` (predefinito 20, minimo 1):
-    proposta di aprire nella finestra del prompt un incolla lungo in un pane agente;
+    proposta di aprire in Prompt Cleaner un incolla lungo in un pane agente;
   - `prompt_max_attachments` (predefinito 10, fra 1 e 50): allegati massimi nella finestra;
   - `prompt_spell_check` (predefinito attivo): controllo ortografico nel campo «Prima»;
   - per workspace in `layout.json`: `prompt_lint_disabled` (regole del lint spente),
@@ -280,6 +280,6 @@ Prefisso `Ctrl+B`, stile tmux:
 
 Senza prefisso: `Ctrl+Shift+F` cerca nel terminale, doppio `Shift` cerca file, `Ctrl+Alt+F` cerca
 nei file, `Ctrl+Shift+L` formatta, `Ctrl+W`/`Ctrl+Tab` per le tab dei file, `Ctrl+\` apri a lato.
-La finestra del prompt non ha una scorciatoia globale di default: si sceglie con l'azione
+Prompt Cleaner non ha una scorciatoia globale di default: si sceglie con l'azione
 `prompt-window` (per esempio `"Ctrl+Alt+P" = "prompt-window"`); i conflitti con tasti già presi
 sono segnalati (vedi [finestra-prompt.md](finestra-prompt.md)).

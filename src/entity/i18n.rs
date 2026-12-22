@@ -394,8 +394,7 @@ static EN: &[(&str, &str)] = &[
     ("Tab e workspace", "Tabs and workspaces"),
     ("Explorer ed editor", "Explorer and editor"),
     ("Ricerca", "Search"),
-    ("Finestra del prompt", "Prompt window"),
-    ("Apri la finestra del prompt", "Open the prompt window"),
+    ("Apri Prompt Cleaner", "Open Prompt Cleaner"),
     ("Invia il prompt", "Send the prompt"),
     ("Incolla e invia senza anteprima", "Paste and send without preview"),
     ("Copia il testo del Prima", "Copy the before text"),
@@ -403,7 +402,7 @@ static EN: &[(&str, &str)] = &[
     ("Nota precedente", "Previous note"),
     ("Nota successiva", "Next note"),
     ("Applica la nota corrente", "Apply the current note"),
-    ("Apre la finestra del prompt dalla tab corrente; di default non ha tasti", "Opens the prompt window from the current tab; unbound by default"),
+    ("Apre Prompt Cleaner dalla tab corrente; di default non ha tasti", "Opens Prompt Cleaner from the current tab; unbound by default"),
     ("Invia alla destinazione il testo del Prima", "Sends the before text to the destination"),
     ("Incolla il testo del Prima e lo invia senza anteprima", "Pastes the before text and sends it without preview"),
     ("Copia negli appunti il testo del Prima", "Copies the before text to the clipboard"),
@@ -582,9 +581,10 @@ static EN: &[(&str, &str)] = &[
     ("Chiudi il browser", "Close the browser"),
     ("Chiudi il pannello degli errori", "Close the error panel"),
     // Proposta all'incolla lungo in un pane agente (#139, src/control/app/paste_glue.rs).
-    ("Apri nella finestra", "Open in window"),
-    ("Incolla com'è", "Paste as is"),
-    ("Incolla lungo ({} righe):", "Long paste ({} lines):"),
+    ("Apri in Prompt Cleaner", "Open in Prompt Cleaner"),
+    ("Vuoi ripulirlo prima di mandarlo all'agente?", "Clean it up before sending it to the agent?"),
+    ("Incolla com'è (Esc)", "Paste as is (Esc)"),
+    ("Incolla lungo ({} righe)", "Long paste ({} lines)"),
     // Pannello errori del browser.
     ("Nessun errore di console o di rete catturato.", "No console or network errors captured."),
     ("↑↓ scorri · Esc chiudi · Invio inoltra all'agente", "↑↓ scroll · Esc closes · Enter sends to the agent"),
@@ -2084,16 +2084,13 @@ mod tests {
 
     #[test]
     fn paste_proposal_is_translated_in_english() {
-        assert_eq!(t(Lang::En, "Apri nella finestra"), "Open in window");
-        assert_eq!(t(Lang::En, "Incolla com'è"), "Paste as is");
-        assert_eq!(fill_lang(Lang::En, "Incolla lungo ({} righe):", &["20"]), "Long paste (20 lines):");
-        assert_eq!(t(Lang::It, "Apri nella finestra"), "Apri nella finestra");
+        assert_eq!(t(Lang::En, "Apri in Prompt Cleaner"), "Open in Prompt Cleaner");
+        assert_eq!(t(Lang::En, "Incolla com'è (Esc)"), "Paste as is (Esc)");
+        assert_eq!(fill_lang(Lang::En, "Incolla lungo ({} righe)", &["20"]), "Long paste (20 lines)");
     }
 
     #[test]
     fn prompt_window_is_translated_in_english() {
-        assert_eq!(t(Lang::It, "Finestra del prompt"), "Finestra del prompt");
-        assert_eq!(t(Lang::En, "Finestra del prompt"), "Prompt window");
         assert_eq!(t(Lang::En, "Prima"), "Before");
         assert_eq!(t(Lang::En, "Dopo"), "After");
         assert_eq!(fill_lang(Lang::En, "{} token", &["2,100"]), "2,100 tokens");

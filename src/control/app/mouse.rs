@@ -241,6 +241,7 @@ impl App {
         } else if self.subs.panel.is_open() {
             self.sub_panel_click(x, y);
             self.invalidate();
+        } else if self.settings.is_none() && self.paste_proposal_click(x, y) {
         } else {
             return false;
         }
@@ -275,12 +276,9 @@ impl App {
         }
     }
 
-    /// Indicatori della barra di stato: proposta all'incolla lungo, aggiornamento, indici, coda
+    /// Indicatori della barra di stato: aggiornamento, indici, coda
     /// degli invii.
     fn left_down_badge(&mut self, x: f32, y: f32) -> bool {
-        if self.settings.is_none() && self.paste_proposal_click(x, y) {
-            return true;
-        }
         if self.settings.is_none() && self.update_badge().is_some_and(|(r, _)| r.contains(x, y)) {
             self.update_click();
             return true;
@@ -900,6 +898,9 @@ impl App {
         if let Some(d) = self.divider_drag.clone().or_else(|| self.divider_at(x, y)) {
             return if d.axis == Axis::Vertical { CursorKind::SizeWE } else { CursorKind::SizeNS };
         }
+        if self.settings.is_none() && self.paste_proposal_view().is_some_and(|v| v.rect.contains(x, y)) {
+            return if self.paste_proposal_hit(x, y) { CursorKind::Hand } else { CursorKind::Arrow };
+        }
         // Manina sul link sotto il puntatore.
         if let Some(h) = self.link_hover.as_ref()
             && self.link_cell(x, y).is_some_and(|(id, _)| id == h.pane)
@@ -907,8 +908,7 @@ impl App {
             return CursorKind::Hand;
         }
         if self.settings.is_none()
-            && (self.paste_proposal_hit(x, y)
-                || self.update_badge().is_some_and(|(r, _)| r.contains(x, y))
+            && (self.update_badge().is_some_and(|(r, _)| r.contains(x, y))
                 || self.upload_rect().is_some_and(|(r, s)| (s.finished || x >= r.x + r.w - drop_glue::CLEAR_W) && r.contains(x, y))
                 || self.index_badge_hit(x, y))
         {

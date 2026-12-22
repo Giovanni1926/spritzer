@@ -33,7 +33,7 @@ contenuto l'agente chiede le ultime righe con lo strumento MCP `terminal_tail` d
   collegamento vale per le sessioni di Claude Code avviate da ora. Oltre allo stato dell'agente,
   con gli hook collegati Spritzer ascolta anche le modifiche di file (`Edit`, `Write`) e i comandi
   shell (`Bash`) prima che partano; ricollegare aggiorna gli eventi ascoltati.
-- Quando un prompt parte dalla finestra del prompt, Spritzer registra per quella sessione i
+- Quando un prompt parte da Prompt Cleaner, Spritzer registra per quella sessione i
   controlli dichiarati nel prompt (in `%LOCALAPPDATA%\spritzer\controls\`, un file per sessione):
   la verifica («finché `cargo test` passa») e il perimetro («solo `src/…`»).
   - Allo `Stop` l'agente non si ferma se la verifica non è stata eseguita con uscita 0 dopo
@@ -58,7 +58,7 @@ contenuto l'agente chiede le ultime righe con lo strumento MCP `terminal_tail` d
   l'hook si comporta come prima e non scrive nulla; un file rovinato viene segnalato nel log
   `%LOCALAPPDATA%\spritzer\hook.log`.
 
-## Finestra del prompt: invio sicuro
+## Prompt Cleaner: invio sicuro
 
 - «Invia a ‹agente› ▾» manda il prompt a un agente scelto con il suo stato; un testo su più
   righe arriva come un solo messaggio (passa dal bracketed paste del pane).
@@ -127,7 +127,7 @@ comprimibili. Si aggiorna ogni 5 s quando è aperta.
   cartella di stato di Copilot); rifiutata se la sessione è attiva o aperta in un terminale.
 - Tooltip sul titolo: titolo intero (e originale se rinominata), agente, ultima attività.
 - Rinomina e gruppi si salvano in `%APPDATA%\spritzer\sessions.json`.
-- Nella finestra del prompt, se il prompt porta a file che la sessione di destinazione non ha
+- In Prompt Cleaner, se il prompt porta a file che la sessione di destinazione non ha
   letto né modificato e il contesto supera `prompt_new_session_tokens` token in `config.toml`
   (100.000 di default), una nota dice che conviene una sessione nuova e indica il comando
   dell'agente (`/clear` in Claude Code, `/new` in Codex, opencode e GitHub Copilot CLI). Spritzer
@@ -155,7 +155,7 @@ sandbox.
 - I segreti si salvano in `config.toml` cifrati con DPAPI; se non si decifrano (altro utente o
   altra macchina) restano in elenco disattivati e segnalati.
 - Il valore esatto di ogni variabile segreta attiva (anche debole o breve) si oscura sempre con il
-  nome al posto del valore (es. `‹DB_PASSWORD›`) nel testo analizzato dalla finestra del prompt; il
+  nome al posto del valore (es. `‹DB_PASSWORD›`) nel testo analizzato da Prompt Cleaner; il
   valore resta solo in memoria durante l'analisi e non viene mai scritto in file o elenchi.
 - Su Windows l'ambiente di un processo avviato non si cambia: un agente partito con variabili
   diverse è «da riavviare». Il riavvio lo riapre nello stesso pane riprendendo la sua sessione

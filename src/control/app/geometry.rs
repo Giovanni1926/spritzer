@@ -143,6 +143,9 @@ impl App {
                 cuts.push((l.rect(self.client_dip()), modal));
             }
             self.finders_cutouts(&mut cuts);
+            if let Some(p) = self.paste_proposal_view() {
+                cuts.push((p.rect, popup));
+            }
             if let Some(p) = &self.ws_picker {
                 cuts.push((p.rect(), popup));
             }

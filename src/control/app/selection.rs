@@ -233,7 +233,18 @@ impl App {
     /// Tasto destro sul testo di un pane: inoltra al programma se c'è mouse reporting,
     /// altrimenti copia se c'è una selezione, altrimenti incolla. Altrove (intestazione
     /// compresa) non fa niente e lascia fare al menu contestuale.
+    /// Un testo lungo da incollare in un pane agente passa comunque dalla proposta di Prompt
+    /// Cleaner, anche se l'agente cattura il mouse (#139).
     pub(super) fn right_button(&mut self, x: f32, y: f32) -> bool {
+        if let Some(id) = self.mouse_forward_target(x, y)
+            && self.panes.get(&id).is_some_and(|p| p.app().is_some())
+            && let Some(text) = clipboard::get_text()
+            && self.config.proposes_paste(true, &text)
+        {
+            self.set_focus(id);
+            self.paste_text(&text);
+            return true;
+        }
         if self.forward_button(x, y, 2, true) {
             return true;
         }

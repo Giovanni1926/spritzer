@@ -204,6 +204,7 @@ fn path_info(p: &Path, icon: TabIcon) -> TabInfo {
 
 fn editor_info(e: &Editor) -> TabInfo {
     let (title, icon) = match e.console {
+        Some(c) if c.kind == crate::entity::console::ConsoleKind::Prompt => (c.title(), TabIcon::Cleaner),
         Some(c) => (c.title(), TabIcon::Console),
         None => {
             let icon = if e.is_prompt() {
@@ -2570,7 +2571,7 @@ impl Explorer {
             return match h {
                 StripHit::Tab(i) => {
                     let k = self.tabs.items().get(i)?;
-                    let text = if infos[i].icon == TabIcon::Console {
+                    let text = if matches!(infos[i].icon, TabIcon::Console | TabIcon::Cleaner) {
                         crate::entity::i18n::fill("{} · momentanea, nessun file", &[&infos[i].title])
                     } else if k.diff {
                         crate::entity::i18n::fill("Diff di {}", &[&k.path.display().to_string()])
@@ -2592,7 +2593,7 @@ impl Explorer {
         if let Some(r) = self.editor_rect().filter(|r| r.contains(x, y)) {
             if let Some(e) = &self.editor {
                 if let Some((rect, text)) = e.prompt.as_deref().and_then(|p| p.tooltip_at(x, y)) {
-                    return Some((rect, tr(text).into()));
+                    return Some((rect, text.into()));
                 }
                 if let Some((rect, text)) = e.sql.as_deref().and_then(|p| p.tooltip_at(x, y)) {
                     return Some((rect, tr(text).into()));
@@ -4368,7 +4369,7 @@ mod tests {
         ex.tree.set_root(&dir);
         ex.open_console(ConsoleKind::Prompt);
         let c = ex.find_console_kind(ConsoleKind::Prompt).expect("console del prompt");
-        assert_eq!(c.title(), crate::entity::i18n::tr("Finestra del prompt"));
+        assert_eq!(c.title(), crate::entity::console::PROMPT_CLEANER);
         assert!(ex.can_detach());
         let e = ex.editor.as_mut().unwrap();
         assert!(e.is_prompt_console() && e.prompt.is_some());
