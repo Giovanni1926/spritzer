@@ -35,8 +35,8 @@ use super::prompt_vars_glue::{self, PromptValues, PromptVarsState};
 use super::{App, MenuCtx};
 use crate::boundary::system::{index, usage};
 use crate::boundary::ui::explorer::{
-    clipboard_set, FIXED_TRANSFORM, LintRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform,
-    StatsAction, StatsShown,
+    clipboard_set, FIXED_TRANSFORM, HeaderAction, LintRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote, PromptOut,
+    PromptTransform, StatsAction, StatsShown,
 };
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::console::{Console, ConsoleKind};
@@ -369,6 +369,15 @@ impl App {
         true
     }
 
+    /// Apre il menu «⋯» dell'intestazione del «Prima» con le azioni che non stanno come pulsanti.
+    fn open_prompt_header_menu(&mut self, actions: Vec<HeaderAction>, x: f32, y: f32) {
+        let items: Vec<MenuItem> = actions.into_iter().map(|a| MenuItem::new(a.menu_id(), a.label())).collect();
+        if items.is_empty() {
+            return;
+        }
+        self.open_menu(Menu { items }, MenuCtx::PromptActions, x, y);
+    }
+
     /// Apre il menu delle destinazioni (pane agente della tab con il loro stato), dalla barra e
     /// dalla freccia accanto a «Invia».
     fn open_prompt_destination_menu(&mut self, x: f32, y: f32) {
@@ -454,6 +463,7 @@ impl App {
                 PromptOut::Multi(action) => self.prompt_multi_action(action),
                 PromptOut::Compare(action) => self.prompt_compare_action(action),
                 PromptOut::Microplan(action) => self.prompt_microplan_action(action),
+                PromptOut::HeaderMenu(actions, x, y) => self.open_prompt_header_menu(actions, x, y),
                 PromptOut::Stats(action) => self.prompt_stats_action(action),
                 PromptOut::Settings(op) => self.prompt_settings_op(op),
             }

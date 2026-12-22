@@ -40,6 +40,10 @@ const ROW_H: f32 = 28.0;
 const BTN_H: f32 = 26.0;
 const LIST_TOOLBAR_H: f32 = 30.0;
 const DIVIDER_W: f32 = 1.0;
+/// Spaziatura fra i pulsanti dell'intestazione del «Prima» e fra un pulsante e il menu «⋯».
+const HEADER_GAP: f32 = 6.0;
+/// Larghezza del pulsante «⋯» che raccoglie le azioni dell'intestazione senza posto.
+const HEADER_MENU_W: f32 = 28.0;
 /// Id di una trasformazione che non si annulla (segreti noti): la riga non ha pulsante.
 pub const FIXED_TRANSFORM: usize = usize::MAX;
 
@@ -175,6 +179,63 @@ pub struct LintRef {
     pub rule: RuleId,
 }
 
+/// Azione dell'intestazione del «Prima» (pulsanti diretti e menu «⋯» quando lo spazio manca).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderAction {
+    /// «Dividi in passi»: apre il piano a micro-prompt (#187).
+    SplitSteps,
+    /// «Libreria»: apre o chiude il pannello dei prompt salvati.
+    Library,
+    /// «Statistiche»: apre o chiude la scheda dello storico.
+    Stats,
+}
+
+impl HeaderAction {
+    /// Ordine del menu «⋯» (e delle voci quando un'azione non sta come pulsante).
+    pub const ALL: [HeaderAction; 3] = [HeaderAction::SplitSteps, HeaderAction::Library, HeaderAction::Stats];
+    /// Ordine di priorità con cui restano come pulsanti quando lo spazio manca: prima
+    /// «Dividi in passi», che deve essere sempre raggiungibile.
+    const PRIORITY: [HeaderAction; 3] = [HeaderAction::SplitSteps, HeaderAction::Library, HeaderAction::Stats];
+    /// Ordine visivo sinistra → destra quando ci stanno tutti.
+    const VISUAL: [HeaderAction; 3] = [HeaderAction::SplitSteps, HeaderAction::Stats, HeaderAction::Library];
+
+    /// Chiave di traduzione dell'etichetta del pulsante e della voce di menu.
+    pub fn label(self) -> &'static str {
+        match self {
+            HeaderAction::SplitSteps => "Dividi in passi",
+            HeaderAction::Library => "Libreria",
+            HeaderAction::Stats => "Statistiche",
+        }
+    }
+
+    /// Id della voce nel menu «⋯».
+    pub fn menu_id(self) -> u32 {
+        match self {
+            HeaderAction::SplitSteps => 1,
+            HeaderAction::Library => 2,
+            HeaderAction::Stats => 3,
+        }
+    }
+
+    /// Azione corrispondente a un id del menu «⋯».
+    pub fn from_menu_id(id: u32) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.menu_id() == id)
+    }
+}
+
+/// Risultato del calcolo dell'intestazione del «Prima», senza dipendere dal disegno.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct HeaderActionLayout {
+    /// Pulsanti visibili con il loro rettangolo, in ordine visivo.
+    buttons: Vec<(HeaderAction, Rect)>,
+    /// Pulsante «⋯» quando qualche azione non sta come pulsante.
+    menu: Option<Rect>,
+    /// Azioni da mostrare nel menu «⋯» (quelle non visibili come pulsanti).
+    hidden: Vec<HeaderAction>,
+    /// Posizione del peso in token, se l'intestazione ha spazio per mostrarlo.
+    weight_x: Option<f32>,
+}
+
 /// Azione chiesta dalla vista al control.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PromptOut {
@@ -222,6 +283,9 @@ pub enum PromptOut {
     Compare(CompareAction),
     /// Piano a micro-prompt (`prompt_microplan.rs`, #187).
     Microplan(MicroAction),
+    /// Menu «⋯» dell'intestazione del «Prima»: azioni che non stanno come pulsanti e
+    /// angolo di apertura in DIP.
+    HeaderMenu(Vec<HeaderAction>, f32, f32),
     /// Scheda «Statistiche» (#193).
     Stats(StatsAction),
     /// Pannello impostazioni della finestra (#191).
@@ -276,6 +340,8 @@ enum Hit {
     AttachNotes,
     Library(LibHit),
     SplitSteps,
+    /// Menu «⋯» con le azioni dell'intestazione che non stanno come pulsanti.
+    HeaderMenu,
     Stats(StatsHit),
     Settings,
 }
@@ -336,6 +402,8 @@ pub struct PromptView {
     pub(super) library: LibraryView,
     /// Pannello «Piano a passi» al posto del «Dopo» (#187).
     pub(super) microplan: MicroPlanView,
+    /// Azioni dell'intestazione finite nel menu «⋯» nell'ultimo disegno.
+    header_hidden: Vec<HeaderAction>,
     /// Scheda «Statistiche» al posto del «Dopo» (#193).
     pub(super) stats: StatsPanel,
     /// Pannello impostazioni della finestra (#191).
@@ -374,6 +442,7 @@ impl PromptView {
             note_cursor: None,
             library: LibraryView::default(),
             microplan: MicroPlanView::default(),
+            header_hidden: Vec::new(),
             stats: StatsPanel::default(),
             settings: PromptSettingsView::default(),
             body: Rect::default(),
@@ -521,6 +590,28 @@ impl PromptView {
         (rows as f32 * ROW_H - (h - 8.0)).max(0.0)
     }
 
+    /// Esegue l'azione di un pulsante dell'intestazione del «Prima» (anche scelta dal menu «⋯»).
+    pub(super) fn header_action(&mut self, action: HeaderAction) -> Vec<PromptOut> {
+        let mut outs = Vec::new();
+        match action {
+            HeaderAction::SplitSteps => outs.push(PromptOut::Microplan(MicroAction::Split)),
+            HeaderAction::Library => {
+                if !self.library.is_open() && self.stats.is_open() {
+                    self.stats.set(None);
+                    outs.push(PromptOut::Stats(StatsAction::Close));
+                }
+                outs.extend(self.library.hit(LibHit::Toggle));
+            }
+            HeaderAction::Stats => {
+                if !self.stats.is_open() && self.library.is_open() {
+                    self.library.close();
+                }
+                outs.extend(self.stats.hit(StatsHit::Toggle));
+            }
+        }
+        outs
+    }
+
     /// Rettangolo del click `x`, `y` (DIP): pulsanti e superfici della vista.
     pub fn click(&mut self, x: f32, y: f32) -> PromptClick {
         if self.settings.is_open() {
@@ -575,19 +666,21 @@ impl PromptView {
                 Hit::Attachment(i) => outs.push(PromptOut::RemoveAttachment(i)),
                 Hit::AttachNotes => outs.push(PromptOut::DismissAttachNotes),
                 Hit::Library(h) => {
-                    if h == LibHit::Toggle && !self.library.is_open() && self.stats.is_open() {
-                        self.stats.set(None);
-                        outs.push(PromptOut::Stats(StatsAction::Close));
+                    if h == LibHit::Toggle {
+                        outs.extend(self.header_action(HeaderAction::Library));
+                    } else {
+                        outs.extend(self.library.hit(h));
                     }
-                    outs.extend(self.library.hit(h));
                 }
                 Hit::Stats(h) => {
-                    if matches!(h, StatsHit::Toggle) && !self.stats.is_open() && self.library.is_open() {
-                        self.library.close();
+                    if matches!(h, StatsHit::Toggle) {
+                        outs.extend(self.header_action(HeaderAction::Stats));
+                    } else {
+                        outs.extend(self.stats.hit(h));
                     }
-                    outs.extend(self.stats.hit(h));
                 }
-                Hit::SplitSteps => outs.push(PromptOut::Microplan(MicroAction::Split)),
+                Hit::SplitSteps => outs.extend(self.header_action(HeaderAction::SplitSteps)),
+                Hit::HeaderMenu => outs.push(PromptOut::HeaderMenu(self.header_hidden.clone(), r.x, r.y + r.h)),
                 Hit::Settings => {
                     self.open_settings(self.body);
                     outs.push(PromptOut::Settings(SettingsOp::Open));
@@ -683,6 +776,7 @@ impl PromptView {
             Hit::InsertChecklist => "Aggiunge al testo i punti non spuntati",
             Hit::Library(LibHit::Toggle) => "Salva e riusa i prompt di questo workspace",
             Hit::SplitSteps => "Trasforma l'elenco numerato del «Dopo» in una sequenza di micro-prompt",
+            Hit::HeaderMenu => "Altre azioni del prompt",
             Hit::Stats(StatsHit::Toggle) => "Statistiche dei prompt scritti a mano",
             Hit::Settings => "Impostazioni della finestra del prompt",
             Hit::Note(_) | Hit::NoteSecondary(_) | Hit::Library(_) | Hit::Stats(_) => return None,
@@ -820,42 +914,54 @@ impl PromptView {
         let right_body = if library_open || compare_open || microplan_open || stats_open { Rect::default() } else { right_body };
         let gear_w = 28.0;
         let gear_reserve = if top_h >= TOP_H && left.w > 140.0 { gear_w } else { 0.0 };
-        draw_section_header(d, t, left.x, content.y, left.w, top_h, &before, self.analysis.tokens_before, gear_reserve);
         let used = d.r.ui_text_width(&before) + PAD + 16.0;
         let weight = fill("{} token", &[&format_count(self.analysis.tokens_before, lang())]);
-        let mut right_edge = left.x + left.w - PAD - gear_reserve - d.r.ui_text_width(&weight) - 12.0;
+        let weight_w = d.r.ui_text_width(&weight);
+        let header_rect = Rect::new(left.x, content.y, left.w, top_h);
+        let header = if microplan_open {
+            HeaderActionLayout {
+                weight_x: (weight_w + 16.0 + gear_reserve < left.w)
+                    .then_some(left.x + left.w - PAD - gear_reserve - weight_w),
+                ..Default::default()
+            }
+        } else {
+            header_actions_layout(header_rect, d.r.ui_text_width(&before), weight_w, gear_reserve, |a| {
+                d.r.ui_text_width(tr(a.label())) + 20.0
+            })
+        };
+        let title_w = (header_rect.x + used.min(left.w) - left.x - PAD)
+            .max(0.0)
+            .min((left.w - 2.0 * PAD - gear_reserve).max(0.0));
+        draw_section_header(d, t, left.x, content.y, left.w, top_h, &before, title_w);
+        if let Some(wx) = header.weight_x {
+            draw_section_weight(d, t, wx, content.y, top_h, &weight);
+        }
         if !microplan_open {
-            let label = tr("Libreria");
-            let bw = d.r.ui_text_width(label) + 20.0;
-            let bx = right_edge - bw;
-            let lib_fits = bx >= left.x + used.min(left.w) && top_h >= TOP_H;
-            if lib_fits {
-                let br = Rect::new(bx, content.y + 2.0, bw, top_h - 5.0);
+            for (action, br) in &header.buttons {
+                let label = tr(action.label());
                 let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
-                widgets::draw_button(d, t, br, label, Style::Normal, true, hov, library_open);
-                self.hits.push((Hit::Library(LibHit::Toggle), br));
-                right_edge = bx - 8.0;
+                let active = match action {
+                    HeaderAction::Library => library_open,
+                    HeaderAction::Stats => stats_open,
+                    HeaderAction::SplitSteps => false,
+                };
+                widgets::draw_button(d, t, *br, label, Style::Normal, true, hov, active);
+                self.hits.push((
+                    match action {
+                        HeaderAction::SplitSteps => Hit::SplitSteps,
+                        HeaderAction::Library => Hit::Library(LibHit::Toggle),
+                        HeaderAction::Stats => Hit::Stats(StatsHit::Toggle),
+                    },
+                    *br,
+                ));
             }
-            let slabel = tr("Statistiche");
-            let sw = d.r.ui_text_width(slabel) + 20.0;
-            let sx = right_edge - sw;
-            if lib_fits && sx >= left.x + used.min(left.w) && top_h >= TOP_H {
-                let br = Rect::new(sx, content.y + 2.0, sw, top_h - 5.0);
-                let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
-                widgets::draw_button(d, t, br, slabel, Style::Normal, true, hov, stats_open);
-                self.hits.push((Hit::Stats(StatsHit::Toggle), br));
-                right_edge = sx - 6.0;
-            }
-            let label = tr("Dividi in passi");
-            let bw = d.r.ui_text_width(label) + 20.0;
-            let bx = right_edge - bw;
-            if bx >= left.x + used.min(left.w) && top_h >= TOP_H {
-                let br = Rect::new(bx, content.y + 2.0, bw, top_h - 5.0);
-                let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
-                widgets::draw_button(d, t, br, label, Style::Normal, true, hov, false);
-                self.hits.push((Hit::SplitSteps, br));
+            if let Some(mr) = header.menu {
+                let hov = hover.is_some_and(|(x, y)| mr.contains(x, y));
+                widgets::icon_button(d, t, mr, glyph::MORE, Size::Header, Zone::Chrome, hov, hex(if hov { t.fg } else { t.muted }));
+                self.hits.push((Hit::HeaderMenu, mr));
             }
         }
+        self.header_hidden = header.hidden;
         if gear_reserve > 0.0 {
             let gr = Rect::new(left.x + left.w - PAD - 24.0, content.y + 2.0, 24.0, top_h - 5.0);
             let hov = hover.is_some_and(|(x, y)| gr.contains(x, y));
@@ -863,7 +969,12 @@ impl PromptView {
             self.hits.push((Hit::Settings, gr));
         }
         if !library_open && !compare_open && !microplan_open && !stats_open {
-            draw_section_header(d, t, right.x, content.y, right.w, top_h, tr("Dopo"), self.analysis.tokens_after, 0.0);
+            draw_section_header(d, t, right.x, content.y, right.w, top_h, tr("Dopo"), (right.w - 2.0 * PAD).max(0.0));
+            let after_weight = fill("{} token", &[&format_count(self.analysis.tokens_after, lang())]);
+            let ww = d.r.ui_text_width(&after_weight);
+            if ww + 16.0 < right.w {
+                draw_section_weight(d, t, right.x + right.w - PAD - ww, content.y, top_h, &after_weight);
+            }
         }
         if let Some((text, expired)) = self.cache.as_ref().filter(|_| !library_open && !compare_open && !microplan_open && !stats_open) {
             // Fra il titolo e il peso, tagliata se non c'è posto.
@@ -1204,7 +1315,7 @@ fn draw_check_box(d: &mut Draw, t: &Theme, r: Rect, checked: bool, hover: bool) 
     }
 }
 
-fn draw_section_header(d: &mut Draw, t: &Theme, x: f32, y: f32, w: f32, h: f32, label: &str, tokens: u64, reserve_right: f32) {
+fn draw_section_header(d: &mut Draw, t: &Theme, x: f32, y: f32, w: f32, h: f32, label: &str, title_w: f32) {
     let o = tones(t);
     if w <= 0.0 || h <= 0.0 {
         return;
@@ -1212,15 +1323,86 @@ fn draw_section_header(d: &mut Draw, t: &Theme, x: f32, y: f32, w: f32, h: f32, 
     d.fill(x, y, w, h, hex(o.chrome));
     d.fill(x, y + h - 1.0, w, 1.0, hex(o.border));
     let ty = style::center_y(y, h, 18.0);
-    d.ui_text_sized(label, x + PAD, ty, (w - 2.0 * PAD - reserve_right).max(0.0), 20.0, hex(t.fg), style::FONT_SMALL, true);
-    let weight = fill("{} token", &[&format_count(tokens, lang())]);
-    let ww = d.r.ui_text_width(&weight);
-    if ww + 16.0 + reserve_right < w {
-        d.ui_text_sized(&weight, x + w - reserve_right - PAD - ww, ty, ww + 4.0, 20.0, hex(t.muted), style::FONT_SMALL, false);
-    }
+    d.ui_text_sized(label, x + PAD, ty, title_w.max(0.0), 20.0, hex(t.fg), style::FONT_SMALL, true);
+}
+
+fn draw_section_weight(d: &mut Draw, t: &Theme, x: f32, y: f32, h: f32, text: &str) {
+    let w = d.r.ui_text_width(text) + 4.0;
+    let ty = style::center_y(y, h, 18.0);
+    d.ui_text_sized(text, x, ty, w, 20.0, hex(t.muted), style::FONT_SMALL, false);
 }
 
 // ---------- logica pura (con test) ----------
+
+/// Disposizione dei pulsanti dell'intestazione del «Prima» in `r`: tutte le azioni come pulsanti
+/// se ci stanno; altrimenti un menu «⋯» con le azioni che non stanno, dando priorità a «Dividi in
+/// passi». Se il peso in token impedisce anche il solo menu, l'intestazione cede il peso.
+fn header_actions_layout(
+    r: Rect,
+    title_w: f32,
+    weight_w: f32,
+    gear_reserve: f32,
+    width_of: impl Fn(HeaderAction) -> f32,
+) -> HeaderActionLayout {
+    let used = title_w + PAD + 16.0;
+    let min_x = r.x + used.min(r.w);
+    let edge = r.x + r.w - PAD - gear_reserve;
+    let weight_x = (weight_w + 16.0 + gear_reserve < r.w).then_some(edge - weight_w);
+    let mut out = HeaderActionLayout { weight_x, ..Default::default() };
+    if r.h < TOP_H || edge <= min_x {
+        return out;
+    }
+    let widths: Vec<(HeaderAction, f32)> = HeaderAction::VISUAL.into_iter().map(|a| (a, width_of(a))).collect();
+    let width = |a: HeaderAction| widths.iter().find(|(x, _)| *x == a).map_or(0.0, |(_, w)| *w);
+    let btn_h = (r.h - 5.0).max(0.0);
+    let on = |x: f32, w: f32| Rect::new(x, r.y + 2.0, w, btn_h);
+    let total_all: f32 = widths.iter().map(|(_, w)| *w).sum::<f32>() + HEADER_GAP * (widths.len().saturating_sub(1) as f32);
+    for keep_weight in [true, false] {
+        if keep_weight && weight_x.is_none() {
+            continue;
+        }
+        let buttons_end = if keep_weight { edge - weight_w - 12.0 } else { edge };
+        if total_all <= buttons_end - min_x {
+            let mut x = buttons_end - total_all;
+            for &(a, w) in &widths {
+                out.buttons.push((a, on(x, w)));
+                x += w + HEADER_GAP;
+            }
+            out.menu = None;
+            out.hidden.clear();
+            out.weight_x = if keep_weight { weight_x } else { None };
+            return out;
+        }
+        let menu_x = buttons_end - HEADER_MENU_W;
+        if menu_x < min_x {
+            continue;
+        }
+        let direct_end = menu_x - HEADER_GAP;
+        let avail = direct_end - min_x;
+        let mut chosen: Vec<HeaderAction> = Vec::new();
+        let mut total = 0.0;
+        for a in HeaderAction::PRIORITY {
+            let w = width(a);
+            let extra = if chosen.is_empty() { w } else { HEADER_GAP + w };
+            if total + extra <= avail {
+                chosen.push(a);
+                total += extra;
+            }
+        }
+        let mut x = direct_end - total;
+        for &(a, w) in &widths {
+            if chosen.contains(&a) {
+                out.buttons.push((a, on(x, w)));
+                x += w + HEADER_GAP;
+            }
+        }
+        out.menu = Some(on(menu_x, HEADER_MENU_W));
+        out.hidden = HeaderAction::ALL.into_iter().filter(|a| !chosen.contains(a)).collect();
+        out.weight_x = if keep_weight { weight_x } else { None };
+        return out;
+    }
+    out
+}
 
 /// Righe che compongono l'elenco completo delle note e delle trasformazioni.
 pub(crate) fn row_count(notes: usize, transforms: usize) -> usize {
@@ -1648,6 +1830,115 @@ mod tests {
         assert_eq!(pv.click(5.0, 5.0), PromptClick::Handled(vec![PromptOut::ToggleNoteCheck(2)]));
         assert_eq!(pv.click(35.0, 5.0), PromptClick::Handled(vec![PromptOut::InsertChecklist]));
         assert!(pv.tooltip_at(5.0, 5.0).is_some());
+    }
+
+    /// Larghezze finte dei pulsanti dell'intestazione: «Dividi in passi» è il più largo.
+    fn header_action_width(a: HeaderAction) -> f32 {
+        match a {
+            HeaderAction::SplitSteps => 110.0,
+            HeaderAction::Stats => 90.0,
+            HeaderAction::Library => 70.0,
+        }
+    }
+
+    fn header_layout_at(width: f32) -> HeaderActionLayout {
+        header_actions_layout(Rect::new(0.0, 0.0, width, TOP_H), 31.0, 60.0, 28.0, header_action_width)
+    }
+
+    /// Rettangoli che il disegno registrerebbe per l'intestazione, senza un `Draw`.
+    fn install_header_hits(v: &mut PromptView, layout: &HeaderActionLayout) {
+        for (action, r) in &layout.buttons {
+            let hit = match action {
+                HeaderAction::SplitSteps => Hit::SplitSteps,
+                HeaderAction::Library => Hit::Library(LibHit::Toggle),
+                HeaderAction::Stats => Hit::Stats(StatsHit::Toggle),
+            };
+            v.hits.push((hit, *r));
+        }
+        if let Some(r) = layout.menu {
+            v.hits.push((Hit::HeaderMenu, r));
+        }
+        v.header_hidden = layout.hidden.clone();
+    }
+
+    fn center(r: Rect) -> (f32, f32) {
+        (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    }
+
+    #[test]
+    fn wide_header_shows_all_actions_without_menu() {
+        let layout = header_layout_at(460.0);
+        assert!(layout.menu.is_none());
+        assert!(layout.hidden.is_empty());
+        let order: Vec<HeaderAction> = layout.buttons.iter().map(|(a, _)| *a).collect();
+        assert_eq!(order, HeaderAction::VISUAL.to_vec());
+        // I pulsanti non si sovrappongono e stanno prima del peso.
+        let xs: Vec<Rect> = layout.buttons.iter().map(|(_, r)| *r).collect();
+        assert!(xs.windows(2).all(|w| w[0].x + w[0].w <= w[1].x));
+        let weight_x = layout.weight_x.expect("peso visibile");
+        assert!(xs.last().unwrap().x + xs.last().unwrap().w < weight_x);
+        let mut v = PromptView::new();
+        install_header_hits(&mut v, &layout);
+        let split = xs[0];
+        assert_eq!(v.click(center(split).0, center(split).1), PromptClick::Handled(vec![PromptOut::Microplan(MicroAction::Split)]));
+    }
+
+    #[test]
+    fn normal_header_keeps_split_steps_and_puts_overflow_in_menu() {
+        // Larghezza normale del pannello (es. finestra 1456 px): non ci stanno tutte le azioni.
+        let layout = header_layout_at(410.0);
+        let split = layout.buttons.iter().find(|(a, _)| *a == HeaderAction::SplitSteps).map(|(_, r)| *r).expect("Dividi in passi visibile");
+        assert!(layout.menu.is_some());
+        assert!(layout.hidden.contains(&HeaderAction::Stats));
+        assert!(!layout.hidden.contains(&HeaderAction::SplitSteps));
+        let mut v = PromptView::new();
+        install_header_hits(&mut v, &layout);
+        let (x, y) = center(split);
+        assert_eq!(v.click(x, y), PromptClick::Handled(vec![PromptOut::Microplan(MicroAction::Split)]));
+        let menu = layout.menu.unwrap();
+        let (mx, my) = center(menu);
+        let PromptClick::Handled(outs) = v.click(mx, my) else { panic!("click sul menu") };
+        assert_eq!(outs, vec![PromptOut::HeaderMenu(layout.hidden.clone(), menu.x, menu.y + menu.h)]);
+    }
+
+    #[test]
+    fn narrow_header_keeps_split_steps_reachable_from_menu() {
+        let layout = header_layout_at(250.0);
+        assert!(layout.buttons.is_empty());
+        let menu = layout.menu.expect("menu «⋯» visibile");
+        assert!(layout.hidden.contains(&HeaderAction::SplitSteps));
+        let mut v = PromptView::new();
+        install_header_hits(&mut v, &layout);
+        let (x, y) = center(menu);
+        let PromptClick::Handled(outs) = v.click(x, y) else { panic!("click sul menu") };
+        assert_eq!(outs, vec![PromptOut::HeaderMenu(layout.hidden.clone(), menu.x, menu.y + menu.h)]);
+        assert!(matches!(outs.first(), Some(PromptOut::HeaderMenu(actions, ..)) if actions.contains(&HeaderAction::SplitSteps)));
+    }
+
+    #[test]
+    fn very_narrow_header_gives_up_the_weight_to_keep_the_menu() {
+        // Senza cedere il peso in token il solo menu non starebbe fra titolo, peso e ingranaggio.
+        let layout = header_layout_at(180.0);
+        assert!(layout.weight_x.is_none());
+        let menu = layout.menu.expect("menu «⋯» visibile");
+        assert!(layout.hidden.contains(&HeaderAction::SplitSteps));
+        let mut v = PromptView::new();
+        install_header_hits(&mut v, &layout);
+        let (x, y) = center(menu);
+        let PromptClick::Handled(outs) = v.click(x, y) else { panic!("click sul menu") };
+        assert!(matches!(outs.first(), Some(PromptOut::HeaderMenu(actions, ..)) if actions.contains(&HeaderAction::SplitSteps)));
+    }
+
+    #[test]
+    fn header_actions_keep_menu_ids_and_map_to_panel_actions() {
+        for a in HeaderAction::ALL {
+            assert_eq!(HeaderAction::from_menu_id(a.menu_id()), Some(a));
+        }
+        assert_eq!(HeaderAction::from_menu_id(999), None);
+        let mut v = PromptView::new();
+        assert_eq!(v.header_action(HeaderAction::SplitSteps), vec![PromptOut::Microplan(MicroAction::Split)]);
+        assert_eq!(v.header_action(HeaderAction::Library), vec![PromptOut::Library(LibraryOp::Open)]);
+        assert_eq!(v.header_action(HeaderAction::Stats), vec![PromptOut::Stats(StatsAction::Open)]);
     }
 
     #[test]
