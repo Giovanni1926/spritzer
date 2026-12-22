@@ -21,14 +21,12 @@ use super::prompt_vars_glue::{self, PromptValues, PromptVarsState};
 use super::{App, MenuCtx};
 use crate::boundary::system::{index, session_facts};
 use crate::boundary::ui::explorer::{FIXED_TRANSFORM, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
-use crate::boundary::platform::window::PromptColors;
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::console::{Console, ConsoleKind};
 use crate::entity::i18n::{fill, lang, tr};
 use crate::entity::layout::PaneId;
 use crate::entity::prompt::known::Known;
 use crate::entity::prompt::{emit, fix, lint, pipeline};
-use crate::entity::prompt::queue::Reject;
 use crate::entity::prompt::secret::KnownSecrets;
 use crate::entity::prompt::send::{SendCheck, Target, check_send};
 use crate::entity::term::prompt as term_prompt;
@@ -205,7 +203,7 @@ impl App {
     fn prompt_sync_view_inner(&mut self, invalidate: bool) -> bool {
         let label = self.prompt_destination_label();
         let can_send = label.is_some();
-        let changed = self.explorer.set_prompt_destination(label, can_send);
+        let changed = self.explorer.set_prompt_destination(label, can_send) | self.prompt_queue_sync();
         if changed && invalidate {
             self.invalidate();
             self.dock_invalidate();
@@ -302,6 +300,7 @@ impl App {
                     self.prompt_file_save();
                 }
                 PromptOut::CloseFile => self.prompt_file_close(),
+                PromptOut::Queue(pane, action) => self.prompt_queue_action(pane, action),
             }
         }
         self.prompt_card_wait();
@@ -440,10 +439,10 @@ impl App {
 
     /// Stato del pane di destinazione per il controllo d'invio (#138). Lo schermo si rilegge qui:
     /// un dialogo appena comparso può non essere ancora nello stato del pane.
-    fn prompt_target(&self, id: PaneId) -> Option<Target> {
+    pub(super) fn prompt_target(&self, id: PaneId) -> Option<Target> {
         let p = self.panes.get(&id)?;
         Some(Target {
-            agent: self.is_agent_pane(id),
+            agent: self.is_agent_pane(id) && !p.back_to_shell(),
             bracketed_paste: p.vt.terminal().mode(Mode::BRACKETED_PASTE).unwrap_or(false),
             dialog: p.state.as_deref() == Some("blocked")
                 || term_prompt::awaiting_input(&p.vt.bottom_text(term_prompt::SCAN_ROWS)),
@@ -451,9 +450,17 @@ impl App {
         })
     }
 
+    /// Controllo d'invio adesso. Se il turno è appena finito e una voce della coda sta per partire,
+    /// il prompt nuovo va dopo di lei.
+    fn prompt_send_check(&self, id: PaneId) -> Option<SendCheck> {
+        let check = check_send(self.prompt_target(id)?);
+        let after = check == SendCheck::Ready && self.prompt_queue_leaving(id);
+        Some(if after { SendCheck::ConfirmQueued } else { check })
+    }
+
     /// Incolla il «Dopo» nel pane di destinazione, con Invio se `enter`, dopo i controlli di
-    /// #138. Con l'agente al lavoro l'invio chiede conferma e mette il prompt nella coda del
-    /// pane (#180); se la destinazione non può riceverlo il motivo va nella barra di stato.
+    /// #138. Con l'agente al lavoro l'invio mette il prompt nella coda del pane (#180); se la
+    /// destinazione non può riceverlo il motivo va nella barra di stato.
     fn prompt_send(&mut self, enter: bool) {
         let Some(dest) = self.prompt.destination else { return };
         if !self.panes.contains_key(&dest) {
@@ -471,45 +478,21 @@ impl App {
         if text.is_empty() {
             return;
         }
-        let Some(target) = self.prompt_target(dest) else { return };
-        let check = check_send(target);
-        let notice = check.notice(lang(), &self.pane_name(dest));
+        let Some(mut check) = self.prompt_send_check(dest) else { return };
         let cost = self.prompt_cost(self.prompt.tokens_after);
         if enter && !matches!(check, SendCheck::Refused(_)) && !self.prompt_budget_allows(dest, cost.as_ref()) {
             return;
         }
+        // Durante la domanda sul costo il turno può essere finito o un dialogo comparso.
+        if enter {
+            let Some(now) = self.prompt_send_check(dest) else { return };
+            check = now;
+        }
+        let notice = check.notice(lang(), &self.pane_name(dest));
         let mut sent = false;
         match check {
             SendCheck::Refused(_) => self.status_msg = notice.unwrap_or_default(),
-            SendCheck::ConfirmQueued if enter => {
-                let t = self.theme;
-                let colors = PromptColors { bg: t.mantle, fg: t.fg, muted: t.muted, field: t.surface, accent: t.accent, warn: t.warn, err: t.err };
-                if !self.win.confirm(tr("Mettere il prompt in coda?"), &notice.unwrap_or_default(), tr("Metti in coda"), colors) {
-                    return;
-                }
-                // Durante la domanda il turno può essere finito: la coda parte solo alla fine di
-                // un turno, quindi si ricontrolla e in quel caso si manda subito.
-                match self.prompt_target(dest).map(check_send) {
-                    Some(SendCheck::Ready) => {
-                        self.paste_to_pane(dest, &text, true);
-                        sent = true;
-                    }
-                    Some(SendCheck::ConfirmQueued) => {
-                        // La coda può essere ferma da quando l'agente precedente è uscito.
-                        self.prompt_queue_resume(dest);
-                        self.status_msg = match self.enqueue_prompt(dest, &text) {
-                            Ok(_) => {
-                                sent = true;
-                                tr("prompt in coda: parte alla fine del turno").to_string()
-                            }
-                            Err(Reject::Empty) => return,
-                            Err(Reject::Full | Reject::Stopped) => tr("coda del prompt piena: il messaggio non è partito").to_string(),
-                        };
-                    }
-                    Some(refused) => self.status_msg = refused.notice(lang(), &self.pane_name(dest)).unwrap_or_default(),
-                    None => return,
-                }
-            }
+            SendCheck::ConfirmQueued if enter => sent = self.prompt_queue_accept(dest, &text),
             SendCheck::Ready | SendCheck::ConfirmQueued => {
                 self.paste_to_pane(dest, &text, enter);
                 sent = enter;
@@ -530,7 +513,7 @@ impl App {
 
     /// Scrive `text` nel pane `id` (bracketed paste se attivo, escape colori rimossi) e preme
     /// Invio se richiesto.
-    fn paste_to_pane(&mut self, id: PaneId, text: &str, enter: bool) {
+    pub(super) fn paste_to_pane(&mut self, id: PaneId, text: &str, enter: bool) {
         let Some(p) = self.panes.get(&id) else { return };
         let bracketed = p.vt.terminal().mode(Mode::BRACKETED_PASTE).unwrap_or(false);
         let text = text.replace("\r\n", "\r").replace('\n', "\r");

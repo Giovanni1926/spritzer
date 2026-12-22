@@ -157,6 +157,8 @@ pub struct VtPane {
     commands: Vec<PaneCommand>,
     /// È arrivata la marcatura C e il comando non è ancora terminato (D).
     command_running: bool,
+    /// L'ultimo comando annunciato con la marcatura C è terminato (D): la shell è di nuovo al prompt.
+    command_ended: bool,
     /// Il pane ha ricevuto almeno una marcatura OSC 133: niente ripiego sulla riga del prompt.
     saw_osc133: bool,
 }
@@ -233,6 +235,7 @@ impl VtPane {
             copy_cursor: None,
             commands: Vec::new(),
             command_running: false,
+            command_ended: false,
             saw_osc133: false,
         })
     }
@@ -288,7 +291,10 @@ impl VtPane {
             if let Report::PromptMarker(m) = r {
                 self.saw_osc133 = true;
                 match m {
-                    PromptMarker::CommandExecuted => self.command_running = true,
+                    PromptMarker::CommandExecuted => {
+                        self.command_running = true;
+                        self.command_ended = false;
+                    }
                     PromptMarker::CommandFinished(code) => {
                         if self.command_running
                             && let Some((command, output)) = self.last_semantic_command()
@@ -298,6 +304,7 @@ impl VtPane {
                                 self.commands.remove(0);
                             }
                         }
+                        self.command_ended |= self.command_running;
                         self.command_running = false;
                     }
                     PromptMarker::PromptStart | PromptMarker::CommandStart => {}
@@ -382,6 +389,12 @@ impl VtPane {
             out.push(line);
         }
         out
+    }
+
+    /// La shell del pane ha terminato l'ultimo comando (OSC 133: C e poi D). Falso senza la
+    /// marcatura C: alcune shell mandano solo le altre.
+    pub fn command_ended(&self) -> bool {
+        self.command_ended
     }
 
     /// Elenco dei comandi eseguiti nel pane, dal più vecchio. Con le marcature OSC 133
@@ -1381,6 +1394,20 @@ mod tests {
         assert!(r.title_changed);
         assert_eq!(p.title, "hello");
         assert_eq!(r.reports, [Report::Cwd("C:\\work".into())]);
+    }
+
+    #[test]
+    fn command_ended_needs_start_and_end_markers() {
+        let mut p = VtPane::new(80, 10, 100).unwrap();
+        // Shell che manda solo prompt e fine: non si sa se un programma è in esecuzione.
+        p.feed(b"\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+        assert!(!p.command_ended());
+        p.feed(b"claude\r\n\x1b]133;C\x07");
+        assert!(!p.command_ended(), "agente in esecuzione");
+        p.feed(b"\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+        assert!(p.command_ended());
+        p.feed(b"\x1b]133;C\x07");
+        assert!(!p.command_ended());
     }
 
     #[test]

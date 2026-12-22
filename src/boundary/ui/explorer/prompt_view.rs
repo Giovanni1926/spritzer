@@ -8,11 +8,12 @@
 
 use super::editor::{Editor, TextDrag, clipboard_set};
 use super::prompt_card::Card;
+use super::prompt_queue::{QueueAction, QueuePanel};
 use crate::control::app::copy_provenance::{self as provenance, Origin};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::widgets::{self, Style};
 use crate::entity::i18n::{Lang, fill, lang, tr};
-use crate::entity::layout::Rect;
+use crate::entity::layout::{PaneId, Rect};
 use crate::entity::prompt::preview::CodeSpot;
 use crate::entity::style::glyph::{self, Size, Zone};
 use crate::entity::style::{self, tones};
@@ -124,6 +125,8 @@ pub enum PromptOut {
     SaveFile,
     /// «Chiudi file»: la finestra torna senza file.
     CloseFile,
+    /// Pannello della coda di un pane (`prompt_queue.rs`).
+    Queue(PaneId, QueueAction),
 }
 
 /// File `.prompt.md` collegato alla finestra, mostrato nell'intestazione del «Prima».
@@ -204,6 +207,8 @@ pub struct PromptView {
     /// Parole sottolineate dell'ultimo disegno, con la loro nota: aprono la scheda.
     pub(super) note_words: Vec<(usize, Rect)>,
     pub(super) card: Card,
+    /// Prompt in coda, sopra la barra delle azioni (#180).
+    pub(super) queue: QueuePanel,
 }
 
 impl PromptView {
@@ -225,6 +230,7 @@ impl PromptView {
             note_tips: Vec::new(),
             note_words: Vec::new(),
             card: Card::default(),
+            queue: QueuePanel::default(),
         }
     }
 
@@ -333,6 +339,9 @@ impl PromptView {
 
     /// Rettangolo del click `x`, `y` (DIP): pulsanti e superfici della vista.
     pub fn click(&mut self, x: f32, y: f32) -> PromptClick {
+        if let Some(outs) = self.queue.click(x, y) {
+            return PromptClick::Handled(outs);
+        }
         let hit = self.hits.iter().rev().find(|(_, r)| r.contains(x, y)).map(|(h, r)| (*h, *r));
         if let Some((h, r)) = hit {
             let mut outs = Vec::new();
@@ -392,12 +401,15 @@ impl PromptView {
 
     /// Indice/chiave dell'elemento interattivo sotto il punto (per l'hover e il cursore).
     pub fn interactive_at(&self, x: f32, y: f32) -> Option<u32> {
-        self.hits.iter().position(|(_, r)| r.contains(x, y)).map(|i| i as u32)
+        self.queue.hover_key(x, y).or_else(|| self.hits.iter().position(|(_, r)| r.contains(x, y)).map(|i| i as u32))
     }
 
     /// Tooltip (tradotto) sotto il punto: descrizione di un pulsante, oppure titolo e motivo della
     /// nota sulla riga dell'elenco. Le parole sottolineate aprono la scheda (`prompt_card.rs`).
     pub fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, String)> {
+        if self.queue.contains(x, y) {
+            return self.queue.tooltip_at(x, y);
+        }
         let Some((hit, r)) = self.hits.iter().rev().find(|(_, r)| r.contains(x, y)) else { return self.note_tip_at(x, y) };
         let text = match hit {
             Hit::Send if self.can_send => "Invia il testo «Dopo» al pane di destinazione",
@@ -431,6 +443,9 @@ impl PromptView {
     /// Rotella: scorre il «Dopo» o l'elenco se il punto è lì; false se è il testo del «Prima».
     /// `horizontal` (`Shift+rotella`, touchpad) vale per il «Dopo».
     pub fn wheel(&mut self, x: f32, y: f32, delta: i32, horizontal: bool) -> bool {
+        if self.queue.wheel(x, y, delta) {
+            return true;
+        }
         if self.layout.right_body.contains(x, y) {
             self.after.wheel(x, y, delta, horizontal);
             return true;
@@ -469,6 +484,11 @@ impl PromptView {
         let footer_h = FOOTER_H.min(body.h);
         let footer = Rect::new(body.x, body.y + body.h - footer_h, body.w, footer_h);
         let mut content = Rect::new(body.x, body.y, body.w, (body.h - footer_h).max(0.0));
+
+        // Coda del pane, attaccata alla barra delle azioni.
+        let queue_h = self.queue.height(content.h);
+        content.h -= queue_h;
+        self.queue.draw(d, t, Rect::new(content.x, content.y + content.h, content.w, queue_h), hover);
 
         // Elenco di note e trasformazioni: compare solo se c'è qualcosa da mostrare.
         let rows = row_count(self.analysis.notes.len(), self.analysis.transforms.len());

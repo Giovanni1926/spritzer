@@ -5,12 +5,14 @@
 //! voce in testa; il pannello della coda può riordinare, rimuovere e inviare subito una voce
 //! ([`Queue::move_up`], [`Queue::move_down`], [`Queue::remove`], [`Queue::send_now`]). Alla
 //! chiusura del pane la coda si svuota e [`Queue::clear`] restituisce le voci non inviate per
-//! l'avviso; se l'agente esce la coda si ferma ([`Queue::stop`]) e non parte più nulla finché un
-//! agente non torna nel pane ([`Queue::resume`]). Le code sono una per pane ([`Queues`]) e non
+//! l'avviso; se l'agente esce la coda si ferma ([`Queue::stop`]) e non parte più nulla finché
+//! l'utente non la riprende dal pannello ([`Queue::resume`]). Prima di ogni partenza automatica
+//! [`auto_step`] rifà i controlli dell'invio a mano. Le code sono una per pane ([`Queues`]) e non
 //! hanno limite di tempo, solo di numero di voci ([`MAX_ENTRIES`]): non si salvano su disco e si
 //! perdono chiudendo Spritzer.
 
 use crate::entity::layout::PaneId;
+use crate::entity::prompt::send::{Refusal, SendCheck};
 use std::collections::HashMap;
 
 /// Numero massimo di prompt in attesa in un pane.
@@ -57,6 +59,61 @@ pub enum TakeError {
 /// stato (agente uscito), a `blocked` o a `error` non fa partire la coda.
 pub fn turn_ended(previous: Option<&str>, next: Option<&str>) -> bool {
     matches!(previous, Some("working" | "blocked")) && matches!(next, Some("done" | "idle"))
+}
+
+/// Cosa significa per la coda un cambio di stato dell'agente.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Passage {
+    /// Il turno è finito: può partire la voce in testa.
+    TurnEnd,
+    /// L'agente è uscito: la coda si ferma.
+    Gone,
+    /// Niente per la coda.
+    None,
+}
+
+/// Legge il cambio di stato `previous` → `next`; `agent` = il pane riconosce ancora un agente.
+/// Un dialogo aperto e chiuso a riposo (per esempio `/model`) lascia l'agente senza stato ma al suo
+/// posto: per la coda vale come una fine di turno, non come un'uscita.
+pub fn passage(previous: Option<&str>, next: Option<&str>, agent: bool) -> Passage {
+    if turn_ended(previous, next) || (previous == Some("blocked") && next.is_none() && agent) {
+        Passage::TurnEnd
+    } else if previous.is_some() && next.is_none() {
+        Passage::Gone
+    } else {
+        Passage::None
+    }
+}
+
+/// Cosa fare della voce in testa quando è il momento di mandarla da sola.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoStep {
+    Send,
+    /// Dialogo aperto o terminale non pronto: si riprova fra poco, la voce resta in coda.
+    Retry,
+    /// L'agente ha ripreso a lavorare o è in errore: si aspetta la prossima fine di turno.
+    WaitTurn,
+    /// Non c'è più l'agente a cui erano destinate le voci.
+    Stop,
+}
+
+/// Partenza automatica: gli stessi controlli di un invio a mano (`check`), più l'agente, che deve
+/// essere quello per cui le voci erano state accodate (`same_agent`).
+pub fn auto_step(check: SendCheck, same_agent: bool, state: Option<&str>) -> AutoStep {
+    match check {
+        SendCheck::Refused(Refusal::NotAgent) => AutoStep::Stop,
+        _ if !same_agent => AutoStep::Stop,
+        SendCheck::Refused(Refusal::DialogOpen | Refusal::NoBracketedPaste) => AutoStep::Retry,
+        SendCheck::ConfirmQueued => AutoStep::WaitTurn,
+        SendCheck::Ready if state == Some("error") => AutoStep::WaitTurn,
+        SendCheck::Ready => AutoStep::Send,
+    }
+}
+
+/// `true` se `now` è l'agente per cui le voci erano state accodate (`then`). Un agente che allora
+/// non si era ancora fatto riconoscere vale come lo stesso.
+pub fn same_agent(then: Option<&str>, now: Option<&str>) -> bool {
+    then.is_none() || then == now
 }
 
 /// Coda dei prompt di un pane.
@@ -368,6 +425,48 @@ mod tests {
         assert!(!turn_ended(None, Some("done")));
         assert!(!turn_ended(Some("done"), Some("done")));
         assert!(!turn_ended(Some("blocked"), Some("working")));
+    }
+
+    #[test]
+    fn passage_tells_turn_end_from_exit() {
+        assert_eq!(passage(Some("working"), Some("done"), true), Passage::TurnEnd);
+        assert_eq!(passage(Some("blocked"), Some("idle"), true), Passage::TurnEnd);
+        // Dialogo aperto e chiuso a riposo: l'agente c'è ancora.
+        assert_eq!(passage(Some("blocked"), None, true), Passage::TurnEnd);
+        assert_eq!(passage(Some("blocked"), None, false), Passage::Gone);
+        assert_eq!(passage(Some("done"), None, true), Passage::Gone, "sessione finita");
+        assert_eq!(passage(Some("working"), None, false), Passage::Gone);
+        assert_eq!(passage(Some("working"), Some("blocked"), true), Passage::None);
+        assert_eq!(passage(Some("working"), Some("error"), true), Passage::None);
+        assert_eq!(passage(None, Some("working"), true), Passage::None);
+        assert_eq!(passage(None, None, false), Passage::None);
+    }
+
+    #[test]
+    fn automatic_send_repeats_the_manual_checks() {
+        use crate::entity::prompt::send::{Target, check_send};
+        let ready = Target { agent: true, bracketed_paste: true, dialog: false, working: false };
+        let step = |t: Target, state| auto_step(check_send(t), true, state);
+        assert_eq!(step(ready, Some("done")), AutoStep::Send);
+        assert_eq!(step(ready, None), AutoStep::Send);
+        assert_eq!(step(ready, Some("error")), AutoStep::WaitTurn);
+        // Lo spinner sparisce prima che il dialogo sia a schermo: la voce aspetta.
+        assert_eq!(step(Target { dialog: true, ..ready }, Some("done")), AutoStep::Retry);
+        assert_eq!(step(Target { bracketed_paste: false, ..ready }, Some("done")), AutoStep::Retry);
+        assert_eq!(step(Target { working: true, ..ready }, Some("working")), AutoStep::WaitTurn);
+        // Tornato alla shell, o c'è un altro agente: non si scrive niente.
+        assert_eq!(step(Target { agent: false, ..ready }, Some("done")), AutoStep::Stop);
+        assert_eq!(auto_step(SendCheck::Ready, false, Some("done")), AutoStep::Stop);
+        assert_eq!(auto_step(SendCheck::Refused(Refusal::DialogOpen), false, None), AutoStep::Stop);
+    }
+
+    #[test]
+    fn the_agent_must_be_the_one_of_the_queue() {
+        assert!(same_agent(Some("claude-code"), Some("claude-code")));
+        assert!(!same_agent(Some("claude-code"), Some("codex")));
+        assert!(!same_agent(Some("claude-code"), None));
+        assert!(same_agent(None, None));
+        assert!(same_agent(None, Some("codex")));
     }
 
     #[test]

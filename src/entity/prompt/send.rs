@@ -2,7 +2,7 @@
 //!
 //! Prima di mandare un prompt a un pane, la destinazione deve essere un agente con il
 //! bracketed paste attivo, lo schermo non deve mostrare un dialogo e l'agente non deve essere
-//! al lavoro (in quel caso parte dopo conferma, perché il messaggio finisce in coda). Qui ci
+//! al lavoro (in quel caso il messaggio entra nella coda del pane, `queue.rs`). Qui ci
 //! sono soltanto la decisione e i testi: lo stato del pane lo raccolgono le parti dell'app.
 
 use crate::entity::i18n::{fill_lang, Lang};
@@ -42,7 +42,7 @@ pub enum Refusal {
 pub enum SendCheck {
     /// Parte subito.
     Ready,
-    /// L'agente è al lavoro: avviso che il messaggio finirà in coda, parte dopo conferma.
+    /// L'agente è al lavoro: il messaggio va nella coda del pane e parte alla fine del turno (#180).
     ConfirmQueued,
     /// Non parte; la finestra spiega il motivo.
     Refused(Refusal),

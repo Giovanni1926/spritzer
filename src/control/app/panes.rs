@@ -446,7 +446,7 @@ impl App {
 
     pub(super) fn remove_pane(&mut self, id: PaneId) {
         // Chiusura del pane: la coda dei prompt si svuota avvisando se aveva voci.
-        self.prompt_queue_on_pane_closed(id);
+        self.prompt_queue_on_panes_closed(&[id]);
         self.names.remove(&id);
         if self.rename.as_ref().is_some_and(|r| r.id == id) {
             self.rename = None;
@@ -729,8 +729,7 @@ impl App {
         }
         let previous = pane.state.clone();
         pane.state = new_state;
-        let ended = prompt_queue::turn_ended(previous.as_deref(), pane.state.as_deref());
-        let gone = previous.is_some() && pane.state.is_none();
+        let passage = prompt_queue::passage(previous.as_deref(), pane.state.as_deref(), pane.app().is_some());
         let watching = id == focus && self.win.is_foreground();
         let audible = !(self.config.sound_only_unfocused && watching);
         match pane.state.as_deref() {
@@ -744,12 +743,10 @@ impl App {
             Some("done") if audible => sound::play(&self.config.sound_done),
             _ => {}
         }
-        // Fine turno: parte la voce in testa alla coda del pane. Nessuno stato (agente
-        // uscito o sessione azzerata): la coda si ferma.
-        if ended {
-            self.prompt_queue_turn_end(id);
-        } else if gone {
-            self.prompt_queue_stop(id);
+        match passage {
+            prompt_queue::Passage::TurnEnd => self.prompt_queue_turn_end(id),
+            prompt_queue::Passage::Gone => self.prompt_queue_stop(id),
+            prompt_queue::Passage::None => {}
         }
     }
 
@@ -828,6 +825,12 @@ impl PaneState {
             Some(usage::Agent::Copilot) => Some("copilot"),
             None => None,
         })
+    }
+
+    /// Una shell in cui l'agente è uscito, anche se il suo ultimo stato è rimasto: il comando è
+    /// terminato (OSC 133) e il titolo non è più di un agente.
+    pub(super) fn back_to_shell(&self) -> bool {
+        self.program.app().is_none() && self.vt.command_ended() && usage::detect(None, &self.vt.title).is_none()
     }
 
     pub(super) fn write(&self, bytes: &[u8]) {
