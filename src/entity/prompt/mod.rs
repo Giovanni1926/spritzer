@@ -6,6 +6,7 @@
 pub mod claims;
 pub mod constraints;
 pub mod describe;
+pub mod emit;
 pub mod estimate;
 pub mod glossary;
 pub mod history;
