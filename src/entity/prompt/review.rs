@@ -14,6 +14,7 @@
 use crate::entity::i18n::Lang;
 use std::cmp::Ordering;
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 /// Numero di consigli mostrati all'apertura della scheda «Revisione».
 pub const MAX_ADVICE: usize = 5;
@@ -691,9 +692,11 @@ impl Pending {
     }
 }
 
-/// Ritardo del timer di attesa: spento se non c'è nessuna nota in attesa.
-pub fn hold_timer_delay(pending: Option<&Pending>) -> Option<u32> {
-    pending.filter(|p| p.waiting()).map(|_| HOLD_MS)
+/// Ritardo del timer di attesa, dato il tempo passato dall'ultima modifica: ciò che resta della
+/// pausa (almeno 1 ms); spento se non c'è nessuna nota in attesa.
+pub fn hold_timer_delay(pending: Option<&Pending>, since_edit: Duration) -> Option<u32> {
+    let since = u32::try_from(since_edit.as_millis()).unwrap_or(u32::MAX);
+    pending.filter(|p| p.waiting()).map(|_| HOLD_MS.saturating_sub(since).max(1))
 }
 
 /// Lunghezza totale degli intervalli incollati.
@@ -714,9 +717,40 @@ pub fn release_for_analysis(force: bool, pasted_before: usize, pasted: &[Range<u
 pub struct HoldState {
     pub visible: Vec<NoteKey>,
     pub pending: Option<Pending>,
+    /// Ultima versione del testo vista e quando: la pausa si conta da lì.
+    edit: Option<(u64, Instant)>,
+    /// Versione del testo le cui note sono già state rilasciate.
+    released: Option<u64>,
 }
 
 impl HoldState {
+    /// Segna la modifica che ha portato il testo alla versione `version`. Una versione già vista
+    /// non sposta l'inizio della pausa.
+    pub fn edited(&mut self, version: u64, now: Instant) {
+        if self.edit.is_none_or(|(v, _)| v != version) {
+            self.edit = Some((version, now));
+        }
+    }
+
+    /// Decide se l'analisi della versione `version` mostra tutte le note: quando è chiesto
+    /// (`force`), quando le note di questa versione erano già uscite o quando la pausa dall'ultima
+    /// modifica è finita. Così un dato arrivato in sottofondo non libera le note in attesa e non
+    /// rinvia la loro uscita.
+    pub fn release_for(&mut self, version: u64, force: bool, now: Instant) -> bool {
+        self.edited(version, now);
+        let release = force
+            || self.released == Some(version)
+            || self.since_edit(now) >= Duration::from_millis(u64::from(HOLD_MS));
+        if release {
+            self.released = Some(version);
+        }
+        release
+    }
+
+    fn since_edit(&self, now: Instant) -> Duration {
+        self.edit.map_or(Duration::ZERO, |(_, at)| now.saturating_duration_since(at))
+    }
+
     /// Applica il trattenimento alle note candidate e aggiorna lo stato: le note a vista sono
     /// quelle mostrate in questo giro, quelle in attesa sono le nuove sulla frase in corso.
     pub fn apply(&mut self, candidates: &[Candidate], text: &str, cursor: usize, release: bool) -> Hold {
@@ -732,8 +766,8 @@ impl HoldState {
     }
 
     /// Ritardo del timer di attesa da armare, se c'è una nota in attesa.
-    pub fn timer_delay(&self) -> Option<u32> {
-        hold_timer_delay(self.pending.as_ref())
+    pub fn timer_delay(&self, now: Instant) -> Option<u32> {
+        hold_timer_delay(self.pending.as_ref(), self.since_edit(now))
     }
 
     /// Vero se il cursore è uscito dalla frase delle note in attesa.
@@ -741,10 +775,9 @@ impl HoldState {
         self.pending.as_ref().is_some_and(|p| p.left(text, cursor))
     }
 
-    /// Azzera note a vista e note in attesa (apertura della finestra, file nuovo).
+    /// Azzera note a vista, note in attesa e pausa (apertura della finestra, file nuovo).
     pub fn clear(&mut self) {
-        self.visible.clear();
-        self.pending = None;
+        *self = Self::default();
     }
 }
 
@@ -1085,7 +1118,7 @@ mod tests {
         let shown = state.apply(&[existing.clone()], first, first.len(), true);
         assert_eq!(shown.shown, vec![0]);
         assert!(shown.held.is_empty());
-        assert_eq!(state.timer_delay(), None);
+        assert_eq!(state.timer_delay(Instant::now()), None);
 
         // Nuova modifica nella stessa frase: la nuova aspetta, quella già a vista resta.
         let edited = "Correggi questo errore grave";
@@ -1096,7 +1129,7 @@ mod tests {
         assert!(pending.waiting());
         assert_eq!(pending.keys.len(), 1);
         assert_eq!(pending.keys[0].title, "Parola sconosciuta");
-        assert_eq!(state.timer_delay(), Some(HOLD_MS));
+        assert_eq!(state.timer_delay(Instant::now()), Some(HOLD_MS));
 
         // Il click o le frecce dentro la frase non fanno uscire e non nascondono niente.
         assert!(!state.left(edited, 10));
@@ -1110,7 +1143,7 @@ mod tests {
         assert_eq!(released.shown, vec![0, 1]);
         assert!(released.held.is_empty());
         assert_eq!(state.pending, None);
-        assert_eq!(state.timer_delay(), None);
+        assert_eq!(state.timer_delay(Instant::now()), None);
     }
 
     #[test]
@@ -1137,27 +1170,27 @@ mod tests {
         );
         let mut visible_state = HoldState::default();
         visible_state.apply(&[inside], text, text.len(), true);
-        assert_eq!(visible_state.timer_delay(), None);
+        assert_eq!(visible_state.timer_delay(Instant::now()), None);
         let again = visible_state.apply(&[changed], text, 2, false);
         assert!(again.shown.is_empty());
         assert_eq!(again.held, vec![0]);
-        assert_eq!(visible_state.timer_delay(), Some(HOLD_MS));
+        assert_eq!(visible_state.timer_delay(Instant::now()), Some(HOLD_MS));
     }
 
     #[test]
     fn timer_only_runs_when_a_note_is_waiting() {
         let key = NoteKey::new(Family::Enfasi, Severity::Suggestion, "Enfasi", "testo");
-        assert_eq!(hold_timer_delay(None), None);
-        assert_eq!(hold_timer_delay(Some(&Pending::new(0..5, Vec::new()))), None);
-        assert_eq!(hold_timer_delay(Some(&Pending::new(0..5, vec![key]))), Some(HOLD_MS));
+        assert_eq!(hold_timer_delay(None, Duration::ZERO), None);
+        assert_eq!(hold_timer_delay(Some(&Pending::new(0..5, Vec::new())), Duration::ZERO), None);
+        assert_eq!(hold_timer_delay(Some(&Pending::new(0..5, vec![key])), Duration::ZERO), Some(HOLD_MS));
 
         let mut state = HoldState::default();
-        assert_eq!(state.timer_delay(), None);
+        assert_eq!(state.timer_delay(Instant::now()), None);
         let candidate = Candidate::new(0..5, NoteKey::new(Family::Enfasi, Severity::Suggestion, "Enfasi", "testo"));
         state.apply(&[candidate], "testo", 5, false);
-        assert_eq!(state.timer_delay(), Some(HOLD_MS));
+        assert_eq!(state.timer_delay(Instant::now()), Some(HOLD_MS));
         state.apply(&[], "testo", 5, false);
-        assert_eq!(state.timer_delay(), None);
+        assert_eq!(state.timer_delay(Instant::now()), None);
         assert_eq!(state.pending, None);
     }
 
@@ -1173,5 +1206,75 @@ mod tests {
         assert_eq!(total, 500);
         // L'invio o l'apertura forzano sempre la visualizzazione immediata.
         assert!(release_for_analysis(true, 500, &pasted).0);
+    }
+
+    fn waiting_note() -> Candidate {
+        Candidate::new(0..5, NoteKey::new(Family::Enfasi, Severity::Suggestion, "Enfasi", "testo"))
+    }
+
+    /// Un giro di analisi come lo fa il collegamento: decisione, note mostrate, ritardo del timer.
+    fn analyze(state: &mut HoldState, version: u64, force: bool, now: Instant) -> (usize, Option<u32>) {
+        let release = state.release_for(version, force, now);
+        let hold = state.apply(&[waiting_note()], "testo", 5, release);
+        (hold.shown.len(), state.timer_delay(now))
+    }
+
+    #[test]
+    fn data_on_an_unfinished_sentence_keeps_the_note_until_the_pause_ends() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut state = HoldState::default();
+        state.edited(1, start);
+        assert_eq!(analyze(&mut state, 1, false, at(120)), (0, Some(HOLD_MS - 120)));
+        // Un dato arrivato in sottofondo: la nota resta trattenuta.
+        assert_eq!(analyze(&mut state, 1, false, at(800)), (0, Some(HOLD_MS - 800)));
+        // Finita la pausa la nota esce.
+        assert_eq!(analyze(&mut state, 1, false, at(2000)), (1, None));
+    }
+
+    #[test]
+    fn many_data_in_a_row_do_not_postpone_the_release() {
+        let start = Instant::now();
+        let mut state = HoldState::default();
+        state.edited(1, start);
+        for ms in (100..u64::from(HOLD_MS)).step_by(100) {
+            let now = start + Duration::from_millis(ms);
+            let (shown, delay) = analyze(&mut state, 1, false, now);
+            assert_eq!(shown, 0);
+            assert_eq!(ms + u64::from(delay.expect("timer armato")), u64::from(HOLD_MS), "a {ms} ms");
+        }
+        assert_eq!(analyze(&mut state, 1, false, start + Duration::from_millis(u64::from(HOLD_MS))).0, 1);
+    }
+
+    #[test]
+    fn data_after_a_release_shows_at_once_and_a_new_edit_waits_again() {
+        let now = Instant::now();
+        let mut state = HoldState::default();
+        // Gesto esplicito (invio, apertura): la versione è rilasciata.
+        assert_eq!(analyze(&mut state, 1, true, now), (1, None));
+        assert!(state.release_for(1, false, now), "i dati dopo il rilascio escono subito");
+        // Una nuova modifica riparte con la sua pausa.
+        state.edited(2, now);
+        assert!(!state.release_for(2, false, now));
+        // La stessa versione rivista non sposta l'inizio della pausa.
+        state.edited(2, now + Duration::from_millis(1500));
+        assert!(state.release_for(2, false, now + Duration::from_millis(2000)));
+    }
+
+    #[test]
+    fn clear_forgets_the_release_and_the_pause() {
+        let now = Instant::now();
+        let mut state = HoldState::default();
+        assert!(state.release_for(1, true, now));
+        state.clear();
+        assert!(!state.release_for(1, false, now));
+    }
+
+    #[test]
+    fn timer_delay_is_what_remains_of_the_pause() {
+        let key = NoteKey::new(Family::Enfasi, Severity::Suggestion, "Enfasi", "testo");
+        let pending = Pending::new(0..5, vec![key]);
+        assert_eq!(hold_timer_delay(Some(&pending), Duration::from_millis(500)), Some(HOLD_MS - 500));
+        assert_eq!(hold_timer_delay(Some(&pending), Duration::from_secs(60)), Some(1));
     }
 }

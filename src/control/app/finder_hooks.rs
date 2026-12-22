@@ -127,7 +127,7 @@ impl App {
                     return;
                 }
                 if claims {
-                    self.prompt_analyze_now();
+                    self.prompt_analyze_data();
                 }
             }
             Wake::Search => {
@@ -139,7 +139,7 @@ impl App {
                 let claims = self.prompt_claims_arrived();
                 let impact = self.prompt_impact_poll();
                 if refs || claims || impact {
-                    self.prompt_analyze_now();
+                    self.prompt_analyze_data();
                 }
             }
             _ => return,

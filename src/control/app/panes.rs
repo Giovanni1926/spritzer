@@ -669,7 +669,7 @@ impl App {
             self.arm_prompt_timer();
         }
         if command_finished && self.explorer.prompt_snapshot().is_some() {
-            self.prompt_analyze_now();
+            self.prompt_analyze_data();
         }
         self.upload_tick();
         self.update_ime_pos();

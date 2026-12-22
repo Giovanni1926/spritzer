@@ -61,7 +61,7 @@ impl App {
     /// Dopo ogni evento: un documento citato salvato o modificato cambia la nota.
     pub(super) fn prompt_unsaved_changed(&mut self) {
         if self.prompt_unsaved_docs() != self.prompt.unsaved.shown && self.explorer.prompt_snapshot().is_some() {
-            self.prompt_analyze_now();
+            self.prompt_analyze_data();
         }
     }
 
