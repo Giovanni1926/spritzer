@@ -1,7 +1,7 @@
 //! Avvio di spritzer: `run` (finestra, configurazione, thread, ciclo dei messaggi), primo avvio dei
 //! pane, thread dell'host e cartelle della sandbox.
 
-use super::{App, ICON_SCALE_MAX, ICON_SCALE_MIN, anim_glue, browser_panel, general_settings, git_glue, index_glue, sql_settings, ssh_settings, ssh_upload, subagent_glue, tooltip, ws_settings};
+use super::{App, ICON_SCALE_MAX, ICON_SCALE_MIN, anim_glue, browser_panel, general_settings, git_glue, index_glue, session_facts_glue, sql_settings, ssh_settings, ssh_upload, subagent_glue, tooltip, ws_settings};
 use crate::boundary::platform::browser;
 use crate::boundary::platform::gfx::Renderer;
 use crate::boundary::platform::pty::Job;
@@ -117,6 +117,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             link_hover: None,
             ime: None,
             subs: subagent_glue::SubState::default(),
+            facts: session_facts_glue::FactsState::default(),
             tip: tooltip::Tip::default(),
             hint_open: None,
             hint_close_hover: false,
@@ -149,6 +150,8 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
         crate::boundary::system::sql::init(waker.clone());
         // Subagent di Claude Code: thread che legge i transcript dei pane osservati.
         crate::boundary::system::subagents::init(waker.clone());
+        // Fatti della sessione di destinazione: thread che legge i transcript dei pane con un agente.
+        crate::boundary::system::session_facts::init(waker.clone());
         // Controlli dello stato delle integrazioni (categoria «Integrazioni», #31).
         crate::boundary::system::integrations::init(waker.clone());
         browser::set_notify(Box::new(move || waker.wake(Wake::Browser)));

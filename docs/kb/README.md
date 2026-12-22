@@ -5,7 +5,7 @@ dati. Non spiega il codice (struttura, livelli e scelte tecniche sono in
 [ARCHITETTURA.md](../ARCHITETTURA.md)) e non tiene lo stato delle feature (Todo, In progress, In
 review, Done: stato nativo delle issue GitHub).
 
-Ultimo aggiornamento: 2026-12-21
+Ultimo aggiornamento: 2026-12-22
 
 ## Aree
 

@@ -48,6 +48,7 @@ mod search;
 mod sessions_glue;
 mod sql_settings;
 mod ssh_settings;
+mod session_facts_glue;
 mod ssh_upload;
 mod subagent_glue;
 mod symbol_glue;
@@ -279,6 +280,8 @@ struct App {
     ime: Option<ime::Composition>,
     /// Subagent di Claude Code sotto gli agenti e pannello di dettaglio (src/control/app/subagent_glue.rs).
     subs: subagent_glue::SubState,
+    /// Fatti della sessione di destinazione per i pane con un agente (src/control/app/session_facts_glue.rs).
+    facts: session_facts_glue::FactsState,
     /// Caricamento di file su un pane SSH (src/control/app/ssh_upload.rs).
     ssh_upload: ssh_upload::UploadState,
     /// Tooltip dei pulsanti (src/control/app/tooltip.rs).
@@ -418,6 +421,7 @@ impl App {
                 self.refresh_subagents();
                 self.invalidate();
             }
+            Wake::SessionFacts => self.invalidate(),
             // Immagine o diagramma dell'anteprima Markdown pronto: si ridisegna (e reimpagina).
             Wake::Assets => self.invalidate(),
             Wake::Api => {
