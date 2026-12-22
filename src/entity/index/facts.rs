@@ -8,9 +8,22 @@ use super::{symbols, trigram, Def, FileFacts, CTX_DEF};
 use crate::entity::text::syntax::Lang;
 use std::collections::HashMap;
 
+/// Riga 0-based del primo attributo `#[cfg(test)]` di un testo Rust, se c'è. Guarda l'inizio
+/// della riga (spazi iniziali ammessi), quindi un commento di riga `//` o una stringa sulla
+/// stessa riga non vengono scambiati per l'attributo.
+pub fn cfg_test_line(text: &str) -> Option<u32> {
+    for (i, line) in text.lines().enumerate() {
+        if line.trim_start().starts_with("#[cfg(test)]") {
+            return Some(i as u32);
+        }
+    }
+    None
+}
+
 /// Fatti di un testo (già decodificato; i binari si scartano prima).
 pub fn extract(lang: Lang, text: &str) -> FileFacts {
-    let mut facts = FileFacts { trigrams: trigram::of_text(text), ..FileFacts::default() };
+    let cfg_test = if lang == Lang::Rust { cfg_test_line(text) } else { None };
+    let mut facts = FileFacts { trigrams: trigram::of_text(text), cfg_test, ..FileFacts::default() };
     if !symbols::has_symbols(lang) {
         return facts;
     }
@@ -96,5 +109,20 @@ mod tests {
         assert!(!binary_ext(".png"), "file nascosto senza estensione");
         assert!(!binary_ext("png"));
         assert!(!binary_ext("dir.zip/readme"));
+    }
+
+    #[test]
+    fn riga_di_cfg_test_per_file() {
+        assert_eq!(cfg_test_line("fn a() {}\n#[cfg(test)]\nmod tests {}\n"), Some(1));
+        assert_eq!(cfg_test_line("    #[cfg(test)] mod tests {}"), Some(0));
+        assert_eq!(cfg_test_line("fn a() {}\n"), None);
+        // Commento o riga che non inizia con l'attributo non conta.
+        assert_eq!(cfg_test_line("// #[cfg(test)]\nfn a() {}\n"), None);
+        assert_eq!(cfg_test_line("let s = \"#[cfg(test)]\";\n"), None);
+        let f = extract(Lang::Rust, "fn a() {}\n#[cfg(test)]\nmod tests {}\n");
+        assert_eq!(f.cfg_test, Some(1));
+        // Negli altri linguaggi l'attributo Rust non si registra.
+        assert_eq!(extract(Lang::Python, "x = 1\n#[cfg(test)]\n").cfg_test, None);
+        assert_eq!(extract(Lang::Plain, "x\n#[cfg(test)]\n").cfg_test, None);
     }
 }

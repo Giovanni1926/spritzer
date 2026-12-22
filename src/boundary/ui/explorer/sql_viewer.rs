@@ -7,7 +7,6 @@ use super::{BAR, Out, ROW_H, Scroll, SqlPanel};
 use crate::boundary::ui::scrollbar::Bar;
 use crate::boundary::ui::widgets;
 use crate::entity::style;
-use crate::boundary::platform::clipboard;
 use crate::boundary::platform::gfx::{Draw, Font, hex};
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::Rect;
@@ -187,7 +186,7 @@ impl SqlPanel {
     pub(super) fn viewer_click(&mut self, x: f32, y: f32) -> Out {
         match self.viewer.btns.iter().find(|(r, _)| r.contains(x, y)).map(|(_, b)| *b) {
             Some(VBtn::Copy) => {
-                clipboard::set_text(self.viewer.raw.as_deref().unwrap_or(""));
+                self.clipboard_copy(self.viewer.raw.as_deref().unwrap_or(""));
             }
             Some(VBtn::Close) => self.viewer_open = false,
             None => {}

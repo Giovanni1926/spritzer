@@ -137,6 +137,33 @@ pub fn process_tree(root: u32) -> Vec<u32> {
     out
 }
 
+/// True se `path` esiste ed è bloccato da un altro processo: l'apertura in scrittura senza
+/// condivisione fallisce (eseguibile in esecuzione) oppure un `LockFileEx` esclusivo non
+/// bloccante non riesce (lock di byte del file). False se il file manca o è libero.
+pub fn is_file_locked(path: &std::path::Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, UnlockFileEx};
+    use windows::Win32::System::IO::OVERLAPPED;
+    let file = match std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(path) {
+        Ok(f) => f,
+        // 32 = ERROR_SHARING_VIOLATION, 33 = ERROR_LOCK_VIOLATION.
+        Err(e) => return matches!(e.raw_os_error(), Some(32 | 33)),
+    };
+    let h = HANDLE(file.as_raw_handle() as _);
+    let mut ov = OVERLAPPED::default();
+    // SAFETY: `h` è l'handle valido del file appena aperto, `ov` vive per la durata delle chiamate.
+    unsafe {
+        if LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, Some(0), u32::MAX, u32::MAX, &mut ov).is_ok() {
+            let _ = UnlockFileEx(h, Some(0), u32::MAX, u32::MAX, &mut ov);
+            false
+        } else {
+            true
+        }
+    }
+}
+
 /// Mostra un errore che impedisce l'avvio (nessuna finestra dell'app esiste ancora).
 pub fn fatal_message(msg: &str) {
     unsafe {
@@ -335,6 +362,23 @@ pub fn private_bytes() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn is_file_locked_detects_shared_and_missing() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = std::env::temp_dir().join(format!("spritzer-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("app.exe");
+        std::fs::write(&f, b"x").unwrap();
+        assert!(!is_file_locked(&f), "file libero");
+        assert!(!is_file_locked(&d.join("manca.exe")), "file inesistente");
+        let held = std::fs::OpenOptions::new().write(true).share_mode(0).open(&f).unwrap();
+        assert!(is_file_locked(&f), "aperto senza condivisione");
+        drop(held);
+        assert!(!is_file_locked(&f), "di nuovo libero");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn process_tree_contains_children() {

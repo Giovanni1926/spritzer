@@ -32,7 +32,7 @@ web locali e farle controllare agli agenti.
 
 Errori di console e di rete della pagina (esclusi i 404 di `favicon.ico`): pannello errori nella
 barra del browser e pannello `Ctrl+B E` in Spritzer; Invio li inoltra all'agente della shell
-attiva.
+attiva. Nel pannello `Ctrl+B E`, `Ctrl+C` copia gli errori negli appunti con l'indirizzo della pagina.
 
 ## Annotazioni
 
@@ -71,3 +71,6 @@ risoluzione delle note. Mouse e tastiera sono input reali (DevTools Protocol).
   caricamento e poi eseguono. Le pagine d'errore interne non sostituiscono l'ultimo indirizzo;
   un'apertura con URL o un link `Ctrl`+click vanno direttamente all'URL richiesto.
 - `spritzer mcp install` registra il server anche in opencode e GitHub Copilot CLI.
+- Fra gli strumenti c'è `terminal_tail(pane, righe)`: legge le ultime righe dell'output
+  dell'ultimo comando finito in un terminale di Spritzer (predefinite 80, al massimo 2000).
+  Serve a leggere il contenuto dei comandi riassunti nel contesto dei prompt dell'agente.

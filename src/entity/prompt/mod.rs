@@ -1,3 +1,40 @@
-//! Finestra del prompt: fatti della sessione di destinazione e regole pure sui prompt.
+//! Dominio della finestra del prompt: analisi dei file di istruzioni e dei testi del prompt.
+//!
+//! Qui solo il dominio puro (niente file system, niente thread): le funzioni ricevono il testo e
+//! i fatti del workspace attraverso un'interfaccia fornita dal chiamante.
 
+pub mod claims;
+pub mod constraints;
+pub mod describe;
+pub mod estimate;
+pub mod glossary;
+pub mod history;
+pub mod impact;
+pub mod instruction_conflicts;
+pub mod instructions;
+pub mod line_range;
+pub mod lint;
+pub mod material;
+pub mod resolve;
+pub mod risk;
+pub mod secret;
+pub mod segment;
 pub mod session;
+pub mod task;
+pub mod verify;
+
+pub use estimate::{
+    estimate, estimate_quota, premium_cost, provider_tokens_cost, quota_cost, usd_cost, Agent,
+    ApiRates, Cost, Currency, PromptLoad, QuotaHistory, QuotaRatio, QuotaSample, Tariff,
+};
+pub use history::{
+    cooccurrences, correction_stats, corrections_usable, fate_of, file_mentions, fingerprints,
+    label_previous, model_ratios, note, repeated_passages, report, winnow, Cooccurrence,
+    CorrectionLabel, CorrectionStats, Fate, HistoryEntry, HistoryReport, ModelRatio, PromptRecord,
+    RepeatedPassage, TokenSample, Winnowed,
+};
+pub use segment::{segment, Block, BlockKind, Origin};
+pub use task::{
+    analyze, classify, declared_scope, detect_delivery, in_scope, is_shared_branch, Analysis,
+    CheckBox, Delivery, Detector, MissingBox, Note, NoteKind, TaskKind,
+};

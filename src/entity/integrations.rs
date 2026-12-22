@@ -13,6 +13,39 @@
 
 use serde_json::Value;
 
+/// Strumenti che fanno una domanda all'utente (scelte, approvazione del piano).
+pub const QUESTION_TOOLS: &str = "AskUserQuestion|ExitPlanMode";
+/// Strumenti ascoltati in `PreToolUse`: domande, modifica dei file (perimetro) e shell (build).
+pub const PRETOOLUSE_TOOLS: &str = "AskUserQuestion|ExitPlanMode|Edit|Write|Bash";
+/// Eventi hook di Claude Code collegati dal bridge `spritzer hook` e loro `matcher`
+/// (`None` = evento senza matcher, tutti gli strumenti).
+pub const HOOK_EVENTS: [(&str, Option<&str>); 7] = [
+    ("PermissionRequest", None),
+    ("Notification", None),
+    ("PreToolUse", Some(PRETOOLUSE_TOOLS)),
+    ("PostToolUse", Some(QUESTION_TOOLS)),
+    ("UserPromptSubmit", None),
+    ("Stop", None),
+    ("SessionEnd", None),
+];
+
+/// Vero se fra i gruppi `hooks` di un evento in `settings.json` c'è il bridge atteso: un hook
+/// il cui comando è riconosciuto da `is_bridge` e il `matcher` combacia (`None` = gruppo senza
+/// matcher).
+pub fn hook_group_matches(groups: &Value, matcher: Option<&str>, is_bridge: &dyn Fn(&str) -> bool) -> bool {
+    let Some(gs) = groups.as_array() else { return false };
+    gs.iter().any(|g| {
+        let matcher_ok = match matcher {
+            Some(m) => g.get("matcher").and_then(Value::as_str) == Some(m),
+            None => g.get("matcher").is_none_or(Value::is_null),
+        };
+        matcher_ok
+            && g["hooks"]
+                .as_array()
+                .is_some_and(|hs| hs.iter().any(|h| h["command"].as_str().is_some_and(is_bridge)))
+    })
+}
+
 /// Agente i cui collegamenti con spritzer vengono controllati.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Agent {
@@ -354,5 +387,48 @@ mod tests {
         assert!(has_missing(&checks, Agent::Claude));
         assert!(!has_missing(&checks, Agent::Codex));
         assert!(!has_missing(&[], Agent::Claude));
+    }
+
+    #[test]
+    fn hook_events_cover_edit_write_and_bash() {
+        let matcher = |event: &str| HOOK_EVENTS.iter().find(|(e, _)| *e == event).and_then(|(_, m)| *m);
+        let pre = matcher("PreToolUse").unwrap();
+        for tool in ["AskUserQuestion", "ExitPlanMode", "Edit", "Write", "Bash"] {
+            assert!(pre.split('|').any(|t| t == tool), "PreToolUse senza {tool}: {pre}");
+        }
+        assert_eq!(matcher("PostToolUse"), Some(QUESTION_TOOLS));
+        for event in ["PermissionRequest", "Notification", "UserPromptSubmit", "Stop", "SessionEnd"] {
+            assert_eq!(matcher(event), None, "{event}");
+        }
+        assert!(HOOK_EVENTS.iter().any(|(e, _)| *e == "PreToolUse"));
+        assert!(HOOK_EVENTS.iter().any(|(e, _)| *e == "Stop"));
+    }
+
+    #[test]
+    fn hook_group_matches_checks_matcher_and_bridge() {
+        let bridge = |c: &str| c.contains("spritzer") && c.ends_with("hook");
+        let groups = serde_json::json!([
+            { "matcher": "Read", "hooks": [{ "type": "command", "command": "C:/spritzer.exe hook" }] },
+            { "matcher": QUESTION_TOOLS, "hooks": [{ "type": "command", "command": "~/.claude/other.sh" }] }
+        ]);
+        assert!(!hook_group_matches(&groups, Some(QUESTION_TOOLS), &bridge));
+        let groups = serde_json::json!([
+            { "matcher": "Read", "hooks": [{ "type": "command", "command": "C:/spritzer.exe hook" }] },
+            { "matcher": QUESTION_TOOLS, "hooks": [{ "type": "command", "command": "C:/spritzer.exe hook" }] }
+        ]);
+        assert!(hook_group_matches(&groups, Some(QUESTION_TOOLS), &bridge));
+        assert!(!hook_group_matches(&groups, Some(PRETOOLUSE_TOOLS), &bridge));
+        assert!(!hook_group_matches(&groups, None, &bridge));
+        let no_matcher = serde_json::json!([
+            { "hooks": [{ "type": "command", "command": "C:/spritzer.exe hook" }] }
+        ]);
+        assert!(hook_group_matches(&no_matcher, None, &bridge));
+        assert!(!hook_group_matches(&no_matcher, Some(QUESTION_TOOLS), &bridge));
+        let with_null = serde_json::json!([
+            { "matcher": null, "hooks": [{ "type": "command", "command": "C:/spritzer.exe hook" }] }
+        ]);
+        assert!(hook_group_matches(&with_null, None, &bridge));
+        assert!(!hook_group_matches(&serde_json::json!({}), Some(QUESTION_TOOLS), &bridge));
+        assert!(!hook_group_matches(&serde_json::json!([]), None, &bridge));
     }
 }

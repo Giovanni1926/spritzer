@@ -1,0 +1,266 @@
+//! Fatti della sessione di destinazione per ogni pane con un agente: file e intervalli di
+//! righe letti, file modificati, compattazioni, contesto e ora dell'ultima risposta.
+//!
+//! Un thread di background legge in modo incrementale (per offset, solo righe complete) il
+//! transcript di ciascun pane osservato e sveglia la UI con `Wake::SessionFacts` quando i dati
+//! cambiano. I formati stanno in un file per agente: `claude.rs` (Claude Code),
+//! `copilot.rs` (GitHub Copilot CLI) e `opencode.rs` (opencode, letto dal database SQLite);
+//! gli altri aggiungono i loro lettori sullo stesso modello comune in
+//! `entity::prompt::session`.
+
+mod claude;
+pub(crate) mod copilot;
+pub(crate) mod opencode;
+pub(crate) mod tail;
+pub(crate) mod transcript;
+
+pub(crate) use tail::Tail;
+
+use super::usage::{Agent, Target};
+use crate::control::input::{Wake, Waker};
+use crate::entity::prompt::session::SessionFacts;
+use claude::ClaudeReader;
+use copilot::CopilotReader;
+use opencode::OpencodeReader;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
+use transcript::{PaneSession, claude_transcript, copilot_sessions_dir, find_copilot_events_in, opencode_db_path, session_transcript};
+
+const BUSY: Duration = Duration::from_secs(1);
+const IDLE: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+struct State {
+    targets: HashMap<u64, Target>,
+    snaps: HashMap<u64, SessionFacts>,
+}
+
+struct Hub {
+    state: Mutex<State>,
+    cv: Condvar,
+}
+
+static HUB: OnceLock<Hub> = OnceLock::new();
+
+fn hub() -> &'static Hub {
+    HUB.get_or_init(|| Hub { state: Mutex::new(State::default()), cv: Condvar::new() })
+}
+
+fn lock() -> MutexGuard<'static, State> {
+    hub().state.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Avvia il thread (una volta sola) con il waker della finestra.
+pub fn init(waker: Waker) {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    if STARTED.set(()).is_ok() {
+        let _ = std::thread::Builder::new().name("session-facts".into()).spawn(move || worker(waker));
+    }
+}
+
+/// Osserva il pane `pane_id` con il suo agente, processo e cartella corrente.
+pub fn watch(pane_id: u64, target: Target) {
+    let mut s = lock();
+    if s.targets.get(&pane_id) != Some(&target) {
+        s.targets.insert(pane_id, target);
+        s.snaps.remove(&pane_id);
+        hub().cv.notify_all();
+    }
+}
+
+pub fn unwatch(pane_id: u64) {
+    let mut s = lock();
+    s.targets.remove(&pane_id);
+    s.snaps.remove(&pane_id);
+    hub().cv.notify_all();
+}
+
+/// Ultimi fatti letti per il pane (`None` se il pane non è osservato o la sessione non ha
+/// ancora dati).
+pub fn snapshot(pane_id: u64) -> Option<SessionFacts> {
+    lock().snaps.get(&pane_id).cloned()
+}
+
+fn resolve_claude(target: &Target) -> Option<PathBuf> {
+    match target.pid.and_then(session_transcript) {
+        Some(PaneSession::Transcript(p)) => Some(p),
+        Some(PaneSession::Pending) => None,
+        None => target
+            .pane_session
+            .as_deref()
+            .and_then(crate::boundary::cli::statusline::pane_transcript)
+            .or_else(|| claude_transcript(&target.cwd)),
+    }
+}
+
+fn resolve_copilot(target: &Target, cache: &mut HashMap<PathBuf, Option<String>>) -> Option<PathBuf> {
+    let root = copilot_sessions_dir()?;
+    find_copilot_events_in(&root, &target.cwd, cache)
+}
+
+#[derive(Default)]
+struct PaneReader {
+    target: Option<Target>,
+    agent: Option<Agent>,
+    path: Option<PathBuf>,
+    tail: Option<Tail>,
+    claude: ClaudeReader,
+    copilot: CopilotReader,
+    copilot_cwd_cache: HashMap<PathBuf, Option<String>>,
+    opencode: OpencodeReader,
+    opencode_db: Option<PathBuf>,
+    opencode_session: Option<String>,
+}
+
+impl PaneReader {
+    fn reset(&mut self, target: &Target) {
+        self.agent = Some(target.agent);
+        self.path = None;
+        self.tail = None;
+        self.claude = ClaudeReader::new(Some(target.cwd.clone()));
+        self.copilot = CopilotReader::new(Some(target.cwd.clone()));
+        self.opencode = OpencodeReader::new(Some(target.cwd.clone()));
+        self.opencode_db = None;
+        self.opencode_session = None;
+    }
+
+    /// Legge il nuovo; restituisce `(cambiato, occupato)`.
+    fn poll(&mut self, target: &Target) -> (bool, bool) {
+        if self.target.as_ref() != Some(target) {
+            self.target = Some(target.clone());
+            self.reset(target);
+        }
+        if target.agent == Agent::OpenCode {
+            let db = opencode_db_path();
+            let session = db.as_deref().and_then(|db| opencode::latest_session(db, &target.cwd));
+            let changed = match (db, session) {
+                (Some(db), Some(sid)) => {
+                    let switched = self.opencode_session.as_deref() != Some(sid.as_str())
+                        || self.opencode_db.as_deref() != Some(db.as_path());
+                    if switched {
+                        self.opencode = OpencodeReader::new(Some(target.cwd.clone()));
+                        self.opencode_db = Some(db.clone());
+                        self.opencode_session = Some(sid.clone());
+                    }
+                    self.opencode.poll(&db, &sid) || switched
+                }
+                _ => {
+                    let had = self.opencode_session.take().is_some();
+                    self.opencode_db = None;
+                    self.opencode = OpencodeReader::new(Some(target.cwd.clone()));
+                    had
+                }
+            };
+            return (changed, false);
+        }
+        let path = match target.agent {
+            Agent::Claude => resolve_claude(target),
+            Agent::Copilot => resolve_copilot(target, &mut self.copilot_cwd_cache),
+            _ => None,
+        };
+        if self.path != path {
+            self.path = path;
+            self.agent = Some(target.agent);
+            self.claude = ClaudeReader::new(Some(target.cwd.clone()));
+            self.copilot = CopilotReader::new(Some(target.cwd.clone()));
+            self.tail = None;
+            if self.path.is_none() {
+                return (true, false);
+            }
+        }
+        if self.tail.is_none() {
+            if let Some(p) = self.path.clone() {
+                self.tail = Some(Tail::new(p));
+            }
+        }
+        let Some(tail) = self.tail.as_mut() else { return (false, false) };
+        let agent = target.agent;
+        let (claude, copilot) = (&mut self.claude, &mut self.copilot);
+        match tail.read_new(|l| match agent {
+            Agent::Claude => claude.feed_line(l),
+            Agent::Copilot => copilot.feed_line(l),
+            _ => {}
+        }) {
+            Some(changed) => (changed, changed),
+            None => {
+                let exists = self.path.as_ref().is_some_and(|p| p.is_file());
+                self.tail = None;
+                self.claude = ClaudeReader::new(Some(target.cwd.clone()));
+                self.copilot = CopilotReader::new(Some(target.cwd.clone()));
+                if exists {
+                    // Troncato: si riparte da capo al giro dopo.
+                    (true, true)
+                } else {
+                    self.path = None;
+                    (true, false)
+                }
+            }
+        }
+    }
+
+    fn facts(&self) -> SessionFacts {
+        match self.agent {
+            Some(Agent::Copilot) => self.copilot.facts().clone(),
+            Some(Agent::OpenCode) => self.opencode.facts().clone(),
+            _ => self.claude.facts().clone(),
+        }
+    }
+}
+
+fn worker(waker: Waker) {
+    let hub = hub();
+    let mut readers: HashMap<u64, PaneReader> = HashMap::new();
+    loop {
+        let targets: Vec<(u64, Target)> = {
+            let mut s = lock();
+            if s.targets.is_empty() {
+                s = hub.cv.wait_while(s, |s| s.targets.is_empty()).unwrap_or_else(|e| e.into_inner());
+            }
+            s.targets.iter().map(|(id, t)| (*id, t.clone())).collect()
+        };
+        readers.retain(|id, _| targets.iter().any(|(t, _)| t == id));
+        let mut busy = false;
+        let mut updates = Vec::new();
+        for (id, target) in &targets {
+            let r = readers.entry(*id).or_default();
+            let (changed, active) = r.poll(target);
+            busy |= active;
+            updates.push((*id, changed));
+        }
+        let mut woke = false;
+        {
+            let mut s = lock();
+            for (id, changed) in updates {
+                if !s.targets.contains_key(&id) {
+                    continue;
+                }
+                // I fatti si copiano solo quando cambiano (o quando il pane non ne ha ancora):
+                // una sessione lunga ha migliaia di letture e il giro è ogni secondo.
+                if !changed && s.snaps.contains_key(&id) {
+                    continue;
+                }
+                let facts = readers.get(&id).map(PaneReader::facts).unwrap_or_default();
+                let changed = match s.snaps.get(&id) {
+                    Some(old) => old != &facts,
+                    None => !facts.is_empty(),
+                };
+                if changed {
+                    if facts.is_empty() {
+                        s.snaps.remove(&id);
+                    } else {
+                        s.snaps.insert(id, facts);
+                    }
+                    woke = true;
+                }
+            }
+        }
+        if woke {
+            waker.wake(Wake::SessionFacts);
+        }
+        let wait = if busy { BUSY } else { IDLE };
+        let s = lock();
+        let _ = hub.cv.wait_timeout(s, wait);
+    }
+}

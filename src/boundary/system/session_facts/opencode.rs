@@ -46,14 +46,6 @@ impl OpencodeReader {
         &self.facts
     }
 
-    /// Cambia cartella della sessione (i fatti si azzerano al prossimo `poll`).
-    pub fn set_cwd(&mut self, cwd: Option<String>) {
-        if self.cwd != cwd {
-            self.cwd = cwd;
-            self.reset_session();
-        }
-    }
-
     fn reset_session(&mut self) {
         self.facts = SessionFacts::default();
         self.session = None;
@@ -88,7 +80,8 @@ impl OpencodeReader {
         after != before
     }
 
-    /// Lettura completa in un colpo solo.
+    /// Lettura completa in un colpo solo (usata dai test).
+    #[cfg(test)]
     pub fn read(db: &Path, session_id: &str, cwd: Option<&str>) -> SessionFacts {
         let mut r = Self::new(cwd.map(str::to_string));
         r.poll(db, session_id);
@@ -167,6 +160,25 @@ impl OpencodeReader {
     fn new_has_session_messages(&self) -> bool {
         self.last_seq.is_some()
     }
+}
+
+/// Sessione opencode più recente della cartella `cwd` nel database (non figlia e non archiviata).
+#[cfg(feature = "sqlite")]
+pub(crate) fn latest_session(db: &Path, cwd: &str) -> Option<String> {
+    use rusqlite::{Connection, OpenFlags};
+    use std::time::Duration;
+    let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
+    let _ = conn.busy_timeout(Duration::from_millis(500));
+    let mut st = conn
+        .prepare("SELECT id, directory FROM session_v2 WHERE parent_id IS NULL AND time_archived IS NULL ORDER BY time_updated DESC LIMIT 5000")
+        .ok()?;
+    let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok()?;
+    rows.flatten().find(|(_, dir)| super::transcript::same_dir(dir, cwd)).map(|(id, _)| id)
+}
+
+#[cfg(not(feature = "sqlite"))]
+pub(crate) fn latest_session(_db: &Path, _cwd: &str) -> Option<String> {
+    None
 }
 
 #[cfg(feature = "sqlite")]

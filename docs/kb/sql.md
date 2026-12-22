@@ -26,6 +26,9 @@ Server, PostgreSQL, MySQL/MariaDB, Oracle, Snowflake, Databricks, SQLite e ODBC 
 - «Prova connessione» con esito visibile, «Salva password» / «Dimentica la password»: le
   password stanno nella Gestione credenziali di Windows, o si chiedono e restano solo in memoria;
   mai in `config.toml`. Anche autenticazione integrata.
+- La password salvata e la stringa di connessione completa che la contiene (con `PWD={…}`) si
+  oscurano con il nome della connessione (es. `‹prova›`) nel testo analizzato dalla finestra del
+  prompt, anche se deboli; i valori restano solo in memoria durante l'analisi.
 - Sola lettura e colore della connessione: le istruzioni che modificano chiedono conferma sulle
   connessioni in sola lettura o colorate («produzione»).
 - Anteprima della stringa di connessione (senza password). In evidenza vicino ai pulsanti c'è il
@@ -111,6 +114,18 @@ stdout, avvisi ed errori su stderr; codici di uscita: 0 riuscito, 1 errore SQL o
   indici e trigger; risolve alias e `schema.tabella`; «tabella non trovata» se non esiste.
 - Gli errori con posizione si evidenziano nell'editor; un click sull'errore porta lì.
 - Senza terminali nella pagina il foglio prende tutto lo spazio.
+
+## Tabelle SQL nella finestra del prompt
+
+Quando il prompt nomina tabelle di una connessione SQL del workspace (anche al singolare o al
+plurale), i riferimenti aggiunti in coda riguardano solo le tabelle nominate: le colonne citate,
+i passi di join del percorso più breve fra le chiavi esterne (per esempio
+`clienti.id = ordini.cliente_id`, `ordini.id = righe_ordine.ordine_id`,
+`righe_ordine.prodotto_id = prodotti.id`), il dialetto del motore e il permesso di scrittura
+della connessione («sola lettura» o scrittura consentita da CLI e MCP). Il resto dello schema non
+viene allegato: l'agente può chiederlo a `spritzer-sql --mcp`. Se una tabella citata non esiste,
+una nota dice «tabella non trovata» con le tabelle dal nome più vicino; se due tabelle citate non
+sono collegate da un percorso di chiavi esterne, una nota lo segnala.
 
 ## Risultati
 

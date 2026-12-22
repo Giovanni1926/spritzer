@@ -277,7 +277,11 @@ impl Program {
             Program::GitBash => {
                 let bash = crate::boundary::system::programs::detected().and_then(|d| d.git_bash.clone());
                 let exe = bash.map(|p| crate::boundary::system::programs::quote_arg(&p.to_string_lossy())).unwrap_or_else(|| "bash.exe".into());
-                return format!("{exe} --login -i");
+                return if config.shell_integration {
+                    crate::boundary::system::programs::git_bash_command(&exe)
+                } else {
+                    format!("{exe} --login -i")
+                };
             }
             Program::Claude => crate::boundary::system::programs::agent_command(config.claude_command.trim(), "claude"),
             Program::Codex => crate::boundary::system::programs::agent_command(config.codex_command.trim(), "codex"),
@@ -294,9 +298,14 @@ impl Program {
         if !cmd.is_empty() {
             return crate::control::pty::cmd_line(&cmd);
         }
-        match config.shell_command.trim() {
+        let line = match config.shell_command.trim() {
             "" => crate::control::pty::default_shell(),
             s => s.to_string(),
+        };
+        if config.shell_integration {
+            crate::boundary::system::programs::with_shell_integration(&line)
+        } else {
+            line
         }
     }
 
@@ -1277,6 +1286,17 @@ mod tests {
         let mut c = Config::default();
         let shell = Program::Shell.command_line(&c, "");
         assert!(shell.contains("powershell.exe") || shell.contains("pwsh.exe"));
+        assert!(shell.contains("-NoExit -EncodedCommand "), "integrazione OSC 133 attiva di default: {shell}");
+        c.shell_integration = false;
+        let plain = Program::Shell.command_line(&c, "");
+        assert!(plain.contains("powershell.exe") || plain.contains("pwsh.exe"));
+        assert!(!plain.contains("-EncodedCommand"), "spenta: {plain}");
+        c.shell_integration = true;
+        let bash = Program::GitBash.command_line(&c, "");
+        assert!(bash.contains("--init-file") && bash.ends_with(" -i"), "{bash}");
+        c.shell_integration = false;
+        assert!(Program::GitBash.command_line(&c, "").ends_with(" --login -i"));
+        c.shell_integration = true;
         assert!(Program::Claude.command_line(&c, "").ends_with("/d /s /c \"claude\""));
         assert!(Program::Codex.command_line(&c, "").ends_with("/c \"codex\""));
         assert!(Program::OpenCode.command_line(&c, "").ends_with("/c \"opencode\""));
