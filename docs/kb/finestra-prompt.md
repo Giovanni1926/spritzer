@@ -41,11 +41,16 @@
 - L'indice momentaneo dei termini ricorda per sessione dove portano i termini già risolti, li
   completa nel «Prima» e segnala lo stesso termine che ora punta altrove.
 - I file citati con modifiche non salvate danno una nota con «Salva e invia». I segreti noti
-  (variabili `$env` segrete, password e stringhe di connessione SQL) si oscurano per valore con il
-  nome al posto del valore; i dati personali riconosciuti (IBAN, carte, codice fiscale) si
-  oscurano allo stesso modo, e le frasi rivolte al modello vengono racchiuse come dato con una
-  nota. Materiale tagliato (JSON, fence, SQL non chiusi) e link locali irraggiungibili danno una
-  nota.
+  (variabili `$env` segrete in uso e password salvate delle connessioni SQL, con la stringa di
+  connessione completa) si oscurano sempre per valore, anche se deboli, con il nome al posto del
+  valore (`‹DB_PASSWORD›`): in «Dopo», in ciò che si copia o si invia, nelle note e nella bozza
+  salvata, anche se il valore è spezzato da colori del terminale o scritto con gli escape del JSON.
+  L'elenco delle trasformazioni ne riporta i nomi, senza «Annulla»; il «Prima» resta com'è fino
+  alla chiusura di Spritzer, e «Salva» di un file `.prompt.md` scrive il «Prima» così com'è. Una
+  password chiesta e non salvata non è nota.
+  I dati personali riconosciuti (IBAN, carte, codice fiscale) si oscurano allo stesso modo, e le
+  frasi rivolte al modello vengono racchiuse come dato con una nota. Materiale tagliato (JSON,
+  fence, SQL non chiusi) e link locali irraggiungibili danno una nota.
 - Le note del lint hanno gravità secondo il punto della sessione (primo prompt o successivo,
   compattazione recente, agente di destinazione); le risposte brevi a una domanda dell'agente non
   ricevono note. Le regole si spengono dalla loro nota per il workspace e si riaccendono dalle

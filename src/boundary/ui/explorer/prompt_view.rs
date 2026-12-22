@@ -24,6 +24,8 @@ const FOOTER_H: f32 = 38.0;
 const ROW_H: f32 = 28.0;
 const BTN_H: f32 = 26.0;
 const DIVIDER_W: f32 = 1.0;
+/// Id di una trasformazione che non si annulla (segreti noti): la riga non ha pulsante.
+pub const FIXED_TRANSFORM: usize = usize::MAX;
 
 /// Gravità di una nota (colore del segno e della sottolineatura).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -497,6 +499,8 @@ impl PromptView {
                     let sw = d.r.ui_text_width(s);
                     d.ui_text(s, rr.x + rr.w - sw - 4.0, style::center_y(y, ROW_H, 18.0), sw + 4.0, 20.0, hex(t.muted));
                     (rr.w - sw - 24.0).max(0.0)
+                } else if trn.id == FIXED_TRANSFORM {
+                    (rr.w - 20.0).max(0.0)
                 } else {
                     let action = tr("Annulla");
                     let bw = (d.r.ui_text_width(action) + 20.0).max(48.0);

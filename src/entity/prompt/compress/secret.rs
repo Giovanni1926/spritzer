@@ -42,7 +42,9 @@ fn redact_line(content: &str) -> Option<String> {
                 i += 1;
             }
             let token = &content[start..i];
-            if is_high_entropy(token) {
+            // Il nome di un segreto noto fra ‹ › resta leggibile.
+            let label = content[..start].ends_with('‹') && content[i..].starts_with('›');
+            if !label && is_high_entropy(token) {
                 while i < bytes.len() && bytes[i] == b'=' {
                     i += 1;
                 }

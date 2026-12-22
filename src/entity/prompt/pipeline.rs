@@ -8,6 +8,7 @@
 
 use super::compress::{self, Compressed, ansi, drain, grid, json, secret, trace};
 use super::emit;
+use super::secret::KnownSecrets;
 use super::segment::{BlockKind, Origin, segment};
 use crate::entity::tokens::{TextKind, estimate};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -67,6 +68,8 @@ pub struct Reduction {
 pub struct Output {
     pub after: String,
     pub reductions: Vec<Reduction>,
+    /// Nomi dei segreti noti oscurati per valore (mai i valori); non si annulla.
+    pub obscured: Vec<String>,
     pub tokens_before: u64,
     pub tokens_after: u64,
 }
@@ -79,20 +82,38 @@ struct Part {
 
 /// Calcola il «Dopo» di `text`. `pasted` sono gli intervalli (byte) incollati, `undone` gli id
 /// delle riduzioni annullate, `files` i file del workspace relativi alla radice, `refs` i
-/// riferimenti risolti da mettere in coda.
-pub fn run(text: &str, pasted: &[Range<usize>], undone: &[usize], files: &[String], refs: &[emit::Reference]) -> Output {
+/// riferimenti risolti da mettere in coda, `secrets` i segreti noti: si oscurano sull'intero
+/// testo prima di segmentare e ridurre, così nessuna riduzione li spezza o li riporta.
+pub fn run(
+    text: &str,
+    pasted: &[Range<usize>],
+    undone: &[usize],
+    files: &[String],
+    refs: &[emit::Reference],
+    secrets: &KnownSecrets,
+) -> Output {
     let mut out = Output::default();
+    // Il peso del «Prima» è quello del testo scritto, non di quello oscurato.
+    for (range, parts) in groups(text, pasted) {
+        out.tokens_before += estimate(&text[range], text_kind(parts[0].kind));
+    }
+    let (masked, moved) = secrets.mask_pasted(text, pasted);
+    out.obscured = masked.names;
+    let (text, pasted) = (masked.text.as_str(), moved.as_slice());
+    let refs: Vec<emit::Reference> = refs
+        .iter()
+        .map(|r| emit::Reference { term: secrets.obscure(&r.term).text, target: secrets.obscure(&r.target).text, quoted: r.quoted })
+        .collect();
     let mut blocks: Vec<emit::Block> = Vec::new();
     let mut weight = 0;
     let mut chars = 0;
-    for (range, parts) in groups(text, pasted) {
+    for (_, parts) in groups(text, pasted) {
         let kind = parts[0].kind;
-        out.tokens_before += estimate(&text[range.clone()], text_kind(kind));
         let mut body = String::new();
         for p in &parts {
             let source = &text[p.range.clone()];
             if p.pasted {
-                body.push_str(&reduce(source, kind, undone, files, &mut out.reductions));
+                body.push_str(&reduce(source, kind, undone, files, secrets, &mut out.reductions));
             } else {
                 body.push_str(source);
             }
@@ -108,7 +129,7 @@ pub fn run(text: &str, pasted: &[Range<usize>], undone: &[usize], files: &[Strin
             k => emit::Block::material(k, body, None),
         });
     }
-    out.after = emit::emit(&blocks, &[], refs);
+    out.after = emit::emit(&blocks, &[], &refs);
     // Tag e righe vuote aggiunti dall'emissione.
     let extra: String = out.after.chars().skip(chars).collect();
     out.tokens_after = weight + estimate(&extra, TextKind::Prose);
@@ -165,7 +186,14 @@ fn groups(text: &str, pasted: &[Range<usize>]) -> Vec<(Range<usize>, Vec<Part>)>
     out
 }
 
-fn reduce(source: &str, kind: BlockKind, undone: &[usize], files: &[String], out: &mut Vec<Reduction>) -> String {
+fn reduce(
+    source: &str,
+    kind: BlockKind,
+    undone: &[usize],
+    files: &[String],
+    secrets: &KnownSecrets,
+    out: &mut Vec<Reduction>,
+) -> String {
     let steps: &[Step] = match kind {
         BlockKind::Log => &[Step::Ansi, Step::Log, Step::Trace, Step::Secret],
         BlockKind::StackTrace => &[Step::Ansi, Step::Trace, Step::Secret],
@@ -175,7 +203,9 @@ fn reduce(source: &str, kind: BlockKind, undone: &[usize], files: &[String], out
     };
     let mut text = source.to_string();
     for &step in steps {
-        let c: compress::Compressed = step.run(&text, files);
+        let mut c: compress::Compressed = step.run(&text, files);
+        // Una riduzione non deve ricomporre un valore noto.
+        c.text = secrets.obscure(&c.text).text;
         if c.text == text {
             continue;
         }
@@ -233,18 +263,18 @@ mod tests {
     #[test]
     fn written_text_is_untouched() {
         for text in ["il test di split non passa più", "prima\n\n```rust\nfn a() {}\n```\n\ndopo"] {
-            let o = run(text, &[], &[], &files(), &[]);
+            let o = run(text, &[], &[], &files(), &[], &KnownSecrets::new());
             assert_eq!(o.after, text);
             assert!(o.reductions.is_empty());
             assert_eq!(o.tokens_after, o.tokens_before);
         }
-        assert_eq!(run("", &[], &[], &[], &[]), Output::default());
+        assert_eq!(run("", &[], &[], &[], &[], &KnownSecrets::new()), Output::default());
     }
 
     #[test]
     fn pasted_word_does_not_split_the_sentence() {
         let text = "guarda fn main() {} e sistemalo";
-        let o = run(text, &[7..19], &[], &files(), &[]);
+        let o = run(text, &[7..19], &[], &files(), &[], &KnownSecrets::new());
         assert_eq!(o.after, text);
     }
 
@@ -253,7 +283,7 @@ mod tests {
         let log = LOG.replace("\r\n", "\n");
         let question = "il test di split non passa più, sistemalo";
         let text = format!("{question}\n\n{log}");
-        let o = run(&text, &[question.len() + 2..text.len()], &[], &files(), &[]);
+        let o = run(&text, &[question.len() + 2..text.len()], &[], &files(), &[], &KnownSecrets::new());
         assert!(o.after.ends_with(question), "{}", o.after);
         assert!(o.after.starts_with('<'));
         assert!(o.after.contains("split_plsql_units ... FAILED"));
@@ -264,10 +294,10 @@ mod tests {
     #[test]
     fn undo_survives_edits_elsewhere() {
         let log = LOG.replace("\r\n", "\n");
-        let first = run(&log, &[0..log.len()], &[], &files(), &[]);
+        let first = run(&log, &[0..log.len()], &[], &files(), &[], &KnownSecrets::new());
         let undone: Vec<usize> = first.reductions.iter().map(|r| r.id).collect();
         let text = format!("altra frase\n\n{log}");
-        let again = run(&text, &[13..text.len()], &undone, &files(), &[]);
+        let again = run(&text, &[13..text.len()], &undone, &files(), &[], &KnownSecrets::new());
         assert!(!again.reductions.is_empty());
         assert!(again.reductions.iter().all(|r| r.undone), "{:?}", again.reductions);
         assert_eq!(again.after.matches(" ... ok").count(), log.matches(" ... ok").count());
@@ -276,7 +306,7 @@ mod tests {
     #[test]
     fn without_workspace_files_traces_stay_whole() {
         let log = LOG.replace("\r\n", "\n");
-        let o = run(&log, &[0..log.len()], &[], &[], &[]);
+        let o = run(&log, &[0..log.len()], &[], &[], &[], &KnownSecrets::new());
         assert!(o.reductions.iter().all(|r| r.step != Step::Trace));
     }
 
@@ -284,10 +314,10 @@ mod tests {
     fn secret_is_masked_even_inside_a_sentence() {
         let key = "sk-ant-api03-Zx9Qw7Er5Ty3Ui1Op8As6Df4Gh2Jk0Lz";
         let text = format!("usa {key} per provare");
-        let o = run(&text, &[4..4 + key.len()], &[], &[], &[]);
+        let o = run(&text, &[4..4 + key.len()], &[], &[], &[], &KnownSecrets::new());
         assert!(!o.after.contains(key), "{}", o.after);
         let id = o.reductions[0].id;
-        assert!(run(&text, &[4..4 + key.len()], &[id], &[], &[]).after.contains(key));
+        assert!(run(&text, &[4..4 + key.len()], &[id], &[], &[], &KnownSecrets::new()).after.contains(key));
     }
 
     /// Dalla recensione di #146: una frase incollata si controlla come se fosse scritta a mano.
@@ -305,5 +335,39 @@ mod tests {
         assert_eq!(material(&text, &[9..text.len()]), [9..text.len()]);
         let long = "una frase\n".repeat(20);
         assert_eq!(material(&long, &[0..long.len()]).len(), 1);
+    }
+
+    fn known() -> KnownSecrets {
+        let mut s = KnownSecrets::new();
+        s.push("DB_PASSWORD", "estate2024");
+        s.push("prova", "s3greto;finto");
+        s
+    }
+
+    #[test]
+    fn case_i19_known_secrets_are_masked_with_their_name() {
+        let text = "Connection failed: password=estate2024\nServer=db;PWD={s3greto;finto}\n";
+        let o = run(text, &[0..text.len()], &[], &[], &[], &known());
+        assert!(o.after.contains("password=‹DB_PASSWORD›"), "{}", o.after);
+        assert!(o.after.contains("PWD={‹prova›}"), "{}", o.after);
+        assert_eq!(o.obscured, ["DB_PASSWORD", "prova"]);
+        assert!(!format!("{o:?}").contains("estate2024"));
+        assert!(!format!("{o:?}").contains("s3greto"));
+    }
+
+    #[test]
+    fn known_secrets_survive_reductions_undo_and_references() {
+        // Valore spezzato da colori, testo scritto a mano e riferimenti: nulla trapela, neanche
+        // annullando tutte le riduzioni.
+        let text = "errore con estate2024\n\x1b[31mERROR estate\x1b[0m2024 rifiutata\n";
+        let pasted = [text.find('\x1b').unwrap()..text.len()];
+        let refs = [emit::Reference::quote("estate2024", "src/a.rs estate2024")];
+        let first = run(text, &pasted, &[], &[], &refs, &known());
+        let undone: Vec<usize> = first.reductions.iter().map(|r| r.id).collect();
+        let second = run(text, &pasted, &undone, &[], &refs, &known());
+        for o in [first, second] {
+            assert!(!o.after.contains("estate"), "{}", o.after);
+            assert!(o.after.contains("‹DB_PASSWORD›"));
+        }
     }
 }
