@@ -287,7 +287,7 @@ pub fn clipboard_set(text: &str) {
 }
 
 /// Intervallo di righe 1-based compreso coperto dalla selezione del buffer.
-fn selection_lines(buf: &Buffer) -> (usize, usize) {
+pub(super) fn selection_lines(buf: &Buffer) -> (usize, usize) {
     let (a, b) = buf.sel();
     let start = a.line + 1;
     let end = if b.col == 0 && b.line > a.line { b.line } else { b.line + 1 };

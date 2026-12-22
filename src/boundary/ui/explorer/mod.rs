@@ -24,6 +24,7 @@ mod file_ops;
 pub mod git_section;
 mod image;
 mod preview;
+mod prompt_attach;
 mod prompt_card;
 mod prompt_file;
 mod prompt_view;
@@ -3857,6 +3858,11 @@ impl Explorer {
     /// Selezione del documento aperto su `path` (vuota senza selezione), a vista o in una tab
     /// messa via; `None` se il file non è aperto. Per `{{file}}` e `{{selection}}` del prompt.
     pub fn document_selection(&self, path: &Path) -> Option<String> {
+        self.open_document(path).map(Editor::selection_text)
+    }
+
+    /// Documento aperto su `path`, a vista, in una tab messa via o in una finestra staccata.
+    fn open_document(&self, path: &Path) -> Option<&Editor> {
         fn parked(list: &[Parked]) -> impl Iterator<Item = &Editor> {
             list.iter().filter_map(|p| match &p.doc {
                 Doc::Editor(e) => Some(&**e),
@@ -3871,7 +3877,6 @@ impl Explorer {
             .chain(other)
             .chain(floats)
             .find(|e| e.console.is_none() && e.path.as_path() == path)
-            .map(Editor::selection_text)
     }
 
     /// Aggiunge `text` in fondo al «Prima» della finestra `c`, segnato come incollato, senza

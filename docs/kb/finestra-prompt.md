@@ -170,10 +170,24 @@
 
 ## Allegati
 
-- Trascinando file, cartelle o la selezione dell'albero nell'area «Prima» si aggiunge un
-  riferimento (`file:righe` o cartella); tenendo premuto Ctrl si include il contenuto come blocco.
-  L'elenco degli allegati si ripulisce con `×`, i file inesistenti o binari danno una nota e il
-  massimo è di 10 allegati. All'invio i riferimenti finiscono nel «Dopo».
+- Trascinando sulla colonna del «Prima» file o cartelle, da Esplora file o dall'albero (anche più
+  voci selezionate), si aggiunge un riferimento: il percorso relativo al workspace, con `/` finale
+  per una cartella. Se si trascina un solo file aperto nell'editor con del testo selezionato, il
+  riferimento porta le righe (`src/a.rs:10-20`). Il rilascio altrove (terminali, albero) resta
+  com'era.
+- Con `Ctrl` premuto al rilascio il contenuto del file (o solo le righe selezionate) va nel «Dopo»
+  come blocco `--- percorso ---` … `--- fine percorso ---`; una cartella resta un riferimento. Il
+  contenuto passa dai segreti noti e dalle riduzioni, che compaiono nell'elenco con «Annulla».
+  Oltre 200 KB il file resta un riferimento e una nota lo dice.
+- L'elenco sta sotto il «Prima», con «×» su ogni voce. File inesistenti o binari (anche testo non
+  UTF-8) e voci oltre il limite (10, si cambia nelle impostazioni) danno una nota; la «×» sulla
+  nota le chiude. Lo stesso file non si allega due volte nello stesso modo.
+- Riferimenti e blocchi stanno in coda al «Dopo», quindi vanno con «Invia», «Incolla senza inviare»
+  e «Copia». Mentre i file si leggono l'invio aspetta. Se un file incluso cambia dopo l'allegato,
+  al ricalcolo successivo (o all'invio) si rilegge e una nota lo segnala: in quel caso si preme di
+  nuovo «Invia».
+- Gli allegati restano dopo l'invio, come il testo del «Prima», finché non li togli o scegli
+  «Scarta bozza»; non fanno parte della bozza e si perdono chiudendo l'app.
 
 ## Invio, coda e più destinazioni
 

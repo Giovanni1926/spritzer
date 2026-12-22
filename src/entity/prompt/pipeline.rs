@@ -191,6 +191,18 @@ pub fn run_known(
     out
 }
 
+/// Contenuto di un file allegato (#182): segreti noti oscurati e riduzioni del suo tipo di
+/// blocco (senza un tipo unico vale la prosa: solo escape e segreti). In `after` il testo ridotto.
+pub fn reduce_attached(content: &str, undone: &[usize], files: &[String], secrets: &KnownSecrets) -> Output {
+    let masked = secrets.obscure(content);
+    let whole = [0..masked.text.len()];
+    let mut kinds = segment(&masked.text, &whole).into_iter().map(|b| b.kind);
+    let kind = kinds.next().filter(|k| kinds.all(|other| other == *k)).unwrap_or(BlockKind::Prose);
+    let mut out = Output { obscured: masked.names, ..Output::default() };
+    out.after = reduce(&masked.text, kind, undone, files, secrets, &mut out.reductions);
+    out
+}
+
 /// Peso in token del «Prima», per tipo di blocco.
 pub fn tokens_before(text: &str, pasted: &[Range<usize>], known: &[Known], undone: &[usize]) -> u64 {
     groups(text, pasted, known, undone)

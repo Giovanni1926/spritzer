@@ -7,6 +7,7 @@
 //! i suoi test.
 
 use super::editor::{Editor, TextDrag, clipboard_set};
+use super::prompt_attach::AttachView;
 use super::prompt_card::Card;
 use crate::control::app::copy_provenance::{self as provenance, Origin};
 use crate::boundary::platform::gfx::{Draw, hex};
@@ -124,6 +125,10 @@ pub enum PromptOut {
     SaveFile,
     /// «Chiudi file»: la finestra torna senza file.
     CloseFile,
+    /// «×» su un allegato (#182).
+    RemoveAttachment(usize),
+    /// «×» sulle note degli allegati.
+    DismissAttachNotes,
 }
 
 /// File `.prompt.md` collegato alla finestra, mostrato nell'intestazione del «Prima».
@@ -166,6 +171,8 @@ enum Hit {
     Destination,
     Transform(usize),
     Note(usize),
+    Attachment(usize),
+    AttachNotes,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -173,6 +180,8 @@ struct Layout {
     left_body: Rect,
     right_body: Rect,
     list: Option<Rect>,
+    /// Colonna del «Prima», dove si rilasciano i file da allegare.
+    drop: Rect,
 }
 
 /// Stato di presentazione della finestra del prompt dentro l'editor della console.
@@ -204,6 +213,8 @@ pub struct PromptView {
     /// Parole sottolineate dell'ultimo disegno, con la loro nota: aprono la scheda.
     pub(super) note_words: Vec<(usize, Rect)>,
     pub(super) card: Card,
+    /// Elenco degli allegati sotto il «Prima» (#182).
+    pub(super) attach: AttachView,
 }
 
 impl PromptView {
@@ -225,6 +236,7 @@ impl PromptView {
             note_tips: Vec::new(),
             note_words: Vec::new(),
             card: Card::default(),
+            attach: AttachView::default(),
         }
     }
 
@@ -363,6 +375,8 @@ impl PromptView {
                 Hit::Discard => outs.push(PromptOut::DiscardDraft),
                 Hit::SaveFile => outs.push(PromptOut::SaveFile),
                 Hit::CloseFile => outs.push(PromptOut::CloseFile),
+                Hit::Attachment(i) => outs.push(PromptOut::RemoveAttachment(i)),
+                Hit::AttachNotes => outs.push(PromptOut::DismissAttachNotes),
             }
             return PromptClick::Handled(outs);
         }
@@ -409,6 +423,8 @@ impl PromptView {
             Hit::SaveFile => "Scrivi il «Prima» nel file (Ctrl+S)",
             Hit::CloseFile => "Torna alla finestra senza file",
             Hit::Transform(_) => "Annulla",
+            Hit::Attachment(_) => "Rimuovi l'allegato",
+            Hit::AttachNotes => "Chiudi le note",
             Hit::Note(_) => return None,
         };
         Some((*r, tr(text).to_string()))
@@ -428,9 +444,17 @@ impl PromptView {
         (!texts.is_empty()).then(|| (rect, texts.join("\n\n")))
     }
 
+    /// Il punto è nella colonna del «Prima» (testo o allegati) dell'ultimo disegno.
+    pub(super) fn takes_drop(&self, x: f32, y: f32) -> bool {
+        self.layout.drop.contains(x, y)
+    }
+
     /// Rotella: scorre il «Dopo» o l'elenco se il punto è lì; false se è il testo del «Prima».
     /// `horizontal` (`Shift+rotella`, touchpad) vale per il «Dopo».
     pub fn wheel(&mut self, x: f32, y: f32, delta: i32, horizontal: bool) -> bool {
+        if self.attach.wheel(x, y, delta) {
+            return true;
+        }
         if self.layout.right_body.contains(x, y) {
             self.after.wheel(x, y, delta, horizontal);
             return true;
@@ -492,7 +516,10 @@ impl PromptView {
         }
 
         let top_h = TOP_H.min(content.h);
-        let left_body = Rect::new(left.x, content.y + top_h, left.w, (left.h - top_h).max(0.0));
+        let mut left_body = Rect::new(left.x, content.y + top_h, left.w, (left.h - top_h).max(0.0));
+        let attach_h = self.attach.height(left_body.h);
+        left_body.h -= attach_h;
+        let attach_rect = Rect::new(left.x, left_body.y + left_body.h, left.w, attach_h);
         let right_body = Rect::new(right.x, content.y + top_h, right.w, (right.h - top_h).max(0.0));
         let before = self.file.as_ref().map_or_else(|| tr("Prima").to_string(), FileTag::header);
         draw_section_header(d, t, left.x, content.y, left.w, top_h, &before, self.analysis.tokens_before);
@@ -505,11 +532,14 @@ impl PromptView {
         if right_body.w > 0.0 && right_body.h > 0.0 {
             self.after.draw_area(d, right_body, t, et, false, hover, zoom);
         }
+        for (item, r) in self.attach.draw(d, t, attach_rect, hover) {
+            self.hits.push((item.map_or(Hit::AttachNotes, Hit::Attachment), r));
+        }
         if let Some(lr) = list {
             self.draw_list(d, t, lr, hover);
         }
         self.draw_footer(d, t, footer, hover);
-        self.layout = Layout { left_body, right_body, list };
+        self.layout = Layout { left_body, right_body, list, drop: left };
         self.card.follow(&self.note_words);
         d.pop_clip();
     }
@@ -994,6 +1024,7 @@ mod tests {
             left_body: Rect::new(0.0, 28.0, 399.0, 200.0),
             right_body: Rect::new(400.0, 28.0, 400.0, 200.0),
             list: None,
+            drop: Rect::new(0.0, 0.0, 399.0, 228.0),
         };
         pv.after.geo.text = pv.layout.right_body;
         pv.after.geo.gutter = 60.0;
@@ -1083,6 +1114,7 @@ mod tests {
             left_body: Rect::new(0.0, 28.0, 399.0, 334.0),
             right_body: Rect::new(400.0, 28.0, 400.0, 334.0),
             list: None,
+            drop: Rect::new(0.0, 0.0, 399.0, 362.0),
         };
         let send = Rect::new(12.0, 367.0, 120.0, 28.0);
         pv.hits.push((Hit::Send, send));

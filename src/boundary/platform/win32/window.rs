@@ -475,6 +475,8 @@ impl Window {
             // (attivazione, focus, dimensione) non rientrano nel gestore che sta creando la finestra.
             let _ = ShowWindow(hwnd, SW_SHOW);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, handler);
+            // File trascinati su una finestra del prompt staccata (allegati).
+            windows::Win32::UI::Shell::DragAcceptFiles(hwnd, true);
             Ok(Window(hwnd))
         }
     }
@@ -572,6 +574,12 @@ fn set_cursor(kind: CursorKind) {
             SetCursor(Some(c));
         }
     }
+}
+
+/// `Ctrl` premuto fisicamente adesso: vale anche per un rilascio da un'altra applicazione, che
+/// non aggiorna lo stato della tastiera di questo thread.
+pub fn ctrl_held() -> bool {
+    unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 }
 }
 
 /// Modificatori premuti adesso.
