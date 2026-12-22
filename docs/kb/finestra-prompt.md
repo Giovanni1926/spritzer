@@ -53,3 +53,18 @@ finestra mostra:
 In questo repository il controllo segnala che `AGENTS.md` non ha la sezione «Implementazione con
 subagenti» presente in `CLAUDE.md` e che nella sezione Documentazione ha in più la nota su
 sccache.
+## Indice momentaneo dei termini
+
+Per la durata di una sessione di destinazione la finestra ricorda a che cosa si riferiscono i
+termini del prompt come li scrivi: un percorso di file, un simbolo, un'etichetta
+dell'interfaccia o una tabella. I termini si riconoscono senza badare a maiuscole, articoli e
+singolare o plurale («il pannello del consumo» e «i pannelli del consumo» sono lo stesso
+termine).
+
+- Se un termine può riferirsi a più destinazioni la finestra chiede di sceglierne una (in
+  «Scegli»); una volta scelta, nella stessa sessione la domanda non si ripete.
+- Nella sezione «Prima» i termini già noti si completano mentre scrivi il prefisso.
+- Se un termine già noto compare in un'altra destinazione, per esempio dopo una rinomina, una
+  nota lo segnala senza sostituire la scelta fatta.
+- L'indice vale solo per la sessione: si svuota con `/clear` o alla fine della sessione. Non
+  viene salvato su disco.
