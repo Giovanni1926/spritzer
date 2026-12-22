@@ -32,6 +32,16 @@ consumo vedi [consumo.md](consumo.md).
 - Click su un subagent: dettaglio con tipo, stato, durata, strumenti, inizio del prompt, ultima
   attività e «Apri transcript» (Invio apre, Esc o click fuori chiude).
 
+## Fatti della sessione
+
+Per ogni pane in cui gira un agente, Spritzer sa che cosa la sessione conosce già: i file e gli
+intervalli di righe letti (con lo strumento Read o da un comando di shell come `sed -n`, `cat`,
+`Get-Content`, `head`), i file modificati, le compattazioni del contesto, il contesto attuale in
+token e l'ora dell'ultima risposta. I dati si leggono in background dal transcript o dal rollout
+dell'agente, solo le righe nuove, senza rallentare l'app; per Codex valgono i rollout in
+`%USERPROFILE%\.codex\sessions\` (o `CODEX_HOME`), con i comandi di shell, le patch `apply_patch`
+come file modificati, il contesto dagli eventi `token_count` e la compattazione se registrata.
+
 ## Launcher
 
 `Ctrl+B Spazio` apre il launcher con i programmi avviabili, le connessioni SSH e i template degli
