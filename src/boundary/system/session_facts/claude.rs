@@ -1,0 +1,249 @@
+//! Lettore dei transcript di Claude Code: righe JSONL in `~/.claude/projects/.../<id>.jsonl`.
+//!
+//! Riconosce gli strumenti `Read` (con `offset` e `limit`), `Edit`, `Write`, i comandi di shell
+//! che leggono file (tramite il parser puro in `entity::prompt::session`) e il record di
+//! compattazione `system/compact_boundary`. Il contesto e l'ora dell'ultima risposta vengono
+//! dall'ultimo messaggio `assistant` del thread principale.
+
+use super::super::usage::parse_rfc3339;
+use crate::entity::prompt::session::{Compaction, LineRange, SessionFacts, normalize_path, shell_reads};
+use serde_json::Value;
+
+/// Accumula i fatti di una sessione Claude Code dalle righe del suo transcript.
+#[derive(Clone, Debug, Default)]
+pub struct ClaudeReader {
+    facts: SessionFacts,
+    cwd: Option<String>,
+}
+
+impl ClaudeReader {
+    pub fn new(cwd: Option<String>) -> Self {
+        Self { facts: SessionFacts::default(), cwd }
+    }
+
+    pub fn facts(&self) -> &SessionFacts {
+        &self.facts
+    }
+
+    /// Riga del transcript (JSONL). Le righe che non servono vengono scartate senza parse.
+    pub fn feed_line(&mut self, line: &str) {
+        if !line.contains("assistant")
+            && !line.contains("tool_use")
+            && !line.contains("compact_boundary")
+            && !(self.cwd.is_none() && line.contains("cwd"))
+        {
+            return;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+        if let Some(c) = v["cwd"].as_str() {
+            self.cwd = Some(c.to_string());
+        }
+        match v["type"].as_str().unwrap_or_default() {
+            "system" if v["subtype"] == "compact_boundary" => {
+                let meta = &v["compactMetadata"];
+                self.facts.record_compaction(Compaction {
+                    at: v["timestamp"].as_str().and_then(parse_rfc3339),
+                    before_tokens: meta["preTokens"].as_u64(),
+                    after_tokens: meta["postTokens"].as_u64(),
+                });
+            }
+            "assistant" => self.feed_assistant(&v),
+            _ => {}
+        }
+    }
+
+    fn feed_assistant(&mut self, v: &Value) {
+        // Le righe di un subagent (Task) non entrano nel contesto della sessione principale: dopo
+        // il riepilogo quello che il subagent ha letto o scritto non è più nel contesto.
+        if v["isSidechain"].as_bool() == Some(true) {
+            return;
+        }
+        if let Some(items) = v["message"]["content"].as_array() {
+            for it in items {
+                if it["type"] != "tool_use" {
+                    continue;
+                }
+                let name = it["name"].as_str().unwrap_or_default();
+                let inp = &it["input"];
+                match name {
+                    "Read" => {
+                        let Some(raw) = inp["file_path"].as_str() else { continue };
+                        let limit = inp["limit"].as_u64();
+                        if limit == Some(0) {
+                            continue;
+                        }
+                        let lines = LineRange::from_offset_limit(inp["offset"].as_u64(), limit);
+                        let path = normalize_path(self.cwd.as_deref(), raw);
+                        self.facts.record_read(path, lines);
+                    }
+                    "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
+                        let raw = inp["file_path"].as_str().or_else(|| inp["notebook_path"].as_str()).unwrap_or_default();
+                        if !raw.is_empty() {
+                            self.facts.record_modified(normalize_path(self.cwd.as_deref(), raw));
+                        }
+                    }
+                    "Bash" => {
+                        let cmd = inp["command"].as_str().unwrap_or_default();
+                        for r in shell_reads(cmd) {
+                            let path = normalize_path(self.cwd.as_deref(), &r.path);
+                            self.facts.record_read(path, r.lines);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let model = v["message"]["model"].as_str().unwrap_or_default();
+        if model.starts_with('<') {
+            return;
+        }
+        if let Some(u) = v["message"]["usage"].as_object() {
+            let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
+            let context = n("input_tokens")
+                + n("cache_creation_input_tokens")
+                + n("cache_read_input_tokens")
+                + n("output_tokens");
+            self.facts.context_tokens = Some(context);
+        }
+        if let Some(ts) = v["timestamp"].as_str().and_then(parse_rfc3339) {
+            self.facts.last_response_at = Some(ts);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boundary::system::session_facts::tail::Tail;
+    use crate::entity::prompt::session::FileRead;
+
+    const CWD: &str = r"C:\work\app";
+
+    fn assistant(content: &str, usage: &str, ts: &str) -> String {
+        format!(
+            r#"{{"type":"assistant","timestamp":"{ts}","isSidechain":false,"message":{{"id":"m{ts}","model":"claude-opus-5-5","content":[{content}],"usage":{usage}}}}}"#
+        )
+    }
+
+    fn tool(name: &str, input: &str) -> String {
+        format!(r#"{{"type":"tool_use","id":"t1","name":"{name}","input":{input}}}"#)
+    }
+
+    fn case1_lines() -> Vec<String> {
+        vec![
+            format!(r#"{{"type":"user","cwd":"{}","message":{{"role":"user","content":"guarda sql.rs"}}}}"#, CWD.replace('\\', "\\\\")),
+            assistant(
+                &tool("Read", r#"{"file_path":"C:\\work\\app\\src\\entity\\sql.rs","offset":1440,"limit":110}"#),
+                r#"{"input_tokens":10,"cache_creation_input_tokens":1000,"cache_read_input_tokens":2000,"output_tokens":50}"#,
+                "2026-12-22T10:00:01.000Z",
+            ),
+            assistant(
+                &tool("Bash", r#"{"command":"sed -n '1980,2020p' src/entity/sql.rs"}"#),
+                r#"{"input_tokens":2,"cache_creation_input_tokens":100,"cache_read_input_tokens":3000,"output_tokens":10}"#,
+                "2026-12-22T10:00:02.000Z",
+            ),
+            assistant(
+                &tool("Edit", r#"{"file_path":"C:\\work\\app\\src\\entity\\sql.rs","old_string":"a","new_string":"b"}"#),
+                r#"{"input_tokens":2,"cache_creation_input_tokens":100,"cache_read_input_tokens":3100,"output_tokens":10}"#,
+                "2026-12-22T10:00:03.000Z",
+            ),
+            assistant(
+                &tool("Bash", r#"{"command":"cat Cargo.toml"}"#),
+                r#"{"input_tokens":2,"cache_creation_input_tokens":100,"cache_read_input_tokens":3200,"output_tokens":10}"#,
+                "2026-12-22T10:00:04.000Z",
+            ),
+            r#"{"type":"system","subtype":"compact_boundary","timestamp":"2026-12-22T10:04:00.000Z","content":"Conversation compacted","compactMetadata":{"trigger":"auto","preTokens":100000,"postTokens":12000}}"#.to_string(),
+            assistant(
+                &tool("Read", r#"{"file_path":"C:\\work\\app\\src\\boundary\\system\\usage.rs"}"#),
+                r#"{"input_tokens":5,"cache_creation_input_tokens":200,"cache_read_input_tokens":90000,"output_tokens":120}"#,
+                "2026-12-22T10:05:00.000Z",
+            ),
+        ]
+    }
+
+    #[test]
+    fn reads_claude_case_i08_1() {
+        let mut r = ClaudeReader::new(Some(CWD.into()));
+        for l in case1_lines() {
+            r.feed_line(&l);
+        }
+        let f = r.facts();
+        assert_eq!(
+            f.reads,
+            vec![
+                FileRead { path: "src/entity/sql.rs".into(), lines: LineRange { start: 1440, end: Some(1549) }, before_compaction: true },
+                FileRead { path: "src/entity/sql.rs".into(), lines: LineRange { start: 1980, end: Some(2020) }, before_compaction: true },
+                FileRead { path: "Cargo.toml".into(), lines: LineRange::whole(), before_compaction: true },
+                FileRead { path: "src/boundary/system/usage.rs".into(), lines: LineRange::whole(), before_compaction: false },
+            ]
+        );
+        assert_eq!(f.modified, ["src/entity/sql.rs"]);
+        assert_eq!(f.compactions.len(), 1);
+        let c = &f.compactions[0];
+        assert_eq!(c.at, parse_rfc3339("2026-12-22T10:04:00.000Z"));
+        assert_eq!((c.before_tokens, c.after_tokens), (Some(100_000), Some(12_000)));
+        assert_eq!(f.context_tokens, Some(5 + 200 + 90_000 + 120));
+        assert_eq!(f.last_response_at, parse_rfc3339("2026-12-22T10:05:00.000Z"));
+    }
+
+    #[test]
+    fn ignores_sidechain_synthetic_and_malformed_lines() {
+        let mut r = ClaudeReader::new(Some(CWD.into()));
+        r.feed_line(r#"{"type":"assistant","timestamp":"2026-12-22T10:00:00Z","message":{"model":"claude-opus-5-5","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}"#);
+        r.feed_line(r#"{non json"#);
+        r.feed_line(r#"{"type":"user","message":{"role":"user","content":"ciao"}}"#);
+        r.feed_line(r#"{"type":"assistant","timestamp":"2026-12-22T10:01:00Z","isSidechain":true,"message":{"model":"claude-opus-5-5","content":[],"usage":{"input_tokens":100,"output_tokens":100}}}"#);
+        r.feed_line(
+            r#"{"type":"assistant","timestamp":"2026-12-22T10:01:30Z","isSidechain":true,"message":{"model":"claude-opus-5-5","content":[{"type":"tool_use","id":"t9","name":"Read","input":{"file_path":"C:\\work\\app\\src\\entity\\sql.rs"}}],"usage":{"input_tokens":100,"output_tokens":100}}}"#,
+        );
+        r.feed_line(r#"{"type":"assistant","timestamp":"2026-12-22T10:02:00Z","message":{"model":"<synthetic>","content":[],"usage":{"input_tokens":0,"output_tokens":0}}}"#);
+        assert_eq!(r.facts().context_tokens, Some(2));
+        assert_eq!(r.facts().last_response_at, parse_rfc3339("2026-12-22T10:00:00Z"));
+        assert!(r.facts().reads.is_empty());
+    }
+
+    #[test]
+    fn reads_only_appended_lines_incrementally() {
+        let dir = std::env::temp_dir().join(format!("spritzer-session-facts-claude-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("s.jsonl");
+        let first = case1_lines();
+        std::fs::write(&p, first.join("\n") + "\n").unwrap();
+        let mut tail = Tail::new(p.clone());
+        let mut r = ClaudeReader::new(Some(CWD.into()));
+        let mut seen = 0;
+        assert_eq!(tail.read_new(|l| {
+            seen += 1;
+            r.feed_line(l);
+        }), Some(true));
+        assert_eq!(seen, first.len());
+        assert_eq!(r.facts().reads.len(), 4);
+
+        let more = [
+            assistant(&tool("Read", r#"{"file_path":"C:\\work\\app\\README.md"}"#), r#"{"input_tokens":1,"output_tokens":1}"#, "2026-12-22T10:06:00.000Z"),
+            assistant(&tool("Bash", r#"{"command":"head -n 5 src/lib.rs"}"#), r#"{"input_tokens":1,"output_tokens":1}"#, "2026-12-22T10:06:01.000Z"),
+            assistant(&tool("Write", r#"{"file_path":"C:\\work\\app\\notes.txt","content":"x"}"#), r#"{"input_tokens":2,"cache_read_input_tokens":90500,"output_tokens":40}"#, "2026-12-22T10:06:02.000Z"),
+        ];
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
+            f.write_all((more.join("\n") + "\n").as_bytes()).unwrap();
+        }
+        seen = 0;
+        assert_eq!(tail.read_new(|l| {
+            seen += 1;
+            r.feed_line(l);
+        }), Some(true));
+        assert_eq!(seen, 3, "la lettura incrementale passa solo le tre righe nuove");
+        let f = r.facts();
+        assert_eq!(f.reads.len(), 6);
+        assert_eq!(f.reads[4].path, "README.md");
+        assert_eq!(f.reads[5], FileRead { path: "src/lib.rs".into(), lines: LineRange { start: 1, end: Some(5) }, before_compaction: false });
+        assert_eq!(f.modified, ["src/entity/sql.rs", "notes.txt"]);
+        assert_eq!(f.context_tokens, Some(2 + 90_500 + 40));
+        assert_eq!(f.last_response_at, parse_rfc3339("2026-12-22T10:06:02.000Z"));
+        assert_eq!(tail.read_new(|_| {}), Some(false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

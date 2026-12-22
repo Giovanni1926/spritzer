@@ -14,6 +14,8 @@ use crate::entity::text::encoding::Encoding;
 pub const DEFAULT_EDITOR_FRAC: f32 = 0.45;
 /// Larghezza predefinita della colonna di sinistra (DIP).
 pub const DEFAULT_SIDEBAR_W: f32 = 230.0;
+/// Righe minime per proporre la finestra del prompt su un incolla lungo (predefinita).
+pub const DEFAULT_PASTE_PROPOSAL_LINES: usize = 20;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -52,6 +54,11 @@ pub struct Config {
     /// Cosa invia `Shift+Invio` nel terminale ([`ShiftEnter`]). Assente dal file se `auto`.
     #[serde(default, skip_serializing_if = "ShiftEnter::is_default")]
     pub shift_enter: ShiftEnter,
+    /// Proposta di aprire nella finestra del prompt un incolla lungo in un pane agente (#139).
+    #[serde(default = "yes")]
+    pub paste_proposal: bool,
+    /// Righe minime di un incolla in un pane agente perché scatti la proposta (#139).
+    pub paste_proposal_lines: usize,
     /// Barra del consumo (Claude Code / Codex) sopra la barra di stato.
     #[serde(default = "yes")]
     pub usage_bar: bool,
@@ -66,6 +73,10 @@ pub struct Config {
     pub hints_seen: Vec<String>,
     /// Riga di comando della shell. Vuota = `pwsh.exe` se è nel PATH, altrimenti `powershell.exe`.
     pub shell_command: String,
+    /// Marcature OSC 133 nelle shell avviate (comando, output e codice di uscita). Vale per le
+    /// shell nuove; si spegne dalle impostazioni.
+    #[serde(default = "yes")]
+    pub shell_integration: bool,
     /// Comando per le shell "Claude Code" (riga eseguita con cmd /c: vanno bene gli shim npm).
     pub claude_command: String,
     /// Comando per le shell "Codex".
@@ -124,6 +135,11 @@ pub struct Config {
     /// segreti vi stanno cifrati: `load`/`save` li decifrano/cifrano con la cifratura registrata.
     #[serde(default, skip_serializing_if = "AgentEnv::is_default")]
     pub agent_env: AgentEnv,
+    /// Soglia di contesto (token) oltre la quale la finestra del prompt suggerisce una sessione
+    /// nuova se il prompt non tocca i file della sessione di destinazione (vedi
+    /// `src/entity/prompt/session.rs`); predefinita 100.000.
+    #[serde(default = "default_prompt_new_session_tokens")]
+    pub prompt_new_session_tokens: u64,
     /// Template agenti per il launcher (`Ctrl+B Spazio`): sezioni `[[templates]]` con `name`,
     /// `command` (eseguito con cmd /c) e `cwd` facoltativa. Ultimo campo: in TOML le tabelle
     /// vanno dopo i valori semplici.
@@ -225,11 +241,14 @@ impl Default for Config {
             sound_only_unfocused: false,
             scrollback: 5000,
             shift_enter: ShiftEnter::Auto,
+            paste_proposal: true,
+            paste_proposal_lines: DEFAULT_PASTE_PROPOSAL_LINES,
             usage_bar: true,
             update_check: true,
             hints: true,
             hints_seen: Vec::new(),
             shell_command: String::new(),
+            shell_integration: true,
             claude_command: "claude".into(),
             codex_command: "codex".into(),
             opencode_command: "opencode".into(),
@@ -249,6 +268,7 @@ impl Default for Config {
             ssh: SshConfig::default(),
             sql: SqlConfig::default(),
             agent_env: AgentEnv::default(),
+            prompt_new_session_tokens: default_prompt_new_session_tokens(),
             templates: Vec::new(),
         }
     }
@@ -260,6 +280,10 @@ fn yes() -> bool {
 
 fn default_language() -> String {
     "it".into()
+}
+
+fn default_prompt_new_session_tokens() -> u64 {
+    crate::entity::prompt::session::DEFAULT_NEW_SESSION_TOKENS
 }
 
 /// Nome di tema opzionale: un nome sconosciuto (o rimosso) equivale a vuoto,
@@ -277,7 +301,20 @@ pub fn path() -> Option<PathBuf> {
     Some(PathBuf::from(base).join("spritzer").join("config.toml"))
 }
 
+/// Numero di righe di un testo incollato (un a capo finale non aggiunge una riga).
+pub fn paste_line_count(text: &str) -> usize {
+    text.lines().count()
+}
+
 impl Config {
+    /// Vero se un incolla in `is_agent` deve chiedere prima di inviarlo: proposta attiva,
+    /// pane agente e almeno `paste_proposal_lines` righe (minimo 1).
+    pub fn proposes_paste(&self, is_agent: bool, text: &str) -> bool {
+        is_agent
+            && self.paste_proposal
+            && paste_line_count(text) >= self.paste_proposal_lines.max(1)
+    }
+
     /// «Mostra di nuovo i suggerimenti»: svuota l'elenco dei suggerimenti già visti.
     pub fn reset_hints_seen(&mut self) {
         self.hints_seen.clear();
@@ -343,7 +380,7 @@ mod tests {
     #[test]
     fn defaults_work_without_configuring() {
         let c = Config::default();
-        assert!(c.explorer && c.usage_bar && c.hints && c.update_check);
+        assert!(c.explorer && c.usage_bar && c.hints && c.update_check && c.shell_integration);
         assert!(c.shell_command.is_empty(), "vuota = pwsh o powershell trovati da soli");
         assert_eq!((c.claude_command.as_str(), c.codex_command.as_str()), ("claude", "codex"));
         assert_eq!((c.opencode_command.as_str(), c.copilot_command.as_str()), ("opencode", "copilot"));
@@ -542,6 +579,20 @@ mod tests {
     }
 
     #[test]
+    fn soglia_sessione_nuova_in_config() {
+        let c = Config::default();
+        assert_eq!(c.prompt_new_session_tokens, 100_000);
+        // Assente dal file: valore predefinito.
+        assert_eq!(toml::from_str::<Config>("").unwrap().prompt_new_session_tokens, 100_000);
+        // Scritta a mano: rispettata e conservata nel roundtrip.
+        let parsed: Config = toml::from_str("prompt_new_session_tokens = 60000\n").unwrap();
+        assert_eq!(parsed.prompt_new_session_tokens, 60_000);
+        let s = toml::to_string_pretty(&parsed).unwrap();
+        assert!(s.contains("prompt_new_session_tokens = 60000"));
+        assert_eq!(toml::from_str::<Config>(&s).unwrap().prompt_new_session_tokens, 60_000);
+    }
+
+    #[test]
     fn shift_enter_sequenze_e_config() {
         assert_eq!(ShiftEnter::Auto.sequence(true), ShiftEnterSeq::Encode);
         assert_eq!(ShiftEnter::Auto.sequence(false), ShiftEnterSeq::Bytes(b"\x1b\r"));
@@ -553,5 +604,38 @@ mod tests {
         assert!(!toml::to_string(&Config::default()).unwrap().contains("shift_enter"));
         let s = toml::to_string(&c).unwrap();
         assert_eq!(toml::from_str::<Config>(&s).unwrap(), c);
+    }
+
+    #[test]
+    fn paste_proposal_threshold_and_toggle() {
+        let c = Config::default();
+        assert!(c.paste_proposal);
+        assert_eq!(c.paste_proposal_lines, DEFAULT_PASTE_PROPOSAL_LINES);
+        let lines = |n: usize| vec!["riga"; n].join("\n");
+        // Soglia predefinita: 19 righe no, 20 sì, solo nei pane agente.
+        assert!(!c.proposes_paste(true, &lines(19)));
+        assert!(c.proposes_paste(true, &lines(20)));
+        assert!(c.proposes_paste(true, &lines(200)));
+        assert!(!c.proposes_paste(false, &lines(200)));
+        // Proposta spenta.
+        let off: Config = toml::from_str("paste_proposal = false\n").unwrap();
+        assert!(!off.paste_proposal);
+        assert!(!off.proposes_paste(true, &lines(20)));
+        // Soglia personalizzata e minore di 1 = ogni incolla non vuoto.
+        let custom: Config = toml::from_str("paste_proposal_lines = 5\n").unwrap();
+        assert!(custom.proposes_paste(true, &lines(5)));
+        assert!(!custom.proposes_paste(true, &lines(4)));
+        let zero: Config = toml::from_str("paste_proposal_lines = 0\n").unwrap();
+        assert!(zero.proposes_paste(true, "una riga"));
+        assert!(!zero.proposes_paste(true, ""));
+        // CRLF e a capo finale non contano righe in più.
+        assert_eq!(paste_line_count("a\r\nb\r\n"), 2);
+        assert!(!c.proposes_paste(true, &"a\r\n".repeat(19)));
+        assert!(c.proposes_paste(true, &"a\r\n".repeat(20)));
+        // Roundtrip nel file.
+        let s = toml::to_string_pretty(&Config::default()).unwrap();
+        assert!(s.contains("paste_proposal = true"));
+        assert!(s.contains("paste_proposal_lines = 20"));
+        assert_eq!(toml::from_str::<Config>(&s).unwrap(), Config::default());
     }
 }

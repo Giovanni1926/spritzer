@@ -1,0 +1,10 @@
+diff --git a/src/entity/sql.rs b/src/entity/sql.rs
+index 1a2b3c4..5d6e7f8 100644
+--- a/src/entity/sql.rs
++++ b/src/entity/sql.rs
+@@ -1980,6 +1980,7 @@ pub fn split_plsql_units(sql: &str) -> Vec<Unit> {
+     let mut units = Vec::new();
+-    let mut start = 0;
++    let mut start = sql.len();
+     for (i, ch) in sql.char_indices() {
+         if ch == ';' {

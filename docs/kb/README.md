@@ -15,6 +15,7 @@ Ultimo aggiornamento: 2026-12-22
 | [workspace.md](workspace.md) | workspace, tab dei terminali, terminali in background, persistenza, impostazioni del workspace, avvio da riga di comando |
 | [onboarding.md](onboarding.md) | schermata di primo avvio, foglio delle scorciatoie, avvio fallito di un agente, sito web |
 | [agenti.md](agenti.md) | stato degli agenti, colonna AGENTI, subagent, notifiche, launcher, sessioni, variabili d'ambiente `$env` |
+| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, tipo di compito, caselle mancanti, consegna su branch condiviso, perimetro dei refactor, storico dei prompt |
 | [consumo.md](consumo.md) | pannello consumo, barra del consumo, piani e limiti, ripartizione del contesto |
 | [explorer.md](explorer.md) | albero dei file, operazioni sui file, trascinamento, appunti, git e worktree |
 | [editor.md](editor.md) | editor, tab dei file, vista divisa, finestre staccate, codifiche, formattazione, anteprima Markdown, immagini, diff |
@@ -25,6 +26,7 @@ Ultimo aggiornamento: 2026-12-22
 | [browser.md](browser.md) | browser di debug, annotazioni sulla pagina, errori, server MCP |
 | [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md) | pannello impostazioni, temi, lingue, grandezze, popup e modali, tooltip, tasti |
 | [installazione.md](installazione.md) | installazione, disinstallazione, aggiornamenti, file e cartelle dei dati |
+| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, percorsi rinominati o cancellati, vincoli del progetto in `.spritzer/constraints.json`, controllo dei file di istruzioni, indice momentaneo dei termini |
 
 ## Come si aggiorna
 

@@ -246,6 +246,152 @@ pub fn quote_arg(s: &str) -> String {
     out
 }
 
+// ---------- shell integration OSC 133 ----------
+
+/// Script PowerShell che avvolge `prompt` (D con il codice del comando precedente, A, il
+/// prompt originale, B) e manda C all'Invio con PSReadLine. Se il prompt originale contiene già
+/// marcature OSC 133 (oh-my-posh configurato) restituisce il suo testo senza aggiungerne.
+pub fn pwsh_integration_script() -> &'static str {
+    r#"$global:__spritzer_orig_prompt = $function:prompt
+$global:__spritzer_had_prompt = $false
+function global:prompt {
+    # `$?` e `$LASTEXITCODE` vanno letti per primi: ogni altro comando li cambia.
+    $spritzer_ok = $?
+    $spritzer_last = $LASTEXITCODE
+    $code = 0
+    if ($global:__spritzer_had_prompt -and -not $spritzer_ok) {
+        # Un cmdlet fallito non tocca $LASTEXITCODE (resta quello di un comando precedente): vale 1.
+        if ($spritzer_last -is [int] -and $spritzer_last -ne 0) { $code = $spritzer_last } else { $code = 1 }
+    }
+    $global:__spritzer_had_prompt = $true
+    $text = ''
+    if ($null -ne $global:__spritzer_orig_prompt) {
+        # Il prompt originale può mostrare lo stato del comando: glielo si lascia com'era.
+        $global:LASTEXITCODE = $spritzer_last
+        $out = & $global:__spritzer_orig_prompt
+        if ($out -is [array]) { $text = ($out | ForEach-Object { [string]$_ }) -join '' } else { $text = [string]$out }
+    }
+    $esc = [string][char]27
+    $st = $esc + [char]92
+    # Prompt che manda già le marcature (oh-my-posh): si usa il suo testo, senza doppioni.
+    if ($text.Contains($esc + ']133;')) { return $text }
+    return ($esc + ']133;D;' + $code + $st + $esc + ']133;A' + $st + $text + $esc + ']133;B' + $st)
+}
+try {
+    if (Get-Module -ListAvailable -Name PSReadLine) {
+        Import-Module PSReadLine -ErrorAction SilentlyContinue
+        # C appena l'utente accetta la riga (PSReadLine stampa il testo prima di Invio).
+        Set-PSReadLineKeyHandler -Key Enter -ScriptBlock {
+            param($key, $arg)
+            $line = $null
+            $cursor = $null
+            [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
+            if ($line -and $line.Trim().Length -gt 0) {
+                [Console]::Write(([string][char]27) + ']133;C' + ([string][char]27) + [char]92)
+            }
+            [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
+        }
+    }
+} catch {}
+"#
+}
+
+/// Riga di comando della shell PowerShell con lo script OSC 133 codificato (`-EncodedCommand`
+/// usa UTF-16LE in base64), oppure invariata se non è PowerShell o ha già un `-Command`.
+pub fn with_shell_integration(command_line: &str) -> String {
+    if !is_powershell_command(command_line) {
+        return command_line.to_string();
+    }
+    let lower = command_line.to_ascii_lowercase();
+    if lower.contains("-command") || lower.contains("-encodedcommand") || lower.contains("-file") {
+        return command_line.to_string();
+    }
+    let script = pwsh_integration_script();
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    if lower.contains("-noexit") {
+        format!("{command_line} -EncodedCommand {encoded}")
+    } else {
+        format!("{command_line} -NoExit -EncodedCommand {encoded}")
+    }
+}
+
+/// True se il primo elemento della riga di comando è `pwsh` o `powershell`.
+pub fn is_powershell_command(command_line: &str) -> bool {
+    let token = first_token(command_line);
+    let name = Path::new(token).file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    matches!(name.as_str(), "pwsh" | "powershell")
+}
+
+/// Script bash dell'integrazione OSC 133: replica l'avvio di una shell di login (profilo di
+/// sistema e utente) e poi usa `PROMPT_COMMAND` per D/A e `PS1`/`PS0` per B/C. Se il prompt
+/// manda già le marcature (oh-my-posh) non ne aggiunge.
+pub fn bash_integration_script() -> &'static str {
+    r#"# Integrazione OSC 133 di Spritzer per bash (caricato con --init-file).
+if [ -f /etc/profile ]; then . /etc/profile; fi
+if [ -f "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"
+elif [ -f "$HOME/.bash_login" ]; then . "$HOME/.bash_login"
+elif [ -f "$HOME/.profile" ]; then . "$HOME/.profile"
+fi
+
+# Il prompt manda già le marcature (oh-my-posh, prompt personalizzati)? Allora niente doppioni.
+__spritzer_osc133_foreign() {
+    [[ "$PS1" == *"133;"* || "$PROMPT_COMMAND" == *"133;"* || "$PROMPT_COMMAND" == *"oh-my-posh"* || "$PROMPT_COMMAND" == *"_omp"* ]]
+}
+
+# Prima di PROMPT_COMMAND: D con il codice del comando precedente, poi A.
+__spritzer_osc133_prompt() {
+    local __spritzer_code=$?
+    printf '\033]133;D;%d\033\\\033]133;A\033\\' "$__spritzer_code"
+    return $__spritzer_code
+}
+
+if ! __spritzer_osc133_foreign; then
+    # Senza PS1 il prompt resterebbe fatto della sola marcatura (invisibile): il predefinito di bash.
+    if [ -z "$PS1" ]; then PS1='\s-\v\$ '; fi
+    PS1="${PS1}"'\[\033]133;B\033\\\]'
+    PS0="${PS0}"'\033]133;C\033\\'
+    PROMPT_COMMAND="__spritzer_osc133_prompt${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+fi
+"#
+}
+
+/// Percorso dello script bash dell'integrazione (in `%LOCALAPPDATA%\spritzer`).
+pub fn bash_integration_path() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).or_else(|| Some(std::env::temp_dir()))?;
+    Some(base.join("spritzer").join("shell-integration.bash"))
+}
+
+/// Scrive lo script bash dell'integrazione se manca o è cambiato e ne restituisce il percorso.
+pub fn ensure_bash_integration() -> Option<PathBuf> {
+    let path = bash_integration_path()?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).ok()?;
+    }
+    let script = bash_integration_script();
+    // Bash vuole LF anche se il sorgente (o una futura modifica) usasse CRLF.
+    let lf = script.replace("\r\n", "\n");
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(lf.as_str()) {
+        std::fs::write(&path, lf).ok()?;
+    }
+    Some(path)
+}
+
+/// Riga di comando per bash con `--init-file` che carica lo script dell'integrazione (in
+/// sostituzione di `--login`, che lo script replica). Senza script disponibile resta `--login -i`.
+pub fn git_bash_command(exe: &str) -> String {
+    match bash_integration_path() {
+        Some(p) => git_bash_command_with(exe, &p),
+        None => format!("{exe} --login -i"),
+    }
+}
+
+fn git_bash_command_with(exe: &str, path: &Path) -> String {
+    let p = path.to_string_lossy().replace('\\', "/");
+    format!("{exe} --init-file {} -i", quote_arg(&p))
+}
+
 /// Riga di comando di una shell WSL nella distribuzione `distro`, che parte nella cartella
 /// Windows `cwd` (`wsl.exe --cd` accetta percorsi Windows e li traduce in `/mnt/...`).
 pub fn wsl_command(distro: &str, cwd: &str) -> String {
@@ -532,5 +678,45 @@ mod tests {
         assert_eq!(template_cwd("~\\src", "C:\\ws", "C:\\Users\\me"), "C:\\Users\\me\\src");
         assert_eq!(template_cwd("D:\\x", "C:\\ws", "C:\\Users\\me"), "D:\\x");
         assert_eq!(template_cwd("web", "C:\\ws", "C:\\Users\\me"), "C:\\ws\\web");
+    }
+
+    #[test]
+    fn pwsh_integration_wraps_prompt_without_duplicates() {
+        let script = pwsh_integration_script();
+        assert!(script.contains("]133;D;") && script.contains("]133;A") && script.contains("]133;B"));
+        assert!(script.contains("]133;C") && script.contains("Set-PSReadLineKeyHandler -Key Enter"));
+        assert!(script.contains("Contains($esc + ']133;')"), "controllo dei doppioni dal prompt originale");
+        assert!(script.contains("$LASTEXITCODE"));
+        assert!(script.contains("$spritzer_ok = $?"), "lo stato va letto prima di ogni altro comando");
+        assert!(script.contains("[Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState"));
+        assert!(script.contains("[Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()"));
+        // La riga di comando aggiunge l'EncodedCommand (UTF-16LE base64) e lascia stare cmd.exe.
+        let line = with_shell_integration("pwsh.exe -NoLogo");
+        assert!(line.starts_with("pwsh.exe -NoLogo -NoExit -EncodedCommand "), "{line}");
+        let b64 = line.rsplit(' ').next().unwrap();
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
+        let decoded: Vec<u16> = bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+        assert_eq!(String::from_utf16(&decoded).unwrap(), script);
+        assert_eq!(with_shell_integration("cmd.exe /k"), "cmd.exe /k");
+        assert_eq!(with_shell_integration("pwsh.exe -EncodedCommand abc"), "pwsh.exe -EncodedCommand abc");
+        assert!(is_powershell_command("\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\""));
+        assert!(!is_powershell_command("bash.exe --login -i"));
+    }
+
+    #[test]
+    fn bash_integration_uses_prompt_command_and_ps0() {
+        let script = bash_integration_script();
+        assert!(script.contains("/etc/profile") && script.contains(".bash_profile"));
+        assert!(script.contains("PROMPT_COMMAND=") && script.contains("PS0="));
+        assert!(script.contains("]133;D;%d") && script.contains("]133;A") && script.contains("]133;B"));
+        assert!(script.contains("]133;C") && script.contains("oh-my-posh"));
+        // Il controllo dei doppioni si fa una volta al caricamento: dopo, PS1 contiene la nostra B.
+        assert!(script.contains("if ! __spritzer_osc133_foreign; then"), "{script}");
+        assert!(script.contains("if [ -z \"$PS1\" ]"), "senza PS1 il prompt resterebbe invisibile");
+        let line = git_bash_command_with("bash.exe", Path::new("C:\\Users\\me\\AppData\\Local\\spritzer\\shell-integration.bash"));
+        assert_eq!(line, "bash.exe --init-file C:/Users/me/AppData/Local/spritzer/shell-integration.bash -i");
+        let spaced = git_bash_command_with("\"C:\\Program Files\\Git\\bin\\bash.exe\"", Path::new("C:\\a b\\s.bash"));
+        assert!(spaced.contains("--init-file \"C:/a b/s.bash\" -i"), "{spaced}");
     }
 }
