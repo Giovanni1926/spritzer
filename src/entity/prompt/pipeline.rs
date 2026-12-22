@@ -115,6 +115,34 @@ pub fn run(text: &str, pasted: &[Range<usize>], undone: &[usize], files: &[Strin
     out
 }
 
+/// Righe di prosa incollata che valgono ancora come una frase dell'utente.
+const MAX_PASTED_SENTENCE_LINES: usize = 3;
+
+/// Tratti incollati che sono materiale: note e riferimenti li saltano. Vale invece come scritto a
+/// mano un nome incollato dentro una riga, o una frase breve incollata che è tutto il prompt; una
+/// riga d'errore sotto la propria domanda resta materiale.
+pub fn material(text: &str, pasted: &[Range<usize>]) -> Vec<Range<usize>> {
+    let blank = |s: &str| s.trim().is_empty();
+    let mut at = 0;
+    let mut only_pasted = true;
+    for r in pasted {
+        only_pasted &= text.get(at..r.start).is_none_or(blank);
+        at = r.end;
+    }
+    only_pasted &= text.get(at..).is_none_or(blank);
+    let blocks = segment(text, pasted);
+    let is_material = |r: &Range<usize>| {
+        let lines = text.get(r.clone()).map_or(0, |s| s.trim().lines().count());
+        let line_before = text.get(..r.start).and_then(|s| s.rsplit('\n').next()).unwrap_or_default();
+        let line_after = text.get(r.end..).and_then(|s| s.split('\n').next()).unwrap_or_default();
+        let inline = lines == 1 && !(blank(line_before) && blank(line_after));
+        let prose = || blocks.iter().filter(|b| b.range.start < r.end && r.start < b.range.end).all(|b| b.kind == BlockKind::Prose);
+        let sentence = only_pasted && lines <= MAX_PASTED_SENTENCE_LINES && (lines == 1 || prose());
+        !(inline || sentence)
+    };
+    pasted.iter().filter(|r| is_material(r)).cloned().collect()
+}
+
 /// Blocchi da emettere: i tratti di prosa vicini si uniscono (una parola incollata a metà frase
 /// non spezza la frase), il codice scritto a mano e il materiale incollato dentro una riga
 /// valgono come prosa.
@@ -260,5 +288,22 @@ mod tests {
         assert!(!o.after.contains(key), "{}", o.after);
         let id = o.reductions[0].id;
         assert!(run(&text, &[4..4 + key.len()], &[id], &[], &[]).after.contains(key));
+    }
+
+    /// Dalla recensione di #146: una frase incollata si controlla come se fosse scritta a mano.
+    #[test]
+    fn a_pasted_sentence_is_not_material() {
+        for s in ["guarda split_plsql_units", "«guarda parse_staus", "guarda questo file"] {
+            assert!(material(s, &[0..s.len()]).is_empty(), "{s}");
+        }
+        // Un nome incollato a metà frase.
+        assert!(material("guarda split_plsql_units qui", &[7..24]).is_empty());
+        // Una riga d'errore sotto la domanda.
+        assert_eq!(material("perche?\nERRORE GRAVE", &[8..20]), [8..20]);
+        let log = "running 2 tests\ntest a ... ok\ntest b ... FAILED\nerror: test failed\n";
+        let text = format!("perché?\n\n{log}");
+        assert_eq!(material(&text, &[9..text.len()]), [9..text.len()]);
+        let long = "una frase\n".repeat(20);
+        assert_eq!(material(&long, &[0..long.len()]).len(), 1);
     }
 }

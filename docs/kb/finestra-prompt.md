@@ -32,7 +32,8 @@
   «Scegli» (il pulsante apre l'elenco), un refuso diventa «Forse …» con «Usa». «Questo file» è
   l'ultimo file mostrato nell'editor, «l'errore» l'ultimo comando fallito nel pane di destinazione o
   negli altri pane della stessa cartella, «ieri» i commit del giorno prima che toccano i file citati.
-  Il materiale incollato non si risolve, ma aiuta a scegliere fra più candidati. I risultati probabili dalla descrizione a parole (etichette,
+  Un nome incollato dentro una riga, o una frase breve incollata da sola, vale come scritto a mano;
+  il resto del materiale incollato non si risolve, ma aiuta a scegliere fra più candidati. I risultati probabili dalla descrizione a parole (etichette,
   traduzioni, titoli della documentazione, storico) entrano nel «Dopo» solo con un click. Le tabelle
   SQL citate portano colonne, percorso tra chiavi esterne, dialetto e permesso della connessione;
   tabelle o percorsi scomparsi danno una nota, con il nome nuovo e il commit quando git lo sa.

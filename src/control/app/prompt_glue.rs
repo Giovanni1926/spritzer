@@ -294,7 +294,8 @@ impl App {
             return;
         };
         let files = self.prompt_workspace_files();
-        let found = self.prompt_references(&snap.text, &snap.pasted, &files);
+        let material = pipeline::material(&snap.text, &snap.pasted);
+        let found = self.prompt_references(&snap.text, &material, &files);
         let (mut analysis, actions) =
             analyze_prompt(&snap.text, &snap.pasted, &self.prompt.undone, &files, &self.prompt_lint_context(), found);
         analysis.cost = self.prompt_cost_label(analysis.tokens_after);
@@ -501,7 +502,7 @@ fn analyze_prompt(
     let out = pipeline::run(text, pasted, undone, files, refs);
     let mut notes = Vec::new();
     let mut actions = Vec::new();
-    let lint_notes = if text.trim().is_empty() { Vec::new() } else { prompt_lint(text, pasted, ctx) };
+    let lint_notes = if text.trim().is_empty() { Vec::new() } else { prompt_lint(text, &pipeline::material(text, pasted), ctx) };
     for n in lint_notes {
         let resolved = found.resolved.iter().any(|r| r.start < n.range.end && n.range.start < r.end);
         if n.rule == lint::RuleId::RiferimentiNonRisolti && resolved {
