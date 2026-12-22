@@ -20,10 +20,13 @@
 //! esistono ancora in questo ramo: qui si legge Claude Code con lo stesso formato di
 //! `src/boundary/system/sessions.rs`.
 
+use crate::boundary::system::usage;
 use crate::entity::prompt::history::{
     file_mentions, is_correction, is_interruption, report, CorrectionLabel, HistoryReport,
     PromptRecord, TokenSample,
 };
+use crate::entity::prompt::lint;
+use crate::entity::tokens::{self, ModelFamily, TextKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -187,6 +190,7 @@ pub fn scan_file(path: &Path, workspace: &str) -> Scan {
                 }
             }
             let first = records.is_empty();
+            let at_secs = v["timestamp"].as_str().and_then(usage::parse_rfc3339).map_or(0, |t| t.max(0) as u64);
             let rec = PromptRecord {
                 workspace: workspace.to_string(),
                 session: session.clone(),
@@ -199,6 +203,10 @@ pub fn scan_file(path: &Path, workspace: &str) -> Scan {
                 files: file_mentions(t),
                 fingerprints: crate::entity::prompt::history::fingerprints(t),
                 label: CorrectionLabel::None,
+                at_secs,
+                tokens: 0,
+                cost_usd: 0.0,
+                lint_errors: Vec::new(),
                 text: Some(t.to_string()),
             };
             records.push(rec);
@@ -224,7 +232,29 @@ pub fn scan_file(path: &Path, workspace: &str) -> Scan {
             }
         }
     }
+    for rec in &mut records {
+        enrich_stats(rec);
+    }
     Scan { records, samples }
+}
+
+/// Calcola i campi derivati per le statistiche senza salvare il testo: token stimati per la
+/// famiglia del modello, costo stimato (solo per i modelli con prezzo noto) ed etichette del lint.
+fn enrich_stats(rec: &mut PromptRecord) {
+    let Some(text) = rec.text.as_deref() else { return };
+    let family = ModelFamily::from_model(&rec.model);
+    rec.tokens = tokens::estimate_chars(u64::from(rec.chars), TextKind::Prose, family);
+    rec.cost_usd = usage::claude_price(&rec.model)
+        .map(|p| rec.tokens as f64 * p.input / 1_000_000.0)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(0.0);
+    let mut labels: Vec<String> = lint::lint(text, &lint::Context::new())
+        .into_iter()
+        .map(|n| n.rule.id().to_string())
+        .collect();
+    labels.sort();
+    labels.dedup();
+    rec.lint_errors = labels;
 }
 
 /// Legge tutti i transcript principali (`*.jsonl`, non le sottocartelle dei subagent) di una
@@ -312,6 +342,12 @@ pub fn hydrate(records: &mut [PromptRecord]) {
             if let Some(t) = &r.text {
                 r.files = file_mentions(t);
             }
+        }
+    }
+    // Record di un archivio vecchio o riletti dal transcript: completa i campi delle statistiche.
+    for r in records.iter_mut() {
+        if r.text.is_some() && r.chars > 0 && r.tokens == 0 {
+            enrich_stats(r);
         }
     }
 }
@@ -603,6 +639,31 @@ mod tests {
         assert_eq!(scan.records[2].label, CorrectionLabel::None);
         assert!(scan.records[0].first);
         assert!(!scan.records[1].first);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_fills_stats_fields_for_each_prompt() {
+        let root = temp_dir("stats-fields");
+        let dir = root.join("proj");
+        let stamped = json!({
+            "type": "user",
+            "isSidechain": false,
+            "timestamp": "2026-01-02T03:04:05Z",
+            "message": { "role": "user", "content": "sistemalo per favore" }
+        })
+        .to_string();
+        write_transcript(
+            &dir.join("s1.jsonl"),
+            &[stamped, assistant("m1", "claude-sonnet", "fatto", 3)],
+        );
+        let scan = scan_dir(&dir, "ws");
+        assert_eq!(scan.records.len(), 1);
+        let r = &scan.records[0];
+        assert_eq!(r.at_secs, usage::parse_rfc3339("2026-01-02T03:04:05Z").unwrap() as u64);
+        assert_eq!(r.model, "claude-sonnet");
+        assert!(r.tokens > 0 && r.cost_usd > 0.0);
+        assert!(r.lint_errors.iter().all(|id| crate::entity::prompt::lint::RuleId::from_id(id).is_some()));
         let _ = std::fs::remove_dir_all(&root);
     }
 

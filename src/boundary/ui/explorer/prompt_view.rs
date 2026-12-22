@@ -16,6 +16,7 @@ use super::prompt_microplan::{MicroAction, MicroPlanView};
 use super::prompt_multi::{MultiAction, MultiPanel};
 use super::prompt_queue::{QueueAction, QueuePanel};
 use super::prompt_library::{LibHit, LibraryOp, LibraryView};
+use super::prompt_stats::{StatsAction, StatsHit, StatsPanel};
 use crate::control::app::copy_provenance::{self as provenance, Origin};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::widgets::{self, Style};
@@ -229,6 +230,8 @@ pub enum PromptOut {
     Compare(CompareAction),
     /// Piano a micro-prompt (`prompt_microplan.rs`, #187).
     Microplan(MicroAction),
+    /// Scheda «Statistiche» (#193).
+    Stats(StatsAction),
 }
 
 /// File `.prompt.md` collegato alla finestra, mostrato nell'intestazione del «Prima».
@@ -280,6 +283,7 @@ enum Hit {
     Library(LibHit),
     Reply(ReplyAction),
     SplitSteps,
+    Stats(StatsHit),
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -338,6 +342,8 @@ pub struct PromptView {
     pub(super) library: LibraryView,
     /// Pannello «Piano a passi» al posto del «Dopo» (#187).
     pub(super) microplan: MicroPlanView,
+    /// Scheda «Statistiche» al posto del «Dopo» (#193).
+    pub(super) stats: StatsPanel,
     /// Termini della sessione di destinazione da completare nel «Prima»: termine e destinazione.
     terms: Vec<(String, String)>,
     /// Anteprima dell'ultima risposta dell'agente (#185), mostrata dopo un invio.
@@ -375,6 +381,7 @@ impl PromptView {
             note_cursor: None,
             library: LibraryView::default(),
             microplan: MicroPlanView::default(),
+            stats: StatsPanel::default(),
             terms: Vec::new(),
             reply: None,
             reply_rect: Rect::default(),
@@ -599,13 +606,29 @@ impl PromptView {
                 Hit::CloseFile => outs.push(PromptOut::CloseFile),
                 Hit::Attachment(i) => outs.push(PromptOut::RemoveAttachment(i)),
                 Hit::AttachNotes => outs.push(PromptOut::DismissAttachNotes),
-                Hit::Library(h) => outs.extend(self.library.hit(h)),
+                Hit::Library(h) => {
+                    if h == LibHit::Toggle && !self.library.is_open() && self.stats.is_open() {
+                        self.stats.set(None);
+                        outs.push(PromptOut::Stats(StatsAction::Close));
+                    }
+                    outs.extend(self.library.hit(h));
+                }
+                Hit::Stats(h) => {
+                    if matches!(h, StatsHit::Toggle) && !self.stats.is_open() && self.library.is_open() {
+                        self.library.close();
+                    }
+                    outs.extend(self.stats.hit(h));
+                }
                 Hit::Reply(action) => outs.push(PromptOut::Reply(action)),
                 Hit::SplitSteps => outs.push(PromptOut::Microplan(MicroAction::Split)),
             }
             return PromptClick::Handled(outs);
         }
         if self.reply_rect.contains(x, y) {
+            return PromptClick::Handled(Vec::new());
+        }
+        if self.stats.contains(x, y) {
+            return PromptClick::Handled(Vec::new());
             return PromptClick::Handled(Vec::new());
         }
         if self.layout.left_body.contains(x, y) {
@@ -689,7 +712,8 @@ impl PromptView {
             Hit::Reply(ReplyAction::Copy) => "Copia l'ultima risposta dell'agente",
             Hit::Reply(ReplyAction::UseAsNewDraft) => "Porta l'ultima risposta nel «Prima» come nuovo prompt",
             Hit::SplitSteps => "Trasforma l'elenco numerato del «Dopo» in una sequenza di micro-prompt",
-            Hit::Note(_) | Hit::NoteSecondary(_) | Hit::Library(_) => return None,
+            Hit::Stats(StatsHit::Toggle) => "Statistiche dei prompt scritti a mano",
+            Hit::Note(_) | Hit::NoteSecondary(_) | Hit::Library(_) | Hit::Stats(_) => return None,
         };
         Some((*r, tr(text).to_string()))
     }
@@ -722,6 +746,7 @@ impl PromptView {
             || self.compare.wheel(x, y, delta)
             || self.microplan.wheel(x, y, delta, horizontal)
             || self.library.wheel(x, y, delta, horizontal)
+            || self.stats.wheel(x, y, delta)
             || self.reply_wheel(x, y, delta)
         {
             return true;
@@ -817,11 +842,12 @@ impl PromptView {
         let attach_rect = Rect::new(left.x, left_body.y + left_body.h, left.w, attach_h);
         let right_body = Rect::new(right.x, content.y + top_h, right.w, (right.h - top_h).max(0.0));
         let before = self.file.as_ref().map_or_else(|| tr("Prima").to_string(), FileTag::header);
-        // Con il piano a passi, il confronto o la libreria aperti il loro pannello prende il posto del «Dopo».
+        // Con il piano a passi, il confronto, la libreria o le statistiche aperti il loro pannello prende il posto del «Dopo».
         let microplan_open = self.microplan.is_open();
         let compare_open = self.compare.is_open();
-        let library_open = self.library.is_open() && !microplan_open && !compare_open;
-        let right_body = if library_open || compare_open || microplan_open { Rect::default() } else { right_body };
+        let stats_open = self.stats.is_open();
+        let library_open = self.library.is_open() && !microplan_open && !compare_open && !stats_open;
+        let right_body = if library_open || compare_open || microplan_open || stats_open { Rect::default() } else { right_body };
         draw_section_header(d, t, left.x, content.y, left.w, top_h, &before, self.analysis.tokens_before);
         let used = d.r.ui_text_width(&before) + PAD + 16.0;
         let weight = fill("{} token", &[&format_count(self.analysis.tokens_before, lang())]);
@@ -830,12 +856,23 @@ impl PromptView {
             let label = tr("Libreria");
             let bw = d.r.ui_text_width(label) + 20.0;
             let bx = right_edge - bw;
-            if bx >= left.x + used.min(left.w) && top_h >= TOP_H {
+            let lib_fits = bx >= left.x + used.min(left.w) && top_h >= TOP_H;
+            if lib_fits {
                 let br = Rect::new(bx, content.y + 2.0, bw, top_h - 5.0);
                 let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
                 widgets::draw_button(d, t, br, label, Style::Normal, true, hov, library_open);
                 self.hits.push((Hit::Library(LibHit::Toggle), br));
-                right_edge = bx - 6.0;
+                right_edge = bx - 8.0;
+            }
+            let slabel = tr("Statistiche");
+            let sw = d.r.ui_text_width(slabel) + 20.0;
+            let sx = right_edge - sw;
+            if lib_fits && sx >= left.x + used.min(left.w) && top_h >= TOP_H {
+                let br = Rect::new(sx, content.y + 2.0, sw, top_h - 5.0);
+                let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
+                widgets::draw_button(d, t, br, slabel, Style::Normal, true, hov, stats_open);
+                self.hits.push((Hit::Stats(StatsHit::Toggle), br));
+                right_edge = sx - 6.0;
             }
             let label = tr("Dividi in passi");
             let bw = d.r.ui_text_width(label) + 20.0;
@@ -847,10 +884,10 @@ impl PromptView {
                 self.hits.push((Hit::SplitSteps, br));
             }
         }
-        if !library_open && !compare_open && !microplan_open {
+        if !library_open && !compare_open && !microplan_open && !stats_open {
             draw_section_header(d, t, right.x, content.y, right.w, top_h, tr("Dopo"), self.analysis.tokens_after);
         }
-        if let Some((text, expired)) = self.cache.as_ref().filter(|_| !library_open && !compare_open && !microplan_open) {
+        if let Some((text, expired)) = self.cache.as_ref().filter(|_| !library_open && !compare_open && !microplan_open && !stats_open) {
             // Fra il titolo e il peso, tagliata se non c'è posto.
             let x = right.x + PAD + d.r.ui_text_width(tr("Dopo")) + 16.0;
             let weight = fill("{} token", &[&format_count(self.analysis.tokens_after, lang())]);
@@ -885,6 +922,11 @@ impl PromptView {
         }
         if compare_open {
             self.compare.draw(d, t, panel, hover);
+        }
+        if stats_open {
+            for (hit, r) in self.stats.draw(d, t, panel, hover) {
+                self.hits.push((Hit::Stats(hit), r));
+            }
         }
         if let Some(lr) = list {
             self.draw_list(d, t, lr, hover);
