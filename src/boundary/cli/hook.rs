@@ -1058,10 +1058,36 @@ fn command_matches(cmd: &str, verify: &str) -> bool {
     norm(cmd).contains(&norm(verify))
 }
 
+/// True se il comando contiene una pipe fuori dalle virgolette (`|` o `||`): l'uscita del
+/// comando sarebbe quella dell'ultimo comando della pipe, non della verifica.
+fn is_piped(command: &str) -> bool {
+    let mut quote: Option<char> = None;
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            if c == '\\' && q == '"' {
+                chars.next();
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '\\' => {
+                chars.next();
+            }
+            '|' => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 #[derive(Default)]
 struct Transcript {
     last_edit: Option<usize>,
-    bash: Vec<(usize, String, String)>,
+    commands: Vec<(usize, String, String)>,
     results: HashMap<String, (bool, Option<i32>)>,
 }
 
@@ -1081,10 +1107,10 @@ fn scan_transcript(data: &[u8]) -> Transcript {
                     if name == "Edit" || name == "Write" {
                         t.last_edit = Some(idx);
                     }
-                    if name == "Bash" {
+                    if name == "Bash" || name == "PowerShell" {
                         let id = it["id"].as_str().unwrap_or_default().to_string();
                         let cmd = it["input"]["command"].as_str().unwrap_or_default().to_string();
-                        t.bash.push((idx, id, cmd));
+                        t.commands.push((idx, id, cmd));
                     }
                 }
                 Some("tool_result") => {
@@ -1104,12 +1130,17 @@ fn scan_transcript(data: &[u8]) -> Transcript {
 fn check_transcript(data: &[u8], verify: &str) -> Result<(), String> {
     let t = scan_transcript(data);
     let after = t.last_edit.map_or(0, |i| i + 1);
-    let attempt = t.bash.iter().rev().find(|(idx, _, cmd)| *idx >= after && command_matches(cmd, verify));
-    let Some((_, id, _)) = attempt else {
+    let attempt = t.commands.iter().rev().find(|(idx, _, cmd)| *idx >= after && command_matches(cmd, verify));
+    let Some((_, id, cmd)) = attempt else {
         return Err(format!(
             "La verifica «{verify}» non è stata eseguita dopo l'ultima modifica: eseguila e aspetta che passi prima di fermarti."
         ));
     };
+    if is_piped(cmd) {
+        return Err(format!(
+            "La verifica «{verify}» è stata eseguita in una pipe: l'uscita è quella dell'ultimo comando della pipe, non della verifica. Eseguila senza pipe e aspetta che passi prima di fermarti."
+        ));
+    }
     let Some((ok, code)) = t.results.get(id) else {
         return Err(format!(
             "La verifica «{verify}» non è stata eseguita dopo l'ultima modifica (nessun esito): eseguila e aspetta che passi prima di fermarti."
@@ -2007,6 +2038,83 @@ mod tests {
         let v = stop(&d.join("manca.jsonl"));
         let out = response_with("Stop", &v, &p, &none).expect("blocco");
         assert!(out.contains("non è stata eseguita dopo l'ultima modifica"));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn pipe_detection_ignores_quoted_bars() {
+        assert!(!is_piped("cargo test sql::"));
+        assert!(!is_piped("cargo test sql:: 2>&1"));
+        assert!(!is_piped(r#"grep "a|b" src/entity/sql.rs"#));
+        assert!(!is_piped("grep 'a|b' src/entity/sql.rs"));
+        assert!(is_piped("cargo test sql:: 2>&1 | tail -n 40"));
+        assert!(is_piped("cargo test sql:: | Select-Object -Last 40"));
+        assert!(is_piped("cargo test sql:: || true"));
+        assert!(is_piped("cd sub && cargo test sql:: | tail"));
+    }
+
+    #[test]
+    fn stop_verification_powershell_and_pipe_rejected() {
+        let d = tmp_dir("controls-stop-pwsh");
+        let body = json!({ "session_id": "S", "window": true, "verify": "cargo test sql::" }).to_string();
+        let p = write_controls(&d, "S", &body);
+        let none = |_: &str| {};
+        let stop = |t: &Path| json!({ "session_id": "S", "hook_event_name": "Stop", "transcript_path": t });
+
+        // PowerShell con uscita 0 dopo l'Edit: lo Stop passa.
+        let t = write_transcript(&d, &[
+            tool_use_line("e1", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
+            tool_use_line("p1", "PowerShell", json!({ "command": "cargo test sql::" })),
+            tool_result_line("p1", "Exit code 0\ntest result: ok", false),
+        ]);
+        assert_eq!(response_with("Stop", &stop(&t), &p, &none), None);
+
+        // PowerShell con uscita diversa da 0: blocca con il codice.
+        let t = write_transcript(&d, &[
+            tool_use_line("e1", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
+            tool_use_line("p2", "PowerShell", json!({ "command": "cargo test sql::" })),
+            tool_result_line("p2", "Exit code 101\nfailed", true),
+        ]);
+        let out = response_with("Stop", &stop(&t), &p, &none).expect("blocco");
+        let j: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(j["decision"], "block");
+        let reason = j["reason"].as_str().unwrap();
+        assert!(reason.contains("uscita") && reason.contains("101"), "{reason}");
+
+        // PowerShell prima dell'ultima modifica: non conta.
+        let t = write_transcript(&d, &[
+            tool_use_line("p3", "PowerShell", json!({ "command": "cargo test sql::" })),
+            tool_result_line("p3", "Exit code 0", false),
+            tool_use_line("e2", "Write", json!({ "file_path": "src/entity/sql.rs" })),
+        ]);
+        let out = response_with("Stop", &stop(&t), &p, &none).expect("blocco");
+        assert!(out.contains("non è stata eseguita dopo l'ultima modifica"), "{out}");
+
+        // Comando in pipe con uscita 0: non è affidabile, lo Stop blocca e chiede di rieseguirlo.
+        for (tool, cmd) in [
+            ("Bash", "cargo test sql:: 2>&1 | tail -n 40"),
+            ("PowerShell", "cargo test sql:: 2>&1 | Select-Object -Last 40"),
+        ] {
+            let t = write_transcript(&d, &[
+                tool_use_line("e3", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
+                tool_use_line("b1", tool, json!({ "command": cmd })),
+                tool_result_line("b1", "Exit code 0\ntest result: ok", false),
+            ]);
+            let out = response_with("Stop", &stop(&t), &p, &none).expect("blocco per la pipe");
+            let j: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(j["decision"], "block", "{tool}: {j}");
+            let reason = j["reason"].as_str().unwrap();
+            assert!(reason.contains("pipe") && reason.contains("senza pipe"), "{tool}: {reason}");
+        }
+
+        // Lo stesso comando senza pipe e con uscita 0 passa.
+        let t = write_transcript(&d, &[
+            tool_use_line("e4", "Edit", json!({ "file_path": "src/entity/sql.rs" })),
+            tool_use_line("b2", "Bash", json!({ "command": "cargo test sql::" })),
+            tool_result_line("b2", "Exit code 0", false),
+        ]);
+        assert_eq!(response_with("Stop", &stop(&t), &p, &none), None);
+
         let _ = std::fs::remove_dir_all(d);
     }
 

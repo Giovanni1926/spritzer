@@ -250,8 +250,9 @@
   che leggono o cercano soltanto) e commit fatti dalla sessione, con i segreti noti oscurati. La
   nota si incolla a mano in una sessione nuova.
 - La verifica e il perimetro dichiarati nel prompt sono usati dall'hook di Spritzer: lo `Stop`
-  aspetta che il comando di verifica sia stato eseguito con uscita 0 dopo l'ultima modifica (dopo
-  otto blocchi passa e la finestra segnala che la verifica non è riuscita) e `PreToolUse` rifiuta le
+  aspetta che il comando di verifica sia stato eseguito con uscita 0 dopo l'ultima modifica, con
+  `Bash` o `PowerShell`, e senza pipe (in una pipe l'uscita sarebbe quella dell'ultimo comando)
+  (dopo otto blocchi passa e la finestra segnala che la verifica non è riuscita) e `PreToolUse` rifiuta le
   modifiche (`Edit` e `Write`) fuori dal perimetro (anche con invio a più destinazioni o dalla
   coda). Il comando di verifica si riconosce fra backtick (`cargo test sql::`) o dopo frasi come
   «finché … passa», «verifica con …», «esegui …»; se il testo non dichiara una verifica o non nomina
