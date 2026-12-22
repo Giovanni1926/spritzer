@@ -25,7 +25,7 @@ Ultimo aggiornamento: 2026-12-22
 | [browser.md](browser.md) | browser di debug, annotazioni sulla pagina, errori, server MCP |
 | [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md) | pannello impostazioni, temi, lingue, grandezze, popup e modali, tooltip, tasti |
 | [installazione.md](installazione.md) | installazione, disinstallazione, aggiornamenti, file e cartelle dei dati |
-| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, percorsi rinominati o cancellati, vincoli del progetto in `.spritzer/constraints.json` |
+| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, percorsi rinominati o cancellati, vincoli del progetto in `.spritzer/constraints.json`, controllo dei file di istruzioni |
 
 ## Come si aggiorna
 
