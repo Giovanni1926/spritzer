@@ -20,10 +20,19 @@
 //!   `TitleZones::hit` dice cosa c'è in un punto (bordo in alto che ridimensiona solo da non
 //!   ingrandita). `Window::caption_state()` dà controllo sotto il mouse e premuto, finestra
 //!   ingrandita e attiva (con un ridisegno quando cambiano); `Window::title()` il titolo;
-//!   `Window::set_border_color` il colore del filo attorno alla finestra (può non fare nulla).
+//!   `Window::set_border_color` il colore del filo attorno alla finestra (può non fare nulla);
+//!   `Window::set_visible(bool)` nasconde e rimostra la finestra (la cattura di una regione la
+//!   nasconde prima di fotografare lo schermo).
 //!   `Window::animations_enabled()` dice se le animazioni di sistema sono accese
 //!   (`SPI_GETCLIENTAREAANIMATION`, da rileggere a `Event::SettingsChanged`).
 //!   Le finestre secondarie tengono la cornice di sistema.
+//! - [`capture`]: cattura di una regione dello schermo per gli allegati del prompt:
+//!   `select_region() -> Result<Option<Raster>, String>` apre un overlay modale su tutto lo
+//!   schermo virtuale (schermo fotografato e attenuato fuori dalla selezione, trascinamento col
+//!   tasto sinistro, `Esc` annulla, ritorna il ritaglio in BGRA premoltiplicato opaco; `None` se
+//!   annullato; chi chiama nasconde prima la propria finestra con `Window::set_visible(false)`);
+//!   `save_png(path, &Raster) -> Result<usize, String>` scrive il PNG in modo atomico (cartelle
+//!   create se mancano, stessa codifica di entity).
 //! - [`pty`]: processi in una pseudo console (`Pty`, `Spawn`, `Job`).
 //! - [`clipboard`]: testo negli appunti.
 //! - [`browser`]: pannello del browser di debug.
@@ -45,7 +54,7 @@
 mod win32;
 
 #[cfg(windows)]
-pub use win32::{browser, clipboard, conpty as pty, dpapi, http, os, render as gfx, sandbox, secrets, sound, watch, window};
+pub use win32::{browser, capture, clipboard, conpty as pty, dpapi, http, os, render as gfx, sandbox, secrets, sound, watch, window};
 
 #[cfg(not(windows))]
 compile_error!(

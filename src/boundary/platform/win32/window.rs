@@ -168,6 +168,12 @@ impl Window {
         unsafe { SetCapture(self.0) };
     }
 
+    /// Nasconde (`false`) o rimostra (`true`) la finestra senza distruggerla: la cattura di una
+    /// regione dello schermo nasconde la finestra dell'app prima di fotografare lo schermo.
+    pub fn set_visible(self, visible: bool) {
+        let _ = unsafe { ShowWindow(self.0, if visible { SW_SHOW } else { SW_HIDE }) };
+    }
+
     pub fn release_mouse(self) {
         let _ = unsafe { ReleaseCapture() };
     }
