@@ -302,6 +302,7 @@ impl Editor {
             unit: indent_unit(&text),
             buf: Buffer::new(&text),
             mode: match lang {
+                _ if crate::entity::prompt::file::is_prompt_path(path) => Mode::Edit,
                 Lang::Markdown => Mode::Preview,
                 Lang::Http => Mode::Form,
                 _ => Mode::Edit,
@@ -510,6 +511,12 @@ impl Editor {
 
     pub fn is_markdown(&self) -> bool {
         self.lang == Lang::Markdown
+    }
+
+    /// File `.prompt.md` del workspace: si apre in modifica (il testo è il «Prima» del prompt) e
+    /// ha il segno dedicato sulla tab.
+    pub fn is_prompt(&self) -> bool {
+        self.console.is_none() && crate::entity::prompt::file::is_prompt_path(&self.path)
     }
 
     pub fn save(&mut self) -> Result<(), String> {
@@ -1960,6 +1967,32 @@ mod tests {
     fn eol_roundtrip() {
         assert_eq!(normalize_eol("a\rb\r", false), "a\nb\n");
         assert_eq!(normalize_eol("a\r\nb\rc\n", true), "a\r\nb\r\nc\r\n");
+    }
+
+    #[test]
+    fn prompt_file_opens_in_edit_and_roundtrips() {
+        let dir = std::env::temp_dir().join(format!("spritzer-ed-prompt-{}", std::process::id()));
+        let sub = dir.join("spazi e à");
+        std::fs::create_dir_all(&sub).unwrap();
+        let p = sub.join("mio prompt.prompt.md");
+        let raw = "\u{feff}# Tìtolo\r\n\r\nTesto con accénti e 😀\r\n";
+        std::fs::write(&p, raw.as_bytes()).unwrap();
+        let mut e = Editor::open(&p, Encoding::fallback_default()).unwrap();
+        assert!(e.is_prompt());
+        assert!(e.is_markdown());
+        assert_eq!(e.mode, Mode::Edit);
+        assert_eq!(e.buf.text(), "# Tìtolo\n\nTesto con accénti e 😀\n");
+        e.buf.move_to(Pos::new(3, 0), false);
+        e.buf.insert("nuova riga ", EditKind::Type);
+        e.save().unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "\u{feff}# Tìtolo\r\n\r\nTesto con accénti e 😀\r\nnuova riga ");
+        // Un file `.md` normale resta in anteprima.
+        let md = sub.join("note.md");
+        std::fs::write(&md, "# note\n").unwrap();
+        let e = Editor::open(&md, Encoding::fallback_default()).unwrap();
+        assert!(!e.is_prompt());
+        assert_eq!(e.mode, Mode::Preview);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

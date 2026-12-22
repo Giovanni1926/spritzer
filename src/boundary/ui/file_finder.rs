@@ -202,6 +202,9 @@ fn runs(name: &str, offset: usize, positions: &[u32]) -> Vec<(String, bool)> {
 
 /// Segno del tipo di file dall'estensione.
 fn glyph_for(name: &str) -> DocGlyph {
+    if crate::entity::prompt::file::is_prompt_path(std::path::Path::new(name)) {
+        return DocGlyph::Prompt;
+    }
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
     match ext.as_str() {
         "md" | "markdown" => DocGlyph::Markdown,
@@ -1062,6 +1065,7 @@ mod tests {
         let v = runs("main.rs", 4, &[4, 5, 9]);
         assert_eq!(v, vec![("ma".to_string(), true), ("in.".to_string(), false), ("r".to_string(), true), ("s".to_string(), false)]);
         assert_eq!(glyph_for("A.MD"), DocGlyph::Markdown);
+        assert_eq!(glyph_for("mio prompt.PROMPT.MD"), DocGlyph::Prompt);
         assert_eq!(glyph_for("Makefile"), DocGlyph::Text);
         assert_eq!(split_label("src/a/b.rs"), (6, "b.rs", "src/a"));
         assert_eq!(split_label("Console SQL 1"), (0, "Console SQL 1", ""));
