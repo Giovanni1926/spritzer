@@ -827,4 +827,35 @@ mod tests {
         assert!(!omitted(&out));
         assert!(omitted(&reduce_attached(json, &[], &[], &KnownSecrets::new(), ALWAYS)));
     }
+
+    #[test]
+    fn log_group_keeps_the_rare_status_and_undo_restores_crlf() {
+        let log: String = [(1, 200, 12), (2, 200, 15), (3, 500, 8012), (4, 200, 11)]
+            .iter()
+            .map(|(s, status, ms)| format!("2026-12-22T10:00:0{s}Z INFO GET /api/orders status={status} in {ms}ms\r\n"))
+            .chain([
+                "WARN pool exhausted: 50/50 connections, waited 30000ms\r\n".to_string(),
+                "  --> src/entity/sql.rs:120:9\r\n".to_string(),
+                "expected i32".to_string(),
+            ])
+            .collect();
+        let o = whole(&log, KnownKind::Log, &[], ALWAYS);
+        assert!(o.after.contains("500 ×1") && o.after.contains("8012"), "{}", o.after);
+        for kept in ["WARN pool exhausted: 50/50 connections, waited 30000ms", "--> src/entity/sql.rs:120:9", "expected i32"] {
+            assert!(o.after.contains(kept), "{}", o.after);
+        }
+        let id = o.reductions.iter().find(|r| r.step == Step::Log).expect("log ridotto").id;
+        let undone = whole(&log, KnownKind::Log, &[id], ALWAYS);
+        assert!(undone.after.contains(&log), "{:?}", undone.after);
+    }
+
+    #[test]
+    fn values_listed_by_a_log_group_are_still_masked() {
+        let keys = ["9f2c4b7a1d8e3f6052a9c4e7b1d3f8a6", "1a7d3e9c5b2f8046d1c8a3f5e9b7204c"];
+        let log: String = keys.iter().map(|k| format!("2026-12-22T10:00:00Z INFO session opened with key {k} by the gateway\n")).collect();
+        let o = whole(&log, KnownKind::Log, &[], ALWAYS);
+        assert!(o.reductions.iter().any(|r| r.step == Step::Log), "{}", o.after);
+        assert!(o.after.contains("[x2]") && o.after.contains(secret::REDACTED), "{}", o.after);
+        assert!(keys.iter().all(|k| !o.after.contains(k)), "{}", o.after);
+    }
 }

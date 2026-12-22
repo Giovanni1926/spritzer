@@ -120,6 +120,14 @@
   per ogni allegato. «Annulla» sulla compattazione riporta il testo originale byte per byte senza
   far partire riduzioni. Colori del terminale, segreti, dati personali, istruzioni sospette e stack
   trace si trattano a ogni dimensione.
+- «log raggruppato»: le righe che differiscono solo per numeri, id, indirizzi, percorsi, orari o
+  nome di un test diventano una voce `[xN] …` al posto della prima, con scritto ciò che è uguale in
+  tutte. Di ciò che cambia si vedono fino a 5 valori con il conteggio (`{200 ×3, 500 ×1}`), oltre il
+  minimo e il massimo (`{11–8012}`) o, se non sono numeri, quanti sono (`{38 valori diversi}`);
+  degli orari il primo e l'ultimo. Restano intere le righe uniche, gli avvisi e gli errori (warn,
+  warning, error, fatal, critical), le righe con una posizione `file:riga`, il codice citato dal
+  compilatore e i frame di stack; avvisi, errori e posizioni identici e isolati si contano. Le cifre
+  dentro un nome (`i32`, `utf8`) restano. Se la voce non è più corta delle righe, restano le righe.
 - Un testo copiato dentro Spritzer e incollato nella finestra (`Ctrl+V`, `Maiusc+Ins` o «Apri in
   Prompt Cleaner») non passa dal classificatore e porta la sua provenienza:
   - selezione di un terminale: `<log comando="…" uscita="…">` (l'uscita solo con le marcature OSC 133;
