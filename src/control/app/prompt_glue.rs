@@ -47,7 +47,7 @@ use crate::entity::layout::PaneId;
 use crate::entity::prompt::known::Known;
 use crate::entity::prompt::notes_checklist::{Note as ChecklistNote, NotesChecklist};
 use crate::entity::prompt::review::{self, Family};
-use crate::entity::prompt::{emit, fix, lint, pipeline};
+use crate::entity::prompt::{emit, fix, lint, pipeline, spell};
 use crate::entity::prompt::secret::KnownSecrets;
 use crate::entity::prompt::send::{SendCheck, Target, check_send};
 use crate::entity::prompt::stats::{StatsFilter, aggregate};
@@ -179,6 +179,20 @@ pub(super) enum NoteDo {
     SaveAndSend,
     /// «Copia» della nota di passaggio (testo già oscurato).
     Copy(String),
+    /// «Ignora» su una parola sconosciuta, solo in questo workspace (#188).
+    SpellIgnore(String),
+    /// Nota ortografica con le forme proposte: senza `choice` esegue «Ignora», con `choice`
+    /// applica la forma scelta.
+    Spell {
+        range: std::ops::Range<usize>,
+        suggestions: Vec<String>,
+        word: String,
+    },
+    /// Applica una correzione ortografica singola.
+    SpellReplace {
+        range: std::ops::Range<usize>,
+        replacement: String,
+    },
     /// «Aggiungi la correzione» di un'affermazione smentita.
     ClaimCorrection(CorrectionRef),
     /// «Dividi in workspace…»: apre il menu della proposta di divisione del lavoro (#168).
@@ -515,6 +529,8 @@ impl App {
                         self.prompt_analyze_now();
                     }
                 }
+                PromptOut::SpellFix { notes, choice } => self.prompt_spell_fix(&notes, choice),
+                PromptOut::SpellFixAll => self.prompt_spell_fix_all(),
                 PromptOut::NoteChoice(i, k) => self.prompt_note_action(i, Some(k), 0.0, 0.0),
                 PromptOut::NoteMenu(i, x, y) => self.prompt_note_menu(i, x, y),
                 PromptOut::ToggleNoteCheck(i) => self.prompt_checklist_toggle(i),
@@ -637,8 +653,16 @@ impl App {
         let mut spell_notes = super::prompt_spell_glue::notes(&self.config, &workspace, &snap.text);
         mask_notes(&mut spell_notes, &secrets);
         for note in spell_notes {
+            let word = snap.text.get(note.range.clone()).unwrap_or_default().to_string();
+            let action = if !note.choices.is_empty() {
+                NoteDo::Spell { range: note.range.clone(), suggestions: note.choices.clone(), word }
+            } else if note.action.is_some() {
+                NoteDo::SpellIgnore(word)
+            } else {
+                NoteDo::Nothing
+            };
             analysis.notes.push(note);
-            actions.push(NoteDo::Nothing);
+            actions.push(action);
         }
         let material_lang = lint_ctx.lang;
         self.prompt.lint_context = None;
@@ -887,6 +911,18 @@ impl App {
                 self.status_msg = tr("nota di passaggio copiata").to_string();
                 self.invalidate();
             }
+            Some(NoteDo::SpellIgnore(word)) => self.prompt_spell_ignore(&word),
+            Some(NoteDo::SpellReplace { range, replacement }) => {
+                if let Some(next) = spell::apply_edits(&snap.text, vec![(range, replacement)])
+                    && self.explorer.edit_prompt_text(snap.console, &next)
+                {
+                    self.explorer.prompt_review_mark_advance(snap.console, i);
+                    self.prompt_analyze_now();
+                    self.invalidate();
+                    self.dock_invalidate();
+                }
+            }
+            Some(NoteDo::Spell { .. }) => {}
             Some(NoteDo::ClaimCorrection(c)) => {
                 if let Some(note) = self.explorer.prompt_note(i) {
                     self.prompt_record_applied_correction(note, c.clone());
@@ -1005,6 +1041,51 @@ impl App {
         }
         self.invalidate();
         self.dock_invalidate();
+    }
+
+    /// Applica la forma scelta alle note ortografiche `indices` (tutte le ripetizioni di una
+    /// riga) in un solo passo di annulla.
+    pub(super) fn prompt_spell_fix(&mut self, indices: &[usize], choice: usize) {
+        let Some(snap) = self.explorer.prompt_snapshot() else { return };
+        if snap.version != snap.analyzed_version {
+            self.prompt_analyze_now();
+            return;
+        }
+        let mut edits = Vec::new();
+        for &i in indices {
+            if let Some(NoteDo::Spell { range, suggestions, .. }) = self.prompt.actions.get(i)
+                && let Some(rep) = suggestions.get(choice)
+            {
+                edits.push((range.clone(), rep.clone()));
+            }
+        }
+        let Some(next) = spell::apply_edits(&snap.text, edits) else { return };
+        if self.explorer.edit_prompt_text(snap.console, &next) {
+            if let Some(&first) = indices.first() {
+                self.explorer.prompt_review_mark_advance(snap.console, first);
+            }
+            self.prompt_analyze_now();
+            self.invalidate();
+            self.dock_invalidate();
+        }
+    }
+
+    /// «Correggi tutte»: applica la prima forma proposta a ogni nota ortografica che ne ha una,
+    /// in un solo passo di `Ctrl+Z`; le altre restano.
+    pub(super) fn prompt_spell_fix_all(&mut self) {
+        let Some(snap) = self.explorer.prompt_snapshot() else { return };
+        if snap.version != snap.analyzed_version {
+            self.prompt_analyze_now();
+            return;
+        }
+        let workspace = self.tabs.get(self.active).map(|t| t.settings.clone()).unwrap_or_default();
+        let edits = super::prompt_spell_glue::fix_all_edits(&self.config, &workspace, &snap.text);
+        let Some(next) = spell::apply_edits(&snap.text, edits) else { return };
+        if self.explorer.edit_prompt_text(snap.console, &next) {
+            self.prompt_analyze_now();
+            self.invalidate();
+            self.dock_invalidate();
+        }
     }
 
     /// Mette nella vista e nello stato «Ignora»/«Ripristina» di ogni nota: applica i ricordi del
@@ -1310,8 +1391,12 @@ fn lint_family(rule: lint::RuleId) -> Family {
 fn pick_action(actions: &[NoteDo], i: usize, choice: Option<usize>, fresh: bool) -> Option<NoteDo> {
     let action = actions.get(i).filter(|_| fresh)?;
     match (action, choice) {
-        (a, None) => Some(a.clone()),
         (NoteDo::Reference(r), Some(k)) => r.choice(k).map(NoteDo::Reference),
+        (NoteDo::Spell { range, suggestions, .. }, Some(k)) => suggestions
+            .get(k)
+            .map(|rep| NoteDo::SpellReplace { range: range.clone(), replacement: rep.clone() }),
+        (NoteDo::Spell { word, .. }, None) => Some(NoteDo::SpellIgnore(word.clone())),
+        (a, None) => Some(a.clone()),
         (_, Some(_)) => None,
     }
 }
@@ -1539,6 +1624,48 @@ mod tests {
         assert_eq!(used(1, 1, false), None);
         assert!(pick_action(&actions, 1, None, false).is_none());
         assert!(matches!(pick_action(&actions, 1, None, true), Some(NoteDo::Reference(RefAction::Choose(..)))));
+    }
+
+    #[test]
+    fn spelling_actions_pick_the_chosen_form_or_ignore() {
+        let actions = [NoteDo::Spell {
+            range: 0..5,
+            suggestions: vec!["questa".into(), "gesta".into()],
+            word: "qesta".into(),
+        }];
+        assert!(matches!(
+            pick_action(&actions, 0, Some(1), true),
+            Some(NoteDo::SpellReplace { range, replacement }) if range == (0..5) && replacement == "gesta"
+        ));
+        assert!(matches!(
+            pick_action(&actions, 0, Some(0), true),
+            Some(NoteDo::SpellReplace { replacement, .. }) if replacement == "questa"
+        ));
+        assert!(matches!(
+            pick_action(&actions, 0, None, true),
+            Some(NoteDo::SpellIgnore(word)) if word == "qesta"
+        ));
+        assert!(pick_action(&actions, 0, Some(2), true).is_none());
+        // Testo cambiato dopo l'analisi: non si applica niente.
+        assert!(pick_action(&actions, 0, Some(0), false).is_none());
+        // Una parola senza forme proposte resta con il solo «Ignora».
+        let lone = [NoteDo::SpellIgnore("qqqqqq".into())];
+        assert!(matches!(pick_action(&lone, 0, None, true), Some(NoteDo::SpellIgnore(w)) if w == "qqqqqq"));
+    }
+
+    #[test]
+    fn multiple_spelling_fixes_are_one_undo_step() {
+        // Un solo testo sostituito in un colpo (quello che fa `edit_prompt_text` con «Correggi
+        // tutte») resta un solo passo di annulla nel buffer.
+        let before = "è caza e perche' PARola l' acqua ,";
+        let notes = spell::Spell::new(crate::entity::i18n::Lang::It, true, Vec::new(), Vec::new()).check(before);
+        let after = spell::apply_first_suggestions(before, &notes).expect("correzioni");
+        assert_eq!(after, "è casa e perché Parola l'acqua,");
+        let mut buf = crate::entity::text::buffer::Buffer::new(before);
+        buf.set_text(&after);
+        assert_eq!(buf.text(), after);
+        assert!(buf.undo());
+        assert_eq!(buf.text(), before, "un solo Ctrl+Z annulla tutte le correzioni");
     }
 
     #[test]

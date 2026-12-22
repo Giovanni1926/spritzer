@@ -1,11 +1,12 @@
 //! Finestra del prompt: controllo ortografico e grammaticale del «Prima» (#188).
 //!
 //! Le regole stanno in `entity::prompt::spell`; qui si convertono le segnalazioni nelle note
-//! della finestra (parole sconosciute con «Aggiungi al dizionario» nel menu «⋯» della nota,
-//! doppie maiuscole, spazio prima della punteggiatura e apostrofo errato) e si salvano le parole
-//! aggiunte al dizionario personale (`config.toml`). L'ignoramento delle note segue quello
-//! generale della finestra (#208); le parole già ignorate nel workspace (`spell_ignored`) restano
-//! rispettate.
+//! della finestra (parole sconosciute, doppie maiuscole, spazio prima della punteggiatura e
+//! apostrofo errato, ognuna con le forme proposte, «Ignora» e «Aggiungi al dizionario») e si
+//! salvano le scelte: le parole ignorate nel workspace (`layout.json`) e quelle aggiunte al
+//! dizionario personale (`config.toml`). «Correggi tutte» calcola in un solo passo la prima
+//! forma proposta per ogni segnalazione che ne ha una (#209). L'ignoramento generale delle note
+//! segue #208; le parole già ignorate (`spell_ignored`) restano rispettate.
 
 use super::App;
 use crate::boundary::ui::explorer::{NoteSeverity, PromptNote};
@@ -36,34 +37,26 @@ fn suggestions_line(suggestions: &[String]) -> Option<String> {
 }
 
 fn convert(note: spell::Note) -> PromptNote {
-    let (family, title, message, action, secondary_action) = match note.kind {
+    let (family, title, message) = match note.kind {
         NoteKind::UnknownWord => (
             Family::ParolaSconosciuta,
             tr("Parola sconosciuta").to_string(),
             suggestions_line(&note.suggestions).unwrap_or_else(|| note.text.clone()),
-            None,
-            Some(tr("Aggiungi al dizionario").to_string()),
         ),
         NoteKind::DoubleCapital => (
             Family::DoppieMaiuscole,
             tr("Doppie maiuscole").to_string(),
-            String::new(),
-            None,
-            None,
+            suggestions_line(&note.suggestions).unwrap_or_default(),
         ),
         NoteKind::SpaceBeforePunctuation => (
             Family::SpazioPunteggiatura,
             tr("Spazio prima della punteggiatura").to_string(),
-            String::new(),
-            None,
-            None,
+            suggestions_line(&note.suggestions).unwrap_or_default(),
         ),
         NoteKind::Apostrophe => (
             Family::Apostrofo,
             tr("Apostrofo errato").to_string(),
             suggestions_line(&note.suggestions).unwrap_or_default(),
-            None,
-            None,
         ),
     };
     PromptNote {
@@ -72,14 +65,49 @@ fn convert(note: spell::Note) -> PromptNote {
         message,
         severity: NoteSeverity::Suggestion,
         family,
-        action,
-        secondary_action,
-        choices: Vec::new(),
+        action: Some(tr("Ignora").to_string()),
+        secondary_action: Some(tr("Aggiungi al dizionario").to_string()),
+        choices: note.suggestions,
         files: Vec::new(),
     }
 }
 
+/// Sostituzioni di «Correggi tutte»: la prima forma proposta per ogni segnalazione che ne ha
+/// una, calcolate sul testo corrente.
+pub(super) fn fix_all_edits(config: &Config, workspace: &WorkspaceSettings, text: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    let enabled = config.prompt_spell_check && config.spell_check;
+    let spell = Spell::new(
+        Lang::from_id(&config.language),
+        enabled,
+        config.spell_dictionary.iter().cloned(),
+        workspace.spell_ignored.iter().cloned(),
+    );
+    spell
+        .check(text)
+        .into_iter()
+        .filter_map(|n| n.suggestions.first().map(|s| (n.range(), s.clone())))
+        .collect()
+}
+
 impl App {
+    /// «Ignora» su una parola sconosciuta: la si ignora solo in questo workspace e si salva
+    /// `layout.json`.
+    pub(super) fn prompt_spell_ignore(&mut self, word: &str) {
+        let Some(t) = self.tabs.get_mut(self.active) else { return };
+        let mut spell = Spell::new(lang(), true, self.config.spell_dictionary.iter().cloned(), Vec::new());
+        if !spell.ignore(word, &mut t.settings) {
+            return;
+        }
+        self.save();
+        self.status_msg = fill("Parola «{}» ignorata in questo workspace", &[word]);
+        self.prompt_analyze_now();
+        self.invalidate();
+        self.dock_invalidate();
+    }
+
     /// «Aggiungi al dizionario»: la parola va nel dizionario personale in `config.toml` e vale
     /// per tutti i workspace.
     pub(super) fn prompt_spell_add(&mut self, word: &str) {
@@ -113,15 +141,59 @@ mod tests {
     }
 
     #[test]
-    fn unknown_words_get_dictionary_action_in_the_note_menu() {
+    fn spelling_notes_offer_ignore_dictionary_and_proposed_forms() {
         let config = Config::default();
         let ws = WorkspaceSettings::default();
-        let notes = notes(&config, &ws, "qwzx , perche' PARola");
-        let n = titles(&notes);
-        assert!(n.iter().any(|(t, a, s)| t == "Parola sconosciuta" && a.is_none() && s.as_deref() == Some("Aggiungi al dizionario")), "{n:?}");
-        assert!(n.iter().any(|(t, a, s)| t == "Spazio prima della punteggiatura" && a.is_none() && s.is_none()));
-        assert!(n.iter().any(|(t, a, s)| t == "Apostrofo errato" && a.is_none() && s.is_none()));
-        assert!(n.iter().any(|(t, a, s)| t == "Doppie maiuscole" && a.is_none() && s.is_none()));
+        let found = notes(&config, &ws, "caza , perche' PARola");
+        let n = titles(&found);
+        for (title, a, s) in &n {
+            assert_eq!(a.as_deref(), Some("Ignora"), "{title}: {n:?}");
+            assert_eq!(s.as_deref(), Some("Aggiungi al dizionario"), "{title}: {n:?}");
+        }
+        assert!(n.iter().any(|(t, _, _)| t == "Parola sconosciuta"), "{n:?}");
+        assert!(n.iter().any(|(t, _, _)| t == "Spazio prima della punteggiatura"), "{n:?}");
+        assert!(n.iter().any(|(t, _, _)| t == "Apostrofo errato"), "{n:?}");
+        assert!(n.iter().any(|(t, _, _)| t == "Doppie maiuscole"), "{n:?}");
+        // Ogni regola ha la sua forma proposta come pulsante; senza forme vicine la nota resta
+        // con soli «Ignora» e «Aggiungi al dizionario».
+        for note in &found {
+            assert!(!note.choices.is_empty(), "{}: {:?}", note.title, note.message);
+        }
+        let no_form = notes(&config, &ws, "qqqqqq");
+        assert_eq!(no_form.len(), 1);
+        assert!(no_form[0].choices.is_empty(), "{:?}", no_form[0].choices);
+    }
+
+    #[test]
+    fn fix_all_edits_corrects_every_kind_it_and_en_and_keeps_code_paths() {
+        let config = Config::default();
+        let ws = WorkspaceSettings::default();
+        let text = "Città: caza e perche' PARola l' acqua , `caza , perche'` src/entity/caza.rs";
+        let edits = fix_all_edits(&config, &ws, text);
+        let fixed = spell::apply_edits(text, edits).expect("correzioni");
+        assert_eq!(fixed, "Città: casa e perché Parola l'acqua, `caza , perche'` src/entity/caza.rs");
+        let en = Config { language: "en".into(), ..Default::default() };
+        let en_text = "helo wrod";
+        let en_edits = fix_all_edits(&en, &ws, en_text);
+        assert_eq!(spell::apply_edits(en_text, en_edits).as_deref(), Some("hello word"));
+        // Una parola senza forma vicina non entra nelle sostituzioni e resta com'è.
+        let lone = "qqqqqq";
+        assert!(spell::apply_edits(lone, fix_all_edits(&config, &ws, lone)).is_none());
+        // Controllo spento: nessuna correzione.
+        let off = Config { spell_check: false, ..Default::default() };
+        assert!(fix_all_edits(&off, &ws, "caza").is_empty());
+    }
+
+    #[test]
+    fn repeated_words_are_corrected_all_in_one_pass() {
+        let config = Config::default();
+        let ws = WorkspaceSettings::default();
+        let text = "caza e caza";
+        let found = notes(&config, &ws, text);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].choices.first().map(String::as_str), Some("casa"));
+        let edits = fix_all_edits(&config, &ws, text);
+        assert_eq!(spell::apply_edits(text, edits).as_deref(), Some("casa e casa"));
     }
 
     #[test]

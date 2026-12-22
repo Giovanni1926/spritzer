@@ -20,6 +20,7 @@ use crate::entity::style::glyph::{self, Size};
 use crate::entity::style::{self, MarkTone, tones};
 use crate::entity::theme::Theme;
 use std::cmp::Ordering;
+use std::ops::Range;
 
 /// Altezza della riga di una nota chiusa (simbolo, titolo ed estratto).
 pub(super) const NOTE_ROW_H: f32 = 32.0;
@@ -232,6 +233,7 @@ impl Entry {
         match &self.kind {
             EntryKind::Closed { note: i, members, .. } => *i == note || members.contains(&note),
             EntryKind::Open(open) => open.note == note || open.members.contains(&note),
+            EntryKind::Spelling(row) => row.members.contains(&note),
             _ => false,
         }
     }
@@ -247,6 +249,7 @@ enum EntryKind {
         group: PanelGroup,
         count: usize,
         open: bool,
+        fix_all: bool,
     },
     Closed {
         note: usize,
@@ -256,9 +259,21 @@ enum EntryKind {
         excerpt: String,
     },
     Open(OpenLayout),
+    /// Riga di una nota ortografica: parola, forme proposte, «Ignora» e dizionario in una riga.
+    Spelling(SpellingRow),
     More {
         hidden: usize,
     },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct SpellingRow {
+    /// Prima nota della riga (le sue forme proposte e le sue azioni valgono per tutta la riga).
+    first: usize,
+    members: Vec<usize>,
+    /// Parola (o segno) nel testo, con le stesse maiuscole della prima occorrenza.
+    word: String,
+    count: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -358,52 +373,69 @@ fn build_layout(
         .collect();
 
     for group in [PanelGroup::Decide, PanelGroup::Advice, PanelGroup::Spelling, PanelGroup::Info] {
-        let group_rows: Vec<&Vec<usize>> = rows
+        let group_rows: Vec<Vec<usize>> = rows
             .iter()
             .filter(|(g, _)| *g == group)
-            .map(|(_, members)| members)
+            .map(|(_, members)| members.clone())
             .collect();
         if group_rows.is_empty() {
             continue;
         }
-        let count: usize = group_rows.iter().map(|m| m.len()).sum();
+        let count: usize = group_rows.iter().map(Vec::len).sum();
+        let display_rows = if group == PanelGroup::Spelling {
+            merge_spelling_rows(analysis, &group_rows, text)
+        } else {
+            group_rows.clone()
+        };
+        let fix_all = group == PanelGroup::Spelling
+            && count > 1
+            && display_rows.iter().any(|members| {
+                members
+                    .first()
+                    .and_then(|&i| analysis.notes.get(i))
+                    .is_some_and(|n| !n.choices.is_empty())
+            });
         let open = state.is_group_open(group);
         y += GROUP_GAP;
         entries.push(Entry {
             y,
             h: GROUP_H,
-            kind: EntryKind::Group { group, count, open },
+            kind: EntryKind::Group { group, count, open, fix_all },
         });
         y += GROUP_H;
         if !open {
             continue;
         }
-        let mut shown = vec![true; group_rows.len()];
+        let mut shown = vec![true; display_rows.len()];
         if group == PanelGroup::Advice && !state.showing_all_advice() {
             for slot in shown.iter_mut().skip(MAX_ADVICE) {
                 *slot = false;
             }
             if let Some(current) = state.open()
-                && let Some(k) = group_rows.iter().position(|members| members.contains(&current))
+                && let Some(k) = display_rows.iter().position(|members| members.contains(&current))
             {
                 shown[k] = true;
             }
         }
         let hidden = shown.iter().filter(|s| !**s).count();
-        for (k, members) in group_rows.iter().enumerate() {
+        for (k, members) in display_rows.iter().enumerate() {
             if !shown[k] {
                 continue;
             }
-            push_row_entry(
-                &mut entries,
-                &mut y,
-                analysis,
-                state,
-                text,
-                inner_w,
-                members,
-                measure,
-            );
+            if group == PanelGroup::Spelling {
+                push_spelling_entry(&mut entries, &mut y, analysis, members, text);
+            } else {
+                push_row_entry(
+                    &mut entries,
+                    &mut y,
+                    analysis,
+                    state,
+                    text,
+                    inner_w,
+                    members,
+                    measure,
+                );
+            }
         }
         if group == PanelGroup::Advice && hidden > 0 && !state.showing_all_advice() {
             entries.push(Entry {
@@ -422,7 +454,7 @@ fn build_layout(
         entries.push(Entry {
             y,
             h: GROUP_H,
-            kind: EntryKind::Group { group: PanelGroup::Done, count: done.len(), open },
+            kind: EntryKind::Group { group: PanelGroup::Done, count: done.len(), open, fix_all: false },
         });
         y += GROUP_H;
         if open {
@@ -435,6 +467,111 @@ fn build_layout(
 
     let content_h = y + BOTTOM_PAD;
     PanelLayout { entries, content_h }
+}
+
+/// Intervallo mostrato nella riga ortografica: per spazio prima della punteggiatura e apostrofo
+/// spaziato include la parola attorno, così « ,» si legge «ciao ,» e «' » «l' acqua».
+fn spelling_display_range(note: &PromptNote, text: &str) -> Range<usize> {
+    let mut start = note.range.start.min(text.len());
+    let mut end = note.range.end.min(text.len());
+    while start > 0 && !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    while end > start && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    if matches!(note.family, Family::SpazioPunteggiatura | Family::Apostrofo) {
+        let word_char = |c: char| c.is_alphabetic() || c == '\'' || c == '’';
+        while start > 0 {
+            let prev = text[..start].chars().next_back().unwrap();
+            if word_char(prev) {
+                start -= prev.len_utf8();
+            } else {
+                break;
+            }
+        }
+        while end < text.len() {
+            let next = text[end..].chars().next().unwrap();
+            if word_char(next) {
+                end += next.len_utf8();
+            } else {
+                break;
+            }
+        }
+    }
+    start..end
+}
+
+fn spelling_word(note: &PromptNote, text: &str) -> String {
+    let raw = text.get(spelling_display_range(note, text)).unwrap_or("");
+    let word = one_line(raw.trim());
+    if word.is_empty() { note_title(note) } else { word }
+}
+
+/// Testo di una forma proposta nella riga: fuori dall'intervallo della correzione mostra la
+/// parola attorno (per esempio «l' acqua» → «l'acqua»).
+fn spelling_choice(note: &PromptNote, text: &str, choice: &str) -> String {
+    let range = spelling_display_range(note, text);
+    let Some(raw) = text.get(range.clone()) else { return choice.to_string() };
+    let rel = (note.range.start - range.start)..(note.range.end - range.start);
+    if rel.end <= raw.len() && raw.is_char_boundary(rel.start) && raw.is_char_boundary(rel.end) {
+        let mut out = raw.to_string();
+        out.replace_range(rel, choice);
+        one_line(&out)
+    } else {
+        choice.to_string()
+    }
+}
+
+/// Righe del gruppo «Ortografia»: la stessa parola ripetuta (stessa famiglia e stesse lettere
+/// senza badare alle maiuscole) diventa una riga sola con il numero.
+fn merge_spelling_rows(analysis: &PromptAnalysis, rows: &[Vec<usize>], text: &str) -> Vec<Vec<usize>> {
+    let mut out: Vec<(Family, String, Vec<usize>)> = Vec::new();
+    for members in rows {
+        let Some(&first) = members.first() else { continue };
+        let Some(note) = analysis.notes.get(first) else { continue };
+        let key = spelling_word(note, text).to_lowercase();
+        if !key.is_empty()
+            && let Some(slot) = out.iter_mut().find(|(f, k, _)| *f == note.family && *k == key)
+        {
+            slot.2.extend(members.iter().copied());
+            continue;
+        }
+        out.push((note.family, key, members.clone()));
+    }
+    out.into_iter().map(|(_, _, members)| members).collect()
+}
+
+/// Tutte le note della riga ortografica di `note` (le ripetizioni della stessa parola).
+pub(super) fn spelling_members(analysis: &PromptAnalysis, note: usize, text: &str) -> Vec<usize> {
+    let Some(n) = analysis.notes.get(note) else { return Vec::new() };
+    let key = spelling_word(n, text).to_lowercase();
+    if key.is_empty() {
+        return vec![note];
+    }
+    analysis
+        .notes
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.family == n.family && spelling_word(m, text).to_lowercase() == key)
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn push_spelling_entry(entries: &mut Vec<Entry>, y: &mut f32, analysis: &PromptAnalysis, members: &[usize], text: &str) {
+    let Some(&first) = members.first() else { return };
+    let Some(note) = analysis.notes.get(first) else { return };
+    entries.push(Entry {
+        y: *y,
+        h: NOTE_ROW_H,
+        kind: EntryKind::Spelling(SpellingRow {
+            first,
+            members: members.to_vec(),
+            word: spelling_word(note, text),
+            count: members.len(),
+        }),
+    });
+    *y += NOTE_ROW_H + ROW_GAP;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -861,11 +998,14 @@ pub(super) fn draw(pv: &mut PromptView, d: &mut Draw, t: &Theme, et: &Theme, r: 
         }
         match &entry.kind {
             EntryKind::Summary { title_lines, subtitle_lines } => draw_summary(d, t, r, y, title_lines, subtitle_lines),
-            EntryKind::Group { group, count, open } => draw_group(pv, d, t, r, y, *group, *count, *open, hover),
+            EntryKind::Group { group, count, open, fix_all } => {
+                draw_group(pv, d, t, r, y, *group, *count, *open, *fix_all, hover)
+            }
             EntryKind::Closed { note, members, title, excerpt, .. } => {
                 draw_closed(pv, d, t, r, y, *note, members, title, excerpt, hover)
             }
             EntryKind::Open(open) => draw_open(pv, d, t, et, r, y, open, hover),
+            EntryKind::Spelling(row) => draw_spelling(pv, d, t, r, y, row, hover),
             EntryKind::More { hidden } => draw_more(pv, d, t, r, y, *hidden, hover),
         }
     }
@@ -901,21 +1041,34 @@ fn draw_group(
     group: PanelGroup,
     count: usize,
     open: bool,
+    fix_all: bool,
     hover: Option<(f32, f32)>,
 ) {
     let rect = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), GROUP_H);
     let hov = hover.is_some_and(|(x, hy)| rect.contains(x, hy));
     d.fill_hover(hov, rect.x, rect.y, rect.w, rect.h, style::RADIUS_CONTROL, hex(tones(t).hover_chrome));
+    pv.hits.push((Hit::ReviewGroup(group), rect));
     let fg = if hov { t.fg } else { t.muted };
     let arrow = Rect::new(rect.x + 8.0, rect.y, 10.0, rect.h);
     widgets::tree_arrow(d, arrow, open, 8.0, hex(fg));
     let label = group.label();
     let lx = rect.x + 26.0;
-    d.ui_text_sized(label, lx, style::center_y(rect.y, rect.h, 18.0), rect.w - 30.0, 20.0, hex(fg), style::FONT_BODY, false);
+    let mut right = rect.x + rect.w;
+    if fix_all {
+        let label = tr("Correggi tutte");
+        let bw = (d.r.ui_text_width_as(label, style::FONT_BODY, false) + 20.0).max(48.0).min((rect.w * 0.5).max(48.0));
+        let br = Rect::new(right - bw - 4.0, rect.y + (rect.h - 22.0) / 2.0, bw, 22.0);
+        let bh = hover.is_some_and(|(x, hy)| br.contains(x, hy));
+        widgets::draw_button(d, t, br, label, Style::Normal, true, bh, false);
+        pv.hits.push((Hit::ReviewFixAll, br));
+        right = br.x - 6.0;
+    }
+    d.push_clip(lx, rect.y, (right - lx).max(0.0), rect.h);
+    d.ui_text_sized(label, lx, style::center_y(rect.y, rect.h, 18.0), (right - lx).max(0.0), 20.0, hex(fg), style::FONT_BODY, false);
     let lw = d.r.ui_text_width_as(label, style::FONT_BODY, false);
-    let cx = (lx + lw + 8.0).min(rect.x + rect.w);
-    d.ui_text_sized(&count.to_string(), cx, style::center_y(rect.y, rect.h, 18.0), rect.w - (cx - rect.x), 20.0, hex(t.muted), style::FONT_SMALL, false);
-    pv.hits.push((Hit::ReviewGroup(group), rect));
+    let cx = (lx + lw + 8.0).min(right);
+    d.ui_text_sized(&count.to_string(), cx, style::center_y(rect.y, rect.h, 18.0), (right - cx).max(0.0), 20.0, hex(t.muted), style::FONT_SMALL, false);
+    d.pop_clip();
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -980,6 +1133,90 @@ fn quick_action(pv: &PromptView, note: usize) -> Option<String> {
         return None;
     }
     n.action.clone()
+}
+
+/// Una riga del gruppo «Ortografia»: parola, freccia, forme proposte (la prima in evidenza),
+/// «Ignora» e «Aggiungi al dizionario». Senza forme proposte restano parola, «Ignora» e
+/// dizionario.
+#[allow(clippy::too_many_arguments)]
+fn draw_spelling(
+    pv: &mut PromptView,
+    d: &mut Draw,
+    t: &Theme,
+    r: Rect,
+    y: f32,
+    row: &SpellingRow,
+    hover: Option<(f32, f32)>,
+) {
+    let rect = Rect::new(r.x + PAD, y, (r.w - 2.0 * PAD).max(0.0), NOTE_ROW_H);
+    let hov = hover.is_some_and(|(x, hy)| rect.contains(x, hy));
+    d.fill_hover(hov, rect.x, rect.y, rect.w, rect.h, style::RADIUS_CONTROL, hex(tones(t).hover_chrome));
+    let Some(note) = pv.analysis.notes.get(row.first).cloned() else { return };
+    let st = note_style(t, &note);
+    let icon_rect = Rect::new(rect.x + CARD_PAD_X, rect.y, ICON_W, rect.h);
+    widgets::icon(d, st.glyph, icon_rect, Size::Header, hex(st.color));
+    let text_x = icon_rect.x + ICON_W + 8.0;
+    let btn_y = rect.y + (NOTE_ROW_H - 22.0) / 2.0;
+    let mut right = rect.x + rect.w - 6.0;
+    if note.secondary_action.is_some() {
+        let br = Rect::new(right - 24.0, btn_y, 24.0, 22.0);
+        let bh = hover.is_some_and(|(x, hy)| br.contains(x, hy));
+        widgets::draw_button(d, t, br, "", Style::Normal, true, bh, false);
+        widgets::icon(d, glyph::ADD, Rect::new(br.x + 6.0, br.y, 12.0, br.h), Size::Column, hex(if bh { t.fg } else { t.muted }));
+        pv.hits.push((Hit::NoteSecondary(row.first), br));
+        right = br.x - 4.0;
+    }
+    if let Some(label) = &note.action {
+        let bw = (d.r.ui_text_width_as(label, style::FONT_BODY, false) + 16.0)
+            .max(44.0)
+            .min((rect.w * 0.35).max(44.0));
+        let br = Rect::new(right - bw, btn_y, bw, 22.0);
+        let bh = hover.is_some_and(|(x, hy)| br.contains(x, hy));
+        widgets::draw_button(d, t, br, label, Style::Normal, true, bh, false);
+        pv.hits.push((Hit::Note(row.first), br));
+        right = br.x - 6.0;
+    }
+    let min_left = text_x + 44.0;
+    let mut suggestions: Vec<(usize, Rect, String)> = Vec::new();
+    if !note.choices.is_empty() && right > min_left {
+        let available = (right - min_left - 4.0).max(0.0);
+        let n = note.choices.len();
+        let gap = 4.0;
+        let cap = ((available - gap * n.saturating_sub(1) as f32) / n as f32).max(24.0);
+        let mut x = right;
+        for (k, choice) in note.choices.iter().enumerate().rev() {
+            let label = spelling_choice(&note, pv.last_text.as_str(), choice);
+            let natural = (d.r.ui_text_width_as(&label, style::FONT_BODY, false) + 14.0).max(36.0);
+            let w = natural.min(cap);
+            x -= w;
+            let elided = elide(&label, (w - 10.0).max(8.0), &|s| d.r.ui_text_width_as(s, style::FONT_BODY, false));
+            suggestions.push((k, Rect::new(x, btn_y, w, 22.0), elided));
+            x -= gap;
+        }
+        suggestions.reverse();
+        if let Some((_, first, _)) = suggestions.first() {
+            right = first.x - 4.0;
+        }
+    }
+    let word = if row.count > 1 { format!("{} ×{}", row.word, row.count) } else { row.word.clone() };
+    let arrow_w = d.r.ui_text_width_as("→", style::FONT_BODY, false);
+    let word_max = (right - text_x - arrow_w - 4.0).max(0.0);
+    let word_shown = elide(&word, word_max, &|s| d.r.ui_text_width_as(s, style::FONT_BODY, false));
+    d.push_clip(text_x, rect.y, (right - text_x).max(0.0), rect.h);
+    let ty = style::center_y(rect.y, rect.h, 18.0);
+    d.ui_text_sized(&word_shown, text_x, ty, word_max + 4.0, 20.0, hex(t.fg), style::FONT_BODY, false);
+    if !note.choices.is_empty() {
+        let ww = d.r.ui_text_width_as(&word_shown, style::FONT_BODY, false);
+        let ax = (text_x + ww + 4.0).min(right);
+        d.ui_text_sized("→", ax, ty, (right - ax).max(0.0), 20.0, hex(t.muted), style::FONT_BODY, false);
+    }
+    d.pop_clip();
+    for (k, br, label) in &suggestions {
+        let bh = hover.is_some_and(|(x, hy)| br.contains(x, hy));
+        let style = if *k == 0 { Style::Primary } else { Style::Normal };
+        widgets::draw_button(d, t, *br, label, style, true, bh, false);
+        pv.hits.push((Hit::SpellFix(row.first, *k), *br));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1282,7 +1519,7 @@ mod tests {
             .entries
             .iter()
             .filter_map(|e| match &e.kind {
-                EntryKind::Group { group, count, open } => Some((*group, *count, *open)),
+                EntryKind::Group { group, count, open, .. } => Some((*group, *count, *open)),
                 _ => None,
             })
             .collect();
@@ -1708,5 +1945,68 @@ mod tests {
             _ => None,
         }).collect();
         assert_eq!(rows, vec![2, 0, 1]);
+    }
+
+    fn spelling_note(word: &str, family: Family, start: usize, suggestions: &[&str]) -> PromptNote {
+        let mut n = note(word, family, NoteSeverity::Suggestion, start);
+        n.range = start..start + word.len();
+        n.action = Some("Ignora".into());
+        n.secondary_action = Some("Aggiungi al dizionario".into());
+        n.choices = suggestions.iter().map(|s| s.to_string()).collect();
+        n
+    }
+
+    #[test]
+    fn spelling_rows_group_repeated_words_and_offer_fix_all_only_with_proposals() {
+        let mut pv = PromptView::new();
+        pv.last_text = "qesta qesta vecchie".into();
+        pv.analysis = analysis_with(vec![
+            spelling_note("qesta", Family::ParolaSconosciuta, 0, &["questa"]),
+            spelling_note("qesta", Family::ParolaSconosciuta, 6, &["questa"]),
+            spelling_note("vecchie", Family::ParolaSconosciuta, 12, &[]),
+        ]);
+        pv.review.ensure_group(PanelGroup::Spelling);
+        let layout = build(&pv, 400.0);
+        let group = layout.entries.iter().find_map(|e| match &e.kind {
+            EntryKind::Group { group: PanelGroup::Spelling, count, fix_all, open } => Some((*count, *fix_all, *open)),
+            _ => None,
+        });
+        assert_eq!(group, Some((3, true, true)));
+        let rows: Vec<(String, usize, Vec<usize>)> = layout
+            .entries
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntryKind::Spelling(row) => Some((row.word.clone(), row.count, row.members.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![("qesta".to_string(), 2, vec![0, 1]), ("vecchie".to_string(), 1, vec![2])]
+        );
+        // Senza forme proposte in tutto il gruppo non compare «Correggi tutte».
+        let mut lone = PromptView::new();
+        lone.last_text = "qqqqqq".into();
+        lone.analysis = analysis_with(vec![spelling_note("qqqqqq", Family::ParolaSconosciuta, 0, &[])]);
+        lone.review.ensure_group(PanelGroup::Spelling);
+        let layout = build(&lone, 400.0);
+        assert!(layout.entries.iter().all(|e| !matches!(&e.kind, EntryKind::Group { fix_all: true, .. })));
+    }
+
+    #[test]
+    fn spelling_row_buttons_fix_all_occurrences_and_fix_all_group_action() {
+        let mut pv = PromptView::new();
+        pv.last_text = "qesta qesta".into();
+        pv.analysis = analysis_with(vec![
+            spelling_note("qesta", Family::ParolaSconosciuta, 0, &["questa", "gesta"]),
+            spelling_note("qesta", Family::ParolaSconosciuta, 6, &["questa", "gesta"]),
+        ]);
+        pv.hits.push((Hit::SpellFix(0, 1), Rect::new(0.0, 0.0, 50.0, 22.0)));
+        assert_eq!(
+            pv.click(10.0, 10.0),
+            PromptClick::Handled(vec![PromptOut::SpellFix { notes: vec![0, 1], choice: 1 }])
+        );
+        pv.hits.push((Hit::ReviewFixAll, Rect::new(0.0, 40.0, 80.0, 22.0)));
+        assert_eq!(pv.click(10.0, 50.0), PromptClick::Handled(vec![PromptOut::SpellFixAll]));
     }
 }

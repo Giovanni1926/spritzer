@@ -264,6 +264,11 @@ pub enum PromptOut {
     NoteAction(usize, f32, f32),
     /// Secondo pulsante di una nota, con la parola da aggiungere al dizionario.
     SpellAdd(String),
+    /// Forma proposta `.1` ([`PromptNote::choices`]) per le note ortografiche `.0` della riga:
+    /// applica la scelta a tutte le occorrenze ripetute della stessa parola.
+    SpellFix { notes: Vec<usize>, choice: usize },
+    /// «Correggi tutte» nel titolo del gruppo «Ortografia»: prima forma a ogni parola che ne ha.
+    SpellFixAll,
     /// «Usa» sul candidato `.1` ([`PromptNote::choices`]) della nota `.0`, dalla scheda sul testo.
     NoteChoice(usize, usize),
     /// «Scarta bozza».
@@ -378,6 +383,10 @@ enum Hit {
     NoteChoice(usize, usize),
     /// Nome del file `.1` ([`PromptNote::files`]) della nota aperta `.0`.
     NoteFile(usize, usize),
+    /// Forma proposta `.1` della nota ortografica `.0` (tutte le occorrenze della riga).
+    SpellFix(usize, usize),
+    /// «Correggi tutte» nel titolo del gruppo «Ortografia».
+    ReviewFixAll,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -867,6 +876,13 @@ impl PromptView {
                 Hit::ReviewGroup(group) => self.toggle_review_group(group),
                 Hit::ReviewOpen(i) => self.open_review_row(i),
                 Hit::ReviewMore => self.review.show_all_advice(),
+                Hit::SpellFix(i, k) => {
+                    let notes = review_panel::spelling_members(&self.analysis, i, &self.last_text);
+                    if !notes.is_empty() {
+                        outs.push(PromptOut::SpellFix { notes, choice: k });
+                    }
+                }
+                Hit::ReviewFixAll => outs.push(PromptOut::SpellFixAll),
                 Hit::NoteChoice(i, k) => outs.push(PromptOut::NoteChoice(i, k)),
                 Hit::NoteFile(i, k) => {
                     if let Some(spot) = self
@@ -1002,6 +1018,8 @@ impl PromptView {
             | Hit::ReviewGroup(_)
             | Hit::ReviewOpen(_)
             | Hit::ReviewMore
+            | Hit::ReviewFixAll
+            | Hit::SpellFix(_, _)
             | Hit::NoteChoice(_, _)
             | Hit::NoteFile(_, _) => return None,
         };
