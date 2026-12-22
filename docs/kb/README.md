@@ -5,7 +5,7 @@ dati. Non spiega il codice (struttura, livelli e scelte tecniche sono in
 [ARCHITETTURA.md](../ARCHITETTURA.md)) e non tiene lo stato delle feature (Todo, In progress, In
 review, Done: stato nativo delle issue GitHub).
 
-Ultimo aggiornamento: 2026-12-21
+Ultimo aggiornamento: 2026-12-22
 
 ## Aree
 
@@ -21,6 +21,7 @@ Ultimo aggiornamento: 2026-12-21
 | [ricerca.md](ricerca.md) | indice del workspace, Cerca file (doppio Shift), Cerca nei file, `Ctrl+click` su definizioni e usage, `Ctrl+F` |
 | [sql.md](sql.md) | connessioni, driver, fogli `.sql`, risultati, explorer del database, sessioni del server, CLI |
 | [api.md](api.md) | richieste REST e SOAP in file `.http`, console momentanee, menu Strumenti |
+| [finestra-prompt.md](finestra-prompt.md) | finestra del prompt, bozze salvate |
 | [ssh.md](ssh.md) | connessioni SSH, caricamento dei file nelle sessioni, importa ed esporta connessioni |
 | [browser.md](browser.md) | browser di debug, annotazioni sulla pagina, errori, server MCP |
 | [aspetto-e-impostazioni.md](aspetto-e-impostazioni.md) | pannello impostazioni, temi, lingue, grandezze, popup e modali, tooltip, tasti |
