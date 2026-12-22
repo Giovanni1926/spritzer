@@ -351,6 +351,8 @@ pub struct PromptSnapshot {
     pub console: crate::entity::console::Console,
     pub version: u64,
     pub text: String,
+    /// Posizione del cursore nel testo (byte), per la frase in corso (#210).
+    pub cursor: usize,
     pub pasted: Vec<std::ops::Range<usize>>,
     /// Testi incollati copiati dentro Spritzer, con la loro origine.
     pub copies: Vec<(String, crate::control::app::copy_provenance::Origin)>,
@@ -3932,12 +3934,14 @@ impl Explorer {
         self.with_console_mut(c, |e| {
             let text = e.buf.text();
             let version = e.buf.version;
+            let cursor = prompt_view::pos_to_byte(&text, e.buf.cursor);
             let p = e.prompt.as_deref_mut()?;
             p.sync_text(&text);
             Some(PromptSnapshot {
                 console: c,
                 version,
                 text,
+                cursor,
                 pasted: p.pasted().to_vec(),
                 copies: p.copies().to_vec(),
                 analyzed_version: p.analyzed_version(),

@@ -561,6 +561,7 @@ impl App {
             file_finder_glue::TEXT_TIMER => self.ff_text_timer(),
             anim_glue::ANIM_TIMER => self.anim_tick(),
             prompt_glue::ANALYSIS_TIMER => self.prompt_timer(),
+            prompt_glue::HOLD_TIMER => self.prompt_hold_timer(),
             prompt_session_glue::CACHE_TIMER => self.prompt_cache_tick(),
             prompt_queue_glue::QUEUE_TIMER => self.prompt_queue_tick(),
             prompt_microplan_glue::MICROPLAN_TIMER => self.prompt_microplan_tick(),
