@@ -132,13 +132,24 @@ impl App {
                 }
             }
             MenuCtx::PromptRef(mention, candidates, note) => {
-                if let Some(c) = (id as usize).checked_sub(1).and_then(|i| candidates.get(i)) {
-                    if let Some(i) = note
-                        && let Some(snap) = self.explorer.prompt_snapshot()
-                    {
-                        self.explorer.prompt_review_mark_advance(snap.console, i);
+                if let Some(c) = (id as usize).checked_sub(1).and_then(|i| candidates.get(i)).cloned() {
+                    if let Some(i) = note {
+                        if let Some(note) = self.explorer.prompt_note(i) {
+                            self.prompt_record_applied_choice(note, mention.clone(), candidates.clone());
+                        }
+                        if let Some(snap) = self.explorer.prompt_snapshot() {
+                            self.explorer.prompt_review_mark_advance(snap.console, i);
+                        }
                     }
-                    self.prompt_choose_reference(mention, c.clone());
+                    self.prompt_choose_reference(mention, c);
+                }
+            }
+            MenuCtx::PromptNote(actions) => {
+                if let Some(action) = (id as usize).checked_sub(1).and_then(|i| actions.get(i)).cloned() {
+                    match action {
+                        super::prompt_applied_glue::NoteMenuAction::MuteRule(rule) => self.prompt_lint_mute(rule),
+                        super::prompt_applied_glue::NoteMenuAction::SpellAdd(word) => self.prompt_spell_add(&word),
+                    }
                 }
             }
             MenuCtx::PromptSplit(plan, at) => {
@@ -231,6 +242,8 @@ pub(super) enum MenuCtx {
     /// Nota «Scegli» della finestra del prompt: menzione, possibili bersagli (id = indice + 1) e
     /// indice della nota nella vista.
     PromptRef(String, Vec<crate::entity::prompt::resolve::Candidate>, Option<usize>),
+    /// Menu «⋯» della nota aperta della finestra del prompt (#208).
+    PromptNote(Vec<super::prompt_applied_glue::NoteMenuAction>),
     /// Menu della proposta di divisione del lavoro della finestra del prompt: piano e angolo in
     /// cui aprire la scelta del programma del worktree (id = indice del workspace + 1).
     PromptSplit(crate::entity::prompt::impact::SplitPlan, (f32, f32)),

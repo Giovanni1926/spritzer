@@ -1,10 +1,11 @@
 //! Finestra del prompt: controllo ortografico e grammaticale del «Prima» (#188).
 //!
 //! Le regole stanno in `entity::prompt::spell`; qui si convertono le segnalazioni nelle note
-//! della finestra (parole sconosciute con «Ignora» e «Aggiungi al dizionario», doppie maiuscole,
-//! spazio prima della punteggiatura e apostrofo errato) e si salvano le scelte: le parole
-//! ignorate nel workspace (`layout.json`) e quelle aggiunte al dizionario personale
-//! (`config.toml`).
+//! della finestra (parole sconosciute con «Aggiungi al dizionario» nel menu «⋯» della nota,
+//! doppie maiuscole, spazio prima della punteggiatura e apostrofo errato) e si salvano le parole
+//! aggiunte al dizionario personale (`config.toml`). L'ignoramento delle note segue quello
+//! generale della finestra (#208); le parole già ignorate nel workspace (`spell_ignored`) restano
+//! rispettate.
 
 use super::App;
 use crate::boundary::ui::explorer::{NoteSeverity, PromptNote};
@@ -40,7 +41,7 @@ fn convert(note: spell::Note) -> PromptNote {
             Family::ParolaSconosciuta,
             tr("Parola sconosciuta").to_string(),
             suggestions_line(&note.suggestions).unwrap_or_else(|| note.text.clone()),
-            Some(tr("Ignora").to_string()),
+            None,
             Some(tr("Aggiungi al dizionario").to_string()),
         ),
         NoteKind::DoubleCapital => (
@@ -79,21 +80,6 @@ fn convert(note: spell::Note) -> PromptNote {
 }
 
 impl App {
-    /// «Ignora» su una parola sconosciuta: la si ignora solo in questo workspace e si salva
-    /// `layout.json`.
-    pub(super) fn prompt_spell_ignore(&mut self, word: &str) {
-        let Some(t) = self.tabs.get_mut(self.active) else { return };
-        let mut spell = Spell::new(lang(), true, self.config.spell_dictionary.iter().cloned(), Vec::new());
-        if !spell.ignore(word, &mut t.settings) {
-            return;
-        }
-        self.save();
-        self.status_msg = fill("Parola «{}» ignorata in questo workspace", &[word]);
-        self.prompt_analyze_now();
-        self.invalidate();
-        self.dock_invalidate();
-    }
-
     /// «Aggiungi al dizionario»: la parola va nel dizionario personale in `config.toml` e vale
     /// per tutti i workspace.
     pub(super) fn prompt_spell_add(&mut self, word: &str) {
@@ -127,12 +113,12 @@ mod tests {
     }
 
     #[test]
-    fn unknown_words_get_ignore_and_dictionary_actions() {
+    fn unknown_words_get_dictionary_action_in_the_note_menu() {
         let config = Config::default();
         let ws = WorkspaceSettings::default();
         let notes = notes(&config, &ws, "qwzx , perche' PARola");
         let n = titles(&notes);
-        assert!(n.iter().any(|(t, a, s)| t == "Parola sconosciuta" && a.as_deref() == Some("Ignora") && s.as_deref() == Some("Aggiungi al dizionario")), "{n:?}");
+        assert!(n.iter().any(|(t, a, s)| t == "Parola sconosciuta" && a.is_none() && s.as_deref() == Some("Aggiungi al dizionario")), "{n:?}");
         assert!(n.iter().any(|(t, a, s)| t == "Spazio prima della punteggiatura" && a.is_none() && s.is_none()));
         assert!(n.iter().any(|(t, a, s)| t == "Apostrofo errato" && a.is_none() && s.is_none()));
         assert!(n.iter().any(|(t, a, s)| t == "Doppie maiuscole" && a.is_none() && s.is_none()));

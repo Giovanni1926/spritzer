@@ -133,6 +133,11 @@ impl ClaimsState {
         }
     }
 
+    /// Toglie la correzione aggiunta con «Aggiungi la correzione» (per «Ripristina»).
+    pub(super) fn remove_correction(&mut self, c: &CorrectionRef) {
+        self.corrections.retain(|x| !(x.range == c.range && x.text == c.text));
+    }
+
     pub(super) fn take_sql_waiting(&mut self) -> bool {
         std::mem::take(&mut self.sql_waiting)
     }
