@@ -1,48 +1,77 @@
-# Controlla le regole di dipendenza Entity-Boundary-Control (docs/ARCHITETTURA.md).
+# Controlla le regole di dipendenza del progetto (docs/ARCHITETTURA.md, «Regole di dipendenza»).
+# Le regole stanno in .spritzer/constraints.json, versionato nel repository e letto anche da
+# Spritzer: qui lo script le applica senza tenerne nessuna scritta dentro.
 # Uso: .\scripts\check-layers.ps1     (codice di uscita 1 se una regola è violata)
 #
-# 1. entity/ non usa control, boundary né API di sistema (windows, webview2).
-# 2. control/ e boundary/ (tranne boundary/platform/) non usano API di sistema né il modulo
-#    `win32`: passano dai moduli neutri riesportati da `boundary::platform`.
+# 1. forbidden_imports: nella cartella `folder` (tranne le sottocartelle in `except`) nessuna
+#    riga di codice che non sia un commento `//` può corrispondere a `pattern` (espressione
+#    regolare, con distinzione fra maiuscole e minuscole).
+# 2. max_lines: avviso (non cambia il codice di uscita) per i file .rs di src/ oltre `limit`
+#    righe, contate fino al blocco `#[cfg(test)]` di primo livello se `until_test_module` è vero.
 $ErrorActionPreference = 'Stop'
-$src = Join-Path (Split-Path $PSScriptRoot) 'src'
-$sys = 'windows::|webview2_com|webview2_windows|std::os::windows|platform::win32'
-$rules = @(
-    @{ Name = 'entity -> control/boundary/sistema'; Dir = 'entity'; Pattern = "crate::(control|boundary)|$sys" },
-    @{ Name = 'control -> sistema'; Dir = 'control'; Pattern = $sys },
-    @{ Name = 'boundary fuori da platform -> sistema'; Dir = 'boundary'; Pattern = $sys }
-)
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$src = Join-Path $root 'src'
+$constraintsPath = Join-Path $root '.spritzer\constraints.json'
+if (-not (Test-Path -LiteralPath $constraintsPath)) {
+    "File dei vincoli non trovato: $constraintsPath"
+    exit 1
+}
+$cfg = Get-Content -Raw -Encoding UTF8 -LiteralPath $constraintsPath | ConvertFrom-Json
+
 $bad = 0
-foreach ($r in $rules) {
-    $files = Get-ChildItem (Join-Path $src $r.Dir) -Recurse -Filter *.rs |
-        Where-Object { $_.FullName -notlike '*\boundary\platform\*' }
+foreach ($r in @($cfg.forbidden_imports)) {
+    if ($null -eq $r) { continue }
+    $name = [string]$r.name
+    $dir = [string]$r.folder
+    $pattern = [string]$r.pattern
+    if (-not $dir -or -not $pattern) {
+        throw "Regola di importazione senza folder o pattern in $constraintsPath"
+    }
+    $dirPath = Join-Path $root $dir
+    if (-not (Test-Path -LiteralPath $dirPath)) { continue }
+    $except = @($r.except | Where-Object { $_ } | ForEach-Object {
+        ([string]$_).Replace('\', '/').TrimEnd('/').ToLowerInvariant()
+    })
+    $files = Get-ChildItem -LiteralPath $dirPath -Recurse -Filter *.rs
     foreach ($f in $files) {
-        $rel = $f.FullName.Substring($src.Length + 1)
-        foreach ($m in (Select-String -CaseSensitive -Path $f.FullName -Pattern $r.Pattern)) {
+        $rel = $f.FullName.Substring($root.Length + 1).Replace('\', '/')
+        $relLower = $rel.ToLowerInvariant()
+        $skip = $false
+        foreach ($e in $except) {
+            if ($relLower -eq $e -or $relLower.StartsWith($e + '/')) { $skip = $true; break }
+        }
+        if ($skip) { continue }
+        $display = ($rel -replace '^src/', '').Replace('/', '\')
+        foreach ($m in (Select-String -CaseSensitive -LiteralPath $f.FullName -Pattern $pattern)) {
             $line = $m.Line.Trim()
             # Commenti e documentazione possono citare i nomi.
             if ($line.StartsWith('//')) { continue }
-            "[{0}] {1}:{2}: {3}" -f $r.Name, $rel, $m.LineNumber, $line
+            "[{0}] {1}:{2}: {3}" -f $name, $display, $m.LineNumber, $line
             $bad++
         }
     }
 }
-# Avviso (non cambia il codice di uscita): file di src/ oltre $maxLines righe, contate fino al
-# blocco `#[cfg(test)]` di primo livello.
-$maxLines = 1500
-$big = foreach ($f in (Get-ChildItem $src -Recurse -Filter *.rs)) {
-    $n = 0
-    foreach ($l in [IO.File]::ReadLines($f.FullName)) {
-        if ($l.StartsWith('#[cfg(test)]')) { break }
-        $n++
+
+$max = $cfg.max_lines
+if ($null -ne $max -and $null -ne $max.limit) {
+    $maxLines = [int]$max.limit
+    $untilTests = $true
+    if ($null -ne $max.until_test_module) { $untilTests = [bool]$max.until_test_module }
+    $big = foreach ($f in (Get-ChildItem -LiteralPath $src -Recurse -Filter *.rs)) {
+        $n = 0
+        foreach ($l in [IO.File]::ReadLines($f.FullName)) {
+            if ($untilTests -and $l.StartsWith('#[cfg(test)]')) { break }
+            $n++
+        }
+        if ($n -gt $maxLines) { [pscustomobject]@{ Lines = $n; File = $f.FullName.Substring($src.Length + 1) } }
     }
-    if ($n -gt $maxLines) { [pscustomobject]@{ Lines = $n; File = $f.FullName.Substring($src.Length + 1) } }
+    if ($big) {
+        "Avviso: file oltre $maxLines righe (test esclusi):"
+        foreach ($b in ($big | Sort-Object Lines -Descending)) { "  {0,6}  {1}" -f $b.Lines, $b.File }
+        ''
+    }
 }
-if ($big) {
-    "Avviso: file oltre $maxLines righe (test esclusi):"
-    foreach ($b in ($big | Sort-Object Lines -Descending)) { "  {0,6}  {1}" -f $b.Lines, $b.File }
-    ''
-}
+
 if ($bad) {
     "`n$bad violazioni delle regole fra i livelli."
     exit 1
