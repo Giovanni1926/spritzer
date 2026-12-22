@@ -136,8 +136,6 @@ pub(super) struct PromptState {
     pub(super) constraints: super::prompt_constraints_glue::ConstraintsState,
     /// Controllo del materiale incollato e sonde sulle porte locali (#169).
     pub(super) material: super::prompt_material_glue::PromptMaterialState,
-    /// Anteprima dell'ultima risposta dell'agente (#185).
-    pub(super) reply: super::prompt_reply_glue::ReplyState,
     /// Piano a micro-prompt con conferma (#187).
     pub(super) microplan: super::prompt_microplan_glue::MicroPlanState,
     /// Affermazioni sul progetto verificate (#165).
@@ -312,7 +310,7 @@ impl App {
             | self.prompt_multi_sync()
             | self.prompt_microplan_sync();
         // Dopo la scelta a più destinazioni, che la barra riassume.
-        let changed = changed | self.prompt_destination_bar_sync() | self.prompt_reply_sync() | self.prompt_compare_sync() | self.prompt_settings_sync();
+        let changed = changed | self.prompt_destination_bar_sync() | self.prompt_compare_sync() | self.prompt_settings_sync();
         if changed && invalidate {
             self.invalidate();
             self.dock_invalidate();
@@ -452,7 +450,6 @@ impl App {
                 PromptOut::Library(op) => self.prompt_library(op),
                 PromptOut::MuteRule(rule) => self.prompt_lint_mute(rule),
                 PromptOut::Multi(action) => self.prompt_multi_action(action),
-                PromptOut::Reply(action) => self.prompt_reply_action(action),
                 PromptOut::Compare(action) => self.prompt_compare_action(action),
                 PromptOut::Microplan(action) => self.prompt_microplan_action(action),
                 PromptOut::Stats(action) => self.prompt_stats_action(action),
@@ -881,7 +878,6 @@ impl App {
             // L'agente sta per cambiare i file: al prossimo prompt le righe si ricercano.
             self.prompt.refs.forget_results();
             self.prompt.describe.forget();
-            self.prompt_reply_activate();
             self.prompt.claims.forget_results();
             self.prompt_impact_forget();
         }

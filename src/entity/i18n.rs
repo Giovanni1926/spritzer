@@ -2222,14 +2222,6 @@ static EN: &[(&str, &str)] = &[
     ("altre note: {}", "more notes: {}"),
     ("Rimuovi l'allegato", "Remove the attachment"),
     ("Chiudi le note", "Dismiss the notes"),
-    // Finestra del prompt: anteprima dell'ultima risposta dell'agente (src/entity/prompt/reply.rs).
-    ("in corso", "in progress"),
-    ("pronta", "ready"),
-    ("Usa come nuovo Prima", "Use as new Before"),
-    ("Ultima risposta", "Last reply"),
-    ("Copia l'ultima risposta dell'agente", "Copy the agent's last reply"),
-    ("Porta l'ultima risposta nel «Prima» come nuovo prompt", "Put the last reply into Before as a new prompt"),
-    ("risposta copiata", "reply copied"),
     // Finestra del prompt: libreria dei prompt riutilizzabili (#178).
     ("Libreria", "Library"),
     // Finestra del prompt: scheda «Statistiche» (#193).

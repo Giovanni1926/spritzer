@@ -439,15 +439,6 @@
   errore. A piano completato, annullato o in errore si chiude il pannello con «Chiudi». Il testo
   del «Prima» non viene modificato dal piano; i passi vengono dal «Dopo» di quel momento (segreti
   già oscurati, variabili espanse, allegati in coda).
-- Dopo l'invio di un prompt (anche in coda o a più destinazioni), sotto «Prima» e «Dopo» compare
-  l'anteprima dell'ultima risposta testuale dell'agente di destinazione, presa dai fatti di
-  sessione letti dal suo transcript. L'intestazione mostra lo stato: «in corso» finché l'agente
-  lavora al turno o usa strumenti (i pulsanti restano spenti), «pronta» quando la risposta
-  testuale è disponibile. Con la risposta pronta il testo si scorre con la rotella; «Copia» lo
-  mette negli appunti e «Usa come nuovo Prima» lo porta nella sezione «Prima» come nuovo prompt.
-  L'anteprima resta finché la finestra non si chiude e non viene salvata su disco. Un agente senza
-  lettore del transcript (per ora solo Claude Code ce l'ha) o un transcript mancante non mostrano
-  nessuna anteprima.
 
 ## Budget, costo e statistiche
 
