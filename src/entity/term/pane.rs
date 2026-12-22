@@ -99,6 +99,8 @@ struct RowSem {
     input: String,
     output: String,
     prompt: bool,
+    /// La riga continua sulla successiva solo per la larghezza del pane (soft wrap).
+    wrapped: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -417,25 +419,40 @@ impl VtPane {
     /// Ultimo comando con OSC 133: cerca l'ultima riga con celle di input (marcate B..C) e
     /// l'output nelle righe successive (celle Output, fermandosi al prompt nuovo). Si parte dal
     /// fondo dello schermo, così le righe lette sono solo quelle dell'ultimo comando e non tutto
-    /// lo scrollback.
+    /// lo scrollback. Si ragiona per righe logiche: quelle andate a capo solo per la larghezza
+    /// del pane valgono come una sola, nel comando come nell'output.
     fn last_semantic_command(&self) -> Option<(String, Vec<String>)> {
-        let total = self.term.total_rows().unwrap_or(self.rows as usize);
-        let end = (0..total).rev().find(|&y| !self.semantic_row(y as u32).input.trim().is_empty())?;
-        let mut start = end;
-        while start > 0 && !self.semantic_row(start as u32 - 1).input.trim().is_empty() {
-            start -= 1;
+        let total = self.term.total_rows().unwrap_or(self.rows as usize) as u32;
+        let mut first = total;
+        let (input, after) = loop {
+            if first == 0 {
+                return None;
+            }
+            first = self.logical_start(first - 1);
+            let (row, next) = self.logical_row(first, total);
+            if !row.input.trim().is_empty() {
+                break (row.input, next);
+            }
+        };
+        let mut lines = vec![input];
+        while first > 0 {
+            let start = self.logical_start(first - 1);
+            let (row, _) = self.logical_row(start, total);
+            if row.input.trim().is_empty() {
+                break;
+            }
+            lines.insert(0, row.input);
+            first = start;
         }
-        let command = (start..=end)
-            .map(|y| self.semantic_row(y as u32).input.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
+        strip_repainted_prompt(&mut lines);
+        let command = lines.iter().map(|l| l.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
         if command.is_empty() {
             return None;
         }
         let mut output = Vec::new();
-        for y in end + 1..total {
-            let row = self.semantic_row(y as u32);
+        let mut y = after;
+        while y < total {
+            let (row, next) = self.logical_row(y, total);
             // Il prompt della riga dopo (già arrivato nello stesso blocco della D) chiude l'output.
             if row.prompt && (!row.input.trim().is_empty() || row.output.trim().is_empty()) {
                 break;
@@ -444,6 +461,7 @@ impl VtPane {
                 break;
             }
             output.push(row.output.trim_end().to_string());
+            y = next;
         }
         while output.last().is_some_and(|l| l.is_empty()) {
             output.pop();
@@ -451,9 +469,42 @@ impl VtPane {
         Some((command, output))
     }
 
+    /// Prima riga fisica della riga logica che contiene la riga `y` dello schermo.
+    fn logical_start(&self, mut y: u32) -> u32 {
+        while y > 0 && self.row_wrapped(y - 1) {
+            y -= 1;
+        }
+        y
+    }
+
+    /// La riga logica che comincia in `y` e la prima riga fisica dopo di essa. Le righe andate a
+    /// capo per la larghezza si uniscono così come sono: gli spazi al bordo sono del testo.
+    fn logical_row(&self, mut y: u32, total: u32) -> (RowSem, u32) {
+        let mut row = self.semantic_row(y);
+        y += 1;
+        while row.wrapped && y < total {
+            let next = self.semantic_row(y);
+            row.input.push_str(&next.input);
+            row.output.push_str(&next.output);
+            row.prompt |= next.prompt;
+            row.wrapped = next.wrapped;
+            y += 1;
+        }
+        (row, y)
+    }
+
+    /// La riga `y` dello schermo continua sulla successiva (soft wrap).
+    fn row_wrapped(&self, y: u32) -> bool {
+        self.term
+            .grid_ref(Point::Screen(PointCoordinate { x: 0, y }))
+            .and_then(|g| g.row())
+            .and_then(|r| r.is_wrapped())
+            .unwrap_or(false)
+    }
+
     /// Testo di una riga dello schermo diviso per tipo di cella (OSC 133).
     fn semantic_row(&self, y: u32) -> RowSem {
-        let mut row = RowSem::default();
+        let mut row = RowSem { wrapped: self.row_wrapped(y), ..Default::default() };
         for x in 0..self.cols {
             let Ok(gref) = self.term.grid_ref(Point::Screen(PointCoordinate { x, y })) else { break };
             let Ok(cell) = gref.cell() else { break };
@@ -485,7 +536,7 @@ impl VtPane {
                 }
             }
         };
-        for line in self.screen_rows() {
+        for line in self.logical_screen_rows() {
             if let Some(cmd) = ps_prompt_command(&line) {
                 flush(current.take(), &mut out);
                 if !cmd.is_empty() {
@@ -1054,6 +1105,21 @@ impl VtPane {
             .collect()
     }
 
+    /// Come [`Self::screen_rows`], ma con le righe andate a capo per la larghezza riunite.
+    fn logical_screen_rows(&self) -> Vec<String> {
+        let total = self.term.total_rows().unwrap_or(self.rows as usize) as u32;
+        let mut rows = Vec::new();
+        let mut line = String::new();
+        for y in 0..total {
+            line.extend(self.row_chars(y));
+            if !self.row_wrapped(y) || y + 1 == total {
+                line.truncate(line.trim_end().len());
+                rows.push(std::mem::take(&mut line));
+            }
+        }
+        rows
+    }
+
     pub fn mouse_release(&mut self, cell: (u16, u16)) {
         let point = Point::Viewport(self.viewport_point(cell));
         let gref = self.term.grid_ref(point).ok();
@@ -1291,6 +1357,28 @@ fn ps_prompt_command(line: &str) -> Option<&str> {
     Some(s[gt + 1..].trim())
 }
 
+/// Ridimensionando il pane, ConPTY può ridisegnare il prompt mentre la penna è già sull'input
+/// (dopo la marcatura B): le sue celle risultano digitate dall'utente. Se fra le righe di input
+/// ce n'è una che comincia con un prompt PowerShell, il comando è quello che lo segue: il prompt
+/// e ciò che lo precede (banner, output ridisegnati) si scartano.
+fn strip_repainted_prompt(lines: &mut Vec<String>) {
+    let Some(i) = lines.iter().rposition(|l| after_path_prompt(l).is_some()) else { return };
+    lines.drain(..i);
+    while let Some(rest) = after_path_prompt(&lines[0]) {
+        lines[0] = rest.to_string();
+    }
+}
+
+/// Come [`ps_prompt_command`], ma solo se fra `PS ` e `>` c'è un percorso: `ps nome > file` è un
+/// comando, non un prompt.
+fn after_path_prompt(line: &str) -> Option<&str> {
+    let rest = ps_prompt_command(line)?;
+    let path = line.trim_start().strip_prefix("PS ")?.split('>').next()?;
+    let is_path = path.contains(":\\") || path.contains(":/") || path.starts_with('/') || path.starts_with("\\\\") || path.ends_with(':');
+    // `>>`: prompt di un livello annidato.
+    is_path.then(|| rest.trim_start_matches('>').trim_start())
+}
+
 /// ConPTY chiede `CSI ?9001 h/l` (win32-input-mode). Li rimuoviamo e inviamo VT standard,
 /// che ConPTY accetta comunque. Restituisce quanti byte finali vanno trattenuti
 /// perché potrebbero essere l'inizio di una sequenza spezzata.
@@ -1485,6 +1573,103 @@ mod tests {
         assert_eq!(ps_prompt_command("PS C:\\work> echo hi"), Some("echo hi"));
         assert_eq!(ps_prompt_command("PS C:\\work>"), Some(""));
         assert_eq!(ps_prompt_command("output random> x"), None);
+    }
+
+    /// Un pane di `cols` colonne con un comando marcato; `typed` e `printed` come li manda la shell.
+    fn run_marked(cols: u16, typed: &str, printed: &str) -> PaneCommand {
+        let mut p = VtPane::new(cols, 10, 100).unwrap();
+        let r = p.feed(
+            format!("\x1b]133;A\x07PS C:\\Users\\x\\acme-shop> \x1b]133;B\x07{typed}\r\n\x1b]133;C\x07{printed}\r\n\x1b]133;D;3\x07").as_bytes(),
+        );
+        assert_eq!(r.finished_commands.len(), 1);
+        r.finished_commands[0].clone()
+    }
+
+    #[test]
+    fn soft_wrapped_command_and_output_are_single_lines() {
+        let typed = "cmd /c \"echo uno& echo due& echo boom& exit 3\"";
+        let long = "una riga di output molto lunga, ben oltre la larghezza del pane stretto di prova";
+        for cols in [31, 32, 33, 34, 35, 36, 37, 80] {
+            let cmd = run_marked(cols, typed, &format!("{long}\r\nfine"));
+            assert_eq!(cmd.command, typed, "{cols} colonne");
+            assert_eq!(cmd.output, [long, "fine"], "{cols} colonne");
+        }
+    }
+
+    #[test]
+    fn soft_wrap_keeps_spaces_at_the_border_and_wide_chars() {
+        // Il prompt occupa 25 colonne: con 31 il bordo cade dentro la serie di spazi.
+        let typed = "echo          spazi      e 中文 中文中文中文中文 fine";
+        for cols in 28..40 {
+            let cmd = run_marked(cols, typed, "a         b");
+            assert_eq!(cmd.command, typed, "{cols} colonne");
+            assert_eq!(cmd.output, ["a         b"], "{cols} colonne");
+        }
+    }
+
+    #[test]
+    fn output_exactly_as_wide_as_the_pane_does_not_join_the_next_line() {
+        let cmd = run_marked(31, "x", &format!("{}\r\nsecondo", "a".repeat(31)));
+        assert_eq!(cmd.output, ["a".repeat(31), "secondo".to_string()]);
+    }
+
+    #[test]
+    fn multiline_command_keeps_its_line_breaks() {
+        let cmd = run_marked(31, "echo primo\r\necho secondo che va a capo per la larghezza", "ok");
+        assert_eq!(cmd.command, "echo primo\necho secondo che va a capo per la larghezza");
+        assert_eq!(cmd.output, ["ok"]);
+    }
+
+    #[test]
+    fn without_markers_wrapped_rows_are_joined() {
+        let mut p = VtPane::new(20, 8, 100).unwrap();
+        p.feed(b"PS C:\\work> echo un comando piuttosto lungo\r\nun output piuttosto lungo davvero\r\nPS C:\\work> ");
+        let cmds = p.commands();
+        assert_eq!(cmds.len(), 1, "{cmds:?}");
+        assert_eq!(cmds[0].command, "echo un comando piuttosto lungo");
+        assert_eq!(cmds[0].output, ["un output piuttosto lungo davvero"]);
+    }
+
+    #[test]
+    fn resize_then_repainted_prompt_does_not_enter_the_first_command() {
+        let prompt = "PS C:\\Users\\x\\Desktop\\acme-shop>";
+        for marker in ["A", "A;redraw=0"] {
+            let mut p = VtPane::new(100, 10, 100).unwrap();
+            p.feed(format!("PowerShell 7.5\r\n\x1b]133;{marker}\x07{prompt} \x1b]133;B\x07").as_bytes());
+            p.resize(31, 10, 8, 16);
+            // ConPTY ridisegna lo schermo con la penna rimasta sull'input; lo spazio dopo `>` è
+            // uno spostamento del cursore, non un carattere.
+            p.feed(format!("\x1b[H\x1b[2JPowerShell 7.5\r\n{prompt}\x1b[C").as_bytes());
+            let r = p.feed(b"echo ciao\r\n\x1b]133;C\x07ciao\r\n\x1b]133;D;0\x07");
+            assert_eq!(r.finished_commands.len(), 1, "{marker}");
+            assert_eq!(r.finished_commands[0].command, "echo ciao", "{marker}");
+            assert_eq!(r.finished_commands[0].output, ["ciao"], "{marker}");
+        }
+    }
+
+    #[test]
+    fn prompt_marked_without_redraw_survives_a_resize() {
+        let mut p = VtPane::new(60, 10, 100).unwrap();
+        p.feed(b"\x1b]133;A;redraw=0\x07PS C:\\Users\\x\\acme-shop> \x1b]133;B\x07");
+        p.resize(20, 10, 8, 16);
+        assert!(p.screen_rows().concat().contains("acme-shop>"), "{:?}", p.screen_rows());
+        let r = p.feed(b"echo ciao\r\n\x1b]133;C\x07ciao\r\n\x1b]133;D;0\x07");
+        assert_eq!(r.finished_commands[0].command, "echo ciao");
+    }
+
+    #[test]
+    fn only_path_prompts_are_stripped_from_commands() {
+        assert_eq!(after_path_prompt("PS C:\\x> echo hi"), Some("echo hi"));
+        assert_eq!(after_path_prompt("PS C:\\x>\"$env:A\""), Some("\"$env:A\""));
+        assert_eq!(after_path_prompt("PS HKLM:\\> dir"), Some("dir"));
+        assert_eq!(after_path_prompt("PS /home/x>> ls"), Some("ls"));
+        assert_eq!(after_path_prompt("PS -Name pwsh > out.txt"), None);
+        assert_eq!(after_path_prompt("echo PS C:\\x> a"), None);
+        let mut lines = vec!["banner".to_string(), "PS C:\\x> PS C:\\x> git status".to_string()];
+        strip_repainted_prompt(&mut lines);
+        assert_eq!(lines, ["git status"]);
+        let cmd = run_marked(80, "ps -Name pwsh > out.txt", "ok");
+        assert_eq!(cmd.command, "ps -Name pwsh > out.txt");
     }
 
     #[test]
