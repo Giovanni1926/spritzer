@@ -234,7 +234,14 @@ l'ombra è più tenue.
 - Avvisi, conferme e richieste di testo (es. «Importa WSDL», nome del branch) sono finestre di
   Windows nel tema dell'app: su Windows 11 hanno angoli arrotondati, ombra e bordo nel tono dei
   bordi; i pulsanti e il campo sono arrotondati. Su Windows 10 angoli e bordo restano quelli di
-  sistema.
+  sistema. La X della barra del titolo si evidenzia sotto il mouse e torna normale all'uscita.
+- X, Alt+F4 ed Esc chiudono subito avvisi, conferme e richieste di testo e valgono sempre come
+  annulla, mai come conferma: in una conferma equivalgono ad Annulla, in una scelta a nessuna
+  scelta, in un messaggio a No, Annulla o OK secondo i pulsanti (es. una domanda Sì/No vale No,
+  Sì/No/Annulla vale Annulla, un avviso con OK vale OK). Le finestre si possono riaprire e
+  richiudere più volte; chiusa la finestra, Spritzer torna attivo e con il focus. Annullando
+  l'aggiornamento non parte nessuna installazione e l'indicatore «⬆ x.y.z» resta nella barra di
+  stato.
 - Con il browser di debug aperto, l'area tolta al browser per mostrare un popup segue i suoi angoli
   arrotondati; l'ombra sopra il browser non si vede.
 

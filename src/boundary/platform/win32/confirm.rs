@@ -14,7 +14,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB,
+    EnableWindow, SetFocus, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, w};
@@ -40,10 +40,46 @@ struct Ui {
     tracking: bool,
 }
 
+/// Stato della finestra modale: aperta (il ciclo dei messaggi continua), annullata (X, Alt+F4,
+/// Esc, WM_QUIT) o con un pulsante scelto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outcome {
+    Open,
+    Cancelled,
+    Chosen(usize),
+}
+
+impl Outcome {
+    /// Indice del pulsante scelto, `None` se la finestra è ancora aperta o è stata annullata.
+    fn chosen(self) -> Option<usize> {
+        match self {
+            Outcome::Chosen(i) => Some(i),
+            Outcome::Open | Outcome::Cancelled => None,
+        }
+    }
+}
+
 thread_local! {
     static UI: RefCell<Option<Ui>> = const { RefCell::new(None) };
-    /// `Some(i)` = pulsante i scelto, `None` = annullato (Esc o chiusura).
-    static DONE: Cell<Option<usize>> = const { Cell::new(None) };
+    static DONE: Cell<Outcome> = const { Cell::new(Outcome::Open) };
+}
+
+/// Esito di un messaggio: l'annullamento (X, Alt+F4, Esc, WM_QUIT) vale No per Sì/No, Annulla
+/// per Sì/No/Annulla, OK per i messaggi con il solo OK.
+fn message_answer(kind: MessageKind, outcome: Outcome) -> Answer {
+    match outcome {
+        Outcome::Chosen(0) => match kind {
+            MessageKind::YesNo | MessageKind::YesNoCancel => Answer::Yes,
+            _ => Answer::Ok,
+        },
+        Outcome::Chosen(1) => Answer::No,
+        Outcome::Chosen(_) => Answer::Cancel,
+        Outcome::Open | Outcome::Cancelled => match kind {
+            MessageKind::YesNo => Answer::No,
+            MessageKind::YesNoCancel => Answer::Cancel,
+            _ => Answer::Ok,
+        },
+    }
 }
 
 fn cref(c: u32) -> COLORREF {
@@ -71,22 +107,11 @@ pub fn message(owner: HWND, title: &str, text: &str, kind: MessageKind, colors: 
         MessageKind::YesNo => (Some(('?' as u16, colors.accent)), vec![i("Sì").to_string(), i("No").to_string()], 0),
         MessageKind::YesNoCancel => (Some(('?' as u16, colors.accent)), vec![i("Sì").to_string(), i("No").to_string(), i("Annulla").to_string()], 0),
     };
-    let Some(i) = run(owner, title, text, icon, labels, default, colors) else {
-        // Esc o chiusura: No per Sì/No, Annulla per Sì/No/Annulla, OK per i messaggi semplici.
-        return match kind {
-            MessageKind::YesNo => Answer::No,
-            MessageKind::YesNoCancel => Answer::Cancel,
-            _ => Answer::Ok,
-        };
+    let outcome = match run(owner, title, text, icon, labels, default, colors) {
+        Some(i) => Outcome::Chosen(i),
+        None => Outcome::Cancelled,
     };
-    match i {
-        0 => match kind {
-            MessageKind::YesNo | MessageKind::YesNoCancel => Answer::Yes,
-            _ => Answer::Ok,
-        },
-        1 => Answer::No,
-        _ => Answer::Cancel,
-    }
+    message_answer(kind, outcome)
 }
 
 /// Domanda con i pulsanti `labels` scelti dal chiamante (da 1 a 3, il primo predefinito):
@@ -195,6 +220,7 @@ fn run(owner: HWND, title: &str, text: &str, icon: Option<(u16, u32)>, labels: V
             }
         };
         super::prompt::style_dialog(hwnd, &colors);
+        let button_count = buttons.len();
 
         UI.with(|u| {
             *u.borrow_mut() = Some(Ui {
@@ -208,33 +234,39 @@ fn run(owner: HWND, title: &str, text: &str, icon: Option<(u16, u32)>, labels: V
                 icon_font,
                 scale,
                 buttons,
-                sel: default.min(2),
+                sel: default.min(button_count.saturating_sub(1)),
                 hover: None,
                 tracking: false,
             })
         });
-        DONE.with(|d| d.set(None));
+        DONE.with(|d| d.set(Outcome::Open));
 
         let _ = EnableWindow(owner, false);
         let _ = ShowWindow(hwnd, SW_SHOW);
+        // La finestra è attiva e in primo piano: la X della barra del titolo si evidenzia.
+        let _ = SetForegroundWindow(hwnd);
         let _ = SetFocus(Some(hwnd));
 
         let mut msg = MSG::default();
-        while DONE.with(|d| d.get()).is_none() {
+        while DONE.with(|d| d.get()) == Outcome::Open {
             let r = GetMessageW(&mut msg, None, 0, 0);
             if r.0 <= 0 {
-                // WM_QUIT: si annulla e lo si ripropone al ciclo principale.
-                PostQuitMessage(msg.wParam.0 as i32);
+                // WM_QUIT (o errore): si annulla e lo si ripropone al ciclo principale.
+                if r.0 == 0 {
+                    PostQuitMessage(msg.wParam.0 as i32);
+                }
+                DONE.with(|d| d.set(Outcome::Cancelled));
                 break;
             }
             if msg.message == WM_KEYDOWN && msg.hwnd == hwnd {
                 match msg.wParam.0 as u16 {
                     vk if vk == VK_RETURN.0 => {
-                        DONE.with(|d| d.set(UI.with(|u| u.borrow().as_ref().map(|u| u.sel))));
+                        let chosen = UI.with(|u| u.borrow().as_ref().map_or(0, |u| u.sel));
+                        DONE.with(|d| d.set(Outcome::Chosen(chosen)));
                         continue;
                     }
                     vk if vk == VK_ESCAPE.0 => {
-                        DONE.with(|d| d.set(None));
+                        DONE.with(|d| d.set(Outcome::Cancelled));
                         continue;
                     }
                     vk if vk == VK_LEFT.0 || vk == VK_RIGHT.0 || vk == VK_TAB.0 => {
@@ -254,7 +286,7 @@ fn run(owner: HWND, title: &str, text: &str, icon: Option<(u16, u32)>, labels: V
             DispatchMessageW(&msg);
         }
 
-        let chosen = DONE.with(|d| d.get());
+        let outcome = DONE.with(|d| d.get());
         let _ = EnableWindow(owner, true);
         let _ = DestroyWindow(hwnd);
         if let Some(u) = UI.with(|u| u.borrow_mut().take()) {
@@ -263,17 +295,26 @@ fn run(owner: HWND, title: &str, text: &str, icon: Option<(u16, u32)>, labels: V
             let _ = DeleteObject(u.font.into());
             let _ = DeleteObject(u.icon_font.into());
         }
+        // Spritzer torna attivo, in primo piano e con il focus.
         let _ = SetForegroundWindow(owner);
         let _ = SetFocus(Some(owner));
-        chosen
+        outcome.chosen()
     }
 }
 
 extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
-            WM_CLOSE | WM_NCDESTROY => {
-                DONE.with(|d| d.set(None));
+            WM_CLOSE => {
+                DONE.with(|d| d.set(Outcome::Cancelled));
+                LRESULT(0)
+            }
+            WM_NCDESTROY => {
+                DONE.with(|d| {
+                    if d.get() == Outcome::Open {
+                        d.set(Outcome::Cancelled);
+                    }
+                });
                 LRESULT(0)
             }
             WM_ERASEBKGND => LRESULT(1),
@@ -340,7 +381,14 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                     }
                     if !u.tracking {
                         u.tracking = true;
-                        let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                        // `TME_NONCLIENT` insieme a `TME_LEAVE`: la richiesta di uscita dal
+                        // client non annulla il tracciamento della barra del titolo (la X).
+                        let mut tme = TRACKMOUSEEVENT {
+                            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE | TME_NONCLIENT,
+                            hwndTrack: hwnd,
+                            dwHoverTime: 0,
+                        };
                         let _ = TrackMouseEvent(&mut tme);
                     }
                 });
@@ -364,9 +412,31 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 let y = ((lp.0 >> 16) & 0xffff) as i16 as i32;
                 let choice = UI.with(|u| u.borrow().as_ref().and_then(|u| u.buttons.iter().position(|r| hit(*r, x, y))));
                 if let Some(i) = choice {
-                    DONE.with(|d| d.set(Some(i)));
+                    DONE.with(|d| d.set(Outcome::Chosen(i)));
                 }
                 LRESULT(0)
+            }
+            WM_NCMOUSEMOVE | WM_NCMOUSELEAVE => {
+                // Il mouse è sulla barra del titolo o ne esce: nessun pulsante del dialogo è
+                // sotto il puntatore; la barra del titolo resta gestita da DefWindowProc.
+                let mut redraw = false;
+                UI.with(|cell| {
+                    if let Ok(mut b) = cell.try_borrow_mut() {
+                        if let Some(u) = b.as_mut() {
+                            if msg == WM_NCMOUSELEAVE {
+                                u.tracking = false;
+                            }
+                            if u.hover.is_some() {
+                                u.hover = None;
+                                redraw = true;
+                            }
+                        }
+                    }
+                });
+                if redraw {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+                DefWindowProcW(hwnd, msg, wp, lp)
             }
             WM_SETCURSOR => {
                 if lp.0 as u32 & 0xffff == HTCLIENT {
@@ -386,5 +456,42 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
             }
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boundary::platform::win32::window::{Answer, MessageKind};
+
+    #[test]
+    fn annullata_diversa_da_aperta() {
+        assert_ne!(Outcome::Open, Outcome::Cancelled);
+        assert_eq!(Outcome::Open.chosen(), None);
+        assert_eq!(Outcome::Cancelled.chosen(), None);
+        assert_eq!(Outcome::Chosen(1).chosen(), Some(1));
+        // Annullare non vale mai come conferma (confirm e message_action confrontano == Some(1)).
+        assert_ne!(Outcome::Cancelled.chosen(), Some(1));
+    }
+
+    #[test]
+    fn message_annullato_secondo_il_tipo() {
+        assert_eq!(message_answer(MessageKind::Info, Outcome::Cancelled), Answer::Ok);
+        assert_eq!(message_answer(MessageKind::Warning, Outcome::Cancelled), Answer::Ok);
+        assert_eq!(message_answer(MessageKind::Error, Outcome::Cancelled), Answer::Ok);
+        assert_eq!(message_answer(MessageKind::YesNo, Outcome::Cancelled), Answer::No);
+        assert_eq!(message_answer(MessageKind::YesNoCancel, Outcome::Cancelled), Answer::Cancel);
+    }
+
+    #[test]
+    fn message_scelto_secondo_il_tipo() {
+        assert_eq!(message_answer(MessageKind::Info, Outcome::Chosen(0)), Answer::Ok);
+        assert_eq!(message_answer(MessageKind::Warning, Outcome::Chosen(0)), Answer::Ok);
+        assert_eq!(message_answer(MessageKind::Error, Outcome::Chosen(0)), Answer::Ok);
+        assert_eq!(message_answer(MessageKind::YesNo, Outcome::Chosen(0)), Answer::Yes);
+        assert_eq!(message_answer(MessageKind::YesNo, Outcome::Chosen(1)), Answer::No);
+        assert_eq!(message_answer(MessageKind::YesNoCancel, Outcome::Chosen(0)), Answer::Yes);
+        assert_eq!(message_answer(MessageKind::YesNoCancel, Outcome::Chosen(1)), Answer::No);
+        assert_eq!(message_answer(MessageKind::YesNoCancel, Outcome::Chosen(2)), Answer::Cancel);
     }
 }
