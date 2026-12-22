@@ -29,6 +29,7 @@ pub mod keymap;
 pub mod keys;
 pub mod layout;
 pub mod onboarding;
+pub mod prompt;
 pub mod sandbox;
 pub mod session_groups;
 pub mod soap;

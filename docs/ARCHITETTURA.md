@@ -4,7 +4,7 @@ Documento unico per struttura del progetto, architettura, scelte tecnologiche, p
 storico delle decisioni. Le feature da definire sono in [features/FEATURES.md](../features/FEATURES.md),
 quelle implementate in [features/IMPLEMENTED-FEATURES.md](../features/IMPLEMENTED-FEATURES.md); gli
 studi e gli approfondimenti vanno in `docs/studi/`.
-Ultimo aggiornamento: 2026-12-18
+Ultimo aggiornamento: 2026-12-22
 
 ## Struttura del progetto
 
@@ -66,6 +66,7 @@ girano.
 | `soap` | SOAP 1.1/1.2 dagli header, busta di un'operazione, lettura del WSDL (roxmltree) |
 | `onboarding` | modello dei suggerimenti una tantum: eventi, id stabili, `next_hint`, visti e attivi |
 | `integrations` | modello dei controlli di integrazione con gli agenti (`Check`, `State`, `Fix`, `evaluate`) |
+| `prompt` | finestra del prompt: estrazione delle affermazioni verificabili sul progetto (`claims`), esito confermato/smentito/non verificabile con correzione proposta per le smentite; i fatti (indice, git, catalogo SQL, ultimo comando) li raccoglie il boundary |
 
 **Control** (`src/control`): i casi d'uso.
 
