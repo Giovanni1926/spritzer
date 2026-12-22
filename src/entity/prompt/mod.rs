@@ -7,6 +7,7 @@ pub mod claims;
 pub mod compress;
 pub mod constraints;
 pub mod describe;
+pub mod draft;
 pub mod emit;
 pub mod estimate;
 pub mod file;
