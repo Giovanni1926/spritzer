@@ -166,10 +166,21 @@
 
 ## Libreria e variabili
 
-- Il pannello «Libreria» permette di salvare il testo corrente con un nome, cercare uno snippet e
-  inserirlo nel «Prima». I segnaposto `{{nome}}` si compilano in un piccolo modulo prima
-  dell'inserimento e restano evidenziati; gli snippet si possono modificare ed eliminare. La
-  libreria è separata per workspace e sta in `%LOCALAPPDATA%\spritzer\prompt-snippets\`.
+- Il pulsante «Libreria», nell'intestazione del «Prima», apre al posto del «Dopo» un pannello con
+  i prompt salvati del workspace (se la finestra è troppo stretta il pulsante non compare). «Salva il
+  testo corrente» chiede un nome (un nome già usato, senza contare maiuscole e minuscole, è
+  rifiutato). La ricerca guarda nome e testo; click su una riga, o `↑`/`↓` e `Invio`, inserisce
+  il prompt nel «Prima», al cursore, senza cancellare niente (l'eventuale selezione resta) e con un
+  solo `Ctrl+Z` per annullare. Ogni riga ha «Modifica» (nome e testo; `Ctrl+S` salva) ed «Elimina»,
+  con conferma. `Esc` torna all'elenco o chiude il pannello.
+- Se il prompt ha segnaposto `{{nome}}` un piccolo modulo li chiede prima di inserirlo (`Invio`
+  passa al campo successivo, sull'ultimo inserisce). Un campo vuoto lascia il segnaposto, che resta
+  evidenziato nel «Prima». Le variabili dinamiche qui sotto non si chiedono: restano scritte e si
+  espandono nel «Dopo». I nomi ammettono lettere, cifre, `_`, `-`, `.`: un testo con `{{…}}` di
+  altra forma (per esempio un template con spazi) non si può salvare.
+- La libreria sta in `%LOCALAPPDATA%\spritzer\prompt-snippets\`, un file per workspace. I segreti
+  noti si salvano con il loro nome al posto del valore, e il pannello lo dice. Un file illeggibile,
+  o scritto da una versione più nuova, non viene sovrascritto.
 - Le variabili dinamiche si espandono nel «Dopo»: `{{file}}` (l'ultimo file mostrato nell'editor,
   relativo al workspace), `{{selection}}` (il testo selezionato in quel file, anche su più righe),
   `{{branch}}` e `{{cwd}}` (branch e cartella del pane di destinazione: senza destinazione non

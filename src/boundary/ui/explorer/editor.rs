@@ -2023,6 +2023,9 @@ impl Editor {
         if self.mode == Mode::Form {
             return self.form.as_ref().and_then(|f| f.caret_point());
         }
+        if let Some(p) = self.prompt.as_deref().filter(|p| p.library.has_focus()) {
+            return p.library.caret_point();
+        }
         if !self.editing() || self.geo.line_h <= 0.0 {
             return None;
         }

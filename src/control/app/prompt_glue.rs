@@ -8,7 +8,7 @@
 //! `prompt_refs_glue.rs`, bozza in `prompt_draft_glue.rs`, costo e limiti in `prompt_cost_glue.rs`,
 //! suggerimento di una sessione nuova in `prompt_session_glue.rs`, note dallo storico dei prompt in
 //! `prompt_history_glue.rs`, variabili `{{…}}` in `prompt_vars_glue.rs`, file citati non salvati in
-//! `prompt_unsaved_glue.rs`.
+//! `prompt_unsaved_glue.rs`, libreria dei prompt in `prompt_library_glue.rs`.
 
 use super::copy_provenance;
 use super::prompt_attach_glue::{self, PromptAttachState};
@@ -85,6 +85,8 @@ pub(super) struct PromptState {
     pub(super) vars: PromptVarsState,
     /// Allegati (#182).
     pub(super) attach: PromptAttachState,
+    /// Libreria dei prompt (#178).
+    pub(super) library: super::prompt_library_glue::PromptLibraryState,
 }
 
 /// Cosa fa il pulsante di una nota.
@@ -315,8 +317,10 @@ impl App {
                 PromptOut::CloseFile => self.prompt_file_close(),
                 PromptOut::RemoveAttachment(i) => self.prompt_attach_remove(i),
                 PromptOut::DismissAttachNotes => self.prompt_attach_dismiss(),
+                PromptOut::Library(op) => self.prompt_library(op),
             }
         }
+        self.prompt_library_sync();
         self.prompt_card_wait();
         self.prompt_card_previews();
         self.prompt_file_sync();
