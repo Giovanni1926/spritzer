@@ -204,7 +204,9 @@ fn editor_info(e: &Editor) -> TabInfo {
     let (title, icon) = match e.console {
         Some(c) => (c.title(), TabIcon::Console),
         None => {
-            let icon = if e.is_markdown() {
+            let icon = if e.is_prompt() {
+                TabIcon::Prompt
+            } else if e.is_markdown() {
                 TabIcon::Markdown
             } else if e.is_http() {
                 TabIcon::Http

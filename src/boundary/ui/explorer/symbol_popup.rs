@@ -91,6 +91,9 @@ fn split_origin(o: &Origin) -> (String, String, bool) {
 
 /// Segno del file dalla sua estensione.
 fn glyph_for(name: &str) -> DocGlyph {
+    if crate::entity::prompt::file::is_prompt_path(std::path::Path::new(name)) {
+        return DocGlyph::Prompt;
+    }
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
     match ext.as_str() {
         "md" | "markdown" => DocGlyph::Markdown,

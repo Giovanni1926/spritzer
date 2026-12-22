@@ -9,6 +9,7 @@ pub mod constraints;
 pub mod describe;
 pub mod emit;
 pub mod estimate;
+pub mod file;
 pub mod glossary;
 pub mod history;
 pub mod impact;

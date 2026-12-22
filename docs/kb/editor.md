@@ -6,13 +6,28 @@ prende tutto lo spazio e torna alla larghezza di prima quando ne riappare uno.
 
 ## Tab dei file
 
-- Ogni documento (testo, anteprima Markdown, immagine, diff, `.http`, console REST/SOAP/SQL) è
-  una tab con nome, ● se modificato e chiusura; aprire un file già aperto passa alla sua tab.
+- Ogni documento (testo, anteprima Markdown, prompt `.prompt.md`, immagine, diff, `.http`, console
+  REST/SOAP/SQL) è una tab con nome, ● se modificato e un segno del tipo; aprire un file già aperto
+  passa alla sua tab.
 - Click centrale chiude; «» N» per le tab che non ci stanno.
 - `Ctrl+W` chiude, `Ctrl+Tab` / `Ctrl+Shift+Tab` passano alla successiva/precedente (solo con il
   pannello dell'editor attivo; azioni `close-file-tab`, `next-file-tab`, `prev-file-tab`).
 - Ogni tab ricorda il suo stato (testo, annulla, posizione, connessione e risultati SQL), anche
   cambiando workspace e tornando.
+
+## File di prompt `.prompt.md`
+
+- Un file del workspace il cui nome finisce in `.prompt.md` (maiuscole indifferenti, anche con
+  spazi e caratteri Unicode nel percorso) è un prompt lungo: si apre dall'albero o con Cerca file
+  e file nei file come un file Markdown, ma parte in **Modifica** e la sua tab ha un segno `>_`
+  dedicato. Anteprima e vista affiancata restano disponibili.
+- Il file contiene solo il testo del prompt (il «Prima» della finestra del prompt): non ha
+  intestazioni né metadati di Spritzer. `Ctrl+S` e la conferma alla chiusura salvano con lo stesso
+  fine riga del file (LF o CRLF), lo stesso BOM e gli stessi caratteri Unicode; un file nuovo è
+  UTF-8 senza BOM con fine riga LF. Il percorso si può leggere e riscrivere con spazi e Unicode
+  senza alterazioni.
+- Un `.prompt.md` che non esiste ancora si apre vuoto e viene creato al primo salvataggio; un
+  file che non è UTF-8 valido dà errore.
 
 ## Vista divisa e finestre staccate
 
