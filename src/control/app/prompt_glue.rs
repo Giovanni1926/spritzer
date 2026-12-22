@@ -178,6 +178,8 @@ pub(super) enum NoteDo {
     SpellIgnore(String),
     /// «Aggiungi la correzione» di un'affermazione smentita.
     ClaimCorrection(CorrectionRef),
+    /// «Dividi in workspace…»: apre il menu della proposta di divisione del lavoro (#168).
+    Split(crate::entity::prompt::impact::SplitPlan),
 }
 
 impl App {
@@ -533,7 +535,7 @@ impl App {
         let claim_notes = self.prompt_claims_analyzed(&root_str, &snap.text, &material, &mut found, &secrets);
         let values = self.prompt_vars_values(&snap.text);
         found.risk = self.prompt_risk_facts(&snap.text);
-        let impact_notes = self.prompt_impact_notes(&root_str, &snap.text, &material, &found);
+        let impact_items = self.prompt_impact_notes(&root_str, &snap.text, &material, &found);
         let session = self.prompt_session_context();
         let lint_ctx = session.lint(lang(), self.prompt_lint_disabled());
         found.verify = self.prompt_verify_propose(&snap.text, &material, &lint_ctx);
@@ -597,11 +599,11 @@ impl App {
             analysis.notes.push(note);
             actions.push(correction.map_or(NoteDo::Nothing, NoteDo::ClaimCorrection));
         }
-        let mut impact_notes = impact_notes;
+        let mut impact_notes: Vec<PromptNote> = impact_items.iter().map(|item| item.note.clone()).collect();
         mask_notes(&mut impact_notes, &secrets);
-        for note in impact_notes {
+        for (item, note) in impact_items.into_iter().zip(impact_notes) {
             analysis.notes.push(note);
-            actions.push(NoteDo::Nothing);
+            actions.push(item.split.map_or(NoteDo::Nothing, NoteDo::Split));
         }
         prompt_attach_glue::append(&mut analysis, &self.prompt.attach.list, &self.prompt.undone, &files, &secrets);
         if let Some((note, text)) = self.prompt_passage_analyzed() {
@@ -763,6 +765,7 @@ impl App {
                 self.prompt.claims.add_correction(c);
                 self.prompt_analyze_now();
             }
+            Some(NoteDo::Split(plan)) => self.prompt_split_menu(plan, x, y),
             Some(NoteDo::Nothing) | None => {}
         }
     }

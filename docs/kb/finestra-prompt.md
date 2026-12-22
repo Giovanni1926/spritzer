@@ -506,10 +506,15 @@ uguale.
 
 Se il prompt contiene richieste indipendenti che toccano file disgiunti (separate da frasi, punti
 e virgola, elenchi o «e»/«and» davanti a un altro comando), la nota propone di dividerle in
-workspace su worktree git (i workspace si creano dal menu `▾`); una richiesta di cui non si
-riconosce il file non conta. Il numero massimo di agenti paralleli si imposta con
-`max_parallel_agents` in `%APPDATA%\spritzer\config.toml` (predefinito 4). Se due richieste
-toccano lo stesso file la proposta di divisione non compare.
+workspace su worktree git e ha il pulsante «Dividi in workspace…», che apre il menu dei workspace
+proposti (uno per gruppo di richieste, con i file toccati accanto). Scegliendo una voce si crea il
+worktree con lo stesso flusso del menu `▾` (il branch è già suggerito come `split/<numero>-…` e
+resta modificabile, poi si sceglie il programma del workspace); oltre il limite di agenti paralleli
+le richieste vengono raggruppate, quindi nel menu compaiono al massimo tanti workspace quanti il
+limite. Una richiesta di cui non si riconosce il file non conta. Il numero massimo di agenti
+paralleli si imposta con «Agenti paralleli massimi» nel pannello impostazioni della finestra
+(`max_parallel_agents` in `%APPDATA%\spritzer\config.toml`, predefinito 4, minimo 1). Se due
+richieste toccano lo stesso file la proposta di divisione non compare.
 
 ## Impostazioni e scorciatoie
 
@@ -519,10 +524,11 @@ toccano lo stesso file la proposta di divisione non compare.
   (`prompt_cache_timer`), proposta e righe minime dell'incolla lungo (`paste_proposal`,
   `paste_proposal_lines`), regole del lint accese o spente in questo workspace
   (`prompt_lint_disabled`), limiti di costo per prompt e per sessione (`budget.max_prompt`,
-  `budget.max_session`), allegati massimi (`prompt_max_attachments`), controllo ortografico
-  (`prompt_spell_check`, insieme a `spell_check`) e parole ignorate in questo workspace
-  (`spell_ignored`). Nei campi numerici e di costo `Invio` conferma (vuoto nei costi = nessun
-  limite); un valore fuori intervallo viene riportato ai limiti (minimo 1, allegati fra 1 e 50).
+  `budget.max_session`), allegati massimi (`prompt_max_attachments`), agenti paralleli massimi
+  della divisione del lavoro (`max_parallel_agents`), controllo ortografico (`prompt_spell_check`,
+  insieme a `spell_check`) e parole ignorate in questo workspace (`spell_ignored`). Nei campi
+  numerici e di costo `Invio` conferma (vuoto nei costi = nessun limite); un valore fuori
+  intervallo viene riportato ai limiti (minimo 1, allegati fra 1 e 50).
   Ogni modifica si applica subito all'anteprima e si salva nella chiave giusta, in `config.toml` o
   nel `layout.json` del workspace; «Ripristina predefiniti» rimette le sole impostazioni della
   finestra ai valori iniziali. Esc, la «✕» o un click fuori dal pannello lo chiudono (vedi

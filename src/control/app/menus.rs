@@ -131,6 +131,13 @@ impl App {
                     self.prompt_choose_reference(mention, c.clone());
                 }
             }
+            MenuCtx::PromptSplit(plan, at) => {
+                if let Some(i) = (id as usize).checked_sub(1)
+                    && let Some(workspace) = plan.workspaces.get(i)
+                {
+                    self.prompt_split_create(i, workspace, at);
+                }
+            }
             MenuCtx::Explorer(target) => self.explorer.menu_action(&target, id, self.theme),
             MenuCtx::Session(s) => self.session_menu_action(&s, id),
             MenuCtx::SessionGroup(name) => self.session_group_menu_action(&name, id),
@@ -211,6 +218,9 @@ pub(super) enum MenuCtx {
     PromptDest(Vec<PaneId>),
     /// Nota «Scegli» della finestra del prompt: menzione e possibili bersagli (id = indice + 1).
     PromptRef(String, Vec<crate::entity::prompt::resolve::Candidate>),
+    /// Menu della proposta di divisione del lavoro della finestra del prompt: piano e angolo in
+    /// cui aprire la scelta del programma del worktree (id = indice del workspace + 1).
+    PromptSplit(crate::entity::prompt::impact::SplitPlan, (f32, f32)),
     /// Menu di una sessione della sezione SESSIONI.
     Session(crate::boundary::system::sessions::SessionInfo),
     /// Menu dell'intestazione di un gruppo dell'utente nella sezione SESSIONI (nome).

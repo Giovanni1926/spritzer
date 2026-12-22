@@ -543,6 +543,59 @@ pub struct SplitWorkspace {
     pub files: Vec<String>,
 }
 
+impl SplitWorkspace {
+    /// Etichetta della voce di menu per il workspace `index` (0-based): numero progressivo e
+    /// richieste che comprende.
+    pub fn menu_label(&self, index: usize, lang: Lang) -> String {
+        let requests = join_words(&self.requests, lang);
+        if requests.is_empty() {
+            match lang {
+                Lang::It => format!("{}. workspace", index + 1),
+                Lang::En => format!("{}. workspace", index + 1),
+            }
+        } else {
+            format!("{}. {}", index + 1, requests)
+        }
+    }
+
+    /// File toccati dal workspace, per la scorciatoia del menu.
+    pub fn files_label(&self) -> String {
+        self.files.join(", ")
+    }
+
+    /// Nome di branch proposto per il worktree del workspace `index` (0-based):
+    /// `split/<numero>-<slug>` dalla prima richiesta, con solo lettere minuscole, cifre e
+    /// trattini, valido come nome di branch git.
+    pub fn branch_hint(&self, index: usize) -> String {
+        let slug = self.requests.first().map(|r| branch_slug(r)).unwrap_or_default();
+        if slug.is_empty() {
+            format!("split/workspace-{}", index + 1)
+        } else {
+            format!("split/{}-{}", index + 1, slug)
+        }
+    }
+}
+
+/// Parte di `text` adatta a un nome di branch: solo ASCII alfanumerico minuscolo e trattini
+/// singoli, al più 32 caratteri, senza trattino iniziale o finale.
+fn branch_slug(text: &str) -> String {
+    let mut slug = String::new();
+    for ch in text.chars() {
+        if slug.len() >= 32 {
+            break;
+        }
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    slug
+}
+
 /// Proposta di dividere richieste indipendenti in workspace su worktree git.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SplitPlan {
@@ -986,5 +1039,36 @@ mod tests {
         assert!((similar.avg_files - 1.0).abs() < 1e-6);
         assert!((similar.avg_areas - 1.0).abs() < 1e-6);
         assert!((similar.avg_requests - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn voci_del_menu_e_branch_proposto_per_ogni_workspace() {
+        let reqs = [
+            Request { label: "correggi split in sql.rs".into(), files: vec!["src/entity/sql.rs".into()] },
+            Request {
+                label: "cambia il colore della barra del consumo".into(),
+                files: vec!["src/boundary/ui/usage_panel.rs".into()],
+            },
+        ];
+        let plan = split_requests(&reqs, DEFAULT_MAX_PARALLEL_AGENTS).unwrap();
+        assert_eq!(plan.workspaces[0].menu_label(0, Lang::It), "1. correggi split in sql.rs");
+        assert_eq!(plan.workspaces[1].menu_label(1, Lang::En), "2. cambia il colore della barra del consumo");
+        assert_eq!(plan.workspaces[0].files_label(), "src/entity/sql.rs");
+        assert_eq!(plan.workspaces[0].branch_hint(0), "split/1-correggi-split-in-sql-rs");
+        assert!(plan.workspaces[1].branch_hint(1).starts_with("split/2-cambia-il-colore"));
+        // Il branch proposto non contiene spazi né caratteri accentuati (valido per git).
+        let odd = SplitWorkspace { requests: vec!["sistemà l’«errore»!".into()], files: vec![] };
+        assert_eq!(odd.branch_hint(0), "split/1-sistem-l-errore");
+        // Richiesta senza caratteri utilizzabili: ripiego stabile sul numero del workspace.
+        let empty = SplitWorkspace { requests: vec!["!!!".into()], files: vec![] };
+        assert_eq!(empty.branch_hint(2), "split/workspace-3");
+        // Oltre il limite delle voci, i workspace restano al massimo max_parallel.
+        let many: Vec<Request> =
+            (0..6).map(|i| Request { label: format!("cambia r{i}"), files: vec![format!("src/f{i}.rs")] }).collect();
+        let capped = split_requests(&many, DEFAULT_MAX_PARALLEL_AGENTS).unwrap();
+        let labels: Vec<String> =
+            capped.workspaces.iter().enumerate().map(|(i, w)| w.menu_label(i, Lang::It)).collect();
+        assert_eq!(labels.len(), 4);
+        assert!(labels.iter().all(|l| l.contains("cambia r")), "{labels:?}");
     }
 }
