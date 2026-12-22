@@ -122,9 +122,18 @@
   `develop`, media altrove. Finché branch o connessione non sono noti (workspace senza connessioni,
   cartella fuori da un repository, testa staccata) resta alta. La nota mostra solo il nome della
   connessione e del branch.
-- Il tipo di compito (bug, feature, refactor, domanda, revisione, documentazione) determina le
-  caselle mancanti da segnalare, la consegna su branch condivisi e il perimetro nei refactor.
-  Verifica assente, affermazioni sul progetto verificate (confermata, smentita, non verificabile),
+- La finestra riconosce il tipo di compito (bug, feature, refactor, domanda, revisione,
+  documentazione) da parole chiave e verbi in italiano e inglese e segnala le caselle mancanti
+  per quel tipo (per esempio comportamento osservato, riproduzione e verifica per i bug; punto di
+  avvio e dati per le feature; comportamento invariato e perimetro per i refactor). Per le domande
+  non ci sono caselle mancanti e la consegna è una risposta; per gli altri tipi, se la cartella del
+  pane di destinazione è su un branch condiviso (`main`, `master`, `develop`, `trunk`) e il prompt
+  non dice come consegnare (commit, branch nuovo, push o PR), una nota lo ricorda. Nei refactor
+  senza perimetro indicato chiede se la modifica resta in un file o tocca anche i chiamanti; il
+  perimetro dichiarato («solo `file`», «limita a …») resta disponibile anche all'hook. Le note
+  seguono la lingua dell'interfaccia e rispettano le regole spente del workspace (spegnere
+  «Verifica assente» spegne anche «Manca: verifica.»).
+- Verifica assente, affermazioni sul progetto verificate (confermata, smentita, non verificabile),
   conflitti informativi con i file di istruzioni, file di istruzioni con sezioni pesanti o
   riferimenti rotti, chi usa i simboli cambiati e i test coinvolti, stima del compito dallo storico
   e proposta di dividere richieste indipendenti in workspace su worktree completano le note.
