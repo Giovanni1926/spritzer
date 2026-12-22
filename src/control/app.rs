@@ -74,6 +74,7 @@ mod prompt_instructions_glue;
 mod prompt_keys_glue;
 mod prompt_library_glue;
 mod prompt_material_glue;
+mod prompt_settings_glue;
 mod prompt_vars_glue;
 mod prompt_terms_glue;
 mod selection;

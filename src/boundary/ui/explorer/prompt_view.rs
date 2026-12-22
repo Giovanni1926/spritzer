@@ -17,6 +17,7 @@ use super::prompt_multi::{MultiAction, MultiPanel};
 use super::prompt_queue::{QueueAction, QueuePanel};
 use super::prompt_library::{LibHit, LibraryOp, LibraryView};
 use super::prompt_stats::{StatsAction, StatsHit, StatsPanel};
+use super::prompt_settings::{PromptSettingsView, SettingsOp};
 use crate::control::app::copy_provenance::{self as provenance, Origin};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::widgets::{self, Style};
@@ -232,6 +233,8 @@ pub enum PromptOut {
     Microplan(MicroAction),
     /// Scheda «Statistiche» (#193).
     Stats(StatsAction),
+    /// Pannello impostazioni della finestra (#191).
+    Settings(SettingsOp),
 }
 
 /// File `.prompt.md` collegato alla finestra, mostrato nell'intestazione del «Prima».
@@ -284,6 +287,7 @@ enum Hit {
     Reply(ReplyAction),
     SplitSteps,
     Stats(StatsHit),
+    Settings,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -344,6 +348,10 @@ pub struct PromptView {
     pub(super) microplan: MicroPlanView,
     /// Scheda «Statistiche» al posto del «Dopo» (#193).
     pub(super) stats: StatsPanel,
+    /// Pannello impostazioni della finestra (#191).
+    pub(super) settings: PromptSettingsView,
+    /// Corpo dell'ultimo disegno (dove si apre il pannello impostazioni).
+    body: Rect,
     /// Termini della sessione di destinazione da completare nel «Prima»: termine e destinazione.
     terms: Vec<(String, String)>,
     /// Anteprima dell'ultima risposta dell'agente (#185), mostrata dopo un invio.
@@ -382,6 +390,8 @@ impl PromptView {
             library: LibraryView::default(),
             microplan: MicroPlanView::default(),
             stats: StatsPanel::default(),
+            settings: PromptSettingsView::default(),
+            body: Rect::default(),
             terms: Vec::new(),
             reply: None,
             reply_rect: Rect::default(),
@@ -558,6 +568,9 @@ impl PromptView {
 
     /// Rettangolo del click `x`, `y` (DIP): pulsanti e superfici della vista.
     pub fn click(&mut self, x: f32, y: f32) -> PromptClick {
+        if self.settings.is_open() {
+            return PromptClick::Handled(self.settings.click(x, y));
+        }
         if let Some(outs) = self.queue.click(x, y).or_else(|| self.multi.click(x, y)).or_else(|| self.compare.click(x, y)) {
             return PromptClick::Handled(outs);
         }
@@ -621,6 +634,10 @@ impl PromptView {
                 }
                 Hit::Reply(action) => outs.push(PromptOut::Reply(action)),
                 Hit::SplitSteps => outs.push(PromptOut::Microplan(MicroAction::Split)),
+                Hit::Settings => {
+                    self.open_settings(self.body);
+                    outs.push(PromptOut::Settings(SettingsOp::Open));
+                }
             }
             return PromptClick::Handled(outs);
         }
@@ -664,6 +681,9 @@ impl PromptView {
 
     /// Indice/chiave dell'elemento interattivo sotto il punto (per l'hover e il cursore).
     pub fn interactive_at(&self, x: f32, y: f32) -> Option<u32> {
+        if self.settings.is_open() {
+            return self.settings.clickable_at(x, y).then_some(1);
+        }
         self.queue
             .hover_key(x, y)
             .or_else(|| self.multi.hover_key(x, y))
@@ -675,6 +695,9 @@ impl PromptView {
     /// Tooltip (tradotto) sotto il punto: descrizione di un pulsante, oppure titolo e motivo della
     /// nota sulla riga dell'elenco. Le parole sottolineate aprono la scheda (`prompt_card.rs`).
     pub fn tooltip_at(&self, x: f32, y: f32) -> Option<(Rect, String)> {
+        if self.settings.is_open() {
+            return None;
+        }
         if self.queue.contains(x, y) {
             return self.queue.tooltip_at(x, y);
         }
@@ -712,6 +735,7 @@ impl PromptView {
             Hit::Reply(ReplyAction::UseAsNewDraft) => "Porta l'ultima risposta nel «Prima» come nuovo prompt",
             Hit::SplitSteps => "Trasforma l'elenco numerato del «Dopo» in una sequenza di micro-prompt",
             Hit::Stats(StatsHit::Toggle) => "Statistiche dei prompt scritti a mano",
+            Hit::Settings => "Impostazioni della finestra del prompt",
             Hit::Note(_) | Hit::NoteSecondary(_) | Hit::Library(_) | Hit::Stats(_) => return None,
         };
         Some((*r, tr(text).to_string()))
@@ -733,12 +757,15 @@ impl PromptView {
 
     /// Il punto è nella colonna del «Prima» (testo o allegati) dell'ultimo disegno.
     pub(super) fn takes_drop(&self, x: f32, y: f32) -> bool {
-        self.layout.drop.contains(x, y)
+        !self.settings.is_open() && self.layout.drop.contains(x, y)
     }
 
     /// Rotella: scorre il «Dopo» o l'elenco se il punto è lì; false se è il testo del «Prima».
     /// `horizontal` (`Shift+rotella`, touchpad) vale per il «Dopo».
     pub fn wheel(&mut self, x: f32, y: f32, delta: i32, horizontal: bool) -> bool {
+        if self.settings.is_open() {
+            return self.settings.wheel(x, y, delta);
+        }
         if self.attach.wheel(x, y, delta)
             || self.queue.wheel(x, y, delta)
             || self.multi.wheel(x, y, delta)
@@ -782,6 +809,8 @@ impl PromptView {
         self.note_words.clear();
         let o = tones(t);
         let body = r;
+        self.body = body;
+        self.settings.set_body(body);
         d.push_clip(body.x, body.y, body.w, body.h);
         d.fill(body.x, body.y, body.w, body.h, hex(t.bg));
 
@@ -847,10 +876,12 @@ impl PromptView {
         let stats_open = self.stats.is_open();
         let library_open = self.library.is_open() && !microplan_open && !compare_open && !stats_open;
         let right_body = if library_open || compare_open || microplan_open || stats_open { Rect::default() } else { right_body };
-        draw_section_header(d, t, left.x, content.y, left.w, top_h, &before, self.analysis.tokens_before);
+        let gear_w = 28.0;
+        let gear_reserve = if top_h >= TOP_H && left.w > 140.0 { gear_w } else { 0.0 };
+        draw_section_header(d, t, left.x, content.y, left.w, top_h, &before, self.analysis.tokens_before, gear_reserve);
         let used = d.r.ui_text_width(&before) + PAD + 16.0;
         let weight = fill("{} token", &[&format_count(self.analysis.tokens_before, lang())]);
-        let mut right_edge = left.x + left.w - PAD - d.r.ui_text_width(&weight) - 12.0;
+        let mut right_edge = left.x + left.w - PAD - gear_reserve - d.r.ui_text_width(&weight) - 12.0;
         if !microplan_open {
             let label = tr("Libreria");
             let bw = d.r.ui_text_width(label) + 20.0;
@@ -883,8 +914,14 @@ impl PromptView {
                 self.hits.push((Hit::SplitSteps, br));
             }
         }
+        if gear_reserve > 0.0 {
+            let gr = Rect::new(left.x + left.w - PAD - 24.0, content.y + 2.0, 24.0, top_h - 5.0);
+            let hov = hover.is_some_and(|(x, y)| gr.contains(x, y));
+            widgets::icon_button(d, t, gr, glyph::SETTINGS, Size::Header, Zone::Chrome, hov, hex(if hov { t.fg } else { t.muted }));
+            self.hits.push((Hit::Settings, gr));
+        }
         if !library_open && !compare_open && !microplan_open && !stats_open {
-            draw_section_header(d, t, right.x, content.y, right.w, top_h, tr("Dopo"), self.analysis.tokens_after);
+            draw_section_header(d, t, right.x, content.y, right.w, top_h, tr("Dopo"), self.analysis.tokens_after, 0.0);
         }
         if let Some((text, expired)) = self.cache.as_ref().filter(|_| !library_open && !compare_open && !microplan_open && !stats_open) {
             // Fra il titolo e il peso, tagliata se non c'è posto.
@@ -932,8 +969,14 @@ impl PromptView {
         }
         self.draw_footer(d, t, footer, hover);
         self.layout = Layout { left_body, right_body, list, drop: left };
-        self.card.open_requested(&self.note_words);
-        self.card.follow(&self.note_words);
+        if self.settings.is_open() {
+            self.note_words.clear();
+            self.note_tips.clear();
+            self.settings.draw(d, t, body, hover);
+        } else {
+            self.card.open_requested(&self.note_words);
+            self.card.follow(&self.note_words);
+        }
         d.pop_clip();
     }
 
@@ -1298,7 +1341,7 @@ fn draw_check_box(d: &mut Draw, t: &Theme, r: Rect, checked: bool, hover: bool) 
     }
 }
 
-fn draw_section_header(d: &mut Draw, t: &Theme, x: f32, y: f32, w: f32, h: f32, label: &str, tokens: u64) {
+fn draw_section_header(d: &mut Draw, t: &Theme, x: f32, y: f32, w: f32, h: f32, label: &str, tokens: u64, reserve_right: f32) {
     let o = tones(t);
     if w <= 0.0 || h <= 0.0 {
         return;
@@ -1306,11 +1349,11 @@ fn draw_section_header(d: &mut Draw, t: &Theme, x: f32, y: f32, w: f32, h: f32, 
     d.fill(x, y, w, h, hex(o.chrome));
     d.fill(x, y + h - 1.0, w, 1.0, hex(o.border));
     let ty = style::center_y(y, h, 18.0);
-    d.ui_text_sized(label, x + PAD, ty, (w - 2.0 * PAD).max(0.0), 20.0, hex(t.fg), style::FONT_SMALL, true);
+    d.ui_text_sized(label, x + PAD, ty, (w - 2.0 * PAD - reserve_right).max(0.0), 20.0, hex(t.fg), style::FONT_SMALL, true);
     let weight = fill("{} token", &[&format_count(tokens, lang())]);
     let ww = d.r.ui_text_width(&weight);
-    if ww + 16.0 < w {
-        d.ui_text_sized(&weight, x + w - ww - PAD, ty, ww + 4.0, 20.0, hex(t.muted), style::FONT_SMALL, false);
+    if ww + 16.0 + reserve_right < w {
+        d.ui_text_sized(&weight, x + w - reserve_right - PAD - ww, ty, ww + 4.0, 20.0, hex(t.muted), style::FONT_SMALL, false);
     }
 }
 

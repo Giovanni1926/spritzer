@@ -312,7 +312,7 @@ impl App {
             | self.prompt_multi_sync()
             | self.prompt_microplan_sync();
         // Dopo la scelta a più destinazioni, che la barra riassume.
-        let changed = changed | self.prompt_destination_bar_sync() | self.prompt_reply_sync() | self.prompt_compare_sync();
+        let changed = changed | self.prompt_destination_bar_sync() | self.prompt_reply_sync() | self.prompt_compare_sync() | self.prompt_settings_sync();
         if changed && invalidate {
             self.invalidate();
             self.dock_invalidate();
@@ -456,6 +456,7 @@ impl App {
                 PromptOut::Compare(action) => self.prompt_compare_action(action),
                 PromptOut::Microplan(action) => self.prompt_microplan_action(action),
                 PromptOut::Stats(action) => self.prompt_stats_action(action),
+                PromptOut::Settings(op) => self.prompt_settings_op(op),
             }
         }
         self.prompt_library_sync();

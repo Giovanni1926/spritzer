@@ -34,6 +34,7 @@ mod prompt_queue;
 mod prompt_library;
 mod prompt_microplan;
 mod prompt_stats;
+mod prompt_settings;
 mod prompt_view;
 pub mod sessions_section;
 mod sql_panel;
@@ -56,6 +57,7 @@ pub use prompt_queue::{QueueAction, QueueShown};
 pub use prompt_library::LibraryOp;
 pub use prompt_microplan::{MicroAction, MicroPhase, MicroShown};
 pub use prompt_stats::{StatsAction, StatsShown};
+pub use prompt_settings::{PromptSetting, SettingsOp};
 
 use crate::entity::doc_tabs::{DocSet, TabKey, Tabs};
 use crate::entity::file_tree as tree;
@@ -3385,8 +3387,12 @@ impl Explorer {
                     return Some(true);
                 }
             }
+            // Pannello impostazioni della finestra del prompt: cattura i tasti.
+            if let Some((out, ops)) = e.prompt_settings_key(vk, m.ctrl, m.shift, m.alt) {
+                self.prompt_out.extend(ops);
+                out
             // Piano a passi o libreria dei prompt con il fuoco: i tasti vanno ai loro campi.
-            if let Some((out, ops)) = e.prompt_microplan_key(vk, m.ctrl, m.shift, m.alt) {
+            } else if let Some((out, ops)) = e.prompt_microplan_key(vk, m.ctrl, m.shift, m.alt) {
                 self.prompt_out.extend(ops);
                 out
             } else if let Some((out, ops)) = e.prompt_library_key(vk, m.ctrl, m.shift, m.alt) {
@@ -3481,6 +3487,9 @@ impl Explorer {
             return true;
         }
         if let Some(e) = &mut self.editor {
+            if e.prompt_settings_char(unit) {
+                return true;
+            }
             if e.prompt_microplan_char(unit) {
                 return true;
             }
