@@ -105,6 +105,20 @@ impl ConstraintsState {
         any
     }
 
+    /// Limite di righe per file dai vincoli del progetto per `root`, quando il file c'è e la
+    /// lettura è già arrivata; avvia la lettura in sottofondo se manca.
+    pub(super) fn max_file_lines(&mut self, root: &str, waker: &Waker) -> Option<u32> {
+        if root.is_empty() {
+            return None;
+        }
+        let ws = self.workspaces.entry(root.to_string()).or_default();
+        let loaded = ensure_config(&ws.config, root, waker)?;
+        match loaded {
+            Ok(Some(c)) => c.max_lines.map(|m| u32::try_from(m.limit).unwrap_or(u32::MAX)),
+            _ => None,
+        }
+    }
+
     /// Segna la cache del workspace `root` come da rileggere (chiamato su `Wake::Fs`).
     pub(super) fn invalidate(&mut self, root: &str) {
         let Some(ws) = self.workspaces.get_mut(root) else { return };

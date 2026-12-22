@@ -260,6 +260,40 @@
   entrambi; limite noto: le modifiche fatte con comandi shell non sono controllate dal perimetro.
   I dettagli sono in [agenti.md](agenti.md).
 
+## Affermazioni sul progetto verificate
+
+- Prima che il prompt parta, le affermazioni sul progetto scritte nel «Prima» vengono controllate
+  e ognuna ha un esito: **confermato**, **smentito** oppure **non verificabile**. Le affermazioni
+  non verificabili non danno note (per esempio «in produzione funziona»).
+- I controlli riguardano:
+  - l'esistenza di un file citato;
+  - la posizione di un simbolo («`paste_text` sta in `app.rs`»);
+  - le relazioni fra simboli («`forward_notes` chiama `paste_text`»: un uso dentro il corpo del
+    chiamante, fra la sua definizione e quella successiva);
+  - la quantità di righe di un file (righe prima dei test come nei vincoli del progetto);
+  - l'esito dei test rispetto all'ultimo comando chiuso con un codice di uscita dalle marcature
+    del terminale («il test ora passa»), considerando il pane di destinazione o un altro pane
+    della stessa cartella;
+  - il lavoro già committato («ho già fatto il commit»), controllato con lo stato e la cronologia
+    di git;
+  - le tabelle e le colonne del database («la tabella ordini ha la colonna stato»), guardando solo
+    le connessioni con il catalogo già in memoria o aperte, senza chiedere password né aprire
+    connessioni.
+- Definizioni, usi, righe, output dell'ultimo comando e modifiche non salvate nell'editor
+  arrivano in sottofondo e l'analisi si aggiorna quando sono pronti. Finché un dato manca
+  l'affermazione resta non verificabile, invece di essere smentita; lo stesso vale per i file
+  finché l'indice del workspace non è pronto.
+- Un'affermazione confermata non dà note; fa eccezione un file oltre il limite di righe del
+  progetto (`.spritzer/constraints.json`), con una nota sulle righe prima dei test e sul limite
+  (se la stessa nota compare già dai vincoli, non viene ripetuta). Le affermazioni non
+  verificabili non danno note né pulsanti.
+- Le smentite hanno una nota con la correzione proposta e il pulsante «Aggiungi la correzione»:
+  premendolo il dato vero compare fra i riferimenti in coda al «Dopo» (per esempio la posizione
+  vera di un simbolo, l'uscita vera dell'ultimo comando, l'elenco delle colonne della tabella).
+  La correzione resta finché l'affermazione corrisponde ancora al testo ed è smentita; se il dato
+  cambia viene aggiornata, se l'affermazione risulta confermata o il testo cambia sparisce.
+  Nel «Dopo» i segreti noti restano oscurati anche nelle correzioni.
+
 ## Prompt come file e bozze
 
 - Un file `.prompt.md` del workspace aperto dall'albero, con «Cerca file» o da un link si apre

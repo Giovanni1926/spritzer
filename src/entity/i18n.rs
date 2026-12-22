@@ -2424,6 +2424,11 @@ static EN: &[(&str, &str)] = &[
         "Possibile conflitto con {}: «{}»; il prompt chiede «{}».",
         "Possible conflict with {}: “{}”; the prompt asks “{}”.",
     ),
+    // Affermazioni sul progetto verificate (src/control/app/prompt_claims_glue.rs, #165).
+    ("Aggiungi la correzione", "Add correction"),
+    ("Affermazione confermata", "Confirmed statement"),
+    ("Affermazione smentita", "Refuted statement"),
+    ("Correzione: {}.", "Correction: {}."),
 ];
 
 #[cfg(test)]

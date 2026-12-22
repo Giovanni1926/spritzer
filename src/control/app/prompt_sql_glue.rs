@@ -88,7 +88,7 @@ fn written_only(text: &str, material: &[Range<usize>]) -> String {
 }
 
 /// Lo schema di cui servono i nomi delle tabelle: il predefinito, o l'unico.
-fn main_schema(c: &Catalog) -> Option<&Schema> {
+pub(super) fn main_schema(c: &Catalog) -> Option<&Schema> {
     c.schemas
         .iter()
         .find(|s| !c.default_schema.is_empty() && s.name.eq_ignore_ascii_case(&c.default_schema))
@@ -97,7 +97,7 @@ fn main_schema(c: &Catalog) -> Option<&Schema> {
 }
 
 /// Tutte le tabelle e viste dello schema sono in memoria.
-fn list_complete(s: &Schema) -> bool {
+pub(super) fn list_complete(s: &Schema) -> bool {
     s.folders
         .iter()
         .filter(|f| f.kind.has_columns())
@@ -324,7 +324,8 @@ impl App {
 
     /// Un risultato SQL è arrivato: se la finestra del prompt lo aspettava, si ricalcola.
     pub(super) fn prompt_sql_arrived(&mut self) {
-        if self.prompt.sql.waiting && self.explorer.prompt_snapshot().is_some() {
+        let claims = self.prompt.claims.take_sql_waiting();
+        if (self.prompt.sql.waiting || claims) && self.explorer.prompt_snapshot().is_some() {
             self.prompt_analyze_now();
         }
     }
