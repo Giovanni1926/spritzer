@@ -54,7 +54,7 @@ girano.
 | `layout` | albero degli split stile tmux; asse e spazio per dividere un pane |
 | `theme`, `config`, `keymap`, `keys` | temi e colore dello stato di un agente, `config.toml`, scorciatoie, codici dei tasti e loro codifica per il terminale (tasti speciali, Ctrl+S/Ctrl+X in win32-input-mode) |
 | `term` | stato VT di un pane (libghostty-vt, portabile), scanner OSC, copy mode, riconoscimento dell'attesa input, messaggio di avvio non riuscito |
-| `text` | buffer dell'editor, evidenziazione sintattica, parser Markdown |
+| `text` | buffer dell'editor, a capo automatico (mappa pura `wrap` fra posizioni e righe di schermo, accesa solo in «Prima» e «Dopo» del Prompt Cleaner), evidenziazione sintattica, parser Markdown |
 | `tokens` | stima dei token per tipo di testo (codice, prosa, output, sconosciuto) e famiglia di modello, con rapporti caratteri/token calibrati sui transcript (#133): tabella ricalcolabile dallo storico, usata dal pannello consumo e dalla finestra del prompt |
 | `prompt` | finestra del prompt: segmentazione del testo in blocchi con origine (#134); costo di un prompt nella moneta dell'agente (#157): percentuale del limite di 5 ore con un abbonamento Claude Code o Codex, dollari con chiave API, richieste premium con Copilot CLI, dollari o token del provider con opencode, con la rilettura del contesto dalla cache e il rapporto percentuale/token stimato dallo storico con intervallo di previsione |
 | `file_tree` | albero dei file dell'explorer |

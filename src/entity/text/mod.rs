@@ -9,3 +9,4 @@ pub mod md_link;
 pub mod md_view;
 pub mod search;
 pub mod syntax;
+pub mod wrap;

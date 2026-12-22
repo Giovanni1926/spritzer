@@ -29,10 +29,14 @@
   l'elenco delle note con i loro pulsanti. «Dopo» è in sola lettura, si ricalcola dopo una breve
   pausa e mostra il peso in token delle due versioni e l'elenco delle trasformazioni, ognuna con
   «Annulla».
-- Nel «Dopo» le righe non vanno a capo: quelle più larghe della sezione si scorrono con
-  `Maiusc+rotella`, con la rotella orizzontale o il touchpad, oppure trascinando la barra in basso
-  (o cliccando sulla sua guida); anche la barra verticale si trascina. «Prima» e «Dopo» scorrono
-  separatamente, e quando il «Dopo» si ricalcola resta dov'era, entro la nuova lunghezza del testo.
+- Nel «Prima» e nel «Dopo» le righe vanno a capo automaticamente alla larghezza della sezione: si
+  va a capo sull'ultimo spazio che ci sta, a metà parola solo se la parola è più larga della riga.
+  Gli a capo aggiunti sono solo a schermo: non finiscono mai nel testo copiato, inviato o salvato.
+  `Su`/`Giù` e `Inizio`/`Fine` seguono la riga di schermo (conservando la colonna); le
+  sottolineature delle note, il completamento dei termini e la finestra dell'IME seguono il testo
+  andato a capo. Non c'è scorrimento orizzontale: «Prima» e «Dopo» scorrono separatamente in
+  verticale con la rotella e la barra verticale (che si trascina o si clicca sulla guida), e quando
+  il «Dopo» si ricalcola resta dov'era, entro la nuova lunghezza del testo.
 - Il testo si può ridurre per tipo di blocco (riduzioni reversibili), copiare o incollare; «Dopo»
   tiene il materiale ridotto e i riferimenti risolti.
 - Un testo copiato dentro Spritzer e incollato nella finestra (`Ctrl+V`, `Maiusc+Ins` o «Apri in

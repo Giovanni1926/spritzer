@@ -772,13 +772,21 @@ pub(super) fn draw_unfilled(d: &mut Draw, t: &Theme, editor: &Editor, pasted: &[
         let Some(line_text) = editor.buf.lines.get(line) else { continue };
         // Un segnaposto a cavallo di due righe si evidenzia sulla prima.
         let (s, e) = ((range.start - start).min(line_text.len()), (range.end - start).min(line_text.len()));
-        let y = g.text.y + line as f32 * g.line_h - editor.scroll_y;
-        if y + g.line_h < g.text.y || y > g.text.y + g.text.h {
-            continue;
+        for (row, seg) in editor.screen_segments(line) {
+            let a = s.max(seg.start);
+            let b = e.min(seg.end);
+            if b <= a {
+                continue;
+            }
+            let y = g.text.y + row as f32 * g.line_h - editor.scroll_y;
+            if y + g.line_h < g.text.y || y > g.text.y + g.text.h {
+                continue;
+            }
+            let v0 = vcol(line_text, seg.start);
+            let x = g.text.x + g.gutter - editor.scroll_x + vcol(line_text, a).saturating_sub(v0) as f32 * g.cw;
+            let w = (vcol(line_text, b) - vcol(line_text, a)) as f32 * g.cw;
+            d.fill(x, y, w, g.line_h, hex(t.warn).with_alpha(0.22));
         }
-        let x = g.text.x + g.gutter - editor.scroll_x + vcol(line_text, s) as f32 * g.cw;
-        let w = (vcol(line_text, e) - vcol(line_text, s)) as f32 * g.cw;
-        d.fill(x, y, w, g.line_h, hex(t.warn).with_alpha(0.22));
     }
     d.pop_clip();
 }
