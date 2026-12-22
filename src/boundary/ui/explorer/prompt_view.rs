@@ -749,7 +749,7 @@ mod tests {
         pv.sync_text("xxabcdef");
         assert_eq!(pv.pasted(), &[2..3, 4..8]);
         pv.reset_with_text("tutto incollato", true);
-        assert_eq!(pv.pasted(), &[0..14]);
+        assert_eq!(pv.pasted(), &[0..15]);
         pv.reset_with_text("", true);
         assert!(pv.pasted().is_empty());
     }

@@ -487,7 +487,6 @@ static EN: &[(&str, &str)] = &[
     ("«{}» è stata modificata e non è un file.\n\nSalvarla come file prima di chiuderla?", "“{}” has been modified and is not a file.\n\nSave it as a file before closing?"),
     ("Salva la console come file", "Save the console as a file"),
     // Finestra del prompt (#137, src/boundary/ui/explorer/prompt_view.rs, src/control/app/prompt_glue.rs).
-    ("Finestra del prompt", "Prompt window"),
     ("Prima", "Before"),
     ("Dopo", "After"),
     ("{} token", "{} tokens"),
@@ -2003,7 +2002,6 @@ static EN: &[(&str, &str)] = &[
     ("Il prompt non tocca i file di questa sessione e il contesto è grande: conviene una sessione nuova. Scrivi `{}` nel pane (Spritzer non scrive niente) e poi invia il prompt.", "The prompt does not touch this session's files and the context is large: a new session is better. Type `{}` in the pane (Spritzer writes nothing) and then send the prompt."),
     // Finestra del prompt: invio sicuro e copia (src/entity/prompt/mod.rs).
     ("Invia a {} ▾", "Send to {} ▾"),
-    ("Incolla senza inviare", "Paste without sending"),
     ("«{}» sta lavorando: il messaggio finirà in coda e partirà dopo la conferma.", "“{}” is working: the message will be queued and sent after confirmation."),
     ("«{}» non è più in esecuzione: il pane è tornato alla shell. Scegli un altro agente.", "“{}” is no longer running: the pane is back to the shell. Choose another agent."),
     ("«{}» non ha il bracketed paste attivo: il messaggio non è partito.", "“{}” does not have bracketed paste enabled: the message was not sent."),
