@@ -520,9 +520,9 @@ impl Editor {
     }
 
     /// Rotella nel «Dopo» o nell'elenco della finestra del prompt; false se va all'editor.
-    pub fn prompt_wheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
+    pub fn prompt_wheel(&mut self, x: f32, y: f32, delta: i32, horizontal: bool) -> bool {
         let Some(mut pv) = self.prompt.take() else { return false };
-        let handled = pv.wheel(x, y, delta);
+        let handled = pv.wheel(x, y, delta, horizontal);
         self.prompt = Some(pv);
         handled
     }
@@ -840,6 +840,41 @@ impl Editor {
         } else {
             self.scroll_y = (self.scroll_y + lines * self.geo.line_h).clamp(0.0, self.geo.max_y);
         }
+    }
+
+    /// Limiti di scorrimento del testo in `area`: larghezza del margine dei numeri, larghezza
+    /// utile del testo, scorrimento massimo orizzontale e verticale.
+    fn scroll_limits(&mut self, area: Rect, cw: f32, lh: f32) -> (f32, f32, f32, f32) {
+        let n = self.buf.lines.len();
+        let digits = n.to_string().len().max(3);
+        let gutter = digits as f32 * cw + 30.0;
+        let text_w = (area.w - gutter - BAR).max(cw);
+        let max_y = (n as f32 * lh - area.h + lh * 3.0).max(0.0);
+        let max_x = (self.longest() as f32 * cw - text_w + cw * 6.0).max(0.0);
+        (gutter, text_w, max_x, max_y)
+    }
+
+    /// Riporta lo scorrimento nei limiti del testo corrente con le misure dell'ultimo disegno
+    /// (dopo un cambio di testo, prima del disegno successivo). Mai disegnato: non fa nulla.
+    pub fn clamp_scroll(&mut self) {
+        let g = self.geo;
+        if g.line_h <= 0.0 {
+            return;
+        }
+        let (_, _, max_x, max_y) = self.scroll_limits(g.text, g.cw, g.line_h);
+        self.geo.max_x = max_x;
+        self.geo.max_y = max_y;
+        self.scroll_x = self.scroll_x.clamp(0.0, max_x);
+        self.scroll_y = self.scroll_y.clamp(0.0, max_y);
+    }
+
+    /// Il punto è sulla zona di una barra di scorrimento del testo (la stessa di
+    /// [`Editor::text_mouse_down`]).
+    pub fn on_scrollbar(&self, x: f32, y: f32) -> bool {
+        let g = self.geo;
+        g.text.contains(x, y)
+            && ((x >= g.text.x + g.text.w - 12.0 && g.max_y > 0.0)
+                || (y >= g.text.y + g.text.h - 12.0 && g.max_x > 0.0 && x > g.text.x + g.gutter))
     }
 
     /// Trascinamento del pollice: `v` = barra verticale; `along` = coordinata del mouse meno
@@ -1736,13 +1771,7 @@ impl Editor {
         let cw = adv.max(1.0);
         let lh = ((ch * 1.3) * px).round() / px;
         let n = self.buf.lines.len();
-        let digits = n.to_string().len().max(3);
-        let gutter = digits as f32 * cw + 30.0;
-        let text_w = (area.w - gutter - BAR).max(cw);
-        let content_h = n as f32 * lh;
-        let max_y = (content_h - area.h + lh * 3.0).max(0.0);
-        let max_cols = self.longest();
-        let max_x = (max_cols as f32 * cw - text_w + cw * 6.0).max(0.0);
+        let (gutter, text_w, max_x, max_y) = self.scroll_limits(area, cw, lh);
         self.scroll_y = self.scroll_y.clamp(0.0, max_y);
         self.scroll_x = self.scroll_x.clamp(0.0, max_x);
         self.geo.text = area;

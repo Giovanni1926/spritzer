@@ -6,7 +6,7 @@
 //! incollati, scorrimento dell'elenco, testo del «Dopo»). La logica pura è in fondo al file con
 //! i suoi test.
 
-use super::editor::{Editor, clipboard_set};
+use super::editor::{Editor, TextDrag, clipboard_set};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::widgets::{self, Style};
 use crate::entity::i18n::{Lang, fill, lang, tr};
@@ -103,6 +103,8 @@ pub enum PromptClick {
     Left,
     /// Il click è stato consumato dalla vista (pulsanti, elenco, «Dopo», sfondo).
     Handled(Vec<PromptOut>),
+    /// Premuta una barra di scorrimento del «Dopo»: il trascinamento segue con [`PromptView::drag`].
+    After(TextDrag),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -209,10 +211,11 @@ impl PromptView {
     /// Applica il risultato dell'analisi e aggiorna la sezione «Dopo».
     pub fn apply_analysis(&mut self, analysis: PromptAnalysis, version: u64) {
         let after = analysis.after.clone();
-        let scroll = self.after.scroll_y;
+        let scroll = (self.after.scroll_x, self.after.scroll_y);
         if self.after.buf.text() != after {
             self.after.replace_text(&after, SyntaxLang::Plain);
-            self.after.scroll_y = scroll;
+            (self.after.scroll_x, self.after.scroll_y) = scroll;
+            self.after.clamp_scroll();
         }
         self.analysis = analysis;
         self.analyzed_version = version;
@@ -270,7 +273,25 @@ impl PromptView {
         if self.layout.left_body.contains(x, y) {
             return PromptClick::Left;
         }
+        // Del «Dopo» (sola lettura) rispondono solo le barre di scorrimento.
+        if self.layout.right_body.contains(x, y)
+            && self.after.on_scrollbar(x, y)
+            && let Some(drag) = self.after.text_mouse_down(x, y, false)
+        {
+            return PromptClick::After(drag);
+        }
         PromptClick::Handled(Vec::new())
+    }
+
+    /// Trascinamento di una barra del «Dopo» iniziato con [`PromptClick::After`].
+    pub fn drag(&mut self, drag: TextDrag, x: f32, y: f32) {
+        self.after.text_mouse_drag(drag, x, y);
+    }
+
+    /// Pollice del «Dopo» sotto il mouse (per ridisegnare l'evidenziazione).
+    pub fn bar_hover_key(&self, x: f32, y: f32) -> Option<u32> {
+        let g = self.after.geo;
+        [g.vbar, g.hbar].iter().position(|b| b.is_some_and(|b| b.near_thumb(x, y))).map(|i| i as u32)
     }
 
     /// Indice/chiave dell'elemento interattivo sotto il punto (per l'hover e il cursore).
@@ -310,9 +331,10 @@ impl PromptView {
     }
 
     /// Rotella: scorre il «Dopo» o l'elenco se il punto è lì; false se è il testo del «Prima».
-    pub fn wheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
+    /// `horizontal` (`Shift+rotella`, touchpad) vale per il «Dopo».
+    pub fn wheel(&mut self, x: f32, y: f32, delta: i32, horizontal: bool) -> bool {
         if self.layout.right_body.contains(x, y) {
-            self.after.wheel(x, y, delta, false);
+            self.after.wheel(x, y, delta, horizontal);
             return true;
         }
         if self.layout.list.is_some_and(|r| r.contains(x, y)) {
@@ -740,6 +762,7 @@ pub(crate) fn pos_to_byte(text: &str, pos: Pos) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::boundary::ui::scrollbar::Bar;
 
     #[test]
     fn count_format_uses_language_separator() {
@@ -818,6 +841,93 @@ mod tests {
         assert_eq!(pv.analyzed_version(), 5);
         assert_eq!(pv.analysis, a);
         assert_eq!(pv.after.buf.text(), "il test");
+    }
+
+    /// Vista con il «Dopo» «disegnato»: testo più alto e più largo della sezione, barre comprese.
+    fn scrollable_after() -> PromptView {
+        let mut pv = PromptView::new();
+        pv.layout = Layout {
+            left_body: Rect::new(0.0, 28.0, 399.0, 200.0),
+            right_body: Rect::new(400.0, 28.0, 400.0, 200.0),
+            list: None,
+        };
+        pv.after.geo.text = pv.layout.right_body;
+        pv.after.geo.gutter = 60.0;
+        pv.after.geo.line_h = 20.0;
+        pv.after.geo.cw = 10.0;
+        pv.apply_analysis(PromptAnalysis { after: long_text(100, 200), ..Default::default() }, 1);
+        let g = pv.after.geo;
+        pv.after.geo.vbar = Bar::new(true, Rect::new(790.0, 28.0, 10.0, 200.0), 200.0, g.max_y, 0.0);
+        pv.after.geo.hbar = Bar::new(false, Rect::new(460.0, 218.0, 330.0, 10.0), 330.0, g.max_x, 0.0);
+        pv
+    }
+
+    fn long_text(lines: usize, cols: usize) -> String {
+        vec!["x".repeat(cols); lines].join("\n")
+    }
+
+    #[test]
+    fn shift_wheel_on_after_scrolls_only_horizontally() {
+        let mut pv = scrollable_after();
+        assert!(pv.wheel(500.0, 100.0, -120, true));
+        assert!(pv.after.scroll_x > 0.0);
+        assert_eq!(pv.after.scroll_y, 0.0);
+        for _ in 0..200 {
+            pv.wheel(500.0, 100.0, -120, true);
+        }
+        assert_eq!(pv.after.scroll_x, pv.after.geo.max_x);
+    }
+
+    #[test]
+    fn plain_wheel_on_after_scrolls_only_vertically() {
+        let mut pv = scrollable_after();
+        assert!(pv.wheel(500.0, 100.0, -120, false));
+        assert!(pv.after.scroll_y > 0.0);
+        assert_eq!(pv.after.scroll_x, 0.0);
+    }
+
+    #[test]
+    fn wheel_and_click_on_before_leave_after_still() {
+        let mut pv = scrollable_after();
+        assert!(!pv.wheel(100.0, 100.0, -120, false));
+        assert!(!pv.wheel(100.0, 100.0, -120, true));
+        assert_eq!(pv.click(100.0, 100.0), PromptClick::Left);
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn after_scrollbars_drag_and_jump() {
+        let mut pv = scrollable_after();
+        // Barra orizzontale: pressione sul pollice e trascinamento fino in fondo e ritorno.
+        let PromptClick::After(h) = pv.click(465.0, 222.0) else { panic!("barra orizzontale") };
+        pv.drag(h, 2000.0, 222.0);
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (pv.after.geo.max_x, 0.0));
+        pv.drag(h, 0.0, 222.0);
+        assert_eq!(pv.after.scroll_x, 0.0);
+        // Barra verticale.
+        let PromptClick::After(v) = pv.click(795.0, 30.0) else { panic!("barra verticale") };
+        pv.drag(v, 795.0, 2000.0);
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, pv.after.geo.max_y));
+        // Click sulla guida, lontano dal pollice: salta lì.
+        pv.after.scroll_y = 0.0;
+        assert!(matches!(pv.click(795.0, 150.0), PromptClick::After(_)));
+        assert!(pv.after.scroll_y > 0.0);
+        // Il testo del «Dopo» (sola lettura) non risponde al click.
+        assert_eq!(pv.click(500.0, 100.0), PromptClick::Handled(Vec::new()));
+    }
+
+    #[test]
+    fn new_analysis_keeps_after_scroll_within_limits() {
+        let mut pv = scrollable_after();
+        (pv.after.scroll_x, pv.after.scroll_y) = (500.0, 300.0);
+        let analysis = |after: String| PromptAnalysis { after, ..Default::default() };
+        pv.apply_analysis(analysis(long_text(101, 200)), 2);
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (500.0, 300.0));
+        pv.apply_analysis(analysis(long_text(20, 60)), 3);
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (pv.after.geo.max_x, pv.after.geo.max_y));
+        assert!(pv.after.scroll_x < 500.0 && pv.after.scroll_y < 300.0);
+        pv.apply_analysis(analysis("corto".into()), 4);
+        assert_eq!((pv.after.scroll_x, pv.after.scroll_y), (0.0, 0.0));
     }
 
     #[test]
