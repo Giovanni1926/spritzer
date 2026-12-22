@@ -144,6 +144,8 @@ pub(super) struct PromptState {
     pub(super) claims: super::prompt_claims_glue::ClaimsState,
     /// Raggio d'azione e divisione del lavoro (#168).
     pub(super) impact: super::prompt_impact_glue::ImpactState,
+    /// Dizionari del controllo ortografico (#188).
+    pub(super) spelling: super::prompt_spell_glue::SpellingState,
 }
 
 /// Stato della scheda «Statistiche» della finestra del prompt.
@@ -549,8 +551,7 @@ impl App {
             &values,
         );
         // Controllo ortografico e grammaticale del «Prima» (#188).
-        let workspace = self.tabs.get(self.active).map(|t| t.settings.clone()).unwrap_or_default();
-        let mut spell_notes = super::prompt_spell_glue::notes(&self.config, &workspace, &snap.text);
+        let mut spell_notes = self.prompt_spell_notes(&snap.text, &material);
         mask_notes(&mut spell_notes, &secrets);
         for note in spell_notes {
             let action = if note.action.is_some() {

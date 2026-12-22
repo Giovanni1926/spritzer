@@ -29,6 +29,8 @@
 //! - [`clipboard`]: testo negli appunti.
 //! - [`browser`]: pannello del browser di debug.
 //! - [`sound`]: suoni di notifica.
+//! - [`spelling`]: correttore ortografico del sistema (`SpellChecker::open(tag) -> Option`, `knows`,
+//!   `forms`), bloccante, da un thread in background; `None` se la lingua non è installata.
 //! - [`http`]: richieste HTTP(S) bloccanti, da thread in background: `send(&Call) -> Reply`
 //!   generica (metodo, header, corpo, header di risposta, qualunque stato) e `get(url, max_bytes,
 //!   timeout_ms)` per scaricare risorse.
@@ -48,7 +50,7 @@
 mod win32;
 
 #[cfg(windows)]
-pub use win32::{browser, clipboard, conpty as pty, dpapi, http, os, render as gfx, sandbox, secrets, sound, watch, window};
+pub use win32::{browser, clipboard, conpty as pty, dpapi, http, os, render as gfx, sandbox, secrets, sound, spelling, watch, window};
 
 #[cfg(not(windows))]
 compile_error!(

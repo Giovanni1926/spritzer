@@ -37,7 +37,8 @@ Non entrano nell'eseguibile né nel pacchetto: servono solo a chi rigenera gli s
 | `toml` (`parse`, `serde`, `display`) | 0.9.12 | configurazione |
 | `merman` (feature `mermaid`, predefinita) | =0.12.3 | diagrammi Mermaid nell'anteprima Markdown, disegnati in PNG |
 | `merman-resvg` (come `resvg`) | =0.50.1 | immagini SVG dell'anteprima (badge dei README) |
-| `flate2` | 1.1.11 | file di unkernel compressi nell'eseguibile (Linux sandbox) |
+| `flate2` | 1.1.11 | file di unkernel e dizionario inglese compressi nell'eseguibile |
+| `spellbook` | 0.4.2 | controllo ortografico inglese: Hunspell in Rust puro (MPL-2.0), con il dizionario di `assets/spell/` |
 | `base64` | 0.23.1 | byte del terminale fra l'app e la pagina WebView2 della sandbox |
 | `roxmltree` | 0.21.3 | parser dei WSDL dell'API explorer (`src/entity/soap.rs`); già nel grafo via resvg/usvg |
 | `regex-lite` | 0.1.9 | ricerca con espressioni regolari nei file (`src/entity/text/search.rs`); MIT o Apache-2.0, senza tabelle Unicode |

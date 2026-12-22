@@ -474,6 +474,7 @@ impl App {
                 self.prompt_session_changed();
                 self.invalidate();
             }
+            Wake::Spelling => self.prompt_spell_arrived(),
             // Immagine o diagramma dell'anteprima Markdown pronto: si ridisegna (e reimpagina).
             Wake::Assets => self.invalidate(),
             Wake::Api => {

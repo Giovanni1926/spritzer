@@ -229,9 +229,18 @@
   il campo l'elenco ha «Ignora» (ricordato per workspace in `layout.json`) e «Aggiungi al
   dizionario» (dizionario personale in `config.toml`, `spell_dictionary`, valido per tutti i
   workspace). Le stesse note segnalano doppie maiuscole, spazio prima della punteggiatura e
-  apostrofo errato (spaziato o al posto dell'accento). I dizionari sono compatti: una parola rara
-  può essere segnalata. Codice in backtick e percorsi sono esenti; l'italiano o l'inglese segue la
-  lingua dell'interfaccia.
+  apostrofo errato (spaziato o al posto dell'accento). Codice in backtick,
+  percorsi e materiale incollato sono esenti.
+- L'ortografia riconosce la lingua frase per frase: un prompt può mescolare italiano e inglese, e
+  una parola è giusta se esiste in una delle due lingue. L'inglese (grafia americana e britannica)
+  usa un dizionario incluso in Spritzer; l'italiano usa il correttore di Windows, che c'è quando in
+  Windows è installata la lingua italiana (Impostazioni → Data/ora e lingua → Lingua e area
+  geografica → Aggiungi una lingua). Senza, nelle frasi italiane restano solo le regole: accenti
+  comuni (`perche'`, `cosi`, `pò`), apostrofi, punteggiatura, doppie maiuscole.
+  Non si segnalano sigle (`API`, `IDs`), identificatori (`statusLine`), nomi con la maiuscola a
+  metà frase, termini tecnici e verbi del mestiere coniugati (`committato`, `mergiarlo`). Le note
+  arrivano una frazione di secondo dopo le altre, perché i dizionari lavorano in sottofondo. Limite:
+  uno scambio fra due parole che esistono («e» per «è», «a» per «ha») non si vede.
 - La nota «Sessione nuova», in cima all'elenco, compare quando i file a cui porta il prompt
   (riferimenti risolti, candidati di «Scegli», percorsi citati nell'incollato) non toccano quelli
   letti o modificati dalla sessione di destinazione e il contesto supera 100.000 token

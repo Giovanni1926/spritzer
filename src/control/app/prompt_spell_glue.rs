@@ -5,17 +5,30 @@
 //! spazio prima della punteggiatura e apostrofo errato) e si salvano le scelte: le parole
 //! ignorate nel workspace (`layout.json`) e quelle aggiunte al dizionario personale
 //! (`config.toml`).
+//!
+//! I dizionari (`boundary::system::spell`) rispondono in sottofondo: l'analisi usa quello che è
+//! già in memoria e si rifà quando arrivano le risposte. Il materiale incollato non si controlla.
+
+use std::ops::Range;
 
 use super::App;
+use crate::boundary::system::spell::Speller;
 use crate::boundary::ui::explorer::{NoteSeverity, PromptNote};
+use crate::control::input::Wake;
 use crate::entity::config::Config;
 use crate::entity::i18n::{Lang, fill, lang, tr};
-use crate::entity::prompt::spell::{self, NoteKind, Spell};
+use crate::entity::prompt::spell::{self, Lexicon, NoteKind, Spell};
 use crate::entity::workspace_settings::WorkspaceSettings;
 
-/// Note ortografiche per `text` secondo lingua dell'interfaccia, accensione, dizionario
-/// personale e parole ignorate del workspace.
-pub(super) fn notes(config: &Config, workspace: &WorkspaceSettings, text: &str) -> Vec<PromptNote> {
+/// Stato del controllo ortografico della finestra.
+#[derive(Default)]
+pub(super) struct SpellingState {
+    speller: Speller,
+}
+
+/// Segnalazioni per `text` secondo accensione, dizionario personale e parole ignorate del
+/// workspace; la lingua dell'interfaccia vale solo per le frasi in cui non se ne riconosce una.
+fn found(config: &Config, workspace: &WorkspaceSettings, text: &str, skip: &[Range<usize>], lexicon: &dyn Lexicon) -> Vec<spell::Note> {
     if text.trim().is_empty() {
         return Vec::new();
     }
@@ -26,7 +39,7 @@ pub(super) fn notes(config: &Config, workspace: &WorkspaceSettings, text: &str) 
         config.spell_dictionary.iter().cloned(),
         workspace.spell_ignored.iter().cloned(),
     );
-    spell.check(text).into_iter().map(convert).collect()
+    spell.check(text, skip, lexicon)
 }
 
 fn suggestions_line(suggestions: &[String]) -> Option<String> {
@@ -41,8 +54,18 @@ fn convert(note: spell::Note) -> PromptNote {
             Some(tr("Ignora").to_string()),
             Some(tr("Aggiungi al dizionario").to_string()),
         ),
-        NoteKind::DoubleCapital => (tr("Doppie maiuscole").to_string(), String::new(), None, None),
-        NoteKind::SpaceBeforePunctuation => (tr("Spazio prima della punteggiatura").to_string(), String::new(), None, None),
+        NoteKind::DoubleCapital => (
+            tr("Doppie maiuscole").to_string(),
+            suggestions_line(&note.suggestions).unwrap_or_default(),
+            None,
+            None,
+        ),
+        NoteKind::SpaceBeforePunctuation => (
+            tr("Spazio prima della punteggiatura").to_string(),
+            suggestions_line(&note.suggestions).unwrap_or_default(),
+            None,
+            None,
+        ),
         NoteKind::Apostrophe => (
             tr("Apostrofo errato").to_string(),
             suggestions_line(&note.suggestions).unwrap_or_default(),
@@ -63,6 +86,25 @@ fn convert(note: spell::Note) -> PromptNote {
 }
 
 impl App {
+    /// Note ortografiche di `text`, saltando il materiale incollato. Quello che i dizionari non
+    /// sanno ancora si chiede in sottofondo ([`Self::prompt_spell_arrived`]).
+    pub(super) fn prompt_spell_notes(&mut self, text: &str, material: &[Range<usize>]) -> Vec<PromptNote> {
+        let none = WorkspaceSettings::default();
+        let workspace = self.tabs.get(self.active).map_or(&none, |t| &t.settings);
+        let state = &mut self.prompt.spelling;
+        let notes = found(&self.config, workspace, text, material, &state.speller);
+        let waker = self.win.waker();
+        state.speller.flush(move || waker.wake(Wake::Spelling));
+        notes.into_iter().map(convert).collect()
+    }
+
+    /// Risposte arrivate dai dizionari: si rifà l'analisi.
+    pub(super) fn prompt_spell_arrived(&mut self) {
+        if self.prompt.spelling.speller.take_news() {
+            self.prompt_analyze_now();
+        }
+    }
+
     /// «Ignora» su una parola sconosciuta: la si ignora solo in questo workspace e si salva
     /// `layout.json`.
     pub(super) fn prompt_spell_ignore(&mut self, word: &str) {
@@ -102,6 +144,12 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::prompt::spell::fake::Words;
+
+    fn notes(config: &Config, workspace: &WorkspaceSettings, text: &str) -> Vec<PromptNote> {
+        let words = Words::new(&["carrello", "carrelli"], &["basket"]);
+        found(config, workspace, text, &[], &words).into_iter().map(convert).collect()
+    }
 
     fn titles(notes: &[PromptNote]) -> Vec<(String, Option<String>, Option<String>)> {
         notes
