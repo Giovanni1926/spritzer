@@ -44,6 +44,7 @@
 use crate::boundary::cli::mcp;
 use crate::boundary::cli::statusline::{backup, claude_settings_path, exe_command, read_settings, write_settings, LinkState};
 use crate::entity::integrations::{self, HOOK_EVENTS, QUESTION_TOOLS};
+use crate::entity::prompt::glossary::is_clear_command;
 use crate::entity::prompt_glossary::{Glossary, context_text, match_prompt};
 use crate::entity::term::commands::{CommandSummary, format_context};
 use crate::entity::term::prompt::Signal;
@@ -103,7 +104,11 @@ pub fn signal(event: &str, v: &Value) -> Option<Signal> {
         }
         "PreToolUse" if asks => Some(Signal::Blocked),
         "PostToolUse" | "PostToolUseFailure" if asks => Some(Signal::Working),
-        "UserPromptSubmit" => Some(Signal::Working),
+        "UserPromptSubmit" => Some(if v["prompt"].as_str().is_some_and(is_clear_command) {
+            Signal::Clear
+        } else {
+            Signal::Working
+        }),
         "Stop" => Some(Signal::Done),
         "SessionEnd" => Some(Signal::Clear),
         _ => None,
@@ -353,15 +358,17 @@ pub fn context_from_glossary(text: &str, prompt: &str) -> Option<String> {
     context_text(&matches)
 }
 
-/// Contesto per un evento `UserPromptSubmit` leggendo l'indice in `dir`. File assente,
-/// illeggibile o comando `/clear`: nessun contesto.
+/// Contesto per un evento `UserPromptSubmit` leggendo l'indice in `dir`. File assente o
+/// illeggibile: nessun contesto. Il comando `/clear` svuota l'indice della sessione anche dal
+/// file dell'hook e non restituisce contesto.
 pub fn prompt_context_in(dir: &Path, v: &Value) -> Option<String> {
     let prompt = v["prompt"].as_str()?;
-    if prompt.trim().eq_ignore_ascii_case("/clear") {
-        return None;
-    }
     let session = v["session_id"].as_str()?.trim();
     if session.is_empty() {
+        return None;
+    }
+    if is_clear_command(prompt) {
+        let _ = sync_glossary_file(dir, session, None);
         return None;
     }
     let path = glossary_file(dir, session);
@@ -1476,6 +1483,10 @@ mod tests {
         assert_eq!(sig(r#"{"hook_event_name":"PreToolUse","tool_name":"Bash"}"#), None);
         assert_eq!(sig(r#"{"hook_event_name":"PostToolUse","tool_name":"ExitPlanMode"}"#), Some(Signal::Working));
         assert_eq!(sig(r#"{"hook_event_name":"UserPromptSubmit","prompt":"ciao"}"#), Some(Signal::Working));
+        assert_eq!(
+            sig(r#"{"hook_event_name":"UserPromptSubmit","prompt":" /clear "}"#),
+            Some(Signal::Clear)
+        );
         assert_eq!(sig(r#"{"hook_event_name":"Stop"}"#), Some(Signal::Done));
         assert_eq!(sig(r#"{"hook_event_name":"SessionEnd","reason":"exit"}"#), Some(Signal::Clear));
         assert_eq!(sig(r#"{"hook_event_name":"SubagentStop"}"#), None);
@@ -1741,15 +1752,19 @@ mod tests {
         assert!(ctx.contains("pannello del consumo"));
         assert!(ctx.contains("src/boundary/system/usage.rs"));
 
-        // `/clear` scritto direttamente come prompt non restituisce contesto.
+        // `/clear` scritto direttamente come prompt non restituisce contesto e svuota il file
+        // della sessione.
         let clear_prompt = json!({
             "hook_event_name": "UserPromptSubmit",
             "session_id": "sess-1",
             "prompt": " /clear "
         });
         assert_eq!(prompt_context_in(&d, &clear_prompt), None);
+        assert!(!glossary_file(&d, "sess-1").exists());
+        assert_eq!(prompt_context_in(&d, &submit), None);
 
-        // SessionEnd rimuove il file della sessione.
+        // Il file riscritto viene rimosso anche alla fine della sessione.
+        sync_glossary_file(&d, "sess-1", Some(body)).unwrap();
         clear_glossary_in(&d, &json!({ "hook_event_name": "SessionEnd", "session_id": "sess-1" }));
         assert!(!glossary_file(&d, "sess-1").exists());
         assert_eq!(prompt_context_in(&d, &submit), None);

@@ -65,7 +65,8 @@ della registrazione non lo vedono. La riga di contesto arriva anche senza il ser
   nell'indice della sessione (anche con articoli diversi o al plurale), Claude Code riceve anche
   il termine con la sua destinazione (file, simbolo, etichetta o tabella) in `additionalContext`; i
   termini solo probabili non vengono aggiunti. L'indice è per sessione, in
-  `%LOCALAPPDATA%\spritzer\glossary\<id-sessione>.json`, e si svuota con `/clear`, alla fine della
+  `%LOCALAPPDATA%\spritzer\glossary\<id-sessione>.json`, e si svuota con `/clear` (anche scritto
+  nel pane: l'hook cancella il file e la finestra dimentica i termini probabili), alla fine della
   sessione o chiudendo il pane o Spritzer. Se ci sono anche controlli della finestra o comandi dei
   terminali, i testi si aggiungono insieme in `additionalContext`.
 - Senza controlli per la sessione (nessun file, file di un'altra sessione o file non regolare)
