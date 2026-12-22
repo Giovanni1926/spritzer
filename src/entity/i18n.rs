@@ -2236,6 +2236,13 @@ static EN: &[(&str, &str)] = &[
         "Regola «{}» spenta in questo workspace: si riaccende dalle sue impostazioni",
         "Rule “{}” turned off in this workspace: turn it back on in its settings",
     ),
+    // Dalla descrizione a parole ai file (#147).
+    ("etichetta", "label"),
+    ("traduzione", "translation"),
+    ("documentazione", "documentation"),
+    ("storico", "history"),
+    ("«{}» si trova in {} punti ({})", "“{}” is in {} places ({})"),
+    ("«{}» potrebbe riferirsi a {} ({})", "“{}” might refer to {} ({})"),
 ];
 
 #[cfg(test)]

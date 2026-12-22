@@ -987,10 +987,6 @@ fn documentation(prompt: &str, ws: &dyn Workspace, paths: &[String], table_paths
         if prompt_words.contains(&stem) {
             score += 4;
         }
-        let low_path = doc.path.to_lowercase();
-        if low_path.starts_with("docs/kb/") || low_path == "docs/architettura.md" || low_path.ends_with("/architettura.md") {
-            score += 1;
-        }
         let mut matched_heads = 0u32;
         for (_, h) in &doc.headings {
             if heading_matches(&content_words(h), &prompt_words) {
@@ -999,10 +995,19 @@ fn documentation(prompt: &str, ws: &dyn Workspace, paths: &[String], table_paths
         }
         score += matched_heads * 2;
         if score > 0 {
+            let low_path = doc.path.to_lowercase();
+            if low_path.starts_with("docs/kb/") || low_path == "docs/architettura.md" || low_path.ends_with("/architettura.md") {
+                score += 1;
+            }
             matched.push((score, di, doc));
         }
     }
     matched.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    if let Some(&(best, _, _)) = matched.first() {
+        if best >= 5 {
+            matched.retain(|&(s, _, _)| s * 2 >= best);
+        }
+    }
     matched.truncate(3);
 
     // Per ogni documento, i suoi titoli (prima quelli accostati al prompt) si cercano nel codice.
@@ -1042,7 +1047,7 @@ fn documentation(prompt: &str, ws: &dyn Workspace, paths: &[String], table_paths
                     let t = h.text.trim_start();
                     t.starts_with("//!") || t.starts_with("///")
                 };
-                let mut score = 60 + doc_score.min(6) + if matched_term { 8 } else { 0 } + if doc_comment { 4 } else { 0 };
+                let mut score = 60 + (doc_score * 2).min(16) + if matched_term { 8 } else { 0 } + if doc_comment { 4 } else { 0 };
                 if h.text.contains(&term) {
                     score += 2;
                 }
@@ -1348,14 +1353,10 @@ mod tests {
     #[test]
     fn documentation_titles_lead_to_code_files() {
         let ws = Mem::new(&[
-            (
-                "docs/kb/consumo.md",
-                "# Consumo degli agenti\n\n## Pannello consumo\n\n`Ctrl+B u`.\n\n## Barra del consumo\n\nBarra in basso.\n\n## Ripartizione del contesto\n\nCome `/context`.\n",
-            ),
-            (
-                "docs/ARCHITETTURA.md",
-                "# Architettura e scelte di Spritzer\n\n## I livelli\n",
-            ),
+            ("docs/kb/consumo.md", "# Consumo degli agenti\n\n## Pannello consumo\n\n`Ctrl+B u`.\n\n## Barra del consumo\n\nBarra in basso.\n\n## Ripartizione del contesto\n\nCome `/context`.\n"),
+            ("docs/kb/browser.md", "# Browser di debug\n\n## Pannello\n\nApre il browser.\n"),
+            ("docs/ARCHITETTURA.md", "# Architettura e scelte di Spritzer\n\n## I livelli\n"),
+            ("src/boundary/ui/browser_panel.rs", "//! Pannello del browser.\nfn draw() {}\n"),
             ("src/boundary/ui/usage_panel.rs", "//! Pannello consumo completo (Claude Code, Codex).\nfn draw() {}\n"),
             ("src/boundary/system/usage.rs", "//! Barra del consumo agenti per il pane.\n//!\n//! ## Ripartizione del contesto (stima)\nfn read() {}\n"),
             ("src/entity/i18n.rs", "static EN: &[(&str, &str)] = &[\n    (\"Pannello consumo agenti\", \"Agent usage panel\"),\n];\n"),

@@ -107,6 +107,8 @@ pub(super) struct PromptState {
     pub(super) instructions: super::prompt_instructions_glue::PromptInstructionsState,
     /// Destinazione scelta a mano, ricordata fra una finestra e l'altra (#184).
     pub(super) bar: DestinationState,
+    /// Risoluzione dalla descrizione a parole ai file probabili (#147).
+    pub(super) describe: super::prompt_describe_glue::DescribeState,
 }
 
 /// Esito di [`App::prompt_send_to`].
@@ -185,6 +187,7 @@ impl App {
             self.explorer.append_prompt_pasted(c, &text);
         }
         self.prompt.refs.forget_results();
+        self.prompt.describe.forget();
         self.prompt_analyze_now();
         self.prompt_sync_view_inner(true);
         self.relayout();
@@ -588,6 +591,7 @@ impl App {
             }
             // L'agente sta per cambiare i file: al prossimo prompt le righe si ricercano.
             self.prompt.refs.forget_results();
+            self.prompt.describe.forget();
         }
         self.prompt_sync_view_inner(true);
         self.invalidate();

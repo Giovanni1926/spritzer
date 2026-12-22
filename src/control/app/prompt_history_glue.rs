@@ -75,6 +75,7 @@ impl App {
             return false;
         }
         state.current = Some((cwd, Arc::new(data)));
+        self.prompt.describe.bump_history();
         true
     }
 

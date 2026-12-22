@@ -62,8 +62,17 @@
   rientri Python, è una procedura o funzione SQL, o mentre lo si sta ancora leggendo. La scheda
   del collegamento mostra lo stesso intervallo.
   Un nome incollato dentro una riga, o una frase breve incollata da sola, vale come scritto a mano;
-  il resto del materiale incollato non si risolve, ma aiuta a scegliere fra più candidati. I risultati probabili dalla descrizione a parole (etichette,
-  traduzioni, titoli della documentazione, storico) entrano nel «Dopo» solo con un click. Un percorso citato che non è nel workspace né su disco viene cercato
+  il resto del materiale incollato non si risolve, ma aiuta a scegliere fra più candidati. Quando
+  scrivi una descrizione a parole senza citare percorsi o nomi di codice (ad esempio una voce o un
+  pulsante dell'interfaccia, in italiano o in inglese, oppure un argomento come «il pannello del
+  consumo»), Spritzer cerca in sottofondo, senza rallentare la scrittura: le etichette citate nel
+  codice del workspace, le tabelle di traduzione se presenti (JSON di locale, `.po`, `.resx` o la
+  tabella di Spritzer; i workspace senza tabelle usano solo la ricerca letterale senza errori), i
+  titoli della documentazione del progetto (`docs/kb/`, `ARCHITETTURA.md` e gli altri file Markdown)
+  e le co-occorrenze fra parole e file nello storico dei prompt. I file trovati restano probabili:
+  compaiono come note cliccabili («Usa» se ce n'è uno solo, «Scegli» se i candidati sono più di
+  uno, con l'anteprima nella scheda sulla parola) ed entrano nel «Dopo» solo con un click, che la
+  sessione poi ricorda. Un percorso citato che non è nel workspace né su disco viene cercato
   negli ultimi 500 commit con rinomine o cancellazioni: la nota «File rinominato» dice il nome nuovo
   e il commit (con «Usa», se il file nuovo c'è), «File cancellato» il commit che l'ha tolto. Senza
   git o senza risultati resta la nota del nome più vicino («Forse …») o, per un percorso con cartella

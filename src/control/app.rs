@@ -46,6 +46,7 @@ mod links;
 mod pane_drag;
 mod prompt_attach_glue;
 mod prompt_cost_glue;
+mod prompt_describe_glue;
 mod prompt_draft_glue;
 mod prompt_file_glue;
 mod prompt_multi_glue;

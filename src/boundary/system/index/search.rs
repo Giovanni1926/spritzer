@@ -191,13 +191,13 @@ fn launch(waker: Waker, max_hits: usize, pool: Option<&Sender<Job>>, job: impl F
 
 /// File su disco da verificare.
 #[derive(Clone, Debug)]
-struct Cand {
-    rel: String,
-    lang: Lang,
+pub(super) struct Cand {
+    pub(super) rel: String,
+    pub(super) lang: Lang,
 }
 
 /// Risposta dell'indice per una richiesta.
-enum Pick {
+pub(super) enum Pick {
     /// Nessun filtro utile: tutti i file.
     All,
     /// Questi file della base.
@@ -208,9 +208,9 @@ type Reader = SpxReader<std::io::BufReader<std::fs::File>>;
 
 /// `plan::Lookup` sopra il lettore del `.spx`: il primo errore si ricorda e la ricerca ripiega
 /// sulla scansione diretta.
-struct SpxLookup<'a, R: Read + Seek> {
-    r: &'a mut SpxReader<R>,
-    err: Option<SpxError>,
+pub(super) struct SpxLookup<'a, R: Read + Seek> {
+    pub(super) r: &'a mut SpxReader<R>,
+    pub(super) err: Option<SpxError>,
 }
 
 impl<R: Read + Seek> Lookup for SpxLookup<'_, R> {
@@ -229,7 +229,7 @@ impl<R: Read + Seek> Lookup for SpxLookup<'_, R> {
 /// File da verificare e se la scelta è in *dumb mode*. Con un indice usabile chiede a `pick`;
 /// altrimenti (o se l'indice non risponde) tutti i file noti, o una scoperta propria se
 /// l'elenco pubblicato non è completo (o la cartella non è un workspace aperto).
-fn gather(
+pub(super) fn gather(
     root: &Path,
     pubd: Option<&Published>,
     cancel: &AtomicBool,
@@ -397,14 +397,14 @@ fn glob(pat: &str, s: &str) -> bool {
 // ---------------------------------------------------------------------------------------------
 
 /// Sottostringa obbligatoria per scartare un file senza dividerlo in righe.
-enum Pre {
+pub(super) enum Pre {
     Exact(String),
     /// ASCII già in minuscolo.
     Ascii(Vec<u8>),
 }
 
 impl Pre {
-    fn of(lit: &str, case_sensitive: bool) -> Option<Pre> {
+    pub(super) fn of(lit: &str, case_sensitive: bool) -> Option<Pre> {
         if lit.is_empty() {
             None
         } else if case_sensitive {
@@ -416,7 +416,7 @@ impl Pre {
         }
     }
 
-    fn found_in(&self, text: &str) -> bool {
+    pub(super) fn found_in(&self, text: &str) -> bool {
         match self {
             Pre::Exact(s) => text.contains(s.as_str()),
             Pre::Ascii(n) => contains_ascii_ci(text.as_bytes(), n),
@@ -565,7 +565,7 @@ fn clip(line: &str, s: usize, e: usize) -> (String, u32) {
 }
 
 /// Legge un file di testo nel buffer; `None` se troppo grande, binario o illeggibile.
-fn read_text<'a>(path: &Path, buf: &'a mut Vec<u8>) -> Option<Cow<'a, str>> {
+pub(super) fn read_text<'a>(path: &Path, buf: &'a mut Vec<u8>) -> Option<Cow<'a, str>> {
     buf.clear();
     let f = std::fs::File::open(path).ok()?;
     if f.metadata().ok()?.len() > MAX_FILE_BYTES {
@@ -578,7 +578,7 @@ fn read_text<'a>(path: &Path, buf: &'a mut Vec<u8>) -> Option<Cow<'a, str>> {
     Some(String::from_utf8_lossy(buf))
 }
 
-fn workers() -> usize {
+pub(super) fn workers() -> usize {
     std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8)
 }
 

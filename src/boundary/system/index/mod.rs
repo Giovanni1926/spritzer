@@ -28,10 +28,13 @@
 //! `builder.rs` 2b; `overlay.rs` 2c.
 
 mod builder;
+mod describe;
 mod discover;
 mod overlay;
 mod search;
 mod store;
+
+pub use describe::{DescribeHandle, DescribeRequest};
 
 use crate::boundary::platform::os::set_low_priority;
 use crate::boundary::system::fswatch::Changes;
@@ -529,6 +532,12 @@ impl IndexRegistry {
     pub fn symbols(&self, req: SymbolRequest) -> SearchHandle {
         let slot = self.slot(&req.root).cloned();
         search::start_symbols(req, slot, self.waker.clone(), self.pool.as_ref())
+    }
+
+    /// Avvia la ricerca descrittiva dalla descrizione a parole ai file probabili (#147).
+    pub fn describe(&self, req: DescribeRequest) -> DescribeHandle {
+        let slot = self.slot(&req.root).cloned();
+        describe::start(req, slot, self.waker.clone(), self.pool.as_ref())
     }
 
     /// Uscita dall'app: annulla tutto senza aspettare i thread.
