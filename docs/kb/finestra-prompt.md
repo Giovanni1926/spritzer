@@ -603,6 +603,9 @@ del workspace senza fermare la scrittura:
   `paste`, `forward_notes` e `forward_errors` in `keys.rs`, `drop_on_pane` in `drop_glue.rs` e
   `on_browser_wake` in `app.rs`); un uso è considerato di test se sta in un file di test per
   percorso (`tests/`, nomi `*_test.*` o `*.spec.*`) oppure dopo la riga `#[cfg(test)]` del file;
+- un parametro o una variabile locale con lo stesso nome del simbolo non conta come uso (un parametro
+  `subtotal` non è una chiamata a `subtotal`), e nemmeno la chiave di un oggetto; contano le chiamate,
+  gli import e la funzione passata come valore. Nel dubbio l'uso resta nell'elenco;
 - se nessun test usa il simbolo, la nota lo dice («nessun test usa …»).
 
 La dimensione del compito (file, aree dell'app, richieste attese) viene stimata dallo storico dei
