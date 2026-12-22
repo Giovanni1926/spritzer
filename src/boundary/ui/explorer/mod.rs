@@ -3913,11 +3913,16 @@ impl Explorer {
     }
 
     /// Termini da completare nel «Prima» della finestra `c`. Con un elenco diverso la lista
-    /// aperta si chiude: le voci potrebbero essere di un'altra sessione.
+    /// aperta si ricalcola subito (le voci potrebbero essere di un'altra sessione, o essere
+    /// arrivate mentre si scriveva il prefisso).
     pub fn set_prompt_terms(&mut self, c: crate::entity::console::Console, terms: Vec<(String, String)>) {
         let changed = self.with_console_mut(c, |e| e.prompt.as_deref_mut().is_some_and(|p| p.set_terms(terms)));
         if changed == Some(true) {
-            self.close_completion();
+            if self.editor.as_ref().is_some_and(|e| e.prompt.is_some()) {
+                self.refresh_completion();
+            } else {
+                self.close_completion();
+            }
         }
     }
 
@@ -4598,6 +4603,44 @@ mod tests {
         assert!(ex.set_prompt_text(c, "blocco", true));
         let p = ex.editor.as_ref().unwrap().prompt.as_ref().unwrap();
         assert_eq!(p.pasted(), &[0..6]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prompt_terms_open_completion_in_prima_and_refresh_when_they_change() {
+        use crate::entity::console::ConsoleKind;
+        let dir = std::env::temp_dir().join(format!("spritzer-expl-termini-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.visible = true;
+        ex.open_console(ConsoleKind::Prompt);
+        let c = ex.find_console_kind(ConsoleKind::Prompt).expect("console del prompt");
+        ex.focus = true;
+        let terms = vec![("pannello del consumo".to_string(), "src/usage.rs".to_string())];
+
+        // Senza termini, scrivere il prefisso non apre niente.
+        for ch in "pann".chars() {
+            assert!(ex.char_unit(ch as u16));
+        }
+        assert!(ex.complete.is_none());
+
+        // I termini arrivano mentre il prefisso è già nel «Prima»: la lista compare subito.
+        ex.set_prompt_terms(c, terms.clone());
+        assert_eq!(ex.editor.as_ref().unwrap().prompt.as_ref().unwrap().terms(), terms.as_slice());
+        assert!(ex.complete.is_some(), "completamento dei termini nel «Prima»");
+
+        // Sessione svuotata (`/clear`): la lista si chiude e non si riapre col vecchio elenco.
+        ex.set_prompt_terms(c, Vec::new());
+        assert!(ex.complete.is_none());
+
+        // Con i termini già presenti, la lista si apre digitando le prime tre lettere.
+        assert!(ex.set_prompt_text(c, "", false));
+        ex.set_prompt_terms(c, terms);
+        for ch in "pan".chars() {
+            assert!(ex.char_unit(ch as u16));
+        }
+        assert!(ex.complete.is_some(), "completamento dopo tre lettere");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

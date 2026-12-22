@@ -237,15 +237,16 @@ fn is_article(word: &str) -> bool {
 
 fn push_normalized_word(parts: &mut Vec<String>, current: &mut String) {
     let word = std::mem::take(current);
-    if !word.is_empty() && !is_article(&word) {
+    if !word.is_empty() && !is_article(&word) && !is_connector(&word) {
         parts.push(stem_word(&word));
     }
 }
 
-/// Normalizza un termine: minuscole, senza articoli, con singolare e plurale uniti.
+/// Normalizza un termine: minuscole, senza articoli né preposizioni, con singolare e plurale
+/// uniti.
 ///
-/// Esempio: `"Il pannello del consumo"` e `"i pannelli del consumo"` danno entrambi
-/// `"pannell del consum"`.
+/// Esempio: `"Il pannello del consumo"`, `"i pannelli del consumo"` e `"i pannelli dei consumi"`
+/// danno tutti `"pannell consum"`.
 pub fn normalize(term: &str) -> String {
     let lower = term.to_lowercase();
     let mut parts = Vec::new();
@@ -895,8 +896,10 @@ mod tests {
 
     #[test]
     fn normalizes_case_articles_and_plurals() {
-        assert_eq!(normalize("Il Pannello del Consumo"), "pannell del consum");
-        assert_eq!(normalize("i pannelli del consumo"), "pannell del consum");
+        assert_eq!(normalize("Il Pannello del Consumo"), "pannell consum");
+        assert_eq!(normalize("i pannelli del consumo"), "pannell consum");
+        assert_eq!(normalize("i pannelli dei consumi"), "pannell consum");
+        assert_eq!(normalize("la griglia di dati"), "grigli dat");
         assert_eq!(normalize("la griglia"), "grigli");
         assert_eq!(normalize("le griglie"), "grigli");
         assert_eq!(normalize("l'errore"), "error");

@@ -98,12 +98,14 @@
   e, per i termini confermati, viene scritto per l'hook di Claude Code (vedi [agenti.md](agenti.md))
   così vale anche nei prompt scritti direttamente nel pane; i termini probabili non entrano nel
   file dell'hook. La scelta fatta in «Scegli» (o con «Usa») non si richiede più in quella
-  sessione. Un
+  sessione, anche se il termine viene riscritto con altri articoli o preposizioni, al plurale o
+  con maiuscole diverse, e vale anche per un termine di una parola sola. Un
   termine a parole si insegna scrivendolo con la destinazione fra parentesi («il pannello del
   consumo (`src/boundary/system/usage.rs`)») e inviando: dai prompt successivi porta lì nel «Dopo»
   senza domande, anche con altri articoli. Scrivendo le prime tre lettere di un termine noto nel
   «Prima» compare l'elenco di completamento (`Tab` accetta, `Invio` solo dopo aver scelto con le
-  frecce, `Esc` chiude). Se il termine portava a un file che non c'è più, o ora porta altrove, lo
+  frecce, `Esc` chiude); l'elenco si aggiorna anche se il termine arriva nell'indice mentre il
+  prefisso è già scritto. Se il termine portava a un file che non c'è più, o ora porta altrove, lo
   dice la nota «Porta altrove» e la vecchia destinazione non si riusa. `/clear` (nel pane o inviato
   dalla finestra), la fine della sessione e la chiusura dell'agente svuotano l'indice; i valori dei
   segreti noti non vi entrano. Le descrizioni a parole di un termine nuovo non propongono da sole
