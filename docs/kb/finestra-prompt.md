@@ -37,7 +37,12 @@
   il resto del materiale incollato non si risolve, ma aiuta a scegliere fra più candidati. I risultati probabili dalla descrizione a parole (etichette,
   traduzioni, titoli della documentazione, storico) entrano nel «Dopo» solo con un click. Le tabelle
   SQL citate portano colonne, percorso tra chiavi esterne, dialetto e permesso della connessione;
-  tabelle o percorsi scomparsi danno una nota, con il nome nuovo e il commit quando git lo sa.
+  le tabelle scomparse danno una nota. Un percorso citato che non è nel workspace né su disco viene cercato
+  negli ultimi 500 commit con rinomine o cancellazioni: la nota «File rinominato» dice il nome nuovo
+  e il commit (con «Usa», se il file nuovo c'è), «File cancellato» il commit che l'ha tolto. Senza
+  git o senza risultati resta la nota del nome più vicino («Forse …») o, per un percorso con cartella
+  ed estensione, «File non trovato». Il percorso va citato intero: un nome senza cartella si trova
+  nella cronologia solo se stava nella cartella del workspace.
 - L'indice momentaneo dei termini ricorda per sessione dove portano i termini già risolti, li
   completa nel «Prima» e segnala lo stesso termine che ora punta altrove.
 - I file citati con modifiche non salvate danno una nota con «Salva e invia». I segreti noti

@@ -2,8 +2,8 @@
 //! tabelle) e i deittici («questo file», «l'errore», «ieri») diventano riferimenti in coda al
 //! «Dopo»; con più candidati nasce la nota «Scegli», con un refuso «Forse …».
 //!
-//! I file si cercano nell'elenco dell'indice; le definizioni e i commit di ieri arrivano da
-//! thread e svegliano con `Wake::Search`: finché non ci sono, il «Dopo» esce senza.
+//! I file si cercano nell'elenco dell'indice; le definizioni, i commit di ieri e la cronologia delle
+//! rinomine (#166) arrivano da thread: finché non ci sono, il «Dopo» esce senza.
 
 use super::{App, MenuCtx};
 use crate::boundary::platform::os;
@@ -14,7 +14,7 @@ use crate::boundary::ui::explorer::{NoteSeverity, PromptNote};
 use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::control::input::Wake;
 use crate::entity::i18n::{fill, tr};
-use crate::entity::prompt::emit;
+use crate::entity::prompt::{Fate, HistoryEntry, emit, fate_of};
 use crate::entity::prompt::resolve::{
     self, Candidate, Commit, DeicticContext, DeicticKind, MentionKind, Note, PaneError, Reference, Resolution,
 };
@@ -27,6 +27,10 @@ use std::sync::{Arc, Mutex};
 const MAX_SYMBOLS: usize = 20;
 /// Definizioni lette per simbolo: con di più la scelta non sarebbe leggibile.
 const MAX_CANDIDATES: usize = 20;
+/// Commit con rinomine o cancellazioni letti per un percorso che non esiste più.
+const HISTORY_COMMITS: usize = 500;
+/// Rinomine successive seguite al massimo.
+const MAX_RENAME_STEPS: usize = 5;
 
 enum Symbol {
     Searching(SymbolQuery, SearchHandle, Vec<Candidate>),
@@ -35,6 +39,15 @@ enum Symbol {
 }
 
 type Commits = Arc<Mutex<Option<Vec<Commit>>>>;
+
+/// Cronologia delle rinomine e cancellazioni, dalla più recente.
+struct History {
+    /// Cartella del workspace rispetto alla radice del repository (`src/`), o vuota.
+    prefix: String,
+    entries: Vec<HistoryEntry>,
+}
+
+type SharedHistory = Arc<Mutex<Option<Arc<History>>>>;
 
 /// Ricerche e scelte della finestra per il workspace `root`.
 #[derive(Default)]
@@ -47,6 +60,10 @@ pub(super) struct RefsState {
     yesterday: Option<(String, Commits)>,
     /// I commit di ieri letti dal thread sono già nel «Dopo».
     yesterday_shown: bool,
+    /// Cronologia git, letta una volta sola al primo percorso citato che non esiste.
+    history: Option<SharedHistory>,
+    /// La cronologia letta dal thread è già nel «Dopo».
+    history_shown: bool,
     /// Bersaglio scelto dall'utente per una menzione.
     chosen: HashMap<String, Candidate>,
 }
@@ -57,6 +74,16 @@ impl RefsState {
         self.symbols.clear();
         self.yesterday = None;
         self.yesterday_shown = false;
+        self.history = None;
+        self.history_shown = false;
+    }
+
+    /// `true` una volta sola quando la cronologia delle rinomine è arrivata.
+    pub(super) fn take_history_news(&mut self) -> bool {
+        let ready = self.history.as_ref().is_some_and(|h| h.lock().unwrap_or_else(|e| e.into_inner()).is_some());
+        let news = ready && !self.history_shown;
+        self.history_shown |= ready;
+        news
     }
 
     /// `true` una volta sola quando i commit di ieri sono arrivati.
@@ -73,6 +100,8 @@ impl RefsState {
 pub(super) enum RefAction {
     Choose(String, Vec<Candidate>),
     Use(String, Candidate),
+    /// Nota senza pulsante (file cancellato o non trovato).
+    Nothing,
 }
 
 /// Riferimenti trovati in un testo.
@@ -117,7 +146,24 @@ impl App {
                 Resolution { references: vec![c.reference()], notes: Vec::new() }
             } else {
                 match m.kind {
-                    MentionKind::Path => resolve::resolve_file(m, files, &evidence),
+                    MentionKind::Path => {
+                        let r = resolve::resolve_file(m, files, &evidence);
+                        if !may_be_gone(Path::new(&root), &m.text, files, &r) {
+                            r
+                        } else {
+                            // Finché git non ha risposto non si propone niente.
+                            let Some(history) = self.prompt_history(&root) else { continue };
+                            let range = m.start..m.end;
+                            if let Some(n) = gone_note(&history, Path::new(&root), &m.text, range.clone(), files) {
+                                out.notes.push(n);
+                                continue;
+                            }
+                            if r.notes.is_empty() && reportable(&m.text) {
+                                out.notes.push(not_found_note(&m.text, range));
+                            }
+                            r
+                        }
+                    }
                     MentionKind::Symbol => match self.prompt_symbol(&root, &m.text) {
                         Some((exact, near)) => resolve::resolve_candidates(m, &exact, &near, &evidence),
                         None => continue,
@@ -229,6 +275,23 @@ impl App {
         Vec::new()
     }
 
+    /// Cronologia delle rinomine; `None` finché git non ha risposto (la lettura parte qui).
+    fn prompt_history(&mut self, root: &str) -> Option<Arc<History>> {
+        if let Some(slot) = &self.prompt.refs.history {
+            return slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        }
+        let slot = SharedHistory::default();
+        self.prompt.refs.history = Some(slot.clone());
+        self.prompt.refs.history_shown = false;
+        let (dir, waker) = (PathBuf::from(root), self.win.waker());
+        let _ = std::thread::Builder::new().name("prompt-rinomine".into()).spawn(move || {
+            let found = read_history(&dir);
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(found));
+            waker.wake(Wake::Usage);
+        });
+        None
+    }
+
     /// Ultimo comando fallito nel pane di destinazione e negli altri pane della stessa cartella.
     fn prompt_errors(&self) -> (Option<PaneError>, Vec<PaneError>) {
         let Some(dest) = self.prompt.destination else { return Default::default() };
@@ -280,6 +343,7 @@ impl App {
     pub(super) fn prompt_ref_action(&mut self, action: RefAction, x: f32, y: f32) {
         match action {
             RefAction::Use(mention, c) => self.prompt_choose_reference(mention, c),
+            RefAction::Nothing => {}
             RefAction::Choose(mention, candidates) => {
                 let items = candidates.iter().enumerate().map(|(i, c)| MenuItem::new(i as u32 + 1, &c.label())).collect();
                 self.open_menu(Menu { items }, MenuCtx::PromptRef(mention, candidates), x, y);
@@ -322,6 +386,94 @@ fn note(n: Note, range: Range<usize>) -> (PromptNote, RefAction) {
     }
 }
 
+/// Legge la cronologia (nel thread di git). Senza git o fuori da un repository è vuota.
+fn read_history(dir: &Path) -> History {
+    History {
+        entries: git::renames(dir, HISTORY_COMMITS).unwrap_or_default(),
+        prefix: git::prefix(dir).unwrap_or_default(),
+    }
+}
+
+/// Percorso relativo citato che non è né nell'indice né su disco. Con l'indice non ancora pronto
+/// (elenco vuoto) non si può dire.
+fn may_be_gone(root: &Path, path: &str, files: &[String], found: &Resolution) -> bool {
+    !files.is_empty()
+        && found.references.is_empty()
+        && !matches!(found.notes.first(), Some(Note::Choose { .. }))
+        && !path.starts_with('/')
+        && !path.starts_with("..")
+        && !path.contains(':')
+        && !root.join(path).exists()
+}
+
+/// La nota «File non trovato» vale per un percorso con cartella ed estensione: un nome solo
+/// (`Node.js`) o una rotta (`api/utenti`) spesso non sono file.
+fn reportable(path: &str) -> bool {
+    path.contains('/') && Path::new(path).extension().is_some()
+}
+
+/// Nota con il nome nuovo e il commit, o con il commit che ha cancellato il file; `None` se la
+/// cronologia non conosce il percorso. «Usa» c'è solo se il nome nuovo esiste.
+fn gone_note(
+    history: &History,
+    root: &Path,
+    path: &str,
+    range: Range<usize>,
+    files: &[String],
+) -> Option<(PromptNote, RefAction)> {
+    let relative_to_workspace = |p: &str| p.strip_prefix(history.prefix.as_str()).map(str::to_string);
+    let exists = |p: &str| files.iter().any(|f| f == p) || root.join(p).exists();
+    let entries = &history.entries;
+    // Si cita rispetto al workspace, o dalla radice del repository.
+    let (mut at, mut fate) = [format!("{}{path}", history.prefix), path.to_string()].iter().find_map(|want| {
+        entries.iter().enumerate().find_map(|(i, e)| fate_of(want, std::slice::from_ref(e)).map(|f| (i, f)))
+    })?;
+    // Il nome nuovo può essere stato rinominato o cancellato dopo: solo voci più recenti.
+    for _ in 0..MAX_RENAME_STEPS {
+        let Fate::Renamed { to, .. } = &fate else { break };
+        if relative_to_workspace(to).is_some_and(|p| exists(&p)) {
+            break;
+        }
+        let next = entries[..at]
+            .iter()
+            .enumerate()
+            .find_map(|(i, e)| fate_of(to, std::slice::from_ref(e)).map(|f| (i, f)));
+        let Some(next) = next else { break };
+        (at, fate) = next;
+    }
+    let (title, target) = match &mut fate {
+        Fate::Renamed { to, .. } => {
+            let target = relative_to_workspace(to);
+            if let Some(t) = &target {
+                *to = t.clone();
+            }
+            (tr("File rinominato"), target.filter(|p| exists(p)))
+        }
+        Fate::Deleted { .. } => (tr("File cancellato"), None),
+    };
+    let action = target.is_some().then(|| tr("Usa").to_string());
+    let note = PromptNote {
+        range,
+        title: title.to_string(),
+        message: fate.note(path),
+        severity: NoteSeverity::Suggestion,
+        action,
+    };
+    let action = target.map_or(RefAction::Nothing, |p| RefAction::Use(path.to_string(), Candidate::file(p)));
+    Some((note, action))
+}
+
+fn not_found_note(path: &str, range: Range<usize>) -> (PromptNote, RefAction) {
+    let note = PromptNote {
+        range,
+        title: tr("File non trovato").to_string(),
+        message: fill("«{}» non esiste nel workspace", &[path]),
+        severity: NoteSeverity::Suggestion,
+        action: None,
+    };
+    (note, RefAction::Nothing)
+}
+
 /// Percorso relativo alla radice con `/`; `None` se il file è fuori dal workspace.
 fn relative(root: &Path, file: &Path) -> Option<String> {
     let norm = |p: &Path| p.to_string_lossy().replace('\\', "/");
@@ -352,6 +504,108 @@ mod tests {
         assert_eq!(relative(root, Path::new("c:/dev/proj/src/a.rs")).as_deref(), Some("src/a.rs"));
         assert_eq!(relative(root, Path::new(r"C:\Dev\Project2\a.rs")), None);
         assert_eq!(relative(root, Path::new("C:")), None);
+    }
+
+    fn entry(from: &str, to: Option<&str>, commit: &str) -> HistoryEntry {
+        HistoryEntry { from: from.into(), to: to.map(str::to_string), commit: commit.into() }
+    }
+
+    fn noted(history: &History, path: &str, files: &[&str]) -> Option<(PromptNote, RefAction)> {
+        let files: Vec<String> = files.iter().map(|f| f.to_string()).collect();
+        gone_note(history, Path::new("cartella-che-non-esiste"), path, 0..path.len(), &files)
+    }
+
+    #[test]
+    fn renamed_path_offers_the_new_name() {
+        let history = History { prefix: String::new(), entries: vec![entry("src/vecchio.rs", Some("src/nuovo.rs"), "abc1234")] };
+        let (note, action) = noted(&history, "src/vecchio.rs", &["src/nuovo.rs"]).unwrap();
+        assert!(note.message.contains("src/nuovo.rs") && note.message.contains("abc1234"), "{}", note.message);
+        assert!(note.action.is_some());
+        assert!(matches!(action, RefAction::Use(m, c) if m == "src/vecchio.rs" && c.label().contains("src/nuovo.rs")));
+        assert!(noted(&history, "src/mai.rs", &["src/nuovo.rs"]).is_none());
+    }
+
+    #[test]
+    fn deleted_path_names_the_commit_without_button() {
+        let history = History { prefix: String::new(), entries: vec![entry("src/tolto.rs", None, "def5678")] };
+        let (note, action) = noted(&history, "src/tolto.rs", &["a.rs"]).unwrap();
+        assert!(note.message.contains("def5678"), "{}", note.message);
+        assert!(note.action.is_none() && matches!(action, RefAction::Nothing));
+    }
+
+    #[test]
+    fn later_renames_and_workspace_subfolder_are_followed() {
+        // Dalla più recente: b -> c viene dopo a -> b.
+        let history = History {
+            prefix: "app/".into(),
+            entries: vec![
+                entry("app/b.rs", Some("app/c.rs"), "2222222"),
+                entry("app/a.rs", Some("app/b.rs"), "1111111"),
+                entry("app/fuori.rs", Some("lib/fuori.rs"), "3333333"),
+            ],
+        };
+        let (note, action) = noted(&history, "a.rs", &["c.rs"]).unwrap();
+        assert!(note.message.contains("«c.rs»") || note.message.contains("“c.rs”"), "{}", note.message);
+        assert!(note.message.contains("2222222"), "{}", note.message);
+        assert!(matches!(action, RefAction::Use(..)));
+        // Spostato fuori dalla cartella del workspace: la nota c'è, il pulsante no.
+        let (note, action) = noted(&history, "fuori.rs", &["c.rs"]).unwrap();
+        assert!(note.message.contains("lib/fuori.rs"), "{}", note.message);
+        assert!(note.action.is_none() && matches!(action, RefAction::Nothing));
+    }
+
+    #[test]
+    fn only_missing_relative_paths_are_searched() {
+        let root = Path::new("cartella-che-non-esiste");
+        let files = vec!["a.rs".to_string()];
+        let none = Resolution::default();
+        assert!(may_be_gone(root, "src/vecchio.rs", &files, &none));
+        assert!(!may_be_gone(root, "src/vecchio.rs", &[], &none));
+        for path in ["/api/users.json", "../x.rs", "C:/x.rs", "https://a.it/x.js"] {
+            assert!(!may_be_gone(root, path, &files, &none), "{path}");
+        }
+        let found = Resolution { references: vec![Candidate::file("a.rs").reference()], notes: Vec::new() };
+        assert!(!may_be_gone(root, "a.rs", &files, &found));
+        assert!(reportable("src/vecchio.rs"));
+        assert!(!reportable("Node.js") && !reportable("api/utenti"));
+        assert!(matches!(not_found_note("src/x.rs", 0..8).1, RefAction::Nothing));
+    }
+
+    #[test]
+    fn history_of_a_real_repository_reaches_the_note() {
+        let base = std::env::temp_dir().join(format!("spritzer-prompt-rinomine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("src")).unwrap();
+        let run = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(["-c", "user.email=test@example.invalid", "-c", "user.name=test", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(&base)
+                .output()
+                .is_ok_and(|o| o.status.success())
+        };
+        if !run(&["init", "-q"]) {
+            eprintln!("git non disponibile: test saltato");
+            return;
+        }
+        std::fs::write(base.join("src/vecchio.rs"), "contenuto di prova\n".repeat(20)).unwrap();
+        assert!(run(&["add", "."]) && run(&["commit", "-q", "-m", "primo"]));
+        assert!(run(&["mv", "src/vecchio.rs", "src/nuovo.rs"]) && run(&["commit", "-q", "-m", "rinomina"]));
+        // Workspace aperto nella sottocartella `src`.
+        let history = read_history(&base.join("src"));
+        assert_eq!(history.prefix, "src/");
+        let files = vec!["nuovo.rs".to_string()];
+        let (note, action) = gone_note(&history, &base.join("src"), "vecchio.rs", 0..10, &files).unwrap();
+        assert!(note.message.contains("nuovo.rs"), "{}", note.message);
+        assert!(matches!(action, RefAction::Use(..)));
+        // Fuori da un repository la cronologia è vuota.
+        let plain = std::env::temp_dir().join(format!("spritzer-prompt-senza-git-{}", std::process::id()));
+        std::fs::create_dir_all(&plain).unwrap();
+        if git::repo(&plain).is_none() {
+            assert!(read_history(&plain).entries.is_empty());
+        }
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&plain);
     }
 
     #[test]

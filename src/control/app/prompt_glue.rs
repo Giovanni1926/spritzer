@@ -308,9 +308,9 @@ impl App {
         self.dock_invalidate();
     }
 
-    /// Dati arrivati dai thread (consumo, commit di ieri): il «Dopo» si rifà se può cambiare.
+    /// Dati arrivati dai thread (consumo, commit di ieri, rinomine): il «Dopo» si rifà se può cambiare.
     pub(super) fn prompt_refresh(&mut self) {
-        let waiting = self.prompt.refs.take_yesterday_news();
+        let waiting = self.prompt.refs.take_yesterday_news() | self.prompt.refs.take_history_news();
         if waiting || self.prompt_cost_label(self.prompt.tokens_after) != self.prompt.cost_label {
             self.prompt_analyze_now();
         }
