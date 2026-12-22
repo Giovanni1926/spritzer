@@ -48,7 +48,7 @@ mod search_hooks;
 mod symbol_link;
 mod unsaved;
 pub use symbol_link::SymbolClick;
-pub use prompt_view::{FileLink, FIXED_TRANSFORM, LintRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
+pub use prompt_view::{FileLink, FIXED_TRANSFORM, HeaderAction, LintRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 pub use prompt_view::FileTag as PromptFileTag;
 pub use prompt_destination::BarShown;
 pub use prompt_compare::{CompareAction, CompareColumn, CompareShown};
@@ -3932,6 +3932,17 @@ impl Explorer {
             }
         })
         .unwrap_or(false)
+    }
+
+    /// Esegue un'azione dell'intestazione del «Prima» (pulsante o menu «⋯»): gli effetti tornano
+    /// in [`PromptOut`] come per un click sulla vista.
+    pub fn prompt_header_action(&mut self, action: HeaderAction) {
+        let Some(c) = self.find_console_kind(crate::entity::console::ConsoleKind::Prompt) else { return };
+        let outs = self
+            .with_console_mut(c, |e| e.prompt.as_deref_mut().map(|p| p.header_action(action)))
+            .flatten()
+            .unwrap_or_default();
+        self.prompt_out.extend(outs);
     }
 
     /// File a vista nell'editor (non una console): «questo file» nel prompt.

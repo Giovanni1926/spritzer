@@ -2281,6 +2281,7 @@ static EN: &[(&str, &str)] = &[
     ("workspace cambiato: la libreria è stata ricaricata", "workspace changed: the library has been reloaded"),
     // Finestra del prompt: piano a micro-prompt con conferma (#187).
     ("Dividi in passi", "Split into steps"),
+    ("Altre azioni del prompt", "Other prompt actions"),
     ("Trasforma l'elenco numerato del «Dopo» in una sequenza di micro-prompt", "Turns the numbered list in “After” into a sequence of micro-prompts"),
     ("Il testo del passo è vuoto.", "The step text is empty."),
     ("Piano a passi ({})", "Step plan ({})"),

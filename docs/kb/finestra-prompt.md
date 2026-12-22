@@ -334,7 +334,8 @@
 ## Libreria e variabili
 
 - Il pulsante «Libreria», nell'intestazione del «Prima», apre al posto del «Dopo» un pannello con
-  i prompt salvati del workspace (se la finestra è troppo stretta il pulsante non compare). «Salva il
+  i prompt salvati del workspace (se la finestra è troppo stretta il pulsante passa nel menu «⋯»
+  dell'intestazione). «Salva il
   testo corrente» chiede un nome (un nome già usato, senza contare maiuscole e minuscole, è
   rifiutato). La ricerca guarda nome e testo; click su una riga, o `↑`/`↓` e `Invio`, inserisce
   il prompt nel «Prima», al cursore, senza cancellare niente (l'eventuale selezione resta) e con un
@@ -422,9 +423,11 @@
   destinazione (quella scelta resta segnata con un pallino), un agente non disponibile compare con
   il motivo (per esempio agente uscito o dialogo aperto) e non si può scegliere. «Chiudi» chiude il
   confronto e torna alla vista singola con la destinazione scelta.
-- «Dividi in passi», nell'intestazione del «Prima» accanto a «Libreria» (se c'è posto), trasforma
-  il «Dopo» con un elenco numerato (`1.`, `2.`, … oppure `1)`, `2)`, …) in una sequenza di
-  micro-prompt. Il testo prima e dopo l'elenco diventa il contesto comune e viene anteposto a ogni
+- «Dividi in passi», nell'intestazione del «Prima», trasforma il «Dopo» con un elenco numerato
+  (`1.`, `2.`, … oppure `1)`, `2)`, …) in una sequenza di micro-prompt. Ha la priorità su
+  «Statistiche» e «Libreria»; quando lo spazio non basta le azioni dell'intestazione passano nel
+  menu «⋯» (cedendo prima il peso in token), così resta sempre raggiungibile. Il testo prima e
+  dopo l'elenco diventa il contesto comune e viene anteposto a ogni
   passo; le voci con righe di continuazione restano un solo passo. Senza elenco numerato la barra
   di stato lo dice e non succede altro.
   Al posto del «Dopo» compare il pannello del piano: nell'anteprima si modifica il contesto comune e
