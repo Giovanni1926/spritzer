@@ -47,6 +47,7 @@ public static class Win32Shots
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] inputs, int size);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScan(char ch);
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr ctx);
@@ -192,6 +193,29 @@ public static class Win32Shots
             Guard(h);
             INPUT[] a = new INPUT[] { Kbd(0, c, KEYEVENTF_UNICODE), Kbd(0, c, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP) };
             SendInput(2, a, Marshal.SizeOf(typeof(INPUT)));
+            if (delayMs > 0) Thread.Sleep(delayMs);
+        }
+    }
+
+    /// Testo come tasti veri (codici virtuali della tastiera corrente, Maiusc compreso).
+    /// Serve dove l'editor consuma il tasto della lettera e poi aspetta il WM_CHAR: Type con
+    /// KEYEVENTF_UNICODE lì non funziona, perché il tasto VK_PACKET viene consumato.
+    public static void TypeKeys(IntPtr h, string text, int delayMs)
+    {
+        foreach (char c in text)
+        {
+            short scan = VkKeyScan(c);
+            if (scan == -1) continue;
+            ushort vk = (ushort)(scan & 0xFF);
+            bool shift = (scan & 0x100) != 0;
+            Guard(h);
+            List<INPUT> l = new List<INPUT>();
+            if (shift) l.Add(Kbd(0x10, 0, 0));
+            uint ext = Extended(vk) ? KEYEVENTF_EXTENDEDKEY : 0;
+            l.Add(Kbd(vk, 0, ext));
+            l.Add(Kbd(vk, 0, ext | KEYEVENTF_KEYUP));
+            if (shift) l.Add(Kbd(0x10, 0, KEYEVENTF_KEYUP));
+            SendInput((uint)l.Count, l.ToArray(), Marshal.SizeOf(typeof(INPUT)));
             if (delayMs > 0) Thread.Sleep(delayMs);
         }
     }
