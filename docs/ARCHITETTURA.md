@@ -4,7 +4,7 @@ Documento unico per struttura del progetto, architettura, scelte tecnologiche, p
 storico delle decisioni. Le feature da definire sono in [features/FEATURES.md](../features/FEATURES.md),
 quelle implementate in [features/IMPLEMENTED-FEATURES.md](../features/IMPLEMENTED-FEATURES.md); gli
 studi e gli approfondimenti vanno in `docs/studi/`.
-Ultimo aggiornamento: 2026-12-18
+Ultimo aggiornamento: 2026-12-22
 
 ## Struttura del progetto
 
@@ -205,15 +205,24 @@ modifica in linea, validazione, scelte e pulsanti) e `ui/conn_list` (elenco per 
 
 ## Regole di dipendenza
 
+Le regole concrete del progetto — cartelle, importazioni vietate, righe massime per file e
+budget di leggerezza — stanno in [`.spritzer/constraints.json`](../.spritzer/constraints.json),
+versionato nel repository e unico posto in cui si cambiano. In breve:
+
 1. `entity` non usa `control`, `boundary` né API di sistema.
 2. `control` e `boundary` (tranne `boundary/platform/`) non usano API di sistema (`windows::`,
    `std::os::windows`, `webview2_com`) né il modulo `win32`: passano dai moduli neutri
    riesportati da `boundary::platform`.
 3. Solo `boundary/platform/<sistema>/` conosce il sistema operativo.
 
-`scripts/check-layers.ps1` verifica le regole 1 e 2 (codice di uscita 1 se una è violata).
-Elenca anche, come avviso che non cambia il codice di uscita, i file `.rs` di `src/` oltre 1500
-righe (contate fino al blocco `#[cfg(test)]`): sono i candidati da dividere in moduli.
+`scripts/check-layers.ps1` legge `.spritzer/constraints.json` (non tiene più le regole dentro lo
+script) e verifica le regole 1 e 2 (codice di uscita 1 se una è violata). Elenca anche, come
+avviso che non cambia il codice di uscita, i file `.rs` di `src/` oltre il limite di righe del
+file (contate fino al blocco `#[cfg(test)]`): sono i candidati da dividere in moduli. Lo stesso
+file lo legge Spritzer (`boundary::system::constraints`, con le regole in
+`entity::prompt::constraints`) per avvisare, prima dell'invio di un prompt, quando la richiesta
+contraffà un vincolo del progetto; senza `.spritzer/constraints.json` restano i controlli
+generici.
 
 `boundary` e `control` comunicano nei due sensi, come prevede il modello ECB: l'adattatore della
 finestra consegna gli eventi a un `control::input::Handler` (l'`App`), e l'`App` usa i servizi

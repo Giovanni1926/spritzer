@@ -1,13 +1,12 @@
-//! Finestra del prompt: logica pura di analisi del testo e dei riferimenti.
+//! Analisi del prompt: moduli puri, senza UI né sistema.
 //!
 //! La segmentazione divide il testo in blocchi contigui con origine (scritto o incollato) e tipo
-//! (prosa, codice, log, stack trace, JSON, griglia, diff). L'editor della finestra registra gli
-//! intervalli incollati, così l'origine è certa; i blocchi incollati vengono classificati riga per
-//! riga. `session` tiene il modello comune dei fatti della sessione di destinazione (letture,
-//! modifiche, compattazioni, contesto, ora). Per i percorsi che non esistono più, [`history`]
-//! ricava dalla cronologia git il nome nuovo o il commit di cancellazione. Tutto qui è indipendente
-//! da piattaforma e interfaccia.
+//! (prosa, codice, log, stack trace, JSON, griglia, diff). `session` tiene il modello comune dei
+//! fatti della sessione di destinazione (letture, modifiche, compattazioni, contesto, ora).
+//! `history` ricava dalla cronologia git il nome nuovo o il commit di cancellazione di un
+//! percorso che non esiste più. Le regole dei vincoli del progetto stanno in [`constraints`].
 
+pub mod constraints;
 pub mod history;
 pub mod segment;
 pub mod session;
