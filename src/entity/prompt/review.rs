@@ -229,6 +229,15 @@ impl Family {
         }
     }
 
+    /// La famiglia è dell'ortografia: il menu della nota offre «Aggiungi al dizionario» per una
+    /// parola sconosciuta.
+    pub fn is_spelling(self) -> bool {
+        matches!(
+            self,
+            Family::ParolaSconosciuta | Family::DoppieMaiuscole | Family::SpazioPunteggiatura | Family::Apostrofo
+        )
+    }
+
     /// Ordine dentro il gruppo (prima i numeri più bassi), poi la posizione nel testo.
     pub fn rank(self, severity: Severity) -> usize {
         match self {
@@ -543,6 +552,14 @@ mod tests {
         for (family, severity, expected) in cases {
             assert_eq!(family.group(severity), expected, "{family:?}/{severity:?}");
         }
+    }
+
+    #[test]
+    fn spelling_families_are_recognized() {
+        assert!(Family::ParolaSconosciuta.is_spelling());
+        assert!(Family::Apostrofo.is_spelling());
+        assert!(!Family::VerbiVaghi.is_spelling());
+        assert!(!Family::FileNonSalvato.is_spelling());
     }
 
     #[test]

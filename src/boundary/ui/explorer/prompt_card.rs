@@ -285,7 +285,12 @@ fn compose(notes: &[PromptNote], ids: &[usize], mutable: &[usize], max_w: f32, m
                 c.push(CHOICE_H, row_w, Row::Choice { hit: CardHit::Choice(i, k), label, button: button.clone(), w, link });
             }
         }
-        if let Some(label) = &n.action {
+        // Le note ortografiche hanno forme proposte + «Ignora»; per le altre note con candidati
+        // il pulsante «Scegli»/«Usa» non si aggiunge (resta solo il pulsante dell'azione se non
+        // ci sono candidati).
+        if (is_spelling(n.family) || n.choices.is_empty())
+            && let Some(label) = &n.action
+        {
             let w = button_w(label);
             c.push(BTN_ROW_H, INDENT + w, Row::Button { hit: CardHit::Action(i), label: label.clone(), w });
         }
@@ -784,6 +789,28 @@ fn card_notes(a: &PromptAnalysis) -> Vec<PromptNote> {
 impl Explorer {
     fn prompt_view_mut(&mut self) -> Option<&mut PromptView> {
         self.editor.as_mut()?.prompt.as_deref_mut()
+    }
+
+    /// Copia della nota `i` dell'analisi mostrata (per azioni e «Ripristina»).
+    pub fn prompt_note(&mut self, i: usize) -> Option<PromptNote> {
+        self.prompt_view_mut()?.analysis.notes.get(i).cloned()
+    }
+
+    /// Copia delle note dell'analisi mostrata.
+    pub fn prompt_notes(&mut self) -> Vec<PromptNote> {
+        self.prompt_view_mut().map(|p| p.analysis.notes.clone()).unwrap_or_default()
+    }
+
+    /// Regola del lint di una nota mostrata, per il menu «⋯» della nota.
+    pub fn prompt_note_rule(&mut self, i: usize) -> Option<RuleId> {
+        let p = self.prompt_view_mut()?;
+        let note = p.analysis.notes.get(i)?;
+        lint_rule(&p.analysis, note)
+    }
+
+    /// Ci sono note ancora aperte (per abilitare «Inserisci i consigli come checklist»).
+    pub fn prompt_has_open_notes(&mut self) -> bool {
+        self.prompt_view_mut().is_some_and(|p| p.analysis.remaining_checks() > 0)
     }
 
     fn prompt_card(&self) -> Option<&Card> {

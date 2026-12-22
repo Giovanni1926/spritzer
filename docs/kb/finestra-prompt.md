@@ -58,7 +58,8 @@
   gruppo vuoto non si disegna. Le note chiuse sono righe da 32 DIP con simbolo, titolo ed estratto
   del testo, e il loro pulsante compare al passaggio del mouse; una sola nota alla volta è aperta,
   con il motivo su più righe, la correzione «prima → dopo», i candidati con nome del file, cartella
-  e «Usa», l'anteprima del codice del file collegato (#197) e i pulsanti. Dopo «Applica» o «Usa»
+  e «Usa», l'anteprima del codice del file collegato (#197), i pulsanti e il menu «⋯» della nota
+  («Spegni regola», «Aggiungi al dizionario»). Dopo «Applica» o «Usa»
   si apre la nota successiva, prima fra le cose da decidere e poi fra i consigli, senza spostare il
   cursore nel testo. Più consigli della stessa famiglia sono una riga sola con il numero
   («Verbo vago ×3») e aprirla passa dall'uno all'altro. Una nuova analisi non cambia la nota
@@ -195,9 +196,9 @@
   risposta. Senza fatti della sessione (nessuna destinazione riconosciuta) conta solo il testo;
   un agente il cui transcript non si trova, per esempio in SSH, risulta al primo prompt. Le note
   si aggiornano da sole quando arriva una risposta.
-- «Spegni regola», sulla scheda di una nota del lint (mouse o click sulla parola sottolineata),
-  spegne la regola nel workspace; si riaccende dalle impostazioni del workspace, voce «Note del
-  prompt». La scelta si salva in `layout.json`. «Operazione rischiosa senza vincoli» dà una sola nota per
+- «Spegni regola», nel menu «⋯» della nota aperta e sulla scheda di una nota del lint (mouse o
+  click sulla parola sottolineata), spegne la regola nel workspace; si riaccende dalle
+  impostazioni del workspace, voce «Note del prompt». La scelta si salva in `layout.json`. «Operazione rischiosa senza vincoli» dà una sola nota per
   operazione, con la gravità secondo quello che l'agente può fare. Per le scritture SQL (anche
   «cancella», «elimina», «aggiorna» su tabelle o righe) conta la connessione nominata, altrimenti
   quella con le tabelle citate, e fra più possibili la più rischiosa: alta se l'agente può scrivere
@@ -278,15 +279,23 @@
   nel «Prima»; `Ctrl+Z` annulla l'ultima applicazione. Le regole senza correzione non mostrano il
   pulsante. I candidati di «Scegli» hanno «Usa»; il click sul nome apre il file alla riga trovata,
   come nella scheda sulla parola.
-- Le note del lint si ignorano dalla nota aperta con «Ignora»: perdono il segno nel «Prima»,
-  escono dal conteggio e passano nel gruppo chiuso «Fatte e ignorate» con «Ripristina». Il ricordo
-  per workspace resta quello di `layout.json` per una nota equivalente (stessa regola e stesso
-  estratto segnalato, senza badare a maiuscole e spaziature) e si ritrova nei prompt successivi;
-  «Ripristina» lo dimentica anche nel workspace. «Inserisci i consigli come checklist», nel menu
-  «⋯» della barra delle azioni, aggiunge al «Prima» i soli punti non ignorati come elenco Markdown
-  `- [ ]` (in un solo passo di annulla) ed è spento quando non resta niente da inserire; a ogni
-  nuovo invio le note ignorate del prompt corrente tornano aperte, mentre il ricordo del workspace
-  resta. Anche «Ripristina predefiniti» delle impostazioni del prompt dimentica le note ignorate.
+- Ogni nota ha «Ignora» nella nota aperta (al posto della vecchia casella «fatto/ignorato»):
+  la nota ignorata perde il segno nel «Prima», esce dal conteggio e passa nel gruppo chiuso
+  «Fatte e ignorate» con «Ripristina». Per le note del lint il ricordo per workspace resta quello
+  di `layout.json` (`prompt_notes_ignored`, stesse chiavi: stessa regola e stesso estratto
+  segnalato, senza badare a maiuscole e spaziature) e si ritrova nei prompt successivi;
+  «Ripristina» lo dimentica anche nel workspace. Le altre note (per esempio un file non salvato o
+  un riferimento) si ignorano solo per il prompt corrente. Le note applicate («Applica», «Usa» o
+  una scelta fra candidati) hanno «Ripristina» in «Fatte e ignorate»: per una correzione nel testo
+  resta solo finché il testo scritto dalla correzione è identico (altrimenti sparisce), per una
+  scelta fra candidati riapre il menu dei candidati, per «Aggiungi la correzione» la toglie.
+  Nel menu «⋯» della nota aperta ci sono «Spegni regola» (per le note del lint) e «Aggiungi al
+  dizionario» (per una parola sconosciuta). «Inserisci i consigli come checklist», nel menu «⋯»
+  della barra delle azioni, aggiunge al «Prima» i soli punti ancora aperti (non ignorati né
+  applicati) come elenco Markdown `- [ ]` (in un solo passo di annulla) ed è spento quando non
+  resta niente da inserire; a ogni nuovo invio le note ignorate e applicate del prompt corrente
+  cadono, mentre il ricordo del workspace resta. Anche «Ripristina predefiniti» delle impostazioni
+  del prompt dimentica le note ignorate.
 - Nel «Prima» le parole sconosciute, le doppie maiuscole, lo spazio prima della punteggiatura e
   l'apostrofo errato (spaziato o al posto dell'accento) sono segnati con l'onda dell'ortografia
   (attivo di default; si spegne con `spell_check` o `prompt_spell_check` in `config.toml`). Nel
@@ -300,8 +309,7 @@
   il dizionario. La stessa parola ripetuta è una riga sola con il numero, e applicarne una forma
   corregge tutte le sue occorrenze. I dizionari sono compatti: una parola rara può essere
   segnalata. Codice in backtick e percorsi sono esenti; l'italiano o l'inglese segue la lingua
-  dell'interfaccia.
-- La nota «Sessione nuova», fra i consigli, compare quando i file a cui porta il prompt
+  dell'interfaccia.- La nota «Sessione nuova», fra i consigli, compare quando i file a cui porta il prompt
   (riferimenti risolti, candidati di «Scegli», percorsi citati nell'incollato) non toccano quelli
   letti o modificati dalla sessione di destinazione e il contesto supera 100.000 token
   (`prompt_new_session_tokens` in `config.toml`). Indica il comando dell'agente: `/clear` in Claude

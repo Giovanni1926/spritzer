@@ -1,12 +1,13 @@
-//! Lista di controllo delle note del lint nella finestra del prompt (#190).
+//! Note ignorate della finestra del prompt (#190, #208).
 //!
-//! Ogni nota del lint ha una casella «fatto/ignorato». Le note spuntate restano visibili (in
-//! grigio) ma escono dal conteggio dei punti ancora aperti; il pulsante «Inserisci come checklist
-//! nel testo» aggiunge al testo solo i punti non spuntati, come elenco Markdown `- [ ]`.
+//! Ogni nota ha «Ignora» (al posto della vecchia casella «fatto/ignorato»): la nota ignorata esce
+//! dal conteggio e dal segno nel testo, passa nel gruppo chiuso «Fatte e ignorate» con
+//! «Ripristina» e non entra nella checklist `- [ ]` inserita nel testo.
 //!
-//! L'ignoramento si ricorda per workspace per una nota equivalente ([`NoteKey`]: stessa regola e
-//! stesso estratto segnalato, senza badare a maiuscole e spaziature) e si azzera a nuovo invio: le
-//! spunte del prompt corrente cadono, mentre il ricordo del workspace resta e torna ad applicarsi
+//! L'ignoramento si ricorda per workspace solo per le note del lint, per una nota equivalente
+//! ([`NoteKey`]: stessa regola e stesso estratto segnalato, senza badare a maiuscole e
+//! spaziature); le altre note si ignorano solo per il prompt corrente. A nuovo invio cadono le
+//! note ignorate del prompt corrente, mentre il ricordo del workspace resta e torna ad applicarsi
 //! alle note equivalenti dei prompt successivi. Il chiamante conserva [`NotesChecklist::remembered`]
 //! nelle impostazioni del workspace e lo ripristina con [`NotesChecklist::with_remembered`].
 
@@ -64,13 +65,14 @@ impl Note {
     }
 }
 
-/// Stato della lista di controllo per il prompt aperto e ricordo del workspace.
+/// Stato delle note ignorate per il prompt aperto e ricordo del workspace.
 ///
-/// `checked` sono le spunte del prompt corrente (si azzerano a nuovo invio); `remembered` è il
-/// ricordo per workspace delle note ignorate (sopravvive al nuovo invio e si conserva fuori).
+/// `ignored` sono le note ignorate del prompt corrente (si azzerano a nuovo invio, comprese quelle
+/// non del lint); `remembered` è il ricordo per workspace delle sole note del lint (sopravvive al
+/// nuovo invio e si conserva fuori, in `layout.json`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NotesChecklist {
-    checked: BTreeSet<NoteKey>,
+    ignored: BTreeSet<NoteKey>,
     remembered: BTreeSet<NoteKey>,
 }
 
@@ -80,10 +82,10 @@ impl NotesChecklist {
         Self::default()
     }
 
-    /// Lista che riparte dai ricordi di un workspace (le note equivalenti tornano spuntate al
+    /// Lista che riparte dai ricordi di un workspace (le note equivalenti tornano ignorate al
     /// successivo [`sync`](Self::sync)).
     pub fn with_remembered<I: IntoIterator<Item = NoteKey>>(remembered: I) -> Self {
-        Self { checked: BTreeSet::new(), remembered: remembered.into_iter().collect() }
+        Self { ignored: BTreeSet::new(), remembered: remembered.into_iter().collect() }
     }
 
     /// Sostituisce i ricordi del workspace, per esempio cambiando workspace.
@@ -91,76 +93,86 @@ impl NotesChecklist {
         self.remembered = remembered.into_iter().collect();
     }
 
-    /// Note ignorate da conservare nelle impostazioni del workspace.
+    /// Note del lint ignorate da conservare nelle impostazioni del workspace.
     pub fn remembered(&self) -> &BTreeSet<NoteKey> {
         &self.remembered
     }
 
-    /// La nota è spuntata nel prompt corrente.
-    pub fn is_checked(&self, note: &Note) -> bool {
-        self.checked.contains(&note.key())
+    /// La nota è ignorata nel prompt corrente.
+    pub fn is_ignored(&self, note: &Note) -> bool {
+        self.ignored.contains(&note.key())
     }
 
-    /// Applica i ricordi del workspace alle note presenti: quelle equivalenti a una nota ignorata
-    /// diventano spuntate. Da chiamare quando l'elenco delle note viene ricalcolato.
+    /// Alias storico di [`is_ignored`](Self::is_ignored).
+    pub fn is_checked(&self, note: &Note) -> bool {
+        self.is_ignored(note)
+    }
+
+    /// Applica i ricordi del workspace alle note del lint presenti: quelle equivalenti a una nota
+    /// ignorata diventano ignorate. Da chiamare quando l'elenco delle note viene ricalcolato.
     pub fn sync(&mut self, notes: &[Note]) {
         for note in notes {
             let key = note.key();
             if self.remembered.contains(&key) {
-                self.checked.insert(key);
+                self.ignored.insert(key);
             }
         }
     }
 
-    /// Spunta o toglie la spunta a una nota; restituisce il nuovo stato (spuntata = `true`).
-    ///
-    /// Spuntare ricorda la nota nel workspace; togliere la spunta la dimentica anche lì, così non
-    /// torna spuntata al successivo [`sync`](Self::sync).
-    pub fn toggle(&mut self, note: &Note) -> bool {
+    /// Ignora una nota nel prompt corrente; con `remember` la ricorda anche nel workspace (solo
+    /// per le note del lint). Restituisce `true` se lo stato è cambiato.
+    pub fn ignore(&mut self, note: &Note, remember: bool) -> bool {
         let key = note.key();
-        let was_checked = self.checked.remove(&key);
-        let was_remembered = self.remembered.remove(&key);
-        if was_checked || was_remembered {
-            false
-        } else {
-            self.checked.insert(key.clone());
-            self.remembered.insert(key);
-            true
+        let mut changed = self.ignored.insert(key.clone());
+        if remember {
+            changed |= self.remembered.insert(key);
         }
+        changed
     }
 
-    /// Azzera le spunte del prompt corrente a nuovo invio; il ricordo del workspace resta.
+    /// Ripristina una nota ignorata nel prompt corrente; con `remember` la dimentica anche nel
+    /// workspace. Restituisce `true` se lo stato è cambiato.
+    pub fn restore(&mut self, note: &Note, remember: bool) -> bool {
+        let key = note.key();
+        let mut changed = self.ignored.remove(&key);
+        if remember {
+            changed |= self.remembered.remove(&key);
+        }
+        changed
+    }
+
+    /// Azzera le note ignorate del prompt corrente a nuovo invio; il ricordo del workspace resta.
     pub fn reset_for_new_send(&mut self) {
-        self.checked.clear();
+        self.ignored.clear();
     }
 
-    /// Numero di note non spuntate: le spuntate restano visibili ma fuori dal conteggio.
+    /// Numero di note ancora aperte (non ignorate).
     pub fn remaining(&self, notes: &[Note]) -> usize {
-        notes.iter().filter(|n| !self.is_checked(n)).count()
+        notes.iter().filter(|n| !self.is_ignored(n)).count()
     }
 
-    /// Numero di note spuntate fra quelle presenti.
+    /// Numero di note ignorate fra quelle presenti.
     pub fn checked_count(&self, notes: &[Note]) -> usize {
-        notes.iter().filter(|n| self.is_checked(n)).count()
+        notes.iter().filter(|n| self.is_ignored(n)).count()
     }
 
-    /// Righe della checklist dei soli punti non spuntati.
+    /// Righe della checklist dei soli punti aperti (non ignorati).
     pub fn checklist_lines(&self, notes: &[Note]) -> Vec<String> {
         notes
             .iter()
-            .filter(|n| !self.is_checked(n))
+            .filter(|n| !self.is_ignored(n))
             .map(|n| format!("- [ ] {}", n.checklist_item()))
             .collect()
     }
 
-    /// Testo della checklist dei soli punti non spuntati (righe separate da nuova riga).
+    /// Testo della checklist dei soli punti aperti (righe separate da nuova riga).
     pub fn checklist_text(&self, notes: &[Note]) -> String {
         self.checklist_lines(notes).join("\n")
     }
 
-    /// Aggiunge al testo del «Prima» la checklist dei punti non spuntati.
+    /// Aggiunge al testo del «Prima» la checklist dei punti aperti.
     ///
-    /// Restituisce `false` e non tocca il testo se tutte le note sono spuntate (o non ce ne sono).
+    /// Restituisce `false` e non tocca il testo se tutte le note sono ignorate (o non ce ne sono).
     pub fn insert_checklist(&self, text: &mut String, notes: &[Note]) -> bool {
         let lines = self.checklist_lines(notes);
         if lines.is_empty() {
@@ -213,45 +225,59 @@ mod tests {
     }
 
     #[test]
-    fn spunta_e_toglie_la_spunta() {
+    fn ignora_e_ripristina() {
         let notes = sample_notes();
         let mut c = NotesChecklist::new();
-        assert!(!c.is_checked(&notes[0]));
-        assert!(c.toggle(&notes[0]));
-        assert!(c.is_checked(&notes[0]));
+        assert!(!c.is_ignored(&notes[0]));
+        assert!(c.ignore(&notes[0], true));
+        assert!(c.is_ignored(&notes[0]));
         assert!(c.remembered().contains(&notes[0].key()));
-        assert!(!c.toggle(&notes[0]));
-        assert!(!c.is_checked(&notes[0]));
+        // Una seconda volta non cambia nulla.
+        assert!(!c.ignore(&notes[0], true));
+        assert!(c.restore(&notes[0], true));
+        assert!(!c.is_ignored(&notes[0]));
         assert!(c.remembered().is_empty());
+        assert!(!c.restore(&notes[0], true));
     }
 
     #[test]
-    fn conteggio_fuori_le_spuntate() {
+    fn non_lint_si_ignora_solo_nel_prompt_corrente() {
+        let notes = sample_notes();
+        let mut c = NotesChecklist::new();
+        c.ignore(&notes[0], false);
+        assert!(c.is_ignored(&notes[0]));
+        assert!(c.remembered().is_empty(), "senza ricordo nel workspace");
+        c.reset_for_new_send();
+        assert!(!c.is_ignored(&notes[0]), "a nuovo invio torna aperta");
+    }
+
+    #[test]
+    fn conteggio_fuori_le_ignorate() {
         let notes = sample_notes();
         let mut c = NotesChecklist::new();
         assert_eq!(c.remaining(&notes), 3);
         assert_eq!(c.checked_count(&notes), 0);
-        c.toggle(&notes[0]);
+        c.ignore(&notes[0], true);
         assert_eq!(c.remaining(&notes), 2);
         assert_eq!(c.checked_count(&notes), 1);
-        c.toggle(&notes[1]);
+        c.ignore(&notes[1], true);
         assert_eq!(c.remaining(&notes), 1);
-        c.toggle(&notes[0]);
+        c.restore(&notes[0], true);
         assert_eq!(c.remaining(&notes), 2);
     }
 
     #[test]
-    fn inserimento_checklist_nel_testo() {
+    fn inserimento_checklist_nel_testo_senza_le_ignorate() {
         let notes = sample_notes();
         let mut c = NotesChecklist::new();
-        c.toggle(&notes[1]);
+        c.ignore(&notes[1], true);
         let mut text = "Sistema il bug".to_string();
         assert!(c.insert_checklist(&mut text, &notes));
         assert_eq!(
             text,
             "Sistema il bug\n\n- [ ] Verbi vaghi: «sistema»\n- [ ] Verifica assente"
         );
-        // Le note spuntate non entrano nella checklist.
+        // Le note ignorate non entrano nella checklist.
         assert!(!text.contains("Enfasi"));
 
         // Testo vuoto: nessuna riga vuota iniziale.
@@ -267,9 +293,9 @@ mod tests {
             "Fai X\n\n- [ ] Verbi vaghi: «sistema»\n- [ ] Verifica assente"
         );
 
-        // Tutte spuntate: nessun cambiamento.
-        c.toggle(&notes[0]);
-        c.toggle(&notes[2]);
+        // Tutte ignorate: nessun cambiamento.
+        c.ignore(&notes[0], true);
+        c.ignore(&notes[2], true);
         let mut untouched = "Fai X".to_string();
         assert!(!c.insert_checklist(&mut untouched, &notes));
         assert_eq!(untouched, "Fai X");
@@ -282,38 +308,38 @@ mod tests {
         let b = note("verbi_vaghi", "Verbi vaghi", "sistema il bug");
         assert_eq!(a.key(), b.key());
         let mut c = NotesChecklist::new();
-        c.toggle(&a);
+        c.ignore(&a, true);
         c.sync(&[b.clone()]);
-        assert!(c.is_checked(&b));
+        assert!(c.is_ignored(&b));
         assert_eq!(c.remaining(&[b]), 0);
         // Regola diversa: non equivalente.
         let other = note("enfasi", "Enfasi", "sistema il bug");
         assert_ne!(a.key(), other.key());
-        assert!(!c.is_checked(&other));
+        assert!(!c.is_ignored(&other));
     }
 
     #[test]
     fn ricordo_per_workspace_di_nota_equivalente() {
         let notes = sample_notes();
         let mut wa = NotesChecklist::new();
-        wa.toggle(&notes[0]);
+        wa.ignore(&notes[0], true);
         let remembered: Vec<NoteKey> = wa.remembered().iter().cloned().collect();
 
         // Un nuovo prompt nello stesso workspace riparte dai ricordi.
         let mut wa2 = NotesChecklist::with_remembered(remembered.clone());
         wa2.sync(&notes);
-        assert!(wa2.is_checked(&notes[0]));
+        assert!(wa2.is_ignored(&notes[0]));
         assert_eq!(wa2.remaining(&notes), 2);
         // Una nota equivalente con spaziature e maiuscole diverse è ricordata.
         let equivalent = note("verbi_vaghi", "Verbi vaghi", "  SISTEMA  ");
         let mut wa3 = NotesChecklist::with_remembered(remembered);
         wa3.sync(&[equivalent.clone()]);
-        assert!(wa3.is_checked(&equivalent));
+        assert!(wa3.is_ignored(&equivalent));
 
         // Un altro workspace non ha il ricordo.
         let mut wb = NotesChecklist::new();
         wb.sync(&notes);
-        assert!(!wb.is_checked(&notes[0]));
+        assert!(!wb.is_ignored(&notes[0]));
         assert_eq!(wb.remaining(&notes), 3);
     }
 
@@ -321,27 +347,39 @@ mod tests {
     fn reset_a_nuovo_invio() {
         let notes = sample_notes();
         let mut c = NotesChecklist::new();
-        c.toggle(&notes[0]);
+        c.ignore(&notes[0], true);
         c.sync(&notes);
         assert_eq!(c.remaining(&notes), 2);
 
-        // A nuovo invio cadono le spunte del prompt...
+        // A nuovo invio cadono le note ignorate del prompt...
         c.reset_for_new_send();
-        assert!(!c.is_checked(&notes[0]));
+        assert!(!c.is_ignored(&notes[0]));
         assert_eq!(c.remaining(&notes), 3);
 
         // ...ma il ricordo del workspace resta e si riapplica alle note equivalenti.
         assert!(c.remembered().contains(&notes[0].key()));
         c.sync(&notes);
-        assert!(c.is_checked(&notes[0]));
+        assert!(c.is_ignored(&notes[0]));
         assert_eq!(c.remaining(&notes), 2);
 
-        // Togliere la spunta dimentica la nota anche nel workspace.
-        assert!(!c.toggle(&notes[0]));
+        // Ripristinare dimentica la nota anche nel workspace.
+        assert!(c.restore(&notes[0], true));
         c.reset_for_new_send();
         c.sync(&notes);
-        assert!(!c.is_checked(&notes[0]));
+        assert!(!c.is_ignored(&notes[0]));
         assert_eq!(c.remaining(&notes), 3);
+    }
+
+    #[test]
+    fn chiavi_di_layout_di_oggi_restano_valide() {
+        // Le chiavi salvate in `prompt_notes_ignored` hanno rule ed excerpt normalizzati.
+        let json = r#"{"rule":"enfasi","excerpt":"subito"}"#;
+        let key: NoteKey = serde_json::from_str(json).unwrap();
+        assert_eq!(key, NoteKey::new("Enfasi", "  SUBITO "));
+        let mut c = NotesChecklist::with_remembered([key]);
+        let note = note("enfasi", "Enfasi", "SUBITO");
+        c.sync(&[note.clone()]);
+        assert!(c.is_ignored(&note));
     }
 
     #[test]

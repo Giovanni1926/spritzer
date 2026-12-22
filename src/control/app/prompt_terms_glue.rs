@@ -441,6 +441,21 @@ impl PromptTermsState {
         self.choices.get(&(key.to_string(), choice_key(mention))).filter(|(r, _)| r == root).map(|(_, c)| c)
     }
 
+    /// Dimentica la scelta fatta in «Scegli» per `mention` nella sessione del pane, così la nota
+    /// riapre la scelta (usato da «Ripristina»).
+    pub(super) fn forget_choice(&mut self, pane: Option<PaneId>, mention: &str, root: &str) {
+        let key = self.key(pane);
+        let ck = (key.clone(), choice_key(mention));
+        if !self.choices.get(&ck).is_some_and(|(r, _)| r == root) {
+            return;
+        }
+        self.choices.remove(&ck);
+        self.glossary.forget_term(&key, mention);
+        if let Some(p) = pane {
+            self.sync_pane_file(p);
+        }
+    }
+
     /// Prompt inviato: `/clear` svuota, altrimenti entrano i collegamenti dell'analisi.
     fn sent(&mut self, pane: PaneId, text: &str, secrets: &KnownSecrets) {
         if is_clear_command(text) {
@@ -666,6 +681,12 @@ impl App {
         let secrets = self.prompt_known_secrets();
         let root = self.prompt.refs.root().to_string();
         self.prompt.terms.choose(self.prompt.destination, mention, &root, c, &secrets);
+    }
+
+    /// Dimentica la scelta fatta per `mention` nella sessione di destinazione.
+    pub(super) fn prompt_terms_forget_choice(&mut self, mention: &str) {
+        let root = self.prompt.refs.root().to_string();
+        self.prompt.terms.forget_choice(self.prompt.destination, mention, &root);
     }
 
     /// Il prompt `text` è partito verso la destinazione.

@@ -285,8 +285,8 @@ struct PanelLayout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OpenButton {
     Action,
-    Secondary,
     Toggle,
+    Menu,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -356,7 +356,7 @@ fn build_layout(
     let mut original = Vec::new();
     let mut metas = Vec::new();
     for (i, note) in analysis.notes.iter().enumerate() {
-        if analysis.note_check(i).is_checked() {
+        if analysis.note_check(i).is_done() {
             continue;
         }
         original.push(i);
@@ -447,18 +447,18 @@ fn build_layout(
         }
     }
 
-    let checked: Vec<usize> = (0..analysis.notes.len()).filter(|&i| analysis.note_check(i).is_checked()).collect();
-    if !checked.is_empty() {
+    let done: Vec<usize> = (0..analysis.notes.len()).filter(|&i| analysis.note_check(i).is_done()).collect();
+    if !done.is_empty() {
         let open = state.is_group_open(PanelGroup::Done);
         y += GROUP_GAP;
         entries.push(Entry {
             y,
             h: GROUP_H,
-            kind: EntryKind::Group { group: PanelGroup::Done, count: checked.len(), open, fix_all: false },
+            kind: EntryKind::Group { group: PanelGroup::Done, count: done.len(), open, fix_all: false },
         });
         y += GROUP_H;
         if open {
-            for i in checked {
+            for i in done {
                 let members = vec![i];
                 push_row_entry(&mut entries, &mut y, analysis, state, text, inner_w, &members, measure);
             }
@@ -626,7 +626,7 @@ fn summary_text(analysis: &PromptAnalysis) -> (String, Option<String>) {
         .iter()
         .enumerate()
         .filter(|(i, n)| {
-            !analysis.note_check(*i).is_checked()
+            !analysis.note_check(*i).is_done()
                 && matches!(n.review_meta().group(), Group::Advice | Group::Spelling)
         })
         .count();
@@ -714,27 +714,30 @@ fn correction_for(analysis: &PromptAnalysis, note: &PromptNote, text: &str) -> O
     (after != before).then_some((before, after))
 }
 
+/// La nota ha voci nel menu «⋯»: «Spegni regola» per il lint e «Aggiungi al dizionario» per
+/// una parola sconosciuta dell'ortografia.
+pub(super) fn has_note_menu(analysis: &PromptAnalysis, note: &PromptNote) -> bool {
+    prompt_card::lint_rule(analysis, note).is_some()
+        || (note.family == Family::ParolaSconosciuta && note.secondary_action.is_some())
+}
+
 fn layout_buttons(analysis: &PromptAnalysis, note: &PromptNote, index: usize, max_w: f32, measure: &dyn Fn(&str, f32, bool) -> f32) -> (Vec<ButtonLayout>, usize) {
     let mut specs: Vec<(OpenButton, String)> = Vec::new();
-    let checked = analysis.note_check(index).is_checked();
-    if !checked
+    let done = analysis.note_check(index).is_done();
+    if !done
         && note.choices.is_empty()
         && let Some(action) = &note.action
     {
         specs.push((OpenButton::Action, action.clone()));
     }
-    if !checked
-        && let Some(secondary) = &note.secondary_action
-    {
-        specs.push((OpenButton::Secondary, secondary.clone()));
-    }
-    if analysis.note_check(index).is_checkable() {
-        let label = if checked {
-            tr("Ripristina").to_string()
-        } else {
-            tr("Ignora").to_string()
-        };
-        specs.push((OpenButton::Toggle, label));
+    let label = if done {
+        tr("Ripristina").to_string()
+    } else {
+        tr("Ignora").to_string()
+    };
+    specs.push((OpenButton::Toggle, label));
+    if has_note_menu(analysis, note) {
+        specs.push((OpenButton::Menu, "⋯".to_string()));
     }
     let mut out = Vec::new();
     let mut row = 0usize;
@@ -877,7 +880,7 @@ pub(super) fn review_order(analysis: &PromptAnalysis) -> Vec<usize> {
     let mut original = Vec::new();
     let mut metas = Vec::new();
     for (i, note) in analysis.notes.iter().enumerate() {
-        if analysis.note_check(i).is_checked() {
+        if analysis.note_check(i).is_done() {
             continue;
         }
         original.push(i);
@@ -896,7 +899,7 @@ pub(super) fn next_note_after(analysis: &PromptAnalysis, anchor: &Meta) -> Optio
     let mut original = Vec::new();
     let mut metas = Vec::new();
     for (i, note) in analysis.notes.iter().enumerate() {
-        if analysis.note_check(i).is_checked() {
+        if analysis.note_check(i).is_done() {
             continue;
         }
         original.push(i);
@@ -917,13 +920,22 @@ pub(super) fn row_members(analysis: &PromptAnalysis, note: usize) -> Vec<usize> 
     if analysis.notes.get(note).is_none() {
         return Vec::new();
     }
-    let metas: Vec<Meta> = analysis.notes.iter().map(PromptNote::review_meta).collect();
+    let mut original = Vec::new();
+    let mut metas = Vec::new();
+    for (i, n) in analysis.notes.iter().enumerate() {
+        if analysis.note_check(i).is_done() {
+            continue;
+        }
+        original.push(i);
+        metas.push(n.review_meta());
+    }
+    let Some(pos) = original.iter().position(|&i| i == note) else { return Vec::new() };
     let arrangement = review::arrange(&metas);
     arrangement
         .rows
         .iter()
-        .find(|r| r.indices.contains(&note))
-        .map(|r| r.indices.clone())
+        .find(|r| r.indices.contains(&pos))
+        .map(|r| r.indices.iter().map(|&k| original[k]).collect())
         .unwrap_or_default()
 }
 
@@ -1078,20 +1090,20 @@ fn draw_closed(
     // La riga apre la nota; il pulsante rapido, registrato dopo, vince quando il mouse � sopra.
     pv.hits.push((Hit::ReviewOpen(note), rect));
     let Some(n) = pv.analysis.notes.get(note) else { return };
-    let checked = pv.analysis.note_check(note).is_checked();
+    let done = pv.analysis.note_check(note).is_done();
     let st = note_style(t, n);
     let icon_rect = Rect::new(rect.x + CARD_PAD_X, rect.y, ICON_W, rect.h);
     widgets::icon(d, st.glyph, icon_rect, Size::Header, hex(st.color));
     let text_x = icon_rect.x + ICON_W + 8.0;
     let mut right = rect.x + rect.w - 8.0;
-    if let Some(action) = quick_action(pv, note, checked)
+    if let Some(action) = quick_action(pv, note)
         && hov
     {
         let bw = (d.r.ui_text_width(&action) + 20.0).max(48.0).min((rect.w * 0.5).max(48.0));
         let br = Rect::new(right - bw, rect.y + (NOTE_ROW_H - 22.0) / 2.0, bw, 22.0);
         let bh = hover.is_some_and(|(x, hy)| br.contains(x, hy));
         widgets::draw_button(d, t, br, &action, Style::Normal, true, bh, false);
-        if checked {
+        if done {
             pv.hits.push((Hit::NoteCheck(note), br));
         } else {
             pv.hits.push((Hit::Note(note), br));
@@ -1099,7 +1111,7 @@ fn draw_closed(
         right = br.x - 6.0;
     }
     let title_w = d.r.ui_text_width_as(title, style::FONT_BODY, false).min((right - text_x).max(0.0));
-    let fg = if checked { t.muted } else { t.fg };
+    let fg = if done { t.muted } else { t.fg };
     d.push_clip(text_x, rect.y, (right - text_x).max(0.0), rect.h);
     d.ui_text_sized(title, text_x, style::center_y(rect.y, rect.h, 18.0), title_w + 4.0, 20.0, hex(fg), style::FONT_BODY, false);
     let ex_x = text_x + title_w + 8.0;
@@ -1112,12 +1124,12 @@ fn draw_closed(
     }
 }
 
-fn quick_action(pv: &PromptView, note: usize, checked: bool) -> Option<String> {
+fn quick_action(pv: &PromptView, note: usize) -> Option<String> {
     let n = pv.analysis.notes.get(note)?;
-    if pv.analysis.note_check(note).is_checkable() && checked {
+    if pv.analysis.note_check(note).is_done() {
         return Some(tr("Ripristina").to_string());
     }
-    if pv.analysis.note_check(note).is_checked() || !n.choices.is_empty() {
+    if !n.choices.is_empty() {
         return None;
     }
     n.action.clone()
@@ -1151,7 +1163,7 @@ fn draw_spelling(
         let bh = hover.is_some_and(|(x, hy)| br.contains(x, hy));
         widgets::draw_button(d, t, br, "", Style::Normal, true, bh, false);
         widgets::icon(d, glyph::ADD, Rect::new(br.x + 6.0, br.y, 12.0, br.h), Size::Column, hex(if bh { t.fg } else { t.muted }));
-        pv.hits.push((Hit::NoteSecondary(row.first), br));
+        pv.hits.push((Hit::SpellAdd(row.first), br));
         right = br.x - 4.0;
     }
     if let Some(label) = &note.action {
@@ -1341,13 +1353,13 @@ fn draw_open(
         let hov = hover.is_some_and(|(x, hy)| br.contains(x, hy));
         let kind = match button.kind {
             OpenButton::Action => Style::Primary,
-            OpenButton::Secondary | OpenButton::Toggle => Style::Normal,
+            OpenButton::Toggle | OpenButton::Menu => Style::Normal,
         };
         widgets::draw_button(d, t, br, &button.label, kind, true, hov, false);
         let hit = match button.kind {
             OpenButton::Action => Hit::Note(open.note),
-            OpenButton::Secondary => Hit::NoteSecondary(open.note),
             OpenButton::Toggle => Hit::NoteCheck(open.note),
+            OpenButton::Menu => Hit::NoteMenu(open.note),
         };
         pv.hits.push((hit, br));
     }
@@ -1359,7 +1371,7 @@ impl PromptView {
     /// Click su una riga di nota: apre la nota; riclic sulla stessa la chiude; su una riga unita
     /// passa all'esemplare successivo della stessa famiglia.
     pub(super) fn open_review_row(&mut self, note: usize) {
-        if self.analysis.note_check(note).is_checked() {
+        if self.analysis.note_check(note).is_done() {
             if self.review.open() == Some(note) {
                 self.set_review_open(None);
             } else {
@@ -1387,7 +1399,7 @@ impl PromptView {
     pub(super) fn set_review_open(&mut self, note: Option<usize>) {
         let group = note.and_then(|i| {
             let n = self.analysis.notes.get(i)?;
-            Some(if self.analysis.note_check(i).is_checked() {
+            Some(if self.analysis.note_check(i).is_done() {
                 PanelGroup::Done
             } else {
                 PanelGroup::from_group(n.review_meta().group())
@@ -1405,7 +1417,7 @@ impl PromptView {
     pub(super) fn set_review_open_from(&mut self, note: Option<usize>, analysis: &PromptAnalysis) {
         let group = note.and_then(|i| {
             let n = analysis.notes.get(i)?;
-            Some(if analysis.note_check(i).is_checked() {
+            Some(if analysis.note_check(i).is_done() {
                 PanelGroup::Done
             } else {
                 PanelGroup::from_group(n.review_meta().group())
@@ -1837,6 +1849,118 @@ mod tests {
         assert_eq!(spot.path, "src/a.rs");
         pv.review.set_preview(&spot, &None);
         assert!(pv.review.preview_wanted(&pv.analysis).is_none());
+    }
+
+    #[test]
+    fn every_open_note_has_ignore_and_the_menu_when_needed() {
+        let mut lint = note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 0);
+        lint.action = Some("Applica".into());
+        let mut pv = PromptView::new();
+        pv.analysis = PromptAnalysis {
+            notes: vec![lint],
+            rules: vec![LintRef { range: 0..5, title: "Enfasi", rule: RuleId::Enfasi }],
+            ..Default::default()
+        };
+        pv.last_text = text(40);
+        pv.set_review_open(Some(0));
+        let layout = build(&pv, 400.0);
+        let open = layout.entries.iter().find_map(|e| match &e.kind {
+            EntryKind::Open(o) => Some(o),
+            _ => None,
+        }).unwrap();
+        let buttons: Vec<(OpenButton, String)> = open.buttons.iter().map(|b| (b.kind, b.label.clone())).collect();
+        assert_eq!(buttons[0], (OpenButton::Action, "Applica".into()));
+        assert_eq!(buttons[1], (OpenButton::Toggle, "Ignora".into()));
+        assert_eq!(buttons[2].0, OpenButton::Menu);
+
+        // Nota non del lint: niente menu, ma «Ignora» c'è sempre.
+        let info = note("Informazione", Family::ConnessioneUsata, NoteSeverity::Info, 0);
+        let mut pv = PromptView::new();
+        pv.analysis = analysis_with(vec![info]);
+        pv.last_text = text(40);
+        pv.set_review_open(Some(0));
+        let layout = build(&pv, 400.0);
+        let open = layout.entries.iter().find_map(|e| match &e.kind {
+            EntryKind::Open(o) => Some(o),
+            _ => None,
+        }).unwrap();
+        assert_eq!(open.buttons.iter().map(|b| b.kind).collect::<Vec<_>>(), vec![OpenButton::Toggle]);
+    }
+
+    #[test]
+    fn spelling_note_menu_offers_the_dictionary() {
+        let mut n = note("Parola sconosciuta", Family::ParolaSconosciuta, NoteSeverity::Suggestion, 0);
+        n.secondary_action = Some("Aggiungi al dizionario".into());
+        let mut pv = PromptView::new();
+        pv.analysis = analysis_with(vec![n]);
+        pv.last_text = text(40);
+        let a = &pv.analysis;
+        assert!(has_note_menu(a, &a.notes[0]));
+        // Con #209 la nota ortografica è una riga del gruppo «Ortografia»: il dizionario è il
+        // pulsante della riga, non una voce della nota aperta.
+        pv.review.ensure_group(PanelGroup::Spelling);
+        let layout = build(&pv, 400.0);
+        let row = layout
+            .entries
+            .iter()
+            .find_map(|e| match &e.kind {
+                EntryKind::Spelling(row) => Some(row),
+                _ => None,
+            })
+            .expect("riga ortografica");
+        assert_eq!(row.first, 0);
+        pv.hits.push((Hit::SpellAdd(0), Rect::new(0.0, 0.0, 24.0, 22.0)));
+        let PromptClick::Handled(outs) = pv.click(10.0, 10.0) else { panic!("click sul dizionario") };
+        assert!(
+            matches!(outs.as_slice(), [PromptOut::SpellAdd(word)] if word == "parol"),
+            "{outs:?}"
+        );
+        // Una nota normale non ha il menu.
+        let plain = note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 0);
+        let mut pv = PromptView::new();
+        pv.analysis = analysis_with(vec![plain]);
+        let a = &pv.analysis;
+        assert!(!has_note_menu(a, &a.notes[0]));
+    }
+
+    #[test]
+    fn done_group_lists_ignored_and_applied_notes_with_restore() {
+        let ignored = note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 0);
+        let applied = note("Applicata", Family::VerbiVaghi, NoteSeverity::Suggestion, 10);
+        let open = note("Verbo vago", Family::VerbiVaghi, NoteSeverity::Suggestion, 20);
+        let mut pv = PromptView::new();
+        pv.analysis = PromptAnalysis {
+            notes: vec![ignored, applied, open],
+            checks: vec![
+                crate::boundary::ui::explorer::NoteCheck::Checked,
+                crate::boundary::ui::explorer::NoteCheck::Applied,
+                crate::boundary::ui::explorer::NoteCheck::Unchecked,
+            ],
+            ..Default::default()
+        };
+        pv.last_text = text(40);
+        let layout = build(&pv, 400.0);
+        let done = layout.entries.iter().find_map(|e| match &e.kind {
+            EntryKind::Group { group: PanelGroup::Done, count, open, .. } => Some((*count, *open)),
+            _ => None,
+        });
+        assert_eq!(done, Some((2, false)), "chiuso all'apertura");
+        assert_eq!(quick_action(&pv, 0).as_deref(), Some("Ripristina"));
+        assert_eq!(quick_action(&pv, 1).as_deref(), Some("Ripristina"));
+        // Le note chiuse non stanno nei gruppi aperti.
+        let closed: Vec<usize> = layout.entries.iter().filter_map(|e| match &e.kind {
+            EntryKind::Closed { note, .. } => Some(*note),
+            _ => None,
+        }).collect();
+        assert_eq!(closed, vec![2]);
+        // Il gruppo si apre e mostra le due righe con «Ripristina».
+        pv.review.ensure_group(PanelGroup::Done);
+        let layout = build(&pv, 400.0);
+        let rows: Vec<usize> = layout.entries.iter().filter_map(|e| match &e.kind {
+            EntryKind::Closed { note, .. } => Some(*note),
+            _ => None,
+        }).collect();
+        assert_eq!(rows, vec![2, 0, 1]);
     }
 
     fn spelling_note(word: &str, family: Family, start: usize, suggestions: &[&str]) -> PromptNote {
