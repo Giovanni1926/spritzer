@@ -3,14 +3,15 @@
 //! applicate perdono il segno (#208).
 //!
 //! I colori vengono da [`crate::entity::style::MarkTone`], già corretti per il contrasto.
-//! Qui si calcolano i pezzi di schermo (anche a cavallo di più righe per il testo andato a capo)
-//! e si disegnano.
+//! Il disegno ha due passate: i fondi ([`underlays`]) li disegna l'editor sotto il testo, i segni
+//! (righe, puntini, onde, contorni) li disegna [`draw_marks`] sopra.
 
 use super::{PromptView, byte_line_col, line_starts};
 use crate::boundary::platform::gfx::{Draw, hex};
-use crate::boundary::ui::explorer::editor::{Editor, MarginMark};
+use crate::boundary::ui::explorer::editor::{Editor, FillStyle, MarginMark, Underlay};
 use crate::control::app::copy_provenance::Origin;
 use crate::entity::layout::Rect;
+use crate::entity::prompt::snippets;
 use crate::entity::prompt::review::Severity;
 use crate::entity::style::glyph;
 use crate::entity::style::{MarkKind, MarkTone};
@@ -248,7 +249,55 @@ pub(super) fn hover_word_range(view: &PromptView) -> Option<Range<usize>> {
     (range.start < range.end).then_some(range)
 }
 
-/// Segni delle note e delle menzioni nel «Prima», con il contorno della nota aperta.
+/// Fondo di un segno: solo «Da decidere» e variabile; gli altri gruppi non ne hanno.
+fn mark_fill(kind: MarkKind, tone: MarkTone) -> Option<FillStyle> {
+    let color = tone.fill(kind)?;
+    let (pad_x, inset_y) = if kind == MarkKind::Variable { (1.0, 2.0) } else { (0.0, 1.0) };
+    Some(FillStyle { color, alpha: 1.0, pad_x, inset_y })
+}
+
+/// Aggiunge un fondo per ogni riga di testo toccata da `range`.
+fn push_underlays(out: &mut Vec<Underlay>, text: &str, starts: &[usize], range: &Range<usize>, fill: FillStyle) {
+    let Some((rs, re)) = clamped(text, range) else { return };
+    let (l0, c0) = byte_line_col(starts, text, rs);
+    let (l1, c1) = byte_line_col(starts, text, re);
+    for (line, line_text) in text.split('\n').enumerate().take(l1 + 1).skip(l0) {
+        let start = if line == l0 { c0.min(line_text.len()) } else { 0 };
+        let end = if line == l1 { c1.min(line_text.len()) } else { line_text.len() };
+        if end > start {
+            out.push(Underlay { line, start, end, fill });
+        }
+    }
+}
+
+/// Fondi da disegnare sotto il testo del «Prima»: segnaposto da compilare (fuori dal materiale
+/// incollato), parola illuminata dal collegamento con una nota e note con un fondo.
+pub(super) fn underlays(view: &PromptView, t: &Theme, text: &str) -> Vec<Underlay> {
+    let starts = line_starts(text);
+    let tone = MarkTone::of(t);
+    let mut out = Vec::new();
+    if text.contains("{{")
+        && let Some(fill) = mark_fill(MarkKind::Variable, tone)
+    {
+        for range in snippets::unfilled(text) {
+            if !view.pasted.iter().any(|p| p.start < range.end && range.start < p.end) {
+                push_underlays(&mut out, text, &starts, &range, fill);
+            }
+        }
+    }
+    if let Some(range) = hover_word_range(view) {
+        let fill = FillStyle { color: t.accent, alpha: 0.14, pad_x: 1.5, inset_y: 1.0 };
+        push_underlays(&mut out, text, &starts, &range, fill);
+    }
+    for (i, kind) in note_marks(view) {
+        if let (Some(fill), Some(n)) = (mark_fill(kind, tone), view.analysis.notes.get(i)) {
+            push_underlays(&mut out, text, &starts, &n.range, fill);
+        }
+    }
+    out
+}
+
+/// Segni sopra il testo delle note e delle menzioni nel «Prima», con il contorno della nota aperta.
 pub(super) fn draw_marks(view: &mut PromptView, d: &mut Draw, t: &Theme, editor: &Editor) {
     if view.analysis.notes.is_empty() && view.analysis.mentions.is_empty() {
         return;
@@ -273,7 +322,6 @@ pub(super) fn draw_marks(view: &mut PromptView, d: &mut Draw, t: &Theme, editor:
     d.push_clip(area.x + g.gutter, area.y, (area.w - g.gutter).max(0.0), area.h);
     if let Some(range) = hover_word_range(view) {
         for s in range_spans(editor, &text, &starts, &range) {
-            d.fill_round(s.x - 1.5, s.y + 1.0, s.w + 3.0, (s.h - 2.0).max(4.0), 3.0, hex(t.accent).with_alpha(0.14));
             d.outline_round(s.x - 1.5, s.y + 1.0, s.w + 3.0, (s.h - 2.0).max(4.0), 3.0, hex(t.accent), 1.0);
         }
     }
@@ -306,22 +354,13 @@ pub(super) fn draw_marks(view: &mut PromptView, d: &mut Draw, t: &Theme, editor:
     for (i, kind, range) in items {
         let spans = range_spans(editor, &text, &starts, &range);
         let color = tone.color(kind);
-        let fill = tone.fill(kind);
         let is_open = open.contains(&i);
         for s in &spans {
             let uy = (s.y + s.h - 3.0).max(area.y).min((area.y + area.h - 2.0).max(area.y));
             match kind {
                 MarkKind::Decide { .. } => {
-                    if let Some(f) = fill {
-                        d.fill_round(s.x, s.y + 1.0, s.w, (s.h - 2.0).max(2.0), 3.0, hex(f));
-                    }
                     if let Some(c) = color {
                         d.fill(s.x, s.y + s.h - 2.0, s.w, 2.0, hex(c));
-                    }
-                }
-                MarkKind::Variable => {
-                    if let Some(f) = fill {
-                        d.fill_round(s.x - 1.0, s.y + 2.0, s.w + 2.0, (s.h - 4.0).max(4.0), 3.0, hex(f));
                     }
                 }
                 MarkKind::Advice => {
@@ -339,7 +378,8 @@ pub(super) fn draw_marks(view: &mut PromptView, d: &mut Draw, t: &Theme, editor:
                         draw_dotted(d, s.x, uy - 1.0, s.w, 1.0, 1.0, 2.0, c);
                     }
                 }
-                MarkKind::Outline | MarkKind::None => {}
+                // La variabile ha solo il fondo.
+                MarkKind::Variable | MarkKind::Outline | MarkKind::None => {}
             }
             if is_open {
                 let c = tone.outline;
@@ -485,6 +525,45 @@ mod tests {
         };
         v.analysis = adv;
         assert_eq!(margin_marks(&v, t, text), vec![MarginMark { line: 1, glyph: glyph::LIGHTBULB, color: tone.advice }]);
+    }
+
+    #[test]
+    fn only_decide_and_variable_have_a_fill_under_the_text() {
+        for t in THEMES.iter() {
+            let tone = MarkTone::of(t);
+            for kind in [MarkKind::Decide { risk: false }, MarkKind::Decide { risk: true }, MarkKind::Variable] {
+                let fill = mark_fill(kind, tone).expect("fondo");
+                assert_eq!((Some(fill.color), fill.alpha), (tone.fill(kind), 1.0));
+            }
+            for kind in [MarkKind::Advice, MarkKind::Spelling, MarkKind::Mention, MarkKind::Outline, MarkKind::None] {
+                assert_eq!(mark_fill(kind, tone), None);
+            }
+        }
+    }
+
+    #[test]
+    fn underlays_hold_decide_words_and_unfilled_placeholders_per_line() {
+        let text = "uno due\ntre {{nome}}\n{{x}}";
+        let mut v = PromptView::new();
+        v.analysis = PromptAnalysis {
+            notes: vec![
+                note(Family::VerbiVaghi, NoteSeverity::Suggestion, 0..3),
+                // A cavallo di due righe: un fondo per riga.
+                note(Family::FileRiferimento, NoteSeverity::Warning, 4..11),
+            ],
+            ..Default::default()
+        };
+        // Il segnaposto dentro il materiale incollato non si evidenzia.
+        let last = text.find("{{x}}").unwrap();
+        v.pasted = vec![last..text.len()];
+        let t = &THEMES[0];
+        let tone = MarkTone::of(t);
+        let got: Vec<_> = underlays(&v, t, text).iter().map(|u| (u.line, u.start, u.end, u.fill.color)).collect();
+        assert_eq!(
+            got,
+            vec![(1, 4, 12, tone.variable_fill), (0, 4, 7, tone.decide_fill), (1, 0, 3, tone.decide_fill)]
+        );
+        assert!(underlays(&PromptView::new(), t, "senza note").is_empty());
     }
 
     #[test]

@@ -13,14 +13,13 @@ use crate::boundary::ui::widgets::{self, FieldLook, Style};
 use crate::entity::console::Console;
 use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::Rect;
-use crate::entity::prompt::snippets::{self, SnippetLibrary};
+use crate::entity::prompt::snippets::SnippetLibrary;
 use crate::entity::style::glyph::Zone;
 use crate::entity::style::{self, tones};
-use crate::entity::text::buffer::{Kind as EditKind, vcol};
+use crate::entity::text::buffer::Kind as EditKind;
 use crate::entity::text::syntax::Lang as SyntaxLang;
 use crate::entity::theme::Theme;
 use std::collections::BTreeMap;
-use std::ops::Range;
 
 const PAD: f32 = 12.0;
 const HEAD_H: f32 = 28.0;
@@ -767,47 +766,6 @@ fn form_buttons(d: &mut Draw, t: &Theme, x: f32, y: f32, ok: &str, hover: Option
         hits.push((hit, br));
         x += br.w + GAP;
     }
-}
-
-/// Evidenzia nel «Prima» i segnaposto ancora da compilare, fuori dal materiale incollato.
-pub(super) fn draw_unfilled(d: &mut Draw, t: &Theme, editor: &Editor, pasted: &[Range<usize>]) {
-    let g = editor.geo;
-    if g.line_h <= 0.0 || g.cw <= 0.0 || g.text.w <= 0.0 {
-        return;
-    }
-    let text = editor.buf.text();
-    if !text.contains("{{") {
-        return;
-    }
-    let fill = crate::entity::style::MarkTone::of(t).variable_fill;
-    d.push_clip(g.text.x + g.gutter, g.text.y, (g.text.w - g.gutter).max(0.0), g.text.h);
-    for range in snippets::unfilled(&text) {
-        if pasted.iter().any(|p| p.start < range.end && range.start < p.end) {
-            continue;
-        }
-        let line = text[..range.start].matches('\n').count();
-        let start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
-        let Some(line_text) = editor.buf.lines.get(line) else { continue };
-        // Un segnaposto a cavallo di due righe si evidenzia sulla prima.
-        let (s, e) = ((range.start - start).min(line_text.len()), (range.end - start).min(line_text.len()));
-        for (row, seg) in editor.screen_segments(line) {
-            let a = s.max(seg.start);
-            let b = e.min(seg.end);
-            if b <= a {
-                continue;
-            }
-            let y = g.text.y + row as f32 * g.line_h - editor.scroll_y;
-            if y + g.line_h < g.text.y || y > g.text.y + g.text.h {
-                continue;
-            }
-            let v0 = vcol(line_text, seg.start);
-            let x = g.text.x + g.gutter - editor.scroll_x + vcol(line_text, a).saturating_sub(v0) as f32 * g.cw;
-            let w = (vcol(line_text, b) - vcol(line_text, a)) as f32 * g.cw;
-            // Variabile: pillola `accentSoft` (#205).
-            d.fill_round(x - 1.0, y + 2.0, w + 2.0, (g.line_h - 4.0).max(4.0), 3.0, hex(fill));
-        }
-    }
-    d.pop_clip();
 }
 
 /// Il testo da inserire fra `before` e `after`, andando a capo se sono attaccati ad altro testo.

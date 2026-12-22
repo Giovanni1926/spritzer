@@ -1243,6 +1243,8 @@ impl PromptView {
             if left_body.w > 0.0 && left_body.h > 0.0 {
                 let (gutter_marks, show_numbers, pasted) = marks::decor_for_editor(self, t, editor.buf.text().as_str());
                 editor.set_prompt_decor(gutter_marks, show_numbers, pasted.lines, pasted.captions);
+                // Prima passata: i fondi stanno sotto il testo, li disegna l'editor.
+                editor.set_underlays(marks::underlays(self, t, editor.buf.text().as_str()));
                 editor.draw_area(
                     d,
                     left_body,
@@ -1252,7 +1254,6 @@ impl PromptView {
                     hover,
                     zoom,
                 );
-                super::prompt_library::draw_unfilled(d, t, editor, &self.pasted);
                 marks::draw_marks(self, d, t, editor);
             }
             for (item, ar) in self.attach.draw(d, t, attach_rect, hover) {
