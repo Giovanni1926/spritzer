@@ -581,7 +581,10 @@ mod tests {
         assert!(moved.after[moved_range.clone()].starts_with("<log"));
         assert!(moved.after[moved_range.clone()].ends_with("</log>"));
         assert!(moved.after[moved_range.clone()].contains("split_plsql_units"));
-        assert_eq!(moved_range.start, moved.after.rfind("<log").unwrap());
+        // Prima del blocco log c'è il blocco JSON emesso in cima al «Dopo».
+        let before = &moved.after[..moved_range.start];
+        assert!(before.starts_with("<json"), "{before:?}");
+        assert!(before.ends_with("\n\n"), "{before:?}");
     }
 
     #[test]
