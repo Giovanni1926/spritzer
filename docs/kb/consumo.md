@@ -30,3 +30,8 @@ il pane non esegue un agente. Si mostra o nasconde dalle impostazioni.
 ## Ripartizione del contesto
 
 Come `/context` di Claude Code: system prompt, tool, MCP, memoria, messaggi e spazio libero.
+
+La quota di memoria (CLAUDE.md, CLAUDE.local.md, .claude/CLAUDE.md e MEMORY.md) e il primo
+messaggio sono stimati dai caratteri con rapporti calibrati per tipo di testo (prosa e Markdown
+italiano, codice, output di comandi), vicini ai conteggi che mostra `/context`. La stima dei token
+dello stesso testo serve anche alla finestra del prompt. Le voci stimate sono segnate con `~`.

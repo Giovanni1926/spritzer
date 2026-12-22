@@ -45,8 +45,9 @@
 //! ## Ripartizione del contesto (stima, stile `/context`)
 //! La prima risposta della sessione dà la quota fissa (`input + cache_creation + cache_read`:
 //! prompt di sistema, tool, MCP, memoria e primo messaggio); la crescita successiva sono i
-//! messaggi. La memoria (CLAUDE.md, MEMORY.md) è stimata dalla dimensione dei file (≈4
-//! caratteri per token). I tool MCP non sono separabili dai file locali: restano nella quota
+//! messaggi. La memoria (CLAUDE.md, MEMORY.md) è stimata dalla dimensione dei file con i
+//! rapporti calibrati di `entity::tokens` (prosa ≈2,17 caratteri per token). I tool MCP non
+//! sono separabili dai file locali: restano nella quota
 //! "sistema + tool". Buffer di autocompact: la compattazione scatta ~33k token prima della
 //! finestra di autocompact (doc: 400k → ~367k, 1M → ~967k,
 //! <https://code.claude.com/docs/en/model-config>); la finestra si ricava dalla statusLine
@@ -54,6 +55,7 @@
 //! `autoCompactWindow` in settings.json, o vale 400k sui modelli 1M (default `auto`).
 
 use crate::entity::config::Config;
+use crate::entity::tokens::{self, ModelFamily, TextKind};
 use crate::entity::layout::Rect;
 use crate::boundary::cli::statusline::{Spend, StatusLine};
 use crate::boundary::platform::gfx::{Draw, hex};
@@ -281,9 +283,9 @@ pub struct ClaudeSession {
     first_msg_chars: u64,
 }
 
-/// Stima grossolana: ~4 caratteri per token.
+/// Stima i token del primo messaggio (prosa) con i rapporti calibrati.
 pub fn estimate_tokens(chars: u64) -> u64 {
-    chars.div_ceil(4)
+    tokens::estimate_chars(chars, TextKind::Prose, ModelFamily::Claude)
 }
 
 fn text_chars(content: &Value) -> u64 {
@@ -813,7 +815,7 @@ fn memory_estimate(cwd: &str) -> u64 {
     memory_files(cwd, &home)
         .iter()
         .filter_map(|p| std::fs::read_to_string(p).ok())
-        .map(|s| estimate_tokens(s.chars().count() as u64))
+        .map(|s| tokens::estimate(&s, TextKind::Prose))
         .sum()
 }
 
@@ -1977,7 +1979,7 @@ mod tests {
         }
         let snap = s.snapshot();
         assert_eq!(snap.base_tokens, 20005);
-        assert_eq!(snap.first_msg_tokens, 2);
+        assert_eq!(snap.first_msg_tokens, 4);
         assert_eq!(snap.context_tokens, 20120);
     }
 
@@ -2100,7 +2102,7 @@ mod tests {
         std::fs::write(proj.join(".claude").join("CLAUDE.md"), "c").unwrap();
         let files = memory_files(proj.to_str().unwrap(), &home);
         assert_eq!(files.len(), 3);
-        assert_eq!(estimate_tokens(9), 3);
+        assert_eq!(estimate_tokens(9), 5);
         let _ = std::fs::remove_dir_all(root);
     }
 
