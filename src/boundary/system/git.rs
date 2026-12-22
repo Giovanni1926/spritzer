@@ -17,6 +17,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use crate::control::input::{Wake, Waker};
+use crate::entity::prompt::resolve::Commit;
 use crate::entity::text::encoding::{Encoding, decode_with};
 
 /// Intervallo fra due controlli.
@@ -272,6 +273,69 @@ pub fn status(dir: &Path) -> Result<Status, String> {
 /// Nessun file modificato, aggiunto, eliminato o non tracciato.
 pub fn is_clean(dir: &Path) -> Result<bool, String> {
     git(dir, &["status", "--porcelain=v2", "-z"]).map(|o| parse_status(&o).changes.is_empty())
+}
+
+/// Commit del giorno `date` (`YYYY-MM-DD`, data locale di git) con i file toccati uno per uno
+/// (`/` come separatore). `--name-only` mostra i percorsi relativi alla radice del repository.
+pub fn commits_on_day(dir: &Path, date: &str) -> Result<Vec<Commit>, String> {
+    if !valid_day(date) {
+        return Err(crate::entity::i18n::fill("data non valida: {}", &[date]));
+    }
+    let out = git(
+        dir,
+        &[
+            "-c",
+            "core.quotepath=false",
+            "log",
+            &format!("--since={date} 00:00:00"),
+            &format!("--until={date} 23:59:59"),
+            "--date=short",
+            "--format=%x1e%H%x1f%ad%x1f%s",
+            "--name-only",
+            "--no-renames",
+        ],
+    )?;
+    Ok(parse_commits(&String::from_utf8_lossy(&out)))
+}
+
+/// `YYYY-MM-DD` con mesi e giorni nell'intervallo.
+fn valid_day(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    if !b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit()) {
+        return false;
+    }
+    let num = |a: usize, z: usize| s[a..z].parse::<u32>().ok();
+    matches!((num(0, 4), num(5, 7), num(8, 10)), (Some(_), Some(m), Some(d)) if (1..=12).contains(&m) && (1..=31).contains(&d))
+}
+
+/// Interpreta l'output di `git log --format=%x1e%H%x1f%ad%x1f%s --name-only`.
+fn parse_commits(raw: &str) -> Vec<Commit> {
+    let mut out = Vec::new();
+    for rec in raw.split('\x1e') {
+        let rec = rec.trim_matches('\n');
+        if rec.is_empty() {
+            continue;
+        }
+        let mut lines = rec.lines();
+        let Some(head) = lines.next() else { continue };
+        let mut parts = head.splitn(3, '\x1f');
+        let (Some(hash), Some(date), Some(subject)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        let files = lines
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(|l| l.replace('\\', "/"))
+            .collect();
+        out.push(Commit {
+            hash: hash.trim().to_string(),
+            date: date.trim().to_string(),
+            subject: subject.trim().to_string(),
+            files,
+        });
+    }
+    out
 }
 
 /// Diff unificato di un file rispetto a HEAD (modifiche in stage e fuori), per la vista diff.
@@ -995,5 +1059,22 @@ def5678\nM\tsrc/altro.rs\nR087\tvecchio nome.md\tnuovo nome.md\n";
             assert!(renames(&plain, 5).is_err());
         }
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn commits_del_giorno_parse() {
+        let raw = "\x1eabc123\x1f2026-12-21\x1fprimo commit\n\na.txt\nsrc\\lib.rs\n\
+                   \x1edef456\x1f2026-12-21\x1fsecondo\n\nsrc/lib.rs\n";
+        let got = parse_commits(raw);
+        assert_eq!(got.len(), 2);
+        assert_eq!((got[0].hash.as_str(), got[0].date.as_str(), got[0].subject.as_str()), ("abc123", "2026-12-21", "primo commit"));
+        assert_eq!(got[0].files, ["a.txt", "src/lib.rs"]);
+        assert_eq!(got[1].subject, "secondo");
+        assert_eq!(got[1].files, ["src/lib.rs"]);
+        assert!(parse_commits("").is_empty());
+        assert!(valid_day("2026-12-21"));
+        assert!(!valid_day("2026-13-01"));
+        assert!(!valid_day("2026-12-32"));
+        assert!(!valid_day("21/12/2026"));
     }
 }
