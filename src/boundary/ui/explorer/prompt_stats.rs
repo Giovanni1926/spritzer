@@ -4,6 +4,7 @@
 //! disegna, si raccolgono click e rotella e si scrivono le righe con i soli dati aggregati.
 //! Nessun testo di un prompt arriva qui né viene disegnato.
 
+use super::prompt_view::layout::clip_areas;
 use super::prompt_view::{PromptOut, format_count};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::widgets::{self, Style};
@@ -365,6 +366,7 @@ impl StatsPanel {
             d.pop_clip();
         }
         d.pop_clip();
+        clip_areas(&mut hits, 0, r);
         hits
     }
 }

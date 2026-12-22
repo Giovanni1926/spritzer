@@ -4,6 +4,7 @@
 //! qui si disegna, si raccolgono tasti e click e si chiedono le operazioni con [`LibraryOp`].
 
 use super::editor::{Editor, KeyOut, TextDrag};
+use super::prompt_view::layout::clip_areas;
 use super::prompt_view::{PromptOut, pos_to_byte};
 use super::Explorer;
 use crate::boundary::platform::gfx::{Draw, hex};
@@ -677,6 +678,7 @@ impl LibraryView {
         }
         self.caret = caret;
         d.pop_clip();
+        clip_areas(&mut hits, 0, r);
         hits
     }
 }

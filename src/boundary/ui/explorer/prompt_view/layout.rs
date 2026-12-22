@@ -3,6 +3,7 @@
 //! terza colonna per il «Dopo» affiancato da 1200) e barra delle azioni da 44 DIP. È tutto puro:
 //! misure in DIP e rettangoli, provabili senza disegnare.
 
+use super::super::prompt_settings::intersect;
 use crate::entity::layout::Rect;
 
 /// Altezza della barra in cima (destinazione, cache, file collegato, ingranaggio).
@@ -64,6 +65,21 @@ pub(super) fn tabs_in_order(narrow: bool, pinned: bool) -> Vec<Tab> {
     }
     tabs.push(Tab::Libreria);
     tabs
+}
+
+/// Ritaglia ad `area` le zone cliccabili registrate da `from` in poi e toglie quelle fuori vista:
+/// una riga che scorre sotto le schede o oltre il bordo in basso non risponde più al mouse lì.
+pub(in crate::boundary::ui::explorer) fn clip_areas<T>(areas: &mut Vec<(T, Rect)>, from: usize, area: Rect) {
+    let mut i = 0;
+    areas.retain_mut(|(_, r)| {
+        i += 1;
+        if i <= from {
+            return true;
+        }
+        let Some(seen) = intersect(*r, area) else { return false };
+        *r = seen;
+        true
+    });
 }
 
 /// Altezza della barra in cima dati i DIP disponibili sopra la barra delle azioni.
@@ -247,6 +263,32 @@ mod tests {
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 0.51
+    }
+
+    #[test]
+    fn clickable_areas_are_clipped_to_the_visible_zone() {
+        let area = Rect::new(0.0, 100.0, 200.0, 100.0);
+        let mut v = vec![
+            ("scheda", Rect::new(0.0, 60.0, 60.0, 26.0)),
+            ("sopra", Rect::new(0.0, 60.0, 200.0, 40.0)),
+            ("a metà in alto", Rect::new(0.0, 90.0, 200.0, 32.0)),
+            ("dentro", Rect::new(10.0, 130.0, 50.0, 20.0)),
+            ("a metà in basso", Rect::new(0.0, 190.0, 200.0, 32.0)),
+            ("sotto", Rect::new(0.0, 200.0, 200.0, 32.0)),
+        ];
+        clip_areas(&mut v, 1, area);
+        assert_eq!(
+            v,
+            vec![
+                ("scheda", Rect::new(0.0, 60.0, 60.0, 26.0)),
+                ("a metà in alto", Rect::new(0.0, 100.0, 200.0, 22.0)),
+                ("dentro", Rect::new(10.0, 130.0, 50.0, 20.0)),
+                ("a metà in basso", Rect::new(0.0, 190.0, 200.0, 10.0)),
+            ]
+        );
+        // Zona vuota: non resta niente di cliccabile.
+        clip_areas(&mut v, 1, Rect::new(0.0, 100.0, 200.0, 0.0));
+        assert_eq!(v.len(), 1);
     }
 
     #[test]

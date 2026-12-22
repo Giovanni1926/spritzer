@@ -4,6 +4,7 @@
 //! con riga verticale e nome sui blocchi ridotti. Il click su una modifica porta al suo blocco.
 //! La disposizione è pura e testabile senza disegnare.
 
+use super::layout::clip_areas;
 use super::{Hit, PAD, PromptTransform, PromptView, FIXED_TRANSFORM, byte_line_col, line_starts};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::widgets::{self, Style};
@@ -145,6 +146,7 @@ pub(super) fn draw(
     hover: Option<(f32, f32)>,
     zoom: f32,
 ) -> Rect {
+    let first_hit = pv.hits.len();
     let (content, pin_btn) = super::tabs::draw_after_head(d, t, area, can_pin, pinned, hover);
     if let Some(br) = pin_btn {
         pv.hits.push((Hit::AfterPin, br));
@@ -160,6 +162,7 @@ pub(super) fn draw(
     if editor.w > 0.0 && editor.h > 0.0 {
         pv.after.draw_area(d, editor, t, et, false, hover, zoom);
     }
+    clip_areas(&mut pv.hits, first_hit, area);
     editor
 }
 

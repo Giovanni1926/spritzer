@@ -334,7 +334,8 @@ fn reset_rect(panel: Rect) -> Rect {
     Rect::new(panel.x + PAD, panel.y + panel.h - FOOTER_H + (FOOTER_H - BTN_H) / 2.0, RESET_W, BTN_H)
 }
 
-fn intersect(a: Rect, b: Rect) -> Option<Rect> {
+/// La parte comune a due rettangoli, `None` se è vuota.
+pub(super) fn intersect(a: Rect, b: Rect) -> Option<Rect> {
     let x = a.x.max(b.x);
     let y = a.y.max(b.y);
     let right = (a.x + a.w).min(b.x + b.w);

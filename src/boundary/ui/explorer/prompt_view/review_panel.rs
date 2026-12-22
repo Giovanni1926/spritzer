@@ -8,6 +8,7 @@
 //! scorrimento, anteprime) resta lo stesso quando arriva una nuova analisi.
 
 use super::super::prompt_card::{self, CODE_LH, CODE_PAD};
+use super::layout::clip_areas;
 use super::{FileLink, Hit, PAD, PromptAnalysis, PromptNote, PromptView};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::tooltip::wrap;
@@ -669,7 +670,9 @@ fn summary_text(analysis: &PromptAnalysis) -> (String, Option<String>) {
         (title, subtitle)
     } else {
         let title = tr("Pronto da inviare").to_string();
-        let subtitle = if others > 0 {
+        let subtitle = if others == 1 {
+            Some(fill("Resta {} consiglio, se vuoi.", &[&others.to_string()]))
+        } else if others > 0 {
             Some(fill("Restano {} consigli, se vuoi.", &[&others.to_string()]))
         } else {
             Some(tr("Niente da sistemare.").to_string())
@@ -995,9 +998,13 @@ pub(super) fn draw(pv: &mut PromptView, d: &mut Draw, t: &Theme, et: &Theme, r: 
     let o = tones(t);
     d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
     d.fill(r.x, r.y, r.w, 1.0, hex(o.border));
+    pv.review.hover_rects.clear();
     if r.w <= 0.0 || r.h <= 0.0 {
         return;
     }
+    // Il mouse sulle schede o sulla barra delle azioni non illumina la riga che ci scorre sotto.
+    let hover = hover.filter(|&(x, y)| r.contains(x, y));
+    let (first_hit, first_tip) = (pv.hits.len(), pv.note_tips.len());
     let measure = |s: &str, size: f32, bold: bool| d.r.ui_text_width_as(s, size, bold);
     let layout = build_layout(&pv.analysis, &pv.review, &pv.last_text, r.w, &measure);
     let max_scroll = (layout.content_h - r.h).max(0.0);
@@ -1018,7 +1025,6 @@ pub(super) fn draw(pv: &mut PromptView, d: &mut Draw, t: &Theme, et: &Theme, r: 
         };
         pv.review.scroll = want.clamp(0.0, max_scroll);
     }
-    pv.review.hover_rects.clear();
     d.push_clip(r.x, r.y, r.w, r.h);
     let scroll = pv.review.scroll;
     for entry in &layout.entries {
@@ -1039,12 +1045,21 @@ pub(super) fn draw(pv: &mut PromptView, d: &mut Draw, t: &Theme, et: &Theme, r: 
             EntryKind::More { hidden } => draw_more(pv, d, t, r, y, *hidden, hover),
         }
     }
+    clip_to_view(pv, first_hit, first_tip, r);
     if max_scroll > 0.0 {
         let th = (r.h * r.h / layout.content_h.max(r.h)).max(18.0).min(r.h);
         let ty = r.y + (r.h - th) * scroll / max_scroll;
         d.fill_round(r.x + r.w - 7.0, ty, 4.0, th, 2.0, hex(o.border_strong));
     }
     d.pop_clip();
+}
+
+/// Righe e pulsanti del pannello rispondono al mouse (click, hover, suggerimenti) solo nella parte
+/// a vista in `r`: quella che scorre sotto le schede o oltre il bordo in basso si scarta.
+fn clip_to_view(pv: &mut PromptView, first_hit: usize, first_tip: usize, r: Rect) {
+    clip_areas(&mut pv.hits, first_hit, r);
+    clip_areas(&mut pv.note_tips, first_tip, r);
+    clip_areas(&mut pv.review.hover_rects, 0, r);
 }
 
 fn draw_summary(d: &mut Draw, t: &Theme, r: Rect, y: f32, title_lines: &[String], subtitle_lines: &[String]) {
@@ -1539,6 +1554,7 @@ impl PromptView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::layout::Tab;
     use crate::boundary::ui::explorer::prompt_view::{LintRef, NoteSeverity, PromptClick, PromptOut, PromptTransform};
     use crate::entity::prompt::lint::RuleId;
 
@@ -1648,11 +1664,44 @@ mod tests {
         pv.analysis = analysis_with(vec![note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 0)]);
         let (title, sub) = summary_text(&pv.analysis);
         assert_eq!(title, "Pronto da inviare");
-        assert_eq!(sub.as_deref(), Some("Restano 1 consigli, se vuoi."));
+        assert_eq!(sub.as_deref(), Some("Resta 1 consiglio, se vuoi."));
+        pv.analysis = analysis_with(vec![
+            note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 0),
+            note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 40),
+        ]);
+        assert_eq!(summary_text(&pv.analysis).1.as_deref(), Some("Restano 2 consigli, se vuoi."));
         pv.analysis.notes.clear();
         let (title, sub) = summary_text(&pv.analysis);
         assert_eq!(title, "Pronto da inviare");
         assert_eq!(sub.as_deref(), Some("Niente da sistemare."));
+    }
+
+    #[test]
+    fn rows_scrolled_under_the_tabs_do_not_take_their_clicks() {
+        let mut pv = PromptView::new();
+        pv.analysis = analysis_with(vec![note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 0)]);
+        pv.review_visible = true;
+        // Schede fra 0 e 38, pannello fra 38 e 138; una riga scorsa a metà sotto le schede con il
+        // suo pulsante coperto, e una oltre il bordo in basso.
+        let view = Rect::new(0.0, 38.0, 200.0, 100.0);
+        pv.hits.push((Hit::Tab(Tab::Dopo), Rect::new(70.0, 6.0, 60.0, 26.0)));
+        pv.hits.push((Hit::ReviewOpen(0), Rect::new(0.0, 10.0, 200.0, 40.0)));
+        pv.hits.push((Hit::NoteMenu(0), Rect::new(80.0, 8.0, 28.0, 26.0)));
+        pv.hits.push((Hit::ReviewMore, Rect::new(0.0, 130.0, 200.0, 28.0)));
+        pv.note_tips.push((0, Rect::new(0.0, 10.0, 200.0, 40.0)));
+        pv.review.record_hover_rect(0, Rect::new(0.0, 10.0, 200.0, 40.0));
+        clip_to_view(&mut pv, 1, 0, view);
+        assert_eq!(pv.hits.len(), 3, "il pulsante del tutto coperto non risponde");
+        assert_eq!(pv.hits[1], (Hit::ReviewOpen(0), Rect::new(0.0, 38.0, 200.0, 12.0)));
+        assert_eq!(pv.hits[2], (Hit::ReviewMore, Rect::new(0.0, 130.0, 200.0, 8.0)));
+        assert!(pv.note_tip_at(90.0, 20.0).is_none() && pv.note_tip_at(90.0, 45.0).is_some());
+        assert!(!pv.update_link_hover(90.0, 20.0), "sulle schede nessuna nota si illumina");
+        assert!(pv.update_link_hover(90.0, 45.0));
+        assert_eq!(pv.interactive_at(90.0, 150.0), None, "sotto il bordo in basso niente");
+        // Il click su «Dopo» cambia scheda e non apre la nota né il suo menu.
+        assert_eq!(pv.click(90.0, 20.0), PromptClick::Handled(Vec::new()));
+        assert_eq!(pv.tab, Tab::Dopo);
+        assert_eq!(pv.review_open_index(), None);
     }
 
     #[test]
