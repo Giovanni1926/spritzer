@@ -113,6 +113,8 @@ pub struct SymbolRequest {
 pub struct Found {
     pub hit: Hit,
     pub def: Option<SymbolKind>,
+    /// Riga 0-based del primo `#[cfg(test)]` del file del risultato, se c'è (solo file Rust).
+    pub cfg_test_line: Option<u32>,
 }
 
 /// Lotto di risultati preso con [`SearchHandle::take`].

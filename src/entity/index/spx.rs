@@ -35,6 +35,8 @@ pub struct SpxData {
     pub ids: Vec<(String, Vec<(FileId, u8)>)>,
     /// Trigramma → bucket (`file_id >> BUCKET_SHIFT`) crescenti.
     pub trigrams: Vec<(u32, Vec<u32>)>,
+    /// Riga 0-based del primo `#[cfg(test)]` per file, ordinata per `FileId`.
+    pub cfg_tests: Vec<(FileId, u32)>,
 }
 
 #[derive(Debug)]
@@ -73,6 +75,7 @@ const MAX_INFLATED: u64 = 256 * 1024 * 1024;
 const SEC_DEFS: usize = 0;
 const SEC_IDS: usize = 1;
 const SEC_TRIGRAMS: usize = 2;
+const SEC_CFG_TESTS: usize = 3;
 
 /// Voce dell'indice sparso: prima chiave della pagina, posizione e lunghezza compressa.
 #[derive(Clone, Debug)]
@@ -212,6 +215,12 @@ pub fn write(data: &SpxData, out: &mut impl Write) -> io::Result<()> {
         |(t, _)| tri_key(*t).to_vec(),
         |(_, buckets), out| encode_buckets(out, buckets, nb),
     );
+    let cfg_tests = build_section(
+        &mut buf,
+        &data.cfg_tests,
+        |(file, _)| file.to_be_bytes().to_vec(),
+        |(_, line), out| put_varint(out, *line as u64),
+    );
 
     // TOC.
     let mut toc = Vec::new();
@@ -220,6 +229,7 @@ pub fn write(data: &SpxData, out: &mut impl Write) -> io::Result<()> {
     put_pages(&mut toc, &defs);
     put_pages(&mut toc, &ids);
     put_pages(&mut toc, &tris);
+    put_pages(&mut toc, &cfg_tests);
     let toc_off = buf.len() as u64;
     let toc_comp = deflate(&toc);
     buf.extend_from_slice(&toc_comp);
@@ -317,7 +327,7 @@ pub struct SpxReader<R: Read + Seek> {
     root: String,
     files: FileList,
     n_buckets: u32,
-    sparse: [Vec<PageRef>; 3],
+    sparse: [Vec<PageRef>; 4],
 }
 
 fn get_pages(toc: &[u8], pos: &mut usize, limit: u64) -> Result<Vec<PageRef>, SpxError> {
@@ -393,6 +403,7 @@ impl<R: Read + Seek> SpxReader<R> {
             get_pages(&toc, &mut pos, toc_off)?,
             get_pages(&toc, &mut pos, toc_off)?,
             get_pages(&toc, &mut pos, toc_off)?,
+            get_pages(&toc, &mut pos, toc_off)?,
         ];
 
         src.seek(SeekFrom::Start(ft_off))?;
@@ -453,6 +464,15 @@ impl<R: Read + Seek> SpxReader<R> {
         decode_page(raw, |r, p| decode_buckets(r, p, nb))
     }
 
+    fn cfg_tests_page(&self, raw: &[u8]) -> Result<Vec<Keyed<u32>>, SpxError> {
+        let v = decode_page(raw, |r, p| u32::try_from(get_varint(r, p)?).ok())?;
+        let n = self.files.len() as u32;
+        if v.iter().any(|(k, _)| k.len() != 4 || u32::from_be_bytes([k[0], k[1], k[2], k[3]]) >= n) {
+            return Err(SpxError::Corrupt("riga cfg(test) fuori dai file"));
+        }
+        Ok(v)
+    }
+
     /// Definizioni con questo nome esatto.
     pub fn defs(&mut self, name: &str) -> Result<Vec<DefLoc>, SpxError> {
         let Some(raw) = self.page_for(SEC_DEFS, name.as_bytes())? else { return Ok(Vec::new()) };
@@ -482,6 +502,25 @@ impl<R: Read + Seek> SpxReader<R> {
         Ok(self.tri_page(&raw)?.into_iter().find(|(k, _)| k[..] == key).map(|(_, v)| v))
     }
 
+    /// Riga 0-based del primo `#[cfg(test)]` del file `file`, se registrata.
+    pub fn cfg_test_line(&mut self, file: FileId) -> Result<Option<u32>, SpxError> {
+        let key = file.to_be_bytes();
+        let Some(raw) = self.page_for(SEC_CFG_TESTS, &key)? else { return Ok(None) };
+        Ok(self.cfg_tests_page(&raw)?.into_iter().find(|(k, _)| k.as_slice() == key).map(|(_, line)| line))
+    }
+
+    /// Tutte le righe di `#[cfg(test)]` registrate, ordinate per `FileId`.
+    pub fn cfg_tests(&mut self) -> Result<Vec<(FileId, u32)>, SpxError> {
+        let mut out = Vec::new();
+        for i in 0..self.sparse[SEC_CFG_TESTS].len() {
+            let raw = self.read_page(SEC_CFG_TESTS, i)?;
+            for (k, line) in self.cfg_tests_page(&raw)? {
+                out.push((u32::from_be_bytes([k[0], k[1], k[2], k[3]]), line));
+            }
+        }
+        Ok(out)
+    }
+
     /// Tutto il contenuto (per la compattazione base + overlay, in background).
     pub fn read_all(&mut self) -> Result<SpxData, SpxError> {
         let mut data = SpxData { root: self.root.clone(), files: self.files.to_vec(), ..Default::default() };
@@ -502,6 +541,12 @@ impl<R: Read + Seek> SpxReader<R> {
             for (k, v) in self.tri_page(&raw)? {
                 let t = (k[0] as u32) << 16 | (k[1] as u32) << 8 | k[2] as u32;
                 data.trigrams.push((t, v));
+            }
+        }
+        for i in 0..self.sparse[SEC_CFG_TESTS].len() {
+            let raw = self.read_page(SEC_CFG_TESTS, i)?;
+            for (k, line) in self.cfg_tests_page(&raw)? {
+                data.cfg_tests.push((u32::from_be_bytes([k[0], k[1], k[2], k[3]]), line));
             }
         }
         Ok(data)
@@ -603,7 +648,12 @@ mod tests {
                 (t, b)
             })
             .collect();
-        SpxData { root: "C:/work/progetto".into(), files, defs, ids, trigrams }
+        let mut cfg_tests: Vec<(FileId, u32)> = (0..nf)
+            .filter(|i| i % 11 == 0)
+            .map(|i| (i, (i * 7) % 4000))
+            .collect();
+        cfg_tests.sort_unstable();
+        SpxData { root: "C:/work/progetto".into(), files, defs, ids, trigrams, cfg_tests }
     }
 
     fn to_bytes(d: &SpxData) -> Vec<u8> {
@@ -635,6 +685,14 @@ mod tests {
         for (t, b) in d.trigrams.iter().step_by(211) {
             assert_eq!(r.trigram(*t).unwrap().as_ref(), Some(b));
         }
+        let n = d.files.len() as u32;
+        for (file, line) in &d.cfg_tests {
+            assert_eq!(r.cfg_test_line(*file).unwrap(), Some(*line));
+        }
+        let missing = (0..n).find(|f| !d.cfg_tests.iter().any(|(x, _)| x == f)).unwrap();
+        assert_eq!(r.cfg_test_line(missing).unwrap(), None);
+        assert_eq!(r.cfg_test_line(n).unwrap(), None);
+        assert_eq!(r.cfg_tests().unwrap(), d.cfg_tests);
         for i in 0..r.sparse[SEC_IDS].len() {
             let key = String::from_utf8(r.sparse[SEC_IDS][i].key.clone()).unwrap();
             let expected = &d.ids.iter().find(|(k, _)| *k == key).unwrap().1;
@@ -688,10 +746,13 @@ mod tests {
             defs: vec![("foo".into(), vec![DefLoc { file: 1, line: 0, col: 0, kind: SymbolKind::Sql }])],
             ids: vec![("foo".into(), vec![(0, CTX_CODE), (1, CTX_DEF | CTX_CODE)])],
             trigrams: vec![(0x666f6f, vec![0])],
+            cfg_tests: vec![(0, 12)],
         };
         let mut r = SpxReader::open(Cursor::new(to_bytes(&d))).unwrap();
         assert_eq!(r.read_all().unwrap(), d);
         assert_eq!(r.ids("foo").unwrap(), vec![(0, CTX_CODE), (1, 3)]);
+        assert_eq!(r.cfg_test_line(0).unwrap(), Some(12));
+        assert_eq!(r.cfg_test_line(1).unwrap(), None);
     }
 
     #[test]

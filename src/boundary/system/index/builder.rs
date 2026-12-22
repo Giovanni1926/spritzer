@@ -37,6 +37,7 @@ struct Acc {
     defs: HashMap<String, Vec<DefLoc>>,
     ids: HashMap<String, Vec<(FileId, u8)>>,
     tris: HashMap<u32, Vec<u32>>,
+    cfg_tests: Vec<(FileId, u32)>,
 }
 
 impl Acc {
@@ -59,11 +60,19 @@ impl Acc {
                 v.push(bucket);
             }
         }
+        if let Some(line) = f.cfg_test {
+            self.cfg_tests.push((file, line));
+        }
     }
 
     /// Il contrario di [`Acc::into_data`] (le chiavi di `data` sono già uniche).
     fn from_data(data: SpxData) -> Acc {
-        Acc { defs: data.defs.into_iter().collect(), ids: data.ids.into_iter().collect(), tris: data.trigrams.into_iter().collect() }
+        Acc {
+            defs: data.defs.into_iter().collect(),
+            ids: data.ids.into_iter().collect(),
+            tris: data.trigrams.into_iter().collect(),
+            cfg_tests: data.cfg_tests,
+        }
     }
 
     fn into_data(self, root: String, files: Vec<FileEntry>) -> SpxData {
@@ -73,6 +82,7 @@ impl Acc {
             defs: self.defs.into_iter().collect(),
             ids: self.ids.into_iter().collect(),
             trigrams: self.tris.into_iter().collect(),
+            cfg_tests: self.cfg_tests,
         };
         finish(&mut data);
         data
@@ -323,6 +333,11 @@ pub fn merge(base: SpxData, files: Vec<FileEntry>, changed: Vec<(String, Option<
             acc.tris.insert(tri, v);
         }
     }
+    for (file, line) in base.cfg_tests {
+        if let Some(Some(n)) = remap.get(file as usize) {
+            acc.cfg_tests.push((*n, line));
+        }
+    }
     for (path, f) in &changed {
         if let (Some(f), Some(id)) = (f, new_ids.get(path.as_str())) {
             acc.add(*id, f);
@@ -346,6 +361,9 @@ pub fn add_facts(data: &mut SpxData, file: FileId, facts: &FileFacts) {
     }
     for (tri, b) in acc.tris {
         data.trigrams.push((tri, b));
+    }
+    for (file, line) in acc.cfg_tests {
+        data.cfg_tests.push((file, line));
     }
 }
 
@@ -374,6 +392,8 @@ pub fn finish(data: &mut SpxData) {
         v.sort_unstable();
         v.dedup();
     });
+    data.cfg_tests.sort_by_key(|(f, _)| *f);
+    data.cfg_tests.dedup_by_key(|(f, _)| *f);
 }
 
 /// Unisce le voci adiacenti con la stessa chiave (lista già ordinata per chiave) e normalizza
@@ -423,6 +443,7 @@ mod tests {
         for (_, v) in &d.trigrams {
             assert!(v.windows(2).all(|w| w[0] < w[1]));
         }
+        assert!(d.cfg_tests.windows(2).all(|w| w[0].0 < w[1].0));
     }
 
     fn setup(dir: &Path) -> Vec<FileEntry> {
@@ -634,5 +655,28 @@ mod tests {
         assert_eq!(three.1[0].file, 3);
         // Trigrammi: ogni trigramma presente in precedenza ha un bucket coerente (tutti i file in bucket 0).
         assert!(m.trigrams.iter().all(|(_, b)| b == &vec![0]));
+    }
+
+    #[test]
+    fn cfg_test_line_segue_i_file_nella_costruzione_e_nel_merge() {
+        let src = |n: u32| format!("fn f{n}() {{}}\n#[cfg(test)]\nmod tests {{ fn t{n}() {{ f{n}(); }} }}\n");
+        let files = vec![entry("a.rs", Lang::Rust), entry("b.rs", Lang::Rust), entry("c.rs", Lang::Rust)];
+        let mut d = SpxData { root: "r".into(), files, ..SpxData::default() };
+        for (i, f) in [0u32, 1, 2].iter().enumerate() {
+            add_facts(&mut d, i as FileId, &facts::extract(Lang::Rust, &src(*f)));
+        }
+        finish(&mut d);
+        sorted_ok(&d);
+        assert_eq!(d.cfg_tests, vec![(0, 1), (1, 1), (2, 1)]);
+        // Rinomina/aggiunta: a.rs cancellato, b.rs invariato, c.rs cambiato, z.rs nuovo.
+        let files = vec![entry("b.rs", Lang::Rust), entry("c.rs", Lang::Rust), entry("z.rs", Lang::Rust)];
+        let changed = vec![
+            ("a.rs".to_string(), None),
+            ("c.rs".to_string(), Some(facts::extract(Lang::Rust, "fn c() {}\n// niente test\n"))),
+            ("z.rs".to_string(), Some(facts::extract(Lang::Rust, "fn z() {}\n\n#[cfg(test)]\nmod tests {}\n"))),
+        ];
+        let m = merge(d, files, changed);
+        sorted_ok(&m);
+        assert_eq!(m.cfg_tests, vec![(0, 1), (2, 2)]);
     }
 }

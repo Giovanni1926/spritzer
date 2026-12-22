@@ -32,8 +32,9 @@ pub use files::{FileList, FileRef};
 pub type FileId = u32;
 
 /// Versione del formato `.spx`: cambia se cambiano schema, codifiche o regole del lexer usate
-/// per l'estrazione (un indice di un'altra versione si ricostruisce da zero).
-pub const FORMAT_VERSION: u16 = 1;
+/// per l'estrazione (un indice di un'altra versione si ricostruisce da zero). Versione 2:
+/// aggiunta la sezione con la riga di `#[cfg(test)]` per file (#168).
+pub const FORMAT_VERSION: u16 = 2;
 
 /// File per bucket dei trigrammi = `1 << BUCKET_SHIFT` (8).
 pub const BUCKET_SHIFT: u8 = 3;
@@ -171,6 +172,8 @@ pub struct FileFacts {
     pub ids: Vec<(String, u8)>,
     /// Trigrammi ASCII case-folded come `u24` (`b0 << 16 | b1 << 8 | b2`), ordinati, senza doppioni.
     pub trigrams: Vec<u32>,
+    /// Riga 0-based del primo `#[cfg(test)]` del file, se c'è (#168).
+    pub cfg_test: Option<u32>,
 }
 
 /// Documento aperto con modifiche non salvate, o mai salvato (console momentanee): si cerca in

@@ -14,6 +14,8 @@ use crate::entity::text::encoding::Encoding;
 pub const DEFAULT_EDITOR_FRAC: f32 = 0.45;
 /// Larghezza predefinita della colonna di sinistra (DIP).
 pub const DEFAULT_SIDEBAR_W: f32 = 230.0;
+/// Numero massimo di agenti paralleli proposto dalla divisione del lavoro (#168, I-34).
+pub const DEFAULT_MAX_PARALLEL_AGENTS: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -88,6 +90,10 @@ pub struct Config {
     /// più restano come tab nella barra in alto. Vale anche un minimo di spazio per terminale,
     /// vedi `App::place_new_pane`.
     pub max_panes: usize,
+    /// Numero massimo di agenti paralleli usato per dividere richieste indipendenti in
+    /// workspace su worktree (#168, I-34); almeno 1.
+    #[serde(default = "default_max_parallel_agents")]
+    pub max_parallel_agents: usize,
     /// Smistamento dei link cliccabili: `auto` (localhost/loopback → browser interno, il resto
     /// nel browser di sistema), `internal` (tutto nel browser interno), `external` (tutto nel
     /// browser di sistema).
@@ -239,6 +245,7 @@ impl Default for Config {
             browser_width: 0.5,
             sidebar_width: DEFAULT_SIDEBAR_W,
             max_panes: 8,
+            max_parallel_agents: DEFAULT_MAX_PARALLEL_AGENTS,
             link_routing: "auto".into(),
             claude_plan: String::new(),
             claude_plan_detected: None,
@@ -262,6 +269,10 @@ fn default_language() -> String {
     "it".into()
 }
 
+fn default_max_parallel_agents() -> usize {
+    DEFAULT_MAX_PARALLEL_AGENTS
+}
+
 /// Nome di tema opzionale: un nome sconosciuto (o rimosso) equivale a vuoto,
 /// cioè il tema segue quello dell'app.
 fn deserialize_optional_theme<'de, D>(deserializer: D) -> Result<String, D::Error>
@@ -281,6 +292,11 @@ impl Config {
     /// «Mostra di nuovo i suggerimenti»: svuota l'elenco dei suggerimenti già visti.
     pub fn reset_hints_seen(&mut self) {
         self.hints_seen.clear();
+    }
+
+    /// Limite effettivo di agenti paralleli per la divisione del lavoro (almeno 1).
+    pub fn parallel_agent_limit(&self) -> usize {
+        self.max_parallel_agents.max(1)
     }
 
     /// Piano Claude in uso: la scelta manuale se non vuota, altrimenti quello rilevato, altrimenti "".
@@ -553,5 +569,25 @@ mod tests {
         assert!(!toml::to_string(&Config::default()).unwrap().contains("shift_enter"));
         let s = toml::to_string(&c).unwrap();
         assert_eq!(toml::from_str::<Config>(&s).unwrap(), c);
+    }
+
+    #[test]
+    fn max_parallel_agents_default_roundtrip_e_limite() {
+        assert_eq!(DEFAULT_MAX_PARALLEL_AGENTS, 4);
+        assert_eq!(Config::default().max_parallel_agents, 4);
+        // File esistenti senza la chiave: si parte da 4.
+        let old: Config = toml::from_str("font_size = 12.0\n").unwrap();
+        assert_eq!(old.max_parallel_agents, 4);
+        assert_eq!(old.parallel_agent_limit(), 4);
+        // Valore scelto: scritto e riletto uguale.
+        let custom: Config = toml::from_str("max_parallel_agents = 2\n").unwrap();
+        assert_eq!(custom.max_parallel_agents, 2);
+        assert_eq!(custom.parallel_agent_limit(), 2);
+        let s = toml::to_string_pretty(&custom).unwrap();
+        assert!(s.contains("max_parallel_agents = 2"));
+        assert_eq!(toml::from_str::<Config>(&s).unwrap(), custom);
+        // Zero o valori assurdi non azzerano la divisione: resta almeno un agente.
+        let zero: Config = toml::from_str("max_parallel_agents = 0\n").unwrap();
+        assert_eq!(zero.parallel_agent_limit(), 1);
     }
 }
