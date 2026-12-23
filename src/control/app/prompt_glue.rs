@@ -251,9 +251,12 @@ impl App {
         if file.is_none()
             && self.prompt.file.is_none()
             && self.explorer.prompt_snapshot().is_some_and(|s| s.text.trim().is_empty())
-            && let Some(draft) = self.prompt_draft_restore()
+            && let Some((draft, templates)) = self.prompt_draft_restore()
         {
             self.explorer.set_prompt_text(c, &draft, false);
+            if let Some(templates) = templates {
+                self.explorer.set_prompt_templates(c, &templates);
+            }
         }
         // Punto di partenza della bozza: ciò che si aggiunge da qui in poi è una modifica.
         if let Some(snap) = self.explorer.prompt_snapshot() {

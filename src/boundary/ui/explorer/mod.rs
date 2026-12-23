@@ -4124,6 +4124,29 @@ impl Explorer {
         .unwrap_or(false)
     }
 
+    /// Template del Prompt Cleaner usati nel «Prima» della finestra del prompt (#224).
+    pub fn prompt_templates(&mut self) -> crate::entity::prompt::draft::DraftTemplates {
+        let Some(c) = self.find_console_kind(crate::entity::console::ConsoleKind::Prompt) else {
+            return Default::default();
+        };
+        self.with_console_mut(c, |e| e.prompt.as_ref().map(|p| p.template_draft()))
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    /// Ripristina i template del Prompt Cleaner della finestra del prompt `c` dalla bozza (#224).
+    pub fn set_prompt_templates(
+        &mut self,
+        c: crate::entity::console::Console,
+        templates: &crate::entity::prompt::draft::DraftTemplates,
+    ) {
+        self.with_console_mut(c, |e| {
+            if let Some(p) = e.prompt.as_deref_mut() {
+                p.restore_templates(templates);
+            }
+        });
+    }
+
     /// Sostituisce il testo della finestra del prompt `c` (es. incollato lungo #139) e azzera
     /// l'analisi; `all_pasted` segna l'intero testo come incollato per la segmentazione.
     pub fn set_prompt_text(&mut self, c: crate::entity::console::Console, text: &str, all_pasted: bool) -> bool {

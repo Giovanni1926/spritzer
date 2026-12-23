@@ -61,6 +61,26 @@ pub fn workspace_key(root: &str) -> String {
     t.to_lowercase()
 }
 
+/// Template del Prompt Cleaner richiamati nel «Prima» di una bozza (#224).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DraftTemplates {
+    /// Id dei template usati, in ordine di primo uso.
+    pub used: Vec<String>,
+    /// I template sono ancora aperti (alla riapertura tornano le sezioni mancanti).
+    pub open: bool,
+}
+
+impl DraftTemplates {
+    pub fn new(used: Vec<String>, open: bool) -> Self {
+        Self { used, open }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.used.is_empty()
+    }
+}
+
 /// Bozze di un workspace: testo per destinazione. Si serializza in un file JSON per workspace.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -72,16 +92,28 @@ pub struct Drafts {
     pub workspace: String,
     /// Testo della bozza per destinazione, in ordine di id.
     pub drafts: BTreeMap<Destination, String>,
+    /// Template usati per destinazione (#224); facoltativo: i file di prima non lo hanno.
+    pub templates: BTreeMap<Destination, DraftTemplates>,
 }
 
 impl Drafts {
     /// Nessuna bozza per il workspace `workspace` (`v` e chiave già impostati).
     pub fn new(workspace: &str) -> Self {
-        Self { v: VERSION, workspace: workspace_key(workspace), drafts: BTreeMap::new() }
+        Self {
+            v: VERSION,
+            workspace: workspace_key(workspace),
+            drafts: BTreeMap::new(),
+            templates: BTreeMap::new(),
+        }
     }
 
     pub fn get(&self, destination: Destination) -> Option<&str> {
         self.drafts.get(&destination).map(String::as_str)
+    }
+
+    /// Template della bozza di `destination`, se la bozza esiste e li ha.
+    pub fn templates(&self, destination: Destination) -> Option<&DraftTemplates> {
+        self.templates.get(&destination)
     }
 
     pub fn len(&self) -> usize {
@@ -94,6 +126,7 @@ impl Drafts {
 
     pub fn clear(&mut self) {
         self.drafts.clear();
+        self.templates.clear();
     }
 
     /// Destinazioni e testi delle bozze, in ordine di destinazione.
@@ -101,13 +134,15 @@ impl Drafts {
         self.drafts.iter().map(|(&d, t)| (d, t.as_str()))
     }
 
-    /// Imposta la bozza di `destination` al `text`: il testo vuoto la cancella.
-    /// Un testo oltre [`MAX_BYTES`] dà [`DraftError::TooLarge`] senza toccare la bozza precedente.
-    /// `true` se la bozza è cambiata.
+    /// Imposta la bozza di `destination` al `text`: il testo vuoto la cancella (con i suoi
+    /// template). Un testo oltre [`MAX_BYTES`] dà [`DraftError::TooLarge`] senza toccare la bozza
+    /// precedente. `true` se la bozza è cambiata.
     pub fn set(&mut self, destination: Destination, text: &str) -> Result<bool, DraftError> {
         check_text(text)?;
         if text.is_empty() {
-            return Ok(self.drafts.remove(&destination).is_some());
+            let removed = self.drafts.remove(&destination).is_some();
+            let had_templates = self.templates.remove(&destination).is_some();
+            return Ok(removed || had_templates);
         }
         if self.drafts.get(&destination).is_some_and(|old| old == text) {
             return Ok(false);
@@ -116,9 +151,48 @@ impl Drafts {
         Ok(true)
     }
 
-    /// Toglie la bozza di `destination`; `true` se c'era.
+    /// Imposta testo e template della bozza di `destination` in un solo passo: il testo vuoto o
+    /// senza template la cancella. Oltre [`MAX_BYTES`] non tocca nulla.
+    pub fn set_with_templates(
+        &mut self,
+        destination: Destination,
+        text: &str,
+        templates: &DraftTemplates,
+    ) -> Result<bool, DraftError> {
+        check_text(text)?;
+        if text.is_empty() {
+            return self.set(destination, "");
+        }
+        let mut changed = false;
+        if self.drafts.get(&destination).is_none_or(|old| old != text) {
+            self.drafts.insert(destination, text.to_string());
+            changed = true;
+        }
+        changed |= self.set_templates(destination, templates);
+        Ok(changed)
+    }
+
+    /// Sostituisce i template della bozza di `destination` (solo se la bozza esiste); un elenco
+    /// vuoto li toglie. `true` se sono cambiati.
+    pub fn set_templates(&mut self, destination: Destination, templates: &DraftTemplates) -> bool {
+        if !self.drafts.contains_key(&destination) {
+            return false;
+        }
+        if templates.is_empty() {
+            return self.templates.remove(&destination).is_some();
+        }
+        if self.templates.get(&destination).is_some_and(|old| old == templates) {
+            return false;
+        }
+        self.templates.insert(destination, templates.clone());
+        true
+    }
+
+    /// Toglie la bozza di `destination` (con i suoi template); `true` se c'era.
     pub fn remove(&mut self, destination: Destination) -> bool {
-        self.drafts.remove(&destination).is_some()
+        let removed = self.drafts.remove(&destination).is_some();
+        let had_templates = self.templates.remove(&destination).is_some();
+        removed || had_templates
     }
 }
 
@@ -218,6 +292,44 @@ mod tests {
         d.set(2, "b").unwrap();
         d.clear();
         assert!(d.is_empty());
+    }
+
+    #[test]
+    fn templates_stay_with_their_draft_and_clear_with_it() {
+        let mut d = Drafts::new(r"C:\Proj");
+        let two = DraftTemplates::new(vec!["bug".into(), "feature".into()], true);
+        assert_eq!(d.set_with_templates(3, "richiesta", &two), Ok(true));
+        assert_eq!(d.templates(3), Some(&two));
+        assert_eq!(d.templates(7), None);
+
+        // Riscrivere lo stesso testo con gli stessi template non è un cambiamento.
+        assert_eq!(d.set_with_templates(3, "richiesta", &two), Ok(false));
+        // Aggiornare solo il testo non tocca i template.
+        assert_eq!(d.set(3, "richiesta lunga"), Ok(true));
+        assert_eq!(d.templates(3), Some(&two));
+        // Un elenco vuoto toglie i template.
+        assert!(d.set_templates(3, &DraftTemplates::default()));
+        assert_eq!(d.templates(3), None);
+        // Un testo vuoto cancella bozza e template; oltre il limite non tocca nulla.
+        assert!(d.set_templates(3, &two));
+        assert_eq!(d.set_with_templates(3, "x".repeat(MAX_BYTES + 1).as_str(), &two), Err(DraftError::TooLarge));
+        assert_eq!(d.get(3), Some("richiesta lunga"));
+        assert_eq!(d.set(3, ""), Ok(true));
+        assert_eq!(d.get(3), None);
+        assert_eq!(d.templates(3), None);
+
+        // I template senza bozza non si salvano.
+        let mut d = Drafts::new(r"C:\Proj");
+        assert!(!d.set_templates(1, &two));
+        assert!(d.templates(1).is_none());
+    }
+
+    #[test]
+    fn old_json_without_templates_reads_with_empty_templates() {
+        let json = r#"{"v":1,"workspace":"c:\\proj","drafts":{"3":"ciao"}}"#;
+        let d: Drafts = serde_json::from_str(json).unwrap();
+        assert_eq!(d.get(3), Some("ciao"));
+        assert_eq!(d.templates(3), None);
     }
 
     #[test]

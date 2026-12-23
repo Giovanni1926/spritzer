@@ -230,11 +230,15 @@
   subito senza riavvio: da spenti non compare l'elenco di completamento dei template né il testo
   grigio nel «Prima» vuoto e `Tab` fa quello che faceva prima dei template; i termini della
   sessione e il completamento SQL restano. Spegnendoli con dei template aperti, questi si chiudono
-  e il testo resta. Finché il prompt corrente ha usato un template (aperto o chiuso con `Esc`),
+  e il testo resta. Finchè il prompt corrente ha usato un template (aperto o chiuso con `Esc`),
   nella scheda «Revisione» non compaiono le note sulle caselle mancanti né «Manca la verifica»: la
   nota sulla consegna in un branch condiviso e tutte le altre restano. Tornano con un prompt nuovo
   (invio, «Scarta bozza», testo svuotato). La verifica e il perimetro scritti nelle sezioni valgono
   per gli hook come oggi.
+  La bozza ricorda anche i template usati, in ordine, e se sono ancora aperti: riaprendo Spritzer
+  la finestra torna con i template ricaricati e con le sezioni ancora mancanti; cambiando
+  destinazione seguono il testo. Un template sconosciuto in una bozza si ignora. Il file
+  `.prompt.md` contiene solo il testo: riaprendolo il template non torna.
 - L'indice momentaneo dei termini vale per la sessione dell'agente di destinazione: sta in memoria
   e, per i termini confermati, viene scritto per l'hook di Claude Code (vedi [agenti.md](agenti.md))
   così vale anche nei prompt scritti direttamente nel pane; i termini probabili non entrano nel
@@ -512,10 +516,15 @@
   scrive se il testo contiene un segreto noto (password SQL, variabile segreta).
 - Un file non UTF-8 si apre solo nell'editor. Senza file la finestra parte vuota.
 - La bozza del testo «Prima» si salva automaticamente per workspace e destinazione con una breve
-  pausa dopo l'ultima modifica e si ripropone alla riapertura, anche dopo un riavvio o un crash. Dopo
-  un invio riuscito la bozza si cancella; «Scarta bozza» chiede conferma, svuota il «Prima» e si
-  annulla con `Ctrl+Z`. Cambiando destinazione la bozza segue il testo. Il limite è di 200 KB.
-  Le bozze stanno in `%LOCALAPPDATA%\spritzer\prompt-drafts\`, un file per workspace.
+  pausa dopo l'ultima modifica e si ripropone alla riapertura, anche dopo un riavvio o un crash.
+  Insieme al testo la bozza ricorda i template del Prompt Cleaner usati (`#224`), in ordine, e se
+  sono aperti, così alla riapertura tornano i template e le sezioni mancanti; un id sconosciuto si
+  ignora. Dopo un invio riuscito la bozza si cancella, con i suoi template; «Scarta bozza» chiede
+  conferma, svuota il «Prima» e si annulla con `Ctrl+Z`. Cambiando destinazione la bozza segue il
+  testo e i template. Il limite è di 200 KB.
+  Le bozze stanno in `%LOCALAPPDATA%\spritzer\prompt-drafts\`, un file per workspace; il campo dei
+  template è facoltativo, quindi i file delle versioni precedenti si leggono senza errori. Un file
+  `.prompt.md` contiene solo il testo: i template non sono nel file.
 
 ## Libreria e variabili
 

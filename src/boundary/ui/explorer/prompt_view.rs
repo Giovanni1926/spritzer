@@ -537,6 +537,16 @@ impl PromptView {
         self.last_text.get(n.range.clone()).map(str::to_string)
     }
 
+    /// Template del Prompt Cleaner usati nel «Prima», per la bozza (#224).
+    pub fn template_draft(&self) -> crate::entity::prompt::draft::DraftTemplates {
+        self.templates.draft()
+    }
+
+    /// Ripristina i template dalla bozza letta da disco (#224).
+    pub fn restore_templates(&mut self, templates: &crate::entity::prompt::draft::DraftTemplates) {
+        self.templates.restore(&templates.used, templates.open);
+    }
+
     /// Testo nuovo (finestra appena aperta o riaperta con un incollato lungo): azzera l'analisi
     /// mostrata e, se `all_pasted`, segna tutto il testo come incollato.
     pub fn reset_with_text(&mut self, text: &str, all_pasted: bool) {
