@@ -55,6 +55,17 @@ impl TemplateTip {
         self.state.used_ids()
     }
 
+    /// Il prompt corrente ha usato almeno un template (aperto o chiuso con `Esc`).
+    pub(in crate::boundary::ui::explorer) fn is_used(&self) -> bool {
+        !self.state.is_empty()
+    }
+
+    /// Chiude i template aperti lasciandoli fra i usati (`Esc`, #222).
+    #[allow(dead_code)]
+    pub(in crate::boundary::ui::explorer) fn close_all(&mut self) {
+        self.state.close_all();
+    }
+
     /// Registra l'apertura di `template` che ha portato il testo da `before` ad `after`.
     pub(super) fn record_open(&mut self, template: &'static Template, before: String, after: String) {
         let was_used = self.state.used().iter().any(|t| t.id == template.id);
@@ -187,6 +198,7 @@ pub(in crate::boundary::ui::explorer) fn open_in_editor(e: &mut Editor, template
     e.buf.goal = None;
     e.ensure_visible();
     if let Some(p) = e.prompt.as_deref_mut() {
+        p.sync_after_template_open(&new);
         p.mark_writing();
         p.templates.record_open(template, old, new);
     }
@@ -345,6 +357,41 @@ mod tests {
         assert!(!e.prompt.as_deref().unwrap().settings.templates_enabled());
         assert!(completion(&e).is_none());
         assert_eq!(placeholder(&e), None);
+    }
+
+    #[test]
+    fn used_template_stays_after_close_and_clears_with_new_prompt_or_emptied_text() {
+        let mut e = editor("bug");
+        assert!(!e.prompt.as_ref().unwrap().has_used_template(), "nessun template");
+        assert!(open_in_editor(&mut e, t("bug")));
+        assert_eq!(e.buf.text(), "");
+        {
+            let text = e.buf.text();
+            let p = e.prompt.as_deref_mut().unwrap();
+            // L'apertura da sola lascia il testo vuoto ma non azzera lo stato.
+            p.sync_text(&text);
+            assert!(p.has_used_template(), "template aperto");
+            assert_eq!(p.templates.open_ids(), vec!["bug"]);
+            // Chiuso con Esc: resta fra i usati.
+            p.templates.close_all();
+            assert!(p.templates.open_ids().is_empty());
+            assert!(p.has_used_template(), "template chiuso");
+            assert_eq!(p.templates.used_ids(), vec!["bug"]);
+        }
+        // Testo nuovo (invio, «Scarta bozza», `clear_prompt_templates`): si riparte da zero.
+        e.prompt.as_deref_mut().unwrap().clear_templates();
+        assert!(!e.prompt.as_ref().unwrap().has_used_template());
+
+        // Testo svuotato a mano: anche i template si azzerano.
+        let mut e = editor("Richiesta\nbug");
+        assert!(open_in_editor(&mut e, t("bug")));
+        assert_eq!(e.buf.text(), "Richiesta");
+        {
+            let p = e.prompt.as_deref_mut().unwrap();
+            assert!(p.has_used_template());
+            p.sync_text("");
+            assert!(!p.has_used_template(), "testo svuotato");
+        }
     }
 
     #[test]

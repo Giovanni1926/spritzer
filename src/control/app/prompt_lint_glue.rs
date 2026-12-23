@@ -58,6 +58,7 @@ impl SessionContext {
             last_reply: self.last_reply.as_deref().or(self.responded.then_some(REPLY_WITHOUT_TEXT)),
             lang,
             disabled,
+            template_used: false,
         }
     }
 }

@@ -692,7 +692,8 @@ impl App {
         found.risk = self.prompt_risk_facts(&snap.text);
         let impact_items = self.prompt_impact_notes(&root_str, &snap.text, &material, &found);
         let session = self.prompt_session_context();
-        let lint_ctx = session.lint(lang(), self.prompt_lint_disabled());
+        let mut lint_ctx = session.lint(lang(), self.prompt_lint_disabled());
+        lint_ctx.template_used = snap.template_used;
         found.verify = self.prompt_verify_propose(&snap.text, &material, &lint_ctx);
         let (mut analysis, mut actions) = analyze_prompt(
             &snap.text,
@@ -1378,6 +1379,10 @@ impl App {
             // Con un file collegato le modifiche non salvate restano da recuperare.
             if self.prompt.file.is_none() {
                 self.prompt_draft_sent(&before);
+            }
+            // Prompt nuovo: anche i template usati ripartono da zero (#223).
+            if let Some(snap) = self.explorer.prompt_snapshot() {
+                self.explorer.clear_prompt_templates(snap.console);
             }
             // Nuovo invio: cadono le note ignorate del prompt corrente, il ricordo del workspace resta.
             self.prompt.checklist.reset_for_new_send();

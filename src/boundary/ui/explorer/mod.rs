@@ -359,6 +359,8 @@ pub struct PromptSnapshot {
     pub copies: Vec<(String, crate::control::app::copy_provenance::Origin)>,
     pub analyzed_version: u64,
     pub after: String,
+    /// Il prompt corrente ha usato un template (#223).
+    pub template_used: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -3975,9 +3977,22 @@ impl Explorer {
                 copies: p.copies().to_vec(),
                 analyzed_version: p.analyzed_version(),
                 after: p.analysis.after.clone(),
+                template_used: p.has_used_template(),
             })
         })
         .flatten()
+    }
+
+    /// Azzera lo stato dei template del «Prima» della finestra `c` (invio, «Scarta bozza»).
+    pub fn clear_prompt_templates(&mut self, c: crate::entity::console::Console) {
+        let _ = self.with_console_mut(c, |e| {
+            if let Some(p) = e.prompt.as_deref_mut() {
+                p.clear_templates();
+            }
+        });
+        if self.editor.as_ref().is_some_and(|e| e.prompt.is_some()) {
+            self.close_completion();
+        }
     }
 
     /// Termini da completare nel «Prima» della finestra `c`. Con un elenco diverso la lista
@@ -4751,6 +4766,47 @@ mod tests {
             assert!(ex.char_unit(ch as u16));
         }
         assert!(ex.complete.is_some(), "completamento dopo tre lettere");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prompt_templates_used_clears_on_send_discard_and_emptied_text() {
+        use crate::entity::console::ConsoleKind;
+        let dir = std::env::temp_dir().join(format!("spritzer-expl-template-note-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.visible = true;
+        ex.open_console(ConsoleKind::Prompt);
+        let c = ex.find_console_kind(ConsoleKind::Prompt).expect("console del prompt");
+        ex.focus = true;
+        for ch in "bug".chars() {
+            assert!(ex.char_unit(ch as u16));
+        }
+        assert_eq!(ex.key(0x09), Some(true));
+        assert_eq!(ex.editor.as_ref().unwrap().buf.text(), "");
+        assert!(ex.prompt_snapshot().unwrap().template_used, "template aperto");
+        assert!(ex.editor.as_ref().unwrap().prompt.as_ref().unwrap().has_used_template());
+
+        // Chiuso con Esc: resta usato per il prompt corrente.
+        ex.editor.as_mut().unwrap().prompt.as_deref_mut().unwrap().templates.close_all();
+        assert!(ex.prompt_snapshot().unwrap().template_used, "template chiuso");
+
+        // Invio: la console cleared dal control riparte senza template.
+        ex.clear_prompt_templates(c);
+        assert!(!ex.prompt_snapshot().unwrap().template_used, "prompt successivo");
+
+        // Testo svuotato: nuovamente niente template.
+        assert!(ex.set_prompt_text(c, "bug", false));
+        let e = ex.editor.as_mut().unwrap();
+        e.buf.move_to(crate::entity::text::buffer::Pos::new(0, 3), false);
+        ex.refresh_completion();
+        assert_eq!(ex.key(0x09), Some(true));
+        assert!(ex.prompt_snapshot().unwrap().template_used);
+        assert!(ex.edit_prompt_text(c, "richiesta"));
+        assert!(ex.prompt_snapshot().unwrap().template_used);
+        assert!(ex.edit_prompt_text(c, ""));
+        assert!(!ex.prompt_snapshot().unwrap().template_used, "testo svuotato");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
