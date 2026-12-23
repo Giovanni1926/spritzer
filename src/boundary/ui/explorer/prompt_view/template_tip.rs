@@ -206,6 +206,11 @@ mod tests {
     fn editor(text: &str) -> Editor {
         let c = Console { kind: ConsoleKind::Prompt, n: 1 };
         let mut e = Editor::console(c, Path::new(r"C:\ws"), text);
+        // Come nell'apertura vera della finestra: la vista conosce il testo corrente.
+        let initial = e.buf.text();
+        if let Some(p) = e.prompt.as_deref_mut() {
+            p.sync_text(&initial);
+        }
         let last = e.buf.lines.len() - 1;
         let len = e.buf.lines[last].len();
         e.buf.cursor = Pos::new(last, len);

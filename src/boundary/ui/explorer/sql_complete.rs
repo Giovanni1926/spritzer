@@ -644,7 +644,7 @@ mod tests {
     #[test]
     fn template_completion_opens_with_tab_and_keeps_other_text() {
         use crate::entity::prompt::templates::by_id;
-        let mut e = prompt_at_end("Richiesta\nerrore");
+        let mut e = prompt_at_end("Richiesta\nerr");
         let mut p = Popup::prompt(&e).expect("template");
         assert_eq!(p.ghost.as_deref(), Some("ore"));
         assert_eq!(p.items.len(), 1);
@@ -656,7 +656,7 @@ mod tests {
         assert_eq!(e.prompt.as_ref().unwrap().templates.open_ids(), vec![by_id("bug").unwrap().id]);
         // Un solo Ctrl+Z rimette il nome e chiude il template.
         e.key(0x5A, true, false, false);
-        assert_eq!(e.buf.text(), "Richiesta\nerrore");
+        assert_eq!(e.buf.text(), "Richiesta\nerr");
         assert!(e.prompt.as_ref().unwrap().templates.open_ids().is_empty());
     }
 
