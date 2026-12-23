@@ -1,13 +1,11 @@
 //! Riduzioni reversibili del materiale incollato, per tipo di blocco (I-03).
 //!
-//! Ogni modulo (`ansi`, `drain`, `trace`, `json`, `grid`, `secret`) trasforma il testo del suo
+//! Ogni modulo (`ansi`, `whitespace`, `drain`, `trace`, `json`, `grid`, `secret`) trasforma il testo del suo
 //! tipo e restituisce il testo ridotto più l'elenco delle trasformazioni reversibili
 //! ([`Change`]): annullando una voce, il frammento originale torna byte per byte.
 //!
 //! Tutto è puro: nessuna dipendenza da sistema, interfaccia o indice del workspace (per `trace`
 //! l'elenco dei file del workspace arriva come parametro).
-
-use std::collections::HashMap;
 
 pub mod ansi;
 pub mod drain;
@@ -15,19 +13,20 @@ pub mod grid;
 pub mod json;
 pub mod secret;
 pub mod trace;
+pub mod whitespace;
 
 /// Tipo di riduzione, per mostrare le voci e annullarle una alla volta.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// Sequenze di escape ANSI tolte da una riga.
     Ansi,
-    /// Numeri, id o percorsi mascherati in una riga di log.
-    DrainMask,
-    /// Righe uguali di un log raggruppate in `[xN] modello`.
+    /// Spazi e righe vuote che non portano dati tolti da log, JSON e griglie.
+    Whitespace,
+    /// Righe di un log che cambiano solo nei valori, raggruppate in `[xN] …`.
     DrainGroup,
     /// Frame di stack trace fuori dal workspace riassunti.
     Trace,
-    /// JSON ridotto alla forma con un esempio per array.
+    /// JSON ridotto alla forma con un esempio per forma degli elementi.
     Json,
     /// Griglia ridotta a intestazione, prime righe e conteggio.
     Grid,
@@ -40,7 +39,7 @@ impl Kind {
     pub fn id(self) -> &'static str {
         match self {
             Kind::Ansi => "ansi",
-            Kind::DrainMask => "drain-mask",
+            Kind::Whitespace => "whitespace",
             Kind::DrainGroup => "drain-group",
             Kind::Trace => "trace",
             Kind::Json => "json",
@@ -52,8 +51,8 @@ impl Kind {
 
 /// Una riduzione reversibile: il frammento originale (`before`) e quello ridotto (`after`).
 ///
-/// `nth` è l'indice a base zero fra i frammenti ridotti identici prodotti dallo stesso modulo,
-/// per annullare l'occorrenza giusta quando lo stesso testo compare più volte.
+/// `nth` è l'indice a base zero dell'occorrenza di `after` nel testo ridotto, per annullare
+/// l'occorrenza giusta quando lo stesso testo compare più volte.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     pub kind: Kind,
@@ -120,20 +119,29 @@ impl Compressed {
     }
 }
 
-/// Costruttore interno delle voci, che attribuisce a ogni frammento ridotto ripetuto il suo `nth`.
+/// Costruttore interno delle voci, che attribuisce a ogni frammento ridotto l'indice della sua
+/// occorrenza nel testo ridotto prodotto finora.
 pub(crate) struct Recorder {
     changes: Vec<Change>,
-    seen: HashMap<String, usize>,
 }
 
 impl Recorder {
     pub(crate) fn new() -> Self {
-        Self { changes: Vec::new(), seen: HashMap::new() }
+        Self { changes: Vec::new() }
     }
 
-    pub(crate) fn push(&mut self, kind: Kind, before: String, after: String) {
-        let nth = *self.seen.get(&after).unwrap_or(&0);
-        self.seen.insert(after.clone(), nth + 1);
+    pub(crate) fn push(
+        &mut self,
+        kind: Kind,
+        before: String,
+        after: String,
+        output_so_far: &str,
+    ) {
+        let nth = if after.is_empty() {
+            0
+        } else {
+            output_so_far.matches(&after).count()
+        };
         self.changes.push(Change { kind, before, after, nth });
     }
 
@@ -207,7 +215,7 @@ mod tests {
         assert!(after / before <= 0.25);
 
         // Le 38 righe ok sono diventate un solo modello.
-        assert_eq!(traced.text.matches("[x38] test <NOME> ... ok").count(), 1);
+        assert_eq!(traced.text.matches("[x38] test {38 valori diversi} ... ok").count(), 1);
         assert_eq!(traced.text.matches(" ... ok").count(), 1);
         // Restano intere FAILED, il panic con left/right e il riepilogo.
         assert!(traced.text.contains("test entity::sql::tests::split_plsql_units ... FAILED"));
@@ -262,9 +270,9 @@ mod tests {
             .collect();
         assert_eq!(restored_ok.matches("... ok").count(), 38);
         assert_eq!(restored_ok, original_ok);
-        // Le altre riduzioni restano (stack trace ridotto e mascheramento del conteggio).
+        // Le altre riduzioni restano (stack trace ridotto) e le righe uniche sono intere.
         assert!(restored.contains("frame del workspace:"));
         assert!(restored.contains("6 frame di std e core omessi"));
-        assert!(restored.contains("running <N> tests"));
+        assert!(restored.contains("running 39 tests"));
     }
 }

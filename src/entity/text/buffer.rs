@@ -6,6 +6,7 @@
 //! tolto; le battute consecutive e le cancellazioni consecutive si fondono in un solo passo.
 
 use super::search::{MAX_MATCHES, Searcher};
+use super::wrap::Wrap;
 
 pub const TAB: usize = 4;
 
@@ -56,6 +57,9 @@ pub struct Buffer {
     pub version: u64,
     /// Prima riga cambiata dall'ultima volta che qualcuno l'ha azzerata (`usize::MAX` = nessuna).
     pub dirty_from: usize,
+    /// Timbro dell'ultima modifica che ha toccato ogni riga (per le cache per riga, come il
+    /// a capo automatico): stesso indice di `lines`.
+    pub line_stamps: Vec<u64>,
     /// Ultima istantanea del testo per `snapshot` (`version`, testo).
     snap: Option<(u64, std::sync::Arc<str>)>,
 }
@@ -140,8 +144,10 @@ impl Buffer {
     /// Crea il buffer da un testo con fine riga qualsiasi (`\r\n`, `\n`, `\r`).
     pub fn new(text: &str) -> Self {
         let lf = text.replace("\r\n", "\n").replace('\r', "\n");
+        let lines: Vec<String> = lf.split('\n').map(str::to_string).collect();
+        let line_stamps = vec![0; lines.len()];
         Self {
-            lines: lf.split('\n').map(str::to_string).collect(),
+            lines,
             cursor: Pos::default(),
             anchor: Pos::default(),
             goal: None,
@@ -151,6 +157,7 @@ impl Buffer {
             saved_id: 0,
             version: 0,
             dirty_from: 0,
+            line_stamps,
             snap: None,
         }
     }
@@ -226,11 +233,13 @@ impl Buffer {
         let tail = self.lines[b.line][b.col..].to_string();
         let head = self.lines[a.line][..a.col].to_string();
         let mut parts: Vec<String> = text.split('\n').map(str::to_string).collect();
-        let end = Pos::new(a.line + parts.len() - 1, if parts.len() == 1 { a.col + parts[0].len() } else { parts.last().unwrap().len() });
+        let new_len = parts.len();
+        let end = Pos::new(a.line + new_len - 1, if new_len == 1 { a.col + parts[0].len() } else { parts.last().unwrap().len() });
         parts[0].insert_str(0, &head);
         parts.last_mut().unwrap().push_str(&tail);
         self.lines.splice(a.line..=b.line, parts);
         self.version += 1;
+        self.line_stamps.splice(a.line..=b.line, vec![self.version; new_len]);
         self.dirty_from = self.dirty_from.min(a.line);
         end
     }
@@ -374,6 +383,11 @@ impl Buffer {
         self.edit(a, b, text, kind);
     }
 
+    /// C'è una modifica da annullare.
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
     pub fn undo(&mut self) -> bool {
         let Some(e) = self.undo.pop() else { return false };
         let end = end_of(e.start, &e.inserted);
@@ -456,23 +470,56 @@ impl Buffer {
         p
     }
 
-    /// Inizio riga "intelligente": primo carattere non bianco, o colonna 0 se già lì.
-    pub fn home(&self, p: Pos) -> Pos {
+    /// Inizio riga "intelligente": primo carattere non bianco, o inizio del segmento se già lì.
+    /// Con `wrap` segue la riga di schermo (il segmento che contiene `p`).
+    pub fn home(&self, p: Pos, wrap: Option<&Wrap>) -> Pos {
+        if let Some(w) = wrap
+            && let Some(seg) = w.segment_of(p)
+        {
+            let line = &self.lines[p.line];
+            let a = seg.start.min(line.len());
+            let b = seg.end.min(line.len());
+            let s = &line[a..b];
+            let first = a + (s.len() - s.trim_start().len());
+            return Pos::new(p.line, if p.col == first { a } else { first });
+        }
         let s = &self.lines[p.line];
         let first = s.len() - s.trim_start().len();
         Pos::new(p.line, if p.col == first { 0 } else { first })
     }
 
-    pub fn end(&self, p: Pos) -> Pos {
+    /// Fine riga (o del segmento che contiene `p` con `wrap`).
+    pub fn end(&self, p: Pos, wrap: Option<&Wrap>) -> Pos {
+        if let Some(w) = wrap
+            && let Some(seg) = w.segment_of(p)
+        {
+            return Pos::new(p.line, seg.end.min(self.lines[p.line].len()));
+        }
         Pos::new(p.line, self.lines[p.line].len())
     }
 
-    /// Riga `p.line + delta` alla colonna visiva desiderata.
-    pub fn vertical(&mut self, p: Pos, delta: isize) -> Pos {
+    /// Riga `p.line + delta` alla colonna visiva desiderata. Con `wrap` si sposta di `delta`
+    /// righe di schermo, ricordando la colonna visiva nella riga di schermo.
+    pub fn vertical(&mut self, p: Pos, delta: isize, wrap: Option<&Wrap>) -> Pos {
+        if let Some(w) = wrap {
+            let (row, x) = w.screen_of(&self.lines, p);
+            let goal = *self.goal.get_or_insert(x);
+            let rows = w.rows();
+            if rows > 0 {
+                let target = (row as isize + delta).clamp(0, rows as isize - 1) as usize;
+                if target == row {
+                    return match w.segment_of(p) {
+                        Some(seg) => Pos::new(p.line, if delta < 0 { seg.start } else { seg.end }),
+                        None => p,
+                    };
+                }
+                return w.pos_at(&self.lines, target, goal);
+            }
+        }
         let goal = *self.goal.get_or_insert_with(|| vcol(&self.lines[p.line], p.col));
         let line = (p.line as isize + delta).clamp(0, self.lines.len() as isize - 1) as usize;
         if line == p.line {
-            return if delta < 0 { Pos::new(line, 0) } else { self.end(p) };
+            return if delta < 0 { Pos::new(line, 0) } else { self.end(p, None) };
         }
         Pos::new(line, col_at(&self.lines[line], goal))
     }
@@ -730,10 +777,62 @@ mod tests {
         assert_eq!(col_at("漢x", 2), 3);
         let mut b = Buffer::new("abcdef\nab\nabcdef");
         b.move_to(Pos::new(0, 5), false);
-        let p = b.vertical(b.cursor, 1);
+        let p = b.vertical(b.cursor, 1, None);
         assert_eq!(p, Pos::new(1, 2));
         b.move_to(p, false);
-        assert_eq!(b.vertical(b.cursor, 1), Pos::new(2, 5), "la colonna desiderata resta");
+        assert_eq!(b.vertical(b.cursor, 1, None), Pos::new(2, 5), "la colonna desiderata resta");
+    }
+
+    #[test]
+    fn line_stamps_change_only_on_edited_lines() {
+        let mut b = Buffer::new("uno\ndue\ntre");
+        assert_eq!(b.line_stamps, vec![0, 0, 0]);
+        b.move_to(Pos::new(1, 3), false);
+        b.insert("!", Kind::Type);
+        assert!(b.line_stamps[1] > 0);
+        assert_eq!((b.line_stamps[0], b.line_stamps[2]), (0, 0));
+        let v = b.version;
+        b.insert("\nquattro", Kind::Type);
+        assert_eq!(b.lines, ["uno", "due!", "quattro", "tre"]);
+        assert_eq!(b.line_stamps.len(), b.lines.len());
+        assert_eq!(b.line_stamps[0], 0);
+        assert_eq!(b.line_stamps[3], 0);
+        assert!(b.line_stamps[1] >= v && b.line_stamps[2] >= v);
+        // Annullare tocca di nuovo le righe ripristinate.
+        b.undo();
+        assert_eq!(b.lines, ["uno", "due!", "tre"]);
+        assert_eq!(b.line_stamps[2], 0);
+    }
+
+    #[test]
+    fn wrap_moves_follow_screen_rows() {
+        use super::super::wrap::Wrap;
+        let mut b = Buffer::new("abcdefghij\nxyz");
+        let stamps = vec![1u64, 2];
+        let mut w = Wrap::new();
+        w.update(&b.lines, &stamps, 4);
+        b.move_to(Pos::new(0, 1), false);
+        // Giù: stessa colonna visiva (1) nella riga di schermo successiva.
+        let p = b.vertical(b.cursor, 1, Some(&w));
+        assert_eq!(p, Pos::new(0, 5));
+        b.move_to(p, false);
+        let p = b.vertical(b.cursor, 1, Some(&w));
+        assert_eq!(p, Pos::new(0, 9));
+        b.move_to(p, false);
+        let p = b.vertical(b.cursor, 1, Some(&w));
+        assert_eq!(p, Pos::new(1, 1));
+        // Fine e inizio seguono il segmento della riga di schermo.
+        b.move_to(Pos::new(0, 2), false);
+        assert_eq!(b.end(b.cursor, Some(&w)), Pos::new(0, 4));
+        assert_eq!(b.home(Pos::new(0, 2), Some(&w)), Pos::new(0, 0));
+        let p = b.vertical(b.cursor, 1, Some(&w));
+        assert_eq!(p, Pos::new(0, 5));
+        assert_eq!(b.end(Pos::new(0, 5), Some(&w)), Pos::new(0, 8));
+        assert_eq!(b.end(Pos::new(0, 8), Some(&w)), Pos::new(0, 10));
+        assert_eq!(b.home(Pos::new(0, 6), Some(&w)), Pos::new(0, 4));
+        // Senza mappa resta il comportamento di prima.
+        b.goal = None;
+        assert_eq!(b.end(Pos::new(0, 2), None), Pos::new(0, 10));
     }
 
     #[test]

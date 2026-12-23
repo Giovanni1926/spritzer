@@ -76,6 +76,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             status_msg: if key_errs.is_empty() { String::new() } else { format!("config.toml [keys]: {}", key_errs.join(" · ")) },
             paste_proposal: None,
             explorer: crate::boundary::ui::explorer::Explorer::new(config.explorer, config.editor_width, theme),
+            prompt: Default::default(),
             divider_drag: None,
             pane_drag: None,
             browser_shown: false,
@@ -132,6 +133,8 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             anim_timer_on: false,
             welcome: crate::boundary::ui::welcome::Welcome::default(),
             shortcuts: None,
+            import_picker: None,
+            pending_import: None,
         };
         // Grandezze salvate di testo dell'editor e icone (1.0 = aspetto predefinito).
         app.explorer.set_zoom(app.config.editor_zoom);
@@ -154,6 +157,10 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
         crate::boundary::system::subagents::init(waker.clone());
         // Fatti della sessione di destinazione: thread che legge i transcript dei pane con un agente.
         crate::boundary::system::session_facts::init(waker.clone());
+        // Indice momentaneo dei termini per l'hook UserPromptSubmit (#172).
+        app.prompt.terms.set_glossary_dir(crate::boundary::cli::hook::glossary_dir());
+        // Controlli per sessione dell'hook della finestra del prompt (#161).
+        app.prompt.controls.set_controls_dir(crate::boundary::cli::hook::controls_dir());
         // Controlli dello stato delle integrazioni (categoria «Integrazioni», #31).
         crate::boundary::system::integrations::init(waker.clone());
         browser::set_notify(Box::new(move || waker.wake(Wake::Browser)));

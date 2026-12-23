@@ -95,6 +95,11 @@ impl Sel {
 /// Valore della voce di menu «Nuovo gruppo…»: il campo passa in modifica, vuoto.
 pub(super) const NEW_VALUE: &str = "\u{1}nuovo";
 
+// Pulsanti del pannello di selezione multipla.
+const B_MULTI_DUP: Id = 950;
+const B_MULTI_DEL: Id = 951;
+const B_MULTI_CLEAR: Id = 952;
+
 /// Stato comune delle schede.
 pub(super) struct ConnUi {
     pub(super) list: ListState,
@@ -214,6 +219,9 @@ impl App {
     }
 
     fn conn_items(&self, p: Page) -> Vec<Item> {
+        if p.conns() && self.cui(p).list.selected.len() > 1 {
+            return self.conn_multi_items(p);
+        }
         let mut items = match p {
             Page::General | Page::Sandbox => self.general_items(p),
             Page::Ssh => self.ssh_items(),
@@ -225,6 +233,56 @@ impl App {
             items.insert(1, Item::Help { id: HELP_BUTTON_ID });
         }
         items
+    }
+
+    /// Pannello di riepilogo a destra quando sono selezionate più connessioni contemporaneamente.
+    fn conn_multi_items(&self, p: Page) -> Vec<Item> {
+        let mut indices: Vec<usize> = self.cui(p).list.selected.iter().filter_map(|&k| match Sel::of(k) {
+            Sel::Conn(i) => Some(i),
+            _ => None,
+        }).collect();
+        indices.sort_unstable();
+        indices.dedup();
+        let names: Vec<String> = indices
+            .iter()
+            .filter_map(|&i| match p {
+                Page::Ssh => self.config.ssh.connections.get(i).map(|c| c.name.clone()),
+                Page::Sql => self.config.sql.connections.get(i).map(|c| c.name.clone()),
+                _ => None,
+            })
+            .collect();
+        let n = names.len();
+        vec![
+            Item::Title {
+                text: fill("{} connessioni selezionate", &[&n.to_string()]),
+                sub: tr("Duplica o elimina tutte le connessioni selezionate in un colpo solo").to_string(),
+                swatch: None,
+            },
+            Item::Buttons(vec![
+                form::Button::new(B_MULTI_DUP, "Duplica selezionate", form::Style::Primary),
+                form::Button::new(B_MULTI_DEL, "Elimina selezionate", form::Style::Danger),
+                form::Button::new(B_MULTI_CLEAR, "Deseleziona tutte", form::Style::Normal),
+            ]),
+            Item::Section("Connessioni incluse".into()),
+            Item::Note { text: names.join("\n"), tone: form::Tone::Muted, copy: None },
+        ]
+    }
+
+    /// Indici delle connessioni su cui operare (selezione multipla o singola).
+    fn conn_target_indices(&self, p: Page) -> Vec<usize> {
+        let mut indices: Vec<usize> = self
+            .cui(p)
+            .list
+            .multi_keys()
+            .into_iter()
+            .filter_map(|k| match Sel::of(k) {
+                Sel::Conn(i) => Some(i),
+                _ => None,
+            })
+            .collect();
+        indices.sort_unstable();
+        indices.dedup();
+        indices
     }
 
     /// Guida del sito della scheda (o della categoria scelta), se c'è.
@@ -278,6 +336,20 @@ impl App {
             }
             return;
         }
+        if id == B_MULTI_DUP {
+            self.conn_list_cmd(p, ListAct::Duplicate);
+            return;
+        }
+        if id == B_MULTI_DEL {
+            let sel = self.cui(p).list.sel;
+            self.conn_list_cmd(p, ListAct::Delete(sel));
+            return;
+        }
+        if id == B_MULTI_CLEAR {
+            self.cui_mut(p).list.clear_multi();
+            self.invalidate();
+            return;
+        }
         if self.transfer_button(p, id) {
             return;
         }
@@ -296,6 +368,8 @@ impl App {
         ui.form.reset();
         if p == Page::Sql {
             self.sql_selected();
+        } else if p == Page::Ssh {
+            self.ssh_selected();
         }
         if p.general() {
             self.general_open_for_search(p);
@@ -303,16 +377,35 @@ impl App {
         }
     }
 
-    /// «Nuova», «Duplica», «Elimina» dell'elenco.
+    /// «Nuova», «Duplica», «Elimina» dell'elenco (anche su selezione multipla).
     fn conn_list_cmd(&mut self, p: Page, act: ListAct) {
         match (p, act) {
             (Page::Ssh, ListAct::Add) => self.ssh_add(),
             (Page::Sql, ListAct::Add) => self.sql_add(None),
             (Page::Sql, ListAct::OpenSqlite) => self.sql_open_sqlite_file(),
-            (Page::Ssh, ListAct::Duplicate) => self.ssh_duplicate(),
-            (Page::Sql, ListAct::Duplicate) => self.sql_duplicate(),
+            (Page::Ssh, ListAct::Duplicate) => {
+                let idxs = self.conn_target_indices(p);
+                if idxs.len() > 1 {
+                    self.ssh_duplicate_many(&idxs);
+                } else {
+                    self.ssh_duplicate();
+                }
+            }
+            (Page::Sql, ListAct::Duplicate) => {
+                let idxs = self.conn_target_indices(p);
+                if idxs.len() > 1 {
+                    self.sql_duplicate_many(&idxs);
+                } else {
+                    self.sql_duplicate();
+                }
+            }
             (Page::Ssh | Page::Sql, ListAct::Delete(k)) => {
-                if let Sel::Conn(i) = Sel::of(k) {
+                let idxs = self.conn_target_indices(p);
+                if idxs.len() > 1 {
+                    if p == Page::Ssh { self.ssh_delete_many(&idxs) } else { self.sql_delete_many(&idxs) }
+                } else if let Some(&i) = idxs.first() {
+                    if p == Page::Ssh { self.ssh_delete(i) } else { self.sql_delete(i) }
+                } else if let Sel::Conn(i) = Sel::of(k) {
                     if p == Page::Ssh { self.ssh_delete(i) } else { self.sql_delete(i) }
                 }
             }
@@ -547,10 +640,11 @@ impl App {
             self.conn_blur(p);
             let (rows, lay, _, _) = self.conn_layouts(p);
             let before = self.cui(p).list.search.text.clone();
+            let ctrl = self.mods.ctrl;
             let mut list = std::mem::take(&mut self.cui_mut(p).list);
             let act = {
                 let r = &self.renderer;
-                list.click(&rows, &lay, x, y, double, &|s: &str| r.ui_text_width(s))
+                list.click(&rows, &lay, x, y, ctrl, shift, double, &|s: &str| r.ui_text_width(s))
             };
             self.cui_mut(p).list = list;
             self.conn_list_act(p, act);
@@ -581,7 +675,7 @@ impl App {
         redraw |= list.drag_to(&list_lay, y);
         if !list.dragging() {
             redraw |= list.hover(&rows, &list_lay, x, y);
-            let can_edit = p.conns() && matches!(Sel::of(list.sel), Sel::Conn(_));
+            let can_edit = p.conns() && (matches!(Sel::of(list.sel), Sel::Conn(_)) || !list.selected.is_empty());
             if !can_edit && matches!(list.hover, Some(conn_list::Part::Duplicate | conn_list::Part::Delete)) {
                 list.hover = None;
             }
@@ -629,7 +723,7 @@ impl App {
             Some(_) => return CursorKind::Hand,
             None => {}
         }
-        let can_edit = p.conns() && matches!(Sel::of(self.cui(p).list.sel), Sel::Conn(_));
+        let can_edit = p.conns() && (matches!(Sel::of(self.cui(p).list.sel), Sel::Conn(_)) || !self.cui(p).list.selected.is_empty());
         match list_lay.hit(&rows, x, y) {
             Some(conn_list::Part::Search) => CursorKind::IBeam,
             Some(conn_list::Part::Clear) if self.cui(p).list.search.text.is_empty() => CursorKind::IBeam,

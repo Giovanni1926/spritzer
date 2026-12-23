@@ -325,7 +325,7 @@ fn line_candidates(line: &str) -> Vec<Candidate> {
     }
     for m in path_regex().find_iter(line) {
         let start = m.start();
-        if line[..start].ends_with("//") || line[..start].ends_with("//www.") {
+        if line[..start].ends_with("//") || line[..start].ends_with("//www.") || is_path_tail(&line[..start]) {
             continue;
         }
         let raw = m.as_str();
@@ -334,6 +334,13 @@ fn line_candidates(line: &str) -> Vec<Candidate> {
         }
     }
     out
+}
+
+/// Ciò che precede è la parte che rende il match un pezzo di un percorso con segnaposto, di un
+/// glob o di un percorso assoluto o fuori dal workspace (`<nome>.md`, `*.rs`, `~/.claude/x.json`,
+/// `%APPDATA%\x.json`): non è un riferimento controllabile.
+fn is_path_tail(before: &str) -> bool {
+    before.ends_with(['>', '}', '<', '\\', '*', '/', '$', '%', '~'])
 }
 
 /// Contenuti delle sequenze fra backtick in linea, con la stessa lunghezza di backtick in
@@ -481,7 +488,9 @@ fn is_snake_ident(s: &str) -> bool {
 }
 
 /// Proposte di spostamento in `.claude/rules/` per le sezioni che parlano di una sola estensione
-/// di file (o di una sola cartella di primo livello).
+/// di file (o di una sola cartella di primo livello). Un singolo riferimento a un file specifico,
+/// senza un'estensione generale (es. `.rs`), non basta: di solito è un rimando a un documento o a
+/// una configurazione di contesto generale.
 pub fn rule_suggestions(sections: &[Section]) -> Vec<RuleSuggestion> {
     let mut out = Vec::new();
     for sec in sections {
@@ -490,6 +499,8 @@ pub fn rule_suggestions(sections: &[Section]) -> Vec<RuleSuggestion> {
         }
         let mut exts: Vec<String> = Vec::new();
         let mut dirs: Vec<String> = Vec::new();
+        let mut paths: Vec<String> = Vec::new();
+        let mut explicit_ext = false;
         let mut fence: Option<(u8, usize)> = None;
         for line in sec.text.lines() {
             if let Some((ch, n)) = fence {
@@ -507,6 +518,9 @@ pub fn rule_suggestions(sections: &[Section]) -> Vec<RuleSuggestion> {
             }
             for path in line_paths(line) {
                 if let Some(ext) = extension_of(&path) {
+                    if !paths.contains(&path) {
+                        paths.push(path.clone());
+                    }
                     if !exts.contains(&ext) {
                         exts.push(ext);
                     }
@@ -524,13 +538,14 @@ pub fn rule_suggestions(sections: &[Section]) -> Vec<RuleSuggestion> {
                     !e.is_empty() && e.len() <= 8 && e.bytes().all(|b| b.is_ascii_alphanumeric())
                 }) {
                     let ext = ext.to_ascii_lowercase();
+                    explicit_ext = true;
                     if !exts.contains(&ext) {
                         exts.push(ext);
                     }
                 }
             }
         }
-        if exts.len() != 1 {
+        if exts.len() != 1 || (!explicit_ext && paths.len() < 2) {
             continue;
         }
         let ext = &exts[0];
@@ -588,6 +603,65 @@ fn slugify(title: &str) -> String {
     }
     let out = out.trim_matches('-').to_string();
     if out.is_empty() { "sezione".to_string() } else { out }
+}
+
+// ---------- quali file sono istruzioni ----------
+
+/// Il file è un file di istruzioni che un agente carica: CLAUDE.md, AGENTS.md, GEMINI.md, le
+/// istruzioni di Copilot, le memorie e il Markdown di skill, regole, agenti e comandi.
+pub fn is_instruction_path(path: &std::path::Path) -> bool {
+    let parts: Vec<String> =
+        path.components().map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase()).collect();
+    let Some((name, dirs)) = parts.split_last() else { return false };
+    if !name.ends_with(".md") || name.ends_with(".prompt.md") {
+        return false;
+    }
+    if matches!(
+        name.as_str(),
+        "claude.md" | "claude.local.md" | "agents.md" | "gemini.md" | "copilot-instructions.md" | "memory.md" | "skill.md"
+    ) {
+        return true;
+    }
+    dirs.windows(2).any(|w| {
+        matches!(w[0].as_str(), ".claude" | ".agents")
+            && matches!(w[1].as_str(), "skills" | "rules" | "agents" | "commands" | "memory" | "projects")
+    })
+}
+
+/// File di istruzioni attivi alla radice del workspace (oltre alle regole in `.claude/rules/`).
+pub const ACTIVE_WORKSPACE_INSTRUCTION_FILES: &[&str] = &[
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+    ".claude/CLAUDE.md",
+    "AGENTS.md",
+    "AGENTS.local.md",
+    "AGENTS.override.md",
+    "GEMINI.md",
+    ".github/copilot-instructions.md",
+];
+
+/// Il nome di un file dentro `.claude/rules/` è una regola attiva (Markdown, non `.prompt.md`).
+pub fn is_active_rule_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".md") && !lower.ends_with(".prompt.md")
+}
+
+/// Percorsi (relativi al workspace, con `/`) delle copie che il file `rel` può avere.
+pub fn copy_paths(rel: &str) -> Vec<String> {
+    let (dir, name) = rel.rsplit_once('/').map_or(("", rel), |(d, n)| (d, n));
+    let join = |n: &str| if dir.is_empty() { n.to_string() } else { format!("{dir}/{n}") };
+    let mut out = Vec::new();
+    match name {
+        "CLAUDE.md" => out.push(join("AGENTS.md")),
+        "AGENTS.md" => out.push(join("CLAUDE.md")),
+        _ => {}
+    }
+    for (from, to) in [(".claude/skills/", ".agents/skills/"), (".agents/skills/", ".claude/skills/")] {
+        if let Some(rest) = rel.strip_prefix(from) {
+            out.push(format!("{to}{rest}"));
+        }
+    }
+    out
 }
 
 // ---------- copie divergenti ----------
@@ -804,10 +878,9 @@ mod tests {
         assert_eq!(estimate_tokens(""), 0);
         assert_eq!(estimate_tokens(&"a".repeat(217)), 100);
         assert_eq!(estimate_tokens(&"a".repeat(218)), 101);
-        // ARCHITETTURA.md nel repository: circa 92.000 token (I-23).
-        let arch = include_str!("../../../docs/ARCHITETTURA.md");
-        let t = estimate_tokens(arch);
-        assert!((90_000..=95_000).contains(&t), "stima ARCHITETTURA.md: {t}");
+        // Un documento lungo come ARCHITETTURA.md alla misura di I-23: circa 92.000 token. La
+        // lunghezza è fissa perché il file vero cresce a ogni feature.
+        assert_eq!(estimate_tokens(&"a".repeat(199_640)), 92_000);
     }
 
     #[test]
@@ -893,7 +966,7 @@ mod tests {
 
     #[test]
     fn proposes_rules_for_single_extension_sections() {
-        let md = "## Solo Rust\nUsa i file `src/a.rs` e `src/b.rs`.\n## Solo estensione\nRiguarda `.rs`.\n## Misto\n`src/a.rs` e `docs/x.md`.\n## Generale\nNiente percorsi qui.\n";
+        let md = "## Solo Rust\nUsa i file `src/a.rs` e `src/b.rs`.\n## Solo estensione\nRiguarda `.rs`.\n## Contesto\nLeggi sempre docs/ARCHITETTURA.md e vedi docs/ARCHITETTURA.md.\n## Misto\n`src/a.rs` e `docs/x.md`.\n## Generale\nNiente percorsi qui.\n";
         let secs = split_sections(md);
         let rules = rule_suggestions(&secs);
         assert_eq!(rules.len(), 2);
@@ -903,6 +976,9 @@ mod tests {
         assert_eq!(rules[1].section, "Solo estensione");
         assert_eq!(rules[1].paths, "src/**/*.rs");
         assert_eq!(rules[1].target, ".claude/rules/solo-estensione.md");
+        // Sul vero CLAUDE.md del repository nessuna sezione deve generare proposte spurie.
+        let repo_rules = rule_suggestions(&split_sections(include_str!("../../../CLAUDE.md")));
+        assert!(repo_rules.is_empty(), "proposte inattese su CLAUDE.md: {repo_rules:?}");
     }
 
     #[test]
@@ -971,6 +1047,37 @@ mod tests {
             }
             other => panic!("atteso diff nella Documentazione, trovato {other:?}"),
         }
+    }
+
+    #[test]
+    fn placeholders_globs_and_outside_paths_are_not_references() {
+        let text = "`<nome>.prompt.md`, `*.prompt.md`, `~/.claude/settings.json`, `%APPDATA%\\x\\a.json`, `feature/<n>` e C:/dev/x.rs\n";
+        assert!(analyze(text, &Fake::new()).dead_refs.is_empty());
+    }
+
+    #[test]
+    fn recognizes_instruction_files_and_their_copies() {
+        use std::path::Path;
+        for p in ["CLAUDE.md", "a/AGENTS.md", r"C:\u\.claude\projects\x\memory\nota.md", ".claude/skills/x/ref.md", "s/SKILL.md"] {
+            assert!(is_instruction_path(Path::new(p)), "{p}");
+        }
+        for p in ["README.md", "docs/a.md", "CLAUDE.txt", ".claude/commands/x.prompt.md", ".claude/worktrees/w/README.md", ""] {
+            assert!(!is_instruction_path(Path::new(p)), "{p}");
+        }
+        assert_eq!(copy_paths("CLAUDE.md"), ["AGENTS.md"]);
+        assert_eq!(copy_paths("sub/AGENTS.md"), ["sub/CLAUDE.md"]);
+        assert_eq!(copy_paths(".claude/skills/a/SKILL.md"), [".agents/skills/a/SKILL.md"]);
+        assert!(copy_paths("docs/a.md").is_empty());
+    }
+
+    #[test]
+    fn active_rule_file_accepts_markdown_and_rejects_prompt_files() {
+        assert!(is_active_rule_file("rust.md"));
+        assert!(is_active_rule_file("STYLE.MD"));
+        assert!(!is_active_rule_file("x.prompt.md"));
+        assert!(!is_active_rule_file("notes.txt"));
+        assert!(ACTIVE_WORKSPACE_INSTRUCTION_FILES.contains(&"CLAUDE.md"));
+        assert!(ACTIVE_WORKSPACE_INSTRUCTION_FILES.contains(&"AGENTS.md"));
     }
 
     #[test]

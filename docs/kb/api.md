@@ -3,7 +3,7 @@
 ## Menu Strumenti
 
 L'icona con la chiave inglese in alto a destra apre: nuova richiesta REST, nuova richiesta SOAP,
-nuovo foglio SQL (con la scelta della connessione), connessioni SQL.
+nuovo foglio SQL (con la scelta della connessione), connessioni SQL, Prompt Cleaner.
 
 ## File `.http`
 
@@ -48,3 +48,22 @@ delle richieste `.http` o del foglio SQL.
   momentanea; salvata, diventa un file normale.
 - Chiudendo una console modificata: salva come file, scarta, annulla.
 - Restano aperte finché l'app è aperta, non fra un avvio e l'altro.
+
+## Prompt Cleaner
+
+Dal menu Strumenti, dal menu dell'intestazione di un pane agente (con quel pane come
+destinazione) e dalla proposta all'incolla lungo. Nessuna scorciatoia.
+
+- Due sezioni affiancate: «Prima» è l'editor del prompt, «Dopo» è in sola lettura e mostra il
+  testo che partirà, ricalcolato dopo una breve pausa mentre scrivi; in cima a ciascuna c'è il
+  peso in token.
+- Le note del controllo compaiono sottolineate nel «Prima» e in elenco con i loro pulsanti; le
+  trasformazioni del materiale incollato hanno il pulsante «Annulla», che riporta quel blocco
+  all'originale.
+- La barra in basso mostra la destinazione: aperta dal menu Strumenti è l'ultimo pane agente con
+  il focus nella tab corrente, altrimenti nessuna e «Invia» resta spento finché non la scegli
+  dal menu delle destinazioni (agenti della colonna AGENTI con il loro stato). «Invia a …»
+  manda il «Dopo» al pane, «Incolla senza inviare» lo incolla senza premer Invio, «Copia» lo
+  mette negli appunti.
+- Chiusa senza inviare conserva il testo fino alla chiusura dell'app; alla riapertura lo
+  ritrovi. Si stacca in una finestra come gli altri documenti dell'editor.

@@ -340,6 +340,13 @@ impl App {
                 repaint = false;
                 Reply::Handled
             }
+            Event::DropFiles { x, y, paths } => {
+                let (x, y) = dip(x, y);
+                if self.explorer.with_floating(i, |ex| ex.prompt_drop_zone(x, y)) == Some(true) {
+                    self.prompt_attach_paths(paths);
+                }
+                Reply::Handled
+            }
             // IME (l'editor ha il caret di sistema: composizione dell'IME), DPI (stesso DPI
             // della principale), caratteri con Alt: comportamento predefinito.
             _ => {
@@ -356,6 +363,11 @@ impl App {
     /// Tasto nella finestra staccata `i`: le scorciatoie delle tab dei documenti, poi l'editor.
     /// Gli altri tasti (Alt+F4, F10) vanno al sistema.
     fn floating_key(&mut self, i: usize, win: Window, vk: u16, chord: Chord) -> Reply {
+        // Finestra del prompt staccata: i suoi tasti valgono anche qui.
+        if self.explorer.with_floating(i, |ex| ex.prompt_focused()) == Some(true) && self.prompt_window_key(chord) {
+            win.discard_pending_chars();
+            return Reply::Handled;
+        }
         let action = self.keymap.direct(chord);
         let done = match action {
             Some(Action::CloseFileTab) => self.explorer.with_floating(i, |ex| ex.close_active_tab()).is_some(),

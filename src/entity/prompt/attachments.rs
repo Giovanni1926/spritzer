@@ -561,6 +561,8 @@ pub enum NoteKind {
 pub struct Note {
     pub kind: NoteKind,
     pub path: String,
+    /// Limite in vigore quando l'allegato è stato rifiutato.
+    pub limit: usize,
 }
 
 impl Note {
@@ -575,7 +577,7 @@ impl Note {
             NoteKind::Missing => i18n::fill_lang(lang, NOTE_MISSING, &[&self.path]),
             NoteKind::Binary => i18n::fill_lang(lang, NOTE_BINARY, &[&self.path]),
             NoteKind::Limit => {
-                let max = MAX_ATTACHMENTS.to_string();
+                let max = self.limit.to_string();
                 i18n::fill_lang(lang, NOTE_LIMIT, &[&max, &self.path])
             }
         }
@@ -587,6 +589,8 @@ impl Note {
 pub struct Attachments {
     items: Vec<Attachment>,
     notes: Vec<Note>,
+    /// Limite scelto nelle impostazioni; `None` = [`MAX_ATTACHMENTS`].
+    max: Option<usize>,
 }
 
 impl Attachments {
@@ -614,7 +618,42 @@ impl Attachments {
 
     /// Vero quando non si possono aggiungere altri allegati.
     pub fn is_full(&self) -> bool {
-        self.items.len() >= MAX_ATTACHMENTS
+        self.items.len() >= self.limit()
+    }
+
+    /// Numero massimo di voci in vigore.
+    pub fn limit(&self) -> usize {
+        self.max.unwrap_or(MAX_ATTACHMENTS)
+    }
+
+    /// Limite dall'impostazione `prompt_max_attachments`; le voci già presenti restano.
+    pub fn set_limit(&mut self, max: usize) {
+        self.max = Some(max);
+    }
+
+    /// Copia in cui ogni contenuto incluso passa da `f` (oscuramento e riduzioni).
+    pub fn map_content(&self, mut f: impl FnMut(&str) -> String) -> Self {
+        self.map_content_indexed(|_, content| f(content))
+    }
+
+    /// Come [`Self::map_content`], passando anche l'indice della voce (per la posizione delle
+    /// riduzioni nel «Dopo», #207).
+    pub fn map_content_indexed(&self, mut f: impl FnMut(usize, &str) -> String) -> Self {
+        let mut out = self.clone();
+        for (i, item) in out.items.iter_mut().enumerate() {
+            item.content = item.content.as_deref().map(|content| f(i, content));
+        }
+        out
+    }
+
+    /// Contenuto riletto di un file cambiato dopo l'allegato: aggiorna i blocchi di `path`.
+    pub fn update_content(&mut self, path: &str, text: &str) {
+        for item in self.items.iter_mut().filter(|i| i.kind == Kind::Content && i.path == path) {
+            item.content = Some(match item.lines {
+                Some(lines) => slice_lines(text, lines),
+                None => text.to_string(),
+            });
+        }
     }
 
     /// Toglie la voce all'indice (il pulsante «×» dell'elenco). `None` se l'indice non esiste.
@@ -636,15 +675,15 @@ impl Attachments {
     /// la nota del rifiuto (inesistente, binario o limite raggiunto).
     pub fn add(&mut self, candidate: Candidate, include_content: bool) -> Option<usize> {
         if !candidate.exists {
-            self.notes.push(Note { kind: NoteKind::Missing, path: candidate.path });
+            self.notes.push(Note { kind: NoteKind::Missing, path: candidate.path, limit: self.limit() });
             return None;
         }
         if candidate.binary {
-            self.notes.push(Note { kind: NoteKind::Binary, path: candidate.path });
+            self.notes.push(Note { kind: NoteKind::Binary, path: candidate.path, limit: self.limit() });
             return None;
         }
         if self.is_full() {
-            self.notes.push(Note { kind: NoteKind::Limit, path: candidate.path });
+            self.notes.push(Note { kind: NoteKind::Limit, path: candidate.path, limit: self.limit() });
             return None;
         }
         let (kind, content, lines) = if candidate.is_dir {
@@ -873,6 +912,31 @@ mod tests {
         let dopo = a.append_to("Controlla.\n");
         assert!(dopo.starts_with("Controlla.\nsrc/a.rs\nsrc/dir/\n--- src/b.rs ---"));
         assert!(dopo.contains("--- src/b.rs ---\nlet b = 1;\n--- fine src/b.rs ---"));
+    }
+
+    #[test]
+    fn limite_configurabile_nella_nota() {
+        let mut a = Attachments::new();
+        a.set_limit(2);
+        for f in ["a", "b", "c"] {
+            a.add(Candidate::file(f, "x"), false);
+        }
+        assert_eq!(a.len(), 2);
+        assert!(a.notes()[0].message_lang(Lang::En).contains("at most 2"));
+    }
+
+    #[test]
+    fn contenuto_mappato_e_riletto() {
+        let mut a = Attachments::new();
+        a.add(Candidate::file("a.rs", "uno\ndue\ntre").with_lines(Lines::line(2)), true);
+        a.add(Candidate::file("b.rs", "x"), false);
+        let mapped = a.map_content(str::to_uppercase);
+        assert_eq!(mapped.items()[0].content.as_deref(), Some("DUE"));
+        assert_eq!(a.items()[0].content.as_deref(), Some("due"));
+        a.update_content("a.rs", "uno\nnuovo\ntre");
+        a.update_content("b.rs", "ignorato");
+        assert_eq!(a.items()[0].content.as_deref(), Some("nuovo"));
+        assert_eq!(a.items()[1].content, None);
     }
 
     #[test]

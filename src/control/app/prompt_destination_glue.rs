@@ -1,0 +1,260 @@
+//! Finestra del prompt: barra della destinazione e scelta ricordata (#184). Il modello è in
+//! `entity::prompt::destination`, il disegno in `boundary/ui/explorer/prompt_destination.rs`.
+//!
+//! I campi vengono dai dati già in memoria (stato del pane e thread di
+//! `boundary::system::session_facts`): qui non si legge nessun file.
+//!
+//! La scelta fatta a mano vale per le finestre aperte dopo, nello stesso workspace. Si ricorda
+//! solo in memoria (dopo un riavvio i pane hanno processi nuovi) e insieme all'agente: se in
+//! quel pane l'agente non c'è più o è un altro, non si indovina e la barra chiede di scegliere.
+
+use super::App;
+use crate::boundary::system::{session_facts, usage};
+use crate::boundary::ui::explorer::BarShown;
+use crate::entity::i18n::tr;
+use crate::entity::layout::PaneId;
+use crate::entity::prompt::destination::{self, Destination, DestinationBar, EMPTY, Field, Notice};
+
+/// Scelta fatta a mano: pane, cartella del workspace e agente che c'era.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Remembered {
+    pane: PaneId,
+    root: String,
+    agent: String,
+}
+
+#[derive(Default)]
+pub(super) struct DestinationState {
+    remembered: Option<Remembered>,
+}
+
+/// Cosa resta della scelta ricordata davanti ai pane di adesso.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Recall {
+    /// Niente di ricordato per questo workspace.
+    Nothing,
+    Found(PaneId),
+    /// Il pane ricordato non si riconosce più.
+    Lost,
+}
+
+fn recall(remembered: Option<&Remembered>, root: &str, destinations: &[Destination]) -> Recall {
+    let Some(r) = remembered.filter(|r| r.root == root) else { return Recall::Nothing };
+    if destinations.iter().any(|d| d.pane == r.pane && d.agent == r.agent) { Recall::Found(r.pane) } else { Recall::Lost }
+}
+
+/// Destinazione di una finestra che si apre: la ricordata, altrimenti `preferred` (I-05.8);
+/// nessuna se la ricordata non si riconosce.
+fn opening_choice(destinations: Vec<Destination>, recall: Recall, preferred: Option<PaneId>) -> Option<PaneId> {
+    let remembered = match recall {
+        Recall::Lost => return None,
+        Recall::Found(pane) => Some(pane),
+        Recall::Nothing => None,
+    };
+    // Il modello ripiega sul primo agente: da «Strumenti» non si sceglie a caso.
+    DestinationBar::open(destinations, remembered, preferred)
+        .selected_id()
+        .filter(|id| Some(*id) == remembered || Some(*id) == preferred)
+}
+
+/// I campi noti della destinazione, con lo stato tradotto; lo stato a riposo e i dati mancanti
+/// si omettono.
+fn known_fields(d: &Destination) -> Vec<(Field, String)> {
+    let value = |f: Field| match (f, d.state_label()) {
+        (Field::State, Some(label)) => tr(label).to_string(),
+        _ => d.field(f),
+    };
+    Field::ALL.iter().map(|f| (*f, value(*f))).filter(|(_, v)| v != EMPTY).collect()
+}
+
+impl App {
+    /// Il pane agente `id` con quello che se ne sa adesso.
+    fn prompt_destination_of(&self, id: PaneId) -> Option<Destination> {
+        if !self.is_agent_pane(id) {
+            return None;
+        }
+        let p = self.panes.get(&id)?;
+        let app = match usage::detect(p.app(), &p.vt.title) {
+            Some(usage::Agent::Claude) => Some("claude"),
+            Some(usage::Agent::Codex) => Some("codex"),
+            Some(usage::Agent::OpenCode) => Some("opencode"),
+            Some(usage::Agent::Copilot) => Some("copilot"),
+            None => p.app(),
+        };
+        let key = u64::from(id.0);
+        let identity = session_facts::identity(key);
+        Some(Destination {
+            pane: id,
+            agent: destination::agent_label(app),
+            state: p.state.clone(),
+            model: identity.model,
+            session: identity.session,
+            cwd: p.cwd.clone(),
+            context_tokens: session_facts::context_tokens(key),
+        })
+    }
+
+    /// Pane agente della tab corrente, in ordine di layout.
+    pub(super) fn prompt_destinations(&self) -> Vec<Destination> {
+        let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
+        tab.all_panes().into_iter().filter_map(|id| self.prompt_destination_of(id)).collect()
+    }
+
+    fn prompt_root(&self) -> String {
+        self.tabs.get(self.active).map(|t| t.cwd.clone()).unwrap_or_default()
+    }
+
+    /// Destinazione dell'apertura da «Strumenti» o da un file.
+    pub(super) fn prompt_opening_destination(&mut self) -> Option<PaneId> {
+        let destinations = self.prompt_destinations();
+        let found = recall(self.prompt.bar.remembered.as_ref(), &self.prompt_root(), &destinations);
+        if found == Recall::Lost {
+            // L'avviso si dà una volta: la prossima finestra torna alla scelta normale.
+            self.prompt.bar.remembered = None;
+        }
+        opening_choice(destinations, found, self.tools_prompt_destination())
+    }
+
+    /// Scelta a mano dal menu delle destinazioni.
+    pub(super) fn prompt_destination_remember(&mut self, pane: PaneId) {
+        let Some(d) = self.prompt_destination_of(pane) else { return };
+        self.prompt.bar.remembered = Some(Remembered { pane, root: self.prompt_root(), agent: d.agent });
+    }
+
+    /// Allinea la barra della finestra; true se è cambiata.
+    pub(super) fn prompt_destination_bar_sync(&mut self) -> bool {
+        if self.explorer.prompt_snapshot().is_none() {
+            return false;
+        }
+        let chosen = self.prompt.destination.and_then(|id| self.prompt_destination_of(id));
+        let has_agents = self
+            .tabs
+            .get(self.active)
+            .is_some_and(|t| t.all_panes().into_iter().any(|id| self.is_agent_pane(id)));
+        let shown = bar_shown_for(self.prompt.multi.chosen_count(), chosen.as_ref(), has_agents);
+        self.explorer.set_prompt_bar(Some(shown))
+    }
+}
+
+/// Contenuto della barra della destinazione dai dati del control.
+fn bar_shown_for(multi_count: Option<usize>, chosen: Option<&Destination>, has_agents: bool) -> BarShown {
+    if let Some(n) = multi_count {
+        BarShown::Multi(n)
+    } else if let Some(d) = chosen {
+        BarShown::Destination(known_fields(d))
+    } else {
+        let notice = if has_agents { Notice::Choose } else { Notice::NoDestinations };
+        BarShown::Notice { text: notice.text(), can_choose: has_agents }
+    }
+}
+
+/// Etichetta di una voce del menu delle destinazioni: nome del pane e stato tradotto,
+/// omettendo lo stato a riposo.
+pub(super) fn destination_menu_label(name: &str, d: &Destination) -> String {
+    let state = d
+        .state_label()
+        .map(tr)
+        .or_else(|| d.state.as_deref().filter(|s| !s.is_empty() && *s != "idle"));
+    match state {
+        Some(s) => format!("{name} - {s}"),
+        None => name.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dest(n: u32, agent: &str) -> Destination {
+        Destination {
+            pane: PaneId(n),
+            agent: agent.into(),
+            state: None,
+            model: String::new(),
+            session: String::new(),
+            cwd: String::new(),
+            context_tokens: None,
+        }
+    }
+
+    fn remembered(n: u32, root: &str) -> Remembered {
+        Remembered { pane: PaneId(n), root: root.into(), agent: "Codex".into() }
+    }
+
+    #[test]
+    fn a_pane_is_recognized_only_with_the_same_agent_and_workspace() {
+        let panes = [dest(1, "Claude Code"), dest(2, "Codex")];
+        assert_eq!(recall(None, "w", &panes), Recall::Nothing);
+        assert_eq!(recall(Some(&remembered(2, "w")), "w", &panes), Recall::Found(PaneId(2)));
+        assert_eq!(recall(Some(&remembered(2, "altro")), "w", &panes), Recall::Nothing);
+        assert_eq!(recall(Some(&remembered(1, "w")), "w", &panes), Recall::Lost);
+        assert_eq!(recall(Some(&remembered(9, "w")), "w", &panes), Recall::Lost);
+    }
+
+    #[test]
+    fn opening_prefers_the_remembered_pane_and_never_guesses() {
+        let panes = || vec![dest(1, "Claude Code"), dest(2, "Codex")];
+        let focus = Some(PaneId(1));
+        assert_eq!(opening_choice(panes(), Recall::Found(PaneId(2)), focus), Some(PaneId(2)));
+        assert_eq!(opening_choice(panes(), Recall::Nothing, focus), focus);
+        assert_eq!(opening_choice(panes(), Recall::Nothing, None), None);
+        assert_eq!(opening_choice(panes(), Recall::Lost, focus), None);
+        assert_eq!(opening_choice(Vec::new(), Recall::Nothing, None), None);
+    }
+
+    #[test]
+    fn unknown_fields_are_left_out() {
+        assert_eq!(known_fields(&dest(1, "Codex")), [(Field::Agent, "Codex".to_string())]);
+        let mut d = dest(1, "Codex");
+        d.state = Some("blocked".into());
+        d.context_tokens = Some(950);
+        let fields: Vec<Field> = known_fields(&d).into_iter().map(|(f, _)| f).collect();
+        assert_eq!(fields, [Field::Agent, Field::State, Field::Context]);
+    }
+
+    #[test]
+    fn bar_shown_covers_destination_multi_choose_and_empty() {
+        let mut d = dest(1, "Claude Code");
+        d.state = Some("working".into());
+        d.model = "claude-opus-5-5".into();
+        d.session = "sess-123".into();
+        d.cwd = "C:\\repo".into();
+        d.context_tokens = Some(150_000);
+        assert_eq!(
+            bar_shown_for(None, Some(&d), true),
+            BarShown::Destination(vec![
+                (Field::Agent, "Claude Code".into()),
+                (Field::State, "al lavoro".into()),
+                (Field::Model, "claude-opus-5-5".into()),
+                (Field::Session, "sess-123".into()),
+                (Field::Cwd, "C:\\repo".into()),
+                (Field::Context, "150k token".into()),
+            ])
+        );
+        assert_eq!(bar_shown_for(Some(2), Some(&d), true), BarShown::Multi(2));
+        assert_eq!(
+            bar_shown_for(None, None, true),
+            BarShown::Notice { text: Notice::Choose.text(), can_choose: true }
+        );
+        assert_eq!(
+            bar_shown_for(None, None, false),
+            BarShown::Notice { text: Notice::NoDestinations.text(), can_choose: false }
+        );
+    }
+
+    #[test]
+    fn menu_labels_reflect_agent_state() {
+        let mut d = dest(1, "Claude Code");
+        assert_eq!(destination_menu_label("Claude", &d), "Claude");
+        d.state = Some("idle".into());
+        assert_eq!(destination_menu_label("Claude", &d), "Claude");
+        d.state = Some("working".into());
+        assert_eq!(destination_menu_label("Claude", &d), "Claude - al lavoro");
+        d.state = Some("blocked".into());
+        assert_eq!(destination_menu_label("Claude", &d), "Claude - in attesa");
+        d.state = Some("done".into());
+        assert_eq!(destination_menu_label("Claude", &d), "Claude - finito");
+        d.state = Some("error".into());
+        assert_eq!(destination_menu_label("Claude", &d), "Claude - errore");
+    }
+}

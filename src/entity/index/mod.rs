@@ -16,6 +16,7 @@ pub mod facts;
 pub mod files;
 pub mod fuzzy;
 pub mod lifecycle;
+pub mod list_change;
 pub mod plan;
 pub mod spx;
 pub mod symbols;
@@ -27,6 +28,7 @@ use std::sync::Arc;
 
 pub use crate::entity::text::search::Opts as SearchOpts;
 pub use files::{FileList, FileRef};
+pub use list_change::{ListChange, ListTracker, OnDisk};
 
 /// Posizione di un file nella `FileTable` dell'indice (ordinata per percorso relativo).
 pub type FileId = u32;

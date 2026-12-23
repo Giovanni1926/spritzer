@@ -38,6 +38,8 @@ pub enum Icon {
     Ssh,
     /// Motore di database (connessioni SQL): forma e colore propri di ogni motore.
     Sql(Engine),
+    /// Munaciello: Prompt Cleaner ([`munaciello`]).
+    Munaciello,
 }
 
 /// Colore di fondo dell'icona di un motore SQL (richiami ai colori di marca, tutti diversi).
@@ -191,6 +193,7 @@ impl Icon {
                 d.ellipse(cx, cy, s * 0.14, s * 0.32, white, w);
                 d.polyline(&[(cx - s * 0.32, cy), (cx + s * 0.32, cy)], white, w);
             }
+            Icon::Munaciello => munaciello(d, x, y, s, alpha),
             Icon::Sql(e) => {
                 let bg = c(engine_color(*e));
                 d.fill_round(x, y, s, s, r, bg);
@@ -274,6 +277,34 @@ impl Icon {
     }
 }
 
+/// Munaciello, il monachello dispettoso delle case di Napoli, segno di Prompt Cleaner: saio marrone
+/// con cappuccio e cordone, viso chiaro e zucchetto rosso (quello che porta fortuna). Colori
+/// propri, nel quadrato (x, y, s).
+pub fn munaciello(d: &mut Draw, x: f32, y: f32, s: f32, alpha: f32) {
+    let c = |v: u32| hex(v).with_alpha(alpha);
+    let p = |fx: f32, fy: f32| (x + fx * s, y + fy * s);
+    let oval = |d: &mut Draw, fx: f32, fy: f32, rx: f32, ry: f32, v: u32| d.ellipse(x + fx * s, y + fy * s, rx * s, ry * s, c(v), None);
+    // Saio: spalle strette e orlo largo, con il cordone in vita.
+    d.polyline(&[p(0.34, 0.56), p(0.66, 0.56), p(0.8, 0.7), p(0.9, 0.98), p(0.1, 0.98), p(0.2, 0.7)], c(0x8A5A34), None);
+    d.polyline(&[p(0.24, 0.79), p(0.76, 0.79)], c(0xF1E3C6), Some(s * 0.06));
+    d.polyline(&[p(0.6, 0.79), p(0.64, 0.95)], c(0xF1E3C6), Some(s * 0.05));
+    // Cappuccio e viso.
+    oval(d, 0.5, 0.4, 0.31, 0.3, 0x6E4526);
+    oval(d, 0.5, 0.44, 0.21, 0.2, 0xF5D6B4);
+    // Zucchetto rosso con il pomello.
+    let mut cap = arc(0.5, 0.25, 0.23, 0.18, 180.0, 360.0);
+    cap.push((0.27, 0.25));
+    let cap: Vec<(f32, f32)> = cap.into_iter().map(|(fx, fy)| p(fx, fy)).collect();
+    d.polyline(&cap, c(0xD63A3A), None);
+    oval(d, 0.5, 0.06, 0.05, 0.05, 0xD63A3A);
+    // Occhi furbi e sorriso.
+    for fx in [0.42, 0.58] {
+        oval(d, fx, 0.42, 0.034, 0.042, 0x2B1B10);
+    }
+    let smile: Vec<(f32, f32)> = arc(0.5, 0.5, 0.08, 0.05, 0.0, 180.0).into_iter().map(|(fx, fy)| p(fx, fy)).collect();
+    d.polyline(&smile, c(0x2B1B10), Some(s * 0.035));
+}
+
 /// Icona dell'esplora file (pulsante nella barra delle tab): due documenti con l'angolo piegato,
 /// uno davanti all'altro, come l'Explorer di VS Code. Disegnata a tratto nel quadrato (x, y, s)
 /// con il colore `c`; `bg` è lo sfondo sotto l'icona, che stacca il documento davanti da quello
@@ -330,6 +361,8 @@ pub enum DocGlyph {
     Console,
     /// Prompt `.prompt.md` del workspace.
     Prompt,
+    /// Prompt Cleaner: il munaciello, con i suoi colori.
+    Cleaner,
 }
 
 /// Colore del segno di un tipo di documento, dal tema.
@@ -341,7 +374,7 @@ pub fn doc_glyph_color(g: DocGlyph, t: &Theme) -> u32 {
         DocGlyph::Image => t.ok,
         DocGlyph::Diff => t.err,
         DocGlyph::Console => t.accent,
-        DocGlyph::Prompt => t.accent,
+        DocGlyph::Prompt | DocGlyph::Cleaner => t.accent,
     }
 }
 
@@ -353,6 +386,7 @@ pub fn doc_glyph(d: &mut Draw, g: DocGlyph, x: f32, y: f32, s: f32, c: Color) {
     let w = (s * 0.09).max(1.1);
     let p = |fx: f32, fy: f32| (x + fx * s, y + fy * s);
     match g {
+        DocGlyph::Cleaner => munaciello(d, x, y, s, 1.0),
         DocGlyph::Image => {
             d.outline(x + s * 0.06, y + s * 0.14, s * 0.88, s * 0.72, c, w);
             d.polyline(&[p(0.14, 0.78), p(0.4, 0.46), p(0.58, 0.64), p(0.7, 0.52), p(0.86, 0.78)], c, Some(w));

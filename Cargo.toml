@@ -50,12 +50,21 @@ base64 = "0.23"
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 getrandom = "0.4"
+# Import delle connessioni salvate da altri strumenti (src/entity/conn_import/decrypt.rs): AES-CBC e
+# SHA-1 per rileggere, sulla stessa macchina, le password che quegli strumenti hanno cifrato. Tutte
+# già nel grafo (transitive di aes-gcm/pbkdf2): qui solo dichiarate per usarle direttamente.
+aes = "0.9"
+cbc = { version = "0.2", default-features = false, features = ["alloc", "block-padding"] }
+sha1 = { version = "0.11", default-features = false }
 resvg = { package = "merman-resvg", version = "=0.50.1", default-features = false, features = ["text", "system-fonts"] }
 # WSDL dell'API explorer (src/entity/soap.rs): già nel grafo tramite resvg/usvg.
 roxmltree = "0.21"
 # Ricerca nei file con espressioni regolari (src/entity/text/search.rs): regex-lite è piccola (niente
 # tabelle Unicode), coerente con l'obiettivo di poca memoria e poco spazio su disco.
 regex-lite = "0.1"
+# Controllo ortografico (src/boundary/system/spell.rs): Hunspell in Rust puro, senza altre
+# dipendenze di peso; legge i dizionari italiano e inglese di assets/spell/.
+spellbook = "0.4.2"
 # Codifiche dei file di testo (src/entity/text/encoding.rs): tabelle Windows-125x e ISO-8859-x
 # dell'editor (UTF-8 e UTF-16 sono gestiti a mano).
 encoding_rs = "0.8"

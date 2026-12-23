@@ -34,6 +34,12 @@ dividono e si dispongono come in tmux; il prefisso dei comandi è `Ctrl+B` (l'el
   lo script).
 - Senza marcature (integrazione spenta o shell non riconosciuta) i comandi si riconoscono dalla
   riga `PS C:\…>`, senza codice di uscita.
+- Le righe andate a capo solo per la larghezza del pane valgono come una sola, nel comando e
+  nell'output (anche nel conteggio delle righe); gli a capo veri restano. Il prompt non fa parte
+  del comando, nemmeno dopo aver ridimensionato il pane.
+- Ogni comando finito con le marcature viene anche registrato per il suo workspace: alimenta il
+  contesto dei prompt e lo strumento MCP `terminal_tail` (vedi
+  [agenti.md](agenti.md#contesto-dei-prompt-comandi-dei-terminali)).
 - Si spegne in Generali › Terminali e finestre › «Marcature dei comandi (OSC 133)»
   (`shell_integration` in `config.toml`, attiva di default); vale per le shell nuove.
 
@@ -118,11 +124,11 @@ Il comportamento di riferimento è quello di Windows Terminal.
   che catturano il mouse (Claude Code, Codex, vim) si seleziona con `Shift`+trascinamento.
 - `Ctrl+C` copia se c'è una selezione, altrimenti invia l'interruzione; `Ctrl+Shift+C` copia
   sempre. `Ctrl+V` e `Ctrl+Shift+V` incollano (bracketed paste).
-- In un pane agente un incolla di 20 righe o più aspetta la scelta: la barra di stato propone
-  «Apri nella finestra» e «Incolla com'è», e `Esc` incolla il testo invariato. Le shell non
-  fanno proposte. Soglia e spegnimento si regolano con `paste_proposal_lines` e
-  `paste_proposal` in `config.toml`. (La finestra del prompt non c'è ancora: «Apri nella
-  finestra» per ora lo segnala e non incolla il testo.)
+- In un pane agente un incolla di 20 righe o più, da tastiera o con il tasto destro, aspetta la
+  scelta: un popup in basso nel pane propone «Apri in Prompt Cleaner» e «Incolla com'è»; `Esc` o un
+  altro tasto incollano il testo invariato. Le shell non fanno proposte. Il tasto destro passa dalla
+  proposta anche se l'agente cattura il mouse. Soglia e spegnimento si regolano con
+  `paste_proposal_lines` e `paste_proposal` in `config.toml`.
 - Tasto destro: copia se c'è una selezione, altrimenti incolla.
 - La copia fatta dal programma (OSC 52: Claude Code, vim, tmux) finisce negli appunti di
   Windows; la lettura degli appunti via OSC 52 è ignorata.

@@ -70,6 +70,7 @@ fn wake_code(w: Wake) -> usize {
         Wake::Search => 14,
         Wake::Integrations => 15,
         Wake::SessionFacts => 16,
+        Wake::Spelling => 17,
     }
 }
 
@@ -92,6 +93,7 @@ fn wake_from(code: usize) -> Option<Wake> {
         14 => Wake::Search,
         15 => Wake::Integrations,
         16 => Wake::SessionFacts,
+        17 => Wake::Spelling,
         _ => return None,
     })
 }
@@ -481,6 +483,8 @@ impl Window {
             // (attivazione, focus, dimensione) non rientrano nel gestore che sta creando la finestra.
             let _ = ShowWindow(hwnd, SW_SHOW);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, handler);
+            // File trascinati su una finestra del prompt staccata (allegati).
+            windows::Win32::UI::Shell::DragAcceptFiles(hwnd, true);
             Ok(Window(hwnd))
         }
     }
@@ -578,6 +582,12 @@ fn set_cursor(kind: CursorKind) {
             SetCursor(Some(c));
         }
     }
+}
+
+/// `Ctrl` premuto fisicamente adesso: vale anche per un rilascio da un'altra applicazione, che
+/// non aggiorna lo stato della tastiera di questo thread.
+pub fn ctrl_held() -> bool {
+    unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 }
 }
 
 /// Modificatori premuti adesso.
@@ -751,8 +761,12 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
             if let Some(data) = unsafe { super::os::read_launch(lp) } {
                 Event::Launch(String::from_utf8_lossy(data).into_owned())
             } else {
-                let (pane, sig) = crate::boundary::cli::hook::decode(unsafe { super::os::read_copydata(lp) }?)?;
-                Event::Hook { pane, sig }
+                use crate::boundary::cli::hook::Incoming;
+                let (pane, message) = crate::boundary::cli::hook::decode(unsafe { super::os::read_copydata(lp) }?)?;
+                match message {
+                    Incoming::State(sig) => Event::Hook { pane, sig },
+                    Incoming::Notice(notice) => Event::HookNotice { pane, notice },
+                }
             }
         }
         WM_SIZE => Event::Resize { w: (lp.0 & 0xffff) as u32, h: ((lp.0 >> 16) & 0xffff) as u32 },

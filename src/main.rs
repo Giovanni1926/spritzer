@@ -1,9 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use spritzer::boundary::cli::{hook, mcp, statusline};
+use spritzer::boundary::cli::{hook, mcp, ssh_askpass, statusline};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Helper SSH_ASKPASS per le connessioni SSH con password salvata nella Gestione credenziali.
+    if let Ok(conn) = std::env::var(ssh_askpass::ENV_CONN)
+        && !conn.trim().is_empty()
+    {
+        ssh_askpass::run(&conn, args.first().map(String::as_str));
+    }
     match args.first().map(String::as_str) {
         // Senza `println!`: l'eseguibile release è un'app GUI e chi lo lancia (PowerShell) può
         // aver già chiuso la pipe di stdout; un errore di scrittura non deve diventare un panic.

@@ -20,36 +20,62 @@ use super::conn_editor::ConnUi;
 use super::{App, SETTINGS_PAGE_WORKSPACE};
 use crate::boundary::ui::conn_list::{self, Row};
 use crate::boundary::ui::form::{Field, Id, Item, Kind};
-use crate::entity::i18n::{fill, tr};
+use crate::entity::i18n::{fill, lang, tr};
+use crate::entity::prompt::lint::RuleId;
 use crate::entity::text::encoding::Encoding;
 
 /// Un'impostazione del workspace (il valore è l'id del campo, diverso da quelli delle schede
 /// generali per non confondersi nei menu).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WsSetting {
-    Encoding = 101,
+    Encoding,
+    /// Regola del lint del prompt, accesa o spenta.
+    Rule(RuleId),
 }
 
-const ALL: [WsSetting; 1] = [WsSetting::Encoding];
+const ENCODING_ID: Id = 101;
+/// Id del primo interruttore delle regole; gli altri seguono l'ordine di [`RuleId::ALL`].
+const RULE_ID: Id = 110;
+
+const RULES: [WsSetting; 12] = [
+    WsSetting::Rule(RuleId::VerificaAssente),
+    WsSetting::Rule(RuleId::FormaRispostaAssente),
+    WsSetting::Rule(RuleId::OperazioneRischiosa),
+    WsSetting::Rule(RuleId::VerbiVaghi),
+    WsSetting::Rule(RuleId::RiferimentiNonRisolti),
+    WsSetting::Rule(RuleId::Enfasi),
+    WsSetting::Rule(RuleId::RequisitiAttenuati),
+    WsSetting::Rule(RuleId::Negazioni),
+    WsSetting::Rule(RuleId::RichiesteSparse),
+    WsSetting::Rule(RuleId::MaterialeNonDelimitato),
+    WsSetting::Rule(RuleId::ContraddizioniRipetizioni),
+    WsSetting::Rule(RuleId::FormuleAVuoto),
+];
 
 impl WsSetting {
     fn id(self) -> Id {
-        self as Id
+        match self {
+            WsSetting::Encoding => ENCODING_ID,
+            WsSetting::Rule(r) => RULE_ID + RuleId::ALL.iter().position(|&x| x == r).unwrap_or(0) as Id,
+        }
     }
 
     fn of(id: Id) -> Option<WsSetting> {
-        ALL.iter().copied().find(|s| s.id() == id)
+        TABS.iter().flat_map(|t| t.settings).copied().find(|s| s.id() == id)
     }
 
     fn label(self) -> &'static str {
         match self {
             WsSetting::Encoding => "Codifica predefinita dei file",
+            // Già nella lingua dell'interfaccia: `tr` lo lascia invariato.
+            WsSetting::Rule(r) => r.title(lang()),
         }
     }
 
     fn short(self) -> &'static str {
         match self {
             WsSetting::Encoding => "Codifica predefinita",
+            WsSetting::Rule(r) => r.title(lang()),
         }
     }
 }
@@ -62,12 +88,20 @@ struct WsTab {
     settings: &'static [WsSetting],
 }
 
-const TABS: [WsTab; 1] = [WsTab {
-    name: "Editor",
-    icon: "✎",
-    about: "Impostazioni dell'editor in questo workspace",
-    settings: &[WsSetting::Encoding],
-}];
+const TABS: [WsTab; 2] = [
+    WsTab {
+        name: "Editor",
+        icon: "✎",
+        about: "Impostazioni dell'editor in questo workspace",
+        settings: &[WsSetting::Encoding],
+    },
+    WsTab {
+        name: "Note del prompt",
+        icon: "✔",
+        about: "Regole del lint di Prompt Cleaner in questo workspace",
+        settings: &RULES,
+    },
+];
 
 /// Valore della scelta «Come le impostazioni generali» (nessuna codifica propria).
 const GLOBAL: &str = "";
@@ -135,6 +169,10 @@ impl App {
 
     fn ws_settings_field(&self, s: WsSetting) -> Field {
         match s {
+            WsSetting::Rule(r) => {
+                let on = self.tabs.get(self.ws_ui.tab).is_none_or(|t| !t.settings.prompt_lint_rule_disabled(r.id()));
+                Field::toggle(s.id(), s.label(), on)
+            }
             WsSetting::Encoding => {
                 let own = self.tabs.get(self.ws_ui.tab).and_then(|t| t.settings.default_encoding());
                 let code = own.map(|e| e.name().to_string()).unwrap_or_default();
@@ -161,13 +199,26 @@ impl App {
                 v.extend(Encoding::all().iter().map(|e| (e.label().to_string(), e.name().to_string())));
                 v
             }
-            None => Vec::new(),
+            Some(WsSetting::Rule(_)) | None => Vec::new(),
         }
     }
 
     /// Valore scelto nel menu o con ←→: si salva subito nel layout.
     pub(super) fn ws_settings_apply(&mut self, id: Id, v: &str) {
-        let Some(WsSetting::Encoding) = WsSetting::of(id) else { return };
+        match WsSetting::of(id) {
+            Some(WsSetting::Encoding) => {}
+            Some(WsSetting::Rule(r)) => {
+                let tab = self.ws_ui.tab;
+                let Some(t) = self.tabs.get_mut(tab) else { return };
+                if t.settings.set_prompt_lint_rule_disabled(r.id(), v == "0") {
+                    self.save();
+                    self.prompt_analyze_now();
+                    self.invalidate();
+                }
+                return;
+            }
+            None => return,
+        }
         let enc = Encoding::from_name(v).map(|e| e.name().to_string());
         let tab = self.ws_ui.tab;
         let Some(t) = self.tabs.get_mut(tab) else { return };
@@ -215,10 +266,16 @@ mod tests {
 
     #[test]
     fn ids_round_trip_and_every_setting_has_a_tab() {
-        for s in ALL {
+        for s in TABS.iter().flat_map(|t| t.settings).copied() {
             assert_eq!(WsSetting::of(s.id()), Some(s));
             assert_eq!(TABS.iter().filter(|t| t.settings.contains(&s)).count(), 1);
         }
         assert_eq!(WsSetting::of(0), None);
+    }
+
+    #[test]
+    fn every_lint_rule_has_its_switch() {
+        assert_eq!(RULES.map(|s| s.id()).to_vec(), (RULE_ID..).take(RuleId::ALL.len()).collect::<Vec<_>>());
+        assert_eq!(RULES.to_vec(), RuleId::ALL.map(WsSetting::Rule).to_vec());
     }
 }

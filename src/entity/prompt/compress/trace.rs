@@ -98,7 +98,7 @@ pub fn compress(text: &str, workspace: &[String]) -> super::Compressed {
                 after.truncate(after.len() - nl.len());
             }
             if after != before {
-                rec.push(Kind::Trace, before, after.clone());
+                rec.push(Kind::Trace, before, after.clone(), &out);
                 out.push_str(&after);
             } else {
                 out.push_str(&before);

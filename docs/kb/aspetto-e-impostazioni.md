@@ -46,6 +46,32 @@
 - Le impostazioni si salvano in `%APPDATA%\spritzer\config.toml`.
 - Le impostazioni del singolo workspace sono a parte (vedi [workspace.md](workspace.md)); il
   pannello del workspace ha il titolo per esteso, senza lo spazio riservato alle schede.
+- Prompt Cleaner ha un pannello impostazioni dedicato, aperto dall'ingranaggio nell'intestazione
+  del «Prima»: raccoglie le soglie e gli interruttori della finestra in sezioni, con la rotella o
+  `Tab`/frecce per scorrere, `Invio` o `Spazio` per attivare un interruttore e `Invio` per
+  modificare un numero. Si chiude con Esc, con la «✕» o cliccando fuori dal pannello. Le chiavi
+  globali stanno in `config.toml`, quelle del singolo workspace in `layout.json`:
+  - `prompt_new_session_tokens` (predefinito 100.000): contesto minimo in token perché compaia il
+    suggerimento di una sessione nuova; minimo 1;
+  - `prompt_reduce_min_tokens` (predefinito 1.000): fino a questa dimensione, per blocco, log, JSON
+    e griglie incollati restano interi; 0 riduce sempre;
+  - `prompt_cache_timer` (predefinito attivo): mostra quanto manca alla scadenza della cache
+    della destinazione;
+  - `paste_proposal` (predefinito attivo) e `paste_proposal_lines` (predefinito 20, minimo 1):
+    proposta di aprire in Prompt Cleaner un incolla lungo in un pane agente;
+  - `prompt_max_attachments` (predefinito 10, fra 1 e 50): allegati massimi nella finestra;
+  - `prompt_spell_check` e `spell_check` (predefiniti attivi): controllo ortografico nel campo
+    «Prima» (basta uno dei due spento); `spell_dictionary` elenca le parole aggiunte al
+    dizionario personale;
+  - per workspace in `layout.json`: `prompt_lint_disabled` (regole del lint spente: nel pannello
+    gli interruttori sono accesi per le regole attive), `budget.max_prompt` e `budget.max_session`
+    (limiti di costo nella moneta dell'agente; assenti = nessun limite), `spell_ignored` (parole
+    ignorate dall'ortografia; nel pannello compaiono come interruttori accesi da spegnere).
+  Ogni modifica si applica subito all'anteprima; «Ripristina predefiniti» rimette tutte le
+  impostazioni della finestra ai valori di partenza, senza toccare tema, lingua, codifica e le
+  altre impostazioni. Un `config.toml` o `layout.json` senza queste chiavi usa i predefiniti; una
+  chiave fuori intervallo viene riportata nell'intervallo effettivo (un limite di costo negativo,
+  nullo o non finito equivale a nessun limite).
 - In tutte le schede del pannello (Generali, Linux sandbox, SSH, SQL e impostazioni del workspace)
   i controlli cliccabili si evidenziano sotto il mouse e mostrano il cursore a manina: schede a
   pillola, «✕», «?» Guida, pulsanti, interruttori, campi e elenchi a discesa, righe degli elenchi.
@@ -210,7 +236,14 @@ l'ombra è più tenue.
 - Avvisi, conferme e richieste di testo (es. «Importa WSDL», nome del branch) sono finestre di
   Windows nel tema dell'app: su Windows 11 hanno angoli arrotondati, ombra e bordo nel tono dei
   bordi; i pulsanti e il campo sono arrotondati. Su Windows 10 angoli e bordo restano quelli di
-  sistema.
+  sistema. La X della barra del titolo si evidenzia sotto il mouse e torna normale all'uscita.
+- X, Alt+F4 ed Esc chiudono subito avvisi, conferme e richieste di testo e valgono sempre come
+  annulla, mai come conferma: in una conferma equivalgono ad Annulla, in una scelta a nessuna
+  scelta, in un messaggio a No, Annulla o OK secondo i pulsanti (es. una domanda Sì/No vale No,
+  Sì/No/Annulla vale Annulla, un avviso con OK vale OK). Le finestre si possono riaprire e
+  richiudere più volte; chiusa la finestra, Spritzer torna attivo e con il focus. Annullando
+  l'aggiornamento non parte nessuna installazione e l'indicatore «⬆ x.y.z» resta nella barra di
+  stato.
 - Con il browser di debug aperto, l'area tolta al browser per mostrare un popup segue i suoi angoli
   arrotondati; l'ombra sopra il browser non si vede.
 
@@ -260,3 +293,7 @@ Prefisso `Ctrl+B`, stile tmux:
 
 Senza prefisso: `Ctrl+Shift+F` cerca nel terminale, doppio `Shift` cerca file, `Ctrl+Alt+F` cerca
 nei file, `Ctrl+Shift+L` formatta, `Ctrl+W`/`Ctrl+Tab` per le tab dei file, `Ctrl+\` apri a lato.
+Prompt Cleaner non ha una scorciatoia globale di default: si sceglie con l'azione
+`prompt-window` (per esempio `"Ctrl+Alt+P" = "prompt-window"`); i conflitti con tasti già presi
+sono segnalati. I tasti che valgono solo dentro la finestra (`Ctrl+Invio`, `Alt+Su`/`Giù` e gli
+altri) sono in [finestra-prompt.md](finestra-prompt.md).

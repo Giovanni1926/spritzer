@@ -28,28 +28,31 @@
 //! `builder.rs` 2b; `overlay.rs` 2c.
 
 mod builder;
+mod describe;
 mod discover;
 mod overlay;
 mod search;
 mod store;
+
+pub use describe::{DescribeHandle, DescribeRequest};
 
 use crate::boundary::platform::os::set_low_priority;
 use crate::boundary::system::fswatch::Changes;
 use crate::control::input::{Wake, Waker};
 use crate::entity::index::lifecycle::{self, Action, Input, Policy, Turn};
 use crate::entity::index::{
-    spx, symbols as index_symbols, FileEntry, FileFacts, FileId, FileList, Hit, IndexState, Origin,
-    SearchOpts, SymbolKind, UnsavedDoc, CTX_DEF, MAX_FILE_BYTES,
+    spx, symbols as index_symbols, FileEntry, FileFacts, FileId, FileList, Hit, IndexState, ListChange,
+    ListTracker, OnDisk, Origin, SearchOpts, SymbolKind, UnsavedDoc, CTX_DEF, MAX_FILE_BYTES,
 };
 use crate::entity::prompt::claims::{FileLines, Location};
 use crate::entity::prompt::resolve::Candidate;
 use crate::entity::text::syntax::Lang;
 use overlay::DirtyOverlay;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Fotografia pubblicata dell'indice di un workspace: si clona l'`Arc` e si legge senza lock.
@@ -62,6 +65,30 @@ pub struct Snapshot {
     /// Indice scaricato dalla RAM in ricarica (decimi di secondo): `files` è vuoto, le ricerche
     /// aspettano e il doppio `Shift` lo tratta come un elenco parziale.
     pub loading: bool,
+    /// File creati e cancellati dopo l'ultima scoperta, da applicare a `files`
+    /// ([`workspace_files`]).
+    pub change: Arc<ListChange>,
+}
+
+impl Snapshot {
+    /// Segno dell'elenco dei file com'è adesso, per accorgersi quando cambia.
+    pub fn files_mark(&self) -> FilesMark {
+        FilesMark { files: Arc::downgrade(&self.files), change: Arc::downgrade(&self.change) }
+    }
+}
+
+/// Vedi [`Snapshot::files_mark`]. Non tiene in memoria l'elenco; due segni sono uguali solo se
+/// l'elenco è rimasto lo stesso (anche una rinomina, che non cambia il numero di file, conta).
+#[derive(Clone, Debug)]
+pub struct FilesMark {
+    files: Weak<FileList>,
+    change: Weak<ListChange>,
+}
+
+impl PartialEq for FilesMark {
+    fn eq(&self, other: &Self) -> bool {
+        Weak::ptr_eq(&self.files, &other.files) && Weak::ptr_eq(&self.change, &other.change)
+    }
 }
 
 /// Un indice come lo mostra la coda delle indicizzazioni ([`IndexRegistry::overview`]).
@@ -101,6 +128,8 @@ pub struct SearchRequest {
 pub enum SymbolQuery {
     Definitions,
     Usages,
+    /// Definizioni del nome più vicino a quello scritto (refuso); serve l'indice pronto.
+    Nearest,
 }
 
 /// Richiesta di definizioni o usage di un identificatore.
@@ -334,6 +363,8 @@ enum Cmd {
     Aborted(Arc<Slot>),
     /// Fine di una riconciliazione avviata con la base `base`.
     Reconciled { slot: Arc<Slot>, base: Option<Arc<FileList>>, now: FileList },
+    /// Fine della verifica dei file nuovi: quelli che fanno parte del progetto.
+    Known { slot: Arc<Slot>, files: Vec<String> },
 }
 
 /// Registro degli indici, uno per cartella di workspace.
@@ -529,6 +560,12 @@ impl IndexRegistry {
         search::start_symbols(req, slot, self.waker.clone(), self.pool.as_ref())
     }
 
+    /// Avvia la ricerca descrittiva dalla descrizione a parole ai file probabili (#147).
+    pub fn describe(&self, req: DescribeRequest) -> DescribeHandle {
+        let slot = self.slot(&req.root).cloned();
+        describe::start(req, slot, self.waker.clone(), self.pool.as_ref())
+    }
+
     /// Uscita dall'app: annulla tutto senza aspettare i thread.
     pub fn shutdown(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -554,7 +591,8 @@ fn rel_file(p: &str) -> String {
 
 /// Percorsi relativi dei file noti allo snapshot dell'indice, per le affermazioni sull'esistenza.
 pub fn workspace_files(snap: &Snapshot) -> Vec<String> {
-    snap.files.iter().map(|f| rel_file(f.path)).collect()
+    // I percorsi dell'elenco sono già relativi, con `/` e in ordine.
+    snap.change.apply(&snap.files)
 }
 
 /// Posizioni dei risultati di una ricerca di simboli (`SymbolQuery::Definitions` o `Usages`).
@@ -621,6 +659,10 @@ impl Drop for IndexRegistry {
 
 /// File sporchi ricalcolati a ogni giro.
 const REFRESH_PER_TICK: usize = 32;
+/// File nuovi verificati uno per uno: con di più conviene rifare la scoperta.
+const MAX_CHECKED: usize = 256;
+/// Percorsi cambiati ricordati durante una lettura dell'elenco: con di più si rilegge alla fine.
+const MAX_RECENT: usize = 2048;
 
 /// Stato del coordinatore per una cartella.
 struct Entry {
@@ -642,6 +684,15 @@ struct Entry {
     synced: Option<Instant>,
     /// Allo scarico dalla RAM l'overlay era vuoto: la ricarica può saltare la riconciliazione.
     unloaded_clean: bool,
+    /// Caricamento in corso.
+    loading: bool,
+    /// File creati e cancellati rispetto all'elenco pubblicato.
+    list: ListTracker,
+    /// Percorsi cambiati mentre un lavoro rilegge l'elenco: può averli mancati.
+    recent: BTreeSet<String>,
+    /// Durante il caricamento o la riconciliazione è comparsa una cartella o si sono perse
+    /// notifiche: alla fine si riconcilia di nuovo.
+    rescan: bool,
 }
 
 impl Entry {
@@ -656,7 +707,51 @@ impl Entry {
             reconciling: false,
             synced: None,
             unloaded_clean: false,
+            loading: false,
+            list: ListTracker::default(),
+            recent: BTreeSet::new(),
+            rescan: false,
         }
+    }
+
+    /// Un lavoro sta rileggendo l'elenco dal disco, o costruirà l'indice da una scoperta già
+    /// fatta: i cambiamenti di adesso può non averli visti.
+    fn scanning(&self) -> bool {
+        self.loading || self.working || self.reconciling || self.discovered.is_some()
+    }
+
+    /// Cambiamenti segnalati dal monitor: aggiorna le differenze dall'elenco pubblicato.
+    fn note_changes(&mut self, seen: &[(String, OnDisk)]) {
+        let published = self.slot.get();
+        // Con l'elenco assente o parziale non c'è niente da cui differire: decide la scoperta.
+        if published.complete {
+            for (rel, disk) in seen {
+                self.list.note(&published.snap.files, rel, *disk);
+            }
+        }
+        if self.scanning() {
+            self.recent.extend(seen.iter().map(|(rel, _)| rel.clone()));
+            if self.recent.len() > MAX_RECENT {
+                self.recent.clear();
+                self.rescan = true;
+            }
+        }
+        self.rescan |= (self.loading || self.reconciling) && self.overlay.needs_full_reconcile;
+    }
+
+    /// Un lavoro ha riletto l'elenco (`files`), o è finito senza (`None`): valgono solo i
+    /// cambiamenti arrivati durante la lettura. Da chiamare prima di pubblicare `files`, con il
+    /// lavoro già segnato come finito. Restituisce i cambiamenti da pubblicare con l'elenco.
+    fn relist(&mut self, files: Option<&FileList>) -> Arc<ListChange> {
+        if let Some(files) = files {
+            let recent: Vec<(String, OnDisk)> =
+                self.recent.iter().map(|rel| (rel.clone(), overlay::on_disk(&self.slot.root.join(rel)))).collect();
+            self.list.relist(files, &recent);
+        }
+        if !self.scanning() {
+            self.recent.clear();
+        }
+        self.list.change().clone()
     }
 
     /// L'elenco va riletto dal disco tornando sul workspace?
@@ -794,17 +889,29 @@ impl Coordinator {
             Cmd::Fs(key, changes) => {
                 let Some(e) = self.entries.get_mut(&key) else { return };
                 let base = e.base.clone().unwrap_or_default();
-                e.overlay.on_changes(&e.slot.root, &base, &changes);
+                let seen = e.overlay.on_changes(&e.slot.root, &base, &changes);
+                e.note_changes(&seen);
                 if e.working || e.base.is_none() {
                     e.reconcile_after = true;
                 }
                 self.publish_dirty(&key);
+                self.check_new_files(&key);
+            }
+            Cmd::Known { slot, files } => {
+                let Some(e) = self.entry_of(&slot) else { return };
+                let list = slot.get().snap.files.clone();
+                if e.list.answer(&list, &files) {
+                    self.publish_dirty(&slot.key);
+                }
+                // File arrivati durante la verifica.
+                self.check_new_files(&slot.key);
             }
             Cmd::Loaded { slot, base, now } => self.on_loaded(slot, base, now),
             Cmd::Built { slot, result, now } => self.on_built(slot, result, now),
             Cmd::Aborted(slot) => {
                 if let Some(e) = self.entry_of(&slot) {
                     e.working = false;
+                    e.relist(None);
                     self.feed(Input::JobDone(slot.key.clone()));
                 }
             }
@@ -816,33 +923,59 @@ impl Coordinator {
                     (None, None) => true,
                     _ => false,
                 };
+                let rescan = std::mem::take(&mut e.rescan);
                 if !same_base || e.working {
+                    e.relist(None);
                     return;
                 }
-                e.overlay.needs_full_reconcile = false;
+                e.overlay.needs_full_reconcile = rescan;
                 match e.base.clone() {
                     Some(b) => e.overlay.reconcile(&b, &now),
                     None => e.overlay.clear(),
                 }
                 e.synced = Some(Instant::now());
                 let files = shared(e.base.as_ref(), now);
+                let change = e.relist(Some(&files));
                 slot.update(|p, s| {
                     s.files = files.clone();
+                    s.change = change.clone();
                     p.complete = true;
                 });
                 self.publish_dirty(&slot.key);
+                self.check_new_files(&slot.key);
             }
         }
+    }
+
+    /// Verifica in un thread se i file nuovi fanno parte del progetto (`.gitignore`): la risposta
+    /// torna con `Cmd::Known`. Se sono troppi si chiede una riconciliazione.
+    fn check_new_files(&mut self, key: &str) {
+        let Some(e) = self.entries.get_mut(key) else { return };
+        if e.list.waiting() > MAX_CHECKED {
+            e.list.drop_waiting();
+            e.overlay.needs_full_reconcile = true;
+            e.rescan |= e.reconciling;
+            return;
+        }
+        let Some(paths) = e.list.request() else { return };
+        let (slot, tx) = (e.slot.clone(), self.tx.clone());
+        spawn_job(move || {
+            let files = discover::known(&slot.root, &paths);
+            let _ = tx.send(Cmd::Known { slot, files });
+        });
     }
 
     fn on_loaded(&mut self, slot: Arc<Slot>, base: Option<Arc<FileList>>, now: Option<FileList>) {
         let no_dir = self.dir.is_none();
         let Some(e) = self.entry_of(&slot) else { return };
         e.unloaded_clean = false;
+        e.loading = false;
         let ok = match base {
             Some(b) => {
-                let again = std::mem::take(&mut e.reconcile_after);
-                let skipped = now.is_none();
+                // Cambiamenti arrivati durante il caricamento: la scoperta (se c'è) può averli
+                // mancati e l'overlay riparte pulito, quindi si riconcilia.
+                let missed = std::mem::take(&mut e.rescan) || !e.recent.is_empty();
+                e.reconcile_after = false;
                 // Senza scoperta (ricarica di un workspace lasciato da poco, overlay vuoto allo
                 // scarico) l'elenco pubblicato da `job_load` è già la base.
                 if let Some(now) = now {
@@ -850,14 +983,18 @@ impl Coordinator {
                     e.overlay.reconcile(&b, &now);
                     e.synced = Some(Instant::now());
                     let files = shared(Some(&b), now);
+                    let change = e.relist(Some(&files));
                     slot.update(|p, s| {
                         s.files = files.clone();
+                        s.change = change.clone();
                         p.complete = true;
                     });
+                } else {
+                    let change = e.relist(Some(&b));
+                    slot.update(|_, s| s.change = change.clone());
                 }
                 e.base = Some(b);
-                // Cambiamenti arrivati durante una ricarica senza scoperta: si riconcilia.
-                if again && skipped {
+                if missed {
                     self.spawn_reconcile(&slot.key);
                 }
                 self.publish_dirty(&slot.key);
@@ -866,13 +1003,17 @@ impl Coordinator {
             None => {
                 let files = Arc::new(now.unwrap_or_default());
                 let n = files.len() as u32;
+                // Senza cartella degli indici nessuna costruzione userà la scoperta.
+                e.discovered = (!no_dir).then(|| files.clone());
+                e.rescan = false;
+                let change = e.relist(Some(&files));
                 slot.update(|p, s| {
                     s.files = files.clone();
+                    s.change = change.clone();
                     s.state = if no_dir { IndexState::Absent } else { IndexState::Building { done: 0, total: n } };
                     p.complete = true;
                 });
                 e.overlay.clear();
-                e.discovered = Some(files);
                 e.reconcile_after = false;
                 e.synced = Some(Instant::now());
                 self.notifier.poke();
@@ -880,6 +1021,7 @@ impl Coordinator {
                 no_dir
             }
         };
+        self.check_new_files(&slot.key);
         self.feed(Input::Loaded { root: slot.key.clone(), ok });
     }
 
@@ -895,8 +1037,10 @@ impl Coordinator {
                 e.base = base.clone();
                 e.synced = Some(Instant::now());
                 let spx = base.as_ref().and(spx);
+                let change = e.relist(Some(&files));
                 slot.update(|p, s| {
                     s.files = files.clone();
+                    s.change = change.clone();
                     p.base = base.clone();
                     p.spx = spx.clone();
                     p.complete = true;
@@ -909,9 +1053,11 @@ impl Coordinator {
             Err(msg) => {
                 e.reconcile_after = false;
                 let files = Arc::new(now);
+                let change = e.relist((!files.is_empty()).then_some(&*files));
                 slot.update(|p, s| {
                     if !files.is_empty() {
                         s.files = files.clone();
+                        s.change = change.clone();
                         p.complete = true;
                     }
                     s.state = IndexState::Error(msg.clone());
@@ -919,6 +1065,7 @@ impl Coordinator {
                 self.notifier.poke();
             }
         }
+        self.check_new_files(&slot.key);
         self.feed(Input::JobDone(slot.key.clone()));
     }
 
@@ -930,8 +1077,10 @@ impl Coordinator {
         let spx = if base.is_some() { self.spx_of(&e.slot.root) } else { None };
         let pending = e.overlay.pending.len() as u32;
         let working = e.working;
+        let change = e.list.change().clone();
         e.slot.update(|p, s| {
             p.dirty = view.clone();
+            s.change = change.clone();
             if base.is_some() {
                 p.base = base.clone();
                 p.spx = spx.clone();
@@ -1004,7 +1153,8 @@ impl Coordinator {
     fn act(&mut self, a: Action) {
         match a {
             Action::Load(k) => {
-                let Some(e) = self.entries.get(&k) else { return };
+                let Some(e) = self.entries.get_mut(&k) else { return };
+                e.loading = true;
                 // Alla ricarica di un indice scaricato la scoperta si salta se il workspace è
                 // stato lasciato da poco e allineato.
                 let rescan = e.needs_reconcile();
@@ -1022,7 +1172,8 @@ impl Coordinator {
                 let (tx, notifier, paused) = (self.tx.clone(), self.notifier.clone(), self.paused.clone());
                 let Some(e) = self.entries.get_mut(k) else { return };
                 e.working = true;
-                e.reconcile_after = false;
+                // La costruzione usa la scoperta già fatta: ciò che è cambiato dopo si riconcilia.
+                e.reconcile_after = !compact && !e.recent.is_empty();
                 match e.base.clone() {
                     Some(base) if compact => {
                         let changed: Vec<(String, Option<FileFacts>)> =
@@ -1042,9 +1193,13 @@ impl Coordinator {
                 e.base = None;
                 e.discovered = None;
                 e.overlay.clear();
+                e.list.clear();
+                e.recent.clear();
+                let change = e.list.change().clone();
                 e.slot.update(|p, s| {
                     *p = Published::default();
                     s.files = Arc::default();
+                    s.change = change.clone();
                     s.state = IndexState::Absent;
                     s.loading = false;
                 });
@@ -1257,7 +1412,7 @@ mod tests {
         put(&d, "src/usage.rs", "fn a() {}\nfn b() {}\n#[cfg(test)]\nmod tests {}\n");
         let text = std::fs::read_to_string(d.join("src/usage.rs")).unwrap();
         let defs = definitions_of_text("src/usage.rs", &text);
-        assert_eq!(defs.iter().map(|l| l.line).collect::<Vec<_>>(), vec![0, 1]);
+        assert_eq!(defs.iter().map(|l| l.line).collect::<Vec<_>>(), vec![0, 1, 3]);
         assert_eq!(file_definitions(&d, "src/usage.rs").unwrap(), defs);
         let lines = file_lines(&d, "src/usage.rs").unwrap();
         assert_eq!((lines.before_tests, lines.total), (2, 4));
@@ -1347,6 +1502,90 @@ mod tests {
         reg.sync(&[d.as_path()], Some(d.as_path()));
         let p = wait_settled(&reg, &d);
         assert!(Arc::ptr_eq(p.base.as_ref().unwrap(), &p.snap.files), "dopo il caricamento");
+        reg.shutdown();
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&idx);
+    }
+
+    /// Aspetta che l'elenco dei file della cartella sia `want` (anche prima e dopo una
+    /// compattazione), per pochi secondi: molto meno della riconciliazione periodica.
+    fn wait_files(reg: &IndexRegistry, root: &Path, want: &[&str]) {
+        let t = Instant::now();
+        loop {
+            let files = workspace_files(&reg.snapshot(root).unwrap());
+            if files == want {
+                return;
+            }
+            assert!(t.elapsed() < Duration::from_secs(20), "elenco {files:?} invece di {want:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn changed(reg: &IndexRegistry, root: &Path, rels: &[&str]) {
+        reg.on_fs_changes(root, &Changes { paths: rels.iter().map(|r| root.join(r)).collect(), overflow: false });
+    }
+
+    #[test]
+    fn elenco_segue_i_cambiamenti_senza_riscoprire() {
+        let d = corpus("list");
+        // Con git i file ignorati restano fuori; senza git disponibile il resto vale lo stesso.
+        let git = std::process::Command::new("git").arg("-C").arg(&d).args(["init", "-q"]).output().is_ok_and(|o| o.status.success());
+        put(&d, ".gitignore", "*.log\n");
+        let idx = temp_dir("list-spx");
+        let mut reg = IndexRegistry::with_dir(Waker::default(), Some(idx.clone()));
+        reg.sync(&[d.as_path()], Some(d.as_path()));
+        let p = wait_settled(&reg, &d);
+        let mark = reg.snapshot(&d).unwrap().files_mark();
+        assert!(mark == reg.snapshot(&d).unwrap().files_mark());
+
+        // Creato (e ignorato).
+        put(&d, "src/nuovo.rs", "fn nuovo() {}\n");
+        let mut want = vec![".gitignore", "docs/note.md", "src/main.rs", "src/nuovo.rs", "src/util.rs"];
+        if git {
+            put(&d, "a.log", "x");
+            changed(&reg, &d, &["src/nuovo.rs", "a.log"]);
+        } else {
+            changed(&reg, &d, &["src/nuovo.rs"]);
+        }
+        wait_files(&reg, &d, &want);
+        let created = reg.snapshot(&d).unwrap().files_mark();
+        assert!(mark != created);
+        assert!(Arc::ptr_eq(&p.snap.files, &reg.snapshot(&d).unwrap().files), "l'elenco non è stato rifatto");
+
+        // Rinominato: stesso numero di file, segno diverso.
+        std::fs::rename(d.join("src/nuovo.rs"), d.join("src/altro.rs")).unwrap();
+        changed(&reg, &d, &["src/nuovo.rs", "src/altro.rs"]);
+        want = vec![".gitignore", "docs/note.md", "src/altro.rs", "src/main.rs", "src/util.rs"];
+        wait_files(&reg, &d, &want);
+        assert!(created != reg.snapshot(&d).unwrap().files_mark());
+
+        // Cancellati: uno dell'indice e uno nuovo.
+        std::fs::remove_file(d.join("src/util.rs")).unwrap();
+        std::fs::remove_file(d.join("src/altro.rs")).unwrap();
+        changed(&reg, &d, &["src/util.rs", "src/altro.rs"]);
+        want = vec![".gitignore", "docs/note.md", "src/main.rs"];
+        wait_files(&reg, &d, &want);
+
+        // Cartella spostata qui con i suoi file: la visita una riconciliazione.
+        put(&d, "lib/x.rs", "fn x() {}\n");
+        changed(&reg, &d, &["lib"]);
+        want.insert(2, "lib/x.rs");
+        wait_files(&reg, &d, &want);
+        reg.shutdown();
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&idx);
+    }
+
+    #[test]
+    fn cambiamenti_durante_la_costruzione_non_si_perdono() {
+        let d = corpus("list-build");
+        let idx = temp_dir("list-build-spx");
+        let mut reg = IndexRegistry::with_dir(Waker::default(), Some(idx.clone()));
+        reg.sync(&[d.as_path()], Some(d.as_path()));
+        put(&d, "presto.rs", "fn presto() {}\n");
+        changed(&reg, &d, &["presto.rs"]);
+        wait_settled(&reg, &d);
+        wait_files(&reg, &d, &["docs/note.md", "presto.rs", "src/main.rs", "src/util.rs"]);
         reg.shutdown();
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&idx);

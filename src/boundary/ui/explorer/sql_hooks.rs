@@ -562,9 +562,14 @@ impl Explorer {
 
     /// Senza connessione, o con il catalogo non ancora letto, solo parole chiave e funzioni (del
     /// dialetto della connessione scelta, se c'è).
-    fn refresh_completion(&mut self) {
+    pub(super) fn refresh_completion(&mut self) {
         self.close_completion();
         let Some(e) = self.editor.as_ref() else { return };
+        // Nel «Prima» del Prompt Cleaner si completano i termini della sessione (#171).
+        if let Some(p) = e.prompt.as_deref() {
+            self.complete = Popup::terms(e, p.terms());
+            return;
+        }
         let Some(panel) = e.sql.as_deref() else { return };
         if panel.grid_focus {
             return;

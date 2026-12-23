@@ -131,6 +131,12 @@ impl App {
     /// Popup aperti: menu a comparsa, popover «$env», scelta del workspace, launcher e popup
     /// Cerca (anche il doppio Shift e le scorciatoie di ricerca), foglio delle scorciatoie.
     fn key_popups(&mut self, vk: u16) -> bool {
+        // Modale di scelta dell'app da cui importare connessioni SQL/SSH.
+        if self.import_picker.is_some() {
+            self.import_picker_key(vk);
+            self.eat_char();
+            return true;
+        }
         // Foglio delle scorciatoie aperto: Esc chiude, PgSu/PgGi e frecce scorrono; il testo del
         // filtro arriva dai caratteri in `on_char`.
         if self.shortcuts.is_some() {
@@ -276,6 +282,13 @@ impl App {
     /// Editor attivo (src/boundary/ui/explorer): formattazione, tab dei documenti e tasti del
     /// file, tranne il prefix e le scorciatoie dell'app.
     fn key_editor(&mut self, vk: u16, chord: Chord) -> bool {
+        // Tasti della finestra del prompt (src/control/app/prompt_keys_glue.rs), solo con la
+        // tastiera lì: prima dell'editor e delle scorciatoie con gli stessi tasti.
+        if !self.prefix && !self.keymap.is_prefix(chord) && self.explorer.prompt_focused() && self.prompt_window_key(chord) {
+            self.eat_char();
+            self.invalidate();
+            return true;
+        }
         // Formattazione del documento nell'editor (`format-document`, Ctrl+Shift+L di default):
         // prima dell'editor, che altrimenti scarterebbe la scorciatoia tra i Ctrl sconosciuti.
         if !self.prefix
@@ -287,10 +300,13 @@ impl App {
             self.invalidate();
             return true;
         }
-        // Foglio delle scorciatoie (F1 o la scorciatoia diretta configurata): anche con l'editor
-        // attivo, che altrimenti scarterebbe i tasti non suoi (l'F1 tra questi).
-        if !self.prefix && self.keymap.direct(chord) == Some(Action::ShowShortcuts) {
-            self.run_action(Action::ShowShortcuts);
+        // Foglio delle scorciatoie (F1 o la scorciatoia diretta configurata) e finestra del
+        // prompt (scorciatoia globale configurabile): anche con l'editor attivo, che altrimenti
+        // scarterebbe i tasti non suoi (l'F1 tra questi).
+        if !self.prefix
+            && let Some(a @ (Action::ShowShortcuts | Action::PromptWindow)) = self.keymap.direct(chord)
+        {
+            self.run_action(a);
             self.eat_char();
             self.invalidate();
             return true;
@@ -480,7 +496,15 @@ impl App {
             | A::FindFile
             | A::FindInFiles
             | A::OpenToSide
-            | A::ShowShortcuts => self.window_action(a),
+            | A::ShowShortcuts
+            | A::PromptWindow
+            | A::PromptSend
+            | A::PromptPasteAndSend
+            | A::PromptCopy
+            | A::PromptUndo
+            | A::PromptPrevNote
+            | A::PromptNextNote
+            | A::PromptApplyNote => self.window_action(a),
         }
     }
 
@@ -665,12 +689,24 @@ impl App {
                 self.relayout();
             }
             Action::ShowShortcuts => self.open_shortcuts(),
+            Action::PromptWindow
+            | Action::PromptSend
+            | Action::PromptPasteAndSend
+            | Action::PromptCopy
+            | Action::PromptUndo
+            | Action::PromptPrevNote
+            | Action::PromptNextNote
+            | Action::PromptApplyNote => self.prompt_action(a),
             _ => {}
         }
     }
 
     pub(super) fn on_char(&mut self, unit: u16, sys: bool) {
         if self.upload_blocks_input() {
+            return;
+        }
+        // Modale di scelta dell'app di importazione: ignora i caratteri.
+        if self.import_picker.is_some() {
             return;
         }
         // Foglio delle scorciatoie aperto: i caratteri vanno al filtro.
@@ -778,11 +814,12 @@ impl App {
     }
 
     /// Incolla `text` nel pane con focus, con bracketed paste se il programma lo richiede.
-    /// In un pane agente e con un numero di righe sufficiente, prima propone nella barra di
-    /// stato di aprire il blocco nella finestra del prompt (I-07, #139).
+    /// In un pane agente e con un numero di righe sufficiente, prima propone in un
+    /// popup sul pane di aprire il blocco in Prompt Cleaner (I-07, #139).
     pub(super) fn paste_text(&mut self, text: &str) {
         if self.config.proposes_paste(self.focused().is_some_and(|p| p.app().is_some()), text) {
-            self.paste_proposal = Some(PendingPaste { text: text.to_string() });
+            let pane = self.tabs[self.active].layout.focus;
+            self.paste_proposal = Some(PendingPaste { pane, text: text.to_string() });
             self.invalidate();
             return;
         }
@@ -814,6 +851,11 @@ impl App {
         if self.paste_proposal.is_none() || is_modifier(vk) {
             return false;
         }
+        // Il pane non è più a vista (altra tab, zoom, chiuso): la proposta decade senza incollare.
+        if self.paste_proposal_view().is_none() {
+            self.paste_proposal = None;
+            return false;
+        }
         self.resolve_paste_proposal(Choice::PasteAsIs);
         if vk == crate::entity::keys::VK_ESCAPE {
             self.eat_char();
@@ -826,20 +868,9 @@ impl App {
     pub(super) fn resolve_paste_proposal(&mut self, choice: Choice) {
         let Some(pending) = self.paste_proposal.take() else { return };
         match choice {
-            Choice::PasteAsIs => {
-                let pane = self.tabs[self.active].layout.focus;
-                self.paste_to(pane, &pending.text, false);
-            }
-            Choice::OpenInWindow => self.open_pasted_text_in_prompt_window(pending.text),
+            Choice::PasteAsIs => self.paste_to(pending.pane, &pending.text, false),
+            Choice::OpenInWindow => self.open_prompt_window_with_text(&pending.text, Some(pending.pane)),
         }
-        self.invalidate();
-    }
-
-    /// Aggancio alla finestra del prompt (I-05, #137): apre `text` come bozza nella finestra,
-    /// con destinazione il pane con il focus. Finché la finestra non esiste, lo segnala nella
-    /// barra di stato senza incollare il testo nel terminale.
-    fn open_pasted_text_in_prompt_window(&mut self, _text: String) {
-        self.status_msg = crate::entity::i18n::tr("la finestra del prompt non è ancora disponibile").to_string();
         self.invalidate();
     }
 

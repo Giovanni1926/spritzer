@@ -88,6 +88,13 @@ impl ClaimCheck {
         self.correction.as_ref().map(|c| c.text.as_str())
     }
 
+    /// File citato che non è nel progetto, se la smentita riguarda la sua esistenza.
+    pub fn missing_file(&self) -> Option<&str> {
+        let file = matches!(self.claim.kind, ClaimKind::FileExists | ClaimKind::LineCount);
+        let missing = self.correction_text() == Some(no_file(&self.claim.subject).as_str());
+        (file && missing).then_some(self.claim.subject.as_str())
+    }
+
     fn confirmed(claim: &Claim) -> ClaimCheck {
         ClaimCheck { claim: claim.clone(), verdict: Verdict::Confirmed, notes: Vec::new(), correction: None }
     }
@@ -409,13 +416,18 @@ pub fn check_all(text: &str, facts: &Facts) -> Vec<ClaimCheck> {
 
 // ---------- verifica ----------
 
+/// Correzione per un file citato che non c'è.
+fn no_file(path: &str) -> String {
+    format!("nessun file `{path}` nel progetto")
+}
+
 fn verify_file_exists(claim: &Claim, facts: &Facts) -> ClaimCheck {
     let Some(files) = &facts.file_list else {
         return ClaimCheck::unverifiable(claim);
     };
     let Some(found) = files.iter().find(|p| path_matches(&claim.subject, p.as_str())) else {
         let note = format!("il file `{}` non è nel progetto", claim.subject);
-        let correction = format!("nessun file `{}` nel progetto", claim.subject);
+        let correction = no_file(&claim.subject);
         return ClaimCheck::denied(claim, note, correction);
     };
     let mut notes = Vec::new();
@@ -437,7 +449,7 @@ fn verify_line_count(claim: &Claim, facts: &Facts) -> ClaimCheck {
             Some(f) => f.clone(),
             None => {
                 let note = format!("il file `{}` non è nel progetto", claim.subject);
-                let correction = format!("nessun file `{}` nel progetto", claim.subject);
+                let correction = no_file(&claim.subject);
                 return ClaimCheck::denied(claim, note, correction);
             }
         }
@@ -893,6 +905,20 @@ mod tests {
             assert!(c.span.start < c.span.end && c.span.end <= text.len());
             assert!(text.get(c.span.clone()).is_some());
         }
+    }
+
+    #[test]
+    fn smentita_sull_esistenza_di_un_file() {
+        let facts = Facts {
+            file_list: Some(vec!["src/usage.rs".into()]),
+            file_lines: HashMap::from([("src/usage.rs".to_string(), FileLines { before_tests: 10, total: 10 })]),
+            ..Facts::default()
+        };
+        let missing = |text: &str| verify(&only(text), &facts).missing_file().map(str::to_string);
+        assert_eq!(missing("aggiungi a `utils.ts` una funzione").as_deref(), Some("utils.ts"));
+        assert_eq!(missing("`utils.ts` ha 42 righe").as_deref(), Some("utils.ts"));
+        assert_eq!(missing("`usage.rs` ha 42 righe"), None, "il file c'è, sono sbagliate le righe");
+        assert_eq!(missing("aggiungi a `usage.rs` una funzione"), None);
     }
 
     #[test]

@@ -23,6 +23,7 @@ use super::{discover, store, Found, Progress, Published, SearchHandle, Slot, Sea
 use crate::boundary::platform::os::set_low_priority;
 use crate::control::input::{Wake, Waker};
 use crate::entity::index::plan::{self, Candidates, Lookup};
+use crate::entity::prompt::resolve::typo_distance;
 use crate::entity::index::spx::{SpxError, SpxReader};
 use crate::entity::index::{facts, symbols, FileId, Hit, Origin, SearchOpts, UnsavedDoc, CTX_CODE, CTX_DEF, MAX_FILE_BYTES};
 use crate::entity::text::search::Searcher;
@@ -190,13 +191,13 @@ fn launch(waker: Waker, max_hits: usize, pool: Option<&Sender<Job>>, job: impl F
 
 /// File su disco da verificare.
 #[derive(Clone, Debug)]
-struct Cand {
-    rel: String,
-    lang: Lang,
+pub(super) struct Cand {
+    pub(super) rel: String,
+    pub(super) lang: Lang,
 }
 
 /// Risposta dell'indice per una richiesta.
-enum Pick {
+pub(super) enum Pick {
     /// Nessun filtro utile: tutti i file.
     All,
     /// Questi file della base.
@@ -207,9 +208,9 @@ type Reader = SpxReader<std::io::BufReader<std::fs::File>>;
 
 /// `plan::Lookup` sopra il lettore del `.spx`: il primo errore si ricorda e la ricerca ripiega
 /// sulla scansione diretta.
-struct SpxLookup<'a, R: Read + Seek> {
-    r: &'a mut SpxReader<R>,
-    err: Option<SpxError>,
+pub(super) struct SpxLookup<'a, R: Read + Seek> {
+    pub(super) r: &'a mut SpxReader<R>,
+    pub(super) err: Option<SpxError>,
 }
 
 impl<R: Read + Seek> Lookup for SpxLookup<'_, R> {
@@ -228,7 +229,7 @@ impl<R: Read + Seek> Lookup for SpxLookup<'_, R> {
 /// File da verificare e se la scelta è in *dumb mode*. Con un indice usabile chiede a `pick`;
 /// altrimenti (o se l'indice non risponde) tutti i file noti, o una scoperta propria se
 /// l'elenco pubblicato non è completo (o la cartella non è un workspace aperto).
-fn gather(
+pub(super) fn gather(
     root: &Path,
     pubd: Option<&Published>,
     cancel: &AtomicBool,
@@ -396,14 +397,14 @@ fn glob(pat: &str, s: &str) -> bool {
 // ---------------------------------------------------------------------------------------------
 
 /// Sottostringa obbligatoria per scartare un file senza dividerlo in righe.
-enum Pre {
+pub(super) enum Pre {
     Exact(String),
     /// ASCII già in minuscolo.
     Ascii(Vec<u8>),
 }
 
 impl Pre {
-    fn of(lit: &str, case_sensitive: bool) -> Option<Pre> {
+    pub(super) fn of(lit: &str, case_sensitive: bool) -> Option<Pre> {
         if lit.is_empty() {
             None
         } else if case_sensitive {
@@ -415,7 +416,7 @@ impl Pre {
         }
     }
 
-    fn found_in(&self, text: &str) -> bool {
+    pub(super) fn found_in(&self, text: &str) -> bool {
         match self {
             Pre::Exact(s) => text.contains(s.as_str()),
             Pre::Ascii(n) => contains_ascii_ci(text.as_bytes(), n),
@@ -564,7 +565,7 @@ fn clip(line: &str, s: usize, e: usize) -> (String, u32) {
 }
 
 /// Legge un file di testo nel buffer; `None` se troppo grande, binario o illeggibile.
-fn read_text<'a>(path: &Path, buf: &'a mut Vec<u8>) -> Option<Cow<'a, str>> {
+pub(super) fn read_text<'a>(path: &Path, buf: &'a mut Vec<u8>) -> Option<Cow<'a, str>> {
     buf.clear();
     let f = std::fs::File::open(path).ok()?;
     if f.metadata().ok()?.len() > MAX_FILE_BYTES {
@@ -577,7 +578,7 @@ fn read_text<'a>(path: &Path, buf: &'a mut Vec<u8>) -> Option<Cow<'a, str>> {
     Some(String::from_utf8_lossy(buf))
 }
 
-fn workers() -> usize {
+pub(super) fn workers() -> usize {
     std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8)
 }
 
@@ -665,13 +666,18 @@ pub(super) fn start_symbols(req: SymbolRequest, slot: Option<Arc<Slot>>, waker: 
         if ctx.cancel.load(Ordering::Relaxed) {
             return ctx.finish(None);
         }
-        let name = req.name.trim().to_string();
+        let mut name = req.name.trim().to_string();
         if !plan::is_identifier(&name) {
             return ctx.finish(None);
         }
-        let defs = req.what == SymbolQuery::Definitions;
-        let folded = name.to_lowercase();
+        let defs = req.what != SymbolQuery::Usages;
         let (mut cands, dumb) = gather(&req.root, pubd.as_deref(), &ctx.cancel, &mut |r| {
+            if req.what == SymbolQuery::Nearest
+                && let Some(near) = r.nearest_def(&|n| typo_distance(&name, n))?
+            {
+                name = near;
+            }
+            let folded = name.to_lowercase();
             let mut ids: Vec<FileId> = Vec::new();
             if defs {
                 ids.extend(r.defs(&name)?.iter().map(|d| d.file));
@@ -1069,6 +1075,10 @@ mod tests {
                 assert_eq!(keys(&a), keys(&b), "{q} {o:?}");
             }
         }
+        // Refuso: le definizioni del nome più vicino; nessuna se è troppo lontano.
+        let near = |name: &str| wait(&reg.symbols(SymbolRequest { root: d.clone(), name: name.into(), what: SymbolQuery::Nearest, unsaved: Vec::new(), max_hits: 100 }));
+        assert_eq!(keys(&near("mian")), vec![k("src/main.rs", 2, 3)]);
+        assert!(near("inesistente").found.is_empty());
         for (name, what) in [("foo", SymbolQuery::Definitions), ("foo", SymbolQuery::Usages), ("Foo", SymbolQuery::Usages), ("clienti", SymbolQuery::Definitions), ("bar", SymbolQuery::Definitions)] {
             let r = SymbolRequest { root: d.clone(), name: name.into(), what, unsaved: Vec::new(), max_hits: 100 };
             let a = wait(&reg.symbols(r.clone()));

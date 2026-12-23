@@ -3,6 +3,7 @@
 
 pub mod api_client;
 pub mod claude_plan;
+pub mod conn_import;
 pub mod constraints;
 pub mod file_ops;
 pub mod fswatch;
@@ -15,10 +16,12 @@ pub mod persist;
 pub mod programs;
 pub mod prompt_drafts;
 pub mod prompt_history;
+pub mod prompt_quota;
 pub mod session_facts;
 pub mod session_groups;
 pub mod sessions;
 pub mod snippets;
+pub mod spell;
 pub mod sql;
 pub mod ssh;
 pub mod subagents;

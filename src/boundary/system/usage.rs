@@ -493,7 +493,7 @@ impl ClaudeTracker {
             Some(PaneSession::Pending) => {
                 self.tail = None;
                 self.session = ClaudeSession::default();
-                return None;
+                return self.account_limits(cwd);
             }
             None => pane_session.and_then(crate::boundary::cli::statusline::pane_transcript).or_else(|| claude_transcript(cwd))?,
         };
@@ -522,6 +522,15 @@ impl ClaudeTracker {
             apply_statusline(&mut s, own.as_ref().map(|(t, sl)| (sl, *t)), newest.as_ref().map(|(t, sl)| (sl, *t)), now);
         }
         Some(s)
+    }
+
+    /// Sessione senza transcript: solo i limiti, che sono dell'account e non di una sessione.
+    fn account_limits(&mut self, cwd: &str) -> Option<Snapshot> {
+        let dir = crate::boundary::cli::statusline::cc_dir()?;
+        let (_, newest) = self.read_cc(&dir, "", cwd);
+        let mut s = Snapshot::default();
+        apply_statusline(&mut s, None, newest.as_ref().map(|(t, sl)| (sl, *t)), unix_now());
+        (s.primary.is_some() || s.secondary.is_some() || s.spend.is_some()).then_some(s)
     }
 
     /// JSON della sessione (per session_id, o per cwd se il nome non coincide) e JSON più
@@ -619,6 +628,20 @@ fn configured_autocompact() -> Option<u64> {
     let p = crate::boundary::cli::statusline::claude_settings_path()?;
     let v: Value = serde_json::from_slice(&std::fs::read(p).ok()?).ok()?;
     v["autoCompactWindow"].as_u64()
+}
+
+/// Finestra di autocompact della sessione `session_id`: dalla statusLine, dalle impostazioni
+/// dell'utente, altrimenti la finestra del modello (400k per quelli da 1M).
+pub(crate) fn claude_autocompact_window(model: &str, session_id: &str) -> Option<u64> {
+    let from_statusline = || {
+        let dir = crate::boundary::cli::statusline::cc_dir()?;
+        let bytes = std::fs::read(crate::boundary::cli::statusline::session_file(&dir, session_id)).ok()?;
+        StatusLine::parse(&serde_json::from_slice::<Value>(&bytes).ok()?).autocompact_window()
+    };
+    from_statusline().or_else(configured_autocompact).or_else(|| {
+        let window = claude_price(model).map_or(200_000, |p| p.context);
+        Some(if window >= 1_000_000 { 400_000 } else { window })
+    })
 }
 
 /// File di memoria che Claude Code carica per `cwd`: CLAUDE.md utente, CLAUDE.md /

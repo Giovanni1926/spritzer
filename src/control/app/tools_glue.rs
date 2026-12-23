@@ -5,7 +5,8 @@
 
 use super::{App, MenuCtx, SETTINGS_PAGE_SQL, TAB_H};
 use crate::boundary::ui::menu::{Menu, MenuItem};
-use crate::entity::console::ConsoleKind;
+use crate::boundary::ui::icons::Icon;
+use crate::entity::console::{ConsoleKind, PROMPT_CLEANER};
 use crate::entity::keymap::Action;
 
 const ID_REST: u32 = 1;
@@ -13,6 +14,8 @@ const ID_SOAP: u32 = 2;
 const ID_SQL_SHEET: u32 = 3;
 const ID_SQL_CONNECTIONS: u32 = 4;
 const ID_SHORTCUTS: u32 = 5;
+/// Finestra del prompt (#137).
+const ID_PROMPT: u32 = 6;
 /// Voci delle console aperte: `ID_CONSOLE + indice` in [`crate::boundary::ui::explorer::Explorer::console_list`].
 const ID_CONSOLE: u32 = 100;
 
@@ -26,6 +29,7 @@ impl App {
             MenuItem::new(ID_SQL_SHEET, "Console SQL"),
             MenuItem::new(ID_SQL_CONNECTIONS, "Connessioni SQL…"),
             MenuItem::separator(),
+            MenuItem::new(ID_PROMPT, PROMPT_CLEANER).icon(Icon::Munaciello).shortcut(&self.keymap.shortcut(Action::PromptWindow).unwrap_or_default()),
             MenuItem::new(ID_SHORTCUTS, "Scorciatoie").shortcut(&self.keymap.shortcut(Action::ShowShortcuts).unwrap_or_default()),
         ];
         let open = self.explorer.console_list();
@@ -52,6 +56,7 @@ impl App {
                 self.settings_switch_page(SETTINGS_PAGE_SQL);
             }
             ID_SHORTCUTS => self.open_shortcuts(),
+            ID_PROMPT => self.open_prompt_window(crate::control::app::prompt_glue::PromptOpen::Tools),
             n if n >= ID_CONSOLE => {
                 let Some((c, _, _)) = self.explorer.console_list().get((n - ID_CONSOLE) as usize).copied() else { return };
                 if !self.explorer.visible {

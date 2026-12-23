@@ -18,6 +18,8 @@ pub enum Kind {
     Json,
     Grid,
     Diff,
+    /// Errore del browser di debug (provenienza nota).
+    Error,
 }
 
 impl Kind {
@@ -31,6 +33,7 @@ impl Kind {
             Kind::Json => Some("json"),
             Kind::Grid => Some("griglia"),
             Kind::Diff => Some("diff"),
+            Kind::Error => Some("errore"),
         }
     }
 }
@@ -42,13 +45,15 @@ pub struct Provenance {
     pub command: Option<String>,
     pub exit_code: Option<i32>,
     pub origin: Option<String>,
+    /// Altri attributi della copia (connessione, query, richiesta, stato, pagina).
+    pub extra: Vec<(&'static str, String)>,
 }
 
 impl Provenance {
     /// Una provenienza senza attributi noti si comporta come assente: il tag resta senza
     /// attributi.
     pub fn is_empty(&self) -> bool {
-        self.command.is_none() && self.exit_code.is_none() && self.origin.is_none()
+        self.command.is_none() && self.exit_code.is_none() && self.origin.is_none() && self.extra.is_empty()
     }
 }
 
@@ -124,14 +129,26 @@ pub fn emit(
     transformations: &[Transformation],
     references: &[Reference],
 ) -> String {
-    let mut material = Vec::new();
-    let mut prose = Vec::new();
+    emit_with_ranges(blocks, transformations, references).0
+}
+
+/// Come [`emit`], ma restituisce anche l'intervallo (byte) di ogni blocco nel testo emesso:
+/// `ranges[i]` è il tratto del blocco `i`, `None` se il blocco non è stato emesso (prosa
+/// vuota). Serve alla scheda «Dopo» per portare una riduzione al suo blocco (#207).
+pub fn emit_with_ranges(
+    blocks: &[Block],
+    transformations: &[Transformation],
+    references: &[Reference],
+) -> (String, Vec<Option<std::ops::Range<usize>>>) {
+    let mut material: Vec<(usize, String)> = Vec::new();
+    let mut prose: Vec<(usize, String)> = Vec::new();
+    let mut ranges: Vec<Option<std::ops::Range<usize>>> = vec![None; blocks.len()];
 
     for (index, block) in blocks.iter().enumerate() {
         if block.kind == Kind::Prose {
             let trimmed = trim_newlines(&block.text);
             if !trimmed.is_empty() {
-                prose.push(trimmed);
+                prose.push((index, trimmed.to_string()));
             }
             continue;
         }
@@ -144,24 +161,37 @@ pub fn emit(
         let content = trim_newlines(text);
         let tag = block.kind.tag().unwrap_or("log");
         let attrs = render_attributes(block.provenance.as_ref());
-        material.push(format!("<{tag}{attrs}>\n{content}\n</{tag}>"));
+        material.push((index, format!("<{tag}{attrs}>\n{content}\n</{tag}>")));
     }
 
-    let mut sections = Vec::new();
+    let mut out = String::new();
+    let mut add_section = |items: Vec<(usize, String)>, out: &mut String| {
+        for (k, (index, text)) in items.into_iter().enumerate() {
+            if k > 0 {
+                out.push_str("\n\n");
+            }
+            let start = out.len();
+            out.push_str(&text);
+            ranges[index] = Some(start..out.len());
+        }
+    };
     if !material.is_empty() {
-        sections.push(material.join("\n\n"));
+        add_section(material, &mut out);
     }
     if !prose.is_empty() {
-        sections.push(prose.join("\n\n"));
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        add_section(prose, &mut out);
     }
     let references_line = render_references(references);
     if !references_line.is_empty() {
-        sections.push(references_line);
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(&references_line);
     }
-    if sections.is_empty() {
-        return String::new();
-    }
-    sections.join("\n\n")
+    (out, ranges)
 }
 
 fn trim_newlines(text: &str) -> &str {
@@ -190,6 +220,9 @@ fn render_attributes(provenance: Option<&Provenance>) -> String {
         out.push_str(" origine=\"");
         out.push_str(&escape_attribute(origin));
         out.push('"');
+    }
+    for (name, value) in &prov.extra {
+        out.push_str(&format!(" {name}=\"{}\"", escape_attribute(value)));
     }
     out
 }
@@ -253,6 +286,7 @@ test result: FAILED. 38 passed; 1 failed; 0 ignored; 0 measured; 1202 filtered o
                     command: Some("cargo test sql::".into()),
                     exit_code: Some(101),
                     origin: None,
+                    extra: Vec::new(),
                 }),
             ),
         ];
@@ -269,7 +303,8 @@ test result: FAILED. 38 passed; 1 failed; 0 ignored; 0 measured; 1202 filtered o
             ),
         ];
         let out = emit(&blocks, &transformations, &references);
-        assert_eq!(out, I04_DOPO);
+        let expected = I04_DOPO.replace("\r\n", "\n");
+        assert_eq!(out, expected);
         assert_eq!(out, emit(&blocks, &transformations, &references));
     }
 
@@ -351,6 +386,7 @@ test result: FAILED. 38 passed; 1 failed; 0 ignored; 0 measured; 1202 filtered o
             command: Some("echo \"ciao\" & <x>".into()),
             exit_code: Some(0),
             origin: Some("pane".into()),
+            extra: Vec::new(),
         };
         let blocks = vec![
             Block::material(Kind::Code, "fn main() {}", Some(prov)),

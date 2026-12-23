@@ -37,7 +37,7 @@ impl App {
         if !self.win.confirm(crate::entity::i18n::tr("Aggiornare spritzer?"), &text, crate::entity::i18n::tr("Aggiorna"), colors) {
             return;
         }
-        if !self.confirm_close() || !self.explorer.confirm_quit() {
+        if !self.confirm_close() || !self.prompt_file_confirm_quit() || !self.explorer.confirm_quit() {
             return;
         }
         match update::start_install(&v) {

@@ -7,15 +7,18 @@
 //! terminale (pane, comando e uscita quando ci sono), editor (file e righe), griglia SQL
 //! (connessione e query), risposta `.http` (richiesta e stato) e browser di debug (pagina).
 
+use crate::entity::prompt::emit::Provenance;
+use crate::entity::prompt::known::{Known, KnownKind};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
+use std::ops::Range;
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 /// Numero massimo di copie ricordate: le più vecchie escono.
 pub const MAX_ENTRIES: usize = 32;
 
 /// Tipo certo del blocco che la finestra ricava dalla provenienza (I-17).
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockKind {
     /// Uscita di un comando nel terminale (caso 1).
@@ -72,7 +75,6 @@ pub enum Origin {
     },
 }
 
-#[allow(dead_code)]
 impl Origin {
     /// Tipo certo del blocco corrispondente al punto di copia.
     pub fn block_kind(&self) -> BlockKind {
@@ -105,11 +107,11 @@ pub struct Entry {
     pub origin: Origin,
 }
 
-/// Impronta SHA-256 del testo, con `\r\n` e `\r` normalizzati a `\n` (la copia di un editor e
-/// l'incolla negli appunti possono avere fine riga diversi).
+/// Impronta SHA-256 del testo, con `\r\n` e `\r` normalizzati a `\n` e senza gli a capo in testa
+/// e in coda (la copia di un editor e l'incolla negli appunti possono avere fine riga diversi).
 pub fn fingerprint(text: &str) -> [u8; 32] {
     let normalized = if text.contains('\r') { text.replace("\r\n", "\n").replace('\r', "\n") } else { text.to_string() };
-    let digest = Sha256::digest(normalized.as_bytes());
+    let digest = Sha256::digest(normalized.trim_matches('\n').as_bytes());
     let mut out = [0u8; 32];
     out.copy_from_slice(&digest);
     out
@@ -139,7 +141,6 @@ impl Registry {
     }
 
     /// Voce la cui impronta coincide con `text`, se c'è.
-    #[allow(dead_code)]
     pub fn lookup(&self, text: &str) -> Option<&Entry> {
         let digest = fingerprint(text);
         self.entries.iter().find(|e| e.digest == digest)
@@ -162,6 +163,72 @@ impl Registry {
     }
 }
 
+/// Blocchi di provenienza nota dentro il «Prima»: ogni copia incollata (`copies`, testo e
+/// origine) che si ritrova identica, su righe intere, dentro un tratto incollato. Un testo
+/// cambiato non si ritrova e si classifica dalla forma. `root` rende relativi i percorsi.
+pub fn known_blocks(text: &str, pasted: &[Range<usize>], copies: &[(String, Origin)], root: &Path) -> Vec<Known> {
+    // Prima le copie più lunghe: una copia contenuta in un'altra non la spezza. A parità vince
+    // l'ultima incollata.
+    let mut order: Vec<&(String, Origin)> = copies.iter().rev().collect();
+    order.sort_by_key(|(t, _)| std::cmp::Reverse(t.len()));
+    let mut out: Vec<Known> = Vec::new();
+    for (copy, origin) in order {
+        if copy.is_empty() {
+            continue;
+        }
+        for p in pasted {
+            let Some(slice) = text.get(p.clone()) else { continue };
+            for (at, _) in slice.match_indices(copy.as_str()) {
+                let range = p.start + at..p.start + at + copy.len();
+                let whole_lines = (range.start == 0 || text[..range.start].ends_with('\n'))
+                    && matches!(text[range.end..].chars().next(), None | Some('\n' | '\r'));
+                if whole_lines && !out.iter().any(|k| k.range.start < range.end && range.start < k.range.end) {
+                    out.push(known(range, origin, root));
+                }
+            }
+        }
+    }
+    out.sort_by_key(|k| k.range.start);
+    out
+}
+
+fn known(range: Range<usize>, origin: &Origin, root: &Path) -> Known {
+    let mut p = Provenance::default();
+    let mut reference = None;
+    let kind = match origin.block_kind() {
+        BlockKind::Log => KnownKind::Log,
+        BlockKind::Code => KnownKind::Code,
+        BlockKind::Grid => KnownKind::Grid,
+        BlockKind::Json => KnownKind::Json,
+        BlockKind::Error => KnownKind::Error,
+    };
+    match origin {
+        Origin::Terminal { pane, command, exit_code } => {
+            p.command = command.clone();
+            p.exit_code = *exit_code;
+            if command.is_none() {
+                p.origin = Some(pane.clone());
+            }
+        }
+        Origin::Editor { path, start_line, end_line } => {
+            let relative = Path::new(path).strip_prefix(root).map(|r| r.to_string_lossy().into_owned());
+            let path = relative.unwrap_or_else(|_| path.clone()).replace('\\', "/");
+            reference = Origin::Editor { path, start_line: *start_line, end_line: *end_line }.reference();
+            p.origin = reference.clone();
+        }
+        Origin::SqlGrid { connection, query } => {
+            p.extra = vec![("connessione", connection.clone()), ("query", query.trim().to_string())];
+            p.extra.retain(|(_, v)| !v.is_empty());
+        }
+        Origin::HttpResponse { request, status } => {
+            p.extra = vec![("richiesta", request.clone())];
+            p.extra.extend(status.map(|s| ("stato", s.to_string())));
+        }
+        Origin::BrowserError { page } => p.extra = vec![("pagina", page.clone())],
+    }
+    Known::new(range, kind, reference, p)
+}
+
 fn global() -> &'static Mutex<Registry> {
     static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
     REGISTRY.get_or_init(|| Mutex::new(Registry::new(MAX_ENTRIES)))
@@ -177,7 +244,6 @@ pub fn record(text: &str, origin: Origin) {
 }
 
 /// Cerca nel registro condiviso la copia con l'impronta di `text`.
-#[allow(dead_code)]
 pub fn lookup(text: &str) -> Option<Entry> {
     lock().lookup(text).cloned()
 }
@@ -291,6 +357,53 @@ mod tests {
         assert!(lookup("altro testo").is_none());
         clear();
         assert!(lookup("testo condiviso").is_none());
+    }
+
+    #[test]
+    fn known_blocks_find_the_copy_inside_pasted_text() {
+        let copy = "riga uno\nriga due".to_string();
+        let text = format!("guarda\n\n{copy}\n\ne basta");
+        let copies = [(copy.clone(), terminal())];
+        let got = known_blocks(&text, &[8..8 + copy.len()], &copies, Path::new("C:/x"));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].range, 8..8 + copy.len());
+        assert_eq!(got[0].kind, KnownKind::Log);
+        assert_eq!(got[0].provenance.command.as_deref(), Some("cargo test sql::"));
+        assert_eq!(got[0].provenance.exit_code, Some(101));
+    }
+
+    #[test]
+    fn known_blocks_ignore_changed_or_written_or_partial_line_text() {
+        let copies = [("riga uno".to_string(), terminal())];
+        let root = Path::new("C:/x");
+        let changed = "riga unx";
+        assert!(known_blocks(changed, std::slice::from_ref(&(0..8)), &copies, root).is_empty());
+        assert!(known_blocks("riga uno", &[], &copies, root).is_empty());
+        let inline = "vedi riga uno qui";
+        assert!(known_blocks(inline, std::slice::from_ref(&(5..13)), &copies, root).is_empty());
+    }
+
+    #[test]
+    fn editor_reference_is_relative_to_the_workspace() {
+        let origin = Origin::Editor { path: "C:\\ws\\src\\entity\\sql.rs".into(), start_line: 1446, end_line: 1460 };
+        let got = known_blocks("x", std::slice::from_ref(&(0..1)), &[("x".into(), origin)], Path::new("C:\\ws"));
+        assert_eq!(got[0].reference.as_deref(), Some("src/entity/sql.rs:1446-1460"));
+        assert_eq!(got[0].kind, KnownKind::Code);
+    }
+
+    #[test]
+    fn sql_and_http_attributes() {
+        let root = Path::new("C:/x");
+        let k = known(0..1, &sql(), root);
+        assert_eq!(k.provenance.extra, [("connessione", "prova".to_string()), ("query", "SELECT * FROM ordini".to_string())]);
+        let k = known(0..1, &http(), root);
+        assert_eq!(k.provenance.extra[1], ("stato", "200".to_string()));
+        assert_eq!(known(0..1, &browser(), root).kind, KnownKind::Error);
+    }
+
+    #[test]
+    fn leading_and_trailing_newlines_do_not_change_the_fingerprint() {
+        assert_eq!(fingerprint("\r\na\r\n"), fingerprint("a"));
     }
 
     #[test]

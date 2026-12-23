@@ -1,8 +1,8 @@
-//! Percorsi citati nel prompt che non esistono pi├╣: nome nuovo o commit di cancellazione.
+//! Percorsi citati nel prompt che non esistono più: nome nuovo o commit di cancellazione.
 //!
-//! La parte git sta nel Boundary (`src/boundary/system/git.rs`): [`HistoryEntry`] ├¿ la voce
-//! che arriva dalla cronologia, dalla pi├╣ recente. Qui si cerca il percorso sparito e si
-//! compone la nota; senza voci (o senza git) non c'├¿ nota e resta quella di file non trovato.
+//! La parte git sta nel Boundary (`src/boundary/system/git.rs`): [`HistoryEntry`] è la voce
+//! che arriva dalla cronologia, dalla più recente. Qui si cerca il percorso sparito e si
+//! compone la nota; senza voci (o senza git) non c'è nota e resta quella di file non trovato.
 
 use crate::entity::i18n;
 
@@ -17,7 +17,7 @@ pub struct HistoryEntry {
     pub commit: String,
 }
 
-/// Destino di un percorso che non esiste pi├╣.
+/// Destino di un percorso che non esiste più.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fate {
     /// Rinominato in `to` nel commit `commit`.
@@ -31,10 +31,10 @@ impl Fate {
     pub fn note(&self, from: &str) -> String {
         match self {
             Fate::Renamed { to, commit } => {
-                i18n::fill("┬½{}┬╗ non esiste pi├╣: rinominato in ┬½{}┬╗ nel commit {}.", &[from, to, commit])
+                i18n::fill("«{}» non esiste più: rinominato in «{}» nel commit {}.", &[from, to, commit])
             }
             Fate::Deleted { commit } => {
-                i18n::fill("┬½{}┬╗ non esiste pi├╣: cancellato nel commit {}.", &[from, commit])
+                i18n::fill("«{}» non esiste più: cancellato nel commit {}.", &[from, commit])
             }
         }
     }
@@ -47,7 +47,7 @@ fn norm(p: &str) -> String {
     p.trim_end_matches('/').to_lowercase()
 }
 
-/// Destino del percorso `path` fra le voci della cronologia (dalla pi├╣ recente).
+/// Destino del percorso `path` fra le voci della cronologia (dalla più recente).
 /// La prima voce che lo nomina come percorso di partenza vince.
 pub fn fate_of(path: &str, entries: &[HistoryEntry]) -> Option<Fate> {
     let want = norm(path);
@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn paths_are_compared_normalized_and_newest_wins() {
-        // Lo stesso nome pu├▓ essere stato rinominato, ricreato e rinominato di nuovo.
+        // Lo stesso nome può essere stato rinominato, ricreato e rinominato di nuovo.
         let entries = [
             renamed("src/a.rs", "src/c.rs", "2222222"),
             renamed("src/a.rs", "src/b.rs", "1111111"),
@@ -136,6 +136,7 @@ mod tests {
 // normalizzazione delle parole, winnowing, passaggi ripetuti in almeno tre prompt, rapporti
 // caratteri/token per modello, co-occorrenze parole/file e correzioni.
 
+use super::stats::PromptEntry;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -143,7 +144,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub const WINNOW_K: usize = 5;
 /// Finestre consecutive fra cui si sceglie l'impronta minima.
 pub const WINNOW_W: usize = 4;
-/// Numero minimo di prompt distinti perch├® un passaggio diventi una nota.
+/// Numero minimo di prompt distinti perché un passaggio diventi una nota.
 pub const MIN_REPEAT_PROMPTS: usize = 3;
 /// Soglia minima di casi di correzione/interruzione per usare le etichette.
 pub const MIN_CORRECTION_CASES: usize = 30;
@@ -162,7 +163,7 @@ pub enum CorrectionLabel {
 /// Un prompt scritto a mano come lo vede lo storico.
 ///
 /// `text` non viene mai serializzato: si rilegge dal transcript quando una nota lo mostra.
-/// Se il transcript ├¿ stato cancellato `text` resta `None` ma le impronte bastano ancora a
+/// Se il transcript è stato cancellato `text` resta `None` ma le impronte bastano ancora a
 /// riconoscere il passaggio ripetuto.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PromptRecord {
@@ -182,6 +183,18 @@ pub struct PromptRecord {
     pub fingerprints: Vec<u64>,
     #[serde(default)]
     pub label: CorrectionLabel,
+    /// Momento del prompt in secondi Unix, se il transcript lo riporta.
+    #[serde(default)]
+    pub at_secs: u64,
+    /// Token stimati del testo del prompt per la famiglia del modello.
+    #[serde(default)]
+    pub tokens: u64,
+    /// Costo stimato del prompt in dollari, se il prezzo del modello è noto.
+    #[serde(default)]
+    pub cost_usd: f64,
+    /// Etichette stabili degli errori di lint del prompt (senza il testo).
+    #[serde(default)]
+    pub lint_errors: Vec<String>,
     #[serde(skip)]
     pub text: Option<String>,
 }
@@ -201,7 +214,7 @@ pub struct RepeatedPassage {
     pub prompts: usize,
     /// Sessioni dei prompt che lo contengono.
     pub sessions: Vec<String>,
-    /// Sessioni di cui il transcript non ├¿ pi├╣ disponibile (testo non mostrato).
+    /// Sessioni di cui il transcript non è più disponibile (testo non mostrato).
     pub missing_sessions: Vec<String>,
     /// Testo letto dal transcript, se almeno uno dei transcript lo contiene ancora.
     pub text: Option<String>,
@@ -227,7 +240,7 @@ pub struct ModelRatio {
     pub chars_per_token: f64,
 }
 
-/// Una coppia parola/file che compare insieme in pi├╣ prompt.
+/// Una coppia parola/file che compare insieme in più prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cooccurrence {
     pub word: String,
@@ -243,7 +256,7 @@ pub struct CorrectionStats {
     pub interruptions: usize,
 }
 
-/// Tutto quello che lo storico pu├▓ dire sui prompt di un workspace.
+/// Tutto quello che lo storico può dire sui prompt di un workspace.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HistoryReport {
     pub total_prompts: usize,
@@ -444,7 +457,7 @@ pub fn is_correction(text: &str) -> bool {
         "no.",
         "no\n",
         "non ",
-        "non ├¿",
+        "non è",
         "non va",
         "non funziona",
         "non mi",
@@ -523,8 +536,8 @@ const STOPWORDS: &[&str] = &[
     "sulla", "sulle", "sui", "sugli", "nel", "nella", "nelle", "nei", "negli", "nello", "gli",
     "una", "uno", "un'", "sono", "come", "anche", "questo", "questa", "questi", "queste", "quello",
     "quella", "quelli", "quelle", "tutto", "tutti", "tutte", "dopo", "prima", "senza", "molto",
-    "poco", "pi├╣", "meno", "gi├á", "ancora", "quando", "dove", "cosa", "chi", "cui", "non", "ma",
-    "poi", "cos├¼", "essere", "avere", "fare", "dire", "andare", "vedere", "the", "and", "for",
+    "poco", "più", "meno", "già", "ancora", "quando", "dove", "cosa", "chi", "cui", "non", "ma",
+    "poi", "così", "essere", "avere", "fare", "dire", "andare", "vedere", "the", "and", "for",
     "with", "that", "this", "these", "those", "from", "into", "your", "you", "are", "was", "were",
     "have", "has", "had", "not", "but", "can", "will", "all", "any", "one", "two", "use", "using",
     "please", "make", "sure",
@@ -616,6 +629,28 @@ pub fn file_mentions(text: &str) -> Vec<String> {
     out
 }
 
+/// Converte i record dello storico in ingressi per le statistiche aggregate (#193).
+///
+/// Le parole si ricavano dal testo (che resta solo in memoria e non viene mai copiato negli
+/// aggregati); `text` non entra in [`PromptEntry`].
+pub fn stats_entries(records: &[PromptRecord]) -> Vec<PromptEntry> {
+    records
+        .iter()
+        .map(|r| PromptEntry {
+            agent: r.agent.clone(),
+            model: r.model.clone(),
+            at_secs: r.at_secs,
+            chars: r.chars,
+            tokens: r.tokens,
+            cost_usd: r.cost_usd,
+            lint_errors: r.lint_errors.clone(),
+            words: r.text.as_deref().map(meaningful_words).unwrap_or_default(),
+            files: r.files.clone(),
+            fingerprints: r.fingerprints.clone(),
+        })
+        .collect()
+}
+
 /// Costruisce il riepilogo dello storico dai record e dai campioni.
 pub fn report(records: &[PromptRecord], samples: &[TokenSample]) -> HistoryReport {
     let corrections = correction_stats(records);
@@ -648,6 +683,10 @@ mod history_tests {
             files: files.iter().map(|s| (*s).to_string()).collect(),
             fingerprints,
             label: CorrectionLabel::None,
+            at_secs: 0,
+            tokens: 0,
+            cost_usd: 0.0,
+            lint_errors: Vec::new(),
             text: text.map(str::to_string),
         }
     }
@@ -820,6 +859,31 @@ mod history_tests {
                 "docs/kb/README.md".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn stats_entries_carry_metrics_and_never_the_prompt_text() {
+        let mut r = rec("s1", Some("sistema il pannello in src/usage.rs"), &["src/usage.rs"]);
+        r.agent = "claude".into();
+        r.model = "claude-sonnet".into();
+        r.at_secs = 1234;
+        r.tokens = 42;
+        r.cost_usd = 0.01;
+        r.lint_errors = vec!["verifica_assente".into()];
+        let chars = r.chars;
+        let entries = stats_entries(&[r]);
+        assert_eq!(entries.len(), 1);
+        let e = &entries[0];
+        assert_eq!((e.agent.as_str(), e.model.as_str(), e.at_secs), ("claude", "claude-sonnet", 1234));
+        assert_eq!((e.chars, e.tokens), (chars, 42));
+        assert!((e.cost_usd - 0.01).abs() < 1e-12);
+        assert_eq!(e.lint_errors, vec!["verifica_assente".to_string()]);
+        assert!(e.words.iter().any(|w| w == "pannello"));
+        assert_eq!(e.files, vec!["src/usage.rs".to_string()]);
+        assert!(!e.words.iter().any(|w| w == "prompt"));
+        // `text` non è un campo di PromptEntry: niente testo del prompt negli aggregati.
+        let dump = format!("{e:?}");
+        assert!(!dump.contains("sistema il pannello in src/usage.rs"));
     }
 
     #[test]

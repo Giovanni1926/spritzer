@@ -1123,6 +1123,8 @@ pub enum CandKind {
     Keyword,
     /// Funzione del dialetto: `text` finisce con `()` e il cursore va fra le parentesi.
     Function,
+    /// Termine della sessione nel «Prima» del Prompt Cleaner (#171).
+    Term,
 }
 
 /// Una voce del completamento.
@@ -1175,6 +1177,8 @@ fn group(kind: CandKind, statement: bool, clause: Clause) -> Option<u8> {
         (Clause::Any, Schema) => 2,
         (Clause::Any, Function) => 3,
         (Clause::Any, Keyword) => 4,
+        // Solo del Prompt Cleaner.
+        (_, Term) => return None,
         (Clause::Start, Keyword) => u8::from(!statement),
         (Clause::Start, _) => return None,
         (Clause::Table, Table(_)) => 0,

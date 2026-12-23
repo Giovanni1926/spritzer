@@ -18,6 +18,7 @@ pub(crate) use tail::Tail;
 
 use super::usage::{Agent, Target};
 use crate::control::input::{Wake, Waker};
+use crate::entity::prompt::reply::ReplyFacts;
 use crate::entity::prompt::session::SessionFacts;
 use claude::ClaudeReader;
 use codex::CodexReader;
@@ -39,6 +40,20 @@ const IDLE: Duration = Duration::from_secs(5);
 struct State {
     targets: HashMap<u64, Target>,
     snaps: HashMap<u64, SessionFacts>,
+    /// Id della sessione letta per ogni pane (#171): `None` = l'agente è in una sessione nuova
+    /// senza transcript; chiave assente = non ancora letta.
+    sessions: HashMap<u64, Option<String>>,
+    identities: HashMap<u64, Identity>,
+    /// Ultima risposta testuale dell'agente (solo Claude Code), per la finestra del prompt (#185).
+    replies: HashMap<u64, ReplyFacts>,
+}
+
+/// Modello e identificativo della sessione di un pane (#184): vuoti se non noti. Il modello si
+/// conosce solo con Claude Code.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Identity {
+    pub model: String,
+    pub session: String,
 }
 
 struct Hub {
@@ -70,6 +85,9 @@ pub fn watch(pane_id: u64, target: Target) {
     if s.targets.get(&pane_id) != Some(&target) {
         s.targets.insert(pane_id, target);
         s.snaps.remove(&pane_id);
+        s.sessions.remove(&pane_id);
+        s.identities.remove(&pane_id);
+        s.replies.remove(&pane_id);
         hub().cv.notify_all();
     }
 }
@@ -78,6 +96,9 @@ pub fn unwatch(pane_id: u64) {
     let mut s = lock();
     s.targets.remove(&pane_id);
     s.snaps.remove(&pane_id);
+    s.sessions.remove(&pane_id);
+    s.identities.remove(&pane_id);
+    s.replies.remove(&pane_id);
     hub().cv.notify_all();
 }
 
@@ -85,6 +106,49 @@ pub fn unwatch(pane_id: u64) {
 /// ancora dati).
 pub fn snapshot(pane_id: u64) -> Option<SessionFacts> {
     lock().snaps.get(&pane_id).cloned()
+}
+
+/// Id della sessione in corso nel pane (`/clear` ne apre una nuova): `None` se non ancora letto,
+/// `Some(None)` se la sessione non ha ancora un transcript.
+pub fn session_id(pane_id: u64) -> Option<Option<String>> {
+    lock().sessions.get(&pane_id).cloned()
+}
+
+/// Ora dell'ultima risposta del pane, senza copiare tutti i fatti.
+pub fn last_response_at(pane_id: u64) -> Option<i64> {
+    lock().snaps.get(&pane_id)?.last_response_at
+}
+
+/// Modello e sessione del pane, dalla memoria del thread di lettura.
+pub fn identity(pane_id: u64) -> Identity {
+    lock().identities.get(&pane_id).cloned().unwrap_or_default()
+}
+
+/// Ultima risposta testuale del pane con il suo stato, se l'agente ha un lettore e i fatti ci
+/// sono: `None` per agenti non supportati, transcript mancante o sessione ancora vuota (#185).
+pub fn reply_facts(pane_id: u64) -> Option<ReplyFacts> {
+    lock().replies.get(&pane_id).cloned()
+}
+
+/// Token di contesto del pane, senza copiare tutti i fatti.
+pub fn context_tokens(pane_id: u64) -> Option<u64> {
+    lock().snaps.get(&pane_id)?.context_tokens
+}
+
+/// Identificativo della sessione dal percorso del transcript: nome del file (Claude Code),
+/// uuid in coda al rollout (Codex), cartella di `events.jsonl` (Copilot).
+fn session_id_from_path(agent: Agent, path: &std::path::Path) -> String {
+    let part = match agent {
+        Agent::Copilot => path.parent().and_then(|p| p.file_name()),
+        _ => path.file_stem(),
+    };
+    let name = part.and_then(|n| n.to_str()).unwrap_or_default();
+    match agent {
+        Agent::Codex if name.starts_with("rollout-") => {
+            name.len().checked_sub(36).and_then(|i| name.get(i..)).unwrap_or(name).to_string()
+        }
+        _ => name.to_string(),
+    }
 }
 
 fn resolve_claude(target: &Target) -> Option<PathBuf> {
@@ -169,7 +233,10 @@ impl PaneReader {
             Agent::Copilot => resolve_copilot(target, &mut self.copilot_cwd_cache),
             _ => None,
         };
-        if self.path != path {
+        // Sessione cambiata (`/clear`, `/new`): i fatti vanno ripubblicati anche se il file nuovo
+        // è ancora vuoto, altrimenti resterebbero quelli di prima.
+        let switched = self.path != path;
+        if switched {
             self.path = path;
             self.agent = Some(target.agent);
             self.claude = ClaudeReader::new(Some(target.cwd.clone()));
@@ -194,7 +261,7 @@ impl PaneReader {
             Agent::Copilot => copilot.feed_line(l),
             _ => {}
         }) {
-            Some(changed) => (changed, changed),
+            Some(changed) => (changed || switched, changed),
             None => {
                 let exists = self.path.as_ref().is_some_and(|p| p.is_file());
                 self.tail = None;
@@ -212,12 +279,50 @@ impl PaneReader {
         }
     }
 
+    /// Id della sessione che si sta leggendo (nome del transcript; per Copilot la cartella).
+    fn session_id(&self) -> Option<String> {
+        if self.agent == Some(Agent::OpenCode) {
+            return self.opencode_session.clone();
+        }
+        let path = self.path.as_deref()?;
+        let name = match self.agent {
+            Some(Agent::Copilot) => path.parent()?.file_name()?,
+            _ => path.file_stem()?,
+        };
+        Some(name.to_str()?.to_string())
+    }
+
+    fn identity(&self) -> Identity {
+        let Some(agent) = self.agent else { return Identity::default() };
+        let session = match agent {
+            Agent::OpenCode => self.opencode_session.clone().unwrap_or_default(),
+            _ => self.path.as_deref().map(|p| session_id_from_path(agent, p)).unwrap_or_default(),
+        };
+        let model = if agent == Agent::Claude { self.claude.model().to_string() } else { String::new() };
+        Identity { model, session }
+    }
+
     fn facts(&self) -> SessionFacts {
         match self.agent {
             Some(Agent::Codex) => self.codex.facts().clone(),
             Some(Agent::Copilot) => self.copilot.facts().clone(),
             Some(Agent::OpenCode) => self.opencode.facts().clone(),
-            _ => self.claude.facts().clone(),
+            _ => {
+                let mut facts = self.claude.facts().clone();
+                if facts.context_tokens.is_some() {
+                    let session = self.path.as_deref().and_then(|p| p.file_stem()).and_then(|n| n.to_str());
+                    facts.autocompact_window = super::usage::claude_autocompact_window(self.claude.model(), session.unwrap_or_default());
+                }
+                facts
+            }
+        }
+    }
+
+    /// Ultima risposta testuale, solo per l'agente che ha un lettore del transcript (#185).
+    fn reply_facts(&self) -> Option<ReplyFacts> {
+        match self.agent {
+            Some(Agent::Claude) => self.claude.reply_facts(),
+            _ => None,
         }
     }
 }
@@ -249,8 +354,34 @@ fn worker(waker: Waker) {
                 if !s.targets.contains_key(&id) {
                     continue;
                 }
+                let identity = readers.get(&id).map(PaneReader::identity).unwrap_or_default();
+                if s.identities.get(&id) != Some(&identity) {
+                    woke |= s.identities.contains_key(&id) || identity != Identity::default();
+                    s.identities.insert(id, identity);
+                }
                 // I fatti si copiano solo quando cambiano (o quando il pane non ne ha ancora):
                 // una sessione lunga ha migliaia di letture e il giro è ogni secondo.
+                let session = readers.get(&id).and_then(PaneReader::session_id);
+                if s.sessions.get(&id) != Some(&session) {
+                    s.sessions.insert(id, session);
+                    woke = true;
+                }
+                // La risposta può cambiare anche senza cambi nei fatti (nuovo turno senza testo
+                // ancora): la si rilegge quando il transcript è cresciuto.
+                if changed || !s.replies.contains_key(&id) {
+                    let reply = readers.get(&id).and_then(PaneReader::reply_facts);
+                    if reply.as_ref() != s.replies.get(&id) {
+                        match reply {
+                            Some(r) => {
+                                s.replies.insert(id, r);
+                            }
+                            None => {
+                                s.replies.remove(&id);
+                            }
+                        }
+                        woke = true;
+                    }
+                }
                 if !changed && s.snaps.contains_key(&id) {
                     continue;
                 }
@@ -279,5 +410,20 @@ fn worker(waker: Waker) {
 }
 
 pub(crate) mod reply;
-
 pub use reply::{read_transcript, reply_agent, ReplyReader};
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn session_id_comes_from_the_transcript_path() {
+        let id = "0199f3a2-7b1c-7d40-9a11-2f3c4d5e6f70";
+        assert_eq!(session_id_from_path(Agent::Claude, Path::new(&format!("p/{id}.jsonl"))), id);
+        let rollout = format!("p/rollout-2026-12-22T10-00-00-{id}.jsonl");
+        assert_eq!(session_id_from_path(Agent::Codex, Path::new(&rollout)), id);
+        assert_eq!(session_id_from_path(Agent::Codex, Path::new("p/rollout-abc.jsonl")), "rollout-abc");
+        assert_eq!(session_id_from_path(Agent::Copilot, Path::new("p/sess-1/events.jsonl")), "sess-1");
+    }
+}

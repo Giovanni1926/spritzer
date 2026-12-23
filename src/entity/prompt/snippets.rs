@@ -5,8 +5,10 @@
 //!
 //! Qui la logica è pura (niente disco, niente UI): nomi, testi, segnaposto, ricerca, compilazione.
 
+use crate::entity::prompt::variables::{self, Variable};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 /// Versione del formato scritto da questa versione di spritzer.
 pub const VERSION: u64 = 1;
@@ -210,6 +212,53 @@ pub fn fill(text: &str, values: &BTreeMap<String, String>) -> Result<String, Fil
     }
     out.push_str(&text[last..]);
     Ok(out)
+}
+
+/// Segnaposto da chiedere nel modulo prima dell'inserimento: quelli del testo, senza le
+/// variabili dinamiche (`{{file}}`, `{{branch}}`, …), che si espandono da sé nel «Dopo».
+pub fn fields(text: &str) -> Result<Vec<String>, PlaceholderError> {
+    let mut names = placeholder_names(text)?;
+    names.retain(|n| Variable::from_name(n).is_none());
+    Ok(names)
+}
+
+/// Testo da inserire: ogni segnaposto con un valore non vuoto lo prende; gli altri, e le variabili
+/// dinamiche, restano scritti nella forma `{{nome}}` (senza spazi interni, così si riconoscono).
+pub fn compose(text: &str, values: &BTreeMap<String, String>) -> Result<String, PlaceholderError> {
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for p in placeholders(text)? {
+        out.push_str(&text[last..p.start]);
+        match values.get(&p.name).filter(|v| !v.is_empty() && Variable::from_name(&p.name).is_none()) {
+            Some(value) => out.push_str(value),
+            None => out.push_str(&variables::token(&p.name)),
+        }
+        last = p.end;
+    }
+    out.push_str(&text[last..]);
+    Ok(out)
+}
+
+/// Intervalli dei segnaposto ancora da compilare in un testo qualsiasi (per evidenziarli): le
+/// graffe malformate si saltano invece di dare errore, le variabili dinamiche non contano.
+pub fn unfilled(text: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(rel) = text[i..].find("{{") {
+        let start = i + rel;
+        let Some(close) = text[start + 2..].find("}}") else { break };
+        let end = start + 2 + close + 2;
+        let name = text[start + 2..start + 2 + close].trim();
+        if valid_placeholder_name(name) {
+            if Variable::from_name(name).is_none() {
+                out.push(start..end);
+            }
+            i = end;
+        } else {
+            i = start + 1;
+        }
+    }
+    out
 }
 
 /// Controlla che il testo di uno snippet sia accettabile: non vuoto, entro [`TEXT_MAX`]
@@ -479,6 +528,27 @@ mod tests {
             "Sistema a.rs in Rust"
         );
         assert!(matches!(s.fill(&values(&[("file", "a.rs")])), Err(FillError::Missing(_))));
+    }
+
+    #[test]
+    fn fields_skip_dynamic_variables() {
+        assert_eq!(fields("{{file}} {{lingua}} {{ branch }} {{lingua}} {{date}} {{cwd}} {{selection}}").unwrap(), ["lingua"]);
+        assert!(fields("{{").is_err());
+    }
+
+    #[test]
+    fn compose_keeps_empty_fields_and_variables() {
+        let text = "{{ a }} {{b}} {{ file }} {{a}}";
+        assert_eq!(compose(text, &values(&[("a", "1"), ("b", ""), ("file", "x")])).unwrap(), "1 {{b}} {{file}} 1");
+        assert_eq!(compose(text, &BTreeMap::new()).unwrap(), "{{a}} {{b}} {{file}} {{a}}");
+    }
+
+    #[test]
+    fn unfilled_marks_placeholders_and_tolerates_braces() {
+        let text = "{{a b}} {{perché}} {{file}} {{x";
+        let found: Vec<&str> = unfilled(text).into_iter().map(|r| &text[r]).collect();
+        assert_eq!(found, ["{{perché}}"]);
+        assert_eq!(unfilled("{{{a}} }} {{"), [1..6]);
     }
 
     #[test]

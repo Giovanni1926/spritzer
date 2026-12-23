@@ -18,16 +18,14 @@ prende tutto lo spazio e torna alla larghezza di prima quando ne riappare uno.
 ## File di prompt `.prompt.md`
 
 - Un file del workspace il cui nome finisce in `.prompt.md` (maiuscole indifferenti, anche con
-  spazi e caratteri Unicode nel percorso) è un prompt lungo: si apre dall'albero o con Cerca file
-  e file nei file come un file Markdown, ma parte in **Modifica** e la sua tab ha un segno `>_`
-  dedicato. Anteprima e vista affiancata restano disponibili.
-- Il file contiene solo il testo del prompt (il «Prima» della finestra del prompt): non ha
-  intestazioni né metadati di Spritzer. `Ctrl+S` e la conferma alla chiusura salvano con lo stesso
-  fine riga del file (LF o CRLF), lo stesso BOM e gli stessi caratteri Unicode; un file nuovo è
-  UTF-8 senza BOM con fine riga LF. Il percorso si può leggere e riscrivere con spazi e Unicode
-  senza alterazioni.
-- Un `.prompt.md` che non esiste ancora si apre vuoto e viene creato al primo salvataggio; un
-  file che non è UTF-8 valido dà errore.
+  spazi e caratteri Unicode nel percorso) è un prompt lungo: la sua tab parte in **Modifica** e ha
+  un segno `>_` dedicato, sulla tab, nell'albero dei file, in Cerca file e in cerca nei file. Anteprima e vista
+  affiancata restano disponibili.
+- Aprendolo dall'albero, con Cerca file o da un link si apre anche Prompt Cleaner collegato al file
+  (vedi [finestra-prompt.md](finestra-prompt.md)); la tab del file resta nella barra per modificarlo
+  come testo. I salti a una riga (cerca nei file, simboli) restano nell'editor.
+- Il file contiene solo il testo del prompt (il «Prima» di Prompt Cleaner): non ha intestazioni né
+  metadati di Spritzer. Il salvataggio tiene BOM e fine riga del file.
 
 ## Vista divisa e finestre staccate
 
@@ -59,7 +57,7 @@ prende tutto lo spazio e torna alla larghezza di prima quando ne riappare uno.
   nei file, filtro dei risultati SQL, `$env`, launcher, rinomina nell'albero). Senza focus
   l'editor mostra il cursore attenuato e fisso. Il cursore sta sempre sotto menu, popup e pannelli.
 - `Ctrl+S` salva; chiudendo un file modificato si sceglie salva, scarta o annulla.
-- Se la finestra del prompt cita un file con modifiche non salvate nell'editor, avvisa che l'agente
+- Se Prompt Cleaner cita un file con modifiche non salvate nell'editor, avvisa che l'agente
   leggerà la versione su disco e offre «Salva e invia», che salva e poi invia; i file non citati
   non danno avvisi.
 - Zoom del contenuto con `Ctrl+=`/`Ctrl+-`/`Ctrl+0` quando il pannello ha la tastiera: per testo,

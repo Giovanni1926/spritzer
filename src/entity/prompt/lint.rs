@@ -112,8 +112,8 @@ impl RuleId {
     pub fn title(self, lang: Lang) -> &'static str {
         match self {
             RuleId::VerificaAssente => match lang {
-                Lang::It => "Verifica assente",
-                Lang::En => "No verification",
+                Lang::It => "Manca la verifica",
+                Lang::En => "Missing verification",
             },
             RuleId::FormaRispostaAssente => match lang {
                 Lang::It => "Forma della risposta assente",
@@ -364,7 +364,9 @@ static RULES: [RuleDef; 12] = [
             r"(?i)\b(?:sistema|sistemare|sistemi|sistemiamo|migliora|migliorare|migliori|miglioriamo|ottimizza|ottimizzare|ottimizzi|dai\s+un['’]occhiata|date\s+un['’]occhiata|fix|improve|optimize|optimise|look\s+at|sort\s+out)\b",
         ],
         filters: &[
-            r"(?i)(?:`[^`]+`|\b[\w./\\-]+\.(?:rs|ts|tsx|js|jsx|py|md|json|toml|ps1|cs|java|go|c|h|cpp|sql|yaml|yml|html|css|txt)\b|\b\w+::\w+|\b[a-z][a-z0-9]*_[a-z0-9_]+\b|\b[a-z]+[A-Z][A-Za-z0-9]*\b)",
+            r"(?i)(?:`[^`]+`|\b[\w./\\-]+\.(?:rs|ts|tsx|js|jsx|py|md|json|toml|ps1|cs|java|go|c|h|cpp|sql|yaml|yml|html|css|txt)\b|\b\w+::\w+)",
+            r"\b[a-z][a-z0-9]*_[a-z0-9_]+\b",
+            r"\b[a-z]+[A-Z][A-Za-z0-9]*\b",
         ],
         filter: Filter::SentenceWithout,
         first: Severity::High,
@@ -549,20 +551,64 @@ fn in_ranges(pos: usize, ranges: &[(usize, usize)]) -> bool {
 
 /// Estremi (byte) della frase che contiene l'intervallo `start..end`.
 fn sentence_bounds(text: &str, start: usize, end: usize) -> (usize, usize) {
-    let is_break = |c: char| matches!(c, '.' | '!' | '?' | '\n');
-    let before = match text[..start].rfind(is_break) {
-        Some(i) => i + text[i..].chars().next().map(char::len_utf8).unwrap_or(1),
-        None => 0,
+    let is_break_at = |i: usize| {
+        let ch = text[i..].chars().next().unwrap_or('\n');
+        match ch {
+            '\n' | '!' | '?' => true,
+            // Un punto chiude la frase se è a fine testo o seguito da spazio: dentro un nome
+            // di file (`sql.rs`) o un numero (`0.3`) non chiude nulla.
+            '.' => text[i + 1..].chars().next().is_none_or(char::is_whitespace),
+            _ => false,
+        }
     };
-    let after = match text[end..].find(is_break) {
-        Some(i) => end + i,
-        None => text.len(),
-    };
+    let before = text[..start]
+        .char_indices()
+        .rev()
+        .find(|&(i, _)| is_break_at(i))
+        .map(|(i, c)| i + c.len_utf8())
+        .unwrap_or(0);
+    let after = text[end..]
+        .char_indices()
+        .find(|&(i, _)| is_break_at(end + i))
+        .map(|(i, _)| end + i)
+        .unwrap_or(text.len());
     (before, after)
 }
 
+/// C'è una riga vuota intera dentro `s`: il primo e l'ultimo pezzo sono parti di riga (il rientro
+/// davanti a una parola non è una riga vuota).
 fn has_blank_line(s: &str) -> bool {
-    s.lines().skip(1).any(|l| l.trim().is_empty())
+    let mut lines = s.split('\n').skip(1).peekable();
+    std::iter::from_fn(|| lines.next().filter(|_| lines.peek().is_some())).any(|l| l.trim().is_empty())
+}
+
+static LIST_ITEM_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:[-*+]|\d{1,3}[.)])\s+").expect("regex elenco valida"));
+
+/// Byte in cui comincia un'unità di richieste: ogni voce di elenco (numerato, `-`, `*`, `- [ ]`)
+/// e la prima riga non rientrata dopo una voce. Le righe rientrate continuano la voce.
+fn list_boundaries(text: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut in_item = false;
+    for (start, _, line) in line_spans(text) {
+        if LIST_ITEM_RE.is_match(line) {
+            out.push(start);
+            in_item = true;
+        } else if in_item && !line.trim().is_empty() && !line.starts_with([' ', '\t']) {
+            out.push(start);
+            in_item = false;
+        }
+    }
+    out
+}
+
+/// «controlla che …», «verifica con …»: è il criterio di riuscita, non un'altra richiesta.
+fn is_check_clause(text: &str, start: usize, end: usize) -> bool {
+    let verb = text[start..end].to_lowercase();
+    if !matches!(verb.as_str(), "controlla" | "verifica" | "check") {
+        return false;
+    }
+    let next = text[end..].split_whitespace().next().unwrap_or_default().to_lowercase();
+    matches!(next.as_str(), "che" | "con" | "that" | "with")
 }
 
 fn line_spans(text: &str) -> Vec<(usize, usize, &str)> {
@@ -725,6 +771,28 @@ fn deictic_severity(ctx: &Context) -> Option<Severity> {
     Some(Severity::Medium)
 }
 
+/// Il testo con le frasi in cui «operazione rischiosa» tace (hanno un perimetro o una verifica) e
+/// il codice Markdown sostituiti da spazi: i byte restano quelli del testo scritto. Serve alla
+/// valutazione del rischio sui permessi veri (#155), che vale solo dove varrebbe la regola.
+pub fn risk_scope(text: &str) -> String {
+    let filters = COMPILED.iter().find(|r| r.def.id == RuleId::OperazioneRischiosa).map(|r| &r.filters);
+    let mut hidden = code_ranges(text);
+    let mut pos = 0;
+    while pos < text.len() {
+        let (_, end) = sentence_bounds(text, pos, pos);
+        if filters.is_some_and(|f| f.iter().any(|f| f.is_match(&text[pos..end]))) {
+            hidden.push((pos, end));
+        }
+        pos = end + text[end..].chars().next().map_or(1, char::len_utf8);
+    }
+    text.char_indices()
+        .flat_map(|(i, c)| {
+            let gone = c != '\n' && in_ranges(i, &hidden);
+            std::iter::repeat_n(if gone { ' ' } else { c }, if gone { c.len_utf8() } else { 1 })
+        })
+        .collect()
+}
+
 /// Esegue il lint del prompt: tutte le note, ordinate per posizione nel testo.
 pub fn lint(text: &str, ctx: &Context) -> Vec<Note> {
     if ctx.answering_question && is_short_answer(text) {
@@ -832,7 +900,7 @@ pub fn lint(text: &str, ctx: &Context) -> Vec<Note> {
                 let mut all: Vec<(usize, usize)> = Vec::new();
                 for re in &cr.patterns {
                     for m in re.find_iter(text) {
-                        if in_ranges(m.start(), &code) {
+                        if in_ranges(m.start(), &code) || is_check_clause(text, m.start(), m.end()) {
                             continue;
                         }
                         all.push((m.start(), m.end()));
@@ -841,10 +909,11 @@ pub fn lint(text: &str, ctx: &Context) -> Vec<Note> {
                 all.sort();
                 all.dedup();
                 let sev = severity_for(def, ctx);
+                let boundaries = list_boundaries(text);
                 let mut cluster: Vec<(usize, usize)> = Vec::new();
                 for m in all {
                     if let Some(last) = cluster.last() {
-                        if has_blank_line(&text[last.1..m.0]) {
+                        if has_blank_line(&text[last.1..m.0]) || boundaries.iter().any(|&b| last.0 < b && b <= m.0) {
                             if cluster.len() >= def.min_group {
                                 hits.push((cluster[0].0, cluster[cluster.len() - 1].1, sev));
                             }
@@ -1119,6 +1188,43 @@ mod tests {
         assert_eq!(&same[n.range.clone()], "aggiungi il file, correggi il test e aggiorna");
         let split = "aggiungi il file\n\ncorreggi il test\n\naggiorna il doc";
         assert!(!rules(split, &ctx).contains(&RuleId::RichiesteSparse));
+    }
+
+    #[test]
+    fn requests_already_in_a_list_are_not_sparse() {
+        let ctx = first_ctx();
+        let sparse = |t: &str| rules(t, &ctx).contains(&RuleId::RichiesteSparse);
+        let numbered = "1. Correggi src/cart.ts: il totale deve includere lo sconto.\n2. Aggiorna src/orders.ts con la nuova firma.\n3. Aggiungi un test in tests/cart.test.ts e controlla che npm test passi.";
+        assert!(!sparse(numbered));
+        assert!(!sparse("- aggiungi il file\n- correggi il test\n- aggiorna il doc"));
+        assert!(!sparse("* aggiungi il file\r\n* correggi il test\r\n* aggiorna il doc"));
+        assert!(!sparse("- [ ] aggiungi il file\n- [x] correggi il test\n- [ ] aggiorna il doc"));
+        assert!(!sparse("1) aggiungi il file\n  e correggi il test\n2) aggiorna il doc\n  poi scrivi la nota"));
+        assert!(!sparse("Fai queste cose:\n- correggi il test\n- aggiorna il doc\nPoi scrivi una nota."));
+    }
+
+    #[test]
+    fn sparse_requests_inside_one_item_or_prose_are_still_flagged() {
+        let ctx = first_ctx();
+        let item = "- leggi il file\n- aggiungi il file, correggi il test e aggiorna il doc";
+        let notes = lint(item, &ctx);
+        let n = notes.iter().find(|n| n.rule == RuleId::RichiesteSparse).unwrap();
+        assert_eq!(&item[n.range.clone()], "aggiungi il file, correggi il test e aggiorna");
+        let prose = "Correggi il totale, aggiorna la firma, aggiungi un test e controlla che passi.";
+        assert!(rules(prose, &ctx).contains(&RuleId::RichiesteSparse));
+        let continued = "1. aggiungi il file\n   correggi il test\n   aggiorna il doc";
+        assert!(rules(continued, &ctx).contains(&RuleId::RichiesteSparse));
+    }
+
+    #[test]
+    fn indentation_is_not_a_blank_line() {
+        assert!(!has_blank_line("il file\n   "));
+        assert!(!has_blank_line("il file\r\n\t"));
+        assert!(has_blank_line("il file\n\n   "));
+        assert!(has_blank_line("il file\r\n  \r\n"));
+        let ctx = first_ctx();
+        assert!(rules("aggiungi il file\n  correggi il test\n  aggiorna il doc", &ctx).contains(&RuleId::RichiesteSparse));
+        assert!(!rules("aggiungi il file\n  \n  correggi il test\n\n  aggiorna il doc", &ctx).contains(&RuleId::RichiesteSparse));
     }
 
     #[test]

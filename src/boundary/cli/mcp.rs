@@ -548,6 +548,61 @@ mod tests {
         assert!(r["result"].is_object());
     }
 
+    /// Flusso completo: OSC 133 del terminale -> comando finito pubblicato all'app -> riepilogo
+    /// letto dall'hook (`terminal_commands`) e righe chieste dall'agente (`terminal_tail`).
+    #[test]
+    fn osc133_command_flows_to_mcp_summary_and_tail() {
+        use crate::entity::term::commands::CommandSummary;
+        use crate::entity::term::pane::VtPane;
+
+        let shell = 9101u32;
+        let agent = 9102u32;
+        let other = 9103u32;
+        terminal_bind_pane(shell, "test-ws-osc133");
+        terminal_bind_pane(agent, "test-ws-osc133");
+        terminal_bind_pane(other, "test-ws-osc133-alt");
+
+        let mut vt = VtPane::new(40, 8, 100).unwrap();
+        let fed = vt.feed(
+            b"\x1b]133;A\x07PS C:\\x> \x1b]133;B\x07cargo test sql::\r\n\x1b]133;C\x07running 0 tests\r\nerror: test failed\r\n\x1b]133;D;101\x07",
+        );
+        assert_eq!(fed.finished_commands.len(), 1);
+        for cmd in &fed.finished_commands {
+            terminal_command_finished(shell, &cmd.command, cmd.exit_code, cmd.output.clone());
+        }
+
+        // L'hook chiede i comandi dall'ultimo turno del pane agente del workspace.
+        let reply = call("terminal_commands", &json!({ "pane": agent }));
+        let text = reply["content"][0]["text"].as_str().unwrap();
+        let summaries: Vec<CommandSummary> = serde_json::from_str(text).unwrap();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].pane, shell);
+        assert_eq!(summaries[0].command, "cargo test sql::");
+        assert_eq!(summaries[0].exit, Some(101));
+        assert_eq!(summaries[0].lines, 2);
+        assert!(!text.contains("error: test failed"), "la riga di contesto non porta il contenuto");
+
+        // Nessun comando nuovo fra due prompt: nessuna riga.
+        let again = call("terminal_commands", &json!({ "pane": agent }));
+        let empty: Vec<CommandSummary> = serde_json::from_str(again["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(empty.is_empty());
+
+        // `terminal_tail` restituisce le righe richieste del comando del pane.
+        let tail = call("terminal_tail", &json!({ "pane": shell, "righe": 1 }));
+        assert_eq!(tail["isError"], false);
+        assert_eq!(tail["content"][0]["text"], "error: test failed");
+
+        // Un comando in un altro workspace non entra nel contesto di questo.
+        terminal_command_finished(other, "git status", Some(0), vec!["clean".into()]);
+        let still = call("terminal_commands", &json!({ "pane": agent }));
+        let none: Vec<CommandSummary> = serde_json::from_str(still["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(none.is_empty());
+
+        terminal_unbind_pane(shell);
+        terminal_unbind_pane(agent);
+        terminal_unbind_pane(other);
+    }
+
     #[test]
     fn terminal_tail_tool_and_parameters() {
         let list = tools();

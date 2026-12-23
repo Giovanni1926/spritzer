@@ -12,14 +12,21 @@
 //! `<sessione>/subagents/*.jsonl` e non vengono letti. Le regole pure (winnowing, passaggi
 //! ripetuti, rapporti, co-occorrenze, correzioni) stanno in `src/entity/prompt/history.rs`.
 //!
+//! La lettura è incrementale ([`update`]): un transcript invariato (lunghezza e data) non si
+//! rilegge, e le impronte di un transcript cancellato restano. Dai file citati nel prompt non si
+//! scrive niente su disco (un percorso può contenere una credenziale): si ricavano dal testo.
+//!
 //! I lettori dei fatti di sessione per gli altri agenti (Codex, opencode, Copilot CLI) non
 //! esistono ancora in questo ramo: qui si legge Claude Code con lo stesso formato di
 //! `src/boundary/system/sessions.rs`.
 
+use crate::boundary::system::usage;
 use crate::entity::prompt::history::{
     file_mentions, is_correction, is_interruption, report, CorrectionLabel, HistoryReport,
     PromptRecord, TokenSample,
 };
+use crate::entity::prompt::lint;
+use crate::entity::tokens::{self, ModelFamily, TextKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -45,7 +52,18 @@ impl Scan {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+/// Transcript già letto, con i suoi campioni caratteri/token.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct FileState {
+    transcript: String,
+    len: u64,
+    /// Data di modifica in nanosecondi Unix.
+    modified: u64,
+    #[serde(default)]
+    samples: Vec<TokenSample>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Store {
     #[serde(default)]
     version: u32,
@@ -53,6 +71,8 @@ struct Store {
     records: Vec<PromptRecord>,
     #[serde(default)]
     samples: Vec<TokenSample>,
+    #[serde(default)]
+    files: Vec<FileState>,
 }
 
 /// File delle impronte in `%LOCALAPPDATA%\spritzer\prompt-history.json`.
@@ -170,6 +190,7 @@ pub fn scan_file(path: &Path, workspace: &str) -> Scan {
                 }
             }
             let first = records.is_empty();
+            let at_secs = v["timestamp"].as_str().and_then(usage::parse_rfc3339).map_or(0, |t| t.max(0) as u64);
             let rec = PromptRecord {
                 workspace: workspace.to_string(),
                 session: session.clone(),
@@ -182,6 +203,10 @@ pub fn scan_file(path: &Path, workspace: &str) -> Scan {
                 files: file_mentions(t),
                 fingerprints: crate::entity::prompt::history::fingerprints(t),
                 label: CorrectionLabel::None,
+                at_secs,
+                tokens: 0,
+                cost_usd: 0.0,
+                lint_errors: Vec::new(),
                 text: Some(t.to_string()),
             };
             records.push(rec);
@@ -207,7 +232,29 @@ pub fn scan_file(path: &Path, workspace: &str) -> Scan {
             }
         }
     }
+    for rec in &mut records {
+        enrich_stats(rec);
+    }
     Scan { records, samples }
+}
+
+/// Calcola i campi derivati per le statistiche senza salvare il testo: token stimati per la
+/// famiglia del modello, costo stimato (solo per i modelli con prezzo noto) ed etichette del lint.
+fn enrich_stats(rec: &mut PromptRecord) {
+    let Some(text) = rec.text.as_deref() else { return };
+    let family = ModelFamily::from_model(&rec.model);
+    rec.tokens = tokens::estimate_chars(u64::from(rec.chars), TextKind::Prose, family);
+    rec.cost_usd = usage::claude_price(&rec.model)
+        .map(|p| rec.tokens as f64 * p.input / 1_000_000.0)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(0.0);
+    let mut labels: Vec<String> = lint::lint(text, &lint::Context::new())
+        .into_iter()
+        .map(|n| n.rule.id().to_string())
+        .collect();
+    labels.sort();
+    labels.dedup();
+    rec.lint_errors = labels;
 }
 
 /// Legge tutti i transcript principali (`*.jsonl`, non le sottocartelle dei subagent) di una
@@ -235,26 +282,39 @@ pub fn scan_projects(projects: &Path, cwd: &str) -> Scan {
     }
 }
 
-/// Salva le impronte su disco. Il testo dei prompt non viene mai scritto (`text` è saltato in
-/// serializzazione).
-pub fn save_store(path: &Path, scan: &Scan) -> io::Result<()> {
+/// Scrittura atomica del file delle impronte. Il testo dei prompt non viene mai scritto (`text` è
+/// saltato in serializzazione) e nemmeno i file citati.
+fn write_store(path: &Path, store: &Store) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let store = Store {
-        version: STORE_VERSION,
-        records: scan.records.clone(),
-        samples: scan.samples.clone(),
-    };
-    let bytes = serde_json::to_vec(&store).map_err(io::Error::other)?;
-    std::fs::write(path, bytes)
+    let mut out = store.clone();
+    out.version = STORE_VERSION;
+    for r in &mut out.records {
+        r.files.clear();
+    }
+    let bytes = serde_json::to_vec(&out).map_err(io::Error::other)?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(tmp, path)
+}
+
+/// Archivio salvato; vuoto se manca, non si legge o è di un'altra versione (si ricostruisce).
+fn read_store(path: &Path) -> Store {
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Store>(&b).ok())
+        .filter(|s| s.version == STORE_VERSION)
+        .unwrap_or_default()
 }
 
 /// Legge il file delle impronte (senza testo: va ricostruito con [`hydrate`]).
 pub fn load_store(path: &Path) -> io::Result<Scan> {
     let bytes = std::fs::read(path)?;
     let store: Store = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-    Ok(Scan { records: store.records, samples: store.samples })
+    let mut samples = store.samples;
+    samples.extend(store.files.into_iter().flat_map(|f| f.samples));
+    Ok(Scan { records: store.records, samples })
 }
 
 /// Rilegge il testo dei prompt dai transcript.
@@ -279,6 +339,15 @@ pub fn hydrate(records: &mut [PromptRecord]) {
         }
         if let Some(map) = texts.get(Path::new(&r.transcript)) {
             r.text = map.get(&r.line).cloned();
+            if let Some(t) = &r.text {
+                r.files = file_mentions(t);
+            }
+        }
+    }
+    // Record di un archivio vecchio o riletti dal transcript: completa i campi delle statistiche.
+    for r in records.iter_mut() {
+        if r.text.is_some() && r.chars > 0 && r.tokens == 0 {
+            enrich_stats(r);
         }
     }
 }
@@ -302,24 +371,72 @@ pub fn build_report(records: &[PromptRecord], samples: &[TokenSample]) -> Histor
     report(records, samples)
 }
 
-/// Rilegge i transcript del workspace, aggiorna il file delle impronte e restituisce il riepilogo
-/// con il testo ricostruito dai transcript ancora presenti.
-pub fn refresh(projects: &Path, cwd: &str, store: &Path) -> io::Result<HistoryReport> {
-    let scan = scan_projects(projects, cwd);
-    save_store(store, &scan)?;
-    let mut loaded = load_store(store)?;
-    hydrate(&mut loaded.records);
-    Ok(build_report(&loaded.records, &loaded.samples))
+/// Archivio tenuto in memoria fra una lettura e l'altra, testo dei prompt compreso.
+#[derive(Default)]
+pub struct Cache {
+    store: Option<Store>,
 }
 
-/// Come [`refresh`], con le cartelle e il file predefiniti dell'utente in uso.
-pub fn history_for_workspace(cwd: &str) -> HistoryReport {
-    let (Some(projects), Some(store)) =
-        (crate::boundary::system::usage::claude_projects_dir(), store_path())
-    else {
-        return HistoryReport::default();
-    };
-    refresh(&projects, cwd, &store).unwrap_or_default()
+/// Lunghezza e data di modifica di un transcript.
+fn stamp(path: &Path) -> Option<(u64, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some((meta.len(), modified.as_nanos() as u64))
+}
+
+/// Percorsi confrontati senza maiuscole, come li vede Windows.
+fn key(path: &str) -> String {
+    path.to_lowercase()
+}
+
+/// Aggiorna l'archivio con i transcript del workspace `cwd` cambiati dall'ultima lettura e
+/// restituisce prompt (con il testo, dove il transcript c'è ancora) e campioni del workspace.
+/// Le impronte dei transcript cancellati restano, quelle degli altri workspace non si toccano.
+pub fn update(cache: &mut Cache, projects: &Path, cwd: &str, path: &Path) -> (Scan, io::Result<()>) {
+    let dir = project_dir(projects, cwd)
+        .unwrap_or_else(|| projects.join(crate::boundary::system::usage::encode_project_dir(cwd)));
+    let store = cache.store.get_or_insert_with(|| read_store(path));
+    let mut present: HashSet<String> = HashSet::new();
+    let mut dirty = false;
+    let files = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path());
+    for file in files.filter(|p| p.extension().is_some_and(|x| x == "jsonl")) {
+        let Some((len, modified)) = stamp(&file) else { continue };
+        let name = file.to_string_lossy().into_owned();
+        let id = key(&name);
+        present.insert(id.clone());
+        let fresh = store.files.iter().any(|f| key(&f.transcript) == id && f.len == len && f.modified == modified);
+        // Un file che ora non si apre (bloccato) non deve svuotare quello che si sapeva.
+        if fresh || std::fs::File::open(&file).is_err() {
+            continue;
+        }
+        let scan = scan_file(&file, cwd);
+        store.records.retain(|r| key(&r.transcript) != id);
+        store.records.extend(scan.records);
+        store.files.retain(|f| key(&f.transcript) != id);
+        store.files.push(FileState { transcript: name, len, modified, samples: scan.samples });
+        dirty = true;
+    }
+    let parent = key(&dir.to_string_lossy());
+    let mine = |t: &str| Path::new(t).parent().is_some_and(|p| key(&p.to_string_lossy()) == parent);
+    let (mut own, mut others): (Vec<_>, Vec<_>) = std::mem::take(&mut store.records).into_iter().partition(|r| mine(&r.transcript));
+    for r in own.iter_mut().filter(|r| !present.contains(&key(&r.transcript))) {
+        r.text = None;
+        r.files.clear();
+    }
+    hydrate(&mut own);
+    let samples = store.files.iter().filter(|f| mine(&f.transcript)).flat_map(|f| f.samples.iter().cloned()).collect();
+    let scan = Scan { records: own.clone(), samples };
+    others.append(&mut own);
+    store.records = others;
+    let written = if dirty { write_store(path, store) } else { Ok(()) };
+    (scan, written)
+}
+
+/// Lettura da zero dell'archivio e riepilogo del workspace.
+pub fn refresh(projects: &Path, cwd: &str, store: &Path) -> io::Result<HistoryReport> {
+    let (scan, written) = update(&mut Cache::default(), projects, cwd, store);
+    written?;
+    Ok(build_report(&scan.records, &scan.samples))
 }
 
 #[cfg(test)]
@@ -526,6 +643,31 @@ mod tests {
     }
 
     #[test]
+    fn scan_fills_stats_fields_for_each_prompt() {
+        let root = temp_dir("stats-fields");
+        let dir = root.join("proj");
+        let stamped = json!({
+            "type": "user",
+            "isSidechain": false,
+            "timestamp": "2026-01-02T03:04:05Z",
+            "message": { "role": "user", "content": "sistemalo per favore" }
+        })
+        .to_string();
+        write_transcript(
+            &dir.join("s1.jsonl"),
+            &[stamped, assistant("m1", "claude-sonnet", "fatto", 3)],
+        );
+        let scan = scan_dir(&dir, "ws");
+        assert_eq!(scan.records.len(), 1);
+        let r = &scan.records[0];
+        assert_eq!(r.at_secs, usage::parse_rfc3339("2026-01-02T03:04:05Z").unwrap() as u64);
+        assert_eq!(r.model, "claude-sonnet");
+        assert!(r.tokens > 0 && r.cost_usd > 0.0);
+        assert!(r.lint_errors.iter().all(|id| crate::entity::prompt::lint::RuleId::from_id(id).is_some()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn model_ratios_from_assistant_usage() {
         let root = temp_dir("ratios");
         let dir = root.join("proj");
@@ -581,6 +723,69 @@ mod tests {
         );
         let scan = scan_dir(&dir, "ws");
         assert_eq!(scan.records[0].model, "claude-x");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deleted_transcript_survives_a_later_update() {
+        let root = temp_dir("survives");
+        let projects = root.join("projects");
+        let dir = projects.join("C--work-proj");
+        for s in ["s1", "s2", "s3"] {
+            write_transcript(&dir.join(format!("{s}.jsonl")), &[user(&format!("uno {PHRASE}"))]);
+        }
+        let store = root.join("spritzer").join("prompt-history.json");
+        let mut cache = Cache::default();
+        let (first, written) = update(&mut cache, &projects, r"C:\work\proj", &store);
+        written.unwrap();
+        assert_eq!(first.records.len(), 3);
+        std::fs::remove_file(dir.join("s2.jsonl")).unwrap();
+        // Stessa sessione dell'app e dopo un riavvio: il prompt resta, senza testo.
+        for cache in [&mut cache, &mut Cache::default()] {
+            let (scan, _) = update(cache, &projects, r"C:\work\proj", &store);
+            let report = build_report(&scan.records, &scan.samples);
+            assert_eq!(report.total_prompts, 3);
+            assert_eq!(report.repeated[0].missing_sessions, vec!["s2"]);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unchanged_transcripts_are_not_read_again_and_changes_are_picked_up() {
+        let root = temp_dir("incremental");
+        let projects = root.join("projects");
+        let file = projects.join("C--work-proj").join("s1.jsonl");
+        write_transcript(&file, &[user("primo prompt"), assistant("m1", "claude-x", "risposta", 3)]);
+        let store = root.join("spritzer").join("prompt-history.json");
+        let mut cache = Cache::default();
+        update(&mut cache, &projects, r"C:\work\proj", &store).1.unwrap();
+        std::fs::remove_file(&store).unwrap();
+        let (same, _) = update(&mut cache, &projects, r"C:\work\proj", &store);
+        assert_eq!((same.records.len(), same.samples.len()), (1, 1));
+        assert!(!store.exists(), "niente di cambiato, niente scritture");
+        write_transcript(&file, &[user("primo prompt"), assistant("m1", "claude-x", "risposta", 3), user("secondo prompt")]);
+        let (next, _) = update(&mut cache, &projects, r"C:\work\proj", &store);
+        assert_eq!((next.records.len(), next.samples.len()), (2, 1));
+        assert!(store.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn other_workspaces_are_kept_and_cited_files_are_not_written() {
+        let root = temp_dir("workspaces");
+        let projects = root.join("projects");
+        write_transcript(&projects.join("C--work-a").join("a.jsonl"), &[user("collegati a postgres://u:segretissimo@host/db")]);
+        write_transcript(&projects.join("C--work-b").join("b.jsonl"), &[user("sistema src/usage.rs")]);
+        let store = root.join("spritzer").join("prompt-history.json");
+        let mut cache = Cache::default();
+        update(&mut cache, &projects, r"C:\work\a", &store).1.unwrap();
+        let (b, _) = update(&mut cache, &projects, r"C:\work\b", &store);
+        assert_eq!(b.records.len(), 1);
+        assert_eq!(load_store(&store).unwrap().records.len(), 2);
+        let disk = std::fs::read_to_string(&store).unwrap();
+        assert!(!disk.contains("segretissimo") && !disk.contains("usage.rs"), "{disk}");
+        let (b, _) = update(&mut Cache::default(), &projects, r"C:\work\b", &store);
+        assert_eq!(b.records[0].files, vec!["src/usage.rs"], "i file si ricavano dal testo riletto");
         let _ = std::fs::remove_dir_all(&root);
     }
 

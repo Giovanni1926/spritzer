@@ -44,7 +44,39 @@ mod ime;
 mod launch_glue;
 mod links;
 mod pane_drag;
+mod prompt_applied_glue;
+mod prompt_attach_glue;
+mod prompt_claims_glue;
+mod prompt_compare_glue;
+mod prompt_conflicts_glue;
+mod prompt_constraints_glue;
+mod prompt_controls_glue;
+mod prompt_cost_glue;
+mod prompt_describe_glue;
+mod prompt_draft_glue;
+mod prompt_file_glue;
+mod prompt_impact_glue;
+mod prompt_microplan_glue;
+mod prompt_multi_glue;
 mod prompt_queue_glue;
+mod prompt_preview_glue;
+mod prompt_refs_glue;
+mod prompt_risk_glue;
+mod prompt_secrets_glue;
+mod prompt_sql_glue;
+mod prompt_spell_glue;
+mod prompt_session_glue;
+mod prompt_task_glue;
+mod prompt_unsaved_glue;
+mod prompt_verify_glue;
+mod prompt_history_glue;
+mod prompt_instructions_glue;
+mod prompt_keys_glue;
+mod prompt_library_glue;
+mod prompt_material_glue;
+mod prompt_settings_glue;
+mod prompt_vars_glue;
+mod prompt_terms_glue;
 mod selection;
 mod search;
 mod sessions_glue;
@@ -60,14 +92,16 @@ mod titlebar;
 mod tooltip;
 mod update_glue;
 mod ws_settings;
+mod prompt_lint_glue;
 // Parti di `App` divise per argomento (mappa in docs/ARCHITETTURA.md).
 mod startup;
 mod paste_glue;
 mod paint;
+mod prompt_glue;
 mod keys;
 mod mouse;
 mod panes;
-mod prompt_destination;
+mod prompt_destination_glue;
 mod workspaces;
 mod geometry;
 mod menus;
@@ -224,6 +258,8 @@ struct App {
     fonts: Vec<String>,
     /// Explorer a destra, editor di file e anteprima Markdown (src/boundary/ui/explorer).
     explorer: crate::boundary::ui::explorer::Explorer,
+    /// Finestra del prompt (#137): destinazione, debounce e trasformazioni annullate.
+    prompt: prompt_glue::PromptState,
     /// Divisore fra pane in trascinamento (con il mouse catturato).
     divider_drag: Option<crate::entity::layout::Divider>,
     /// Intestazione di un terminale premuta o trascinata su un altro per scambiarli
@@ -313,6 +349,10 @@ struct App {
     welcome: crate::boundary::ui::welcome::Welcome,
     /// Foglio delle scorciatoie aperto (src/boundary/ui/shortcuts.rs, src/control/app/shortcuts_glue.rs).
     shortcuts: Option<crate::boundary::ui::shortcuts::Sheet>,
+    /// Modale di scelta dell'applicazione per l'importazione di connessioni SQL/SSH.
+    import_picker: Option<crate::boundary::ui::import_picker::ImportPicker>,
+    /// Connessioni lette in attesa di selezione puntuale nello step 2 di `import_picker`.
+    pending_import: Option<conn_transfer::PendingImport>,
 }
 
 impl Handler for App {
@@ -346,6 +386,7 @@ impl App {
     fn handle_ev(&mut self, ev: Event) -> Reply {
         // Eventi delle finestre con un documento staccato (src/control/app/dock_glue.rs).
         if let Some(r) = self.dock_route(&ev) {
+            self.prompt_after_event();
             return r;
         }
         // Eventi che possono cambiare i documenti staccati: si ridisegnano anche quelli.
@@ -361,6 +402,7 @@ impl App {
         );
         let reply = self.handle_main(ev);
         self.dock_sync();
+        self.prompt_after_event();
         if touch_docs {
             self.dock_invalidate();
         }
@@ -390,6 +432,7 @@ impl App {
             Event::DropFiles { x, y, paths } => self.on_drop_files(x, y, paths),
             Event::Timer(id) => self.on_timer(id),
             Event::Hook { pane, sig } => self.on_hook_signal(pane, sig),
+            Event::HookNotice { pane, notice } => self.on_hook_notice(pane, notice),
             Event::Launch(json) => self.on_launch_request(&json),
             Event::Paint => self.on_paint(),
             Event::Resize { w, h } => self.on_resize(w, h),
@@ -426,10 +469,16 @@ impl App {
             Wake::Pty => self.drain_inbox(),
             Wake::Browser => self.on_browser_wake(),
             Wake::Usage => {
+                self.prompt_usage_changed();
+                self.prompt_refresh();
                 self.refresh_subagents();
                 self.invalidate();
             }
-            Wake::SessionFacts => self.invalidate(),
+            Wake::SessionFacts => {
+                self.prompt_session_changed();
+                self.invalidate();
+            }
+            Wake::Spelling => self.prompt_spell_arrived(),
             // Immagine o diagramma dell'anteprima Markdown pronto: si ridisegna (e reimpagina).
             Wake::Assets => self.invalidate(),
             Wake::Api => {
@@ -439,6 +488,7 @@ impl App {
             Wake::Sql => {
                 self.explorer.on_sql_results();
                 self.sql_tests_arrived();
+                self.prompt_sql_arrived();
                 self.invalidate();
             }
             Wake::Files => {
@@ -481,6 +531,8 @@ impl App {
             FS_TIMER => {
                 self.win.kill_timer(FS_TIMER);
                 self.index_fs_tick();
+                self.prompt_file_recheck();
+                self.prompt_constraints_invalidate();
                 if self.explorer.inline_busy() {
                     // Riga di creazione/rinomina aperta: si riprova più tardi.
                     self.win.set_timer(FS_TIMER, FS_DELAY_MS * 2);
@@ -511,8 +563,15 @@ impl App {
             ssh_upload::TICK_TIMER => self.upload_tick(),
             selection::SEL_TIMER => self.selection_tick(),
             tooltip::TIP_TIMER => self.tooltip_timer(),
+            tooltip::CARD_TIMER => self.prompt_card_timer(),
             file_finder_glue::TEXT_TIMER => self.ff_text_timer(),
             anim_glue::ANIM_TIMER => self.anim_tick(),
+            prompt_glue::ANALYSIS_TIMER => self.prompt_timer(),
+            prompt_glue::HOLD_TIMER => self.prompt_hold_timer(),
+            prompt_session_glue::CACHE_TIMER => self.prompt_cache_tick(),
+            prompt_queue_glue::QUEUE_TIMER => self.prompt_queue_tick(),
+            prompt_microplan_glue::MICROPLAN_TIMER => self.prompt_microplan_tick(),
+            prompt_draft_glue::DRAFT_TIMER => self.prompt_draft_flush(),
             _ => return Reply::Default,
         }
         Reply::Handled
@@ -528,6 +587,12 @@ impl App {
     /// Segnale da `spritzer.exe hook` per il pane `pane`.
     fn on_hook_signal(&mut self, pane: u32, sig: crate::entity::term::prompt::Signal) -> Reply {
         self.on_hook(pane, sig);
+        Reply::Handled
+    }
+
+    /// Avviso da `spritzer.exe hook` per il pane `pane` (es. verifica non riuscita allo `Stop`).
+    fn on_hook_notice(&mut self, pane: u32, notice: crate::boundary::cli::hook::Notice) -> Reply {
+        self.on_hook_notice_for_pane(pane, notice);
         Reply::Handled
     }
 
@@ -576,6 +641,8 @@ impl App {
             self.menu = None;
             self.launcher = None;
             self.shortcuts = None;
+            self.import_picker = None;
+            self.pending_import = None;
             self.finders_close_all();
             self.tooltip_hide(false);
             self.explorer.window_focus_lost();
@@ -589,7 +656,10 @@ impl App {
 
     /// Chiusura della finestra: conferma se un agente lavora o ci sono file da salvare.
     fn on_close(&mut self) -> Reply {
-        if self.confirm_close() && self.explorer.confirm_quit() {
+        if self.confirm_close() && self.prompt_file_confirm_quit() && self.explorer.confirm_quit() {
+            self.prompt_draft_flush();
+            self.prompt_terms_shutdown();
+            self.prompt_controls_shutdown();
             // Chiudere la finestra termina shell e agenti; il layout resta in layout.json.
             self.save();
             crate::boundary::system::sql::sessions::close_all();

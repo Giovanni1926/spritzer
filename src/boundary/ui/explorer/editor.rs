@@ -10,9 +10,11 @@
 //! l'editor riserva loro lo spazio ([`Editor::sql_rects`]), l'explorer li disegna e li comanda.
 
 use crate::entity::text::buffer::{Buffer, Kind as EditKind, Pos, TAB, char_cols, col_at, vcol};
+use crate::entity::text::wrap::{Segment, Wrap};
 use super::api_form::ApiForm;
 use super::sql_panel::{self, SqlPanel};
 use super::preview::{Follow, Preview};
+use super::prompt_view::PromptView;
 use crate::entity::text::search::{MAX_MATCHES, Opts, Searcher};
 use crate::entity::text::syntax::{self, Lang, State};
 use crate::entity::text::encoding::{self, Encoding};
@@ -22,7 +24,8 @@ use crate::boundary::platform::clipboard;
 use crate::control::app::copy_provenance::{self as provenance, Origin};
 use crate::boundary::ui::scrollbar::Bar;
 use crate::boundary::platform::gfx::{Draw, hex};
-use crate::entity::theme::Theme;
+use crate::entity::style::glyph::Size as GlyphSize;
+use crate::entity::theme::{Theme, mix};
 use crate::entity::workdoc::{ViewState, clamp_pos};
 use std::path::{Path, PathBuf};
 
@@ -164,6 +167,45 @@ pub struct Geo {
     pub enc: Rect,
 }
 
+/// Simbolo della nota più importante di una riga nel margine sinistro (#205).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MarginMark {
+    /// Riga di testo (0-based).
+    pub line: usize,
+    pub glyph: char,
+    pub color: u32,
+}
+
+/// Fondo sotto il testo di una riga (segni del Prompt Cleaner, #205).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Underlay {
+    /// Riga di testo (0-based).
+    pub line: usize,
+    /// Intervallo di byte dentro la riga.
+    pub start: usize,
+    pub end: usize,
+    pub fill: FillStyle,
+}
+
+/// Aspetto di un [`Underlay`]: colore, opacità, sporgenza ai lati e rientro sopra e sotto.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FillStyle {
+    pub color: u32,
+    pub alpha: f32,
+    pub pad_x: f32,
+    pub inset_y: f32,
+}
+
+impl Underlay {
+    /// Colonne di schermo coperte nel segmento (riga andata a capo) che parte dalla colonna
+    /// `base`; `None` se il segmento non è toccato.
+    fn cells(&self, line: &str, seg: Segment, base: usize) -> Option<(usize, usize)> {
+        let a = self.start.max(seg.start);
+        let b = self.end.min(seg.end);
+        (b > a).then(|| (vcol(line, a).saturating_sub(base), vcol(line, b).saturating_sub(base)))
+    }
+}
+
 /// Rettangolo vuoto.
 pub fn zero() -> Rect {
     Rect::new(0.0, 0.0, 0.0, 0.0)
@@ -183,6 +225,8 @@ pub struct Editor {
     pub lang: Lang,
     pub buf: Buffer,
     pub mode: Mode,
+    /// Impronta dei byte del file all'ultima lettura o scrittura ([`Editor::changed_on_disk`]).
+    disk: Option<u64>,
     preview: Option<Preview>,
     preview_version: u64,
     /// In modalità affiancata la tastiera va all'anteprima (ultimo click lì).
@@ -206,6 +250,8 @@ pub struct Editor {
     readonly: bool,
     /// Vista Modulo dei file `.http` (creata al primo disegno).
     pub form: Option<Box<ApiForm>>,
+    /// Vista finestra del prompt (#137).
+    pub prompt: Option<Box<PromptView>>,
     /// Cartella radice dell'albero (fin dove cercare `http-client.env.json`).
     pub root: Option<PathBuf>,
     /// Barra SQL e risultati dei file `.sql`.
@@ -222,6 +268,23 @@ pub struct Editor {
     reveal_pending: bool,
     /// Ancora (`file.md#ancora`) a cui scorrere l'anteprima appena è impaginata.
     pending_anchor: Option<String>,
+    /// A capo automatico alla larghezza del testo: acceso solo per «Prima» e «Dopo» del
+    /// Prompt Cleaner; spento la mappa è l'identità.
+    wrap: bool,
+    /// Mappa posizioni ↔ righe di schermo quando `wrap` è acceso.
+    wrap_map: Wrap,
+    /// Larghezza in colonne dell'ultimo calcolo della mappa (0 = mai calcolata).
+    wrap_cols: usize,
+    /// Simboli delle note nel margine sinistro (solo finestra del prompt, #205).
+    gutter_marks: Vec<MarginMark>,
+    /// Numeri di riga nel margine: spenti nel «Prima» senza file collegato, accesi altrove.
+    show_numbers: bool,
+    /// Righe di testo dentro un blocco incollato: fondo lievemente diverso e riga verticale.
+    pasted_lines: Vec<usize>,
+    /// Didascalie di provenienza dei blocchi incollati, sulla prima riga di ognuno.
+    pasted_captions: Vec<(usize, String)>,
+    /// Fondi da disegnare sotto il testo, ordinati per riga (#205).
+    underlays: Vec<Underlay>,
 }
 
 /// Byte del file, entro il limite di dimensione.
@@ -244,6 +307,18 @@ pub fn load_text(path: &Path, default: Encoding, forced: Option<Encoding>) -> Re
         .map_err(|_| crate::entity::i18n::tr("Il file sembra binario: non può essere aperto nell'editor.").to_string())?;
     let crlf = text.contains("\r\n");
     Ok((text, crlf, enc))
+}
+
+fn bytes_hash(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
+}
+
+/// Impronta del contenuto di `path`; `None` se non si legge.
+fn disk_hash(path: &Path) -> Option<u64> {
+    std::fs::read(path).ok().map(|b| bytes_hash(&b))
 }
 
 /// Testo dell'editor (fine riga qualsiasi) → testo da salvare con le fine riga originali.
@@ -284,7 +359,7 @@ pub fn clipboard_set(text: &str) {
 }
 
 /// Intervallo di righe 1-based compreso coperto dalla selezione del buffer.
-fn selection_lines(buf: &Buffer) -> (usize, usize) {
+pub(super) fn selection_lines(buf: &Buffer) -> (usize, usize) {
     let (a, b) = buf.sel();
     let start = a.line + 1;
     let end = if b.col == 0 && b.line > a.line { b.line } else { b.line + 1 };
@@ -313,6 +388,7 @@ impl Editor {
         let (text, crlf, encoding) = load_text(path, default, forced)?;
         let lang = Lang::from_path(path);
         Ok(Editor {
+            disk: disk_hash(path),
             path: path.to_path_buf(),
             crlf,
             encoding,
@@ -338,6 +414,7 @@ impl Editor {
             high: None,
             readonly: false,
             form: None,
+            prompt: None,
             root: None,
             sql: (lang == Lang::Sql).then(|| Box::new(SqlPanel::new(path))),
             note: None,
@@ -345,6 +422,14 @@ impl Editor {
             console: None,
             reveal_pending: false,
             pending_anchor: None,
+            wrap: false,
+            wrap_map: Wrap::new(),
+            wrap_cols: 0,
+            gutter_marks: Vec::new(),
+            show_numbers: true,
+            pasted_lines: Vec::new(),
+            pasted_captions: Vec::new(),
+            underlays: Vec::new(),
         })
     }
 
@@ -360,6 +445,10 @@ impl Editor {
         e.sql = (lang == Lang::Sql).then(|| Box::new(SqlPanel::console(&path)));
         e.path = path;
         e.console = Some(c);
+        if c.kind == crate::entity::console::ConsoleKind::Prompt {
+            e.prompt = Some(Box::new(PromptView::new()));
+            e.enable_wrap();
+        }
         e
     }
 
@@ -457,11 +546,15 @@ impl Editor {
         self.preview_version = u64::MAX;
         self.states = Vec::new();
         self.max_cols = (u64::MAX, 0);
+        if let Some(p) = self.prompt.as_deref_mut() {
+            p.card.leave();
+        }
     }
 
     /// Area di testo senza file (corpo e risposta del Modulo dell'API explorer).
     pub fn scratch(text: &str, lang: Lang, readonly: bool) -> Editor {
         Editor {
+            disk: None,
             path: PathBuf::new(),
             crlf: false,
             encoding: Encoding::Utf8,
@@ -482,6 +575,7 @@ impl Editor {
             high: None,
             readonly,
             form: None,
+            prompt: None,
             root: None,
             sql: None,
             note: None,
@@ -489,7 +583,127 @@ impl Editor {
             console: None,
             reveal_pending: false,
             pending_anchor: None,
+            wrap: false,
+            wrap_map: Wrap::new(),
+            wrap_cols: 0,
+            gutter_marks: Vec::new(),
+            show_numbers: true,
+            pasted_lines: Vec::new(),
+            pasted_captions: Vec::new(),
+            underlays: Vec::new(),
         }
+    }
+
+    /// Imposta i simboli del margine, se mostrare i numeri di riga e i blocchi incollati del
+    /// «Prima» (#205). Gli altri editor non la chiamano e restano con numeri e niente decorazioni.
+    pub(super) fn set_prompt_decor(
+        &mut self,
+        mut marks: Vec<MarginMark>,
+        show_numbers: bool,
+        mut pasted_lines: Vec<usize>,
+        captions: Vec<(usize, String)>,
+    ) {
+        marks.sort_by_key(|m| m.line);
+        pasted_lines.sort_unstable();
+        pasted_lines.dedup();
+        self.gutter_marks = marks;
+        self.show_numbers = show_numbers;
+        self.pasted_lines = pasted_lines;
+        self.pasted_captions = captions;
+    }
+
+    /// Fondi sotto il testo; a parità di riga resta l'ordine dato (il primo sta più in basso).
+    pub(super) fn set_underlays(&mut self, mut underlays: Vec<Underlay>) {
+        underlays.sort_by_key(|u| u.line);
+        self.underlays = underlays;
+    }
+
+    #[cfg(test)]
+    pub(super) fn shows_line_numbers(&self) -> bool {
+        self.show_numbers
+    }
+
+    #[cfg(test)]
+    pub(super) fn margin_marks(&self) -> &[MarginMark] {
+        &self.gutter_marks
+    }
+
+    #[cfg(test)]
+    pub(super) fn pasted_decor(&self) -> (&[usize], &[(usize, String)]) {
+        (&self.pasted_lines, &self.pasted_captions)
+    }
+
+    /// Accende il a capo automatico (solo «Prima» e «Dopo» del Prompt Cleaner).
+    pub(super) fn enable_wrap(&mut self) {
+        self.wrap = true;
+        self.wrap_map.reset();
+        self.wrap_cols = 0;
+        self.sync_wrap(80);
+    }
+
+    /// Vero se l'editor va a capo automaticamente.
+    #[cfg(test)]
+    pub(super) fn wraps(&self) -> bool {
+        self.wrap
+    }
+
+    /// Ricalcola la mappa alla larghezza in colonne indicata (solo con `wrap`).
+    fn sync_wrap(&mut self, cols: usize) {
+        if !self.wrap {
+            return;
+        }
+        let cols = cols.max(1);
+        self.wrap_cols = cols;
+        self.wrap_map.update(&self.buf.lines, &self.buf.line_stamps, cols);
+    }
+
+    /// Ricalcola la mappa con la geometria dell'ultimo disegno.
+    fn sync_wrap_from_geo(&mut self) {
+        if !self.wrap {
+            return;
+        }
+        let g = &self.geo;
+        let cols = if g.cw > 0.0 && g.text.w > 0.0 {
+            let text_w = (g.text.w - g.gutter - BAR).max(g.cw);
+            ((text_w / g.cw).floor() as usize).max(1)
+        } else if self.wrap_cols > 0 {
+            self.wrap_cols
+        } else {
+            80
+        };
+        self.sync_wrap(cols);
+    }
+
+    /// Posizione (riga di schermo, colonna in celle) di `pos`; senza `wrap` è la riga di testo.
+    pub(super) fn screen_pos(&self, pos: Pos) -> (usize, usize) {
+        if self.wrap {
+            self.wrap_map.screen_of(&self.buf.lines, pos)
+        } else {
+            let line = self.buf.lines.get(pos.line).map_or("", String::as_str);
+            (pos.line, vcol(line, pos.col))
+        }
+    }
+
+    /// Segmenti di schermo della riga di testo `line`: (riga di schermo, intervallo di byte).
+    /// Senza `wrap` è un solo segmento con l'intera riga, sulla stessa riga di schermo.
+    pub(super) fn screen_segments(&self, line: usize) -> Vec<(usize, Segment)> {
+        let Some(text) = self.buf.lines.get(line) else { return Vec::new() };
+        if self.wrap {
+            let start_row = self.wrap_map.line_start_row(line);
+            self.wrap_map
+                .segments(line)
+                .iter()
+                .enumerate()
+                .map(|(k, seg)| (start_row + k, *seg))
+                .collect()
+        } else {
+            vec![(line, Segment { start: 0, end: text.len(), cols: 0 })]
+        }
+    }
+
+    /// Riga di schermo e colonna in celle del cursore.
+    fn cursor_cells(&self) -> (usize, usize) {
+        self.screen_pos(self.buf.cursor)
     }
 
     /// Sostituisce tutto il testo (nuovo buffer, niente annulla) e torna in cima.
@@ -500,10 +714,44 @@ impl Editor {
         self.max_cols = (u64::MAX, 0);
         self.scroll_x = 0.0;
         self.scroll_y = 0.0;
+        self.wrap_map.reset();
     }
 
     pub fn is_http(&self) -> bool {
         self.lang == Lang::Http
+    }
+
+    /// Console momentanea della finestra del prompt (#137).
+    pub fn is_prompt_console(&self) -> bool {
+        self.console.is_some_and(|c| c.kind == crate::entity::console::ConsoleKind::Prompt)
+    }
+
+    /// Rotella nel «Dopo» o nell'elenco della finestra del prompt; false se va all'editor.
+    pub fn prompt_wheel(&mut self, x: f32, y: f32, delta: i32, horizontal: bool) -> bool {
+        let Some(mut pv) = self.prompt.take() else { return false };
+        let handled = pv.wheel(x, y, delta, horizontal);
+        self.prompt = Some(pv);
+        handled
+    }
+
+    /// Incolla nella finestra del prompt registrando l'intervallo incollato (per #134).
+    fn paste_prompt_text(&mut self, text: &str) {
+        let old = self.buf.text();
+        if let Some(p) = self.prompt.as_deref_mut() {
+            p.sync_text(&old);
+        }
+        let (a, b) = self.buf.sel();
+        let start = super::prompt_view::pos_to_byte(&old, a);
+        let old_end = super::prompt_view::pos_to_byte(&old, b);
+        self.buf.insert(text, EditKind::Other);
+        let new_text = self.buf.text();
+        let suffix = old.len().saturating_sub(old_end);
+        let inserted = new_text.len().saturating_sub(start + suffix);
+        if let Some(p) = self.prompt.as_deref_mut() {
+            p.sync_text(&new_text);
+            p.add_pasted(start..start + inserted);
+        }
+        self.ensure_visible();
     }
 
     /// Modulo e buffer insieme (il Modulo legge e riscrive il buffer).
@@ -556,7 +804,18 @@ impl Editor {
         };
         write_atomic(&self.path, &bytes).map_err(|e| crate::entity::i18n::fill("Salvataggio non riuscito:\n{}", &[&e.to_string()]))?;
         self.buf.mark_saved();
+        self.disk = Some(bytes_hash(&bytes));
         Ok(())
+    }
+
+    /// Il file sul disco non è più quello letto o scritto da questo editor (cambiato o sparito).
+    pub fn changed_on_disk(&self) -> bool {
+        self.console.is_none() && self.disk.is_some() && disk_hash(&self.path) != self.disk
+    }
+
+    /// Il buffer è stato allineato al file da fuori: il disco di adesso è quello di riferimento.
+    pub fn refresh_disk(&mut self) {
+        self.disk = disk_hash(&self.path);
     }
 
     /// Il menu delle codifiche ha senso: file vero sul disco, modificabile.
@@ -588,11 +847,13 @@ impl Editor {
         let text = encoding::decode_as(&bytes, enc);
         let view = self.view_state();
         self.encoding = enc;
+        self.disk = Some(bytes_hash(&bytes));
         self.crlf = text.contains("\r\n");
         self.unit = indent_unit(&text);
         self.buf = Buffer::new(&text);
         self.states.clear();
         self.max_cols = (u64::MAX, 0);
+        self.wrap_map.reset();
         self.preview_version = u64::MAX;
         self.form = None;
         self.find = None;
@@ -608,12 +869,23 @@ impl Editor {
 
     /// La barra di ricerca si vede: sul testo quando lo si modifica, sull'anteprima quando c'è.
     fn find_shown(&self, f: &Find) -> bool {
+        if self.is_prompt_console() {
+            return false;
+        }
         if f.preview { matches!(self.mode, Mode::Preview | Mode::Split) } else { self.editing() }
     }
 
     /// La tastiera va all'anteprima Markdown (solo anteprima, o affiancata dopo un click lì).
     pub fn preview_active(&self) -> bool {
         self.is_markdown() && (self.mode == Mode::Preview || (self.mode == Mode::Split && self.preview_focus))
+    }
+
+    /// Testo selezionato, nell'anteprima se è lì la tastiera; vuoto senza selezione.
+    pub(super) fn selection_text(&self) -> String {
+        if self.preview_active() {
+            return self.preview.as_ref().map(Preview::selected_text).unwrap_or_default();
+        }
+        self.buf.selected_text()
     }
 
     // ---------- geometria ----------
@@ -656,7 +928,9 @@ impl Editor {
             right -= gap;
         };
         add(Btn::Close, 26.0, "✕", 4.0);
-        add(Btn::Save, 52.0, "Salva", 10.0);
+        if !self.is_prompt_console() {
+            add(Btn::Save, 52.0, "Salva", 10.0);
+        }
         if self.is_markdown() {
             add(Btn::Mode(Mode::Preview), 74.0, "Anteprima", 0.0);
             if header.w >= SPLIT_MIN_W {
@@ -713,15 +987,22 @@ impl Editor {
         if !self.over_text(x, y) || x < g.text.x + g.gutter || g.line_h <= 0.0 || g.cw <= 0.0 {
             return None;
         }
-        let line = ((y - g.text.y + self.scroll_y) / g.line_h).floor();
-        let text = self.buf.lines.get(line as usize).filter(|_| line >= 0.0)?;
+        let row = ((y - g.text.y + self.scroll_y) / g.line_h).floor();
+        if row < 0.0 {
+            return None;
+        }
         let v = ((x - g.text.x - g.gutter + self.scroll_x) / g.cw).floor().max(0.0) as usize;
+        if self.wrap {
+            return self.wrap_map.char_at(&self.buf.lines, row as usize, v);
+        }
+        let line = row as usize;
+        let text = self.buf.lines.get(line)?;
         // `col_at` arrotonda al bordo più vicino: si toglie mezza colonna per avere quella sotto.
         let mut col = col_at(text, v);
         if col > 0 && vcol(text, col) > v {
             col = text[..col].char_indices().next_back().map_or(0, |(i, _)| i);
         }
-        (col < text.len()).then_some((line as usize, col))
+        (col < text.len()).then_some((line, col))
     }
 
     /// Identificatore di codice (`Ctrl+Click` sui simboli) che contiene il byte `col` della riga
@@ -745,9 +1026,14 @@ impl Editor {
     pub fn pos_at(&self, x: f32, y: f32) -> Pos {
         let g = &self.geo;
         let lh = g.line_h.max(1.0);
-        let line = ((y - g.text.y + self.scroll_y) / lh).floor().max(0.0) as usize;
-        let line = line.min(self.buf.lines.len() - 1);
+        let row = ((y - g.text.y + self.scroll_y) / lh).floor().max(0.0) as usize;
         let v = ((x - g.text.x - g.gutter + self.scroll_x) / g.cw.max(1.0)).round().max(0.0) as usize;
+        if self.wrap {
+            let rows = self.wrap_map.rows();
+            let row = row.min(rows.saturating_sub(1));
+            return self.wrap_map.pos_at(&self.buf.lines, row, v);
+        }
+        let line = row.min(self.buf.lines.len() - 1);
         Pos::new(line, col_at(&self.buf.lines[line], v))
     }
 
@@ -757,20 +1043,47 @@ impl Editor {
         if g.line_h <= 0.0 {
             return;
         }
-        let c = self.buf.cursor;
-        let top = c.line as f32 * g.line_h;
+        self.sync_wrap_from_geo();
+        let (row, xcol) = self.cursor_cells();
+        let top = row as f32 * g.line_h;
         let view_h = (g.text.h - BAR).max(g.line_h);
         if top < self.scroll_y {
             self.scroll_y = top;
         } else if top + g.line_h > self.scroll_y + view_h {
             self.scroll_y = top + g.line_h - view_h;
         }
-        let x = vcol(&self.buf.lines[c.line], c.col) as f32 * g.cw;
+        if self.wrap {
+            self.scroll_x = 0.0;
+            return;
+        }
+        let x = xcol as f32 * g.cw;
         let view_w = (g.text.w - g.gutter - BAR).max(g.cw * 4.0);
         if x < self.scroll_x {
             self.scroll_x = (x - g.cw * 8.0).max(0.0);
         } else if x + g.cw * 2.0 > self.scroll_x + view_w {
             self.scroll_x = x + g.cw * 8.0 - view_w;
+        }
+    }
+
+    /// Porta la riga `line` (0-based) in vista nel testo, a un terzo dall'alto (click su una
+    /// modifica della scheda «Dopo», #207). Con `wrap` usa la prima riga di schermo del blocco.
+    pub(super) fn scroll_to_line(&mut self, line: usize) {
+        let g = self.geo;
+        if g.line_h <= 0.0 || self.buf.lines.is_empty() {
+            return;
+        }
+        self.sync_wrap_from_geo();
+        let line = line.min(self.buf.lines.len() - 1);
+        let row = if self.wrap {
+            self.wrap_map.line_start_row(line)
+        } else {
+            line
+        };
+        let view_h = (g.text.h - BAR).max(g.line_h);
+        let target = row as f32 * g.line_h - view_h / 3.0;
+        self.scroll_y = target.clamp(0.0, g.max_y.max(0.0));
+        if self.wrap {
+            self.scroll_x = 0.0;
         }
     }
 
@@ -794,6 +1107,49 @@ impl Editor {
         } else {
             self.scroll_y = (self.scroll_y + lines * self.geo.line_h).clamp(0.0, self.geo.max_y);
         }
+    }
+
+    /// Limiti di scorrimento del testo in `area`: larghezza del margine dei numeri, larghezza
+    /// utile del testo, scorrimento massimo orizzontale e verticale. Con `wrap` le righe di
+    /// schermo sono quelle della mappa e non c'è scorrimento orizzontale.
+    fn scroll_limits(&mut self, area: Rect, cw: f32, lh: f32) -> (f32, f32, f32, f32) {
+        let n = self.buf.lines.len();
+        let digits = n.to_string().len().max(3);
+        let gutter = digits as f32 * cw + 30.0;
+        let text_w = (area.w - gutter - BAR).max(cw);
+        if self.wrap {
+            let cols = ((text_w / cw).floor() as usize).max(1);
+            self.sync_wrap(cols);
+            let rows = self.wrap_map.rows().max(1);
+            let max_y = (rows as f32 * lh - area.h + lh * 3.0).max(0.0);
+            return (gutter, text_w, 0.0, max_y);
+        }
+        let max_y = (n as f32 * lh - area.h + lh * 3.0).max(0.0);
+        let max_x = (self.longest() as f32 * cw - text_w + cw * 6.0).max(0.0);
+        (gutter, text_w, max_x, max_y)
+    }
+
+    /// Riporta lo scorrimento nei limiti del testo corrente con le misure dell'ultimo disegno
+    /// (dopo un cambio di testo, prima del disegno successivo). Mai disegnato: non fa nulla.
+    pub fn clamp_scroll(&mut self) {
+        let g = self.geo;
+        if g.line_h <= 0.0 {
+            return;
+        }
+        let (_, _, max_x, max_y) = self.scroll_limits(g.text, g.cw, g.line_h);
+        self.geo.max_x = max_x;
+        self.geo.max_y = max_y;
+        self.scroll_x = self.scroll_x.clamp(0.0, max_x);
+        self.scroll_y = self.scroll_y.clamp(0.0, max_y);
+    }
+
+    /// Il punto è sulla zona di una barra di scorrimento del testo (la stessa di
+    /// [`Editor::text_mouse_down`]).
+    pub fn on_scrollbar(&self, x: f32, y: f32) -> bool {
+        let g = self.geo;
+        g.text.contains(x, y)
+            && ((x >= g.text.x + g.text.w - 12.0 && g.max_y > 0.0)
+                || (y >= g.text.y + g.text.h - 12.0 && g.max_x > 0.0 && x > g.text.x + g.gutter))
     }
 
     /// Trascinamento del pollice: `v` = barra verticale; `along` = coordinata del mouse meno
@@ -1088,9 +1444,17 @@ impl Editor {
             p.scroll_by(dy);
             return KeyOut::Done;
         }
+        if self.prompt.is_some() && ((ctrl && !shift && vk == 0x56) || (shift && !ctrl && vk == 0x2D)) {
+            if let Some(t) = clipboard_get() {
+                self.paste_prompt_text(&t);
+            }
+            return KeyOut::Done;
+        }
+        self.sync_wrap_from_geo();
         let b = &mut self.buf;
         let cur = b.cursor;
         let page = ((self.geo.text.h - BAR) / self.geo.line_h.max(1.0)).floor().max(1.0) as isize;
+        let wrap = self.wrap.then_some(&self.wrap_map);
         let mut moved = true;
         match vk {
             0x25 => {
@@ -1121,26 +1485,26 @@ impl Editor {
                 return KeyOut::Done;
             }
             0x26 => {
-                let p = b.vertical(cur, -1);
+                let p = b.vertical(cur, -1, wrap);
                 b.move_to(p, shift);
             }
             0x28 => {
-                let p = b.vertical(cur, 1);
+                let p = b.vertical(cur, 1, wrap);
                 b.move_to(p, shift);
             }
             0x21 | 0x22 => {
                 let d = if vk == 0x21 { -page } else { page };
-                let p = b.vertical(cur, d);
+                let p = b.vertical(cur, d, wrap);
                 b.move_to(p, shift);
                 self.scroll_y = (self.scroll_y + d as f32 * self.geo.line_h).clamp(0.0, self.geo.max_y);
             }
             0x24 => {
-                let p = if ctrl { Pos::default() } else { b.home(cur) };
+                let p = if ctrl { Pos::default() } else { b.home(cur, wrap) };
                 b.goal = None;
                 b.move_to(p, shift);
             }
             0x23 => {
-                let p = if ctrl { Pos::new(b.lines.len() - 1, b.lines.last().map_or(0, String::len)) } else { b.end(cur) };
+                let p = if ctrl { Pos::new(b.lines.len() - 1, b.lines.last().map_or(0, String::len)) } else { b.end(cur, wrap) };
                 b.goal = None;
                 b.move_to(p, shift);
             }
@@ -1309,6 +1673,15 @@ impl Editor {
             self.geo.text = zero();
             self.geo.preview = zero();
             self.geo.find = zero();
+            self.draw_header(d, header, t, focused, hover);
+            self.draw_status(d, status, t);
+            d.pop_clip();
+            return;
+        }
+        if self.is_prompt_console() {
+            let mut pv = self.prompt.take().unwrap_or_else(|| Box::new(PromptView::new()));
+            pv.draw(d, body, t, et, self, focused, hover, zoom);
+            self.prompt = Some(pv);
             self.draw_header(d, header, t, focused, hover);
             self.draw_status(d, status, t);
             d.pop_clip();
@@ -1675,13 +2048,7 @@ impl Editor {
         let cw = adv.max(1.0);
         let lh = ((ch * 1.3) * px).round() / px;
         let n = self.buf.lines.len();
-        let digits = n.to_string().len().max(3);
-        let gutter = digits as f32 * cw + 30.0;
-        let text_w = (area.w - gutter - BAR).max(cw);
-        let content_h = n as f32 * lh;
-        let max_y = (content_h - area.h + lh * 3.0).max(0.0);
-        let max_cols = self.longest();
-        let max_x = (max_cols as f32 * cw - text_w + cw * 6.0).max(0.0);
+        let (gutter, text_w, max_x, max_y) = self.scroll_limits(area, cw, lh);
         self.scroll_y = self.scroll_y.clamp(0.0, max_y);
         self.scroll_x = self.scroll_x.clamp(0.0, max_x);
         self.geo.text = area;
@@ -1692,22 +2059,34 @@ impl Editor {
         self.geo.ch = ch;
         self.geo.max_x = max_x;
         self.geo.max_y = max_y;
+        let total_rows = if self.wrap { self.wrap_map.rows() } else { n };
         // Salto chiesto da `reveal_block`: riga del cursore a un terzo dell'altezza, colonna in vista.
         if self.reveal_pending {
             self.reveal_pending = false;
-            let c = self.buf.cursor;
-            self.scroll_y = (c.line as f32 * lh - area.h / 3.0).clamp(0.0, max_y);
-            let x = vcol(&self.buf.lines[c.line], c.col) as f32 * cw;
-            if x < self.scroll_x || x > self.scroll_x + text_w - cw {
-                self.scroll_x = (x - text_w / 2.0).clamp(0.0, max_x);
+            let (row, xcol) = self.cursor_cells();
+            self.scroll_y = (row as f32 * lh - area.h / 3.0).clamp(0.0, max_y);
+            if !self.wrap {
+                let x = xcol as f32 * cw;
+                if x < self.scroll_x || x > self.scroll_x + text_w - cw {
+                    self.scroll_x = (x - text_w / 2.0).clamp(0.0, max_x);
+                }
             }
         }
 
         d.push_clip(area.x, area.y, area.w, area.h);
         d.fill(area.x, area.y, area.w, area.h, hex(t.bg));
         let first = (self.scroll_y / lh).floor() as usize;
-        let last = (first + (area.h / lh).ceil() as usize + 1).min(n);
-        self.ensure_states(last);
+        let last = (first + (area.h / lh).ceil() as usize + 1).min(total_rows);
+        let last_line = if self.wrap {
+            if last > 0 {
+                self.wrap_map.line_of_row(last - 1).map_or(last, |(line, _)| line + 1)
+            } else {
+                0
+            }
+        } else {
+            last
+        };
+        self.ensure_states(last_line);
         let (sa, sb) = self.buf.sel();
         let has_sel = self.buf.has_sel();
         let cur = self.buf.cursor;
@@ -1717,49 +2096,109 @@ impl Editor {
         let vis0 = (self.scroll_x / cw) as usize;
         let vis1 = vis0 + (text_w / cw) as usize + 2;
         let query = self.find.as_ref().filter(|f| !f.preview).and_then(|f| f.searcher.as_ref());
+        let mut runs_line = usize::MAX;
+        let mut runs: Vec<syntax::Span> = Vec::new();
+        let decor = crate::entity::style::tones(t);
 
-        for i in first..last {
-            let y = area.y + i as f32 * lh - self.scroll_y;
+        for row in first..last {
+            let y = area.y + row as f32 * lh - self.scroll_y;
+            let (i, seg_idx) = if self.wrap {
+                match self.wrap_map.line_of_row(row) {
+                    Some(v) => v,
+                    None => continue,
+                }
+            } else {
+                (row, 0)
+            };
             let line = &self.buf.lines[i];
+            let seg = if self.wrap {
+                self.wrap_map.segments(i).get(seg_idx).copied().unwrap_or(Segment { start: 0, end: line.len(), cols: 0 })
+            } else {
+                Segment { start: 0, end: line.len(), cols: 0 }
+            };
+            let base = if self.wrap { vcol(line, seg.start) } else { 0 };
+            // Blocco incollato: fondo appena diverso e riga verticale nel margine.
+            let is_pasted = self.pasted_lines.binary_search(&i).is_ok();
+            if is_pasted {
+                d.fill(area.x, y, area.w, lh, hex(mix(t.bg, t.fg, 0.04)));
+                d.fill(x_text - 2.0, y, 2.0, lh, hex(decor.border_strong));
+            }
             if i == cur.line && !has_sel {
                 d.fill(area.x, y, area.w, lh, hex(t.surface).with_alpha(if focused { 0.55 } else { 0.3 }));
             }
             d.push_clip(x_text, area.y, (area.w - gutter).max(0.0), area.h);
+            // Fondi delle note: sopra gli sfondi di riga, sotto ricerca, selezione e testo.
+            let first_under = self.underlays.partition_point(|u| u.line < i);
+            for u in self.underlays[first_under..].iter().take_while(|u| u.line == i) {
+                if let Some((c0, c1)) = u.cells(line, seg, base) {
+                    let f = u.fill;
+                    let w = (c1.saturating_sub(c0) as f32 * cw).max(2.0);
+                    let h = (lh - 2.0 * f.inset_y).max(2.0);
+                    d.fill_round(tx0 + c0 as f32 * cw - f.pad_x, y + f.inset_y, w + 2.0 * f.pad_x, h, 3.0, hex(f.color).with_alpha(f.alpha));
+                }
+            }
             if let Some(q) = query {
                 for (h0, h1) in self.buf.line_hits(i, q) {
-                    let c0 = vcol(line, h0);
-                    let c1 = vcol(line, h1);
-                    d.fill(tx0 + c0 as f32 * cw, y + 1.0, (c1 - c0) as f32 * cw, lh - 2.0, hex(t.warn).with_alpha(0.28));
+                    let a = h0.max(seg.start);
+                    let b = h1.min(seg.end);
+                    if b <= a {
+                        continue;
+                    }
+                    let c0 = vcol(line, a).saturating_sub(base);
+                    let c1 = vcol(line, b).saturating_sub(base);
+                    d.fill(tx0 + c0 as f32 * cw, y + 1.0, c1.saturating_sub(c0) as f32 * cw, lh - 2.0, hex(t.warn).with_alpha(0.28));
                 }
             }
             if has_sel && i >= sa.line && i <= sb.line {
-                let c0 = if i == sa.line { vcol(line, sa.col) } else { 0 };
-                let c1 = if i == sb.line { vcol(line, sb.col) } else { vcol(line, line.len()) + 1 };
-                d.fill(tx0 + c0 as f32 * cw, y, (c1.saturating_sub(c0)) as f32 * cw, lh, hex(t.accent).with_alpha(if focused { 0.3 } else { 0.18 }));
+                let sel_start = if i == sa.line { sa.col } else { 0 };
+                let sel_end = if i == sb.line { sb.col } else { line.len() };
+                let a = sel_start.max(seg.start);
+                let b = sel_end.min(seg.end);
+                let continues = i < sb.line && seg.end == line.len();
+                if b > a || (a == b && continues) {
+                    let c0 = vcol(line, a).saturating_sub(base);
+                    let mut c1 = vcol(line, b).saturating_sub(base);
+                    if continues && b == line.len() {
+                        c1 += 1;
+                    }
+                    if c1 > c0 {
+                        d.fill(tx0 + c0 as f32 * cw, y, (c1 - c0) as f32 * cw, lh, hex(t.accent).with_alpha(if focused { 0.3 } else { 0.18 }));
+                    }
+                }
             }
             // Testo, a pezzi dello stesso colore, solo le colonne visibili.
-            let (spans, _) = syntax::highlight(self.lang, line, self.states[i]);
-            let mut col = 0usize;
-            'runs: for (s, e, tok) in syntax::runs(line, &spans) {
+            if runs_line != i {
+                let (spans, _) = syntax::highlight(self.lang, line, self.states[i]);
+                runs = syntax::runs(line, &spans);
+                runs_line = i;
+            }
+            'runs: for &(s, e, tok) in &runs {
+                let a = s.max(seg.start);
+                let b = e.min(seg.end);
+                if b <= a {
+                    continue;
+                }
                 let color = hex(syntax::palette_color(&et.syntax, t.fg, tok));
                 let (bold, italic) = syntax::style(tok);
                 let mut chunk = String::new();
+                let mut col = vcol(line, a);
                 let mut chunk_col = col;
                 let flush = |d: &mut Draw, chunk: &mut String, at: usize| {
                     if !chunk.trim().is_empty() {
                         let w = (chunk.chars().count() + 2) as f32 * cw * 2.0;
-                        d.text_pt(chunk, tx0 + at as f32 * cw, y + ty, w, ch, color, pt, bold, italic);
+                        d.text_pt(chunk, tx0 + at.saturating_sub(base) as f32 * cw, y + ty, w, ch, color, pt, bold, italic);
                     }
                     chunk.clear();
                 };
-                for c in line[s..e].chars() {
+                for c in line[a..b].chars() {
                     let w = if c == '\t' { TAB - col % TAB } else { char_cols(c) };
-                    if col + w <= vis0 {
+                    let screen_col = col.saturating_sub(base);
+                    if screen_col + w <= vis0 {
                         col += w;
                         chunk_col = col;
                         continue;
                     }
-                    if col > vis1 {
+                    if screen_col > vis1 {
                         flush(d, &mut chunk, chunk_col);
                         break 'runs;
                     }
@@ -1777,16 +2216,47 @@ impl Editor {
                 flush(d, &mut chunk, chunk_col);
             }
             d.pop_clip();
-            // Numero di riga.
-            let num = (i + 1).to_string();
-            let nx = area.x + gutter - 16.0 - num.len() as f32 * cw;
-            let nc = if i == cur.line { hex(t.fg) } else { hex(t.muted).with_alpha(0.75) };
-            d.text_pt(&num, nx, y + ty, num.len() as f32 * cw + cw, ch, nc, pt, false, false);
+            // Didascalia della provenienza del blocco incollato, sulla sua prima riga.
+            if is_pasted && seg_idx == 0
+                && let Some((_, caption)) = self.pasted_captions.iter().find(|(line, _)| *line == i)
+            {
+                let room = (text_w - 8.0).max(40.0);
+                let cw_cap = (d.r.ui_text_width(caption) + 12.0).min(room);
+                let cx = area.x + area.w - BAR - cw_cap - 2.0;
+                let cy = y + 2.0;
+                let ch_h = (lh - 4.0).max(14.0);
+                d.fill_round(cx, cy, cw_cap, ch_h, 3.0, hex(mix(t.bg, t.fg, 0.10)));
+                d.push_clip(cx, cy, cw_cap, ch_h);
+                d.ui_text_sized(caption, cx + 5.0, cy, cw_cap - 8.0, ch_h, hex(t.muted), crate::entity::style::FONT_SMALL, false);
+                d.pop_clip();
+            }
+            // Margine: simbolo della nota più importante della riga e, se c'è un file
+            // collegato (o in un editor normale), il numero di riga. Solo sulla prima riga di
+            // schermo della riga di testo.
+            if seg_idx == 0 {
+                if let Ok(k) = self.gutter_marks.binary_search_by_key(&i, |m| m.line) {
+                    let m = self.gutter_marks[k];
+                    let size = GlyphSize::Column.dip();
+                    let gx = if self.show_numbers {
+                        area.x + 1.0
+                    } else {
+                        area.x + ((gutter - 20.0) / 2.0).max(0.0)
+                    };
+                    d.glyph(m.glyph, gx, y, 20.0, lh, size, hex(m.color));
+                }
+                if self.show_numbers {
+                    let num = (i + 1).to_string();
+                    let nx = area.x + gutter - 16.0 - num.len() as f32 * cw;
+                    let nc = if i == cur.line { hex(t.fg) } else { hex(t.muted).with_alpha(0.75) };
+                    d.text_pt(&num, nx, y + ty, num.len() as f32 * cw + cw, ch, nc, pt, false, false);
+                }
+            }
         }
         // Cursore.
-        if cur.line >= first && cur.line < last {
-            let x = tx0 + vcol(&self.buf.lines[cur.line], cur.col) as f32 * cw;
-            let y = area.y + cur.line as f32 * lh - self.scroll_y;
+        let (cur_row, cur_col) = self.cursor_cells();
+        if cur_row >= first && cur_row < last {
+            let x = tx0 + cur_col as f32 * cw;
+            let y = area.y + cur_row as f32 * lh - self.scroll_y;
             if x >= x_text - 1.0 {
                 // Con il focus lampeggia (src/boundary/ui/blink.rs); senza resta attenuato e fisso.
                 if crate::boundary::ui::blink::show(focused) {
@@ -1883,9 +2353,9 @@ impl Editor {
         if g.line_h <= 0.0 || self.readonly {
             return None;
         }
-        let c = self.buf.cursor;
-        let x = g.text.x + g.gutter - self.scroll_x + vcol(&self.buf.lines[c.line], c.col) as f32 * g.cw;
-        let y = g.text.y + c.line as f32 * g.line_h - self.scroll_y;
+        let (row, col) = self.cursor_cells();
+        let x = g.text.x + g.gutter - self.scroll_x + col as f32 * g.cw;
+        let y = g.text.y + row as f32 * g.line_h - self.scroll_y;
         g.text.contains(x, y).then_some((x, y, g.line_h))
     }
 
@@ -1894,13 +2364,19 @@ impl Editor {
         if self.mode == Mode::Form {
             return self.form.as_ref().and_then(|f| f.caret_point());
         }
+        if let Some(p) = self.prompt.as_deref().filter(|p| p.microplan.has_focus()) {
+            return p.microplan.caret_point();
+        }
+        if let Some(p) = self.prompt.as_deref().filter(|p| p.library.has_focus()) {
+            return p.library.caret_point();
+        }
         if !self.editing() || self.geo.line_h <= 0.0 {
             return None;
         }
         let g = &self.geo;
-        let c = self.buf.cursor;
-        let x = g.text.x + g.gutter - self.scroll_x + vcol(&self.buf.lines[c.line], c.col) as f32 * g.cw;
-        let y = g.text.y + c.line as f32 * g.line_h - self.scroll_y;
+        let (row, col) = self.cursor_cells();
+        let x = g.text.x + g.gutter - self.scroll_x + col as f32 * g.cw;
+        let y = g.text.y + row as f32 * g.line_h - self.scroll_y;
         g.text.contains(x, y).then_some((x, y, g.line_h))
     }
 }
@@ -1908,6 +2384,21 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_paste_records_pasted_range() {
+        let c = crate::entity::console::Console { kind: crate::entity::console::ConsoleKind::Prompt, n: 1 };
+        let mut e = Editor::console(c, std::path::Path::new(r"C:\ws"), "");
+        assert!(e.is_prompt_console());
+        e.paste_prompt_text("riga uno\nriga due");
+        assert_eq!(e.buf.text(), "riga uno\nriga due");
+        assert_eq!(e.prompt.as_ref().unwrap().pasted(), &[0..17]);
+        e.buf.cursor = Pos::new(0, 0);
+        e.buf.anchor = Pos::new(0, 0);
+        e.paste_prompt_text("pre ");
+        assert_eq!(e.buf.text(), "pre riga uno\nriga due");
+        assert_eq!(e.prompt.as_ref().unwrap().pasted(), &[0..21]);
+    }
 
     #[test]
     fn reveal_block_selects_across_lines() {
@@ -2164,6 +2655,162 @@ mod tests {
         assert_eq!(e.key(0x1B, false, false, false), KeyOut::Done, "toglie la selezione");
         assert_eq!(e.key(0x1B, false, false, false), KeyOut::Blur);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Editor con a capo automatico e geometria fissa (senza disegnare): `cols` colonne di testo.
+    fn wrapped_editor(text: &str, cols: usize) -> Editor {
+        let mut e = Editor::scratch(text, Lang::Plain, false);
+        e.enable_wrap();
+        e.geo.text = Rect::new(0.0, 0.0, 20.0 + BAR + cols as f32 * 10.0, 400.0);
+        e.geo.gutter = 20.0;
+        e.geo.line_h = 20.0;
+        e.geo.cw = 10.0;
+        e.geo.pt = 10.0;
+        e.geo.ch = 10.0;
+        e.sync_wrap_from_geo();
+        e
+    }
+
+    #[test]
+    fn wrap_is_only_for_prompt_editors() {
+        let plain = Editor::scratch("abcdef", Lang::Plain, false);
+        assert!(!plain.wraps());
+        let c = crate::entity::console::Console { kind: crate::entity::console::ConsoleKind::Prompt, n: 1 };
+        let e = Editor::console(c, std::path::Path::new(r"C:\ws"), "");
+        assert!(e.wraps());
+    }
+
+    #[test]
+    fn wrapped_click_char_and_selection_follow_screen_rows() {
+        // 6 colonne: "abcdefghij" diventa "abcdef" + "ghij"; "xyz" resta sulla terza riga.
+        let mut e = wrapped_editor("abcdefghij\nxyz", 6);
+        assert_eq!(e.pos_at(30.0, 25.0), Pos::new(0, 7));
+        assert_eq!(e.char_at(30.0, 25.0), Some((0, 7)));
+        assert_eq!(e.char_at(10.0, 25.0), None, "sui numeri di riga non c'è carattere");
+        // Click sulla seconda riga di schermo e trascinamento sulla riga dopo.
+        let drag = e.text_mouse_down(30.0, 25.0, false).expect("selezione");
+        assert_eq!(e.buf.cursor, Pos::new(0, 7));
+        e.text_mouse_drag(drag, 40.0, 45.0);
+        assert_eq!(e.buf.cursor, Pos::new(1, 2));
+        assert_eq!(e.buf.selected_text(), "hij\nxy");
+        // Selezione dentro la stessa riga andata a capo.
+        let drag = e.text_mouse_down(60.0, 5.0, false).expect("selezione");
+        e.text_mouse_drag(drag, 40.0, 25.0);
+        assert_eq!(e.buf.selected_text(), "efgh");
+        // Il testo del buffer non contiene mai gli a capo aggiunti.
+        assert_eq!(e.buf.text(), "abcdefghij\nxyz");
+    }
+
+    #[test]
+    fn wrapped_vertical_home_and_end_follow_screen_rows() {
+        let mut e = wrapped_editor("abcdefghij\nxyz", 4);
+        e.buf.move_to(Pos::new(0, 1), false);
+        assert_eq!(e.key(0x28, false, false, false), KeyOut::Done);
+        assert_eq!(e.buf.cursor, Pos::new(0, 5));
+        e.key(0x28, false, false, false);
+        assert_eq!(e.buf.cursor, Pos::new(0, 9));
+        e.key(0x28, false, false, false);
+        assert_eq!(e.buf.cursor, Pos::new(1, 1));
+        e.key(0x26, false, false, false);
+        assert_eq!(e.buf.cursor, Pos::new(0, 9), "la colonna ricordata resta");
+        // Fine e Inizio del segmento corrente.
+        e.buf.move_to(Pos::new(0, 5), false);
+        e.key(0x23, false, false, false);
+        assert_eq!(e.buf.cursor, Pos::new(0, 8));
+        e.buf.move_to(Pos::new(0, 6), false);
+        e.key(0x24, false, false, false);
+        assert_eq!(e.buf.cursor, Pos::new(0, 4));
+        // Una riga più corta riceve la colonna ricordata limitata alla sua larghezza.
+        let mut e = wrapped_editor("abcdefghij\nab", 4);
+        e.buf.move_to(Pos::new(0, 3), false);
+        e.key(0x28, false, false, false);
+        assert_eq!(e.buf.cursor, Pos::new(0, 7));
+        e.key(0x28, false, false, false);
+        assert_eq!(e.buf.cursor, Pos::new(0, 10));
+        e.key(0x28, false, false, false);
+        assert_eq!(e.buf.cursor, Pos::new(1, 2));
+        e.key(0x26, false, false, false);
+        e.key(0x26, false, false, false);
+        assert_eq!(e.buf.cursor, Pos::new(0, 7));
+    }
+
+    #[test]
+    fn wrapped_scroll_limits_caret_and_ensure_visible() {
+        let mut e = wrapped_editor("abcdefghij\nxyz", 4);
+        let area = Rect::new(0.0, 0.0, 110.0, 60.0);
+        let (gutter, _, max_x, max_y) = e.scroll_limits(area, 10.0, 20.0);
+        assert_eq!(gutter, 60.0);
+        assert_eq!(max_x, 0.0, "niente scorrimento orizzontale");
+        assert_eq!(max_y, 80.0, "quattro righe di schermo in un'area di 60");
+        e.geo.text = area;
+        e.geo.gutter = gutter;
+        e.geo.max_x = max_x;
+        e.geo.max_y = max_y;
+        e.buf.move_to(Pos::new(1, 0), false);
+        e.ensure_visible();
+        assert_eq!(e.scroll_y, 30.0);
+        assert_eq!(e.scroll_x, 0.0);
+        let (x, y, h) = e.text_caret().expect("cursore visibile");
+        assert_eq!((x, h), (60.0, 20.0));
+        assert_eq!(y, 3.0 * 20.0 - 30.0);
+        // Senza a capo automatico i limiti sono quelli di sempre: riga di testo e scorrimento
+        // orizzontale per una riga lunga.
+        let mut plain = Editor::scratch("abcdefghij", Lang::Plain, false);
+        let (_, _, max_x, max_y) = plain.scroll_limits(Rect::new(0.0, 0.0, 90.0, 60.0), 10.0, 20.0);
+        assert!(max_x > 0.0);
+        assert_eq!(max_y, 20.0);
+    }
+
+    /// Gli editor normali tengono numeri e niente decorazioni; il «Prima» riceve i simboli del
+    /// margine, i numeri solo con il file collegato e i blocchi incollati (#205).
+    #[test]
+    fn underlay_cells_follow_wrapped_segments_and_tabs() {
+        let fill = FillStyle { color: 0, alpha: 1.0, pad_x: 0.0, inset_y: 1.0 };
+        let u = Underlay { line: 0, start: 2, end: 6, fill };
+        let line = "abcdefgh";
+        let first = Segment { start: 0, end: 4, cols: 4 };
+        let second = Segment { start: 4, end: 8, cols: 4 };
+        assert_eq!(u.cells(line, first, 0), Some((2, 4)));
+        assert_eq!(u.cells(line, second, 4), Some((0, 2)));
+        assert_eq!(u.cells(line, Segment { start: 6, end: 8, cols: 2 }, 6), None);
+        // Il tab conta per le sue colonne.
+        let tabbed = Underlay { start: 1, end: 2, ..u };
+        let seg = Segment { start: 0, end: 3, cols: 0 };
+        assert_eq!(tabbed.cells("\tab", seg, 0), Some((TAB, TAB + 1)));
+    }
+
+    #[test]
+    fn underlays_are_grouped_by_line_keeping_their_order() {
+        let mut e = Editor::scratch("uno\ndue", crate::entity::text::syntax::Lang::Plain, false);
+        let u = |line, color| Underlay { line, start: 0, end: 3, fill: FillStyle { color, alpha: 1.0, pad_x: 0.0, inset_y: 0.0 } };
+        e.set_underlays(vec![u(1, 1), u(0, 2), u(1, 3)]);
+        assert_eq!(e.underlays.iter().map(|u| (u.line, u.fill.color)).collect::<Vec<_>>(), vec![(0, 2), (1, 1), (1, 3)]);
+    }
+
+    #[test]
+    fn prompt_decor_sets_margin_pasted_and_numbers() {
+        let mut e = Editor::scratch("uno\ndue", Lang::Plain, false);
+        assert!(e.shows_line_numbers());
+        assert!(e.margin_marks().is_empty());
+        assert!(e.pasted_decor().0.is_empty());
+        let marks = vec![
+            MarginMark { line: 1, glyph: '\u{E82F}', color: 0x112233 },
+            MarginMark { line: 0, glyph: '\u{E7BA}', color: 0x445566 },
+        ];
+        e.set_prompt_decor(marks, false, vec![1, 1], vec![(1, "Incollato da “pwsh”".into())]);
+        assert!(!e.shows_line_numbers());
+        assert_eq!(e.margin_marks().iter().map(|m| m.line).collect::<Vec<_>>(), vec![0, 1]);
+        assert_eq!(e.pasted_decor().0, &[1]);
+        assert_eq!(e.pasted_decor().1.len(), 1);
+        // Con un file collegato i numeri tornano.
+        e.set_prompt_decor(Vec::new(), true, Vec::new(), Vec::new());
+        assert!(e.shows_line_numbers());
+        assert!(e.margin_marks().is_empty());
+        // Un editor normale non cambia: numeri accesi, nessun segno né blocco.
+        let normal = Editor::scratch("ciao", Lang::Plain, false);
+        assert!(normal.shows_line_numbers());
+        assert!(normal.margin_marks().is_empty());
+        assert!(normal.pasted_decor().1.is_empty());
     }
 }
 

@@ -811,6 +811,28 @@ impl App {
         self.conn_edit_new(Page::Sql, self.config.sql.connections.len() - 1);
     }
 
+    pub(super) fn sql_duplicate_many(&mut self, indices: &[usize]) {
+        let sources: Vec<SqlConnection> = indices.iter().filter_map(|&i| self.config.sql.connections.get(i).cloned()).collect();
+        if sources.is_empty() {
+            return;
+        }
+        let mut new_keys = Vec::with_capacity(sources.len());
+        for mut c in sources {
+            c.name = self.config.sql.unique_name(&fill("{} (copia)", &[c.name.trim()]), None);
+            let idx = self.config.sql.connections.len();
+            self.config.sql.connections.push(c);
+            new_keys.push(Sel::Conn(idx).key());
+        }
+        let n = new_keys.len();
+        self.sql_ui.ui.list.selected = new_keys.clone();
+        if let Some(&first) = new_keys.first() {
+            self.conn_select(Page::Sql, Sel::of(first));
+        }
+        self.sql_ui.ui.in_form = false;
+        self.status_msg = fill("Duplicate {} connessioni SQL.", &[&n.to_string()]);
+        self.sql_save();
+    }
+
     /// Esiti delle prove di connessione (`Wake::Sql`).
     pub(super) fn sql_tests_arrived(&mut self) {
         for (name, res) in runner::take_tests() {
@@ -919,9 +941,36 @@ impl App {
         secrets::delete(&runner::secret_key(&name));
         runner::close(&name);
         self.config.sql.connections.remove(i);
+        self.sql_ui.ui.list.clear_multi();
         let n = self.config.sql.connections.len();
         self.conn_select(Page::Sql, if n == 0 { Sel::General } else { Sel::Conn(i.min(n - 1)) });
         self.sql_ui.ui.in_form = false;
+        self.sql_save();
+    }
+
+    pub(super) fn sql_delete_many(&mut self, indices: &[usize]) {
+        let mut valid: Vec<usize> = indices.iter().copied().filter(|&i| i < self.config.sql.connections.len()).collect();
+        valid.sort_unstable();
+        valid.dedup();
+        if valid.is_empty() {
+            return;
+        }
+        let text = fill("Eliminare {} connessioni SQL selezionate? Anche le password salvate verranno eliminate.", &[&valid.len().to_string()]);
+        if !self.win.confirm("Elimina connessioni SQL", &text, "Elimina", colors(self.theme)) {
+            return;
+        }
+        let first = valid[0];
+        for &i in valid.iter().rev() {
+            let name = self.config.sql.connections[i].name.clone();
+            secrets::delete(&runner::secret_key(&name));
+            runner::close(&name);
+            self.config.sql.connections.remove(i);
+        }
+        self.sql_ui.ui.list.clear_multi();
+        let n = self.config.sql.connections.len();
+        self.conn_select(Page::Sql, if n == 0 { Sel::General } else { Sel::Conn(first.min(n - 1)) });
+        self.sql_ui.ui.in_form = false;
+        self.status_msg = fill("Eliminate {} connessioni SQL.", &[&valid.len().to_string()]);
         self.sql_save();
     }
 

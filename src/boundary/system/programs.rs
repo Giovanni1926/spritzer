@@ -275,7 +275,8 @@ function global:prompt {
     $st = $esc + [char]92
     # Prompt che manda già le marcature (oh-my-posh): si usa il suo testo, senza doppioni.
     if ($text.Contains($esc + ']133;')) { return $text }
-    return ($esc + ']133;D;' + $code + $st + $esc + ']133;A' + $st + $text + $esc + ']133;B' + $st)
+    # `redraw=0`: PowerShell non ridisegna il prompt al ridimensionamento, il terminale non deve cancellarlo.
+    return ($esc + ']133;D;' + $code + $st + $esc + ']133;A;redraw=0' + $st + $text + $esc + ']133;B' + $st)
 }
 try {
     if (Get-Module -ListAvailable -Name PSReadLine) {
@@ -683,7 +684,7 @@ mod tests {
     #[test]
     fn pwsh_integration_wraps_prompt_without_duplicates() {
         let script = pwsh_integration_script();
-        assert!(script.contains("]133;D;") && script.contains("]133;A") && script.contains("]133;B"));
+        assert!(script.contains("]133;D;") && script.contains("]133;A;redraw=0") && script.contains("]133;B"));
         assert!(script.contains("]133;C") && script.contains("Set-PSReadLineKeyHandler -Key Enter"));
         assert!(script.contains("Contains($esc + ']133;')"), "controllo dei doppioni dal prompt originale");
         assert!(script.contains("$LASTEXITCODE"));

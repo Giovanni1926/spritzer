@@ -43,6 +43,21 @@ pub fn load_from(p: &Path) -> SnippetLibrary {
     std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+/// Come [`load_from`], ma distingue il file assente (libreria vuota) da quello che non si può
+/// leggere o capire, o scritto da una versione più nuova: in quel caso non va sovrascritto.
+pub fn read_from(p: &Path) -> io::Result<SnippetLibrary> {
+    let bytes = match std::fs::read(p) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(SnippetLibrary::new()),
+        Err(e) => return Err(e),
+    };
+    let lib: SnippetLibrary = serde_json::from_slice(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    if lib.v > VERSION {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("versione {} non supportata", lib.v)));
+    }
+    Ok(lib)
+}
+
 /// Scrittura atomica: file temporaneo nella stessa cartella + rename. Scrive sempre la versione
 /// corrente del formato.
 pub fn save_to(p: &Path, lib: &SnippetLibrary) -> io::Result<()> {
@@ -127,6 +142,21 @@ mod tests {
         assert_eq!(load_from(&pa), a);
         assert_eq!(load_from(&pb), b);
         assert!(load_from(&path_in(&dir, r"C:\Work\C")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_tells_missing_from_unreadable() {
+        let dir = temp_dir("read");
+        let p = path_in(&dir, r"C:\Proj");
+        assert!(read_from(&p).unwrap().is_empty());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&p, b"{ non json").unwrap();
+        assert!(read_from(&p).is_err());
+        std::fs::write(&p, br#"{"v":99,"snippets":[]}"#).unwrap();
+        assert!(read_from(&p).is_err());
+        save_to(&p, &sample()).unwrap();
+        assert_eq!(read_from(&p).unwrap(), sample());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
