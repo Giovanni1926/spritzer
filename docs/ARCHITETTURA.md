@@ -4,7 +4,7 @@ Documento unico per struttura del progetto, architettura, scelte tecnologiche, p
 storico delle decisioni. Le feature da definire sono in [features/FEATURES.md](../features/FEATURES.md),
 quelle implementate in [features/IMPLEMENTED-FEATURES.md](../features/IMPLEMENTED-FEATURES.md); gli
 studi e gli approfondimenti vanno in `docs/studi/`.
-Ultimo aggiornamento: 2026-12-22
+Ultimo aggiornamento: 2026-12-23
 
 ## Struttura del progetto
 
@@ -72,6 +72,7 @@ girano.
 | `prompt` | finestra del prompt: estrazione delle affermazioni verificabili sul progetto (`claims`), esito confermato/smentito/non verificabile con correzione proposta per le smentite (i fatti li raccoglie il boundary), controlli dell'invio a un pane (agente con bracketed paste attivo, niente dialogo a schermo, avviso di coda se al lavoro) ed etichette dei pulsanti; bozze del testo «Prima» della finestra (per workspace e destinazione, limite 200 KB, debounce della scrittura) |
 | `prompt` | finestra del prompt: controlli (`send`) della finestra del prompt: esito dell'invio a un pane (agente con bracketed paste attivo, niente dialogo a schermo, avviso di coda se al lavoro) ed etichette dei pulsanti |
 | `prompt` | finestra del prompt: bozze del testo «Prima» (`draft`): bozze per workspace e destinazione, limite 200 KB, debounce della scrittura |
+| `prompt` | finestra del prompt: template richiamati per nome (`templates`, #220): i dieci template fissi con nomi in italiano e inglese, ricerca per nome, sezioni mancanti e comuni, inserimento delle sezioni nell'ordine dei template aperti, rimozione delle sezioni vuote con intervalli spostati e stato del prompt (usati e aperti) |
 
 **Control** (`src/control`): i casi d'uso.
 

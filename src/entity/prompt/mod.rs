@@ -47,6 +47,7 @@ pub mod spell_lang;
 pub mod spell_rank;
 pub mod stats;
 pub mod task;
+pub mod templates;
 pub mod variables;
 pub mod verify;
 pub mod window_quota;
