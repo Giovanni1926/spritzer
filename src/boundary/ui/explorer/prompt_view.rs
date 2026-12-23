@@ -252,6 +252,8 @@ pub enum PromptOut {
     Send,
     /// «Incolla senza inviare»: incolla il «Dopo» senza premere Invio.
     PasteWithoutSend,
+    /// «Cattura»: fa scegliere una regione dello schermo e la allega come screenshot (#183).
+    CaptureScreenshot,
     /// Apre il menu della destinazione, ancorato in (x, y) DIP.
     ChooseDestination(f32, f32),
     /// «Annulla» sulla trasformazione `id`: rianalizzare senza di essa.
@@ -351,6 +353,7 @@ pub enum PromptClick {
 enum Hit {
     Send,
     Copy,
+    Capture,
     Discard,
     SaveFile,
     CloseFile,
@@ -798,6 +801,7 @@ impl PromptView {
                     clipboard_set(&self.analysis.after);
                 }
             }
+            HeaderAction::Capture => outs.push(PromptOut::CaptureScreenshot),
             HeaderAction::DiscardDraft => {
                 if !self.last_text.trim().is_empty() {
                     outs.push(PromptOut::DiscardDraft);
@@ -860,6 +864,7 @@ impl PromptView {
                         clipboard_set(&self.analysis.after);
                     }
                 }
+                Hit::Capture => outs.push(PromptOut::CaptureScreenshot),
                 Hit::Destination | Hit::Bar => outs.push(PromptOut::ChooseDestination(r.x, r.y + r.h)),
                 Hit::Status => self.go_first_decide(&mut outs),
                 Hit::AfterPin => self.toggle_after_pinned(&mut outs),
@@ -1056,6 +1061,7 @@ impl PromptView {
             Hit::Send if self.can_send => "Invia il testo «Dopo» al pane di destinazione",
             Hit::Send => "Nessuna destinazione",
             Hit::Copy => "Copia il testo «Dopo»",
+            Hit::Capture => "Cattura una regione dello schermo",
             Hit::Discard => "Svuota il «Prima» e cancella la bozza salvata",
             Hit::Destination => "Scegli la destinazione dell'invio",
             Hit::Status if self.analysis.decide_count() > 0 => "Porta alla prima cosa da decidere",
@@ -2168,6 +2174,14 @@ mod tests {
         assert_eq!(v.header_action(HeaderAction::DiscardDraft), Vec::<PromptOut>::new());
         assert_eq!(v.header_action(HeaderAction::InsertChecklist), Vec::<PromptOut>::new());
         assert_eq!(v.header_action(HeaderAction::Copy), Vec::<PromptOut>::new());
+    }
+
+    #[test]
+    fn capture_button_asks_for_a_screen_region() {
+        let mut v = PromptView::new();
+        assert_eq!(v.header_action(HeaderAction::Capture), vec![PromptOut::CaptureScreenshot]);
+        v.hits = vec![(Hit::Capture, Rect::new(0.0, 0.0, 20.0, 20.0))];
+        assert_eq!(v.click(5.0, 5.0), PromptClick::Handled(vec![PromptOut::CaptureScreenshot]));
     }
 
     #[test]

@@ -7,10 +7,10 @@
 use super::App;
 use super::prompt_refs_glue::relative;
 use crate::boundary::platform::window;
-use crate::boundary::ui::explorer::{FIXED_TRANSFORM, PromptAnalysis, PromptTransform};
+use crate::boundary::ui::explorer::{AttachRow, FIXED_TRANSFORM, PromptAnalysis, PromptTransform};
 use crate::control::input::Wake;
 use crate::entity::i18n::{fill, tr};
-use crate::entity::prompt::attachments::{Attachments, Candidate, Kind, Lines};
+use crate::entity::prompt::attachments::{Attachments, Candidate, Kind, Lines, Screenshot, ScreenshotError};
 use crate::entity::tokens::{TextKind, estimate};
 use crate::entity::prompt::pipeline;
 use crate::entity::prompt::secret::KnownSecrets;
@@ -104,9 +104,37 @@ impl PromptAttachState {
         }
     }
 
+    /// Mostra un errore nella finestra (al posto delle note precedenti).
+    pub(super) fn push_error(&mut self, message: String) {
+        self.dismiss_notes();
+        self.notes.push(message);
+    }
+
+    /// Aggiunge uno screenshot già salvato: lo stesso limite degli altri allegati. Il rifiuto
+    /// resta fra le note da mostrare.
+    pub(super) fn add_screenshot(&mut self, shot: Screenshot) -> Result<usize, ScreenshotError> {
+        self.dismiss_notes();
+        let added = self.list.add_screenshot(shot);
+        if let Err(err) = &added
+            && !matches!(err, ScreenshotError::TooManyAttachments)
+        {
+            // Per il limite `add_screenshot` ha già messo la sua nota.
+            self.notes.push(err.message());
+        }
+        added
+    }
+
     /// Righe dell'elenco e note da mostrare.
-    fn view(&self) -> (Vec<String>, Vec<String>) {
-        let rows = self.list.items().iter().map(|i| i.label()).collect();
+    fn view(&self) -> (Vec<AttachRow>, Vec<String>) {
+        let rows = self
+            .list
+            .items()
+            .iter()
+            .map(|i| AttachRow {
+                label: i.label(),
+                thumb: i.screenshot().map(|s| std::sync::Arc::clone(&s.thumb)),
+            })
+            .collect();
         let mut notes: Vec<String> = self.list.notes().iter().map(|n| n.message()).chain(self.notes.iter().cloned()).collect();
         if notes.len() > SHOWN_NOTES {
             let hidden = notes.len() - SHOWN_NOTES;
@@ -491,5 +519,44 @@ mod tests {
         let mut a = PromptAnalysis { after: "x".into(), ..PromptAnalysis::default() };
         append(&mut a, &Attachments::new(), &[], &[], &KnownSecrets::new(), 0);
         assert_eq!(a, PromptAnalysis { after: "x".into(), ..PromptAnalysis::default() });
+    }
+
+    #[test]
+    fn screenshot_reaches_the_after_with_its_path_and_has_a_thumbnail_row() {
+        let img = crate::entity::geom::Raster { w: 4, h: 2, pixels: vec![10; 4 * 2 * 4], scale: 1.0 };
+        let path = PathBuf::from(r"C:\Users\prova\AppData\Local\spritzer\captures\screenshot-77.png");
+        let shot = Screenshot::new(path.clone(), &img, 123).unwrap();
+        let mut state = PromptAttachState::default();
+        assert_eq!(state.add_screenshot(shot.clone()), Ok(0));
+        let (rows, notes) = state.view();
+        assert!(notes.is_empty());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].label, shot.reference());
+        assert!(rows[0].thumb.as_ref().is_some_and(|t| std::sync::Arc::ptr_eq(t, &shot.thumb)));
+        let mut a = PromptAnalysis { after: "Guarda.".into(), ..PromptAnalysis::default() };
+        append(&mut a, &state.list, &[], &[], &KnownSecrets::new(), 0);
+        assert!(a.after.contains(&format!("Screenshot: `{}`", path.display())), "{}", a.after);
+        // Toglierlo lo toglie anche dal «Dopo».
+        state.list.remove(0);
+        let mut b = PromptAnalysis { after: "Guarda.".into(), ..PromptAnalysis::default() };
+        append(&mut b, &state.list, &[], &[], &KnownSecrets::new(), 0);
+        assert_eq!(b.after, "Guarda.");
+    }
+
+    #[test]
+    fn screenshot_refusals_leave_a_note_without_adding_it() {
+        let img = crate::entity::geom::Raster { w: 9, h: 9, pixels: vec![0; 9 * 9 * 4], scale: 1.0 };
+        let shot = Screenshot::new(PathBuf::from("x.png"), &img, 10).unwrap();
+        let mut state = PromptAttachState::default();
+        state.list.set_limit(1);
+        state.list.add(Candidate::file("a.rs", "x"), false);
+        assert_eq!(state.add_screenshot(shot), Err(ScreenshotError::TooManyAttachments));
+        let (rows, notes) = state.view();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("massimo 1") || notes[0].contains("1"));
+        state.push_error("Cattura non riuscita: prova".into());
+        let (_, notes) = state.view();
+        assert_eq!(notes, vec!["Cattura non riuscita: prova"]);
     }
 }
