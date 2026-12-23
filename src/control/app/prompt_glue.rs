@@ -35,6 +35,7 @@ use super::prompt_terms_glue::PromptTermsState;
 use super::prompt_unsaved_glue::UnsavedState;
 use super::prompt_vars_glue::{self, PromptValues, PromptVarsState};
 use super::{App, MenuCtx};
+use crate::boundary::platform::{capture, window};
 use crate::boundary::system::{index, usage};
 use crate::boundary::ui::explorer::{
     clipboard_set, FIXED_TRANSFORM, HeaderAction, LintRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote, PromptOut,
@@ -44,6 +45,7 @@ use crate::boundary::ui::menu::{Menu, MenuItem};
 use crate::entity::console::{Console, ConsoleKind};
 use crate::entity::i18n::{fill, lang, tr};
 use crate::entity::layout::PaneId;
+use crate::entity::prompt::attachments::{self, Screenshot};
 use crate::entity::prompt::known::Known;
 use crate::entity::prompt::notes_checklist::{Note as ChecklistNote, NotesChecklist};
 use crate::entity::prompt::review::{self, Family};
@@ -249,9 +251,12 @@ impl App {
         if file.is_none()
             && self.prompt.file.is_none()
             && self.explorer.prompt_snapshot().is_some_and(|s| s.text.trim().is_empty())
-            && let Some(draft) = self.prompt_draft_restore()
+            && let Some((draft, templates)) = self.prompt_draft_restore()
         {
             self.explorer.set_prompt_text(c, &draft, false);
+            if let Some(templates) = templates {
+                self.explorer.set_prompt_templates(c, &templates);
+            }
         }
         // Punto di partenza della bozza: ciò che si aggiunge da qui in poi è una modifica.
         if let Some(snap) = self.explorer.prompt_snapshot() {
@@ -441,6 +446,11 @@ impl App {
         {
             item = item.shortcut(&key);
         }
+        if a == HeaderAction::Capture
+            && let Some(key) = self.keymap.shortcut(crate::entity::keymap::Action::PromptCapture)
+        {
+            item = item.shortcut(&key);
+        }
         if a == HeaderAction::SaveFile {
             item = item.shortcut("Ctrl+S");
         }
@@ -448,6 +458,7 @@ impl App {
             HeaderAction::PasteWithoutSend => self.prompt.destination.is_some() && !self.prompt.multi.selecting(),
             HeaderAction::CompareDestinations => self.prompt_compare_available(),
             HeaderAction::Copy => self.explorer.prompt_snapshot().is_some_and(|s| !s.after.is_empty()),
+            HeaderAction::Capture => true,
             HeaderAction::DiscardDraft => self.explorer.prompt_snapshot().is_some_and(|s| !s.text.trim().is_empty()),
             HeaderAction::SaveFile | HeaderAction::CloseFile => self.prompt.file.is_some(),
             HeaderAction::InsertChecklist => self.explorer.prompt_has_open_notes(),
@@ -510,6 +521,7 @@ impl App {
                         self.prompt_send(false);
                     }
                 }
+                PromptOut::CaptureScreenshot => self.prompt_capture_screenshot(),
                 PromptOut::ChooseDestination(x, y) => self.open_prompt_destination_menu(x, y),
                 PromptOut::UndoTransform(id) => {
                     apply_undo(&mut self.prompt.undone, id);
@@ -690,7 +702,8 @@ impl App {
         found.risk = self.prompt_risk_facts(clean);
         let impact_items = self.prompt_impact_notes(&root_str, clean, &material, &found);
         let session = self.prompt_session_context();
-        let lint_ctx = session.lint(lang(), self.prompt_lint_disabled());
+        let mut lint_ctx = session.lint(lang(), self.prompt_lint_disabled());
+        lint_ctx.template_used = snap.template_used;
         found.verify = self.prompt_verify_propose(clean, &material, &lint_ctx);
         let (mut analysis, mut actions) = analyze_prompt(
             clean,
@@ -1305,6 +1318,74 @@ impl App {
         Some(if after { SendCheck::ConfirmQueued } else { check })
     }
 
+    /// «Cattura» (#183): nasconde la finestra, fa scegliere una regione dello schermo con
+    /// `platform::capture`, salva il PNG in `%LOCALAPPDATA%\spritzer\captures\` e lo aggiunge
+    /// come allegato immagine nel «Prima» (il percorso finisce nel «Dopo»). `Esc` annulla senza
+    /// aggiungere nulla; gli errori di cattura, codifica o salvataggio compaiono fra le note.
+    pub(super) fn prompt_capture_screenshot(&mut self) {
+        if self.explorer.prompt_snapshot().is_none() {
+            return;
+        }
+        let max = self.config.effective_prompt_max_attachments();
+        self.prompt.attach.list.set_limit(max);
+        if let Err(err) = self.prompt.attach.list.can_add_screenshot() {
+            let msg = if matches!(err, attachments::ScreenshotError::TooManyAttachments) {
+                fill("massimo {} allegati: togli qualcosa prima di catturare", &[&max.to_string()])
+            } else {
+                err.message()
+            };
+            self.prompt.attach.push_error(msg);
+            self.prompt_attach_sync();
+            self.invalidate();
+            self.dock_invalidate();
+            return;
+        }
+        // La finestra con la tastiera (principale o staccata) si nasconde durante la cattura.
+        let target = window::event_window().unwrap_or(self.win);
+        target.set_visible(false);
+        let selected = capture::select_region();
+        target.set_visible(true);
+        target.bring_to_front();
+        target.take_focus();
+        target.invalidate();
+        match selected {
+            Ok(None) => {}
+            Ok(Some(image)) => {
+                let path = attachments::capture_path(&attachments::captures_dir(), attachments::now_ms());
+                let saved = capture::save_png(&path, &image).and_then(|bytes| {
+                    Screenshot::new(path.clone(), &image, bytes).map_err(|e| e.message())
+                });
+                match saved {
+                    Ok(shot) => {
+                        if let Err(err) = self.prompt.attach.add_screenshot(shot) {
+                            let _ = std::fs::remove_file(&path);
+                            let msg = if matches!(err, attachments::ScreenshotError::TooManyAttachments) {
+                                fill("massimo {} allegati: togli qualcosa prima di catturare", &[&max.to_string()])
+                            } else {
+                                err.message()
+                            };
+                            self.prompt.attach.push_error(msg);
+                        } else {
+                            self.prompt_analyze_now();
+                        }
+                    }
+                    Err(err) => {
+                        let _ = std::fs::remove_file(&path);
+                        let msg = fill("Cattura non riuscita: {}", &[&err]);
+                        self.prompt.attach.push_error(msg);
+                    }
+                }
+            }
+            Err(err) => {
+                let msg = fill("Cattura non riuscita: {}", &[&err]);
+                self.prompt.attach.push_error(msg);
+            }
+        }
+        self.prompt_attach_sync();
+        self.invalidate();
+        self.dock_invalidate();
+    }
+
     /// Incolla il «Dopo» nel pane di destinazione, con Invio se `enter`, dopo i controlli di
     /// #138. Con l'agente al lavoro l'invio mette il prompt nella coda del pane (#180); se la
     /// destinazione non può riceverlo il motivo va nella barra di stato.
@@ -1330,8 +1411,10 @@ impl App {
             if self.prompt.file.is_none() {
                 self.prompt_draft_sent(&before);
             }
-            // I template si azzerano con l'invio: il testo resta, le sezioni no.
-            self.explorer.prompt_clear_templates();
+            // Prompt nuovo: anche i template usati e le sezioni ripartono da zero (#222/#223).
+            if let Some(snap) = self.explorer.prompt_snapshot() {
+                self.explorer.clear_prompt_templates(snap.console);
+            }
             // Nuovo invio: cadono le note ignorate del prompt corrente, il ricordo del workspace resta.
             self.prompt.checklist.reset_for_new_send();
             self.prompt.applied.clear();

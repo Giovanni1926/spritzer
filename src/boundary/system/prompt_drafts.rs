@@ -7,7 +7,7 @@
 //! file scritto per un altro workspace); un testo oltre 200 KB si rifiuta senza toccare la bozza
 //! precedente. Modello e limiti in `src/entity/prompt/draft.rs`.
 
-use crate::entity::prompt::draft::{Destination, DraftError, Drafts, VERSION, workspace_key};
+use crate::entity::prompt::draft::{Destination, DraftError, DraftTemplates, Drafts, VERSION, workspace_key};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io;
@@ -119,6 +119,7 @@ pub fn save_to(p: &Path, workspace_root: &str, drafts: &Drafts) -> io::Result<()
         v: VERSION,
         workspace: workspace_key(workspace_root),
         drafts: drafts.drafts.clone(),
+        templates: drafts.templates.clone(),
     };
     let text = serde_json::to_vec_pretty(&stored).map_err(io::Error::other)?;
     let tmp = tmp_path(p);
@@ -148,14 +149,39 @@ pub fn load_draft(workspace_root: &str, destination: Destination) -> Option<Stri
     Store::system().and_then(|s| s.load_draft(workspace_root, destination))
 }
 
-/// Salva la bozza della destinazione (testo vuoto la cancella); `true` se è cambiato qualcosa.
-/// Oltre 200 KB restituisce [`Error::TooLarge`] senza toccare il file.
+/// Testo e template della bozza della destinazione `destination` nel workspace, se c'è.
+pub fn load_draft_with_templates(
+    workspace_root: &str,
+    destination: Destination,
+) -> Option<(String, Option<DraftTemplates>)> {
+    Store::system().and_then(|s| s.load_draft_with_templates(workspace_root, destination))
+}
+
+/// Salva la bozza della destinazione (testo vuoto la cancella, con i suoi template); `true` se è
+/// cambiato qualcosa. I template già salvati restano. Oltre 200 KB restituisce
+/// [`Error::TooLarge`] senza toccare il file.
 pub fn save_draft(
     workspace_root: &str,
     destination: Destination,
     text: &str,
 ) -> Result<bool, Error> {
     Store::system().ok_or(Error::NoDataDir)?.save_draft(workspace_root, destination, text)
+}
+
+/// Salva testo e template della bozza della destinazione (`#224`); testo vuoto la cancella.
+/// Oltre 200 KB restituisce [`Error::TooLarge`] senza toccare il file.
+pub fn save_draft_with_templates(
+    workspace_root: &str,
+    destination: Destination,
+    text: &str,
+    templates: &DraftTemplates,
+) -> Result<bool, Error> {
+    Store::system().ok_or(Error::NoDataDir)?.save_draft_with_templates(
+        workspace_root,
+        destination,
+        text,
+        templates,
+    )
 }
 
 /// Cancella la bozza della destinazione (dopo un invio riuscito o «Scarta bozza»); `true` se
@@ -203,6 +229,16 @@ impl Store {
         self.load(workspace_root).get(destination).map(str::to_string)
     }
 
+    pub fn load_draft_with_templates(
+        &self,
+        workspace_root: &str,
+        destination: Destination,
+    ) -> Option<(String, Option<DraftTemplates>)> {
+        let drafts = self.load(workspace_root);
+        let text = drafts.get(destination)?.to_string();
+        Some((text, drafts.templates(destination).cloned()))
+    }
+
     pub fn save_draft(
         &self,
         workspace_root: &str,
@@ -212,6 +248,23 @@ impl Store {
         let p = self.path(workspace_root);
         let mut drafts = load_from(&p, workspace_root);
         let changed = drafts.set(destination, text)?;
+        if !changed {
+            return Ok(false);
+        }
+        save_to(&p, workspace_root, &drafts)?;
+        Ok(true)
+    }
+
+    pub fn save_draft_with_templates(
+        &self,
+        workspace_root: &str,
+        destination: Destination,
+        text: &str,
+        templates: &DraftTemplates,
+    ) -> Result<bool, Error> {
+        let p = self.path(workspace_root);
+        let mut drafts = load_from(&p, workspace_root);
+        let changed = drafts.set_with_templates(destination, text, templates)?;
         if !changed {
             return Ok(false);
         }
@@ -318,6 +371,74 @@ mod tests {
         assert!(!s.delete_workspace(r"C:\Uno").unwrap());
         assert!(s.load(r"C:\Uno").is_empty());
         assert_eq!(s.load_draft(r"D:\Due", 1).as_deref(), Some("b"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn templates_roundtrip_on_disk_with_two_templates_and_unknown_id() {
+        let dir = temp_dir("prompt-drafts-templates");
+        let two = DraftTemplates::new(vec!["bug".into(), "feature".into()], true);
+        {
+            let s = Store::new(&dir);
+            assert!(s.save_draft_with_templates(r"C:\Proj", 3, "Richiesta", &two).unwrap());
+            assert!(!s.save_draft_with_templates(r"C:\Proj", 3, "Richiesta", &two).unwrap());
+            assert!(!tmp_path(&s.path(r"C:\Proj")).exists());
+            // Un id sconosciuto resta nel file e viene ignorato dal ripristino dello stato.
+            let unknown = DraftTemplates::new(
+                vec!["sconosciuto".into(), "bug".into(), "bug".into(), "feature".into()],
+                false,
+            );
+            assert!(s.save_draft_with_templates(r"C:\Proj", 4, "Altra", &unknown).unwrap());
+        }
+        // Nuovo Store come dopo un riavvio: si rilegge tutto da disco.
+        let s = Store::new(&dir);
+        let (text, templates) = s.load_draft_with_templates(r"C:\Proj", 3).unwrap();
+        assert_eq!(text, "Richiesta");
+        assert_eq!(templates, Some(two.clone()));
+        let (text, templates) = s.load_draft_with_templates(r"C:\Proj", 4).unwrap();
+        assert_eq!(text, "Altra");
+        let templates = templates.unwrap();
+        assert_eq!(templates.used, vec!["sconosciuto", "bug", "bug", "feature"]);
+        assert!(!templates.open);
+        // Un file di oggi (senza il campo templates) si legge senza errori.
+        let p = s.path(r"C:\Proj");
+        let old = serde_json::json!({
+            "v": 1,
+            "workspace": r"c:\proj",
+            "drafts": {"3": "formato di oggi"},
+        });
+        fs::write(&p, serde_json::to_vec(&old).unwrap()).unwrap();
+        let loaded = s.load(r"C:\Proj");
+        assert_eq!(loaded.get(3), Some("formato di oggi"));
+        assert_eq!(loaded.templates(3), None);
+        assert_eq!(s.load_draft_with_templates(r"C:\Proj", 3), Some(("formato di oggi".into(), None)));
+
+        // Salvare solo il testo non cancella i template già presenti.
+        let s = Store::new(&dir);
+        assert!(s.save_draft_with_templates(r"C:\Proj", 5, "testo", &two).unwrap());
+        assert!(s.save_draft(r"C:\Proj", 5, "testo aggiornato").unwrap());
+        assert_eq!(s.load_draft_with_templates(r"C:\Proj", 5), Some(("testo aggiornato".into(), Some(two.clone()))));
+
+        // Dopo l'invio (o «Scarta bozza») la bozza sparisce con i suoi template.
+        assert!(s.delete_draft(r"C:\Proj", 5).unwrap());
+        assert_eq!(s.load_draft_with_templates(r"C:\Proj", 5), None);
+        assert!(s.delete_workspace(r"C:\Proj").unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn templates_move_with_the_destination() {
+        let dir = temp_dir("prompt-drafts-move");
+        let s = Store::new(&dir);
+        let two = DraftTemplates::new(vec!["feature".into(), "bug".into()], true);
+        assert!(s.save_draft_with_templates(r"C:\Proj", 1, "stesso testo", &two).unwrap());
+        // Cambio di destinazione: la bozza nuova porta testo e template, la vecchia sparisce.
+        assert!(s.save_draft_with_templates(r"C:\Proj", 2, "stesso testo", &two).unwrap());
+        assert!(s.delete_draft(r"C:\Proj", 1).unwrap());
+        assert_eq!(s.load_draft_with_templates(r"C:\Proj", 1), None);
+        let (text, templates) = s.load_draft_with_templates(r"C:\Proj", 2).unwrap();
+        assert_eq!(text, "stesso testo");
+        assert_eq!(templates, Some(two));
         let _ = fs::remove_dir_all(&dir);
     }
 

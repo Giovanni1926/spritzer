@@ -501,6 +501,7 @@ impl App {
             | A::PromptSend
             | A::PromptPasteAndSend
             | A::PromptCopy
+            | A::PromptCapture
             | A::PromptUndo
             | A::PromptPrevNote
             | A::PromptNextNote
@@ -693,6 +694,7 @@ impl App {
             | Action::PromptSend
             | Action::PromptPasteAndSend
             | Action::PromptCopy
+            | Action::PromptCapture
             | Action::PromptUndo
             | Action::PromptPrevNote
             | Action::PromptNextNote

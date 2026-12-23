@@ -1468,7 +1468,6 @@ impl Editor {
     /// Tasto premuto (codice virtuale) con l'editor attivo.
     pub fn key(&mut self, vk: u16, ctrl: bool, shift: bool, alt: bool) -> KeyOut {
         self.note = None;
-        let version_before = self.buf.version;
         // Opzioni della ricerca con la barra in scrittura: Alt+C maiuscole, Alt+W parola, Alt+R regex.
         if alt && !ctrl && self.find.as_ref().is_some_and(|f| f.active) {
             let bit = match vk {
@@ -1743,12 +1742,6 @@ impl Editor {
         }
         if let Some(before) = history {
             self.prompt_history_changed(&before);
-        }
-        // Testo svuotato nel «Prima»: i template aperti si azzerano (#222).
-        if self.prompt.is_some() && self.buf.version != version_before && self.buf.text().is_empty()
-            && let Some(p) = self.prompt.as_deref_mut()
-        {
-            p.clear_templates();
         }
         KeyOut::Done
     }
@@ -2408,8 +2401,8 @@ impl Editor {
                 }
             }
         }
-        // Testi grigi in linea del «Prima» (domande, invito ai template): fuori dal buffer, così
-        // non si selezionano né si copiano; seguono lo scorrimento e vanno a capo (#222).
+        // Testi grigi in linea del «Prima» (segnaposto, domande dei template): fuori dal buffer,
+        // così non si selezionano né si copiano; seguono lo scorrimento e vanno a capo (#222).
         self.draw_prompt_ghosts(d, area, t, x_text, tx0, ty, lh, ch, pt, cw, first, last);
         // Cursore.
         let (cur_row, cur_col) = self.cursor_cells();

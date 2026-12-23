@@ -678,6 +678,32 @@ mod tests {
     }
 
     #[test]
+    fn templates_off_leaves_session_terms_and_hides_template_list() {
+        use crate::entity::config::Config;
+        use crate::entity::workspace_settings::{PromptWindowSettings, WorkspaceSettings};
+
+        let mut config = Config::default();
+        assert!(config.set_prompt_templates(false));
+        let snapshot = PromptWindowSettings::from_parts(&config, &WorkspaceSettings::default());
+
+        // Parola che sarebbe un template: nessuna lista.
+        let mut only_template = prompt_at_end("bug");
+        assert!(only_template.prompt.as_deref_mut().unwrap().settings.sync(snapshot.clone()));
+        assert!(Popup::prompt(&only_template).is_none());
+
+        // I termini della sessione restano, senza i template davanti.
+        let mut e = prompt_at_end("doc");
+        e.prompt.as_deref_mut().unwrap().set_terms(vec![
+            ("doccia".to_string(), "src/doccia.rs".to_string()),
+            ("documento di prova".to_string(), "src/doc.rs".to_string()),
+        ]);
+        assert!(e.prompt.as_deref_mut().unwrap().settings.sync(snapshot));
+        let p = Popup::prompt(&e).expect("termini della sessione");
+        assert!(p.items.iter().all(|x| matches!(x, Entry::Sql(c) if c.kind == CandKind::Term)));
+        assert_eq!(p.items.len(), 2);
+    }
+
+    #[test]
     fn templates_come_before_terms_and_arrows_move_selection() {
         let mut e = prompt_at_end("doc");
         e.prompt.as_deref_mut().unwrap().set_terms(vec![

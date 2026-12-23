@@ -245,6 +245,9 @@ pub struct Context<'a> {
     pub lang: Lang,
     /// Identificatori delle regole spente nel workspace (`RuleId::id`).
     pub disabled: Vec<String>,
+    /// Il prompt ha usato un template del Prompt Cleaner: niente note sulle caselle mancanti
+    /// né sulla verifica assente (#223).
+    pub template_used: bool,
 }
 
 impl<'a> Default for Context<'a> {
@@ -257,6 +260,7 @@ impl<'a> Default for Context<'a> {
             last_reply: None,
             lang: Lang::It,
             disabled: Vec::new(),
+            template_used: false,
         }
     }
 }

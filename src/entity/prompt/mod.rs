@@ -1,7 +1,9 @@
-//! Dominio della finestra del prompt: analisi dei file di istruzioni e dei testi del prompt.
+//! Dominio della finestra del prompt: analisi dei file di istruzioni, dei testi del prompt e
+//! allegati (riferimenti dal workspace e screenshot di una regione dello schermo).
 //!
 //! Qui solo il dominio puro (niente file system, niente thread): le funzioni ricevono il testo e
-//! i fatti del workspace attraverso un'interfaccia fornita dal chiamante.
+//! i fatti del workspace attraverso un'interfaccia fornita dal chiamante. La cattura interattiva
+//! e la scrittura su disco degli screenshot stanno in `boundary::platform::capture`.
 
 pub mod attachments;
 pub mod budget;
@@ -55,6 +57,10 @@ pub mod words_en;
 pub mod words_it;
 pub mod words_tech;
 
+pub use attachments::{
+    Crop, Screenshot, ScreenshotError, capture_path, captures_dir, check_raster, crop, drag_crop,
+    encode_png, ensure_can_add, screenshot_reference, screenshot_thumbnail, thumbnail, thumbnail_size,
+};
 pub use estimate::{
     estimate, estimate_quota, premium_cost, provider_tokens_cost, quota_cost, usd_cost, Agent,
     ApiRates, Cost, Currency, PromptLoad, QuotaHistory, QuotaRatio, QuotaSample, Tariff,

@@ -254,6 +254,8 @@ pub enum PromptOut {
     Send,
     /// «Incolla senza inviare»: incolla il «Dopo» senza premere Invio.
     PasteWithoutSend,
+    /// «Cattura»: fa scegliere una regione dello schermo e la allega come screenshot (#183).
+    CaptureScreenshot,
     /// Apre il menu della destinazione, ancorato in (x, y) DIP.
     ChooseDestination(f32, f32),
     /// «Annulla» sulla trasformazione `id`: rianalizzare senza di essa.
@@ -357,6 +359,7 @@ pub enum PromptClick {
 enum Hit {
     Send,
     Copy,
+    Capture,
     Discard,
     SaveFile,
     CloseFile,
@@ -548,9 +551,14 @@ impl PromptView {
         self.completion_open = open;
     }
 
-    /// Azzera template aperti e sezioni del «Prima» (invio, «Scarta bozza», testo svuotato).
-    pub(super) fn clear_templates(&mut self) {
-        self.templates.clear();
+    /// Template del Prompt Cleaner usati nel «Prima», per la bozza (#224).
+    pub fn template_draft(&self) -> crate::entity::prompt::draft::DraftTemplates {
+        self.templates.draft()
+    }
+
+    /// Ripristina i template dalla bozza letta da disco (#224).
+    pub fn restore_templates(&mut self, templates: &crate::entity::prompt::draft::DraftTemplates) {
+        self.templates.restore(&templates.used, templates.open);
         self.sections.clear();
     }
 
@@ -570,34 +578,45 @@ impl PromptView {
         self.note_words.clear();
         self.note_cursor = None;
         self.card.leave();
-        self.templates.clear();
-        self.sections.clear();
+        self.clear_templates();
         self.sync_text(text);
     }
 
-    /// Allinea gli intervalli incollati al testo corrente (modifiche, annulla/ripeti).
+    /// Allinea gli intervalli incollati al testo corrente (modifiche, annulla/ripeti). Se il
+    /// testo viene svuotato, il prompt è nuovo e lo stato dei template si azzera.
     pub fn sync_text(&mut self, text: &str) {
+        self.sync_text_inner(text, true);
+    }
+
+    fn sync_text_inner(&mut self, text: &str, clear_templates_if_emptied: bool) {
         if self.last_text != text {
             self.pasted = adjust_pasted(&self.pasted, &self.last_text, text);
-            self.last_text = text.to_string();
-            self.card.close();
-            // Testo svuotato: i template aperti si azzerano (tranne quando è l'apertura di un
-            // template ad aver tolto il nome digitato, gestita da `sync_after_template_open`).
-            if text.is_empty() {
+            // Testo svuotato a mano: il prompt è nuovo, template aperti/usati e sezioni cadono.
+            // L'apertura di un template che toglie il nome usa `sync_after_template_open`.
+            if clear_templates_if_emptied && !self.last_text.is_empty() && text.is_empty() {
                 self.templates.clear();
                 self.sections.clear();
             }
-        }
-    }
-
-    /// Dopo l'apertura di un template il testo può diventare vuoto (c'era solo il nome digitato):
-    /// si allineano testo e incollati senza azzerare i template appena aperti.
-    pub(super) fn sync_after_template_open(&mut self, text: &str) {
-        if self.last_text != text {
-            self.pasted = adjust_pasted(&self.pasted, &self.last_text, text);
             self.last_text = text.to_string();
             self.card.close();
         }
+    }
+
+    /// Allinea il testo appena prodotto dall'apertura di un template senza interpretarlo come
+    /// testo svuotato a mano (aprire `bug` da solo nel «Prima» lascia il testo vuoto).
+    pub(super) fn sync_after_template_open(&mut self, text: &str) {
+        self.sync_text_inner(text, false);
+    }
+
+    /// Il prompt corrente ha usato un template (aperto o chiuso con `Esc`).
+    pub fn has_used_template(&self) -> bool {
+        self.templates.is_used()
+    }
+
+    /// Azzera template aperti/usati e sezioni del «Prima» (invio, «Scarta bozza», testo svuotato).
+    pub fn clear_templates(&mut self) {
+        self.templates.clear();
+        self.sections.clear();
     }
 
     /// Registra un incollato `range` (in byte) sul testo corrente.
@@ -842,6 +861,7 @@ impl PromptView {
                     clipboard_set(&self.analysis.after);
                 }
             }
+            HeaderAction::Capture => outs.push(PromptOut::CaptureScreenshot),
             HeaderAction::DiscardDraft => {
                 if !self.last_text.trim().is_empty() {
                     outs.push(PromptOut::DiscardDraft);
@@ -904,6 +924,7 @@ impl PromptView {
                         clipboard_set(&self.analysis.after);
                     }
                 }
+                Hit::Capture => outs.push(PromptOut::CaptureScreenshot),
                 Hit::Destination | Hit::Bar => outs.push(PromptOut::ChooseDestination(r.x, r.y + r.h)),
                 Hit::Status => self.go_first_decide(&mut outs),
                 Hit::AfterPin => self.toggle_after_pinned(&mut outs),
@@ -1107,6 +1128,7 @@ impl PromptView {
             Hit::Send if self.can_send => "Invia il testo «Dopo» al pane di destinazione",
             Hit::Send => "Nessuna destinazione",
             Hit::Copy => "Copia il testo «Dopo»",
+            Hit::Capture => "Cattura una regione dello schermo",
             Hit::Discard => "Svuota il «Prima» e cancella la bozza salvata",
             Hit::Destination => "Scegli la destinazione dell'invio",
             Hit::Status if self.analysis.decide_count() > 0 => "Porta alla prima cosa da decidere",
@@ -2227,6 +2249,14 @@ mod tests {
         assert_eq!(v.header_action(HeaderAction::DiscardDraft), Vec::<PromptOut>::new());
         assert_eq!(v.header_action(HeaderAction::InsertChecklist), Vec::<PromptOut>::new());
         assert_eq!(v.header_action(HeaderAction::Copy), Vec::<PromptOut>::new());
+    }
+
+    #[test]
+    fn capture_button_asks_for_a_screen_region() {
+        let mut v = PromptView::new();
+        assert_eq!(v.header_action(HeaderAction::Capture), vec![PromptOut::CaptureScreenshot]);
+        v.hits = vec![(Hit::Capture, Rect::new(0.0, 0.0, 20.0, 20.0))];
+        assert_eq!(v.click(5.0, 5.0), PromptClick::Handled(vec![PromptOut::CaptureScreenshot]));
     }
 
     #[test]

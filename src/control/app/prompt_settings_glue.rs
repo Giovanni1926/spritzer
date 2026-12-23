@@ -54,6 +54,7 @@ pub(super) fn apply_prompt_setting(
             Err(_) => (false, false),
         },
         PromptSetting::SpellCheck => (config.set_prompt_spell_check(value == "1"), false),
+        PromptSetting::Templates => (config.set_prompt_templates(value == "1"), false),
         PromptSetting::LintRule(rule) => {
             (false, workspace.set_prompt_lint_rule_disabled(rule.id(), value != "1"))
         }
@@ -166,6 +167,9 @@ mod tests {
         assert_eq!(c.max_parallel_agents, 4);
         assert_eq!(set(&mut c, &mut w, PromptSetting::SpellCheck, "0"), (true, false));
         assert!(!c.prompt_spell_check && !c.spell_check);
+        assert_eq!(set(&mut c, &mut w, PromptSetting::Templates, "0"), (true, false));
+        assert!(!c.prompt_templates);
+        assert_eq!(set(&mut c, &mut w, PromptSetting::Templates, "0"), (false, false));
         assert_eq!(set(&mut c, &mut w, PromptSetting::MaxAttachments, "999"), (true, false));
         assert_eq!(c.effective_prompt_max_attachments(), 50);
 
@@ -189,6 +193,7 @@ mod tests {
             "prompt_max_attachments = 50",
             "max_parallel_agents = 4",
             "prompt_spell_check = false",
+            "prompt_templates = false",
             "spell_check = false",
         ] {
             assert!(toml.contains(key), "manca {key} in {toml}");
@@ -220,6 +225,7 @@ mod tests {
         assert!(cc && wc);
         assert_eq!(c.prompt_new_session_tokens, config.prompt_new_session_tokens);
         assert!(c.prompt_cache_timer && c.paste_proposal && c.prompt_spell_check && c.spell_check);
+        assert!(c.prompt_templates);
         assert_eq!(c.paste_proposal_lines, config.paste_proposal_lines);
         assert_eq!(c.prompt_reduce_min_tokens, config.prompt_reduce_min_tokens);
         assert_eq!(c.prompt_max_attachments, config.prompt_max_attachments);

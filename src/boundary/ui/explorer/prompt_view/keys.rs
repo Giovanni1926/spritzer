@@ -3,7 +3,7 @@
 //! aperta, gruppo riaperto) e il pulsante sotto il mouse per i suggerimenti con la scorciatoia.
 //! I tasti li smista il control (`src/control/app/prompt_keys_glue.rs`).
 
-use super::review_panel::{next_note_after, review_order};
+use super::review_panel::review_order;
 use super::{Hit, PromptAnalysis, PromptNote, PromptTransform, PromptView, byte_line_col, line_starts};
 use crate::boundary::ui::explorer::Explorer;
 use crate::boundary::ui::explorer::editor::Editor;
@@ -80,13 +80,7 @@ impl PromptView {
         let old_cursor = self.note_cursor;
         let pending = self.review.take_pending_after();
         if let Some(anchor) = pending {
-            match next_note_after(new, &anchor) {
-                Some(i) => {
-                    self.set_review_open_from(Some(i), new);
-                    self.review.request_reveal(i);
-                }
-                None => self.set_review_open_from(None, new),
-            }
+            self.advance_review_after(&anchor, new);
             return;
         }
         let mapped_cursor = old_cursor.and_then(|i| map.get(i).copied().flatten());
@@ -128,6 +122,7 @@ impl PromptView {
         match self.hits.iter().rev().find(|(_, r)| r.contains(x, y)) {
             Some((Hit::Send, _)) => Some(Action::PromptSend),
             Some((Hit::Copy, _)) => Some(Action::PromptCopy),
+            Some((Hit::Capture, _)) => Some(Action::PromptCapture),
             Some((Hit::Transform(_), _)) => Some(Action::PromptUndo),
             Some(_) => None,
             None => self.note_tips.iter().any(|(_, r)| r.contains(x, y)).then_some(Action::PromptNextNote),
@@ -177,15 +172,6 @@ impl Explorer {
         self.with_console_mut(c, |e| e.prompt.as_deref().map(|p| p.analysis.transforms.clone()))
             .flatten()
             .unwrap_or_default()
-    }
-
-    /// Azzera i template aperti e usati del prompt (dopo un invio riuscito).
-    pub fn prompt_clear_templates(&mut self) {
-        self.each_prompt_editor_mut(|e| {
-            if let Some(p) = e.prompt.as_deref_mut() {
-                p.clear_templates();
-            }
-        });
     }
 
     /// Passa alla nota successiva o precedente nell'ordine del pannello: il cursore del «Prima»
@@ -357,10 +343,15 @@ mod tests {
     #[test]
     fn buttons_and_note_rows_name_their_action() {
         let mut p = PromptView::new();
-        p.hits = vec![(Hit::Send, Rect::new(0.0, 0.0, 10.0, 10.0)), (Hit::Copy, Rect::new(20.0, 0.0, 10.0, 10.0))];
+        p.hits = vec![
+            (Hit::Send, Rect::new(0.0, 0.0, 10.0, 10.0)),
+            (Hit::Copy, Rect::new(20.0, 0.0, 10.0, 10.0)),
+            (Hit::Capture, Rect::new(40.0, 0.0, 10.0, 10.0)),
+        ];
         p.note_tips = vec![(0, Rect::new(0.0, 40.0, 100.0, 10.0))];
         assert_eq!(p.hit_action(5.0, 5.0), Some(Action::PromptSend));
         assert_eq!(p.hit_action(25.0, 5.0), Some(Action::PromptCopy));
+        assert_eq!(p.hit_action(45.0, 5.0), Some(Action::PromptCapture));
         assert_eq!(p.hit_action(50.0, 45.0), Some(Action::PromptNextNote));
         assert_eq!(p.hit_action(50.0, 90.0), None);
     }

@@ -198,6 +198,7 @@ pub(super) fn refine(
         || is_rule_disabled(ctx)
         || is_simple_question(&written)
         || verify::has_verification(&written)
+        || ctx.template_used
     {
         remove_verify_notes(notes, actions, rules);
         return;
@@ -575,6 +576,30 @@ mod tests {
     }
 
     #[test]
+    fn template_used_hides_verification_note_but_keeps_declared_command() {
+        let text = "correggi split, non gestisce i blocchi PL/SQL";
+        let facts = OwnedProjectFacts { cargo_toml: true, ..Default::default() };
+        let panes = [pane(1, "C:\\proj", vec![cmd("cargo test sql::", Some(101))], 1)];
+
+        // Template usato (aperto o chiuso): niente nota «Manca la verifica» né regola.
+        let used_ctx = lint::Context { template_used: true, ..lint::Context::new() };
+        let (used, _) = run_full(text, "C:\\proj", &panes, &facts, &used_ctx);
+        assert!(!used.notes.iter().any(|n| n.title == "Manca la verifica" || n.title == "Verifica assente"));
+        assert!(!used.rules.iter().any(|r| r.rule == RuleId::VerificaAssente));
+
+        // Senza template resta il comportamento di oggi.
+        let (plain, _) = run_full(text, "C:\\proj", &panes, &facts, &lint::Context::new());
+        assert!(plain.notes.iter().any(|n| n.title == "Manca la verifica"));
+        assert!(plain.rules.iter().any(|r| r.rule == RuleId::VerificaAssente));
+
+        // La verifica scritta nella sezione vale per l'hook come oggi.
+        let sectioned = "correggi split\n\nVerifica: cargo test";
+        let (with_section, _) = run_full(sectioned, "C:\\proj", &panes, &facts, &used_ctx);
+        assert!(!with_section.notes.iter().any(|n| n.title == "Manca la verifica"));
+        assert_eq!(declared_verification(sectioned, &[]).as_deref(), Some("cargo test"));
+    }
+
+    #[test]
     fn avoids_duplicate_with_task_verification_note_and_reads_project_files() {
         let dir = std::env::temp_dir().join(format!("spritzer-verify-glue-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -598,7 +623,7 @@ mod tests {
         assert!(a.rules.iter().any(|r| r.rule == RuleId::VerificaAssente));
         let task_out = prompt_task_glue::analyze(text, Some("feature/150"), &ctx);
         assert!(task_out.notes.iter().any(|n| n.message == "Manca: verifica."));
-        let filtered = prompt_task_glue::filter_notes(&task_out.analysis, Lang::It, &ctx.disabled, true);
+        let filtered = prompt_task_glue::filter_notes(&task_out.analysis, Lang::It, &ctx.disabled, true, false);
         assert!(!filtered.iter().any(|n| n.message == "Manca: verifica."));
     }
 }

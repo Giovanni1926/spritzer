@@ -212,6 +212,8 @@ pub struct PromptWindowSettings {
     pub max_parallel_agents: usize,
     /// Controllo ortografico attivo nel campo «Prima» (`prompt_spell_check` e `spell_check`).
     pub spell_check: bool,
+    /// Template del Prompt Cleaner attivi nel campo «Prima» (`prompt_templates`).
+    pub templates: bool,
     /// Regole del lint del prompt spente in questo workspace.
     pub lint_disabled: BTreeSet<String>,
     /// Limite di costo per prompt in questo workspace (`None` = nessun limite).
@@ -235,6 +237,7 @@ impl PromptWindowSettings {
             max_attachments: config.effective_prompt_max_attachments(),
             max_parallel_agents: config.parallel_agent_limit(),
             spell_check: config.prompt_spell_check && config.spell_check,
+            templates: config.prompt_templates,
             lint_disabled: workspace.prompt_lint_disabled.clone(),
             max_cost_prompt: workspace.budget.prompt_limit(),
             max_cost_session: workspace.budget.session_limit(),

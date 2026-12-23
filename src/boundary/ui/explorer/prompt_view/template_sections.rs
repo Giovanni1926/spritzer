@@ -95,6 +95,7 @@ pub(super) fn inline_ghosts(text: &str, view: &PromptView, lang: Lang) -> Vec<(u
     let open = view.templates.open();
     let request = templates::request_present(text);
     let templates_on = !view.file.as_ref().is_some_and(|f| f.instructions);
+    let placeholders_on = view.settings.templates_enabled();
     let mut out = Vec::new();
     for (i, line) in text.split('\n').enumerate() {
         if let Some(section) = templates_on.then(|| templates::empty_section_line(line)).flatten() {
@@ -103,10 +104,10 @@ pub(super) fn inline_ghosts(text: &str, view: &PromptView, lang: Lang) -> Vec<(u
             out.push((i, suffix));
         } else if i == 0 && line.is_empty() {
             if open.is_empty() {
-                if text.is_empty() {
+                if text.is_empty() && placeholders_on {
                     out.push((0, t(lang, PLACEHOLDER).to_string()));
                 }
-            } else if !request {
+            } else if !request && placeholders_on {
                 let q = templates::request_question(open, lang).unwrap_or("");
                 out.push((0, fill_lang(lang, "Richiesta · {}", &[q])));
             }
@@ -218,7 +219,11 @@ pub(super) fn layout_footer(
     ui_measure: &dyn Fn(&str) -> f32,
 ) -> FooterLayout {
     let open = view.templates.open();
-    if open.is_empty() || view.completion_open || view.file.as_ref().is_some_and(|f| f.instructions) {
+    if open.is_empty()
+        || view.completion_open
+        || !view.settings.templates_enabled()
+        || view.file.as_ref().is_some_and(|f| f.instructions)
+    {
         return FooterLayout::default();
     }
     let missing = templates::missing_sections(open, text);
@@ -388,7 +393,7 @@ pub(in crate::boundary::ui::explorer) fn prompt_key(e: &mut Editor, vk: u16, ctr
         return true;
     }
     let open: Vec<&'static Template> = pv.templates.open().to_vec();
-    if open.is_empty() {
+    if open.is_empty() || !pv.settings.templates_enabled() {
         return false;
     }
     let missing = pv.templates.missing_sections(&text);
@@ -771,6 +776,28 @@ mod tests {
         let selected_bg = tones(&THEMES[0]).hover_pane;
         let c = style::hint_color(THEMES[0].fg, THEMES[0].muted, selected_bg);
         assert!(crate::entity::theme::contrast(c, selected_bg) >= style::MIN_HINT_CONTRAST);
+    }
+
+    #[test]
+    fn templates_off_hides_placeholder_but_keeps_section_questions() {
+        use crate::entity::config::Config;
+        use crate::entity::workspace_settings::{PromptWindowSettings, WorkspaceSettings};
+
+        let mut config = Config::default();
+        assert!(config.set_prompt_templates(false));
+        let snapshot = PromptWindowSettings::from_parts(&config, &WorkspaceSettings::default());
+        let mut e = editor("");
+        assert!(e.prompt.as_deref_mut().unwrap().settings.sync(snapshot));
+        let view = e.prompt.as_ref().unwrap();
+        assert!(inline_ghosts("", view, Lang::It).is_empty(), "niente segnaposto a template spenti");
+
+        let mut e = editor("Richiesta\n\nVerifica: ");
+        open(&mut e, "bug");
+        e.prompt.as_deref_mut().unwrap().clear_templates();
+        let view = e.prompt.as_ref().unwrap();
+        let ghosts = inline_ghosts("Richiesta\n\nVerifica: ", view, Lang::It);
+        assert_eq!(ghosts.len(), 1, "la domanda della sezione resta");
+        assert!(ghosts[0].1.contains("come ti accorgi"));
     }
 
     #[test]

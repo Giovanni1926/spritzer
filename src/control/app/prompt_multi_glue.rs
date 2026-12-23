@@ -240,12 +240,12 @@ impl App {
         self.prompt.destination = previous.or(report.first_sent()).filter(|id| self.panes.contains_key(id));
         let sent = report.sent().len();
         if sent > 0 {
-            // I template si azzerano con l'invio: il testo resta, le sezioni no.
-            self.explorer.prompt_clear_templates();
             // Con un file collegato le modifiche non salvate restano da recuperare.
             if self.prompt.file.is_none() {
                 self.prompt_draft_sent(&snap.text);
             }
+            // Prompt nuovo: anche i template usati e le sezioni ripartono da zero (#222/#223).
+            self.explorer.clear_prompt_templates(snap.console);
             // Gli agenti stanno per cambiare i file: al prossimo prompt le righe si ricercano.
             self.prompt.refs.forget_results();
             // Nuovo invio: cadono le spunte del prompt corrente, il ricordo del workspace resta.

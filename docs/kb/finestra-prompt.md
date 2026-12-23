@@ -49,7 +49,9 @@
   decidere» ha fondo tenue al 17% e riga piena (`warn`, `err` per il rischio), «Consigli» puntini
   blu, «Ortografia» onda (`err`), i riferimenti già risolti puntini tenui, le variabili una
   pillola `accentSoft` e la nota aperta un contorno `accent`; le note ignorate e le informazioni
-  non hanno segno. I fondi stanno sotto il testo, che resta
+  non hanno segno. I consigli di stile (verbi vaghi, requisiti attenuati, enfasi, negazioni,
+  formule a vuoto, richieste sparse) non hanno né puntini né simbolo nel margine finché la nota
+  non si apre: aperta, la parola ha il contorno come ogni altra nota aperta. I fondi stanno sotto il testo, che resta
   sempre leggibile; righe, puntini, onde e contorni stanno sopra. I colori si correggono verso il testo perché il segno resti leggibile su ogni
   tema e il fondo si attenua finché il testo resta leggibile. Nel margine sinistro compare un solo
   simbolo per riga, quello della nota più importante fra «Da decidere» e «Consigli» (avviso o
@@ -58,15 +60,18 @@
   nota, una didascalia che la riporta.
   La scheda «Revisione» mostra in cima una frase di riepilogo («4 cose da decidere prima di
   inviare» e «Il resto sono consigli: puoi inviare anche così», oppure «Pronto da inviare») e sotto
-  i gruppi richiudibili con il numero: «Da decidere» e «Consigli» aperti (al massimo cinque
-  consigli, poi «Mostra altri N»), «Ortografia», «Informazioni» e «Fatte e ignorate» chiusi; un
-  gruppo vuoto non si disegna. Le note chiuse sono righe da 32 DIP con simbolo, titolo ed estratto
+  i gruppi richiudibili con il numero: «Da decidere» aperto, «Consigli» chiuso con il solo numero
+  (aperto mostra i primi cinque consigli, poi «Mostra altri N»), «Ortografia», «Informazioni» e
+  «Fatte e ignorate» chiusi; un gruppo vuoto non si disegna. Lo stato aperto o chiuso si ricorda
+  finché la finestra resta aperta. Le note chiuse sono righe da 32 DIP con simbolo, titolo ed estratto
   del testo, e il loro pulsante compare al passaggio del mouse; una sola nota alla volta è aperta,
   con il motivo su più righe, la correzione «prima → dopo», i candidati con nome del file, cartella
   e «Usa», l'anteprima del codice del file collegato (#197), i pulsanti e il menu «⋯» della nota
-  («Spegni regola», «Aggiungi al dizionario»). Dopo «Applica» o «Usa»
-  si apre la nota successiva, prima fra le cose da decidere e poi fra i consigli, senza spostare il
-  cursore nel testo. Più consigli della stessa famiglia sono una riga sola con il numero
+  («Spegni regola», «Aggiungi al dizionario»). Dopo «Applica», «Usa» o «Ignora» si apre la nota
+  successiva, prima fra le cose da decidere e poi fra i consigli, solo se il suo gruppo è già
+  aperto e senza spostare il cursore nel testo: risolta l'ultima cosa da decidere con «Consigli»
+  chiuso non si apre niente e il pannello dice «Pronto da inviare», mentre il click su una parola
+  segnata apre ancora il suo gruppo. Più consigli della stessa famiglia sono una riga sola con il numero
   («Verbo vago ×3») e aprirla passa dall'uno all'altro. Una nuova analisi non cambia la nota
   aperta, i gruppi né lo scorrimento. Mentre scrivi, le note nuove che toccano la frase in corso
   (dall'ultimo `.`, `!`, `?` o a capo prima del cursore fino al successivo; i punti in percorsi
@@ -219,8 +224,8 @@
   dentro una frase, nel materiale incollato, con una selezione o in un file di istruzioni aperto.
   Il template `studio` aggiunge al testo la riga «È uno studio: non modificare i file del
   progetto.», normale e modificabile, e mette il cursore sulla richiesta, sopra di lei. Con il
-  «Prima» vuoto si legge in grigio «Scrivi la richiesta, oppure «template» per la lista».
-  Aperto un template, con la richiesta ancora vuota sulla prima riga compare in grigio
+  «Prima» vuoto e i template accesi si legge in grigio «Scrivi la richiesta, oppure «template» per
+  la lista». Aperto un template, con la richiesta ancora vuota sulla prima riga compare in grigio
   «Richiesta ·» con la domanda e l'esempio dell'ultimo template aperto; sparisce appena si
   scrive. Sotto il testo compaiono tutte le sezioni mancanti dei template aperti, senza
   doppioni, spente: `Tab` non fa niente e le frecce muovono il cursore. Scritta la richiesta, la
@@ -236,7 +241,20 @@
   capo, si leggono in tutti i temi e non si selezionano né si copiano. Titoli vuoti e domande non
   arrivano mai al «Dopo», ai pesi, alla copia, all'invio, alla coda o ai passi, e non producono
   note: prima dell'analisi le sezioni vuote si tolgono spostando anche gli intervalli incollati.
-  I template aperti e usati si azzerano con l'invio, con «Scarta bozza» e svuotando il testo.
+  I template si spengono dal pannello impostazioni con l'interruttore «Template nel «Prima»»
+  (sezione «Template»; `prompt_templates` in `config.toml`, predefinito acceso), vale subito
+  senza riavvio: da spenti non compare l'elenco di completamento dei template né il testo grigio
+  nel «Prima» vuoto e `Tab` fa quello che faceva prima dei template; i termini della sessione e
+  il completamento SQL restano. Spegnendoli con dei template aperti, questi si chiudono e il
+  testo resta. Finchè il prompt corrente ha usato un template (aperto o chiuso con `Esc`), nella
+  scheda «Revisione» non compaiono le note sulle caselle mancanti né «Manca la verifica»: la nota
+  sulla consegna in un branch condiviso e tutte le altre restano. Tornano con un prompt nuovo
+  (invio, «Scarta bozza», testo svuotato), che azzera anche i template aperti e usati. La verifica
+  e il perimetro scritti nelle sezioni valgono per gli hook come oggi.
+  La bozza ricorda anche i template usati, in ordine, e se sono ancora aperti: riaprendo Spritzer
+  la finestra torna con i template ricaricati e con le sezioni ancora mancanti; cambiando
+  destinazione seguono il testo. Un template sconosciuto in una bozza si ignora. Il file
+  `.prompt.md` contiene solo il testo: riaprendolo il template non torna.
 - L'indice momentaneo dei termini vale per la sessione dell'agente di destinazione: sta in memoria
   e, per i termini confermati, viene scritto per l'hook di Claude Code (vedi [agenti.md](agenti.md))
   così vale anche nei prompt scritti direttamente nel pane; i termini probabili non entrano nel
@@ -514,10 +532,15 @@
   scrive se il testo contiene un segreto noto (password SQL, variabile segreta).
 - Un file non UTF-8 si apre solo nell'editor. Senza file la finestra parte vuota.
 - La bozza del testo «Prima» si salva automaticamente per workspace e destinazione con una breve
-  pausa dopo l'ultima modifica e si ripropone alla riapertura, anche dopo un riavvio o un crash. Dopo
-  un invio riuscito la bozza si cancella; «Scarta bozza» chiede conferma, svuota il «Prima» e si
-  annulla con `Ctrl+Z`. Cambiando destinazione la bozza segue il testo. Il limite è di 200 KB.
-  Le bozze stanno in `%LOCALAPPDATA%\spritzer\prompt-drafts\`, un file per workspace.
+  pausa dopo l'ultima modifica e si ripropone alla riapertura, anche dopo un riavvio o un crash.
+  Insieme al testo la bozza ricorda i template del Prompt Cleaner usati (`#224`), in ordine, e se
+  sono aperti, così alla riapertura tornano i template e le sezioni mancanti; un id sconosciuto si
+  ignora. Dopo un invio riuscito la bozza si cancella, con i suoi template; «Scarta bozza» chiede
+  conferma, svuota il «Prima» e si annulla con `Ctrl+Z`. Cambiando destinazione la bozza segue il
+  testo e i template. Il limite è di 200 KB.
+  Le bozze stanno in `%LOCALAPPDATA%\spritzer\prompt-drafts\`, un file per workspace; il campo dei
+  template è facoltativo, quindi i file delle versioni precedenti si leggono senza errori. Un file
+  `.prompt.md` contiene solo il testo: i template non sono nel file.
 
 ## Libreria e variabili
 
@@ -557,15 +580,41 @@
   come blocco `--- percorso ---` … `--- fine percorso ---`; una cartella resta un riferimento. Il
   contenuto passa dai segreti noti e dalle riduzioni, che compaiono nell'elenco con «Annulla».
   Oltre 200 KB il file resta un riferimento e una nota lo dice.
-- L'elenco sta sotto il «Prima», con «×» su ogni voce. File inesistenti o binari (anche testo non
-  UTF-8) e voci oltre il limite (10, si cambia nelle impostazioni) danno una nota; la «×» sulla
-  nota le chiude. Lo stesso file non si allega due volte nello stesso modo.
-- Riferimenti e blocchi stanno in coda al «Dopo», quindi vanno con «Invia», «Incolla senza inviare»
-  e «Copia». Mentre i file si leggono l'invio aspetta. Se un file incluso cambia dopo l'allegato,
-  al ricalcolo successivo (o all'invio) si rilegge e una nota lo segnala: in quel caso si preme di
-  nuovo «Invia».
+- L'elenco degli allegati (file, cartelle, contenuti e screenshot) sta sotto il «Prima», con «×»
+  su ogni voce. File inesistenti o binari (anche testo non UTF-8), voci oltre il limite (10, si
+  cambia nelle impostazioni) e screenshot rifiutati danno una nota; la «×» sulla nota le chiude.
+  Lo stesso file non si allega due volte nello stesso modo.
+- Riferimenti, blocchi e screenshot stanno in coda al «Dopo», quindi vanno con «Invia», «Incolla
+  senza inviare» e «Copia». Mentre i file si leggono l'invio aspetta. Se un file incluso cambia
+  dopo l'allegato, al ricalcolo successivo (o all'invio) si rilegge e una nota lo segnala: in quel
+  caso si preme di nuovo «Invia».
 - Gli allegati restano dopo l'invio, come il testo del «Prima», finché non li togli o scegli
   «Scarta bozza»; non fanno parte della bozza e si perdono chiudendo l'app.
+
+## Screenshot di una regione
+
+- Nella barra delle azioni il pulsante «Cattura» (nel menu «⋯» quando non c'è posto) e la
+  scorciatoia `Ctrl+Maiusc+S` fanno scegliere una regione dello schermo: Spritzer nasconde la
+  finestra, lo schermo si attenua e in alto un suggerimento ricorda il gesto. Col tasto sinistro si
+  trascina la regione da catturare: dentro la cornice bianca resta chiaro lo schermo, fuori resta
+  attenuato, e accanto alla cornice si legge la dimensione in pixel. Un trascinamento più corto di
+  2×2 pixel non cattura niente e si continua a scegliere.
+- `Esc` (o la chiusura dell'overlay) annulla senza aggiungere l'allegato e senza scrivere file.
+- Alla selezione Spritzer salva un PNG in `%LOCALAPPDATA%\spritzer\captures\`
+  (`screenshot-<millisecondi>.png`, con `-2`, `-3`… se il nome è già occupato), torna in primo
+  piano e aggiunge sotto il «Prima» una riga con la miniatura (al più 160×100 pixel, mostrata più
+  piccola) e il riferimento del file. La «×» toglie l'allegato come gli altri; il file PNG resta su
+  disco.
+- All'invio il percorso del PNG finisce in coda al «Dopo» con il prefisso `Screenshot:` e il
+  percorso fra backtick, quindi va con «Invia», «Incolla senza inviare», «Copia», più destinazioni
+  e coda, e conta nella stima dei token e del costo.
+- Valgono il limite di allegati delle impostazioni (`prompt_max_attachments`, 10 di default, fra 1
+  e 50) e i limiti dello screenshot: una regione al più di 40 megapixel e un PNG al più di 10 MB.
+  Se la cattura, la codifica o il salvataggio non riescono, o la regione è troppo grande, o gli
+  allegati sono già al massimo, compare una nota nell'elenco e non si aggiunge nulla. Il file non
+  si salva se la regione supera i limiti.
+- La scorciatoia si cambia in `config.toml` con l'azione `prompt-capture`, come le altre della
+  finestra.
 
 ## Invio, coda e più destinazioni
 
@@ -710,7 +759,8 @@ richieste toccano lo stesso file la proposta di divisione non compare.
   (`prompt_lint_disabled`), limiti di costo per prompt e per sessione (`budget.max_prompt`,
   `budget.max_session`), allegati massimi (`prompt_max_attachments`), agenti paralleli massimi
   della divisione del lavoro (`max_parallel_agents`), controllo ortografico (`prompt_spell_check`,
-  insieme a `spell_check`) e parole ignorate in questo workspace (`spell_ignored`). Nei campi
+  insieme a `spell_check`), template del Prompt Cleaner (`prompt_templates`) e parole ignorate in
+  questo workspace (`spell_ignored`). Nei campi
   numerici e di costo `Invio` conferma (vuoto nei costi = nessun limite); un valore fuori
   intervallo viene riportato ai limiti (minimo 1, allegati fra 1 e 50).
   Ogni modifica si applica subito all'anteprima e si salva nella chiave giusta, in `config.toml` o
@@ -727,6 +777,7 @@ richieste toccano lo stesso file la proposta di divisione non compare.
   | `Ctrl+Invio` | invia alla destinazione, come «Invia» |
   | `Ctrl+Maiusc+Invio` | aggiunge gli appunti in fondo al «Prima», come incollati, e invia subito senza fermarsi sul «Dopo», con gli stessi controlli e lo stesso oscuramento dei segreti di «Invia» |
   | `Ctrl+Maiusc+C` | copia il «Dopo», come «Copia» |
+  | `Ctrl+Maiusc+S` | cattura una regione dello schermo e la aggiunge agli allegati, come «Cattura» |
   | `Ctrl+Z` | annulla la scrittura nel «Prima», come negli altri editor; finita quella, annulla l'ultima trasformazione ancora attiva |
   | `Alt+Su` / `Alt+Giù` | nota precedente o successiva nell'ordine del pannello (saltando i consigli coperti e le note ignorate): si apre il suo gruppo e la nota, il cursore va sulla parola e si apre la sua scheda |
   | `Alt+Invio` | applica la nota aperta corrente (con più candidati apre il menu); dopo «Applica» o «Usa» si apre la successiva |
@@ -734,10 +785,10 @@ richieste toccano lo stesso file la proposta di divisione non compare.
   `Ctrl+S` («Salva» del file) ed `Esc` (chiude la scheda) restano com'erano. Le stesse
   scorciatoie valgono con la nuova disposizione (barra delle azioni, schede, vista temporanea),
   anche nella finestra staccata e nel pannello diviso. Si cambiano con le
-  azioni `prompt-send`, `prompt-paste-send`, `prompt-copy`, `prompt-undo`, `prompt-prev-note`,
-  `prompt-next-note`, `prompt-apply-note`: il tasto nuovo sostituisce quello di default e vale
-  solo nella finestra.
+  azioni `prompt-send`, `prompt-paste-send`, `prompt-copy`, `prompt-capture`, `prompt-undo`,
+  `prompt-prev-note`, `prompt-next-note`, `prompt-apply-note`: il tasto nuovo sostituisce quello
+  di default e vale solo nella finestra.
 - Fuori dalla finestra (terminale, editor, altri pannelli) questi tasti fanno quello che facevano.
   Le scorciatoie compaiono nel foglio `F1` (con i conflitti con i tasti di editor, terminale e app)
-  e nei suggerimenti di «Invia», «Copia», «Annulla» e delle righe delle note. Nella finestra
+  e nei suggerimenti di «Invia», «Copia», «Cattura», «Annulla» e delle righe delle note. Nella finestra
   staccata non ci sono suggerimenti né il foglio.

@@ -716,6 +716,7 @@ impl MarkKind {
             Group::Decide if matches!(family, Family::OperazioneRischiosa) => MarkKind::Decide { risk: true },
             Group::Decide if matches!(family, Family::Variabile) => MarkKind::Variable,
             Group::Decide => MarkKind::Decide { risk: false },
+            Group::Advice if family.is_style() => MarkKind::None,
             Group::Advice => MarkKind::Advice,
             Group::Spelling => MarkKind::Spelling,
         }
@@ -1022,9 +1023,22 @@ mod tests {
         use MarkKind::*;
         assert_eq!(MarkKind::for_note(Family::FileRiferimento, Severity::Warning, false), Decide { risk: false });
         assert_eq!(MarkKind::for_note(Family::OperazioneRischiosa, Severity::Warning, false), Decide { risk: true });
-        assert_eq!(MarkKind::for_note(Family::OperazioneRischiosa, Severity::Suggestion, false), Advice);
         assert_eq!(MarkKind::for_note(Family::Variabile, Severity::Suggestion, false), Variable);
-        assert_eq!(MarkKind::for_note(Family::VerbiVaghi, Severity::Suggestion, false), Advice);
+        // I consigli di stile non hanno segno nel testo né nel margine.
+        for family in [
+            Family::VerbiVaghi,
+            Family::RequisitiAttenuati,
+            Family::Enfasi,
+            Family::Negazioni,
+            Family::FormuleAVuoto,
+            Family::RichiesteSparse,
+        ] {
+            assert_eq!(MarkKind::for_note(family, Severity::Suggestion, false), None, "{family:?}");
+        }
+        // Gli altri consigli tengono i puntini e la lampadina nel margine.
+        assert_eq!(MarkKind::for_note(Family::Contraddizioni, Severity::Suggestion, false), Advice);
+        assert_eq!(MarkKind::for_note(Family::Link, Severity::Warning, false), Advice);
+        assert_eq!(MarkKind::for_note(Family::OperazioneRischiosa, Severity::Suggestion, false), Advice);
         assert_eq!(MarkKind::for_note(Family::ParolaSconosciuta, Severity::Suggestion, false), Spelling);
         assert_eq!(MarkKind::for_note(Family::Menzione, Severity::Info, false), Mention);
         assert_eq!(MarkKind::for_note(Family::VerbiVaghi, Severity::Suggestion, true), None);
