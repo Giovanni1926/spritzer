@@ -122,7 +122,8 @@ impl Default for ReviewPanel {
     fn default() -> Self {
         Self {
             open: None,
-            open_groups: [true, true, false, false, false],
+            // All'apertura «Da decidere» è aperto; «Consigli» parte chiuso con il solo numero.
+            open_groups: [true, false, false, false, false],
             show_all_advice: false,
             scroll: 0.0,
             max_scroll: 0.0,
@@ -1480,6 +1481,28 @@ impl PromptView {
         }
     }
 
+    /// Dopo aver risolto la nota `anchor`, apre la successiva nell'ordine del pannello solo se il
+    /// suo gruppo è già aperto: con un gruppo chiuso (per esempio «Consigli») non lo apre da sé.
+    pub(super) fn advance_review_after(&mut self, anchor: &Meta, new: &PromptAnalysis) {
+        let target = next_note_after(new, anchor).filter(|&i| {
+            new.notes.get(i).is_some_and(|n| {
+                let group = if new.note_check(i).is_done() {
+                    PanelGroup::Done
+                } else {
+                    PanelGroup::from_group(n.review_meta().group())
+                };
+                self.review.is_group_open(group)
+            })
+        });
+        match target {
+            Some(i) => {
+                self.set_review_open_from(Some(i), new);
+                self.review.request_reveal(i);
+            }
+            None => self.set_review_open_from(None, new),
+        }
+    }
+
     pub(super) fn toggle_review_group(&mut self, group: PanelGroup) {
         self.review.toggle_group(group);
     }
@@ -1624,15 +1647,36 @@ mod tests {
                 _ => None,
             })
             .collect();
+        // All'apertura solo «Da decidere» è aperto; «Consigli» parte chiuso con il solo numero.
         assert_eq!(
             groups,
             vec![
                 (PanelGroup::Decide, 2, true),
-                (PanelGroup::Advice, 8, true),
+                (PanelGroup::Advice, 8, false),
                 (PanelGroup::Spelling, 1, false),
                 (PanelGroup::Info, 1, false),
             ]
         );
+        // Chiuso, «Consigli» non mostra righe né «Mostra altri».
+        let closed_count = layout
+            .entries
+            .iter()
+            .filter(|e| matches!(e.kind, EntryKind::Closed { .. }))
+            .count();
+        assert_eq!(closed_count, 2, "solo le due cose da decidere");
+        assert!(layout.entries.iter().all(|e| !matches!(e.kind, EntryKind::More { .. })));
+        // Aperto, mostra i primi cinque consigli e «Mostra altri 3».
+        pv.review.ensure_group(PanelGroup::Advice);
+        let layout = build(&pv, 400.0);
+        let groups: Vec<(PanelGroup, usize, bool)> = layout
+            .entries
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntryKind::Group { group, count, open, .. } => Some((*group, *count, *open)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(groups[1], (PanelGroup::Advice, 8, true));
         // Righe chiuse da 32 DIP; Ortografia e Informazioni chiusi non mostrano righe.
         let closed: Vec<&Entry> = layout
             .entries
@@ -1806,6 +1850,7 @@ mod tests {
             note("Verbo vago", Family::VerbiVaghi, NoteSeverity::Suggestion, 20),
         ]);
         pv.last_text = text(40);
+        pv.review.ensure_group(PanelGroup::Advice);
         let layout = build(&pv, 400.0);
         let EntryKind::Closed { title, count, note: first, .. } = layout
             .entries
@@ -1886,8 +1931,9 @@ mod tests {
         let info = note("{{branch}}", Family::Variabile, NoteSeverity::Info, 20);
         pv.analysis = analysis_with(vec![a.clone(), b.clone(), info.clone()]);
         pv.set_review_open(Some(1));
-        pv.review.toggle_group(PanelGroup::Advice);
+        // «Consigli» parte chiuso e resta chiuso; il set_review_open lo apre per la nota aperta.
         pv.review.toggle_group(PanelGroup::Info);
+        pv.review.ensure_group(PanelGroup::Spelling);
         pv.review.show_all_advice();
         pv.review.scroll = 42.0;
         let c = note("File non salvato", Family::FileNonSalvato, NoteSeverity::Warning, 30);
@@ -1897,7 +1943,8 @@ mod tests {
         }, 2);
         assert_eq!(pv.review_open_index(), Some(2), "la nota aperta segue il nuovo indice");
         assert_eq!(pv.note_cursor, Some(2));
-        assert!(!pv.review.is_group_open(PanelGroup::Advice), "un gruppo chiuso resta chiuso");
+        assert!(pv.review.is_group_open(PanelGroup::Advice), "un gruppo aperto resta aperto");
+        assert!(pv.review.is_group_open(PanelGroup::Spelling));
         assert!(pv.review.is_group_open(PanelGroup::Info));
         assert!(pv.review.showing_all_advice());
         assert_eq!(pv.review.scroll(), 42.0);
@@ -1910,6 +1957,7 @@ mod tests {
         let adv = note("Manca la verifica", Family::VerificaAssente, NoteSeverity::Suggestion, 0);
         let mut pv = PromptView::new();
         pv.analysis = analysis_with(vec![d1.clone(), d2.clone(), adv.clone()]);
+        pv.review.ensure_group(PanelGroup::Advice);
         // Applico d1: la successiva è d2, ancora fra le cose da decidere.
         pv.set_review_open(Some(0));
         pv.mark_review_advance(0);
@@ -1937,10 +1985,48 @@ mod tests {
         let outside = note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 20);
         let mut pv = PromptView::new();
         pv.analysis = analysis_with(vec![decision.clone(), inside.clone(), outside.clone()]);
+        pv.review.ensure_group(PanelGroup::Advice);
         assert_eq!(review_order(&pv.analysis), vec![0, 2], "il consiglio coperto non sta nell'ordine");
         pv.mark_review_advance(0);
         pv.apply_analysis(PromptAnalysis { notes: vec![inside, outside], ..Default::default() }, 2);
         assert_eq!(pv.review_open_index(), Some(0), "smascherato, il consiglio è il successivo");
+    }
+
+    #[test]
+    fn last_decision_resolved_with_advice_closed_opens_nothing_and_word_click_opens_the_group() {
+        let mut decision = note("Quale file intendi?", Family::FileRiferimento, NoteSeverity::Warning, 0);
+        decision.range = 0..10;
+        let advice = note("Contraddizioni", Family::Contraddizioni, NoteSeverity::Suggestion, 20);
+        let mut pv = PromptView::new();
+        pv.last_text = text(40);
+        pv.review_visible = true;
+        pv.analysis = analysis_with(vec![decision, advice]);
+        assert!(!pv.review.is_group_open(PanelGroup::Advice), "«Consigli» parte chiuso");
+        pv.set_review_open(Some(0));
+        pv.mark_review_advance(0);
+        pv.apply_analysis(
+            PromptAnalysis {
+                notes: vec![note("Contraddizioni", Family::Contraddizioni, NoteSeverity::Suggestion, 20)],
+                ..Default::default()
+            },
+            2,
+        );
+        assert!(!pv.review.is_group_open(PanelGroup::Advice), "il gruppo chiuso resta chiuso");
+        assert_eq!(pv.review_open_index(), None, "con «Consigli» chiuso non si apre la nota successiva");
+        assert_eq!(pv.note_cursor, None);
+        let (title, subtitle) = summary_text(&pv.analysis);
+        assert_eq!(title, "Pronto da inviare");
+        assert_eq!(subtitle.as_deref(), Some("Resta 1 consiglio, se vuoi."));
+        // Il click su una parola segnata apre ancora il suo gruppo, anche quello chiuso.
+        let mut style = note("Enfasi", Family::Enfasi, NoteSeverity::Suggestion, 10);
+        style.range = 10..15;
+        pv.analysis = analysis_with(vec![style]);
+        pv.last_text = text(40);
+        pv.note_words = vec![(0, word_rect(10.0, 10.0))];
+        assert!(!pv.review.is_group_open(PanelGroup::Advice));
+        assert_eq!(pv.click_link_word(20.0, 15.0), Some(10..15));
+        assert!(pv.review.is_group_open(PanelGroup::Advice));
+        assert_eq!(pv.review_open_index(), Some(0));
     }
 
     #[test]
@@ -2073,6 +2159,7 @@ mod tests {
             ..Default::default()
         };
         pv.last_text = text(40);
+        pv.review.ensure_group(PanelGroup::Advice);
         let layout = build(&pv, 400.0);
         let done = layout.entries.iter().find_map(|e| match &e.kind {
             EntryKind::Group { group: PanelGroup::Done, count, open, .. } => Some((*count, *open)),

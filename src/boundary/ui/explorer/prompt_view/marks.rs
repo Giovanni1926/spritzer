@@ -394,12 +394,18 @@ pub(super) fn draw_marks(view: &mut PromptView, d: &mut Draw, t: &Theme, editor:
         }
     }
 
-    // Note senza segno (informazioni, ignorate): restano cliccabili come prima.
+    // Note senza segno (informazioni, ignorate, consigli di stile): restano cliccabili come
+    // prima e, quando sono aperte, hanno il contorno come ogni nota aperta.
     for (i, range) in all_notes {
         if view.note_words.iter().any(|(k, _)| *k == i) {
             continue;
         }
+        let is_open = open.contains(&i);
         for s in range_spans(editor, &text, &starts, &range) {
+            if is_open {
+                let c = tone.outline;
+                d.outline_round(s.x - 1.5, s.y + 1.0, s.w + 3.0, (s.h - 2.0).max(4.0), 3.0, hex(c), 1.5);
+            }
             let (x0, x1) = (s.x.max(area.x + g.gutter), (s.x + s.w).min(area.x + area.w));
             let (y0, y1) = (s.y.max(area.y), (s.y + s.h).min(area.y + area.h));
             if x1 > x0 && y1 > y0 {
@@ -468,7 +474,7 @@ mod tests {
         let mut v = PromptView::new();
         v.analysis = PromptAnalysis {
             notes: vec![
-                note(Family::VerbiVaghi, NoteSeverity::Suggestion, 0..6),
+                note(Family::Contraddizioni, NoteSeverity::Suggestion, 0..6),
                 note(Family::FileRiferimento, NoteSeverity::Warning, 3..8),
                 note(Family::Enfasi, NoteSeverity::Suggestion, 4..8),
                 note(Family::OperazioneRischiosa, NoteSeverity::Warning, 0..4),
@@ -485,6 +491,32 @@ mod tests {
                 (3, MarkKind::Decide { risk: true }),
             ]
         );
+    }
+
+    #[test]
+    fn style_families_have_no_mark_while_other_advice_keeps_it() {
+        let style = [
+            Family::VerbiVaghi,
+            Family::RequisitiAttenuati,
+            Family::Enfasi,
+            Family::Negazioni,
+            Family::FormuleAVuoto,
+            Family::RichiesteSparse,
+        ];
+        let mut notes: Vec<PromptNote> = style
+            .iter()
+            .enumerate()
+            .map(|(i, &f)| note(f, NoteSeverity::Suggestion, i * 10..i * 10 + 4))
+            .collect();
+        notes.push(note(Family::Contraddizioni, NoteSeverity::Suggestion, 70..74));
+        notes.push(note(Family::Link, NoteSeverity::Warning, 80..84));
+        notes.push(note(Family::OperazioneRischiosa, NoteSeverity::Suggestion, 90..94));
+        notes.push(note(Family::ParolaSconosciuta, NoteSeverity::Suggestion, 100..104));
+        let mut v = PromptView::new();
+        v.analysis = PromptAnalysis { notes, ..Default::default() };
+        let marks = note_marks(&v);
+        assert!(marks.iter().all(|(i, _)| *i >= style.len()), "le famiglie di stile non hanno segno: {marks:?}");
+        assert_eq!(marks, vec![(6, MarkKind::Advice), (7, MarkKind::Advice), (8, MarkKind::Advice), (9, MarkKind::Spelling)]);
     }
 
     #[test]
@@ -520,11 +552,21 @@ mod tests {
         assert_eq!(marks[1], MarginMark { line: 2, glyph: glyph::WARNING, color: tone.risk });
         // Una riga con soli consigli mostra la lampadina blu.
         let adv = PromptAnalysis {
-            notes: vec![note(Family::VerbiVaghi, NoteSeverity::Suggestion, 4..7)],
+            notes: vec![note(Family::Contraddizioni, NoteSeverity::Suggestion, 4..7)],
             ..Default::default()
         };
         v.analysis = adv;
         assert_eq!(margin_marks(&v, t, text), vec![MarginMark { line: 1, glyph: glyph::LIGHTBULB, color: tone.advice }]);
+        // Un consiglio di stile non lascia simboli nel margine.
+        v.analysis = PromptAnalysis {
+            notes: vec![
+                note(Family::VerbiVaghi, NoteSeverity::Suggestion, 4..7),
+                note(Family::Enfasi, NoteSeverity::Suggestion, 12..19),
+                note(Family::FormuleAVuoto, NoteSeverity::Suggestion, 8..11),
+            ],
+            ..Default::default()
+        };
+        assert!(margin_marks(&v, t, text).is_empty());
     }
 
     #[test]
