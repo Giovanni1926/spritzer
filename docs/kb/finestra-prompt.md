@@ -225,6 +225,11 @@
   Il template `studio` aggiunge al testo la riga «È uno studio: non modificare i file del
   progetto.», normale e modificabile, e mette il cursore sulla richiesta, sopra di lei. Con il
   «Prima» vuoto si legge in grigio «Scrivi la richiesta, oppure «template» per la lista».
+  Finché il prompt corrente ha usato un template (aperto o chiuso con `Esc`), nella scheda
+  «Revisione» non compaiono le note sulle caselle mancanti né «Manca la verifica»: la nota sulla
+  consegna in un branch condiviso e tutte le altre restano. Tornano con un prompt nuovo (invio,
+  «Scarta bozza», testo svuotato). La verifica e il perimetro scritti nelle sezioni valgono per
+  gli hook come oggi.
 - L'indice momentaneo dei termini vale per la sessione dell'agente di destinazione: sta in memoria
   e, per i termini confermati, viene scritto per l'hook di Claude Code (vedi [agenti.md](agenti.md))
   così vale anche nei prompt scritti direttamente nel pane; i termini probabili non entrano nel

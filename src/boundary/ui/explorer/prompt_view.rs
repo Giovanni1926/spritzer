@@ -557,13 +557,37 @@ impl PromptView {
         self.sync_text(text);
     }
 
-    /// Allinea gli intervalli incollati al testo corrente (modifiche, annulla/ripeti).
+    /// Allinea gli intervalli incollati al testo corrente (modifiche, annulla/ripeti). Se il
+    /// testo viene svuotato, il prompt è nuovo e lo stato dei template si azzera.
     pub fn sync_text(&mut self, text: &str) {
+        self.sync_text_inner(text, true);
+    }
+
+    fn sync_text_inner(&mut self, text: &str, clear_templates_if_emptied: bool) {
         if self.last_text != text {
             self.pasted = adjust_pasted(&self.pasted, &self.last_text, text);
+            if clear_templates_if_emptied && !self.last_text.is_empty() && text.is_empty() {
+                self.templates.clear();
+            }
             self.last_text = text.to_string();
             self.card.close();
         }
+    }
+
+    /// Allinea il testo appena prodotto dall'apertura di un template senza interpretarlo come
+    /// testo svuotato a mano (aprire `bug` da solo nel «Prima» lascia il testo vuoto).
+    pub(super) fn sync_after_template_open(&mut self, text: &str) {
+        self.sync_text_inner(text, false);
+    }
+
+    /// Il prompt corrente ha usato un template (aperto o chiuso con `Esc`).
+    pub fn has_used_template(&self) -> bool {
+        self.templates.is_used()
+    }
+
+    /// Azzera lo stato dei template del prompt corrente (invio, «Scarta bozza»).
+    pub fn clear_templates(&mut self) {
+        self.templates.clear();
     }
 
     /// Registra un incollato `range` (in byte) sul testo corrente.

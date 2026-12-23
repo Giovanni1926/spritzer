@@ -244,6 +244,8 @@ impl App {
             if self.prompt.file.is_none() {
                 self.prompt_draft_sent(&snap.text);
             }
+            // Prompt nuovo: anche i template usati ripartono da zero (#223).
+            self.explorer.clear_prompt_templates(snap.console);
             // Gli agenti stanno per cambiare i file: al prossimo prompt le righe si ricercano.
             self.prompt.refs.forget_results();
             // Nuovo invio: cadono le spunte del prompt corrente, il ricordo del workspace resta.

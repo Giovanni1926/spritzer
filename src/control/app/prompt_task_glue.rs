@@ -49,12 +49,19 @@ fn note_title(kind: Option<TaskKind>, lang: Lang) -> String {
     }
 }
 
-pub(super) fn filter_notes(analysis: &Analysis, lang: Lang, disabled: &[String], skip_verification: bool) -> Vec<PromptNote> {
+pub(super) fn filter_notes(
+    analysis: &Analysis,
+    lang: Lang,
+    disabled: &[String],
+    skip_verification: bool,
+    template_used: bool,
+) -> Vec<PromptNote> {
     let title = note_title(analysis.kind, lang);
     analysis
         .notes
         .iter()
         .filter(|n| !is_disabled(n, disabled) && !(skip_verification && n.rule() == "verification"))
+        .filter(|n| !(template_used && matches!(n, Note::Missing { .. } | Note::RefactorScope)))
         .map(|n| PromptNote {
             range: 0..0,
             title: title.clone(),
@@ -73,8 +80,8 @@ pub(super) fn filter_notes(analysis: &Analysis, lang: Lang, disabled: &[String],
         .collect()
 }
 
-fn notes_from_analysis(analysis: &Analysis, lang: Lang, disabled: &[String]) -> Vec<PromptNote> {
-    filter_notes(analysis, lang, disabled, false)
+fn notes_from_analysis(analysis: &Analysis, lang: Lang, disabled: &[String], template_used: bool) -> Vec<PromptNote> {
+    filter_notes(analysis, lang, disabled, false, template_used)
 }
 
 /// Analizza il tipo di compito di `text` sul `branch` corrente e produce le note nella lingua
@@ -94,7 +101,7 @@ pub(super) fn analyze(text: &str, branch: Option<&str>, ctx: &lint::Context) -> 
         };
     }
     let analysis = task::analyze(text, branch);
-    let notes = notes_from_analysis(&analysis, ctx.lang, &ctx.disabled);
+    let notes = notes_from_analysis(&analysis, ctx.lang, &ctx.disabled, ctx.template_used);
     TaskOutput { analysis, notes }
 }
 
@@ -113,7 +120,7 @@ impl App {
         let out = analyze(text, branch.as_deref(), ctx);
         self.prompt.task.scope = out.analysis.scope.clone();
         let notes = if skip_verification {
-            filter_notes(&out.analysis, ctx.lang, &ctx.disabled, true)
+            filter_notes(&out.analysis, ctx.lang, &ctx.disabled, true, ctx.template_used)
         } else {
             out.notes
         };
@@ -262,6 +269,34 @@ mod tests {
         let prompt = "Solo `target/e2e/proj/src/calc.rs`: correggi la somma finché `cargo test --manifest-path target/e2e/proj/Cargo.toml` passa";
         let out = analyze(prompt, Some("feature/161"), &ctx(Lang::It));
         assert_eq!(out.analysis.scope, vec!["target/e2e/proj/src/calc.rs"]);
+    }
+
+    #[test]
+    fn template_used_hides_missing_boxes_but_keeps_delivery_and_scope() {
+        let text = "aggiungi alla griglia SQL un'esportazione in CSV";
+        let normal = analyze(text, Some("develop"), &ctx(Lang::It));
+        assert!(normal.notes.iter().any(|n| n.family == Family::CaselleMancanti));
+        assert!(normal.notes.iter().any(|n| n.family == Family::ConsegnaBranchCondiviso));
+
+        let used_ctx = lint::Context { template_used: true, ..ctx(Lang::It) };
+        let used = analyze(text, Some("develop"), &used_ctx);
+        assert!(!used.notes.iter().any(|n| n.family == Family::CaselleMancanti));
+        assert_eq!(used.notes.len(), 1);
+        assert!(used.notes.iter().any(|n| n.family == Family::ConsegnaBranchCondiviso && n.message.contains("develop")));
+
+        // Anche la nota sul perimetro resta fuori, ma il perimetro dichiarato vale per gli hook.
+        let refactor = analyze("rinomina `parse_status` in `parse_porcelain`", Some("feature/164"), &used_ctx);
+        assert_eq!(refactor.analysis.kind, Some(TaskKind::Refactor));
+        assert!(!refactor.notes.iter().any(|n| n.family == Family::CaselleMancanti));
+
+        let scoped = "rinomina `parse_status` in `parse_porcelain`, modifica solo `src/boundary/system/git.rs`";
+        let with_scope = analyze(scoped, Some("feature/164"), &used_ctx);
+        assert_eq!(with_scope.analysis.scope, vec!["src/boundary/system/git.rs"]);
+        assert!(!with_scope.notes.iter().any(|n| n.family == Family::CaselleMancanti));
+
+        // Senza template resta il comportamento di oggi.
+        let plain = analyze("rinomina `parse_status` in `parse_porcelain`", Some("feature/164"), &ctx(Lang::It));
+        assert!(plain.notes.iter().any(|n| n.family == Family::CaselleMancanti));
     }
 
     #[test]
