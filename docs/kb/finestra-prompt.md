@@ -49,7 +49,9 @@
   decidere» ha fondo tenue al 17% e riga piena (`warn`, `err` per il rischio), «Consigli» puntini
   blu, «Ortografia» onda (`err`), i riferimenti già risolti puntini tenui, le variabili una
   pillola `accentSoft` e la nota aperta un contorno `accent`; le note ignorate e le informazioni
-  non hanno segno. I fondi stanno sotto il testo, che resta
+  non hanno segno. I consigli di stile (verbi vaghi, requisiti attenuati, enfasi, negazioni,
+  formule a vuoto, richieste sparse) non hanno né puntini né simbolo nel margine finché la nota
+  non si apre: aperta, la parola ha il contorno come ogni altra nota aperta. I fondi stanno sotto il testo, che resta
   sempre leggibile; righe, puntini, onde e contorni stanno sopra. I colori si correggono verso il testo perché il segno resti leggibile su ogni
   tema e il fondo si attenua finché il testo resta leggibile. Nel margine sinistro compare un solo
   simbolo per riga, quello della nota più importante fra «Da decidere» e «Consigli» (avviso o
@@ -58,15 +60,18 @@
   nota, una didascalia che la riporta.
   La scheda «Revisione» mostra in cima una frase di riepilogo («4 cose da decidere prima di
   inviare» e «Il resto sono consigli: puoi inviare anche così», oppure «Pronto da inviare») e sotto
-  i gruppi richiudibili con il numero: «Da decidere» e «Consigli» aperti (al massimo cinque
-  consigli, poi «Mostra altri N»), «Ortografia», «Informazioni» e «Fatte e ignorate» chiusi; un
-  gruppo vuoto non si disegna. Le note chiuse sono righe da 32 DIP con simbolo, titolo ed estratto
+  i gruppi richiudibili con il numero: «Da decidere» aperto, «Consigli» chiuso con il solo numero
+  (aperto mostra i primi cinque consigli, poi «Mostra altri N»), «Ortografia», «Informazioni» e
+  «Fatte e ignorate» chiusi; un gruppo vuoto non si disegna. Lo stato aperto o chiuso si ricorda
+  finché la finestra resta aperta. Le note chiuse sono righe da 32 DIP con simbolo, titolo ed estratto
   del testo, e il loro pulsante compare al passaggio del mouse; una sola nota alla volta è aperta,
   con il motivo su più righe, la correzione «prima → dopo», i candidati con nome del file, cartella
   e «Usa», l'anteprima del codice del file collegato (#197), i pulsanti e il menu «⋯» della nota
-  («Spegni regola», «Aggiungi al dizionario»). Dopo «Applica» o «Usa»
-  si apre la nota successiva, prima fra le cose da decidere e poi fra i consigli, senza spostare il
-  cursore nel testo. Più consigli della stessa famiglia sono una riga sola con il numero
+  («Spegni regola», «Aggiungi al dizionario»). Dopo «Applica», «Usa» o «Ignora» si apre la nota
+  successiva, prima fra le cose da decidere e poi fra i consigli, solo se il suo gruppo è già
+  aperto e senza spostare il cursore nel testo: risolta l'ultima cosa da decidere con «Consigli»
+  chiuso non si apre niente e il pannello dice «Pronto da inviare», mentre il click su una parola
+  segnata apre ancora il suo gruppo. Più consigli della stessa famiglia sono una riga sola con il numero
   («Verbo vago ×3») e aprirla passa dall'uno all'altro. Una nuova analisi non cambia la nota
   aperta, i gruppi né lo scorrimento. Mentre scrivi, le note nuove che toccano la frase in corso
   (dall'ultimo `.`, `!`, `?` o a capo prima del cursore fino al successivo; i punti in percorsi

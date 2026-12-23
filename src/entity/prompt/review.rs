@@ -230,6 +230,20 @@ impl Family {
         }
     }
 
+    /// Famiglia di stile (verbi vaghi, requisiti attenuati, richieste sparse, enfasi, negazioni,
+    /// formule a vuoto): non ha segno nel testo né simbolo nel margine finché la nota non si apre.
+    pub fn is_style(self) -> bool {
+        matches!(
+            self,
+            Family::VerbiVaghi
+                | Family::RequisitiAttenuati
+                | Family::Enfasi
+                | Family::Negazioni
+                | Family::FormuleAVuoto
+                | Family::RichiesteSparse
+        )
+    }
+
     /// La famiglia è dell'ortografia: il menu della nota offre «Aggiungi al dizionario» per una
     /// parola sconosciuta.
     pub fn is_spelling(self) -> bool {
@@ -865,6 +879,32 @@ mod tests {
         assert!(Family::Apostrofo.is_spelling());
         assert!(!Family::VerbiVaghi.is_spelling());
         assert!(!Family::FileNonSalvato.is_spelling());
+    }
+
+    #[test]
+    fn style_families_are_recognized() {
+        use Family::*;
+        for family in [
+            VerbiVaghi,
+            RequisitiAttenuati,
+            Enfasi,
+            Negazioni,
+            FormuleAVuoto,
+            RichiesteSparse,
+        ] {
+            assert!(family.is_style(), "{family:?}");
+        }
+        for family in [
+            Contraddizioni,
+            Link,
+            OperazioneRischiosa,
+            VerificaAssente,
+            ParolaSconosciuta,
+            FileRiferimento,
+            ConnessioneUsata,
+        ] {
+            assert!(!family.is_style(), "{family:?}");
+        }
     }
 
     #[test]

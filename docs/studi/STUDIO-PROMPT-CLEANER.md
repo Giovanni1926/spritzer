@@ -62,8 +62,11 @@ prova con i click; in basso si cambiano variante, tema e larghezza.
 7. «Ignora» sostituisce la casella «fatto/ignorato».
 8. Le parole sbagliate si correggono con un click, anche tutte insieme.
 9. «Verifica assente» è un consiglio, il primo dell'elenco, non una cosa da decidere.
-10. All'apertura si vedono tutte le cose da decidere e 5 consigli; il resto è chiuso. Cambierà con
-    #227: anche i consigli partono chiusi, con il solo numero.
+10. All'apertura si vedono tutte le cose da decidere; «Consigli» parte chiuso con il solo numero e,
+    aperto, mostra i primi 5 consigli e «Mostra altri N». Aperto o chiuso si ricorda finché la
+    finestra resta aperta. Risolta l'ultima cosa da decidere con «Consigli» chiuso non si apre la
+    nota successiva: il pannello dice «Pronto da inviare». Il click su una parola segnata apre
+    comunque il suo gruppo.
 11. L'anteprima della risposta dell'agente (#185) si toglie: «la risposta la vedo dall'agente non da qui».
 12. Schede fisse: Revisione, Dopo, Libreria. Statistiche e Confronto si aprono dal menu ⋯.
 13. Sempre in vista accanto a «Invia»: Copia, Dividi in passi, Scarta bozza.
@@ -116,17 +119,20 @@ quella non è risolta.
 
 - In cima una frase: «4 cose da decidere prima di inviare» e «Il resto sono consigli: puoi inviare
   anche così», oppure «Pronto da inviare».
-- Gruppi con titolo, numero e freccia. «Da decidere» e «Consigli» partono aperti (i consigli oltre il
-  quinto dietro «Mostra altri N»), «Ortografia», «Informazioni» e «Fatte e ignorate» chiusi. Un gruppo
-  vuoto non si disegna.
+- Gruppi con titolo, numero e freccia. «Da decidere» parte aperto; «Consigli» chiuso con il solo
+  numero e, aperto, mostra i primi cinque (i consigli oltre il quinto dietro «Mostra altri N»);
+  «Ortografia», «Informazioni» e «Fatte e ignorate» chiusi. Un gruppo vuoto non si disegna. Lo
+  stato aperto o chiuso si ricorda finché la finestra resta aperta.
 - Nota chiusa: una riga da 32 con simbolo, titolo breve ed estratto del testo; con il mouse sopra
   compare il suo pulsante.
 - Nota aperta, una sola alla volta: fondo `raised`, bordo `borderStrong`, barretta d'accento; motivo su
   più righe, la correzione come «prima → dopo», i candidati con nome del file, cartella e «Usa»,
   l'anteprima del codice (#197), poi pulsante primario, «Ignora» e ⋯ («Spegni regola», «Aggiungi al
   dizionario»).
-- «Applica», «Usa» e «Ignora» aprono la nota successiva: prima le cose da decidere, poi i consigli. Il
-  cursore nel testo non si muove; la parola si evidenzia e scorre in vista.
+- «Applica», «Usa» e «Ignora» aprono la nota successiva solo se il suo gruppo è già aperto: prima le
+  cose da decidere, poi i consigli. Risolta l'ultima cosa da decidere con «Consigli» chiuso non si
+  apre niente e il pannello dice «Pronto da inviare»; il click su una parola segnata apre ancora il
+  suo gruppo. Il cursore nel testo non si muove; la parola si evidenzia e scorre in vista.
 
 **Ignorare.** Le note ignorate vanno in «Fatte e ignorate» con «Ripristina» e perdono il segno. Il
 workspace ricorda quelle del lint, come oggi (`prompt_notes_ignored`); le altre, per esempio un file non
@@ -145,14 +151,16 @@ Ogni gruppo ha una forma e un colore; il simbolo è lo stesso nel pannello e nel
 |---|---|---|---|
 | Da decidere | fondo al 17% e riga piena da 2 | `E7BA` Warning | `warn`; `err` per il rischio |
 | Consigli | riga a puntini da 2 | `E82F` Lightbulb | blu del tema (`ansi[4]`) |
+| Consigli di stile (verbi vaghi, requisiti attenuati, enfasi, negazioni, formule a vuoto, richieste sparse) | nessuno (contorno solo con la nota aperta) | nessuno | nessuno |
 | Ortografia | onda da 1 | `E8D2` Font | `err` |
 | Riferimento risolto | puntini tenui da 1 | nessuno | `muted` |
 | Variabile | pillola `accentSoft` | nessuno | nessuno |
 | Nota aperta | contorno da 1,5 con raggio 3 | nessuno | `accent` |
 
-Le note ignorate e le informazioni non hanno segno. Nel margine c'è un solo simbolo per riga: quello
-della nota più importante fra «Da decidere» e «Consigli». I blocchi incollati hanno un fondo appena
-diverso, una riga verticale e una didascalia con la provenienza.
+Le note ignorate, le informazioni e i consigli di stile non hanno segno; una nota di stile aperta ha
+però il contorno come ogni nota aperta. Nel margine c'è un solo simbolo per riga: quello della nota
+più importante fra «Da decidere» e «Consigli» (i consigli di stile non lo mettono). I blocchi
+incollati hanno un fondo appena diverso, una riga verticale e una didascalia con la provenienza.
 
 **Contrasti.** Con i colori grezzi del tema i segni restano sotto 3:1 in 9 temi su 53: `warn` in 7
 (minimo 1,87 in Ayu Light), `err` in Darcula e Ayu Light, `ansi[4]` in Cobalt2. Il colore del segno si
