@@ -583,26 +583,26 @@ Think step by step and return only the diff.
     }
 }
 
-# Materiale incollato: log ripetitivo e risposta JSON, per le riduzioni della scheda «Dopo».
+# Materiale incollato: log ripetitivo e risposta JSON, abbastanza lunghi da superare la soglia
+# delle riduzioni (#218), per le riduzioni della scheda «Dopo».
 function Get-DemoPromptMaterial {
-    @'
-[1041] 2026-12-21 09:14:02 /api/orders/1041 200 18
-[1042] 2026-12-21 09:14:03 /api/orders/1042 200 21
-[1043] 2026-12-21 09:14:04 /api/orders/1043 200 17
-[1044] 2026-12-21 09:14:05 /api/orders/1044 200 19
-[1045] 2026-12-21 09:14:06 /api/orders/1045 200 23
-[1046] 2026-12-21 09:14:07 /api/orders/1046 200 16
-[1047] 2026-12-21 09:14:08 /api/orders/1047 200 22
-[1048] 2026-12-21 09:14:09 /api/orders/1048 200 24
-
-[
-  {"id": 180, "total": 3380},
-  {"id": 179, "total": 6090},
-  {"id": 178, "total": 3050},
-  {"id": 177, "total": 4350},
-  {"id": 176, "total": 2580}
-]
-'@
+    $lines = New-Object System.Collections.Generic.List[string]
+    $start = [DateTime]::new(2026, 12, 21, 9, 14, 2)
+    for ($i = 0; $i -lt 80; $i++) {
+        $id = 1041 + $i
+        $time = $start.AddSeconds($i).ToString('yyyy-MM-dd HH:mm:ss')
+        $ms = 16 + (($i * 7) % 9)
+        $lines.Add("[$id] $time /api/orders/$id 200 $ms")
+    }
+    $lines.Add('')
+    $lines.Add('[')
+    for ($i = 0; $i -lt 100; $i++) {
+        $comma = if ($i -lt 99) { ',' } else { '' }
+        $state = if ($i % 10 -eq 0) { 'errore' } else { 'ok' }
+        $lines.Add("  {`"id`": $(280 - $i), `"total`": $(3000 + $i * 17), `"stato`": `"$state`"}$comma")
+    }
+    $lines.Add(']')
+    return ($lines -join "`n")
 }
 
 # Scrive il testo a righe nel campo con il fuoco (il testo scritto, non incollato).
