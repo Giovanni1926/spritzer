@@ -5,6 +5,7 @@
 
 use super::App;
 use super::conn_editor::{self, ConnUi, Page, Sel};
+use crate::boundary::platform::secrets;
 use crate::boundary::platform::window::PromptColors;
 use crate::boundary::system::programs::Launchable;
 use crate::boundary::system::ssh;
@@ -21,6 +22,8 @@ pub(super) struct SshUi {
     pub(super) ui: ConnUi,
     /// Host di `~/.ssh/config`, riletti quando si apre la scheda.
     imported: Vec<ImportedHost>,
+    /// La connessione selezionata ha una password salvata nella Gestione credenziali.
+    has_password: bool,
 }
 
 // Campi del modulo di una connessione.
@@ -40,6 +43,8 @@ const B_DUP: Id = 101;
 const B_DELETE: Id = 102;
 const B_SAVE_IMPORTED: Id = 103;
 const B_ADD: Id = 105;
+const B_SAVE_PWD: Id = 106;
+const B_FORGET_PWD: Id = 107;
 const C_LINE: Id = 110;
 // Impostazioni generali.
 const G_EXE: Id = 200;
@@ -73,8 +78,18 @@ impl App {
         self.ssh_ui.ui.opened = true;
         if !keep {
             self.conn_select(Page::Ssh, if n > 0 { Sel::Conn(0) } else { Sel::General });
+        } else {
+            self.ssh_selected();
         }
         self.ssh_ui.ui.in_form = false;
+    }
+
+    /// Selezione cambiata: aggiorna lo stato della password salvata nella Gestione credenziali.
+    pub(super) fn ssh_selected(&mut self) {
+        self.ssh_ui.has_password = match self.ssh_conn() {
+            Some((_, c)) => secrets::get(&ssh::secret_key(&c.name)).is_some(),
+            None => false,
+        };
     }
 
     /// Host importati senza una connessione salvata con lo stesso nome.
@@ -200,7 +215,19 @@ impl App {
                             .placeholder(tr("agente o chiavi predefinite"))
                             .help(tr("IdentityFile, es. ~/.ssh/id_ed25519")),
                     ),
-                    Item::Note { text: tr("Password e passphrase non vengono salvate: le chiede ssh nel terminale (o usa ssh-agent)").to_string(), tone: Tone::Muted, copy: None },
+                    Item::Note {
+                        text: if self.ssh_ui.has_password {
+                            tr("Password salvata nella Gestione credenziali di Windows (passata a ssh tramite SSH_ASKPASS).").to_string()
+                        } else {
+                            tr("Password non salvata: la chiede ssh nel terminale (oppure usa una chiave o ssh-agent).").to_string()
+                        },
+                        tone: if self.ssh_ui.has_password { Tone::Ok } else { Tone::Muted },
+                        copy: None,
+                    },
+                    Item::Buttons(vec![
+                        Button::new(B_SAVE_PWD, if self.ssh_ui.has_password { "Cambia password…" } else { "Salva password…" }, Style::Normal).enabled(!name.is_empty()),
+                        Button::new(B_FORGET_PWD, "Dimentica password", Style::Normal).enabled(self.ssh_ui.has_password),
+                    ]),
                     Item::Section("Avanzate".into()),
                     Item::Field(Field::text(F_PROXY, "ProxyJump (-J)", c.proxy_jump.trim()).placeholder(tr("nessuno")).help(tr("es. utente@bastione:22"))),
                     Item::Field(Field::text(F_COMMAND, "Comando remoto", c.command.trim()).placeholder(tr("shell di login")).help(tr("es. tmux new -A -s main"))),
@@ -329,6 +356,14 @@ impl App {
                     self.ssh_delete(i);
                 }
             }
+            B_SAVE_PWD => self.ssh_save_password(),
+            B_FORGET_PWD => {
+                let Some(name) = self.ssh_conn().map(|(_, c)| c.name.clone()) else { return };
+                secrets::delete(&ssh::secret_key(&name));
+                self.ssh_ui.has_password = false;
+                self.status_msg = fill("Password di «{}» dimenticata.", &[&name]);
+                self.invalidate();
+            }
             B_SAVE_IMPORTED => {
                 let Sel::Other(j) = self.ssh_ui.ui.sel() else { return };
                 let Some(h) = self.ssh_ui.imported.get(j) else { return };
@@ -372,9 +407,53 @@ impl App {
         self.conn_edit_new(Page::Ssh, self.config.ssh.connections.len() - 1);
     }
 
+    pub(super) fn ssh_duplicate_many(&mut self, indices: &[usize]) {
+        let sources: Vec<SshConnection> = indices.iter().filter_map(|&i| self.config.ssh.connections.get(i).cloned()).collect();
+        if sources.is_empty() {
+            return;
+        }
+        let mut new_keys = Vec::with_capacity(sources.len());
+        for mut c in sources {
+            c.name = self.config.ssh.unique_name(&fill("{} (copia)", &[c.name.trim()]), None);
+            let idx = self.config.ssh.connections.len();
+            self.config.ssh.connections.push(c);
+            new_keys.push(Sel::Conn(idx).key());
+        }
+        let n = new_keys.len();
+        self.ssh_ui.ui.list.selected = new_keys.clone();
+        if let Some(&first) = new_keys.first() {
+            self.conn_select(Page::Ssh, Sel::of(first));
+        }
+        self.ssh_ui.ui.in_form = false;
+        self.status_msg = fill("Duplicate {} connessioni SSH.", &[&n.to_string()]);
+        self.ssh_save();
+    }
+
+    fn ssh_save_password(&mut self) {
+        let Some(c) = self.ssh_conn().map(|(_, c)| c.clone()) else { return };
+        let label = fill("Password SSH per la connessione «{}» (salvata nella Gestione credenziali)", &[c.name.trim()]);
+        let pwd = self.win.prompt_secret("SSH", &label, colors(self.theme));
+        self.eat_char();
+        let Some(pwd) = pwd else { return };
+        match secrets::set(&ssh::secret_key(&c.name), c.user.trim(), &pwd) {
+            Ok(()) => {
+                self.ssh_ui.has_password = true;
+                self.status_msg = fill("Password di «{}» salvata.", &[c.name.trim()]);
+            }
+            Err(e) => self.status_msg = fill("salvataggio della password: {}", &[&e]),
+        }
+        self.invalidate();
+    }
+
     /// Una connessione rinominata: i pane aperti con quel nome seguono il nome nuovo (intestazione,
-    /// riapertura).
+    /// riapertura) e l'eventuale password salvata si sposta sotto il nuovo nome.
     fn ssh_renamed(&mut self, old: &str, new: &str) {
+        if let Some(pwd) = secrets::get(&ssh::secret_key(old)) {
+            let user = self.ssh_conn().map(|(_, c)| c.user.trim().to_string()).unwrap_or_default();
+            if secrets::set(&ssh::secret_key(new), &user, &pwd).is_ok() {
+                secrets::delete(&ssh::secret_key(old));
+            }
+        }
         let mut any = false;
         for p in self.panes.values_mut() {
             if p.program == Program::Ssh(old.to_string()) {
@@ -393,10 +472,37 @@ impl App {
         if !self.win.confirm("Elimina connessione SSH", &text, "Elimina", colors(self.theme)) {
             return;
         }
+        secrets::delete(&ssh::secret_key(&name));
         self.config.ssh.connections.remove(i);
+        self.ssh_ui.ui.list.clear_multi();
         let n = self.config.ssh.connections.len();
         self.conn_select(Page::Ssh, if n == 0 { Sel::General } else { Sel::Conn(i.min(n - 1)) });
         self.ssh_ui.ui.in_form = false;
+        self.ssh_save();
+    }
+
+    pub(super) fn ssh_delete_many(&mut self, indices: &[usize]) {
+        let mut valid: Vec<usize> = indices.iter().copied().filter(|&i| i < self.config.ssh.connections.len()).collect();
+        valid.sort_unstable();
+        valid.dedup();
+        if valid.is_empty() {
+            return;
+        }
+        let text = fill("Eliminare {} connessioni SSH selezionate? Anche le password salvate verranno eliminate.", &[&valid.len().to_string()]);
+        if !self.win.confirm("Elimina connessioni SSH", &text, "Elimina", colors(self.theme)) {
+            return;
+        }
+        let first = valid[0];
+        for &i in valid.iter().rev() {
+            let name = self.config.ssh.connections[i].name.clone();
+            secrets::delete(&ssh::secret_key(&name));
+            self.config.ssh.connections.remove(i);
+        }
+        self.ssh_ui.ui.list.clear_multi();
+        let n = self.config.ssh.connections.len();
+        self.conn_select(Page::Ssh, if n == 0 { Sel::General } else { Sel::Conn(first.min(n - 1)) });
+        self.ssh_ui.ui.in_form = false;
+        self.status_msg = fill("Eliminate {} connessioni SSH.", &[&valid.len().to_string()]);
         self.ssh_save();
     }
 

@@ -81,6 +81,7 @@ impl App {
         if self.menu.is_none()
             && self.launcher.is_none()
             && self.shortcuts.is_none()
+            && self.import_picker.is_none()
             && self.settings.is_none()
             && !self.usage_panel.is_open()
             && !self.env.open
@@ -138,7 +139,7 @@ impl App {
         }
         // Click fuori da editor/anteprima: la tastiera torna ai terminali, qualunque cosa faccia
         // poi il click (anche se va al programma con mouse reporting, come Claude Code).
-        let overlay = self.menu.is_some() || self.launcher.is_some() || self.shortcuts.is_some() || self.settings.is_some() || self.usage_panel.is_open() || self.env.open || self.browser_errors.is_open() || self.subs.panel.is_open() || self.finders_open();
+        let overlay = self.menu.is_some() || self.launcher.is_some() || self.shortcuts.is_some() || self.import_picker.is_some() || self.settings.is_some() || self.usage_panel.is_open() || self.env.open || self.browser_errors.is_open() || self.subs.panel.is_open() || self.finders_open();
         if button == MouseButton::Left && !overlay && self.explorer.release_if_outside(x, y) {
             if let Some(p) = self.focused() {
                 p.focus_event(true);
@@ -164,7 +165,10 @@ impl App {
 
     /// Tasto destro: chiude il popup o pannello aperto, altrimenti menu contestuale.
     fn right_down(&mut self, x: f32, y: f32) {
-        if self.shortcuts.is_some() {
+        if self.import_picker.is_some() {
+            self.import_picker = None;
+            self.invalidate();
+        } else if self.shortcuts.is_some() {
             self.close_shortcuts();
         } else if self.launcher.is_some() {
             self.launcher = None;
@@ -215,7 +219,8 @@ impl App {
 
     /// Click sinistro con un popup o un pannello aperto: lo gestisce lui.
     fn left_down_overlay(&mut self, x: f32, y: f32) -> bool {
-        if self.shortcuts_click(x, y) {
+        if self.import_picker_click(x, y) {
+        } else if self.shortcuts_click(x, y) {
         } else if self.menu.is_some() {
             self.menu_click(x, y);
         } else if self.env.open {
@@ -303,6 +308,10 @@ impl App {
     }
 
     pub(super) fn on_mouse_up(&mut self, button: MouseButton, x: f32, y: f32) {
+        if let Some(p) = self.import_picker.as_mut() {
+            p.mouse_up();
+            return;
+        }
         // Popup Cerca (src/control/app/finder_hooks.rs): fine della selezione nel campo.
         if button == MouseButton::Left && self.finders_mouse_up() {
             return;
@@ -672,6 +681,10 @@ impl App {
         self.win.track_mouse_leave();
         // Il suggerimento sta sopra a tutto: l'hover sulla sua «✕» si aggiorna sempre.
         self.hint_hover_move(x, y);
+        if self.import_picker.is_some() {
+            self.import_picker_move(x, y);
+            return;
+        }
         self.settings_hover_update(x, y);
         if self.shortcuts.is_some() {
             return;
@@ -815,7 +828,7 @@ impl App {
     /// `Some(cursore)` per le proprie aree; `None` lascia decidere al hit-test generale.
     pub(super) fn external_cursor_at(&self, x: f32, y: f32) -> Option<CursorKind> {
         // Menu a comparsa aperto: freccia ovunque.
-        if self.menu.is_some() || self.usage_panel.is_open() || self.launcher.is_some() || self.shortcuts.is_some() || self.browser_errors.is_open() || self.subs.panel.is_open() {
+        if self.menu.is_some() || self.usage_panel.is_open() || self.launcher.is_some() || self.shortcuts.is_some() || self.import_picker.is_some() || self.browser_errors.is_open() || self.subs.panel.is_open() {
             return Some(CursorKind::Arrow);
         }
         if let Some(c) = self.finders_cursor(x, y) {
@@ -935,6 +948,10 @@ impl App {
 
     /// Rotella: scrollback, eventi mouse all'app, o frecce in alternate screen.
     pub(super) fn on_wheel(&mut self, delta: i32, x: f32, y: f32) {
+        if self.import_picker.is_some() {
+            self.import_picker_wheel(delta);
+            return;
+        }
         if self.shortcuts_wheel(delta) {
             return;
         }

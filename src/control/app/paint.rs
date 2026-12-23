@@ -123,6 +123,8 @@ struct Overlays<'a> {
     menu: Option<&'a OpenMenu>,
     /// Foglio delle scorciatoie aperto (src/boundary/ui/shortcuts.rs).
     shortcuts: Option<&'a crate::boundary::ui::shortcuts::Sheet>,
+    /// Modale di scelta dell'app da cui importare connessioni SQL/SSH.
+    import_picker: Option<&'a crate::boundary::ui::import_picker::ImportPicker>,
     tip: Option<(Rect, String)>,
     /// Riquadro del suggerimento una tantum (src/control/app/hints_glue.rs).
     hint: Option<crate::boundary::ui::tooltip::Bubble>,
@@ -140,6 +142,7 @@ struct OverlayFx {
     env: OpenFx,
     menu: OpenFx,
     shortcuts: OpenFx,
+    import_picker: OpenFx,
     tooltip: OpenFx,
     hint: OpenFx,
     settings: OpenFx,
@@ -175,6 +178,7 @@ impl App {
             env: self.anim.overlay_fx(Overlay::Env, false),
             menu: self.anim.overlay_fx(Overlay::Menu, menu_up),
             shortcuts: self.anim.overlay_fx(Overlay::Shortcuts, false),
+            import_picker: self.anim.overlay_fx(Overlay::ImportPicker, false),
             tooltip: self.anim.overlay_fx(Overlay::Tooltip, false),
             hint: self.anim.overlay_fx(Overlay::Hint, false),
             settings: self.anim.overlay_fx(Overlay::Settings, false),
@@ -261,6 +265,7 @@ impl App {
             env_layout: self.env.open.then(|| self.env_layout()),
             menu: self.menu.as_ref().map(|(m, _)| m),
             shortcuts: self.shortcuts.as_ref(),
+            import_picker: self.import_picker.as_ref(),
             tip: self.tip.shown.clone(),
             hint: self.hint_view(),
             hint_close_hover: self.hint_close_hover,
@@ -273,6 +278,7 @@ impl App {
                 env: fx.env,
                 menu: fx.menu,
                 shortcuts: fx.shortcuts,
+                import_picker: fx.import_picker,
                 tooltip: fx.tooltip,
                 hint: fx.hint,
                 settings: fx.settings,
@@ -791,6 +797,10 @@ fn draw_overlays(d: &mut Draw, t: &Theme, v: &Overlays) {
     // Foglio delle scorciatoie (Ctrl+B ?, F1): overlay modale sopra tutto.
     if let Some(s) = v.shortcuts {
         with_open_fx(d, v.fx.shortcuts, |d| s.draw(d, t, v.client));
+    }
+    // Modale di scelta dell'applicazione per l'importazione di connessioni SQL/SSH.
+    if let Some(p) = v.import_picker {
+        with_open_fx(d, v.fx.import_picker, |d| p.draw(d, t, v.client));
     }
     // Tooltip del pulsante sotto il mouse (src/control/app/tooltip.rs), anche sopra i menu.
     if let Some((r, text)) = &v.tip {

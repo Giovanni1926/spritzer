@@ -50,6 +50,12 @@ base64 = "0.23"
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 getrandom = "0.4"
+# Import delle connessioni salvate da altri strumenti (src/entity/conn_import/decrypt.rs): AES-CBC e
+# SHA-1 per rileggere, sulla stessa macchina, le password che quegli strumenti hanno cifrato. Tutte
+# già nel grafo (transitive di aes-gcm/pbkdf2): qui solo dichiarate per usarle direttamente.
+aes = "0.9"
+cbc = { version = "0.2", default-features = false, features = ["alloc", "block-padding"] }
+sha1 = { version = "0.11", default-features = false }
 resvg = { package = "merman-resvg", version = "=0.50.1", default-features = false, features = ["text", "system-fonts"] }
 # WSDL dell'API explorer (src/entity/soap.rs): già nel grafo tramite resvg/usvg.
 roxmltree = "0.21"

@@ -52,3 +52,21 @@ Vale per le connessioni SQL e SSH.
   tutte; il messaggio finale dice quante importate e saltate. La password di cifratura si chiede
   solo se il file contiene password; sbagliata o file manomesso danno un errore chiaro.
 - Le password importate vanno nella Gestione credenziali di Windows, mai in `config.toml`.
+
+### Importa da altri strumenti
+
+«Importa connessioni…» riconosce dal contenuto, oltre al formato nativo, anche i file di altri
+strumenti; «Importa da un'app…» (visibile solo se la configurazione è installata) legge direttamente
+da `%APPDATA%` o dal registro. Nella scheda SQL: **SQL Developer** (`connections.json`) e **DBeaver**
+(`data-sources.json`). Nella scheda SSH: **WinSCP** (sessioni dal registro o `WinSCP.ini`) e
+**MobaXterm** (`MobaXterm.ini`/`.mxtsessions`, solo i segnalibri SSH).
+
+- Si importano sempre i dati delle connessioni (host, porta, database/servizio/SID, utente,
+  gruppo/cartella, colore dell'etichetta per SQL Developer). I nomi già usati seguono la stessa
+  scelta salta/sostituisci/rinomina.
+- Password SQL: da **DBeaver** si leggono (sta la chiave di DBeaver nella sua cartella) e vanno
+  nella Gestione credenziali. Da **SQL Developer** si leggono dai file **esportati con una
+  password** (si inserisce quella scelta all'esportazione); le password del profilo locale delle
+  versioni recenti (19+) non sono leggibili e la connessione si importa senza — il messaggio finale
+  dice quante password non si sono decifrate.
+- Le connessioni SSH (WinSCP, MobaXterm) non portano mai una password: la chiede `ssh` o l'agente.

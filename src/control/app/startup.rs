@@ -133,6 +133,8 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             anim_timer_on: false,
             welcome: crate::boundary::ui::welcome::Welcome::default(),
             shortcuts: None,
+            import_picker: None,
+            pending_import: None,
         };
         // Grandezze salvate di testo dell'editor e icone (1.0 = aspetto predefinito).
         app.explorer.set_zoom(app.config.editor_zoom);

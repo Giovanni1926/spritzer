@@ -12,6 +12,7 @@ pub mod anim;
 pub mod chrome;
 pub mod cli_launch;
 pub mod config;
+pub mod conn_import;
 pub mod conn_transfer;
 pub mod console;
 pub mod doc_tabs;

@@ -2376,8 +2376,10 @@ dependencies = [
 name = "spritzer"
 version = "0.2.1"
 dependencies = [
+ "aes",
  "aes-gcm",
  "base64",
+ "cbc",
  "embed-resource",
  "encoding_rs",
  "flate2",
@@ -2393,6 +2395,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "spellbook",
  "toml 0.9.12+spec-1.1.0",
