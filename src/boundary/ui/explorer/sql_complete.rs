@@ -427,7 +427,8 @@ impl Popup {
         }
         d.push_clip(left, g.text.y, (right - left).max(0.0), g.text.h);
         let w = (text.chars().count() + 2) as f32 * g.cw * 2.0;
-        d.text_pt(text, x, y + (g.line_h - g.ch) / 2.0, w, g.ch, hex(t.muted), g.pt, false, true);
+        let color = crate::entity::style::hint_color(t.fg, t.muted, t.bg);
+        d.text_pt(text, x, y + (g.line_h - g.ch) / 2.0, w, g.ch, hex(color), g.pt, false, true);
         d.pop_clip();
     }
 

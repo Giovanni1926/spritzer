@@ -2469,6 +2469,12 @@ static EN: &[(&str, &str)] = &[
     // Finestra del prompt: testo largo e pannello a schede (#204).
     ("Scrivi", "Write"),
     ("Scrivi la richiesta, oppure «template» per la lista", "Write the request, or «template» for the list"),
+    ("Richiesta · {}", "Request · {}"),
+    ("Prima scrivi la richiesta", "Write the request first"),
+    ("Esc chiudi il template", "Esc closes the template"),
+    ("Esc chiudi i template", "Esc closes the templates"),
+    ("Tab compila", "Tab fills"),
+    ("↓ salta", "↓ switch"),
     ("Revisione", "Review"),
     ("{} da decidere", "{} to decide"),
     ("Pronto", "Ready"),

@@ -179,6 +179,15 @@ impl Explorer {
             .unwrap_or_default()
     }
 
+    /// Azzera i template aperti e usati del prompt (dopo un invio riuscito).
+    pub fn prompt_clear_templates(&mut self) {
+        self.each_prompt_editor_mut(|e| {
+            if let Some(p) = e.prompt.as_deref_mut() {
+                p.clear_templates();
+            }
+        });
+    }
+
     /// Passa alla nota successiva o precedente nell'ordine del pannello: il cursore del «Prima»
     /// va sulla sua parola. `false` se non ci sono note.
     pub fn prompt_step_note(&mut self, c: Console, forward: bool) -> bool {

@@ -32,6 +32,7 @@ use crate::entity::theme::Theme;
 use std::ops::Range;
 
 pub(super) mod layout;
+pub(super) mod template_sections;
 pub(super) mod template_tip;
 mod actions;
 mod after_panel;
@@ -348,6 +349,8 @@ pub enum PromptClick {
     Handled(Vec<PromptOut>),
     /// Premuta una barra di scorrimento del «Dopo»: il trascinamento segue con [`PromptView::drag`].
     After(TextDrag),
+    /// Click su una sezione mancante del template (indice fra le mancanti): va compilata.
+    Section(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -464,6 +467,10 @@ pub struct PromptView {
     terms: Vec<(String, String)>,
     /// Template richiamati per nome nel «Prima» (#221): aperti e apertura annullabile.
     pub(super) templates: template_tip::TemplateTip,
+    /// Sezioni mancanti, domande in grigio e riga dei tasti sotto il testo (#222).
+    pub(super) sections: template_sections::SectionsView,
+    /// L'elenco di completamento è aperto: ha la precedenza sulle sezioni sotto il testo.
+    pub(super) completion_open: bool,
     /// Scheda attiva del pannello a schede (#204). Si parte da «Scrivi»: in una colonna mostra il
     /// testo, in largo (dove il testo si vede sempre) vale «Revisione».
     tab: Tab,
@@ -518,6 +525,8 @@ impl PromptView {
             body: Rect::default(),
             terms: Vec::new(),
             templates: template_tip::TemplateTip::default(),
+            sections: template_sections::SectionsView::default(),
+            completion_open: false,
             tab: Tab::Scrivi,
             writing: false,
             narrow: false,
@@ -532,6 +541,17 @@ impl PromptView {
     pub(super) fn note_word(&self, i: usize) -> Option<String> {
         let n = self.analysis.notes.get(i)?;
         self.last_text.get(n.range.clone()).map(str::to_string)
+    }
+
+    /// L'elenco di completamento aperto nasconde sezioni e riga dei tasti.
+    pub(super) fn set_completion_open(&mut self, open: bool) {
+        self.completion_open = open;
+    }
+
+    /// Azzera template aperti e sezioni del «Prima» (invio, «Scarta bozza», testo svuotato).
+    pub(super) fn clear_templates(&mut self) {
+        self.templates.clear();
+        self.sections.clear();
     }
 
     /// Testo nuovo (finestra appena aperta o riaperta con un incollato lungo): azzera l'analisi
@@ -551,11 +571,28 @@ impl PromptView {
         self.note_cursor = None;
         self.card.leave();
         self.templates.clear();
+        self.sections.clear();
         self.sync_text(text);
     }
 
     /// Allinea gli intervalli incollati al testo corrente (modifiche, annulla/ripeti).
     pub fn sync_text(&mut self, text: &str) {
+        if self.last_text != text {
+            self.pasted = adjust_pasted(&self.pasted, &self.last_text, text);
+            self.last_text = text.to_string();
+            self.card.close();
+            // Testo svuotato: i template aperti si azzerano (tranne quando è l'apertura di un
+            // template ad aver tolto il nome digitato, gestita da `sync_after_template_open`).
+            if text.is_empty() {
+                self.templates.clear();
+                self.sections.clear();
+            }
+        }
+    }
+
+    /// Dopo l'apertura di un template il testo può diventare vuoto (c'era solo il nome digitato):
+    /// si allineano testo e incollati senza azzerare i template appena aperti.
+    pub(super) fn sync_after_template_open(&mut self, text: &str) {
         if self.last_text != text {
             self.pasted = adjust_pasted(&self.pasted, &self.last_text, text);
             self.last_text = text.to_string();
@@ -979,6 +1016,12 @@ impl PromptView {
         if self.stats.contains(x, y) {
             return PromptClick::Handled(Vec::new());
         }
+        if let Some(click) = template_sections::prompt_click(self, x, y) {
+            if matches!(click, PromptClick::Section(_)) {
+                self.mark_writing();
+            }
+            return click;
+        }
         if self.layout.left_body.contains(x, y) {
             self.mark_writing();
             return PromptClick::Left;
@@ -1025,6 +1068,7 @@ impl PromptView {
             .or_else(|| self.multi.hover_key(x, y))
             .or_else(|| self.compare.hover_key(x, y))
             .or_else(|| self.microplan.hover_key(x, y))
+            .or_else(|| self.sections.hover_key(x, y))
             .or_else(|| self.hits.iter().position(|(_, r)| r.contains(x, y)).map(|i| i as u32))
     }
 
@@ -1171,6 +1215,7 @@ impl PromptView {
         self.hits.clear();
         self.note_tips.clear();
         self.note_words.clear();
+        self.sections.clear();
         let o = tones(t);
         let body = r;
         self.body = body;
@@ -1252,6 +1297,12 @@ impl PromptView {
                 editor.set_prompt_decor(gutter_marks, show_numbers, pasted.lines, pasted.captions);
                 // Prima passata: i fondi stanno sotto il testo, li disegna l'editor.
                 editor.set_underlays(marks::underlays(self, t, editor.buf.text().as_str()));
+                let metrics = template_sections::Metrics::for_editor(d, left_body, editor, zoom);
+                let ghosts = template_sections::inline_ghosts(&text, self, crate::entity::i18n::lang());
+                let footer = template_sections::layout_footer(self, &text, &metrics, &|s| {
+                    d.r.ui_text_width_sized(s, crate::entity::style::FONT_SMALL, false)
+                });
+                editor.set_prompt_extras(ghosts, footer.extra_height());
                 editor.draw_area(
                     d,
                     left_body,
@@ -1261,6 +1312,7 @@ impl PromptView {
                     hover,
                     zoom,
                 );
+                template_sections::draw_footer(self, d, t, editor, &footer);
                 marks::draw_marks(self, d, t, editor);
             }
             for (item, ar) in self.attach.draw(d, t, attach_rect, hover) {

@@ -38,7 +38,7 @@ pub const STATUS_H: f32 = 22.0;
 /// Barra di ricerca (`Ctrl+F`).
 pub const FIND_H: f32 = 32.0;
 /// Larghezza sensibile delle scrollbar.
-const BAR: f32 = 10.0;
+pub(in crate::boundary::ui::explorer) const BAR: f32 = 10.0;
 /// Larghezza minima dell'editor per la modalità affiancata.
 pub const SPLIT_MIN_W: f32 = 620.0;
 
@@ -285,6 +285,29 @@ pub struct Editor {
     pasted_captions: Vec<(usize, String)>,
     /// Fondi da disegnare sotto il testo, ordinati per riga (#205).
     underlays: Vec<Underlay>,
+    /// Testo grigio in linea nel «Prima»: riga di testo e suffisso (#222).
+    prompt_ghosts: Vec<(usize, String)>,
+    /// Spazio sotto l'ultima riga del «Prima» per sezioni e tasti del template (#222).
+    prompt_extra_h: f32,
+    /// Disposizione dei testi grigi in linea, una voce per riga di testo.
+    ghost_layouts: Vec<GhostLayout>,
+    /// Righe di schermo aggiunte dai testi grigi prima di ogni riga di testo.
+    ghost_before: Vec<usize>,
+    /// Righe di schermo totali aggiunte dai testi grigi in linea.
+    ghost_total_extra: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+struct GhostChunk {
+    /// 0 = sulla stessa riga di schermo dell'ultimo segmento del testo; 1.. = righe dopo.
+    extra_row: usize,
+    col: usize,
+    text: String,
+}
+
+#[derive(Clone, Debug, Default)]
+struct GhostLayout {
+    chunks: Vec<GhostChunk>,
 }
 
 /// Byte del file, entro il limite di dimensione.
@@ -430,6 +453,11 @@ impl Editor {
             pasted_lines: Vec::new(),
             pasted_captions: Vec::new(),
             underlays: Vec::new(),
+            prompt_ghosts: Vec::new(),
+            prompt_extra_h: 0.0,
+            ghost_layouts: Vec::new(),
+            ghost_before: Vec::new(),
+            ghost_total_extra: 0,
         })
     }
 
@@ -591,6 +619,11 @@ impl Editor {
             pasted_lines: Vec::new(),
             pasted_captions: Vec::new(),
             underlays: Vec::new(),
+            prompt_ghosts: Vec::new(),
+            prompt_extra_h: 0.0,
+            ghost_layouts: Vec::new(),
+            ghost_before: Vec::new(),
+            ghost_total_extra: 0,
         }
     }
 
@@ -655,6 +688,101 @@ impl Editor {
         let cols = cols.max(1);
         self.wrap_cols = cols;
         self.wrap_map.update(&self.buf.lines, &self.buf.line_stamps, cols);
+        self.update_ghost_layout();
+    }
+
+    /// Testi grigi in linea e spazio sotto l'ultima riga del «Prima» (#222).
+    pub(super) fn set_prompt_extras(&mut self, ghosts: Vec<(usize, String)>, extra_h: f32) {
+        if self.prompt_ghosts == ghosts && self.prompt_extra_h == extra_h {
+            return;
+        }
+        self.prompt_ghosts = ghosts;
+        self.prompt_extra_h = extra_h.max(0.0);
+        self.update_ghost_layout();
+    }
+
+    /// Ricalcola la disposizione dei testi grigi in linea con l'ultimo a capo.
+    fn update_ghost_layout(&mut self) {
+        let n = self.buf.lines.len();
+        let mut layouts = Vec::with_capacity(n);
+        let mut before = Vec::with_capacity(n);
+        let mut total = 0usize;
+        if self.wrap && !self.prompt_ghosts.is_empty() && self.wrap_map.width() > 0 {
+            let width = self.wrap_map.width().max(1);
+            let mut ghosts: Vec<Option<&str>> = vec![None; n];
+            for (line, s) in &self.prompt_ghosts {
+                if *line < n && !s.is_empty() {
+                    ghosts[*line] = Some(s.as_str());
+                }
+            }
+            let wrap = super::prompt_view::template_sections::wrap_mono;
+            for line in 0..n {
+                before.push(total);
+                let Some(ghost) = ghosts[line] else {
+                    layouts.push(GhostLayout::default());
+                    continue;
+                };
+                let segs = self.wrap_map.segments(line);
+                let start_col = segs.last().map_or(0, |s| s.cols);
+                let full_row = start_col >= width;
+                let chunks = if full_row { wrap(ghost, width, width) } else { wrap(ghost, width - start_col, width) };
+                let mut out = Vec::with_capacity(chunks.len());
+                let mut extra_rows = 0usize;
+                for (k, chunk) in chunks.into_iter().enumerate() {
+                    let extra_row = if full_row { k + 1 } else { k };
+                    let col = if extra_row == 0 { start_col } else { 0 };
+                    extra_rows = extra_rows.max(extra_row);
+                    out.push(GhostChunk { extra_row, col, text: chunk });
+                }
+                total += extra_rows;
+                layouts.push(GhostLayout { chunks: out });
+            }
+        } else {
+            for _ in 0..n {
+                layouts.push(GhostLayout::default());
+                before.push(0);
+            }
+        }
+        self.ghost_layouts = layouts;
+        self.ghost_before = before;
+        self.ghost_total_extra = total;
+    }
+
+    /// Riga di schermo iniziale della riga di testo `line`, testi grigi in linea compresi.
+    fn line_display_start(&self, line: usize) -> usize {
+        self.wrap_map.line_start_row(line) + self.ghost_before.get(line).copied().unwrap_or(0)
+    }
+
+    /// Riga di testo e segmento di una riga di schermo; `None` per le continuazioni dei testi
+    /// grigi in linea o oltre il testo.
+    fn display_line_of_row(&self, drow: usize) -> Option<(usize, usize)> {
+        if self.buf.lines.is_empty() {
+            return None;
+        }
+        if !self.wrap {
+            return (drow < self.buf.lines.len()).then_some((drow, 0));
+        }
+        let mut lo = 0usize;
+        let mut hi = self.buf.lines.len();
+        while lo + 1 < hi {
+            let mid = (lo + hi) / 2;
+            if self.line_display_start(mid) <= drow {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        if self.line_display_start(lo) > drow {
+            return None;
+        }
+        let segs = self.wrap_map.segments(lo).len().max(1);
+        let rel = drow - self.line_display_start(lo);
+        (rel < segs).then_some((lo, rel))
+    }
+
+    /// Righe di schermo occupate dal testo (righe andate a capo e continuazioni grigie).
+    pub(in crate::boundary::ui::explorer) fn prompt_text_rows(&self) -> usize {
+        if self.wrap { self.wrap_map.rows() + self.ghost_total_extra } else { self.buf.lines.len() }
     }
 
     /// Ricalcola la mappa con la geometria dell'ultimo disegno.
@@ -677,7 +805,8 @@ impl Editor {
     /// Posizione (riga di schermo, colonna in celle) di `pos`; senza `wrap` è la riga di testo.
     pub(super) fn screen_pos(&self, pos: Pos) -> (usize, usize) {
         if self.wrap {
-            self.wrap_map.screen_of(&self.buf.lines, pos)
+            let (row, col) = self.wrap_map.screen_of(&self.buf.lines, pos);
+            (row + self.ghost_before.get(pos.line).copied().unwrap_or(0), col)
         } else {
             let line = self.buf.lines.get(pos.line).map_or("", String::as_str);
             (pos.line, vcol(line, pos.col))
@@ -689,7 +818,7 @@ impl Editor {
     pub(super) fn screen_segments(&self, line: usize) -> Vec<(usize, Segment)> {
         let Some(text) = self.buf.lines.get(line) else { return Vec::new() };
         if self.wrap {
-            let start_row = self.wrap_map.line_start_row(line);
+            let start_row = self.line_display_start(line);
             self.wrap_map
                 .segments(line)
                 .iter()
@@ -715,6 +844,9 @@ impl Editor {
         self.scroll_x = 0.0;
         self.scroll_y = 0.0;
         self.wrap_map.reset();
+        self.ghost_layouts.clear();
+        self.ghost_before.clear();
+        self.ghost_total_extra = 0;
     }
 
     pub fn is_http(&self) -> bool {
@@ -993,7 +1125,9 @@ impl Editor {
         }
         let v = ((x - g.text.x - g.gutter + self.scroll_x) / g.cw).floor().max(0.0) as usize;
         if self.wrap {
-            return self.wrap_map.char_at(&self.buf.lines, row as usize, v);
+            let (line, seg) = self.display_line_of_row(row as usize)?;
+            let buffer_row = self.wrap_map.line_start_row(line) + seg;
+            return self.wrap_map.char_at(&self.buf.lines, buffer_row, v);
         }
         let line = row as usize;
         let text = self.buf.lines.get(line)?;
@@ -1029,9 +1163,20 @@ impl Editor {
         let row = ((y - g.text.y + self.scroll_y) / lh).floor().max(0.0) as usize;
         let v = ((x - g.text.x - g.gutter + self.scroll_x) / g.cw.max(1.0)).round().max(0.0) as usize;
         if self.wrap {
-            let rows = self.wrap_map.rows();
-            let row = row.min(rows.saturating_sub(1));
-            return self.wrap_map.pos_at(&self.buf.lines, row, v);
+            if self.buf.lines.is_empty() {
+                return Pos::default();
+            }
+            if let Some((line, seg)) = self.display_line_of_row(row) {
+                let buffer_row = self.wrap_map.line_start_row(line) + seg;
+                return self.wrap_map.pos_at(&self.buf.lines, buffer_row, v);
+            }
+            // Continuazione di un testo grigio o piè di pagina: fine della riga di testo a cui
+            // appartiene (o dell'ultima riga).
+            let line = (0..self.buf.lines.len())
+                .rev()
+                .find(|&l| self.line_display_start(l) <= row)
+                .unwrap_or(0);
+            return Pos::new(line, self.buf.lines[line].len());
         }
         let line = row.min(self.buf.lines.len() - 1);
         Pos::new(line, col_at(&self.buf.lines[line], v))
@@ -1074,11 +1219,7 @@ impl Editor {
         }
         self.sync_wrap_from_geo();
         let line = line.min(self.buf.lines.len() - 1);
-        let row = if self.wrap {
-            self.wrap_map.line_start_row(line)
-        } else {
-            line
-        };
+        let row = if self.wrap { self.line_display_start(line) } else { line };
         let view_h = (g.text.h - BAR).max(g.line_h);
         let target = row as f32 * g.line_h - view_h / 3.0;
         self.scroll_y = target.clamp(0.0, g.max_y.max(0.0));
@@ -1121,10 +1262,11 @@ impl Editor {
             let cols = ((text_w / cw).floor() as usize).max(1);
             self.sync_wrap(cols);
             let rows = self.wrap_map.rows().max(1);
-            let max_y = (rows as f32 * lh - area.h + lh * 3.0).max(0.0);
+            let content_h = rows as f32 * lh + self.ghost_total_extra as f32 * lh + self.prompt_extra_h;
+            let max_y = (content_h - area.h + lh * 3.0).max(0.0);
             return (gutter, text_w, 0.0, max_y);
         }
-        let max_y = (n as f32 * lh - area.h + lh * 3.0).max(0.0);
+        let max_y = (n as f32 * lh + self.prompt_extra_h - area.h + lh * 3.0).max(0.0);
         let max_x = (self.longest() as f32 * cw - text_w + cw * 6.0).max(0.0);
         (gutter, text_w, max_x, max_y)
     }
@@ -1326,6 +1468,7 @@ impl Editor {
     /// Tasto premuto (codice virtuale) con l'editor attivo.
     pub fn key(&mut self, vk: u16, ctrl: bool, shift: bool, alt: bool) -> KeyOut {
         self.note = None;
+        let version_before = self.buf.version;
         // Opzioni della ricerca con la barra in scrittura: Alt+C maiuscole, Alt+W parola, Alt+R regex.
         if alt && !ctrl && self.find.as_ref().is_some_and(|f| f.active) {
             let bit = match vk {
@@ -1600,6 +1743,12 @@ impl Editor {
         }
         if let Some(before) = history {
             self.prompt_history_changed(&before);
+        }
+        // Testo svuotato nel «Prima»: i template aperti si azzerano (#222).
+        if self.prompt.is_some() && self.buf.version != version_before && self.buf.text().is_empty()
+            && let Some(p) = self.prompt.as_deref_mut()
+        {
+            p.clear_templates();
         }
         KeyOut::Done
     }
@@ -2063,7 +2212,7 @@ impl Editor {
         self.geo.ch = ch;
         self.geo.max_x = max_x;
         self.geo.max_y = max_y;
-        let total_rows = if self.wrap { self.wrap_map.rows() } else { n };
+        let total_rows = if self.wrap { self.wrap_map.rows() + self.ghost_total_extra } else { n };
         // Salto chiesto da `reveal_block`: riga del cursore a un terzo dell'altezza, colonna in vista.
         if self.reveal_pending {
             self.reveal_pending = false;
@@ -2083,7 +2232,10 @@ impl Editor {
         let last = (first + (area.h / lh).ceil() as usize + 1).min(total_rows);
         let last_line = if self.wrap {
             if last > 0 {
-                self.wrap_map.line_of_row(last - 1).map_or(last, |(line, _)| line + 1)
+                match self.display_line_of_row(last - 1) {
+                    Some((line, _)) => line + 1,
+                    None => n,
+                }
             } else {
                 0
             }
@@ -2107,7 +2259,7 @@ impl Editor {
         for row in first..last {
             let y = area.y + row as f32 * lh - self.scroll_y;
             let (i, seg_idx) = if self.wrap {
-                match self.wrap_map.line_of_row(row) {
+                match self.display_line_of_row(row) {
                     Some(v) => v,
                     None => continue,
                 }
@@ -2256,15 +2408,9 @@ impl Editor {
                 }
             }
         }
-        // «Prima» vuoto: testo grigio con l'invito ai template.
-        if self.prompt.is_some() && self.buf.lines.len() == 1 && self.buf.lines[0].is_empty() {
-            let text = crate::entity::i18n::tr(super::prompt_view::template_tip::PLACEHOLDER);
-            let w = (text.chars().count() + 2) as f32 * cw * 2.0;
-            let y = area.y + ty - self.scroll_y;
-            d.push_clip(x_text, area.y, (area.w - gutter).max(0.0), area.h);
-            d.text_pt(text, tx0, y, w, ch, hex(t.muted), pt, false, false);
-            d.pop_clip();
-        }
+        // Testi grigi in linea del «Prima» (domande, invito ai template): fuori dal buffer, così
+        // non si selezionano né si copiano; seguono lo scorrimento e vanno a capo (#222).
+        self.draw_prompt_ghosts(d, area, t, x_text, tx0, ty, lh, ch, pt, cw, first, last);
         // Cursore.
         let (cur_row, cur_col) = self.cursor_cells();
         if cur_row >= first && cur_row < last {
@@ -2283,6 +2429,49 @@ impl Editor {
         self.geo.hbar = Bar::new(false, Rect::new(x_text, area.y + area.h - BAR, text_w, BAR), text_w, max_x, self.scroll_x);
         for b in [self.geo.vbar, self.geo.hbar].into_iter().flatten() {
             b.draw(d, t, hover);
+        }
+        d.pop_clip();
+    }
+
+    /// Testo grigio in linea del «Prima»: frammenti già andati a capo con l'ultimo a capo.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_prompt_ghosts(
+        &self,
+        d: &mut Draw,
+        area: Rect,
+        t: &Theme,
+        x_text: f32,
+        tx0: f32,
+        ty: f32,
+        lh: f32,
+        ch: f32,
+        pt: f32,
+        cw: f32,
+        first: usize,
+        last: usize,
+    ) {
+        if self.ghost_layouts.is_empty() {
+            return;
+        }
+        let color = crate::entity::style::hint_color(t.fg, t.muted, t.bg);
+        let text_w = (area.w - self.geo.gutter - BAR).max(cw);
+        d.push_clip(x_text, area.y, (area.w - self.geo.gutter).max(0.0), area.h);
+        for (line, layout) in self.ghost_layouts.iter().enumerate() {
+            if layout.chunks.is_empty() || line >= self.buf.lines.len() {
+                continue;
+            }
+            let segs = self.wrap_map.segments(line).len().max(1);
+            let start = self.line_display_start(line);
+            for chunk in &layout.chunks {
+                let drow = start + segs - 1 + chunk.extra_row;
+                if drow < first || drow >= last {
+                    continue;
+                }
+                let y = area.y + drow as f32 * lh - self.scroll_y;
+                let x = tx0 + chunk.col as f32 * cw;
+                let w = (text_w - chunk.col as f32 * cw).max(cw) + cw * 2.0;
+                d.text_pt(&chunk.text, x, y + ty, w, ch, hex(color), pt, false, false);
+            }
         }
         d.pop_clip();
     }

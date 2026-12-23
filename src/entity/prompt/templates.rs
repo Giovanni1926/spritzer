@@ -558,11 +558,65 @@ pub fn missing_sections(open: &[&'static Template], text: &str) -> Vec<&'static 
         .collect()
 }
 
-/// Testo dopo aver tolto le sezioni vuote, con gli intervalli riportati sul testo nuovo.
+/// La sezione il cui titolo apre la riga (in italiano o in inglese), con il testo dopo i due
+/// punti. Un titolo dentro una frase non conta.
+pub fn line_section(line: &str) -> Option<(&'static Section, &str)> {
+    for t in &ALL {
+        for s in &t.sections {
+            if let Some(rest) = strip_title_colon(line, s.title_it) {
+                return Some((s, rest));
+            }
+            if let Some(rest) = strip_title_colon(line, s.title_en) {
+                return Some((s, rest));
+            }
+        }
+    }
+    None
+}
+
+/// La riga è un titolo di sezione ancora vuoto (solo spazi dopo i due punti)?
+pub fn empty_section_line(line: &str) -> Option<&'static Section> {
+    let (s, rest) = line_section(line)?;
+    rest.trim().is_empty().then_some(s)
+}
+
+/// Domanda da mostrare in grigio dopo un titolo vuoto: quella del primo template aperto che
+/// contiene la sezione, altrimenti quella del primo template che la offre.
+pub fn question_for_section(section: &Section, open: &[&'static Template], lang: Lang) -> &'static str {
+    combined_sections(open)
+        .into_iter()
+        .find(|s| same_section(s, section))
+        .unwrap_or(section)
+        .question(lang)
+}
+
+/// C'è una richiesta scritta? Valgono le righe che non sono titoli di sezione né righe fisse
+/// dei template (come quella di `studio`).
+pub fn request_present(text: &str) -> bool {
+    text.lines().any(|line| {
+        line_section(line).is_none()
+            && !ALL.iter().any(|t| {
+                [t.fixed_line_it, t.fixed_line_en]
+                    .into_iter()
+                    .flatten()
+                    .any(|fixed| line == fixed)
+            })
+            && !line.trim().is_empty()
+    })
+}
+
+/// Domanda della richiesta del template aperto per ultimo.
+pub fn request_question(open: &[&'static Template], lang: Lang) -> Option<&'static str> {
+    open.last().map(|t| t.request(lang))
+}
+
+/// Testo dopo aver tolto le sezioni vuote, con gli intervalli riportati sul testo nuovo e gli
+/// intervalli tolti nel testo originale (per riportare le posizioni delle note).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cleaned {
     pub text: String,
     pub ranges: Vec<Range<usize>>,
+    pub removed: Vec<Range<usize>>,
 }
 
 /// Toglie dal testo i titoli di sezione vuoti e riporta `ranges` (intervalli in byte del testo
@@ -572,7 +626,7 @@ pub struct Cleaned {
 /// il contenuto può stare anche nelle righe sotto. I titoli dentro una frase non contano.
 pub fn strip_empty_sections(text: &str, ranges: &[Range<usize>]) -> Cleaned {
     if text.is_empty() {
-        return Cleaned { text: String::new(), ranges: ranges.to_vec() };
+        return Cleaned { text: String::new(), ranges: ranges.to_vec(), removed: Vec::new() };
     }
     let lines = split_lines(text);
     let is_title: Vec<bool> = lines
@@ -626,7 +680,7 @@ pub fn strip_empty_sections(text: &str, ranges: &[Range<usize>]) -> Cleaned {
     }
     let removed = merge_ranges(removed);
     if removed.is_empty() {
-        return Cleaned { text: text.to_string(), ranges: ranges.to_vec() };
+        return Cleaned { text: text.to_string(), ranges: ranges.to_vec(), removed: Vec::new() };
     }
 
     let mut new_text = String::with_capacity(text.len());
@@ -651,7 +705,73 @@ pub fn strip_empty_sections(text: &str, ranges: &[Range<usize>]) -> Cleaned {
             start..end.max(start)
         })
         .collect();
-    Cleaned { text: new_text, ranges: mapped }
+    Cleaned { text: new_text, ranges: mapped, removed }
+}
+
+/// Riporta una posizione del testo senza sezioni vuote al testo originale.
+pub fn map_cleaned_pos(pos: usize, removed: &[Range<usize>]) -> usize {
+    let mut shift = 0usize;
+    for sp in removed {
+        let new_start = sp.start.saturating_sub(shift);
+        let new_end = sp.end.saturating_sub(shift);
+        if pos <= new_start {
+            return pos + shift;
+        }
+        if pos < new_end {
+            return sp.start;
+        }
+        shift += sp.end - sp.start;
+    }
+    pos + shift
+}
+
+/// Riporta un intervallo del testo senza sezioni vuote al testo originale.
+pub fn map_cleaned_range(range: Range<usize>, removed: &[Range<usize>]) -> Range<usize> {
+    let start = map_cleaned_pos(range.start, removed);
+    let end = map_cleaned_pos(range.end.max(range.start), removed).max(start);
+    start..end
+}
+
+/// Toglie dal testo le righe dei titoli di sezione vuoti (di qualunque template), lasciando
+/// intatto il resto e senza spazi in coda.
+pub fn without_empty_titles(text: &str) -> String {
+    let lines: Vec<&str> = text
+        .split('\n')
+        .filter(|line| empty_section_line(line).is_none())
+        .collect();
+    lines.join("\n").trim_end().to_string()
+}
+
+/// Inserisce `section` come in [`insert_section`], togliendo prima gli altri titoli di sezione
+/// rimasti vuoti (come quando si passa a un'altra sezione senza scrivere quella in corso).
+pub fn compile_section(
+    text: &str,
+    open: &[&'static Template],
+    section: &'static Section,
+    lang: Lang,
+) -> Insertion {
+    let base = without_empty_titles(text);
+    insert_section(&base, open, section, lang)
+}
+
+/// Toglie la riga `line` (0-based) se è il titolo di una sezione ancora vuoto: testo nuovo e
+/// posizione (byte) del cursore, alla fine del testo rimasto prima della riga tolta. `None` se
+/// la riga non è un titolo vuoto o non esiste.
+pub fn remove_empty_title_line(text: &str, line: usize) -> Option<(String, usize)> {
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    if line >= lines.len() || empty_section_line(lines[line]).is_none() {
+        return None;
+    }
+    lines.remove(line);
+    let prefix = lines[..line.min(lines.len())].join("\n");
+    let prima = prefix.trim_end();
+    let cursor = prima.len();
+    let out = if line >= lines.len() {
+        prima.to_string()
+    } else {
+        lines.join("\n")
+    };
+    Some((out, cursor))
 }
 
 /// Risultato dell'inserimento di una sezione: testo nuovo e posizione in byte del cursore.
@@ -1345,5 +1465,100 @@ mod tests {
         assert!(st.open_ids().is_empty());
 
         assert!(TemplateState::restore(&[], true).is_empty());
+    }
+
+    #[test]
+    fn line_section_recognizes_titles_in_both_languages_and_empty_ones() {
+        let (s, rest) = line_section("Verifica: ").unwrap();
+        assert_eq!(s.title_it, "Verifica");
+        assert_eq!(rest, " ");
+        assert!(empty_section_line("Verifica: ").is_some());
+        assert!(empty_section_line("Verifica: cargo test").is_none());
+        assert!(empty_section_line("Una frase con Verifica: dentro").is_none());
+        assert!(line_section("what happens: x").is_some());
+        assert!(empty_section_line("cosa succede:   ").is_some());
+        assert!(line_section("Cosa succede senza due punti").is_none());
+    }
+
+    #[test]
+    fn question_follows_the_open_templates_then_the_first_template() {
+        let bug = t("bug");
+        let feature = t("feature");
+        assert_eq!(
+            question_for_section(&bug.sections[2], &[], Lang::It),
+            "come ti accorgi che è a posto?"
+        );
+        assert_eq!(
+            question_for_section(&feature.sections[2], &[feature], Lang::It),
+            "come ti accorgi che funziona?"
+        );
+        // Con più template aperti vale la domanda del primo che contiene la sezione.
+        assert_eq!(
+            question_for_section(&feature.sections[2], &[bug, feature], Lang::It),
+            "come ti accorgi che è a posto?"
+        );
+        assert_eq!(request_question(&[bug, feature], Lang::It), Some(feature.request_it));
+        assert_eq!(request_question(&[], Lang::It), None);
+    }
+
+    #[test]
+    fn request_present_ignores_titles_fixed_lines_and_blanks() {
+        assert!(!request_present(""));
+        assert!(!request_present("\n\n"));
+        assert!(!request_present("Verifica: \nCosa succede: "));
+        assert!(!request_present("\nÈ uno studio: non modificare i file del progetto."));
+        assert!(request_present("Richiesta"));
+        assert!(request_present("Cosa succede: si perde il nome"));
+        assert!(request_present("Richiesta\nÈ uno studio: non modificare i file del progetto."));
+    }
+
+    #[test]
+    fn compile_section_removes_other_empty_titles_and_keeps_order() {
+        let bug = t("bug");
+        let feature = t("feature");
+        let open = [bug, feature];
+        // Tra due sezioni già scritte.
+        let r = compile_section(
+            "Richiesta\n\nCosa succede: x\nVerifica: y",
+            &open,
+            &bug.sections[1],
+            Lang::It,
+        );
+        assert_eq!(
+            r.text,
+            "Richiesta\n\nCosa succede: x\nCome riprodurlo: \nVerifica: y"
+        );
+        // Un titolo rimasto vuoto sparisce quando si passa a un'altra sezione.
+        let r = compile_section("Richiesta\n\nCosa succede: \n", &open, &bug.sections[1], Lang::It);
+        assert_eq!(r.text, "Richiesta\n\nCome riprodurlo: ");
+        assert_eq!(r.cursor, r.text.len());
+    }
+
+    #[test]
+    fn remove_empty_title_line_last_middle_and_not_a_title() {
+        let (text, cursor) = remove_empty_title_line("Richiesta\n\nVerifica: ", 2).unwrap();
+        assert_eq!(text, "Richiesta");
+        assert_eq!(cursor, "Richiesta".len());
+
+        let (text, cursor) =
+            remove_empty_title_line("Richiesta\n\nCosa succede: x\nVerifica: \nCome riprodurlo: y", 3).unwrap();
+        assert_eq!(text, "Richiesta\n\nCosa succede: x\nCome riprodurlo: y");
+        assert_eq!(cursor, "Richiesta\n\nCosa succede: x".len());
+
+        assert!(remove_empty_title_line("Richiesta\n\nVerifica: cargo test", 2).is_none());
+        assert!(remove_empty_title_line("Richiesta", 5).is_none());
+    }
+
+    #[test]
+    fn cleaned_ranges_map_back_to_original_positions() {
+        let text = "Introduzione\n\nFonti: \nDomande: a\nFine";
+        let start = text.find("a\nFine").unwrap();
+        let c = strip_empty_sections(text, &[start..start + 1]);
+        assert_eq!(c.text, "Introduzione\n\nDomande: a\nFine");
+        assert_eq!(&c.text[c.ranges[0].clone()], "a");
+        assert_eq!(c.removed.len(), 1);
+        let back = map_cleaned_range(c.ranges[0].clone(), &c.removed);
+        assert_eq!(&text[back], "a");
+        assert_eq!(map_cleaned_pos(c.text.len(), &c.removed), text.len());
     }
 }
