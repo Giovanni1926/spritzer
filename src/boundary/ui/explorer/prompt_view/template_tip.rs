@@ -8,11 +8,18 @@
 use super::super::editor::Editor;
 use super::{byte_line_col, line_starts};
 use crate::entity::i18n::Lang;
+use crate::entity::prompt::draft::DraftTemplates;
 use crate::entity::prompt::templates::{self, SearchHit, Template, TemplateState};
 use crate::entity::text::buffer::Pos;
 
 /// Testo grigio mostrato nel «Prima» vuoto.
 pub(in crate::boundary::ui::explorer) const PLACEHOLDER: &str = "Scrivi la richiesta, oppure «template» per la lista";
+
+/// Testo grigio del «Prima» vuoto: c'è solo con i template accesi (#225).
+#[allow(dead_code)]
+pub(in crate::boundary::ui::explorer) fn placeholder(e: &Editor) -> Option<&'static str> {
+    e.prompt.as_deref().filter(|p| p.settings.templates_enabled()).map(|_| PLACEHOLDER)
+}
 
 /// Stato dei template di un prompt e delle aperture ancora annullabili con `Ctrl+Z`.
 #[derive(Clone, Debug, Default)]
@@ -20,6 +27,8 @@ pub(in crate::boundary::ui::explorer) struct TemplateTip {
     state: TemplateState,
     /// Aperture in ordine: l'ultima è quella che un `Ctrl+Z` può togliere.
     undo: Vec<UndoOpen>,
+    /// Sezione mancante evidenziata (indice fra quelle mancanti; 0 = la prima).
+    selected: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -32,26 +41,80 @@ struct UndoOpen {
 }
 
 impl TemplateTip {
-    /// Azzera lo stato (nuovo testo, finestra riaperta da bozza o file).
-    pub(super) fn clear(&mut self) {
+    /// Azzera lo stato (nuovo testo, finestra riaperta da bozza o file, invio, «Scarta bozza»,
+    /// template spenti).
+    pub(in crate::boundary::ui::explorer) fn clear(&mut self) {
         self.state.clear();
         self.undo.clear();
+        self.selected = 0;
     }
 
-    /// Template aperti, in ordine di apertura (usato dai test e da #222).
+    /// Template aperti, in ordine di apertura.
     #[allow(dead_code)]
     pub(in crate::boundary::ui::explorer) fn open_ids(&self) -> Vec<&'static str> {
         self.state.open_ids()
     }
 
-    /// Template usati, in ordine di primo uso (usato dai test e dalla bozza in #222).
+    /// Template usati, in ordine di primo uso (usato dalla bozza in #222).
     #[allow(dead_code)]
     pub(in crate::boundary::ui::explorer) fn used_ids(&self) -> Vec<&'static str> {
         self.state.used_ids()
     }
 
+    /// Template aperti, in ordine di apertura.
+    pub(in crate::boundary::ui::explorer) fn open(&self) -> &[&'static Template] {
+        self.state.open()
+    }
+
+    pub(in crate::boundary::ui::explorer) fn missing_sections(
+        &self,
+        text: &str,
+    ) -> Vec<&'static crate::entity::prompt::templates::Section> {
+        self.state.missing_sections(text)
+    }
+
+    /// Il prompt corrente ha usato almeno un template (aperto o chiuso con `Esc`).
+    pub(in crate::boundary::ui::explorer) fn is_used(&self) -> bool {
+        !self.state.is_empty()
+    }
+
+    /// Chiude i template aperti lasciandoli fra gli usati (`Esc`): il testo resta.
+    pub(in crate::boundary::ui::explorer) fn close_all(&mut self) {
+        self.state.close_all();
+        self.selected = 0;
+    }
+
+    #[allow(dead_code)]
+    pub(in crate::boundary::ui::explorer) fn selected(&self) -> usize {
+        self.selected
+    }
+
+    pub(in crate::boundary::ui::explorer) fn set_selected(&mut self, selected: usize) {
+        self.selected = selected;
+    }
+
+    pub(in crate::boundary::ui::explorer) fn selected_in(&self, len: usize) -> usize {
+        if len == 0 { 0 } else { self.selected.min(len - 1) }
+    }
+
+    /// Template da salvare nella bozza: id usati in ordine e se sono ancora tutti aperti.
+    pub(in crate::boundary::ui::explorer) fn draft(&self) -> DraftTemplates {
+        let used = self.state.used_ids().into_iter().map(str::to_string).collect::<Vec<_>>();
+        let open = !used.is_empty() && self.state.open().len() == self.state.used().len();
+        DraftTemplates::new(used, open)
+    }
+
+    /// Ricostruisce lo stato dalla bozza: id sconosciuti ignorati, doppioni tolti.
+    pub(super) fn restore(&mut self, used: &[String], open: bool) {
+        let ids = used.iter().map(String::as_str).collect::<Vec<_>>();
+        self.state = TemplateState::restore(&ids, open);
+        self.undo.clear();
+        self.selected = 0;
+    }
+
     /// Registra l'apertura di `template` che ha portato il testo da `before` ad `after`.
     pub(super) fn record_open(&mut self, template: &'static Template, before: String, after: String) {
+        self.selected = 0;
         let was_used = self.state.used().iter().any(|t| t.id == template.id);
         let was_open = self.state.open().iter().any(|t| t.id == template.id);
         self.state.open_template(template);
@@ -102,6 +165,9 @@ pub(in crate::boundary::ui::explorer) fn completion(e: &Editor) -> Option<Match>
         return None;
     }
     let prompt = e.prompt.as_deref()?;
+    if !prompt.settings.templates_enabled() {
+        return None;
+    }
     if prompt.file.as_ref().is_some_and(|f| f.instructions) {
         return None;
     }
@@ -179,6 +245,7 @@ pub(in crate::boundary::ui::explorer) fn open_in_editor(e: &mut Editor, template
     e.buf.goal = None;
     e.ensure_visible();
     if let Some(p) = e.prompt.as_deref_mut() {
+        p.sync_after_template_open(&new);
         p.mark_writing();
         p.templates.record_open(template, old, new);
     }
@@ -317,6 +384,100 @@ mod tests {
         assert_ne!(before, e.buf.text());
         assert!(e.prompt.as_ref().unwrap().templates.open_ids().is_empty());
         assert!(e.prompt.as_ref().unwrap().templates.used_ids().is_empty());
+    }
+
+    #[test]
+    fn disabling_templates_turns_off_completion_and_placeholder() {
+        use crate::entity::config::Config;
+        use crate::entity::workspace_settings::{PromptWindowSettings, WorkspaceSettings};
+
+        let mut e = editor("bug");
+        assert!(completion(&e).is_some());
+        assert_eq!(placeholder(&e), Some(PLACEHOLDER));
+        assert!(open_in_editor(&mut e, t("bug")));
+        assert_eq!(e.buf.text(), "");
+
+        let mut config = Config::default();
+        assert!(config.set_prompt_templates(false));
+        let snapshot = PromptWindowSettings::from_parts(&config, &WorkspaceSettings::default());
+        assert!(e.prompt.as_deref_mut().unwrap().settings.sync(snapshot));
+        assert!(!e.prompt.as_deref().unwrap().settings.templates_enabled());
+        assert!(completion(&e).is_none());
+        assert_eq!(placeholder(&e), None);
+    }
+
+    #[test]
+    fn used_template_stays_after_close_and_clears_with_new_prompt_or_emptied_text() {
+        let mut e = editor("bug");
+        assert!(!e.prompt.as_ref().unwrap().has_used_template(), "nessun template");
+        assert!(open_in_editor(&mut e, t("bug")));
+        assert_eq!(e.buf.text(), "");
+        {
+            let text = e.buf.text();
+            let p = e.prompt.as_deref_mut().unwrap();
+            // L'apertura da sola lascia il testo vuoto ma non azzera lo stato.
+            p.sync_text(&text);
+            assert!(p.has_used_template(), "template aperto");
+            assert_eq!(p.templates.open_ids(), vec!["bug"]);
+            // Chiuso con Esc: resta fra i usati.
+            p.templates.close_all();
+            assert!(p.templates.open_ids().is_empty());
+            assert!(p.has_used_template(), "template chiuso");
+            assert_eq!(p.templates.used_ids(), vec!["bug"]);
+        }
+        // Testo nuovo (invio, «Scarta bozza», `clear_prompt_templates`): si riparte da zero.
+        e.prompt.as_deref_mut().unwrap().clear_templates();
+        assert!(!e.prompt.as_ref().unwrap().has_used_template());
+
+        // Testo svuotato a mano: anche i template si azzerano.
+        let mut e = editor("Richiesta\nbug");
+        assert!(open_in_editor(&mut e, t("bug")));
+        assert_eq!(e.buf.text(), "Richiesta");
+        {
+            let p = e.prompt.as_deref_mut().unwrap();
+            assert!(p.has_used_template());
+            p.sync_text("");
+            assert!(!p.has_used_template(), "testo svuotato");
+        }
+    }
+
+    #[test]
+    fn draft_restore_roundtrip_keeps_order_open_flag_and_ignores_unknown() {
+        let mut e = editor("Richiesta\nbug");
+        assert!(open_in_editor(&mut e, t("bug")));
+        e.buf.set_text("Richiesta\n\nVerifica: cargo test\nfeature");
+        let last = e.buf.lines.len() - 1;
+        e.buf.cursor = Pos::new(last, e.buf.lines[last].len());
+        e.buf.anchor = e.buf.cursor;
+        assert!(open_in_editor(&mut e, t("feature")));
+
+        let p = e.prompt.as_mut().unwrap();
+        let draft = p.templates.draft();
+        assert_eq!(draft.used, vec!["bug", "feature"]);
+        assert!(draft.open);
+
+        // Nuova finestra (come dopo il riavvio): dalla bozza tornano ordine e template aperti.
+        let mut fresh = editor("Richiesta\n\nVerifica: cargo test");
+        let p = fresh.prompt.as_mut().unwrap();
+        p.templates.restore(&draft.used, draft.open);
+        assert_eq!(p.templates.used_ids(), vec!["bug", "feature"]);
+        assert_eq!(p.templates.open_ids(), vec!["bug", "feature"]);
+        assert_eq!(
+            p.templates.draft(),
+            DraftTemplates::new(vec!["bug".into(), "feature".into()], true)
+        );
+        let missing: Vec<&str> = p.templates.state.missing_sections(&fresh.buf.text()).iter().map(|s| s.title_it).collect();
+        assert_eq!(
+            missing,
+            vec!["Cosa succede", "Come riprodurlo", "Da imitare", "Accettazione"]
+        );
+
+        // Un id sconosciuto (o doppio) si ignora; chiuso vale `open = false`.
+        let p = fresh.prompt.as_mut().unwrap();
+        p.templates.restore(&["sconosciuto".into(), "feature".into(), "feature".into()], false);
+        assert_eq!(p.templates.used_ids(), vec!["feature"]);
+        assert!(p.templates.open_ids().is_empty());
+        assert!(!p.templates.draft().open);
     }
 
     #[test]

@@ -60,6 +60,8 @@ pub enum PromptSetting {
     MaxParallelAgents,
     /// `prompt_spell_check` (e `spell_check`) in `config.toml`.
     SpellCheck,
+    /// `prompt_templates` in `config.toml` (#225).
+    Templates,
     /// Parola ignorata dal controllo ortografico in questo workspace (`spell_ignored`).
     SpellIgnored(String),
 }
@@ -248,6 +250,8 @@ fn build_rows(s: &PromptWindowSettings) -> Vec<Row> {
             v.push(toggle(word.clone(), PromptSetting::SpellIgnored(word.clone())));
         }
     }
+    section(&mut v, "Template");
+    v.push(toggle(tr("Template nel «Prima»").to_string(), PromptSetting::Templates));
     v
 }
 
@@ -265,6 +269,7 @@ fn value_of(s: &PromptWindowSettings, key: &PromptSetting) -> String {
         PromptSetting::MaxAttachments => s.max_attachments.to_string(),
         PromptSetting::MaxParallelAgents => s.max_parallel_agents.to_string(),
         PromptSetting::SpellCheck => bool_value(s.spell_check),
+        PromptSetting::Templates => bool_value(s.templates),
         PromptSetting::SpellIgnored(word) => bool_value(s.spell_word_ignored(word)),
     }
 }
@@ -307,6 +312,7 @@ fn validate_value(key: &PromptSetting, raw: &str) -> Result<String, String> {
         PromptSetting::CacheTimer
         | PromptSetting::PasteProposal
         | PromptSetting::SpellCheck
+        | PromptSetting::Templates
         | PromptSetting::LintRule(_)
         | PromptSetting::SpellIgnored(_) => Ok(bool_value(raw == "1")),
     }
@@ -363,6 +369,11 @@ fn printable(vk: u16) -> bool {
 impl PromptSettingsView {
     pub(super) fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// I template del Prompt Cleaner sono accesi nel «Prima» (#225).
+    pub(in crate::boundary::ui::explorer) fn templates_enabled(&self) -> bool {
+        self.snapshot.templates
     }
 
     pub(super) fn set_body(&mut self, body: Rect) {
@@ -871,11 +882,25 @@ impl Explorer {
     /// Nuova fotografia delle impostazioni della finestra del prompt; true se è cambiato qualcosa.
     pub fn set_prompt_settings(&mut self, snapshot: PromptWindowSettings) -> bool {
         let mut changed = false;
+        let mut templates_turned_off = false;
+        let templates_off = !snapshot.templates;
         self.each_prompt_editor_mut(|e| {
             if let Some(p) = e.prompt.as_deref_mut() {
-                changed |= p.settings.sync(snapshot.clone());
+                let was_enabled = p.settings.templates_enabled();
+                let editor_changed = p.settings.sync(snapshot.clone());
+                changed |= editor_changed;
+                // Spegnendo i template, quelli aperti si chiudono e il testo resta (#225).
+                if templates_off && (editor_changed || was_enabled) {
+                    p.clear_templates();
+                    if was_enabled {
+                        templates_turned_off = true;
+                    }
+                }
             }
         });
+        if templates_turned_off {
+            self.close_completion();
+        }
         changed
     }
 
@@ -909,6 +934,7 @@ mod tests {
         config.set_prompt_max_attachments(7);
         config.set_max_parallel_agents(3);
         config.set_prompt_spell_check(false);
+        config.set_prompt_templates(false);
         ws.set_prompt_lint_rule_disabled("verbi_vaghi", true);
         ws.set_prompt_max_cost_prompt(Some(0.75));
         ws.set_prompt_max_cost_session(Some(5.0));
@@ -942,6 +968,7 @@ mod tests {
             PromptSetting::MaxAttachments,
             PromptSetting::MaxParallelAgents,
             PromptSetting::SpellCheck,
+            PromptSetting::Templates,
             PromptSetting::MaxCostPrompt,
             PromptSetting::MaxCostSession,
             PromptSetting::SpellIgnored("sccache".into()),
@@ -959,6 +986,7 @@ mod tests {
         assert_eq!(value_of(&s, &PromptSetting::MaxAttachments), "7");
         assert_eq!(value_of(&s, &PromptSetting::MaxParallelAgents), "3");
         assert_eq!(value_of(&s, &PromptSetting::SpellCheck), "0");
+        assert_eq!(value_of(&s, &PromptSetting::Templates), "0");
         assert_eq!(value_of(&s, &PromptSetting::LintRule(RuleId::VerbiVaghi)), "0");
         assert_eq!(value_of(&s, &PromptSetting::LintRule(RuleId::Enfasi)), "1");
         let cost = value_of(&s, &PromptSetting::MaxCostPrompt);
@@ -983,6 +1011,8 @@ mod tests {
         assert!(validate_value(&PromptSetting::MaxCostSession, "-1").is_err());
         assert!(validate_value(&PromptSetting::MaxCostSession, "x").is_err());
         assert_eq!(validate_value(&PromptSetting::CacheTimer, "1"), Ok("1".into()));
+        assert_eq!(validate_value(&PromptSetting::Templates, "0"), Ok("0".into()));
+        assert_eq!(validate_value(&PromptSetting::Templates, "1"), Ok("1".into()));
         assert_eq!(format_number(0.75, crate::entity::i18n::Lang::It), "0,75");
     }
 
@@ -992,6 +1022,11 @@ mod tests {
         let mut v = opened(body);
         let (x, y) = hit_center(&v, &SHit::Toggle(PromptSetting::CacheTimer));
         assert_eq!(v.click(x, y), [PromptOut::Settings(SettingsOp::Set(PromptSetting::CacheTimer, "1".into()))]);
+        // La voce «Template» sta in fondo al pannello: si porta a vista col fuoco e si clicca.
+        v.focus = Some(PromptSetting::Templates);
+        v.ensure_focus_visible();
+        let (x, y) = hit_center(&v, &SHit::Toggle(PromptSetting::Templates));
+        assert_eq!(v.click(x, y), [PromptOut::Settings(SettingsOp::Set(PromptSetting::Templates, "1".into()))]);
         // Le voci più in basso si raggiungono da tastiera con il fuoco.
         v.focus = Some(PromptSetting::LintRule(RuleId::Enfasi));
         let (_, ops) = v.key(0x0D, false, false, false).unwrap();
@@ -1044,6 +1079,55 @@ mod tests {
         let out = v.click(1.0, body.h - 1.0);
         assert_eq!(out, [PromptOut::Settings(SettingsOp::Close)]);
         assert!(!v.is_open());
+    }
+
+    #[test]
+    fn disabling_templates_closes_open_ones_and_keeps_the_text() {
+        use crate::entity::console::ConsoleKind;
+        use crate::entity::prompt::templates::by_id;
+        use crate::entity::workspace_settings::PromptWindowSettings;
+
+        let dir = std::env::temp_dir().join(format!("spritzer-prompt-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ex = Explorer::new(true, 0.45, crate::entity::theme::by_name("Dracula"));
+        ex.tree.set_root(&dir);
+        ex.visible = true;
+        ex.open_console(ConsoleKind::Prompt);
+        let c = ex.find_console_kind(ConsoleKind::Prompt).expect("console del prompt");
+        assert!(ex.set_prompt_text(c, "Richiesta\nbug", false));
+        let e = ex.editor.as_mut().unwrap();
+        assert!(super::super::prompt_view::template_tip::open_in_editor(e, by_id("bug").unwrap()));
+        assert_eq!(e.buf.text(), "Richiesta");
+        let p = e.prompt.as_deref().unwrap();
+        assert_eq!(p.templates.open_ids(), vec!["bug"]);
+        assert!(p.settings.templates_enabled());
+
+        // Spegnere i template dai settings chiude quelli aperti senza toccare il testo.
+        let mut config = Config::default();
+        assert!(config.set_prompt_templates(false));
+        let snapshot = PromptWindowSettings::from_parts(&config, &WorkspaceSettings::default());
+        assert!(ex.set_prompt_settings(snapshot.clone()));
+        let e = ex.editor.as_ref().unwrap();
+        assert_eq!(e.buf.text(), "Richiesta");
+        assert!(e.prompt.as_deref().unwrap().templates.open_ids().is_empty());
+        assert!(e.prompt.as_deref().unwrap().templates.used_ids().is_empty());
+        assert!(!e.prompt.as_deref().unwrap().settings.templates_enabled());
+        assert!(super::super::prompt_view::template_tip::completion(e).is_none());
+        assert_eq!(super::super::prompt_view::template_tip::placeholder(e), None);
+        // Stessa fotografia: niente cambia.
+        assert!(!ex.set_prompt_settings(snapshot));
+
+        // Riaccenderli non riapre nulla da solo.
+        let mut config = Config::default();
+        assert!(config.set_prompt_templates(false));
+        assert!(config.set_prompt_templates(true));
+        let snapshot = PromptWindowSettings::from_parts(&config, &WorkspaceSettings::default());
+        assert!(ex.set_prompt_settings(snapshot));
+        let e = ex.editor.as_ref().unwrap();
+        assert!(e.prompt.as_deref().unwrap().settings.templates_enabled());
+        assert!(e.prompt.as_deref().unwrap().templates.open_ids().is_empty());
+        assert_eq!(e.buf.text(), "Richiesta");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

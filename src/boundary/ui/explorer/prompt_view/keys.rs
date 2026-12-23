@@ -3,7 +3,7 @@
 //! aperta, gruppo riaperto) e il pulsante sotto il mouse per i suggerimenti con la scorciatoia.
 //! I tasti li smista il control (`src/control/app/prompt_keys_glue.rs`).
 
-use super::review_panel::{next_note_after, review_order};
+use super::review_panel::review_order;
 use super::{Hit, PromptAnalysis, PromptNote, PromptTransform, PromptView, byte_line_col, line_starts};
 use crate::boundary::ui::explorer::Explorer;
 use crate::boundary::ui::explorer::editor::Editor;
@@ -80,13 +80,7 @@ impl PromptView {
         let old_cursor = self.note_cursor;
         let pending = self.review.take_pending_after();
         if let Some(anchor) = pending {
-            match next_note_after(new, &anchor) {
-                Some(i) => {
-                    self.set_review_open_from(Some(i), new);
-                    self.review.request_reveal(i);
-                }
-                None => self.set_review_open_from(None, new),
-            }
+            self.advance_review_after(&anchor, new);
             return;
         }
         let mapped_cursor = old_cursor.and_then(|i| map.get(i).copied().flatten());

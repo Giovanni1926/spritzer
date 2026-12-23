@@ -216,12 +216,16 @@ impl App {
         if !self.prompt_file_release() {
             return;
         }
-        // Il testo di prima torna identico dalla memoria; senza, la bozza della destinazione.
-        let text = match self.prompt.before_file.take() {
-            Some(t) => t,
+        // Il testo di prima torna identico dalla memoria; senza, la bozza della destinazione
+        // (con i suoi template: un `.prompt.md` non li ricorda, la bozza sì).
+        let (text, templates) = match self.prompt.before_file.take() {
+            Some(t) => (t, None),
             None => self.prompt_draft_restore().unwrap_or_default(),
         };
         self.explorer.set_prompt_text(snap.console, &text, false);
+        if let Some(templates) = templates {
+            self.explorer.set_prompt_templates(snap.console, &templates);
+        }
         // La chiave torna quella senza file: il testo ripreso non è una modifica.
         self.prompt_draft_track(&text);
         self.prompt.undone.clear();
