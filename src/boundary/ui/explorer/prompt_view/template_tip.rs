@@ -8,6 +8,7 @@
 use super::super::editor::Editor;
 use super::{byte_line_col, line_starts};
 use crate::entity::i18n::Lang;
+use crate::entity::prompt::draft::DraftTemplates;
 use crate::entity::prompt::templates::{self, SearchHit, Template, TemplateState};
 use crate::entity::text::buffer::Pos;
 
@@ -48,6 +49,20 @@ impl TemplateTip {
     #[allow(dead_code)]
     pub(in crate::boundary::ui::explorer) fn used_ids(&self) -> Vec<&'static str> {
         self.state.used_ids()
+    }
+
+    /// Template da salvare nella bozza: id usati in ordine e se sono ancora tutti aperti.
+    pub(in crate::boundary::ui::explorer) fn draft(&self) -> DraftTemplates {
+        let used = self.state.used_ids().into_iter().map(str::to_string).collect::<Vec<_>>();
+        let open = !used.is_empty() && self.state.open().len() == self.state.used().len();
+        DraftTemplates::new(used, open)
+    }
+
+    /// Ricostruisce lo stato dalla bozza: id sconosciuti ignorati, doppioni tolti.
+    pub(super) fn restore(&mut self, used: &[String], open: bool) {
+        let ids = used.iter().map(String::as_str).collect::<Vec<_>>();
+        self.state = TemplateState::restore(&ids, open);
+        self.undo.clear();
     }
 
     /// Registra l'apertura di `template` che ha portato il testo da `before` ad `after`.
@@ -317,6 +332,45 @@ mod tests {
         assert_ne!(before, e.buf.text());
         assert!(e.prompt.as_ref().unwrap().templates.open_ids().is_empty());
         assert!(e.prompt.as_ref().unwrap().templates.used_ids().is_empty());
+    }
+
+    #[test]
+    fn draft_restore_roundtrip_keeps_order_open_flag_and_ignores_unknown() {
+        let mut e = editor("Richiesta\nbug");
+        assert!(open_in_editor(&mut e, t("bug")));
+        e.buf.set_text("Richiesta\n\nVerifica: cargo test\nfeature");
+        let last = e.buf.lines.len() - 1;
+        e.buf.cursor = Pos::new(last, e.buf.lines[last].len());
+        e.buf.anchor = e.buf.cursor;
+        assert!(open_in_editor(&mut e, t("feature")));
+
+        let p = e.prompt.as_mut().unwrap();
+        let draft = p.templates.draft();
+        assert_eq!(draft.used, vec!["bug", "feature"]);
+        assert!(draft.open);
+
+        // Nuova finestra (come dopo il riavvio): dalla bozza tornano ordine e template aperti.
+        let mut fresh = editor("Richiesta\n\nVerifica: cargo test");
+        let p = fresh.prompt.as_mut().unwrap();
+        p.templates.restore(&draft.used, draft.open);
+        assert_eq!(p.templates.used_ids(), vec!["bug", "feature"]);
+        assert_eq!(p.templates.open_ids(), vec!["bug", "feature"]);
+        assert_eq!(
+            p.templates.draft(),
+            DraftTemplates::new(vec!["bug".into(), "feature".into()], true)
+        );
+        let missing: Vec<&str> = p.templates.state.missing_sections(&fresh.buf.text()).iter().map(|s| s.title_it).collect();
+        assert_eq!(
+            missing,
+            vec!["Cosa succede", "Come riprodurlo", "Da imitare", "Accettazione"]
+        );
+
+        // Un id sconosciuto (o doppio) si ignora; chiuso vale `open = false`.
+        let p = fresh.prompt.as_mut().unwrap();
+        p.templates.restore(&["sconosciuto".into(), "feature".into(), "feature".into()], false);
+        assert_eq!(p.templates.used_ids(), vec!["feature"]);
+        assert!(p.templates.open_ids().is_empty());
+        assert!(!p.templates.draft().open);
     }
 
     #[test]
