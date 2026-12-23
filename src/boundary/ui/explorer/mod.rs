@@ -48,6 +48,7 @@ mod search_hooks;
 mod symbol_link;
 mod unsaved;
 pub use symbol_link::SymbolClick;
+pub use prompt_attach::AttachRow;
 pub use prompt_view::{FileLink, FIXED_TRANSFORM, HeaderAction, LintRef, NoteCheck, NoteSeverity, PromptAnalysis, PromptNote, PromptOut, PromptTransform};
 pub use prompt_view::FileTag as PromptFileTag;
 pub use prompt_destination::BarShown;

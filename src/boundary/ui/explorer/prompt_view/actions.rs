@@ -35,6 +35,8 @@ pub enum HeaderAction {
     Stats,
     /// «Copia» il «Dopo».
     Copy,
+    /// «Cattura» una regione dello schermo come allegato (#183).
+    Capture,
     /// «Scarta bozza».
     DiscardDraft,
     /// «Salva» del file collegato.
@@ -58,11 +60,12 @@ impl HeaderAction {
         HeaderAction::Stats,
     ];
     /// Tutte le azioni, per gli id del menu.
-    pub const ALL: [HeaderAction; 10] = [
+    pub const ALL: [HeaderAction; 11] = [
         HeaderAction::SplitSteps,
         HeaderAction::Library,
         HeaderAction::Stats,
         HeaderAction::Copy,
+        HeaderAction::Capture,
         HeaderAction::DiscardDraft,
         HeaderAction::SaveFile,
         HeaderAction::CloseFile,
@@ -78,6 +81,7 @@ impl HeaderAction {
             HeaderAction::Library => "Libreria",
             HeaderAction::Stats => "Statistiche",
             HeaderAction::Copy => "Copia",
+            HeaderAction::Capture => "Cattura",
             HeaderAction::DiscardDraft => "Scarta bozza",
             HeaderAction::SaveFile => "Salva",
             HeaderAction::CloseFile => "Chiudi file",
@@ -94,6 +98,7 @@ impl HeaderAction {
             HeaderAction::Library => 2,
             HeaderAction::Stats => 3,
             HeaderAction::Copy => 4,
+            HeaderAction::Capture => 11,
             HeaderAction::DiscardDraft => 5,
             HeaderAction::SaveFile => 6,
             HeaderAction::CloseFile => 7,
@@ -117,6 +122,7 @@ impl HeaderAction {
 /// Pulsante diretto della barra delle azioni, nell'ordine visivo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum BarButton {
+    Capture,
     Copy,
     SplitSteps,
     SaveFile,
@@ -127,6 +133,7 @@ pub(super) enum BarButton {
 impl BarButton {
     pub(super) fn label(self) -> &'static str {
         match self {
+            BarButton::Capture => "Cattura",
             BarButton::Copy => "Copia",
             BarButton::SplitSteps => "Dividi in passi",
             BarButton::SaveFile => "Salva",
@@ -137,6 +144,7 @@ impl BarButton {
 
     pub(super) fn action(self) -> HeaderAction {
         match self {
+            BarButton::Capture => HeaderAction::Capture,
             BarButton::Copy => HeaderAction::Copy,
             BarButton::SplitSteps => HeaderAction::SplitSteps,
             BarButton::SaveFile => HeaderAction::SaveFile,
@@ -147,6 +155,7 @@ impl BarButton {
 
     pub(super) fn hit(self) -> Hit {
         match self {
+            BarButton::Capture => Hit::Capture,
             BarButton::Copy => Hit::Copy,
             BarButton::SplitSteps => Hit::SplitSteps,
             BarButton::SaveFile => Hit::SaveFile,
@@ -157,6 +166,7 @@ impl BarButton {
 
     pub(super) fn enabled(self, after_empty: bool, text_empty: bool, file_dirty: bool) -> bool {
         match self {
+            BarButton::Capture => true,
             BarButton::Copy => !after_empty,
             BarButton::SplitSteps => true,
             BarButton::SaveFile => file_dirty,
@@ -169,7 +179,7 @@ impl BarButton {
 /// Pulsanti diretti: con un file collegato «Salva» e «Chiudi file» prendono il posto di «Scarta
 /// bozza».
 pub(super) fn bar_buttons(file_linked: bool) -> Vec<BarButton> {
-    let mut buttons = vec![BarButton::Copy, BarButton::SplitSteps];
+    let mut buttons = vec![BarButton::Capture, BarButton::Copy, BarButton::SplitSteps];
     if file_linked {
         buttons.extend([BarButton::SaveFile, BarButton::CloseFile]);
     } else {
@@ -448,11 +458,11 @@ mod tests {
     fn buttons_replace_discard_with_save_and_close_when_a_file_is_linked() {
         assert_eq!(
             bar_buttons(false),
-            [BarButton::Copy, BarButton::SplitSteps, BarButton::DiscardDraft]
+            [BarButton::Capture, BarButton::Copy, BarButton::SplitSteps, BarButton::DiscardDraft]
         );
         assert_eq!(
             bar_buttons(true),
-            [BarButton::Copy, BarButton::SplitSteps, BarButton::SaveFile, BarButton::CloseFile]
+            [BarButton::Capture, BarButton::Copy, BarButton::SplitSteps, BarButton::SaveFile, BarButton::CloseFile]
         );
     }
 

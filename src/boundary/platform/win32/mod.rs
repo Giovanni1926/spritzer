@@ -1,6 +1,7 @@
 //! Adattatore Windows: finestra Win32, Direct2D/DirectWrite, ConPTY, WebView2, suoni.
 
 pub mod browser;
+pub mod capture;
 pub mod clipboard;
 pub mod conpty;
 pub mod dpapi;

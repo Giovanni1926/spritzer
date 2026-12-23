@@ -102,6 +102,7 @@ impl App {
                     self.status_msg = tr("«Dopo» copiato").to_string();
                 }
             }
+            Action::PromptCapture => self.prompt_capture_screenshot(),
             Action::PromptUndo => {
                 if let Some(id) = last_undoable(&self.explorer.prompt_transforms(console)) {
                     if !self.prompt.undone.contains(&id) {

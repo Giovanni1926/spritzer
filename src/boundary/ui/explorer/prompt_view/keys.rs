@@ -122,6 +122,7 @@ impl PromptView {
         match self.hits.iter().rev().find(|(_, r)| r.contains(x, y)) {
             Some((Hit::Send, _)) => Some(Action::PromptSend),
             Some((Hit::Copy, _)) => Some(Action::PromptCopy),
+            Some((Hit::Capture, _)) => Some(Action::PromptCapture),
             Some((Hit::Transform(_), _)) => Some(Action::PromptUndo),
             Some(_) => None,
             None => self.note_tips.iter().any(|(_, r)| r.contains(x, y)).then_some(Action::PromptNextNote),
@@ -342,10 +343,15 @@ mod tests {
     #[test]
     fn buttons_and_note_rows_name_their_action() {
         let mut p = PromptView::new();
-        p.hits = vec![(Hit::Send, Rect::new(0.0, 0.0, 10.0, 10.0)), (Hit::Copy, Rect::new(20.0, 0.0, 10.0, 10.0))];
+        p.hits = vec![
+            (Hit::Send, Rect::new(0.0, 0.0, 10.0, 10.0)),
+            (Hit::Copy, Rect::new(20.0, 0.0, 10.0, 10.0)),
+            (Hit::Capture, Rect::new(40.0, 0.0, 10.0, 10.0)),
+        ];
         p.note_tips = vec![(0, Rect::new(0.0, 40.0, 100.0, 10.0))];
         assert_eq!(p.hit_action(5.0, 5.0), Some(Action::PromptSend));
         assert_eq!(p.hit_action(25.0, 5.0), Some(Action::PromptCopy));
+        assert_eq!(p.hit_action(45.0, 5.0), Some(Action::PromptCapture));
         assert_eq!(p.hit_action(50.0, 45.0), Some(Action::PromptNextNote));
         assert_eq!(p.hit_action(50.0, 90.0), None);
     }
