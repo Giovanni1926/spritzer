@@ -1450,6 +1450,7 @@ impl Editor {
             }
             return KeyOut::Done;
         }
+        let history = (ctrl && matches!(vk, 0x5A | 0x59)).then(|| self.buf.text());
         self.sync_wrap_from_geo();
         let b = &mut self.buf;
         let cur = b.cursor;
@@ -1596,6 +1597,9 @@ impl Editor {
         }
         if moved {
             self.ensure_visible();
+        }
+        if let Some(before) = history {
+            self.prompt_history_changed(&before);
         }
         KeyOut::Done
     }
@@ -2251,6 +2255,15 @@ impl Editor {
                     d.text_pt(&num, nx, y + ty, num.len() as f32 * cw + cw, ch, nc, pt, false, false);
                 }
             }
+        }
+        // «Prima» vuoto: testo grigio con l'invito ai template.
+        if self.prompt.is_some() && self.buf.lines.len() == 1 && self.buf.lines[0].is_empty() {
+            let text = crate::entity::i18n::tr(super::prompt_view::template_tip::PLACEHOLDER);
+            let w = (text.chars().count() + 2) as f32 * cw * 2.0;
+            let y = area.y + ty - self.scroll_y;
+            d.push_clip(x_text, area.y, (area.w - gutter).max(0.0), area.h);
+            d.text_pt(text, tx0, y, w, ch, hex(t.muted), pt, false, false);
+            d.pop_clip();
         }
         // Cursore.
         let (cur_row, cur_col) = self.cursor_cells();
