@@ -234,6 +234,29 @@ public static class Win32Shots
         SendInput(2, new INPUT[] { down, up }, Marshal.SizeOf(typeof(INPUT)));
     }
 
+    /// Trascina con il tasto sinistro dal punto (x1, y1) al punto (x2, y2) dell'area client, in pixel fisici.
+    public static void Drag(IntPtr h, int x1, int y1, int x2, int y2)
+    {
+        Guard(h);
+        POINT a = new POINT(); a.X = x1; a.Y = y1;
+        ClientToScreen(h, ref a);
+        SetCursorPos(a.X, a.Y);
+        Thread.Sleep(80);
+        INPUT down = new INPUT(); down.type = INPUT_MOUSE; down.u.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+        SendInput(1, new INPUT[] { down }, Marshal.SizeOf(typeof(INPUT)));
+        Thread.Sleep(120);
+        for (int i = 1; i <= 12; i++)
+        {
+            int sx = a.X + (x2 - x1) * i / 12;
+            int sy = a.Y + (y2 - y1) * i / 12;
+            SetCursorPos(sx, sy);
+            Thread.Sleep(35);
+        }
+        Thread.Sleep(120);
+        INPUT up = new INPUT(); up.type = INPUT_MOUSE; up.u.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        SendInput(1, new INPUT[] { up }, Marshal.SizeOf(typeof(INPUT)));
+    }
+
     /// Sposta il mouse nel punto (x, y) dell'area client (per togliere hover e tooltip).
     public static void MoveMouse(IntPtr h, int x, int y)
     {

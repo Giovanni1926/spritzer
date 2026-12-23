@@ -326,6 +326,7 @@ function Draw {
     W "$E[2J$E[3J$E[H"
     & $render
 }
+W "$E[?2004h"
 Draw
 & $after
 while ($true) {
