@@ -1022,6 +1022,9 @@ mod tests {
         let mut v = opened(body);
         let (x, y) = hit_center(&v, &SHit::Toggle(PromptSetting::CacheTimer));
         assert_eq!(v.click(x, y), [PromptOut::Settings(SettingsOp::Set(PromptSetting::CacheTimer, "1".into()))]);
+        // La voce «Template» sta in fondo al pannello: si porta a vista col fuoco e si clicca.
+        v.focus = Some(PromptSetting::Templates);
+        v.ensure_focus_visible();
         let (x, y) = hit_center(&v, &SHit::Toggle(PromptSetting::Templates));
         assert_eq!(v.click(x, y), [PromptOut::Settings(SettingsOp::Set(PromptSetting::Templates, "1".into()))]);
         // Le voci più in basso si raggiungono da tastiera con il fuoco.
@@ -1116,6 +1119,7 @@ mod tests {
 
         // Riaccenderli non riapre nulla da solo.
         let mut config = Config::default();
+        assert!(config.set_prompt_templates(false));
         assert!(config.set_prompt_templates(true));
         let snapshot = PromptWindowSettings::from_parts(&config, &WorkspaceSettings::default());
         assert!(ex.set_prompt_settings(snapshot));

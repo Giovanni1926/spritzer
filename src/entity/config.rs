@@ -96,7 +96,8 @@ pub struct Config {
     #[serde(default = "yes")]
     pub prompt_spell_check: bool,
     /// Template del Prompt Cleaner richiamati per nome nel «Prima» (#225); di default attivi.
-    #[serde(default = "yes")]
+    /// Assente dal file quando acceso (valore predefinito).
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
     pub prompt_templates: bool,
     /// Il «Dopo» della finestra del prompt affiancato come terza colonna (#207). Vale da 1200
     /// DIP; sotto quella larghezza torna una scheda senza perdere la scelta.
@@ -327,6 +328,10 @@ impl Default for Config {
 
 fn yes() -> bool {
     true
+}
+
+fn is_yes(v: &bool) -> bool {
+    *v
 }
 
 fn default_language() -> String {
@@ -951,9 +956,11 @@ mod tests {
 
     #[test]
     fn prompt_templates_defaults_read_write_and_reset() {
-        // Acceso di default; assente dal file: acceso.
+        // Acceso di default; assente dal file: acceso e non scritto nel file di default.
         let c = Config::default();
         assert!(c.prompt_templates);
+        let default_toml = toml::to_string_pretty(&c).unwrap();
+        assert!(!default_toml.contains("prompt_templates"), "{default_toml}");
         let empty: Config = toml::from_str("").unwrap();
         assert!(empty.prompt_templates);
         let missing: Config = toml::from_str("theme = \"Dracula\"\n").unwrap();
