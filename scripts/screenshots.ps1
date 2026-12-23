@@ -36,6 +36,8 @@ $AllScenes = @(
     'prompt-review',    # Prompt Cleaner: scheda Revisione con gruppi, nota aperta e segni
     'prompt-after',     # Prompt Cleaner: scheda Dopo con modifiche, Annulla/Rifai e Affianca
     'prompt-narrow',    # Prompt Cleaner: finestra stretta (sotto 720 DIP), una colonna
+    'prompt-template-list', # Prompt Cleaner: elenco dei template dal nome scritto
+    'prompt-template-open', # Prompt Cleaner: un template aperto con richiesta e sezioni mancanti
     'agents',           # pane con agenti in stati diversi (bordi colorati)
     'agents-column',    # colonna AGENTI con i subagent e il dettaglio di uno
     'usage',            # pannello consumo
@@ -712,6 +714,48 @@ $SceneDefs = [ordered]@{
         ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
         Prepare    = { Use-Workspace (Leaf 1) @{} }
         Act        = { Open-DemoPrompt; Click-Shot 260 152; Start-Sleep -Seconds 1 }
+    }
+    'prompt-template-list' = @{
+        Config     = ''
+        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
+        Prepare    = { Use-Workspace (Leaf 1) @{}; Set-AgentsCollapsed }
+        Act        = {
+            Start-Sleep -Seconds 3
+            Until-Changed { Key 'Ctrl+Alt+P' }
+            Start-Sleep -Milliseconds 600
+            Click-Shot 400 250
+            Start-Sleep -Milliseconds 200
+            Type-Editor 'template'
+            Start-Sleep -Seconds 1
+        }
+    }
+    'prompt-template-open' = @{
+        Config     = ''
+        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
+        Prepare    = { Use-Workspace (Leaf 1) @{}; Set-AgentsCollapsed }
+        Act        = {
+            Start-Sleep -Seconds 3
+            Until-Changed { Key 'Ctrl+Alt+P' }
+            Start-Sleep -Milliseconds 600
+            Click-Shot 400 250
+            Start-Sleep -Milliseconds 200
+            Type-Editor 'bug'
+            Start-Sleep -Milliseconds 400
+            Key 'Tab'
+            Start-Sleep -Milliseconds 400
+            if ($script:lang -eq 'it') {
+                Type-Editor 'Si perde il nome del workspace dopo il riavvio.'
+                Key 'Tab'
+                Start-Sleep -Milliseconds 300
+                Type-Editor 'Chiudo e riapro Spritzer e il nome torna vuoto.'
+            } else {
+                Type-Editor 'The workspace name is lost after a restart.'
+                Key 'Tab'
+                Start-Sleep -Milliseconds 300
+                Type-Editor 'I close and reopen Spritzer and the name is empty again.'
+            }
+            Start-Sleep -Seconds 1
+        }
     }
     'agents' = @{
         Prepare = { Use-Workspace $agentTree $agentPanes }

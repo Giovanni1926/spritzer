@@ -210,7 +210,9 @@
   aperta, poi la prima in elenco) e una nota lo dice. Si guarda lo schema predefinito; oltre 80
   tabelle il percorso si cerca solo fra quelle citate e non si dice che manca, e con un elenco di
   tabelle incompleto non si dice che una tabella non esiste.
-- I template del Prompt Cleaner si aprono scrivendo il loro nome da solo sull'ultima riga del
+- I template del Prompt Cleaner sono dieci (`bug`, `indagine`, `feature`, `refactor`, `piano`,
+  `revisione`, `operazione`, `dati`, `documento`, `studio`) e si aprono scrivendo il loro nome da
+  solo sull'ultima riga del
   «Prima», con il cursore in fondo: bastano due lettere e valgono il nome italiano, i sinonimi e il
   nome inglese (`bug` o `errore`, `indagine` o `causa` o `investigation`, `studio` o `study`…).
   Compare l'elenco di completamento con il nome del template, la sua descrizione e il resto della
