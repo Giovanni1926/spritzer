@@ -791,6 +791,15 @@ impl TemplateState {
         self.open.clear();
     }
 
+    /// Annulla l'apertura di un template (`Ctrl+Z`): toglie solo quello dagli aperti e, se non
+    /// era già usato prima, anche dai usati.
+    pub fn undo_open(&mut self, template: &'static Template, was_used: bool) {
+        self.open.retain(|t| t.id != template.id);
+        if !was_used {
+            self.used.retain(|t| t.id != template.id);
+        }
+    }
+
     /// Azzera lo stato del prompt (dopo invio, «Scarta bozza» o testo svuotato).
     pub fn clear(&mut self) {
         self.used.clear();

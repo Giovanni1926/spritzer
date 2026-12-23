@@ -333,7 +333,7 @@ impl App {
     /// Nome, modifiche e conflitto nell'intestazione del «Prima».
     fn prompt_file_show(&mut self) {
         let dirty = self.prompt_file_dirty();
-        let tag = self.prompt.file.as_ref().map(|f| PromptFileTag { name: file_name(&f.path), dirty, conflict: f.conflict });
+        let tag = self.prompt.file.as_ref().map(|f| PromptFileTag { name: file_name(&f.path), dirty, conflict: f.conflict, instructions: crate::entity::prompt::instructions::is_instruction_path(&f.path) });
         if self.explorer.set_prompt_file(tag) {
             self.invalidate();
             self.dock_invalidate();
