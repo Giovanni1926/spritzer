@@ -525,15 +525,41 @@
   come blocco `--- percorso ---` … `--- fine percorso ---`; una cartella resta un riferimento. Il
   contenuto passa dai segreti noti e dalle riduzioni, che compaiono nell'elenco con «Annulla».
   Oltre 200 KB il file resta un riferimento e una nota lo dice.
-- L'elenco sta sotto il «Prima», con «×» su ogni voce. File inesistenti o binari (anche testo non
-  UTF-8) e voci oltre il limite (10, si cambia nelle impostazioni) danno una nota; la «×» sulla
-  nota le chiude. Lo stesso file non si allega due volte nello stesso modo.
-- Riferimenti e blocchi stanno in coda al «Dopo», quindi vanno con «Invia», «Incolla senza inviare»
-  e «Copia». Mentre i file si leggono l'invio aspetta. Se un file incluso cambia dopo l'allegato,
-  al ricalcolo successivo (o all'invio) si rilegge e una nota lo segnala: in quel caso si preme di
-  nuovo «Invia».
+- L'elenco degli allegati (file, cartelle, contenuti e screenshot) sta sotto il «Prima», con «×»
+  su ogni voce. File inesistenti o binari (anche testo non UTF-8), voci oltre il limite (10, si
+  cambia nelle impostazioni) e screenshot rifiutati danno una nota; la «×» sulla nota le chiude.
+  Lo stesso file non si allega due volte nello stesso modo.
+- Riferimenti, blocchi e screenshot stanno in coda al «Dopo», quindi vanno con «Invia», «Incolla
+  senza inviare» e «Copia». Mentre i file si leggono l'invio aspetta. Se un file incluso cambia
+  dopo l'allegato, al ricalcolo successivo (o all'invio) si rilegge e una nota lo segnala: in quel
+  caso si preme di nuovo «Invia».
 - Gli allegati restano dopo l'invio, come il testo del «Prima», finché non li togli o scegli
   «Scarta bozza»; non fanno parte della bozza e si perdono chiudendo l'app.
+
+## Screenshot di una regione
+
+- Nella barra delle azioni il pulsante «Cattura» (nel menu «⋯» quando non c'è posto) e la
+  scorciatoia `Ctrl+Maiusc+S` fanno scegliere una regione dello schermo: Spritzer nasconde la
+  finestra, lo schermo si attenua e in alto un suggerimento ricorda il gesto. Col tasto sinistro si
+  trascina la regione da catturare: dentro la cornice bianca resta chiaro lo schermo, fuori resta
+  attenuato, e accanto alla cornice si legge la dimensione in pixel. Un trascinamento più corto di
+  2×2 pixel non cattura niente e si continua a scegliere.
+- `Esc` (o la chiusura dell'overlay) annulla senza aggiungere l'allegato e senza scrivere file.
+- Alla selezione Spritzer salva un PNG in `%LOCALAPPDATA%\spritzer\captures\`
+  (`screenshot-<millisecondi>.png`, con `-2`, `-3`… se il nome è già occupato), torna in primo
+  piano e aggiunge sotto il «Prima» una riga con la miniatura (al più 160×100 pixel, mostrata più
+  piccola) e il riferimento del file. La «×» toglie l'allegato come gli altri; il file PNG resta su
+  disco.
+- All'invio il percorso del PNG finisce in coda al «Dopo» con il prefisso `Screenshot:` e il
+  percorso fra backtick, quindi va con «Invia», «Incolla senza inviare», «Copia», più destinazioni
+  e coda, e conta nella stima dei token e del costo.
+- Valgono il limite di allegati delle impostazioni (`prompt_max_attachments`, 10 di default, fra 1
+  e 50) e i limiti dello screenshot: una regione al più di 40 megapixel e un PNG al più di 10 MB.
+  Se la cattura, la codifica o il salvataggio non riescono, o la regione è troppo grande, o gli
+  allegati sono già al massimo, compare una nota nell'elenco e non si aggiunge nulla. Il file non
+  si salva se la regione supera i limiti.
+- La scorciatoia si cambia in `config.toml` con l'azione `prompt-capture`, come le altre della
+  finestra.
 
 ## Invio, coda e più destinazioni
 
@@ -695,6 +721,7 @@ richieste toccano lo stesso file la proposta di divisione non compare.
   | `Ctrl+Invio` | invia alla destinazione, come «Invia» |
   | `Ctrl+Maiusc+Invio` | aggiunge gli appunti in fondo al «Prima», come incollati, e invia subito senza fermarsi sul «Dopo», con gli stessi controlli e lo stesso oscuramento dei segreti di «Invia» |
   | `Ctrl+Maiusc+C` | copia il «Dopo», come «Copia» |
+  | `Ctrl+Maiusc+S` | cattura una regione dello schermo e la aggiunge agli allegati, come «Cattura» |
   | `Ctrl+Z` | annulla la scrittura nel «Prima», come negli altri editor; finita quella, annulla l'ultima trasformazione ancora attiva |
   | `Alt+Su` / `Alt+Giù` | nota precedente o successiva nell'ordine del pannello (saltando i consigli coperti e le note ignorate): si apre il suo gruppo e la nota, il cursore va sulla parola e si apre la sua scheda |
   | `Alt+Invio` | applica la nota aperta corrente (con più candidati apre il menu); dopo «Applica» o «Usa» si apre la successiva |
@@ -702,10 +729,10 @@ richieste toccano lo stesso file la proposta di divisione non compare.
   `Ctrl+S` («Salva» del file) ed `Esc` (chiude la scheda) restano com'erano. Le stesse
   scorciatoie valgono con la nuova disposizione (barra delle azioni, schede, vista temporanea),
   anche nella finestra staccata e nel pannello diviso. Si cambiano con le
-  azioni `prompt-send`, `prompt-paste-send`, `prompt-copy`, `prompt-undo`, `prompt-prev-note`,
-  `prompt-next-note`, `prompt-apply-note`: il tasto nuovo sostituisce quello di default e vale
-  solo nella finestra.
+  azioni `prompt-send`, `prompt-paste-send`, `prompt-copy`, `prompt-capture`, `prompt-undo`,
+  `prompt-prev-note`, `prompt-next-note`, `prompt-apply-note`: il tasto nuovo sostituisce quello
+  di default e vale solo nella finestra.
 - Fuori dalla finestra (terminale, editor, altri pannelli) questi tasti fanno quello che facevano.
   Le scorciatoie compaiono nel foglio `F1` (con i conflitti con i tasti di editor, terminale e app)
-  e nei suggerimenti di «Invia», «Copia», «Annulla» e delle righe delle note. Nella finestra
+  e nei suggerimenti di «Invia», «Copia», «Cattura», «Annulla» e delle righe delle note. Nella finestra
   staccata non ci sono suggerimenti né il foglio.

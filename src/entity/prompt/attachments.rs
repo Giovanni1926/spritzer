@@ -24,6 +24,7 @@ use crate::entity::i18n::{self, Lang};
 use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Numero massimo di allegati ammessi nella finestra (riferimenti, blocchi e screenshot).
 pub const MAX_ATTACHMENTS: usize = 10;
@@ -170,8 +171,7 @@ pub struct Crop {
     pub h: u32,
 }
 
-/// Perché uno screenshot non si può allegare. Il messaggio è in italiano: la UI lo tradurrà con
-/// le voci di `i18n` quando la finestra del prompt lo mostrerà.
+/// Perché uno screenshot non si può allegare; il messaggio è tradotto con `i18n`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScreenshotError {
     /// Immagine senza pixel.
@@ -187,16 +187,35 @@ pub enum ScreenshotError {
 }
 
 impl ScreenshotError {
+    /// Testo localizzato nella lingua dell'interfaccia.
     pub fn message(&self) -> String {
+        self.message_lang(i18n::lang())
+    }
+
+    /// Testo localizzato in una lingua esplicita.
+    pub fn message_lang(&self, lang: Lang) -> String {
         match self {
-            Self::Empty => "Lo screenshot è vuoto.".to_string(),
-            Self::TooLarge { w, h } => format!("Lo screenshot è troppo grande ({w}×{h}): riduci la regione."),
-            Self::InvalidRaster => "Lo screenshot non è valido.".to_string(),
+            Self::Empty => i18n::fill_lang(lang, "Lo screenshot è vuoto.", &[]),
+            Self::TooLarge { w, h } => {
+                let size = format!("{w}×{h}");
+                i18n::fill_lang(lang, "Lo screenshot è troppo grande ({}): riduci la regione.", &[&size])
+            }
+            Self::InvalidRaster => i18n::fill_lang(lang, "Lo screenshot non è valido.", &[]),
             Self::PngTooLarge { bytes } => {
-                format!("Lo screenshot è troppo grande ({bytes} byte): il massimo è {} byte.", MAX_SCREENSHOT_BYTES)
+                let (bytes, max) = (bytes.to_string(), MAX_SCREENSHOT_BYTES.to_string());
+                i18n::fill_lang(
+                    lang,
+                    "Lo screenshot è troppo grande ({} byte): il massimo è {} byte.",
+                    &[&bytes, &max],
+                )
             }
             Self::TooManyAttachments => {
-                format!("Hai già {MAX_ATTACHMENTS} allegati: togli qualcosa prima di aggiungere lo screenshot.")
+                let max = MAX_ATTACHMENTS.to_string();
+                i18n::fill_lang(
+                    lang,
+                    "Hai già {} allegati: togli qualcosa prima di aggiungere lo screenshot.",
+                    &[&max],
+                )
             }
         }
     }
@@ -442,7 +461,7 @@ pub struct Screenshot {
     /// Dimensione del PNG in byte.
     pub bytes: usize,
     /// Miniatura per l'anteprima nel «Prima» (al più `THUMB_MAX_W`×`THUMB_MAX_H`).
-    pub thumb: Raster,
+    pub thumb: Arc<Raster>,
 }
 
 impl Screenshot {
@@ -457,7 +476,7 @@ impl Screenshot {
             width: image.w,
             height: image.h,
             bytes,
-            thumb: screenshot_thumbnail(image),
+            thumb: Arc::new(screenshot_thumbnail(image)),
         })
     }
 
@@ -705,9 +724,14 @@ impl Attachments {
         Some(self.items.len() - 1)
     }
 
-    /// Controlla se c'è posto per uno screenshot (stesso limite degli altri allegati).
+    /// Controlla se c'è posto per uno screenshot (stesso limite degli altri allegati, anche
+    /// quello scelto nelle impostazioni).
     pub fn can_add_screenshot(&self) -> Result<(), ScreenshotError> {
-        ensure_can_add(self.items.len())
+        if self.is_full() {
+            Err(ScreenshotError::TooManyAttachments)
+        } else {
+            Ok(())
+        }
     }
 
     /// Aggiunge uno screenshot all'elenco: rispetta lo stesso limite di [`MAX_ATTACHMENTS`],
@@ -715,7 +739,7 @@ impl Attachments {
     pub fn add_screenshot(&mut self, shot: Screenshot) -> Result<usize, ScreenshotError> {
         let path = shot.path.display().to_string();
         if self.is_full() {
-            self.notes.push(Note { kind: NoteKind::Limit, path });
+            self.notes.push(Note { kind: NoteKind::Limit, path, limit: self.limit() });
             return Err(ScreenshotError::TooManyAttachments);
         }
         if shot.width == 0 || shot.height == 0 {
@@ -1099,6 +1123,18 @@ mod tests {
             Err(ScreenshotError::PngTooLarge { bytes: MAX_SCREENSHOT_BYTES + 1 })
         );
         assert_eq!(Screenshot::new(PathBuf::from("x.png"), &Raster { w: 0, h: 0, pixels: vec![], scale: 1.0 }, 10), Err(ScreenshotError::Empty));
+        // Messaggi in italiano e in inglese.
+        assert!(ScreenshotError::Empty.message_lang(Lang::En).contains("empty"));
+        assert!(ScreenshotError::TooLarge { w: 10_000, h: 10_000 }.message_lang(Lang::En).contains("too large"));
+        assert!(ScreenshotError::InvalidRaster.message_lang(Lang::En).contains("not valid"));
+        assert!(ScreenshotError::PngTooLarge { bytes: 1 }.message_lang(Lang::En).contains("maximum"));
+        assert!(ScreenshotError::TooManyAttachments.message_lang(Lang::En).contains("attachments"));
+        // Il limite configurabile vale anche per gli screenshot.
+        let mut a = Attachments::new();
+        a.set_limit(1);
+        a.add(Candidate::file("a.rs", "x"), false);
+        assert_eq!(a.can_add_screenshot(), Err(ScreenshotError::TooManyAttachments));
+        assert!(a.add_screenshot(Screenshot::new(PathBuf::from("y.png"), &img, 10).unwrap()).is_err());
     }
 
     #[test]

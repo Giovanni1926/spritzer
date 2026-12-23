@@ -8,9 +8,11 @@
 //! dell'app va nascosta prima con `window::Window::set_visible(false)` e rimostrata dopo.
 
 use crate::entity::geom::Raster;
+use crate::entity::i18n::{fill, tr};
 use crate::entity::prompt::attachments::{self, MAX_SCREENSHOT_PIXELS};
 use std::cell::RefCell;
 use std::path::Path;
+use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
@@ -47,6 +49,9 @@ thread_local! {
     static OVERLAY: RefCell<Option<Overlay>> = const { RefCell::new(None) };
 }
 
+/// Finestra dell'overlay a vista (0 se nessuna): serve ai test per inviarle gli input.
+static OVERLAY_HWND: AtomicIsize = AtomicIsize::new(0);
+
 /// Fotografa lo schermo virtuale in un DIB 32bpp top-down e restituisce i pixel BGRA opachi e
 /// l'origine dello schermo virtuale in pixel dello schermo.
 fn capture_screen() -> Result<(Raster, (i32, i32)), String> {
@@ -58,20 +63,21 @@ fn capture_screen() -> Result<(Raster, (i32, i32)), String> {
         let origin = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
         let (w, h) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
         if w <= 0 || h <= 0 {
-            return Err("schermo non disponibile".to_string());
+            return Err(tr("schermo non disponibile").to_string());
         }
         let (wu, hu) = (w as u32, h as u32);
         if wu as u64 * hu as u64 > MAX_SCREENSHOT_PIXELS {
-            return Err(format!("schermo troppo grande da catturare ({wu}×{hu})"));
+            let (w, h) = (wu.to_string(), hu.to_string());
+            return Err(fill("schermo troppo grande da catturare ({}×{})", &[&w, &h]));
         }
         let screen = GetDC(None);
         if screen.0.is_null() {
-            return Err("schermo non accessibile".to_string());
+            return Err(tr("schermo non accessibile").to_string());
         }
         let dc = CreateCompatibleDC(Some(screen));
         if dc.0.is_null() {
             let _ = ReleaseDC(None, screen);
-            return Err("contesto grafico non disponibile".to_string());
+            return Err(tr("contesto grafico non disponibile").to_string());
         }
         let bi = dib_info(w, h);
         let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
@@ -80,7 +86,7 @@ fn capture_screen() -> Result<(Raster, (i32, i32)), String> {
             _ => {
                 let _ = DeleteDC(dc);
                 let _ = ReleaseDC(None, screen);
-                return Err("memoria per la cattura non disponibile".to_string());
+                return Err(tr("memoria per la cattura non disponibile").to_string());
             }
         };
         let old = SelectObject(dc, HGDIOBJ(bmp.0));
@@ -96,7 +102,7 @@ fn capture_screen() -> Result<(Raster, (i32, i32)), String> {
         let _ = DeleteObject(HGDIOBJ(bmp.0));
         let _ = DeleteDC(dc);
         let _ = ReleaseDC(None, screen);
-        copied.map_err(|e| format!("cattura dello schermo non riuscita ({})", e.message()))?;
+        copied.map_err(|e| fill("cattura dello schermo non riuscita ({})", &[&e.message()]))?;
         // GDI non scrive il canale alfa: lo schermo è opaco, quindi BGRA premoltiplicato = BGRA.
         for px in pixels.chunks_exact_mut(4) {
             px[3] = 255;
@@ -171,6 +177,32 @@ unsafe fn draw_frame_and_size(hdc: windows::Win32::Graphics::Gdi::HDC, x: i32, y
     }
 }
 
+/// Istruzione in alto al centro dell'overlay, su una placca nera.
+///
+/// # Safety
+/// `hdc` è un contesto di disegno valido.
+unsafe fn draw_hint(hdc: windows::Win32::Graphics::Gdi::HDC, width: i32, text: &str) {
+    unsafe {
+        let mut wide: Vec<u16> = text.encode_utf16().collect();
+        let font = GetStockObject(DEFAULT_GUI_FONT);
+        let old_font = SelectObject(hdc, font);
+        let _ = SetBkMode(hdc, TRANSPARENT);
+        let mut measure = RECT::default();
+        let _ = DrawTextW(hdc, &mut wide, &mut measure, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        let (tw, th) = ((measure.right - measure.left).max(1), (measure.bottom - measure.top).max(1));
+        let x = (width - tw - 16) / 2;
+        let y = 28;
+        let box_rc = RECT { left: x, top: y, right: x + tw + 16, bottom: y + th + 12 };
+        let bg = CreateSolidBrush(COLORREF(0));
+        let _ = FillRect(hdc, &box_rc, bg);
+        let _ = DeleteObject(HGDIOBJ(bg.0));
+        SetTextColor(hdc, COLORREF(0x00ffffff));
+        let mut trc = RECT { left: x + 8, top: y + 6, right: x + tw + 8, bottom: y + th + 6 };
+        let _ = DrawTextW(hdc, &mut wide, &mut trc, DT_SINGLELINE | DT_NOPREFIX);
+        let _ = SelectObject(hdc, old_font);
+    }
+}
+
 unsafe fn paint_overlay(hwnd: HWND) {
     unsafe {
         let mut ps = PAINTSTRUCT::default();
@@ -195,7 +227,10 @@ unsafe fn paint_overlay(hwnd: HWND) {
                 DIB_RGB_COLORS,
                 SRCCOPY,
             );
-            let Some((start, end)) = o.selection else { return };
+            let Some((start, end)) = o.selection else {
+                draw_hint(hdc, w, tr("Trascina per selezionare una regione · Esc annulla"));
+                return;
+            };
             let Some(c) = attachments::drag_crop(start, end, o.full.w, o.full.h) else { return };
             let (cx, cy, cw, ch) = (c.x as i32, c.y as i32, c.w as i32, c.h as i32);
             if cw < 2 || ch < 2 {
@@ -323,7 +358,7 @@ pub fn select_region() -> Result<Option<Raster>, String> {
         crop: None,
     };
     // SAFETY: la finestra è creata e distrutta su questo thread; lo stato sta nel thread-local.
-    let instance = unsafe { GetModuleHandleW(None) }.map_err(|e| format!("modulo non trovato ({})", e.message()))?;
+    let instance = unsafe { GetModuleHandleW(None) }.map_err(|e| fill("modulo non trovato ({})", &[&e.message()]))?;
     let wc = WNDCLASSEXW {
         cbSize: size_of::<WNDCLASSEXW>() as u32,
         lpfnWndProc: Some(overlay_proc),
@@ -356,9 +391,10 @@ pub fn select_region() -> Result<Option<Raster>, String> {
         Ok(h) => h,
         Err(e) => {
             OVERLAY.with(|cell| cell.borrow_mut().take());
-            return Err(format!("finestra di cattura non creata ({})", e.message()));
+            return Err(fill("finestra di cattura non creata ({})", &[&e.message()]));
         }
     };
+    OVERLAY_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
@@ -370,7 +406,9 @@ pub fn select_region() -> Result<Option<Raster>, String> {
         if done {
             break;
         }
-        let r = unsafe { GetMessageW(&mut msg, None, 0, 0) };
+        // Solo i messaggi dell'overlay: la finestra dell'app è nascosta e non deve ricevere
+        // risvegli o timer mentre il gestore è dentro `select_region`.
+        let r = unsafe { GetMessageW(&mut msg, Some(hwnd), 0, 0) };
         if r.0 <= 0 {
             // WM_QUIT: si annulla e lo si ripropone al ciclo principale.
             unsafe { PostQuitMessage(msg.wParam.0 as i32) };
@@ -387,6 +425,7 @@ pub fn select_region() -> Result<Option<Raster>, String> {
             DispatchMessageW(&msg);
         }
     }
+    OVERLAY_HWND.store(0, Ordering::SeqCst);
     unsafe {
         let _ = ReleaseCapture();
         let _ = DestroyWindow(hwnd);
@@ -398,7 +437,7 @@ pub fn select_region() -> Result<Option<Raster>, String> {
     let Some(c) = state.crop else { return Ok(None) };
     attachments::crop(&state.full, c.x, c.y, c.w, c.h)
         .map(Some)
-        .ok_or_else(|| "ritaglio dello screenshot non riuscito".to_string())
+        .ok_or_else(|| tr("ritaglio dello screenshot non riuscito").to_string())
 }
 
 /// Salva `img` come PNG in `path` (crea le cartelle mancanti). Restituisce i byte scritti; la
@@ -409,13 +448,121 @@ pub fn save_png(path: &Path, img: &Raster) -> Result<usize, String> {
     if let Some(dir) = path.parent()
         && !dir.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(dir).map_err(|e| format!("cartella degli screenshot non creabile: {e}"))?;
+        std::fs::create_dir_all(dir)
+            .map_err(|e| fill("cartella degli screenshot non creabile: {}", &[&e.to_string()]))?;
     }
     let tmp = path.with_extension("png.tmp");
     let written = std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, path));
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("salvataggio dello screenshot non riuscito: {e}"));
+        return Err(fill("salvataggio dello screenshot non riuscito: {}", &[&e.to_string()]));
     }
     Ok(bytes.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raster(w: u32, h: u32) -> Raster {
+        Raster { w, h, pixels: vec![0x40; (w * h * 4) as usize], scale: 1.0 }
+    }
+
+    #[test]
+    fn save_png_creates_the_folder_and_writes_a_valid_png() {
+        let dir = std::env::temp_dir().join(format!("spritzer-capture-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("captures").join("screenshot-prova.png");
+        let img = raster(3, 2);
+        let bytes = save_png(&path, &img).expect("PNG salvato");
+        assert_eq!(bytes, attachments::encode_png(&img).unwrap().len());
+        let on_disk = std::fs::read(&path).unwrap();
+        assert_eq!(on_disk, attachments::encode_png(&img).unwrap());
+        assert_eq!(&on_disk[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        assert_eq!(u32::from_be_bytes([on_disk[16], on_disk[17], on_disk[18], on_disk[19]]), 3);
+        assert_eq!(u32::from_be_bytes([on_disk[20], on_disk[21], on_disk[22], on_disk[23]]), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_png_reports_an_error_when_the_destination_is_not_writable() {
+        // Una cartella al posto del file: la rinomina fallisce e l'errore è localizzato.
+        let dir = std::env::temp_dir().join(format!("spritzer-capture-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("x.png")).unwrap();
+        let err = save_png(&dir.join("x.png"), &raster(2, 2)).expect_err("salvataggio rifiutato");
+        assert!(err.contains("salvataggio") || err.contains("saving"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn screenshot_too_large_is_refused_before_writing() {
+        let dir = std::env::temp_dir().join(format!("spritzer-capture-big-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("big.png");
+        let mut img = raster(1, 1);
+        img.w = 10_000;
+        img.h = 10_000;
+        let err = save_png(&path, &img).expect_err("troppo grande");
+        assert!(err.contains("troppo grande") || err.contains("too large"), "{err}");
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn wait_overlay() -> HWND {
+        for _ in 0..500 {
+            let h = OVERLAY_HWND.load(Ordering::SeqCst);
+            if h != 0 {
+                return HWND(h as _);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("overlay di cattura non comparso");
+    }
+
+    fn post(hwnd: HWND, msg: u32, wp: usize, lp: isize) {
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(hwnd), msg, WPARAM(wp), LPARAM(lp));
+        }
+    }
+
+    fn mouse_lp(x: i32, y: i32) -> isize {
+        (((y as u16 as isize) << 16) | x as u16 as isize) as isize
+    }
+
+    /// Prova vera dell'overlay: `Esc` annulla e lo schermo non viene allegato. Apre una
+    /// finestra a schermo intero, quindi è ignorato di default.
+    #[test]
+    #[ignore = "apre un overlay a schermo intero"]
+    fn overlay_cancels_with_esc() {
+        let helper = std::thread::spawn(|| {
+            let hwnd = wait_overlay();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            post(hwnd, WM_KEYDOWN, VK_ESCAPE.0 as usize, 0);
+        });
+        let result = select_region();
+        helper.join().unwrap();
+        assert!(matches!(result, Ok(None)), "{result:?}");
+    }
+
+    /// Prova vera dell'overlay: trascinamento da (100,100) a (180,140) cattura una regione
+    /// 80×40 con i pixel dello schermo.
+    #[test]
+    #[ignore = "apre un overlay a schermo intero"]
+    fn overlay_drag_crops_the_chosen_region() {
+        let helper = std::thread::spawn(|| {
+            let hwnd = wait_overlay();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            post(hwnd, WM_LBUTTONDOWN, 0, mouse_lp(100, 100));
+            post(hwnd, WM_MOUSEMOVE, 0, mouse_lp(140, 120));
+            post(hwnd, WM_MOUSEMOVE, 0, mouse_lp(180, 140));
+            post(hwnd, WM_LBUTTONUP, 0, mouse_lp(180, 140));
+        });
+        let result = select_region();
+        helper.join().unwrap();
+        let img = result.expect("cattura riuscita").expect("regione scelta");
+        assert_eq!((img.w, img.h), (80, 40));
+        assert_eq!(img.pixels.len(), 80 * 40 * 4);
+        assert!(img.pixels.chunks_exact(4).all(|px| px[3] == 255));
+    }
 }

@@ -88,6 +88,8 @@ pub enum Action {
     PromptPasteAndSend,
     /// Finestra del prompt: copia il testo del Prima (Ctrl+Shift+C).
     PromptCopy,
+    /// Finestra del prompt: cattura una regione dello schermo come allegato (Ctrl+Shift+S).
+    PromptCapture,
     /// Finestra del prompt: annulla l'ultima trasformazione (Ctrl+Z).
     PromptUndo,
     /// Finestra del prompt: nota precedente (Alt+Su).
@@ -151,6 +153,7 @@ const NAMES: &[(&str, Action)] = &[
     ("prompt-send", Action::PromptSend),
     ("prompt-paste-send", Action::PromptPasteAndSend),
     ("prompt-copy", Action::PromptCopy),
+    ("prompt-capture", Action::PromptCapture),
     ("prompt-undo", Action::PromptUndo),
     ("prompt-prev-note", Action::PromptPrevNote),
     ("prompt-next-note", Action::PromptNextNote),
@@ -191,6 +194,7 @@ impl Action {
             Action::PromptSend
                 | Action::PromptPasteAndSend
                 | Action::PromptCopy
+                | Action::PromptCapture
                 | Action::PromptUndo
                 | Action::PromptPrevNote
                 | Action::PromptNextNote
@@ -293,6 +297,7 @@ pub fn action_label(a: Action) -> String {
         PromptSend => tr("Invia il prompt").into(),
         PromptPasteAndSend => tr("Incolla e invia senza anteprima").into(),
         PromptCopy => tr("Copia il testo «Dopo»").into(),
+        PromptCapture => tr("Cattura una regione dello schermo").into(),
         PromptUndo => tr("Annulla l'ultima trasformazione").into(),
         PromptPrevNote => tr("Nota precedente").into(),
         PromptNextNote => tr("Nota successiva").into(),
@@ -310,6 +315,7 @@ pub fn action_description(a: Action) -> String {
         PromptSend => tr("Invia alla destinazione il testo «Dopo»").into(),
         PromptPasteAndSend => tr("Aggiunge gli appunti al «Prima» e invia subito, con i controlli di «Invia»").into(),
         PromptCopy => tr("Copia negli appunti il «Dopo», come il pulsante «Copia»").into(),
+        PromptCapture => tr("Apre la cattura di una regione dello schermo da allegare al «Prima»").into(),
         PromptUndo => tr("Annulla la scrittura nel «Prima»; finita quella, l'ultima trasformazione").into(),
         PromptPrevNote => tr("Passa alla nota precedente").into(),
         PromptNextNote => tr("Passa alla nota successiva").into(),
@@ -329,7 +335,7 @@ pub fn action_area(a: Action) -> Area {
         Explorer | FormatDocument | CloseFileTab | NextFileTab | PrevFileTab | OpenToSide => Area::Explorer,
         Search | FindFile | FindInFiles => Area::Search,
         Usage | BrowserForwardNotes | BrowserErrors | BrowserOpenClipboard | BrowserAnnotate => Area::Agents,
-        PromptWindow | PromptSend | PromptPasteAndSend | PromptCopy | PromptUndo | PromptPrevNote | PromptNextNote | PromptApplyNote => Area::Prompt,
+        PromptWindow | PromptSend | PromptPasteAndSend | PromptCopy | PromptCapture | PromptUndo | PromptPrevNote | PromptNextNote | PromptApplyNote => Area::Prompt,
     }
 }
 
@@ -398,6 +404,7 @@ pub fn action_catalog() -> Vec<ActionInfo> {
         PromptSend,
         PromptPasteAndSend,
         PromptCopy,
+        PromptCapture,
         PromptUndo,
         PromptPrevNote,
         PromptNextNote,
@@ -754,6 +761,7 @@ impl Keymap {
             (Binding::Chord(Chord::new(true, false, false, crate::entity::keys::VK_RETURN)), PromptSend),
             (Binding::Chord(Chord::new(true, false, true, crate::entity::keys::VK_RETURN)), PromptPasteAndSend),
             (Binding::Chord(Chord::new(true, false, true, b'C' as u16)), PromptCopy),
+            (Binding::Chord(Chord::new(true, false, true, b'S' as u16)), PromptCapture),
             (Binding::Chord(Chord::new(true, false, false, b'Z' as u16)), PromptUndo),
             (Binding::Chord(Chord::new(false, true, false, VK_UP)), PromptPrevNote),
             (Binding::Chord(Chord::new(false, true, false, VK_DOWN)), PromptNextNote),
@@ -1263,6 +1271,7 @@ mod tests {
         assert_eq!(k.prompt_window(chord("Ctrl+Enter")), Some(Action::PromptSend));
         assert_eq!(k.prompt_window(chord("Ctrl+Shift+Enter")), Some(Action::PromptPasteAndSend));
         assert_eq!(k.prompt_window(chord("Ctrl+Shift+C")), Some(Action::PromptCopy));
+        assert_eq!(k.prompt_window(chord("Ctrl+Shift+S")), Some(Action::PromptCapture));
         assert_eq!(k.prompt_window(chord("Ctrl+Z")), Some(Action::PromptUndo));
         assert_eq!(k.prompt_window(chord("Alt+Up")), Some(Action::PromptPrevNote));
         assert_eq!(k.prompt_window(chord("Alt+Down")), Some(Action::PromptNextNote));
@@ -1289,6 +1298,10 @@ mod tests {
         assert_eq!(copy.keys, vec!["Ctrl+Shift+C".to_string()]);
         assert!(copy.conflict.as_deref().unwrap().contains("Ctrl+Shift+C"));
         assert!(copy.conflict.as_deref().unwrap().contains("conflitto"));
+        let capture = row(Action::PromptCapture);
+        assert_eq!(capture.keys, vec!["Ctrl+Shift+S".to_string()]);
+        assert_eq!(capture.conflict, None);
+        assert_eq!(Action::from_name("prompt-capture"), Some(Action::PromptCapture));
         let prev = row(Action::PromptPrevNote);
         assert!(prev.conflict.is_some(), "Alt+Su è già dell'editor");
         let apply = row(Action::PromptApplyNote);

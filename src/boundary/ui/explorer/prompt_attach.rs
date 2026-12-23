@@ -6,27 +6,61 @@ use super::Explorer;
 use super::editor::{Editor, selection_lines};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::widgets;
+use crate::entity::geom::Raster;
 use crate::entity::layout::Rect;
 use crate::entity::style::glyph::Zone;
 use crate::entity::style::{self, tones};
 use crate::entity::theme::Theme;
 use std::path::Path;
+use std::sync::Arc;
 
 const PAD: f32 = 12.0;
 const ROW_H: f32 = 24.0;
 const CLOSE_W: f32 = 24.0;
+/// Miniatura di uno screenshot nell'elenco: spazio massimo e riga che occupa (#183).
+const THUMB_MAX_W: f32 = 96.0;
+const THUMB_MAX_H: f32 = 60.0;
+const THUMB_ROW_H: f32 = 68.0;
+
+/// Riga dell'elenco degli allegati: l'etichetta e, per uno screenshot, la miniatura.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AttachRow {
+    pub label: String,
+    pub thumb: Option<Arc<Raster>>,
+}
+
+impl AttachRow {
+    pub fn text(label: impl Into<String>) -> Self {
+        Self { label: label.into(), thumb: None }
+    }
+}
 
 /// Voci e note mostrate, con lo scorrimento.
 #[derive(Default)]
 pub(super) struct AttachView {
-    rows: Vec<String>,
+    rows: Vec<AttachRow>,
     notes: Vec<String>,
     scroll: f32,
     rect: Rect,
 }
 
+fn row_height(row: &AttachRow) -> f32 {
+    if row.thumb.is_some() { THUMB_ROW_H } else { ROW_H }
+}
+
+/// Larghezza e altezza a cui disegnare la miniatura nella riga: proporzioni conservate, mai
+/// ingrandita oltre i suoi pixel.
+fn thumb_size(thumb: &Raster) -> (f32, f32) {
+    let (w, h) = thumb.size_dip();
+    if w <= 0.0 || h <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let s = (THUMB_MAX_W / w).min(THUMB_MAX_H / h).min(1.0);
+    (w * s, h * s)
+}
+
 impl AttachView {
-    fn set(&mut self, rows: &[String], notes: &[String]) -> bool {
+    fn set(&mut self, rows: &[AttachRow], notes: &[String]) -> bool {
         if self.rows == rows && self.notes == notes {
             return false;
         }
@@ -36,9 +70,10 @@ impl AttachView {
     }
 
     fn content_height(&self) -> f32 {
+        let rows: f32 = self.rows.iter().map(row_height).sum();
         match self.rows.len() + self.notes.len() {
             0 => 0.0,
-            n => n as f32 * ROW_H + 8.0,
+            _ => rows + self.notes.len() as f32 * ROW_H + 8.0,
         }
     }
 
@@ -68,27 +103,49 @@ impl AttachView {
         d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
         d.fill(r.x, r.y, r.w, 1.0, hex(o.border));
         d.push_clip(r.x, r.y + 1.0, r.w, (r.h - 1.0).max(0.0));
-        let rows = self.rows.iter().enumerate().map(|(i, s)| (s, Some(Some(i)), t.fg));
+        let mut y = r.y + 4.0 - self.scroll;
+        for (i, row) in self.rows.iter().enumerate() {
+            let rh = row_height(row);
+            if y + rh > r.y && y < r.y + r.h {
+                let mut label_x = r.x + PAD;
+                if let Some(thumb) = &row.thumb {
+                    let (tw, th) = thumb_size(thumb);
+                    if tw > 0.0 && th > 0.0 {
+                        let tx = r.x + PAD;
+                        let ty = y + ((rh - th) / 2.0).max(0.0);
+                        d.fill(tx - 1.0, ty - 1.0, tw + 2.0, th + 2.0, hex(o.border));
+                        d.image(thumb, tx, ty, tw, th, 1.0);
+                        label_x = tx + tw + 8.0;
+                    }
+                }
+                let text_w = (r.x + r.w - PAD - CLOSE_W - label_x).max(0.0);
+                d.push_clip(label_x, y, text_w, rh);
+                d.ui_text(&row.label, label_x, style::center_y(y, rh, 18.0), text_w + 8.0, 20.0, hex(t.fg));
+                d.pop_clip();
+                let br = Rect::new(r.x + r.w - PAD - CLOSE_W, y + (rh - ROW_H) / 2.0, CLOSE_W, ROW_H);
+                if y >= r.y && y + rh <= r.y + r.h {
+                    let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
+                    widgets::close_glyph(d, t, br, Zone::Chrome, hov);
+                    hits.push((Some(i), br));
+                }
+            }
+            y += rh;
+        }
         // Una sola «×», sulla prima nota, le toglie tutte.
-        let notes = self.notes.iter().enumerate().map(|(k, s)| (s, (k == 0).then_some(None), t.warn));
-        for (n, (label, close, color)) in rows.chain(notes).enumerate() {
-            let y = r.y + 4.0 + n as f32 * ROW_H - self.scroll;
-            if y + ROW_H <= r.y || y >= r.y + r.h {
-                continue;
+        for (k, note) in self.notes.iter().enumerate() {
+            if y + ROW_H > r.y && y < r.y + r.h {
+                let text_w = (r.w - 2.0 * PAD - CLOSE_W).max(0.0);
+                d.push_clip(r.x + PAD, y, text_w, ROW_H);
+                d.ui_text(note, r.x + PAD, style::center_y(y, ROW_H, 18.0), text_w + 8.0, 20.0, hex(t.warn));
+                d.pop_clip();
+                let br = Rect::new(r.x + r.w - PAD - CLOSE_W, y, CLOSE_W, ROW_H);
+                if k == 0 && y >= r.y && y + ROW_H <= r.y + r.h {
+                    let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
+                    widgets::close_glyph(d, t, br, Zone::Chrome, hov);
+                    hits.push((None, br));
+                }
             }
-            let text_w = (r.w - 2.0 * PAD - CLOSE_W).max(0.0);
-            d.push_clip(r.x + PAD, y, text_w, ROW_H);
-            d.ui_text(label, r.x + PAD, style::center_y(y, ROW_H, 18.0), text_w + 8.0, 20.0, hex(color));
-            d.pop_clip();
-            let br = Rect::new(r.x + r.w - PAD - CLOSE_W, y, CLOSE_W, ROW_H);
-            if let Some(target) = close
-                && y >= r.y
-                && y + ROW_H <= r.y + r.h
-            {
-                let hov = hover.is_some_and(|(x, y)| br.contains(x, y));
-                widgets::close_glyph(d, t, br, Zone::Chrome, hov);
-                hits.push((target, br));
-            }
+            y += ROW_H;
         }
         d.pop_clip();
         hits
@@ -97,7 +154,7 @@ impl AttachView {
 
 impl Explorer {
     /// Voci e note degli allegati nella finestra del prompt; true se è cambiato qualcosa.
-    pub fn set_prompt_attachments(&mut self, rows: &[String], notes: &[String]) -> bool {
+    pub fn set_prompt_attachments(&mut self, rows: &[AttachRow], notes: &[String]) -> bool {
         let mut changed = false;
         self.each_prompt_editor_mut(|e| {
             if let Some(p) = e.prompt.as_deref_mut() {
@@ -130,17 +187,28 @@ mod tests {
     fn height_is_zero_when_empty_and_bounded_otherwise() {
         let mut v = AttachView::default();
         assert_eq!(v.height(400.0), 0.0);
-        assert!(v.set(&["a.rs".into()], &[]));
-        assert!(!v.set(&["a.rs".into()], &[]));
+        assert!(v.set(&[AttachRow::text("a.rs")], &[]));
+        assert!(!v.set(&[AttachRow::text("a.rs")], &[]));
         assert_eq!(v.height(400.0), ROW_H + 8.0);
-        v.set(&vec!["f".into(); 30], &[]);
+        v.set(&vec![AttachRow::text("f"); 30], &[]);
         assert_eq!(v.height(400.0), 180.0);
+    }
+
+    #[test]
+    fn screenshot_row_takes_space_for_the_thumbnail() {
+        let mut v = AttachView::default();
+        let thumb = Arc::new(Raster { w: 133, h: 100, pixels: vec![0; 133 * 100 * 4], scale: 1.0 });
+        v.set(&[AttachRow { label: "Screenshot: `a.png`".into(), thumb: Some(thumb) }], &[]);
+        assert_eq!(v.height(400.0), THUMB_ROW_H + 8.0);
+        // 133×100 dentro 96×60: restano le proporzioni.
+        let (w, h) = thumb_size(v.rows[0].thumb.as_ref().unwrap());
+        assert!((h - 60.0).abs() < 0.01 && (w - 79.8).abs() < 0.1, "{w}×{h}");
     }
 
     #[test]
     fn wheel_scrolls_only_inside_and_within_the_content() {
         let mut v = AttachView::default();
-        v.set(&vec!["f".into(); 10], &[]);
+        v.set(&vec![AttachRow::text("f"); 10], &[]);
         v.rect = Rect::new(0.0, 100.0, 300.0, 100.0);
         assert!(!v.wheel(10.0, 10.0, -120));
         assert!(v.wheel(10.0, 150.0, -120_000));
