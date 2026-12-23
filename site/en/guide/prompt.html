@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Prompt Cleaner</title>
-  <meta name="description" content="Prompt Cleaner: how to open it, the text and the tabbed panel, the Review tab with groups and marks, Ignore and Restore, Fix all, the After tab with Pin beside, the ⋯ menu, references, lint, verification, material and secrets, project constraints, the hook, sending and when a fresh session is worth it.">
+  <meta name="description" content="Prompt Cleaner: how to open it, the text and the tabbed panel, the templates recalled by name with guided sections, the Review tab with groups and marks, Ignore and Restore, Fix all, the After tab with Pin beside, the ⋯ menu, references, lint, verification, material and secrets, project constraints, the hook, sending and when a fresh session is worth it.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,7 +75,7 @@
     <div class="wrap">
       <div class="hero">
         <h1>Prompt Cleaner</h1>
-        <p class="lead">Write and review a prompt before sending it: the “Before” text, the tabbed panel with Review, After and Library, and safe sending to the agent.</p>
+        <p class="lead">Write and review a prompt before sending it: the “Before” text, the templates recalled by name, the tabbed panel with Review, After and Library, and safe sending to the agent.</p>
       </div>
       <div class="guide-layout">
       <nav class="toc" aria-label="On this page">
@@ -84,6 +84,7 @@
           <ul>
             <li><a href="#opening-the-window">Opening the window</a></li>
             <li><a href="#text-and-panel">Text and tabbed panel</a></li>
+            <li><a href="#starting-from-a-template">Starting from a template</a></li>
             <li><a href="#review-tab">The “Review” tab</a></li>
             <li><a href="#notes-and-token-weight">Notes and token weight</a></li>
             <li><a href="#spelling-and-checklist">Spelling and checklist</a></li>
@@ -118,6 +119,48 @@
 <p>At the top a 34 DIP bar shows the destination, cache expiry, the linked file with ● when it has unsaved changes and the gear of the window settings. At the bottom a 44 DIP action bar holds send, status, buttons and the <strong>⋯</strong> menu, with the tokens before and after, the saving and the cost on the right. Below 720 DIP the window is a single column with the <strong>Write</strong> tab ahead of the others (it shows the editor; Review, After and Library show the panel). Statistics, Compare and Step plan open as temporary views of the panel, with a title and “×” that take you back to the previous tab. In a detached window or a split panel the same tabs, bars and keys apply, with thresholds measured on the area width.</p>
 <figure class="shot"><img src="../../assets/shots/en/prompt-review.webp" alt="Prompt Cleaner with the Before text on the left, marked by the notes, and the panel on the right on the Review tab: summary sentence, To decide, Suggestions, Spelling and Information groups with their counts, an open note with its reason, the Ignore and ⋯ buttons, and the action bar at the bottom." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>The “Review” tab: groups at the top, one open note at a time and the marks in the text.</figcaption></figure>
 <figure class="shot"><img src="../../assets/shots/en/prompt-narrow.webp" alt="Prompt Cleaner in a narrow window: a single column with the Write, Review, After and Library tabs at the top and the prompt text below." width="760" height="900" loading="lazy" decoding="async"><figcaption>Below 720 DIP the window becomes a single column with the “Write” tab.</figcaption></figure>
+
+<h2 id="starting-from-a-template">Starting from a template</h2>
+<p>Ten templates open an already organised prompt outline: a request and three sections with a question each. They help you not to forget the information an agent always asks for (what happens, how to reproduce it, how to check it) without forcing a rigid form: the sections are suggestions and you fill in only the ones you find useful.</p>
+<p>In an empty “Before” you read in grey “Write the request, or «template» for the list”.</p>
+<h3 id="open-the-list-and-choose">Open the list and choose a template</h3>
+<p>Type <code>template</code> (or its beginning, for example <code>templ</code>) on the last line of “Before”, with the cursor at the end: the word completes and the list of all templates appears, each with its name and a short description of when to use it. You can also type at least two letters of a name or a synonym, in Italian or English: for example <code>bug</code> or <code>errore</code>, <code>investigation</code> or <code>indagine</code> or <code>causa</code>, <code>data</code> or <code>dati</code> or <code>sql</code>. The list filters and shows the rest of the word in grey.</p>
+<p><kbd>Up</kbd> and <kbd>Down</kbd> move the choice, clicking an entry opens it, <kbd>Tab</kbd> opens the chosen template and removes only the typed name from the text, leaving everything else unchanged; <kbd>Enter</kbd> accepts only after choosing with the arrows. <kbd>Esc</kbd> closes the list until you start typing again and the name stays as text. A single <kbd>Ctrl+Z</kbd> after opening puts the name back and closes that template. The list does not appear inside a sentence, in pasted material, with a selection or in an open instruction file; if the same prefix matches both a template and a session term, templates come first. Italian names, synonyms and English names work in both interface languages. Several templates can be open in the same prompt: shared sections appear once, with the question of the first template that contains them.</p>
+<figure class="shot"><img src="../../assets/shots/en/prompt-template-list.webp" alt="Prompt Cleaner with the word template typed in Before: the completion list shows the ten templates with name, description and the rest of the word in grey." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>The list of the ten templates, opened by typing “template” in “Before”.</figcaption></figure>
+<h3 id="fill-or-skip-sections">Fill or skip sections</h3>
+<p>Once a template is open, the first empty line shows in grey “Request ·” with the question and an example; it disappears as soon as you type. Under the text all the missing sections of the open templates appear in grey with their question. Once the request is written, the first missing section is highlighted: <kbd>Tab</kbd> with the cursor at the end of the line, or clicking the section, writes its title (<code>What happens: </code>) in its place in the template order and moves the cursor there. From there write the answer after the colon or skip the section: <kbd>Down</kbd> and <kbd>Up</kbd> with the cursor on the last line change the chosen section, clicking selects it. <kbd>Backspace</kbd> on a still-empty title removes it whole. <kbd>Esc</kbd> closes the open templates leaving the text; every step is undone with a single <kbd>Ctrl+Z</kbd>.</p>
+<p>Questions and sections left empty are on-screen grey text only: they scroll with the text and wrap, but they cannot be selected or copied and never reach “After”, the weights, copying, sending, the queue or the steps. Empty sections are removed before analysis. The draft also remembers the templates used, in order, and whether they are still open: reopening Spritzer brings the window back with the templates reloaded and the sections still missing.</p>
+<figure class="shot"><img src="../../assets/shots/en/prompt-template-open.webp" alt="Prompt Cleaner with the bug template open: the written request at the top, the What happens section filled in and below, in grey, the How to reproduce and Verification sections with their questions and the key line." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>An open template: request and filled section, the missing sections in grey under the text.</figcaption></figure>
+<h3 id="the-ten-templates">The ten templates</h3>
+<table>
+<thead><tr><th>Name</th><th>When to use it</th></tr></thead>
+<tbody>
+<tr><td><code>bug</code> (or <code>errore</code>)</td><td>something is not working: what happens, how to reproduce it, verification.</td></tr>
+<tr><td><code>investigation</code> (or <code>indagine</code>, <code>causa</code>)</td><td>understanding why a problem happens, without modifying the project.</td></tr>
+<tr><td><code>feature</code> (or <code>nuovo</code>)</td><td>adding a behaviour or a feature: similar parts, acceptance, verification.</td></tr>
+<tr><td><code>refactor</code> (or <code>migration</code>, <code>migrazione</code>)</td><td>reorganising or migrating code: scope, what stays unchanged, verification.</td></tr>
+<tr><td><code>plan</code> (or <code>piano</code>, <code>confronto</code>)</td><td>deciding before doing: constraints, alternatives, what you want back.</td></tr>
+<tr><td><code>review</code> (or <code>revisione</code>)</td><td>having work reviewed: what to review, what to focus on, what to ignore.</td></tr>
+<tr><td><code>operation</code> (or <code>operazione</code>, <code>deploy</code>)</td><td>merge, deploy or configuration: where, when to stop for confirmation, verification.</td></tr>
+<tr><td><code>data</code> (or <code>dati</code>, <code>sql</code>)</td><td>querying or analyzing data: source and period, shape of the result, permissions.</td></tr>
+<tr><td><code>document</code> (or <code>documento</code>, <code>guida</code>)</td><td>writing a text: for whom, starting point, form.</td></tr>
+<tr><td><code>study</code> (or <code>studio</code>, <code>imparare</code>)</td><td>learning a topic outside the project: it adds “This is a study: do not modify the project files.” and puts the cursor on the request.</td></tr>
+</tbody>
+</table>
+<h3 id="a-complete-example">A complete example</h3>
+<ol>
+  <li>In “Before” type <code>bug</code>: the list shows the <code>bug</code> template with the description “something is not working”.</li>
+  <li>Press <kbd>Tab</kbd>: the word disappears, the first line shows in grey “Request · What is not working? e.g. the workspace name is lost” and under it the three missing sections appear with their questions.</li>
+  <li>Write the request and press <kbd>Tab</kbd>: <code>What happens: </code> appears with the cursor after the colon. Write what you see, then <kbd>Down</kbd> and <kbd>Tab</kbd> for the next section. Fill in what you know; if you skip a section it stays grey and does not enter the prompt.</li>
+</ol>
+<pre><code>The workspace name is lost after a restart.
+
+What happens: after every restart the workspace name in the bar turns empty.
+How to reproduce: rename a workspace, close Spritzer and reopen it.
+Verification: the name stays after the restart and `cargo test workspace` passes.</code></pre>
+<p>This is the prompt the agent receives: a request with the filled sections, without grey questions or empty titles. The “Verification” and “Scope” sections written here also apply to the hook (see <a href="#hook-verification-perimeter-and-context">Hook: verification, perimeter and context</a>).</p>
+<h3 id="turning-them-off">Turning templates off</h3>
+<p>From the gear in the Prompt Cleaner bar open the window settings, “Templates” section, and turn off the “Templates in “Before”” switch (<code>prompt_templates</code> key in <code>%APPDATA%\spritzer\config.toml</code>, on by default). The choice applies at once without a restart: when off neither the template completion list nor the grey text in an empty “Before” appears, and <kbd>Tab</kbd> goes back to what the editor did before templates; session terms and SQL completion stay. If you turn templates off while some are open, they close and the text stays. As long as the current prompt has used a template (opened or closed with <kbd>Esc</kbd>), the “Review” tab shows neither the missing-box notes nor “Missing verification”: they come back with a new prompt.</p>
 
 <h2 id="review-tab">The “Review” tab</h2>
 <p>At the top of the tab there is a summary sentence: “4 things to decide before sending” (with “The rest are suggestions: you can send it as is too”) or “Ready to send” (with “N suggestions left, if you want” or “Nothing to fix”). Below are the collapsible groups with their count, in this order: <strong>To decide</strong>, <strong>Suggestions</strong>, <strong>Spelling</strong>, <strong>Information</strong> and <strong>Done and ignored</strong>. By default To decide and Suggestions are open, Spelling, Information and Done and ignored are closed, and an empty group is not drawn. Suggestions show at most five items, then <strong>Show N more</strong>.</p>

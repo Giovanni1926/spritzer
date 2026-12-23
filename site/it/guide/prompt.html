@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Spritzer — Prompt Cleaner</title>
-  <meta name="description" content="Prompt Cleaner: come aprirlo, il testo e il pannello a schede, la scheda Revisione con i gruppi e i segni, Ignora e Ripristina, Correggi tutte, la scheda Dopo con Affianca, il menu ⋯, i riferimenti, il lint, la verifica, il materiale e i segreti, i vincoli del progetto, l'hook, inviare e quando conviene una sessione nuova.">
+  <meta name="description" content="Prompt Cleaner: come aprirlo, il testo e il pannello a schede, i template richiamati per nome con sezioni guidate, la scheda Revisione con i gruppi e i segni, Ignora e Ripristina, Correggi tutte, la scheda Dopo con Affianca, il menu ⋯, i riferimenti, il lint, la verifica, il materiale e i segreti, i vincoli del progetto, l'hook, inviare e quando conviene una sessione nuova.">
   <link rel="icon" type="image/png" href="../../assets/spritzer-256.png">
   <meta name="color-scheme" content="light dark">
   <meta name="text-scale" content="scale">
@@ -75,7 +75,7 @@
     <div class="wrap">
       <div class="hero">
         <h1>Prompt Cleaner</h1>
-        <p class="lead">Scrivere e rivedere un prompt prima di inviarlo: il testo «Prima», il pannello a schede con Revisione, Dopo e Libreria, e l'invio sicuro all'agente.</p>
+        <p class="lead">Scrivere e rivedere un prompt prima di inviarlo: il testo «Prima», i template richiamati per nome, il pannello a schede con Revisione, Dopo e Libreria, e l'invio sicuro all'agente.</p>
       </div>
       <div class="guide-layout">
       <nav class="toc" aria-label="In questa pagina">
@@ -84,6 +84,7 @@
           <ul>
             <li><a href="#aprire-la-finestra">Aprire la finestra</a></li>
             <li><a href="#testo-e-pannello">Testo e pannello a schede</a></li>
+            <li><a href="#partire-da-un-template">Partire da un template</a></li>
             <li><a href="#scheda-revisione">La scheda «Revisione»</a></li>
             <li><a href="#note-e-peso-in-token">Note e peso in token</a></li>
             <li><a href="#ortografia-e-checklist">Ortografia e checklist</a></li>
@@ -118,6 +119,48 @@
 <p>In cima una barra da 34 DIP mostra la destinazione, la scadenza della cache, il file collegato con ● quando ha modifiche non salvate e l'ingranaggio delle impostazioni della finestra. In fondo una barra delle azioni da 44 DIP contiene invio, stato, pulsanti e menu <strong>⋯</strong>, con a destra i token prima e dopo, il risparmio e il costo. Sotto 720 DIP la finestra è una colonna sola con la scheda <strong>Scrivi</strong> davanti alle altre (mostra l'editor; Revisione, Dopo e Libreria mostrano il pannello). Statistiche, Confronto e Piano a passi si aprono come viste temporanee del pannello, con titolo e «×» che riportano alla scheda di prima. In una finestra staccata o in un pannello diviso valgono le stesse schede, barre e tasti, con le soglie misurate sulla larghezza dell'area.</p>
 <figure class="shot"><img src="../../assets/shots/it/prompt-review.webp" alt="Prompt Cleaner con il testo Prima a sinistra, segnato dalle note, e il pannello a destra sulla scheda Revisione: frase di riepilogo, gruppi Da decidere, Consigli, Ortografia e Informazioni con i numeri, una nota aperta con il motivo, i pulsanti Ignora e ⋯, e la barra delle azioni in fondo." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>La scheda «Revisione»: i gruppi in alto, una nota aperta alla volta e i segni nel testo.</figcaption></figure>
 <figure class="shot"><img src="../../assets/shots/it/prompt-narrow.webp" alt="Prompt Cleaner in una finestra stretta: una colonna sola con le schede Scrivi, Revisione, Dopo e Libreria in cima e il testo del prompt sotto." width="760" height="900" loading="lazy" decoding="async"><figcaption>Sotto i 720 DIP la finestra diventa una colonna sola con la scheda «Scrivi».</figcaption></figure>
+
+<h2 id="partire-da-un-template">Partire da un template</h2>
+<p>Dieci template aprono uno schema di prompt già organizzato: una richiesta e tre sezioni con una domanda ciascuna. Servono a non dimenticare le informazioni che un agente chiede sempre (cosa succede, come riprodurlo, come verificare) senza imporre un modulo rigido: le sezioni sono suggerimenti e si compilano solo quelle utili.</p>
+<p>In un «Prima» vuoto si legge in grigio «Scrivi la richiesta, oppure «template» per la lista».</p>
+<h3 id="aprire-la-lista-e-scegliere">Aprire la lista e scegliere un template</h3>
+<p>Scrivi <code>template</code> (o un suo inizio, per esempio <code>templ</code>) sull'ultima riga del «Prima», con il cursore in fondo: la parola si completa e compare l'elenco di tutti i template, ognuno con il nome e una breve descrizione di quando usarlo. Puoi anche scrivere almeno due lettere del nome o di un sinonimo, in italiano o in inglese: per esempio <code>bug</code> o <code>errore</code>, <code>indagine</code> o <code>causa</code> o <code>investigation</code>, <code>dati</code> o <code>sql</code>. L'elenco si filtra e mostra in grigio il resto della parola.</p>
+<p><kbd>Su</kbd> e <kbd>Giù</kbd> spostano la scelta, il click su una voce la apre, <kbd>Tab</kbd> apre il template scelto e toglie dal testo solo il nome digitato, lasciando identico tutto il resto; <kbd>Invio</kbd> accetta solo dopo aver scelto con le frecce. <kbd>Esc</kbd> chiude l'elenco finché non riprendi a scrivere e il nome resta testo. Un solo <kbd>Ctrl+Z</kbd> dopo l'apertura rimette il nome e chiude quel template. L'elenco non compare dentro una frase, nel materiale incollato, con una selezione o in un file di istruzioni aperto; se lo stesso prefisso combacia con un template e con un termine della sessione, i template vengono prima. I nomi italiani, i sinonimi e i nomi inglesi valgono in entrambe le lingue dell'interfaccia. Si possono aprire più template nello stesso prompt: le sezioni in comune compaiono una volta sola, con la domanda del primo template che le contiene.</p>
+<figure class="shot"><img src="../../assets/shots/it/prompt-template-list.webp" alt="Prompt Cleaner con la parola template scritta nel Prima: l'elenco di completamento mostra i dieci template con il nome, la descrizione e il resto della parola in grigio." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>L'elenco dei dieci template, aperto scrivendo «template» nel «Prima».</figcaption></figure>
+<h3 id="compilare-o-saltare-le-sezioni">Compilare o saltare le sezioni</h3>
+<p>Aperto un template, la prima riga vuota mostra in grigio «Richiesta ·» con la domanda e un esempio; sparisce appena scrivi. Sotto il testo compaiono tutte le sezioni mancanti dei template aperti, in grigio e con la loro domanda. Scritta la richiesta, la prima sezione mancante è evidenziata: <kbd>Tab</kbd> con il cursore a fine riga, o il click sulla sezione, scrive il titolo (<code>Cosa succede: </code>) al suo posto nell'ordine dei template e ci porta il cursore. Da lì scrivi la risposta dopo i due punti oppure salta la sezione: <kbd>Giù</kbd> e <kbd>Su</kbd> con il cursore sull'ultima riga cambiano la sezione scelta, il click la seleziona. <kbd>Backspace</kbd> su un titolo ancora vuoto lo toglie intero. <kbd>Esc</kbd> chiude i template aperti lasciando il testo; ogni passo si annulla con un solo <kbd>Ctrl+Z</kbd>.</p>
+<p>Le domande e le sezioni rimaste vuote sono solo testo grigio a schermo: scorrono con il testo e vanno a capo, ma non si selezionano, non si copiano e non arrivano mai al «Dopo», ai pesi, alla copia, all'invio, alla coda o ai passi. Prima dell'analisi le sezioni vuote si tolgono da sole. La bozza ricorda anche i template usati, in ordine, e se sono ancora aperti: riaprendo Spritzer la finestra torna con i template ricaricati e con le sezioni ancora mancanti.</p>
+<figure class="shot"><img src="../../assets/shots/it/prompt-template-open.webp" alt="Prompt Cleaner con il template bug aperto: la richiesta scritta in cima, la sezione Cosa succede compilata e sotto, in grigio, le sezioni Come riprodurlo e Verifica con le loro domande e la riga dei tasti." width="1600" height="1000" loading="lazy" decoding="async"><figcaption>Un template aperto: richiesta e sezione compilata, le sezioni mancanti in grigio sotto il testo.</figcaption></figure>
+<h3 id="i-dieci-template">I dieci template</h3>
+<table>
+<thead><tr><th>Nome</th><th>Quando usarlo</th></tr></thead>
+<tbody>
+<tr><td><code>bug</code> (o <code>errore</code>)</td><td>qualcosa non funziona: cosa succede, come riprodurlo, verifica.</td></tr>
+<tr><td><code>indagine</code> (o <code>causa</code>, <code>investigation</code>)</td><td>capire perché un problema succede, senza modificare il progetto.</td></tr>
+<tr><td><code>feature</code> (o <code>nuovo</code>)</td><td>aggiungere un comportamento o una funzione: parti simili, accettazione, verifica.</td></tr>
+<tr><td><code>refactor</code> (o <code>migrazione</code>, <code>migration</code>)</td><td>riorganizzare o migrare codice: perimetro, cosa resta invariato, verifica.</td></tr>
+<tr><td><code>piano</code> (o <code>confronto</code>, <code>plan</code>)</td><td>decidere prima di fare: vincoli, alternative, cosa vuoi indietro.</td></tr>
+<tr><td><code>revisione</code> (o <code>review</code>)</td><td>far rivedere un lavoro: cosa rivedere, su cosa concentrarsi, cosa ignorare.</td></tr>
+<tr><td><code>operazione</code> (o <code>deploy</code>, <code>operation</code>)</td><td>merge, deploy o configurazione: dove, quando fermarsi per chiedere conferma, verifica.</td></tr>
+<tr><td><code>dati</code> (o <code>sql</code>, <code>data</code>)</td><td>interrogare o analizzare dati: fonte e periodo, forma del risultato, permessi.</td></tr>
+<tr><td><code>documento</code> (o <code>guida</code>, <code>document</code>)</td><td>scrivere un testo: per chi, da cosa partire, forma.</td></tr>
+<tr><td><code>studio</code> (o <code>imparare</code>, <code>study</code>)</td><td>imparare un argomento fuori dal progetto: aggiunge «È uno studio: non modificare i file del progetto.» e mette il cursore sulla richiesta.</td></tr>
+</tbody>
+</table>
+<h3 id="un-esempio-completo">Un esempio completo</h3>
+<ol>
+  <li>Nel «Prima» scrivi <code>bug</code>: l'elenco mostra il template <code>bug</code> con la descrizione «qualcosa non funziona».</li>
+  <li>Premi <kbd>Tab</kbd>: la parola sparisce, la prima riga mostra in grigio «Richiesta · Cosa non funziona? es. si perde il nome del workspace» e sotto compaiono le tre sezioni mancanti, con le domande.</li>
+  <li>Scrivi la richiesta e premi <kbd>Tab</kbd>: compare <code>Cosa succede: </code> con il cursore dopo i due punti. Scrivi cosa vedi, poi <kbd>Giù</kbd> e <kbd>Tab</kbd> per la sezione successiva. Compila quello che sai; se salti una sezione, resta grigia e non entra nel prompt.</li>
+</ol>
+<pre><code>Si perde il nome del workspace dopo il riavvio.
+
+Cosa succede: dopo ogni riavvio il nome del workspace nella barra torna vuoto.
+Come riprodurlo: rinomina un workspace, chiudi Spritzer e riaprilo.
+Verifica: il nome resta dopo il riavvio e `cargo test workspace` passa.</code></pre>
+<p>Questo è il prompt che riceve l'agente: una richiesta con le sezioni compilate, senza domande grigie né titoli vuoti. Le sezioni «Verifica» e «Perimetro» scritte qui valgono anche per l'hook (vedi <a href="#hook-verifica-perimetro-e-contesto">Hook: verifica, perimetro e contesto</a>).</p>
+<h3 id="spegnerli">Spegnere i template</h3>
+<p>Dall'ingranaggio nella barra del Prompt Cleaner apri le impostazioni della finestra, sezione «Template», e spegni l'interruttore «Template nel «Prima»» (chiave <code>prompt_templates</code> in <code>%APPDATA%\spritzer\config.toml</code>, predefinita accesa). La scelta vale subito senza riavvio: da spenti non compaiono l'elenco di completamento dei template né il testo grigio nel «Prima» vuoto, e <kbd>Tab</kbd> torna quello dell'editor; i termini della sessione e il completamento SQL restano. Se spegni i template con dei template aperti, questi si chiudono e il testo resta. Finché il prompt corrente ha usato un template (aperto o chiuso con <kbd>Esc</kbd>), nella scheda «Revisione» non compaiono le note sulle caselle mancanti né «Manca la verifica»: tornano con un prompt nuovo.</p>
 
 <h2 id="scheda-revisione">La scheda «Revisione»</h2>
 <p>In cima alla scheda c'è una frase di riepilogo: «4 cose da decidere prima di inviare» (con «Il resto sono consigli: puoi inviare anche così») oppure «Pronto da inviare» (con «Restano N consigli, se vuoi» o «Niente da sistemare»). Sotto ci sono i gruppi richiudibili con il numero, in quest'ordine: <strong>Da decidere</strong>, <strong>Consigli</strong>, <strong>Ortografia</strong>, <strong>Informazioni</strong> e <strong>Fatte e ignorate</strong>. Di default Da decidere e Consigli sono aperti, Ortografia, Informazioni e Fatte e ignorate sono chiusi, e un gruppo vuoto non compare. Nei Consigli si vedono al massimo cinque voci, poi <strong>Mostra altri N</strong>.</p>
