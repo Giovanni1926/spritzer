@@ -8,11 +8,16 @@ use super::icons::Icon;
 use super::scrollbar::{Bar, Hit};
 use super::widgets::{self, FieldLook};
 use crate::boundary::platform::gfx::{Draw, Font, hex};
-use crate::entity::i18n::tr;
+use crate::entity::i18n::{fill, tr};
 use crate::entity::layout::Rect;
 use crate::entity::style;
 use crate::entity::style::glyph;
 use crate::entity::theme::Theme;
+
+/// Le chiavi `1..1_000_000` rappresentano connessioni salvate (0 = Generali, >= 1_000_000 = host esterni).
+fn is_conn_key(k: usize) -> bool {
+    (1..1_000_000).contains(&k)
+}
 
 /// Riga dell'elenco.
 #[derive(Clone, Debug)]
@@ -46,6 +51,8 @@ pub enum Part {
     /// Cancella la ricerca (×).
     Clear,
     Row(usize),
+    /// Casella di spunta per la selezione multipla di una connessione.
+    Check(usize),
     Add,
     Duplicate,
     Delete,
@@ -131,6 +138,8 @@ pub struct ListLayout {
     pub content_h: f32,
     /// L'elenco mostra la schermata vuota (testo e pulsanti al posto delle righe).
     pub empty: bool,
+    /// Elenco modificabile con caselle di spunta per la selezione multipla.
+    pub editable: bool,
 }
 
 impl ListLayout {
@@ -145,7 +154,13 @@ impl ListLayout {
         if !self.view.contains(x, y) {
             return None;
         }
-        self.rows.iter().zip(rows).find(|(r, _)| r.contains(x, y)).and_then(|(_, row)| row.key()).map(Part::Row)
+        let (r, row) = self.rows.iter().zip(rows).find(|(r, _)| r.contains(x, y))?;
+        let k = row.key()?;
+        if self.editable && is_conn_key(k) && x <= r.x + TEXT_X + 20.0 {
+            Some(Part::Check(k))
+        } else {
+            Some(Part::Row(k))
+        }
     }
 
     fn max_scroll(&self) -> f32 {
@@ -168,13 +183,16 @@ pub fn layout(rows: &[Row], r: Rect, scroll: f32, buttons: bool, empty: Option<&
     let view = Rect::new(r.x, search.y + SEARCH_H + 8.0, r.w, (r.h - PAD - SEARCH_H - 8.0 - bar).max(40.0));
     let mut y = view.y - scroll;
     let top = y;
-    let mut out = ListLayout { search, view, empty: active, ..Default::default() };
+    let mut out = ListLayout { search, view, empty: active, editable: buttons, ..Default::default() };
     let row_w = r.w - 2.0 * PAD;
     for row in rows {
         let h = match row {
             Row::Header(_) => HEADER_H,
             // La descrizione va a capo invece di essere tagliata: una riga in più per ogni a capo.
-            Row::Item { sub, .. } => ITEM_H + (wrap(sub, sub_w(row_w), measure).len().max(1) - 1) as f32 * SUB_LINE_H,
+            Row::Item { key, sub, .. } => {
+                let extra = if buttons && is_conn_key(*key) { 20.0 } else { 0.0 };
+                ITEM_H + (wrap(sub, (sub_w(row_w) - extra).max(40.0), measure).len().max(1) - 1) as f32 * SUB_LINE_H
+            }
         };
         out.rows.push(Rect::new(r.x + PAD, y, row_w, h));
         y += h;
@@ -215,6 +233,8 @@ pub fn layout(rows: &[Row], r: Rect, scroll: f32, buttons: bool, empty: Option<&
 pub struct ListState {
     /// Voce selezionata (chiave del chiamante).
     pub sel: usize,
+    /// Chiavi delle connessioni selezionate in selezione multipla.
+    pub selected: Vec<usize>,
     pub search: LineEdit,
     pub scroll: f32,
     pub hover: Option<Part>,
@@ -228,6 +248,46 @@ impl ListState {
     /// Elenco delle connessioni (con «Nuova», «Duplica», «Elimina»).
     pub fn editable() -> Self {
         ListState { editable: true, ..Default::default() }
+    }
+
+    pub fn is_checked(&self, k: usize) -> bool {
+        self.selected.contains(&k)
+    }
+
+    pub fn toggle_check(&mut self, k: usize) {
+        if !self.editable || !is_conn_key(k) {
+            return;
+        }
+        if let Some(pos) = self.selected.iter().position(|&x| x == k) {
+            self.selected.remove(pos);
+        } else {
+            self.selected.push(k);
+        }
+    }
+
+    pub fn select_range(&mut self, rows: &[Row], from: usize, to: usize) {
+        let keys: Vec<usize> = rows.iter().filter_map(Row::key).filter(|&k| is_conn_key(k)).collect();
+        let (Some(a), Some(b)) = (keys.iter().position(|&k| k == from), keys.iter().position(|&k| k == to)) else {
+            self.toggle_check(to);
+            return;
+        };
+        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+        self.selected = keys[lo..=hi].to_vec();
+    }
+
+    pub fn clear_multi(&mut self) {
+        self.selected.clear();
+    }
+
+    /// Chiavi delle connessioni su cui agire con Duplica/Elimina.
+    pub fn multi_keys(&self) -> Vec<usize> {
+        if !self.selected.is_empty() {
+            self.selected.clone()
+        } else if is_conn_key(self.sel) {
+            vec![self.sel]
+        } else {
+            Vec::new()
+        }
     }
 
     /// Indici delle voci selezionabili.
@@ -267,7 +327,20 @@ impl ListState {
                 self.search = LineEdit::default();
                 ListAct::None
             }
+            0x1B if !self.selected.is_empty() => {
+                self.clear_multi();
+                ListAct::None
+            }
             0x1B => ListAct::Close,
+            0x41 if shortcut && self.editable && self.search.text.is_empty() => {
+                let all: Vec<usize> = Self::items(rows).into_iter().filter(|&k| is_conn_key(k)).collect();
+                if self.selected.len() == all.len() {
+                    self.selected.clear();
+                } else {
+                    self.selected = all;
+                }
+                ListAct::None
+            }
             0x4E if shortcut && self.editable => ListAct::Add,
             0x44 if shortcut && self.editable => ListAct::Duplicate,
             0x2E if self.search.text.is_empty() && self.editable => ListAct::Delete(self.sel),
@@ -284,7 +357,8 @@ impl ListState {
     }
 
     /// Click nella colonna.
-    pub fn click(&mut self, rows: &[Row], lay: &ListLayout, x: f32, y: f32, double: bool, measure: &dyn Fn(&str) -> f32) -> ListAct {
+    #[allow(clippy::too_many_arguments)]
+    pub fn click(&mut self, rows: &[Row], lay: &ListLayout, x: f32, y: f32, ctrl: bool, shift: bool, double: bool, measure: &dyn Fn(&str) -> f32) -> ListAct {
         // Scrollbar: sul pollice si afferra (poi `drag_to`), sulla traccia si scorre di una pagina.
         if let Some(bar) = lay.bar(self.scroll)
             && let Some(hit) = bar.press(x, y)
@@ -305,9 +379,26 @@ impl ListState {
                 self.search = LineEdit::default();
                 ListAct::None
             }
-            Some(Part::Row(k)) => {
+            Some(Part::Check(k)) => {
+                self.toggle_check(k);
                 self.sel = k;
-                if double { ListAct::Open(k) } else { ListAct::Select(k) }
+                ListAct::Select(k)
+            }
+            Some(Part::Row(k)) => {
+                if self.editable && is_conn_key(k) && ctrl {
+                    self.toggle_check(k);
+                    self.sel = k;
+                    ListAct::Select(k)
+                } else if self.editable && is_conn_key(k) && shift {
+                    let from = self.sel;
+                    self.select_range(rows, from, k);
+                    self.sel = k;
+                    ListAct::Select(k)
+                } else {
+                    self.clear_multi();
+                    self.sel = k;
+                    if double { ListAct::Open(k) } else { ListAct::Select(k) }
+                }
             }
             Some(Part::Add) => ListAct::Add,
             Some(Part::Duplicate) => ListAct::Duplicate,
@@ -428,10 +519,34 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
                 d.text_as(&g.to_uppercase(), r.x + TEXT_X, r.y + 10.0, r.w - 2.0 * TEXT_X, 18.0, hex(t.accent), style::FONT_SMALL, true);
             }
             Row::Item { key, label, sub, swatch, icon, badge } => {
-                let sel = *key == st.sel;
-                let hov = st.hover == Some(Part::Row(*key));
+                let checkable = lay.editable && is_conn_key(*key);
+                let checked = checkable && st.is_checked(*key);
+                let sel = *key == st.sel || checked;
+                let hov = st.hover == Some(Part::Row(*key)) || st.hover == Some(Part::Check(*key));
                 widgets::list_row(d, t, Rect::new(r.x, r.y + 1.0, r.w, r.h - 2.0), sel, focused, hov);
                 let mut x = r.x + TEXT_X;
+                let sub_x;
+                if checkable {
+                    let o = widgets::tones(t);
+                    let cb_s = 14.0;
+                    let cb_y = r.y + 6.0;
+                    if checked {
+                        d.fill_round(x, cb_y, cb_s, cb_s, 3.5, hex(t.accent));
+                        d.polyline(
+                            &[(x + cb_s * 0.22, cb_y + cb_s * 0.52), (x + cb_s * 0.44, cb_y + cb_s * 0.74), (x + cb_s * 0.80, cb_y + cb_s * 0.28)],
+                            hex(t.bg),
+                            Some(1.6),
+                        );
+                    } else {
+                        let cb_hov = st.hover == Some(Part::Check(*key));
+                        d.fill_round(x, cb_y, cb_s, cb_s, 3.5, hex(o.raised));
+                        d.outline_round(x, cb_y, cb_s, cb_s, 3.5, hex(if cb_hov { t.accent } else { o.border_strong }), 1.1);
+                    }
+                    x += 20.0;
+                    sub_x = x;
+                } else {
+                    sub_x = r.x + TEXT_X;
+                }
                 if let Some(c) = swatch {
                     d.fill_round(x, r.y + 8.0, 10.0, 10.0, 3.0, hex(*c));
                     x += 16.0;
@@ -448,9 +563,10 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
                 }
                 d.text(label, x, r.y + 3.0, r.x + r.w - x - 6.0, 20.0, hex(t.fg), Font::Ui);
                 let measure = |s: &str| d.r.ui_text_width(s);
-                let lines = wrap(sub, sub_w(r.w), &measure);
+                let sw = (r.x + r.w - sub_x - 6.0).max(40.0);
+                let lines = wrap(sub, sw, &measure);
                 for (i, l) in lines.iter().enumerate() {
-                    d.text(l, r.x + TEXT_X, r.y + 21.0 + i as f32 * SUB_LINE_H, sub_w(r.w), 18.0, hex(t.muted), Font::Ui);
+                    d.text(l, sub_x, r.y + 21.0 + i as f32 * SUB_LINE_H, sw, 18.0, hex(t.muted), Font::Ui);
                 }
             }
         }
@@ -460,12 +576,15 @@ pub fn draw(d: &mut Draw, t: &Theme, rows: &[Row], st: &ListState, lay: &ListLay
         bar.draw(d, t, None);
     }
     // Pulsanti.
+    let multi = st.selected.len();
+    let multi_dup = fill("Duplica ({})", &[&multi.to_string()]);
+    let multi_del = fill("Elimina ({})", &[&multi.to_string()]);
     for (p, r) in &lay.buttons {
-        let (label, style, enabled) = match p {
+        let (label, style, enabled): (&str, Style, bool) = match p {
             Part::Add => ("+ Nuova", Style::Primary, true),
-            Part::Duplicate => ("Duplica", Style::Normal, can_edit),
+            Part::Duplicate => (if multi > 1 { multi_dup.as_str() } else { "Duplica" }, Style::Normal, can_edit || multi > 0),
             Part::OpenSqlite => ("Apri un file SQLite", Style::Normal, can_edit),
-            _ => ("Elimina", Style::Danger, can_edit),
+            _ => (if multi > 1 { multi_del.as_str() } else { "Elimina" }, Style::Danger, can_edit || multi > 0),
         };
         form::draw_button(d, t, *r, label, style, enabled, st.hover == Some(*p) && enabled, false);
     }
@@ -558,7 +677,7 @@ mod tests {
         assert_eq!(lay.hit(&[], lay.buttons[1].1.x + 2.0, lay.buttons[1].1.y + 2.0), Some(Part::OpenSqlite));
         let mut st = ListState::editable();
         let r = &lay.buttons[1].1;
-        assert_eq!(st.click(&[], &lay, r.x + 2.0, r.y + 2.0, false, &m), ListAct::OpenSqlite);
+        assert_eq!(st.click(&[], &lay, r.x + 2.0, r.y + 2.0, false, false, false, &m), ListAct::OpenSqlite);
     }
 
     #[test]
@@ -569,20 +688,20 @@ mod tests {
         let mut st = ListState::default();
         // La riga 2 (voce 1) è dentro l'area visibile; la 3 cade appena sotto.
         let row = lay.rows[2];
-        assert_eq!(st.click(&r, &lay, row.x + 5.0, row.y + 5.0, false, &m), ListAct::Select(1));
-        assert_eq!(st.click(&r, &lay, row.x + 5.0, row.y + 5.0, true, &m), ListAct::Open(1));
+        assert_eq!(st.click(&r, &lay, row.x + 40.0, row.y + 5.0, false, false, false, &m), ListAct::Select(1));
+        assert_eq!(st.click(&r, &lay, row.x + 40.0, row.y + 5.0, false, false, true, &m), ListAct::Open(1));
         let header = lay.rows[1];
-        assert_eq!(st.click(&r, &lay, header.x + 5.0, header.y + 5.0, false, &m), ListAct::None);
+        assert_eq!(st.click(&r, &lay, header.x + 5.0, header.y + 5.0, false, false, false, &m), ListAct::None);
         let (_, add) = lay.buttons[0];
-        assert_eq!(st.click(&r, &lay, add.x + 2.0, add.y + 2.0, false, &m), ListAct::Add);
+        assert_eq!(st.click(&r, &lay, add.x + 2.0, add.y + 2.0, false, false, false, &m), ListAct::Add);
         // Scrollbar: pagina sulla traccia, pollice trascinabile.
         let bar = lay.bar(0.0).expect("l'elenco eccede l'area");
         let track = bar.track;
-        assert_eq!(st.click(&r, &lay, track.x + 2.0, track.y + track.h - 2.0, false, &m), ListAct::None);
+        assert_eq!(st.click(&r, &lay, track.x + 2.0, track.y + track.h - 2.0, false, false, false, &m), ListAct::None);
         assert!(st.scroll > 0.0 && !st.dragging());
         st.scroll = 0.0;
         let th = bar.thumb();
-        assert_eq!(st.click(&r, &lay, th.x + 2.0, th.y + 2.0, false, &m), ListAct::None);
+        assert_eq!(st.click(&r, &lay, th.x + 2.0, th.y + 2.0, false, false, false, &m), ListAct::None);
         assert!(st.dragging());
         assert!(st.drag_to(&lay, th.y + 2.0 + 30.0));
         assert!(st.scroll > 0.0 && st.scroll <= lay.max_scroll());
@@ -593,5 +712,29 @@ mod tests {
         st.reveal(&r, &lay);
         let i = r.iter().position(|x| x.key() == Some(5)).unwrap();
         assert!(lay.rows[i].y + lay.rows[i].h - st.scroll <= lay.view.y + lay.view.h + 0.01);
+    }
+
+    #[test]
+    fn multi_select_checkbox_ctrl_shift() {
+        let r = rows();
+        let m = |s: &str| s.chars().count() as f32 * 7.0;
+        let lay = layout(&r, Rect::new(0.0, 0.0, 240.0, 400.0), 0.0, true, None, &m);
+        let mut st = ListState::editable();
+        // Click sul checkbox della voce 1 e della voce 2.
+        let row1 = lay.rows[2];
+        let row2 = lay.rows[3];
+        st.click(&r, &lay, row1.x + 12.0, row1.y + 10.0, false, false, false, &m);
+        st.click(&r, &lay, row2.x + 12.0, row2.y + 10.0, false, false, false, &m);
+        assert_eq!(st.multi_keys(), vec![1, 2]);
+        // Shift+click sulla voce 5 seleziona l'intervallo 2..=5 (voce 2 e voce 5).
+        let row5 = lay.rows[5];
+        st.click(&r, &lay, row5.x + 40.0, row5.y + 10.0, false, true, false, &m);
+        assert_eq!(st.multi_keys(), vec![2, 5]);
+        // Ctrl+A seleziona tutte le connessioni (1, 2, 5), escludendo Generali (0).
+        st.key(&r, 0x41, true, false, false);
+        assert_eq!(st.multi_keys(), vec![1, 2, 5]);
+        // Esc svuota la selezione multipla prima di chiudere.
+        assert_eq!(st.key(&r, 0x1B, false, false, false), ListAct::None);
+        assert!(st.selected.is_empty());
     }
 }

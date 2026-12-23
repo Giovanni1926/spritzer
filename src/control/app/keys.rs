@@ -131,6 +131,12 @@ impl App {
     /// Popup aperti: menu a comparsa, popover «$env», scelta del workspace, launcher e popup
     /// Cerca (anche il doppio Shift e le scorciatoie di ricerca), foglio delle scorciatoie.
     fn key_popups(&mut self, vk: u16) -> bool {
+        // Modale di scelta dell'app da cui importare connessioni SQL/SSH.
+        if self.import_picker.is_some() {
+            self.import_picker_key(vk);
+            self.eat_char();
+            return true;
+        }
         // Foglio delle scorciatoie aperto: Esc chiude, PgSu/PgGi e frecce scorrono; il testo del
         // filtro arriva dai caratteri in `on_char`.
         if self.shortcuts.is_some() {
@@ -697,6 +703,10 @@ impl App {
 
     pub(super) fn on_char(&mut self, unit: u16, sys: bool) {
         if self.upload_blocks_input() {
+            return;
+        }
+        // Modale di scelta dell'app di importazione: ignora i caratteri.
+        if self.import_picker.is_some() {
             return;
         }
         // Foglio delle scorciatoie aperto: i caratteri vanno al filtro.

@@ -3,6 +3,7 @@
 
 pub mod api_client;
 pub mod claude_plan;
+pub mod conn_import;
 pub mod constraints;
 pub mod file_ops;
 pub mod fswatch;

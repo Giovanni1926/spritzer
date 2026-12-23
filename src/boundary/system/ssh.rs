@@ -7,6 +7,11 @@ use crate::control::workspace::Program;
 use crate::entity::ssh::{IMPORTED_GROUP, ImportedHost, SshConfig, SshConnection, parse_ssh_config};
 use std::path::PathBuf;
 
+/// Chiave della password nella Gestione credenziali di Windows per la connessione SSH `name`.
+pub fn secret_key(name: &str) -> String {
+    format!("spritzer:ssh:{}", name.trim())
+}
+
 /// Riga di comando di Windows per aprire `conn`: eseguibile e argomenti con le regole di
 /// `CommandLineToArgvW` (ssh.exe è un programma C: legge gli argomenti così).
 pub fn connection_line(cfg: &SshConfig, conn: &SshConnection) -> String {

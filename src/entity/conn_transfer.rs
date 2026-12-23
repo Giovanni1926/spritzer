@@ -49,7 +49,7 @@ pub struct Bundle {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sql: Vec<SqlEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ssh: Vec<SshConnection>,
+    pub ssh: Vec<SshEntry>,
 }
 
 /// Parametri della cifratura delle password.
@@ -82,6 +82,15 @@ pub struct SqlEntry {
     pub password: Option<Sealed>,
 }
 
+/// Una connessione SSH con la sua password cifrata, se esportata.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SshEntry {
+    #[serde(flatten)]
+    pub conn: SshConnection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<Sealed>,
+}
+
 /// Chiave derivata dalla password (resta solo in memoria).
 pub struct Key([u8; 32]);
 
@@ -110,20 +119,35 @@ impl Key {
     }
 }
 
-/// Dato associato della password di una connessione: il suo nome.
+/// Dato associato della password di una connessione SQL: il suo nome.
 fn password_aad(name: &str) -> Vec<u8> {
     format!("spritzer:sql:{}", name.trim()).into_bytes()
 }
 
-/// Una connessione SQL da esportare con la sua password salvata (se c'è e la si esporta).
+/// Dato associato della password di una connessione SSH: il suo nome.
+fn ssh_password_aad(name: &str) -> Vec<u8> {
+    format!("spritzer:ssh:{}", name.trim()).into_bytes()
+}
+
+/// Una connessione SQL da esportare (o importata da un altro strumento) con la sua password in
+/// chiaro, se presente.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SqlExport {
     pub conn: SqlConnection,
     pub password: Option<String>,
 }
 
+/// Una connessione SSH da esportare (o importata da un altro strumento) con la sua password in
+/// chiaro, se presente.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SshExport {
+    pub conn: SshConnection,
+    pub password: Option<String>,
+}
+
 /// Costruisce il file. Con `password` (non vuota) le password delle connessioni vengono cifrate;
 /// senza, si esportano solo le connessioni. `random` riempie un buffer di byte casuali.
-pub fn build(sql: Vec<SqlExport>, ssh: Vec<SshConnection>, password: Option<&str>, rounds: u32, random: &mut dyn FnMut(&mut [u8])) -> Bundle {
+pub fn build(sql: Vec<SqlExport>, ssh: Vec<SshExport>, password: Option<&str>, rounds: u32, random: &mut dyn FnMut(&mut [u8])) -> Bundle {
     let nonce = |random: &mut dyn FnMut(&mut [u8])| {
         let mut n = [0u8; NONCE_LEN];
         random(&mut n);
@@ -144,6 +168,16 @@ pub fn build(sql: Vec<SqlExport>, ssh: Vec<SshConnection>, password: Option<&str
                 _ => None,
             };
             SqlEntry { conn: e.conn, password }
+        })
+        .collect();
+    let ssh = ssh
+        .into_iter()
+        .map(|e| {
+            let password = match (&key_and_crypto, e.password) {
+                (Some((key, _)), Some(p)) => Some(key.seal(&ssh_password_aad(&e.conn.name), p.as_bytes(), nonce(random))),
+                _ => None,
+            };
+            SshEntry { conn: e.conn, password }
         })
         .collect();
     Bundle { format: FORMAT.into(), version: VERSION, crypto: key_and_crypto.map(|(_, c)| c), sql, ssh }
@@ -172,7 +206,7 @@ impl Bundle {
             if !(MIN_ROUNDS..=MAX_ROUNDS).contains(&c.rounds) {
                 return Err(fill("numero di iterazioni non valido ({})", &[&c.rounds.to_string()]));
             }
-        } else if b.sql.iter().any(|e| e.password.is_some()) {
+        } else if b.sql.iter().any(|e| e.password.is_some()) || b.ssh.iter().any(|e| e.password.is_some()) {
             return Err(tr("il file contiene password ma non i parametri di cifratura").into());
         }
         Ok(b)
@@ -180,7 +214,7 @@ impl Bundle {
 
     /// Il file contiene password cifrate (serve la password per importarle).
     pub fn has_passwords(&self) -> bool {
-        self.crypto.is_some() && self.sql.iter().any(|e| e.password.is_some())
+        self.crypto.is_some() && (self.sql.iter().any(|e| e.password.is_some()) || self.ssh.iter().any(|e| e.password.is_some()))
     }
 
     /// Chiave per `password`, controllata con il campo di controllo.
@@ -200,6 +234,14 @@ impl SqlEntry {
     pub fn password(&self, key: &Key) -> Option<Result<String, String>> {
         let s = self.password.as_ref()?;
         Some(key.open(&password_aad(&self.conn.name), s).map(|b| String::from_utf8_lossy(&b).into_owned()))
+    }
+}
+
+impl SshEntry {
+    /// Password in chiaro con la chiave del file (`None` se non esportata).
+    pub fn password(&self, key: &Key) -> Option<Result<String, String>> {
+        let s = self.password.as_ref()?;
+        Some(key.open(&ssh_password_aad(&self.conn.name), s).map(|b| String::from_utf8_lossy(&b).into_owned()))
     }
 }
 
@@ -235,7 +277,7 @@ mod tests {
 
     fn sample(password: Option<&str>) -> Bundle {
         let exports = vec![SqlExport { conn: sql("prod"), password: Some("s3gr€to".into()) }, SqlExport { conn: sql("dev"), password: None }];
-        let ssh = vec![SshConnection { name: "srv".into(), host: "10.0.0.1".into(), ..Default::default() }];
+        let ssh = vec![SshExport { conn: SshConnection { name: "srv".into(), host: "10.0.0.1".into(), ..Default::default() }, password: Some("ssh-pwd".into()) }];
         build(exports, ssh, password, MIN_ROUNDS, &mut counter())
     }
 
@@ -243,7 +285,7 @@ mod tests {
     fn andata_e_ritorno_con_password() {
         let b = sample(Some("chiave"));
         let text = b.to_json();
-        assert!(!text.contains("s3gr"), "la password non deve comparire in chiaro");
+        assert!(!text.contains("s3gr") && !text.contains("ssh-pwd"), "la password non deve comparire in chiaro");
         let back = Bundle::parse(&text).unwrap();
         assert_eq!(back, b);
         assert!(back.has_passwords());
@@ -251,7 +293,8 @@ mod tests {
         assert_eq!(back.sql[0].password(&key).unwrap().unwrap(), "s3gr€to");
         assert!(back.sql[1].password(&key).is_none());
         assert_eq!(back.sql[0].conn, sql("prod"));
-        assert_eq!(back.ssh[0].host, "10.0.0.1");
+        assert_eq!(back.ssh[0].conn.host, "10.0.0.1");
+        assert_eq!(back.ssh[0].password(&key).unwrap().unwrap(), "ssh-pwd");
     }
 
     #[test]

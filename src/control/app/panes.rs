@@ -117,6 +117,16 @@ impl App {
         if program == Program::GitBash {
             env.push(("CHERE_INVOKING", "1".to_string()));
         }
+        // Connessione SSH con password salvata: usa Spritzer stesso come SSH_ASKPASS.
+        if let Program::Ssh(name) = &program
+            && crate::boundary::platform::secrets::get(&crate::boundary::system::ssh::secret_key(name)).is_some()
+            && let Ok(exe) = std::env::current_exe()
+        {
+            env.push((crate::boundary::cli::ssh_askpass::ENV_CONN, name.clone()));
+            env.push(("SSH_ASKPASS", exe.to_string_lossy().into_owned()));
+            env.push(("SSH_ASKPASS_REQUIRE", "force".to_string()));
+            env.push(("DISPLAY", "spritzer".to_string()));
+        }
         // Variabili «$env» solo per gli agenti (non per shell, WSL e sandbox): le proprie dell'app vincono.
         let (agent_vars, env_fp) = self.env_for_spawn(&program);
         for (k, v) in &agent_vars {

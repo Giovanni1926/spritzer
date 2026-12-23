@@ -349,6 +349,10 @@ struct App {
     welcome: crate::boundary::ui::welcome::Welcome,
     /// Foglio delle scorciatoie aperto (src/boundary/ui/shortcuts.rs, src/control/app/shortcuts_glue.rs).
     shortcuts: Option<crate::boundary::ui::shortcuts::Sheet>,
+    /// Modale di scelta dell'applicazione per l'importazione di connessioni SQL/SSH.
+    import_picker: Option<crate::boundary::ui::import_picker::ImportPicker>,
+    /// Connessioni lette in attesa di selezione puntuale nello step 2 di `import_picker`.
+    pending_import: Option<conn_transfer::PendingImport>,
 }
 
 impl Handler for App {
@@ -637,6 +641,8 @@ impl App {
             self.menu = None;
             self.launcher = None;
             self.shortcuts = None;
+            self.import_picker = None;
+            self.pending_import = None;
             self.finders_close_all();
             self.tooltip_hide(false);
             self.explorer.window_focus_lost();
