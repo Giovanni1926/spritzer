@@ -246,7 +246,7 @@
   senza riavvio: da spenti non compare l'elenco di completamento dei template né il testo grigio
   nel «Prima» vuoto e `Tab` fa quello che faceva prima dei template; i termini della sessione e
   il completamento SQL restano. Spegnendoli con dei template aperti, questi si chiudono e il
-  testo resta. Finchè il prompt corrente ha usato un template (aperto o chiuso con `Esc`), nella
+  testo resta. Finché il prompt corrente ha usato un template (aperto o chiuso con `Esc`), nella
   scheda «Revisione» non compaiono le note sulle caselle mancanti né «Manca la verifica»: la nota
   sulla consegna in un branch condiviso e tutte le altre restano. Tornano con un prompt nuovo
   (invio, «Scarta bozza», testo svuotato), che azzera anche i template aperti e usati. La verifica
