@@ -32,6 +32,7 @@ use crate::entity::theme::Theme;
 use std::ops::Range;
 
 pub(super) mod layout;
+pub(super) mod template_tip;
 mod actions;
 mod after_panel;
 mod keys;
@@ -327,6 +328,8 @@ pub struct FileTag {
     pub dirty: bool,
     /// Il file è cambiato mentre la finestra aveva modifiche.
     pub conflict: bool,
+    /// È un file di istruzioni (niente template del Prompt Cleaner).
+    pub instructions: bool,
 }
 
 impl FileTag {
@@ -462,6 +465,8 @@ pub struct PromptView {
     body: Rect,
     /// Termini della sessione di destinazione da completare nel «Prima»: termine e destinazione.
     terms: Vec<(String, String)>,
+    /// Template richiamati per nome nel «Prima» (#221): aperti e apertura annullabile.
+    pub(super) templates: template_tip::TemplateTip,
     /// Scheda attiva del pannello a schede (#204). Si parte da «Scrivi»: in una colonna mostra il
     /// testo, in largo (dove il testo si vede sempre) vale «Revisione».
     tab: Tab,
@@ -515,6 +520,7 @@ impl PromptView {
             settings: PromptSettingsView::default(),
             body: Rect::default(),
             terms: Vec::new(),
+            templates: template_tip::TemplateTip::default(),
             tab: Tab::Scrivi,
             writing: false,
             narrow: false,
@@ -547,6 +553,7 @@ impl PromptView {
         self.note_words.clear();
         self.note_cursor = None;
         self.card.leave();
+        self.templates.clear();
         self.sync_text(text);
     }
 
@@ -1775,7 +1782,7 @@ mod tests {
 
     #[test]
     fn file_tag_marks_unsaved_and_conflict_in_the_top_bar() {
-        let mut tag = FileTag { name: "a.prompt.md".into(), dirty: false, conflict: false };
+        let mut tag = FileTag { name: "a.prompt.md".into(), dirty: false, conflict: false, instructions: false };
         assert!(tag.bar_label().ends_with("a.prompt.md"));
         tag.dirty = true;
         assert!(tag.bar_label().ends_with("a.prompt.md ●"));
@@ -1786,7 +1793,7 @@ mod tests {
     #[test]
     fn set_file_reports_changes() {
         let mut v = PromptView::new();
-        let tag = FileTag { name: "a.prompt.md".into(), dirty: true, conflict: false };
+        let tag = FileTag { name: "a.prompt.md".into(), dirty: true, conflict: false, instructions: false };
         assert!(v.set_file(Some(tag.clone())));
         assert!(!v.set_file(Some(tag)));
         assert!(v.set_file(None));
@@ -2156,7 +2163,7 @@ mod tests {
         assert_eq!(v.header_action(HeaderAction::CompareDestinations), vec![PromptOut::OpenCompare]);
         v.reset_with_text("ciao", false);
         assert_eq!(v.header_action(HeaderAction::DiscardDraft), vec![PromptOut::DiscardDraft]);
-        v.set_file(Some(FileTag { name: "a.prompt.md".into(), dirty: true, conflict: false }));
+        v.set_file(Some(FileTag { name: "a.prompt.md".into(), dirty: true, conflict: false, instructions: false }));
         assert_eq!(v.header_action(HeaderAction::SaveFile), vec![PromptOut::SaveFile]);
         assert_eq!(v.header_action(HeaderAction::CloseFile), vec![PromptOut::CloseFile]);
         v.analysis.notes = vec![decide_note("a", 0)];
@@ -2192,7 +2199,7 @@ mod tests {
             (crate::entity::prompt::destination::Field::Model, "claude-opus-5-5".into()),
         ])));
         pv.set_cache(Some(("cache: scade fra 20 min".into(), false)));
-        pv.set_file(Some(FileTag { name: "a.prompt.md".into(), dirty: true, conflict: false }));
+        pv.set_file(Some(FileTag { name: "a.prompt.md".into(), dirty: true, conflict: false, instructions: false }));
         let bar_rect = Rect::new(0.0, 0.0, 600.0, 34.0);
         pv.hits.push((Hit::Bar, bar_rect));
         assert_eq!(pv.click(20.0, 12.0), PromptClick::Handled(vec![PromptOut::ChooseDestination(0.0, 34.0)]));

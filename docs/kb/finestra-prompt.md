@@ -205,6 +205,21 @@
   aperta, poi la prima in elenco) e una nota lo dice. Si guarda lo schema predefinito; oltre 80
   tabelle il percorso si cerca solo fra quelle citate e non si dice che manca, e con un elenco di
   tabelle incompleto non si dice che una tabella non esiste.
+- I template del Prompt Cleaner si aprono scrivendo il loro nome da solo sull'ultima riga del
+  «Prima», con il cursore in fondo: bastano due lettere e valgono il nome italiano, i sinonimi e il
+  nome inglese (`bug` o `errore`, `indagine` o `causa` o `investigation`, `studio` o `study`…).
+  Compare l'elenco di completamento con il nome del template, la sua descrizione e il resto della
+  parola in grigio; scrivendo `template` (o il suo inizio, per esempio `templ`) si completa la
+  parola e si vede la lista di tutti i template. `Su`/`Giù` spostano la scelta, `Invio` accetta
+  solo dopo aver scelto con le frecce, il click su una voce apre, `Tab` apre il template scelto e
+  toglie dal testo solo il nome digitato, lasciando identico tutto il resto e i template già
+  aperti. `Esc` chiude l'elenco finché non si riprende a scrivere e il nome resta testo. Un solo
+  `Ctrl+Z` dopo l'apertura rimette il nome e chiude solo quel template. Se lo stesso prefisso
+  combacia con un template e con un termine della sessione, i template vengono prima. Non vale
+  dentro una frase, nel materiale incollato, con una selezione o in un file di istruzioni aperto.
+  Il template `studio` aggiunge al testo la riga «È uno studio: non modificare i file del
+  progetto.», normale e modificabile, e mette il cursore sulla richiesta, sopra di lei. Con il
+  «Prima» vuoto si legge in grigio «Scrivi la richiesta, oppure «template» per la lista».
 - L'indice momentaneo dei termini vale per la sessione dell'agente di destinazione: sta in memoria
   e, per i termini confermati, viene scritto per l'hook di Claude Code (vedi [agenti.md](agenti.md))
   così vale anche nei prompt scritti direttamente nel pane; i termini probabili non entrano nel

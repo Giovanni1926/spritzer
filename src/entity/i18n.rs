@@ -2491,6 +2491,7 @@ static EN: &[(&str, &str)] = &[
     ("serve un numero non negativo o vuoto", "a non-negative number or empty is required"),
     // Finestra del prompt: testo largo e pannello a schede (#204).
     ("Scrivi", "Write"),
+    ("Scrivi la richiesta, oppure «template» per la lista", "Write the request, or «template» for the list"),
     ("Revisione", "Review"),
     ("{} da decidere", "{} to decide"),
     ("Pronto", "Ready"),

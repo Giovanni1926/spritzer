@@ -20,8 +20,10 @@ use crate::entity::sql::{Script, split, statement_at};
 use crate::boundary::ui::icons::object_color;
 use crate::entity::sql_assist::{Clause, clause_at, ghost, used_words};
 use crate::entity::sql_catalog::{CandKind, Candidate, Catalog, Hints, TableRef, Wanted, context, suggest, table_refs};
+use crate::entity::prompt::templates::SearchHit;
 use crate::entity::text::buffer::{Kind as EditKind, Pos};
 use crate::entity::theme::Theme;
+use std::borrow::Cow;
 
 /// Righe mostrate al massimo.
 const SHOWN: usize = 10;
@@ -119,8 +121,66 @@ pub enum Key {
     Other,
 }
 
+/// Esito dell'accettazione di una voce del completamento.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Accept {
+    /// La lista si chiude.
+    Done,
+    /// La voce «template» ha completato la parola: la lista si riapre con tutti i template.
+    Reopen,
+}
+
+/// Una voce della lista: del completamento SQL/termini o dei template del «Prima».
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Entry {
+    Sql(Candidate),
+    Template(SearchHit),
+}
+
+impl Entry {
+    #[cfg(test)]
+    fn text(&self) -> &str {
+        match self {
+            Entry::Sql(c) => &c.text,
+            Entry::Template(h) => h.matched,
+        }
+    }
+
+    fn label<'a>(&'a self, lang: crate::entity::i18n::Lang) -> Cow<'a, str> {
+        match self {
+            Entry::Sql(c) => Cow::Borrowed(c.label.as_str()),
+            Entry::Template(h) => Cow::Borrowed(h.candidate.label(lang)),
+        }
+    }
+
+    fn detail<'a>(&'a self, lang: crate::entity::i18n::Lang) -> Cow<'a, str> {
+        match self {
+            Entry::Sql(c) => Cow::Borrowed(c.detail.as_str()),
+            Entry::Template(h) => Cow::Borrowed(h.candidate.description(lang)),
+        }
+    }
+
+    fn ghost(&self, prefix: &str) -> Option<String> {
+        match self {
+            Entry::Sql(c) => ghost(prefix, &c.text),
+            Entry::Template(h) => {
+                let rest = h.completion(prefix);
+                (!rest.is_empty()).then(|| rest.to_string())
+            }
+        }
+    }
+
+    fn same_as(&self, other: &Entry) -> bool {
+        match (self, other) {
+            (Entry::Sql(a), Entry::Sql(b)) => a.kind == b.kind && a.text == b.text,
+            (Entry::Template(a), Entry::Template(b)) => a.candidate.id() == b.candidate.id(),
+            _ => false,
+        }
+    }
+}
+
 pub struct Popup {
-    items: Vec<Candidate>,
+    items: Vec<Entry>,
     sel: usize,
     top: usize,
     /// Riga e byte di inizio del prefisso da sostituire.
@@ -159,7 +219,10 @@ impl Popup {
         // A inizio istruzione si propongono solo i comandi: nessun nome da chiedere.
         *wanted = if clause == Clause::Start { Wanted::default() } else { cat.wanted(&ctx, &refs) };
         let used = used_words(&text, pstart..pos);
-        let items = suggest(cat, &ctx, &refs, quote, &Hints { clause, keywords: true, used: Some(&used) });
+        let items: Vec<Entry> = suggest(cat, &ctx, &refs, quote, &Hints { clause, keywords: true, used: Some(&used) })
+            .into_iter()
+            .map(Entry::Sql)
+            .collect();
         if items.is_empty() {
             return None;
         }
@@ -186,7 +249,7 @@ impl Popup {
             .into_iter()
             .map(|i| {
                 let (term, detail) = &terms[i];
-                Candidate { text: term.clone(), label: term.clone(), detail: detail.clone(), kind: CandKind::Term }
+                Entry::Sql(Candidate { text: term.clone(), label: term.clone(), detail: detail.clone(), kind: CandKind::Term })
             })
             .collect();
         let mut p = Popup {
@@ -205,15 +268,63 @@ impl Popup {
         Some(p)
     }
 
+    /// Lista del «Prima» del Prompt Cleaner: i template richiamati per nome (#221) e i termini
+    /// della sessione (#171), con i template prima a parità di prefisso.
+    pub fn prompt(e: &Editor) -> Option<Popup> {
+        let template = super::prompt_view::template_tip::completion(e);
+        let terms = e.prompt.as_deref().map(|p| p.terms()).unwrap_or(&[]);
+        if template.is_none() {
+            return Popup::terms(e, terms);
+        }
+        let c = e.buf.cursor;
+        let term = if terms.is_empty() || !e.editing() || e.buf.has_sel() {
+            None
+        } else {
+            let line = e.buf.lines.get(c.line)?;
+            let before = line.get(..c.col)?;
+            let after = line.get(c.col..)?;
+            if after.starts_with(char::is_alphanumeric) {
+                None
+            } else {
+                term_prefix(before, terms).map(|(start, hits)| {
+                    (before[start..].to_string(), start, hits, after.trim().is_empty())
+                })
+            }
+        };
+        let m = template.expect("controllato sopra");
+        let mut items: Vec<Entry> = m.hits.into_iter().map(Entry::Template).collect();
+        if let Some((_, _, hits, _)) = term {
+            items.extend(hits.into_iter().map(|i| {
+                let (term, detail) = &terms[i];
+                Entry::Sql(Candidate { text: term.clone(), label: term.clone(), detail: detail.clone(), kind: CandKind::Term })
+            }));
+        }
+        let at_end = m.at_end;
+        let mut p = Popup {
+            items,
+            sel: 0,
+            top: 0,
+            line: m.line,
+            start: m.start,
+            rect: Rect::new(0.0, 0.0, 0.0, 0.0),
+            prefix: m.prefix,
+            at_end,
+            ghost: None,
+            moved: false,
+        };
+        p.update_ghost();
+        Some(p)
+    }
+
     /// Testo in grigio dopo il cursore per la voce scelta (calcolato quando cambia la scelta).
     fn update_ghost(&mut self) {
-        self.ghost = if self.at_end { self.items.get(self.sel).and_then(|c| ghost(&self.prefix, &c.text)) } else { None };
+        self.ghost = if self.at_end { self.items.get(self.sel).and_then(|c| c.ghost(&self.prefix)) } else { None };
     }
 
     /// Lista ricalcolata perché sono arrivati altri dati: resta scelta la voce che lo era in `old`.
     pub fn keep_selection(&mut self, old: &Popup) {
         let Some(o) = old.items.get(old.sel) else { return };
-        if let Some(i) = self.items.iter().position(|c| c.kind == o.kind && c.text == o.text) {
+        if let Some(i) = self.items.iter().position(|c| c.same_as(o)) {
             self.sel = i;
             self.top = i.saturating_sub(old.sel - old.top).min(i);
             self.moved = old.moved;
@@ -246,21 +357,40 @@ impl Popup {
         Key::Moved
     }
 
-    /// Sostituisce il prefisso con la voce scelta.
-    pub fn accept(&self, e: &mut Editor) {
-        let Some(item) = self.items.get(self.sel) else { return };
+    /// Sostituisce il prefisso con la voce scelta (o apre il template).
+    pub fn accept(&self, e: &mut Editor) -> Accept {
+        let Some(item) = self.items.get(self.sel).cloned() else { return Accept::Done };
         let c = e.buf.cursor;
         if c.line != self.line || c.col < self.start {
-            return;
+            return Accept::Done;
         }
-        e.buf.edit(Pos::new(self.line, self.start), c, &item.text, EditKind::Other);
-        // Funzione: il cursore fra le parentesi.
-        let c = e.buf.cursor;
-        if item.kind == CandKind::Function && item.text.ends_with("()") && c.col > 0 {
-            e.buf.move_to(Pos::new(c.line, c.col - 1), false);
+        match item {
+            Entry::Sql(cand) => {
+                let cur = e.buf.cursor;
+                e.buf.edit(Pos::new(self.line, self.start), cur, &cand.text, EditKind::Other);
+                // Funzione: il cursore fra le parentesi.
+                let cur = e.buf.cursor;
+                if cand.kind == CandKind::Function && cand.text.ends_with("()") && cur.col > 0 {
+                    e.buf.move_to(Pos::new(cur.line, cur.col - 1), false);
+                }
+                e.buf.goal = None;
+                e.ensure_visible();
+                Accept::Done
+            }
+            Entry::Template(h) => {
+                if let Some(t) = h.candidate.template() {
+                    super::prompt_view::template_tip::open_in_editor(e, t);
+                    Accept::Done
+                } else {
+                    // Voce «template»: completa la parola; la lista si riapre con tutti i template.
+                    let cur = e.buf.cursor;
+                    e.buf.edit(Pos::new(self.line, self.start), cur, "template", EditKind::Other);
+                    e.buf.goal = None;
+                    e.ensure_visible();
+                    Accept::Reopen
+                }
+            }
         }
-        e.buf.goal = None;
-        e.ensure_visible();
     }
 
     /// Click su una voce: la seleziona (true se era una voce).
@@ -320,8 +450,9 @@ impl Popup {
         let lh = g.line_h;
         let shown = self.items.len().min(SHOWN);
         let h = shown as f32 * row_h() + 4.0;
-        let label_w = self.items.iter().take(200).map(|c| d.r.etext_width(&c.label)).fold(0.0, f32::max);
-        let detail_w = self.items.iter().take(200).map(|c| d.r.etext_width(&c.detail)).fold(0.0, f32::max).min(220.0);
+        let lang = crate::entity::i18n::lang();
+        let label_w = self.items.iter().take(200).map(|c| d.r.etext_width(&c.label(lang))).fold(0.0, f32::max);
+        let detail_w = self.items.iter().take(200).map(|c| d.r.etext_width(&c.detail(lang))).fold(0.0, f32::max).min(220.0);
         let w = (es(18.0) + label_w + 24.0 + detail_w + 12.0).clamp(180.0, 520.0).min(bounds.w);
         let x =ax.min(bounds.x + bounds.w - w).max(bounds.x);
         let below = ay + lh;
@@ -337,21 +468,26 @@ impl Popup {
                 let b = style::menu_item_box(Rect::new(x, ry, w, row_h()));
                 d.fill_round(b.x, b.y, b.w, b.h, style::RADIUS_CONTROL, hex(o.selected));
             }
-            let (letter, color) = match c.kind {
-                CandKind::Column => ("c", t.muted),
-                CandKind::Table(k) => (k.badge(), object_color(k, t)),
-                CandKind::Schema => ("S", t.warn),
-                CandKind::Keyword => ("K", t.terminal.ansi[5]),
-                CandKind::Function => ("fx", t.terminal.ansi[6]),
-                CandKind::Term => ("T", t.accent),
+            let (letter, color) = match c {
+                Entry::Sql(c) => match c.kind {
+                    CandKind::Column => ("c", t.muted),
+                    CandKind::Table(k) => (k.badge(), object_color(k, t)),
+                    CandKind::Schema => ("S", t.warn),
+                    CandKind::Keyword => ("K", t.terminal.ansi[5]),
+                    CandKind::Function => ("fx", t.terminal.ansi[6]),
+                    CandKind::Term => ("T", t.accent),
+                },
+                Entry::Template(_) => ("T", t.accent),
             };
+            let label = c.label(lang);
+            let detail = c.detail(lang);
             let lw = d.r.etext_width(letter);
             d.etext(letter, x + 6.0 + (es(12.0) - lw) / 2.0, ry + es(2.0), es(14.0), row_h(), hex(color));
             let lx = x + 6.0 + es(18.0);
-            let dw = d.r.etext_width(&c.detail).min(detail_w);
-            d.etext(&c.label, lx, ry + es(2.0), (x + w - dw - 18.0 - lx).max(0.0), row_h(), hex(t.fg));
-            if !c.detail.is_empty() {
-                d.etext(&c.detail, x + w - dw - 8.0, ry + es(2.0), dw + 2.0, row_h(), hex(t.muted));
+            let dw = d.r.etext_width(&detail).min(detail_w);
+            d.etext(&label, lx, ry + es(2.0), (x + w - dw - 18.0 - lx).max(0.0), row_h(), hex(t.fg));
+            if !detail.is_empty() {
+                d.etext(&detail, x + w - dw - 8.0, ry + es(2.0), dw + 2.0, row_h(), hex(t.muted));
             }
         }
         if self.items.len() > SHOWN {
@@ -402,7 +538,7 @@ mod tests {
         assert_eq!(wanted.unread, [Branch::Columns { schema: "main".into(), table: "clienti".into() }]);
         cat.set_columns("main", "clienti", vec![("nome".into(), "text".into())]);
         let p2 = Popup::compute(&e2, &cat, ('"', '"'), Script::Plain, &mut wanted).expect("colonne");
-        assert_eq!(p2.items.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["nome"]);
+        assert_eq!(p2.items.iter().map(|c| c.label(crate::entity::i18n::Lang::It).into_owned()).collect::<Vec<_>>(), ["nome"]);
         assert_eq!(p.key(0x28), Key::Moved);
         assert_eq!(p.key(0x28), Key::Moved);
         assert_eq!(p.sel, 0);
@@ -416,17 +552,17 @@ mod tests {
         e3.buf.cursor = Pos::new(0, 8);
         e3.buf.anchor = e3.buf.cursor;
         let mut old = Popup::compute(&e3, &cat, ('"', '"'), Script::Plain, &mut wanted).expect("tabelle");
-        let i = old.items.iter().position(|c| c.label == "conti").expect("conti");
+        let i = old.items.iter().position(|c| c.label(crate::entity::i18n::Lang::It) == "conti").expect("conti");
         for _ in 0..i {
             assert_eq!(old.key(0x28), Key::Moved);
         }
-        assert_eq!(old.items[old.sel].label, "conti");
+        assert_eq!(old.items[old.sel].label(crate::entity::i18n::Lang::It), "conti");
         cat.set_columns("main", "clienti", vec![("codice".into(), "text".into())]);
         let mut new = Popup::compute(&e3, &cat, ('"', '"'), Script::Plain, &mut wanted).expect("colonne e tabelle");
         new.keep_selection(&old);
         // Dopo SELECT la colonna viene prima di tutto.
-        assert_eq!((new.items.len(), new.items[0].label.as_str()), (old.items.len() + 1, "codice"));
-        assert_eq!(new.items[new.sel].label, "conti");
+        assert_eq!((new.items.len(), new.items[0].label(crate::entity::i18n::Lang::It).as_ref()), (old.items.len() + 1, "codice"));
+        assert_eq!(new.items[new.sel].label(crate::entity::i18n::Lang::It), "conti");
         assert!(new.moved);
     }
 
@@ -466,7 +602,7 @@ mod tests {
         // A inizio istruzione i comandi, nel caso dello scritto, e niente da chiedere al database.
         let mut e = at_end("sel");
         let mut p = compute(&e, &mut wanted).expect("parole chiave");
-        assert_eq!((p.items[0].text.as_str(), p.ghost.as_deref()), ("select", Some("ect")));
+        assert_eq!((p.items[0].text(), p.ghost.as_deref()), ("select", Some("ect")));
         assert_eq!(wanted, Wanted::default());
         // Invio senza aver scelto con le frecce va all'editor; Tab accetta.
         assert_eq!(p.key(0x0D), Key::Dismiss);
@@ -481,17 +617,85 @@ mod tests {
         assert!(!p2.items.is_empty() && p2.ghost.is_none());
         // Il testo in grigio segue la scelta; Invio dopo le frecce accetta.
         let mut p3 = compute(&at_end("select a from t le"), &mut wanted).expect("join");
-        assert_eq!((p3.items[0].text.as_str(), p3.ghost.as_deref()), ("left join", Some("ft join")));
+        assert_eq!((p3.items[0].text(), p3.ghost.as_deref()), ("left join", Some("ft join")));
         assert_eq!(p3.key(0x28), Key::Moved);
-        assert_eq!(p3.ghost.as_deref(), Some(&p3.items[1].text[2..]));
+        assert_eq!(p3.ghost.as_deref(), Some(&p3.items[1].text()[2..]));
         assert_eq!(p3.key(0x0D), Key::Accept);
         // Funzione: parentesi e cursore fra le due.
         let mut e4 = at_end("select coal");
         let p4 = compute(&e4, &mut wanted).expect("funzione");
-        assert_eq!(p4.items[0].text, "coalesce()");
+        assert_eq!(p4.items[0].text(), "coalesce()");
         p4.accept(&mut e4);
         assert_eq!((e4.buf.text().as_str(), e4.buf.cursor), ("select coalesce()", Pos::new(0, 16)));
         // Nei commenti niente.
         assert!(compute(&at_end("-- sel"), &mut wanted).is_none());
+    }
+
+    fn prompt_at_end(text: &str) -> Editor {
+        let c = crate::entity::console::Console { kind: crate::entity::console::ConsoleKind::Prompt, n: 1 };
+        let mut e = Editor::console(c, std::path::Path::new(r"C:\ws"), text);
+        let line = e.buf.lines.len() - 1;
+        let col = e.buf.lines[line].len();
+        e.buf.cursor = Pos::new(line, col);
+        e.buf.anchor = e.buf.cursor;
+        e
+    }
+
+    #[test]
+    fn template_completion_opens_with_tab_and_keeps_other_text() {
+        use crate::entity::prompt::templates::by_id;
+        let mut e = prompt_at_end("Richiesta\nerr");
+        let mut p = Popup::prompt(&e).expect("template");
+        assert_eq!(p.ghost.as_deref(), Some("ore"));
+        assert_eq!(p.items.len(), 1);
+        assert_eq!(p.key(0x0D), Key::Dismiss);
+        assert_eq!(p.key(0x1B), Key::Close);
+        assert_eq!(p.key(0x09), Key::Accept);
+        assert_eq!(p.accept(&mut e), Accept::Done);
+        assert_eq!(e.buf.text(), "Richiesta");
+        assert_eq!(e.prompt.as_ref().unwrap().templates.open_ids(), vec![by_id("bug").unwrap().id]);
+        // Un solo Ctrl+Z rimette il nome e chiude il template.
+        e.key(0x5A, true, false, false);
+        assert_eq!(e.buf.text(), "Richiesta\nerr");
+        assert!(e.prompt.as_ref().unwrap().templates.open_ids().is_empty());
+    }
+
+    #[test]
+    fn template_word_completes_and_reopens_the_full_list() {
+        let mut e = prompt_at_end("templ");
+        let p = Popup::prompt(&e).expect("voce template");
+        assert_eq!(p.ghost.as_deref(), Some("ate"));
+        assert_eq!(p.items.len(), 1);
+        let mut p = p;
+        assert_eq!(p.key(0x09), Key::Accept);
+        assert_eq!(p.accept(&mut e), Accept::Reopen);
+        assert_eq!(e.buf.text(), "template");
+        let list = Popup::prompt(&e).expect("lista dei template");
+        assert_eq!(list.items.len(), 10);
+        assert!(list.items.iter().all(|x| matches!(x, Entry::Template(_))));
+        assert!(list.ghost.is_none());
+    }
+
+    #[test]
+    fn templates_come_before_terms_and_arrows_move_selection() {
+        let mut e = prompt_at_end("doc");
+        e.prompt.as_deref_mut().unwrap().set_terms(vec![
+            ("doccia".to_string(), "src/doccia.rs".to_string()),
+            ("documento di prova".to_string(), "src/doc.rs".to_string()),
+        ]);
+        let mut p = Popup::prompt(&e).expect("template e termini");
+        assert!(matches!(p.items[0], Entry::Template(_)));
+        assert_eq!(p.items[0].label(crate::entity::i18n::Lang::It), "documento");
+        assert_eq!(p.items[0].detail(crate::entity::i18n::Lang::It), "scrivere un testo");
+        assert!(p.items[1..].iter().all(|x| matches!(x, Entry::Sql(c) if c.kind == CandKind::Term)));
+        assert!(p.items.len() > 1);
+        // Invio senza frecce chiude la lista e va all'editor; dopo le frecce accetta.
+        assert_eq!(p.key(0x0D), Key::Dismiss);
+        assert_eq!(p.key(0x28), Key::Moved);
+        assert!(p.sel > 0);
+        assert_eq!(p.key(0x0D), Key::Accept);
+        // «doc» non apre un template del Prompt Cleaner in un editor SQL normale.
+        let sql = at_end("doc");
+        assert!(Popup::prompt(&sql).is_none());
     }
 }

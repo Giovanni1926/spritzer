@@ -570,7 +570,7 @@ mod tests {
     fn line_numbers_only_with_a_linked_file() {
         let mut v = PromptView::new();
         assert!(!line_numbers(&v));
-        v.set_file(Some(super::super::FileTag { name: "a.prompt.md".into(), dirty: false, conflict: false }));
+        v.set_file(Some(super::super::FileTag { name: "a.prompt.md".into(), dirty: false, conflict: false, instructions: false }));
         assert!(line_numbers(&v));
         // Gli editor normali tengono i numeri di riga accesi di default.
         let normal = Editor::scratch("ciao", SyntaxLang::Plain, false);
