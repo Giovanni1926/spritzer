@@ -2463,6 +2463,8 @@ static EN: &[(&str, &str)] = &[
     ("Controllo ortografico nel «Prima»", "Spell check in “Before”"),
     ("Nessuna parola ignorata in questo workspace", "No ignored words in this workspace"),
     ("Parole ignorate", "Ignored words"),
+    ("Template", "Templates"),
+    ("Template nel «Prima»", "Templates in “Before”"),
     ("Ripristina predefiniti", "Restore defaults"),
     ("Esc chiude", "Esc closes"),
     ("serve un numero non negativo o vuoto", "a non-negative number or empty is required"),
