@@ -1508,7 +1508,9 @@ mod tests {
         assert!(!request_present("Verifica: \nCosa succede: "));
         assert!(!request_present("\nÈ uno studio: non modificare i file del progetto."));
         assert!(request_present("Richiesta"));
-        assert!(request_present("Cosa succede: si perde il nome"));
+        // Una riga di sezione con contenuto non è la richiesta: le sezioni restano spente.
+        assert!(!request_present("Cosa succede: si perde il nome"));
+        assert!(request_present("Richiesta\nCosa succede: si perde il nome"));
         assert!(request_present("Richiesta\nÈ uno studio: non modificare i file del progetto."));
     }
 
