@@ -2985,6 +2985,10 @@ impl Explorer {
                     self.capture();
                     return true;
                 }
+                prompt_view::PromptClick::Section(i) => {
+                    e.prompt_typing(|e| prompt_view::template_sections::compile_section_index(e, i));
+                    return true;
+                }
             }
         }
         if let Some((form, buf)) = e.form_parts() {
@@ -3467,9 +3471,18 @@ impl Explorer {
                 self.prompt_out.extend(ops);
                 out
             } else {
-                match e.form_parts() {
-                    Some((form, buf)) => form.key(vk, m.ctrl, m.shift, m.alt, buf),
-                    None => e.prompt_typing(|e| e.key(vk, m.ctrl, m.shift, m.alt)),
+                let prompt_done = if e.prompt.is_some() && e.editing() {
+                    e.prompt_typing(|e| prompt_view::template_sections::prompt_key(e, vk, m.ctrl, m.shift, m.alt))
+                } else {
+                    false
+                };
+                if prompt_done {
+                    KeyOut::Done
+                } else {
+                    match e.form_parts() {
+                        Some((form, buf)) => form.key(vk, m.ctrl, m.shift, m.alt, buf),
+                        None => e.prompt_typing(|e| e.key(vk, m.ctrl, m.shift, m.alt)),
+                    }
                 }
             }
         };
@@ -4394,7 +4407,11 @@ impl Explorer {
         if !active {
             self.prompt_card_leave();
         }
+        let completion_open = self.complete.is_some();
         if let Some(e) = &mut self.editor {
+            if let Some(p) = e.prompt.as_deref_mut() {
+                p.set_completion_open(completion_open);
+            }
             e.draw(d, er, t, et, focused, hover, self.zoom);
             if let Some((bar, results, _)) = e.sql_rects(er)
                 && let Some(p) = e.sql.as_deref_mut()

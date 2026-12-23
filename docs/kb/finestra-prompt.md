@@ -225,16 +225,32 @@
   Il template `studio` aggiunge al testo la riga «È uno studio: non modificare i file del
   progetto.», normale e modificabile, e mette il cursore sulla richiesta, sopra di lei. Con il
   «Prima» vuoto e i template accesi si legge in grigio «Scrivi la richiesta, oppure «template» per
-  la lista». I template si spengono dal pannello impostazioni con l'interruttore «Template nel
-  «Prima»» (sezione «Template»; `prompt_templates` in `config.toml`, predefinito acceso), vale
-  subito senza riavvio: da spenti non compare l'elenco di completamento dei template né il testo
-  grigio nel «Prima» vuoto e `Tab` fa quello che faceva prima dei template; i termini della
-  sessione e il completamento SQL restano. Spegnendoli con dei template aperti, questi si chiudono
-  e il testo resta. Finchè il prompt corrente ha usato un template (aperto o chiuso con `Esc`),
-  nella scheda «Revisione» non compaiono le note sulle caselle mancanti né «Manca la verifica»: la
-  nota sulla consegna in un branch condiviso e tutte le altre restano. Tornano con un prompt nuovo
-  (invio, «Scarta bozza», testo svuotato). La verifica e il perimetro scritti nelle sezioni valgono
-  per gli hook come oggi.
+  la lista». Aperto un template, con la richiesta ancora vuota sulla prima riga compare in grigio
+  «Richiesta ·» con la domanda e l'esempio dell'ultimo template aperto; sparisce appena si
+  scrive. Sotto il testo compaiono tutte le sezioni mancanti dei template aperti, senza
+  doppioni, spente: `Tab` non fa niente e le frecce muovono il cursore. Scritta la richiesta, la
+  prima sezione mancante è evidenziata: `Tab` con il cursore a fine riga, o il click sulla
+  sezione, scrive il titolo (`Verifica: `) al suo posto nell'ordine dei template aperti, anche
+  fra due sezioni già scritte, e ci porta il cursore; la domanda resta in grigio finché la
+  sezione è vuota. Compilando un'altra sezione, i titoli rimasti vuoti spariscono. Con il
+  cursore sull'ultima riga di testo `Giù`/`Su` cambiano la sezione scelta; altrove muovono il
+  cursore; l'elenco di completamento aperto ha la precedenza e altrove `Tab` resta quello
+  dell'editor. `Backspace` su un titolo vuoto lo toglie intero; `Esc` chiude tutti i template
+  aperti lasciando il testo; ogni passo si annulla con un solo `Ctrl+Z`. Sotto le sezioni una
+  riga ricorda i tasti. Le righe grigie (domande, sezioni, tasti) scorrono con il testo, vanno a
+  capo, si leggono in tutti i temi e non si selezionano né si copiano. Titoli vuoti e domande non
+  arrivano mai al «Dopo», ai pesi, alla copia, all'invio, alla coda o ai passi, e non producono
+  note: prima dell'analisi le sezioni vuote si tolgono spostando anche gli intervalli incollati.
+  I template si spengono dal pannello impostazioni con l'interruttore «Template nel «Prima»»
+  (sezione «Template»; `prompt_templates` in `config.toml`, predefinito acceso), vale subito
+  senza riavvio: da spenti non compare l'elenco di completamento dei template né il testo grigio
+  nel «Prima» vuoto e `Tab` fa quello che faceva prima dei template; i termini della sessione e
+  il completamento SQL restano. Spegnendoli con dei template aperti, questi si chiudono e il
+  testo resta. Finchè il prompt corrente ha usato un template (aperto o chiuso con `Esc`), nella
+  scheda «Revisione» non compaiono le note sulle caselle mancanti né «Manca la verifica»: la nota
+  sulla consegna in un branch condiviso e tutte le altre restano. Tornano con un prompt nuovo
+  (invio, «Scarta bozza», testo svuotato), che azzera anche i template aperti e usati. La verifica
+  e il perimetro scritti nelle sezioni valgono per gli hook come oggi.
   La bozza ricorda anche i template usati, in ordine, e se sono ancora aperti: riaprendo Spritzer
   la finestra torna con i template ricaricati e con le sezioni ancora mancanti; cambiando
   destinazione seguono il testo. Un template sconosciuto in una bozza si ignora. Il file

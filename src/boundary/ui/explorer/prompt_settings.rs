@@ -891,7 +891,7 @@ impl Explorer {
                 changed |= editor_changed;
                 // Spegnendo i template, quelli aperti si chiudono e il testo resta (#225).
                 if templates_off && (editor_changed || was_enabled) {
-                    p.templates.clear();
+                    p.clear_templates();
                     if was_enabled {
                         templates_turned_off = true;
                     }

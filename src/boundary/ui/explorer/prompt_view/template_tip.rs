@@ -16,6 +16,7 @@ use crate::entity::text::buffer::Pos;
 pub(in crate::boundary::ui::explorer) const PLACEHOLDER: &str = "Scrivi la richiesta, oppure «template» per la lista";
 
 /// Testo grigio del «Prima» vuoto: c'è solo con i template accesi (#225).
+#[allow(dead_code)]
 pub(in crate::boundary::ui::explorer) fn placeholder(e: &Editor) -> Option<&'static str> {
     e.prompt.as_deref().filter(|p| p.settings.templates_enabled()).map(|_| PLACEHOLDER)
 }
@@ -26,6 +27,8 @@ pub(in crate::boundary::ui::explorer) struct TemplateTip {
     state: TemplateState,
     /// Aperture in ordine: l'ultima è quella che un `Ctrl+Z` può togliere.
     undo: Vec<UndoOpen>,
+    /// Sezione mancante evidenziata (indice fra quelle mancanti; 0 = la prima).
+    selected: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -38,22 +41,36 @@ struct UndoOpen {
 }
 
 impl TemplateTip {
-    /// Azzera lo stato (nuovo testo, finestra riaperta da bozza o file, template spenti).
+    /// Azzera lo stato (nuovo testo, finestra riaperta da bozza o file, invio, «Scarta bozza»,
+    /// template spenti).
     pub(in crate::boundary::ui::explorer) fn clear(&mut self) {
         self.state.clear();
         self.undo.clear();
+        self.selected = 0;
     }
 
-    /// Template aperti, in ordine di apertura (usato dai test e da #222).
+    /// Template aperti, in ordine di apertura.
     #[allow(dead_code)]
     pub(in crate::boundary::ui::explorer) fn open_ids(&self) -> Vec<&'static str> {
         self.state.open_ids()
     }
 
-    /// Template usati, in ordine di primo uso (usato dai test e dalla bozza in #222).
+    /// Template usati, in ordine di primo uso (usato dalla bozza in #222).
     #[allow(dead_code)]
     pub(in crate::boundary::ui::explorer) fn used_ids(&self) -> Vec<&'static str> {
         self.state.used_ids()
+    }
+
+    /// Template aperti, in ordine di apertura.
+    pub(in crate::boundary::ui::explorer) fn open(&self) -> &[&'static Template] {
+        self.state.open()
+    }
+
+    pub(in crate::boundary::ui::explorer) fn missing_sections(
+        &self,
+        text: &str,
+    ) -> Vec<&'static crate::entity::prompt::templates::Section> {
+        self.state.missing_sections(text)
     }
 
     /// Il prompt corrente ha usato almeno un template (aperto o chiuso con `Esc`).
@@ -61,10 +78,23 @@ impl TemplateTip {
         !self.state.is_empty()
     }
 
-    /// Chiude i template aperti lasciandoli fra i usati (`Esc`, #222).
-    #[allow(dead_code)]
+    /// Chiude i template aperti lasciandoli fra gli usati (`Esc`): il testo resta.
     pub(in crate::boundary::ui::explorer) fn close_all(&mut self) {
         self.state.close_all();
+        self.selected = 0;
+    }
+
+    #[allow(dead_code)]
+    pub(in crate::boundary::ui::explorer) fn selected(&self) -> usize {
+        self.selected
+    }
+
+    pub(in crate::boundary::ui::explorer) fn set_selected(&mut self, selected: usize) {
+        self.selected = selected;
+    }
+
+    pub(in crate::boundary::ui::explorer) fn selected_in(&self, len: usize) -> usize {
+        if len == 0 { 0 } else { self.selected.min(len - 1) }
     }
 
     /// Template da salvare nella bozza: id usati in ordine e se sono ancora tutti aperti.
@@ -79,10 +109,12 @@ impl TemplateTip {
         let ids = used.iter().map(String::as_str).collect::<Vec<_>>();
         self.state = TemplateState::restore(&ids, open);
         self.undo.clear();
+        self.selected = 0;
     }
 
     /// Registra l'apertura di `template` che ha portato il testo da `before` ad `after`.
     pub(super) fn record_open(&mut self, template: &'static Template, before: String, after: String) {
+        self.selected = 0;
         let was_used = self.state.used().iter().any(|t| t.id == template.id);
         let was_open = self.state.open().iter().any(|t| t.id == template.id);
         self.state.open_template(template);

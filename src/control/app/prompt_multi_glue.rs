@@ -244,7 +244,7 @@ impl App {
             if self.prompt.file.is_none() {
                 self.prompt_draft_sent(&snap.text);
             }
-            // Prompt nuovo: anche i template usati ripartono da zero (#223).
+            // Prompt nuovo: anche i template usati e le sezioni ripartono da zero (#222/#223).
             self.explorer.clear_prompt_templates(snap.console);
             // Gli agenti stanno per cambiare i file: al prossimo prompt le righe si ricercano.
             self.prompt.refs.forget_results();

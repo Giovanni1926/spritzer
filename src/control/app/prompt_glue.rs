@@ -681,27 +681,34 @@ impl App {
         let files = self.prompt_workspace_files();
         let root_str = self.tabs.get(self.active).map(|t| t.cwd.clone()).unwrap_or_default();
         let root = std::path::PathBuf::from(&root_str);
-        let known = copy_provenance::known_blocks(&snap.text, &snap.pasted, &snap.copies, &root);
-        let material = pipeline::material_known(&snap.text, &snap.pasted, &known);
-        let mut found = self.prompt_references(&snap.text, &material, &files);
-        let session_note = self.prompt_session_analyzed(&snap.text, &material, &files, &found);
+        let known_raw = copy_provenance::known_blocks(&snap.text, &snap.pasted, &snap.copies, &root);
+        // Le sezioni vuote dei template si tolgono prima di ogni analisi: titoli e domande non
+        // contano come testo scritto e non arrivano a «Dopo», pesi, note o controlli.
+        let stripped = strip_sections(&snap.text, &snap.pasted, &known_raw);
+        let clean = stripped.text.as_str();
+        let pasted = stripped.pasted.as_slice();
+        let known = stripped.known.as_slice();
+        let removed = stripped.removed.as_slice();
+        let material = pipeline::material_known(clean, pasted, known);
+        let mut found = self.prompt_references(clean, &material, &files);
+        let session_note = self.prompt_session_analyzed(clean, &material, &files, &found);
         let unsaved_note = self.prompt_unsaved_analyzed(&found);
         // I valori dei segreti vivono solo per la durata di questa analisi.
-        let empty = snap.text.is_empty() && self.prompt.attach.list.is_empty();
+        let empty = clean.is_empty() && self.prompt.attach.list.is_empty();
         let secrets = if empty { KnownSecrets::new() } else { self.prompt_known_secrets() };
-        self.prompt_sql_references(&snap.text, &material, &secrets, &mut found);
-        let claim_notes = self.prompt_claims_analyzed(&root_str, &snap.text, &material, &mut found, &secrets);
-        let values = self.prompt_vars_values(&snap.text);
-        found.risk = self.prompt_risk_facts(&snap.text);
-        let impact_items = self.prompt_impact_notes(&root_str, &snap.text, &material, &found);
+        self.prompt_sql_references(clean, &material, &secrets, &mut found);
+        let claim_notes = self.prompt_claims_analyzed(&root_str, clean, &material, &mut found, &secrets);
+        let values = self.prompt_vars_values(clean);
+        found.risk = self.prompt_risk_facts(clean);
+        let impact_items = self.prompt_impact_notes(&root_str, clean, &material, &found);
         let session = self.prompt_session_context();
         let mut lint_ctx = session.lint(lang(), self.prompt_lint_disabled());
         lint_ctx.template_used = snap.template_used;
-        found.verify = self.prompt_verify_propose(&snap.text, &material, &lint_ctx);
+        found.verify = self.prompt_verify_propose(clean, &material, &lint_ctx);
         let (mut analysis, mut actions) = analyze_prompt(
-            &snap.text,
-            &snap.pasted,
-            &known,
+            clean,
+            pasted,
+            known,
             &self.prompt.undone,
             &files,
             &lint_ctx,
@@ -711,10 +718,10 @@ impl App {
             self.config.prompt_reduce_min_tokens,
         );
         // Controllo ortografico e grammaticale del «Prima» (#188).
-        let mut spell_notes = self.prompt_spell_notes(&snap.text, &material);
+        let mut spell_notes = self.prompt_spell_notes(clean, &material);
         mask_notes(&mut spell_notes, &secrets);
         for note in spell_notes {
-            let word = snap.text.get(note.range.clone()).unwrap_or_default().to_string();
+            let word = clean.get(note.range.clone()).unwrap_or_default().to_string();
             let action = if !note.choices.is_empty() {
                 NoteDo::Spell { range: note.range.clone(), suggestions: note.choices.clone(), word }
             } else if note.action.is_some() {
@@ -728,21 +735,21 @@ impl App {
         let material_lang = lint_ctx.lang;
         self.prompt.lint_context = None;
         let has_verify_note = analysis.rules.iter().any(|r| r.rule == lint::RuleId::VerificaAssente);
-        let mut task_notes = self.prompt_task_notes(&snap.text, &lint_ctx, has_verify_note);
-        let conflict_notes = self.prompt_conflicts_notes(&snap.text, &material, &lint_ctx, &secrets);
+        let mut task_notes = self.prompt_task_notes(clean, &lint_ctx, has_verify_note);
+        let conflict_notes = self.prompt_conflicts_notes(clean, &material, &lint_ctx, &secrets);
         self.prompt.lint_context = Some(session);
         mask_notes(&mut task_notes, &secrets);
         for note in task_notes {
             analysis.notes.push(note);
             actions.push(NoteDo::Nothing);
         }
-        let mut constraint_notes = self.prompt_constraints_notes(&snap.text, &material, &files);
+        let mut constraint_notes = self.prompt_constraints_notes(clean, &material, &files);
         mask_notes(&mut constraint_notes, &secrets);
         for note in constraint_notes {
             analysis.notes.push(note);
             actions.push(NoteDo::Nothing);
         }
-        let mut material_notes = self.prompt_material_notes(&snap.text, &snap.pasted, &known, material_lang);
+        let mut material_notes = self.prompt_material_notes(clean, pasted, known, material_lang);
         mask_notes(&mut material_notes, &secrets);
         for note in material_notes {
             analysis.notes.push(note);
@@ -783,7 +790,7 @@ impl App {
         }
         // In fondo: riguarda le abitudini più che questo prompt.
         self.prompt_past_scan();
-        for note in self.prompt_past_notes(&snap.text) {
+        for note in self.prompt_past_notes(clean) {
             analysis.notes.push(note);
             actions.push(NoteDo::Nothing);
         }
@@ -791,6 +798,27 @@ impl App {
         for note in conflict_notes {
             analysis.notes.push(note);
             actions.push(NoteDo::Nothing);
+        }
+        // Le note erano calcolate sul testo senza sezioni vuote: tornano sulle posizioni del «Prima».
+        for note in &mut analysis.notes {
+            note.range = crate::entity::prompt::templates::map_cleaned_range(note.range.clone(), removed);
+        }
+        for mention in &mut analysis.mentions {
+            mention.range = crate::entity::prompt::templates::map_cleaned_range(mention.range.clone(), removed);
+        }
+        for rule in &mut analysis.rules {
+            rule.range = crate::entity::prompt::templates::map_cleaned_range(rule.range.clone(), removed);
+        }
+        for action in &mut actions {
+            match action {
+                NoteDo::Fix(s) => {
+                    s.range = crate::entity::prompt::templates::map_cleaned_range(s.range.clone(), removed);
+                }
+                NoteDo::Spell { range, .. } => {
+                    *range = crate::entity::prompt::templates::map_cleaned_range(range.clone(), removed);
+                }
+                _ => {}
+            }
         }
         // Note nuove sulla frase in corso: restano in attesa finché il cursore non esce o passano
         // due secondi senza scrivere (#210).
@@ -1383,7 +1411,7 @@ impl App {
             if self.prompt.file.is_none() {
                 self.prompt_draft_sent(&before);
             }
-            // Prompt nuovo: anche i template usati ripartono da zero (#223).
+            // Prompt nuovo: anche i template usati e le sezioni ripartono da zero (#222/#223).
             if let Some(snap) = self.explorer.prompt_snapshot() {
                 self.explorer.clear_prompt_templates(snap.console);
             }
@@ -1590,6 +1618,57 @@ fn checklist_entries(analysis: &PromptAnalysis, text: &str) -> Vec<(usize, Check
         .collect()
 }
 
+struct StrippedSections {
+    text: String,
+    pasted: Vec<std::ops::Range<usize>>,
+    known: Vec<Known>,
+    removed: Vec<std::ops::Range<usize>>,
+}
+
+/// Toglie dal testo le sezioni vuote dei template, spostando anche gli intervalli incollati e
+/// quelli dei segreti noti (come fa `prompt_vars_glue::apply` con le variabili).
+fn strip_sections(text: &str, pasted: &[std::ops::Range<usize>], known: &[Known]) -> StrippedSections {
+    let mut ranges: Vec<std::ops::Range<usize>> = pasted.to_vec();
+    ranges.extend(known.iter().map(|k| k.range.clone()));
+    let mut cleaned = crate::entity::prompt::templates::strip_empty_sections(text, &ranges);
+    let mut removed = cleaned.removed;
+    // Togliendo sezioni in coda restano a volte righe vuote di separazione: non sono testo scritto.
+    if !removed.is_empty() {
+        let trimmed = cleaned.text.trim_end_matches(['\n', '\r']).len();
+        if trimmed < cleaned.text.len() {
+            let orig = crate::entity::prompt::templates::map_cleaned_pos(trimmed, &removed);
+            removed.push(orig..text.len());
+            removed.sort_by_key(|r| r.start);
+            let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
+            for r in removed {
+                if r.start >= r.end {
+                    continue;
+                }
+                if let Some(last) = merged.last_mut()
+                    && r.start <= last.end
+                {
+                    last.end = last.end.max(r.end);
+                    continue;
+                }
+                merged.push(r);
+            }
+            removed = merged;
+            cleaned.text.truncate(trimmed);
+            for r in &mut cleaned.ranges {
+                r.start = r.start.min(cleaned.text.len());
+                r.end = r.end.min(cleaned.text.len()).max(r.start);
+            }
+        }
+    }
+    let new_pasted = cleaned.ranges[..pasted.len()].to_vec();
+    let new_known = known
+        .iter()
+        .zip(cleaned.ranges[pasted.len()..].iter())
+        .map(|(k, range)| Known { range: range.clone(), ..k.clone() })
+        .collect();
+    StrippedSections { text: cleaned.text, pasted: new_pasted, known: new_known, removed }
+}
+
 /// Analisi del testo della finestra del prompt: «Dopo», pesi e riduzioni dalla pipeline, note dal
 /// lint e dai riferimenti, con l'azione di ogni nota nello stesso ordine.
 pub(super) fn analyze_prompt(
@@ -1604,30 +1683,42 @@ pub(super) fn analyze_prompt(
     values: &PromptValues,
     min_tokens: u64,
 ) -> (PromptAnalysis, Vec<NoteDo>) {
+    let stripped = strip_sections(text, pasted, known);
+    let clean = stripped.text.as_str();
+    let pasted = stripped.pasted.as_slice();
+    let known = stripped.known.as_slice();
+    let removed = stripped.removed;
     let refs: &[emit::Reference] = &found.references;
-    let material = pipeline::material_known(text, pasted, known);
-    let applied = prompt_vars_glue::apply(text, pasted, known, &material, values, ctx.lang, secrets);
+    let material = pipeline::material_known(clean, pasted, known);
+    let applied = prompt_vars_glue::apply(clean, pasted, known, &material, values, ctx.lang, secrets);
     let out = pipeline::run_known(&applied.text, &applied.pasted, &applied.known, undone, files, refs, secrets, min_tokens);
     // Il «Prima» pesa quanto il testo scritto, con le variabili ancora da espandere.
-    let tokens_before = pipeline::tokens_before(text, pasted, known, undone);
+    let tokens_before = pipeline::tokens_before(clean, pasted, known, undone);
     let mut actions: Vec<NoteDo> = applied.notes.iter().map(|_| NoteDo::Nothing).collect();
     let mut notes = applied.notes;
-    let mut lint_notes = if text.trim().is_empty() { Vec::new() } else { prompt_lint(text, &material, ctx) };
-    prompt_risk_glue::refine(&mut lint_notes, text, &material, &found.risk, ctx);
+    let map_back = |range: std::ops::Range<usize>| {
+        crate::entity::prompt::templates::map_cleaned_range(range, &removed)
+    };
+    for note in &mut notes {
+        note.range = map_back(note.range.clone());
+    }
+    let mut lint_notes = if clean.trim().is_empty() { Vec::new() } else { prompt_lint(clean, &material, ctx) };
+    prompt_risk_glue::refine(&mut lint_notes, clean, &material, &found.risk, ctx);
     let mut rules = Vec::new();
     for n in lint_notes {
-        let resolved = found.resolved.iter().any(|r| r.start < n.range.end && n.range.start < r.end);
+        let range = map_back(n.range.clone());
+        let resolved = found.resolved.iter().any(|r| r.start < range.end && range.start < r.end);
         if n.rule == lint::RuleId::RiferimentiNonRisolti && resolved {
             continue;
         }
-        let suggestion = fix::suggest(n.rule.id(), text, n.range.clone(), ctx.lang);
-        rules.push(LintRef { range: n.range.clone(), title: n.title, rule: n.rule });
+        let suggestion = fix::suggest(n.rule.id(), clean, n.range.clone(), ctx.lang);
+        rules.push(LintRef { range: range.clone(), title: n.title, rule: n.rule });
         notes.push(PromptNote {
             action: suggestion.as_ref().map(|_| fix::apply_label(ctx.lang).to_string()),
             secondary_action: None,
             choices: Vec::new(),
             files: Vec::new(),
-            range: n.range,
+            range,
             title: n.title.to_string(),
             message: n.message,
             severity: match n.severity {
@@ -1639,7 +1730,7 @@ pub(super) fn analyze_prompt(
         });
         actions.push(suggestion.map_or(NoteDo::Nothing, NoteDo::Fix));
     }
-    prompt_verify_glue::refine(&mut notes, &mut actions, &mut rules, text, &material, found.verify.as_ref(), ctx);
+    prompt_verify_glue::refine(&mut notes, &mut actions, &mut rules, clean, &material, found.verify.as_ref(), ctx);
     for (n, a) in found.notes {
         notes.push(n);
         actions.push(NoteDo::Reference(a));
@@ -1718,6 +1809,50 @@ mod tests {
         assert!(a.after.is_empty());
         assert!(a.notes.is_empty());
         assert!(a.transforms.is_empty());
+    }
+
+    #[test]
+    fn empty_template_sections_stay_out_of_after_tokens_and_notes() {
+        let ctx = lint::Context { first_prompt: true, ..lint::Context::new() };
+        let dirty = "Richiesta\n\nCosa succede: \nVerifica: ";
+        let clean = "Richiesta";
+        let (a, _) = analyze_prompt(dirty, &[], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new(), &PromptValues::default(), 0);
+        let (b, _) = analyze_prompt(clean, &[], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new(), &PromptValues::default(), 0);
+        assert_eq!(a.after, clean);
+        assert_eq!(a.tokens_before, b.tokens_before);
+        assert_eq!(a.tokens_after, b.tokens_after);
+        assert!(a.notes.iter().all(|n| !n.title.contains("Verifica")));
+    }
+
+    #[test]
+    fn empty_verification_title_does_not_count_as_verification() {
+        let ctx = lint::Context { first_prompt: true, ..lint::Context::new() };
+        let dirty = "correggi il bug di login\n\nVerifica: ";
+        let (a, _) = analyze_prompt(dirty, &[], &[], &[], &[], &ctx, Found::default(), &KnownSecrets::new(), &PromptValues::default(), 0);
+        assert!(a.rules.iter().any(|r| r.rule == lint::RuleId::VerificaAssente), "{:?}", a.rules);
+    }
+
+    #[test]
+    fn strip_sections_moves_pasted_and_known_ranges_before_and_after() {
+        let text = "<prima>\n\nVerifica: \nCosa succede: \nFonti: \n<dopo>\n\nFine";
+        let p1 = text.find("<prima>").unwrap();
+        let p2 = text.find("<dopo>").unwrap();
+        let pasted = vec![p1..p1 + "<prima>".len(), p2..p2 + "<dopo>".len()];
+        let known = vec![Known {
+            range: p2..p2 + "<dopo>".len(),
+            kind: crate::entity::prompt::known::KnownKind::Code,
+            reference: None,
+            provenance: emit::Provenance::default(),
+        }];
+        let s = strip_sections(text, &pasted, &known);
+        assert!(!s.text.contains("Verifica:"));
+        assert!(!s.text.contains("Cosa succede:"));
+        assert!(s.text.contains("Fonti:"), "la sezione con contenuto sotto resta");
+        assert_eq!(s.pasted.len(), 2);
+        assert_eq!(&s.text[s.pasted[0].clone()], "<prima>");
+        assert_eq!(&s.text[s.pasted[1].clone()], "<dopo>");
+        assert_eq!(&s.text[s.known[0].range.clone()], "<dopo>");
+        assert!(!s.removed.is_empty());
     }
 
     #[test]

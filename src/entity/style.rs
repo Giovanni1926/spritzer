@@ -737,6 +737,15 @@ pub fn ensure_contrast(color: u32, fg: u32, bg: u32, min: f64) -> u32 {
     fg
 }
 
+/// Contrasto minimo del testo grigio dei suggerimenti (domande, sezioni, tasti).
+pub const MIN_HINT_CONTRAST: f64 = 4.5;
+
+/// Colore leggibile del testo grigio dei suggerimenti su `bg`: parte da `muted` e, se serve,
+/// si avvicina a `fg` fino a contrasto 4,5.
+pub fn hint_color(fg: u32, muted: u32, bg: u32) -> u32 {
+    ensure_contrast(muted, fg, bg, MIN_HINT_CONTRAST)
+}
+
 /// Fondo del segno «Da decidere»: `mark` al massimo al 17% su `bg`, ridotto a passi di 0,01
 /// finché il testo `fg` resta almeno a 4,5:1; se non basta il fondo sparisce.
 pub fn decide_fill(bg: u32, mark: u32, fg: u32) -> u32 {
@@ -961,6 +970,20 @@ mod tests {
 
     /// I colori dei segni arrivano a 3:1 su tutti i temi e il fondo di «Da decidere» lascia il
     /// testo a 4,5:1. Senza correzione fallirebbero Ayu Light, Darcula, Cobalt2 e altri.
+    #[test]
+    fn hint_color_is_readable_on_all_themes() {
+        for t in crate::entity::theme::THEMES {
+            let ui = &t.ui;
+            let c = hint_color(ui.fg, ui.muted, ui.bg);
+            assert!(
+                crate::entity::theme::contrast(c, ui.bg) >= MIN_HINT_CONTRAST,
+                "{}: {:.2}",
+                t.name,
+                crate::entity::theme::contrast(c, ui.bg)
+            );
+        }
+    }
+
     #[test]
     fn note_mark_contrast_on_all_themes() {
         for t in THEMES {
