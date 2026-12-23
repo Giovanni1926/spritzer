@@ -1,17 +1,17 @@
-<#
+﻿<#
 .SYNOPSIS
   Screenshot di Spritzer per il sito e il README, in un profilo isolato con un workspace demo.
 
 .DESCRIPTION
   Per ogni lingua e scena: crea un profilo finto (APPDATA, LOCALAPPDATA, USERPROFILE, TEMP del
-  processo figlio puntati in una cartella temporanea montata con `subst` su un'unità libera, così i
+  processo figlio puntati in una cartella temporanea montata con `subst` su un'unitÃ  libera, cosÃ¬ i
   percorsi a schermo sono tipo `W:\acme-shop`), scrive config.toml e layout.json della scena, avvia
   spritzer.exe, porta la finestra a 1600x1000 logici, la mette nello stato giusto (tasti e click con
-  SendInput solo se è in primo piano, finto agente con `spritzer hook`, MCP del browser) e la cattura
+  SendInput solo se Ã¨ in primo piano, finto agente con `spritzer hook`, MCP del browser) e la cattura
   con PrintWindow. Le immagini vanno in site/assets/shots/<lingua>/<scena>.webp (cwebp, vedi deps.md).
   Chiude solo l'istanza che ha avviato (per PID) e cancella la cartella temporanea.
 
-  Durante l'esecuzione la finestra demo prende il fuoco più volte: non scrivere nel frattempo.
+  Durante l'esecuzione la finestra demo prende il fuoco piÃ¹ volte: non scrivere nel frattempo.
 
 .EXAMPLE
   .\scripts\screenshots.ps1
@@ -38,6 +38,12 @@ $AllScenes = @(
     'prompt-narrow',    # Prompt Cleaner: finestra stretta (sotto 720 DIP), una colonna
     'prompt-template-list', # Prompt Cleaner: elenco dei template dal nome scritto
     'prompt-template-open', # Prompt Cleaner: un template aperto con richiesta e sezioni mancanti
+    'prompt-file',      # Prompt Cleaner: file .prompt.md collegato con nome, numeri di riga e Salva
+    'prompt-library',   # Prompt Cleaner: scheda Libreria con i prompt salvati e la ricerca
+    'prompt-attachments', # Prompt Cleaner: allegati e riferimenti sotto il Prima
+    'prompt-queue',     # Prompt Cleaner: pannello della coda con i prompt in attesa
+    'prompt-compare',   # Prompt Cleaner: confronto fra destinazioni affiancate
+    'prompt-stats',     # Prompt Cleaner: scheda Statistiche dei prompt scritti a mano
     'agents',           # pane con agenti in stati diversi (bordi colorati)
     'agents-column',    # colonna AGENTI con i subagent e il dettaglio di uno
     'usage',            # pannello consumo
@@ -123,7 +129,7 @@ function Get-FreeDrive {
     foreach ($l in 'W', 'X', 'Y', 'Z', 'V', 'U', 'T', 'S', 'R', 'Q', 'P') {
         if ($used -notcontains $l -and $substed -notcontains $l) { return $l }
     }
-    throw 'Nessuna lettera di unità libera per subst'
+    throw 'Nessuna lettera di unitÃ  libera per subst'
 }
 
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("spritzer-shots-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -249,7 +255,7 @@ function New-UsageHistory {
 
 # Toglie sessioni, transcript e statusLine dei finti agenti della scena prima (lo storico resta).
 function Reset-LiveData {
-    Remove-Item (Join-Path $UserHome '.claude\sessions'), (Join-Path $Local 'spritzer\cc'), (Join-Path $Local 'spritzer\prompt-drafts') -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $UserHome '.claude\sessions'), (Join-Path $Local 'spritzer\cc'), (Join-Path $Local 'spritzer\prompt-drafts'), (Join-Path $Local 'spritzer\prompt-snippets'), (Join-Path $Local 'spritzer\captures') -Recurse -Force -ErrorAction SilentlyContinue
     Get-ChildItem (Join-Path $UserHome '.claude\projects') -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object { $script:historyFiles -notcontains $_.FullName } | Remove-Item -Force -ErrorAction SilentlyContinue
     Get-ChildItem (Join-Path $UserHome '.claude\projects') -Directory -Recurse -ErrorAction SilentlyContinue |
@@ -414,6 +420,70 @@ function Remove-Layout {
     Write-Json (Join-Path $tempRoot 'agents.json') @{}
 }
 
+# Transcript con prompt scritti a mano per la scena delle statistiche (nella lingua della scena).
+function Write-StatsHistory([string]$lang) {
+    $proj = Join-Path $UserHome ".claude\projects\$(Get-Encoded $Project)"
+    $prompts = if ($lang -eq 'it') {
+        @(
+            'Controlla il calcolo degli sconti in src/cart.ts e aggiungi un test.',
+            'Sistema il totale con il codice BEANS5 e aggiorna la risposta di /api/orders.',
+            'Migliora la gestione degli errori e restituisci solo il diff.',
+            'Controlla il calcolo degli sconti in src/cart.ts e aggiungi un test.',
+            'Sistemalo per favore, il carrello vuoto deve restare a zero.',
+            'Migliora la gestione degli errori e restituisci solo il diff.',
+            'Aggiungi un test per WELCOME10 e verifica il checkout.',
+            'Controlla il calcolo degli sconti in src/cart.ts e aggiungi un test.',
+            'Rivedi src/server.ts e spiega perché il totale risulta sbagliato.',
+            'Migliora la gestione degli errori e restituisci solo il diff.',
+            'Ripulisci il codice di src/orders.ts senza cambiare il comportamento.',
+            'Controlla il calcolo degli sconti in src/cart.ts e aggiungi un test.'
+        )
+    } else {
+        @(
+            'Check the discount calculation in src/cart.ts and add a test.',
+            'Fix the total with the BEANS5 code and update the response of /api/orders.',
+            'Improve error handling and return only the diff.',
+            'Check the discount calculation in src/cart.ts and add a test.',
+            'Fix it please, the empty cart must stay at zero.',
+            'Improve error handling and return only the diff.',
+            'Add a test for WELCOME10 and check the checkout.',
+            'Check the discount calculation in src/cart.ts and add a test.',
+            'Review src/server.ts and explain why the total looks wrong.',
+            'Improve error handling and return only the diff.',
+            'Clean up the code in src/orders.ts without changing behaviour.',
+            'Check the discount calculation in src/cart.ts and add a test.'
+        )
+    }
+    for ($s = 0; $s -lt 3; $s++) {
+        $sid = [guid]::NewGuid().ToString()
+        $file = Join-Path $proj "$sid.jsonl"
+        for ($i = 0; $i -lt 4; $i++) {
+            $k = $s * 4 + $i
+            $ts = [DateTime]::UtcNow.AddDays(-($k % 12)).AddMinutes(-10 - $k * 7)
+            Add-JsonLine $file ([ordered]@{
+                type = 'user'; sessionId = $sid; cwd = $Project; timestamp = $ts.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+                message = [ordered]@{ role = 'user'; content = $prompts[$k] }
+            })
+            Add-JsonLine $file ([ordered]@{
+                type = 'assistant'; sessionId = $sid; cwd = $Project; timestamp = $ts.AddSeconds(30).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+                message = [ordered]@{
+                    id = "msg_stats_${s}_$i"; model = 'claude-opus-5-5'; role = 'assistant'; content = @(@{ type = 'text'; text = 'Fatto.' })
+                    usage = [ordered]@{ input_tokens = 100; cache_creation_input_tokens = 1200; cache_read_input_tokens = 40000; output_tokens = 420 }
+                }
+            })
+        }
+    }
+}
+
+# Libreria dei prompt del workspace demo (stesso formato e stessa chiave della cartella).
+function Write-SnippetsLibrary($items) {
+    $key = $Project.TrimStart('\\?\').Replace('/', '\').TrimEnd('\').ToLowerInvariant()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $hash = ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($key)) | ForEach-Object { $_.ToString('x2') }) -join ''
+    $name = $hash.Substring(0, 16) + '.json'
+    Write-Json (Join-Path $Local "spritzer\prompt-snippets\$name") ([ordered]@{ v = 1; snippets = @($items | ForEach-Object { [ordered]@{ name = $_[0]; text = $_[1] } }) })
+}
+
 # Lascia la colonna Agenti ridotta a striscia (lascia spazio alla finestra del prompt).
 function Set-AgentsCollapsed {
     $path = Join-Path $Roaming 'spritzer\layout.json'
@@ -422,7 +492,7 @@ function Set-AgentsCollapsed {
     Write-Json $path $saved
 }
 
-# Workspace demo con i pane indicati; il secondo workspace (acme-docs) c'è sempre, per il selettore.
+# Workspace demo con i pane indicati; il secondo workspace (acme-docs) c'Ã¨ sempre, per il selettore.
 function Use-Workspace($tree, $panes, [int]$focus = 1) {
     $docs = @{ name = 'acme-docs'; cwd = $Docs; tree = (Leaf 90); focus = 90; panes = @{ 90 = @{ program = 'shell'; name = 'PowerShell' } } }
     Write-Layout @(@{ name = 'acme-shop'; cwd = $Project; tree = $tree; focus = $focus; panes = $panes }, $docs) 0
@@ -454,7 +524,7 @@ function Start-Demo([string]$lang) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $h = [IntPtr]::Zero
     while ($sw.ElapsedMilliseconds -lt 20000) {
-        if ($script:app.HasExited) { throw "spritzer.exe è uscito subito (codice $($script:app.ExitCode))" }
+        if ($script:app.HasExited) { throw "spritzer.exe Ã¨ uscito subito (codice $($script:app.ExitCode))" }
         $h = [Win32Shots]::FindByPid($script:app.Id, 'SpritzerWindow')
         if ($h -ne [IntPtr]::Zero) { break }
         Start-Sleep -Milliseconds 200
@@ -502,8 +572,8 @@ function Key([string]$spec) {
 function Text([string]$s) { [Win32Shots]::Type($script:hwnd, $s, 25); Start-Sleep -Milliseconds 150 }
 function Type-Editor([string]$s) { [Win32Shots]::TypeKeys($script:hwnd, $s, 8); Start-Sleep -Milliseconds 80 }
 function Prefix([string]$ch) { Key 'Ctrl+B'; Key $ch }
-# Esegue `$action` finché la finestra cambia in modo visibile (un pannello che si apre): un tasto
-# perso mentre l'app è ancora occupata all'avvio si riprova, fino a 3 volte.
+# Esegue `$action` finchÃ© la finestra cambia in modo visibile (un pannello che si apre): un tasto
+# perso mentre l'app Ã¨ ancora occupata all'avvio si riprova, fino a 3 volte.
 function Until-Changed([scriptblock]$action, [double]$min = 0.01) {
     for ($i = 0; $i -lt 3; $i++) {
         $before = [Win32Shots]::Capture($script:hwnd)
@@ -534,6 +604,12 @@ function Click-Shot([double]$x, [double]$y) {
     $o = [Win32Shots]::ClientOffset($script:hwnd)
     [Win32Shots]::Click($script:hwnd, [int]($x * $script:scale) - $o.X, [int]($y * $script:scale) - $o.Y)
     Start-Sleep -Milliseconds 300
+}
+# Trascina dal punto (x1, y1) al punto (x2, y2) dello screenshot (barra del titolo compresa), in DIP.
+function Drag-Shot([double]$x1, [double]$y1, [double]$x2, [double]$y2) {
+    $o = [Win32Shots]::ClientOffset($script:hwnd)
+    [Win32Shots]::Drag($script:hwnd, [int]($x1 * $script:scale) - $o.X, [int]($y1 * $script:scale) - $o.Y, [int]($x2 * $script:scale) - $o.X, [int]($y2 * $script:scale) - $o.Y)
+    Start-Sleep -Milliseconds 250
 }
 # Larghezza dell'area client in DIP.
 function Client-Width { $r = [Win32Shots]::Client($script:hwnd); ($r.Right - $r.Left) / $script:scale }
@@ -584,7 +660,7 @@ Think step by step and return only the diff.
 }
 
 # Materiale incollato: log ripetitivo e risposta JSON, abbastanza lunghi da superare la soglia
-# delle riduzioni (#218), per le riduzioni della scheda «Dopo».
+# delle riduzioni (#218), per le riduzioni della scheda Â«DopoÂ».
 function Get-DemoPromptMaterial {
     $lines = New-Object System.Collections.Generic.List[string]
     $start = [DateTime]::new(2026, 12, 21, 9, 14, 2)
@@ -757,6 +833,166 @@ $SceneDefs = [ordered]@{
             Start-Sleep -Seconds 1
         }
     }
+    'prompt-file' = @{
+        Config     = ''
+        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
+        Prepare    = {
+            Use-Workspace (Leaf 1) @{}; Set-AgentsCollapsed
+            $dir = Join-Path $Project 'prompts'
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            $text = if ($script:lang -eq 'it') {
+                "Correggi il calcolo degli sconti in src/cart.ts:`n- il totale con BEANS5 non toglie i 5 euro;`n- il carrello vuoto resta a zero.`n`nVerifica: ``npm test`` passa.`n"
+            } else {
+                "Fix the discount calculation in src/cart.ts:`n- the total with BEANS5 does not take off the 5 euros;`n- the empty cart stays at zero.`n`nVerification: ``npm test`` passes.`n"
+            }
+            [IO.File]::WriteAllText((Join-Path $dir 'fix-cart.prompt.md'), $text, $utf8)
+        }
+        Act        = {
+            Start-Sleep -Seconds 3
+            Open-File 'fix-cart.prompt.md'
+            Start-Sleep -Seconds 4
+        }
+    }
+    'prompt-library' = @{
+        Config     = ''
+        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
+        Prepare    = {
+            Use-Workspace (Leaf 1) @{}; Set-AgentsCollapsed
+            if ($script:lang -eq 'it') {
+                Write-SnippetsLibrary @(
+                    @('Revisione bug', 'Individua la causa in {{file}} e proponi una correzione con un test.'),
+                    @('Riepilogo sessione', 'Riassumi i cambiamenti del branch {{branch}} in {{cwd}}.'),
+                    @('Rivedi selezione', 'Rivedi le modifiche in {{selection}} e segnala i rischi.'),
+                    @('Test nuovi', 'Aggiungi test per {{componente}} senza cambiare il comportamento.')
+                )
+            } else {
+                Write-SnippetsLibrary @(
+                    @('Bug review', 'Find the cause in {{file}} and propose a fix with a test.'),
+                    @('Session summary', 'Summarize the changes on branch {{branch}} in {{cwd}}.'),
+                    @('Review selection', 'Review the changes in {{selection}} and point out the risks.'),
+                    @('New tests', 'Add tests for {{component}} without changing behaviour.')
+                )
+            }
+        }
+        Act        = {
+            Start-Sleep -Seconds 3
+            Until-Changed { Key 'Ctrl+Alt+P' }
+            Start-Sleep -Milliseconds 600
+            Click-Shot 400 250
+            Start-Sleep -Milliseconds 200
+            if ($script:lang -eq 'it') {
+                Type-Editor 'Controlla il calcolo degli sconti in src/cart.ts e aggiungi un test.'
+            } else {
+                Type-Editor 'Check the discount calculation in src/cart.ts and add a test.'
+            }
+            Start-Sleep -Seconds 2
+            Click-Shot 1218 155
+            Start-Sleep -Seconds 1
+        }
+    }
+    'prompt-attachments' = @{
+        Config     = ''
+        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
+        Prepare    = { Use-Workspace (Leaf 1) @{}; Set-AgentsCollapsed }
+        Act        = {
+            Start-Sleep -Seconds 3
+            Until-Changed { Key 'Ctrl+Alt+P' }
+            Start-Sleep -Milliseconds 600
+            Click-Shot 400 250
+            Start-Sleep -Milliseconds 200
+            if ($script:lang -eq 'it') {
+                Type-Editor 'Guarda i file allegati e aggiorna la risposta di /api/orders.'
+            } else {
+                Type-Editor 'Look at the attached files and update the response of /api/orders.'
+            }
+            Start-Sleep -Seconds 2
+            # Trascina due file dall'albero nel Prima.
+            Drag-Shot 65 322 500 360
+            Start-Sleep -Milliseconds 900
+            Drag-Shot 65 302 500 380
+            Start-Sleep -Seconds 2
+        }
+    }
+    'prompt-queue' = @{
+        Config     = ''
+        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
+        Prepare    = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'claude'; scenario = 'claude-working' } }; Set-AgentsCollapsed }
+        Act        = {
+            Start-Sleep -Seconds 5
+            Until-Changed { Key 'Ctrl+Alt+P' }
+            Start-Sleep -Milliseconds 600
+            Click-Shot 400 250
+            Start-Sleep -Milliseconds 200
+            if ($script:lang -eq 'it') {
+                Type-Editor 'Controlla src/cart.ts e aggiungi un test per BEANS5.'
+                Start-Sleep -Milliseconds 500
+                Key 'Ctrl+Enter'
+                Start-Sleep -Milliseconds 800
+                Key 'Ctrl+A'
+                Type-Editor 'Poi aggiorna la risposta di /api/orders.'
+            } else {
+                Type-Editor 'Check src/cart.ts and add a test for BEANS5.'
+                Start-Sleep -Milliseconds 500
+                Key 'Ctrl+Enter'
+                Start-Sleep -Milliseconds 800
+                Key 'Ctrl+A'
+                Type-Editor 'Then update the response of /api/orders.'
+            }
+            Start-Sleep -Milliseconds 500
+            Key 'Ctrl+Enter'
+            Start-Sleep -Seconds 2
+        }
+    }
+    'prompt-compare' = @{
+        Config     = ''
+        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
+        Prepare    = {
+            Use-Workspace (Split 'Horizontal' 0.5 (Leaf 1) (Leaf 2)) @{
+                1 = @{ program = 'claude'; scenario = 'claude-idle' }
+                2 = @{ program = 'codex'; scenario = 'codex-done' }
+            }
+            Set-AgentsCollapsed
+        }
+        Act        = {
+            Start-Sleep -Seconds 6
+            Until-Changed { Key 'Ctrl+Alt+P' }
+            Start-Sleep -Milliseconds 600
+            Click-Shot 400 250
+            Start-Sleep -Milliseconds 200
+            if ($script:lang -eq 'it') {
+                Type-Editor 'Controlla il calcolo degli sconti in src/cart.ts.'
+            } else {
+                Type-Editor 'Check the discount calculation in src/cart.ts.'
+            }
+            Start-Sleep -Seconds 2
+            Click-Shot 512 908
+            Start-Sleep -Milliseconds 400
+            Click-Shot 570 855
+            Start-Sleep -Seconds 2
+        }
+    }
+    'prompt-stats' = @{
+        Config     = ''
+        ConfigTail = "[keys.bindings]`n`"Ctrl+Alt+P`" = `"prompt-window`""
+        Prepare    = { Use-Workspace (Leaf 1) @{}; Set-AgentsCollapsed; Write-StatsHistory $script:lang }
+        Act        = {
+            Start-Sleep -Seconds 3
+            Until-Changed { Key 'Ctrl+Alt+P' }
+            Start-Sleep -Milliseconds 600
+            Click-Shot 400 250
+            Start-Sleep -Milliseconds 200
+            if ($script:lang -eq 'it') {
+                Type-Editor 'Controlla src/cart.ts e aggiungi un test.'
+            } else {
+                Type-Editor 'Check src/cart.ts and add a test.'
+            }
+            Start-Sleep -Seconds 2
+            Click-Shot 756 928
+            Start-Sleep -Milliseconds 400
+            Click-Shot 790 899
+            Start-Sleep -Seconds 2
+        }
+    }
     'agents' = @{
         Prepare = { Use-Workspace $agentTree $agentPanes }
         Act     = { Start-Sleep -Seconds 6 }
@@ -804,13 +1040,13 @@ $SceneDefs = [ordered]@{
             Start-Sleep -Seconds 3
             [void](Invoke-Browser 'browser_open' @{ url = "http://localhost:$($script:server.Port)/" })
             Start-Sleep -Seconds 3
-            # Una nota come la scriverebbe l'utente: modalità annotazione, click sull'elemento,
-            # testo, gravità, Salva; poi il pannello delle note.
+            # Una nota come la scriverebbe l'utente: modalitÃ  annotazione, click sull'elemento,
+            # testo, gravitÃ , Salva; poi il pannello delle note.
             [void](Invoke-Browser 'browser_eval' @{ expression = 'window.__spritzer.toggleAnnotation()' })
             Start-Sleep -Milliseconds 500
             [void](Invoke-Browser 'browser_click' @{ target = '.grid .card:nth-child(3)' })
             Start-Sleep -Milliseconds 700
-            $note = if ($script:lang -eq 'it') { 'Manca il pulsante «Add to cart»: il tag è scritto <buton>.' } else { 'The "Add to cart" button is missing: the tag is spelled <buton>.' }
+            $note = if ($script:lang -eq 'it') { 'Manca il pulsante Â«Add to cartÂ»: il tag Ã¨ scritto <buton>.' } else { 'The "Add to cart" button is missing: the tag is spelled <buton>.' }
             [void](Invoke-Browser 'browser_type' @{ target = '#spr-note'; text = $note })
             [void](Invoke-Browser 'browser_eval' @{ expression = "document.getElementById('spr-severity').value = 'bloccante'" })
             [void](Invoke-Browser 'browser_click' @{ target = '#spr-save' })
@@ -841,7 +1077,7 @@ $SceneDefs = [ordered]@{
 
 $failed = New-Object System.Collections.Generic.List[string]
 try {
-    Write-Host "Profilo demo in $tempRoot (unità $D)"
+    Write-Host "Profilo demo in $tempRoot (unitÃ  $D)"
     # Porta 3000 se libera (come nel README del progetto), altrimenti una qualsiasi.
     foreach ($port in 3000, 5173, 0) {
         try { $script:server = New-Object DemoServer((Join-Path $data 'project\public'), $port); break } catch { }
@@ -855,8 +1091,8 @@ try {
         [ordered]@{ id = 180; customer = 'Bar Centrale'; total = 3380; status = 'shipped'; createdAt = '2026-12-19T02:26:00Z' },
         [ordered]@{ id = 179; customer = 'Morning Tide'; total = 6090; status = 'paid'; createdAt = '2026-12-18T22:58:00Z' },
         [ordered]@{ id = 178; customer = 'Kaffeehaus Linde'; total = 3050; status = 'shipped'; createdAt = '2026-12-18T12:21:00Z' },
-        [ordered]@{ id = 177; customer = 'Northwind Café'; total = 4350; status = 'paid'; createdAt = '2026-12-18T09:40:00Z' },
-        [ordered]@{ id = 176; customer = 'Caffè Aurora'; total = 2580; status = 'refunded'; createdAt = '2026-12-17T17:05:00Z' }
+        [ordered]@{ id = 177; customer = 'Northwind CafÃ©'; total = 4350; status = 'paid'; createdAt = '2026-12-18T09:40:00Z' },
+        [ordered]@{ id = 176; customer = 'CaffÃ¨ Aurora'; total = 2580; status = 'refunded'; createdAt = '2026-12-17T17:05:00Z' }
     ) | ConvertTo-Json -Depth 4))
     $script:server.Json('/api/cart/discount', '{"kind":"percent","code":"WELCOME10","percent":10}')
 
