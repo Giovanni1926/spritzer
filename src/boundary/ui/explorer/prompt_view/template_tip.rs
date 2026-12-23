@@ -14,6 +14,11 @@ use crate::entity::text::buffer::Pos;
 /// Testo grigio mostrato nel «Prima» vuoto.
 pub(in crate::boundary::ui::explorer) const PLACEHOLDER: &str = "Scrivi la richiesta, oppure «template» per la lista";
 
+/// Testo grigio del «Prima» vuoto: c'è solo con i template accesi (#225).
+pub(in crate::boundary::ui::explorer) fn placeholder(e: &Editor) -> Option<&'static str> {
+    e.prompt.as_deref().filter(|p| p.settings.templates_enabled()).map(|_| PLACEHOLDER)
+}
+
 /// Stato dei template di un prompt e delle aperture ancora annullabili con `Ctrl+Z`.
 #[derive(Clone, Debug, Default)]
 pub(in crate::boundary::ui::explorer) struct TemplateTip {
@@ -32,8 +37,8 @@ struct UndoOpen {
 }
 
 impl TemplateTip {
-    /// Azzera lo stato (nuovo testo, finestra riaperta da bozza o file).
-    pub(super) fn clear(&mut self) {
+    /// Azzera lo stato (nuovo testo, finestra riaperta da bozza o file, template spenti).
+    pub(in crate::boundary::ui::explorer) fn clear(&mut self) {
         self.state.clear();
         self.undo.clear();
     }
@@ -102,6 +107,9 @@ pub(in crate::boundary::ui::explorer) fn completion(e: &Editor) -> Option<Match>
         return None;
     }
     let prompt = e.prompt.as_deref()?;
+    if !prompt.settings.templates_enabled() {
+        return None;
+    }
     if prompt.file.as_ref().is_some_and(|f| f.instructions) {
         return None;
     }
@@ -317,6 +325,26 @@ mod tests {
         assert_ne!(before, e.buf.text());
         assert!(e.prompt.as_ref().unwrap().templates.open_ids().is_empty());
         assert!(e.prompt.as_ref().unwrap().templates.used_ids().is_empty());
+    }
+
+    #[test]
+    fn disabling_templates_turns_off_completion_and_placeholder() {
+        use crate::entity::config::Config;
+        use crate::entity::workspace_settings::{PromptWindowSettings, WorkspaceSettings};
+
+        let mut e = editor("bug");
+        assert!(completion(&e).is_some());
+        assert_eq!(placeholder(&e), Some(PLACEHOLDER));
+        assert!(open_in_editor(&mut e, t("bug")));
+        assert_eq!(e.buf.text(), "");
+
+        let mut config = Config::default();
+        assert!(config.set_prompt_templates(false));
+        let snapshot = PromptWindowSettings::from_parts(&config, &WorkspaceSettings::default());
+        assert!(e.prompt.as_deref_mut().unwrap().settings.sync(snapshot));
+        assert!(!e.prompt.as_deref().unwrap().settings.templates_enabled());
+        assert!(completion(&e).is_none());
+        assert_eq!(placeholder(&e), None);
     }
 
     #[test]

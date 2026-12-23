@@ -2256,9 +2256,11 @@ impl Editor {
                 }
             }
         }
-        // «Prima» vuoto: testo grigio con l'invito ai template.
-        if self.prompt.is_some() && self.buf.lines.len() == 1 && self.buf.lines[0].is_empty() {
-            let text = crate::entity::i18n::tr(super::prompt_view::template_tip::PLACEHOLDER);
+        // «Prima» vuoto: testo grigio con l'invito ai template (solo con i template accesi).
+        if self.buf.lines.len() == 1 && self.buf.lines[0].is_empty()
+            && let Some(placeholder) = super::prompt_view::template_tip::placeholder(self)
+        {
+            let text = crate::entity::i18n::tr(placeholder);
             let w = (text.chars().count() + 2) as f32 * cw * 2.0;
             let y = area.y + ty - self.scroll_y;
             d.push_clip(x_text, area.y, (area.w - gutter).max(0.0), area.h);

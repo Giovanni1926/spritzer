@@ -95,6 +95,9 @@ pub struct Config {
     /// Controllo ortografico nel pannello della finestra del prompt (#191); di default attivo.
     #[serde(default = "yes")]
     pub prompt_spell_check: bool,
+    /// Template del Prompt Cleaner richiamati per nome nel «Prima» (#225); di default attivi.
+    #[serde(default = "yes")]
+    pub prompt_templates: bool,
     /// Il «Dopo» della finestra del prompt affiancato come terza colonna (#207). Vale da 1200
     /// DIP; sotto quella larghezza torna una scheda senza perdere la scelta.
     #[serde(default)]
@@ -289,6 +292,7 @@ impl Default for Config {
             prompt_reduce_min_tokens: DEFAULT_PROMPT_REDUCE_MIN_TOKENS,
             prompt_max_attachments: DEFAULT_PROMPT_MAX_ATTACHMENTS,
             prompt_spell_check: true,
+            prompt_templates: true,
             prompt_after_pinned: false,
             usage_bar: true,
             update_check: true,
@@ -467,6 +471,14 @@ impl Config {
         changed
     }
 
+    /// Interruttore dei template del Prompt Cleaner nel «Prima» (`prompt_templates`); true se
+    /// cambiato.
+    pub fn set_prompt_templates(&mut self, on: bool) -> bool {
+        let changed = self.prompt_templates != on;
+        self.prompt_templates = on;
+        changed
+    }
+
     /// Scelta di affiancare il «Dopo» come terza colonna (`prompt_after_pinned`); true se
     /// cambiata.
     pub fn set_prompt_after_pinned(&mut self, on: bool) -> bool {
@@ -476,9 +488,10 @@ impl Config {
     }
 
     /// «Ripristina predefiniti» delle sole impostazioni della finestra del prompt in
-    /// `config.toml`: soglie, timer della cache, proposta all'incolla, allegati, ortografia e
-    /// agenti paralleli della divisione del lavoro. Gli altri valori (tema, lingua, shell,
-    /// dizionario personale, …) restano. true se è cambiato qualcosa.
+    /// `config.toml`: soglie, timer della cache, proposta all'incolla, allegati, ortografia,
+    /// template del Prompt Cleaner e agenti paralleli della divisione del lavoro. Gli altri
+    /// valori (tema, lingua, shell, dizionario personale, …) restano. true se è cambiato
+    /// qualcosa.
     pub fn reset_prompt_defaults(&mut self) -> bool {
         let d = Self::default();
         let changed = self.paste_proposal != d.paste_proposal
@@ -489,6 +502,7 @@ impl Config {
             || self.prompt_max_attachments != d.prompt_max_attachments
             || self.max_parallel_agents != d.max_parallel_agents
             || self.prompt_spell_check != d.prompt_spell_check
+            || self.prompt_templates != d.prompt_templates
             || self.prompt_after_pinned != d.prompt_after_pinned
             || self.spell_check != d.spell_check;
         self.paste_proposal = d.paste_proposal;
@@ -499,6 +513,7 @@ impl Config {
         self.prompt_max_attachments = d.prompt_max_attachments;
         self.max_parallel_agents = d.max_parallel_agents;
         self.prompt_spell_check = d.prompt_spell_check;
+        self.prompt_templates = d.prompt_templates;
         self.prompt_after_pinned = d.prompt_after_pinned;
         self.spell_check = d.spell_check;
         changed
@@ -872,6 +887,7 @@ mod tests {
         assert_eq!(c.prompt_new_session_tokens, DEFAULT_PROMPT_NEW_SESSION_TOKENS);
         assert_eq!(c.prompt_max_attachments, DEFAULT_PROMPT_MAX_ATTACHMENTS);
         assert!(c.prompt_spell_check);
+        assert!(c.prompt_templates);
         assert!(c.spell_check);
         assert!(c.spell_dictionary.is_empty());
         assert_eq!(c.max_parallel_agents, DEFAULT_MAX_PARALLEL_AGENTS);
@@ -882,6 +898,7 @@ mod tests {
         let empty: Config = toml::from_str("theme = \"Dracula\"\n").unwrap();
         assert_eq!(empty.theme, "Dracula");
         assert!(empty.paste_proposal && empty.prompt_cache_timer && empty.prompt_spell_check);
+        assert!(empty.prompt_templates);
         assert!(empty.spell_check);
         assert_eq!(empty.paste_proposal_lines, 20);
         assert_eq!(empty.prompt_new_session_tokens, 100_000);
@@ -930,6 +947,36 @@ mod tests {
         assert_eq!(c.prompt_reduce_min_tokens, 0);
         assert!(c.reset_prompt_defaults());
         assert_eq!(c.prompt_reduce_min_tokens, 1_000);
+    }
+
+    #[test]
+    fn prompt_templates_defaults_read_write_and_reset() {
+        // Acceso di default; assente dal file: acceso.
+        let c = Config::default();
+        assert!(c.prompt_templates);
+        let empty: Config = toml::from_str("").unwrap();
+        assert!(empty.prompt_templates);
+        let missing: Config = toml::from_str("theme = \"Dracula\"\n").unwrap();
+        assert!(missing.prompt_templates);
+        // Scritto a mano e riletto; il roundtrip lo conserva spento.
+        let parsed: Config = toml::from_str("prompt_templates = false\n").unwrap();
+        assert!(!parsed.prompt_templates);
+        let s = toml::to_string_pretty(&parsed).unwrap();
+        assert!(s.contains("prompt_templates = false"), "{s}");
+        assert!(!toml::from_str::<Config>(&s).unwrap().prompt_templates);
+        // Il metodo riporta se è cambiato qualcosa.
+        let mut c = Config::default();
+        assert!(!c.set_prompt_templates(true));
+        assert!(c.set_prompt_templates(false));
+        assert!(!c.set_prompt_templates(false));
+        assert!(!c.prompt_templates);
+        let saved = toml::to_string_pretty(&c).unwrap();
+        assert!(saved.contains("prompt_templates = false"), "{saved}");
+        assert!(!toml::from_str::<Config>(&saved).unwrap().prompt_templates);
+        // Ripristino predefiniti: torna acceso.
+        assert!(c.reset_prompt_defaults());
+        assert!(c.prompt_templates);
+        assert!(!c.reset_prompt_defaults());
     }
 
     #[test]
@@ -1022,7 +1069,7 @@ mod tests {
         assert_eq!(initial.paste_proposal_lines, 20);
         assert_eq!(initial.max_attachments, 10);
         assert_eq!(initial.max_parallel_agents, 4);
-        assert!(initial.cache_timer && initial.paste_proposal && initial.spell_check);
+        assert!(initial.cache_timer && initial.paste_proposal && initial.spell_check && initial.templates);
         assert_eq!((initial.max_cost_prompt, initial.max_cost_session), (None, None));
         assert!(initial.lint_rule_enabled("verbi_vaghi"));
         // Cambiamenti a config e workspace si riflettono subito nella fotografia da cui
@@ -1033,13 +1080,14 @@ mod tests {
         assert!(c.set_prompt_max_attachments(3));
         assert!(c.set_max_parallel_agents(2));
         assert!(c.set_prompt_spell_check(false));
+        assert!(c.set_prompt_templates(false));
         assert!(ws.set_prompt_lint_rule_disabled("verbi_vaghi", true));
         assert!(ws.set_prompt_max_cost_prompt(Some(0.75)));
         assert!(ws.set_prompt_max_cost_session(Some(5.0)));
         assert!(ws.set_prompt_spell_word_ignored("Sccache", true));
         let after = c.prompt_window_settings(&ws);
         assert_eq!(after.new_session_tokens, 40_000);
-        assert!(!after.cache_timer && !after.spell_check);
+        assert!(!after.cache_timer && !after.spell_check && !after.templates);
         assert_eq!(after.paste_proposal_lines, 30);
         assert_eq!(after.max_attachments, 3);
         assert_eq!(after.max_parallel_agents, 2);
@@ -1065,7 +1113,7 @@ mod tests {
         assert!(c.set_prompt_spell_check(false));
         assert!(c.reset_prompt_defaults());
         assert!(!c.reset_prompt_defaults());
-        assert!(c.prompt_spell_check && c.spell_check);
+        assert!(c.prompt_spell_check && c.spell_check && c.prompt_templates);
         assert!(ws.prompt_spell_word_ignored("x"), "config non tocca il workspace");
         assert!(ws.reset_prompt_defaults());
         assert!(!ws.prompt_spell_word_ignored("x"));

@@ -224,7 +224,13 @@
   dentro una frase, nel materiale incollato, con una selezione o in un file di istruzioni aperto.
   Il template `studio` aggiunge al testo la riga «È uno studio: non modificare i file del
   progetto.», normale e modificabile, e mette il cursore sulla richiesta, sopra di lei. Con il
-  «Prima» vuoto si legge in grigio «Scrivi la richiesta, oppure «template» per la lista».
+  «Prima» vuoto e i template accesi si legge in grigio «Scrivi la richiesta, oppure «template» per
+  la lista». I template si spengono dal pannello impostazioni con l'interruttore «Template nel
+  «Prima»» (sezione «Template»; `prompt_templates` in `config.toml`, predefinito acceso), vale
+  subito senza riavvio: da spenti non compare l'elenco di completamento dei template né il testo
+  grigio nel «Prima» vuoto e `Tab` fa quello che faceva prima dei template; i termini della
+  sessione e il completamento SQL restano. Spegnendoli con dei template aperti, questi si chiudono
+  e il testo resta.
 - L'indice momentaneo dei termini vale per la sessione dell'agente di destinazione: sta in memoria
   e, per i termini confermati, viene scritto per l'hook di Claude Code (vedi [agenti.md](agenti.md))
   così vale anche nei prompt scritti direttamente nel pane; i termini probabili non entrano nel
@@ -724,7 +730,8 @@ richieste toccano lo stesso file la proposta di divisione non compare.
   (`prompt_lint_disabled`), limiti di costo per prompt e per sessione (`budget.max_prompt`,
   `budget.max_session`), allegati massimi (`prompt_max_attachments`), agenti paralleli massimi
   della divisione del lavoro (`max_parallel_agents`), controllo ortografico (`prompt_spell_check`,
-  insieme a `spell_check`) e parole ignorate in questo workspace (`spell_ignored`). Nei campi
+  insieme a `spell_check`), template del Prompt Cleaner (`prompt_templates`) e parole ignorate in
+  questo workspace (`spell_ignored`). Nei campi
   numerici e di costo `Invio` conferma (vuoto nei costi = nessun limite); un valore fuori
   intervallo viene riportato ai limiti (minimo 1, allegati fra 1 e 50).
   Ogni modifica si applica subito all'anteprima e si salva nella chiave giusta, in `config.toml` o

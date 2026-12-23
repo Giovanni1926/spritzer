@@ -63,6 +63,8 @@
   - `prompt_spell_check` e `spell_check` (predefiniti attivi): controllo ortografico nel campo
     «Prima» (basta uno dei due spento); `spell_dictionary` elenca le parole aggiunte al
     dizionario personale;
+  - `prompt_templates` (predefinito attivo): template del Prompt Cleaner richiamati per nome nel
+    campo «Prima»; da spenti restano solo i termini della sessione e il completamento SQL;
   - per workspace in `layout.json`: `prompt_lint_disabled` (regole del lint spente: nel pannello
     gli interruttori sono accesi per le regole attive), `budget.max_prompt` e `budget.max_session`
     (limiti di costo nella moneta dell'agente; assenti = nessun limite), `spell_ignored` (parole
