@@ -1,7 +1,7 @@
 //! Workspace: selettore e rettangoli dell'intestazione della colonna di sinistra, nuovo, chiusura,
 //! cambio e rimozione di un workspace, ripristino e salvataggio della sessione.
 
-use super::{App, STATUS_H, TAB_H, WS_BTN_W, WS_LABEL_H, WS_SEL_H, state_color};
+use super::{App, STATUS_H, TAB_H, WS_BTN_W, WS_SEL_H, state_color};
 use crate::boundary::system::persist::{self, Saved, SavedPane};
 use crate::control::workspace::{self, Program, Tab};
 use crate::entity::layout::{Layout, PaneId, Rect};
@@ -21,7 +21,7 @@ impl App {
         let active = self.ws_picker_map.iter().position(|i| *i == self.active).unwrap_or(0);
         let mut p = workspace::WsPicker::new(rows, active);
         let (w, h) = self.client_dip();
-        p.open_at(6.0, TAB_H + WS_LABEL_H + WS_SEL_H + 2.0, (w, h - STATUS_H));
+        p.open_at(6.0, TAB_H + WS_SEL_H + 2.0, (w, h - STATUS_H));
         self.ws_picker = Some(p);
         self.invalidate();
     }
@@ -30,14 +30,20 @@ impl App {
     /// colonna non c'è).
     pub(super) fn ws_selector_rect(&self) -> Rect {
         let w = self.sidebar_w();
-        if w > 0.0 && !self.sidebar.collapsed { Rect::new(0.0, TAB_H + WS_LABEL_H, w, WS_SEL_H) } else { Rect::new(0.0, 0.0, 0.0, 0.0) }
+        if w > 0.0 && !self.sidebar.collapsed { Rect::new(0.0, TAB_H, w, WS_SEL_H) } else { Rect::new(0.0, 0.0, 0.0, 0.0) }
     }
 
-    /// Riga «WORKSPACE» con il pulsante «/» (in cima alla colonna sinistra; in compressa resta
+    /// Riga «WORKSPACE» con il pulsante «/» (in cima alla finestra, accanto alle tab; in compressa resta
     /// la sola striscia col pulsante »).
     pub(super) fn ws_label_rect(&self) -> Rect {
         let w = self.sidebar_w();
-        if w > 0.0 { Rect::new(0.0, TAB_H, w, WS_LABEL_H) } else { Rect::new(0.0, 0.0, 0.0, 0.0) }
+        if w > 0.0 { Rect::new(0.0, 0.0, w, TAB_H) } else { Rect::new(0.0, 0.0, 0.0, 0.0) }
+    }
+
+    /// Larghezza della riga «WORKSPACE» che trascina la finestra: fino a «+» (niente in compressa,
+    /// dove tutta la striscia è il pulsante »).
+    pub(super) fn ws_label_drag_w(&self) -> f32 {
+        if self.sidebar.collapsed { 0.0 } else { (self.ws_label_rect().w - 30.0 - WS_BTN_W).max(0.0) }
     }
 
     /// Riquadro con la lettera del workspace attivo nella striscia compressa (vuoto se la
@@ -45,7 +51,7 @@ impl App {
     pub(super) fn ws_letter_rect(&self) -> Rect {
         let w = self.sidebar_w();
         if w > 0.0 && self.sidebar.collapsed && !self.empty_state() {
-            Rect::new((w - 28.0) / 2.0, TAB_H + WS_LABEL_H + 8.0, 28.0, 28.0)
+            Rect::new((w - 28.0) / 2.0, TAB_H + 8.0, 28.0, 28.0)
         } else {
             Rect::new(0.0, 0.0, 0.0, 0.0)
         }

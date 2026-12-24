@@ -6,7 +6,7 @@
 //!   ingrandita la finestra esce dallo schermo dello spessore del bordo: la cima dell'area client
 //!   scende di altrettanto, così la barra non viene tagliata (su ogni monitor e DPI).
 //! - `WM_NCHITTEST` risponde con le [`TitleZones`] che l'app pubblica dopo ogni disegno
-//!   (`HTTOP`, `HTCAPTION`, `HTSYSMENU`, `HTMINBUTTON`, `HTMAXBUTTON` per i layout di Snap di
+//!   (`HTTOP`, `HTCAPTION`, `HTMINBUTTON`, `HTMAXBUTTON` per i layout di Snap di
 //!   Windows 11, `HTCLOSE`, altrimenti `HTCLIENT`).
 //! - Hover e pressione dei controlli arrivano come `WM_NCMOUSEMOVE`, `WM_NCLBUTTONDOWN` e
 //!   `WM_NCLBUTTONUP`: si tengono qui ([`CaptionState`]) e li disegna l'app; il click si esegue
@@ -103,7 +103,6 @@ fn ht_of(hit: TitleHit) -> u32 {
     match hit {
         TitleHit::Client => HTCLIENT,
         TitleHit::Caption => HTCAPTION,
-        TitleHit::SysMenu => HTSYSMENU,
         TitleHit::Top => HTTOP,
         TitleHit::Button(CaptionBtn::Minimize) => HTMINBUTTON,
         TitleHit::Button(CaptionBtn::Maximize) => HTMAXBUTTON,

@@ -1,10 +1,10 @@
-//! Barra del titolo unica (#103): icona e titolo, tab dei terminali con «» N», «+» e menu,
+//! Barra del titolo unica (#103): riga «Workspace» della colonna di sinistra, tab dei terminali con «» N», «+» e menu,
 //! pulsanti dell'app (`$env`, consumo, esplora file, strumenti, impostazioni) e i controlli
 //! della finestra disegnati dall'app.
 //!
 //! Geometria pura in `src/entity/titlebar.rs`, disegno in `src/boundary/ui/titlebar.rs`. Dopo
 //! ogni disegno l'app pubblica alla finestra le zone del titolo (`Window::set_title_zones`):
-//! gli spazi vuoti trascinano la finestra, l'icona apre il menu di sistema, i controlli li
+//! gli spazi vuoti trascinano la finestra (tasto destro: menu di sistema), i controlli li
 //! gestisce la finestra (hover e click arrivano come messaggi della cornice, non come eventi).
 
 use super::{App, MORE_W, PaneState, TAB_H, pane_drag};
@@ -46,7 +46,6 @@ pub(super) struct TabBar {
 /// Cosa serve per disegnare la barra, preso prima dei prestiti del frame.
 pub(super) struct TitleView {
     fixed: Fixed,
-    title: String,
     bar: TabBar,
     focus: PaneId,
     parked: Vec<PaneId>,
@@ -60,7 +59,6 @@ pub(super) struct TitleView {
     swap_tab: Option<PaneId>,
     hover: Option<TitleBtn>,
     client_w: f32,
-    px_per_dip: f32,
     usage_open: bool,
     explorer_visible: bool,
     env_label: String,
@@ -71,7 +69,7 @@ pub(super) struct TitleView {
 }
 
 impl App {
-    /// Parti fisse della barra (icona, titolo, pulsanti dell'app, controlli).
+    /// Parti fisse della barra (inizio delle tab, pulsanti dell'app, controlli).
     pub(super) fn title_fixed(&self) -> Fixed {
         let label_w = self.renderer.ui_text_width(&self.env_button_label());
         tb::fixed(self.client_dip().0, self.sidebar_w(), label_w)
@@ -200,7 +198,7 @@ impl App {
         let f = self.title_fixed();
         let bar = self.tab_bar();
         let popup = self.menu.is_some() || self.launcher.is_some() || self.ws_picker.is_some() || self.env.open || self.finders_open() || self.shortcuts.is_some();
-        let mut zones = tb::zones(&f, bar.menu.x + bar.menu.w, !popup);
+        let mut zones = tb::zones(&f, self.ws_label_drag_w(), bar.menu.x + bar.menu.w, !popup);
         // Con le impostazioni aperte i controlli della finestra non si vedono e non si premono.
         if self.settings.is_some() {
             zones.minimize = Rect::new(0.0, 0.0, 0.0, 0.0);
@@ -256,7 +254,6 @@ impl App {
             .collect();
         TitleView {
             fixed: self.title_fixed(),
-            title: self.win.title(),
             bar: self.tab_bar(),
             focus: self.tabs[self.active].layout.focus,
             parked: self.tabs[self.active].parked.clone(),
@@ -267,7 +264,6 @@ impl App {
             swap_tab,
             hover: self.title_hover,
             client_w: self.client_dip().0,
-            px_per_dip: self.renderer.dpi / 96.0,
             usage_open,
             explorer_visible: self.explorer.visible,
             env_label: self.env_button_label(),
@@ -279,17 +275,14 @@ impl App {
     }
 }
 
-/// Barra del titolo: fondo `chrome` con il filo `border` sotto, icona e titolo, tab, «» N»,
-/// «+», menu, pulsanti dell'app e separatore. I controlli della finestra li disegna
+/// Barra del titolo: fondo `chrome`, tab, «» N», «+», menu e pulsanti dell'app. I controlli della finestra li disegna
 /// [`draw_caption`], sopra i pannelli.
 pub(super) fn draw_title_bar(d: &mut Draw, t: &Theme, v: &TitleView, panes: &HashMap<PaneId, PaneState>) {
     let o = tones(t);
-    let f = &v.fixed;
     let active = v.caption.active;
-    d.fill(0.0, 0.0, v.client_w, TAB_H, hex(o.chrome));
-    d.fill(0.0, TAB_H - 1.0, v.client_w, 1.0, hex(o.border));
-    ui::app_icon(d, f.icon, v.px_per_dip);
-    ui::title_text(d, t, f.title, &v.title, active);
+    // A sinistra la riga «Workspace» la disegna la colonna.
+    let x = (v.fixed.tabs_x - style::PANE_MARGIN).max(0.0);
+    d.fill(x, 0.0, (v.client_w - x).max(0.0), TAB_H, hex(o.chrome));
 
     for (id, label, r) in &v.bar.tabs {
         let hover = v.tab_hover == Some(*id);
@@ -316,7 +309,6 @@ pub(super) fn draw_title_bar(d: &mut Draw, t: &Theme, v: &TitleView, panes: &Has
     let c = ui::button(d, t, &o, m, hover(TitleBtn::Menu), false, active);
     crate::boundary::ui::widgets::icon(d, crate::entity::style::glyph::CHEVRON_DOWN, m, crate::entity::style::glyph::Size::Header, c);
     draw_app_buttons(d, t, v);
-    ui::separator(d, &o, f.sep);
 }
 
 /// Pulsanti dell'app: «$env» (pallino `warn` se un agente va riavviato per le variabili),

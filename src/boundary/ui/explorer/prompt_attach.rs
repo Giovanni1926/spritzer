@@ -101,7 +101,6 @@ impl AttachView {
         self.scroll = self.scroll.clamp(0.0, (self.content_height() - r.h).max(0.0));
         let o = tones(t);
         d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
-        d.fill(r.x, r.y, r.w, 1.0, hex(o.border));
         d.push_clip(r.x, r.y + 1.0, r.w, (r.h - 1.0).max(0.0));
         let mut y = r.y + 4.0 - self.scroll;
         for (i, row) in self.rows.iter().enumerate() {

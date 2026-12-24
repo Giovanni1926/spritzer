@@ -2110,10 +2110,9 @@ impl Explorer {
         let Some((s, l)) = self.strip_layout(&infos) else { return };
         let hover = self.hover.filter(|&(x, y)| s.contains(x, y) && self.drag == Drag::None);
         d.push_clip(s.x, s.y, s.w, s.h);
-        // Barra delle tab dei documenti: livello `chrome`, filo `border` verso il documento.
+        // Barra delle tab dei documenti: livello `chrome`.
         let o = crate::entity::style::tones(t);
         d.fill(s.x, s.y, s.w, s.h, hex(o.chrome));
-        d.fill(s.x, s.y + s.h - 1.0, s.w, 1.0, hex(o.border));
         let act = self.tabs.active();
         for (i, r) in &l.tabs {
             let info = &infos[*i];
@@ -4570,8 +4569,6 @@ impl Explorer {
                 return;
             }
             let resizing = matches!(self.drag, Drag::Resize { .. }) || self.grip().is_some_and(|g| hover.is_some_and(|(x, y)| g.contains(x, y)));
-            // Editor e pane hanno lo stesso livello `pane`: li separa il filo `border`.
-            d.fill(er.x + er.w - 1.0, er.y, 1.0, er.h, hex(crate::entity::style::tones(t).border));
             if resizing {
                 d.fill(er.x + er.w - 1.0, er.y, 3.0, er.h, hex(t.accent));
             }
@@ -4630,10 +4627,10 @@ impl Explorer {
         self.draw_strip(d, t);
         let er = self.doc_rect().unwrap_or(panel);
         if let Some(v) = &mut self.image {
-            v.draw(d, er, t, focused, hover);
+            v.draw(d, er, t, hover);
         }
         if let Some(v) = &mut self.diff {
-            v.draw(d, er, t, self.zoom, focused, hover);
+            v.draw(d, er, t, self.zoom, hover);
         }
     }
 
@@ -4646,10 +4643,8 @@ impl Explorer {
         self.tree.scroll_by(0, rows);
         let hover = self.hover.filter(|&(x, y)| c.contains(x, y) && self.drag == Drag::None);
         d.push_clip(c.x, c.y, c.w, c.h);
-        // Livello `chrome` della colonna con il filo `border` verso l'area dei pane.
         let o = crate::entity::style::tones(t);
         d.fill(c.x, c.y, c.w, c.h, hex(o.chrome));
-        d.fill(c.x + c.w - 1.0, c.y, 1.0, c.h, hex(o.border));
         let root = self.tree.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.tree.root.display().to_string());
         // Etichetta di sezione Semibold 11 col nome della cartella com'è (niente maiuscolo).
         crate::boundary::ui::structure::section_label(d, t, &format!("{} · {root}", crate::entity::i18n::tr("File")), c.x + 12.0, c.y + es(4.0), c.w - 118.0, es(24.0), crate::boundary::ui::explorer_scale());

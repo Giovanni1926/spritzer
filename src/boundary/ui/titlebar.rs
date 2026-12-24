@@ -1,100 +1,16 @@
-//! Disegno della barra del titolo unica (#103, docs/studi/STUDIO-ESTETICA.md sezione 7): icona
-//! dell'app, tab dei terminali, pulsanti dell'app e controlli della finestra.
+//! Disegno della barra del titolo unica (#103, docs/studi/STUDIO-ESTETICA.md sezione 7): tab
+//! dei terminali, pulsanti dell'app e controlli della finestra.
 //!
 //! La geometria è in `src/entity/titlebar.rs`, le misure in `src/entity/style.rs`; qui c'è solo
 //! il disegno. La composizione della barra (quali tab, quali pulsanti accesi) la fa
 //! `src/control/app/titlebar.rs`.
 
-use crate::boundary::platform::gfx::{Draw, decode_image, hex};
-use crate::entity::geom::{Color, Raster, Rect};
+use crate::boundary::platform::gfx::{Draw, hex};
+use crate::entity::geom::{Color, Rect};
 use crate::entity::style::{self, TabLook, Tones};
 use crate::entity::style::glyph;
 use crate::entity::theme::Theme;
 use crate::entity::titlebar::{self as tb, CaptionBtn, CaptionState, Fixed};
-use std::sync::Arc;
-
-/// Icona dell'app (la stessa dell'eseguibile, 256×256), ridotta una volta per grandezza.
-const APP_PNG: &[u8] = include_bytes!("../../../assets/spritzer-256.png");
-
-/// Icona decodificata a piena grandezza: `None` finché non serve, `Some(None)` se la
-/// decodifica è fallita.
-type FullIcon = Option<Option<Raster>>;
-
-thread_local! {
-    static ICON_FULL: std::cell::RefCell<FullIcon> = const { std::cell::RefCell::new(None) };
-    /// Copie ridotte, per lato in pixel.
-    static ICON_SMALL: std::cell::RefCell<Vec<(u32, Arc<Raster>)>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Icona dell'app nel riquadro `r` (DIP), ridotta con la media dei pixel alla grandezza fisica
-/// del riquadro (`px_per_dip` = DPI / 96): nitida a ogni DPI.
-pub fn app_icon(d: &mut Draw, r: Rect, px_per_dip: f32) {
-    let side = (r.w * px_per_dip).round().max(1.0) as u32;
-    let img = ICON_SMALL.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if let Some((_, img)) = cache.iter().find(|(s, _)| *s == side) {
-            return Some(img.clone());
-        }
-        let small = ICON_FULL.with(|full| {
-            let mut full = full.borrow_mut();
-            // La decodifica (WIC) usa COM in modalità libera: su un thread a parte, così il thread
-            // dell'interfaccia resta a thread singolo per i dialoghi e il trascinamento OLE.
-            let full = full.get_or_insert_with(|| std::thread::spawn(|| decode_image(APP_PNG).ok()).join().ok().flatten());
-            Some(Arc::new(downscale(full.as_ref()?, side, px_per_dip)))
-        })?;
-        cache.push((side, small.clone()));
-        Some(small)
-    });
-    if let Some(img) = img {
-        d.image(&img, r.x, r.y, r.w, r.h, 1.0);
-    }
-}
-
-/// Riduce `src` (quadrata o no) a `side`×`side` pixel con la media dei pixel di ogni cella:
-/// niente aliasing come con l'interpolazione lineare di una riduzione forte.
-pub fn downscale(src: &Raster, side: u32, scale: f32) -> Raster {
-    let side = side.max(1);
-    let mut pixels = vec![0u8; (side * side * 4) as usize];
-    for oy in 0..side {
-        let (y0, y1) = cell(oy, side, src.h);
-        for ox in 0..side {
-            let (x0, x1) = cell(ox, side, src.w);
-            let mut acc = [0u32; 4];
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    let i = ((y * src.w + x) * 4) as usize;
-                    for (k, a) in acc.iter_mut().enumerate() {
-                        *a += src.pixels.get(i + k).copied().unwrap_or(0) as u32;
-                    }
-                }
-            }
-            let n = ((y1 - y0) * (x1 - x0)).max(1);
-            let o = ((oy * side + ox) * 4) as usize;
-            for k in 0..4 {
-                pixels[o + k] = (acc[k] / n) as u8;
-            }
-        }
-    }
-    Raster { w: side, h: side, pixels, scale }
-}
-
-/// Celle sorgenti `[a, b)` della cella `i` di `n` su `len` pixel (almeno una).
-fn cell(i: u32, n: u32, len: u32) -> (u32, u32) {
-    let a = (i as u64 * len as u64 / n as u64) as u32;
-    let b = ((i as u64 + 1) * len as u64 / n as u64) as u32;
-    (a.min(len.saturating_sub(1)), b.max(a + 1).min(len))
-}
-
-/// Titolo della finestra in `muted` (`disabled` con la finestra inattiva) nello spazio `r`,
-/// accorciato con «…».
-pub fn title_text(d: &mut Draw, t: &Theme, r: Rect, text: &str, active: bool) {
-    if r.w < 24.0 || text.is_empty() {
-        return;
-    }
-    let o = style::tones(t);
-    let fit = crate::control::workspace::fit_text(text, r.w, |s: &str| d.r.ui_text_width(s));
-    d.text(&fit, r.x, style::text_top(r.y, r.h), r.w, r.h, hex(if active { t.muted } else { o.disabled }), crate::boundary::platform::gfx::Font::Ui);
-}
 
 /// Una tab dei terminali nella barra: pillola con raggio 6 (`selected` l'attiva con
 /// l'indicatore d'accento, `hover_chrome` sotto il mouse), pallino di stato, glifo del
@@ -166,11 +82,6 @@ pub fn button(d: &mut Draw, t: &Theme, o: &Tones, r: Rect, hover: bool, on: bool
     })
 }
 
-/// Separatore `border` da 1×16 fra pulsanti dell'app e controlli della finestra.
-pub fn separator(d: &mut Draw, o: &Tones, r: Rect) {
-    d.fill(r.x, r.y, r.w, r.h, hex(o.border));
-}
-
 /// I tre controlli della finestra (46×36): riduci, ingrandisci o ripristina, chiudi. Sotto il
 /// mouse `hover_chrome` («Chiudi» `#c42b1c` con glifo bianco), premuto `selected`; con la
 /// finestra inattiva i glifi sono `disabled`.
@@ -198,36 +109,5 @@ pub fn caption_buttons(d: &mut Draw, t: &Theme, o: &Tones, f: &Fixed, s: Caption
             hex(if s.active { t.fg } else { o.disabled })
         };
         d.glyph(g, r.x, r.y, r.w, r.h, style::ICON_S, glyph);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// La media dei pixel: un'immagine 4×4 a quadranti ridotta a 2×2 tiene i quattro colori,
-    /// ridotta a 1×1 ne fa la media; mai celle vuote anche ingrandendo.
-    #[test]
-    fn downscale_averages_cells() {
-        let mut px = Vec::new();
-        for y in 0..4u32 {
-            for x in 0..4u32 {
-                let v = match (x < 2, y < 2) {
-                    (true, true) => 0,
-                    (false, true) => 40,
-                    (true, false) => 80,
-                    (false, false) => 120,
-                };
-                px.extend_from_slice(&[v, v, v, 255]);
-            }
-        }
-        let src = Raster { w: 4, h: 4, pixels: px, scale: 1.0 };
-        let half = downscale(&src, 2, 1.0);
-        assert_eq!((half.w, half.h), (2, 2));
-        assert_eq!([half.pixels[0], half.pixels[4], half.pixels[8], half.pixels[12]], [0, 40, 80, 120]);
-        let one = downscale(&src, 1, 1.0);
-        assert_eq!(&one.pixels, &[60, 60, 60, 255]);
-        let big = downscale(&src, 8, 2.0);
-        assert_eq!((big.w, big.pixels[3], big.scale), (8, 255, 2.0));
     }
 }

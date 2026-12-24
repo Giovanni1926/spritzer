@@ -263,7 +263,6 @@ impl StatsPanel {
         d.push_clip(r.x, r.y, r.w, r.h);
         d.fill(r.x, r.y, r.w, r.h, hex(t.bg));
         d.fill(r.x, r.y, r.w, HEAD_H, hex(o.chrome));
-        d.fill(r.x, r.y + HEAD_H - 1.0, r.w, 1.0, hex(o.border));
         let close = Rect::new(r.x + r.w - PAD - 22.0, r.y + 2.0, 22.0, HEAD_H - 4.0);
         d.push_clip(r.x, r.y, (close.x - r.x - 4.0).max(0.0), HEAD_H);
         d.ui_text_sized(

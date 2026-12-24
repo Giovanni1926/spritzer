@@ -1168,10 +1168,8 @@ pub fn draw_agents(d: &mut Draw, t: &Theme, st: SidebarState, r: Rect, agents: &
     if r.w <= 0.0 || r.h <= 0.0 {
         return;
     }
-    // Livello `chrome` con il filo `border` verso l'area dei pane (src/entity/style.rs).
     let o = crate::entity::style::tones(t);
     d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
-    d.fill(r.x, r.y, 1.0, r.h, hex(o.border));
     d.push_clip(r.x + 1.0, r.y, r.w - 1.0, r.h);
     let shapes: Vec<AgentShape> = agents.iter().map(AgentRow::shape).collect();
     let items = agent_items(st, &shapes);

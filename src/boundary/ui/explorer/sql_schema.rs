@@ -784,7 +784,6 @@ impl SchemaView {
         // Intestazione: etichetta di sezione (Semibold 11, senza maiuscolo) col nome della
         // connessione com'è, ⟳ e ✕ coi controlli condivisi.
         let h = self.header();
-        widgets::rule(d, t, h.x + 1.0, h.y + h.h - 1.0, h.w - 1.0, 1.0);
         let title = match conn {
             Some(c) => format!("{} · {}", tr("DATABASE"), c.name.trim()),
             None => tr("DATABASE").to_string(),

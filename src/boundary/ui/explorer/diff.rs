@@ -186,17 +186,13 @@ impl DiffView {
         self.scroll += -(delta as f32) / 120.0 * 60.0;
     }
 
-    pub fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, zoom: f32, focused: bool, hover: Option<(f32, f32)>) {
+    pub fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, zoom: f32, hover: Option<(f32, f32)>) {
         let (header, body, status) = self.areas(r);
         self.body = body;
         d.push_clip(r.x, r.y, r.w, r.h);
         d.fill(r.x, r.y, r.w, r.h, hex(t.bg));
         // Intestazione: nome del file, conteggi, ✕.
-        d.fill(header.x, header.y, header.w, header.h, hex(t.mantle));
-        d.fill(header.x, header.y + header.h - 1.0, header.w, 1.0, hex(t.surface));
-        if focused {
-            d.fill(header.x, header.y + header.h - 2.0, header.w, 2.0, hex(t.accent));
-        }
+        d.fill(header.x, header.y, header.w, header.h, hex(t.bg));
         let name = self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         d.ui_text(&name, header.x + 14.0, header.y + 9.0, (header.w * 0.5).max(40.0), 18.0, hex(t.fg));
         if !self.loading {
@@ -217,8 +213,7 @@ impl DiffView {
             let lw = d.r.ui_text_width(label);
             d.ui_text(label, body.x + (body.w - lw) / 2.0, body.y + (body.h - 20.0) / 2.0, lw + 4.0, 20.0, hex(t.muted));
             d.pop_clip();
-            d.fill(status.x, status.y, status.w, status.h, hex(t.mantle));
-            d.fill(status.x, status.y, status.w, 1.0, hex(t.surface));
+            d.fill(status.x, status.y, status.w, status.h, hex(t.bg));
             d.ui_text(label, status.x + 12.0, status.y + 3.0, status.w * 0.6, status.h, hex(t.muted));
             d.pop_clip();
             return;
@@ -269,8 +264,7 @@ impl DiffView {
         }
         d.pop_clip();
         // Barra di stato.
-        d.fill(status.x, status.y, status.w, status.h, hex(t.mantle));
-        d.fill(status.x, status.y, status.w, 1.0, hex(t.surface));
+        d.fill(status.x, status.y, status.w, status.h, hex(t.bg));
         let left = format!("diff · {} righe · +{} −{}", self.lines.len(), self.adds, self.dels);
         d.ui_text(&left, status.x + 12.0, status.y + 3.0, status.w * 0.6, status.h, hex(t.muted));
         d.pop_clip();

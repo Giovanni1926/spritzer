@@ -39,22 +39,22 @@ L'ingranaggio ⚙ sulla riga del workspace (visibile al passaggio e sul workspac
 Come in Windows Terminal, in alto c'è una sola barra, che prende il posto della barra del titolo
 di Windows e della vecchia barra delle tab. Da sinistra:
 
-- icona di Spritzer e titolo della finestra (attenuato), nello spazio largo quanto la colonna di
-  sinistra; il titolo resta anche nella barra delle applicazioni e in Alt+Tab;
+- la riga «Workspace» della colonna di sinistra, con «+» e il pulsante che la comprime: la colonna
+  arriva fino in cima. Il titolo della finestra si legge nella barra delle applicazioni e in Alt+Tab;
 - le tab dei terminali del workspace attivo, allineate all'inizio dell'area dei pane: pallino di
   stato, segno del terminale, nome dell'intestazione e «×» (sulla tab attiva e su quella sotto il
   mouse). `Ctrl+B c` nuova, `n`/`p` successiva/precedente, `1-9` vai alla tab, `&` chiude;
 - «» N» con le tab che non ci stanno (la tab attiva resta sempre visibile), poi «+» (nuovo
   terminale) e la freccia del menu (altri programmi, workspace e worktree);
 - a destra i pulsanti `$env`, consumo, esplora file, strumenti e impostazioni (acceso in colore
-  d'accento quando il pannello è aperto), un separatore e i controlli della finestra: riduci,
+  d'accento quando il pannello è aperto) e i controlli della finestra: riduci,
   ingrandisci/ripristina, chiudi (rossa sotto il mouse).
 
-Lo spazio vuoto della barra (anche attorno al titolo e sopra e sotto le tab) sposta la finestra;
-il doppio clic la ingrandisce o la ripristina, il tasto destro apre il menu di sistema, come il
-clic sull'icona. Passando sul pulsante «ingrandisci» Windows 11 mostra i layout di Snap. Bordi,
+Lo spazio vuoto della barra (anche la riga «Workspace» e sopra e sotto le tab) sposta la finestra;
+il doppio clic la ingrandisce o la ripristina, il tasto destro apre il menu di sistema.
+Passando sul pulsante «ingrandisci» Windows 11 mostra i layout di Snap. Bordi,
 angoli e Aero Snap ridimensionano come prima, anche dal bordo in alto; da ingrandita la barra non
-esce dallo schermo. Con la finestra non attiva titolo, pulsanti e controlli sono attenuati. Con un
+esce dallo schermo. Con la finestra non attiva pulsanti e controlli sono attenuati. Con un
 menu o un popup aperto, un clic sullo spazio vuoto chiude il popup invece di spostare la finestra.
 `Alt+Spazio` apre il menu di sistema. Le finestre staccate dei documenti tengono la barra del
 titolo di Windows.

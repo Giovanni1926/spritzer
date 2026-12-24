@@ -104,6 +104,10 @@ I temi restano quelli di oggi, 43 con 11 colori più 16 ANSI. Le quattro superfi
 le fondamenta. I toni intermedi si **calcolano** con `theme::mix`, così nessun tema va ritoccato a
 mano e un tema aggiunto domani ha già tutti i livelli.
 
+> **Dal 2026-12-24** `canvas` e `chrome` valgono `bg` come `pane`: l'utente vuole un'interfaccia
+> omogenea, senza zone più scure e con il minimo di divisori. Sono spariti anche l'icona e il titolo
+> nella barra (sezione 7): al loro posto sale la riga «Workspace». La tabella resta come da studio.
+
 | Tono | Formula (`d` = `Theme::is_dark()`) | Dove |
 |---|---|---|
 | `canvas` | `base` | fondo della finestra fra pane e colonne |
