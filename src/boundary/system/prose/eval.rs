@@ -383,6 +383,37 @@ fn report() {
     }
 }
 
+/// Le proposizioni lette nel corpus, una frase per riga in JSON: serve a confrontarle con un altro
+/// analizzatore, fuori dal progetto.
+#[test]
+#[ignore = "misura: usa dizionari veri"]
+fn clauses_as_json() {
+    let corpus = std::env::var_os("SPRITZER_PROSE_CORPUS").map(|p| std::fs::read_to_string(p).expect("corpus"));
+    let mut bench = Bench { model: None, ..Bench::new() };
+    for case in parse(corpus.as_deref().unwrap_or(DEV)) {
+        let a = bench.settled(&case.text);
+        for (i, s) in a.sentences.iter().enumerate() {
+            let clauses: Vec<_> = a
+                .clauses
+                .iter()
+                .filter(|c| c.sentence == i)
+                .map(|c| {
+                    let names = |t: &[crate::entity::prompt::prose::Term]| t.iter().map(|t| t.text.clone()).collect::<Vec<_>>();
+                    serde_json::json!({
+                        "kind": format!("{:?}", c.kind),
+                        "verb": c.verb.as_ref().map(|v| s.text[v.range.clone()].to_string()),
+                        "lemma": c.verb.as_ref().map(|v| v.lemma.clone()),
+                        "negated": c.negated,
+                        "targets": names(&c.targets),
+                        "around": names(&c.around),
+                    })
+                })
+                .collect();
+            println!("{}", serde_json::json!({"id": case.id, "lang": format!("{:?}", s.lang), "text": s.text, "clauses": clauses}));
+        }
+    }
+}
+
 #[test]
 fn typos_keep_the_pairs_on_their_sentences() {
     let cases = parse(DEV);
