@@ -2288,7 +2288,8 @@ mod tests {
         p.mouse_press((2, 0), (2.0 * 8.0 + 1.0, 2.0), Duration::from_millis(1000), Duration::from_millis(500), 4.0);
         p.mouse_drag((5, 1), (5.0 * 8.0 + 6.0, 16.0), geom, true);
         p.mouse_release((5, 1));
-        assert_eq!(p.selection_text().as_deref(), Some("abcd\r\nklmn"));
+        // Colonne 2..=5: "abcd" sulla prima riga, "mnop" sulla seconda ("klmnopqr").
+        assert_eq!(p.selection_text().as_deref(), Some("abcd\r\nmnop"));
     }
 
     #[test]
