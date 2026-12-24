@@ -509,7 +509,7 @@ mod tests {
     use crate::entity::nli::{Judgement, Scores};
     use crate::entity::prompt::prose::analyze::sample::*;
     use crate::boundary::system::spell::Speller;
-    use crate::boundary::ui::explorer::{NoteSeverity, filled_texts};
+    use crate::boundary::ui::explorer::{NoteSeverity, marked_texts};
     use crate::entity::prompt::instruction_conflicts::InstructionFile;
     use crate::entity::prompt::prose::{Answer, FindingKind, NoJudge};
     use crate::entity::prompt::review::Family;
@@ -788,9 +788,9 @@ mod tests {
         for (text, first, second) in cases {
             let (a, _) = look(text);
             assert_eq!(contrasts(text, &a), pair(first, second), "{text}: {:?}", a.notes);
-            let filled = filled_texts(&a, text);
+            let marked = marked_texts(&a, text);
             for part in [first, second] {
-                assert!(filled.iter().any(|f| f == part), "«{part}» non è evidenziata: {filled:?}");
+                assert!(marked.iter().any(|f| f == part), "«{part}» non è segnata: {marked:?}");
             }
         }
         let (a, _) = look(cases[3].0);
@@ -801,7 +801,7 @@ mod tests {
     fn a_plain_prompt_has_no_notes() {
         let text = "Aggiungi il campo `sconto` alla griglia degli ordini. Non modificare le API pubbliche. Scrivi i test del campo.";
         let (a, _) = look(text);
-        assert!(a.notes.is_empty() && filled_texts(&a, text).is_empty(), "{:?}", a.notes);
+        assert!(a.notes.is_empty() && marked_texts(&a, text).is_empty(), "{:?}", a.notes);
     }
 
     #[test]

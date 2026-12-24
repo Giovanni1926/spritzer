@@ -46,9 +46,7 @@ impl Metrics {
         let px = d.r.dpi / 96.0;
         let cw = adv.max(1.0);
         let lh = ((ch * 1.3) * px).round() / px;
-        let n = editor.buf.lines.len().max(1);
-        let digits = n.to_string().len().max(3);
-        let gutter = digits as f32 * cw + 30.0;
+        let gutter = editor.gutter_width(cw);
         let text_w = (area.w - gutter - BAR).max(cw);
         let cols = ((text_w / cw).floor() as usize).max(1);
         Self { text_w, cols, lh }

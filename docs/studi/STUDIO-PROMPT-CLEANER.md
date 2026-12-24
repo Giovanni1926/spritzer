@@ -152,8 +152,8 @@ Ogni gruppo ha una forma e un colore; il simbolo è lo stesso nel pannello e nel
 | Da decidere | fondo al 17% e riga piena da 2 | `E7BA` Warning | `warn`; `err` per il rischio |
 | Consigli | riga a puntini da 2 | `E82F` Lightbulb | blu del tema (`ansi[4]`) |
 | Consigli di stile (verbi vaghi, requisiti attenuati, enfasi, negazioni, formule a vuoto, richieste sparse) | nessuno (contorno solo con la nota aperta) | nessuno | nessuno |
-| Frasi in contrasto da decidere | fondo al 17% e riga piena da 2, su tutte e due le frasi | `E7BA` Warning, sulle righe di entrambe | `warn` |
-| Frasi in contrasto fra i consigli | fondo al 17% e riga a puntini da 2, su tutte e due le frasi | `E82F` Lightbulb, sulle righe di entrambe | blu del tema (`ansi[4]`) |
+| Frasi in contrasto da decidere | riga piena da 1 su tutte e due le frasi e filo da 1,5 nel margine che le unisce (#240) | `E7BA` Warning, sulle righe di entrambe | `warn` |
+| Frasi in contrasto fra i consigli | riga a puntini da 1 su tutte e due le frasi e filo a puntini nel margine (#240) | `E82F` Lightbulb, sulle righe di entrambe | blu del tema (`ansi[4]`) |
 | Richiesta ripetuta | come i consigli, sulla seconda frase; la prima si contorna col mouse o a nota aperta | `E82F` Lightbulb | blu del tema (`ansi[4]`) |
 | Ortografia | onda da 1 | `E8D2` Font | `err` |
 | Riferimento risolto | puntini tenui da 1 | nessuno | `muted` |
@@ -167,7 +167,11 @@ incollati hanno un fondo appena diverso, una riga verticale e una didascalia con
 
 **Frasi a coppie.** Il mouse su una delle due frasi, o sulla nota, le contorna entrambe; il click su
 una qualunque apre la nota, che le riporta una sotto l'altra. Una parola dentro la frase con una sua
-nota ha la precedenza. «Ignora» toglie il segno da entrambe.
+nota ha la precedenza. «Ignora» toglie il filo e il segno da entrambe.
+
+**Filo a margine** (#240, mockup [prompt-contrasti.html](estetica/prompt-contrasti.html)). Unisce nel
+margine le righe delle frasi in contrasto: al più due corsie a riposo, coppia accesa da 3 con gli altri
+fili al 45%, riquadro della frase fuori vista a nota aperta.
 
 **Contrasti di colore.** Con i colori grezzi del tema i segni restano sotto 3:1 in 9 temi su 53: `warn` in 7
 (minimo 1,87 in Ayu Light), `err` in Darcula e Ayu Light, `ansi[4]` in Cobalt2. Il colore del segno si

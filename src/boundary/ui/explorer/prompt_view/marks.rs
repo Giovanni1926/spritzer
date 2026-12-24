@@ -4,9 +4,10 @@
 //!
 //! I colori vengono da [`crate::entity::style::MarkTone`], già corretti per il contrasto.
 //! Il disegno ha due passate: i fondi ([`underlays`]) li disegna l'editor sotto il testo, i segni
-//! (righe, puntini, onde, contorni) li disegna [`draw_marks`] sopra.
+//! (righe, puntini, onde, contorni) li disegna [`draw_marks`] sopra. Le frasi in contrasto non hanno
+//! fondo: le unisce il filo nel margine ([`super::threads`], #240).
 
-use super::{PromptAnalysis, PromptView, byte_line_col, line_starts};
+use super::{PromptAnalysis, PromptView, byte_line_col, line_starts, threads};
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::boundary::ui::explorer::editor::{Editor, FillStyle, MarginMark, Underlay};
 use crate::control::app::copy_provenance::Origin;
@@ -94,7 +95,7 @@ pub(super) fn note_ranges(analysis: &PromptAnalysis, i: usize) -> impl Iterator<
 
 /// Intervalli col segno `kind`: tutte e due le frasi di un contrasto, altrimenti solo quello della
 /// nota (la prima frase di una ripetizione si contorna soltanto, con il mouse o a nota aperta).
-fn marked_ranges(analysis: &PromptAnalysis, i: usize, kind: MarkKind) -> impl Iterator<Item = Range<usize>> + use<> {
+pub(super) fn marked_ranges(analysis: &PromptAnalysis, i: usize, kind: MarkKind) -> impl Iterator<Item = Range<usize>> + use<> {
     let count = if matches!(kind, MarkKind::Contrast { .. }) { 2 } else { 1 };
     note_ranges(analysis, i).take(count)
 }
@@ -261,7 +262,7 @@ pub(super) fn hover_ranges(view: &PromptView) -> Vec<Range<usize>> {
     note_ranges(&view.analysis, i).filter(|r| r.start < r.end).collect()
 }
 
-/// Fondo di un segno: «Da decidere», contrasti e variabile; gli altri gruppi non ne hanno.
+/// Fondo di un segno: «Da decidere» e variabile; gli altri gruppi non ne hanno.
 fn mark_fill(kind: MarkKind, tone: MarkTone) -> Option<FillStyle> {
     let color = tone.fill(kind)?;
     let (pad_x, inset_y) = if kind == MarkKind::Variable { (1.0, 2.0) } else { (0.0, 1.0) };
@@ -282,27 +283,12 @@ fn push_underlays(out: &mut Vec<Underlay>, text: &str, starts: &[usize], range: 
     }
 }
 
-/// Fondi delle note: i contrasti (`sentences`) oppure tutte le altre.
-fn note_underlays(out: &mut Vec<Underlay>, view: &PromptView, tone: MarkTone, text: &str, starts: &[usize], sentences: bool) {
-    for (i, kind) in note_marks(view) {
-        if matches!(kind, MarkKind::Contrast { .. }) == sentences
-            && let Some(fill) = mark_fill(kind, tone)
-        {
-            for range in marked_ranges(&view.analysis, i, kind) {
-                push_underlays(out, text, starts, &range, fill);
-            }
-        }
-    }
-}
-
 /// Fondi da disegnare sotto il testo del «Prima»: segnaposto da compilare (fuori dal materiale
 /// incollato), parola illuminata dal collegamento con una nota e note con un fondo.
 pub(super) fn underlays(view: &PromptView, t: &Theme, text: &str) -> Vec<Underlay> {
     let starts = line_starts(text);
     let tone = MarkTone::of(t);
     let mut out = Vec::new();
-    // Le frasi in contrasto per prime: i fondi delle parole che contengono restano sopra.
-    note_underlays(&mut out, view, tone, text, &starts, true);
     if text.contains("{{")
         && let Some(fill) = mark_fill(MarkKind::Variable, tone)
     {
@@ -316,18 +302,27 @@ pub(super) fn underlays(view: &PromptView, t: &Theme, text: &str) -> Vec<Underla
         let fill = FillStyle { color: t.accent, alpha: 0.14, pad_x: 1.5, inset_y: 1.0 };
         push_underlays(&mut out, text, &starts, &range, fill);
     }
-    note_underlays(&mut out, view, tone, text, &starts, false);
+    for (i, kind) in note_marks(view) {
+        if let Some(fill) = mark_fill(kind, tone) {
+            for range in marked_ranges(&view.analysis, i, kind) {
+                push_underlays(&mut out, text, &starts, &range, fill);
+            }
+        }
+    }
     out
 }
 
-/// Pezzi di `text` con il fondo delle note di `analysis`, per i test di chi le scrive.
+/// Pezzi di `text` con il segno delle note di `analysis`, per i test di chi le scrive.
 #[cfg(test)]
-pub fn filled_texts(analysis: &PromptAnalysis, text: &str) -> Vec<String> {
+pub fn marked_texts(analysis: &PromptAnalysis, text: &str) -> Vec<String> {
     let mut v = PromptView::new();
     v.sync_text(text);
     v.analysis = analysis.clone();
-    let lines: Vec<&str> = text.split('\n').collect();
-    underlays(&v, &crate::entity::theme::THEMES[0], text).iter().map(|u| lines[u.line][u.start..u.end].to_string()).collect()
+    note_marks(&v)
+        .into_iter()
+        .flat_map(|(i, kind)| marked_ranges(&v.analysis, i, kind))
+        .filter_map(|r| text.get(r).map(str::to_string))
+        .collect()
 }
 
 /// Segni sopra il testo delle note e delle menzioni nel «Prima», con il contorno della nota aperta.
@@ -346,12 +341,7 @@ pub(super) fn draw_marks(view: &mut PromptView, d: &mut Draw, t: &Theme, editor:
         return;
     }
     let tone = MarkTone::of(t);
-    let mut open: Vec<usize> = view.card.open_indices().to_vec();
-    if let Some(i) = view.review_open_index()
-        && !open.contains(&i)
-    {
-        open.push(i);
-    }
+    let open = threads::open_notes(view);
     d.push_clip(area.x + g.gutter, area.y, (area.w - g.gutter).max(0.0), area.h);
     for range in hover_ranges(view) {
         for s in range_spans(editor, &text, &starts, &range) {
@@ -369,12 +359,10 @@ pub(super) fn draw_marks(view: &mut PromptView, d: &mut Draw, t: &Theme, editor:
             let uy = (s.y + s.h - 3.0).max(area.y).min((area.y + area.h - 2.0).max(area.y));
             if let (Some(kind), Some(c)) = (item.kind, color) {
                 match kind {
-                    MarkKind::Decide { .. } | MarkKind::Contrast { decide: true } => {
-                        d.fill(s.x, s.y + s.h - 2.0, s.w, 2.0, hex(c));
-                    }
-                    MarkKind::Advice | MarkKind::Contrast { decide: false } => {
-                        draw_dotted(d, s.x, uy - 1.0, s.w, 2.0, 2.0, 2.0, c);
-                    }
+                    MarkKind::Decide { .. } => d.fill(s.x, s.y + s.h - 2.0, s.w, 2.0, hex(c)),
+                    MarkKind::Contrast { decide: true } => d.fill(s.x, s.y + s.h - 2.0, s.w, 1.0, hex(c)),
+                    MarkKind::Advice => draw_dotted(d, s.x, uy - 1.0, s.w, 2.0, 2.0, 2.0, c),
+                    MarkKind::Contrast { decide: false } => draw_dotted(d, s.x, uy, s.w, 1.0, 2.0, 2.0, c),
                     MarkKind::Spelling => draw_wavy(d, s.x, uy + 0.5, s.w, c),
                     MarkKind::Mention => draw_dotted(d, s.x, uy - 1.0, s.w, 1.0, 1.0, 2.0, c),
                     // La variabile ha solo il fondo.
@@ -391,6 +379,7 @@ pub(super) fn draw_marks(view: &mut PromptView, d: &mut Draw, t: &Theme, editor:
     }
     register_words(view, editor, &text, &starts);
     d.pop_clip();
+    threads::draw(view, d, t, editor, &text, &starts);
 }
 
 /// Registra le zone del mouse di note e menzioni: le parole prima delle frasi che le contengono.
@@ -617,6 +606,9 @@ mod tests {
     fn only_decide_and_variable_have_a_fill_under_the_text() {
         for t in THEMES.iter() {
             let tone = MarkTone::of(t);
+            for decide in [true, false] {
+                assert_eq!(mark_fill(MarkKind::Contrast { decide }, tone), None);
+            }
             for kind in [MarkKind::Decide { risk: false }, MarkKind::Decide { risk: true }, MarkKind::Variable] {
                 let fill = mark_fill(kind, tone).expect("fondo");
                 assert_eq!((Some(fill.color), fill.alpha), (tone.fill(kind), 1.0));
@@ -742,18 +734,15 @@ mod tests {
         let same = format!("{FIRST} {SECOND}");
         let apart = format!("{FIRST}\nRinomina il campo.\n{SECOND}");
         for (text, lines) in [(&same, [0usize, 0]), (&apart, [0, 2])] {
-            for (severity, decide, color, fill, symbol) in [
-                (NoteSeverity::Warning, true, tone.decide, tone.decide_fill, glyph::WARNING),
-                (NoteSeverity::Suggestion, false, tone.advice, tone.advice_fill, glyph::LIGHTBULB),
+            for (severity, decide, color, symbol) in [
+                (NoteSeverity::Warning, true, tone.decide, glyph::WARNING),
+                (NoteSeverity::Suggestion, false, tone.advice, glyph::LIGHTBULB),
             ] {
                 let v = contrast_on(text, severity);
                 assert_eq!(note_marks(&v), vec![(0, MarkKind::Contrast { decide })]);
-                let under: Vec<_> = underlays(&v, t, text).iter().map(|u| (u.line, u.start, u.end, u.fill.color)).collect();
-                let col = |line: usize, part: &str| {
-                    let start = text.split('\n').nth(line).unwrap().find(part).unwrap();
-                    (line, start, start + part.len(), fill)
-                };
-                assert_eq!(under, vec![col(lines[1], SECOND), col(lines[0], FIRST)]);
+                // Niente fondo: le frasi hanno solo la riga, e le unisce il filo nel margine.
+                assert!(underlays(&v, t, text).is_empty());
+                assert_eq!(marked_texts(&v.analysis, text), [SECOND, FIRST]);
                 let mut margin: Vec<usize> = lines.to_vec();
                 margin.dedup();
                 assert_eq!(

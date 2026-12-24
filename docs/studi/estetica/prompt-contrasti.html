@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- Mockup cliccabile: come mostrare due richieste in contrasto nel Prompt Cleaner. Oggi e sei alternative, con gli stessi dati.
+     ?variant=tutte|oggi|A|B|C|D|E|F, ?caso=uno|tre|molti|lontane, ?aperta=0|1, ?tema=mocha|latte|darcula, ?foto=1. Non è codice dell'app. -->
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Mockup · Richieste in contrasto</title>
+<script src="temi.js"></script>
+<script src="stile.js"></script>
+<link rel="stylesheet" href="mockup.css">
+<link rel="stylesheet" href="prompt-cleaner.css">
+<style>
+#app { overflow: auto; background: var(--canvas); }
+.griglia { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 680px), 1fr)); gap: 14px; padding: 14px; }
+.griglia.sola { grid-template-columns: minmax(0, 1100px); justify-content: center; }
+.cella { display: flex; flex-direction: column; height: 372px; min-width: 0; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.sola .cella { height: 560px; }
+.capo { flex: none; padding: 8px 12px; background: var(--chrome); border-bottom: 1px solid var(--border); line-height: 18px; }
+.capo b { font-size: 14px; font-weight: 600; margin-right: 8px; } .capo span { color: var(--muted); }
+.cella .lato { flex: 0 0 292px; min-width: 0; }
+.cella .corpo { padding-top: 8px; }
+.cella .testo { position: relative; }
+.foglio2 { position: relative; }
+.p { --c: var(--warn); } .p.adv { --c: var(--blu); }
+.fr2 { cursor: pointer; border-radius: 3px; }
+.fr2.pieno { background: color-mix(in srgb, var(--c) 17%, transparent); box-shadow: inset 0 -2px 0 var(--c); }
+.fr2.pieno.adv { box-shadow: none; text-decoration: underline dotted var(--c) 2px; text-underline-offset: 4px; }
+.fr2.su, .fr2.hov { outline: 1.5px solid var(--accent); outline-offset: 1px; }
+.parole .fr2.su, .parole .fr2.hov { outline: 0; background: color-mix(in srgb, var(--c) 9%, transparent); }
+.chiave { background: color-mix(in srgb, var(--c) 24%, transparent); box-shadow: inset 0 -2px 0 var(--c); border-radius: 3px 3px 0 0; }
+.adv > .chiave { box-shadow: none; text-decoration: underline dotted var(--c) 2px; text-underline-offset: 4px; }
+.fr2.filo { text-decoration: underline solid color-mix(in srgb, var(--c) 70%, transparent) 1px; text-underline-offset: 4px; }
+.num { display: inline-block; min-width: 15px; height: 15px; margin-left: 4px; padding: 0 3px; border-radius: 8px; font: 600 11px/15px var(--ui); text-align: center; text-decoration: none; background: var(--c); color: var(--canvas); vertical-align: 1px; }
+svg.fili { position: absolute; left: 0; top: 0; width: 34px; height: 100%; pointer-events: none; overflow: visible; }
+.fili path { fill: none; stroke: var(--c); stroke-width: 1.5; } .fili .adv { stroke-dasharray: 2 3; }
+.fili .su, .fili .hov { stroke-width: 3; }
+.fili path:not(.base, .su, .hov) { display: none; }
+.fili .alone { stroke: var(--bg); } .fili .alone.hov { stroke-width: 5; }
+/* con una coppia accesa le altre si attenuano */
+.fili:has(.su, .hov) .base { opacity: .45; }
+.largo .ln .gt { width: 48px; padding-left: 14px; } .largo .lontana button { left: 48px; }
+.fr2.filo.adv { text-decoration: underline dotted var(--c) 2px; }
+.lontana { position: sticky; top: 0; z-index: 2; height: 0; }
+.lontana button { position: absolute; top: -8px; left: 34px; right: 22px; display: flex; gap: 8px; align-items: center; height: 26px; padding: 0 10px; background: var(--raised); border: 1px solid var(--c); border-radius: 4px; font: 12px/18px var(--ui); white-space: nowrap; overflow: hidden; }
+.cita { display: block; width: calc(100% - 56px); margin: 1px 22px 4px 34px; color: var(--muted); font: 12px/18px var(--ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cita:hover { color: var(--fg); } .cita i { color: var(--c); }
+.frase { display: block; width: 100%; background: var(--bg); border: 1px solid var(--border); border-left: 3px solid var(--c); border-radius: 4px; padding: 4px 8px; margin-bottom: 4px; }
+.frase:hover { background: var(--hover-raised); }
+.frase small { display: block; color: var(--muted); font-size: 11px; line-height: 15px; }
+.opz { display: flex; align-items: center; gap: 8px; width: 100%; background: var(--bg); border: 1px solid var(--border-strong); border-radius: 4px; padding: 5px 8px; margin-bottom: 4px; }
+.opz:hover { background: var(--hover-raised); border-color: var(--accent); }
+.opz > span:first-child { flex: 1; min-width: 0; } .opz small { display: block; color: var(--muted); font-size: 11px; line-height: 15px; }
+.opz .u { color: var(--accent); font-weight: 600; flex: none; }
+.cella .card .dentro { padding: 0 10px 10px 12px; } .cella .muovi { margin-top: 8px; }
+.cella .peek { margin-top: 4px; border-color: var(--c); } .cella .peek .dentro { padding: 0; }
+.nota3 { color: var(--muted); padding: 6px 8px; line-height: 18px; }
+:is(button, [tabindex]):focus-visible { outline: 1.5px solid var(--accent); outline-offset: 1px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<nav id="scelta" aria-label="Opzioni del mockup"></nav>
+<script src="prompt-contrasti.js"></script>
+</body>
+</html>

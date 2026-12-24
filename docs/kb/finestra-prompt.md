@@ -58,16 +58,26 @@
   lampadina); i numeri di riga compaiono solo quando la finestra ha un file `.prompt.md` collegato.
   I blocchi incollati hanno un fondo appena diverso, una riga verticale e, quando la provenienza è
   nota, una didascalia che la riporta.
-- Due frasi in contrasto sono segnate tutte e due, anche con «Revisione» chiusa: fondo e riga piena
-  `warn` se il contrasto è da decidere, fondo e puntini blu se è un consiglio, con il simbolo nel
-  margine sulle righe di entrambe. Con una richiesta ripetuta ha il segno la seconda frase; la prima
+- Due frasi in contrasto sono segnate tutte e due, anche con «Revisione» chiusa: sottolineatura
+  sottile piena `warn` se il contrasto è da decidere, a puntini blu se è un consiglio, senza fondo,
+  con il simbolo nel margine sulle righe di entrambe. Nel margine, a sinistra dei simboli, un filo
+  unisce le righe delle due frasi, con un aggancio verso la prima riga di ognuna (pieno o a puntini
+  come la sottolineatura). I contrasti che hanno una frase in comune stanno sullo stesso filo, e ogni
+  tratto prende il colore del più grave che ci passa. A riposo si vedono al più due fili: prima quelli
+  da decidere, poi nell'ordine del testo; gli altri compaiono con il mouse sulla frase o sulla nota,
+  o a nota aperta, al posto del secondo (se mouse e nota aperta ne chiedono due diversi, vince il
+  mouse). La coppia accesa ha il filo più spesso e gli altri si attenuano. Il testo si sposta a
+  destra solo se accanto ai simboli non c'è posto per i fili (numeri di riga con un file collegato,
+  zoom piccolo), e solo finché c'è un contrasto. A nota aperta, se una sola delle due frasi è fuori
+  vista, un riquadro in cima al «Prima» (in fondo, se la frase è più in basso) la cita con il numero
+  di riga, e il click la porta in vista. Con una richiesta ripetuta ha il segno la seconda frase; la prima
   si contorna solo col mouse o a nota aperta. Il mouse su una delle due frasi, o sulla nota, le
   contorna entrambe, e il contorno resta a nota aperta. Il click su una qualunque apre la nota; se la
   frase è in più contrasti, i click passano dall'uno all'altro. Una parola dentro la frase con una sua
   nota (ortografia, file) risponde per prima al mouse e al primo click.
 - La nota di due frasi le riporta una sotto l'altra, nell'ordine del testo, su al più due righe
   ciascuna: il click su una la porta in vista nel «Prima». La scheda sulla parola, quando «Revisione»
-  non è a vista, cita l'altra frase. «Ignora» toglie il segno da entrambe, che tornano testo normale.
+  non è a vista, cita l'altra frase. «Ignora» toglie il filo e il segno da entrambe, che tornano testo normale.
   Come per le altre note, fra una modifica e la nuova analisi i segni restano sulle posizioni di prima.
   La scheda «Revisione» mostra in cima una frase di riepilogo («4 cose da decidere prima di
   inviare» e «Il resto sono consigli: puoi inviare anche così», oppure «Pronto da inviare») e sotto
@@ -486,7 +496,8 @@ scritte nel «Prima», in italiano e in inglese, mentre scrivi, e aggiunge quest
 | Frase fuori tema | una frase che non c'entra con le altre richieste | nessuno |
 | Verbo vago | «ottimizza», «migliora» senza dire quale aspetto; il motivo è più preciso di quello del lint, il resto della nota è lo stesso | «Applica», se c'è una correzione |
 
-- I contrasti sono segnati su tutte e due le frasi (vedi [Prima e Dopo](#prima-e-dopo)) e quelli da
+- I contrasti sono segnati su tutte e due le frasi, unite da un filo nel margine (vedi
+  [Prima e Dopo](#prima-e-dopo)), e quelli da
   decidere contano in «N da decidere». Le correzioni fatte con i pulsanti si annullano con
   `Ctrl+Z` come le altre.
 - I refusi non impediscono di riconoscere una frase: il testo non cambia, ma la nota dice come è
