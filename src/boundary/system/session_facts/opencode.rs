@@ -181,6 +181,142 @@ pub(crate) fn latest_session(_db: &Path, _cwd: &str) -> Option<String> {
     None
 }
 
+/// Divide una riga di comando in parole rispettando le virgolette doppie.
+fn split_cmdline(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let (mut quote, mut has) = (false, false);
+    for c in s.chars() {
+        match c {
+            '"' => {
+                quote = !quote;
+                has = true;
+            }
+            c if c.is_whitespace() && !quote => {
+                if has {
+                    out.push(std::mem::take(&mut cur));
+                    has = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                has = true;
+            }
+        }
+    }
+    if has {
+        out.push(cur);
+    }
+    out
+}
+
+fn exe_name(token: &str) -> String {
+    token.replace('/', "\\").rsplit('\\').next().unwrap_or(token).to_ascii_lowercase()
+}
+
+fn is_opencode_exe(name: &str) -> bool {
+    matches!(name, "opencode" | "opencode.exe" | "opencode.cmd" | "opencode.ps1" | "opencode.bat")
+}
+
+/// Argomenti di opencode se la riga di comando è di opencode o di `cmd.exe /c "opencode ..."`.
+/// Altri programmi del pane (es. una shell che esegue uno script con la stringa `opencode`)
+/// non contano.
+fn opencode_args(cmd: &str) -> Option<Vec<String>> {
+    let tokens = split_cmdline(cmd);
+    let first = tokens.first()?;
+    if is_opencode_exe(&exe_name(first)) {
+        return Some(tokens);
+    }
+    if matches!(exe_name(first).as_str(), "cmd" | "cmd.exe") {
+        let i = tokens.iter().position(|t| t.eq_ignore_ascii_case("/c"))?;
+        let inner = split_cmdline(&tokens[i + 1..].join(" "));
+        if inner.first().is_some_and(|t| is_opencode_exe(&exe_name(t))) {
+            return Some(inner);
+        }
+    }
+    None
+}
+
+fn session_from_args(tokens: &[String]) -> Option<String> {
+    let valid = |s: &str| {
+        let s = s.trim_matches('"');
+        (!s.is_empty() && s.len() <= 100 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).then(|| s.to_string())
+    };
+    for (i, t) in tokens.iter().enumerate() {
+        let val = if let Some(v) = t.strip_prefix("--session=") {
+            Some(v)
+        } else if t == "--session" {
+            tokens.get(i + 1).map(String::as_str)
+        } else {
+            None
+        };
+        if let Some(id) = val.and_then(valid) {
+            return Some(id);
+        }
+    }
+    None
+}
+
+/// Id della sessione passata con `--session` nella riga di comando di un processo del pane.
+#[cfg(all(test, feature = "sqlite"))]
+fn session_from_cmdline(cmd: &str) -> Option<String> {
+    let tokens = opencode_args(cmd)?;
+    session_from_args(&tokens)
+}
+
+/// Id della sessione esplicita (`--session <id>`) fra i processi discendenti del pane.
+/// Con `--fork` opencode crea una sessione nuova con un altro id: si usa il ripiego sulla
+/// sessione più recente della cartella.
+pub(crate) fn session_hint(pid: Option<u32>) -> Option<String> {
+    let root = pid?;
+    let mut hint = None;
+    for p in crate::boundary::platform::os::process_tree(root) {
+        let Some(cmd) = crate::boundary::platform::os::process_command_line(p) else { continue };
+        let Some(args) = opencode_args(&cmd) else { continue };
+        if args.iter().any(|t| t.eq_ignore_ascii_case("--fork")) {
+            return None;
+        }
+        if hint.is_none() {
+            hint = session_from_args(&args);
+        }
+    }
+    hint
+}
+
+#[cfg(feature = "sqlite")]
+fn session_exists(db: &Path, session_id: &str) -> bool {
+    use rusqlite::{Connection, OpenFlags};
+    use std::time::Duration;
+    let Ok(conn) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX) else { return false };
+    let _ = conn.busy_timeout(Duration::from_millis(500));
+    conn.query_row(
+        "SELECT count(*) FROM session_v2 WHERE id = ?1 AND parent_id IS NULL AND time_archived IS NULL",
+        [session_id],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|n| n > 0)
+    .unwrap_or(false)
+}
+
+#[cfg(not(feature = "sqlite"))]
+fn session_exists(_db: &Path, _session_id: &str) -> bool {
+    false
+}
+
+/// Risolve la sessione: la sessione esplicita del processo se esiste nel database, altrimenti
+/// (senza `--session`) la più recente della cartella. Una sessione `--session` non ancora
+/// registrata non ricade su quella di un altro pane.
+pub(crate) fn resolve_for(db: &Path, cwd: &str, hint: Option<String>) -> Option<String> {
+    if let Some(id) = hint {
+        return session_exists(db, &id).then_some(id);
+    }
+    latest_session(db, cwd)
+}
+
+pub(crate) fn resolve_session(db: &Path, cwd: &str, pid: Option<u32>) -> Option<String> {
+    resolve_for(db, cwd, session_hint(pid))
+}
+
 #[cfg(feature = "sqlite")]
 impl OpencodeReader {
     fn poll_db(&mut self, db: &Path, session_id: &str) {
@@ -628,6 +764,41 @@ mod tests {
         // Cambiare sessione azzera i fatti.
         assert!(!r.poll(&db, "nessuna"));
         assert!(r.facts().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_session_hint_from_cmdline() {
+        assert_eq!(session_from_cmdline(r#"cmd.exe /d /s /c "opencode --session ses_abc""#).as_deref(), Some("ses_abc"));
+        assert_eq!(session_from_cmdline(r#""C:\Program Files\opencode.exe" --session=ab_12"#).as_deref(), Some("ab_12"));
+        assert_eq!(session_from_cmdline("opencode --continue"), None);
+        assert_eq!(session_from_cmdline("opencode --session ab-12 --fork"), None, "il fork crea un'altra sessione");
+        assert_eq!(session_from_cmdline(r#"cmd.exe /d /s /c "opencode --session ab-12 --fork""#), None);
+        assert_eq!(session_from_cmdline("notepad C:\\opencode.txt --session ab"), None);
+        assert_eq!(
+            session_from_cmdline(r#"powershell.exe -Command "Select-String -Pattern 'opencode --session x'""#),
+            None,
+            "una shell che cita opencode non conta come sessione"
+        );
+    }
+
+    #[test]
+    fn resolve_prefers_hint_and_falls_back_to_latest() {
+        let (dir, db) = tmp_db("resolve");
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE session_v2(id TEXT PRIMARY KEY, directory TEXT NOT NULL, time_updated INTEGER NOT NULL,
+                parent_id TEXT, time_archived INTEGER);",
+        )
+        .unwrap();
+        conn.execute("INSERT INTO session_v2 VALUES ('old', ?1, 1000, NULL, NULL)", [CWD]).unwrap();
+        conn.execute("INSERT INTO session_v2 VALUES ('new', ?1, 2000, NULL, NULL)", [CWD]).unwrap();
+        conn.execute("INSERT INTO session_v2 VALUES ('other', 'C:/altro', 3000, NULL, NULL)", []).unwrap();
+        conn.execute("INSERT INTO session_v2 VALUES ('arch', ?1, 4000, NULL, 1)", [CWD]).unwrap();
+        drop(conn);
+        assert_eq!(resolve_for(&db, CWD, Some("old".into())).as_deref(), Some("old"));
+        assert_eq!(resolve_for(&db, CWD, Some("missing".into())), None, "una sessione nuova non mostra quella di un altro pane");
+        assert_eq!(resolve_for(&db, CWD, None).as_deref(), Some("new"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

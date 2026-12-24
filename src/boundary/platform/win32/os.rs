@@ -137,6 +137,62 @@ pub fn process_tree(root: u32) -> Vec<u32> {
     out
 }
 
+/// Riga di comando completa di un processo, se leggibile (`NtQueryInformationProcess` con
+/// `ProcessCommandLineInformation`, `ntdll.dll` caricata a runtime). `None` se il processo non
+/// esiste, non è leggibile o la chiamata fallisce.
+pub fn process_command_line(pid: u32) -> Option<String> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::core::{PCSTR, w};
+
+    #[repr(C)]
+    struct UnicodeString {
+        len: u16,
+        max_len: u16,
+        buffer: *mut u16,
+    }
+    type NtQueryInformationProcess = unsafe extern "system" fn(HANDLE, u32, *mut core::ffi::c_void, u32, *mut u32) -> i32;
+    const PROCESS_COMMAND_LINE_INFORMATION: u32 = 60;
+    const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004u32 as i32;
+    const STATUS_BUFFER_TOO_SMALL: i32 = 0xC000_0023u32 as i32;
+
+    // SAFETY: handle e buffer sono aperti/allocati qui e vivono fino alla lettura della stringa;
+    // la funzione ntdll risolve il nome a runtime perché il crate `windows` non la espone.
+    unsafe {
+        let module = GetModuleHandleW(w!("ntdll.dll")).ok()?;
+        let proc = GetProcAddress(module, PCSTR(b"NtQueryInformationProcess\0".as_ptr()))?;
+        let query: NtQueryInformationProcess = std::mem::transmute(proc);
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut size = 0u32;
+        let status = query(handle, PROCESS_COMMAND_LINE_INFORMATION, std::ptr::null_mut(), 0, &mut size);
+        if (status != STATUS_INFO_LENGTH_MISMATCH && status != STATUS_BUFFER_TOO_SMALL) || size == 0 {
+            let _ = CloseHandle(handle);
+            return None;
+        }
+        let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+        let cap = (buf.len() * 8) as u32;
+        let status = query(handle, PROCESS_COMMAND_LINE_INFORMATION, buf.as_mut_ptr().cast(), cap, &mut size);
+        let _ = CloseHandle(handle);
+        if status < 0 || size < std::mem::size_of::<UnicodeString>() as u32 {
+            return None;
+        }
+        let us = &*(buf.as_ptr() as *const UnicodeString);
+        let n = usize::from(us.len) / 2;
+        if us.buffer.is_null() || n == 0 {
+            return Some(String::new());
+        }
+        // `Buffer` punta dentro il buffer restituito: si controlla prima di costruire la slice.
+        let base = buf.as_ptr() as usize;
+        let end = base + buf.len() * 8;
+        let start = us.buffer as usize;
+        if start < base || start + n * 2 > end {
+            return None;
+        }
+        Some(String::from_utf16_lossy(std::slice::from_raw_parts(us.buffer, n)))
+    }
+}
+
 /// True se `path` esiste ed è bloccato da un altro processo: l'apertura in scrittura senza
 /// condivisione fallisce (eseguibile in esecuzione) oppure un `LockFileEx` esclusivo non
 /// bloccante non riesce (lock di byte del file). False se il file manca o è libero.

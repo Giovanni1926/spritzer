@@ -22,7 +22,13 @@ Barra in basso con il consumo dell'agente nel pane selezionato; cambia col pane 
 il pane non esegue un agente. Si mostra o nasconde dalle impostazioni.
 
 - Claude Code e Codex: contesto usato, costi, limiti.
-- opencode: token e costo della sessione.
+- opencode: contesto della sessione attuale rispetto alla finestra del modello, con percentuale e
+  barra quando la finestra è nota (catalogo locale di opencode, configurazione o tabella dei
+  modelli noti), altrimenti solo i token usati senza percentuale; modello `provider/id`, token
+  della sessione senza la cache (input, output e ragionamento), cache a parte e costo registrato
+  dalla sessione. La sessione segue il pane: se opencode è stato avviato con `--session` si usa
+  quella, altrimenti la più recente della cartella. Il riquadro di dettaglio mostra la
+  ripartizione del contesto (istruzioni, tool e primo messaggio stimati, messaggi e libero).
 - GitHub Copilot CLI: contesto usato rispetto alla finestra, modello e token della sessione.
 - La sessione di Claude Code è quella del pane anche con più sessioni nella stessa cartella
   (trovata dal processo del pane, poi da hook e statusLine).
@@ -30,6 +36,8 @@ il pane non esegue un agente. Si mostra o nasconde dalle impostazioni.
 ## Ripartizione del contesto
 
 Come `/context` di Claude Code: system prompt, tool, MCP, memoria, messaggi e spazio libero.
+Per Codex, opencode e GitHub Copilot CLI stimano istruzioni, tool e primo messaggio dalla prima
+chiamata, poi i messaggi e lo spazio libero.
 
 La quota di memoria (CLAUDE.md, CLAUDE.local.md, .claude/CLAUDE.md e MEMORY.md) e il primo
 messaggio sono stimati dai caratteri con rapporti calibrati per tipo di testo (prosa e Markdown
