@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::entity::agent_env::AgentEnv;
 use crate::entity::sandbox::SandboxConfig;
@@ -151,6 +152,11 @@ pub struct Config {
     /// nel browser di sistema), `internal` (tutto nel browser interno), `external` (tutto nel
     /// browser di sistema).
     pub link_routing: String,
+    /// Velocità dell'indicizzazione (#234): `gentle` (predefinita: pochi lettori, piccole pause
+    /// e I/O a priorità bassa, per non bloccare Esplora risorse), `normal` (intermedia), `fast`
+    /// (come prima: tutti i lettori). Un valore sconosciuto ripiega su `gentle`.
+    #[serde(default, deserialize_with = "deserialize_index_speed")]
+    pub index_speed: IndexSpeed,
     /// Piano Claude (id da `usage::CLAUDE_PLANS`, vuoto = Automatico: si usa quello rilevato).
     #[serde(default)]
     pub claude_plan: String,
@@ -188,6 +194,106 @@ pub struct Config {
     /// vanno dopo i valori semplici.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub templates: Vec<Template>,
+}
+
+/// Velocità dell'indicizzazione (`index_speed` in `config.toml`): quanti lettori in parallelo,
+/// pausa fra i file, priorità di I/O e adattamento quando le letture rallentano.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IndexSpeed {
+    /// Come prima: fino a 8 lettori, CPU bassa, nessuna pausa e I/O normale.
+    Fast,
+    /// Intermedia: fino a 4 lettori, pausa minima e I/O bassa.
+    Normal,
+    /// Predefinita: fino a 2 lettori, pause piccole ma più lunghe quando le letture rallentano,
+    /// I/O molto bassa e CPU bassa: lascia reattivi Esplora risorse e la barra di Start.
+    #[default]
+    Gentle,
+}
+
+impl IndexSpeed {
+    /// Ordine delle scelte nelle impostazioni (dalla più gentile alla più veloce).
+    pub const ALL: [IndexSpeed; 3] = [IndexSpeed::Gentle, IndexSpeed::Normal, IndexSpeed::Fast];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            IndexSpeed::Fast => "fast",
+            IndexSpeed::Normal => "normal",
+            IndexSpeed::Gentle => "gentle",
+        }
+    }
+
+    /// Legge il valore di `config.toml` (senza badare a maiuscole e spazi); `None` se sconosciuto.
+    pub fn from_id(s: &str) -> Option<IndexSpeed> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "fast" => Some(IndexSpeed::Fast),
+            "normal" => Some(IndexSpeed::Normal),
+            "gentle" => Some(IndexSpeed::Gentle),
+            _ => None,
+        }
+    }
+
+    /// Lettori paralleli della prima indicizzazione: `fast` come sempre (4-8 secondo i core),
+    /// `normal` al più 4, `gentle` al più 2.
+    pub fn builder_workers(self, cores: usize) -> usize {
+        let cores = cores.max(1);
+        match self {
+            IndexSpeed::Fast => cores.clamp(4, 8),
+            IndexSpeed::Normal => cores.min(4),
+            IndexSpeed::Gentle => cores.min(2),
+        }
+    }
+
+    /// Lettori paralleli delle ricerche su disco: `fast` come sempre (1-8), `normal` al più 4,
+    /// `gentle` al più 2.
+    pub fn search_workers(self, cores: usize) -> usize {
+        let cores = cores.max(1);
+        match self {
+            IndexSpeed::Fast => cores.clamp(1, 8),
+            IndexSpeed::Normal => cores.min(4),
+            IndexSpeed::Gentle => cores.min(2),
+        }
+    }
+
+    /// Pausa base fra un file e l'altro nei lettori della costruzione.
+    pub fn file_pause(self) -> Duration {
+        match self {
+            IndexSpeed::Fast => Duration::ZERO,
+            IndexSpeed::Normal => Duration::from_millis(1),
+            IndexSpeed::Gentle => Duration::from_millis(5),
+        }
+    }
+
+    /// Pausa massima raggiungibile dall'adattamento quando le letture rallentano.
+    pub fn max_file_pause(self) -> Duration {
+        match self {
+            IndexSpeed::Fast => Duration::ZERO,
+            IndexSpeed::Normal => Duration::from_millis(1),
+            IndexSpeed::Gentle => Duration::from_millis(25),
+        }
+    }
+
+    /// Di quanto cresce (o cala) la pausa a ogni lettura rispettivamente lenta o veloce.
+    pub fn pause_step(self) -> Duration {
+        match self {
+            IndexSpeed::Gentle => Duration::from_millis(5),
+            IndexSpeed::Fast | IndexSpeed::Normal => Duration::ZERO,
+        }
+    }
+
+    /// Vero se le letture vanno adattate quando rallentano (solo `gentle`).
+    pub fn adapts(self) -> bool {
+        self.max_file_pause() > self.file_pause()
+    }
+}
+
+/// Un valore sconosciuto di `index_speed` non butta via il resto del file: torna `gentle`.
+fn deserialize_index_speed<'de, D>(deserializer: D) -> Result<IndexSpeed, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = String::deserialize(deserializer)?;
+    Ok(IndexSpeed::from_id(&raw).unwrap_or_default())
 }
 
 /// Scelta di cosa invia `Shift+Invio` nel terminale (opzione `shift_enter`).
@@ -312,6 +418,7 @@ impl Default for Config {
             max_panes: 8,
             max_parallel_agents: DEFAULT_MAX_PARALLEL_AGENTS,
             link_routing: "auto".into(),
+            index_speed: IndexSpeed::Gentle,
             claude_plan: String::new(),
             claude_plan_detected: None,
             codex_plan: String::new(),
@@ -414,6 +521,13 @@ impl Config {
     pub fn set_prompt_reduce_min_tokens(&mut self, tokens: u64) -> bool {
         let changed = self.prompt_reduce_min_tokens != tokens;
         self.prompt_reduce_min_tokens = tokens;
+        changed
+    }
+
+    /// Imposta la velocità dell'indicizzazione (`index_speed`); true se è cambiato qualcosa.
+    pub fn set_index_speed(&mut self, speed: IndexSpeed) -> bool {
+        let changed = self.index_speed != speed;
+        self.index_speed = speed;
         changed
     }
 
@@ -881,6 +995,50 @@ mod tests {
         // Zero o valori assurdi non azzerano la divisione: resta almeno un agente.
         let zero: Config = toml::from_str("max_parallel_agents = 0\n").unwrap();
         assert_eq!(zero.parallel_agent_limit(), 1);
+    }
+
+    #[test]
+    fn index_speed_default_roundtrip_and_profiles() {
+        // Predefinita gentile, anche senza la chiave nel file.
+        assert_eq!(IndexSpeed::default(), IndexSpeed::Gentle);
+        assert_eq!(Config::default().index_speed, IndexSpeed::Gentle);
+        assert_eq!(toml::from_str::<Config>("").unwrap().index_speed, IndexSpeed::Gentle);
+        assert_eq!(IndexSpeed::from_id(" gentle "), Some(IndexSpeed::Gentle));
+        assert_eq!(IndexSpeed::from_id("NORMAL"), Some(IndexSpeed::Normal));
+        assert_eq!(IndexSpeed::from_id("fast"), Some(IndexSpeed::Fast));
+        assert_eq!(IndexSpeed::from_id("turbo"), None);
+        // Scritta a mano: rispettata e conservata; un valore sconosciuto non perde il resto.
+        let fast: Config = toml::from_str("index_speed = \"fast\"\nfont_size = 14.0\n").unwrap();
+        assert_eq!((fast.index_speed, fast.font_size), (IndexSpeed::Fast, 14.0));
+        let s = toml::to_string_pretty(&fast).unwrap();
+        assert!(s.contains("index_speed = \"fast\""), "{s}");
+        assert_eq!(toml::from_str::<Config>(&s).unwrap().index_speed, IndexSpeed::Fast);
+        let unknown: Config = toml::from_str("index_speed = \"turbo\"\nfont_size = 14.0\n").unwrap();
+        assert_eq!(unknown.index_speed, IndexSpeed::Gentle);
+        assert_eq!(unknown.font_size, 14.0);
+        // Il setter dice se è cambiato qualcosa.
+        let mut c = Config::default();
+        assert!(!c.set_index_speed(IndexSpeed::Gentle));
+        assert!(c.set_index_speed(IndexSpeed::Normal));
+        assert!(!c.set_index_speed(IndexSpeed::Normal));
+        // Profili: lettori (fast come prima), pause (gentile più lunga e adattiva), I/O.
+        assert_eq!(IndexSpeed::Gentle.builder_workers(16), 2);
+        assert_eq!(IndexSpeed::Normal.builder_workers(16), 4);
+        assert_eq!(IndexSpeed::Fast.builder_workers(16), 8);
+        assert_eq!(IndexSpeed::Fast.builder_workers(1), 4);
+        assert_eq!(IndexSpeed::Gentle.search_workers(16), 2);
+        assert_eq!(IndexSpeed::Normal.search_workers(16), 4);
+        assert_eq!(IndexSpeed::Fast.search_workers(16), 8);
+        assert_eq!(IndexSpeed::Fast.file_pause(), Duration::ZERO);
+        assert!(IndexSpeed::Normal.file_pause() < IndexSpeed::Gentle.file_pause());
+        assert!(IndexSpeed::Gentle.adapts());
+        assert!(!IndexSpeed::Normal.adapts() && !IndexSpeed::Fast.adapts());
+        assert_eq!(IndexSpeed::Gentle.max_file_pause(), Duration::from_millis(25));
+        assert_eq!(IndexSpeed::Gentle.pause_step(), Duration::from_millis(5));
+        assert_eq!(
+            IndexSpeed::ALL.iter().map(|s| s.id()).collect::<Vec<_>>(),
+            ["gentle", "normal", "fast"]
+        );
     }
 
     #[test]

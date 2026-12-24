@@ -25,7 +25,7 @@ use crate::boundary::system::{integrations, usage};
 use crate::boundary::ui::conn_list::{self, Row};
 use crate::boundary::ui::form::{Button, Field, Id, Item, Kind, Section, Style, Tone};
 use crate::boundary::ui::menu::MenuItem;
-use crate::entity::config::{Config, ShiftEnter};
+use crate::entity::config::{Config, IndexSpeed, ShiftEnter};
 use crate::entity::guide::{self, Topic};
 use crate::entity::integrations::{Agent, Check, Fix, State, What};
 use crate::entity::i18n::{self, fill, tr};
@@ -54,6 +54,7 @@ pub(super) enum Setting {
     MaxPanes,
     Language,
     UpdateCheck,
+    IndexSpeed,
     SbMemory,
     SbCpu,
     SbNetwork,
@@ -74,7 +75,7 @@ pub(super) enum Setting {
 
 use Setting as S;
 
-const ALL: [Setting; 34] = [
+const ALL: [Setting; 35] = [
     S::Theme,
     S::TerminalTheme,
     S::EditorTheme,
@@ -93,6 +94,7 @@ const ALL: [Setting; 34] = [
     S::MaxPanes,
     S::Language,
     S::UpdateCheck,
+    S::IndexSpeed,
     S::SbMemory,
     S::SbCpu,
     S::SbNetwork,
@@ -145,6 +147,7 @@ impl Setting {
             S::MaxPanes => "Terminali affiancati nella pagina",
             S::Language => "Lingua",
             S::UpdateCheck => "Controlla aggiornamenti",
+            S::IndexSpeed => "Velocità dell'indicizzazione",
             S::SbMemory => "Memoria",
             S::SbCpu => "CPU",
             S::SbNetwork => "Rete",
@@ -244,7 +247,13 @@ const GENERAL: [Category; 9] = [
         advanced: &TERMINAL_ADVANCED,
     },
     Category { name: "Link e browser", icon: "\u{E774}", about: "Dove si aprono i link cliccati nei terminali", settings: &[S::LinkRouting], advanced: &[] },
-    Category { name: "Sistema", icon: "\u{E713}", about: "Aggiornamenti e suggerimenti di Spritzer", settings: &[S::UpdateCheck, S::Hints, S::HintsReset], advanced: &[] },
+    Category {
+        name: "Sistema",
+        icon: "\u{E713}",
+        about: "Aggiornamenti, indicizzazione e suggerimenti di Spritzer",
+        settings: &[S::UpdateCheck, S::IndexSpeed, S::Hints, S::HintsReset],
+        advanced: &[],
+    },
 ];
 
 const SANDBOX: [Category; 1] = [Category {
@@ -426,6 +435,7 @@ impl App {
             S::SbMount if self.config.sandbox.mount == MountMode::Folder => tr("la cartella fissa è mount_dir in [sandbox] di config.toml").to_string(),
             S::Scrollback => tr("righe di storico del terminale (scorrimento); vale per i nuovi terminali").to_string(),
             S::ShiftEnter => tr("cosa invia Shift+Invio nel terminale; si applica subito").to_string(),
+            S::IndexSpeed => tr("gentile usa pochi lettori, pause e priorità bassa per non bloccare Esplora risorse e Start; veloce usa più lettori; vale per le prossime indicizzazioni").to_string(),
             S::ShellIntegration => tr("comando, output e codice di uscita dei comandi eseguiti; vale per le nuove shell").to_string(),
             S::ShellCommand => tr("riga di comando della shell; vuoto = pwsh.exe se c'è, altrimenti powershell.exe").to_string(),
             S::ClaudeCommand | S::CodexCommand | S::OpenCodeCommand | S::CopilotCommand => tr("riga di comando dell'agente (con cmd /c)").to_string(),
@@ -508,6 +518,7 @@ impl App {
             S::LinkRouting => c.link_routing.clone(),
             S::MaxPanes => c.max_panes.max(1).to_string(),
             S::Language => i18n::lang().id().to_string(),
+            S::IndexSpeed => c.index_speed.id().to_string(),
             S::SbMemory => c.sandbox.memory().to_string(),
             S::SbCpu => c.sandbox.cpu_count(host_threads()).to_string(),
             S::SbMount => format!("{:?}", c.sandbox.mount),
@@ -544,6 +555,7 @@ impl App {
             S::LinkRouting => tr(routing_label(&c.link_routing)).to_string(),
             S::MaxPanes => fill("{} (gli altri in tab)", &[&c.max_panes.max(1).to_string()]),
             S::Language => i18n::lang().label().to_string(),
+            S::IndexSpeed => tr(index_speed_label(c.index_speed)).to_string(),
             S::SbMemory => format!("{} MB", c.sandbox.memory()),
             S::SbCpu => c.sandbox.cpu_count(host_threads()).to_string(),
             S::SbMount => match c.sandbox.mount {
@@ -584,6 +596,7 @@ impl App {
             S::LinkRouting => ["auto", "internal", "external"].iter().map(|v| (tr(routing_label(v)).to_string(), v.to_string())).collect(),
             S::MaxPanes => (1..=12).map(|n| (n.to_string(), n.to_string())).collect(),
             S::Language => [i18n::Lang::It, i18n::Lang::En].iter().map(|l| (l.label().to_string(), l.id().to_string())).collect(),
+            S::IndexSpeed => IndexSpeed::ALL.iter().map(|s| (tr(index_speed_label(*s)).to_string(), s.id().to_string())).collect(),
             S::SbMemory => MEMORY_CHOICES.iter().map(|m| (format!("{m} MB"), m.to_string())).collect(),
             S::SbCpu => (1..=MAX_CPUS.min(host_threads().max(1))).map(|n| (n.to_string(), n.to_string())).collect(),
             S::SbMount => MountMode::ALL.iter().map(|m| (tr(mount_label(*m)).to_string(), format!("{m:?}"))).collect(),
@@ -647,6 +660,11 @@ impl App {
             S::LinkRouting => self.config.link_routing = v.to_string(),
             S::MaxPanes => self.config.max_panes = v.parse::<usize>().unwrap_or(1).clamp(1, 12),
             S::Language => self.set_language(i18n::Lang::from_id(v)),
+            S::IndexSpeed => {
+                let Some(speed) = IndexSpeed::from_id(v) else { return };
+                self.config.set_index_speed(speed);
+                self.idx.registry.set_speed(speed);
+            }
             S::EditorEncoding => {
                 let Some(e) = Encoding::from_name(v) else { return };
                 self.set_editor_encoding(e);
@@ -755,6 +773,13 @@ impl App {
             S::Language => {
                 let next = if i18n::lang() == i18n::Lang::It { i18n::Lang::En } else { i18n::Lang::It };
                 self.set_language(next);
+            }
+            S::IndexSpeed => {
+                let all = IndexSpeed::ALL;
+                let i = all.iter().position(|s| *s == self.config.index_speed).unwrap_or(0);
+                let next = all[cycle(i, all.len())];
+                self.config.set_index_speed(next);
+                self.idx.registry.set_speed(next);
             }
             S::UpdateCheck => {
                 self.config.update_check = !self.config.update_check;
@@ -1133,6 +1158,15 @@ fn shift_enter_code(e: ShiftEnter) -> &'static str {
     }
 }
 
+/// Etichetta italiana (tradotta al disegno) di una velocità dell'indicizzazione.
+fn index_speed_label(s: IndexSpeed) -> &'static str {
+    match s {
+        IndexSpeed::Gentle => "Gentile",
+        IndexSpeed::Normal => "Normale",
+        IndexSpeed::Fast => "Veloce",
+    }
+}
+
 fn shift_enter_from_code(v: &str) -> ShiftEnter {
     match v {
         "esc-cr" => ShiftEnter::EscCr,
@@ -1166,6 +1200,7 @@ fn short_label(s: Setting) -> &'static str {
         S::EditorEncoding => "Codifica",
         S::Scrollback => "Scrollback",
         S::ShiftEnter => "Shift+Invio",
+        S::IndexSpeed => "Indicizzazione",
         S::ShellIntegration => "Marcature comandi",
         S::ShellCommand => "Comando shell",
         S::ClaudeCommand => "Comando Claude",
@@ -1227,6 +1262,24 @@ mod tests {
         assert!(!S::HintsReset.toggle());
         assert_eq!(S::Hints.label(), "Suggerimenti");
         assert_eq!(S::HintsReset.label(), "Mostra di nuovo i suggerimenti");
+    }
+
+    #[test]
+    fn index_speed_setting_is_in_system_category_and_cycles() {
+        let sys = GENERAL.iter().find(|c| c.name == "Sistema").unwrap();
+        assert!(sys.settings.contains(&S::IndexSpeed));
+        assert!(!S::IndexSpeed.toggle());
+        assert_eq!(S::IndexSpeed.label(), "Velocità dell'indicizzazione");
+        assert_eq!(
+            IndexSpeed::ALL.iter().map(|s| index_speed_label(*s)).collect::<Vec<_>>(),
+            ["Gentile", "Normale", "Veloce"]
+        );
+        // I codici del menu sono quelli letti e scritti in config.toml.
+        assert_eq!(
+            IndexSpeed::ALL.iter().map(|s| s.id()).collect::<Vec<_>>(),
+            ["gentle", "normal", "fast"]
+        );
+        assert_eq!(short_label(S::IndexSpeed), "Indicizzazione");
     }
 
     #[test]
