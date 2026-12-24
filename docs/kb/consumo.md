@@ -31,7 +31,13 @@ il pane non esegue un agente. Si mostra o nasconde dalle impostazioni.
   opencode è stato avviato con `--session` si usa quella, altrimenti la più recente della
   cartella. La finestra del modello viene dal catalogo locale di opencode, dalla configurazione
   o dalla tabella dei modelli noti.
-- GitHub Copilot CLI: contesto, modello, token e richieste premium della sessione.
+- GitHub Copilot CLI: contesto dell'ultima chiamata rispetto alla finestra del modello (128k se
+  la sessione non la indica), modello, token e richieste premium della sessione, senza costo in
+  dollari (quello stimato resta nel pannello consumo). I dati vengono da
+  `%COPILOT_HOME%\session-state\<id>\events.jsonl` (default `%USERPROFILE%\.copilot`), dalla
+  sessione più recente della cartella del pane; se la sessione ha i record per chiamata si
+  contano quelli, altrimenti si usa il riepilogo di fine sessione contando solo le differenze
+  fra un riepilogo e il successivo.
 - L'agente viene riconosciuto anche quando è avviato dentro una shell: oltre a OSC 7501,
   programma di avvio e titolo, si guardano i processi discendenti del pane (`opencode`, `copilot`,
   `claude`, `codex`). Se l'agente è riconosciuto ma la sessione non si trova ancora, la striscia
