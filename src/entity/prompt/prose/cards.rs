@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::OnceLock;
 
+use super::dev_lexicon::presence::{self, Item};
+use super::dev_lexicon::scene::{self, Scene};
 use super::props::Prop;
 use super::{dev_lexicon, Action, Clause, ClauseKind, ConditionKind, Force, Term};
 
@@ -22,11 +24,48 @@ pub struct Fact {
     /// Come citarlo in una nota: `Node 18`, `massimo 3 righe`. Per [`Claim::Not`] e
     /// [`Claim::Nothing`] la cosa esclusa, senza la negazione.
     pub shown: String,
+    pub policy: Policy,
+    /// Nomi dell'asse (`tema`, `lingua`): non dicono di che cosa si parla.
+    pub nouns: &'static [&'static str],
+    /// Quel valore e nessun altro: «solo npm».
+    pub only: bool,
+    /// Parole dentro `range` che non fanno parte del valore: «cancellazione *di un cliente* logica».
+    pub loose: Vec<Range<usize>>,
+    /// Vale anche detto come un fatto: «il merge lo faccio io».
+    pub firm: bool,
+}
+
+/// Quando due valori diversi sullo stesso asse si scontrano.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Policy {
+    /// Soglie numeriche: solo se misurano la stessa cosa.
+    #[default]
+    Measure,
+    /// Regola di tutto il lavoro, senza un oggetto: su che branch si sta.
+    Work,
+    /// Cosa da fare o no: un divieto generale vale per tutto, uno particolare solo per il suo caso.
+    Act,
+    /// Un progetto ne sceglie una sola: npm o yarn.
+    Single,
+    /// Dipende dalla cosa: il titolo in blu, il bordo in rosso.
+    Thing,
+    /// Come [`Policy::Thing`], ma senza sapere di che cosa si parla è solo un sospetto.
+    State,
 }
 
 impl Fact {
     pub fn new(axis: impl Into<String>, claim: Claim, range: Range<usize>, shown: impl Into<String>) -> Self {
-        Fact { axis: axis.into(), claim, range, shown: shown.into() }
+        Fact {
+            axis: axis.into(),
+            claim,
+            range,
+            shown: shown.into(),
+            policy: Policy::Measure,
+            nouns: &[],
+            only: false,
+            loose: Vec::new(),
+            firm: false,
+        }
     }
 }
 
@@ -316,8 +355,67 @@ pub fn canon(lemma: &str) -> &str {
         "postgresql" => "postgres",
         "other" | "others" | "altra" | "altri" | "altre" | "rest_" | "resto" | "rimanente" | "remaining" | "ulteriore"
         | "ulteriori" | "further" | "additional" | "aggiuntivo" | "else" => "altro",
-        other => other,
+        other => synonym(other).unwrap_or(other),
     }
+}
+
+/// Nomi che vogliono dire la stessa cosa, nelle due lingue. La prima parola è quella usata.
+const SYNONYMS: &str = "bottone pulsante button btn buttons bottoni pulsanti | fattura invoice invoices fatture | stato state status stati | \
+     cliente customer customers clienti | pagamento payment payments pagamenti checkout | lista list lists elenco liste elenchi listing | \
+     immagine image images immagini picture foto photo | titolo title titles titoli heading headings | \
+     intestazione header headers testata intestazioni | prodotto product products prodotti articolo | carrello cart basket | ricerca search | \
+     filtro filter filters filtri | modale modal dialog dialogo popup modali | finestra window | tema theme | colore color colour colori colors | \
+     sfondo background | bordo border | riga row rows righe record records | cella cell cells celle | grafico chart charts grafici graph | \
+     tabellone board | utilità utility utils | permesso permission permissions permessi | ruolo role roles ruoli | \
+     sessione session sessions sessioni | notifica notification notifications notifiche | avviso alert alerts warning avvisi | registro registry | \
+     coda queue queues code | evento event events eventi | porta port ports porte | chiamata call calls chiamate | \
+     servizio service services servizi | istanza instance instances istanze | rete network | risorsa resource resources risorse | \
+     regola rule rules regole | prezzo price prices prezzi | sconto discount discounts sconti | importo amount amounts importi | valuta currency | \
+     spedizione shipping shipment | indirizzo address addresses indirizzi | telefono phone cellulare | cognome surname | età age | \
+     registrazione signup sign-up registration iscrizione | accesso access login sign-in signin | profilo profile profiles profili | \
+     documento document documents documenti | allegato attachment attachments allegati | etichetta label labels etichette | \
+     testo text texts testi copy | traduzione translation translations traduzioni | lingua language languages lingue | home homepage | \
+     schermata screen screens schermate view vista | barra bar | laterale sidebar | menu menus | icona icon icons icone | scheda tab tabs schede | \
+     casella checkbox checkboxes | form forms | animazione animation animations animazioni | transizione transition transitions transizioni | \
+     compilazione compilation | rilascio release releases rilasci | versione version versions versioni | \
+     aggiornamento update updates aggiornamenti | salvataggio saving | cancellazione deletion eliminazione rimozione removal | \
+     esportazione export exports | importazione import imports | sincronizzazione sync synchronization | pianificazione scheduling | \
+     processo process processes processi | comando command commands comandi | esempio example examples esempi | \
+     guida guide guides tutorial manuale | capitolo chapter chapters capitoli | paragrafo paragraph paragraphs paragrafi | \
+     sezione section sections sezioni | nota note notes | elemento item items element elements elementi | risultato result results risultati | \
+     ordinamento sorting | gruppo group groups gruppi | squadra team | azienda company | fornitore supplier vendor fornitori | \
+     dipendente employee employees dipendenti | report reports | movimento movements movimenti | conto conti | saldo balance | \
+     tentativo attempt attempts tentativi | attesa waiting | latenza latency | memoria memory | disco disk | \
+     certificato certificate certificates certificati | segreto secret secrets segreti | credenziale credential credentials credenziali | \
+     cifratura encryption | password passwords passphrase | bilanciatore balancer | sottorete subnet subnets sottoreti | \
+     dominio domain domains domini | server servers | contenitore container containers | grappolo cluster clusters | nodo node nodes nodi | \
+     job jobs | procedura procedure procedures | partizione partition partitions partizioni | vincolo constraint constraints vincoli | \
+     relazione relationship relationships relazioni | modello model models modelli | entità entity entities | \
+     dispositivo device devices dispositivi | tastiera keyboard | gesto gesture gestures | tocco touch | mappa map maps mappe | \
+     posizione location position posizioni | sensore sensor sensors sensori | temperatura temperature | metrica metric metrics metriche | \
+     cruscotto dashboard dashboards | traccia trace traces tracce | iscritto subscriber | abbonamento subscription subscriptions abbonamenti | \
+     promemoria reminder reminders | calendario calendar | appuntamento appointment appointments appuntamenti | \
+     prenotazione booking bookings reservation prenotazioni | magazzino warehouse inventory stock | categoria category categories categorie | \
+     corpo body | percorso path paths percorsi | cancello gateway | scheletro skeleton | caricamento loading upload uploads caricamenti | \
+     scaricamento download downloads | piede footer | striscia banner | suggerimento tooltip hint suggerimenti | carattere font fonts caratteri | \
+     margine margin margins margini";
+
+fn synonym(word: &str) -> Option<&'static str> {
+    static MAP: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        let mut map = HashMap::new();
+        for group in SYNONYMS.split('|') {
+            let mut words = group.split_whitespace();
+            if let Some(first) = words.next() {
+                words.for_each(|w| {
+                    map.entry(w).or_insert(first);
+                });
+            }
+        }
+        map
+    })
+    .get(word)
+    .copied()
 }
 
 /// Parole contenitore: come bersaglio non dicono niente.
@@ -353,7 +451,7 @@ pub fn is_environment(lemma: &str) -> bool {
 }
 
 /// Aggettivi che non cambiano di cosa si parla: «nuove dipendenze npm esterne» sono dipendenze.
-fn is_soft(qualifier: &str) -> bool {
+pub fn is_soft(qualifier: &str) -> bool {
     matches!(
         qualifier,
         "nuovo" | "esterno" | "terzo" | "npm" | "runtime" | "attuale" | "esistente" | "current" | "corrente" | "extra" | "tutto"
@@ -403,7 +501,14 @@ pub struct Card {
     pub exclusive: bool,
     pub targets: Vec<Target>,
     pub concepts: Vec<Concept>,
+    /// Soglie scritte in numeri.
     pub facts: Vec<Fact>,
+    /// Le soglie e tutto quello che la proposizione fissa sugli assi del mestiere.
+    pub claims: Vec<Fact>,
+    pub scene: Scene,
+    /// Cose escluse e cose messe o usate, qualunque siano.
+    pub banned: Vec<Item>,
+    pub used: Vec<Item>,
     pub mode: Mode,
     pub env: Option<&'static str>,
     pub places: Vec<String>,
@@ -461,6 +566,13 @@ const THEN: &[&str] = &[
 /// «Non committare ancora»: un divieto che vale adesso, non dopo.
 const FOR_NOW: &[&str] = &["ora", "adesso", "ancora", "per il momento", "subito", "now", "yet", "for the moment", "right away"];
 
+/// Schede di tutte le proposizioni di un testo.
+pub fn cards(props: &[Prop]) -> Vec<Card> {
+    let mut out: Vec<Card> = props.iter().map(card).collect();
+    dev_lexicon::sequence(props, &mut out);
+    out
+}
+
 /// Scheda di una proposizione con i pronomi già risolti.
 pub fn card(prop: &Prop) -> Card {
     let clause = &prop.clause;
@@ -493,8 +605,15 @@ pub fn card(prop: &Prop) -> Card {
         (action, false) => Stance::Wants(action),
     };
     let resolved = words(&prop.resolved);
-    let mut facts = bounds(clause);
-    facts.extend(dev_lexicon::facts(clause));
+    let facts = bounds(clause);
+    let claims: Vec<Fact> = facts.iter().cloned().chain(dev_lexicon::facts(prop, &tokens)).collect();
+    // «Scrivi in Java», «Sul client»: è il valore, non il posto dove vale.
+    let value = |p: &str| claims.iter().any(|f| f.policy != Policy::Measure && (f.shown.to_lowercase().contains(p) || f.nouns.contains(&canon(p))));
+    let places: Vec<String> = clause.scope.places.iter().map(|p| path_key(p)).filter(|p| !value(p)).collect();
+    let limited = |w: &Word| {
+        let at = clause.range.start + w.range.start;
+        clause.conditions.iter().any(|c| c.range.contains(&at) && is_limit(clause, c))
+    };
     let mut card = Card {
         request: clause.kind == ClauseKind::Request || (clause.kind == ClauseKind::Statement && clause.force == Force::Must),
         action,
@@ -505,9 +624,13 @@ pub fn card(prop: &Prop) -> Card {
         concepts: concepts(clause, &targets, &resolved, verb.as_deref()),
         targets,
         facts,
+        claims,
+        scene: scene::scene(prop, &tokens, &limited),
+        banned: Vec::new(),
+        used: Vec::new(),
         mode: Mode::Normal,
         env: clause.scope.env,
-        places: clause.scope.places.iter().map(|p| path_key(p)).collect(),
+        places,
         role: clause.scope.role.as_ref().map(|r| r.to_lowercase()),
         limits: limits(clause),
         otherwise: clause.conditions.iter().any(|c| c.kind == ConditionKind::Otherwise),
@@ -518,6 +641,7 @@ pub fn card(prop: &Prop) -> Card {
         verb,
     };
     card.mode = mode(&card, clause, &tokens);
+    (card.banned, card.used) = (presence::banned(&card, prop.lang), presence::used(&card, prop.lang));
     card
 }
 
@@ -624,7 +748,7 @@ fn limits(clause: &Clause) -> Vec<Limit> {
         .conditions
         .iter()
         .filter(|c| matches!(c.kind, ConditionKind::If | ConditionKind::Before | ConditionKind::After))
-        .filter(|c| find_phrase(&words(&c.text), HEDGES).is_none_or(|(at, _)| at > 0))
+        .filter(|c| find_phrase(&words(&c.text), HEDGES).is_none_or(|(at, _)| at > 0) && is_limit(clause, c))
         .map(|c| {
             let mut lemmas: Vec<String> = c.lemmas.iter().map(|l| canon(&l.to_lowercase()).to_string()).collect();
             lemmas.sort();
@@ -636,7 +760,7 @@ fn limits(clause: &Clause) -> Vec<Limit> {
     out
 }
 
-const STOPWORDS: &[&str] = &[
+pub const STOPWORDS: &[&str] = &[
     "a", "ad", "ai", "agli", "al", "alla", "alle", "allo", "anche", "che", "ci", "con", "da", "dai", "dagli", "dal", "dalla", "dalle",
     "dallo", "d", "dei", "degli", "del", "della", "delle", "dello", "di", "e", "ed", "essere", "fare", "gli", "i", "il", "in", "l", "la",
     "le", "li", "lo", "ma", "mi", "ne", "nei", "negli", "nel", "nella", "nelle", "nello", "o", "od", "per", "più", "pure", "quindi",
@@ -649,6 +773,27 @@ const STOPWORDS: &[&str] = &[
     "can", "may", "feel", "free", "please", "no", "all", "every", "each", "this", "that", "it", "is", "are", "s", "then", "also",
     "so", "you", "your", "avoid", "ensure", "sure", "make", "under", "circumstances", "ever", "mandatory", "via", "me", "gli",
 ];
+
+/// La condizione limita davvero la proposizione: non è un'attesa («dopo 7 giorni») né quello che si
+/// accetta («va bene se il bundle arriva a 1 MB»).
+pub fn is_limit(clause: &Clause, condition: &super::Condition) -> bool {
+    const FINE: &[&str] = &[
+        "va", "bene", "anche", "ok", "okay", "it", "s", "is", "fine", "acceptable", "accettabile", "non", "è", "importa", "problem", "problema", "no", "un", "a", "not",
+        "nessun", "pazienza", "c", "that", "there",
+    ];
+    let head = condition.range.start.saturating_sub(clause.range.start).min(clause.text.len());
+    let before = words(clause.text.get(..head).unwrap_or_default());
+    let accepted = condition.kind == ConditionKind::If && before.len() > 1 && before.iter().all(|w| FINE.contains(&w.text.as_str()));
+    !accepted && !is_delay(&condition.text)
+}
+
+/// «Dopo 7 giorni», «after 30 minutes»: quanto aspettare, non un caso particolare.
+pub fn is_delay(text: &str) -> bool {
+    const UNITS: &[&str] = &["giorno", "giorni", "day", "days", "settimana", "settimane", "week", "weeks", "mese", "mesi", "month", "months", "anno", "anni", "year", "years"];
+    let words = words(text);
+    let at = words.iter().take(3).position(|w| number(&w.text).is_some());
+    at.is_some_and(|at| at > 0 && words.get(at + 1).is_some_and(|u| UNITS.contains(&u.text.as_str()) || unit(&u.text).is_some_and(|(axis, ..)| axis == "tempo")))
+}
 
 /// Parole di contenuto che restano tolti verbo, nomi, pronomi, condizioni e parole di servizio.
 fn leftover(clause: &Clause, tokens: &[Word]) -> Vec<String> {
@@ -781,8 +926,8 @@ pub fn is_text_measure(axis: &str) -> bool {
     matches!(axis, "righe" | "parole" | "caratteri" | "punti" | "frasi" | "paragrafi" | "token")
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Bound {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Bound {
     Max,
     Min,
 }
@@ -934,25 +1079,8 @@ pub fn bounds(clause: &Clause) -> Vec<Fact> {
             continue;
         };
         let value = first * factor;
-        let before = {
-            let mut end = i;
-            while end > 0 && matches!(tokens[end - 1].text.as_str(), "i" | "gli" | "le" | "il" | "la" | "l" | "the" | "a" | "circa" | "about") {
-                end -= 1;
-            }
-            // «fino a 3», «superiore a 3»: la «a» fa parte del confronto.
-            [i, end].iter().find_map(|&end| {
-                COMPARATORS
-                    .iter()
-                    .filter(|(phrase, ..)| ends_with(&tokens[..end], phrase))
-                    .max_by_key(|(phrase, ..)| phrase.split(' ').count())
-                    .map(|(phrase, bound, flips)| (end - phrase.split(' ').count(), *bound, *flips))
-            })
-        };
-        let after = TRAILING.iter().find_map(|(phrase, bound)| {
-            let len = phrase.split(' ').count();
-            let hit = starts_with(&tokens[at + 1..], phrase) && tokens.get(at + 1 + len).is_none_or(|w| number(&w.text).is_none());
-            hit.then_some((*bound, at + len))
-        });
+        let before = bound_before(&tokens, i);
+        let after = bound_after(&tokens, at);
         let exact = i > 0 && text && matches!(tokens[i - 1].text.as_str(), "in" | "esattamente" | "exactly");
         let mut put = |bound: Bound, from: usize, to: usize| match bound {
             Bound::Max => fact(axis, 0.0, value, true, from, to),
@@ -975,11 +1103,37 @@ pub fn bounds(clause: &Clause) -> Vec<Fact> {
     out
 }
 
+/// Confronto che finisce prima del numero in `i`: dove comincia, quale, e se una negazione lo
+/// rovescia.
+pub fn bound_before(tokens: &[Word], i: usize) -> Option<(usize, Bound, bool)> {
+    let mut end = i;
+    while end > 0 && matches!(tokens[end - 1].text.as_str(), "i" | "gli" | "le" | "il" | "la" | "l" | "the" | "a" | "circa" | "about") {
+        end -= 1;
+    }
+    // «fino a 3», «superiore a 3»: la «a» fa parte del confronto.
+    [i, end].iter().find_map(|&end| {
+        COMPARATORS
+            .iter()
+            .filter(|(phrase, ..)| ends_with(&tokens[..end], phrase))
+            .max_by_key(|(phrase, ..)| phrase.split(' ').count())
+            .map(|(phrase, bound, flips)| (end - phrase.split(' ').count(), *bound, *flips))
+    })
+}
+
+/// Confronto subito dopo l'unità in `at`, e dove finisce.
+pub fn bound_after(tokens: &[Word], at: usize) -> Option<(Bound, usize)> {
+    TRAILING.iter().find_map(|(phrase, bound)| {
+        let len = phrase.split(' ').count();
+        let hit = starts_with(tokens.get(at + 1..).unwrap_or(&[]), phrase) && tokens.get(at + 1 + len).is_none_or(|w| number(&w.text).is_none());
+        hit.then_some((*bound, at + len))
+    })
+}
+
 fn is_zero(word: &str) -> bool {
     matches!(word, "zero" | "nessun" | "nessuna" | "nessuno" | "no" | "alcun" | "alcuna")
 }
 
-fn number(word: &str) -> Option<f64> {
+pub fn number(word: &str) -> Option<f64> {
     let spelled = match word {
         "due" | "two" => 2.0,
         "tre" | "three" => 3.0,
