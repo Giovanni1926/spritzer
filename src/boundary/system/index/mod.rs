@@ -36,9 +36,10 @@ mod store;
 
 pub use describe::{DescribeHandle, DescribeRequest};
 
-use crate::boundary::platform::os::set_low_priority;
+use crate::boundary::platform::os::{IoPriority, set_low_priority};
 use crate::boundary::system::fswatch::Changes;
 use crate::control::input::{Wake, Waker};
+use crate::entity::config::IndexSpeed;
 use crate::entity::index::lifecycle::{self, Action, Input, Policy, Turn};
 use crate::entity::index::{
     spx, symbols as index_symbols, FileEntry, FileFacts, FileId, FileList, Hit, IndexState, ListChange,
@@ -347,11 +348,23 @@ impl Notifier {
 // Registro (thread UI)
 // ---------------------------------------------------------------------------------------------
 
+/// Priorità di I/O per i file letti dall'indice: normale in `fast` (come prima), bassa in
+/// `normal`, molto bassa in `gentle` (migliore sforzo: il driver può ignorarla).
+pub(super) fn file_io_priority(speed: IndexSpeed) -> Option<IoPriority> {
+    match speed {
+        IndexSpeed::Fast => None,
+        IndexSpeed::Normal => Some(IoPriority::Low),
+        IndexSpeed::Gentle => Some(IoPriority::VeryLow),
+    }
+}
+
 /// Comandi per il coordinatore (dalla UI e dai lavori).
 enum Cmd {
     Open(Arc<Slot>),
     Close(String),
     Active(Option<String>),
+    /// Cambio della velocità dell'indicizzazione: vale per i lavori successivi.
+    Speed(IndexSpeed),
     Fs(String, Changes),
     /// Fine del caricamento: base del `.spx` (se valido) e scoperta (`None` = saltata: workspace
     /// lasciato da poco, vedi `lifecycle::needs_reconcile`).
@@ -383,28 +396,38 @@ pub struct IndexRegistry {
     paused: Arc<AtomicBool>,
     /// Ordine della coda dei lavori pesanti, pubblicato dal coordinatore.
     queue: Queue,
+    /// Velocità dell'indicizzazione (`index_speed` di `config.toml`).
+    speed: IndexSpeed,
 }
 
 impl IndexRegistry {
-    pub fn new(waker: Waker) -> Self {
-        Self::start(waker, None, Policy::default())
+    /// `speed`: velocità scelta in `config.toml` (`index_speed`); vale per le indicizzazioni e
+    /// le ricerche avviate da qui in poi.
+    pub fn new(waker: Waker, speed: IndexSpeed) -> Self {
+        Self::start(waker, None, Policy::default(), speed)
     }
 
     /// Come [`IndexRegistry::new`] con la cartella degli indici scelta (`None` = nessuna: solo
-    /// scoperta e *dumb mode*). Per i test, che non scrivono in `%LOCALAPPDATA%`.
+    /// scoperta e *dumb mode*) e la velocità indicata. Per i test, che non scrivono in
+    /// `%LOCALAPPDATA%`.
     #[cfg(test)]
     pub fn with_dir(waker: Waker, dir: Option<PathBuf>) -> Self {
-        Self::start(waker, Some(dir), Policy::default())
+        Self::with_dir_speed(waker, dir, IndexSpeed::Fast)
+    }
+
+    #[cfg(test)]
+    pub fn with_dir_speed(waker: Waker, dir: Option<PathBuf>, speed: IndexSpeed) -> Self {
+        Self::start(waker, Some(dir), Policy::default(), speed)
     }
 
     /// Come [`IndexRegistry::with_dir`] con lo scarico dalla RAM dopo `secs` secondi.
     #[cfg(test)]
     fn with_unload_after(waker: Waker, dir: Option<PathBuf>, secs: u64) -> Self {
-        Self::start(waker, Some(dir), Policy::with_unload_after(secs))
+        Self::start(waker, Some(dir), Policy::with_unload_after(secs), IndexSpeed::Fast)
     }
 
     /// `dir`: `None` = cartella predefinita (`store::index_dir`, risolta nel coordinatore).
-    fn start(waker: Waker, dir: Option<Option<PathBuf>>, policy: Policy) -> Self {
+    fn start(waker: Waker, dir: Option<Option<PathBuf>>, policy: Policy, speed: IndexSpeed) -> Self {
         let (tx, rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let paused = Arc::new(AtomicBool::new(false));
@@ -421,7 +444,7 @@ impl IndexRegistry {
                 if let Some(d) = &dir {
                     store::cleanup(d, lifecycle::STALE_DAYS);
                 }
-                Coordinator::new(dir, tx2, notifier, stop2, paused2, queue2, policy).run(rx);
+                Coordinator::new(dir, tx2, notifier, stop2, paused2, queue2, policy, speed).run(rx);
             })
             .is_ok();
         Self {
@@ -435,7 +458,18 @@ impl IndexRegistry {
             stop,
             paused,
             queue,
+            speed,
         }
+    }
+
+    /// Cambia la velocità dell'indicizzazione: le ricerche partono subito col nuovo profilo, le
+    /// indicizzazioni al lavoro successivo.
+    pub fn set_speed(&mut self, speed: IndexSpeed) {
+        if self.speed == speed {
+            return;
+        }
+        self.speed = speed;
+        self.send(Cmd::Speed(speed));
     }
 
     /// Mette in pausa (`true`) o riprende l'indicizzazione di tutte le cartelle. In pausa le
@@ -551,19 +585,19 @@ impl IndexRegistry {
     /// Avvia Cerca nei file (con indice o in scansione diretta).
     pub fn search(&self, req: SearchRequest) -> SearchHandle {
         let slot = self.slot(&req.root).cloned();
-        search::start_text(req, slot, self.waker.clone(), self.pool.as_ref())
+        search::start_text(req, slot, self.waker.clone(), self.pool.as_ref(), self.speed)
     }
 
     /// Avvia la ricerca di definizioni o usage per il `Ctrl+Click`.
     pub fn symbols(&self, req: SymbolRequest) -> SearchHandle {
         let slot = self.slot(&req.root).cloned();
-        search::start_symbols(req, slot, self.waker.clone(), self.pool.as_ref())
+        search::start_symbols(req, slot, self.waker.clone(), self.pool.as_ref(), self.speed)
     }
 
     /// Avvia la ricerca descrittiva dalla descrizione a parole ai file probabili (#147).
     pub fn describe(&self, req: DescribeRequest) -> DescribeHandle {
         let slot = self.slot(&req.root).cloned();
-        describe::start(req, slot, self.waker.clone(), self.pool.as_ref())
+        describe::start(req, slot, self.waker.clone(), self.pool.as_ref(), self.speed)
     }
 
     /// Uscita dall'app: annulla tutto senza aspettare i thread.
@@ -788,6 +822,8 @@ struct Coordinator {
     queue: Queue,
     /// Cartella del workspace attivo (chiave).
     active: Option<String>,
+    /// Velocità dell'indicizzazione per i prossimi lavori (`Cmd::Speed` la aggiorna).
+    speed: IndexSpeed,
 }
 
 fn unix_now() -> u64 {
@@ -795,6 +831,7 @@ fn unix_now() -> u64 {
 }
 
 impl Coordinator {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         dir: Option<PathBuf>,
         tx: Sender<Cmd>,
@@ -803,8 +840,9 @@ impl Coordinator {
         paused: Arc<AtomicBool>,
         queue: Queue,
         policy: Policy,
+        speed: IndexSpeed,
     ) -> Self {
-        Self { dir, tx, notifier, stop, paused, policy, entries: HashMap::new(), started: Instant::now(), queue, active: None }
+        Self { dir, tx, notifier, stop, paused, policy, entries: HashMap::new(), started: Instant::now(), queue, active: None, speed }
     }
 
     fn run(mut self, rx: Receiver<Cmd>) {
@@ -869,6 +907,7 @@ impl Coordinator {
                 self.feed(Input::Open(key));
             }
             Cmd::Close(key) => self.feed(Input::Close(key)),
+            Cmd::Speed(speed) => self.speed = speed,
             Cmd::Active(key) => {
                 // Il workspace lasciato era seguito dal monitor dei file: allineato fin qui.
                 if let Some(old) = self.active.take().filter(|o| key.as_ref() != Some(o))
@@ -1170,6 +1209,7 @@ impl Coordinator {
                 let Some(slot) = self.entries.get(k).map(|e| e.slot.clone()) else { return };
                 let spx = self.spx_of(&slot.root);
                 let (tx, notifier, paused) = (self.tx.clone(), self.notifier.clone(), self.paused.clone());
+                let speed = self.speed;
                 let Some(e) = self.entries.get_mut(k) else { return };
                 e.working = true;
                 // La costruzione usa la scoperta già fatta: ciò che è cambiato dopo si riconcilia.
@@ -1179,11 +1219,11 @@ impl Coordinator {
                         let changed: Vec<(String, Option<FileFacts>)> =
                             e.overlay.facts.iter().map(|(p, f)| (p.clone(), f.clone())).collect();
                         let pending: Vec<String> = e.overlay.pending.iter().cloned().collect();
-                        spawn_job(move || job_compact(slot, spx, base, changed, pending, tx, notifier, &paused));
+                        spawn_job(move || job_compact(slot, spx, base, changed, pending, tx, notifier, &paused, speed));
                     }
                     _ => {
                         let files = e.discovered.take();
-                        spawn_job(move || job_build(slot, spx, files, tx, notifier, &paused));
+                        spawn_job(move || job_build(slot, spx, files, tx, notifier, &paused, speed));
                     }
                 }
             }
@@ -1298,7 +1338,15 @@ fn write_spx(path: &Path, data: &spx::SpxData) -> Result<(), String> {
     store::write_atomic(path, &mut |w| spx::write(data, &mut &mut *w)).map_err(|e| e.to_string())
 }
 
-fn job_build(slot: Arc<Slot>, spx: Option<PathBuf>, files: Option<Arc<FileList>>, tx: Sender<Cmd>, notifier: Arc<Notifier>, paused: &AtomicBool) {
+fn job_build(
+    slot: Arc<Slot>,
+    spx: Option<PathBuf>,
+    files: Option<Arc<FileList>>,
+    tx: Sender<Cmd>,
+    notifier: Arc<Notifier>,
+    paused: &AtomicBool,
+    speed: IndexSpeed,
+) {
     slot.resumed.store(false, Ordering::Relaxed);
     let files = match files {
         Some(f) => f.to_vec(),
@@ -1325,8 +1373,9 @@ fn job_build(slot: Arc<Slot>, spx: Option<PathBuf>, files: Option<Arc<FileList>>
     };
     // Checkpoint della costruzione: se l'app si chiude a metà, alla riapertura si riprende da lì.
     let part = store::part_path(&spx);
-    let built = builder::build_resumable(&slot.root, files, &slot.cancel, paused, &progress, Some(&part), Some(&slot.resumed))
-        .filter(|_| !slot.cancelled());
+    let built =
+        builder::build_resumable(&slot.root, files, &slot.cancel, paused, &progress, Some(&part), Some(&slot.resumed), speed)
+            .filter(|_| !slot.cancelled());
     let Some(data) = built else {
         let _ = tx.send(Cmd::Aborted(slot));
         return;
@@ -1348,6 +1397,7 @@ fn job_compact(
     tx: Sender<Cmd>,
     notifier: Arc<Notifier>,
     paused: &AtomicBool,
+    speed: IndexSpeed,
 ) {
     let found = discover::discover(&slot.root, &slot.cancel, &mut |_| {});
     if slot.cancelled() {
@@ -1366,7 +1416,7 @@ fn job_compact(
     // Base diversa da quella attesa (riscritta nel frattempo) o illeggibile: si ricostruisce.
     let data = match store::open(&spx, &slot.root).and_then(|mut r| r.read_all()) {
         Ok(d) if base.same_as(&d.files) => Some(builder::merge(d, found, changed)),
-        _ => builder::build(&slot.root, found, &slot.cancel, paused, &|_, _| {}),
+        _ => builder::build(&slot.root, found, &slot.cancel, paused, &|_, _| {}, speed),
     };
     let Some(data) = data.filter(|_| !slot.cancelled()) else {
         let _ = tx.send(Cmd::Aborted(slot));
@@ -1483,6 +1533,24 @@ mod tests {
             assert!(t.elapsed() < Duration::from_secs(30), "ricerca senza fine");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn velocita_gentile_costruisce_e_cerca() {
+        let d = corpus("gentle");
+        let idx = temp_dir("gentle-spx");
+        let mut reg = IndexRegistry::with_dir_speed(Waker::default(), Some(idx.clone()), IndexSpeed::Gentle);
+        reg.sync(&[d.as_path()], Some(d.as_path()));
+        let p = wait_settled(&reg, &d);
+        assert_eq!(p.snap.files.len(), 3);
+        assert_eq!(hits(&reg, &d, "foo"), ["docs/note.md", "src/main.rs", "src/main.rs", "src/util.rs"]);
+        // Il cambio di velocità si applica subito alle ricerche e vale per i lavori successivi.
+        reg.set_speed(IndexSpeed::Fast);
+        assert_eq!(reg.speed, IndexSpeed::Fast);
+        assert_eq!(hits(&reg, &d, "foo"), ["docs/note.md", "src/main.rs", "src/main.rs", "src/util.rs"]);
+        reg.shutdown();
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&idx);
     }
 
     #[test]

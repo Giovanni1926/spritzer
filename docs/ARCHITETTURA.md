@@ -267,7 +267,7 @@ Un port (macOS, Linux) aggiunge `boundary/platform/<sistema>/` e lo riesporta in
 | `http` | `send(&Call) -> Reply` (metodo, header, corpo, header di risposta, qualunque stato) e `get` | WinHTTP | ureq, reqwest, NSURLSession, libcurl |
 | `watch` | `watch(dir, callback) -> Option<Watch>`: percorsi creati, eliminati, rinominati nella cartella e nelle sottocartelle, fermato distruggendo `Watch` | `ReadDirectoryChangesW` sovrapposto | notify, inotify, FSEvents |
 | `secrets` | `get`, `set`, `delete` di un segreto per chiave (password delle connessioni SQL) | Gestione credenziali (`CredReadW`/`CredWriteW`/`CredDeleteW`, `CRED_TYPE_GENERIC`) | Keychain (security-framework), Secret Service (libsecret), keyring |
-| `os` | processi senza console, fuso orario, distribuzioni WSL, canale hook → finestra, processi in esecuzione e discendenti (`running_pids`, `process_tree`) | `CREATE_NO_WINDOW`, `GetTimeZoneInformation`, registro, `WM_COPYDATA`, ToolHelp | flag vuoti, `localtime_r`, nessuna distribuzione, socket Unix, `/proc` |
+| `os` | processi senza console, fuso orario, distribuzioni WSL, canale hook → finestra, processi in esecuzione e discendenti (`running_pids`, `process_tree`), priorità CPU bassa (`set_low_priority`) e priorità di I/O di un file aperto (`set_file_io_priority`, per l'indicizzazione gentile) | `CREATE_NO_WINDOW`, `GetTimeZoneInformation`, registro, `WM_COPYDATA`, ToolHelp, `THREAD_PRIORITY_BELOW_NORMAL`, `FileIoPriorityHintInfo` | flag vuoti, `localtime_r`, nessuna distribuzione, socket Unix, `/proc`, `setpriority`/ionice |
 
 Su un sistema senza adattatore la compilazione si ferma con un `compile_error!` che rimanda a
 questo contratto.

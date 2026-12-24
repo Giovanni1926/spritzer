@@ -1,7 +1,10 @@
 //! Prima indicizzazione e compattazione (piano §4 e §4-quater): legge i file a lotti su più
-//! worker a priorità di CPU bassa (I/O normale, vedi `os::set_low_priority`), estrae i `FileFacts` (`entity::index::facts`), costruisce lo
-//! `SpxData` (la scrittura con `store::write_atomic` la fa il chiamante). Interrompibile in ogni
-//! momento; avanzamento con `progress(fatti, totali)`.
+//! worker a priorità di CPU bassa (vedi `os::set_low_priority`), estrae i `FileFacts`
+//! (`entity::index::facts`), costruisce lo `SpxData` (la scrittura con `store::write_atomic` la
+//! fa il chiamante). Il profilo `IndexSpeed` (`index_speed` in `config.toml`) decide quanti
+//! lettori, la pausa fra un file e l'altro (in `gentle` cresce quando le letture rallentano) e
+//! la priorità di I/O dei file aperti. Interrompibile in ogni momento; avanzamento con
+//! `progress(fatti, totali)`.
 //!
 //! Con [`build_resumable`] la prima indicizzazione salva ogni tanto un checkpoint (`.spx.part`,
 //! stesso formato, i file non ancora letti con dimensione [`NOT_READ`]) e alla ripartenza
@@ -10,8 +13,9 @@
 //!
 //! Ondata 2, agente 2b.
 
-use super::store;
-use crate::boundary::platform::os::set_low_priority;
+use super::{file_io_priority, store};
+use crate::boundary::platform::os::{set_file_io_priority, set_low_priority};
+use crate::entity::config::IndexSpeed;
 use crate::entity::index::spx::{self, SpxData};
 use crate::entity::index::{facts, DefLoc, FileEntry, FileFacts, FileId, BUCKET_SHIFT, MAX_FILE_BYTES};
 use std::collections::HashMap;
@@ -89,22 +93,89 @@ impl Acc {
     }
 }
 
-/// Numero di worker: fra 4 e 8 secondo i core. Il lavoro è dominato dall'apertura dei file
-/// (con l'antivirus ~100 ms a file la prima volta, quasi tutto in attesa): misurato su 78 000
-/// file, 8 lettori rendono circa il doppio di 4, oltre non si guadagna (16-32 peggiorano).
-fn workers() -> usize {
+/// Numero di worker secondo il profilo (`IndexSpeed::builder_workers`): fra 4 e 8 in `fast` come
+/// prima, al più 4 in `normal`, al più 2 in `gentle`. Il lavoro è dominato dall'apertura dei
+/// file (con l'antivirus ~100 ms a file la prima volta, quasi tutto in attesa): misurato su
+/// 78 000 file, 8 lettori rendono circa il doppio di 4, oltre non si guadagna (16-32 peggiorano).
+fn workers(speed: IndexSpeed) -> usize {
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
-    cores.clamp(4, 8)
+    speed.builder_workers(cores)
+}
+
+/// Soglie dell'adattamento dei `gentle`: sopra [`SLOW_READ`] la pausa cresce, sotto
+/// [`FAST_READ`] torna verso la base; in mezzo resta com'è.
+const SLOW_READ: Duration = Duration::from_millis(60);
+const FAST_READ: Duration = Duration::from_millis(15);
+
+/// Pausa fra un file e l'altro nei worker: base del profilo e, in `gentle`, adattiva (cresce se
+/// le letture rallentano, torna alla base quando tornano veloci). Così quando il disco è sotto
+/// pressione (antivirus, build, altro I/O) l'indicizzazione allarga i vuoti fra gli accessi e
+/// lascia passare Esplora risorse e la barra di Start.
+struct Pacer {
+    base: Duration,
+    max: Duration,
+    step: Duration,
+    pause: Duration,
+}
+
+impl Pacer {
+    fn of(speed: IndexSpeed) -> Self {
+        let base = speed.file_pause();
+        Pacer { base, max: speed.max_file_pause(), step: speed.pause_step(), pause: base }
+    }
+
+    fn pause(&self) -> Duration {
+        self.pause
+    }
+
+    /// Aggiorna la pausa secondo la durata dell'ultima lettura (solo per i profili adattivi).
+    fn observe(&mut self, read: Duration) {
+        if self.max <= self.base {
+            return;
+        }
+        if read >= SLOW_READ {
+            self.pause = (self.pause + self.step).min(self.max);
+        } else if read <= FAST_READ {
+            self.pause = self.pause.saturating_sub(self.step).max(self.base);
+        }
+    }
+
+    /// Dorme la pausa corrente a pezzi, per rispondere subito a pausa e annullamento. `false` se
+    /// annullato; la pausa vera (quando `paused` è vero) la fa il giro del worker prima del file.
+    fn wait(&self, paused: &AtomicBool, cancel: &AtomicBool) -> bool {
+        let pause = self.pause();
+        if pause.is_zero() {
+            return !cancel.load(Ordering::Relaxed);
+        }
+        let deadline = Instant::now() + pause;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return false;
+            }
+            if paused.load(Ordering::Relaxed) {
+                return true;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return true;
+            }
+            std::thread::sleep((deadline - now).min(PAUSE_POLL));
+        }
+    }
 }
 
 /// Legge un file e ne estrae i fatti; `None` se troppo grande, binario o non leggibile. I file
-/// binari per estensione non si aprono nemmeno.
-fn read_facts(path: &Path, entry: &FileEntry, buf: &mut Vec<u8>) -> Option<FileFacts> {
+/// binari per estensione non si aprono nemmeno. La priorità di I/O del file aperto dipende dal
+/// profilo (`IndexSpeed`), prima della lettura del contenuto.
+fn read_facts(path: &Path, entry: &FileEntry, buf: &mut Vec<u8>, speed: IndexSpeed) -> Option<FileFacts> {
     if entry.size > MAX_FILE_BYTES || facts::binary_ext(&entry.path) {
         return None;
     }
     buf.clear();
     let file = std::fs::File::open(path).ok()?;
+    if let Some(prio) = file_io_priority(speed) {
+        let _ = set_file_io_priority(&file, prio);
+    }
     file.take(MAX_FILE_BYTES + 1).read_to_end(buf).ok()?;
     if buf.len() as u64 > MAX_FILE_BYTES || facts::is_binary(buf) {
         return None;
@@ -113,11 +184,18 @@ fn read_facts(path: &Path, entry: &FileEntry, buf: &mut Vec<u8>) -> Option<FileF
     Some(facts::extract(entry.lang, &text))
 }
 
-/// Costruisce l'indice completo dei `files` (ordinati, da `discover`). `None` se annullato.
-/// Finché `paused` è vero i worker aspettano fra un file e l'altro (senza leggere né consumare
-/// CPU); l'annullamento vale anche in pausa.
-pub fn build(root: &Path, files: Vec<FileEntry>, cancel: &AtomicBool, paused: &AtomicBool, progress: &dyn Fn(u32, u32)) -> Option<SpxData> {
-    build_resumable(root, files, cancel, paused, progress, None, None)
+/// Costruisce l'indice completo dei `files` (ordinati, da `discover`) alla velocità `speed`.
+/// `None` se annullato. Finché `paused` è vero i worker aspettano fra un file e l'altro (senza
+/// leggere né consumare CPU); l'annullamento vale anche in pausa.
+pub fn build(
+    root: &Path,
+    files: Vec<FileEntry>,
+    cancel: &AtomicBool,
+    paused: &AtomicBool,
+    progress: &dyn Fn(u32, u32),
+    speed: IndexSpeed,
+) -> Option<SpxData> {
+    build_resumable(root, files, cancel, paused, progress, None, None, speed)
 }
 
 /// Come [`build`], con un checkpoint in `part`: se c'è (di una costruzione interrotta) i file
@@ -125,6 +203,7 @@ pub fn build(root: &Path, files: Vec<FileEntry>, cancel: &AtomicBool, paused: &A
 /// riscrive ogni [`CHECKPOINT_GAP`] o più, quando si entra in pausa e all'annullamento. Il
 /// chiamante lo cancella dopo aver scritto l'indice finito. `resumed` diventa vero se la
 /// costruzione riparte da un checkpoint (lo mostra la coda delle indicizzazioni).
+#[allow(clippy::too_many_arguments)]
 pub fn build_resumable(
     root: &Path,
     files: Vec<FileEntry>,
@@ -133,6 +212,7 @@ pub fn build_resumable(
     progress: &dyn Fn(u32, u32),
     part: Option<&Path>,
     resumed: Option<&AtomicBool>,
+    speed: IndexSpeed,
 ) -> Option<SpxData> {
     let total = files.len();
     let key = store::root_key(root);
@@ -155,11 +235,12 @@ pub fn build_resumable(
         let next = &next;
         let (tx, rx) = mpsc::sync_channel::<(usize, Option<FileFacts>)>(256);
         std::thread::scope(|s| {
-            for _ in 0..workers() {
+            for _ in 0..workers(speed) {
                 let tx = tx.clone();
                 s.spawn(move || {
                     set_low_priority(true);
                     let mut buf: Vec<u8> = Vec::new();
+                    let mut pacer = Pacer::of(speed);
                     loop {
                         let start = next.fetch_add(BATCH, Ordering::Relaxed);
                         if start >= todo.len() {
@@ -174,8 +255,14 @@ pub fn build_resumable(
                                 return;
                             }
                             let entry = &files[i];
-                            let f = read_facts(&root.join(&entry.path), entry, &mut buf);
+                            let t = Instant::now();
+                            let f = read_facts(&root.join(&entry.path), entry, &mut buf, speed);
+                            let read = t.elapsed();
                             if tx.send((i, f)).is_err() {
+                                return;
+                            }
+                            pacer.observe(read);
+                            if !pacer.wait(paused, cancel) {
                                 return;
                             }
                         }
@@ -476,14 +563,14 @@ mod tests {
                 assert_eq!(*done.lock().unwrap(), 0);
                 paused.store(false, Ordering::Relaxed);
             });
-            build(&dir, files, &cancel, &paused, &|d, _| *done.lock().unwrap() = d)
+            build(&dir, files, &cancel, &paused, &|d, _| *done.lock().unwrap() = d, IndexSpeed::Fast)
         });
         assert!(t.elapsed() >= Duration::from_millis(400));
         assert!(data.unwrap().defs.iter().any(|(n, _)| n == "Alpha"));
         // Annullare vale anche in pausa.
         let paused = AtomicBool::new(true);
         let cancel = AtomicBool::new(true);
-        assert!(build(&dir, setup(&dir), &cancel, &paused, &|_, _| {}).is_none());
+        assert!(build(&dir, setup(&dir), &cancel, &paused, &|_, _| {}, IndexSpeed::Fast).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -506,7 +593,17 @@ mod tests {
         let seen = std::sync::Mutex::new(Vec::new());
         let (cancel, paused) = (AtomicBool::new(false), AtomicBool::new(false));
         let flag = AtomicBool::new(false);
-        let data = build_resumable(&dir, files.clone(), &cancel, &paused, &|d, t| seen.lock().unwrap().push((d, t)), Some(&part), Some(&flag)).unwrap();
+        let data = build_resumable(
+            &dir,
+            files.clone(),
+            &cancel,
+            &paused,
+            &|d, t| seen.lock().unwrap().push((d, t)),
+            Some(&part),
+            Some(&flag),
+            IndexSpeed::Fast,
+        )
+        .unwrap();
         assert!(flag.load(Ordering::Relaxed), "ripresa dal checkpoint segnalata");
         sorted_ok(&data);
         assert_eq!(data.files, files);
@@ -517,7 +614,7 @@ mod tests {
         assert_eq!(seen.lock().unwrap().first(), Some(&(1, 6)));
         // Annullando, il checkpoint resta con quello che c'era.
         let cancel = AtomicBool::new(true);
-        assert!(build_resumable(&dir, files.clone(), &cancel, &paused, &|_, _| {}, Some(&part), None).is_none());
+        assert!(build_resumable(&dir, files.clone(), &cancel, &paused, &|_, _| {}, Some(&part), None, IndexSpeed::Fast).is_none());
         assert!(resume(&part, &dir, &files).is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -545,7 +642,7 @@ mod tests {
         let mut files = files;
         files[4].size = MAX_FILE_BYTES + 1;
         let cancel = AtomicBool::new(false);
-        let data = build(&dir, files, &cancel, &AtomicBool::new(false), &|_, _| {}).unwrap();
+        let data = build(&dir, files, &cancel, &AtomicBool::new(false), &|_, _| {}, IndexSpeed::Fast).unwrap();
         sorted_ok(&data);
         assert_eq!(data.files.len(), 6);
         assert_eq!(data.root, store::root_key(&dir));
@@ -570,7 +667,7 @@ mod tests {
         let dir = tmpdir("cancel");
         let files = setup(&dir);
         let cancel = AtomicBool::new(true);
-        assert!(build(&dir, files, &cancel, &AtomicBool::new(false), &|_, _| {}).is_none());
+        assert!(build(&dir, files, &cancel, &AtomicBool::new(false), &|_, _| {}, IndexSpeed::Fast).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -585,10 +682,96 @@ mod tests {
         }
         let last = std::sync::Mutex::new((0, 0));
         let cancel = AtomicBool::new(false);
-        let data = build(&dir, files, &cancel, &AtomicBool::new(false), &|d, t| *last.lock().unwrap() = (d, t)).unwrap();
+        let data = build(&dir, files, &cancel, &AtomicBool::new(false), &|d, t| *last.lock().unwrap() = (d, t), IndexSpeed::Fast).unwrap();
         sorted_ok(&data);
         assert_eq!(*last.lock().unwrap(), (100, 100));
         assert_eq!(data.defs.len(), 100);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pacer_adatta_la_pausa_solo_in_gentile() {
+        let mut p = Pacer::of(IndexSpeed::Gentle);
+        assert_eq!(p.pause(), Duration::from_millis(5));
+        // Letture lente: la pausa cresce a passi fino al massimo.
+        for expected in [10, 15, 20, 25] {
+            p.observe(Duration::from_millis(100));
+            assert_eq!(p.pause(), Duration::from_millis(expected));
+        }
+        p.observe(Duration::from_millis(200));
+        assert_eq!(p.pause(), Duration::from_millis(25));
+        // Letture veloci: torna alla base, mai sotto.
+        for expected in [20, 15, 10, 5, 5] {
+            p.observe(Duration::from_millis(1));
+            assert_eq!(p.pause(), Duration::from_millis(expected));
+        }
+        // In mezzo (fra veloce e lento) resta com'è.
+        p.observe(Duration::from_millis(100));
+        p.observe(Duration::from_millis(30));
+        assert_eq!(p.pause(), Duration::from_millis(10));
+        // Annullamento e pausa rispondono senza aspettare la fine del ritmo.
+        let paused = AtomicBool::new(false);
+        let cancel = AtomicBool::new(false);
+        assert!(p.wait(&paused, &cancel));
+        paused.store(true, Ordering::Relaxed);
+        let t = Instant::now();
+        assert!(p.wait(&paused, &cancel));
+        assert!(t.elapsed() < Duration::from_millis(100));
+        cancel.store(true, Ordering::Relaxed);
+        assert!(!p.wait(&paused, &cancel));
+        // `normal` e `fast` non si adattano (`fast` non ha pausa).
+        let mut n = Pacer::of(IndexSpeed::Normal);
+        for _ in 0..5 {
+            n.observe(Duration::from_millis(100));
+            n.observe(Duration::from_millis(1));
+        }
+        assert_eq!(n.pause(), Duration::from_millis(1));
+        let mut f = Pacer::of(IndexSpeed::Fast);
+        f.observe(Duration::from_millis(100));
+        assert_eq!(f.pause(), Duration::ZERO);
+    }
+
+    #[test]
+    fn build_gentle_e_fast_stessi_fatti() {
+        let dir = tmpdir("gentle");
+        let files = setup(&dir);
+        let cancel = AtomicBool::new(false);
+        let fast = build(&dir, files.clone(), &cancel, &AtomicBool::new(false), &|_, _| {}, IndexSpeed::Fast).unwrap();
+        let gentle = build(&dir, files, &cancel, &AtomicBool::new(false), &|_, _| {}, IndexSpeed::Gentle).unwrap();
+        sorted_ok(&gentle);
+        assert_eq!(gentle, fast);
+        // Annullamento anche in gentile.
+        let cancel = AtomicBool::new(true);
+        assert!(build(&dir, setup(&dir), &cancel, &AtomicBool::new(false), &|_, _| {}, IndexSpeed::Gentle).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gentle_rispetta_pausa_e_annullamento_fra_i_file() {
+        let dir = tmpdir("gentle-pause");
+        let mut files = Vec::new();
+        for i in 0..10 {
+            let p = format!("f{i:02}.rs");
+            std::fs::write(dir.join(&p), format!("fn g{i}() {{}}\n")).unwrap();
+            files.push(entry(&p, Lang::Rust));
+        }
+        let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(true);
+        let done = std::sync::Mutex::new(0u32);
+        let data = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(250));
+                // In pausa nessun file è stato fatto.
+                assert_eq!(*done.lock().unwrap(), 0);
+                paused.store(false, Ordering::Relaxed);
+            });
+            build(&dir, files.clone(), &cancel, &paused, &|d, _| *done.lock().unwrap() = d, IndexSpeed::Gentle)
+        });
+        let data = data.unwrap();
+        assert_eq!(data.defs.len(), 10);
+        assert_eq!(*done.lock().unwrap(), 10);
+        let cancel = AtomicBool::new(true);
+        assert!(build(&dir, files, &cancel, &AtomicBool::new(false), &|_, _| {}, IndexSpeed::Gentle).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
