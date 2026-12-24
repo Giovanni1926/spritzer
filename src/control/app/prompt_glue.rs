@@ -742,7 +742,7 @@ impl App {
         let has_verify_note = analysis.rules.iter().any(|r| r.rule == lint::RuleId::VerificaAssente);
         let mut task_notes = self.prompt_task_notes(clean, &lint_ctx, has_verify_note);
         let conflict_notes = self.prompt_conflicts_notes(clean, &material, &lint_ctx, &secrets);
-        let prose = self.prompt_prose_found(clean, &material, &files, &lint_ctx, release);
+        let prose = self.prompt_prose_found(clean, &prompt_prose_notes::unread(clean, pasted, known, &material), &files, &lint_ctx, release);
         self.prompt.lint_context = Some(session);
         mask_notes(&mut task_notes, &secrets);
         for note in task_notes {

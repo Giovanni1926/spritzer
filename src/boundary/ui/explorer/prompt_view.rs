@@ -655,8 +655,11 @@ impl PromptView {
         let end = range.end.min(len);
         if start < end {
             // La provenienza si cerca adesso: il registro tiene solo le ultime copie.
+            // Un pezzo copiato da un prompt resta un prompt, non codice da citare per riga.
+            let from_prompt = |o: &Origin| matches!(o, Origin::Editor { path, .. } if crate::entity::prompt::file::is_prompt_path(std::path::Path::new(path)));
             if let Some(slice) = self.last_text.get(start..end)
                 && let Some(entry) = provenance::lookup(slice)
+                && !from_prompt(&entry.origin)
             {
                 let text = slice.trim_matches(['\n', '\r']).to_string();
                 self.add_copy(text, entry.origin);

@@ -2,6 +2,8 @@
 //! note della finestra, senza doppioni con quelle del lint. Tutto puro: lo stato e i thread stanno
 //! in `prompt_prose_glue.rs`.
 
+use crate::entity::prompt::known::{Known, segment_known};
+use crate::entity::prompt::segment::{BlockKind, Origin};
 use std::ops::Range;
 use std::path::Path;
 
@@ -439,6 +441,38 @@ pub(super) fn shifted(findings: &[Finding], against: &[Against], old: &str, new:
     (findings, against)
 }
 
+/// Prosa incollata (byte) che si legge come se fosse scritta a mano: oltre è un documento.
+const MAX_PASTED_PROSE: usize = 4000;
+
+/// Tratti di `text` che l'analisi della prosa salta. Un prompt preparato altrove e incollato va letto
+/// come uno scritto qui: del materiale restano fuori codice, log, dati e i blocchi di provenienza nota.
+pub(super) fn unread(text: &str, pasted: &[Range<usize>], known: &[Known], material: &[Range<usize>]) -> Vec<Range<usize>> {
+    let prose: Vec<Range<usize>> = segment_known(text, pasted, known)
+        .into_iter()
+        .filter(|(b, k)| k.is_none() && b.origin == Origin::Pasted && b.kind == BlockKind::Prose)
+        .map(|(b, _)| b.range)
+        .collect();
+    if prose.iter().map(Range::len).sum::<usize>() > MAX_PASTED_PROSE {
+        return material.to_vec();
+    }
+    let mut out = Vec::new();
+    for m in material {
+        let mut at = m.start;
+        for p in prose.iter().filter(|p| p.start < m.end && m.start < p.end) {
+            if at < p.start {
+                out.push(at..p.start);
+            }
+            at = at.max(p.end);
+        }
+        if at < m.end {
+            out.push(at..m.end);
+        }
+    }
+    // Le righe vuote fra due paragrafi incollati non sono materiale.
+    out.retain(|r| !text[r.clone()].trim().is_empty());
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::prompt_glue::{checklist_entries, reorder_notes, to_original};
@@ -810,5 +844,24 @@ mod tests {
     fn long_texts_are_cut_on_a_word() {
         assert_eq!(short("uno  due\ntre", 40), "uno due tre");
         assert_eq!(short("uno due, tre quattro", 9), "uno due…");
+    }
+
+    #[test]
+    fn a_pasted_prompt_is_read_and_pasted_code_is_not() {
+        let prompt = "Prepara l'esportazione mensile degli ordini.\n\nIl report deve essere anonimo.\n\nMostra il nome del cliente in ogni riga del report.";
+        let whole = std::slice::from_ref(&(0..prompt.len())).to_vec();
+        assert!(unread(prompt, &whole, &[], &whole).is_empty());
+        // Con una riga scritta sotto non cambia.
+        let more = format!("{prompt}\n\nAggiungi i test.");
+        assert!(unread(&more, &whole, &[], &whole).is_empty());
+        let code = "fn main() {\n    let x = 1;\n    println!(\"{x}\");\n}\n";
+        let text = format!("Correggi questo.\n\n{code}");
+        let pasted = [text.len() - code.len()..text.len()];
+        let kept: usize = unread(&text, &pasted, &[], &pasted).iter().map(Range::len).sum();
+        assert!(kept + 2 >= code.len(), "{kept}");
+        // Un documento lungo resta materiale.
+        let long = "Il cliente racconta come usa il programma ogni giorno. ".repeat(100);
+        let all = std::slice::from_ref(&(0..long.len())).to_vec();
+        assert_eq!(unread(&long, &all, &[], &all), all);
     }
 }
