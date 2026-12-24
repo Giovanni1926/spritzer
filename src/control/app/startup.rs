@@ -144,6 +144,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
         app.renderer.set_icon_scale(app.config.icon_scale.clamp(ICON_SCALE_MIN, ICON_SCALE_MAX));
         app.apply_explorer_scale(app.config.explorer_text_scale);
         app.apply_window_theme();
+        app.explorer.set_waker(waker.clone());
         app.start();
         // Comando da riga di comando: dopo il ripristino della sessione salvata.
         if let Some(l) = &launch {

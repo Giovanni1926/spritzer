@@ -10,10 +10,11 @@
 //! l'editor riserva loro lo spazio ([`Editor::sql_rects`]), l'explorer li disegna e li comanda.
 
 use crate::entity::text::buffer::{Buffer, Kind as EditKind, Pos, TAB, char_cols, col_at, vcol};
+use crate::entity::text::file_load::{self, LoadedText};
 use crate::entity::text::wrap::{Segment, Wrap};
 use super::api_form::ApiForm;
 use super::sql_panel::{self, SqlPanel};
-use super::preview::{Follow, Preview};
+use super::preview::{Follow, Parsed, Preview};
 use super::prompt_view::PromptView;
 use crate::entity::text::search::{MAX_MATCHES, Opts, Searcher};
 use crate::entity::text::syntax::{self, Lang, State};
@@ -26,11 +27,9 @@ use crate::boundary::ui::scrollbar::Bar;
 use crate::boundary::platform::gfx::{Draw, hex};
 use crate::entity::style::glyph::Size as GlyphSize;
 use crate::entity::theme::{Theme, mix};
-use crate::entity::workdoc::{ViewState, clamp_pos};
+use crate::entity::workdoc::ViewState;
 use std::path::{Path, PathBuf};
 
-/// File più grandi non vengono aperti.
-pub const MAX_SIZE: u64 = 5 * 1024 * 1024;
 /// Altezza dell'intestazione dell'editor (DIP).
 pub const HEADER_H: f32 = 34.0;
 /// Barra di stato in fondo all'editor.
@@ -41,6 +40,9 @@ pub const FIND_H: f32 = 32.0;
 pub(in crate::boundary::ui::explorer) const BAR: f32 = 10.0;
 /// Larghezza minima dell'editor per la modalità affiancata.
 pub const SPLIT_MIN_W: f32 = 620.0;
+/// Oltre questa lunghezza una riga si disegna senza evidenziazione sintattica: evita di
+/// bloccare il thread UI su file enormi con righe lunghissime (minificati, log su una riga).
+const MAX_HIGHLIGHT_LINE: usize = 256 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -362,6 +364,20 @@ pub struct Editor {
     ghost_before: Vec<usize>,
     /// Righe di schermo totali aggiunte dai testi grigi in linea.
     ghost_total_extra: usize,
+    /// Caricamento in background in corso (apertura o riapertura con codifica).
+    loading: Option<Loading>,
+    /// Vista da rimettere quando il caricamento iniziale finisce (`set_view_state` in attesa).
+    pending_view: Option<ViewState>,
+    /// Selezione da rivelare quando il caricamento iniziale finisce (`reveal_block` in attesa).
+    pending_reveal: Option<(usize, usize, usize, usize)>,
+}
+
+/// Lavoro di caricamento legato a questa tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Loading {
+    id: u64,
+    /// Riapertura con una codifica scelta: il contenuto attuale resta finché non arriva il nuovo.
+    reopen: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -377,20 +393,15 @@ struct GhostLayout {
     chunks: Vec<GhostChunk>,
 }
 
-/// Byte del file, entro il limite di dimensione.
+/// Byte del file (nessun limite di dimensione: conta solo la memoria).
+#[cfg(test)]
 fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
-    let meta = std::fs::metadata(path).map_err(|e| crate::entity::i18n::fill("Impossibile leggere il file:\n{}", &[&e.to_string()]))?;
-    if meta.len() > MAX_SIZE {
-        return Err(crate::entity::i18n::fill(
-            "Il file è troppo grande ({} MB): il limite è 5 MB.",
-            &[&format!("{:.1}", meta.len() as f64 / 1048576.0)],
-        ));
-    }
     std::fs::read(path).map_err(|e| crate::entity::i18n::fill("Impossibile leggere il file:\n{}", &[&e.to_string()]))
 }
 
 /// Legge il file e ne riconosce la codifica (`default` se non ha BOM e non è UTF-8 valido;
 /// `forced`, la codifica ricordata per il file, vince sul rilevamento): (testo, aveva CRLF, codifica).
+#[cfg(test)]
 pub fn load_text(path: &Path, default: Encoding, forced: Option<Encoding>) -> Result<(String, bool, Encoding), String> {
     let bytes = read_bytes(path)?;
     let (text, enc) = encoding::decode_with(&bytes, default, forced)
@@ -399,16 +410,9 @@ pub fn load_text(path: &Path, default: Encoding, forced: Option<Encoding>) -> Re
     Ok((text, crlf, enc))
 }
 
-fn bytes_hash(bytes: &[u8]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut h);
-    h.finish()
-}
-
 /// Impronta del contenuto di `path`; `None` se non si legge.
 fn disk_hash(path: &Path) -> Option<u64> {
-    std::fs::read(path).ok().map(|b| bytes_hash(&b))
+    std::fs::read(path).ok().map(|b| file_load::bytes_hash(&b))
 }
 
 /// Testo dell'editor (fine riga qualsiasi) → testo da salvare con le fine riga originali.
@@ -425,19 +429,6 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })
-}
-
-/// Rientro usato dal file: tab se la maggioranza delle righe rientrate usa i tab.
-fn indent_unit(text: &str) -> String {
-    let (mut tabs, mut spaces) = (0, 0);
-    for l in text.lines().take(500) {
-        if l.starts_with('\t') {
-            tabs += 1;
-        } else if l.starts_with("  ") {
-            spaces += 1;
-        }
-    }
-    if tabs > spaces { "\t".into() } else { " ".repeat(TAB) }
 }
 
 pub fn clipboard_get() -> Option<String> {
@@ -465,6 +456,16 @@ fn editor_clipboard_set(text: &str, path: &Path, start_line: usize, end_line: us
     clipboard_set(text);
 }
 
+/// Vista iniziale di un file secondo il tipo (i `.prompt.md` si aprono in modifica).
+fn default_mode(path: &Path, lang: Lang) -> Mode {
+    match lang {
+        _ if crate::entity::prompt::file::is_prompt_path(path) => Mode::Edit,
+        Lang::Markdown => Mode::Preview,
+        Lang::Http => Mode::Form,
+        _ => Mode::Edit,
+    }
+}
+
 impl Editor {
     /// Apre `path`; `default` è la codifica dei file senza BOM che non sono UTF-8 valido.
     #[cfg(test)]
@@ -474,29 +475,53 @@ impl Editor {
 
     /// Come [`Editor::open`], con la codifica ricordata per il file (`forced`) che vince sul
     /// rilevamento.
+    #[cfg(test)]
     pub fn open_as(path: &Path, default: Encoding, forced: Option<Encoding>) -> Result<Editor, String> {
-        let (text, crlf, encoding) = load_text(path, default, forced)?;
+        let bytes = read_bytes(path)?;
+        let decoded = file_load::decode(&bytes, default, forced)
+            .map_err(|_| crate::entity::i18n::tr("Il file sembra binario: non può essere aperto nell'editor.").to_string())?;
         let lang = Lang::from_path(path);
-        Ok(Editor {
-            disk: disk_hash(path),
+        let parsed = (lang == Lang::Markdown).then(|| super::preview::parse_source(&decoded.text));
+        let loaded = LoadedText::from_decoded(decoded, &bytes);
+        Ok(Editor::from_loaded(path, lang, default_mode(path, lang), loaded, parsed))
+    }
+
+    /// Editor di `path` in attesa del caricamento in background: testo e stato arrivano con
+    /// [`Editor::complete_load`].
+    pub fn loading(path: &Path, default: Encoding, id: u64) -> Editor {
+        let lang = Lang::from_path(path);
+        let mut e = Editor::scratch("", lang, false);
+        e.path = path.to_path_buf();
+        e.encoding = default;
+        e.unit = " ".repeat(TAB);
+        e.sql = (lang == Lang::Sql).then(|| Box::new(SqlPanel::new(path)));
+        e.mode = default_mode(path, lang);
+        e.loading = Some(Loading { id, reopen: false });
+        e
+    }
+
+    /// Costruisce l'editor dal testo caricato e dall'eventuale anteprima già analizzata.
+    #[cfg(test)]
+    fn from_loaded(path: &Path, lang: Lang, mode: Mode, loaded: LoadedText, parsed: Option<Parsed>) -> Editor {
+        let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let preview = parsed.map(|p| Preview::from_parsed(p, base));
+        let preview_version = if preview.is_some() { 0 } else { u64::MAX };
+        let max_cols = (0, loaded.max_cols);
+        Editor {
+            disk: Some(loaded.disk),
             path: path.to_path_buf(),
-            crlf,
-            encoding,
+            crlf: loaded.crlf,
+            encoding: loaded.encoding,
             lang,
-            unit: indent_unit(&text),
-            buf: Buffer::new(&text),
-            mode: match lang {
-                _ if crate::entity::prompt::file::is_prompt_path(path) => Mode::Edit,
-                Lang::Markdown => Mode::Preview,
-                Lang::Http => Mode::Form,
-                _ => Mode::Edit,
-            },
-            preview: None,
-            preview_version: u64::MAX,
+            unit: loaded.unit,
+            buf: loaded.buf,
+            mode,
+            preview,
+            preview_version,
             preview_focus: false,
             synced: None,
             states: Vec::new(),
-            max_cols: (u64::MAX, 0),
+            max_cols,
             scroll_y: 0.0,
             scroll_x: 0.0,
             find: None,
@@ -525,7 +550,10 @@ impl Editor {
             ghost_layouts: Vec::new(),
             ghost_before: Vec::new(),
             ghost_total_extra: 0,
-        })
+            loading: None,
+            pending_view: None,
+            pending_reveal: None,
+        }
     }
 
     /// Console momentanea in memoria, con il testo iniziale `text`, nella cartella `dir` (quella
@@ -535,7 +563,7 @@ impl Editor {
         let path = c.virtual_path(dir);
         let lang = Lang::from_path(&path);
         let mut e = Editor::scratch(text, lang, false);
-        e.unit = indent_unit(text);
+        e.unit = file_load::indent_unit(text);
         e.mode = if lang == Lang::Http { Mode::Form } else { Mode::Edit };
         e.sql = (lang == Lang::Sql).then(|| Box::new(SqlPanel::console(&path)));
         e.path = path;
@@ -576,6 +604,10 @@ impl Editor {
     /// selezione in vista al prossimo disegno: salto da Cerca, Cerca nei file e dal `Ctrl+Click`
     /// sui simboli. Valori fuori dal testo si limitano al testo, su confini di carattere.
     pub fn reveal_block(&mut self, line: usize, start: usize, end_line: usize, end: usize) {
+        if self.is_loading() {
+            self.pending_reveal = Some((line, start, end_line, end));
+            return;
+        }
         let last = self.buf.lines.len().saturating_sub(1);
         let lines = &self.buf.lines;
         let fix = |line: usize, mut c: usize| {
@@ -598,6 +630,11 @@ impl Editor {
 
     /// Dove si sta leggendo: scorrimenti, caret e selezione (per riaprire il file allo stesso punto).
     pub fn view_state(&self) -> ViewState {
+        if self.is_initial_loading()
+            && let Some(v) = self.pending_view
+        {
+            return v;
+        }
         let preview_y = self.preview.as_ref().map(|p| p.scroll).or(self.pending_preview_y).unwrap_or(0.0);
         ViewState {
             scroll_y: self.scroll_y,
@@ -612,10 +649,16 @@ impl Editor {
     /// (l'anteprima si impagina dopo: l'offset aspetta che esista). Il caret si porta dentro il
     /// testo, su un confine di carattere.
     pub fn set_view_state(&mut self, v: &ViewState) {
-        let lens: Vec<usize> = self.buf.lines.iter().map(String::len).collect();
+        if self.is_initial_loading() {
+            self.pending_view = Some(*v);
+            return;
+        }
+        let last = self.buf.lines.len().saturating_sub(1);
         let fix = |p: (usize, usize), lines: &[String]| {
-            let (l, mut c) = clamp_pos(p, &lens);
-            while !lines[l].is_char_boundary(c) {
+            let (l, mut c) = (p.0.min(last), p.1);
+            let line = &lines[l];
+            c = c.min(line.len());
+            while c > 0 && !line.is_char_boundary(c) {
                 c -= 1;
             }
             Pos::new(l, c)
@@ -628,6 +671,78 @@ impl Editor {
         match &mut self.preview {
             Some(p) => p.scroll = v.preview_y.max(0.0),
             None => self.pending_preview_y = Some(v.preview_y.max(0.0)),
+        }
+    }
+
+    /// Caricamento in background in corso (apertura o riapertura con codifica).
+    pub fn is_loading(&self) -> bool {
+        self.loading.is_some()
+    }
+
+    /// Caricamento iniziale: il buffer è ancora vuoto, il file non è mai stato mostrato.
+    pub fn is_initial_loading(&self) -> bool {
+        self.loading.is_some_and(|l| !l.reopen)
+    }
+
+    /// Riapertura con una codifica scelta in corso: il contenuto vecchio resta a vista.
+    pub fn is_reopen_loading(&self) -> bool {
+        self.loading.is_some_and(|l| l.reopen)
+    }
+
+    /// Id del lavoro di caricamento in corso, se c'è.
+    pub fn load_id(&self) -> Option<u64> {
+        self.loading.map(|l| l.id)
+    }
+
+    /// Segna una riapertura con codifica in corso; false se c'è già un caricamento.
+    pub fn start_reopen(&mut self, id: u64) -> bool {
+        if self.loading.is_some() {
+            return false;
+        }
+        self.loading = Some(Loading { id, reopen: true });
+        true
+    }
+
+    /// Annulla il caricamento in corso (errore di una riapertura): resta il contenuto di prima.
+    pub fn cancel_load(&mut self) {
+        self.loading = None;
+    }
+
+    /// Applica il testo caricato in background. Per l'apertura ripristina anche la vista e il
+    /// blocco in attesa; per la riapertura conserva il punto di lettura e scarta Modulo/ricerca.
+    pub fn complete_load(&mut self, loaded: LoadedText, parsed: Option<Parsed>) {
+        let reopen = self.is_reopen_loading();
+        let view = if reopen { Some(self.view_state()) } else { self.pending_view.take() };
+        let reveal = self.pending_reveal.take();
+        let base = self.path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let preview = parsed.map(|p| Preview::from_parsed(p, base));
+        self.encoding = loaded.encoding;
+        self.disk = Some(loaded.disk);
+        self.crlf = loaded.crlf;
+        self.unit = loaded.unit;
+        self.buf = loaded.buf;
+        self.states.clear();
+        self.synced = None;
+        self.max_cols = (self.buf.version, loaded.max_cols);
+        self.wrap_map.reset();
+        self.preview = preview;
+        self.preview_version = if self.preview.is_some() { self.buf.version } else { u64::MAX };
+        self.loading = None;
+        if reopen {
+            self.form = None;
+            self.find = None;
+            self.note = None;
+        }
+        if let Some(v) = view {
+            self.set_view_state(&v);
+        }
+        if let Some(y) = self.pending_preview_y.take()
+            && let Some(p) = &mut self.preview
+        {
+            p.scroll = y;
+        }
+        if let Some((line, start, end_line, end)) = reveal {
+            self.reveal_block(line, start, end_line, end);
         }
     }
 
@@ -691,6 +806,9 @@ impl Editor {
             ghost_layouts: Vec::new(),
             ghost_before: Vec::new(),
             ghost_total_extra: 0,
+            loading: None,
+            pending_view: None,
+            pending_reveal: None,
         }
     }
 
@@ -971,7 +1089,7 @@ impl Editor {
     }
 
     pub fn modified(&self) -> bool {
-        self.buf.modified()
+        self.loading.is_none() && self.buf.modified()
     }
 
     pub fn is_markdown(&self) -> bool {
@@ -984,7 +1102,10 @@ impl Editor {
         self.console.is_none() && crate::entity::prompt::file::is_prompt_path(&self.path)
     }
 
-    pub fn save(&mut self) -> Result<(), String> {
+    fn encode_and_write(&mut self) -> Result<Vec<u8>, String> {
+        if self.is_loading() {
+            return Ok(Vec::new());
+        }
         self.commit_form();
         let text = normalize_eol(&self.buf.text(), self.crlf);
         let bytes = match encoding::encode(&text, self.encoding) {
@@ -1003,23 +1124,29 @@ impl Editor {
         };
         write_atomic(&self.path, &bytes).map_err(|e| crate::entity::i18n::fill("Salvataggio non riuscito:\n{}", &[&e.to_string()]))?;
         self.buf.mark_saved();
-        self.disk = Some(bytes_hash(&bytes));
-        Ok(())
+        self.disk = Some(file_load::bytes_hash(&bytes));
+        Ok(bytes)
+    }
+
+    pub fn save(&mut self) -> Result<(), String> {
+        self.encode_and_write().map(|_| ())
     }
 
     /// Il file sul disco non è più quello letto o scritto da questo editor (cambiato o sparito).
     pub fn changed_on_disk(&self) -> bool {
-        self.console.is_none() && self.disk.is_some() && disk_hash(&self.path) != self.disk
+        self.console.is_none() && !self.is_loading() && self.disk.is_some() && disk_hash(&self.path) != self.disk
     }
 
     /// Il buffer è stato allineato al file da fuori: il disco di adesso è quello di riferimento.
     pub fn refresh_disk(&mut self) {
-        self.disk = disk_hash(&self.path);
+        if !self.is_loading() {
+            self.disk = disk_hash(&self.path);
+        }
     }
 
-    /// Il menu delle codifiche ha senso: file vero sul disco, modificabile.
+    /// Il menu delle codifiche ha senso: file vero sul disco, modificabile, non in caricamento.
     pub fn encoding_menu_enabled(&self) -> bool {
-        !self.readonly && self.console.is_none() && !self.path.as_os_str().is_empty()
+        !self.readonly && self.console.is_none() && !self.path.as_os_str().is_empty() && !self.is_loading()
     }
 
     /// Il punto è sull'etichetta della codifica nella barra di stato.
@@ -1034,30 +1161,36 @@ impl Editor {
 
     /// «Salva con codifica»: cambia la codifica e salva subito; se non riesce la codifica resta
     /// quella di prima (errore vuoto = messaggio già nella barra di stato).
+    #[cfg(test)]
     pub fn save_with(&mut self, enc: Encoding) -> Result<(), String> {
         let old = std::mem::replace(&mut self.encoding, enc);
         self.save().inspect_err(|_| self.encoding = old)
     }
 
+    /// Come [`Editor::save_with`], ma restituisce anche la codifica che il rilevamento avrebbe
+    /// scelto per i byte appena scritti (`None` se binari): la usa il menu delle codifiche per
+    /// ricordare solo le scelte che il rilevamento non rifarebbe, senza rileggere il file.
+    pub fn save_with_auto(&mut self, enc: Encoding, default: Encoding) -> Result<Option<Encoding>, String> {
+        let old = std::mem::replace(&mut self.encoding, enc);
+        match self.encode_and_write() {
+            Ok(bytes) => Ok(encoding::detect_encoding(&bytes, default).ok()),
+            Err(e) => {
+                self.encoding = old;
+                Err(e)
+            }
+        }
+    }
+
     /// «Riapri con codifica»: rilegge i byte dal disco decodificandoli con `enc` (le modifiche
     /// non salvate si perdono; chi chiama chiede conferma). Il caret resta dov'era, se c'è.
+    #[cfg(test)]
     pub fn reopen_with(&mut self, enc: Encoding) -> Result<(), String> {
         let bytes = read_bytes(&self.path)?;
-        let text = encoding::decode_as(&bytes, enc);
-        let view = self.view_state();
-        self.encoding = enc;
-        self.disk = Some(bytes_hash(&bytes));
-        self.crlf = text.contains("\r\n");
-        self.unit = indent_unit(&text);
-        self.buf = Buffer::new(&text);
-        self.states.clear();
-        self.max_cols = (u64::MAX, 0);
-        self.wrap_map.reset();
-        self.preview_version = u64::MAX;
-        self.form = None;
-        self.find = None;
-        self.note = None;
-        self.set_view_state(&view);
+        let decoded = file_load::decode_as(&bytes, enc);
+        let parsed = (self.lang == Lang::Markdown).then(|| super::preview::parse_source(&decoded.text));
+        let loaded = LoadedText::from_decoded(decoded, &bytes);
+        self.loading = Some(Loading { id: u64::MAX, reopen: true });
+        self.complete_load(loaded, parsed);
         Ok(())
     }
 
@@ -1127,6 +1260,9 @@ impl Editor {
             right -= gap;
         };
         add(Btn::Close, 26.0, "✕", 4.0);
+        if self.is_loading() {
+            return out;
+        }
         if !self.is_prompt_console() {
             add(Btn::Save, 52.0, "Salva", 10.0);
         }
@@ -1176,7 +1312,7 @@ impl Editor {
     /// Il punto è sul testo modificabile (per il cursore a I)?
     pub fn over_text(&self, x: f32, y: f32) -> bool {
         let g = &self.geo;
-        self.editing() && g.text.contains(x, y) && x < g.text.x + g.text.w - BAR && y < g.text.y + g.text.h - BAR
+        self.editing() && !self.is_loading() && g.text.contains(x, y) && x < g.text.x + g.text.w - BAR && y < g.text.y + g.text.h - BAR
     }
 
     /// Riga e byte del carattere sotto il punto (per difetto, non arrotondato come [`Self::pos_at`]):
@@ -1220,7 +1356,7 @@ impl Editor {
 
     /// Il punto è nel campo di ricerca?
     pub fn over_find_field(&self, x: f32, y: f32) -> bool {
-        self.find.is_some() && self.geo.find.contains(x, y) && x < self.geo.find.x + self.geo.find.w - 170.0
+        !self.is_loading() && self.find.is_some() && self.geo.find.contains(x, y) && x < self.geo.find.x + self.geo.find.w - 170.0
     }
 
     /// Posizione nel testo sotto il punto (anche fuori dall'area: si limita ai bordi).
@@ -1433,7 +1569,7 @@ impl Editor {
     pub fn format_doc(&mut self) {
         use crate::entity::i18n::tr;
         use crate::entity::text::format as fmt;
-        if self.readonly || !self.editing() {
+        if self.readonly || !self.editing() || self.is_loading() {
             return;
         }
         let b = &mut self.buf;
@@ -1515,6 +1651,9 @@ impl Editor {
     }
 
     pub fn button(&mut self, b: Btn) {
+        if self.is_loading() {
+            return;
+        }
         match b {
             Btn::Mode(m) => {
                 if self.mode == Mode::Form && m != Mode::Form {
@@ -1535,6 +1674,16 @@ impl Editor {
     /// Tasto premuto (codice virtuale) con l'editor attivo.
     pub fn key(&mut self, vk: u16, ctrl: bool, shift: bool, alt: bool) -> KeyOut {
         self.note = None;
+        if self.is_loading() {
+            if ctrl {
+                return match vk {
+                    0x57 => KeyOut::Close,
+                    0x42 | 0xBC | 0xBB | 0xBD | 0x30 => KeyOut::Pass,
+                    _ => KeyOut::Done,
+                };
+            }
+            return if vk == 0x1B { KeyOut::Blur } else { KeyOut::Done };
+        }
         // Opzioni della ricerca con la barra in scrittura: Alt+C maiuscole, Alt+W parola, Alt+R regex.
         if alt && !ctrl && self.find.as_ref().is_some_and(|f| f.active) {
             let bit = match vk {
@@ -1815,6 +1964,9 @@ impl Editor {
 
     /// Unità UTF-16 da `WM_CHAR`.
     pub fn char_unit(&mut self, unit: u16) {
+        if self.is_loading() {
+            return;
+        }
         let c = match unit {
             0xD800..=0xDBFF => {
                 self.high = Some(unit);
@@ -1856,7 +2008,12 @@ impl Editor {
         let upto = upto.min(self.buf.lines.len());
         while self.states.len() < upto {
             let i = self.states.len() - 1;
-            let (_, next) = syntax::highlight(self.lang, &self.buf.lines[i], self.states[i]);
+            let line = &self.buf.lines[i];
+            let next = if line.len() > MAX_HIGHLIGHT_LINE {
+                State::Normal
+            } else {
+                syntax::highlight(self.lang, line, self.states[i]).1
+            };
             self.states.push(next);
         }
     }
@@ -1880,6 +2037,21 @@ impl Editor {
         }
         d.push_clip(r.x, r.y, r.w, r.h);
         d.fill(r.x, r.y, r.w, r.h, hex(t.bg));
+        if self.is_initial_loading() {
+            self.geo.text = zero();
+            self.geo.preview = zero();
+            self.geo.find = zero();
+            self.geo.vbar = None;
+            self.geo.hbar = None;
+            self.geo.enc = zero();
+            let label = crate::entity::i18n::tr("Caricamento…");
+            let lw = d.r.ui_text_width(label);
+            d.ui_text(label, body.x + (body.w - lw) / 2.0, body.y + (body.h - 20.0) / 2.0, lw + 4.0, 20.0, hex(t.muted));
+            self.draw_header(d, header, t, focused, hover);
+            self.draw_status(d, status, t);
+            d.pop_clip();
+            return;
+        }
         if self.mode == Mode::Form {
             let form = self.form.get_or_insert_with(|| Box::new(ApiForm::new(&self.path, self.root.as_deref()).for_console(self.console)));
             form.draw(d, body, t, et, focused, hover, zoom, &mut self.buf);
@@ -1995,7 +2167,11 @@ impl Editor {
     /// Chiede di scorrere l'anteprima all'ancora appena sarà pronta (se non c'è resta in cima).
     pub fn goto_anchor(&mut self, anchor: String) {
         if self.is_markdown() && self.mode == Mode::Edit {
-            self.button(Btn::Mode(Mode::Preview));
+            if self.is_loading() {
+                self.mode = Mode::Preview;
+            } else {
+                self.button(Btn::Mode(Mode::Preview));
+            }
         }
         self.pending_anchor = Some(anchor);
     }
@@ -2067,19 +2243,26 @@ impl Editor {
         let tw = d.r.ui_text_width(&name);
         d.ui_text(&name, x, h.y + 9.0, (text_right - x).max(0.0), 18.0, hex(t.fg));
         let mut dx = x + tw + 8.0;
-        if modified && dx + 8.0 < text_right {
-            // Pallino "modificato".
-            d.fill(dx, h.y + h.h / 2.0 - 3.0, 6.0, 6.0, hex(t.warn));
-            dx += 14.0;
-        }
-        // Console: al posto della cartella il segno che non è un file.
-        let dir = match self.console {
-            Some(_) => crate::entity::i18n::tr("momentanea · nessun file").to_string(),
-            None => self.path.parent().map(|p| p.display().to_string()).unwrap_or_default(),
-        };
-        if dx < text_right {
-            let color = if self.console.is_some() { t.accent } else { t.muted };
-            d.ui_text(&dir, dx, h.y + 9.0, text_right - dx, 18.0, hex(color));
+        if self.is_loading() {
+            let label = crate::entity::i18n::tr("Caricamento…");
+            if dx < text_right {
+                d.ui_text(label, dx, h.y + 9.0, text_right - dx, 18.0, hex(t.accent));
+            }
+        } else {
+            if modified && dx + 8.0 < text_right {
+                // Pallino "modificato".
+                d.fill(dx, h.y + h.h / 2.0 - 3.0, 6.0, 6.0, hex(t.warn));
+                dx += 14.0;
+            }
+            // Console: al posto della cartella il segno che non è un file.
+            let dir = match self.console {
+                Some(_) => crate::entity::i18n::tr("momentanea · nessun file").to_string(),
+                None => self.path.parent().map(|p| p.display().to_string()).unwrap_or_default(),
+            };
+            if dx < text_right {
+                let color = if self.console.is_some() { t.accent } else { t.muted };
+                d.ui_text(&dir, dx, h.y + 9.0, text_right - dx, 18.0, hex(color));
+            }
         }
         let hovered = |r: &Rect| hover.is_some_and(|(x, y)| r.contains(x, y));
         // Selettore Modifica | Affiancata | Anteprima.
@@ -2204,6 +2387,11 @@ impl Editor {
         let o = crate::entity::style::tones(t);
         d.fill(s.x, s.y, s.w, s.h, hex(o.chrome));
         d.fill(s.x, s.y, s.w, 1.0, hex(o.border));
+        if self.is_loading() {
+            let label = crate::entity::i18n::tr("Caricamento…");
+            d.ui_text(label, s.x + 12.0, s.y + 3.0, s.w * 0.7, s.h, hex(t.muted));
+            return;
+        }
         if self.mode == Mode::Form {
             let left = self.form.as_ref().map(|f| f.status_text()).unwrap_or_default();
             d.ui_text(&left, s.x + 12.0, s.y + 3.0, s.w * 0.7, s.h, hex(t.muted));
@@ -2384,8 +2572,12 @@ impl Editor {
             }
             // Testo, a pezzi dello stesso colore, solo le colonne visibili.
             if runs_line != i {
-                let (spans, _) = syntax::highlight(self.lang, line, self.states[i]);
-                runs = syntax::runs(line, &spans);
+                if line.len() > MAX_HIGHLIGHT_LINE {
+                    runs = vec![(0, line.len(), syntax::Tok::Text)];
+                } else {
+                    let (spans, _) = syntax::highlight(self.lang, line, self.states[i]);
+                    runs = syntax::runs(line, &spans);
+                }
                 runs_line = i;
             }
             for piece in line_draw_pieces(line, &runs, seg, base, vis0, vis1) {
@@ -2575,7 +2767,7 @@ impl Editor {
     /// Caret dell'area di testo (anche fuori da `editing`, per le aree del Modulo).
     pub fn text_caret(&self) -> Option<(f32, f32, f32)> {
         let g = &self.geo;
-        if g.line_h <= 0.0 || self.readonly {
+        if g.line_h <= 0.0 || self.readonly || self.is_loading() {
             return None;
         }
         let (row, col) = self.cursor_cells();
@@ -2595,7 +2787,7 @@ impl Editor {
         if let Some(p) = self.prompt.as_deref().filter(|p| p.library.has_focus()) {
             return p.library.caret_point();
         }
-        if !self.editing() || self.geo.line_h <= 0.0 {
+        if !self.editing() || self.geo.line_h <= 0.0 || self.is_loading() {
             return None;
         }
         let g = &self.geo;
@@ -3127,5 +3319,104 @@ mod provenance_tests {
         b.anchor = Pos::new(0, 1);
         b.cursor = Pos::new(1, 3);
         assert_eq!(selection_lines(&b), (1, 2));
+    }
+}
+
+#[cfg(test)]
+mod load_tests {
+    use super::*;
+    use crate::entity::text::buffer::Kind as EditKind;
+
+    fn temp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("spritzer-ed-load-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn loading_editor_ignores_edits_and_applies_deferred_view_and_reveal() {
+        let dir = temp("placeholder");
+        let p = dir.join("a.rs");
+        std::fs::write(&p, "uno\ndue\ntre").unwrap();
+        let mut e = Editor::loading(&p, Encoding::fallback_default(), 7);
+        assert!(e.is_loading() && e.is_initial_loading() && !e.is_reopen_loading());
+        assert_eq!(e.load_id(), Some(7));
+        assert!(!e.modified());
+        assert_eq!(e.key(0x53, true, false, false), KeyOut::Done, "Ctrl+S ignorato durante il caricamento");
+        assert_eq!(e.key(0x57, true, false, false), KeyOut::Close);
+        e.char_unit('x' as u16);
+        e.format_doc();
+        assert_eq!(e.buf.text(), "", "niente modifiche al segnaposto");
+        let view = ViewState { scroll_y: 40.0, scroll_x: 12.0, preview_y: 0.0, cursor: (2, 1), anchor: (2, 1) };
+        e.set_view_state(&view);
+        e.reveal_block(1, 0, 1, 2);
+        assert_eq!(e.view_state().cursor, (2, 1));
+        let bytes = std::fs::read(&p).unwrap();
+        let loaded = LoadedText::load(&bytes, Encoding::fallback_default(), None).unwrap();
+        e.complete_load(loaded, None);
+        assert!(!e.is_loading());
+        assert_eq!(e.load_id(), None);
+        assert_eq!(e.buf.text(), "uno\ndue\ntre");
+        assert_eq!(e.buf.cursor, Pos::new(1, 2));
+        assert_eq!(e.buf.anchor, Pos::new(1, 0));
+        assert_eq!(e.buf.selected_text(), "du");
+        assert_eq!((e.scroll_y, e.scroll_x), (40.0, 12.0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reopen_loading_keeps_content_until_result_or_error() {
+        let dir = temp("reopen");
+        let p = dir.join("r.txt");
+        std::fs::write(&p, "uno\n").unwrap();
+        let mut e = Editor::open(&p, Encoding::fallback_default()).unwrap();
+        e.buf.insert("x", EditKind::Type);
+        e.buf.cursor = Pos::new(0, 1);
+        e.buf.anchor = Pos::new(0, 1);
+        assert!(e.modified());
+        assert!(e.start_reopen(9));
+        assert!(e.is_reopen_loading());
+        assert!(!e.modified(), "mentre si riapre la tab non chiede di salvare");
+        assert!(!e.start_reopen(10), "un solo caricamento per tab");
+        e.cancel_load();
+        assert!(!e.is_loading());
+        assert!(e.modified(), "l'errore lascia intatte le modifiche");
+        assert_eq!(e.buf.text(), "xuno\n");
+        // Riapertura riuscita: il caret resta dov'era e la codifica cambia.
+        assert!(e.start_reopen(11));
+        let bytes = b"caf\xe8";
+        let loaded = LoadedText::load_as(bytes, Encoding::fallback_default());
+        e.complete_load(loaded, None);
+        assert!(!e.is_loading());
+        assert_eq!(e.encoding(), Encoding::fallback_default());
+        assert_eq!(e.buf.text(), "caf\u{e8}");
+        assert_eq!(e.buf.cursor, Pos::new(0, 1));
+        assert!(!e.modified());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_with_auto_reports_detected_encoding() {
+        let dir = temp("auto");
+        let p = dir.join("a.txt");
+        std::fs::write(&p, "caf\u{e9}".as_bytes()).unwrap();
+        let mut e = Editor::open(&p, Encoding::fallback_default()).unwrap();
+        assert!(e.save_with_auto(Encoding::Utf8, Encoding::fallback_default()).unwrap() == Some(Encoding::Utf8));
+        assert_eq!(std::fs::read(&p).unwrap(), "caf\u{e9}".as_bytes());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn opens_file_beyond_five_mb_without_limit() {
+        let dir = temp("big");
+        let p = dir.join("grande.txt");
+        let payload = "z".repeat(5 * 1024 * 1024 + 64);
+        std::fs::write(&p, format!("{payload}\nfine")).unwrap();
+        let e = Editor::open(&p, Encoding::fallback_default()).unwrap();
+        assert_eq!(e.buf.lines.len(), 2);
+        assert_eq!(e.buf.lines[0].len(), payload.len());
+        assert_eq!(e.max_cols.1, payload.len());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
