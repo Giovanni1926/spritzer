@@ -57,6 +57,8 @@ prende tutto lo spazio e torna alla larghezza di prima quando ne riappare uno.
   nei file, filtro dei risultati SQL, `$env`, launcher, rinomina nell'albero). Senza focus
   l'editor mostra il cursore attenuato e fisso. Il cursore sta sempre sotto menu, popup e pannelli.
 - `Ctrl+S` salva; chiudendo un file modificato si sceglie salva, scarta o annulla.
+- Incollando testo con fine riga di Windows e poi unendo due righe (Backspace a inizio della
+  riga successiva o Canc a fine della precedente), l'intera riga unita resta visibile.
 - Se Prompt Cleaner cita un file con modifiche non salvate nell'editor, avvisa che l'agente
   leggerà la versione su disco e offre «Salva e invia», che salva e poi invia; i file non citati
   non danno avvisi.
