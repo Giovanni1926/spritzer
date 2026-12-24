@@ -737,6 +737,7 @@ pub struct Outcome {
 /// Verdetto di ogni coppia. I contrasti certi delle regole non passano dal modello.
 pub fn judge(pairs: &Pairs, first: (&[Prop], &[Card]), second: (&[Prop], &[Card]), judge: &dyn Judge, profile: &Profile) -> Outcome {
     let mut out = Outcome::default();
+    let same_text = std::ptr::eq(first.0, second.0);
     let mut ask: Vec<(&Pair, bool)> = Vec::new();
     for pair in pairs.list.iter() {
         if let Status::Exempt(why) = pair.status {
@@ -772,7 +773,7 @@ pub fn judge(pairs: &Pairs, first: (&[Prop], &[Card]), second: (&[Prop], &[Card]
                     push(kind, profile.level == Level::Decide);
                 } else if let Some(clash) = advice {
                     push(Kind::Contrast(clash), false);
-                } else if repeats(&scores, a.1, b.1, profile) {
+                } else if repeats(&scores, a.1, b.1, profile) && !(same_text && steps(pair, a.0, b.0)) {
                     push(Kind::Repetition, false);
                 }
             }
@@ -828,6 +829,14 @@ fn opposite_wishes(a: &Card, b: &Card) -> bool {
     };
     let puts = |c: &Card| matches!(c.action, Action::Add | Action::Emit);
     against(a, b) || against(b, a) || ((a.exclusive || b.exclusive) && (puts(a) || puts(b)))
+}
+
+/// Due passi dello stesso lavoro, con verbi diversi: nella stessa frase o legati da un pronome
+/// («trova la causa e correggila»). Uno segue dall'altro, non lo ripete.
+fn steps(pair: &Pair, a: &Prop, b: &Prop) -> bool {
+    let verb = |p: &Prop| p.clause.verb.as_ref().map(|v| v.lemma.clone());
+    let linked = b.links.iter().any(|l| l.to == pair.a) || a.links.iter().any(|l| l.to == pair.b);
+    verb(a) != verb(b) && (linked || a.clause.sentence == b.clause.sentence)
 }
 
 fn repeats(s: &Judgement, a: &Card, b: &Card, profile: &Profile) -> bool {

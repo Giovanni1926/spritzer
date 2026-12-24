@@ -7,7 +7,25 @@ use crate::entity::i18n::Lang;
 use super::super::extract::{TokenKind, tokens};
 use super::super::lexicon::{self, Enclitic, Forms, VerbForm};
 use super::super::{Action, Gender, Number, Term};
-use super::words::{Class, Gov, Phrases, class_of, governors, other};
+use super::words::{Class, Gov, Phrases, class_of, environments, governors, other};
+use crate::entity::prompt::spell_rank;
+
+/// Nomi inglesi che ne precisano un altro anche in coppia: `build and release scripts` è un nome solo.
+const EN_MODIFIERS: &str = "admin after api auth backend before build cache client commit configuration create cron \
+     debug delete deploy design desktop dev development download e2e error export format frontend get import input \
+     install integration light dark lint local log login logout mobile output page patch post preview private prod \
+     production public pull push put query read release remote request response server setup shutdown signin signout \
+     signup staging start startup stop success teardown test unit update upload user validation warning write";
+/// Parole in `-ing` che di solito sono nomi: `senza warning`, `no logging`.
+const ING_NOUNS: &str = "binding building caching heading logging mapping meeting nesting padding polling routing \
+     setting spacing streaming string styling typing warning";
+/// Aggettivi inglesi in coda a un nome che ne dicono lo stato (`keep the API unchanged`), non parti del nome.
+const EN_STATES: &str = "stable unchanged untouched intact compatible backward-compatible backwards-compatible as-is \
+     simple small clean short alone faster slower simpler cleaner smaller shorter safer clearer readable minimal \
+     consistent private public optional empty green open";
+/// Verbi inglesi che dopo un luogo in apertura reggono la richiesta anche senza articolo: `in the backend use Rust`.
+const EN_LEADS: &str = "add avoid create display fix implement keep make prefer print put remove rename replace return \
+     show throw use write";
 
 /// Verbi inglesi che sono anche nomi: da soli non bastano a dire che comincia un ordine.
 pub(super) const EN_NOUN_VERBS: &str = "access answer audit back batch benchmark bind block branch break build bump \
@@ -48,7 +66,7 @@ pub(super) const NAMED_KINDS: &str = "libreria librerie pacchetto framework runt
 pub(super) const FORMATS: &str = "json yaml yml xml csv html css sql http https rest graphql toml markdown pdf png \
      svg utf unicode api npm pnpm yarn pip cargo maven gradle nuget camelcase snake_case kebab-case pascalcase";
 pub(super) const COMPONENTS: &str = "backend frontend parser router controller middleware client server worker \
-     handler sidebar header footer checkout login dashboard home homepage gateway scheduler database cli";
+     handler sidebar header footer checkout login dashboard home homepage gateway scheduler database cli lexer mobile";
 pub(super) const ROLES: &str =
     "admin amministratore moderatore operatore ospite guest owner superuser superadmin moderator operator manager";
 pub(super) const GENERIC_ROLES: &str = "utente cliente user customer visitatore visitor";
@@ -91,6 +109,11 @@ pub(super) fn within(list: &str, word: &str) -> bool {
     list.split_whitespace().any(|w| w == word)
 }
 
+pub(super) fn is_state(word: &str) -> bool {
+    let able = word.len() > 6 && (word.ends_with("able") || word.ends_with("ible"));
+    within(EN_STATES, word) || able && !matches!(word, "variable" | "executable" | "deliverable")
+}
+
 pub(super) struct Word {
     pub(super) range: Range<usize>,
     pub(super) text: String,
@@ -129,6 +152,11 @@ impl Word {
         self.english.as_ref().is_some_and(|v| {
             v.forms.has(Forms::THIRD) && (within(EN_TELLING, &v.lemma) || !within(EN_NOUN_VERBS, &v.lemma))
         })
+    }
+
+    /// `warning`, `logging`: un nome, non un gerundio.
+    pub(super) fn is_ing_noun(&self) -> bool {
+        within(ING_NOUNS, &self.text)
     }
 
     /// Codice, percorso o testo fra virgolette, ma non una versione (`>=18`, `v2`).
@@ -203,12 +231,15 @@ impl<'a> Reader<'a> {
                 _ => Class::Content,
             };
             let content = t.kind == TokenKind::Word && class == Class::Content;
-            let verbs = if content { lexicon::italian_verbs(&t.text) } else { Vec::new() };
-            let noun = content && !lexicon::italian_nouns(&t.text).is_empty();
+            // `private functions`: in inglese una parola comune non è un verbo italiano.
+            let italian = lang == Lang::It || spell_rank::common(Lang::En).binary_search(&t.text.as_str()).is_err();
+            let verbs = if content && italian { lexicon::italian_verbs(&t.text) } else { Vec::new() };
+            // `USA` è un paese, `usa` un verbo.
+            let noun = content && !lexicon::italian_nouns(&t.text).is_empty() && (t.text != "usa" || t.upper);
             let adjective = content && lexicon::italian_adjective(&t.text).is_some();
             words.push(Word {
                 range: t.range,
-                host: if content && verbs.is_empty() { lexicon::split_enclitic(&t.text) } else { None },
+                host: if content && italian && verbs.is_empty() { lexicon::split_enclitic(&t.text) } else { None },
                 english: if content { lexicon::english_verb(&t.text) } else { None },
                 text: t.text,
                 kind: t.kind,
@@ -342,6 +373,8 @@ impl<'a> Reader<'a> {
             return (order.lang == Lang::It || first || runs).then_some(order);
         };
         let sure = match next.class {
+            // `modifica non più di 3 file`.
+            Class::Neg | Class::NoDet => first && self.more_than(t, k + 1).is_some(),
             Class::Punct | Class::And | Class::Or | Class::But | Class::Then | Class::Adverb => true,
             Class::Di => first && lexicon::event_verb(&w.text, order.lang).is_some(),
             Class::Prep => first || order.lang == Lang::En,
@@ -399,6 +432,12 @@ impl<'a> Reader<'a> {
 
     pub(super) fn gerund(&self, t: &[usize], k: usize) -> Option<Order> {
         let w = self.at(t, k).filter(|w| w.class == Class::Content && w.kind == TokenKind::Word)?;
+        // `senza warning`, `without breaking changes`.
+        let named = w.is_ing_noun() && !self.opens_object(t, k + 1)
+            || w.text == "breaking" && self.at(t, k + 1).is_some_and(|n| n.text.starts_with("change"));
+        if named {
+            return None;
+        }
         let made = |lemma: String, lang, clitic| Some(Order { lemma, lang, strong: true, third: false, clitic });
         if let Some((v, clitic)) = &w.host
             && v.forms.has(Forms::GERUND)
@@ -410,6 +449,151 @@ impl<'a> Reader<'a> {
         }
         let v = w.english.as_ref().filter(|v| v.forms.has(Forms::GERUND) && (self.lang == Lang::En || w.foreign()))?;
         made(v.lemma.clone(), Lang::En, None)
+    }
+
+    /// `più di 3`, `non oltre 3`, `no more than 3` in `k`: posto del numero.
+    pub(super) fn more_than(&self, t: &[usize], k: usize) -> Option<usize> {
+        let is = |k: usize, words: &str| self.at(t, k).is_some_and(|w| within(words, &w.text));
+        let from = k + usize::from(is(k, "non no not"));
+        let next = if is(from, "più more") && is(from + 1, "di than") {
+            from + 2
+        } else if from > k && is(from, "oltre over") {
+            from + 1
+        } else {
+            return None;
+        };
+        self.at(t, next).is_some_and(is_count).then_some(next)
+    }
+
+    /// `al massimo 3`, `at most two`, `up to 5` in `k`: posto del numero.
+    pub(super) fn at_most(&self, t: &[usize], k: usize) -> Option<usize> {
+        let word = |k: usize| self.at(t, k).map_or("", |w| w.text.as_str());
+        let limit = matches!(
+            (word(k), word(k + 1)),
+            ("al", "massimo" | "minimo") | ("at", "most" | "least") | ("up", "to") | ("fino", "a")
+        );
+        (limit && self.at(t, k + 2).is_some_and(is_count)).then_some(k + 2)
+    }
+
+    /// Prima parola dopo `senza`, `without`, `with no` in `k`, se comincia un nome e non un'azione
+    /// (`senza toccare`).
+    pub(super) fn without(&self, t: &[usize], k: usize) -> Option<usize> {
+        let w = self.at(t, k)?;
+        let next = k + 1;
+        let opens = match w.text.as_str() {
+            "senza" | "without" => self.infinitive_it(t, next).is_none() && self.gerund(t, next).is_none(),
+            "with" | "con" => self.class(t, next) == Some(Class::NoDet),
+            _ => false,
+        };
+        (opens && self.group(t, next).is_some()).then_some(next)
+    }
+
+    /// Vero se tutto il pezzo è `senza test né commenti`: un divieto senza verbo.
+    pub(super) fn bare_ban(&self, t: &[usize]) -> Option<usize> {
+        let from = self.without(t, 0)?;
+        let event = self.event(t, from).is_some_and(|(_, _, next, whole)| {
+            whole || self.class(t, next).is_none_or(|c| matches!(c, Class::Prep | Class::Punct))
+        });
+        let named =
+            |k: usize| self.class(t, k) != Some(Class::Aux) && !self.only_verb(t, k) && self.governor(t, k).is_none();
+        (!event && (from..t.len()).all(named)).then_some(from)
+    }
+
+    /// Dove finisce il luogo messo davanti in `k` (`nel frontend` in `nel frontend React`) quando
+    /// quello che segue è un nome, non un verbo: prima parola dopo.
+    pub(super) fn place_end(&self, t: &[usize], k: usize) -> Option<usize> {
+        use Class::{All, Clitic, Content, Demo, Det, Di, NoDet, Only, Prep};
+        if self.class(t, k) != Some(Prep) {
+            return None;
+        }
+        let mut first = k + 1;
+        while self.class(t, first).is_some_and(|c| matches!(c, Det | Demo | Clitic)) {
+            first += 1;
+        }
+        let word = |j: usize| self.at(t, j).filter(|w| w.class == Content);
+        word(first)?;
+        let mut j = first + 1;
+        // `nel file src/api.rs`.
+        let kinds = "file modulo module cartella folder directory componente component classe class funzione function \
+             servizio service script crate package pacchetto pagina page";
+        if self.at(t, first).is_some_and(|w| within(kinds, &w.text)) && word(j).is_some_and(Word::is_name) {
+            j += 1;
+        }
+        while word(j).is_some_and(|w| w.kind == TokenKind::Word && !w.capital && !w.upper && !lexicon::is_tool(&w.text))
+        {
+            if self.sure_order(t, j, true).is_some_and(|o| o.strong) {
+                return None;
+            }
+            j += 1;
+        }
+        let object = |c: Class| matches!(c, All | Clitic | Content | Demo | Det | NoDet | Only);
+        if self.class(t, j) == Some(Di) {
+            return None;
+        }
+        if self.class(t, j).is_some_and(object) {
+            let ordered = self.sure_order(t, j, true).is_some() || self.governor(t, j).is_some();
+            return (!ordered).then_some(j);
+        }
+        // `nel lexer logos`: l'ultimo nome è la cosa, se non è un aggettivo del primo.
+        let last = word(j - 1).filter(|w| j - first >= 2 && !(w.adjective && !w.noun));
+        last.map(|_| j - 1)
+    }
+
+    /// Dove finisce il luogo o l'ambiente che comincia in `k`, se è riconoscibile come tale:
+    /// `in produzione`, `nel parser`, `in api.rs`.
+    pub(super) fn place_at(&self, t: &[usize], k: usize) -> Option<usize> {
+        if let Some((len, _)) = self.phrase(environments(), t, k) {
+            return Some(k + len);
+        }
+        let place = self.at(t, k).filter(|w| w.class == Class::Prep && within(super::draft::PLACES, &w.text));
+        let g = place.and_then(|_| self.group(t, k + 1))?;
+        (g.code || within(COMPONENTS, &g.term.lemma)).then_some(g.next)
+    }
+
+    /// `SQLite nei test` tutto intero: un oggetto con il suo luogo, e il verbo di prima.
+    pub(super) fn object_there(&self, t: &[usize], k: usize) -> Option<usize> {
+        let g = self.group(t, k).filter(|g| !g.negated)?;
+        self.place_at(t, g.next)
+    }
+
+    /// Vero se la parola inglese in `k` è il verbo dopo un luogo in apertura senza virgola: `in the
+    /// backend use Rust`, `in the user update endpoint return 404`.
+    fn follows_place(&self, t: &[usize], k: usize) -> bool {
+        let base = |j: usize| self.at(t, j).filter(|w| w.english_has(Forms::IMPERATIVE) && w.kind == TokenKind::Word);
+        let Some(w) = base(k).filter(|_| self.lang == Lang::En) else { return false };
+        let Some(prep) = (0..k).rev().find(|j| self.class(t, *j) != Some(Class::Content)) else { return false };
+        let prep = if self.class(t, prep) == Some(Class::Det) { prep.wrapping_sub(1) } else { prep };
+        let opens = self.class(t, prep) == Some(Class::Prep)
+            && (0..prep).all(|j| self.class(t, j).is_some_and(|c| matches!(c, Class::Adverb | Class::Punct)));
+        if !opens || self.class(t, k - 1) != Some(Class::Content) {
+            return false;
+        }
+        let sure = |j: usize| base(j).is_some() && self.opens_object(t, j + 1);
+        let later = (k + 1..t.len()).take_while(|j| self.class(t, *j) == Some(Class::Content)).any(sure);
+        sure(k) || within(EN_LEADS, &w.text) && !later && self.class(t, k + 1) == Some(Class::Content)
+    }
+
+    /// `build and release scripts` in `k`: due nomi che ne precisano un terzo. Dà la prima parola
+    /// dopo il nome intero.
+    pub(super) fn paired_name(&self, t: &[usize], k: usize) -> Option<usize> {
+        if self.lang != Lang::En || k == 0 {
+            return None;
+        }
+        let modifier = |j: usize| self.at(t, j).is_some_and(|w| within(EN_MODIFIERS, &w.text));
+        let joined = self.at(t, k + 1).is_some_and(|w| matches!(w.text.as_str(), "and" | "or" | "/" | "&"));
+        if !joined || !modifier(k) || !modifier(k + 2) {
+            return None;
+        }
+        let mut next = k + 3;
+        while self.at(t, next).is_some_and(|w| w.class == Class::Content && w.kind == TokenKind::Word)
+            && !self.ends_name(t, next)
+            && self.governor(t, next).is_none()
+        {
+            next += 1;
+        }
+        // Prima ci vuole un articolo o un verbo: `build and test everything` sono due ordini.
+        let led = matches!(self.class(t, k - 1), Some(Class::Det | Class::Demo | Class::Content | Class::Prep));
+        (next > k + 3 && led).then_some(next)
     }
 
     /// Verbo coniugato che descrive (`restituisce`, `ho`, `returns`), con la sua forma base.
@@ -453,7 +637,7 @@ impl<'a> Reader<'a> {
         if w.kind != TokenKind::Word {
             return false;
         }
-        if self.only_verb(t, k) {
+        if self.only_verb(t, k) || self.follows_place(t, k) {
             return true;
         }
         let object = self
@@ -487,7 +671,16 @@ impl<'a> Reader<'a> {
             v.forms.has(Forms::IMPERATIVE.with(Forms::THIRD))
                 && (!w.adjective || lexicon::action_of(&v.lemma, Lang::It) != Action::Other)
         });
-        verb && (object || self.at(t, k + 1).is_some_and(named))
+        // `assicurati che la build passi`.
+        let wished = w.noun
+            && w.has(Forms::SUBJUNCTIVE)
+            && self.class(t, k + 1).is_none_or(|c| !matches!(c, Class::Content | Class::Di))
+            && self.class(t, k - 1) == Some(Class::Content)
+            && (0..k)
+                .rev()
+                .find(|j| !matches!(self.class(t, *j), Some(Class::Content | Class::Det | Class::Clitic)))
+                .is_some_and(|j| self.at(t, j).is_some_and(|w| w.text == "che"));
+        wished || verb && (object || self.at(t, k + 1).is_some_and(named))
     }
 
     /// Gruppo del nome che comincia in `k`.
@@ -495,7 +688,7 @@ impl<'a> Reader<'a> {
         let (mut gender, mut number) = (Gender::Unknown, Number::Unknown);
         let (mut negated, mut from, mut lone) = (false, k, None);
         while let Some(w) = self.at(t, from) {
-            let counts = w.kind == TokenKind::Number
+            let counts = (w.kind == TokenKind::Number || w.class == Class::Content && is_count(w))
                 && self.at(t, from + 1).is_some_and(|n| {
                     n.kind == TokenKind::Word && n.class == Class::Content && !self.only_verb(t, from + 1)
                 });
@@ -532,6 +725,10 @@ impl<'a> Reader<'a> {
         }
         let mut run: Vec<usize> = Vec::new();
         let mut next = from;
+        if let Some(end) = self.paired_name(t, from) {
+            run.extend((from..end).filter(|j| *j != from + 1).map(|j| t[j]));
+            next = end;
+        }
         while let Some(w) = self.at(t, next) {
             let apart = next > from && t[next] != t[next - 1] + 1;
             if w.class == Class::Possessive && !run.is_empty() {
@@ -666,10 +863,7 @@ impl<'a> Reader<'a> {
             }
             run[at]
         } else {
-            let states = "stable unchanged untouched intact compatible backward-compatible backwards-compatible \
-                 as-is simple small clean short alone faster slower simpler cleaner smaller shorter safer clearer \
-                 readable minimal consistent private public optional empty green open";
-            let noun = |i: &usize| plain(i) && !within(states, &word(*i).text);
+            let noun = |i: &usize| plain(i) && !is_state(&word(*i).text);
             run.iter().rev().copied().find(noun).or(run.iter().rev().copied().find(plain)).unwrap_or(run[0])
         };
         match named {
@@ -691,6 +885,13 @@ impl<'a> Reader<'a> {
                 .then(|| lexicon::italian_adjective(&w.text));
         adjective.flatten().unwrap_or_else(|| self.noun_base(w, Gender::Unknown))
     }
+}
+
+/// Un numero, in cifre o in lettere.
+fn is_count(w: &Word) -> bool {
+    let spelled = "un uno una due tre quattro cinque sei sette otto nove dieci venti cento one two three four five six \
+         seven eight nine ten twenty";
+    w.kind == TokenKind::Number || within(spelled, &w.text)
 }
 
 /// Forma base preferita fra le letture con `forms`: quella di un verbo con una classe d'azione.

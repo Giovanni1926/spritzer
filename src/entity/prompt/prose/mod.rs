@@ -192,6 +192,9 @@ pub enum ConditionKind {
 pub struct Scope {
     /// Ambiente in forma stabile: `local`, `ci`, `test`, `staging`, `preview`, `production`.
     pub env: Option<&'static str>,
+    /// Tutti gli ambienti nominati, quando sono più d'uno (`in dev e in produzione`): allora `env` è
+    /// vuoto, ma la richiesta vale solo in questi, non dappertutto. Altrimenti vuoto.
+    pub envs: Vec<&'static str>,
     /// File, cartelle, moduli e componenti nominati come luogo (`in orders.rs`, `sull'endpoint /health`).
     pub places: Vec<String>,
     /// Chi: `admin`, `utente anonimo`.
@@ -231,13 +234,18 @@ pub struct Clause {
     pub verb: Option<Verb>,
     /// Oggetto del verbo (o nome principale di una frase senza verbo).
     pub targets: Vec<Term>,
-    /// Altri nomi della proposizione.
+    /// Altri nomi della proposizione. Quelli che si abbandonano (`al posto di MySQL`, `da Jest a…`)
+    /// e quelli che ne prendono il posto si riconoscono con [`Clause::dropped`] e
+    /// [`Clause::adopted`].
     pub around: Vec<Term>,
     /// La richiesta stessa è negata; non conta la negazione dentro una condizione.
     pub negated: bool,
     pub force: Force,
     /// `solo`, `esclusivamente`, `only`.
     pub exclusive: bool,
+    /// Ci pensa chi scrive (`il deploy lo faccio io`, `I'll do it myself`): l'agente non lo deve
+    /// fare. È sempre anche un divieto ([`Force::Ban`] e `negated`).
+    pub by_user: bool,
     pub conditions: Vec<Condition>,
     pub scope: Scope,
     pub pronouns: Vec<Pronoun>,

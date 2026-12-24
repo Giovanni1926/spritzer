@@ -884,7 +884,7 @@ pub fn bounds(clause: &Clause) -> Vec<Fact> {
         return out;
     }
     let conditional = |w: &Word| clause.conditions.iter().any(|c| c.range.start <= base + w.range.start && base + w.range.end <= c.range.end);
-    let denied = clause.negated || clause.force == Force::Ban;
+    let denied = clause.negated || clause.force == Force::Ban || clause.is_cap();
     let mut fact = |axis: &str, min: f64, max: f64, cap: bool, from: usize, to: usize| {
         let range = tokens[from].range.start..tokens[to].range.end;
         out.push(Fact::new(axis, Claim::Span { min, max, cap }, base + range.start..base + range.end, &clause.text[range]));

@@ -13,11 +13,13 @@
 //! sbagliato farebbe vedere un contrasto che non c'è.
 //!
 //! In [`words`] gli elenchi di parole grammaticali, in [`reader`] le letture delle parole, in
-//! [`aside`] i passi 2 e 3, in [`draft`] il passo 4.
+//! [`aside`] i passi 2 e 3, in [`draft`] il passo 4, in [`swap`] quello che una proposizione lascia per
+//! prendere altro.
 
 mod aside;
 mod draft;
 mod reader;
+mod swap;
 mod words;
 
 use std::ops::Range;
@@ -29,6 +31,7 @@ use aside::{Aside, separates};
 use draft::Draft;
 use reader::Reader;
 use words::*;
+pub(super) use words::{Class, other};
 
 /// Vero se il titolo o la voce vieta quello che introduce (`Da non fare`, `Out of scope`).
 pub fn heading_bans(heading: &str) -> bool {
@@ -51,6 +54,15 @@ pub fn is_label(words: &[&str]) -> bool {
     let first = &r.words[0];
     let verb = first.class == Class::Content && r.order(&r.all, 0).is_some_and(|o| o.strong || words.len() > 1);
     !verb && first.class != Class::Neg && !r.words.iter().any(|w| w.class == Class::Aux)
+}
+
+/// Parole grammaticali di una lingua (articoli, preposizioni, congiunzioni, negazioni…).
+pub(super) fn grammar(lang: Lang) -> impl Iterator<Item = (&'static str, Class)> {
+    class_table(lang).iter().map(|(word, class)| (*word, *class))
+}
+
+pub(super) fn grammar_class(word: &str, lang: Lang) -> Option<Class> {
+    class_table(lang).get(word).copied()
 }
 
 /// Vero se dopo questa parola, in minuscolo, la frase non può finire (`dal`, `e`, `the`).
@@ -111,7 +123,7 @@ impl Title {
                 c.force = Force::Allowed;
             }
         }
-        c.scope.env = c.scope.env.or(self.env);
+        c.scope.env = c.scope.env.or(self.env).filter(|_| c.scope.envs.is_empty());
         c.conditions.extend(self.condition.clone());
     }
 }
@@ -162,6 +174,18 @@ impl Reader<'_> {
             if d.clause.scope.places.is_empty() {
                 d.clause.scope.places.extend(place.clone());
             }
+            // `nel mobile usa Kotlin, nel backend Go`: due luoghi diversi, anche se non sono componenti noti.
+            if let (Some(here), Some(last)) = (&d.placed, drafts.last_mut())
+                && let Some(there) = &last.placed
+                && d.clause.verb.as_ref().map(|v| &v.lemma) == last.clause.verb.as_ref().map(|v| &v.lemma)
+                && here != there
+            {
+                for (c, place) in [(&mut d.clause, here), (&mut last.clause, there)] {
+                    if c.scope.places.is_empty() {
+                        c.scope.places.push(place.clone());
+                    }
+                }
+            }
             if let Some(last) = drafts.last() {
                 self.inherit(&mut d, last, piece);
             }
@@ -182,7 +206,10 @@ impl Reader<'_> {
                     && c.scope.places.is_empty()
             };
             // `fermati e dimmelo`: il primo non ha un oggetto.
-            let whole = self.words[spans[n - 1].end - 1].text == "fermati";
+            let verb = drafts[n - 1].clause.verb.as_ref().map_or(0, |v| v.range.start);
+            let named = self.words.iter().rev().find(|w| w.range.end <= verb).is_some_and(|w| w.class == Class::Det);
+            // `run the build and deploy the app`: `the build` è già l'oggetto.
+            let whole = named || self.words[spans[n - 1].end - 1].text == "fermati";
             if joined && !whole && alone(&drafts[n - 1].clause) {
                 let next = &drafts[n].clause;
                 let (targets, pronouns) = (next.targets.clone(), next.pronouns.clone());
@@ -214,6 +241,9 @@ impl Reader<'_> {
     fn inherit(&self, d: &mut Draft, last: &Draft, piece: &[usize]) {
         let joint = piece[0].checked_sub(1).map(|p| &self.words[p]);
         let Some(joint) = joint.filter(|w| matches!(w.class, Class::And | Class::Or | Class::Then)) else { return };
+        if d.clause.by_user || last.clause.by_user {
+            return;
+        }
         if last.front && d.envs.is_empty() {
             d.envs = last.envs.clone();
             d.front = true;
@@ -259,7 +289,7 @@ impl Reader<'_> {
                 if condition.kind == ConditionKind::Except {
                     let words: Vec<usize> = a.span.clone().collect();
                     let mut inner = Draft::default();
-                    self.complements(&words, 1, &mut inner, Action::Other);
+                    self.complements(&words, a.opening, &mut inner, Action::Other);
                     // `tranne sull'endpoint /health, che deve…`: la regola dopo vale lì.
                     if let Some(i) = next.filter(|i| self.words[spans[*i].start].class == Class::Rel) {
                         let places: Vec<String> = inner
@@ -303,7 +333,7 @@ impl Reader<'_> {
             } else {
                 let words: Vec<usize> = a.span.clone().collect();
                 let mut inner = Draft::default();
-                self.complements(&words, 1, &mut inner, Action::Other);
+                self.complements(&words, a.opening, &mut inner, Action::Other);
                 let c = &mut drafts[owner].clause;
                 let mut names = inner.clause.targets.into_iter().chain(inner.clause.around);
                 // `controlla se il parser gestisce gli errori`.
@@ -334,6 +364,7 @@ impl Reader<'_> {
         envs.dedup();
         let mut c = d.clause;
         c.scope.env = envs.first().copied().filter(|_| envs.len() == 1);
+        c.scope.envs = if envs.len() > 1 { envs } else { Vec::new() };
         c.range = self.words[span.start].range.start..self.words[span.end - 1].range.end;
         c.text = self.text[c.range.clone()].to_string();
         c.lang = Some(self.lang);
@@ -384,6 +415,8 @@ mod tests {
             out += &format!(" {:?}{}({})", x.kind, if x.negated { "!" } else { "" }, x.lemmas.join(" "));
         }
         out += &c.scope.env.map_or(String::new(), |e| format!(" @{e}"));
+        out += &c.scope.envs.iter().map(|e| format!(" @{e}")).collect::<String>();
+        out += if c.by_user { " (io)" } else { "" };
         out += &c.scope.places.iter().map(|p| format!(" in:{p}")).collect::<String>();
         out + &c.scope.role.as_ref().map_or(String::new(), |r| format!(" per:{r}"))
     }
@@ -413,7 +446,7 @@ mod tests {
              Se il test fallisce e il log è vuoto, riprova => riprovare If(test fallire log vuoto)
              Se non riesci a riprodurre il bug, chiedimi i log => chiedere [log] If!(riuscire riprodurre bug)
              Se devi aggiungere una dipendenza chiedi prima => chiedere If(dovere aggiungere dipendenza)
-             Se possibile evita unwrap => non - Ban [unwrap] If(possibile)",
+             Se possibile evita unwrap => non usare Ban [unwrap] If(possibile)",
         );
     }
 
@@ -479,6 +512,9 @@ mod tests {
              Refactora il parser senza toccare i test => refattorizzare [parser] / non toccare Ban [test]
              evita di aggiungere dipendenze => non aggiungere Ban [dipendenza]
              evita modifiche ai test => non modificare Ban [test]
+             Evita unwrap => non usare Ban [unwrap]
+             Evita i mock => non usare Ban [mock]
+             Evita commenti inutili => non - Ban [commento inutile]
              vietato usare unwrap => non usare Ban [unwrap]
              L'uso di unwrap è vietato => non usare Ban [unwrap]
              Nessuna dipendenza nuova => non - Ban [dipendenza nuovo]
@@ -537,7 +573,7 @@ mod tests {
         check(
             "Non è vietato usare unwrap => usare Allowed [unwrap]
              Non solo i test, ma anche la documentazione => - [test] [documentazione]
-             Non modificare più di 3 file => modificare Allowed [file]
+             Non modificare più di 3 file => modificare [file]
              I can't compile the project => (fatto) non compile [project]
              The tests don't run => (fatto) non run
              La finestra non si chiude => (fatto) non chiudere
@@ -553,7 +589,8 @@ mod tests {
             "Nessun test deve fallire => non fallire Ban [test]
              Nessuno dei test esistenti va modificato => non modificare Ban [test esistente]
              None of the existing tests should change => non change Ban [test existing]
-             Password cannot be empty => non - Ban [password]",
+             Password cannot be empty => non be Ban [password]
+             Il campo email non può essere vuoto => non essere Ban [campo email]",
         );
     }
 
@@ -602,6 +639,7 @@ mod tests {
              Modifica o cancella i test => modificare [test] / cancellare [test]
              Modifica il backend, non il frontend => modificare [backend] / non modificare Ban [frontend]
              Usa tokio, non async-std => usare [tokio] / non usare Ban [async-std]
+             Usa Postgres e non MySQL => usare [postgres] / non usare Ban [mysql]
              Refactora il modulo mantenendo le API => refattorizzare [modulo] / mantenere [api]
              Non toccare il db, massimo 200 righe => non toccare Ban [db] / - [riga]",
         );
@@ -614,7 +652,7 @@ mod tests {
              Return 404 => return [404]
              Test the parser => test [parser]
              Open a pull request => open [request pull]
-             Commit messages must be in English => - Must [message commit]
+             Commit messages must be in English => be Must [message commit]
              Build fails on Windows => (fatto) fail
              Turn off the cache => turn off [cache]",
         );
@@ -640,7 +678,8 @@ mod tests {
             "In locale usa SQLite, in produzione Postgres => usare [sqlite] @local / usare [postgres] @production
              In dev mostra un avviso se manca una chiave, in produzione usa l'inglese => \
              mostrare [avviso] If(mancare chiave) @local / usare [inglese] @production
-             In dev e in produzione usa i log => usare [log]
+             In dev e in produzione usa i log => usare [log] @local @production
+             In dev, staging e produzione usa gli stessi segreti => usare [stesso segreto] @local @production @staging
              Logga le query in dev => loggare [query] @local
              Esegui i test in CI => eseguire [test] @ci
              Non usare mock nei test => non usare Ban [mock] @test
@@ -649,8 +688,201 @@ mod tests {
              Porta la nuova versione in produzione => portare [versione nuovo] @production
              Usa la cache in produzione ma non in locale => usare [cache] @production / non usare Ban [cache] @local
              On staging, run the migrations and seed the DB => run [migration] @staging / seed [db] @staging
-             Aggiungi il log in staging e in produzione => aggiungere [log]",
+             Aggiungi il log in staging e in produzione => aggiungere [log] @production @staging
+             Usa Postgres in produzione e SQLite nei test => usare [postgres] @production / usare [sqlite] @test
+             In CI run all tests, locally only the unit ones => run [test] @ci / run solo [one unit] @local",
         );
+    }
+
+    #[test]
+    fn without_and_no_ban_the_name_after_them() {
+        check(
+            "Rispondi senza emoji => rispondere / non - Ban [emoji]
+             Rispondi in italiano senza preamboli => rispondere / non - Ban [preambolo]
+             Implementa la ricerca senza test => implementare [ricerca] / non - Ban [test]
+             Aggiorna il codice senza test né commenti => aggiornare [codice] / non - Ban [test] [commento]
+             Return plain text, no markdown => return [text plain] / non - Ban [markdown]
+             Write the parser with no comments => write [parser] / non - Ban [comment]
+             Senza librerie esterne, implementa il parser => non - Ban [libreria esterno] / implementare [parser]
+             Codice pulito, senza commenti => - [codice pulito] / non - Ban [commento]
+             Refactora il modulo senza breaking change => refattorizzare [modulo] / non - Ban [change breaking]
+             Build the page without any framework => build [page] / non - Ban [framework]
+             Fallo senza librerie => fare ~lo / non - Ban [libreria]",
+        );
+    }
+
+    #[test]
+    fn without_after_a_name_may_describe_it() {
+        check(
+            "Elimina i file senza estensione => eliminare [file]
+             Mostra gli ordini senza fattura => mostrare [ordine]
+             Aggiungi un test per gli utenti senza email => aggiungere [test]
+             Aggiungi i test alle funzioni senza test => aggiungere [test]
+             Refactor functions without types => refactor [function]
+             Create a user without a password => create [user]
+             Fai il deploy senza la mia conferma => deployare [deploy]
+             L'app deve funzionare senza JavaScript => funzionare Must [app]
+             Without tests, this code is fragile => (fatto) -
+             Users without an email should not get notifications => non get Ban [notification]
+             Compila senza warning => compilare",
+        );
+    }
+
+    #[test]
+    fn the_verb_is_shared_by_parallel_places() {
+        check(
+            "Nel backend usa Rust, nel frontend React => usare [rust] in:backend / usare [react] in:frontend
+             In the backend use Rust, in the frontend React => use [rust] in:backend / use [react] in:frontend
+             Per il lint usa ESLint, per lo stile Tailwind => usare [eslint] in:lint / usare [tailwind] in:stile
+             Nel frontend usa React, nel backend Express e nel worker Redis => \
+             usare [react] in:frontend / usare [express] in:backend / usare [redis] in:worker
+             Nel parser aggiungi un log e nel lexer un test => aggiungere [log] in:parser / aggiungere [test] in:lexer
+             Use npm in the frontend and cargo in the backend => use [npm] in:frontend / use [cargo] in:backend
+             Nel parser aggiungi un log, in particolare per gli errori => aggiungere [log] in:parser
+             In the user update endpoint return 404 => return [404]
+             In the parser fix error handling => fix [handling error] in:parser",
+        );
+    }
+
+    #[test]
+    fn a_negated_number_is_a_cap() {
+        check(
+            "Modifica non più di 3 file => modificare [file]
+             Do not change more than 3 files => change [file]
+             no more than 3 files => - [file]
+             Non più di due dipendenze nuove => - [dipendenza nuovo]
+             Answer in no more than 5 lines => answer
+             Il file non deve avere più di 300 righe => avere Must [riga]
+             La funzione non deve superare le 20 righe => non superare Ban [riga]
+             At most two new functions => - [function new]",
+        );
+        let cap = |text: &str| read(text)[0].is_cap();
+        assert!(["Non modificare più di 3 file", "Answer in no more than 5 lines"].into_iter().all(cap));
+        assert!(!["Servono più di 3 file", "Non modificare i file"].into_iter().any(cap));
+        let facts = super::super::cards::bounds(&read("Non aggiungere più di 2 dipendenze")[0]);
+        assert_eq!(facts[0].claim, super::super::cards::Claim::Span { min: 0.0, max: 2.0, cap: true });
+    }
+
+    #[test]
+    fn needs_and_facts_keep_subject_and_object() {
+        check(
+            "Le funzioni private non servono test => non - Allowed [test]
+             Private functions don't need tests => non - Allowed [test]
+             Le funzioni interne non richiedono documentazione => non - Allowed [documentazione]
+             Non servono test per le funzioni private => non - Allowed [test]
+             Le route interne non hanno limiti => (fatto) non avere [limite]
+             Il servizio ha un bug sul login => (fatto) avere [bug] in:login
+             Il progetto usa Node 18 => (fatto) usare [node 18]
+             The project uses Node 18 => (fatto) use [node 18]",
+        );
+        let around = |text: &str| read(text)[0].around.iter().map(|t| t.lemma.clone()).collect::<Vec<_>>();
+        assert_eq!(around("Le funzioni private non servono test"), ["funzione"]);
+        assert_eq!(around("Le route interne non hanno limiti"), ["route"]);
+    }
+
+    #[test]
+    fn passives_and_impersonal_forms_are_requests() {
+        check(
+            "I test vanno scritti in inglese => scrivere Must [test]
+             le credenziali vanno lette da variabili d'ambiente => leggere Must [credenziale]
+             sessions must be kept in Redis => keep Must [session]
+             The config has to be read from the environment => read Must [config]
+             Errors should never be swallowed => non swallow Ban [error]
+             the API should stay REST => stay [api]
+             voglio Java 17 => - [java 17]
+             mi serve un endpoint per gli ordini => - [endpoint]
+             I want a dark theme => - [theme dark]
+             make sure every new function has a test => have [test]
+             Assicurati che ogni endpoint abbia un test => avere [test]
+             Assicurati che la build passi => passare [build]
+             Assicurati che non ci siano warning => non - Ban [warning]
+             si lavora su main => lavorare
+             I commit si scrivono in inglese => scrivere [commit]
+             Si apre un popup => (fatto) aprire [popup]
+             Come si usa Zod? => (domanda) usare [zod]",
+        );
+    }
+
+    #[test]
+    fn what_the_user_does_is_not_for_the_agent() {
+        check(
+            "Il deploy lo faccio io => non deployare Ban [deploy] (io)
+             I test li scrivo io => non scrivere Ban [test] (io)
+             Al merge ci penso io => non mergiare Ban [merge] (io)
+             Faccio io il deploy => non deployare Ban [deploy] (io)
+             Lascia a me il deploy => non deployare Ban [deploy] (io)
+             I'll do it myself => non do Ban (io)
+             I'll take care of the release => non release Ban [release] (io)
+             I'm going to run the migrations myself => non run Ban [migration] (io)
+             Non committare, lo faccio io => non committare Ban / non fare Ban (io)
+             Scrivi il codice, i test li scrivo io => scrivere [codice] / non scrivere Ban [test] (io)
+             Io uso Windows => (fatto) usare [windows]
+             Usa il formato che uso io => usare [formato]
+             I'll add more details later => (fatto) add [later detail]
+             I test non li toccare => non toccare Ban [test]
+             Il parser lo restituisce => (fatto) restituire ~lo in:parser",
+        );
+    }
+
+    #[test]
+    fn making_something_happen_keeps_its_verb() {
+        check(
+            "Make the tests pass => pass [test]
+             Make the parser faster => make [parser]
+             Make a new endpoint for orders => make [endpoint new]
+             Rendi il parser più veloce => rendere [parser]
+             Rendi pubblico il metodo => rendere [metodo]
+             Rispondi in inglese => rispondere",
+        );
+        let action = |text: &str| read(text)[0].verb.as_ref().unwrap().action;
+        for text in ["Make the parser faster", "Rendi il parser più veloce", "Rendi pubblico il metodo"] {
+            assert_eq!(action(text), Action::Mutate, "{text}");
+        }
+        assert_eq!(action("Rispondi in inglese"), Action::Emit);
+    }
+
+    #[test]
+    fn english_modifiers_joined_by_and_are_one_name() {
+        check(
+            "Update the build and release scripts => update [script build release]
+             Show the before and after numbers => show [number before after]
+             Write unit and integration tests => write [test unit integration]
+             Update the README and the tests => update [readme] [test]
+             Update the parser and unit tests => update [parser] [test unit]
+             Run the build and deploy the app => build / deploy [app]",
+        );
+    }
+
+    #[test]
+    fn what_is_left_behind_is_told_from_what_replaces_it() {
+        let sides = |text: &str| {
+            let clauses = read(text);
+            let names =
+                |terms: Vec<&super::super::Term>| terms.iter().map(|t| t.lemma.clone()).collect::<Vec<_>>().join(" ");
+            clauses
+                .iter()
+                .map(|c| format!("{} -> {}", names(c.dropped()), names(c.adopted())))
+                .collect::<Vec<_>>()
+                .join(" / ")
+        };
+        for (text, expected) in [
+            ("Usa Postgres al posto di MySQL", "mysql -> "),
+            ("Usa Postgres invece di MySQL", "mysql -> "),
+            ("use tokio instead of async-std", "async-std -> "),
+            ("use Postgres rather than MySQL or MariaDB", "mysql mariadb -> "),
+            ("sostituisci moment con date-fns", "moment -> date-fns"),
+            ("replace moment with date-fns", "moment -> date-fns"),
+            ("migra da Node 18 a Node 22", "node -> node"),
+            ("migra da npm a pnpm", "npm -> pnpm"),
+            ("move the tests from Jest to Vitest", "jest -> vitest"),
+            ("use native functions to replace lodash", "lodash -> "),
+            ("preferisci Postgres a MySQL", "mysql -> "),
+            ("Sposta la funzione da utils.rs a helpers.rs", " -> "),
+            ("Implementa il login con React", " -> "),
+            ("Aggiungi un campo a User", " -> "),
+        ] {
+            assert_eq!(sides(text), expected, "{text}");
+        }
     }
 
     #[test]

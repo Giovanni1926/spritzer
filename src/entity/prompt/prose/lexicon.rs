@@ -278,7 +278,7 @@ const IT_ACTIONS: &[(Action, &str)] = &[
     (
         Action::Remove,
         "rimuovere eliminare cancellare togliere disinstallare svuotare droppare scartare buttare levare azzerare \
-         sfoltire",
+         sfoltire abbandonare dismettere",
     ),
     (
         Action::Add,
@@ -326,13 +326,42 @@ const IT_ACTIONS: &[(Action, &str)] = &[
 /// Verbi del mestiere che Morph-it! non ha e che non entrano in una classe.
 const IT_OTHER: &str = "mockare stashare forkare stubbare wrappare cachare parsare resettare serializzare \
      deserializzare benchmarkare triggerare fetchare streammare hardcodare cliccare switchare decommentare \
-     abilitare validare downloadare uploadare customizzare swappare settare autocommittare";
+     abilitare validare downloadare uploadare customizzare swappare settare autocommittare catchare spinnare \
+     linkare sanitizzare hashare throttlare debouncare paginare deduplicare containerizzare dockerizzare \
+     backportare tokenizzare indicizzare denormalizzare loopare stylare embeddare lintare";
+
+/// Verbi di Morph-it! che un prompt usa di continuo e che non entrano in una classe.
+const IT_EVERYDAY: &str = "accadere accedere accettare aggiungere andare annullare appartenere applicare \
+     approvare aprire archiviare arrivare aspettare assegnare assicurare associare attendere attivare avere \
+     avviare avvisare bastare bisognare bloccare calcolare cambiare caricare cominciare commentare comparire \
+     completare comunicare concordare condividere confermare configurare consentire contare contenere continuare \
+     controllare convenire coprire corrispondere costare costruire crescere dare decidere dipendere discutere \
+     diventare documentare domandare dovere duplicare entrare esistere esporre esportare essere evitare fallire \
+     fare fermare filtrare finire fornire funzionare garantire gestire guidare impostare indicare inizializzare \
+     iniziare inviare lavorare limitare mancare mandare mettere mostrare nascondere navigare occupare ordinare \
+     ottenere parlare partecipare passare pensare perdere permettere piacere portare potere premere prendere \
+     preparare prevedere procedere produrre proporre proteggere provare raccogliere raggiungere raggruppare \
+     registrare rendere ricaricare ricevere richiamare richiedere riconoscere ricordare rifare rifiutare \
+     rimandare rimanere ripetere riprendere riprodurre riprovare risolvere risultare riuscire rompere salvare \
+     sapere sbagliare scadere scaricare scegliere scendere scorrere segnalare seguire selezionare sembrare \
+     separare servire specificare stare succedere suggerire superare supporre supportare tagliare tenere \
+     terminare tornare tradurre trasferire trattare uscire valere vedere venire volere votare";
+
+/// Verbi di [`IT_EVERYDAY`] che nessuno mette all'imperativo in un prompt (`serve`, non `servi`).
+const IT_STATES: &str = "accadere appartenere avere bastare bisognare comparire convenire corrispondere costare crescere \
+     dipendere dovere esistere essere fallire funzionare mancare piacere potere riuscire risultare sapere sbagliare \
+     scadere sembrare servire succedere valere venire volere";
 
 /// Altre forme base dello stesso verbo, in quella usata nelle schede.
 const IT_ALIASES: &[(&str, &str)] = &[
     ("autocommittare", "committare"),
     ("commitare", "committare"),
     ("deploiare", "deployare"),
+    ("builddare", "buildare"),
+    ("downloaddare", "downloadare"),
+    ("forkkare", "forkare"),
+    ("mockkare", "mockare"),
+    ("uploaddare", "uploadare"),
     ("fixxare", "fixare"),
     ("mergeare", "mergiare"),
     ("puschare", "pushare"),
@@ -340,11 +369,17 @@ const IT_ALIASES: &[(&str, &str)] = &[
     ("refactorizzare", "refattorizzare"),
     ("rifattorizzare", "refattorizzare"),
     ("skipare", "skippare"),
+    ("typare", "tipizzare"),
+    ("tipare", "tipizzare"),
+    ("velocizzare", "accelerare"),
 ];
 
 const EN_ACTIONS: &[(Action, &str)] = &[
     (Action::Preserve, "keep maintain preserve retain leave respect freeze stay remain"),
-    (Action::Remove, "remove delete drop erase strip uninstall purge prune eliminate discard clear unset"),
+    (
+        Action::Remove,
+        "remove delete drop erase strip uninstall purge prune eliminate discard clear unset abandon ditch",
+    ),
     (
         Action::Add,
         "add install insert include append attach import introduce create implement generate define declare scaffold \
@@ -353,7 +388,7 @@ const EN_ACTIONS: &[(Action, &str)] = &[
     (
         Action::Mutate,
         "modify change alter rewrite replace substitute update edit touch adapt transform refactor rename move convert \
-         migrate correct fix repair restructure simplify optimize optimise improve extend extract split unify reorder \
+         migrate correct fix repair restructure simplify optimize optimise improve polish extend extract split unify reorder \
          reduce increase clean bump revert modularize centralize parametrize parameterize shorten patch upgrade \
          downgrade tweak adjust overwrite override restore port inline rework reorganize swap align invert",
     ),
@@ -392,6 +427,7 @@ const EN_OTHER: &str = "abort accept access achieve act activate adhere allow ap
      propagate propose protect provide provision pull put query queue raise reach rearrange recalculate receive \
      recommend recompile recompute reconcile record recreate redirect redo refer reference refine reformat refresh \
      regenerate register reindex reject relax reload rely remember repeat reproduce require reset resize resolve \
+     exceed surpass swallow leak favor \
      restrict retry revise revoke rewire roll rotate round route sanitize save say scale scan schedule scope scroll \
      see seed seem select send separate serialize serve set share shift shrink shuffle sign simulate sketch sleep \
      slow solve sort spawn specify speed spin stage standardize stash stick stop store stream stringify stub style \
@@ -549,6 +585,79 @@ const TECH_NAMES: &str = "actix alembic angular ansible apache astro async-std a
      ruby ruff scala sentry sequelize smol spring sqlalchemy sqlx storybook stripe supabase swc swift symfony tauri \
      tokio trpc turbopack turborepo typeorm uvicorn vercel vitest vuex webpack winston yup zustand";
 
+/// Strumenti e tecnologie fra i nomi del vocabolario tecnico: cose che si scelgono, non parti del
+/// programma come `email`.
+const TOOLS: &str = "docker eslint git github gitlab graphql java javascript kotlin kubernetes mysql next node npm oauth \
+     postgres postgresql prettier python react redis regex rust sass sql sqlite svelte tailwind terraform typescript \
+     vite vue yarn";
+
+/// Altre tecnologie: servono a non prendere per un refuso un nome giusto (`postgrest` non è `postgres`).
+const RARE_NAMES: &str = "aerospike ahash aider aiofiles aiohttp ajv alacritty algolia alpinejs amqp antd anthropic anyio \
+     appium aqara arangodb argocd arrayvec artifactory askama assertj asyncio asyncpg autoprefixer \
+     avalonia avro babylonjs bazel beautifulsoup bignumber bigquery bincode bindgen biome bitbucket \
+     blazor bokeh boto buildah buildkite bullmq bulma bunx bytemuck caddy cbindgen certbot cffi \
+     checkstyle chokidar chrono chumsky clickhouse clsx cobol cockroachdb codecov codemirror codepen \
+     colima commitizen commitlint conda coredns cosmosdb couchbase couchdb cpython cratedb crossplane crossterm \
+     cython cytoscape dagster dapr dashmap dask dateutil dayjs dbt deadpool dependabot detekt \
+     devcontainer devspace dexie dgraph distroless dompurify dotenv dramatiq dremio duckdb dynatrace \
+     echarts ecto egui ejs eks eleventy elysia embla esno etcd ethers eventlet execa fabricjs fargate \
+     faunadb ffmpeg firebird firestore fluentd fluxcd flyctl formik fsharp fsnotify fullcalendar gensim \
+     gevent gitea gke glfw gloo gomega gorm gpg gradio grafana greenlet greenplum groq gsap gson guice \
+     gunicorn hapi haproxy hashbrown hasura haxe hbase headlessui hecs helmfile hikari hikaricp homebrew \
+     hono hsqldb httpie huggingface idris immer indexmap indicatif indoc influxdb inkscape ioredis \
+     ipython isort istio itertools jacoco jaeger jax jedis jfrog jimp jinja jmeter joblib joi jooq jotai \
+     jsdom jsonnet jsonschema jsonwebtoken jss jupyter kaniko karpenter keda keras keydb kibana knip koa \
+     koin konva kops kotest ktlint ktor kubectl kustomize kuzu kysely lancedb langchain langfuse \
+     langgraph leptos lettre libuv lightgbm linkerd liquibase litellm llamaindex localstack logback \
+     logrus loguru lombok lowdb lua luxon lxml mako mantine mapbox mapstruct markdownlint mathjax \
+     matplotlib mediasoup mediatr meilisearch memchr memgraph micronaut miette mikroorm milvus mimalloc \
+     minijinja minikube mithril mjml mkdocs mlflow mobx mockall mockgen mockito modbus mojo moka moshi \
+     mqtt msal msbuild msgpack mssql msw mui mypy nagios nalgebra nanoid nanostores nativewind neovide \
+     neovim netlify netty networkx newrelic ngrok nim nixos nltk nock nodemailer nodemon nom nox \
+     nprogress nuget nunit nunjucks nvm nyc octokit okd okio okta ollama onnx opencv openfaas opengl \
+     openpgp openpyxl openrouter opensearch openshift openssl opentelemetry opentofu opsgenie orbstack \
+     orientdb orjson oxc oxlint pagerduty papaparse paramiko passlib pdfjs pdm petgraph pgadmin pgbouncer \
+     pgvector phaser photoswipe pinecone pinia pipenv pixijs planetscale plotly plpgsql polars postcss \
+     postgis postgrest posthog preact preline primeng prolog proptest prost psql psutil psycopg pulumi \
+     purescript pycharm pycryptodome pygame pyinstaller pylint pymongo pymysql pyright pyspark pytorch \
+     pyyaml pyzmq qdrant quarkus questdb quic qwen qwik radix raku rambda ramda ratatui raylib rcgen redb \
+     rethinkdb rhai rimraf rkyv rmp rocksdb ropey rspack rspec rstest ruma runc rusqlite rustls rustup \
+     rxjs saltstack sanic schemars scipy scrapy scylladb sdl seaborn serilog setuptools shiki sidekiq \
+     signale signalr singlestore sinon skaffold sklearn slint slonik slotmap smallvec snabbdom socketio \
+     solidjs solr sonarqube spacy splide splunk sqlc src ssms statsd strapi streamlit structlog stylelint \
+     sumologic superstruct surrealdb swiftui swiper swr sybase sympy syntect systemjs tailwindcss talos \
+     tanstack tantivy tarantool tarpc tcl teamcity tekton telegraf telepresence tensorflow teradata \
+     terragrunt testcafe thanos thiserror threejs thymeleaf tidb timescaledb tinymce tippy tqdm traefik \
+     trivy trybuild tsup tsyringe tungstenite turso twilio twingate typedoc typegoose typer typesense \
+     typst uglify ujson umami unocss upstash ureq urql uvloop uwp uwsgi vaadin valgrind valibot valkey \
+     valtio veevalidate velero verilog vhdl victoriametrics vitepress vitess vllm voltdb vuejs vuelidate \
+     vuetify vueuse vulkan vultr wagmi walkdir wandb wasmtime weaviate webdriver webgpu weblogic \
+     websphere webstorm werkzeug wezterm wgpu wildfly windicss winforms winit wireguard wiremock wouter \
+     wpf xcode xgboost xshell xstate xunit yapf yargs yugabyte zabbix zerocopy zerolog zeromq zipkin";
+
+/// Sigle, comandi e parole del mestiere che i dizionari non hanno e che non sono strumenti.
+const TERMS: &str = "abac acl adr aks allowlist argc argparse args argv arn ascii asciidoc ast attrs avif awk \
+     backfill backfills backoff backpressure bashrc bdd bff bitflags bitmask bitrate bom brotli browserslist btn \
+     btree buf cachebusting camelcase captcha cdn cfg cgroup cherrypick chmod chown chroma cidr clientside \
+     codemod codeowners configmap const coroutine cors cqrs cron crontab csr csrf cssom cte ctor cuda cuid \
+     daemonset dao dataframe datasource datastore datepicker dbs ddd dedup deduplication demuxer denormalize \
+     denormalized denylist deserializer deserializzazione dhcp dml dns dockerignore dotfile dotfiles dto dtor \
+     ecr ecs editorconfig elb embeddings entrypoint envrc envs eol epoll errno eslintrc esm etag etl failover \
+     falsy favicon ffi fifo finetuning formatter framerate fullstack gcs geojson gitattributes globbing \
+     goroutine hashset hcl healthcheck heapdump hexdump hmac hsl httpx iam idempotency idempotente idempotenti \
+     idempotenza ids idx imap indexeddb ipc isr iterable jdbc jitter jsconfig jsonb jwks keepalive keychain \
+     keyframe keyring keystore kpi kubelet ldap leveldb lgtm libc lifo linkedlist liveness llm localstorage \
+     logits lru marshaller memoization mfa minifier mtls muxer mvc mvp mvvm nav navbar navbars ndarray nfs nohup \
+     noindex npmignore npmrc nullish nvmrc offboarding oidc okr olap oltp pascalcase paxos permalink pkce poc \
+     pojo polyfill prettierrc procfile protobuf ptr pty pubsub pwa pwd querystring quickcheck rbac rds readonly \
+     reflog req rerank retrocompatibile retrocompatibili retrocompatibilità rfc rgb rgba rsync saml \
+     sanitizzazione scp scss sed serverside sessionstorage sftp sharding sigkill sigterm simd sla slo smb smtp \
+     snackbar sns softmax sourcemap spinlock sqs src sse ssg sso ssr standup statefulset storypoint str struct \
+     subnet subtree syscall systemd tabbar tcp tdd teardown tempfile tfvars tmpfs tokenization tokenizzazione \
+     topbar totp transpiler trie truthy tsc tsconfig tsx ttl tty typecheck typings udp ulid untar upsert upserts \
+     urlencode utc utils validatore validatori vec vimrc virtualenv vnode vpc vpn wcag wget wip wireframe xargs \
+     xss zindex zstd";
+
 /// Genere dei nomi stranieri che si usano in italiano e che Morph-it! non ha.
 const LOAN_FEMININE: &str = "api app build cache cli demo dashboard feature gui home homepage issue label lib pipeline \
      pr preview pull query release repository sandbox suite toolbar ui url codebase dependency patch";
@@ -590,6 +699,69 @@ pub fn action_of(lemma: &str, lang: Lang) -> Action {
         return action;
     }
     first.get(lemma).or_else(|| second.get(lemma)).copied().unwrap_or_default()
+}
+
+/// Vero per i verbi italiani che un prompt usa di continuo: quelli delle classi, del gergo e i più
+/// comuni.
+pub fn is_everyday(lemma: &str) -> bool {
+    static VERBS: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    VERBS.get_or_init(|| everyday().collect()).contains(lemma)
+}
+
+fn everyday() -> impl Iterator<Item = &'static str> {
+    it_actions().keys().copied().chain(IT_OTHER.split_whitespace()).chain(IT_EVERYDAY.split_whitespace())
+}
+
+/// Forme con cui comincia una richiesta: imperativo e infinito dei verbi di tutti i giorni, in italiano
+/// anche con i pronomi attaccati (`spiegami`, `aggiornalo`).
+pub fn orders(lang: Lang) -> &'static [String] {
+    static FORMS: OnceLock<[Vec<String>; 2]> = OnceLock::new();
+    &FORMS.get_or_init(|| {
+        let english = en_actions().keys().map(|v| v.to_string()).collect();
+        let orders = everyday().filter(|v| !is_state(v));
+        let mut italian: Vec<String> = orders.flat_map(order_forms).collect();
+        for (alias, _) in IT_ALIASES {
+            italian.extend([alias.to_string(), alias[..alias.len() - 2].to_string()]);
+        }
+        italian.extend("dimmi dammi fammi facci fallo falla falli falle dillo".split_whitespace().map(str::to_string));
+        [italian, english]
+    })[usize::from(lang == Lang::En)]
+}
+
+/// Vero per i verbi che descrivono e non ordinano (`servire`, `esistere`).
+pub fn is_state(lemma: &str) -> bool {
+    IT_STATES.split_whitespace().any(|v| v == lemma)
+}
+
+/// Forme dei verbi di tutti i giorni, tranne passato e futuro.
+pub fn verb_forms(lang: Lang) -> Vec<String> {
+    if lang == Lang::En {
+        let base = en_actions().keys().flat_map(|v| [v.to_string(), format!("{v}s")]);
+        return base.chain(EN_IRREGULAR.iter().map(|(form, _)| form.to_string())).collect();
+    }
+    let pack = verb_pack();
+    let verbs = everyday().filter_map(|v| Some((v, &pack.shapes[pack.shape[pack.find(v)?] as usize])));
+    let forms = verbs.flat_map(|(v, shape)| {
+        let stem = v.strip_suffix(pack.tails[shape.tail as usize].as_str()).unwrap_or(v);
+        let present = shape.ends.iter().filter(|(_, cells)| cells.contains(|c| !matches!(c, 'f' | 'u')));
+        present.map(move |(end, _)| format!("{stem}{end}"))
+    });
+    forms.collect()
+}
+
+fn order_forms(lemma: &str) -> Vec<String> {
+    let pack = verb_pack();
+    let Some(i) = pack.find(lemma) else { return Vec::new() };
+    let shape = &pack.shapes[pack.shape[i] as usize];
+    let stem = lemma.strip_suffix(pack.tails[shape.tail as usize].as_str()).unwrap_or(lemma);
+    let hosts = shape.ends.iter().filter(|(_, cells)| cells.contains(['I', 'm'])).flat_map(|(end, cells)| {
+        let form = format!("{stem}{end}");
+        // `modificare` perde la `e` davanti al pronome.
+        let host = if cells.contains('I') { form.trim_end_matches('e').to_string() } else { form.clone() };
+        let bound = ["lo", "la", "li", "le", "mi", "ne"].map(|c| format!("{host}{c}"));
+        [form].into_iter().chain(bound)
+    });
+    hosts.collect()
 }
 
 /// Forma base usata nelle schede: le varianti del gergo (`refactorare`, `mergeare`) diventano una.
@@ -639,6 +811,15 @@ pub fn italian_verbs(form: &str) -> Vec<VerbForm> {
             _ => continue,
         };
         add(alias, forms);
+    }
+    if out.is_empty() {
+        // Congiuntivo imperfetto, che le tabelle non hanno: `vorrei che i test passassero`.
+        for (end, base) in [("asse", "are"), ("esse", "ere"), ("isse", "ire")] {
+            let stem = form.strip_suffix("ro").unwrap_or(form).strip_suffix(end);
+            if let Some(lemma) = stem.map(|s| format!("{s}{base}")).filter(|v| verb_pack().find(v).is_some()) {
+                out.push(VerbForm { lemma, forms: Forms::SUBJUNCTIVE });
+            }
+        }
     }
     out
 }
@@ -801,6 +982,30 @@ pub fn italian_adjective(form: &str) -> Option<String> {
     participle.then(|| format!("{stem}o"))
 }
 
+/// Genere e numero che un articolo, o una preposizione articolata, chiede al nome.
+pub fn article_agreement(article: &str) -> (Gender, Number) {
+    match article {
+        "il" | "lo" | "un" | "uno" | "del" | "dello" | "al" | "allo" | "dal" | "dallo" | "nel" | "nello" | "sul"
+        | "sullo" | "questo" | "quel" => (Gender::Masc, Number::Sing),
+        "la" | "una" | "della" | "alla" | "dalla" | "nella" | "sulla" | "questa" | "quella" => {
+            (Gender::Fem, Number::Sing)
+        }
+        "i" | "gli" | "dei" | "degli" | "ai" | "agli" | "dai" | "dagli" | "nei" | "negli" | "sui" | "sugli"
+        | "questi" | "quei" => (Gender::Masc, Number::Plur),
+        "le" | "delle" | "alle" | "dalle" | "nelle" | "sulle" | "queste" | "quelle" => (Gender::Fem, Number::Plur),
+        _ => (Gender::Unknown, Number::Unknown),
+    }
+}
+
+/// Nome con una forma sola per singolare e plurale: `il test`, `i test`.
+pub fn is_invariable(word: &str) -> bool {
+    let singular = english_singular(word);
+    let loan = |list: &str| list.split_whitespace().any(|w| w == word || w == singular);
+    loan(LOAN_FEMININE)
+        || loan(LOAN_MASCULINE)
+        || matches!(noun_agreement(word), (Gender::Masc | Gender::Fem, Number::Unknown))
+}
+
 /// Genere e numero di un nome: vuoti se la forma vale per più letture (`città`, `test`) o non è
 /// nota. Per i nomi stranieri il genere con cui si usano in italiano.
 pub fn noun_agreement(form: &str) -> (Gender, Number) {
@@ -868,7 +1073,9 @@ pub fn english_singular(form: &str) -> String {
         "windows",
         "yes",
     ];
-    if form.len() < 4 || SAME.contains(&form) || !form.is_ascii() {
+    // `date-fns`: una sigla dopo il trattino non è un plurale.
+    let initials = form.rsplit_once('-').is_some_and(|(_, last)| last.len() < 4);
+    if form.len() < 4 || initials || SAME.contains(&form) || !form.is_ascii() {
         return form.to_string();
     }
     if let Some(stem) = form.strip_suffix("ies").filter(|s| s.len() > 1) {
@@ -884,10 +1091,23 @@ pub fn english_singular(form: &str) -> String {
     }
 }
 
-/// Nome del mestiere: vocabolario tecnico del controllo ortografico o tecnologia nota.
+/// Nome del mestiere: vocabolario tecnico del controllo ortografico, tecnologia o sigla nota.
 pub fn is_tech_name(word: &str) -> bool {
     static NAMES: OnceLock<HashSet<&'static str>> = OnceLock::new();
-    spell_lang::is_technical(word) || NAMES.get_or_init(|| TECH_NAMES.split_whitespace().collect()).contains(word)
+    spell_lang::is_technical(word)
+        || is_tool(word)
+        || NAMES.get_or_init(|| TERMS.split_whitespace().collect()).contains(word)
+}
+
+/// Librerie, linguaggi e servizi più usati: quelli che si riconoscono anche scritti male.
+pub fn tools() -> impl Iterator<Item = &'static str> {
+    TECH_NAMES.split_whitespace().chain(TOOLS.split_whitespace())
+}
+
+/// Vero per una libreria, un linguaggio o un servizio che si può scegliere di usare o no.
+pub fn is_tool(word: &str) -> bool {
+    static NAMES: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| tools().chain(RARE_NAMES.split_whitespace()).collect()).contains(word)
 }
 
 /// Vero se la parola, in minuscolo, è un verbo, un nome o un aggettivo di questo lessico: non è un

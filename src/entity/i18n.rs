@@ -2581,6 +2581,9 @@ static EN: &[(&str, &str)] = &[
     ("A cosa si riferisce «{}»? Nel prompt non c'è niente che gli corrisponda: scrivi il nome.", "What does “{}” refer to? Nothing in the prompt matches it: write the name."),
     ("«{}» non ha niente in comune con le altre richieste: è finita qui per sbaglio?", "“{}” has nothing in common with the other requests: is it here by mistake?"),
     ("«{}» {}: manca quale aspetto (velocità, leggibilità, sicurezza…) e come si vede che è riuscito.", "“{}” {}: it does not say which aspect (speed, readability, security…) nor how to tell it worked."),
+    ("«{}» non dice cosa: scrivi quale parte e cosa non va.", "“{}” does not say what: name the part and what is wrong with it."),
+    ("«{}» non dice cosa cercare: scrivi cosa vuoi sapere o cosa va cambiato.", "“{}” does not say what to look for: write what you want to know or what should change."),
+    ("«{}» non dice quanto né dove: scrivi una misura («sotto i 200 ms») o quale parte è lenta.", "“{}” does not say how much nor where: write a measure (“under 200 ms”) or which part is slow."),
     ("«{}» non dice cosa cambiare: manca quale aspetto e come si vede che è riuscito.", "“{}” does not say what to change: which aspect, and how to tell it worked."),
     // Finestra del prompt: note dell'analisi della prosa, eliminazione ed errori del suo modello.
     ("«{}» è letto come «{}».", "“{}” is read as “{}”."),

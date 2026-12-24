@@ -431,3 +431,28 @@ fn typos_keep_the_pairs_on_their_sentences() {
         }
     }
 }
+
+/// Prompt normali che restano muti, e prompt a cui manca davvero qualcosa. Con `SPRITZER_NLI_DIR`
+/// vale anche con il modello, che può vedere ripetizioni.
+#[test]
+fn secondary_notes_only_where_something_is_missing() {
+    let notes = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/prose/note_dev.txt")).replace("\r\n", "\n");
+    let mut bench = Bench::new();
+    let (mut quiet, mut noted, mut wrong) = (0, 0, Vec::new());
+    for block in notes.split("\n---\n") {
+        let mut lines = block.lines().skip_while(|l| !l.starts_with("@ "));
+        let head = lines.next().expect("intestazione");
+        let (expected, text): (Vec<&str>, Vec<&str>) = lines.partition(|l| l.starts_with("=> "));
+        let expected: Vec<String> = expected.iter().map(|l| l[3..].to_string()).collect();
+        let text = text.join("\n").trim().to_string();
+        *(if expected.is_empty() { &mut quiet } else { &mut noted }) += 1;
+        let analysis = bench.settled(&text);
+        let secondary = analysis.findings.iter().filter(|f| f.kind != FindingKind::Contrast || f.certain);
+        let found: Vec<String> = secondary.map(|f| format!("{:?} {}", f.kind, &text[f.range.clone()])).collect();
+        if found != expected {
+            wrong.push(format!("{head}: {text}\n    attese {expected:?}, trovate {found:?}"));
+        }
+    }
+    assert!(quiet >= 30 && noted >= 15, "{quiet} muti, {noted} con una nota");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
