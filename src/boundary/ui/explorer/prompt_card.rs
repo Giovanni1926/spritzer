@@ -424,6 +424,11 @@ impl Card {
         self.open.as_ref().and_then(|o| o.rect).is_some_and(|r| r.contains(x, y))
     }
 
+    /// Riquadro della parola o frase su cui la scheda è aperta.
+    pub(super) fn anchor(&self) -> Option<Rect> {
+        self.open.as_ref().map(|o| o.spot.anchor)
+    }
+
     /// Indici delle note della scheda aperta (#205: contorno `accent` sulla nota aperta).
     pub(super) fn open_indices(&self) -> &[usize] {
         self.open.as_ref().map_or(&[], |o| o.spot.notes.as_slice())
@@ -788,7 +793,9 @@ impl PromptView {
     pub(super) fn card_rebind(&mut self, new: &PromptAnalysis) {
         let map = note_map(&card_notes(&self.analysis), &card_notes(new));
         self.card.rebind(&map);
-        self.note_words = self.note_words.iter().filter_map(|(i, r)| Some((map.get(*i).copied().flatten()?, *r))).collect();
+        let moved = |words: &[(usize, Rect)]| words.iter().filter_map(|(i, r)| Some((map.get(*i).copied().flatten()?, *r))).collect();
+        self.note_words = moved(&self.note_words);
+        self.other_words = moved(&self.other_words);
     }
 
     fn card_out(&self, x: f32, y: f32, hit: CardHit) -> PromptOut {
@@ -981,8 +988,9 @@ impl Explorer {
         if let Some(p) = self.prompt_view_mut()
             && p.card.open.is_some()
         {
-            let notes = card_notes(&p.analysis);
+            let mut notes = card_notes(&p.analysis);
             let mutable = mutable_notes(&p.analysis, &notes);
+            p.quote_other(&mut notes);
             p.card.draw(d, t, et, &notes, &mutable, bounds, hover);
         }
     }

@@ -36,7 +36,9 @@ pub(super) mod template_sections;
 pub(super) mod template_tip;
 mod actions;
 mod after_panel;
+mod contrast;
 mod keys;
+mod links;
 mod tabs;
 mod marks;
 mod review_panel;
@@ -407,6 +409,8 @@ enum Hit {
     ReviewGroup(PanelGroup),
     /// Riga di una nota chiusa: apre (o chiude) la nota.
     ReviewOpen(usize),
+    /// Frase citata nella nota aperta `.0` (`.1`: quella dell'altro capo): la porta in vista.
+    ContrastPhrase(usize, bool),
     /// «Mostra altri N» dei consigli.
     ReviewMore,
     /// «Usa» sul candidato `.1` della nota `.0` nella nota aperta.
@@ -454,7 +458,7 @@ pub struct PromptView {
     /// La scheda Revisione e a vista nell'ultimo disegno (parola e nota collegate).
     pub(super) review_visible: bool,
     /// Nota di cui portare il cursore sulla parola dopo un click sulla riga del pannello.
-    text_jump: Option<usize>,
+    text_jump: Option<(usize, bool)>,
     layout: Layout,
     hits: Vec<(Hit, Rect)>,
     /// Righe dell'elenco che spiegano una nota (indice in [`PromptAnalysis::notes`]) con un
@@ -462,6 +466,8 @@ pub struct PromptView {
     note_tips: Vec<(usize, Rect)>,
     /// Parole sottolineate dell'ultimo disegno, con la loro nota: aprono la scheda.
     pub(super) note_words: Vec<(usize, Rect)>,
+    /// Fra le `note_words`, quelle sulla frase dell'altro capo di una nota su due frasi.
+    pub(super) other_words: Vec<(usize, Rect)>,
     pub(super) card: Card,
     /// Elenco degli allegati sotto il «Prima» (#182).
     pub(super) attach: AttachView,
@@ -533,6 +539,7 @@ impl PromptView {
             hits: Vec::new(),
             note_tips: Vec::new(),
             note_words: Vec::new(),
+            other_words: Vec::new(),
             card: Card::default(),
             attach: AttachView::default(),
             queue: QueuePanel::default(),
@@ -595,6 +602,7 @@ impl PromptView {
         self.text_jump = None;
         self.hits.clear();
         self.note_words.clear();
+        self.other_words.clear();
         self.note_cursor = None;
         self.card.leave();
         self.clear_templates();
@@ -1027,8 +1035,9 @@ impl PromptView {
                 Hit::ReviewGroup(group) => self.toggle_review_group(group),
                 Hit::ReviewOpen(i) => {
                     self.open_review_row(i);
-                    self.text_jump = Some(self.review.open().unwrap_or(i));
+                    self.text_jump = Some((self.review.open().unwrap_or(i), false));
                 }
+                Hit::ContrastPhrase(i, other) => self.text_jump = Some((i, other)),
                 Hit::ReviewMore => self.review.show_all_advice(),
                 Hit::SpellFix(i, k) => {
                     let notes = review_panel::spelling_members(&self.analysis, i, &self.last_text);
@@ -1164,6 +1173,7 @@ impl PromptView {
             }
             Hit::Transform(_) => "Annulla",
             Hit::TransformBlock(_) => "Porta al blocco",
+            Hit::ContrastPhrase(..) => "Porta alla frase",
             Hit::Attachment(_) => "Rimuovi l'allegato",
             Hit::AttachNotes => "Chiudi le note",
             Hit::NoteCheck(i) if self.analysis.note_check(*i).is_done() => "Ripristina la nota",
@@ -1256,6 +1266,7 @@ impl PromptView {
         self.hits.clear();
         self.note_tips.clear();
         self.note_words.clear();
+        self.other_words.clear();
         self.sections.clear();
         let o = tones(t);
         let body = r;
@@ -1423,6 +1434,7 @@ impl PromptView {
         self.layout = Layout { left_body, right_body, list: list_rect, drop: plan.drop };
         if self.settings.is_open() {
             self.note_words.clear();
+            self.other_words.clear();
             self.note_tips.clear();
             self.settings.draw(d, t, body, hover);
         } else {

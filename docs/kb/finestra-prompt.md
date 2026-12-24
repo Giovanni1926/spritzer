@@ -58,6 +58,17 @@
   lampadina); i numeri di riga compaiono solo quando la finestra ha un file `.prompt.md` collegato.
   I blocchi incollati hanno un fondo appena diverso, una riga verticale e, quando la provenienza è
   nota, una didascalia che la riporta.
+- Due frasi in contrasto sono segnate tutte e due, anche con «Revisione» chiusa: fondo e riga piena
+  `warn` se il contrasto è da decidere, fondo e puntini blu se è un consiglio, con il simbolo nel
+  margine sulle righe di entrambe. Con una richiesta ripetuta ha il segno la seconda frase; la prima
+  si contorna solo col mouse o a nota aperta. Il mouse su una delle due frasi, o sulla nota, le
+  contorna entrambe, e il contorno resta a nota aperta. Il click su una qualunque apre la nota; se la
+  frase è in più contrasti, i click passano dall'uno all'altro. Una parola dentro la frase con una sua
+  nota (ortografia, file) risponde per prima al mouse e al primo click.
+- La nota di due frasi le riporta una sotto l'altra, nell'ordine del testo, su al più due righe
+  ciascuna: il click su una la porta in vista nel «Prima». La scheda sulla parola, quando «Revisione»
+  non è a vista, cita l'altra frase. «Ignora» toglie il segno da entrambe, che tornano testo normale.
+  Come per le altre note, fra una modifica e la nuova analisi i segni restano sulle posizioni di prima.
   La scheda «Revisione» mostra in cima una frase di riepilogo («4 cose da decidere prima di
   inviare» e «Il resto sono consigli: puoi inviare anche così», oppure «Pronto da inviare») e sotto
   i gruppi richiudibili con il numero: «Da decidere» aperto, «Consigli» chiuso con il solo numero

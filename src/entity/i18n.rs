@@ -2552,6 +2552,11 @@ static EN: &[(&str, &str)] = &[
     ("Ignora la nota", "Ignore the note"),
     ("Aggiunge al testo le note ancora aperte", "Adds the open notes to the text"),
     ("(tolto)", "(removed)"),
+    // Finestra del prompt: frasi in contrasto evidenziate a coppie.
+    ("In contrasto con: «{}»", "Conflicts with: “{}”"),
+    ("Stessa richiesta: «{}»", "Same request: “{}”"),
+    ("Altra frase: «{}»", "Other sentence: “{}”"),
+    ("Porta alla frase", "Go to sentence"),
 ];
 
 #[cfg(test)]
