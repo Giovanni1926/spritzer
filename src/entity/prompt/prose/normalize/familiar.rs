@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use crate::entity::i18n::Lang;
-use crate::entity::prompt::spell_rank::{common, typing_distance};
+use crate::entity::prompt::spell_rank::{Nearby, common};
 
 use super::super::Gender;
 use super::super::clause::{self, Class};
@@ -172,48 +172,29 @@ pub(super) fn is_familiar(form: &str, lang: Lang) -> bool {
         || lexicon::italian_verbs(form).iter().any(|v| v.forms.has(everyday) && lexicon::is_everyday(&v.lemma))
 }
 
-/// Parole con le loro lettere, per scartare in fretta quelle lontane.
-type Index = Vec<(u32, String)>;
-
 /// Parole di casa di una lingua a un errore di battitura da `typed`: completano quelle del
 /// dizionario, che per una parola inglese in una frase italiana non le dà.
-pub(super) fn near(typed: &str, lang: Lang) -> Vec<&'static str> {
-    static WORDS: OnceLock<[Index; 2]> = OnceLock::new();
+pub(super) fn near(typed: &str, lang: Lang) -> Vec<&str> {
+    static WORDS: OnceLock<[Nearby<String>; 2]> = OnceLock::new();
     let read = |lang: Lang| {
         let names = if lang == Lang::It { NAMES_IT } else { NAMES_EN };
         let plurals = NAMES_EN.split_whitespace().filter(|_| lang == Lang::En).map(|w| format!("{w}s"));
         let plain = names.split_whitespace().chain(common(lang).iter().copied()).chain(lexicon::tools());
         index(plain.map(str::to_string).chain(plurals).chain(lexicon::verb_forms(lang)))
     };
-    close(&WORDS.get_or_init(|| [read(Lang::It), read(Lang::En)])[usize::from(lang == Lang::En)], typed)
+    WORDS.get_or_init(|| [read(Lang::It), read(Lang::En)])[usize::from(lang == Lang::En)].of(typed).collect()
 }
 
 /// Verbi con cui comincia una richiesta ([`lexicon::orders`]) a un errore da `typed`.
-pub(super) fn near_orders(typed: &str, lang: Lang) -> Vec<&'static str> {
-    static WORDS: OnceLock<[Index; 2]> = OnceLock::new();
+pub(super) fn near_orders(typed: &str, lang: Lang) -> Vec<&str> {
+    static WORDS: OnceLock<[Nearby<String>; 2]> = OnceLock::new();
     let read = |lang| index(lexicon::orders(lang).iter().cloned());
-    close(&WORDS.get_or_init(|| [read(Lang::It), read(Lang::En)])[usize::from(lang == Lang::En)], typed)
+    WORDS.get_or_init(|| [read(Lang::It), read(Lang::En)])[usize::from(lang == Lang::En)].of(typed).collect()
 }
 
-fn index(words: impl Iterator<Item = String>) -> Index {
+fn index(words: impl Iterator<Item = String>) -> Nearby<String> {
     let mut words: Vec<String> = words.collect();
     words.sort_unstable();
     words.dedup();
-    words.into_iter().map(|w| (letters(&w), w)).collect()
-}
-
-fn close(words: &'static Index, typed: &str) -> Vec<&'static str> {
-    let here = letters(typed);
-    let near = words.iter().filter(|(set, w)| (set ^ here).count_ones() <= 2 && one_slip(typed, w));
-    near.map(|(_, w)| w.as_str()).collect()
-}
-
-/// Un solo errore di battitura, fra quelli comuni ([`typing_distance`]).
-pub(super) fn one_slip(typed: &str, form: &str) -> bool {
-    typed.len().abs_diff(form.len()) <= 2 && typing_distance(typed, form) <= 0.9
-}
-
-/// Lettere presenti in una parola, un bit ciascuna: un errore solo ne cambia al massimo due.
-fn letters(word: &str) -> u32 {
-    word.bytes().fold(0, |set, b| set | 1 << if b.is_ascii_lowercase() { b - b'a' } else { 26 })
+    Nearby::new(words)
 }

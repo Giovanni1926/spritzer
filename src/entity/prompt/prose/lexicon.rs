@@ -326,23 +326,26 @@ const IT_ACTIONS: &[(Action, &str)] = &[
 /// Verbi del mestiere che Morph-it! non ha e che non entrano in una classe.
 const IT_OTHER: &str = "mockare stashare forkare stubbare wrappare cachare parsare resettare serializzare \
      deserializzare benchmarkare triggerare fetchare streammare hardcodare cliccare switchare decommentare \
-     abilitare validare downloadare uploadare customizzare swappare settare autocommittare";
+     abilitare validare downloadare uploadare customizzare swappare settare autocommittare catchare spinnare \
+     linkare sanitizzare hashare throttlare debouncare paginare deduplicare containerizzare dockerizzare \
+     backportare tokenizzare indicizzare denormalizzare loopare stylare embeddare lintare";
 
 /// Verbi di Morph-it! che un prompt usa di continuo e che non entrano in una classe.
-const IT_EVERYDAY: &str = "accadere accedere accettare aggiungere anannullare appartenere applicare approvare aprire \
-     archiviare arrivare aspettare assegnare assicurare associare attendere attivare avere avvisare avviare bastare \
-     bisognare bloccare calcolare cambiare caricare cominciare commentare comparire completare comunicare concorcondividere \
-     confermare configurare consentire contenere contare continuare controllare convenire coprire corrispondere costare \
-     costruire crescere dare decidere dipendere discutere diventare documentare domandovere duplicare entrare esistere \
-     esporre esportare essere evitare fallire fare fermare filtrare finire fornire funzionare garantire gestire gui\
-     impostare indicare iniziare iniziare inizializzare inviare lavorare limitare mancare manmettere mostrare \
-     navigare nascondere occupare ordinare ottenere parlare partecipare passare pensare perdere permettere piacere portare \
-     potere prendere premere preparare prevedere procedere produrre proporre proteggere provare raccogliere \
-     raggiungere raggruppare registrare rendere ricaricare ricevere richiedere richiamare riconoscere ricor\
-     rifare rifiutare rimanrimanere ripetere riprendere riprodurre riprovare risolvere risultare riuscire \
-     rompere salvare sapere sbagliare scadere scaricare scegliere scendere scorrere segnalare seguire selezionare \
-     sembrare separare servire specificare stare succedere suggerire superare supportare supporre tagliare terminare \
-     tenere tornare tradurre trasferire trattare uscire valere vedere venire volere votare";
+const IT_EVERYDAY: &str = "accadere accedere accettare aggiungere andare annullare appartenere applicare \
+     approvare aprire archiviare arrivare aspettare assegnare assicurare associare attendere attivare avere \
+     avviare avvisare bastare bisognare bloccare calcolare cambiare caricare cominciare commentare comparire \
+     completare comunicare concordare condividere confermare configurare consentire contare contenere continuare \
+     controllare convenire coprire corrispondere costare costruire crescere dare decidere dipendere discutere \
+     diventare documentare domandare dovere duplicare entrare esistere esporre esportare essere evitare fallire \
+     fare fermare filtrare finire fornire funzionare garantire gestire guidare impostare indicare inizializzare \
+     iniziare inviare lavorare limitare mancare mandare mettere mostrare nascondere navigare occupare ordinare \
+     ottenere parlare partecipare passare pensare perdere permettere piacere portare potere premere prendere \
+     preparare prevedere procedere produrre proporre proteggere provare raccogliere raggiungere raggruppare \
+     registrare rendere ricaricare ricevere richiamare richiedere riconoscere ricordare rifare rifiutare \
+     rimandare rimanere ripetere riprendere riprodurre riprovare risolvere risultare riuscire rompere salvare \
+     sapere sbagliare scadere scaricare scegliere scendere scorrere segnalare seguire selezionare sembrare \
+     separare servire specificare stare succedere suggerire superare supporre supportare tagliare tenere \
+     terminare tornare tradurre trasferire trattare uscire valere vedere venire volere votare";
 
 /// Verbi di [`IT_EVERYDAY`] che nessuno mette all'imperativo in un prompt (`serve`, non `servi`).
 const IT_STATES: &str = "accadere appartenere avere bastare bisognare comparire convenire corrispondere costare crescere \
@@ -366,6 +369,8 @@ const IT_ALIASES: &[(&str, &str)] = &[
     ("refactorizzare", "refattorizzare"),
     ("rifattorizzare", "refattorizzare"),
     ("skipare", "skippare"),
+    ("typare", "tipizzare"),
+    ("tipare", "tipizzare"),
     ("velocizzare", "accelerare"),
 ];
 
@@ -631,18 +636,27 @@ const RARE_NAMES: &str = "aerospike ahash aider aiofiles aiohttp ajv alacritty a
      wpf xcode xgboost xshell xstate xunit yapf yargs yugabyte zabbix zerocopy zerolog zeromq zipkin";
 
 /// Sigle, comandi e parole del mestiere che i dizionari non hanno e che non sono strumenti.
-const TERMS: &str = "abac acl adr allowlist argc argparse args argv ascii asciidoc attrs awk backfill backfills bashrc \
-     bdd bff bitflags bitmask bom browserslist btn btree buf cdn cfg cherrypick chmod chown chroma cidr \
-     clientside codeowners const coroutine cors cqrs crontab csrf cssom cte ctor dao dataframe datasource \
-     datastore dbs ddd deduplication denormalize denormalized denylist dml dns dockerignore dto dtor \
-     editorconfig embeddings envrc envs eol epoll errno eslintrc esm etl failover favicon fifo finetuning \
-     fullstack gcs geojson gitattributes goroutine heapdump hexdump hsl httpx iam idempotency ids idx \
-     imap ipc isr jdbc jsconfig jwks keychain keyring keystore kpi ldap leveldb lgtm libc lru memoization \
-     minifier mtls mvc mvp mvvm nav ndarray nohup npmignore npmrc nvmrc oidc okr olap oltp pkce poc pojo \
-     polyfill prettierrc procfile protobuf ptr pty pwa pwd querystring quickcheck rbac rds readonly \
-     reflog req rerank rfc rgb rgba rsync saml scss sed serverside sftp sharding sigkill sigterm sla slo \
-     smtp sns sqs src sse ssg sso ssr str struct systemd tcp tdd tempfile tokenization transpiler \
-     tsconfig tsx ttl tty udp upsert upserts urlencode utils vec vimrc virtualenv vpc vpn wcag wip xss";
+const TERMS: &str = "abac acl adr aks allowlist argc argparse args argv arn ascii asciidoc ast attrs avif awk \
+     backfill backfills backoff backpressure bashrc bdd bff bitflags bitmask bitrate bom brotli browserslist btn \
+     btree buf cachebusting camelcase captcha cdn cfg cgroup cherrypick chmod chown chroma cidr clientside \
+     codemod codeowners configmap const coroutine cors cqrs cron crontab csr csrf cssom cte ctor cuda cuid \
+     daemonset dao dataframe datasource datastore datepicker dbs ddd dedup deduplication demuxer denormalize \
+     denormalized denylist deserializer deserializzazione dhcp dml dns dockerignore dotfile dotfiles dto dtor \
+     ecr ecs editorconfig elb embeddings entrypoint envrc envs eol epoll errno eslintrc esm etag etl failover \
+     falsy favicon ffi fifo finetuning formatter framerate fullstack gcs geojson gitattributes globbing \
+     goroutine hashset hcl healthcheck heapdump hexdump hmac hsl httpx iam idempotency idempotente idempotenti \
+     idempotenza ids idx imap indexeddb ipc isr iterable jdbc jitter jsconfig jsonb jwks keepalive keychain \
+     keyframe keyring keystore kpi kubelet ldap leveldb lgtm libc lifo linkedlist liveness llm localstorage \
+     logits lru marshaller memoization mfa minifier mtls muxer mvc mvp mvvm nav navbar navbars ndarray nfs nohup \
+     noindex npmignore npmrc nullish nvmrc offboarding oidc okr olap oltp pascalcase paxos permalink pkce poc \
+     pojo polyfill prettierrc procfile protobuf ptr pty pubsub pwa pwd querystring quickcheck rbac rds readonly \
+     reflog req rerank retrocompatibile retrocompatibili retrocompatibilità rfc rgb rgba rsync saml \
+     sanitizzazione scp scss sed serverside sessionstorage sftp sharding sigkill sigterm simd sla slo smb smtp \
+     snackbar sns softmax sourcemap spinlock sqs src sse ssg sso ssr standup statefulset storypoint str struct \
+     subnet subtree syscall systemd tabbar tcp tdd teardown tempfile tfvars tmpfs tokenization tokenizzazione \
+     topbar totp transpiler trie truthy tsc tsconfig tsx ttl tty typecheck typings udp ulid untar upsert upserts \
+     urlencode utc utils validatore validatori vec vimrc virtualenv vnode vpc vpn wcag wget wip wireframe xargs \
+     xss zindex zstd";
 
 /// Genere dei nomi stranieri che si usano in italiano e che Morph-it! non ha.
 const LOAN_FEMININE: &str = "api app build cache cli demo dashboard feature gui home homepage issue label lib pipeline \

@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 use crate::entity::i18n::Lang;
 use crate::entity::prompt::spell::{Correction, Expected, Lexicon, Spell, Verdict};
 use crate::entity::prompt::spell_lang::{self, Casing};
-use crate::entity::prompt::spell_rank::typing_distance;
+use crate::entity::prompt::spell_rank::{is_near, typing_distance};
 use crate::entity::prompt::{words_en, words_it, words_tech};
 
 use super::clause::{self, Class};
@@ -221,7 +221,7 @@ fn guesses(word: &str, place: &Place) -> Vec<(String, f32)> {
         Class::Subject | Class::Clitic | Class::Possessive => false,
         _ => true,
     };
-    let grammar = clause::grammar(lang).filter(|(w, c)| w.len() > 1 && fits(*c) && familiar::one_slip(word, w));
+    let grammar = clause::grammar(lang).filter(|(w, c)| w.len() > 1 && fits(*c) && is_near(word, w));
     // `vanno` dopo `non` o davanti a un participio.
     let auxiliary = if place.takes_an_auxiliary() { GRAMMAR } else { FAMILIAR };
     out.extend(grammar.map(|(w, class)| (w.to_string(), if class == Class::Aux { auxiliary } else { GRAMMAR })));
@@ -351,6 +351,10 @@ pub fn normalize(s: Sentence, spell: &Spell, lexicon: &dyn Lexicon, known_name: 
             continue;
         }
         let near = guesses(word, &place);
+        // È fra le parole di casa, anche se i dizionari non la conoscono.
+        if near.iter().any(|(form, _)| form == word) {
+            continue;
+        }
         let weigh = |form: &str| weight(word, form, &near, &place);
         let wanted = |form: &str| near.iter().any(|(f, weight)| f == form && *weight > 0.0);
         let forms: Vec<String> = near.iter().map(|(f, _)| f.clone()).collect();
@@ -843,48 +847,82 @@ mod tests {
 
     #[test]
     fn technical_terms_never_change() {
-        let terms = "actix airflow ajv alacritty alembic algolia allowlist alpine amqp angular ansible antd anyhow \
-             anyio apache apollo appium aqara argocd argon2 argparse args artillery asciidoc astro async \
-             asyncio asyncpg auth0 autoprefixer avro await awk axios axum azure babel backbone bashrc bcrypt \
-             bevy biome bitbucket blacklist bokeh boolean bootstrap boto3 bower breakpoint bulma bun bundler \
-             bunx caddy cargo cassandra celery certbot cfg chai chalk changelog cherrypick chmod chokidar \
-             chown chroma chromium chrono chumsky circleci clang clap clerk clickhouse clippy cloudflare \
-             clsx cmake cobra cockroachdb codeowners commitizen commitlint composer conan conda config \
-             consul cors coverlet cpython crontab crossbeam crossterm csrf css csv ctx curl cypress dagster \
-             dask datadog dayjs dbt debounce deno denylist dependabot devcontainer diesel dioxus dist \
-             distroless django dns docker dockerfile dotenv dotnet drizzle duckdb dynamodb echarts ecto egui \
-             ejs elasticsearch electron eleventy elixir elysia embassy emotion endpoint enum env envoy epoll \
-             erlang esbuild eslint eslintrc esm etcd ethers execa expo express eyre failover faker fastapi \
-             fastify favicon ffmpeg figma firebase flask flexbox fluentd flutter flux flyway formik framer \
-             fsnotify gatsby gemini geojson gherkin gin gitattributes gitea github gitignore gitlab glib \
-             glob gorm gpg gradio gradle grafana graphql grep grpc grunt gulp gunicorn gzip hadoop \
-             handlebars hapi hardhat haskell hasura heapdump helm heroku hibernate homebrew hono hotfix html \
-             htmx http https httpx husky hyper iced ideogram idx immer inferno inkscape int ioredis istio \
-             jaeger jdbc jenkins jest jinja jotai jpeg jquery jsconfig jsdom json jsonnet julia junit jwt \
-             k3s kafka karma keycloak kibana knex knip koa kong kotest kotlin ktor kubectl kubernetes kysely \
-             laravel ldap leptos lerna leveldb lexical libuv linter liquibase localhost lockfile lodash \
-             logback logos lombok lua lucia luxon makefile mapbox mariadb markdownlint mathjax mediasoup \
-             memcached memoization memoize mermaid micronaut middleware milvus minifier minio mithril mkdir \
-             mkdocs mlflow mobx mocha mockito modbus mongodb mongoose monorepo mqtt msgpack msw mutex mypy \
-             mysql namespace nats neovim nestjs netlify netty nextjs nginx ngrok nitro nixos nock nodemon \
-             nohup nom nomad npm npx nuget numpy nuxt nvm nx oauth ocaml octokit okhttp okta ollama openapi \
-             openssl opentelemetry orjson oxlint pandas papaparse params parcel parquet patroni payload pdf \
-             pdfjs perl pgadmin pgbouncer pinia pino pip pipenv plotly plpgsql png pnpm podman poetry polars \
-             polyfill postcss postgis postgres postgrest posthog preact prettier prettierrc prisma prost \
-             protobuf psql psycopg pulsar pulumi puma puppeteer pydantic pygame pyo3 pyright pytest pytorch \
-             quarkus quic quinn qwik rabbitmq rails rake ramda ratatui rayon react readme rebase redis redux \
-             refactoring reflog regex remix repo req reqwest res rest rocksdb rollback rollup rspec rsync \
-             ruby ruff rust rustfmt rustls rustup rxjs salesforce saml sass scala scipy scss seaborn sed \
-             selenium semver sentry sequelize serde serverless sharding sidekiq signalr sinon slint smol \
-             snowflake socketio solid solr sonarqube sqlalchemy sqlc sqlite sqlx squash src sso starlette \
-             stash stderr stdin stdout storybook strapi streamlit stripe struct stylelint submodule sudo \
-             supabase supertest svelte svg swagger swc swr sympy systemd tailwind tanstack tauri tcp \
-             tensorflow terraform testcafe thiserror threejs throttle timestamp tmux tokio toml tonic \
-             tornado tracing traefik transpiler trino trivy trpc tsconfig tsup tsx turborepo twilio typedoc \
-             typeorm typescript udp unocss upstash utils uuid uvicorn uvloop uwsgi vagrant valgrind valibot \
-             valkey valtio varchar vercel vimrc vite vitepress vitess vitest vscode vuetify vuex wasm \
-             webdriver webhook webpack websocket werkzeug wezterm whitelist winit winston wireguard wrangler \
-             xcode xml xss xstate yaml yarn yup zeromq zig zod zsh zustand";
+        let terms = "a11y accordion actix adapter airflow ajv aks alacritty alb alembic algolia allowlist alpine amqp \
+             angular ansible antd anyhow anyio apache apollo appium aqara argocd argon argon2 argparse args arn \
+             artillery asciidoc asincrona asincrone asincrono ast astrazione astro async asyncio asyncpg auth0 \
+             autocompletamento autoprefixer avif avro await awk axios axum azure babel backbone backlog backoff \
+             backport backportare backpressure bashrc bcrypt bevy bind biome bisect bitbucket bitrate blacklist \
+             bloom boilerplate bokeh bool boolean booleans bootstrap boto3 bower breadcrumb breadcrumbs \
+             breakpoint breakpoints broker brotli btree buildah bulma bun bundler bunx cachare cachati cachato \
+             cachebusting caddy callback callbacks camelcase canonical captcha cargo carousel cassandra celery \
+             certbot cfg cgroup chai chalk changelog cherrypick chmod chokidar chown chroma chromium chrono \
+             chumsky chunk chunks cidr circleci clamp clang clap clerk clickhouse clippy closure closures \
+             cloudflare clsx cmake cmd cobra cockroachdb codec codecs codemod codeowners commitizen commitlint \
+             compose composer conan conda config configmap consul consumer containerizzare containerizzato \
+             cookie cookies cooldown coroutine cors coverage coverlet cpython crawler cron crontab crossbeam \
+             crossterm csr csrf css csv ctx cuda cuid curl currying cypress daemonset dagster dask datadog \
+             datepicker dayjs dbt deadlock debouncare debounce decorator dedup deduplica deduplicare demuxer \
+             deno denormalizzata denylist dependabot dequeue deserializer deserializzazione devcontainer dhcp \
+             diesel dioxus dist distroless django dns docker dockerfile dockerignore dockerizza dockerizzare \
+             dotenv dotfile dotfiles dotnet double drawer drizzle dropdown duckdb dynamodb e2e ec2 echarts ecr \
+             ecs ecto egui ejs eks elasticsearch elb electron eleventy elixir elysia embassy embedding \
+             embeddings emotion endpoint enqueue entrypoint enum env envoy epic epica epoch epoll ereditarietà \
+             erlang esbuild eslint eslintrc esm etag etcd ethers execa expo express eyre facade factory \
+             failover faker fallback falsy fargate fastapi fastify favicon ffi ffmpeg fifo figma firebase \
+             firewall fixture fixtures flakiness flaky flask flexbox float fluentd flutter flux flyway follower \
+             footer formatter formik framer framerate fsnotify ftp gatsby gemini generator geojson gherkin gin \
+             gitattributes gitea github gitignore gitlab gke glib glob globbing gorm goroutine gossip gpg gpu \
+             gradio gradle grafana graphql grep grid grpc grunt gulp gunicorn gutter gzip hadoop handlebars \
+             hapi haproxy hardhat hashare hashata hashmap hashset haskell hasura hcl header headers headless \
+             healthcheck heapdump heartbeat helm hero heroku hex hibernate hmac homebrew hono hotfix hotfixes \
+             hsl html htmx http https httpx husky hydrate hydration hyper i18n iam iced idempotency idempotente \
+             idempotenza ideogram idx immer impaginazione incapsulamento indexeddb indicizzazione inferno \
+             ingress inkscape int integer internazionalizzazione ioredis isr istio iterable iterator jaeger \
+             jdbc jenkins jest jinja jitter jotai jpeg jquery jsconfig jsdom json jsonb jsonnet julia junit jwt \
+             k3s kafka kanban karma kebab keepalive keycloak keyframe kibana knex knip koa kong kotest kotlin \
+             ktor kubectl kubelet kubernetes kustomize kysely l10n lambda lambdas laravel lb ldap leader leptos \
+             lerna leveldb lexer lexical libuv lifo linkedlist linter linting liquibase liveness llm loader \
+             locale locales localhost localizzazione localstorage lockfile lodash logback logits logos lombok \
+             lru lua lucia luxon makefile mapbox margin mariadb markdownlint marshaller mathjax mediasoup \
+             memcached memoization memoize mermaid metadati metadato mfa micronaut middleware middlewares \
+             milestone milestones milvus minifier minify minikube minio mithril mkdir mkdocs mlflow mobx mocha \
+             mockito mockup modal modals modbus mongodb mongoose monorepo mount mounts mqtt msgpack msw \
+             multipiattaforma multithread mutex muxer mypy mysql namespace nan nat nats navbar navbars neovim \
+             nestjs netlify netty nextjs nfs nginx ngrok nitro nixos nock nodemon nohup noindex nom nomad nonce \
+             normalizzazione npm npx nuget nullable nullish numpy nuxt nvm nx oauth observer ocaml octokit \
+             offboarding offset oidc okhttp okta ollama onboarding onnx opacity openapi openssl opentelemetry \
+             orjson overflow oxlint padding paginare paginato paginazione pandas papaparse parametrizzare \
+             parametrizzata parametrizzato params parcel parquet parsare parsata parsato parser partition \
+             pascalcase patroni paxos payload pdf pdfjs perl permalink pgadmin pgbouncer pinia pino pip pipenv \
+             playbook playbooks plotly plpgsql png pnpm podman poetry polars polimorfismo polyfill popover \
+             postcss postgis postgres postgrest posthog preact prefetch preload prettier prettierrc prisma \
+             producer promise promises prost protobuf prototipo proxies proxy psql psycopg pubsub pulsar pulumi \
+             puma puppeteer pydantic pygame pyo3 pyright pytest pytorch quantization quarkus quic quinn quorum \
+             qwik rabbitmq raft rag rails rake ramda ratatui rayon rds react readiness readme rebase redis \
+             reducer reducers redux refactoring refattorizzazione reflog regex rehydrate rem remix renderizza \
+             renderizzare renderizzato replica replicas repo repositories repository req reqwest rerender res \
+             rest retries retro retrocompatibile retrocompatibili retrocompatibilità retry rgba ricaricamento \
+             roadmap robots rocksdb rollback rollout rollup rspec rsync ruby ruff rust rustfmt rustls rustup \
+             rxjs s3 saga salesforce salt saml sanitizza sanitizzare sanitizzazione sass scaffold scaffolding \
+             scala scipy scp scraper scraping scrum scss seaborn sed selector selectors selenium semaphore \
+             semver sentry sequelize serde serializer serializzatore serializzazione serverless sessionstorage \
+             sftp sharding shebang shim sidebar sidecar sidekiq signalr simd sincrona sincrono singleton sinon \
+             sitemap skeleton slice slices slint slug slugs smb smoke smol snackbar snake snapshot snapshots \
+             snowflake sns socketio softmax solid solr sonarqube sottocartella sottocartelle sottomoduli \
+             sottomodulo sourcemap spinlock spinner sprint spy sqlalchemy sqlc sqlite sqlx sqs squash src ssh \
+             sso ssr standup starlette stash statefulset stderr stdin stdout stepper store stores storybook \
+             storypoint strapi streamlit strict stripe struct stub stubs stylelint submodule subnet subtree \
+             sudo supabase supertest svelte svg swagger swc swr sympy syscall systemd tabbar tailwind tanstack \
+             tarball tauri tcp teardown tensorflow terraform testcafe tfvars thiserror threejs throttlare \
+             throttle throttling thunk timeout timeouts timestamp timestamps tmpfs tmux toast toasts tokenizer \
+             tokenizzazione tokio toml tonic tooltip tooltips topbar topic tornado totp tracing traefik \
+             transpiler trie trino trivy troubleshooting trpc truthy tsc tsconfig tsup tsx ttl turborepo twilio \
+             typecheck typedoc typeorm typescript typing typings tz udp uglify ulid undefined unmarshal unocss \
+             untar unzip upsert upstash utc utils uuid uvicorn uvloop uwsgi vagrant valgrind valibot validatore \
+             validatori valkey valtio varchar vercel viewport viewports vimrc virtualizzazione vite vitepress \
+             vitess vitest vnode volume volumes vpc vpn vscode vuetify vuex wasm webdriver webhook webp webpack \
+             websocket werkzeug wezterm wget whitelist winit winston wireframe wireguard workaround wrangler \
+             xargs xcode xml xss xstate yaml yarn yup zeromq zig zindex zip zod zsh zstd zustand";
         assert!(terms.split_whitespace().count() > 500);
         for term in terms.split_whitespace() {
             for text in [

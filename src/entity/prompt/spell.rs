@@ -304,7 +304,7 @@ impl Spell {
                 }
             }
         };
-        near(&mut forms, spell_rank::near(lower, spell_rank::common(lang)));
+        near(&mut forms, spell_rank::near_common(lower, lang));
         near(&mut forms, spell_rank::near(lower, WORDS_TECH));
         near(&mut forms, spell_rank::near(lower, self.custom.iter().map(String::as_str)));
         let mut ranked = spell_rank::rank(lower, &forms);
@@ -312,7 +312,7 @@ impl Spell {
             // Parola dell'altra lingua dentro la frase (`il brwoser`).
             let other = if lang == Lang::It { Lang::En } else { Lang::It };
             let mut more = lexicon.forms(lower, other)?;
-            near(&mut more, spell_rank::near(lower, spell_rank::common(other)));
+            near(&mut more, spell_rank::near_common(lower, other));
             ranked.extend(spell_rank::rank(lower, &more).into_iter().map(|(cost, f)| (cost + FOREIGN, f)));
             ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
         }
@@ -605,7 +605,6 @@ impl Spell {
 fn clear(forms: &mut [(f32, String)], most: f32, alike: &dyn Fn(&str, &str) -> bool) -> Option<String> {
     forms.sort_by(|a, b| a.0.total_cmp(&b.0));
     let (cost, form) = forms.first()?;
-    if std::env::var("DBG").is_ok() { eprintln!("      {:?}", &forms[..forms.len().min(6)]); } // DBG
     let other = |f: &str| !f.eq_ignore_ascii_case(form) && !alike(form, f);
     let second = forms.iter().find(|(_, f)| other(f)).map_or(f32::MAX, |s| s.0);
     (*cost <= most && second - cost >= SURE_GAP).then(|| form.clone())

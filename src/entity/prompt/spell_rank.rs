@@ -6,6 +6,7 @@
 //! comuni ([`super::words_it`], [`super::words_en`]) a quelle rare. Funzioni pure.
 
 use std::borrow::Borrow;
+use std::sync::OnceLock;
 
 use crate::entity::i18n::Lang;
 
@@ -113,13 +114,59 @@ pub fn common(lang: Lang) -> &'static [&'static str] {
 
 /// Parole dell'elenco a circa un errore da `typed`: completano le forme del dizionario.
 pub fn near<'a>(typed: &str, words: impl IntoIterator<Item = impl Borrow<&'a str>>) -> Vec<String> {
-    let len = typed.chars().count();
-    words
-        .into_iter()
-        .map(|w| *w.borrow())
-        .filter(|w| w.chars().count().abs_diff(len) <= 1 && typing_distance(typed, w) <= NEAR)
-        .map(str::to_string)
-        .collect()
+    words.into_iter().map(|w| *w.borrow()).filter(|w| is_near(typed, w)).map(str::to_string).collect()
+}
+
+/// Elenco fisso in cui cercare le parole a un errore da un'altra: le lettere di ognuna scartano in
+/// fretta quasi tutte.
+pub struct Nearby<W> {
+    letters: Vec<u32>,
+    words: Vec<W>,
+}
+
+impl<W: AsRef<str>> Nearby<W> {
+    pub fn new(words: impl IntoIterator<Item = W>) -> Self {
+        let words: Vec<W> = words.into_iter().collect();
+        Nearby { letters: words.iter().map(|w| letters(w.as_ref())).collect(), words }
+    }
+
+    /// Parole a circa un errore da `typed`, nell'ordine dell'elenco.
+    pub fn of<'a>(&'a self, typed: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        let here = letters(typed);
+        // Un errore e un accento cambiano al massimo tre lettere dell'insieme.
+        let similar = self.letters.iter().enumerate().filter(move |(_, set)| (*set ^ here).count_ones() <= 3);
+        similar.map(|(i, _)| self.words[i].as_ref()).filter(move |w| is_near(typed, w))
+    }
+}
+
+/// Lettere presenti in una parola, un bit ciascuna.
+fn letters(word: &str) -> u32 {
+    word.bytes().fold(0, |set, b| set | 1 << if b.is_ascii_lowercase() { b - b'a' } else { 26 })
+}
+
+/// Parole comuni di una lingua a un errore da `typed`.
+pub fn near_common(typed: &str, lang: Lang) -> Vec<String> {
+    static WORDS: OnceLock<[Nearby<&str>; 2]> = OnceLock::new();
+    let words = WORDS.get_or_init(|| [Lang::It, Lang::En].map(|l| Nearby::new(common(l).iter().copied())));
+    words[usize::from(lang == Lang::En)].of(typed).map(str::to_string).collect()
+}
+
+/// Un solo errore di battitura, fra quelli comuni ([`typing_distance`]).
+pub fn is_near(typed: &str, form: &str) -> bool {
+    if typed.is_ascii() && form.is_ascii() {
+        // Tolto quello che hanno uguale davanti e in fondo, un errore solo lascia al massimo due lettere.
+        let (a, b) = (typed.as_bytes(), form.as_bytes());
+        let (short, long) = (a.len().min(b.len()), a.len().max(b.len()));
+        if long - short > 1 {
+            return false;
+        }
+        let head = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+        let tail = a.iter().rev().zip(b.iter().rev()).take(short - head).take_while(|(x, y)| x == y).count();
+        if long - head - tail > 2 {
+            return false;
+        }
+    }
+    typed.chars().count().abs_diff(form.chars().count()) <= 1 && typing_distance(typed, form) <= NEAR
 }
 
 /// Ordina le forme proposte (`forms`, nell'ordine del dizionario) dalla più probabile, senza
@@ -168,6 +215,18 @@ mod tests {
         assert!(typing_distance("casa", "cada") < typing_distance("casa", "capa"), "s e d sono vicine");
         assert_eq!(typing_distance("casa", "casa"), 0.0);
         assert!(typing_distance("", "ab") > 1.0);
+    }
+
+    #[test]
+    fn the_fast_check_drops_only_far_words() {
+        for lang in [Lang::It, Lang::En] {
+            for typed in ["aggiugnere", "teh", "unchangeed", "perche", "fuznione", "piu", "sovle", "ordnie", "usaa", "whit"] {
+                let slow = |w: &&&str| typing_distance(typed, w) <= NEAR;
+                let slow: Vec<&str> = common(lang).iter().filter(slow).copied().collect();
+                assert_eq!(near(typed, common(lang)), slow, "{typed}");
+                assert_eq!(near_common(typed, lang), slow, "{typed}");
+            }
+        }
     }
 
     fn order(typed: &str, forms: &[&str]) -> Vec<String> {
