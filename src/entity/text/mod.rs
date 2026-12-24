@@ -2,6 +2,7 @@
 
 pub mod buffer;
 pub mod encoding;
+pub mod file_load;
 pub mod format;
 pub mod mark;
 pub mod markdown;

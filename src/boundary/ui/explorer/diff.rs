@@ -25,6 +25,25 @@ enum Kind {
     Meta,
 }
 
+/// Esito già analizzato del diff di un file (si prepara sul thread di caricamento).
+pub(super) struct Data {
+    lines: Vec<(Kind, String)>,
+    error: Option<String>,
+    adds: usize,
+    dels: usize,
+}
+
+/// Legge il diff rispetto a HEAD e lo analizza (da chiamare fuori dal thread UI).
+pub(super) fn load_data(path: &Path, default: Encoding, forced: Option<Encoding>) -> Data {
+    let (lines, error) = match git::file_diff(path, default, forced) {
+        Ok(text) => (parse(&text), None),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    let adds = lines.iter().filter(|(k, _)| *k == Kind::Add).count();
+    let dels = lines.iter().filter(|(k, _)| *k == Kind::Del).count();
+    Data { lines, error, adds, dels }
+}
+
 pub struct DiffView {
     pub path: PathBuf,
     lines: Vec<(Kind, String)>,
@@ -34,6 +53,9 @@ pub struct DiffView {
     scroll: f32,
     /// Corpo all'ultimo disegno (per pagina su/giù e scrollbar).
     body: Rect,
+    /// Diff in caricamento in background e id del lavoro richiesto.
+    loading: bool,
+    load_id: Option<u64>,
 }
 
 impl DiffView {
@@ -47,14 +69,67 @@ impl DiffView {
     }
 
     /// `forced`: codifica ricordata per il file (vince sul rilevamento).
+    #[cfg(test)]
     pub fn open(path: &Path, default: Encoding, forced: Option<Encoding>) -> Self {
-        let (lines, error) = match git::file_diff(path, default, forced) {
-            Ok(text) => (parse(&text), None),
-            Err(e) => (Vec::new(), Some(e)),
-        };
-        let adds = lines.iter().filter(|(k, _)| *k == Kind::Add).count();
-        let dels = lines.iter().filter(|(k, _)| *k == Kind::Del).count();
-        Self { path: path.to_path_buf(), lines, error, adds, dels, scroll: 0.0, body: Rect::new(0.0, 0.0, 0.0, 0.0) }
+        let data = load_data(path, default, forced);
+        Self {
+            path: path.to_path_buf(),
+            lines: data.lines,
+            error: data.error,
+            adds: data.adds,
+            dels: data.dels,
+            scroll: 0.0,
+            body: Rect::new(0.0, 0.0, 0.0, 0.0),
+            loading: false,
+            load_id: None,
+        }
+    }
+
+    /// Tab subito visibile mentre il diff si prepara in background.
+    pub(super) fn loading(path: &Path, id: u64) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            lines: Vec::new(),
+            error: None,
+            adds: 0,
+            dels: 0,
+            scroll: 0.0,
+            body: Rect::new(0.0, 0.0, 0.0, 0.0),
+            loading: true,
+            load_id: Some(id),
+        }
+    }
+
+    /// Id del caricamento in corso, se c'è.
+    pub(super) fn load_id(&self) -> Option<u64> {
+        self.load_id
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
+    /// Rimette il diff in caricamento (file riaperto dalla sezione MODIFICHE).
+    pub(super) fn start_loading(&mut self, id: u64) {
+        self.loading = true;
+        self.load_id = Some(id);
+        self.error = None;
+        self.lines.clear();
+        self.adds = 0;
+        self.dels = 0;
+    }
+
+    /// Applica l'esito letto in background.
+    pub(super) fn finish(&mut self, id: u64, data: Data) {
+        if self.load_id != Some(id) {
+            return;
+        }
+        self.lines = data.lines;
+        self.error = data.error;
+        self.adds = data.adds;
+        self.dels = data.dels;
+        self.loading = false;
+        self.load_id = None;
     }
 
     /// Pulsante sotto il punto (solo ✕ nell'intestazione).
@@ -124,9 +199,11 @@ impl DiffView {
         }
         let name = self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         d.ui_text(&name, header.x + 14.0, header.y + 9.0, (header.w * 0.5).max(40.0), 18.0, hex(t.fg));
-        let counts = format!("+{} −{}", self.adds, self.dels);
-        let cw = d.r.ui_text_width(&counts);
-        d.ui_text(&counts, header.x + header.w - 44.0 - cw, header.y + 9.0, cw + 4.0, 18.0, hex(t.muted));
+        if !self.loading {
+            let counts = format!("+{} −{}", self.adds, self.dels);
+            let cw = d.r.ui_text_width(&counts);
+            d.ui_text(&counts, header.x + header.w - 44.0 - cw, header.y + 9.0, cw + 4.0, 18.0, hex(t.muted));
+        }
         let close = self.close_btn(header);
         let hovered = hover.is_some_and(|(x, y)| close.contains(x, y));
         let c = hex(if hovered { t.fg } else { t.muted });
@@ -134,6 +211,18 @@ impl DiffView {
 
         // Corpo: righe del diff, aggiunte su fondo verde e tolte su fondo rosso.
         d.push_clip(body.x, body.y, body.w, body.h);
+        if self.loading {
+            d.fill(body.x, body.y, body.w, body.h, hex(t.bg));
+            let label = crate::entity::i18n::tr("Caricamento…");
+            let lw = d.r.ui_text_width(label);
+            d.ui_text(label, body.x + (body.w - lw) / 2.0, body.y + (body.h - 20.0) / 2.0, lw + 4.0, 20.0, hex(t.muted));
+            d.pop_clip();
+            d.fill(status.x, status.y, status.w, status.h, hex(t.mantle));
+            d.fill(status.x, status.y, status.w, 1.0, hex(t.surface));
+            d.ui_text(label, status.x + 12.0, status.y + 3.0, status.w * 0.6, status.h, hex(t.muted));
+            d.pop_clip();
+            return;
+        }
         d.fill(body.x, body.y, body.w, body.h, hex(t.bg));
         let pt = d.r.font_size() * zoom;
         let (adv, ch) = d.r.mono_metrics_pt(pt);
@@ -234,5 +323,18 @@ mod tests {
         );
         assert_eq!(d[6].1, "-old");
         assert_eq!(d[7].1, "+new");
+    }
+
+    #[test]
+    fn loading_diff_ignores_stale_and_unknown_ids() {
+        let mut d = DiffView::loading(Path::new("x.txt"), 5);
+        assert!(d.is_loading());
+        d.finish(4, load_data(Path::new("x.txt"), Encoding::Utf8, None));
+        assert!(d.is_loading(), "un esito con un altro id non tocca la vista");
+        d.finish(5, load_data(Path::new("x.txt"), Encoding::Utf8, None));
+        assert!(!d.is_loading());
+        assert!(d.error.is_some(), "fuori da un repository git la vista riporta l'errore");
+        let opened = DiffView::open(Path::new("x.txt"), Encoding::Utf8, None);
+        assert!(!opened.is_loading() && opened.error.is_some());
     }
 }

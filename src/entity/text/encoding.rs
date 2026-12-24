@@ -146,27 +146,46 @@ fn decode_plain(bytes: &[u8], enc: Encoding) -> String {
     }
 }
 
+/// Codifica che il rilevamento sceglierebbe per `bytes`, senza decodificarli: il BOM (UTF-8,
+/// UTF-16 LE/BE) decide; senza, UTF-8 se è valido, altrimenti `default`. Un file con byte 0 nei
+/// primi 8000 byte è binario, salvo UTF-16 con BOM.
+pub fn detect_encoding(bytes: &[u8], default: Encoding) -> Result<Encoding, DecodeError> {
+    if bytes.starts_with(b"\xFF\xFE") {
+        return Ok(Encoding::Utf16Le);
+    }
+    if bytes.starts_with(b"\xFE\xFF") {
+        return Ok(Encoding::Utf16Be);
+    }
+    if bytes[..bytes.len().min(8000)].contains(&0) {
+        return Err(DecodeError::Binary);
+    }
+    if bytes.starts_with(b"\xEF\xBB\xBF") {
+        return Ok(Encoding::Utf8Bom);
+    }
+    if std::str::from_utf8(bytes).is_ok() {
+        return Ok(Encoding::Utf8);
+    }
+    Ok(default)
+}
+
 /// Riconosce la codifica di un file e lo decodifica: il BOM (UTF-8, UTF-16 LE/BE) decide;
 /// senza, UTF-8 se è valido, altrimenti `default`. Un file con byte 0 nei primi 8000 byte è
 /// binario, salvo UTF-16 con BOM. Con `default` UTF-8 (o un BOM UTF-8 seguito da byte non
 /// validi) la decodifica è lossy: i byte non validi diventano U+FFFD.
 pub fn detect_decode(bytes: &[u8], default: Encoding) -> Result<(String, Encoding), DecodeError> {
-    if let Some(rest) = bytes.strip_prefix(b"\xFF\xFE") {
-        return Ok((decode_plain(rest, Encoding::Utf16Le), Encoding::Utf16Le));
-    }
-    if let Some(rest) = bytes.strip_prefix(b"\xFE\xFF") {
-        return Ok((decode_plain(rest, Encoding::Utf16Be), Encoding::Utf16Be));
-    }
-    if bytes[..bytes.len().min(8000)].contains(&0) {
-        return Err(DecodeError::Binary);
-    }
-    if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
-        return Ok((decode_plain(rest, Encoding::Utf8Bom), Encoding::Utf8Bom));
-    }
-    if let Ok(s) = std::str::from_utf8(bytes) {
-        return Ok((s.to_string(), Encoding::Utf8));
-    }
-    Ok((decode_as(bytes, default), default))
+    let enc = detect_encoding(bytes, default)?;
+    let body = match enc {
+        Encoding::Utf8 => bytes,
+        Encoding::Utf8Bom => bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes),
+        Encoding::Utf16Le => bytes.strip_prefix(b"\xFF\xFE").unwrap_or(bytes),
+        Encoding::Utf16Be => bytes.strip_prefix(b"\xFE\xFF").unwrap_or(bytes),
+        Encoding::Single(_) => bytes,
+    };
+    let text = match enc {
+        Encoding::Utf8 => String::from_utf8_lossy(body).into_owned(),
+        _ => decode_plain(body, enc),
+    };
+    Ok((text, enc))
 }
 
 /// Come [`detect_decode`], ma con una codifica ricordata per il file (`forced`) che vince sul
@@ -296,6 +315,26 @@ mod tests {
         assert_eq!(decode_with("caf\u{e9}".as_bytes(), Encoding::Utf8, Some(w1252())).unwrap(), ("caf\u{c3}\u{a9}".into(), w1252()));
         assert_eq!(decode_with(b"ab\0", w1252(), Some(w1252())), Err(DecodeError::Binary));
         assert_eq!(decode_with(b"a\0", w1252(), Some(Encoding::Utf16Le)).unwrap().0, "a");
+    }
+
+    #[test]
+    fn detect_encoding_agrees_with_detection() {
+        let cases: [&[u8]; 8] = [
+            b"",
+            b"ciao \xc3\xa8",
+            b"caf\xe8",
+            b"\xEF\xBB\xBFciao",
+            b"\xFF\xFEa\0b\0",
+            b"\xFE\xFF\0a\0b",
+            b"\xEF\xBB\xBFcaf\xe8",
+            b"\xFF\xFEa\0",
+        ];
+        for b in cases {
+            let detected = detect_decode(b, w1252()).unwrap().1;
+            assert_eq!(detect_encoding(b, w1252()), Ok(detected), "{b:?}");
+        }
+        assert_eq!(detect_encoding(b"ab\0cd", w1252()), Err(DecodeError::Binary));
+        assert_eq!(detect_encoding(b"\xEF\xBB\xBFa\0", w1252()), Err(DecodeError::Binary));
     }
 
     #[test]
