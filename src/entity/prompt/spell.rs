@@ -43,7 +43,9 @@ const FOREIGN: f32 = 0.35;
 /// Costo massimo di una correzione fatta senza chiedere: un errore di battitura.
 const SURE_COST: f32 = 0.95;
 /// Distacco minimo dalla seconda forma: sotto, la parola è dubbia.
-const SURE_GAP: f32 = 0.2;
+const SURE_GAP: f32 = 0.14;
+/// Costo sotto il quale una forma attesa basta da sola, senza chiedere ai dizionari.
+const SURE_HINT: f32 = 0.3;
 
 /// Come leggere una parola nella copia interna dell'analisi della prosa.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +58,16 @@ pub enum Correction {
     Unsure,
     /// Il lessico non ha ancora risposto.
     Pending,
+}
+
+/// Quello che chi chiama [`Spell::correct`] sa del posto della parola.
+pub struct Expected<'a> {
+    /// Forme vicine che lì ci si aspetta.
+    pub forms: &'a [String],
+    /// Quanto una forma è attesa (sopra zero) o fuori posto (sotto).
+    pub weigh: &'a dyn Fn(&str) -> f32,
+    /// Due forme fra cui non serve scegliere: `nel` e `nei`, `riga` e `righe`.
+    pub alike: &'a dyn Fn(&str, &str) -> bool,
 }
 
 /// Cosa dice il lessico di una parola in una lingua.
@@ -251,7 +263,9 @@ impl Spell {
     /// Come leggere `word`, scritta in una frase in `lang`, nella copia interna dell'analisi della
     /// prosa ([`super::prose::normalize`]). Corregge solo se la prima forma è a un errore comune di
     /// distanza e stacca la seconda. Vale anche con il controllo ortografico spento.
-    pub fn correct(&self, word: &str, lang: Lang, lexicon: &dyn Lexicon) -> Correction {
+    ///
+    /// Se una forma di `expected` basta, non si aspettano i suggerimenti dei dizionari, che sono lenti.
+    pub fn correct(&self, word: &str, lang: Lang, lexicon: &dyn Lexicon, expected: &Expected) -> Correction {
         let lower = normalize_key(word);
         if lower.chars().count() < MIN_WORD_CHARS || self.custom.contains(&lower) || self.ignored.contains(&lower) {
             return Correction::Known;
@@ -264,13 +278,19 @@ impl Spell {
             Verdict::Pending => return Correction::Pending,
             Verdict::Unknown => {}
         }
-        let Some(mut ranked) = self.ranked(&lower, lang, lexicon) else { return Correction::Pending };
-        ranked.dedup_by(|a, b| a.1.eq_ignore_ascii_case(&b.1));
-        let gap = ranked.get(1).map_or(f32::MAX, |second| second.0 - ranked[0].0);
-        match ranked.into_iter().next() {
-            Some((cost, form)) if cost <= SURE_COST && gap >= SURE_GAP => Correction::To(form),
-            _ => Correction::Unsure,
+        let weigh = expected.weigh;
+        let mut found: Vec<(f32, String)> =
+            expected.forms.iter().map(|f| (spell_rank::cost(&lower, f) - weigh(f), f.clone())).collect();
+        if let Some(form) = clear(&mut found, SURE_HINT, expected.alike) {
+            return Correction::To(form);
         }
+        let Some(ranked) = self.ranked(&lower, lang, lexicon) else { return Correction::Pending };
+        found.extend(ranked.into_iter().map(|(cost, form)| {
+            let weight = weigh(&form);
+            // Una forma attesa ha il suo peso: non contano né il posto nell'elenco né se è comune.
+            (if weight > 0.0 { spell_rank::cost(&lower, &form) } else { cost } - weight, form)
+        }));
+        clear(&mut found, SURE_COST, expected.alike).map_or(Correction::Unsure, Correction::To)
     }
 
     /// Forme vicine a una parola in minuscolo con il loro costo, dalla più probabile. `None` se il
@@ -309,7 +329,7 @@ impl Spell {
     }
 
     /// Verdetto su una parola senza apostrofi, in minuscolo: basta che esista in una lingua.
-    fn verdict(&self, word: &str, lang: Lang, lexicon: &dyn Lexicon) -> Verdict {
+    pub fn verdict(&self, word: &str, lang: Lang, lexicon: &dyn Lexicon) -> Verdict {
         if self.is_known_plain(word) {
             return Verdict::Known;
         }
@@ -579,6 +599,16 @@ impl Spell {
             }
         }
     }
+}
+
+/// La forma meno costosa, se costa poco e stacca la seconda che non vuol dire lo stesso.
+fn clear(forms: &mut [(f32, String)], most: f32, alike: &dyn Fn(&str, &str) -> bool) -> Option<String> {
+    forms.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (cost, form) = forms.first()?;
+    if std::env::var("DBG").is_ok() { eprintln!("      {:?}", &forms[..forms.len().min(6)]); } // DBG
+    let other = |f: &str| !f.eq_ignore_ascii_case(form) && !alike(form, f);
+    let second = forms.iter().find(|(_, f)| other(f)).map_or(f32::MAX, |s| s.0);
+    (*cost <= most && second - cost >= SURE_GAP).then(|| form.clone())
 }
 
 fn note_order(kind: NoteKind) -> u8 {

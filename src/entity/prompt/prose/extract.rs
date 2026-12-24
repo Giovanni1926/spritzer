@@ -962,6 +962,10 @@ fn word_weight(t: &Token) -> i32 {
     if w == "i" && !t.capital {
         return 2;
     }
+    // `on aggiungere`: all'inizio può essere `non`.
+    if w == "on" && t.range.start == 0 {
+        return 0;
+    }
     if let Some(head) = w.strip_suffix('\'') {
         return if is_elided(head) { 2 } else { 0 };
     }
@@ -971,6 +975,10 @@ fn word_weight(t: &Token) -> i32 {
     // `Node`, `React`, `Express`: il nome di uno strumento non dice la lingua.
     if lexicon::is_tool(w) {
         return 0;
+    }
+    // `on committare`: un infinito italiano pesa quanto una parola inglese di una frase scritta male.
+    if lexicon::italian_verbs(w).iter().any(|v| v.forms.has(lexicon::Forms::INFINITIVE) && lexicon::is_everyday(&v.lemma)) {
+        return 2;
     }
     spell_lang::language_weight(w, lexicon::knows_italian(w), lexicon::english_verb(w).is_some())
 }

@@ -7,18 +7,25 @@
 //!
 //! Limite: uno scambio che dà una parola vera (`mia` per `mai`) non si riconosce.
 
+mod familiar;
+mod place;
+
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::OnceLock;
 
 use crate::entity::i18n::Lang;
-use crate::entity::prompt::spell::{Correction, Lexicon, Spell};
+use crate::entity::prompt::spell::{Correction, Expected, Lexicon, Spell, Verdict};
 use crate::entity::prompt::spell_lang::{self, Casing};
+use crate::entity::prompt::spell_rank::typing_distance;
 use crate::entity::prompt::{words_en, words_it, words_tech};
 
+use super::clause::{self, Class};
 use super::extract::{Token, TokenKind, tokens};
-use super::lexicon;
-use super::{Sentence, WordFix};
+use super::lexicon::{self, Forms};
+use super::{Action, Gender, Sentence, WordFix};
+use place::{Denial, Order, Place};
 
 /// Parole che cambiano il senso di una frase, con i refusi scritti a mano per le più corte: da
 /// quattro lettere in giù una lettera sbagliata dà spesso un'altra parola.
@@ -58,11 +65,13 @@ const SENSE_IT: &[(&str, &str)] = &[
 
 const SENSE_EN: &[(&str, &str)] = &[
     ("not", "nto ont nott noot nnot"),
-    ("must", "msut mst mustt muust umst musst"),
+    ("must", "msut mst mustt muust umst musst mudt"),
     ("only", "onyl olny onlly noly ony onli onnly"),
     ("when", "wehn whne hwen whn whenn wheen"),
-    ("don't", "do'nt donnt dotn"),
-    ("doesn't", "does'nt dosen't"),
+    ("don't", "do'nt donnt dotn dn't dnt don'y don'r dom't fon't don'tt"),
+    ("doesn't", "does'nt dosen't doens't doesnt't"),
+    ("can't", "ca'nt cna't can'y"),
+    ("isn't", "is'nt ins't isnt't"),
     ("never", ""),
     ("always", ""),
     ("avoid", ""),
@@ -163,10 +172,105 @@ fn sense_word(word: &str, lang: Lang) -> Option<&'static str> {
     contraction().or_else(|| sense_slips(other).get(word).copied().filter(|_| word.len() > 3))
 }
 
-/// Vero se la parola cambia il senso della frase.
-fn alters(word: &str) -> bool {
-    let short = ["no", "ne", "né", "se", "ma", "e", "o", "if", "or", "and", "but", "can", "may"];
-    short.contains(&word) || SENSE_IT.iter().chain(SENSE_EN).any(|(w, _)| *w == word)
+/// Vero se la parola nega o limita: non si mette mai per approssimazione.
+fn denies(word: &str) -> bool {
+    let class = |lang| clause::grammar_class(word, lang);
+    [Lang::It, Lang::En].iter().any(|l| matches!(class(*l), Some(Class::Neg | Class::Never | Class::NoDet)))
+        || ["ne", "né", "se", "if", "senza", "without", "tranne", "eccetto", "except", "unless", "salvo"]
+            .contains(&word)
+}
+
+/// Vantaggio di una parola che un prompt usa di continuo.
+const FAMILIAR: f32 = 0.45;
+/// Svantaggio di una parola dell'altra lingua.
+const FOREIGN: f32 = 0.2;
+/// Vantaggio in più delle parole più usate di tutte.
+const TOP: f32 = 0.2;
+/// Vantaggio di una parola grammaticale dove ce ne vuole una.
+const GRAMMAR: f32 = 0.65;
+/// Vantaggio di un verbo dove ce ne vuole uno.
+const ORDER: f32 = 0.7;
+/// Svantaggio di una forma rara: di una parola corta e sconosciuta è più probabile che sia un nome.
+const RARE: f32 = 0.35;
+
+/// Correzioni possibili di `word` in questo posto, senza chiedere ai dizionari; con il loro peso, se è il
+/// posto a volerle.
+fn guesses(word: &str, place: &Place) -> Vec<(String, f32)> {
+    let lang = place.lang;
+    let other = clause::other(lang);
+    let mut out: Vec<(String, f32)> = Vec::new();
+    let order = match place.order() {
+        Order::Sure | Order::Bound => ORDER,
+        Order::Maybe => ORDER - 0.15,
+        Order::No => 0.0,
+    };
+    if order > 0.0 {
+        for (l, less) in [(lang, 0.0), (other, 0.3)] {
+            let forms = lexicon::orders(l).iter().filter(|f| familiar::one_slip(word, f));
+            // Un verbo che non cambia niente (`mark`) è meno probabile di uno che lo fa.
+            let plain = |f: &str| l == Lang::En && lexicon::action_of(f, l) == Action::Other && !familiar::is_top(f, l);
+            out.extend(forms.map(|f| (f.clone(), order - less - if plain(f) { 0.2 } else { 0.0 })));
+        }
+    }
+    let leads = place.leads();
+    let named = place.follows_an_article();
+    let fits = |class: Class| match class {
+        _ if order == ORDER || named => false,
+        Class::Det | Class::Demo | Class::Di | Class::Prep | Class::And | Class::Or | Class::Rel | Class::But => leads,
+        Class::Ask => leads,
+        Class::Subject | Class::Clitic | Class::Possessive => false,
+        _ => true,
+    };
+    let grammar = clause::grammar(lang).filter(|(w, c)| w.len() > 1 && fits(*c) && familiar::one_slip(word, w));
+    // `vanno` dopo `non` o davanti a un participio.
+    let auxiliary = if place.takes_an_auxiliary() { GRAMMAR } else { FAMILIAR };
+    out.extend(grammar.map(|(w, class)| (w.to_string(), if class == Class::Aux { auxiliary } else { GRAMMAR })));
+    out.extend([lang, other].iter().flat_map(|l| familiar::near(word, *l)).map(|w| (w.to_string(), 0.0)));
+    out
+}
+
+/// Quanto `form` è attesa al posto di `word` (sotto zero se lì non ci sta).
+fn weight(word: &str, form: &str, near: &[(String, f32)], place: &Place) -> f32 {
+    let here = near.iter().filter(|(f, _)| f == form).map(|(_, w)| *w).fold(0.0, f32::max);
+    let tooled = place.takes_a_tool();
+    let familiar = match form {
+        // `mve` è `move`, non `me`.
+        f if [Lang::It, Lang::En].iter().any(|l| clause::grammar_class(f, *l) == Some(Class::Subject)) => 0.1,
+        // `yup` è una libreria, ma quasi sempre un refuso di `you`.
+        f if lexicon::is_tool(f) && f.len() < 5 && !tooled => FAMILIAR / 2.0,
+        f if familiar::is_familiar(f, place.lang) => FAMILIAR,
+        f if lexicon::is_tech_name(f) => FAMILIAR,
+        f if familiar::is_familiar(f, clause::other(place.lang)) => FAMILIAR - FOREIGN,
+        _ => 0.0,
+    };
+    // All'inizio di una richiesta `spieghi` non ci sta, `spiegami` sì.
+    let you = |v: &lexicon::VerbForm| {
+        Forms(v.forms.0 & !Forms::SUBJUNCTIVE.0) == Forms::SECOND
+            || lexicon::is_state(&v.lemma) && v.forms.has(Forms::SECOND)
+    };
+    let misfit = here == 0.0 && is_only_verb(form) && lexicon::italian_verbs(form).iter().all(you);
+    let mut out = if misfit { 0.0 } else { here.max(familiar) };
+    // `migr da npm`: `migra` prima di `migro`.
+    if out > 0.0 && here == 0.0 && matches!(place.order(), Order::Sure | Order::Maybe) && is_only_verb(form) {
+        out -= 0.1;
+    }
+    if out == 0.0 {
+        out -= if word.chars().count() < 7 { RARE } else { RARE / 2.0 };
+    } else if familiar::is_top(form, place.lang) {
+        out += TOP;
+    } else if here == 0.0 && familiar::is_top(form, clause::other(place.lang)) {
+        out += TOP / 2.0;
+    }
+    if tooled {
+        out += if lexicon::is_tool(form) {
+            0.15
+        } else if denies(form) {
+            -0.3
+        } else {
+            0.0
+        };
+    }
+    out - place.mismatch(form) - place.leaves(form)
 }
 
 /// La frase con i refusi corretti. `known_name` dice se una parola è un nome del progetto (indice
@@ -179,43 +283,173 @@ pub fn normalize(s: Sentence, spell: &Spell, lexicon: &dyn Lexicon, known_name: 
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     let mut unsure: Vec<Range<usize>> = Vec::new();
     let mut out = s;
-    for (i, t) in words.iter().enumerate().filter(|(_, t)| t.kind == TokenKind::Word) {
+    let pending = Cell::new(false);
+    let verdict = |w: &str| {
+        let found = spell.verdict(w, out.lang, lexicon);
+        pending.set(pending.get() || found == Verdict::Pending);
+        found
+    };
+    let mut done = 0;
+    for (i, t) in words.iter().enumerate() {
+        let place = Place { words: &words, at: i, lang: out.lang };
+        // `aFi` sembra un identificatore.
+        if t.kind == TokenKind::Code
+            && let Some(right) = misplaced_capital(&out.text[t.range.clone()], &place)
+        {
+            edits.push((t.range.clone(), spell_lang::match_case(right, "Xx")));
+        }
+        if t.kind != TokenKind::Word {
+            continue;
+        }
         let raw = &out.text[t.range.clone()];
         let word = t.text.as_str();
         let personal = || spell.custom_words().chain(spell.ignored_words()).any(|w| w == word);
-        if word.contains(|c: char| c == '-' || c.is_ascii_digit())
+        if i < done
+            || word.contains(|c: char| c == '-' || c.is_ascii_digit())
             || (t.upper && !shouted)
             || personal()
             || known_name(raw)
         {
             continue;
         }
-        if let Some(right) = sense_word(word, out.lang) {
+        let slip = sense_word(word, out.lang).or_else(|| misplaced_capital(raw, &place));
+        if let Some(right) = slip.or_else(|| place.common_slip()) {
             edits.push((t.range.clone(), spell_lang::match_case(right, raw)));
             continue;
+        }
+        match place.denial(&verdict) {
+            Some(Denial::Certain(at, right)) => {
+                let raw = if raw.chars().count() > 1 { raw } else { "" };
+                edits.push((t.range.start..words[at.end - 1].range.end, spell_lang::match_case(&right, raw)));
+                done = at.end;
+                continue;
+            }
+            Some(Denial::Doubt) => {
+                unsure.push(t.range.clone());
+                continue;
+            }
+            None => {}
         }
         // Un nome proprio ha la maiuscola anche a metà frase.
         let starts = i == 0 || words[i - 1].is_punct();
         let named = t.capital && !starts && !shouted;
+        if let Some(right) = Some(word).filter(|_| named).and_then(|w| tool_slip(w, &verdict)) {
+            edits.push((t.range.clone(), spell_lang::match_case(right, raw)));
+            continue;
+        }
         if named || word.contains('\'') || !shouted && spell_lang::casing(raw) != Casing::Plain {
             continue;
         }
         // Il lessico di qui basta a dire che una parola esiste, senza aspettare i dizionari; gli
         // accenti dimenticati (`pero`, `sara`) sono parole vere che in un prompt non lo sono.
-        if spell_lang::slip(word, out.lang).is_none() && lexicon::knows(word) {
+        if spell_lang::slip(word, out.lang).is_none()
+            && (lexicon::knows(word) || lexicon::is_tech_name(&lexicon::english_singular(word)))
+        {
             continue;
         }
-        match spell.correct(word, out.lang, lexicon) {
+        let near = guesses(word, &place);
+        let weigh = |form: &str| weight(word, form, &near, &place);
+        let wanted = |form: &str| near.iter().any(|(f, weight)| f == form && *weight > 0.0);
+        let forms: Vec<String> = near.iter().map(|(f, _)| f.clone()).collect();
+        let expected = Expected { forms: &forms, weigh: &weigh, alike: &|a, b| alike(a, b, out.lang) };
+        match spell.correct(word, out.lang, lexicon, &expected) {
             Correction::Known => {}
-            // `nom`, una libreria, non diventa `no`: per queste parole vale solo l'elenco.
-            Correction::To(form) if alters(&form) => unsure.push(t.range.clone()),
+            // Una negazione vale solo se è nell'elenco o se la vuole il posto.
+            Correction::To(form) if denies(&form) || !is_clear(word, &form, &place, wanted(&form)) => {
+                unsure.push(t.range.clone())
+            }
             Correction::To(form) => edits.push((t.range.clone(), spell_lang::match_case(&form, raw))),
             Correction::Unsure => unsure.push(t.range.clone()),
-            Correction::Pending => out.pending = true,
+            Correction::Pending => pending.set(true),
         }
     }
+    out.pending |= pending.get();
     apply(&mut out, &edits, unsure);
     out
+}
+
+/// Verbo italiano che non è anche un nome o un aggettivo.
+fn is_only_verb(form: &str) -> bool {
+    !lexicon::italian_verbs(form).is_empty()
+        && lexicon::italian_nouns(form).is_empty()
+        && lexicon::italian_adjective(form).is_none()
+        && !lexicon::is_tech_name(form)
+}
+
+/// Due forme che si leggono allo stesso modo: la stessa preposizione con un altro articolo, lo stesso
+/// nome al singolare e al plurale, lo stesso verbo scritto in due modi (`committa`, `commita`).
+fn alike(a: &str, b: &str, lang: Lang) -> bool {
+    match (clause::grammar_class(a, lang), clause::grammar_class(b, lang)) {
+        (Some(x), Some(y)) => {
+            // `sia` e `siano`, ma non `sono` e `stanno`.
+            let same = if x == Class::Aux { 2 } else { 1 };
+            let kept = matches!(x, Class::Det | Class::Di | Class::Prep | Class::Aux);
+            x == y && kept && a.as_bytes().get(..same) == b.as_bytes().get(..same)
+        }
+        (None, None) => {
+            let (x, y) = (lexicon::italian_verbs(a), lexicon::italian_verbs(b));
+            let lemma = |w| lexicon::noun_lemma(w, lang, Gender::Unknown);
+            x == y && (!x.is_empty() || lemma(a) == lemma(b))
+        }
+        _ => false,
+    }
+}
+
+/// Vero se la correzione non può nascondere un nome che nessuno conosce: `gorm` dopo `usa` è una
+/// libreria, non `form`. `wanted` se è il posto a volere quella forma.
+fn is_clear(word: &str, form: &str, place: &Place, wanted: bool) -> bool {
+    let distance = typing_distance(word, form);
+    let length = word.chars().count();
+    let tooled = place.takes_a_tool();
+    if wanted && (!tooled || place.leads()) {
+        return distance <= 1.0 || length > 6;
+    }
+    if tooled && lexicon::is_tool(form) {
+        return distance <= 0.9;
+    }
+    // `preact` non è `react`: la prima lettera si sbaglia di rado, e non se ne aggiunge una. Un nome
+    // in `-js` o `-db` è di una libreria.
+    let beheaded = word.get(1..) == Some(form) || form.get(1..) == Some(word);
+    if beheaded || ["js", "db", "sql", "ql", "kv"].iter().any(|end| word.ends_with(end)) {
+        return false;
+    }
+    let most = match length {
+        ..4 if !familiar::is_top(form, place.lang) => return false,
+        ..7 if tooled => 0.5,
+        ..7 => 0.9,
+        _ => f32::MAX,
+    };
+    distance <= most
+}
+
+/// Nome di una tecnologia con un errore solo (`Vitrst`), se nessun dizionario lo conosce.
+fn tool_slip(word: &str, verdict: &dyn Fn(&str) -> Verdict) -> Option<&'static str> {
+    if word.len() < 4 || !word.is_ascii() || lexicon::knows(word) || verdict(word) != Verdict::Unknown {
+        return None;
+    }
+    // In quattro lettere si riconosce solo uno scambio (`Jset`).
+    let most = if word.len() < 5 { 0.6 } else { 0.8 };
+    let near = |w: &&str| w.len() > 3 && w[..1] == word[..1] && typing_distance(word, w) <= most;
+    let mut found = lexicon::tools().filter(near);
+    found.next().filter(|_| found.next().is_none())
+}
+
+/// `aGgiungi`, `UUsa`: la maiuscola iniziale scambiata o ripetuta, se così diventa una parola che
+/// può cominciare una richiesta.
+fn misplaced_capital(raw: &str, place: &Place) -> Option<&'static str> {
+    let chars: Vec<char> = raw.chars().collect();
+    let [a, b, rest @ ..] = chars.as_slice() else { return None };
+    if !b.is_uppercase() || rest.is_empty() || !rest.iter().all(|c| c.is_lowercase()) {
+        return None;
+    }
+    let right: String = match a.is_uppercase() {
+        true if a == b => [b].into_iter().chain(rest).collect(),
+        true => return None,
+        false => [b, a].into_iter().chain(rest).collect(),
+    };
+    let right = right.to_lowercase();
+    let grammar = clause::grammar(place.lang).map(|(w, _)| w).find(|w| *w == right);
+    grammar.or_else(|| lexicon::orders(place.lang).iter().map(String::as_str).find(|w| *w == right))
 }
 
 /// Scrive le correzioni nella copia della frase: testo, mappa e parole dubbie si spostano insieme.
@@ -371,9 +605,9 @@ mod tests {
 
     #[test]
     fn a_word_never_becomes_a_negation_by_guess() {
-        let s = &fixed("Rewrite the parser using nom")[0];
+        let s = &fixed("Rewrite the parser using noy")[0];
         assert!(s.fixes.is_empty(), "{:?}", s.fixes);
-        assert_eq!(&s.text[s.unsure[0].clone()], "nom");
+        assert_eq!(&s.text[s.unsure[0].clone()], "noy");
     }
 
     #[test]
@@ -443,6 +677,224 @@ mod tests {
         let s = read("Nn aggiungere dipendenze");
         assert!(!s.pending, "le parole del lessico non aspettano i dizionari");
         assert_eq!(s.text, "Non aggiungere dipendenze");
+    }
+
+    #[test]
+    fn a_negation_is_read_from_its_place() {
+        for (typed, right) in [
+            ("on aggiungere dipendenze nuove", "non aggiungere dipendenze nuove"),
+            ("No toccare le API", "Non toccare le API"),
+            ("Aggiorna il parser e no rinominare i metodi", "Aggiorna il parser e non rinominare i metodi"),
+            ("Il bottone nin funziona", "Il bottone non funziona"),
+            ("npn usare unwrap", "non usare unwrap"),
+            ("Devi on toccare i test", "Devi non toccare i test"),
+            ("noon lo modificare", "non lo modificare"),
+            ("on aggiugnere test", "non aggiungere test"),
+            ("on committare", "non committare"),
+            ("nonaggiungere test", "non aggiungere test"),
+            ("Rispondi con nom più di 5 righe", "Rispondi con non più di 5 righe"),
+            ("Mia usare unwrap", "Mai usare unwrap"),
+            ("do mot add dependencies", "do not add dependencies"),
+            ("You should nit touch the tests", "You should not touch the tests"),
+            ("Do nor change the API", "Do not change the API"),
+            ("It must noy exceed 100 ms", "It must not exceed 100 ms"),
+            ("do nt add tests", "do not add tests"),
+            ("Do no change the API", "Do not change the API"),
+            ("dn't add tests", "don't add tests"),
+            ("cant use unwrap", "can't use unwrap"),
+            ("don t touch the tests", "don't touch the tests"),
+        ] {
+            assert_eq!(read(typed), right);
+        }
+    }
+
+    /// Una negazione letta dove non c'è ribalta la richiesta: nel dubbio la parola resta com'è.
+    #[test]
+    fn words_close_to_a_negation_stay_as_they_are() {
+        for text in [
+            "Metti la modalità scura on di default",
+            "Lascia il flag on e aggiungi un log",
+            "Fai il sign on con Google",
+            "Aggiungi un hook on push",
+            "Lancia la pipeline on demand",
+            "Dimmi sì o no",
+            "Rispondi solo sì o no",
+            "Se no usa la cache",
+            "No, aggiungi un test",
+            "No grazie",
+            "Meglio di no",
+            "Aggiungine uno se ne manca uno",
+            "Ne aggiungo due",
+            "Se ne trovi altri correggili",
+            "Usa nom per il parser",
+            "Scrivi le note di rilascio",
+            "Aggiungi una nota nel README",
+            "Metti il nome nel form",
+            "Usa il mio branch",
+            "Rinomina la mia funzione",
+            "Turn on the cache",
+            "Log on to the server",
+            "Based on the tests, fix the parser",
+            "Run the job on every push",
+            "There is no cache",
+            "No tests are needed",
+            "The endpoint does no work on startup",
+            "It must no longer return null",
+            "Do no harm",
+            "Now add a test",
+            "Do now what I asked before",
+            "It should now return 404",
+            "Note that the parser is slow",
+            "You should note the error",
+            "None of the tests fail",
+            "It returns none",
+            "Neither the parser nor the lexer is used",
+            "It is neither fast nor safe",
+            "The value is nil",
+            "Knot the two branches together",
+            "The bot does not answer",
+            "Should bot accounts be ignored",
+            "The nav is hot reloaded",
+            "Do a dry run",
+        ] {
+            let s = &fixed(text)[0];
+            assert!(s.fixes.is_empty(), "{text}: {:?}", s.fixes);
+            assert_eq!(s.text, text);
+        }
+        // Qui può essere una negazione: la parola è dubbia, e niente è certo.
+        for text in
+            ["Con la modalità on funziona tutto", "Il parser nom restituisce 404", "La lista no può essere vuota"]
+        {
+            let s = &fixed(text)[0];
+            assert!(s.fixes.is_empty() && s.unsure.len() == 1, "{text}: {:?} {:?}", s.fixes, s.unsure);
+        }
+    }
+
+    #[test]
+    fn a_mistyped_order_is_the_verb_it_looks_like() {
+        for (typed, right) in [
+            ("Instslla zod", "Installa zod"),
+            ("Agginugi un endpoint per gli ordini", "Aggiungi un endpoint per gli ordini"),
+            ("Rensme `getUser` to `fetchUser`", "Rename `getUser` to `fetchUser`"),
+            ("Non modifficare le firme", "Non modificare le firme"),
+            ("Mockka il servizio", "Mockka il servizio"),
+            ("Skipppa i test lenti", "Skippa i test lenti"),
+            ("Trva la causa", "Trova la causa"),
+            ("Fao il deploy", "Fai il deploy"),
+            ("Srivi una query", "Scrivi una query"),
+            ("Spiegmi il parser", "Spiegami il parser"),
+            ("Commiyta e pusha", "Committa e pusha"),
+            ("aGgiungi un test", "aGgiungi un test"),
+            ("aFi il deploy", "Fai il deploy"),
+            ("UUsa Redis", "Usa Redis"),
+            ("Us Redis per la cache", "Usa Redis per la cache"),
+            ("Ua Redis per la cache", "Usa Redis per la cache"),
+            ("Adf the test", "Add the test"),
+            ("Fic the bug", "Fix the bug"),
+            ("Wriet the docs", "Write the docs"),
+            ("Aggiorna il parser e agiungi un test", "Aggiorna il parser e aggiungi un test"),
+        ] {
+            assert_eq!(read(typed), right);
+        }
+        let clauses = super::super::clause::clauses(0, &fixed("Mockka il servizio")[0]);
+        assert_eq!(clauses[0].verb.as_ref().unwrap().lemma, "mockare");
+    }
+
+    #[test]
+    fn technical_and_small_words_are_fixed_where_they_fit() {
+        for (typed, right) in [
+            ("Usa solp tokoo per il runtime", "Usa solo tokio per il runtime"),
+            ("Aggiungi un endpint", "Aggiungi un endpoint"),
+            ("Aggiorna le depndencies", "Aggiorna le dependencies"),
+            ("Usa Vitrst al posto di Jset", "Usa Vitest al posto di Jest"),
+            ("Installa npn", "Installa npm"),
+            ("Usa Node 18 per il servixio notifiche", "Usa Node 18 per il servizio notifiche"),
+            ("Keep tje public API unchangeed", "Keep the public API unchanged"),
+            ("Il bottne nek carrello", "Il bottone nel carrello"),
+            ("Scrivi una query chr estrae gli odini", "Scrivi una query che estrae gli ordini"),
+            ("Installa zod pet la validazione", "Installa zod per la validazione"),
+            ("Change no more thn 3 files", "Change no more than 3 files"),
+            ("Move the tests fro Jest to Vitest", "Move the tests from Jest to Vitest"),
+            ("Se serbe cambia i parametri", "Se serve cambia i parametri"),
+            ("Il risultao va in JSON", "Il risultato va in JSON"),
+        ] {
+            assert_eq!(read(typed), right);
+        }
+    }
+
+    /// Un nome che nessuno conosce somiglia spesso a una parola: resta com'è.
+    #[test]
+    fn unknown_names_are_left_alone() {
+        for text in [
+            "Usa gorms per il database",
+            "Usa bree per i job",
+            "Passa da axios a kyto",
+            "Install tapir and update the README",
+            "Usa fluxdb al posto di Postgres",
+            "Switch from npm to vlt",
+        ] {
+            let s = &fixed(text)[0];
+            assert!(s.fixes.is_empty(), "{text}: {:?}", s.fixes);
+        }
+    }
+
+    #[test]
+    fn technical_terms_never_change() {
+        let terms = "actix airflow ajv alacritty alembic algolia allowlist alpine amqp angular ansible antd anyhow \
+             anyio apache apollo appium aqara argocd argon2 argparse args artillery asciidoc astro async \
+             asyncio asyncpg auth0 autoprefixer avro await awk axios axum azure babel backbone bashrc bcrypt \
+             bevy biome bitbucket blacklist bokeh boolean bootstrap boto3 bower breakpoint bulma bun bundler \
+             bunx caddy cargo cassandra celery certbot cfg chai chalk changelog cherrypick chmod chokidar \
+             chown chroma chromium chrono chumsky circleci clang clap clerk clickhouse clippy cloudflare \
+             clsx cmake cobra cockroachdb codeowners commitizen commitlint composer conan conda config \
+             consul cors coverlet cpython crontab crossbeam crossterm csrf css csv ctx curl cypress dagster \
+             dask datadog dayjs dbt debounce deno denylist dependabot devcontainer diesel dioxus dist \
+             distroless django dns docker dockerfile dotenv dotnet drizzle duckdb dynamodb echarts ecto egui \
+             ejs elasticsearch electron eleventy elixir elysia embassy emotion endpoint enum env envoy epoll \
+             erlang esbuild eslint eslintrc esm etcd ethers execa expo express eyre failover faker fastapi \
+             fastify favicon ffmpeg figma firebase flask flexbox fluentd flutter flux flyway formik framer \
+             fsnotify gatsby gemini geojson gherkin gin gitattributes gitea github gitignore gitlab glib \
+             glob gorm gpg gradio gradle grafana graphql grep grpc grunt gulp gunicorn gzip hadoop \
+             handlebars hapi hardhat haskell hasura heapdump helm heroku hibernate homebrew hono hotfix html \
+             htmx http https httpx husky hyper iced ideogram idx immer inferno inkscape int ioredis istio \
+             jaeger jdbc jenkins jest jinja jotai jpeg jquery jsconfig jsdom json jsonnet julia junit jwt \
+             k3s kafka karma keycloak kibana knex knip koa kong kotest kotlin ktor kubectl kubernetes kysely \
+             laravel ldap leptos lerna leveldb lexical libuv linter liquibase localhost lockfile lodash \
+             logback logos lombok lua lucia luxon makefile mapbox mariadb markdownlint mathjax mediasoup \
+             memcached memoization memoize mermaid micronaut middleware milvus minifier minio mithril mkdir \
+             mkdocs mlflow mobx mocha mockito modbus mongodb mongoose monorepo mqtt msgpack msw mutex mypy \
+             mysql namespace nats neovim nestjs netlify netty nextjs nginx ngrok nitro nixos nock nodemon \
+             nohup nom nomad npm npx nuget numpy nuxt nvm nx oauth ocaml octokit okhttp okta ollama openapi \
+             openssl opentelemetry orjson oxlint pandas papaparse params parcel parquet patroni payload pdf \
+             pdfjs perl pgadmin pgbouncer pinia pino pip pipenv plotly plpgsql png pnpm podman poetry polars \
+             polyfill postcss postgis postgres postgrest posthog preact prettier prettierrc prisma prost \
+             protobuf psql psycopg pulsar pulumi puma puppeteer pydantic pygame pyo3 pyright pytest pytorch \
+             quarkus quic quinn qwik rabbitmq rails rake ramda ratatui rayon react readme rebase redis redux \
+             refactoring reflog regex remix repo req reqwest res rest rocksdb rollback rollup rspec rsync \
+             ruby ruff rust rustfmt rustls rustup rxjs salesforce saml sass scala scipy scss seaborn sed \
+             selenium semver sentry sequelize serde serverless sharding sidekiq signalr sinon slint smol \
+             snowflake socketio solid solr sonarqube sqlalchemy sqlc sqlite sqlx squash src sso starlette \
+             stash stderr stdin stdout storybook strapi streamlit stripe struct stylelint submodule sudo \
+             supabase supertest svelte svg swagger swc swr sympy systemd tailwind tanstack tauri tcp \
+             tensorflow terraform testcafe thiserror threejs throttle timestamp tmux tokio toml tonic \
+             tornado tracing traefik transpiler trino trivy trpc tsconfig tsup tsx turborepo twilio typedoc \
+             typeorm typescript udp unocss upstash utils uuid uvicorn uvloop uwsgi vagrant valgrind valibot \
+             valkey valtio varchar vercel vimrc vite vitepress vitess vitest vscode vuetify vuex wasm \
+             webdriver webhook webpack websocket werkzeug wezterm whitelist winit winston wireguard wrangler \
+             xcode xml xss xstate yaml yarn yup zeromq zig zod zsh zustand";
+        assert!(terms.split_whitespace().count() > 500);
+        for term in terms.split_whitespace() {
+            for text in [
+                format!("Usa {term} per il progetto"),
+                format!("Il problema è in {term}"),
+                format!("Preferisci {term}, non toccare il resto"),
+                format!("The {term} setup is slow"),
+                format!("Switch from npm to {term}"),
+            ] {
+                let s = &fixed(&text)[0];
+                assert!(s.fixes.is_empty() && s.unsure.is_empty(), "{text}: {:?} {:?}", s.fixes, s.unsure);
+            }
+        }
     }
 
     /// Un refuso dell'elenco non deve essere una parola vera: si controlla con i dizionari.

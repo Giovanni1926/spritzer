@@ -90,6 +90,14 @@ pub fn typing_distance(typed: &str, form: &str) -> f32 {
     dp[a.len() * width + b.len()]
 }
 
+/// Costo di una forma che chi chiama già si aspetta: solo l'errore, senza contare quanto è comune.
+/// Nelle parole corte la prima lettera si sbaglia come le altre.
+pub fn cost(typed: &str, form: &str) -> f32 {
+    let first = form.chars().next().map(plain) != typed.chars().next().map(plain);
+    let away = if !first { 0.0 } else if typed.chars().count() < 5 { 0.1 } else { FIRST };
+    typing_distance(typed, form) + away + if form.contains([' ', '-']) { SPLIT } else { 0.0 }
+}
+
 /// Vero se `word` (in minuscolo) è fra le parole comuni di una delle due lingue o del mestiere.
 pub fn is_common(word: &str) -> bool {
     WORDS_IT.binary_search(&word).is_ok() || WORDS_EN.binary_search(&word).is_ok() || is_technical(word)

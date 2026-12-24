@@ -31,6 +31,7 @@ use aside::{Aside, separates};
 use draft::Draft;
 use reader::Reader;
 use words::*;
+pub(super) use words::{Class, other};
 
 /// Vero se il titolo o la voce vieta quello che introduce (`Da non fare`, `Out of scope`).
 pub fn heading_bans(heading: &str) -> bool {
@@ -53,6 +54,15 @@ pub fn is_label(words: &[&str]) -> bool {
     let first = &r.words[0];
     let verb = first.class == Class::Content && r.order(&r.all, 0).is_some_and(|o| o.strong || words.len() > 1);
     !verb && first.class != Class::Neg && !r.words.iter().any(|w| w.class == Class::Aux)
+}
+
+/// Parole grammaticali di una lingua (articoli, preposizioni, congiunzioni, negazioni…).
+pub(super) fn grammar(lang: Lang) -> impl Iterator<Item = (&'static str, Class)> {
+    class_table(lang).iter().map(|(word, class)| (*word, *class))
+}
+
+pub(super) fn grammar_class(word: &str, lang: Lang) -> Option<Class> {
+    class_table(lang).get(word).copied()
 }
 
 /// Vero se dopo questa parola, in minuscolo, la frase non può finire (`dal`, `e`, `the`).

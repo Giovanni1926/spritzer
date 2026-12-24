@@ -9,7 +9,7 @@ use crate::entity::i18n::Lang;
 use super::super::{ConditionKind, lexicon};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Class {
+pub(in super::super) enum Class {
     /// Nome, verbo, aggettivo, codice o numero.
     Content,
     Punct,
@@ -137,7 +137,7 @@ pub(super) fn class_table(lang: Lang) -> &'static HashMap<&'static str, Class> {
     &TABLES.get_or_init(|| [read(WORDS_IT), read(WORDS_EN)])[usize::from(lang == Lang::En)]
 }
 
-pub(super) fn other(lang: Lang) -> Lang {
+pub(in super::super) fn other(lang: Lang) -> Lang {
     if lang == Lang::It { Lang::En } else { Lang::It }
 }
 
