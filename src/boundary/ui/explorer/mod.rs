@@ -58,7 +58,7 @@ pub use prompt_queue::{QueueAction, QueueShown};
 pub use prompt_library::LibraryOp;
 pub use prompt_microplan::{MicroAction, MicroPhase, MicroShown};
 pub use prompt_stats::{StatsAction, StatsShown};
-pub use prompt_settings::{PromptSetting, SettingsOp};
+pub use prompt_settings::{ProseAction, PromptSetting, SettingsOp};
 
 use crate::entity::doc_tabs::{DocSet, TabKey, Tabs};
 use crate::entity::file_tree as tree;

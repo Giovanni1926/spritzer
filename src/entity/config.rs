@@ -99,6 +99,13 @@ pub struct Config {
     /// Assente dal file quando acceso (valore predefinito).
     #[serde(default = "yes", skip_serializing_if = "is_yes")]
     pub prompt_templates: bool,
+    /// Analisi della prosa del Prompt Cleaner (contrasti fra frasi, pronomi senza riferimento,
+    /// ripetizioni); di default spenta e assente dal file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prompt_prose: bool,
+    /// Cartella di un modello locale da provare per l'analisi della prosa (solo da file).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub prompt_nli_dir: String,
     /// Il «Dopo» della finestra del prompt affiancato come terza colonna (#207). Vale da 1200
     /// DIP; sotto quella larghezza torna una scheda senza perdere la scelta.
     #[serde(default)]
@@ -294,6 +301,8 @@ impl Default for Config {
             prompt_max_attachments: DEFAULT_PROMPT_MAX_ATTACHMENTS,
             prompt_spell_check: true,
             prompt_templates: true,
+            prompt_prose: false,
+            prompt_nli_dir: String::new(),
             prompt_after_pinned: false,
             usage_bar: true,
             update_check: true,
@@ -484,6 +493,13 @@ impl Config {
         changed
     }
 
+    /// Interruttore dell'analisi della prosa (`prompt_prose`); true se cambiato.
+    pub fn set_prompt_prose(&mut self, on: bool) -> bool {
+        let changed = self.prompt_prose != on;
+        self.prompt_prose = on;
+        changed
+    }
+
     /// Scelta di affiancare il «Dopo» come terza colonna (`prompt_after_pinned`); true se
     /// cambiata.
     pub fn set_prompt_after_pinned(&mut self, on: bool) -> bool {
@@ -494,7 +510,8 @@ impl Config {
 
     /// «Ripristina predefiniti» delle sole impostazioni della finestra del prompt in
     /// `config.toml`: soglie, timer della cache, proposta all'incolla, allegati, ortografia,
-    /// template del Prompt Cleaner e agenti paralleli della divisione del lavoro. Gli altri
+    /// template del Prompt Cleaner, analisi della prosa (non la cartella del modello locale) e
+    /// agenti paralleli della divisione del lavoro. Gli altri
     /// valori (tema, lingua, shell, dizionario personale, …) restano. true se è cambiato
     /// qualcosa.
     pub fn reset_prompt_defaults(&mut self) -> bool {
@@ -508,6 +525,7 @@ impl Config {
             || self.max_parallel_agents != d.max_parallel_agents
             || self.prompt_spell_check != d.prompt_spell_check
             || self.prompt_templates != d.prompt_templates
+            || self.prompt_prose != d.prompt_prose
             || self.prompt_after_pinned != d.prompt_after_pinned
             || self.spell_check != d.spell_check;
         self.paste_proposal = d.paste_proposal;
@@ -519,6 +537,7 @@ impl Config {
         self.max_parallel_agents = d.max_parallel_agents;
         self.prompt_spell_check = d.prompt_spell_check;
         self.prompt_templates = d.prompt_templates;
+        self.prompt_prose = d.prompt_prose;
         self.prompt_after_pinned = d.prompt_after_pinned;
         self.spell_check = d.spell_check;
         changed
@@ -983,6 +1002,33 @@ mod tests {
         // Ripristino predefiniti: torna acceso.
         assert!(c.reset_prompt_defaults());
         assert!(c.prompt_templates);
+        assert!(!c.reset_prompt_defaults());
+    }
+
+    #[test]
+    fn prompt_prose_defaults_read_write_and_reset() {
+        // Spenta di default; assente dal file: spenta e non scritta nel file di default.
+        let c = Config::default();
+        assert!(!c.prompt_prose && c.prompt_nli_dir.is_empty());
+        let default_toml = toml::to_string_pretty(&c).unwrap();
+        assert!(!default_toml.contains("prompt_prose"), "{default_toml}");
+        assert!(!default_toml.contains("prompt_nli_dir"), "{default_toml}");
+        let empty: Config = toml::from_str("").unwrap();
+        assert!(!empty.prompt_prose && empty.prompt_nli_dir.is_empty());
+        // Scritte a mano e rilette; il roundtrip le conserva.
+        let parsed: Config = toml::from_str("prompt_prose = true\nprompt_nli_dir = 'C:\\modelli\\nli'\n").unwrap();
+        assert!(parsed.prompt_prose);
+        assert_eq!(parsed.prompt_nli_dir, "C:\\modelli\\nli");
+        let s = toml::to_string_pretty(&parsed).unwrap();
+        assert_eq!(toml::from_str::<Config>(&s).unwrap(), parsed);
+        let mut c = parsed;
+        assert!(!c.set_prompt_prose(true));
+        assert!(c.set_prompt_prose(false));
+        assert!(c.set_prompt_prose(true));
+        // Ripristino predefiniti: torna spenta, la cartella del modello locale resta.
+        assert!(c.reset_prompt_defaults());
+        assert!(!c.prompt_prose);
+        assert_eq!(c.prompt_nli_dir, "C:\\modelli\\nli");
         assert!(!c.reset_prompt_defaults());
     }
 

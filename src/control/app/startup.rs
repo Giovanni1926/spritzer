@@ -77,6 +77,7 @@ pub fn run(launch: Option<crate::entity::cli_launch::Launch>) -> Result<(), Stri
             paste_proposal: None,
             explorer: crate::boundary::ui::explorer::Explorer::new(config.explorer, config.editor_width, theme),
             prompt: Default::default(),
+            prose: Default::default(),
             divider_drag: None,
             pane_drag: None,
             browser_shown: false,
