@@ -102,7 +102,7 @@
 <p>You need Windows 10 version 1809 (build 17763) or later, for the pseudo-console the terminals run on; the installer stops with a message on an older build. The program is built for x64 and runs under emulation on Windows ARM64, which the installer warns about without stopping. The debug browser and the Linux sandbox use Microsoft Edge WebView2: if it is missing, the installer warns that those two features will not work, and the rest does. The executable is not signed, so Windows SmartScreen may show a warning the first time you run it.</p>
 <h2 id="updates">Updates</h2>
 <p>At startup, and every 24 hours after that, Spritzer checks the latest GitHub release in the background. When there is a newer one, "⬆ x.y.z" appears at the bottom right of the status bar. Click it and confirm: Spritzer closes, a PowerShell window downloads and verifies the new version, installs it and reopens the program. Open shells and agents are closed, while the layout stays saved and reloads on reopening.</p>
-<p>You can turn the check off in the settings (the gear icon at the top right, or <kbd>Ctrl+,</kbd>), in the "Background" category, entry "Check for updates"; in <code>config.toml</code> it is the <code>update_check</code> key. With the check off no badge appears, and you update by running the install command again.</p>
+<p>You can turn the check off in the settings (the gear icon at the top right, or <kbd>Ctrl+,</kbd>), in the "System" category, entry "Check for updates"; in <code>config.toml</code> it is the <code>update_check</code> key. With the check off no badge appears, and you update by running the install command again.</p>
 <h2 id="uninstalling">Uninstalling</h2>
 <p>Use Windows "Installed apps", or run <code>uninstall.ps1</code> from PowerShell; the installer copies it into the program folder. The <code>-Purge</code> option also deletes the settings and data listed below. Without it they stay where they are, and a reinstall picks them up again.</p>
 <h2 id="command-line">Command line</h2>
@@ -112,7 +112,7 @@
 <table>
 <thead><tr><th scope="col">Path</th><th scope="col">Contents</th></tr></thead>
 <tbody>
-<tr><td><code>%APPDATA%\spritzer\config.toml</code></td><td>settings, keys, templates, SSH and SQL connections, <code>$env</code> variables (secrets are encrypted)</td></tr>
+<tr><td><code>%APPDATA%\spritzer\config.toml</code></td><td>settings (for example theme, language, <code>update_check</code> and <code>index_speed</code>), keys, templates, SSH and SQL connections, <code>$env</code> variables (secrets are encrypted)</td></tr>
 <tr><td><code>%APPDATA%\spritzer\layout.json</code></td><td>workspaces, tabs, panes and workspace settings</td></tr>
 <tr><td><code>%APPDATA%\spritzer\sessions.json</code></td><td>names and groups of agent sessions</td></tr>
 <tr><td><code>%APPDATA%\spritzer\sql-files.json</code></td><td>the connection chosen for each <code>.sql</code> sheet</td></tr>
