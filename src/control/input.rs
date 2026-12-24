@@ -82,6 +82,8 @@ pub enum Wake {
     Integrations,
     /// Risposte nuove dei dizionari del controllo ortografico (src/boundary/system/spell.rs).
     Spelling,
+    /// Risposte o stato nuovi del modello dell'analisi della prosa (src/boundary/system/prose).
+    Prose,
 }
 
 /// Maniglia `Send` con cui un thread qualsiasi sveglia il thread UI. Quella vuota

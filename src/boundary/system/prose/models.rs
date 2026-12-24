@@ -54,6 +54,11 @@ pub fn total(files: &[Item]) -> u64 {
     files.iter().map(|f| f.bytes).sum()
 }
 
+/// Megabyte come li conta Windows, arrotondati.
+pub fn megabytes(bytes: u64) -> u64 {
+    (bytes + (1 << 19)) >> 20
+}
+
 /// Cartella del modello scaricato; `None` se `%LOCALAPPDATA%` non c'è. Non la crea.
 pub fn dir() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty())?;
@@ -122,7 +127,7 @@ impl Failure {
             Failure::Network(why) => fill("Rete assente o server non raggiungibile ({})", &[why]),
             Failure::Status(404) => tr("Il modello non è disponibile sul server (HTTP 404)").to_string(),
             Failure::Status(code) => fill("Il server ha risposto con un errore (HTTP {})", &[&code.to_string()]),
-            Failure::DiskFull => fill("Spazio su disco insufficiente: servono {} MB", &[&total(FILES).div_ceil(1_000_000).to_string()]),
+            Failure::DiskFull => fill("Spazio su disco insufficiente: servono {} MB", &[&megabytes(total(FILES)).to_string()]),
             Failure::Disk(why) => fill("Non riesco a scrivere il modello ({})", &[why]),
             Failure::Unexpected(name) => fill("Il file scaricato {} è diverso da quello atteso", &[name]),
         }
@@ -404,7 +409,7 @@ mod tests {
         // 112 = ERROR_DISK_FULL
         assert_eq!(Failure::from(io::Error::from_raw_os_error(112)), Failure::DiskFull);
         assert!(matches!(Failure::from(io::Error::from(io::ErrorKind::PermissionDenied)), Failure::Disk(_)));
-        assert!(Failure::DiskFull.message().contains("94 MB"));
+        assert!(Failure::DiskFull.message().contains("90 MB"));
         let tmp = TempDir::new("disk");
         let file = tmp.0.join("occupato");
         fs::write(&file, "x").unwrap();

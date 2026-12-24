@@ -17,6 +17,9 @@
 //! Ogni [`Note`] porta l'intervallo di byte nel testo (estremi a metà esclusi) per sottolinearlo
 //! nella finestra «Prima». Una regola si spegne dal workspace passando il suo identificatore in
 //! [`Context::disabled`] (vedi `WorkspaceSettings::prompt_lint_disabled`).
+//!
+//! Le regole di [`RuleId::PROSE`] non hanno espressioni: le loro note vengono dall'analisi della
+//! prosa ([`super::prose`]). Stanno qui per spegnersi, riaccendersi e ricordarsi come le altre.
 
 use crate::entity::i18n::Lang;
 use regex_lite::Regex;
@@ -66,11 +69,15 @@ pub enum RuleId {
     MaterialeNonDelimitato,
     ContraddizioniRipetizioni,
     FormuleAVuoto,
+    ContrastoRichieste,
+    RiferimentoOrfano,
+    RipetizioneRichieste,
+    FraseEstranea,
 }
 
 impl RuleId {
     /// Tutte le regole, nell'ordine della tabella di TECNICHE-PROMPT.md.
-    pub const ALL: [RuleId; 12] = [
+    pub const ALL: [RuleId; 16] = [
         RuleId::VerificaAssente,
         RuleId::FormaRispostaAssente,
         RuleId::OperazioneRischiosa,
@@ -83,7 +90,20 @@ impl RuleId {
         RuleId::MaterialeNonDelimitato,
         RuleId::ContraddizioniRipetizioni,
         RuleId::FormuleAVuoto,
+        RuleId::ContrastoRichieste,
+        RuleId::RiferimentoOrfano,
+        RuleId::RipetizioneRichieste,
+        RuleId::FraseEstranea,
     ];
+
+    /// Regole dell'analisi della prosa: valgono solo se è accesa.
+    pub const PROSE: [RuleId; 4] =
+        [RuleId::ContrastoRichieste, RuleId::RiferimentoOrfano, RuleId::RipetizioneRichieste, RuleId::FraseEstranea];
+
+    /// La regola è dell'analisi della prosa.
+    pub fn is_prose(self) -> bool {
+        RuleId::PROSE.contains(&self)
+    }
 
     /// Identificatore stabile (snake_case) usato in `layout.json`.
     pub const fn id(self) -> &'static str {
@@ -100,6 +120,10 @@ impl RuleId {
             RuleId::MaterialeNonDelimitato => "materiale_non_delimitato",
             RuleId::ContraddizioniRipetizioni => "contraddizioni_ripetizioni",
             RuleId::FormuleAVuoto => "formule_a_vuoto",
+            RuleId::ContrastoRichieste => "contrasto_richieste",
+            RuleId::RiferimentoOrfano => "riferimento_orfano",
+            RuleId::RipetizioneRichieste => "ripetizione_richieste",
+            RuleId::FraseEstranea => "frase_estranea",
         }
     }
 
@@ -159,6 +183,22 @@ impl RuleId {
                 Lang::It => "Formule a vuoto",
                 Lang::En => "Empty phrasing",
             },
+            RuleId::ContrastoRichieste => match lang {
+                Lang::It => "Richieste in contrasto",
+                Lang::En => "Conflicting requests",
+            },
+            RuleId::RiferimentoOrfano => match lang {
+                Lang::It => "Riferimento non chiaro",
+                Lang::En => "Unclear reference",
+            },
+            RuleId::RipetizioneRichieste => match lang {
+                Lang::It => "Richiesta ripetuta",
+                Lang::En => "Repeated request",
+            },
+            RuleId::FraseEstranea => match lang {
+                Lang::It => "Frase fuori tema",
+                Lang::En => "Off-topic sentence",
+            },
         }
     }
 
@@ -212,6 +252,22 @@ impl RuleId {
             RuleId::FormuleAVuoto => match lang {
                 Lang::It => "Formula a vuoto («pensa passo passo», «sii accurato»): non aggiunge nulla; nomina il controllo da fare.",
                 Lang::En => "Empty phrasing (“think step by step”, “be accurate”): it adds nothing; name the check to run.",
+            },
+            RuleId::ContrastoRichieste => match lang {
+                Lang::It => "Due richieste che non possono valere insieme: tienine una o scrivi quando vale l'altra.",
+                Lang::En => "Two requests that cannot both hold: keep one or say when the other applies.",
+            },
+            RuleId::RiferimentoOrfano => match lang {
+                Lang::It => "Un pronome senza niente a cui riferirsi: scrivi il nome.",
+                Lang::En => "A pronoun with nothing to refer to: write the name.",
+            },
+            RuleId::RipetizioneRichieste => match lang {
+                Lang::It => "Due frasi che chiedono la stessa cosa: basta scriverla una volta.",
+                Lang::En => "Two sentences asking for the same thing: writing it once is enough.",
+            },
+            RuleId::FraseEstranea => match lang {
+                Lang::It => "Una frase che non c'entra con le altre richieste.",
+                Lang::En => "A sentence unrelated to the other requests.",
             },
         }
     }
@@ -979,10 +1035,11 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), RuleId::ALL.len());
-        assert_eq!(RULES.len(), RuleId::ALL.len());
+        assert_eq!(RULES.len() + RuleId::PROSE.len(), RuleId::ALL.len());
         for r in RuleId::ALL {
             assert_eq!(RuleId::from_id(r.id()), Some(r));
-            assert_eq!(RULES.iter().find(|d| d.id == r).map(|d| d.id), Some(r));
+            // Quelle dell'analisi della prosa non hanno espressioni.
+            assert_eq!(RULES.iter().any(|d| d.id == r), !r.is_prose());
             assert!(!r.title(Lang::It).is_empty());
             assert!(!r.title(Lang::En).is_empty());
             assert!(!r.message(Lang::It).is_empty());

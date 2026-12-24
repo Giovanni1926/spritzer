@@ -320,6 +320,16 @@ pub(super) fn underlays(view: &PromptView, t: &Theme, text: &str) -> Vec<Underla
     out
 }
 
+/// Pezzi di `text` con il fondo delle note di `analysis`, per i test di chi le scrive.
+#[cfg(test)]
+pub fn filled_texts(analysis: &PromptAnalysis, text: &str) -> Vec<String> {
+    let mut v = PromptView::new();
+    v.sync_text(text);
+    v.analysis = analysis.clone();
+    let lines: Vec<&str> = text.split('\n').collect();
+    underlays(&v, &crate::entity::theme::THEMES[0], text).iter().map(|u| lines[u.line][u.start..u.end].to_string()).collect()
+}
+
 /// Segni sopra il testo delle note e delle menzioni nel «Prima», con il contorno della nota aperta.
 pub(super) fn draw_marks(view: &mut PromptView, d: &mut Draw, t: &Theme, editor: &Editor) {
     if view.analysis.notes.is_empty() && view.analysis.mentions.is_empty() {
