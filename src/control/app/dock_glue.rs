@@ -109,6 +109,7 @@ impl App {
                 FloatOp::Destroy(w) => {
                     self.renderer.drop_window(w);
                     w.destroy();
+                    self.prompt.aim_float = false;
                     self.relayout();
                     self.invalidate();
                 }
@@ -236,9 +237,20 @@ impl App {
                 let t = self.theme;
                 let et = self.editor_theme;
                 let ex = &mut self.explorer;
-                let _ = self.renderer.frame(win, hex(t.base), |d| {
-                    ex.with_floating(i, |ex| ex.draw(d, t, et));
+                let mut aim = false;
+                let _ = self.renderer.frame(win, hex(t.bg), |d| {
+                    let sent = ex.with_floating(i, |ex| {
+                        ex.draw(d, t, et);
+                        ex.prompt_shown().then(|| ex.prompt_send_aim().is_some())
+                    });
+                    aim = sent.flatten().unwrap_or(false);
                 });
+                // La freccia non passa da una finestra all'altra: nella principale si accende il
+                // terminale scelto.
+                if aim != self.prompt.aim_float {
+                    self.prompt.aim_float = aim;
+                    self.invalidate();
+                }
                 repaint = false;
                 Reply::Handled
             }

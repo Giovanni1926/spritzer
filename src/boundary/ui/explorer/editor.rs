@@ -2073,7 +2073,7 @@ impl Editor {
             let label = crate::entity::i18n::tr("Caricamento…");
             let lw = d.r.ui_text_width(label);
             d.ui_text(label, body.x + (body.w - lw) / 2.0, body.y + (body.h - 20.0) / 2.0, lw + 4.0, 20.0, hex(t.muted));
-            self.draw_header(d, header, t, focused, hover);
+            self.draw_header(d, header, t, hover);
             self.draw_status(d, status, t);
             d.pop_clip();
             return;
@@ -2084,7 +2084,7 @@ impl Editor {
             self.geo.text = zero();
             self.geo.preview = zero();
             self.geo.find = zero();
-            self.draw_header(d, header, t, focused, hover);
+            self.draw_header(d, header, t, hover);
             self.draw_status(d, status, t);
             d.pop_clip();
             return;
@@ -2093,7 +2093,7 @@ impl Editor {
             let mut pv = self.prompt.take().unwrap_or_else(|| Box::new(PromptView::new()));
             pv.draw(d, body, t, et, self, focused, hover, zoom);
             self.prompt = Some(pv);
-            self.draw_header(d, header, t, focused, hover);
+            self.draw_header(d, header, t, hover);
             self.draw_status(d, status, t);
             d.pop_clip();
             return;
@@ -2149,7 +2149,7 @@ impl Editor {
             self.draw_find(d, f, t, hover);
         }
         self.geo.find = find.unwrap_or(zero());
-        self.draw_header(d, header, t, focused, hover);
+        self.draw_header(d, header, t, hover);
         self.draw_status(d, status, t);
         d.pop_clip();
         // Scorrimenti dopo il disegno (già limitati): il prossimo cambiamento è dell'utente.
@@ -2250,14 +2250,10 @@ impl Editor {
         }
     }
 
-    fn draw_header(&self, d: &mut Draw, h: Rect, t: &Theme, focused: bool, hover: Option<(f32, f32)>) {
-        // Barra dell'editor: livello `chrome` con il filo `border` (src/entity/style.rs).
+    fn draw_header(&self, d: &mut Draw, h: Rect, t: &Theme, hover: Option<(f32, f32)>) {
+        // Barra dell'editor: livello `chrome` (src/entity/style.rs).
         let o = crate::entity::style::tones(t);
         d.fill(h.x, h.y, h.w, h.h, hex(o.chrome));
-        d.fill(h.x, h.y + h.h - 1.0, h.w, 1.0, hex(o.border));
-        if focused {
-            d.fill(h.x, h.y + h.h - 2.0, h.w, 2.0, hex(t.accent));
-        }
         let buttons = self.buttons(h);
         let text_right = buttons.last().map_or(h.x + h.w, |(_, r, _)| r.x) - 10.0;
         let name = match self.console {
@@ -2336,7 +2332,6 @@ impl Editor {
     fn draw_find(&mut self, d: &mut Draw, f: Rect, t: &Theme, hover: Option<(f32, f32)>) {
         let o = crate::entity::style::tones(t);
         d.fill(f.x, f.y, f.w, f.h, hex(o.chrome));
-        d.fill(f.x, f.y + f.h - 1.0, f.w, 1.0, hex(o.border));
         let version = self.buf.version;
         let Some(find) = &mut self.find else { return };
         // Nell'anteprima: occorrenza corrente e totale.
@@ -2412,7 +2407,6 @@ impl Editor {
         self.geo.enc = zero();
         let o = crate::entity::style::tones(t);
         d.fill(s.x, s.y, s.w, s.h, hex(o.chrome));
-        d.fill(s.x, s.y, s.w, 1.0, hex(o.border));
         if self.is_loading() {
             let label = crate::entity::i18n::tr("Caricamento…");
             d.ui_text(label, s.x + 12.0, s.y + 3.0, s.w * 0.7, s.h, hex(t.muted));

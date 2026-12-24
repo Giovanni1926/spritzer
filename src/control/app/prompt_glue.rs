@@ -140,6 +140,8 @@ pub(super) struct PromptState {
     pub(super) library: super::prompt_library_glue::PromptLibraryState,
     /// Punto della sessione usato per la gravità delle note mostrate (#148).
     pub(super) lint_context: Option<SessionContext>,
+    /// Il mouse è su «Invia» in una finestra del prompt staccata: il terminale si accende qui.
+    pub(super) aim_float: bool,
     /// Più destinazioni (#181).
     pub(super) multi: MultiState,
     /// Confronto del «Dopo» fra destinazioni (#194).
@@ -346,7 +348,9 @@ impl App {
     pub(super) fn prompt_sync_view_inner(&mut self, invalidate: bool) -> bool {
         let label = self.prompt_destination_label();
         let can_send = label.is_some();
+        let look = self.prompt_target_look();
         let changed = self.explorer.set_prompt_destination(label, can_send)
+            | self.explorer.set_prompt_look(&look)
             | self.explorer.set_prompt_after_pinned(self.config.prompt_after_pinned)
             | self.prompt_queue_sync()
             | self.prompt_multi_sync()

@@ -110,15 +110,6 @@ fn session_tip(s: &SessionInfo, custom: Option<&str>, now: i64) -> String {
     text
 }
 
-fn agent_icon(a: Agent) -> Icon {
-    match a {
-        Agent::Claude => Icon::Claude,
-        Agent::Codex => Icon::Codex,
-        Agent::OpenCode => Icon::OpenCode,
-        Agent::Copilot => Icon::Copilot,
-    }
-}
-
 impl SessionsView {
     /// Nuovo elenco (`None` = scansione della cartella non ancora pronta).
     pub fn set(&mut self, list: Option<Arc<Vec<SessionInfo>>>) -> bool {
@@ -281,11 +272,8 @@ impl SessionsView {
             return;
         }
         d.push_clip(r.x, r.y, r.w, r.h);
-        // Livello `chrome` della colonna, filo `border` sopra e verso l'area dei pane.
         let o = crate::entity::style::tones(t);
         d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
-        d.fill(r.x, r.y, r.w - 1.0, 1.0, hex(o.border));
-        d.fill(r.x + r.w - 1.0, r.y, 1.0, r.h, hex(o.border));
         let hov = |y: f32, h: f32| hover.is_some_and(|(hx, hy)| hx >= r.x && hx < r.x + r.w && hy >= y && hy < y + h);
         crate::boundary::ui::structure::row_hover(d, t, r.x, r.w, r.y + 1.0, head_h() - 1.0, hov(r.y, head_h()) && !hover.is_some_and(|(x, y)| Self::refresh_button(r).contains(x, y)));
         let n = self.list.len();
@@ -321,7 +309,7 @@ impl SessionsView {
                 Row::Group(a, count) => {
                     let open = !self.closed.contains(&a);
                     crate::boundary::ui::widgets::tree_arrow(d, Rect::new(r.x + 6.0, y, es(12.0), row_h()), open, es(crate::entity::style::ICON_XS), hex(t.muted));
-                    agent_icon(a).draw(d, t, r.x + es(22.0), y + es(3.0), es(16.0), 1.0);
+                    Icon::agent(a).draw(d, t, r.x + es(22.0), y + es(3.0), es(16.0), 1.0);
                     d.etext(&format!("{}  {count}", agent_label(a)), r.x + es(44.0), y + es(2.0), r.w - es(44.0) - 8.0, row_h(), hex(t.fg));
                 }
                 Row::Session(i, grouped) => {
@@ -331,7 +319,7 @@ impl SessionsView {
                         d.fill_round(r.x + es(18.0), y + row_h() / 2.0 - es(3.0), es(6.0), es(6.0), es(3.0), hex(t.ok));
                     }
                     if grouped {
-                        agent_icon(s.agent).draw(d, t, x0, y + es(4.0), es(14.0), 1.0);
+                        Icon::agent(s.agent).draw(d, t, x0, y + es(4.0), es(14.0), 1.0);
                         x0 += es(20.0);
                     }
                     let age = age_text(now, s.modified);

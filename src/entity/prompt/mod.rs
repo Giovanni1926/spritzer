@@ -5,6 +5,7 @@
 //! i fatti del workspace attraverso un'interfaccia fornita dal chiamante. La cattura interattiva
 //! e la scrittura su disco degli screenshot stanno in `boundary::platform::capture`.
 
+pub mod aim;
 pub mod attachments;
 pub mod budget;
 pub mod claims;

@@ -175,8 +175,6 @@ pub(super) fn draw_after_head(
     if h <= 0.0 || r.w <= 0.0 {
         return (editor, None);
     }
-    let o = tones(t);
-    d.fill(r.x, r.y + h - 1.0, r.w, 1.0, hex(o.border));
     let mut label_w = (r.w - 2.0 * PAD).max(0.0);
     let mut button = None;
     if can_pin || pinned {

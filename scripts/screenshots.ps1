@@ -1035,7 +1035,7 @@ $SceneDefs = [ordered]@{
         Config  = 'editor_width = 0.6'
         Prepare = { Use-Workspace (Leaf 1) @{ 1 = @{ program = 'shell'; name = 'PowerShell' } } }
         # Il terzo pulsante dell'intestazione FILES mostra il file aperto nell'albero.
-        Act     = { Start-Sleep -Seconds 3; Open-File 'discounts.ts'; Open-File 'cart.ts'; Click-Shot 189 140; Start-Sleep -Seconds 1 }
+        Act     = { Start-Sleep -Seconds 3; Open-File 'discounts.ts'; Open-File 'cart.ts'; Click-Shot 189 110; Start-Sleep -Seconds 1 }
     }
     'markdown-preview' = @{
         Config  = 'editor_width = 0.6'

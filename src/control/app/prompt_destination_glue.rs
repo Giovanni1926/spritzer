@@ -8,11 +8,16 @@
 //! solo in memoria (dopo un riavvio i pane hanno processi nuovi) e insieme all'agente: se in
 //! quel pane l'agente non c'è più o è un altro, non si indovina e la barra chiede di scegliere.
 
-use super::App;
+use super::{App, GAP};
 use crate::boundary::system::{session_facts, usage};
-use crate::boundary::ui::explorer::BarShown;
+use crate::boundary::ui::aim::Target;
+use crate::boundary::ui::explorer::{BarShown, TargetLook};
+use crate::boundary::ui::header;
+use crate::boundary::ui::icons::Icon;
 use crate::entity::i18n::tr;
-use crate::entity::layout::PaneId;
+use crate::entity::layout::{PaneId, Rect};
+use crate::entity::term::pane::Span;
+use crate::entity::prompt::aim::{self, MAP_H, MAP_W, PaneMap};
 use crate::entity::prompt::destination::{self, Destination, DestinationBar, EMPTY, Field, Notice};
 
 /// Scelta fatta a mano: pane, cartella del workspace e agente che c'era.
@@ -121,6 +126,51 @@ impl App {
         self.prompt.bar.remembered = Some(Remembered { pane, root: self.prompt_root(), agent: d.agent });
     }
 
+    /// Logo, stato e piantina della destinazione per il selettore accanto a «Invia». La piantina
+    /// serve quando la freccia non può arrivare: finestra del prompt staccata o pane coperto.
+    pub(super) fn prompt_target_look(&self) -> TargetLook {
+        let Some(tab) = self.tabs.get(self.active) else { return TargetLook::default() };
+        let has_agents = tab.all_panes().into_iter().any(|id| self.is_agent_pane(id));
+        let Some((id, p)) = self.prompt.destination.and_then(|id| Some((id, self.panes.get(&id)?))) else {
+            return TargetLook { has_agents, ..TargetLook::default() };
+        };
+        let in_sight = self.explorer.prompt_shown() && self.shown().rects(self.pane_area(), GAP).iter().any(|(i, _)| *i == id);
+        let map = (!in_sight).then(|| {
+            let mut whole = tab.layout.clone();
+            whole.zoomed = false;
+            pane_map(&whole.rects(Rect::new(0.0, 0.0, MAP_W, MAP_H), 2.0), id)
+        });
+        TargetLook {
+            icon: usage::detect(p.app(), &p.vt.title).map(Icon::agent),
+            state: p.state.clone(),
+            map: map.flatten(),
+            has_agents,
+        }
+    }
+
+    /// Terminali a vista che riceveranno il prompt, con la riga dove arriverà.
+    pub(super) fn prompt_aim_targets(&self) -> Vec<Target> {
+        let chosen = if self.prompt.multi.selecting() { self.prompt.multi.selected() } else { self.prompt.destination.into_iter().collect() };
+        if chosen.is_empty() {
+            return Vec::new();
+        }
+        let ch = self.renderer.cell_h;
+        let rects = self.shown().rects(self.pane_area(), GAP);
+        rects
+            .into_iter()
+            .filter(|(id, _)| chosen.contains(id))
+            .filter_map(|(id, pane)| {
+                let p = self.panes.get(&id)?;
+                let rows: Vec<String> = p.vt.lines.iter().map(|l| row_text(l)).collect();
+                let row = aim::prompt_row(rows.iter().map(String::as_str), p.vt.cursor.map(|c| c.y as usize));
+                let b = header::body_rect(pane);
+                let y = (b.y + 1.0 + row as f32 * ch).min(b.y + b.h - ch).max(b.y);
+                let row = Rect::new(b.x + 2.0, y, (b.w - 4.0).max(0.0), ch);
+                Some(Target { pane, row, queued: p.state.as_deref() == Some("working") })
+            })
+            .collect()
+    }
+
     /// Allinea la barra della finestra; true se è cambiata.
     pub(super) fn prompt_destination_bar_sync(&mut self) -> bool {
         if self.explorer.prompt_snapshot().is_none() {
@@ -134,6 +184,26 @@ impl App {
         let shown = bar_shown_for(self.prompt.multi.chosen_count(), chosen.as_ref(), has_agents);
         self.explorer.set_prompt_bar(Some(shown))
     }
+}
+
+/// Testo di una riga del terminale, con uno spazio dove fra due tratti ci sono celle vuote.
+fn row_text(spans: &[Span]) -> String {
+    let mut out = String::new();
+    let mut end = 0;
+    for s in spans {
+        if s.col > end {
+            out.push(' ');
+        }
+        out.push_str(&s.text);
+        end = s.col + s.cols;
+    }
+    out
+}
+
+/// Piantina dei pane con quello scelto; `None` con un pane solo o se il pane è in background.
+fn pane_map(rects: &[(PaneId, Rect)], chosen: PaneId) -> Option<PaneMap> {
+    let chosen = rects.iter().position(|(id, _)| *id == chosen)?;
+    (rects.len() > 1).then(|| PaneMap { rects: rects.iter().map(|(_, r)| *r).collect(), chosen })
 }
 
 /// Contenuto della barra della destinazione dai dati del control.
@@ -164,6 +234,15 @@ pub(super) fn destination_menu_label(name: &str, d: &Destination) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pane_map_marks_the_chosen_pane() {
+        let r = Rect::new(0.0, 0.0, 14.0, 18.0);
+        let two = [(PaneId(1), r), (PaneId(2), Rect::new(16.0, 0.0, 14.0, 18.0))];
+        assert_eq!(pane_map(&two, PaneId(2)).unwrap().chosen, 1);
+        assert_eq!(pane_map(&two, PaneId(9)), None, "in background non ha posto nella piantina");
+        assert_eq!(pane_map(&two[..1], PaneId(1)), None);
+    }
 
     fn dest(n: u32, agent: &str) -> Destination {
         Destination {

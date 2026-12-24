@@ -435,7 +435,7 @@ impl App {
             S::SbMount if self.config.sandbox.mount == MountMode::Folder => tr("la cartella fissa è mount_dir in [sandbox] di config.toml").to_string(),
             S::Scrollback => tr("righe di storico del terminale (scorrimento); vale per i nuovi terminali").to_string(),
             S::ShiftEnter => tr("cosa invia Shift+Invio nel terminale; si applica subito").to_string(),
-            S::IndexSpeed => tr("gentile usa pochi lettori, pause e priorità bassa per non bloccare Esplora risorse e Start; veloce usa più lettori; vale per le prossime indicizzazioni").to_string(),
+            S::IndexSpeed => tr("gentile lascia reattivi Esplora risorse e Start").to_string(),
             S::ShellIntegration => tr("comando, output e codice di uscita dei comandi eseguiti; vale per le nuove shell").to_string(),
             S::ShellCommand => tr("riga di comando della shell; vuoto = pwsh.exe se c'è, altrimenti powershell.exe").to_string(),
             S::ClaudeCommand | S::CodexCommand | S::OpenCodeCommand | S::CopilotCommand => tr("riga di comando dell'agente (con cmd /c)").to_string(),

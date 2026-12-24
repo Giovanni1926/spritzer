@@ -120,7 +120,8 @@
   il «Dopo» si ricalcola resta dov'era, entro la nuova lunghezza del testo.
 - Il testo si può ridurre per tipo di blocco (riduzioni reversibili), copiare o incollare; «Dopo»
   tiene il materiale ridotto e i riferimenti risolti. La barra delle azioni in fondo è alta 44
-  DIP: «Invia a …» con il menu della destinazione, l'etichetta «N da decidere» o «Pronto» (il click
+  DIP: il selettore della destinazione e «Invia» (vedi
+  [sotto](#invio-coda-e-più-destinazioni)), l'etichetta «N da decidere» o «Pronto» (il click
   porta alla prima cosa da decidere e l'invio non si blocca mai per le note), Copia, Dividi in
   passi, Scarta bozza (con un file collegato «Salva» e «Chiudi file» prendono il posto di «Scarta
   bozza») e il menu «⋯» con Incolla senza inviare, Inserisci i consigli come checklist, Confronta
@@ -684,8 +685,18 @@ scritte nel «Prima», in italiano e in inglese, mentre scrivi, e aggiunge quest
 
 ## Invio, coda e più destinazioni
 
-- La freccia accanto a «Invia a ‹agente›» (come la barra in cima) elenca i pane agente della tab
-  corrente con il loro stato; «Incolla senza inviare» e «Copia» fanno il resto. Un testo su più righe arriva come un solo messaggio. Prima di
+- Il selettore accanto a «Invia» mostra logo, nome e stato dell'agente che riceverà il prompt; un
+  click (come sulla barra in cima) elenca i pane agente della tab corrente con il loro stato. Se
+  l'agente sta lavorando il pulsante diventa «Metti in coda», in giallo; senza agenti il selettore
+  dice «Nessun agente aperto» e «Invia» è spento.
+- Con il mouse su «Invia» una freccia curva tratteggiata va dal pulsante alla riga del terminale
+  dove arriverà il testo, e il terminale si accende (in giallo se il prompt andrà in coda; con più
+  destinazioni una freccia per ognuna). Tolto il mouse sparisce. Con gli «Effetti di animazione» di
+  Windows spenti il tratteggio resta fermo.
+- Se la finestra del prompt è staccata la freccia non c'è: si accende solo il terminale nella
+  finestra principale. Quando il terminale non è a vista (finestra staccata, un altro pane
+  ingrandito) il selettore mostra una piantina dei pane con quello scelto pieno.
+- «Incolla senza inviare» e «Copia» fanno il resto. Un testo su più righe arriva come un solo messaggio. Prima di
   inviare la destinazione deve essere un pane agente con il bracketed paste attivo (se l'agente è
   uscito il pane è tornato alla shell e la finestra lo spiega) e sullo schermo non deve esserci un
   dialogo (permesso, domanda all'utente, approvazione del piano: si riprova quando si chiude).
@@ -707,8 +718,8 @@ scritte nel «Prima», in italiano e in inglese, mentre scrivi, e aggiunge quest
   dice quanti prompt non sono partiti; si perde anche chiudendo Spritzer.
 - «Più destinazioni…», in fondo al menu della destinazione, apre sopra la barra delle azioni
   l'elenco dei pane agente della tab corrente con il loro stato (pronto, al lavoro, dialogo aperto,
-  agente uscito); quello che era la destinazione parte già selezionato. Il pulsante diventa «Invia
-  alle destinazioni scelte (N)», spento senza scelte; «Incolla senza inviare» non è disponibile.
+  agente uscito); quello che era la destinazione parte già selezionato. Il selettore diventa «N
+  destinazioni» e «Invia» è spento senza scelte; «Incolla senza inviare» non è disponibile.
   Ogni destinazione riceve il «Dopo» calcolato con il proprio contesto (fatti di sessione, costo,
   `{{cwd}}` e `{{branch}}`, «l'errore»), una dopo l'altra e con i controlli dell'invio singolo: chi
   sta lavorando lo ha in coda, chi ha un dialogo aperto o è uscito si salta. Poi il pannello mostra

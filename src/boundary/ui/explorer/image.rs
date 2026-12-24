@@ -494,17 +494,13 @@ impl ImageViewer {
         }
     }
 
-    pub fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, focused: bool, hover: Option<(f32, f32)>) {
+    pub fn draw(&mut self, d: &mut Draw, r: Rect, t: &Theme, hover: Option<(f32, f32)>) {
         let (header, body, status) = self.areas(r);
         self.body = body;
         d.push_clip(r.x, r.y, r.w, r.h);
         d.fill(r.x, r.y, r.w, r.h, hex(t.bg));
         // Intestazione: nome, ✕.
-        d.fill(header.x, header.y, header.w, header.h, hex(t.mantle));
-        d.fill(header.x, header.y + header.h - 1.0, header.w, 1.0, hex(t.surface));
-        if focused {
-            d.fill(header.x, header.y + header.h - 2.0, header.w, 2.0, hex(t.accent));
-        }
+        d.fill(header.x, header.y, header.w, header.h, hex(t.bg));
         let name = self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         d.ui_text(&name, header.x + 14.0, header.y + 9.0, header.w * 0.5, 18.0, hex(t.fg));
         let close = self.close_btn(header);
@@ -556,8 +552,7 @@ impl ImageViewer {
         d.pop_clip();
         // Barra di stato: dimensioni naturali a sinistra, tipo, cursore dello zoom e percentuale
         // reale a destra.
-        d.fill(status.x, status.y, status.w, status.h, hex(t.mantle));
-        d.fill(status.x, status.y, status.w, 1.0, hex(t.surface));
+        d.fill(status.x, status.y, status.w, status.h, hex(t.bg));
         if let Some((w, h)) = self.natural_px {
             let dims = format!("{w}×{h} px");
             let w2 = d.r.ui_text_width(&dims);

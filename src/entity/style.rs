@@ -61,14 +61,9 @@ pub const TITLE_TAB_GAP: f32 = 2.0;
 pub const TITLE_TAB_CLOSE: f32 = 18.0;
 /// Pulsanti «+» e menu dei terminali.
 pub const TITLE_TAB_BTN: f32 = 24.0;
-/// Icona dell'app a sinistra e sua posizione.
-pub const TITLE_ICON: f32 = 16.0;
-pub const TITLE_ICON_X: f32 = 12.0;
 /// Pulsanti dell'app ($env, consumo, esplora file, strumenti, impostazioni).
 pub const APP_BTN_W: f32 = 32.0;
 pub const APP_BTN_H: f32 = 28.0;
-/// Separatore fra pulsanti dell'app e controlli della finestra.
-pub const TITLE_SEP_H: f32 = 16.0;
 /// Controlli della finestra (riduci, ingrandisci, chiudi).
 pub const CAPTION_W: f32 = 46.0;
 pub const CAPTION_H: f32 = TITLE_H;
@@ -542,25 +537,14 @@ pub const MIN_MUTED_RAISED: f64 = 2.0;
 pub const MIN_BORDER_BG: f64 = 1.15;
 /// `border_strong` su `raised`.
 pub const MIN_BORDER_STRONG_RAISED: f64 = 1.25;
-/// `hover_chrome` su `mantle`.
+/// `hover_chrome` su `chrome`.
 pub const MIN_HOVER_CHROME: f64 = 1.08;
 /// `hover_raised` su `raised`.
 pub const MIN_HOVER_RAISED: f64 = 1.06;
-/// Distinguibilità dei livelli vicini, come rapporto di contrasto (cioè di luminanza): `chrome`
-/// (colonne e barre) contro `pane`. Il minimo fra i 53 temi è Ayu Dark (1,015), dove `mantle` e
-/// `bg` sono quasi uguali: lì le colonne si staccano dai pane anche con il filo `border`.
-pub const MIN_CHROME_PANE: f64 = 1.01;
-/// `canvas` (fondo fra pane e colonne) contro `pane`: minimo Ayu Dark 1,032. `canvas` contro
-/// `chrome` non ha soglia: in Gruvbox Dark `base` e `mantle` coincidono.
-pub const MIN_CANVAS_PANE: f64 = 1.02;
 /// `selected` contro `chrome` e contro `pane`: minimo GitHub Light 1,069.
 pub const MIN_SELECTED: f64 = 1.05;
-/// Filo `border` contro `chrome` (bordo delle colonne verso l'area dei pane): minimo Darcula
-/// 1,044, dove però `chrome` si stacca già dal `pane` per tono (1,335).
+/// Bordo `border` dei pane contro il fondo `chrome`.
 pub const MIN_BORDER_CHROME: f64 = 1.04;
-/// Il bordo di una colonna deve vedersi per tono o per filo: il più forte fra `chrome`/`pane` e
-/// `border`/`chrome` arriva almeno qui (minimo Tokyo Night Day 1,135).
-pub const MIN_COLUMN_EDGE: f64 = 1.10;
 /// `hover_pane` su `pane`: minimo Tokyo Night Day 1,091.
 pub const MIN_HOVER_PANE: f64 = 1.06;
 
@@ -577,9 +561,10 @@ const RAISED_K_LIGHT: f32 = 0.7;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tones {
     pub dark: bool,
-    /// Fondo della finestra fra pane e colonne (`base`).
+    /// Fondo della finestra fra pane e colonne: lo stesso `bg` di tutto il resto, così
+    /// l'interfaccia è una superficie sola (niente fasce più scure).
     pub canvas: u32,
-    /// Barra del titolo, colonne, barra di stato (`mantle`).
+    /// Barra del titolo, colonne, barra di stato: `bg`, come i pane.
     pub chrome: u32,
     /// Terminale, editor e intestazione dei pane (`bg`).
     pub pane: u32,
@@ -624,12 +609,12 @@ impl Tones {
         let hover = |under: u32| mix(under, ui.fg, if d { 0.08 } else { 0.07 });
         Self {
             dark: d,
-            canvas: ui.base,
-            chrome: ui.mantle,
+            canvas: ui.bg,
+            chrome: ui.bg,
             pane: ui.bg,
             raised,
             selected: ui.surface,
-            hover_chrome: hover(ui.mantle),
+            hover_chrome: hover(ui.bg),
             hover_pane: hover(ui.bg),
             hover_raised: hover(raised),
             border: mix(ui.bg, ui.fg, if d { 0.12 } else { 0.16 }),
@@ -871,27 +856,24 @@ mod tests {
             check(t.name, "muted/raised", contrast(ui.muted, o.raised), MIN_MUTED_RAISED);
             check(t.name, "border/bg", contrast(o.border, ui.bg), MIN_BORDER_BG);
             check(t.name, "borderStrong/raised", contrast(o.border_strong, o.raised), MIN_BORDER_STRONG_RAISED);
-            check(t.name, "hoverChrome/mantle", contrast(o.hover_chrome, ui.mantle), MIN_HOVER_CHROME);
+            check(t.name, "hoverChrome/chrome", contrast(o.hover_chrome, o.chrome), MIN_HOVER_CHROME);
             check(t.name, "hoverRaised/raised", contrast(o.hover_raised, o.raised), MIN_HOVER_RAISED);
         }
     }
 
-    /// Le zone si separano per tono: colonne/barre (`chrome`), fondo (`canvas`), pane,
-    /// selezione e hover differiscono almeno delle soglie `MIN_*`; il bordo forte è più marcato
+    /// Colonne, barre, fondo e pane sono una superficie sola; bordo dei pane, selezione e hover
+    /// si staccano almeno delle soglie `MIN_*`; il bordo forte è più marcato
     /// di quello neutro; nei temi scuri i popup sono più chiari dei pane.
     #[test]
     fn levels_are_distinguishable() {
         for t in THEMES {
             let ui = &t.ui;
             let o = Tones::of(t);
-            check(t.name, "chrome/pane", contrast(o.chrome, o.pane), MIN_CHROME_PANE);
-            check(t.name, "canvas/pane", contrast(o.canvas, o.pane), MIN_CANVAS_PANE);
+            assert_eq!((o.chrome, o.canvas), (o.pane, o.pane), "{}: fondo non omogeneo", t.name);
             check(t.name, "selected/chrome", contrast(o.selected, o.chrome), MIN_SELECTED);
             check(t.name, "selected/pane", contrast(o.selected, o.pane), MIN_SELECTED);
             check(t.name, "border/chrome", contrast(o.border, o.chrome), MIN_BORDER_CHROME);
             check(t.name, "hoverPane/pane", contrast(o.hover_pane, o.pane), MIN_HOVER_PANE);
-            let edge = contrast(o.chrome, o.pane).max(contrast(o.border, o.chrome));
-            check(t.name, "bordo colonna", edge, MIN_COLUMN_EDGE);
             assert!(contrast(o.border_strong, ui.bg) > contrast(o.border, ui.bg), "{}: borderStrong non più marcato di border", t.name);
             if o.dark {
                 assert!(luminance(o.raised) > luminance(o.pane), "{}: raised non più chiaro di pane", t.name);
@@ -927,9 +909,9 @@ mod tests {
         let ui = &m.ui;
         let o = Tones::of(m);
         assert!(o.dark);
-        assert_eq!((o.canvas, o.chrome, o.pane, o.selected), (ui.base, ui.mantle, ui.bg, ui.surface));
+        assert_eq!((o.canvas, o.chrome, o.pane, o.selected), (ui.bg, ui.bg, ui.bg, ui.surface));
         assert_eq!(o.raised, mix(ui.bg, ui.fg, 0.06));
-        assert_eq!(o.hover_chrome, mix(ui.mantle, ui.fg, 0.08));
+        assert_eq!(o.hover_chrome, mix(ui.bg, ui.fg, 0.08));
         assert_eq!(o.border, mix(ui.bg, ui.fg, 0.12));
         assert_eq!(o.border_strong, mix(ui.bg, ui.fg, 0.22));
         assert_eq!(o.accent_soft, mix(ui.bg, ui.accent, 0.22));

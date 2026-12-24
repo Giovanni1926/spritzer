@@ -180,22 +180,19 @@ La barra del titolo (disegnata da Spritzer, vedi
 anche il filo attorno alla finestra prende il tono dei bordi; menu, popup, conferme, browser di
 debug e finestre staccate seguono il tema.
 
-Ogni tema dà alle zone della finestra toni distinti, ricavati dai suoi colori:
+La finestra è una superficie sola: barra del titolo, colonne, editor, terminali, barra di stato e
+spazio fra i pane hanno lo stesso sfondo del tema, senza fasce più scure. Le zone si distinguono così:
 
-- colonna sinistra (Workspace, File, Sessioni), colonna Agenti con Modifiche, barra del titolo
-  con le tab, barra di stato e barre dell'editor hanno il tono delle barre;
-- terminali, editor e intestazioni dei pane hanno il tono del pane; l'intestazione del pane
-  attivo è più marcata, con il filo d'accento sotto;
-- lo spazio fra i pane e il divisore fra i due gruppi dell'editor hanno il tono di fondo della
-  finestra;
+- i pane hanno un bordo sottile (d'accento su quello attivo, quando ce n'è più di uno) e la
+  barretta colorata dello stato dell'agente; niente filo sotto l'intestazione;
 - le tab dei terminali e quelle dei file hanno lo stesso aspetto: la tab attiva è una pillola
   arrotondata col tono della selezione e un trattino d'accento in basso, quella sotto il mouse si
   schiarisce, le altre non hanno fondo (testo attenuato, più tenue ancora per i terminali in
   background).
 
-Le colonne e le barre si separano dall'area dei pane con un filo sottile neutro, più tenue delle
-righe di prima. Nei temi in cui barre e pane hanno quasi lo stesso colore (Ayu Dark) è il filo a
-staccarle.
+Colonne, barre, intestazioni e tab non hanno fili di separazione: bastano lo spazio e i titoli di
+sezione. Restano solo i divisori che si trascinano (fra i due gruppi dell'editor, risultati ed
+explorer del database, pannelli del Prompt Cleaner) e le righe delle tabelle.
 
 Tipografia e spaziature della struttura:
 
@@ -270,7 +267,7 @@ Click, tasti e posizioni dei popup non cambiano.
 - Tooltip sulle icone dopo 500 ms di mouse fermo, con la scorciatoia della keymap.
 - Le liste lunghe dei menu scorrono; i titoli di gruppo non si selezionano.
 - Avvisi e conferme sono finestre nel tema dell'app, non MessageBox di Windows.
-- Icona: bicchiere di spritz con `>_`.
+- Icona: fetta d'arancia in pixel art con il prompt `>_` ritagliato, su sfondo trasparente.
 - **Micro-animazioni**: la comparsa di menu, sottomenu, popup, tooltip e finestre modali è
   accompagnata da una breve dissolvenza con un leggero scostamento di 4 px (verso l'alto, o verso
   il basso per i menu che si aprono in su); la chiusura è immediata. Anche lo sfondo sotto il mouse

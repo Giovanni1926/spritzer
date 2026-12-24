@@ -93,7 +93,6 @@ impl SqlPanel {
         self.autocommit = cfg.autocommit;
         let o = widgets::tones(t);
         d.fill(bar.x, bar.y, bar.w, bar.h, hex(o.chrome));
-        widgets::rule(d, t, bar.x, bar.y + bar.h - 1.0, bar.w, 1.0);
         let label = self.conn_label();
         let conn = self.conn.as_deref().and_then(|n| cfg.find(n));
         let dot = conn.and_then(|c| parse_color(&c.color)).unwrap_or(if conn.is_some() { t.ok } else { t.muted });
@@ -442,7 +441,6 @@ impl SqlPanel {
 
     fn draw_status(&mut self, d: &mut Draw, s: Rect, t: &Theme, hover: Option<(f32, f32)>) {
         d.fill(s.x, s.y, s.w, s.h, hex(widgets::tones(t).chrome));
-        widgets::rule(d, t, s.x, s.y, s.w, 1.0);
         if self.trace_tab {
             // Traccia: numero di voci, collegamento al file di log, suggerimento di copia.
             let hint = tr("Ctrl+C copia la traccia");

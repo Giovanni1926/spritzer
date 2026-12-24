@@ -290,6 +290,10 @@ impl App {
         // Etichetta col nome del terminale trascinato per l'intestazione, accanto al mouse.
         let drag_label = self.pane_drag.as_ref().filter(|d| d.active).map(|d| (self.pane_name(d.id), d.pos.0, d.pos.1));
         let (link_hover, ime) = (self.link_hover.as_ref(), self.ime.as_ref());
+        let aim_float = self.prompt.aim_float && !self.explorer.prompt_shown();
+        let aim_targets = if covered || !(aim_float || self.explorer.prompt_shown()) { Vec::new() } else { self.prompt_aim_targets() };
+        let aim_secs = self.anim.aim_secs(now);
+        let mut aim_from = None;
         let panes = &self.panes;
         let welcome = &self.welcome;
         let t = self.theme;
@@ -306,6 +310,11 @@ impl App {
             draw_empty_hint(d, t, &panes_view, welcome);
             // Explorer a destra ed editor (sopra l'area dei pane).
             explorer.draw(d, t, et);
+            // Con il mouse su «Invia» la freccia indica dove arriverà il prompt.
+            aim_from = explorer.prompt_send_aim().filter(|_| explorer.dragging().is_none());
+            if aim_from.is_some() || aim_float {
+                crate::boundary::ui::aim::draw(d, t, aim_from, &aim_targets, aim_secs);
+            }
             // Bordo della colonna di sinistra sotto il mouse o trascinato.
             if let Some(r) = left_edge_hi {
                 d.fill(r.x + 2.0, r.y, 3.0, r.h, hex(t.accent));
@@ -328,6 +337,7 @@ impl App {
         });
         let seen = self.renderer.take_hover_seen();
         self.anim.sync_hover(&seen);
+        self.anim.sync_aim(aim_from.is_some() && !aim_targets.is_empty(), now);
         self.win.validate();
     }
 
@@ -724,9 +734,7 @@ fn draw_empty_hint(d: &mut Draw, t: &Theme, v: &PanesView, welcome: &crate::boun
 fn draw_status_bar(d: &mut Draw, t: &Theme, v: &StatusView, dragging: Option<(&[std::path::PathBuf], f32, f32)>) {
     let y = v.client_h - STATUS_H;
     let o = tones(t);
-    // Livello `chrome` con il filo `border` sopra, verso l'area dei pane.
     d.fill(0.0, y, 10000.0, STATUS_H, hex(o.chrome));
-    d.fill(0.0, y, 10000.0, 1.0, hex(o.border));
     d.ui_text(&v.status, style::STATUS_PAD_X, style::text_top(y, STATUS_H), 10000.0, STATUS_H, hex(t.fg));
     update_glue::draw(d, t, &v.update_badge);
     index_glue::draw(d, t, &v.index_badge);

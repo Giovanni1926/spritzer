@@ -16,6 +16,8 @@ pub enum Style {
     Normal,
     /// Azione principale (fondo `accent`, testo `onAccent` Semibold).
     Primary,
+    /// Azione principale rimandata, come «Metti in coda» (fondo `warn`).
+    Queue,
     /// Azione distruttiva (testo rosso).
     Danger,
 }
@@ -97,11 +99,18 @@ pub const BUTTON_ICON_GAP: f32 = 5.0;
 /// Fondo, bordo e colori di un pulsante condiviso: disegna il riquadro e restituisce colore del
 /// contenuto e peso del testo.
 #[allow(clippy::too_many_arguments)]
+/// Testo sul fondo `warn`: il più leggibile fra il fondo del tema e il bianco.
+fn on_warn(t: &Theme) -> u32 {
+    let c = |v| crate::entity::theme::contrast(v, t.warn);
+    if c(t.base) >= c(0xffffff) { t.base } else { 0xffffff }
+}
+
 fn button_look(d: &mut Draw, t: &Theme, r: Rect, style: Style, enabled: bool, hover: bool, focused: bool) -> (Color, bool) {
     let o = style::tones(t);
     let rad = style::RADIUS_CONTROL;
     let (bg, border, fg, semibold) = match style {
         Style::Primary if enabled => (t.accent, t.accent, o.on_accent, true),
+        Style::Queue if enabled => (t.warn, t.warn, on_warn(t), true),
         Style::Danger if enabled => (o.raised, o.border_strong, t.err, false),
         _ if enabled => (o.raised, o.border_strong, t.fg, false),
         _ => (o.raised, o.border, o.disabled, false),
@@ -111,6 +120,7 @@ fn button_look(d: &mut Draw, t: &Theme, r: Rect, style: Style, enabled: bool, ho
         // Hover in dissolvenza (#104): tinta sovrapposta al fondo base.
         let tint = match style {
             Style::Primary => hex(o.on_accent).with_alpha(0.12),
+            Style::Queue => hex(on_warn(t)).with_alpha(0.12),
             Style::Danger => hex(t.err).with_alpha(0.18),
             Style::Normal => hex(o.hover_raised),
         };

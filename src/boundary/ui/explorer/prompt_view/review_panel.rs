@@ -1004,7 +1004,6 @@ fn note_style(t: &Theme, note: &PromptNote) -> RowStyle {
 pub(super) fn draw(pv: &mut PromptView, d: &mut Draw, t: &Theme, et: &Theme, r: Rect, hover: Option<(f32, f32)>) {
     let o = tones(t);
     d.fill(r.x, r.y, r.w, r.h, hex(o.chrome));
-    d.fill(r.x, r.y, r.w, 1.0, hex(o.border));
     pv.review.hover_rects.clear();
     if r.w <= 0.0 || r.h <= 0.0 {
         return;
@@ -1397,7 +1396,7 @@ fn draw_open(
         && let Some(link) = files.get(k).and_then(Option::as_ref)
     {
         let area = Rect::new(body_x, cy, body_w, open.preview_h);
-        d.fill_round(area.x, area.y, area.w, area.h, 4.0, hex(o.canvas));
+        d.fill_round(area.x, area.y, area.w, area.h, 4.0, hex(o.hover_chrome));
         if let Some(p) = pv.review.preview(&link.spot).cloned() {
             prompt_card::draw_code(d, t, et, area, &p);
         }

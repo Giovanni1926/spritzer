@@ -1204,6 +1204,34 @@ impl Draw<'_> {
         }
     }
 
+    /// Riempie più contorni chiusi come una forma sola, con la regola pari-dispari: un contorno
+    /// dentro un altro è un buco.
+    pub fn fill_contours(&mut self, contours: &[Vec<(f32, f32)>], c: Color) {
+        use windows::Foundation::Numerics::Vector2;
+        use windows::Win32::Graphics::Direct2D::Common::{D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_FILL_MODE_ALTERNATE};
+        let c = self.c(c);
+        unsafe {
+            let Ok(geom) = self.r.factory.CreatePathGeometry() else { return };
+            let Ok(sink) = geom.Open() else { return };
+            sink.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+            for pts in contours {
+                let Some((&first, rest)) = pts.split_first() else { continue };
+                let (x, y) = self.pt(first.0, first.1);
+                sink.BeginFigure(Vector2 { x, y }, D2D1_FIGURE_BEGIN_FILLED);
+                for &(x, y) in rest {
+                    let (x, y) = self.pt(x, y);
+                    sink.AddLine(Vector2 { x, y });
+                }
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+            if sink.Close().is_err() {
+                return;
+            }
+            self.brush.SetColor(&d2d(c));
+            self.target.FillGeometry(&geom, self.brush, None);
+        }
+    }
+
     /// Spezzata con estremi e giunzioni arrotondati (`width` = Some) o poligono pieno (`None`).
     pub fn polyline(&mut self, pts: &[(f32, f32)], c: Color, width: Option<f32>) {
         use windows::Foundation::Numerics::Vector2;
