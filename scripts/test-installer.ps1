@@ -33,7 +33,7 @@ function New-Package([string]$version, [string]$marker) {
     $stage = Join-Path $base "stage-$version"
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
     Set-Content -Path (Join-Path $stage 'spritzer.exe') -Value "exe-$marker" -NoNewline -Encoding Ascii
-    Set-Content -Path (Join-Path $stage 'uninstall.ps1') -Value "# uninstall-$marker" -Encoding Ascii
+    Set-Content -Path (Join-Path $stage 'uninstall.ps1') -Value "# uninstall-$marker" -NoNewline -Encoding Ascii
     $zipName = "spritzer-$version-x86_64-pc-windows-msvc.zip"
     $zip = Join-Path $dist $zipName
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
@@ -115,14 +115,14 @@ function Invoke-WebRequest {
     $before = Get-DataSnapshot $appData 'spritzer' $localData 'spritzer'
     Run-Install '1.0.0'
     $exe = Join-Path $installDir 'spritzer.exe'
-    Assert-True ((Get-Content -Path $exe -Raw) -eq 'exe-1.0.0') 'installazione: spritzer.exe non sostituito'
-    Assert-True ((Get-Content -Path (Join-Path $installDir 'uninstall.ps1') -Raw) -eq '# uninstall-1.0.0') 'installazione: uninstall.ps1 non copiato'
+    Assert-True ((Get-Content -Path $exe -Raw).Trim() -eq 'exe-1.0.0') 'installazione: spritzer.exe non sostituito'
+    Assert-True ((Get-Content -Path (Join-Path $installDir 'uninstall.ps1') -Raw).Trim() -eq '# uninstall-1.0.0') 'installazione: uninstall.ps1 non copiato'
     Compare-Snapshot $before (Get-DataSnapshot $appData 'spritzer' $localData 'spritzer') 'installazione'
 
     # Aggiornamento: sostituisce solo il programma e lascia intatti dati, indice .spx e .part.
     Run-Install '1.0.1'
-    Assert-True ((Get-Content -Path $exe -Raw) -eq 'exe-1.0.1') 'aggiornamento: spritzer.exe non aggiornato'
-    Assert-True ((Get-Content -Path (Join-Path $installDir 'uninstall.ps1') -Raw) -eq '# uninstall-1.0.1') 'aggiornamento: uninstall.ps1 non aggiornato'
+    Assert-True ((Get-Content -Path $exe -Raw).Trim() -eq 'exe-1.0.1') 'aggiornamento: spritzer.exe non aggiornato'
+    Assert-True ((Get-Content -Path (Join-Path $installDir 'uninstall.ps1') -Raw).Trim() -eq '# uninstall-1.0.1') 'aggiornamento: uninstall.ps1 non aggiornato'
     Compare-Snapshot $before (Get-DataSnapshot $appData 'spritzer' $localData 'spritzer') 'aggiornamento'
 
     Write-Host 'Installer: installazione e aggiornamento lasciano intatti dati e indici.' -ForegroundColor Green
